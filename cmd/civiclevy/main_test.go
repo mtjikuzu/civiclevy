@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -10,6 +11,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 )
 
 // waitForStatus polls url until it responds with wantStatus, returning the
@@ -214,6 +218,45 @@ func TestStartStartupFailureLogsAndReturnsOne(t *testing.T) {
 	}
 	if !strings.Contains(got, "level=ERROR") {
 		t.Fatalf("start log = %q, want error level", got)
+	}
+}
+
+func TestRunFailsWhenPackInvalid(t *testing.T) {
+	t.Parallel()
+	_ = t.Context()
+	l := listenLocal(t)
+	getenv := func(string) string { return "" }
+	failingLoader := func(clock.Clock) (*countrypack.Pack, error) {
+		return nil, errors.New("invalid pack")
+	}
+
+	if err := runWithListener(t.Context(), getenv, io.Discard, l, failingLoader); err == nil {
+		t.Fatal("runWithListener with invalid pack = nil, want error")
+	}
+}
+
+// TestPackEndpointRequiresAuthentication proves the public choices endpoint is
+// mounted behind authentication on the running service.
+func TestPackEndpointRequiresAuthentication(t *testing.T) {
+	t.Parallel()
+	l := listenLocal(t)
+	getenv := func(string) string { return "" }
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	errc := make(chan error, 1)
+	go func() {
+		errc <- runWithListener(ctx, getenv, io.Discard, l)
+	}()
+
+	body := waitForStatus(t, "http://"+l.Addr().String()+"/api/v1/pack", http.StatusUnauthorized)
+	if !strings.Contains(string(body), `"status":401`) {
+		t.Fatalf("pack endpoint body = %q, want 401 problem", body)
+	}
+
+	cancel()
+	if err := <-errc; err != nil {
+		t.Fatalf("run = %v, want nil", err)
 	}
 }
 

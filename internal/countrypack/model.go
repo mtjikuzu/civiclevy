@@ -1,0 +1,263 @@
+// Package countrypack loads, validates and exposes the active country pack.
+// The pack is the only place country-specific policy lives: editions,
+// catalogues, thresholds, identifier formats, grants and calendars are all
+// data, never Go code. A pack that fails validation prevents startup.
+package countrypack
+
+// Language is one supported language with its pack label.
+type Language struct {
+	Code  string `json:"code"`
+	Label string `json:"label"`
+}
+
+// Subdivision is a fictional local subdivision. It carries no asserted ISO
+// 3166-2 code in the reference pack.
+type Subdivision struct {
+	Code string `json:"code"`
+	Name string `json:"name"`
+}
+
+// Jurisdiction is a local issuer alias. CountryCode is the ISO 3166-1 alpha-2
+// code used for real exchanges, or empty while the alias asserts no ISO
+// assignment.
+type Jurisdiction struct {
+	Code         string        `json:"code"`
+	Name         string        `json:"name"`
+	CountryCode  string        `json:"countryCode"`
+	Subdivisions []Subdivision `json:"subdivisions"`
+}
+
+// Office is a staff office in the pack's routing vocabulary.
+type Office struct {
+	Code string `json:"code"`
+	Name string `json:"name"`
+}
+
+// Role is a permission set in the pack vocabulary.
+type Role struct {
+	Code  string `json:"code"`
+	Label string `json:"label"`
+}
+
+// Routing decides the serving office before the first address is supplied.
+type Routing struct {
+	Default   string `json:"default"`
+	HomeSouth string `json:"homeSouth"`
+}
+
+// Segment is one fixed identifier segment: a run of letters, digits, mixed
+// letters-or-digits, or a literal.
+type Segment struct {
+	Kind    string `json:"kind"`
+	Length  int    `json:"length"`
+	Literal string `json:"literal,omitempty"`
+}
+
+// FormatSpec is a fixed identifier format made of ordered segments.
+type FormatSpec struct {
+	Segments []Segment `json:"segments"`
+}
+
+// LengthSpec bounds a variable-length token.
+type LengthSpec struct {
+	MinLength int `json:"minLength"`
+	MaxLength int `json:"maxLength"`
+}
+
+// DocumentKind is an allowed identity document and its issuing jurisdictions.
+type DocumentKind struct {
+	Code           string     `json:"code"`
+	Label          string     `json:"label"`
+	Format         FormatSpec `json:"format"`
+	Issuers        []string   `json:"issuers"`
+	RequiresExpiry bool       `json:"requiresExpiry"`
+}
+
+// Identity holds the party evidence catalogue and token formats.
+type Identity struct {
+	DocumentKinds []DocumentKind `json:"documentKinds"`
+	EvidenceToken LengthSpec     `json:"evidenceToken"`
+	CompanyNumber FormatSpec     `json:"companyNumber"`
+	BankToken     FormatSpec     `json:"bankToken"`
+}
+
+// LegalForm is an allowed incorporation form with an optional ISO 20275
+// crosswalk.
+type LegalForm struct {
+	Code     string   `json:"code"`
+	Label    string   `json:"label"`
+	ISO20275 string   `json:"iso20275"`
+	Issuers  []string `json:"issuers"`
+}
+
+// Sector is an enabled ISIC Rev.4 class or local equivalent.
+type Sector struct {
+	Code  string `json:"code"`
+	Label string `json:"label"`
+}
+
+// PostcodeSpec describes one jurisdiction's postcode rule.
+type PostcodeSpec struct {
+	Kind      string `json:"kind"`
+	Length    int    `json:"length"`
+	MaxLength int    `json:"maxLength"`
+}
+
+// AddressFormat describes region and postcode requirements per jurisdiction.
+type AddressFormat struct {
+	RequireRegion bool         `json:"requireRegion"`
+	Postcode      PostcodeSpec `json:"postcode"`
+}
+
+// PhoneSpec describes the accepted phone format.
+type PhoneSpec struct {
+	Prefix    string `json:"prefix"`
+	MinDigits int    `json:"minDigits"`
+	MaxDigits int    `json:"maxDigits"`
+}
+
+// Contact holds the contact-channel rules.
+type Contact struct {
+	RequireEmailOrPhone bool      `json:"requireEmailOrPhone"`
+	Phone               PhoneSpec `json:"phone"`
+}
+
+// TIN describes the permanent identifier format and check algorithm.
+type TIN struct {
+	SerialDigits int    `json:"serialDigits"`
+	MinSerial    int64  `json:"minSerial"`
+	MaxSerial    int64  `json:"maxSerial"`
+	Algorithm    string `json:"algorithm"`
+	Weights      []int  `json:"weights"`
+}
+
+// NameComparison holds the name normalisation and edit-distance rule.
+type NameComparison struct {
+	MinLengthForEdit int `json:"minLengthForEdit"`
+}
+
+// Pass describes the temporary customs pass format.
+type Pass struct {
+	Prefix       string `json:"prefix"`
+	SerialDigits int    `json:"serialDigits"`
+	ValidDays    int    `json:"validDays"`
+}
+
+// Scheduling holds the daily job and dormancy policy.
+type Scheduling struct {
+	DailyRunAt       string `json:"dailyRunAt"`
+	DormancyDays     int    `json:"dormancyDays"`
+	CatchUpOnStartup bool   `json:"catchUpOnStartup"`
+}
+
+// TaxType is one enabled tax type in the pack catalogue.
+type TaxType struct {
+	Code  string `json:"code"`
+	Label string `json:"label"`
+}
+
+// VAT holds the stretch VAT filing settings.
+type VAT struct {
+	Edition       string `json:"edition"`
+	Rate          int    `json:"rate"`
+	VoluntaryFrom string `json:"voluntaryFrom"`
+	DirectFrom    string `json:"directFrom"`
+	DueDay        int    `json:"dueDay"`
+}
+
+// Taxes holds the tax catalogue and its shared horizon.
+type Taxes struct {
+	StartHorizonDays int       `json:"startHorizonDays"`
+	Types            []TaxType `json:"types"`
+	VAT              VAT       `json:"vat"`
+}
+
+// TurnoverBand is one size-band lower boundary. Money values are decimal
+// strings in pack units and are ordered strictly ascending.
+type TurnoverBand struct {
+	Level string `json:"level"`
+	From  string `json:"from"`
+}
+
+// Sizes holds the size segmentation thresholds and floor boosts.
+type Sizes struct {
+	Turnover          []TurnoverBand `json:"turnover"`
+	ImporterMinimum   string         `json:"importerMinimum"`
+	Sector4690Minimum string         `json:"sector4690Minimum"`
+}
+
+// ServiceGroups holds the service-group routing thresholds.
+type ServiceGroups struct {
+	HNWIAssetThreshold string `json:"hnwiAssetThreshold"`
+}
+
+// Checks holds the required-check timeout and retry policy.
+type Checks struct {
+	TimeoutSeconds    int   `json:"timeoutSeconds"`
+	AttemptsPerCycle  int   `json:"attemptsPerCycle"`
+	RetryDelaySeconds []int `json:"retryDelaySeconds"`
+}
+
+// Risk holds the risk-rule windows and thresholds.
+type Risk struct {
+	NewImporterWindowDays int    `json:"newImporterWindowDays"`
+	RefundFlagThreshold   string `json:"refundFlagThreshold"`
+	ShellAgeDays          int    `json:"shellAgeDays"`
+}
+
+// Delivery holds the joint delivery retry policy.
+type Delivery struct {
+	RetryDelaySeconds  []int `json:"retryDelaySeconds"`
+	RepeatDelaySeconds int   `json:"repeatDelaySeconds"`
+}
+
+// Grant is one sharing basis. ValidFrom and ValidUntil are an inclusive start
+// and exclusive end. A disabled grant is valid configuration: its exchange is
+// withheld.
+type Grant struct {
+	Instrument string   `json:"instrument"`
+	Recipient  string   `json:"recipient"`
+	Purpose    string   `json:"purpose"`
+	ValidFrom  string   `json:"validFrom"`
+	ValidUntil string   `json:"validUntil"`
+	Fields     []string `json:"fields"`
+	Enabled    bool     `json:"enabled"`
+}
+
+// MandateKind is one representative kind.
+type MandateKind struct {
+	Code                     string   `json:"code"`
+	Label                    string   `json:"label"`
+	Actions                  []string `json:"actions"`
+	LicenceFormat            string   `json:"licenceFormat"`
+	OrganisationOnly         bool     `json:"organisationOnly"`
+	RepresentativeIndividual bool     `json:"representativeIndividual"`
+}
+
+// Mandates holds the representative-mandate policy.
+type Mandates struct {
+	MaxAcceptedPerRepresentative int           `json:"maxAcceptedPerRepresentative"`
+	MaxValidDays                 int           `json:"maxValidDays"`
+	Actions                      []string      `json:"actions"`
+	Kinds                        []MandateKind `json:"kinds"`
+}
+
+// ControllingPersons holds the beneficial-owner threshold and bases.
+type ControllingPersons struct {
+	ThresholdPercent int      `json:"thresholdPercent"`
+	Bases            []string `json:"bases"`
+}
+
+// PublicLookup holds the unauthenticated TIN-validity policy.
+type PublicLookup struct {
+	Enabled            bool   `json:"enabled"`
+	PerClientPerMinute int    `json:"perClientPerMinute"`
+	OverallPerMinute   int    `json:"overallPerMinute"`
+	Basis              string `json:"basis"`
+}
+
+// Lifecycle holds the organisation lifecycle stretch switches.
+type Lifecycle struct {
+	Liquidation bool `json:"liquidation"`
+	Merger      bool `json:"merger"`
+}

@@ -1,0 +1,190 @@
+package countrypack
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+
+	"github.com/mtjikuzu/civiclevy/internal/clock"
+)
+
+// Pack is one validated, immutable country pack. It carries every setting from
+// section 4 so later decisions can record the edition and evaluate rules.
+type Pack struct {
+	Name       string `json:"name"`
+	Edition    string `json:"edition"`
+	ValidFrom  string `json:"validFrom"`
+	ValidUntil string `json:"validUntil"`
+	Timezone   string `json:"timezone"`
+	Calendar   string `json:"calendar"`
+
+	Currency         string     `json:"currency"`
+	FractionalDigits int        `json:"fractionalDigits"`
+	Rounding         string     `json:"rounding"`
+	DefaultLanguage  string     `json:"defaultLanguage"`
+	Languages        []Language `json:"languages"`
+
+	Jurisdictions []Jurisdiction `json:"jurisdictions"`
+	Offices       []Office       `json:"offices"`
+	Routing       Routing        `json:"routing"`
+	Roles         []Role         `json:"roles"`
+
+	Identity   Identity    `json:"identity"`
+	LegalForms []LegalForm `json:"legalForms"`
+	Sectors    []Sector    `json:"sectors"`
+
+	AddressFormats map[string]AddressFormat `json:"addressFormats"`
+
+	Contact Contact `json:"contact"`
+
+	TIN TIN `json:"tin"`
+
+	NameComparison NameComparison `json:"nameComparison"`
+
+	Pass Pass `json:"pass"`
+
+	Scheduling Scheduling `json:"scheduling"`
+
+	Taxes Taxes `json:"taxes"`
+
+	Sizes Sizes `json:"sizes"`
+
+	ServiceGroups ServiceGroups `json:"serviceGroups"`
+
+	Checks Checks `json:"checks"`
+
+	Risk Risk `json:"risk"`
+
+	Delivery Delivery `json:"delivery"`
+
+	Grants []Grant `json:"grants"`
+
+	Mandates Mandates `json:"mandates"`
+
+	ControllingPersons ControllingPersons `json:"controllingPersons"`
+
+	PublicLookup PublicLookup `json:"publicLookup"`
+
+	Lifecycle Lifecycle `json:"lifecycle"`
+}
+
+// Load parses and validates a pack. A pack that fails validation returns an
+// error naming the offending setting without exposing its value. c supplies
+// the instant used to check that the edition is active.
+func Load(data []byte, c clock.Clock) (*Pack, error) {
+	if c == nil {
+		c = clock.RealClock{}
+	}
+
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+
+	var p Pack
+	if err := dec.Decode(&p); err != nil {
+		return nil, fmt.Errorf("pack: invalid settings: %w", err)
+	}
+	if err := checkTrailingJSON(dec); err != nil {
+		return nil, fmt.Errorf("pack: invalid settings: %w", err)
+	}
+
+	if err := p.validate(c.Now()); err != nil {
+		return nil, err
+	}
+	return &p, nil
+}
+
+// checkTrailingJSON rejects content after the first JSON value.
+func checkTrailingJSON(dec *json.Decoder) error {
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		if err == nil {
+			return fmt.Errorf("multiple JSON values")
+		}
+		return err
+	}
+	return nil
+}
+
+// Choice is a safe catalogue entry exposed to self-service.
+type Choice struct {
+	Code  string `json:"code"`
+	Label string `json:"label"`
+}
+
+// DocumentChoice is a safe identity document entry exposed to self-service.
+type DocumentChoice struct {
+	Code           string   `json:"code"`
+	Label          string   `json:"label"`
+	Issuers        []string `json:"issuers"`
+	RequiresExpiry bool     `json:"requiresExpiry"`
+}
+
+// PublicChoices is the safe, public subset of a pack. It never carries private
+// rule details such as weights, thresholds, grants or routing.
+type PublicChoices struct {
+	Name              string           `json:"name"`
+	Edition           string           `json:"edition"`
+	ValidFrom         string           `json:"validFrom"`
+	ValidUntil        string           `json:"validUntil"`
+	DefaultLanguage   string           `json:"defaultLanguage"`
+	Languages         []Choice         `json:"languages"`
+	PartyKinds        []Choice         `json:"partyKinds"`
+	ResidenceStatuses []Choice         `json:"residenceStatuses"`
+	LegalForms        []Choice         `json:"legalForms"`
+	Sectors           []Choice         `json:"sectors"`
+	DocumentKinds     []DocumentChoice `json:"documentKinds"`
+	TaxTypes          []Choice         `json:"taxTypes"`
+}
+
+// GrantEnabled reports whether the grant named by instrument is enabled. The
+// second result is false when no such grant exists.
+func (p *Pack) GrantEnabled(instrument string) (bool, bool) {
+	for _, g := range p.Grants {
+		if g.Instrument == instrument {
+			return g.Enabled, true
+		}
+	}
+	return false, false
+}
+
+// Public returns the safe self-service choices for p.
+func (p *Pack) Public() PublicChoices {
+	pc := PublicChoices{
+		Name:            p.Name,
+		Edition:         p.Edition,
+		ValidFrom:       p.ValidFrom,
+		ValidUntil:      p.ValidUntil,
+		DefaultLanguage: p.DefaultLanguage,
+		PartyKinds: []Choice{
+			{Code: "individual", Label: "Individual"},
+			{Code: "organisation", Label: "Organisation"},
+		},
+		ResidenceStatuses: []Choice{
+			{Code: "resident", Label: "Resident"},
+			{Code: "non_resident", Label: "Non-resident"},
+		},
+	}
+
+	for _, l := range p.Languages {
+		pc.Languages = append(pc.Languages, Choice(l))
+	}
+	for _, f := range p.LegalForms {
+		pc.LegalForms = append(pc.LegalForms, Choice{Code: f.Code, Label: f.Label})
+	}
+	for _, s := range p.Sectors {
+		pc.Sectors = append(pc.Sectors, Choice(s))
+	}
+	for _, d := range p.Identity.DocumentKinds {
+		pc.DocumentKinds = append(pc.DocumentKinds, DocumentChoice{
+			Code:           d.Code,
+			Label:          d.Label,
+			Issuers:        d.Issuers,
+			RequiresExpiry: d.RequiresExpiry,
+		})
+	}
+	for _, t := range p.Taxes.Types {
+		pc.TaxTypes = append(pc.TaxTypes, Choice(t))
+	}
+	return pc
+}

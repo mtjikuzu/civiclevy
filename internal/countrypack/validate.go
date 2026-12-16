@@ -1,0 +1,685 @@
+package countrypack
+
+import (
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+)
+
+// invalid builds a validation error that names a setting path and a reason,
+// never the offending value.
+func invalid(setting, reason string) error {
+	return fmt.Errorf("pack %s: %s", setting, reason)
+}
+
+var editionPattern = regexp.MustCompile(`^[A-Z][A-Z0-9-]*$`)
+
+// validate runs every startup gate in order and returns the first failure.
+func (p *Pack) validate(now time.Time) error {
+	checks := []func() error{
+		p.checkIdentity,
+		p.checkCalendarAndUnits,
+		p.checkLanguages,
+		p.checkCatalogues,
+		p.checkCrossReferences,
+		p.checkFormats,
+		p.checkTIN,
+		p.checkRanges,
+		p.checkThresholds,
+		p.checkGrants,
+	}
+	for _, check := range checks {
+		if err := check(); err != nil {
+			return err
+		}
+	}
+	if err := checkChecksum(p.TIN); err != nil {
+		return err
+	}
+	if err := p.checkEditionActive(now); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (p *Pack) checkIdentity() error {
+	if p.Name == "" {
+		return invalid("name", "missing country name")
+	}
+	if p.Edition == "" {
+		return invalid("edition", "missing edition")
+	}
+	if !editionPattern.MatchString(p.Edition) {
+		return invalid("edition", "unrecognised edition")
+	}
+	return nil
+}
+
+func (p *Pack) checkEditionActive(now time.Time) error {
+	from, err := parsePackDate(p.ValidFrom)
+	if err != nil {
+		return invalid("validFrom", "invalid date")
+	}
+	until, err := parsePackDate(p.ValidUntil)
+	if err != nil {
+		return invalid("validUntil", "invalid date")
+	}
+	if !until.After(from) {
+		return invalid("validUntil", "must be after validFrom")
+	}
+	exclusiveEnd := until.AddDate(0, 0, 1)
+	if now.Before(from) || !now.Before(exclusiveEnd) {
+		return invalid("edition", "inactive edition")
+	}
+	return nil
+}
+
+func (p *Pack) checkCalendarAndUnits() error {
+	if p.Calendar != "gregorian" {
+		return invalid("calendar", "unsupported calendar")
+	}
+	if p.Timezone != "UTC" {
+		return invalid("timezone", "unsupported timezone")
+	}
+	if p.Currency == "" {
+		return invalid("currency", "missing currency")
+	}
+	if p.FractionalDigits < 0 || p.FractionalDigits > 8 {
+		return invalid("fractionalDigits", "unsupported fractional digits")
+	}
+	if p.Rounding != "half_up" {
+		return invalid("rounding", "unsupported rounding rule")
+	}
+	return nil
+}
+
+func (p *Pack) checkLanguages() error {
+	if len(p.Languages) == 0 {
+		return invalid("languages", "missing languages")
+	}
+	seen := map[string]bool{}
+	for _, l := range p.Languages {
+		if l.Code == "" {
+			return invalid("languages", "missing code")
+		}
+		if l.Label == "" {
+			return invalid("languages", "missing label")
+		}
+		if seen[l.Code] {
+			return invalid("languages", "duplicate code")
+		}
+		seen[l.Code] = true
+	}
+	if p.DefaultLanguage == "" {
+		return invalid("defaultLanguage", "missing default language")
+	}
+	if !seen[p.DefaultLanguage] {
+		return invalid("defaultLanguage", "absent default language")
+	}
+	return nil
+}
+
+// checkCatalogues rejects duplicate codes, empty entries and invalid codes in
+// every catalogue the pack defines.
+func (p *Pack) checkCatalogues() error {
+	if err := p.checkCatalogueUniqueness(); err != nil {
+		return err
+	}
+	if len(p.Offices) == 0 {
+		return invalid("offices", "missing offices")
+	}
+	if len(p.Sectors) == 0 {
+		return invalid("sectors", "missing sectors")
+	}
+	for _, s := range p.Sectors {
+		if !isISICCode(s.Code) {
+			return invalid("sectors", "invalid activity code")
+		}
+	}
+	if len(p.Identity.DocumentKinds) == 0 {
+		return invalid("identity.documentKinds", "missing document kinds")
+	}
+	if len(p.Taxes.Types) == 0 {
+		return invalid("taxes.types", "missing tax types")
+	}
+	return nil
+}
+
+func (p *Pack) checkCatalogueUniqueness() error {
+	if err := unique("offices", p.Offices, func(o Office) string { return o.Code }); err != nil {
+		return err
+	}
+	if err := unique("roles", p.Roles, func(r Role) string { return r.Code }); err != nil {
+		return err
+	}
+	if err := unique("sectors", p.Sectors, func(s Sector) string { return s.Code }); err != nil {
+		return err
+	}
+	if err := unique("legalForms", p.LegalForms, func(f LegalForm) string { return f.Code }); err != nil {
+		return err
+	}
+	if err := unique("jurisdictions", p.Jurisdictions, func(j Jurisdiction) string { return j.Code }); err != nil {
+		return err
+	}
+	if err := unique("identity.documentKinds", p.Identity.DocumentKinds, func(d DocumentKind) string { return d.Code }); err != nil {
+		return err
+	}
+	if err := unique("taxes.types", p.Taxes.Types, func(t TaxType) string { return t.Code }); err != nil {
+		return err
+	}
+	if err := unique("mandates.kinds", p.Mandates.Kinds, func(k MandateKind) string { return k.Code }); err != nil {
+		return err
+	}
+	if err := unique("grants", p.Grants, func(g Grant) string { return g.Instrument }); err != nil {
+		return err
+	}
+	return nil
+}
+
+func isISICCode(code string) bool {
+	if len(code) != 4 {
+		return false
+	}
+	for _, c := range code {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// unique reports a duplicate code in a catalogue.
+func unique[T any](setting string, items []T, code func(T) string) error {
+	seen := map[string]bool{}
+	for _, it := range items {
+		c := code(it)
+		if c == "" {
+			return invalid(setting, "missing code")
+		}
+		if seen[c] {
+			return invalid(setting, "duplicate code")
+		}
+		seen[c] = true
+	}
+	return nil
+}
+
+// checkCrossReferences resolves every reference into the pack's own
+// catalogues and jurisdictions.
+func (p *Pack) checkCrossReferences() error {
+	jurisdictions := p.jurisdictionSet()
+	if err := checkIssuerReferences(jurisdictions, p.Identity.DocumentKinds, p.LegalForms); err != nil {
+		return err
+	}
+	for code := range p.AddressFormats {
+		if !jurisdictions[code] {
+			return invalid("country mapping", "reference to an unknown country")
+		}
+	}
+	if err := p.checkRoutingReferences(); err != nil {
+		return err
+	}
+	if err := p.checkMandateActions(); err != nil {
+		return err
+	}
+	return p.checkPublicLookupBasis()
+}
+
+func (p *Pack) jurisdictionSet() map[string]bool {
+	set := map[string]bool{}
+	for _, j := range p.Jurisdictions {
+		set[j.Code] = true
+	}
+	return set
+}
+
+func checkIssuerReferences(jurisdictions map[string]bool, kinds []DocumentKind, forms []LegalForm) error {
+	for _, d := range kinds {
+		if len(d.Issuers) == 0 {
+			return invalid("identity.documentKinds", "missing issuer")
+		}
+		for _, issuer := range d.Issuers {
+			if !jurisdictions[issuer] {
+				return invalid("country mapping", "reference to an unknown country")
+			}
+		}
+	}
+	for _, f := range forms {
+		if len(f.Issuers) == 0 {
+			return invalid("legalForms", "missing issuer")
+		}
+		for _, issuer := range f.Issuers {
+			if !jurisdictions[issuer] {
+				return invalid("country mapping", "reference to an unknown country")
+			}
+		}
+	}
+	return nil
+}
+
+func (p *Pack) checkRoutingReferences() error {
+	offices := map[string]bool{}
+	for _, o := range p.Offices {
+		offices[o.Code] = true
+	}
+	if !offices[p.Routing.Default] {
+		return invalid("routing.default", "reference to an unknown office")
+	}
+	if !offices[p.Routing.HomeSouth] {
+		return invalid("routing.homeSouth", "reference to an unknown office")
+	}
+	return nil
+}
+
+func (p *Pack) checkMandateActions() error {
+	knownActions := map[string]bool{}
+	for _, a := range p.Mandates.Actions {
+		if a == "" {
+			return invalid("mandates.actions", "missing action")
+		}
+		knownActions[a] = true
+	}
+	for _, k := range p.Mandates.Kinds {
+		for _, action := range k.Actions {
+			if !knownActions[action] {
+				return invalid("mandates.kinds", "names an unknown action")
+			}
+		}
+	}
+	return nil
+}
+
+func (p *Pack) checkPublicLookupBasis() error {
+	if !p.PublicLookup.Enabled {
+		return nil
+	}
+	if !grantByInstrument(p.Grants, p.PublicLookup.Basis) {
+		return invalid("publicLookup.basis", "reference to an unknown grant")
+	}
+	return nil
+}
+
+func grantByInstrument(grants []Grant, instrument string) bool {
+	for _, g := range grants {
+		if g.Instrument == instrument {
+			return true
+		}
+	}
+	return false
+}
+
+// checkFormats validates identifier formats and rejects overlapping
+// identifier spaces within one issuer.
+func (p *Pack) checkFormats() error {
+	if err := checkLengthSpec("identity.evidenceToken", p.Identity.EvidenceToken); err != nil {
+		return err
+	}
+	if err := checkFormat("identity.companyNumber", p.Identity.CompanyNumber, "digits"); err != nil {
+		return err
+	}
+	if err := checkFormat("identity.bankToken", p.Identity.BankToken, "alnum"); err != nil {
+		return err
+	}
+
+	seen := map[string][]FormatSpec{}
+	for _, d := range p.Identity.DocumentKinds {
+		if err := checkFormat("identity.documentKinds", d.Format, ""); err != nil {
+			return err
+		}
+		for _, issuer := range d.Issuers {
+			for _, existing := range seen[issuer] {
+				if formatEqual(existing, d.Format) {
+					return invalid("identity.documentKinds", "overlapping identifier spaces")
+				}
+			}
+			seen[issuer] = append(seen[issuer], d.Format)
+		}
+	}
+	return nil
+}
+
+func checkLengthSpec(setting string, spec LengthSpec) error {
+	if spec.MinLength <= 0 || spec.MaxLength <= 0 {
+		return invalid(setting, "impossible length range")
+	}
+	if spec.MinLength > spec.MaxLength {
+		return invalid(setting, "impossible length range")
+	}
+	return nil
+}
+
+func checkFormat(setting string, format FormatSpec, requireKind string) error {
+	if len(format.Segments) == 0 {
+		return invalid(setting, "missing format")
+	}
+	for _, seg := range format.Segments {
+		switch seg.Kind {
+		case "letters", "digits", "alnum":
+			if seg.Length <= 0 {
+				return invalid(setting, "inconsistent format")
+			}
+		case "literal":
+			if seg.Literal == "" {
+				return invalid(setting, "inconsistent format")
+			}
+		default:
+			return invalid(setting, "unsupported format")
+		}
+		if requireKind != "" && seg.Kind != requireKind {
+			return invalid(setting, "inconsistent format")
+		}
+	}
+	return nil
+}
+
+func formatEqual(a, b FormatSpec) bool {
+	if len(a.Segments) != len(b.Segments) {
+		return false
+	}
+	for i := range a.Segments {
+		if a.Segments[i] != b.Segments[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// checkTIN validates the identifier algorithm, weights and serial range.
+func (p *Pack) checkTIN() error {
+	cfg := p.TIN
+	if cfg.SerialDigits <= 0 {
+		return invalid("tin.serialDigits", "impossible range")
+	}
+	if cfg.MinSerial < 1 || cfg.MaxSerial < cfg.MinSerial {
+		return invalid("tin", "impossible serial range")
+	}
+	switch cfg.Algorithm {
+	case AlgorithmMod11:
+		if len(cfg.Weights) != cfg.SerialDigits {
+			return invalid("tin.weights", "wrong weight count")
+		}
+		for _, w := range cfg.Weights {
+			if w <= 0 {
+				return invalid("tin.weights", "nonpositive weight")
+			}
+		}
+	case AlgorithmLuhn, AlgorithmMod97:
+		if len(cfg.Weights) != 0 {
+			return invalid("tin.weights", "weights supplied for an algorithm that takes none")
+		}
+	default:
+		return invalid("tin.algorithm", "unknown check algorithm")
+	}
+	return nil
+}
+
+// checkRanges validates every numeric range and count.
+func (p *Pack) checkRanges() error {
+	checks := []func() error{
+		p.checkContactRange,
+		p.checkPassRange,
+		p.checkSchedulingRange,
+		p.checkTaxesRange,
+		p.checkChecksRange,
+		p.checkRiskRange,
+		p.checkDeliveryRange,
+		p.checkMandatesRange,
+		p.checkControllingRange,
+		p.checkPublicLookupRange,
+	}
+	for _, check := range checks {
+		if err := check(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p *Pack) checkContactRange() error {
+	if !p.Contact.RequireEmailOrPhone {
+		return nil
+	}
+	if p.Contact.Phone.Prefix == "" {
+		return invalid("contact.phone", "missing prefix")
+	}
+	if p.Contact.Phone.MinDigits <= 0 || p.Contact.Phone.MaxDigits < p.Contact.Phone.MinDigits {
+		return invalid("contact.phone", "impossible range")
+	}
+	return nil
+}
+
+func (p *Pack) checkPassRange() error {
+	if p.Pass.Prefix == "" {
+		return invalid("pass.prefix", "missing prefix")
+	}
+	if p.Pass.SerialDigits <= 0 || p.Pass.ValidDays <= 0 {
+		return invalid("pass", "impossible range")
+	}
+	return nil
+}
+
+func (p *Pack) checkSchedulingRange() error {
+	if p.Scheduling.DormancyDays <= 0 {
+		return invalid("scheduling.dormancyDays", "impossible range")
+	}
+	if _, err := time.Parse("15:04", p.Scheduling.DailyRunAt); err != nil {
+		return invalid("scheduling.dailyRunAt", "invalid time")
+	}
+	return nil
+}
+
+func (p *Pack) checkTaxesRange() error {
+	if p.Taxes.StartHorizonDays <= 0 {
+		return invalid("taxes.startHorizonDays", "impossible range")
+	}
+	if p.Taxes.VAT.Rate <= 0 {
+		return invalid("taxes.vat.rate", "impossible range")
+	}
+	if p.Taxes.VAT.DueDay < 1 || p.Taxes.VAT.DueDay > 31 {
+		return invalid("taxes.vat.dueDay", "impossible range")
+	}
+	if p.Taxes.VAT.Edition == "" {
+		return invalid("taxes.vat.edition", "missing edition")
+	}
+	return nil
+}
+
+func (p *Pack) checkChecksRange() error {
+	if p.Checks.TimeoutSeconds <= 0 || p.Checks.AttemptsPerCycle <= 0 {
+		return invalid("checks", "impossible range")
+	}
+	if len(p.Checks.RetryDelaySeconds) != p.Checks.AttemptsPerCycle-1 {
+		return invalid("checks.retryDelaySeconds", "wrong retry count")
+	}
+	for _, delay := range p.Checks.RetryDelaySeconds {
+		if delay <= 0 {
+			return invalid("checks.retryDelaySeconds", "impossible range")
+		}
+	}
+	return nil
+}
+
+func (p *Pack) checkRiskRange() error {
+	if p.Risk.NewImporterWindowDays <= 0 || p.Risk.ShellAgeDays <= 0 {
+		return invalid("risk", "impossible range")
+	}
+	if _, err := parseMoneyMinor(p.Risk.RefundFlagThreshold, p.FractionalDigits); err != nil {
+		return invalid("risk.refundFlagThreshold", "impossible range")
+	}
+	return nil
+}
+
+func (p *Pack) checkDeliveryRange() error {
+	if len(p.Delivery.RetryDelaySeconds) == 0 || p.Delivery.RepeatDelaySeconds <= 0 {
+		return invalid("delivery", "impossible range")
+	}
+	for _, delay := range p.Delivery.RetryDelaySeconds {
+		if delay <= 0 {
+			return invalid("delivery.retryDelaySeconds", "impossible range")
+		}
+	}
+	return nil
+}
+
+func (p *Pack) checkMandatesRange() error {
+	if p.Mandates.MaxAcceptedPerRepresentative <= 0 {
+		return invalid("mandates.maxAcceptedPerRepresentative", "nonpositive client cap")
+	}
+	if p.Mandates.MaxValidDays <= 0 {
+		return invalid("mandates.maxValidDays", "impossible range")
+	}
+	return nil
+}
+
+func (p *Pack) checkControllingRange() error {
+	if p.ControllingPersons.ThresholdPercent < 0 || p.ControllingPersons.ThresholdPercent > 100 {
+		return invalid("controllingPersons.thresholdPercent", "ownership threshold outside 0 to 100")
+	}
+	for _, base := range p.ControllingPersons.Bases {
+		if base != "ownership" && base != "voting_rights" && base != "other_control" {
+			return invalid("controllingPersons.bases", "unknown basis")
+		}
+	}
+	return nil
+}
+
+func (p *Pack) checkPublicLookupRange() error {
+	if !p.PublicLookup.Enabled {
+		return nil
+	}
+	if p.PublicLookup.PerClientPerMinute <= 0 || p.PublicLookup.OverallPerMinute <= 0 {
+		return invalid("publicLookup", "nonpositive rate limit")
+	}
+	return nil
+}
+
+// checkThresholds validates ordered thresholds and money values.
+func (p *Pack) checkThresholds() error {
+	var previous int64
+	for i, band := range p.Sizes.Turnover {
+		value, err := parseMoneyMinor(band.From, p.FractionalDigits)
+		if err != nil {
+			return invalid("sizes.turnover", "invalid threshold")
+		}
+		if i > 0 && value <= previous {
+			return invalid("sizes.turnover", "unordered thresholds")
+		}
+		if band.Level != "small" && band.Level != "medium" && band.Level != "large" {
+			return invalid("sizes.turnover", "unknown size level")
+		}
+		previous = value
+	}
+	if !isSizeLevel(p.Sizes.ImporterMinimum) {
+		return invalid("sizes.importerMinimum", "unknown size level")
+	}
+	if !isSizeLevel(p.Sizes.Sector4690Minimum) {
+		return invalid("sizes.sector4690Minimum", "unknown size level")
+	}
+
+	if _, err := parseMoneyMinor(p.ServiceGroups.HNWIAssetThreshold, p.FractionalDigits); err != nil {
+		return invalid("serviceGroups.hnwiAssetThreshold", "invalid threshold")
+	}
+
+	voluntary, err := parseMoneyMinor(p.Taxes.VAT.VoluntaryFrom, p.FractionalDigits)
+	if err != nil {
+		return invalid("taxes.vat.voluntaryFrom", "invalid threshold")
+	}
+	direct, err := parseMoneyMinor(p.Taxes.VAT.DirectFrom, p.FractionalDigits)
+	if err != nil {
+		return invalid("taxes.vat.directFrom", "invalid threshold")
+	}
+	if voluntary >= direct {
+		return invalid("taxes.vat", "unordered thresholds")
+	}
+	return nil
+}
+
+func isSizeLevel(level string) bool {
+	return level == "small" || level == "medium" || level == "large"
+}
+
+// knownExchangeFields is the vocabulary every grant field must come from.
+var knownExchangeFields = map[string]bool{
+	"issuer":                      true,
+	"document_kind":               true,
+	"document_number":             true,
+	"official_name":               true,
+	"birth_date":                  true,
+	"incorporation_country":       true,
+	"company_number":              true,
+	"registered_name":             true,
+	"incorporation_date":          true,
+	"bank_token":                  true,
+	"subject_evidence_token":      true,
+	"trader_id":                   true,
+	"identifier_kind":             true,
+	"official_display_name":       true,
+	"import_role":                 true,
+	"export_role":                 true,
+	"eligibility":                 true,
+	"pass_end":                    true,
+	"review_indication":           true,
+	"successor_trader_id":         true,
+	"event_reference":             true,
+	"review_reasons":              true,
+	"assessment_time":             true,
+	"revision":                    true,
+	"tin":                         true,
+	"active_indication":           true,
+	"vat_registration_indication": true,
+	"public_display_name":         true,
+	"answer_time":                 true,
+	"consultation_reference":      true,
+}
+
+// checkGrants validates grant dates, field scopes and overlaps.
+func (p *Pack) checkGrants() error {
+	type window struct {
+		from, until time.Time
+	}
+	seen := map[string]window{}
+
+	for _, g := range p.Grants {
+		if g.Recipient == "" {
+			return invalid("grants", "missing recipient")
+		}
+		if g.Purpose == "" {
+			return invalid("grants", "missing purpose")
+		}
+		from, err := parsePackDate(g.ValidFrom)
+		if err != nil {
+			return invalid("grants", "invalid date")
+		}
+		until, err := parsePackDate(g.ValidUntil)
+		if err != nil {
+			return invalid("grants", "invalid date")
+		}
+		if !until.After(from) {
+			return invalid("grants", "invalid date")
+		}
+		if len(g.Fields) == 0 {
+			return invalid("grants", "missing fields")
+		}
+		for _, field := range g.Fields {
+			if !knownExchangeFields[field] {
+				return invalid("grants", "recipient asks for an unrecognised field")
+			}
+		}
+
+		key := g.Recipient + "/" + g.Purpose
+		if existing, ok := seen[key]; ok && overlap(existing.from, existing.until, from, until) {
+			return invalid("grants", "overlapping grants")
+		}
+		seen[key] = window{from: from, until: until}
+	}
+	return nil
+}
+
+func overlap(aFrom, aUntil, bFrom, bUntil time.Time) bool {
+	return aFrom.Before(bUntil) && bFrom.Before(aUntil)
+}
+
+func parsePackDate(s string) (time.Time, error) {
+	return time.Parse("2006-01-02", strings.TrimSpace(s))
+}
