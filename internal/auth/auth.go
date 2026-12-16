@@ -72,6 +72,16 @@ func (p Principal) OfficeScoped(o Office) bool {
 	return false
 }
 
+// OfficeAssigned reports whether the principal's active office is assigned and
+// valid. Staff roles require an active office that lies within their allowed
+// offices; a self-service principal with no active office is assigned.
+func (p Principal) OfficeAssigned() bool {
+	if p.Office != "" {
+		return p.OfficeScoped(p.Office)
+	}
+	return !p.HasAnyRole(RoleMaker, RoleChecker, RoleAuditor, RoleService)
+}
+
 // CheckSeparation refuses when decider is any contributor to the work, which
 // enforces that a checker never reviews or decides their own contribution.
 func CheckSeparation(decider domain.PrincipalID, contributors []domain.PrincipalID) error {
@@ -122,6 +132,16 @@ func Middleware(resolver Resolver) func(http.Handler) http.Handler {
 					Title:    http.StatusText(http.StatusUnauthorized),
 					Status:   http.StatusUnauthorized,
 					Detail:   "authentication required",
+					Instance: api.RequestID(r.Context()),
+				})
+				return
+			}
+			if !p.OfficeAssigned() {
+				api.WriteProblem(w, r, api.Problem{
+					Type:     api.TypeBlank,
+					Title:    http.StatusText(http.StatusForbidden),
+					Status:   http.StatusForbidden,
+					Detail:   "principal has no assigned active office",
 					Instance: api.RequestID(r.Context()),
 				})
 				return

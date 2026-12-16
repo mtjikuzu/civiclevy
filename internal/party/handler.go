@@ -1,0 +1,207 @@
+package party
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+
+	"github.com/mtjikuzu/civiclevy/internal/api"
+	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/idempotency"
+)
+
+type handler struct {
+	svc *Service
+}
+
+// NewHandler returns the HTTP handler for party draft routes. Mutating
+// requests pass through the shared idempotency middleware so retry receipts
+// are stored and replayed by the existing package.
+func NewHandler(svc *Service) http.Handler {
+	h := handler{svc: svc}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/parties/drafts", h.handleCollection)
+	mux.HandleFunc("/api/v1/parties/drafts/{id}", h.handleDraft)
+	mux.HandleFunc("/api/v1/parties/drafts/{id}/completeness", h.handleCompleteness)
+	mux.HandleFunc("/", h.handleNotFound)
+	return idempotency.New(svc.store).Handler(mux)
+}
+
+func (h handler) handleCollection(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeMethodNotAllowed(w, r, http.MethodPost)
+		return
+	}
+	principal, ok := auth.PrincipalFrom(r.Context())
+	if !ok {
+		writeUnauthorized(w, r)
+		return
+	}
+	var req createRequest
+	if err := api.DecodeJSON(r, &req); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	draft, err := h.svc.Create(r.Context(), principal, api.RequestID(r.Context()), req)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, draft)
+}
+
+func (h handler) handleDraft(w http.ResponseWriter, r *http.Request) {
+	reference := r.PathValue("id")
+	switch r.Method {
+	case http.MethodGet:
+		h.getDraft(w, r, reference)
+	case http.MethodPut:
+		h.reviseDraft(w, r, reference)
+	default:
+		writeMethodNotAllowed(w, r, http.MethodGet+", "+http.MethodPut)
+	}
+}
+
+func (h handler) getDraft(w http.ResponseWriter, r *http.Request, reference string) {
+	principal, ok := auth.PrincipalFrom(r.Context())
+	if !ok {
+		writeUnauthorized(w, r)
+		return
+	}
+	draft, err := h.svc.Get(r.Context(), principal, api.RequestID(r.Context()), reference)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, draft)
+}
+
+func (h handler) reviseDraft(w http.ResponseWriter, r *http.Request, reference string) {
+	principal, ok := auth.PrincipalFrom(r.Context())
+	if !ok {
+		writeUnauthorized(w, r)
+		return
+	}
+	var req reviseRequest
+	if err := api.DecodeJSON(r, &req); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	draft, err := h.svc.Revise(r.Context(), principal, api.RequestID(r.Context()), reference, req)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, draft)
+}
+
+func (h handler) handleCompleteness(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeMethodNotAllowed(w, r, http.MethodGet)
+		return
+	}
+	principal, ok := auth.PrincipalFrom(r.Context())
+	if !ok {
+		writeUnauthorized(w, r)
+		return
+	}
+	result, err := h.svc.Completeness(r.Context(), principal, api.RequestID(r.Context()), r.PathValue("id"))
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (h handler) handleNotFound(w http.ResponseWriter, r *http.Request) {
+	api.WriteProblem(w, r, api.Problem{
+		Type:     api.TypeBlank,
+		Title:    http.StatusText(http.StatusNotFound),
+		Status:   http.StatusNotFound,
+		Detail:   "not found",
+		Instance: api.RequestID(r.Context()),
+	})
+}
+
+func writeUnauthorized(w http.ResponseWriter, r *http.Request) {
+	api.WriteProblem(w, r, api.Problem{
+		Type:     api.TypeBlank,
+		Title:    http.StatusText(http.StatusUnauthorized),
+		Status:   http.StatusUnauthorized,
+		Detail:   "authentication required",
+		Instance: api.RequestID(r.Context()),
+	})
+}
+
+func writeMethodNotAllowed(w http.ResponseWriter, r *http.Request, allow string) {
+	w.Header().Set("Allow", allow)
+	api.WriteProblem(w, r, api.Problem{
+		Type:     api.TypeBlank,
+		Title:    http.StatusText(http.StatusMethodNotAllowed),
+		Status:   http.StatusMethodNotAllowed,
+		Detail:   "method not allowed",
+		Instance: api.RequestID(r.Context()),
+	})
+}
+
+func writeJSON(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(body)
+}
+
+func writeError(w http.ResponseWriter, r *http.Request, err error) {
+	var validation *ValidationError
+	if errors.As(err, &validation) {
+		api.WriteProblem(w, r, api.Problem{
+			Type:     api.TypeBlank,
+			Title:    http.StatusText(http.StatusUnprocessableEntity),
+			Status:   http.StatusUnprocessableEntity,
+			Detail:   "validation failed",
+			Instance: api.RequestID(r.Context()),
+			Errors:   apiIssues(validation.Issues),
+		})
+		return
+	}
+	status := api.Status(err)
+	api.WriteProblem(w, r, api.Problem{
+		Type:     api.TypeBlank,
+		Title:    http.StatusText(status),
+		Status:   status,
+		Detail:   safeDetail(status),
+		Instance: api.RequestID(r.Context()),
+	})
+}
+
+func apiIssues(issues []FieldIssue) []api.FieldError {
+	out := make([]api.FieldError, 0, len(issues))
+	for _, issue := range issues {
+		out = append(out, api.FieldError{
+			Pointer: issue.Pointer,
+			Reason:  issue.Reason,
+			Detail:  issue.Detail,
+		})
+	}
+	return out
+}
+
+func safeDetail(status int) string {
+	switch status {
+	case http.StatusBadRequest:
+		return "invalid request body"
+	case http.StatusUnauthorized:
+		return "authentication required"
+	case http.StatusForbidden:
+		return "forbidden"
+	case http.StatusNotFound:
+		return "not found"
+	case http.StatusConflict:
+		return "conflict"
+	case http.StatusRequestEntityTooLarge:
+		return "request body too large"
+	case http.StatusUnprocessableEntity:
+		return "invalid input"
+	default:
+		return "internal server error"
+	}
+}

@@ -14,10 +14,12 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/party"
 	"github.com/mtjikuzu/civiclevy/internal/server"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
@@ -63,12 +65,13 @@ func runWithListener(ctx context.Context, getenv func(string) string, stdout io.
 	if len(loaders) > 0 && loaders[0] != nil {
 		loadPack = loaders[0]
 	}
-	pack, err := loadPack(clock.RealClock{})
+	c := clock.RealClock{}
+	pack, err := loadPack(c)
 	if err != nil {
 		return fmt.Errorf("load country pack: %w", err)
 	}
 
-	ready, closeStore, err := buildReadiness(ctx, getenv, logger)
+	st, ready, closeStore, err := buildReadiness(ctx, getenv, logger)
 	if err != nil {
 		return err
 	}
@@ -84,15 +87,18 @@ func runWithListener(ctx context.Context, getenv func(string) string, stdout io.
 		}
 	}
 
-	// Authentication is out of scope: business routes resolve no principal until
-	// a real authenticator is wired in. Health and readiness stay public.
-	resolver := auth.ResolverFunc(func(context.Context, *http.Request) (auth.Principal, error) {
-		return auth.Principal{}, domain.ErrUnauthorized
-	})
+	opts := []server.Option{
+		server.WithRoute("/api/v1/pack", countrypack.NewHandler(pack)),
+	}
+	if st != nil {
+		svc := party.NewService(st, pack, audit.NewWriter(c), c)
+		opts = append(opts, server.WithRoute("/api/v1/parties/", party.NewHandler(svc)))
+	}
+
+	resolver := resolverFor(ctx, getenv, logger)
 
 	srv := &http.Server{
-		Handler: server.New(clock.RealClock{}, ready, logger, resolver,
-			server.WithRoute("/api/v1/pack", countrypack.NewHandler(pack))),
+		Handler:           server.New(c, ready, logger, resolver, opts...),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,
@@ -128,10 +134,10 @@ func runWithListener(ctx context.Context, getenv func(string) string, stdout io.
 	}
 }
 
-// buildReadiness wires the readiness checker from DATABASE_URL. When the
-// database is absent it stays unavailable; when present it reports store
-// readiness. The returned cleanup closes the store.
-func buildReadiness(ctx context.Context, getenv func(string) string, logger *slog.Logger) (server.ReadinessChecker, func(), error) {
+// buildReadiness wires the store and readiness checker from DATABASE_URL.
+// When the database is absent readiness stays unavailable; when present it
+// reports store readiness. The returned cleanup closes the store.
+func buildReadiness(ctx context.Context, getenv func(string) string, logger *slog.Logger) (*store.Store, server.ReadinessChecker, func(), error) {
 	noop := func() {}
 	ready := server.ReadinessChecker(server.ReadinessFunc(func(context.Context) error {
 		return errors.New("DATABASE_URL is not set")
@@ -139,17 +145,77 @@ func buildReadiness(ctx context.Context, getenv func(string) string, logger *slo
 
 	dbURL := envOr(getenv, "DATABASE_URL", "")
 	if dbURL == "" {
-		return ready, noop, nil
+		return nil, ready, noop, nil
 	}
 
 	st, err := store.New(ctx, dbURL)
 	if err != nil {
-		return nil, noop, fmt.Errorf("configure database: %w", err)
+		return nil, nil, noop, fmt.Errorf("configure database: %w", err)
 	}
 	if err := st.Init(ctx); err != nil {
 		logger.ErrorContext(ctx, "database initialisation failed; readiness will stay unavailable", slog.Any("error", err))
 	}
-	return st, st.Close, nil
+	return st, st, st.Close, nil
+}
+
+func resolverFor(ctx context.Context, getenv func(string) string, logger *slog.Logger) auth.Resolver {
+	if envOr(getenv, "CIVICLEVY_SYNTHETIC_PRINCIPALS", "") == "enabled" {
+		logger.InfoContext(ctx, "synthetic principals enabled", slog.Bool("enabled", true))
+		return demoResolver()
+	}
+	return unauthorizedResolver()
+}
+
+func unauthorizedResolver() auth.Resolver {
+	return auth.ResolverFunc(func(context.Context, *http.Request) (auth.Principal, error) {
+		return auth.Principal{}, domain.ErrUnauthorized
+	})
+}
+
+// demoResolver maps opaque synthetic journey tokens to trusted principals.
+// Callers supply only a token; roles, ownership identity and office scope come
+// from this table. Health and readiness stay public.
+func demoResolver() auth.Resolver {
+	return auth.NewSyntheticResolver(map[string]auth.Principal{
+		"applicant-1": {
+			ID:    domain.PrincipalID("principal-applicant-1"),
+			Roles: []auth.Role{auth.RoleApplicant},
+		},
+		"applicant-2": {
+			ID:    domain.PrincipalID("principal-applicant-2"),
+			Roles: []auth.Role{auth.RoleApplicant},
+		},
+		"maker-a": {
+			ID:      domain.PrincipalID("principal-maker-a"),
+			Roles:   []auth.Role{auth.RoleMaker},
+			Office:  auth.Office("A"),
+			Offices: []auth.Office{"A"},
+		},
+		"maker-b": {
+			ID:      domain.PrincipalID("principal-maker-b"),
+			Roles:   []auth.Role{auth.RoleMaker},
+			Office:  auth.Office("B"),
+			Offices: []auth.Office{"B"},
+		},
+		"checker-a": {
+			ID:      domain.PrincipalID("principal-checker-a"),
+			Roles:   []auth.Role{auth.RoleChecker},
+			Office:  auth.Office("A"),
+			Offices: []auth.Office{"A"},
+		},
+		"auditor-a": {
+			ID:      domain.PrincipalID("principal-auditor-a"),
+			Roles:   []auth.Role{auth.RoleAuditor},
+			Office:  auth.Office("A"),
+			Offices: []auth.Office{"A"},
+		},
+		"maker-unassigned": {
+			ID:      domain.PrincipalID("principal-maker-unassigned"),
+			Roles:   []auth.Role{auth.RoleMaker},
+			Office:  auth.Office("C"),
+			Offices: []auth.Office{"A"},
+		},
+	})
 }
 
 func envOr(getenv func(string) string, key, fallback string) string {
