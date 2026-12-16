@@ -170,11 +170,14 @@ func TestValidationRules(t *testing.T) {
 			weights[0] = 0
 			set(tin, "weights", weights)
 		}},
-		{name: "checksum misses substitution", setting: "tin", mutate: func(m map[string]any) {
+		{name: "checksum misses substitution", setting: "tin.weights", notValue: "11", mutate: func(m map[string]any) {
 			tin := obj(m, "tin")
 			weights := arr(tin, "weights")
 			weights[0] = 11
 			set(tin, "weights", weights)
+		}},
+		{name: "tin serial range exceeds width", setting: "tin", mutate: func(m map[string]any) {
+			set(obj(m, "tin"), "maxSerial", 100000000)
 		}},
 		{name: "ownership threshold out of range", setting: "controllingPersons.thresholdPercent", mutate: func(m map[string]any) {
 			set(obj(m, "controllingPersons"), "thresholdPercent", 150)

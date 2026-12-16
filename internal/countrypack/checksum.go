@@ -1,6 +1,7 @@
 package countrypack
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 )
@@ -11,6 +12,63 @@ const (
 	AlgorithmLuhn  = "luhn"
 	AlgorithmMod97 = "mod97-10"
 )
+
+// ErrSerialOutOfRange reports a serial outside the configured inclusive range.
+var ErrSerialOutOfRange = errors.New("pack tin: serial outside configured range")
+
+// TINRule is the configured permanent identifier rule from a validated pack.
+// It issues serials and validates whole strings using only the pack settings.
+type TINRule struct {
+	cfg TIN
+}
+
+// NewTINRule builds a TIN rule and verifies its configuration and checksum
+// property. It names the offending setting without exposing its value.
+func NewTINRule(cfg TIN) (TINRule, error) {
+	if err := validateTINConfig(cfg); err != nil {
+		return TINRule{}, err
+	}
+	if err := checkChecksum(cfg); err != nil {
+		return TINRule{}, err
+	}
+	return TINRule{cfg: cfg}, nil
+}
+
+// TINRule returns the rule configured by this validated pack.
+func (p *Pack) TINRule() TINRule {
+	return TINRule{cfg: p.TIN}
+}
+
+// Issue formats serial with the configured width and appends the check
+// digits. The second result is true when the configured rule forbids serial
+// and the caller must skip it.
+func (r TINRule) Issue(serial int64) (string, bool, error) {
+	return issueSerial(serial, r.cfg)
+}
+
+// ValidTIN reports whether s satisfies the configured format and checksum.
+func (r TINRule) ValidTIN(s string) bool {
+	return ValidTIN(s, r.cfg)
+}
+
+// MinSerial returns the first serial in the configured inclusive range.
+func (r TINRule) MinSerial() int64 { return r.cfg.MinSerial }
+
+// MaxSerial returns the last serial in the configured inclusive range.
+func (r TINRule) MaxSerial() int64 { return r.cfg.MaxSerial }
+
+// SerialDigits returns the configured serial width.
+func (r TINRule) SerialDigits() int { return r.cfg.SerialDigits }
+
+// Algorithm returns the configured check algorithm name.
+func (r TINRule) Algorithm() string { return r.cfg.Algorithm }
+
+// CheckDigits returns the number of check digits the configured algorithm
+// appends, or zero for an unknown algorithm.
+func (r TINRule) CheckDigits() int {
+	count, _ := checkDigitCount(r.cfg.Algorithm)
+	return count
+}
 
 // checkDigitCount returns the number of check digits an algorithm appends.
 func checkDigitCount(algorithm string) (int, bool) {
@@ -31,7 +89,13 @@ func issueSerial(serial int64, cfg TIN) (string, bool, error) {
 	if !ok {
 		return "", false, fmt.Errorf("pack tin.algorithm: unknown algorithm")
 	}
+	if serial < cfg.MinSerial || serial > cfg.MaxSerial {
+		return "", false, ErrSerialOutOfRange
+	}
 	body := fmt.Sprintf("%0*d", cfg.SerialDigits, serial)
+	if len(body) != cfg.SerialDigits {
+		return "", false, fmt.Errorf("pack tin.serialDigits: serial exceeds configured width")
+	}
 	switch cfg.Algorithm {
 	case AlgorithmMod11:
 		sum := 0
@@ -49,7 +113,11 @@ func issueSerial(serial int64, cfg TIN) (string, bool, error) {
 	case AlgorithmLuhn:
 		return body + strconv.Itoa(luhnCheckDigit(body)), false, nil
 	case AlgorithmMod97:
-		check := 98 - int(serial*100%97)
+		var remainder int64
+		for i := 0; i < len(body); i++ {
+			remainder = (remainder*10 + int64(body[i]-'0')) % 97
+		}
+		check := 98 - int(remainder*100%97)
 		return body + fmt.Sprintf("%02d", check), false, nil
 	default:
 		return "", false, fmt.Errorf("pack tin.algorithm: unknown algorithm")
@@ -133,50 +201,90 @@ func luhnValid(s string) bool {
 }
 
 // checkChecksum proves the configured algorithm admits serials and detects a
-// single substitution, as the startup gate requires.
+// single substitution, as the startup gate requires. It checks the range edges
+// and every digit position, including check digits.
 func checkChecksum(cfg TIN) error {
-	serial, found := firstUsableSerial(cfg)
+	first, found := firstUsableSerial(cfg)
 	if !found {
-		return fmt.Errorf("pack tin: algorithm admits no serials")
+		return invalid("tin.algorithm", "algorithm admits no serials")
 	}
 
-	issued, _, err := issueSerial(serial, cfg)
-	if err != nil {
-		return err
+	samples := []int64{first}
+	if last, ok := lastUsableSerial(cfg); ok && last != first {
+		samples = append(samples, last)
 	}
-	if !ValidTIN(issued, cfg) {
-		return fmt.Errorf("pack tin: issued value fails validation")
+	for _, serial := range samples {
+		issued, skipped, err := issueSerial(serial, cfg)
+		if err != nil {
+			return err
+		}
+		if skipped {
+			continue
+		}
+		if !ValidTIN(issued, cfg) {
+			return invalid("tin.algorithm", "issued value fails validation")
+		}
+		if err := checkSubstitutions(issued, cfg); err != nil {
+			return err
+		}
 	}
+	return nil
+}
 
-	// Replace one body digit at a time; every result must fail validation.
-	body := []byte(issued)
-	for i := 0; i < cfg.SerialDigits; i++ {
-		original := body[i]
-		replacement := byte('0')
-		if original == '0' {
-			replacement = '1'
+// checkSubstitutions proves no single digit replacement in issued still
+// validates under cfg.
+func checkSubstitutions(issued string, cfg TIN) error {
+	for position := 0; position < len(issued); position++ {
+		for digit := '0'; digit <= '9'; digit++ {
+			if issued[position] == byte(digit) {
+				continue
+			}
+			changed := []byte(issued)
+			changed[position] = byte(digit)
+			if ValidTIN(string(changed), cfg) {
+				setting := "tin.algorithm"
+				if cfg.Algorithm == AlgorithmMod11 {
+					setting = "tin.weights"
+				}
+				return invalid(setting, "checksum misses a single substitution")
+			}
 		}
-		body[i] = replacement
-		if ValidTIN(string(body), cfg) {
-			return fmt.Errorf("pack tin: checksum misses a single substitution")
-		}
-		body[i] = original
 	}
 	return nil
 }
 
 func firstUsableSerial(cfg TIN) (int64, bool) {
-	for serial := cfg.MinSerial; serial <= cfg.MaxSerial && serial <= cfg.MinSerial+100; serial++ {
+	serial := cfg.MinSerial
+	for attempts := 0; attempts < 100 && serial <= cfg.MaxSerial; attempts++ {
 		issued, skipped, err := issueSerial(serial, cfg)
 		if err != nil {
 			return 0, false
 		}
-		if skipped {
-			continue
-		}
-		if ValidTIN(issued, cfg) {
+		if !skipped && ValidTIN(issued, cfg) {
 			return serial, true
 		}
+		if serial == cfg.MaxSerial {
+			break
+		}
+		serial++
+	}
+	return 0, false
+}
+
+func lastUsableSerial(cfg TIN) (int64, bool) {
+	serial := cfg.MaxSerial
+	for attempts := 0; attempts < 100 && serial >= cfg.MinSerial; attempts++ {
+		issued, skipped, err := issueSerial(serial, cfg)
+		if err != nil {
+			return 0, false
+		}
+		if !skipped && ValidTIN(issued, cfg) {
+			return serial, true
+		}
+		if serial == cfg.MinSerial {
+			break
+		}
+		serial--
 	}
 	return 0, false
 }

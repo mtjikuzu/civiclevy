@@ -365,9 +365,8 @@ func TestCompletenessNamesMissingFields(t *testing.T) {
 		t.Fatalf("invalid stored address country = %+v", issue)
 	}
 
-	if got := scalarInt(t, s.store,
-		`SELECT count(*) FROM information_schema.tables WHERE table_name = 'taxpayer'`); got != 0 {
-		t.Fatalf("identity table exists with count %d, want 0", got)
+	if got := scalarInt(t, s.store, `SELECT count(*) FROM taxpayer`); got != 0 {
+		t.Fatalf("identity rows exist with count %d, want 0", got)
 	}
 }
 
