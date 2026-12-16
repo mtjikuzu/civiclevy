@@ -119,3 +119,40 @@ func TestReadyzWhenReady(t *testing.T) {
 		t.Fatalf("GET /readyz status field = %q, want %q", body["status"], "ready")
 	}
 }
+
+func TestHealthzAndReadyzMethodNotAllowed(t *testing.T) {
+	h := newTestHandler(t, ReadinessFunc(func(context.Context) error { return nil }))
+
+	for _, path := range []string{"/healthz", "/readyz"} {
+		req := httptest.NewRequest(http.MethodPost, path, nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("POST %s status = %d, want %d", path, rec.Code, http.StatusMethodNotAllowed)
+		}
+		allow := rec.Header().Get("Allow")
+		if !strings.Contains(allow, http.MethodGet) || !strings.Contains(allow, http.MethodHead) {
+			t.Fatalf("POST %s Allow = %q, want GET and HEAD", path, allow)
+		}
+	}
+}
+
+func TestWriteErrorProducesSafeJSON(t *testing.T) {
+	rec := httptest.NewRecorder()
+	writeError(rec, http.StatusServiceUnavailable, "service is not ready")
+
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("writeError status = %d, want %d", rec.Code, http.StatusServiceUnavailable)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
+		t.Fatalf("writeError Content-Type = %q, want application/json", ct)
+	}
+	body := decodeBody(t, rec)
+	if body["status"] != "error" {
+		t.Fatalf("writeError status field = %q, want error", body["status"])
+	}
+	if body["message"] != "service is not ready" {
+		t.Fatalf("writeError message field = %q, want service is not ready", body["message"])
+	}
+}
