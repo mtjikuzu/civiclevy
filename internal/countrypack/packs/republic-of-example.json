@@ -1,0 +1,262 @@
+{
+  "name": "Republic of Example",
+  "edition": "EXAMPLE-1",
+  "validFrom": "2026-01-01",
+  "validUntil": "2035-12-31",
+  "timezone": "UTC",
+  "calendar": "gregorian",
+  "currency": "example",
+  "fractionalDigits": 2,
+  "rounding": "half_up",
+  "defaultLanguage": "en",
+  "languages": [
+    { "code": "en", "label": "English" }
+  ],
+  "jurisdictions": [
+    {
+      "code": "HOME",
+      "name": "Home",
+      "countryCode": "",
+      "subdivisions": [
+        { "code": "NORTH", "name": "North" },
+        { "code": "SOUTH", "name": "South" }
+      ]
+    },
+    {
+      "code": "AWAY",
+      "name": "Away",
+      "countryCode": "",
+      "subdivisions": []
+    }
+  ],
+  "offices": [
+    { "code": "A", "name": "Office A" },
+    { "code": "B", "name": "Office B" }
+  ],
+  "routing": {
+    "default": "A",
+    "homeSouth": "B"
+  },
+  "roles": [
+    { "code": "applicant", "label": "Applicant" },
+    { "code": "maker", "label": "Maker" },
+    { "code": "checker", "label": "Checker" },
+    { "code": "auditor", "label": "Auditor" },
+    { "code": "service", "label": "Service" }
+  ],
+  "identity": {
+    "documentKinds": [
+      {
+        "code": "card",
+        "label": "Identity card",
+        "format": { "segments": [ { "kind": "digits", "length": 9 } ] },
+        "issuers": [ "HOME" ],
+        "requiresExpiry": false
+      },
+      {
+        "code": "passport",
+        "label": "Passport",
+        "format": { "segments": [ { "kind": "letters", "length": 2 }, { "kind": "digits", "length": 6 } ] },
+        "issuers": [ "HOME", "AWAY" ],
+        "requiresExpiry": true
+      }
+    ],
+    "evidenceToken": { "minLength": 8, "maxLength": 32 },
+    "companyNumber": { "segments": [ { "kind": "digits", "length": 8 } ] },
+    "bankToken": { "segments": [ { "kind": "alnum", "length": 12 } ] }
+  },
+  "legalForms": [
+    { "code": "company", "label": "Company", "iso20275": "", "issuers": [ "HOME", "AWAY" ] },
+    { "code": "cooperative", "label": "Cooperative", "iso20275": "", "issuers": [ "HOME", "AWAY" ] }
+  ],
+  "sectors": [
+    { "code": "4690", "label": "General wholesale" },
+    { "code": "6201", "label": "Programming" }
+  ],
+  "addressFormats": {
+    "HOME": {
+      "requireRegion": true,
+      "postcode": { "kind": "digits", "length": 5, "maxLength": 0 }
+    },
+    "AWAY": {
+      "requireRegion": false,
+      "postcode": { "kind": "alnum", "length": 0, "maxLength": 12 }
+    }
+  },
+  "contact": {
+    "requireEmailOrPhone": true,
+    "phone": { "prefix": "+", "minDigits": 8, "maxDigits": 15 }
+  },
+  "tin": {
+    "serialDigits": 8,
+    "minSerial": 1,
+    "maxSerial": 99999999,
+    "algorithm": "mod11",
+    "weights": [ 9, 8, 7, 6, 5, 4, 3, 2 ]
+  },
+  "nameComparison": {
+    "minLengthForEdit": 5
+  },
+  "pass": {
+    "prefix": "TEMP",
+    "serialDigits": 8,
+    "validDays": 30
+  },
+  "scheduling": {
+    "dailyRunAt": "01:00",
+    "dormancyDays": 365,
+    "catchUpOnStartup": true
+  },
+  "taxes": {
+    "startHorizonDays": 90,
+    "types": [
+      { "code": "income_tax", "label": "Income tax" },
+      { "code": "vat", "label": "VAT" },
+      { "code": "paye", "label": "PAYE" },
+      { "code": "customs_excise", "label": "Customs/excise" }
+    ],
+    "vat": {
+      "edition": "Simple VAT 1",
+      "rate": 10,
+      "voluntaryFrom": "100000.00",
+      "directFrom": "500000.00",
+      "dueDay": 20
+    }
+  },
+  "sizes": {
+    "turnover": [
+      { "level": "small", "from": "100000.00" },
+      { "level": "medium", "from": "1000000.00" },
+      { "level": "large", "from": "10000000.00" }
+    ],
+    "importerMinimum": "small",
+    "sector4690Minimum": "medium"
+  },
+  "serviceGroups": {
+    "hnwiAssetThreshold": "5000000.00"
+  },
+  "checks": {
+    "timeoutSeconds": 2,
+    "attemptsPerCycle": 3,
+    "retryDelaySeconds": [ 60, 300 ]
+  },
+  "risk": {
+    "newImporterWindowDays": 90,
+    "refundFlagThreshold": "50000.00",
+    "shellAgeDays": 30
+  },
+  "delivery": {
+    "retryDelaySeconds": [ 60, 300 ],
+    "repeatDelaySeconds": 1800
+  },
+  "grants": [
+    {
+      "instrument": "Example 1",
+      "recipient": "civil",
+      "purpose": "verify individual",
+      "validFrom": "2026-01-01",
+      "validUntil": "2036-01-01",
+      "fields": [ "issuer", "document_kind", "document_number", "official_name", "birth_date" ],
+      "enabled": true
+    },
+    {
+      "instrument": "Example 2",
+      "recipient": "company",
+      "purpose": "verify organisation",
+      "validFrom": "2026-01-01",
+      "validUntil": "2036-01-01",
+      "fields": [ "incorporation_country", "company_number", "registered_name", "incorporation_date" ],
+      "enabled": true
+    },
+    {
+      "instrument": "Example 3",
+      "recipient": "bank",
+      "purpose": "validate ownership",
+      "validFrom": "2026-01-01",
+      "validUntil": "2036-01-01",
+      "fields": [ "bank_token", "subject_evidence_token" ],
+      "enabled": true
+    },
+    {
+      "instrument": "Example 4",
+      "recipient": "customs",
+      "purpose": "trader enquiry",
+      "validFrom": "2026-01-01",
+      "validUntil": "2036-01-01",
+      "fields": [ "trader_id", "identifier_kind", "issuer", "official_display_name", "import_role", "export_role", "eligibility", "pass_end", "review_indication", "successor_trader_id" ],
+      "enabled": true
+    },
+    {
+      "instrument": "Example 5",
+      "recipient": "single_window",
+      "purpose": "trader enquiry",
+      "validFrom": "2026-01-01",
+      "validUntil": "2036-01-01",
+      "fields": [ "trader_id", "identifier_kind", "issuer", "eligibility", "pass_end", "review_indication" ],
+      "enabled": true
+    },
+    {
+      "instrument": "Example 6",
+      "recipient": "risk",
+      "purpose": "registration review",
+      "validFrom": "2026-01-01",
+      "validUntil": "2036-01-01",
+      "fields": [ "event_reference", "trader_id", "review_reasons", "assessment_time", "revision" ],
+      "enabled": true
+    },
+    {
+      "instrument": "Example 7",
+      "recipient": "public",
+      "purpose": "TIN validity",
+      "validFrom": "2026-01-01",
+      "validUntil": "2036-01-01",
+      "fields": [ "tin", "active_indication", "vat_registration_indication", "public_display_name", "answer_time", "consultation_reference" ],
+      "enabled": true
+    }
+  ],
+  "mandates": {
+    "maxAcceptedPerRepresentative": 50,
+    "maxValidDays": 365,
+    "actions": [ "read_profile", "read_history", "propose_profile_amendment", "request_tax_type", "withdraw_pending_request", "file_vat_return" ],
+    "kinds": [
+      {
+        "code": "tax_practitioner",
+        "label": "Tax practitioner",
+        "actions": [ "read_profile", "read_history", "propose_profile_amendment", "request_tax_type", "withdraw_pending_request", "file_vat_return" ],
+        "licenceFormat": "PR-######",
+        "organisationOnly": false,
+        "representativeIndividual": false
+      },
+      {
+        "code": "customs_broker",
+        "label": "Customs broker",
+        "actions": [ "read_profile", "read_history", "request_tax_type" ],
+        "licenceFormat": "CB-######",
+        "organisationOnly": false,
+        "representativeIndividual": false
+      },
+      {
+        "code": "corporate_officer",
+        "label": "Corporate officer",
+        "actions": [ "read_profile", "read_history", "propose_profile_amendment", "request_tax_type", "withdraw_pending_request" ],
+        "licenceFormat": "",
+        "organisationOnly": true,
+        "representativeIndividual": true
+      }
+    ]
+  },
+  "controllingPersons": {
+    "thresholdPercent": 25,
+    "bases": [ "ownership", "voting_rights", "other_control" ]
+  },
+  "publicLookup": {
+    "enabled": true,
+    "perClientPerMinute": 30,
+    "overallPerMinute": 600,
+    "basis": "Example 7"
+  },
+  "lifecycle": {
+    "liquidation": true,
+    "merger": true
+  }
+}

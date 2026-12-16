@@ -34,6 +34,23 @@ type Server struct {
 	clock  clock.Clock
 	ready  ReadinessChecker
 	logger *slog.Logger
+	routes []route
+}
+
+// route is an additional business route mounted behind authentication.
+type route struct {
+	pattern string
+	handler http.Handler
+}
+
+// Option configures a Server during assembly.
+type Option func(*Server)
+
+// WithRoute mounts handler at pattern on the authenticated business mux.
+func WithRoute(pattern string, handler http.Handler) Option {
+	return func(s *Server) {
+		s.routes = append(s.routes, route{pattern: pattern, handler: handler})
+	}
 }
 
 const (
@@ -48,13 +65,19 @@ const requestIDHeader = "X-Request-Id"
 // New builds the HTTP handler. Public health and readiness routes stay
 // unauthenticated; every other route resolves a principal through resolver
 // and carries a request id in its context and logs.
-func New(c clock.Clock, ready ReadinessChecker, logger *slog.Logger, resolver auth.Resolver) http.Handler {
+func New(c clock.Clock, ready ReadinessChecker, logger *slog.Logger, resolver auth.Resolver, opts ...Option) http.Handler {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	s := &Server{clock: c, ready: ready, logger: logger}
+	for _, opt := range opts {
+		opt(s)
+	}
 
 	business := http.NewServeMux()
+	for _, r := range s.routes {
+		business.Handle(r.pattern, r.handler)
+	}
 	business.HandleFunc("/", s.handleNotFound)
 
 	protected := principalLogger(business)
