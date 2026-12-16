@@ -26,7 +26,7 @@ func integrationURL(t *testing.T) string {
 		t.Skip("CIVICLEVY_TEST_DATABASE_URL not set")
 	}
 
-	ctx := context.Background()
+	ctx := t.Context()
 	name := "civiclevy_test_" + strings.ToLower(strings.ReplaceAll(t.Name(), "/", "_"))
 
 	admin, err := pgx.Connect(ctx, base)
@@ -62,7 +62,7 @@ func integrationURL(t *testing.T) string {
 
 func newTestStore(t *testing.T, url string) *Store {
 	t.Helper()
-	s, err := New(context.Background(), url)
+	s, err := New(t.Context(), url)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -73,7 +73,7 @@ func newTestStore(t *testing.T, url string) *Store {
 func TestInitTwiceLeavesSameSchemaVersion(t *testing.T) {
 	t.Parallel()
 	s := newTestStore(t, integrationURL(t))
-	ctx := context.Background()
+	ctx := t.Context()
 
 	if err := s.Init(ctx); err != nil {
 		t.Fatalf("first Init: %v", err)
@@ -102,7 +102,7 @@ func TestInitTwiceLeavesSameSchemaVersion(t *testing.T) {
 func TestFailedTransactionLeavesNoRows(t *testing.T) {
 	t.Parallel()
 	s := newTestStore(t, integrationURL(t))
-	ctx := context.Background()
+	ctx := t.Context()
 
 	if err := s.Init(ctx); err != nil {
 		t.Fatalf("Init: %v", err)
@@ -126,7 +126,7 @@ func TestFailedTransactionLeavesNoRows(t *testing.T) {
 func TestRecordWriteCommits(t *testing.T) {
 	t.Parallel()
 	s := newTestStore(t, integrationURL(t))
-	ctx := context.Background()
+	ctx := t.Context()
 
 	if err := s.Init(ctx); err != nil {
 		t.Fatalf("Init: %v", err)
@@ -152,7 +152,7 @@ func TestRecordWriteCommits(t *testing.T) {
 func TestReadinessAfterMigrationsOnly(t *testing.T) {
 	t.Parallel()
 	s := newTestStore(t, integrationURL(t))
-	ctx := context.Background()
+	ctx := t.Context()
 
 	if err := s.Ready(ctx); err == nil {
 		t.Fatal("Ready before migrations = nil, want error")
@@ -169,7 +169,7 @@ func TestReadinessAfterMigrationsOnly(t *testing.T) {
 
 func TestNewInvalidURL(t *testing.T) {
 	t.Parallel()
-	if _, err := New(context.Background(), "://not-a-url"); err == nil {
+	if _, err := New(t.Context(), "://not-a-url"); err == nil {
 		t.Fatal("New with invalid URL = nil, want error")
 	}
 }
@@ -196,7 +196,7 @@ func closedPortURL(t *testing.T) string {
 func TestUnreachableDatabase(t *testing.T) {
 	t.Parallel()
 	s := newTestStore(t, closedPortURL(t))
-	ctx := context.Background()
+	ctx := t.Context()
 
 	if err := s.Ready(ctx); err == nil {
 		t.Fatal("Ready against closed port = nil, want error")
@@ -209,7 +209,7 @@ func TestUnreachableDatabase(t *testing.T) {
 func TestReadyWhenSchemaBehind(t *testing.T) {
 	t.Parallel()
 	s := newTestStore(t, integrationURL(t))
-	ctx := context.Background()
+	ctx := t.Context()
 
 	if err := s.Init(ctx); err != nil {
 		t.Fatalf("Init: %v", err)
@@ -226,7 +226,7 @@ func TestReadyWhenSchemaBehind(t *testing.T) {
 func TestReadyWhenSchemaAhead(t *testing.T) {
 	t.Parallel()
 	s := newTestStore(t, integrationURL(t))
-	ctx := context.Background()
+	ctx := t.Context()
 
 	if err := s.Init(ctx); err != nil {
 		t.Fatalf("Init: %v", err)
@@ -254,12 +254,12 @@ DROP TABLE partial_probe;
 `)},
 	}
 
-	s, err := New(context.Background(), integrationURL(t), WithMigrations(broken))
+	s, err := New(t.Context(), integrationURL(t), WithMigrations(broken))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
 	t.Cleanup(s.Close)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	if err := s.Init(ctx); err == nil {
 		t.Fatal("Init with broken migration = nil, want error")
@@ -287,7 +287,7 @@ DROP TABLE partial_probe;
 func TestNewWithNoMigrations(t *testing.T) {
 	t.Parallel()
 	empty := fstest.MapFS{}
-	if _, err := New(context.Background(), integrationURL(t), WithMigrations(empty)); err == nil {
+	if _, err := New(t.Context(), integrationURL(t), WithMigrations(empty)); err == nil {
 		t.Fatal("New with empty migrations = nil, want error")
 	}
 }
@@ -295,7 +295,7 @@ func TestNewWithNoMigrations(t *testing.T) {
 func TestClosedPoolWriteAndCountErrors(t *testing.T) {
 	t.Parallel()
 	s := newTestStore(t, integrationURL(t))
-	ctx := context.Background()
+	ctx := t.Context()
 
 	if err := s.Init(ctx); err != nil {
 		t.Fatalf("Init: %v", err)
@@ -308,5 +308,122 @@ func TestClosedPoolWriteAndCountErrors(t *testing.T) {
 	}
 	if _, err := s.CountRows(ctx); err == nil {
 		t.Fatal("CountRows after pool close = nil, want error")
+	}
+}
+
+func TestWithTxCommits(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t, integrationURL(t))
+	ctx := t.Context()
+	if err := s.Init(ctx); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+
+	err := s.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, "INSERT INTO technical_write_probe (note) VALUES ('withtx-committed')")
+		return err
+	})
+	if err != nil {
+		t.Fatalf("WithTx = %v, want nil", err)
+	}
+
+	n, err := s.CountRows(ctx)
+	if err != nil {
+		t.Fatalf("CountRows: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("rows after commit = %d, want 1", n)
+	}
+}
+
+func TestWithTxRollsBackOnError(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t, integrationURL(t))
+	ctx := t.Context()
+	if err := s.Init(ctx); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+
+	err := s.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "INSERT INTO technical_write_probe (note) VALUES ('withtx-rolled-back')"); err != nil {
+			return err
+		}
+		return errors.New("injected failure")
+	})
+	if err == nil {
+		t.Fatal("WithTx = nil, want error")
+	}
+
+	n, err := s.CountRows(ctx)
+	if err != nil {
+		t.Fatalf("CountRows: %v", err)
+	}
+	if n != 0 {
+		t.Fatalf("rows after rollback = %d, want 0", n)
+	}
+}
+
+func TestWithTxRollsBackOnPanic(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t, integrationURL(t))
+	ctx := t.Context()
+	if err := s.Init(ctx); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+
+	func() {
+		defer func() {
+			if rec := recover(); rec == nil {
+				t.Error("WithTx panic was swallowed, want it re-panicked")
+			}
+		}()
+		_ = s.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, "INSERT INTO technical_write_probe (note) VALUES ('withtx-panic')"); err != nil {
+				return err
+			}
+			panic("boom")
+		})
+	}()
+
+	n, err := s.CountRows(ctx)
+	if err != nil {
+		t.Fatalf("CountRows: %v", err)
+	}
+	if n != 0 {
+		t.Fatalf("rows after panic = %d, want 0", n)
+	}
+}
+
+func TestStoreSatisfiesDBTX(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t, integrationURL(t))
+	ctx := t.Context()
+	if err := s.Init(ctx); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+
+	var db DBTX = s
+	if _, err := db.Exec(ctx, "INSERT INTO technical_write_probe (note) VALUES ('dbtx')"); err != nil {
+		t.Fatalf("DBTX.Exec: %v", err)
+	}
+
+	var note string
+	if err := db.QueryRow(ctx, "SELECT note FROM technical_write_probe LIMIT 1").Scan(&note); err != nil {
+		t.Fatalf("DBTX.QueryRow: %v", err)
+	}
+	if note != "dbtx" {
+		t.Fatalf("note = %q, want dbtx", note)
+	}
+
+	rows, err := db.Query(ctx, "SELECT note FROM technical_write_probe")
+	if err != nil {
+		t.Fatalf("DBTX.Query: %v", err)
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		t.Fatal("DBTX.Query returned no rows")
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("DBTX.Query rows: %v", err)
 	}
 }

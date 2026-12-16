@@ -1,14 +1,18 @@
-// Package server exposes the CivicLevy HTTP surface: liveness, readiness and
-// safe, predictable errors.
+// Package server assembles the CivicLevy HTTP surface: liveness, readiness,
+// request-id propagation, principal attachment and safe RFC 9457 errors.
 package server
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"log/slog"
 	"net/http"
 	"time"
 
+	"github.com/mtjikuzu/civiclevy/internal/api"
+	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 )
 
@@ -33,30 +37,41 @@ type Server struct {
 }
 
 const (
-	statusKey  = "status"
-	timeKey    = "time"
-	messageKey = "message"
+	statusKey = "status"
+	timeKey   = "time"
 )
 
-// New builds the HTTP handler for the given clock and readiness probe.
-func New(c clock.Clock, ready ReadinessChecker, logger *slog.Logger) http.Handler {
+// requestIDHeader carries the request correlation id into and out of the
+// service.
+const requestIDHeader = "X-Request-Id"
+
+// New builds the HTTP handler. Public health and readiness routes stay
+// unauthenticated; every other route resolves a principal through resolver
+// and carries a request id in its context and logs.
+func New(c clock.Clock, ready ReadinessChecker, logger *slog.Logger, resolver auth.Resolver) http.Handler {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	s := &Server{clock: c, ready: ready, logger: logger}
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("/healthz", s.handleHealthz)
-	mux.HandleFunc("/readyz", s.handleReadyz)
-	mux.HandleFunc("/", s.handleNotFound)
+	business := http.NewServeMux()
+	business.HandleFunc("/", s.handleNotFound)
 
-	return recoverer(logger)(mux)
+	protected := principalLogger(business)
+	protected = auth.Middleware(resolver)(protected)
+	protected = requestID(logger)(protected)
+
+	root := http.NewServeMux()
+	root.HandleFunc("/healthz", s.handleHealthz)
+	root.HandleFunc("/readyz", s.handleReadyz)
+	root.Handle("/", protected)
+
+	return recoverer(logger)(root)
 }
 
 func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		w.Header().Set("Allow", "GET, HEAD")
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		s.methodNotAllowed(w, r, "GET, HEAD")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{
@@ -67,15 +82,16 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		w.Header().Set("Allow", "GET, HEAD")
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		s.methodNotAllowed(w, r, "GET, HEAD")
 		return
 	}
 	if err := s.ready.Ready(r.Context()); err != nil {
 		s.logger.ErrorContext(r.Context(), "readiness check failed", slog.Any("error", err))
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{
-			statusKey:  "unavailable",
-			messageKey: "service is not ready",
+		api.WriteProblem(w, r, api.Problem{
+			Type:   api.TypeBlank,
+			Title:  http.StatusText(http.StatusServiceUnavailable),
+			Status: http.StatusServiceUnavailable,
+			Detail: "service is not ready",
 		})
 		return
 	}
@@ -84,11 +100,88 @@ func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) handleNotFound(w http.ResponseWriter, _ *http.Request) {
-	writeError(w, http.StatusNotFound, "not found")
+func (s *Server) handleNotFound(w http.ResponseWriter, r *http.Request) {
+	api.WriteProblem(w, r, api.Problem{
+		Type:     api.TypeBlank,
+		Title:    http.StatusText(http.StatusNotFound),
+		Status:   http.StatusNotFound,
+		Detail:   "not found",
+		Instance: api.RequestID(r.Context()),
+	})
 }
 
-// recoverer converts any handler panic into a safe JSON 500.
+func (s *Server) methodNotAllowed(w http.ResponseWriter, r *http.Request, allow string) {
+	w.Header().Set("Allow", allow)
+	api.WriteProblem(w, r, api.Problem{
+		Type:     api.TypeBlank,
+		Title:    http.StatusText(http.StatusMethodNotAllowed),
+		Status:   http.StatusMethodNotAllowed,
+		Detail:   "method not allowed",
+		Instance: api.RequestID(r.Context()),
+	})
+}
+
+// requestID accepts a safe incoming X-Request-Id or generates one, echoes it,
+// and attaches the request id to the context and slog logger.
+func requestID(logger *slog.Logger) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			id := r.Header.Get(requestIDHeader)
+			if !safeRequestID(id) {
+				id = newRequestID()
+			}
+			w.Header().Set(requestIDHeader, id)
+
+			ctx := api.WithRequestID(r.Context(), id)
+			l := logger.With(slog.String("request_id", id))
+			ctx = api.WithLogger(ctx, l)
+
+			next.ServeHTTP(w, r.WithContext(ctx))
+		})
+	}
+}
+
+// principalLogger attaches the resolved principal's actor and office to the
+// request-scoped logger. It runs inside auth so the principal is present.
+func principalLogger(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if p, ok := auth.PrincipalFrom(r.Context()); ok {
+			l := api.LoggerFrom(r.Context()).With(
+				slog.String("actor", p.ID.String()),
+				slog.String("office", string(p.Office)),
+			)
+			r = r.WithContext(api.WithLogger(r.Context(), l))
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func safeRequestID(id string) bool {
+	if id == "" || len(id) > 128 {
+		return false
+	}
+	for _, c := range id {
+		switch {
+		case c >= 'a' && c <= 'z':
+		case c >= 'A' && c <= 'Z':
+		case c >= '0' && c <= '9':
+		case c == '-' || c == '_' || c == '.':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func newRequestID() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "req-fallback"
+	}
+	return hex.EncodeToString(b[:])
+}
+
+// recoverer converts any handler panic into a safe JSON 500 problem.
 func recoverer(logger *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -99,7 +192,13 @@ func recoverer(logger *slog.Logger) func(http.Handler) http.Handler {
 						slog.String("method", r.Method),
 						slog.String("path", r.URL.Path),
 						slog.Any("panic", rec))
-					writeError(w, http.StatusInternalServerError, "internal server error")
+					api.WriteProblem(w, r, api.Problem{
+						Type:     api.TypeBlank,
+						Title:    http.StatusText(http.StatusInternalServerError),
+						Status:   http.StatusInternalServerError,
+						Detail:   "internal server error",
+						Instance: api.RequestID(ctx),
+					})
 				}
 			}(ctx)
 			next.ServeHTTP(w, r)
@@ -111,11 +210,4 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(body)
-}
-
-func writeError(w http.ResponseWriter, status int, message string) {
-	writeJSON(w, status, map[string]string{
-		statusKey:  "error",
-		messageKey: message,
-	})
 }

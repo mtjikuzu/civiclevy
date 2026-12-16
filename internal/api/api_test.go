@@ -1,0 +1,213 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+)
+
+func TestWriteProblemFull(t *testing.T) {
+	t.Parallel()
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/x", http.NoBody)
+
+	WriteProblem(rec, req, Problem{
+		Type:     "https://example.test/probs/validation",
+		Title:    "Validation failed",
+		Status:   http.StatusUnprocessableEntity,
+		Detail:   "safe detail",
+		Instance: "req-1",
+		Errors: []FieldError{
+			{Pointer: "/applicant/national_id", Reason: "tin_invalid", Detail: "not a TIN"},
+		},
+	})
+
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusUnprocessableEntity)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != ProblemMediaType {
+		t.Fatalf("Content-Type = %q, want %q", ct, ProblemMediaType)
+	}
+
+	var body Problem
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode body %q: %v", rec.Body.String(), err)
+	}
+	if body.Type != "https://example.test/probs/validation" {
+		t.Fatalf("type = %q", body.Type)
+	}
+	if body.Title != "Validation failed" {
+		t.Fatalf("title = %q", body.Title)
+	}
+	if body.Status != http.StatusUnprocessableEntity {
+		t.Fatalf("status field = %d", body.Status)
+	}
+	if len(body.Errors) != 1 || body.Errors[0].Pointer != "/applicant/national_id" {
+		t.Fatalf("errors = %#v", body.Errors)
+	}
+}
+
+func TestWriteProblemDefaultsAndOmissions(t *testing.T) {
+	t.Parallel()
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/x", http.NoBody)
+
+	WriteProblem(rec, req, Problem{Status: http.StatusNotFound})
+
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if body := rec.Body.String(); body != "{\"type\":\"about:blank\",\"title\":\"Not Found\",\"status\":404}\n" {
+		t.Fatalf("body = %q, want defaults with no detail/instance/errors", body)
+	}
+}
+
+func TestWriteProblemHEADWritesNoBody(t *testing.T) {
+	t.Parallel()
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodHead, "/x", http.NoBody)
+
+	WriteProblem(rec, req, Problem{Status: http.StatusNotFound})
+
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if rec.Body.Len() != 0 {
+		t.Fatalf("HEAD body = %q, want empty", rec.Body.String())
+	}
+}
+
+func TestStatusMapping(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		err  error
+		want int
+	}{
+		{name: "nil", err: nil, want: http.StatusOK},
+		{name: "bad request", err: domain.ErrBadRequest, want: http.StatusBadRequest},
+		{name: "unauthorized", err: domain.ErrUnauthorized, want: http.StatusUnauthorized},
+		{name: "forbidden", err: domain.ErrForbidden, want: http.StatusForbidden},
+		{name: "not found", err: domain.ErrNotFound, want: http.StatusNotFound},
+		{name: "conflict", err: domain.ErrConflict, want: http.StatusConflict},
+		{name: "invalid", err: domain.NewError(domain.CodeInvalid, "bad tin"), want: http.StatusUnprocessableEntity},
+		{name: "unavailable", err: domain.ErrUnavailable, want: http.StatusServiceUnavailable},
+		{name: "wrapped conflict", err: errors.Join(errors.New("ctx"), domain.ErrConflict), want: http.StatusConflict},
+		{name: "body too large", err: ErrBodyTooLarge, want: http.StatusRequestEntityTooLarge},
+		{name: "bad json", err: ErrBadJSON, want: http.StatusBadRequest},
+		{name: "multiple values", err: ErrMultipleJSONValues, want: http.StatusBadRequest},
+		{name: "unknown", err: errors.New("boom"), want: http.StatusInternalServerError},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := Status(tt.err); got != tt.want {
+				t.Fatalf("Status(%v) = %d, want %d", tt.err, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestDecodeJSONValid(t *testing.T) {
+	t.Parallel()
+	var got struct {
+		Name string `json:"name"`
+	}
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/x",
+		strings.NewReader(`{"name":"Example"}`))
+
+	if err := DecodeJSON(req, &got); err != nil {
+		t.Fatalf("DecodeJSON = %v, want nil", err)
+	}
+	if got.Name != "Example" {
+		t.Fatalf("Name = %q, want Example", got.Name)
+	}
+}
+
+func TestDecodeJSONUnknownFieldRejected(t *testing.T) {
+	t.Parallel()
+	var got struct {
+		Name string `json:"name"`
+	}
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/x",
+		strings.NewReader(`{"name":"x","secret":"leak"}`))
+
+	err := DecodeJSON(req, &got)
+	if !errors.Is(err, ErrBadJSON) {
+		t.Fatalf("DecodeJSON = %v, want ErrBadJSON", err)
+	}
+}
+
+func TestDecodeJSONSingleObjectOnly(t *testing.T) {
+	t.Parallel()
+	var got struct {
+		Name string `json:"name"`
+	}
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/x",
+		strings.NewReader(`{"name":"x"}{"name":"y"}`))
+
+	err := DecodeJSON(req, &got)
+	if !errors.Is(err, ErrMultipleJSONValues) {
+		t.Fatalf("DecodeJSON = %v, want ErrMultipleJSONValues", err)
+	}
+}
+
+func TestDecodeJSONMalformedAndEmpty(t *testing.T) {
+	t.Parallel()
+	for _, body := range []string{``, `{`, `not json`} {
+		var got struct {
+			Name string `json:"name"`
+		}
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/x", strings.NewReader(body))
+		err := DecodeJSON(req, &got)
+		if !errors.Is(err, ErrBadJSON) {
+			t.Fatalf("DecodeJSON(%q) = %v, want ErrBadJSON", body, err)
+		}
+	}
+}
+
+func TestDecodeJSONBodyTooLarge(t *testing.T) {
+	t.Parallel()
+	var got struct {
+		Name string `json:"name"`
+	}
+	body := `{"name":"` + strings.Repeat("x", MaxRequestBytes) + `"}`
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/x", strings.NewReader(body))
+
+	err := DecodeJSON(req, &got)
+	if !errors.Is(err, ErrBodyTooLarge) {
+		t.Fatalf("DecodeJSON = %v, want ErrBodyTooLarge", err)
+	}
+}
+
+func TestRequestIDContextRoundTrip(t *testing.T) {
+	t.Parallel()
+	ctx := WithRequestID(t.Context(), "abc-123")
+	if got := RequestID(ctx); got != "abc-123" {
+		t.Fatalf("RequestID = %q, want abc-123", got)
+	}
+	if got := RequestID(t.Context()); got != "" {
+		t.Fatalf("RequestID without value = %q, want empty", got)
+	}
+}
+
+func TestLoggerContextRoundTrip(t *testing.T) {
+	t.Parallel()
+	l := slog.New(slog.DiscardHandler)
+	ctx := WithLogger(t.Context(), l)
+	if got := LoggerFrom(ctx); got != l {
+		t.Fatalf("LoggerFrom returned a different logger")
+	}
+	if got := LoggerFrom(context.Background()); got == nil {
+		t.Fatal("LoggerFrom without value = nil, want slog.Default")
+	}
+}
