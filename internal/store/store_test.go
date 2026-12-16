@@ -2,10 +2,13 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -104,16 +107,10 @@ func TestFailedTransactionLeavesNoRows(t *testing.T) {
 		t.Fatalf("Init: %v", err)
 	}
 
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		t.Fatalf("Begin: %v", err)
-	}
-	if _, err := tx.Exec(ctx, "INSERT INTO technical_write_probe (note) VALUES ($1)", "rolled-back"); err != nil {
-		_ = tx.Rollback(ctx)
-		t.Fatalf("insert probe row: %v", err)
-	}
-	if err := tx.Rollback(ctx); err != nil {
-		t.Fatalf("Rollback: %v", err)
+	if _, err := s.recordWrite(ctx, "rolled-back", func() error {
+		return errors.New("injected failure after insert")
+	}); err == nil {
+		t.Fatal("recordWrite = nil, want error")
 	}
 
 	n, err := s.CountRows(ctx)
@@ -121,7 +118,7 @@ func TestFailedTransactionLeavesNoRows(t *testing.T) {
 		t.Fatalf("CountRows: %v", err)
 	}
 	if n != 0 {
-		t.Fatalf("rows after rollback = %d, want 0", n)
+		t.Fatalf("rows after failed write = %d, want 0", n)
 	}
 }
 
@@ -164,5 +161,142 @@ func TestReadinessAfterMigrationsOnly(t *testing.T) {
 
 	if err := s.Ready(ctx); err != nil {
 		t.Fatalf("Ready after migrations = %v, want nil", err)
+	}
+}
+
+func TestNewInvalidURL(t *testing.T) {
+	if _, err := New(context.Background(), "://not-a-url"); err == nil {
+		t.Fatal("New with invalid URL = nil, want error")
+	}
+}
+
+// closedPortURL returns a database URL pointing at a local port that is
+// guaranteed to be closed when this helper returns.
+func closedPortURL(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	addr := l.Addr().String()
+	if err := l.Close(); err != nil {
+		t.Fatalf("close listener: %v", err)
+	}
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		t.Fatalf("split host port: %v", err)
+	}
+	return "postgres://nobody@127.0.0.1:" + port + "/nope?sslmode=disable"
+}
+
+func TestUnreachableDatabase(t *testing.T) {
+	s := newTestStore(t, closedPortURL(t))
+	ctx := context.Background()
+
+	if err := s.Ready(ctx); err == nil {
+		t.Fatal("Ready against closed port = nil, want error")
+	}
+	if err := s.Init(ctx); err == nil {
+		t.Fatal("Init against closed port = nil, want error")
+	}
+}
+
+func TestReadyWhenSchemaBehind(t *testing.T) {
+	s := newTestStore(t, integrationURL(t))
+	ctx := context.Background()
+
+	if err := s.Init(ctx); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	if _, err := s.pool.Exec(ctx, "DELETE FROM goose_db_version"); err != nil {
+		t.Fatalf("delete version rows: %v", err)
+	}
+
+	if err := s.Ready(ctx); err == nil {
+		t.Fatal("Ready with schema behind = nil, want error")
+	}
+}
+
+func TestReadyWhenSchemaAhead(t *testing.T) {
+	s := newTestStore(t, integrationURL(t))
+	ctx := context.Background()
+
+	if err := s.Init(ctx); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	if _, err := s.pool.Exec(ctx,
+		"INSERT INTO goose_db_version (version_id, is_applied) VALUES ($1, true)",
+		s.expected+1,
+	); err != nil {
+		t.Fatalf("insert ahead version: %v", err)
+	}
+
+	if err := s.Ready(ctx); err == nil {
+		t.Fatal("Ready with schema ahead = nil, want error")
+	}
+}
+
+func TestInterruptedMigrationLeavesNoPartialChange(t *testing.T) {
+	broken := fstest.MapFS{
+		"00001_broken.sql": &fstest.MapFile{Data: []byte(`-- +goose Up
+CREATE TABLE partial_probe (id bigint PRIMARY KEY);
+THIS IS NOT VALID SQL;
+-- +goose Down
+DROP TABLE partial_probe;
+`)},
+	}
+
+	s, err := New(context.Background(), integrationURL(t), WithMigrations(broken))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(s.Close)
+	ctx := context.Background()
+
+	if err := s.Init(ctx); err == nil {
+		t.Fatal("Init with broken migration = nil, want error")
+	}
+
+	var exists bool
+	if err := s.pool.QueryRow(ctx,
+		"SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'partial_probe')",
+	).Scan(&exists); err != nil {
+		t.Fatalf("check partial_probe existence: %v", err)
+	}
+	if exists {
+		t.Fatal("partial_probe exists after failed migration, want absent")
+	}
+
+	version, err := s.SchemaVersion(ctx)
+	if err != nil {
+		t.Fatalf("SchemaVersion: %v", err)
+	}
+	if version != 0 {
+		t.Fatalf("schema version after failed migration = %d, want 0", version)
+	}
+}
+
+func TestNewWithNoMigrations(t *testing.T) {
+	empty := fstest.MapFS{}
+	if _, err := New(context.Background(), integrationURL(t), WithMigrations(empty)); err == nil {
+		t.Fatal("New with empty migrations = nil, want error")
+	}
+}
+
+func TestClosedPoolWriteAndCountErrors(t *testing.T) {
+	s := newTestStore(t, integrationURL(t))
+	ctx := context.Background()
+
+	if err := s.Init(ctx); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+
+	s.pool.Close()
+
+	if _, err := s.recordWrite(ctx, "note", nil); err == nil {
+		t.Fatal("recordWrite after pool close = nil, want error")
+	}
+	if _, err := s.CountRows(ctx); err == nil {
+		t.Fatal("CountRows after pool close = nil, want error")
 	}
 }

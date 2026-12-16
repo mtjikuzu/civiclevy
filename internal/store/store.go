@@ -3,10 +3,10 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"embed"
 	"errors"
 	"fmt"
+	"io/fs"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -15,50 +15,78 @@ import (
 )
 
 //go:embed migrations/*.sql
-var migrationsFS embed.FS
+var embeddedMigrations embed.FS
+
+// defaultMigrations is the embedded migration set, rooted at the migrations
+// directory so goose's provider can read the SQL files directly.
+var defaultMigrations = func() fs.FS {
+	sub, err := fs.Sub(embeddedMigrations, "migrations")
+	if err != nil {
+		panic(fmt.Sprintf("sub embedded migrations: %v", err))
+	}
+	return sub
+}()
 
 // Store wraps a PostgreSQL connection pool and its migrated schema.
 type Store struct {
 	pool     *pgxpool.Pool
-	db       *sql.DB
+	provider *goose.Provider
 	expected int64
+}
+
+// Option configures a Store.
+type Option func(*storeConfig)
+
+type storeConfig struct {
+	migrations fs.FS
+}
+
+// WithMigrations overrides the embedded migration set with fsys. The
+// filesystem must hold versioned goose SQL files at its root.
+func WithMigrations(fsys fs.FS) Option {
+	return func(c *storeConfig) { c.migrations = fsys }
 }
 
 // New parses url and prepares a connection pool. It does not require the
 // database to be reachable yet; connectivity is checked by Ready and Init.
-func New(ctx context.Context, url string) (*Store, error) {
-	cfg, err := pgxpool.ParseConfig(url)
+func New(ctx context.Context, url string, opts ...Option) (*Store, error) {
+	cfg := storeConfig{migrations: defaultMigrations}
+	for _, opt := range opts {
+		opt(&cfg)
+	}
+
+	poolCfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		return nil, fmt.Errorf("parse database url: %w", err)
 	}
-	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
 	if err != nil {
 		return nil, fmt.Errorf("create connection pool: %w", err)
 	}
 
-	goose.SetBaseFS(migrationsFS)
-	if err := goose.SetDialect("postgres"); err != nil {
-		pool.Close()
-		return nil, fmt.Errorf("set goose dialect: %w", err)
-	}
-
-	expected, err := expectedVersion()
+	db := stdlib.OpenDB(*poolCfg.ConnConfig)
+	provider, err := goose.NewProvider(goose.DialectPostgres, db, cfg.migrations)
 	if err != nil {
 		pool.Close()
-		return nil, err
+		_ = db.Close()
+		return nil, fmt.Errorf("create migration provider: %w", err)
 	}
 
-	return &Store{
-		pool:     pool,
-		db:       stdlib.OpenDB(*cfg.ConnConfig),
-		expected: expected,
-	}, nil
+	s := &Store{pool: pool, provider: provider}
+	expected, err := s.expectedVersion()
+	if err != nil {
+		s.Close()
+		return nil, err
+	}
+	s.expected = expected
+
+	return s, nil
 }
 
-// Init applies the embedded migrations in order. It is safe to run more than
+// Init applies the configured migrations in order. It is safe to run more than
 // once: already-applied migrations are skipped.
 func (s *Store) Init(ctx context.Context) error {
-	if err := goose.UpContext(ctx, s.db, "migrations"); err != nil {
+	if _, err := s.provider.Up(ctx); err != nil {
 		return fmt.Errorf("apply migrations: %w", err)
 	}
 	return nil
@@ -104,6 +132,13 @@ func isUndefinedTable(err error) bool {
 // RecordWrite inserts a row into the technical probe table inside a
 // transaction, proving the transactional write path.
 func (s *Store) RecordWrite(ctx context.Context, note string) (int64, error) {
+	return s.recordWrite(ctx, note, nil)
+}
+
+// recordWrite runs the transactional write path. When afterInsert returns a
+// non-nil error, the pending INSERT is rolled back; tests use this to prove a
+// failed write leaves no partial change.
+func (s *Store) recordWrite(ctx context.Context, note string, afterInsert func() error) (int64, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("begin transaction: %w", err)
@@ -115,6 +150,11 @@ func (s *Store) RecordWrite(ctx context.Context, note string) (int64, error) {
 		"INSERT INTO technical_write_probe (note) VALUES ($1) RETURNING id", note,
 	).Scan(&id); err != nil {
 		return 0, fmt.Errorf("insert probe row: %w", err)
+	}
+	if afterInsert != nil {
+		if err := afterInsert(); err != nil {
+			return 0, fmt.Errorf("post-insert check: %w", err)
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return 0, fmt.Errorf("commit transaction: %w", err)
@@ -131,19 +171,25 @@ func (s *Store) CountRows(ctx context.Context) (int64, error) {
 	return n, nil
 }
 
-// Close releases the pool and the goose connection handle.
+// Close releases the pool and the goose provider.
 func (s *Store) Close() {
 	s.pool.Close()
-	_ = s.db.Close()
+	if s.provider != nil {
+		_ = s.provider.Close()
+	}
 }
 
-func expectedVersion() (int64, error) {
-	migrations, err := goose.CollectMigrations("migrations", 0, goose.MaxVersion)
-	if err != nil {
-		return 0, fmt.Errorf("collect embedded migrations: %w", err)
-	}
-	if len(migrations) == 0 {
+// expectedVersion returns the highest migration version known to the provider.
+func (s *Store) expectedVersion() (int64, error) {
+	sources := s.provider.ListSources()
+	if len(sources) == 0 {
 		return 0, errors.New("no embedded migrations found")
 	}
-	return migrations[len(migrations)-1].Version, nil
+	var max int64
+	for _, src := range sources {
+		if src.Version > max {
+			max = src.Version
+		}
+	}
+	return max, nil
 }
