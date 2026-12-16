@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -191,5 +192,54 @@ func TestEnvOrNilGetter(t *testing.T) {
 	t.Parallel()
 	if got := envOr(nil, "KEY", "fallback"); got != "fallback" {
 		t.Fatalf("envOr(nil) = %q, want fallback", got)
+	}
+}
+
+func TestStartStartupFailureLogsAndReturnsOne(t *testing.T) {
+	t.Parallel()
+	getenv := func(key string) string {
+		if key == "DATABASE_URL" {
+			return "://not-a-url"
+		}
+		return ""
+	}
+
+	var logs bytes.Buffer
+	if code := start(t.Context(), getenv, &logs); code != 1 {
+		t.Fatalf("start with invalid DATABASE_URL = %d, want 1", code)
+	}
+	got := logs.String()
+	if !strings.Contains(got, "civiclevy startup failed") {
+		t.Fatalf("start log = %q, want startup failure message", got)
+	}
+	if !strings.Contains(got, "level=ERROR") {
+		t.Fatalf("start log = %q, want error level", got)
+	}
+}
+
+func TestStartCleanRunReturnsZero(t *testing.T) {
+	t.Parallel()
+	probe := listenLocal(t)
+	port := probe.Addr().(*net.TCPAddr).Port
+	_ = probe.Close()
+
+	getenv := func(key string) string {
+		if key == "CIVICLEVY_ADDR" {
+			return fmt.Sprintf("127.0.0.1:%d", port)
+		}
+		return ""
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	codec := make(chan int, 1)
+	go func() {
+		codec <- start(ctx, getenv, io.Discard)
+	}()
+
+	waitForStatus(t, fmt.Sprintf("http://127.0.0.1:%d/healthz", port), http.StatusOK)
+
+	cancel()
+	if code := <-codec; code != 0 {
+		t.Fatalf("start = %d, want 0", code)
 	}
 }

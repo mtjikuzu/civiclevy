@@ -20,17 +20,19 @@ import (
 )
 
 func main() {
-	os.Exit(start())
+	os.Exit(start(context.Background(), os.Getenv, os.Stdout))
 }
 
-// start wires the service and returns the process exit code. Signal handling
-// and the non-zero exit stay here so main can call os.Exit cleanly.
-func start() int {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+// start wires the service and returns the process exit code. It derives the
+// signal-handling context from parent; main passes context.Background, while
+// tests pass a cancellable context to exercise both outcomes.
+func start(parent context.Context, getenv func(string) string, stdout io.Writer) int {
+	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	if err := run(ctx, os.Getenv, os.Stdout); err != nil {
-		slog.ErrorContext(ctx, "civiclevy startup failed", slog.Any("error", err))
+	if err := run(ctx, getenv, stdout); err != nil {
+		logger := slog.New(slog.NewTextHandler(stdout, nil))
+		logger.ErrorContext(ctx, "civiclevy startup failed", slog.Any("error", err))
 		return 1
 	}
 	return 0
