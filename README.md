@@ -30,6 +30,39 @@ Standards references describe intended mappings; they do not establish certifica
 
 No OpenTax code, fixtures or migrations are part of this repository.
 
+## Development
+
+Build the service:
+
+```sh
+go build ./...
+```
+
+Run the unit tests without a database (the integration tests are skipped):
+
+```sh
+go test ./...
+```
+
+Run all tests against a local PostgreSQL database (the integration tests create a disposable database):
+
+```sh
+CIVICLEVY_TEST_DATABASE_URL="postgres:///postgres?host=/var/run/postgresql" go test -count=1 ./...
+```
+
+Lint the code:
+
+```sh
+golangci-lint run
+```
+
+See test coverage:
+
+```sh
+go test -count=1 -coverprofile=coverage.out -covermode=atomic ./...
+go tool cover -func=coverage.out
+```
+
 ## Licence
 
 Apache License 2.0. See [LICENSE](LICENSE).

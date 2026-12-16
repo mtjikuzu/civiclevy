@@ -21,6 +21,9 @@ func integrationURL(t *testing.T) string {
 	t.Helper()
 	base := os.Getenv("CIVICLEVY_TEST_DATABASE_URL")
 	if base == "" {
+		if os.Getenv("CIVICLEVY_REQUIRE_DB") == "1" {
+			t.Fatal("CIVICLEVY_TEST_DATABASE_URL not set")
+		}
 		t.Skip("CIVICLEVY_TEST_DATABASE_URL not set")
 	}
 
