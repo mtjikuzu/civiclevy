@@ -97,6 +97,14 @@ Diplomatic and international-organisation taxpayers and refund certificates (REG
 
 Exchange-of-information and CRS metadata (REG-008) and open data with the migration toolkit (REG-022).
 
+### E12 · Bring the early build up to v1.2 | REG-002, REG-003, REG-010, REG-024, REG-025 | Depends on E0
+
+R1 to R6 were built from the build pack before v1.2 arrived; this item closes the gaps v1.2 adds to them.
+- Full taxpayer taxonomy with subtype-specific mandatory fields and ISO 20275 legal-form codes (REG-003); today only individual and organisation exist.
+- More exact duplicate keys (company registration number, bank account, LEI) and scored fuzzy name matching with pack-configured block and advisory thresholds, replacing the one-edit name rule (REG-010).
+- A send-back disposition for duplicate review (REG-024) and a legal-advice hold with its own clock (REG-025).
+- An optional 1:1 linked customs trader id (REG-002).
+
 ## Not in this backlog
 
 The 16 SADC country packs, machine-learning risk scoring (the deterministic part of REG-018 is in R12), and anything outside the Taxpayer Registry module.
