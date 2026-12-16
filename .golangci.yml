@@ -1,10 +1,178 @@
 version: "2"
 
-linters:
-  default: standard
-  enable:
-    - govet
+run:
+  timeout: 5m
+  tests: true
 
 formatters:
   enable:
     - gofmt
+    - goimports
+    - gci
+  settings:
+    gofmt:
+      simplify: true
+    gci:
+      sections:
+        - standard
+        - default
+        - prefix(github.com/mtjikuzu/civiclevy)
+  exclusions:
+    generated: lax
+
+linters:
+  default: none
+  enable:
+    - govet
+    - errcheck
+    - staticcheck
+    - unused
+    - ineffassign
+    - bodyclose
+    - contextcheck
+    - copyloopvar
+    - durationcheck
+    - errorlint
+    - nilerr
+    - noctx
+    - rowserrcheck
+    - sqlclosecheck
+    - unparam
+    - depguard
+    - forbidigo
+    - sloglint
+    - gosec
+    - gocritic
+    - revive
+    - cyclop
+    - goconst
+    - misspell
+    - paralleltest
+    - thelper
+  settings:
+    cyclop:
+      max-complexity: 15
+    sloglint:
+      context: all
+      attr-only: true
+      static-msg: true
+    gosec:
+      excludes:
+        - G104
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: ^time\.Now$
+          msg: inject internal/clock.Clock
+        - pattern: ^http\.Error$
+          msg: use the project's JSON error writer
+        - pattern: ^http\.DefaultClient$
+          msg: construct a client with timeouts
+        - pattern: ^fmt\.Print
+          msg: use log/slog
+        - pattern: ^log\.(Print|Fatal|Panic)
+          msg: use log/slog
+    depguard:
+      rules:
+        global_bans:
+          list-mode: lax
+          files:
+            - $all
+          deny:
+            - pkg: io/ioutil
+              desc: deprecated, use os or io instead
+            - pkg: crypto/md5
+              desc: insecure hash, use a strong hash
+            - pkg: crypto/sha1
+              desc: insecure hash, use a strong hash
+            - pkg: github.com/lib/pq
+              desc: use github.com/jackc/pgx/v5
+            - pkg: gorm.io/gorm
+              desc: use pgx/v5 directly
+            - pkg: entgo.io/ent
+              desc: use pgx/v5 directly
+            - pkg: github.com/gin-gonic/gin
+              desc: standard net/http only
+            - pkg: github.com/labstack/echo
+              desc: standard net/http only
+            - pkg: github.com/gofiber/fiber
+              desc: standard net/http only
+            - pkg: github.com/go-chi/chi
+              desc: standard net/http only
+            - pkg: github.com/gorilla/mux
+              desc: standard net/http only
+        domain_leaf:
+          list-mode: strict
+          files:
+            - "**/internal/domain/**"
+            - "!$test"
+          allow:
+            - $gostd
+        registration_isolation:
+          list-mode: lax
+          files:
+            - "**/internal/registration/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/mtjikuzu/civiclevy/internal/taxpayer
+              desc: slices never import each other
+            - pkg: github.com/mtjikuzu/civiclevy/internal/lighttrader
+              desc: slices never import each other
+            - pkg: github.com/mtjikuzu/civiclevy/internal/server
+              desc: slices never import the server
+            - pkg: github.com/mtjikuzu/civiclevy/internal/external/stub
+              desc: only cmd and tests wire stubs
+        taxpayer_isolation:
+          list-mode: lax
+          files:
+            - "**/internal/taxpayer/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/mtjikuzu/civiclevy/internal/registration
+              desc: slices never import each other
+            - pkg: github.com/mtjikuzu/civiclevy/internal/lighttrader
+              desc: slices never import each other
+            - pkg: github.com/mtjikuzu/civiclevy/internal/server
+              desc: slices never import the server
+            - pkg: github.com/mtjikuzu/civiclevy/internal/external/stub
+              desc: only cmd and tests wire stubs
+        lighttrader_isolation:
+          list-mode: lax
+          files:
+            - "**/internal/lighttrader/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/mtjikuzu/civiclevy/internal/registration
+              desc: slices never import each other
+            - pkg: github.com/mtjikuzu/civiclevy/internal/taxpayer
+              desc: slices never import each other
+            - pkg: github.com/mtjikuzu/civiclevy/internal/server
+              desc: slices never import the server
+            - pkg: github.com/mtjikuzu/civiclevy/internal/external/stub
+              desc: only cmd and tests wire stubs
+        external_ports:
+          list-mode: lax
+          files:
+            - "**/internal/external/*.go"
+            - "!$test"
+          deny:
+            - pkg: net/http
+              desc: external ports are interfaces, not HTTP handlers
+            - pkg: github.com/jackc/pgx/v5
+              desc: external ports are interfaces, not database code
+  exclusions:
+    generated: lax
+    rules:
+      - path: internal/clock/
+        linters:
+          - forbidigo
+      - path: _test\.go$
+        linters:
+          - cyclop
+          - goconst
+          - gosec
+          - errcheck
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

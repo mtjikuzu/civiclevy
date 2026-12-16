@@ -6,6 +6,7 @@ import (
 )
 
 func TestFixedClockReturnsFixedTime(t *testing.T) {
+	t.Parallel()
 	want := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
 	c := NewFixedClock(want)
 
@@ -15,6 +16,7 @@ func TestFixedClockReturnsFixedTime(t *testing.T) {
 }
 
 func TestRealClockReportsCurrentTime(t *testing.T) {
+	t.Parallel()
 	var c Clock = RealClock{}
 	before := time.Now()
 	got := c.Now()

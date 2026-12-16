@@ -185,11 +185,11 @@ func (s *Store) expectedVersion() (int64, error) {
 	if len(sources) == 0 {
 		return 0, errors.New("no embedded migrations found")
 	}
-	var max int64
+	var latest int64
 	for _, src := range sources {
-		if src.Version > max {
-			max = src.Version
+		if src.Version > latest {
+			latest = src.Version
 		}
 	}
-	return max, nil
+	return latest, nil
 }

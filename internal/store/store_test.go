@@ -3,13 +3,12 @@ package store
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net"
 	"net/url"
 	"os"
+	"strings"
 	"testing"
 	"testing/fstest"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -28,7 +27,7 @@ func integrationURL(t *testing.T) string {
 	}
 
 	ctx := context.Background()
-	name := fmt.Sprintf("civiclevy_test_%d", time.Now().UnixNano())
+	name := "civiclevy_test_" + strings.ToLower(strings.ReplaceAll(t.Name(), "/", "_"))
 
 	admin, err := pgx.Connect(ctx, base)
 	if err != nil {
@@ -72,6 +71,7 @@ func newTestStore(t *testing.T, url string) *Store {
 }
 
 func TestInitTwiceLeavesSameSchemaVersion(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, integrationURL(t))
 	ctx := context.Background()
 
@@ -100,6 +100,7 @@ func TestInitTwiceLeavesSameSchemaVersion(t *testing.T) {
 }
 
 func TestFailedTransactionLeavesNoRows(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, integrationURL(t))
 	ctx := context.Background()
 
@@ -123,6 +124,7 @@ func TestFailedTransactionLeavesNoRows(t *testing.T) {
 }
 
 func TestRecordWriteCommits(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, integrationURL(t))
 	ctx := context.Background()
 
@@ -148,6 +150,7 @@ func TestRecordWriteCommits(t *testing.T) {
 }
 
 func TestReadinessAfterMigrationsOnly(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, integrationURL(t))
 	ctx := context.Background()
 
@@ -165,6 +168,7 @@ func TestReadinessAfterMigrationsOnly(t *testing.T) {
 }
 
 func TestNewInvalidURL(t *testing.T) {
+	t.Parallel()
 	if _, err := New(context.Background(), "://not-a-url"); err == nil {
 		t.Fatal("New with invalid URL = nil, want error")
 	}
@@ -174,7 +178,7 @@ func TestNewInvalidURL(t *testing.T) {
 // guaranteed to be closed when this helper returns.
 func closedPortURL(t *testing.T) string {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
+	l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
@@ -190,6 +194,7 @@ func closedPortURL(t *testing.T) string {
 }
 
 func TestUnreachableDatabase(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, closedPortURL(t))
 	ctx := context.Background()
 
@@ -202,6 +207,7 @@ func TestUnreachableDatabase(t *testing.T) {
 }
 
 func TestReadyWhenSchemaBehind(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, integrationURL(t))
 	ctx := context.Background()
 
@@ -218,6 +224,7 @@ func TestReadyWhenSchemaBehind(t *testing.T) {
 }
 
 func TestReadyWhenSchemaAhead(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, integrationURL(t))
 	ctx := context.Background()
 
@@ -237,6 +244,7 @@ func TestReadyWhenSchemaAhead(t *testing.T) {
 }
 
 func TestInterruptedMigrationLeavesNoPartialChange(t *testing.T) {
+	t.Parallel()
 	broken := fstest.MapFS{
 		"00001_broken.sql": &fstest.MapFile{Data: []byte(`-- +goose Up
 CREATE TABLE partial_probe (id bigint PRIMARY KEY);
@@ -277,6 +285,7 @@ DROP TABLE partial_probe;
 }
 
 func TestNewWithNoMigrations(t *testing.T) {
+	t.Parallel()
 	empty := fstest.MapFS{}
 	if _, err := New(context.Background(), integrationURL(t), WithMigrations(empty)); err == nil {
 		t.Fatal("New with empty migrations = nil, want error")
@@ -284,6 +293,7 @@ func TestNewWithNoMigrations(t *testing.T) {
 }
 
 func TestClosedPoolWriteAndCountErrors(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, integrationURL(t))
 	ctx := context.Background()
 

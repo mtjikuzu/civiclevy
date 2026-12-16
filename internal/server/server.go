@@ -5,7 +5,7 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"log"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -29,13 +29,19 @@ func (f ReadinessFunc) Ready(ctx context.Context) error {
 type Server struct {
 	clock  clock.Clock
 	ready  ReadinessChecker
-	logger *log.Logger
+	logger *slog.Logger
 }
 
+const (
+	statusKey  = "status"
+	timeKey    = "time"
+	messageKey = "message"
+)
+
 // New builds the HTTP handler for the given clock and readiness probe.
-func New(c clock.Clock, ready ReadinessChecker, logger *log.Logger) http.Handler {
+func New(c clock.Clock, ready ReadinessChecker, logger *slog.Logger) http.Handler {
 	if logger == nil {
-		logger = log.Default()
+		logger = slog.Default()
 	}
 	s := &Server{clock: c, ready: ready, logger: logger}
 
@@ -54,8 +60,8 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{
-		"status": "ok",
-		"time":   s.clock.Now().UTC().Format(time.RFC3339),
+		statusKey: "ok",
+		timeKey:   s.clock.Now().UTC().Format(time.RFC3339),
 	})
 }
 
@@ -66,32 +72,36 @@ func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.ready.Ready(r.Context()); err != nil {
-		s.logger.Printf("readiness check failed: %v", err)
+		s.logger.ErrorContext(r.Context(), "readiness check failed", slog.Any("error", err))
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{
-			"status":  "unavailable",
-			"message": "service is not ready",
+			statusKey:  "unavailable",
+			messageKey: "service is not ready",
 		})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{
-		"status": "ready",
+		statusKey: "ready",
 	})
 }
 
-func (s *Server) handleNotFound(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleNotFound(w http.ResponseWriter, _ *http.Request) {
 	writeError(w, http.StatusNotFound, "not found")
 }
 
 // recoverer converts any handler panic into a safe JSON 500.
-func recoverer(logger *log.Logger) func(http.Handler) http.Handler {
+func recoverer(logger *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			defer func() {
+			ctx := r.Context()
+			defer func(ctx context.Context) {
 				if rec := recover(); rec != nil {
-					logger.Printf("recovered panic while serving %s %s: %v", r.Method, r.URL.Path, rec)
+					logger.ErrorContext(ctx, "recovered panic while serving request",
+						slog.String("method", r.Method),
+						slog.String("path", r.URL.Path),
+						slog.Any("panic", rec))
 					writeError(w, http.StatusInternalServerError, "internal server error")
 				}
-			}()
+			}(ctx)
 			next.ServeHTTP(w, r)
 		})
 	}
@@ -105,7 +115,7 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
 
 func writeError(w http.ResponseWriter, status int, message string) {
 	writeJSON(w, status, map[string]string{
-		"status":  "error",
-		"message": message,
+		statusKey:  "error",
+		messageKey: message,
 	})
 }

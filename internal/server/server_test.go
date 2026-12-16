@@ -4,8 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -18,12 +17,12 @@ import (
 func newTestHandler(t *testing.T, ready ReadinessChecker) http.Handler {
 	t.Helper()
 	fixed := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
-	return New(clock.NewFixedClock(fixed), ready, log.New(io.Discard, "", 0))
+	return New(clock.NewFixedClock(fixed), ready, slog.New(slog.DiscardHandler))
 }
 
 func doGet(t *testing.T, h http.Handler, path string) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodGet, path, nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, http.NoBody)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	return rec
@@ -39,6 +38,7 @@ func decodeBody(t *testing.T, rec *httptest.ResponseRecorder) map[string]string 
 }
 
 func TestHealthzReportsOK(t *testing.T) {
+	t.Parallel()
 	h := newTestHandler(t, ReadinessFunc(func(context.Context) error { return nil }))
 	rec := doGet(t, h, "/healthz")
 
@@ -55,6 +55,7 @@ func TestHealthzReportsOK(t *testing.T) {
 }
 
 func TestUnknownRouteReturnsSafe404(t *testing.T) {
+	t.Parallel()
 	h := newTestHandler(t, ReadinessFunc(func(context.Context) error { return nil }))
 	rec := doGet(t, h, "/does-not-exist")
 
@@ -71,6 +72,7 @@ func TestUnknownRouteReturnsSafe404(t *testing.T) {
 }
 
 func TestPanicRecoversToSafe500(t *testing.T) {
+	t.Parallel()
 	ready := ReadinessFunc(func(context.Context) error {
 		panic("secret internal failure")
 	})
@@ -90,6 +92,7 @@ func TestPanicRecoversToSafe500(t *testing.T) {
 }
 
 func TestReadyzWhenDatabaseAbsentNeverReportsReady(t *testing.T) {
+	t.Parallel()
 	h := newTestHandler(t, ReadinessFunc(func(context.Context) error {
 		return errors.New("database is absent")
 	}))
@@ -108,6 +111,7 @@ func TestReadyzWhenDatabaseAbsentNeverReportsReady(t *testing.T) {
 }
 
 func TestReadyzWhenReady(t *testing.T) {
+	t.Parallel()
 	h := newTestHandler(t, ReadinessFunc(func(context.Context) error { return nil }))
 	rec := doGet(t, h, "/readyz")
 
@@ -121,10 +125,11 @@ func TestReadyzWhenReady(t *testing.T) {
 }
 
 func TestHealthzAndReadyzMethodNotAllowed(t *testing.T) {
+	t.Parallel()
 	h := newTestHandler(t, ReadinessFunc(func(context.Context) error { return nil }))
 
 	for _, path := range []string{"/healthz", "/readyz"} {
-		req := httptest.NewRequest(http.MethodPost, path, nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, http.NoBody)
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 
@@ -139,6 +144,7 @@ func TestHealthzAndReadyzMethodNotAllowed(t *testing.T) {
 }
 
 func TestWriteErrorProducesSafeJSON(t *testing.T) {
+	t.Parallel()
 	rec := httptest.NewRecorder()
 	writeError(rec, http.StatusServiceUnavailable, "service is not ready")
 
