@@ -1,0 +1,110 @@
+package audit
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/store"
+)
+
+// HistoryRecord is one append-only change history entry. TargetRevision is
+// stored as NULL when zero, meaning the revision is not known.
+type HistoryRecord struct {
+	Target               string
+	TargetRevision       int
+	Action               string
+	Actor                domain.PrincipalID
+	Office               string
+	Outcome              string
+	PreviousState        string
+	NextState            string
+	ChangedFields        []string
+	Reason               string
+	Purpose              string
+	BasisReference       string
+	Channel              string
+	CorrelationReference string
+}
+
+// HistoryEntry is a stored history row including its recorded instant.
+type HistoryEntry struct {
+	ID                   int64     `json:"-"`
+	Target               string    `json:"target,omitempty"`
+	TargetRevision       int       `json:"target_revision,omitempty"`
+	Action               string    `json:"action"`
+	Actor                string    `json:"actor"`
+	Office               string    `json:"office"`
+	RecordedAt           time.Time `json:"recorded_at"`
+	Outcome              string    `json:"outcome"`
+	PreviousState        string    `json:"previous_state,omitempty"`
+	NextState            string    `json:"next_state,omitempty"`
+	ChangedFields        []string  `json:"changed_fields"`
+	Reason               string    `json:"reason,omitempty"`
+	Purpose              string    `json:"purpose,omitempty"`
+	BasisReference       string    `json:"basis_reference,omitempty"`
+	Channel              string    `json:"channel"`
+	CorrelationReference string    `json:"correlation_reference"`
+}
+
+// WriteHistory appends r to history_record using the writer's clock. It never
+// updates an existing row; db may be a pool or a transaction so the history
+// write commits or rolls back with the change it records.
+func (w *Writer) WriteHistory(ctx context.Context, db store.DBTX, r HistoryRecord) error {
+	fields := r.ChangedFields
+	if fields == nil {
+		fields = []string{}
+	}
+	_, err := db.Exec(ctx,
+		`INSERT INTO history_record
+		 (target, target_revision, action, actor, office, recorded_at, outcome,
+		  previous_state, next_state, changed_fields, reason, purpose,
+		  basis_reference, channel, correlation_reference)
+		 VALUES ($1, NULLIF($2, 0), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+		r.Target, r.TargetRevision, r.Action, string(r.Actor), r.Office, w.clock.Now(),
+		r.Outcome, r.PreviousState, r.NextState, fields, r.Reason, r.Purpose,
+		r.BasisReference, r.Channel, r.CorrelationReference,
+	)
+	if err != nil {
+		return fmt.Errorf("write history record: %w", err)
+	}
+	return nil
+}
+
+// ReadHistory returns every history row for target in append order.
+func ReadHistory(ctx context.Context, db store.DBTX, target string) ([]HistoryEntry, error) {
+	rows, err := db.Query(ctx,
+		`SELECT id, target, COALESCE(target_revision, 0), action, actor, office,
+		        recorded_at, outcome, previous_state, next_state, changed_fields,
+		        reason, purpose, basis_reference, channel, correlation_reference
+		 FROM history_record
+		 WHERE target = $1
+		 ORDER BY id`,
+		target,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("query history records: %w", err)
+	}
+	defer rows.Close()
+
+	entries := make([]HistoryEntry, 0)
+	for rows.Next() {
+		var e HistoryEntry
+		if err := rows.Scan(
+			&e.ID, &e.Target, &e.TargetRevision, &e.Action, &e.Actor, &e.Office,
+			&e.RecordedAt, &e.Outcome, &e.PreviousState, &e.NextState, &e.ChangedFields,
+			&e.Reason, &e.Purpose, &e.BasisReference, &e.Channel, &e.CorrelationReference,
+		); err != nil {
+			return nil, fmt.Errorf("scan history record: %w", err)
+		}
+		if e.ChangedFields == nil {
+			e.ChangedFields = []string{}
+		}
+		entries = append(entries, e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate history records: %w", err)
+	}
+	return entries, nil
+}

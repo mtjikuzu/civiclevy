@@ -1,0 +1,368 @@
+// Package party captures individual and organisation draft applications with
+// scoped ownership, validation against the country pack, shared history,
+// optimistic revision checking and retry receipts.
+package party
+
+import (
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+)
+
+// State is the lifecycle state of a captured draft.
+type State string
+
+// StateDraft is the only lifecycle state in R3: drafts can be saved and
+// revised but are not submitted or decided.
+const StateDraft State = "draft"
+
+const (
+	kindIndividual       = "individual"
+	kindOrganisation     = "organisation"
+	purposeFull          = "full"
+	purposeLight         = "light"
+	residenceResident    = "resident"
+	residenceNonResident = "non_resident"
+	countryHome          = "HOME"
+	addressPhysical      = "physical"
+	addressPostal        = "postal"
+	segmentDigits        = "digits"
+	segmentLetters       = "letters"
+	segmentAlnum         = "alnum"
+)
+
+// FieldIssue is one validation or completeness finding. Pointer is a JSON
+// Pointer into the draft request or response.
+type FieldIssue struct {
+	Pointer string `json:"pointer"`
+	Reason  string `json:"reason"`
+	Detail  string `json:"detail"`
+}
+
+// ValidationError carries one or more field issues and maps to HTTP 422.
+type ValidationError struct {
+	Issues []FieldIssue
+}
+
+// Error implements the error interface.
+func (e *ValidationError) Error() string {
+	return "validation failed"
+}
+
+type issueList []FieldIssue
+
+func (l *issueList) add(pointer, reason, detail string) {
+	*l = append(*l, FieldIssue{Pointer: pointer, Reason: reason, Detail: detail})
+}
+
+// Identity is an individual's primary identity document.
+type Identity struct {
+	DocumentKind   *string `json:"document_kind,omitempty"`
+	IssuingCountry *string `json:"issuing_country,omitempty"`
+	DocumentNumber *string `json:"document_number,omitempty"`
+	DocumentExpiry *string `json:"document_expiry,omitempty"`
+}
+
+// Evidence holds the synthetic proof token for the primary evidence kind.
+type Evidence struct {
+	Reference *string `json:"reference,omitempty"`
+}
+
+// Address is one physical or postal address in a snapshot.
+type Address struct {
+	Use        *string `json:"use,omitempty"`
+	FirstLine  *string `json:"first_line,omitempty"`
+	SecondLine *string `json:"second_line,omitempty"`
+	Locality   *string `json:"locality,omitempty"`
+	Region     *string `json:"region,omitempty"`
+	PostalCode *string `json:"postal_code,omitempty"`
+	Country    *string `json:"country,omitempty"`
+}
+
+// Contact holds the primary contact channel and language.
+type Contact struct {
+	Email    *string `json:"email,omitempty"`
+	Phone    *string `json:"phone,omitempty"`
+	Language *string `json:"language,omitempty"`
+}
+
+// Profile is the stored proposed party snapshot. Money fields use the exact
+// decimal type so values survive storage and JSON without floating point.
+type Profile struct {
+	GivenNames           *string         `json:"given_names,omitempty"`
+	FamilyName           *string         `json:"family_name,omitempty"`
+	BirthDate            *string         `json:"birth_date,omitempty"`
+	Nationality          *string         `json:"nationality,omitempty"`
+	RegisteredName       *string         `json:"registered_name,omitempty"`
+	TradingName          *string         `json:"trading_name,omitempty"`
+	LegalForm            *string         `json:"legal_form,omitempty"`
+	IncorporationCountry *string         `json:"incorporation_country,omitempty"`
+	CompanyNumber        *string         `json:"company_number,omitempty"`
+	IncorporationDate    *string         `json:"incorporation_date,omitempty"`
+	ResidenceStatus      *string         `json:"residence_status,omitempty"`
+	ResidenceCountry     *string         `json:"residence_country,omitempty"`
+	Identity             *Identity       `json:"identity,omitempty"`
+	Evidence             *Evidence       `json:"evidence,omitempty"`
+	Addresses            []Address       `json:"addresses,omitempty"`
+	Contact              *Contact        `json:"contact,omitempty"`
+	EconomicActivity     *bool           `json:"economic_activity,omitempty"`
+	PrimarySector        *string         `json:"primary_sector,omitempty"`
+	AnnualTurnover       *domain.Decimal `json:"annual_turnover,omitempty"`
+	EmployeeCount        *int            `json:"employee_count,omitempty"`
+	ImportIntent         *bool           `json:"import_intent,omitempty"`
+	ExportIntent         *bool           `json:"export_intent,omitempty"`
+	ExpectedRefund       *domain.Decimal `json:"expected_refund,omitempty"`
+	DeclaredNetAssets    *domain.Decimal `json:"declared_net_assets,omitempty"`
+	InformalActivity     *bool           `json:"informal_activity,omitempty"`
+	BankReference        *string         `json:"bank_reference,omitempty"`
+}
+
+// profileInput is the JSON request shape before money strings are parsed into
+// exact decimals, so an invalid amount becomes a field issue rather than a
+// malformed-body rejection.
+type profileInput struct {
+	GivenNames           *string   `json:"given_names"`
+	FamilyName           *string   `json:"family_name"`
+	BirthDate            *string   `json:"birth_date"`
+	Nationality          *string   `json:"nationality"`
+	RegisteredName       *string   `json:"registered_name"`
+	TradingName          *string   `json:"trading_name"`
+	LegalForm            *string   `json:"legal_form"`
+	IncorporationCountry *string   `json:"incorporation_country"`
+	CompanyNumber        *string   `json:"company_number"`
+	IncorporationDate    *string   `json:"incorporation_date"`
+	ResidenceStatus      *string   `json:"residence_status"`
+	ResidenceCountry     *string   `json:"residence_country"`
+	Identity             *Identity `json:"identity"`
+	Evidence             *Evidence `json:"evidence"`
+	Addresses            []Address `json:"addresses"`
+	Contact              *Contact  `json:"contact"`
+	EconomicActivity     *bool     `json:"economic_activity"`
+	PrimarySector        *string   `json:"primary_sector"`
+	AnnualTurnover       *string   `json:"annual_turnover"`
+	EmployeeCount        *int      `json:"employee_count"`
+	ImportIntent         *bool     `json:"import_intent"`
+	ExportIntent         *bool     `json:"export_intent"`
+	ExpectedRefund       *string   `json:"expected_refund"`
+	DeclaredNetAssets    *string   `json:"declared_net_assets"`
+	InformalActivity     *bool     `json:"informal_activity"`
+	BankReference        *string   `json:"bank_reference"`
+}
+
+func (in *profileInput) toProfile(pack *countrypack.Pack, out *issueList) Profile {
+	p := Profile{
+		GivenNames:           in.GivenNames,
+		FamilyName:           in.FamilyName,
+		BirthDate:            in.BirthDate,
+		Nationality:          in.Nationality,
+		RegisteredName:       in.RegisteredName,
+		TradingName:          in.TradingName,
+		LegalForm:            in.LegalForm,
+		IncorporationCountry: in.IncorporationCountry,
+		CompanyNumber:        in.CompanyNumber,
+		IncorporationDate:    in.IncorporationDate,
+		ResidenceStatus:      in.ResidenceStatus,
+		ResidenceCountry:     in.ResidenceCountry,
+		Identity:             in.Identity,
+		Evidence:             in.Evidence,
+		Addresses:            in.Addresses,
+		Contact:              in.Contact,
+		EconomicActivity:     in.EconomicActivity,
+		PrimarySector:        in.PrimarySector,
+		EmployeeCount:        in.EmployeeCount,
+		ImportIntent:         in.ImportIntent,
+		ExportIntent:         in.ExportIntent,
+		InformalActivity:     in.InformalActivity,
+		BankReference:        in.BankReference,
+	}
+	p.AnnualTurnover = parseMoneyInput(in.AnnualTurnover, "/profile/annual_turnover", pack.FractionalDigits, out)
+	p.ExpectedRefund = parseMoneyInput(in.ExpectedRefund, "/profile/expected_refund", pack.FractionalDigits, out)
+	p.DeclaredNetAssets = parseMoneyInput(in.DeclaredNetAssets, "/profile/declared_net_assets", pack.FractionalDigits, out)
+	return p
+}
+
+func parseMoneyInput(raw *string, pointer string, fracDigits int, out *issueList) *domain.Decimal {
+	if raw == nil {
+		return nil
+	}
+	parsed, err := domain.ParseDecimal(*raw, fracDigits)
+	if err != nil {
+		out.add(pointer, "invalid_money", fmt.Sprintf(
+			"must be a nonnegative decimal with at most 14 whole digits and %d fractional digits", fracDigits))
+		return nil
+	}
+	return &parsed
+}
+
+func validateProfile(kind, purpose string, p *Profile, pack *countrypack.Pack, now string, out *issueList) {
+	switch kind {
+	case kindIndividual:
+		rejectOrganisationFields(p, out)
+	case kindOrganisation:
+		rejectIndividualFields(p, out)
+	}
+	validateResidence(p, pack, out)
+	switch kind {
+	case kindIndividual:
+		validateIndividual(p, pack, now, out)
+		validateIdentity(p, pack, now, out)
+	case kindOrganisation:
+		validateOrganisation(p, pack, now, out)
+	}
+	validateEvidence(p, pack, out)
+	validateAddresses(p, pack, out)
+	validateContact(p, pack, out)
+	validateEconomic(p, kind, purpose, pack, out)
+}
+
+func rejectOrganisationFields(p *Profile, out *issueList) {
+	rejectField(p.RegisteredName, "/profile/registered_name", "individual", out)
+	rejectField(p.TradingName, "/profile/trading_name", "individual", out)
+	rejectField(p.LegalForm, "/profile/legal_form", "individual", out)
+	rejectField(p.IncorporationCountry, "/profile/incorporation_country", "individual", out)
+	rejectField(p.CompanyNumber, "/profile/company_number", "individual", out)
+	rejectField(p.IncorporationDate, "/profile/incorporation_date", "individual", out)
+}
+
+func rejectIndividualFields(p *Profile, out *issueList) {
+	rejectField(p.GivenNames, "/profile/given_names", "organisation", out)
+	rejectField(p.FamilyName, "/profile/family_name", "organisation", out)
+	rejectField(p.BirthDate, "/profile/birth_date", "organisation", out)
+	rejectField(p.Nationality, "/profile/nationality", "organisation", out)
+	if p.Identity != nil {
+		out.add("/profile/identity", "not_allowed", "identity document is not valid for an organisation")
+	}
+}
+
+func rejectField(field *string, pointer, kind string, out *issueList) {
+	if field != nil {
+		out.add(pointer, "not_allowed", "field is not valid for an "+kind)
+	}
+}
+
+func changedProfileFields(oldProfile, newProfile Profile) []string {
+	oldMap := profileFieldMap(oldProfile)
+	newMap := profileFieldMap(newProfile)
+	keys := make(map[string]struct{}, len(oldMap)+len(newMap))
+	for k := range oldMap {
+		keys[k] = struct{}{}
+	}
+	for k := range newMap {
+		keys[k] = struct{}{}
+	}
+	sorted := make([]string, 0, len(keys))
+	for k := range keys {
+		sorted = append(sorted, k)
+	}
+	sort.Strings(sorted)
+	changed := make([]string, 0)
+	for _, k := range sorted {
+		if string(oldMap[k]) != string(newMap[k]) {
+			changed = append(changed, k)
+		}
+	}
+	return changed
+}
+
+func profileFieldMap(p Profile) map[string]json.RawMessage {
+	data, _ := json.Marshal(p)
+	var fields map[string]json.RawMessage
+	_ = json.Unmarshal(data, &fields)
+	return fields
+}
+
+func routeOffice(pack *countrypack.Pack, profile Profile, source, makerOffice string) string {
+	for _, a := range profile.Addresses {
+		if a.Use == nil || *a.Use != addressPhysical {
+			continue
+		}
+		if a.Country != nil && *a.Country == countryHome && a.Region != nil && *a.Region == "SOUTH" {
+			return pack.Routing.HomeSouth
+		}
+		return pack.Routing.Default
+	}
+	if source == "assisted" && makerOffice != "" {
+		return makerOffice
+	}
+	return pack.Routing.Default
+}
+
+func hasJurisdiction(pack *countrypack.Pack, code string) bool {
+	for _, j := range pack.Jurisdictions {
+		if j.Code == code {
+			return true
+		}
+	}
+	return false
+}
+
+func jurisdiction(pack *countrypack.Pack, code string) (countrypack.Jurisdiction, bool) {
+	for _, j := range pack.Jurisdictions {
+		if j.Code == code {
+			return j, true
+		}
+	}
+	return countrypack.Jurisdiction{}, false
+}
+
+func findDocumentKind(pack *countrypack.Pack, code string) (countrypack.DocumentKind, bool) {
+	for _, d := range pack.Identity.DocumentKinds {
+		if d.Code == code {
+			return d, true
+		}
+	}
+	return countrypack.DocumentKind{}, false
+}
+
+func findLegalForm(pack *countrypack.Pack, code string) (countrypack.LegalForm, bool) {
+	for _, f := range pack.LegalForms {
+		if f.Code == code {
+			return f, true
+		}
+	}
+	return countrypack.LegalForm{}, false
+}
+
+func hasSector(pack *countrypack.Pack, code string) bool {
+	for _, s := range pack.Sectors {
+		if s.Code == code {
+			return true
+		}
+	}
+	return false
+}
+
+func hasLanguage(pack *countrypack.Pack, code string) bool {
+	for _, l := range pack.Languages {
+		if l.Code == code {
+			return true
+		}
+	}
+	return false
+}
+
+func hasOffice(pack *countrypack.Pack, code string) bool {
+	for _, o := range pack.Offices {
+		if o.Code == code {
+			return true
+		}
+	}
+	return false
+}
+
+func containsString(items []string, want string) bool {
+	for _, item := range items {
+		if item == want {
+			return true
+		}
+	}
+	return false
+}
+
+func missingText(s *string) bool {
+	return s == nil || strings.TrimSpace(*s) == ""
+}

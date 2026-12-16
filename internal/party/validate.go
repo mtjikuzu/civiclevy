@@ -1,0 +1,572 @@
+package party
+
+import (
+	"fmt"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+)
+
+func checkText(s *string, pointer string, limit int, required bool, out *issueList) bool {
+	if s == nil {
+		return false
+	}
+	value := *s
+	if strings.TrimSpace(value) == "" {
+		if required {
+			out.add(pointer, "blank", "must not be blank")
+		}
+		return false
+	}
+	ok := true
+	if hasControl(value) {
+		out.add(pointer, "invalid_characters", "must not contain control characters")
+		ok = false
+	}
+	if utf8.RuneCountInString(value) > limit {
+		out.add(pointer, "too_long", fmt.Sprintf("must be at most %d characters", limit))
+		ok = false
+	}
+	return ok
+}
+
+func hasControl(s string) bool {
+	for _, r := range s {
+		if unicode.IsControl(r) {
+			return true
+		}
+	}
+	return false
+}
+
+func validateOptionalText(s *string, pointer string, limit int, out *issueList) {
+	if s == nil {
+		return
+	}
+	_ = checkText(s, pointer, limit, false, out)
+}
+
+func validatePastDate(s *string, pointer, today string, out *issueList) {
+	if s == nil {
+		return
+	}
+	if !validCalendarDate(*s) {
+		out.add(pointer, "invalid_date", "must be a valid calendar date")
+		return
+	}
+	if *s > today {
+		out.add(pointer, "future_date", "must not be in the future")
+	}
+}
+
+func validateExpiryDate(s *string, pointer, today string, out *issueList) {
+	if s == nil {
+		return
+	}
+	if !validCalendarDate(*s) {
+		out.add(pointer, "invalid_date", "must be a valid calendar date")
+		return
+	}
+	if *s < today {
+		out.add(pointer, "expired", "must not be before today")
+	}
+}
+
+func validCalendarDate(s string) bool {
+	if len(s) != 10 {
+		return false
+	}
+	t, err := time.Parse("2006-01-02", s)
+	if err != nil {
+		return false
+	}
+	return t.Format("2006-01-02") == s
+}
+
+func validateResidence(p *Profile, pack *countrypack.Pack, out *issueList) {
+	statusOK := checkText(p.ResidenceStatus, "/profile/residence_status", 40, true, out)
+	if statusOK {
+		status := *p.ResidenceStatus
+		if status != residenceResident && status != residenceNonResident {
+			out.add("/profile/residence_status", "unknown_code", "must be resident or non_resident")
+			statusOK = false
+		}
+	}
+	countryOK := checkText(p.ResidenceCountry, "/profile/residence_country", 40, true, out)
+	if countryOK && !hasJurisdiction(pack, *p.ResidenceCountry) {
+		out.add("/profile/residence_country", "unknown_code", "must be a supported country code")
+		countryOK = false
+	}
+	if !statusOK || !countryOK {
+		return
+	}
+	status := *p.ResidenceStatus
+	country := *p.ResidenceCountry
+	if status == residenceResident && country != countryHome {
+		out.add("/profile/residence_country", "invalid_residence", "resident must reside in the home country")
+	}
+	if status == residenceNonResident && country == countryHome {
+		out.add("/profile/residence_country", "invalid_residence", "non-resident must reside outside the home country")
+	}
+}
+
+func validateIndividual(p *Profile, pack *countrypack.Pack, today string, out *issueList) {
+	checkText(p.GivenNames, "/profile/given_names", 160, true, out)
+	checkText(p.FamilyName, "/profile/family_name", 160, true, out)
+	validatePastDate(p.BirthDate, "/profile/birth_date", today, out)
+	if p.Nationality != nil {
+		if checkText(p.Nationality, "/profile/nationality", 40, true, out) &&
+			!hasJurisdiction(pack, *p.Nationality) {
+			out.add("/profile/nationality", "unknown_code", "must be a supported country code")
+		}
+	}
+}
+
+func validateOrganisation(p *Profile, pack *countrypack.Pack, today string, out *issueList) {
+	checkText(p.RegisteredName, "/profile/registered_name", 160, true, out)
+	validateOptionalText(p.TradingName, "/profile/trading_name", 160, out)
+	validateLegalForm(p, pack, out)
+	validateCompanyNumber(p, pack, out)
+	validatePastDate(p.IncorporationDate, "/profile/incorporation_date", today, out)
+}
+
+func validateLegalForm(p *Profile, pack *countrypack.Pack, out *issueList) {
+	legalOK := checkText(p.LegalForm, "/profile/legal_form", 40, true, out)
+	countryOK := checkText(p.IncorporationCountry, "/profile/incorporation_country", 40, true, out)
+	if countryOK && !hasJurisdiction(pack, *p.IncorporationCountry) {
+		out.add("/profile/incorporation_country", "unknown_code", "must be a supported country code")
+		countryOK = false
+	}
+	if !legalOK {
+		return
+	}
+	form, found := findLegalForm(pack, *p.LegalForm)
+	if !found {
+		out.add("/profile/legal_form", "unknown_code", "must be a supported legal form")
+		return
+	}
+	if countryOK && !containsString(form.Issuers, *p.IncorporationCountry) {
+		out.add("/profile/legal_form", "unsupported", "legal form is not allowed in the incorporation country")
+	}
+}
+
+func validateCompanyNumber(p *Profile, pack *countrypack.Pack, out *issueList) {
+	if !checkText(p.CompanyNumber, "/profile/company_number", 40, true, out) {
+		return
+	}
+	normalized, err := normalizeIdentifier(*p.CompanyNumber)
+	if err != nil {
+		out.add("/profile/company_number", "invalid_format", "must contain letters, digits, spaces or hyphens only")
+		return
+	}
+	*p.CompanyNumber = normalized
+	if !matchesFormat(pack.Identity.CompanyNumber, normalized) {
+		out.add("/profile/company_number", "invalid_format", "does not match the company number format")
+	}
+}
+
+func validateIdentity(p *Profile, pack *countrypack.Pack, today string, out *issueList) {
+	if p.Identity == nil {
+		return
+	}
+	id := p.Identity
+	kind, kindFound := validateDocumentKind(id, pack, out)
+	issuerOK := validateIssuingCountry(id, pack, kind, kindFound, out)
+	validateResidenceIdentityRule(p, id, kind, kindFound, issuerOK, out)
+	validateDocumentNumber(id, kind, kindFound, out)
+	validateDocumentExpiry(id, kind, kindFound, today, out)
+}
+
+func validateDocumentKind(id *Identity, pack *countrypack.Pack, out *issueList) (countrypack.DocumentKind, bool) {
+	if !checkText(id.DocumentKind, "/profile/identity/document_kind", 40, true, out) {
+		return countrypack.DocumentKind{}, false
+	}
+	kind, found := findDocumentKind(pack, *id.DocumentKind)
+	if !found {
+		out.add("/profile/identity/document_kind", "unknown_code", "must be a supported document kind")
+	}
+	return kind, found
+}
+
+func validateIssuingCountry(id *Identity, pack *countrypack.Pack, kind countrypack.DocumentKind, kindFound bool, out *issueList) bool {
+	if !checkText(id.IssuingCountry, "/profile/identity/issuing_country", 40, true, out) {
+		return false
+	}
+	if !hasJurisdiction(pack, *id.IssuingCountry) {
+		out.add("/profile/identity/issuing_country", "unknown_code", "must be a supported country code")
+		return false
+	}
+	if kindFound && !containsString(kind.Issuers, *id.IssuingCountry) {
+		out.add("/profile/identity/issuing_country", "not_allowed", "issuer is not allowed for this document kind")
+		return false
+	}
+	return true
+}
+
+func validateResidenceIdentityRule(p *Profile, id *Identity, kind countrypack.DocumentKind, kindFound, issuerOK bool, out *issueList) {
+	if !kindFound || !issuerOK || p.ResidenceStatus == nil || *p.ResidenceStatus != residenceNonResident {
+		return
+	}
+	if kind.Code != "passport" || id.IssuingCountry == nil || *id.IssuingCountry != "AWAY" {
+		out.add("/profile/identity/document_kind", "not_allowed", "non-resident individual must use an AWAY passport")
+	}
+}
+
+func validateDocumentNumber(id *Identity, kind countrypack.DocumentKind, kindFound bool, out *issueList) {
+	if !checkText(id.DocumentNumber, "/profile/identity/document_number", 40, true, out) {
+		return
+	}
+	normalized, err := normalizeIdentifier(*id.DocumentNumber)
+	if err != nil {
+		out.add("/profile/identity/document_number", "invalid_format", "must contain letters, digits, spaces or hyphens only")
+		return
+	}
+	*id.DocumentNumber = normalized
+	if kindFound && !matchesFormat(kind.Format, normalized) {
+		out.add("/profile/identity/document_number", "invalid_format", "does not match the document format")
+	}
+}
+
+func validateDocumentExpiry(id *Identity, kind countrypack.DocumentKind, kindFound bool, today string, out *issueList) {
+	if id.DocumentExpiry == nil {
+		return
+	}
+	if kindFound && !kind.RequiresExpiry {
+		out.add("/profile/identity/document_expiry", "not_allowed", "document kind has no expiry")
+		return
+	}
+	validateExpiryDate(id.DocumentExpiry, "/profile/identity/document_expiry", today, out)
+}
+
+func validateEvidence(p *Profile, pack *countrypack.Pack, out *issueList) {
+	if p.Evidence == nil || p.Evidence.Reference == nil {
+		return
+	}
+	if !checkText(p.Evidence.Reference, "/profile/evidence/reference", 160, true, out) {
+		return
+	}
+	if !validEvidenceToken(*p.Evidence.Reference, pack.Identity.EvidenceToken) {
+		out.add("/profile/evidence/reference", "invalid_format", "must be 8 to 32 letters or digits")
+	}
+}
+
+func validEvidenceToken(s string, spec countrypack.LengthSpec) bool {
+	if len(s) < spec.MinLength || len(s) > spec.MaxLength {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !isLetter(c) && !isDigit(c) {
+			return false
+		}
+	}
+	return true
+}
+
+func normalizeIdentifier(s string) (string, error) {
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case r == ' ' || r == '-':
+		case r >= 'a' && r <= 'z':
+			b.WriteRune(r - 'a' + 'A')
+		case r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+			b.WriteRune(r)
+		default:
+			return "", fmt.Errorf("invalid identifier character")
+		}
+	}
+	return b.String(), nil
+}
+
+func matchesFormat(format countrypack.FormatSpec, value string) bool {
+	pos := 0
+	for _, seg := range format.Segments {
+		next, ok := matchSegment(seg, value, pos)
+		if !ok {
+			return false
+		}
+		pos = next
+	}
+	return pos == len(value)
+}
+
+func matchSegment(seg countrypack.Segment, value string, pos int) (int, bool) {
+	switch seg.Kind {
+	case "literal":
+		if !strings.HasPrefix(value[pos:], seg.Literal) {
+			return 0, false
+		}
+		return pos + len(seg.Literal), true
+	case segmentDigits, segmentLetters, segmentAlnum:
+		end := pos + seg.Length
+		if end > len(value) {
+			return 0, false
+		}
+		for i := pos; i < end; i++ {
+			if !matchesCharKind(seg.Kind, value[i]) {
+				return 0, false
+			}
+		}
+		return end, true
+	default:
+		return 0, false
+	}
+}
+
+func matchesCharKind(kind string, c byte) bool {
+	switch kind {
+	case segmentDigits:
+		return isDigit(c)
+	case segmentLetters:
+		return isLetter(c)
+	case segmentAlnum:
+		return isLetter(c) || isDigit(c)
+	default:
+		return false
+	}
+}
+
+func isDigit(c byte) bool {
+	return c >= '0' && c <= '9'
+}
+
+func isLetter(c byte) bool {
+	return c >= 'A' && c <= 'Z'
+}
+
+func validateAddresses(p *Profile, pack *countrypack.Pack, out *issueList) {
+	seenUse := map[string]bool{}
+	for i := range p.Addresses {
+		validateAddress(&p.Addresses[i], i, pack, seenUse, out)
+	}
+}
+
+func validateAddress(a *Address, index int, pack *countrypack.Pack, seenUse map[string]bool, out *issueList) {
+	base := fmt.Sprintf("/profile/addresses/%d", index)
+	validateAddressUse(a.Use, base+"/use", seenUse, out)
+	checkText(a.FirstLine, base+"/first_line", 160, true, out)
+	validateOptionalText(a.SecondLine, base+"/second_line", 160, out)
+	checkText(a.Locality, base+"/locality", 160, true, out)
+	format, subdivisions, countryOK := validateAddressCountry(a.Country, base+"/country", pack, out)
+	validateAddressRegion(a.Region, base+"/region", countryOK, format, subdivisions, out)
+	validateAddressPostcode(a.PostalCode, base+"/postal_code", countryOK, format, out)
+}
+
+func validateAddressUse(use *string, pointer string, seen map[string]bool, out *issueList) {
+	if !checkText(use, pointer, 40, true, out) {
+		return
+	}
+	value := *use
+	if value != addressPhysical && value != addressPostal {
+		out.add(pointer, "unknown_code", "must be physical or postal")
+		return
+	}
+	if seen[value] {
+		out.add(pointer, "duplicate", "only one address of each use is allowed")
+		return
+	}
+	seen[value] = true
+}
+
+func validateAddressCountry(country *string, pointer string, pack *countrypack.Pack, out *issueList) (countrypack.AddressFormat, []countrypack.Subdivision, bool) {
+	if !checkText(country, pointer, 40, true, out) {
+		return countrypack.AddressFormat{}, nil, false
+	}
+	countryValue := *country
+	if !hasJurisdiction(pack, countryValue) {
+		out.add(pointer, "unknown_code", "must be a supported country code")
+		return countrypack.AddressFormat{}, nil, false
+	}
+	format, ok := pack.AddressFormats[countryValue]
+	if !ok {
+		out.add(pointer, "unknown_code", "country has no address format")
+		return countrypack.AddressFormat{}, nil, false
+	}
+	j, _ := jurisdiction(pack, countryValue)
+	return format, j.Subdivisions, true
+}
+
+func validateAddressRegion(region *string, pointer string, countryOK bool, format countrypack.AddressFormat, subdivisions []countrypack.Subdivision, out *issueList) {
+	if region == nil {
+		return
+	}
+	if !checkText(region, pointer, 40, true, out) || !countryOK {
+		return
+	}
+	if format.RequireRegion && len(subdivisions) == 0 {
+		return
+	}
+	if len(subdivisions) > 0 && !containsSubdivision(subdivisions, *region) {
+		out.add(pointer, "unknown_code", "must be a supported subdivision")
+	}
+}
+
+func containsSubdivision(subdivisions []countrypack.Subdivision, code string) bool {
+	for _, s := range subdivisions {
+		if s.Code == code {
+			return true
+		}
+	}
+	return false
+}
+
+func validateAddressPostcode(postalCode *string, pointer string, countryOK bool, format countrypack.AddressFormat, out *issueList) {
+	if postalCode == nil {
+		return
+	}
+	if !checkText(postalCode, pointer, 40, true, out) || !countryOK {
+		return
+	}
+	if !matchesPostcode(format.Postcode, *postalCode) {
+		out.add(pointer, "invalid_format", "does not match the postal code format")
+	}
+}
+
+func matchesPostcode(spec countrypack.PostcodeSpec, value string) bool {
+	if spec.Length > 0 && len(value) != spec.Length {
+		return false
+	}
+	if spec.Length == 0 && (len(value) == 0 || len(value) > spec.MaxLength) {
+		return false
+	}
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		switch spec.Kind {
+		case segmentDigits:
+			if !isDigit(c) {
+				return false
+			}
+		case segmentAlnum:
+			if !isLetter(c) && !isDigit(c) {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func validateContact(p *Profile, pack *countrypack.Pack, out *issueList) {
+	if p.Contact == nil {
+		return
+	}
+	c := p.Contact
+	if c.Email != nil && checkText(c.Email, "/profile/contact/email", 160, true, out) && !validEmail(*c.Email) {
+		out.add("/profile/contact/email", "invalid_format", "must be one email address with no spaces")
+	}
+	if c.Phone != nil && checkText(c.Phone, "/profile/contact/phone", 40, true, out) && !validPhone(*c.Phone, pack.Contact.Phone) {
+		out.add("/profile/contact/phone", "invalid_format", "must match the phone format")
+	}
+	if missingText(c.Language) {
+		language := pack.DefaultLanguage
+		c.Language = &language
+		return
+	}
+	if checkText(c.Language, "/profile/contact/language", 40, true, out) && !hasLanguage(pack, *c.Language) {
+		out.add("/profile/contact/language", "unknown_code", "must be a supported language")
+	}
+}
+
+func validEmail(s string) bool {
+	if hasControl(s) || strings.ContainsAny(s, " \t\r\n") {
+		return false
+	}
+	if strings.Count(s, "@") != 1 {
+		return false
+	}
+	local, domainPart, _ := strings.Cut(s, "@")
+	return local != "" && domainPart != ""
+}
+
+func validPhone(s string, spec countrypack.PhoneSpec) bool {
+	if !strings.HasPrefix(s, spec.Prefix) {
+		return false
+	}
+	rest := strings.TrimPrefix(s, spec.Prefix)
+	if len(rest) < spec.MinDigits || len(rest) > spec.MaxDigits {
+		return false
+	}
+	for i := 0; i < len(rest); i++ {
+		if !isDigit(rest[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func validateEconomic(p *Profile, kind, purpose string, pack *countrypack.Pack, out *issueList) {
+	if kind == kindOrganisation && p.EconomicActivity != nil && !*p.EconomicActivity {
+		out.add("/profile/economic_activity", "must_be_true", "organisation must be economically active")
+	}
+	if p.PrimarySector != nil {
+		if checkText(p.PrimarySector, "/profile/primary_sector", 40, true, out) &&
+			!hasSector(pack, *p.PrimarySector) {
+			out.add("/profile/primary_sector", "unknown_code", "must be an enabled sector")
+		}
+	}
+	if purpose == purposeLight {
+		rejectLightFinancial(p, out)
+	}
+	validateMoneyFields(p, pack, out)
+	validateEmployeeCount(p, out)
+	if p.BankReference != nil {
+		validateBankReference(p, pack, out)
+	}
+}
+
+func rejectLightFinancial(p *Profile, out *issueList) {
+	if p.AnnualTurnover != nil {
+		out.add("/profile/annual_turnover", "not_allowed", "not applicable to the light path")
+	}
+	if p.EmployeeCount != nil {
+		out.add("/profile/employee_count", "not_allowed", "not applicable to the light path")
+	}
+	if p.ExpectedRefund != nil {
+		out.add("/profile/expected_refund", "not_allowed", "not applicable to the light path")
+	}
+	if p.BankReference != nil {
+		out.add("/profile/bank_reference", "not_allowed", "not applicable to the light path")
+	}
+}
+
+func validateMoneyFields(p *Profile, pack *countrypack.Pack, out *issueList) {
+	validateMoneyValue(p.AnnualTurnover, "/profile/annual_turnover", pack.FractionalDigits, out)
+	validateMoneyValue(p.ExpectedRefund, "/profile/expected_refund", pack.FractionalDigits, out)
+	validateMoneyValue(p.DeclaredNetAssets, "/profile/declared_net_assets", pack.FractionalDigits, out)
+}
+
+func validateMoneyValue(decimal *domain.Decimal, pointer string, fracDigits int, out *issueList) {
+	if decimal == nil {
+		return
+	}
+	if err := decimal.CheckPrecision(fracDigits); err != nil {
+		out.add(pointer, "invalid_money", "has excess precision for the pack")
+	}
+}
+
+func validateEmployeeCount(p *Profile, out *issueList) {
+	if p.EmployeeCount != nil && *p.EmployeeCount < 0 {
+		out.add("/profile/employee_count", "negative", "must be a nonnegative integer")
+	}
+}
+
+func validateBankReference(p *Profile, pack *countrypack.Pack, out *issueList) {
+	if !checkText(p.BankReference, "/profile/bank_reference", 40, true, out) {
+		return
+	}
+	normalized, err := normalizeIdentifier(*p.BankReference)
+	if err != nil {
+		out.add("/profile/bank_reference", "invalid_format", "must contain letters, digits, spaces or hyphens only")
+		return
+	}
+	*p.BankReference = normalized
+	if !matchesFormat(pack.Identity.BankToken, normalized) {
+		out.add("/profile/bank_reference", "invalid_format", "does not match the bank token format")
+	}
+}

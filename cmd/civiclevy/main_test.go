@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 )
@@ -257,6 +258,88 @@ func TestPackEndpointRequiresAuthentication(t *testing.T) {
 	cancel()
 	if err := <-errc; err != nil {
 		t.Fatalf("run = %v, want nil", err)
+	}
+}
+
+func getWithSyntheticToken(t *testing.T, url, token string) (int, error) {
+	t.Helper()
+	client := &http.Client{Timeout: 5 * time.Second}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, http.NoBody)
+	if err != nil {
+		return 0, err
+	}
+	if token != "" {
+		req.Header.Set(auth.SyntheticPrincipalHeader, token)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	if err := resp.Body.Close(); err != nil {
+		return 0, err
+	}
+	return resp.StatusCode, nil
+}
+
+func TestSyntheticPrincipalsAreGated(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		setting    string
+		token      string
+		wantStatus int
+		wantLog    string
+		wantNoLog  string
+	}{
+		{name: "unset rejects token", setting: "", token: "maker-a", wantStatus: http.StatusUnauthorized, wantNoLog: "synthetic principals enabled"},
+		{name: "disabled rejects token", setting: "disabled", token: "maker-a", wantStatus: http.StatusUnauthorized, wantNoLog: "synthetic principals enabled"},
+		{name: "enabled accepts token", setting: "enabled", token: "maker-a", wantStatus: http.StatusOK, wantLog: "synthetic principals enabled"},
+		{name: "enabled rejects missing token", setting: "enabled", token: "", wantStatus: http.StatusUnauthorized, wantLog: "synthetic principals enabled"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			l := listenLocal(t)
+			var logs bytes.Buffer
+			getenv := func(key string) string {
+				if key == "CIVICLEVY_SYNTHETIC_PRINCIPALS" {
+					return tt.setting
+				}
+				return ""
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			errc := make(chan error, 1)
+			go func() {
+				errc <- runWithListener(ctx, getenv, &logs, l)
+			}()
+
+			base := "http://" + l.Addr().String()
+			waitForStatus(t, base+"/healthz", http.StatusOK)
+			status, err := getWithSyntheticToken(t, base+"/api/v1/pack", tt.token)
+			cancel()
+			runErr := <-errc
+			if err != nil {
+				t.Fatalf("pack request: %v", err)
+			}
+			if runErr != nil {
+				t.Fatalf("runWithListener = %v, want nil", runErr)
+			}
+			if status != tt.wantStatus {
+				t.Fatalf("pack status = %d, want %d", status, tt.wantStatus)
+			}
+			got := logs.String()
+			if tt.wantLog != "" && !strings.Contains(got, tt.wantLog) {
+				t.Fatalf("startup log = %q, missing %q", got, tt.wantLog)
+			}
+			if tt.wantNoLog != "" && strings.Contains(got, tt.wantNoLog) {
+				t.Fatalf("startup log = %q, unexpectedly contains %q", got, tt.wantNoLog)
+			}
+			if strings.Contains(got, "maker-a") {
+				t.Fatalf("startup log leaked synthetic token: %q", got)
+			}
+		})
 	}
 }
 
