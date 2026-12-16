@@ -1,0 +1,379 @@
+package registration
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/party"
+	"github.com/mtjikuzu/civiclevy/internal/store"
+)
+
+const applicationSelect = `SELECT a.reference, a.kind, a.purpose, a.state,
+		   a.owner, a.source, a.maker, a.office, a.pack_version, a.revision,
+		   a.lineage, a.holds, a.party_ref, a.taxpayer_ref, a.submitted_at,
+		   a.completed_at, v.profile, a.created_at, a.updated_at
+	FROM party_application a
+	JOIN party_application_version v
+	  ON v.application = a.reference AND v.revision = a.revision`
+
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanApplication(scanner rowScanner) (Application, error) {
+	var a Application
+	var profileJSON []byte
+	if err := scanner.Scan(
+		&a.Reference, &a.Kind, &a.Purpose, &a.State, &a.Owner, &a.Source,
+		&a.Maker, &a.Office, &a.PackVersion, &a.Revision, &a.Lineage,
+		&a.Holds, &a.Party, &a.TaxpayerRef, &a.SubmittedAt, &a.CompletedAt,
+		&profileJSON, &a.CreatedAt, &a.UpdatedAt,
+	); err != nil {
+		return Application{}, err
+	}
+	if a.Holds == nil {
+		a.Holds = []string{}
+	}
+	if err := json.Unmarshal(profileJSON, &a.Profile); err != nil {
+		return Application{}, fmt.Errorf("decode registration profile: %w", err)
+	}
+	return a, nil
+}
+
+func loadApplication(ctx context.Context, db store.DBTX, reference string, forUpdate bool) (Application, bool, error) {
+	query := applicationSelect + " WHERE a.reference = $1"
+	if forUpdate {
+		query += " FOR UPDATE OF a"
+	}
+	a, err := scanApplication(db.QueryRow(ctx, query, reference))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Application{}, false, nil
+	}
+	if err != nil {
+		return Application{}, false, fmt.Errorf("load registration application: %w", err)
+	}
+	if a.Lineage == "" {
+		a.Lineage = a.Reference
+	}
+	return a, true, nil
+}
+
+func listQueue(ctx context.Context, db store.DBTX, office string) ([]Application, error) {
+	rows, err := db.Query(ctx,
+		applicationSelect+` WHERE a.state IN ('submitted', 'held') AND a.office = $1
+		 ORDER BY a.updated_at, a.reference`, office,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list review queue: %w", err)
+	}
+	defer rows.Close()
+	out := make([]Application, 0)
+	for rows.Next() {
+		a, scanErr := scanApplication(rows)
+		if scanErr != nil {
+			return nil, fmt.Errorf("scan review queue application: %w", scanErr)
+		}
+		if a.Lineage == "" {
+			a.Lineage = a.Reference
+		}
+		out = append(out, a)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate review queue: %w", err)
+	}
+	return out, nil
+}
+
+func loadContributors(ctx context.Context, db store.DBTX, application string) ([]domain.PrincipalID, error) {
+	rows, err := db.Query(ctx,
+		`SELECT principal FROM party_application_contributor
+		 WHERE application = $1 ORDER BY principal`, application,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("load application contributors: %w", err)
+	}
+	defer rows.Close()
+	out := make([]domain.PrincipalID, 0)
+	for rows.Next() {
+		var principal string
+		if err := rows.Scan(&principal); err != nil {
+			return nil, fmt.Errorf("scan application contributor: %w", err)
+		}
+		out = append(out, domain.PrincipalID(principal))
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate application contributors: %w", err)
+	}
+	return out, nil
+}
+
+func addContributor(ctx context.Context, db store.DBTX, application, principal string) error {
+	_, err := db.Exec(ctx,
+		`INSERT INTO party_application_contributor (application, principal)
+		 VALUES ($1, $2) ON CONFLICT (application, principal) DO NOTHING`,
+		application, principal,
+	)
+	if err != nil {
+		return fmt.Errorf("add application contributor: %w", err)
+	}
+	return nil
+}
+
+func insertApplicationVersion(ctx context.Context, db store.DBTX, reference string, revision int, profile party.Profile, at time.Time) error {
+	encoded, err := json.Marshal(profile)
+	if err != nil {
+		return fmt.Errorf("encode application profile: %w", err)
+	}
+	_, err = db.Exec(ctx,
+		`INSERT INTO party_application_version (application, revision, profile, recorded_at)
+		 VALUES ($1, $2, $3, $4)`,
+		reference, revision, encoded, at,
+	)
+	if err != nil {
+		return fmt.Errorf("insert application version: %w", err)
+	}
+	return nil
+}
+
+func pinSubmission(ctx context.Context, db store.DBTX, reference string, revision int, fromState, toState, packVersion string, submittedAt time.Time, holds []string, now time.Time) (bool, error) {
+	if holds == nil {
+		holds = []string{}
+	}
+	tag, err := db.Exec(ctx,
+		`UPDATE party_application
+		 SET state = $3, pack_version = $4, submitted_at = $5, holds = $6, updated_at = $7
+		 WHERE reference = $1 AND revision = $2 AND state = $8`,
+		reference, revision, toState, packVersion, submittedAt, holds, now, fromState,
+	)
+	if err != nil {
+		return false, fmt.Errorf("pin submission state: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+func updateApplicationState(ctx context.Context, db store.DBTX, reference string, revision int, fromState, toState string, holds []string, now time.Time) (bool, error) {
+	if holds == nil {
+		holds = []string{}
+	}
+	tag, err := db.Exec(ctx,
+		`UPDATE party_application
+		 SET state = $3, holds = $4, updated_at = $5
+		 WHERE reference = $1 AND revision = $2 AND state = $6`,
+		reference, revision, toState, holds, now, fromState,
+	)
+	if err != nil {
+		return false, fmt.Errorf("update application state: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+func reviseApplication(ctx context.Context, db store.DBTX, reference string, expectedRevision, nextRevision int, fromState string, now time.Time) (bool, error) {
+	tag, err := db.Exec(ctx,
+		`UPDATE party_application
+		 SET revision = $3, state = 'draft', holds = '{}', updated_at = $4
+		 WHERE reference = $1 AND revision = $2 AND state = $5`,
+		reference, expectedRevision, nextRevision, now, fromState,
+	)
+	if err != nil {
+		return false, fmt.Errorf("revise application: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+func completeApplication(ctx context.Context, db store.DBTX, reference string, revision int, fromState, partyRef, taxpayerRef string, completedAt time.Time) (bool, error) {
+	tag, err := db.Exec(ctx,
+		`UPDATE party_application
+		 SET state = 'completed', holds = '{}', party_ref = $4, taxpayer_ref = $5,
+		     completed_at = $6, updated_at = $6
+		 WHERE reference = $1 AND revision = $2 AND state = $3`,
+		reference, revision, fromState, partyRef, taxpayerRef, completedAt,
+	)
+	if err != nil {
+		return false, fmt.Errorf("complete application: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+func insertDecision(ctx context.Context, db store.DBTX, d Decision) error {
+	_, err := db.Exec(ctx,
+		`INSERT INTO registration_decision
+		 (target, target_revision, action, actor, office, reason, recorded_at, pack_version)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+		d.Target, d.Revision, d.Action, d.Actor, d.Office, d.Reason, d.RecordedAt, d.PackVersion,
+	)
+	if err != nil {
+		return fmt.Errorf("insert registration decision: %w", err)
+	}
+	return nil
+}
+
+func loadDecisions(ctx context.Context, db store.DBTX, target string) ([]Decision, error) {
+	rows, err := db.Query(ctx,
+		`SELECT target, target_revision, action, actor, office, reason, recorded_at, pack_version
+		 FROM registration_decision WHERE target = $1 ORDER BY id`, target,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("load registration decisions: %w", err)
+	}
+	defer rows.Close()
+	out := make([]Decision, 0)
+	for rows.Next() {
+		var d Decision
+		if err := rows.Scan(&d.Target, &d.Revision, &d.Action, &d.Actor, &d.Office, &d.Reason, &d.RecordedAt, &d.PackVersion); err != nil {
+			return nil, fmt.Errorf("scan registration decision: %w", err)
+		}
+		out = append(out, d)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate registration decisions: %w", err)
+	}
+	return out, nil
+}
+
+func candidateCountsTx(ctx context.Context, db store.DBTX, application string, revision int) (open, confirmed int, err error) {
+	if err = db.QueryRow(ctx,
+		`SELECT COALESCE(SUM(CASE WHEN resolution = 'open' THEN 1 ELSE 0 END), 0),
+		        COALESCE(SUM(CASE WHEN resolution = 'confirmed' THEN 1 ELSE 0 END), 0)
+		 FROM review_candidate WHERE application = $1 AND revision = $2`,
+		application, revision,
+	).Scan(&open, &confirmed); err != nil {
+		return 0, 0, fmt.Errorf("count review candidates: %w", err)
+	}
+	return open, confirmed, nil
+}
+
+type partyRecord struct {
+	Reference   string
+	Application string
+	Kind        string
+	Owner       string
+	Office      string
+	PackVersion string
+	Revision    int
+	DisplayName string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
+func insertParty(ctx context.Context, db store.DBTX, p partyRecord) error {
+	_, err := db.Exec(ctx,
+		`INSERT INTO party
+		 (reference, application, kind, owner, office, pack_version, revision,
+		  display_name, created_at, updated_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+		p.Reference, p.Application, p.Kind, p.Owner, p.Office, p.PackVersion,
+		p.Revision, p.DisplayName, p.CreatedAt, p.UpdatedAt,
+	)
+	if err != nil {
+		return fmt.Errorf("insert party: %w", err)
+	}
+	return nil
+}
+
+func insertPartyProfile(ctx context.Context, db store.DBTX, partyRef string, revision int, profile party.Profile, at time.Time) error {
+	encoded, err := json.Marshal(profile)
+	if err != nil {
+		return fmt.Errorf("encode party profile: %w", err)
+	}
+	_, err = db.Exec(ctx,
+		`INSERT INTO party_profile_version (party, revision, profile, recorded_at)
+		 VALUES ($1, $2, $3, $4)`,
+		partyRef, revision, encoded, at,
+	)
+	if err != nil {
+		return fmt.Errorf("insert party profile: %w", err)
+	}
+	return nil
+}
+
+func loadPartyByOwner(ctx context.Context, db store.DBTX, owner string) (partyRecord, bool, error) {
+	var p partyRecord
+	err := db.QueryRow(ctx,
+		`SELECT reference, application, kind, owner, office, pack_version,
+		        revision, display_name, created_at, updated_at
+		 FROM party WHERE owner = $1 ORDER BY created_at DESC, reference DESC LIMIT 1`, owner,
+	).Scan(&p.Reference, &p.Application, &p.Kind, &p.Owner, &p.Office,
+		&p.PackVersion, &p.Revision, &p.DisplayName, &p.CreatedAt, &p.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return partyRecord{}, false, nil
+	}
+	if err != nil {
+		return partyRecord{}, false, fmt.Errorf("load party by owner: %w", err)
+	}
+	return p, true, nil
+}
+
+func loadPartyByTIN(ctx context.Context, db store.DBTX, tin string) (partyRecord, TaxpayerSummary, bool, error) {
+	var p partyRecord
+	var t TaxpayerSummary
+	err := db.QueryRow(ctx,
+		`SELECT p.reference, p.application, p.kind, p.owner, p.office,
+		        p.pack_version, p.revision, p.display_name, p.created_at, p.updated_at,
+		        t.reference, t.party, t.tin, to_char(t.registered_on, 'YYYY-MM-DD'), t.status
+		 FROM taxpayer t JOIN party p ON p.reference = t.party WHERE t.tin = $1`, tin,
+	).Scan(&p.Reference, &p.Application, &p.Kind, &p.Owner, &p.Office,
+		&p.PackVersion, &p.Revision, &p.DisplayName, &p.CreatedAt, &p.UpdatedAt,
+		&t.Reference, &t.Party, &t.TIN, &t.RegisteredOn, &t.Status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return partyRecord{}, TaxpayerSummary{}, false, nil
+	}
+	if err != nil {
+		return partyRecord{}, TaxpayerSummary{}, false, fmt.Errorf("load party by tin: %w", err)
+	}
+	return p, t, true, nil
+}
+
+func loadTaxpayerByParty(ctx context.Context, db store.DBTX, partyRef string) (TaxpayerSummary, bool, error) {
+	var t TaxpayerSummary
+	err := db.QueryRow(ctx,
+		`SELECT reference, party, tin, to_char(registered_on, 'YYYY-MM-DD'), status
+		 FROM taxpayer WHERE party = $1`, partyRef,
+	).Scan(&t.Reference, &t.Party, &t.TIN, &t.RegisteredOn, &t.Status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return TaxpayerSummary{}, false, nil
+	}
+	if err != nil {
+		return TaxpayerSummary{}, false, fmt.Errorf("load taxpayer by party: %w", err)
+	}
+	return t, true, nil
+}
+
+func loadTaxpayerByReference(ctx context.Context, db store.DBTX, reference string) (TaxpayerSummary, bool, error) {
+	var t TaxpayerSummary
+	err := db.QueryRow(ctx,
+		`SELECT reference, party, tin, to_char(registered_on, 'YYYY-MM-DD'), status
+		 FROM taxpayer WHERE reference = $1`, reference,
+	).Scan(&t.Reference, &t.Party, &t.TIN, &t.RegisteredOn, &t.Status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return TaxpayerSummary{}, false, nil
+	}
+	if err != nil {
+		return TaxpayerSummary{}, false, fmt.Errorf("load taxpayer by reference: %w", err)
+	}
+	return t, true, nil
+}
+
+func loadPartyProfile(ctx context.Context, db store.DBTX, partyRef string, revision int) (party.Profile, bool, error) {
+	var encoded []byte
+	err := db.QueryRow(ctx,
+		`SELECT profile FROM party_profile_version WHERE party = $1 AND revision = $2`,
+		partyRef, revision,
+	).Scan(&encoded)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return party.Profile{}, false, nil
+	}
+	if err != nil {
+		return party.Profile{}, false, fmt.Errorf("load party profile: %w", err)
+	}
+	var profile party.Profile
+	if err := json.Unmarshal(encoded, &profile); err != nil {
+		return party.Profile{}, false, fmt.Errorf("decode party profile: %w", err)
+	}
+	return profile, true, nil
+}

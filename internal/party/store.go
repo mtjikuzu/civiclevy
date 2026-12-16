@@ -16,10 +16,10 @@ func insertDraft(ctx context.Context, db store.DBTX, d Draft) error {
 	_, err := db.Exec(ctx,
 		`INSERT INTO party_application
 		 (reference, kind, purpose, state, owner, source, maker, office,
-		  pack_version, revision, created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+		  pack_version, revision, lineage, created_at, updated_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
 		d.Reference, d.Kind, d.Purpose, d.State, d.Owner, d.Source, d.Maker,
-		d.Office, d.PackVersion, d.Revision, d.CreatedAt, d.UpdatedAt,
+		d.Office, d.PackVersion, d.Revision, d.Reference, d.CreatedAt, d.UpdatedAt,
 	)
 	if err != nil {
 		return fmt.Errorf("insert party application: %w", err)

@@ -1,14 +1,54 @@
 package party
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"testing"
 
 	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
+
+func TestExportedProfileParseAndValidateHelpers(t *testing.T) {
+	t.Parallel()
+	c := clock.NewFixedClock(fixedInstant)
+	pack, err := countrypack.Default(c)
+	if err != nil {
+		t.Fatalf("load pack: %v", err)
+	}
+	raw, err := json.Marshal(validIndividual())
+	if err != nil {
+		t.Fatalf("marshal profile: %v", err)
+	}
+	profile, issues := ParseProfile(raw, pack)
+	if len(issues) != 0 || profile.GivenNames == nil || *profile.GivenNames != "Ada" {
+		t.Fatalf("ParseProfile valid = %+v/%+v", profile, issues)
+	}
+	_, issues = ParseProfile(json.RawMessage(`{"annual_turnover":"10.000"}`), pack)
+	if len(issues) != 1 || issues[0].Pointer != "/profile/annual_turnover" || issues[0].Reason != "invalid_money" {
+		t.Fatalf("ParseProfile invalid money = %+v", issues)
+	}
+	_, issues = ParseProfile(json.RawMessage(`{"unknown":1}`), pack)
+	if len(issues) != 1 || issues[0].Pointer != "/profile" || issues[0].Reason != "invalid" {
+		t.Fatalf("ParseProfile unknown field = %+v", issues)
+	}
+	_, issues = ParseProfile(json.RawMessage(`not-json`), pack)
+	if len(issues) != 1 || issues[0].Pointer != "/profile" {
+		t.Fatalf("ParseProfile malformed = %+v", issues)
+	}
+	if invalid := ValidateProfile("individual", "full", &profile, pack, "2026-12-15"); len(invalid) != 0 {
+		t.Fatalf("ValidateProfile valid = %+v", invalid)
+	}
+	future := "2030-01-01"
+	profile.BirthDate = &future
+	invalid := ValidateProfile("individual", "full", &profile, pack, "2026-12-15")
+	if len(invalid) != 1 || invalid[0].Pointer != "/profile/birth_date" || invalid[0].Reason != "future_date" {
+		t.Fatalf("ValidateProfile future birth = %+v", invalid)
+	}
+}
 
 func TestValidationErrorAndHelpers(t *testing.T) {
 	t.Parallel()
