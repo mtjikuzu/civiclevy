@@ -5,7 +5,7 @@ ALTER TABLE party_application
     CHECK (state IN ('draft', 'submitted', 'held', 'returned', 'rejected', 'approved', 'completed', 'cancelled'));
 
 ALTER TABLE party_application ADD COLUMN lineage text NOT NULL DEFAULT '';
-UPDATE party_application SET lineage = reference WHERE lineage = '';
+UPDATE party_application SET lineage = reference WHERE length(lineage) = 0;
 ALTER TABLE party_application ADD CONSTRAINT party_application_lineage_nonempty CHECK (length(lineage) > 0);
 ALTER TABLE party_application ADD COLUMN holds text[] NOT NULL DEFAULT '{}';
 ALTER TABLE party_application ADD COLUMN party_ref text NOT NULL DEFAULT '';
