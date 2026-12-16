@@ -3,6 +3,7 @@ package countrypack
 import (
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -387,12 +388,18 @@ func formatEqual(a, b FormatSpec) bool {
 
 // checkTIN validates the identifier algorithm, weights and serial range.
 func (p *Pack) checkTIN() error {
-	cfg := p.TIN
+	return validateTINConfig(p.TIN)
+}
+
+func validateTINConfig(cfg TIN) error {
 	if cfg.SerialDigits <= 0 {
 		return invalid("tin.serialDigits", "impossible range")
 	}
 	if cfg.MinSerial < 1 || cfg.MaxSerial < cfg.MinSerial {
 		return invalid("tin", "impossible serial range")
+	}
+	if len(strconv.FormatInt(cfg.MaxSerial, 10)) > cfg.SerialDigits {
+		return invalid("tin", "serial range exceeds width")
 	}
 	switch cfg.Algorithm {
 	case AlgorithmMod11:
