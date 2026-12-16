@@ -1,0 +1,440 @@
+package registration
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/api"
+	"github.com/mtjikuzu/civiclevy/internal/audit"
+	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/duplicate"
+	"github.com/mtjikuzu/civiclevy/internal/idempotency"
+	"github.com/mtjikuzu/civiclevy/internal/party"
+	"github.com/mtjikuzu/civiclevy/internal/server"
+	"github.com/mtjikuzu/civiclevy/internal/store"
+	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
+	"github.com/mtjikuzu/civiclevy/internal/taxpayer"
+)
+
+const (
+	tokenOwner           = "owner"
+	tokenOther           = "other"
+	tokenMakerA          = "maker-a"
+	tokenMakerB          = "maker-b"
+	tokenMakerCheckerA   = "maker-checker-a"
+	tokenCheckerA        = "checker-a"
+	tokenCheckerB        = "checker-b"
+	tokenAuditorA        = "auditor-a"
+	tokenMakerUnassigned = "maker-unassigned"
+	tokenMakerBadOffice  = "maker-bad-office"
+)
+
+var fixedInstant = time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+
+type testAllocator struct {
+	svc *taxpayer.Service
+}
+
+func (a testAllocator) ReserveTx(ctx context.Context, tx pgx.Tx, cmd TINAllocation) (TINRecord, error) {
+	rec, err := a.svc.ReserveTx(ctx, tx, taxpayer.Command{
+		Party: cmd.Party, Actor: cmd.Actor, Office: cmd.Office, RequestID: cmd.RequestID,
+	})
+	if err != nil {
+		return TINRecord{}, err
+	}
+	return TINRecord{
+		Reference: rec.Reference, Party: rec.Party, TIN: rec.TIN.String(),
+		RegisteredOn: rec.RegisteredOn, Status: rec.Status, CreatedAt: rec.CreatedAt,
+	}, nil
+}
+
+type testServer struct {
+	store    *store.Store
+	svc      *Service
+	partySvc *party.Service
+	dupSvc   *duplicate.Service
+	tinSvc   *taxpayer.Service
+	handler  http.Handler
+	clock    clock.FixedClock
+	pack     *countrypack.Pack
+	writer   *audit.Writer
+}
+
+func testResolver() auth.Resolver {
+	return auth.NewSyntheticResolver(map[string]auth.Principal{
+		tokenOwner: {
+			ID:    domain.PrincipalID("principal-owner"),
+			Roles: []auth.Role{auth.RoleApplicant},
+		},
+		tokenOther: {
+			ID:    domain.PrincipalID("principal-other"),
+			Roles: []auth.Role{auth.RoleApplicant},
+		},
+		tokenMakerA: {
+			ID:      domain.PrincipalID("principal-maker-a"),
+			Roles:   []auth.Role{auth.RoleMaker},
+			Office:  auth.Office("A"),
+			Offices: []auth.Office{"A"},
+		},
+		tokenMakerB: {
+			ID:      domain.PrincipalID("principal-maker-b"),
+			Roles:   []auth.Role{auth.RoleMaker},
+			Office:  auth.Office("B"),
+			Offices: []auth.Office{"B"},
+		},
+		tokenMakerCheckerA: {
+			ID:      domain.PrincipalID("principal-maker-checker-a"),
+			Roles:   []auth.Role{auth.RoleMaker, auth.RoleChecker},
+			Office:  auth.Office("A"),
+			Offices: []auth.Office{"A"},
+		},
+		tokenCheckerA: {
+			ID:      domain.PrincipalID("principal-checker-a"),
+			Roles:   []auth.Role{auth.RoleChecker},
+			Office:  auth.Office("A"),
+			Offices: []auth.Office{"A"},
+		},
+		tokenCheckerB: {
+			ID:      domain.PrincipalID("principal-checker-b"),
+			Roles:   []auth.Role{auth.RoleChecker},
+			Office:  auth.Office("B"),
+			Offices: []auth.Office{"B"},
+		},
+		tokenAuditorA: {
+			ID:      domain.PrincipalID("principal-auditor-a"),
+			Roles:   []auth.Role{auth.RoleAuditor},
+			Office:  auth.Office("A"),
+			Offices: []auth.Office{"A"},
+		},
+		tokenMakerUnassigned: {
+			ID:      domain.PrincipalID("principal-maker-unassigned"),
+			Roles:   []auth.Role{auth.RoleMaker},
+			Office:  auth.Office("C"),
+			Offices: []auth.Office{"A"},
+		},
+		tokenMakerBadOffice: {
+			ID:      domain.PrincipalID("principal-maker-bad-office"),
+			Roles:   []auth.Role{auth.RoleMaker},
+			Office:  auth.Office("Z"),
+			Offices: []auth.Office{"Z"},
+		},
+	})
+}
+
+func newTestServer(t *testing.T) *testServer {
+	t.Helper()
+	return newTestServerWith(t)
+}
+
+func newTestServerWith(t *testing.T, opts ...Option) *testServer {
+	t.Helper()
+	c := clock.NewFixedClock(fixedInstant)
+	pack, err := countrypack.Default(c)
+	if err != nil {
+		t.Fatalf("load pack: %v", err)
+	}
+	st := storetest.New(t)
+	writer := audit.NewWriter(c)
+	partySvc := party.NewService(st, pack, writer, c)
+	dupSvc := duplicate.NewService(st, pack, writer, c)
+	tinSvc := taxpayer.NewService(st, pack, writer, c)
+	svc := NewService(st, pack, dupSvc, testAllocator{svc: tinSvc}, writer, c, opts...)
+	regHandler := NewHandler(svc)
+	handler := server.New(
+		c,
+		server.ReadinessFunc(func(context.Context) error { return nil }),
+		slog.New(slog.DiscardHandler),
+		testResolver(),
+		server.WithRoute("/api/v1/parties/", party.NewHandler(partySvc)),
+		server.WithRoute("/api/v1/registrations/", regHandler),
+		server.WithRoute("/api/v1/taxpayers/", regHandler),
+		server.WithRoute("/api/v1/profile", regHandler),
+	)
+	return &testServer{
+		store: st, svc: svc, partySvc: partySvc, dupSvc: dupSvc,
+		tinSvc: tinSvc, handler: handler, clock: c, pack: pack, writer: writer,
+	}
+}
+
+func (s *testServer) request(t *testing.T, token, method, path, body, key string) *httptest.ResponseRecorder {
+	t.Helper()
+	return sendRequest(t, s.handler, token, method, path, body, key)
+}
+
+func sendRequest(t *testing.T, handler http.Handler, token, method, path, body, key string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
+	if token != "" {
+		req.Header.Set(auth.SyntheticPrincipalHeader, token)
+	}
+	if key != "" {
+		req.Header.Set(idempotency.HeaderKey, key)
+	}
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	return rec
+}
+
+func mustJSON(t *testing.T, value any) string {
+	t.Helper()
+	data, err := json.Marshal(value)
+	if err != nil {
+		t.Fatalf("marshal JSON: %v", err)
+	}
+	return string(data)
+}
+
+func decodeApp(t *testing.T, rec *httptest.ResponseRecorder) Application {
+	t.Helper()
+	var app Application
+	if err := json.Unmarshal(rec.Body.Bytes(), &app); err != nil {
+		t.Fatalf("decode application body %q: %v", rec.Body.String(), err)
+	}
+	return app
+}
+
+func decodeView(t *testing.T, rec *httptest.ResponseRecorder) ProfileView {
+	t.Helper()
+	var view ProfileView
+	if err := json.Unmarshal(rec.Body.Bytes(), &view); err != nil {
+		t.Fatalf("decode profile view body %q: %v", rec.Body.String(), err)
+	}
+	return view
+}
+
+func decodeQueue(t *testing.T, rec *httptest.ResponseRecorder) []Application {
+	t.Helper()
+	var apps []Application
+	if err := json.Unmarshal(rec.Body.Bytes(), &apps); err != nil {
+		t.Fatalf("decode queue body %q: %v", rec.Body.String(), err)
+	}
+	return apps
+}
+
+func decodeProblem(t *testing.T, rec *httptest.ResponseRecorder) api.Problem {
+	t.Helper()
+	var p api.Problem
+	if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil {
+		t.Fatalf("decode problem body %q: %v", rec.Body.String(), err)
+	}
+	return p
+}
+
+func assertStatus(t *testing.T, rec *httptest.ResponseRecorder, want int) {
+	t.Helper()
+	if rec.Code != want {
+		t.Fatalf("status = %d, want %d; body=%s", rec.Code, want, rec.Body.String())
+	}
+}
+
+func findIssue(issues []api.FieldError, pointer string) (api.FieldError, bool) {
+	for _, issue := range issues {
+		if issue.Pointer == pointer {
+			return issue, true
+		}
+	}
+	return api.FieldError{}, false
+}
+
+func scalarInt(t *testing.T, s *store.Store, query string, args ...any) int64 {
+	t.Helper()
+	var n int64
+	if err := s.QueryRow(t.Context(), query, args...).Scan(&n); err != nil {
+		t.Fatalf("scalarInt %q: %v", query, err)
+	}
+	return n
+}
+
+func scalarString(t *testing.T, s *store.Store, query string, args ...any) string {
+	t.Helper()
+	var value string
+	if err := s.QueryRow(t.Context(), query, args...).Scan(&value); err != nil {
+		t.Fatalf("scalarString %q: %v", query, err)
+	}
+	return value
+}
+
+func validIndividual() map[string]any {
+	return map[string]any{
+		"given_names":       "Ada",
+		"family_name":       "Lovelace",
+		"birth_date":        "1990-01-01",
+		"residence_status":  "resident",
+		"residence_country": "HOME",
+		"identity": map[string]any{
+			"document_kind":   "card",
+			"issuing_country": "HOME",
+			"document_number": "000000001",
+		},
+		"evidence": map[string]any{"reference": "PROOF12345"},
+		"addresses": []any{
+			map[string]any{
+				"use":         "physical",
+				"first_line":  "1 Main St",
+				"locality":    "Town",
+				"region":      "NORTH",
+				"postal_code": "12345",
+				"country":     "HOME",
+			},
+		},
+		"contact": map[string]any{
+			"email": "ada@example.test",
+			"phone": "+12345678",
+		},
+		"economic_activity": true,
+		"primary_sector":    "6201",
+		"annual_turnover":   "100000.00",
+		"employee_count":    3,
+		"import_intent":     false,
+		"export_intent":     true,
+		"expected_refund":   "0.00",
+	}
+}
+
+func individualWith(number, given, family string) map[string]any {
+	profile := validIndividual()
+	profile["given_names"] = given
+	profile["family_name"] = family
+	profile["identity"] = map[string]any{
+		"document_kind":   "card",
+		"issuing_country": "HOME",
+		"document_number": number,
+	}
+	return profile
+}
+
+func validOrganisation() map[string]any {
+	return map[string]any{
+		"registered_name":       "Example Holdings Ltd",
+		"trading_name":          "Exco",
+		"legal_form":            "company",
+		"incorporation_country": "HOME",
+		"company_number":        "00001234",
+		"incorporation_date":    "2020-01-01",
+		"residence_status":      "resident",
+		"residence_country":     "HOME",
+		"evidence":              map[string]any{"reference": "PROOF12345"},
+		"addresses": []any{
+			map[string]any{
+				"use":         "physical",
+				"first_line":  "1 Main St",
+				"locality":    "Town",
+				"region":      "NORTH",
+				"postal_code": "12345",
+				"country":     "HOME",
+			},
+		},
+		"contact": map[string]any{
+			"email": "office@example.test",
+			"phone": "+12345678",
+		},
+		"economic_activity": true,
+		"primary_sector":    "4690",
+		"annual_turnover":   "100000.00",
+		"employee_count":    0,
+		"import_intent":     true,
+		"export_intent":     false,
+		"expected_refund":   "0.00",
+	}
+}
+
+func createBody(t *testing.T, kind, purpose string, profile map[string]any) string {
+	t.Helper()
+	return mustJSON(t, map[string]any{
+		"kind": kind, "purpose": purpose, "profile": profile,
+	})
+}
+
+func createDraft(t *testing.T, s *testServer, token, kind, purpose string, profile map[string]any) party.Draft {
+	t.Helper()
+	rec := s.request(t, token, http.MethodPost, "/api/v1/parties/drafts",
+		createBody(t, kind, purpose, profile), "")
+	assertStatus(t, rec, http.StatusCreated)
+	var draft party.Draft
+	if err := json.Unmarshal(rec.Body.Bytes(), &draft); err != nil {
+		t.Fatalf("decode draft: %v", err)
+	}
+	return draft
+}
+
+func submitPath(reference string) string {
+	return "/api/v1/registrations/" + reference + "/submit"
+}
+
+func submitDraft(t *testing.T, s *testServer, token, reference string, revision int, key string) *httptest.ResponseRecorder {
+	t.Helper()
+	return s.request(t, token, http.MethodPost, submitPath(reference),
+		mustJSON(t, map[string]any{"revision": revision}), key)
+}
+
+func rejectPath(reference string) string {
+	return "/api/v1/registrations/" + reference + "/reject"
+}
+
+func returnPath(reference string) string {
+	return "/api/v1/registrations/" + reference + "/return"
+}
+
+func withdrawPath(reference string) string {
+	return "/api/v1/registrations/" + reference + "/withdraw"
+}
+
+func revisePath(reference string) string {
+	return "/api/v1/registrations/" + reference + "/revise"
+}
+
+func approvePath(reference string) string {
+	return "/api/v1/registrations/" + reference + "/approve"
+}
+
+func actionBody(t *testing.T, revision int, reason string) string {
+	t.Helper()
+	return mustJSON(t, map[string]any{"revision": revision, "reason": reason})
+}
+
+func approveBody(t *testing.T, revision int) string {
+	t.Helper()
+	return mustJSON(t, map[string]any{"revision": revision})
+}
+
+func completeSubmittedIndividual(t *testing.T, s *testServer) string {
+	t.Helper()
+	draft := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000001", "Ada", "Lovelace"))
+	rec := submitDraft(t, s, tokenOwner, draft.Reference, 1, "")
+	assertStatus(t, rec, http.StatusOK)
+	if decodeApp(t, rec).State != StateSubmitted {
+		t.Fatalf("submitted state = %q", decodeApp(t, rec).State)
+	}
+	return draft.Reference
+}
+
+func installTriggerFailure(t *testing.T, st *store.Store, functionName, table, event, action string) {
+	t.Helper()
+	ctx := t.Context()
+	fn := `CREATE FUNCTION ` + functionName + `() RETURNS trigger LANGUAGE plpgsql AS $$
+	BEGIN
+		IF NEW.action = '` + action + `' THEN
+			RAISE EXCEPTION 'forced failure';
+		END IF;
+		RETURN NEW;
+	END; $$`
+	if _, err := st.Exec(ctx, fn); err != nil {
+		t.Fatalf("create failure function: %v", err)
+	}
+	trig := `CREATE TRIGGER ` + functionName + ` BEFORE ` + event + ` ON ` + table + `
+	FOR EACH ROW EXECUTE FUNCTION ` + functionName + `()`
+	if _, err := st.Exec(ctx, trig); err != nil {
+		t.Fatalf("create failure trigger: %v", err)
+	}
+}

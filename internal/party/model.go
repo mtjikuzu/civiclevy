@@ -4,6 +4,7 @@
 package party
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -183,6 +184,28 @@ func (in *profileInput) toProfile(pack *countrypack.Pack, out *issueList) Profil
 	p.ExpectedRefund = parseMoneyInput(in.ExpectedRefund, "/profile/expected_refund", pack.FractionalDigits, out)
 	p.DeclaredNetAssets = parseMoneyInput(in.DeclaredNetAssets, "/profile/declared_net_assets", pack.FractionalDigits, out)
 	return p
+}
+
+// ParseProfile decodes raw profile JSON into a Profile, parsing money fields
+// as strings so invalid amounts become field issues rather than decode errors.
+func ParseProfile(raw json.RawMessage, pack *countrypack.Pack) (Profile, []FieldIssue) {
+	issues := issueList{}
+	var in profileInput
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&in); err != nil {
+		issues.add("/profile", "invalid", "profile must be a JSON object with known fields")
+		return Profile{}, issueSlice(issues)
+	}
+	return in.toProfile(pack, &issues), issueSlice(issues)
+}
+
+// ValidateProfile checks a profile against the pack and returns every field
+// issue. It may normalise stored values such as document numbers in place.
+func ValidateProfile(kind, purpose string, p *Profile, pack *countrypack.Pack, today string) []FieldIssue {
+	issues := issueList{}
+	validateProfile(kind, purpose, p, pack, today, &issues)
+	return issueSlice(issues)
 }
 
 func parseMoneyInput(raw *string, pointer string, fracDigits int, out *issueList) *domain.Decimal {

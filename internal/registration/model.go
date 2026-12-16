@@ -1,0 +1,462 @@
+// Package registration drives the registration decision lifecycle: submit,
+// hold, duplicate resolution, withdrawal, return, rejection, correction,
+// approval and atomic full completion. It builds on the party completeness
+// rules, duplicate prevention reservations and taxpayer allocator.
+package registration
+
+import (
+	"context"
+	"encoding/json"
+	"sort"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/audit"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/duplicate"
+	"github.com/mtjikuzu/civiclevy/internal/party"
+)
+
+// Application lifecycle states.
+const (
+	StateDraft     = "draft"
+	StateSubmitted = "submitted"
+	StateHeld      = "held"
+	StateReturned  = "returned"
+	StateRejected  = "rejected"
+	StateApproved  = "approved"
+	StateCompleted = "completed"
+	StateCancelled = "cancelled"
+)
+
+// History actions written by this slice.
+const (
+	ActionSubmitted = "application_submitted"
+	ActionHeld      = "application_held"
+	ActionReturned  = "application_returned"
+	ActionRejected  = "application_rejected"
+	ActionApproved  = "application_approved"
+	ActionCompleted = "registration_completed"
+	ActionWithdrawn = "application_withdrawn"
+	ActionRevised   = "draft_revised"
+	ActionRevision  = "application_revision_started"
+)
+
+const (
+	fieldState = "state"
+	fieldHolds = "holds"
+)
+
+// Hold reason codes stored on an application revision.
+const (
+	HoldPossibleMatch          = "possible_match"
+	HoldPossibleMatchConfirmed = "possible_match_confirmed"
+	HoldChecksPending          = "checks_pending"
+)
+
+// Decision actions stored in the registration decision log.
+const (
+	DecisionSubmitted = "submitted"
+	DecisionHeld      = "held"
+	DecisionReturned  = "returned"
+	DecisionRejected  = "rejected"
+	DecisionApproved  = "approved"
+	DecisionWithdrawn = "withdrawn"
+	DecisionRevised   = "revised"
+)
+
+// ErrStateConflict reports a command the application's current state refuses.
+var ErrStateConflict = domain.NewError(domain.CodeConflict, "application state does not allow this action")
+
+// ErrStaleRevision reports an expected revision that is not current.
+var ErrStaleRevision = domain.NewError(domain.CodeConflict, "revision does not match current application revision")
+
+// Event is the history effect of one listed state transition.
+type Event struct {
+	PreviousState string
+	NextState     string
+	Action        string
+	ChangedFields []string
+}
+
+var transitionTable = map[string]map[string]Event{
+	StateDraft: {
+		StateSubmitted: {PreviousState: StateDraft, NextState: StateSubmitted, Action: ActionSubmitted, ChangedFields: []string{fieldState, "pack_version"}},
+		StateCancelled: {PreviousState: StateDraft, NextState: StateCancelled, Action: ActionWithdrawn, ChangedFields: []string{fieldState}},
+	},
+	StateSubmitted: {
+		StateHeld:      {PreviousState: StateSubmitted, NextState: StateHeld, Action: ActionHeld, ChangedFields: []string{fieldState, fieldHolds}},
+		StateReturned:  {PreviousState: StateSubmitted, NextState: StateReturned, Action: ActionReturned, ChangedFields: []string{fieldState}},
+		StateRejected:  {PreviousState: StateSubmitted, NextState: StateRejected, Action: ActionRejected, ChangedFields: []string{fieldState}},
+		StateApproved:  {PreviousState: StateSubmitted, NextState: StateApproved, Action: ActionApproved, ChangedFields: []string{fieldState}},
+		StateCancelled: {PreviousState: StateSubmitted, NextState: StateCancelled, Action: ActionWithdrawn, ChangedFields: []string{fieldState}},
+	},
+	StateHeld: {
+		StateSubmitted: {PreviousState: StateHeld, NextState: StateSubmitted, Action: ActionSubmitted, ChangedFields: []string{fieldState, fieldHolds}},
+		StateReturned:  {PreviousState: StateHeld, NextState: StateReturned, Action: ActionReturned, ChangedFields: []string{fieldState}},
+		StateRejected:  {PreviousState: StateHeld, NextState: StateRejected, Action: ActionRejected, ChangedFields: []string{fieldState}},
+		StateCancelled: {PreviousState: StateHeld, NextState: StateCancelled, Action: ActionWithdrawn, ChangedFields: []string{fieldState}},
+	},
+	StateReturned: {
+		StateDraft:     {PreviousState: StateReturned, NextState: StateDraft, Action: ActionRevision, ChangedFields: []string{fieldState}},
+		StateCancelled: {PreviousState: StateReturned, NextState: StateCancelled, Action: ActionWithdrawn, ChangedFields: []string{fieldState}},
+	},
+	StateRejected: {
+		StateDraft: {PreviousState: StateRejected, NextState: StateDraft, Action: ActionRevision, ChangedFields: []string{fieldState}},
+	},
+	StateApproved: {
+		StateCompleted: {PreviousState: StateApproved, NextState: StateCompleted, Action: ActionCompleted, ChangedFields: []string{fieldState}},
+	},
+}
+
+// Transition returns the history event for a listed state change. Unlisted
+// transitions are absent, so callers can refuse them.
+func Transition(from, to string) (Event, bool) {
+	byTarget, ok := transitionTable[from]
+	if !ok {
+		return Event{}, false
+	}
+	event, ok := byTarget[to]
+	return event, ok
+}
+
+// Application is the stored registration application as exposed over HTTP.
+type Application struct {
+	Reference    string                `json:"reference"`
+	Kind         string                `json:"kind"`
+	Purpose      string                `json:"purpose"`
+	State        string                `json:"state"`
+	Revision     int                   `json:"revision"`
+	Owner        string                `json:"owner,omitempty"`
+	Source       string                `json:"source"`
+	Maker        string                `json:"maker"`
+	Office       string                `json:"office"`
+	PackVersion  string                `json:"pack_version"`
+	Lineage      string                `json:"lineage"`
+	Holds        []string              `json:"holds"`
+	Party        string                `json:"party,omitempty"`
+	TaxpayerRef  string                `json:"taxpayer_reference,omitempty"`
+	Taxpayer     *TaxpayerSummary      `json:"taxpayer,omitempty"`
+	SubmittedAt  *time.Time            `json:"submitted_at,omitempty"`
+	CompletedAt  *time.Time            `json:"completed_at,omitempty"`
+	Profile      party.Profile         `json:"profile"`
+	CreatedAt    time.Time             `json:"created_at"`
+	UpdatedAt    time.Time             `json:"updated_at"`
+	Contributors []string              `json:"contributors,omitempty"`
+	History      []audit.HistoryEntry  `json:"history,omitempty"`
+	Decisions    []Decision            `json:"decisions,omitempty"`
+	Candidates   []duplicate.Candidate `json:"candidates,omitempty"`
+}
+
+// Decision is one immutable registration decision record.
+type Decision struct {
+	Target      string    `json:"target"`
+	Revision    int       `json:"revision"`
+	Action      string    `json:"action"`
+	Actor       string    `json:"actor"`
+	Office      string    `json:"office"`
+	Reason      string    `json:"reason,omitempty"`
+	RecordedAt  time.Time `json:"recorded_at"`
+	PackVersion string    `json:"pack_version"`
+}
+
+// TaxpayerSummary is the active taxpayer binding for a completed application.
+type TaxpayerSummary struct {
+	Reference    string `json:"reference"`
+	Party        string `json:"party"`
+	TIN          string `json:"tin"`
+	RegisteredOn string `json:"registered_on"`
+	Status       string `json:"status"`
+}
+
+// ProfileView is the scoped lookup result by TIN and the owner's own profile.
+type ProfileView struct {
+	Party       string          `json:"party"`
+	Application string          `json:"application"`
+	Kind        string          `json:"kind"`
+	DisplayName string          `json:"display_name"`
+	Office      string          `json:"office"`
+	PackVersion string          `json:"pack_version"`
+	Revision    int             `json:"revision"`
+	Profile     party.Profile   `json:"profile"`
+	Taxpayer    TaxpayerSummary `json:"taxpayer"`
+}
+
+// SubmitRequest carries the expected revision of a submission.
+type SubmitRequest struct {
+	Revision *int `json:"revision"`
+}
+
+// ReasonRequest carries the expected revision and a required reason.
+type ReasonRequest struct {
+	Revision *int    `json:"revision"`
+	Reason   *string `json:"reason"`
+}
+
+// ReviseRequest carries a draft correction.
+type ReviseRequest struct {
+	Revision *int            `json:"revision"`
+	Reason   *string         `json:"reason"`
+	Profile  json.RawMessage `json:"profile"`
+}
+
+// ResolveRequest asks a checker to resolve one possible match.
+type ResolveRequest struct {
+	Revision   *int    `json:"revision"`
+	Resolution *string `json:"resolution"`
+	Reason     *string `json:"reason"`
+}
+
+// ApproveRequest asks a checker to approve a submitted revision.
+type ApproveRequest struct {
+	Revision *int    `json:"revision"`
+	Reason   *string `json:"reason"`
+}
+
+// CheckRequest identifies the frozen application revision for a check gate.
+type CheckRequest struct {
+	Application string
+	Revision    int
+	PackVersion string
+	Actor       domain.PrincipalID
+	Office      string
+	RequestID   string
+}
+
+// CheckResult reports whether the gate allows the revision to proceed. An
+// unclear result holds the application under the supplied safe reason codes.
+type CheckResult struct {
+	Clear   bool
+	Reasons []string
+}
+
+// CheckGate is the validation seam that R11 external checks populate. The
+// default NoChecks gate is clear until a checker provider is configured.
+type CheckGate interface {
+	Evaluate(ctx context.Context, tx pgx.Tx, req CheckRequest) (CheckResult, error)
+}
+
+// CheckGateFunc adapts a function to CheckGate.
+type CheckGateFunc func(ctx context.Context, tx pgx.Tx, req CheckRequest) (CheckResult, error)
+
+// Evaluate implements CheckGate.
+func (f CheckGateFunc) Evaluate(ctx context.Context, tx pgx.Tx, req CheckRequest) (CheckResult, error) {
+	return f(ctx, tx, req)
+}
+
+// NoChecks is the default check gate; it has no configured required checks.
+type NoChecks struct{}
+
+// Evaluate reports a clear result.
+func (NoChecks) Evaluate(context.Context, pgx.Tx, CheckRequest) (CheckResult, error) {
+	return CheckResult{Clear: true}, nil
+}
+
+type issueList []party.FieldIssue
+
+func (l *issueList) add(pointer, reason, detail string) {
+	*l = append(*l, party.FieldIssue{Pointer: pointer, Reason: reason, Detail: detail})
+}
+
+func validationError(issues issueList) error {
+	return &party.ValidationError{Issues: []party.FieldIssue(issues)}
+}
+
+func parseRevisionValue(value *int, issues *issueList) int {
+	if value == nil {
+		issues.add("/revision", "missing", "revision is required")
+		return 0
+	}
+	if *value < 1 {
+		issues.add("/revision", "invalid", "revision must be a positive integer")
+		return 0
+	}
+	return *value
+}
+
+func parseRequiredReason(value *string, issues *issueList) string {
+	if value == nil {
+		issues.add("/reason", "missing", "reason is required")
+		return ""
+	}
+	trimmed := strings.TrimSpace(*value)
+	if trimmed == "" {
+		issues.add("/reason", "blank", "reason must not be blank")
+		return ""
+	}
+	if utf8.RuneCountInString(*value) > 500 {
+		issues.add("/reason", "too_long", "reason must be at most 500 characters")
+		return ""
+	}
+	return *value
+}
+
+func parseOptionalReason(value *string, issues *issueList) string {
+	if value == nil {
+		return ""
+	}
+	if utf8.RuneCountInString(*value) > 500 {
+		issues.add("/reason", "too_long", "reason must be at most 500 characters")
+		return ""
+	}
+	return *value
+}
+
+func holdList(open, confirmed int, gate CheckResult) []string {
+	holds := make([]string, 0, 4)
+	if open > 0 {
+		holds = append(holds, HoldPossibleMatch)
+	}
+	if confirmed > 0 {
+		holds = append(holds, HoldPossibleMatchConfirmed)
+	}
+	if !gate.Clear {
+		reasons := gate.Reasons
+		if len(reasons) == 0 {
+			reasons = []string{HoldChecksPending}
+		}
+		holds = append(holds, reasons...)
+	}
+	return dedupeStrings(holds)
+}
+
+func candidateCounts(candidates []duplicate.Candidate) (open, confirmed int) {
+	for _, candidate := range candidates {
+		switch candidate.Resolution {
+		case duplicate.ResolutionOpen:
+			open++
+		case duplicate.ResolutionConfirmed:
+			confirmed++
+		default:
+		}
+	}
+	return open, confirmed
+}
+
+func holdsFromCandidates(candidates []duplicate.Candidate, gate CheckResult) []string {
+	open, confirmed := candidateCounts(candidates)
+	return holdList(open, confirmed, gate)
+}
+
+func dedupeStrings(values []string) []string {
+	seen := make(map[string]struct{}, len(values))
+	out := make([]string, 0, len(values))
+	for _, value := range values {
+		trimmed := strings.TrimSpace(value)
+		if trimmed == "" {
+			continue
+		}
+		if _, exists := seen[trimmed]; exists {
+			continue
+		}
+		seen[trimmed] = struct{}{}
+		out = append(out, trimmed)
+	}
+	return out
+}
+
+func subjectFromProfile(kind string, profile party.Profile) (duplicate.Subject, error) {
+	locality := physicalLocality(profile)
+	switch kind {
+	case duplicate.KindIndividual:
+		id := profile.Identity
+		if id == nil || id.IssuingCountry == nil || id.DocumentKind == nil || id.DocumentNumber == nil {
+			return duplicate.Subject{}, domain.ErrInvalid
+		}
+		return duplicate.Subject{
+			Kind:         duplicate.KindIndividual,
+			Issuer:       *id.IssuingCountry,
+			DocumentKind: *id.DocumentKind,
+			Number:       *id.DocumentNumber,
+			OfficialName: joinName(profile.GivenNames, profile.FamilyName),
+			BirthDate:    stringValue(profile.BirthDate),
+			Locality:     locality,
+		}, nil
+	case duplicate.KindOrganisation:
+		if profile.IncorporationCountry == nil || profile.CompanyNumber == nil {
+			return duplicate.Subject{}, domain.ErrInvalid
+		}
+		return duplicate.Subject{
+			Kind:         duplicate.KindOrganisation,
+			Issuer:       *profile.IncorporationCountry,
+			Number:       *profile.CompanyNumber,
+			OfficialName: stringValue(profile.RegisteredName),
+			TradingName:  stringValue(profile.TradingName),
+			Locality:     locality,
+		}, nil
+	default:
+		return duplicate.Subject{}, domain.ErrInvalid
+	}
+}
+
+func physicalLocality(profile party.Profile) string {
+	for _, address := range profile.Addresses {
+		if address.Use != nil && *address.Use == "physical" {
+			return stringValue(address.Locality)
+		}
+	}
+	return ""
+}
+
+func joinName(given, family *string) string {
+	parts := make([]string, 0, 2)
+	if value := strings.TrimSpace(stringValue(given)); value != "" {
+		parts = append(parts, value)
+	}
+	if value := strings.TrimSpace(stringValue(family)); value != "" {
+		parts = append(parts, value)
+	}
+	return strings.Join(parts, " ")
+}
+
+func stringValue(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
+}
+
+func displayName(kind string, profile party.Profile) string {
+	if kind == duplicate.KindOrganisation {
+		name := strings.TrimSpace(stringValue(profile.RegisteredName))
+		if name == "" {
+			return strings.TrimSpace(stringValue(profile.TradingName))
+		}
+		return name
+	}
+	return joinName(profile.GivenNames, profile.FamilyName)
+}
+
+func changedProfileFields(oldProfile, newProfile party.Profile) []string {
+	oldMap := profileFieldMap(oldProfile)
+	newMap := profileFieldMap(newProfile)
+	keys := make(map[string]struct{}, len(oldMap)+len(newMap))
+	for key := range oldMap {
+		keys[key] = struct{}{}
+	}
+	for key := range newMap {
+		keys[key] = struct{}{}
+	}
+	sorted := make([]string, 0, len(keys))
+	for key := range keys {
+		sorted = append(sorted, key)
+	}
+	sort.Strings(sorted)
+	changed := make([]string, 0)
+	for _, key := range sorted {
+		if string(oldMap[key]) != string(newMap[key]) {
+			changed = append(changed, key)
+		}
+	}
+	return changed
+}
+
+func profileFieldMap(profile party.Profile) map[string]json.RawMessage {
+	data, _ := json.Marshal(profile)
+	fields := make(map[string]json.RawMessage)
+	_ = json.Unmarshal(data, &fields)
+	return fields
+}

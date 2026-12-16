@@ -1,0 +1,1172 @@
+package registration
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/audit"
+	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/duplicate"
+	"github.com/mtjikuzu/civiclevy/internal/party"
+	"github.com/mtjikuzu/civiclevy/internal/store"
+)
+
+const (
+	refusalTargetApplication = "registration-application"
+	refusalTargetDecision    = "registration-decision"
+	refusalTargetLookup      = "taxpayer-lookup"
+	refusalTargetProfile     = "own-profile"
+	refusalTargetQueue       = "review-queue"
+
+	fallbackOffice = "unassigned"
+
+	channelService = "service"
+	channelStaff   = "staff"
+
+	purposeDecision   = "registration_decision"
+	purposeRevision   = "registration_revision"
+	purposeCompletion = "registration_completion"
+	outcomeSuccess    = "success"
+)
+
+// TINAllocation asks the taxpayer allocator for one permanent TIN inside a
+// completion transaction.
+type TINAllocation struct {
+	Party     string
+	Actor     domain.PrincipalID
+	Office    string
+	RequestID string
+}
+
+// TINRecord is the allocated taxpayer binding returned by TINAllocator.
+type TINRecord struct {
+	Reference    string
+	Party        string
+	TIN          string
+	RegisteredOn string
+	Status       string
+	CreatedAt    time.Time
+}
+
+// TINAllocator is the narrow seam registration declares for taxpayer
+// allocation. cmd/civiclevy wires the taxpayer package implementation.
+type TINAllocator interface {
+	ReserveTx(ctx context.Context, tx pgx.Tx, cmd TINAllocation) (TINRecord, error)
+}
+
+// Option configures a registration Service.
+type Option func(*Service)
+
+// WithCheckGate configures the validation check gate populated by R11.
+func WithCheckGate(gate CheckGate) Option {
+	return func(s *Service) {
+		if gate != nil {
+			s.gate = gate
+		}
+	}
+}
+
+// Service orchestrates registration decisions inside store transactions.
+type Service struct {
+	store     *store.Store
+	pack      *countrypack.Pack
+	duplicate *duplicate.Service
+	tins      TINAllocator
+	audit     *audit.Writer
+	clock     clock.Clock
+	gate      CheckGate
+}
+
+// NewService builds the registration service from its dependencies.
+func NewService(st *store.Store, pack *countrypack.Pack, dup *duplicate.Service, tins TINAllocator, writer *audit.Writer, c clock.Clock, opts ...Option) *Service {
+	if writer == nil {
+		writer = audit.NewWriter(c)
+	}
+	s := &Service{
+		store:     st,
+		pack:      pack,
+		duplicate: dup,
+		tins:      tins,
+		audit:     writer,
+		clock:     c,
+		gate:      NoChecks{},
+	}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
+}
+
+type result struct {
+	app Application
+}
+
+type refusal struct {
+	cause     error
+	target    string
+	office    string
+	skipAudit bool
+}
+
+func (r refusal) Error() string {
+	return r.cause.Error()
+}
+
+func (r refusal) Unwrap() error {
+	return r.cause
+}
+
+func refuse(target, office string, cause error) error {
+	return refusal{cause: cause, target: target, office: office}
+}
+
+func refuseSilent(target, office string, cause error) error {
+	return refusal{cause: cause, target: target, office: office, skipAudit: true}
+}
+
+func (s *Service) execute(ctx context.Context, actor auth.Principal, requestID string, fn func(context.Context, pgx.Tx) (result, error)) (Application, error) {
+	var out Application
+	var outcomeErr error
+	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		res, err := fn(ctx, tx)
+		if err != nil {
+			var ref refusal
+			if !errors.As(err, &ref) {
+				return err
+			}
+			if !ref.skipAudit {
+				office := ref.office
+				if office == "" {
+					office = refusalOffice(actor)
+				}
+				if auditErr := s.audit.Refusal(ctx, tx, actor.ID, office, requestID, ref.target, refusalReason(ref.cause)); auditErr != nil {
+					return auditErr
+				}
+			}
+			outcomeErr = ref.cause
+			return nil
+		}
+		out = res.app
+		return nil
+	})
+	if err != nil {
+		return Application{}, err
+	}
+	if outcomeErr != nil {
+		return Application{}, outcomeErr
+	}
+	if err := s.hydrate(ctx, actor, &out); err != nil {
+		return Application{}, err
+	}
+	return out, nil
+}
+
+func officeOr(office, fallback string) string {
+	if strings.TrimSpace(office) == "" {
+		return fallback
+	}
+	return office
+}
+
+func refusalOffice(actor auth.Principal) string {
+	if actor.Office != "" {
+		return string(actor.Office)
+	}
+	return fallbackOffice
+}
+
+func refusalReason(err error) string {
+	var validation *party.ValidationError
+	if errors.As(err, &validation) {
+		return "validation_failed"
+	}
+	switch {
+	case errors.Is(err, domain.ErrForbidden):
+		return "forbidden"
+	case errors.Is(err, domain.ErrNotFound):
+		return "not_found"
+	case errors.Is(err, domain.ErrConflict):
+		return "conflict"
+	case errors.Is(err, domain.ErrInvalid):
+		return "validation_failed"
+	default:
+		return "refused"
+	}
+}
+
+func isRefusal(err error) bool {
+	var validation *party.ValidationError
+	if errors.As(err, &validation) {
+		return true
+	}
+	return errors.Is(err, domain.ErrForbidden) || errors.Is(err, domain.ErrNotFound) ||
+		errors.Is(err, domain.ErrConflict) || errors.Is(err, domain.ErrInvalid)
+}
+
+func (s *Service) hasOffice(code string) bool {
+	if s.pack == nil {
+		return false
+	}
+	for _, office := range s.pack.Offices {
+		if office.Code == code {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Service) validStaffOffice(actor auth.Principal) bool {
+	return actor.Office != "" && actor.OfficeScoped(actor.Office) && s.hasOffice(string(actor.Office))
+}
+
+func (s *Service) officeMatches(actor auth.Principal, office string) bool {
+	return string(actor.Office) == office && s.validStaffOffice(actor)
+}
+
+func (s *Service) authorizeRead(actor auth.Principal, app Application) error {
+	if app.Owner != "" && actor.ID == domain.PrincipalID(app.Owner) {
+		return nil
+	}
+	if actor.HasAnyRole(auth.RoleMaker, auth.RoleChecker, auth.RoleAuditor) {
+		if s.officeMatches(actor, app.Office) {
+			return nil
+		}
+		return domain.ErrNotFound
+	}
+	if actor.HasRole(auth.RoleApplicant) {
+		return domain.ErrNotFound
+	}
+	return domain.ErrForbidden
+}
+
+func (s *Service) authorizeWrite(actor auth.Principal, app Application) error {
+	if app.Owner != "" && actor.ID == domain.PrincipalID(app.Owner) {
+		return nil
+	}
+	if actor.HasRole(auth.RoleMaker) {
+		if s.officeMatches(actor, app.Office) {
+			return nil
+		}
+		return domain.ErrNotFound
+	}
+	if actor.HasRole(auth.RoleApplicant) {
+		return domain.ErrNotFound
+	}
+	return domain.ErrForbidden
+}
+
+func (s *Service) authorizeChecker(actor auth.Principal, app Application, contributors []domain.PrincipalID) error {
+	if actor.ID == "" || !actor.HasRole(auth.RoleChecker) {
+		return domain.ErrForbidden
+	}
+	if !s.validStaffOffice(actor) {
+		return domain.ErrForbidden
+	}
+	if err := auth.CheckSeparation(actor.ID, contributors); err != nil {
+		return err
+	}
+	if string(actor.Office) != app.Office {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
+func (s *Service) writeHistory(ctx context.Context, tx pgx.Tx, target string, revision int, action string, actor domain.PrincipalID, office, previous, next string, changed []string, reason, purpose, channel, requestID string) error {
+	if changed == nil {
+		changed = []string{}
+	}
+	return s.audit.WriteHistory(ctx, tx, audit.HistoryRecord{
+		Target:               target,
+		TargetRevision:       revision,
+		Action:               action,
+		Actor:                actor,
+		Office:               officeOr(office, fallbackOffice),
+		Outcome:              outcomeSuccess,
+		PreviousState:        previous,
+		NextState:            next,
+		ChangedFields:        changed,
+		Reason:               reason,
+		Purpose:              purpose,
+		Channel:              channel,
+		CorrelationReference: requestID,
+	})
+}
+
+func (s *Service) recordDecision(ctx context.Context, tx pgx.Tx, app Application, action string, actor domain.PrincipalID, reason, packVersion string, now time.Time) error {
+	return insertDecision(ctx, tx, Decision{
+		Target:      app.Reference,
+		Revision:    app.Revision,
+		Action:      action,
+		Actor:       string(actor),
+		Office:      officeOr(app.Office, fallbackOffice),
+		Reason:      reason,
+		RecordedAt:  now,
+		PackVersion: officeOr(packVersion, s.pack.Edition),
+	})
+}
+
+func (s *Service) evaluateChecks(ctx context.Context, tx pgx.Tx, app Application, actor domain.PrincipalID, requestID string) (CheckResult, error) {
+	gate := s.gate
+	if gate == nil {
+		gate = NoChecks{}
+	}
+	packVersion := app.PackVersion
+	if packVersion == "" && s.pack != nil {
+		packVersion = s.pack.Edition
+	}
+	return gate.Evaluate(ctx, tx, CheckRequest{
+		Application: app.Reference,
+		Revision:    app.Revision,
+		PackVersion: packVersion,
+		Actor:       actor,
+		Office:      app.Office,
+		RequestID:   requestID,
+	})
+}
+
+func showCandidates(actor auth.Principal, app Application) bool {
+	if app.Owner != "" && actor.ID == domain.PrincipalID(app.Owner) {
+		return false
+	}
+	return actor.HasAnyRole(auth.RoleMaker, auth.RoleChecker, auth.RoleAuditor)
+}
+
+func (s *Service) hydrate(ctx context.Context, actor auth.Principal, app *Application) error {
+	contributors, err := loadContributors(ctx, s.store, app.Reference)
+	if err != nil {
+		return err
+	}
+	app.Contributors = make([]string, 0, len(contributors))
+	for _, principal := range contributors {
+		app.Contributors = append(app.Contributors, string(principal))
+	}
+	history, err := audit.ReadHistory(ctx, s.store, app.Reference)
+	if err != nil {
+		return err
+	}
+	app.History = history
+	decisions, err := loadDecisions(ctx, s.store, app.Reference)
+	if err != nil {
+		return err
+	}
+	app.Decisions = decisions
+	if app.TaxpayerRef != "" {
+		taxpayer, found, err := loadTaxpayerByReference(ctx, s.store, app.TaxpayerRef)
+		if err != nil {
+			return err
+		}
+		if found {
+			taxpayerCopy := taxpayer
+			app.Taxpayer = &taxpayerCopy
+		}
+	}
+	if showCandidates(actor, *app) {
+		candidates, err := s.duplicate.Candidates(ctx, app.Reference, app.Revision)
+		if err != nil {
+			return err
+		}
+		app.Candidates = candidates
+	}
+	return nil
+}
+
+// Submit validates completeness, pins the pack edition, reserves the exact
+// identity key, screens possible matches and moves the revision to Submitted
+// or Held.
+func (s *Service) Submit(ctx context.Context, actor auth.Principal, requestID, reference string, req SubmitRequest) (Application, error) {
+	now := s.clock.Now().UTC()
+	today := now.Format("2006-01-02")
+	return s.execute(ctx, actor, requestID, func(ctx context.Context, tx pgx.Tx) (result, error) {
+		return s.submitCore(ctx, tx, actor, requestID, reference, req, now, today)
+	})
+}
+
+func (s *Service) loadForWrite(ctx context.Context, tx pgx.Tx, actor auth.Principal, reference string) (Application, error) {
+	app, found, err := loadApplication(ctx, tx, reference, true)
+	if err != nil {
+		return Application{}, err
+	}
+	if !found {
+		return Application{}, refuse(refusalTargetApplication, "", domain.ErrNotFound)
+	}
+	if err := s.authorizeWrite(actor, app); err != nil {
+		return Application{}, refuse(refusalTargetApplication, app.Office, err)
+	}
+	return app, nil
+}
+
+func (s *Service) loadForChecker(ctx context.Context, tx pgx.Tx, actor auth.Principal, reference string) (Application, []domain.PrincipalID, error) {
+	app, found, err := loadApplication(ctx, tx, reference, true)
+	if err != nil {
+		return Application{}, nil, err
+	}
+	if !found {
+		return Application{}, nil, refuse(refusalTargetApplication, "", domain.ErrNotFound)
+	}
+	contributors, err := loadContributors(ctx, tx, app.Reference)
+	if err != nil {
+		return Application{}, nil, err
+	}
+	if err := s.authorizeChecker(actor, app, contributors); err != nil {
+		return Application{}, nil, refuse(refusalTargetApplication, app.Office, err)
+	}
+	return app, contributors, nil
+}
+
+func (s *Service) validateSubmitRequest(app Application, req SubmitRequest, pack *countrypack.Pack, today string) error {
+	issues := issueList{}
+	revision := parseRevisionValue(req.Revision, &issues)
+	if len(issues) > 0 {
+		return refuse(app.Reference, app.Office, validationError(issues))
+	}
+	if revision != app.Revision {
+		return refuse(app.Reference, app.Office, ErrStaleRevision)
+	}
+	if app.State != StateDraft {
+		return refuse(app.Reference, app.Office, ErrStateConflict)
+	}
+	if blocked, cause := submissionComplete(app, pack, today); blocked {
+		return refuse(app.Reference, app.Office, cause)
+	}
+	return nil
+}
+
+func (s *Service) reserveAndScreen(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, app Application, subject duplicate.Subject) (string, []string, error) {
+	lineage := app.Lineage
+	if lineage == "" {
+		lineage = app.Reference
+	}
+	if _, err := s.duplicate.ReserveTx(ctx, tx, duplicate.ReservationCommand{
+		Application: app.Reference, Revision: app.Revision, Lineage: lineage,
+		Subject: subject, Actor: actor.ID, Office: app.Office, RequestID: requestID,
+	}); err != nil {
+		return "", nil, s.reserveFailure(app, err)
+	}
+	screening, err := s.duplicate.ScreenTx(ctx, tx, duplicate.ScreeningCommand{
+		Application: app.Reference, Revision: app.Revision, Lineage: lineage,
+		Subject: subject, Actor: actor.ID, Office: app.Office, RequestID: requestID,
+	})
+	if err != nil {
+		return "", nil, err
+	}
+	gate, err := s.evaluateChecks(ctx, tx, app, actor.ID, requestID)
+	if err != nil {
+		return "", nil, err
+	}
+	return lineage, holdsFromCandidates(screening.Candidates, gate), nil
+}
+
+func (s *Service) submitCore(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID, reference string, req SubmitRequest, now time.Time, today string) (result, error) {
+	app, err := s.loadForWrite(ctx, tx, actor, reference)
+	if err != nil {
+		return result{}, err
+	}
+	if err := s.validateSubmitRequest(app, req, s.pack, today); err != nil {
+		return result{}, err
+	}
+	subject, err := subjectFromProfile(app.Kind, app.Profile)
+	if err != nil {
+		return result{}, refuse(app.Reference, app.Office, validationError(issueList{{Pointer: "/profile", Reason: "invalid", Detail: "profile has no complete identity"}}))
+	}
+	lineage, holds, err := s.reserveAndScreen(ctx, tx, actor, requestID, app, subject)
+	if err != nil {
+		return result{}, err
+	}
+	nextState := StateSubmitted
+	if len(holds) > 0 {
+		nextState = StateHeld
+	}
+	ok, err := pinSubmission(ctx, tx, app.Reference, app.Revision, StateDraft, nextState, s.pack.Edition, now, holds, now)
+	if err != nil {
+		return result{}, err
+	}
+	if !ok {
+		return result{}, refuse(app.Reference, app.Office, ErrStateConflict)
+	}
+	if err := s.writeHistory(ctx, tx, app.Reference, app.Revision, ActionSubmitted, actor.ID, app.Office, StateDraft, StateSubmitted, []string{fieldState, "pack_version"}, "", purposeDecision, app.Source, requestID); err != nil {
+		return result{}, err
+	}
+	if err := s.recordDecision(ctx, tx, app, DecisionSubmitted, actor.ID, "", s.pack.Edition, now); err != nil {
+		return result{}, err
+	}
+	if len(holds) > 0 {
+		if err := s.holdSubmission(ctx, tx, app, holds, actor.ID, s.pack.Edition, now, requestID); err != nil {
+			return result{}, err
+		}
+	}
+	app.State = nextState
+	app.Holds = holds
+	app.PackVersion = s.pack.Edition
+	app.Lineage = lineage
+	app.SubmittedAt = &now
+	app.UpdatedAt = now
+	return result{app: app}, nil
+}
+
+func (s *Service) reserveFailure(app Application, err error) error {
+	if errors.Is(err, duplicate.ErrDuplicateIdentity) {
+		return refuseSilent(app.Reference, app.Office, err)
+	}
+	return err
+}
+
+func (s *Service) holdSubmission(ctx context.Context, tx pgx.Tx, app Application, holds []string, actor domain.PrincipalID, packVersion string, now time.Time, requestID string) error {
+	reason := strings.Join(holds, ",")
+	if err := s.writeHistory(ctx, tx, app.Reference, app.Revision, ActionHeld, actor, app.Office, StateSubmitted, StateHeld, []string{fieldState, fieldHolds}, reason, purposeDecision, channelService, requestID); err != nil {
+		return err
+	}
+	return s.recordDecision(ctx, tx, app, DecisionHeld, actor, reason, packVersion, now)
+}
+
+func submissionComplete(app Application, pack *countrypack.Pack, today string) (bool, error) {
+	missing, invalid := party.CheckCompleteness(app.Kind, app.Purpose, app.Profile, pack, today)
+	if len(missing) == 0 && len(invalid) == 0 {
+		return false, nil
+	}
+	combined := make(issueList, 0, len(missing)+len(invalid))
+	combined = append(combined, missing...)
+	combined = append(combined, invalid...)
+	return true, validationError(combined)
+}
+
+// Get reads an application with its history and decisions, recording a
+// protected read.
+func (s *Service) Get(ctx context.Context, actor auth.Principal, requestID, reference string) (Application, error) {
+	var out Application
+	var outcomeErr error
+	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		app, found, err := loadApplication(ctx, tx, reference, false)
+		if err != nil {
+			return err
+		}
+		if !found {
+			outcomeErr = domain.ErrNotFound
+			return s.audit.Refusal(ctx, tx, actor.ID, refusalOffice(actor), requestID, refusalTargetApplication, "not_found")
+		}
+		if err := s.authorizeRead(actor, app); err != nil {
+			outcomeErr = err
+			return s.audit.Refusal(ctx, tx, actor.ID, officeOr(app.Office, refusalOffice(actor)), requestID, app.Reference, refusalReason(err))
+		}
+		if err := s.audit.ProtectedRead(ctx, tx, actor.ID, app.Office, requestID, app.Reference, "registration_read"); err != nil {
+			return err
+		}
+		out = app
+		return nil
+	})
+	if err != nil {
+		return Application{}, err
+	}
+	if outcomeErr != nil {
+		return Application{}, outcomeErr
+	}
+	if err := s.hydrate(ctx, actor, &out); err != nil {
+		return Application{}, err
+	}
+	return out, nil
+}
+
+// ReviewQueue lists submitted and held applications for the checker's office.
+func (s *Service) ReviewQueue(ctx context.Context, actor auth.Principal, requestID string) ([]Application, error) {
+	if actor.ID == "" || !actor.HasRole(auth.RoleChecker) || !s.validStaffOffice(actor) {
+		var outcomeErr error
+		err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+			outcomeErr = domain.ErrForbidden
+			return s.audit.Refusal(ctx, tx, actor.ID, refusalOffice(actor), requestID, refusalTargetQueue, "forbidden")
+		})
+		if err != nil {
+			return nil, err
+		}
+		return nil, outcomeErr
+	}
+	var out []Application
+	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		apps, err := listQueue(ctx, tx, string(actor.Office))
+		if err != nil {
+			return err
+		}
+		if err := s.audit.ProtectedRead(ctx, tx, actor.ID, string(actor.Office), requestID, refusalTargetQueue, "review_queue_read"); err != nil {
+			return err
+		}
+		out = apps
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	for index := range out {
+		if err := s.hydrate(ctx, actor, &out[index]); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// ResolveCandidate records an independent checker resolution for one possible
+// match and clears a Held application once every current cause is resolved.
+func (s *Service) ResolveCandidate(ctx context.Context, actor auth.Principal, requestID, reference, candidateRef string, req ResolveRequest) (Application, error) {
+	now := s.clock.Now().UTC()
+	return s.execute(ctx, actor, requestID, func(ctx context.Context, tx pgx.Tx) (result, error) {
+		return s.resolveCore(ctx, tx, actor, requestID, reference, candidateRef, req, now)
+	})
+}
+
+func (s *Service) resolveCore(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID, reference, candidateRef string, req ResolveRequest, now time.Time) (result, error) {
+	app, contributors, err := s.loadForChecker(ctx, tx, actor, reference)
+	if err != nil {
+		return result{}, err
+	}
+	issues := issueList{}
+	revision := parseRevisionValue(req.Revision, &issues)
+	resolution, reason := parseResolution(req, &issues)
+	if len(issues) > 0 {
+		return result{}, refuse(app.Reference, app.Office, validationError(issues))
+	}
+	if revision != app.Revision {
+		return result{}, refuse(app.Reference, app.Office, ErrStaleRevision)
+	}
+	if app.State != StateHeld {
+		return result{}, refuse(app.Reference, app.Office, ErrStateConflict)
+	}
+	if _, err := s.duplicate.ResolveTx(ctx, tx, duplicate.ResolveCommand{
+		Application: app.Reference, Revision: app.Revision, CandidateReference: candidateRef,
+		Resolution: resolution, Reason: reason, Actor: actor, Contributors: contributors, RequestID: requestID,
+	}); err != nil {
+		if isRefusal(err) {
+			return result{}, refuseSilent(refusalTargetDecision, app.Office, err)
+		}
+		return result{}, err
+	}
+	open, confirmed, err := candidateCountsTx(ctx, tx, app.Reference, app.Revision)
+	if err != nil {
+		return result{}, err
+	}
+	gate, err := s.evaluateChecks(ctx, tx, app, actor.ID, requestID)
+	if err != nil {
+		return result{}, err
+	}
+	holds := holdList(open, confirmed, gate)
+	if err := s.applyHoldsAfterResolution(ctx, tx, &app, holds, actor.ID, requestID, now); err != nil {
+		return result{}, err
+	}
+	return result{app: app}, nil
+}
+
+func parseResolution(req ResolveRequest, issues *issueList) (string, string) {
+	resolution := ""
+	if req.Resolution == nil {
+		issues.add("/resolution", "missing", "resolution is required")
+	} else {
+		switch strings.TrimSpace(*req.Resolution) {
+		case duplicate.ResolutionDistinct, duplicate.ResolutionConfirmed:
+			resolution = strings.TrimSpace(*req.Resolution)
+		default:
+			issues.add("/resolution", "unknown_code", "resolution must be distinct or confirmed")
+		}
+	}
+	reason := parseRequiredReason(req.Reason, issues)
+	return resolution, reason
+}
+
+func (s *Service) applyHoldsAfterResolution(ctx context.Context, tx pgx.Tx, app *Application, holds []string, actor domain.PrincipalID, requestID string, now time.Time) error {
+	if len(holds) == 0 {
+		event, ok := Transition(StateHeld, StateSubmitted)
+		if !ok {
+			return ErrStateConflict
+		}
+		updated, err := updateApplicationState(ctx, tx, app.Reference, app.Revision, StateHeld, StateSubmitted, nil, now)
+		if err != nil {
+			return err
+		}
+		if !updated {
+			return ErrStateConflict
+		}
+		if err := s.writeHistory(ctx, tx, app.Reference, app.Revision, event.Action, actor, app.Office, event.PreviousState, event.NextState, event.ChangedFields, "all current causes cleared", purposeDecision, channelStaff, requestID); err != nil {
+			return err
+		}
+		if err := s.recordDecision(ctx, tx, *app, DecisionSubmitted, actor, "all current causes cleared", app.PackVersion, now); err != nil {
+			return err
+		}
+		app.State = StateSubmitted
+		app.Holds = []string{}
+		app.UpdatedAt = now
+		return nil
+	}
+	updated, err := updateApplicationState(ctx, tx, app.Reference, app.Revision, StateHeld, StateHeld, holds, now)
+	if err != nil {
+		return err
+	}
+	if !updated {
+		return ErrStateConflict
+	}
+	app.Holds = holds
+	app.UpdatedAt = now
+	return nil
+}
+
+// Withdraw cancels a draft or in-flight submission, releasing any pending
+// identity reservation while retaining the record and its history.
+func (s *Service) Withdraw(ctx context.Context, actor auth.Principal, requestID, reference string, req ReasonRequest) (Application, error) {
+	now := s.clock.Now().UTC()
+	return s.execute(ctx, actor, requestID, func(ctx context.Context, tx pgx.Tx) (result, error) {
+		return s.withdrawCore(ctx, tx, actor, requestID, reference, req, now)
+	})
+}
+
+func (s *Service) withdrawCore(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID, reference string, req ReasonRequest, now time.Time) (result, error) {
+	app, err := s.loadForWrite(ctx, tx, actor, reference)
+	if err != nil {
+		return result{}, err
+	}
+	issues := issueList{}
+	revision := parseRevisionValue(req.Revision, &issues)
+	reason := parseRequiredReason(req.Reason, &issues)
+	if len(issues) > 0 {
+		return result{}, refuse(app.Reference, app.Office, validationError(issues))
+	}
+	if revision != app.Revision {
+		return result{}, refuse(app.Reference, app.Office, ErrStaleRevision)
+	}
+	event, ok := Transition(app.State, StateCancelled)
+	if !ok {
+		return result{}, refuse(app.Reference, app.Office, ErrStateConflict)
+	}
+	if _, err := s.duplicate.ReleaseApplicationTx(ctx, tx, duplicate.TransitionCommand{
+		Application: app.Reference, Revision: 0, Reason: reason,
+		Actor: actor.ID, Office: app.Office, RequestID: requestID,
+	}); err != nil && !errors.Is(err, domain.ErrNotFound) {
+		if isRefusal(err) {
+			return result{}, refuse(app.Reference, app.Office, err)
+		}
+		return result{}, err
+	}
+	updated, err := updateApplicationState(ctx, tx, app.Reference, app.Revision, app.State, StateCancelled, nil, now)
+	if err != nil {
+		return result{}, err
+	}
+	if !updated {
+		return result{}, refuse(app.Reference, app.Office, ErrStateConflict)
+	}
+	if err := s.writeHistory(ctx, tx, app.Reference, app.Revision, event.Action, actor.ID, app.Office, event.PreviousState, event.NextState, event.ChangedFields, reason, purposeDecision, app.Source, requestID); err != nil {
+		return result{}, err
+	}
+	if err := s.recordDecision(ctx, tx, app, DecisionWithdrawn, actor.ID, reason, app.PackVersion, now); err != nil {
+		return result{}, err
+	}
+	app.State = StateCancelled
+	app.Holds = []string{}
+	app.UpdatedAt = now
+	return result{app: app}, nil
+}
+
+// Return sends a submitted or held submission back for correction with a
+// reason, keeping any pending identity reservation.
+func (s *Service) Return(ctx context.Context, actor auth.Principal, requestID, reference string, req ReasonRequest) (Application, error) {
+	now := s.clock.Now().UTC()
+	return s.execute(ctx, actor, requestID, func(ctx context.Context, tx pgx.Tx) (result, error) {
+		return s.reviewCore(ctx, tx, actor, requestID, reference, req, StateReturned, now)
+	})
+}
+
+// Reject records a reasoned rejection and releases the pending reservation
+// while keeping the rejected identity searchable.
+func (s *Service) Reject(ctx context.Context, actor auth.Principal, requestID, reference string, req ReasonRequest) (Application, error) {
+	now := s.clock.Now().UTC()
+	return s.execute(ctx, actor, requestID, func(ctx context.Context, tx pgx.Tx) (result, error) {
+		return s.reviewCore(ctx, tx, actor, requestID, reference, req, StateRejected, now)
+	})
+}
+
+func (s *Service) reviewCore(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID, reference string, req ReasonRequest, toState string, now time.Time) (result, error) {
+	app, _, err := s.loadForChecker(ctx, tx, actor, reference)
+	if err != nil {
+		return result{}, err
+	}
+	issues := issueList{}
+	revision := parseRevisionValue(req.Revision, &issues)
+	reason := parseRequiredReason(req.Reason, &issues)
+	if len(issues) > 0 {
+		return result{}, refuse(app.Reference, app.Office, validationError(issues))
+	}
+	if revision != app.Revision {
+		return result{}, refuse(app.Reference, app.Office, ErrStaleRevision)
+	}
+	event, ok := Transition(app.State, toState)
+	if !ok {
+		return result{}, refuse(app.Reference, app.Office, ErrStateConflict)
+	}
+	if toState == StateRejected {
+		if _, err := s.duplicate.RejectApplicationTx(ctx, tx, duplicate.TransitionCommand{
+			Application: app.Reference, Revision: app.Revision, Reason: reason,
+			Actor: actor.ID, Office: app.Office, RequestID: requestID,
+		}); err != nil {
+			if isRefusal(err) {
+				return result{}, refuse(app.Reference, app.Office, err)
+			}
+			return result{}, err
+		}
+	}
+	updated, err := updateApplicationState(ctx, tx, app.Reference, app.Revision, app.State, toState, nil, now)
+	if err != nil {
+		return result{}, err
+	}
+	if !updated {
+		return result{}, refuse(app.Reference, app.Office, ErrStateConflict)
+	}
+	if err := s.writeHistory(ctx, tx, app.Reference, app.Revision, event.Action, actor.ID, app.Office, event.PreviousState, event.NextState, event.ChangedFields, reason, purposeDecision, channelStaff, requestID); err != nil {
+		return result{}, err
+	}
+	decisionAction := DecisionReturned
+	if toState == StateRejected {
+		decisionAction = DecisionRejected
+	}
+	if err := s.recordDecision(ctx, tx, app, decisionAction, actor.ID, reason, app.PackVersion, now); err != nil {
+		return result{}, err
+	}
+	app.State = toState
+	app.Holds = []string{}
+	app.UpdatedAt = now
+	return result{app: app}, nil
+}
+
+// Revise retains a new draft revision for an owner correction. A rejected
+// application requires a reason and stays in its original lineage.
+func (s *Service) Revise(ctx context.Context, actor auth.Principal, requestID, reference string, req ReviseRequest) (Application, error) {
+	now := s.clock.Now().UTC()
+	today := now.Format("2006-01-02")
+	return s.execute(ctx, actor, requestID, func(ctx context.Context, tx pgx.Tx) (result, error) {
+		return s.reviseCore(ctx, tx, actor, requestID, reference, req, now, today)
+	})
+}
+
+func (s *Service) validateReviseRequest(app Application, req ReviseRequest, today string) (string, party.Profile, error) {
+	issues := issueList{}
+	revision := parseRevisionValue(req.Revision, &issues)
+	var reason string
+	if app.State == StateRejected {
+		reason = parseRequiredReason(req.Reason, &issues)
+	} else {
+		reason = parseOptionalReason(req.Reason, &issues)
+	}
+	if len(req.Profile) == 0 || string(req.Profile) == "null" {
+		issues.add("/profile", "missing", "profile is required")
+	}
+	if len(issues) > 0 {
+		return "", party.Profile{}, refuse(app.Reference, app.Office, validationError(issues))
+	}
+	if revision != app.Revision {
+		return "", party.Profile{}, refuse(app.Reference, app.Office, ErrStaleRevision)
+	}
+	if !reviseStateAllowed(app.State) {
+		return "", party.Profile{}, refuse(app.Reference, app.Office, ErrStateConflict)
+	}
+	profile, parseIssues := party.ParseProfile(req.Profile, s.pack)
+	if len(parseIssues) > 0 {
+		return "", party.Profile{}, refuse(app.Reference, app.Office, &party.ValidationError{Issues: parseIssues})
+	}
+	invalid := party.ValidateProfile(app.Kind, app.Purpose, &profile, s.pack, today)
+	if len(invalid) > 0 {
+		return "", party.Profile{}, refuse(app.Reference, app.Office, &party.ValidationError{Issues: invalid})
+	}
+	return reason, profile, nil
+}
+
+func reviseStateAllowed(state string) bool {
+	switch state {
+	case StateDraft, StateReturned, StateRejected:
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Service) reviseCore(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID, reference string, req ReviseRequest, now time.Time, today string) (result, error) {
+	app, err := s.loadForWrite(ctx, tx, actor, reference)
+	if err != nil {
+		return result{}, err
+	}
+	reason, profile, err := s.validateReviseRequest(app, req, today)
+	if err != nil {
+		return result{}, err
+	}
+	nextRevision := app.Revision + 1
+	updated, err := reviseApplication(ctx, tx, app.Reference, app.Revision, nextRevision, app.State, now)
+	if err != nil {
+		return result{}, err
+	}
+	if !updated {
+		return result{}, refuse(app.Reference, app.Office, ErrStateConflict)
+	}
+	if err := insertApplicationVersion(ctx, tx, app.Reference, nextRevision, profile, now); err != nil {
+		return result{}, err
+	}
+	if err := addContributor(ctx, tx, app.Reference, string(actor.ID)); err != nil {
+		return result{}, err
+	}
+	changed := changedProfileFields(app.Profile, profile)
+	action := ActionRevised
+	previous := app.State
+	if app.State != StateDraft {
+		event, ok := Transition(app.State, StateDraft)
+		if !ok {
+			return result{}, refuse(app.Reference, app.Office, ErrStateConflict)
+		}
+		action = event.Action
+		previous = event.PreviousState
+		changed = append([]string{fieldState}, changed...)
+	}
+	if err := s.writeHistory(ctx, tx, app.Reference, nextRevision, action, actor.ID, app.Office, previous, StateDraft, changed, reason, purposeRevision, app.Source, requestID); err != nil {
+		return result{}, err
+	}
+	decisionApp := app
+	decisionApp.Revision = nextRevision
+	if err := s.recordDecision(ctx, tx, decisionApp, DecisionRevised, actor.ID, reason, app.PackVersion, now); err != nil {
+		return result{}, err
+	}
+	app.Revision = nextRevision
+	app.State = StateDraft
+	app.Holds = []string{}
+	app.Profile = profile
+	app.UpdatedAt = now
+	return result{app: app}, nil
+}
+
+// Approve rechecks the submitted revision and atomically approves and
+// completes a full registration with a live party, TIN and active taxpayer.
+func (s *Service) Approve(ctx context.Context, actor auth.Principal, requestID, reference string, req ApproveRequest) (Application, error) {
+	now := s.clock.Now().UTC()
+	return s.execute(ctx, actor, requestID, func(ctx context.Context, tx pgx.Tx) (result, error) {
+		return s.approveCore(ctx, tx, actor, requestID, reference, req, now)
+	})
+}
+
+func (s *Service) approveCore(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID, reference string, req ApproveRequest, now time.Time) (result, error) {
+	app, _, err := s.loadForChecker(ctx, tx, actor, reference)
+	if err != nil {
+		return result{}, err
+	}
+	issues := issueList{}
+	revision := parseRevisionValue(req.Revision, &issues)
+	reason := parseOptionalReason(req.Reason, &issues)
+	if len(issues) > 0 {
+		return result{}, refuse(app.Reference, app.Office, validationError(issues))
+	}
+	if revision != app.Revision {
+		return result{}, refuse(app.Reference, app.Office, ErrStaleRevision)
+	}
+	if app.State != StateSubmitted {
+		return result{}, refuse(app.Reference, app.Office, ErrStateConflict)
+	}
+	if app.PackVersion != s.pack.Edition {
+		return result{}, refuse(app.Reference, app.Office, domain.NewError(domain.CodeConflict, "pack edition is no longer effective"))
+	}
+	subject, err := subjectFromProfile(app.Kind, app.Profile)
+	if err != nil {
+		return result{}, refuse(app.Reference, app.Office, validationError(issueList{{Pointer: "/profile", Reason: "invalid", Detail: "profile has no complete identity"}}))
+	}
+	check, err := s.duplicate.CheckApprovalTx(ctx, tx, duplicate.ApprovalCommand{
+		Application: app.Reference, Revision: app.Revision, Lineage: app.Lineage,
+		Subject: subject, Actor: actor.ID, Office: app.Office, RequestID: requestID,
+	})
+	if err != nil {
+		if errors.Is(err, duplicate.ErrDuplicateIdentity) {
+			return result{}, refuseSilent(app.Reference, app.Office, err)
+		}
+		return result{}, err
+	}
+	gate, err := s.evaluateChecks(ctx, tx, app, actor.ID, requestID)
+	if err != nil {
+		return result{}, err
+	}
+	holds := holdsFromCandidates(check.Candidates, gate)
+	if len(holds) > 0 {
+		return s.holdApproval(ctx, tx, app, holds, actor.ID, now, requestID)
+	}
+	return s.completeApproval(ctx, tx, app, actor.ID, reason, now, requestID)
+}
+
+func (s *Service) holdApproval(ctx context.Context, tx pgx.Tx, app Application, holds []string, actor domain.PrincipalID, now time.Time, requestID string) (result, error) {
+	updated, err := updateApplicationState(ctx, tx, app.Reference, app.Revision, StateSubmitted, StateHeld, holds, now)
+	if err != nil {
+		return result{}, err
+	}
+	if !updated {
+		return result{}, refuse(app.Reference, app.Office, ErrStateConflict)
+	}
+	reason := strings.Join(holds, ",")
+	if err := s.writeHistory(ctx, tx, app.Reference, app.Revision, ActionHeld, actor, app.Office, StateSubmitted, StateHeld, []string{fieldState, fieldHolds}, reason, purposeDecision, channelService, requestID); err != nil {
+		return result{}, err
+	}
+	if err := s.recordDecision(ctx, tx, app, DecisionHeld, actor, reason, app.PackVersion, now); err != nil {
+		return result{}, err
+	}
+	app.State = StateHeld
+	app.Holds = holds
+	app.UpdatedAt = now
+	return result{}, refuse(app.Reference, app.Office, domain.NewError(domain.CodeConflict, "application is held for review"))
+}
+
+func (s *Service) completeApproval(ctx context.Context, tx pgx.Tx, app Application, actor domain.PrincipalID, reason string, now time.Time, requestID string) (result, error) {
+	if s.tins == nil {
+		return result{}, domain.ErrUnavailable
+	}
+	partyRef := "party-" + strings.ToLower(rand.Text())
+	record := partyRecord{
+		Reference: partyRef, Application: app.Reference, Kind: app.Kind, Owner: app.Owner,
+		Office: app.Office, PackVersion: app.PackVersion, Revision: 1,
+		DisplayName: displayName(app.Kind, app.Profile), CreatedAt: now, UpdatedAt: now,
+	}
+	if err := insertParty(ctx, tx, record); err != nil {
+		return result{}, err
+	}
+	if err := insertPartyProfile(ctx, tx, partyRef, 1, app.Profile, now); err != nil {
+		return result{}, err
+	}
+	taxpayer, err := s.tins.ReserveTx(ctx, tx, TINAllocation{
+		Party: partyRef, Actor: actor, Office: app.Office, RequestID: requestID,
+	})
+	if err != nil {
+		return result{}, err
+	}
+	if _, err := s.duplicate.ConfirmPartyTx(ctx, tx, duplicate.PartyCommand{
+		Application: app.Reference, Revision: app.Revision, Party: partyRef,
+		Actor: actor, Office: app.Office, RequestID: requestID,
+	}); err != nil {
+		return result{}, err
+	}
+	if err := s.recordDecision(ctx, tx, app, DecisionApproved, actor, reason, app.PackVersion, now); err != nil {
+		return result{}, err
+	}
+	if err := s.writeHistory(ctx, tx, app.Reference, app.Revision, ActionApproved, actor, app.Office, StateSubmitted, StateApproved, []string{fieldState}, reason, purposeDecision, channelStaff, requestID); err != nil {
+		return result{}, err
+	}
+	completed, err := completeApplication(ctx, tx, app.Reference, app.Revision, StateSubmitted, partyRef, taxpayer.Reference, now)
+	if err != nil {
+		return result{}, err
+	}
+	if !completed {
+		return result{}, ErrStateConflict
+	}
+	if err := s.writeHistory(ctx, tx, app.Reference, app.Revision, ActionCompleted, actor, app.Office, StateApproved, StateCompleted, []string{fieldState, "party_ref", "taxpayer_ref"}, "", purposeCompletion, channelService, requestID); err != nil {
+		return result{}, err
+	}
+	app.State = StateCompleted
+	app.Holds = []string{}
+	app.Party = partyRef
+	app.TaxpayerRef = taxpayer.Reference
+	app.Taxpayer = &TaxpayerSummary{
+		Reference: taxpayer.Reference, Party: taxpayer.Party, TIN: taxpayer.TIN,
+		RegisteredOn: taxpayer.RegisteredOn, Status: taxpayer.Status,
+	}
+	app.CompletedAt = &now
+	app.UpdatedAt = now
+	return result{app: app}, nil
+}
+
+// LookupByTIN returns a party profile and active taxpayer binding to scoped
+// staff in the party's serving office.
+func (s *Service) LookupByTIN(ctx context.Context, actor auth.Principal, requestID, tin string) (ProfileView, error) {
+	var out ProfileView
+	var outcomeErr error
+	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if actor.ID == "" || !actor.HasAnyRole(auth.RoleMaker, auth.RoleChecker, auth.RoleAuditor) || !s.validStaffOffice(actor) {
+			outcomeErr = domain.ErrForbidden
+			return s.audit.Refusal(ctx, tx, actor.ID, refusalOffice(actor), requestID, refusalTargetLookup, "forbidden")
+		}
+		if !s.pack.TINRule().ValidTIN(tin) {
+			outcomeErr = validationError(issueList{{Pointer: "/tin", Reason: "invalid_format", Detail: "must be a valid TIN"}})
+			return s.audit.Refusal(ctx, tx, actor.ID, string(actor.Office), requestID, refusalTargetLookup, "validation_failed")
+		}
+		partyInfo, taxpayer, found, err := loadPartyByTIN(ctx, tx, tin)
+		if err != nil {
+			return err
+		}
+		if !found || string(actor.Office) != partyInfo.Office {
+			outcomeErr = domain.ErrNotFound
+			return s.audit.Refusal(ctx, tx, actor.ID, string(actor.Office), requestID, refusalTargetLookup, "not_found")
+		}
+		profile, found, err := loadPartyProfile(ctx, tx, partyInfo.Reference, partyInfo.Revision)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return fmt.Errorf("party profile missing for %s", partyInfo.Reference)
+		}
+		if err := s.audit.ProtectedRead(ctx, tx, actor.ID, partyInfo.Office, requestID, partyInfo.Reference, "taxpayer_lookup"); err != nil {
+			return err
+		}
+		out = ProfileView{
+			Party: partyInfo.Reference, Application: partyInfo.Application, Kind: partyInfo.Kind,
+			DisplayName: partyInfo.DisplayName, Office: partyInfo.Office,
+			PackVersion: partyInfo.PackVersion, Revision: partyInfo.Revision,
+			Profile: profile, Taxpayer: taxpayer,
+		}
+		return nil
+	})
+	if err != nil {
+		return ProfileView{}, err
+	}
+	if outcomeErr != nil {
+		return ProfileView{}, outcomeErr
+	}
+	return out, nil
+}
+
+// OwnProfile returns the profile bound to the signed-in owner.
+func (s *Service) OwnProfile(ctx context.Context, actor auth.Principal, requestID string) (ProfileView, error) {
+	var out ProfileView
+	var outcomeErr error
+	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if actor.ID == "" {
+			outcomeErr = domain.ErrForbidden
+			return s.audit.Refusal(ctx, tx, actor.ID, refusalOffice(actor), requestID, refusalTargetProfile, "forbidden")
+		}
+		partyInfo, found, err := loadPartyByOwner(ctx, tx, string(actor.ID))
+		if err != nil {
+			return err
+		}
+		if !found {
+			outcomeErr = domain.ErrNotFound
+			return s.audit.Refusal(ctx, tx, actor.ID, refusalOffice(actor), requestID, refusalTargetProfile, "not_found")
+		}
+		taxpayer, found, err := loadTaxpayerByParty(ctx, tx, partyInfo.Reference)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return fmt.Errorf("taxpayer missing for party %s", partyInfo.Reference)
+		}
+		profile, found, err := loadPartyProfile(ctx, tx, partyInfo.Reference, partyInfo.Revision)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return fmt.Errorf("party profile missing for %s", partyInfo.Reference)
+		}
+		if err := s.audit.ProtectedRead(ctx, tx, actor.ID, partyInfo.Office, requestID, partyInfo.Reference, "own_profile_read"); err != nil {
+			return err
+		}
+		out = ProfileView{
+			Party: partyInfo.Reference, Application: partyInfo.Application, Kind: partyInfo.Kind,
+			DisplayName: partyInfo.DisplayName, Office: partyInfo.Office,
+			PackVersion: partyInfo.PackVersion, Revision: partyInfo.Revision,
+			Profile: profile, Taxpayer: taxpayer,
+		}
+		return nil
+	})
+	if err != nil {
+		return ProfileView{}, err
+	}
+	if outcomeErr != nil {
+		return ProfileView{}, outcomeErr
+	}
+	return out, nil
+}

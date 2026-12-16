@@ -14,14 +14,19 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/duplicate"
 	"github.com/mtjikuzu/civiclevy/internal/party"
+	"github.com/mtjikuzu/civiclevy/internal/registration"
 	"github.com/mtjikuzu/civiclevy/internal/server"
 	"github.com/mtjikuzu/civiclevy/internal/store"
+	"github.com/mtjikuzu/civiclevy/internal/taxpayer"
 )
 
 func main() {
@@ -91,8 +96,18 @@ func runWithListener(ctx context.Context, getenv func(string) string, stdout io.
 		server.WithRoute("/api/v1/pack", countrypack.NewHandler(pack)),
 	}
 	if st != nil {
-		svc := party.NewService(st, pack, audit.NewWriter(c), c)
+		writer := audit.NewWriter(c)
+		svc := party.NewService(st, pack, writer, c)
 		opts = append(opts, server.WithRoute("/api/v1/parties/", party.NewHandler(svc)))
+		dupSvc := duplicate.NewService(st, pack, writer, c)
+		tinSvc := taxpayer.NewService(st, pack, writer, c)
+		regSvc := registration.NewService(st, pack, dupSvc, taxpayerAllocator{svc: tinSvc}, writer, c)
+		regHandler := registration.NewHandler(regSvc)
+		opts = append(opts,
+			server.WithRoute("/api/v1/registrations/", regHandler),
+			server.WithRoute("/api/v1/taxpayers/", regHandler),
+			server.WithRoute("/api/v1/profile", regHandler),
+		)
 	}
 
 	resolver := resolverFor(ctx, getenv, logger)
@@ -216,6 +231,23 @@ func demoResolver() auth.Resolver {
 			Offices: []auth.Office{"A"},
 		},
 	})
+}
+
+type taxpayerAllocator struct {
+	svc *taxpayer.Service
+}
+
+func (a taxpayerAllocator) ReserveTx(ctx context.Context, tx pgx.Tx, cmd registration.TINAllocation) (registration.TINRecord, error) {
+	rec, err := a.svc.ReserveTx(ctx, tx, taxpayer.Command{
+		Party: cmd.Party, Actor: cmd.Actor, Office: cmd.Office, RequestID: cmd.RequestID,
+	})
+	if err != nil {
+		return registration.TINRecord{}, err
+	}
+	return registration.TINRecord{
+		Reference: rec.Reference, Party: rec.Party, TIN: rec.TIN.String(),
+		RegisteredOn: rec.RegisteredOn, Status: rec.Status, CreatedAt: rec.CreatedAt,
+	}, nil
 }
 
 func envOr(getenv func(string) string, key, fallback string) string {
