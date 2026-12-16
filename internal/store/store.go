@@ -1,0 +1,195 @@
+// Package store manages the PostgreSQL connection pool and schema migrations.
+package store
+
+import (
+	"context"
+	"embed"
+	"errors"
+	"fmt"
+	"io/fs"
+
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
+)
+
+//go:embed migrations/*.sql
+var embeddedMigrations embed.FS
+
+// defaultMigrations is the embedded migration set, rooted at the migrations
+// directory so goose's provider can read the SQL files directly.
+var defaultMigrations = func() fs.FS {
+	sub, err := fs.Sub(embeddedMigrations, "migrations")
+	if err != nil {
+		panic(fmt.Sprintf("sub embedded migrations: %v", err))
+	}
+	return sub
+}()
+
+// Store wraps a PostgreSQL connection pool and its migrated schema.
+type Store struct {
+	pool     *pgxpool.Pool
+	provider *goose.Provider
+	expected int64
+}
+
+// Option configures a Store.
+type Option func(*storeConfig)
+
+type storeConfig struct {
+	migrations fs.FS
+}
+
+// WithMigrations overrides the embedded migration set with fsys. The
+// filesystem must hold versioned goose SQL files at its root.
+func WithMigrations(fsys fs.FS) Option {
+	return func(c *storeConfig) { c.migrations = fsys }
+}
+
+// New parses url and prepares a connection pool. It does not require the
+// database to be reachable yet; connectivity is checked by Ready and Init.
+func New(ctx context.Context, url string, opts ...Option) (*Store, error) {
+	cfg := storeConfig{migrations: defaultMigrations}
+	for _, opt := range opts {
+		opt(&cfg)
+	}
+
+	poolCfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return nil, fmt.Errorf("parse database url: %w", err)
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
+	if err != nil {
+		return nil, fmt.Errorf("create connection pool: %w", err)
+	}
+
+	db := stdlib.OpenDB(*poolCfg.ConnConfig)
+	provider, err := goose.NewProvider(goose.DialectPostgres, db, cfg.migrations)
+	if err != nil {
+		pool.Close()
+		_ = db.Close()
+		return nil, fmt.Errorf("create migration provider: %w", err)
+	}
+
+	s := &Store{pool: pool, provider: provider}
+	expected, err := s.expectedVersion()
+	if err != nil {
+		s.Close()
+		return nil, err
+	}
+	s.expected = expected
+
+	return s, nil
+}
+
+// Init applies the configured migrations in order. It is safe to run more than
+// once: already-applied migrations are skipped.
+func (s *Store) Init(ctx context.Context) error {
+	if _, err := s.provider.Up(ctx); err != nil {
+		return fmt.Errorf("apply migrations: %w", err)
+	}
+	return nil
+}
+
+// Ready reports nil only when the database is reachable and the schema is at
+// the expected migration version.
+func (s *Store) Ready(ctx context.Context) error {
+	if err := s.pool.Ping(ctx); err != nil {
+		return fmt.Errorf("database unreachable: %w", err)
+	}
+	version, err := s.SchemaVersion(ctx)
+	if err != nil {
+		return fmt.Errorf("read schema version: %w", err)
+	}
+	if version != s.expected {
+		return fmt.Errorf("schema version %d, want %d", version, s.expected)
+	}
+	return nil
+}
+
+// SchemaVersion returns the last applied goose migration version, or 0 when
+// no migrations have been applied yet.
+func (s *Store) SchemaVersion(ctx context.Context) (int64, error) {
+	var version int64
+	err := s.pool.QueryRow(ctx,
+		"SELECT COALESCE(MAX(version_id), 0) FROM goose_db_version WHERE is_applied",
+	).Scan(&version)
+	if err != nil {
+		if isUndefinedTable(err) {
+			return 0, nil
+		}
+		return 0, fmt.Errorf("query schema version: %w", err)
+	}
+	return version, nil
+}
+
+func isUndefinedTable(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "42P01"
+}
+
+// RecordWrite inserts a row into the technical probe table inside a
+// transaction, proving the transactional write path.
+func (s *Store) RecordWrite(ctx context.Context, note string) (int64, error) {
+	return s.recordWrite(ctx, note, nil)
+}
+
+// recordWrite runs the transactional write path. When afterInsert returns a
+// non-nil error, the pending INSERT is rolled back; tests use this to prove a
+// failed write leaves no partial change.
+func (s *Store) recordWrite(ctx context.Context, note string, afterInsert func() error) (int64, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("begin transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var id int64
+	if err := tx.QueryRow(ctx,
+		"INSERT INTO technical_write_probe (note) VALUES ($1) RETURNING id", note,
+	).Scan(&id); err != nil {
+		return 0, fmt.Errorf("insert probe row: %w", err)
+	}
+	if afterInsert != nil {
+		if err := afterInsert(); err != nil {
+			return 0, fmt.Errorf("post-insert check: %w", err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, fmt.Errorf("commit transaction: %w", err)
+	}
+	return id, nil
+}
+
+// CountRows returns the number of rows in the technical probe table.
+func (s *Store) CountRows(ctx context.Context) (int64, error) {
+	var n int64
+	if err := s.pool.QueryRow(ctx, "SELECT count(*) FROM technical_write_probe").Scan(&n); err != nil {
+		return 0, fmt.Errorf("count probe rows: %w", err)
+	}
+	return n, nil
+}
+
+// Close releases the pool and the goose provider.
+func (s *Store) Close() {
+	s.pool.Close()
+	if s.provider != nil {
+		_ = s.provider.Close()
+	}
+}
+
+// expectedVersion returns the highest migration version known to the provider.
+func (s *Store) expectedVersion() (int64, error) {
+	sources := s.provider.ListSources()
+	if len(sources) == 0 {
+		return 0, errors.New("no embedded migrations found")
+	}
+	var max int64
+	for _, src := range sources {
+		if src.Version > max {
+			max = src.Version
+		}
+	}
+	return max, nil
+}
