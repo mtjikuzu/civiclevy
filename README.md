@@ -18,7 +18,7 @@ Not ready for live data.
 - **Register integrity.** Duplicate prevention at entry, lifecycle states with automatic dormancy, and no silent deletion: every change is kept in the history.
 - **Stack.** A single Go binary using standard-library HTTP, with PostgreSQL.
 
-The build specification is in [`specs/registry-build-pack.md`](specs/registry-build-pack.md).
+The build specification is in [`specs/registry-build-pack.md`](specs/registry-build-pack.md). Architecture and contributor rules are in [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
 ## Provenance
 

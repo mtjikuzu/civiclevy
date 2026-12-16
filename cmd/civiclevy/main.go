@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -20,27 +20,35 @@ import (
 )
 
 func main() {
+	os.Exit(start())
+}
+
+// start wires the service and returns the process exit code. Signal handling
+// and the non-zero exit stay here so main can call os.Exit cleanly.
+func start() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	if err := run(ctx, os.Args, os.Getenv, os.Stdout); err != nil {
-		log.Fatal(err)
+	if err := run(ctx, os.Getenv, os.Stdout); err != nil {
+		slog.ErrorContext(ctx, "civiclevy startup failed", slog.Any("error", err))
+		return 1
 	}
+	return 0
 }
 
 // run builds the CivicLevy server and serves it until ctx is cancelled, then
 // shuts down gracefully. It returns nil after a clean shutdown.
-func run(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer) error {
-	return runWithListener(ctx, args, getenv, stdout, nil)
+func run(ctx context.Context, getenv func(string) string, stdout io.Writer) error {
+	return runWithListener(ctx, getenv, stdout, nil)
 }
 
 // runWithListener is run with an injectable listener so tests can bind an
 // ephemeral port. A nil listener makes runWithListener bind CIVICLEVY_ADDR.
-func runWithListener(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer, l net.Listener) error {
+func runWithListener(ctx context.Context, getenv func(string) string, stdout io.Writer, l net.Listener) error {
 	if stdout == nil {
 		stdout = io.Discard
 	}
-	logger := log.New(stdout, "", log.LstdFlags)
+	logger := slog.New(slog.NewTextHandler(stdout, nil))
 
 	var ready server.ReadinessChecker = server.ReadinessFunc(func(context.Context) error {
 		return errors.New("DATABASE_URL is not set")
@@ -54,15 +62,16 @@ func runWithListener(ctx context.Context, args []string, getenv func(string) str
 		defer st.Close()
 
 		if err := st.Init(ctx); err != nil {
-			logger.Printf("database initialisation failed; readiness will stay unavailable: %v", err)
+			logger.ErrorContext(ctx, "database initialisation failed; readiness will stay unavailable", slog.Any("error", err))
 		}
 		ready = st
 	}
 
 	if l == nil {
 		addr := envOr(getenv, "CIVICLEVY_ADDR", ":8080")
+		var lc net.ListenConfig
 		var err error
-		l, err = net.Listen("tcp", addr)
+		l, err = lc.Listen(ctx, "tcp", addr)
 		if err != nil {
 			return fmt.Errorf("listen: %w", err)
 		}
@@ -78,7 +87,7 @@ func runWithListener(ctx context.Context, args []string, getenv func(string) str
 
 	errc := make(chan error, 1)
 	go func() {
-		logger.Printf("civiclevy listening on %s", l.Addr())
+		logger.InfoContext(ctx, "civiclevy listening", slog.String("addr", l.Addr().String()))
 		err := srv.Serve(l)
 		if errors.Is(err, http.ErrServerClosed) {
 			err = nil
@@ -88,7 +97,7 @@ func runWithListener(ctx context.Context, args []string, getenv func(string) str
 
 	select {
 	case <-ctx.Done():
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
 		if err := srv.Shutdown(shutdownCtx); err != nil {
 			return fmt.Errorf("shutdown: %w", err)
