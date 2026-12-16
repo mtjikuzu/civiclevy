@@ -1,0 +1,163 @@
+// Package api provides the single RFC 9457 problem writer, mapping from
+// domain errors to status codes, strict JSON request decoding, and the
+// request-context helpers shared across the HTTP surface.
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+)
+
+// ProblemMediaType is the RFC 9457 media type.
+const ProblemMediaType = "application/problem+json"
+
+// TypeBlank is the RFC 9457 default problem type for generic errors.
+const TypeBlank = "about:blank"
+
+// MaxRequestBytes bounds JSON request bodies.
+const MaxRequestBytes = 1 << 20 // 1 MiB
+
+// FieldError describes one validation failure with a JSON Pointer to the
+// offending field, a stable machine reason and a safe detail.
+type FieldError struct {
+	Pointer string `json:"pointer"`
+	Reason  string `json:"reason"`
+	Detail  string `json:"detail"`
+}
+
+// Problem is an RFC 9457 problem document.
+type Problem struct {
+	Type     string       `json:"type"`
+	Title    string       `json:"title"`
+	Status   int          `json:"status"`
+	Detail   string       `json:"detail,omitempty"`
+	Instance string       `json:"instance,omitempty"`
+	Errors   []FieldError `json:"errors,omitempty"`
+}
+
+// WriteProblem writes p as application/problem+json with the given status.
+// A HEAD request writes headers only. Internal details must already be absent
+// from p; this function echoes nothing else.
+func WriteProblem(w http.ResponseWriter, r *http.Request, p Problem) {
+	if p.Status == 0 {
+		p.Status = http.StatusInternalServerError
+	}
+	if p.Type == "" {
+		p.Type = TypeBlank
+	}
+	if p.Title == "" {
+		p.Title = http.StatusText(p.Status)
+	}
+
+	w.Header().Set("Content-Type", ProblemMediaType)
+	w.WriteHeader(p.Status)
+	if r != nil && r.Method == http.MethodHead {
+		return
+	}
+	_ = json.NewEncoder(w).Encode(p)
+}
+
+// ErrBodyTooLarge reports a request body over MaxRequestBytes.
+var ErrBodyTooLarge = errors.New("request body too large")
+
+// ErrBadJSON reports malformed JSON, an unknown field or an empty body.
+var ErrBadJSON = errors.New("invalid JSON request body")
+
+// ErrMultipleJSONValues reports more than one JSON value in the body.
+var ErrMultipleJSONValues = errors.New("request body must contain one JSON value")
+
+// Status maps an error to an HTTP status code. Unknown errors map to 500 so
+// internal details are never reflected in a status choice.
+func Status(err error) int {
+	if err == nil {
+		return http.StatusOK
+	}
+
+	var de *domain.Error
+	if errors.As(err, &de) {
+		switch de.Code() {
+		case domain.CodeBadRequest:
+			return http.StatusBadRequest
+		case domain.CodeUnauthorized:
+			return http.StatusUnauthorized
+		case domain.CodeForbidden:
+			return http.StatusForbidden
+		case domain.CodeNotFound:
+			return http.StatusNotFound
+		case domain.CodeConflict:
+			return http.StatusConflict
+		case domain.CodeInvalid:
+			return http.StatusUnprocessableEntity
+		case domain.CodeUnavailable:
+			return http.StatusServiceUnavailable
+		}
+	}
+
+	switch {
+	case errors.Is(err, ErrBodyTooLarge):
+		return http.StatusRequestEntityTooLarge
+	case errors.Is(err, ErrBadJSON), errors.Is(err, ErrMultipleJSONValues):
+		return http.StatusBadRequest
+	}
+
+	return http.StatusInternalServerError
+}
+
+// DecodeJSON decodes a single JSON value from r into dst. It rejects unknown
+// fields, bodies larger than MaxRequestBytes, empty bodies and trailing data.
+func DecodeJSON(r *http.Request, dst any) error {
+	if r == nil || r.Body == nil {
+		return ErrBadJSON
+	}
+	r.Body = http.MaxBytesReader(nil, r.Body, MaxRequestBytes)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+
+	if err := dec.Decode(dst); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			return ErrBodyTooLarge
+		}
+		return ErrBadJSON
+	}
+
+	var extra any
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		return ErrMultipleJSONValues
+	}
+	return nil
+}
+
+type requestIDContextKey struct{}
+
+// WithRequestID attaches a request correlation id to ctx.
+func WithRequestID(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, requestIDContextKey{}, id)
+}
+
+// RequestID returns the request correlation id attached to ctx, or "".
+func RequestID(ctx context.Context) string {
+	id, _ := ctx.Value(requestIDContextKey{}).(string)
+	return id
+}
+
+type loggerContextKey struct{}
+
+// WithLogger attaches l to ctx for slog *Context calls.
+func WithLogger(ctx context.Context, l *slog.Logger) context.Context {
+	return context.WithValue(ctx, loggerContextKey{}, l)
+}
+
+// LoggerFrom returns the logger attached to ctx, or slog.Default.
+func LoggerFrom(ctx context.Context) *slog.Logger {
+	if l, ok := ctx.Value(loggerContextKey{}).(*slog.Logger); ok {
+		return l
+	}
+	return slog.Default()
+}

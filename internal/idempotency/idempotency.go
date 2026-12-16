@@ -1,0 +1,334 @@
+// Package idempotency provides net/http middleware that honours the
+// Idempotency-Key header on mutating requests. A stored response is replayed
+// for the same key and content; the same key with different content is a 409.
+// Keys are scoped to the principal and concurrent duplicates are serialised by
+// the database, never an in-process mutex.
+package idempotency
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/mtjikuzu/civiclevy/internal/api"
+	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/store"
+)
+
+// HeaderKey is the idempotency key request header.
+const HeaderKey = "Idempotency-Key"
+
+// retryAfterSeconds is the Retry-After delay reported when an in-progress
+// reservation is still open for a key.
+const retryAfterSeconds = "1"
+
+// recordState is the lifecycle state of an idempotency record.
+type recordState string
+
+const (
+	stateInProgress recordState = "in_progress"
+	stateCompleted  recordState = "completed"
+)
+
+// Middleware stores and replays idempotent responses.
+type Middleware struct {
+	store *store.Store
+	// completeStep, when non-nil, replaces the completion database step. Tests
+	// inject it to simulate a failure after the handler succeeded.
+	completeStep func(ctx context.Context, principal, key string, rec *httptest.ResponseRecorder) error
+}
+
+// New returns a Middleware backed by s.
+func New(s *store.Store) *Middleware {
+	return &Middleware{store: s}
+}
+
+// Handler wraps next. Mutating requests without an Idempotency-Key and all
+// non-mutating requests pass through unchanged.
+func (m *Middleware) Handler(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !isMutating(r.Method) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		key := r.Header.Get(HeaderKey)
+		if key == "" {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		principal, ok := auth.PrincipalFrom(r.Context())
+		if !ok {
+			api.WriteProblem(w, r, api.Problem{
+				Type:   api.TypeBlank,
+				Title:  http.StatusText(http.StatusUnauthorized),
+				Status: http.StatusUnauthorized,
+				Detail: "authentication required",
+			})
+			return
+		}
+
+		body, err := readBody(r)
+		if err != nil {
+			if errors.Is(err, api.ErrBodyTooLarge) {
+				api.WriteProblem(w, r, api.Problem{
+					Type:   api.TypeBlank,
+					Title:  http.StatusText(http.StatusRequestEntityTooLarge),
+					Status: http.StatusRequestEntityTooLarge,
+					Detail: "request body too large",
+				})
+				return
+			}
+			internalError(w, r)
+			return
+		}
+
+		requestHash := hashRequest(r.Method, r.URL.Path, r.URL.RawQuery, body)
+		principalKey := string(principal.ID)
+
+		// Reserve: one short transaction whose primary key serialises
+		// concurrent duplicates.
+		err = m.store.WithTx(r.Context(), func(ctx context.Context, tx pgx.Tx) error {
+			return reserve(ctx, tx, principalKey, key, requestHash)
+		})
+		if err != nil {
+			if !isUniqueViolation(err) {
+				internalError(w, r)
+				return
+			}
+			stored, state, lerr := m.lookup(r.Context(), principalKey, key)
+			if lerr != nil {
+				internalError(w, r)
+				return
+			}
+			replay(w, r, stored, state, requestHash)
+			return
+		}
+
+		// Execute the handler outside any middleware transaction.
+		rec := httptest.NewRecorder()
+		next.ServeHTTP(rec, r)
+
+		// A 5xx response means the service rolled back its own write on error,
+		// so the reservation is deleted rather than replayed forever.
+		if rec.Code >= http.StatusInternalServerError {
+			if err := m.store.WithTx(r.Context(), func(ctx context.Context, tx pgx.Tx) error {
+				return deleteReservation(ctx, tx, principalKey, key)
+			}); err != nil {
+				api.LoggerFrom(r.Context()).ErrorContext(r.Context(),
+					"delete idempotency reservation failed",
+					slog.String("error", err.Error()),
+					slog.String("principal", principalKey),
+					slog.String("key", key),
+				)
+			}
+			writeStored(w, recorderToStored(rec))
+			return
+		}
+
+		// Complete: a second short transaction stores the outcome. If it fails,
+		// leave the in-progress row in place so a retry cannot re-execute.
+		if err := m.complete(r.Context(), principalKey, key, rec); err != nil {
+			api.LoggerFrom(r.Context()).ErrorContext(r.Context(),
+				"complete idempotency record failed",
+				slog.String("error", err.Error()),
+				slog.String("principal", principalKey),
+				slog.String("key", key),
+			)
+		}
+		writeStored(w, recorderToStored(rec))
+	})
+}
+
+func (m *Middleware) complete(ctx context.Context, principal, key string, rec *httptest.ResponseRecorder) error {
+	if m.completeStep != nil {
+		return m.completeStep(ctx, principal, key, rec)
+	}
+	return m.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		return storeComplete(ctx, tx, principal, key, rec)
+	})
+}
+
+func (m *Middleware) lookup(ctx context.Context, principal, key string) (storedResponse, recordState, error) {
+	var stored storedResponse
+	var state recordState
+	err := m.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		s, st, ok, err := lookup(ctx, tx, principal, key)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return errors.New("idempotency record disappeared after duplicate key")
+		}
+		stored, state = s, st
+		return nil
+	})
+	return stored, state, err
+}
+
+func replay(w http.ResponseWriter, r *http.Request, stored storedResponse, state recordState, requestHash string) {
+	switch state {
+	case stateCompleted:
+		if stored.requestHash != requestHash {
+			api.WriteProblem(w, r, api.Problem{
+				Type:   api.TypeBlank,
+				Title:  http.StatusText(http.StatusConflict),
+				Status: http.StatusConflict,
+				Detail: "Idempotency-Key reused with different request content",
+			})
+			return
+		}
+		writeStored(w, stored)
+	case stateInProgress:
+		w.Header().Set("Retry-After", retryAfterSeconds)
+		api.WriteProblem(w, r, api.Problem{
+			Type:   api.TypeBlank,
+			Title:  http.StatusText(http.StatusConflict),
+			Status: http.StatusConflict,
+			Detail: "Idempotency-Key request is still being processed",
+		})
+	default:
+		internalError(w, r)
+	}
+}
+
+func isMutating(method string) bool {
+	switch method {
+	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+		return true
+	}
+	return false
+}
+
+func readBody(r *http.Request) ([]byte, error) {
+	r.Body = http.MaxBytesReader(nil, r.Body, api.MaxRequestBytes)
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			return nil, api.ErrBodyTooLarge
+		}
+		return nil, err
+	}
+	_ = r.Body.Close()
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	return body, nil
+}
+
+func internalError(w http.ResponseWriter, r *http.Request) {
+	api.WriteProblem(w, r, api.Problem{
+		Type:   api.TypeBlank,
+		Title:  http.StatusText(http.StatusInternalServerError),
+		Status: http.StatusInternalServerError,
+		Detail: "internal server error",
+	})
+}
+
+type storedResponse struct {
+	requestHash string
+	status      int
+	headers     http.Header
+	body        []byte
+}
+
+func recorderToStored(rec *httptest.ResponseRecorder) storedResponse {
+	return storedResponse{
+		status:  rec.Code,
+		headers: rec.Header().Clone(),
+		body:    rec.Body.Bytes(),
+	}
+}
+
+func lookup(ctx context.Context, tx pgx.Tx, principal, key string) (storedResponse, recordState, bool, error) {
+	var s storedResponse
+	var headersJSON []byte
+	var state string
+	err := tx.QueryRow(ctx,
+		`SELECT request_hash, state, status, headers, body
+		 FROM idempotency_record WHERE principal = $1 AND key = $2`,
+		principal, key,
+	).Scan(&s.requestHash, &state, &s.status, &headersJSON, &s.body)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return storedResponse{}, "", false, nil
+	}
+	if err != nil {
+		return storedResponse{}, "", false, err
+	}
+	if recordState(state) == stateCompleted {
+		var headers map[string][]string
+		if err := json.Unmarshal(headersJSON, &headers); err != nil {
+			return storedResponse{}, "", false, err
+		}
+		s.headers = http.Header(headers)
+	}
+	return s, recordState(state), true, nil
+}
+
+func reserve(ctx context.Context, tx pgx.Tx, principal, key, requestHash string) error {
+	_, err := tx.Exec(ctx,
+		`INSERT INTO idempotency_record (principal, key, request_hash, state)
+		 VALUES ($1, $2, $3, 'in_progress')`,
+		principal, key, requestHash,
+	)
+	return err
+}
+
+func storeComplete(ctx context.Context, tx pgx.Tx, principal, key string, rec *httptest.ResponseRecorder) error {
+	headersJSON, err := json.Marshal(map[string][]string(rec.Header()))
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx,
+		`UPDATE idempotency_record
+		 SET state = 'completed', status = $1, headers = $2, body = $3
+		 WHERE principal = $4 AND key = $5 AND state = 'in_progress'`,
+		rec.Code, headersJSON, rec.Body.Bytes(), principal, key,
+	)
+	return err
+}
+
+func deleteReservation(ctx context.Context, tx pgx.Tx, principal, key string) error {
+	_, err := tx.Exec(ctx,
+		`DELETE FROM idempotency_record
+		 WHERE principal = $1 AND key = $2 AND state = 'in_progress'`,
+		principal, key,
+	)
+	return err
+}
+
+func isUniqueViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505"
+}
+
+func writeStored(w http.ResponseWriter, s storedResponse) {
+	for k, vs := range s.headers {
+		for _, v := range vs {
+			w.Header().Add(k, v)
+		}
+	}
+	w.WriteHeader(s.status)
+	_, _ = w.Write(s.body)
+}
+
+func hashRequest(method, path, rawQuery string, body []byte) string {
+	h := sha256.New()
+	h.Write([]byte(method))
+	h.Write([]byte{0})
+	h.Write([]byte(path))
+	h.Write([]byte{0})
+	h.Write([]byte(rawQuery))
+	h.Write([]byte{0})
+	h.Write(body)
+	return hex.EncodeToString(h.Sum(nil))
+}

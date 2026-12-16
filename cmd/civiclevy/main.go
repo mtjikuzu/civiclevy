@@ -14,7 +14,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/server"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
@@ -79,8 +81,14 @@ func runWithListener(ctx context.Context, getenv func(string) string, stdout io.
 		}
 	}
 
+	// Authentication is out of scope: business routes resolve no principal until
+	// a real authenticator is wired in. Health and readiness stay public.
+	resolver := auth.ResolverFunc(func(context.Context, *http.Request) (auth.Principal, error) {
+		return auth.Principal{}, domain.ErrUnauthorized
+	})
+
 	srv := &http.Server{
-		Handler:           server.New(clock.RealClock{}, ready, logger),
+		Handler:           server.New(clock.RealClock{}, ready, logger, resolver),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
@@ -32,6 +33,15 @@ type Store struct {
 	pool     *pgxpool.Pool
 	provider *goose.Provider
 	expected int64
+}
+
+// DBTX is the subset of a database handle or transaction that queries and
+// mutations need. It is satisfied by *pgxpool.Pool and pgx.Tx, so callers can
+// write through either and the service can run them inside WithTx.
+type DBTX interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
 // Option configures a Store.
@@ -169,6 +179,44 @@ func (s *Store) CountRows(ctx context.Context) (int64, error) {
 		return 0, fmt.Errorf("count probe rows: %w", err)
 	}
 	return n, nil
+}
+
+// Exec implements DBTX against the pool.
+func (s *Store) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	return s.pool.Exec(ctx, sql, args...)
+}
+
+// Query implements DBTX against the pool.
+func (s *Store) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	return s.pool.Query(ctx, sql, args...)
+}
+
+// QueryRow implements DBTX against the pool.
+func (s *Store) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	return s.pool.QueryRow(ctx, sql, args...)
+}
+
+// WithTx runs fn inside a transaction: it commits when fn returns nil, rolls
+// back when fn returns an error or panics, and returns the commit error when
+// the commit itself fails. The callback receives the transaction's context.
+func (s *Store) WithTx(ctx context.Context, fn func(ctx context.Context, tx pgx.Tx) error) (err error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin transaction: %w", err)
+	}
+	defer func() {
+		if p := recover(); p != nil {
+			_ = tx.Rollback(context.WithoutCancel(ctx))
+			panic(p)
+		}
+		if err != nil {
+			_ = tx.Rollback(context.WithoutCancel(ctx))
+			return
+		}
+		err = tx.Commit(ctx)
+	}()
+	err = fn(ctx, tx)
+	return err
 }
 
 // Close releases the pool and the goose provider.

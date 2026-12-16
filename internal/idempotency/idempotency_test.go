@@ -1,0 +1,418 @@
+package idempotency
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/api"
+	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/store"
+	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
+)
+
+func principal() auth.Principal {
+	return auth.Principal{
+		ID:    domain.PrincipalID("principal-1"),
+		Roles: []auth.Role{auth.RoleApplicant},
+	}
+}
+
+func newRequest(t *testing.T, method, body, key string, p auth.Principal) *http.Request {
+	t.Helper()
+	req := httptest.NewRequestWithContext(t.Context(), method, "/applications", strings.NewReader(body))
+	if key != "" {
+		req.Header.Set(HeaderKey, key)
+	}
+	req = req.WithContext(auth.WithPrincipal(req.Context(), p))
+	return req
+}
+
+func okHandler(status int, body string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	})
+}
+
+// storeWithPoolLimit provisions a migrated store whose pool is capped at
+// maxConns connections, exposing whether any code path holds a connection
+// while waiting for another.
+func storeWithPoolLimit(t *testing.T, maxConns int) *store.Store {
+	t.Helper()
+	u, err := url.Parse(storetest.URL(t))
+	if err != nil {
+		t.Fatalf("parse test database URL: %v", err)
+	}
+	q := u.Query()
+	q.Set("pool_max_conns", strconv.Itoa(maxConns))
+	u.RawQuery = q.Encode()
+
+	s, err := store.New(t.Context(), u.String())
+	if err != nil {
+		t.Fatalf("store.New: %v", err)
+	}
+	t.Cleanup(s.Close)
+	if err := s.Init(t.Context()); err != nil {
+		t.Fatalf("store.Init: %v", err)
+	}
+	return s
+}
+
+func TestReplaySameKeySameContent(t *testing.T) {
+	t.Parallel()
+	s := storetest.New(t)
+	handler := New(s).Handler(okHandler(http.StatusCreated, "created"))
+
+	first := httptest.NewRecorder()
+	handler.ServeHTTP(first, newRequest(t, http.MethodPost, `{"purpose":"full"}`, "key-1", principal()))
+
+	second := httptest.NewRecorder()
+	handler.ServeHTTP(second, newRequest(t, http.MethodPost, `{"purpose":"full"}`, "key-1", principal()))
+
+	if first.Code != http.StatusCreated || second.Code != http.StatusCreated {
+		t.Fatalf("statuses = %d, %d; want created both", first.Code, second.Code)
+	}
+	if first.Body.String() != "created" || second.Body.String() != "created" {
+		t.Fatalf("bodies = %q, %q; want replayed body", first.Body.String(), second.Body.String())
+	}
+	if second.Header().Get("Content-Type") != "text/plain" {
+		t.Fatalf("replayed Content-Type = %q, want text/plain", second.Header().Get("Content-Type"))
+	}
+}
+
+func TestConflictSameKeyDifferentContent(t *testing.T) {
+	t.Parallel()
+	s := storetest.New(t)
+	handler := New(s).Handler(okHandler(http.StatusCreated, "created"))
+
+	first := httptest.NewRecorder()
+	handler.ServeHTTP(first, newRequest(t, http.MethodPost, `{"purpose":"full"}`, "key-1", principal()))
+
+	second := httptest.NewRecorder()
+	handler.ServeHTTP(second, newRequest(t, http.MethodPost, `{"purpose":"light"}`, "key-1", principal()))
+
+	if first.Code != http.StatusCreated {
+		t.Fatalf("first status = %d, want created", first.Code)
+	}
+	if second.Code != http.StatusConflict {
+		t.Fatalf("second status = %d, want conflict", second.Code)
+	}
+	if ct := second.Header().Get("Content-Type"); ct != "application/problem+json" {
+		t.Fatalf("conflict Content-Type = %q, want application/problem+json", ct)
+	}
+}
+
+func TestKeyReuseWithDifferentQueryIsConflict(t *testing.T) {
+	t.Parallel()
+	s := storetest.New(t)
+	handler := New(s).Handler(okHandler(http.StatusCreated, "created"))
+
+	firstReq := newRequest(t, http.MethodPost, `{"purpose":"full"}`, "key-1", principal())
+	firstReq.URL.RawQuery = "office=A"
+	first := httptest.NewRecorder()
+	handler.ServeHTTP(first, firstReq)
+
+	secondReq := newRequest(t, http.MethodPost, `{"purpose":"full"}`, "key-1", principal())
+	secondReq.URL.RawQuery = "office=B"
+	second := httptest.NewRecorder()
+	handler.ServeHTTP(second, secondReq)
+
+	if first.Code != http.StatusCreated {
+		t.Fatalf("first status = %d, want created", first.Code)
+	}
+	if second.Code != http.StatusConflict {
+		t.Fatalf("second status = %d, want conflict (different query is different content)", second.Code)
+	}
+}
+
+func TestInProgressDuplicateReturns409WithRetryAfter(t *testing.T) {
+	t.Parallel()
+	s := storetest.New(t)
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	handler := New(s).Handler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		close(started)
+		<-release
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte("created"))
+	}))
+
+	firstDone := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, newRequest(t, http.MethodPost, `{"purpose":"full"}`, "key-1", principal()))
+		firstDone <- rec
+	}()
+
+	<-started
+	second := httptest.NewRecorder()
+	handler.ServeHTTP(second, newRequest(t, http.MethodPost, `{"purpose":"full"}`, "key-1", principal()))
+
+	if second.Code != http.StatusConflict {
+		t.Fatalf("in-progress duplicate status = %d, want 409", second.Code)
+	}
+	if ra := second.Header().Get("Retry-After"); ra == "" {
+		t.Fatal("in-progress duplicate is missing Retry-After header")
+	}
+	if ct := second.Header().Get("Content-Type"); ct != api.ProblemMediaType {
+		t.Fatalf("in-progress duplicate Content-Type = %q, want %q", ct, api.ProblemMediaType)
+	}
+
+	close(release)
+	first := <-firstDone
+	if first.Code != http.StatusCreated {
+		t.Fatalf("first status = %d, want created", first.Code)
+	}
+}
+
+func TestServerErrorNotStoredAndRetryReexecutes(t *testing.T) {
+	t.Parallel()
+	s := storetest.New(t)
+
+	var runs atomic.Int32
+	handler := New(s).Handler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		runs.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte("boom"))
+	}))
+
+	first := httptest.NewRecorder()
+	handler.ServeHTTP(first, newRequest(t, http.MethodPost, `{"purpose":"full"}`, "key-1", principal()))
+	second := httptest.NewRecorder()
+	handler.ServeHTTP(second, newRequest(t, http.MethodPost, `{"purpose":"full"}`, "key-1", principal()))
+
+	if first.Code != http.StatusInternalServerError || second.Code != http.StatusInternalServerError {
+		t.Fatalf("statuses = %d, %d; want 500 both", first.Code, second.Code)
+	}
+	if got := runs.Load(); got != 2 {
+		t.Fatalf("handler ran %d times, want 2 (a 5xx is not stored)", got)
+	}
+}
+
+func TestCompletionFailureDoesNotAllowReexecution(t *testing.T) {
+	t.Parallel()
+	s := storetest.New(t)
+
+	var runs atomic.Int32
+	m := New(s)
+	m.completeStep = func(context.Context, string, string, *httptest.ResponseRecorder) error {
+		return errors.New("injected completion failure")
+	}
+	handler := m.Handler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		runs.Add(1)
+		w.Header().Set("Content-Type", "text/plain")
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte("created"))
+	}))
+
+	first := httptest.NewRecorder()
+	handler.ServeHTTP(first, newRequest(t, http.MethodPost, `{"purpose":"full"}`, "key-1", principal()))
+	second := httptest.NewRecorder()
+	handler.ServeHTTP(second, newRequest(t, http.MethodPost, `{"purpose":"full"}`, "key-1", principal()))
+
+	if first.Code != http.StatusCreated {
+		t.Fatalf("first status = %d, want 201 (handler response still returned)", first.Code)
+	}
+	if second.Code != http.StatusConflict {
+		t.Fatalf("second status = %d, want 409 (in-progress row blocks re-execution)", second.Code)
+	}
+	if got := runs.Load(); got != 1 {
+		t.Fatalf("handler ran %d times, want exactly 1 (completion failure must not allow re-execution)", got)
+	}
+}
+
+func TestConcurrentDuplicatesExecuteHandlerOnce(t *testing.T) {
+	t.Parallel()
+	s := storetest.New(t)
+
+	var runs atomic.Int32
+	start := make(chan struct{})
+	handler := New(s).Handler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		runs.Add(1)
+		time.Sleep(50 * time.Millisecond)
+		w.Header().Set("Content-Type", "text/plain")
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte("created"))
+	}))
+
+	recs := make([]*httptest.ResponseRecorder, 2)
+	var wg sync.WaitGroup
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, newRequest(t, http.MethodPost, `{"purpose":"full"}`, "shared-key", principal()))
+			recs[i] = rec
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	if got := runs.Load(); got != 1 {
+		t.Fatalf("handler ran %d times, want exactly 1", got)
+	}
+	created := 0
+	for i, rec := range recs {
+		switch rec.Code {
+		case http.StatusCreated:
+			created++
+		case http.StatusConflict:
+		default:
+			t.Fatalf("request %d status = %d, want 201 or 409", i, rec.Code)
+		}
+	}
+	if created == 0 {
+		t.Fatal("no request observed the committed handler response")
+	}
+}
+
+func TestMiddlewareHoldsNoTransactionWhileHandlerRuns(t *testing.T) {
+	t.Parallel()
+	s := storeWithPoolLimit(t, 1)
+
+	var ran atomic.Int32
+	handler := New(s).Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ran.Add(1)
+		// The handler needs its own connection. If the middleware still held a
+		// transaction while the handler ran, this acquire would deadlock on a
+		// one-connection pool.
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		if err := s.WithTx(ctx, func(_ context.Context, _ pgx.Tx) error {
+			return nil
+		}); err != nil {
+			t.Errorf("handler store.WithTx failed: %v", err)
+		}
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte("created"))
+	}))
+
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, newRequest(t, http.MethodPost, `{"purpose":"full"}`, "key-1", principal()))
+
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status = %d, want created", rec.Code)
+	}
+	if got := ran.Load(); got != 1 {
+		t.Fatalf("handler ran %d times, want 1", got)
+	}
+}
+
+func TestBodyOverLimitReturns413(t *testing.T) {
+	t.Parallel()
+	s := storetest.New(t)
+
+	var runs atomic.Int32
+	handler := New(s).Handler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		runs.Add(1)
+		w.WriteHeader(http.StatusCreated)
+	}))
+
+	req := newRequest(t, http.MethodPost, strings.Repeat("a", api.MaxRequestBytes+1), "key-1", principal())
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized body status = %d, want 413", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != api.ProblemMediaType {
+		t.Fatalf("Content-Type = %q, want %q", ct, api.ProblemMediaType)
+	}
+	if got := runs.Load(); got != 0 {
+		t.Fatalf("handler ran %d times, want 0 (body rejected before execute)", got)
+	}
+}
+
+func TestNonMutatingPassesThrough(t *testing.T) {
+	t.Parallel()
+	s := storetest.New(t)
+	var runs atomic.Int32
+	handler := New(s).Handler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		runs.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	req := newRequest(t, http.MethodGet, "", "key-1", principal())
+	handler.ServeHTTP(httptest.NewRecorder(), req)
+	handler.ServeHTTP(httptest.NewRecorder(), req)
+
+	if got := runs.Load(); got != 2 {
+		t.Fatalf("GET handler ran %d times, want 2 (no idempotency)", got)
+	}
+}
+
+func TestMutatingWithoutKeyPassesThrough(t *testing.T) {
+	t.Parallel()
+	s := storetest.New(t)
+	var runs atomic.Int32
+	handler := New(s).Handler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		runs.Add(1)
+		w.WriteHeader(http.StatusCreated)
+	}))
+
+	req := newRequest(t, http.MethodPost, `{"purpose":"full"}`, "", principal())
+	handler.ServeHTTP(httptest.NewRecorder(), req)
+	handler.ServeHTTP(httptest.NewRecorder(), req)
+
+	if got := runs.Load(); got != 2 {
+		t.Fatalf("POST without key handler ran %d times, want 2", got)
+	}
+}
+
+func TestKeysScopedToPrincipal(t *testing.T) {
+	t.Parallel()
+	s := storetest.New(t)
+	var runs atomic.Int32
+	handler := New(s).Handler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		runs.Add(1)
+		w.WriteHeader(http.StatusCreated)
+	}))
+
+	other := principal()
+	other.ID = domain.PrincipalID("principal-2")
+
+	handler.ServeHTTP(httptest.NewRecorder(), newRequest(t, http.MethodPost, `{"purpose":"full"}`, "key-1", principal()))
+	handler.ServeHTTP(httptest.NewRecorder(), newRequest(t, http.MethodPost, `{"purpose":"full"}`, "key-1", other))
+
+	if got := runs.Load(); got != 2 {
+		t.Fatalf("same key under different principals ran %d times, want 2", got)
+	}
+}
+
+func TestHashRequestStableAndDistinct(t *testing.T) {
+	t.Parallel()
+	a := hashRequest(http.MethodPost, "/x", "", []byte("same"))
+	b := hashRequest(http.MethodPost, "/x", "", []byte("same"))
+	c := hashRequest(http.MethodPost, "/x", "", []byte("different"))
+	d := hashRequest(http.MethodPost, "/y", "", []byte("same"))
+	e := hashRequest(http.MethodPost, "/x", "q=1", []byte("same"))
+
+	if a != b {
+		t.Fatalf("same inputs hashed differently: %q vs %q", a, b)
+	}
+	if a == c {
+		t.Fatal("different bodies produced the same hash")
+	}
+	if a == d {
+		t.Fatal("different paths produced the same hash")
+	}
+	if a == e {
+		t.Fatal("different query strings produced the same hash")
+	}
+}

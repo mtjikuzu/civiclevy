@@ -98,8 +98,8 @@ func TestRunWithoutDatabaseReportsNotReady(t *testing.T) {
 	}()
 
 	body := waitForStatus(t, "http://"+l.Addr().String()+"/readyz", http.StatusServiceUnavailable)
-	if !strings.Contains(string(body), `"status":"unavailable"`) {
-		t.Fatalf("readyz body = %q, want status unavailable", body)
+	if !strings.Contains(string(body), `"detail":"service is not ready"`) {
+		t.Fatalf("readyz body = %q, want service is not ready problem", body)
 	}
 
 	cancel()
