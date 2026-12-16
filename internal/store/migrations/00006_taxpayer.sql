@@ -2,7 +2,7 @@
 CREATE TABLE taxpayer (
     reference     text        PRIMARY KEY,
     party         text        NOT NULL UNIQUE,
-    tin           text        NOT NULL UNIQUE CHECK (tin <> ''),
+    tin           text        NOT NULL UNIQUE CHECK (length(tin) > 0),
     registered_on date        NOT NULL,
     status        text        NOT NULL CHECK (status IN ('active')),
     created_at    timestamptz NOT NULL
