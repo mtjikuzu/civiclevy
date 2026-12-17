@@ -457,10 +457,12 @@ func (p *Pack) checkContactRange() error {
 }
 
 func (p *Pack) checkPassRange() error {
-	if p.Pass.Prefix == "" {
-		return invalid("pass.prefix", "missing prefix")
+	// Permanent identifiers are numeric. Reserve an alphabetic namespace
+	// and keep the full range plus its exhaustion marker within bigint.
+	if p.Pass.Prefix == "" || strings.Trim(p.Pass.Prefix, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz") != "" {
+		return invalid("pass.prefix", "expected alphabetic prefix")
 	}
-	if p.Pass.SerialDigits <= 0 || p.Pass.ValidDays <= 0 {
+	if p.Pass.SerialDigits <= 0 || p.Pass.SerialDigits > 18 || p.Pass.ValidDays <= 0 {
 		return invalid("pass", "impossible range")
 	}
 	return nil

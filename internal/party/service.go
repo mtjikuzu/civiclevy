@@ -214,7 +214,12 @@ func (s *Service) Create(ctx context.Context, actor auth.Principal, requestID st
 		}
 		return Draft{}, parseErr
 	}
-	draft := Draft{
+	draft := s.newDraft(actor, source, owner, kind, purpose, profile, selections, eligibility, now)
+	return s.createDraft(ctx, actor, requestID, req, draft, now)
+}
+
+func (s *Service) newDraft(actor auth.Principal, source, owner, kind, purpose string, profile Profile, selections []countrypack.TaxChoice, eligibility []countrypack.TaxDecision, now time.Time) Draft {
+	return Draft{
 		Reference:   "draft-" + strings.ToLower(rand.Text()),
 		Kind:        kind,
 		Purpose:     purpose,
@@ -231,10 +236,13 @@ func (s *Service) Create(ctx context.Context, actor auth.Principal, requestID st
 		CreatedAt:   now,
 		UpdatedAt:   now,
 	}
+}
+
+func (s *Service) createDraft(ctx context.Context, actor auth.Principal, requestID string, req createRequest, draft Draft, now time.Time) (Draft, error) {
 	var outcomeErr error
-	err = s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		if purpose == PurposeProfileAmendment {
-			if err := s.prepareAmendmentDraft(ctx, tx, actor, source, req, &draft, now); err != nil {
+	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if draft.Purpose == PurposeProfileAmendment {
+			if err := s.prepareAmendmentDraft(ctx, tx, actor, draft.Source, req, &draft, now); err != nil {
 				if !isRefusal(err) {
 					return err
 				}
@@ -245,29 +253,7 @@ func (s *Service) Create(ctx context.Context, actor auth.Principal, requestID st
 				return nil
 			}
 		}
-		if err := insertDraft(ctx, tx, draft); err != nil {
-			return err
-		}
-		if err := addContributor(ctx, tx, draft.Reference, string(actor.ID)); err != nil {
-			return err
-		}
-		if err := insertVersion(ctx, tx, draft.Reference, draft.Revision, draft.Profile, now); err != nil {
-			return err
-		}
-		return s.audit.WriteHistory(ctx, tx, audit.HistoryRecord{
-			Target:               draft.Reference,
-			TargetRevision:       draft.Revision,
-			Action:               "draft_created",
-			Actor:                actor.ID,
-			Office:               draft.Office,
-			Outcome:              "success",
-			PreviousState:        "",
-			NextState:            draft.State,
-			ChangedFields:        []string{"kind", "purpose", "profile"},
-			Purpose:              "party_draft",
-			Channel:              draft.Source,
-			CorrelationReference: requestID,
-		})
+		return s.saveDraft(ctx, tx, actor, requestID, draft)
 	})
 	if err != nil {
 		return Draft{}, err
@@ -276,6 +262,53 @@ func (s *Service) Create(ctx context.Context, actor auth.Principal, requestID st
 		return Draft{}, outcomeErr
 	}
 	return draft, nil
+}
+
+// LightDraftInput uses the same strict profile decoding as the draft endpoint.
+type LightDraftInput struct {
+	Kind    *string       `json:"kind"`
+	Profile *profileInput `json:"profile"`
+}
+
+// CreateLightTx stages a light draft within the caller's submission transaction.
+func (s *Service) CreateLightTx(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, input LightDraftInput, now time.Time) (Draft, error) {
+	source, owner, err := s.createAuthority(actor)
+	if err != nil {
+		return Draft{}, err
+	}
+	purpose := purposeLight
+	kind, _, profile, selections, eligibility, err := s.parseCreateRequest(createRequest{Kind: input.Kind, Purpose: &purpose, Profile: input.Profile}, now.Format(time.DateOnly))
+	if err != nil {
+		return Draft{}, err
+	}
+	draft := s.newDraft(actor, source, owner, kind, purpose, profile, selections, eligibility, now)
+	return draft, s.saveDraft(ctx, tx, actor, requestID, draft)
+}
+
+func (s *Service) saveDraft(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, draft Draft) error {
+	if err := insertDraft(ctx, tx, draft); err != nil {
+		return err
+	}
+	if err := addContributor(ctx, tx, draft.Reference, string(actor.ID)); err != nil {
+		return err
+	}
+	if err := insertVersion(ctx, tx, draft.Reference, draft.Revision, draft.Profile, draft.CreatedAt); err != nil {
+		return err
+	}
+	return s.audit.WriteHistory(ctx, tx, audit.HistoryRecord{
+		Target:               draft.Reference,
+		TargetRevision:       draft.Revision,
+		Action:               "draft_created",
+		Actor:                actor.ID,
+		Office:               draft.Office,
+		Outcome:              "success",
+		PreviousState:        "",
+		NextState:            draft.State,
+		ChangedFields:        []string{"kind", "purpose", "profile"},
+		Purpose:              "party_draft",
+		Channel:              draft.Source,
+		CorrelationReference: requestID,
+	})
 }
 
 func (s *Service) prepareAmendmentDraft(ctx context.Context, tx pgx.Tx, actor auth.Principal, source string, req createRequest, draft *Draft, now time.Time) error {

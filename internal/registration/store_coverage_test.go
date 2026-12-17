@@ -74,7 +74,7 @@ func TestStoreHelperErrorAndScanPaths(t *testing.T) {
 	if err := insertApplicationVersion(ctx, s.store, "x", 1, party.Profile{}, fixedInstant); err == nil {
 		t.Fatal("insertApplicationVersion on closed store = nil, want error")
 	}
-	if _, err := pinSubmission(ctx, s.store, "x", 1, StateDraft, StateSubmitted, "EXAMPLE-1", fixedInstant, nil, fixedInstant); err == nil {
+	if _, err := pinSubmission(ctx, s.store, "x", 1, StateDraft, StateSubmitted, "EXAMPLE-1", fixedInstant, nil, ""); err == nil {
 		t.Fatal("pinSubmission on closed store = nil, want error")
 	}
 	if _, err := updateApplicationState(ctx, s.store, "x", 1, StateDraft, StateCancelled, nil, fixedInstant); err == nil {

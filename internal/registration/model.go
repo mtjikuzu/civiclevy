@@ -225,6 +225,8 @@ func Transition(from, to string) (Event, bool) {
 
 // Application is the stored registration application as exposed over HTTP.
 type Application struct {
+	PassReason         string                    `json:"pass_reason,omitempty"`
+	Pass               *TradingPass              `json:"pass,omitempty"`
 	Reference          string                    `json:"reference"`
 	Kind               string                    `json:"kind"`
 	Purpose            string                    `json:"purpose"`
@@ -312,7 +314,8 @@ type SegmentationView struct {
 
 // SubmitRequest carries the expected revision of a submission.
 type SubmitRequest struct {
-	Revision *int `json:"revision"`
+	PassReason string `json:"pass_reason,omitempty"`
+	Revision   *int   `json:"revision"`
 }
 
 // ReasonRequest carries the expected revision and a required reason.
