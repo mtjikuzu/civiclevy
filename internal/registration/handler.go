@@ -32,6 +32,7 @@ func NewHandler(svc *Service) http.Handler {
 	mux.HandleFunc("/api/v1/registrations/{id}/candidates/{candidate}/resolve", h.handleResolve)
 	mux.HandleFunc("/api/v1/registrations/{id}/selections/evaluate", h.handleEvaluateApplication)
 	mux.HandleFunc("/api/v1/taxpayers/{tin}", h.handleLookup)
+	mux.HandleFunc("/api/v1/taxpayers/{tin}/tax-types", h.handleTaxTypes)
 	mux.HandleFunc("/api/v1/taxpayers/{tin}/tax-types/evaluate", h.handleEvaluateTaxChoices)
 	mux.HandleFunc("/api/v1/profile", h.handleProfile)
 	mux.HandleFunc("/", h.handleNotFound)
@@ -175,6 +176,35 @@ func (h handler) handleEvaluateApplication(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	writeJSON(w, evaluation)
+}
+
+func (h handler) handleTaxTypes(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		principal, ok := principalFrom(w, r)
+		if !ok {
+			return
+		}
+		registrations, err := h.svc.ListTypeRegistrations(r.Context(), principal, api.RequestID(r.Context()), r.PathValue("tin"))
+		if err != nil {
+			writeError(w, r, err)
+			return
+		}
+		writeJSON(w, registrations)
+	case http.MethodPost:
+		principal, req, ok := decodeAction[RequestTaxTypesRequest](w, r)
+		if !ok {
+			return
+		}
+		batch, err := h.svc.RequestTaxTypes(r.Context(), principal, api.RequestID(r.Context()), r.PathValue("tin"), req)
+		if err != nil {
+			writeError(w, r, err)
+			return
+		}
+		writeJSON(w, batch)
+	default:
+		writeMethodNotAllowed(w, r, "GET, POST")
+	}
 }
 
 func (h handler) handleEvaluateTaxChoices(w http.ResponseWriter, r *http.Request) {

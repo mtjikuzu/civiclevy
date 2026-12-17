@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
@@ -425,6 +426,147 @@ func updatePartyProfileRevision(ctx context.Context, db store.DBTX, reference st
 		return false, fmt.Errorf("update party profile revision: %w", err)
 	}
 	return tag.RowsAffected() == 1, nil
+}
+
+const typeRegistrationSelect = `SELECT r.reference, r.taxpayer, r.type, r.state,
+	       to_char(r.requested_start, 'YYYY-MM-DD'), r.requester, r.requested_at,
+	       r.voluntary, r.pack_version, r.source_application, r.revision,
+	       COALESCE(to_char(r.effective_start, 'YYYY-MM-DD'), ''),
+	       COALESCE(to_char(r.effective_end, 'YYYY-MM-DD'), ''),
+	       COALESCE(r.frequency, ''),
+	       COALESCE(to_char(r.first_period_start, 'YYYY-MM-DD'), ''),
+	       r.created_at, r.updated_at
+	FROM type_registration r`
+
+func scanTypeRegistration(scanner rowScanner) (TypeRegistration, error) {
+	var r TypeRegistration
+	if err := scanner.Scan(
+		&r.Reference, &r.Taxpayer, &r.Type, &r.State, &r.RequestedStart,
+		&r.Requester, &r.RequestedAt, &r.Voluntary, &r.PackVersion,
+		&r.SourceApplication, &r.Revision, &r.EffectiveStart, &r.EffectiveEnd,
+		&r.Frequency, &r.FirstPeriodStart, &r.CreatedAt, &r.UpdatedAt,
+	); err != nil {
+		return TypeRegistration{}, err
+	}
+	return r, nil
+}
+
+func insertTypeRegistration(ctx context.Context, db store.DBTX, r TypeRegistration) error {
+	requested, err := time.Parse("2006-01-02", r.RequestedStart)
+	if err != nil {
+		return fmt.Errorf("parse requested start: %w", err)
+	}
+	_, err = db.Exec(ctx,
+		`INSERT INTO type_registration
+		 (reference, taxpayer, type, state, requested_start, requester, requested_at,
+		  voluntary, pack_version, source_application, revision, created_at, updated_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+		r.Reference, r.Taxpayer, r.Type, r.State, requested, r.Requester, r.RequestedAt,
+		r.Voluntary, r.PackVersion, r.SourceApplication, r.Revision, r.CreatedAt, r.UpdatedAt,
+	)
+	if err != nil {
+		return fmt.Errorf("insert type registration: %w", err)
+	}
+	return nil
+}
+
+func loadTypeRegistrationsByTaxpayer(ctx context.Context, db store.DBTX, taxpayer string) ([]TypeRegistration, error) {
+	rows, err := db.Query(ctx,
+		typeRegistrationSelect+` WHERE r.taxpayer = $1 ORDER BY r.requested_at, r.reference`, taxpayer,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list type registrations: %w", err)
+	}
+	defer rows.Close()
+	out := make([]TypeRegistration, 0)
+	for rows.Next() {
+		r, scanErr := scanTypeRegistration(rows)
+		if scanErr != nil {
+			return nil, fmt.Errorf("scan type registration: %w", scanErr)
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate type registrations: %w", err)
+	}
+	return out, nil
+}
+
+func reservedTypesForTaxpayer(ctx context.Context, db store.DBTX, taxpayer string, types []string) ([]string, error) {
+	rows, err := db.Query(ctx,
+		`SELECT type FROM type_registration
+		 WHERE taxpayer = $1 AND type = ANY($2)
+		   AND state IN ('pending', 'approved', 'active', 'suspended')
+		 ORDER BY type`, taxpayer, types,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("load reserved tax types: %w", err)
+	}
+	defer rows.Close()
+	out := make([]string, 0)
+	for rows.Next() {
+		var code string
+		if err := rows.Scan(&code); err != nil {
+			return nil, fmt.Errorf("scan reserved tax type: %w", err)
+		}
+		out = append(out, code)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate reserved tax types: %w", err)
+	}
+	return out, nil
+}
+
+func lockTaxpayer(ctx context.Context, db store.DBTX, reference string) (bool, error) {
+	var locked string
+	err := db.QueryRow(ctx, `SELECT reference FROM taxpayer WHERE reference = $1 FOR UPDATE`, reference).Scan(&locked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("lock taxpayer: %w", err)
+	}
+	return true, nil
+}
+
+func addTypeRegistrationContributor(ctx context.Context, db store.DBTX, registration, principal string) error {
+	_, err := db.Exec(ctx,
+		`INSERT INTO type_registration_contributor (registration, principal)
+		 VALUES ($1, $2) ON CONFLICT (registration, principal) DO NOTHING`,
+		registration, principal,
+	)
+	if err != nil {
+		return fmt.Errorf("add type registration contributor: %w", err)
+	}
+	return nil
+}
+
+func loadTypeRegistrationContributors(ctx context.Context, db store.DBTX, registration string) ([]domain.PrincipalID, error) {
+	rows, err := db.Query(ctx,
+		`SELECT principal FROM type_registration_contributor
+		 WHERE registration = $1 ORDER BY principal`, registration,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("load type registration contributors: %w", err)
+	}
+	defer rows.Close()
+	out := make([]domain.PrincipalID, 0)
+	for rows.Next() {
+		var principal string
+		if err := rows.Scan(&principal); err != nil {
+			return nil, fmt.Errorf("scan type registration contributor: %w", err)
+		}
+		out = append(out, domain.PrincipalID(principal))
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate type registration contributors: %w", err)
+	}
+	return out, nil
+}
+
+func isUniqueViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505"
 }
 
 func loadPartyProfile(ctx context.Context, db store.DBTX, partyRef string, revision int) (party.Profile, bool, error) {

@@ -48,7 +48,18 @@ const (
 	ActionWithdrawn = "application_withdrawn"
 	ActionRevised   = "draft_revised"
 	ActionRevision  = "application_revision_started"
+
+	ActionTypeRegistrationRequested = "type_registration_requested"
 )
+
+// Type registration states persisted by this slice. Later items extend the
+// lifecycle from pending.
+const (
+	TypeRegistrationStatePending = "pending"
+)
+
+// taxTypeRegistrationPurpose identifies history entries for requested types.
+const taxTypeRegistrationPurpose = "tax_type_registration"
 
 const (
 	fieldState          = "state"
@@ -164,6 +175,7 @@ type Application struct {
 	History            []audit.HistoryEntry      `json:"history,omitempty"`
 	Decisions          []Decision                `json:"decisions,omitempty"`
 	Candidates         []duplicate.Candidate     `json:"candidates,omitempty"`
+	TypeRegistrations  []TypeRegistration        `json:"type_registrations,omitempty"`
 }
 
 // Decision is one immutable registration decision record.
@@ -231,6 +243,45 @@ type TaxChoiceEvaluation struct {
 	PackVersion string                    `json:"pack_version"`
 	Context     string                    `json:"context"`
 	Eligibility []countrypack.TaxDecision `json:"eligibility"`
+}
+
+// TypeRegistration is one persisted request for a taxpayer and tax type. It
+// carries the requested start day, requester, contributor history and pack
+// edition. Effective dates and filing fields are populated at activation.
+type TypeRegistration struct {
+	Reference         string               `json:"reference"`
+	Taxpayer          string               `json:"taxpayer"`
+	Type              string               `json:"type"`
+	State             string               `json:"state"`
+	RequestedStart    string               `json:"requested_start"`
+	Requester         string               `json:"requester"`
+	RequestedAt       time.Time            `json:"requested_at"`
+	Voluntary         bool                 `json:"voluntary"`
+	PackVersion       string               `json:"pack_version"`
+	SourceApplication string               `json:"source_application,omitempty"`
+	Revision          int                  `json:"revision"`
+	EffectiveStart    string               `json:"effective_start,omitempty"`
+	EffectiveEnd      string               `json:"effective_end,omitempty"`
+	Frequency         string               `json:"frequency,omitempty"`
+	FirstPeriodStart  string               `json:"first_period_start,omitempty"`
+	CreatedAt         time.Time            `json:"created_at"`
+	UpdatedAt         time.Time            `json:"updated_at"`
+	Contributors      []string             `json:"contributors,omitempty"`
+	History           []audit.HistoryEntry `json:"history,omitempty"`
+}
+
+// RequestTaxTypesRequest carries a later batch of tax type choices for an
+// active taxpayer.
+type RequestTaxTypesRequest struct {
+	Selections *[]countrypack.TaxChoice `json:"selections"`
+}
+
+// TypeRegistrationBatch is the result of persisting a validated selection
+// batch for one taxpayer.
+type TypeRegistrationBatch struct {
+	Taxpayer      string             `json:"taxpayer"`
+	TIN           string             `json:"tin"`
+	Registrations []TypeRegistration `json:"registrations"`
 }
 
 // ResolveRequest asks a checker to resolve one possible match.

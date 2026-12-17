@@ -20,10 +20,10 @@ func selectionDraftBody(t *testing.T, kind, purpose string, profile map[string]a
 	})
 }
 
-func createDraftWithSelections(t *testing.T, s *testServer, token, kind, purpose string, profile map[string]any, selections any) party.Draft {
+func createDraftWithSelections(t *testing.T, s *testServer, profile map[string]any, selections any) party.Draft {
 	t.Helper()
-	rec := s.request(t, token, http.MethodPost, "/api/v1/parties/drafts",
-		selectionDraftBody(t, kind, purpose, profile, selections), "")
+	rec := s.request(t, tokenOwner, http.MethodPost, "/api/v1/parties/drafts",
+		selectionDraftBody(t, "individual", "full", profile, selections), "")
 	assertStatus(t, rec, http.StatusCreated)
 	var draft party.Draft
 	if err := json.Unmarshal(rec.Body.Bytes(), &draft); err != nil {
@@ -45,7 +45,7 @@ func approveBusiness(t *testing.T, s *testServer, number, given, family, turnove
 	t.Helper()
 	profile := individualWith(number, given, family)
 	profile["annual_turnover"] = turnover
-	draft := createDraftWithSelections(t, s, tokenOwner, "individual", "full", profile, selections)
+	draft := createDraftWithSelections(t, s, profile, selections)
 	assertStatus(t, submitDraft(t, s, tokenOwner, draft.Reference, 1, ""), http.StatusOK)
 	approveRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), approveBody(t, 1), "")
 	assertStatus(t, approveRec, http.StatusOK)
@@ -118,7 +118,7 @@ func TestR7aVATEligibilityThresholdsOnboardingAndLaterRequests(t *testing.T) {
 		})
 	}
 
-	stored := createDraftWithSelections(t, s, tokenOwner, "individual", "full", validIndividual(),
+	stored := createDraftWithSelections(t, s, validIndividual(),
 		[]any{map[string]any{"type": "vat", "voluntary": true}})
 	storedRec := s.request(t, tokenOwner, http.MethodPost,
 		"/api/v1/registrations/"+stored.Reference+"/selections/evaluate", "{}", "")
@@ -258,7 +258,7 @@ func TestR7aPayeCustomsAndResidentWithoutBusiness(t *testing.T) {
 	resident["employee_count"] = 0
 	resident["import_intent"] = false
 	resident["export_intent"] = false
-	incomeDraft := createDraftWithSelections(t, s, tokenOwner, "individual", "full", resident,
+	incomeDraft := createDraftWithSelections(t, s, resident,
 		[]any{map[string]any{"type": "income_tax"}})
 	if len(incomeDraft.Selections) != 1 || incomeDraft.Selections[0].Type != "income_tax" ||
 		incomeDraft.Selections[0].RequestedStart != "on_completion" {
