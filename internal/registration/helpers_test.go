@@ -169,10 +169,18 @@ func newTestServerWith(t *testing.T, opts ...Option) *testServer {
 		server.WithRoute("/api/v1/profile", regHandler),
 		server.WithRoute("/api/v1/", regHandler),
 	)
-	return &testServer{
+	s := &testServer{
 		store: st, svc: svc, partySvc: partySvc, dupSvc: dupSvc,
 		tinSvc: tinSvc, handler: handler, clock: c, pack: pack, writer: writer,
 	}
+	s.addCivilRecord("000000002", "Ada Lovelace")
+	s.addCivilRecord("000000009", "Grace Hopper")
+	s.addCivilRecord("000000011", "Grace Hopper")
+	s.addCivilRecord("000000011", "Katherine Johnson")
+	s.addCivilRecord("000000012", "Katherine Johnson")
+	s.addCivilRecord("000000012", "Katharine Johnson")
+	s.addCivilRecord("000000013", "Katherine Johnson")
+	return s
 }
 
 func (s *testServer) request(t *testing.T, token, method, path, body, key string) *httptest.ResponseRecorder {
@@ -273,6 +281,16 @@ func scalarString(t *testing.T, s *store.Store, query string, args ...any) strin
 	return value
 }
 
+// Additional synthetic subjects used by workflow tests outside the example registry.
+func (s *testServer) addCivilRecord(number, name string) {
+	registry := s.svc.simulations[civil]
+	previous := registry.match
+	registry.match = func(f map[string]string) bool {
+		return previous(f) || (f["issuer"] == "HOME" && f["document_kind"] == "card" && f["document_number"] == number && f["official_name"] == name && f["birth_date"] == "1990-01-01")
+	}
+	s.svc.simulations[civil] = registry
+}
+
 func validIndividual() map[string]any {
 	return map[string]any{
 		"given_names":       "Ada",
@@ -307,6 +325,7 @@ func validIndividual() map[string]any {
 		"import_intent":     false,
 		"export_intent":     true,
 		"expected_refund":   "0.00",
+		"bank_reference":    "BANKREF12345",
 	}
 }
 
@@ -332,7 +351,7 @@ func validOrganisation() map[string]any {
 		"incorporation_date":    "2020-01-01",
 		"residence_status":      "resident",
 		"residence_country":     "HOME",
-		"evidence":              map[string]any{"reference": "PROOF12345"},
+		"evidence":              map[string]any{"reference": "COMPANY12345"},
 		"addresses": []any{
 			map[string]any{
 				"use":         "physical",
@@ -354,6 +373,7 @@ func validOrganisation() map[string]any {
 		"import_intent":     true,
 		"export_intent":     false,
 		"expected_refund":   "0.00",
+		"bank_reference":    "BANK00000003",
 	}
 }
 

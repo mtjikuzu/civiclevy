@@ -524,8 +524,7 @@ type CheckResult struct {
 	Reasons []string
 }
 
-// CheckGate is the validation seam that R11 external checks populate. The
-// default NoChecks gate is clear until a checker provider is configured.
+// CheckGate supplies additional requirements alongside mandatory verification.
 type CheckGate interface {
 	Evaluate(ctx context.Context, tx pgx.Tx, req CheckRequest) (CheckResult, error)
 }

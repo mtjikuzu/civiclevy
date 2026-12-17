@@ -58,6 +58,7 @@ func TestR10aNonResidentOrganisationCannotSelfReviewOrRenew(t *testing.T) {
 	delete(p, "annual_turnover")
 	delete(p, "employee_count")
 	delete(p, "expected_refund")
+	delete(p, "bank_reference")
 	p["residence_status"] = "non_resident"
 	p["residence_country"] = "AWAY"
 	p["incorporation_country"] = "AWAY"
