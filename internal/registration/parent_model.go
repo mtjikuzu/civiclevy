@@ -21,6 +21,7 @@ const (
 	ActionTaxpayerStatusRejected = "taxpayer_status_rejected"
 	ActionTaxpayerSuspended      = "taxpayer_suspended"
 	ActionTaxpayerReactivated    = "taxpayer_reactivated"
+	ActionTaxpayerDormant        = "taxpayer_dormant"
 )
 
 // Effective-permission restriction reasons.
@@ -76,6 +77,9 @@ type TaxpayerStatusView struct {
 	Revision             int                     `json:"revision"`
 	Date                 string                  `json:"date,omitempty"`
 	EffectiveDate        string                  `json:"effective_date,omitempty"`
+	LastActivityDate     string                  `json:"last_activity_date,omitempty"`
+	ActivityDate         string                  `json:"activity_date,omitempty"`
+	InactiveDays         int                     `json:"inactive_days"`
 	Request              *TaxpayerStatusRequest  `json:"request,omitempty"`
 	StatusRequests       []TaxpayerStatusRequest `json:"status_requests,omitempty"`
 	History              []audit.HistoryEntry    `json:"history,omitempty"`
@@ -117,6 +121,10 @@ var taxpayerStatusTransitions = map[string]map[string]Event{
 		TaxpayerStatusSuspended: {
 			PreviousState: TaxpayerStatusActive, NextState: TaxpayerStatusSuspended,
 			Action: ActionTaxpayerSuspended, ChangedFields: []string{fieldStatus, fieldEffectiveDate},
+		},
+		TaxpayerStatusDormant: {
+			PreviousState: TaxpayerStatusActive, NextState: TaxpayerStatusDormant,
+			Action: ActionTaxpayerDormant, ChangedFields: []string{fieldStatus, fieldEffectiveDate},
 		},
 	},
 	TaxpayerStatusDormant: {
@@ -160,7 +168,7 @@ func parentStateAsOf(entries []audit.HistoryEntry, day, fallback string) string 
 	for _, entry := range entries {
 		eventDay := entry.RecordedAt.UTC().Format("2006-01-02")
 		switch entry.Action {
-		case ActionTaxpayerSuspended, ActionTaxpayerReactivated, "tin_assigned":
+		case ActionTaxpayerSuspended, ActionTaxpayerReactivated, ActionTaxpayerDormant, "tin_assigned":
 		default:
 			continue
 		}

@@ -124,6 +124,7 @@ const (
 	DecisionSuspended      = "suspended"
 	DecisionReactivated    = "reactivated"
 	DecisionClosed         = "closed"
+	DecisionDormant        = "dormant"
 )
 
 // ErrStateConflict reports a command the application's current state refuses.
@@ -421,14 +422,52 @@ type DueWorkRequest struct {
 	EffectiveDate string `json:"effective_date,omitempty"`
 }
 
-// DueWorkResult reports the registrations activated by one due-work run.
+// DueWorkResult reports the work applied by one daily due-work run.
 type DueWorkResult struct {
-	Date           string             `json:"date"`
-	Day            string             `json:"day"`
-	Activated      []TypeRegistration `json:"activated"`
-	Completed      []TypeRegistration `json:"completed"`
-	ActivatedCount int                `json:"activated_count"`
-	BlockedCount   int                `json:"blocked_count"`
+	Date            string              `json:"date"`
+	Day             string              `json:"day"`
+	Activated       []TypeRegistration  `json:"activated"`
+	Completed       []TypeRegistration  `json:"completed"`
+	ActivatedCount  int                 `json:"activated_count"`
+	BlockedCount    int                 `json:"blocked_count"`
+	Dormant         []DormantTransition `json:"dormant"`
+	DormantCount    int                 `json:"dormant_count"`
+	Exceptions      []DormancyException `json:"exceptions"`
+	ExceptionCount  int                 `json:"exception_count"`
+	SkippedActivity int                 `json:"skipped_activity"`
+	SkippedPending  int                 `json:"skipped_pending"`
+	SkippedStale    int                 `json:"skipped_stale"`
+	AlreadyRunning  bool                `json:"already_running,omitempty"`
+	CatchUp         bool                `json:"catch_up,omitempty"`
+	PreviousRunDay  string              `json:"previous_run_day,omitempty"`
+	Order           []DailyWorkStep     `json:"order,omitempty"`
+}
+
+// DormantTransition reports one taxpayer Active to Dormant transition.
+type DormantTransition struct {
+	Taxpayer      string `json:"taxpayer"`
+	TIN           string `json:"tin,omitempty"`
+	PreviousState string `json:"previous_state"`
+	NextState     string `json:"next_state"`
+	ActivityDate  string `json:"activity_date"`
+	InactiveDays  int    `json:"inactive_days"`
+	EffectiveDate string `json:"effective_date"`
+	Revision      int    `json:"revision,omitempty"`
+}
+
+// DormancyException is an explicit review exception when activity history is missing.
+type DormancyException struct {
+	Taxpayer string `json:"taxpayer"`
+	Day      string `json:"day"`
+	Reason   string `json:"reason"`
+}
+
+// DailyWorkStep records the deterministic pack order of applied work.
+type DailyWorkStep struct {
+	Stage     string `json:"stage"`
+	Kind      string `json:"kind"`
+	Target    string `json:"target"`
+	Reference string `json:"reference,omitempty"`
 }
 
 // RequestTaxTypesRequest carries a later batch of tax type choices for an

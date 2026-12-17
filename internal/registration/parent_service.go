@@ -627,6 +627,12 @@ func (s *Service) approveTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, acto
 		parentStatusDecisionAction(dec.statusReq.ProposedState), actor.ID, d.partyInfo.Office, reason, now); err != nil {
 		return TaxpayerStatusView{}, err
 	}
+	if dec.statusReq.ProposedState == TaxpayerStatusActive {
+		if err := s.recordTaxpayerActivity(ctx, tx, d.taxpayer.Reference, ActivityTaxpayerReactivation,
+			today, dec.statusReq.Reference, actor.ID, d.partyInfo.Office, now, requestID); err != nil {
+			return TaxpayerStatusView{}, err
+		}
+	}
 	decided, _, err := loadTaxpayerStatusRequest(ctx, tx, dec.statusReq.Reference, false)
 	if err != nil {
 		return TaxpayerStatusView{}, err
@@ -810,10 +816,22 @@ func (s *Service) taxpayerStatusViewCore(ctx context.Context, tx pgx.Tx, data pa
 	if err != nil {
 		return TaxpayerStatusView{}, err
 	}
+	activityDate, hasActivity, err := latestTaxpayerActivity(ctx, tx, data.taxpayer.Reference)
+	if err != nil {
+		return TaxpayerStatusView{}, err
+	}
+	inactiveDays := 0
+	if hasActivity {
+		inactiveDays, err = elapsedCalendarDays(activityDate, day)
+		if err != nil {
+			return TaxpayerStatusView{}, err
+		}
+	}
 	view := TaxpayerStatusView{
 		Taxpayer: data.taxpayer.Reference, TIN: data.taxpayer.TIN, Status: parentStateAsOf(history, day, state),
 		Revision: revision, Date: day, Request: request, StatusRequests: requests,
 		History: history, EffectivePermissions: permissions.Permissions,
+		LastActivityDate: activityDate, ActivityDate: activityDate, InactiveDays: inactiveDays,
 	}
 	for i := len(requests) - 1; i >= 0; i-- {
 		if requests[i].EffectiveDate != "" {

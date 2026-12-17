@@ -513,6 +513,10 @@ func (s *Service) activateTypeRegistrationTx(ctx context.Context, tx pgx.Tx, reg
 		"", taxTypeRegistrationPurpose, channel, requestID); err != nil {
 		return false, err
 	}
+	if err := s.recordTaxpayerActivity(ctx, tx, reg.Taxpayer, ActivityTypeActivation,
+		day, reg.Reference, actor, office, now, requestID); err != nil {
+		return false, err
+	}
 	reg.State = TypeRegistrationStateActive
 	reg.EffectiveStart = day
 	reg.Frequency = frequency
@@ -674,43 +678,11 @@ func (s *Service) authorizeDueWork(actor auth.Principal) error {
 	return domain.ErrForbidden
 }
 
-// RunDueWork completes every approved type registration whose effective start
-// has arrived on the requested day (default today). It is safe to run
-// repeatedly and concurrently: already-active rows are never selected and
-// each transition is state-guarded.
+// RunDueWork completes due type registrations and checks dormancy on the
+// requested day (default today). It is the repeatable daily-work entry point
+// and guards against parallel mutating runs.
 func (s *Service) RunDueWork(ctx context.Context, actor auth.Principal, requestID string, req DueWorkRequest) (DueWorkResult, error) {
-	now := s.clock.Now().UTC()
-	var out DueWorkResult
-	var outcomeErr error
-	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		result, err := s.runDueWorkCore(ctx, tx, actor, requestID, req, now)
-		if err == nil {
-			out = result
-			return nil
-		}
-		var ref refusal
-		if !errors.As(err, &ref) {
-			return err
-		}
-		if !ref.skipAudit {
-			office := ref.office
-			if office == "" {
-				office = refusalOffice(actor)
-			}
-			if auditErr := s.audit.Refusal(ctx, tx, actor.ID, office, requestID, ref.target, refusalReason(ref.cause)); auditErr != nil {
-				return auditErr
-			}
-		}
-		outcomeErr = ref.cause
-		return nil
-	})
-	if err != nil {
-		return DueWorkResult{}, err
-	}
-	if outcomeErr != nil {
-		return DueWorkResult{}, outcomeErr
-	}
-	return out, nil
+	return s.runDailyWork(ctx, actor, requestID, req, s.clock.Now().UTC())
 }
 
 // DueWork is an alias for RunDueWork.
@@ -725,56 +697,6 @@ func dueWorkDay(req DueWorkRequest, now time.Time) string {
 		}
 	}
 	return now.Format("2006-01-02")
-}
-
-func (s *Service) runDueWorkCore(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string,
-	req DueWorkRequest, now time.Time) (DueWorkResult, error) {
-	if err := s.authorizeDueWork(actor); err != nil {
-		return DueWorkResult{}, refuse(refusalTargetDueWork, refusalOffice(actor), err)
-	}
-	day := dueWorkDay(req, now)
-	if !validDay(day) {
-		return DueWorkResult{}, refuse(refusalTargetDueWork, refusalOffice(actor),
-			validationError(issueList{{Pointer: datePointer, Reason: reasonInvalidDate, Detail: detailInvalidDate}}))
-	}
-	due, err := loadDueApprovedRegistrations(ctx, tx, day)
-	if err != nil {
-		return DueWorkResult{}, err
-	}
-	result := DueWorkResult{
-		Date: day, Day: day,
-		Activated: []TypeRegistration{}, Completed: []TypeRegistration{},
-	}
-	for i := range due {
-		reg := due[i]
-		partyInfo, found, err := s.partyForTypeRegistration(ctx, tx, reg)
-		if err != nil {
-			return DueWorkResult{}, err
-		}
-		office := fallbackOffice
-		if found {
-			office = partyInfo.Office
-		}
-		activated, err := s.activateTypeRegistrationTx(ctx, tx, &reg, actor.ID, office,
-			channelService, day, now, requestID)
-		if err != nil {
-			if errors.Is(err, ErrStateConflict) {
-				continue
-			}
-			return DueWorkResult{}, err
-		}
-		if !activated {
-			result.BlockedCount++
-			continue
-		}
-		if err := hydrateTypeRegistration(ctx, tx, &reg); err != nil {
-			return DueWorkResult{}, err
-		}
-		result.Activated = append(result.Activated, reg)
-	}
-	result.ActivatedCount = len(result.Activated)
-	result.Completed = result.Activated
-	return result, nil
 }
 
 func (s *Service) partyForTypeRegistration(ctx context.Context, tx pgx.Tx, reg TypeRegistration) (partyRecord, bool, error) {
@@ -1103,6 +1025,12 @@ func (s *Service) applyTypeStatusApproval(ctx context.Context, tx pgx.Tx, actor 
 	if err := s.recordTypeDecision(ctx, tx, data.reg, data.partyInfo.Office,
 		typeStatusDecisionAction(statusReq.ProposedState), actor.ID, reason, now); err != nil {
 		return TypeRegistration{}, err
+	}
+	if statusReq.ProposedState == TypeStatusProposalReactivate {
+		if err := s.recordTaxpayerActivity(ctx, tx, data.reg.Taxpayer, ActivityTypeReactivation,
+			today, data.reg.Reference, actor.ID, data.partyInfo.Office, now, requestID); err != nil {
+			return TypeRegistration{}, err
+		}
 	}
 	data.reg.State = event.NextState
 	if statusReq.ProposedState == TypeStatusProposalClose {

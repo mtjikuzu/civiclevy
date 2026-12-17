@@ -72,6 +72,8 @@ func NewHandler(svc *Service) http.Handler {
 		"/api/v1/due-work", "/api/v1/due-work/run", "/api/v1/due-work/complete",
 		"/api/v1/registrations/due-work", "/api/v1/registrations/due-work/run", "/api/v1/registrations/due",
 		"/api/v1/taxpayers/due-work", "/api/v1/taxpayers/due-work/run", "/api/v1/taxpayers/due",
+		"/api/v1/daily-run", "/api/v1/daily-run/run", "/api/v1/daily-work", "/api/v1/daily-work/run",
+		"/api/v1/scheduler/run",
 	} {
 		mux.HandleFunc(path, h.handleDueWork)
 	}

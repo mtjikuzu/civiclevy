@@ -109,6 +109,7 @@ func runWithListener(ctx context.Context, getenv func(string) string, stdout io.
 			server.WithRoute("/api/v1/profile", regHandler),
 			server.WithRoute("/api/v1/", regHandler),
 		)
+		startDailyScheduler(ctx, regSvc, pack, c, logger)
 	}
 
 	resolver := resolverFor(ctx, getenv, logger)
