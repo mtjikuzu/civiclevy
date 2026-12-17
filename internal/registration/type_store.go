@@ -105,6 +105,21 @@ func activateTypeRegistrationRow(ctx context.Context, db store.DBTX, reference s
 	return tag.RowsAffected() == 1, nil
 }
 
+func collectRows[T any](rows pgx.Rows, scan func(rowScanner) (T, error), scanMessage, iterateMessage string) ([]T, error) {
+	out := make([]T, 0)
+	for rows.Next() {
+		item, scanErr := scan(rows)
+		if scanErr != nil {
+			return nil, fmt.Errorf("%s: %w", scanMessage, scanErr)
+		}
+		out = append(out, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("%s: %w", iterateMessage, err)
+	}
+	return out, nil
+}
+
 func loadDueApprovedRegistrations(ctx context.Context, db store.DBTX, day string) ([]TypeRegistration, error) {
 	parsed, err := parseDay(day)
 	if err != nil {
@@ -120,18 +135,7 @@ func loadDueApprovedRegistrations(ctx context.Context, db store.DBTX, day string
 		return nil, fmt.Errorf("load due approved type registrations: %w", err)
 	}
 	defer rows.Close()
-	out := make([]TypeRegistration, 0)
-	for rows.Next() {
-		reg, scanErr := scanTypeRegistration(rows)
-		if scanErr != nil {
-			return nil, fmt.Errorf("scan due type registration: %w", scanErr)
-		}
-		out = append(out, reg)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate due type registrations: %w", err)
-	}
-	return out, nil
+	return collectRows(rows, scanTypeRegistration, "scan due type registration", "iterate due type registrations")
 }
 
 func loadDatedMemberships(ctx context.Context, db store.DBTX, taxpayer, day string) ([]TypeRegistration, error) {
@@ -151,18 +155,7 @@ func loadDatedMemberships(ctx context.Context, db store.DBTX, taxpayer, day stri
 		return nil, fmt.Errorf("load dated memberships: %w", err)
 	}
 	defer rows.Close()
-	out := make([]TypeRegistration, 0)
-	for rows.Next() {
-		reg, scanErr := scanTypeRegistration(rows)
-		if scanErr != nil {
-			return nil, fmt.Errorf("scan dated membership: %w", scanErr)
-		}
-		out = append(out, reg)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate dated memberships: %w", err)
-	}
-	return out, nil
+	return collectRows(rows, scanTypeRegistration, "scan dated membership", "iterate dated memberships")
 }
 
 func insertTypeRegistrationDecision(ctx context.Context, db store.DBTX, d Decision) error {
@@ -185,6 +178,14 @@ func insertTypeRegistrationDecision(ctx context.Context, db store.DBTX, d Decisi
 	return nil
 }
 
+func scanDecision(scanner rowScanner) (Decision, error) {
+	var d Decision
+	if err := scanner.Scan(&d.Target, &d.Revision, &d.Action, &d.Actor, &d.Office, &d.Reason, &d.RecordedAt, &d.PackVersion); err != nil {
+		return Decision{}, err
+	}
+	return d, nil
+}
+
 func loadTypeRegistrationDecisions(ctx context.Context, db store.DBTX, target string) ([]Decision, error) {
 	rows, err := db.Query(ctx,
 		`SELECT target, target_revision, action, actor, office, reason, recorded_at, pack_version
@@ -194,18 +195,7 @@ func loadTypeRegistrationDecisions(ctx context.Context, db store.DBTX, target st
 		return nil, fmt.Errorf("load type registration decisions: %w", err)
 	}
 	defer rows.Close()
-	out := make([]Decision, 0)
-	for rows.Next() {
-		var d Decision
-		if err := rows.Scan(&d.Target, &d.Revision, &d.Action, &d.Actor, &d.Office, &d.Reason, &d.RecordedAt, &d.PackVersion); err != nil {
-			return nil, fmt.Errorf("scan type registration decision: %w", err)
-		}
-		out = append(out, d)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate type registration decisions: %w", err)
-	}
-	return out, nil
+	return collectRows(rows, scanDecision, "scan type registration decision", "iterate type registration decisions")
 }
 
 func insertActivationBlockIfNew(ctx context.Context, db store.DBTX, registration, day, reason string, now time.Time) (bool, error) {
