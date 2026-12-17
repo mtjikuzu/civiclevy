@@ -83,219 +83,235 @@ func assertNoRetry(t *testing.T, attempt CheckAttempt) {
 	}
 }
 
+const (
+	testRetryDelay1  = 60 * time.Second
+	testRetryDelay2  = 300 * time.Second
+	testCheckTimeout = 2 * time.Second
+)
+
+type outageCase struct {
+	name, fault  string
+	timeoutPath  bool
+	firstOutcome string
+}
+
 func TestR11cOutageRecovery(t *testing.T) {
 	t.Parallel()
-	const (
-		retryDelay1 = 60 * time.Second
-		retryDelay2 = 300 * time.Second
-		timeout     = 2 * time.Second
-	)
-	for _, tc := range []struct {
-		name, fault  string
-		timeoutPath  bool
-		firstOutcome string
-	}{
+	for _, tc := range []outageCase{
 		{name: "unavailable", fault: "unavailable", firstOutcome: CheckOutcomeUnavailable},
 		{name: "malformed", fault: "malformed", firstOutcome: CheckOutcomeMalformed},
 		{name: "unreadable", fault: "unreadable", firstOutcome: CheckOutcomeMalformed},
+		{name: "provider-timeout", fault: "timeout", firstOutcome: CheckOutcomeTimeout},
+		{name: "empty-reply", fault: "empty", firstOutcome: CheckOutcomeMalformed},
 		{name: "timeout", fault: "pending", timeoutPath: true, firstOutcome: CheckOutcomeTimeout},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			s := newTestServer(t)
-			mc := useMutableClock(t, s)
-			original := s.svc.simulations[civil]
-			s.svc.simulations[civil] = simulation{fault: tc.fault}
-			draft := createDraft(t, s, tokenOwner, "individual", purposeFull, individualWith("000000001", "Ada", "Lovelace"))
-			rec := submitDraft(t, s, tokenOwner, draft.Reference, 1, "")
-			assertStatus(t, rec, http.StatusOK)
-			app := decodeApp(t, rec)
-			if app.State != StateHeld || !hasHold(app, "civil_verification_pending") {
-				t.Fatalf("submitted outage state=%s holds=%v", app.State, app.Holds)
-			}
-			attempts := listProviderAttempts(t, s, draft.Reference, civil)
-			if len(attempts) != 1 || attempts[0].Cycle != 1 || attempts[0].Attempt != 1 || attempts[0].Exhausted {
-				t.Fatalf("initial attempts = %+v", attempts)
-			}
-			t0 := fixedInstant
-			if tc.timeoutPath {
-				first := attempts[0]
-				if first.Outcome != CheckOutcomePending || first.Deadline == nil || !first.Deadline.Equal(t0.Add(timeout)) {
-					t.Fatalf("pending attempt = %+v", first)
-				}
-				mc.Set(t0.Add(timeout - time.Nanosecond))
-				res, err := s.svc.ProcessDueChecks(t.Context(), servicePrincipal, "due-before-timeout")
-				if err != nil || res.Processed != 0 {
-					t.Fatalf("before timeout ProcessDueChecks = %+v/%v", res, err)
-				}
-				mc.Set(t0.Add(timeout))
-				res, err = s.svc.ProcessDueChecks(t.Context(), servicePrincipal, "due-timeout-1")
-				if err != nil || res.Processed != 1 {
-					t.Fatalf("attempt 1 timeout ProcessDueChecks = %+v/%v", res, err)
-				}
-				attempts = listProviderAttempts(t, s, draft.Reference, civil)
-				if len(attempts) != 1 || attempts[0].Outcome != CheckOutcomeTimeout || attempts[0].Exhausted {
-					t.Fatalf("attempt 1 timeout rows = %+v", attempts)
-				}
-				failure1 := t0.Add(timeout)
-				assertAttemptRetry(t, attempts[0], failure1.Add(retryDelay1))
-
-				mc.Set(failure1.Add(retryDelay1))
-				res, err = s.svc.ProcessDueChecks(t.Context(), servicePrincipal, "due-retry-1")
-				if err != nil || res.Processed != 1 {
-					t.Fatalf("retry 1 ProcessDueChecks = %+v/%v", res, err)
-				}
-				attempts = listProviderAttempts(t, s, draft.Reference, civil)
-				if len(attempts) != 2 || attempts[1].Attempt != 2 || attempts[1].Outcome != CheckOutcomePending {
-					t.Fatalf("attempt 2 start rows = %+v", attempts)
-				}
-				secondDeadline := failure1.Add(retryDelay1).Add(timeout)
-				if attempts[1].Deadline == nil || !attempts[1].Deadline.Equal(secondDeadline) {
-					t.Fatalf("attempt 2 deadline = %v, want %v", attempts[1].Deadline, secondDeadline)
-				}
-
-				mc.Set(secondDeadline)
-				res, err = s.svc.ProcessDueChecks(t.Context(), servicePrincipal, "due-timeout-2")
-				if err != nil || res.Processed != 1 {
-					t.Fatalf("attempt 2 timeout ProcessDueChecks = %+v/%v", res, err)
-				}
-				attempts = listProviderAttempts(t, s, draft.Reference, civil)
-				if len(attempts) != 2 || attempts[1].Outcome != CheckOutcomeTimeout || attempts[1].Exhausted {
-					t.Fatalf("attempt 2 timeout rows = %+v", attempts)
-				}
-				failure2 := secondDeadline
-				assertAttemptRetry(t, attempts[1], failure2.Add(retryDelay2))
-
-				mc.Set(failure2.Add(retryDelay2))
-				res, err = s.svc.ProcessDueChecks(t.Context(), servicePrincipal, "due-retry-2")
-				if err != nil || res.Processed != 1 {
-					t.Fatalf("retry 2 ProcessDueChecks = %+v/%v", res, err)
-				}
-				attempts = listProviderAttempts(t, s, draft.Reference, civil)
-				if len(attempts) != 3 || attempts[2].Attempt != 3 || attempts[2].Outcome != CheckOutcomePending {
-					t.Fatalf("attempt 3 start rows = %+v", attempts)
-				}
-				thirdDeadline := failure2.Add(retryDelay2).Add(timeout)
-				mc.Set(thirdDeadline)
-				res, err = s.svc.ProcessDueChecks(t.Context(), servicePrincipal, "due-timeout-3")
-				if err != nil || res.Processed != 1 {
-					t.Fatalf("attempt 3 timeout ProcessDueChecks = %+v/%v", res, err)
-				}
-				attempts = listProviderAttempts(t, s, draft.Reference, civil)
-				if len(attempts) != 3 || attempts[2].Outcome != CheckOutcomeTimeout || !attempts[2].Exhausted {
-					t.Fatalf("attempt 3 timeout rows = %+v", attempts)
-				}
-			} else {
-				first := attempts[0]
-				if first.Outcome != tc.firstOutcome || first.Deadline != nil {
-					t.Fatalf("first failure attempt = %+v", first)
-				}
-				assertAttemptRetry(t, first, t0.Add(retryDelay1))
-
-				mc.Set(t0.Add(retryDelay1 - time.Second))
-				res, err := s.svc.ProcessDueChecks(t.Context(), servicePrincipal, "due-before-retry")
-				if err != nil || res.Processed != 0 {
-					t.Fatalf("before retry ProcessDueChecks = %+v/%v", res, err)
-				}
-				mc.Set(t0.Add(retryDelay1))
-				res, err = s.svc.ProcessDueChecks(t.Context(), servicePrincipal, "due-retry-1")
-				if err != nil || res.Processed != 1 {
-					t.Fatalf("retry 1 ProcessDueChecks = %+v/%v", res, err)
-				}
-				attempts = listProviderAttempts(t, s, draft.Reference, civil)
-				if len(attempts) != 2 || attempts[1].Attempt != 2 || attempts[1].Outcome != tc.firstOutcome || attempts[1].Exhausted {
-					t.Fatalf("attempt 2 failure rows = %+v", attempts)
-				}
-				failure1 := t0.Add(retryDelay1)
-				assertAttemptRetry(t, attempts[1], failure1.Add(retryDelay2))
-
-				mc.Set(failure1.Add(retryDelay2))
-				res, err = s.svc.ProcessDueChecks(t.Context(), servicePrincipal, "due-retry-2")
-				if err != nil || res.Processed != 1 {
-					t.Fatalf("retry 2 ProcessDueChecks = %+v/%v", res, err)
-				}
-				attempts = listProviderAttempts(t, s, draft.Reference, civil)
-				if len(attempts) != 3 || attempts[2].Attempt != 3 || attempts[2].Outcome != tc.firstOutcome || !attempts[2].Exhausted {
-					t.Fatalf("attempt 3 failure rows = %+v", attempts)
-				}
-			}
-
-			attempts = listProviderAttempts(t, s, draft.Reference, civil)
-			last := attempts[len(attempts)-1]
-			if last.Attempt != 3 || !last.Exhausted {
-				t.Fatalf("exhausted rows = %+v", attempts)
-			}
-			assertNoRetry(t, last)
-			app = readRegistration(t, s, draft.Reference)
-			if app.State != StateHeld || !hasHold(app, "civil_verification_exhausted") || hasHold(app, "civil_verification_pending") {
-				t.Fatalf("exhausted state=%s holds=%v", app.State, app.Holds)
-			}
-			mc.Set(mc.Now().Add(24 * time.Hour))
-			res, err := s.svc.ProcessDueChecks(t.Context(), servicePrincipal, "due-after-exhaustion")
-			if err != nil || res.Processed != 0 {
-				t.Fatalf("after exhaustion ProcessDueChecks = %+v/%v", res, err)
-			}
-			if len(listProviderAttempts(t, s, draft.Reference, civil)) != 3 {
-				t.Fatal("unbounded retry created a fourth attempt")
-			}
-
-			revision := 1
-			reason := "provider restored after outage"
-			if _, err := s.svc.StartCheckCycle(t.Context(), ownerPrincipal, "cycle-unauthorised", draft.Reference,
-				NewCheckCycleRequest{Revision: &revision, Provider: civil, Reason: &reason}); !errors.Is(err, domain.ErrForbidden) {
-				t.Fatalf("unauthorised cycle error = %v", err)
-			}
-			blank := "  "
-			if _, err := s.svc.StartCheckCycle(t.Context(), checkerAPrincipal, "cycle-blank", draft.Reference,
-				NewCheckCycleRequest{Revision: &revision, Provider: civil, Reason: &blank}); err == nil {
-				t.Fatal("blank new-cycle reason unexpectedly accepted")
-			}
-			staleRevision := 99
-			if _, err := s.svc.StartCheckCycle(t.Context(), checkerAPrincipal, "cycle-stale", draft.Reference,
-				NewCheckCycleRequest{Revision: &staleRevision, Provider: civil, Reason: &reason}); !errors.Is(err, ErrStaleRevision) {
-				t.Fatalf("stale revision cycle error = %v", err)
-			}
-			if _, err := s.svc.StartCheckCycle(t.Context(), checkerAPrincipal, "cycle-unknown-provider", draft.Reference,
-				NewCheckCycleRequest{Revision: &revision, Provider: "unknown", Reason: &reason}); err == nil {
-				t.Fatal("unknown provider cycle unexpectedly accepted")
-			}
-			if _, err := s.svc.StartCheckCycle(t.Context(), checkerAPrincipal, "cycle-not-exhausted", draft.Reference,
-				NewCheckCycleRequest{Revision: &revision, Provider: bank, Reason: &reason}); !errors.Is(err, domain.ErrConflict) {
-				t.Fatalf("non-exhausted cycle error = %v", err)
-			}
-			if len(listProviderAttempts(t, s, draft.Reference, civil)) != 3 {
-				t.Fatal("rejected new-cycle requests mutated attempts")
-			}
-
-			s.svc.simulations[civil] = original
-			restored, err := s.svc.StartCheckCycle(t.Context(), checkerAPrincipal, "cycle-authorised", draft.Reference,
-				NewCheckCycleRequest{Revision: &revision, Provider: civil, Reason: &reason})
-			if err != nil {
-				t.Fatalf("authorised new cycle: %v", err)
-			}
-			if restored.State != StateSubmitted || len(restored.Holds) != 0 {
-				t.Fatalf("recovered state=%s holds=%v", restored.State, restored.Holds)
-			}
-			attempts = listProviderAttempts(t, s, draft.Reference, civil)
-			if len(attempts) != 4 {
-				t.Fatalf("attempts after new cycle = %+v", attempts)
-			}
-			recovered := attempts[3]
-			if recovered.Cycle != 2 || recovered.Attempt != 1 || recovered.Outcome != CheckOutcomePassed || recovered.Exhausted {
-				t.Fatalf("recovered attempt = %+v", recovered)
-			}
-			assertNoRetry(t, recovered)
-			if got := scalarInt(t, s.store,
-				`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2
-				 AND reason = $3 AND actor = 'principal-checker-a' AND purpose = 'civil'`,
-				draft.Reference, ActionCheckCycleAuthorised, reason); got != 1 {
-				t.Fatalf("authorised cycle history rows = %d, want 1", got)
-			}
-			if _, err := s.svc.StartCheckCycle(t.Context(), checkerAPrincipal, "cycle-submitted", draft.Reference,
-				NewCheckCycleRequest{Revision: &revision, Provider: civil, Reason: &reason}); !errors.Is(err, ErrStateConflict) {
-				t.Fatalf("new cycle on submitted application error = %v", err)
-			}
+			runOutageRecoveryCase(t, tc)
 		})
+	}
+}
+
+func runOutageRecoveryCase(t *testing.T, tc outageCase) {
+	t.Helper()
+	s := newTestServer(t)
+	mc := useMutableClock(t, s)
+	original := s.svc.simulations[civil]
+	s.svc.simulations[civil] = simulation{fault: tc.fault}
+	reference := submitOutageApplication(t, s)
+	assertInitialOutageAttempt(t, s, reference)
+	if tc.timeoutPath {
+		driveTimeoutOutage(t, s, mc, reference)
+	} else {
+		driveImmediateOutage(t, s, mc, reference, tc.firstOutcome)
+	}
+	assertOutageExhausted(t, s, mc, reference)
+	assertCycleAuthorisationGuards(t, s, reference)
+	assertOutageRecovery(t, s, reference, original)
+}
+
+func submitOutageApplication(t *testing.T, s *testServer) string {
+	t.Helper()
+	draft := createDraft(t, s, tokenOwner, "individual", purposeFull, individualWith("000000001", "Ada", "Lovelace"))
+	rec := submitDraft(t, s, tokenOwner, draft.Reference, 1, "")
+	assertStatus(t, rec, http.StatusOK)
+	app := decodeApp(t, rec)
+	if app.State != StateHeld || !hasHold(app, "civil_verification_pending") {
+		t.Fatalf("submitted outage state=%s holds=%v", app.State, app.Holds)
+	}
+	return draft.Reference
+}
+
+func assertInitialOutageAttempt(t *testing.T, s *testServer, reference string) {
+	t.Helper()
+	attempts := listProviderAttempts(t, s, reference, civil)
+	if len(attempts) != 1 || attempts[0].Cycle != 1 || attempts[0].Attempt != 1 || attempts[0].Exhausted {
+		t.Fatalf("initial attempts = %+v", attempts)
+	}
+}
+
+func requireDueProcessed(t *testing.T, s *testServer, mc *mutableClock, at time.Time, requestID string, want int) {
+	t.Helper()
+	mc.Set(at)
+	res, err := s.svc.ProcessDueChecks(t.Context(), servicePrincipal, requestID)
+	if err != nil || res.Processed != want {
+		t.Fatalf("%s ProcessDueChecks = %+v/%v, want %d", requestID, res, err, want)
+	}
+}
+
+func assertAttemptAt(t *testing.T, s *testServer, reference string, index, attempt int,
+	outcome string, exhausted bool) CheckAttempt {
+	t.Helper()
+	attempts := listProviderAttempts(t, s, reference, civil)
+	if len(attempts) <= index {
+		t.Fatalf("attempt count = %d, want index %d: %+v", len(attempts), index, attempts)
+	}
+	got := attempts[index]
+	if got.Cycle != 1 || got.Attempt != attempt || got.Outcome != outcome || got.Exhausted != exhausted {
+		t.Fatalf("attempt[%d] = %+v, want cycle=1 attempt=%d outcome=%s exhausted=%v",
+			index, got, attempt, outcome, exhausted)
+	}
+	return got
+}
+
+func assertAttemptDeadline(t *testing.T, attempt CheckAttempt, want time.Time) {
+	t.Helper()
+	if attempt.Deadline == nil || !attempt.Deadline.Equal(want) {
+		t.Fatalf("attempt %d/%d deadline = %v, want %v", attempt.Cycle, attempt.Attempt, attempt.Deadline, want)
+	}
+}
+
+func driveImmediateOutage(t *testing.T, s *testServer, mc *mutableClock, reference, wantOutcome string) {
+	t.Helper()
+	t0 := fixedInstant
+	first := assertAttemptAt(t, s, reference, 0, 1, wantOutcome, false)
+	if first.Deadline != nil {
+		t.Fatalf("first failure attempt = %+v", first)
+	}
+	assertAttemptRetry(t, first, t0.Add(testRetryDelay1))
+	requireDueProcessed(t, s, mc, t0.Add(testRetryDelay1-time.Second), "due-before-retry", 0)
+	requireDueProcessed(t, s, mc, t0.Add(testRetryDelay1), "due-retry-1", 1)
+	second := assertAttemptAt(t, s, reference, 1, 2, wantOutcome, false)
+	failure1 := t0.Add(testRetryDelay1)
+	assertAttemptRetry(t, second, failure1.Add(testRetryDelay2))
+	requireDueProcessed(t, s, mc, failure1.Add(testRetryDelay2), "due-retry-2", 1)
+	third := assertAttemptAt(t, s, reference, 2, 3, wantOutcome, true)
+	assertNoRetry(t, third)
+}
+
+func driveTimeoutOutage(t *testing.T, s *testServer, mc *mutableClock, reference string) {
+	t.Helper()
+	t0 := fixedInstant
+	first := assertAttemptAt(t, s, reference, 0, 1, CheckOutcomePending, false)
+	assertAttemptDeadline(t, first, t0.Add(testCheckTimeout))
+	requireDueProcessed(t, s, mc, t0.Add(testCheckTimeout-time.Nanosecond), "due-before-timeout", 0)
+	requireDueProcessed(t, s, mc, t0.Add(testCheckTimeout), "due-timeout-1", 1)
+	failure1 := t0.Add(testCheckTimeout)
+	a1 := assertAttemptAt(t, s, reference, 0, 1, CheckOutcomeTimeout, false)
+	assertAttemptRetry(t, a1, failure1.Add(testRetryDelay1))
+	requireDueProcessed(t, s, mc, failure1.Add(testRetryDelay1), "due-retry-1", 1)
+	secondDeadline := failure1.Add(testRetryDelay1).Add(testCheckTimeout)
+	a2 := assertAttemptAt(t, s, reference, 1, 2, CheckOutcomePending, false)
+	assertAttemptDeadline(t, a2, secondDeadline)
+	requireDueProcessed(t, s, mc, secondDeadline, "due-timeout-2", 1)
+	a2 = assertAttemptAt(t, s, reference, 1, 2, CheckOutcomeTimeout, false)
+	failure2 := secondDeadline
+	assertAttemptRetry(t, a2, failure2.Add(testRetryDelay2))
+	requireDueProcessed(t, s, mc, failure2.Add(testRetryDelay2), "due-retry-2", 1)
+	thirdDeadline := failure2.Add(testRetryDelay2).Add(testCheckTimeout)
+	a3 := assertAttemptAt(t, s, reference, 2, 3, CheckOutcomePending, false)
+	assertAttemptDeadline(t, a3, thirdDeadline)
+	requireDueProcessed(t, s, mc, thirdDeadline, "due-timeout-3", 1)
+	a3 = assertAttemptAt(t, s, reference, 2, 3, CheckOutcomeTimeout, true)
+	assertNoRetry(t, a3)
+}
+
+func assertOutageExhausted(t *testing.T, s *testServer, mc *mutableClock, reference string) {
+	t.Helper()
+	last := assertAttemptAt(t, s, reference, 2, 3,
+		lastAttemptOutcome(t, s, reference), true)
+	assertNoRetry(t, last)
+	app := readRegistration(t, s, reference)
+	if app.State != StateHeld || !hasHold(app, "civil_verification_exhausted") || hasHold(app, "civil_verification_pending") {
+		t.Fatalf("exhausted state=%s holds=%v", app.State, app.Holds)
+	}
+	requireDueProcessed(t, s, mc, mc.Now().Add(24*time.Hour), "due-after-exhaustion", 0)
+	if len(listProviderAttempts(t, s, reference, civil)) != 3 {
+		t.Fatal("unbounded retry created a fourth attempt")
+	}
+}
+
+func lastAttemptOutcome(t *testing.T, s *testServer, reference string) string {
+	t.Helper()
+	attempts := listProviderAttempts(t, s, reference, civil)
+	if len(attempts) == 0 {
+		t.Fatal("no attempts recorded")
+	}
+	return attempts[len(attempts)-1].Outcome
+}
+
+func assertCycleAuthorisationGuards(t *testing.T, s *testServer, reference string) {
+	t.Helper()
+	revision := 1
+	reason := "provider restored after outage"
+	if _, err := s.svc.StartCheckCycle(t.Context(), ownerPrincipal, "cycle-unauthorised", reference,
+		NewCheckCycleRequest{Revision: &revision, Provider: civil, Reason: &reason}); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("unauthorised cycle error = %v", err)
+	}
+	blank := "  "
+	if _, err := s.svc.StartCheckCycle(t.Context(), checkerAPrincipal, "cycle-blank", reference,
+		NewCheckCycleRequest{Revision: &revision, Provider: civil, Reason: &blank}); err == nil {
+		t.Fatal("blank new-cycle reason unexpectedly accepted")
+	}
+	staleRevision := 99
+	if _, err := s.svc.StartCheckCycle(t.Context(), checkerAPrincipal, "cycle-stale", reference,
+		NewCheckCycleRequest{Revision: &staleRevision, Provider: civil, Reason: &reason}); !errors.Is(err, ErrStaleRevision) {
+		t.Fatalf("stale revision cycle error = %v", err)
+	}
+	if _, err := s.svc.StartCheckCycle(t.Context(), checkerAPrincipal, "cycle-unknown-provider", reference,
+		NewCheckCycleRequest{Revision: &revision, Provider: "unknown", Reason: &reason}); err == nil {
+		t.Fatal("unknown provider cycle unexpectedly accepted")
+	}
+	if _, err := s.svc.StartCheckCycle(t.Context(), checkerAPrincipal, "cycle-not-exhausted", reference,
+		NewCheckCycleRequest{Revision: &revision, Provider: bank, Reason: &reason}); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("non-exhausted cycle error = %v", err)
+	}
+	if len(listProviderAttempts(t, s, reference, civil)) != 3 {
+		t.Fatal("rejected new-cycle requests mutated attempts")
+	}
+}
+
+func assertOutageRecovery(t *testing.T, s *testServer, reference string, original simulation) {
+	t.Helper()
+	revision := 1
+	reason := "provider restored after outage"
+	s.svc.simulations[civil] = original
+	restored, err := s.svc.StartCheckCycle(t.Context(), checkerAPrincipal, "cycle-authorised", reference,
+		NewCheckCycleRequest{Revision: &revision, Provider: civil, Reason: &reason})
+	if err != nil {
+		t.Fatalf("authorised new cycle: %v", err)
+	}
+	if restored.State != StateSubmitted || len(restored.Holds) != 0 {
+		t.Fatalf("recovered state=%s holds=%v", restored.State, restored.Holds)
+	}
+	attempts := listProviderAttempts(t, s, reference, civil)
+	if len(attempts) != 4 {
+		t.Fatalf("attempts after new cycle = %+v", attempts)
+	}
+	recovered := attempts[3]
+	if recovered.Cycle != 2 || recovered.Attempt != 1 || recovered.Outcome != CheckOutcomePassed || recovered.Exhausted {
+		t.Fatalf("recovered attempt = %+v", recovered)
+	}
+	assertNoRetry(t, recovered)
+	if got := scalarInt(t, s.store,
+		`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2
+		 AND reason = $3 AND actor = 'principal-checker-a' AND purpose = 'civil'`,
+		reference, ActionCheckCycleAuthorised, reason); got != 1 {
+		t.Fatalf("authorised cycle history rows = %d, want 1", got)
+	}
+	if _, err := s.svc.StartCheckCycle(t.Context(), checkerAPrincipal, "cycle-submitted", reference,
+		NewCheckCycleRequest{Revision: &revision, Provider: civil, Reason: &reason}); !errors.Is(err, ErrStateConflict) {
+		t.Fatalf("new cycle on submitted application error = %v", err)
 	}
 }
 
@@ -303,14 +319,26 @@ func TestR11cStaleResultDoesNotClearNewerCheckOrDuplicateHold(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
 	_ = useMutableClock(t, s)
+	submitExistingCandidate(t, s)
+	s.svc.simulations[civil] = simulation{fault: "pending"}
+	reference, oldAttempt := submitPendingDuplicate(t, s)
+	newAttempt := returnCorrectAndResubmit(t, s, reference)
+	assertStaleResultRejected(t, s, reference, oldAttempt)
+	assertCurrentResultClearsOnlyCheck(t, s, reference, newAttempt)
+	assertUnknownAttemptRejected(t, s, reference)
+}
 
+func submitExistingCandidate(t *testing.T, s *testServer) {
+	t.Helper()
 	existingDraft := createDraft(t, s, tokenOwner, "individual", purposeFull, individualWith("000000001", "Ada", "Lovelace"))
 	assertStatus(t, submitDraft(t, s, tokenOwner, existingDraft.Reference, 1, ""), http.StatusOK)
 	if existing := decodeApp(t, s.request(t, tokenOwner, http.MethodGet, "/api/v1/registrations/"+existingDraft.Reference, "", "")); existing.State != StateSubmitted {
 		t.Fatalf("existing application state = %s", existing.State)
 	}
+}
 
-	s.svc.simulations[civil] = simulation{fault: "pending"}
+func submitPendingDuplicate(t *testing.T, s *testServer) (string, CheckAttempt) {
+	t.Helper()
 	draft := createDraft(t, s, tokenOwner, "individual", purposeFull, individualWith("000000002", "Ada", "Lovelace"))
 	rec := submitDraft(t, s, tokenOwner, draft.Reference, 1, "")
 	assertStatus(t, rec, http.StatusOK)
@@ -322,26 +350,29 @@ func TestR11cStaleResultDoesNotClearNewerCheckOrDuplicateHold(t *testing.T) {
 	if len(oldAttempts) != 1 || oldAttempts[0].Revision != 1 || oldAttempts[0].Outcome != CheckOutcomePending {
 		t.Fatalf("old attempt = %+v", oldAttempts)
 	}
-	oldAttempt := oldAttempts[0]
+	return draft.Reference, oldAttempts[0]
+}
 
-	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, returnPath(draft.Reference),
+func returnCorrectAndResubmit(t *testing.T, s *testServer, reference string) CheckAttempt {
+	t.Helper()
+	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, returnPath(reference),
 		actionBody(t, 1, "correct contact"), ""), http.StatusOK)
 	corrected := individualWith("000000002", "Ada", "Lovelace")
 	corrected["contact"] = map[string]any{"email": "ada.corrected@example.test", "phone": "+12345678"}
-	rec = s.request(t, tokenOwner, http.MethodPost, revisePath(draft.Reference),
+	rec := s.request(t, tokenOwner, http.MethodPost, revisePath(reference),
 		mustJSON(t, map[string]any{"revision": 1, "reason": "correct contact", "profile": corrected}), "")
 	assertStatus(t, rec, http.StatusOK)
 	revised := decodeApp(t, rec)
 	if revised.State != StateDraft || revised.Revision != 2 {
 		t.Fatalf("revised application = %+v", revised)
 	}
-	rec = submitDraft(t, s, tokenOwner, draft.Reference, 2, "")
+	rec = submitDraft(t, s, tokenOwner, reference, 2, "")
 	assertStatus(t, rec, http.StatusOK)
 	resent := decodeApp(t, rec)
 	if resent.State != StateHeld || !hasHold(resent, HoldPossibleMatch) || !hasHold(resent, "civil_verification_pending") {
 		t.Fatalf("resubmitted duplicate state=%s holds=%v", resent.State, resent.Holds)
 	}
-	currentAttempts := listProviderAttempts(t, s, draft.Reference, civil)
+	currentAttempts := listProviderAttempts(t, s, reference, civil)
 	if len(currentAttempts) != 2 {
 		t.Fatalf("attempts after correction = %+v", currentAttempts)
 	}
@@ -349,61 +380,79 @@ func TestR11cStaleResultDoesNotClearNewerCheckOrDuplicateHold(t *testing.T) {
 	if newAttempt.Revision != 2 || newAttempt.Cycle != 1 || newAttempt.Attempt != 1 || newAttempt.Outcome != CheckOutcomePending {
 		t.Fatalf("new current attempt = %+v", newAttempt)
 	}
+	return newAttempt
+}
 
+func assertStaleResultRejected(t *testing.T, s *testServer, reference string, oldAttempt CheckAttempt) {
+	t.Helper()
 	_, applied, err := s.svc.DeliverCheckResult(t.Context(), servicePrincipal, "stale-success", CheckResultDelivery{
-		Application: draft.Reference, Revision: 1, Provider: civil, Cycle: oldAttempt.Cycle,
+		Application: reference, Revision: 1, Provider: civil, Cycle: oldAttempt.Cycle,
 		Attempt: oldAttempt.Attempt, Outcome: CheckOutcomePassed, EvidenceToken: "PROOF12345",
 	})
 	if !errors.Is(err, ErrStaleCheckResult) || applied {
 		t.Fatalf("stale old success = applied %v err %v", applied, err)
 	}
-	stillHeld := readRegistration(t, s, draft.Reference)
+	_, applied, err = s.svc.DeliverCheckResult(t.Context(), servicePrincipal, "stale-zero-revision", CheckResultDelivery{
+		Application: reference, Revision: 0, Provider: civil, Cycle: oldAttempt.Cycle,
+		Attempt: oldAttempt.Attempt, Outcome: CheckOutcomePassed,
+	})
+	if !errors.Is(err, ErrStaleCheckResult) || applied {
+		t.Fatalf("zero revision result = applied %v err %v", applied, err)
+	}
+	stillHeld := readRegistration(t, s, reference)
 	if stillHeld.State != StateHeld || !hasHold(stillHeld, HoldPossibleMatch) || !hasHold(stillHeld, "civil_verification_pending") {
 		t.Fatalf("after stale result state=%s holds=%v", stillHeld.State, stillHeld.Holds)
 	}
 	if got := scalarInt(t, s.store,
 		`SELECT count(*) FROM review_candidate WHERE application = $1 AND revision = 2 AND resolution = 'open'`,
-		draft.Reference); got != 1 {
+		reference); got != 1 {
 		t.Fatalf("open duplicate candidates after stale result = %d, want 1", got)
 	}
-	afterStale := listProviderAttempts(t, s, draft.Reference, civil)
+	afterStale := listProviderAttempts(t, s, reference, civil)
 	if afterStale[0].Outcome != CheckOutcomePending || afterStale[1].Outcome != CheckOutcomePending {
 		t.Fatalf("stale result mutated attempts = %+v", afterStale)
 	}
 	if got := scalarInt(t, s.store,
 		`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2 AND target_revision = 1`,
-		draft.Reference, ActionCheckResultIgnored); got != 1 {
+		reference, ActionCheckResultIgnored); got != 1 {
 		t.Fatalf("stale result audit rows = %d, want 1", got)
 	}
+}
 
+func assertCurrentResultClearsOnlyCheck(t *testing.T, s *testServer, reference string, newAttempt CheckAttempt) {
+	t.Helper()
 	updated, applied, err := s.svc.DeliverCheckResult(t.Context(), servicePrincipal, "current-success", CheckResultDelivery{
-		Application: draft.Reference, Revision: 2, Provider: civil, Cycle: newAttempt.Cycle,
+		Application: reference, Revision: 2, Provider: civil, Cycle: newAttempt.Cycle,
 		Attempt: newAttempt.Attempt, Outcome: CheckOutcomePassed, EvidenceToken: "PROOF12345",
 	})
 	if err != nil || !applied || updated.Outcome != CheckOutcomePassed {
 		t.Fatalf("current success = %+v applied=%v err=%v", updated, applied, err)
 	}
-	afterCurrent := readRegistration(t, s, draft.Reference)
+	afterCurrent := readRegistration(t, s, reference)
 	if afterCurrent.State != StateHeld || !hasHold(afterCurrent, HoldPossibleMatch) || hasHold(afterCurrent, "civil_verification_pending") {
 		t.Fatalf("after current success state=%s holds=%v", afterCurrent.State, afterCurrent.Holds)
 	}
 	if got := scalarInt(t, s.store,
 		`SELECT count(*) FROM review_candidate WHERE application = $1 AND revision = 2 AND resolution = 'open'`,
-		draft.Reference); got != 1 {
+		reference); got != 1 {
 		t.Fatalf("open duplicate candidates after current success = %d, want 1", got)
 	}
-	finalRows := listProviderAttempts(t, s, draft.Reference, civil)
+	finalRows := listProviderAttempts(t, s, reference, civil)
 	if finalRows[0].Outcome != CheckOutcomePending || finalRows[1].Outcome != CheckOutcomePassed {
 		t.Fatalf("attempt rows after current success = %+v", finalRows)
 	}
-	_, applied, err = s.svc.DeliverCheckResult(t.Context(), servicePrincipal, "unknown-attempt", CheckResultDelivery{
-		Application: draft.Reference, Revision: 2, Provider: civil, Cycle: 9, Attempt: 9,
+}
+
+func assertUnknownAttemptRejected(t *testing.T, s *testServer, reference string) {
+	t.Helper()
+	_, applied, err := s.svc.DeliverCheckResult(t.Context(), servicePrincipal, "unknown-attempt", CheckResultDelivery{
+		Application: reference, Revision: 2, Provider: civil, Cycle: 9, Attempt: 9,
 		Outcome: CheckOutcomePassed, EvidenceToken: "PROOF12345",
 	})
 	if !errors.Is(err, ErrStaleCheckResult) || applied {
 		t.Fatalf("unknown attempt result = applied %v err %v", applied, err)
 	}
-	if rows := listProviderAttempts(t, s, draft.Reference, civil); len(rows) != 2 || rows[1].Outcome != CheckOutcomePassed {
+	if rows := listProviderAttempts(t, s, reference, civil); len(rows) != 2 || rows[1].Outcome != CheckOutcomePassed {
 		t.Fatalf("unknown attempt delivery mutated rows = %+v", rows)
 	}
 }
@@ -562,22 +611,40 @@ func TestR11cIndependentHoldsAndConcurrentResultDelivery(t *testing.T) {
 	draft := createDraft(t, s, tokenOwner, "individual", purposeFull, individualWith("000000001", "Ada", "Lovelace"))
 	rec := submitDraft(t, s, tokenOwner, draft.Reference, 1, "")
 	assertStatus(t, rec, http.StatusOK)
-	app := decodeApp(t, rec)
+	assertTwoPendingChecks(t, s, draft.Reference)
+	clearCivilHold(t, s, draft.Reference)
+	appliedCount := deliverBankConcurrently(t, s, draft.Reference)
+	if appliedCount != 1 {
+		t.Fatalf("concurrent delivery applied %d times, want 1", appliedCount)
+	}
+	assertConcurrentDeliverySettled(t, s, draft.Reference)
+}
+
+func assertTwoPendingChecks(t *testing.T, s *testServer, reference string) {
+	t.Helper()
+	app := readRegistration(t, s, reference)
 	if app.State != StateHeld || !hasHold(app, "civil_verification_pending") || !hasHold(app, "bank_verification_pending") {
 		t.Fatalf("two pending checks state=%s holds=%v", app.State, app.Holds)
 	}
+}
+
+func clearCivilHold(t *testing.T, s *testServer, reference string) {
+	t.Helper()
 	_, applied, err := s.svc.DeliverCheckResult(t.Context(), servicePrincipal, "civil-ok", CheckResultDelivery{
-		Application: draft.Reference, Revision: 1, Provider: civil, Cycle: 1, Attempt: 1,
+		Application: reference, Revision: 1, Provider: civil, Cycle: 1, Attempt: 1,
 		Outcome: CheckOutcomePassed, EvidenceToken: "PROOF12345",
 	})
 	if err != nil || !applied {
 		t.Fatalf("civil delivery = applied %v err %v", applied, err)
 	}
-	app = readRegistration(t, s, draft.Reference)
+	app := readRegistration(t, s, reference)
 	if app.State != StateHeld || hasHold(app, "civil_verification_pending") || !hasHold(app, "bank_verification_pending") {
 		t.Fatalf("after civil clear state=%s holds=%v", app.State, app.Holds)
 	}
+}
 
+func deliverBankConcurrently(t *testing.T, s *testServer, reference string) int {
+	t.Helper()
 	const workers = 8
 	var wg sync.WaitGroup
 	appliedResults := make([]bool, workers)
@@ -588,7 +655,7 @@ func TestR11cIndependentHoldsAndConcurrentResultDelivery(t *testing.T) {
 			defer wg.Done()
 			_, wasApplied, deliveryErr := s.svc.DeliverCheckResult(t.Context(), servicePrincipal,
 				fmt.Sprintf("bank-concurrent-%d", index), CheckResultDelivery{
-					Application: draft.Reference, Revision: 1, Provider: bank, Cycle: 1, Attempt: 1,
+					Application: reference, Revision: 1, Provider: bank, Cycle: 1, Attempt: 1,
 					Outcome: CheckOutcomePassed,
 				})
 			appliedResults[index] = wasApplied
@@ -605,20 +672,22 @@ func TestR11cIndependentHoldsAndConcurrentResultDelivery(t *testing.T) {
 			appliedCount++
 		}
 	}
-	if appliedCount != 1 {
-		t.Fatalf("concurrent delivery applied %d times, want 1", appliedCount)
-	}
-	app = readRegistration(t, s, draft.Reference)
+	return appliedCount
+}
+
+func assertConcurrentDeliverySettled(t *testing.T, s *testServer, reference string) {
+	t.Helper()
+	app := readRegistration(t, s, reference)
 	if app.State != StateSubmitted || len(app.Holds) != 0 {
 		t.Fatalf("after concurrent delivery state=%s holds=%v", app.State, app.Holds)
 	}
 	if got := scalarInt(t, s.store,
 		`SELECT count(*) FROM history_record WHERE target = $1 AND action = 'application_submitted'
 		 AND previous_state = 'held' AND next_state = 'submitted'`,
-		draft.Reference); got != 1 {
+		reference); got != 1 {
 		t.Fatalf("held-to-submitted transitions = %d, want 1", got)
 	}
-	bankAttempts := listProviderAttempts(t, s, draft.Reference, bank)
+	bankAttempts := listProviderAttempts(t, s, reference, bank)
 	if len(bankAttempts) != 1 || bankAttempts[0].Outcome != CheckOutcomePassed {
 		t.Fatalf("bank attempts after concurrent delivery = %+v", bankAttempts)
 	}

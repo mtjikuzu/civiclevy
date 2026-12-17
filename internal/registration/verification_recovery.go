@@ -34,6 +34,7 @@ const (
 const (
 	ActionCheckCycleAuthorised = "verification_cycle_authorised"
 	ActionCheckResultIgnored   = "verification_result_ignored"
+	checkAuditStale            = "stale"
 	defaultCheckAttempts       = 3
 	defaultCheckTimeoutSeconds = 2
 	defaultCheckRetryDelay     = time.Minute
@@ -102,6 +103,47 @@ type CheckProcessingResult struct {
 	Attempts  []CheckAttempt `json:"attempts,omitempty"`
 }
 
+type checkAttemptSchedule struct {
+	Cycle   int
+	Attempt int
+	Now     time.Time
+}
+
+type pendingCheckInsert struct {
+	Application string
+	Revision    int
+	Provider    string
+	Cycle       int
+	Attempt     int
+	Deadline    time.Time
+	Basis       string
+	Now         time.Time
+}
+
+type checkAuditMeta struct {
+	Revision  int
+	Delivery  CheckResultDelivery
+	Outcome   string
+	Reason    string
+	Actor     domain.PrincipalID
+	RequestID string
+}
+
+type holdReconcile struct {
+	Actor     domain.PrincipalID
+	RequestID string
+	Now       time.Time
+	Channel   string
+}
+
+type deliveryAction struct {
+	App       Application
+	Delivery  CheckResultDelivery
+	Actor     auth.Principal
+	RequestID string
+	Now       time.Time
+}
+
 const checkAttemptColumns = `id, application, revision, provider, cycle, attempt,
 	outcome, reason, attempted_at, deadline, next_retry, resolved_at,
 	evidence_token, basis_reference, exhausted, updated_at`
@@ -116,15 +158,14 @@ func scanCheckAttempt(scanner rowScanner) (CheckAttempt, error) {
 	return a, err
 }
 
-func insertPendingCheckAttempt(ctx context.Context, db store.DBTX, appReference string, revision int,
-	provider string, cycle, attempt int, deadline time.Time, basis string, now time.Time) (CheckAttempt, error) {
+func insertPendingCheckAttempt(ctx context.Context, db store.DBTX, in pendingCheckInsert) (CheckAttempt, error) {
 	a, err := scanCheckAttempt(db.QueryRow(ctx,
 		`INSERT INTO verification_check
 		 (application, revision, provider, cycle, attempt, outcome, reason,
 		  attempted_at, deadline, basis_reference, updated_at)
 		 VALUES ($1, $2, $3, $4, $5, 'pending', '', $6, $7, $8, $6)
 		 RETURNING `+checkAttemptColumns,
-		appReference, revision, provider, cycle, attempt, now, deadline, basis,
+		in.Application, in.Revision, in.Provider, in.Cycle, in.Attempt, in.Now, in.Deadline, in.Basis,
 	))
 	if err != nil {
 		return CheckAttempt{}, fmt.Errorf("insert pending verification check: %w", err)
@@ -133,20 +174,20 @@ func insertPendingCheckAttempt(ctx context.Context, db store.DBTX, appReference 
 }
 
 func (s *Service) finalizeCheckAttempt(ctx context.Context, tx pgx.Tx, a CheckAttempt,
-	outcome, reason, evidence, basis string, now time.Time) (CheckAttempt, bool, error) {
-	a.Outcome = outcome
-	a.Reason = reason
+	reply checkReply, now time.Time) (CheckAttempt, bool, error) {
+	a.Outcome = reply.outcome
+	a.Reason = reply.reason
 	a.ResolvedAt = &now
 	a.Deadline = nil
 	a.NextRetry = nil
 	a.Exhausted = false
-	if evidence != "" {
-		a.EvidenceToken = evidence
+	if reply.evidence != "" {
+		a.EvidenceToken = reply.evidence
 	}
-	if basis != "" {
-		a.BasisReference = basis
+	if reply.basis != "" {
+		a.BasisReference = reply.basis
 	}
-	if retryableCheckOutcome(outcome) {
+	if retryableCheckOutcome(reply.outcome) {
 		if a.Attempt < s.maxAttemptsPerCycle() {
 			next := now.Add(s.retryDelay(a.Attempt))
 			a.NextRetry = &next
@@ -163,7 +204,7 @@ func (s *Service) finalizeCheckAttempt(ctx context.Context, tx pgx.Tx, a CheckAt
 		     basis_reference = CASE WHEN $7 <> '' THEN $7 ELSE basis_reference END,
 		     exhausted = $8, updated_at = $5
 		 WHERE id = $1 AND outcome = 'pending'`,
-		a.ID, a.Outcome, a.Reason, a.NextRetry, now, evidence, basis, a.Exhausted,
+		a.ID, a.Outcome, a.Reason, a.NextRetry, now, reply.evidence, reply.basis, a.Exhausted,
 	)
 	if err != nil {
 		return CheckAttempt{}, false, fmt.Errorf("finalize verification check: %w", err)
@@ -321,8 +362,8 @@ func (s *Service) recordCheckAttemptHistory(ctx context.Context, tx pgx.Tx, app 
 	})
 }
 
-func (s *Service) recordIgnoredCheckResult(ctx context.Context, tx pgx.Tx, app Application, revision int,
-	d CheckResultDelivery, outcome, reason string, actor domain.PrincipalID, requestID string) error {
+func (s *Service) recordIgnoredCheckResult(ctx context.Context, tx pgx.Tx, app Application, meta checkAuditMeta) error {
+	revision := meta.Revision
 	if revision < 1 {
 		revision = app.Revision
 	}
@@ -330,13 +371,13 @@ func (s *Service) recordIgnoredCheckResult(ctx context.Context, tx pgx.Tx, app A
 		Target:               app.Reference,
 		TargetRevision:       revision,
 		Action:               ActionCheckResultIgnored,
-		Actor:                actor,
+		Actor:                meta.Actor,
 		Office:               officeOr(app.Office, fallbackOffice),
-		Outcome:              outcome,
-		Reason:               reason,
-		Purpose:              d.Provider,
+		Outcome:              meta.Outcome,
+		Reason:               meta.Reason,
+		Purpose:              meta.Delivery.Provider,
 		Channel:              channelService,
-		CorrelationReference: requestID,
+		CorrelationReference: meta.RequestID,
 		ChangedFields:        []string{"provider", fieldCycle, fieldAttempt},
 	})
 }
@@ -371,7 +412,8 @@ func (s *Service) startSubmissionChecks(ctx context.Context, tx pgx.Tx, app Appl
 	req CheckRequest, gate CheckResult) (CheckResult, error) {
 	now := s.clock.Now().UTC()
 	for _, check := range checksFor(app) {
-		attempt, err := s.startCheckAttempt(ctx, tx, app, check, req, 1, 1, now)
+		attempt, err := s.startCheckAttempt(ctx, tx, app, check, req,
+			checkAttemptSchedule{Cycle: 1, Attempt: 1, Now: now})
 		if err != nil {
 			return CheckResult{}, err
 		}
@@ -384,10 +426,13 @@ func (s *Service) startSubmissionChecks(ctx context.Context, tx pgx.Tx, app Appl
 }
 
 func (s *Service) startCheckAttempt(ctx context.Context, tx pgx.Tx, app Application, check verification,
-	req CheckRequest, cycle, attemptNumber int, now time.Time) (CheckAttempt, error) {
-	deadline := now.Add(s.checkTimeout())
-	attempt, err := insertPendingCheckAttempt(ctx, tx, app.Reference, app.Revision, check.recipient,
-		cycle, attemptNumber, deadline, s.checkBasis(check), now)
+	req CheckRequest, schedule checkAttemptSchedule) (CheckAttempt, error) {
+	deadline := schedule.Now.Add(s.checkTimeout())
+	attempt, err := insertPendingCheckAttempt(ctx, tx, pendingCheckInsert{
+		Application: app.Reference, Revision: app.Revision, Provider: check.recipient,
+		Cycle: schedule.Cycle, Attempt: schedule.Attempt, Deadline: deadline,
+		Basis: s.checkBasis(check), Now: schedule.Now,
+	})
 	if err != nil {
 		return CheckAttempt{}, err
 	}
@@ -398,7 +443,7 @@ func (s *Service) startCheckAttempt(ctx context.Context, tx pgx.Tx, app Applicat
 		}
 		return attempt, nil
 	}
-	finished, applied, err := s.finalizeCheckAttempt(ctx, tx, attempt, reply.outcome, reply.reason, reply.evidence, reply.basis, now)
+	finished, applied, err := s.finalizeCheckAttempt(ctx, tx, attempt, reply, schedule.Now)
 	if err != nil {
 		return CheckAttempt{}, err
 	}
@@ -423,6 +468,28 @@ func (s *Service) checkBasis(check verification) string {
 	return ""
 }
 
+func verificationSatisfied(check verification, outcome string) bool {
+	if check.required {
+		return outcome == CheckOutcomePassed
+	}
+	return outcome == CheckOutcomeInapplicable
+}
+
+func (s *Service) storedCheckOutcome(ctx context.Context, tx pgx.Tx, app Application,
+	latest map[string]CheckAttempt, check verification, recorded *map[string]string) (string, bool, error) {
+	if attempt, ok := latest[check.recipient]; ok {
+		return attempt.Outcome, attempt.Exhausted, nil
+	}
+	if *recorded == nil {
+		loaded, err := loadRecordedVerificationOutcomes(ctx, tx, app.Reference, app.Revision)
+		if err != nil {
+			return "", false, err
+		}
+		*recorded = loaded
+	}
+	return (*recorded)[check.recipient], false, nil
+}
+
 // applyStoredVerification derives holds from persisted current attempts without
 // dispatching any provider, so resolution and approval consume frozen results.
 func (s *Service) applyStoredVerification(ctx context.Context, tx pgx.Tx, app Application, gate CheckResult) (CheckResult, error) {
@@ -432,25 +499,15 @@ func (s *Service) applyStoredVerification(ctx context.Context, tx pgx.Tx, app Ap
 	}
 	var recorded map[string]string
 	for _, check := range checksFor(app) {
-		attempt, ok := latest[check.recipient]
-		outcome := ""
-		exhausted := false
-		if ok {
-			outcome = attempt.Outcome
-			exhausted = attempt.Exhausted
-		} else {
-			if recorded == nil {
-				recorded, err = loadRecordedVerificationOutcomes(ctx, tx, app.Reference, app.Revision)
-				if err != nil {
-					return CheckResult{}, err
-				}
-			}
-			outcome = recorded[check.recipient]
+		outcome, exhausted, err := s.storedCheckOutcome(ctx, tx, app, latest, check, &recorded)
+		if err != nil {
+			return CheckResult{}, err
 		}
-		if check.required && outcome != CheckOutcomePassed || !check.required && outcome != CheckOutcomeInapplicable {
-			gate.Clear = false
-			gate.Reasons = append(gate.Reasons, verificationHoldReason(check.recipient, exhausted))
+		if verificationSatisfied(check, outcome) {
+			continue
 		}
+		gate.Clear = false
+		gate.Reasons = append(gate.Reasons, verificationHoldReason(check.recipient, exhausted))
 	}
 	return gate, nil
 }
@@ -484,7 +541,7 @@ func loadRecordedVerificationOutcomes(ctx context.Context, db store.DBTX, applic
 // duplicate candidates and persisted verification attempts. It clears or adds
 // only the reasons that changed and preserves independent holds.
 func (s *Service) reconcileApplicationHolds(ctx context.Context, tx pgx.Tx, app *Application,
-	actor domain.PrincipalID, requestID string, now time.Time, channel string) error {
+	rc holdReconcile) error {
 	switch app.State {
 	case StateHeld, StateSubmitted:
 	default:
@@ -494,26 +551,26 @@ func (s *Service) reconcileApplicationHolds(ctx context.Context, tx pgx.Tx, app 
 	if err != nil {
 		return err
 	}
-	gate, err := s.evaluateChecks(ctx, tx, *app, actor, requestID)
+	gate, err := s.evaluateChecks(ctx, tx, *app, rc.Actor, rc.RequestID)
 	if err != nil {
 		return err
 	}
 	holds := holdList(open, confirmed, gate)
 	if app.State == StateHeld {
-		return s.reconcileHeldApplication(ctx, tx, app, holds, actor, requestID, now, channel)
+		return s.reconcileHeldApplication(ctx, tx, app, holds, rc)
 	}
-	return s.reconcileSubmittedApplication(ctx, tx, app, holds, actor, requestID, now, channel)
+	return s.reconcileSubmittedApplication(ctx, tx, app, holds, rc)
 }
 
 func (s *Service) reconcileHeldApplication(ctx context.Context, tx pgx.Tx, app *Application,
-	holds []string, actor domain.PrincipalID, requestID string, now time.Time, channel string) error {
+	holds []string, rc holdReconcile) error {
 	if len(holds) == 0 {
-		return s.clearHeldApplication(ctx, tx, app, actor, requestID, now, channel)
+		return s.clearHeldApplication(ctx, tx, app, rc)
 	}
 	if slices.Equal(app.Holds, holds) {
 		return nil
 	}
-	updated, err := updateApplicationState(ctx, tx, app.Reference, app.Revision, StateHeld, StateHeld, holds, now)
+	updated, err := updateApplicationState(ctx, tx, app.Reference, app.Revision, StateHeld, StateHeld, holds, rc.Now)
 	if err != nil {
 		return err
 	}
@@ -521,39 +578,38 @@ func (s *Service) reconcileHeldApplication(ctx context.Context, tx pgx.Tx, app *
 		return ErrStateConflict
 	}
 	app.Holds = holds
-	app.UpdatedAt = now
+	app.UpdatedAt = rc.Now
 	return nil
 }
 
-func (s *Service) clearHeldApplication(ctx context.Context, tx pgx.Tx, app *Application,
-	actor domain.PrincipalID, requestID string, now time.Time, channel string) error {
+func (s *Service) clearHeldApplication(ctx context.Context, tx pgx.Tx, app *Application, rc holdReconcile) error {
 	event, ok := Transition(StateHeld, StateSubmitted)
 	if !ok {
 		return ErrStateConflict
 	}
-	updated, err := updateApplicationState(ctx, tx, app.Reference, app.Revision, StateHeld, StateSubmitted, nil, now)
+	updated, err := updateApplicationState(ctx, tx, app.Reference, app.Revision, StateHeld, StateSubmitted, nil, rc.Now)
 	if err != nil {
 		return err
 	}
 	if !updated {
 		return ErrStateConflict
 	}
-	if err := s.writeHistory(ctx, tx, app.Reference, app.Revision, event.Action, actor, app.Office,
+	if err := s.writeHistory(ctx, tx, app.Reference, app.Revision, event.Action, rc.Actor, app.Office,
 		event.PreviousState, event.NextState, event.ChangedFields, "all current causes cleared",
-		purposeDecision, channel, requestID); err != nil {
+		purposeDecision, rc.Channel, rc.RequestID); err != nil {
 		return err
 	}
-	if err := s.recordDecision(ctx, tx, *app, DecisionSubmitted, actor, "all current causes cleared", app.PackVersion, now); err != nil {
+	if err := s.recordDecision(ctx, tx, *app, DecisionSubmitted, rc.Actor, "all current causes cleared", app.PackVersion, rc.Now); err != nil {
 		return err
 	}
 	app.State = StateSubmitted
 	app.Holds = []string{}
-	app.UpdatedAt = now
+	app.UpdatedAt = rc.Now
 	return nil
 }
 
 func (s *Service) reconcileSubmittedApplication(ctx context.Context, tx pgx.Tx, app *Application,
-	holds []string, actor domain.PrincipalID, requestID string, now time.Time, channel string) error {
+	holds []string, rc holdReconcile) error {
 	if len(holds) == 0 {
 		return nil
 	}
@@ -561,7 +617,7 @@ func (s *Service) reconcileSubmittedApplication(ctx context.Context, tx pgx.Tx, 
 	if !ok {
 		return ErrStateConflict
 	}
-	updated, err := updateApplicationState(ctx, tx, app.Reference, app.Revision, StateSubmitted, StateHeld, holds, now)
+	updated, err := updateApplicationState(ctx, tx, app.Reference, app.Revision, StateSubmitted, StateHeld, holds, rc.Now)
 	if err != nil {
 		return err
 	}
@@ -569,17 +625,17 @@ func (s *Service) reconcileSubmittedApplication(ctx context.Context, tx pgx.Tx, 
 		return ErrStateConflict
 	}
 	reason := strings.Join(holds, ",")
-	if err := s.writeHistory(ctx, tx, app.Reference, app.Revision, event.Action, actor, app.Office,
+	if err := s.writeHistory(ctx, tx, app.Reference, app.Revision, event.Action, rc.Actor, app.Office,
 		event.PreviousState, event.NextState, event.ChangedFields, reason,
-		purposeDecision, channel, requestID); err != nil {
+		purposeDecision, rc.Channel, rc.RequestID); err != nil {
 		return err
 	}
-	if err := s.recordDecision(ctx, tx, *app, DecisionHeld, actor, reason, app.PackVersion, now); err != nil {
+	if err := s.recordDecision(ctx, tx, *app, DecisionHeld, rc.Actor, reason, app.PackVersion, rc.Now); err != nil {
 		return err
 	}
 	app.State = StateHeld
 	app.Holds = holds
-	app.UpdatedAt = now
+	app.UpdatedAt = rc.Now
 	return nil
 }
 
@@ -625,33 +681,42 @@ func (s *Service) ProcessDueChecks(ctx context.Context, actor auth.Principal, re
 	}
 	result := CheckProcessingResult{Attempts: make([]CheckAttempt, 0)}
 	for _, reference := range refs {
-		err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-			app, found, err := loadApplication(ctx, tx, reference, true)
-			if err != nil {
-				return err
-			}
-			if !found {
-				return nil
-			}
-			attempts, err := s.processDueChecks(ctx, tx, app, actor, requestID, now)
-			if err != nil {
-				return err
-			}
-			if len(attempts) == 0 {
-				return nil
-			}
-			if err := s.reconcileApplicationHolds(ctx, tx, &app, actor.ID, requestID, now, channelService); err != nil {
-				return err
-			}
-			result.Attempts = append(result.Attempts, attempts...)
-			result.Processed += len(attempts)
-			return nil
-		})
+		attempts, err := s.processDueApplication(ctx, actor, requestID, reference, now)
 		if err != nil {
 			return CheckProcessingResult{}, err
 		}
+		result.Attempts = append(result.Attempts, attempts...)
+		result.Processed += len(attempts)
 	}
 	return result, nil
+}
+
+func (s *Service) processDueApplication(ctx context.Context, actor auth.Principal, requestID, reference string,
+	now time.Time) ([]CheckAttempt, error) {
+	var processed []CheckAttempt
+	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		app, found, err := loadApplication(ctx, tx, reference, true)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return nil
+		}
+		attempts, err := s.processDueChecks(ctx, tx, app, actor, requestID, now)
+		if err != nil {
+			return err
+		}
+		if len(attempts) == 0 {
+			return nil
+		}
+		rc := holdReconcile{Actor: actor.ID, RequestID: requestID, Now: now, Channel: channelService}
+		if err := s.reconcileApplicationHolds(ctx, tx, &app, rc); err != nil {
+			return err
+		}
+		processed = attempts
+		return nil
+	})
+	return processed, err
 }
 
 func (s *Service) processDueChecks(ctx context.Context, tx pgx.Tx, app Application,
@@ -691,15 +756,26 @@ func (s *Service) processDueAttempt(ctx context.Context, tx pgx.Tx, app Applicat
 		return CheckAttempt{}, false, clearStaleSchedule(ctx, tx, row.ID, now)
 	}
 	if row.Outcome == CheckOutcomePending {
-		finished, applied, err := s.finalizeCheckAttempt(ctx, tx, row, CheckOutcomeTimeout, "timeout", "", "", now)
-		if err != nil || !applied {
-			return CheckAttempt{}, false, err
-		}
-		if err := s.recordCheckAttemptHistory(ctx, tx, app, finished, req.Actor, req.RequestID); err != nil {
-			return CheckAttempt{}, false, err
-		}
-		return finished, true, nil
+		return s.expirePendingAttempt(ctx, tx, app, req, row, now)
 	}
+	return s.retryDueAttempt(ctx, tx, app, req, row, now)
+}
+
+func (s *Service) expirePendingAttempt(ctx context.Context, tx pgx.Tx, app Application, req CheckRequest,
+	row CheckAttempt, now time.Time) (CheckAttempt, bool, error) {
+	finished, applied, err := s.finalizeCheckAttempt(ctx, tx, row,
+		checkReply{outcome: CheckOutcomeTimeout, reason: reasonTimeout}, now)
+	if err != nil || !applied {
+		return CheckAttempt{}, false, err
+	}
+	if err := s.recordCheckAttemptHistory(ctx, tx, app, finished, req.Actor, req.RequestID); err != nil {
+		return CheckAttempt{}, false, err
+	}
+	return finished, true, nil
+}
+
+func (s *Service) retryDueAttempt(ctx context.Context, tx pgx.Tx, app Application, req CheckRequest,
+	row CheckAttempt, now time.Time) (CheckAttempt, bool, error) {
 	if row.NextRetry == nil || row.Exhausted || row.Attempt >= s.maxAttemptsPerCycle() {
 		return CheckAttempt{}, false, clearStaleSchedule(ctx, tx, row.ID, now)
 	}
@@ -711,7 +787,8 @@ func (s *Service) processDueAttempt(ctx context.Context, tx pgx.Tx, app Applicat
 	if !found {
 		return CheckAttempt{}, false, nil
 	}
-	started, err := s.startCheckAttempt(ctx, tx, app, check, req, row.Cycle, row.Attempt+1, now)
+	started, err := s.startCheckAttempt(ctx, tx, app, check, req,
+		checkAttemptSchedule{Cycle: row.Cycle, Attempt: row.Attempt + 1, Now: now})
 	if err != nil {
 		return CheckAttempt{}, false, err
 	}
@@ -760,12 +837,12 @@ func (s *Service) DeliverCheckResult(ctx context.Context, actor auth.Principal, 
 	if err := s.authorizeDueWork(actor); err != nil {
 		return CheckAttempt{}, false, err
 	}
-	now := s.clock.Now().UTC()
+	action := deliveryAction{Delivery: d, Actor: actor, RequestID: requestID, Now: s.clock.Now().UTC()}
 	var out CheckAttempt
 	var applied bool
 	var outcomeErr error
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		attempt, wasApplied, txErr := s.deliverCheckResultTx(ctx, tx, actor, requestID, d, now)
+		attempt, wasApplied, txErr := s.deliverCheckResultTx(ctx, tx, action)
 		out, applied = attempt, wasApplied
 		if txErr != nil {
 			if errors.Is(txErr, ErrStaleCheckResult) {
@@ -785,46 +862,56 @@ func (s *Service) DeliverCheckResult(ctx context.Context, actor auth.Principal, 
 	return out, applied, nil
 }
 
-func (s *Service) deliverCheckResultTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID string, d CheckResultDelivery, now time.Time) (CheckAttempt, bool, error) {
+func (s *Service) deliverCheckResultTx(ctx context.Context, tx pgx.Tx, action deliveryAction) (CheckAttempt, bool, error) {
+	d := action.Delivery
 	app, found, err := loadApplication(ctx, tx, d.Application, true)
-	if err != nil {
-		return CheckAttempt{}, false, err
+	if err != nil || !found {
+		return CheckAttempt{}, false, deliveryNotFound(err)
 	}
-	if !found {
-		return CheckAttempt{}, false, domain.ErrNotFound
-	}
+	action.App = app
 	if !deliveryMatchesCurrentRevision(app, d) {
-		return s.ignoreDelivery(ctx, tx, app, d.Revision, d, actor, requestID, "stale", "superseded_revision", ErrStaleCheckResult)
+		meta := checkAuditMeta{Revision: d.Revision, Delivery: d, Outcome: checkAuditStale, Reason: "superseded_revision", Actor: action.Actor.ID, RequestID: action.RequestID}
+		return s.ignoreDelivery(ctx, tx, action, meta, ErrStaleCheckResult)
 	}
-	attempt, staleReason, found, err := s.currentDeliveryAttempt(ctx, tx, app, d)
+	attempt, staleReason, found, err := s.currentDeliveryAttempt(ctx, tx, action)
 	if err != nil {
 		return CheckAttempt{}, false, err
 	}
 	if !found {
-		return s.ignoreDelivery(ctx, tx, app, app.Revision, d, actor, requestID, "stale", staleReason, ErrStaleCheckResult)
+		meta := checkAuditMeta{Revision: app.Revision, Delivery: d, Outcome: checkAuditStale, Reason: staleReason, Actor: action.Actor.ID, RequestID: action.RequestID}
+		return s.ignoreDelivery(ctx, tx, action, meta, ErrStaleCheckResult)
 	}
 	outcome, reason := deliveryOutcome(app, d)
 	if attempt.Outcome != CheckOutcomePending {
-		return s.resolvedDelivery(ctx, tx, app, d, attempt, outcome, actor, requestID)
+		return s.resolvedDelivery(ctx, tx, action, attempt, outcome)
 	}
-	updated, ok, err := s.finalizeCheckAttempt(ctx, tx, attempt, outcome, reason, d.EvidenceToken, d.BasisReference, now)
+	reply := checkReply{outcome: outcome, reason: reason, evidence: d.EvidenceToken, basis: d.BasisReference}
+	updated, ok, err := s.finalizeCheckAttempt(ctx, tx, attempt, reply, action.Now)
 	if err != nil {
 		return CheckAttempt{}, false, err
 	}
 	if !ok {
-		if err := s.recordIgnoredCheckResult(ctx, tx, app, app.Revision, d, "duplicate", "attempt_already_resolved", actor.ID, requestID); err != nil {
+		meta := checkAuditMeta{Revision: app.Revision, Delivery: d, Outcome: "duplicate", Reason: "attempt_already_resolved", Actor: action.Actor.ID, RequestID: action.RequestID}
+		if err := s.recordIgnoredCheckResult(ctx, tx, app, meta); err != nil {
 			return CheckAttempt{}, false, err
 		}
 		return attempt, false, nil
 	}
-	if err := s.recordCheckAttemptHistory(ctx, tx, app, updated, actor.ID, requestID); err != nil {
+	if err := s.recordCheckAttemptHistory(ctx, tx, app, updated, action.Actor.ID, action.RequestID); err != nil {
 		return CheckAttempt{}, false, err
 	}
-	if err := s.reconcileApplicationHolds(ctx, tx, &app, actor.ID, requestID, now, channelService); err != nil {
+	rc := holdReconcile{Actor: action.Actor.ID, RequestID: action.RequestID, Now: action.Now, Channel: channelService}
+	if err := s.reconcileApplicationHolds(ctx, tx, &app, rc); err != nil {
 		return CheckAttempt{}, false, err
 	}
 	return updated, true, nil
+}
+
+func deliveryNotFound(loadErr error) error {
+	if loadErr != nil {
+		return loadErr
+	}
+	return domain.ErrNotFound
 }
 
 func deliveryMatchesCurrentRevision(app Application, d CheckResultDelivery) bool {
@@ -834,17 +921,17 @@ func deliveryMatchesCurrentRevision(app Application, d CheckResultDelivery) bool
 	return app.State == StateHeld || app.State == StateSubmitted
 }
 
-func (s *Service) currentDeliveryAttempt(ctx context.Context, tx pgx.Tx, app Application,
-	d CheckResultDelivery) (CheckAttempt, string, bool, error) {
-	attempt, found, err := loadCheckAttempt(ctx, tx, d, true)
+func (s *Service) currentDeliveryAttempt(ctx context.Context, tx pgx.Tx,
+	action deliveryAction) (CheckAttempt, string, bool, error) {
+	attempt, found, err := loadCheckAttempt(ctx, tx, action.Delivery, true)
 	if err != nil || !found {
 		return CheckAttempt{}, "unknown_attempt", false, err
 	}
-	latest, ok, err := loadLatestCheckForProvider(ctx, tx, app.Reference, app.Revision, d.Provider)
+	latest, ok, err := loadLatestCheckForProvider(ctx, tx, action.App.Reference, action.App.Revision, action.Delivery.Provider)
 	if err != nil {
 		return CheckAttempt{}, "", false, err
 	}
-	if !ok || latest.Cycle != d.Cycle || latest.Attempt != d.Attempt {
+	if !ok || latest.Cycle != action.Delivery.Cycle || latest.Attempt != action.Delivery.Attempt {
 		return CheckAttempt{}, "superseded_attempt", false, nil
 	}
 	return attempt, "", true, nil
@@ -860,23 +947,26 @@ func deliveryOutcome(app Application, d CheckResultDelivery) (string, string) {
 	return outcome, reason
 }
 
-func (s *Service) resolvedDelivery(ctx context.Context, tx pgx.Tx, app Application, d CheckResultDelivery,
-	attempt CheckAttempt, outcome string, actor auth.Principal, requestID string) (CheckAttempt, bool, error) {
+func (s *Service) resolvedDelivery(ctx context.Context, tx pgx.Tx, action deliveryAction,
+	attempt CheckAttempt, outcome string) (CheckAttempt, bool, error) {
+	meta := checkAuditMeta{Revision: action.App.Revision, Delivery: action.Delivery, Actor: action.Actor.ID, RequestID: action.RequestID}
 	if attempt.Outcome == outcome {
-		if err := s.recordIgnoredCheckResult(ctx, tx, app, app.Revision, d, "duplicate", "repeated_result", actor.ID, requestID); err != nil {
+		meta.Outcome, meta.Reason = "duplicate", "repeated_result"
+		if err := s.recordIgnoredCheckResult(ctx, tx, action.App, meta); err != nil {
 			return CheckAttempt{}, false, err
 		}
 		return attempt, false, nil
 	}
-	if err := s.recordIgnoredCheckResult(ctx, tx, app, app.Revision, d, "stale", "late_result", actor.ID, requestID); err != nil {
+	meta.Outcome, meta.Reason = checkAuditStale, "late_result"
+	if err := s.recordIgnoredCheckResult(ctx, tx, action.App, meta); err != nil {
 		return CheckAttempt{}, false, err
 	}
 	return CheckAttempt{}, false, ErrStaleCheckResult
 }
 
-func (s *Service) ignoreDelivery(ctx context.Context, tx pgx.Tx, app Application, revision int,
-	d CheckResultDelivery, actor auth.Principal, requestID, outcome, reason string, resultErr error) (CheckAttempt, bool, error) {
-	if err := s.recordIgnoredCheckResult(ctx, tx, app, revision, d, outcome, reason, actor.ID, requestID); err != nil {
+func (s *Service) ignoreDelivery(ctx context.Context, tx pgx.Tx, action deliveryAction,
+	meta checkAuditMeta, resultErr error) (CheckAttempt, bool, error) {
+	if err := s.recordIgnoredCheckResult(ctx, tx, action.App, meta); err != nil {
 		return CheckAttempt{}, false, err
 	}
 	return CheckAttempt{}, false, resultErr
@@ -980,11 +1070,13 @@ func (s *Service) startCheckCycleCore(ctx context.Context, tx pgx.Tx, actor auth
 		if err := s.recordCycleAuthorisation(ctx, tx, app, item, reason, actor.ID, requestID); err != nil {
 			return result{}, err
 		}
-		if _, err := s.startCheckAttempt(ctx, tx, app, item.check, request, item.latest.Cycle+1, 1, now); err != nil {
+		schedule := checkAttemptSchedule{Cycle: item.latest.Cycle + 1, Attempt: 1, Now: now}
+		if _, err := s.startCheckAttempt(ctx, tx, app, item.check, request, schedule); err != nil {
 			return result{}, err
 		}
 	}
-	if err := s.reconcileApplicationHolds(ctx, tx, &app, actor.ID, requestID, now, channelService); err != nil {
+	rc := holdReconcile{Actor: actor.ID, RequestID: requestID, Now: now, Channel: channelService}
+	if err := s.reconcileApplicationHolds(ctx, tx, &app, rc); err != nil {
 		return result{}, err
 	}
 	return result{app: app}, nil

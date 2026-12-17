@@ -17,7 +17,7 @@ func (s *simulation) Receive(_ context.Context, _ string, fields map[string]stri
 		return ErrCheckPending
 	case "unavailable":
 		return ErrProviderUnavailable
-	case "timeout":
+	case CheckOutcomeTimeout:
 		return ErrProviderTimeout
 	case "malformed":
 		return ErrMalformedCheckReply

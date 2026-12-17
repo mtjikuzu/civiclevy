@@ -26,6 +26,7 @@ const (
 	pendingCheck       = CheckOutcomePending
 	reasonMalformed    = "malformed_reply"
 	reasonMismatch     = "mismatch"
+	reasonTimeout      = CheckOutcomeTimeout
 	fieldCycle         = "cycle"
 	fieldAttempt       = "attempt"
 )
@@ -117,7 +118,7 @@ func classifyDispatchError(err error, basis string) checkReply {
 	case errors.Is(err, ErrCheckPending):
 		return checkReply{outcome: pendingCheck, reason: "pending", basis: basis}
 	case errors.Is(err, ErrProviderTimeout):
-		return checkReply{outcome: CheckOutcomeTimeout, reason: "timeout", basis: basis}
+		return checkReply{outcome: CheckOutcomeTimeout, reason: reasonTimeout, basis: basis}
 	case errors.Is(err, ErrMalformedCheckReply):
 		return checkReply{outcome: CheckOutcomeMalformed, reason: reasonMalformed, basis: basis}
 	default:
