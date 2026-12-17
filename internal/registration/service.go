@@ -95,18 +95,35 @@ func WithCheckGate(gate CheckGate) Option {
 	}
 }
 
+// WithGuardCostLimit sets the per-evaluation guard cost limit in abstract cost
+// units for eligibility decisions made by this service.
+func WithGuardCostLimit(limit uint64) Option {
+	return func(s *Service) {
+		s.guardCostLimit = limit
+	}
+}
+
+func (s *Service) evalOptions() []countrypack.EvalOption {
+	limit := s.guardCostLimit
+	if limit == 0 {
+		limit = countrypack.DefaultGuardCostLimit
+	}
+	return []countrypack.EvalOption{countrypack.WithGuardCostLimit(limit)}
+}
+
 // Service orchestrates registration decisions inside store transactions.
 type Service struct {
-	store        *store.Store
-	pack         *countrypack.Pack
-	duplicate    *duplicate.Service
-	tins         TINAllocator
-	audit        *audit.Writer
-	clock        clock.Clock
-	gate         CheckGate
-	simulations  map[string]simulation
-	riskReceiver *riskReceiverFaults
-	dailyMu      sync.Mutex
+	store          *store.Store
+	pack           *countrypack.Pack
+	duplicate      *duplicate.Service
+	tins           TINAllocator
+	audit          *audit.Writer
+	clock          clock.Clock
+	gate           CheckGate
+	guardCostLimit uint64
+	simulations    map[string]simulation
+	riskReceiver   *riskReceiverFaults
+	dailyMu        sync.Mutex
 }
 
 // NewService builds the registration service from its dependencies.
@@ -115,15 +132,16 @@ func NewService(st *store.Store, pack *countrypack.Pack, dup *duplicate.Service,
 		writer = audit.NewWriter(c)
 	}
 	s := &Service{
-		store:        st,
-		pack:         pack,
-		duplicate:    dup,
-		tins:         tins,
-		audit:        writer,
-		clock:        c,
-		gate:         NoChecks{},
-		simulations:  exampleSimulations(),
-		riskReceiver: &riskReceiverFaults{},
+		store:          st,
+		pack:           pack,
+		duplicate:      dup,
+		tins:           tins,
+		audit:          writer,
+		clock:          c,
+		gate:           NoChecks{},
+		guardCostLimit: countrypack.DefaultGuardCostLimit,
+		simulations:    exampleSimulations(),
+		riskReceiver:   &riskReceiverFaults{},
 	}
 	for _, opt := range opts {
 		opt(s)
@@ -521,7 +539,7 @@ func (s *Service) hydrateBindings(ctx context.Context, actor auth.Principal, app
 	now := s.clock.Now().UTC()
 	today := now.Format("2006-01-02")
 	if len(app.Selections) > 0 {
-		app.Eligibility = party.EvaluateTaxChoices(app.Profile, app.Selections, s.pack, today, true)
+		app.Eligibility = party.EvaluateTaxChoices(app.Profile, app.Selections, s.pack, today, true, s.evalOptions()...)
 	} else {
 		app.Eligibility = []countrypack.TaxDecision{}
 	}
@@ -613,7 +631,7 @@ func (s *Service) loadForChecker(ctx context.Context, tx pgx.Tx, actor auth.Prin
 
 func (s *Service) validateEntryProfile(app Application, now time.Time) error {
 	if app.Purpose == purposeLight {
-		if err := lightEligibility(app, s.pack, now); err != nil {
+		if err := lightEligibility(app, s.pack, now, s.evalOptions()...); err != nil {
 			return refuse(app.Reference, app.Office, err)
 		}
 	}
@@ -647,7 +665,7 @@ func (s *Service) validateSubmitRequest(app Application, req SubmitRequest, now 
 				Pointer: selectionPointer, Reason: reasonNotAllowed, Detail: "type selections are only allowed on full registration",
 			}}))
 		}
-		_, _, selectionIssues := party.ValidateTaxChoices(app.Profile, app.Selections, s.pack, now.Format(time.DateOnly), true)
+		_, _, selectionIssues := party.ValidateTaxChoices(app.Profile, app.Selections, s.pack, now.Format(time.DateOnly), true, s.evalOptions()...)
 		if len(selectionIssues) > 0 {
 			return refuse(app.Reference, app.Office, validationError(issueList(selectionIssues)))
 		}
@@ -1200,7 +1218,7 @@ func (s *Service) validateReviseRequest(app Application, req ReviseRequest, toda
 				Pointer: selectionPointer, Reason: reasonNotAllowed, Detail: "type selections are only allowed on full registration",
 			}}))
 		}
-		normalized, _, selectionIssues := party.ValidateTaxChoices(profile, choices, s.pack, today, true)
+		normalized, _, selectionIssues := party.ValidateTaxChoices(profile, choices, s.pack, today, true, s.evalOptions()...)
 		if len(selectionIssues) > 0 {
 			return "", party.Profile{}, nil, refuse(app.Reference, app.Office, validationError(issueList(selectionIssues)))
 		}
@@ -1431,7 +1449,7 @@ func (s *Service) recheckAmendmentSelections(ctx context.Context, tx pgx.Tx, app
 	if err != nil {
 		return err
 	}
-	issues := party.RecheckTaxChoices(app.Profile, selections, s.pack, today)
+	issues := party.RecheckTaxChoices(app.Profile, selections, s.pack, today, s.evalOptions()...)
 	if len(issues) > 0 {
 		return refuse(app.Reference, app.Office, validationError(issueList(issues)))
 	}
@@ -1442,7 +1460,7 @@ func (s *Service) onboardingTypeChoices(app Application, now time.Time) ([]count
 	if !app.acceptsSelections() || len(app.Selections) == 0 {
 		return nil, nil
 	}
-	normalized, _, issues := party.ValidateTaxChoices(app.Profile, app.Selections, s.pack, now.Format("2006-01-02"), true)
+	normalized, _, issues := party.ValidateTaxChoices(app.Profile, app.Selections, s.pack, now.Format("2006-01-02"), true, s.evalOptions()...)
 	if len(issues) > 0 {
 		return nil, refuse(app.Reference, app.Office, validationError(issueList(issues)))
 	}
@@ -1783,7 +1801,7 @@ func (s *Service) validateLaterTypeRequest(ctx context.Context, tx pgx.Tx, party
 	if !found {
 		return nil, fmt.Errorf("party profile missing for %s", partyInfo.Reference)
 	}
-	normalized, _, selectionIssues := party.ValidateTaxChoices(profile, *req.Selections, s.pack, today, false)
+	normalized, _, selectionIssues := party.ValidateTaxChoices(profile, *req.Selections, s.pack, today, false, s.evalOptions()...)
 	if len(selectionIssues) > 0 {
 		return nil, refuse(partyInfo.Reference, partyInfo.Office, validationError(issueList(selectionIssues)))
 	}
@@ -1989,7 +2007,7 @@ func (s *Service) EvaluateApplicationSelections(ctx context.Context, actor auth.
 			return s.recordReadDenied(ctx, tx, actor, app.Office, requestID,
 				audit.PurposeReadDetail, refusalTargetSelection, "validation_failed")
 		}
-		decisions := party.EvaluateTaxChoices(app.Profile, normalized, s.pack, today, true)
+		decisions := party.EvaluateTaxChoices(app.Profile, normalized, s.pack, today, true, s.evalOptions()...)
 		if err := s.recordRead(ctx, tx, actor, app.Office, requestID,
 			audit.PurposeReadDetail, refusalTargetSelection, app.Reference, "tax_choice_evaluation"); err != nil {
 			return err
@@ -2068,7 +2086,7 @@ func (s *Service) EvaluateTaxChoices(ctx context.Context, actor auth.Principal, 
 			return s.recordReadDenied(ctx, tx, actor, partyInfo.Office, requestID,
 				audit.PurposeReadDetail, refusalTargetSelection, "validation_failed")
 		}
-		decisions := party.EvaluateTaxChoices(profile, normalized, s.pack, today, false)
+		decisions := party.EvaluateTaxChoices(profile, normalized, s.pack, today, false, s.evalOptions()...)
 		if err := s.recordRead(ctx, tx, actor, partyInfo.Office, requestID,
 			audit.PurposeReadDetail, refusalTargetSelection, partyInfo.Reference, "tax_choice_evaluation"); err != nil {
 			return err

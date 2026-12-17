@@ -108,19 +108,19 @@ func prepareTaxChoices(choices []countrypack.TaxChoice, pack *countrypack.Pack, 
 
 // EvaluateTaxChoices returns the safe explainable decision for each prepared
 // choice against profile.
-func EvaluateTaxChoices(profile Profile, choices []countrypack.TaxChoice, pack *countrypack.Pack, today string, initial bool) []countrypack.TaxDecision {
-	return pack.EvaluateTaxChoices(choices, TaxChoiceFacts(profile, today, initial, false))
+func EvaluateTaxChoices(profile Profile, choices []countrypack.TaxChoice, pack *countrypack.Pack, today string, initial bool, opts ...countrypack.EvalOption) []countrypack.TaxDecision {
+	return pack.EvaluateTaxChoices(choices, TaxChoiceFacts(profile, today, initial, false), opts...)
 }
 
 // ValidateTaxChoices checks a batch together and returns the normalised batch,
 // every decision and per-choice validation issues. One invalid choice rejects
 // the whole batch through the returned issues.
-func ValidateTaxChoices(profile Profile, choices []countrypack.TaxChoice, pack *countrypack.Pack, today string, initial bool) ([]countrypack.TaxChoice, []countrypack.TaxDecision, []FieldIssue) {
+func ValidateTaxChoices(profile Profile, choices []countrypack.TaxChoice, pack *countrypack.Pack, today string, initial bool, opts ...countrypack.EvalOption) ([]countrypack.TaxChoice, []countrypack.TaxDecision, []FieldIssue) {
 	normalized, bad, issues := prepareTaxChoices(choices, pack, initial, today)
 	facts := TaxChoiceFacts(profile, today, initial, false)
 	decisions := make([]countrypack.TaxDecision, 0, len(normalized))
 	for i, choice := range normalized {
-		decision := pack.EvaluateTaxChoice(choice, facts)
+		decision := pack.EvaluateTaxChoice(choice, facts, opts...)
 		decisions = append(decisions, decision)
 		if bad[i] {
 			continue
@@ -147,14 +147,14 @@ func ValidateTaxChoices(profile Profile, choices []countrypack.TaxChoice, pack *
 // RecheckTaxChoices re-evaluates existing selections against an amended
 // profile without reapplying their original start date. Any invalidated
 // selection blocks the amendment.
-func RecheckTaxChoices(profile Profile, choices []countrypack.TaxChoice, pack *countrypack.Pack, today string) []FieldIssue {
+func RecheckTaxChoices(profile Profile, choices []countrypack.TaxChoice, pack *countrypack.Pack, today string, opts ...countrypack.EvalOption) []FieldIssue {
 	if len(choices) == 0 {
 		return []FieldIssue{}
 	}
 	facts := TaxChoiceFacts(profile, today, true, true)
 	issues := issueList{}
 	for _, choice := range choices {
-		decision := pack.EvaluateTaxChoice(choice, facts)
+		decision := pack.EvaluateTaxChoice(choice, facts, opts...)
 		if decision.Outcome == countrypack.TaxOutcomeRefused {
 			issues = append(issues, FieldIssue{
 				Pointer: "/profile",

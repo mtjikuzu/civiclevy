@@ -38,22 +38,30 @@ const (
 	domesticSelection   = "domestic_selection"
 )
 
-func hasTradeIntent(p party.Profile) bool {
-	return (p.ImportIntent != nil && *p.ImportIntent) || (p.ExportIntent != nil && *p.ExportIntent)
+func hasEligibilityReason(reasons []string, want string) bool {
+	for _, reason := range reasons {
+		if reason == want {
+			return true
+		}
+	}
+	return false
 }
 
-func lightEligibility(app Application, pack *countrypack.Pack, start time.Time) error {
+func lightEligibility(app Application, pack *countrypack.Pack, start time.Time, opts ...countrypack.EvalOption) error {
 	today := start.Format(time.DateOnly)
 	if today < pack.ValidFrom || today > pack.ValidUntil {
 		return ErrStateConflict
 	}
 	p := app.Profile
 	var issues issueList
-	if !hasTradeIntent(p) {
-		issues.add("/profile/import_intent", tradeIntentRequired, "declare import or export intent")
-	}
-	if p.EconomicActivity == nil || !*p.EconomicActivity {
-		issues.add("/profile/economic_activity", "activity_required", "a trading pass requires economic activity")
+	outcome, reasons := pack.CustomsEligibility(party.TaxChoiceFacts(p, today, true, true), opts...)
+	if outcome != countrypack.TaxOutcomeDirectlyEligible {
+		if !hasEligibilityReason(reasons, countrypack.ReasonTradeIntent) {
+			issues.add("/profile/import_intent", tradeIntentRequired, "declare import or export intent")
+		}
+		if !hasEligibilityReason(reasons, countrypack.ReasonEconomicActivity) {
+			issues.add("/profile/economic_activity", "activity_required", "a trading pass requires economic activity")
+		}
 	}
 	if id := p.Identity; id != nil && id.DocumentExpiry != nil {
 		if *id.DocumentExpiry < start.AddDate(0, 0, pack.Pass.ValidDays-1).Format(time.DateOnly) {

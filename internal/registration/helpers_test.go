@@ -154,6 +154,12 @@ func newTestServerWith(t *testing.T, opts ...Option) *testServer {
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}
+	return newTestServerWithPack(t, pack, opts...)
+}
+
+func newTestServerWithPack(t *testing.T, pack *countrypack.Pack, opts ...Option) *testServer {
+	t.Helper()
+	c := clock.NewFixedClock(fixedInstant)
 	st := storetest.New(t)
 	writer := audit.NewWriter(c)
 	partySvc := party.NewService(st, pack, writer, c)

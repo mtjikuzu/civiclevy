@@ -228,7 +228,7 @@ func (s *Service) typeChoiceEligibilityIssues(ctx context.Context, tx pgx.Tx, re
 	choices := []countrypack.TaxChoice{{
 		Type: reg.Type, RequestedStart: reg.RequestedStart, Voluntary: reg.Voluntary,
 	}}
-	return party.RecheckTaxChoices(profile, choices, s.pack, day), nil
+	return party.RecheckTaxChoices(profile, choices, s.pack, day, s.evalOptions()...), nil
 }
 
 func effectiveStartForApproval(requestedStart, today string) string {

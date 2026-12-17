@@ -1,11 +1,14 @@
 // Package celguard compiles named boolean CEL guards over a pack's declared
-// inputs. Guards are type-checked when a pack loads and are not evaluated here.
+// inputs. Guards are type-checked when a pack loads and are evaluated without
+// I/O under a per-evaluation cost limit.
 package celguard
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/google/cel-go/cel"
+	"github.com/google/cel-go/interpreter"
 )
 
 // Input declares one named input in a pack's guard input schema. Type is a
@@ -23,6 +26,37 @@ type Guard struct {
 
 	ast     *cel.Ast
 	program cel.Program
+	env     *cel.Env
+}
+
+// Result is the outcome of evaluating one guard, including the actual cost
+// reported by the runtime in abstract cost units.
+type Result struct {
+	Name   string
+	Passed bool
+	Cost   uint64
+}
+
+// ErrCostLimit is wrapped by CostLimitError when a guard evaluation stops
+// because the accumulated cost would exceed the caller's budget.
+var ErrCostLimit = errors.New("guard cost limit exceeded")
+
+// CostLimitError reports that guard evaluation stopped at the supplied cost
+// limit. Guard names the guard whose evaluation crossed the limit.
+type CostLimitError struct {
+	Guard string
+	Limit uint64
+	Used  uint64
+}
+
+// Error implements the error interface.
+func (e *CostLimitError) Error() string {
+	return fmt.Sprintf("guard %q: %v (%d of %d units)", e.Guard, ErrCostLimit, e.Used, e.Limit)
+}
+
+// Unwrap exposes ErrCostLimit for errors.Is checks.
+func (e *CostLimitError) Unwrap() error {
+	return ErrCostLimit
 }
 
 // Checked returns the type-checked CEL AST. It is nil for an uncompiled guard.
@@ -69,7 +103,7 @@ func Compile(inputs []Input, guards []Guard) ([]Guard, error) {
 		if ast.OutputType() != cel.BoolType {
 			return nil, fmt.Errorf("guard %q: expression type %s is not bool", g.Name, ast.OutputType())
 		}
-		program, err := env.Program(ast)
+		program, err := env.Program(ast, cel.CostTracking(nil))
 		if err != nil {
 			return nil, fmt.Errorf("guard %q: compile program: %w", g.Name, err)
 		}
@@ -78,9 +112,67 @@ func Compile(inputs []Input, guards []Guard) ([]Guard, error) {
 			Expression: g.Expression,
 			ast:        ast,
 			program:    program,
+			env:        env,
 		})
 	}
 	return compiled, nil
+}
+
+// Evaluate evaluates one compiled guard against vars using at most budget
+// cost units. It stops as soon as the guard's runtime cost exceeds budget.
+func (g Guard) Evaluate(vars map[string]any, budget uint64) (Result, error) {
+	if g.ast == nil || g.env == nil {
+		return Result{}, fmt.Errorf("guard %q: not compiled", g.Name)
+	}
+	program, err := g.env.Program(g.ast, cel.CostTracking(nil), cel.CostLimit(budget))
+	if err != nil {
+		return Result{}, fmt.Errorf("guard %q: compile program: %w", g.Name, err)
+	}
+	out, details, err := program.Eval(vars)
+	if err != nil {
+		var cancelled interpreter.EvalCancelledError
+		if errors.As(err, &cancelled) && cancelled.Cause == interpreter.CostLimitExceeded {
+			used := budget + 1
+			if details != nil && details.ActualCost() != nil {
+				used = *details.ActualCost()
+			}
+			return Result{}, &CostLimitError{Guard: g.Name, Limit: budget, Used: used}
+		}
+		return Result{}, fmt.Errorf("guard %q: evaluate: %w", g.Name, err)
+	}
+	if details == nil || details.ActualCost() == nil {
+		return Result{}, fmt.Errorf("guard %q: cost was not reported", g.Name)
+	}
+	if out == nil {
+		return Result{}, fmt.Errorf("guard %q: result is missing", g.Name)
+	}
+	passed, ok := out.Value().(bool)
+	if !ok {
+		return Result{}, fmt.Errorf("guard %q: result is not bool", g.Name)
+	}
+	return Result{Name: g.Name, Passed: passed, Cost: *details.ActualCost()}, nil
+}
+
+// Evaluate evaluates guards in order against vars and stops immediately when
+// the accumulated cost exceeds budget. Each evaluated guard reports its cost.
+func Evaluate(guards []Guard, vars map[string]any, budget uint64) ([]Result, error) {
+	results := make([]Result, 0, len(guards))
+	var used uint64
+	for _, g := range guards {
+		remaining := budget - used
+		result, err := g.Evaluate(vars, remaining)
+		if err != nil {
+			var limit *CostLimitError
+			if errors.As(err, &limit) {
+				limit.Limit = budget
+				limit.Used = used + limit.Used
+			}
+			return results, err
+		}
+		used += result.Cost
+		results = append(results, result)
+	}
+	return results, nil
 }
 
 func variableOptions(inputs []Input) ([]cel.EnvOption, error) {
