@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
@@ -188,8 +189,26 @@ func (s *Service) typeEligibilityIssues(ctx context.Context, tx pgx.Tx, reg Type
 	if !found {
 		return nil, domain.ErrConflict
 	}
-	if taxpayer.Status != "active" {
-		return []party.FieldIssue{{Pointer: "/taxpayer", Reason: "inactive", Detail: "taxpayer is not active"}}, nil
+	if taxpayer.Status != TaxpayerStatusActive {
+		return []party.FieldIssue{{Pointer: pointerTaxpayer, Reason: "inactive", Detail: "taxpayer is not active"}}, nil
+	}
+	history, err := audit.ReadHistory(ctx, tx, taxpayer.Reference)
+	if err != nil {
+		return nil, err
+	}
+	if parentStateAsOf(history, day, taxpayer.Status) != TaxpayerStatusActive {
+		return []party.FieldIssue{{Pointer: pointerTaxpayer, Reason: "inactive", Detail: "parent restriction is in force"}}, nil
+	}
+	return s.typeChoiceEligibilityIssues(ctx, tx, reg, day)
+}
+
+func (s *Service) typeChoiceEligibilityIssues(ctx context.Context, tx pgx.Tx, reg TypeRegistration, day string) ([]party.FieldIssue, error) {
+	taxpayer, found, err := loadTaxpayerByReference(ctx, tx, reg.Taxpayer)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, domain.ErrConflict
 	}
 	partyInfo, found, err := loadPartyByReference(ctx, tx, taxpayer.Party, false)
 	if err != nil {
@@ -458,7 +477,7 @@ func (s *Service) activateTypeRegistrationTx(ctx context.Context, tx pgx.Tx, reg
 	eligibility, err := s.typeEligibilityIssues(ctx, tx, *reg, day)
 	if err != nil {
 		if errors.Is(err, domain.ErrConflict) {
-			eligibility = []party.FieldIssue{{Pointer: "/taxpayer", Reason: reasonMissing, Detail: "taxpayer or party is missing"}}
+			eligibility = []party.FieldIssue{{Pointer: pointerTaxpayer, Reason: reasonMissing, Detail: "taxpayer or party is missing"}}
 		} else {
 			return false, err
 		}
@@ -492,6 +511,10 @@ func (s *Service) activateTypeRegistrationTx(ctx context.Context, tx pgx.Tx, reg
 	if err := s.writeHistory(ctx, tx, reg.Reference, reg.Revision, event.Action,
 		actor, office, event.PreviousState, event.NextState, event.ChangedFields,
 		"", taxTypeRegistrationPurpose, channel, requestID); err != nil {
+		return false, err
+	}
+	if err := s.recordTaxpayerActivity(ctx, tx, reg.Taxpayer, ActivityTypeActivation,
+		day, reg.Reference, actor, office, now, requestID); err != nil {
 		return false, err
 	}
 	reg.State = TypeRegistrationStateActive
@@ -587,16 +610,46 @@ func (s *Service) membershipAsOfCore(ctx context.Context, tx pgx.Tx, actor auth.
 	if err != nil {
 		return nil, err
 	}
-	for i := range registrations {
-		if err := hydrateTypeRegistration(ctx, tx, &registrations[i]); err != nil {
-			return nil, err
-		}
-		registrations[i].State = membershipStateAsOf(registrations[i], day)
+	taxpayerHistory, err := audit.ReadHistory(ctx, tx, taxpayer.Reference)
+	if err != nil {
+		return nil, err
+	}
+	parentState := parentStateAsOf(taxpayerHistory, day, taxpayer.Status)
+	if err := s.enrichDatedMemberships(ctx, tx, registrations, parentState, day); err != nil {
+		return nil, err
 	}
 	if err := s.audit.ProtectedRead(ctx, tx, actor.ID, partyInfo.Office, requestID, partyInfo.Reference, membershipReadAuditReason); err != nil {
 		return nil, err
 	}
 	return registrations, nil
+}
+
+func (s *Service) enrichDatedMemberships(ctx context.Context, tx pgx.Tx, registrations []TypeRegistration,
+	parentState, day string) error {
+	for i := range registrations {
+		if err := hydrateTypeRegistration(ctx, tx, &registrations[i]); err != nil {
+			return err
+		}
+		registrations[i].State = membershipStateAsOf(registrations[i], day)
+		registrations[i].ParentState = parentState
+		allowed, reason := DeriveEffectivePermission(parentState, registrations[i].State)
+		if allowed {
+			issues, err := s.typeChoiceEligibilityIssues(ctx, tx, registrations[i], day)
+			if err != nil {
+				return err
+			}
+			if len(issues) > 0 {
+				allowed = false
+				reason = RestrictionIneligible
+			}
+		}
+		registrations[i].EffectiveReason = reason
+		registrations[i].EffectiveState = "restricted"
+		if allowed {
+			registrations[i].EffectiveState = TypeRegistrationStateActive
+		}
+	}
+	return nil
 }
 
 // ListDatedMemberships is an alias for MembershipAsOf.
@@ -625,43 +678,11 @@ func (s *Service) authorizeDueWork(actor auth.Principal) error {
 	return domain.ErrForbidden
 }
 
-// RunDueWork completes every approved type registration whose effective start
-// has arrived on the requested day (default today). It is safe to run
-// repeatedly and concurrently: already-active rows are never selected and
-// each transition is state-guarded.
+// RunDueWork completes due type registrations and checks dormancy on the
+// requested day (default today). It is the repeatable daily-work entry point
+// and guards against parallel mutating runs.
 func (s *Service) RunDueWork(ctx context.Context, actor auth.Principal, requestID string, req DueWorkRequest) (DueWorkResult, error) {
-	now := s.clock.Now().UTC()
-	var out DueWorkResult
-	var outcomeErr error
-	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		result, err := s.runDueWorkCore(ctx, tx, actor, requestID, req, now)
-		if err == nil {
-			out = result
-			return nil
-		}
-		var ref refusal
-		if !errors.As(err, &ref) {
-			return err
-		}
-		if !ref.skipAudit {
-			office := ref.office
-			if office == "" {
-				office = refusalOffice(actor)
-			}
-			if auditErr := s.audit.Refusal(ctx, tx, actor.ID, office, requestID, ref.target, refusalReason(ref.cause)); auditErr != nil {
-				return auditErr
-			}
-		}
-		outcomeErr = ref.cause
-		return nil
-	})
-	if err != nil {
-		return DueWorkResult{}, err
-	}
-	if outcomeErr != nil {
-		return DueWorkResult{}, outcomeErr
-	}
-	return out, nil
+	return s.runDailyWork(ctx, actor, requestID, req, s.clock.Now().UTC())
 }
 
 // DueWork is an alias for RunDueWork.
@@ -676,56 +697,6 @@ func dueWorkDay(req DueWorkRequest, now time.Time) string {
 		}
 	}
 	return now.Format("2006-01-02")
-}
-
-func (s *Service) runDueWorkCore(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string,
-	req DueWorkRequest, now time.Time) (DueWorkResult, error) {
-	if err := s.authorizeDueWork(actor); err != nil {
-		return DueWorkResult{}, refuse(refusalTargetDueWork, refusalOffice(actor), err)
-	}
-	day := dueWorkDay(req, now)
-	if !validDay(day) {
-		return DueWorkResult{}, refuse(refusalTargetDueWork, refusalOffice(actor),
-			validationError(issueList{{Pointer: datePointer, Reason: reasonInvalidDate, Detail: detailInvalidDate}}))
-	}
-	due, err := loadDueApprovedRegistrations(ctx, tx, day)
-	if err != nil {
-		return DueWorkResult{}, err
-	}
-	result := DueWorkResult{
-		Date: day, Day: day,
-		Activated: []TypeRegistration{}, Completed: []TypeRegistration{},
-	}
-	for i := range due {
-		reg := due[i]
-		partyInfo, found, err := s.partyForTypeRegistration(ctx, tx, reg)
-		if err != nil {
-			return DueWorkResult{}, err
-		}
-		office := fallbackOffice
-		if found {
-			office = partyInfo.Office
-		}
-		activated, err := s.activateTypeRegistrationTx(ctx, tx, &reg, actor.ID, office,
-			channelService, day, now, requestID)
-		if err != nil {
-			if errors.Is(err, ErrStateConflict) {
-				continue
-			}
-			return DueWorkResult{}, err
-		}
-		if !activated {
-			result.BlockedCount++
-			continue
-		}
-		if err := hydrateTypeRegistration(ctx, tx, &reg); err != nil {
-			return DueWorkResult{}, err
-		}
-		result.Activated = append(result.Activated, reg)
-	}
-	result.ActivatedCount = len(result.Activated)
-	result.Completed = result.Activated
-	return result, nil
 }
 
 func (s *Service) partyForTypeRegistration(ctx context.Context, tx pgx.Tx, reg TypeRegistration) (partyRecord, bool, error) {
@@ -812,7 +783,8 @@ func parseTypeStatusEvidence(req TypeStatusProposalRequest, proposed, today stri
 	if req.EventDate != nil {
 		eventDate = strings.TrimSpace(*req.EventDate)
 	}
-	required := proposed == TypeStatusProposalReactivate || proposed == TypeStatusProposalClose
+	required := proposed == TypeStatusProposalReactivate || proposed == TypeStatusProposalClose ||
+		proposed == TaxpayerStatusDeregistered || proposed == TaxpayerStatusDeceased
 	if required && strings.TrimSpace(supporting) == "" {
 		issues.add("/supporting_reference", reasonMissing, "supporting reference is required")
 	}
@@ -1054,6 +1026,12 @@ func (s *Service) applyTypeStatusApproval(ctx context.Context, tx pgx.Tx, actor 
 	if err := s.recordTypeDecision(ctx, tx, data.reg, data.partyInfo.Office,
 		typeStatusDecisionAction(statusReq.ProposedState), actor.ID, reason, now); err != nil {
 		return TypeRegistration{}, err
+	}
+	if statusReq.ProposedState == TypeStatusProposalReactivate {
+		if err := s.recordTaxpayerActivity(ctx, tx, data.reg.Taxpayer, ActivityTypeReactivation,
+			today, data.reg.Reference, actor.ID, data.partyInfo.Office, now, requestID); err != nil {
+			return TypeRegistration{}, err
+		}
 	}
 	data.reg.State = event.NextState
 	if statusReq.ProposedState == TypeStatusProposalClose {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -98,6 +99,7 @@ type Service struct {
 	audit     *audit.Writer
 	clock     clock.Clock
 	gate      CheckGate
+	dailyMu   sync.Mutex
 }
 
 // NewService builds the registration service from its dependencies.
@@ -573,6 +575,9 @@ func (s *Service) amendmentSubmissionGate(ctx context.Context, tx pgx.Tx, actor 
 		return "", nil, refuse(app.Reference, app.Office, validationError(issueList{{
 			Pointer: pointerKind, Reason: reasonNotAllowed, Detail: kindImmutableDetail,
 		}}))
+	}
+	if err := requireActiveTaxpayerForAmendment(ctx, tx, target.Reference); err != nil {
+		return "", nil, refuse(app.Reference, app.Office, err)
 	}
 	if target.Revision != app.PriorPartyRevision {
 		return "", nil, refuse(app.Reference, app.Office, ErrProfileSuperseded)
@@ -1171,6 +1176,9 @@ func (s *Service) validateAmendmentApproval(ctx context.Context, tx pgx.Tx, app 
 			Pointer: pointerKind, Reason: reasonNotAllowed, Detail: kindImmutableDetail,
 		}}))
 	}
+	if err := requireActiveTaxpayerForAmendment(ctx, tx, target.Reference); err != nil {
+		return refuse(app.Reference, app.Office, err)
+	}
 	if target.Revision != app.PriorPartyRevision {
 		return refuse(app.Reference, app.Office, ErrProfileSuperseded)
 	}
@@ -1190,6 +1198,14 @@ func (s *Service) validateAmendmentRevise(ctx context.Context, tx pgx.Tx, app Ap
 	}
 	if !found {
 		return refuse(app.Reference, app.Office, domain.ErrConflict)
+	}
+	if target.Kind != app.Kind {
+		return refuse(app.Reference, app.Office, validationError(issueList{{
+			Pointer: pointerKind, Reason: reasonNotAllowed, Detail: kindImmutableDetail,
+		}}))
+	}
+	if err := requireActiveTaxpayerForAmendment(ctx, tx, target.Reference); err != nil {
+		return refuse(app.Reference, app.Office, err)
 	}
 	proposed := app
 	proposed.Profile = profile
@@ -1221,6 +1237,10 @@ func (s *Service) onboardingTypeChoices(app Application, now time.Time) ([]count
 
 func (s *Service) carryOnboardingTypeRequests(ctx context.Context, tx pgx.Tx, app Application,
 	taxpayer TINRecord, requestedTypes []countrypack.TaxChoice, actor domain.PrincipalID, now time.Time, requestID string) error {
+	if err := s.recordTaxpayerActivity(ctx, tx, taxpayer.Reference, ActivityRegistration,
+		now.Format("2006-01-02"), app.Reference, actor, app.Office, now, requestID); err != nil {
+		return err
+	}
 	if len(requestedTypes) == 0 {
 		return nil
 	}
@@ -1328,6 +1348,9 @@ func (s *Service) lockAmendmentTarget(ctx context.Context, tx pgx.Tx, app Applic
 			Pointer: pointerKind, Reason: reasonNotAllowed, Detail: kindImmutableDetail,
 		}}))
 	}
+	if err := requireActiveTaxpayerForAmendment(ctx, tx, target.Reference); err != nil {
+		return partyRecord{}, TaxpayerSummary{}, refuse(app.Reference, app.Office, err)
+	}
 	if target.Revision != app.PriorPartyRevision {
 		return partyRecord{}, TaxpayerSummary{}, refuse(app.Reference, app.Office, ErrProfileSuperseded)
 	}
@@ -1384,6 +1407,9 @@ func (s *Service) completeAmendment(ctx context.Context, tx pgx.Tx, app Applicat
 	if err := s.writeHistory(ctx, tx, app.Reference, app.Revision, ActionCompleted, actor, app.Office, StateApproved, StateCompleted, []string{fieldState, "party_ref", "taxpayer_ref"}, "", purposeCompletion, channelService, requestID); err != nil {
 		return result{}, err
 	}
+	if err := s.recordAmendmentActivity(ctx, tx, priorProfile, app, taxpayer, actor, now, requestID); err != nil {
+		return result{}, err
+	}
 	if party.SegmentationInputsChanged(priorProfile, app.Profile) {
 		if err := s.persistSegmentation(ctx, tx, actor, app.Reference, app.Office, target.Reference,
 			target.Kind, app.Profile, nextRevision, false, now, requestID); err != nil {
@@ -1401,6 +1427,15 @@ func (s *Service) completeAmendment(ctx context.Context, tx pgx.Tx, app Applicat
 	app.CompletedAt = &now
 	app.UpdatedAt = now
 	return result{app: app}, nil
+}
+
+func (s *Service) recordAmendmentActivity(ctx context.Context, tx pgx.Tx, priorProfile party.Profile,
+	app Application, taxpayer TaxpayerSummary, actor domain.PrincipalID, now time.Time, requestID string) error {
+	if len(changedProfileFields(priorProfile, app.Profile)) == 0 {
+		return nil
+	}
+	return s.recordTaxpayerActivity(ctx, tx, taxpayer.Reference, ActivityProfileChange,
+		now.Format("2006-01-02"), app.Reference, actor, app.Office, now, requestID)
 }
 
 func typeRegistrationReference() string {

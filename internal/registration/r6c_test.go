@@ -326,7 +326,7 @@ func TestInterruptedApprovalRollsBackPartyTaxpayerTINAndBothHistoryEvents(t *tes
 
 	secondDraft := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000001", "Ada", "Lovelace"))
 	assertStatus(t, submitDraft(t, s, tokenOwner, secondDraft.Reference, 1, ""), http.StatusOK)
-	installTriggerFailure(t, s.store, "fail_completion_history", "history_record", "INSERT", ActionCompleted)
+	installTriggerFailure(t, s.store, "fail_completion_history", ActionCompleted)
 
 	interrupted := s.request(t, tokenCheckerA, http.MethodPost, approvePath(secondDraft.Reference),
 		approveBody(t, 1), "")

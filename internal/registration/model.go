@@ -76,6 +76,7 @@ const (
 	TypeStatusRequestPending       = "pending"
 	TypeStatusRequestApproved      = "approved"
 	TypeStatusRequestRejected      = "rejected"
+	TypeStatusRequestCancelled     = "cancelled"
 	TypeStatusProposalSuspended    = "suspended"
 	TypeStatusProposalReactivate   = "active"
 	TypeStatusProposalClose        = "closed"
@@ -90,9 +91,12 @@ const (
 	fieldHolds            = "holds"
 	fieldEffectiveStart   = "effective_start"
 	fieldEffectiveEnd     = "effective_end"
+	fieldEffectiveDate    = "effective_date"
+	fieldStatus           = "status"
 	fieldFrequency        = "frequency"
 	fieldFirstPeriodStart = "first_period_start"
 	pointerKind           = "/kind"
+	pointerTaxpayer       = "/taxpayer"
 	reasonMissing         = "missing"
 	reasonNotAllowed      = "not_allowed"
 	kindImmutableDetail   = "party kind cannot be changed by a profile amendment"
@@ -107,20 +111,25 @@ const (
 
 // Decision actions stored in the registration decision log.
 const (
-	DecisionSubmitted      = "submitted"
-	DecisionHeld           = "held"
-	DecisionReturned       = "returned"
-	DecisionRejected       = "rejected"
-	DecisionApproved       = "approved"
-	DecisionWithdrawn      = "withdrawn"
-	DecisionRevised        = "revised"
-	DecisionActivated      = "activated"
-	DecisionBlocked        = "activation_blocked"
-	DecisionStatusProposed = "status_proposed"
-	DecisionStatusRejected = "status_rejected"
-	DecisionSuspended      = "suspended"
-	DecisionReactivated    = "reactivated"
-	DecisionClosed         = "closed"
+	DecisionSubmitted       = "submitted"
+	DecisionHeld            = "held"
+	DecisionReturned        = "returned"
+	DecisionRejected        = "rejected"
+	DecisionApproved        = "approved"
+	DecisionWithdrawn       = "withdrawn"
+	DecisionRevised         = "revised"
+	DecisionActivated       = "activated"
+	DecisionBlocked         = "activation_blocked"
+	DecisionStatusProposed  = "status_proposed"
+	DecisionStatusRejected  = "status_rejected"
+	DecisionSuspended       = "suspended"
+	DecisionReactivated     = "reactivated"
+	DecisionClosed          = "closed"
+	DecisionDormant         = "dormant"
+	DecisionDeregistered    = "deregistered"
+	DecisionDeceased        = "deceased"
+	DecisionClosureBlocked  = "closure_blocked"
+	DecisionStatusCancelled = "status_cancelled"
 )
 
 // ErrStateConflict reports a command the application's current state refuses.
@@ -355,6 +364,9 @@ type TypeRegistration struct {
 	FirstPeriodStart  string               `json:"first_period_start,omitempty"`
 	CreatedAt         time.Time            `json:"created_at"`
 	UpdatedAt         time.Time            `json:"updated_at"`
+	ParentState       string               `json:"parent_state,omitempty"`
+	EffectiveState    string               `json:"effective_state,omitempty"`
+	EffectiveReason   string               `json:"effective_reason,omitempty"`
 	Contributors      []string             `json:"contributors,omitempty"`
 	History           []audit.HistoryEntry `json:"history,omitempty"`
 	Decisions         []Decision           `json:"decisions,omitempty"`
@@ -415,14 +427,52 @@ type DueWorkRequest struct {
 	EffectiveDate string `json:"effective_date,omitempty"`
 }
 
-// DueWorkResult reports the registrations activated by one due-work run.
+// DueWorkResult reports the work applied by one daily due-work run.
 type DueWorkResult struct {
-	Date           string             `json:"date"`
-	Day            string             `json:"day"`
-	Activated      []TypeRegistration `json:"activated"`
-	Completed      []TypeRegistration `json:"completed"`
-	ActivatedCount int                `json:"activated_count"`
-	BlockedCount   int                `json:"blocked_count"`
+	Date            string              `json:"date"`
+	Day             string              `json:"day"`
+	Activated       []TypeRegistration  `json:"activated"`
+	Completed       []TypeRegistration  `json:"completed"`
+	ActivatedCount  int                 `json:"activated_count"`
+	BlockedCount    int                 `json:"blocked_count"`
+	Dormant         []DormantTransition `json:"dormant"`
+	DormantCount    int                 `json:"dormant_count"`
+	Exceptions      []DormancyException `json:"exceptions"`
+	ExceptionCount  int                 `json:"exception_count"`
+	SkippedActivity int                 `json:"skipped_activity"`
+	SkippedPending  int                 `json:"skipped_pending"`
+	SkippedStale    int                 `json:"skipped_stale"`
+	AlreadyRunning  bool                `json:"already_running,omitempty"`
+	CatchUp         bool                `json:"catch_up,omitempty"`
+	PreviousRunDay  string              `json:"previous_run_day,omitempty"`
+	Order           []DailyWorkStep     `json:"order,omitempty"`
+}
+
+// DormantTransition reports one taxpayer Active to Dormant transition.
+type DormantTransition struct {
+	Taxpayer      string `json:"taxpayer"`
+	TIN           string `json:"tin,omitempty"`
+	PreviousState string `json:"previous_state"`
+	NextState     string `json:"next_state"`
+	ActivityDate  string `json:"activity_date"`
+	InactiveDays  int    `json:"inactive_days"`
+	EffectiveDate string `json:"effective_date"`
+	Revision      int    `json:"revision,omitempty"`
+}
+
+// DormancyException is an explicit review exception when activity history is missing.
+type DormancyException struct {
+	Taxpayer string `json:"taxpayer"`
+	Day      string `json:"day"`
+	Reason   string `json:"reason"`
+}
+
+// DailyWorkStep records the deterministic pack order of applied work.
+type DailyWorkStep struct {
+	Stage     string `json:"stage"`
+	Kind      string `json:"kind"`
+	Target    string `json:"target"`
+	Reference string `json:"reference,omitempty"`
 }
 
 // RequestTaxTypesRequest carries a later batch of tax type choices for an
