@@ -163,6 +163,7 @@ type VAT struct {
 	VoluntaryFrom string `json:"voluntaryFrom"`
 	DirectFrom    string `json:"directFrom"`
 	DueDay        int    `json:"dueDay"`
+	Frequency     string `json:"frequency,omitempty"`
 }
 
 // Taxes holds the tax catalogue and its shared horizon.

@@ -34,6 +34,27 @@ func NewHandler(svc *Service) http.Handler {
 	mux.HandleFunc("/api/v1/taxpayers/{tin}", h.handleLookup)
 	mux.HandleFunc("/api/v1/taxpayers/{tin}/tax-types", h.handleTaxTypes)
 	mux.HandleFunc("/api/v1/taxpayers/{tin}/tax-types/evaluate", h.handleEvaluateTaxChoices)
+	mux.HandleFunc("/api/v1/taxpayers/{tin}/tax-types/membership", h.handleMembership)
+	mux.HandleFunc("/api/v1/taxpayers/{tin}/membership", h.handleMembership)
+	mux.HandleFunc("/api/v1/taxpayers/{tin}/memberships", h.handleMembership)
+	mux.HandleFunc("/api/v1/taxpayers/{tin}/memberships/{date}", h.handleMembership)
+	mux.HandleFunc("/api/v1/taxpayers/{tin}/tax-types/{reference}/approve", h.handleTypeApprove)
+	mux.HandleFunc("/api/v1/taxpayers/{tin}/tax-types/{reference}/reject", h.handleTypeReject)
+	mux.HandleFunc("/api/v1/taxpayers/{tin}/tax-types/{reference}/withdraw", h.handleTypeWithdraw)
+	mux.HandleFunc("/api/v1/taxpayers/{tin}/tax-types/{reference}/cancel", h.handleTypeWithdraw)
+	mux.HandleFunc("/api/v1/taxpayers/{tin}/tax-types/{reference}/activate", h.handleTypeActivate)
+	mux.HandleFunc("/api/v1/type-registrations/{reference}/approve", h.handleTypeApprove)
+	mux.HandleFunc("/api/v1/type-registrations/{reference}/reject", h.handleTypeReject)
+	mux.HandleFunc("/api/v1/type-registrations/{reference}/withdraw", h.handleTypeWithdraw)
+	mux.HandleFunc("/api/v1/type-registrations/{reference}/cancel", h.handleTypeWithdraw)
+	mux.HandleFunc("/api/v1/type-registrations/{reference}/activate", h.handleTypeActivate)
+	for _, path := range []string{
+		"/api/v1/due-work", "/api/v1/due-work/run", "/api/v1/due-work/complete",
+		"/api/v1/registrations/due-work", "/api/v1/registrations/due-work/run", "/api/v1/registrations/due",
+		"/api/v1/taxpayers/due-work", "/api/v1/taxpayers/due-work/run", "/api/v1/taxpayers/due",
+	} {
+		mux.HandleFunc(path, h.handleDueWork)
+	}
 	mux.HandleFunc("/api/v1/profile", h.handleProfile)
 	mux.HandleFunc("/", h.handleNotFound)
 	return idempotency.New(svc.store).Handler(mux)
@@ -185,6 +206,15 @@ func (h handler) handleTaxTypes(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
+		if day := membershipDate(r); day != "" {
+			registrations, err := h.svc.MembershipAsOf(r.Context(), principal, api.RequestID(r.Context()), r.PathValue("tin"), day)
+			if err != nil {
+				writeError(w, r, err)
+				return
+			}
+			writeJSON(w, registrations)
+			return
+		}
 		registrations, err := h.svc.ListTypeRegistrations(r.Context(), principal, api.RequestID(r.Context()), r.PathValue("tin"))
 		if err != nil {
 			writeError(w, r, err)
@@ -205,6 +235,129 @@ func (h handler) handleTaxTypes(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeMethodNotAllowed(w, r, "GET, POST")
 	}
+}
+
+func (h handler) handleTypeApprove(w http.ResponseWriter, r *http.Request) {
+	principal, req, ok := decodeOptionalAction[ApproveRequest](w, r)
+	if !ok {
+		return
+	}
+	reg, err := h.svc.ApproveTypeRegistration(r.Context(), principal, api.RequestID(r.Context()),
+		r.PathValue("tin"), r.PathValue("reference"), req)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, reg)
+}
+
+func (h handler) handleTypeReject(w http.ResponseWriter, r *http.Request) {
+	principal, req, ok := decodeAction[ReasonRequest](w, r)
+	if !ok {
+		return
+	}
+	reg, err := h.svc.RejectTypeRegistration(r.Context(), principal, api.RequestID(r.Context()),
+		r.PathValue("tin"), r.PathValue("reference"), req)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, reg)
+}
+
+func (h handler) handleTypeWithdraw(w http.ResponseWriter, r *http.Request) {
+	principal, req, ok := decodeAction[ReasonRequest](w, r)
+	if !ok {
+		return
+	}
+	reg, err := h.svc.WithdrawTypeRegistration(r.Context(), principal, api.RequestID(r.Context()),
+		r.PathValue("tin"), r.PathValue("reference"), req)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, reg)
+}
+
+func (h handler) handleTypeActivate(w http.ResponseWriter, r *http.Request) {
+	principal, req, ok := decodeOptionalAction[ApproveRequest](w, r)
+	if !ok {
+		return
+	}
+	reg, err := h.svc.ActivateTypeRegistration(r.Context(), principal, api.RequestID(r.Context()),
+		r.PathValue("tin"), r.PathValue("reference"), req)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, reg)
+}
+
+func (h handler) handleMembership(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeMethodNotAllowed(w, r, http.MethodGet)
+		return
+	}
+	principal, ok := principalFrom(w, r)
+	if !ok {
+		return
+	}
+	day := membershipDate(r)
+	if day == "" {
+		day = r.PathValue("date")
+	}
+	registrations, err := h.svc.MembershipAsOf(r.Context(), principal, api.RequestID(r.Context()), r.PathValue("tin"), day)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, registrations)
+}
+
+func (h handler) handleDueWork(w http.ResponseWriter, r *http.Request) {
+	principal, req, ok := decodeOptionalAction[DueWorkRequest](w, r)
+	if !ok {
+		return
+	}
+	if req.Date == "" && req.Day == "" && req.AsOf == "" && req.On == "" && req.EffectiveDate == "" {
+		req.Date = membershipDate(r)
+	}
+	result, err := h.svc.RunDueWork(r.Context(), principal, api.RequestID(r.Context()), req)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, result)
+}
+
+func membershipDate(r *http.Request) string {
+	query := r.URL.Query()
+	for _, key := range []string{"date", "as_of", "asOf", "on", "day"} {
+		if value := query.Get(key); value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+func decodeOptionalAction[T any](w http.ResponseWriter, r *http.Request) (auth.Principal, T, bool) {
+	var req T
+	if r.Method != http.MethodPost {
+		writeMethodNotAllowed(w, r, http.MethodPost)
+		return auth.Principal{}, req, false
+	}
+	principal, ok := principalFrom(w, r)
+	if !ok {
+		return auth.Principal{}, req, false
+	}
+	if r.ContentLength == 0 {
+		return principal, req, true
+	}
+	if err := api.DecodeJSON(r, &req); err != nil {
+		writeError(w, r, err)
+		return auth.Principal{}, req, false
+	}
+	return principal, req, true
 }
 
 func (h handler) handleEvaluateTaxChoices(w http.ResponseWriter, r *http.Request) {

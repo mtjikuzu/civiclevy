@@ -1402,6 +1402,11 @@ func hydrateTypeRegistration(ctx context.Context, db store.DBTX, reg *TypeRegist
 		return err
 	}
 	reg.History = history
+	decisions, err := loadTypeRegistrationDecisions(ctx, db, reg.Reference)
+	if err != nil {
+		return err
+	}
+	reg.Decisions = decisions
 	return nil
 }
 
@@ -1473,7 +1478,7 @@ func (s *Service) authorizeTypeRequest(actor auth.Principal, partyInfo partyReco
 
 func typeRequestChannel(actor auth.Principal, partyInfo partyRecord) string {
 	if partyInfo.Owner != "" && actor.ID == domain.PrincipalID(partyInfo.Owner) {
-		return "self_service"
+		return channelSelfService
 	}
 	return channelStaff
 }
