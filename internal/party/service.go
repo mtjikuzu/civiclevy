@@ -3,7 +3,9 @@ package party
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -19,20 +21,24 @@ import (
 
 // Draft is a stored party application draft with its current snapshot.
 type Draft struct {
-	Reference   string               `json:"reference"`
-	Kind        string               `json:"kind"`
-	Purpose     string               `json:"purpose"`
-	State       string               `json:"state"`
-	Revision    int                  `json:"revision"`
-	Owner       string               `json:"owner,omitempty"`
-	Source      string               `json:"source"`
-	Maker       string               `json:"maker"`
-	Office      string               `json:"office"`
-	PackVersion string               `json:"pack_version"`
-	Profile     Profile              `json:"profile"`
-	CreatedAt   time.Time            `json:"created_at"`
-	UpdatedAt   time.Time            `json:"updated_at"`
-	History     []audit.HistoryEntry `json:"history,omitempty"`
+	Reference          string                    `json:"reference"`
+	Kind               string                    `json:"kind"`
+	Purpose            string                    `json:"purpose"`
+	State              string                    `json:"state"`
+	Revision           int                       `json:"revision"`
+	Owner              string                    `json:"owner,omitempty"`
+	SubjectParty       string                    `json:"subject_party,omitempty"`
+	PriorPartyRevision int                       `json:"prior_party_revision,omitempty"`
+	Source             string                    `json:"source"`
+	Maker              string                    `json:"maker"`
+	Office             string                    `json:"office"`
+	PackVersion        string                    `json:"pack_version"`
+	Profile            Profile                   `json:"profile"`
+	Selections         []countrypack.TaxChoice   `json:"selections"`
+	Eligibility        []countrypack.TaxDecision `json:"eligibility,omitempty"`
+	CreatedAt          time.Time                 `json:"created_at"`
+	UpdatedAt          time.Time                 `json:"updated_at"`
+	History            []audit.HistoryEntry      `json:"history,omitempty"`
 }
 
 // CompletenessResult names missing and invalid fields for a draft.
@@ -46,14 +52,21 @@ type CompletenessResult struct {
 }
 
 type createRequest struct {
-	Kind    *string       `json:"kind"`
-	Purpose *string       `json:"purpose"`
-	Profile *profileInput `json:"profile"`
+	Kind               *string                 `json:"kind"`
+	Purpose            *string                 `json:"purpose"`
+	SubjectParty       *string                 `json:"subject_party"`
+	Party              *string                 `json:"party"`
+	PartyRef           *string                 `json:"party_ref"`
+	Owner              *string                 `json:"owner"`
+	PriorPartyRevision *int                    `json:"prior_party_revision"`
+	Profile            *profileInput           `json:"profile"`
+	Selections         []countrypack.TaxChoice `json:"selections"`
 }
 
 type reviseRequest struct {
-	Revision *int          `json:"revision"`
-	Profile  *profileInput `json:"profile"`
+	Revision   *int                     `json:"revision"`
+	Profile    *profileInput            `json:"profile"`
+	Selections *[]countrypack.TaxChoice `json:"selections"`
 }
 
 // Service orchestrates party draft use cases inside store transactions.
@@ -89,13 +102,13 @@ func (s *Service) createAuthority(actor auth.Principal) (source, owner string, e
 		return "", "", domain.ErrForbidden
 	}
 	if actor.HasRole(auth.RoleApplicant) {
-		return "self_service", string(actor.ID), nil
+		return sourceSelfService, string(actor.ID), nil
 	}
 	if actor.HasRole(auth.RoleMaker) {
 		if !s.officeMatches(actor, string(actor.Office)) {
 			return "", "", domain.ErrForbidden
 		}
-		return "assisted", "", nil
+		return sourceAssisted, "", nil
 	}
 	return "", "", domain.ErrForbidden
 }
@@ -115,6 +128,10 @@ func refusalOffice(actor auth.Principal) string {
 }
 
 func refusalReason(err error) string {
+	var validation *ValidationError
+	if errors.As(err, &validation) {
+		return "validation_failed"
+	}
 	switch {
 	case errors.Is(err, domain.ErrForbidden):
 		return "forbidden"
@@ -127,13 +144,60 @@ func refusalReason(err error) string {
 	}
 }
 
+func isRefusal(err error) bool {
+	var validation *ValidationError
+	if errors.As(err, &validation) {
+		return true
+	}
+	return errors.Is(err, domain.ErrForbidden) || errors.Is(err, domain.ErrNotFound) ||
+		errors.Is(err, domain.ErrConflict) || errors.Is(err, domain.ErrInvalid)
+}
+
 func (s *Service) recordRefusal(ctx context.Context, actor auth.Principal, requestID, target, reason string) error {
 	return s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		return s.audit.Refusal(ctx, tx, actor.ID, refusalOffice(actor), requestID, target, reason)
 	})
 }
 
-// Create saves a new draft at revision one.
+func (s *Service) parseCreateRequest(req createRequest, today string) (string, string, Profile, []countrypack.TaxChoice, []countrypack.TaxDecision, error) {
+	issues := issueList{}
+	kind := choiceValue(req.Kind, "/kind", []string{kindIndividual, kindOrganisation}, &issues)
+	purpose := choiceValue(req.Purpose, "/purpose", []string{purposeFull, purposeLight, PurposeProfileAmendment}, &issues)
+	profile := Profile{}
+	if req.Profile == nil {
+		issues.add("/profile", "missing", "profile is required")
+	} else {
+		profile = req.Profile.toProfile(s.pack, &issues)
+		validateProfile(kind, ValidationPurpose(purpose), &profile, s.pack, today, &issues)
+	}
+	if purpose == PurposeProfileAmendment && req.Owner != nil {
+		issues.add("/owner", "not_allowed", "ownership transfer is not allowed")
+	}
+	if req.PriorPartyRevision != nil && *req.PriorPartyRevision < 1 {
+		issues.add("/prior_party_revision", "invalid", "prior party revision must be a positive integer")
+	}
+	selections, eligibility, selectionIssues := s.validateRequestSelections(purpose, profile, req.Selections, today)
+	issues = append(issues, selectionIssues...)
+	if len(issues) > 0 {
+		return kind, purpose, Profile{}, nil, nil, &ValidationError{Issues: []FieldIssue(issues)}
+	}
+	return kind, purpose, profile, selections, eligibility, nil
+}
+
+func (s *Service) validateRequestSelections(purpose string, profile Profile, choices []countrypack.TaxChoice, today string) ([]countrypack.TaxChoice, []countrypack.TaxDecision, []FieldIssue) {
+	if len(choices) == 0 {
+		return []countrypack.TaxChoice{}, []countrypack.TaxDecision{}, []FieldIssue{}
+	}
+	if purpose != purposeFull {
+		return nil, nil, []FieldIssue{{
+			Pointer: "/selections", Reason: "not_allowed", Detail: "type selections are only allowed on full registration",
+		}}
+	}
+	return ValidateTaxChoices(profile, choices, s.pack, today, true)
+}
+
+// Create saves a new draft at revision one. A profile amendment draft also
+// captures its target party and the approved profile revision it is based on.
 func (s *Service) Create(ctx context.Context, actor auth.Principal, requestID string, req createRequest) (Draft, error) {
 	source, owner, err := s.createAuthority(actor)
 	if err != nil {
@@ -143,25 +207,13 @@ func (s *Service) Create(ctx context.Context, actor auth.Principal, requestID st
 		return Draft{}, err
 	}
 	now := s.clock.Now().UTC()
-	today := now.Format("2006-01-02")
-	issues := issueList{}
-	kind := choiceValue(req.Kind, "/kind", []string{kindIndividual, kindOrganisation}, &issues)
-	purpose := choiceValue(req.Purpose, "/purpose", []string{purposeFull, purposeLight}, &issues)
-	profile := Profile{}
-	if req.Profile == nil {
-		issues.add("/profile", "missing", "profile is required")
-	} else {
-		profile = req.Profile.toProfile(s.pack, &issues)
-		validateProfile(kind, purpose, &profile, s.pack, today, &issues)
-	}
-	if len(issues) > 0 {
+	kind, purpose, profile, selections, eligibility, parseErr := s.parseCreateRequest(req, now.Format("2006-01-02"))
+	if parseErr != nil {
 		if auditErr := s.recordRefusal(ctx, actor, requestID, "new-party-draft", "validation_failed"); auditErr != nil {
 			return Draft{}, auditErr
 		}
-		return Draft{}, &ValidationError{Issues: []FieldIssue(issues)}
+		return Draft{}, parseErr
 	}
-
-	office := routeOffice(s.pack, profile, source, string(actor.Office))
 	draft := Draft{
 		Reference:   "draft-" + strings.ToLower(rand.Text()),
 		Kind:        kind,
@@ -171,13 +223,28 @@ func (s *Service) Create(ctx context.Context, actor auth.Principal, requestID st
 		Owner:       owner,
 		Source:      source,
 		Maker:       string(actor.ID),
-		Office:      office,
+		Office:      routeOffice(s.pack, profile, source, string(actor.Office)),
 		PackVersion: s.pack.Edition,
 		Profile:     profile,
+		Selections:  selections,
+		Eligibility: eligibility,
 		CreatedAt:   now,
 		UpdatedAt:   now,
 	}
+	var outcomeErr error
 	err = s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if purpose == PurposeProfileAmendment {
+			if err := s.prepareAmendmentDraft(ctx, tx, actor, source, req, &draft, now); err != nil {
+				if !isRefusal(err) {
+					return err
+				}
+				if auditErr := s.audit.Refusal(ctx, tx, actor.ID, refusalOffice(actor), requestID, "new-party-draft", refusalReason(err)); auditErr != nil {
+					return auditErr
+				}
+				outcomeErr = err
+				return nil
+			}
+		}
 		if err := insertDraft(ctx, tx, draft); err != nil {
 			return err
 		}
@@ -205,7 +272,43 @@ func (s *Service) Create(ctx context.Context, actor auth.Principal, requestID st
 	if err != nil {
 		return Draft{}, err
 	}
+	if outcomeErr != nil {
+		return Draft{}, outcomeErr
+	}
 	return draft, nil
+}
+
+func (s *Service) prepareAmendmentDraft(ctx context.Context, tx pgx.Tx, actor auth.Principal, source string, req createRequest, draft *Draft, now time.Time) error {
+	target, err := s.resolveAmendmentTarget(ctx, tx, actor, source, req)
+	if err != nil {
+		return err
+	}
+	if target.Kind != draft.Kind {
+		return &ValidationError{Issues: []FieldIssue{{
+			Pointer: "/kind", Reason: "not_allowed", Detail: "party kind cannot be changed by a profile amendment",
+		}}}
+	}
+	if req.PriorPartyRevision != nil && *req.PriorPartyRevision != target.Revision {
+		return domain.ErrConflict
+	}
+	base, found, err := loadAmendmentProfile(ctx, tx, target.Reference, target.Revision)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return fmt.Errorf("party profile missing for %s revision %d", target.Reference, target.Revision)
+	}
+	if issues := ValidateAmendmentProfile(base, draft.Profile); len(issues) > 0 {
+		return &ValidationError{Issues: issues}
+	}
+	if err := s.recheckAmendmentSelections(ctx, tx, target.Reference, draft.Profile, now); err != nil {
+		return err
+	}
+	draft.Office = target.Office
+	draft.SubjectParty = target.Reference
+	draft.PriorPartyRevision = target.Revision
+	draft.UpdatedAt = now
+	return nil
 }
 
 // Get reads a draft and its history, recording the protected read.
@@ -239,6 +342,11 @@ func (s *Service) Get(ctx context.Context, actor auth.Principal, requestID, refe
 			return err
 		}
 		d.History = entries
+		if len(d.Selections) > 0 {
+			d.Eligibility = EvaluateTaxChoices(d.Profile, d.Selections, s.pack, s.clock.Now().UTC().Format("2006-01-02"), true)
+		} else {
+			d.Eligibility = []countrypack.TaxDecision{}
+		}
 		out = d
 		return nil
 	})
@@ -283,7 +391,7 @@ func (s *Service) authorizeWrite(actor auth.Principal, d Draft) error {
 	return domain.ErrForbidden
 }
 
-func validateReviseRequest(req reviseRequest, d Draft, pack *countrypack.Pack, today string, out *issueList) (Profile, int) {
+func validateReviseRequest(req reviseRequest, d Draft, pack *countrypack.Pack, today string, out *issueList) (Profile, int, []countrypack.TaxChoice, []countrypack.TaxDecision) {
 	revision := 0
 	switch {
 	case req.Revision == nil:
@@ -298,9 +406,71 @@ func validateReviseRequest(req reviseRequest, d Draft, pack *countrypack.Pack, t
 		out.add("/profile", "missing", "profile is required")
 	} else {
 		profile = req.Profile.toProfile(pack, out)
-		validateProfile(d.Kind, d.Purpose, &profile, pack, today, out)
+		validateProfile(d.Kind, ValidationPurpose(d.Purpose), &profile, pack, today, out)
 	}
-	return profile, revision
+	selections := d.Selections
+	if req.Selections != nil {
+		selections = *req.Selections
+	}
+	if len(selections) == 0 {
+		return profile, revision, []countrypack.TaxChoice{}, []countrypack.TaxDecision{}
+	}
+	if d.Purpose != purposeFull {
+		out.add("/selections", "not_allowed", "type selections are only allowed on full registration")
+		return profile, revision, nil, nil
+	}
+	normalized, decisions, selectionIssues := ValidateTaxChoices(profile, selections, pack, today, true)
+	*out = append(*out, selectionIssues...)
+	return profile, revision, normalized, decisions
+}
+
+func (s *Service) checkAmendmentRevision(ctx context.Context, tx pgx.Tx, d Draft, profile Profile, today string) error {
+	base, found, err := loadAmendmentProfile(ctx, tx, d.SubjectParty, d.PriorPartyRevision)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return fmt.Errorf("party profile missing for %s revision %d", d.SubjectParty, d.PriorPartyRevision)
+	}
+	if issues := ValidateAmendmentProfile(base, profile); len(issues) > 0 {
+		return &ValidationError{Issues: issues}
+	}
+	selections, err := loadPartySelectionsForAmendment(ctx, tx, d.SubjectParty)
+	if err != nil {
+		return err
+	}
+	if issues := RecheckTaxChoices(profile, selections, s.pack, today); len(issues) > 0 {
+		return &ValidationError{Issues: issues}
+	}
+	return nil
+}
+
+func (s *Service) recheckAmendmentSelections(ctx context.Context, tx pgx.Tx, partyRef string, profile Profile, now time.Time) error {
+	selections, err := loadPartySelectionsForAmendment(ctx, tx, partyRef)
+	if err != nil {
+		return err
+	}
+	if issues := RecheckTaxChoices(profile, selections, s.pack, now.Format("2006-01-02")); len(issues) > 0 {
+		return &ValidationError{Issues: issues}
+	}
+	return nil
+}
+
+func (s *Service) reviseLoaded(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, d Draft, req reviseRequest, today string, now time.Time) (Draft, error) {
+	issues := issueList{}
+	profile, revision, selections, decisions := validateReviseRequest(req, d, s.pack, today, &issues)
+	if len(issues) > 0 {
+		return Draft{}, &ValidationError{Issues: []FieldIssue(issues)}
+	}
+	if revision != d.Revision {
+		return Draft{}, domain.ErrConflict
+	}
+	if d.Purpose == PurposeProfileAmendment {
+		if err := s.checkAmendmentRevision(ctx, tx, d, profile, today); err != nil {
+			return Draft{}, err
+		}
+	}
+	return s.writeRevision(ctx, tx, actor, requestID, d, profile, selections, decisions, now)
 }
 
 // Revise writes a new snapshot when the expected revision matches.
@@ -328,24 +498,18 @@ func (s *Service) Revise(ctx context.Context, actor auth.Principal, requestID, r
 			outcomeErr = authErr
 			return nil
 		}
-		issues := issueList{}
-		profile, revision := validateReviseRequest(req, d, s.pack, today, &issues)
-		if len(issues) > 0 {
-			if auditErr := s.audit.Refusal(ctx, tx, actor.ID, d.Office, requestID, d.Reference, "validation_failed"); auditErr != nil {
-				return auditErr
-			}
-			outcomeErr = &ValidationError{Issues: []FieldIssue(issues)}
+		updated, err = s.reviseLoaded(ctx, tx, actor, requestID, d, req, today, now)
+		if err == nil {
 			return nil
 		}
-		if revision != d.Revision {
-			if auditErr := s.audit.Refusal(ctx, tx, actor.ID, d.Office, requestID, d.Reference, "stale_revision"); auditErr != nil {
-				return auditErr
-			}
-			outcomeErr = domain.ErrConflict
-			return nil
+		if !isRefusal(err) {
+			return err
 		}
-		updated, err = s.writeRevision(ctx, tx, actor, requestID, d, profile, now)
-		return err
+		if auditErr := s.audit.Refusal(ctx, tx, actor.ID, d.Office, requestID, d.Reference, refusalReason(err)); auditErr != nil {
+			return auditErr
+		}
+		outcomeErr = err
+		return nil
 	})
 	if err != nil {
 		return Draft{}, err
@@ -356,10 +520,19 @@ func (s *Service) Revise(ctx context.Context, actor auth.Principal, requestID, r
 	return updated, nil
 }
 
-func (s *Service) writeRevision(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, d Draft, profile Profile, now time.Time) (Draft, error) {
+func (s *Service) writeRevision(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, d Draft, profile Profile, selections []countrypack.TaxChoice, decisions []countrypack.TaxDecision, now time.Time) (Draft, error) {
 	changed := changedProfileFields(d.Profile, profile)
+	if len(d.Selections) != len(selections) {
+		changed = append(changed, "selections")
+	} else {
+		oldJSON, _ := json.Marshal(d.Selections)
+		newJSON, _ := json.Marshal(selections)
+		if string(oldJSON) != string(newJSON) {
+			changed = append(changed, "selections")
+		}
+	}
 	next := d.Revision + 1
-	affected, err := updateDraftRevision(ctx, tx, d.Reference, d.Revision, next, now)
+	affected, err := updateDraftRevision(ctx, tx, d.Reference, d.Revision, next, selections, now)
 	if err != nil {
 		return Draft{}, err
 	}
@@ -390,6 +563,8 @@ func (s *Service) writeRevision(ctx context.Context, tx pgx.Tx, actor auth.Princ
 	}
 	d.Revision = next
 	d.Profile = profile
+	d.Selections = selections
+	d.Eligibility = decisions
 	d.UpdatedAt = now
 	return d, nil
 }

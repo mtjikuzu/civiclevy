@@ -34,6 +34,8 @@ const (
 	segmentDigits        = "digits"
 	segmentLetters       = "letters"
 	segmentAlnum         = "alnum"
+	sourceSelfService    = "self_service"
+	sourceAssisted       = "assisted"
 )
 
 // FieldIssue is one validation or completeness finding. Pointer is a JSON
@@ -308,7 +310,7 @@ func routeOffice(pack *countrypack.Pack, profile Profile, source, makerOffice st
 		}
 		return pack.Routing.Default
 	}
-	if source == "assisted" && makerOffice != "" {
+	if source == sourceAssisted && makerOffice != "" {
 		return makerOffice
 	}
 	return pack.Routing.Default

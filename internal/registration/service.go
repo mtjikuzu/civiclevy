@@ -26,6 +26,10 @@ const (
 	refusalTargetLookup      = "taxpayer-lookup"
 	refusalTargetProfile     = "own-profile"
 	refusalTargetQueue       = "review-queue"
+	refusalTargetSelection   = "tax-choice-evaluation"
+
+	purposeFull  = "full"
+	purposeLight = "light"
 
 	fallbackOffice = "unassigned"
 
@@ -36,6 +40,10 @@ const (
 	purposeRevision   = "registration_revision"
 	purposeCompletion = "registration_completion"
 	outcomeSuccess    = "success"
+
+	contextOnboarding = "onboarding"
+	contextLater      = "later"
+	selectionPointer  = "/selections"
 )
 
 // TINAllocation asks the taxpayer allocator for one permanent TIN inside a
@@ -376,6 +384,12 @@ func (s *Service) hydrate(ctx context.Context, actor auth.Principal, app *Applic
 		}
 		app.Candidates = candidates
 	}
+	today := s.clock.Now().UTC().Format("2006-01-02")
+	if len(app.Selections) > 0 {
+		app.Eligibility = party.EvaluateTaxChoices(app.Profile, app.Selections, s.pack, today, true)
+	} else {
+		app.Eligibility = []countrypack.TaxDecision{}
+	}
 	return nil
 }
 
@@ -437,6 +451,17 @@ func (s *Service) validateSubmitRequest(app Application, req SubmitRequest, pack
 	if blocked, cause := submissionComplete(app, pack, today); blocked {
 		return refuse(app.Reference, app.Office, cause)
 	}
+	if len(app.Selections) > 0 {
+		if app.Purpose != purposeFull {
+			return refuse(app.Reference, app.Office, validationError(issueList{{
+				Pointer: selectionPointer, Reason: reasonNotAllowed, Detail: "type selections are only allowed on full registration",
+			}}))
+		}
+		_, _, selectionIssues := party.ValidateTaxChoices(app.Profile, app.Selections, pack, today, true)
+		if len(selectionIssues) > 0 {
+			return refuse(app.Reference, app.Office, validationError(issueList(selectionIssues)))
+		}
+	}
 	return nil
 }
 
@@ -477,7 +502,13 @@ func (s *Service) submitCore(ctx context.Context, tx pgx.Tx, actor auth.Principa
 	if err != nil {
 		return result{}, refuse(app.Reference, app.Office, validationError(issueList{{Pointer: "/profile", Reason: "invalid", Detail: "profile has no complete identity"}}))
 	}
-	lineage, holds, err := s.reserveAndScreen(ctx, tx, actor, requestID, app, subject)
+	var lineage string
+	var holds []string
+	if app.Purpose == PurposeProfileAmendment {
+		lineage, holds, err = s.amendmentSubmissionGate(ctx, tx, actor, requestID, app, subject, today)
+	} else {
+		lineage, holds, err = s.reserveAndScreen(ctx, tx, actor, requestID, app, subject)
+	}
 	if err != nil {
 		return result{}, err
 	}
@@ -510,6 +541,63 @@ func (s *Service) submitCore(ctx context.Context, tx pgx.Tx, actor auth.Principa
 	app.SubmittedAt = &now
 	app.UpdatedAt = now
 	return result{app: app}, nil
+}
+
+func (s *Service) amendmentSubmissionGate(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, app Application, subject duplicate.Subject, today string) (string, []string, error) {
+	target, found, err := loadPartyByReference(ctx, tx, app.Party, false)
+	if err != nil {
+		return "", nil, err
+	}
+	if !found {
+		return "", nil, refuse(app.Reference, app.Office, domain.ErrConflict)
+	}
+	if target.Kind != app.Kind {
+		return "", nil, refuse(app.Reference, app.Office, validationError(issueList{{
+			Pointer: pointerKind, Reason: reasonNotAllowed, Detail: kindImmutableDetail,
+		}}))
+	}
+	if target.Revision != app.PriorPartyRevision {
+		return "", nil, refuse(app.Reference, app.Office, ErrProfileSuperseded)
+	}
+	if err := s.validateAmendmentIdentity(ctx, tx, app, app.Profile); err != nil {
+		return "", nil, err
+	}
+	if err := s.recheckAmendmentSelections(ctx, tx, app, target, today); err != nil {
+		return "", nil, err
+	}
+	lineage := app.Lineage
+	if lineage == "" {
+		lineage = app.Reference
+	}
+	screening, err := s.duplicate.ScreenTx(ctx, tx, duplicate.ScreeningCommand{
+		Application: app.Reference, Revision: app.Revision, Lineage: lineage,
+		ExcludeParty: app.Party, Subject: subject, Actor: actor.ID, Office: app.Office, RequestID: requestID,
+	})
+	if err != nil {
+		return "", nil, err
+	}
+	gate, err := s.evaluateChecks(ctx, tx, app, actor.ID, requestID)
+	if err != nil {
+		return "", nil, err
+	}
+	return lineage, holdsFromCandidates(screening.Candidates, gate), nil
+}
+
+func (s *Service) validateAmendmentIdentity(ctx context.Context, tx pgx.Tx, app Application, proposed party.Profile) error {
+	if app.Party == "" || app.PriorPartyRevision < 1 {
+		return refuse(app.Reference, app.Office, ErrStateConflict)
+	}
+	base, found, err := loadPartyProfile(ctx, tx, app.Party, app.PriorPartyRevision)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return fmt.Errorf("party profile missing for %s revision %d", app.Party, app.PriorPartyRevision)
+	}
+	if issues := party.ValidateAmendmentProfile(base, proposed); len(issues) > 0 {
+		return refuse(app.Reference, app.Office, &party.ValidationError{Issues: issues})
+	}
+	return nil
 }
 
 func (s *Service) reserveFailure(app Application, err error) error {
@@ -803,7 +891,7 @@ func (s *Service) reviewCore(ctx context.Context, tx pgx.Tx, actor auth.Principa
 	if !ok {
 		return result{}, refuse(app.Reference, app.Office, ErrStateConflict)
 	}
-	if toState == StateRejected {
+	if toState == StateRejected && app.Purpose != PurposeProfileAmendment {
 		if _, err := s.duplicate.RejectApplicationTx(ctx, tx, duplicate.TransitionCommand{
 			Application: app.Reference, Revision: app.Revision, Reason: reason,
 			Actor: actor.ID, Office: app.Office, RequestID: requestID,
@@ -847,7 +935,7 @@ func (s *Service) Revise(ctx context.Context, actor auth.Principal, requestID, r
 	})
 }
 
-func (s *Service) validateReviseRequest(app Application, req ReviseRequest, today string) (string, party.Profile, error) {
+func (s *Service) validateReviseRequest(app Application, req ReviseRequest, today string) (string, party.Profile, []countrypack.TaxChoice, error) {
 	issues := issueList{}
 	revision := parseRevisionValue(req.Revision, &issues)
 	var reason string
@@ -860,23 +948,42 @@ func (s *Service) validateReviseRequest(app Application, req ReviseRequest, toda
 		issues.add("/profile", "missing", "profile is required")
 	}
 	if len(issues) > 0 {
-		return "", party.Profile{}, refuse(app.Reference, app.Office, validationError(issues))
+		return "", party.Profile{}, nil, refuse(app.Reference, app.Office, validationError(issues))
 	}
 	if revision != app.Revision {
-		return "", party.Profile{}, refuse(app.Reference, app.Office, ErrStaleRevision)
+		return "", party.Profile{}, nil, refuse(app.Reference, app.Office, ErrStaleRevision)
 	}
 	if !reviseStateAllowed(app.State) {
-		return "", party.Profile{}, refuse(app.Reference, app.Office, ErrStateConflict)
+		return "", party.Profile{}, nil, refuse(app.Reference, app.Office, ErrStateConflict)
 	}
 	profile, parseIssues := party.ParseProfile(req.Profile, s.pack)
 	if len(parseIssues) > 0 {
-		return "", party.Profile{}, refuse(app.Reference, app.Office, &party.ValidationError{Issues: parseIssues})
+		return "", party.Profile{}, nil, refuse(app.Reference, app.Office, &party.ValidationError{Issues: parseIssues})
 	}
 	invalid := party.ValidateProfile(app.Kind, app.Purpose, &profile, s.pack, today)
 	if len(invalid) > 0 {
-		return "", party.Profile{}, refuse(app.Reference, app.Office, &party.ValidationError{Issues: invalid})
+		return "", party.Profile{}, nil, refuse(app.Reference, app.Office, &party.ValidationError{Issues: invalid})
 	}
-	return reason, profile, nil
+	choices := app.Selections
+	if req.Selections != nil {
+		choices = *req.Selections
+	}
+	if len(choices) > 0 {
+		if app.Purpose != purposeFull {
+			return "", party.Profile{}, nil, refuse(app.Reference, app.Office, validationError(issueList{{
+				Pointer: selectionPointer, Reason: reasonNotAllowed, Detail: "type selections are only allowed on full registration",
+			}}))
+		}
+		normalized, _, selectionIssues := party.ValidateTaxChoices(profile, choices, s.pack, today, true)
+		if len(selectionIssues) > 0 {
+			return "", party.Profile{}, nil, refuse(app.Reference, app.Office, validationError(issueList(selectionIssues)))
+		}
+		choices = normalized
+	}
+	if choices == nil {
+		choices = []countrypack.TaxChoice{}
+	}
+	return reason, profile, choices, nil
 }
 
 func reviseStateAllowed(state string) bool {
@@ -893,12 +1000,17 @@ func (s *Service) reviseCore(ctx context.Context, tx pgx.Tx, actor auth.Principa
 	if err != nil {
 		return result{}, err
 	}
-	reason, profile, err := s.validateReviseRequest(app, req, today)
+	reason, profile, selections, err := s.validateReviseRequest(app, req, today)
 	if err != nil {
 		return result{}, err
 	}
+	if app.Purpose == PurposeProfileAmendment {
+		if err := s.validateAmendmentRevise(ctx, tx, app, profile, today); err != nil {
+			return result{}, err
+		}
+	}
 	nextRevision := app.Revision + 1
-	updated, err := reviseApplication(ctx, tx, app.Reference, app.Revision, nextRevision, app.State, now)
+	updated, err := reviseApplication(ctx, tx, app.Reference, app.Revision, nextRevision, selections, app.State, now)
 	if err != nil {
 		return result{}, err
 	}
@@ -935,6 +1047,7 @@ func (s *Service) reviseCore(ctx context.Context, tx pgx.Tx, actor auth.Principa
 	app.State = StateDraft
 	app.Holds = []string{}
 	app.Profile = profile
+	app.Selections = selections
 	app.UpdatedAt = now
 	return result{app: app}, nil
 }
@@ -968,14 +1081,24 @@ func (s *Service) approveCore(ctx context.Context, tx pgx.Tx, actor auth.Princip
 	if app.PackVersion != s.pack.Edition {
 		return result{}, refuse(app.Reference, app.Office, domain.NewError(domain.CodeConflict, "pack edition is no longer effective"))
 	}
+	isAmendment := app.Purpose == PurposeProfileAmendment
+	if isAmendment {
+		if err := s.validateAmendmentApproval(ctx, tx, app, now.Format("2006-01-02")); err != nil {
+			return result{}, err
+		}
+	}
 	subject, err := subjectFromProfile(app.Kind, app.Profile)
 	if err != nil {
 		return result{}, refuse(app.Reference, app.Office, validationError(issueList{{Pointer: "/profile", Reason: "invalid", Detail: "profile has no complete identity"}}))
 	}
-	check, err := s.duplicate.CheckApprovalTx(ctx, tx, duplicate.ApprovalCommand{
+	approval := duplicate.ApprovalCommand{
 		Application: app.Reference, Revision: app.Revision, Lineage: app.Lineage,
 		Subject: subject, Actor: actor.ID, Office: app.Office, RequestID: requestID,
-	})
+	}
+	if isAmendment {
+		approval.ExcludeParty = app.Party
+	}
+	check, err := s.duplicate.CheckApprovalTx(ctx, tx, approval)
 	if err != nil {
 		if errors.Is(err, duplicate.ErrDuplicateIdentity) {
 			return result{}, refuseSilent(app.Reference, app.Office, err)
@@ -1014,7 +1137,60 @@ func (s *Service) holdApproval(ctx context.Context, tx pgx.Tx, app Application, 
 	return result{}, refuse(app.Reference, app.Office, domain.NewError(domain.CodeConflict, "application is held for review"))
 }
 
+func (s *Service) validateAmendmentApproval(ctx context.Context, tx pgx.Tx, app Application, today string) error {
+	target, found, err := loadPartyByReference(ctx, tx, app.Party, false)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return refuse(app.Reference, app.Office, domain.ErrConflict)
+	}
+	if target.Kind != app.Kind {
+		return refuse(app.Reference, app.Office, validationError(issueList{{
+			Pointer: pointerKind, Reason: reasonNotAllowed, Detail: kindImmutableDetail,
+		}}))
+	}
+	if target.Revision != app.PriorPartyRevision {
+		return refuse(app.Reference, app.Office, ErrProfileSuperseded)
+	}
+	if err := s.validateAmendmentIdentity(ctx, tx, app, app.Profile); err != nil {
+		return err
+	}
+	return s.recheckAmendmentSelections(ctx, tx, app, target, today)
+}
+
+func (s *Service) validateAmendmentRevise(ctx context.Context, tx pgx.Tx, app Application, profile party.Profile, today string) error {
+	if err := s.validateAmendmentIdentity(ctx, tx, app, profile); err != nil {
+		return err
+	}
+	target, found, err := loadPartyByReference(ctx, tx, app.Party, false)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return refuse(app.Reference, app.Office, domain.ErrConflict)
+	}
+	proposed := app
+	proposed.Profile = profile
+	return s.recheckAmendmentSelections(ctx, tx, proposed, target, today)
+}
+
+func (s *Service) recheckAmendmentSelections(ctx context.Context, tx pgx.Tx, app Application, target partyRecord, today string) error {
+	selections, err := loadApplicationSelections(ctx, tx, target.Application)
+	if err != nil {
+		return err
+	}
+	issues := party.RecheckTaxChoices(app.Profile, selections, s.pack, today)
+	if len(issues) > 0 {
+		return refuse(app.Reference, app.Office, validationError(issueList(issues)))
+	}
+	return nil
+}
+
 func (s *Service) completeApproval(ctx context.Context, tx pgx.Tx, app Application, actor domain.PrincipalID, reason string, now time.Time, requestID string) (result, error) {
+	if app.Purpose == PurposeProfileAmendment {
+		return s.completeAmendment(ctx, tx, app, actor, reason, now, requestID)
+	}
 	if s.tins == nil {
 		return result{}, domain.ErrUnavailable
 	}
@@ -1069,6 +1245,215 @@ func (s *Service) completeApproval(ctx context.Context, tx pgx.Tx, app Applicati
 	app.CompletedAt = &now
 	app.UpdatedAt = now
 	return result{app: app}, nil
+}
+
+func (s *Service) lockAmendmentTarget(ctx context.Context, tx pgx.Tx, app Application) (partyRecord, TaxpayerSummary, error) {
+	target, found, err := loadPartyByReference(ctx, tx, app.Party, true)
+	if err != nil {
+		return partyRecord{}, TaxpayerSummary{}, err
+	}
+	if !found {
+		return partyRecord{}, TaxpayerSummary{}, refuse(app.Reference, app.Office, domain.ErrConflict)
+	}
+	if target.Kind != app.Kind {
+		return partyRecord{}, TaxpayerSummary{}, refuse(app.Reference, app.Office, validationError(issueList{{
+			Pointer: pointerKind, Reason: reasonNotAllowed, Detail: kindImmutableDetail,
+		}}))
+	}
+	if target.Revision != app.PriorPartyRevision {
+		return partyRecord{}, TaxpayerSummary{}, refuse(app.Reference, app.Office, ErrProfileSuperseded)
+	}
+	if err := s.validateAmendmentIdentity(ctx, tx, app, app.Profile); err != nil {
+		return partyRecord{}, TaxpayerSummary{}, err
+	}
+	taxpayer, found, err := loadTaxpayerByParty(ctx, tx, target.Reference)
+	if err != nil {
+		return partyRecord{}, TaxpayerSummary{}, err
+	}
+	if !found {
+		return partyRecord{}, TaxpayerSummary{}, fmt.Errorf("taxpayer missing for party %s", target.Reference)
+	}
+	return target, taxpayer, nil
+}
+
+func (s *Service) completeAmendment(ctx context.Context, tx pgx.Tx, app Application, actor domain.PrincipalID, reason string, now time.Time, requestID string) (result, error) {
+	target, taxpayer, err := s.lockAmendmentTarget(ctx, tx, app)
+	if err != nil {
+		return result{}, err
+	}
+	nextRevision := target.Revision + 1
+	if err := insertPartyProfile(ctx, tx, target.Reference, nextRevision, app.Profile, now); err != nil {
+		return result{}, err
+	}
+	updated, err := updatePartyProfileRevision(ctx, tx, target.Reference, target.Revision, nextRevision,
+		displayName(app.Kind, app.Profile), now)
+	if err != nil {
+		return result{}, err
+	}
+	if !updated {
+		return result{}, ErrProfileSuperseded
+	}
+	if err := s.recordDecision(ctx, tx, app, DecisionApproved, actor, reason, app.PackVersion, now); err != nil {
+		return result{}, err
+	}
+	if err := s.writeHistory(ctx, tx, app.Reference, app.Revision, ActionApproved, actor, app.Office, StateSubmitted, StateApproved, []string{fieldState}, reason, purposeDecision, channelStaff, requestID); err != nil {
+		return result{}, err
+	}
+	completed, err := completeApplication(ctx, tx, app.Reference, app.Revision, StateSubmitted, target.Reference, taxpayer.Reference, now)
+	if err != nil {
+		return result{}, err
+	}
+	if !completed {
+		return result{}, ErrStateConflict
+	}
+	if err := s.writeHistory(ctx, tx, app.Reference, app.Revision, ActionCompleted, actor, app.Office, StateApproved, StateCompleted, []string{fieldState, "party_ref", "taxpayer_ref"}, "", purposeCompletion, channelService, requestID); err != nil {
+		return result{}, err
+	}
+	app.State = StateCompleted
+	app.Holds = []string{}
+	app.Party = target.Reference
+	app.TaxpayerRef = taxpayer.Reference
+	app.Taxpayer = &TaxpayerSummary{
+		Reference: taxpayer.Reference, Party: taxpayer.Party, TIN: taxpayer.TIN,
+		RegisteredOn: taxpayer.RegisteredOn, Status: taxpayer.Status,
+	}
+	app.CompletedAt = &now
+	app.UpdatedAt = now
+	return result{app: app}, nil
+}
+
+// EvaluateApplicationSelections applies section 4 to onboarding choices using
+// the application's stored profile. It returns safe decisions and never stores
+// them or creates a type registration.
+func (s *Service) EvaluateApplicationSelections(ctx context.Context, actor auth.Principal, requestID, reference string, req EvaluateSelectionsRequest) (TaxChoiceEvaluation, error) {
+	var out TaxChoiceEvaluation
+	var outcomeErr error
+	today := s.clock.Now().UTC().Format("2006-01-02")
+	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		app, found, err := loadApplication(ctx, tx, reference, false)
+		if err != nil {
+			return err
+		}
+		if !found {
+			outcomeErr = domain.ErrNotFound
+			return s.audit.Refusal(ctx, tx, actor.ID, refusalOffice(actor), requestID, refusalTargetSelection, "not_found")
+		}
+		if err := s.authorizeRead(actor, app); err != nil {
+			outcomeErr = err
+			return s.audit.Refusal(ctx, tx, actor.ID, officeOr(app.Office, refusalOffice(actor)), requestID, app.Reference, refusalReason(err))
+		}
+		if app.Purpose == purposeLight && req.Selections != nil && len(*req.Selections) > 0 {
+			outcomeErr = validationError(issueList{{
+				Pointer: selectionPointer, Reason: reasonNotAllowed, Detail: "type selections are not allowed on the light path",
+			}})
+			return s.audit.Refusal(ctx, tx, actor.ID, app.Office, requestID, app.Reference, "validation_failed")
+		}
+		choices := onboardingChoices(app, req, s.pack)
+		normalized, syntaxIssues := party.PrepareTaxChoices(choices, s.pack, true, today)
+		if len(syntaxIssues) > 0 {
+			outcomeErr = validationError(issueList(syntaxIssues))
+			return s.audit.Refusal(ctx, tx, actor.ID, app.Office, requestID, app.Reference, "validation_failed")
+		}
+		decisions := party.EvaluateTaxChoices(app.Profile, normalized, s.pack, today, true)
+		if err := s.audit.ProtectedRead(ctx, tx, actor.ID, app.Office, requestID, app.Reference, "tax_choice_evaluation"); err != nil {
+			return err
+		}
+		out = TaxChoiceEvaluation{PackVersion: s.pack.Edition, Context: contextOnboarding, Eligibility: decisions}
+		return nil
+	})
+	if err != nil {
+		return TaxChoiceEvaluation{}, err
+	}
+	if outcomeErr != nil {
+		return TaxChoiceEvaluation{}, outcomeErr
+	}
+	return out, nil
+}
+
+func onboardingChoices(app Application, req EvaluateSelectionsRequest, pack *countrypack.Pack) []countrypack.TaxChoice {
+	if req.Selections != nil {
+		return *req.Selections
+	}
+	if len(app.Selections) > 0 {
+		return app.Selections
+	}
+	if app.Purpose == purposeLight {
+		return []countrypack.TaxChoice{}
+	}
+	return party.DefaultTaxChoices(pack)
+}
+
+// EvaluateTaxChoices applies section 4 to later requests for an active
+// taxpayer, using the current profile revision. It never stores a decision.
+func (s *Service) EvaluateTaxChoices(ctx context.Context, actor auth.Principal, requestID, tin string, req EvaluateSelectionsRequest) (TaxChoiceEvaluation, error) {
+	var out TaxChoiceEvaluation
+	var outcomeErr error
+	today := s.clock.Now().UTC().Format("2006-01-02")
+	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if actor.ID == "" {
+			outcomeErr = domain.ErrForbidden
+			return s.audit.Refusal(ctx, tx, actor.ID, refusalOffice(actor), requestID, refusalTargetSelection, "forbidden")
+		}
+		if !s.pack.TINRule().ValidTIN(tin) {
+			outcomeErr = validationError(issueList{{Pointer: "/tin", Reason: "invalid_format", Detail: "must be a valid TIN"}})
+			return s.audit.Refusal(ctx, tx, actor.ID, string(actor.Office), requestID, refusalTargetSelection, "validation_failed")
+		}
+		partyInfo, _, found, err := loadPartyByTIN(ctx, tx, tin)
+		if err != nil {
+			return err
+		}
+		if !found {
+			outcomeErr = domain.ErrNotFound
+			return s.audit.Refusal(ctx, tx, actor.ID, string(actor.Office), requestID, refusalTargetSelection, "not_found")
+		}
+		if err := s.authorizeTaxChoiceRead(actor, partyInfo); err != nil {
+			outcomeErr = err
+			return s.audit.Refusal(ctx, tx, actor.ID, officeOr(string(actor.Office), refusalOffice(actor)), requestID, partyInfo.Reference, refusalReason(err))
+		}
+		profile, found, err := loadPartyProfile(ctx, tx, partyInfo.Reference, partyInfo.Revision)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return fmt.Errorf("party profile missing for %s", partyInfo.Reference)
+		}
+		choices := req.Selections
+		selected := party.DefaultTaxChoices(s.pack)
+		if choices != nil {
+			selected = *choices
+		}
+		normalized, syntaxIssues := party.PrepareTaxChoices(selected, s.pack, false, today)
+		if len(syntaxIssues) > 0 {
+			outcomeErr = validationError(issueList(syntaxIssues))
+			return s.audit.Refusal(ctx, tx, actor.ID, partyInfo.Office, requestID, partyInfo.Reference, "validation_failed")
+		}
+		decisions := party.EvaluateTaxChoices(profile, normalized, s.pack, today, false)
+		if err := s.audit.ProtectedRead(ctx, tx, actor.ID, partyInfo.Office, requestID, partyInfo.Reference, "tax_choice_evaluation"); err != nil {
+			return err
+		}
+		out = TaxChoiceEvaluation{PackVersion: s.pack.Edition, Context: contextLater, Eligibility: decisions}
+		return nil
+	})
+	if err != nil {
+		return TaxChoiceEvaluation{}, err
+	}
+	if outcomeErr != nil {
+		return TaxChoiceEvaluation{}, outcomeErr
+	}
+	return out, nil
+}
+
+func (s *Service) authorizeTaxChoiceRead(actor auth.Principal, partyInfo partyRecord) error {
+	if partyInfo.Owner != "" && actor.ID == domain.PrincipalID(partyInfo.Owner) {
+		return nil
+	}
+	if !actor.HasAnyRole(auth.RoleMaker, auth.RoleChecker, auth.RoleAuditor) || !s.validStaffOffice(actor) {
+		return domain.ErrForbidden
+	}
+	if string(actor.Office) != partyInfo.Office {
+		return domain.ErrNotFound
+	}
+	return nil
 }
 
 // LookupByTIN returns a party profile and active taxpayer binding to scoped

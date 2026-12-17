@@ -1,0 +1,174 @@
+package party
+
+import (
+	"strconv"
+	"strings"
+
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+)
+
+const (
+	selectionRefusedReason        = "refused"
+	selectionInvalidatesReason    = "invalidates_registration"
+	selectionVoluntaryPointerPart = "/voluntary"
+)
+
+// TaxChoiceFacts maps a profile snapshot onto the section 4 rule inputs. It
+// never carries identity or candidate data.
+func TaxChoiceFacts(profile Profile, today string, initial, skipStart bool) countrypack.TaxChoiceFacts {
+	turnover := ""
+	if profile.AnnualTurnover != nil {
+		turnover = profile.AnnualTurnover.String()
+	}
+	employees := 0
+	if profile.EmployeeCount != nil {
+		employees = *profile.EmployeeCount
+	}
+	return countrypack.TaxChoiceFacts{
+		Resident:         profileString(profile.ResidenceStatus) == residenceResident,
+		EconomicActivity: profileFlag(profile.EconomicActivity),
+		AnnualTurnover:   turnover,
+		EmployeeCount:    employees,
+		ImportIntent:     profileFlag(profile.ImportIntent),
+		ExportIntent:     profileFlag(profile.ExportIntent),
+		Initial:          initial,
+		Today:            today,
+		SkipStart:        skipStart,
+	}
+}
+
+func profileString(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
+}
+
+func profileFlag(value *bool) bool {
+	return value != nil && *value
+}
+
+// DefaultTaxChoices lists every enabled type for an evaluation that offers the
+// eligible choices without a preselected start or voluntary election.
+func DefaultTaxChoices(pack *countrypack.Pack) []countrypack.TaxChoice {
+	choices := make([]countrypack.TaxChoice, 0, len(pack.Taxes.Types))
+	for _, taxType := range pack.Taxes.Types {
+		choices = append(choices, countrypack.TaxChoice{Type: taxType.Code})
+	}
+	return choices
+}
+
+// PrepareTaxChoices normalises defaults and rejects unknown, missing or
+// duplicate types before rules are evaluated.
+func PrepareTaxChoices(choices []countrypack.TaxChoice, pack *countrypack.Pack, initial bool, today string) ([]countrypack.TaxChoice, []FieldIssue) {
+	normalized, _, issues := prepareTaxChoices(choices, pack, initial, today)
+	return normalized, issues
+}
+
+func prepareTaxChoices(choices []countrypack.TaxChoice, pack *countrypack.Pack, initial bool, today string) ([]countrypack.TaxChoice, map[int]bool, []FieldIssue) {
+	issues := issueList{}
+	bad := map[int]bool{}
+	normalized := make([]countrypack.TaxChoice, 0, len(choices))
+	seen := map[string]bool{}
+	for i, choice := range choices {
+		base := "/selections/" + strconv.Itoa(i)
+		code := strings.TrimSpace(choice.Type)
+		switch {
+		case code == "":
+			issues.add(base+"/type", "missing", "tax type is required")
+			bad[i] = true
+		case len(code) > 40:
+			issues.add(base+"/type", "too_long", "tax type must be at most 40 characters")
+			bad[i] = true
+		case !pack.HasTaxType(code):
+			issues.add(base+"/type", "unknown_code", "must be an enabled tax type")
+			bad[i] = true
+		case seen[code]:
+			issues.add(base+"/type", "duplicate", "tax type may appear only once")
+			bad[i] = true
+		default:
+			seen[code] = true
+		}
+		if len(choice.RequestedStart) > 40 {
+			issues.add(base+"/requested_start", "too_long", "requested start must be at most 40 characters")
+			bad[i] = true
+		}
+		if choice.RequestedStart == "" {
+			if initial {
+				choice.RequestedStart = countrypack.ReasonRequestedStartCompletion
+			} else {
+				choice.RequestedStart = today
+			}
+		}
+		choice.Type = code
+		normalized = append(normalized, choice)
+	}
+	return normalized, bad, issueSlice(issues)
+}
+
+// EvaluateTaxChoices returns the safe explainable decision for each prepared
+// choice against profile.
+func EvaluateTaxChoices(profile Profile, choices []countrypack.TaxChoice, pack *countrypack.Pack, today string, initial bool) []countrypack.TaxDecision {
+	return pack.EvaluateTaxChoices(choices, TaxChoiceFacts(profile, today, initial, false))
+}
+
+// ValidateTaxChoices checks a batch together and returns the normalised batch,
+// every decision and per-choice validation issues. One invalid choice rejects
+// the whole batch through the returned issues.
+func ValidateTaxChoices(profile Profile, choices []countrypack.TaxChoice, pack *countrypack.Pack, today string, initial bool) ([]countrypack.TaxChoice, []countrypack.TaxDecision, []FieldIssue) {
+	normalized, bad, issues := prepareTaxChoices(choices, pack, initial, today)
+	facts := TaxChoiceFacts(profile, today, initial, false)
+	decisions := make([]countrypack.TaxDecision, 0, len(normalized))
+	for i, choice := range normalized {
+		decision := pack.EvaluateTaxChoice(choice, facts)
+		decisions = append(decisions, decision)
+		if bad[i] {
+			continue
+		}
+		base := "/selections/" + strconv.Itoa(i)
+		switch {
+		case decision.Outcome == countrypack.TaxOutcomeRefused:
+			issues = append(issues, FieldIssue{
+				Pointer: base,
+				Reason:  selectionRefusedReason,
+				Detail:  "selection is refused: " + strings.Join(decision.Reasons, ", "),
+			})
+		case decision.Outcome == countrypack.TaxOutcomeVoluntaryOnly && !choice.Voluntary:
+			issues = append(issues, FieldIssue{
+				Pointer: base + selectionVoluntaryPointerPart,
+				Reason:  countrypack.ReasonVoluntaryElectionNeeded,
+				Detail:  "voluntary election is required for this turnover band",
+			})
+		}
+	}
+	return normalized, decisions, issueSlice(issues)
+}
+
+// RecheckTaxChoices re-evaluates existing selections against an amended
+// profile without reapplying their original start date. Any invalidated
+// selection blocks the amendment.
+func RecheckTaxChoices(profile Profile, choices []countrypack.TaxChoice, pack *countrypack.Pack, today string) []FieldIssue {
+	if len(choices) == 0 {
+		return []FieldIssue{}
+	}
+	facts := TaxChoiceFacts(profile, today, true, true)
+	issues := issueList{}
+	for _, choice := range choices {
+		decision := pack.EvaluateTaxChoice(choice, facts)
+		if decision.Outcome == countrypack.TaxOutcomeRefused {
+			issues = append(issues, FieldIssue{
+				Pointer: "/profile",
+				Reason:  selectionInvalidatesReason,
+				Detail:  "amended profile invalidates existing tax selection " + choice.Type + ": " + strings.Join(decision.Reasons, ", "),
+			})
+		}
+		if decision.Outcome == countrypack.TaxOutcomeVoluntaryOnly && !choice.Voluntary {
+			issues = append(issues, FieldIssue{
+				Pointer: "/profile",
+				Reason:  selectionInvalidatesReason,
+				Detail:  "amended profile invalidates existing tax selection " + choice.Type + ": " + countrypack.ReasonVoluntaryElectionNeeded,
+			})
+		}
+	}
+	return issueSlice(issues)
+}

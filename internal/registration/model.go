@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/audit"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/duplicate"
 	"github.com/mtjikuzu/civiclevy/internal/party"
@@ -32,6 +33,10 @@ const (
 	StateCancelled = "cancelled"
 )
 
+// PurposeProfileAmendment is the application purpose for an approved profile
+// change that keeps the same party, identity and taxpayer binding.
+const PurposeProfileAmendment = party.PurposeProfileAmendment
+
 // History actions written by this slice.
 const (
 	ActionSubmitted = "application_submitted"
@@ -46,8 +51,11 @@ const (
 )
 
 const (
-	fieldState = "state"
-	fieldHolds = "holds"
+	fieldState          = "state"
+	fieldHolds          = "holds"
+	pointerKind         = "/kind"
+	reasonNotAllowed    = "not_allowed"
+	kindImmutableDetail = "party kind cannot be changed by a profile amendment"
 )
 
 // Hold reason codes stored on an application revision.
@@ -73,6 +81,10 @@ var ErrStateConflict = domain.NewError(domain.CodeConflict, "application state d
 
 // ErrStaleRevision reports an expected revision that is not current.
 var ErrStaleRevision = domain.NewError(domain.CodeConflict, "revision does not match current application revision")
+
+// ErrProfileSuperseded reports a profile amendment based on a party profile
+// revision that a completed amendment has already replaced.
+var ErrProfileSuperseded = domain.NewError(domain.CodeConflict, "profile revision was superseded by a completed amendment")
 
 // Event is the history effect of one listed state transition.
 type Event struct {
@@ -125,30 +137,33 @@ func Transition(from, to string) (Event, bool) {
 
 // Application is the stored registration application as exposed over HTTP.
 type Application struct {
-	Reference    string                `json:"reference"`
-	Kind         string                `json:"kind"`
-	Purpose      string                `json:"purpose"`
-	State        string                `json:"state"`
-	Revision     int                   `json:"revision"`
-	Owner        string                `json:"owner,omitempty"`
-	Source       string                `json:"source"`
-	Maker        string                `json:"maker"`
-	Office       string                `json:"office"`
-	PackVersion  string                `json:"pack_version"`
-	Lineage      string                `json:"lineage"`
-	Holds        []string              `json:"holds"`
-	Party        string                `json:"party,omitempty"`
-	TaxpayerRef  string                `json:"taxpayer_reference,omitempty"`
-	Taxpayer     *TaxpayerSummary      `json:"taxpayer,omitempty"`
-	SubmittedAt  *time.Time            `json:"submitted_at,omitempty"`
-	CompletedAt  *time.Time            `json:"completed_at,omitempty"`
-	Profile      party.Profile         `json:"profile"`
-	CreatedAt    time.Time             `json:"created_at"`
-	UpdatedAt    time.Time             `json:"updated_at"`
-	Contributors []string              `json:"contributors,omitempty"`
-	History      []audit.HistoryEntry  `json:"history,omitempty"`
-	Decisions    []Decision            `json:"decisions,omitempty"`
-	Candidates   []duplicate.Candidate `json:"candidates,omitempty"`
+	Reference          string                    `json:"reference"`
+	Kind               string                    `json:"kind"`
+	Purpose            string                    `json:"purpose"`
+	State              string                    `json:"state"`
+	Revision           int                       `json:"revision"`
+	PriorPartyRevision int                       `json:"prior_party_revision,omitempty"`
+	Owner              string                    `json:"owner,omitempty"`
+	Source             string                    `json:"source"`
+	Maker              string                    `json:"maker"`
+	Office             string                    `json:"office"`
+	PackVersion        string                    `json:"pack_version"`
+	Lineage            string                    `json:"lineage"`
+	Holds              []string                  `json:"holds"`
+	Party              string                    `json:"party,omitempty"`
+	TaxpayerRef        string                    `json:"taxpayer_reference,omitempty"`
+	Taxpayer           *TaxpayerSummary          `json:"taxpayer,omitempty"`
+	SubmittedAt        *time.Time                `json:"submitted_at,omitempty"`
+	CompletedAt        *time.Time                `json:"completed_at,omitempty"`
+	Profile            party.Profile             `json:"profile"`
+	Selections         []countrypack.TaxChoice   `json:"selections"`
+	Eligibility        []countrypack.TaxDecision `json:"eligibility,omitempty"`
+	CreatedAt          time.Time                 `json:"created_at"`
+	UpdatedAt          time.Time                 `json:"updated_at"`
+	Contributors       []string                  `json:"contributors,omitempty"`
+	History            []audit.HistoryEntry      `json:"history,omitempty"`
+	Decisions          []Decision                `json:"decisions,omitempty"`
+	Candidates         []duplicate.Candidate     `json:"candidates,omitempty"`
 }
 
 // Decision is one immutable registration decision record.
@@ -198,9 +213,24 @@ type ReasonRequest struct {
 
 // ReviseRequest carries a draft correction.
 type ReviseRequest struct {
-	Revision *int            `json:"revision"`
-	Reason   *string         `json:"reason"`
-	Profile  json.RawMessage `json:"profile"`
+	Revision   *int                     `json:"revision"`
+	Reason     *string                  `json:"reason"`
+	Profile    json.RawMessage          `json:"profile"`
+	Selections *[]countrypack.TaxChoice `json:"selections"`
+}
+
+// EvaluateSelectionsRequest carries optional tax choices to evaluate. When
+// absent, stored onboarding choices or every enabled type are evaluated.
+type EvaluateSelectionsRequest struct {
+	Selections *[]countrypack.TaxChoice `json:"selections"`
+}
+
+// TaxChoiceEvaluation is the safe eligibility and reasons returned for a
+// selection batch at onboarding or for a later request.
+type TaxChoiceEvaluation struct {
+	PackVersion string                    `json:"pack_version"`
+	Context     string                    `json:"context"`
+	Eligibility []countrypack.TaxDecision `json:"eligibility"`
 }
 
 // ResolveRequest asks a checker to resolve one possible match.
