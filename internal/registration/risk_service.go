@@ -101,6 +101,9 @@ func (s *Service) persistFinalRisk(ctx context.Context, tx pgx.Tx, app Applicati
 	if !found {
 		return nil, fmt.Errorf("risk assessment missing for %s revision %d", partyRef, profileRevision)
 	}
+	if err := s.ensureReviewDelivery(ctx, tx, app, partyRef, profileRevision, stored, now); err != nil {
+		return nil, err
+	}
 	return &stored, nil
 }
 
