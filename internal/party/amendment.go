@@ -1,0 +1,44 @@
+package party
+
+// PurposeProfileAmendment identifies an application that proposes changing an
+// approved party profile. It uses the registration workflow without replacing
+// the party identity or its taxpayer binding.
+const PurposeProfileAmendment = "profile_amendment"
+
+var amendmentEditableFields = map[string]struct{}{
+	"addresses":           {},
+	"contact":             {},
+	"economic_activity":   {},
+	"primary_sector":      {},
+	"annual_turnover":     {},
+	"employee_count":      {},
+	"import_intent":       {},
+	"export_intent":       {},
+	"expected_refund":     {},
+	"declared_net_assets": {},
+	"informal_activity":   {},
+	"bank_reference":      {},
+}
+
+// ValidationPurpose maps an application purpose onto the validation path that
+// governs its profile snapshot. Profile amendments keep the full-path rules.
+func ValidationPurpose(purpose string) string {
+	if purpose == PurposeProfileAmendment {
+		return purposeFull
+	}
+	return purpose
+}
+
+// ValidateAmendmentProfile refuses changes to identifying, residence, evidence
+// or other immutable profile fields. Only contact, address and economic details
+// may change through the profile amendment workflow.
+func ValidateAmendmentProfile(base, proposed Profile) []FieldIssue {
+	issues := issueList{}
+	for _, field := range changedProfileFields(base, proposed) {
+		if _, allowed := amendmentEditableFields[field]; allowed {
+			continue
+		}
+		issues.add("/profile/"+field, "not_allowed", "field cannot be changed by a profile amendment")
+	}
+	return issueSlice(issues)
+}

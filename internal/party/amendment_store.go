@@ -1,0 +1,115 @@
+package party
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/store"
+)
+
+type amendmentTarget struct {
+	Reference string
+	Kind      string
+	Owner     string
+	Office    string
+	Revision  int
+}
+
+func loadAmendmentTargetByReference(ctx context.Context, db store.DBTX, reference string) (amendmentTarget, bool, error) {
+	var target amendmentTarget
+	err := db.QueryRow(ctx,
+		`SELECT reference, kind, owner, office, revision FROM party WHERE reference = $1`, reference,
+	).Scan(&target.Reference, &target.Kind, &target.Owner, &target.Office, &target.Revision)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return amendmentTarget{}, false, nil
+	}
+	if err != nil {
+		return amendmentTarget{}, false, fmt.Errorf("load party for amendment: %w", err)
+	}
+	return target, true, nil
+}
+
+func loadAmendmentTargetByOwner(ctx context.Context, db store.DBTX, owner string) (amendmentTarget, bool, error) {
+	var target amendmentTarget
+	err := db.QueryRow(ctx,
+		`SELECT reference, kind, owner, office, revision FROM party
+		 WHERE owner = $1 ORDER BY created_at DESC, reference DESC LIMIT 1`, owner,
+	).Scan(&target.Reference, &target.Kind, &target.Owner, &target.Office, &target.Revision)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return amendmentTarget{}, false, nil
+	}
+	if err != nil {
+		return amendmentTarget{}, false, fmt.Errorf("load owned party for amendment: %w", err)
+	}
+	return target, true, nil
+}
+
+func loadAmendmentProfile(ctx context.Context, db store.DBTX, reference string, revision int) (Profile, bool, error) {
+	var encoded []byte
+	err := db.QueryRow(ctx,
+		`SELECT profile FROM party_profile_version WHERE party = $1 AND revision = $2`,
+		reference, revision,
+	).Scan(&encoded)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Profile{}, false, nil
+	}
+	if err != nil {
+		return Profile{}, false, fmt.Errorf("load party profile for amendment: %w", err)
+	}
+	var profile Profile
+	if err := json.Unmarshal(encoded, &profile); err != nil {
+		return Profile{}, false, fmt.Errorf("decode party profile for amendment: %w", err)
+	}
+	return profile, true, nil
+}
+
+func amendmentRequestedParty(req createRequest) string {
+	for _, candidate := range []*string{req.SubjectParty, req.Party, req.PartyRef} {
+		if candidate != nil && strings.TrimSpace(*candidate) != "" {
+			return strings.TrimSpace(*candidate)
+		}
+	}
+	return ""
+}
+
+func (s *Service) resolveAmendmentTarget(ctx context.Context, db store.DBTX, actor auth.Principal, source string, req createRequest) (amendmentTarget, error) {
+	reference := amendmentRequestedParty(req)
+	if reference == "" {
+		if source == sourceSelfService {
+			target, found, err := loadAmendmentTargetByOwner(ctx, db, string(actor.ID))
+			if err != nil {
+				return amendmentTarget{}, err
+			}
+			if found {
+				return target, nil
+			}
+		}
+		return amendmentTarget{}, &ValidationError{Issues: []FieldIssue{{
+			Pointer: "/subject_party", Reason: "missing", Detail: "subject party is required for a profile amendment",
+		}}}
+	}
+	target, found, err := loadAmendmentTargetByReference(ctx, db, reference)
+	if err != nil {
+		return amendmentTarget{}, err
+	}
+	if !found {
+		return amendmentTarget{}, domain.ErrNotFound
+	}
+	if source == sourceSelfService {
+		if target.Owner != string(actor.ID) {
+			return amendmentTarget{}, domain.ErrNotFound
+		}
+		return target, nil
+	}
+	if !s.officeMatches(actor, target.Office) {
+		return amendmentTarget{}, domain.ErrNotFound
+	}
+	return target, nil
+}

@@ -11,7 +11,8 @@ import (
 func CheckCompleteness(kind, purpose string, profile Profile, pack *countrypack.Pack, today string) ([]FieldIssue, []FieldIssue) {
 	invalid := issueList{}
 	normalized := profile
-	validateProfile(kind, purpose, &normalized, pack, today, &invalid)
+	validationPurpose := ValidationPurpose(purpose)
+	validateProfile(kind, validationPurpose, &normalized, pack, today, &invalid)
 
 	missing := issueList{}
 	switch kind {
@@ -20,7 +21,7 @@ func CheckCompleteness(kind, purpose string, profile Profile, pack *countrypack.
 	case kindOrganisation:
 		missingOrganisation(&normalized, &missing)
 	}
-	missingShared(&normalized, purpose, pack, &missing)
+	missingShared(&normalized, validationPurpose, pack, &missing)
 	return issueSlice(missing), issueSlice(invalid)
 }
 

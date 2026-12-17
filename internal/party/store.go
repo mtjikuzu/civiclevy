@@ -16,10 +16,12 @@ func insertDraft(ctx context.Context, db store.DBTX, d Draft) error {
 	_, err := db.Exec(ctx,
 		`INSERT INTO party_application
 		 (reference, kind, purpose, state, owner, source, maker, office,
-		  pack_version, revision, lineage, created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+		  pack_version, revision, lineage, party_ref, prior_party_revision,
+		  created_at, updated_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
 		d.Reference, d.Kind, d.Purpose, d.State, d.Owner, d.Source, d.Maker,
-		d.Office, d.PackVersion, d.Revision, d.Reference, d.CreatedAt, d.UpdatedAt,
+		d.Office, d.PackVersion, d.Revision, d.Reference, d.SubjectParty,
+		d.PriorPartyRevision, d.CreatedAt, d.UpdatedAt,
 	)
 	if err != nil {
 		return fmt.Errorf("insert party application: %w", err)
@@ -59,7 +61,7 @@ func addContributor(ctx context.Context, db store.DBTX, reference, principal str
 func loadDraft(ctx context.Context, db store.DBTX, reference string, forUpdate bool) (Draft, bool, error) {
 	query := `SELECT a.reference, a.kind, a.purpose, a.state, a.owner, a.source,
 	                 a.maker, a.office, a.pack_version, a.revision, v.profile,
-	                 a.created_at, a.updated_at
+	                 a.party_ref, a.prior_party_revision, a.created_at, a.updated_at
 	          FROM party_application a
 	          JOIN party_application_version v
 	            ON v.application = a.reference AND v.revision = a.revision
@@ -72,7 +74,7 @@ func loadDraft(ctx context.Context, db store.DBTX, reference string, forUpdate b
 	err := db.QueryRow(ctx, query, reference).Scan(
 		&d.Reference, &d.Kind, &d.Purpose, &d.State, &d.Owner, &d.Source,
 		&d.Maker, &d.Office, &d.PackVersion, &d.Revision, &profileJSON,
-		&d.CreatedAt, &d.UpdatedAt,
+		&d.SubjectParty, &d.PriorPartyRevision, &d.CreatedAt, &d.UpdatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Draft{}, false, nil

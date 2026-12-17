@@ -17,7 +17,7 @@ import (
 const applicationSelect = `SELECT a.reference, a.kind, a.purpose, a.state,
 		   a.owner, a.source, a.maker, a.office, a.pack_version, a.revision,
 		   a.lineage, a.holds, a.party_ref, a.taxpayer_ref, a.submitted_at,
-		   a.completed_at, v.profile, a.created_at, a.updated_at
+		   a.completed_at, a.prior_party_revision, v.profile, a.created_at, a.updated_at
 	FROM party_application a
 	JOIN party_application_version v
 	  ON v.application = a.reference AND v.revision = a.revision`
@@ -33,7 +33,7 @@ func scanApplication(scanner rowScanner) (Application, error) {
 		&a.Reference, &a.Kind, &a.Purpose, &a.State, &a.Owner, &a.Source,
 		&a.Maker, &a.Office, &a.PackVersion, &a.Revision, &a.Lineage,
 		&a.Holds, &a.Party, &a.TaxpayerRef, &a.SubmittedAt, &a.CompletedAt,
-		&profileJSON, &a.CreatedAt, &a.UpdatedAt,
+		&a.PriorPartyRevision, &profileJSON, &a.CreatedAt, &a.UpdatedAt,
 	); err != nil {
 		return Application{}, err
 	}
@@ -357,6 +357,38 @@ func loadTaxpayerByReference(ctx context.Context, db store.DBTX, reference strin
 		return TaxpayerSummary{}, false, fmt.Errorf("load taxpayer by reference: %w", err)
 	}
 	return t, true, nil
+}
+
+func loadPartyByReference(ctx context.Context, db store.DBTX, reference string, forUpdate bool) (partyRecord, bool, error) {
+	query := `SELECT reference, application, kind, owner, office, pack_version,
+	                 revision, display_name, created_at, updated_at
+	          FROM party WHERE reference = $1`
+	if forUpdate {
+		query += " FOR UPDATE"
+	}
+	var p partyRecord
+	err := db.QueryRow(ctx, query, reference).Scan(&p.Reference, &p.Application, &p.Kind,
+		&p.Owner, &p.Office, &p.PackVersion, &p.Revision, &p.DisplayName, &p.CreatedAt, &p.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return partyRecord{}, false, nil
+	}
+	if err != nil {
+		return partyRecord{}, false, fmt.Errorf("load party by reference: %w", err)
+	}
+	return p, true, nil
+}
+
+func updatePartyProfileRevision(ctx context.Context, db store.DBTX, reference string, expectedRevision, nextRevision int, display string, now time.Time) (bool, error) {
+	tag, err := db.Exec(ctx,
+		`UPDATE party
+		 SET revision = $3, display_name = $4, updated_at = $5
+		 WHERE reference = $1 AND revision = $2`,
+		reference, expectedRevision, nextRevision, display, now,
+	)
+	if err != nil {
+		return false, fmt.Errorf("update party profile revision: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
 }
 
 func loadPartyProfile(ctx context.Context, db store.DBTX, partyRef string, revision int) (party.Profile, bool, error) {
