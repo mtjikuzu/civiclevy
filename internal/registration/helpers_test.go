@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -61,15 +62,17 @@ func (a testAllocator) ReserveTx(ctx context.Context, tx pgx.Tx, cmd TINAllocati
 }
 
 type testServer struct {
-	store    *store.Store
-	svc      *Service
-	partySvc *party.Service
-	dupSvc   *duplicate.Service
-	tinSvc   *taxpayer.Service
-	handler  http.Handler
-	clock    clock.FixedClock
-	pack     *countrypack.Pack
-	writer   *audit.Writer
+	store        *store.Store
+	svc          *Service
+	partySvc     *party.Service
+	dupSvc       *duplicate.Service
+	tinSvc       *taxpayer.Service
+	handler      http.Handler
+	clock        clock.FixedClock
+	pack         *countrypack.Pack
+	writer       *audit.Writer
+	civilMu      sync.RWMutex
+	civilRecords map[string]map[string]bool
 }
 
 func testResolver() auth.Resolver {
@@ -172,7 +175,22 @@ func newTestServerWith(t *testing.T, opts ...Option) *testServer {
 	s := &testServer{
 		store: st, svc: svc, partySvc: partySvc, dupSvc: dupSvc,
 		tinSvc: tinSvc, handler: handler, clock: c, pack: pack, writer: writer,
+		civilRecords: make(map[string]map[string]bool),
 	}
+	civilSimulation := svc.simulations[civil]
+	baseMatch := civilSimulation.match
+	civilSimulation.match = func(fields map[string]string) bool {
+		if baseMatch != nil && baseMatch(fields) {
+			return true
+		}
+		s.civilMu.RLock()
+		names := s.civilRecords[fields["document_number"]]
+		knownName := names[fields["official_name"]]
+		s.civilMu.RUnlock()
+		return knownName && fields["issuer"] == "HOME" && fields["document_kind"] == "card" &&
+			fields["birth_date"] == "1990-01-01"
+	}
+	svc.simulations[civil] = civilSimulation
 	s.addCivilRecord("000000002", "Ada Lovelace")
 	s.addCivilRecord("000000009", "Grace Hopper")
 	s.addCivilRecord("000000011", "Grace Hopper")
@@ -283,12 +301,12 @@ func scalarString(t *testing.T, s *store.Store, query string, args ...any) strin
 
 // Additional synthetic subjects used by workflow tests outside the example registry.
 func (s *testServer) addCivilRecord(number, name string) {
-	registry := s.svc.simulations[civil]
-	previous := registry.match
-	registry.match = func(f map[string]string) bool {
-		return previous(f) || (f["issuer"] == "HOME" && f["document_kind"] == "card" && f["document_number"] == number && f["official_name"] == name && f["birth_date"] == "1990-01-01")
+	s.civilMu.Lock()
+	if s.civilRecords[number] == nil {
+		s.civilRecords[number] = make(map[string]bool)
 	}
-	s.svc.simulations[civil] = registry
+	s.civilRecords[number][name] = true
+	s.civilMu.Unlock()
 }
 
 func validIndividual() map[string]any {
