@@ -1,0 +1,219 @@
+package registration
+
+import (
+	"strings"
+	"time"
+
+	"github.com/mtjikuzu/civiclevy/internal/audit"
+)
+
+// Taxpayer (parent) lifecycle states used by reasoned status requests. Terminal
+// lifecycle changes are out of scope for this slice.
+const (
+	TaxpayerStatusActive    = "active"
+	TaxpayerStatusDormant   = "dormant"
+	TaxpayerStatusSuspended = "suspended"
+)
+
+// Parent status history and decision actions.
+const (
+	ActionTaxpayerStatusProposed = "taxpayer_status_proposed"
+	ActionTaxpayerStatusRejected = "taxpayer_status_rejected"
+	ActionTaxpayerSuspended      = "taxpayer_suspended"
+	ActionTaxpayerReactivated    = "taxpayer_reactivated"
+)
+
+// Effective-permission restriction reasons.
+const (
+	RestrictionParentSuspended = "parent_suspended"
+	RestrictionParentDormant   = "parent_dormant"
+	RestrictionParentInactive  = "parent_inactive"
+	RestrictionTypeSuspended   = "type_suspended"
+	RestrictionTypeClosed      = "type_closed"
+	RestrictionTypeInactive    = "type_inactive"
+	RestrictionIneligible      = "ineligible"
+)
+
+// TaxpayerStatusProposalRequest asks a maker to propose a parent status change.
+type TaxpayerStatusProposalRequest = TypeStatusProposalRequest
+
+// ParentStatusProposalRequest is an alias for TaxpayerStatusProposalRequest.
+type ParentStatusProposalRequest = TypeStatusProposalRequest
+
+// TaxpayerStatusDecisionRequest carries an independent checker decision.
+type TaxpayerStatusDecisionRequest = TypeStatusDecisionRequest
+
+// ParentStatusDecisionRequest is an alias for TaxpayerStatusDecisionRequest.
+type ParentStatusDecisionRequest = TypeStatusDecisionRequest
+
+// TaxpayerStatusRequest is one reasoned proposal to change a taxpayer's
+// (parent) lifecycle status, decided independently by a checker.
+type TaxpayerStatusRequest struct {
+	Reference           string     `json:"reference"`
+	Taxpayer            string     `json:"taxpayer"`
+	TargetRevision      int        `json:"target_revision"`
+	PreviousState       string     `json:"previous_state"`
+	ProposedState       string     `json:"proposed_state"`
+	Reason              string     `json:"reason"`
+	SupportingReference string     `json:"supporting_reference,omitempty"`
+	EventDate           string     `json:"event_date,omitempty"`
+	Maker               string     `json:"maker"`
+	DecisionState       string     `json:"decision_state"`
+	DecidedBy           string     `json:"decided_by,omitempty"`
+	DecidedAt           *time.Time `json:"decided_at,omitempty"`
+	DecisionReason      string     `json:"decision_reason,omitempty"`
+	EffectiveDate       string     `json:"effective_date,omitempty"`
+	CreatedAt           time.Time  `json:"created_at"`
+	UpdatedAt           time.Time  `json:"updated_at"`
+}
+
+// TaxpayerStatusView exposes the current parent status, its reasoned status
+// request history and the derived effective permissions for a day.
+type TaxpayerStatusView struct {
+	Taxpayer             string                  `json:"taxpayer"`
+	TIN                  string                  `json:"tin"`
+	Status               string                  `json:"status"`
+	Revision             int                     `json:"revision"`
+	Date                 string                  `json:"date,omitempty"`
+	EffectiveDate        string                  `json:"effective_date,omitempty"`
+	Request              *TaxpayerStatusRequest  `json:"request,omitempty"`
+	StatusRequests       []TaxpayerStatusRequest `json:"status_requests,omitempty"`
+	History              []audit.HistoryEntry    `json:"history,omitempty"`
+	EffectivePermissions []EffectivePermission   `json:"effective_permissions,omitempty"`
+}
+
+// EffectivePermissionsView is the dated permission derivation for a taxpayer.
+// Each permission combines the parent status history, the type status history
+// and current eligibility, so either history alone can never grant access.
+type EffectivePermissionsView struct {
+	Taxpayer    string                `json:"taxpayer"`
+	TIN         string                `json:"tin"`
+	Date        string                `json:"date"`
+	ParentState string                `json:"parent_state"`
+	Permissions []EffectivePermission `json:"permissions"`
+
+	ParentRestriction string `json:"parent_restriction,omitempty"`
+}
+
+// EffectivePermission is one type's effective permission on a date.
+type EffectivePermission struct {
+	Type               string   `json:"type"`
+	Registration       string   `json:"registration"`
+	Date               string   `json:"date"`
+	ParentState        string   `json:"parent_state"`
+	TypeState          string   `json:"type_state"`
+	EffectiveState     string   `json:"effective_state"`
+	Allowed            bool     `json:"allowed"`
+	Reason             string   `json:"reason,omitempty"`
+	EligibilityReasons []string `json:"eligibility_reasons,omitempty"`
+	EffectiveStart     string   `json:"effective_start,omitempty"`
+	EffectiveEnd       string   `json:"effective_end,omitempty"`
+}
+
+// taxpayerStatusTransitions is the allowed parent status state machine for
+// reasoned changes in this slice. Terminal states are intentionally absent.
+var taxpayerStatusTransitions = map[string]map[string]Event{
+	TaxpayerStatusActive: {
+		TaxpayerStatusSuspended: {
+			PreviousState: TaxpayerStatusActive, NextState: TaxpayerStatusSuspended,
+			Action: ActionTaxpayerSuspended, ChangedFields: []string{fieldStatus, fieldEffectiveDate},
+		},
+	},
+	TaxpayerStatusDormant: {
+		TaxpayerStatusSuspended: {
+			PreviousState: TaxpayerStatusDormant, NextState: TaxpayerStatusSuspended,
+			Action: ActionTaxpayerSuspended, ChangedFields: []string{fieldStatus, fieldEffectiveDate},
+		},
+		TaxpayerStatusActive: {
+			PreviousState: TaxpayerStatusDormant, NextState: TaxpayerStatusActive,
+			Action: ActionTaxpayerReactivated, ChangedFields: []string{fieldStatus, fieldEffectiveDate},
+		},
+	},
+	TaxpayerStatusSuspended: {
+		TaxpayerStatusActive: {
+			PreviousState: TaxpayerStatusSuspended, NextState: TaxpayerStatusActive,
+			Action: ActionTaxpayerReactivated, ChangedFields: []string{fieldStatus, fieldEffectiveDate},
+		},
+	},
+}
+
+// TaxpayerStatusTransition returns the event for a listed parent status change.
+func TaxpayerStatusTransition(from, to string) (Event, bool) {
+	byTarget, ok := taxpayerStatusTransitions[from]
+	if !ok {
+		return Event{}, false
+	}
+	event, ok := byTarget[to]
+	return event, ok
+}
+
+var taxpayerStatusProposals = map[string]map[string]bool{
+	TaxpayerStatusActive:    {TaxpayerStatusSuspended: true},
+	TaxpayerStatusDormant:   {TaxpayerStatusSuspended: true, TaxpayerStatusActive: true},
+	TaxpayerStatusSuspended: {TaxpayerStatusActive: true},
+}
+
+// parentStateAsOf derives the parent's status on day from its append-only
+// history. When no history entry has taken effect by day, fallback is used.
+func parentStateAsOf(entries []audit.HistoryEntry, day, fallback string) string {
+	state := ""
+	for _, entry := range entries {
+		eventDay := entry.RecordedAt.UTC().Format("2006-01-02")
+		switch entry.Action {
+		case ActionTaxpayerSuspended, ActionTaxpayerReactivated, "tin_assigned":
+		default:
+			continue
+		}
+		if eventDay > day {
+			continue
+		}
+		if entry.NextState != "" {
+			state = entry.NextState
+		}
+	}
+	if state == "" {
+		return fallback
+	}
+	return state
+}
+
+// DeriveEffectivePermission combines the parent and type states. Only an
+// active parent and an active type grant an effective permission; neither
+// history can override the other.
+func DeriveEffectivePermission(parentState, typeState string) (bool, string) {
+	switch parentState {
+	case TaxpayerStatusActive:
+	case TaxpayerStatusSuspended:
+		return false, RestrictionParentSuspended
+	case TaxpayerStatusDormant:
+		return false, RestrictionParentDormant
+	default:
+		return false, RestrictionParentInactive
+	}
+	switch typeState {
+	case TypeRegistrationStateActive:
+		return true, ""
+	case TypeRegistrationStateSuspended:
+		return false, RestrictionTypeSuspended
+	case TypeRegistrationStateClosed:
+		return false, RestrictionTypeClosed
+	default:
+		return false, RestrictionTypeInactive
+	}
+}
+
+func parseTaxpayerStatusProposedState(value *string, issues *issueList) string {
+	if value == nil {
+		issues.add("/proposed_state", reasonMissing, "proposed state is required")
+		return ""
+	}
+	proposed := strings.TrimSpace(*value)
+	switch proposed {
+	case "":
+		issues.add("/proposed_state", "blank", "proposed state must not be blank")
+	case TaxpayerStatusSuspended, TaxpayerStatusActive:
+	default:
+		issues.add("/proposed_state", "invalid", "proposed state is not recognized")
+	}
+	return proposed
+}

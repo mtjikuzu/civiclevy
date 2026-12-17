@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
@@ -188,8 +189,26 @@ func (s *Service) typeEligibilityIssues(ctx context.Context, tx pgx.Tx, reg Type
 	if !found {
 		return nil, domain.ErrConflict
 	}
-	if taxpayer.Status != "active" {
-		return []party.FieldIssue{{Pointer: "/taxpayer", Reason: "inactive", Detail: "taxpayer is not active"}}, nil
+	if taxpayer.Status != TaxpayerStatusActive {
+		return []party.FieldIssue{{Pointer: pointerTaxpayer, Reason: "inactive", Detail: "taxpayer is not active"}}, nil
+	}
+	history, err := audit.ReadHistory(ctx, tx, taxpayer.Reference)
+	if err != nil {
+		return nil, err
+	}
+	if parentStateAsOf(history, day, taxpayer.Status) != TaxpayerStatusActive {
+		return []party.FieldIssue{{Pointer: pointerTaxpayer, Reason: "inactive", Detail: "parent restriction is in force"}}, nil
+	}
+	return s.typeChoiceEligibilityIssues(ctx, tx, reg, day)
+}
+
+func (s *Service) typeChoiceEligibilityIssues(ctx context.Context, tx pgx.Tx, reg TypeRegistration, day string) ([]party.FieldIssue, error) {
+	taxpayer, found, err := loadTaxpayerByReference(ctx, tx, reg.Taxpayer)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, domain.ErrConflict
 	}
 	partyInfo, found, err := loadPartyByReference(ctx, tx, taxpayer.Party, false)
 	if err != nil {
@@ -458,7 +477,7 @@ func (s *Service) activateTypeRegistrationTx(ctx context.Context, tx pgx.Tx, reg
 	eligibility, err := s.typeEligibilityIssues(ctx, tx, *reg, day)
 	if err != nil {
 		if errors.Is(err, domain.ErrConflict) {
-			eligibility = []party.FieldIssue{{Pointer: "/taxpayer", Reason: reasonMissing, Detail: "taxpayer or party is missing"}}
+			eligibility = []party.FieldIssue{{Pointer: pointerTaxpayer, Reason: reasonMissing, Detail: "taxpayer or party is missing"}}
 		} else {
 			return false, err
 		}
@@ -587,16 +606,46 @@ func (s *Service) membershipAsOfCore(ctx context.Context, tx pgx.Tx, actor auth.
 	if err != nil {
 		return nil, err
 	}
-	for i := range registrations {
-		if err := hydrateTypeRegistration(ctx, tx, &registrations[i]); err != nil {
-			return nil, err
-		}
-		registrations[i].State = membershipStateAsOf(registrations[i], day)
+	taxpayerHistory, err := audit.ReadHistory(ctx, tx, taxpayer.Reference)
+	if err != nil {
+		return nil, err
+	}
+	parentState := parentStateAsOf(taxpayerHistory, day, taxpayer.Status)
+	if err := s.enrichDatedMemberships(ctx, tx, registrations, parentState, day); err != nil {
+		return nil, err
 	}
 	if err := s.audit.ProtectedRead(ctx, tx, actor.ID, partyInfo.Office, requestID, partyInfo.Reference, membershipReadAuditReason); err != nil {
 		return nil, err
 	}
 	return registrations, nil
+}
+
+func (s *Service) enrichDatedMemberships(ctx context.Context, tx pgx.Tx, registrations []TypeRegistration,
+	parentState, day string) error {
+	for i := range registrations {
+		if err := hydrateTypeRegistration(ctx, tx, &registrations[i]); err != nil {
+			return err
+		}
+		registrations[i].State = membershipStateAsOf(registrations[i], day)
+		registrations[i].ParentState = parentState
+		allowed, reason := DeriveEffectivePermission(parentState, registrations[i].State)
+		if allowed {
+			issues, err := s.typeChoiceEligibilityIssues(ctx, tx, registrations[i], day)
+			if err != nil {
+				return err
+			}
+			if len(issues) > 0 {
+				allowed = false
+				reason = RestrictionIneligible
+			}
+		}
+		registrations[i].EffectiveReason = reason
+		registrations[i].EffectiveState = "restricted"
+		if allowed {
+			registrations[i].EffectiveState = TypeRegistrationStateActive
+		}
+	}
+	return nil
 }
 
 // ListDatedMemberships is an alias for MembershipAsOf.

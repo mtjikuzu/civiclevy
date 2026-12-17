@@ -90,9 +90,12 @@ const (
 	fieldHolds            = "holds"
 	fieldEffectiveStart   = "effective_start"
 	fieldEffectiveEnd     = "effective_end"
+	fieldEffectiveDate    = "effective_date"
+	fieldStatus           = "status"
 	fieldFrequency        = "frequency"
 	fieldFirstPeriodStart = "first_period_start"
 	pointerKind           = "/kind"
+	pointerTaxpayer       = "/taxpayer"
 	reasonMissing         = "missing"
 	reasonNotAllowed      = "not_allowed"
 	kindImmutableDetail   = "party kind cannot be changed by a profile amendment"
@@ -355,6 +358,9 @@ type TypeRegistration struct {
 	FirstPeriodStart  string               `json:"first_period_start,omitempty"`
 	CreatedAt         time.Time            `json:"created_at"`
 	UpdatedAt         time.Time            `json:"updated_at"`
+	ParentState       string               `json:"parent_state,omitempty"`
+	EffectiveState    string               `json:"effective_state,omitempty"`
+	EffectiveReason   string               `json:"effective_reason,omitempty"`
 	Contributors      []string             `json:"contributors,omitempty"`
 	History           []audit.HistoryEntry `json:"history,omitempty"`
 	Decisions         []Decision           `json:"decisions,omitempty"`

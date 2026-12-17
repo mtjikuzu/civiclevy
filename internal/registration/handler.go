@@ -36,6 +36,16 @@ func NewHandler(svc *Service) http.Handler {
 	mux.HandleFunc("/api/v1/taxpayers/{tin}/tax-types/evaluate", h.handleEvaluateTaxChoices)
 	mux.HandleFunc("/api/v1/taxpayers/{tin}/segmentation", h.handleSegmentation)
 	mux.HandleFunc("/api/v1/taxpayers/{tin}/segmentation/{revision}", h.handleSegmentationRevision)
+	mux.HandleFunc("/api/v1/taxpayers/{tin}/status", h.handleTaxpayerStatus)
+	mux.HandleFunc("/api/v1/taxpayers/{tin}/status-requests", h.handleTaxpayerStatusRequests)
+	mux.HandleFunc("/api/v1/taxpayers/{tin}/status-requests/{request}/approve", h.handleTaxpayerStatusApprove)
+	mux.HandleFunc("/api/v1/taxpayers/{tin}/status-requests/{request}/reject", h.handleTaxpayerStatusReject)
+	mux.HandleFunc("/api/v1/taxpayers/{tin}/permissions", h.handleEffectivePermissions)
+	mux.HandleFunc("/api/v1/taxpayers/{tin}/effective-permissions", h.handleEffectivePermissions)
+	mux.HandleFunc("/api/v1/taxpayer-status-requests/{request}/approve", h.handleTaxpayerStatusApprove)
+	mux.HandleFunc("/api/v1/taxpayer-status-requests/{request}/reject", h.handleTaxpayerStatusReject)
+	mux.HandleFunc("/api/v1/parent-status-requests/{request}/approve", h.handleTaxpayerStatusApprove)
+	mux.HandleFunc("/api/v1/parent-status-requests/{request}/reject", h.handleTaxpayerStatusReject)
 	mux.HandleFunc("/api/v1/taxpayers/{tin}/tax-types/membership", h.handleMembership)
 	mux.HandleFunc("/api/v1/taxpayers/{tin}/membership", h.handleMembership)
 	mux.HandleFunc("/api/v1/taxpayers/{tin}/memberships", h.handleMembership)
@@ -382,6 +392,103 @@ func (h handler) handleTypeStatusReject(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	writeJSON(w, reg)
+}
+
+func (h handler) handleTaxpayerStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeMethodNotAllowed(w, r, http.MethodGet)
+		return
+	}
+	principal, ok := principalFrom(w, r)
+	if !ok {
+		return
+	}
+	day := membershipDate(r)
+	view, err := h.svc.TaxpayerStatusAsOf(r.Context(), principal, api.RequestID(r.Context()),
+		r.PathValue("tin"), day)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, view)
+}
+
+func (h handler) handleTaxpayerStatusRequests(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		principal, ok := principalFrom(w, r)
+		if !ok {
+			return
+		}
+		requests, err := h.svc.ListTaxpayerStatusRequests(r.Context(), principal, api.RequestID(r.Context()),
+			r.PathValue("tin"))
+		if err != nil {
+			writeError(w, r, err)
+			return
+		}
+		writeJSON(w, requests)
+	case http.MethodPost:
+		principal, req, ok := decodeAction[TaxpayerStatusProposalRequest](w, r)
+		if !ok {
+			return
+		}
+		statusReq, err := h.svc.ProposeTaxpayerStatus(r.Context(), principal, api.RequestID(r.Context()),
+			r.PathValue("tin"), req)
+		if err != nil {
+			writeError(w, r, err)
+			return
+		}
+		writeJSON(w, statusReq)
+	default:
+		writeMethodNotAllowed(w, r, "GET, POST")
+	}
+}
+
+func (h handler) handleTaxpayerStatusApprove(w http.ResponseWriter, r *http.Request) {
+	principal, req, ok := decodeAction[TaxpayerStatusDecisionRequest](w, r)
+	if !ok {
+		return
+	}
+	view, err := h.svc.ApproveTaxpayerStatus(r.Context(), principal, api.RequestID(r.Context()),
+		r.PathValue("tin"), r.PathValue("request"), req)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, view)
+}
+
+func (h handler) handleTaxpayerStatusReject(w http.ResponseWriter, r *http.Request) {
+	principal, req, ok := decodeAction[TaxpayerStatusDecisionRequest](w, r)
+	if !ok {
+		return
+	}
+	view, err := h.svc.RejectTaxpayerStatus(r.Context(), principal, api.RequestID(r.Context()),
+		r.PathValue("tin"), r.PathValue("request"), req)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, view)
+}
+
+func (h handler) handleEffectivePermissions(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeMethodNotAllowed(w, r, http.MethodGet)
+		return
+	}
+	principal, ok := principalFrom(w, r)
+	if !ok {
+		return
+	}
+	day := membershipDate(r)
+	view, err := h.svc.EffectivePermissionsAsOf(r.Context(), principal, api.RequestID(r.Context()),
+		r.PathValue("tin"), day)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, view)
 }
 
 func (h handler) handleMembership(w http.ResponseWriter, r *http.Request) {
