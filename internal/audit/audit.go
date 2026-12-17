@@ -48,6 +48,8 @@ const (
 	PurposeReadSearch    = "read_search"
 	PurposeReadHistory   = "read_history"
 	PurposeReadRecipient = "read_recipient"
+	PurposeReadTimeline  = "read_timeline"
+	PurposeReadProgress  = "read_progress"
 )
 
 // Record is one append-only audit entry.
@@ -62,6 +64,7 @@ type Record struct {
 	Purpose    string
 	Channel    string
 	TargetKind string
+	Scope      string
 }
 
 // Event carries the trusted context shared by protected-read and refusal
@@ -77,6 +80,7 @@ type Event struct {
 	Target      string
 	TargetKind  string
 	Reason      string
+	Scope       string
 }
 
 // Writer writes audit records with time supplied by a clock.Clock.
@@ -98,10 +102,10 @@ func (w *Writer) writeAuditRow(ctx context.Context, db store.DBTX, r Record, at 
 	_, err := db.Exec(ctx,
 		`INSERT INTO audit_record
 		 (actor, office, request_id, action, target, outcome, reason, recorded_at,
-		  purpose, channel, target_kind)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+		  purpose, channel, target_kind, scope)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
 		string(r.Actor), r.Office, r.RequestID, r.Action, r.Target, r.Outcome, r.Reason, at,
-		r.Purpose, r.Channel, r.TargetKind,
+		r.Purpose, r.Channel, r.TargetKind, r.Scope,
 	)
 	if err != nil {
 		return fmt.Errorf("write audit record: %w", err)
@@ -142,6 +146,7 @@ func (w *Writer) recordEvent(ctx context.Context, db store.DBTX, action, outcome
 		Purpose:    e.Purpose,
 		Channel:    e.Channel,
 		TargetKind: e.TargetKind,
+		Scope:      e.Scope,
 	}, now); err != nil {
 		return err
 	}
