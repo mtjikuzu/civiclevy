@@ -1,0 +1,328 @@
+package countrypack
+
+import "time"
+
+// Tax type codes understood by the reference rules. The pack lists which
+// types are enabled; these codes name the eligibility rule for each one.
+const (
+	TaxTypeIncome        = "income_tax"
+	TaxTypeVAT           = "vat"
+	TaxTypePAYE          = "paye"
+	TaxTypeCustomsExcise = "customs_excise"
+)
+
+// Eligibility outcomes returned for one tax type choice.
+const (
+	TaxOutcomeRefused          = "refused"
+	TaxOutcomeVoluntaryOnly    = "voluntary_only"
+	TaxOutcomeDirectlyEligible = "directly_eligible"
+)
+
+// Rule identifiers recorded with each eligibility decision.
+const (
+	TaxRuleCatalogue     = "tax.catalogue"
+	TaxRuleIncome        = "tax.income_tax"
+	TaxRuleVAT           = "tax.vat"
+	TaxRulePAYE          = "tax.paye"
+	TaxRuleCustomsExcise = "tax.customs_excise"
+)
+
+// Safe reason codes explaining an eligibility decision.
+const (
+	ReasonResident                 = "resident"
+	ReasonNotResident              = "not_resident"
+	ReasonEconomicActivity         = "economic_activity"
+	ReasonNoEconomicActivity       = "no_economic_activity"
+	ReasonAnnualTurnoverMissing    = "annual_turnover_missing"
+	ReasonAnnualTurnoverInvalid    = "annual_turnover_invalid"
+	ReasonTurnoverBelowVoluntary   = "turnover_below_voluntary_threshold"
+	ReasonTurnoverVoluntaryBand    = "turnover_in_voluntary_band"
+	ReasonTurnoverDirect           = "turnover_at_or_above_direct_threshold"
+	ReasonVoluntaryElectionNeeded  = "voluntary_election_required"
+	ReasonEmployeesPresent         = "employees_present"
+	ReasonNoEmployees              = "no_employees"
+	ReasonTradeIntent              = "trade_intent"
+	ReasonNoTradeIntent            = "no_trade_intent"
+	ReasonTypeNotEnabled           = "type_not_enabled"
+	ReasonRuleUnavailable          = "rule_unavailable"
+	ReasonInvalidStartDate         = "invalid_start_date"
+	ReasonBackdatedStart           = "backdated_start"
+	ReasonBeyondStartHorizon       = "beyond_start_horizon"
+	ReasonOutsidePackValidity      = "outside_pack_validity"
+	ReasonOnCompletionNotAllowed   = "on_completion_not_allowed"
+	ReasonRequestedStartCompletion = "on_completion"
+)
+
+// TaxChoice is one requested tax type, with the requested start day and the
+// voluntary election flag used only where the pack allows a voluntary choice.
+// An empty RequestedStart means on completion for an initial selection and the
+// request day for a later request.
+type TaxChoice struct {
+	Type           string `json:"type"`
+	RequestedStart string `json:"requested_start,omitempty"`
+	Voluntary      bool   `json:"voluntary,omitempty"`
+}
+
+// TaxChoiceFacts are the profile facts section 4 evaluates. It carries no
+// party identity, so decisions can never disclose candidate records.
+type TaxChoiceFacts struct {
+	Resident         bool
+	EconomicActivity bool
+	AnnualTurnover   string
+	EmployeeCount    int
+	ImportIntent     bool
+	ExportIntent     bool
+	Initial          bool
+	Today            string
+	SkipStart        bool
+}
+
+// TaxDecision is the explainable result for one tax choice. It records the
+// outcome, rule id, pack edition and safe reasons, and is never stored by
+// R7a.
+type TaxDecision struct {
+	Type              string   `json:"type"`
+	Outcome           string   `json:"outcome"`
+	RuleID            string   `json:"rule_id"`
+	PackVersion       string   `json:"pack_version"`
+	Reasons           []string `json:"reasons"`
+	VoluntaryRequired bool     `json:"voluntary_required,omitempty"`
+	RequestedStart    string   `json:"requested_start,omitempty"`
+}
+
+// HasTaxType reports whether code is in the pack's enabled tax catalogue.
+func (p *Pack) HasTaxType(code string) bool {
+	for _, t := range p.Taxes.Types {
+		if t.Code == code {
+			return true
+		}
+	}
+	return false
+}
+
+// EvaluateTaxChoice applies section 4 to one choice using the pack's
+// configured thresholds, horizon and validity window.
+func (p *Pack) EvaluateTaxChoice(choice TaxChoice, facts TaxChoiceFacts) TaxDecision {
+	start := choice.RequestedStart
+	if start == "" {
+		if facts.Initial {
+			start = ReasonRequestedStartCompletion
+		} else {
+			start = facts.Today
+		}
+	}
+	decision := TaxDecision{
+		Type:           choice.Type,
+		RuleID:         TaxRuleCatalogue,
+		PackVersion:    p.Edition,
+		Reasons:        []string{},
+		RequestedStart: start,
+	}
+	if !p.HasTaxType(choice.Type) {
+		decision.Outcome = TaxOutcomeRefused
+		decision.Reasons = append(decision.Reasons, ReasonTypeNotEnabled)
+		return decision
+	}
+	decision.RuleID = taxRuleID(choice.Type)
+	outcome, reasons := p.taxTypeEligibility(choice.Type, facts)
+	decision.Outcome = outcome
+	decision.Reasons = append(decision.Reasons, reasons...)
+	if !facts.SkipStart {
+		if startReasons := p.taxStartReasons(start, facts); len(startReasons) > 0 {
+			decision.Outcome = TaxOutcomeRefused
+			decision.Reasons = append(decision.Reasons, startReasons...)
+		}
+	}
+	decision.VoluntaryRequired = decision.Outcome == TaxOutcomeVoluntaryOnly
+	return decision
+}
+
+// EvaluateTaxChoices evaluates every supplied choice against the same facts.
+func (p *Pack) EvaluateTaxChoices(choices []TaxChoice, facts TaxChoiceFacts) []TaxDecision {
+	decisions := make([]TaxDecision, 0, len(choices))
+	for _, choice := range choices {
+		decisions = append(decisions, p.EvaluateTaxChoice(choice, facts))
+	}
+	return decisions
+}
+
+func taxRuleID(code string) string {
+	switch code {
+	case TaxTypeIncome:
+		return TaxRuleIncome
+	case TaxTypeVAT:
+		return TaxRuleVAT
+	case TaxTypePAYE:
+		return TaxRulePAYE
+	case TaxTypeCustomsExcise:
+		return TaxRuleCustomsExcise
+	default:
+		return TaxRuleCatalogue
+	}
+}
+
+func (p *Pack) taxTypeEligibility(code string, facts TaxChoiceFacts) (string, []string) {
+	switch code {
+	case TaxTypeIncome:
+		return p.incomeTaxEligibility(facts)
+	case TaxTypeVAT:
+		return p.vatEligibility(facts)
+	case TaxTypePAYE:
+		return p.payeEligibility(facts)
+	case TaxTypeCustomsExcise:
+		return p.customsEligibility(facts)
+	default:
+		return TaxOutcomeRefused, []string{ReasonRuleUnavailable}
+	}
+}
+
+func (p *Pack) incomeTaxEligibility(facts TaxChoiceFacts) (string, []string) {
+	if !facts.Resident {
+		return TaxOutcomeRefused, []string{ReasonNotResident}
+	}
+	return TaxOutcomeDirectlyEligible, []string{ReasonResident}
+}
+
+func (p *Pack) vatEligibility(facts TaxChoiceFacts) (string, []string) {
+	reasons := make([]string, 0, 3)
+	failed := false
+	if facts.Resident {
+		reasons = append(reasons, ReasonResident)
+	} else {
+		reasons = append(reasons, ReasonNotResident)
+		failed = true
+	}
+	if facts.EconomicActivity {
+		reasons = append(reasons, ReasonEconomicActivity)
+	} else {
+		reasons = append(reasons, ReasonNoEconomicActivity)
+		failed = true
+	}
+	voluntary, band := p.vatBand(facts.AnnualTurnover)
+	switch band {
+	case vatBandMissing:
+		reasons = append(reasons, ReasonAnnualTurnoverMissing)
+		failed = true
+	case vatBandInvalid:
+		reasons = append(reasons, ReasonAnnualTurnoverInvalid)
+		failed = true
+	case vatBandBelow:
+		reasons = append(reasons, ReasonTurnoverBelowVoluntary)
+		failed = true
+	case vatBandVoluntary:
+		reasons = append(reasons, ReasonTurnoverVoluntaryBand, ReasonVoluntaryElectionNeeded)
+	case vatBandDirect:
+		reasons = append(reasons, ReasonTurnoverDirect)
+	}
+	if failed {
+		return TaxOutcomeRefused, reasons
+	}
+	if voluntary {
+		return TaxOutcomeVoluntaryOnly, reasons
+	}
+	return TaxOutcomeDirectlyEligible, reasons
+}
+
+const (
+	vatBandMissing = iota
+	vatBandInvalid
+	vatBandBelow
+	vatBandVoluntary
+	vatBandDirect
+)
+
+func (p *Pack) vatBand(turnover string) (bool, int) {
+	if turnover == "" {
+		return false, vatBandMissing
+	}
+	minor, err := parseMoneyMinor(turnover, p.FractionalDigits)
+	if err != nil {
+		return false, vatBandInvalid
+	}
+	voluntaryFrom, _ := parseMoneyMinor(p.Taxes.VAT.VoluntaryFrom, p.FractionalDigits)
+	directFrom, _ := parseMoneyMinor(p.Taxes.VAT.DirectFrom, p.FractionalDigits)
+	switch {
+	case minor >= directFrom:
+		return false, vatBandDirect
+	case minor >= voluntaryFrom:
+		return true, vatBandVoluntary
+	default:
+		return false, vatBandBelow
+	}
+}
+
+func (p *Pack) payeEligibility(facts TaxChoiceFacts) (string, []string) {
+	reasons := make([]string, 0, 2)
+	failed := false
+	if facts.Resident {
+		reasons = append(reasons, ReasonResident)
+	} else {
+		reasons = append(reasons, ReasonNotResident)
+		failed = true
+	}
+	if facts.EmployeeCount > 0 {
+		reasons = append(reasons, ReasonEmployeesPresent)
+	} else {
+		reasons = append(reasons, ReasonNoEmployees)
+		failed = true
+	}
+	if failed {
+		return TaxOutcomeRefused, reasons
+	}
+	return TaxOutcomeDirectlyEligible, reasons
+}
+
+func (p *Pack) customsEligibility(facts TaxChoiceFacts) (string, []string) {
+	reasons := make([]string, 0, 2)
+	failed := false
+	if facts.EconomicActivity {
+		reasons = append(reasons, ReasonEconomicActivity)
+	} else {
+		reasons = append(reasons, ReasonNoEconomicActivity)
+		failed = true
+	}
+	if facts.ImportIntent || facts.ExportIntent {
+		reasons = append(reasons, ReasonTradeIntent)
+	} else {
+		reasons = append(reasons, ReasonNoTradeIntent)
+		failed = true
+	}
+	if failed {
+		return TaxOutcomeRefused, reasons
+	}
+	return TaxOutcomeDirectlyEligible, reasons
+}
+
+func (p *Pack) taxStartReasons(start string, facts TaxChoiceFacts) []string {
+	if start == ReasonRequestedStartCompletion {
+		if !facts.Initial {
+			return []string{ReasonOnCompletionNotAllowed}
+		}
+		if !p.dateWithinValidity(facts.Today) {
+			return []string{ReasonOutsidePackValidity}
+		}
+		return nil
+	}
+	requested, err := time.Parse("2006-01-02", start)
+	if err != nil || requested.Format("2006-01-02") != start {
+		return []string{ReasonInvalidStartDate}
+	}
+	today, err := time.Parse("2006-01-02", facts.Today)
+	if err != nil {
+		return []string{ReasonInvalidStartDate}
+	}
+	if requested.Before(today) {
+		return []string{ReasonBackdatedStart}
+	}
+	if requested.After(today.AddDate(0, 0, p.Taxes.StartHorizonDays)) {
+		return []string{ReasonBeyondStartHorizon}
+	}
+	if !p.dateWithinValidity(start) {
+		return []string{ReasonOutsidePackValidity}
+	}
+	return nil
+}
+
+func (p *Pack) dateWithinValidity(date string) bool {
+	return date >= p.ValidFrom && date <= p.ValidUntil
+}

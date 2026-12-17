@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/party"
 	"github.com/mtjikuzu/civiclevy/internal/store"
@@ -17,7 +18,7 @@ import (
 const applicationSelect = `SELECT a.reference, a.kind, a.purpose, a.state,
 		   a.owner, a.source, a.maker, a.office, a.pack_version, a.revision,
 		   a.lineage, a.holds, a.party_ref, a.taxpayer_ref, a.submitted_at,
-		   a.completed_at, a.prior_party_revision, v.profile, a.created_at, a.updated_at
+		   a.completed_at, a.prior_party_revision, a.selections, v.profile, a.created_at, a.updated_at
 	FROM party_application a
 	JOIN party_application_version v
 	  ON v.application = a.reference AND v.revision = a.revision`
@@ -29,11 +30,12 @@ type rowScanner interface {
 func scanApplication(scanner rowScanner) (Application, error) {
 	var a Application
 	var profileJSON []byte
+	var selectionsJSON []byte
 	if err := scanner.Scan(
 		&a.Reference, &a.Kind, &a.Purpose, &a.State, &a.Owner, &a.Source,
 		&a.Maker, &a.Office, &a.PackVersion, &a.Revision, &a.Lineage,
 		&a.Holds, &a.Party, &a.TaxpayerRef, &a.SubmittedAt, &a.CompletedAt,
-		&a.PriorPartyRevision, &profileJSON, &a.CreatedAt, &a.UpdatedAt,
+		&a.PriorPartyRevision, &selectionsJSON, &profileJSON, &a.CreatedAt, &a.UpdatedAt,
 	); err != nil {
 		return Application{}, err
 	}
@@ -42,6 +44,12 @@ func scanApplication(scanner rowScanner) (Application, error) {
 	}
 	if err := json.Unmarshal(profileJSON, &a.Profile); err != nil {
 		return Application{}, fmt.Errorf("decode registration profile: %w", err)
+	}
+	if err := json.Unmarshal(selectionsJSON, &a.Selections); err != nil {
+		return Application{}, fmt.Errorf("decode registration selections: %w", err)
+	}
+	if a.Selections == nil {
+		a.Selections = []countrypack.TaxChoice{}
 	}
 	return a, nil
 }
@@ -173,17 +181,45 @@ func updateApplicationState(ctx context.Context, db store.DBTX, reference string
 	return tag.RowsAffected() == 1, nil
 }
 
-func reviseApplication(ctx context.Context, db store.DBTX, reference string, expectedRevision, nextRevision int, fromState string, now time.Time) (bool, error) {
+func reviseApplication(ctx context.Context, db store.DBTX, reference string, expectedRevision, nextRevision int, selections []countrypack.TaxChoice, fromState string, now time.Time) (bool, error) {
+	encoded, err := json.Marshal(selections)
+	if err != nil {
+		return false, fmt.Errorf("encode application selections: %w", err)
+	}
+	if selections == nil {
+		encoded = []byte("[]")
+	}
 	tag, err := db.Exec(ctx,
 		`UPDATE party_application
-		 SET revision = $3, state = 'draft', holds = '{}', updated_at = $4
-		 WHERE reference = $1 AND revision = $2 AND state = $5`,
-		reference, expectedRevision, nextRevision, now, fromState,
+		 SET revision = $3, state = 'draft', holds = '{}', selections = $4, updated_at = $5
+		 WHERE reference = $1 AND revision = $2 AND state = $6`,
+		reference, expectedRevision, nextRevision, encoded, now, fromState,
 	)
 	if err != nil {
 		return false, fmt.Errorf("revise application: %w", err)
 	}
 	return tag.RowsAffected() == 1, nil
+}
+
+func loadApplicationSelections(ctx context.Context, db store.DBTX, reference string) ([]countrypack.TaxChoice, error) {
+	var encoded []byte
+	err := db.QueryRow(ctx,
+		`SELECT selections FROM party_application WHERE reference = $1`, reference,
+	).Scan(&encoded)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return []countrypack.TaxChoice{}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("load application selections: %w", err)
+	}
+	var selections []countrypack.TaxChoice
+	if err := json.Unmarshal(encoded, &selections); err != nil {
+		return nil, fmt.Errorf("decode application selections: %w", err)
+	}
+	if selections == nil {
+		return []countrypack.TaxChoice{}, nil
+	}
+	return selections, nil
 }
 
 func completeApplication(ctx context.Context, db store.DBTX, reference string, revision int, fromState, partyRef, taxpayerRef string, completedAt time.Time) (bool, error) {

@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
@@ -49,6 +50,29 @@ func loadAmendmentTargetByOwner(ctx context.Context, db store.DBTX, owner string
 		return amendmentTarget{}, false, fmt.Errorf("load owned party for amendment: %w", err)
 	}
 	return target, true, nil
+}
+
+func loadPartySelectionsForAmendment(ctx context.Context, db store.DBTX, partyRef string) ([]countrypack.TaxChoice, error) {
+	var encoded []byte
+	err := db.QueryRow(ctx,
+		`SELECT a.selections FROM party p
+		 JOIN party_application a ON a.reference = p.application
+		 WHERE p.reference = $1`, partyRef,
+	).Scan(&encoded)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return []countrypack.TaxChoice{}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("load party selections for amendment: %w", err)
+	}
+	var selections []countrypack.TaxChoice
+	if err := json.Unmarshal(encoded, &selections); err != nil {
+		return nil, fmt.Errorf("decode party selections for amendment: %w", err)
+	}
+	if selections == nil {
+		return []countrypack.TaxChoice{}, nil
+	}
+	return selections, nil
 }
 
 func loadAmendmentProfile(ctx context.Context, db store.DBTX, reference string, revision int) (Profile, bool, error) {

@@ -30,7 +30,9 @@ func NewHandler(svc *Service) http.Handler {
 	mux.HandleFunc("/api/v1/registrations/{id}/revise", h.handleRevise)
 	mux.HandleFunc("/api/v1/registrations/{id}/approve", h.handleApprove)
 	mux.HandleFunc("/api/v1/registrations/{id}/candidates/{candidate}/resolve", h.handleResolve)
+	mux.HandleFunc("/api/v1/registrations/{id}/selections/evaluate", h.handleEvaluateApplication)
 	mux.HandleFunc("/api/v1/taxpayers/{tin}", h.handleLookup)
+	mux.HandleFunc("/api/v1/taxpayers/{tin}/tax-types/evaluate", h.handleEvaluateTaxChoices)
 	mux.HandleFunc("/api/v1/profile", h.handleProfile)
 	mux.HandleFunc("/", h.handleNotFound)
 	return idempotency.New(svc.store).Handler(mux)
@@ -160,6 +162,32 @@ func (h handler) handleResolve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, app)
+}
+
+func (h handler) handleEvaluateApplication(w http.ResponseWriter, r *http.Request) {
+	principal, req, ok := decodeAction[EvaluateSelectionsRequest](w, r)
+	if !ok {
+		return
+	}
+	evaluation, err := h.svc.EvaluateApplicationSelections(r.Context(), principal, api.RequestID(r.Context()), r.PathValue("id"), req)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, evaluation)
+}
+
+func (h handler) handleEvaluateTaxChoices(w http.ResponseWriter, r *http.Request) {
+	principal, req, ok := decodeAction[EvaluateSelectionsRequest](w, r)
+	if !ok {
+		return
+	}
+	evaluation, err := h.svc.EvaluateTaxChoices(r.Context(), principal, api.RequestID(r.Context()), r.PathValue("tin"), req)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, evaluation)
 }
 
 func (h handler) handleLookup(w http.ResponseWriter, r *http.Request) {

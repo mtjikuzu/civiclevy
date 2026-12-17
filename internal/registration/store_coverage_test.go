@@ -80,7 +80,7 @@ func TestStoreHelperErrorAndScanPaths(t *testing.T) {
 	if _, err := updateApplicationState(ctx, s.store, "x", 1, StateDraft, StateCancelled, nil, fixedInstant); err == nil {
 		t.Fatal("updateApplicationState on closed store = nil, want error")
 	}
-	if _, err := reviseApplication(ctx, s.store, "x", 1, 2, StateDraft, fixedInstant); err == nil {
+	if _, err := reviseApplication(ctx, s.store, "x", 1, 2, nil, StateDraft, fixedInstant); err == nil {
 		t.Fatal("reviseApplication on closed store = nil, want error")
 	}
 	if _, err := completeApplication(ctx, s.store, "x", 1, StateSubmitted, "party", "taxpayer", fixedInstant); err == nil {

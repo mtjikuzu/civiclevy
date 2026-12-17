@@ -10,7 +10,10 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 )
 
-func seedApprovedParty(t *testing.T, s *testServer, reference, owner, office string) {
+func seedApprovedParty(t *testing.T, s *testServer, reference string) {
+	t.Helper()
+	owner := "principal-owner"
+	office := "A"
 	t.Helper()
 	profile := validIndividual()
 	encoded, err := json.Marshal(profile)
@@ -53,7 +56,7 @@ func amendmentPayload(t *testing.T, mutate func(map[string]any)) map[string]any 
 func TestAmendmentDraftCreationBasesSnapshotOnApprovedParty(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
-	seedApprovedParty(t, s, "party-seed", "principal-owner", "A")
+	seedApprovedParty(t, s, "party-seed")
 
 	payload := amendmentPayload(t, func(profile map[string]any) {
 		profile["addresses"] = []any{map[string]any{
@@ -117,7 +120,7 @@ func TestAmendmentDraftCreationBasesSnapshotOnApprovedParty(t *testing.T) {
 func TestAmendmentIdentityVisitorsAndReviseValidation(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
-	seedApprovedParty(t, s, "party-seed", "principal-owner", "A")
+	seedApprovedParty(t, s, "party-seed")
 
 	identityChange := amendmentPayload(t, func(profile map[string]any) {
 		profile["identity"] = map[string]any{"document_kind": "card", "issuing_country": "HOME", "document_number": "000000099"}
