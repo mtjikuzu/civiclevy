@@ -1,0 +1,641 @@
+package api
+
+import (
+	"reflect"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mtjikuzu/civiclevy/internal/api"
+	"github.com/mtjikuzu/civiclevy/internal/audit"
+	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/duplicate"
+	"github.com/mtjikuzu/civiclevy/internal/httproute"
+	"github.com/mtjikuzu/civiclevy/internal/party"
+	"github.com/mtjikuzu/civiclevy/internal/registration"
+)
+
+func TestDocumentMatchesRunningService(t *testing.T) {
+	t.Parallel()
+	spec, ops := validateDocument(t)
+	guide := string(Guide())
+	tokens, _ := parseGuideTokens(t, guide)
+	env := newTestEnv(t, tokens)
+
+	t.Run("routes and access policy match the running router", func(t *testing.T) {
+		t.Parallel()
+		assertRoutesMatchInventory(t, ops, env)
+	})
+
+	t.Run("schemas match Go DTOs", func(t *testing.T) {
+		t.Parallel()
+		assertSchemasMatchDTOs(t, spec)
+	})
+
+	t.Run("enums and error codes match Go constants", func(t *testing.T) {
+		t.Parallel()
+		assertEnumsAndErrorsMatchConstants(t, spec)
+	})
+
+	t.Run("operations have examples and synthetic values", func(t *testing.T) {
+		t.Parallel()
+		assertExamplesPresentAndSynthetic(t, spec, ops)
+	})
+
+	t.Run("guide operations match OpenAPI", func(t *testing.T) {
+		t.Parallel()
+		assertGuideOperationsMatchSpec(t, guide, ops)
+	})
+}
+
+func assertRoutesMatchInventory(t *testing.T, ops map[string]specOperation, env *testEnv) {
+	t.Helper()
+	inventory := env.server.Inventory()
+	if len(inventory) == 0 {
+		t.Fatal("running router exposed no business routes")
+	}
+	inventoryByKey := make(map[string]map[string]any)
+	for _, route := range inventory {
+		key := route.Method + " " + normalizePath(route.Path)
+		if _, exists := inventoryByKey[key]; exists {
+			t.Fatalf("running router exposed duplicate operation %s", key)
+		}
+		item := ops[key]
+		if item.OpID == "" {
+			t.Fatalf("exposed operation %s (%s) is not documented", key, route.Path)
+		}
+		inventoryByKey[key] = map[string]any{"route": route, "path": route.Path}
+	}
+	if len(inventoryByKey) != len(ops) {
+		var missing []string
+		for key, item := range ops {
+			if _, ok := inventoryByKey[key]; !ok {
+				missing = append(missing, item.Method+" "+item.Path)
+			}
+		}
+		sort.Strings(missing)
+		t.Fatalf("documented operations not exposed by router: %v", missing)
+	}
+	opIDs := make(map[string]bool)
+	for key, item := range ops {
+		entry := inventoryByKey[key]
+		route := entry["route"].(httproute.Route)
+		inventoryPath := entry["path"].(string)
+		// Route path parameter count must match the documented template even
+		// though parameter names are normalized for matching.
+		if len(pathParams(inventoryPath)) != len(pathParams(item.Path)) {
+			t.Fatalf("%s parameter count differs: inventory %q vs doc %q", key, inventoryPath, item.Path)
+		}
+		if item.OpID == "" {
+			t.Fatalf("%s has empty operationId", key)
+		}
+		if opIDs[item.OpID] {
+			t.Fatalf("duplicate operationId %q", item.OpID)
+		}
+		opIDs[item.OpID] = true
+		if tags, ok := item.Op["tags"]; !ok || len(asSlice(t, tags)) == 0 {
+			t.Fatalf("%s has no tags", key)
+		}
+		if strings.TrimSpace(asString(t, item.Op["summary"])) == "" {
+			t.Fatalf("%s has no summary", key)
+		}
+		if strings.TrimSpace(asString(t, item.Op["description"])) == "" {
+			t.Fatalf("%s has no description", key)
+		}
+		policy, ok := item.Op["x-access-policy"]
+		if !ok {
+			t.Fatalf("%s has no x-access-policy", key)
+		}
+		policyMap := asMap(t, policy)
+		access := route.Access
+		docRoles := stringList(t, policyMap["roles"])
+		if !sameStrings(docRoles, access.Roles) {
+			t.Errorf("%s documented roles %v, enforced roles %v", key, docRoles, access.Roles)
+		}
+		compareField := func(docKey, want string) {
+			got := asString(t, policyMap[docKey])
+			if got != want {
+				t.Errorf("%s documented %s %q, enforced %q", key, docKey, got, want)
+			}
+		}
+		compareField("ownership", access.Ownership)
+		compareField("office", access.Office)
+		compareField("description", access.Description)
+		if got := asBool(t, policyMap["separation_of_duties"]); got != access.SeparationOfDuty {
+			t.Errorf("%s documented separation_of_duties %v, enforced %v", key, got, access.SeparationOfDuty)
+		}
+		if got := asBool(t, policyMap["requires_principal"]); got != access.RequiresPrincipal {
+			t.Errorf("%s documented requires_principal %v, enforced %v", key, got, access.RequiresPrincipal)
+		}
+		assertPathParams(t, item)
+		assertResponsesDocumented(t, item)
+	}
+}
+
+func assertPathParams(t *testing.T, item specOperation) {
+	t.Helper()
+	declared := make(map[string]bool)
+	for _, param := range operationParameters(t, item.Spec, item) {
+		if asString(t, param["in"]) == "path" {
+			declared[asString(t, param["name"])] = true
+			if !asBool(t, param["required"]) {
+				t.Errorf("%s path parameter %q is not required", item.OpID, param["name"])
+			}
+		}
+	}
+	want := pathParams(item.Path)
+	for _, name := range want {
+		if !declared[name] {
+			t.Errorf("%s path parameter %q is not declared", item.OpID, name)
+		}
+	}
+	if len(declared) != len(want) {
+		t.Errorf("%s declares %d path parameters, template has %d", item.OpID, len(declared), len(want))
+	}
+}
+
+var allowedStatusCodes = map[string]bool{
+	"200": true, "201": true, "400": true, "401": true, "403": true,
+	"404": true, "409": true, "413": true, "422": true, "500": true, "503": true,
+}
+
+func assertResponsesDocumented(t *testing.T, item specOperation) {
+	t.Helper()
+	responses := asMap(t, item.Op["responses"])
+	statuses := make(map[string]bool)
+	for code := range responses {
+		if !allowedStatusCodes[code] {
+			t.Errorf("%s documents unexpected status %s", item.OpID, code)
+			continue
+		}
+		statuses[code] = true
+	}
+	for _, required := range []string{"401", "403", "500"} {
+		if !statuses[required] {
+			t.Errorf("%s is missing common error status %s", item.OpID, required)
+		}
+	}
+	expectedSuccess := "200"
+	if item.Method == "POST" && item.Path == "/api/v1/parties/drafts" {
+		expectedSuccess = "201"
+	}
+	if !statuses[expectedSuccess] {
+		t.Errorf("%s is missing success status %s", item.OpID, expectedSuccess)
+	}
+	otherSuccess := "200"
+	if expectedSuccess == "200" {
+		otherSuccess = "201"
+	}
+	if statuses[otherSuccess] {
+		t.Errorf("%s documents both 200 and 201", item.OpID)
+	}
+	_, hasBody := item.Op["requestBody"]
+	if hasBody {
+		for _, required := range []string{"400", "409", "413", "422"} {
+			if !statuses[required] {
+				t.Errorf("%s with request body is missing status %s", item.OpID, required)
+			}
+		}
+	} else {
+		for _, forbidden := range []string{"400", "409", "413"} {
+			if statuses[forbidden] {
+				t.Errorf("%s without request body documents status %s", item.OpID, forbidden)
+			}
+		}
+	}
+	if statuses["503"] && item.OpID != "post_api_v1_registrations_light" {
+		t.Errorf("%s documents 503 but cannot produce unavailable", item.OpID)
+	}
+	if item.OpID == "post_api_v1_registrations_light" && !statuses["503"] {
+		t.Error("post_api_v1_registrations_light must document 503")
+	}
+}
+
+func schemaMap(t *testing.T, spec map[string]any, name string) map[string]any {
+	t.Helper()
+	schemas := asMap(t, asMap(t, spec["components"])["schemas"])
+	raw, ok := schemas[name]
+	if !ok {
+		t.Fatalf("missing schema %q", name)
+	}
+	schema := asMap(t, raw)
+	if ref, ok := schema["$ref"].(string); ok {
+		schema = asMap(t, resolveLocalRef(t, spec, ref))
+	}
+	return schema
+}
+
+func schemaPropertyNames(t *testing.T, schema map[string]any) []string {
+	t.Helper()
+	rawProps, ok := schema["properties"]
+	if !ok {
+		t.Fatalf("schema has no properties")
+	}
+	props := asMap(t, rawProps)
+	names := make([]string, 0, len(props))
+	for name := range props {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+func schemaRequired(t *testing.T, schema map[string]any) []string {
+	t.Helper()
+	raw, ok := schema["required"]
+	if !ok {
+		return nil
+	}
+	return sortedCopy(stringList(t, raw))
+}
+
+func assertSchema(t *testing.T, spec map[string]any, name string, dto reflect.Type, expectedRequired []string, checkRequiredFromDTO bool) {
+	t.Helper()
+	schema := schemaMap(t, spec, name)
+	props := schemaPropertyNames(t, schema)
+	wantProps := jsonFieldNames(dto)
+	if !sameStrings(props, wantProps) {
+		t.Errorf("schema %s properties = %v, Go DTO JSON fields = %v", name, props, wantProps)
+	}
+	required := schemaRequired(t, schema)
+	wantRequired := expectedRequired
+	if checkRequiredFromDTO {
+		wantRequired = requiredJSONFields(dto)
+	}
+	if !sameStrings(required, wantRequired) {
+		t.Errorf("schema %s required = %v, want %v", name, required, wantRequired)
+	}
+	for _, field := range required {
+		found := false
+		for _, prop := range props {
+			if prop == field {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("schema %s required field %q is not a property", name, field)
+		}
+	}
+}
+
+func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
+	t.Helper()
+	partyPtr := reflect.TypeOf((*party.Service)(nil))
+	createReqType := methodParamType(partyPtr, "Create", 4)
+	reviseReqType := methodParamType(partyPtr, "Revise", 5)
+	createFields := make(map[string]reflect.StructField)
+	collectJSONFields(createReqType, createFields)
+	profileInputType := createFields["profile"].Type.Elem()
+
+	responses := map[string]reflect.Type{
+		"Profile":                  reflect.TypeOf(party.Profile{}),
+		"Identity":                 reflect.TypeOf(party.Identity{}),
+		"Evidence":                 reflect.TypeOf(party.Evidence{}),
+		"Address":                  reflect.TypeOf(party.Address{}),
+		"Contact":                  reflect.TypeOf(party.Contact{}),
+		"Draft":                    reflect.TypeOf(party.Draft{}),
+		"CompletenessResult":       reflect.TypeOf(party.CompletenessResult{}),
+		"FieldIssue":               reflect.TypeOf(party.FieldIssue{}),
+		"FieldError":               reflect.TypeOf(api.FieldError{}),
+		"Problem":                  reflect.TypeOf(api.Problem{}),
+		"Choice":                   reflect.TypeOf(countrypack.Choice{}),
+		"DocumentChoice":           reflect.TypeOf(countrypack.DocumentChoice{}),
+		"PublicChoices":            reflect.TypeOf(countrypack.PublicChoices{}),
+		"TaxChoice":                reflect.TypeOf(countrypack.TaxChoice{}),
+		"TaxDecision":              reflect.TypeOf(countrypack.TaxDecision{}),
+		"HistoryEntry":             reflect.TypeOf(audit.HistoryEntry{}),
+		"Decision":                 reflect.TypeOf(registration.Decision{}),
+		"TaxpayerSummary":          reflect.TypeOf(registration.TaxpayerSummary{}),
+		"TradingPass":              reflect.TypeOf(registration.TradingPass{}),
+		"RiskAssessment":           reflect.TypeOf(registration.RiskAssessment{}),
+		"RiskDelivery":             reflect.TypeOf(registration.RiskDelivery{}),
+		"SizeDecision":             reflect.TypeOf(countrypack.SizeDecision{}),
+		"ServiceGroupDecision":     reflect.TypeOf(countrypack.ServiceGroupDecision{}),
+		"SegmentationDecision":     reflect.TypeOf(countrypack.SegmentationDecision{}),
+		"SegmentationRecord":       reflect.TypeOf(registration.SegmentationRecord{}),
+		"SegmentationView":         reflect.TypeOf(registration.SegmentationView{}),
+		"Candidate":                reflect.TypeOf(duplicate.Candidate{}),
+		"TypeStatusRequest":        reflect.TypeOf(registration.TypeStatusRequest{}),
+		"TypeRegistration":         reflect.TypeOf(registration.TypeRegistration{}),
+		"Application":              reflect.TypeOf(registration.Application{}),
+		"ProfileView":              reflect.TypeOf(registration.ProfileView{}),
+		"TaxpayerStatusRequest":    reflect.TypeOf(registration.TaxpayerStatusRequest{}),
+		"EffectivePermission":      reflect.TypeOf(registration.EffectivePermission{}),
+		"EffectivePermissionsView": reflect.TypeOf(registration.EffectivePermissionsView{}),
+		"OutstandingRequest":       reflect.TypeOf(registration.OutstandingRequest{}),
+		"TaxpayerStatusView":       reflect.TypeOf(registration.TaxpayerStatusView{}),
+		"DormantTransition":        reflect.TypeOf(registration.DormantTransition{}),
+		"DormancyException":        reflect.TypeOf(registration.DormancyException{}),
+		"DailyWorkStep":            reflect.TypeOf(registration.DailyWorkStep{}),
+		"DueWorkResult":            reflect.TypeOf(registration.DueWorkResult{}),
+		"TypeRegistrationBatch":    reflect.TypeOf(registration.TypeRegistrationBatch{}),
+		"TaxChoiceEvaluation":      reflect.TypeOf(registration.TaxChoiceEvaluation{}),
+		"TimelineEntry":            reflect.TypeOf(audit.TimelineEntry{}),
+		"TimelinePage":             reflect.TypeOf(audit.TimelinePage{}),
+		"ProgressEntry":            reflect.TypeOf(audit.ProgressEntry{}),
+		"ProgressView":             reflect.TypeOf(audit.ProgressView{}),
+	}
+	for name, typ := range responses {
+		assertSchema(t, spec, name, typ, nil, true)
+	}
+
+	requests := map[string]struct {
+		typ      reflect.Type
+		required []string
+	}{
+		"CreateDraftRequest":                    {createReqType, []string{"kind", "purpose", "profile"}},
+		"ReviseDraftRequest":                    {reviseReqType, []string{"revision", "profile"}},
+		"LightRequest":                          {reflect.TypeOf(registration.LightRequest{}), []string{"kind", "profile", "pass_reason"}},
+		"SubmitRequest":                         {reflect.TypeOf(registration.SubmitRequest{}), []string{"revision"}},
+		"ReasonRequest":                         {reflect.TypeOf(registration.ReasonRequest{}), []string{"revision", "reason"}},
+		"ConversionRequest":                     {reflect.TypeOf(registration.ConversionRequest{}), []string{"revision", "kind", "profile"}},
+		"ReviseRequest":                         {reflect.TypeOf(registration.ReviseRequest{}), []string{"revision", "profile"}},
+		"RegistrationApproveRequest":            {reflect.TypeOf(registration.ApproveRequest{}), []string{"revision"}},
+		"TypeApproveRequest":                    {reflect.TypeOf(registration.ApproveRequest{}), nil},
+		"TypeReasonRequest":                     {reflect.TypeOf(registration.ReasonRequest{}), []string{"reason"}},
+		"TypeStatusDecisionRequest":             {reflect.TypeOf(registration.TypeStatusDecisionRequest{}), []string{"reason"}},
+		"TaxpayerStatusDecisionRequest":         {reflect.TypeOf(registration.TaxpayerStatusDecisionRequest{}), []string{"reason"}},
+		"ResolveRequest":                        {reflect.TypeOf(registration.ResolveRequest{}), []string{"revision", "resolution", "reason"}},
+		"EvaluateSelectionsRequest":             {reflect.TypeOf(registration.EvaluateSelectionsRequest{}), nil},
+		"RequestTaxTypesRequest":                {reflect.TypeOf(registration.RequestTaxTypesRequest{}), []string{"selections"}},
+		"TaxpayerStatusProposalRequest":         {reflect.TypeOf(registration.TaxpayerStatusProposalRequest{}), []string{"proposed_state", "reason"}},
+		"TypeRegistrationStatusProposalRequest": {reflect.TypeOf(registration.TypeStatusProposalRequest{}), []string{"proposed_state", "reason"}},
+		"DueWorkRequest":                        {reflect.TypeOf(registration.DueWorkRequest{}), nil},
+		"ProfileInput":                          {profileInputType, nil},
+	}
+	for name, specReq := range requests {
+		assertSchema(t, spec, name, specReq.typ, specReq.required, false)
+	}
+
+	// TraderEnquiry has a custom flat JSON representation: envelope metadata plus
+	// the union of fields granted for trader enquiries by the reference pack.
+	pack, err := countrypack.Default(clock.NewFixedClock(time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)))
+	if err != nil {
+		t.Fatalf("load pack: %v", err)
+	}
+	expected := map[string]bool{"recipient": true, "outcome": true, "reason": true}
+	for _, grant := range pack.Grants {
+		if grant.Purpose != "trader enquiry" {
+			continue
+		}
+		for _, field := range grant.Fields {
+			expected[field] = true
+		}
+	}
+	traderSchema := schemaMap(t, spec, "TraderEnquiry")
+	var wantProps []string
+	for name := range expected {
+		wantProps = append(wantProps, name)
+	}
+	sort.Strings(wantProps)
+	if !sameStrings(schemaPropertyNames(t, traderSchema), wantProps) {
+		t.Errorf("TraderEnquiry properties = %v, want %v", schemaPropertyNames(t, traderSchema), wantProps)
+	}
+	if !sameStrings(schemaRequired(t, traderSchema), []string{"outcome"}) {
+		t.Errorf("TraderEnquiry required = %v, want [outcome]", schemaRequired(t, traderSchema))
+	}
+}
+
+func enumFor(t *testing.T, spec map[string]any, schemaName, property string) []string {
+	t.Helper()
+	schema := schemaMap(t, spec, schemaName)
+	prop := asMap(t, asMap(t, schema["properties"])[property])
+	if ref, ok := prop["$ref"].(string); ok {
+		prop = asMap(t, resolveLocalRef(t, spec, ref))
+	}
+	raw, ok := prop["enum"]
+	if !ok {
+		t.Fatalf("%s.%s has no enum", schemaName, property)
+	}
+	return sortedCopy(stringList(t, raw))
+}
+
+func assertEnum(t *testing.T, spec map[string]any, schemaName, property string, expected []string) {
+	t.Helper()
+	got := enumFor(t, spec, schemaName, property)
+	want := sortedCopy(expected)
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("%s.%s enum = %v, want %v", schemaName, property, got, want)
+	}
+}
+
+func assertEnumsAndErrorsMatchConstants(t *testing.T, spec map[string]any) {
+	t.Helper()
+	info := asMap(t, spec["info"])
+	description := asString(t, info["description"])
+	codes := []domain.Code{
+		domain.CodeBadRequest, domain.CodeUnauthorized, domain.CodeForbidden,
+		domain.CodeNotFound, domain.CodeConflict, domain.CodeInvalid, domain.CodeUnavailable,
+	}
+	expectedStatuses := []int{400, 401, 403, 404, 409, 422, 503}
+	responseComponents := asMap(t, asMap(t, spec["components"])["responses"])
+	for index, code := range codes {
+		if !strings.Contains(description, "`"+string(code)+"`") {
+			t.Errorf("OpenAPI info.description does not name error code %q", code)
+		}
+		status := api.Status(domain.NewError(code, "test"))
+		if status != expectedStatuses[index] {
+			t.Errorf("api.Status(%s) = %d, want %d", code, status, expectedStatuses[index])
+		}
+	}
+	for _, component := range responseComponents {
+		body := asMap(t, component)
+		if _, ok := body["description"]; !ok {
+			t.Error("error response component has no description")
+		}
+		content := asMap(t, asMap(t, body["content"])[api.ProblemMediaType])
+		schema := asMap(t, content["schema"])
+		if ref, ok := schema["$ref"].(string); ok && ref != "#/components/schemas/Problem" {
+			t.Errorf("error response schema ref = %q, want Problem", ref)
+		}
+	}
+	// Response state enums tied directly to Go constants.
+	assertEnum(t, spec, "Application", "state", []string{
+		registration.StateDraft, registration.StateSubmitted, registration.StateHeld,
+		registration.StateReturned, registration.StateRejected, registration.StateApproved,
+		registration.StateCompleted, registration.StateCancelled,
+	})
+	assertEnum(t, spec, "Application", "kind", []string{duplicate.KindIndividual, duplicate.KindOrganisation})
+	assertEnum(t, spec, "Application", "purpose", []string{"full", "light", party.PurposeProfileAmendment, party.PurposeConversion})
+	assertEnum(t, spec, "Application", "source", []string{"self_service", "assisted"})
+	assertEnum(t, spec, "Decision", "action", []string{
+		registration.DecisionSubmitted, registration.DecisionHeld, registration.DecisionReturned,
+		registration.DecisionRejected, registration.DecisionApproved, registration.DecisionWithdrawn,
+		registration.DecisionRevised, registration.DecisionActivated, registration.DecisionBlocked,
+		registration.DecisionStatusProposed, registration.DecisionStatusRejected,
+		registration.DecisionSuspended, registration.DecisionReactivated, registration.DecisionClosed,
+		registration.DecisionDormant, registration.DecisionDeregistered, registration.DecisionDeceased,
+		registration.DecisionClosureBlocked, registration.DecisionStatusCancelled,
+	})
+	typeStates := []string{
+		registration.TypeRegistrationStatePending, registration.TypeRegistrationStateApproved,
+		registration.TypeRegistrationStateRejected, registration.TypeRegistrationStateActive,
+		registration.TypeRegistrationStateSuspended, registration.TypeRegistrationStateClosed,
+		registration.TypeRegistrationStateCancelled,
+	}
+	assertEnum(t, spec, "TypeRegistration", "state", typeStates)
+	assertEnum(t, spec, "TypeRegistration", "type", taxTypeCodes())
+	assertEnum(t, spec, "TypeRegistration", "effective_state", []string{"active", "restricted"})
+	assertEnum(t, spec, "TypeRegistration", "parent_state", taxpayerStates())
+	assertEnum(t, spec, "TypeRegistration", "effective_reason", restrictionReasons())
+	assertEnum(t, spec, "TypeStatusRequest", "previous_state", typeStates)
+	assertEnum(t, spec, "TypeStatusRequest", "proposed_state", []string{
+		registration.TypeStatusProposalSuspended, registration.TypeStatusProposalReactivate,
+		registration.TypeStatusProposalClose, registration.TypeStatusProposalCancel,
+	})
+	assertEnum(t, spec, "TypeStatusRequest", "decision_state", []string{
+		registration.TypeStatusRequestPending, registration.TypeStatusRequestApproved,
+		registration.TypeStatusRequestRejected, registration.TypeStatusRequestCancelled,
+	})
+	assertEnum(t, spec, "TaxpayerStatusRequest", "previous_state", taxpayerStates())
+	assertEnum(t, spec, "TaxpayerStatusRequest", "proposed_state", []string{
+		registration.TaxpayerStatusSuspended, registration.TaxpayerStatusActive,
+		registration.TaxpayerStatusDeregistered, registration.TaxpayerStatusDeceased,
+	})
+	assertEnum(t, spec, "TaxpayerStatusView", "status", taxpayerStates())
+	assertEnum(t, spec, "TaxpayerSummary", "status", taxpayerStates())
+	assertEnum(t, spec, "EffectivePermission", "parent_state", taxpayerStates())
+	assertEnum(t, spec, "EffectivePermission", "type_state", typeStates)
+	assertEnum(t, spec, "EffectivePermission", "effective_state", []string{"active", "restricted"})
+	assertEnum(t, spec, "EffectivePermission", "reason", restrictionReasons())
+	assertEnum(t, spec, "EffectivePermissionsView", "parent_state", taxpayerStates())
+	assertEnum(t, spec, "EffectivePermissionsView", "parent_restriction", []string{
+		registration.RestrictionParentSuspended, registration.RestrictionParentDormant,
+		registration.RestrictionParentInactive,
+	})
+	assertEnum(t, spec, "TradingPass", "reason", []string{"non_resident", "occasional_trade"})
+	assertEnum(t, spec, "TradingPass", "state", []string{"live", "expired", "revoked", "converted", "not_started"})
+	assertEnum(t, spec, "TaxChoice", "type", taxTypeCodes())
+	assertEnum(t, spec, "TaxDecision", "type", taxTypeCodes())
+	assertEnum(t, spec, "TaxDecision", "outcome", []string{
+		countrypack.TaxOutcomeRefused, countrypack.TaxOutcomeVoluntaryOnly, countrypack.TaxOutcomeDirectlyEligible,
+	})
+	assertEnum(t, spec, "RiskAssessment", "band", []string{countrypack.RiskOutcomeStandard, countrypack.RiskOutcomeReview})
+	segmentationSizes := []string{
+		countrypack.SizeIndividual, countrypack.SizeMicro, countrypack.SizeSmall,
+		countrypack.SizeMedium, countrypack.SizeLarge,
+	}
+	segmentationGroups := []string{
+		countrypack.ServiceGroupHNWI, countrypack.ServiceGroupLarge, countrypack.ServiceGroupInformal,
+		countrypack.ServiceGroupSME, countrypack.ServiceGroupIndividual, countrypack.ServiceGroupCustomsOnly,
+	}
+	for _, schema := range []string{"SegmentationDecision", "SegmentationRecord"} {
+		assertEnum(t, spec, schema, "outcome", []string{countrypack.SegmentationOutcomeClassified, countrypack.SegmentationOutcomeRefused})
+		assertEnum(t, spec, schema, "size", segmentationSizes)
+		assertEnum(t, spec, schema, "service_group", segmentationGroups)
+	}
+	assertEnum(t, spec, "SizeDecision", "size", segmentationSizes)
+	assertEnum(t, spec, "ServiceGroupDecision", "service_group", segmentationGroups)
+	assertEnum(t, spec, "Candidate", "criterion", []string{
+		duplicate.CriterionNameEqual, duplicate.CriterionNameSingleEdit, duplicate.CriterionPriorRejection,
+	})
+	assertEnum(t, spec, "Candidate", "resolution", []string{
+		duplicate.ResolutionOpen, duplicate.ResolutionDistinct, duplicate.ResolutionConfirmed,
+	})
+	assertEnum(t, spec, "TraderEnquiry", "outcome", []string{
+		registration.EnquiryOutcomeEligible, registration.EnquiryOutcomeRestricted,
+		registration.EnquiryOutcomeReviewRequired, registration.EnquiryOutcomeNotFound,
+	})
+	assertEnum(t, spec, "TraderEnquiry", "recipient", []string{
+		registration.EnquiryRecipientCustoms, registration.EnquiryRecipientSingleWindow,
+	})
+	assertEnum(t, spec, "TraderEnquiry", "identifier_kind", []string{"tin", "pass"})
+	assertEnum(t, spec, "TraderEnquiry", "import_role", []string{"importer", "none"})
+	assertEnum(t, spec, "TraderEnquiry", "export_role", []string{"exporter", "none"})
+	assertEnum(t, spec, "TraderEnquiry", "review_indication", []string{"standard", "review_required"})
+	assertEnum(t, spec, "TraderEnquiry", "reason", []string{
+		registration.EnquiryReasonExpiredPass, registration.EnquiryReasonPassRevoked,
+		registration.EnquiryReasonPassConverted, registration.EnquiryReasonPassNotStarted,
+		registration.EnquiryReasonPassUnusable, registration.EnquiryReasonSuspendedParent,
+		registration.EnquiryReasonDormantParent, registration.EnquiryReasonInactiveParent,
+		registration.EnquiryReasonMissingCustomsMembership,
+		"disabled", "not_yet_valid", "expired", "invalid_dates",
+	})
+	channels := []string{audit.ChannelService, audit.ChannelStaff, audit.ChannelSelfService, audit.ChannelNone}
+	assertEnum(t, spec, "HistoryEntry", "channel", channels)
+	assertEnum(t, spec, "TimelineEntry", "channel", channels)
+	assertEnum(t, spec, "DailyWorkStep", "stage", []string{"expire_passes", "activate_due_types", "check_dormancy"})
+	assertEnum(t, spec, "Draft", "kind", []string{duplicate.KindIndividual, duplicate.KindOrganisation})
+	assertEnum(t, spec, "Draft", "purpose", []string{"full", "light", party.PurposeProfileAmendment})
+	assertEnum(t, spec, "Draft", "state", []string{string(party.StateDraft)})
+}
+
+func taxTypeCodes() []string {
+	return []string{
+		countrypack.TaxTypeIncome, countrypack.TaxTypeVAT,
+		countrypack.TaxTypePAYE, countrypack.TaxTypeCustomsExcise,
+	}
+}
+
+func taxpayerStates() []string {
+	return []string{
+		registration.TaxpayerStatusActive, registration.TaxpayerStatusDormant,
+		registration.TaxpayerStatusSuspended, registration.TaxpayerStatusDeregistered,
+		registration.TaxpayerStatusDeceased,
+	}
+}
+
+func restrictionReasons() []string {
+	return []string{
+		registration.RestrictionParentSuspended, registration.RestrictionParentDormant,
+		registration.RestrictionParentInactive, registration.RestrictionTypeSuspended,
+		registration.RestrictionTypeClosed, registration.RestrictionTypeInactive,
+		registration.RestrictionIneligible,
+	}
+}
+
+func assertExamplesPresentAndSynthetic(t *testing.T, spec map[string]any, ops map[string]specOperation) {
+	t.Helper()
+	for key, op := range ops {
+		opWithPathParams := map[string]any{
+			"operation": op.Op,
+			"pathItem":  op.PathItem,
+		}
+		if !operationHasExample(t, spec, opWithPathParams) {
+			t.Errorf("%s has no synthetic example", key)
+		}
+	}
+	examples := asMap(t, asMap(t, spec["components"])["examples"])
+	for name, raw := range examples {
+		entry := asMap(t, raw)
+		value, ok := entry["value"]
+		if !ok {
+			t.Errorf("component example %s has no value", name)
+			continue
+		}
+		scanExampleValue(t, "example "+name, value)
+	}
+}
+
+func assertGuideOperationsMatchSpec(t *testing.T, guide string, ops map[string]specOperation) {
+	t.Helper()
+	rows := parseGuideOperations(t, guide)
+	if len(rows) != len(ops) {
+		t.Errorf("guide operation table has %d rows, OpenAPI has %d operations", len(rows), len(ops))
+	}
+	seen := make(map[string]bool)
+	for _, row := range rows {
+		key := row.Method + " " + normalizePath(row.Path)
+		op, ok := ops[key]
+		if !ok {
+			t.Errorf("guide operation %s %s is not in OpenAPI", row.Method, row.Path)
+			continue
+		}
+		if op.OpID != row.OpID {
+			t.Errorf("guide operation %s %s has operationId %q, OpenAPI has %q", row.Method, row.Path, row.OpID, op.OpID)
+		}
+		if seen[key] {
+			t.Errorf("guide operation %s %s is listed twice", row.Method, row.Path)
+		}
+		seen[key] = true
+	}
+	for key, op := range ops {
+		if !seen[key] {
+			t.Errorf("OpenAPI operation %s %s (%s) is missing from the guide table", op.Method, op.Path, op.OpID)
+		}
+	}
+}

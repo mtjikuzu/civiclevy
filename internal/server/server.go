@@ -9,11 +9,13 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"sort"
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/httproute"
 )
 
 // ReadinessChecker reports whether the service is ready to serve traffic.
@@ -35,6 +37,7 @@ type Server struct {
 	ready  ReadinessChecker
 	logger *slog.Logger
 	routes []route
+	root   http.Handler
 }
 
 // route is an additional business route mounted behind authentication.
@@ -65,7 +68,7 @@ const requestIDHeader = "X-Request-Id"
 // New builds the HTTP handler. Public health and readiness routes stay
 // unauthenticated; every other route resolves a principal through resolver
 // and carries a request id in its context and logs.
-func New(c clock.Clock, ready ReadinessChecker, logger *slog.Logger, resolver auth.Resolver, opts ...Option) http.Handler {
+func New(c clock.Clock, ready ReadinessChecker, logger *slog.Logger, resolver auth.Resolver, opts ...Option) *Server {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -89,7 +92,37 @@ func New(c clock.Clock, ready ReadinessChecker, logger *slog.Logger, resolver au
 	root.HandleFunc("/readyz", s.handleReadyz)
 	root.Handle("/", protected)
 
-	return recoverer(logger)(root)
+	s.root = recoverer(logger)(root)
+	return s
+}
+
+// ServeHTTP implements http.Handler.
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.root.ServeHTTP(w, r)
+}
+
+// Inventory returns the deduplicated business route inventory collected from
+// the mounted handlers, sorted by path and method.
+func (s *Server) Inventory() []httproute.Route {
+	seen := make(map[string]struct{})
+	out := make([]httproute.Route, 0)
+	for _, mounted := range s.routes {
+		for _, route := range httproute.CatalogFrom(mounted.handler) {
+			key := route.Method + " " + route.Path
+			if _, exists := seen[key]; exists {
+				continue
+			}
+			seen[key] = struct{}{}
+			out = append(out, route)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Path == out[j].Path {
+			return out[i].Method < out[j].Method
+		}
+		return out[i].Path < out[j].Path
+	})
+	return out
 }
 
 func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
