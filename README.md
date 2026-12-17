@@ -63,6 +63,12 @@ go test -count=1 -coverprofile=coverage.out -covermode=atomic ./...
 go tool cover -func=coverage.out
 ```
 
+## Limited customs pass
+
+`POST /api/v1/registrations/light` accepts `kind`, `profile` (the light draft profile) and `pass_reason` (`non_resident` or `occasional_trade`). Declare economic activity, sector and import/export intent; omit bank, domestic financial fields and tax selections. A passport must cover every day of the pass. Alternatively submit a saved light draft with `revision` and `pass_reason` at `POST /api/v1/registrations/{id}/submit`.
+
+An independent office checker uses the registration review queue and `POST /api/v1/registrations/{id}/approve` or `/reject` with the current revision (and a reason for rejection). The applicant and authorised staff can read `GET /api/v1/registrations/{id}`. The completed application includes `pass` with identifier, party, reason, state, inclusive `starts` and exclusive `ends`. In the example pack a `TEMP` pass covers 30 UTC calendar days including issue day; it is not a TIN and creates no domestic registration.
+
 ## Licence
 
 Apache License 2.0. See [LICENSE](LICENSE).

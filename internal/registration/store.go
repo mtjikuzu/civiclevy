@@ -19,7 +19,7 @@ import (
 const applicationSelect = `SELECT a.reference, a.kind, a.purpose, a.state,
 		   a.owner, a.source, a.maker, a.office, a.pack_version, a.revision,
 		   a.lineage, a.holds, a.party_ref, a.taxpayer_ref, a.submitted_at,
-		   a.completed_at, a.prior_party_revision, a.selections, v.profile, a.created_at, a.updated_at
+		   a.completed_at, a.prior_party_revision, a.selections, v.profile, a.created_at, a.updated_at, a.pass_reason
 	FROM party_application a
 	JOIN party_application_version v
 	  ON v.application = a.reference AND v.revision = a.revision`
@@ -38,7 +38,7 @@ func scanApplication(scanner rowScanner) (Application, error) {
 		&a.Reference, &a.Kind, &a.Purpose, &a.State, &a.Owner, &a.Source,
 		&a.Maker, &a.Office, &a.PackVersion, &a.Revision, &a.Lineage,
 		&a.Holds, &a.Party, &a.TaxpayerRef, &a.SubmittedAt, &a.CompletedAt,
-		&a.PriorPartyRevision, &selectionsJSON, &profileJSON, &a.CreatedAt, &a.UpdatedAt,
+		&a.PriorPartyRevision, &selectionsJSON, &profileJSON, &a.CreatedAt, &a.UpdatedAt, &a.PassReason,
 	); err != nil {
 		return Application{}, err
 	}
@@ -152,15 +152,15 @@ func insertApplicationVersion(ctx context.Context, db store.DBTX, reference stri
 	return nil
 }
 
-func pinSubmission(ctx context.Context, db store.DBTX, reference string, revision int, fromState, toState, packVersion string, submittedAt time.Time, holds []string, now time.Time) (bool, error) {
+func pinSubmission(ctx context.Context, db store.DBTX, reference string, revision int, fromState, toState, packVersion string, submittedAt time.Time, holds []string, passReason string) (bool, error) {
 	if holds == nil {
 		holds = []string{}
 	}
 	tag, err := db.Exec(ctx,
 		`UPDATE party_application
-		 SET state = $3, pack_version = $4, submitted_at = $5, holds = $6, updated_at = $7
+		 SET state = $3, pack_version = $4, submitted_at = $5, holds = $6, updated_at = $5, pass_reason = $7
 		 WHERE reference = $1 AND revision = $2 AND state = $8`,
-		reference, revision, toState, packVersion, submittedAt, holds, now, fromState,
+		reference, revision, toState, packVersion, submittedAt, holds, passReason, fromState,
 	)
 	if err != nil {
 		return false, fmt.Errorf("pin submission state: %w", err)

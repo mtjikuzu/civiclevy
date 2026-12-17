@@ -21,6 +21,7 @@ type handler struct {
 func NewHandler(svc *Service) http.Handler {
 	h := handler{svc: svc}
 	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/registrations/light", h.handleLight)
 	mux.HandleFunc("/api/v1/registrations/review-queue", h.handleQueue)
 	mux.HandleFunc("/api/v1/registrations/{id}", h.handleApplication)
 	mux.HandleFunc("/api/v1/registrations/{id}/submit", h.handleSubmit)
@@ -109,6 +110,19 @@ func (h handler) handleApplication(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	app, err := h.svc.Get(r.Context(), principal, api.RequestID(r.Context()), r.PathValue("id"))
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, app)
+}
+
+func (h handler) handleLight(w http.ResponseWriter, r *http.Request) {
+	principal, req, ok := decodeAction[LightRequest](w, r)
+	if !ok {
+		return
+	}
+	app, err := h.svc.ApplyLight(r.Context(), principal, api.RequestID(r.Context()), req)
 	if err != nil {
 		writeError(w, r, err)
 		return

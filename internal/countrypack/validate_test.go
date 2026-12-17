@@ -202,6 +202,8 @@ func TestValidationRules(t *testing.T) {
 		{name: "phone missing prefix", setting: "contact.phone", mutate: func(m map[string]any) {
 			set(obj(obj(m, "contact"), "phone"), "prefix", "")
 		}},
+		{name: "pass numeric prefix overlaps TIN space", setting: "pass.prefix", mutate: func(m map[string]any) { set(obj(m, "pass"), "prefix", "1") }},
+		{name: "pass exceeds transactional counter", setting: "pass", mutate: func(m map[string]any) { set(obj(m, "pass"), "serialDigits", 19) }},
 		{name: "pass impossible range", setting: "pass", mutate: func(m map[string]any) {
 			set(obj(m, "pass"), "validDays", 0)
 		}},
