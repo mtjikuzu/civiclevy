@@ -1,6 +1,7 @@
 package registration
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -22,6 +23,9 @@ func NewHandler(svc *Service) http.Handler {
 	h := handler{svc: svc}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/registrations/light", h.handleLight)
+	mux.HandleFunc("/api/v1/registrations/{id}/pass/use", h.handlePassAction(actionPassUsed))
+	mux.HandleFunc("/api/v1/registrations/{id}/pass/revocation", h.handlePassAction(actionPassRequested))
+	mux.HandleFunc("/api/v1/registrations/{id}/pass/revocation/approve", h.handlePassAction(actionPassRevoked))
 	mux.HandleFunc("/api/v1/registrations/review-queue", h.handleQueue)
 	mux.HandleFunc("/api/v1/registrations/{id}", h.handleApplication)
 	mux.HandleFunc("/api/v1/registrations/{id}/submit", h.handleSubmit)
@@ -80,7 +84,60 @@ func NewHandler(svc *Service) http.Handler {
 	}
 	mux.HandleFunc("/api/v1/profile", h.handleProfile)
 	mux.HandleFunc("/", h.handleNotFound)
-	return idempotency.New(svc.store).Handler(mux)
+	return idempotency.New(svc.store).WithReplayRefresh(h.refreshPass).Handler(mux)
+}
+
+func (h handler) refreshPass(ctx context.Context, body []byte) ([]byte, error) {
+	var snapshot struct {
+		Reference string       `json:"reference"`
+		Pass      *TradingPass `json:"pass"`
+	}
+	if len(body) == 0 || body[0] != '{' {
+		return body, nil
+	}
+	if err := json.Unmarshal(body, &snapshot); err != nil {
+		return nil, err
+	}
+	if snapshot.Pass == nil {
+		return body, nil
+	}
+	// Re-authorize the protected read, but retain the original command receipt.
+	actor, _ := auth.PrincipalFrom(ctx)
+	current, err := h.svc.Get(ctx, actor, api.RequestID(ctx), snapshot.Reference)
+	if err != nil {
+		return nil, err
+	}
+	p := current.Pass
+	if p == nil || p.Identifier != snapshot.Pass.Identifier {
+		return nil, ErrStateConflict
+	}
+	if *p == *snapshot.Pass {
+		return body, nil
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(body, &fields); err != nil {
+		return nil, err
+	}
+	fields["pass"], err = json.Marshal(p)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(fields)
+}
+
+func (h handler) handlePassAction(action string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		actor, req, ok := decodeAction[ReasonRequest](w, r)
+		if !ok {
+			return
+		}
+		app, err := h.svc.passAction(r.Context(), actor, api.RequestID(r.Context()), r.PathValue("id"), action, req)
+		if err != nil {
+			writeError(w, r, err)
+			return
+		}
+		writeJSON(w, app)
+	}
 }
 
 func (h handler) handleQueue(w http.ResponseWriter, r *http.Request) {

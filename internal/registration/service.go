@@ -391,9 +391,7 @@ func (s *Service) hydrateBindings(ctx context.Context, actor auth.Principal, app
 		if err != nil {
 			return err
 		}
-		if !p.liveAt(s.clock.Now()) {
-			p.State = passExpired
-		}
+		p.State = p.stateAt(s.clock.Now())
 		app.Pass = &p
 	}
 	if showCandidates(actor, *app) {
@@ -725,6 +723,12 @@ func (s *Service) Get(ctx context.Context, actor auth.Principal, requestID, refe
 	}
 	if err := s.hydrate(ctx, actor, &out); err != nil {
 		return Application{}, err
+	}
+	if out.Pass != nil && actor.HasAnyRole(auth.RoleMaker, auth.RoleChecker, auth.RoleAuditor) && s.officeMatches(actor, out.Office) {
+		out.PassHistory, err = audit.ReadHistory(ctx, s.store, out.Pass.Identifier)
+		if err != nil {
+			return Application{}, err
+		}
 	}
 	return out, nil
 }

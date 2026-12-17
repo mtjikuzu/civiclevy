@@ -42,7 +42,8 @@ const (
 
 // Middleware stores and replays idempotent responses.
 type Middleware struct {
-	store *store.Store
+	store   *store.Store
+	refresh func(context.Context, []byte) ([]byte, error)
 	// completeStep, when non-nil, replaces the completion database step. Tests
 	// inject it to simulate a failure after the handler succeeded.
 	completeStep func(ctx context.Context, principal, key string, rec *httptest.ResponseRecorder) error
@@ -51,6 +52,13 @@ type Middleware struct {
 // New returns a Middleware backed by s.
 func New(s *store.Store) *Middleware {
 	return &Middleware{store: s}
+}
+
+// WithReplayRefresh updates time-sensitive fields on successful replays only.
+// It never re-executes the original command or changes its stored response.
+func (m *Middleware) WithReplayRefresh(refresh func(context.Context, []byte) ([]byte, error)) *Middleware {
+	m.refresh = refresh
+	return m
 }
 
 // Handler wraps next. Mutating requests without an Idempotency-Key and all
@@ -111,7 +119,7 @@ func (m *Middleware) Handler(next http.Handler) http.Handler {
 				internalError(w, r)
 				return
 			}
-			replay(w, r, stored, state, requestHash)
+			m.replay(w, r, stored, state, requestHash)
 			return
 		}
 
@@ -176,7 +184,7 @@ func (m *Middleware) lookup(ctx context.Context, principal, key string) (storedR
 	return stored, state, err
 }
 
-func replay(w http.ResponseWriter, r *http.Request, stored storedResponse, state recordState, requestHash string) {
+func (m *Middleware) replay(w http.ResponseWriter, r *http.Request, stored storedResponse, state recordState, requestHash string) {
 	switch state {
 	case stateCompleted:
 		if stored.requestHash != requestHash {
@@ -187,6 +195,15 @@ func replay(w http.ResponseWriter, r *http.Request, stored storedResponse, state
 				Detail: "Idempotency-Key reused with different request content",
 			})
 			return
+		}
+		if m.refresh != nil && stored.status == http.StatusOK {
+			body, err := m.refresh(r.Context(), stored.body)
+			if err != nil {
+				internalError(w, r)
+				return
+			}
+			stored.body = body
+			stored.headers.Del("Content-Length")
 		}
 		writeStored(w, stored)
 	case stateInProgress:

@@ -67,6 +67,11 @@ func TestR10aOccasionalTraderIndependentApprovalIssuesOnlyLivePass(t *testing.T)
  END LOOP; END $$`); err != nil {
 		t.Fatal(err)
 	}
+	assertPassReadBoundary(t, s, app)
+}
+
+func assertPassReadBoundary(t *testing.T, s *testServer, app Application) {
+	t.Helper()
 	for _, tc := range []struct {
 		day   string
 		state string
@@ -78,7 +83,7 @@ func TestR10aOccasionalTraderIndependentApprovalIssuesOnlyLivePass(t *testing.T)
 		s.svc.clock = clock.NewFixedClock(at)
 		read := s.request(t, tokenOwner, http.MethodGet, "/api/v1/registrations/"+app.Reference, "", "")
 		assertStatus(t, read, http.StatusOK)
-		if got := decodeApp(t, read).Pass; got == nil || got.State != tc.state || got.Identifier != pass.Identifier {
+		if got := decodeApp(t, read).Pass; got == nil || got.State != tc.state || got.Identifier != app.Pass.Identifier {
 			t.Fatalf("%s: %+v", tc.day, got)
 		}
 	}
@@ -118,16 +123,20 @@ func TestR10aLightEntryRefusalsAreAtomic(t *testing.T) {
 			if issues := decodeProblem(t, rec).Errors; len(issues) == 0 || issues[0].Reason != tc.reason {
 				t.Fatalf("issues: %+v", issues)
 			}
-			if scalarInt(t, s.store, `SELECT (SELECT count(*) FROM party_application)+(SELECT count(*) FROM identity_record)+(SELECT count(*) FROM party)+(SELECT count(*) FROM trading_pass)+(SELECT next_serial-1 FROM pass_sequence)`) != 3*before {
-				t.Fatal("refusal left partial state")
-			}
-			if scalarInt(t, s.store, `SELECT count(*) FROM audit_record WHERE actor='principal-other' AND target='light-entry'`) != 1 {
-				t.Fatal("missing refusal audit")
-			}
-			if scalarInt(t, s.store, `SELECT count(*) FROM history_record WHERE actor='principal-other'`) != 0 {
-				t.Fatal("rolled back application has history")
-			}
-
+			assertLightRefusalAtomic(t, s, before)
 		})
+	}
+}
+
+func assertLightRefusalAtomic(t *testing.T, s *testServer, before int64) {
+	t.Helper()
+	if scalarInt(t, s.store, `SELECT (SELECT count(*) FROM party_application)+(SELECT count(*) FROM identity_record)+(SELECT count(*) FROM party)+(SELECT count(*) FROM trading_pass)+(SELECT next_serial-1 FROM pass_sequence)`) != 3*before {
+		t.Fatal("refusal left partial state")
+	}
+	if scalarInt(t, s.store, `SELECT count(*) FROM audit_record WHERE actor='principal-other' AND target='light-entry'`) != 1 {
+		t.Fatal("missing refusal audit")
+	}
+	if scalarInt(t, s.store, `SELECT count(*) FROM history_record WHERE actor='principal-other'`) != 0 {
+		t.Fatal("rolled back application has history")
 	}
 }

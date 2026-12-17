@@ -216,7 +216,9 @@ func (s *Service) runDailyWorkTx(ctx context.Context, tx pgx.Tx, actor auth.Prin
 	result.PreviousRunDay = previousRunDay
 	result.CatchUp = previousRunDay == "" || previousRunDay < day
 	// Pack order: expire passes, activate due types, then check dormancy.
-	// Pass expiry arrives with the light-trader slice; it has no rows yet.
+	if err := s.expirePasses(ctx, tx, actor.ID, requestID, now, &result); err != nil {
+		return DueWorkResult{}, err
+	}
 	if err := s.activateDueWorkTx(ctx, tx, actor, requestID, day, now, &result); err != nil {
 		return DueWorkResult{}, err
 	}

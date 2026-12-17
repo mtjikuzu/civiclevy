@@ -225,6 +225,7 @@ func Transition(from, to string) (Event, bool) {
 
 // Application is the stored registration application as exposed over HTTP.
 type Application struct {
+	PassHistory        []audit.HistoryEntry      `json:"pass_history,omitempty"`
 	PassReason         string                    `json:"pass_reason,omitempty"`
 	Pass               *TradingPass              `json:"pass,omitempty"`
 	Reference          string                    `json:"reference"`
@@ -432,23 +433,24 @@ type DueWorkRequest struct {
 
 // DueWorkResult reports the work applied by one daily due-work run.
 type DueWorkResult struct {
-	Date            string              `json:"date"`
-	Day             string              `json:"day"`
-	Activated       []TypeRegistration  `json:"activated"`
-	Completed       []TypeRegistration  `json:"completed"`
-	ActivatedCount  int                 `json:"activated_count"`
-	BlockedCount    int                 `json:"blocked_count"`
-	Dormant         []DormantTransition `json:"dormant"`
-	DormantCount    int                 `json:"dormant_count"`
-	Exceptions      []DormancyException `json:"exceptions"`
-	ExceptionCount  int                 `json:"exception_count"`
-	SkippedActivity int                 `json:"skipped_activity"`
-	SkippedPending  int                 `json:"skipped_pending"`
-	SkippedStale    int                 `json:"skipped_stale"`
-	AlreadyRunning  bool                `json:"already_running,omitempty"`
-	CatchUp         bool                `json:"catch_up,omitempty"`
-	PreviousRunDay  string              `json:"previous_run_day,omitempty"`
-	Order           []DailyWorkStep     `json:"order,omitempty"`
+	ExpiredPassCount int                 `json:"expired_pass_count"`
+	Date             string              `json:"date"`
+	Day              string              `json:"day"`
+	Activated        []TypeRegistration  `json:"activated"`
+	Completed        []TypeRegistration  `json:"completed"`
+	ActivatedCount   int                 `json:"activated_count"`
+	BlockedCount     int                 `json:"blocked_count"`
+	Dormant          []DormantTransition `json:"dormant"`
+	DormantCount     int                 `json:"dormant_count"`
+	Exceptions       []DormancyException `json:"exceptions"`
+	ExceptionCount   int                 `json:"exception_count"`
+	SkippedActivity  int                 `json:"skipped_activity"`
+	SkippedPending   int                 `json:"skipped_pending"`
+	SkippedStale     int                 `json:"skipped_stale"`
+	AlreadyRunning   bool                `json:"already_running,omitempty"`
+	CatchUp          bool                `json:"catch_up,omitempty"`
+	PreviousRunDay   string              `json:"previous_run_day,omitempty"`
+	Order            []DailyWorkStep     `json:"order,omitempty"`
 }
 
 // DormantTransition reports one taxpayer Active to Dormant transition.

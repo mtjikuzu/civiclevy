@@ -82,7 +82,22 @@ func passIdentifier(pack *countrypack.Pack, serial int64) (string, error) {
 	return id, nil
 }
 
-func (p TradingPass) liveAt(at time.Time) bool {
+// stateAt projects the UTC validity window without masking a terminal decision.
+func (p TradingPass) stateAt(at time.Time) string {
+	if p.State != passLive {
+		return p.State
+	}
 	day := at.UTC().Format(time.DateOnly)
-	return p.State == passLive && p.Starts <= day && day < p.Ends
+	switch {
+	case day < p.Starts:
+		return "not_started"
+	case day >= p.Ends:
+		return passExpired
+	default:
+		return passLive
+	}
+}
+
+func (p TradingPass) liveAt(at time.Time) bool {
+	return p.stateAt(at) == passLive
 }

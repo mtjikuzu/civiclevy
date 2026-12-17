@@ -93,6 +93,49 @@ func TestReplaySameKeySameContent(t *testing.T) {
 	}
 }
 
+func TestReplayRefreshFailsClosedWithoutChangingReceipt(t *testing.T) {
+	t.Parallel()
+	s := storetest.New(t)
+	var executions, refreshes int
+	handler := New(s).WithReplayRefresh(func(_ context.Context, body []byte) ([]byte, error) {
+		refreshes++
+		if string(body) != "original" {
+			t.Fatalf("stored receipt: %q", body)
+		}
+		if refreshes == 1 {
+			return nil, errors.New("state unavailable")
+		}
+		return []byte("current"), nil
+	}).Handler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		executions++
+		w.Header().Set("Content-Length", "8")
+		_, _ = w.Write([]byte("original"))
+	}))
+	for _, tc := range []struct {
+		body   string
+		status int
+		want   string
+	}{
+		{"same", http.StatusOK, "original"},
+		{"different", http.StatusConflict, ""},
+		{"same", http.StatusInternalServerError, ""},
+		{"same", http.StatusOK, "current"},
+		{"same", http.StatusOK, "current"},
+	} {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, newRequest(t, http.MethodPost, tc.body, "refresh", principal()))
+		if rec.Code != tc.status || (tc.want != "" && rec.Body.String() != tc.want) {
+			t.Fatalf("response %d: %s", rec.Code, rec.Body.String())
+		}
+		if tc.want != "original" && (rec.Header().Get("Content-Length") != "" || strings.Contains(rec.Body.String(), "original")) {
+			t.Fatal("stale response")
+		}
+	}
+	if executions != 1 || refreshes != 3 {
+		t.Fatalf("executions=%d refreshes=%d", executions, refreshes)
+	}
+}
+
 func TestConflictSameKeyDifferentContent(t *testing.T) {
 	t.Parallel()
 	s := storetest.New(t)

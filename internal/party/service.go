@@ -355,7 +355,7 @@ func (s *Service) Get(ctx context.Context, actor auth.Principal, requestID, refe
 		}
 		d.History = entries
 		if len(d.Selections) > 0 {
-			d.Eligibility = EvaluateTaxChoices(d.Profile, d.Selections, s.pack, s.clock.Now().UTC().Format("2006-01-02"), true)
+			d.Eligibility = EvaluateTaxChoices(d.Profile, d.Selections, s.pack, s.clock.Now().UTC().Format(time.DateOnly), true)
 		} else {
 			d.Eligibility = []countrypack.TaxDecision{}
 		}
@@ -465,7 +465,7 @@ func (s *Service) recheckAmendmentSelections(ctx context.Context, tx pgx.Tx, par
 	if err != nil {
 		return err
 	}
-	if issues := RecheckTaxChoices(profile, selections, s.pack, now.Format("2006-01-02")); len(issues) > 0 {
+	if issues := RecheckTaxChoices(profile, selections, s.pack, now.Format(time.DateOnly)); len(issues) > 0 {
 		return &ValidationError{Issues: issues}
 	}
 	return nil
@@ -493,7 +493,7 @@ func (s *Service) Revise(ctx context.Context, actor auth.Principal, requestID, r
 	var updated Draft
 	var outcomeErr error
 	now := s.clock.Now().UTC()
-	today := now.Format("2006-01-02")
+	today := now.Format(time.DateOnly)
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		d, found, err := loadDraft(ctx, tx, reference, true)
 		if err != nil {
@@ -610,7 +610,7 @@ func (s *Service) Completeness(ctx context.Context, actor auth.Principal, reques
 		if err := s.audit.ProtectedRead(ctx, tx, actor.ID, d.Office, requestID, d.Reference, "party_completeness"); err != nil {
 			return err
 		}
-		missing, invalid := CheckCompleteness(d.Kind, d.Purpose, d.Profile, s.pack, s.clock.Now().UTC().Format("2006-01-02"))
+		missing, invalid := CheckCompleteness(d.Kind, d.Purpose, d.Profile, s.pack, s.clock.Now().UTC().Format(time.DateOnly))
 		out = CompletenessResult{
 			Reference:      d.Reference,
 			Revision:       d.Revision,
