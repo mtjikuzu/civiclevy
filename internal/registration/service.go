@@ -415,11 +415,24 @@ func (s *Service) hydrateBindings(ctx context.Context, actor auth.Principal, app
 		}
 		app.Candidates = candidates
 	}
-	today := s.clock.Now().UTC().Format("2006-01-02")
+	now := s.clock.Now().UTC()
+	today := now.Format("2006-01-02")
 	if len(app.Selections) > 0 {
 		app.Eligibility = party.EvaluateTaxChoices(app.Profile, app.Selections, s.pack, today, true)
 	} else {
 		app.Eligibility = []countrypack.TaxDecision{}
+	}
+	preview, err := s.previewRisk(ctx, *app, now)
+	if err != nil {
+		return err
+	}
+	app.RiskPreview = preview
+	if app.State == StateCompleted && app.Party != "" {
+		risk, err := loadProfileRisk(ctx, s.store, app.Party, app.PriorPartyRevision+1)
+		if err != nil {
+			return err
+		}
+		app.Risk = risk
 	}
 	if app.TaxpayerRef == "" {
 		return nil
@@ -1373,6 +1386,11 @@ func (s *Service) completeApproval(ctx context.Context, tx pgx.Tx, app Applicati
 	if err := s.finishApproval(ctx, tx, &app, actor, reason, now, requestID); err != nil {
 		return result{}, err
 	}
+	risk, err := s.persistFinalRisk(ctx, tx, app, app.Party, app.PriorPartyRevision+1, actor, now, requestID)
+	if err != nil {
+		return result{}, err
+	}
+	app.Risk = risk
 	if app.Purpose == purposeLight {
 		return result{app: app}, nil
 	}
@@ -1499,6 +1517,11 @@ func (s *Service) completeAmendment(ctx context.Context, tx pgx.Tx, app Applicat
 	if err := s.finishApproval(ctx, tx, &app, actor, reason, now, requestID); err != nil {
 		return result{}, err
 	}
+	risk, err := s.persistFinalRisk(ctx, tx, app, target.Reference, nextRevision, actor, now, requestID)
+	if err != nil {
+		return result{}, err
+	}
+	app.Risk = risk
 	if err := s.recordAmendmentActivity(ctx, tx, priorProfile, app, taxpayer, actor, now, requestID); err != nil {
 		return result{}, err
 	}
@@ -1968,19 +1991,16 @@ func (s *Service) LookupByTIN(ctx context.Context, actor auth.Principal, request
 		if err := s.audit.ProtectedRead(ctx, tx, actor.ID, partyInfo.Office, requestID, partyInfo.Reference, "taxpayer_lookup"); err != nil {
 			return err
 		}
-		var segmentation *SegmentationRecord
-		current, found, err := loadCurrentSegmentation(ctx, tx, partyInfo.Reference)
+		firstImport, risk, segmentation, err := loadProfileViewDetails(ctx, tx, partyInfo.Reference, partyInfo.Revision)
 		if err != nil {
 			return err
-		}
-		if found {
-			segmentation = &current
 		}
 		out = ProfileView{
 			Party: partyInfo.Reference, Application: partyInfo.Application, Kind: partyInfo.Kind,
 			DisplayName: partyInfo.DisplayName, Office: partyInfo.Office,
 			PackVersion: partyInfo.PackVersion, Revision: partyInfo.Revision,
-			Profile: profile, Taxpayer: taxpayer, Segmentation: segmentation,
+			Profile: profile, Taxpayer: taxpayer, FirstImportIntentOn: firstImport,
+			Risk: risk, Segmentation: segmentation,
 		}
 		return nil
 	})
@@ -2027,11 +2047,15 @@ func (s *Service) OwnProfile(ctx context.Context, actor auth.Principal, requestI
 		if err := s.audit.ProtectedRead(ctx, tx, actor.ID, partyInfo.Office, requestID, partyInfo.Reference, "own_profile_read"); err != nil {
 			return err
 		}
+		firstImport, risk, _, err := loadProfileViewDetails(ctx, tx, partyInfo.Reference, partyInfo.Revision)
+		if err != nil {
+			return err
+		}
 		out = ProfileView{
 			Party: partyInfo.Reference, Application: partyInfo.Application, Kind: partyInfo.Kind,
 			DisplayName: partyInfo.DisplayName, Office: partyInfo.Office,
 			PackVersion: partyInfo.PackVersion, Revision: partyInfo.Revision,
-			Profile: profile, Taxpayer: taxpayer,
+			Profile: profile, Taxpayer: taxpayer, FirstImportIntentOn: firstImport, Risk: risk,
 		}
 		return nil
 	})
