@@ -2,8 +2,8 @@
 CREATE TABLE pass_revocation_request (
     identifier text PRIMARY KEY REFERENCES trading_pass(identifier),
     target_revision integer NOT NULL CHECK (target_revision > 0),
-    maker text NOT NULL CHECK (maker <> ''),
-    reason text NOT NULL CHECK (btrim(reason) <> ''),
+    maker text NOT NULL CHECK (length(maker) > 0),
+    reason text NOT NULL CHECK (length(btrim(reason)) > 0),
     requested_at timestamptz NOT NULL,
     UNIQUE (identifier, target_revision, maker)
 );
@@ -11,8 +11,8 @@ CREATE TABLE pass_revocation (
     identifier text PRIMARY KEY,
     target_revision integer NOT NULL,
     maker text NOT NULL,
-    checker text NOT NULL CHECK (checker <> '' AND checker <> maker),
-    reason text NOT NULL CHECK (btrim(reason) <> ''),
+    checker text NOT NULL CHECK (length(checker) > 0 AND checker <> maker),
+    reason text NOT NULL CHECK (length(btrim(reason)) > 0),
     revoked_at timestamptz NOT NULL,
     FOREIGN KEY (identifier, target_revision, maker)
         REFERENCES pass_revocation_request(identifier, target_revision, maker)

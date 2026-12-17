@@ -1,10 +1,13 @@
 package registration
 
 import (
+	"errors"
 	"net/http"
 	"reflect"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 const (
@@ -118,6 +121,33 @@ func TestR10bRevocationSurvivesReplayReRequestAndDailyCatchUp(t *testing.T) {
 	if _, err := s.store.Exec(t.Context(), `DELETE FROM pass_revocation`); err == nil {
 		t.Fatal("mutable revocation")
 	}
+}
+
+func TestR10bRevocationDatabaseChecks(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	c := useMutableClock(t, s)
+	app := marchPass(t, s, c)
+	const proposal = `INSERT INTO pass_revocation_request (identifier,target_revision,maker,reason,requested_at)
+		VALUES ($1,1,$2,$3,$4)`
+	const decision = `INSERT INTO pass_revocation (identifier,target_revision,maker,checker,reason,revoked_at)
+		VALUES ($1,1,'maker',$2,$3,$4)`
+	assertRejected := func(query, actor, reason string) {
+		t.Helper()
+		_, err := s.store.Exec(t.Context(), query, app.Pass.Identifier, actor, reason, c.Now())
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "23514" {
+			t.Fatalf("expected check violation for actor %q and reason %q, got %v", actor, reason, err)
+		}
+	}
+	assertRejected(proposal, "", "lost")
+	assertRejected(proposal, "maker", "   ")
+	if _, err := s.store.Exec(t.Context(), proposal, app.Pass.Identifier, "maker", "lost", c.Now()); err != nil {
+		t.Fatal(err)
+	}
+	assertRejected(decision, "", "verified")
+	assertRejected(decision, "maker", "verified")
+	assertRejected(decision, "checker", "   ")
 }
 
 func TestR10bLiveOnlyAndIndependentDecision(t *testing.T) {

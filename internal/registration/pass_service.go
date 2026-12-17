@@ -94,21 +94,30 @@ func (s *Service) passAction(ctx context.Context, actor auth.Principal, requestI
 		if !p.liveAt(now) {
 			return result{}, refuse(p.Identifier, app.Office, ErrStateConflict)
 		}
-		err = s.recordPassAction(ctx, tx, p, actor.ID, app.Office, action, reason, requestID, now)
+		err = s.recordPassAction(ctx, tx, p, passEvent{
+			actor: actor.ID, office: app.Office, action: action, reason: reason,
+			requestID: requestID, at: now,
+		})
 		return result{app: app}, err
 	})
 }
 
-func (s *Service) recordPassAction(ctx context.Context, tx pgx.Tx, p TradingPass, actor domain.PrincipalID, office, action, reason, requestID string, now time.Time) error {
+type passEvent struct {
+	actor                             domain.PrincipalID
+	office, action, reason, requestID string
+	at                                time.Time
+}
+
+func (s *Service) recordPassAction(ctx context.Context, tx pgx.Tx, p TradingPass, event passEvent) error {
 	next, channel := p.State, channelStaff
 	var changed []string
-	switch action {
+	switch event.action {
 	case actionPassUsed:
 		channel = "self_service"
 	case actionPassRequested:
-		err := requestRevocation(ctx, tx, p, actor, reason, now)
+		err := requestRevocation(ctx, tx, p, event.actor, event.reason, event.at)
 		if errors.Is(err, ErrStateConflict) {
-			return refuse(p.Identifier, office, err)
+			return refuse(p.Identifier, event.office, err)
 		}
 		if err != nil {
 			return err
@@ -116,15 +125,15 @@ func (s *Service) recordPassAction(ctx context.Context, tx pgx.Tx, p TradingPass
 	case actionPassRevoked:
 		maker, err := revocationMaker(ctx, tx, p)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return refuse(p.Identifier, office, ErrStateConflict)
+			return refuse(p.Identifier, event.office, ErrStateConflict)
 		}
 		if err != nil {
 			return err
 		}
-		if err := auth.CheckSeparation(actor, []domain.PrincipalID{maker}); err != nil {
-			return refuse(p.Identifier, office, err)
+		if err := auth.CheckSeparation(event.actor, []domain.PrincipalID{maker}); err != nil {
+			return refuse(p.Identifier, event.office, err)
 		}
-		if err := recordRevocation(ctx, tx, p, maker, actor, reason, now); err != nil {
+		if err := recordRevocation(ctx, tx, p, maker, event.actor, event.reason, event.at); err != nil {
 			return err
 		}
 		if err := transitionPass(ctx, tx, p, passRevoked); err != nil {
@@ -133,5 +142,6 @@ func (s *Service) recordPassAction(ctx context.Context, tx pgx.Tx, p TradingPass
 		next, changed = passRevoked, []string{fieldState}
 		p.Revision++
 	}
-	return s.writeHistory(ctx, tx, p.Identifier, p.Revision, action, actor, office, p.State, next, changed, reason, purposePass, channel, requestID)
+	return s.writeHistory(ctx, tx, p.Identifier, p.Revision, event.action, event.actor, event.office,
+		p.State, next, changed, event.reason, purposePass, channel, event.requestID)
 }
