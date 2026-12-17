@@ -1,0 +1,136 @@
+package registration
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/party"
+	"github.com/mtjikuzu/civiclevy/internal/store"
+)
+
+// evaluateRisk is the single pack-rule evaluation path shared by preview and
+// final risk evaluation.
+func (s *Service) evaluateRisk(kind string, profile party.Profile, firstImportIntentOn, assessedOn string) countrypack.RiskDecision {
+	return party.EvaluateRisk(kind, profile, s.pack, firstImportIntentOn, assessedOn)
+}
+
+func (s *Service) previewRisk(ctx context.Context, app Application, now time.Time) (*RiskAssessment, error) {
+	today := now.UTC().Format(time.DateOnly)
+	first, err := s.previewFirstImportIntentOn(ctx, app, today)
+	if err != nil {
+		return nil, err
+	}
+	decision := s.evaluateRisk(app.Kind, app.Profile, first, today)
+	subject := app.Party
+	if subject == "" {
+		subject = app.Reference
+	}
+	revision := 1
+	if app.Party != "" && (app.Purpose == party.PurposeConversion || app.Purpose == PurposeProfileAmendment) {
+		revision = app.PriorPartyRevision + 1
+	}
+	return &RiskAssessment{
+		Subject:             subject,
+		Revision:            revision,
+		Application:         app.Reference,
+		ApplicationRevision: app.Revision,
+		PackVersion:         s.pack.Edition,
+		Band:                decision.Outcome,
+		RuleID:              decision.RuleID,
+		Reasons:             decision.Reasons,
+		AssessedAt:          now,
+	}, nil
+}
+
+func (s *Service) previewFirstImportIntentOn(ctx context.Context, app Application, today string) (string, error) {
+	if app.Party != "" {
+		existing, err := loadFirstImportIntentOn(ctx, s.store, app.Party)
+		if err != nil {
+			return "", err
+		}
+		if existing != "" {
+			return existing, nil
+		}
+	}
+	if party.ImportIntentDeclared(app.Profile) {
+		return today, nil
+	}
+	return "", nil
+}
+
+func (s *Service) persistFinalRisk(ctx context.Context, tx pgx.Tx, app Application,
+	partyRef string, profileRevision int, actor domain.PrincipalID, now time.Time, requestID string) (*RiskAssessment, error) {
+	today := now.UTC().Format(time.DateOnly)
+	first, err := recordFirstImportIntent(ctx, tx, partyRef, party.ImportIntentDeclared(app.Profile), today)
+	if err != nil {
+		return nil, err
+	}
+	decision := s.evaluateRisk(app.Kind, app.Profile, first, today)
+	assessment := RiskAssessment{
+		Subject:             partyRef,
+		Revision:            profileRevision,
+		Application:         app.Reference,
+		ApplicationRevision: app.Revision,
+		PackVersion:         s.pack.Edition,
+		Band:                decision.Outcome,
+		RuleID:              decision.RuleID,
+		Reasons:             decision.Reasons,
+		AssessedAt:          now,
+	}
+	inserted, err := insertRiskAssessment(ctx, tx, assessment)
+	if err != nil {
+		return nil, err
+	}
+	if inserted {
+		if err := s.writeHistory(ctx, tx, partyRef, profileRevision, ActionRiskAssessed, actor,
+			app.Office, "", assessment.Band, []string{"risk"}, strings.Join(assessment.Reasons, ","),
+			"risk_assessment", channelService, requestID); err != nil {
+			return nil, err
+		}
+	}
+	stored, found, err := loadRiskAssessment(ctx, tx, partyRef, profileRevision)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, fmt.Errorf("risk assessment missing for %s revision %d", partyRef, profileRevision)
+	}
+	return &stored, nil
+}
+
+func loadProfileRisk(ctx context.Context, db store.DBTX, subject string, revision int) (*RiskAssessment, error) {
+	assessment, found, err := loadRiskAssessment(ctx, db, subject, revision)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, nil
+	}
+	return &assessment, nil
+}
+
+func loadProfileViewDetails(ctx context.Context, db store.DBTX, partyRef string, revision int) (string, *RiskAssessment, *SegmentationRecord, error) {
+	risk, err := loadProfileRisk(ctx, db, partyRef, revision)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	firstImport, err := loadFirstImportIntentOn(ctx, db, partyRef)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	var segmentation *SegmentationRecord
+	current, found, err := loadCurrentSegmentation(ctx, db, partyRef)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	if found {
+		segmentation = &current
+	}
+	return firstImport, risk, segmentation, nil
+}

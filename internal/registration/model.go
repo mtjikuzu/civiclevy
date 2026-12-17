@@ -62,6 +62,7 @@ const (
 	ActionTypeStatusRejected                = "type_status_rejected"
 
 	ActionSegmentationRecorded = "segmentation_recorded"
+	ActionRiskAssessed         = "risk_assessed"
 )
 
 // Type registration states persisted by this slice.
@@ -249,6 +250,8 @@ type Application struct {
 	Profile            party.Profile             `json:"profile"`
 	Selections         []countrypack.TaxChoice   `json:"selections"`
 	Eligibility        []countrypack.TaxDecision `json:"eligibility,omitempty"`
+	Risk               *RiskAssessment           `json:"risk,omitempty"`
+	RiskPreview        *RiskAssessment           `json:"risk_preview,omitempty"`
 	CreatedAt          time.Time                 `json:"created_at"`
 	UpdatedAt          time.Time                 `json:"updated_at"`
 	Contributors       []string                  `json:"contributors,omitempty"`
@@ -281,16 +284,18 @@ type TaxpayerSummary struct {
 
 // ProfileView is the scoped lookup result by TIN and the owner's own profile.
 type ProfileView struct {
-	Party        string              `json:"party"`
-	Application  string              `json:"application"`
-	Kind         string              `json:"kind"`
-	DisplayName  string              `json:"display_name"`
-	Office       string              `json:"office"`
-	PackVersion  string              `json:"pack_version"`
-	Revision     int                 `json:"revision"`
-	Profile      party.Profile       `json:"profile"`
-	Taxpayer     TaxpayerSummary     `json:"taxpayer"`
-	Segmentation *SegmentationRecord `json:"segmentation,omitempty"`
+	Party               string              `json:"party"`
+	Application         string              `json:"application"`
+	Kind                string              `json:"kind"`
+	DisplayName         string              `json:"display_name"`
+	Office              string              `json:"office"`
+	PackVersion         string              `json:"pack_version"`
+	Revision            int                 `json:"revision"`
+	Profile             party.Profile       `json:"profile"`
+	Taxpayer            TaxpayerSummary     `json:"taxpayer"`
+	FirstImportIntentOn string              `json:"first_import_intent_on,omitempty"`
+	Risk                *RiskAssessment     `json:"risk,omitempty"`
+	Segmentation        *SegmentationRecord `json:"segmentation,omitempty"`
 }
 
 // SegmentationRecord is one immutable persisted segmentation decision tied to
@@ -301,6 +306,26 @@ type SegmentationRecord struct {
 	Application     string `json:"application,omitempty"`
 	countrypack.SegmentationDecision
 	RecordedAt time.Time `json:"recorded_at"`
+}
+
+// RiskAssessment is one immutable final risk outcome keyed to an exact party
+// profile revision and pack edition. A light pass has no taxpayer yet, so the
+// party reference is the subject.
+type RiskAssessment struct {
+	Subject             string    `json:"subject"`
+	Revision            int       `json:"revision"`
+	Application         string    `json:"application,omitempty"`
+	ApplicationRevision int       `json:"application_revision,omitempty"`
+	PackVersion         string    `json:"pack_version"`
+	Band                string    `json:"band"`
+	RuleID              string    `json:"rule_id"`
+	Reasons             []string  `json:"reasons"`
+	AssessedAt          time.Time `json:"assessed_at"`
+}
+
+// IsReview reports whether the assessment requests joint review.
+func (a RiskAssessment) IsReview() bool {
+	return a.Band == countrypack.RiskOutcomeReview
 }
 
 // SegmentationView exposes the current segmentation result with its protected
