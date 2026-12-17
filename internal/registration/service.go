@@ -21,12 +21,13 @@ import (
 )
 
 const (
-	refusalTargetApplication = "registration-application"
-	refusalTargetDecision    = "registration-decision"
-	refusalTargetLookup      = "taxpayer-lookup"
-	refusalTargetProfile     = "own-profile"
-	refusalTargetQueue       = "review-queue"
-	refusalTargetSelection   = "tax-choice-evaluation"
+	refusalTargetApplication      = "registration-application"
+	refusalTargetDecision         = "registration-decision"
+	refusalTargetLookup           = "taxpayer-lookup"
+	refusalTargetProfile          = "own-profile"
+	refusalTargetQueue            = "review-queue"
+	refusalTargetSelection        = "tax-choice-evaluation"
+	refusalTargetTypeRegistration = "type-registration"
 
 	purposeFull  = "full"
 	purposeLight = "light"
@@ -41,9 +42,12 @@ const (
 	purposeCompletion = "registration_completion"
 	outcomeSuccess    = "success"
 
-	contextOnboarding = "onboarding"
-	contextLater      = "later"
-	selectionPointer  = "/selections"
+	contextOnboarding   = "onboarding"
+	contextLater        = "later"
+	selectionPointer    = "/selections"
+	tinPointer          = "/tin"
+	reasonInvalidFormat = "invalid_format"
+	detailInvalidTIN    = "must be a valid TIN"
 )
 
 // TINAllocation asks the taxpayer allocator for one permanent TIN inside a
@@ -389,6 +393,18 @@ func (s *Service) hydrate(ctx context.Context, actor auth.Principal, app *Applic
 		app.Eligibility = party.EvaluateTaxChoices(app.Profile, app.Selections, s.pack, today, true)
 	} else {
 		app.Eligibility = []countrypack.TaxDecision{}
+	}
+	if app.TaxpayerRef != "" {
+		registrations, err := loadTypeRegistrationsByTaxpayer(ctx, s.store, app.TaxpayerRef)
+		if err != nil {
+			return err
+		}
+		for i := range registrations {
+			if err := hydrateTypeRegistration(ctx, s.store, &registrations[i]); err != nil {
+				return err
+			}
+		}
+		app.TypeRegistrations = registrations
 	}
 	return nil
 }
@@ -1087,6 +1103,9 @@ func (s *Service) approveCore(ctx context.Context, tx pgx.Tx, actor auth.Princip
 			return result{}, err
 		}
 	}
+	if _, err := s.onboardingTypeChoices(app, now); err != nil {
+		return result{}, err
+	}
 	subject, err := subjectFromProfile(app.Kind, app.Profile)
 	if err != nil {
 		return result{}, refuse(app.Reference, app.Office, validationError(issueList{{Pointer: "/profile", Reason: "invalid", Detail: "profile has no complete identity"}}))
@@ -1187,9 +1206,49 @@ func (s *Service) recheckAmendmentSelections(ctx context.Context, tx pgx.Tx, app
 	return nil
 }
 
+func (s *Service) onboardingTypeChoices(app Application, now time.Time) ([]countrypack.TaxChoice, error) {
+	if app.Purpose != purposeFull || len(app.Selections) == 0 {
+		return nil, nil
+	}
+	normalized, _, issues := party.ValidateTaxChoices(app.Profile, app.Selections, s.pack, now.Format("2006-01-02"), true)
+	if len(issues) > 0 {
+		return nil, refuse(app.Reference, app.Office, validationError(issueList(issues)))
+	}
+	return normalized, nil
+}
+
+func (s *Service) carryOnboardingTypeRequests(ctx context.Context, tx pgx.Tx, app Application,
+	taxpayer TINRecord, requestedTypes []countrypack.TaxChoice, actor domain.PrincipalID, now time.Time, requestID string) error {
+	if len(requestedTypes) == 0 {
+		return nil
+	}
+	contributors, err := loadContributors(ctx, tx, app.Reference)
+	if err != nil {
+		return err
+	}
+	requester := app.Maker
+	if requester == "" {
+		requester = app.Owner
+	}
+	if requester == "" {
+		requester = string(actor)
+	}
+	packVersion := app.PackVersion
+	if packVersion == "" {
+		packVersion = s.pack.Edition
+	}
+	_, err = s.persistTypeRegistrations(ctx, tx, taxpayer.Reference, requester, app.Office,
+		app.Reference, packVersion, requestedTypes, contributors, actor, channelService, now, requestID)
+	return err
+}
+
 func (s *Service) completeApproval(ctx context.Context, tx pgx.Tx, app Application, actor domain.PrincipalID, reason string, now time.Time, requestID string) (result, error) {
 	if app.Purpose == PurposeProfileAmendment {
 		return s.completeAmendment(ctx, tx, app, actor, reason, now, requestID)
+	}
+	requestedTypes, err := s.onboardingTypeChoices(app, now)
+	if err != nil {
+		return result{}, err
 	}
 	if s.tins == nil {
 		return result{}, domain.ErrUnavailable
@@ -1232,6 +1291,9 @@ func (s *Service) completeApproval(ctx context.Context, tx pgx.Tx, app Applicati
 		return result{}, ErrStateConflict
 	}
 	if err := s.writeHistory(ctx, tx, app.Reference, app.Revision, ActionCompleted, actor, app.Office, StateApproved, StateCompleted, []string{fieldState, "party_ref", "taxpayer_ref"}, "", purposeCompletion, channelService, requestID); err != nil {
+		return result{}, err
+	}
+	if err := s.carryOnboardingTypeRequests(ctx, tx, app, taxpayer, requestedTypes, actor, now, requestID); err != nil {
 		return result{}, err
 	}
 	app.State = StateCompleted
@@ -1322,6 +1384,277 @@ func (s *Service) completeAmendment(ctx context.Context, tx pgx.Tx, app Applicat
 	return result{app: app}, nil
 }
 
+func typeRegistrationReference() string {
+	return "typereg-" + strings.ToLower(rand.Text())
+}
+
+func hydrateTypeRegistration(ctx context.Context, db store.DBTX, reg *TypeRegistration) error {
+	contributors, err := loadTypeRegistrationContributors(ctx, db, reg.Reference)
+	if err != nil {
+		return err
+	}
+	reg.Contributors = make([]string, 0, len(contributors))
+	for _, principal := range contributors {
+		reg.Contributors = append(reg.Contributors, string(principal))
+	}
+	history, err := audit.ReadHistory(ctx, db, reg.Reference)
+	if err != nil {
+		return err
+	}
+	reg.History = history
+	return nil
+}
+
+func (s *Service) persistTypeRegistrations(ctx context.Context, tx pgx.Tx, taxpayer, requester, office,
+	sourceApplication, packVersion string, choices []countrypack.TaxChoice,
+	contributors []domain.PrincipalID, actor domain.PrincipalID, channel string, now time.Time, requestID string) ([]TypeRegistration, error) {
+	if len(contributors) == 0 && requester != "" {
+		contributors = []domain.PrincipalID{domain.PrincipalID(requester)}
+	}
+	registrationDay := now.Format("2006-01-02")
+	out := make([]TypeRegistration, 0, len(choices))
+	for _, choice := range choices {
+		start := choice.RequestedStart
+		if start == "" || start == countrypack.ReasonRequestedStartCompletion {
+			start = registrationDay
+		}
+		reg := TypeRegistration{
+			Reference: typeRegistrationReference(), Taxpayer: taxpayer, Type: choice.Type,
+			State: TypeRegistrationStatePending, RequestedStart: start, Requester: requester,
+			RequestedAt: now, Voluntary: choice.Voluntary, PackVersion: packVersion,
+			SourceApplication: sourceApplication, Revision: 1, CreatedAt: now, UpdatedAt: now,
+		}
+		if err := insertTypeRegistration(ctx, tx, reg); err != nil {
+			if isUniqueViolation(err) {
+				return nil, domain.NewError(domain.CodeConflict, "tax type is already reserved for this taxpayer")
+			}
+			return nil, err
+		}
+		seen := make(map[string]struct{}, len(contributors))
+		for _, contributor := range contributors {
+			principal := string(contributor)
+			if principal == "" {
+				continue
+			}
+			if _, exists := seen[principal]; exists {
+				continue
+			}
+			seen[principal] = struct{}{}
+			if err := addTypeRegistrationContributor(ctx, tx, reg.Reference, principal); err != nil {
+				return nil, err
+			}
+		}
+		if err := s.writeHistory(ctx, tx, reg.Reference, reg.Revision, ActionTypeRegistrationRequested,
+			actor, office, "", TypeRegistrationStatePending,
+			[]string{fieldState, "type", "requested_start", "voluntary"}, "",
+			taxTypeRegistrationPurpose, channel, requestID); err != nil {
+			return nil, err
+		}
+		out = append(out, reg)
+	}
+	return out, nil
+}
+
+func (s *Service) authorizeTypeRequest(actor auth.Principal, partyInfo partyRecord) error {
+	if partyInfo.Owner != "" && actor.ID == domain.PrincipalID(partyInfo.Owner) {
+		return nil
+	}
+	if actor.HasRole(auth.RoleMaker) {
+		if !s.validStaffOffice(actor) {
+			return domain.ErrForbidden
+		}
+		if string(actor.Office) != partyInfo.Office {
+			return domain.ErrNotFound
+		}
+		return nil
+	}
+	return domain.ErrForbidden
+}
+
+func typeRequestChannel(actor auth.Principal, partyInfo partyRecord) string {
+	if partyInfo.Owner != "" && actor.ID == domain.PrincipalID(partyInfo.Owner) {
+		return "self_service"
+	}
+	return channelStaff
+}
+
+func (s *Service) validateLaterTypeRequest(ctx context.Context, tx pgx.Tx, partyInfo partyRecord,
+	taxpayer TaxpayerSummary, req RequestTaxTypesRequest, today string) ([]countrypack.TaxChoice, error) {
+	if req.Selections == nil || len(*req.Selections) == 0 {
+		return nil, refuse(partyInfo.Reference, partyInfo.Office, validationError(issueList{{
+			Pointer: selectionPointer, Reason: "missing", Detail: "at least one tax type selection is required",
+		}}))
+	}
+	profile, found, err := loadPartyProfile(ctx, tx, partyInfo.Reference, partyInfo.Revision)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, fmt.Errorf("party profile missing for %s", partyInfo.Reference)
+	}
+	normalized, _, selectionIssues := party.ValidateTaxChoices(profile, *req.Selections, s.pack, today, false)
+	if len(selectionIssues) > 0 {
+		return nil, refuse(partyInfo.Reference, partyInfo.Office, validationError(issueList(selectionIssues)))
+	}
+	codes := make([]string, 0, len(normalized))
+	for _, choice := range normalized {
+		codes = append(codes, choice.Type)
+	}
+	reserved, err := reservedTypesForTaxpayer(ctx, tx, taxpayer.Reference, codes)
+	if err != nil {
+		return nil, err
+	}
+	if len(reserved) > 0 {
+		return nil, refuse(partyInfo.Reference, partyInfo.Office,
+			domain.NewError(domain.CodeConflict, "tax type is already reserved for this taxpayer"))
+	}
+	return normalized, nil
+}
+
+func (s *Service) requestTaxTypesCore(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID, tin string,
+	req RequestTaxTypesRequest, now time.Time, today string) (TypeRegistrationBatch, error) {
+	if actor.ID == "" {
+		return TypeRegistrationBatch{}, refuse(refusalTargetTypeRegistration, "", domain.ErrForbidden)
+	}
+	if !s.pack.TINRule().ValidTIN(tin) {
+		return TypeRegistrationBatch{}, refuse(refusalTargetTypeRegistration, string(actor.Office),
+			validationError(issueList{{Pointer: tinPointer, Reason: reasonInvalidFormat, Detail: detailInvalidTIN}}))
+	}
+	partyInfo, taxpayer, found, err := loadPartyByTIN(ctx, tx, tin)
+	if err != nil {
+		return TypeRegistrationBatch{}, err
+	}
+	if !found {
+		return TypeRegistrationBatch{}, refuse(refusalTargetTypeRegistration, refusalOffice(actor), domain.ErrNotFound)
+	}
+	if err := s.authorizeTypeRequest(actor, partyInfo); err != nil {
+		return TypeRegistrationBatch{}, refuse(partyInfo.Reference, partyInfo.Office, err)
+	}
+	locked, err := lockTaxpayer(ctx, tx, taxpayer.Reference)
+	if err != nil {
+		return TypeRegistrationBatch{}, err
+	}
+	if !locked {
+		return TypeRegistrationBatch{}, refuse(partyInfo.Reference, partyInfo.Office, domain.ErrNotFound)
+	}
+	if taxpayer.Status != "active" {
+		return TypeRegistrationBatch{}, refuse(partyInfo.Reference, partyInfo.Office,
+			domain.NewError(domain.CodeConflict, "taxpayer is not active"))
+	}
+	normalized, err := s.validateLaterTypeRequest(ctx, tx, partyInfo, taxpayer, req, today)
+	if err != nil {
+		return TypeRegistrationBatch{}, err
+	}
+	regs, err := s.persistTypeRegistrations(ctx, tx, taxpayer.Reference, string(actor.ID), partyInfo.Office,
+		"", s.pack.Edition, normalized, []domain.PrincipalID{actor.ID}, actor.ID,
+		typeRequestChannel(actor, partyInfo), now, requestID)
+	if err != nil {
+		return TypeRegistrationBatch{}, err
+	}
+	for i := range regs {
+		if err := hydrateTypeRegistration(ctx, tx, &regs[i]); err != nil {
+			return TypeRegistrationBatch{}, err
+		}
+	}
+	return TypeRegistrationBatch{Taxpayer: taxpayer.Reference, TIN: taxpayer.TIN, Registrations: regs}, nil
+}
+
+// RequestTaxTypes persists a validated batch of later tax type requests for an
+// active taxpayer. The whole batch is validated and written atomically.
+func (s *Service) RequestTaxTypes(ctx context.Context, actor auth.Principal, requestID, tin string,
+	req RequestTaxTypesRequest) (TypeRegistrationBatch, error) {
+	var out TypeRegistrationBatch
+	var outcomeErr error
+	now := s.clock.Now().UTC()
+	today := now.Format("2006-01-02")
+	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		batch, err := s.requestTaxTypesCore(ctx, tx, actor, requestID, tin, req, now, today)
+		if err == nil {
+			out = batch
+			return nil
+		}
+		var ref refusal
+		if !errors.As(err, &ref) {
+			return err
+		}
+		if !ref.skipAudit {
+			office := ref.office
+			if office == "" {
+				office = refusalOffice(actor)
+			}
+			if auditErr := s.audit.Refusal(ctx, tx, actor.ID, office, requestID, ref.target, refusalReason(ref.cause)); auditErr != nil {
+				return auditErr
+			}
+		}
+		outcomeErr = ref.cause
+		return nil
+	})
+	if err != nil {
+		return TypeRegistrationBatch{}, err
+	}
+	if outcomeErr != nil {
+		return TypeRegistrationBatch{}, outcomeErr
+	}
+	return out, nil
+}
+
+// ListTypeRegistrations returns the persisted type requests for a taxpayer.
+func (s *Service) ListTypeRegistrations(ctx context.Context, actor auth.Principal, requestID, tin string) ([]TypeRegistration, error) {
+	var out []TypeRegistration
+	var outcomeErr error
+	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if actor.ID == "" {
+			outcomeErr = domain.ErrForbidden
+			return s.audit.Refusal(ctx, tx, actor.ID, refusalOffice(actor), requestID, refusalTargetTypeRegistration, "forbidden")
+		}
+		if !s.pack.TINRule().ValidTIN(tin) {
+			outcomeErr = validationError(issueList{{Pointer: tinPointer, Reason: reasonInvalidFormat, Detail: detailInvalidTIN}})
+			return s.audit.Refusal(ctx, tx, actor.ID, string(actor.Office), requestID, refusalTargetTypeRegistration, "validation_failed")
+		}
+		partyInfo, _, found, err := loadPartyByTIN(ctx, tx, tin)
+		if err != nil {
+			return err
+		}
+		if !found {
+			outcomeErr = domain.ErrNotFound
+			return s.audit.Refusal(ctx, tx, actor.ID, refusalOffice(actor), requestID, refusalTargetTypeRegistration, "not_found")
+		}
+		if err := s.authorizeTaxChoiceRead(actor, partyInfo); err != nil {
+			outcomeErr = err
+			return s.audit.Refusal(ctx, tx, actor.ID, officeOr(string(actor.Office), refusalOffice(actor)), requestID, partyInfo.Reference, refusalReason(err))
+		}
+		taxpayer, found, err := loadTaxpayerByParty(ctx, tx, partyInfo.Reference)
+		if err != nil {
+			return err
+		}
+		if !found {
+			outcomeErr = domain.ErrNotFound
+			return s.audit.Refusal(ctx, tx, actor.ID, partyInfo.Office, requestID, partyInfo.Reference, "not_found")
+		}
+		registrations, err := loadTypeRegistrationsByTaxpayer(ctx, tx, taxpayer.Reference)
+		if err != nil {
+			return err
+		}
+		for i := range registrations {
+			if err := hydrateTypeRegistration(ctx, tx, &registrations[i]); err != nil {
+				return err
+			}
+		}
+		if err := s.audit.ProtectedRead(ctx, tx, actor.ID, partyInfo.Office, requestID, partyInfo.Reference, "type_registration_read"); err != nil {
+			return err
+		}
+		out = registrations
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if outcomeErr != nil {
+		return nil, outcomeErr
+	}
+	return out, nil
+}
+
 // EvaluateApplicationSelections applies section 4 to onboarding choices using
 // the application's stored profile. It returns safe decisions and never stores
 // them or creates a type registration.
@@ -1395,7 +1728,7 @@ func (s *Service) EvaluateTaxChoices(ctx context.Context, actor auth.Principal, 
 			return s.audit.Refusal(ctx, tx, actor.ID, refusalOffice(actor), requestID, refusalTargetSelection, "forbidden")
 		}
 		if !s.pack.TINRule().ValidTIN(tin) {
-			outcomeErr = validationError(issueList{{Pointer: "/tin", Reason: "invalid_format", Detail: "must be a valid TIN"}})
+			outcomeErr = validationError(issueList{{Pointer: tinPointer, Reason: reasonInvalidFormat, Detail: detailInvalidTIN}})
 			return s.audit.Refusal(ctx, tx, actor.ID, string(actor.Office), requestID, refusalTargetSelection, "validation_failed")
 		}
 		partyInfo, _, found, err := loadPartyByTIN(ctx, tx, tin)
@@ -1467,7 +1800,7 @@ func (s *Service) LookupByTIN(ctx context.Context, actor auth.Principal, request
 			return s.audit.Refusal(ctx, tx, actor.ID, refusalOffice(actor), requestID, refusalTargetLookup, "forbidden")
 		}
 		if !s.pack.TINRule().ValidTIN(tin) {
-			outcomeErr = validationError(issueList{{Pointer: "/tin", Reason: "invalid_format", Detail: "must be a valid TIN"}})
+			outcomeErr = validationError(issueList{{Pointer: tinPointer, Reason: reasonInvalidFormat, Detail: detailInvalidTIN}})
 			return s.audit.Refusal(ctx, tx, actor.ID, string(actor.Office), requestID, refusalTargetLookup, "validation_failed")
 		}
 		partyInfo, taxpayer, found, err := loadPartyByTIN(ctx, tx, tin)
