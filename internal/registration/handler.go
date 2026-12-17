@@ -43,11 +43,19 @@ func NewHandler(svc *Service) http.Handler {
 	mux.HandleFunc("/api/v1/taxpayers/{tin}/tax-types/{reference}/withdraw", h.handleTypeWithdraw)
 	mux.HandleFunc("/api/v1/taxpayers/{tin}/tax-types/{reference}/cancel", h.handleTypeWithdraw)
 	mux.HandleFunc("/api/v1/taxpayers/{tin}/tax-types/{reference}/activate", h.handleTypeActivate)
+	mux.HandleFunc("/api/v1/taxpayers/{tin}/tax-types/{reference}/status-requests", h.handleTypeStatusPropose)
+	mux.HandleFunc("/api/v1/taxpayers/{tin}/tax-types/{reference}/status-requests/{request}/approve", h.handleTypeStatusApprove)
+	mux.HandleFunc("/api/v1/taxpayers/{tin}/tax-types/{reference}/status-requests/{request}/reject", h.handleTypeStatusReject)
 	mux.HandleFunc("/api/v1/type-registrations/{reference}/approve", h.handleTypeApprove)
 	mux.HandleFunc("/api/v1/type-registrations/{reference}/reject", h.handleTypeReject)
 	mux.HandleFunc("/api/v1/type-registrations/{reference}/withdraw", h.handleTypeWithdraw)
 	mux.HandleFunc("/api/v1/type-registrations/{reference}/cancel", h.handleTypeWithdraw)
 	mux.HandleFunc("/api/v1/type-registrations/{reference}/activate", h.handleTypeActivate)
+	mux.HandleFunc("/api/v1/type-registrations/{reference}/status-requests", h.handleTypeStatusPropose)
+	mux.HandleFunc("/api/v1/type-registrations/{reference}/status-requests/{request}/approve", h.handleTypeStatusApprove)
+	mux.HandleFunc("/api/v1/type-registrations/{reference}/status-requests/{request}/reject", h.handleTypeStatusReject)
+	mux.HandleFunc("/api/v1/type-status-requests/{request}/approve", h.handleTypeStatusApprove)
+	mux.HandleFunc("/api/v1/type-status-requests/{request}/reject", h.handleTypeStatusReject)
 	for _, path := range []string{
 		"/api/v1/due-work", "/api/v1/due-work/run", "/api/v1/due-work/complete",
 		"/api/v1/registrations/due-work", "/api/v1/registrations/due-work/run", "/api/v1/registrations/due",
@@ -286,6 +294,48 @@ func (h handler) handleTypeActivate(w http.ResponseWriter, r *http.Request) {
 	}
 	reg, err := h.svc.ActivateTypeRegistration(r.Context(), principal, api.RequestID(r.Context()),
 		r.PathValue("tin"), r.PathValue("reference"), req)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, reg)
+}
+
+func (h handler) handleTypeStatusPropose(w http.ResponseWriter, r *http.Request) {
+	principal, req, ok := decodeAction[TypeStatusProposalRequest](w, r)
+	if !ok {
+		return
+	}
+	statusReq, err := h.svc.ProposeTypeStatus(r.Context(), principal, api.RequestID(r.Context()),
+		r.PathValue("tin"), r.PathValue("reference"), req)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, statusReq)
+}
+
+func (h handler) handleTypeStatusApprove(w http.ResponseWriter, r *http.Request) {
+	principal, req, ok := decodeAction[TypeStatusDecisionRequest](w, r)
+	if !ok {
+		return
+	}
+	reg, err := h.svc.ApproveTypeStatus(r.Context(), principal, api.RequestID(r.Context()),
+		r.PathValue("tin"), r.PathValue("reference"), r.PathValue("request"), req)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, reg)
+}
+
+func (h handler) handleTypeStatusReject(w http.ResponseWriter, r *http.Request) {
+	principal, req, ok := decodeAction[TypeStatusDecisionRequest](w, r)
+	if !ok {
+		return
+	}
+	reg, err := h.svc.RejectTypeStatus(r.Context(), principal, api.RequestID(r.Context()),
+		r.PathValue("tin"), r.PathValue("reference"), r.PathValue("request"), req)
 	if err != nil {
 		writeError(w, r, err)
 		return

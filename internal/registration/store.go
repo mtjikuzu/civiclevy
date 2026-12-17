@@ -24,6 +24,8 @@ const applicationSelect = `SELECT a.reference, a.kind, a.purpose, a.state,
 	JOIN party_application_version v
 	  ON v.application = a.reference AND v.revision = a.revision`
 
+const forUpdateClause = " FOR UPDATE"
+
 type rowScanner interface {
 	Scan(dest ...any) error
 }
@@ -401,7 +403,7 @@ func loadPartyByReference(ctx context.Context, db store.DBTX, reference string, 
 	                 revision, display_name, created_at, updated_at
 	          FROM party WHERE reference = $1`
 	if forUpdate {
-		query += " FOR UPDATE"
+		query += forUpdateClause
 	}
 	var p partyRecord
 	err := db.QueryRow(ctx, query, reference).Scan(&p.Reference, &p.Application, &p.Kind,
