@@ -73,26 +73,34 @@ func (s *Service) executeTypeRegistrationAction(ctx context.Context, actor auth.
 
 func (s *Service) loadTypeActionContext(ctx context.Context, tx pgx.Tx, tin, reference string) (typeActionContext, error) {
 	if tin != "" {
-		if !s.pack.TINRule().ValidTIN(tin) {
-			return typeActionContext{}, refuse(refusalTargetTypeRegistration, "",
-				validationError(issueList{{Pointer: tinPointer, Reason: reasonInvalidFormat, Detail: detailInvalidTIN}}))
-		}
-		partyInfo, taxpayer, found, err := loadPartyByTIN(ctx, tx, tin)
-		if err != nil {
-			return typeActionContext{}, err
-		}
-		if !found {
-			return typeActionContext{}, refuse(refusalTargetTypeRegistration, "", domain.ErrNotFound)
-		}
-		reg, found, err := loadTypeRegistrationForTaxpayer(ctx, tx, taxpayer.Reference, reference, true)
-		if err != nil {
-			return typeActionContext{}, err
-		}
-		if !found {
-			return typeActionContext{}, refuse(partyInfo.Reference, partyInfo.Office, domain.ErrNotFound)
-		}
-		return typeActionContext{partyInfo: partyInfo, taxpayer: taxpayer, reg: reg}, nil
+		return s.loadTypeActionContextByTIN(ctx, tx, tin, reference)
 	}
+	return s.loadTypeActionContextByReference(ctx, tx, reference)
+}
+
+func (s *Service) loadTypeActionContextByTIN(ctx context.Context, tx pgx.Tx, tin, reference string) (typeActionContext, error) {
+	if !s.pack.TINRule().ValidTIN(tin) {
+		return typeActionContext{}, refuse(refusalTargetTypeRegistration, "",
+			validationError(issueList{{Pointer: tinPointer, Reason: reasonInvalidFormat, Detail: detailInvalidTIN}}))
+	}
+	partyInfo, taxpayer, found, err := loadPartyByTIN(ctx, tx, tin)
+	if err != nil {
+		return typeActionContext{}, err
+	}
+	if !found {
+		return typeActionContext{}, refuse(refusalTargetTypeRegistration, "", domain.ErrNotFound)
+	}
+	reg, found, err := loadTypeRegistrationForTaxpayer(ctx, tx, taxpayer.Reference, reference, true)
+	if err != nil {
+		return typeActionContext{}, err
+	}
+	if !found {
+		return typeActionContext{}, refuse(partyInfo.Reference, partyInfo.Office, domain.ErrNotFound)
+	}
+	return typeActionContext{partyInfo: partyInfo, taxpayer: taxpayer, reg: reg}, nil
+}
+
+func (s *Service) loadTypeActionContextByReference(ctx context.Context, tx pgx.Tx, reference string) (typeActionContext, error) {
 	reg, found, err := loadTypeRegistrationByReference(ctx, tx, reference, true)
 	if err != nil {
 		return typeActionContext{}, err

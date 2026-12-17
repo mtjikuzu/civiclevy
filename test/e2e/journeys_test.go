@@ -440,6 +440,29 @@ func (s *suiteSession) journeyR6(ctx context.Context) error {
 
 func (s *suiteSession) journeyR7(ctx context.Context) error {
 	today := testInstant.Format(time.DateOnly)
+	batch, err := s.requestJourneyTaxTypes(ctx, today)
+	if err != nil {
+		return err
+	}
+	if err := require(len(batch.Registrations) == 3 && batch.TIN == s.state.orgTIN,
+		"tax type batch = %+v", batch); err != nil {
+		return err
+	}
+	taxTypes := []string{"vat", "income_tax", "customs_excise"}
+	for _, taxType := range taxTypes {
+		if err := s.approveJourneyTaxType(ctx, batch, taxType); err != nil {
+			return err
+		}
+	}
+	registrations, err := s.journeyMembership(ctx, today)
+	if err != nil {
+		return err
+	}
+	return requireActiveJourneyMembership(registrations, taxTypes)
+}
+
+func (s *suiteSession) requestJourneyTaxTypes(ctx context.Context, today string) (typeRegistrationBatch, error) {
+	var batch typeRegistrationBatch
 	selections := []any{
 		map[string]any{"type": "vat", "requested_start": today},
 		map[string]any{"type": "income_tax", "requested_start": today},
@@ -447,78 +470,85 @@ func (s *suiteSession) journeyR7(ctx context.Context) error {
 	}
 	body, err := encodeBody(map[string]any{"selections": selections})
 	if err != nil {
-		return err
+		return batch, err
 	}
 	requested, err := s.do(ctx, http.MethodPost, "/api/v1/taxpayers/"+s.state.orgTIN+"/tax-types",
 		testTokenApplicant1, body, "")
 	if err != nil {
-		return err
+		return batch, err
 	}
 	if err := expectStatus("request tax types", requested, http.StatusOK); err != nil {
-		return err
+		return batch, err
 	}
-	var batch typeRegistrationBatch
 	if err := decodeBody("request tax types", requested, &batch); err != nil {
-		return err
+		return batch, err
 	}
-	if err := require(len(batch.Registrations) == 3 && batch.TIN == s.state.orgTIN,
-		"tax type batch = %+v", batch); err != nil {
-		return err
+	return batch, nil
+}
+
+func (s *suiteSession) approveJourneyTaxType(ctx context.Context, batch typeRegistrationBatch, taxType string) error {
+	reference := registrationReferenceForType(batch.Registrations, taxType)
+	if reference == "" {
+		return fmt.Errorf("tax type %s missing from batch %+v", taxType, batch)
 	}
-	for _, taxType := range []string{"vat", "income_tax", "customs_excise"} {
-		var reference string
-		for _, reg := range batch.Registrations {
-			if reg.Type == taxType {
-				reference = reg.Reference
-				break
-			}
-		}
-		if reference == "" {
-			return fmt.Errorf("tax type %s missing from batch %+v", taxType, batch)
-		}
-		approved, err := s.do(ctx, http.MethodPost,
-			"/api/v1/taxpayers/"+s.state.orgTIN+"/tax-types/"+reference+"/approve",
-			testTokenCheckerA, mustApprove(1), "")
-		if err != nil {
-			return err
-		}
-		if err := expectStatus("approve tax type "+taxType, approved, http.StatusOK); err != nil {
-			return err
-		}
-		var reg typeRegistration
-		if err := decodeBody("approve tax type "+taxType, approved, &reg); err != nil {
-			return err
-		}
-		if err := require(reg.State == "active" && reg.Type == taxType,
-			"approved tax type %s = %+v, want active", taxType, reg); err != nil {
-			return err
-		}
-	}
-	membership, err := s.do(ctx, http.MethodGet,
-		"/api/v1/taxpayers/"+s.state.orgTIN+"/membership?date="+today, testTokenApplicant1, "", "")
+	approved, err := s.do(ctx, http.MethodPost,
+		"/api/v1/taxpayers/"+s.state.orgTIN+"/tax-types/"+reference+"/approve",
+		testTokenCheckerA, mustApprove(1), "")
 	if err != nil {
 		return err
 	}
-	if err := expectStatus("dated membership", membership, http.StatusOK); err != nil {
+	if err := expectStatus("approve tax type "+taxType, approved, http.StatusOK); err != nil {
 		return err
+	}
+	var reg typeRegistration
+	if err := decodeBody("approve tax type "+taxType, approved, &reg); err != nil {
+		return err
+	}
+	return require(reg.State == "active" && reg.Type == taxType,
+		"approved tax type %s = %+v, want active", taxType, reg)
+}
+
+func registrationReferenceForType(registrations []typeRegistration, taxType string) string {
+	for _, reg := range registrations {
+		if reg.Type == taxType {
+			return reg.Reference
+		}
+	}
+	return ""
+}
+
+func (s *suiteSession) journeyMembership(ctx context.Context, today string) ([]typeRegistration, error) {
+	membership, err := s.do(ctx, http.MethodGet,
+		"/api/v1/taxpayers/"+s.state.orgTIN+"/membership?date="+today, testTokenApplicant1, "", "")
+	if err != nil {
+		return nil, err
+	}
+	if err := expectStatus("dated membership", membership, http.StatusOK); err != nil {
+		return nil, err
 	}
 	var registrations []typeRegistration
 	if err := decodeBody("dated membership", membership, &registrations); err != nil {
-		return err
+		return nil, err
 	}
-	for _, taxType := range []string{"vat", "income_tax", "customs_excise"} {
-		found := false
-		for _, reg := range registrations {
-			if reg.Type == taxType && reg.State == "active" {
-				found = true
-				break
-			}
-		}
-		if !found {
+	return registrations, nil
+}
+
+func requireActiveJourneyMembership(registrations []typeRegistration, taxTypes []string) error {
+	for _, taxType := range taxTypes {
+		if !hasActiveJourneyType(registrations, taxType) {
 			return fmt.Errorf("membership missing active %s: %+v", taxType, registrations)
 		}
 	}
 	return nil
+}
+
+func hasActiveJourneyType(registrations []typeRegistration, taxType string) bool {
+	for _, reg := range registrations {
+		if reg.Type == taxType && reg.State == "active" {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *suiteSession) journeyR8(ctx context.Context) error {
