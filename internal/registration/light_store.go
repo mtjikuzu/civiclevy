@@ -41,7 +41,7 @@ func loadPass(ctx context.Context, db store.DBTX, partyRef string) (TradingPass,
 	return scanPass(db.QueryRow(ctx, passSelect+` WHERE party=$1`, partyRef))
 }
 
-const passSelect = `SELECT party,identifier,reason,to_char(starts,'YYYY-MM-DD'),to_char(ends,'YYYY-MM-DD'),state,revision FROM trading_pass`
+const passSelect = `SELECT party,identifier,reason,to_char(starts,'YYYY-MM-DD'),to_char(ends,'YYYY-MM-DD'),state,revision,coalesce(successor,'') FROM trading_pass`
 
 func lockPass(ctx context.Context, tx pgx.Tx, partyRef string) (TradingPass, error) {
 	return scanPass(tx.QueryRow(ctx, passSelect+` WHERE party=$1 FOR UPDATE`, partyRef))
@@ -49,7 +49,7 @@ func lockPass(ctx context.Context, tx pgx.Tx, partyRef string) (TradingPass, err
 
 func scanPass(row rowScanner) (TradingPass, error) {
 	var p TradingPass
-	err := row.Scan(&p.Party, &p.Identifier, &p.Reason, &p.Starts, &p.Ends, &p.State, &p.Revision)
+	err := row.Scan(&p.Party, &p.Identifier, &p.Reason, &p.Starts, &p.Ends, &p.State, &p.Revision, &p.Successor)
 	if err != nil {
 		return TradingPass{}, fmt.Errorf("load trading pass: %w", err)
 	}
@@ -68,8 +68,8 @@ func duePasses(ctx context.Context, tx pgx.Tx, day string) ([]duePass, error) {
 }
 
 func transitionPass(ctx context.Context, tx pgx.Tx, p TradingPass, next string) error {
-	tag, err := tx.Exec(ctx, `UPDATE trading_pass SET state=$3, revision=revision+1
- WHERE identifier=$1 AND revision=$2 AND state='live'`, p.Identifier, p.Revision, next)
+	tag, err := tx.Exec(ctx, `UPDATE trading_pass SET state=$3, revision=revision+1, successor=nullif($4,'')
+ WHERE identifier=$1 AND revision=$2 AND (state='live' OR (state='expired' AND $3='converted'))`, p.Identifier, p.Revision, next, p.Successor)
 	if err != nil {
 		return err
 	}

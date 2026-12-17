@@ -51,7 +51,7 @@ func (s *Service) authorizePassAction(actor auth.Principal, app Application, act
 		return err
 	}
 	switch action {
-	case actionPassUsed:
+	case actionPassUsed, actionPassConverted:
 		if app.Owner != "" && app.Owner == string(actor.ID) {
 			return nil
 		}

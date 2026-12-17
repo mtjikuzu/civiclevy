@@ -24,6 +24,7 @@ type TradingPass struct {
 	Ends       string `json:"ends"`
 	State      string `json:"state"`
 	Revision   int    `json:"revision"`
+	Successor  string `json:"successor,omitempty"`
 }
 
 const (

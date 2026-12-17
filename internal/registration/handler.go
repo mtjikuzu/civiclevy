@@ -23,6 +23,7 @@ func NewHandler(svc *Service) http.Handler {
 	h := handler{svc: svc}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/registrations/light", h.handleLight)
+	mux.HandleFunc("/api/v1/registrations/{id}/pass/convert", h.handleConversion)
 	mux.HandleFunc("/api/v1/registrations/{id}/pass/use", h.handlePassAction(actionPassUsed))
 	mux.HandleFunc("/api/v1/registrations/{id}/pass/revocation", h.handlePassAction(actionPassRequested))
 	mux.HandleFunc("/api/v1/registrations/{id}/pass/revocation/approve", h.handlePassAction(actionPassRevoked))
@@ -123,6 +124,19 @@ func (h handler) refreshPass(ctx context.Context, body []byte) ([]byte, error) {
 		return nil, err
 	}
 	return json.Marshal(fields)
+}
+
+func (h handler) handleConversion(w http.ResponseWriter, r *http.Request) {
+	actor, req, ok := decodeAction[ConversionRequest](w, r)
+	if !ok {
+		return
+	}
+	app, err := h.svc.ConvertPass(r.Context(), actor, api.RequestID(r.Context()), r.PathValue("id"), req)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, app)
 }
 
 func (h handler) handlePassAction(action string) http.HandlerFunc {
