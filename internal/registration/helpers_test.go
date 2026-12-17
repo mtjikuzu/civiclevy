@@ -161,11 +161,13 @@ func newTestServerWith(t *testing.T, opts ...Option) *testServer {
 	tinSvc := taxpayer.NewService(st, pack, writer, c)
 	svc := NewService(st, pack, dupSvc, testAllocator{svc: tinSvc}, writer, c, opts...)
 	regHandler := NewHandler(svc)
+	timelineHandler := audit.NewTimelineHandler(audit.NewTimelineService(st, writer, c))
 	handler := server.New(
 		c,
 		server.ReadinessFunc(func(context.Context) error { return nil }),
 		slog.New(slog.DiscardHandler),
 		testResolver(),
+		server.WithRoute("/api/v1/audit/", timelineHandler),
 		server.WithRoute("/api/v1/parties/", party.NewHandler(partySvc)),
 		server.WithRoute("/api/v1/registrations/", regHandler),
 		server.WithRoute("/api/v1/taxpayers/", regHandler),

@@ -103,7 +103,9 @@ func runWithListener(ctx context.Context, getenv func(string) string, stdout io.
 		tinSvc := taxpayer.NewService(st, pack, writer, c)
 		regSvc := registration.NewService(st, pack, dupSvc, taxpayerAllocator{svc: tinSvc}, writer, c)
 		regHandler := registration.NewHandler(regSvc)
+		timelineSvc := audit.NewTimelineService(st, writer, c)
 		opts = append(opts,
+			server.WithRoute("/api/v1/audit/", audit.NewTimelineHandler(timelineSvc)),
 			server.WithRoute("/api/v1/registrations/", regHandler),
 			server.WithRoute("/api/v1/taxpayers/", regHandler),
 			server.WithRoute("/api/v1/profile", regHandler),
