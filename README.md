@@ -69,6 +69,14 @@ go tool cover -func=coverage.out
 
 An independent office checker uses the registration review queue and `POST /api/v1/registrations/{id}/approve` or `/reject` with the current revision (and a reason for rejection). The applicant and authorised staff can read `GET /api/v1/registrations/{id}`. The completed application includes `pass` with identifier, party, reason, state, inclusive `starts` and exclusive `ends`. In the example pack a `TEMP` pass covers 30 UTC calendar days including issue day; it is not a TIN and creates no domestic registration.
 
+Pass reads and replays show current validity even before daily processing records expiry. Under `/api/v1/registrations/{id}/pass`, POST `{"revision":1,"reason":"..."}` with the current **pass** revision to:
+
+- `/use` as the owner to record a presentation, not a clearance.
+- `/revocation` as an office maker to document a request.
+- `/revocation/approve` as an independent office checker to revoke the live pass.
+
+Scoped staff can inspect `pass_history` on the registration GET. Expiry and revocation retain the identifier, prior presentations and decisions; there is no renewal.
+
 ## Licence
 
 Apache License 2.0. See [LICENSE](LICENSE).

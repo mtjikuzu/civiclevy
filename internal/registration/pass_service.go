@@ -1,0 +1,137 @@
+package registration
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+)
+
+const (
+	passRevoked         = "revoked"
+	actionPassUsed      = "pass_used"
+	actionPassRequested = "pass_revocation_requested"
+	actionPassRevoked   = "pass_revoked"
+	actionPassExpired   = "pass_expired"
+	purposePass         = "trading_pass"
+)
+
+func (s *Service) expirePasses(ctx context.Context, tx pgx.Tx, actor domain.PrincipalID, requestID string, now time.Time, out *DueWorkResult) error {
+	// A future due-work date must not retire a still-usable pass early.
+	due, err := duePasses(ctx, tx, min(out.Day, now.UTC().Format(time.DateOnly)))
+	if err != nil {
+		return err
+	}
+	for _, candidate := range due {
+		p, err := lockPass(ctx, tx, candidate.Party)
+		if err != nil {
+			return err
+		}
+		if p.State != passLive || p.stateAt(now) != passExpired {
+			continue
+		}
+		if err := transitionPass(ctx, tx, p, passExpired); err != nil {
+			return err
+		}
+		if err := s.writeHistory(ctx, tx, p.Identifier, p.Revision+1, actionPassExpired, actor, candidate.Office, p.State, passExpired, []string{fieldState}, p.Ends, purposePass, channelService, requestID); err != nil {
+			return err
+		}
+		out.ExpiredPassCount++
+		out.Order = append(out.Order, DailyWorkStep{Stage: "expire_passes", Kind: actionPassExpired, Target: p.Identifier})
+	}
+	return nil
+}
+
+func (s *Service) authorizePassAction(actor auth.Principal, app Application, action string) error {
+	if err := s.authorizeRead(actor, app); err != nil {
+		return err
+	}
+	switch action {
+	case actionPassUsed:
+		if app.Owner != "" && app.Owner == string(actor.ID) {
+			return nil
+		}
+	case actionPassRequested:
+		if actor.HasRole(auth.RoleMaker) && s.officeMatches(actor, app.Office) {
+			return nil
+		}
+	case actionPassRevoked:
+		return s.authorizeChecker(actor, app, []domain.PrincipalID{domain.PrincipalID(app.Owner)})
+	}
+	return domain.ErrForbidden
+}
+
+func (s *Service) passAction(ctx context.Context, actor auth.Principal, requestID, reference, action string, req ReasonRequest) (Application, error) {
+	return s.execute(ctx, actor, requestID, func(ctx context.Context, tx pgx.Tx) (result, error) {
+		app, found, err := loadApplication(ctx, tx, reference, false)
+		if err != nil {
+			return result{}, err
+		}
+		if !found || app.Purpose != purposeLight || app.State != StateCompleted {
+			return result{}, refuse(refusalTargetApplication, refusalOffice(actor), domain.ErrNotFound)
+		}
+		if err := s.authorizePassAction(actor, app, action); err != nil {
+			return result{}, refuse(reference, app.Office, err)
+		}
+		p, err := lockPass(ctx, tx, app.Party)
+		if err != nil {
+			return result{}, err
+		}
+		now := s.clock.Now()
+		var issues issueList
+		rev := parseRevisionValue(req.Revision, &issues)
+		reason := parseRequiredReason(req.Reason, &issues)
+		if len(issues) > 0 {
+			return result{}, refuse(p.Identifier, app.Office, validationError(issues))
+		}
+		if rev != p.Revision {
+			return result{}, refuse(p.Identifier, app.Office, ErrStaleRevision)
+		}
+		if !p.liveAt(now) {
+			return result{}, refuse(p.Identifier, app.Office, ErrStateConflict)
+		}
+		err = s.recordPassAction(ctx, tx, p, actor.ID, app.Office, action, reason, requestID, now)
+		return result{app: app}, err
+	})
+}
+
+func (s *Service) recordPassAction(ctx context.Context, tx pgx.Tx, p TradingPass, actor domain.PrincipalID, office, action, reason, requestID string, now time.Time) error {
+	next, channel := p.State, channelStaff
+	var changed []string
+	switch action {
+	case actionPassUsed:
+		channel = "self_service"
+	case actionPassRequested:
+		err := requestRevocation(ctx, tx, p, actor, reason, now)
+		if errors.Is(err, ErrStateConflict) {
+			return refuse(p.Identifier, office, err)
+		}
+		if err != nil {
+			return err
+		}
+	case actionPassRevoked:
+		maker, err := revocationMaker(ctx, tx, p)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return refuse(p.Identifier, office, ErrStateConflict)
+		}
+		if err != nil {
+			return err
+		}
+		if err := auth.CheckSeparation(actor, []domain.PrincipalID{maker}); err != nil {
+			return refuse(p.Identifier, office, err)
+		}
+		if err := recordRevocation(ctx, tx, p, maker, actor, reason, now); err != nil {
+			return err
+		}
+		if err := transitionPass(ctx, tx, p, passRevoked); err != nil {
+			return err
+		}
+		next, changed = passRevoked, []string{fieldState}
+		p.Revision++
+	}
+	return s.writeHistory(ctx, tx, p.Identifier, p.Revision, action, actor, office, p.State, next, changed, reason, purposePass, channel, requestID)
+}
