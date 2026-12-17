@@ -14,6 +14,65 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/party"
 )
 
+func createRaiseUpdateTrigger(t *testing.T, s *testServer, name string) {
+	t.Helper()
+	execR7bSQL(t, s, `CREATE FUNCTION `+name+`() RETURNS trigger LANGUAGE plpgsql AS $$
+	BEGIN
+		RAISE EXCEPTION 'forced update failure';
+	END; $$`)
+	execR7bSQL(t, s, `CREATE TRIGGER `+name+` BEFORE UPDATE ON type_registration
+	FOR EACH ROW EXECUTE FUNCTION `+name+`()`)
+}
+
+func createActiveGuardUpdateTrigger(t *testing.T, s *testServer, name string) {
+	t.Helper()
+	execR7bSQL(t, s, `CREATE FUNCTION `+name+`() RETURNS trigger LANGUAGE plpgsql AS $$
+	BEGIN
+		IF NEW.state = 'active' THEN
+			RAISE EXCEPTION 'forced active update failure';
+		END IF;
+		RETURN NEW;
+	END; $$`)
+	execR7bSQL(t, s, `CREATE TRIGGER `+name+` BEFORE UPDATE ON type_registration
+	FOR EACH ROW EXECUTE FUNCTION `+name+`()`)
+}
+
+func createActivationBlockInsertTrigger(t *testing.T, s *testServer, name string) {
+	t.Helper()
+	execR7bSQL(t, s, `CREATE FUNCTION `+name+`() RETURNS trigger LANGUAGE plpgsql AS $$
+	BEGIN
+		RAISE EXCEPTION 'forced activation block insert failure';
+	END; $$`)
+	execR7bSQL(t, s, `CREATE TRIGGER `+name+` BEFORE INSERT ON type_registration_activation_block
+	FOR EACH ROW EXECUTE FUNCTION `+name+`()`)
+}
+
+func dropTrigger(t *testing.T, s *testServer, name, table string) {
+	t.Helper()
+	execR7bSQL(t, s, `DROP TRIGGER `+name+` ON `+table)
+}
+
+func renameTable(t *testing.T, s *testServer, from, to string) {
+	t.Helper()
+	execR7bSQL(t, s, `ALTER TABLE `+from+` RENAME TO `+to)
+}
+
+func withTriggerFailure(t *testing.T, s *testServer, name, table, action string, fn func()) {
+	t.Helper()
+	installR7bTriggerFailure(t, s, name, table, action)
+	fn()
+	dropTrigger(t, s, name, table)
+}
+
+func callUnauthorizedHandler(t *testing.T, method, target string,
+	call func(http.ResponseWriter, *http.Request)) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(t.Context(), method, target, nil)
+	call(rec, req)
+	assertStatus(t, rec, http.StatusUnauthorized)
+}
+
 func TestR7cTypeStoreHelperErrors(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
@@ -140,30 +199,15 @@ func TestR7cHandlerEarlyReturnsAndDateError(t *testing.T) {
 	assertStatus(t, s.request(t, tokenOwner, http.MethodGet,
 		laterTaxTypesPath(app.Taxpayer.TIN)+"?date=not-a-day", "", ""), http.StatusUnprocessableEntity)
 
-	ctx := t.Context()
-	approveRec := httptest.NewRecorder()
-	approveReq := httptest.NewRequestWithContext(ctx, http.MethodPost,
-		typeActionPath("t", "r", "approve"), nil)
-	handler{svc: s.svc}.handleTypeApprove(approveRec, approveReq)
-	assertStatus(t, approveRec, http.StatusUnauthorized)
-
-	rejectRec := httptest.NewRecorder()
-	rejectReq := httptest.NewRequestWithContext(ctx, http.MethodPost,
-		typeActionPath("t", "r", "reject"), nil)
-	handler{svc: s.svc}.handleTypeReject(rejectRec, rejectReq)
-	assertStatus(t, rejectRec, http.StatusUnauthorized)
-
-	withdrawRec := httptest.NewRecorder()
-	withdrawReq := httptest.NewRequestWithContext(ctx, http.MethodPost,
-		typeActionPath("t", "r", "withdraw"), nil)
-	handler{svc: s.svc}.handleTypeWithdraw(withdrawRec, withdrawReq)
-	assertStatus(t, withdrawRec, http.StatusUnauthorized)
-
-	membershipRec := httptest.NewRecorder()
-	membershipReq := httptest.NewRequestWithContext(ctx, http.MethodGet,
-		"/api/v1/taxpayers/000000001/membership?date=2026-12-15", nil)
-	handler{svc: s.svc}.handleMembership(membershipRec, membershipReq)
-	assertStatus(t, membershipRec, http.StatusUnauthorized)
+	callUnauthorizedHandler(t, http.MethodPost, typeActionPath("t", "r", "approve"),
+		handler{svc: s.svc}.handleTypeApprove)
+	callUnauthorizedHandler(t, http.MethodPost, typeActionPath("t", "r", "reject"),
+		handler{svc: s.svc}.handleTypeReject)
+	callUnauthorizedHandler(t, http.MethodPost, typeActionPath("t", "r", "withdraw"),
+		handler{svc: s.svc}.handleTypeWithdraw)
+	callUnauthorizedHandler(t, http.MethodGet,
+		"/api/v1/taxpayers/000000001/membership?date=2026-12-15",
+		handler{svc: s.svc}.handleMembership)
 }
 
 func TestR7cActionContextLoadErrors(t *testing.T) {
@@ -250,43 +294,30 @@ func TestR7cApproveActionErrorBranches(t *testing.T) {
 	payeRef := batch.Registrations[1].Reference
 	approve := approveBody(t, 1)
 
-	execR7bSQL(t, s, `CREATE FUNCTION fail_r7c_approve_update() RETURNS trigger LANGUAGE plpgsql AS $$
-	BEGIN
-		RAISE EXCEPTION 'forced approve update failure';
-	END; $$`)
-	execR7bSQL(t, s, `CREATE TRIGGER fail_r7c_approve_update BEFORE UPDATE ON type_registration
-	FOR EACH ROW EXECUTE FUNCTION fail_r7c_approve_update()`)
+	createRaiseUpdateTrigger(t, s, "fail_r7c_approve_update")
 	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost,
 		typeActionPath(tin, vatRef, "approve"), approve, ""), http.StatusInternalServerError)
-	execR7bSQL(t, s, `DROP TRIGGER fail_r7c_approve_update ON type_registration`)
+	dropTrigger(t, s, "fail_r7c_approve_update", "type_registration")
 
-	installR7bTriggerFailure(t, s, "fail_r7c_approve_history", "history_record", ActionTypeRegistrationApproved)
+	withTriggerFailure(t, s, "fail_r7c_approve_history", "history_record", ActionTypeRegistrationApproved, func() {
+		assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost,
+			typeActionPath(tin, vatRef, "approve"), approve, ""), http.StatusInternalServerError)
+	})
+
+	withTriggerFailure(t, s, "fail_r7c_approve_decision", "type_registration_decision", DecisionApproved, func() {
+		assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost,
+			typeActionPath(tin, vatRef, "approve"), approve, ""), http.StatusInternalServerError)
+	})
+
+	renameTable(t, s, "party_profile_version", "party_profile_version_moved")
 	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost,
 		typeActionPath(tin, vatRef, "approve"), approve, ""), http.StatusInternalServerError)
-	execR7bSQL(t, s, `DROP TRIGGER fail_r7c_approve_history ON history_record`)
+	renameTable(t, s, "party_profile_version_moved", "party_profile_version")
 
-	installR7bTriggerFailure(t, s, "fail_r7c_approve_decision", "type_registration_decision", DecisionApproved)
-	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost,
-		typeActionPath(tin, vatRef, "approve"), approve, ""), http.StatusInternalServerError)
-	execR7bSQL(t, s, `DROP TRIGGER fail_r7c_approve_decision ON type_registration_decision`)
-
-	execR7bSQL(t, s, `ALTER TABLE party_profile_version RENAME TO party_profile_version_moved`)
-	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost,
-		typeActionPath(tin, vatRef, "approve"), approve, ""), http.StatusInternalServerError)
-	execR7bSQL(t, s, `ALTER TABLE party_profile_version_moved RENAME TO party_profile_version`)
-
-	execR7bSQL(t, s, `CREATE FUNCTION fail_r7c_active_update() RETURNS trigger LANGUAGE plpgsql AS $$
-	BEGIN
-		IF NEW.state = 'active' THEN
-			RAISE EXCEPTION 'forced active update failure';
-		END IF;
-		RETURN NEW;
-	END; $$`)
-	execR7bSQL(t, s, `CREATE TRIGGER fail_r7c_active_update BEFORE UPDATE ON type_registration
-	FOR EACH ROW EXECUTE FUNCTION fail_r7c_active_update()`)
+	createActiveGuardUpdateTrigger(t, s, "fail_r7c_active_update")
 	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost,
 		typeActionPath(tin, payeRef, "approve"), approve, ""), http.StatusInternalServerError)
-	execR7bSQL(t, s, `DROP TRIGGER fail_r7c_active_update ON type_registration`)
+	dropTrigger(t, s, "fail_r7c_active_update", "type_registration")
 }
 
 func TestR7cRejectActionErrorBranches(t *testing.T) {
@@ -299,25 +330,20 @@ func TestR7cRejectActionErrorBranches(t *testing.T) {
 		map[string]any{"type": "vat", "requested_start": future}).Registrations[0].Reference
 	reason := actionBody(t, 1, "missing evidence")
 
-	execR7bSQL(t, s, `CREATE FUNCTION fail_r7c_reject_update() RETURNS trigger LANGUAGE plpgsql AS $$
-	BEGIN
-		RAISE EXCEPTION 'forced reject update failure';
-	END; $$`)
-	execR7bSQL(t, s, `CREATE TRIGGER fail_r7c_reject_update BEFORE UPDATE ON type_registration
-	FOR EACH ROW EXECUTE FUNCTION fail_r7c_reject_update()`)
+	createRaiseUpdateTrigger(t, s, "fail_r7c_reject_update")
 	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost,
 		typeActionPath(tin, ref, "reject"), reason, ""), http.StatusInternalServerError)
-	execR7bSQL(t, s, `DROP TRIGGER fail_r7c_reject_update ON type_registration`)
+	dropTrigger(t, s, "fail_r7c_reject_update", "type_registration")
 
-	installR7bTriggerFailure(t, s, "fail_r7c_reject_history", "history_record", ActionTypeRegistrationRejected)
-	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost,
-		typeActionPath(tin, ref, "reject"), reason, ""), http.StatusInternalServerError)
-	execR7bSQL(t, s, `DROP TRIGGER fail_r7c_reject_history ON history_record`)
+	withTriggerFailure(t, s, "fail_r7c_reject_history", "history_record", ActionTypeRegistrationRejected, func() {
+		assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost,
+			typeActionPath(tin, ref, "reject"), reason, ""), http.StatusInternalServerError)
+	})
 
-	installR7bTriggerFailure(t, s, "fail_r7c_reject_decision", "type_registration_decision", DecisionRejected)
-	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost,
-		typeActionPath(tin, ref, "reject"), reason, ""), http.StatusInternalServerError)
-	execR7bSQL(t, s, `DROP TRIGGER fail_r7c_reject_decision ON type_registration_decision`)
+	withTriggerFailure(t, s, "fail_r7c_reject_decision", "type_registration_decision", DecisionRejected, func() {
+		assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost,
+			typeActionPath(tin, ref, "reject"), reason, ""), http.StatusInternalServerError)
+	})
 }
 
 func TestR7cWithdrawActionErrorBranches(t *testing.T) {
@@ -330,25 +356,20 @@ func TestR7cWithdrawActionErrorBranches(t *testing.T) {
 		map[string]any{"type": "vat", "requested_start": future}).Registrations[0].Reference
 	reason := actionBody(t, 1, "changed mind")
 
-	execR7bSQL(t, s, `CREATE FUNCTION fail_r7c_withdraw_update() RETURNS trigger LANGUAGE plpgsql AS $$
-	BEGIN
-		RAISE EXCEPTION 'forced withdraw update failure';
-	END; $$`)
-	execR7bSQL(t, s, `CREATE TRIGGER fail_r7c_withdraw_update BEFORE UPDATE ON type_registration
-	FOR EACH ROW EXECUTE FUNCTION fail_r7c_withdraw_update()`)
+	createRaiseUpdateTrigger(t, s, "fail_r7c_withdraw_update")
 	assertStatus(t, s.request(t, tokenOwner, http.MethodPost,
 		typeActionPath(tin, ref, "withdraw"), reason, ""), http.StatusInternalServerError)
-	execR7bSQL(t, s, `DROP TRIGGER fail_r7c_withdraw_update ON type_registration`)
+	dropTrigger(t, s, "fail_r7c_withdraw_update", "type_registration")
 
-	installR7bTriggerFailure(t, s, "fail_r7c_withdraw_history", "history_record", ActionTypeRegistrationWithdrawn)
-	assertStatus(t, s.request(t, tokenOwner, http.MethodPost,
-		typeActionPath(tin, ref, "withdraw"), reason, ""), http.StatusInternalServerError)
-	execR7bSQL(t, s, `DROP TRIGGER fail_r7c_withdraw_history ON history_record`)
+	withTriggerFailure(t, s, "fail_r7c_withdraw_history", "history_record", ActionTypeRegistrationWithdrawn, func() {
+		assertStatus(t, s.request(t, tokenOwner, http.MethodPost,
+			typeActionPath(tin, ref, "withdraw"), reason, ""), http.StatusInternalServerError)
+	})
 
-	installR7bTriggerFailure(t, s, "fail_r7c_withdraw_decision", "type_registration_decision", DecisionWithdrawn)
-	assertStatus(t, s.request(t, tokenOwner, http.MethodPost,
-		typeActionPath(tin, ref, "withdraw"), reason, ""), http.StatusInternalServerError)
-	execR7bSQL(t, s, `DROP TRIGGER fail_r7c_withdraw_decision ON type_registration_decision`)
+	withTriggerFailure(t, s, "fail_r7c_withdraw_decision", "type_registration_decision", DecisionWithdrawn, func() {
+		assertStatus(t, s.request(t, tokenOwner, http.MethodPost,
+			typeActionPath(tin, ref, "withdraw"), reason, ""), http.StatusInternalServerError)
+	})
 }
 
 func TestR7cActivateActionBranches(t *testing.T) {
@@ -379,18 +400,10 @@ func TestR7cActivateActionBranches(t *testing.T) {
 	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost,
 		typeActionPath(tin, payeRef, "approve"), approveBody(t, 1), ""), http.StatusOK)
 	execR7bSQL(t, s, `UPDATE type_registration SET effective_start = $2::date WHERE reference = $1`, payeRef, today)
-	execR7bSQL(t, s, `CREATE FUNCTION fail_r7c_activate_update() RETURNS trigger LANGUAGE plpgsql AS $$
-	BEGIN
-		IF NEW.state = 'active' THEN
-			RAISE EXCEPTION 'forced activate update failure';
-		END IF;
-		RETURN NEW;
-	END; $$`)
-	execR7bSQL(t, s, `CREATE TRIGGER fail_r7c_activate_update BEFORE UPDATE ON type_registration
-	FOR EACH ROW EXECUTE FUNCTION fail_r7c_activate_update()`)
+	createActiveGuardUpdateTrigger(t, s, "fail_r7c_activate_update")
 	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost,
 		typeActionPath(tin, payeRef, "activate"), "", ""), http.StatusInternalServerError)
-	execR7bSQL(t, s, `DROP TRIGGER fail_r7c_activate_update ON type_registration`)
+	dropTrigger(t, s, "fail_r7c_activate_update", "type_registration")
 
 	execR7bSQL(t, s, `UPDATE party_profile_version
 		SET profile = jsonb_set(profile, '{employee_count}', '0'::jsonb)
@@ -528,16 +541,17 @@ func TestR7cMembershipErrorBranches(t *testing.T) {
 	}
 	execR7bSQL(t, s, `ALTER TABLE type_registration_contributor_moved RENAME TO type_registration_contributor`)
 
-	installR7bTriggerFailure(t, s, "fail_r7c_membership_read", "audit_record", "protected_read")
-	if _, err := s.svc.MembershipAsOf(ctx, owner, "req-membership-read-error", tin, today); err == nil {
-		t.Fatal("MembershipAsOf with failing protected read audit = nil, want error")
-	}
-	execR7bSQL(t, s, `DROP TRIGGER fail_r7c_membership_read ON audit_record`)
+	withTriggerFailure(t, s, "fail_r7c_membership_read", "audit_record", "protected_read", func() {
+		if _, err := s.svc.MembershipAsOf(ctx, owner, "req-membership-read-error", tin, today); err == nil {
+			t.Fatal("MembershipAsOf with failing protected read audit = nil, want error")
+		}
+	})
 
-	installR7bTriggerFailure(t, s, "fail_r7c_membership_refusal", "audit_record", "refusal")
-	if _, err := s.svc.MembershipAsOf(ctx, owner, "req-membership-refusal-error", "123", today); err == nil {
-		t.Fatal("MembershipAsOf with failing refusal audit = nil, want error")
-	}
+	withTriggerFailure(t, s, "fail_r7c_membership_refusal", "audit_record", "refusal", func() {
+		if _, err := s.svc.MembershipAsOf(ctx, owner, "req-membership-refusal-error", "123", today); err == nil {
+			t.Fatal("MembershipAsOf with failing refusal audit = nil, want error")
+		}
+	})
 }
 
 func TestR7cDueWorkBranches(t *testing.T) {
@@ -573,10 +587,10 @@ func TestR7cDueWorkBranches(t *testing.T) {
 	assertStatus(t, s.request(t, tokenMakerA, http.MethodPost, "/api/v1/due-work",
 		mustJSON(t, map[string]any{"date": "2026-12-01"}), ""), http.StatusOK)
 
-	installR7bTriggerFailure(t, s, "fail_r7c_due_refusal", "audit_record", "refusal")
-	assertStatus(t, s.request(t, tokenOwner, http.MethodPost, "/api/v1/due-work", dueBody, ""),
-		http.StatusInternalServerError)
-	execR7bSQL(t, s, `DROP TRIGGER fail_r7c_due_refusal ON audit_record`)
+	withTriggerFailure(t, s, "fail_r7c_due_refusal", "audit_record", "refusal", func() {
+		assertStatus(t, s.request(t, tokenOwner, http.MethodPost, "/api/v1/due-work", dueBody, ""),
+			http.StatusInternalServerError)
+	})
 
 	if err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if _, found, err := s.svc.partyForTypeRegistration(ctx, tx, TypeRegistration{Taxpayer: "missing"}); err != nil || found {
@@ -595,23 +609,15 @@ func TestR7cDueWorkBranches(t *testing.T) {
 	}
 	execR7bSQL(t, s, `ALTER TABLE party_moved RENAME TO party`)
 
-	execR7bSQL(t, s, `CREATE FUNCTION fail_r7c_due_active() RETURNS trigger LANGUAGE plpgsql AS $$
-	BEGIN
-		IF NEW.state = 'active' THEN
-			RAISE EXCEPTION 'forced due active update failure';
-		END IF;
-		RETURN NEW;
-	END; $$`)
-	execR7bSQL(t, s, `CREATE TRIGGER fail_r7c_due_active BEFORE UPDATE ON type_registration
-	FOR EACH ROW EXECUTE FUNCTION fail_r7c_due_active()`)
+	createActiveGuardUpdateTrigger(t, s, "fail_r7c_due_active")
 	assertStatus(t, s.request(t, tokenService, http.MethodPost, "/api/v1/due-work", dueBody, ""),
 		http.StatusInternalServerError)
-	execR7bSQL(t, s, `DROP TRIGGER fail_r7c_due_active ON type_registration`)
+	dropTrigger(t, s, "fail_r7c_due_active", "type_registration")
 
-	installR7bTriggerFailure(t, s, "fail_r7c_due_history", "history_record", ActionTypeRegistrationActivated)
-	assertStatus(t, s.request(t, tokenService, http.MethodPost, "/api/v1/due-work", dueBody, ""),
-		http.StatusInternalServerError)
-	execR7bSQL(t, s, `DROP TRIGGER fail_r7c_due_history ON history_record`)
+	withTriggerFailure(t, s, "fail_r7c_due_history", "history_record", ActionTypeRegistrationActivated, func() {
+		assertStatus(t, s.request(t, tokenService, http.MethodPost, "/api/v1/due-work", dueBody, ""),
+			http.StatusInternalServerError)
+	})
 
 	execR7bSQL(t, s, `ALTER TABLE type_registration_contributor RENAME TO type_registration_contributor_moved`)
 	assertStatus(t, s.request(t, tokenService, http.MethodPost, "/api/v1/due-work", dueBody, ""),
@@ -621,25 +627,20 @@ func TestR7cDueWorkBranches(t *testing.T) {
 	execR7bSQL(t, s, `UPDATE party_profile_version
 		SET profile = jsonb_set(profile, '{employee_count}', '0'::jsonb)
 		WHERE party = $1 AND revision = 1`, app.Party)
-	execR7bSQL(t, s, `CREATE FUNCTION fail_r7c_block_insert() RETURNS trigger LANGUAGE plpgsql AS $$
-	BEGIN
-		RAISE EXCEPTION 'forced activation block insert failure';
-	END; $$`)
-	execR7bSQL(t, s, `CREATE TRIGGER fail_r7c_block_insert BEFORE INSERT ON type_registration_activation_block
-	FOR EACH ROW EXECUTE FUNCTION fail_r7c_block_insert()`)
+	createActivationBlockInsertTrigger(t, s, "fail_r7c_block_insert")
 	assertStatus(t, s.request(t, tokenService, http.MethodPost, "/api/v1/due-work", dueBody, ""),
 		http.StatusInternalServerError)
-	execR7bSQL(t, s, `DROP TRIGGER fail_r7c_block_insert ON type_registration_activation_block`)
+	dropTrigger(t, s, "fail_r7c_block_insert", "type_registration_activation_block")
 
-	installR7bTriggerFailure(t, s, "fail_r7c_block_history", "history_record", ActionTypeRegistrationActivationBlocked)
-	assertStatus(t, s.request(t, tokenService, http.MethodPost, "/api/v1/due-work", dueBody, ""),
-		http.StatusInternalServerError)
-	execR7bSQL(t, s, `DROP TRIGGER fail_r7c_block_history ON history_record`)
+	withTriggerFailure(t, s, "fail_r7c_block_history", "history_record", ActionTypeRegistrationActivationBlocked, func() {
+		assertStatus(t, s.request(t, tokenService, http.MethodPost, "/api/v1/due-work", dueBody, ""),
+			http.StatusInternalServerError)
+	})
 
-	installR7bTriggerFailure(t, s, "fail_r7c_block_decision", "type_registration_decision", DecisionBlocked)
-	assertStatus(t, s.request(t, tokenService, http.MethodPost, "/api/v1/due-work", dueBody, ""),
-		http.StatusInternalServerError)
-	execR7bSQL(t, s, `DROP TRIGGER fail_r7c_block_decision ON type_registration_decision`)
+	withTriggerFailure(t, s, "fail_r7c_block_decision", "type_registration_decision", DecisionBlocked, func() {
+		assertStatus(t, s.request(t, tokenService, http.MethodPost, "/api/v1/due-work", dueBody, ""),
+			http.StatusInternalServerError)
+	})
 
 	execR7bSQL(t, s, `UPDATE party_profile_version
 		SET profile = jsonb_set(profile, '{employee_count}', '3'::jsonb)
