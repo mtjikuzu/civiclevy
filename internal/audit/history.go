@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
@@ -52,26 +53,57 @@ type HistoryEntry struct {
 
 // WriteHistory appends r to history_record using the writer's clock. It never
 // updates an existing row; db may be a pool or a transaction so the history
-// write commits or rolls back with the change it records.
+// write commits or rolls back with the change it records. A lifecycle state
+// transition also appends its CloudEvents 1.0 record to the outbox through the
+// same db handle so the history and event commit or roll back together.
 func (w *Writer) WriteHistory(ctx context.Context, db store.DBTX, r HistoryRecord) error {
 	fields := r.ChangedFields
 	if fields == nil {
 		fields = []string{}
 	}
+	now := w.clock.Now()
 	_, err := db.Exec(ctx,
 		`INSERT INTO history_record
 		 (target, target_revision, action, actor, office, recorded_at, outcome,
 		  previous_state, next_state, changed_fields, reason, purpose,
 		  basis_reference, channel, correlation_reference, target_kind)
 		 VALUES ($1, NULLIF($2, 0), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
-		r.Target, r.TargetRevision, r.Action, string(r.Actor), r.Office, w.clock.Now(),
+		r.Target, r.TargetRevision, r.Action, string(r.Actor), r.Office, now,
 		r.Outcome, r.PreviousState, r.NextState, fields, r.Reason, r.Purpose,
 		r.BasisReference, r.Channel, r.CorrelationReference, r.TargetKind,
 	)
 	if err != nil {
 		return fmt.Errorf("write history record: %w", err)
 	}
+	if !isLifecycleTransition(r) {
+		return nil
+	}
+	if _, err := outbox.AppendTransition(ctx, db, outbox.Transition{
+		Subject:              r.Target,
+		TargetKind:           r.TargetKind,
+		Revision:             r.TargetRevision,
+		Action:               r.Action,
+		PreviousState:        r.PreviousState,
+		NextState:            r.NextState,
+		ChangedFields:        fields,
+		Actor:                string(r.Actor),
+		Office:               r.Office,
+		Outcome:              r.Outcome,
+		Reason:               r.Reason,
+		Purpose:              r.Purpose,
+		BasisReference:       r.BasisReference,
+		Channel:              r.Channel,
+		CorrelationReference: r.CorrelationReference,
+		Time:                 now,
+	}); err != nil {
+		return fmt.Errorf("write lifecycle event: %w", err)
+	}
 	return nil
+}
+
+func isLifecycleTransition(r HistoryRecord) bool {
+	return r.Target != "" && r.PreviousState != "" && r.NextState != "" &&
+		r.PreviousState != r.NextState
 }
 
 // ReadHistory returns every history row for target in append order.
