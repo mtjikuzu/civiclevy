@@ -137,7 +137,7 @@ func assertLightRefusalAtomic(t *testing.T, s *testServer, before int64) {
 	if scalarInt(t, s.store, `SELECT count(*) FROM audit_record WHERE actor='principal-other' AND target='light-entry'`) != 1 {
 		t.Fatal("missing refusal audit")
 	}
-	if scalarInt(t, s.store, `SELECT count(*) FROM history_record WHERE actor='principal-other'`) != 0 {
+	if scalarInt(t, s.store, `SELECT count(*) FROM history_record WHERE actor='principal-other' AND action NOT IN ('protected_read', 'refusal')`) != 0 {
 		t.Fatal("rolled back application has history")
 	}
 }

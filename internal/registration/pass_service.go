@@ -66,7 +66,7 @@ func (s *Service) authorizePassAction(actor auth.Principal, app Application, act
 }
 
 func (s *Service) passAction(ctx context.Context, actor auth.Principal, requestID, reference, action string, req ReasonRequest) (Application, error) {
-	return s.execute(ctx, actor, requestID, func(ctx context.Context, tx pgx.Tx) (result, error) {
+	return s.execute(ctx, actor, requestID, purposePass, func(ctx context.Context, tx pgx.Tx) (result, error) {
 		app, found, err := loadApplication(ctx, tx, reference, false)
 		if err != nil {
 			return result{}, err
