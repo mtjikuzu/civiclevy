@@ -49,24 +49,35 @@ const (
 	ActionRevised   = "draft_revised"
 	ActionRevision  = "application_revision_started"
 
-	ActionTypeRegistrationRequested = "type_registration_requested"
+	ActionTypeRegistrationRequested         = "type_registration_requested"
+	ActionTypeRegistrationApproved          = "type_registration_approved"
+	ActionTypeRegistrationRejected          = "type_registration_rejected"
+	ActionTypeRegistrationWithdrawn         = "type_registration_withdrawn"
+	ActionTypeRegistrationActivated         = "type_registration_activated"
+	ActionTypeRegistrationActivationBlocked = "type_registration_activation_blocked"
 )
 
-// Type registration states persisted by this slice. Later items extend the
-// lifecycle from pending.
+// Type registration states persisted by this slice.
 const (
-	TypeRegistrationStatePending = "pending"
+	TypeRegistrationStatePending   = "pending"
+	TypeRegistrationStateApproved  = "approved"
+	TypeRegistrationStateRejected  = "rejected"
+	TypeRegistrationStateActive    = "active"
+	TypeRegistrationStateCancelled = "cancelled"
 )
 
 // taxTypeRegistrationPurpose identifies history entries for requested types.
 const taxTypeRegistrationPurpose = "tax_type_registration"
 
 const (
-	fieldState          = "state"
-	fieldHolds          = "holds"
-	pointerKind         = "/kind"
-	reasonNotAllowed    = "not_allowed"
-	kindImmutableDetail = "party kind cannot be changed by a profile amendment"
+	fieldState            = "state"
+	fieldHolds            = "holds"
+	fieldEffectiveStart   = "effective_start"
+	fieldFrequency        = "frequency"
+	fieldFirstPeriodStart = "first_period_start"
+	pointerKind           = "/kind"
+	reasonNotAllowed      = "not_allowed"
+	kindImmutableDetail   = "party kind cannot be changed by a profile amendment"
 )
 
 // Hold reason codes stored on an application revision.
@@ -85,6 +96,8 @@ const (
 	DecisionApproved  = "approved"
 	DecisionWithdrawn = "withdrawn"
 	DecisionRevised   = "revised"
+	DecisionActivated = "activated"
+	DecisionBlocked   = "activation_blocked"
 )
 
 // ErrStateConflict reports a command the application's current state refuses.
@@ -103,6 +116,30 @@ type Event struct {
 	NextState     string
 	Action        string
 	ChangedFields []string
+}
+
+// typeRegistrationTransitions lists the tax-type registration state machine.
+var typeRegistrationTransitions = map[string]map[string]Event{
+	TypeRegistrationStatePending: {
+		TypeRegistrationStateApproved:  {PreviousState: TypeRegistrationStatePending, NextState: TypeRegistrationStateApproved, Action: ActionTypeRegistrationApproved, ChangedFields: []string{fieldState, fieldEffectiveStart}},
+		TypeRegistrationStateRejected:  {PreviousState: TypeRegistrationStatePending, NextState: TypeRegistrationStateRejected, Action: ActionTypeRegistrationRejected, ChangedFields: []string{fieldState}},
+		TypeRegistrationStateCancelled: {PreviousState: TypeRegistrationStatePending, NextState: TypeRegistrationStateCancelled, Action: ActionTypeRegistrationWithdrawn, ChangedFields: []string{fieldState}},
+	},
+	TypeRegistrationStateApproved: {
+		TypeRegistrationStateActive:    {PreviousState: TypeRegistrationStateApproved, NextState: TypeRegistrationStateActive, Action: ActionTypeRegistrationActivated, ChangedFields: []string{fieldState, fieldEffectiveStart, fieldFrequency, fieldFirstPeriodStart}},
+		TypeRegistrationStateCancelled: {PreviousState: TypeRegistrationStateApproved, NextState: TypeRegistrationStateCancelled, Action: ActionTypeRegistrationWithdrawn, ChangedFields: []string{fieldState}},
+	},
+}
+
+// TypeRegistrationTransition returns the history event for a listed tax-type
+// registration state change.
+func TypeRegistrationTransition(from, to string) (Event, bool) {
+	byTarget, ok := typeRegistrationTransitions[from]
+	if !ok {
+		return Event{}, false
+	}
+	event, ok := byTarget[to]
+	return event, ok
 }
 
 var transitionTable = map[string]map[string]Event{
@@ -268,6 +305,36 @@ type TypeRegistration struct {
 	UpdatedAt         time.Time            `json:"updated_at"`
 	Contributors      []string             `json:"contributors,omitempty"`
 	History           []audit.HistoryEntry `json:"history,omitempty"`
+	Decisions         []Decision           `json:"decisions,omitempty"`
+}
+
+// TypeRegistrationView is the dated membership read for one taxpayer. It
+// exposes only registrations whose effective interval covers the day.
+type TypeRegistrationView struct {
+	Taxpayer      string             `json:"taxpayer"`
+	TIN           string             `json:"tin"`
+	Date          string             `json:"date"`
+	Registrations []TypeRegistration `json:"registrations"`
+}
+
+// DueWorkRequest optionally names the day to process; it defaults to the
+// clock's current day.
+type DueWorkRequest struct {
+	Date          string `json:"date,omitempty"`
+	Day           string `json:"day,omitempty"`
+	AsOf          string `json:"as_of,omitempty"`
+	On            string `json:"on,omitempty"`
+	EffectiveDate string `json:"effective_date,omitempty"`
+}
+
+// DueWorkResult reports the registrations activated by one due-work run.
+type DueWorkResult struct {
+	Date           string             `json:"date"`
+	Day            string             `json:"day"`
+	Activated      []TypeRegistration `json:"activated"`
+	Completed      []TypeRegistration `json:"completed"`
+	ActivatedCount int                `json:"activated_count"`
+	BlockedCount   int                `json:"blocked_count"`
 }
 
 // RequestTaxTypesRequest carries a later batch of tax type choices for an

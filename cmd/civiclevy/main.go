@@ -107,6 +107,7 @@ func runWithListener(ctx context.Context, getenv func(string) string, stdout io.
 			server.WithRoute("/api/v1/registrations/", regHandler),
 			server.WithRoute("/api/v1/taxpayers/", regHandler),
 			server.WithRoute("/api/v1/profile", regHandler),
+			server.WithRoute("/api/v1/", regHandler),
 		)
 	}
 
@@ -221,6 +222,12 @@ func demoResolver() auth.Resolver {
 		"auditor-a": {
 			ID:      domain.PrincipalID("principal-auditor-a"),
 			Roles:   []auth.Role{auth.RoleAuditor},
+			Office:  auth.Office("A"),
+			Offices: []auth.Office{"A"},
+		},
+		"service": {
+			ID:      domain.PrincipalID("principal-service"),
+			Roles:   []auth.Role{auth.RoleService},
 			Office:  auth.Office("A"),
 			Offices: []auth.Office{"A"},
 		},

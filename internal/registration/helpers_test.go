@@ -38,6 +38,7 @@ const (
 	tokenAuditorA        = "auditor-a"
 	tokenMakerUnassigned = "maker-unassigned"
 	tokenMakerBadOffice  = "maker-bad-office"
+	tokenService         = "service"
 )
 
 var fixedInstant = time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
@@ -129,6 +130,12 @@ func testResolver() auth.Resolver {
 			Office:  auth.Office("Z"),
 			Offices: []auth.Office{"Z"},
 		},
+		tokenService: {
+			ID:      domain.PrincipalID("principal-service"),
+			Roles:   []auth.Role{auth.RoleService},
+			Office:  auth.Office("A"),
+			Offices: []auth.Office{"A"},
+		},
 	})
 }
 
@@ -160,6 +167,7 @@ func newTestServerWith(t *testing.T, opts ...Option) *testServer {
 		server.WithRoute("/api/v1/registrations/", regHandler),
 		server.WithRoute("/api/v1/taxpayers/", regHandler),
 		server.WithRoute("/api/v1/profile", regHandler),
+		server.WithRoute("/api/v1/", regHandler),
 	)
 	return &testServer{
 		store: st, svc: svc, partySvc: partySvc, dupSvc: dupSvc,

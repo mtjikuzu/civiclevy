@@ -120,7 +120,8 @@
       "rate": 10,
       "voluntaryFrom": "100000.00",
       "directFrom": "500000.00",
-      "dueDay": 20
+      "dueDay": 20,
+      "frequency": "monthly"
     }
   },
   "sizes": {
