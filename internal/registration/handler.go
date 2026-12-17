@@ -83,6 +83,12 @@ func NewHandler(svc *Service) http.Handler {
 	} {
 		mux.HandleFunc(path, h.handleDueWork)
 	}
+	mux.HandleFunc("/api/v1/trader-enquiries", h.handleTraderEnquiry)
+	mux.HandleFunc("/api/v1/trader-enquiries/{recipient}/{tin}", h.handleTraderEnquiry)
+	mux.HandleFunc("/api/v1/enquiries", h.handleTraderEnquiry)
+	mux.HandleFunc("/api/v1/enquiries/{recipient}/{tin}", h.handleTraderEnquiry)
+	mux.HandleFunc("/api/v1/taxpayers/{tin}/enquiries/{recipient}", h.handleTraderEnquiry)
+	mux.HandleFunc("/api/v1/taxpayers/{tin}/enquiry/{recipient}", h.handleTraderEnquiry)
 	mux.HandleFunc("/api/v1/profile", h.handleProfile)
 	mux.HandleFunc("/", h.handleNotFound)
 	return idempotency.New(svc.store).WithReplayRefresh(h.refreshPass).Handler(mux)
