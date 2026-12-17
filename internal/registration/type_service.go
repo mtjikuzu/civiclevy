@@ -783,7 +783,8 @@ func parseTypeStatusEvidence(req TypeStatusProposalRequest, proposed, today stri
 	if req.EventDate != nil {
 		eventDate = strings.TrimSpace(*req.EventDate)
 	}
-	required := proposed == TypeStatusProposalReactivate || proposed == TypeStatusProposalClose
+	required := proposed == TypeStatusProposalReactivate || proposed == TypeStatusProposalClose ||
+		proposed == TaxpayerStatusDeregistered || proposed == TaxpayerStatusDeceased
 	if required && strings.TrimSpace(supporting) == "" {
 		issues.add("/supporting_reference", reasonMissing, "supporting reference is required")
 	}

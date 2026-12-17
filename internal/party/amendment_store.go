@@ -75,6 +75,29 @@ func loadPartySelectionsForAmendment(ctx context.Context, db store.DBTX, partyRe
 	return selections, nil
 }
 
+func loadTaxpayerStatusForParty(ctx context.Context, db store.DBTX, reference string) (string, bool, error) {
+	var status string
+	err := db.QueryRow(ctx, `SELECT status FROM taxpayer WHERE party = $1`, reference).Scan(&status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("load taxpayer status for amendment: %w", err)
+	}
+	return status, true, nil
+}
+
+func checkAmendmentTaxpayerActive(ctx context.Context, db store.DBTX, partyRef string) error {
+	status, found, err := loadTaxpayerStatusForParty(ctx, db, partyRef)
+	if err != nil {
+		return err
+	}
+	if found && status != "active" {
+		return domain.NewError(domain.CodeConflict, "taxpayer is not active")
+	}
+	return nil
+}
+
 func loadAmendmentProfile(ctx context.Context, db store.DBTX, reference string, revision int) (Profile, bool, error) {
 	var encoded []byte
 	err := db.QueryRow(ctx,

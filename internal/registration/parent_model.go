@@ -7,12 +7,13 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/audit"
 )
 
-// Taxpayer (parent) lifecycle states used by reasoned status requests. Terminal
-// lifecycle changes are out of scope for this slice.
+// Taxpayer (parent) lifecycle states used by reasoned status requests.
 const (
-	TaxpayerStatusActive    = "active"
-	TaxpayerStatusDormant   = "dormant"
-	TaxpayerStatusSuspended = "suspended"
+	TaxpayerStatusActive       = "active"
+	TaxpayerStatusDormant      = "dormant"
+	TaxpayerStatusSuspended    = "suspended"
+	TaxpayerStatusDeregistered = "deregistered"
+	TaxpayerStatusDeceased     = "deceased"
 )
 
 // Parent status history and decision actions.
@@ -22,6 +23,10 @@ const (
 	ActionTaxpayerSuspended      = "taxpayer_suspended"
 	ActionTaxpayerReactivated    = "taxpayer_reactivated"
 	ActionTaxpayerDormant        = "taxpayer_dormant"
+	ActionTaxpayerDeregistered   = "taxpayer_deregistered"
+	ActionTaxpayerDeceased       = "taxpayer_deceased"
+	ActionTaxpayerClosureBlocked = "taxpayer_closure_blocked"
+	ActionTypeStatusCancelled    = "type_status_cancelled"
 )
 
 // Effective-permission restriction reasons.
@@ -84,6 +89,13 @@ type TaxpayerStatusView struct {
 	StatusRequests       []TaxpayerStatusRequest `json:"status_requests,omitempty"`
 	History              []audit.HistoryEntry    `json:"history,omitempty"`
 	EffectivePermissions []EffectivePermission   `json:"effective_permissions,omitempty"`
+	OutstandingRequests  []OutstandingRequest    `json:"outstanding_requests,omitempty"`
+	Archived             bool                    `json:"archived,omitempty"`
+	ArchivedAt           string                  `json:"archived_at,omitempty"`
+	TerminalEventDate    string                  `json:"terminal_event_date,omitempty"`
+	ClosureReason        string                  `json:"closure_reason,omitempty"`
+	ClosureEvidence      string                  `json:"closure_evidence,omitempty"`
+	ClosureRequest       string                  `json:"closure_request,omitempty"`
 }
 
 // EffectivePermissionsView is the dated permission derivation for a taxpayer.
@@ -126,6 +138,14 @@ var taxpayerStatusTransitions = map[string]map[string]Event{
 			PreviousState: TaxpayerStatusActive, NextState: TaxpayerStatusDormant,
 			Action: ActionTaxpayerDormant, ChangedFields: []string{fieldStatus, fieldEffectiveDate},
 		},
+		TaxpayerStatusDeregistered: {
+			PreviousState: TaxpayerStatusActive, NextState: TaxpayerStatusDeregistered,
+			Action: ActionTaxpayerDeregistered, ChangedFields: []string{fieldStatus, fieldEffectiveDate},
+		},
+		TaxpayerStatusDeceased: {
+			PreviousState: TaxpayerStatusActive, NextState: TaxpayerStatusDeceased,
+			Action: ActionTaxpayerDeceased, ChangedFields: []string{fieldStatus, fieldEffectiveDate},
+		},
 	},
 	TaxpayerStatusDormant: {
 		TaxpayerStatusSuspended: {
@@ -136,11 +156,27 @@ var taxpayerStatusTransitions = map[string]map[string]Event{
 			PreviousState: TaxpayerStatusDormant, NextState: TaxpayerStatusActive,
 			Action: ActionTaxpayerReactivated, ChangedFields: []string{fieldStatus, fieldEffectiveDate},
 		},
+		TaxpayerStatusDeregistered: {
+			PreviousState: TaxpayerStatusDormant, NextState: TaxpayerStatusDeregistered,
+			Action: ActionTaxpayerDeregistered, ChangedFields: []string{fieldStatus, fieldEffectiveDate},
+		},
+		TaxpayerStatusDeceased: {
+			PreviousState: TaxpayerStatusDormant, NextState: TaxpayerStatusDeceased,
+			Action: ActionTaxpayerDeceased, ChangedFields: []string{fieldStatus, fieldEffectiveDate},
+		},
 	},
 	TaxpayerStatusSuspended: {
 		TaxpayerStatusActive: {
 			PreviousState: TaxpayerStatusSuspended, NextState: TaxpayerStatusActive,
 			Action: ActionTaxpayerReactivated, ChangedFields: []string{fieldStatus, fieldEffectiveDate},
+		},
+		TaxpayerStatusDeregistered: {
+			PreviousState: TaxpayerStatusSuspended, NextState: TaxpayerStatusDeregistered,
+			Action: ActionTaxpayerDeregistered, ChangedFields: []string{fieldStatus, fieldEffectiveDate},
+		},
+		TaxpayerStatusDeceased: {
+			PreviousState: TaxpayerStatusSuspended, NextState: TaxpayerStatusDeceased,
+			Action: ActionTaxpayerDeceased, ChangedFields: []string{fieldStatus, fieldEffectiveDate},
 		},
 	},
 }
@@ -156,9 +192,16 @@ func TaxpayerStatusTransition(from, to string) (Event, bool) {
 }
 
 var taxpayerStatusProposals = map[string]map[string]bool{
-	TaxpayerStatusActive:    {TaxpayerStatusSuspended: true},
-	TaxpayerStatusDormant:   {TaxpayerStatusSuspended: true, TaxpayerStatusActive: true},
-	TaxpayerStatusSuspended: {TaxpayerStatusActive: true},
+	TaxpayerStatusActive: {
+		TaxpayerStatusSuspended: true, TaxpayerStatusDeregistered: true, TaxpayerStatusDeceased: true,
+	},
+	TaxpayerStatusDormant: {
+		TaxpayerStatusSuspended: true, TaxpayerStatusActive: true,
+		TaxpayerStatusDeregistered: true, TaxpayerStatusDeceased: true,
+	},
+	TaxpayerStatusSuspended: {
+		TaxpayerStatusActive: true, TaxpayerStatusDeregistered: true, TaxpayerStatusDeceased: true,
+	},
 }
 
 // parentStateAsOf derives the parent's status on day from its append-only
@@ -168,7 +211,8 @@ func parentStateAsOf(entries []audit.HistoryEntry, day, fallback string) string 
 	for _, entry := range entries {
 		eventDay := entry.RecordedAt.UTC().Format("2006-01-02")
 		switch entry.Action {
-		case ActionTaxpayerSuspended, ActionTaxpayerReactivated, ActionTaxpayerDormant, "tin_assigned":
+		case ActionTaxpayerSuspended, ActionTaxpayerReactivated, ActionTaxpayerDormant,
+			ActionTaxpayerDeregistered, ActionTaxpayerDeceased, "tin_assigned":
 		default:
 			continue
 		}
@@ -195,6 +239,8 @@ func DeriveEffectivePermission(parentState, typeState string) (bool, string) {
 		return false, RestrictionParentSuspended
 	case TaxpayerStatusDormant:
 		return false, RestrictionParentDormant
+	case TaxpayerStatusDeregistered, TaxpayerStatusDeceased:
+		return false, RestrictionParentInactive
 	default:
 		return false, RestrictionParentInactive
 	}
@@ -219,7 +265,8 @@ func parseTaxpayerStatusProposedState(value *string, issues *issueList) string {
 	switch proposed {
 	case "":
 		issues.add("/proposed_state", "blank", "proposed state must not be blank")
-	case TaxpayerStatusSuspended, TaxpayerStatusActive:
+	case TaxpayerStatusSuspended, TaxpayerStatusActive,
+		TaxpayerStatusDeregistered, TaxpayerStatusDeceased:
 	default:
 		issues.add("/proposed_state", "invalid", "proposed state is not recognized")
 	}

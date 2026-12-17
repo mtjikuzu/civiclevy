@@ -449,7 +449,7 @@ func TestR9aParentStatusAuthorizationValidationRejectionAndPersistence(t *testin
 	assertStatus(t, s.request(t, tokenMakerA, http.MethodPost, taxpayerStatusRequestsPath(tin),
 		proposeStatusBody(t, 1, "  ", "blank state", nil), ""), http.StatusUnprocessableEntity)
 	assertStatus(t, s.request(t, tokenMakerA, http.MethodPost, taxpayerStatusRequestsPath(tin),
-		proposeStatusBody(t, 1, "deregistered", "terminal unsupported", nil), ""), http.StatusUnprocessableEntity)
+		proposeStatusBody(t, 1, "liquidated", "unknown state", nil), ""), http.StatusUnprocessableEntity)
 	assertStatus(t, s.request(t, tokenMakerA, http.MethodPost, taxpayerStatusRequestsPath(tin),
 		proposeStatusBody(t, 1, TaxpayerStatusSuspended, "", nil), ""), http.StatusUnprocessableEntity)
 	assertStatus(t, s.request(t, tokenMakerA, http.MethodPost, taxpayerStatusRequestsPath(tin),
@@ -651,8 +651,15 @@ func TestR9aEffectivePermissionAndParentHistoryDomainRules(t *testing.T) {
 		event.Action != ActionTaxpayerReactivated || event.NextState != TaxpayerStatusActive {
 		t.Fatalf("suspended to active transition = %+v/%v", event, ok)
 	}
-	if _, ok := TaxpayerStatusTransition(TaxpayerStatusActive, "deregistered"); ok {
-		t.Fatal("terminal parent transition unexpectedly allowed")
+	if _, ok := TaxpayerStatusTransition(TaxpayerStatusActive, "liquidated"); ok {
+		t.Fatal("unknown terminal parent transition unexpectedly allowed")
+	}
+	if event, ok := TaxpayerStatusTransition(TaxpayerStatusActive, TaxpayerStatusDeregistered); !ok ||
+		event.Action != ActionTaxpayerDeregistered {
+		t.Fatalf("active to deregistered transition = %+v/%v", event, ok)
+	}
+	if _, ok := TaxpayerStatusTransition(TaxpayerStatusDeregistered, TaxpayerStatusActive); ok {
+		t.Fatal("terminal deregistered reactivation unexpectedly allowed")
 	}
 	if _, ok := TaxpayerStatusTransition("unknown", TaxpayerStatusSuspended); ok {
 		t.Fatal("unknown source transition unexpectedly allowed")

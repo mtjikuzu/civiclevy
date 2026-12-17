@@ -427,7 +427,7 @@ func completeSubmittedIndividual(t *testing.T, s *testServer) string {
 	return draft.Reference
 }
 
-func installTriggerFailure(t *testing.T, st *store.Store, functionName, table, event, action string) {
+func installTriggerFailure(t *testing.T, st *store.Store, functionName, action string) {
 	t.Helper()
 	ctx := t.Context()
 	fn := `CREATE FUNCTION ` + functionName + `() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -440,7 +440,7 @@ func installTriggerFailure(t *testing.T, st *store.Store, functionName, table, e
 	if _, err := st.Exec(ctx, fn); err != nil {
 		t.Fatalf("create failure function: %v", err)
 	}
-	trig := `CREATE TRIGGER ` + functionName + ` BEFORE ` + event + ` ON ` + table + `
+	trig := `CREATE TRIGGER ` + functionName + ` BEFORE INSERT ON history_record
 	FOR EACH ROW EXECUTE FUNCTION ` + functionName + `()`
 	if _, err := st.Exec(ctx, trig); err != nil {
 		t.Fatalf("create failure trigger: %v", err)

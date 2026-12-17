@@ -288,6 +288,9 @@ func (s *Service) prepareAmendmentDraft(ctx context.Context, tx pgx.Tx, actor au
 			Pointer: "/kind", Reason: "not_allowed", Detail: "party kind cannot be changed by a profile amendment",
 		}}}
 	}
+	if err := checkAmendmentTaxpayerActive(ctx, tx, target.Reference); err != nil {
+		return err
+	}
 	if req.PriorPartyRevision != nil && *req.PriorPartyRevision != target.Revision {
 		return domain.ErrConflict
 	}
@@ -425,6 +428,9 @@ func validateReviseRequest(req reviseRequest, d Draft, pack *countrypack.Pack, t
 }
 
 func (s *Service) checkAmendmentRevision(ctx context.Context, tx pgx.Tx, d Draft, profile Profile, today string) error {
+	if err := checkAmendmentTaxpayerActive(ctx, tx, d.SubjectParty); err != nil {
+		return err
+	}
 	base, found, err := loadAmendmentProfile(ctx, tx, d.SubjectParty, d.PriorPartyRevision)
 	if err != nil {
 		return err

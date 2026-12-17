@@ -576,6 +576,9 @@ func (s *Service) amendmentSubmissionGate(ctx context.Context, tx pgx.Tx, actor 
 			Pointer: pointerKind, Reason: reasonNotAllowed, Detail: kindImmutableDetail,
 		}}))
 	}
+	if err := requireActiveTaxpayerForAmendment(ctx, tx, target.Reference); err != nil {
+		return "", nil, refuse(app.Reference, app.Office, err)
+	}
 	if target.Revision != app.PriorPartyRevision {
 		return "", nil, refuse(app.Reference, app.Office, ErrProfileSuperseded)
 	}
@@ -1173,6 +1176,9 @@ func (s *Service) validateAmendmentApproval(ctx context.Context, tx pgx.Tx, app 
 			Pointer: pointerKind, Reason: reasonNotAllowed, Detail: kindImmutableDetail,
 		}}))
 	}
+	if err := requireActiveTaxpayerForAmendment(ctx, tx, target.Reference); err != nil {
+		return refuse(app.Reference, app.Office, err)
+	}
 	if target.Revision != app.PriorPartyRevision {
 		return refuse(app.Reference, app.Office, ErrProfileSuperseded)
 	}
@@ -1192,6 +1198,14 @@ func (s *Service) validateAmendmentRevise(ctx context.Context, tx pgx.Tx, app Ap
 	}
 	if !found {
 		return refuse(app.Reference, app.Office, domain.ErrConflict)
+	}
+	if target.Kind != app.Kind {
+		return refuse(app.Reference, app.Office, validationError(issueList{{
+			Pointer: pointerKind, Reason: reasonNotAllowed, Detail: kindImmutableDetail,
+		}}))
+	}
+	if err := requireActiveTaxpayerForAmendment(ctx, tx, target.Reference); err != nil {
+		return refuse(app.Reference, app.Office, err)
 	}
 	proposed := app
 	proposed.Profile = profile
@@ -1333,6 +1347,9 @@ func (s *Service) lockAmendmentTarget(ctx context.Context, tx pgx.Tx, app Applic
 		return partyRecord{}, TaxpayerSummary{}, refuse(app.Reference, app.Office, validationError(issueList{{
 			Pointer: pointerKind, Reason: reasonNotAllowed, Detail: kindImmutableDetail,
 		}}))
+	}
+	if err := requireActiveTaxpayerForAmendment(ctx, tx, target.Reference); err != nil {
+		return partyRecord{}, TaxpayerSummary{}, refuse(app.Reference, app.Office, err)
 	}
 	if target.Revision != app.PriorPartyRevision {
 		return partyRecord{}, TaxpayerSummary{}, refuse(app.Reference, app.Office, ErrProfileSuperseded)

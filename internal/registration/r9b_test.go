@@ -704,7 +704,7 @@ func TestR9bDailyRunRollsBackOnDormancyHistoryFailure(t *testing.T) {
 	day := func(offset int) time.Time { return base.AddDate(0, 0, offset) }
 
 	app := approveBusiness(t, s, "000000252", "Zed", "Zero", "500000.00", []any{})
-	installTriggerFailure(t, s.store, "fail_dormant_history", "history_record", "INSERT", ActionTaxpayerDormant)
+	installTriggerFailure(t, s.store, "fail_dormant_history", ActionTaxpayerDormant)
 	clk.Set(day(365))
 	rec := s.request(t, tokenService, http.MethodPost, "/api/v1/due-work", `{}`, "")
 	assertStatus(t, rec, http.StatusInternalServerError)

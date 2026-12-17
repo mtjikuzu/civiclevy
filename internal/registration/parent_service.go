@@ -216,15 +216,17 @@ func parseTaxpayerStatusProposal(req TypeStatusProposalRequest, state string, re
 	parsedRevision := parseOptionalTypeRevision(req.Revision, &issues)
 	reason = parseRequiredReason(req.Reason, &issues)
 	proposed = parseTaxpayerStatusProposedState(req.ProposedState, &issues)
+	if len(issues) == 0 {
+		if parsedRevision != 0 && parsedRevision != revision {
+			return "", "", "", "", ErrStaleRevision
+		}
+		if !taxpayerStatusProposals[state][proposed] {
+			return "", "", "", "", ErrStateConflict
+		}
+	}
 	supporting, eventDate = parseTypeStatusEvidence(req, proposed, today, &issues)
 	if len(issues) > 0 {
 		return "", "", "", "", validationError(issues)
-	}
-	if parsedRevision != 0 && parsedRevision != revision {
-		return "", "", "", "", ErrStaleRevision
-	}
-	if !taxpayerStatusProposals[state][proposed] {
-		return "", "", "", "", ErrStateConflict
 	}
 	return proposed, reason, supporting, eventDate, nil
 }
@@ -303,6 +305,9 @@ func (s *Service) proposeTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, acto
 	}
 	proposed, reason, supporting, eventDate, err := parseTaxpayerStatusProposal(req, state, revision, today)
 	if err != nil {
+		return TaxpayerStatusRequest{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
+	}
+	if err := validateTerminalProposalForParty(ctx, tx, data.partyInfo, proposed, eventDate); err != nil {
 		return TaxpayerStatusRequest{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
 	}
 	if err := s.checkProposalAvailability(ctx, tx, actor, data, proposed); err != nil {
@@ -478,10 +483,16 @@ func (s *Service) verifyParentReactivation(statusReq TaxpayerStatusRequest, toda
 }
 
 func parentStatusDecisionAction(proposed string) string {
-	if proposed == TaxpayerStatusActive {
+	switch proposed {
+	case TaxpayerStatusActive:
 		return DecisionReactivated
+	case TaxpayerStatusDeregistered:
+		return DecisionDeregistered
+	case TaxpayerStatusDeceased:
+		return DecisionDeceased
+	default:
+		return DecisionSuspended
 	}
-	return DecisionSuspended
 }
 
 type parentDecisionContext struct {
@@ -591,6 +602,81 @@ func (s *Service) rejectTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, actor
 	return s.taxpayerStatusViewCore(ctx, tx, d, today, &decided)
 }
 
+func (s *Service) checkParentApprovalGuards(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string,
+	dec parentDecisionContext, now time.Time, today string) error {
+	d := dec.data
+	proposed := dec.statusReq.ProposedState
+	if proposed == TaxpayerStatusActive {
+		if err := s.verifyParentReactivation(dec.statusReq, today); err != nil {
+			return refuse(d.partyInfo.Reference, d.partyInfo.Office, err)
+		}
+		return nil
+	}
+	if !isTerminalTaxpayerStatus(proposed) {
+		return nil
+	}
+	if err := s.verifyParentTerminalRequest(ctx, tx, d.partyInfo, dec.statusReq, today); err != nil {
+		return refuse(d.partyInfo.Reference, d.partyInfo.Office, err)
+	}
+	if proposed != TaxpayerStatusDeregistered {
+		return nil
+	}
+	blockers, err := loadOutstandingLocalRequests(ctx, tx, d.taxpayer.Reference, d.partyInfo.Reference)
+	if err != nil {
+		return err
+	}
+	if len(blockers) == 0 {
+		return nil
+	}
+	blockedReason := "outstanding local request: " + outstandingRequestSummary(blockers)
+	if err := s.writeHistory(ctx, tx, d.taxpayer.Reference, dec.revision,
+		ActionTaxpayerClosureBlocked, actor.ID, d.partyInfo.Office, dec.state, dec.state,
+		[]string{}, blockedReason, purposeTaxpayerStatus, channelStaff, requestID); err != nil {
+		return err
+	}
+	if err := s.recordTaxpayerStatusDecision(ctx, tx, d.taxpayer.Reference, dec.revision,
+		DecisionClosureBlocked, actor.ID, d.partyInfo.Office, blockedReason, now); err != nil {
+		return err
+	}
+	return refuse(d.partyInfo.Reference, d.partyInfo.Office, domain.NewError(domain.CodeConflict, blockedReason))
+}
+
+func (s *Service) applyParentStatusRow(ctx context.Context, tx pgx.Tx, dec parentDecisionContext,
+	reason string, now time.Time) (bool, error) {
+	d := dec.data
+	if isTerminalTaxpayerStatus(dec.statusReq.ProposedState) {
+		return archiveTaxpayerTerminalRow(ctx, tx, d.taxpayer.Reference, dec.state,
+			dec.statusReq.ProposedState, dec.statusReq.EventDate, reason,
+			dec.statusReq.SupportingReference, dec.statusReq.Reference, now)
+	}
+	return updateTaxpayerStatusRow(ctx, tx, d.taxpayer.Reference, dec.state, dec.statusReq.ProposedState)
+}
+
+func (s *Service) applyTerminalClosureEffects(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string,
+	dec parentDecisionContext, now time.Time, today string) error {
+	d := dec.data
+	proposed := dec.statusReq.ProposedState
+	closeReason, cancelReason, archiveReason := terminalClosureReasons(dec.statusReq, proposed)
+	if err := s.closeTypesForTerminal(ctx, tx, d.taxpayer.Reference, actor.ID, d.partyInfo.Office,
+		closeReason, cancelReason, now, today, requestID, proposed == TaxpayerStatusDeceased); err != nil {
+		if isRefusal(err) {
+			return refuse(d.partyInfo.Reference, d.partyInfo.Office, err)
+		}
+		return err
+	}
+	if proposed == TaxpayerStatusDeceased {
+		if err := s.cancelPendingApplicationsForTerminal(ctx, tx, d.partyInfo.Reference,
+			actor.ID, d.partyInfo.Office, cancelReason, now, requestID); err != nil {
+			if isRefusal(err) {
+				return refuse(d.partyInfo.Reference, d.partyInfo.Office, err)
+			}
+			return err
+		}
+	}
+	return s.archivePartyIdentityForTerminal(ctx, tx, d.partyInfo.Reference, actor.ID,
+		d.partyInfo.Office, archiveReason, requestID)
+}
+
 func (s *Service) approveTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string,
 	dec parentDecisionContext, reason string, now time.Time, today string) (TaxpayerStatusView, error) {
 	d := dec.data
@@ -598,12 +684,10 @@ func (s *Service) approveTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, acto
 	if !ok {
 		return TaxpayerStatusView{}, refuse(d.partyInfo.Reference, d.partyInfo.Office, ErrStateConflict)
 	}
-	if dec.statusReq.ProposedState == TaxpayerStatusActive {
-		if err := s.verifyParentReactivation(dec.statusReq, today); err != nil {
-			return TaxpayerStatusView{}, refuse(d.partyInfo.Reference, d.partyInfo.Office, err)
-		}
+	if err := s.checkParentApprovalGuards(ctx, tx, actor, requestID, dec, now, today); err != nil {
+		return TaxpayerStatusView{}, err
 	}
-	updated, err := updateTaxpayerStatusRow(ctx, tx, d.taxpayer.Reference, dec.state, dec.statusReq.ProposedState)
+	updated, err := s.applyParentStatusRow(ctx, tx, dec, reason, now)
 	if err != nil {
 		return TaxpayerStatusView{}, err
 	}
@@ -630,6 +714,11 @@ func (s *Service) approveTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, acto
 	if dec.statusReq.ProposedState == TaxpayerStatusActive {
 		if err := s.recordTaxpayerActivity(ctx, tx, d.taxpayer.Reference, ActivityTaxpayerReactivation,
 			today, dec.statusReq.Reference, actor.ID, d.partyInfo.Office, now, requestID); err != nil {
+			return TaxpayerStatusView{}, err
+		}
+	}
+	if isTerminalTaxpayerStatus(dec.statusReq.ProposedState) {
+		if err := s.applyTerminalClosureEffects(ctx, tx, actor, requestID, dec, now, today); err != nil {
 			return TaxpayerStatusView{}, err
 		}
 	}
@@ -833,6 +922,22 @@ func (s *Service) taxpayerStatusViewCore(ctx context.Context, tx pgx.Tx, data pa
 		History: history, EffectivePermissions: permissions.Permissions,
 		LastActivityDate: activityDate, ActivityDate: activityDate, InactiveDays: inactiveDays,
 	}
+	archivedAt, terminalEventDate, closureReason, closureEvidence, closureRequest, archived, err :=
+		loadTaxpayerArchive(ctx, tx, data.taxpayer.Reference)
+	if err != nil {
+		return TaxpayerStatusView{}, err
+	}
+	view.Archived = archived
+	view.ArchivedAt = archivedAt
+	view.TerminalEventDate = terminalEventDate
+	view.ClosureReason = closureReason
+	view.ClosureEvidence = closureEvidence
+	view.ClosureRequest = closureRequest
+	outstanding, err := loadOutstandingLocalRequests(ctx, tx, data.taxpayer.Reference, data.partyInfo.Reference)
+	if err != nil {
+		return TaxpayerStatusView{}, err
+	}
+	view.OutstandingRequests = outstanding
 	for i := len(requests) - 1; i >= 0; i-- {
 		if requests[i].EffectiveDate != "" {
 			view.EffectiveDate = requests[i].EffectiveDate
