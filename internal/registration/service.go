@@ -94,15 +94,16 @@ func WithCheckGate(gate CheckGate) Option {
 
 // Service orchestrates registration decisions inside store transactions.
 type Service struct {
-	store       *store.Store
-	pack        *countrypack.Pack
-	duplicate   *duplicate.Service
-	tins        TINAllocator
-	audit       *audit.Writer
-	clock       clock.Clock
-	gate        CheckGate
-	simulations map[string]simulation
-	dailyMu     sync.Mutex
+	store        *store.Store
+	pack         *countrypack.Pack
+	duplicate    *duplicate.Service
+	tins         TINAllocator
+	audit        *audit.Writer
+	clock        clock.Clock
+	gate         CheckGate
+	simulations  map[string]simulation
+	riskReceiver *riskReceiverFaults
+	dailyMu      sync.Mutex
 }
 
 // NewService builds the registration service from its dependencies.
@@ -111,14 +112,15 @@ func NewService(st *store.Store, pack *countrypack.Pack, dup *duplicate.Service,
 		writer = audit.NewWriter(c)
 	}
 	s := &Service{
-		store:       st,
-		pack:        pack,
-		duplicate:   dup,
-		tins:        tins,
-		audit:       writer,
-		clock:       c,
-		gate:        NoChecks{},
-		simulations: exampleSimulations(),
+		store:        st,
+		pack:         pack,
+		duplicate:    dup,
+		tins:         tins,
+		audit:        writer,
+		clock:        c,
+		gate:         NoChecks{},
+		simulations:  exampleSimulations(),
+		riskReceiver: &riskReceiverFaults{},
 	}
 	for _, opt := range opts {
 		opt(s)
@@ -127,7 +129,8 @@ func NewService(st *store.Store, pack *countrypack.Pack, dup *duplicate.Service,
 }
 
 type result struct {
-	app Application
+	app            Application
+	riskDeliveries []string
 }
 
 type refusal struct {
@@ -155,6 +158,7 @@ func refuseSilent(target, office string, cause error) error {
 
 func (s *Service) execute(ctx context.Context, actor auth.Principal, requestID string, fn func(context.Context, pgx.Tx) (result, error)) (Application, error) {
 	var out Application
+	var deliveries []string
 	var outcomeErr error
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		res, err := fn(ctx, tx)
@@ -176,6 +180,7 @@ func (s *Service) execute(ctx context.Context, actor auth.Principal, requestID s
 			return nil
 		}
 		out = res.app
+		deliveries = res.riskDeliveries
 		return nil
 	})
 	if err != nil {
@@ -183,6 +188,9 @@ func (s *Service) execute(ctx context.Context, actor auth.Principal, requestID s
 	}
 	if outcomeErr != nil {
 		return Application{}, outcomeErr
+	}
+	if err := s.attemptCommittedRiskDeliveries(ctx, deliveries, actor.ID); err != nil {
+		return Application{}, err
 	}
 	if err := s.hydrate(ctx, actor, &out); err != nil {
 		return Application{}, err
@@ -433,6 +441,11 @@ func (s *Service) hydrateBindings(ctx context.Context, actor auth.Principal, app
 			return err
 		}
 		app.Risk = risk
+		delivery, err := loadRiskDeliveryForRisk(ctx, s.store, risk)
+		if err != nil {
+			return err
+		}
+		app.RiskDelivery = delivery
 	}
 	if app.TaxpayerRef == "" {
 		return nil
@@ -1391,8 +1404,12 @@ func (s *Service) completeApproval(ctx context.Context, tx pgx.Tx, app Applicati
 		return result{}, err
 	}
 	app.Risk = risk
+	deliveries, err := s.reviewDeliveryRefsForRisk(ctx, tx, risk)
+	if err != nil {
+		return result{}, err
+	}
 	if app.Purpose == purposeLight {
-		return result{app: app}, nil
+		return result{app: app, riskDeliveries: deliveries}, nil
 	}
 	if err := s.carryOnboardingTypeRequests(ctx, tx, app, taxpayer, requestedTypes, actor, now, requestID); err != nil {
 		return result{}, err
@@ -1401,7 +1418,7 @@ func (s *Service) completeApproval(ctx context.Context, tx pgx.Tx, app Applicati
 		return result{}, err
 	}
 	app.Taxpayer = &TaxpayerSummary{Reference: taxpayer.Reference, Party: taxpayer.Party, TIN: taxpayer.TIN, RegisteredOn: taxpayer.RegisteredOn, Status: taxpayer.Status}
-	return result{app: app}, nil
+	return result{app: app, riskDeliveries: deliveries}, nil
 }
 
 func (s *Service) createIdentity(ctx context.Context, tx pgx.Tx, app *Application, actor domain.PrincipalID, now time.Time, requestID string) (TINRecord, error) {
@@ -1522,6 +1539,10 @@ func (s *Service) completeAmendment(ctx context.Context, tx pgx.Tx, app Applicat
 		return result{}, err
 	}
 	app.Risk = risk
+	deliveries, err := s.reviewDeliveryRefsForRisk(ctx, tx, risk)
+	if err != nil {
+		return result{}, err
+	}
 	if err := s.recordAmendmentActivity(ctx, tx, priorProfile, app, taxpayer, actor, now, requestID); err != nil {
 		return result{}, err
 	}
@@ -1532,7 +1553,7 @@ func (s *Service) completeAmendment(ctx context.Context, tx pgx.Tx, app Applicat
 		}
 	}
 	app.Taxpayer = &taxpayer
-	return result{app: app}, nil
+	return result{app: app, riskDeliveries: deliveries}, nil
 }
 
 func (s *Service) recordAmendmentActivity(ctx context.Context, tx pgx.Tx, priorProfile party.Profile,
@@ -1995,12 +2016,16 @@ func (s *Service) LookupByTIN(ctx context.Context, actor auth.Principal, request
 		if err != nil {
 			return err
 		}
+		delivery, err := loadRiskDeliveryForRisk(ctx, tx, risk)
+		if err != nil {
+			return err
+		}
 		out = ProfileView{
 			Party: partyInfo.Reference, Application: partyInfo.Application, Kind: partyInfo.Kind,
 			DisplayName: partyInfo.DisplayName, Office: partyInfo.Office,
 			PackVersion: partyInfo.PackVersion, Revision: partyInfo.Revision,
 			Profile: profile, Taxpayer: taxpayer, FirstImportIntentOn: firstImport,
-			Risk: risk, Segmentation: segmentation,
+			Risk: risk, RiskDelivery: delivery, Segmentation: segmentation,
 		}
 		return nil
 	})
@@ -2051,11 +2076,16 @@ func (s *Service) OwnProfile(ctx context.Context, actor auth.Principal, requestI
 		if err != nil {
 			return err
 		}
+		delivery, err := loadRiskDeliveryForRisk(ctx, tx, risk)
+		if err != nil {
+			return err
+		}
 		out = ProfileView{
 			Party: partyInfo.Reference, Application: partyInfo.Application, Kind: partyInfo.Kind,
 			DisplayName: partyInfo.DisplayName, Office: partyInfo.Office,
 			PackVersion: partyInfo.PackVersion, Revision: partyInfo.Revision,
-			Profile: profile, Taxpayer: taxpayer, FirstImportIntentOn: firstImport, Risk: risk,
+			Profile: profile, Taxpayer: taxpayer, FirstImportIntentOn: firstImport,
+			Risk: risk, RiskDelivery: delivery,
 		}
 		return nil
 	})

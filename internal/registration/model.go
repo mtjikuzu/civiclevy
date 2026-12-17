@@ -251,6 +251,7 @@ type Application struct {
 	Selections         []countrypack.TaxChoice   `json:"selections"`
 	Eligibility        []countrypack.TaxDecision `json:"eligibility,omitempty"`
 	Risk               *RiskAssessment           `json:"risk,omitempty"`
+	RiskDelivery       *RiskDelivery             `json:"risk_delivery,omitempty"`
 	RiskPreview        *RiskAssessment           `json:"risk_preview,omitempty"`
 	CreatedAt          time.Time                 `json:"created_at"`
 	UpdatedAt          time.Time                 `json:"updated_at"`
@@ -295,6 +296,7 @@ type ProfileView struct {
 	Taxpayer            TaxpayerSummary     `json:"taxpayer"`
 	FirstImportIntentOn string              `json:"first_import_intent_on,omitempty"`
 	Risk                *RiskAssessment     `json:"risk,omitempty"`
+	RiskDelivery        *RiskDelivery       `json:"risk_delivery,omitempty"`
 	Segmentation        *SegmentationRecord `json:"segmentation,omitempty"`
 }
 
