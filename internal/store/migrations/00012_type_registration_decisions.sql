@@ -1,10 +1,4 @@
 -- +goose Up
-ALTER TABLE registration_decision DROP CONSTRAINT IF EXISTS registration_decision_target_fkey;
-ALTER TABLE registration_decision DROP CONSTRAINT IF EXISTS registration_decision_action_check;
-ALTER TABLE registration_decision
-    ADD CONSTRAINT registration_decision_action_check
-    CHECK (action IN ('submitted', 'held', 'returned', 'rejected', 'approved', 'withdrawn', 'revised', 'activated', 'activation_blocked'));
-
 CREATE TABLE type_registration_decision (
     id              bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     target          text        NOT NULL REFERENCES type_registration(reference),
@@ -54,10 +48,3 @@ DROP TRIGGER IF EXISTS type_registration_decision_no_mutation ON type_registrati
 DROP FUNCTION IF EXISTS reject_type_registration_decision_mutation();
 DROP INDEX type_registration_decision_target_idx;
 DROP TABLE type_registration_decision;
-ALTER TABLE registration_decision DROP CONSTRAINT IF EXISTS registration_decision_action_check;
-ALTER TABLE registration_decision
-    ADD CONSTRAINT registration_decision_action_check
-    CHECK (action IN ('submitted', 'held', 'returned', 'rejected', 'approved', 'withdrawn', 'revised'));
-ALTER TABLE registration_decision
-    ADD CONSTRAINT registration_decision_target_fkey
-    FOREIGN KEY (target) REFERENCES party_application(reference);
