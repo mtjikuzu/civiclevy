@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -82,7 +83,7 @@ type TINAllocator interface {
 // Option configures a registration Service.
 type Option func(*Service)
 
-// WithCheckGate configures the validation check gate populated by R11.
+// WithCheckGate configures additional checks; it cannot clear verification holds.
 func WithCheckGate(gate CheckGate) Option {
 	return func(s *Service) {
 		if gate != nil {
@@ -93,14 +94,15 @@ func WithCheckGate(gate CheckGate) Option {
 
 // Service orchestrates registration decisions inside store transactions.
 type Service struct {
-	store     *store.Store
-	pack      *countrypack.Pack
-	duplicate *duplicate.Service
-	tins      TINAllocator
-	audit     *audit.Writer
-	clock     clock.Clock
-	gate      CheckGate
-	dailyMu   sync.Mutex
+	store       *store.Store
+	pack        *countrypack.Pack
+	duplicate   *duplicate.Service
+	tins        TINAllocator
+	audit       *audit.Writer
+	clock       clock.Clock
+	gate        CheckGate
+	simulations map[string]simulation
+	dailyMu     sync.Mutex
 }
 
 // NewService builds the registration service from its dependencies.
@@ -109,13 +111,14 @@ func NewService(st *store.Store, pack *countrypack.Pack, dup *duplicate.Service,
 		writer = audit.NewWriter(c)
 	}
 	s := &Service{
-		store:     st,
-		pack:      pack,
-		duplicate: dup,
-		tins:      tins,
-		audit:     writer,
-		clock:     c,
-		gate:      NoChecks{},
+		store:       st,
+		pack:        pack,
+		duplicate:   dup,
+		tins:        tins,
+		audit:       writer,
+		clock:       c,
+		gate:        NoChecks{},
+		simulations: exampleSimulations(),
 	}
 	for _, opt := range opts {
 		opt(s)
@@ -341,22 +344,30 @@ func (s *Service) recordDecision(ctx context.Context, tx pgx.Tx, app Application
 }
 
 func (s *Service) evaluateChecks(ctx context.Context, tx pgx.Tx, app Application, actor domain.PrincipalID, requestID string) (CheckResult, error) {
+	if tx == nil || s.pack == nil {
+		return CheckResult{}, errors.New("verification requires a transaction and country pack")
+	}
 	gate := s.gate
 	if gate == nil {
 		gate = NoChecks{}
 	}
 	packVersion := app.PackVersion
-	if packVersion == "" && s.pack != nil {
+	if packVersion == "" {
 		packVersion = s.pack.Edition
 	}
-	return gate.Evaluate(ctx, tx, CheckRequest{
+	req := CheckRequest{
 		Application: app.Reference,
 		Revision:    app.Revision,
 		PackVersion: packVersion,
 		Actor:       actor,
 		Office:      app.Office,
 		RequestID:   requestID,
-	})
+	}
+	result, err := gate.Evaluate(ctx, tx, req)
+	if err != nil {
+		return CheckResult{}, err
+	}
+	return s.verifyRevision(ctx, tx, app, req, result)
 }
 
 func showCandidates(actor auth.Principal, app Application) bool {
@@ -557,11 +568,7 @@ func (s *Service) submitCore(ctx context.Context, tx pgx.Tx, actor auth.Principa
 	if err := s.validateSubmitRequest(app, req, now); err != nil {
 		return result{}, err
 	}
-	subject, err := subjectFromProfile(app.Kind, app.Profile)
-	if err != nil {
-		return result{}, refuse(app.Reference, app.Office, validationError(issueList{{Pointer: profilePointer, Reason: "invalid", Detail: "profile has no complete identity"}}))
-	}
-	lineage, holds, err := s.submissionGate(ctx, tx, actor, requestID, app, subject, now.Format(time.DateOnly))
+	lineage, holds, err := s.submissionGate(ctx, tx, actor, requestID, app, now.Format(time.DateOnly))
 	if err != nil {
 		return result{}, err
 	}
@@ -596,7 +603,14 @@ func (s *Service) submitCore(ctx context.Context, tx pgx.Tx, actor auth.Principa
 	return result{app: app}, nil
 }
 
-func (s *Service) submissionGate(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, app Application, subject duplicate.Subject, today string) (string, []string, error) {
+func (s *Service) submissionGate(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, app Application, today string) (string, []string, error) {
+	subject, err := subjectFromProfile(app.Kind, app.Profile)
+	if err != nil {
+		// There is no complete key to reserve or screen. Verification still
+		// records the missing evidence and prevents this revision progressing.
+		gate, checkErr := s.evaluateChecks(ctx, tx, app, actor.ID, requestID)
+		return officeOr(app.Lineage, app.Reference), holdList(0, 0, gate), checkErr
+	}
 	switch app.Purpose {
 	case party.PurposeConversion:
 		if err := s.validateConversion(ctx, tx, app, s.clock.Now()); err != nil {
@@ -694,6 +708,9 @@ func (s *Service) holdSubmission(ctx context.Context, tx pgx.Tx, app Application
 
 func submissionComplete(app Application, pack *countrypack.Pack, today string) (bool, error) {
 	missing, invalid := party.CheckCompleteness(app.Kind, app.Purpose, app.Profile, pack, today)
+	if app.State == StateDraft {
+		missing = slices.DeleteFunc(missing, verificationInput)
+	}
 	if len(missing) == 0 && len(invalid) == 0 {
 		return false, nil
 	}

@@ -18,6 +18,7 @@ func lightEntry() map[string]any {
 	delete(p, "annual_turnover")
 	delete(p, "employee_count")
 	delete(p, "expected_refund")
+	delete(p, "bank_reference")
 	return map[string]any{"kind": "individual", "profile": p, "pass_reason": "occasional_trade"}
 }
 

@@ -132,18 +132,18 @@ func TestSubmitCompleteUniqueAndUncertainDraftsAndScopedResolution(t *testing.T)
 
 const duplicateStatePending = "pending"
 
-func TestWithdrawHeldReleasesReservationAndMissingEvidenceNeverEntersQueue(t *testing.T) {
+func TestWithdrawHeldReleasesReservationAndMissingContactNeverEntersQueue(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
 
-	missingEvidence := validIndividual()
-	delete(missingEvidence, "evidence")
-	incomplete := createDraft(t, s, tokenOwner, "individual", "full", missingEvidence)
+	missingContact := validIndividual()
+	delete(missingContact, "contact")
+	incomplete := createDraft(t, s, tokenOwner, "individual", "full", missingContact)
 	incompleteSubmit := submitDraft(t, s, tokenOwner, incomplete.Reference, 1, "")
 	assertStatus(t, incompleteSubmit, http.StatusUnprocessableEntity)
 	problem := decodeProblem(t, incompleteSubmit)
-	if issue, ok := findIssue(problem.Errors, "/profile/evidence/reference"); !ok || issue.Reason != "missing" {
-		t.Fatalf("incomplete submit errors = %+v, want missing evidence", problem.Errors)
+	if issue, ok := findIssue(problem.Errors, "/profile/contact"); !ok || issue.Reason != "missing" {
+		t.Fatalf("incomplete submit errors = %+v, want missing contact", problem.Errors)
 	}
 	if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, incomplete.Reference); got != StateDraft {
 		t.Fatalf("incomplete draft state = %q, want draft", got)
@@ -154,7 +154,7 @@ func TestWithdrawHeldReleasesReservationAndMissingEvidenceNeverEntersQueue(t *te
 	queueRec := s.request(t, tokenCheckerA, http.MethodGet, "/api/v1/registrations/review-queue", "", "")
 	assertStatus(t, queueRec, http.StatusOK)
 	if queue := decodeQueue(t, queueRec); len(queue) != 0 {
-		t.Fatalf("missing evidence entered queue: %+v", queue)
+		t.Fatalf("missing contact entered queue: %+v", queue)
 	}
 
 	first := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000001", "Ada", "Lovelace"))

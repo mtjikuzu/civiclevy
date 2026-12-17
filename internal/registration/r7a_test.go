@@ -43,6 +43,7 @@ func evalHasReason(reasons []string, want string) bool {
 
 func approveBusiness(t *testing.T, s *testServer, number, given, family, turnover string, selections any) Application {
 	t.Helper()
+	s.addCivilRecord(number, given+" "+family)
 	profile := individualWith(number, given, family)
 	profile["annual_turnover"] = turnover
 	draft := createDraftWithSelections(t, s, profile, selections)
@@ -251,6 +252,7 @@ func TestR7aPayeCustomsAndResidentWithoutBusiness(t *testing.T) {
 		t.Fatalf("customs with intent evaluation = %+v", got)
 	}
 
+	s.addCivilRecord("000000041", "Dina Delta")
 	resident := individualWith("000000041", "Dina", "Delta")
 	resident["economic_activity"] = false
 	delete(resident, "primary_sector")
@@ -510,6 +512,7 @@ func TestR7aEvaluationAccessValidationAndDefaultChoices(t *testing.T) {
 	delete(lightProfile, "annual_turnover")
 	delete(lightProfile, "employee_count")
 	delete(lightProfile, "expected_refund")
+	delete(lightProfile, "bank_reference")
 	lightDraft := createDraft(t, s, tokenOwner, "individual", "light", lightProfile)
 	lightSelection := s.request(t, tokenOwner, http.MethodPost,
 		"/api/v1/registrations/"+lightDraft.Reference+"/selections/evaluate",

@@ -29,6 +29,7 @@ func TestLightDraftCreationAndWithdrawal(t *testing.T) {
 	delete(profile, "annual_turnover")
 	delete(profile, "employee_count")
 	delete(profile, "expected_refund")
+	delete(profile, "bank_reference")
 	draft := createDraft(t, s, tokenOwner, "individual", "light", profile)
 	if draft.Purpose != "light" {
 		t.Fatalf("light draft purpose = %q", draft.Purpose)
@@ -51,6 +52,7 @@ func TestCheckGateErrorsPropagateWithoutPartialWrites(t *testing.T) {
 		return CheckResult{Clear: true}, nil
 	})))
 
+	s.addCivilRecord("000000001", "Gate Submit")
 	submitDraftApp := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000001", "Gate", "Submit"))
 	assertStatus(t, submitDraft(t, s, tokenOwner, submitDraftApp.Reference, 1, ""), http.StatusOK)
 

@@ -149,6 +149,7 @@ func TestSubmitWithdrawReturnRejectErrorAndValidationPaths(t *testing.T) {
 		t.Fatalf("reservation state after returned withdraw = %q, want released", got)
 	}
 
+	s.addCivilRecord("000000061", "Reject NoReservation")
 	z := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000061", "Reject", "NoReservation"))
 	assertStatus(t, submitDraft(t, s, tokenOwner, z.Reference, 1, ""), http.StatusOK)
 	if _, err := s.store.Exec(t.Context(), `DELETE FROM identity_record WHERE application = $1`, z.Reference); err != nil {
@@ -280,6 +281,10 @@ func TestReviseResolveApproveErrorAndHoldPaths(t *testing.T) {
 		"/api/v1/registrations/"+draft.Reference+"/candidates/identity-x/resolve",
 		mustJSON(t, map[string]any{"revision": 2, "resolution": "distinct", "reason": "x"}), ""), http.StatusConflict)
 
+	s.addCivilRecord("000000031", "Approve Errors")
+	s.addCivilRecord("000000041", "Missing Identity")
+	s.addCivilRecord("000000051", "Approval Race")
+	s.addCivilRecord("000000061", "Nil Allocator")
 	appDraft := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000031", "Approve", "Errors"))
 	assertStatus(t, submitDraft(t, s, tokenOwner, appDraft.Reference, 1, ""), http.StatusOK)
 	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath("draft-absent"),

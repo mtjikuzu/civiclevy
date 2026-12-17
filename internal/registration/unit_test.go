@@ -276,10 +276,10 @@ func TestModelAndServicePureHelpers(t *testing.T) {
 	}
 
 	evalSvc := &Service{pack: pack}
-	if res, err := evalSvc.evaluateChecks(ctx, nil, Application{Reference: "a", Revision: 1}, "principal", "req"); err != nil || !res.Clear {
-		t.Fatalf("evaluateChecks nil gate = %+v/%v", res, err)
+	if res, err := evalSvc.evaluateChecks(ctx, nil, Application{Reference: "a", Revision: 1}, "principal", "req"); err == nil || res.Clear {
+		t.Fatalf("evaluateChecks nil transaction = %+v/%v", res, err)
 	}
-	if res, err := (&Service{}).evaluateChecks(ctx, nil, Application{Reference: "a", Revision: 1}, "principal", "req"); err != nil || !res.Clear {
+	if res, err := (&Service{}).evaluateChecks(ctx, nil, Application{Reference: "a", Revision: 1}, "principal", "req"); err == nil || res.Clear {
 		t.Fatalf("evaluateChecks nil pack = %+v/%v", res, err)
 	}
 
