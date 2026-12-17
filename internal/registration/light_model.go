@@ -41,7 +41,8 @@ func hasTradeIntent(p party.Profile) bool {
 	return (p.ImportIntent != nil && *p.ImportIntent) || (p.ExportIntent != nil && *p.ExportIntent)
 }
 
-func lightEligibility(app Application, pack *countrypack.Pack, today string) error {
+func lightEligibility(app Application, pack *countrypack.Pack, start time.Time) error {
+	today := start.Format(time.DateOnly)
 	if today < pack.ValidFrom || today > pack.ValidUntil {
 		return ErrStateConflict
 	}
@@ -54,10 +55,6 @@ func lightEligibility(app Application, pack *countrypack.Pack, today string) err
 		issues.add("/profile/economic_activity", "activity_required", "a trading pass requires economic activity")
 	}
 	if id := p.Identity; id != nil && id.DocumentExpiry != nil {
-		start, err := time.Parse(time.DateOnly, today)
-		if err != nil {
-			return err
-		}
 		if *id.DocumentExpiry < start.AddDate(0, 0, pack.Pass.ValidDays-1).Format(time.DateOnly) {
 			issues.add("/profile/identity/document_expiry", "insufficient_validity", "document must cover the entire pass window")
 		}

@@ -159,7 +159,12 @@ func (s *Service) recordRefusal(ctx context.Context, actor auth.Principal, reque
 	})
 }
 
-func (s *Service) parseCreateRequest(req createRequest, today string) (string, string, Profile, []countrypack.TaxChoice, []countrypack.TaxDecision, error) {
+func (s *Service) newDraft(actor auth.Principal, req createRequest, now time.Time) (Draft, error) {
+	source, owner, err := s.createAuthority(actor)
+	if err != nil {
+		return Draft{}, err
+	}
+	today := now.Format(time.DateOnly)
 	issues := issueList{}
 	kind := choiceValue(req.Kind, "/kind", []string{kindIndividual, kindOrganisation}, &issues)
 	purpose := choiceValue(req.Purpose, "/purpose", []string{purposeFull, purposeLight, PurposeProfileAmendment}, &issues)
@@ -179,9 +184,16 @@ func (s *Service) parseCreateRequest(req createRequest, today string) (string, s
 	selections, eligibility, selectionIssues := s.validateRequestSelections(purpose, profile, req.Selections, today)
 	issues = append(issues, selectionIssues...)
 	if len(issues) > 0 {
-		return kind, purpose, Profile{}, nil, nil, &ValidationError{Issues: []FieldIssue(issues)}
+		return Draft{}, &ValidationError{Issues: []FieldIssue(issues)}
 	}
-	return kind, purpose, profile, selections, eligibility, nil
+	return Draft{
+		Reference: "draft-" + strings.ToLower(rand.Text()),
+		Kind:      kind, Purpose: purpose, State: string(StateDraft), Revision: 1,
+		Owner: owner, Source: source, Maker: string(actor.ID),
+		Office:      routeOffice(s.pack, profile, source, string(actor.Office)),
+		PackVersion: s.pack.Edition, Profile: profile, Selections: selections, Eligibility: eligibility,
+		CreatedAt: now, UpdatedAt: now,
+	}, nil
 }
 
 func (s *Service) validateRequestSelections(purpose string, profile Profile, choices []countrypack.TaxChoice, today string) ([]countrypack.TaxChoice, []countrypack.TaxDecision, []FieldIssue) {
@@ -199,59 +211,28 @@ func (s *Service) validateRequestSelections(purpose string, profile Profile, cho
 // Create saves a new draft at revision one. A profile amendment draft also
 // captures its target party and the approved profile revision it is based on.
 func (s *Service) Create(ctx context.Context, actor auth.Principal, requestID string, req createRequest) (Draft, error) {
-	source, owner, err := s.createAuthority(actor)
+	now := s.clock.Now().UTC()
+	draft, err := s.newDraft(actor, req, now)
 	if err != nil {
-		if auditErr := s.recordRefusal(ctx, actor, requestID, "new-party-draft", "forbidden"); auditErr != nil {
+		if auditErr := s.recordRefusal(ctx, actor, requestID, "new-party-draft", refusalReason(err)); auditErr != nil {
 			return Draft{}, auditErr
 		}
 		return Draft{}, err
 	}
-	now := s.clock.Now().UTC()
-	kind, purpose, profile, selections, eligibility, parseErr := s.parseCreateRequest(req, now.Format("2006-01-02"))
-	if parseErr != nil {
-		if auditErr := s.recordRefusal(ctx, actor, requestID, "new-party-draft", "validation_failed"); auditErr != nil {
-			return Draft{}, auditErr
-		}
-		return Draft{}, parseErr
-	}
-	draft := s.newDraft(actor, source, owner, kind, purpose, profile, selections, eligibility, now)
 	return s.createDraft(ctx, actor, requestID, req, draft, now)
-}
-
-func (s *Service) newDraft(actor auth.Principal, source, owner, kind, purpose string, profile Profile, selections []countrypack.TaxChoice, eligibility []countrypack.TaxDecision, now time.Time) Draft {
-	return Draft{
-		Reference:   "draft-" + strings.ToLower(rand.Text()),
-		Kind:        kind,
-		Purpose:     purpose,
-		State:       string(StateDraft),
-		Revision:    1,
-		Owner:       owner,
-		Source:      source,
-		Maker:       string(actor.ID),
-		Office:      routeOffice(s.pack, profile, source, string(actor.Office)),
-		PackVersion: s.pack.Edition,
-		Profile:     profile,
-		Selections:  selections,
-		Eligibility: eligibility,
-		CreatedAt:   now,
-		UpdatedAt:   now,
-	}
 }
 
 func (s *Service) createDraft(ctx context.Context, actor auth.Principal, requestID string, req createRequest, draft Draft, now time.Time) (Draft, error) {
 	var outcomeErr error
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if draft.Purpose == PurposeProfileAmendment {
-			if err := s.prepareAmendmentDraft(ctx, tx, actor, draft.Source, req, &draft, now); err != nil {
-				if !isRefusal(err) {
-					return err
-				}
-				if auditErr := s.audit.Refusal(ctx, tx, actor.ID, refusalOffice(actor), requestID, "new-party-draft", refusalReason(err)); auditErr != nil {
-					return auditErr
-				}
-				outcomeErr = err
-				return nil
+			outcomeErr = s.prepareAmendmentDraft(ctx, tx, actor, draft.Source, req, &draft, now)
+		}
+		if outcomeErr != nil {
+			if !isRefusal(outcomeErr) {
+				return outcomeErr
 			}
+			return s.audit.Refusal(ctx, tx, actor.ID, refusalOffice(actor), requestID, "new-party-draft", refusalReason(outcomeErr))
 		}
 		return s.saveDraft(ctx, tx, actor, requestID, draft)
 	})
@@ -272,16 +253,11 @@ type LightDraftInput struct {
 
 // CreateLightTx stages a light draft within the caller's submission transaction.
 func (s *Service) CreateLightTx(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, input LightDraftInput, now time.Time) (Draft, error) {
-	source, owner, err := s.createAuthority(actor)
-	if err != nil {
-		return Draft{}, err
-	}
 	purpose := purposeLight
-	kind, _, profile, selections, eligibility, err := s.parseCreateRequest(createRequest{Kind: input.Kind, Purpose: &purpose, Profile: input.Profile}, now.Format(time.DateOnly))
+	draft, err := s.newDraft(actor, createRequest{Kind: input.Kind, Purpose: &purpose, Profile: input.Profile}, now)
 	if err != nil {
 		return Draft{}, err
 	}
-	draft := s.newDraft(actor, source, owner, kind, purpose, profile, selections, eligibility, now)
 	return draft, s.saveDraft(ctx, tx, actor, requestID, draft)
 }
 

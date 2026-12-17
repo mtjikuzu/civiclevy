@@ -32,7 +32,7 @@ func (s *Service) ApplyLight(ctx context.Context, actor auth.Principal, requestI
 			if err != nil {
 				return err
 			}
-			out, err = s.submitCore(ctx, inner, actor, requestID, draft.Reference, SubmitRequest{Revision: &draft.Revision, PassReason: req.PassReason}, now, now.Format(time.DateOnly))
+			out, err = s.submitCore(ctx, inner, actor, requestID, draft.Reference, SubmitRequest{Revision: &draft.Revision, PassReason: req.PassReason}, now)
 			return err
 		})
 		var ref refusal
@@ -57,20 +57,6 @@ func (s *Service) checkLightIdentity(ctx context.Context, tx pgx.Tx, app Applica
 	}
 	if full {
 		return refuse(app.Reference, app.Office, validationError(issueList{{Pointer: profilePointer, Reason: knownFullParty, Detail: "use regular customs registration"}}))
-	}
-	return nil
-}
-
-func (s *Service) recheckLight(app Application, now time.Time) error {
-	if app.Purpose != purposeLight {
-		return nil
-	}
-	today := now.Format(time.DateOnly)
-	if err := lightEligibility(app, s.pack, today); err != nil {
-		return refuse(app.Reference, app.Office, err)
-	}
-	if blocked, cause := submissionComplete(app, s.pack, today); blocked {
-		return refuse(app.Reference, app.Office, cause)
 	}
 	return nil
 }
