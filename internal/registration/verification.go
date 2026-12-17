@@ -7,7 +7,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/duplicate"
 	"github.com/mtjikuzu/civiclevy/internal/external"
@@ -19,11 +18,16 @@ const (
 	company            = "company"
 	bank               = "bank"
 	verificationAction = "registration_verification"
-	passed             = "passed"
-	failed             = "failed"
-	missingEvidence    = "missing_evidence"
-	blocked            = "blocked"
-	inapplicable       = "inapplicable"
+	passed             = CheckOutcomePassed
+	failed             = CheckOutcomeFailed
+	missingEvidence    = CheckOutcomeMissingEvidence
+	blocked            = CheckOutcomeBlocked
+	inapplicable       = CheckOutcomeInapplicable
+	pendingCheck       = CheckOutcomePending
+	reasonMalformed    = "malformed_reply"
+	reasonMismatch     = "mismatch"
+	fieldCycle         = "cycle"
+	fieldAttempt       = "attempt"
 )
 
 // Missing verification inputs are holds, not malformed draft errors. Other
@@ -73,69 +77,97 @@ func checksFor(app Application) []verification {
 	return []verification{person, org, account}
 }
 
-func (s *Service) runCheck(ctx context.Context, check verification, req CheckRequest) (string, error) {
+type checkReply struct {
+	outcome  string
+	reason   string
+	evidence string
+	basis    string
+}
+
+func checkPrecondition(check verification) (checkReply, bool) {
 	if !check.required {
-		return inapplicable, nil
+		return checkReply{outcome: inapplicable}, true
 	}
 	if len(check.fields) == 0 {
-		return missingEvidence, nil
+		return checkReply{outcome: missingEvidence, reason: "missing_evidence"}, true
 	}
 	for _, v := range check.fields {
 		if strings.TrimSpace(v) == "" {
-			return missingEvidence, nil
+			return checkReply{outcome: missingEvidence, reason: "missing_evidence"}, true
 		}
 	}
-	r := external.Request{Actor: req.Actor, Office: req.Office, Correlation: req.RequestID, Recipient: check.recipient, Purpose: check.purpose, Fields: check.fields}
+	return checkReply{}, false
+}
+
+func (s *Service) instrumentFor(check verification) string {
 	for _, g := range s.pack.Grants {
-		if g.Recipient == r.Recipient && g.Purpose == r.Purpose {
-			r.Instrument = g.Instrument
-			break
+		if g.Recipient == check.recipient && g.Purpose == check.purpose {
+			return g.Instrument
 		}
 	}
+	return ""
+}
+
+func classifyDispatchError(err error, basis string) checkReply {
+	var denied *external.Denied
+	if errors.As(err, &denied) {
+		return checkReply{outcome: blocked, reason: denied.Reason, basis: basis}
+	}
+	switch {
+	case errors.Is(err, ErrCheckPending):
+		return checkReply{outcome: pendingCheck, reason: "pending", basis: basis}
+	case errors.Is(err, ErrProviderTimeout):
+		return checkReply{outcome: CheckOutcomeTimeout, reason: "timeout", basis: basis}
+	case errors.Is(err, ErrMalformedCheckReply):
+		return checkReply{outcome: CheckOutcomeMalformed, reason: reasonMalformed, basis: basis}
+	default:
+		return checkReply{outcome: CheckOutcomeUnavailable, reason: "unavailable", basis: basis}
+	}
+}
+
+func interpretReceiver(receiver simulation, check verification, basis string) checkReply {
+	outcome := receiver.outcome
+	switch outcome {
+	case passed, failed, blocked, inapplicable, missingEvidence:
+	default:
+		return checkReply{outcome: CheckOutcomeMalformed, reason: reasonMalformed, basis: basis}
+	}
+	reply := checkReply{outcome: outcome, basis: basis}
+	if outcome == passed {
+		// Compare the registry's evidence token locally, never as an extra outbound field.
+		if receiver.proof != check.proof {
+			return checkReply{outcome: failed, reason: reasonMismatch, basis: basis}
+		}
+		reply.evidence = receiver.proof
+	}
+	if outcome == failed {
+		reply.reason = reasonMismatch
+	}
+	if outcome == blocked {
+		reply.reason = "blocked"
+	}
+	return reply
+}
+
+func (s *Service) dispatchCheck(ctx context.Context, check verification, req CheckRequest) checkReply {
+	if reply, done := checkPrecondition(check); done {
+		return reply
+	}
+	r := external.Request{Actor: req.Actor, Office: req.Office, Correlation: req.RequestID,
+		Recipient: check.recipient, Purpose: check.purpose, Fields: check.fields, Instrument: s.instrumentFor(check)}
+	basis := s.checkBasis(check)
 	receiver := s.simulations[check.recipient]
 	d := external.NewDispatcher(s.store, s.clock, func() *countrypack.Pack { return s.pack }, map[string]external.Receiver{check.recipient: &receiver})
 	if err := d.Dispatch(ctx, r); err != nil {
-		var denied *external.Denied
-		if errors.As(err, &denied) {
-			return blocked, nil
-		}
-		return "", err
+		return classifyDispatchError(err, basis)
 	}
-	// Compare the registry's evidence token locally, never as an extra outbound field.
-	if receiver.outcome == passed && receiver.proof != check.proof {
-		return failed, nil
-	}
-	return receiver.outcome, nil
+	return interpretReceiver(receiver, check, basis)
 }
 
 func (s *Service) verifyRevision(ctx context.Context, tx pgx.Tx, app Application, req CheckRequest, gate CheckResult) (CheckResult, error) {
-	var recorded map[string]string
-	if app.State != StateDraft {
-		// Resolution and approval consume the frozen results; never redispatch.
-		err := tx.QueryRow(ctx, `SELECT jsonb_object_agg(purpose,outcome) FROM history_record
-			WHERE target=$1 AND target_revision=$2 AND action=$3`, app.Reference, app.Revision, verificationAction).Scan(&recorded)
-		if err != nil {
-			return CheckResult{}, err
-		}
+	if app.State == StateDraft {
+		return s.startSubmissionChecks(ctx, tx, app, req, gate)
 	}
-	for _, check := range checksFor(app) {
-		outcome := recorded[check.recipient]
-		if app.State == StateDraft {
-			var err error
-			outcome, err = s.runCheck(ctx, check, req)
-			if err != nil {
-				return CheckResult{}, err
-			}
-			err = s.audit.WriteHistory(ctx, tx, audit.HistoryRecord{Target: app.Reference, TargetRevision: app.Revision, Action: verificationAction,
-				Actor: req.Actor, Office: req.Office, Outcome: outcome, Purpose: check.recipient, Channel: channelService, CorrelationReference: req.RequestID, BasisReference: req.PackVersion})
-			if err != nil {
-				return CheckResult{}, err
-			}
-		}
-		if check.required && outcome != passed || !check.required && outcome != inapplicable {
-			gate.Clear = false
-			gate.Reasons = append(gate.Reasons, check.recipient+"_verification_pending")
-		}
-	}
-	return gate, nil
+	// Resolution and approval consume the frozen current attempts; never redispatch.
+	return s.applyStoredVerification(ctx, tx, app, gate)
 }

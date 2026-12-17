@@ -8,9 +8,26 @@ type simulation struct {
 	match   func(map[string]string) bool
 	outcome string
 	proof   string
+	fault   string
 }
 
 func (s *simulation) Receive(_ context.Context, _ string, fields map[string]string) error {
+	switch s.fault {
+	case "pending":
+		return ErrCheckPending
+	case "unavailable":
+		return ErrProviderUnavailable
+	case "timeout":
+		return ErrProviderTimeout
+	case "malformed":
+		return ErrMalformedCheckReply
+	case "empty":
+		s.outcome = ""
+		return nil
+	case "unreadable":
+		s.outcome = "not-a-valid-outcome"
+		return nil
+	}
 	switch {
 	case s.match == nil:
 		s.outcome = blocked
