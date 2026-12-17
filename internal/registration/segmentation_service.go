@@ -1,0 +1,125 @@
+package registration
+
+import (
+	"context"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/party"
+)
+
+// persistSegmentation evaluates and stores the immutable segmentation decision
+// for one party profile revision inside the caller's transaction, together with
+// its explanation history event.
+func (s *Service) persistSegmentation(ctx context.Context, tx pgx.Tx, actor domain.PrincipalID,
+	application, office, partyRef, kind string, profile party.Profile, revision int,
+	temporary bool, now time.Time, requestID string) error {
+	decision := party.EvaluateSegmentation(kind, profile, s.pack, temporary)
+	record := SegmentationRecord{
+		Party:                partyRef,
+		ProfileRevision:      revision,
+		Application:          application,
+		SegmentationDecision: decision,
+		RecordedAt:           now,
+	}
+	if err := insertSegmentationDecision(ctx, tx, record); err != nil {
+		return err
+	}
+	return s.writeHistory(ctx, tx, partyRef, revision, ActionSegmentationRecorded, actor, office,
+		"", decision.ServiceGroup, []string{"segmentation"}, strings.Join(decision.Reasons, ","),
+		purposeSegmentation, channelService, requestID)
+}
+
+func parseSegmentationRevision(raw string) (int, error) {
+	issues := issueList{}
+	revision, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || revision < 1 {
+		issues.add("/revision", "invalid", "revision must be a positive integer")
+		return 0, validationError(issues)
+	}
+	return revision, nil
+}
+
+// CurrentSegmentation returns the current persisted result and protected
+// explanation with every preserved prior result to scoped staff in the party's
+// serving office.
+func (s *Service) CurrentSegmentation(ctx context.Context, actor auth.Principal, requestID, tin string) (SegmentationView, error) {
+	return readSegmentation(ctx, s, actor, requestID, tin, "segmentation_read",
+		func(ctx context.Context, tx pgx.Tx, partyInfo partyRecord, taxpayer TaxpayerSummary) (SegmentationView, bool, error) {
+			current, found, err := loadCurrentSegmentation(ctx, tx, partyInfo.Reference)
+			if err != nil || !found {
+				return SegmentationView{}, false, err
+			}
+			history, err := loadSegmentationHistory(ctx, tx, partyInfo.Reference)
+			if err != nil {
+				return SegmentationView{}, false, err
+			}
+			return SegmentationView{
+				Party: partyInfo.Reference, Taxpayer: taxpayer,
+				ProfileRevision: partyInfo.Revision, Current: current, History: history,
+			}, true, nil
+		})
+}
+
+// SegmentationAtRevision returns the preserved explanation for one exact party
+// profile revision.
+func (s *Service) SegmentationAtRevision(ctx context.Context, actor auth.Principal, requestID, tin string, revision int) (SegmentationRecord, error) {
+	return readSegmentation(ctx, s, actor, requestID, tin, "segmentation_explanation_read",
+		func(ctx context.Context, tx pgx.Tx, partyInfo partyRecord, _ TaxpayerSummary) (SegmentationRecord, bool, error) {
+			return loadSegmentationByRevision(ctx, tx, partyInfo.Reference, revision)
+		})
+}
+
+func readSegmentation[T any](ctx context.Context, s *Service, actor auth.Principal, requestID, tin, auditReason string,
+	load func(context.Context, pgx.Tx, partyRecord, TaxpayerSummary) (T, bool, error)) (T, error) {
+	var zero T
+	var out T
+	var outcomeErr error
+	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if actor.ID == "" || !actor.HasAnyRole(auth.RoleMaker, auth.RoleChecker, auth.RoleAuditor) || !s.validStaffOffice(actor) {
+			outcomeErr = domain.ErrForbidden
+			return s.audit.Refusal(ctx, tx, actor.ID, refusalOffice(actor), requestID, refusalTargetSegmentation, "forbidden")
+		}
+		if !s.pack.TINRule().ValidTIN(tin) {
+			outcomeErr = validationError(issueList{{Pointer: tinPointer, Reason: reasonInvalidFormat, Detail: detailInvalidTIN}})
+			return s.audit.Refusal(ctx, tx, actor.ID, string(actor.Office), requestID, refusalTargetSegmentation, "validation_failed")
+		}
+		partyInfo, taxpayer, found, err := loadPartyByTIN(ctx, tx, tin)
+		if err != nil {
+			return err
+		}
+		if !found {
+			outcomeErr = domain.ErrNotFound
+			return s.audit.Refusal(ctx, tx, actor.ID, string(actor.Office), requestID, refusalTargetSegmentation, "not_found")
+		}
+		if string(actor.Office) != partyInfo.Office {
+			outcomeErr = domain.ErrNotFound
+			return s.audit.Refusal(ctx, tx, actor.ID, string(actor.Office), requestID, partyInfo.Reference, "not_found")
+		}
+		value, ok, err := load(ctx, tx, partyInfo, taxpayer)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			outcomeErr = domain.ErrNotFound
+			return s.audit.Refusal(ctx, tx, actor.ID, partyInfo.Office, requestID, partyInfo.Reference, "not_found")
+		}
+		if err := s.audit.ProtectedRead(ctx, tx, actor.ID, partyInfo.Office, requestID, partyInfo.Reference, auditReason); err != nil {
+			return err
+		}
+		out = value
+		return nil
+	})
+	if err != nil {
+		return zero, err
+	}
+	if outcomeErr != nil {
+		return zero, outcomeErr
+	}
+	return out, nil
+}

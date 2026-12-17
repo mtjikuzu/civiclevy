@@ -31,3 +31,30 @@ func SegmentationFacts(kind string, profile Profile, temporary bool) countrypack
 func EvaluateSegmentation(kind string, profile Profile, pack *countrypack.Pack, temporary bool) countrypack.SegmentationDecision {
 	return pack.EvaluateSegmentation(SegmentationFacts(kind, profile, temporary))
 }
+
+// segmentationProfileFields lists the profile fields that feed the size and
+// service-group rules. Address and contact changes do not trigger a new
+// segmentation decision.
+var segmentationProfileFields = []string{
+	"economic_activity",
+	"primary_sector",
+	"annual_turnover",
+	"employee_count",
+	"import_intent",
+	"export_intent",
+	"declared_net_assets",
+	"informal_activity",
+}
+
+// SegmentationInputsChanged reports whether an approved amendment changed any
+// profile field that segmentation evaluates.
+func SegmentationInputsChanged(oldProfile, newProfile Profile) bool {
+	oldFields := profileFieldMap(oldProfile)
+	newFields := profileFieldMap(newProfile)
+	for _, field := range segmentationProfileFields {
+		if string(oldFields[field]) != string(newFields[field]) {
+			return true
+		}
+	}
+	return false
+}

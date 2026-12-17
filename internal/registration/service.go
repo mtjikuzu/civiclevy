@@ -28,6 +28,7 @@ const (
 	refusalTargetQueue            = "review-queue"
 	refusalTargetSelection        = "tax-choice-evaluation"
 	refusalTargetTypeRegistration = "type-registration"
+	refusalTargetSegmentation     = "segmentation"
 
 	purposeFull  = "full"
 	purposeLight = "light"
@@ -37,10 +38,11 @@ const (
 	channelService = "service"
 	channelStaff   = "staff"
 
-	purposeDecision   = "registration_decision"
-	purposeRevision   = "registration_revision"
-	purposeCompletion = "registration_completion"
-	outcomeSuccess    = "success"
+	purposeDecision     = "registration_decision"
+	purposeRevision     = "registration_revision"
+	purposeCompletion   = "registration_completion"
+	purposeSegmentation = "segmentation"
+	outcomeSuccess      = "success"
 
 	contextOnboarding   = "onboarding"
 	contextLater        = "later"
@@ -1296,6 +1298,10 @@ func (s *Service) completeApproval(ctx context.Context, tx pgx.Tx, app Applicati
 	if err := s.carryOnboardingTypeRequests(ctx, tx, app, taxpayer, requestedTypes, actor, now, requestID); err != nil {
 		return result{}, err
 	}
+	if err := s.persistSegmentation(ctx, tx, actor, app.Reference, app.Office, partyRef,
+		app.Kind, app.Profile, 1, app.Purpose == purposeLight, now, requestID); err != nil {
+		return result{}, err
+	}
 	app.State = StateCompleted
 	app.Holds = []string{}
 	app.Party = partyRef
@@ -1343,6 +1349,13 @@ func (s *Service) completeAmendment(ctx context.Context, tx pgx.Tx, app Applicat
 	if err != nil {
 		return result{}, err
 	}
+	priorProfile, found, err := loadPartyProfile(ctx, tx, target.Reference, target.Revision)
+	if err != nil {
+		return result{}, err
+	}
+	if !found {
+		return result{}, fmt.Errorf("party profile missing for %s revision %d", target.Reference, target.Revision)
+	}
 	nextRevision := target.Revision + 1
 	if err := insertPartyProfile(ctx, tx, target.Reference, nextRevision, app.Profile, now); err != nil {
 		return result{}, err
@@ -1370,6 +1383,12 @@ func (s *Service) completeAmendment(ctx context.Context, tx pgx.Tx, app Applicat
 	}
 	if err := s.writeHistory(ctx, tx, app.Reference, app.Revision, ActionCompleted, actor, app.Office, StateApproved, StateCompleted, []string{fieldState, "party_ref", "taxpayer_ref"}, "", purposeCompletion, channelService, requestID); err != nil {
 		return result{}, err
+	}
+	if party.SegmentationInputsChanged(priorProfile, app.Profile) {
+		if err := s.persistSegmentation(ctx, tx, actor, app.Reference, app.Office, target.Reference,
+			target.Kind, app.Profile, nextRevision, false, now, requestID); err != nil {
+			return result{}, err
+		}
 	}
 	app.State = StateCompleted
 	app.Holds = []string{}
@@ -1831,11 +1850,19 @@ func (s *Service) LookupByTIN(ctx context.Context, actor auth.Principal, request
 		if err := s.audit.ProtectedRead(ctx, tx, actor.ID, partyInfo.Office, requestID, partyInfo.Reference, "taxpayer_lookup"); err != nil {
 			return err
 		}
+		var segmentation *SegmentationRecord
+		current, found, err := loadCurrentSegmentation(ctx, tx, partyInfo.Reference)
+		if err != nil {
+			return err
+		}
+		if found {
+			segmentation = &current
+		}
 		out = ProfileView{
 			Party: partyInfo.Reference, Application: partyInfo.Application, Kind: partyInfo.Kind,
 			DisplayName: partyInfo.DisplayName, Office: partyInfo.Office,
 			PackVersion: partyInfo.PackVersion, Revision: partyInfo.Revision,
-			Profile: profile, Taxpayer: taxpayer,
+			Profile: profile, Taxpayer: taxpayer, Segmentation: segmentation,
 		}
 		return nil
 	})

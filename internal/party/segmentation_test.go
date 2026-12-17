@@ -96,6 +96,66 @@ func TestProfileSegmentationBridge(t *testing.T) {
 	}
 }
 
+func TestSegmentationInputsChanged(t *testing.T) {
+	t.Parallel()
+	economic := true
+	sector := "6201"
+	turnover := mustDecimal(t, "50000.00")
+	employees := 0
+	intent := false
+	assets := mustDecimal(t, "0.00")
+	informal := true
+	base := Profile{
+		EconomicActivity:  &economic,
+		PrimarySector:     &sector,
+		AnnualTurnover:    &turnover,
+		EmployeeCount:     &employees,
+		ImportIntent:      &intent,
+		ExportIntent:      &intent,
+		DeclaredNetAssets: &assets,
+		InformalActivity:  &informal,
+	}
+
+	addressChanged := base
+	addressChanged.Addresses = []Address{{Use: &sector, FirstLine: &sector}}
+	if SegmentationInputsChanged(base, addressChanged) {
+		t.Fatal("address change unexpectedly reported as segmentation input change")
+	}
+
+	otherTurnover := mustDecimal(t, "10000000.00")
+	otherSector := countrypack.Sector4690
+	otherEmployees := 2
+	higherAssets := mustDecimal(t, "5000000.00")
+	falseFlag := false
+	trueFlag := true
+	cases := []struct {
+		name  string
+		apply func(*Profile)
+	}{
+		{name: "economic activity", apply: func(p *Profile) { p.EconomicActivity = &falseFlag }},
+		{name: "primary sector", apply: func(p *Profile) { p.PrimarySector = &otherSector }},
+		{name: "annual turnover", apply: func(p *Profile) { p.AnnualTurnover = &otherTurnover }},
+		{name: "employee count", apply: func(p *Profile) { p.EmployeeCount = &otherEmployees }},
+		{name: "import intent", apply: func(p *Profile) { p.ImportIntent = &trueFlag }},
+		{name: "export intent", apply: func(p *Profile) { p.ExportIntent = &trueFlag }},
+		{name: "declared net assets", apply: func(p *Profile) { p.DeclaredNetAssets = &higherAssets }},
+		{name: "informal activity", apply: func(p *Profile) { p.InformalActivity = &falseFlag }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			changed := base
+			tc.apply(&changed)
+			if !SegmentationInputsChanged(base, changed) {
+				t.Fatalf("%s change was not detected", tc.name)
+			}
+			if SegmentationInputsChanged(changed, changed) {
+				t.Fatalf("%s identical profiles reported as changed", tc.name)
+			}
+		})
+	}
+}
+
 func mustDecimal(t *testing.T, value string) domain.Decimal {
 	t.Helper()
 	parsed, err := domain.ParseDecimal(value, 2)
