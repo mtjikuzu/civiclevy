@@ -152,8 +152,7 @@ func assertInitialOutageAttempt(t *testing.T, s *testServer, reference string) {
 
 func requireDueProcessed(t *testing.T, s *testServer, mc *mutableClock, at time.Time, requestID string, want int) {
 	t.Helper()
-	mc.Set(at)
-	res, err := s.svc.ProcessDueChecks(t.Context(), servicePrincipal, requestID)
+	res, err := processDueAt(t, s, mc, at, requestID)
 	if err != nil || res.Processed != want {
 		t.Fatalf("%s ProcessDueChecks = %+v/%v, want %d", requestID, res, err, want)
 	}

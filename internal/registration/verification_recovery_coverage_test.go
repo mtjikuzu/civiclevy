@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
 type errDBTX struct {
@@ -165,6 +166,20 @@ func TestR11cStaleScheduledAttemptIsCleared(t *testing.T) {
 	if attempts[0].NextRetry != nil {
 		t.Fatalf("stale attempt schedule not cleared: %+v", attempts[0])
 	}
+	if _, err := s.store.Exec(t.Context(),
+		`UPDATE verification_check SET exhausted = false, next_retry = $1
+		 WHERE application = $2 AND provider = 'civil' AND cycle = 1 AND attempt = 3`,
+		requeue.Add(testRetryDelay2), draft.Reference); err != nil {
+		t.Fatalf("requeue exhausted attempt: %v", err)
+	}
+	res, err = processDueAt(t, s, mc, requeue.Add(testRetryDelay2), "due-exhausted")
+	if err != nil || res.Processed != 0 {
+		t.Fatalf("exhausted schedule process = %+v/%v", res, err)
+	}
+	exhausted := listProviderAttempts(t, s, draft.Reference, civil)[2]
+	if exhausted.NextRetry != nil {
+		t.Fatalf("exhausted attempt schedule not cleared: %+v", exhausted)
+	}
 }
 
 func processDueAt(t *testing.T, s *testServer, mc *mutableClock, at time.Time, requestID string) (CheckProcessingResult, error) {
@@ -215,6 +230,17 @@ func TestR11cReconcileNoOpStates(t *testing.T) {
 			holdReconcile{Actor: servicePrincipal.ID, RequestID: "noop", Now: fixedInstant, Channel: channelService})
 	}); err != nil {
 		t.Fatalf("reconcile submitted no-hold state = %v", err)
+	}
+}
+
+func TestR11cDeliveryNotFoundHelper(t *testing.T) {
+	t.Parallel()
+	boom := errors.New("load failed")
+	if got := deliveryNotFound(boom); !errors.Is(got, boom) {
+		t.Fatalf("deliveryNotFound(load error) = %v, want original", got)
+	}
+	if got := deliveryNotFound(nil); !errors.Is(got, domain.ErrNotFound) {
+		t.Fatalf("deliveryNotFound(nil) = %v, want not found", got)
 	}
 }
 
