@@ -306,14 +306,6 @@ func insertTypeRegistrationDecision(ctx context.Context, db store.DBTX, d Decisi
 	); err != nil {
 		return fmt.Errorf("insert type registration decision: %w", err)
 	}
-	if _, err := db.Exec(ctx,
-		`INSERT INTO registration_decision
-		 (target, target_revision, action, actor, office, reason, recorded_at, pack_version)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		d.Target, d.Revision, d.Action, d.Actor, d.Office, d.Reason, d.RecordedAt, d.PackVersion,
-	); err != nil {
-		return fmt.Errorf("insert shared type registration decision: %w", err)
-	}
 	return nil
 }
 

@@ -118,13 +118,13 @@ func TestR7cTypeStoreHelperErrors(t *testing.T) {
 	app := approveBusiness(t, s, "000000091", "Uma", "Uniform", "500000.00", []any{})
 	ref := createLaterTypeBatch(t, s, tokenOwner, app.Taxpayer.TIN,
 		map[string]any{"type": "vat"}).Registrations[0].Reference
-	installR7bTriggerFailure(t, s, "fail_r7c_shared_decision", "registration_decision", DecisionApproved)
+	installR7bTriggerFailure(t, s, "fail_r7c_type_decision", "type_registration_decision", DecisionApproved)
 	err := insertTypeRegistrationDecision(ctx, s.store, Decision{
 		Target: ref, Revision: 1, Action: DecisionApproved, Actor: "actor", Office: "A",
 		Reason: "", RecordedAt: fixedInstant, PackVersion: "EXAMPLE-1",
 	})
 	if err == nil {
-		t.Fatal("insertTypeRegistrationDecision with failing shared insert = nil, want error")
+		t.Fatal("insertTypeRegistrationDecision with failing type decision insert = nil, want error")
 	}
 
 	s.store.Close()
