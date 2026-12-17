@@ -86,9 +86,7 @@ func TestR10aNonResidentOrganisationCannotSelfReviewOrRenew(t *testing.T) {
 func TestR10aRejectedApplicationLeavesNoPassOrParty(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
-	rec := s.request(t, tokenOwner, http.MethodPost, lightPath, mustJSON(t, lightEntry()), "")
-	assertStatus(t, rec, http.StatusOK)
-	ref := decodeApp(t, rec).Reference
+	ref := submitLightEntry(t, s)
 	rejected := s.request(t, tokenCheckerA, http.MethodPost, rejectPath(ref), actionBody(t, 1, "proof insufficient"), "")
 	assertStatus(t, rejected, http.StatusOK)
 	if decodeApp(t, rejected).State != StateRejected || scalarInt(t, s.store, `SELECT count(*) FROM registration_decision WHERE target=$1 AND action='rejected' AND reason='proof insufficient'`, ref) != 1 {
@@ -116,9 +114,7 @@ func TestR10aLightDraftGateHoldBlocksIssue(t *testing.T) {
 func TestR10aPassHistoryFailureRollsBackSerialAndParty(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
-	rec := s.request(t, tokenOwner, http.MethodPost, lightPath, mustJSON(t, lightEntry()), "")
-	assertStatus(t, rec, http.StatusOK)
-	ref := decodeApp(t, rec).Reference
+	ref := submitLightEntry(t, s)
 	installTriggerFailure(t, s.store, "fail_pass_history", "pass_issued")
 	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(ref), approveBody(t, 1), ""), http.StatusInternalServerError)
 	assertNoIssuance(t, s)

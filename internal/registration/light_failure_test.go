@@ -7,12 +7,28 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 )
 
+func submitLightEntry(t *testing.T, s *testServer) string {
+	t.Helper()
+	rec := s.request(t, tokenOwner, http.MethodPost, lightPath, mustJSON(t, lightEntry()), "")
+	assertStatus(t, rec, http.StatusOK)
+	app := decodeApp(t, rec)
+	if app.State != StateSubmitted || app.Reference == "" {
+		t.Fatalf("expected a submitted light application, got %+v", app)
+	}
+	return app.Reference
+}
+
 func TestLightApprovalFailurePreservesSubmission(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name, setup string
 		status      int
 	}{
+		{"decision unavailable", `ALTER TABLE registration_decision ADD CONSTRAINT block_approval CHECK (action <> 'approved')`, http.StatusInternalServerError},
+		{"history unavailable", `ALTER TABLE history_record ADD CONSTRAINT block_approval CHECK (action <> 'application_approved')`, http.StatusInternalServerError},
+		{"completion rejected", `ALTER TABLE party_application ADD CONSTRAINT block_completion CHECK (state <> 'completed')`, http.StatusInternalServerError},
+		{"stale completion", `CREATE FUNCTION suppress_completion() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;
+ CREATE TRIGGER skip_completion BEFORE UPDATE ON party_application FOR EACH ROW WHEN (NEW.state='completed') EXECUTE FUNCTION suppress_completion()`, http.StatusConflict},
 		{"missing counter", `DELETE FROM pass_sequence`, http.StatusInternalServerError},
 		{"exhausted range", `UPDATE pass_sequence SET next_serial=100000000`, http.StatusServiceUnavailable},
 		{"pass insert rejected", `ALTER TABLE trading_pass ADD CONSTRAINT refuse_insert CHECK (revision > 1)`, http.StatusInternalServerError},
@@ -21,9 +37,7 @@ func TestLightApprovalFailurePreservesSubmission(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			s := newTestServer(t)
-			rec := s.request(t, tokenOwner, http.MethodPost, lightPath, mustJSON(t, lightEntry()), "")
-			assertStatus(t, rec, http.StatusOK)
-			ref := decodeApp(t, rec).Reference
+			ref := submitLightEntry(t, s)
 			if _, err := s.store.Exec(t.Context(), tc.setup); err != nil {
 				t.Fatal(err)
 			}
@@ -32,6 +46,12 @@ func TestLightApprovalFailurePreservesSubmission(t *testing.T) {
 			assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(ref), approveBody(t, 1), ""), tc.status)
 			if scalarInt(t, s.store, sequence) != before || scalarInt(t, s.store, `SELECT (SELECT count(*) FROM party)+(SELECT count(*) FROM trading_pass)+(SELECT count(*) FROM registration_decision WHERE action='approved')`) != 0 {
 				t.Fatal("partial completion")
+			}
+			if scalarInt(t, s.store, `SELECT count(*) FROM identity_record WHERE application=$1 AND state='pending' AND party=''`, ref) != 1 {
+				t.Fatal("identity reservation was not preserved")
+			}
+			if scalarInt(t, s.store, `SELECT count(*) FROM history_record WHERE action IN ('pass_issued','application_approved','registration_completed')`) != 0 {
+				t.Fatal("approval history escaped rollback")
 			}
 			if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference=$1`, ref); got != StateSubmitted {
 				t.Fatalf("state: %s", got)
@@ -65,9 +85,7 @@ func TestLightEntryValidationAndAuthorizationLeaveNoDraft(t *testing.T) {
 func TestCompletedLightReadFailsClosedWithoutPass(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
-	rec := s.request(t, tokenOwner, http.MethodPost, lightPath, mustJSON(t, lightEntry()), "")
-	assertStatus(t, rec, http.StatusOK)
-	ref := decodeApp(t, rec).Reference
+	ref := submitLightEntry(t, s)
 	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(ref), approveBody(t, 1), ""), http.StatusOK)
 	if _, err := s.store.Exec(t.Context(), `ALTER TABLE trading_pass RENAME TO unavailable_pass`); err != nil {
 		t.Fatal(err)
