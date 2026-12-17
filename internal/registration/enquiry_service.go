@@ -31,57 +31,97 @@ type enquiryTarget struct {
 // Eligibility is evaluated before any granted field is projected.
 func (s *Service) TraderEnquiry(ctx context.Context, actor auth.Principal, requestID, recipient, tin string) (TraderEnquiry, error) {
 	if actor.ID == "" {
-		return TraderEnquiry{}, domain.ErrForbidden
+		return TraderEnquiry{}, s.denyTraderEnquiry(ctx, actor, requestID, "forbidden", domain.ErrForbidden)
 	}
-	_ = requestID
 	recipient = normalizeEnquiryRecipient(recipient)
 	if recipient == "" {
-		return TraderEnquiry{}, validationError(issueList{{
+		return TraderEnquiry{}, s.denyTraderEnquiry(ctx, actor, requestID, "validation_failed", validationError(issueList{{
 			Pointer: "/recipient", Reason: reasonMissing, Detail: "recipient is required",
-		}})
+		}}))
 	}
 	grant, known, err := s.findEnquiryGrant(recipient)
 	if err != nil {
 		return TraderEnquiry{}, err
 	}
 	if !known {
-		return TraderEnquiry{}, unknownEnquiryRecipientError()
+		return TraderEnquiry{}, s.denyTraderEnquiry(ctx, actor, requestID, "validation_failed", unknownEnquiryRecipientError())
 	}
 	var out TraderEnquiry
+	var outcomeErr error
+	var office string
 	err = s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		target, err := s.resolveEnquiryTarget(ctx, tx, tin)
 		if err != nil {
+			if isRefusal(err) {
+				if auditErr := s.recordReadDenied(ctx, tx, actor, refusalOffice(actor), requestID,
+					audit.PurposeReadRecipient, refusalTargetTraderEnquiry, refusalReason(err)); auditErr != nil {
+					return auditErr
+				}
+				outcomeErr = err
+				return nil
+			}
 			return err
 		}
+		office = officeOr(target.party.Office, refusalOffice(actor))
 		now := s.clock.Now().UTC()
 		today := now.Format(time.DateOnly)
 		if reason := enquiryGrantValidity(grant, now); reason != "" {
 			out, err = restrictedTraderEnquiry(recipient, target.traderID, reason, grant.Fields)
-			return err
+		} else {
+			out, err = s.enquiryAnswer(ctx, tx, recipient, target, grant, today, now)
 		}
-		customsActive, err := s.enquiryCustomsActive(ctx, tx, target, today)
 		if err != nil {
+			if isRefusal(err) {
+				if auditErr := s.recordReadDenied(ctx, tx, actor, office, requestID,
+					audit.PurposeReadRecipient, refusalTargetTraderEnquiry, refusalReason(err)); auditErr != nil {
+					return auditErr
+				}
+				outcomeErr = err
+				return nil
+			}
 			return err
 		}
-		reason, err := s.enquiryRestriction(ctx, tx, recipient, target, today, now, customsActive)
-		if err != nil {
-			return err
-		}
-		if reason != "" {
-			out, err = restrictedTraderEnquiry(recipient, target.traderID, reason, grant.Fields)
-			return err
-		}
-		flagged, err := enquiryFlagged(ctx, tx, target.party)
-		if err != nil {
-			return err
-		}
-		out, err = s.buildTraderEnquiry(recipient, target, grant.Fields, flagged, customsActive, now)
-		return err
+		return s.recordRead(ctx, tx, actor, office, requestID,
+			audit.PurposeReadRecipient, refusalTargetTraderEnquiry, refusalTargetTraderEnquiry, "trader_enquiry_read")
 	})
 	if err != nil {
 		return TraderEnquiry{}, err
 	}
+	if outcomeErr != nil {
+		return TraderEnquiry{}, outcomeErr
+	}
 	return out, nil
+}
+
+func (s *Service) denyTraderEnquiry(ctx context.Context, actor auth.Principal, requestID, reason string, cause error) error {
+	office := officeOr(string(actor.Office), refusalOffice(actor))
+	if err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		return s.recordReadDenied(ctx, tx, actor, office, requestID,
+			audit.PurposeReadRecipient, refusalTargetTraderEnquiry, reason)
+	}); err != nil {
+		return err
+	}
+	return cause
+}
+
+func (s *Service) enquiryAnswer(ctx context.Context, tx pgx.Tx, recipient string, target enquiryTarget,
+	grant countrypack.Grant, today string, now time.Time) (TraderEnquiry, error) {
+	customsActive, err := s.enquiryCustomsActive(ctx, tx, target, today)
+	if err != nil {
+		return TraderEnquiry{}, err
+	}
+	reason, err := s.enquiryRestriction(ctx, tx, recipient, target, today, now, customsActive)
+	if err != nil {
+		return TraderEnquiry{}, err
+	}
+	if reason != "" {
+		return restrictedTraderEnquiry(recipient, target.traderID, reason, grant.Fields)
+	}
+	flagged, err := enquiryFlagged(ctx, tx, target.party)
+	if err != nil {
+		return TraderEnquiry{}, err
+	}
+	return s.buildTraderEnquiry(recipient, target, grant.Fields, flagged, customsActive, now)
 }
 
 // EnquireTrader is an alias for TraderEnquiry.

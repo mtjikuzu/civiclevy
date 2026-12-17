@@ -153,9 +153,71 @@ func isRefusal(err error) bool {
 		errors.Is(err, domain.ErrConflict) || errors.Is(err, domain.ErrInvalid)
 }
 
+const (
+	targetKindNewDraft = "new-party-draft"
+	targetKindDraft    = "party-draft"
+	purposePartyDraft  = "party_draft"
+)
+
+func channelForActor(actor auth.Principal) string {
+	switch {
+	case actor.ID == "":
+		return audit.ChannelNone
+	case actor.HasAnyRole(auth.RoleMaker, auth.RoleChecker, auth.RoleAuditor):
+		return audit.ChannelStaff
+	case actor.HasRole(auth.RoleApplicant):
+		return audit.ChannelSelfService
+	default:
+		return audit.ChannelSelfService
+	}
+}
+
+func (s *Service) recordRead(ctx context.Context, tx pgx.Tx, actor auth.Principal, office, requestID, targetKind, target, reason string) error {
+	return s.audit.RecordRead(ctx, tx, audit.Event{
+		Actor:       actor.ID,
+		Office:      office,
+		Channel:     channelForActor(actor),
+		Purpose:     audit.PurposeReadDetail,
+		Correlation: requestID,
+		Target:      target,
+		TargetKind:  targetKind,
+		Reason:      reason,
+	})
+}
+
+func (s *Service) recordReadDenied(ctx context.Context, tx pgx.Tx, actor auth.Principal, office, requestID, reason string) error {
+	return s.audit.RecordReadDenied(ctx, tx, audit.Event{
+		Actor:       actor.ID,
+		Office:      office,
+		Channel:     channelForActor(actor),
+		Purpose:     audit.PurposeReadDetail,
+		Correlation: requestID,
+		Target:      targetKindDraft,
+		TargetKind:  targetKindDraft,
+		Reason:      reason,
+	})
+}
+
+func (s *Service) recordActionFailed(ctx context.Context, tx pgx.Tx, actor auth.Principal, office, requestID, target, reason string) error {
+	targetKind := target
+	if strings.HasPrefix(target, "draft-") {
+		targetKind = targetKindDraft
+	}
+	return s.audit.RecordActionFailed(ctx, tx, audit.Event{
+		Actor:       actor.ID,
+		Office:      office,
+		Channel:     channelForActor(actor),
+		Purpose:     purposePartyDraft,
+		Correlation: requestID,
+		Target:      target,
+		TargetKind:  targetKind,
+		Reason:      reason,
+	})
+}
+
 func (s *Service) recordRefusal(ctx context.Context, actor auth.Principal, requestID, target, reason string) error {
 	return s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		return s.audit.Refusal(ctx, tx, actor.ID, refusalOffice(actor), requestID, target, reason)
+		return s.recordActionFailed(ctx, tx, actor, refusalOffice(actor), requestID, target, reason)
 	})
 }
 
@@ -214,7 +276,7 @@ func (s *Service) Create(ctx context.Context, actor auth.Principal, requestID st
 	now := s.clock.Now().UTC()
 	draft, err := s.newDraft(actor, req, now)
 	if err != nil {
-		if auditErr := s.recordRefusal(ctx, actor, requestID, "new-party-draft", refusalReason(err)); auditErr != nil {
+		if auditErr := s.recordRefusal(ctx, actor, requestID, targetKindNewDraft, refusalReason(err)); auditErr != nil {
 			return Draft{}, auditErr
 		}
 		return Draft{}, err
@@ -232,7 +294,8 @@ func (s *Service) createDraft(ctx context.Context, actor auth.Principal, request
 			if !isRefusal(outcomeErr) {
 				return outcomeErr
 			}
-			return s.audit.Refusal(ctx, tx, actor.ID, refusalOffice(actor), requestID, "new-party-draft", refusalReason(outcomeErr))
+			return s.recordActionFailed(ctx, tx, actor, refusalOffice(actor), requestID,
+				targetKindNewDraft, refusalReason(outcomeErr))
 		}
 		return s.saveDraft(ctx, tx, actor, requestID, draft)
 	})
@@ -366,20 +429,23 @@ func (s *Service) Get(ctx context.Context, actor auth.Principal, requestID, refe
 			return err
 		}
 		if !found {
-			if auditErr := s.audit.Refusal(ctx, tx, actor.ID, refusalOffice(actor), requestID, "party-draft", "not_found"); auditErr != nil {
+			if auditErr := s.recordReadDenied(ctx, tx, actor, refusalOffice(actor), requestID,
+				"not_found"); auditErr != nil {
 				return auditErr
 			}
 			outcomeErr = domain.ErrNotFound
 			return nil
 		}
 		if authErr := s.authorizeRead(actor, d); authErr != nil {
-			if auditErr := s.audit.Refusal(ctx, tx, actor.ID, d.Office, requestID, "party-draft", refusalReason(authErr)); auditErr != nil {
+			if auditErr := s.recordReadDenied(ctx, tx, actor, d.Office, requestID,
+				refusalReason(authErr)); auditErr != nil {
 				return auditErr
 			}
 			outcomeErr = authErr
 			return nil
 		}
-		if err := s.audit.ProtectedRead(ctx, tx, actor.ID, d.Office, requestID, d.Reference, "party_draft_read"); err != nil {
+		if err := s.recordRead(ctx, tx, actor, d.Office, requestID,
+			targetKindDraft, d.Reference, "party_draft_read"); err != nil {
 			return err
 		}
 		entries, err := audit.ReadHistory(ctx, tx, d.Reference)
@@ -536,14 +602,16 @@ func (s *Service) Revise(ctx context.Context, actor auth.Principal, requestID, r
 			return err
 		}
 		if !found {
-			if auditErr := s.audit.Refusal(ctx, tx, actor.ID, refusalOffice(actor), requestID, "party-draft", "not_found"); auditErr != nil {
+			if auditErr := s.recordActionFailed(ctx, tx, actor, refusalOffice(actor), requestID,
+				targetKindDraft, "not_found"); auditErr != nil {
 				return auditErr
 			}
 			outcomeErr = domain.ErrNotFound
 			return nil
 		}
 		if authErr := s.authorizeWrite(actor, d); authErr != nil {
-			if auditErr := s.audit.Refusal(ctx, tx, actor.ID, d.Office, requestID, "party-draft", refusalReason(authErr)); auditErr != nil {
+			if auditErr := s.recordActionFailed(ctx, tx, actor, d.Office, requestID,
+				targetKindDraft, refusalReason(authErr)); auditErr != nil {
 				return auditErr
 			}
 			outcomeErr = authErr
@@ -556,7 +624,7 @@ func (s *Service) Revise(ctx context.Context, actor auth.Principal, requestID, r
 		if !isRefusal(err) {
 			return err
 		}
-		if auditErr := s.audit.Refusal(ctx, tx, actor.ID, d.Office, requestID, d.Reference, refusalReason(err)); auditErr != nil {
+		if auditErr := s.recordActionFailed(ctx, tx, actor, d.Office, requestID, d.Reference, refusalReason(err)); auditErr != nil {
 			return auditErr
 		}
 		outcomeErr = err
@@ -630,20 +698,23 @@ func (s *Service) Completeness(ctx context.Context, actor auth.Principal, reques
 			return err
 		}
 		if !found {
-			if auditErr := s.audit.Refusal(ctx, tx, actor.ID, refusalOffice(actor), requestID, "party-draft", "not_found"); auditErr != nil {
+			if auditErr := s.recordReadDenied(ctx, tx, actor, refusalOffice(actor), requestID,
+				"not_found"); auditErr != nil {
 				return auditErr
 			}
 			outcomeErr = domain.ErrNotFound
 			return nil
 		}
 		if authErr := s.authorizeRead(actor, d); authErr != nil {
-			if auditErr := s.audit.Refusal(ctx, tx, actor.ID, d.Office, requestID, "party-draft", refusalReason(authErr)); auditErr != nil {
+			if auditErr := s.recordReadDenied(ctx, tx, actor, d.Office, requestID,
+				refusalReason(authErr)); auditErr != nil {
 				return auditErr
 			}
 			outcomeErr = authErr
 			return nil
 		}
-		if err := s.audit.ProtectedRead(ctx, tx, actor.ID, d.Office, requestID, d.Reference, "party_completeness"); err != nil {
+		if err := s.recordRead(ctx, tx, actor, d.Office, requestID,
+			targetKindDraft, d.Reference, "party_completeness"); err != nil {
 			return err
 		}
 		missing, invalid := CheckCompleteness(d.Kind, d.Purpose, d.Profile, s.pack, s.clock.Now().UTC().Format(time.DateOnly))

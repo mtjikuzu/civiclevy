@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/party"
@@ -83,11 +84,13 @@ func readSegmentation[T any](ctx context.Context, s *Service, actor auth.Princip
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if actor.ID == "" || !actor.HasAnyRole(auth.RoleMaker, auth.RoleChecker, auth.RoleAuditor) || !s.validStaffOffice(actor) {
 			outcomeErr = domain.ErrForbidden
-			return s.audit.Refusal(ctx, tx, actor.ID, refusalOffice(actor), requestID, refusalTargetSegmentation, "forbidden")
+			return s.recordReadDenied(ctx, tx, actor, refusalOffice(actor), requestID,
+				audit.PurposeReadDetail, refusalTargetSegmentation, "forbidden")
 		}
 		if !s.pack.TINRule().ValidTIN(tin) {
 			outcomeErr = validationError(issueList{{Pointer: tinPointer, Reason: reasonInvalidFormat, Detail: detailInvalidTIN}})
-			return s.audit.Refusal(ctx, tx, actor.ID, string(actor.Office), requestID, refusalTargetSegmentation, "validation_failed")
+			return s.recordReadDenied(ctx, tx, actor, string(actor.Office), requestID,
+				audit.PurposeReadDetail, refusalTargetSegmentation, "validation_failed")
 		}
 		partyInfo, taxpayer, found, err := loadPartyByTIN(ctx, tx, tin)
 		if err != nil {
@@ -95,11 +98,13 @@ func readSegmentation[T any](ctx context.Context, s *Service, actor auth.Princip
 		}
 		if !found {
 			outcomeErr = domain.ErrNotFound
-			return s.audit.Refusal(ctx, tx, actor.ID, string(actor.Office), requestID, refusalTargetSegmentation, "not_found")
+			return s.recordReadDenied(ctx, tx, actor, string(actor.Office), requestID,
+				audit.PurposeReadDetail, refusalTargetSegmentation, "not_found")
 		}
 		if string(actor.Office) != partyInfo.Office {
 			outcomeErr = domain.ErrNotFound
-			return s.audit.Refusal(ctx, tx, actor.ID, string(actor.Office), requestID, partyInfo.Reference, "not_found")
+			return s.recordReadDenied(ctx, tx, actor, string(actor.Office), requestID,
+				audit.PurposeReadDetail, refusalTargetSegmentation, "not_found")
 		}
 		value, ok, err := load(ctx, tx, partyInfo, taxpayer)
 		if err != nil {
@@ -107,9 +112,11 @@ func readSegmentation[T any](ctx context.Context, s *Service, actor auth.Princip
 		}
 		if !ok {
 			outcomeErr = domain.ErrNotFound
-			return s.audit.Refusal(ctx, tx, actor.ID, partyInfo.Office, requestID, partyInfo.Reference, "not_found")
+			return s.recordReadDenied(ctx, tx, actor, partyInfo.Office, requestID,
+				audit.PurposeReadDetail, refusalTargetSegmentation, "not_found")
 		}
-		if err := s.audit.ProtectedRead(ctx, tx, actor.ID, partyInfo.Office, requestID, partyInfo.Reference, auditReason); err != nil {
+		if err := s.recordRead(ctx, tx, actor, partyInfo.Office, requestID,
+			audit.PurposeReadDetail, refusalTargetSegmentation, partyInfo.Reference, auditReason); err != nil {
 			return err
 		}
 		out = value

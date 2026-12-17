@@ -402,7 +402,8 @@ func (s *Service) ProposeTaxpayerStatus(ctx context.Context, actor auth.Principa
 			if office == "" {
 				office = refusalOffice(actor)
 			}
-			if auditErr := s.audit.Refusal(ctx, tx, actor.ID, office, requestID, ref.target, refusalReason(ref.cause)); auditErr != nil {
+			if auditErr := s.recordActionFailed(ctx, tx, actor, office, requestID,
+				purposeTaxpayerStatus, ref.target, refusalReason(ref.cause)); auditErr != nil {
 				return auditErr
 			}
 		}
@@ -806,7 +807,8 @@ func (s *Service) executeTaxpayerStatusDecision(ctx context.Context, actor auth.
 			if office == "" {
 				office = refusalOffice(actor)
 			}
-			if auditErr := s.audit.Refusal(ctx, tx, actor.ID, office, requestID, ref.target, refusalReason(ref.cause)); auditErr != nil {
+			if auditErr := s.recordActionFailed(ctx, tx, actor, office, requestID,
+				purposeTaxpayerStatus, ref.target, refusalReason(ref.cause)); auditErr != nil {
 				return auditErr
 			}
 		}
@@ -970,7 +972,8 @@ func (s *Service) EffectivePermissionsAsOf(ctx context.Context, actor auth.Princ
 			if office == "" {
 				office = refusalOffice(actor)
 			}
-			if auditErr := s.audit.Refusal(ctx, tx, actor.ID, office, requestID, ref.target, refusalReason(ref.cause)); auditErr != nil {
+			if auditErr := s.recordReadDenied(ctx, tx, actor, office, requestID,
+				audit.PurposeReadHistory, refusalTargetEffectivePermissions, refusalReason(ref.cause)); auditErr != nil {
 				return auditErr
 			}
 		}
@@ -1018,7 +1021,8 @@ func (s *Service) effectivePermissionsForActor(ctx context.Context, tx pgx.Tx, a
 	if err != nil {
 		return EffectivePermissionsView{}, err
 	}
-	if err := s.audit.ProtectedRead(ctx, tx, actor.ID, partyInfo.Office, requestID, partyInfo.Reference, effectivePermissionReason); err != nil {
+	if err := s.recordRead(ctx, tx, actor, partyInfo.Office, requestID,
+		audit.PurposeReadHistory, refusalTargetEffectivePermissions, partyInfo.Reference, effectivePermissionReason); err != nil {
 		return EffectivePermissionsView{}, err
 	}
 	return view, nil
@@ -1047,7 +1051,8 @@ func (s *Service) TaxpayerStatusAsOf(ctx context.Context, actor auth.Principal, 
 			if office == "" {
 				office = refusalOffice(actor)
 			}
-			if auditErr := s.audit.Refusal(ctx, tx, actor.ID, office, requestID, ref.target, refusalReason(ref.cause)); auditErr != nil {
+			if auditErr := s.recordReadDenied(ctx, tx, actor, office, requestID,
+				audit.PurposeReadHistory, refusalTargetTaxpayerStatus, refusalReason(ref.cause)); auditErr != nil {
 				return auditErr
 			}
 		}
@@ -1103,7 +1108,8 @@ func (s *Service) taxpayerStatusForActor(ctx context.Context, tx pgx.Tx, actor a
 	if err != nil {
 		return TaxpayerStatusView{}, err
 	}
-	if err := s.audit.ProtectedRead(ctx, tx, actor.ID, partyInfo.Office, requestID, partyInfo.Reference, parentStatusReadReason); err != nil {
+	if err := s.recordRead(ctx, tx, actor, partyInfo.Office, requestID,
+		audit.PurposeReadHistory, refusalTargetTaxpayerStatus, partyInfo.Reference, parentStatusReadReason); err != nil {
 		return TaxpayerStatusView{}, err
 	}
 	return view, nil

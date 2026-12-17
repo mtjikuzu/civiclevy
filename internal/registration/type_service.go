@@ -51,7 +51,8 @@ func (s *Service) executeTypeRegistrationAction(ctx context.Context, actor auth.
 			if office == "" {
 				office = refusalOffice(actor)
 			}
-			if auditErr := s.audit.Refusal(ctx, tx, actor.ID, office, requestID, ref.target, refusalReason(ref.cause)); auditErr != nil {
+			if auditErr := s.recordActionFailed(ctx, tx, actor, office, requestID,
+				taxTypeRegistrationPurpose, ref.target, refusalReason(ref.cause)); auditErr != nil {
 				return auditErr
 			}
 		}
@@ -561,7 +562,8 @@ func (s *Service) MembershipAsOf(ctx context.Context, actor auth.Principal, requ
 			if office == "" {
 				office = refusalOffice(actor)
 			}
-			if auditErr := s.audit.Refusal(ctx, tx, actor.ID, office, requestID, ref.target, refusalReason(ref.cause)); auditErr != nil {
+			if auditErr := s.recordReadDenied(ctx, tx, actor, office, requestID,
+				audit.PurposeReadSearch, refusalTargetTypeRegistration, refusalReason(ref.cause)); auditErr != nil {
 				return auditErr
 			}
 		}
@@ -618,7 +620,8 @@ func (s *Service) membershipAsOfCore(ctx context.Context, tx pgx.Tx, actor auth.
 	if err := s.enrichDatedMemberships(ctx, tx, registrations, parentState, day); err != nil {
 		return nil, err
 	}
-	if err := s.audit.ProtectedRead(ctx, tx, actor.ID, partyInfo.Office, requestID, partyInfo.Reference, membershipReadAuditReason); err != nil {
+	if err := s.recordRead(ctx, tx, actor, partyInfo.Office, requestID,
+		audit.PurposeReadSearch, refusalTargetTypeRegistration, partyInfo.Reference, membershipReadAuditReason); err != nil {
 		return nil, err
 	}
 	return registrations, nil
@@ -909,7 +912,8 @@ func (s *Service) ProposeTypeStatus(ctx context.Context, actor auth.Principal, r
 			if office == "" {
 				office = refusalOffice(actor)
 			}
-			if auditErr := s.audit.Refusal(ctx, tx, actor.ID, office, requestID, ref.target, refusalReason(ref.cause)); auditErr != nil {
+			if auditErr := s.recordActionFailed(ctx, tx, actor, office, requestID,
+				taxTypeRegistrationPurpose, ref.target, refusalReason(ref.cause)); auditErr != nil {
 				return auditErr
 			}
 		}

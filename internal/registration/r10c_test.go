@@ -91,7 +91,7 @@ func conversionSnapshot(t *testing.T, s *testServer) string {
  (SELECT jsonb_agg(a ORDER BY reference) FROM party_application a),(SELECT jsonb_agg(i) FROM identity_record i),
  (SELECT jsonb_agg(v) FROM party_profile_version v),(SELECT jsonb_agg(x) FROM taxpayer x),
  (SELECT jsonb_agg(d) FROM segmentation_decision d),(SELECT jsonb_agg(r) FROM type_registration r),
- (SELECT next_serial FROM tin_sequence),(SELECT count(*) FROM history_record))::text`)
+ (SELECT next_serial FROM tin_sequence),(SELECT count(*) FROM history_record WHERE action NOT IN ('protected_read', 'refusal')))::text`)
 }
 
 func TestR10cMissingPartialOrWrongOwnerEvidenceLeavesPassUnchanged(t *testing.T) {

@@ -13,6 +13,7 @@ import (
 // stored as NULL when zero, meaning the revision is not known.
 type HistoryRecord struct {
 	Target               string
+	TargetKind           string
 	TargetRevision       int
 	Action               string
 	Actor                domain.PrincipalID
@@ -32,6 +33,7 @@ type HistoryRecord struct {
 type HistoryEntry struct {
 	ID                   int64     `json:"-"`
 	Target               string    `json:"target,omitempty"`
+	TargetKind           string    `json:"target_kind,omitempty"`
 	TargetRevision       int       `json:"target_revision,omitempty"`
 	Action               string    `json:"action"`
 	Actor                string    `json:"actor"`
@@ -60,11 +62,11 @@ func (w *Writer) WriteHistory(ctx context.Context, db store.DBTX, r HistoryRecor
 		`INSERT INTO history_record
 		 (target, target_revision, action, actor, office, recorded_at, outcome,
 		  previous_state, next_state, changed_fields, reason, purpose,
-		  basis_reference, channel, correlation_reference)
-		 VALUES ($1, NULLIF($2, 0), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+		  basis_reference, channel, correlation_reference, target_kind)
+		 VALUES ($1, NULLIF($2, 0), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
 		r.Target, r.TargetRevision, r.Action, string(r.Actor), r.Office, w.clock.Now(),
 		r.Outcome, r.PreviousState, r.NextState, fields, r.Reason, r.Purpose,
-		r.BasisReference, r.Channel, r.CorrelationReference,
+		r.BasisReference, r.Channel, r.CorrelationReference, r.TargetKind,
 	)
 	if err != nil {
 		return fmt.Errorf("write history record: %w", err)
@@ -75,7 +77,7 @@ func (w *Writer) WriteHistory(ctx context.Context, db store.DBTX, r HistoryRecor
 // ReadHistory returns every history row for target in append order.
 func ReadHistory(ctx context.Context, db store.DBTX, target string) ([]HistoryEntry, error) {
 	rows, err := db.Query(ctx,
-		`SELECT id, target, COALESCE(target_revision, 0), action, actor, office,
+		`SELECT id, target, target_kind, COALESCE(target_revision, 0), action, actor, office,
 		        recorded_at, outcome, previous_state, next_state, changed_fields,
 		        reason, purpose, basis_reference, channel, correlation_reference
 		 FROM history_record
@@ -92,7 +94,7 @@ func ReadHistory(ctx context.Context, db store.DBTX, target string) ([]HistoryEn
 	for rows.Next() {
 		var e HistoryEntry
 		if err := rows.Scan(
-			&e.ID, &e.Target, &e.TargetRevision, &e.Action, &e.Actor, &e.Office,
+			&e.ID, &e.Target, &e.TargetKind, &e.TargetRevision, &e.Action, &e.Actor, &e.Office,
 			&e.RecordedAt, &e.Outcome, &e.PreviousState, &e.NextState, &e.ChangedFields,
 			&e.Reason, &e.Purpose, &e.BasisReference, &e.Channel, &e.CorrelationReference,
 		); err != nil {

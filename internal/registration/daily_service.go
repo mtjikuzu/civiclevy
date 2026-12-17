@@ -178,7 +178,8 @@ func (s *Service) runDailyWork(ctx context.Context, actor auth.Principal, reques
 			if office == "" {
 				office = refusalOffice(actor)
 			}
-			if auditErr := s.audit.Refusal(ctx, tx, actor.ID, office, requestID, ref.target, refusalReason(ref.cause)); auditErr != nil {
+			if auditErr := s.recordActionFailed(ctx, tx, actor, office, requestID,
+				purposeTaxpayerStatus, ref.target, refusalReason(ref.cause)); auditErr != nil {
 				return auditErr
 			}
 		}

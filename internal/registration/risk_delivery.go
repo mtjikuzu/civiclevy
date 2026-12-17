@@ -255,9 +255,9 @@ func (s *Service) attemptCommittedRiskDeliveries(ctx context.Context, eventRefer
 
 // ProcessDueRiskDeliveries retries pending or withheld deliveries whose retry
 // instant is due, rechecking current sharing authority before each attempt.
-func (s *Service) ProcessDueRiskDeliveries(ctx context.Context, actor auth.Principal, _ string) (RiskDeliveryProcessingResult, error) {
+func (s *Service) ProcessDueRiskDeliveries(ctx context.Context, actor auth.Principal, requestID string) (RiskDeliveryProcessingResult, error) {
 	if err := s.authorizeDueWork(actor); err != nil {
-		return RiskDeliveryProcessingResult{}, err
+		return RiskDeliveryProcessingResult{}, s.recordDueWorkFailed(ctx, actor, requestID, "risk_delivery", err)
 	}
 	now := s.clock.Now().UTC()
 	refs, err := loadDueRiskDeliveryRefs(ctx, s.store, now)

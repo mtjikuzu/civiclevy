@@ -672,7 +672,7 @@ func (s *Service) dueCheckApplications(ctx context.Context, now time.Time) ([]st
 // scheduled retries at their retry deadlines. It uses only the injected clock.
 func (s *Service) ProcessDueChecks(ctx context.Context, actor auth.Principal, requestID string) (CheckProcessingResult, error) {
 	if err := s.authorizeDueWork(actor); err != nil {
-		return CheckProcessingResult{}, err
+		return CheckProcessingResult{}, s.recordDueWorkFailed(ctx, actor, requestID, "verification", err)
 	}
 	now := s.clock.Now().UTC()
 	refs, err := s.dueCheckApplications(ctx, now)
@@ -835,7 +835,7 @@ func checkForProvider(app Application, provider string) (verification, bool) {
 func (s *Service) DeliverCheckResult(ctx context.Context, actor auth.Principal, requestID string,
 	d CheckResultDelivery) (CheckAttempt, bool, error) {
 	if err := s.authorizeDueWork(actor); err != nil {
-		return CheckAttempt{}, false, err
+		return CheckAttempt{}, false, s.recordDueWorkFailed(ctx, actor, requestID, "verification", err)
 	}
 	action := deliveryAction{Delivery: d, Actor: actor, RequestID: requestID, Now: s.clock.Now().UTC()}
 	var out CheckAttempt
@@ -978,7 +978,7 @@ func (s *Service) ignoreDelivery(ctx context.Context, tx pgx.Tx, action delivery
 func (s *Service) StartCheckCycle(ctx context.Context, actor auth.Principal, requestID, reference string,
 	req NewCheckCycleRequest) (Application, error) {
 	now := s.clock.Now().UTC()
-	return s.execute(ctx, actor, requestID, func(ctx context.Context, tx pgx.Tx) (result, error) {
+	return s.execute(ctx, actor, requestID, purposeDecision, func(ctx context.Context, tx pgx.Tx) (result, error) {
 		return s.startCheckCycleCore(ctx, tx, actor, requestID, reference, req, now)
 	})
 }

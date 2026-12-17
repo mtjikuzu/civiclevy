@@ -88,7 +88,20 @@ func (s *Service) fullKey(subject Subject) (Key, error) {
 }
 
 func (s *Service) refusal(ctx context.Context, db store.DBTX, actor domain.PrincipalID, office, requestID, target, reason string) error {
-	return s.audit.Refusal(ctx, db, actor, officeOr(office, fallbackOffice), requestID, target, reason)
+	purpose, channel := purposeDuplicate, channelService
+	if target == refusalTargetCandidate {
+		purpose, channel = purposeReview, channelStaff
+	}
+	return s.audit.RecordActionFailed(ctx, db, audit.Event{
+		Actor:       actor,
+		Office:      officeOr(office, fallbackOffice),
+		Channel:     channel,
+		Purpose:     purpose,
+		Correlation: requestID,
+		Target:      target,
+		TargetKind:  target,
+		Reason:      reason,
+	})
 }
 
 func (s *Service) history(ctx context.Context, db store.DBTX, r audit.HistoryRecord) error {

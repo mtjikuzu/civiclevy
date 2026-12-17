@@ -18,6 +18,8 @@ import (
 const (
 	refusalTarget               = "permanent-tin"
 	refusalReasonRangeExhausted = "range_exhausted"
+	channelService              = "service"
+	purposePermanentTIN         = "permanent_tin"
 )
 
 // Service allocates permanent TINs using the configured country pack rule.
@@ -44,7 +46,7 @@ func (s *Service) Reserve(ctx context.Context, cmd Command) (Record, error) {
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		rec, err := s.reserveInTx(ctx, tx, cmd)
 		if errors.Is(err, ErrExhausted) {
-			if auditErr := s.audit.Refusal(ctx, tx, cmd.Actor, cmd.Office, cmd.RequestID, refusalTarget, refusalReasonRangeExhausted); auditErr != nil {
+			if auditErr := s.recordFailure(ctx, tx, cmd); auditErr != nil {
 				return auditErr
 			}
 			outcomeErr = ErrExhausted
@@ -73,11 +75,24 @@ func (s *Service) ReserveTx(ctx context.Context, tx pgx.Tx, cmd Command) (Record
 	}
 	rec, err := s.reserveInTx(ctx, tx, cmd)
 	if errors.Is(err, ErrExhausted) {
-		if auditErr := s.audit.Refusal(ctx, tx, cmd.Actor, cmd.Office, cmd.RequestID, refusalTarget, refusalReasonRangeExhausted); auditErr != nil {
+		if auditErr := s.recordFailure(ctx, tx, cmd); auditErr != nil {
 			return Record{}, auditErr
 		}
 	}
 	return rec, err
+}
+
+func (s *Service) recordFailure(ctx context.Context, tx pgx.Tx, cmd Command) error {
+	return s.audit.RecordActionFailed(ctx, tx, audit.Event{
+		Actor:       cmd.Actor,
+		Office:      cmd.Office,
+		Channel:     channelService,
+		Purpose:     purposePermanentTIN,
+		Correlation: cmd.RequestID,
+		Target:      refusalTarget,
+		TargetKind:  refusalTarget,
+		Reason:      refusalReasonRangeExhausted,
+	})
 }
 
 func (s *Service) reserveInTx(ctx context.Context, tx pgx.Tx, cmd Command) (Record, error) {

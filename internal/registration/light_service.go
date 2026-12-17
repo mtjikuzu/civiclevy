@@ -28,7 +28,11 @@ func (s *Service) ApplyLight(ctx context.Context, actor auth.Principal, requestI
 
 func (s *Service) stageEntry(ctx context.Context, actor auth.Principal, requestID, target, passReason string, create func(pgx.Tx, *party.Service, time.Time) (party.Draft, error)) (Application, error) {
 	now := s.clock.Now().UTC()
-	return s.execute(ctx, actor, requestID, func(ctx context.Context, tx pgx.Tx) (result, error) {
+	purpose := purposePass
+	if target == "light-entry" {
+		purpose = purposeLight
+	}
+	return s.execute(ctx, actor, requestID, purpose, func(ctx context.Context, tx pgx.Tx) (result, error) {
 		var out result
 		// execute commits refusals to preserve their audit. Roll back the staged
 		// draft and any reservation first, including on an exact-key race.
