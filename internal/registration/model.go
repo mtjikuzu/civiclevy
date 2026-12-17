@@ -55,6 +55,11 @@ const (
 	ActionTypeRegistrationWithdrawn         = "type_registration_withdrawn"
 	ActionTypeRegistrationActivated         = "type_registration_activated"
 	ActionTypeRegistrationActivationBlocked = "type_registration_activation_blocked"
+	ActionTypeRegistrationSuspended         = "type_registration_suspended"
+	ActionTypeRegistrationReactivated       = "type_registration_reactivated"
+	ActionTypeRegistrationClosed            = "type_registration_closed"
+	ActionTypeStatusProposed                = "type_status_proposed"
+	ActionTypeStatusRejected                = "type_status_rejected"
 )
 
 // Type registration states persisted by this slice.
@@ -63,7 +68,16 @@ const (
 	TypeRegistrationStateApproved  = "approved"
 	TypeRegistrationStateRejected  = "rejected"
 	TypeRegistrationStateActive    = "active"
+	TypeRegistrationStateSuspended = "suspended"
+	TypeRegistrationStateClosed    = "closed"
 	TypeRegistrationStateCancelled = "cancelled"
+	TypeStatusRequestPending       = "pending"
+	TypeStatusRequestApproved      = "approved"
+	TypeStatusRequestRejected      = "rejected"
+	TypeStatusProposalSuspended    = "suspended"
+	TypeStatusProposalReactivate   = "active"
+	TypeStatusProposalClose        = "closed"
+	TypeStatusProposalCancel       = "cancelled"
 )
 
 // taxTypeRegistrationPurpose identifies history entries for requested types.
@@ -73,9 +87,11 @@ const (
 	fieldState            = "state"
 	fieldHolds            = "holds"
 	fieldEffectiveStart   = "effective_start"
+	fieldEffectiveEnd     = "effective_end"
 	fieldFrequency        = "frequency"
 	fieldFirstPeriodStart = "first_period_start"
 	pointerKind           = "/kind"
+	reasonMissing         = "missing"
 	reasonNotAllowed      = "not_allowed"
 	kindImmutableDetail   = "party kind cannot be changed by a profile amendment"
 )
@@ -89,15 +105,20 @@ const (
 
 // Decision actions stored in the registration decision log.
 const (
-	DecisionSubmitted = "submitted"
-	DecisionHeld      = "held"
-	DecisionReturned  = "returned"
-	DecisionRejected  = "rejected"
-	DecisionApproved  = "approved"
-	DecisionWithdrawn = "withdrawn"
-	DecisionRevised   = "revised"
-	DecisionActivated = "activated"
-	DecisionBlocked   = "activation_blocked"
+	DecisionSubmitted      = "submitted"
+	DecisionHeld           = "held"
+	DecisionReturned       = "returned"
+	DecisionRejected       = "rejected"
+	DecisionApproved       = "approved"
+	DecisionWithdrawn      = "withdrawn"
+	DecisionRevised        = "revised"
+	DecisionActivated      = "activated"
+	DecisionBlocked        = "activation_blocked"
+	DecisionStatusProposed = "status_proposed"
+	DecisionStatusRejected = "status_rejected"
+	DecisionSuspended      = "suspended"
+	DecisionReactivated    = "reactivated"
+	DecisionClosed         = "closed"
 )
 
 // ErrStateConflict reports a command the application's current state refuses.
@@ -128,6 +149,14 @@ var typeRegistrationTransitions = map[string]map[string]Event{
 	TypeRegistrationStateApproved: {
 		TypeRegistrationStateActive:    {PreviousState: TypeRegistrationStateApproved, NextState: TypeRegistrationStateActive, Action: ActionTypeRegistrationActivated, ChangedFields: []string{fieldState, fieldEffectiveStart, fieldFrequency, fieldFirstPeriodStart}},
 		TypeRegistrationStateCancelled: {PreviousState: TypeRegistrationStateApproved, NextState: TypeRegistrationStateCancelled, Action: ActionTypeRegistrationWithdrawn, ChangedFields: []string{fieldState}},
+	},
+	TypeRegistrationStateActive: {
+		TypeRegistrationStateSuspended: {PreviousState: TypeRegistrationStateActive, NextState: TypeRegistrationStateSuspended, Action: ActionTypeRegistrationSuspended, ChangedFields: []string{fieldState}},
+		TypeRegistrationStateClosed:    {PreviousState: TypeRegistrationStateActive, NextState: TypeRegistrationStateClosed, Action: ActionTypeRegistrationClosed, ChangedFields: []string{fieldState, fieldEffectiveEnd}},
+	},
+	TypeRegistrationStateSuspended: {
+		TypeRegistrationStateActive: {PreviousState: TypeRegistrationStateSuspended, NextState: TypeRegistrationStateActive, Action: ActionTypeRegistrationReactivated, ChangedFields: []string{fieldState}},
+		TypeRegistrationStateClosed: {PreviousState: TypeRegistrationStateSuspended, NextState: TypeRegistrationStateClosed, Action: ActionTypeRegistrationClosed, ChangedFields: []string{fieldState, fieldEffectiveEnd}},
 	},
 }
 
@@ -306,6 +335,42 @@ type TypeRegistration struct {
 	Contributors      []string             `json:"contributors,omitempty"`
 	History           []audit.HistoryEntry `json:"history,omitempty"`
 	Decisions         []Decision           `json:"decisions,omitempty"`
+	StatusRequests    []TypeStatusRequest  `json:"status_requests,omitempty"`
+}
+
+// TypeStatusRequest is one reasoned proposal to change a type registration
+// state, decided independently by a checker.
+type TypeStatusRequest struct {
+	Reference           string     `json:"reference"`
+	Registration        string     `json:"registration"`
+	TargetRevision      int        `json:"target_revision"`
+	PreviousState       string     `json:"previous_state"`
+	ProposedState       string     `json:"proposed_state"`
+	Reason              string     `json:"reason"`
+	SupportingReference string     `json:"supporting_reference,omitempty"`
+	EventDate           string     `json:"event_date,omitempty"`
+	Maker               string     `json:"maker"`
+	DecisionState       string     `json:"decision_state"`
+	DecidedBy           string     `json:"decided_by,omitempty"`
+	DecidedAt           *time.Time `json:"decided_at,omitempty"`
+	DecisionReason      string     `json:"decision_reason,omitempty"`
+	CreatedAt           time.Time  `json:"created_at"`
+	UpdatedAt           time.Time  `json:"updated_at"`
+}
+
+// TypeStatusProposalRequest asks a maker to propose a type status change.
+type TypeStatusProposalRequest struct {
+	Revision            *int    `json:"revision"`
+	ProposedState       *string `json:"proposed_state"`
+	Reason              *string `json:"reason"`
+	SupportingReference *string `json:"supporting_reference"`
+	EventDate           *string `json:"event_date"`
+}
+
+// TypeStatusDecisionRequest carries an independent checker decision.
+type TypeStatusDecisionRequest struct {
+	Revision *int    `json:"revision"`
+	Reason   *string `json:"reason"`
 }
 
 // TypeRegistrationView is the dated membership read for one taxpayer. It
@@ -415,7 +480,7 @@ func validationError(issues issueList) error {
 
 func parseRevisionValue(value *int, issues *issueList) int {
 	if value == nil {
-		issues.add("/revision", "missing", "revision is required")
+		issues.add("/revision", reasonMissing, "revision is required")
 		return 0
 	}
 	if *value < 1 {
@@ -427,7 +492,7 @@ func parseRevisionValue(value *int, issues *issueList) int {
 
 func parseRequiredReason(value *string, issues *issueList) string {
 	if value == nil {
-		issues.add("/reason", "missing", "reason is required")
+		issues.add("/reason", reasonMissing, "reason is required")
 		return ""
 	}
 	trimmed := strings.TrimSpace(*value)

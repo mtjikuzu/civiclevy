@@ -767,7 +767,7 @@ func (s *Service) resolveCore(ctx context.Context, tx pgx.Tx, actor auth.Princip
 func parseResolution(req ResolveRequest, issues *issueList) (string, string) {
 	resolution := ""
 	if req.Resolution == nil {
-		issues.add("/resolution", "missing", "resolution is required")
+		issues.add("/resolution", reasonMissing, "resolution is required")
 	} else {
 		switch strings.TrimSpace(*req.Resolution) {
 		case duplicate.ResolutionDistinct, duplicate.ResolutionConfirmed:
@@ -961,7 +961,7 @@ func (s *Service) validateReviseRequest(app Application, req ReviseRequest, toda
 		reason = parseOptionalReason(req.Reason, &issues)
 	}
 	if len(req.Profile) == 0 || string(req.Profile) == "null" {
-		issues.add("/profile", "missing", "profile is required")
+		issues.add("/profile", reasonMissing, "profile is required")
 	}
 	if len(issues) > 0 {
 		return "", party.Profile{}, nil, refuse(app.Reference, app.Office, validationError(issues))
@@ -1407,6 +1407,11 @@ func hydrateTypeRegistration(ctx context.Context, db store.DBTX, reg *TypeRegist
 		return err
 	}
 	reg.Decisions = decisions
+	statusRequests, err := loadTypeStatusRequests(ctx, db, reg.Reference)
+	if err != nil {
+		return err
+	}
+	reg.StatusRequests = statusRequests
 	return nil
 }
 
@@ -1487,7 +1492,7 @@ func (s *Service) validateLaterTypeRequest(ctx context.Context, tx pgx.Tx, party
 	taxpayer TaxpayerSummary, req RequestTaxTypesRequest, today string) ([]countrypack.TaxChoice, error) {
 	if req.Selections == nil || len(*req.Selections) == 0 {
 		return nil, refuse(partyInfo.Reference, partyInfo.Office, validationError(issueList{{
-			Pointer: selectionPointer, Reason: "missing", Detail: "at least one tax type selection is required",
+			Pointer: selectionPointer, Reason: reasonMissing, Detail: "at least one tax type selection is required",
 		}}))
 	}
 	profile, found, err := loadPartyProfile(ctx, tx, partyInfo.Reference, partyInfo.Revision)
