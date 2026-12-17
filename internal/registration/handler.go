@@ -34,6 +34,8 @@ func NewHandler(svc *Service) http.Handler {
 	mux.HandleFunc("/api/v1/taxpayers/{tin}", h.handleLookup)
 	mux.HandleFunc("/api/v1/taxpayers/{tin}/tax-types", h.handleTaxTypes)
 	mux.HandleFunc("/api/v1/taxpayers/{tin}/tax-types/evaluate", h.handleEvaluateTaxChoices)
+	mux.HandleFunc("/api/v1/taxpayers/{tin}/segmentation", h.handleSegmentation)
+	mux.HandleFunc("/api/v1/taxpayers/{tin}/segmentation/{revision}", h.handleSegmentationRevision)
 	mux.HandleFunc("/api/v1/taxpayers/{tin}/tax-types/membership", h.handleMembership)
 	mux.HandleFunc("/api/v1/taxpayers/{tin}/membership", h.handleMembership)
 	mux.HandleFunc("/api/v1/taxpayers/{tin}/memberships", h.handleMembership)
@@ -205,6 +207,45 @@ func (h handler) handleEvaluateApplication(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	writeJSON(w, evaluation)
+}
+
+func (h handler) handleSegmentation(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeMethodNotAllowed(w, r, http.MethodGet)
+		return
+	}
+	principal, ok := principalFrom(w, r)
+	if !ok {
+		return
+	}
+	view, err := h.svc.CurrentSegmentation(r.Context(), principal, api.RequestID(r.Context()), r.PathValue("tin"))
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, view)
+}
+
+func (h handler) handleSegmentationRevision(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeMethodNotAllowed(w, r, http.MethodGet)
+		return
+	}
+	principal, ok := principalFrom(w, r)
+	if !ok {
+		return
+	}
+	revision, err := parseSegmentationRevision(r.PathValue("revision"))
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	record, err := h.svc.SegmentationAtRevision(r.Context(), principal, api.RequestID(r.Context()), r.PathValue("tin"), revision)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, record)
 }
 
 func (h handler) handleTaxTypes(w http.ResponseWriter, r *http.Request) {

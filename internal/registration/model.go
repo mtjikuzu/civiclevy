@@ -60,6 +60,8 @@ const (
 	ActionTypeRegistrationClosed            = "type_registration_closed"
 	ActionTypeStatusProposed                = "type_status_proposed"
 	ActionTypeStatusRejected                = "type_status_rejected"
+
+	ActionSegmentationRecorded = "segmentation_recorded"
 )
 
 // Type registration states persisted by this slice.
@@ -267,15 +269,36 @@ type TaxpayerSummary struct {
 
 // ProfileView is the scoped lookup result by TIN and the owner's own profile.
 type ProfileView struct {
-	Party       string          `json:"party"`
-	Application string          `json:"application"`
-	Kind        string          `json:"kind"`
-	DisplayName string          `json:"display_name"`
-	Office      string          `json:"office"`
-	PackVersion string          `json:"pack_version"`
-	Revision    int             `json:"revision"`
-	Profile     party.Profile   `json:"profile"`
-	Taxpayer    TaxpayerSummary `json:"taxpayer"`
+	Party        string              `json:"party"`
+	Application  string              `json:"application"`
+	Kind         string              `json:"kind"`
+	DisplayName  string              `json:"display_name"`
+	Office       string              `json:"office"`
+	PackVersion  string              `json:"pack_version"`
+	Revision     int                 `json:"revision"`
+	Profile      party.Profile       `json:"profile"`
+	Taxpayer     TaxpayerSummary     `json:"taxpayer"`
+	Segmentation *SegmentationRecord `json:"segmentation,omitempty"`
+}
+
+// SegmentationRecord is one immutable persisted segmentation decision tied to
+// the exact party profile revision and pack edition that produced it.
+type SegmentationRecord struct {
+	Party           string `json:"party"`
+	ProfileRevision int    `json:"profile_revision"`
+	Application     string `json:"application,omitempty"`
+	countrypack.SegmentationDecision
+	RecordedAt time.Time `json:"recorded_at"`
+}
+
+// SegmentationView exposes the current segmentation result with its protected
+// explanation and every preserved prior result to scoped staff.
+type SegmentationView struct {
+	Party           string               `json:"party"`
+	Taxpayer        TaxpayerSummary      `json:"taxpayer"`
+	ProfileRevision int                  `json:"profile_revision"`
+	Current         SegmentationRecord   `json:"current"`
+	History         []SegmentationRecord `json:"history"`
 }
 
 // SubmitRequest carries the expected revision of a submission.
