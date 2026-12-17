@@ -8,6 +8,7 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/httproute"
 	"github.com/mtjikuzu/civiclevy/internal/idempotency"
 	"github.com/mtjikuzu/civiclevy/internal/party"
 )
@@ -16,64 +17,188 @@ type handler struct {
 	svc *Service
 }
 
+const (
+	accessNone              = "none"
+	accessRoleApplicant     = string(auth.RoleApplicant)
+	accessRoleMaker         = string(auth.RoleMaker)
+	accessRoleChecker       = string(auth.RoleChecker)
+	accessRoleAuditor       = string(auth.RoleAuditor)
+	accessRoleService       = string(auth.RoleService)
+	accessOfficeApplication = "application_serving_office"
+	accessOfficeParty       = "party_same_office"
+)
+
+var (
+	anyPrincipalAccess = httproute.Access{
+		Ownership:         accessNone,
+		Office:            accessNone,
+		RequiresPrincipal: true,
+		Description:       "Any authenticated principal with an assigned active office; no role, ownership or office-match check runs in the service.",
+	}
+	createApplicationAccess = httproute.Access{
+		Roles:             []string{accessRoleApplicant, accessRoleMaker},
+		Ownership:         accessNone,
+		Office:            "maker_active_office",
+		RequiresPrincipal: true,
+		Description:       "An applicant creates and submits a self-service application owned by its principal ID, or a maker creates and submits an assisted application in its active pack office. Other roles are refused with 403.",
+	}
+	applicationOwnerAccess = httproute.Access{
+		Roles:             []string{accessRoleApplicant},
+		Ownership:         "owner",
+		Office:            accessNone,
+		RequiresPrincipal: true,
+		Description:       "The application owner (principal ID equals owner) only.",
+	}
+	applicationOwnerOrStaffAccess = httproute.Access{
+		Roles:             []string{accessRoleApplicant, accessRoleMaker, accessRoleChecker, accessRoleAuditor},
+		Ownership:         "owner_or_staff_same_office",
+		Office:            accessOfficeApplication,
+		RequiresPrincipal: true,
+		Description:       "The application owner, or a maker, checker or auditor whose active office is in scope and matches the application's serving office. Another applicant receives 404; other roles receive 403.",
+	}
+	applicationOwnerOrMakerAccess = httproute.Access{
+		Roles:             []string{accessRoleApplicant, accessRoleMaker},
+		Ownership:         "owner_or_maker_same_office",
+		Office:            accessOfficeApplication,
+		RequiresPrincipal: true,
+		Description:       "The application owner, or a maker whose active office is in scope and matches the application's serving office. Conversion applications are owner-only. Another applicant receives 404; other roles receive 403.",
+	}
+	applicationMakerAccess = httproute.Access{
+		Roles:             []string{accessRoleMaker},
+		Ownership:         "maker_same_office",
+		Office:            accessOfficeApplication,
+		RequiresPrincipal: true,
+		Description:       "A maker whose active office is in scope and matches the application's serving office.",
+	}
+	applicationCheckerAccess = httproute.Access{
+		Roles:             []string{accessRoleChecker},
+		Ownership:         "checker_same_office_independent",
+		Office:            accessOfficeApplication,
+		SeparationOfDuty:  true,
+		RequiresPrincipal: true,
+		Description:       "A checker whose active office is in scope and matches the application's serving office, and who is not any contributor to the work (separation of duties).",
+	}
+	applicationCheckerQueueAccess = httproute.Access{
+		Roles:             []string{accessRoleChecker},
+		Ownership:         "own_office",
+		Office:            "own_office",
+		RequiresPrincipal: true,
+		Description:       "A checker with an assigned active office in scope; the queue lists submitted and held applications in the checker's own office.",
+	}
+	partyStaffAccess = httproute.Access{
+		Roles:             []string{accessRoleMaker, accessRoleChecker, accessRoleAuditor},
+		Ownership:         "staff_same_office",
+		Office:            accessOfficeParty,
+		RequiresPrincipal: true,
+		Description:       "A maker, checker or auditor whose active office is in scope and matches the party's serving office.",
+	}
+	partyOwnerOrStaffAccess = httproute.Access{
+		Roles:             []string{accessRoleApplicant, accessRoleMaker, accessRoleChecker, accessRoleAuditor},
+		Ownership:         "owner_or_staff_same_office",
+		Office:            accessOfficeParty,
+		RequiresPrincipal: true,
+		Description:       "The party owner, or a maker, checker or auditor whose active office is in scope and matches the party's serving office. Another applicant receives 404; other roles receive 403.",
+	}
+	partyOwnerOrMakerAccess = httproute.Access{
+		Roles:             []string{accessRoleApplicant, accessRoleMaker},
+		Ownership:         "owner_or_maker_same_office",
+		Office:            accessOfficeParty,
+		RequiresPrincipal: true,
+		Description:       "The party owner, or a maker whose active office is in scope and matches the party's serving office. Other roles receive 403.",
+	}
+	partyMakerAccess = httproute.Access{
+		Roles:             []string{accessRoleMaker},
+		Ownership:         "maker_same_office",
+		Office:            accessOfficeParty,
+		RequiresPrincipal: true,
+		Description:       "A maker whose active office is in scope and matches the party's serving office.",
+	}
+	partyCheckerAccess = httproute.Access{
+		Roles:             []string{accessRoleChecker},
+		Ownership:         "checker_same_office_independent",
+		Office:            accessOfficeParty,
+		SeparationOfDuty:  true,
+		RequiresPrincipal: true,
+		Description:       "A checker whose active office is in scope and matches the party's serving office, and who is not a contributor to the registration or the maker of the status proposal.",
+	}
+	typeActivateAccess = httproute.Access{
+		Roles:             []string{accessRoleService, accessRoleChecker},
+		Ownership:         "service_or_checker_same_office",
+		Office:            accessOfficeParty,
+		SeparationOfDuty:  true,
+		RequiresPrincipal: true,
+		Description:       "A service principal with an assigned active office in scope, or a checker who is independent of the type registration's contributors and whose active office matches the party's serving office.",
+	}
+	dueWorkAccess = httproute.Access{
+		Roles:             []string{accessRoleService, accessRoleMaker, accessRoleChecker},
+		Ownership:         accessNone,
+		Office:            "actor_active_office",
+		RequiresPrincipal: true,
+		Description:       "A service principal with an assigned active office in scope, or a maker or checker whose active office is valid and in scope.",
+	}
+	selfProfileAccess = httproute.Access{
+		Ownership:         "owner",
+		Office:            accessNone,
+		RequiresPrincipal: true,
+		Description:       "Any authenticated principal reading the party whose owner is its own principal ID; it cannot address another party.",
+	}
+)
+
 // NewHandler returns the HTTP handler for registration decisions, review
 // queue, duplicate resolution, withdrawal, return, rejection, approval,
 // scoped TIN lookup and the owner's own profile.
 func NewHandler(svc *Service) http.Handler {
 	h := handler{svc: svc}
-	mux := http.NewServeMux()
-	mux.HandleFunc("/api/v1/registrations/light", h.handleLight)
-	mux.HandleFunc("/api/v1/registrations/{id}/pass/convert", h.handleConversion)
-	mux.HandleFunc("/api/v1/registrations/{id}/pass/use", h.handlePassAction(actionPassUsed))
-	mux.HandleFunc("/api/v1/registrations/{id}/pass/revocation", h.handlePassAction(actionPassRequested))
-	mux.HandleFunc("/api/v1/registrations/{id}/pass/revocation/approve", h.handlePassAction(actionPassRevoked))
-	mux.HandleFunc("/api/v1/registrations/review-queue", h.handleQueue)
-	mux.HandleFunc("/api/v1/registrations/{id}", h.handleApplication)
-	mux.HandleFunc("/api/v1/registrations/{id}/submit", h.handleSubmit)
-	mux.HandleFunc("/api/v1/registrations/{id}/withdraw", h.handleWithdraw)
-	mux.HandleFunc("/api/v1/registrations/{id}/return", h.handleReturn)
-	mux.HandleFunc("/api/v1/registrations/{id}/reject", h.handleReject)
-	mux.HandleFunc("/api/v1/registrations/{id}/revise", h.handleRevise)
-	mux.HandleFunc("/api/v1/registrations/{id}/approve", h.handleApprove)
-	mux.HandleFunc("/api/v1/registrations/{id}/candidates/{candidate}/resolve", h.handleResolve)
-	mux.HandleFunc("/api/v1/registrations/{id}/selections/evaluate", h.handleEvaluateApplication)
-	mux.HandleFunc("/api/v1/taxpayers/{tin}", h.handleLookup)
-	mux.HandleFunc("/api/v1/taxpayers/{tin}/tax-types", h.handleTaxTypes)
-	mux.HandleFunc("/api/v1/taxpayers/{tin}/tax-types/evaluate", h.handleEvaluateTaxChoices)
-	mux.HandleFunc("/api/v1/taxpayers/{tin}/segmentation", h.handleSegmentation)
-	mux.HandleFunc("/api/v1/taxpayers/{tin}/segmentation/{revision}", h.handleSegmentationRevision)
-	mux.HandleFunc("/api/v1/taxpayers/{tin}/status", h.handleTaxpayerStatus)
-	mux.HandleFunc("/api/v1/taxpayers/{tin}/status-requests", h.handleTaxpayerStatusRequests)
-	mux.HandleFunc("/api/v1/taxpayers/{tin}/status-requests/{request}/approve", h.handleTaxpayerStatusApprove)
-	mux.HandleFunc("/api/v1/taxpayers/{tin}/status-requests/{request}/reject", h.handleTaxpayerStatusReject)
-	mux.HandleFunc("/api/v1/taxpayers/{tin}/permissions", h.handleEffectivePermissions)
-	mux.HandleFunc("/api/v1/taxpayers/{tin}/effective-permissions", h.handleEffectivePermissions)
-	mux.HandleFunc("/api/v1/taxpayer-status-requests/{request}/approve", h.handleTaxpayerStatusApprove)
-	mux.HandleFunc("/api/v1/taxpayer-status-requests/{request}/reject", h.handleTaxpayerStatusReject)
-	mux.HandleFunc("/api/v1/parent-status-requests/{request}/approve", h.handleTaxpayerStatusApprove)
-	mux.HandleFunc("/api/v1/parent-status-requests/{request}/reject", h.handleTaxpayerStatusReject)
-	mux.HandleFunc("/api/v1/taxpayers/{tin}/tax-types/membership", h.handleMembership)
-	mux.HandleFunc("/api/v1/taxpayers/{tin}/membership", h.handleMembership)
-	mux.HandleFunc("/api/v1/taxpayers/{tin}/memberships", h.handleMembership)
-	mux.HandleFunc("/api/v1/taxpayers/{tin}/memberships/{date}", h.handleMembership)
-	mux.HandleFunc("/api/v1/taxpayers/{tin}/tax-types/{reference}/approve", h.handleTypeApprove)
-	mux.HandleFunc("/api/v1/taxpayers/{tin}/tax-types/{reference}/reject", h.handleTypeReject)
-	mux.HandleFunc("/api/v1/taxpayers/{tin}/tax-types/{reference}/withdraw", h.handleTypeWithdraw)
-	mux.HandleFunc("/api/v1/taxpayers/{tin}/tax-types/{reference}/cancel", h.handleTypeWithdraw)
-	mux.HandleFunc("/api/v1/taxpayers/{tin}/tax-types/{reference}/activate", h.handleTypeActivate)
-	mux.HandleFunc("/api/v1/taxpayers/{tin}/tax-types/{reference}/status-requests", h.handleTypeStatusPropose)
-	mux.HandleFunc("/api/v1/taxpayers/{tin}/tax-types/{reference}/status-requests/{request}/approve", h.handleTypeStatusApprove)
-	mux.HandleFunc("/api/v1/taxpayers/{tin}/tax-types/{reference}/status-requests/{request}/reject", h.handleTypeStatusReject)
-	mux.HandleFunc("/api/v1/type-registrations/{reference}/approve", h.handleTypeApprove)
-	mux.HandleFunc("/api/v1/type-registrations/{reference}/reject", h.handleTypeReject)
-	mux.HandleFunc("/api/v1/type-registrations/{reference}/withdraw", h.handleTypeWithdraw)
-	mux.HandleFunc("/api/v1/type-registrations/{reference}/cancel", h.handleTypeWithdraw)
-	mux.HandleFunc("/api/v1/type-registrations/{reference}/activate", h.handleTypeActivate)
-	mux.HandleFunc("/api/v1/type-registrations/{reference}/status-requests", h.handleTypeStatusPropose)
-	mux.HandleFunc("/api/v1/type-registrations/{reference}/status-requests/{request}/approve", h.handleTypeStatusApprove)
-	mux.HandleFunc("/api/v1/type-registrations/{reference}/status-requests/{request}/reject", h.handleTypeStatusReject)
-	mux.HandleFunc("/api/v1/type-status-requests/{request}/approve", h.handleTypeStatusApprove)
-	mux.HandleFunc("/api/v1/type-status-requests/{request}/reject", h.handleTypeStatusReject)
+	mux := httproute.NewMux()
+	mux.Handle("/api/v1/registrations/light", h.handleLight, httproute.POST(createApplicationAccess))
+	mux.Handle("/api/v1/registrations/{id}/pass/convert", h.handleConversion, httproute.POST(applicationOwnerAccess))
+	mux.Handle("/api/v1/registrations/{id}/pass/use", h.handlePassAction(actionPassUsed), httproute.POST(applicationOwnerAccess))
+	mux.Handle("/api/v1/registrations/{id}/pass/revocation", h.handlePassAction(actionPassRequested), httproute.POST(applicationMakerAccess))
+	mux.Handle("/api/v1/registrations/{id}/pass/revocation/approve", h.handlePassAction(actionPassRevoked), httproute.POST(applicationCheckerAccess))
+	mux.Handle("/api/v1/registrations/review-queue", h.handleQueue, httproute.GET(applicationCheckerQueueAccess))
+	mux.Handle("/api/v1/registrations/{id}", h.handleApplication, httproute.GET(applicationOwnerOrStaffAccess))
+	mux.Handle("/api/v1/registrations/{id}/submit", h.handleSubmit, httproute.POST(applicationOwnerOrMakerAccess))
+	mux.Handle("/api/v1/registrations/{id}/withdraw", h.handleWithdraw, httproute.POST(applicationOwnerOrMakerAccess))
+	mux.Handle("/api/v1/registrations/{id}/return", h.handleReturn, httproute.POST(applicationCheckerAccess))
+	mux.Handle("/api/v1/registrations/{id}/reject", h.handleReject, httproute.POST(applicationCheckerAccess))
+	mux.Handle("/api/v1/registrations/{id}/revise", h.handleRevise, httproute.POST(applicationOwnerOrMakerAccess))
+	mux.Handle("/api/v1/registrations/{id}/approve", h.handleApprove, httproute.POST(applicationCheckerAccess))
+	mux.Handle("/api/v1/registrations/{id}/candidates/{candidate}/resolve", h.handleResolve, httproute.POST(applicationCheckerAccess))
+	mux.Handle("/api/v1/registrations/{id}/selections/evaluate", h.handleEvaluateApplication, httproute.POST(applicationOwnerOrStaffAccess))
+	mux.Handle("/api/v1/taxpayers/{tin}", h.handleLookup, httproute.GET(partyStaffAccess))
+	mux.Handle("/api/v1/taxpayers/{tin}/tax-types", h.handleTaxTypes, httproute.GET(partyOwnerOrStaffAccess), httproute.POST(partyOwnerOrMakerAccess))
+	mux.Handle("/api/v1/taxpayers/{tin}/tax-types/evaluate", h.handleEvaluateTaxChoices, httproute.POST(partyOwnerOrStaffAccess))
+	mux.Handle("/api/v1/taxpayers/{tin}/segmentation", h.handleSegmentation, httproute.GET(partyStaffAccess))
+	mux.Handle("/api/v1/taxpayers/{tin}/segmentation/{revision}", h.handleSegmentationRevision, httproute.GET(partyStaffAccess))
+	mux.Handle("/api/v1/taxpayers/{tin}/status", h.handleTaxpayerStatus, httproute.GET(partyOwnerOrStaffAccess))
+	mux.Handle("/api/v1/taxpayers/{tin}/status-requests", h.handleTaxpayerStatusRequests, httproute.GET(partyOwnerOrStaffAccess), httproute.POST(partyMakerAccess))
+	mux.Handle("/api/v1/taxpayers/{tin}/status-requests/{request}/approve", h.handleTaxpayerStatusApprove, httproute.POST(partyCheckerAccess))
+	mux.Handle("/api/v1/taxpayers/{tin}/status-requests/{request}/reject", h.handleTaxpayerStatusReject, httproute.POST(partyCheckerAccess))
+	mux.Handle("/api/v1/taxpayers/{tin}/permissions", h.handleEffectivePermissions, httproute.GET(partyOwnerOrStaffAccess))
+	mux.Handle("/api/v1/taxpayers/{tin}/effective-permissions", h.handleEffectivePermissions, httproute.GET(partyOwnerOrStaffAccess))
+	mux.Handle("/api/v1/taxpayer-status-requests/{request}/approve", h.handleTaxpayerStatusApprove, httproute.POST(partyCheckerAccess))
+	mux.Handle("/api/v1/taxpayer-status-requests/{request}/reject", h.handleTaxpayerStatusReject, httproute.POST(partyCheckerAccess))
+	mux.Handle("/api/v1/parent-status-requests/{request}/approve", h.handleTaxpayerStatusApprove, httproute.POST(partyCheckerAccess))
+	mux.Handle("/api/v1/parent-status-requests/{request}/reject", h.handleTaxpayerStatusReject, httproute.POST(partyCheckerAccess))
+	mux.Handle("/api/v1/taxpayers/{tin}/tax-types/membership", h.handleMembership, httproute.GET(partyOwnerOrStaffAccess))
+	mux.Handle("/api/v1/taxpayers/{tin}/membership", h.handleMembership, httproute.GET(partyOwnerOrStaffAccess))
+	mux.Handle("/api/v1/taxpayers/{tin}/memberships", h.handleMembership, httproute.GET(partyOwnerOrStaffAccess))
+	mux.Handle("/api/v1/taxpayers/{tin}/memberships/{date}", h.handleMembership, httproute.GET(partyOwnerOrStaffAccess))
+	for _, path := range []string{
+		"/api/v1/taxpayers/{tin}/tax-types/{reference}",
+		"/api/v1/type-registrations/{reference}",
+	} {
+		mux.Handle(path+"/approve", h.handleTypeApprove, httproute.POST(partyCheckerAccess))
+		mux.Handle(path+"/reject", h.handleTypeReject, httproute.POST(partyCheckerAccess))
+		mux.Handle(path+"/withdraw", h.handleTypeWithdraw, httproute.POST(partyOwnerOrMakerAccess))
+		mux.Handle(path+"/cancel", h.handleTypeWithdraw, httproute.POST(partyOwnerOrMakerAccess))
+		mux.Handle(path+"/activate", h.handleTypeActivate, httproute.POST(typeActivateAccess))
+		mux.Handle(path+"/status-requests", h.handleTypeStatusPropose, httproute.POST(partyMakerAccess))
+		mux.Handle(path+"/status-requests/{request}/approve", h.handleTypeStatusApprove, httproute.POST(partyCheckerAccess))
+		mux.Handle(path+"/status-requests/{request}/reject", h.handleTypeStatusReject, httproute.POST(partyCheckerAccess))
+	}
+	mux.Handle("/api/v1/type-status-requests/{request}/approve", h.handleTypeStatusApprove, httproute.POST(partyCheckerAccess))
+	mux.Handle("/api/v1/type-status-requests/{request}/reject", h.handleTypeStatusReject, httproute.POST(partyCheckerAccess))
 	for _, path := range []string{
 		"/api/v1/due-work", "/api/v1/due-work/run", "/api/v1/due-work/complete",
 		"/api/v1/registrations/due-work", "/api/v1/registrations/due-work/run", "/api/v1/registrations/due",
@@ -81,17 +206,19 @@ func NewHandler(svc *Service) http.Handler {
 		"/api/v1/daily-run", "/api/v1/daily-run/run", "/api/v1/daily-work", "/api/v1/daily-work/run",
 		"/api/v1/scheduler/run",
 	} {
-		mux.HandleFunc(path, h.handleDueWork)
+		mux.Handle(path, h.handleDueWork, httproute.POST(dueWorkAccess))
 	}
-	mux.HandleFunc("/api/v1/trader-enquiries", h.handleTraderEnquiry)
-	mux.HandleFunc("/api/v1/trader-enquiries/{recipient}/{tin}", h.handleTraderEnquiry)
-	mux.HandleFunc("/api/v1/enquiries", h.handleTraderEnquiry)
-	mux.HandleFunc("/api/v1/enquiries/{recipient}/{tin}", h.handleTraderEnquiry)
-	mux.HandleFunc("/api/v1/taxpayers/{tin}/enquiries/{recipient}", h.handleTraderEnquiry)
-	mux.HandleFunc("/api/v1/taxpayers/{tin}/enquiry/{recipient}", h.handleTraderEnquiry)
-	mux.HandleFunc("/api/v1/profile", h.handleProfile)
-	mux.HandleFunc("/", h.handleNotFound)
-	return idempotency.New(svc.store).WithReplayRefresh(h.refreshPass).Handler(mux)
+	for _, path := range []string{
+		"/api/v1/trader-enquiries", "/api/v1/trader-enquiries/{recipient}/{tin}",
+		"/api/v1/enquiries", "/api/v1/enquiries/{recipient}/{tin}",
+		"/api/v1/taxpayers/{tin}/enquiries/{recipient}", "/api/v1/taxpayers/{tin}/enquiry/{recipient}",
+	} {
+		mux.Handle(path, h.handleTraderEnquiry, httproute.GET(anyPrincipalAccess))
+	}
+	mux.Handle("/api/v1/profile", h.handleProfile, httproute.GET(selfProfileAccess))
+	mux.HandleUnattended("/", h.handleNotFound)
+	wrapped := idempotency.New(svc.store).WithReplayRefresh(h.refreshPass).Handler(mux)
+	return httproute.Wrap(wrapped, mux.Routes())
 }
 
 func (h handler) refreshPass(ctx context.Context, body []byte) ([]byte, error) {

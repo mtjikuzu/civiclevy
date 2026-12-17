@@ -7,6 +7,7 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/httproute"
 	"github.com/mtjikuzu/civiclevy/internal/idempotency"
 )
 
@@ -14,17 +15,51 @@ type handler struct {
 	svc *Service
 }
 
+const (
+	accessNone          = "none"
+	accessRoleApplicant = string(auth.RoleApplicant)
+	accessRoleMaker     = string(auth.RoleMaker)
+	accessRoleChecker   = string(auth.RoleChecker)
+	accessRoleAuditor   = string(auth.RoleAuditor)
+)
+
+var (
+	createDraftAccess = httproute.Access{
+		Roles:             []string{accessRoleApplicant, accessRoleMaker},
+		Ownership:         accessNone,
+		Office:            "maker_active_office",
+		RequiresPrincipal: true,
+		Description:       "An applicant creates a self-service draft owned by its principal ID. A maker creates an assisted draft with no owner in its active, pack-configured office. Other roles are refused with 403.",
+	}
+	readDraftAccess = httproute.Access{
+		Roles:             []string{accessRoleApplicant, accessRoleMaker, accessRoleChecker, accessRoleAuditor},
+		Ownership:         "owner_or_staff_same_office",
+		Office:            "draft_serving_office",
+		RequiresPrincipal: true,
+		Description:       "The draft owner, or a maker, checker or auditor whose active office is in scope and matches the draft's serving office. Another applicant receives 404; other roles receive 403.",
+	}
+	writeDraftAccess = httproute.Access{
+		Roles:             []string{accessRoleApplicant, accessRoleMaker},
+		Ownership:         "owner_or_maker_same_office",
+		Office:            "draft_serving_office",
+		RequiresPrincipal: true,
+		Description:       "The draft owner, or a maker whose active office is in scope and matches the draft's serving office. A conversion draft is owner-only. Another applicant receives 404; other roles receive 403.",
+	}
+)
+
 // NewHandler returns the HTTP handler for party draft routes. Mutating
 // requests pass through the shared idempotency middleware so retry receipts
 // are stored and replayed by the existing package.
 func NewHandler(svc *Service) http.Handler {
 	h := handler{svc: svc}
-	mux := http.NewServeMux()
-	mux.HandleFunc("/api/v1/parties/drafts", h.handleCollection)
-	mux.HandleFunc("/api/v1/parties/drafts/{id}", h.handleDraft)
-	mux.HandleFunc("/api/v1/parties/drafts/{id}/completeness", h.handleCompleteness)
-	mux.HandleFunc("/", h.handleNotFound)
-	return idempotency.New(svc.store).Handler(mux)
+	mux := httproute.NewMux()
+	mux.Handle("/api/v1/parties/drafts", h.handleCollection, httproute.POST(createDraftAccess))
+	mux.Handle("/api/v1/parties/drafts/{id}", h.handleDraft,
+		httproute.GET(readDraftAccess), httproute.PUT(writeDraftAccess))
+	mux.Handle("/api/v1/parties/drafts/{id}/completeness", h.handleCompleteness, httproute.GET(readDraftAccess))
+	mux.HandleUnattended("/", h.handleNotFound)
+	wrapped := idempotency.New(svc.store).Handler(mux)
+	return httproute.Wrap(wrapped, mux.Routes())
 }
 
 func (h handler) handleCollection(w http.ResponseWriter, r *http.Request) {

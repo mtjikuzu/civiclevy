@@ -16,6 +16,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	apidocs "github.com/mtjikuzu/civiclevy/api"
 	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
@@ -28,6 +29,10 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/taxpayer"
 )
+
+// Keep the embedded OpenAPI description and readable guide linked into the
+// service binary without adding a business endpoint.
+var _, _ = apidocs.OpenAPI, apidocs.Guide
 
 func main() {
 	os.Exit(start(context.Background(), os.Getenv, os.Stdout))

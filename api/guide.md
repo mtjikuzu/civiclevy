@@ -1,0 +1,530 @@
+# CivicLevy API guide
+
+This is the readable API reference for CivicLevy, the taxpayer registry and tax
+administration core. It describes the same API as the machine-readable OpenAPI
+3.1 document [`openapi.yaml`](./openapi.yaml) in this folder. Where prose and
+code disagree, the code is authoritative; `openapi.yaml` is checked against the
+running router, Go DTOs and status constants by automated drift tests.
+
+Every name, identifier, email address, token, date and reference in this guide
+is synthetic and illustrative. Nothing here is a real person, real taxpayer, real
+credential or production secret.
+
+## Running the documented surface
+
+The service is one Go binary backed by PostgreSQL. Business routes are mounted
+behind one authentication middleware, one request-id middleware and one panic
+recoverer. The public `/healthz` and `/readyz` probes are operational endpoints,
+not business operations, and are deliberately excluded from the API reference.
+
+For local evaluation, synthetic authentication can be enabled:
+
+```sh
+DATABASE_URL="postgres:///civiclevy?host=/var/run/postgresql" \
+CIVICLEVY_ADDR=":8080" \
+CIVICLEVY_SYNTHETIC_PRINCIPALS=enabled \
+go run ./cmd/civiclevy
+```
+
+With `CIVICLEVY_SYNTHETIC_PRINCIPALS=enabled`, the service maps trusted opaque
+synthetic tokens in the `X-Synthetic-Principal` request header to principals.
+When the switch is absent or has any other value, every business route answers
+`401`. Callers never supply roles or offices themselves; unknown or missing
+tokens answer `401`. A token whose active office is not assigned inside its
+allowed offices answers `403`.
+
+These are the synthetic tokens and identities the local demo resolver exposes
+(all are fictional fixtures, not credentials):
+
+| Token | Principal ID | Roles | Office | Offices |
+| --- | --- | --- | --- | --- |
+| applicant-1 | principal-applicant-1 | applicant | - | - |
+| applicant-2 | principal-applicant-2 | applicant | - | - |
+| maker-a | principal-maker-a | maker | A | A |
+| maker-b | principal-maker-b | maker | B | B |
+| checker-a | principal-checker-a | checker | A | A |
+| auditor-a | principal-auditor-a | auditor | A | A |
+| service | principal-service | service | A | A |
+| maker-unassigned | principal-maker-unassigned | maker | C | A |
+
+`maker-unassigned` demonstrates the office check: its active office `C` is not
+inside its allowed offices `A`, so the middleware answers `403`. Health and
+readiness remain public and ignore the header.
+
+Every response echoes a safe `X-Request-Id` header. If the caller supplies a
+safe value of up to 128 letters, digits, `-`, `_` or `.`, it is echoed; otherwise
+the service generates one. The same value appears as `instance` in problem
+bodies and as `correlation_reference` on history entries.
+
+## Access model
+
+All business routes require a principal resolved by the shared authentication
+middleware; a principal without an assigned active office in scope receives
+`403`. Above that, each operation enforces a domain policy recorded in the
+OpenAPI `x-access-policy` extension:
+
+- **Applicant** (`applicant`): creates self-service drafts owned by its
+  principal ID, reads and revises its own applications, and presents or
+  converts its own pass. It never sees other applicants' records; non-owned
+  lookups normally answer `404` to avoid disclosing existence.
+- **Maker** (`maker`): creates assisted drafts and acts only in its active,
+  pack-configured office; it can request pass revocation, propose taxpayer or
+  type status changes, and raise tax type requests for a party in that office.
+- **Checker** (`checker`): decides submitted, held or proposed work only in the
+  matching serving office and only when not a contributor to the work
+  (separation of duties enforced in the service and in the database). The
+  review queue lists the checker's own office.
+- **Auditor** (`auditor`): reads the timeline scoped to its active office;
+  target filters must match that office.
+- **Service** (`service`): runs daily due work and completes due type
+  activations.
+- **Owner or staff**: ordinary reads of drafts, applications, profiles, tax
+  type memberships, segmentation, status and effective permissions allow the
+  owner as well as a maker, checker or auditor in the serving office. Tax type
+  requests, withdrawals and application writes allow the owner or a maker in
+  that office. Pass use and conversion are owner-only.
+
+## Payload shapes
+
+- A **Profile** carries identity document (`card` or `passport` with issuing
+  jurisdiction and optional date-only expiry), synthetic evidence reference,
+  addresses (`physical` and optional `postal`), contact, residence status and
+  country, economic activity, sector, optional money string fields, employee
+  count and trade intent. Money is an exact decimal string with at most 14
+  whole digits and the pack's fractional digits (2 in the reference pack).
+  Profile validation returns 422 problems with JSON Pointer field issues.
+- An **Application** returns its reference, kind, purpose (`full`, `light`,
+  `profile_amendment` or `conversion`), state, revision, owner, source, maker,
+  office, pinned `pack_version`, lineage, `holds`, profile, selections,
+  eligibility, timestamps, history, decisions and (for scoped staff)
+  `candidates`, plus `pass`, `taxpayer`, `risk`, `risk_delivery` and
+  `type_registrations` when those bindings exist. Hold reason codes include
+  `possible_match`, `possible_match_confirmed`, `checks_pending` and provider
+  verification pending/exhausted codes such as `civil_verification_pending`.
+- A **Draft** carries the same reference, kind, purpose, revision, ownership,
+  source, maker, office, pack version, profile, selections and history with
+  state `draft`. A completeness result lists `missing` and `invalid` issues
+  with pointers, reasons and safe details.
+- A **TypeRegistration** carries its reference, taxpayer, type code, state,
+  requested start date, requester, request time, voluntary flag, pack version,
+  revision and effective `effective_start`/`effective_end` date-only days when
+  activated (plus VAT filing frequency and first period start). Dated
+  membership and effective-permission reads derive the state as of the
+  requested date from append-only history.
+- A **TaxpayerStatusView** shows the parent status, revision, dated effective
+  permissions, reasoned status requests, history, activity dates, inactive
+  days and outstanding local requests that block deregistration. A
+  **TimelinePage** shows business changes with keyset pagination;
+  **ProgressView** is the applicant-safe projection omitting actor, office and
+  internal detail. Every error is the RFC 9457 problem shape above.
+
+## Dates, timestamps, revisions and retries
+
+- **Date-only fields** are documented with `format: date` and use
+  `YYYY-MM-DD` UTC calendar days with no time zone offset. `validFrom` through
+  `validUntil` are inclusive pack validity days. A trading pass is valid from
+  its inclusive `starts` day through the day before its exclusive `ends` day.
+  Effective intervals use inclusive `effective_start` and exclusive
+  `effective_end`. Audit timeline `from` is inclusive and `to` is exclusive;
+  both accept a date-only day or an RFC 3339 instant.
+- **Instants** are documented with `format: date-time` and are RFC 3339
+  timestamps in UTC (for example `2026-12-15T12:00:00Z`).
+- **Expected revision**: mutating application, draft, pass, type and status
+  operations carry an integer `revision`. The caller sends the current expected
+  revision; a mismatch answers `409` with the problem envelope. A new draft or
+  application revision increments the revision as documented on each operation.
+- **Retries**: POST and PUT operations on the party and registration surfaces
+  accept an optional `Idempotency-Key` header. The key is scoped to the
+  authenticated principal and to the request's method, path, query and body.
+  Repeating the same key and content returns the stored response without
+  running the command again. Reusing a key with different content answers
+  `409`. A reservation still in progress answers `409` with
+  `Retry-After: 1`. A `5xx` response deletes the reservation. GET and HEAD are
+  safe and repeatable. Decision POSTs without an idempotency key are not
+  repeatable after success: retrying with the old revision returns `409`.
+- **Errors**: every non-2xx response is `application/problem+json` (RFC 9457)
+  with `type`, `title`, `status`, optional `detail`, `instance` (request id)
+  and, for validation failures, `errors` entries carrying a JSON Pointer
+  `pointer`, stable machine `reason` and safe `detail`. Domain codes map to
+  `bad_request` 400, `unauthorized` 401, `forbidden` 403, `not_found` 404,
+  `conflict` 409, `invalid` 422 and `unavailable` 503. Malformed JSON, unknown
+  fields or multiple JSON values are 400; a body over 1 MiB is 413; panics
+  become a safe 500. Example validation problem:
+
+```json
+{
+  "type": "about:blank",
+  "title": "Unprocessable Entity",
+  "status": 422,
+  "detail": "validation failed",
+  "instance": "req-example-1",
+  "errors": [
+    {
+      "pointer": "/profile/birth_date",
+      "reason": "future_date",
+      "detail": "must not be in the future"
+    }
+  ]
+}
+```
+
+## Operations
+
+Each row below matches one operation in `openapi.yaml` (method, path template and
+operationId). Path parameters use `{name}`. The OpenAPI document also records
+each operation's `x-access-policy` roles, ownership, office scoping,
+separation-of-duties rule, request/response schemas and synthetic examples.
+
+| Method | Path | operationId |
+| --- | --- | --- |
+| GET | `/api/v1/pack` | `get_api_v1_pack` |
+| HEAD | `/api/v1/pack` | `head_api_v1_pack` |
+| POST | `/api/v1/parties/drafts` | `post_api_v1_parties_drafts` |
+| GET | `/api/v1/parties/drafts/{id}` | `get_api_v1_parties_drafts_id` |
+| PUT | `/api/v1/parties/drafts/{id}` | `put_api_v1_parties_drafts_id` |
+| GET | `/api/v1/parties/drafts/{id}/completeness` | `get_api_v1_parties_drafts_id_completeness` |
+| GET | `/api/v1/audit/timeline` | `get_api_v1_audit_timeline` |
+| GET | `/api/v1/audit/progress` | `get_api_v1_audit_progress` |
+| POST | `/api/v1/registrations/light` | `post_api_v1_registrations_light` |
+| GET | `/api/v1/registrations/{id}` | `get_api_v1_registrations_id` |
+| GET | `/api/v1/registrations/review-queue` | `get_api_v1_registrations_review_queue` |
+| POST | `/api/v1/registrations/{id}/submit` | `post_api_v1_registrations_id_submit` |
+| POST | `/api/v1/registrations/{id}/withdraw` | `post_api_v1_registrations_id_withdraw` |
+| POST | `/api/v1/registrations/{id}/return` | `post_api_v1_registrations_id_return` |
+| POST | `/api/v1/registrations/{id}/reject` | `post_api_v1_registrations_id_reject` |
+| POST | `/api/v1/registrations/{id}/revise` | `post_api_v1_registrations_id_revise` |
+| POST | `/api/v1/registrations/{id}/approve` | `post_api_v1_registrations_id_approve` |
+| POST | `/api/v1/registrations/{id}/candidates/{candidate}/resolve` | `post_api_v1_registrations_id_candidates_candidate_resolve` |
+| POST | `/api/v1/registrations/{id}/selections/evaluate` | `post_api_v1_registrations_id_selections_evaluate` |
+| POST | `/api/v1/registrations/{id}/pass/convert` | `post_api_v1_registrations_id_pass_convert` |
+| POST | `/api/v1/registrations/{id}/pass/use` | `post_api_v1_registrations_id_pass_use` |
+| POST | `/api/v1/registrations/{id}/pass/revocation` | `post_api_v1_registrations_id_pass_revocation` |
+| POST | `/api/v1/registrations/{id}/pass/revocation/approve` | `post_api_v1_registrations_id_pass_revocation_approve` |
+| GET | `/api/v1/taxpayers/{tin}` | `get_api_v1_taxpayers_tin` |
+| GET | `/api/v1/taxpayers/{tin}/tax-types` | `get_api_v1_taxpayers_tin_tax_types` |
+| POST | `/api/v1/taxpayers/{tin}/tax-types` | `post_api_v1_taxpayers_tin_tax_types` |
+| POST | `/api/v1/taxpayers/{tin}/tax-types/evaluate` | `post_api_v1_taxpayers_tin_tax_types_evaluate` |
+| GET | `/api/v1/taxpayers/{tin}/tax-types/membership` | `get_api_v1_taxpayers_tin_tax_types_membership` |
+| GET | `/api/v1/taxpayers/{tin}/membership` | `get_api_v1_taxpayers_tin_membership` |
+| GET | `/api/v1/taxpayers/{tin}/memberships` | `get_api_v1_taxpayers_tin_memberships` |
+| GET | `/api/v1/taxpayers/{tin}/memberships/{date}` | `get_api_v1_taxpayers_tin_memberships_date` |
+| GET | `/api/v1/taxpayers/{tin}/segmentation` | `get_api_v1_taxpayers_tin_segmentation` |
+| GET | `/api/v1/taxpayers/{tin}/segmentation/{revision}` | `get_api_v1_taxpayers_tin_segmentation_revision` |
+| GET | `/api/v1/taxpayers/{tin}/status` | `get_api_v1_taxpayers_tin_status` |
+| GET | `/api/v1/taxpayers/{tin}/status-requests` | `get_api_v1_taxpayers_tin_status_requests` |
+| POST | `/api/v1/taxpayers/{tin}/status-requests` | `post_api_v1_taxpayers_tin_status_requests` |
+| POST | `/api/v1/taxpayers/{tin}/status-requests/{request}/approve` | `post_api_v1_taxpayers_tin_status_requests_request_approve` |
+| POST | `/api/v1/taxpayers/{tin}/status-requests/{request}/reject` | `post_api_v1_taxpayers_tin_status_requests_request_reject` |
+| GET | `/api/v1/taxpayers/{tin}/permissions` | `get_api_v1_taxpayers_tin_permissions` |
+| GET | `/api/v1/taxpayers/{tin}/effective-permissions` | `get_api_v1_taxpayers_tin_effective_permissions` |
+| POST | `/api/v1/taxpayer-status-requests/{request}/approve` | `post_api_v1_taxpayer_status_requests_request_approve` |
+| POST | `/api/v1/taxpayer-status-requests/{request}/reject` | `post_api_v1_taxpayer_status_requests_request_reject` |
+| POST | `/api/v1/parent-status-requests/{request}/approve` | `post_api_v1_parent_status_requests_request_approve` |
+| POST | `/api/v1/parent-status-requests/{request}/reject` | `post_api_v1_parent_status_requests_request_reject` |
+| POST | `/api/v1/taxpayers/{tin}/tax-types/{reference}/approve` | `post_api_v1_taxpayers_tin_tax_types_reference_approve` |
+| POST | `/api/v1/taxpayers/{tin}/tax-types/{reference}/reject` | `post_api_v1_taxpayers_tin_tax_types_reference_reject` |
+| POST | `/api/v1/taxpayers/{tin}/tax-types/{reference}/withdraw` | `post_api_v1_taxpayers_tin_tax_types_reference_withdraw` |
+| POST | `/api/v1/taxpayers/{tin}/tax-types/{reference}/cancel` | `post_api_v1_taxpayers_tin_tax_types_reference_cancel` |
+| POST | `/api/v1/taxpayers/{tin}/tax-types/{reference}/activate` | `post_api_v1_taxpayers_tin_tax_types_reference_activate` |
+| POST | `/api/v1/taxpayers/{tin}/tax-types/{reference}/status-requests` | `post_api_v1_taxpayers_tin_tax_types_reference_status_requests` |
+| POST | `/api/v1/taxpayers/{tin}/tax-types/{reference}/status-requests/{request}/approve` | `post_api_v1_taxpayers_tin_tax_types_reference_status_requests_request_approve` |
+| POST | `/api/v1/taxpayers/{tin}/tax-types/{reference}/status-requests/{request}/reject` | `post_api_v1_taxpayers_tin_tax_types_reference_status_requests_request_reject` |
+| POST | `/api/v1/type-registrations/{reference}/approve` | `post_api_v1_type_registrations_reference_approve` |
+| POST | `/api/v1/type-registrations/{reference}/reject` | `post_api_v1_type_registrations_reference_reject` |
+| POST | `/api/v1/type-registrations/{reference}/withdraw` | `post_api_v1_type_registrations_reference_withdraw` |
+| POST | `/api/v1/type-registrations/{reference}/cancel` | `post_api_v1_type_registrations_reference_cancel` |
+| POST | `/api/v1/type-registrations/{reference}/activate` | `post_api_v1_type_registrations_reference_activate` |
+| POST | `/api/v1/type-registrations/{reference}/status-requests` | `post_api_v1_type_registrations_reference_status_requests` |
+| POST | `/api/v1/type-registrations/{reference}/status-requests/{request}/approve` | `post_api_v1_type_registrations_reference_status_requests_request_approve` |
+| POST | `/api/v1/type-registrations/{reference}/status-requests/{request}/reject` | `post_api_v1_type_registrations_reference_status_requests_request_reject` |
+| POST | `/api/v1/type-status-requests/{request}/approve` | `post_api_v1_type_status_requests_request_approve` |
+| POST | `/api/v1/type-status-requests/{request}/reject` | `post_api_v1_type_status_requests_request_reject` |
+| POST | `/api/v1/due-work` | `post_api_v1_due_work` |
+| POST | `/api/v1/due-work/run` | `post_api_v1_due_work_run` |
+| POST | `/api/v1/due-work/complete` | `post_api_v1_due_work_complete` |
+| POST | `/api/v1/registrations/due-work` | `post_api_v1_registrations_due_work` |
+| POST | `/api/v1/registrations/due-work/run` | `post_api_v1_registrations_due_work_run` |
+| POST | `/api/v1/registrations/due` | `post_api_v1_registrations_due` |
+| POST | `/api/v1/taxpayers/due-work` | `post_api_v1_taxpayers_due_work` |
+| POST | `/api/v1/taxpayers/due-work/run` | `post_api_v1_taxpayers_due_work_run` |
+| POST | `/api/v1/taxpayers/due` | `post_api_v1_taxpayers_due` |
+| POST | `/api/v1/daily-run` | `post_api_v1_daily_run` |
+| POST | `/api/v1/daily-run/run` | `post_api_v1_daily_run_run` |
+| POST | `/api/v1/daily-work` | `post_api_v1_daily_work` |
+| POST | `/api/v1/daily-work/run` | `post_api_v1_daily_work_run` |
+| POST | `/api/v1/scheduler/run` | `post_api_v1_scheduler_run` |
+| GET | `/api/v1/trader-enquiries` | `get_api_v1_trader_enquiries` |
+| GET | `/api/v1/trader-enquiries/{recipient}/{tin}` | `get_api_v1_trader_enquiries_recipient_tin` |
+| GET | `/api/v1/enquiries` | `get_api_v1_enquiries` |
+| GET | `/api/v1/enquiries/{recipient}/{tin}` | `get_api_v1_enquiries_recipient_tin` |
+| GET | `/api/v1/taxpayers/{tin}/enquiries/{recipient}` | `get_api_v1_taxpayers_tin_enquiries_recipient` |
+| GET | `/api/v1/taxpayers/{tin}/enquiry/{recipient}` | `get_api_v1_taxpayers_tin_enquiry_recipient` |
+| GET | `/api/v1/profile` | `get_api_v1_profile` |
+
+Operation families:
+
+- **Pack**: `GET/HEAD /api/v1/pack` returns the safe public choices of the active
+  country pack (edition, validity days, languages, party kinds, residence
+  statuses, legal forms, sectors, document kinds and enabled tax types). It is
+  still mounted behind authentication, despite being public self-service data.
+- **Party drafts**: `POST /api/v1/parties/drafts` captures a draft owned by an
+  applicant or assisted by a maker in its active office. `GET` and `PUT` read or
+  revise a draft with optimistic revision matching; `GET .../completeness`
+  lists missing/invalid fields without issuing an identity. Money fields in
+  profiles are exact decimal strings, never floats.
+- **Registration**: a draft application is submitted at
+  `POST /api/v1/registrations/{id}/submit`. Completeness, pack edition, identity
+  reservation, possible-match screening and verification checks run in one
+  transaction. The submitted state is `submitted`, or `held` with `holds` such
+  as `possible_match`, `possible_match_confirmed`, `checks_pending` or a
+  provider hold. An independent checker resolves candidates at
+  `.../candidates/{candidate}/resolve`, returns (`/return`), rejects (`/reject`)
+  or approves (`/approve`); separation of duties forbids any contributor from
+  deciding. Owners or same-office makers withdraw (`/withdraw`) and revise
+  (`/revise`). `GET /api/v1/registrations/{id}` is owner-or-scoped-staff;
+  `GET /api/v1/registrations/review-queue` lists the checker's own office.
+  Application states are `draft`, `submitted`, `held`, `returned`, `rejected`,
+  `approved`, `completed` and `cancelled`.
+- **Trading passes**: `POST /api/v1/registrations/light` creates and submits a
+  customs-only application for `pass_reason` `non_resident` or
+  `occasional_trade`; it refuses domestic selections. Approval issues a `TEMP`
+  identifier valid for the pack pass window (30 UTC calendar days including the
+  issue day; `starts` inclusive, `ends` exclusive). The owner records
+  presentations at `/pass/use`; a maker requests revocation at
+  `/pass/revocation`; an independent checker approves revocation at
+  `/pass/revocation/approve`. The owner converts a live or expired pass at
+  `/pass/convert` (same party, kind and identity/evidence; the current pass
+  revision is supplied). Conversion is a separate application for independent
+  review; conversion approval assigns the permanent TIN to the existing party
+  and retires the pass (state `converted`). Pass states are `live`, `expired`,
+  `revoked`, `converted` and `not_started`.
+- **Taxpayer and tax types**: `GET /api/v1/taxpayers/{tin}` is scoped staff
+  lookup in the party's serving office. Tax type requests are created by the
+  owner or a same-office maker (`POST /api/v1/taxpayers/{tin}/tax-types`) or
+  carried from onboarding selections on full completion; each pending type
+  request is approved or rejected by an independent checker, activated when due
+  (service principal or independent checker), or withdrawn/cancelled by the
+  owner or same-office maker. Dated membership reads (`/memberships`,
+  `/memberships/{date}` and aliases) return only active memberships whose
+  inclusive/exclusive effective interval covers the date-only day. Segmentation
+  reads expose the immutable decision and its preserved history to scoped staff
+  in the party's serving office. Type states are `pending`, `approved`,
+  `rejected`, `active`, `suspended`, `closed`, `cancelled`; proposal states are
+  `suspended`, `active` (reactivate), `closed`, `cancelled`.
+- **Taxpayer status**: a maker proposes a reasoned parent status change at
+  `POST /api/v1/taxpayers/{tin}/status-requests`; an independent checker
+  approves or rejects it. Parent states are `active`, `dormant`, `suspended`,
+  `deregistered`, `deceased`; proposals may target `suspended`, `deregistered`,
+  `deceased`, or reactivation `active`. Reactivation and terminal proposals
+  require a supporting reference and event date not in the future. Effective
+  permissions (`/effective-permissions` and `/permissions`) combine parent and
+  type histories and current eligibility, so neither history grants alone.
+- **Due work**: the 14 POST aliases (`/api/v1/due-work` and its alias paths)
+  run the same repeatable daily pipeline for an optional date-only day: expire
+  passes, activate due type registrations, then check dormancy (365 inactive
+  days in the reference pack). A service principal, valid maker or checker may
+  run it. The result reports counts, activated registrations, dormant
+  transitions, exceptions and the deterministic work order.
+- **Trader enquiries**: `GET /api/v1/trader-enquiries` and aliases answer a
+  recipient-shaped enquiry for a TIN or pass identifier. Recipients in the
+  reference pack are `customs` and `single_window` (`single-window` alias).
+  Eligibility is evaluated before fields are projected; only fields granted to
+  the recipient are returned. Outcomes are `eligible`, `restricted`,
+  `review_required` (and the constant `not_found`); restriction reasons include
+  `expired_pass`, `pass_revoked`, `pass_converted`, `pass_not_started`,
+  `pass_unusable`, `suspended_parent`, `parent_dormant`, `parent_inactive` and
+  `missing_customs_membership`.
+- **Audit**: `GET /api/v1/audit/timeline` is auditor-only, scoped to the
+  auditor's active office, keyset-paginated (`limit` default 50, capped 200) and
+  excludes access/refusal evidence. `GET /api/v1/audit/progress` is the
+  applicant-safe projection for one target, available to its owner or
+  same-office staff.
+- **Profile**: `GET /api/v1/profile` reads the completed party owned by the
+  signed-in principal ID.
+
+## Walkthrough
+
+This walkthrough is self-contained: it uses only the endpoints in the table
+above, the synthetic headless tokens from the table above, and synthetic values
+printed here. Values returned by earlier steps are referenced as
+`{step1_reference}` (the draft `reference` returned in step 1),
+`{step3_reference}` (the draft `reference` returned in step 3) and
+`{step5_candidate}` (the first `candidate_reference` in `candidates` returned in
+step 5). Start the service with `CIVICLEVY_SYNTHETIC_PRINCIPALS=enabled` as
+shown earlier.
+
+Step 1 registers a first, unrelated-looking full application for Ada Lovelace
+(card `000000001`) so that a later application with the same official name is
+screened as a possible match. `POST /api/v1/parties/drafts` returns `201` with a
+draft whose `reference` is used as `{step1_reference}`:
+
+```http
+POST /api/v1/parties/drafts
+X-Synthetic-Principal: applicant-1
+Content-Type: application/json
+Idempotency-Key: walkthrough-draft-first
+
+{
+  "kind": "individual",
+  "purpose": "full",
+  "profile": {
+    "given_names": "Ada",
+    "family_name": "Lovelace",
+    "birth_date": "1990-01-01",
+    "residence_status": "resident",
+    "residence_country": "HOME",
+    "identity": {
+      "document_kind": "card",
+      "issuing_country": "HOME",
+      "document_number": "000000001"
+    },
+    "evidence": { "reference": "PROOF12345" },
+    "addresses": [
+      {
+        "use": "physical",
+        "first_line": "1 Main St",
+        "locality": "Town",
+        "region": "NORTH",
+        "postal_code": "12345",
+        "country": "HOME"
+      }
+    ],
+    "contact": { "email": "ada@example.com", "phone": "+12345678" },
+    "economic_activity": true,
+    "primary_sector": "6201",
+    "annual_turnover": "100000.00",
+    "employee_count": 3,
+    "import_intent": false,
+    "export_intent": true,
+    "expected_refund": "0.00",
+    "bank_reference": "BANKREF12345"
+  }
+}
+```
+
+Step 2 submits that first draft. `POST /api/v1/registrations/{step1_reference}/submit`
+returns `200` with `state: "submitted"` (the pack's verification data matches the
+synthetic civil and bank values):
+
+```http
+POST /api/v1/registrations/{step1_reference}/submit
+X-Synthetic-Principal: applicant-1
+Content-Type: application/json
+Idempotency-Key: walkthrough-submit-first
+
+{
+  "revision": 1
+}
+```
+
+Step 3 registers the second application with the same official name but a
+different identity document (passport `AB123456` issued by `AWAY`, expiry
+date-only `2031-12-31`). The response is `201`; its `reference` is
+`{step3_reference}`:
+
+```http
+POST /api/v1/parties/drafts
+X-Synthetic-Principal: applicant-1
+Content-Type: application/json
+Idempotency-Key: walkthrough-draft-second
+
+{
+  "kind": "individual",
+  "purpose": "full",
+  "profile": {
+    "given_names": "Ada",
+    "family_name": "Lovelace",
+    "birth_date": "1990-01-01",
+    "residence_status": "resident",
+    "residence_country": "HOME",
+    "identity": {
+      "document_kind": "passport",
+      "issuing_country": "AWAY",
+      "document_number": "AB123456",
+      "document_expiry": "2031-12-31"
+    },
+    "evidence": { "reference": "PROOF12345" },
+    "addresses": [
+      {
+        "use": "physical",
+        "first_line": "1 Main St",
+        "locality": "Town",
+        "region": "NORTH",
+        "postal_code": "12345",
+        "country": "HOME"
+      }
+    ],
+    "contact": { "email": "ada@example.com", "phone": "+12345678" },
+    "economic_activity": true,
+    "primary_sector": "6201",
+    "annual_turnover": "100000.00",
+    "employee_count": 3,
+    "import_intent": false,
+    "export_intent": true,
+    "expected_refund": "0.00",
+    "bank_reference": "BANKREF12345"
+  }
+}
+```
+
+Step 4 submits the second draft. `POST /api/v1/registrations/{step3_reference}/submit`
+returns `200` with `state: "held"` and `holds: ["possible_match"]` because the
+name matches the first application's identity while the document differs:
+
+```http
+POST /api/v1/registrations/{step3_reference}/submit
+X-Synthetic-Principal: applicant-1
+Content-Type: application/json
+Idempotency-Key: walkthrough-submit-second
+
+{
+  "revision": 1
+}
+```
+
+Step 5 lets an independent checker in office A inspect the held application and
+obtain the candidate reference. `GET /api/v1/registrations/{step3_reference}`
+returns `200` with `candidates[0].candidate_reference` as
+`{step5_candidate}` (applicants do not see `candidates`; the checker token is
+required):
+
+```http
+GET /api/v1/registrations/{step3_reference}
+X-Synthetic-Principal: checker-a
+```
+
+Step 6 resolves the possible match as `distinct` with the expected revision 1.
+`POST /api/v1/registrations/{step3_reference}/candidates/{step5_candidate}/resolve`
+returns `200` with `state: "submitted"` and `holds: []`:
+
+```http
+POST /api/v1/registrations/{step3_reference}/candidates/{step5_candidate}/resolve
+X-Synthetic-Principal: checker-a
+Content-Type: application/json
+Idempotency-Key: walkthrough-resolve
+
+{
+  "revision": 1,
+  "resolution": "distinct",
+  "reason": "Different identity document and holder"
+}
+```
+
+Step 7 approves the submitted application. An independent checker in the
+application's serving office posts the expected revision;
+`POST /api/v1/registrations/{step3_reference}/approve` returns `200` with
+`state: "completed"`, a party reference, a `taxpayer` summary carrying the
+permanent TIN, history and decisions. The applicant and authorised staff can
+then read it at `GET /api/v1/registrations/{step3_reference}`, and the owner
+can read the bound profile at `GET /api/v1/profile`:
+
+```http
+POST /api/v1/registrations/{step3_reference}/approve
+X-Synthetic-Principal: checker-a
+Content-Type: application/json
+Idempotency-Key: walkthrough-approve
+
+{
+  "revision": 1
+}
+```
