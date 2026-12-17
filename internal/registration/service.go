@@ -272,6 +272,9 @@ func (s *Service) authorizeRead(actor auth.Principal, app Application) error {
 }
 
 func (s *Service) authorizeWrite(actor auth.Principal, app Application) error {
+	if app.Purpose == party.PurposeConversion && app.Owner != string(actor.ID) {
+		return domain.ErrNotFound
+	}
 	if app.Owner != "" && actor.ID == domain.PrincipalID(app.Owner) {
 		return nil
 	}
@@ -507,7 +510,7 @@ func (s *Service) validateSubmitRequest(app Application, req SubmitRequest, now 
 		return err
 	}
 	if len(app.Selections) > 0 {
-		if app.Purpose != purposeFull {
+		if !app.acceptsSelections() {
 			return refuse(app.Reference, app.Office, validationError(issueList{{
 				Pointer: selectionPointer, Reason: reasonNotAllowed, Detail: "type selections are only allowed on full registration",
 			}}))
@@ -595,6 +598,11 @@ func (s *Service) submitCore(ctx context.Context, tx pgx.Tx, actor auth.Principa
 
 func (s *Service) submissionGate(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, app Application, subject duplicate.Subject, today string) (string, []string, error) {
 	switch app.Purpose {
+	case party.PurposeConversion:
+		if err := s.validateConversion(ctx, tx, app, s.clock.Now()); err != nil {
+			return "", nil, err
+		}
+		return s.screenExistingParty(ctx, tx, actor, requestID, app, subject)
 	case PurposeProfileAmendment:
 		return s.amendmentSubmissionGate(ctx, tx, actor, requestID, app, subject, today)
 	case purposeLight:
@@ -630,6 +638,10 @@ func (s *Service) amendmentSubmissionGate(ctx context.Context, tx pgx.Tx, actor 
 	if err := s.recheckAmendmentSelections(ctx, tx, app, target, today); err != nil {
 		return "", nil, err
 	}
+	return s.screenExistingParty(ctx, tx, actor, requestID, app, subject)
+}
+
+func (s *Service) screenExistingParty(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, app Application, subject duplicate.Subject) (string, []string, error) {
 	lineage := app.Lineage
 	if lineage == "" {
 		lineage = app.Reference
@@ -962,7 +974,7 @@ func (s *Service) reviewCore(ctx context.Context, tx pgx.Tx, actor auth.Principa
 	if !ok {
 		return result{}, refuse(app.Reference, app.Office, ErrStateConflict)
 	}
-	if toState == StateRejected && app.Purpose != PurposeProfileAmendment {
+	if toState == StateRejected && !app.targetsExistingParty() {
 		if _, err := s.duplicate.RejectApplicationTx(ctx, tx, duplicate.TransitionCommand{
 			Application: app.Reference, Revision: app.Revision, Reason: reason,
 			Actor: actor.ID, Office: app.Office, RequestID: requestID,
@@ -1040,7 +1052,7 @@ func (s *Service) validateReviseRequest(app Application, req ReviseRequest, toda
 		choices = *req.Selections
 	}
 	if len(choices) > 0 {
-		if app.Purpose != purposeFull {
+		if !app.acceptsSelections() {
 			return "", party.Profile{}, nil, refuse(app.Reference, app.Office, validationError(issueList{{
 				Pointer: selectionPointer, Reason: reasonNotAllowed, Detail: "type selections are only allowed on full registration",
 			}}))
@@ -1163,7 +1175,7 @@ func (s *Service) approveCore(ctx context.Context, tx pgx.Tx, actor auth.Princip
 		Application: app.Reference, Revision: app.Revision, Lineage: app.Lineage,
 		Subject: subject, Actor: actor.ID, Office: app.Office, RequestID: requestID,
 	}
-	if app.Purpose == PurposeProfileAmendment {
+	if app.targetsExistingParty() {
 		approval.ExcludeParty = app.Party
 	}
 	check, err := s.duplicate.CheckApprovalTx(ctx, tx, approval)
@@ -1186,6 +1198,11 @@ func (s *Service) approveCore(ctx context.Context, tx pgx.Tx, actor auth.Princip
 
 func (s *Service) validateApprovalPurpose(ctx context.Context, tx pgx.Tx, app Application, now time.Time) error {
 	switch app.Purpose {
+	case party.PurposeConversion:
+		if err := s.validateEntryProfile(app, now); err != nil {
+			return err
+		}
+		return s.validateConversion(ctx, tx, app, now)
 	case PurposeProfileAmendment:
 		return s.validateAmendmentApproval(ctx, tx, app, now.Format(time.DateOnly))
 	case purposeLight:
@@ -1279,7 +1296,7 @@ func (s *Service) recheckAmendmentSelections(ctx context.Context, tx pgx.Tx, app
 }
 
 func (s *Service) onboardingTypeChoices(app Application, now time.Time) ([]countrypack.TaxChoice, error) {
-	if app.Purpose != purposeFull || len(app.Selections) == 0 {
+	if !app.acceptsSelections() || len(app.Selections) == 0 {
 		return nil, nil
 	}
 	normalized, _, issues := party.ValidateTaxChoices(app.Profile, app.Selections, s.pack, now.Format("2006-01-02"), true)
@@ -1326,27 +1343,13 @@ func (s *Service) completeApproval(ctx context.Context, tx pgx.Tx, app Applicati
 	if err != nil {
 		return result{}, err
 	}
-	partyRef := "party-" + strings.ToLower(rand.Text())
-	record := partyRecord{
-		Reference: partyRef, Application: app.Reference, Kind: app.Kind, Owner: app.Owner,
-		Office: app.Office, PackVersion: app.PackVersion, Revision: 1,
-		DisplayName: displayName(app.Kind, app.Profile), CreatedAt: now, UpdatedAt: now,
+	var taxpayer TINRecord
+	if app.Purpose == party.PurposeConversion {
+		taxpayer, err = s.convertIdentity(ctx, tx, app, actor, now, requestID)
+	} else {
+		taxpayer, err = s.createIdentity(ctx, tx, &app, actor, now, requestID)
 	}
-	if err := insertParty(ctx, tx, record); err != nil {
-		return result{}, err
-	}
-	if err := insertPartyProfile(ctx, tx, partyRef, 1, app.Profile, now); err != nil {
-		return result{}, err
-	}
-	app.Party = partyRef
-	taxpayer, err := s.issueIdentity(ctx, tx, app, actor, now, requestID)
 	if err != nil {
-		return result{}, err
-	}
-	if _, err := s.duplicate.ConfirmPartyTx(ctx, tx, duplicate.PartyCommand{
-		Application: app.Reference, Revision: app.Revision, Party: partyRef,
-		Actor: actor, Office: app.Office, RequestID: requestID,
-	}); err != nil {
 		return result{}, err
 	}
 	app.TaxpayerRef = taxpayer.Reference
@@ -1359,15 +1362,33 @@ func (s *Service) completeApproval(ctx context.Context, tx pgx.Tx, app Applicati
 	if err := s.carryOnboardingTypeRequests(ctx, tx, app, taxpayer, requestedTypes, actor, now, requestID); err != nil {
 		return result{}, err
 	}
-	if err := s.persistSegmentation(ctx, tx, actor, app.Reference, app.Office, partyRef,
-		app.Kind, app.Profile, 1, false, now, requestID); err != nil {
+	if err := s.persistSegmentation(ctx, tx, actor, app.Reference, app.Office, app.Party, app.Kind, app.Profile, app.PriorPartyRevision+1, false, now, requestID); err != nil {
 		return result{}, err
 	}
-	app.Taxpayer = &TaxpayerSummary{
-		Reference: taxpayer.Reference, Party: taxpayer.Party, TIN: taxpayer.TIN,
-		RegisteredOn: taxpayer.RegisteredOn, Status: taxpayer.Status,
-	}
+	app.Taxpayer = &TaxpayerSummary{Reference: taxpayer.Reference, Party: taxpayer.Party, TIN: taxpayer.TIN, RegisteredOn: taxpayer.RegisteredOn, Status: taxpayer.Status}
 	return result{app: app}, nil
+}
+
+func (s *Service) createIdentity(ctx context.Context, tx pgx.Tx, app *Application, actor domain.PrincipalID, now time.Time, requestID string) (TINRecord, error) {
+	partyRef := "party-" + strings.ToLower(rand.Text())
+	record := partyRecord{
+		Reference: partyRef, Application: app.Reference, Kind: app.Kind, Owner: app.Owner,
+		Office: app.Office, PackVersion: app.PackVersion, Revision: 1,
+		DisplayName: displayName(app.Kind, app.Profile), CreatedAt: now, UpdatedAt: now,
+	}
+	if err := insertParty(ctx, tx, record); err != nil {
+		return TINRecord{}, err
+	}
+	if err := insertPartyProfile(ctx, tx, partyRef, 1, app.Profile, now); err != nil {
+		return TINRecord{}, err
+	}
+	app.Party = partyRef
+	taxpayer, err := s.issueIdentity(ctx, tx, *app, actor, now, requestID)
+	if err != nil {
+		return TINRecord{}, err
+	}
+	_, err = s.duplicate.ConfirmPartyTx(ctx, tx, duplicate.PartyCommand{Application: app.Reference, Revision: app.Revision, Party: partyRef, Actor: actor, Office: app.Office, RequestID: requestID})
+	return taxpayer, err
 }
 
 func (s *Service) finishApproval(ctx context.Context, tx pgx.Tx, app *Application, actor domain.PrincipalID, reason string, now time.Time, requestID string) error {
@@ -1453,16 +1474,8 @@ func (s *Service) completeAmendment(ctx context.Context, tx pgx.Tx, app Applicat
 		return result{}, fmt.Errorf("party profile missing for %s revision %d", target.Reference, target.Revision)
 	}
 	nextRevision := target.Revision + 1
-	if err := insertPartyProfile(ctx, tx, target.Reference, nextRevision, app.Profile, now); err != nil {
+	if err := advancePartyProfile(ctx, tx, app, now); err != nil {
 		return result{}, err
-	}
-	updated, err := updatePartyProfileRevision(ctx, tx, target.Reference, target.Revision, nextRevision,
-		displayName(app.Kind, app.Profile), now)
-	if err != nil {
-		return result{}, err
-	}
-	if !updated {
-		return result{}, ErrProfileSuperseded
 	}
 	app.Party = target.Reference
 	app.TaxpayerRef = taxpayer.Reference

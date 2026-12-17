@@ -417,12 +417,13 @@ func loadPartyByReference(ctx context.Context, db store.DBTX, reference string, 
 	return p, true, nil
 }
 
-func updatePartyProfileRevision(ctx context.Context, db store.DBTX, reference string, expectedRevision, nextRevision int, display string, now time.Time) (bool, error) {
+func updatePartyProfileRevision(ctx context.Context, db store.DBTX, reference string, expectedRevision, nextRevision int, display, onboarding string, now time.Time) (bool, error) {
 	tag, err := db.Exec(ctx,
 		`UPDATE party
-		 SET revision = $3, display_name = $4, updated_at = $5
+		 SET revision = $3, display_name = $4, updated_at = $5,
+             application = coalesce(nullif($6, ''), application)
 		 WHERE reference = $1 AND revision = $2`,
-		reference, expectedRevision, nextRevision, display, now,
+		reference, expectedRevision, nextRevision, display, now, onboarding,
 	)
 	if err != nil {
 		return false, fmt.Errorf("update party profile revision: %w", err)

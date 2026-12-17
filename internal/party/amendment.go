@@ -23,7 +23,7 @@ var amendmentEditableFields = map[string]struct{}{
 // ValidationPurpose maps an application purpose onto the validation path that
 // governs its profile snapshot. Profile amendments keep the full-path rules.
 func ValidationPurpose(purpose string) string {
-	if purpose == PurposeProfileAmendment {
+	if purpose == PurposeProfileAmendment || purpose == PurposeConversion {
 		return purposeFull
 	}
 	return purpose

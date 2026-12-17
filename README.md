@@ -77,6 +77,8 @@ Pass reads and replays show current validity even before daily processing record
 
 Scoped staff can inspect `pass_history` on the registration GET. Expiry and revocation retain the identifier, prior presentations and decisions; there is no renewal.
 
+To convert a live or expired pass, the owner posts the current pass `revision`, `kind`, complete full-registration `profile` and optional `selections` to `POST /api/v1/registrations/{id}/pass/convert`. Use the original light application ID and the same verified identity and evidence reference. The response is a separate application for independent review. Approval of that application assigns the permanent TIN to the existing party and retires the pass without changing its end date. Selected types, including customs/excise, still need separate approval.
+
 ## Licence
 
 Apache License 2.0. See [LICENSE](LICENSE).

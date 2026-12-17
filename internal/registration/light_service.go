@@ -18,29 +18,34 @@ var ErrPassRange = domain.NewError(domain.CodeUnavailable, "trading pass range u
 
 // ApplyLight creates and submits a customs-only application atomically.
 func (s *Service) ApplyLight(ctx context.Context, actor auth.Principal, requestID string, req LightRequest) (Application, error) {
+	return s.stageEntry(ctx, actor, requestID, "light-entry", req.PassReason, func(tx pgx.Tx, drafts *party.Service, now time.Time) (party.Draft, error) {
+		if len(req.Selections) > 0 {
+			return party.Draft{}, validationError(issueList{{Pointer: selectionPointer, Reason: domesticSelection, Detail: "a pass cannot include domestic selections"}})
+		}
+		return drafts.CreateLightTx(ctx, tx, actor, requestID, req.LightDraftInput, now)
+	})
+}
+
+func (s *Service) stageEntry(ctx context.Context, actor auth.Principal, requestID, target, passReason string, create func(pgx.Tx, *party.Service, time.Time) (party.Draft, error)) (Application, error) {
 	now := s.clock.Now().UTC()
 	return s.execute(ctx, actor, requestID, func(ctx context.Context, tx pgx.Tx) (result, error) {
 		var out result
 		// execute commits refusals to preserve their audit. Roll back the staged
 		// draft and any reservation first, including on an exact-key race.
 		err := pgx.BeginFunc(ctx, tx, func(inner pgx.Tx) error {
-			if len(req.Selections) > 0 {
-				return validationError(issueList{{Pointer: selectionPointer, Reason: domesticSelection, Detail: "a pass cannot include domestic selections"}})
-			}
-			drafts := party.NewService(s.store, s.pack, s.audit, s.clock)
-			draft, err := drafts.CreateLightTx(ctx, inner, actor, requestID, req.LightDraftInput, now)
+			draft, err := create(inner, party.NewService(s.store, s.pack, s.audit, s.clock), now)
 			if err != nil {
 				return err
 			}
-			out, err = s.submitCore(ctx, inner, actor, requestID, draft.Reference, SubmitRequest{Revision: &draft.Revision, PassReason: req.PassReason}, now)
+			out, err = s.submitCore(ctx, inner, actor, requestID, draft.Reference, SubmitRequest{Revision: &draft.Revision, PassReason: passReason}, now)
 			return err
 		})
 		var ref refusal
 		if errors.As(err, &ref) {
-			return result{}, refuse("light-entry", ref.office, ref.cause)
+			return result{}, refuse(target, ref.office, ref.cause)
 		}
 		if isRefusal(err) {
-			return result{}, refuse("light-entry", refusalOffice(actor), err)
+			return result{}, refuse(target, refusalOffice(actor), err)
 		}
 		return out, err
 	})

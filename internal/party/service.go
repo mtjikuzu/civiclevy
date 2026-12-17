@@ -251,6 +251,39 @@ type LightDraftInput struct {
 	Profile *profileInput `json:"profile"`
 }
 
+// PurposeConversion binds full evidence to the verified holder of a pass.
+const PurposeConversion = "conversion"
+
+// ConversionInput uses the full draft fields without accepting a client-supplied owner or party.
+type ConversionInput struct {
+	LightDraftInput
+	Selections []countrypack.TaxChoice `json:"selections"`
+}
+
+// CreateConversionTx stages the full profile against the pass party's current revision.
+func (s *Service) CreateConversionTx(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID, partyRef string, input ConversionInput, now time.Time) (Draft, error) {
+	purpose := purposeFull
+	draft, err := s.newDraft(actor, createRequest{Kind: input.Kind, Purpose: &purpose, Profile: input.Profile, Selections: input.Selections}, now)
+	if err != nil {
+		return Draft{}, err
+	}
+	target, found, err := loadAmendmentTargetByReference(ctx, tx, partyRef)
+	if err != nil {
+		return Draft{}, err
+	}
+	if !found || draft.Owner == "" || target.Owner != draft.Owner {
+		return Draft{}, domain.ErrNotFound
+	}
+	if draft.Kind != target.Kind {
+		return Draft{}, domain.ErrConflict
+	}
+	draft.Purpose = PurposeConversion
+	draft.SubjectParty = target.Reference
+	draft.PriorPartyRevision = target.Revision
+	draft.Office = target.Office
+	return draft, s.saveDraft(ctx, tx, actor, requestID, draft)
+}
+
 // CreateLightTx stages a light draft within the caller's submission transaction.
 func (s *Service) CreateLightTx(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, input LightDraftInput, now time.Time) (Draft, error) {
 	purpose := purposeLight
@@ -388,6 +421,9 @@ func (s *Service) authorizeRead(actor auth.Principal, d Draft) error {
 }
 
 func (s *Service) authorizeWrite(actor auth.Principal, d Draft) error {
+	if d.Purpose == PurposeConversion && d.Owner != string(actor.ID) {
+		return domain.ErrNotFound
+	}
 	if d.Owner != "" && actor.ID == domain.PrincipalID(d.Owner) {
 		return nil
 	}
@@ -427,7 +463,7 @@ func validateReviseRequest(req reviseRequest, d Draft, pack *countrypack.Pack, t
 	if len(selections) == 0 {
 		return profile, revision, []countrypack.TaxChoice{}, []countrypack.TaxDecision{}
 	}
-	if d.Purpose != purposeFull {
+	if d.Purpose != purposeFull && d.Purpose != PurposeConversion {
 		out.add("/selections", "not_allowed", "type selections are only allowed on full registration")
 		return profile, revision, nil, nil
 	}
