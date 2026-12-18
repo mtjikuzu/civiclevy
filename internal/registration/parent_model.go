@@ -18,15 +18,16 @@ const (
 
 // Parent status history and decision actions.
 const (
-	ActionTaxpayerStatusProposed = "taxpayer_status_proposed"
-	ActionTaxpayerStatusRejected = "taxpayer_status_rejected"
-	ActionTaxpayerSuspended      = "taxpayer_suspended"
-	ActionTaxpayerReactivated    = "taxpayer_reactivated"
-	ActionTaxpayerDormant        = "taxpayer_dormant"
-	ActionTaxpayerDeregistered   = "taxpayer_deregistered"
-	ActionTaxpayerDeceased       = "taxpayer_deceased"
-	ActionTaxpayerClosureBlocked = "taxpayer_closure_blocked"
-	ActionTypeStatusCancelled    = "type_status_cancelled"
+	ActionTaxpayerStatusProposed  = "taxpayer_status_proposed"
+	ActionTaxpayerStatusRejected  = "taxpayer_status_rejected"
+	ActionTaxpayerStatusWithdrawn = "taxpayer_status_withdrawn"
+	ActionTaxpayerSuspended       = "taxpayer_suspended"
+	ActionTaxpayerReactivated     = "taxpayer_reactivated"
+	ActionTaxpayerDormant         = "taxpayer_dormant"
+	ActionTaxpayerDeregistered    = "taxpayer_deregistered"
+	ActionTaxpayerDeceased        = "taxpayer_deceased"
+	ActionTaxpayerClosureBlocked  = "taxpayer_closure_blocked"
+	ActionTypeStatusCancelled     = "type_status_cancelled"
 )
 
 // Effective-permission restriction reasons.

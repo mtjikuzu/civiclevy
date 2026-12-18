@@ -357,6 +357,9 @@ func (s *Service) proposeTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, acto
 		DecisionStatusProposed, actor.ID, data.partyInfo.Office, reason, now); err != nil {
 		return TaxpayerStatusRequest{}, err
 	}
+	if err := s.queueDeregistrationFinalPeriodTx(ctx, tx, statusReq, now); err != nil {
+		return TaxpayerStatusRequest{}, err
+	}
 	return statusReq, nil
 }
 
@@ -617,6 +620,9 @@ func (s *Service) rejectTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, actor
 		DecisionStatusRejected, actor.ID, d.partyInfo.Office, reason, now); err != nil {
 		return TaxpayerStatusView{}, err
 	}
+	if err := s.queueDeregistrationRestoreTx(ctx, tx, dec.statusReq, reason, now); err != nil {
+		return TaxpayerStatusView{}, err
+	}
 	decided, _, err := loadTaxpayerStatusRequest(ctx, tx, dec.statusReq.Reference, false)
 	if err != nil {
 		return TaxpayerStatusView{}, err
@@ -712,12 +718,8 @@ func (s *Service) approveTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, acto
 	if err := s.checkParentApprovalGuards(ctx, tx, actor, requestID, dec, now, today); err != nil {
 		return TaxpayerStatusView{}, err
 	}
-	updated, err := s.applyParentStatusRow(ctx, tx, dec, reason, now)
-	if err != nil {
+	if err := s.queueDeregistrationFinalPeriodTx(ctx, tx, dec.statusReq, now); err != nil {
 		return TaxpayerStatusView{}, err
-	}
-	if !updated {
-		return TaxpayerStatusView{}, refuse(d.partyInfo.Reference, d.partyInfo.Office, ErrStateConflict)
 	}
 	decisionUpdated, err := updateTaxpayerStatusRequestDecision(ctx, tx, dec.statusReq.Reference,
 		TypeStatusRequestApproved, string(actor.ID), reason, today, now)
@@ -725,6 +727,13 @@ func (s *Service) approveTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, acto
 		return TaxpayerStatusView{}, err
 	}
 	if !decisionUpdated {
+		return TaxpayerStatusView{}, refuse(d.partyInfo.Reference, d.partyInfo.Office, ErrStateConflict)
+	}
+	updated, err := s.applyParentStatusRow(ctx, tx, dec, reason, now)
+	if err != nil {
+		return TaxpayerStatusView{}, err
+	}
+	if !updated {
 		return TaxpayerStatusView{}, refuse(d.partyInfo.Reference, d.partyInfo.Office, ErrStateConflict)
 	}
 	if err := s.writeHistory(ctx, tx, d.taxpayer.Reference, dec.revision, event.Action,
@@ -760,6 +769,12 @@ func (s *Service) decideTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, actor
 	dec, err := s.loadParentDecisionContext(ctx, tx, actor, tin, statusReference)
 	if err != nil {
 		return TaxpayerStatusView{}, err
+	}
+	if dec.statusReq.DecisionState != TypeStatusRequestPending {
+		view, handled, replayErr := s.replayParentStatusDecision(ctx, tx, dec, approve, now, today)
+		if handled {
+			return view, replayErr
+		}
 	}
 	reason, err := parseParentStatusDecision(req, dec.revision, dec.data)
 	if err != nil {

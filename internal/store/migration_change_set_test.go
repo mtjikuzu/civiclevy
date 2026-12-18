@@ -23,7 +23,8 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 			entry.Name() == "00035_suspension_return_monitor.sql" ||
 			entry.Name() == "00036_suspension_case.sql" ||
 			entry.Name() == "00037_suspension_expiry.sql" ||
-			entry.Name() == "00038_deregistration_ground_verification.sql" {
+			entry.Name() == "00038_deregistration_ground_verification.sql" ||
+			entry.Name() == "00039_deregistration_filing_instruction.sql" {
 			continue
 		}
 		data, readErr := fs.ReadFile(defaultMigrations, entry.Name())
@@ -64,8 +65,8 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("current SchemaVersion: %v", err)
 	}
-	if version != 38 {
-		t.Fatalf("current schema version = %d, want 38", version)
+	if version != 39 {
+		t.Fatalf("current schema version = %d, want 39", version)
 	}
 	var exists bool
 	if err := after.QueryRow(t.Context(),
@@ -124,6 +125,14 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 	if !exists {
 		t.Fatal("deregistration ground verification table missing after applying migration 38")
 	}
+	if err := after.QueryRow(t.Context(),
+		`SELECT to_regclass('deregistration_filing_instruction') IS NOT NULL`,
+	).Scan(&exists); err != nil {
+		t.Fatalf("check deregistration filing instruction table: %v", err)
+	}
+	if !exists {
+		t.Fatal("deregistration filing instruction table missing after applying migration 39")
+	}
 }
 
 func TestSuspensionCaseMigrationAppliesFromVersion35(t *testing.T) {
@@ -137,7 +146,8 @@ func TestSuspensionCaseMigrationAppliesFromVersion35(t *testing.T) {
 	for _, entry := range entries {
 		if entry.Name() == "00036_suspension_case.sql" ||
 			entry.Name() == "00037_suspension_expiry.sql" ||
-			entry.Name() == "00038_deregistration_ground_verification.sql" {
+			entry.Name() == "00038_deregistration_ground_verification.sql" ||
+			entry.Name() == "00039_deregistration_filing_instruction.sql" {
 			continue
 		}
 		data, readErr := fs.ReadFile(defaultMigrations, entry.Name())
@@ -177,8 +187,8 @@ func TestSuspensionCaseMigrationAppliesFromVersion35(t *testing.T) {
 	if err != nil {
 		t.Fatalf("current SchemaVersion: %v", err)
 	}
-	if version != 38 {
-		t.Fatalf("current schema version = %d, want 38", version)
+	if version != 39 {
+		t.Fatalf("current schema version = %d, want 39", version)
 	}
 	var exists bool
 	if err := after.QueryRow(t.Context(),
@@ -204,5 +214,13 @@ func TestSuspensionCaseMigrationAppliesFromVersion35(t *testing.T) {
 	}
 	if !exists {
 		t.Fatal("deregistration ground verification table missing after applying migration 38")
+	}
+	if err := after.QueryRow(t.Context(),
+		`SELECT to_regclass('deregistration_filing_instruction') IS NOT NULL`,
+	).Scan(&exists); err != nil {
+		t.Fatalf("check deregistration filing instruction table: %v", err)
+	}
+	if !exists {
+		t.Fatal("deregistration filing instruction table missing after applying migration 39")
 	}
 }

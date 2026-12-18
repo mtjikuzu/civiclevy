@@ -142,27 +142,28 @@ func (s *Service) evalOptions() []countrypack.EvalOption {
 
 // Service orchestrates registration decisions inside store transactions.
 type Service struct {
-	store              *store.Store
-	pack               *countrypack.Pack
-	duplicate          *duplicate.Service
-	tins               TINAllocator
-	audit              *audit.Writer
-	clock              clock.Clock
-	gate               CheckGate
-	guardCostLimit     uint64
-	simulations        map[string]simulation
-	filing             FilingSimulation
-	openCases          OpenCasesPort
-	balances           BalancePort
-	unpostedReturns    UnpostedReturnsPort
-	filingInstructions FilingInstructionPort
-	holidays           map[string]bool
-	riskReceiver       *riskReceiverFaults
-	dailyMu            sync.Mutex
-	protectedMaterial  []byte
-	protectedKey       protected.Key
-	oneTimeCode        OneTimeCodeVerifier
-	stepUp             StepUpVerifier
+	store                *store.Store
+	pack                 *countrypack.Pack
+	duplicate            *duplicate.Service
+	tins                 TINAllocator
+	audit                *audit.Writer
+	clock                clock.Clock
+	gate                 CheckGate
+	guardCostLimit       uint64
+	simulations          map[string]simulation
+	filing               FilingSimulation
+	openCases            OpenCasesPort
+	balances             BalancePort
+	unpostedReturns      UnpostedReturnsPort
+	filingInstructions   FilingInstructionPort
+	deregistrationFiling DeregistrationFilingPort
+	holidays             map[string]bool
+	riskReceiver         *riskReceiverFaults
+	dailyMu              sync.Mutex
+	protectedMaterial    []byte
+	protectedKey         protected.Key
+	oneTimeCode          OneTimeCodeVerifier
+	stepUp               StepUpVerifier
 }
 
 // NewService builds the registration service from its dependencies.
@@ -191,6 +192,7 @@ func NewService(st *store.Store, pack *countrypack.Pack, dup *duplicate.Service,
 	localFiling := NewLocalSuspensionFilingAdapter()
 	s.unpostedReturns = localFiling
 	s.filingInstructions = localFiling
+	s.deregistrationFiling = localFiling
 	for _, opt := range opts {
 		opt(s)
 	}

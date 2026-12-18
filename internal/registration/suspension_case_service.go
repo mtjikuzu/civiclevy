@@ -656,6 +656,12 @@ func (s *Service) AuthorizeTaxTypeOperation(ctx context.Context, taxType string,
 	if err != nil {
 		return err
 	}
+	if reference == "" {
+		reference, err = pendingDeregistrationCaseForTaxType(ctx, s.store, taxType)
+		if err != nil {
+			return err
+		}
+	}
 	if reference != "" {
 		return &SuspensionLockedError{
 			TaxType: taxType, CaseReference: reference, Operation: operation,
@@ -672,6 +678,12 @@ func (s *Service) assertNoPendingSuspensionCaseTx(ctx context.Context, tx pgx.Tx
 	reference, err := pendingSuspensionCaseForRegistration(ctx, tx, registration)
 	if err != nil {
 		return err
+	}
+	if reference == "" {
+		reference, err = pendingDeregistrationCaseForRegistration(ctx, tx, registration)
+		if err != nil {
+			return err
+		}
 	}
 	if reference != "" {
 		return &SuspensionLockedError{
