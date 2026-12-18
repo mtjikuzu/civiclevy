@@ -276,6 +276,9 @@ func (s *Service) approveTypeRegistrationCore(ctx context.Context, tx pgx.Tx, ac
 	if err != nil {
 		return TypeRegistration{}, err
 	}
+	if err := s.assertNoPendingSuspensionCaseTx(ctx, tx, data.reg.Reference, data.reg.Type); err != nil {
+		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
+	}
 	reason, err := parseTypeActionRequest(req.Revision, req.Reason, false, data.reg)
 	if err != nil {
 		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
@@ -447,6 +450,9 @@ func (s *Service) ActivateTypeRegistration(ctx context.Context, actor auth.Princ
 			return TypeRegistration{}, err
 		}
 		if err := s.authorizeTypeOperator(ctx, tx, actor, data.partyInfo, data.reg.Reference); err != nil {
+			return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
+		}
+		if err := s.assertNoPendingSuspensionCaseTx(ctx, tx, data.reg.Reference, data.reg.Type); err != nil {
 			return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
 		}
 		issues := issueList{}
@@ -855,6 +861,9 @@ func (s *Service) proposeTypeStatusCore(ctx context.Context, tx pgx.Tx, actor au
 	if err := s.authorizeTypeStatusMaker(actor, data.partyInfo); err != nil {
 		return TypeStatusRequest{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
 	}
+	if err := s.assertNoPendingSuspensionCaseTx(ctx, tx, data.reg.Reference, data.reg.Type); err != nil {
+		return TypeStatusRequest{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
+	}
 	proposed, reason, supporting, eventDate, err := parseTypeStatusProposal(req, data.reg, today)
 	if err != nil {
 		return TypeStatusRequest{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
@@ -1099,6 +1108,9 @@ func (s *Service) decideTypeStatusCore(ctx context.Context, tx pgx.Tx, actor aut
 	}
 	if !approve {
 		return s.rejectTypeStatusCore(ctx, tx, actor, requestID, data, statusReq, reason, now)
+	}
+	if err := s.assertNoPendingSuspensionCaseTx(ctx, tx, data.reg.Reference, data.reg.Type); err != nil {
+		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
 	}
 	if statusReq.TargetRevision != data.reg.Revision || statusReq.PreviousState != data.reg.State {
 		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)

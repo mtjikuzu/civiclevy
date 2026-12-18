@@ -20,7 +20,8 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 			entry.Name() == "00032_amendment_tier_routing.sql" ||
 			entry.Name() == "00033_e2f_walk_in_shared_bank.sql" ||
 			entry.Name() == "00034_outbound_request.sql" ||
-			entry.Name() == "00035_suspension_return_monitor.sql" {
+			entry.Name() == "00035_suspension_return_monitor.sql" ||
+			entry.Name() == "00036_suspension_case.sql" {
 			continue
 		}
 		data, readErr := fs.ReadFile(defaultMigrations, entry.Name())
@@ -61,8 +62,8 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("current SchemaVersion: %v", err)
 	}
-	if version != 35 {
-		t.Fatalf("current schema version = %d, want 35", version)
+	if version != 36 {
+		t.Fatalf("current schema version = %d, want 36", version)
 	}
 	var exists bool
 	if err := after.QueryRow(t.Context(),
@@ -96,5 +97,76 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 	}
 	if !exists {
 		t.Fatal("outbound_request table missing after applying migration 34")
+	}
+	if err := after.QueryRow(t.Context(),
+		`SELECT to_regclass('suspension_case') IS NOT NULL AND to_regclass('suspension_check') IS NOT NULL AND to_regclass('filing_instruction') IS NOT NULL`,
+	).Scan(&exists); err != nil {
+		t.Fatalf("check suspension case tables: %v", err)
+	}
+	if !exists {
+		t.Fatal("suspension case tables missing after applying migration 36")
+	}
+}
+
+func TestSuspensionCaseMigrationAppliesFromVersion35(t *testing.T) {
+	t.Parallel()
+	url := integrationURL(t)
+	previous := fstest.MapFS{}
+	entries, err := fs.ReadDir(defaultMigrations, ".")
+	if err != nil {
+		t.Fatalf("read embedded migrations: %v", err)
+	}
+	for _, entry := range entries {
+		if entry.Name() == "00036_suspension_case.sql" {
+			continue
+		}
+		data, readErr := fs.ReadFile(defaultMigrations, entry.Name())
+		if readErr != nil {
+			t.Fatalf("read migration %s: %v", entry.Name(), readErr)
+		}
+		previous[entry.Name()] = &fstest.MapFile{Data: data}
+	}
+	before, err := New(t.Context(), url, WithMigrations(previous))
+	if err != nil {
+		t.Fatalf("New previous schema: %v", err)
+	}
+	if err := before.Init(t.Context()); err != nil {
+		before.Close()
+		t.Fatalf("Init previous schema: %v", err)
+	}
+	version, err := before.SchemaVersion(t.Context())
+	if err != nil {
+		before.Close()
+		t.Fatalf("previous SchemaVersion: %v", err)
+	}
+	if version != 35 {
+		before.Close()
+		t.Fatalf("previous schema version = %d, want 35", version)
+	}
+	before.Close()
+
+	after, err := New(t.Context(), url)
+	if err != nil {
+		t.Fatalf("New current schema: %v", err)
+	}
+	t.Cleanup(after.Close)
+	if err := after.Init(t.Context()); err != nil {
+		t.Fatalf("Init current schema: %v", err)
+	}
+	version, err = after.SchemaVersion(t.Context())
+	if err != nil {
+		t.Fatalf("current SchemaVersion: %v", err)
+	}
+	if version != 36 {
+		t.Fatalf("current schema version = %d, want 36", version)
+	}
+	var exists bool
+	if err := after.QueryRow(t.Context(),
+		`SELECT to_regclass('suspension_case') IS NOT NULL AND to_regclass('suspension_check') IS NOT NULL AND to_regclass('filing_instruction') IS NOT NULL`,
+	).Scan(&exists); err != nil {
+		t.Fatalf("check suspension case tables: %v", err)
+	}
+	if !exists {
+		t.Fatal("suspension case tables missing after applying migration 36")
 	}
 }

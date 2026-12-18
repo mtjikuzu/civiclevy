@@ -26,6 +26,12 @@ const (
 	// ActionSuspensionCancelled notifies the owner that an outstanding
 	// suspension request was automatically cancelled at the pack deadline.
 	ActionSuspensionCancelled = "suspension_request_cancelled"
+	// ActionSuspensionReturnEscalated notifies the processing manager that an
+	// unposted return exceeded the two-business-day clearance window.
+	ActionSuspensionReturnEscalated = "suspension_return_escalated"
+	// ActionSuspensionExecuted notifies the owner that the tax type is now
+	// suspended after final clearance.
+	ActionSuspensionExecuted = "suspension_executed"
 )
 
 // Event is one CloudEvents 1.0 envelope for a lifecycle transition.
@@ -127,6 +133,74 @@ type OwnerNotice struct {
 	Office             string
 	RequestID          string
 	Time               time.Time
+}
+
+// SuspensionNotice is one notice emitted by a suspension clearance case, such
+// as a processing-manager escalation or the owner execution notice. Reference
+// distinguishes independent notices of the same kind on one case.
+type SuspensionNotice struct {
+	CaseReference string
+	Registration  string
+	TaxType       string
+	Recipient     string
+	Kind          string
+	Reference     string
+	Reason        string
+	Actor         string
+	Office        string
+	RequestID     string
+	Time          time.Time
+}
+
+// SuspensionNoticeEventID derives the stable event id for one suspension
+// notice kind, case and optional reference.
+func SuspensionNoticeEventID(caseRef, kind, reference string) string {
+	sum := sha256.Sum256([]byte("suspension-notice|" + kind + "|" + caseRef + "|" + reference))
+	return "snotice-" + hex.EncodeToString(sum[:])
+}
+
+// AppendSuspensionNotice appends one suspension notice event idempotently
+// through db, which may be a pool or a transaction.
+func AppendSuspensionNotice(ctx context.Context, db store.DBTX, n SuspensionNotice) (Event, error) {
+	if n.CaseReference == "" || n.Kind == "" || n.Recipient == "" || n.Time.IsZero() {
+		return Event{}, fmt.Errorf("invalid suspension notice for case %q kind %q", n.CaseReference, n.Kind)
+	}
+	subject := "suspension-case:" + n.CaseReference + ":" + n.Kind
+	if n.Reference != "" {
+		subject += ":" + n.Reference
+	}
+	event := Event{
+		SpecVersion: SpecVersion,
+		ID:          SuspensionNoticeEventID(n.CaseReference, n.Kind, n.Reference),
+		Source:      Source,
+		Type:        EventType(n.Kind),
+		Subject:     subject,
+		Time:        n.Time.UTC(),
+		Sequence:    1,
+		Data: TransitionData{
+			Target:                n.CaseReference,
+			TargetKind:            "suspension-case",
+			Revision:              1,
+			Action:                n.Kind,
+			PreviousState:         "pending",
+			NextState:             "notified",
+			ChangedFields:         []string{},
+			Actor:                 n.Actor,
+			Office:                n.Office,
+			Reason:                n.Reason,
+			Purpose:               "suspension_case",
+			CorrelationReference:  n.RequestID,
+			IdempotencyKey:        n.Reference,
+			Recipient:             n.Recipient,
+			RequestReference:      n.CaseReference,
+			RegistrationReference: n.Registration,
+			TaxType:               n.TaxType,
+		},
+	}
+	if err := writeEvent(ctx, db, event, 1, true); err != nil {
+		return Event{}, err
+	}
+	return event, nil
 }
 
 // OwnerNoticeEventID derives the stable event id for one owner notice kind on
