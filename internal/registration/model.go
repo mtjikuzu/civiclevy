@@ -281,6 +281,7 @@ type Application struct {
 	Candidates         []duplicate.Candidate     `json:"candidates,omitempty"`
 	TypeRegistrations  []TypeRegistration        `json:"type_registrations,omitempty"`
 	TierRouting        *TierRouting              `json:"tier_routing,omitempty"`
+	SharedBank         *SharedBankStatus         `json:"shared_bank,omitempty"`
 }
 
 // Decision is one immutable registration decision record.
@@ -364,11 +365,12 @@ type SegmentationView struct {
 // SubmitRequest carries the expected revision of a submission and the
 // verification material required by a profile amendment's effective tier.
 type SubmitRequest struct {
-	PassReason         string   `json:"pass_reason,omitempty"`
-	Revision           *int     `json:"revision"`
-	OneTimeCode        string   `json:"one_time_code,omitempty"`
-	StepUpProof        string   `json:"step_up_proof,omitempty"`
-	EvidenceReferences []string `json:"evidence_references,omitempty"`
+	PassReason         string                `json:"pass_reason,omitempty"`
+	Revision           *int                  `json:"revision"`
+	OneTimeCode        string                `json:"one_time_code,omitempty"`
+	StepUpProof        string                `json:"step_up_proof,omitempty"`
+	EvidenceReferences []string              `json:"evidence_references,omitempty"`
+	WalkIn             *WalkInRepresentative `json:"walk_in,omitempty"`
 }
 
 // ReasonRequest carries the expected revision and a required reason.
@@ -555,8 +557,9 @@ type ResolveRequest struct {
 
 // ApproveRequest asks a checker to approve a submitted revision.
 type ApproveRequest struct {
-	Revision *int    `json:"revision"`
-	Reason   *string `json:"reason"`
+	Revision                  *int    `json:"revision"`
+	Reason                    *string `json:"reason"`
+	BankConfirmationReference string  `json:"bank_confirmation_reference,omitempty"`
 }
 
 // CheckRequest identifies the frozen application revision for a check gate.

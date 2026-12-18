@@ -551,6 +551,17 @@ func (s *Service) hydrate(ctx context.Context, actor auth.Principal, app *Applic
 		if found {
 			app.TierRouting = &route
 		}
+		shared, sharedFound, err := loadSharedBankRequest(ctx, s.store, app.Reference, app.Revision)
+		if err != nil {
+			return err
+		}
+		if sharedFound && shared.Shared {
+			app.SharedBank = &SharedBankStatus{
+				Shared:                   true,
+				Cleared:                  shared.Cleared,
+				RequiresBankConfirmation: !shared.Cleared,
+			}
+		}
 	}
 	contributors, err := loadContributors(ctx, s.store, app.Reference)
 	if err != nil {
@@ -963,9 +974,16 @@ func (s *Service) amendmentSubmissionGate(ctx context.Context, tx pgx.Tx, actor 
 	if err := s.recheckAmendmentSelections(ctx, tx, app, target, today); err != nil {
 		return "", nil, err
 	}
+	walkIn, walkInRequired, err := s.validateWalkInProofs(app, req)
+	if err != nil {
+		return "", nil, err
+	}
 	now := s.clock.Now().UTC()
 	plan, err := s.planAmendmentTier(ctx, tx, actor, requestID, app, req)
 	if err != nil {
+		return "", nil, err
+	}
+	if err := s.enforceWalkInSubmission(app, walkIn, walkInRequired, plan); err != nil {
 		return "", nil, err
 	}
 	lineage, holds, err := s.screenExistingParty(ctx, tx, actor, requestID, app, subject)
@@ -976,6 +994,9 @@ func (s *Service) amendmentSubmissionGate(ctx context.Context, tx pgx.Tx, actor 
 		holds = append(holds, holdRegistryInconclusive)
 	}
 	if _, err := s.recordAmendmentTier(ctx, tx, app, plan, now); err != nil {
+		return "", nil, err
+	}
+	if err := s.finishAmendmentAuthority(ctx, tx, app, plan, walkIn, walkInRequired, now); err != nil {
 		return "", nil, err
 	}
 	return lineage, holds, nil
@@ -1518,6 +1539,11 @@ func (s *Service) approveCore(ctx context.Context, tx pgx.Tx, actor auth.Princip
 	if err := s.validateApprovalPurpose(ctx, tx, app, now); err != nil {
 		return result{}, err
 	}
+	if app.Purpose == PurposeProfileAmendment {
+		if err := s.precheckAmendmentAuthority(ctx, tx, app, req.BankConfirmationReference); err != nil {
+			return result{}, err
+		}
+	}
 	subject, err := subjectFromProfile(app.Kind, app.Profile)
 	if err != nil {
 		return result{}, refuse(app.Reference, app.Office, validationError(issueList{{Pointer: profilePointer, Reason: "invalid", Detail: "profile has no complete identity"}}))
@@ -1544,7 +1570,10 @@ func (s *Service) approveCore(ctx context.Context, tx pgx.Tx, actor auth.Princip
 	if len(holds) > 0 {
 		return s.holdApproval(ctx, tx, app, holds, actor.ID, now, requestID)
 	}
-	return s.completeApproval(ctx, tx, app, actor.ID, reason, now, requestID)
+	return s.completeApprovalWithConfirmation(ctx, tx, app, completionContext{
+		actor: actor.ID, reason: reason, now: now, requestID: requestID,
+		confirmation: req.BankConfirmationReference,
+	})
 }
 
 func (s *Service) validateApprovalPurpose(ctx context.Context, tx pgx.Tx, app Application, now time.Time) error {
@@ -1686,9 +1715,25 @@ func (s *Service) carryOnboardingTypeRequests(ctx context.Context, tx pgx.Tx, ap
 	return err
 }
 
+type completionContext struct {
+	actor        domain.PrincipalID
+	reason       string
+	now          time.Time
+	requestID    string
+	confirmation string
+}
+
 func (s *Service) completeApproval(ctx context.Context, tx pgx.Tx, app Application, actor domain.PrincipalID, reason string, now time.Time, requestID string) (result, error) {
+	return s.completeApprovalWithConfirmation(ctx, tx, app, completionContext{
+		actor: actor, reason: reason, now: now, requestID: requestID,
+	})
+}
+
+func (s *Service) completeApprovalWithConfirmation(ctx context.Context, tx pgx.Tx, app Application,
+	completion completionContext) (result, error) {
+	actor, reason, now, requestID := completion.actor, completion.reason, completion.now, completion.requestID
 	if app.Purpose == PurposeProfileAmendment {
-		return s.completeAmendment(ctx, tx, app, actor, reason, now, requestID)
+		return s.completeAmendmentWithConfirmation(ctx, tx, app, completion)
 	}
 	requestedTypes, err := s.onboardingTypeChoices(app, now)
 	if err != nil {
@@ -1826,10 +1871,11 @@ type amendmentCommit struct {
 	taxpayer     TaxpayerSummary
 	priorProfile party.Profile
 	route        TierRouting
+	shared       *sharedBankCommit
 }
 
 func (s *Service) prepareAmendmentCommit(ctx context.Context, tx pgx.Tx, app Application,
-	actor domain.PrincipalID, now time.Time) (amendmentCommit, error) {
+	actor domain.PrincipalID, now time.Time, confirmation string) (amendmentCommit, error) {
 	target, taxpayer, err := s.lockAmendmentTarget(ctx, tx, app)
 	if err != nil {
 		return amendmentCommit{}, err
@@ -1845,16 +1891,31 @@ func (s *Service) prepareAmendmentCommit(ctx context.Context, tx pgx.Tx, app App
 	if err != nil {
 		return amendmentCommit{}, err
 	}
+	if err := s.enforceWalkInApproval(ctx, tx, app, route); err != nil {
+		return amendmentCommit{}, err
+	}
+	shared, err := s.prepareSharedBankCommit(ctx, tx, app, route.BankDetailsChanged, confirmation, now)
+	if err != nil {
+		return amendmentCommit{}, err
+	}
 	if route.Tier == countrypack.ChangeTierHigh && route.BankDetailsChanged {
 		if _, err := flagPendingRefundsForHold(ctx, tx, taxpayer.Reference, now); err != nil {
 			return amendmentCommit{}, err
 		}
 	}
-	return amendmentCommit{target: target, taxpayer: taxpayer, priorProfile: priorProfile, route: route}, nil
+	return amendmentCommit{target: target, taxpayer: taxpayer, priorProfile: priorProfile, route: route, shared: shared}, nil
 }
 
 func (s *Service) completeAmendment(ctx context.Context, tx pgx.Tx, app Application, actor domain.PrincipalID, reason string, now time.Time, requestID string) (result, error) {
-	commit, err := s.prepareAmendmentCommit(ctx, tx, app, actor, now)
+	return s.completeAmendmentWithConfirmation(ctx, tx, app, completionContext{
+		actor: actor, reason: reason, now: now, requestID: requestID,
+	})
+}
+
+func (s *Service) completeAmendmentWithConfirmation(ctx context.Context, tx pgx.Tx, app Application,
+	completion completionContext) (result, error) {
+	actor, reason, now, requestID := completion.actor, completion.reason, completion.now, completion.requestID
+	commit, err := s.prepareAmendmentCommit(ctx, tx, app, actor, now, completion.confirmation)
 	if err != nil {
 		return result{}, err
 	}
@@ -1898,6 +1959,9 @@ func (s *Service) completeAmendment(ctx context.Context, tx pgx.Tx, app Applicat
 			target.Kind, app.Profile, nextRevision, false, now, requestID); err != nil {
 			return result{}, err
 		}
+	}
+	if err := s.applySharedBankCommit(ctx, tx, app, commit.shared, now); err != nil {
+		return result{}, err
 	}
 	app.Taxpayer = &taxpayer
 	return result{app: app, riskDeliveries: deliveries}, nil
