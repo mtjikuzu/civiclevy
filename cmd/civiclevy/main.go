@@ -87,14 +87,9 @@ func runWithListener(ctx context.Context, getenv func(string) string, stdout io.
 	}
 	defer closeStore()
 
-	if l == nil {
-		addr := envOr(getenv, "CIVICLEVY_ADDR", ":8080")
-		var lc net.ListenConfig
-		var err error
-		l, err = lc.Listen(ctx, "tcp", addr)
-		if err != nil {
-			return fmt.Errorf("listen: %w", err)
-		}
+	l, err = ensureListener(ctx, getenv, l)
+	if err != nil {
+		return err
 	}
 
 	opts := []server.Option{
@@ -117,6 +112,11 @@ func runWithListener(ctx context.Context, getenv func(string) string, stdout io.
 			server.WithRoute("/api/v1/", regHandler),
 		)
 		startDailyScheduler(ctx, regSvc, pack, c, logger)
+		dispatcher, err := buildEventDelivery(st, c, getenv, logger)
+		if err != nil {
+			return err
+		}
+		startEventDelivery(ctx, dispatcher)
 	}
 
 	resolver := resolverFor(ctx, getenv, logger)
@@ -156,6 +156,18 @@ func runWithListener(ctx context.Context, getenv func(string) string, stdout io.
 		}
 		return nil
 	}
+}
+
+func ensureListener(ctx context.Context, getenv func(string) string, l net.Listener) (net.Listener, error) {
+	if l != nil {
+		return l, nil
+	}
+	addr := envOr(getenv, "CIVICLEVY_ADDR", ":8080")
+	bound, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
+	if err != nil {
+		return nil, fmt.Errorf("listen: %w", err)
+	}
+	return bound, nil
 }
 
 // buildReadiness wires the store and readiness checker from DATABASE_URL.
