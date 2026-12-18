@@ -360,6 +360,9 @@ func (s *Service) proposeTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, acto
 	if err := s.queueDeregistrationFinalPeriodTx(ctx, tx, statusReq, now); err != nil {
 		return TaxpayerStatusRequest{}, err
 	}
+	if err := s.evaluateProposedDeregistrationClearanceTx(ctx, tx, actor, requestID, statusReq, now); err != nil {
+		return TaxpayerStatusRequest{}, err
+	}
 	return statusReq, nil
 }
 
@@ -656,20 +659,20 @@ func (s *Service) checkParentApprovalGuards(ctx context.Context, tx pgx.Tx, acto
 	if err != nil {
 		return err
 	}
-	if len(blockers) == 0 {
-		return nil
+	if len(blockers) > 0 {
+		blockedReason := "outstanding local request: " + outstandingRequestSummary(blockers)
+		if err := s.writeHistory(ctx, tx, d.taxpayer.Reference, dec.revision,
+			ActionTaxpayerClosureBlocked, actor.ID, d.partyInfo.Office, dec.state, dec.state,
+			[]string{}, blockedReason, purposeTaxpayerStatus, channelStaff, requestID); err != nil {
+			return err
+		}
+		if err := s.recordTaxpayerStatusDecision(ctx, tx, d.taxpayer.Reference, dec.revision,
+			DecisionClosureBlocked, actor.ID, d.partyInfo.Office, blockedReason, now); err != nil {
+			return err
+		}
+		return refuse(d.partyInfo.Reference, d.partyInfo.Office, domain.NewError(domain.CodeConflict, blockedReason))
 	}
-	blockedReason := "outstanding local request: " + outstandingRequestSummary(blockers)
-	if err := s.writeHistory(ctx, tx, d.taxpayer.Reference, dec.revision,
-		ActionTaxpayerClosureBlocked, actor.ID, d.partyInfo.Office, dec.state, dec.state,
-		[]string{}, blockedReason, purposeTaxpayerStatus, channelStaff, requestID); err != nil {
-		return err
-	}
-	if err := s.recordTaxpayerStatusDecision(ctx, tx, d.taxpayer.Reference, dec.revision,
-		DecisionClosureBlocked, actor.ID, d.partyInfo.Office, blockedReason, now); err != nil {
-		return err
-	}
-	return refuse(d.partyInfo.Reference, d.partyInfo.Office, domain.NewError(domain.CodeConflict, blockedReason))
+	return s.enforceDeregistrationClearance(ctx, tx, actor, requestID, dec, now)
 }
 
 func (s *Service) applyParentStatusRow(ctx context.Context, tx pgx.Tx, dec parentDecisionContext,
