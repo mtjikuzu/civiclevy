@@ -3,11 +3,13 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -234,6 +236,64 @@ func TestRunFailsWhenPackInvalid(t *testing.T) {
 	if err := runWithListener(t.Context(), getenv, io.Discard, l, failingLoader); err == nil {
 		t.Fatal("runWithListener with invalid pack = nil, want error")
 	}
+}
+
+// TestStartupFailsOnNonBooleanGuard proves the startup path stops and
+// surfaces an error naming a guard whose expression is not boolean.
+func TestStartupFailsOnNonBooleanGuard(t *testing.T) {
+	t.Parallel()
+	_ = t.Context()
+
+	err := startupGuardError(t, "flag == 1")
+	if err == nil {
+		t.Fatal("runWithListener with non-boolean guard = nil, want error")
+	}
+	if !strings.Contains(err.Error(), "load country pack") {
+		t.Fatalf("error %q does not surface the pack load failure", err)
+	}
+	if !strings.Contains(err.Error(), "startup_flag_guard") {
+		t.Fatalf("error %q does not name guard startup_flag_guard", err)
+	}
+}
+
+// TestStartupFailsOnUndeclaredGuardField proves the startup path stops and
+// surfaces an error naming a guard that references an undeclared input.
+func TestStartupFailsOnUndeclaredGuardField(t *testing.T) {
+	t.Parallel()
+	_ = t.Context()
+
+	err := startupGuardError(t, "flag && not_declared")
+	if err == nil {
+		t.Fatal("runWithListener with undeclared guard field = nil, want error")
+	}
+	if !strings.Contains(err.Error(), "load country pack") {
+		t.Fatalf("error %q does not surface the pack load failure", err)
+	}
+	if !strings.Contains(err.Error(), "startup_flag_guard") {
+		t.Fatalf("error %q does not name guard startup_flag_guard", err)
+	}
+}
+
+func startupGuardError(t *testing.T, expression string) error {
+	t.Helper()
+	data, err := os.ReadFile("../../internal/countrypack/packs/republic-of-example.json")
+	if err != nil {
+		t.Fatalf("read reference pack: %v", err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(data, &m); err != nil {
+		t.Fatalf("decode reference pack: %v", err)
+	}
+	m["inputs"] = []any{map[string]any{"name": "flag", "type": "bool"}}
+	m["guards"] = []any{map[string]any{"name": "startup_flag_guard", "expression": expression}}
+	data, err = json.Marshal(m)
+	if err != nil {
+		t.Fatalf("encode reference pack: %v", err)
+	}
+	loader := func(c clock.Clock) (*countrypack.Pack, error) {
+		return countrypack.Load(data, c)
+	}
+	return runWithListener(t.Context(), func(string) string { return "" }, io.Discard, nil, loader)
 }
 
 // TestPackEndpointRequiresAuthentication proves the public choices endpoint is

@@ -7,6 +7,7 @@ import (
 	"io"
 
 	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack/celguard"
 )
 
 // Pack is one validated, immutable country pack. It carries every setting from
@@ -67,6 +68,9 @@ type Pack struct {
 	PublicLookup PublicLookup `json:"publicLookup"`
 
 	Lifecycle Lifecycle `json:"lifecycle"`
+
+	Inputs []celguard.Input `json:"inputs,omitempty"`
+	Guards []celguard.Guard `json:"guards,omitempty"`
 }
 
 // Load parses and validates a pack. A pack that fails validation returns an
@@ -91,6 +95,13 @@ func Load(data []byte, c clock.Clock) (*Pack, error) {
 	if err := p.validate(c.Now()); err != nil {
 		return nil, err
 	}
+
+	guards, err := celguard.Compile(p.Inputs, p.Guards)
+	if err != nil {
+		return nil, fmt.Errorf("pack %s: %w", p.Name, err)
+	}
+	p.Guards = guards
+
 	return &p, nil
 }
 
