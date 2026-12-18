@@ -102,7 +102,8 @@ func runWithListener(ctx context.Context, getenv func(string) string, stdout io.
 		opts = append(opts, server.WithRoute("/api/v1/parties/", party.NewHandler(svc)))
 		dupSvc := duplicate.NewService(st, pack, writer, c)
 		tinSvc := taxpayer.NewService(st, pack, writer, c)
-		regSvc := registration.NewService(st, pack, dupSvc, taxpayerAllocator{svc: tinSvc}, writer, c)
+		regSvc := registration.NewService(st, pack, dupSvc, taxpayerAllocator{svc: tinSvc}, writer, c,
+			protectedRegistrationOptions(getenv)...)
 		regHandler := registration.NewHandler(regSvc)
 		timelineSvc := audit.NewTimelineService(st, writer, c)
 		taskSvc := buildClearance(st, pack, c, logger)
@@ -241,12 +242,14 @@ func demoResolver() auth.Resolver {
 			Roles:   []auth.Role{auth.RoleChecker},
 			Office:  auth.Office("A"),
 			Offices: []auth.Office{"A"},
+			Fields:  []string{"/profile"},
 		},
 		"auditor-a": {
 			ID:      domain.PrincipalID("principal-auditor-a"),
 			Roles:   []auth.Role{auth.RoleAuditor},
 			Office:  auth.Office("A"),
 			Offices: []auth.Office{"A"},
+			Fields:  []string{"/profile"},
 		},
 		"service": {
 			ID:      domain.PrincipalID("principal-service"),
@@ -278,6 +281,14 @@ func (a taxpayerAllocator) ReserveTx(ctx context.Context, tx pgx.Tx, cmd registr
 		Reference: rec.Reference, Party: rec.Party, TIN: rec.TIN.String(),
 		RegisteredOn: rec.RegisteredOn, Status: rec.Status, CreatedAt: rec.CreatedAt,
 	}, nil
+}
+
+func protectedRegistrationOptions(getenv func(string) string) []registration.Option {
+	material := envOr(getenv, "CIVICLEVY_PROTECTED_KEY", "")
+	if material == "" {
+		return nil
+	}
+	return []registration.Option{registration.WithProtectedKey([]byte(material))}
 }
 
 func envOr(getenv func(string) string, key, fallback string) string {

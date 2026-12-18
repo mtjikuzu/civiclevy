@@ -7,6 +7,7 @@ package auth
 import (
 	"context"
 	"net/http"
+	"strings"
 
 	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
@@ -29,12 +30,14 @@ const (
 type Office string
 
 // Principal is the signed-in actor: an opaque identifier, its roles, its
-// active office and the offices within its scope.
+// active office, the offices within its scope and the profile field paths
+// (JSON Pointer prefixes) its reviewer scope covers.
 type Principal struct {
 	ID      domain.PrincipalID
 	Roles   []Role
 	Office  Office
 	Offices []Office
+	Fields  []string
 }
 
 // HasRole reports whether p carries role.
@@ -66,6 +69,31 @@ func (p Principal) InOffice(o Office) bool {
 func (p Principal) OfficeScoped(o Office) bool {
 	for _, allowed := range p.Offices {
 		if allowed == o {
+			return true
+		}
+	}
+	return false
+}
+
+// HasFieldScope reports whether the principal carries any reviewer field scope.
+func (p Principal) HasFieldScope() bool {
+	return len(p.Fields) > 0
+}
+
+// FieldScoped reports whether path lies inside at least one of the principal's
+// reviewer scopes. A scope covers an exact path or any child path beneath it;
+// "*" covers every path. An empty scope covers nothing.
+func (p Principal) FieldScoped(path string) bool {
+	for _, scope := range p.Fields {
+		scope = strings.TrimSpace(scope)
+		if scope == "" {
+			continue
+		}
+		if scope == "*" || path == scope {
+			return true
+		}
+		trimmed := strings.TrimSuffix(scope, "/")
+		if trimmed != "" && strings.HasPrefix(path, trimmed+"/") {
 			return true
 		}
 	}

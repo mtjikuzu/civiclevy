@@ -37,6 +37,12 @@ const (
 	tokenCheckerA        = "checker-a"
 	tokenCheckerB        = "checker-b"
 	tokenAuditorA        = "auditor-a"
+	tokenCheckerFields   = "checker-fields"
+	tokenCheckerContact  = "checker-contact"
+	tokenCheckerIdentity = "checker-identity"
+	tokenCheckerNoScope  = "checker-no-scope"
+	tokenAuditorFields   = "auditor-fields"
+	tokenCheckerBFields  = "checker-b-fields"
 	tokenMakerUnassigned = "maker-unassigned"
 	tokenMakerBadOffice  = "maker-bad-office"
 	tokenService         = "service"
@@ -120,6 +126,47 @@ func testResolver() auth.Resolver {
 			Roles:   []auth.Role{auth.RoleAuditor},
 			Office:  auth.Office("A"),
 			Offices: []auth.Office{"A"},
+		},
+		tokenCheckerFields: {
+			ID:      domain.PrincipalID("principal-checker-fields"),
+			Roles:   []auth.Role{auth.RoleChecker},
+			Office:  auth.Office("A"),
+			Offices: []auth.Office{"A"},
+			Fields:  []string{"/profile"},
+		},
+		tokenCheckerContact: {
+			ID:      domain.PrincipalID("principal-checker-contact"),
+			Roles:   []auth.Role{auth.RoleChecker},
+			Office:  auth.Office("A"),
+			Offices: []auth.Office{"A"},
+			Fields:  []string{"/profile/contact"},
+		},
+		tokenCheckerIdentity: {
+			ID:      domain.PrincipalID("principal-checker-identity"),
+			Roles:   []auth.Role{auth.RoleChecker},
+			Office:  auth.Office("A"),
+			Offices: []auth.Office{"A"},
+			Fields:  []string{"/profile/identity"},
+		},
+		tokenCheckerNoScope: {
+			ID:      domain.PrincipalID("principal-checker-no-scope"),
+			Roles:   []auth.Role{auth.RoleChecker},
+			Office:  auth.Office("A"),
+			Offices: []auth.Office{"A"},
+		},
+		tokenAuditorFields: {
+			ID:      domain.PrincipalID("principal-auditor-fields"),
+			Roles:   []auth.Role{auth.RoleAuditor},
+			Office:  auth.Office("A"),
+			Offices: []auth.Office{"A"},
+			Fields:  []string{"/profile"},
+		},
+		tokenCheckerBFields: {
+			ID:      domain.PrincipalID("principal-checker-b-fields"),
+			Roles:   []auth.Role{auth.RoleChecker},
+			Office:  auth.Office("B"),
+			Offices: []auth.Office{"B"},
+			Fields:  []string{"/profile"},
 		},
 		tokenMakerUnassigned: {
 			ID:      domain.PrincipalID("principal-maker-unassigned"),

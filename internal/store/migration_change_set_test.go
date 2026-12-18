@@ -1,0 +1,71 @@
+package store
+
+import (
+	"io/fs"
+	"testing"
+	"testing/fstest"
+)
+
+func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
+	t.Parallel()
+	url := integrationURL(t)
+	previous := fstest.MapFS{}
+	entries, err := fs.ReadDir(defaultMigrations, ".")
+	if err != nil {
+		t.Fatalf("read embedded migrations: %v", err)
+	}
+	for _, entry := range entries {
+		if entry.Name() == "00030_profile_change_set.sql" {
+			continue
+		}
+		data, readErr := fs.ReadFile(defaultMigrations, entry.Name())
+		if readErr != nil {
+			t.Fatalf("read migration %s: %v", entry.Name(), readErr)
+		}
+		previous[entry.Name()] = &fstest.MapFile{Data: data}
+	}
+
+	before, err := New(t.Context(), url, WithMigrations(previous))
+	if err != nil {
+		t.Fatalf("New previous schema: %v", err)
+	}
+	if err := before.Init(t.Context()); err != nil {
+		before.Close()
+		t.Fatalf("Init previous schema: %v", err)
+	}
+	version, err := before.SchemaVersion(t.Context())
+	if err != nil {
+		before.Close()
+		t.Fatalf("previous SchemaVersion: %v", err)
+	}
+	if version != 29 {
+		before.Close()
+		t.Fatalf("previous schema version = %d, want 29", version)
+	}
+	before.Close()
+
+	after, err := New(t.Context(), url)
+	if err != nil {
+		t.Fatalf("New current schema: %v", err)
+	}
+	t.Cleanup(after.Close)
+	if err := after.Init(t.Context()); err != nil {
+		t.Fatalf("Init current schema: %v", err)
+	}
+	version, err = after.SchemaVersion(t.Context())
+	if err != nil {
+		t.Fatalf("current SchemaVersion: %v", err)
+	}
+	if version != 30 {
+		t.Fatalf("current schema version = %d, want 30", version)
+	}
+	var exists bool
+	if err := after.QueryRow(t.Context(),
+		`SELECT to_regclass('profile_change_set') IS NOT NULL AND to_regclass('profile_field_change') IS NOT NULL`,
+	).Scan(&exists); err != nil {
+		t.Fatalf("check profile change tables: %v", err)
+	}
+	if !exists {
+		t.Fatal("profile change tables missing after applying migration 30")
+	}
+}

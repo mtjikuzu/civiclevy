@@ -72,6 +72,39 @@ func TestPrincipalOfficeChecks(t *testing.T) {
 	}
 }
 
+func TestPrincipalFieldScope(t *testing.T) {
+	t.Parallel()
+	p := testPrincipal()
+	if p.HasFieldScope() {
+		t.Fatal("HasFieldScope with no fields = true, want false")
+	}
+	if p.FieldScoped("/profile/contact/email") {
+		t.Fatal("FieldScoped with no fields = true, want false")
+	}
+
+	p.Fields = []string{" ", "/profile/contact", "/profile/addresses/", "*"}
+	if !p.HasFieldScope() {
+		t.Fatal("HasFieldScope with fields = false, want true")
+	}
+	for _, path := range []string{"/profile/contact", "/profile/contact/email", "/profile/addresses/0/first_line", "/profile/identity/document_number"} {
+		if !p.FieldScoped(path) {
+			t.Fatalf("FieldScoped(%q) = false, want true", path)
+		}
+	}
+
+	partial := Principal{Fields: []string{"/profile/contact"}}
+	if partial.FieldScoped("/profile/contactual/email") {
+		t.Fatal("FieldScoped matched a sibling path without a segment boundary")
+	}
+	if partial.FieldScoped("/profile/addresses/0/first_line") {
+		t.Fatal("FieldScoped out-of-scope path = true, want false")
+	}
+	emptySlash := Principal{Fields: []string{"/"}}
+	if emptySlash.FieldScoped("/profile/contact") {
+		t.Fatal("FieldScoped with root slash = true, want false")
+	}
+}
+
 func TestCheckSeparation(t *testing.T) {
 	t.Parallel()
 
