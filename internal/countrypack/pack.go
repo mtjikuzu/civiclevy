@@ -31,9 +31,10 @@ type Pack struct {
 	Routing       Routing        `json:"routing"`
 	Roles         []Role         `json:"roles"`
 
-	Identity   Identity    `json:"identity"`
-	LegalForms []LegalForm `json:"legalForms"`
-	Sectors    []Sector    `json:"sectors"`
+	Identity             Identity              `json:"identity"`
+	LegalForms           []LegalForm           `json:"legalForms"`
+	LegalFormTransitions []LegalFormTransition `json:"legalFormTransitions,omitempty"`
+	Sectors              []Sector              `json:"sectors"`
 
 	AddressFormats map[string]AddressFormat `json:"addressFormats"`
 
@@ -195,7 +196,7 @@ func (p *Pack) Public() PublicChoices {
 		})
 	}
 	for _, t := range p.Taxes.Types {
-		pc.TaxTypes = append(pc.TaxTypes, Choice(t))
+		pc.TaxTypes = append(pc.TaxTypes, Choice{Code: t.Code, Label: t.Label})
 	}
 	return pc
 }

@@ -359,6 +359,10 @@ func refusalReason(err error) string {
 		return "not_found"
 	case errors.Is(err, domain.ErrConflict):
 		return "conflict"
+	case errors.Is(err, ErrProhibitedLegalFormTransition):
+		return reasonProhibitedLegalFormTransition
+	case errors.Is(err, ErrLegalFormInvalidatesTaxType):
+		return reasonInvalidatesActiveTaxType
 	case errors.Is(err, domain.ErrInvalid):
 		return "validation_failed"
 	default:
@@ -923,6 +927,9 @@ func (s *Service) validateAmendmentIdentity(ctx context.Context, tx pgx.Tx, app 
 	}
 	if issues := party.ValidateAmendmentProfile(base, proposed); len(issues) > 0 {
 		return refuse(app.Reference, app.Office, &party.ValidationError{Issues: issues})
+	}
+	if err := s.validateLegalFormChange(ctx, tx, app.Party, base, proposed); err != nil {
+		return refuse(app.Reference, app.Office, err)
 	}
 	return nil
 }
