@@ -122,6 +122,13 @@ type Contact struct {
 	Phone               PhoneSpec `json:"phone"`
 }
 
+// EmergencyContactChanges is the pack permission for verified emergency phone
+// and email updates while another maintenance request is open. An absent or
+// disabled setting denies the exception.
+type EmergencyContactChanges struct {
+	Enabled bool `json:"enabled"`
+}
+
 // ProfileChangeTiers classifies editable profile field paths into verification
 // tiers. Paths match an exact change or a descendant change.
 type ProfileChangeTiers struct {

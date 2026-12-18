@@ -40,6 +40,8 @@ type Pack struct {
 
 	Contact Contact `json:"contact"`
 
+	EmergencyContactChanges EmergencyContactChanges `json:"emergencyContactChanges,omitempty"`
+
 	ProfileChangeTiers ProfileChangeTiers   `json:"profileChangeTiers"`
 	ProfileFollowUp    ProfileFollowUpRules `json:"profileFollowUp,omitempty"`
 
@@ -168,6 +170,13 @@ type PublicChoices struct {
 	Sectors           []Choice         `json:"sectors"`
 	DocumentKinds     []DocumentChoice `json:"documentKinds"`
 	TaxTypes          []Choice         `json:"taxTypes"`
+}
+
+// EmergencyContactChangesEnabled reports whether the pack permits verified
+// emergency phone and email updates while another maintenance request is
+// open. An absent or defaulted option is disabled.
+func (p *Pack) EmergencyContactChangesEnabled() bool {
+	return p != nil && p.EmergencyContactChanges.Enabled
 }
 
 // GrantEnabled reports whether the grant named by instrument is enabled. The
