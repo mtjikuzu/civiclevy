@@ -39,7 +39,7 @@ CREATE TABLE document_replacement_request (
     reason                 text        NOT NULL DEFAULT '',
     requester              text        NOT NULL CHECK (length(requester) > 0),
     office                 text        NOT NULL CHECK (length(office) > 0),
-    decision_state         text        NOT NULL CHECK (decision_state IN ('pending', 'approved', 'rejected')),
+    decision_state         text        NOT NULL CHECK (decision_state ~ '^(pending|approved|rejected)$'),
     decided_by             text        NOT NULL DEFAULT '',
     decided_at             timestamptz,
     decision_reason        text        NOT NULL DEFAULT '',
@@ -57,9 +57,10 @@ CREATE TABLE document_replacement_request (
     created_at             timestamptz NOT NULL,
     updated_at             timestamptz NOT NULL,
     CONSTRAINT document_replacement_decision_check CHECK (
-        (decision_state = 'pending' AND decided_by = '' AND decided_at IS NULL AND decision_reason = '')
+        (decision_state ~ '^pending$' AND length(decided_by) = 0
+            AND decided_at IS NULL AND length(decision_reason) = 0)
         OR
-        (decision_state IN ('approved', 'rejected') AND length(decided_by) > 0
+        (decision_state ~ '^(approved|rejected)$' AND length(decided_by) > 0
             AND decided_at IS NOT NULL AND length(decision_reason) > 0)
     )
 );

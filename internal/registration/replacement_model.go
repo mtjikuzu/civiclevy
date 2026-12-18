@@ -280,53 +280,60 @@ func parseReplacementReason(value *string, issues *issueList) string {
 	return *value
 }
 
+func parseCandidateReplacementDocument(input *party.Identity, base party.Profile,
+	pack *countrypack.Pack, today string, issues *issueList) (party.Profile, duplicate.Key, string) {
+	if input == nil {
+		issues.add(candidatePointer, reasonMissing, "candidate document is required")
+		return party.Profile{}, duplicate.Key{}, ""
+	}
+	candidate := *input
+	candidateProfile := base
+	candidateProfile.Identity = &candidate
+	documentIssues := party.ValidateProfile(duplicate.KindIndividual, purposeFull, &candidateProfile,
+		pack, today)
+	*issues = append(*issues, documentIssues...)
+	if len(documentIssues) > 0 {
+		return party.Profile{}, duplicate.Key{}, ""
+	}
+	subject, err := subjectFromProfile(duplicate.KindIndividual, candidateProfile)
+	if err != nil {
+		issues.add(candidatePointer, reasonInvalidValue, "candidate document must be complete")
+		return party.Profile{}, duplicate.Key{}, ""
+	}
+	key, complete, keyErr := duplicate.NormalizeKey(subject, pack)
+	if keyErr != nil || !complete {
+		issues.add(candidatePointer, reasonInvalidValue, "candidate document key is invalid")
+		return party.Profile{}, duplicate.Key{}, ""
+	}
+	expiry := ""
+	if candidateProfile.Identity.DocumentExpiry != nil {
+		expiry = strings.TrimSpace(*candidateProfile.Identity.DocumentExpiry)
+	}
+	return candidateProfile, key, expiry
+}
+
 func validReplacementProposal(input DocumentReplacementProposalRequest, pack *countrypack.Pack,
 	today string, base party.Profile) (parsedDocumentReplacement, error) {
 	issues := issueList{}
 	out := parsedDocumentReplacement{}
 	out.Event = parseStatutoryEventProposal(input.StatutoryEvent, pack, today, &issues)
 	out.Reason = parseReplacementReason(input.Reason, &issues)
-	if input.Candidate == nil {
-		issues.add(candidatePointer, reasonMissing, "candidate document is required")
-	} else {
-		candidate := *input.Candidate
-		candidateProfile := base
-		candidateProfile.Identity = &candidate
-		documentIssues := party.ValidateProfile(duplicate.KindIndividual, purposeFull, &candidateProfile,
-			pack, today)
-		issues = append(issues, documentIssues...)
-		if len(documentIssues) == 0 {
-			subject, err := subjectFromProfile(duplicate.KindIndividual, candidateProfile)
-			if err != nil {
-				issues.add(candidatePointer, reasonInvalidValue, "candidate document must be complete")
-			} else {
-				key, complete, keyErr := duplicate.NormalizeKey(subject, pack)
-				if keyErr != nil || !complete {
-					issues.add(candidatePointer, reasonInvalidValue, "candidate document key is invalid")
-				} else {
-					expiry := ""
-					if candidateProfile.Identity.DocumentExpiry != nil {
-						expiry = strings.TrimSpace(*candidateProfile.Identity.DocumentExpiry)
-					}
-					out.Key = key
-					out.Expiry = expiry
-					out.Profile = candidateProfile
-					out.Identity = party.Identity{
-						DocumentKind:   replacementStringPtr(key.DocumentKind),
-						IssuingCountry: replacementStringPtr(key.Issuer),
-						DocumentNumber: replacementStringPtr(key.Number),
-					}
-					if expiry != "" {
-						out.Identity.DocumentExpiry = replacementStringPtr(expiry)
-					}
-					out.Profile.Identity = &out.Identity
-				}
-			}
-		}
-	}
+	profile, key, expiry := parseCandidateReplacementDocument(input.Candidate, base, pack, today, &issues)
 	if len(issues) > 0 {
 		return parsedDocumentReplacement{}, validationError(issues)
 	}
+	out.Key = key
+	out.Expiry = expiry
+	out.Identity = party.Identity{
+		DocumentKind:   replacementStringPtr(key.DocumentKind),
+		IssuingCountry: replacementStringPtr(key.Issuer),
+		DocumentNumber: replacementStringPtr(key.Number),
+	}
+	if expiry != "" {
+		out.Identity.DocumentExpiry = replacementStringPtr(expiry)
+	}
+	out.Profile = profile
+	out.Profile.Identity = &out.Identity
 	return out, nil
 }
 

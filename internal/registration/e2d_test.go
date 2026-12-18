@@ -84,6 +84,25 @@ func decodeDocumentReplacementRequest(t *testing.T, rec *httptest.ResponseRecord
 	return req
 }
 
+func requireReplacementCount(t *testing.T, s *testServer, query string, args ...any) {
+	t.Helper()
+	if scalarInt(t, s.store, query, args...) == 0 {
+		t.Fatalf("expected at least one row for %s", query)
+	}
+}
+
+func assertReplacementProblem(t *testing.T, rec *httptest.ResponseRecorder, pointer, reason string) {
+	t.Helper()
+	assertStatus(t, rec, http.StatusUnprocessableEntity)
+	if pointer == "" {
+		return
+	}
+	issue, ok := findIssue(decodeProblem(t, rec).Errors, pointer)
+	if !ok || issue.Reason != reason {
+		t.Fatalf("problem errors = %+v, want %s=%s", decodeProblem(t, rec).Errors, pointer, reason)
+	}
+}
+
 func TestReplacementDocument_OneDigitChangeWithoutCorrectionEventFails(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
@@ -113,16 +132,12 @@ func TestReplacementDocument_OneDigitChangeWithoutCorrectionEventFails(t *testin
 		`SELECT count(*) FROM document_replacement_request WHERE party = $1`, approved.Party); got != 0 {
 		t.Fatalf("replacement requests after refusal = %d, want 0", got)
 	}
-	if got := scalarInt(t, s.store,
+	requireReplacementCount(t, s,
 		`SELECT count(*) FROM audit_record WHERE action = $1 AND actor = 'principal-maker-a' AND reason = 'missing'`,
-		ActionReplacementValidationFailed); got == 0 {
-		t.Fatal("validation failure was not audited")
-	}
-	if got := scalarInt(t, s.store,
+		ActionReplacementValidationFailed)
+	requireReplacementCount(t, s,
 		`SELECT count(*) FROM audit_record WHERE action = 'refusal' AND target = $1`,
-		refusalTargetDocumentReplacement); got == 0 {
-		t.Fatal("refusal was not audited")
-	}
+		refusalTargetDocumentReplacement)
 
 	// Ordinary identifier edits through the profile amendment path still fail
 	// and cannot change the verified key.
@@ -139,30 +154,24 @@ func TestReplacementDocument_OneDigitChangeWithoutCorrectionEventFails(t *testin
 	}
 }
 
-func TestReplacementDocument_DocumentedCitizenshipChangeSwapsAfterScreeningAndReview(t *testing.T) {
-	t.Parallel()
-	s := newTestServer(t)
-	approved := e2dApproveProfile(t, s, tokenOwner, e2dPassportProfile())
-	tin := approved.Taxpayer.TIN
-	body := documentReplacementProposal(t, StatutoryEventCitizenshipChange, []string{"CITIZEN12345"},
-		documentCandidate("card", "HOME", "000000002"), "documented citizenship change")
-	rec := s.request(t, tokenMakerA, http.MethodPost, documentReplacementsPath(tin), body, "")
-	assertStatus(t, rec, http.StatusOK)
-	request := decodeDocumentReplacementRequest(t, rec)
+func assertPendingPassportReplacement(t *testing.T, s *testServer, approved Application,
+	tin string, request DocumentReplacementRequest) {
+	t.Helper()
 	if request.DecisionState != DocumentReplacementPending || request.Party != approved.Party ||
 		request.TIN != tin || request.PreviousDocument.DocumentKind != "passport" ||
 		request.PreviousDocument.Number != "AB123456" ||
 		request.CandidateDocument.DocumentKind != "card" ||
 		request.CandidateDocument.Number != "000000002" ||
 		request.StatutoryEvent.Type != StatutoryEventCitizenshipChange ||
-		len(request.StatutoryEvent.EvidenceReferences) != 1 ||
-		request.StatutoryEvent.EvidenceReferences[0] != "CITIZEN12345" ||
 		request.Screening.Outcome != ReplacementScreeningClear ||
 		request.IdentityCheck.Outcome != CheckOutcomePassed ||
 		request.SwappedIdentity != "" || request.ArchivedIdentity != "" {
 		t.Fatalf("pending replacement request = %+v", request)
 	}
-	// A pending request leaves the original passport current and active.
+	if len(request.StatutoryEvent.EvidenceReferences) != 1 ||
+		request.StatutoryEvent.EvidenceReferences[0] != "CITIZEN12345" {
+		t.Fatalf("pending evidence = %+v", request.StatutoryEvent.EvidenceReferences)
+	}
 	if got := scalarString(t, s.store,
 		`SELECT number FROM identity_record WHERE party = $1 AND state = 'active'`, approved.Party); got != "AB123456" {
 		t.Fatalf("active document while pending = %q, want AB123456", got)
@@ -175,12 +184,20 @@ func TestReplacementDocument_DocumentedCitizenshipChangeSwapsAfterScreeningAndRe
 		`SELECT state FROM identity_record WHERE party = $1 AND number = '000000002'`, approved.Party); got != duplicate.StatePending {
 		t.Fatalf("candidate reservation state while pending = %q, want pending", got)
 	}
+}
 
-	approveRec := s.request(t, tokenCheckerA, http.MethodPost,
-		documentReplacementDecisionPath(tin, request.Reference, "approve"),
+func approveReplacementRequest(t *testing.T, s *testServer, tin, reference string) DocumentReplacementRequest {
+	t.Helper()
+	rec := s.request(t, tokenCheckerA, http.MethodPost,
+		documentReplacementDecisionPath(tin, reference, "approve"),
 		actionBody(t, 1, "screening clear and citizenship evidence reviewed"), "")
-	assertStatus(t, approveRec, http.StatusOK)
-	decided := decodeDocumentReplacementRequest(t, approveRec)
+	assertStatus(t, rec, http.StatusOK)
+	return decodeDocumentReplacementRequest(t, rec)
+}
+
+func assertApprovedPassportReplacement(t *testing.T, s *testServer, approved Application,
+	decided DocumentReplacementRequest) {
+	t.Helper()
 	if decided.DecisionState != DocumentReplacementApproved ||
 		decided.DecidedBy != "principal-checker-a" ||
 		decided.Screening.Outcome != ReplacementScreeningClear ||
@@ -210,6 +227,10 @@ func TestReplacementDocument_DocumentedCitizenshipChangeSwapsAfterScreeningAndRe
 		approved.Party); got != "000000002" {
 		t.Fatalf("current profile identity after swap = %q, want 000000002", got)
 	}
+}
+
+func assertReplacementAuditTrail(t *testing.T, s *testServer, approved Application) {
+	t.Helper()
 	if got := scalarInt(t, s.store,
 		`SELECT count(*) FROM statutory_event WHERE party = $1 AND cardinality(evidence_references) > 0 AND authenticated_by = 'principal-maker-a'`,
 		approved.Party); got != 1 {
@@ -219,15 +240,13 @@ func TestReplacementDocument_DocumentedCitizenshipChangeSwapsAfterScreeningAndRe
 		ActionReplacementRequested, ActionReplacementScreened, ActionReplacementIdentityChecked,
 		ActionReplacementApproved, ActionReplacementKeySwapped,
 	} {
-		if got := scalarInt(t, s.store, `SELECT count(*) FROM audit_record WHERE action = $1`, action); got == 0 {
-			t.Fatalf("audit action %q missing", action)
-		}
-		if got := scalarInt(t, s.store, `SELECT count(*) FROM history_record WHERE action = $1`, action); got == 0 {
-			t.Fatalf("history action %q missing", action)
-		}
+		requireReplacementCount(t, s, `SELECT count(*) FROM audit_record WHERE action = $1`, action)
+		requireReplacementCount(t, s, `SELECT count(*) FROM history_record WHERE action = $1`, action)
 	}
+}
 
-	// The archived passport key remains searchable for duplicate screening.
+func assertArchivedPassportSearchable(t *testing.T, s *testServer) {
+	t.Helper()
 	_, err := s.dupSvc.CheckEntry(t.Context(), duplicate.EntryCommand{
 		Application: "new-application", Subject: duplicate.Subject{
 			Kind: duplicate.KindIndividual, Issuer: "AWAY", DocumentKind: "passport",
@@ -238,6 +257,22 @@ func TestReplacementDocument_DocumentedCitizenshipChangeSwapsAfterScreeningAndRe
 	if !errors.Is(err, duplicate.ErrDuplicateIdentity) {
 		t.Fatalf("archived passport duplicate screening error = %v, want ErrDuplicateIdentity", err)
 	}
+}
+
+func TestReplacementDocument_DocumentedCitizenshipChangeSwapsAfterScreeningAndReview(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	approved := e2dApproveProfile(t, s, tokenOwner, e2dPassportProfile())
+	tin := approved.Taxpayer.TIN
+	body := documentReplacementProposal(t, StatutoryEventCitizenshipChange, []string{"CITIZEN12345"},
+		documentCandidate("card", "HOME", "000000002"), "documented citizenship change")
+	rec := s.request(t, tokenMakerA, http.MethodPost, documentReplacementsPath(tin), body, "")
+	assertStatus(t, rec, http.StatusOK)
+	request := decodeDocumentReplacementRequest(t, rec)
+	assertPendingPassportReplacement(t, s, approved, tin, request)
+	assertApprovedPassportReplacement(t, s, approved, approveReplacementRequest(t, s, tin, request.Reference))
+	assertReplacementAuditTrail(t, s, approved)
+	assertArchivedPassportSearchable(t, s)
 }
 
 func TestReplacementDocument_GuardsRejectUnauthenticatedAndMissingEvidence(t *testing.T) {
@@ -264,11 +299,9 @@ func TestReplacementDocument_GuardsRejectUnauthenticatedAndMissingEvidence(t *te
 		`SELECT count(*) FROM statutory_event WHERE party = $1`, approved.Party); got != 0 {
 		t.Fatalf("statutory events after missing evidence = %d, want 0", got)
 	}
-	if got := scalarInt(t, s.store,
+	requireReplacementCount(t, s,
 		`SELECT count(*) FROM audit_record WHERE action = $1 AND reason = 'missing'`,
-		ActionReplacementValidationFailed); got == 0 {
-		t.Fatal("missing evidence validation failure was not audited")
-	}
+		ActionReplacementValidationFailed)
 
 	revision := 1
 	_, err := s.svc.RequestDocumentReplacement(t.Context(), auth.Principal{}, "req-empty-actor", tin,
@@ -302,16 +335,12 @@ func TestReplacementDocument_DuplicateScreeningHitPreventsSwap(t *testing.T) {
 		`SELECT count(*) FROM document_replacement_request WHERE party = $1`, primary.Party); got != 0 {
 		t.Fatalf("replacement requests after duplicate hit = %d, want 0", got)
 	}
-	if got := scalarInt(t, s.store,
+	requireReplacementCount(t, s,
 		`SELECT count(*) FROM audit_record WHERE action = $1 AND outcome = 'failed' AND reason = 'duplicate_identity'`,
-		ActionReplacementScreened); got == 0 {
-		t.Fatal("duplicate screening hit was not audited")
-	}
-	if got := scalarInt(t, s.store,
+		ActionReplacementScreened)
+	requireReplacementCount(t, s,
 		`SELECT count(*) FROM audit_record WHERE action = 'refusal' AND target = $1`,
-		refusalTargetDocumentReplacement); got == 0 {
-		t.Fatal("duplicate refusal was not audited")
-	}
+		refusalTargetDocumentReplacement)
 }
 
 func TestReplacementDocument_SelfApprovalRejectedAndPendingLeavesOriginalKey(t *testing.T) {
@@ -379,11 +408,9 @@ func TestReplacementDocument_RejectionReleasesCandidateAndKeepsOriginalKey(t *te
 		`SELECT state FROM identity_record WHERE party = $1 AND number = '000000002'`, approved.Party); got != duplicate.StateReleased {
 		t.Fatalf("candidate state after rejection = %q, want released", got)
 	}
-	if got := scalarInt(t, s.store,
+	requireReplacementCount(t, s,
 		`SELECT count(*) FROM audit_record WHERE action = $1`,
-		ActionReplacementRejected); got == 0 {
-		t.Fatal("rejection was not audited")
-	}
+		ActionReplacementRejected)
 	retry := s.request(t, tokenCheckerA, http.MethodPost,
 		documentReplacementDecisionPath(tin, request.Reference, "approve"),
 		actionBody(t, 1, "late approval"), "")
@@ -422,7 +449,85 @@ func TestReplacementDocument_ApprovalRerunsIdentityCheckAndDoesNotSwapOnFailure(
 	}
 }
 
-func TestReplacementDocument_ValidationListingAndRoleEdges(t *testing.T) {
+func TestReplacementDocument_ProposalValidationEdges(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	approved := approveIndividual(t, s)
+	tin := approved.Taxpayer.TIN
+	validBody := documentReplacementProposal(t, StatutoryEventCivilRegistryCorrection, []string{"CORRECTION123"},
+		documentCandidate("card", "HOME", "000000002"), "correction")
+
+	assertReplacementProblem(t, s.request(t, tokenMakerA, http.MethodPost,
+		documentReplacementsPath("123"), validBody, ""), "", "")
+	assertStatus(t, s.request(t, tokenOwner, http.MethodPost,
+		documentReplacementsPath(tin), validBody, ""), http.StatusForbidden)
+
+	invalidRevision := map[string]any{
+		"revision": 0,
+		"statutory_event": map[string]any{
+			"type": StatutoryEventCivilRegistryCorrection, "evidence_references": []string{"CORRECTION123"},
+		},
+		"candidate": documentCandidate("card", "HOME", "000000002"),
+	}
+	assertReplacementProblem(t, s.request(t, tokenMakerA, http.MethodPost,
+		documentReplacementsPath(tin), mustJSON(t, invalidRevision), ""), "/revision", "invalid")
+	invalidRevision["revision"] = 2
+	assertStatus(t, s.request(t, tokenMakerA, http.MethodPost,
+		documentReplacementsPath(tin), mustJSON(t, invalidRevision), ""), http.StatusConflict)
+
+	unknownEvent := documentReplacementProposal(t, "ordinary_edit", []string{"CORRECTION123"},
+		documentCandidate("card", "HOME", "000000002"), "ordinary edit")
+	assertReplacementProblem(t, s.request(t, tokenMakerA, http.MethodPost,
+		documentReplacementsPath(tin), unknownEvent, ""), "/statutory_event/type", "unknown_code")
+	badEvidence := documentReplacementProposal(t, StatutoryEventCivilRegistryCorrection, []string{"SHORT"},
+		documentCandidate("card", "HOME", "000000002"), "bad evidence")
+	assertReplacementProblem(t, s.request(t, tokenMakerA, http.MethodPost,
+		documentReplacementsPath(tin), badEvidence, ""), "/statutory_event/evidence_references", "invalid_format")
+	futureEvent := map[string]any{
+		"revision": 1,
+		"statutory_event": map[string]any{
+			"type": StatutoryEventCitizenshipChange, "evidence_references": []string{"CITIZEN12345"},
+			"event_date": "2026-12-16",
+		},
+		"candidate": documentCandidate("passport", "AWAY", "AB123456"),
+	}
+	assertReplacementProblem(t, s.request(t, tokenMakerA, http.MethodPost,
+		documentReplacementsPath(tin), mustJSON(t, futureEvent), ""), "/statutory_event/event_date", "future_date")
+	noCandidate := map[string]any{
+		"revision": 1,
+		"statutory_event": map[string]any{
+			"type": StatutoryEventCivilRegistryCorrection, "evidence_references": []string{"CORRECTION123"},
+		},
+	}
+	assertReplacementProblem(t, s.request(t, tokenMakerA, http.MethodPost,
+		documentReplacementsPath(tin), mustJSON(t, noCandidate), ""), "/candidate", "missing")
+	expiredPassport := documentCandidate("passport", "AWAY", "AB123456")
+	expiredPassport["document_expiry"] = "2020-01-01"
+	expiredBody := documentReplacementProposal(t, StatutoryEventPassportRenewal, []string{"RENEWAL12345"},
+		expiredPassport, "expired passport")
+	assertReplacementProblem(t, s.request(t, tokenMakerA, http.MethodPost,
+		documentReplacementsPath(tin), expiredBody, ""), "/profile/identity/document_expiry", "expired")
+	sameKeyBody := documentReplacementProposal(t, StatutoryEventCivilRegistryCorrection, []string{"CORRECTION123"},
+		documentCandidate("card", "HOME", "000000001"), "same key")
+	assertReplacementProblem(t, s.request(t, tokenMakerA, http.MethodPost,
+		documentReplacementsPath(tin), sameKeyBody, ""), "/candidate", "not_allowed")
+}
+
+func TestReplacementDocument_OrganisationReplacementRejected(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	orgDraft := createDraft(t, s, tokenOwner, "organisation", purposeFull, validOrganisation())
+	assertStatus(t, submitDraft(t, s, tokenOwner, orgDraft.Reference, 1, ""), http.StatusOK)
+	orgRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(orgDraft.Reference), approveBody(t, 1), "")
+	assertStatus(t, orgRec, http.StatusOK)
+	orgTin := decodeApp(t, orgRec).Taxpayer.TIN
+	validBody := documentReplacementProposal(t, StatutoryEventCivilRegistryCorrection, []string{"CORRECTION123"},
+		documentCandidate("card", "HOME", "000000002"), "correction")
+	assertReplacementProblem(t, s.request(t, tokenMakerA, http.MethodPost,
+		documentReplacementsPath(orgTin), validBody, ""), "/kind", "not_allowed")
+}
+
+func TestReplacementDocument_ListingAndDecisionEdges(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
 	approved := approveIndividual(t, s)
@@ -431,123 +536,41 @@ func TestReplacementDocument_ValidationListingAndRoleEdges(t *testing.T) {
 		documentCandidate("card", "HOME", "000000002"), "correction")
 
 	assertStatus(t, s.request(t, "", http.MethodGet, documentReplacementsPath(tin), "", ""), http.StatusUnauthorized)
-	assertStatus(t, s.request(t, tokenMakerA, http.MethodGet, documentReplacementsPath("123"), "", ""), http.StatusUnprocessableEntity)
+	assertReplacementProblem(t, s.request(t, tokenMakerA, http.MethodGet,
+		documentReplacementsPath("123"), "", ""), "", "")
 	assertStatus(t, s.request(t, tokenMakerA, http.MethodGet, documentReplacementsPath(tin), "", ""), http.StatusOK)
 	assertStatus(t, s.request(t, tokenOwner, http.MethodGet, documentReplacementsPath(tin), "", ""), http.StatusOK)
 	assertStatus(t, s.request(t, tokenCheckerB, http.MethodGet, documentReplacementsPath(tin), "", ""), http.StatusNotFound)
 	assertStatus(t, s.request(t, tokenOther, http.MethodGet, documentReplacementsPath(tin), "", ""), http.StatusNotFound)
-	assertStatus(t, s.request(t, tokenMakerA, http.MethodPost, documentReplacementsPath("123"), validBody, ""), http.StatusUnprocessableEntity)
-	assertStatus(t, s.request(t, tokenOwner, http.MethodPost, documentReplacementsPath(tin), validBody, ""), http.StatusForbidden)
 
-	staleBody := mustJSON(t, map[string]any{
-		"revision": 2,
-		"statutory_event": map[string]any{
-			"type": StatutoryEventCivilRegistryCorrection, "evidence_references": []string{"CORRECTION123"},
-		},
-		"candidate": documentCandidate("card", "HOME", "000000002"),
-	})
-	assertStatus(t, s.request(t, tokenMakerA, http.MethodPost, documentReplacementsPath(tin), staleBody, ""), http.StatusConflict)
-	zeroRevision := mustJSON(t, map[string]any{
-		"revision": 0,
-		"statutory_event": map[string]any{
-			"type": StatutoryEventCivilRegistryCorrection, "evidence_references": []string{"CORRECTION123"},
-		},
-		"candidate": documentCandidate("card", "HOME", "000000002"),
-	})
-	zeroRec := s.request(t, tokenMakerA, http.MethodPost, documentReplacementsPath(tin), zeroRevision, "")
-	assertStatus(t, zeroRec, http.StatusUnprocessableEntity)
-	if issue, ok := findIssue(decodeProblem(t, zeroRec).Errors, "/revision"); !ok || issue.Reason != "invalid" {
-		t.Fatalf("zero revision errors = %+v", decodeProblem(t, zeroRec).Errors)
-	}
-
-	unknownEvent := documentReplacementProposal(t, "ordinary_edit", []string{"CORRECTION123"},
-		documentCandidate("card", "HOME", "000000002"), "ordinary edit")
-	eventRec := s.request(t, tokenMakerA, http.MethodPost, documentReplacementsPath(tin), unknownEvent, "")
-	assertStatus(t, eventRec, http.StatusUnprocessableEntity)
-	if issue, ok := findIssue(decodeProblem(t, eventRec).Errors, "/statutory_event/type"); !ok || issue.Reason != "unknown_code" {
-		t.Fatalf("unknown event errors = %+v", decodeProblem(t, eventRec).Errors)
-	}
-	badEvidence := documentReplacementProposal(t, StatutoryEventCivilRegistryCorrection, []string{"SHORT"},
-		documentCandidate("card", "HOME", "000000002"), "bad evidence")
-	evidenceRec := s.request(t, tokenMakerA, http.MethodPost, documentReplacementsPath(tin), badEvidence, "")
-	assertStatus(t, evidenceRec, http.StatusUnprocessableEntity)
-	if issue, ok := findIssue(decodeProblem(t, evidenceRec).Errors, "/statutory_event/evidence_references"); !ok || issue.Reason != "invalid_format" {
-		t.Fatalf("invalid evidence errors = %+v", decodeProblem(t, evidenceRec).Errors)
-	}
-	futureEvent := mustJSON(t, map[string]any{
-		"revision": 1,
-		"statutory_event": map[string]any{
-			"type": StatutoryEventCitizenshipChange, "evidence_references": []string{"CITIZEN12345"},
-			"event_date": "2026-12-16",
-		},
-		"candidate": documentCandidate("passport", "AWAY", "AB123456"),
-	})
-	futureRec := s.request(t, tokenMakerA, http.MethodPost, documentReplacementsPath(tin), futureEvent, "")
-	assertStatus(t, futureRec, http.StatusUnprocessableEntity)
-	if issue, ok := findIssue(decodeProblem(t, futureRec).Errors, "/statutory_event/event_date"); !ok || issue.Reason != "future_date" {
-		t.Fatalf("future event errors = %+v", decodeProblem(t, futureRec).Errors)
-	}
-	noCandidate := mustJSON(t, map[string]any{
-		"revision": 1,
-		"statutory_event": map[string]any{
-			"type": StatutoryEventCivilRegistryCorrection, "evidence_references": []string{"CORRECTION123"},
-		},
-	})
-	candidateRec := s.request(t, tokenMakerA, http.MethodPost, documentReplacementsPath(tin), noCandidate, "")
-	assertStatus(t, candidateRec, http.StatusUnprocessableEntity)
-	if issue, ok := findIssue(decodeProblem(t, candidateRec).Errors, "/candidate"); !ok || issue.Reason != "missing" {
-		t.Fatalf("missing candidate errors = %+v", decodeProblem(t, candidateRec).Errors)
-	}
-	expiredPassport := documentCandidate("passport", "AWAY", "AB123456")
-	expiredPassport["document_expiry"] = "2020-01-01"
-	expiredBody := documentReplacementProposal(t, StatutoryEventPassportRenewal, []string{"RENEWAL12345"},
-		expiredPassport, "expired passport")
-	expiredRec := s.request(t, tokenMakerA, http.MethodPost, documentReplacementsPath(tin), expiredBody, "")
-	assertStatus(t, expiredRec, http.StatusUnprocessableEntity)
-	if issue, ok := findIssue(decodeProblem(t, expiredRec).Errors, "/profile/identity/document_expiry"); !ok || issue.Reason != "expired" {
-		t.Fatalf("expired candidate errors = %+v", decodeProblem(t, expiredRec).Errors)
-	}
-	sameKeyBody := documentReplacementProposal(t, StatutoryEventCivilRegistryCorrection, []string{"CORRECTION123"},
-		documentCandidate("card", "HOME", "000000001"), "same key")
-	sameRec := s.request(t, tokenMakerA, http.MethodPost, documentReplacementsPath(tin), sameKeyBody, "")
-	assertStatus(t, sameRec, http.StatusUnprocessableEntity)
-	if issue, ok := findIssue(decodeProblem(t, sameRec).Errors, "/candidate"); !ok || issue.Reason != "not_allowed" {
-		t.Fatalf("same key errors = %+v", decodeProblem(t, sameRec).Errors)
-	}
-
+	propose := s.request(t, tokenMakerA, http.MethodPost, documentReplacementsPath(tin), validBody, "")
+	assertStatus(t, propose, http.StatusOK)
+	request := decodeDocumentReplacementRequest(t, propose)
+	assertStatus(t, s.request(t, tokenMakerA, http.MethodPost,
+		documentReplacementsPath(tin), validBody, ""), http.StatusConflict)
+	missingReason := mustJSON(t, map[string]any{"revision": 1})
+	assertReplacementProblem(t, s.request(t, tokenCheckerA, http.MethodPost,
+		documentReplacementDecisionPath(tin, request.Reference, "approve"), missingReason, ""), "/reason", "missing")
+	zeroDecision := mustJSON(t, map[string]any{"revision": 0, "reason": "check"})
+	assertReplacementProblem(t, s.request(t, tokenCheckerA, http.MethodPost,
+		documentReplacementDecisionPath(tin, request.Reference, "approve"), zeroDecision, ""), "/revision", "invalid")
+	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost,
+		documentReplacementDecisionPath(tin, request.Reference, "approve"), actionBody(t, 2, "check"), ""), http.StatusConflict)
 	orgDraft := createDraft(t, s, tokenOwner, "organisation", purposeFull, validOrganisation())
 	assertStatus(t, submitDraft(t, s, tokenOwner, orgDraft.Reference, 1, ""), http.StatusOK)
 	orgRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(orgDraft.Reference), approveBody(t, 1), "")
 	assertStatus(t, orgRec, http.StatusOK)
 	orgTin := decodeApp(t, orgRec).Taxpayer.TIN
-	orgReplacement := s.request(t, tokenMakerA, http.MethodPost, documentReplacementsPath(orgTin), validBody, "")
-	assertStatus(t, orgReplacement, http.StatusUnprocessableEntity)
-	if issue, ok := findIssue(decodeProblem(t, orgReplacement).Errors, "/kind"); !ok || issue.Reason != "not_allowed" {
-		t.Fatalf("organisation replacement errors = %+v", decodeProblem(t, orgReplacement).Errors)
-	}
+	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost,
+		documentReplacementDecisionPath(orgTin, request.Reference, "approve"), actionBody(t, 1, "check"), ""), http.StatusNotFound)
 
-	propose := s.request(t, tokenMakerA, http.MethodPost, documentReplacementsPath(tin), validBody, "")
-	assertStatus(t, propose, http.StatusOK)
-	request := decodeDocumentReplacementRequest(t, propose)
-	assertStatus(t, s.request(t, tokenMakerA, http.MethodPost, documentReplacementsPath(tin), validBody, ""), http.StatusConflict)
-	missingReason := s.request(t, tokenCheckerA, http.MethodPost,
-		documentReplacementDecisionPath(tin, request.Reference, "approve"), mustJSON(t, map[string]any{"revision": 1}), "")
-	assertStatus(t, missingReason, http.StatusUnprocessableEntity)
-	if issue, ok := findIssue(decodeProblem(t, missingReason).Errors, "/reason"); !ok || issue.Reason != "missing" {
-		t.Fatalf("missing reason errors = %+v", decodeProblem(t, missingReason).Errors)
-	}
-	zeroDecision := s.request(t, tokenCheckerA, http.MethodPost,
-		documentReplacementDecisionPath(tin, request.Reference, "approve"), mustJSON(t, map[string]any{"revision": 0, "reason": "check"}), "")
-	assertStatus(t, zeroDecision, http.StatusUnprocessableEntity)
-	staleDecision := s.request(t, tokenCheckerA, http.MethodPost,
-		documentReplacementDecisionPath(tin, request.Reference, "approve"), actionBody(t, 2, "check"), "")
-	assertStatus(t, staleDecision, http.StatusConflict)
-	wrongTinDecision := s.request(t, tokenCheckerA, http.MethodPost,
-		documentReplacementDecisionPath(orgTin, request.Reference, "approve"), actionBody(t, 1, "check"), "")
-	assertStatus(t, wrongTinDecision, http.StatusNotFound)
 	reject := s.request(t, tokenCheckerA, http.MethodPost,
 		documentReplacementDecisionPath(tin, request.Reference, "reject"), actionBody(t, 1, "invalid evidence"), "")
 	assertStatus(t, reject, http.StatusOK)
+	decided := decodeDocumentReplacementRequest(t, reject)
+	if decided.DecisionState != DocumentReplacementRejected || decided.DecidedBy != "principal-checker-a" {
+		t.Fatalf("rejected decision = %+v", decided)
+	}
 	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost,
 		documentReplacementDecisionPath(tin, request.Reference, "reject"), actionBody(t, 1, "again"), ""), http.StatusConflict)
 	listRec := s.request(t, tokenMakerA, http.MethodGet, documentReplacementsPath(tin), "", "")

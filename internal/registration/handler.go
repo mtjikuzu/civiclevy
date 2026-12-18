@@ -28,6 +28,7 @@ const (
 	accessRoleService       = string(auth.RoleService)
 	accessOfficeApplication = "application_serving_office"
 	accessOfficeParty       = "party_same_office"
+	allowGetPost            = "GET, POST"
 )
 
 var (
@@ -578,7 +579,7 @@ func (h handler) handleTaxTypes(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, batch)
 	default:
-		writeMethodNotAllowed(w, r, "GET, POST")
+		writeMethodNotAllowed(w, r, allowGetPost)
 	}
 }
 
@@ -726,7 +727,7 @@ func (h handler) handleTaxpayerStatusRequests(w http.ResponseWriter, r *http.Req
 		}
 		writeJSON(w, statusReq)
 	default:
-		writeMethodNotAllowed(w, r, "GET, POST")
+		writeMethodNotAllowed(w, r, allowGetPost)
 	}
 }
 
@@ -785,7 +786,7 @@ func (h handler) handleDocumentReplacements(w http.ResponseWriter, r *http.Reque
 		}
 		writeJSON(w, created)
 	default:
-		writeMethodNotAllowed(w, r, "GET, POST")
+		writeMethodNotAllowed(w, r, allowGetPost)
 	}
 }
 

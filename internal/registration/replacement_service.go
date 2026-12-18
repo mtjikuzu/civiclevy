@@ -18,6 +18,36 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/party"
 )
 
+type replacementMeta struct {
+	actor     auth.Principal
+	office    string
+	requestID string
+}
+
+type replacementEvent struct {
+	target   string
+	action   string
+	outcome  string
+	reason   string
+	basis    string
+	revision int
+	changed  []string
+}
+
+type replacementPayload struct {
+	subject duplicate.Subject
+	event   StatutoryEvent
+	request DocumentReplacementRequest
+}
+
+type replacementApproval struct {
+	partyInfo partyRecord
+	req       DocumentReplacementRequest
+	reason    string
+	now       time.Time
+	today     string
+}
+
 func documentReplacementReference() string {
 	return documentReplacementRefPrefix + strings.ToLower(rand.Text())
 }
@@ -26,47 +56,52 @@ func statutoryEventReference() string {
 	return statutoryEventReferencePrefix + strings.ToLower(rand.Text())
 }
 
-func (s *Service) recordReplacementAudit(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	office, requestID, target, action, outcome, reason string) error {
+func (m replacementMeta) withOffice(office string) replacementMeta {
+	m.office = office
+	return m
+}
+
+func (s *Service) recordReplacementAudit(ctx context.Context, tx pgx.Tx, meta replacementMeta,
+	event replacementEvent) error {
 	return s.audit.Write(ctx, tx, audit.Record{
-		Actor:      actor.ID,
-		Office:     officeOr(office, refusalOffice(actor)),
-		RequestID:  requestID,
-		Action:     action,
-		Target:     target,
-		Outcome:    outcome,
-		Reason:     reason,
+		Actor:      meta.actor.ID,
+		Office:     officeOr(meta.office, refusalOffice(meta.actor)),
+		RequestID:  meta.requestID,
+		Action:     event.action,
+		Target:     event.target,
+		Outcome:    event.outcome,
+		Reason:     event.reason,
 		Purpose:    purposeDocumentReplacement,
-		Channel:    channelForActor(actor),
+		Channel:    channelForActor(meta.actor),
 		TargetKind: refusalTargetDocumentReplacement,
 	})
 }
 
-func (s *Service) writeReplacementHistory(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	office, target string, revision int, action, outcome, reason, basis, requestID string,
-	changed []string) error {
+func (s *Service) writeReplacementHistory(ctx context.Context, tx pgx.Tx, meta replacementMeta,
+	event replacementEvent) error {
+	changed := event.changed
 	if changed == nil {
 		changed = []string{}
 	}
 	return s.audit.WriteHistory(ctx, tx, audit.HistoryRecord{
-		Target:               target,
+		Target:               event.target,
 		TargetKind:           refusalTargetDocumentReplacement,
-		TargetRevision:       revision,
-		Action:               action,
-		Actor:                actor.ID,
-		Office:               officeOr(office, refusalOffice(actor)),
-		Outcome:              outcome,
+		TargetRevision:       event.revision,
+		Action:               event.action,
+		Actor:                meta.actor.ID,
+		Office:               officeOr(meta.office, refusalOffice(meta.actor)),
+		Outcome:              event.outcome,
 		ChangedFields:        changed,
-		Reason:               reason,
+		Reason:               event.reason,
 		Purpose:              purposeDocumentReplacement,
-		BasisReference:       basis,
-		Channel:              channelForActor(actor),
-		CorrelationReference: requestID,
+		BasisReference:       event.basis,
+		Channel:              channelForActor(meta.actor),
+		CorrelationReference: meta.requestID,
 	})
 }
 
-func (s *Service) recordReplacementValidationFailure(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	office, target, requestID string, cause error) error {
+func (s *Service) recordReplacementValidationFailure(ctx context.Context, tx pgx.Tx, meta replacementMeta,
+	target string, cause error) error {
 	reason := refusalReason(cause)
 	var validation *party.ValidationError
 	if errors.As(cause, &validation) && len(validation.Issues) > 0 {
@@ -74,12 +109,14 @@ func (s *Service) recordReplacementValidationFailure(ctx context.Context, tx pgx
 			reason = value
 		}
 	}
-	if err := s.recordReplacementAudit(ctx, tx, actor, office, requestID, target,
-		ActionReplacementValidationFailed, audit.OutcomeFailed, reason); err != nil {
+	event := replacementEvent{
+		target: target, action: ActionReplacementValidationFailed,
+		outcome: audit.OutcomeFailed, reason: reason, revision: 1,
+	}
+	if err := s.recordReplacementAudit(ctx, tx, meta, event); err != nil {
 		return err
 	}
-	return s.writeReplacementHistory(ctx, tx, actor, office, target, 1,
-		ActionReplacementValidationFailed, audit.OutcomeFailed, reason, "", requestID, nil)
+	return s.writeReplacementHistory(ctx, tx, meta, event)
 }
 
 func replacementResultOutcome(outcome string) string {
@@ -89,31 +126,34 @@ func replacementResultOutcome(outcome string) string {
 	return audit.OutcomeFailed
 }
 
-func (s *Service) recordReplacementScreening(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	office, target, requestID, reason string, outcome string) error {
-	auditOutcome := replacementResultOutcome(outcome)
-	if err := s.recordReplacementAudit(ctx, tx, actor, office, requestID, target,
-		ActionReplacementScreened, auditOutcome, reason); err != nil {
+func (s *Service) recordReplacementScreening(ctx context.Context, tx pgx.Tx, meta replacementMeta,
+	target, reason, outcome string) error {
+	event := replacementEvent{
+		target: target, action: ActionReplacementScreened,
+		outcome: replacementResultOutcome(outcome), reason: reason, revision: 1,
+		changed: []string{"screening"},
+	}
+	if err := s.recordReplacementAudit(ctx, tx, meta, event); err != nil {
 		return err
 	}
-	return s.writeReplacementHistory(ctx, tx, actor, office, target, 1,
-		ActionReplacementScreened, auditOutcome, reason, "", requestID, []string{"screening"})
+	return s.writeReplacementHistory(ctx, tx, meta, event)
 }
 
-func (s *Service) recordReplacementIdentityCheck(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	office, target, requestID string, reply checkReply) error {
+func (s *Service) recordReplacementIdentityCheck(ctx context.Context, tx pgx.Tx, meta replacementMeta,
+	target string, reply checkReply) error {
 	reason := reply.reason
 	if reason == "" {
 		reason = reply.outcome
 	}
-	auditOutcome := replacementResultOutcome(reply.outcome)
-	if err := s.recordReplacementAudit(ctx, tx, actor, office, requestID, target,
-		ActionReplacementIdentityChecked, auditOutcome, reason); err != nil {
+	event := replacementEvent{
+		target: target, action: ActionReplacementIdentityChecked,
+		outcome: replacementResultOutcome(reply.outcome), reason: reason,
+		basis: reply.basis, revision: 1, changed: []string{"identity_check"},
+	}
+	if err := s.recordReplacementAudit(ctx, tx, meta, event); err != nil {
 		return err
 	}
-	return s.writeReplacementHistory(ctx, tx, actor, office, target, 1,
-		ActionReplacementIdentityChecked, auditOutcome, reason, reply.basis, requestID,
-		[]string{"identity_check"})
+	return s.writeReplacementHistory(ctx, tx, meta, event)
 }
 
 func replacementSubject(profile party.Profile, key duplicate.Key) duplicate.Subject {
@@ -128,7 +168,7 @@ func replacementSubject(profile party.Profile, key duplicate.Key) duplicate.Subj
 	}
 }
 
-func (s *Service) checkReplacementIdentity(ctx context.Context, actor auth.Principal, office, requestID,
+func (s *Service) checkReplacementIdentity(ctx context.Context, meta replacementMeta,
 	application string, profile party.Profile, key duplicate.Key) checkReply {
 	proof := ""
 	if profile.Evidence != nil {
@@ -151,31 +191,31 @@ func (s *Service) checkReplacementIdentity(ctx context.Context, actor auth.Princ
 		Application: application,
 		Revision:    1,
 		PackVersion: s.pack.Edition,
-		Actor:       actor.ID,
-		Office:      office,
-		RequestID:   requestID,
+		Actor:       meta.actor.ID,
+		Office:      meta.office,
+		RequestID:   meta.requestID,
 	})
 }
 
-func (s *Service) screenReplacementCandidate(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID, application, partyRef, office string, subject duplicate.Subject) (string, int, error) {
+func (s *Service) screenReplacementCandidate(ctx context.Context, tx pgx.Tx, meta replacementMeta,
+	application, partyRef string, subject duplicate.Subject) (string, int, error) {
 	if err := s.duplicate.RecheckTx(ctx, tx, duplicate.CheckCommand{
 		Application: application, Revision: 1, Subject: subject,
-		Actor: actor.ID, Office: office, RequestID: requestID,
+		Actor: meta.actor.ID, Office: meta.office, RequestID: meta.requestID,
 	}); err != nil {
 		if !errors.Is(err, duplicate.ErrDuplicateIdentity) {
 			return "", 0, err
 		}
-		if auditErr := s.recordReplacementScreening(ctx, tx, actor, office, application,
-			requestID, "duplicate_identity", ReplacementScreeningBlocked); auditErr != nil {
+		if auditErr := s.recordReplacementScreening(ctx, tx, meta, application,
+			"duplicate_identity", ReplacementScreeningBlocked); auditErr != nil {
 			return "", 0, auditErr
 		}
-		return ReplacementScreeningBlocked, 0, refuse(refusalTargetDocumentReplacement, office, err)
+		return ReplacementScreeningBlocked, 0, refuse(refusalTargetDocumentReplacement, meta.office, err)
 	}
 	screening, err := s.duplicate.ScreenTx(ctx, tx, duplicate.ScreeningCommand{
 		Application: application, Revision: 1, Lineage: application,
 		ExcludeParty: partyRef, Subject: subject,
-		Actor: actor.ID, Office: office, RequestID: requestID,
+		Actor: meta.actor.ID, Office: meta.office, RequestID: meta.requestID,
 	})
 	if err != nil {
 		return "", 0, err
@@ -188,16 +228,16 @@ func (s *Service) screenReplacementCandidate(ctx context.Context, tx pgx.Tx, act
 		}
 	}
 	if blocking > 0 {
-		if auditErr := s.recordReplacementScreening(ctx, tx, actor, office, application,
-			requestID, "possible_match", ReplacementScreeningBlocked); auditErr != nil {
+		if auditErr := s.recordReplacementScreening(ctx, tx, meta, application,
+			"possible_match", ReplacementScreeningBlocked); auditErr != nil {
 			return "", blocking, auditErr
 		}
 		return ReplacementScreeningBlocked, blocking,
-			refuse(refusalTargetDocumentReplacement, office,
+			refuse(refusalTargetDocumentReplacement, meta.office,
 				domain.NewError(domain.CodeConflict, "replacement document requires duplicate review"))
 	}
-	if err := s.recordReplacementScreening(ctx, tx, actor, office, application,
-		requestID, "clear", ReplacementScreeningClear); err != nil {
+	if err := s.recordReplacementScreening(ctx, tx, meta, application,
+		"clear", ReplacementScreeningClear); err != nil {
 		return "", 0, err
 	}
 	return ReplacementScreeningClear, 0, nil
@@ -235,20 +275,20 @@ func replacementPersistenceError(err error) error {
 	return nil
 }
 
-func (s *Service) replacementValidation(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	office, target, requestID string, cause error) error {
-	if err := s.recordReplacementValidationFailure(ctx, tx, actor, office, target, requestID, cause); err != nil {
+func (s *Service) replacementValidation(ctx context.Context, tx pgx.Tx, meta replacementMeta,
+	target string, cause error) error {
+	if err := s.recordReplacementValidationFailure(ctx, tx, meta, target, cause); err != nil {
 		return err
 	}
-	return refuse(refusalTargetDocumentReplacement, office, cause)
+	return refuse(refusalTargetDocumentReplacement, meta.office, cause)
 }
 
-func (s *Service) loadReplacementRequestTarget(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	tin, reference, requestID string) (partyRecord, TaxpayerSummary, error) {
+func (s *Service) loadReplacementRequestTarget(ctx context.Context, tx pgx.Tx, meta replacementMeta,
+	tin, reference string) (partyRecord, TaxpayerSummary, error) {
 	if !s.pack.TINRule().ValidTIN(tin) {
 		cause := validationError(issueList{{Pointer: tinPointer, Reason: reasonInvalidFormat, Detail: detailInvalidTIN}})
-		return partyRecord{}, TaxpayerSummary{}, s.replacementValidation(ctx, tx, actor,
-			refusalOffice(actor), reference, requestID, cause)
+		return partyRecord{}, TaxpayerSummary{}, s.replacementValidation(ctx, tx,
+			meta.withOffice(refusalOffice(meta.actor)), reference, cause)
 	}
 	partyInfo, taxpayer, found, err := loadPartyByTIN(ctx, tx, tin)
 	if err != nil {
@@ -257,21 +297,20 @@ func (s *Service) loadReplacementRequestTarget(ctx context.Context, tx pgx.Tx, a
 	if !found {
 		return partyRecord{}, TaxpayerSummary{}, refuse(refusalTargetDocumentReplacement, "", domain.ErrNotFound)
 	}
+	partyMeta := meta.withOffice(partyInfo.Office)
 	if partyInfo.Kind != duplicate.KindIndividual {
 		cause := validationError(issueList{{
 			Pointer: "/kind", Reason: reasonNotAllowed,
 			Detail: "document replacement applies only to individuals",
 		}})
-		return partyRecord{}, TaxpayerSummary{}, s.replacementValidation(ctx, tx, actor,
-			partyInfo.Office, reference, requestID, cause)
+		return partyRecord{}, TaxpayerSummary{}, s.replacementValidation(ctx, tx, partyMeta, reference, cause)
 	}
-	if err := s.authorizeTypeStatusMaker(actor, partyInfo); err != nil {
+	if err := s.authorizeTypeStatusMaker(meta.actor, partyInfo); err != nil {
 		return partyRecord{}, TaxpayerSummary{}, refuse(partyInfo.Reference, partyInfo.Office, err)
 	}
 	if taxpayer.Status != TaxpayerStatusActive {
 		cause := domain.NewError(domain.CodeConflict, "taxpayer is not active")
-		return partyRecord{}, TaxpayerSummary{}, s.replacementValidation(ctx, tx, actor,
-			partyInfo.Office, reference, requestID, cause)
+		return partyRecord{}, TaxpayerSummary{}, s.replacementValidation(ctx, tx, partyMeta, reference, cause)
 	}
 	locked, found, err := loadPartyByReference(ctx, tx, partyInfo.Reference, true)
 	if err != nil {
@@ -297,12 +336,12 @@ func validateReplacementPartyRevision(input *int, current int) error {
 	return nil
 }
 
-func (s *Service) loadReplacementProposalContext(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID, reference string, partyInfo partyRecord, input DocumentReplacementProposalRequest,
+func (s *Service) loadReplacementProposalContext(ctx context.Context, tx pgx.Tx, meta replacementMeta,
+	partyInfo partyRecord, reference string, input DocumentReplacementProposalRequest,
 	today string) (party.Profile, parsedDocumentReplacement, duplicate.Reservation, error) {
 	if err := validateReplacementPartyRevision(input.Revision, partyInfo.Revision); err != nil {
 		return party.Profile{}, parsedDocumentReplacement{}, duplicate.Reservation{},
-			s.replacementValidation(ctx, tx, actor, partyInfo.Office, reference, requestID, err)
+			s.replacementValidation(ctx, tx, meta, reference, err)
 	}
 	profile, found, err := loadPartyProfile(ctx, tx, partyInfo.Reference, partyInfo.Revision)
 	if err != nil {
@@ -319,7 +358,7 @@ func (s *Service) loadReplacementProposalContext(ctx context.Context, tx pgx.Tx,
 	if !found || active.State != duplicate.StateActive || active.Key.Kind != duplicate.KindIndividual {
 		cause := domain.NewError(domain.CodeConflict, "active verified identity document not found")
 		return party.Profile{}, parsedDocumentReplacement{}, duplicate.Reservation{},
-			s.replacementValidation(ctx, tx, actor, partyInfo.Office, reference, requestID, cause)
+			s.replacementValidation(ctx, tx, meta, reference, cause)
 	}
 	pending, err := pendingDocumentReplacement(ctx, tx, partyInfo.Reference)
 	if err != nil {
@@ -328,12 +367,12 @@ func (s *Service) loadReplacementProposalContext(ctx context.Context, tx pgx.Tx,
 	if pending {
 		cause := domain.NewError(domain.CodeConflict, "a document replacement request is already pending")
 		return party.Profile{}, parsedDocumentReplacement{}, duplicate.Reservation{},
-			s.replacementValidation(ctx, tx, actor, partyInfo.Office, reference, requestID, cause)
+			s.replacementValidation(ctx, tx, meta, reference, cause)
 	}
 	parsed, err := validReplacementProposal(input, s.pack, today, profile)
 	if err != nil {
 		return party.Profile{}, parsedDocumentReplacement{}, duplicate.Reservation{},
-			s.replacementValidation(ctx, tx, actor, partyInfo.Office, reference, requestID, err)
+			s.replacementValidation(ctx, tx, meta, reference, err)
 	}
 	if parsed.Key == active.Key {
 		cause := validationError(issueList{{
@@ -341,56 +380,51 @@ func (s *Service) loadReplacementProposalContext(ctx context.Context, tx pgx.Tx,
 			Detail: "candidate document must differ from the current verified document",
 		}})
 		return party.Profile{}, parsedDocumentReplacement{}, duplicate.Reservation{},
-			s.replacementValidation(ctx, tx, actor, partyInfo.Office, reference, requestID, cause)
+			s.replacementValidation(ctx, tx, meta, reference, cause)
 	}
 	return profile, parsed, active, nil
 }
 
-func (s *Service) checkAndScreenReplacement(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID, reference string, partyInfo partyRecord, parsed parsedDocumentReplacement) (string, int, checkReply, error) {
+func (s *Service) checkAndScreenReplacement(ctx context.Context, tx pgx.Tx, meta replacementMeta,
+	partyInfo partyRecord, reference string, parsed parsedDocumentReplacement) (string, int, checkReply, error) {
 	subject := replacementSubject(parsed.Profile, parsed.Key)
-	outcome, count, err := s.screenReplacementCandidate(ctx, tx, actor, requestID,
-		reference, partyInfo.Reference, partyInfo.Office, subject)
+	outcome, count, err := s.screenReplacementCandidate(ctx, tx, meta,
+		reference, partyInfo.Reference, subject)
 	if err != nil {
 		return "", 0, checkReply{}, err
 	}
-	reply := s.checkReplacementIdentity(ctx, actor, partyInfo.Office, requestID, reference,
-		parsed.Profile, parsed.Key)
-	if err := s.recordReplacementIdentityCheck(ctx, tx, actor, partyInfo.Office, reference, requestID, reply); err != nil {
+	reply := s.checkReplacementIdentity(ctx, meta, reference, parsed.Profile, parsed.Key)
+	if err := s.recordReplacementIdentityCheck(ctx, tx, meta, reference, reply); err != nil {
 		return "", 0, checkReply{}, err
 	}
 	if reply.outcome != CheckOutcomePassed {
 		cause := domain.NewError(domain.CodeConflict, "replacement identity verification did not pass")
-		return "", 0, reply, s.replacementValidation(ctx, tx, actor, partyInfo.Office,
-			reference, requestID, cause)
+		return "", 0, reply, s.replacementValidation(ctx, tx, meta, reference, cause)
 	}
 	return outcome, count, reply, nil
 }
 
-func (s *Service) persistReplacementRows(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID, reference string, partyInfo partyRecord, taxpayer TaxpayerSummary,
-	subject duplicate.Subject, event StatutoryEvent, request DocumentReplacementRequest) error {
+func (s *Service) persistReplacementRows(ctx context.Context, tx pgx.Tx, meta replacementMeta,
+	partyInfo partyRecord, taxpayer TaxpayerSummary, payload replacementPayload) error {
 	if _, err := s.duplicate.ReserveTx(ctx, tx, duplicate.ReservationCommand{
-		Application: reference, Revision: 1, Lineage: reference,
-		Party: partyInfo.Reference, Subject: subject,
-		Actor: actor.ID, Office: partyInfo.Office, RequestID: requestID,
+		Application: payload.request.Reference, Revision: 1, Lineage: payload.request.Reference,
+		Party: partyInfo.Reference, Subject: payload.subject,
+		Actor: meta.actor.ID, Office: meta.office, RequestID: meta.requestID,
 	}); err != nil {
 		return err
 	}
-	if err := insertStatutoryEvent(ctx, tx, event, taxpayer.Reference, partyInfo.Office, s.pack.Edition); err != nil {
+	if err := insertStatutoryEvent(ctx, tx, payload.event, taxpayer.Reference, meta.office, s.pack.Edition); err != nil {
 		return err
 	}
-	return insertDocumentReplacement(ctx, tx, request)
+	return insertDocumentReplacement(ctx, tx, payload.request)
 }
 
-func (s *Service) storeReplacementRequest(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID, reference string, partyInfo partyRecord, taxpayer TaxpayerSummary,
-	subject duplicate.Subject, event StatutoryEvent, request DocumentReplacementRequest) error {
+func (s *Service) storeReplacementRequest(ctx context.Context, tx pgx.Tx, meta replacementMeta,
+	partyInfo partyRecord, taxpayer TaxpayerSummary, payload replacementPayload) error {
 	if err := createReplacementSavepoint(ctx, tx); err != nil {
 		return err
 	}
-	err := s.persistReplacementRows(ctx, tx, actor, requestID, reference, partyInfo, taxpayer,
-		subject, event, request)
+	err := s.persistReplacementRows(ctx, tx, meta, partyInfo, taxpayer, payload)
 	if err != nil {
 		if rbErr := rollbackReplacementSavepoint(ctx, tx); rbErr != nil {
 			return errors.Join(err, rbErr)
@@ -399,37 +433,40 @@ func (s *Service) storeReplacementRequest(ctx context.Context, tx pgx.Tx, actor 
 		if businessErr == nil {
 			return err
 		}
-		return s.replacementValidation(ctx, tx, actor, partyInfo.Office, reference, requestID, businessErr)
+		return s.replacementValidation(ctx, tx, meta, payload.request.Reference, businessErr)
 	}
 	if err := releaseReplacementSavepoint(ctx, tx); err != nil {
 		return err
 	}
-	if err := s.recordReplacementAudit(ctx, tx, actor, partyInfo.Office, requestID,
-		reference, ActionReplacementRequested, audit.OutcomeSuccess, request.Reason); err != nil {
+	event := replacementEvent{
+		target: payload.request.Reference, action: ActionReplacementRequested,
+		outcome: audit.OutcomeSuccess, reason: payload.request.Reason,
+		basis: payload.event.Reference, revision: 1,
+		changed: []string{"statutory_event", "candidate_document"},
+	}
+	if err := s.recordReplacementAudit(ctx, tx, meta, event); err != nil {
 		return err
 	}
-	return s.writeReplacementHistory(ctx, tx, actor, partyInfo.Office, reference, 1,
-		ActionReplacementRequested, audit.OutcomeSuccess, request.Reason, event.Reference, requestID,
-		[]string{"statutory_event", "candidate_document"})
+	return s.writeReplacementHistory(ctx, tx, meta, event)
 }
 
-func (s *Service) requestDocumentReplacementCore(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID, tin string, input DocumentReplacementProposalRequest, now time.Time, today string) (DocumentReplacementRequest, error) {
+func (s *Service) requestDocumentReplacementCore(ctx context.Context, tx pgx.Tx, meta replacementMeta,
+	tin string, input DocumentReplacementProposalRequest, now time.Time, today string) (DocumentReplacementRequest, error) {
 	reference := documentReplacementReference()
-	if actor.ID == "" {
+	if meta.actor.ID == "" {
 		return DocumentReplacementRequest{}, refuse(refusalTargetDocumentReplacement, "", domain.ErrForbidden)
 	}
-	partyInfo, taxpayer, err := s.loadReplacementRequestTarget(ctx, tx, actor, tin, reference, requestID)
+	partyInfo, taxpayer, err := s.loadReplacementRequestTarget(ctx, tx, meta, tin, reference)
 	if err != nil {
 		return DocumentReplacementRequest{}, err
 	}
-	profile, parsed, active, err := s.loadReplacementProposalContext(ctx, tx, actor, requestID, reference,
-		partyInfo, input, today)
+	meta = meta.withOffice(partyInfo.Office)
+	profile, parsed, active, err := s.loadReplacementProposalContext(ctx, tx, meta,
+		partyInfo, reference, input, today)
 	if err != nil {
 		return DocumentReplacementRequest{}, err
 	}
-	outcome, count, reply, err := s.checkAndScreenReplacement(ctx, tx, actor, requestID, reference,
-		partyInfo, parsed)
+	outcome, count, reply, err := s.checkAndScreenReplacement(ctx, tx, meta, partyInfo, reference, parsed)
 	if err != nil {
 		return DocumentReplacementRequest{}, err
 	}
@@ -437,7 +474,7 @@ func (s *Service) requestDocumentReplacementCore(ctx context.Context, tx pgx.Tx,
 		Reference: statutoryEventReference(), Party: partyInfo.Reference,
 		Type: parsed.Event.Type, Reason: parsed.Event.Reason, EventDate: parsed.Event.EventDate,
 		EvidenceReferences: parsed.Event.EvidenceReferences,
-		AuthenticatedBy:    string(actor.ID), RecordedAt: now,
+		AuthenticatedBy:    string(meta.actor.ID), RecordedAt: now,
 	}
 	request := DocumentReplacementRequest{
 		Reference: reference, Party: partyInfo.Reference, Taxpayer: taxpayer.Reference, TIN: tin,
@@ -451,7 +488,7 @@ func (s *Service) requestDocumentReplacementCore(ctx context.Context, tx pgx.Tx,
 		OfficialName: joinName(profile.GivenNames, profile.FamilyName),
 		BirthDate:    stringValue(profile.BirthDate), Locality: physicalLocality(profile),
 		Revision: 1, TargetPartyRevision: partyInfo.Revision, Reason: parsed.Reason,
-		Requester: string(actor.ID), Office: partyInfo.Office,
+		Requester: string(meta.actor.ID), Office: partyInfo.Office,
 		DecisionState: DocumentReplacementPending,
 		Screening:     DocumentScreening{Outcome: outcome, Candidates: count},
 		IdentityCheck: DocumentIdentityCheck{
@@ -459,9 +496,12 @@ func (s *Service) requestDocumentReplacementCore(ctx context.Context, tx pgx.Tx,
 		},
 		CreatedAt: now, UpdatedAt: now,
 	}
-	subject := replacementSubject(parsed.Profile, parsed.Key)
-	if err := s.storeReplacementRequest(ctx, tx, actor, requestID, reference, partyInfo, taxpayer,
-		subject, event, request); err != nil {
+	payload := replacementPayload{
+		subject: replacementSubject(parsed.Profile, parsed.Key),
+		event:   event,
+		request: request,
+	}
+	if err := s.storeReplacementRequest(ctx, tx, meta, partyInfo, taxpayer, payload); err != nil {
 		return DocumentReplacementRequest{}, err
 	}
 	return request, nil
@@ -474,10 +514,11 @@ func (s *Service) RequestDocumentReplacement(ctx context.Context, actor auth.Pri
 	input DocumentReplacementProposalRequest) (DocumentReplacementRequest, error) {
 	now := s.clock.Now().UTC()
 	today := now.Format(time.DateOnly)
+	meta := replacementMeta{actor: actor, office: refusalOffice(actor), requestID: requestID}
 	var out DocumentReplacementRequest
 	var outcomeErr error
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		req, err := s.requestDocumentReplacementCore(ctx, tx, actor, requestID, tin, input, now, today)
+		req, err := s.requestDocumentReplacementCore(ctx, tx, meta, tin, input, now, today)
 		if err == nil {
 			out = req
 			return nil
@@ -564,21 +605,21 @@ func parseReplacementDecision(input DocumentReplacementDecisionRequest, req Docu
 	return reason, nil
 }
 
-func (s *Service) rejectDocumentReplacementCore(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID string, partyInfo partyRecord, req DocumentReplacementRequest, reason string,
+func (s *Service) rejectDocumentReplacementCore(ctx context.Context, tx pgx.Tx, meta replacementMeta,
+	req DocumentReplacementRequest, reason string,
 	now time.Time) (DocumentReplacementRequest, error) {
 	if req.DecisionState != DocumentReplacementPending {
 		return DocumentReplacementRequest{}, refuse(refusalTargetDocumentReplacement,
-			partyInfo.Office, ErrStateConflict)
+			meta.office, ErrStateConflict)
 	}
 	if _, err := s.duplicate.ReleaseApplicationTx(ctx, tx, duplicate.TransitionCommand{
 		Application: req.Reference, Revision: req.Revision, Reason: reason,
-		Actor: actor.ID, Office: partyInfo.Office, RequestID: requestID,
+		Actor: meta.actor.ID, Office: meta.office, RequestID: meta.requestID,
 	}); err != nil && !errors.Is(err, domain.ErrNotFound) {
 		return DocumentReplacementRequest{}, err
 	}
 	req.DecisionState = DocumentReplacementRejected
-	req.DecidedBy = string(actor.ID)
+	req.DecidedBy = string(meta.actor.ID)
 	req.DecidedAt = &now
 	req.DecisionReason = reason
 	req.UpdatedAt = now
@@ -588,22 +629,25 @@ func (s *Service) rejectDocumentReplacementCore(ctx context.Context, tx pgx.Tx, 
 	}
 	if !updated {
 		return DocumentReplacementRequest{}, refuse(refusalTargetDocumentReplacement,
-			partyInfo.Office, ErrStateConflict)
+			meta.office, ErrStateConflict)
 	}
-	if err := s.recordReplacementAudit(ctx, tx, actor, partyInfo.Office, requestID,
-		req.Reference, ActionReplacementRejected, audit.OutcomeSuccess, reason); err != nil {
+	event := replacementEvent{
+		target: req.Reference, action: ActionReplacementRejected,
+		outcome: audit.OutcomeSuccess, reason: reason,
+		basis: req.StatutoryEvent.Reference, revision: req.Revision,
+		changed: []string{"decision_state"},
+	}
+	if err := s.recordReplacementAudit(ctx, tx, meta, event); err != nil {
 		return DocumentReplacementRequest{}, err
 	}
-	if err := s.writeReplacementHistory(ctx, tx, actor, partyInfo.Office, req.Reference, req.Revision,
-		ActionReplacementRejected, audit.OutcomeSuccess, reason, req.StatutoryEvent.Reference,
-		requestID, []string{"decision_state"}); err != nil {
+	if err := s.writeReplacementHistory(ctx, tx, meta, event); err != nil {
 		return DocumentReplacementRequest{}, err
 	}
 	return req, nil
 }
 
-func (s *Service) validateApprovalPreviousIdentity(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID string, partyInfo partyRecord, req DocumentReplacementRequest) error {
+func (s *Service) validateApprovalPreviousIdentity(ctx context.Context, tx pgx.Tx, meta replacementMeta,
+	partyInfo partyRecord, req DocumentReplacementRequest) error {
 	active, found, err := s.duplicate.ActivePartyIdentityTx(ctx, tx, partyInfo.Reference, true)
 	if err != nil {
 		return err
@@ -616,7 +660,7 @@ func (s *Service) validateApprovalPreviousIdentity(ctx context.Context, tx pgx.T
 		return nil
 	}
 	cause := domain.NewError(domain.CodeConflict, "active verified document changed before approval")
-	return s.replacementValidation(ctx, tx, actor, partyInfo.Office, req.Reference, requestID, cause)
+	return s.replacementValidation(ctx, tx, meta, req.Reference, cause)
 }
 
 func storedReplacementProposalInput(req DocumentReplacementRequest) DocumentReplacementProposalRequest {
@@ -638,8 +682,8 @@ func storedReplacementProposalInput(req DocumentReplacementRequest) DocumentRepl
 	return input
 }
 
-func (s *Service) validateStoredCandidate(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID string, partyInfo partyRecord, req DocumentReplacementRequest,
+func (s *Service) validateStoredCandidate(ctx context.Context, tx pgx.Tx, meta replacementMeta,
+	partyInfo partyRecord, req DocumentReplacementRequest,
 	today string) (parsedDocumentReplacement, error) {
 	profile, found, err := loadPartyProfile(ctx, tx, partyInfo.Reference, partyInfo.Revision)
 	if err != nil {
@@ -651,8 +695,7 @@ func (s *Service) validateStoredCandidate(ctx context.Context, tx pgx.Tx, actor 
 	}
 	parsed, err := validReplacementProposal(storedReplacementProposalInput(req), s.pack, today, profile)
 	if err != nil {
-		return parsedDocumentReplacement{}, s.replacementValidation(ctx, tx, actor,
-			partyInfo.Office, req.Reference, requestID, err)
+		return parsedDocumentReplacement{}, s.replacementValidation(ctx, tx, meta, req.Reference, err)
 	}
 	active, found, err := s.duplicate.ActivePartyIdentityTx(ctx, tx, partyInfo.Reference, false)
 	if err != nil {
@@ -663,8 +706,7 @@ func (s *Service) validateStoredCandidate(ctx context.Context, tx pgx.Tx, actor 
 			Pointer: candidatePointer, Reason: reasonNotAllowed,
 			Detail: "candidate document must differ from the current verified document",
 		}})
-		return parsedDocumentReplacement{}, s.replacementValidation(ctx, tx, actor,
-			partyInfo.Office, req.Reference, requestID, cause)
+		return parsedDocumentReplacement{}, s.replacementValidation(ctx, tx, meta, req.Reference, cause)
 	}
 	storedKey := duplicate.Key{
 		Kind: req.CandidateDocument.Kind, Issuer: req.CandidateDocument.Issuer,
@@ -672,31 +714,29 @@ func (s *Service) validateStoredCandidate(ctx context.Context, tx pgx.Tx, actor 
 	}
 	if parsed.Key != storedKey {
 		cause := domain.NewError(domain.CodeConflict, "stored candidate document does not match request")
-		return parsedDocumentReplacement{}, s.replacementValidation(ctx, tx, actor,
-			partyInfo.Office, req.Reference, requestID, cause)
+		return parsedDocumentReplacement{}, s.replacementValidation(ctx, tx, meta, req.Reference, cause)
 	}
 	return parsed, nil
 }
 
-func (s *Service) validateReplacementApproval(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID string, partyInfo partyRecord, req DocumentReplacementRequest,
+func (s *Service) validateReplacementApproval(ctx context.Context, tx pgx.Tx, meta replacementMeta,
+	partyInfo partyRecord, req DocumentReplacementRequest,
 	today string) (parsedDocumentReplacement, error) {
 	if err := validateStoredStatutoryEvent(req.StatutoryEvent, partyInfo.Reference, s.pack); err != nil {
-		return parsedDocumentReplacement{}, s.replacementValidation(ctx, tx, actor,
-			partyInfo.Office, req.Reference, requestID, err)
+		return parsedDocumentReplacement{}, s.replacementValidation(ctx, tx, meta, req.Reference, err)
 	}
-	if err := s.validateApprovalPreviousIdentity(ctx, tx, actor, requestID, partyInfo, req); err != nil {
+	if err := s.validateApprovalPreviousIdentity(ctx, tx, meta, partyInfo, req); err != nil {
 		return parsedDocumentReplacement{}, err
 	}
-	return s.validateStoredCandidate(ctx, tx, actor, requestID, partyInfo, req, today)
+	return s.validateStoredCandidate(ctx, tx, meta, partyInfo, req, today)
 }
 
-func (s *Service) rerunReplacementChecks(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID string, partyInfo partyRecord, req *DocumentReplacementRequest,
+func (s *Service) rerunReplacementChecks(ctx context.Context, tx pgx.Tx, meta replacementMeta,
+	partyInfo partyRecord, req *DocumentReplacementRequest,
 	parsed parsedDocumentReplacement, now time.Time) error {
 	subject := replacementSubject(parsed.Profile, parsed.Key)
-	outcome, count, screenErr := s.screenReplacementCandidate(ctx, tx, actor, requestID,
-		req.Reference, partyInfo.Reference, partyInfo.Office, subject)
+	outcome, count, screenErr := s.screenReplacementCandidate(ctx, tx, meta,
+		req.Reference, partyInfo.Reference, subject)
 	if outcome != "" {
 		req.Screening = DocumentScreening{Outcome: outcome, Candidates: count}
 	}
@@ -709,13 +749,11 @@ func (s *Service) rerunReplacementChecks(ctx context.Context, tx pgx.Tx, actor a
 		}
 		return screenErr
 	}
-	reply := s.checkReplacementIdentity(ctx, actor, partyInfo.Office, requestID, req.Reference,
-		parsed.Profile, parsed.Key)
+	reply := s.checkReplacementIdentity(ctx, meta, req.Reference, parsed.Profile, parsed.Key)
 	req.IdentityCheck = DocumentIdentityCheck{
 		Outcome: reply.outcome, Reason: reply.reason, BasisReference: reply.basis,
 	}
-	if err := s.recordReplacementIdentityCheck(ctx, tx, actor, partyInfo.Office, req.Reference,
-		requestID, reply); err != nil {
+	if err := s.recordReplacementIdentityCheck(ctx, tx, meta, req.Reference, reply); err != nil {
 		return err
 	}
 	if reply.outcome == CheckOutcomePassed {
@@ -725,32 +763,31 @@ func (s *Service) rerunReplacementChecks(ctx context.Context, tx pgx.Tx, actor a
 		return saveErr
 	}
 	cause := domain.NewError(domain.CodeConflict, "replacement identity verification did not pass")
-	return s.replacementValidation(ctx, tx, actor, partyInfo.Office, req.Reference, requestID, cause)
+	return s.replacementValidation(ctx, tx, meta, req.Reference, cause)
 }
 
-func (s *Service) swapActiveIdentity(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID string, partyInfo partyRecord, req DocumentReplacementRequest,
-	parsed parsedDocumentReplacement, reason string, now time.Time) (string, string, int, error) {
+func (s *Service) swapActiveIdentity(ctx context.Context, tx pgx.Tx, meta replacementMeta,
+	in replacementApproval, parsed parsedDocumentReplacement) (string, string, int, error) {
 	archived, err := s.duplicate.ArchivePartyTx(ctx, tx, duplicate.TransitionCommand{
-		Party: partyInfo.Reference, Reason: reason, Actor: actor.ID,
-		Office: partyInfo.Office, RequestID: requestID,
+		Party: in.partyInfo.Reference, Reason: in.reason, Actor: meta.actor.ID,
+		Office: meta.office, RequestID: meta.requestID,
 	})
 	if err != nil {
 		return "", "", 0, err
 	}
 	confirmed, err := s.duplicate.ConfirmPartyTx(ctx, tx, duplicate.PartyCommand{
-		Application: req.Reference, Revision: req.Revision, Party: partyInfo.Reference,
-		Actor: actor.ID, Office: partyInfo.Office, RequestID: requestID,
+		Application: in.req.Reference, Revision: in.req.Revision, Party: in.partyInfo.Reference,
+		Actor: meta.actor.ID, Office: meta.office, RequestID: meta.requestID,
 	})
 	if err != nil {
 		return "", "", 0, err
 	}
-	nextRevision := partyInfo.Revision + 1
-	if err := insertPartyProfile(ctx, tx, partyInfo.Reference, nextRevision, parsed.Profile, now); err != nil {
+	nextRevision := in.partyInfo.Revision + 1
+	if err := insertPartyProfile(ctx, tx, in.partyInfo.Reference, nextRevision, parsed.Profile, in.now); err != nil {
 		return "", "", 0, err
 	}
-	updated, err := updatePartyProfileRevision(ctx, tx, partyInfo.Reference, partyInfo.Revision,
-		nextRevision, partyInfo.DisplayName, "", now)
+	updated, err := updatePartyProfileRevision(ctx, tx, in.partyInfo.Reference, in.partyInfo.Revision,
+		nextRevision, in.partyInfo.DisplayName, "", in.now)
 	if err != nil {
 		return "", "", 0, err
 	}
@@ -760,64 +797,67 @@ func (s *Service) swapActiveIdentity(ctx context.Context, tx pgx.Tx, actor auth.
 	return archived.Reference, confirmed.Reference, nextRevision, nil
 }
 
-func (s *Service) recordReplacementApproval(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID string, partyInfo partyRecord, req DocumentReplacementRequest, reason string,
-	nextRevision int) error {
-	if err := s.recordReplacementAudit(ctx, tx, actor, partyInfo.Office, requestID,
-		req.Reference, ActionReplacementApproved, audit.OutcomeSuccess, reason); err != nil {
+func (s *Service) recordReplacementApproval(ctx context.Context, tx pgx.Tx, meta replacementMeta,
+	in replacementApproval, nextRevision int) error {
+	approved := replacementEvent{
+		target: in.req.Reference, action: ActionReplacementApproved,
+		outcome: audit.OutcomeSuccess, reason: in.reason,
+		basis: in.req.StatutoryEvent.Reference, revision: in.req.Revision,
+		changed: []string{"decision_state"},
+	}
+	if err := s.recordReplacementAudit(ctx, tx, meta, approved); err != nil {
 		return err
 	}
-	if err := s.writeReplacementHistory(ctx, tx, actor, partyInfo.Office, req.Reference, req.Revision,
-		ActionReplacementApproved, audit.OutcomeSuccess, reason, req.StatutoryEvent.Reference,
-		requestID, []string{"decision_state"}); err != nil {
+	if err := s.writeReplacementHistory(ctx, tx, meta, approved); err != nil {
 		return err
 	}
-	if err := s.recordReplacementAudit(ctx, tx, actor, partyInfo.Office, requestID,
-		partyInfo.Reference, ActionReplacementKeySwapped, audit.OutcomeSuccess, reason); err != nil {
+	swapped := replacementEvent{
+		target: in.partyInfo.Reference, action: ActionReplacementKeySwapped,
+		outcome: audit.OutcomeSuccess, reason: in.reason,
+		basis: in.req.StatutoryEvent.Reference, revision: nextRevision,
+		changed: []string{"identity"},
+	}
+	if err := s.recordReplacementAudit(ctx, tx, meta, swapped); err != nil {
 		return err
 	}
-	return s.writeReplacementHistory(ctx, tx, actor, partyInfo.Office, partyInfo.Reference,
-		nextRevision, ActionReplacementKeySwapped, audit.OutcomeSuccess, reason,
-		req.StatutoryEvent.Reference, requestID, []string{"identity"})
+	return s.writeReplacementHistory(ctx, tx, meta, swapped)
 }
 
-func (s *Service) approveDocumentReplacementCore(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID string, partyInfo partyRecord, req DocumentReplacementRequest, reason string,
-	now time.Time, today string) (DocumentReplacementRequest, error) {
-	if req.DecisionState != DocumentReplacementPending {
+func (s *Service) approveDocumentReplacementCore(ctx context.Context, tx pgx.Tx, meta replacementMeta,
+	in replacementApproval) (DocumentReplacementRequest, error) {
+	if in.req.DecisionState != DocumentReplacementPending {
 		return DocumentReplacementRequest{}, refuse(refusalTargetDocumentReplacement,
-			partyInfo.Office, ErrStateConflict)
+			meta.office, ErrStateConflict)
 	}
-	parsed, err := s.validateReplacementApproval(ctx, tx, actor, requestID, partyInfo, req, today)
+	parsed, err := s.validateReplacementApproval(ctx, tx, meta, in.partyInfo, in.req, in.today)
 	if err != nil {
 		return DocumentReplacementRequest{}, err
 	}
-	if err := s.rerunReplacementChecks(ctx, tx, actor, requestID, partyInfo, &req, parsed, now); err != nil {
+	if err := s.rerunReplacementChecks(ctx, tx, meta, in.partyInfo, &in.req, parsed, in.now); err != nil {
 		return DocumentReplacementRequest{}, err
 	}
-	archivedRef, swappedRef, nextRevision, err := s.swapActiveIdentity(ctx, tx, actor, requestID,
-		partyInfo, req, parsed, reason, now)
+	archivedRef, swappedRef, nextRevision, err := s.swapActiveIdentity(ctx, tx, meta, in, parsed)
 	if err != nil {
 		return DocumentReplacementRequest{}, err
 	}
-	req.DecisionState = DocumentReplacementApproved
-	req.DecidedBy = string(actor.ID)
-	req.DecidedAt = &now
-	req.DecisionReason = reason
-	req.SwappedIdentity = swappedRef
-	req.ArchivedIdentity = archivedRef
-	req.UpdatedAt = now
-	saved, err := saveDocumentReplacement(ctx, tx, req, now)
+	in.req.DecisionState = DocumentReplacementApproved
+	in.req.DecidedBy = string(meta.actor.ID)
+	in.req.DecidedAt = &in.now
+	in.req.DecisionReason = in.reason
+	in.req.SwappedIdentity = swappedRef
+	in.req.ArchivedIdentity = archivedRef
+	in.req.UpdatedAt = in.now
+	saved, err := saveDocumentReplacement(ctx, tx, in.req, in.now)
 	if err != nil {
 		return DocumentReplacementRequest{}, err
 	}
 	if !saved {
 		return DocumentReplacementRequest{}, ErrStateConflict
 	}
-	if err := s.recordReplacementApproval(ctx, tx, actor, requestID, partyInfo, req, reason, nextRevision); err != nil {
+	if err := s.recordReplacementApproval(ctx, tx, meta, in, nextRevision); err != nil {
 		return DocumentReplacementRequest{}, err
 	}
-	return req, nil
+	return in.req, nil
 }
 
 func validateStoredStatutoryEvent(event StatutoryEvent, partyRef string, pack *countrypack.Pack) error {
@@ -893,15 +933,18 @@ func (s *Service) decideDocumentReplacement(ctx context.Context, actor auth.Prin
 		if err != nil {
 			return DocumentReplacementRequest{}, err
 		}
+		meta := replacementMeta{actor: actor, office: partyInfo.Office, requestID: requestID}
 		reason, err := parseReplacementDecision(input, req)
 		if err != nil {
-			return DocumentReplacementRequest{}, s.replacementValidation(ctx, tx, actor,
-				partyInfo.Office, req.Reference, requestID, err)
+			return DocumentReplacementRequest{}, s.replacementValidation(ctx, tx, meta, req.Reference, err)
 		}
 		if !approve {
-			return s.rejectDocumentReplacementCore(ctx, tx, actor, requestID, partyInfo, req, reason, now)
+			return s.rejectDocumentReplacementCore(ctx, tx, meta, req, reason, now)
 		}
-		return s.approveDocumentReplacementCore(ctx, tx, actor, requestID, partyInfo, req, reason, now, today)
+		in := replacementApproval{
+			partyInfo: partyInfo, req: req, reason: reason, now: now, today: today,
+		}
+		return s.approveDocumentReplacementCore(ctx, tx, meta, in)
 	})
 }
 
