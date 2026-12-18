@@ -21,7 +21,8 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 			entry.Name() == "00033_e2f_walk_in_shared_bank.sql" ||
 			entry.Name() == "00034_outbound_request.sql" ||
 			entry.Name() == "00035_suspension_return_monitor.sql" ||
-			entry.Name() == "00036_suspension_case.sql" {
+			entry.Name() == "00036_suspension_case.sql" ||
+			entry.Name() == "00037_suspension_expiry.sql" {
 			continue
 		}
 		data, readErr := fs.ReadFile(defaultMigrations, entry.Name())
@@ -62,8 +63,8 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("current SchemaVersion: %v", err)
 	}
-	if version != 36 {
-		t.Fatalf("current schema version = %d, want 36", version)
+	if version != 37 {
+		t.Fatalf("current schema version = %d, want 37", version)
 	}
 	var exists bool
 	if err := after.QueryRow(t.Context(),
@@ -106,6 +107,14 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 	if !exists {
 		t.Fatal("suspension case tables missing after applying migration 36")
 	}
+	if err := after.QueryRow(t.Context(),
+		`SELECT to_regclass('suspension_expiry_notice') IS NOT NULL`,
+	).Scan(&exists); err != nil {
+		t.Fatalf("check suspension expiry table: %v", err)
+	}
+	if !exists {
+		t.Fatal("suspension expiry table missing after applying migration 37")
+	}
 }
 
 func TestSuspensionCaseMigrationAppliesFromVersion35(t *testing.T) {
@@ -117,7 +126,8 @@ func TestSuspensionCaseMigrationAppliesFromVersion35(t *testing.T) {
 		t.Fatalf("read embedded migrations: %v", err)
 	}
 	for _, entry := range entries {
-		if entry.Name() == "00036_suspension_case.sql" {
+		if entry.Name() == "00036_suspension_case.sql" ||
+			entry.Name() == "00037_suspension_expiry.sql" {
 			continue
 		}
 		data, readErr := fs.ReadFile(defaultMigrations, entry.Name())
@@ -157,8 +167,8 @@ func TestSuspensionCaseMigrationAppliesFromVersion35(t *testing.T) {
 	if err != nil {
 		t.Fatalf("current SchemaVersion: %v", err)
 	}
-	if version != 36 {
-		t.Fatalf("current schema version = %d, want 36", version)
+	if version != 37 {
+		t.Fatalf("current schema version = %d, want 37", version)
 	}
 	var exists bool
 	if err := after.QueryRow(t.Context(),
@@ -168,5 +178,13 @@ func TestSuspensionCaseMigrationAppliesFromVersion35(t *testing.T) {
 	}
 	if !exists {
 		t.Fatal("suspension case tables missing after applying migration 36")
+	}
+	if err := after.QueryRow(t.Context(),
+		`SELECT to_regclass('suspension_expiry_notice') IS NOT NULL`,
+	).Scan(&exists); err != nil {
+		t.Fatalf("check suspension expiry table: %v", err)
+	}
+	if !exists {
+		t.Fatal("suspension expiry table missing after applying migration 37")
 	}
 }

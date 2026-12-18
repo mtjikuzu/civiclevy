@@ -32,6 +32,9 @@ const (
 	// ActionSuspensionExecuted notifies the owner that the tax type is now
 	// suspended after final clearance.
 	ActionSuspensionExecuted = "suspension_executed"
+	// ActionSuspensionExpiryWarning notifies the owner that a time-bound
+	// suspension is approaching its end date.
+	ActionSuspensionExpiryWarning = "suspension_expiry_warning"
 )
 
 // Event is one CloudEvents 1.0 envelope for a lifecycle transition.

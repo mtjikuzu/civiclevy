@@ -430,6 +430,7 @@ func (p *Pack) checkRanges() error {
 		p.checkContactRange,
 		p.checkPassRange,
 		p.checkSchedulingRange,
+		p.checkSuspensionRange,
 		p.checkTaxesRange,
 		p.checkChecksRange,
 		p.checkRiskRange,
@@ -484,8 +485,34 @@ func (p *Pack) checkSchedulingRange() error {
 	if p.Scheduling.SuspensionCancelDays <= p.Scheduling.SuspensionReminderDays {
 		return invalid("scheduling.suspensionCancelDays", "must follow the reminder")
 	}
+	if p.Scheduling.SuspensionExpiryWarningDays <= 0 {
+		return invalid("scheduling.suspensionExpiryWarningDays", "impossible range")
+	}
 	if _, err := time.Parse("15:04", p.Scheduling.DailyRunAt); err != nil {
 		return invalid("scheduling.dailyRunAt", "invalid time")
+	}
+	return nil
+}
+
+var suspensionReasonCodePattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+
+// checkSuspensionRange validates the reason-coded suspension catalogue.
+func (p *Pack) checkSuspensionRange() error {
+	seen := map[string]bool{}
+	for _, reason := range p.Suspension.Reasons {
+		if !suspensionReasonCodePattern.MatchString(reason.Code) {
+			return invalid("suspension.reasons", "invalid reason code")
+		}
+		if reason.Label == "" {
+			return invalid("suspension.reasons", "missing label")
+		}
+		if reason.MaxMonths <= 0 {
+			return invalid("suspension.reasons", "impossible maxMonths")
+		}
+		if seen[reason.Code] {
+			return invalid("suspension.reasons", "duplicate reason code")
+		}
+		seen[reason.Code] = true
 	}
 	return nil
 }

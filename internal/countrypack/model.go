@@ -153,12 +153,27 @@ type Pass struct {
 
 // Scheduling holds the daily job and dormancy policy.
 type Scheduling struct {
-	DailyRunAt             string `json:"dailyRunAt"`
-	DormancyDays           int    `json:"dormancyDays"`
-	CatchUpOnStartup       bool   `json:"catchUpOnStartup"`
-	TaskNoticeSLADays      int    `json:"taskNoticeSlaDays"`
-	SuspensionReminderDays int    `json:"suspensionReminderDays"`
-	SuspensionCancelDays   int    `json:"suspensionCancelDays"`
+	DailyRunAt                  string `json:"dailyRunAt"`
+	DormancyDays                int    `json:"dormancyDays"`
+	CatchUpOnStartup            bool   `json:"catchUpOnStartup"`
+	TaskNoticeSLADays           int    `json:"taskNoticeSlaDays"`
+	SuspensionReminderDays      int    `json:"suspensionReminderDays"`
+	SuspensionCancelDays        int    `json:"suspensionCancelDays"`
+	SuspensionExpiryWarningDays int    `json:"suspensionExpiryWarningDays"`
+}
+
+// SuspensionReason is one reason-coded suspension with its maximum duration
+// and whether an extension requires fresh evidence.
+type SuspensionReason struct {
+	Code             string `json:"code"`
+	Label            string `json:"label"`
+	MaxMonths        int    `json:"maxMonths"`
+	RequiresEvidence bool   `json:"requiresEvidence"`
+}
+
+// Suspension holds reason-coded suspension policy.
+type Suspension struct {
+	Reasons []SuspensionReason `json:"reasons"`
 }
 
 // TaxType is one enabled tax type in the pack catalogue.

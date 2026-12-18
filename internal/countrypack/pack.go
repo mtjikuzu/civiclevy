@@ -51,6 +51,8 @@ type Pack struct {
 
 	Scheduling Scheduling `json:"scheduling"`
 
+	Suspension Suspension `json:"suspension"`
+
 	Taxes Taxes `json:"taxes"`
 
 	Sizes Sizes `json:"sizes"`
@@ -119,6 +121,20 @@ func checkTrailingJSON(dec *json.Decoder) error {
 		return err
 	}
 	return nil
+}
+
+// SuspensionReason returns the configured reason-coded suspension policy for
+// code. The second result is false when the reason is not configured.
+func (p *Pack) SuspensionReason(code string) (SuspensionReason, bool) {
+	if p == nil {
+		return SuspensionReason{}, false
+	}
+	for _, reason := range p.Suspension.Reasons {
+		if reason.Code == code {
+			return reason, true
+		}
+	}
+	return SuspensionReason{}, false
 }
 
 // Choice is a safe catalogue entry exposed to self-service.
