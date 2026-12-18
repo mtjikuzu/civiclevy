@@ -28,6 +28,7 @@ const (
 	accessRoleService       = string(auth.RoleService)
 	accessOfficeApplication = "application_serving_office"
 	accessOfficeParty       = "party_same_office"
+	allowGetPost            = "GET, POST"
 )
 
 var (
@@ -185,6 +186,9 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/taxpayers/{tin}/status-requests", h.handleTaxpayerStatusRequests, httproute.GET(partyOwnerOrStaffAccess), httproute.POST(partyMakerAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/status-requests/{request}/approve", h.handleTaxpayerStatusApprove, httproute.POST(partyCheckerAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/status-requests/{request}/reject", h.handleTaxpayerStatusReject, httproute.POST(partyCheckerAccess))
+	mux.Handle("/api/v1/taxpayers/{tin}/document-replacements", h.handleDocumentReplacements, httproute.GET(partyOwnerOrStaffAccess), httproute.POST(partyMakerAccess))
+	mux.Handle("/api/v1/taxpayers/{tin}/document-replacements/{request}/approve", h.handleDocumentReplacementApprove, httproute.POST(partyCheckerAccess))
+	mux.Handle("/api/v1/taxpayers/{tin}/document-replacements/{request}/reject", h.handleDocumentReplacementReject, httproute.POST(partyCheckerAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/permissions", h.handleEffectivePermissions, httproute.GET(partyOwnerOrStaffAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/effective-permissions", h.handleEffectivePermissions, httproute.GET(partyOwnerOrStaffAccess))
 	mux.Handle("/api/v1/taxpayer-status-requests/{request}/approve", h.handleTaxpayerStatusApprove, httproute.POST(partyCheckerAccess))
@@ -575,7 +579,7 @@ func (h handler) handleTaxTypes(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, batch)
 	default:
-		writeMethodNotAllowed(w, r, "GET, POST")
+		writeMethodNotAllowed(w, r, allowGetPost)
 	}
 }
 
@@ -723,7 +727,7 @@ func (h handler) handleTaxpayerStatusRequests(w http.ResponseWriter, r *http.Req
 		}
 		writeJSON(w, statusReq)
 	default:
-		writeMethodNotAllowed(w, r, "GET, POST")
+		writeMethodNotAllowed(w, r, allowGetPost)
 	}
 }
 
@@ -753,6 +757,65 @@ func (h handler) handleTaxpayerStatusReject(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	writeJSON(w, view)
+}
+
+func (h handler) handleDocumentReplacements(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		principal, ok := principalFrom(w, r)
+		if !ok {
+			return
+		}
+		requests, err := h.svc.ListDocumentReplacements(r.Context(), principal, api.RequestID(r.Context()),
+			r.PathValue("tin"))
+		if err != nil {
+			writeError(w, r, err)
+			return
+		}
+		writeJSON(w, requests)
+	case http.MethodPost:
+		principal, req, ok := decodeAction[DocumentReplacementProposalRequest](w, r)
+		if !ok {
+			return
+		}
+		created, err := h.svc.RequestDocumentReplacement(r.Context(), principal, api.RequestID(r.Context()),
+			r.PathValue("tin"), req)
+		if err != nil {
+			writeError(w, r, err)
+			return
+		}
+		writeJSON(w, created)
+	default:
+		writeMethodNotAllowed(w, r, allowGetPost)
+	}
+}
+
+func (h handler) handleDocumentReplacementApprove(w http.ResponseWriter, r *http.Request) {
+	principal, req, ok := decodeAction[DocumentReplacementDecisionRequest](w, r)
+	if !ok {
+		return
+	}
+	decided, err := h.svc.ApproveDocumentReplacement(r.Context(), principal, api.RequestID(r.Context()),
+		r.PathValue("tin"), r.PathValue("request"), req)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, decided)
+}
+
+func (h handler) handleDocumentReplacementReject(w http.ResponseWriter, r *http.Request) {
+	principal, req, ok := decodeAction[DocumentReplacementDecisionRequest](w, r)
+	if !ok {
+		return
+	}
+	decided, err := h.svc.RejectDocumentReplacement(r.Context(), principal, api.RequestID(r.Context()),
+		r.PathValue("tin"), r.PathValue("request"), req)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, decided)
 }
 
 func (h handler) handleEffectivePermissions(w http.ResponseWriter, r *http.Request) {

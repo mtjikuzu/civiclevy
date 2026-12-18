@@ -15,7 +15,8 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 		t.Fatalf("read embedded migrations: %v", err)
 	}
 	for _, entry := range entries {
-		if entry.Name() == "00030_profile_change_set.sql" {
+		if entry.Name() == "00030_profile_change_set.sql" ||
+			entry.Name() == "00031_replacement_document.sql" {
 			continue
 		}
 		data, readErr := fs.ReadFile(defaultMigrations, entry.Name())
@@ -56,8 +57,8 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("current SchemaVersion: %v", err)
 	}
-	if version != 30 {
-		t.Fatalf("current schema version = %d, want 30", version)
+	if version != 31 {
+		t.Fatalf("current schema version = %d, want 31", version)
 	}
 	var exists bool
 	if err := after.QueryRow(t.Context(),

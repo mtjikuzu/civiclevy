@@ -844,6 +844,16 @@ func (s *Service) ConfirmPartyTx(ctx context.Context, tx pgx.Tx, cmd PartyComman
 	return existing, nil
 }
 
+// ActivePartyIdentityTx returns the party's active verified identity record.
+// Callers use it to verify a replacement candidate against the current key.
+func (s *Service) ActivePartyIdentityTx(ctx context.Context, tx pgx.Tx, party string,
+	forUpdate bool) (Reservation, bool, error) {
+	if strings.TrimSpace(party) == "" {
+		return Reservation{}, false, domain.ErrInvalid
+	}
+	return loadActiveByParty(ctx, tx, party, forUpdate)
+}
+
 // ArchivePartyTx marks an active party identity historical while keeping it
 // searchable for exact collisions.
 func (s *Service) ArchivePartyTx(ctx context.Context, tx pgx.Tx, cmd TransitionCommand) (Reservation, error) {
