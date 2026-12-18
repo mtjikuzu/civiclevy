@@ -960,6 +960,38 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		})
 		return
 	}
+	var prohibitedForm *ProhibitedLegalFormTransitionError
+	if errors.As(err, &prohibitedForm) {
+		api.WriteProblem(w, r, api.Problem{
+			Type:     api.TypeBlank,
+			Title:    http.StatusText(http.StatusUnprocessableEntity),
+			Status:   http.StatusUnprocessableEntity,
+			Detail:   safeDetail(http.StatusUnprocessableEntity),
+			Instance: api.RequestID(r.Context()),
+			Errors: []api.FieldError{{
+				Pointer: pointerLegalForm,
+				Reason:  reasonProhibitedLegalFormTransition,
+				Detail:  prohibitedForm.Error(),
+			}},
+		})
+		return
+	}
+	var invalidatedTypes *InvalidatesActiveTaxTypeError
+	if errors.As(err, &invalidatedTypes) {
+		api.WriteProblem(w, r, api.Problem{
+			Type:     api.TypeBlank,
+			Title:    http.StatusText(http.StatusUnprocessableEntity),
+			Status:   http.StatusUnprocessableEntity,
+			Detail:   safeDetail(http.StatusUnprocessableEntity),
+			Instance: api.RequestID(r.Context()),
+			Errors: []api.FieldError{{
+				Pointer: pointerLegalForm,
+				Reason:  reasonInvalidatesActiveTaxType,
+				Detail:  invalidatedTypes.Error(),
+			}},
+		})
+		return
+	}
 	var openRequest *openMaintenanceRequestError
 	if errors.As(err, &openRequest) {
 		api.WriteProblem(w, r, api.Problem{
