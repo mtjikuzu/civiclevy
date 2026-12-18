@@ -7,7 +7,7 @@ CREATE TABLE event_delivery (
     revision         integer     NOT NULL CHECK (revision >= 0),
     sequence         integer     NOT NULL CHECK (sequence > 0),
     outbox_id        bigint      NOT NULL,
-    state            text        NOT NULL CHECK (state IN ('pending', 'claimed', 'acknowledged', 'dead_lettered')),
+    state            text        NOT NULL CHECK (state ~ '^(pending|claimed|acknowledged|dead_lettered)$'),
     attempts         integer     NOT NULL DEFAULT 0 CHECK (attempts >= 0),
     next_attempt_at  timestamptz,
     lease_owner      text        NOT NULL DEFAULT '',

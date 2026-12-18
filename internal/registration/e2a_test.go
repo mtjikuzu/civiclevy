@@ -74,70 +74,91 @@ func TestE2aConcurrentAmendmentSubmissionReservesOneOpenRequest(t *testing.T) {
 	s := newTestServer(t)
 	approved := approveIndividual(t, s)
 	e2aAdvanceRevisionToFour(t, s)
-	ctx := t.Context()
-
 	for round := 0; round < 5; round++ {
-		first := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"),
-			fmt.Sprintf("%d Winner Road", round+2)))
-		second := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"),
-			fmt.Sprintf("%d Contender Road", round+2)))
-		if first.PriorPartyRevision != 4 || second.PriorPartyRevision != 4 {
-			t.Fatalf("round %d competing bases = %d/%d, want 4/4",
-				round, first.PriorPartyRevision, second.PriorPartyRevision)
-		}
-		refs := []string{first.Reference, second.Reference}
-		results := make([]*httptest.ResponseRecorder, 2)
-		start := make(chan struct{})
-		var wg sync.WaitGroup
-		for index := range refs {
-			wg.Add(1)
-			go func(i int) {
-				defer wg.Done()
-				<-start
-				results[i] = e2aSend(ctx, s.handler, tokenOwner, http.MethodPost,
-					submitPath(refs[i]), `{"revision":1}`)
-			}(index)
-		}
-		close(start)
-		wg.Wait()
+		runE2aConcurrentRound(t, s, approved.Party, round)
+	}
+}
 
-		var winner, loser *httptest.ResponseRecorder
-		var winnerRef, loserRef string
-		switch {
-		case results[0].Code == http.StatusOK && results[1].Code == http.StatusConflict:
-			winner, loser, winnerRef, loserRef = results[0], results[1], refs[0], refs[1]
-		case results[1].Code == http.StatusOK && results[0].Code == http.StatusConflict:
-			winner, loser, winnerRef, loserRef = results[1], results[0], refs[1], refs[0]
-		default:
-			t.Fatalf("round %d statuses = %d/%d, want one 200 and one 409; bodies=%s | %s",
-				round, results[0].Code, results[1].Code, results[0].Body.String(), results[1].Body.String())
-		}
-		if app := decodeApp(t, winner); app.Reference != winnerRef || app.State != StateSubmitted {
-			t.Fatalf("round %d winning application = %+v", round, app)
-		}
-		e2aAssertOpenRequestConflict(t, loser, winnerRef)
-		if got := e2aOpenAmendmentCount(t, s, approved.Party); got != 1 {
-			t.Fatalf("round %d open amendment rows = %d, want 1", round, got)
-		}
-		if got := scalarString(t, s.store,
-			`SELECT state FROM party_application WHERE reference = $1`, loserRef); got != StateDraft {
-			t.Fatalf("round %d losing application state = %q, want draft", round, got)
-		}
-		if got := scalarInt(t, s.store,
-			`SELECT count(*) FROM party_application WHERE reference = $1 AND submitted_at IS NULL`, loserRef); got != 1 {
-			t.Fatalf("round %d losing application retained a submission timestamp", round)
-		}
-		if got := scalarInt(t, s.store,
-			`SELECT count(*) FROM history_record WHERE target = $1 AND action = 'application_submitted'`, loserRef); got != 0 {
-			t.Fatalf("round %d losing application submission history rows = %d, want 0", round, got)
-		}
+func runE2aConcurrentRound(t *testing.T, s *testServer, partyRef string, round int) {
+	t.Helper()
+	first := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"),
+		fmt.Sprintf("%d Winner Road", round+2)))
+	second := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"),
+		fmt.Sprintf("%d Contender Road", round+2)))
+	if first.PriorPartyRevision != 4 || second.PriorPartyRevision != 4 {
+		t.Fatalf("round %d competing bases = %d/%d, want 4/4",
+			round, first.PriorPartyRevision, second.PriorPartyRevision)
+	}
+	refs := []string{first.Reference, second.Reference}
+	results := e2aRaceSubmissions(t, s, refs)
+	winner, loser, winnerRef, loserRef := selectE2aWinner(t, round, refs, results)
+	if app := decodeApp(t, winner); app.Reference != winnerRef || app.State != StateSubmitted {
+		t.Fatalf("round %d winning application = %+v", round, app)
+	}
+	e2aAssertOpenRequestConflict(t, loser, winnerRef)
+	assertE2aOpenCount(t, s, partyRef, 1, round, "after submission")
+	assertE2aLostSubmission(t, s, loserRef, round)
+	withdrawRec := s.request(t, tokenOwner, http.MethodPost, withdrawPath(winnerRef),
+		actionBody(t, 1, "round complete"), "")
+	assertStatus(t, withdrawRec, http.StatusOK)
+	assertE2aOpenCount(t, s, partyRef, 0, round, "after release")
+}
 
-		withdrawRec := s.request(t, tokenOwner, http.MethodPost, withdrawPath(winnerRef),
-			actionBody(t, 1, "round complete"), "")
-		assertStatus(t, withdrawRec, http.StatusOK)
-		if got := e2aOpenAmendmentCount(t, s, approved.Party); got != 0 {
-			t.Fatalf("round %d open amendment rows after release = %d, want 0", round, got)
-		}
+func e2aRaceSubmissions(t *testing.T, s *testServer, refs []string) []*httptest.ResponseRecorder {
+	t.Helper()
+	ctx := t.Context()
+	results := make([]*httptest.ResponseRecorder, len(refs))
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for index := range refs {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			results[i] = e2aSend(ctx, s.handler, tokenOwner, http.MethodPost,
+				submitPath(refs[i]), `{"revision":1}`)
+		}(index)
+	}
+	close(start)
+	wg.Wait()
+	return results
+}
+
+func selectE2aWinner(t *testing.T, round int, refs []string,
+	results []*httptest.ResponseRecorder) (winner, loser *httptest.ResponseRecorder, winnerRef, loserRef string) {
+	t.Helper()
+	switch {
+	case results[0].Code == http.StatusOK && results[1].Code == http.StatusConflict:
+		return results[0], results[1], refs[0], refs[1]
+	case results[1].Code == http.StatusOK && results[0].Code == http.StatusConflict:
+		return results[1], results[0], refs[1], refs[0]
+	default:
+		t.Fatalf("round %d statuses = %d/%d, want one 200 and one 409; bodies=%s | %s",
+			round, results[0].Code, results[1].Code, results[0].Body.String(), results[1].Body.String())
+		return nil, nil, "", ""
+	}
+}
+
+func assertE2aOpenCount(t *testing.T, s *testServer, partyRef string, want int64, round int, label string) {
+	t.Helper()
+	if got := e2aOpenAmendmentCount(t, s, partyRef); got != want {
+		t.Fatalf("round %d open amendment rows %s = %d, want %d", round, label, got, want)
+	}
+}
+
+func assertE2aLostSubmission(t *testing.T, s *testServer, loserRef string, round int) {
+	t.Helper()
+	if got := scalarString(t, s.store,
+		`SELECT state FROM party_application WHERE reference = $1`, loserRef); got != StateDraft {
+		t.Fatalf("round %d losing application state = %q, want draft", round, got)
+	}
+	if scalarInt(t, s.store,
+		`SELECT count(*) FROM party_application WHERE reference = $1 AND submitted_at IS NULL`, loserRef) != 1 {
+		t.Fatalf("round %d losing application retained a submission timestamp", round)
+	}
+	if got := scalarInt(t, s.store,
+		`SELECT count(*) FROM history_record WHERE target = $1 AND action = 'application_submitted'`, loserRef); got != 0 {
+		t.Fatalf("round %d losing application submission history rows = %d, want 0", round, got)
 	}
 }
 
@@ -146,52 +167,70 @@ func TestE2aReservationRelease(t *testing.T) {
 	for _, action := range []string{"approve", "reject", "withdraw"} {
 		t.Run(action, func(t *testing.T) {
 			t.Parallel()
-			s := newTestServer(t)
-			approved := approveIndividual(t, s)
-			open := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "2 Open Road"))
-			assertStatus(t, submitDraft(t, s, tokenOwner, open.Reference, 1, ""), http.StatusOK)
-
-			blocked := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "3 Blocked Road"))
-			e2aAssertOpenRequestConflict(t, submitDraft(t, s, tokenOwner, blocked.Reference, 1, ""), open.Reference)
-			if got := scalarString(t, s.store,
-				`SELECT state FROM party_application WHERE reference = $1`, blocked.Reference); got != StateDraft {
-				t.Fatalf("blocked draft state = %q, want draft", got)
-			}
-
-			switch action {
-			case "approve":
-				rec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(open.Reference), approveBody(t, 1), "")
-				assertStatus(t, rec, http.StatusOK)
-				if app := decodeApp(t, rec); app.State != StateCompleted {
-					t.Fatalf("approved amendment = %+v", app)
-				}
-				next := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "4 After Approve Road"))
-				if next.PriorPartyRevision != 2 {
-					t.Fatalf("next amendment prior revision = %d, want 2", next.PriorPartyRevision)
-				}
-				assertStatus(t, submitDraft(t, s, tokenOwner, next.Reference, 1, ""), http.StatusOK)
-			case "reject":
-				rec := s.request(t, tokenCheckerA, http.MethodPost, rejectPath(open.Reference),
-					actionBody(t, 1, "not accepted"), "")
-				assertStatus(t, rec, http.StatusOK)
-				if app := decodeApp(t, rec); app.State != StateRejected {
-					t.Fatalf("rejected amendment = %+v", app)
-				}
-				assertStatus(t, submitDraft(t, s, tokenOwner, blocked.Reference, 1, ""), http.StatusOK)
-			case "withdraw":
-				rec := s.request(t, tokenOwner, http.MethodPost, withdrawPath(open.Reference),
-					actionBody(t, 1, "no longer needed"), "")
-				assertStatus(t, rec, http.StatusOK)
-				if app := decodeApp(t, rec); app.State != StateCancelled {
-					t.Fatalf("withdrawn amendment = %+v", app)
-				}
-				assertStatus(t, submitDraft(t, s, tokenOwner, blocked.Reference, 1, ""), http.StatusOK)
-			}
-			if got := e2aOpenAmendmentCount(t, s, approved.Party); got != 1 {
-				t.Fatalf("open amendment rows after %s = %d, want 1", action, got)
-			}
+			runE2aReservationRelease(t, action)
 		})
 	}
+}
+
+func runE2aReservationRelease(t *testing.T, action string) {
+	t.Helper()
+	s := newTestServer(t)
+	approved := approveIndividual(t, s)
+	open := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "2 Open Road"))
+	assertStatus(t, submitDraft(t, s, tokenOwner, open.Reference, 1, ""), http.StatusOK)
+	blocked := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "3 Blocked Road"))
+	e2aAssertOpenRequestConflict(t, submitDraft(t, s, tokenOwner, blocked.Reference, 1, ""), open.Reference)
+	if got := scalarString(t, s.store,
+		`SELECT state FROM party_application WHERE reference = $1`, blocked.Reference); got != StateDraft {
+		t.Fatalf("blocked draft state = %q, want draft", got)
+	}
+	switch action {
+	case "approve":
+		runE2aReleaseApprove(t, s, open.Reference)
+	case "reject":
+		runE2aReleaseReject(t, s, open.Reference, blocked.Reference)
+	case "withdraw":
+		runE2aReleaseWithdraw(t, s, open.Reference, blocked.Reference)
+	}
+	if got := e2aOpenAmendmentCount(t, s, approved.Party); got != 1 {
+		t.Fatalf("open amendment rows after %s = %d, want 1", action, got)
+	}
+}
+
+func runE2aReleaseApprove(t *testing.T, s *testServer, reference string) {
+	t.Helper()
+	rec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(reference), approveBody(t, 1), "")
+	assertStatus(t, rec, http.StatusOK)
+	if app := decodeApp(t, rec); app.State != StateCompleted {
+		t.Fatalf("approved amendment = %+v", app)
+	}
+	next := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "4 After Approve Road"))
+	if next.PriorPartyRevision != 2 {
+		t.Fatalf("next amendment prior revision = %d, want 2", next.PriorPartyRevision)
+	}
+	assertStatus(t, submitDraft(t, s, tokenOwner, next.Reference, 1, ""), http.StatusOK)
+}
+
+func runE2aReleaseReject(t *testing.T, s *testServer, reference, blockedRef string) {
+	t.Helper()
+	rec := s.request(t, tokenCheckerA, http.MethodPost, rejectPath(reference),
+		actionBody(t, 1, "not accepted"), "")
+	assertStatus(t, rec, http.StatusOK)
+	if app := decodeApp(t, rec); app.State != StateRejected {
+		t.Fatalf("rejected amendment = %+v", app)
+	}
+	assertStatus(t, submitDraft(t, s, tokenOwner, blockedRef, 1, ""), http.StatusOK)
+}
+
+func runE2aReleaseWithdraw(t *testing.T, s *testServer, reference, blockedRef string) {
+	t.Helper()
+	rec := s.request(t, tokenOwner, http.MethodPost, withdrawPath(reference),
+		actionBody(t, 1, "no longer needed"), "")
+	assertStatus(t, rec, http.StatusOK)
+	if app := decodeApp(t, rec); app.State != StateCancelled {
+		t.Fatalf("withdrawn amendment = %+v", app)
+	}
+	assertStatus(t, submitDraft(t, s, tokenOwner, blockedRef, 1, ""), http.StatusOK)
 }
 
 func TestE2aReservationRollback(t *testing.T) {
@@ -267,8 +306,8 @@ func TestE2aStaleBaseRevisionRejectedWithoutReservation(t *testing.T) {
 		`SELECT state FROM party_application WHERE reference = $1`, stale.Reference); got != StateDraft {
 		t.Fatalf("stale draft state = %q, want draft", got)
 	}
-	if got := scalarInt(t, s.store,
-		`SELECT count(*) FROM party_application WHERE reference = $1 AND submitted_at IS NULL`, stale.Reference); got != 1 {
+	if scalarInt(t, s.store,
+		`SELECT count(*) FROM party_application WHERE reference = $1 AND submitted_at IS NULL`, stale.Reference) != 1 {
 		t.Fatalf("stale draft retained a submission timestamp")
 	}
 	if got := e2aOpenAmendmentCount(t, s, approved.Party); got != 0 {

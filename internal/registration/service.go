@@ -763,7 +763,7 @@ func (s *Service) submitCore(ctx context.Context, tx pgx.Tx, actor auth.Principa
 	if app.Purpose == PurposeProfileAmendment {
 		return s.submitWithReservation(ctx, tx, actor, requestID, app, req, now)
 	}
-	lineage, holds, err := s.submissionGate(ctx, tx, actor, requestID, app, req, now.Format(time.DateOnly))
+	lineage, holds, err := s.submissionGate(ctx, tx, actor, requestID, app, req)
 	if err != nil {
 		return result{}, err
 	}
@@ -778,31 +778,44 @@ func (s *Service) submitCore(ctx context.Context, tx pgx.Tx, actor auth.Principa
 	if !ok {
 		return result{}, refuse(app.Reference, app.Office, ErrStateConflict)
 	}
-	return s.finishSubmission(ctx, tx, actor, requestID, app, lineage, holds, nextState, now)
+	return s.finishSubmission(ctx, tx, actor, requestID, submissionDetails{
+		app: app, lineage: lineage, holds: holds, nextState: nextState, now: now,
+	})
 }
 
-func (s *Service) finishSubmission(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string,
-	app Application, lineage string, holds []string, nextState string, now time.Time) (result, error) {
-	if err := s.captureSubmissionChanges(ctx, tx, app, now); err != nil {
+type submissionDetails struct {
+	app       Application
+	lineage   string
+	holds     []string
+	nextState string
+	now       time.Time
+}
+
+func (s *Service) finishSubmission(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	requestID string, d submissionDetails) (result, error) {
+	if err := s.captureSubmissionChanges(ctx, tx, d.app, d.now); err != nil {
 		return result{}, err
 	}
-	if err := s.writeHistory(ctx, tx, app.Reference, app.Revision, ActionSubmitted, actor.ID, app.Office, StateDraft, StateSubmitted, []string{fieldState, "pack_version"}, "", purposeDecision, app.Source, requestID); err != nil {
+	if err := s.writeHistory(ctx, tx, d.app.Reference, d.app.Revision, ActionSubmitted, actor.ID,
+		d.app.Office, StateDraft, StateSubmitted, []string{fieldState, "pack_version"}, "",
+		purposeDecision, d.app.Source, requestID); err != nil {
 		return result{}, err
 	}
-	if err := s.recordDecision(ctx, tx, app, DecisionSubmitted, actor.ID, "", s.pack.Edition, now); err != nil {
+	if err := s.recordDecision(ctx, tx, d.app, DecisionSubmitted, actor.ID, "", s.pack.Edition, d.now); err != nil {
 		return result{}, err
 	}
-	if len(holds) > 0 {
-		if err := s.holdSubmission(ctx, tx, app, holds, actor.ID, s.pack.Edition, now, requestID); err != nil {
+	if len(d.holds) > 0 {
+		if err := s.holdSubmission(ctx, tx, d.app, d.holds, actor.ID, s.pack.Edition, d.now, requestID); err != nil {
 			return result{}, err
 		}
 	}
-	app.State = nextState
-	app.Holds = holds
+	app := d.app
+	app.State = d.nextState
+	app.Holds = d.holds
 	app.PackVersion = s.pack.Edition
-	app.Lineage = lineage
-	app.SubmittedAt = &now
-	app.UpdatedAt = now
+	app.Lineage = d.lineage
+	app.SubmittedAt = &d.now
+	app.UpdatedAt = d.now
 	return result{app: app}, nil
 }
 
@@ -861,7 +874,7 @@ func (s *Service) amendmentSubmitError(ctx context.Context, tx pgx.Tx, app Appli
 
 func (s *Service) submitAmendmentInSavepoint(ctx context.Context, tx pgx.Tx, actor auth.Principal,
 	requestID string, app Application, req SubmitRequest, now time.Time) (result, error) {
-	lineage, holds, err := s.submissionGate(ctx, tx, actor, requestID, app, req, now.Format(time.DateOnly))
+	lineage, holds, err := s.submissionGate(ctx, tx, actor, requestID, app, req)
 	if err != nil {
 		return result{}, err
 	}
@@ -876,19 +889,21 @@ func (s *Service) submitAmendmentInSavepoint(ctx context.Context, tx pgx.Tx, act
 	if !ok {
 		return result{}, refuse(app.Reference, app.Office, ErrStateConflict)
 	}
-	res, err := s.finishSubmission(ctx, tx, actor, requestID, app, lineage, holds, nextState, now)
+	res, err := s.finishSubmission(ctx, tx, actor, requestID, submissionDetails{
+		app: app, lineage: lineage, holds: holds, nextState: nextState, now: now,
+	})
 	if err != nil {
 		return result{}, err
 	}
-	return s.maybeAutoCommitTierOne(ctx, tx, actor, requestID, res, holds, app, now)
+	return s.maybeAutoCommitTierOne(ctx, tx, actor, requestID, res, now)
 }
 
 func (s *Service) maybeAutoCommitTierOne(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID string, res result, holds []string, app Application, now time.Time) (result, error) {
-	if len(holds) > 0 {
+	requestID string, res result, now time.Time) (result, error) {
+	if len(res.app.Holds) > 0 {
 		return res, nil
 	}
-	route, found, err := loadTierRoute(ctx, tx, app.Reference, app.Revision)
+	route, found, err := loadTierRoute(ctx, tx, res.app.Reference, res.app.Revision)
 	if err != nil {
 		return result{}, err
 	}
@@ -898,7 +913,7 @@ func (s *Service) maybeAutoCommitTierOne(ctx context.Context, tx pgx.Tx, actor a
 	return s.autoCommitTierOne(ctx, tx, actor, requestID, res.app, now)
 }
 
-func (s *Service) submissionGate(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, app Application, req SubmitRequest, today string) (string, []string, error) {
+func (s *Service) submissionGate(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, app Application, req SubmitRequest) (string, []string, error) {
 	subject, err := subjectFromProfile(app.Kind, app.Profile)
 	if err != nil {
 		// There is no complete key to reserve or screen. Verification still
@@ -913,7 +928,7 @@ func (s *Service) submissionGate(ctx context.Context, tx pgx.Tx, actor auth.Prin
 		}
 		return s.screenExistingParty(ctx, tx, actor, requestID, app, subject)
 	case PurposeProfileAmendment:
-		return s.amendmentSubmissionGate(ctx, tx, actor, requestID, app, req, subject, today)
+		return s.amendmentSubmissionGate(ctx, tx, actor, requestID, app, req, subject)
 	case purposeLight:
 		if err := s.checkLightIdentity(ctx, tx, app, subject); err != nil {
 			return "", nil, err
@@ -922,7 +937,8 @@ func (s *Service) submissionGate(ctx context.Context, tx pgx.Tx, actor auth.Prin
 	return s.reserveAndScreen(ctx, tx, actor, requestID, app, subject)
 }
 
-func (s *Service) amendmentSubmissionGate(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, app Application, req SubmitRequest, subject duplicate.Subject, today string) (string, []string, error) {
+func (s *Service) amendmentSubmissionGate(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, app Application, req SubmitRequest, subject duplicate.Subject) (string, []string, error) {
+	today := s.clock.Now().UTC().Format(time.DateOnly)
 	target, found, err := loadPartyByReference(ctx, tx, app.Party, false)
 	if err != nil {
 		return "", nil, err
@@ -1856,8 +1872,10 @@ func (s *Service) completeAmendment(ctx context.Context, tx pgx.Tx, app Applicat
 	if err := s.finishApproval(ctx, tx, &app, actor, reason, now, requestID); err != nil {
 		return result{}, err
 	}
-	if err := s.writeProfileAmendmentHistory(ctx, tx, app, target.Reference, nextRevision, actor, reason,
-		changeSetRef, changedProfileFields(priorProfile, app.Profile), requestID); err != nil {
+	if err := s.writeProfileAmendmentHistory(ctx, tx, amendmentHistoryRecord{
+		app: app, partyRef: target.Reference, nextRevision: nextRevision, actor: actor, reason: reason,
+		changeSetRef: changeSetRef, changed: changedProfileFields(priorProfile, app.Profile), requestID: requestID,
+	}); err != nil {
 		return result{}, err
 	}
 	if err := s.dispatchTierOneContactAlerts(ctx, tx, app, priorProfile, commit.route, now); err != nil {

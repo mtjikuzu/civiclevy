@@ -128,36 +128,43 @@ func TestLeaseLostResultsAreIgnored(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			st := storetest.New(t)
-			c := newTestClock(testInstant)
-			event := commitEvent(t, st, transition("lease-lost-subject", "application_submitted", "draft", "submitted"))
-			cfg := testConfig()
-			cfg.MaxAttempts = tt.maxAttempts
-			sender := SenderFunc(func(ctx context.Context, destination string, ev outbox.Event) error {
-				if _, err := st.Exec(ctx,
-					`UPDATE event_delivery SET lease_owner = 'other-owner', lease_token = 'other-token'
-					 WHERE destination = $1 AND event_id = $2`, destination, ev.ID); err != nil {
-					return err
-				}
-				if tt.sendFail {
-					return errors.New("send failed")
-				}
-				return nil
-			})
-			dispatcher := NewDispatcher(st, c, cfg, map[string]Sender{"local": sender})
-			result, err := dispatcher.DispatchDue(t.Context())
-			if err != nil {
-				t.Fatalf("DispatchDue: %v", err)
-			}
-			if result.Acknowledged != 0 || result.Failed != 0 || result.DeadLettered != 0 {
-				t.Fatalf("lease-lost result = %+v", result)
-			}
-			record, found, err := dispatcher.Delivery(t.Context(), "local", event.ID)
-			if err != nil || !found || record.LeaseToken != "other-token" {
-				t.Fatalf("delivery after lease loss = %+v found=%v err=%v", record, found, err)
-			}
+			runLeaseLostCase(t, tt.maxAttempts, tt.sendFail)
 		})
 	}
+}
+
+func runLeaseLostCase(t *testing.T, maxAttempts int, sendFail bool) {
+	t.Helper()
+	st := storetest.New(t)
+	c := newTestClock(testInstant)
+	event := commitEvent(t, st, transition("lease-lost-subject", "application_submitted", "draft", "submitted"))
+	cfg := testConfig()
+	cfg.MaxAttempts = maxAttempts
+	sender := SenderFunc(func(ctx context.Context, destination string, ev outbox.Event) error {
+		return stealLeaseAndSend(ctx, st, destination, ev.ID, sendFail)
+	})
+	dispatcher := NewDispatcher(st, c, cfg, map[string]Sender{"local": sender})
+	result, err := dispatcher.DispatchDue(t.Context())
+	requireNoError(t, "DispatchDue", err)
+	requireEqual(t, "lease-lost acknowledged", result.Acknowledged, 0)
+	requireEqual(t, "lease-lost failed", result.Failed, 0)
+	requireEqual(t, "lease-lost dead lettered", result.DeadLettered, 0)
+	record, found, err := dispatcher.Delivery(t.Context(), "local", event.ID)
+	requireNoError(t, "lease-lost delivery lookup", err)
+	requireTrue(t, "lease-lost delivery found", found)
+	requireEqual(t, "lease token", record.LeaseToken, "other-token")
+}
+
+func stealLeaseAndSend(ctx context.Context, st *store.Store, destination, eventID string, sendFail bool) error {
+	if _, err := st.Exec(ctx,
+		`UPDATE event_delivery SET lease_owner = 'other-owner', lease_token = 'other-token'
+		 WHERE destination = $1 AND event_id = $2`, destination, eventID); err != nil {
+		return err
+	}
+	if sendFail {
+		return errors.New("send failed")
+	}
+	return nil
 }
 
 func TestFailureWriteErrorsReturned(t *testing.T) {
@@ -192,63 +199,72 @@ func TestFailureWriteErrorsReturned(t *testing.T) {
 	}
 }
 
+type requeueErrorCase struct {
+	name    string
+	table   string
+	timing  string
+	wantMsg string
+}
+
 func TestRequeueDeadLetterInternalErrors(t *testing.T) {
 	t.Parallel()
-	for _, tt := range []struct {
-		name    string
-		table   string
-		timing  string
-		wantMsg string
-	}{
+	for _, tt := range []requeueErrorCase{
 		{name: "lookup error", table: "event_dead_letter", timing: "", wantMsg: "load unresolved dead letter"},
 		{name: "resolve error", table: "event_dead_letter", timing: "UPDATE", wantMsg: "resolve dead letter"},
 		{name: "delivery update error", table: "event_delivery", timing: "UPDATE", wantMsg: "requeue dead-lettered delivery"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			st := storetest.New(t)
-			c := newTestClock(testInstant)
-			event := commitEvent(t, st, transition("requeue-error-subject", "application_submitted", "draft", "submitted"))
-			cfg := testConfig()
-			cfg.MaxAttempts = 1
-			dispatcher := NewDispatcher(st, c, cfg, map[string]Sender{"local": SenderFunc(
-				func(context.Context, string, outbox.Event) error { return errors.New("fail") })})
-			if _, err := dispatcher.DispatchDue(t.Context()); err != nil {
-				t.Fatalf("DispatchDue: %v", err)
-			}
-			if tt.timing == "" {
-				if _, err := st.Exec(t.Context(), `ALTER TABLE event_dead_letter RENAME TO unavailable_dead_letter`); err != nil {
-					t.Fatalf("rename table: %v", err)
-				}
-			} else {
-				// For the delivery update error we leave the dead-letter lookup
-				// intact and fail only the delivery state update.
-				if tt.table == "event_delivery" {
-					if _, err := st.Exec(t.Context(),
-						`CREATE FUNCTION fail_delivery_update() RETURNS trigger
-						 LANGUAGE plpgsql AS $$ BEGIN
-						   IF OLD.state = 'dead_lettered' THEN
-						     RAISE EXCEPTION 'forced delivery update failure';
-						   END IF;
-						   RETURN NEW;
-						 END; $$`); err != nil {
-						t.Fatalf("create trigger function: %v", err)
-					}
-					if _, err := st.Exec(t.Context(),
-						`CREATE TRIGGER fail_delivery_update BEFORE UPDATE ON event_delivery
-						 FOR EACH ROW EXECUTE FUNCTION fail_delivery_update()`); err != nil {
-						t.Fatalf("create trigger: %v", err)
-					}
-				} else {
-					createFailTrigger(t, st, tt.table, tt.timing, "fail_requeue")
-				}
-			}
-			if _, err := dispatcher.RequeueDeadLetter(t.Context(), "local", event.ID); err == nil ||
-				!strings.Contains(err.Error(), tt.wantMsg) {
-				t.Fatalf("RequeueDeadLetter error = %v, want %q", err, tt.wantMsg)
-			}
+			runRequeueErrorCase(t, tt)
 		})
 	}
+}
+
+func runRequeueErrorCase(t *testing.T, tt requeueErrorCase) {
+	t.Helper()
+	st := storetest.New(t)
+	c := newTestClock(testInstant)
+	event := commitEvent(t, st, transition("requeue-error-subject", "application_submitted", "draft", "submitted"))
+	cfg := testConfig()
+	cfg.MaxAttempts = 1
+	dispatcher := NewDispatcher(st, c, cfg, map[string]Sender{"local": SenderFunc(
+		func(context.Context, string, outbox.Event) error { return errors.New("fail") })})
+	_, err := dispatcher.DispatchDue(t.Context())
+	requireNoError(t, "DispatchDue", err)
+	installRequeueFailure(t, st, tt.table, tt.timing)
+	_, err = dispatcher.RequeueDeadLetter(t.Context(), "local", event.ID)
+	requireErrorContains(t, "RequeueDeadLetter", err, tt.wantMsg)
+}
+
+func installRequeueFailure(t *testing.T, st *store.Store, table, timing string) {
+	t.Helper()
+	if timing == "" {
+		_, err := st.Exec(t.Context(), `ALTER TABLE event_dead_letter RENAME TO unavailable_dead_letter`)
+		requireNoError(t, "rename dead letter table", err)
+		return
+	}
+	if table == "event_delivery" {
+		installDeliveryUpdateFailure(t, st)
+		return
+	}
+	createFailTrigger(t, st, table, timing, "fail_requeue")
+}
+
+func installDeliveryUpdateFailure(t *testing.T, st *store.Store) {
+	t.Helper()
+	_, err := st.Exec(t.Context(),
+		`CREATE FUNCTION fail_delivery_update() RETURNS trigger
+		 LANGUAGE plpgsql AS $$ BEGIN
+		   IF OLD.state = 'dead_lettered' THEN
+		     RAISE EXCEPTION 'forced delivery update failure';
+		   END IF;
+		   RETURN NEW;
+		 END; $$`)
+	requireNoError(t, "create trigger function", err)
+	_, err = st.Exec(t.Context(),
+		`CREATE TRIGGER fail_delivery_update BEFORE UPDATE ON event_delivery
+		 FOR EACH ROW EXECUTE FUNCTION fail_delivery_update()`)
+	requireNoError(t, "create trigger", err)
 }
 
 func TestReceiverInsertErrors(t *testing.T) {

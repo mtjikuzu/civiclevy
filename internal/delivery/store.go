@@ -169,8 +169,11 @@ func (d *Dispatcher) claimReady(ctx context.Context) ([]claimedEvent, error) {
 			c := candidates[i]
 			token := randToken()
 			if c.state == StateClaimed {
-				if err := insertAttempt(ctx, tx, c.deliveryID, c.destination, c.eventID,
-					c.attempt, OutcomeAbandoned, "lease expired", now, &now); err != nil {
+				if err := insertAttempt(ctx, tx, deliveryAttempt{
+					deliveryID: c.deliveryID, destination: c.destination, eventID: c.eventID,
+					attempt: c.attempt, outcome: OutcomeAbandoned, errMsg: "lease expired",
+					at: now, next: &now,
+				}); err != nil {
 					return err
 				}
 			}
@@ -248,15 +251,24 @@ func selectCandidates(ctx context.Context, tx pgx.Tx, destinations []string, now
 	return out, nil
 }
 
-func insertAttempt(ctx context.Context, tx pgx.Tx, deliveryID int64, destination,
-	eventID string, attempt int, outcome, errMsg string, at time.Time,
-	next *time.Time) error {
+type deliveryAttempt struct {
+	deliveryID  int64
+	destination string
+	eventID     string
+	attempt     int
+	outcome     string
+	errMsg      string
+	at          time.Time
+	next        *time.Time
+}
+
+func insertAttempt(ctx context.Context, tx pgx.Tx, a deliveryAttempt) error {
 	_, err := tx.Exec(ctx,
 		`INSERT INTO event_delivery_attempt
 		 (delivery_id, destination, event_id, attempt_number, outcome, error,
 		  attempted_at, next_attempt_at)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		deliveryID, destination, eventID, attempt, outcome, errMsg, at, next,
+		a.deliveryID, a.destination, a.eventID, a.attempt, a.outcome, a.errMsg, a.at, a.next,
 	)
 	if err != nil {
 		return fmt.Errorf("record event delivery attempt: %w", err)
@@ -281,8 +293,10 @@ func (d *Dispatcher) acknowledge(ctx context.Context, c claimedEvent) error {
 		if tag.RowsAffected() != 1 {
 			return ErrLeaseLost
 		}
-		return insertAttempt(ctx, tx, c.deliveryID, c.destination, c.eventID,
-			c.attempt, OutcomeAcknowledged, "", now, nil)
+		return insertAttempt(ctx, tx, deliveryAttempt{
+			deliveryID: c.deliveryID, destination: c.destination, eventID: c.eventID,
+			attempt: c.attempt, outcome: OutcomeAcknowledged, at: now,
+		})
 	})
 }
 
@@ -300,8 +314,10 @@ func (d *Dispatcher) fail(ctx context.Context, c claimedEvent, errMsg string) (s
 		if err := d.recordFailure(ctx, tx, c, errMsg, outcome, now, next); err != nil {
 			return err
 		}
-		return insertAttempt(ctx, tx, c.deliveryID, c.destination, c.eventID,
-			c.attempt, OutcomeFailed, errMsg, now, next)
+		return insertAttempt(ctx, tx, deliveryAttempt{
+			deliveryID: c.deliveryID, destination: c.destination, eventID: c.eventID,
+			attempt: c.attempt, outcome: OutcomeFailed, errMsg: errMsg, at: now, next: next,
+		})
 	})
 	if err != nil {
 		return "", nil, err

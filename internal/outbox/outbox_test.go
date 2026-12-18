@@ -141,66 +141,52 @@ func TestAppendTransitionStoresSequencedEventsInOneTransaction(t *testing.T) {
 	second.NextState = "completed"
 
 	err := s.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
-		e1, err := AppendTransition(ctx, tx, first)
-		if err != nil {
-			return err
-		}
-		e2, err := AppendTransition(ctx, tx, second)
-		if err != nil {
-			return err
-		}
-		if e1.Sequence != 1 || e2.Sequence != 2 {
-			t.Fatalf("sequences = %d/%d, want 1/2", e1.Sequence, e2.Sequence)
-		}
-		return nil
+		return appendTwoTransitions(ctx, t, tx, first, second)
 	})
-	if err != nil {
-		t.Fatalf("AppendTransition tx: %v", err)
-	}
-
+	requireNoError(t, "AppendTransition tx", err)
 	rows := readStoredEvents(t, s, first.Subject)
-	if len(rows) != 2 {
-		t.Fatalf("outbox rows = %d, want 2", len(rows))
-	}
+	requireEqual(t, "outbox rows", len(rows), 2)
 	for i, row := range rows {
-		if row.sequence != i+1 || row.revision != first.Revision {
-			t.Fatalf("row[%d] sequence/revision = %d/%d", i, row.sequence, row.revision)
-		}
-		if row.specVersion != SpecVersion || row.source != Source || row.subject != first.Subject {
-			t.Fatalf("row[%d] envelope columns = %+v", i, row)
-		}
-		if !row.eventTime.Equal(outboxTime) {
-			t.Fatalf("row[%d] event_time = %v", i, row.eventTime)
-		}
-		var envelope Event
-		if err := json.Unmarshal(row.envelope, &envelope); err != nil {
-			t.Fatalf("decode envelope: %v", err)
-		}
-		if envelope.ID != row.eventID || envelope.Sequence != row.sequence ||
-			envelope.Subject != row.subject || envelope.Type != row.eventType ||
-			envelope.SpecVersion != SpecVersion || envelope.Source != row.source ||
-			!envelope.Time.Equal(row.eventTime) {
-			t.Fatalf("row[%d] envelope mismatch: %+v vs %+v", i, envelope, row)
-		}
-		var data TransitionData
-		if err := json.Unmarshal(row.data, &data); err != nil {
-			t.Fatalf("decode data: %v", err)
-		}
-		if data.Revision != first.Revision || data.Action != envelope.Data.Action {
-			t.Fatalf("row[%d] data mismatch: %+v", i, data)
-		}
+		assertStoredEvent(t, i, row, first)
 	}
-	if rows[0].eventID == rows[1].eventID {
-		t.Fatal("separate steps in one revision reused event id")
-	}
-
+	requireTrue(t, "separate steps reused event id", rows[0].eventID != rows[1].eventID)
 	third, err := AppendTransition(t.Context(), s, first)
-	if err != nil {
-		t.Fatalf("AppendTransition after commit: %v", err)
-	}
-	if third.Sequence != 3 {
-		t.Fatalf("third sequence = %d, want 3", third.Sequence)
-	}
+	requireNoError(t, "AppendTransition after commit", err)
+	requireEqual(t, "third sequence", third.Sequence, 3)
+}
+
+func appendTwoTransitions(ctx context.Context, t *testing.T, tx pgx.Tx, first, second Transition) error {
+	t.Helper()
+	e1, err := AppendTransition(ctx, tx, first)
+	requireNoError(t, "first append", err)
+	e2, err := AppendTransition(ctx, tx, second)
+	requireNoError(t, "second append", err)
+	requireEqual(t, "first sequence", e1.Sequence, 1)
+	requireEqual(t, "second sequence", e2.Sequence, 2)
+	return nil
+}
+
+func assertStoredEvent(t *testing.T, index int, row storedEvent, first Transition) {
+	t.Helper()
+	requireEqual(t, "row sequence", row.sequence, index+1)
+	requireEqual(t, "row revision", row.revision, first.Revision)
+	requireEqual(t, "row spec version", row.specVersion, SpecVersion)
+	requireEqual(t, "row source", row.source, Source)
+	requireEqual(t, "row subject", row.subject, first.Subject)
+	requireTrue(t, "row event time", row.eventTime.Equal(outboxTime))
+	var envelope Event
+	requireNoError(t, "decode envelope", json.Unmarshal(row.envelope, &envelope))
+	requireEqual(t, "envelope id", envelope.ID, row.eventID)
+	requireEqual(t, "envelope sequence", envelope.Sequence, row.sequence)
+	requireEqual(t, "envelope subject", envelope.Subject, row.subject)
+	requireEqual(t, "envelope type", envelope.Type, row.eventType)
+	requireEqual(t, "envelope spec version", envelope.SpecVersion, SpecVersion)
+	requireEqual(t, "envelope source", envelope.Source, row.source)
+	requireTrue(t, "envelope time", envelope.Time.Equal(row.eventTime))
+	var data TransitionData
+	requireNoError(t, "decode data", json.Unmarshal(row.data, &data))
+	requireEqual(t, "data revision", data.Revision, first.Revision)
+	requireEqual(t, "data action", data.Action, envelope.Data.Action)
 }
 
 func TestAppendTransitionRollsBackWithTransaction(t *testing.T) {

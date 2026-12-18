@@ -106,14 +106,7 @@ func TestE2bCase1OnlyChangedFieldsShownWithEvidence(t *testing.T) {
 	s := newTestServer(t)
 	base := e2bRichProfile()
 	approved := e2bApproveProfile(t, s, base)
-
-	fieldCount, err := flattenProfile(profileFromMap(t, s, base))
-	if err != nil {
-		t.Fatalf("flatten approved profile: %v", err)
-	}
-	if len(fieldCount) < 25 {
-		t.Fatalf("flattened profile fields = %d, want a broad unchanged field set", len(fieldCount))
-	}
+	assertE2bFlattenedFieldCount(t, s, base)
 
 	proposed := e2bRichProfile()
 	setProfileAddressLine(proposed, "2 Changed Road")
@@ -126,9 +119,31 @@ func TestE2bCase1OnlyChangedFieldsShownWithEvidence(t *testing.T) {
 	rec := s.request(t, tokenCheckerFields, http.MethodGet, changesPath(amendment.Reference), "", "")
 	assertStatus(t, rec, http.StatusOK)
 	review := decodeChangeReview(t, rec)
-	if review.Request != amendment.Reference || review.FromRevision != 1 || review.ToRevision != 2 || review.ChangeSet == "" {
+	assertE2bReviewHeader(t, amendment.Reference, review)
+	assertE2bReviewChanges(t, s, rec.Body.String(), review)
+	assertE2bReviewQueries(t, s, amendment.Reference, approved.Reference, review)
+}
+
+func assertE2bFlattenedFieldCount(t *testing.T, s *testServer, base map[string]any) {
+	t.Helper()
+	fieldCount, err := flattenProfile(profileFromMap(t, s, base))
+	if err != nil {
+		t.Fatalf("flatten approved profile: %v", err)
+	}
+	if len(fieldCount) < 25 {
+		t.Fatalf("flattened profile fields = %d, want a broad unchanged field set", len(fieldCount))
+	}
+}
+
+func assertE2bReviewHeader(t *testing.T, reference string, review ChangeSetReview) {
+	t.Helper()
+	if review.Request != reference || review.FromRevision != 1 || review.ToRevision != 2 || review.ChangeSet == "" {
 		t.Fatalf("change review header = %+v", review)
 	}
+}
+
+func assertE2bReviewChanges(t *testing.T, s *testServer, body string, review ChangeSetReview) {
+	t.Helper()
 	expectedPaths := []string{
 		"/profile/addresses/0/first_line",
 		"/profile/contact/email",
@@ -138,27 +153,28 @@ func TestE2bCase1OnlyChangedFieldsShownWithEvidence(t *testing.T) {
 		t.Fatalf("changes = %+v, want exactly %d", review.Changes, len(expectedPaths))
 	}
 	for index, path := range expectedPaths {
-		if review.Changes[index].FieldPath != path {
-			t.Fatalf("change[%d] path = %q, want %q", index, review.Changes[index].FieldPath, path)
-		}
-		evidence := review.Changes[index].EvidenceReferences
-		if len(evidence) == 0 {
-			t.Fatalf("change %s has no evidence references", path)
-		}
-		foundProof := false
-		for _, ref := range evidence {
-			if ref == "PROOF12345" {
-				foundProof = true
-			}
-		}
-		if !foundProof {
-			t.Fatalf("change %s evidence = %v, want PROOF12345", path, evidence)
-		}
-		stored := storedEvidenceFor(t, s, review.ChangeSet, path)
-		if !reflect.DeepEqual(evidence, stored) {
-			t.Fatalf("change %s evidence = %v, stored = %v", path, evidence, stored)
-		}
+		assertE2bReviewChange(t, s, review, index, path)
 	}
+	assertE2bReviewValues(t, review)
+	assertE2bNoLeakedFields(t, body, []string{"/profile/given_names", "/profile/contact/phone", "/profile/declared_net_assets"})
+}
+
+func assertE2bReviewChange(t *testing.T, s *testServer, review ChangeSetReview, index int, path string) {
+	t.Helper()
+	if review.Changes[index].FieldPath != path {
+		t.Fatalf("change[%d] path = %q, want %q", index, review.Changes[index].FieldPath, path)
+	}
+	evidence := review.Changes[index].EvidenceReferences
+	if !containsEvidence(evidence, "PROOF12345") {
+		t.Fatalf("change %s evidence = %v, want PROOF12345", path, evidence)
+	}
+	if stored := storedEvidenceFor(t, s, review.ChangeSet, path); !reflect.DeepEqual(evidence, stored) {
+		t.Fatalf("change %s evidence = %v, stored = %v", path, evidence, stored)
+	}
+}
+
+func assertE2bReviewValues(t *testing.T, review ChangeSetReview) {
+	t.Helper()
 	checks := []struct {
 		path, before, after string
 	}{
@@ -175,32 +191,34 @@ func TestE2bCase1OnlyChangedFieldsShownWithEvidence(t *testing.T) {
 			t.Fatalf("%s after = %s, want %s", check.path, got, check.after)
 		}
 	}
-	body := rec.Body.String()
-	for _, unchanged := range []string{"/profile/given_names", "/profile/contact/phone", "/profile/declared_net_assets"} {
-		if strings.Contains(body, unchanged) {
-			t.Fatalf("review leaked unchanged field %q: %s", unchanged, body)
+}
+
+func assertE2bNoLeakedFields(t *testing.T, body string, values []string) {
+	t.Helper()
+	for _, value := range values {
+		if strings.Contains(body, value) {
+			t.Fatalf("review leaked %q: %s", value, body)
 		}
 	}
+}
 
+func assertE2bReviewQueries(t *testing.T, s *testServer, reference, approvedReference string, review ChangeSetReview) {
+	t.Helper()
 	explicit := s.request(t, tokenCheckerFields, http.MethodGet,
-		changesPath(amendment.Reference)+"?from_revision=1&to_revision=2", "", "")
+		changesPath(reference)+"?from_revision=1&to_revision=2", "", "")
 	assertStatus(t, explicit, http.StatusOK)
 	if explicitReview := decodeChangeReview(t, explicit); explicitReview.ChangeSet != review.ChangeSet ||
 		len(explicitReview.Changes) != len(review.Changes) {
 		t.Fatalf("explicit revision pair review = %+v, want %+v", explicitReview, review)
 	}
-	wrongPair := s.request(t, tokenCheckerFields, http.MethodGet,
-		changesPath(amendment.Reference)+"?from_revision=3&to_revision=4", "", "")
-	assertStatus(t, wrongPair, http.StatusNotFound)
-	badQuery := s.request(t, tokenCheckerFields, http.MethodGet,
-		changesPath(amendment.Reference)+"?from_revision=x&to_revision=2", "", "")
-	assertStatus(t, badQuery, http.StatusUnprocessableEntity)
-	badOrder := s.request(t, tokenCheckerFields, http.MethodGet,
-		changesPath(amendment.Reference)+"?from_revision=2&to_revision=1", "", "")
-	assertStatus(t, badOrder, http.StatusUnprocessableEntity)
-	nonAmendment := s.request(t, tokenCheckerFields, http.MethodGet,
-		changesPath(approved.Reference), "", "")
-	assertStatus(t, nonAmendment, http.StatusNotFound)
+	assertStatus(t, s.request(t, tokenCheckerFields, http.MethodGet,
+		changesPath(reference)+"?from_revision=3&to_revision=4", "", ""), http.StatusNotFound)
+	assertStatus(t, s.request(t, tokenCheckerFields, http.MethodGet,
+		changesPath(reference)+"?from_revision=x&to_revision=2", "", ""), http.StatusUnprocessableEntity)
+	assertStatus(t, s.request(t, tokenCheckerFields, http.MethodGet,
+		changesPath(reference)+"?from_revision=2&to_revision=1", "", ""), http.StatusUnprocessableEntity)
+	assertStatus(t, s.request(t, tokenCheckerFields, http.MethodGet,
+		changesPath(approvedReference), "", ""), http.StatusNotFound)
 }
 
 func TestE2bCase2HistoricalDifferencesSurviveLaterRevisions(t *testing.T) {
@@ -445,15 +463,27 @@ func TestE2bScopeFilteringEvidenceVisibilityAndNotFoundParity(t *testing.T) {
 		`SELECT basis_reference FROM verification_check
 		 WHERE application = $1 AND provider = 'bank'
 		 ORDER BY id DESC LIMIT 1`, amendment.Reference)
+	assertE2bBankEvidence(t, s, changeSetRef, bankBasis)
+	assertE2bFullScope(t, s, amendment.Reference, changeSetRef)
+	assertE2bPartialScope(t, s, amendment.Reference, bankBasis)
+	assertE2bOutOfScope(t, s, amendment.Reference)
+	assertE2bNotFoundParity(t, s, amendment.Reference)
+}
+
+func assertE2bBankEvidence(t *testing.T, s *testServer, changeSetRef, bankBasis string) {
+	t.Helper()
 	if bankBasis == "" {
 		t.Fatal("bank verification check recorded no basis reference")
 	}
 	if got := storedEvidenceFor(t, s, changeSetRef, bankReferencePath); !containsEvidence(got, bankBasis) {
 		t.Fatalf("bank change evidence = %v, want %q", got, bankBasis)
 	}
+}
 
+func assertE2bFullScope(t *testing.T, s *testServer, reference, changeSetRef string) {
+	t.Helper()
 	full := decodeChangeReview(t, s.request(t, tokenCheckerFields, http.MethodGet,
-		changesPath(amendment.Reference), "", ""))
+		changesPath(reference), "", ""))
 	if len(full.Changes) != 3 {
 		t.Fatalf("full-scope changes = %+v, want 3", full.Changes)
 	}
@@ -464,8 +494,11 @@ func TestE2bScopeFilteringEvidenceVisibilityAndNotFoundParity(t *testing.T) {
 				change.FieldPath, change.EvidenceReferences, stored)
 		}
 	}
+}
 
-	partialRec := s.request(t, tokenCheckerContact, http.MethodGet, changesPath(amendment.Reference), "", "")
+func assertE2bPartialScope(t *testing.T, s *testServer, reference, bankBasis string) {
+	t.Helper()
+	partialRec := s.request(t, tokenCheckerContact, http.MethodGet, changesPath(reference), "", "")
 	assertStatus(t, partialRec, http.StatusOK)
 	partial := decodeChangeReview(t, partialRec)
 	if len(partial.Changes) != 1 || partial.Changes[0].FieldPath != "/profile/contact/email" {
@@ -477,36 +510,34 @@ func TestE2bScopeFilteringEvidenceVisibilityAndNotFoundParity(t *testing.T) {
 	if len(partial.Changes[0].EvidenceReferences) == 0 {
 		t.Fatal("partial-scope change carries no evidence references")
 	}
-	partialBody := partialRec.Body.String()
 	forbidden := []string{bankBasis, "2 Scoped Road", "BANK00000002", "/profile/addresses/0/first_line", bankReferencePath}
-	for _, value := range forbidden {
-		if strings.Contains(partialBody, value) {
-			t.Fatalf("partial-scope response leaked %q: %s", value, partialBody)
-		}
-	}
+	assertE2bNoLeakedFields(t, partialRec.Body.String(), forbidden)
+}
 
-	outOfScopeRec := s.request(t, tokenCheckerIdentity, http.MethodGet, changesPath(amendment.Reference), "", "")
+func assertE2bOutOfScope(t *testing.T, s *testServer, reference string) {
+	t.Helper()
+	outOfScopeRec := s.request(t, tokenCheckerIdentity, http.MethodGet, changesPath(reference), "", "")
 	assertStatus(t, outOfScopeRec, http.StatusOK)
 	outOfScope := decodeChangeReview(t, outOfScopeRec)
 	if len(outOfScope.Changes) != 0 {
 		t.Fatalf("out-of-scope changes = %+v, want none", outOfScope.Changes)
 	}
-	for _, value := range []string{"scoped@example.test", "2 Scoped Road", "BANK00000002"} {
-		if strings.Contains(outOfScopeRec.Body.String(), value) {
-			t.Fatalf("out-of-scope response leaked %q: %s", value, outOfScopeRec.Body.String())
-		}
-	}
+	assertE2bNoLeakedFields(t, outOfScopeRec.Body.String(),
+		[]string{"scoped@example.test", "2 Scoped Road", "BANK00000002"})
+}
 
-	noScopeMissing := s.request(t, tokenCheckerNoScope, http.MethodGet, changesPath(amendment.Reference), "", "")
+func assertE2bNotFoundParity(t *testing.T, s *testServer, reference string) {
+	t.Helper()
+	noScopeMissing := s.request(t, tokenCheckerNoScope, http.MethodGet, changesPath(reference), "", "")
 	noScopeUnknown := s.request(t, tokenCheckerNoScope, http.MethodGet, changesPath("draft-unknown-proposal"), "", "")
-	assertNotFoundParity(t, noScopeMissing, noScopeUnknown, amendment.Reference)
-	wrongOffice := s.request(t, tokenCheckerBFields, http.MethodGet, changesPath(amendment.Reference), "", "")
-	assertNotFoundParity(t, wrongOffice, noScopeUnknown, amendment.Reference)
-	makerDenied := s.request(t, tokenMakerA, http.MethodGet, changesPath(amendment.Reference), "", "")
-	assertNotFoundParity(t, makerDenied, noScopeUnknown, amendment.Reference)
+	assertNotFoundParity(t, noScopeMissing, noScopeUnknown, reference)
+	assertNotFoundParity(t, s.request(t, tokenCheckerBFields, http.MethodGet, changesPath(reference), "", ""),
+		noScopeUnknown, reference)
+	assertNotFoundParity(t, s.request(t, tokenMakerA, http.MethodGet, changesPath(reference), "", ""),
+		noScopeUnknown, reference)
 	if got := scalarInt(t, s.store,
 		`SELECT count(*) FROM audit_record WHERE action = 'protected_read' AND purpose = 'read_changes'
-		 AND target = $1 AND actor = 'principal-checker-contact'`, amendment.Reference); got != 1 {
+		 AND target = $1 AND actor = 'principal-checker-contact'`, reference); got != 1 {
 		t.Fatalf("scoped change read audit rows = %d, want 1", got)
 	}
 }

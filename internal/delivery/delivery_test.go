@@ -199,20 +199,16 @@ func TestLostAcknowledgementDuplicateAppliedOnce(t *testing.T) {
 	st := storetest.New(t)
 	c := newTestClock(testInstant)
 	event := commitEvent(t, st, transition("lost-ack-subject", "application_submitted", "draft", "submitted"))
-
 	cfg := testConfig()
 	cfg.RetryBase = time.Minute
 	var mu sync.Mutex
-	acks := 0
-	attempts := 0
+	acks, attempts := 0, 0
 	receiver1 := NewLocalReceiver(st, c)
 	sender1 := SenderFunc(func(ctx context.Context, destination string, ev outbox.Event) error {
 		mu.Lock()
 		attempts++
 		mu.Unlock()
-		if err := receiver1.Receive(ctx, destination, ev); err != nil {
-			return err
-		}
+		requireNoError(t, "receive during lost ack", receiver1.Receive(ctx, destination, ev))
 		mu.Lock()
 		acks++
 		mu.Unlock()
@@ -220,12 +216,9 @@ func TestLostAcknowledgementDuplicateAppliedOnce(t *testing.T) {
 	})
 	dispatcher1 := NewDispatcher(st, c, cfg, map[string]Sender{"local": sender1})
 	result, err := dispatcher1.DispatchDue(t.Context())
-	if err != nil {
-		t.Fatalf("first DispatchDue: %v", err)
-	}
-	if result.Failed != 1 || result.Acknowledged != 0 {
-		t.Fatalf("first dispatch result = %+v", result)
-	}
+	requireNoError(t, "first DispatchDue", err)
+	requireEqual(t, "first failed", result.Failed, 1)
+	requireEqual(t, "first acknowledged", result.Acknowledged, 0)
 
 	// Restart with a fresh dispatcher and receiver after the retry deadline.
 	c.Set(testInstant.Add(2 * time.Minute))
@@ -234,9 +227,7 @@ func TestLostAcknowledgementDuplicateAppliedOnce(t *testing.T) {
 		mu.Lock()
 		attempts++
 		mu.Unlock()
-		if err := receiver2.Receive(ctx, destination, ev); err != nil {
-			return err
-		}
+		requireNoError(t, "receive during retry", receiver2.Receive(ctx, destination, ev))
 		mu.Lock()
 		acks++
 		mu.Unlock()
@@ -244,46 +235,32 @@ func TestLostAcknowledgementDuplicateAppliedOnce(t *testing.T) {
 	})
 	dispatcher2 := NewDispatcher(st, c, cfg, map[string]Sender{"local": sender2})
 	result, err = dispatcher2.DispatchDue(t.Context())
-	if err != nil {
-		t.Fatalf("second DispatchDue: %v", err)
-	}
-	if result.Acknowledged != 1 || result.Failed != 0 {
-		t.Fatalf("second dispatch result = %+v", result)
-	}
+	requireNoError(t, "second DispatchDue", err)
+	requireEqual(t, "second acknowledged", result.Acknowledged, 1)
+	requireEqual(t, "second failed", result.Failed, 0)
 
 	mu.Lock()
 	ackCount, attemptCount := acks, attempts
 	mu.Unlock()
-	if attemptCount != 2 {
-		t.Fatalf("attempts = %d, want 2", attemptCount)
-	}
-	if ackCount != 2 {
-		t.Fatalf("receiver acknowledgements observed = %d, want 2", ackCount)
-	}
-	if got := scalarCount(t, st,
+	requireEqual(t, "attempts", attemptCount, 2)
+	requireEqual(t, "receiver acknowledgements", ackCount, 2)
+	requireEqual(t, "apply count", scalarCount(t, st,
 		`SELECT count(*) FROM receiver_applied_change WHERE receiver = 'local' AND event_id = $1`,
-		event.ID); got != 1 {
-		t.Fatalf("apply count = %d, want 1", got)
-	}
-	if got := scalarCount(t, st,
+		event.ID), 1)
+	requireEqual(t, "dedup record count", scalarCount(t, st,
 		`SELECT count(*) FROM delivery_receiver_dedup WHERE receiver = 'local' AND event_id = $1`,
-		event.ID); got != 1 {
-		t.Fatalf("dedup record count = %d, want 1", got)
-	}
+		event.ID), 1)
 	record, found, err := dispatcher2.Delivery(t.Context(), "local", event.ID)
-	if err != nil || !found {
-		t.Fatalf("delivery lookup = %+v found=%v err=%v", record, found, err)
-	}
-	if record.State != StateAcknowledged || record.Attempts != 2 || record.AcknowledgedAt == nil {
-		t.Fatalf("delivery after duplicate ack = %+v", record)
-	}
+	requireNoError(t, "delivery lookup", err)
+	requireTrue(t, "delivery found", found)
+	requireEqual(t, "delivery state", record.State, StateAcknowledged)
+	requireEqual(t, "delivery attempts", record.Attempts, 2)
+	requireTrue(t, "delivery acknowledged at", record.AcknowledgedAt != nil)
 	history, err := dispatcher2.Attempts(t.Context(), "local", event.ID)
-	if err != nil || len(history) != 2 {
-		t.Fatalf("attempt history = %+v err=%v", history, err)
-	}
-	if history[0].Outcome != OutcomeFailed || history[1].Outcome != OutcomeAcknowledged {
-		t.Fatalf("attempt outcomes = %+v", history)
-	}
+	requireNoError(t, "attempt history", err)
+	requireEqual(t, "attempt history length", len(history), 2)
+	requireEqual(t, "first attempt outcome", history[0].Outcome, OutcomeFailed)
+	requireEqual(t, "second attempt outcome", history[1].Outcome, OutcomeAcknowledged)
 }
 
 func TestAttemptLimitAndHeadOfLineBlocking(t *testing.T) {
@@ -292,7 +269,6 @@ func TestAttemptLimitAndHeadOfLineBlocking(t *testing.T) {
 	c := newTestClock(testInstant)
 	first := commitEvent(t, st, transition("blocked-subject", "application_submitted", "draft", "submitted"))
 	second := commitEvent(t, st, transition("blocked-subject", "application_approved", "submitted", "approved"))
-
 	cfg := testConfig()
 	cfg.MaxAttempts = 3
 	cfg.RetryBase = time.Minute
@@ -304,64 +280,60 @@ func TestAttemptLimitAndHeadOfLineBlocking(t *testing.T) {
 	dispatcher := NewDispatcher(st, c, cfg, map[string]Sender{"local": sender})
 
 	result, err := dispatcher.DispatchDue(t.Context())
-	if err != nil || result.Failed != 1 {
-		t.Fatalf("attempt 1 result=%+v err=%v", result, err)
-	}
+	requireNoError(t, "attempt 1", err)
+	requireEqual(t, "attempt 1 failed", result.Failed, 1)
+	assertAttemptDelivery(t, dispatcher, first.ID, 1)
 	record, found, err := dispatcher.Delivery(t.Context(), "local", first.ID)
-	if err != nil || !found || record.State != StatePending || record.Attempts != 1 {
-		t.Fatalf("attempt 1 delivery = %+v found=%v err=%v", record, found, err)
-	}
-	if record.NextAttemptAt == nil || !record.NextAttemptAt.Equal(testInstant.Add(time.Minute)) {
-		t.Fatalf("attempt 1 next deadline = %v", record.NextAttemptAt)
-	}
-	secondRecord, found, err := dispatcher.Delivery(t.Context(), "local", second.ID)
-	if err != nil || !found || secondRecord.State != StatePending || secondRecord.Attempts != 0 {
-		t.Fatalf("second delivery after attempt 1 = %+v found=%v err=%v", secondRecord, found, err)
-	}
+	requireNoError(t, "attempt 1 lookup", err)
+	requireTrue(t, "attempt 1 found", found)
+	requireTrue(t, "attempt 1 deadline", record.NextAttemptAt != nil && record.NextAttemptAt.Equal(testInstant.Add(time.Minute)))
+	assertAttemptDelivery(t, dispatcher, second.ID, 0)
 
 	c.Set(testInstant.Add(time.Minute))
 	result, err = dispatcher.DispatchDue(t.Context())
-	if err != nil || result.Failed != 1 {
-		t.Fatalf("attempt 2 result=%+v err=%v", result, err)
-	}
+	requireNoError(t, "attempt 2", err)
+	requireEqual(t, "attempt 2 failed", result.Failed, 1)
 	c.Set(testInstant.Add(3 * time.Minute))
 	result, err = dispatcher.DispatchDue(t.Context())
-	if err != nil || result.DeadLettered != 1 {
-		t.Fatalf("attempt 3 result=%+v err=%v", result, err)
-	}
+	requireNoError(t, "attempt 3", err)
+	requireEqual(t, "attempt 3 dead lettered", result.DeadLettered, 1)
+	assertHeadOfLineBlocked(t, dispatcher, recorder, first.ID, second.ID)
+}
 
-	if got := recorder.ids(); len(got) != 3 {
-		t.Fatalf("sender attempts = %d, want 3 (%v)", len(got), got)
+func assertAttemptDelivery(t *testing.T, dispatcher *Dispatcher, eventID string, attempts int) {
+	t.Helper()
+	record, found, err := dispatcher.Delivery(t.Context(), "local", eventID)
+	requireNoError(t, "delivery lookup", err)
+	requireTrue(t, "delivery found", found)
+	requireEqual(t, "delivery state", record.State, StatePending)
+	requireEqual(t, "delivery attempts", record.Attempts, attempts)
+}
+
+func assertHeadOfLineBlocked(t *testing.T, dispatcher *Dispatcher, recorder *eventRecorder, firstID, secondID string) {
+	t.Helper()
+	ids := recorder.ids()
+	requireEqual(t, "sender attempts", len(ids), 3)
+	for _, id := range ids {
+		requireEqual(t, "blocked dispatch id", id, firstID)
 	}
-	for _, id := range recorder.ids() {
-		if id != first.ID {
-			t.Fatalf("later event %s was dispatched while first was unresolved", id)
-		}
-	}
-	deadRecord, found, err := dispatcher.Delivery(t.Context(), "local", first.ID)
-	if err != nil || !found {
-		t.Fatalf("dead-lettered delivery lookup = %+v found=%v err=%v", deadRecord, found, err)
-	}
-	if deadRecord.State != StateDeadLettered || deadRecord.Attempts != 3 ||
-		deadRecord.DeadLetteredAt == nil || deadRecord.LastError == "" {
-		t.Fatalf("dead-lettered delivery = %+v", deadRecord)
-	}
-	secondRecord, found, err = dispatcher.Delivery(t.Context(), "local", second.ID)
-	if err != nil || !found || secondRecord.State != StatePending || secondRecord.Attempts != 0 {
-		t.Fatalf("blocked later delivery = %+v found=%v err=%v", secondRecord, found, err)
-	}
+	deadRecord, found, err := dispatcher.Delivery(t.Context(), "local", firstID)
+	requireNoError(t, "dead-lettered lookup", err)
+	requireTrue(t, "dead-lettered found", found)
+	requireEqual(t, "dead-lettered state", deadRecord.State, StateDeadLettered)
+	requireEqual(t, "dead-lettered attempts", deadRecord.Attempts, 3)
+	requireTrue(t, "dead-lettered metadata", deadRecord.DeadLetteredAt != nil && deadRecord.LastError != "")
+	assertAttemptDelivery(t, dispatcher, secondID, 0)
 	letters, err := dispatcher.ListDeadLetters(t.Context(), "local")
-	if err != nil || len(letters) != 1 {
-		t.Fatalf("dead letters = %+v err=%v", letters, err)
-	}
-	if letters[0].EventID != first.ID || letters[0].Subject != "blocked-subject" ||
-		letters[0].Attempts != 3 || letters[0].RecoveredAt != nil {
-		t.Fatalf("dead letter = %+v", letters[0])
-	}
-	lookup, found, err := dispatcher.LookupDeadLetter(t.Context(), "local", first.ID)
-	if err != nil || !found || lookup.ID != letters[0].ID {
-		t.Fatalf("dead letter lookup = %+v found=%v err=%v", lookup, found, err)
-	}
+	requireNoError(t, "list dead letters", err)
+	requireEqual(t, "dead letters", len(letters), 1)
+	requireEqual(t, "dead letter event", letters[0].EventID, firstID)
+	requireEqual(t, "dead letter subject", letters[0].Subject, "blocked-subject")
+	requireEqual(t, "dead letter attempts", letters[0].Attempts, 3)
+	requireTrue(t, "unrecovered dead letter", letters[0].RecoveredAt == nil)
+	lookup, found, err := dispatcher.LookupDeadLetter(t.Context(), "local", firstID)
+	requireNoError(t, "dead letter lookup", err)
+	requireTrue(t, "dead letter lookup found", found)
+	requireEqual(t, "dead letter lookup id", lookup.ID, letters[0].ID)
 }
 
 func TestRetryDeadlineSuppressesDispatchUntilDeadlineThenRetryFires(t *testing.T) {
@@ -369,7 +341,6 @@ func TestRetryDeadlineSuppressesDispatchUntilDeadlineThenRetryFires(t *testing.T
 	st := storetest.New(t)
 	c := newTestClock(testInstant)
 	event := commitEvent(t, st, transition("retry-deadline-subject", "application_submitted", "draft", "submitted"))
-
 	cfg := testConfig()
 	cfg.RetryBase = 30 * time.Second
 	var mu sync.Mutex
@@ -379,60 +350,58 @@ func TestRetryDeadlineSuppressesDispatchUntilDeadlineThenRetryFires(t *testing.T
 		calls++
 		attempt := calls
 		mu.Unlock()
-		if attempt == 1 {
-			return errors.New("temporary outage")
-		}
-		return nil
+		return failFirstAttempt(attempt)
 	})
 	dispatcher := NewDispatcher(st, c, cfg, map[string]Sender{"local": sender})
+	deadline := testInstant.Add(30 * time.Second)
 
 	result, err := dispatcher.DispatchDue(t.Context())
-	if err != nil || result.Failed != 1 {
-		t.Fatalf("first dispatch result=%+v err=%v", result, err)
-	}
-	record, found, err := dispatcher.Delivery(t.Context(), "local", event.ID)
-	if err != nil || !found || record.State != StatePending || record.Attempts != 1 {
-		t.Fatalf("after failure delivery = %+v found=%v err=%v", record, found, err)
-	}
-	deadline := testInstant.Add(30 * time.Second)
-	if record.NextAttemptAt == nil || !record.NextAttemptAt.Equal(deadline) {
-		t.Fatalf("retry deadline = %v, want %v", record.NextAttemptAt, deadline)
-	}
-
+	requireNoError(t, "first dispatch", err)
+	requireEqual(t, "first dispatch failed", result.Failed, 1)
+	assertRetryPending(t, dispatcher, event.ID, deadline, 1)
 	c.Set(deadline.Add(-time.Second))
 	result, err = dispatcher.DispatchDue(t.Context())
-	if err != nil {
-		t.Fatalf("before deadline DispatchDue: %v", err)
-	}
-	if result.Acknowledged != 0 || result.Failed != 0 {
-		t.Fatalf("before deadline result = %+v", result)
-	}
-	mu.Lock()
-	beforeCalls := calls
-	mu.Unlock()
-	if beforeCalls != 1 {
-		t.Fatalf("sender calls before deadline = %d, want 1", beforeCalls)
-	}
-	record, _, _ = dispatcher.Delivery(t.Context(), "local", event.ID)
-	if record.State != StatePending || record.NextAttemptAt == nil || !record.NextAttemptAt.Equal(deadline) {
-		t.Fatalf("before deadline delivery = %+v", record)
-	}
+	requireNoError(t, "before deadline dispatch", err)
+	requireEqual(t, "before deadline acknowledged", result.Acknowledged, 0)
+	requireEqual(t, "before deadline failed", result.Failed, 0)
+	assertSenderCalls(t, &mu, &calls, 1, "before deadline")
+	assertRetryPending(t, dispatcher, event.ID, deadline, 1)
 
 	c.Set(deadline)
 	result, err = dispatcher.DispatchDue(t.Context())
-	if err != nil || result.Acknowledged != 1 {
-		t.Fatalf("at deadline result=%+v err=%v", result, err)
+	requireNoError(t, "at deadline dispatch", err)
+	requireEqual(t, "at deadline acknowledged", result.Acknowledged, 1)
+	assertSenderCalls(t, &mu, &calls, 2, "at deadline")
+	record, found, err := dispatcher.Delivery(t.Context(), "local", event.ID)
+	requireNoError(t, "after retry delivery", err)
+	requireTrue(t, "after retry found", found)
+	requireEqual(t, "after retry state", record.State, StateAcknowledged)
+	requireEqual(t, "after retry attempts", record.Attempts, 2)
+}
+
+func failFirstAttempt(attempt int) error {
+	if attempt == 1 {
+		return errors.New("temporary outage")
 	}
+	return nil
+}
+
+func assertSenderCalls(t *testing.T, mu *sync.Mutex, calls *int, want int, label string) {
+	t.Helper()
 	mu.Lock()
-	afterCalls := calls
+	got := *calls
 	mu.Unlock()
-	if afterCalls != 2 {
-		t.Fatalf("sender calls at deadline = %d, want 2", afterCalls)
-	}
-	record, found, err = dispatcher.Delivery(t.Context(), "local", event.ID)
-	if err != nil || !found || record.State != StateAcknowledged || record.Attempts != 2 {
-		t.Fatalf("after retry delivery = %+v found=%v err=%v", record, found, err)
-	}
+	requireEqual(t, "sender calls "+label, got, want)
+}
+
+func assertRetryPending(t *testing.T, dispatcher *Dispatcher, eventID string, deadline time.Time, attempts int) {
+	t.Helper()
+	record, found, err := dispatcher.Delivery(t.Context(), "local", eventID)
+	requireNoError(t, "retry delivery", err)
+	requireTrue(t, "retry delivery found", found)
+	requireEqual(t, "retry pending state", record.State, StatePending)
+	requireEqual(t, "retry pending attempts", record.Attempts, attempts)
+	requireTrue(t, "retry pending deadline", record.NextAttemptAt != nil && record.NextAttemptAt.Equal(deadline))
 }
 
 func TestLeaseExpiryAfterCrashAbandonCausesReclaimAndRedeliveryInOrder(t *testing.T) {
@@ -441,68 +410,65 @@ func TestLeaseExpiryAfterCrashAbandonCausesReclaimAndRedeliveryInOrder(t *testin
 	c := newTestClock(testInstant)
 	first := commitEvent(t, st, transition("lease-subject", "application_submitted", "draft", "submitted"))
 	second := commitEvent(t, st, transition("lease-subject", "application_approved", "submitted", "approved"))
-
 	cfg := testConfig()
 	cfg.LeaseDuration = 10 * time.Second
 	cfg.MaxAttempts = 5
 	crashed := NewDispatcher(st, c, cfg, map[string]Sender{"local": SenderFunc(
 		func(context.Context, string, outbox.Event) error { return nil })})
-	if err := crashed.materialize(t.Context(), testInstant); err != nil {
-		t.Fatalf("materialize: %v", err)
-	}
+	requireNoError(t, "materialize", crashed.materialize(t.Context(), testInstant))
 	claimed, err := crashed.claimReady(t.Context())
-	if err != nil {
-		t.Fatalf("claimReady: %v", err)
-	}
-	if len(claimed) != 1 || claimed[0].eventID != first.ID {
-		t.Fatalf("initial claim = %+v, want only %s", claimed, first.ID)
-	}
+	requireNoError(t, "claimReady", err)
+	requireEqual(t, "initial claim count", len(claimed), 1)
+	requireEqual(t, "initial claim event", claimed[0].eventID, first.ID)
 	// The delivering process crashes after claiming without recording a result.
-	secondRecord, found, err := crashed.Delivery(t.Context(), "local", second.ID)
-	if err != nil || !found || secondRecord.State != StatePending || secondRecord.Attempts != 0 {
-		t.Fatalf("blocked delivery = %+v found=%v err=%v", secondRecord, found, err)
-	}
-
+	assertAttemptDelivery(t, crashed, second.ID, 0)
 	c.Set(testInstant.Add(5 * time.Second))
 	stillClaimed, err := crashed.claimReady(t.Context())
-	if err != nil || len(stillClaimed) != 0 {
-		t.Fatalf("claim before lease expiry = %+v err=%v", stillClaimed, err)
-	}
+	requireNoError(t, "claim before expiry", err)
+	requireEqual(t, "claims before expiry", len(stillClaimed), 0)
 
 	c.Set(testInstant.Add(10 * time.Second))
-	receiver := NewLocalReceiver(st, c)
 	recorder := &eventRecorder{}
+	receiver := NewLocalReceiver(st, c)
 	restarted := NewDispatcher(st, c, cfg, map[string]Sender{"local": SenderFunc(
 		func(ctx context.Context, destination string, event outbox.Event) error {
-			if err := receiver.Receive(ctx, destination, event); err != nil {
-				return err
-			}
+			requireNoError(t, "restarted receive", receiver.Receive(ctx, destination, event))
 			recorder.add(event)
 			return nil
 		})})
 	result, err := restarted.DispatchDue(t.Context())
-	if err != nil || result.Acknowledged != 2 {
-		t.Fatalf("restarted dispatch result=%+v err=%v", result, err)
+	requireNoError(t, "restarted dispatch", err)
+	requireEqual(t, "restarted acknowledged", result.Acknowledged, 2)
+	assertOrderedIDs(t, "redelivery order", recorder.ids(), first.ID, second.ID)
+	assertAcknowledged(t, restarted, first.ID, 2)
+	assertAttemptOutcomes(t, restarted, first.ID, OutcomeAbandoned, OutcomeAcknowledged)
+	assertOrderedIDs(t, "applied order", appliedEventIDs(t, st), first.ID, second.ID)
+}
+
+func assertOrderedIDs(t *testing.T, label string, got []string, want ...string) {
+	t.Helper()
+	requireEqual(t, label+" length", len(got), len(want))
+	for i := range want {
+		requireEqual(t, label+" item", got[i], want[i])
 	}
-	gotOrder := recorder.ids()
-	if len(gotOrder) != 2 || gotOrder[0] != first.ID || gotOrder[1] != second.ID {
-		t.Fatalf("redelivery order = %v, want [%s %s]", gotOrder, first.ID, second.ID)
-	}
-	firstRecord, found, err := restarted.Delivery(t.Context(), "local", first.ID)
-	if err != nil || !found || firstRecord.State != StateAcknowledged || firstRecord.Attempts != 2 {
-		t.Fatalf("reclaimed delivery = %+v found=%v err=%v", firstRecord, found, err)
-	}
-	history, err := restarted.Attempts(t.Context(), "local", first.ID)
-	if err != nil || len(history) != 2 {
-		t.Fatalf("attempts = %+v err=%v", history, err)
-	}
-	if history[0].Outcome != OutcomeAbandoned || history[1].Outcome != OutcomeAcknowledged {
-		t.Fatalf("attempt outcomes = %+v", history)
-	}
-	applied := appliedEventIDs(t, st)
-	if len(applied) != 2 || applied[0] != first.ID || applied[1] != second.ID {
-		t.Fatalf("applied order = %v", applied)
-	}
+}
+
+func assertAcknowledged(t *testing.T, dispatcher *Dispatcher, eventID string, attempts int) {
+	t.Helper()
+	record, found, err := dispatcher.Delivery(t.Context(), "local", eventID)
+	requireNoError(t, "delivery lookup", err)
+	requireTrue(t, "delivery found", found)
+	requireEqual(t, "delivery state", record.State, StateAcknowledged)
+	requireEqual(t, "delivery attempts", record.Attempts, attempts)
+}
+
+func assertAttemptOutcomes(t *testing.T, dispatcher *Dispatcher, eventID, first, second string) {
+	t.Helper()
+	history, err := dispatcher.Attempts(t.Context(), "local", eventID)
+	requireNoError(t, "attempts", err)
+	requireEqual(t, "attempt count", len(history), 2)
+	requireEqual(t, "first outcome", history[0].Outcome, first)
+	requireEqual(t, "second outcome", history[1].Outcome, second)
 }
 
 func TestRecoveryRequeueDeadLetteredEventLetsOrderKeyDrainInOrder(t *testing.T) {
@@ -511,7 +477,6 @@ func TestRecoveryRequeueDeadLetteredEventLetsOrderKeyDrainInOrder(t *testing.T) 
 	c := newTestClock(testInstant)
 	first := commitEvent(t, st, transition("requeue-subject", "application_submitted", "draft", "submitted"))
 	second := commitEvent(t, st, transition("requeue-subject", "application_approved", "submitted", "approved"))
-
 	cfg := testConfig()
 	cfg.MaxAttempts = 1
 	var mu sync.Mutex
@@ -521,60 +486,59 @@ func TestRecoveryRequeueDeadLetteredEventLetsOrderKeyDrainInOrder(t *testing.T) 
 		mu.Lock()
 		shouldFail := fail
 		mu.Unlock()
-		if shouldFail {
-			return errors.New("still unavailable")
-		}
-		recorder.add(event)
-		return nil
+		return sendUnlessFailing(event, shouldFail, recorder)
 	})
 	dispatcher := NewDispatcher(st, c, cfg, map[string]Sender{"local": sender})
 	result, err := dispatcher.DispatchDue(t.Context())
-	if err != nil || result.DeadLettered != 1 {
-		t.Fatalf("dead-letter dispatch result=%+v err=%v", result, err)
-	}
+	requireNoError(t, "dead-letter dispatch", err)
+	requireEqual(t, "dead-lettered count", result.DeadLettered, 1)
 	result, err = dispatcher.DispatchDue(t.Context())
-	if err != nil || len(result.Deliveries) != 0 {
-		t.Fatalf("blocked dispatch result=%+v err=%v", result, err)
-	}
-
+	requireNoError(t, "blocked dispatch", err)
+	requireEqual(t, "blocked deliveries", len(result.Deliveries), 0)
 	mu.Lock()
 	fail = false
 	mu.Unlock()
-	requeued, err := dispatcher.RequeueDeadLetter(t.Context(), "local", first.ID)
-	if err != nil || !requeued {
-		t.Fatalf("RequeueDeadLetter = %v err=%v", requeued, err)
-	}
-	requeued, err = dispatcher.RequeueDeadLetter(t.Context(), "local", first.ID)
-	if err != nil || requeued {
-		t.Fatalf("second RequeueDeadLetter = %v err=%v", requeued, err)
-	}
-	lookup, found, err := dispatcher.LookupDeadLetter(t.Context(), "local", first.ID)
-	if err != nil || !found || lookup.RecoveredAt == nil || lookup.RecoveryAction != "requeued" {
-		t.Fatalf("resolved dead letter = %+v found=%v err=%v", lookup, found, err)
-	}
-	letters, err := dispatcher.ListDeadLetters(t.Context(), "local")
-	if err != nil || len(letters) != 0 {
-		t.Fatalf("unresolved dead letters = %+v err=%v", letters, err)
-	}
-	record, found, err := dispatcher.Delivery(t.Context(), "local", first.ID)
-	if err != nil || !found || record.State != StatePending || record.Attempts != 1 {
-		t.Fatalf("requeued delivery = %+v found=%v err=%v", record, found, err)
-	}
-
+	assertRequeueResolution(t, dispatcher, first.ID)
 	result, err = dispatcher.DispatchDue(t.Context())
-	if err != nil || result.Acknowledged != 2 {
-		t.Fatalf("drain dispatch result=%+v err=%v", result, err)
+	requireNoError(t, "drain dispatch", err)
+	requireEqual(t, "drained acknowledged", result.Acknowledged, 2)
+	assertOrderedIDs(t, "drained order", recorder.ids(), first.ID, second.ID)
+	assertAcknowledgedState(t, dispatcher, first.ID)
+	assertAcknowledgedState(t, dispatcher, second.ID)
+}
+
+func assertAcknowledgedState(t *testing.T, dispatcher *Dispatcher, eventID string) {
+	t.Helper()
+	record, found, err := dispatcher.Delivery(t.Context(), "local", eventID)
+	requireNoError(t, "delivery lookup", err)
+	requireTrue(t, "delivery found", found)
+	requireEqual(t, "delivery state", record.State, StateAcknowledged)
+}
+
+func sendUnlessFailing(event outbox.Event, shouldFail bool, recorder *eventRecorder) error {
+	if shouldFail {
+		return errors.New("still unavailable")
 	}
-	gotOrder := recorder.ids()
-	if len(gotOrder) != 2 || gotOrder[0] != first.ID || gotOrder[1] != second.ID {
-		t.Fatalf("drained order = %v, want [%s %s]", gotOrder, first.ID, second.ID)
-	}
-	for _, id := range []string{first.ID, second.ID} {
-		deliveryRecord, found, err := dispatcher.Delivery(t.Context(), "local", id)
-		if err != nil || !found || deliveryRecord.State != StateAcknowledged {
-			t.Fatalf("delivery %s = %+v found=%v err=%v", id, deliveryRecord, found, err)
-		}
-	}
+	recorder.add(event)
+	return nil
+}
+
+func assertRequeueResolution(t *testing.T, dispatcher *Dispatcher, eventID string) {
+	t.Helper()
+	requeued, err := dispatcher.RequeueDeadLetter(t.Context(), "local", eventID)
+	requireNoError(t, "RequeueDeadLetter", err)
+	requireTrue(t, "RequeueDeadLetter requeued", requeued)
+	requeued, err = dispatcher.RequeueDeadLetter(t.Context(), "local", eventID)
+	requireNoError(t, "second RequeueDeadLetter", err)
+	requireTrue(t, "second RequeueDeadLetter already requeued", !requeued)
+	lookup, found, err := dispatcher.LookupDeadLetter(t.Context(), "local", eventID)
+	requireNoError(t, "resolved dead letter lookup", err)
+	requireTrue(t, "resolved dead letter found", found)
+	requireTrue(t, "resolved dead letter recovery", lookup.RecoveredAt != nil && lookup.RecoveryAction == "requeued")
+	letters, err := dispatcher.ListDeadLetters(t.Context(), "local")
+	requireNoError(t, "unresolved dead letters", err)
+	requireEqual(t, "unresolved dead letter count", len(letters), 0)
+	assertAttemptDelivery(t, dispatcher, eventID, 1)
 }
 
 func TestIndependenceAcrossSubjectsAndDestinations(t *testing.T) {
@@ -584,89 +548,71 @@ func TestIndependenceAcrossSubjectsAndDestinations(t *testing.T) {
 	a1 := commitEvent(t, st, transition("subject-a", "application_submitted", "draft", "submitted"))
 	a2 := commitEvent(t, st, transition("subject-a", "application_approved", "submitted", "approved"))
 	b1 := commitEvent(t, st, transition("subject-b", "application_submitted", "draft", "submitted"))
-
 	cfg := testConfig()
 	cfg.MaxAttempts = 1
 	alphaRecorder := &eventRecorder{}
 	betaRecorder := &eventRecorder{}
 	alphaSender := SenderFunc(func(_ context.Context, _ string, event outbox.Event) error {
-		if strings.HasPrefix(event.Subject, "subject-a") {
-			return errors.New("alpha subject-a unavailable")
-		}
-		alphaRecorder.add(event)
-		return nil
+		return sendSubjectA(event, alphaRecorder)
 	})
 	betaSender := SenderFunc(func(_ context.Context, _ string, event outbox.Event) error {
 		betaRecorder.add(event)
 		return nil
 	})
-	dispatcher := NewDispatcher(st, c, cfg, map[string]Sender{
-		"alpha": alphaSender,
-		"beta":  betaSender,
-	})
+	dispatcher := NewDispatcher(st, c, cfg, map[string]Sender{"alpha": alphaSender, "beta": betaSender})
 	result, err := dispatcher.DispatchDue(t.Context())
-	if err != nil {
-		t.Fatalf("DispatchDue: %v", err)
+	requireNoError(t, "DispatchDue", err)
+	requireEqual(t, "dead lettered", result.DeadLettered, 1)
+	requireEqual(t, "acknowledged", result.Acknowledged, 4)
+	assertOrderedIDs(t, "alpha sender events", alphaRecorder.ids(), b1.ID)
+	betaSubjectA := filterEventIDs(betaRecorder.ids(), b1.ID)
+	assertOrderedIDs(t, "beta subject-a order", betaSubjectA, a1.ID, a2.ID)
+	assertDeliveryState(t, dispatcher, "alpha", a1.ID, StateDeadLettered, 1)
+	assertDeliveryState(t, dispatcher, "alpha", a2.ID, StatePending, 0)
+	assertDeliveryState(t, dispatcher, "alpha", b1.ID, StateAcknowledged, -1)
+	assertDeliveryState(t, dispatcher, "beta", a1.ID, StateAcknowledged, -1)
+	assertDeliveryState(t, dispatcher, "beta", a2.ID, StateAcknowledged, -1)
+}
+
+func sendSubjectA(event outbox.Event, recorder *eventRecorder) error {
+	if strings.HasPrefix(event.Subject, "subject-a") {
+		return errors.New("alpha subject-a unavailable")
 	}
-	if result.DeadLettered != 1 || result.Acknowledged != 4 {
-		t.Fatalf("dispatch result = %+v", result)
-	}
-	if got := alphaRecorder.ids(); len(got) != 1 || got[0] != b1.ID {
-		t.Fatalf("alpha sender events = %v, want [%s]", got, b1.ID)
-	}
-	betaOrder := betaRecorder.ids()
-	if len(betaOrder) != 3 {
-		t.Fatalf("beta sender events = %v, want 3 events", betaOrder)
-	}
-	var betaSubjectA []string
-	for _, id := range betaOrder {
-		if id == b1.ID {
-			continue
+	recorder.add(event)
+	return nil
+}
+
+func filterEventIDs(ids []string, exclude string) []string {
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if id != exclude {
+			out = append(out, id)
 		}
-		betaSubjectA = append(betaSubjectA, id)
 	}
-	if len(betaSubjectA) != 2 || betaSubjectA[0] != a1.ID || betaSubjectA[1] != a2.ID {
-		t.Fatalf("beta subject-a order = %v, want [%s %s]", betaSubjectA, a1.ID, a2.ID)
+	return out
+}
+
+func assertDeliveryState(t *testing.T, dispatcher *Dispatcher, destination, eventID, state string, attempts int) {
+	t.Helper()
+	record, found, err := dispatcher.Delivery(t.Context(), destination, eventID)
+	requireNoError(t, "delivery lookup", err)
+	requireTrue(t, "delivery found", found)
+	requireEqual(t, "delivery state", record.State, state)
+	if attempts >= 0 {
+		requireEqual(t, "delivery attempts", record.Attempts, attempts)
 	}
-	alphaA1, found, err := dispatcher.Delivery(t.Context(), "alpha", a1.ID)
-	if err != nil || !found || alphaA1.State != StateDeadLettered {
-		t.Fatalf("alpha a1 = %+v found=%v err=%v", alphaA1, found, err)
-	}
-	alphaA2, found, err := dispatcher.Delivery(t.Context(), "alpha", a2.ID)
-	if err != nil || !found || alphaA2.State != StatePending || alphaA2.Attempts != 0 {
-		t.Fatalf("alpha a2 = %+v found=%v err=%v", alphaA2, found, err)
-	}
-	alphaB1, found, err := dispatcher.Delivery(t.Context(), "alpha", b1.ID)
-	if err != nil || !found || alphaB1.State != StateAcknowledged {
-		t.Fatalf("alpha b1 = %+v found=%v err=%v", alphaB1, found, err)
-	}
-	betaA1, _, _ := dispatcher.Delivery(t.Context(), "beta", a1.ID)
-	betaA2, _, _ := dispatcher.Delivery(t.Context(), "beta", a2.ID)
-	if betaA1.State != StateAcknowledged || betaA2.State != StateAcknowledged {
-		t.Fatalf("beta deliveries = %+v / %+v", betaA1, betaA2)
-	}
+}
+
+type deliverySubjectEvents struct {
+	subject string
+	ids     []string
 }
 
 func TestConcurrentDispatchersDoNotClaimTwiceOrBreakOrdering(t *testing.T) {
 	t.Parallel()
 	st := storetest.New(t)
 	c := newTestClock(testInstant)
-	type subjectEvents struct {
-		subject string
-		ids     []string
-	}
-	subjects := make([]subjectEvents, 0, 4)
-	for i := range 4 {
-		subject := "concurrent-subject-" + string(rune('a'+i))
-		first := commitEvent(t, st, transition(subject, "application_submitted", "draft", "submitted"))
-		second := commitEvent(t, st, transition(subject, "application_approved", "submitted", "approved"))
-		third := commitEvent(t, st, transition(subject, "registration_completed", "approved", "completed"))
-		subjects = append(subjects, subjectEvents{
-			subject: subject,
-			ids:     []string{first.ID, second.ID, third.ID},
-		})
-	}
-
+	subjects := commitConcurrentSubjects(t, st)
 	cfg := testConfig()
 	cfg.MaxAttempts = 3
 	var mu sync.Mutex
@@ -679,7 +625,32 @@ func TestConcurrentDispatchersDoNotClaimTwiceOrBreakOrdering(t *testing.T) {
 		return nil
 	})
 	dispatcher := NewDispatcher(st, c, cfg, map[string]Sender{"local": sender})
+	runConcurrentDispatch(t, dispatcher)
+	mu.Lock()
+	got := append([]outbox.Event(nil), sent...)
+	mu.Unlock()
+	assertConcurrentSent(t, got, subjects)
+	assertAllAcknowledged(t, dispatcher, len(subjects)*3)
+}
 
+func commitConcurrentSubjects(t *testing.T, st *store.Store) []deliverySubjectEvents {
+	t.Helper()
+	subjects := make([]deliverySubjectEvents, 0, 4)
+	for i := range 4 {
+		subject := "concurrent-subject-" + string(rune('a'+i))
+		first := commitEvent(t, st, transition(subject, "application_submitted", "draft", "submitted"))
+		second := commitEvent(t, st, transition(subject, "application_approved", "submitted", "approved"))
+		third := commitEvent(t, st, transition(subject, "registration_completed", "approved", "completed"))
+		subjects = append(subjects, deliverySubjectEvents{
+			subject: subject,
+			ids:     []string{first.ID, second.ID, third.ID},
+		})
+	}
+	return subjects
+}
+
+func runConcurrentDispatch(t *testing.T, dispatcher *Dispatcher) {
+	t.Helper()
 	const workers = 3
 	start := make(chan struct{})
 	errs := make(chan error, workers)
@@ -697,45 +668,33 @@ func TestConcurrentDispatchersDoNotClaimTwiceOrBreakOrdering(t *testing.T) {
 	wg.Wait()
 	close(errs)
 	for err := range errs {
-		if err != nil {
-			t.Fatalf("concurrent DispatchDue error: %v", err)
-		}
+		requireNoError(t, "concurrent DispatchDue", err)
 	}
+}
 
-	mu.Lock()
-	got := append([]outbox.Event(nil), sent...)
-	mu.Unlock()
-	if len(got) != len(subjects)*3 {
-		t.Fatalf("sent events = %d, want %d", len(got), len(subjects)*3)
-	}
+func assertConcurrentSent(t *testing.T, got []outbox.Event, subjects []deliverySubjectEvents) {
+	t.Helper()
+	requireEqual(t, "sent events", len(got), len(subjects)*3)
 	seen := make(map[string]int, len(got))
 	bySubject := make(map[string][]string, len(subjects))
 	for _, event := range got {
 		seen[event.ID]++
-		if seen[event.ID] > 1 {
-			t.Fatalf("event %s dispatched more than once", event.ID)
-		}
+		requireTrue(t, "event dispatched more than once", seen[event.ID] <= 1)
 		bySubject[event.Subject] = append(bySubject[event.Subject], event.ID)
 	}
 	for _, subject := range subjects {
-		order := bySubject[subject.subject]
-		if len(order) != 3 {
-			t.Fatalf("subject %s dispatched %d events, want 3", subject.subject, len(order))
-		}
-		for i := range subject.ids {
-			if order[i] != subject.ids[i] {
-				t.Fatalf("subject %s order = %v, want %v", subject.subject, order, subject.ids)
-			}
-		}
+		assertOrderedIDs(t, "subject "+subject.subject, bySubject[subject.subject], subject.ids...)
 	}
+}
+
+func assertAllAcknowledged(t *testing.T, dispatcher *Dispatcher, want int) {
+	t.Helper()
 	deliveries, err := dispatcher.ListDeliveries(t.Context(), "local")
-	if err != nil || len(deliveries) != len(subjects)*3 {
-		t.Fatalf("deliveries = %d err=%v", len(deliveries), err)
-	}
+	requireNoError(t, "list deliveries", err)
+	requireEqual(t, "delivery count", len(deliveries), want)
 	for _, record := range deliveries {
-		if record.State != StateAcknowledged || record.Attempts != 1 {
-			t.Fatalf("delivery after concurrent dispatch = %+v", record)
-		}
+		requireEqual(t, "delivery state", record.State, StateAcknowledged)
+		requireEqual(t, "delivery attempts", record.Attempts, 1)
 	}
 }
 

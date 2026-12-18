@@ -17,27 +17,27 @@ CREATE TABLE task_notice (
     action                text        NOT NULL CHECK (length(action) > 0),
     idempotency_key       text        NOT NULL CHECK (length(idempotency_key) > 0),
     deadline              timestamptz NOT NULL,
-    acknowledgement_state text        NOT NULL CHECK (acknowledgement_state IN ('pending', 'acknowledged')),
+    acknowledgement_state text        NOT NULL CHECK (acknowledgement_state ~ '^(pending|acknowledged)$'),
     acknowledged_at       timestamptz,
-    escalation_state      text        NOT NULL CHECK (escalation_state IN ('pending', 'escalated')),
+    escalation_state      text        NOT NULL CHECK (escalation_state ~ '^(pending|escalated)$'),
     escalated_at          timestamptz,
     escalation_event_id   text        NOT NULL DEFAULT '',
     created_at            timestamptz NOT NULL,
     updated_at            timestamptz NOT NULL,
     CONSTRAINT task_notice_idempotency_key_key UNIQUE (idempotency_key),
     CONSTRAINT task_notice_acknowledgement_check CHECK (
-        (acknowledgement_state = 'pending' AND acknowledged_at IS NULL)
+        (acknowledgement_state ~ '^pending$' AND acknowledged_at IS NULL)
         OR (acknowledgement_state = 'acknowledged' AND acknowledged_at IS NOT NULL)
     ),
     CONSTRAINT task_notice_escalation_check CHECK (
-        (escalation_state = 'pending' AND escalated_at IS NULL AND escalation_event_id = '')
+        (escalation_state ~ '^pending$' AND escalated_at IS NULL AND length(escalation_event_id) = 0)
         OR (escalation_state = 'escalated' AND escalated_at IS NOT NULL AND length(escalation_event_id) > 0)
     )
 );
 
 CREATE INDEX task_notice_case_idx ON task_notice (case_ref, id);
 CREATE INDEX task_notice_due_idx ON task_notice (deadline, id)
-    WHERE acknowledgement_state = 'pending' AND escalation_state = 'pending';
+    WHERE acknowledgement_state LIKE 'pending' AND escalation_state LIKE 'pending';
 
 -- +goose Down
 DROP INDEX task_notice_due_idx;

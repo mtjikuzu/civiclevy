@@ -55,51 +55,50 @@ func TestE1aConcurrentApprovalAndCompletionAppendTwoOrderedEvents(t *testing.T) 
 	s := newTestServer(t)
 	reference := completeSubmittedIndividual(t, s)
 	submitted := readE1aOutbox(t, s.store, reference)
-
 	rec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(reference), approveBody(t, 1), "e1a-approve")
 	assertStatus(t, rec, http.StatusOK)
 	approved := decodeApp(t, rec)
-	if approved.State != StateCompleted || approved.Revision != 1 {
-		t.Fatalf("approved application state/revision = %q/%d", approved.State, approved.Revision)
-	}
-
+	requireEqual(t, "approved state", approved.State, StateCompleted)
+	requireEqual(t, "approved revision", approved.Revision, 1)
 	all := readE1aOutbox(t, s.store, reference)
-	if len(all) != len(submitted)+2 {
-		t.Fatalf("outbox rows = %d, want %d (2 appended by approval transaction)", len(all), len(submitted)+2)
-	}
+	requireEqual(t, "outbox rows", len(all), len(submitted)+2)
 	added := all[len(submitted):]
+	assertE1aApprovalEvents(t, reference, approved.Revision, added)
+}
+
+func assertE1aApprovalEvents(t *testing.T, reference string, revision int, added []e1aOutboxRow) {
+	t.Helper()
 	first, second := added[0], added[1]
-	if first.revision != approved.Revision || second.revision != approved.Revision {
-		t.Fatalf("event revisions = %d/%d, want submitted revision %d",
-			first.revision, second.revision, approved.Revision)
-	}
-	if first.sequence >= second.sequence {
-		t.Fatalf("event sequences = %d/%d, want ascending", first.sequence, second.sequence)
-	}
-	if first.sequence != second.sequence-1 {
-		t.Fatalf("event sequences = %d/%d, want consecutive", first.sequence, second.sequence)
-	}
-	if first.eventID == second.eventID || first.eventID == "" || second.eventID == "" {
-		t.Fatalf("event ids = %q/%q, want distinct non-empty ids", first.eventID, second.eventID)
-	}
-	if first.eventType != outbox.EventType(ActionApproved) ||
-		second.eventType != outbox.EventType(ActionCompleted) {
-		t.Fatalf("event types = %q/%q", first.eventType, second.eventType)
-	}
+	requireEqual(t, "first event revision", first.revision, revision)
+	requireEqual(t, "second event revision", second.revision, revision)
+	requireTrue(t, "event sequences ascending", first.sequence < second.sequence)
+	requireEqual(t, "event sequences consecutive", first.sequence, second.sequence-1)
+	requireTrue(t, "event ids distinct non-empty", first.eventID != "" && second.eventID != "" && first.eventID != second.eventID)
+	requireEqual(t, "first event type", first.eventType, outbox.EventType(ActionApproved))
+	requireEqual(t, "second event type", second.eventType, outbox.EventType(ActionCompleted))
 	for i, row := range added {
-		if row.specVersion != outbox.SpecVersion || row.source != outbox.Source ||
-			row.subject != reference || row.eventID != row.envelope.ID ||
-			row.sequence != row.envelope.Sequence || row.revision != row.envelope.Data.Revision ||
-			row.envelope.SpecVersion != outbox.SpecVersion || row.envelope.Subject != reference ||
-			!row.eventTime.Equal(fixedInstant) || !row.envelope.Time.Equal(fixedInstant) ||
-			row.eventType != row.envelope.Type {
-			t.Fatalf("appended row[%d] = %+v envelope=%+v", i, row, row.envelope)
-		}
+		assertE1aApprovalRow(t, i, reference, row)
 	}
-	if first.envelope.Data.PreviousState != StateSubmitted || first.envelope.Data.NextState != StateApproved ||
-		second.envelope.Data.PreviousState != StateApproved || second.envelope.Data.NextState != StateCompleted {
-		t.Fatalf("transition data = %+v / %+v", first.envelope.Data, second.envelope.Data)
-	}
+	requireEqual(t, "first previous state", first.envelope.Data.PreviousState, StateSubmitted)
+	requireEqual(t, "first next state", first.envelope.Data.NextState, StateApproved)
+	requireEqual(t, "second previous state", second.envelope.Data.PreviousState, StateApproved)
+	requireEqual(t, "second next state", second.envelope.Data.NextState, StateCompleted)
+}
+
+func assertE1aApprovalRow(t *testing.T, index int, reference string, row e1aOutboxRow) {
+	t.Helper()
+	requireEqual(t, "row spec version", row.specVersion, outbox.SpecVersion)
+	requireEqual(t, "row source", row.source, outbox.Source)
+	requireEqual(t, "row subject", row.subject, reference)
+	requireEqual(t, "row event id", row.eventID, row.envelope.ID)
+	requireEqual(t, "row sequence", row.sequence, row.envelope.Sequence)
+	requireEqual(t, "row revision", row.revision, row.envelope.Data.Revision)
+	requireEqual(t, "envelope spec version", row.envelope.SpecVersion, outbox.SpecVersion)
+	requireEqual(t, "envelope subject", row.envelope.Subject, reference)
+	requireTrue(t, "row event time", row.eventTime.Equal(fixedInstant))
+	requireTrue(t, "envelope time", row.envelope.Time.Equal(fixedInstant))
+	requireEqual(t, "row event type", row.eventType, row.envelope.Type)
+	_ = index
 }
 
 func TestE1aIllegalDraftToCompletedLeavesStateAndOutboxUnchanged(t *testing.T) {

@@ -183,57 +183,81 @@ func TestE2eCase3CombinedTier3PhoneAndBankChangeFlagsRefundsAndWaitsForVerificat
 	}), "")
 	assertStatus(t, rec, http.StatusOK)
 	submitted := decodeApp(t, rec)
+	assertTier3Submitted(t, submitted)
+	assertTier3RefundsHeld(t, s)
+	assertTier3Pending(t, s, approved.Party)
+	assertTier3SelfApprovalDenied(t, s, approved.Party, amendment.Reference)
+	assertTier3Approved(t, s, approved.Party, amendment.Reference, newPhone, newBank)
+}
+
+func assertTier3Submitted(t *testing.T, submitted Application) {
+	t.Helper()
 	if submitted.State != StateSubmitted {
 		t.Fatalf("combined tier 3 state = %q, want submitted", submitted.State)
 	}
-	if submitted.TierRouting == nil || submitted.TierRouting.Tier != countrypack.ChangeTierHigh ||
-		!submitted.TierRouting.BankDetailsChanged || submitted.TierRouting.RefundsHeld != 2 ||
-		submitted.TierRouting.StepUpReference == "" || len(submitted.TierRouting.EvidenceReferences) != 1 {
-		t.Fatalf("combined tier 3 route = %+v", submitted.TierRouting)
+	route := submitted.TierRouting
+	if route == nil {
+		t.Fatal("combined tier 3 route is nil")
 	}
-	if len(submitted.TierRouting.DriverFields) != 1 || submitted.TierRouting.DriverFields[0] != bankReferencePath {
-		t.Fatalf("tier 3 driver fields = %v, want [%s]", submitted.TierRouting.DriverFields, bankReferencePath)
+	if route.Tier != countrypack.ChangeTierHigh || !route.BankDetailsChanged || route.RefundsHeld != 2 {
+		t.Fatalf("combined tier 3 route = %+v", route)
 	}
-	if submitted.TierRouting.FieldTiers[contactPhonePath] != countrypack.ChangeTierLow ||
-		submitted.TierRouting.FieldTiers[bankReferencePath] != countrypack.ChangeTierHigh {
-		t.Fatalf("tier 3 field tiers = %v", submitted.TierRouting.FieldTiers)
+	if route.StepUpReference == "" || len(route.EvidenceReferences) != 1 {
+		t.Fatalf("combined tier 3 verification = %+v", route)
 	}
+	if len(route.DriverFields) != 1 || route.DriverFields[0] != bankReferencePath {
+		t.Fatalf("tier 3 driver fields = %v, want [%s]", route.DriverFields, bankReferencePath)
+	}
+	if route.FieldTiers[contactPhonePath] != countrypack.ChangeTierLow ||
+		route.FieldTiers[bankReferencePath] != countrypack.ChangeTierHigh {
+		t.Fatalf("tier 3 field tiers = %v", route.FieldTiers)
+	}
+}
 
-	if got := scalarString(t, s.store, `SELECT state FROM refund_payout WHERE reference = 'refund-pending-1'`); got != "held" {
-		t.Fatalf("pending refund 1 state = %q, want held", got)
+func assertTier3RefundsHeld(t *testing.T, s *testServer) {
+	t.Helper()
+	for _, reference := range []string{"refund-pending-1", "refund-pending-2"} {
+		assertRefundState(t, s, reference, "held")
 	}
-	if got := scalarString(t, s.store, `SELECT state FROM refund_payout WHERE reference = 'refund-pending-2'`); got != "held" {
-		t.Fatalf("pending refund 2 state = %q, want held", got)
-	}
-	if got := scalarString(t, s.store, `SELECT state FROM refund_payout WHERE reference = 'refund-paid-1'`); got != "paid" {
-		t.Fatalf("paid refund state = %q, want paid", got)
-	}
+	assertRefundState(t, s, "refund-paid-1", "paid")
+}
 
-	if got := effectivePhone(t, s, approved.Party, 1); got != "+12345678" {
+func assertRefundState(t *testing.T, s *testServer, reference, want string) {
+	t.Helper()
+	got := scalarString(t, s.store, `SELECT state FROM refund_payout WHERE reference = $1`, reference)
+	if got != want {
+		t.Fatalf("refund %s state = %q, want %q", reference, got, want)
+	}
+}
+
+func assertTier3Pending(t *testing.T, s *testServer, partyRef string) {
+	t.Helper()
+	assertTier3ChangesStillPending(t, s, partyRef)
+	if got := effectivePhone(t, s, partyRef, 1); got != "+12345678" {
 		t.Fatalf("phone changed before approval: %q", got)
 	}
-	if got := effectiveBank(t, s, approved.Party, 1); got != "BANKREF12345" {
-		t.Fatalf("bank changed before approval: %q", got)
-	}
-	if got := scalarInt(t, s.store, `SELECT count(*) FROM party_profile_version WHERE party = $1`, approved.Party); got != 1 {
-		t.Fatalf("effective profile versions before approval = %d, want 1", got)
-	}
+}
 
-	assertStatus(t, s.request(t, tokenOwner, http.MethodPost, approvePath(amendment.Reference), approveBody(t, 1), ""), http.StatusForbidden)
-	if got := effectiveBank(t, s, approved.Party, 1); got != "BANKREF12345" {
+func assertTier3SelfApprovalDenied(t *testing.T, s *testServer, partyRef, reference string) {
+	t.Helper()
+	assertStatus(t, s.request(t, tokenOwner, http.MethodPost, approvePath(reference), approveBody(t, 1), ""), http.StatusForbidden)
+	if got := effectiveBank(t, s, partyRef, 1); got != "BANKREF12345" {
 		t.Fatalf("self approval changed bank: %q", got)
 	}
+}
 
-	rec = s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), approveBody(t, 1), "")
+func assertTier3Approved(t *testing.T, s *testServer, partyRef, reference, newPhone, newBank string) {
+	t.Helper()
+	rec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(reference), approveBody(t, 1), "")
 	assertStatus(t, rec, http.StatusOK)
 	completed := decodeApp(t, rec)
 	if completed.State != StateCompleted {
 		t.Fatalf("approved combined tier 3 state = %q, want completed", completed.State)
 	}
-	if got := effectivePhone(t, s, approved.Party, 2); got != newPhone {
+	if got := effectivePhone(t, s, partyRef, 2); got != newPhone {
 		t.Fatalf("effective phone after approval = %q, want %q", got, newPhone)
 	}
-	if got := effectiveBank(t, s, approved.Party, 2); got != newBank {
+	if got := effectiveBank(t, s, partyRef, 2); got != newBank {
 		t.Fatalf("effective bank after approval = %q, want %q", got, newBank)
 	}
 }
@@ -241,13 +265,20 @@ func TestE2eCase3CombinedTier3PhoneAndBankChangeFlagsRefundsAndWaitsForVerificat
 func TestE2eCase4TierAggregationUsesHighestFieldTierRegardlessOfOrder(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
+	assertTierAggregationCases(t, s)
+	assertMixedTierSubmission(t, s)
+}
+
+type tierAggregationCase struct {
+	name    string
+	fields  []string
+	tier    int
+	drivers []string
+}
+
+func tierAggregationCases() []tierAggregationCase {
 	addressPath := "/profile/addresses/0/first_line"
-	cases := []struct {
-		name    string
-		fields  []string
-		tier    int
-		drivers []string
-	}{
+	return []tierAggregationCase{
 		{name: "phone then bank", fields: []string{contactPhonePath, bankReferencePath}, tier: 3, drivers: []string{bankReferencePath}},
 		{name: "bank then phone", fields: []string{bankReferencePath, contactPhonePath}, tier: 3, drivers: []string{bankReferencePath}},
 		{name: "phone then address", fields: []string{contactPhonePath, addressPath}, tier: 2, drivers: []string{addressPath}},
@@ -257,29 +288,41 @@ func TestE2eCase4TierAggregationUsesHighestFieldTierRegardlessOfOrder(t *testing
 		{name: "no fields", fields: []string{}, tier: 0, drivers: []string{}},
 		{name: "unclassified fails safe", fields: []string{"/profile/unclassified"}, tier: 3, drivers: []string{"/profile/unclassified"}},
 	}
-	for _, tc := range cases {
+}
+
+func assertTierAggregationCases(t *testing.T, s *testServer) {
+	t.Helper()
+	for _, tc := range tierAggregationCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			tier, drivers, tiers := s.pack.EffectiveChangeTier(tc.fields)
-			if tier != tc.tier {
-				t.Fatalf("tier = %d, want %d", tier, tc.tier)
-			}
-			if len(drivers) != len(tc.drivers) {
-				t.Fatalf("drivers = %v, want %v", drivers, tc.drivers)
-			}
-			for i := range tc.drivers {
-				if drivers[i] != tc.drivers[i] {
-					t.Fatalf("drivers = %v, want %v", drivers, tc.drivers)
-				}
-			}
-			for _, field := range tc.fields {
-				if tiers[field] == 0 {
-					t.Fatalf("field %s missing from tier map %v", field, tiers)
-				}
-			}
+			assertTierAggregationResult(t, tc, tier, drivers, tiers)
 		})
 	}
+}
 
+func assertTierAggregationResult(t *testing.T, tc tierAggregationCase, tier int, drivers []string, tiers map[string]int) {
+	t.Helper()
+	if tier != tc.tier {
+		t.Fatalf("tier = %d, want %d", tier, tc.tier)
+	}
+	if len(drivers) != len(tc.drivers) {
+		t.Fatalf("drivers = %v, want %v", drivers, tc.drivers)
+	}
+	for i := range tc.drivers {
+		if drivers[i] != tc.drivers[i] {
+			t.Fatalf("drivers = %v, want %v", drivers, tc.drivers)
+		}
+	}
+	for _, field := range tc.fields {
+		if tiers[field] == 0 {
+			t.Fatalf("field %s missing from tier map %v", field, tiers)
+		}
+	}
+}
+
+func assertMixedTierSubmission(t *testing.T, s *testServer) {
+	t.Helper()
 	approved := approveIndividual(t, s)
 	proposed := withAddress(individualWith("000000001", "Ada", "Lovelace"), "2 Mixed Tier Road")
 	proposed["contact"] = map[string]any{"email": "ada@example.test", "phone": "+19876543"}
@@ -376,127 +419,139 @@ func TestE2eCase5TierGateCannotBeBypassed(t *testing.T) {
 
 func TestE2eCase6Failures(t *testing.T) {
 	t.Parallel()
-	t.Run("failed_registry", func(t *testing.T) {
-		t.Parallel()
-		s := newTestServer(t)
-		approved := approveIndividual(t, s)
-		s.svc.simulations[registryProvider] = simulation{match: func(map[string]string) bool { return false }}
-		amendment := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "2 Failed Registry Road"))
-		rec := submitDraft(t, s, tokenOwner, amendment.Reference, 1, "")
-		assertStatus(t, rec, http.StatusUnprocessableEntity)
-		if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, amendment.Reference); got != StateDraft {
-			t.Fatalf("state after failed registry check = %q, want draft", got)
-		}
-		if got := effectiveFirstLine(t, s, approved.Party); got != "1 Main St" {
-			t.Fatalf("effective address after failed registry check = %q", got)
-		}
-		if got := scalarInt(t, s.store, `SELECT count(*) FROM party_profile_version WHERE party = $1`, approved.Party); got != 1 {
-			t.Fatalf("profile versions after failed registry check = %d, want 1", got)
-		}
-	})
+	t.Run("failed_registry", runE2eFailedRegistry)
+	t.Run("missing_step_up", runE2eMissingStepUp)
+	t.Run("missing_evidence", runE2eMissingEvidence)
+	t.Run("missing_bank_check", runE2eMissingBankCheck)
+	t.Run("bad_one_time_code", runE2eBadOneTimeCode)
+	t.Run("approval_rejected", runE2eApprovalRejected)
+}
 
-	t.Run("missing_step_up", func(t *testing.T) {
-		t.Parallel()
-		s := newTestServer(t)
-		approved := approveIndividual(t, s)
-		allowNewBankToken(t, s)
-		proposed := withAddress(individualWith("000000001", "Ada", "Lovelace"), "1 Main St")
-		proposed["contact"] = map[string]any{"email": "ada@example.test", "phone": "+19876543"}
-		proposed["bank_reference"] = e2eNewBankToken
-		amendment := createAmendment(t, s, proposed)
-		rec := s.request(t, tokenOwner, http.MethodPost, submitPath(amendment.Reference), mustJSON(t, map[string]any{
-			"revision": 1, "evidence_references": []string{"BANKPROOF12345"},
-		}), "")
-		assertStatus(t, rec, http.StatusOK)
-		assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), approveBody(t, 1), ""), http.StatusConflict)
-		assertTier3ChangesStillPending(t, s, approved.Party)
-	})
+func runE2eFailedRegistry(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	approved := approveIndividual(t, s)
+	s.svc.simulations[registryProvider] = simulation{match: func(map[string]string) bool { return false }}
+	amendment := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "2 Failed Registry Road"))
+	rec := submitDraft(t, s, tokenOwner, amendment.Reference, 1, "")
+	assertStatus(t, rec, http.StatusUnprocessableEntity)
+	if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, amendment.Reference); got != StateDraft {
+		t.Fatalf("state after failed registry check = %q, want draft", got)
+	}
+	if got := effectiveFirstLine(t, s, approved.Party); got != "1 Main St" {
+		t.Fatalf("effective address after failed registry check = %q", got)
+	}
+	if got := scalarInt(t, s.store, `SELECT count(*) FROM party_profile_version WHERE party = $1`, approved.Party); got != 1 {
+		t.Fatalf("profile versions after failed registry check = %d, want 1", got)
+	}
+}
 
-	t.Run("missing_evidence", func(t *testing.T) {
-		t.Parallel()
-		s := newTestServer(t)
-		approved := approveIndividual(t, s)
-		allowNewBankToken(t, s)
-		proposed := withAddress(individualWith("000000001", "Ada", "Lovelace"), "1 Main St")
-		proposed["contact"] = map[string]any{"email": "ada@example.test", "phone": "+19876543"}
-		proposed["bank_reference"] = e2eNewBankToken
-		amendment := createAmendment(t, s, proposed)
-		rec := s.request(t, tokenOwner, http.MethodPost, submitPath(amendment.Reference), mustJSON(t, map[string]any{
-			"revision": 1, "step_up_proof": "step-up-proof-123",
-		}), "")
-		assertStatus(t, rec, http.StatusOK)
-		assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), approveBody(t, 1), ""), http.StatusConflict)
-		assertTier3ChangesStillPending(t, s, approved.Party)
-	})
+func runE2eMissingStepUp(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	approved := approveIndividual(t, s)
+	allowNewBankToken(t, s)
+	proposed := withAddress(individualWith("000000001", "Ada", "Lovelace"), "1 Main St")
+	proposed["contact"] = map[string]any{"email": "ada@example.test", "phone": "+19876543"}
+	proposed["bank_reference"] = e2eNewBankToken
+	amendment := createAmendment(t, s, proposed)
+	rec := s.request(t, tokenOwner, http.MethodPost, submitPath(amendment.Reference), mustJSON(t, map[string]any{
+		"revision": 1, "evidence_references": []string{"BANKPROOF12345"},
+	}), "")
+	assertStatus(t, rec, http.StatusOK)
+	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), approveBody(t, 1), ""), http.StatusConflict)
+	assertTier3ChangesStillPending(t, s, approved.Party)
+}
 
-	t.Run("missing_bank_check", func(t *testing.T) {
-		t.Parallel()
-		s := newTestServer(t)
-		approved := approveIndividual(t, s)
-		proposed := withAddress(individualWith("000000001", "Ada", "Lovelace"), "1 Main St")
-		proposed["contact"] = map[string]any{"email": "ada@example.test", "phone": "+19876543"}
-		proposed["bank_reference"] = "BANKNOPE0009"
-		amendment := createAmendment(t, s, proposed)
-		rec := s.request(t, tokenOwner, http.MethodPost, submitPath(amendment.Reference), mustJSON(t, map[string]any{
-			"revision": 1, "step_up_proof": "step-up-proof-123",
-			"evidence_references": []string{"BANKPROOF12345"},
-		}), "")
-		assertStatus(t, rec, http.StatusOK)
-		if app := decodeApp(t, rec); app.State != StateHeld {
-			t.Fatalf("unverified bank amendment state = %q, want held", app.State)
-		}
-		assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), approveBody(t, 1), ""), http.StatusConflict)
-		assertTier3ChangesStillPending(t, s, approved.Party)
-	})
+func runE2eMissingEvidence(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	approved := approveIndividual(t, s)
+	allowNewBankToken(t, s)
+	proposed := withAddress(individualWith("000000001", "Ada", "Lovelace"), "1 Main St")
+	proposed["contact"] = map[string]any{"email": "ada@example.test", "phone": "+19876543"}
+	proposed["bank_reference"] = e2eNewBankToken
+	amendment := createAmendment(t, s, proposed)
+	rec := s.request(t, tokenOwner, http.MethodPost, submitPath(amendment.Reference), mustJSON(t, map[string]any{
+		"revision": 1, "step_up_proof": "step-up-proof-123",
+	}), "")
+	assertStatus(t, rec, http.StatusOK)
+	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), approveBody(t, 1), ""), http.StatusConflict)
+	assertTier3ChangesStillPending(t, s, approved.Party)
+}
 
-	t.Run("bad_one_time_code", func(t *testing.T) {
-		t.Parallel()
-		s := newTestServer(t)
-		approved := approveIndividual(t, s)
-		for _, code := range []string{"", "000000"} {
-			proposed := withAddress(individualWith("000000001", "Ada", "Lovelace"), "1 Main St")
-			proposed["contact"] = map[string]any{"email": "ada@example.test", "phone": "+19876543"}
-			amendment := createAmendment(t, s, proposed)
-			body := map[string]any{"revision": 1}
-			if code != "" {
-				body["one_time_code"] = code
-			}
-			rec := s.request(t, tokenOwner, http.MethodPost, submitPath(amendment.Reference), mustJSON(t, body), "")
-			assertStatus(t, rec, http.StatusUnprocessableEntity)
-			if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, amendment.Reference); got != StateDraft {
-				t.Fatalf("tier 1 draft state after code %q = %q", code, got)
-			}
-			if got := scalarInt(t, s.store, `SELECT count(*) FROM amendment_tier_route WHERE application = $1`, amendment.Reference); got != 0 {
-				t.Fatalf("tier 1 route rows after refused code %q = %d, want 0", code, got)
-			}
-		}
-		if got := effectivePhone(t, s, approved.Party, 1); got != "+12345678" {
-			t.Fatalf("effective phone after refused one-time codes = %q", got)
-		}
-		if got := scalarInt(t, s.store, `SELECT count(*) FROM contact_alert`); got != 0 {
-			t.Fatalf("contact alerts after refused tier 1 submits = %d, want 0", got)
-		}
-	})
+func runE2eMissingBankCheck(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	approved := approveIndividual(t, s)
+	proposed := withAddress(individualWith("000000001", "Ada", "Lovelace"), "1 Main St")
+	proposed["contact"] = map[string]any{"email": "ada@example.test", "phone": "+19876543"}
+	proposed["bank_reference"] = "BANKNOPE0009"
+	amendment := createAmendment(t, s, proposed)
+	rec := s.request(t, tokenOwner, http.MethodPost, submitPath(amendment.Reference), mustJSON(t, map[string]any{
+		"revision": 1, "step_up_proof": "step-up-proof-123",
+		"evidence_references": []string{"BANKPROOF12345"},
+	}), "")
+	assertStatus(t, rec, http.StatusOK)
+	if app := decodeApp(t, rec); app.State != StateHeld {
+		t.Fatalf("unverified bank amendment state = %q, want held", app.State)
+	}
+	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), approveBody(t, 1), ""), http.StatusConflict)
+	assertTier3ChangesStillPending(t, s, approved.Party)
+}
 
-	t.Run("approval_rejected", func(t *testing.T) {
-		t.Parallel()
-		s := newTestServer(t)
-		approved := approveIndividual(t, s)
-		amendment := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "2 Rejected Road"))
-		assertStatus(t, submitDraft(t, s, tokenOwner, amendment.Reference, 1, ""), http.StatusOK)
-		rec := s.request(t, tokenCheckerA, http.MethodPost, rejectPath(amendment.Reference), actionBody(t, 1, "not accepted"), "")
-		assertStatus(t, rec, http.StatusOK)
-		if got := decodeApp(t, rec).State; got != StateRejected {
-			t.Fatalf("rejected state = %q, want rejected", got)
-		}
-		assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), approveBody(t, 1), ""), http.StatusConflict)
-		if got := effectiveFirstLine(t, s, approved.Party); got != "1 Main St" {
-			t.Fatalf("effective address after rejection = %q", got)
-		}
-		if got := scalarInt(t, s.store, `SELECT count(*) FROM party_profile_version WHERE party = $1`, approved.Party); got != 1 {
-			t.Fatalf("profile versions after rejection = %d, want 1", got)
-		}
-	})
+func runE2eBadOneTimeCode(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	approved := approveIndividual(t, s)
+	for _, code := range []string{"", "000000"} {
+		assertBadOneTimeCode(t, s, code)
+	}
+	if got := effectivePhone(t, s, approved.Party, 1); got != "+12345678" {
+		t.Fatalf("effective phone after refused one-time codes = %q", got)
+	}
+	if got := scalarInt(t, s.store, `SELECT count(*) FROM contact_alert`); got != 0 {
+		t.Fatalf("contact alerts after refused tier 1 submits = %d, want 0", got)
+	}
+}
+
+func assertBadOneTimeCode(t *testing.T, s *testServer, code string) {
+	t.Helper()
+	proposed := withAddress(individualWith("000000001", "Ada", "Lovelace"), "1 Main St")
+	proposed["contact"] = map[string]any{"email": "ada@example.test", "phone": "+19876543"}
+	amendment := createAmendment(t, s, proposed)
+	body := map[string]any{"revision": 1}
+	if code != "" {
+		body["one_time_code"] = code
+	}
+	rec := s.request(t, tokenOwner, http.MethodPost, submitPath(amendment.Reference), mustJSON(t, body), "")
+	assertStatus(t, rec, http.StatusUnprocessableEntity)
+	if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, amendment.Reference); got != StateDraft {
+		t.Fatalf("tier 1 draft state after code %q = %q", code, got)
+	}
+	if got := scalarInt(t, s.store, `SELECT count(*) FROM amendment_tier_route WHERE application = $1`, amendment.Reference); got != 0 {
+		t.Fatalf("tier 1 route rows after refused code %q = %d, want 0", code, got)
+	}
+}
+
+func runE2eApprovalRejected(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	approved := approveIndividual(t, s)
+	amendment := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "2 Rejected Road"))
+	assertStatus(t, submitDraft(t, s, tokenOwner, amendment.Reference, 1, ""), http.StatusOK)
+	rec := s.request(t, tokenCheckerA, http.MethodPost, rejectPath(amendment.Reference), actionBody(t, 1, "not accepted"), "")
+	assertStatus(t, rec, http.StatusOK)
+	if got := decodeApp(t, rec).State; got != StateRejected {
+		t.Fatalf("rejected state = %q, want rejected", got)
+	}
+	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), approveBody(t, 1), ""), http.StatusConflict)
+	if got := effectiveFirstLine(t, s, approved.Party); got != "1 Main St" {
+		t.Fatalf("effective address after rejection = %q", got)
+	}
+	if got := scalarInt(t, s.store, `SELECT count(*) FROM party_profile_version WHERE party = $1`, approved.Party); got != 1 {
+		t.Fatalf("profile versions after rejection = %d, want 1", got)
+	}
 }
 
 func assertTier3ChangesStillPending(t *testing.T, s *testServer, partyRef string) {
@@ -544,47 +599,66 @@ func TestE2eTierPackConfigurationAndUnitHelpers(t *testing.T) {
 	t.Parallel()
 	t.Run("default pack tiers classify contact address and bank", func(t *testing.T) {
 		t.Parallel()
-		pack, err := countrypack.Default(clock.NewFixedClock(fixedInstant))
-		if err != nil {
-			t.Fatalf("load pack: %v", err)
-		}
-		if got := pack.ChangeTierForField("/profile/contact/phone"); got != countrypack.ChangeTierLow {
-			t.Fatalf("phone tier = %d", got)
-		}
-		if got := pack.ChangeTierForField("/profile/addresses/0/postal_code"); got != countrypack.ChangeTierMedium {
-			t.Fatalf("address tier = %d", got)
-		}
-		if got := pack.ChangeTierForField("/profile/bank_reference"); got != countrypack.ChangeTierHigh {
-			t.Fatalf("bank tier = %d", got)
-		}
+		assertDefaultPackTiers(t)
 	})
 	t.Run("custom pack tier table wins over defaults", func(t *testing.T) {
 		t.Parallel()
-		pack, err := countrypack.Default(clock.NewFixedClock(fixedInstant))
-		if err != nil {
-			t.Fatalf("load pack: %v", err)
-		}
-		pack.ProfileChangeTiers = countrypack.ProfileChangeTiers{
-			Tier1: []string{"/profile/bank_reference"},
-		}
-		if got := pack.ChangeTierForField("/profile/bank_reference"); got != countrypack.ChangeTierLow {
-			t.Fatalf("custom bank tier = %d, want 1", got)
-		}
-		if got := pack.ChangeTierForField("/profile/contact/phone"); got != countrypack.ChangeTierHigh {
-			t.Fatalf("unclassified custom field tier = %d, want fail-safe 3", got)
-		}
+		assertCustomPackTiers(t)
 	})
 	t.Run("tier helpers normalize evidence and contacts", func(t *testing.T) {
 		t.Parallel()
-		if rule := tierRule(3); rule != "profile_change_tier.3" {
-			t.Fatalf("rule = %q", rule)
-		}
-		if rule := tierRule(0); rule != "profile_change_tier.none" {
-			t.Fatalf("none rule = %q", rule)
-		}
-		evidence := normalizeEvidenceReferences([]string{" A ", "", "A", "B"})
-		if len(evidence) != 2 || evidence[0] != "A" || evidence[1] != "B" {
-			t.Fatalf("normalized evidence = %v", evidence)
-		}
+		assertTierHelpers(t)
 	})
+}
+
+func assertDefaultPackTiers(t *testing.T) {
+	t.Helper()
+	pack, err := countrypack.Default(clock.NewFixedClock(fixedInstant))
+	if err != nil {
+		t.Fatalf("load pack: %v", err)
+	}
+	checks := []struct {
+		path string
+		tier int
+	}{
+		{"/profile/contact/phone", countrypack.ChangeTierLow},
+		{"/profile/addresses/0/postal_code", countrypack.ChangeTierMedium},
+		{"/profile/bank_reference", countrypack.ChangeTierHigh},
+	}
+	for _, check := range checks {
+		if got := pack.ChangeTierForField(check.path); got != check.tier {
+			t.Fatalf("%s tier = %d, want %d", check.path, got, check.tier)
+		}
+	}
+}
+
+func assertCustomPackTiers(t *testing.T) {
+	t.Helper()
+	pack, err := countrypack.Default(clock.NewFixedClock(fixedInstant))
+	if err != nil {
+		t.Fatalf("load pack: %v", err)
+	}
+	pack.ProfileChangeTiers = countrypack.ProfileChangeTiers{
+		Tier1: []string{"/profile/bank_reference"},
+	}
+	if got := pack.ChangeTierForField("/profile/bank_reference"); got != countrypack.ChangeTierLow {
+		t.Fatalf("custom bank tier = %d, want 1", got)
+	}
+	if got := pack.ChangeTierForField("/profile/contact/phone"); got != countrypack.ChangeTierHigh {
+		t.Fatalf("unclassified custom field tier = %d, want fail-safe 3", got)
+	}
+}
+
+func assertTierHelpers(t *testing.T) {
+	t.Helper()
+	if rule := tierRule(3); rule != "profile_change_tier.3" {
+		t.Fatalf("rule = %q", rule)
+	}
+	if rule := tierRule(0); rule != "profile_change_tier.none" {
+		t.Fatalf("none rule = %q", rule)
+	}
+	evidence := normalizeEvidenceReferences([]string{" A ", "", "A", "B"})
+	if len(evidence) != 2 || evidence[0] != "A" || evidence[1] != "B" {
+		t.Fatalf("normalized evidence = %v", evidence)
+	}
 }

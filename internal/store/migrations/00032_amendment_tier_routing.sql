@@ -59,7 +59,7 @@ CREATE TABLE refund_payout (
     updated_at timestamptz NOT NULL,
     CONSTRAINT refund_payout_hold_check CHECK (
         (state = 'held' AND held_at IS NOT NULL AND length(hold_reason) > 0)
-        OR (state <> 'held' AND held_at IS NULL AND hold_reason = '')
+        OR (state <> 'held' AND held_at IS NULL AND length(hold_reason) = 0)
     )
 );
 

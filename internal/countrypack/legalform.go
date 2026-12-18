@@ -101,28 +101,51 @@ func (p *Pack) InvalidatedTaxTypes(openTypes []string, targetLegalForm string) [
 }
 
 func (p *Pack) checkLegalFormRules() error {
-	forms := make(map[string]bool, len(p.LegalForms))
-	for _, form := range p.LegalForms {
+	forms := legalFormSet(p.LegalForms)
+	if err := checkLegalFormTransitions(p.LegalFormTransitions, forms); err != nil {
+		return err
+	}
+	return checkTaxTypeLegalForms(p.Taxes.Types, forms)
+}
+
+func legalFormSet(legalForms []LegalForm) map[string]bool {
+	forms := make(map[string]bool, len(legalForms))
+	for _, form := range legalForms {
 		forms[form.Code] = true
 	}
-	seen := make(map[string]bool, len(p.LegalFormTransitions))
-	for _, rule := range p.LegalFormTransitions {
-		if rule.From == "" || rule.To == "" {
-			return invalid("legalFormTransitions", "missing legal form")
+	return forms
+}
+
+func checkLegalFormTransitions(rules []LegalFormTransition, forms map[string]bool) error {
+	seen := make(map[string]bool, len(rules))
+	for _, rule := range rules {
+		if err := validateLegalFormTransition(rule, forms, seen); err != nil {
+			return err
 		}
-		if rule.From != LegalFormWildcard && !forms[rule.From] {
-			return invalid("legalFormTransitions", "unknown source legal form")
-		}
-		if rule.To != LegalFormWildcard && !forms[rule.To] {
-			return invalid("legalFormTransitions", "unknown target legal form")
-		}
-		key := rule.From + "\x00" + rule.To
-		if seen[key] {
-			return invalid("legalFormTransitions", "duplicate transition")
-		}
-		seen[key] = true
 	}
-	for _, taxType := range p.Taxes.Types {
+	return nil
+}
+
+func validateLegalFormTransition(rule LegalFormTransition, forms, seen map[string]bool) error {
+	if rule.From == "" || rule.To == "" {
+		return invalid("legalFormTransitions", "missing legal form")
+	}
+	if rule.From != LegalFormWildcard && !forms[rule.From] {
+		return invalid("legalFormTransitions", "unknown source legal form")
+	}
+	if rule.To != LegalFormWildcard && !forms[rule.To] {
+		return invalid("legalFormTransitions", "unknown target legal form")
+	}
+	key := rule.From + "\x00" + rule.To
+	if seen[key] {
+		return invalid("legalFormTransitions", "duplicate transition")
+	}
+	seen[key] = true
+	return nil
+}
+
+func checkTaxTypeLegalForms(taxTypes []TaxType, forms map[string]bool) error {
+	for _, taxType := range taxTypes {
 		for _, form := range taxType.LegalForms {
 			if !forms[form] {
 				return invalid("taxes.types", "unknown legal form restriction")

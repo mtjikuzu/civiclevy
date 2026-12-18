@@ -34,14 +34,24 @@ func loadChangeSetReference(ctx context.Context, db store.DBTX, application stri
 	return reference, true, nil
 }
 
-func insertChangeSet(ctx context.Context, db store.DBTX, reference, application string,
-	applicationRevision int, partyRef string, fromRevision, toRevision int, capturedAt time.Time) (bool, error) {
+type changeSetInsert struct {
+	reference           string
+	application         string
+	applicationRevision int
+	partyRef            string
+	fromRevision        int
+	toRevision          int
+	capturedAt          time.Time
+}
+
+func insertChangeSet(ctx context.Context, db store.DBTX, in changeSetInsert) (bool, error) {
 	tag, err := db.Exec(ctx,
 		`INSERT INTO profile_change_set
 		 (reference, application, application_revision, party, from_revision, to_revision, captured_at)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7)
 		 ON CONFLICT (application, application_revision, from_revision, to_revision) DO NOTHING`,
-		reference, application, applicationRevision, partyRef, fromRevision, toRevision, capturedAt,
+		in.reference, in.application, in.applicationRevision, in.partyRef,
+		in.fromRevision, in.toRevision, in.capturedAt,
 	)
 	if err != nil {
 		return false, fmt.Errorf("insert profile change set: %w", err)

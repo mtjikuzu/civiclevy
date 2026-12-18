@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
@@ -88,54 +89,58 @@ func TestE1cRetriedEnqueueReturnsExistingNoticeAndRejectsInvalidInput(t *testing
 	t.Parallel()
 	c := clock.NewFixedClock(testInstant)
 	svc, st, pack := newTestService(t, c)
-	if _, err := svc.CommitCase(t.Context(), refundCase("case-enqueue-1", "retry-enqueue-1")); err != nil {
-		t.Fatalf("CommitCase: %v", err)
-	}
+	_, err := svc.CommitCase(t.Context(), refundCase("case-enqueue-1", "retry-enqueue-1"))
+	requireNoError(t, "CommitCase", err)
 	request := EnqueueRequest{
 		CaseRef: "case-enqueue-1", RetryKey: "retry-enqueue-1",
 		Destination: DestinationAccounting, Action: ActionRefund,
 	}
-	existing, created, err := svc.EnqueueTask(t.Context(), request)
-	if err != nil {
-		t.Fatalf("EnqueueTask retry: %v", err)
-	}
-	if created {
-		t.Fatal("retried EnqueueTask created = true, want false")
-	}
-	if existing.CaseRef != request.CaseRef || existing.ID == 0 {
-		t.Fatalf("existing notice = %+v", existing)
-	}
-	if got := scalarCount(t, st, `SELECT count(*) FROM task_notice`); got != 1 {
-		t.Fatalf("task_notice rows = %d, want 1", got)
-	}
+	existing := assertRetriedEnqueue(t, svc, st, request)
+	assertEnqueueInTxRetry(t, svc, st, request, existing)
+	assertFreshEnqueue(t, svc, st, request, existing)
+	assertInvalidEnqueueInputs(t, svc, st, request)
+	assertSLADeadlines(t, st, c, pack)
+}
 
+func assertRetriedEnqueue(t *testing.T, svc *Service, st *store.Store, request EnqueueRequest) TaskNotice {
+	t.Helper()
+	existing, created, err := svc.EnqueueTask(t.Context(), request)
+	requireNoError(t, "EnqueueTask retry", err)
+	requireTrue(t, "retried EnqueueTask created", !created)
+	requireEqual(t, "existing case ref", existing.CaseRef, request.CaseRef)
+	requireTrue(t, "existing id set", existing.ID != 0)
+	requireEqual(t, "task_notice rows", scalarCount(t, st, `SELECT count(*) FROM task_notice`), int64(1))
+	return existing
+}
+
+func assertEnqueueInTxRetry(t *testing.T, svc *Service, st *store.Store, request EnqueueRequest, existing TaskNotice) {
+	t.Helper()
 	var inTx TaskNotice
 	var txCreated bool
-	err = st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+	err := st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
 		var enqueueErr error
 		inTx, txCreated, enqueueErr = svc.EnqueueTaskTx(ctx, tx, request)
 		return enqueueErr
 	})
-	if err != nil {
-		t.Fatalf("EnqueueTaskTx retry: %v", err)
-	}
-	if txCreated || inTx.ID != existing.ID {
-		t.Fatalf("EnqueueTaskTx created=%v notice=%+v, want existing %d", txCreated, inTx, existing.ID)
-	}
+	requireNoError(t, "EnqueueTaskTx retry", err)
+	requireTrue(t, "EnqueueTaskTx created", !txCreated)
+	requireEqual(t, "EnqueueTaskTx notice id", inTx.ID, existing.ID)
+}
 
+func assertFreshEnqueue(t *testing.T, svc *Service, st *store.Store, request EnqueueRequest, existing TaskNotice) {
+	t.Helper()
 	different := request
 	different.RetryKey = "retry-enqueue-2"
 	fresh, freshCreated, err := svc.EnqueueTask(t.Context(), different)
-	if err != nil {
-		t.Fatalf("EnqueueTask new retry: %v", err)
-	}
-	if !freshCreated || fresh.ID == existing.ID || fresh.IdempotencyKey == existing.IdempotencyKey {
-		t.Fatalf("fresh notice = %+v created=%v", fresh, freshCreated)
-	}
-	if got := scalarCount(t, st, `SELECT count(*) FROM task_notice`); got != 2 {
-		t.Fatalf("task_notice rows after new retry = %d, want 2", got)
-	}
+	requireNoError(t, "EnqueueTask new retry", err)
+	requireTrue(t, "fresh notice created", freshCreated)
+	requireTrue(t, "fresh notice id differs", fresh.ID != existing.ID)
+	requireTrue(t, "fresh idempotency key differs", fresh.IdempotencyKey != existing.IdempotencyKey)
+	requireEqual(t, "task_notice rows after new retry", scalarCount(t, st, `SELECT count(*) FROM task_notice`), int64(2))
+}
 
+func assertInvalidEnqueueInputs(t *testing.T, svc *Service, st *store.Store, request EnqueueRequest) {
+	t.Helper()
 	invalid := []EnqueueRequest{
 		{},
 		{RetryKey: "k", Destination: "d", Action: "a"},
@@ -145,44 +150,33 @@ func TestE1cRetriedEnqueueReturnsExistingNoticeAndRejectsInvalidInput(t *testing
 		{CaseRef: " ", RetryKey: "k", Destination: "d", Action: "a"},
 	}
 	for i, req := range invalid {
-		if _, _, err := svc.EnqueueTask(t.Context(), req); !errors.Is(err, ErrInvalidTaskNotice) {
-			t.Fatalf("invalid enqueue %d error = %v, want ErrInvalidTaskNotice", i, err)
-		}
+		_, _, err := svc.EnqueueTask(t.Context(), req)
+		requireTrue(t, "invalid enqueue error", err != nil && errors.Is(err, ErrInvalidTaskNotice))
+		_ = i
 	}
-	if _, _, err := svc.EnqueueTaskTx(t.Context(), nil, request); err == nil {
-		t.Fatal("EnqueueTaskTx nil tx = nil, want error")
-	}
-
-	if _, err := svc.CommitCase(t.Context(), CaseCommand{}); !errors.Is(err, ErrInvalidTaskNotice) {
-		t.Fatalf("empty case command error = %v", err)
-	}
-	if _, err := svc.CommitCase(t.Context(), CaseCommand{
+	_, _, err := svc.EnqueueTaskTx(t.Context(), nil, request)
+	requireTrue(t, "EnqueueTaskTx nil tx", err != nil)
+	_, err = svc.CommitCase(t.Context(), CaseCommand{})
+	requireTrue(t, "empty case command", err != nil && errors.Is(err, ErrInvalidTaskNotice))
+	_, err = svc.CommitCase(t.Context(), CaseCommand{
 		Reference: "case-bad", RetryKey: "r", Tasks: []TaskRequest{{Destination: " "}},
-	}); !errors.Is(err, ErrInvalidTaskNotice) {
-		t.Fatalf("invalid task command error = %v", err)
-	}
-	if got := scalarCount(t, st, `SELECT count(*) FROM clearance_case WHERE reference = 'case-bad'`); got != 0 {
-		t.Fatalf("invalid case rows = %d, want 0", got)
-	}
+	})
+	requireTrue(t, "invalid task command", err != nil && errors.Is(err, ErrInvalidTaskNotice))
+	requireEqual(t, "invalid case rows", scalarCount(t, st, `SELECT count(*) FROM clearance_case WHERE reference = 'case-bad'`), int64(0))
+}
 
+func assertSLADeadlines(t *testing.T, st *store.Store, c clock.Clock, pack *countrypack.Pack) {
+	t.Helper()
 	custom := *pack
 	custom.Scheduling.TaskNoticeSLADays = 3
 	customSvc := NewService(st, &custom, c)
 	customCase, err := customSvc.CommitCase(t.Context(), refundCase("case-custom", "retry-custom"))
-	if err != nil {
-		t.Fatalf("custom SLA CommitCase: %v", err)
-	}
-	if got, want := customCase.Tasks[0].Deadline, testInstant.Add(72*time.Hour); !got.Equal(want) {
-		t.Fatalf("custom deadline = %v, want %v", got, want)
-	}
+	requireNoError(t, "custom SLA CommitCase", err)
+	requireTrue(t, "custom deadline", customCase.Tasks[0].Deadline.Equal(testInstant.Add(72*time.Hour)))
 	fallbackSvc := NewService(st, nil, c)
 	fallbackCase, err := fallbackSvc.CommitCase(t.Context(), refundCase("case-fallback", "retry-fallback"))
-	if err != nil {
-		t.Fatalf("fallback SLA CommitCase: %v", err)
-	}
-	if got, want := fallbackCase.Tasks[0].Deadline, testInstant.Add(48*time.Hour); !got.Equal(want) {
-		t.Fatalf("fallback deadline = %v, want %v", got, want)
-	}
+	requireNoError(t, "fallback SLA CommitCase", err)
+	requireTrue(t, "fallback deadline", fallbackCase.Tasks[0].Deadline.Equal(testInstant.Add(48*time.Hour)))
 }
 
 func TestE1cAcknowledgementIsIdempotentAndPreservesFirstTimestamp(t *testing.T) {
@@ -316,7 +310,7 @@ func TestE1cServiceRejectsUnavailableDependencies(t *testing.T) {
 	if _, err := svc.RunScheduledDaily(t.Context(), "req-none"); err == nil {
 		t.Fatal("RunScheduledDaily without store = nil, want error")
 	}
-	if got := NewService(nil, nil, nil); got == nil {
+	if NewService(nil, nil, nil) == nil {
 		t.Fatal("NewService returned nil")
 	}
 }
