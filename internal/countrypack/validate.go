@@ -30,6 +30,7 @@ func (p *Pack) validate(now time.Time) error {
 		p.checkRanges,
 		p.checkThresholds,
 		p.checkProfileChangeTiers,
+		p.checkProfileFollowUp,
 		p.checkGrants,
 	}
 	for _, check := range checks {
@@ -666,6 +667,59 @@ func (p *Pack) checkProfileChangeTiers() error {
 		seen[entry.path] = true
 	}
 	return nil
+}
+
+// checkProfileFollowUp validates configured field paths and designated
+// large-taxpayer sectors without naming any value in the failure.
+func (p *Pack) checkProfileFollowUp() error {
+	rules := p.ProfileFollowUp
+	if rules.FinancialYearEndField != "" && !validProfilePointer(rules.FinancialYearEndField) {
+		return invalid("profileFollowUp.financialYearEndField", "invalid field path")
+	}
+	if rules.PrimarySectorField != "" && !validProfilePointer(rules.PrimarySectorField) {
+		return invalid("profileFollowUp.primarySectorField", "invalid field path")
+	}
+	if err := checkFollowUpPaths(rules.CertificateFields); err != nil {
+		return err
+	}
+	return checkFollowUpSectors(p, rules.LargeTaxpayerSectors)
+}
+
+func checkFollowUpPaths(paths []string) error {
+	seen := map[string]bool{}
+	for _, path := range paths {
+		if !validProfilePointer(path) {
+			return invalid("profileFollowUp.certificateFields", "invalid field path")
+		}
+		if seen[path] {
+			return invalid("profileFollowUp.certificateFields", "duplicate field path")
+		}
+		seen[path] = true
+	}
+	return nil
+}
+
+func checkFollowUpSectors(p *Pack, sectors []string) error {
+	known := map[string]bool{}
+	for _, sector := range p.Sectors {
+		known[sector.Code] = true
+	}
+	seen := map[string]bool{}
+	for _, code := range sectors {
+		if !known[code] {
+			return invalid("profileFollowUp.largeTaxpayerSectors", "unknown activity code")
+		}
+		if seen[code] {
+			return invalid("profileFollowUp.largeTaxpayerSectors", "duplicate activity code")
+		}
+		seen[code] = true
+	}
+	return nil
+}
+
+func validProfilePointer(path string) bool {
+	return strings.HasPrefix(path, "/profile/") && len(path) > len("/profile/") &&
+		!strings.ContainsAny(path, " \t\n")
 }
 
 // checkGrants validates grant dates, field scopes and overlaps.

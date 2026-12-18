@@ -126,6 +126,31 @@ func validateIndividual(p *Profile, pack *countrypack.Pack, today string, out *i
 	}
 }
 
+func validateFinancialYearEnd(p *Profile, out *issueList) {
+	if p.FinancialYearEnd == nil {
+		return
+	}
+	value := strings.TrimSpace(*p.FinancialYearEnd)
+	if len(value) == 10 {
+		date, err := time.Parse(time.DateOnly, value)
+		if err != nil || date.Format(time.DateOnly) != value {
+			out.add("/profile/financial_year_end", "invalid_date", "must be a valid month and day")
+			return
+		}
+		value = date.Format("01-02")
+	}
+	if len(value) != 5 {
+		out.add("/profile/financial_year_end", "invalid_date", "must be a valid month and day")
+		return
+	}
+	date, err := time.Parse("01-02", value)
+	if err != nil || date.Format("01-02") != value {
+		out.add("/profile/financial_year_end", "invalid_date", "must be a valid month and day")
+		return
+	}
+	*p.FinancialYearEnd = value
+}
+
 func validateOrganisation(p *Profile, pack *countrypack.Pack, today string, out *issueList) {
 	checkText(p.RegisteredName, "/profile/registered_name", 160, true, out)
 	validateOptionalText(p.TradingName, "/profile/trading_name", 160, out)

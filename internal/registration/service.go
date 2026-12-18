@@ -1930,6 +1930,9 @@ func (s *Service) completeAmendmentWithConfirmation(ctx context.Context, tx pgx.
 	}
 	app.Party = target.Reference
 	app.TaxpayerRef = taxpayer.Reference
+	if err := s.queueApprovedFollowUps(ctx, tx, app, target, taxpayer, priorProfile, now); err != nil {
+		return result{}, err
+	}
 	if err := s.finishApproval(ctx, tx, &app, actor, reason, now, requestID); err != nil {
 		return result{}, err
 	}

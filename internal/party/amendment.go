@@ -19,6 +19,7 @@ var amendmentEditableFields = map[string]struct{}{
 	"informal_activity":   {},
 	"bank_reference":      {},
 	"legal_form":          {},
+	"financial_year_end":  {},
 }
 
 // ValidationPurpose maps an application purpose onto the validation path that

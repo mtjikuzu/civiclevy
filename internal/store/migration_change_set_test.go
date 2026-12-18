@@ -18,7 +18,8 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 		if entry.Name() == "00030_profile_change_set.sql" ||
 			entry.Name() == "00031_replacement_document.sql" ||
 			entry.Name() == "00032_amendment_tier_routing.sql" ||
-			entry.Name() == "00033_e2f_walk_in_shared_bank.sql" {
+			entry.Name() == "00033_e2f_walk_in_shared_bank.sql" ||
+			entry.Name() == "00034_outbound_request.sql" {
 			continue
 		}
 		data, readErr := fs.ReadFile(defaultMigrations, entry.Name())
@@ -59,8 +60,8 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("current SchemaVersion: %v", err)
 	}
-	if version != 33 {
-		t.Fatalf("current schema version = %d, want 33", version)
+	if version != 34 {
+		t.Fatalf("current schema version = %d, want 34", version)
 	}
 	var exists bool
 	if err := after.QueryRow(t.Context(),
@@ -86,5 +87,13 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 	}
 	if !exists {
 		t.Fatal("E2f authority tables missing after applying migration 33")
+	}
+	if err := after.QueryRow(t.Context(),
+		`SELECT to_regclass('outbound_request') IS NOT NULL`,
+	).Scan(&exists); err != nil {
+		t.Fatalf("check outbound request table: %v", err)
+	}
+	if !exists {
+		t.Fatal("outbound_request table missing after applying migration 34")
 	}
 }

@@ -104,10 +104,22 @@
       "/profile/expected_refund",
       "/profile/declared_net_assets",
       "/profile/informal_activity",
-      "/profile/legal_form"
+      "/profile/legal_form",
+      "/profile/financial_year_end"
     ],
     "tier3": [
       "/profile/bank_reference"
+    ]
+  },
+  "profileFollowUp": {
+    "financialYearEndField": "/profile/financial_year_end",
+    "primarySectorField": "/profile/primary_sector",
+    "largeTaxpayerSectors": [ "4690" ],
+    "certificateFields": [
+      "/profile/registered_name",
+      "/profile/trading_name",
+      "/profile/legal_form",
+      "/profile/addresses"
     ]
   },
   "tin": {

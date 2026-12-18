@@ -40,7 +40,8 @@ type Pack struct {
 
 	Contact Contact `json:"contact"`
 
-	ProfileChangeTiers ProfileChangeTiers `json:"profileChangeTiers"`
+	ProfileChangeTiers ProfileChangeTiers   `json:"profileChangeTiers"`
+	ProfileFollowUp    ProfileFollowUpRules `json:"profileFollowUp,omitempty"`
 
 	TIN TIN `json:"tin"`
 
