@@ -488,6 +488,10 @@ func validateContact(p *Profile, pack *countrypack.Pack, out *issueList) {
 	if c.Phone != nil && checkText(c.Phone, "/profile/contact/phone", 40, true, out) && !validPhone(*c.Phone, pack.Contact.Phone) {
 		out.add("/profile/contact/phone", "invalid_format", "must match the phone format")
 	}
+	validateOptionalText(c.Correspondence, "/profile/contact/correspondence", 40, out)
+	validateOptionalText(c.Postal, "/profile/contact/postal", 40, out)
+	validateOptionalText(c.CorrespondencePreference, "/profile/contact/correspondence_preference", 40, out)
+	validateOptionalText(c.PostalPreference, "/profile/contact/postal_preference", 40, out)
 	if missingText(c.Language) {
 		language := pack.DefaultLanguage
 		c.Language = &language
@@ -496,6 +500,11 @@ func validateContact(p *Profile, pack *countrypack.Pack, out *issueList) {
 	if checkText(c.Language, "/profile/contact/language", 40, true, out) && !hasLanguage(pack, *c.Language) {
 		out.add("/profile/contact/language", "unknown_code", "must be a supported language")
 	}
+}
+
+func validatePreferenceFields(p *Profile, out *issueList) {
+	validateOptionalText(p.CorrespondencePreference, "/profile/correspondence_preference", 40, out)
+	validateOptionalText(p.PostalPreference, "/profile/postal_preference", 40, out)
 }
 
 func validEmail(s string) bool {

@@ -270,6 +270,7 @@ type Application struct {
 	SubmittedAt        *time.Time                `json:"submitted_at,omitempty"`
 	CompletedAt        *time.Time                `json:"completed_at,omitempty"`
 	Profile            party.Profile             `json:"profile"`
+	priorProfile       *party.Profile            `json:"-"`
 	Selections         []countrypack.TaxChoice   `json:"selections"`
 	Eligibility        []countrypack.TaxDecision `json:"eligibility,omitempty"`
 	Risk               *RiskAssessment           `json:"risk,omitempty"`

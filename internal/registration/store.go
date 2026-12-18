@@ -72,7 +72,35 @@ func loadApplication(ctx context.Context, db store.DBTX, reference string, forUp
 	if a.Lineage == "" {
 		a.Lineage = a.Reference
 	}
+	if a.Purpose == PurposeProfileAmendment && a.Party != "" && a.PriorPartyRevision >= 1 {
+		prior, found, err := loadPartyProfileAt(ctx, db, a.Party, a.PriorPartyRevision)
+		if err != nil {
+			return Application{}, false, err
+		}
+		if found {
+			a.priorProfile = &prior
+		}
+	}
 	return a, true, nil
+}
+
+func loadPartyProfileAt(ctx context.Context, db store.DBTX, partyRef string, revision int) (party.Profile, bool, error) {
+	var encoded []byte
+	err := db.QueryRow(ctx,
+		`SELECT profile FROM party_profile_version WHERE party = $1 AND revision = $2`,
+		partyRef, revision,
+	).Scan(&encoded)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return party.Profile{}, false, nil
+	}
+	if err != nil {
+		return party.Profile{}, false, fmt.Errorf("load prior party profile: %w", err)
+	}
+	var profile party.Profile
+	if err := json.Unmarshal(encoded, &profile); err != nil {
+		return party.Profile{}, false, fmt.Errorf("decode prior party profile: %w", err)
+	}
+	return profile, true, nil
 }
 
 func listQueue(ctx context.Context, db store.DBTX, office string) ([]Application, error) {

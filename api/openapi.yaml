@@ -3633,6 +3633,10 @@ components:
         email: { type: string, format: email }
         phone: { type: string, description: Prefix + followed by 8-15 digits. }
         language: { type: string, description: Pack language code; defaults to the pack default language. }
+        correspondence: { type: string, maxLength: 40, description: Optional correspondence delivery preference. }
+        postal: { type: string, maxLength: 40, description: Optional postal delivery preference. }
+        correspondence_preference: { type: string, maxLength: 40, description: Optional correspondence delivery preference. }
+        postal_preference: { type: string, maxLength: 40, description: Optional postal delivery preference. }
     Profile:
       type: object
       description: Stored proposed party profile snapshot. Money fields are exact nonnegative decimal strings with pack fractional precision (2 digits in the reference pack), never JSON numbers.
@@ -3664,6 +3668,8 @@ components:
         informal_activity: { type: boolean }
         bank_reference: { type: string, description: 12-character alphanumeric bank token. }
         financial_year_end: { type: string, description: Recurring financial year end as MM-DD; a YYYY-MM-DD value is accepted and normalised to MM-DD. }
+        correspondence_preference: { type: string, maxLength: 40, description: Optional correspondence delivery preference. }
+        postal_preference: { type: string, maxLength: 40, description: Optional postal delivery preference. }
     ProfileInput:
       type: object
       description: Request profile; money fields are decimal strings parsed as exact decimals. Unknown fields are rejected with 400.
@@ -3696,6 +3702,8 @@ components:
         informal_activity: { type: boolean }
         bank_reference: { type: string }
         financial_year_end: { type: string, description: Recurring financial year end as MM-DD; a YYYY-MM-DD value is accepted and normalised to MM-DD. }
+        correspondence_preference: { type: string, maxLength: 40, description: Optional correspondence delivery preference. }
+        postal_preference: { type: string, maxLength: 40, description: Optional postal delivery preference. }
     TaxChoice:
       type: object
       required: [type]

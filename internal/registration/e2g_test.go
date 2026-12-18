@@ -30,7 +30,11 @@ func e2gApproveCompany(t *testing.T, s *testServer, profile map[string]any) Appl
 func e2gCompanyAmendment(t *testing.T, s *testServer, profile map[string]any) string {
 	t.Helper()
 	draft := createDraft(t, s, tokenOwner, "organisation", PurposeProfileAmendment, profile)
-	assertStatus(t, submitDraft(t, s, tokenOwner, draft.Reference, 1, ""), http.StatusOK)
+	rec := s.request(t, tokenOwner, http.MethodPost, submitPath(draft.Reference), mustJSON(t, map[string]any{
+		"revision": 1, "step_up_proof": "step-up-proof-123",
+		"evidence_references": []string{"EVIDENCE12345"},
+	}), "")
+	assertStatus(t, rec, http.StatusOK)
 	return draft.Reference
 }
 

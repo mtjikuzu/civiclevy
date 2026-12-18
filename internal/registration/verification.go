@@ -53,20 +53,26 @@ type verification struct {
 
 func checksFor(app Application) []verification {
 	p := app.Profile
+	personProfile, companyProfile := p, p
+	if app.priorProfile != nil {
+		personProfile.GivenNames = app.priorProfile.GivenNames
+		personProfile.FamilyName = app.priorProfile.FamilyName
+		companyProfile.RegisteredName = app.priorProfile.RegisteredName
+	}
 	proof := ""
 	if p.Evidence != nil {
 		proof = stringValue(p.Evidence.Reference)
 	}
 	person := verification{recipient: civil, purpose: "verify individual", required: app.Kind == duplicate.KindIndividual}
-	if id := p.Identity; id != nil && p.GivenNames != nil && p.FamilyName != nil {
+	if id := personProfile.Identity; id != nil && personProfile.GivenNames != nil && personProfile.FamilyName != nil {
 		person.fields = map[string]string{
 			"issuer": stringValue(id.IssuingCountry), "document_kind": stringValue(id.DocumentKind),
-			"document_number": stringValue(id.DocumentNumber), "official_name": joinName(p.GivenNames, p.FamilyName), "birth_date": stringValue(p.BirthDate),
+			"document_number": stringValue(id.DocumentNumber), "official_name": joinName(personProfile.GivenNames, personProfile.FamilyName), "birth_date": stringValue(personProfile.BirthDate),
 		}
 	}
 	org := verification{recipient: company, purpose: "verify organisation", required: app.Kind == duplicate.KindOrganisation, fields: map[string]string{
-		"incorporation_country": stringValue(p.IncorporationCountry), "company_number": stringValue(p.CompanyNumber),
-		"registered_name": stringValue(p.RegisteredName), "incorporation_date": stringValue(p.IncorporationDate),
+		"incorporation_country": stringValue(companyProfile.IncorporationCountry), "company_number": stringValue(companyProfile.CompanyNumber),
+		"registered_name": stringValue(companyProfile.RegisteredName), "incorporation_date": stringValue(companyProfile.IncorporationDate),
 	}}
 	account := verification{recipient: bank, purpose: "validate ownership", required: app.Purpose != purposeLight || p.BankReference != nil,
 		fields: map[string]string{"bank_token": stringValue(p.BankReference), "subject_evidence_token": proof}}

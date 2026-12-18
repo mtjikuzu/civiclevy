@@ -94,7 +94,13 @@
     "tier1": [
       "/profile/contact/phone",
       "/profile/contact/email",
-      "/profile/contact/language"
+      "/profile/contact/language",
+      "/profile/contact/correspondence",
+      "/profile/contact/postal",
+      "/profile/contact/correspondence_preference",
+      "/profile/contact/postal_preference",
+      "/profile/correspondence_preference",
+      "/profile/postal_preference"
     ],
     "tier2": [
       "/profile/addresses",
@@ -107,11 +113,14 @@
       "/profile/expected_refund",
       "/profile/declared_net_assets",
       "/profile/informal_activity",
-      "/profile/legal_form",
-      "/profile/financial_year_end"
+      "/profile/legal_form"
     ],
     "tier3": [
-      "/profile/bank_reference"
+      "/profile/bank_reference",
+      "/profile/given_names",
+      "/profile/family_name",
+      "/profile/registered_name",
+      "/profile/financial_year_end"
     ]
   },
   "profileFollowUp": {

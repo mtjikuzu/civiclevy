@@ -86,104 +86,115 @@ type Address struct {
 	Country    *string `json:"country,omitempty"`
 }
 
-// Contact holds the primary contact channel and language.
+// Contact holds the primary contact channel, language and delivery
+// preferences.
 type Contact struct {
-	Email    *string `json:"email,omitempty"`
-	Phone    *string `json:"phone,omitempty"`
-	Language *string `json:"language,omitempty"`
+	Email                    *string `json:"email,omitempty"`
+	Phone                    *string `json:"phone,omitempty"`
+	Language                 *string `json:"language,omitempty"`
+	Correspondence           *string `json:"correspondence,omitempty"`
+	Postal                   *string `json:"postal,omitempty"`
+	CorrespondencePreference *string `json:"correspondence_preference,omitempty"`
+	PostalPreference         *string `json:"postal_preference,omitempty"`
 }
 
 // Profile is the stored proposed party snapshot. Money fields use the exact
 // decimal type so values survive storage and JSON without floating point.
 type Profile struct {
-	GivenNames           *string         `json:"given_names,omitempty"`
-	FamilyName           *string         `json:"family_name,omitempty"`
-	BirthDate            *string         `json:"birth_date,omitempty"`
-	Nationality          *string         `json:"nationality,omitempty"`
-	RegisteredName       *string         `json:"registered_name,omitempty"`
-	TradingName          *string         `json:"trading_name,omitempty"`
-	LegalForm            *string         `json:"legal_form,omitempty"`
-	IncorporationCountry *string         `json:"incorporation_country,omitempty"`
-	CompanyNumber        *string         `json:"company_number,omitempty"`
-	IncorporationDate    *string         `json:"incorporation_date,omitempty"`
-	ResidenceStatus      *string         `json:"residence_status,omitempty"`
-	ResidenceCountry     *string         `json:"residence_country,omitempty"`
-	Identity             *Identity       `json:"identity,omitempty"`
-	Evidence             *Evidence       `json:"evidence,omitempty"`
-	Addresses            []Address       `json:"addresses,omitempty"`
-	Contact              *Contact        `json:"contact,omitempty"`
-	EconomicActivity     *bool           `json:"economic_activity,omitempty"`
-	PrimarySector        *string         `json:"primary_sector,omitempty"`
-	AnnualTurnover       *domain.Decimal `json:"annual_turnover,omitempty"`
-	EmployeeCount        *int            `json:"employee_count,omitempty"`
-	ImportIntent         *bool           `json:"import_intent,omitempty"`
-	ExportIntent         *bool           `json:"export_intent,omitempty"`
-	ExpectedRefund       *domain.Decimal `json:"expected_refund,omitempty"`
-	DeclaredNetAssets    *domain.Decimal `json:"declared_net_assets,omitempty"`
-	InformalActivity     *bool           `json:"informal_activity,omitempty"`
-	BankReference        *string         `json:"bank_reference,omitempty"`
-	FinancialYearEnd     *string         `json:"financial_year_end,omitempty"`
+	GivenNames               *string         `json:"given_names,omitempty"`
+	FamilyName               *string         `json:"family_name,omitempty"`
+	BirthDate                *string         `json:"birth_date,omitempty"`
+	Nationality              *string         `json:"nationality,omitempty"`
+	RegisteredName           *string         `json:"registered_name,omitempty"`
+	TradingName              *string         `json:"trading_name,omitempty"`
+	LegalForm                *string         `json:"legal_form,omitempty"`
+	IncorporationCountry     *string         `json:"incorporation_country,omitempty"`
+	CompanyNumber            *string         `json:"company_number,omitempty"`
+	IncorporationDate        *string         `json:"incorporation_date,omitempty"`
+	ResidenceStatus          *string         `json:"residence_status,omitempty"`
+	ResidenceCountry         *string         `json:"residence_country,omitempty"`
+	Identity                 *Identity       `json:"identity,omitempty"`
+	Evidence                 *Evidence       `json:"evidence,omitempty"`
+	Addresses                []Address       `json:"addresses,omitempty"`
+	Contact                  *Contact        `json:"contact,omitempty"`
+	EconomicActivity         *bool           `json:"economic_activity,omitempty"`
+	PrimarySector            *string         `json:"primary_sector,omitempty"`
+	AnnualTurnover           *domain.Decimal `json:"annual_turnover,omitempty"`
+	EmployeeCount            *int            `json:"employee_count,omitempty"`
+	ImportIntent             *bool           `json:"import_intent,omitempty"`
+	ExportIntent             *bool           `json:"export_intent,omitempty"`
+	ExpectedRefund           *domain.Decimal `json:"expected_refund,omitempty"`
+	DeclaredNetAssets        *domain.Decimal `json:"declared_net_assets,omitempty"`
+	InformalActivity         *bool           `json:"informal_activity,omitempty"`
+	BankReference            *string         `json:"bank_reference,omitempty"`
+	FinancialYearEnd         *string         `json:"financial_year_end,omitempty"`
+	CorrespondencePreference *string         `json:"correspondence_preference,omitempty"`
+	PostalPreference         *string         `json:"postal_preference,omitempty"`
 }
 
 // profileInput is the JSON request shape before money strings are parsed into
 // exact decimals, so an invalid amount becomes a field issue rather than a
 // malformed-body rejection.
 type profileInput struct {
-	GivenNames           *string   `json:"given_names"`
-	FamilyName           *string   `json:"family_name"`
-	BirthDate            *string   `json:"birth_date"`
-	Nationality          *string   `json:"nationality"`
-	RegisteredName       *string   `json:"registered_name"`
-	TradingName          *string   `json:"trading_name"`
-	LegalForm            *string   `json:"legal_form"`
-	IncorporationCountry *string   `json:"incorporation_country"`
-	CompanyNumber        *string   `json:"company_number"`
-	IncorporationDate    *string   `json:"incorporation_date"`
-	ResidenceStatus      *string   `json:"residence_status"`
-	ResidenceCountry     *string   `json:"residence_country"`
-	Identity             *Identity `json:"identity"`
-	Evidence             *Evidence `json:"evidence"`
-	Addresses            []Address `json:"addresses"`
-	Contact              *Contact  `json:"contact"`
-	EconomicActivity     *bool     `json:"economic_activity"`
-	PrimarySector        *string   `json:"primary_sector"`
-	AnnualTurnover       *string   `json:"annual_turnover"`
-	EmployeeCount        *int      `json:"employee_count"`
-	ImportIntent         *bool     `json:"import_intent"`
-	ExportIntent         *bool     `json:"export_intent"`
-	ExpectedRefund       *string   `json:"expected_refund"`
-	DeclaredNetAssets    *string   `json:"declared_net_assets"`
-	InformalActivity     *bool     `json:"informal_activity"`
-	BankReference        *string   `json:"bank_reference"`
-	FinancialYearEnd     *string   `json:"financial_year_end"`
+	GivenNames               *string   `json:"given_names"`
+	FamilyName               *string   `json:"family_name"`
+	BirthDate                *string   `json:"birth_date"`
+	Nationality              *string   `json:"nationality"`
+	RegisteredName           *string   `json:"registered_name"`
+	TradingName              *string   `json:"trading_name"`
+	LegalForm                *string   `json:"legal_form"`
+	IncorporationCountry     *string   `json:"incorporation_country"`
+	CompanyNumber            *string   `json:"company_number"`
+	IncorporationDate        *string   `json:"incorporation_date"`
+	ResidenceStatus          *string   `json:"residence_status"`
+	ResidenceCountry         *string   `json:"residence_country"`
+	Identity                 *Identity `json:"identity"`
+	Evidence                 *Evidence `json:"evidence"`
+	Addresses                []Address `json:"addresses"`
+	Contact                  *Contact  `json:"contact"`
+	EconomicActivity         *bool     `json:"economic_activity"`
+	PrimarySector            *string   `json:"primary_sector"`
+	AnnualTurnover           *string   `json:"annual_turnover"`
+	EmployeeCount            *int      `json:"employee_count"`
+	ImportIntent             *bool     `json:"import_intent"`
+	ExportIntent             *bool     `json:"export_intent"`
+	ExpectedRefund           *string   `json:"expected_refund"`
+	DeclaredNetAssets        *string   `json:"declared_net_assets"`
+	InformalActivity         *bool     `json:"informal_activity"`
+	BankReference            *string   `json:"bank_reference"`
+	FinancialYearEnd         *string   `json:"financial_year_end"`
+	CorrespondencePreference *string   `json:"correspondence_preference"`
+	PostalPreference         *string   `json:"postal_preference"`
 }
 
 func (in *profileInput) toProfile(pack *countrypack.Pack, out *issueList) Profile {
 	p := Profile{
-		GivenNames:           in.GivenNames,
-		FamilyName:           in.FamilyName,
-		BirthDate:            in.BirthDate,
-		Nationality:          in.Nationality,
-		RegisteredName:       in.RegisteredName,
-		TradingName:          in.TradingName,
-		LegalForm:            in.LegalForm,
-		IncorporationCountry: in.IncorporationCountry,
-		CompanyNumber:        in.CompanyNumber,
-		IncorporationDate:    in.IncorporationDate,
-		ResidenceStatus:      in.ResidenceStatus,
-		ResidenceCountry:     in.ResidenceCountry,
-		Identity:             in.Identity,
-		Evidence:             in.Evidence,
-		Addresses:            in.Addresses,
-		Contact:              in.Contact,
-		EconomicActivity:     in.EconomicActivity,
-		PrimarySector:        in.PrimarySector,
-		EmployeeCount:        in.EmployeeCount,
-		ImportIntent:         in.ImportIntent,
-		ExportIntent:         in.ExportIntent,
-		InformalActivity:     in.InformalActivity,
-		BankReference:        in.BankReference,
-		FinancialYearEnd:     in.FinancialYearEnd,
+		GivenNames:               in.GivenNames,
+		FamilyName:               in.FamilyName,
+		BirthDate:                in.BirthDate,
+		Nationality:              in.Nationality,
+		RegisteredName:           in.RegisteredName,
+		TradingName:              in.TradingName,
+		LegalForm:                in.LegalForm,
+		IncorporationCountry:     in.IncorporationCountry,
+		CompanyNumber:            in.CompanyNumber,
+		IncorporationDate:        in.IncorporationDate,
+		ResidenceStatus:          in.ResidenceStatus,
+		ResidenceCountry:         in.ResidenceCountry,
+		Identity:                 in.Identity,
+		Evidence:                 in.Evidence,
+		Addresses:                in.Addresses,
+		Contact:                  in.Contact,
+		EconomicActivity:         in.EconomicActivity,
+		PrimarySector:            in.PrimarySector,
+		EmployeeCount:            in.EmployeeCount,
+		ImportIntent:             in.ImportIntent,
+		ExportIntent:             in.ExportIntent,
+		InformalActivity:         in.InformalActivity,
+		BankReference:            in.BankReference,
+		FinancialYearEnd:         in.FinancialYearEnd,
+		CorrespondencePreference: in.CorrespondencePreference,
+		PostalPreference:         in.PostalPreference,
 	}
 	p.AnnualTurnover = parseMoneyInput(in.AnnualTurnover, "/profile/annual_turnover", pack.FractionalDigits, out)
 	p.ExpectedRefund = parseMoneyInput(in.ExpectedRefund, "/profile/expected_refund", pack.FractionalDigits, out)
@@ -244,6 +255,7 @@ func validateProfile(kind, purpose string, p *Profile, pack *countrypack.Pack, n
 	validateEvidence(p, pack, out)
 	validateAddresses(p, pack, out)
 	validateContact(p, pack, out)
+	validatePreferenceFields(p, out)
 	validateFinancialYearEnd(p, out)
 	validateEconomic(p, kind, purpose, pack, out)
 }

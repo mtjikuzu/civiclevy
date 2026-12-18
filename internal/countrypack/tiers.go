@@ -22,6 +22,12 @@ func DefaultProfileChangeTiers() ProfileChangeTiers {
 			"/profile/contact/phone",
 			"/profile/contact/email",
 			"/profile/contact/language",
+			"/profile/contact/correspondence",
+			"/profile/contact/postal",
+			"/profile/contact/correspondence_preference",
+			"/profile/contact/postal_preference",
+			"/profile/correspondence_preference",
+			"/profile/postal_preference",
 		},
 		Tier2: []string{
 			"/profile/addresses",
@@ -35,10 +41,13 @@ func DefaultProfileChangeTiers() ProfileChangeTiers {
 			"/profile/declared_net_assets",
 			"/profile/informal_activity",
 			"/profile/legal_form",
-			"/profile/financial_year_end",
 		},
 		Tier3: []string{
 			"/profile/bank_reference",
+			"/profile/given_names",
+			"/profile/family_name",
+			"/profile/registered_name",
+			"/profile/financial_year_end",
 		},
 	}
 }

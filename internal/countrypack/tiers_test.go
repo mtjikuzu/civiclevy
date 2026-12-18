@@ -19,6 +19,28 @@ func TestProfileChangeTiersClassifyAndAggregate(t *testing.T) {
 	if got := pack.ChangeTierForField("/profile/bank_reference"); got != ChangeTierHigh {
 		t.Fatalf("bank tier = %d, want 3", got)
 	}
+	for _, path := range []string{
+		"/profile/contact/postal_preference",
+		"/profile/contact/correspondence_preference",
+		"/profile/contact/postal",
+		"/profile/contact/correspondence",
+		"/profile/postal_preference",
+		"/profile/correspondence_preference",
+	} {
+		if got := pack.ChangeTierForField(path); got != ChangeTierLow {
+			t.Fatalf("%s tier = %d, want 1", path, got)
+		}
+	}
+	for _, path := range []string{
+		"/profile/given_names",
+		"/profile/family_name",
+		"/profile/registered_name",
+		"/profile/financial_year_end",
+	} {
+		if got := pack.ChangeTierForField(path); got != ChangeTierHigh {
+			t.Fatalf("%s tier = %d, want 3", path, got)
+		}
+	}
 	if got := pack.ChangeTierForField("/profile/not_classified"); got != ChangeTierHigh {
 		t.Fatalf("unclassified tier = %d, want fail-safe 3", got)
 	}
@@ -47,6 +69,12 @@ func TestProfileChangeTiersFallbackAndCustomPack(t *testing.T) {
 	pack.ProfileChangeTiers = ProfileChangeTiers{}
 	if got := pack.ChangeTierForField("/profile/contact/email"); got != ChangeTierLow {
 		t.Fatalf("fallback email tier = %d, want 1", got)
+	}
+	if got := pack.ChangeTierForField("/profile/financial_year_end"); got != ChangeTierHigh {
+		t.Fatalf("fallback year end tier = %d, want 3", got)
+	}
+	if got := pack.ChangeTierForField("/profile/given_names"); got != ChangeTierHigh {
+		t.Fatalf("fallback legal name tier = %d, want 3", got)
 	}
 	pack.ProfileChangeTiers = ProfileChangeTiers{Tier1: []string{"/profile/bank_reference"}}
 	if got := pack.ChangeTierForField("/profile/bank_reference"); got != ChangeTierLow {
