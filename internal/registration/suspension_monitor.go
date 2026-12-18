@@ -29,22 +29,29 @@ const (
 	suspensionReminderReason      = "suspension_reminder"
 )
 
+func positiveDays(value, fallback int) int {
+	if value > 0 {
+		return value
+	}
+	return fallback
+}
+
 // suspensionReminderDays returns the pack reminder delay, defaulting to the
 // reference pack value when a custom pack leaves it unset.
 func (s *Service) suspensionReminderDays() int {
-	if s.pack != nil && s.pack.Scheduling.SuspensionReminderDays > 0 {
-		return s.pack.Scheduling.SuspensionReminderDays
+	if s.pack == nil {
+		return defaultSuspensionReminderDays
 	}
-	return defaultSuspensionReminderDays
+	return positiveDays(s.pack.Scheduling.SuspensionReminderDays, defaultSuspensionReminderDays)
 }
 
 // suspensionCancelDays returns the pack cancellation delay, defaulting to the
 // reference pack value when a custom pack leaves it unset.
 func (s *Service) suspensionCancelDays() int {
-	if s.pack != nil && s.pack.Scheduling.SuspensionCancelDays > 0 {
-		return s.pack.Scheduling.SuspensionCancelDays
+	if s.pack == nil {
+		return defaultSuspensionCancelDays
 	}
-	return defaultSuspensionCancelDays
+	return positiveDays(s.pack.Scheduling.SuspensionCancelDays, defaultSuspensionCancelDays)
 }
 
 func addCalendarDays(day string, days int) (string, error) {
@@ -140,17 +147,17 @@ func markStatusRequestReminded(ctx context.Context, db store.DBTX, reference str
 	return tag.RowsAffected() == 1, nil
 }
 
-func closeStatusRequestMonitorSatisfied(ctx context.Context, db store.DBTX, reference string, now time.Time) (bool, error) {
-	tag, err := db.Exec(ctx,
+func closeStatusRequestMonitorSatisfied(ctx context.Context, db store.DBTX, reference string, now time.Time) error {
+	_, err := db.Exec(ctx,
 		`UPDATE type_registration_status_request
 		 SET monitor_state = $2, monitor_closed_at = $3, updated_at = $3
 		 WHERE reference = $1 AND decision_state = 'pending' AND monitor_closed_at IS NULL`,
 		reference, MonitorStateSatisfied, now,
 	)
 	if err != nil {
-		return false, fmt.Errorf("close satisfied suspension monitor: %w", err)
+		return fmt.Errorf("close satisfied suspension monitor: %w", err)
 	}
-	return tag.RowsAffected() == 1, nil
+	return nil
 }
 
 func cancelStatusRequestMonitor(ctx context.Context, db store.DBTX, reference string,
@@ -174,9 +181,11 @@ func suspensionProposedDate(req TypeStatusRequest, day string) string {
 	if validDay(req.EventDate) {
 		return req.EventDate
 	}
-	created := req.CreatedAt.UTC().Format("2006-01-02")
-	if validDay(created) {
-		return created
+	if !req.CreatedAt.IsZero() {
+		created := req.CreatedAt.UTC().Format("2006-01-02")
+		if validDay(created) {
+			return created
+		}
 	}
 	return day
 }
@@ -227,8 +236,7 @@ func (s *Service) monitorSuspensionRequestTx(ctx context.Context, tx pgx.Tx, act
 		return err
 	}
 	if len(outstanding) == 0 {
-		_, err := closeStatusRequestMonitorSatisfied(ctx, tx, statusReq.Reference, now)
-		return err
+		return closeStatusRequestMonitorSatisfied(ctx, tx, statusReq.Reference, now)
 	}
 	reminderDue := statusReq.ReminderDueDate != "" && statusReq.ReminderDueDate <= day && statusReq.ReminderSentAt == nil
 	cancelDue := statusReq.CancelDueDate != "" && statusReq.CancelDueDate <= day && statusReq.CancellationSentAt == nil
@@ -245,6 +253,30 @@ func (s *Service) monitorSuspensionRequestTx(ctx context.Context, tx pgx.Tx, act
 	return nil
 }
 
+func (s *Service) appendSuspensionOwnerNoticeTx(ctx context.Context, tx pgx.Tx,
+	statusReq *TypeStatusRequest, reg TypeRegistration, partyInfo partyRecord,
+	outstanding []OutstandingReturn, kind string, changed []string, previous, next, reason string,
+	actor domain.PrincipalID, requestID string, now time.Time) error {
+	_, err := outbox.AppendOwnerNotice(ctx, tx, outbox.OwnerNotice{
+		Request:            statusReq.Reference,
+		Registration:       reg.Reference,
+		Owner:              partyInfo.Owner,
+		TaxType:            reg.Type,
+		Kind:               kind,
+		OutstandingPeriods: outstandingPeriodLabels(outstanding),
+		ChangedFields:      changed,
+		PreviousState:      previous,
+		NextState:          next,
+		Revision:           1,
+		Reason:             reason,
+		Actor:              string(actor),
+		Office:             officeOr(partyInfo.Office, fallbackOffice),
+		RequestID:          requestID,
+		Time:               now,
+	})
+	return err
+}
+
 func (s *Service) remindSuspensionRequestTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
 	requestID string, now time.Time, statusReq *TypeStatusRequest, reg TypeRegistration,
 	partyInfo partyRecord, outstanding []OutstandingReturn, result *DueWorkResult) error {
@@ -255,23 +287,10 @@ func (s *Service) remindSuspensionRequestTx(ctx context.Context, tx pgx.Tx, acto
 	if !updated {
 		return nil
 	}
-	if _, err := outbox.AppendOwnerNotice(ctx, tx, outbox.OwnerNotice{
-		Request:            statusReq.Reference,
-		Registration:       reg.Reference,
-		Owner:              partyInfo.Owner,
-		TaxType:            reg.Type,
-		Kind:               outbox.ActionSuspensionReminder,
-		OutstandingPeriods: outstandingPeriodLabels(outstanding),
-		ChangedFields:      []string{"reminder_sent_at", "monitor_state"},
-		PreviousState:      TypeStatusRequestPending,
-		NextState:          TypeStatusRequestPending,
-		Revision:           1,
-		Reason:             suspensionReminderReason,
-		Actor:              string(actor.ID),
-		Office:             officeOr(partyInfo.Office, fallbackOffice),
-		RequestID:          requestID,
-		Time:               now,
-	}); err != nil {
+	if err := s.appendSuspensionOwnerNoticeTx(ctx, tx, statusReq, reg, partyInfo, outstanding,
+		outbox.ActionSuspensionReminder, []string{"reminder_sent_at", "monitor_state"},
+		TypeStatusRequestPending, TypeStatusRequestPending, suspensionReminderReason,
+		actor.ID, requestID, now); err != nil {
 		return err
 	}
 	if err := s.writeHistory(ctx, tx, reg.Reference, reg.Revision, ActionTypeStatusReminderSent,
@@ -295,23 +314,10 @@ func (s *Service) cancelSuspensionRequestTx(ctx context.Context, tx pgx.Tx, acto
 	if !updated {
 		return nil
 	}
-	if _, err := outbox.AppendOwnerNotice(ctx, tx, outbox.OwnerNotice{
-		Request:            statusReq.Reference,
-		Registration:       reg.Reference,
-		Owner:              partyInfo.Owner,
-		TaxType:            reg.Type,
-		Kind:               outbox.ActionSuspensionCancelled,
-		OutstandingPeriods: outstandingPeriodLabels(outstanding),
-		ChangedFields:      []string{fieldDecisionState, "cancellation_sent_at", "monitor_state"},
-		PreviousState:      TypeStatusRequestPending,
-		NextState:          TypeStatusRequestCancelled,
-		Revision:           1,
-		Reason:             suspensionCancellationReason,
-		Actor:              string(actor.ID),
-		Office:             officeOr(partyInfo.Office, fallbackOffice),
-		RequestID:          requestID,
-		Time:               now,
-	}); err != nil {
+	if err := s.appendSuspensionOwnerNoticeTx(ctx, tx, statusReq, reg, partyInfo, outstanding,
+		outbox.ActionSuspensionCancelled, []string{fieldDecisionState, "cancellation_sent_at", "monitor_state"},
+		TypeStatusRequestPending, TypeStatusRequestCancelled, suspensionCancellationReason,
+		actor.ID, requestID, now); err != nil {
 		return err
 	}
 	if err := s.writeHistory(ctx, tx, reg.Reference, reg.Revision, ActionTypeStatusCancelled,

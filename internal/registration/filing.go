@@ -1,9 +1,10 @@
 package registration
 
 import (
+	"cmp"
 	"context"
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -97,40 +98,27 @@ func (f *LocalFilingSimulation) OutstandingReturns(_ context.Context, query Fili
 		return nil, fmt.Errorf("filing query through date %q is invalid", query.Through)
 	}
 	entries := f.returns[filingKey(query.Taxpayer, query.TaxType)]
-	out := make([]OutstandingReturn, 0, len(entries))
+	items := make([]OutstandingReturn, 0, len(entries))
 	for _, entry := range entries {
-		if entry.fulfilled {
-			continue
+		if !entry.fulfilled {
+			items = append(items, entry.OutstandingReturn)
 		}
-		if !validDay(entry.DueDate) {
-			return nil, fmt.Errorf("filing return %q has invalid due date %q", entry.Obligation, entry.DueDate)
-		}
-		if entry.DueDate > query.Through {
-			continue
-		}
-		out = append(out, entry.OutstandingReturn)
 	}
-	sortOutstandingReturns(out)
-	return out, nil
+	return outstandingThrough(items, query.Through)
 }
 
 func sortOutstandingReturns(items []OutstandingReturn) {
-	sort.Slice(items, func(i, j int) bool {
-		if items[i].DueDate != items[j].DueDate {
-			return items[i].DueDate < items[j].DueDate
-		}
-		if items[i].PeriodStart != items[j].PeriodStart {
-			return items[i].PeriodStart < items[j].PeriodStart
-		}
-		if items[i].PeriodEnd != items[j].PeriodEnd {
-			return items[i].PeriodEnd < items[j].PeriodEnd
-		}
-		return items[i].Obligation < items[j].Obligation
+	slices.SortFunc(items, func(a, b OutstandingReturn) int {
+		return cmp.Or(
+			strings.Compare(a.DueDate, b.DueDate),
+			strings.Compare(a.PeriodStart, b.PeriodStart),
+			strings.Compare(a.PeriodEnd, b.PeriodEnd),
+			strings.Compare(a.Obligation, b.Obligation),
+		)
 	})
 }
 
-func filterOutstandingThrough(items []OutstandingReturn, through string) ([]OutstandingReturn, error) {
-	items = trimOutstandingReturns(items)
+func outstandingThrough(items []OutstandingReturn, through string) ([]OutstandingReturn, error) {
 	out := make([]OutstandingReturn, 0, len(items))
 	for _, item := range items {
 		if !validDay(item.DueDate) {
@@ -142,6 +130,10 @@ func filterOutstandingThrough(items []OutstandingReturn, through string) ([]Outs
 	}
 	sortOutstandingReturns(out)
 	return out, nil
+}
+
+func filterOutstandingThrough(items []OutstandingReturn, through string) ([]OutstandingReturn, error) {
+	return outstandingThrough(trimOutstandingReturns(items), through)
 }
 
 func outstandingPeriodLabels(items []OutstandingReturn) []string {

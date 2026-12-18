@@ -1,12 +1,18 @@
 package registration
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 )
 
@@ -344,5 +350,271 @@ func TestE3aConcurrentDailyRunsDoNotDuplicateNotifications(t *testing.T) {
 	}
 	if got := scalarString(t, s.store, `SELECT state FROM type_registration WHERE reference = $1`, vat.Reference); got != TypeRegistrationStateActive {
 		t.Fatalf("registration type state after concurrent cancellation = %q, want active", got)
+	}
+}
+
+type e3aFailingFiling struct {
+	err error
+}
+
+func (f e3aFailingFiling) OutstandingReturns(context.Context, FilingQuery) ([]OutstandingReturn, error) {
+	return nil, f.err
+}
+
+type e3aScanner struct {
+	returns []byte
+}
+
+func (s e3aScanner) Scan(dest ...any) error {
+	for i := range dest {
+		value := reflect.ValueOf(dest[i])
+		if !value.IsValid() || value.Kind() != reflect.Pointer {
+			continue
+		}
+		if i == 13 {
+			if target, ok := dest[i].(*[]byte); ok {
+				*target = append([]byte(nil), s.returns...)
+				continue
+			}
+		}
+		value.Elem().Set(reflect.Zero(value.Type().Elem()))
+	}
+	return nil
+}
+
+func TestE3aFilingSimulationBoundarySortingAndErrors(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	sim := &LocalFilingSimulation{}
+	sim.SeedReturn("tax", "vat", e3aReturn("z", "2026-11-01", "2026-11-30", "2026-12-10"))
+	sim.SeedReturn("tax", "vat", e3aReturn("a", "2026-11-01", "2026-11-30", "2026-12-10"))
+	sim.SeedReturn("tax", "vat", e3aReturn("b", "2026-10-01", "2026-10-31", "2026-12-10"))
+	sim.SeedReturn("tax", "vat", e3aReturn("c", "2026-10-01", "2026-10-20", "2026-12-10"))
+	sim.SeedReturn("tax", "vat", e3aReturn("d", "2026-10-01", "2026-10-20", "2026-12-11"))
+
+	items, err := sim.OutstandingReturns(ctx, FilingQuery{Taxpayer: "tax", TaxType: "vat", Through: "2026-12-10"})
+	if err != nil {
+		t.Fatalf("OutstandingReturns: %v", err)
+	}
+	wantOrder := []string{"c", "b", "a", "z"}
+	if len(items) != len(wantOrder) {
+		t.Fatalf("outstanding items = %+v, want %v", items, wantOrder)
+	}
+	for i, obligation := range wantOrder {
+		if items[i].Obligation != obligation {
+			t.Fatalf("ordered obligations = %+v, want %v", items, wantOrder)
+		}
+	}
+	sim.MarkFiled("tax", "vat", "a")
+	items, err = sim.OutstandingReturns(ctx, FilingQuery{Taxpayer: "tax", TaxType: "vat", Through: "2026-12-10"})
+	if err != nil || len(items) != 3 {
+		t.Fatalf("filed return still outstanding: %+v, %v", items, err)
+	}
+	if _, err := sim.OutstandingReturns(ctx, FilingQuery{Taxpayer: "tax", TaxType: "vat", Through: "bad-day"}); err == nil {
+		t.Fatal("invalid through date = nil error, want error")
+	}
+	sim.SeedReturn("bad", "vat", e3aReturn("bad", "2026-11-01", "2026-11-30", "bad-day"))
+	if _, err := sim.OutstandingReturns(ctx, FilingQuery{Taxpayer: "bad", TaxType: "vat", Through: "2026-12-10"}); err == nil {
+		t.Fatal("invalid return due date = nil error, want error")
+	}
+	if _, err := filterOutstandingThrough([]OutstandingReturn{e3aReturn("bad", "", "", "bad-day")}, "2026-12-10"); err == nil {
+		t.Fatal("filter invalid due date = nil error, want error")
+	}
+	if trimmed := trimOutstandingReturns(nil); trimmed == nil || len(trimmed) != 0 {
+		t.Fatalf("trim nil returns = %#v, want empty non-nil", trimmed)
+	}
+	if labels := outstandingPeriodLabels([]OutstandingReturn{{PeriodStart: "a", PeriodEnd: "b"}}); len(labels) != 1 || labels[0] != "a/b" {
+		t.Fatalf("period labels without obligation = %v, want [a/b]", labels)
+	}
+	emptySvc := &Service{}
+	if got, err := emptySvc.loadOutstandingReturns(ctx, "tax", "tin", "vat", "2026-12-10"); err != nil || len(got) != 0 {
+		t.Fatalf("load with nil filing = %+v, %v; want empty nil error", got, err)
+	}
+	failingSvc := &Service{filing: e3aFailingFiling{err: errors.New("filing down")}}
+	if _, err := failingSvc.loadOutstandingReturns(ctx, "tax", "tin", "vat", "2026-12-10"); err == nil {
+		t.Fatal("load with failing filing = nil error, want error")
+	}
+}
+
+func TestE3aMonitorFallbackHelpersAndStoreEdges(t *testing.T) {
+	t.Parallel()
+	var svc Service
+	if svc.suspensionReminderDays() != 7 || svc.suspensionCancelDays() != 15 {
+		t.Fatalf("nil pack timer defaults = %d/%d, want 7/15", svc.suspensionReminderDays(), svc.suspensionCancelDays())
+	}
+	svc.pack = &countrypack.Pack{}
+	if svc.suspensionReminderDays() != 7 || svc.suspensionCancelDays() != 15 {
+		t.Fatalf("zero pack timer defaults = %d/%d, want 7/15", svc.suspensionReminderDays(), svc.suspensionCancelDays())
+	}
+	svc.pack = &countrypack.Pack{Scheduling: countrypack.Scheduling{SuspensionReminderDays: 3, SuspensionCancelDays: 9}}
+	if svc.suspensionReminderDays() != 3 || svc.suspensionCancelDays() != 9 {
+		t.Fatalf("configured timer days = %d/%d, want 3/9", svc.suspensionReminderDays(), svc.suspensionCancelDays())
+	}
+	if _, err := addCalendarDays("bad-day", 7); err == nil {
+		t.Fatal("bad calendar day = nil error, want error")
+	}
+	if got := suspensionProposedDate(TypeStatusRequest{EventDate: "2026-12-15"}, "2026-12-20"); got != "2026-12-15" {
+		t.Fatalf("proposed date from event date = %q", got)
+	}
+	if got := suspensionProposedDate(TypeStatusRequest{EventDate: "bad", CreatedAt: fixedInstant}, "2026-12-20"); got != "2026-12-15" {
+		t.Fatalf("proposed date from created at = %q", got)
+	}
+	if got := suspensionProposedDate(TypeStatusRequest{EventDate: "bad"}, "2026-12-20"); got != "2026-12-20" {
+		t.Fatalf("proposed date fallback = %q", got)
+	}
+
+	if _, err := scanTypeStatusRequest(e3aScanner{returns: []byte("{")}); err == nil {
+		t.Fatal("scan invalid outstanding returns = nil error, want error")
+	}
+	scanned, err := scanTypeStatusRequest(e3aScanner{returns: []byte("null")})
+	if err != nil || scanned.OutstandingReturns == nil || len(scanned.OutstandingReturns) != 0 {
+		t.Fatalf("scan null outstanding returns = %+v, %v; want empty non-nil", scanned.OutstandingReturns, err)
+	}
+
+	s := newTestServer(t)
+	ctx := t.Context()
+	if _, err := loadDueSuspensionMonitorRows(ctx, s.store, "bad-day"); err == nil {
+		t.Fatal("load due monitor rows bad day = nil error, want error")
+	}
+	base := TypeStatusRequest{
+		Reference: "status-bad-dates", Registration: "missing", TargetRevision: 1,
+		PreviousState: TypeRegistrationStateActive, ProposedState: TypeStatusProposalSuspended,
+		Reason: "reason", Maker: "maker", DecisionState: TypeStatusRequestPending,
+		CreatedAt: fixedInstant, UpdatedAt: fixedInstant,
+	}
+	badReminder := base
+	badReminder.ReminderDueDate = "bad-day"
+	if err := insertTypeStatusRequest(ctx, s.store, badReminder); err == nil {
+		t.Fatal("insert bad reminder date = nil error, want error")
+	}
+	badCancel := base
+	badCancel.CancelDueDate = "bad-day"
+	if err := insertTypeStatusRequest(ctx, s.store, badCancel); err == nil {
+		t.Fatal("insert bad cancel date = nil error, want error")
+	}
+	err = s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if _, _, _, _, err := loadSuspensionMonitorTarget(ctx, tx, &TypeStatusRequest{Registration: "missing"}); err != nil {
+			return err
+		}
+		if err := s.svc.monitorSuspensionRequestTx(ctx, tx, ScheduledServicePrincipal(), "req-missing",
+			"2026-12-15", fixedInstant, &TypeStatusRequest{Registration: "missing"}, &DueWorkResult{}); err != nil {
+			return err
+		}
+		return s.svc.monitorSuspensionRequestsTx(ctx, tx, ScheduledServicePrincipal(), "req-bad-day",
+			"bad-day", fixedInstant, &DueWorkResult{})
+	})
+	if err == nil {
+		t.Fatal("monitor with bad day = nil error, want error")
+	}
+	s.store.Close()
+	if _, err := loadDueSuspensionMonitorRows(ctx, s.store, "2026-12-15"); err == nil {
+		t.Fatal("load due monitor rows on closed store = nil error, want error")
+	}
+	if _, err := markStatusRequestReminded(ctx, s.store, "missing", fixedInstant); err == nil {
+		t.Fatal("mark reminded on closed store = nil error, want error")
+	}
+	if err := closeStatusRequestMonitorSatisfied(ctx, s.store, "missing", fixedInstant); err == nil {
+		t.Fatal("close satisfied on closed store = nil error, want error")
+	}
+	if _, err := cancelStatusRequestMonitor(ctx, s.store, "missing", "actor", "reason", fixedInstant); err == nil {
+		t.Fatal("cancel monitor on closed store = nil error, want error")
+	}
+}
+
+func TestE3aSuspensionFilingFailurePropagates(t *testing.T) {
+	t.Parallel()
+	today := fixedInstant.Format("2006-01-02")
+	failing := e3aFailingFiling{err: errors.New("filing unavailable")}
+	s := newTestServerWith(t, WithFilingSimulation(failing))
+	app, vat := e3aActiveVAT(t, s, "000000507", "Tami", "Tower")
+	rec := s.request(t, tokenMakerA, http.MethodPost, typeStatusRequestsPath(app.Taxpayer.TIN, vat.Reference),
+		proposeStatusBody(t, 1, TypeStatusProposalSuspended, "filing outage", map[string]any{"event_date": today}), "")
+	assertStatus(t, rec, http.StatusInternalServerError)
+
+	sim := NewLocalFilingSimulation()
+	s2 := newTestServerWith(t, WithFilingSimulation(sim))
+	clk := useMutableClock(t, s2)
+	app2, vat2 := e3aActiveVAT(t, s2, "000000508", "Umi", "Union")
+	sim.SeedReturn(app2.TaxpayerRef, "vat", e3aReturn("vat-outage", "2026-11-01", "2026-11-30", today))
+	statusReq := e3aProposeSuspension(t, s2, app2.Taxpayer.TIN, vat2.Reference, today)
+	s2.svc.filing = failing
+	clk.Set(fixedInstant.AddDate(0, 0, 7))
+	if _, err := s2.svc.RunDailyWork(t.Context(), ScheduledServicePrincipal(), "req-e3a-filing-outage"); err == nil {
+		t.Fatal("daily run with filing outage = nil error, want error")
+	}
+	if got := e3aOutboxNoticeCount(t, s2, statusReq.Reference, outbox.ActionSuspensionReminder); got != 0 {
+		t.Fatalf("reminder notices after filing outage = %d, want 0", got)
+	}
+}
+
+func TestE3aSuspensionMonitorFailuresRollbackAndRetry(t *testing.T) {
+	t.Parallel()
+	sim := NewLocalFilingSimulation()
+	s := newTestServerWith(t, WithFilingSimulation(sim))
+	clk := useMutableClock(t, s)
+	app, vat := e3aActiveVAT(t, s, "000000509", "Vito", "Vine")
+	today := fixedInstant.Format("2006-01-02")
+	day := func(offset int) time.Time { return fixedInstant.AddDate(0, 0, offset) }
+	sim.SeedReturn(app.TaxpayerRef, "vat", e3aReturn("vat-retry", "2026-11-01", "2026-11-30", today))
+	statusReq := e3aProposeSuspension(t, s, app.Taxpayer.TIN, vat.Reference, today)
+
+	execR7bSQL(t, s, `CREATE FUNCTION fail_e3a_reminder_outbox() RETURNS trigger LANGUAGE plpgsql AS $$
+	BEGIN
+		IF NEW.event_type = 'io.civiclevy.registry.suspension_reminder' THEN RAISE EXCEPTION 'forced reminder outbox failure'; END IF;
+		RETURN NEW;
+	END; $$`)
+	execR7bSQL(t, s, `CREATE TRIGGER fail_e3a_reminder_outbox BEFORE INSERT ON domain_events_outbox
+		FOR EACH ROW EXECUTE FUNCTION fail_e3a_reminder_outbox()`)
+	clk.Set(day(7))
+	if _, err := s.svc.RunDailyWork(t.Context(), ScheduledServicePrincipal(), "req-e3a-reminder-outbox-fail"); err == nil {
+		t.Fatal("daily run with failing reminder outbox = nil error, want error")
+	}
+	dropTrigger(t, s, "fail_e3a_reminder_outbox", "domain_events_outbox")
+	if got := e3aOutboxNoticeCount(t, s, statusReq.Reference, outbox.ActionSuspensionReminder); got != 0 {
+		t.Fatalf("reminder notices after failed outbox = %d, want 0", got)
+	}
+
+	withTriggerFailure(t, s, "fail_e3a_reminder_history", "history_record", ActionTypeStatusReminderSent, func() {
+		if _, err := s.svc.RunDailyWork(t.Context(), ScheduledServicePrincipal(), "req-e3a-reminder-history-fail"); err == nil {
+			t.Fatal("daily run with failing reminder history = nil error, want error")
+		}
+	})
+	e3aRunDaily(t, s.svc, "req-e3a-reminder-retry")
+	if got := e3aOutboxNoticeCount(t, s, statusReq.Reference, outbox.ActionSuspensionReminder); got != 1 {
+		t.Fatalf("reminder notices after retry = %d, want 1", got)
+	}
+
+	clk.Set(day(15))
+	execR7bSQL(t, s, `CREATE FUNCTION fail_e3a_cancel_outbox() RETURNS trigger LANGUAGE plpgsql AS $$
+	BEGIN
+		IF NEW.event_type = 'io.civiclevy.registry.suspension_request_cancelled' THEN RAISE EXCEPTION 'forced cancel outbox failure'; END IF;
+		RETURN NEW;
+	END; $$`)
+	execR7bSQL(t, s, `CREATE TRIGGER fail_e3a_cancel_outbox BEFORE INSERT ON domain_events_outbox
+		FOR EACH ROW EXECUTE FUNCTION fail_e3a_cancel_outbox()`)
+	if _, err := s.svc.RunDailyWork(t.Context(), ScheduledServicePrincipal(), "req-e3a-cancel-outbox-fail"); err == nil {
+		t.Fatal("daily run with failing cancel outbox = nil error, want error")
+	}
+	dropTrigger(t, s, "fail_e3a_cancel_outbox", "domain_events_outbox")
+
+	withTriggerFailure(t, s, "fail_e3a_cancel_history", "history_record", ActionTypeStatusCancelled, func() {
+		if _, err := s.svc.RunDailyWork(t.Context(), ScheduledServicePrincipal(), "req-e3a-cancel-history-fail"); err == nil {
+			t.Fatal("daily run with failing cancel history = nil error, want error")
+		}
+	})
+	withTriggerFailure(t, s, "fail_e3a_cancel_decision", "type_registration_decision", DecisionStatusCancelled, func() {
+		if _, err := s.svc.RunDailyWork(t.Context(), ScheduledServicePrincipal(), "req-e3a-cancel-decision-fail"); err == nil {
+			t.Fatal("daily run with failing cancel decision = nil error, want error")
+		}
+	})
+	if got := scalarString(t, s.store, `SELECT decision_state FROM type_registration_status_request WHERE reference = $1`, statusReq.Reference); got != TypeStatusRequestPending {
+		t.Fatalf("request state after failed cancellations = %q, want pending", got)
+	}
+	e3aRunDaily(t, s.svc, "req-e3a-cancel-retry")
+	if got := e3aOutboxNoticeCount(t, s, statusReq.Reference, outbox.ActionSuspensionCancelled); got != 1 {
+		t.Fatalf("cancellation notices after retry = %d, want 1", got)
+	}
+	if got := scalarString(t, s.store, `SELECT state FROM type_registration WHERE reference = $1`, vat.Reference); got != TypeRegistrationStateActive {
+		t.Fatalf("registration type state after retried cancellation = %q, want active", got)
 	}
 }
