@@ -122,6 +122,14 @@ type Contact struct {
 	Phone               PhoneSpec `json:"phone"`
 }
 
+// ProfileChangeTiers classifies editable profile field paths into verification
+// tiers. Paths match an exact change or a descendant change.
+type ProfileChangeTiers struct {
+	Tier1 []string `json:"tier1"`
+	Tier2 []string `json:"tier2"`
+	Tier3 []string `json:"tier3"`
+}
+
 // TIN describes the permanent identifier format and check algorithm.
 type TIN struct {
 	SerialDigits int    `json:"serialDigits"`

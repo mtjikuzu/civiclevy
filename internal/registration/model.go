@@ -280,6 +280,7 @@ type Application struct {
 	Decisions          []Decision                `json:"decisions,omitempty"`
 	Candidates         []duplicate.Candidate     `json:"candidates,omitempty"`
 	TypeRegistrations  []TypeRegistration        `json:"type_registrations,omitempty"`
+	TierRouting        *TierRouting              `json:"tier_routing,omitempty"`
 }
 
 // Decision is one immutable registration decision record.
@@ -360,10 +361,14 @@ type SegmentationView struct {
 	History         []SegmentationRecord `json:"history"`
 }
 
-// SubmitRequest carries the expected revision of a submission.
+// SubmitRequest carries the expected revision of a submission and the
+// verification material required by a profile amendment's effective tier.
 type SubmitRequest struct {
-	PassReason string `json:"pass_reason,omitempty"`
-	Revision   *int   `json:"revision"`
+	PassReason         string   `json:"pass_reason,omitempty"`
+	Revision           *int     `json:"revision"`
+	OneTimeCode        string   `json:"one_time_code,omitempty"`
+	StepUpProof        string   `json:"step_up_proof,omitempty"`
+	EvidenceReferences []string `json:"evidence_references,omitempty"`
 }
 
 // ReasonRequest carries the expected revision and a required reason.

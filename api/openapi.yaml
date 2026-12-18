@@ -3915,6 +3915,26 @@ components:
         decisions: { type: array, items: { $ref: '#/components/schemas/Decision' } }
         candidates: { type: array, items: { $ref: '#/components/schemas/Candidate' } }
         type_registrations: { type: array, items: { $ref: '#/components/schemas/TypeRegistration' } }
+        tier_routing: { $ref: '#/components/schemas/TierRouting' }
+    TierRouting:
+      type: object
+      required: [reference, tier, rule, driver_fields, field_tiers, pack_version, one_time_verified, registry_check_outcome, step_up_reference, evidence_references, bank_details_changed, refunds_held, routed_at]
+      properties:
+        reference: { type: string }
+        tier: { type: integer, minimum: 0, maximum: 3 }
+        rule: { type: string }
+        driver_fields: { type: array, items: { type: string } }
+        field_tiers:
+          type: object
+          additionalProperties: { type: integer, minimum: 1, maximum: 3 }
+        pack_version: { type: string }
+        one_time_verified: { type: boolean }
+        registry_check_outcome: { type: string }
+        step_up_reference: { type: string }
+        evidence_references: { type: array, items: { type: string } }
+        bank_details_changed: { type: boolean }
+        refunds_held: { type: integer, minimum: 0 }
+        routed_at: { type: string, format: date-time }
     ChangeSetReview:
       type: object
       required: [request, change_set, from_revision, to_revision, changes]
@@ -4290,6 +4310,9 @@ components:
       properties:
         pass_reason: { type: string, enum: [non_resident, occasional_trade], description: Only allowed for a light application. }
         revision: { type: integer, minimum: 1 }
+        one_time_code: { type: string, description: One-time code verified by the owner for a Tier 1 profile amendment. }
+        step_up_proof: { type: string, description: Step-up authentication proof for a Tier 3 profile amendment. }
+        evidence_references: { type: array, items: { type: string }, description: Supporting evidence references for a Tier 3 profile amendment. }
     ReasonRequest:
       type: object
       required: [revision, reason]

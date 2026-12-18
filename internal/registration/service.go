@@ -112,6 +112,26 @@ func WithProtectedKey(material []byte) Option {
 	}
 }
 
+// WithOneTimeCodeVerifier replaces the local one-time-code stub used for
+// Tier 1 self-service amendments.
+func WithOneTimeCodeVerifier(verifier OneTimeCodeVerifier) Option {
+	return func(s *Service) {
+		if verifier != nil {
+			s.oneTimeCode = verifier
+		}
+	}
+}
+
+// WithStepUpVerifier replaces the local step-up authentication stub used for
+// Tier 3 amendments.
+func WithStepUpVerifier(verifier StepUpVerifier) Option {
+	return func(s *Service) {
+		if verifier != nil {
+			s.stepUp = verifier
+		}
+	}
+}
+
 func (s *Service) evalOptions() []countrypack.EvalOption {
 	limit := s.guardCostLimit
 	if limit == 0 {
@@ -135,6 +155,8 @@ type Service struct {
 	dailyMu           sync.Mutex
 	protectedMaterial []byte
 	protectedKey      protected.Key
+	oneTimeCode       OneTimeCodeVerifier
+	stepUp            StepUpVerifier
 }
 
 // NewService builds the registration service from its dependencies.
@@ -153,6 +175,8 @@ func NewService(st *store.Store, pack *countrypack.Pack, dup *duplicate.Service,
 		guardCostLimit: countrypack.DefaultGuardCostLimit,
 		simulations:    exampleSimulations(),
 		riskReceiver:   &riskReceiverFaults{},
+		oneTimeCode:    defaultOneTimeCodeVerifier{code: DefaultOneTimeCode},
+		stepUp:         defaultStepUpVerifier{},
 	}
 	for _, opt := range opts {
 		opt(s)
@@ -519,6 +543,15 @@ func showCandidates(actor auth.Principal, app Application) bool {
 }
 
 func (s *Service) hydrate(ctx context.Context, actor auth.Principal, app *Application) error {
+	if app.Purpose == PurposeProfileAmendment {
+		route, found, err := loadTierRoute(ctx, s.store, app.Reference, app.Revision)
+		if err != nil {
+			return err
+		}
+		if found {
+			app.TierRouting = &route
+		}
+	}
 	contributors, err := loadContributors(ctx, s.store, app.Reference)
 	if err != nil {
 		return err
@@ -728,9 +761,9 @@ func (s *Service) submitCore(ctx context.Context, tx pgx.Tx, actor auth.Principa
 		return result{}, err
 	}
 	if app.Purpose == PurposeProfileAmendment {
-		return s.submitWithReservation(ctx, tx, actor, requestID, app, now)
+		return s.submitWithReservation(ctx, tx, actor, requestID, app, req, now)
 	}
-	lineage, holds, err := s.submissionGate(ctx, tx, actor, requestID, app, now.Format(time.DateOnly))
+	lineage, holds, err := s.submissionGate(ctx, tx, actor, requestID, app, req, now.Format(time.DateOnly))
 	if err != nil {
 		return result{}, err
 	}
@@ -794,30 +827,42 @@ func rollbackMaintenanceRequestSavepoint(ctx context.Context, tx pgx.Tx) error {
 	return releaseMaintenanceRequestSavepoint(ctx, tx)
 }
 
-func (s *Service) maintenanceRequestConflict(ctx context.Context, tx pgx.Tx, app Application) error {
-	if err := rollbackMaintenanceRequestSavepoint(ctx, tx); err != nil {
-		return err
-	}
-	openReference, err := loadOpenMaintenanceRequest(ctx, tx, app.Party)
-	if err != nil {
-		return err
-	}
-	return refuse(app.Reference, app.Office, &openMaintenanceRequestError{reference: openReference})
-}
-
 // submitWithReservation runs amendment submission side effects inside a
 // savepoint so a losing concurrent submission rolls all of them back, then
 // translates the database reservation guard into a conflict identifying the
 // open request already holding the taxpayer reservation.
-func (s *Service) submitWithReservation(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, app Application, now time.Time) (result, error) {
+func (s *Service) submitWithReservation(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, app Application, req SubmitRequest, now time.Time) (result, error) {
 	if err := createMaintenanceRequestSavepoint(ctx, tx); err != nil {
 		return result{}, err
 	}
-	lineage, holds, err := s.submissionGate(ctx, tx, actor, requestID, app, now.Format(time.DateOnly))
+	res, err := s.submitAmendmentInSavepoint(ctx, tx, actor, requestID, app, req, now)
 	if err != nil {
 		if rollbackErr := rollbackMaintenanceRequestSavepoint(ctx, tx); rollbackErr != nil {
 			return result{}, rollbackErr
 		}
+		return result{}, s.amendmentSubmitError(ctx, tx, app, err)
+	}
+	if err := releaseMaintenanceRequestSavepoint(ctx, tx); err != nil {
+		return result{}, err
+	}
+	return res, nil
+}
+
+func (s *Service) amendmentSubmitError(ctx context.Context, tx pgx.Tx, app Application, err error) error {
+	if !isOpenMaintenanceRequestViolation(err) {
+		return err
+	}
+	openReference, loadErr := loadOpenMaintenanceRequest(ctx, tx, app.Party)
+	if loadErr != nil {
+		return loadErr
+	}
+	return refuse(app.Reference, app.Office, &openMaintenanceRequestError{reference: openReference})
+}
+
+func (s *Service) submitAmendmentInSavepoint(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	requestID string, app Application, req SubmitRequest, now time.Time) (result, error) {
+	lineage, holds, err := s.submissionGate(ctx, tx, actor, requestID, app, req, now.Format(time.DateOnly))
+	if err != nil {
 		return result{}, err
 	}
 	nextState := StateSubmitted
@@ -826,24 +871,34 @@ func (s *Service) submitWithReservation(ctx context.Context, tx pgx.Tx, actor au
 	}
 	ok, err := pinSubmission(ctx, tx, app.Reference, app.Revision, StateDraft, nextState, s.pack.Edition, now, holds, app.PassReason)
 	if err != nil {
-		if !isOpenMaintenanceRequestViolation(err) {
-			return result{}, err
-		}
-		return result{}, s.maintenanceRequestConflict(ctx, tx, app)
-	}
-	if !ok {
-		if rollbackErr := rollbackMaintenanceRequestSavepoint(ctx, tx); rollbackErr != nil {
-			return result{}, rollbackErr
-		}
-		return result{}, refuse(app.Reference, app.Office, ErrStateConflict)
-	}
-	if err := releaseMaintenanceRequestSavepoint(ctx, tx); err != nil {
 		return result{}, err
 	}
-	return s.finishSubmission(ctx, tx, actor, requestID, app, lineage, holds, nextState, now)
+	if !ok {
+		return result{}, refuse(app.Reference, app.Office, ErrStateConflict)
+	}
+	res, err := s.finishSubmission(ctx, tx, actor, requestID, app, lineage, holds, nextState, now)
+	if err != nil {
+		return result{}, err
+	}
+	return s.maybeAutoCommitTierOne(ctx, tx, actor, requestID, res, holds, app, now)
 }
 
-func (s *Service) submissionGate(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, app Application, today string) (string, []string, error) {
+func (s *Service) maybeAutoCommitTierOne(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	requestID string, res result, holds []string, app Application, now time.Time) (result, error) {
+	if len(holds) > 0 {
+		return res, nil
+	}
+	route, found, err := loadTierRoute(ctx, tx, app.Reference, app.Revision)
+	if err != nil {
+		return result{}, err
+	}
+	if !found || route.Tier != countrypack.ChangeTierLow || !route.OneTimeVerified {
+		return res, nil
+	}
+	return s.autoCommitTierOne(ctx, tx, actor, requestID, res.app, now)
+}
+
+func (s *Service) submissionGate(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, app Application, req SubmitRequest, today string) (string, []string, error) {
 	subject, err := subjectFromProfile(app.Kind, app.Profile)
 	if err != nil {
 		// There is no complete key to reserve or screen. Verification still
@@ -858,7 +913,7 @@ func (s *Service) submissionGate(ctx context.Context, tx pgx.Tx, actor auth.Prin
 		}
 		return s.screenExistingParty(ctx, tx, actor, requestID, app, subject)
 	case PurposeProfileAmendment:
-		return s.amendmentSubmissionGate(ctx, tx, actor, requestID, app, subject, today)
+		return s.amendmentSubmissionGate(ctx, tx, actor, requestID, app, req, subject, today)
 	case purposeLight:
 		if err := s.checkLightIdentity(ctx, tx, app, subject); err != nil {
 			return "", nil, err
@@ -867,7 +922,7 @@ func (s *Service) submissionGate(ctx context.Context, tx pgx.Tx, actor auth.Prin
 	return s.reserveAndScreen(ctx, tx, actor, requestID, app, subject)
 }
 
-func (s *Service) amendmentSubmissionGate(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, app Application, subject duplicate.Subject, today string) (string, []string, error) {
+func (s *Service) amendmentSubmissionGate(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, app Application, req SubmitRequest, subject duplicate.Subject, today string) (string, []string, error) {
 	target, found, err := loadPartyByReference(ctx, tx, app.Party, false)
 	if err != nil {
 		return "", nil, err
@@ -892,7 +947,22 @@ func (s *Service) amendmentSubmissionGate(ctx context.Context, tx pgx.Tx, actor 
 	if err := s.recheckAmendmentSelections(ctx, tx, app, target, today); err != nil {
 		return "", nil, err
 	}
-	return s.screenExistingParty(ctx, tx, actor, requestID, app, subject)
+	now := s.clock.Now().UTC()
+	plan, err := s.planAmendmentTier(ctx, tx, actor, requestID, app, req)
+	if err != nil {
+		return "", nil, err
+	}
+	lineage, holds, err := s.screenExistingParty(ctx, tx, actor, requestID, app, subject)
+	if err != nil {
+		return "", nil, err
+	}
+	if plan.registryHold {
+		holds = append(holds, holdRegistryInconclusive)
+	}
+	if _, err := s.recordAmendmentTier(ctx, tx, app, plan, now); err != nil {
+		return "", nil, err
+	}
+	return lineage, holds, nil
 }
 
 func (s *Service) screenExistingParty(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, app Application, subject duplicate.Subject) (string, []string, error) {
@@ -1735,18 +1805,44 @@ func (s *Service) lockAmendmentTarget(ctx context.Context, tx pgx.Tx, app Applic
 	return target, taxpayer, nil
 }
 
-func (s *Service) completeAmendment(ctx context.Context, tx pgx.Tx, app Application, actor domain.PrincipalID, reason string, now time.Time, requestID string) (result, error) {
+type amendmentCommit struct {
+	target       partyRecord
+	taxpayer     TaxpayerSummary
+	priorProfile party.Profile
+	route        TierRouting
+}
+
+func (s *Service) prepareAmendmentCommit(ctx context.Context, tx pgx.Tx, app Application,
+	actor domain.PrincipalID, now time.Time) (amendmentCommit, error) {
 	target, taxpayer, err := s.lockAmendmentTarget(ctx, tx, app)
 	if err != nil {
-		return result{}, err
+		return amendmentCommit{}, err
 	}
 	priorProfile, found, err := loadPartyProfile(ctx, tx, target.Reference, target.Revision)
 	if err != nil {
-		return result{}, err
+		return amendmentCommit{}, err
 	}
 	if !found {
-		return result{}, fmt.Errorf("party profile missing for %s revision %d", target.Reference, target.Revision)
+		return amendmentCommit{}, fmt.Errorf("party profile missing for %s revision %d", target.Reference, target.Revision)
 	}
+	route, err := s.enforceAmendmentTierGate(ctx, tx, app, actor, now)
+	if err != nil {
+		return amendmentCommit{}, err
+	}
+	if route.Tier == countrypack.ChangeTierHigh && route.BankDetailsChanged {
+		if _, err := flagPendingRefundsForHold(ctx, tx, taxpayer.Reference, now); err != nil {
+			return amendmentCommit{}, err
+		}
+	}
+	return amendmentCommit{target: target, taxpayer: taxpayer, priorProfile: priorProfile, route: route}, nil
+}
+
+func (s *Service) completeAmendment(ctx context.Context, tx pgx.Tx, app Application, actor domain.PrincipalID, reason string, now time.Time, requestID string) (result, error) {
+	commit, err := s.prepareAmendmentCommit(ctx, tx, app, actor, now)
+	if err != nil {
+		return result{}, err
+	}
+	target, taxpayer, priorProfile := commit.target, commit.taxpayer, commit.priorProfile
 	nextRevision := target.Revision + 1
 	changeSetRef, err := s.captureProfileChangeSet(ctx, tx, app, now)
 	if err != nil {
@@ -1762,6 +1858,9 @@ func (s *Service) completeAmendment(ctx context.Context, tx pgx.Tx, app Applicat
 	}
 	if err := s.writeProfileAmendmentHistory(ctx, tx, app, target.Reference, nextRevision, actor, reason,
 		changeSetRef, changedProfileFields(priorProfile, app.Profile), requestID); err != nil {
+		return result{}, err
+	}
+	if err := s.dispatchTierOneContactAlerts(ctx, tx, app, priorProfile, commit.route, now); err != nil {
 		return result{}, err
 	}
 	risk, err := s.persistFinalRisk(ctx, tx, app, target.Reference, nextRevision, actor, now, requestID)
