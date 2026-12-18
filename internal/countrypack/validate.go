@@ -431,6 +431,7 @@ func (p *Pack) checkRanges() error {
 		p.checkPassRange,
 		p.checkSchedulingRange,
 		p.checkSuspensionRange,
+		p.checkDeregistrationRange,
 		p.checkTaxesRange,
 		p.checkChecksRange,
 		p.checkRiskRange,
@@ -513,6 +514,17 @@ func (p *Pack) checkSuspensionRange() error {
 			return invalid("suspension.reasons", "duplicate reason code")
 		}
 		seen[reason.Code] = true
+	}
+	return nil
+}
+
+// checkDeregistrationRange validates the terminal deregistration policy.
+func (p *Pack) checkDeregistrationRange() error {
+	if strings.TrimSpace(p.Deregistration.BalanceTolerance) == "" {
+		return nil
+	}
+	if _, err := parseMoneyMinor(p.Deregistration.BalanceTolerance, p.FractionalDigits); err != nil {
+		return invalid("deregistration.balanceTolerance", "invalid threshold")
 	}
 	return nil
 }

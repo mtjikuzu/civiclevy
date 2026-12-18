@@ -53,6 +53,8 @@ type Pack struct {
 
 	Suspension Suspension `json:"suspension"`
 
+	Deregistration Deregistration `json:"deregistration"`
+
 	Taxes Taxes `json:"taxes"`
 
 	Sizes Sizes `json:"sizes"`

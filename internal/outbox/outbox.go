@@ -41,6 +41,12 @@ const (
 	// ActionCertificateReplacement queues the replacement certificate request
 	// when a suspended tax type is reinstated.
 	ActionCertificateReplacement = "certificate_replacement"
+	// ActionDeregistrationStatement delivers the owner a statement of account
+	// for a debit balance that blocks deregistration clearance.
+	ActionDeregistrationStatement = "deregistration_statement"
+	// ActionDeregistrationPaymentNotice delivers the owner a payment notice
+	// for a debit balance that blocks deregistration clearance.
+	ActionDeregistrationPaymentNotice = "deregistration_payment_notice"
 )
 
 // Event is one CloudEvents 1.0 envelope for a lifecycle transition.
@@ -139,6 +145,7 @@ type OwnerNotice struct {
 	NextState          string
 	Revision           int
 	Reason             string
+	Purpose            string
 	Actor              string
 	Office             string
 	RequestID          string
@@ -240,8 +247,17 @@ func AppendOwnerNotice(ctx context.Context, db store.DBTX, n OwnerNotice) (Event
 		revision = 1
 	}
 	sequence := 1
-	if n.Kind == ActionSuspensionCancelled {
+	switch n.Kind {
+	case ActionSuspensionCancelled:
 		sequence = 2
+	case ActionDeregistrationStatement:
+		sequence = 3
+	case ActionDeregistrationPaymentNotice:
+		sequence = 4
+	}
+	purpose := n.Purpose
+	if purpose == "" {
+		purpose = "suspension_monitor"
 	}
 	event := Event{
 		SpecVersion: SpecVersion,
@@ -262,7 +278,7 @@ func AppendOwnerNotice(ctx context.Context, db store.DBTX, n OwnerNotice) (Event
 			Actor:                 n.Actor,
 			Office:                n.Office,
 			Reason:                n.Reason,
-			Purpose:               "suspension_monitor",
+			Purpose:               purpose,
 			CorrelationReference:  n.RequestID,
 			Recipient:             n.Owner,
 			RequestReference:      n.Request,

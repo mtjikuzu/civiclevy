@@ -24,11 +24,13 @@ const (
 )
 
 const (
-	stageActivateDue      = "activate_due_types"
-	stageCheckDormancy    = "check_dormancy"
-	dormancyReason        = "inactivity_threshold_reached"
-	missingActivityReason = "missing_activity_history"
-	fallbackDormancyDays  = 365
+	stageActivateDue                    = "activate_due_types"
+	stageCheckDormancy                  = "check_dormancy"
+	stageRecheckDeregistrationClearance = "recheck_deregistration_clearance"
+	deregistrationClearanceRecheckKind  = "deregistration_clearance_recheck"
+	dormancyReason                      = "inactivity_threshold_reached"
+	missingActivityReason               = "missing_activity_history"
+	fallbackDormancyDays                = 365
 )
 
 type dormancyOutcome int
@@ -230,6 +232,9 @@ func (s *Service) runDailyWorkTx(ctx context.Context, tx pgx.Tx, actor auth.Prin
 		return DueWorkResult{}, err
 	}
 	if err := s.monitorSuspensionExpiryTx(ctx, tx, actor, requestID, day, now, &result); err != nil {
+		return DueWorkResult{}, err
+	}
+	if err := s.recheckDeregistrationClearanceTx(ctx, tx, actor, requestID, now, &result); err != nil {
 		return DueWorkResult{}, err
 	}
 	result.ActivatedCount = len(result.Activated)

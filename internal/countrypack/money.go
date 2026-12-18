@@ -59,17 +59,15 @@ func parseDecimalDigits(s string) (int64, error) {
 }
 
 func parseFractionMinor(s string, fracDigits int) (int64, error) {
-	scale := 1
-	for i := 0; i < fracDigits-len(s); i++ {
-		scale *= 10
-	}
 	var value int64
 	for _, c := range s {
 		if c < '0' || c > '9' {
 			return 0, errors.New("non-digit fractional part")
 		}
-		value += int64(c-'0') * int64(scale)
-		scale /= 10
+		value = value*10 + int64(c-'0')
+	}
+	for i := len(s); i < fracDigits; i++ {
+		value *= 10
 	}
 	return value, nil
 }

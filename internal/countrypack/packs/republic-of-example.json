@@ -152,6 +152,9 @@
       { "code": "seasonal_halt", "label": "Seasonal halt", "maxMonths": 6, "requiresEvidence": false }
     ]
   },
+  "deregistration": {
+    "balanceTolerance": "0.00"
+  },
   "taxes": {
     "startHorizonDays": 90,
     "types": [
