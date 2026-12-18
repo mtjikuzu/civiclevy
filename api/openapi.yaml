@@ -4206,6 +4206,9 @@ components:
         skipped_stale: { type: integer }
         suspension_reminders_sent: { type: integer }
         suspension_cancellations: { type: integer }
+        suspension_warnings_sent: { type: integer }
+        suspension_review_tasks_created: { type: integer }
+        suspension_review_flags_raised: { type: integer }
         already_running: { type: boolean }
         catch_up: { type: boolean }
         previous_run_day: { type: string, format: date }

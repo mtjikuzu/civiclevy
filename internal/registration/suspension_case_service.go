@@ -32,6 +32,7 @@ func (s *Service) OpenSuspensionCase(ctx context.Context, actor auth.Principal, 
 		return SuspensionCase{}, fmt.Errorf("open suspension case: store unavailable")
 	}
 	now := s.clock.Now().UTC()
+	startDate := suspensionToday(now)
 	var out SuspensionCase
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		data, err := s.loadTypeActionContext(ctx, tx, tin, reference)
@@ -41,7 +42,7 @@ func (s *Service) OpenSuspensionCase(ctx context.Context, actor auth.Principal, 
 		if err := s.authorizeSuspensionChecker(ctx, tx, actor, data); err != nil {
 			return refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
 		}
-		reason, err := parseSuspensionReason(req.Reason, true)
+		parsed, err := parseSuspensionCaseRequest(req, startDate, s.pack)
 		if err != nil {
 			return refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
 		}
@@ -63,7 +64,9 @@ func (s *Service) OpenSuspensionCase(ctx context.Context, actor auth.Principal, 
 			Reference: suspensionCaseReference(), Registration: data.reg.Reference,
 			Taxpayer: data.taxpayer.Reference, TaxType: data.reg.Type,
 			State: SuspensionCaseStateOpened, Revision: 1,
-			Supervisor: string(actor.ID), Reason: reason,
+			Supervisor: string(actor.ID), Reason: parsed.Reason,
+			ReasonCode: parsed.ReasonCode, StartDate: startDate,
+			EndDate: parsed.EndDate, EvidenceReferences: parsed.EvidenceReferences,
 			CreatedAt: now, UpdatedAt: now, Checks: []SuspensionCheck{},
 		}
 		if err := insertSuspensionCase(ctx, tx, c); err != nil {
@@ -75,7 +78,7 @@ func (s *Service) OpenSuspensionCase(ctx context.Context, actor auth.Principal, 
 		}
 		if err := s.writeHistory(ctx, tx, data.reg.Reference, data.reg.Revision, ActionSuspensionCaseOpened,
 			actor.ID, data.partyInfo.Office, data.reg.State, data.reg.State, []string{"suspension_case"},
-			reason, taxTypeRegistrationPurpose, channelStaff, requestID); err != nil {
+			parsed.Reason, taxTypeRegistrationPurpose, channelStaff, requestID); err != nil {
 			return err
 		}
 		out = c

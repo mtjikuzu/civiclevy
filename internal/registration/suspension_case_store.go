@@ -17,7 +17,10 @@ import (
 )
 
 const suspensionCaseSelect = `SELECT c.reference, c.registration, r.taxpayer, c.tax_type,
-	       c.state, c.revision, c.supervisor, c.reason, c.final_checker,
+	       c.state, c.revision, c.supervisor, c.reason, c.reason_code,
+	       COALESCE(to_char(c.start_date, 'YYYY-MM-DD'), ''),
+	       COALESCE(to_char(c.end_date, 'YYYY-MM-DD'), ''),
+	       c.evidence_references, c.review_flagged, c.review_flagged_at, c.final_checker,
 	       c.executed_at, c.closed_at, c.created_at, c.updated_at
 	FROM suspension_case c
 	JOIN type_registration r ON r.reference = c.registration`
@@ -26,23 +29,41 @@ func scanSuspensionCase(scanner rowScanner) (SuspensionCase, error) {
 	var c SuspensionCase
 	if err := scanner.Scan(
 		&c.Reference, &c.Registration, &c.Taxpayer, &c.TaxType, &c.State,
-		&c.Revision, &c.Supervisor, &c.Reason, &c.FinalChecker,
+		&c.Revision, &c.Supervisor, &c.Reason, &c.ReasonCode,
+		&c.StartDate, &c.EndDate, &c.EvidenceReferences,
+		&c.ReviewFlagged, &c.ReviewFlaggedAt, &c.FinalChecker,
 		&c.ExecutedAt, &c.ClosedAt, &c.CreatedAt, &c.UpdatedAt,
 	); err != nil {
 		return SuspensionCase{}, err
+	}
+	if c.EvidenceReferences == nil {
+		c.EvidenceReferences = []string{}
 	}
 	return c, nil
 }
 
 func insertSuspensionCase(ctx context.Context, db store.DBTX, c SuspensionCase) error {
-	_, err := db.Exec(ctx,
+	startDate, err := optionalDay(c.StartDate)
+	if err != nil {
+		return fmt.Errorf("insert suspension case start date: %w", err)
+	}
+	endDate, err := optionalDay(c.EndDate)
+	if err != nil {
+		return fmt.Errorf("insert suspension case end date: %w", err)
+	}
+	evidence := normalizeEvidenceReferences(c.EvidenceReferences)
+	_, err = db.Exec(ctx,
 		`INSERT INTO suspension_case
 		 (reference, registration, tax_type, state, revision, supervisor, reason,
+		  reason_code, start_date, end_date, evidence_references,
+		  review_flagged, review_flagged_at,
 		  final_checker, executed_at, closed_at, created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
+		         $12, $13, $14, $15, $16, $17, $18)`,
 		c.Reference, c.Registration, c.TaxType, c.State, c.Revision,
-		c.Supervisor, c.Reason, c.FinalChecker, c.ExecutedAt, c.ClosedAt,
-		c.CreatedAt, c.UpdatedAt,
+		c.Supervisor, c.Reason, c.ReasonCode, startDate, endDate, evidence,
+		c.ReviewFlagged, c.ReviewFlaggedAt,
+		c.FinalChecker, c.ExecutedAt, c.ClosedAt, c.CreatedAt, c.UpdatedAt,
 	)
 	if err != nil {
 		return fmt.Errorf("insert suspension case: %w", err)
@@ -245,6 +266,93 @@ func recordSuspensionTask(ctx context.Context, db store.DBTX, route suspensionTa
 		return fmt.Errorf("insert suspension task notice: %w", err)
 	}
 	return nil
+}
+
+func updateSuspensionCaseEndDate(ctx context.Context, db store.DBTX, reference string, revision int,
+	endDate string, evidence []string, now time.Time) (bool, error) {
+	day, err := parseDay(endDate)
+	if err != nil {
+		return false, err
+	}
+	if evidence == nil {
+		evidence = []string{}
+	}
+	tag, err := db.Exec(ctx,
+		`UPDATE suspension_case
+		 SET end_date = $3, evidence_references = $4,
+		     revision = revision + 1, updated_at = $5
+		 WHERE reference = $1 AND revision = $2
+		   AND state NOT IN ('rejected', 'withdrawn')`,
+		reference, revision, day, evidence, now.UTC(),
+	)
+	if err != nil {
+		return false, fmt.Errorf("update suspension case end date: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+func flagSuspensionCaseForReview(ctx context.Context, db store.DBTX, reference string, now time.Time) (bool, error) {
+	tag, err := db.Exec(ctx,
+		`UPDATE suspension_case
+		 SET review_flagged = true, review_flagged_at = $2,
+		     revision = revision + 1, updated_at = $2
+		 WHERE reference = $1 AND review_flagged = false AND state = 'executed'`,
+		reference, now.UTC(),
+	)
+	if err != nil {
+		return false, fmt.Errorf("flag suspension case for review: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+func recordSuspensionExpiryNotice(ctx context.Context, db store.DBTX, suspensionRef, kind, windowKey string,
+	now time.Time) (bool, error) {
+	tag, err := db.Exec(ctx,
+		`INSERT INTO suspension_expiry_notice (suspension_reference, kind, window_key, recorded_at)
+		 VALUES ($1, $2, $3, $4)
+		 ON CONFLICT (suspension_reference, kind, window_key) DO NOTHING`,
+		suspensionRef, kind, windowKey, now.UTC(),
+	)
+	if err != nil {
+		return false, fmt.Errorf("record suspension expiry notice: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+func loadDueSuspensionExpiryCases(ctx context.Context, db store.DBTX, throughDay string) ([]SuspensionCase, error) {
+	cutoff, err := parseDay(throughDay)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := db.Query(ctx,
+		suspensionCaseSelect+` WHERE c.state = 'executed' AND r.state = 'suspended'
+		   AND c.end_date IS NOT NULL AND c.end_date <= $1
+		 ORDER BY c.end_date, c.reference
+		 FOR UPDATE OF c SKIP LOCKED`, cutoff,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("load due suspension expiry cases: %w", err)
+	}
+	defer rows.Close()
+	return collectRows(rows, scanSuspensionCase,
+		"scan due suspension expiry case", "iterate due suspension expiry cases")
+}
+
+func loadFlaggedSuspensionCasesForOffice(ctx context.Context, db store.DBTX, office string) ([]SuspensionCase, error) {
+	rows, err := db.Query(ctx,
+		suspensionCaseSelect+`
+		 JOIN taxpayer t ON t.reference = r.taxpayer
+		 JOIN party p ON p.reference = t.party
+		 WHERE c.state = 'executed' AND r.state = 'suspended'
+		   AND c.review_flagged = true AND p.office = $1
+		 ORDER BY c.end_date NULLS LAST, c.reference`, office,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("load flagged suspension cases: %w", err)
+	}
+	defer rows.Close()
+	return collectRows(rows, scanSuspensionCase,
+		"scan flagged suspension case", "iterate flagged suspension cases")
 }
 
 func isSuspensionLockViolation(err error) bool {

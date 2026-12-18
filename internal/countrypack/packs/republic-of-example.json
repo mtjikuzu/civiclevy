@@ -143,7 +143,14 @@
     "catchUpOnStartup": true,
     "taskNoticeSlaDays": 2,
     "suspensionReminderDays": 7,
-    "suspensionCancelDays": 15
+    "suspensionCancelDays": 15,
+    "suspensionExpiryWarningDays": 30
+  },
+  "suspension": {
+    "reasons": [
+      { "code": "study_leave", "label": "Study leave", "maxMonths": 36, "requiresEvidence": true },
+      { "code": "seasonal_halt", "label": "Seasonal halt", "maxMonths": 6, "requiresEvidence": false }
+    ]
   },
   "taxes": {
     "startHorizonDays": 90,

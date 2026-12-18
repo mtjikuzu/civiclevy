@@ -91,20 +91,26 @@ var SuspensionBlockingStates = []string{
 
 // SuspensionCase is one governed clearance case bound to exactly one tax type.
 type SuspensionCase struct {
-	Reference    string            `json:"reference"`
-	Registration string            `json:"registration"`
-	Taxpayer     string            `json:"taxpayer,omitempty"`
-	TaxType      string            `json:"tax_type"`
-	State        string            `json:"state"`
-	Revision     int               `json:"revision"`
-	Supervisor   string            `json:"supervisor"`
-	Reason       string            `json:"reason"`
-	FinalChecker string            `json:"final_checker,omitempty"`
-	ExecutedAt   *time.Time        `json:"executed_at,omitempty"`
-	ClosedAt     *time.Time        `json:"closed_at,omitempty"`
-	CreatedAt    time.Time         `json:"created_at"`
-	UpdatedAt    time.Time         `json:"updated_at"`
-	Checks       []SuspensionCheck `json:"checks,omitempty"`
+	Reference          string            `json:"reference"`
+	Registration       string            `json:"registration"`
+	Taxpayer           string            `json:"taxpayer,omitempty"`
+	TaxType            string            `json:"tax_type"`
+	State              string            `json:"state"`
+	Revision           int               `json:"revision"`
+	Supervisor         string            `json:"supervisor"`
+	Reason             string            `json:"reason"`
+	ReasonCode         string            `json:"reason_code,omitempty"`
+	StartDate          string            `json:"start_date,omitempty"`
+	EndDate            string            `json:"end_date,omitempty"`
+	EvidenceReferences []string          `json:"evidence_references,omitempty"`
+	ReviewFlagged      bool              `json:"review_flagged"`
+	ReviewFlaggedAt    *time.Time        `json:"review_flagged_at,omitempty"`
+	FinalChecker       string            `json:"final_checker,omitempty"`
+	ExecutedAt         *time.Time        `json:"executed_at,omitempty"`
+	ClosedAt           *time.Time        `json:"closed_at,omitempty"`
+	CreatedAt          time.Time         `json:"created_at"`
+	UpdatedAt          time.Time         `json:"updated_at"`
+	Checks             []SuspensionCheck `json:"checks,omitempty"`
 }
 
 // SuspensionCheck is one recorded clearance check outcome.
@@ -116,10 +122,23 @@ type SuspensionCheck struct {
 }
 
 // SuspensionCaseRequest asks a supervisor to open a pending case on one tax
-// type.
+// type. ReasonCode and EndDate bind a reason-coded suspension to its expiry;
+// omitting both preserves the unbounded legacy reason-only case.
 type SuspensionCaseRequest struct {
-	Revision *int    `json:"revision,omitempty"`
-	Reason   *string `json:"reason"`
+	Revision           *int     `json:"revision,omitempty"`
+	Reason             *string  `json:"reason"`
+	ReasonCode         *string  `json:"reason_code,omitempty"`
+	EndDate            *string  `json:"end_date,omitempty"`
+	EvidenceReferences []string `json:"evidence_references,omitempty"`
+}
+
+// SuspensionExtensionRequest asks to extend one reason-coded suspension with
+// fresh evidence before or at its current end date.
+type SuspensionExtensionRequest struct {
+	Revision           *int     `json:"revision,omitempty"`
+	EndDate            *string  `json:"end_date"`
+	EvidenceReferences []string `json:"evidence_references,omitempty"`
+	Reason             *string  `json:"reason,omitempty"`
 }
 
 // SuspensionCaseDecisionRequest carries a final checker decision on a case.

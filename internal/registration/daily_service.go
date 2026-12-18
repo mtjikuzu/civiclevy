@@ -229,6 +229,9 @@ func (s *Service) runDailyWorkTx(ctx context.Context, tx pgx.Tx, actor auth.Prin
 	if err := s.monitorSuspensionRequestsTx(ctx, tx, actor, requestID, day, now, &result); err != nil {
 		return DueWorkResult{}, err
 	}
+	if err := s.monitorSuspensionExpiryTx(ctx, tx, actor, requestID, day, now, &result); err != nil {
+		return DueWorkResult{}, err
+	}
 	result.ActivatedCount = len(result.Activated)
 	result.Completed = result.Activated
 	result.DormantCount = len(result.Dormant)
