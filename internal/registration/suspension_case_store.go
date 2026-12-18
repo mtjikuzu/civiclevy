@@ -1,0 +1,256 @@
+package registration
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/mtjikuzu/civiclevy/internal/store"
+)
+
+const suspensionCaseSelect = `SELECT c.reference, c.registration, r.taxpayer, c.tax_type,
+	       c.state, c.revision, c.supervisor, c.reason, c.final_checker,
+	       c.executed_at, c.closed_at, c.created_at, c.updated_at
+	FROM suspension_case c
+	JOIN type_registration r ON r.reference = c.registration`
+
+func scanSuspensionCase(scanner rowScanner) (SuspensionCase, error) {
+	var c SuspensionCase
+	if err := scanner.Scan(
+		&c.Reference, &c.Registration, &c.Taxpayer, &c.TaxType, &c.State,
+		&c.Revision, &c.Supervisor, &c.Reason, &c.FinalChecker,
+		&c.ExecutedAt, &c.ClosedAt, &c.CreatedAt, &c.UpdatedAt,
+	); err != nil {
+		return SuspensionCase{}, err
+	}
+	return c, nil
+}
+
+func insertSuspensionCase(ctx context.Context, db store.DBTX, c SuspensionCase) error {
+	_, err := db.Exec(ctx,
+		`INSERT INTO suspension_case
+		 (reference, registration, tax_type, state, revision, supervisor, reason,
+		  final_checker, executed_at, closed_at, created_at, updated_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+		c.Reference, c.Registration, c.TaxType, c.State, c.Revision,
+		c.Supervisor, c.Reason, c.FinalChecker, c.ExecutedAt, c.ClosedAt,
+		c.CreatedAt, c.UpdatedAt,
+	)
+	if err != nil {
+		return fmt.Errorf("insert suspension case: %w", err)
+	}
+	return nil
+}
+
+func loadSuspensionCase(ctx context.Context, db store.DBTX, reference string, forUpdate bool) (SuspensionCase, bool, error) {
+	query := suspensionCaseSelect + ` WHERE c.reference = $1`
+	if forUpdate {
+		query += ` FOR UPDATE OF c`
+	}
+	c, err := scanSuspensionCase(db.QueryRow(ctx, query, reference))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return SuspensionCase{}, false, nil
+	}
+	if err != nil {
+		return SuspensionCase{}, false, fmt.Errorf("load suspension case: %w", err)
+	}
+	return c, true, nil
+}
+
+func pendingSuspensionCaseForColumn(ctx context.Context, db store.DBTX, column, value string) (string, error) {
+	query := `SELECT reference FROM suspension_case
+		WHERE ` + column + ` = $1 AND state = ANY($2)
+		ORDER BY created_at, reference LIMIT 1`
+	var reference string
+	err := db.QueryRow(ctx, query, value, SuspensionBlockingStates).Scan(&reference)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("load pending suspension case: %w", err)
+	}
+	return reference, nil
+}
+
+func pendingSuspensionCaseForTaxType(ctx context.Context, db store.DBTX, taxType string) (string, error) {
+	return pendingSuspensionCaseForColumn(ctx, db, "tax_type", taxType)
+}
+
+func pendingSuspensionCaseForRegistration(ctx context.Context, db store.DBTX, registration string) (string, error) {
+	return pendingSuspensionCaseForColumn(ctx, db, "registration", registration)
+}
+
+func transitionSuspensionCaseState(ctx context.Context, db store.DBTX, reference string, revision int,
+	fromState, toState string, now time.Time) (bool, error) {
+	tag, err := db.Exec(ctx,
+		`UPDATE suspension_case
+		 SET state = $3, revision = revision + 1, updated_at = $4
+		 WHERE reference = $1 AND revision = $2 AND state = $5`,
+		reference, revision, toState, now.UTC(), fromState,
+	)
+	if err != nil {
+		return false, fmt.Errorf("transition suspension case: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+func markSuspensionCaseExecuted(ctx context.Context, db store.DBTX, reference string, revision int,
+	finalChecker, reason string, now time.Time) (bool, error) {
+	tag, err := db.Exec(ctx,
+		`UPDATE suspension_case
+		 SET state = $3, revision = revision + 1, final_checker = $4,
+		     reason = CASE WHEN length($5) > 0 THEN $5 ELSE reason END,
+		     executed_at = $6, updated_at = $6
+		 WHERE reference = $1 AND revision = $2 AND state = 'cleared'`,
+		reference, revision, SuspensionCaseStateExecuted, finalChecker, reason, now.UTC(),
+	)
+	if err != nil {
+		if isSuspensionLockViolation(err) {
+			return false, &SuspensionLockedError{CaseReference: reference}
+		}
+		return false, fmt.Errorf("execute suspension case: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+func closeSuspensionCase(ctx context.Context, db store.DBTX, reference string, revision int,
+	fromState, toState, finalChecker, reason string, now time.Time) (bool, error) {
+	tag, err := db.Exec(ctx,
+		`UPDATE suspension_case
+		 SET state = $3, revision = revision + 1, final_checker = $4,
+		     reason = CASE WHEN length($5) > 0 THEN $5 ELSE reason END,
+		     closed_at = $6, updated_at = $6
+		 WHERE reference = $1 AND revision = $2 AND state = $7`,
+		reference, revision, toState, finalChecker, reason, now.UTC(), fromState,
+	)
+	if err != nil {
+		return false, fmt.Errorf("close suspension case: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+func upsertSuspensionCheck(ctx context.Context, db store.DBTX, caseRef string,
+	check SuspensionCheck, evaluatedAt time.Time) error {
+	detail := check.Detail
+	if detail == nil {
+		detail = map[string]any{}
+	}
+	encoded, err := json.Marshal(detail)
+	if err != nil {
+		return fmt.Errorf("encode suspension check detail: %w", err)
+	}
+	_, err = db.Exec(ctx,
+		`INSERT INTO suspension_check (case_ref, check_kind, outcome, detail, evaluated_at)
+		 VALUES ($1, $2, $3, $4, $5)
+		 ON CONFLICT (case_ref, check_kind) DO UPDATE
+		 SET outcome = EXCLUDED.outcome, detail = EXCLUDED.detail,
+		     evaluated_at = EXCLUDED.evaluated_at`,
+		caseRef, check.Kind, check.Outcome, encoded, evaluatedAt.UTC(),
+	)
+	if err != nil {
+		return fmt.Errorf("record suspension check: %w", err)
+	}
+	return nil
+}
+
+func loadSuspensionChecks(ctx context.Context, db store.DBTX, caseRef string) ([]SuspensionCheck, error) {
+	rows, err := db.Query(ctx,
+		`SELECT check_kind, outcome, detail, evaluated_at
+		 FROM suspension_check
+		 WHERE case_ref = $1
+		 ORDER BY CASE check_kind
+		   WHEN 'open_cases' THEN 1
+		   WHEN 'unposted_returns' THEN 2
+		   WHEN 'balances' THEN 3
+		   ELSE 4 END`, caseRef,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("load suspension checks: %w", err)
+	}
+	defer rows.Close()
+	out := make([]SuspensionCheck, 0, 3)
+	for rows.Next() {
+		var check SuspensionCheck
+		var detail []byte
+		var evaluatedAt *time.Time
+		if err := rows.Scan(&check.Kind, &check.Outcome, &detail, &evaluatedAt); err != nil {
+			return nil, fmt.Errorf("scan suspension check: %w", err)
+		}
+		if len(detail) > 0 {
+			if err := json.Unmarshal(detail, &check.Detail); err != nil {
+				return nil, fmt.Errorf("decode suspension check detail: %w", err)
+			}
+		}
+		if check.Detail == nil {
+			check.Detail = map[string]any{}
+		}
+		check.EvaluatedAt = evaluatedAt
+		out = append(out, check)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate suspension checks: %w", err)
+	}
+	return out, nil
+}
+
+// suspensionTaskRoute describes one task notice created by balance routing or
+// unpaid-debit enforcement.
+type suspensionTaskRoute struct {
+	ClearanceReference string
+	CaseReference      string
+	RetryKey           string
+	Destination        string
+	Action             string
+	Deadline           time.Time
+	Now                time.Time
+}
+
+// SuspensionTaskIdempotencyKey derives the stable task-notice key for one
+// suspension case task, matching the clearance task key convention.
+func SuspensionTaskIdempotencyKey(caseRef, retryKey, destination, action string) string {
+	name := fmt.Sprintf("%d:%s|%d:%s|%d:%s|%d:%s",
+		len(caseRef), caseRef, len(retryKey), retryKey,
+		len(destination), destination, len(action), action)
+	sum := sha256.Sum256([]byte(name))
+	return "task-" + hex.EncodeToString(sum[:])
+}
+
+func recordSuspensionTask(ctx context.Context, db store.DBTX, route suspensionTaskRoute) error {
+	if _, err := db.Exec(ctx,
+		`INSERT INTO clearance_case (reference, retry_key, state, revision, created_at, updated_at)
+		 VALUES ($1, $2, 'open', 1, $3, $3)
+		 ON CONFLICT (reference) DO NOTHING`,
+		route.ClearanceReference, route.RetryKey, route.Now.UTC(),
+	); err != nil {
+		return fmt.Errorf("insert suspension clearance case: %w", err)
+	}
+	key := SuspensionTaskIdempotencyKey(route.CaseReference, route.RetryKey, route.Destination, route.Action)
+	if _, err := db.Exec(ctx,
+		`INSERT INTO task_notice
+		 (case_ref, destination, action, idempotency_key, deadline,
+		  acknowledgement_state, escalation_state, created_at, updated_at)
+		 VALUES ($1, $2, $3, $4, $5, 'pending', 'pending', $6, $6)
+		 ON CONFLICT (idempotency_key) DO NOTHING`,
+		route.ClearanceReference, route.Destination, route.Action, key,
+		route.Deadline.UTC(), route.Now.UTC(),
+	); err != nil {
+		return fmt.Errorf("insert suspension task notice: %w", err)
+	}
+	return nil
+}
+
+func isSuspensionLockViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) {
+		return false
+	}
+	return pgErr.Code == "CV001" || strings.HasPrefix(pgErr.Message, "suspension_lock")
+}

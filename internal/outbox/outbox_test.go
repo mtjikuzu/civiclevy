@@ -326,3 +326,72 @@ func TestAppendOwnerNoticeIsStableAndIdempotent(t *testing.T) {
 		t.Fatal("AppendOwnerNotice with failing insert = nil, want error")
 	}
 }
+
+func TestAppendSuspensionNoticeIsStableAndIdempotent(t *testing.T) {
+	t.Parallel()
+	s := storetest.New(t)
+	caseRef := "suspcase-e3b-1"
+	base := SuspensionNotice{
+		CaseReference: caseRef,
+		Registration:  "typereg-e3b-1",
+		TaxType:       "vat",
+		Recipient:     "processing_manager",
+		Kind:          ActionSuspensionReturnEscalated,
+		Reference:     "vat-2026-11",
+		Reason:        "unposted_return_over_2_business_days",
+		Actor:         "principal-checker",
+		Office:        "A",
+		RequestID:     "req-e3b-outbox",
+		Time:          outboxTime,
+	}
+	if SuspensionNoticeEventID(caseRef, base.Kind, base.Reference) ==
+		SuspensionNoticeEventID(caseRef, base.Kind, "vat-2026-12") {
+		t.Fatal("suspension notice event id ignored the reference")
+	}
+	if SuspensionNoticeEventID(caseRef, base.Kind, base.Reference) ==
+		SuspensionNoticeEventID(caseRef, ActionSuspensionExecuted, base.Reference) {
+		t.Fatal("suspension notice event id ignored the kind")
+	}
+	for i, invalid := range []SuspensionNotice{
+		{Kind: base.Kind, Recipient: base.Recipient, Time: outboxTime},
+		{CaseReference: caseRef, Recipient: base.Recipient, Time: outboxTime},
+		{CaseReference: caseRef, Kind: base.Kind, Time: outboxTime},
+		{CaseReference: caseRef, Kind: base.Kind, Recipient: base.Recipient},
+	} {
+		if _, err := AppendSuspensionNotice(t.Context(), s, invalid); err == nil {
+			t.Fatalf("invalid suspension notice %d = nil error, want error", i)
+		}
+	}
+	first, err := AppendSuspensionNotice(t.Context(), s, base)
+	if err != nil {
+		t.Fatalf("AppendSuspensionNotice: %v", err)
+	}
+	if first.ID != SuspensionNoticeEventID(caseRef, base.Kind, base.Reference) ||
+		first.Subject != "suspension-case:"+caseRef+":"+base.Kind+":"+base.Reference ||
+		first.Data.Recipient != base.Recipient || first.Data.TaxType != base.TaxType ||
+		first.Data.RegistrationReference != base.Registration || first.Data.Purpose != "suspension_case" {
+		t.Fatalf("suspension notice event = %+v", first)
+	}
+	again, err := AppendSuspensionNotice(t.Context(), s, base)
+	if err != nil {
+		t.Fatalf("AppendSuspensionNotice repeat: %v", err)
+	}
+	if again.ID != first.ID || len(readStoredEvents(t, s, first.Subject)) != 1 {
+		t.Fatal("repeated suspension notice duplicated the stored event")
+	}
+	executed := base
+	executed.Kind = ActionSuspensionExecuted
+	executed.Recipient = "principal-owner"
+	executed.Reference = ""
+	second, err := AppendSuspensionNotice(t.Context(), s, executed)
+	if err != nil {
+		t.Fatalf("AppendSuspensionNotice executed: %v", err)
+	}
+	if second.ID == first.ID || second.Subject != "suspension-case:"+caseRef+":"+ActionSuspensionExecuted {
+		t.Fatalf("executed suspension notice = %+v", second)
+	}
+	s.Close()
+	if _, err := AppendSuspensionNotice(t.Context(), s, base); err == nil {
+		t.Fatal("AppendSuspensionNotice on closed store = nil, want error")
+	}
+}
