@@ -897,6 +897,22 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		})
 		return
 	}
+	var openRequest *openMaintenanceRequestError
+	if errors.As(err, &openRequest) {
+		api.WriteProblem(w, r, api.Problem{
+			Type:     api.TypeBlank,
+			Title:    http.StatusText(http.StatusConflict),
+			Status:   http.StatusConflict,
+			Detail:   safeDetail(http.StatusConflict),
+			Instance: api.RequestID(r.Context()),
+			Errors: []api.FieldError{{
+				Pointer: pointerOpenMaintenanceRequest,
+				Reason:  maintenanceRequestOpenReason,
+				Detail:  "request " + openRequest.reference + " is already open",
+			}},
+		})
+		return
+	}
 	status := api.Status(err)
 	api.WriteProblem(w, r, api.Problem{
 		Type:     api.TypeBlank,
