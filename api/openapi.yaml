@@ -3826,6 +3826,14 @@ components:
         resolved_at: { type: string, format: date-time }
         pack_version: { type: string }
         created_at: { type: string, format: date-time }
+    OutstandingReturn:
+      type: object
+      required: [obligation, period_start, period_end, due_date]
+      properties:
+        obligation: { type: string }
+        period_start: { type: string, format: date }
+        period_end: { type: string, format: date }
+        due_date: { type: string, format: date }
     TypeStatusRequest:
       type: object
       required: [reference, registration, target_revision, previous_state, proposed_state, reason, maker, decision_state, created_at, updated_at]
@@ -3843,6 +3851,16 @@ components:
         decided_by: { type: string }
         decided_at: { type: string, format: date-time }
         decision_reason: { type: string }
+        outstanding_returns:
+          type: array
+          items: { $ref: '#/components/schemas/OutstandingReturn' }
+        acknowledged_at: { type: string, format: date-time }
+        reminder_due_date: { type: string, format: date }
+        cancel_due_date: { type: string, format: date }
+        reminder_sent_at: { type: string, format: date-time }
+        cancellation_sent_at: { type: string, format: date-time }
+        monitor_state: { type: string }
+        monitor_closed_at: { type: string, format: date-time }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     TypeRegistration:
@@ -4186,6 +4204,8 @@ components:
         skipped_activity: { type: integer }
         skipped_pending: { type: integer }
         skipped_stale: { type: integer }
+        suspension_reminders_sent: { type: integer }
+        suspension_cancellations: { type: integer }
         already_running: { type: boolean }
         catch_up: { type: boolean }
         previous_run_day: { type: string, format: date }

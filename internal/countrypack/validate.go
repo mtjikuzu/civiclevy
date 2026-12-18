@@ -478,6 +478,12 @@ func (p *Pack) checkSchedulingRange() error {
 	if p.Scheduling.TaskNoticeSLADays <= 0 {
 		return invalid("scheduling.taskNoticeSlaDays", "impossible range")
 	}
+	if p.Scheduling.SuspensionReminderDays <= 0 {
+		return invalid("scheduling.suspensionReminderDays", "impossible range")
+	}
+	if p.Scheduling.SuspensionCancelDays <= p.Scheduling.SuspensionReminderDays {
+		return invalid("scheduling.suspensionCancelDays", "must follow the reminder")
+	}
 	if _, err := time.Parse("15:04", p.Scheduling.DailyRunAt); err != nil {
 		return invalid("scheduling.dailyRunAt", "invalid time")
 	}

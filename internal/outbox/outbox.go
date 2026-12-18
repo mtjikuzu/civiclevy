@@ -19,6 +19,13 @@ const (
 	Source      = "urn:civiclevy:registry"
 	// ActionTaskEscalated is the event action emitted for an overdue task notice.
 	ActionTaskEscalated = "task_escalated"
+
+	// ActionSuspensionReminder notifies the owner that prerequisite filing
+	// periods remain outstanding before a requested suspension.
+	ActionSuspensionReminder = "suspension_reminder"
+	// ActionSuspensionCancelled notifies the owner that an outstanding
+	// suspension request was automatically cancelled at the pack deadline.
+	ActionSuspensionCancelled = "suspension_request_cancelled"
 )
 
 // Event is one CloudEvents 1.0 envelope for a lifecycle transition.
@@ -37,27 +44,32 @@ type Event struct {
 
 // TransitionData is the data payload of a lifecycle transition event.
 type TransitionData struct {
-	Target               string     `json:"target"`
-	TargetKind           string     `json:"target_kind,omitempty"`
-	Revision             int        `json:"revision"`
-	Action               string     `json:"action"`
-	PreviousState        string     `json:"previous_state"`
-	NextState            string     `json:"next_state"`
-	ChangedFields        []string   `json:"changed_fields"`
-	Actor                string     `json:"actor,omitempty"`
-	Office               string     `json:"office,omitempty"`
-	Outcome              string     `json:"outcome,omitempty"`
-	Reason               string     `json:"reason,omitempty"`
-	Purpose              string     `json:"purpose,omitempty"`
-	BasisReference       string     `json:"basis_reference,omitempty"`
-	Channel              string     `json:"channel,omitempty"`
-	CorrelationReference string     `json:"correlation_reference,omitempty"`
-	IdempotencyKey       string     `json:"idempotency_key,omitempty"`
-	CaseReference        string     `json:"case_reference,omitempty"`
-	Destination          string     `json:"destination,omitempty"`
-	TaskAction           string     `json:"task_action,omitempty"`
-	TaskNoticeID         int64      `json:"task_notice_id,omitempty"`
-	TaskDeadline         *time.Time `json:"task_deadline,omitempty"`
+	Target                string     `json:"target"`
+	TargetKind            string     `json:"target_kind,omitempty"`
+	Revision              int        `json:"revision"`
+	Action                string     `json:"action"`
+	PreviousState         string     `json:"previous_state"`
+	NextState             string     `json:"next_state"`
+	ChangedFields         []string   `json:"changed_fields"`
+	Actor                 string     `json:"actor,omitempty"`
+	Office                string     `json:"office,omitempty"`
+	Outcome               string     `json:"outcome,omitempty"`
+	Reason                string     `json:"reason,omitempty"`
+	Purpose               string     `json:"purpose,omitempty"`
+	BasisReference        string     `json:"basis_reference,omitempty"`
+	Channel               string     `json:"channel,omitempty"`
+	CorrelationReference  string     `json:"correlation_reference,omitempty"`
+	IdempotencyKey        string     `json:"idempotency_key,omitempty"`
+	CaseReference         string     `json:"case_reference,omitempty"`
+	Destination           string     `json:"destination,omitempty"`
+	TaskAction            string     `json:"task_action,omitempty"`
+	TaskNoticeID          int64      `json:"task_notice_id,omitempty"`
+	TaskDeadline          *time.Time `json:"task_deadline,omitempty"`
+	Recipient             string     `json:"recipient,omitempty"`
+	RequestReference      string     `json:"request_reference,omitempty"`
+	RegistrationReference string     `json:"registration_reference,omitempty"`
+	TaxType               string     `json:"tax_type,omitempty"`
+	OutstandingPeriods    []string   `json:"outstanding_periods,omitempty"`
 }
 
 // Transition is one lifecycle step to append to the outbox.
@@ -94,6 +106,91 @@ type TaskEscalation struct {
 	Office         string
 	RequestID      string
 	Time           time.Time
+}
+
+// OwnerNotice is one owner-facing notice emitted for a type suspension
+// request. EventID is derived from the notice kind and request reference so a
+// repeated or concurrent daily run can never emit a second notice.
+type OwnerNotice struct {
+	Request            string
+	Registration       string
+	Owner              string
+	TaxType            string
+	Kind               string
+	OutstandingPeriods []string
+	ChangedFields      []string
+	PreviousState      string
+	NextState          string
+	Revision           int
+	Reason             string
+	Actor              string
+	Office             string
+	RequestID          string
+	Time               time.Time
+}
+
+// OwnerNoticeEventID derives the stable event id for one owner notice kind on
+// one suspension request.
+func OwnerNoticeEventID(request, kind string) string {
+	sum := sha256.Sum256([]byte("owner-notice|" + kind + "|" + request))
+	return "notice-" + hex.EncodeToString(sum[:])
+}
+
+// AppendOwnerNotice appends one owner notification event idempotently through
+// db, which may be a pool or a transaction. Repeating the same kind for the
+// same request leaves the existing event untouched.
+func AppendOwnerNotice(ctx context.Context, db store.DBTX, n OwnerNotice) (Event, error) {
+	if n.Request == "" || n.Kind == "" || n.Owner == "" || n.Time.IsZero() {
+		return Event{}, fmt.Errorf("invalid owner notice for request %q kind %q", n.Request, n.Kind)
+	}
+	fields := n.ChangedFields
+	if fields == nil {
+		fields = []string{}
+	}
+	periods := n.OutstandingPeriods
+	if periods == nil {
+		periods = []string{}
+	}
+	revision := n.Revision
+	if revision < 1 {
+		revision = 1
+	}
+	sequence := 1
+	if n.Kind == ActionSuspensionCancelled {
+		sequence = 2
+	}
+	event := Event{
+		SpecVersion: SpecVersion,
+		ID:          OwnerNoticeEventID(n.Request, n.Kind),
+		Source:      Source,
+		Type:        EventType(n.Kind),
+		Subject:     "type-status-request:" + n.Request,
+		Time:        n.Time.UTC(),
+		Sequence:    sequence,
+		Data: TransitionData{
+			Target:                n.Request,
+			TargetKind:            "type-status-request",
+			Revision:              revision,
+			Action:                n.Kind,
+			PreviousState:         n.PreviousState,
+			NextState:             n.NextState,
+			ChangedFields:         fields,
+			Actor:                 n.Actor,
+			Office:                n.Office,
+			Reason:                n.Reason,
+			Purpose:               "suspension_monitor",
+			CorrelationReference:  n.RequestID,
+			Recipient:             n.Owner,
+			RequestReference:      n.Request,
+			RegistrationReference: n.Registration,
+			TaxType:               n.TaxType,
+			OutstandingPeriods:    periods,
+		},
+	}
+	if err := writeEvent(ctx, db, event, revision, true); err != nil {
+		return Event{}, err
+	}
+	return event, nil
 }
 
 // EventType returns the CloudEvents type for one transition action.

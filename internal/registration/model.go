@@ -60,6 +60,7 @@ const (
 	ActionTypeRegistrationClosed            = "type_registration_closed"
 	ActionTypeStatusProposed                = "type_status_proposed"
 	ActionTypeStatusRejected                = "type_status_rejected"
+	ActionTypeStatusReminderSent            = "type_status_reminder_sent"
 
 	ActionSegmentationRecorded = "segmentation_recorded"
 	ActionRiskAssessed         = "risk_assessed"
@@ -93,6 +94,7 @@ const (
 	fieldEffectiveStart   = "effective_start"
 	fieldEffectiveEnd     = "effective_end"
 	fieldEffectiveDate    = "effective_date"
+	fieldDecisionState    = "decision_state"
 	fieldStatus           = "status"
 	fieldFrequency        = "frequency"
 	fieldFirstPeriodStart = "first_period_start"
@@ -434,21 +436,29 @@ type TypeRegistration struct {
 // TypeStatusRequest is one reasoned proposal to change a type registration
 // state, decided independently by a checker.
 type TypeStatusRequest struct {
-	Reference           string     `json:"reference"`
-	Registration        string     `json:"registration"`
-	TargetRevision      int        `json:"target_revision"`
-	PreviousState       string     `json:"previous_state"`
-	ProposedState       string     `json:"proposed_state"`
-	Reason              string     `json:"reason"`
-	SupportingReference string     `json:"supporting_reference,omitempty"`
-	EventDate           string     `json:"event_date,omitempty"`
-	Maker               string     `json:"maker"`
-	DecisionState       string     `json:"decision_state"`
-	DecidedBy           string     `json:"decided_by,omitempty"`
-	DecidedAt           *time.Time `json:"decided_at,omitempty"`
-	DecisionReason      string     `json:"decision_reason,omitempty"`
-	CreatedAt           time.Time  `json:"created_at"`
-	UpdatedAt           time.Time  `json:"updated_at"`
+	Reference           string              `json:"reference"`
+	Registration        string              `json:"registration"`
+	TargetRevision      int                 `json:"target_revision"`
+	PreviousState       string              `json:"previous_state"`
+	ProposedState       string              `json:"proposed_state"`
+	Reason              string              `json:"reason"`
+	SupportingReference string              `json:"supporting_reference,omitempty"`
+	EventDate           string              `json:"event_date,omitempty"`
+	Maker               string              `json:"maker"`
+	DecisionState       string              `json:"decision_state"`
+	DecidedBy           string              `json:"decided_by,omitempty"`
+	DecidedAt           *time.Time          `json:"decided_at,omitempty"`
+	DecisionReason      string              `json:"decision_reason,omitempty"`
+	OutstandingReturns  []OutstandingReturn `json:"outstanding_returns,omitempty"`
+	AcknowledgedAt      *time.Time          `json:"acknowledged_at,omitempty"`
+	ReminderDueDate     string              `json:"reminder_due_date,omitempty"`
+	CancelDueDate       string              `json:"cancel_due_date,omitempty"`
+	ReminderSentAt      *time.Time          `json:"reminder_sent_at,omitempty"`
+	CancellationSentAt  *time.Time          `json:"cancellation_sent_at,omitempty"`
+	MonitorState        string              `json:"monitor_state,omitempty"`
+	MonitorClosedAt     *time.Time          `json:"monitor_closed_at,omitempty"`
+	CreatedAt           time.Time           `json:"created_at"`
+	UpdatedAt           time.Time           `json:"updated_at"`
 }
 
 // TypeStatusProposalRequest asks a maker to propose a type status change.
@@ -487,24 +497,26 @@ type DueWorkRequest struct {
 
 // DueWorkResult reports the work applied by one daily due-work run.
 type DueWorkResult struct {
-	ExpiredPassCount int                 `json:"expired_pass_count"`
-	Date             string              `json:"date"`
-	Day              string              `json:"day"`
-	Activated        []TypeRegistration  `json:"activated"`
-	Completed        []TypeRegistration  `json:"completed"`
-	ActivatedCount   int                 `json:"activated_count"`
-	BlockedCount     int                 `json:"blocked_count"`
-	Dormant          []DormantTransition `json:"dormant"`
-	DormantCount     int                 `json:"dormant_count"`
-	Exceptions       []DormancyException `json:"exceptions"`
-	ExceptionCount   int                 `json:"exception_count"`
-	SkippedActivity  int                 `json:"skipped_activity"`
-	SkippedPending   int                 `json:"skipped_pending"`
-	SkippedStale     int                 `json:"skipped_stale"`
-	AlreadyRunning   bool                `json:"already_running,omitempty"`
-	CatchUp          bool                `json:"catch_up,omitempty"`
-	PreviousRunDay   string              `json:"previous_run_day,omitempty"`
-	Order            []DailyWorkStep     `json:"order,omitempty"`
+	ExpiredPassCount        int                 `json:"expired_pass_count"`
+	Date                    string              `json:"date"`
+	Day                     string              `json:"day"`
+	Activated               []TypeRegistration  `json:"activated"`
+	Completed               []TypeRegistration  `json:"completed"`
+	ActivatedCount          int                 `json:"activated_count"`
+	BlockedCount            int                 `json:"blocked_count"`
+	Dormant                 []DormantTransition `json:"dormant"`
+	DormantCount            int                 `json:"dormant_count"`
+	Exceptions              []DormancyException `json:"exceptions"`
+	ExceptionCount          int                 `json:"exception_count"`
+	SkippedActivity         int                 `json:"skipped_activity"`
+	SkippedPending          int                 `json:"skipped_pending"`
+	SkippedStale            int                 `json:"skipped_stale"`
+	SuspensionRemindersSent int                 `json:"suspension_reminders_sent,omitempty"`
+	SuspensionCancellations int                 `json:"suspension_cancellations,omitempty"`
+	AlreadyRunning          bool                `json:"already_running,omitempty"`
+	CatchUp                 bool                `json:"catch_up,omitempty"`
+	PreviousRunDay          string              `json:"previous_run_day,omitempty"`
+	Order                   []DailyWorkStep     `json:"order,omitempty"`
 }
 
 // DormantTransition reports one taxpayer Active to Dormant transition.

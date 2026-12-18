@@ -19,7 +19,8 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 			entry.Name() == "00031_replacement_document.sql" ||
 			entry.Name() == "00032_amendment_tier_routing.sql" ||
 			entry.Name() == "00033_e2f_walk_in_shared_bank.sql" ||
-			entry.Name() == "00034_outbound_request.sql" {
+			entry.Name() == "00034_outbound_request.sql" ||
+			entry.Name() == "00035_suspension_return_monitor.sql" {
 			continue
 		}
 		data, readErr := fs.ReadFile(defaultMigrations, entry.Name())
@@ -60,8 +61,8 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("current SchemaVersion: %v", err)
 	}
-	if version != 34 {
-		t.Fatalf("current schema version = %d, want 34", version)
+	if version != 35 {
+		t.Fatalf("current schema version = %d, want 35", version)
 	}
 	var exists bool
 	if err := after.QueryRow(t.Context(),

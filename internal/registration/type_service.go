@@ -874,6 +874,9 @@ func (s *Service) proposeTypeStatusCore(ctx context.Context, tx pgx.Tx, actor au
 		EventDate: eventDate, Maker: string(actor.ID),
 		DecisionState: TypeStatusRequestPending, CreatedAt: now, UpdatedAt: now,
 	}
+	if err := s.prepareSuspensionMonitoring(ctx, data, proposed, eventDate, today, now, &statusReq); err != nil {
+		return TypeStatusRequest{}, err
+	}
 	if err := insertTypeStatusRequest(ctx, tx, statusReq); err != nil {
 		if isUniqueViolation(err) {
 			return TypeStatusRequest{}, refuse(data.partyInfo.Reference, data.partyInfo.Office,
