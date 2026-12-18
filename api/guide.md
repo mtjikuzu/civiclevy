@@ -48,8 +48,10 @@ These are the synthetic tokens and identities the local demo resolver exposes
 | maker-unassigned | principal-maker-unassigned | maker | C | A |
 
 `maker-unassigned` demonstrates the office check: its active office `C` is not
-inside its allowed offices `A`, so the middleware answers `403`. Health and
-readiness remain public and ignore the header.
+inside its allowed offices `A`, so the middleware answers `403`. The local
+demo resolver also gives `checker-a` and `auditor-a` the reviewer field scope
+`/profile`, which allows them to read protected profile amendment changes.
+Health and readiness remain public and ignore the header.
 
 Every response echoes a safe `X-Request-Id` header. If the caller supplies a
 safe value of up to 128 letters, digits, `-`, `_` or `.`, it is echoed; otherwise
@@ -187,6 +189,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/audit/progress` | `get_api_v1_audit_progress` |
 | POST | `/api/v1/registrations/light` | `post_api_v1_registrations_light` |
 | GET | `/api/v1/registrations/{id}` | `get_api_v1_registrations_id` |
+| GET | `/api/v1/registrations/{id}/changes` | `get_api_v1_registrations_id_changes` |
 | GET | `/api/v1/registrations/review-queue` | `get_api_v1_registrations_review_queue` |
 | POST | `/api/v1/registrations/{id}/submit` | `post_api_v1_registrations_id_submit` |
 | POST | `/api/v1/registrations/{id}/withdraw` | `post_api_v1_registrations_id_withdraw` |
@@ -283,6 +286,13 @@ Operation families:
   deciding. Owners or same-office makers withdraw (`/withdraw`) and revise
   (`/revise`). `GET /api/v1/registrations/{id}` is owner-or-scoped-staff;
   `GET /api/v1/registrations/review-queue` lists the checker's own office.
+  `GET /api/v1/registrations/{id}/changes` returns a profile amendment's
+  immutable before/after field changes for the requested `from_revision` and
+  `to_revision` (or its captured pair by default), ordered by field path, with
+  the evidence references recorded for each visible change. Only a field-scoped
+  checker or auditor in the serving office receives differences; out-of-scope
+  fields are omitted and callers without field scope receive the same `404` as
+  an unknown proposal.
   Application states are `draft`, `submitted`, `held`, `returned`, `rejected`,
   `approved`, `completed` and `cancelled`.
 - **Trading passes**: `POST /api/v1/registrations/light` creates and submits a

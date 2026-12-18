@@ -322,6 +322,8 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"TypeStatusRequest":        reflect.TypeOf(registration.TypeStatusRequest{}),
 		"TypeRegistration":         reflect.TypeOf(registration.TypeRegistration{}),
 		"Application":              reflect.TypeOf(registration.Application{}),
+		"ChangeSetReview":          reflect.TypeOf(registration.ChangeSetReview{}),
+		"FieldChange":              reflect.TypeOf(registration.FieldChange{}),
 		"ProfileView":              reflect.TypeOf(registration.ProfileView{}),
 		"TaxpayerStatusRequest":    reflect.TypeOf(registration.TaxpayerStatusRequest{}),
 		"EffectivePermission":      reflect.TypeOf(registration.EffectivePermission{}),

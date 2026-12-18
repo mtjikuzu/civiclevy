@@ -19,6 +19,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/duplicate"
 	"github.com/mtjikuzu/civiclevy/internal/party"
+	"github.com/mtjikuzu/civiclevy/internal/protected"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
@@ -103,6 +104,14 @@ func WithGuardCostLimit(limit uint64) Option {
 	}
 }
 
+// WithProtectedKey supplies the key material used to encrypt protected
+// profile before/after values at rest.
+func WithProtectedKey(material []byte) Option {
+	return func(s *Service) {
+		s.protectedMaterial = append([]byte(nil), material...)
+	}
+}
+
 func (s *Service) evalOptions() []countrypack.EvalOption {
 	limit := s.guardCostLimit
 	if limit == 0 {
@@ -113,17 +122,19 @@ func (s *Service) evalOptions() []countrypack.EvalOption {
 
 // Service orchestrates registration decisions inside store transactions.
 type Service struct {
-	store          *store.Store
-	pack           *countrypack.Pack
-	duplicate      *duplicate.Service
-	tins           TINAllocator
-	audit          *audit.Writer
-	clock          clock.Clock
-	gate           CheckGate
-	guardCostLimit uint64
-	simulations    map[string]simulation
-	riskReceiver   *riskReceiverFaults
-	dailyMu        sync.Mutex
+	store             *store.Store
+	pack              *countrypack.Pack
+	duplicate         *duplicate.Service
+	tins              TINAllocator
+	audit             *audit.Writer
+	clock             clock.Clock
+	gate              CheckGate
+	guardCostLimit    uint64
+	simulations       map[string]simulation
+	riskReceiver      *riskReceiverFaults
+	dailyMu           sync.Mutex
+	protectedMaterial []byte
+	protectedKey      protected.Key
 }
 
 // NewService builds the registration service from its dependencies.
@@ -146,6 +157,11 @@ func NewService(st *store.Store, pack *countrypack.Pack, dup *duplicate.Service,
 	for _, opt := range opts {
 		opt(s)
 	}
+	if len(s.protectedMaterial) == 0 {
+		s.protectedMaterial = []byte("civiclevy-local-protected-profile-change")
+	}
+	s.protectedKey = protected.NewKey(s.protectedMaterial)
+	s.protectedMaterial = nil
 	return s
 }
 
@@ -730,6 +746,9 @@ func (s *Service) submitCore(ctx context.Context, tx pgx.Tx, actor auth.Principa
 
 func (s *Service) finishSubmission(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string,
 	app Application, lineage string, holds []string, nextState string, now time.Time) (result, error) {
+	if err := s.captureSubmissionChanges(ctx, tx, app, now); err != nil {
+		return result{}, err
+	}
 	if err := s.writeHistory(ctx, tx, app.Reference, app.Revision, ActionSubmitted, actor.ID, app.Office, StateDraft, StateSubmitted, []string{fieldState, "pack_version"}, "", purposeDecision, app.Source, requestID); err != nil {
 		return result{}, err
 	}
@@ -1722,12 +1741,20 @@ func (s *Service) completeAmendment(ctx context.Context, tx pgx.Tx, app Applicat
 		return result{}, fmt.Errorf("party profile missing for %s revision %d", target.Reference, target.Revision)
 	}
 	nextRevision := target.Revision + 1
+	changeSetRef, err := s.captureProfileChangeSet(ctx, tx, app, now)
+	if err != nil {
+		return result{}, err
+	}
 	if err := advancePartyProfile(ctx, tx, app, now); err != nil {
 		return result{}, err
 	}
 	app.Party = target.Reference
 	app.TaxpayerRef = taxpayer.Reference
 	if err := s.finishApproval(ctx, tx, &app, actor, reason, now, requestID); err != nil {
+		return result{}, err
+	}
+	if err := s.writeProfileAmendmentHistory(ctx, tx, app, target.Reference, nextRevision, actor, reason,
+		changeSetRef, changedProfileFields(priorProfile, app.Profile), requestID); err != nil {
 		return result{}, err
 	}
 	risk, err := s.persistFinalRisk(ctx, tx, app, target.Reference, nextRevision, actor, now, requestID)

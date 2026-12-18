@@ -216,12 +216,14 @@ func testSyntheticResolver() auth.Resolver {
 			Roles:   []auth.Role{auth.RoleChecker},
 			Office:  auth.Office("A"),
 			Offices: []auth.Office{"A"},
+			Fields:  []string{"/profile"},
 		},
 		"auditor-a": {
 			ID:      domain.PrincipalID("principal-auditor-a"),
 			Roles:   []auth.Role{auth.RoleAuditor},
 			Office:  auth.Office("A"),
 			Offices: []auth.Office{"A"},
+			Fields:  []string{"/profile"},
 		},
 		"service": {
 			ID:      domain.PrincipalID("principal-service"),

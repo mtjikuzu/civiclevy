@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
+	"strings"
 
 	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
@@ -77,6 +79,14 @@ var (
 		SeparationOfDuty:  true,
 		RequiresPrincipal: true,
 		Description:       "A checker whose active office is in scope and matches the application's serving office, and who is not any contributor to the work (separation of duties).",
+	}
+	applicationChangesAccess = httproute.Access{
+		Roles:             []string{accessRoleChecker, accessRoleAuditor},
+		Ownership:         "field_scoped_staff_same_office",
+		Office:            accessOfficeApplication,
+		SeparationOfDuty:  false,
+		RequiresPrincipal: true,
+		Description:       "A checker or auditor whose active office is in scope and matches the application's serving office and whose field scope covers at least one changed field. A caller with no field scope, wrong office, or an unknown proposal receives 404; out-of-scope fields are omitted.",
 	}
 	applicationCheckerQueueAccess = httproute.Access{
 		Roles:             []string{accessRoleChecker},
@@ -157,6 +167,7 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/registrations/{id}/pass/revocation/approve", h.handlePassAction(actionPassRevoked), httproute.POST(applicationCheckerAccess))
 	mux.Handle("/api/v1/registrations/review-queue", h.handleQueue, httproute.GET(applicationCheckerQueueAccess))
 	mux.Handle("/api/v1/registrations/{id}", h.handleApplication, httproute.GET(applicationOwnerOrStaffAccess))
+	mux.Handle("/api/v1/registrations/{id}/changes", h.handleChanges, httproute.GET(applicationChangesAccess))
 	mux.Handle("/api/v1/registrations/{id}/submit", h.handleSubmit, httproute.POST(applicationOwnerOrMakerAccess))
 	mux.Handle("/api/v1/registrations/{id}/withdraw", h.handleWithdraw, httproute.POST(applicationOwnerOrMakerAccess))
 	mux.Handle("/api/v1/registrations/{id}/return", h.handleReturn, httproute.POST(applicationCheckerAccess))
@@ -319,6 +330,58 @@ func (h handler) handleApplication(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, app)
+}
+
+func (h handler) handleChanges(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeMethodNotAllowed(w, r, http.MethodGet)
+		return
+	}
+	principal, ok := principalFrom(w, r)
+	if !ok {
+		return
+	}
+	fromRevision, toRevision, err := parseChangeReviewQuery(r)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	review, err := h.svc.ChangeReview(r.Context(), principal, api.RequestID(r.Context()),
+		r.PathValue("id"), fromRevision, toRevision)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, review)
+}
+
+func parseChangeReviewQuery(r *http.Request) (int, int, error) {
+	rawFrom := strings.TrimSpace(r.URL.Query().Get("from_revision"))
+	rawTo := strings.TrimSpace(r.URL.Query().Get("to_revision"))
+	if rawFrom == "" && rawTo == "" {
+		return 0, 0, nil
+	}
+	from, err := parsePositiveQueryRevision(rawFrom)
+	if err != nil {
+		return 0, 0, validationError(issueList{{
+			Pointer: "/from_revision", Reason: reasonInvalidValue, Detail: "from_revision must be a positive integer",
+		}})
+	}
+	to, err := parsePositiveQueryRevision(rawTo)
+	if err != nil {
+		return 0, 0, validationError(issueList{{
+			Pointer: "/to_revision", Reason: reasonInvalidValue, Detail: "to_revision must be a positive integer",
+		}})
+	}
+	return from, to, nil
+}
+
+func parsePositiveQueryRevision(raw string) (int, error) {
+	value, err := strconv.Atoi(raw)
+	if err != nil || value < 1 {
+		return 0, errors.New("invalid revision")
+	}
+	return value, nil
 }
 
 func (h handler) handleLight(w http.ResponseWriter, r *http.Request) {

@@ -402,6 +402,47 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/registrations/{id}/changes:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    get:
+      operationId: get_api_v1_registrations_id_changes
+      tags: [Registration]
+      summary: Read proposed field changes for a revision pair
+      description: Returns the immutable, field-scoped before/after differences captured for a profile amendment proposal, ordered by field path, with the evidence references recorded for each visible change. Out-of-scope fields and their evidence are omitted. Records a protected read.
+      parameters:
+        - name: from_revision
+          in: query
+          required: false
+          description: Optional inclusive profile revision of the change set; must be supplied together with to_revision.
+          schema: { type: integer, minimum: 1 }
+          example: 4
+        - name: to_revision
+          in: query
+          required: false
+          description: Optional exclusive target profile revision of the change set; must be supplied together with from_revision.
+          schema: { type: integer, minimum: 1 }
+          example: 5
+      x-access-policy:
+        roles: [checker, auditor]
+        ownership: field_scoped_staff_same_office
+        office: application_serving_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A checker or auditor whose active office is in scope and matches the application's serving office and whose field scope covers at least one changed field. A caller with no field scope, wrong office, or an unknown proposal receives 404; out-of-scope fields are omitted.
+      responses:
+        '200':
+          description: Revision-scoped field changes
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChangeSetReview' }
+              examples:
+                example: { $ref: '#/components/examples/ChangeSetReviewExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/registrations/review-queue:
     get:
       operationId: get_api_v1_registrations_review_queue
@@ -3723,6 +3764,27 @@ components:
         decisions: { type: array, items: { $ref: '#/components/schemas/Decision' } }
         candidates: { type: array, items: { $ref: '#/components/schemas/Candidate' } }
         type_registrations: { type: array, items: { $ref: '#/components/schemas/TypeRegistration' } }
+    ChangeSetReview:
+      type: object
+      required: [request, change_set, from_revision, to_revision, changes]
+      properties:
+        request: { type: string }
+        change_set: { type: string }
+        from_revision: { type: integer, minimum: 1 }
+        to_revision: { type: integer, minimum: 1 }
+        changes:
+          type: array
+          items: { $ref: '#/components/schemas/FieldChange' }
+    FieldChange:
+      type: object
+      required: [field_path, before, after, evidence_references]
+      properties:
+        field_path: { type: string }
+        before: { description: Protected JSON value before the change; null when the field was absent. }
+        after: { description: Protected JSON value after the change; null when the field is absent. }
+        evidence_references:
+          type: array
+          items: { type: string }
     ProfileView:
       type: object
       required: [party, application, kind, display_name, office, pack_version, revision, profile, taxpayer]
@@ -4489,6 +4551,21 @@ components:
         submitted_at: '2026-12-15T12:00:00Z'
         created_at: '2026-12-15T12:00:00Z'
         updated_at: '2026-12-15T12:00:00Z'
+    ChangeSetReviewExample:
+      value:
+        request: draft-example1234
+        change_set: changeset-example1234
+        from_revision: 4
+        to_revision: 5
+        changes:
+          - field_path: /profile/addresses/0/first_line
+            before: 4 Advance Road
+            after: 5 Approval Road
+            evidence_references: [PROOF12345]
+          - field_path: /profile/contact/email
+            before: ada@example.com
+            after: ada.amended@example.com
+            evidence_references: [PROOF12345]
     HeldApplicationExample:
       value:
         reference: draft-example5678

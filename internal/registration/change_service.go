@@ -1,0 +1,252 @@
+package registration
+
+import (
+	"context"
+	"crypto/rand"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/audit"
+	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/protected"
+)
+
+const refusalTargetChanges = "profile-changes"
+
+func (s *Service) captureProfileChangeSet(ctx context.Context, tx pgx.Tx, app Application, now time.Time) (string, error) {
+	if app.Purpose != PurposeProfileAmendment || app.Party == "" || app.PriorPartyRevision < 1 {
+		return "", domain.ErrConflict
+	}
+	fromRevision := app.PriorPartyRevision
+	toRevision := fromRevision + 1
+	existing, found, err := loadChangeSetReference(ctx, tx, app.Reference, app.Revision, fromRevision, toRevision)
+	if err != nil {
+		return "", err
+	}
+	if found {
+		return existing, nil
+	}
+	base, found, err := loadPartyProfile(ctx, tx, app.Party, fromRevision)
+	if err != nil {
+		return "", err
+	}
+	if !found {
+		return "", fmt.Errorf("party profile missing for %s revision %d", app.Party, fromRevision)
+	}
+	changes, err := diffProfileValues(base, app.Profile)
+	if err != nil {
+		return "", err
+	}
+	evidence, err := s.loadChangeEvidence(ctx, tx, app)
+	if err != nil {
+		return "", err
+	}
+	reference := changeSetReferenceTag + strings.ToLower(rand.Text())
+	inserted, err := insertChangeSet(ctx, tx, reference, app.Reference, app.Revision,
+		app.Party, fromRevision, toRevision, now)
+	if err != nil {
+		return "", err
+	}
+	if !inserted {
+		return loadExistingChangeSetReference(ctx, tx, app, fromRevision, toRevision)
+	}
+	if err := s.storeChangeDiffs(ctx, tx, reference, changes, evidence); err != nil {
+		return "", err
+	}
+	return reference, nil
+}
+
+func loadExistingChangeSetReference(ctx context.Context, tx pgx.Tx, app Application, fromRevision, toRevision int) (string, error) {
+	existing, found, err := loadChangeSetReference(ctx, tx, app.Reference, app.Revision, fromRevision, toRevision)
+	if err != nil {
+		return "", err
+	}
+	if !found {
+		return "", fmt.Errorf("profile change set missing after conflict for %s revision %d", app.Reference, app.Revision)
+	}
+	return existing, nil
+}
+
+func (s *Service) storeChangeDiffs(ctx context.Context, tx pgx.Tx, reference string,
+	changes []fieldDifference, evidence changeEvidence) error {
+	for _, change := range changes {
+		before, err := s.protectedKey.Seal(change.Before)
+		if err != nil {
+			return fmt.Errorf("protect before value for %s: %w", change.FieldPath, err)
+		}
+		after, err := s.protectedKey.Seal(change.After)
+		if err != nil {
+			return fmt.Errorf("protect after value for %s: %w", change.FieldPath, err)
+		}
+		if err := insertFieldChange(ctx, tx, reference, change.FieldPath, before, after,
+			evidenceForField(evidence, change.FieldPath)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Service) captureSubmissionChanges(ctx context.Context, tx pgx.Tx, app Application, now time.Time) error {
+	if app.Purpose != PurposeProfileAmendment {
+		return nil
+	}
+	_, err := s.captureProfileChangeSet(ctx, tx, app, now)
+	return err
+}
+
+func (s *Service) writeProfileAmendmentHistory(ctx context.Context, tx pgx.Tx, app Application,
+	partyRef string, nextRevision int, actor domain.PrincipalID, reason, changeSetRef string,
+	changed []string, requestID string) error {
+	if changed == nil {
+		changed = []string{}
+	}
+	return s.audit.WriteHistory(ctx, tx, audit.HistoryRecord{
+		Target:               partyRef,
+		TargetRevision:       nextRevision,
+		Action:               ActionProfileAmended,
+		Actor:                actor,
+		Office:               officeOr(app.Office, fallbackOffice),
+		Outcome:              outcomeSuccess,
+		ChangedFields:        changed,
+		Reason:               reason,
+		Purpose:              PurposeProfileAmendment,
+		BasisReference:       changeSetRef,
+		Channel:              channelStaff,
+		CorrelationReference: requestID,
+	})
+}
+
+func validateChangeReviewPair(fromRevision, toRevision int) error {
+	if fromRevision == 0 && toRevision == 0 {
+		return nil
+	}
+	issues := issueList{}
+	if fromRevision < 1 {
+		issues.add("/from_revision", reasonInvalidValue, "from_revision must be a positive integer")
+	}
+	if toRevision < 1 {
+		issues.add("/to_revision", reasonInvalidValue, "to_revision must be a positive integer")
+	}
+	if len(issues) > 0 {
+		return validationError(issues)
+	}
+	if toRevision <= fromRevision {
+		issues.add("/to_revision", reasonInvalidValue, "to_revision must be greater than from_revision")
+		return validationError(issues)
+	}
+	return nil
+}
+
+func (s *Service) authorizeChangeReview(actor auth.Principal, app Application) error {
+	if actor.ID == "" || !actor.HasAnyRole(auth.RoleChecker, auth.RoleAuditor) {
+		return domain.ErrNotFound
+	}
+	if app.Purpose != PurposeProfileAmendment {
+		return domain.ErrNotFound
+	}
+	if !s.officeMatches(actor, app.Office) {
+		return domain.ErrNotFound
+	}
+	if !actor.HasFieldScope() {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
+// ChangeReview returns the protected before/after differences for one proposal
+// revision pair to a field-scoped checker or auditor in the serving office.
+func (s *Service) ChangeReview(ctx context.Context, actor auth.Principal, requestID, reference string,
+	fromRevision, toRevision int) (ChangeSetReview, error) {
+	if err := validateChangeReviewPair(fromRevision, toRevision); err != nil {
+		return ChangeSetReview{}, err
+	}
+	var out ChangeSetReview
+	var outcomeErr error
+	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		app, found, err := loadApplication(ctx, tx, reference, false)
+		if err != nil {
+			return err
+		}
+		if !found {
+			outcomeErr = domain.ErrNotFound
+			return s.recordReadDenied(ctx, tx, actor, refusalOffice(actor), requestID,
+				audit.PurposeReadChanges, refusalTargetChanges, "not_found")
+		}
+		if err := s.authorizeChangeReview(actor, app); err != nil {
+			outcomeErr = domain.ErrNotFound
+			return s.recordReadDenied(ctx, tx, actor, officeOr(app.Office, refusalOffice(actor)), requestID,
+				audit.PurposeReadChanges, refusalTargetChanges, "not_found")
+		}
+		from := app.PriorPartyRevision
+		to := from + 1
+		if fromRevision > 0 {
+			from, to = fromRevision, toRevision
+		}
+		changeSetRef, found, err := loadLatestChangeSetForReview(ctx, tx, app.Reference, from, to)
+		if err != nil {
+			return err
+		}
+		if !found {
+			outcomeErr = domain.ErrNotFound
+			return s.recordReadDenied(ctx, tx, actor, app.Office, requestID,
+				audit.PurposeReadChanges, refusalTargetChanges, "not_found")
+		}
+		rows, err := loadStoredFieldChanges(ctx, tx, changeSetRef)
+		if err != nil {
+			return err
+		}
+		changes, err := s.scopedFieldChanges(actor, rows)
+		if err != nil {
+			return err
+		}
+		if err := s.recordRead(ctx, tx, actor, app.Office, requestID,
+			audit.PurposeReadChanges, refusalTargetChanges, app.Reference, "profile_changes_read"); err != nil {
+			return err
+		}
+		out = ChangeSetReview{
+			Request:      app.Reference,
+			ChangeSet:    changeSetRef,
+			FromRevision: from,
+			ToRevision:   to,
+			Changes:      changes,
+		}
+		return nil
+	})
+	if err != nil {
+		return ChangeSetReview{}, err
+	}
+	if outcomeErr != nil {
+		return ChangeSetReview{}, outcomeErr
+	}
+	return out, nil
+}
+
+func (s *Service) scopedFieldChanges(actor auth.Principal, rows []storedFieldChange) ([]FieldChange, error) {
+	changes := make([]FieldChange, 0)
+	for _, row := range rows {
+		if !actor.FieldScoped(row.FieldPath) {
+			continue
+		}
+		before, err := s.protectedKey.Open(row.BeforeCiphertext)
+		if err != nil {
+			return nil, fmt.Errorf("open before value for %s: %w", row.FieldPath, err)
+		}
+		after, err := s.protectedKey.Open(row.AfterCiphertext)
+		if err != nil {
+			return nil, fmt.Errorf("open after value for %s: %w", row.FieldPath, err)
+		}
+		evidence := make([]string, len(row.EvidenceReferences))
+		copy(evidence, row.EvidenceReferences)
+		changes = append(changes, FieldChange{
+			FieldPath:          row.FieldPath,
+			Before:             protected.NewValue(before),
+			After:              protected.NewValue(after),
+			EvidenceReferences: evidence,
+		})
+	}
+	return changes, nil
+}

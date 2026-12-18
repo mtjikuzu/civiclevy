@@ -50,6 +50,7 @@ const (
 	PurposeReadRecipient = "read_recipient"
 	PurposeReadTimeline  = "read_timeline"
 	PurposeReadProgress  = "read_progress"
+	PurposeReadChanges   = "read_changes"
 )
 
 // Record is one append-only audit entry.
