@@ -38,7 +38,8 @@ const taxpayerStatusRequestSelect = `SELECT reference, taxpayer, target_revision
 	       previous_state, proposed_state, reason, supporting_reference,
 	       COALESCE(to_char(event_date, 'YYYY-MM-DD'), ''), maker, decision_state,
 	       decided_by, decided_at, decision_reason,
-	       COALESCE(to_char(effective_date, 'YYYY-MM-DD'), ''), created_at, updated_at
+	       COALESCE(to_char(effective_date, 'YYYY-MM-DD'), ''), created_at, updated_at,
+	       verification_state, missing_proofs
 	FROM taxpayer_status_request`
 
 func scanTaxpayerStatusRequest(scanner rowScanner) (TaxpayerStatusRequest, error) {
@@ -48,9 +49,11 @@ func scanTaxpayerStatusRequest(scanner rowScanner) (TaxpayerStatusRequest, error
 		&r.ProposedState, &r.Reason, &r.SupportingReference, &r.EventDate,
 		&r.Maker, &r.DecisionState, &r.DecidedBy, &r.DecidedAt,
 		&r.DecisionReason, &r.EffectiveDate, &r.CreatedAt, &r.UpdatedAt,
+		&r.VerificationState, &r.MissingProofs,
 	); err != nil {
 		return TaxpayerStatusRequest{}, err
 	}
+	r.MissingProofs = normalizeVerificationSlice(r.MissingProofs)
 	return r, nil
 }
 
@@ -67,11 +70,13 @@ func insertTaxpayerStatusRequest(ctx context.Context, db store.DBTX, r TaxpayerS
 		`INSERT INTO taxpayer_status_request
 		 (reference, taxpayer, target_revision, previous_state, proposed_state,
 		  reason, supporting_reference, event_date, maker, decision_state,
-		  decided_by, decided_at, decision_reason, created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+		  decided_by, decided_at, decision_reason, created_at, updated_at,
+		  verification_state, missing_proofs)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
 		r.Reference, r.Taxpayer, r.TargetRevision, r.PreviousState, r.ProposedState,
 		r.Reason, r.SupportingReference, eventDate, r.Maker, r.DecisionState,
 		r.DecidedBy, r.DecidedAt, r.DecisionReason, r.CreatedAt, r.UpdatedAt,
+		r.VerificationState, normalizeVerificationSlice(r.MissingProofs),
 	)
 	if err != nil {
 		return fmt.Errorf("insert taxpayer status request: %w", err)
@@ -320,12 +325,28 @@ func (s *Service) proposeTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, acto
 		Maker: string(actor.ID), DecisionState: TypeStatusRequestPending,
 		CreatedAt: now, UpdatedAt: now,
 	}
+	var verification *DeregistrationGroundVerification
+	if isTerminalTaxpayerStatus(proposed) {
+		planned, planErr := verificationPlanFromProposal(data, &statusReq, req.Verification,
+			actor.ID, now, today)
+		if planErr != nil {
+			return TaxpayerStatusRequest{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, planErr)
+		}
+		statusReq.VerificationState = planned.Outcome
+		statusReq.MissingProofs = planned.MissingProofs
+		verification = &planned
+	}
 	if err := insertTaxpayerStatusRequest(ctx, tx, statusReq); err != nil {
 		if isUniqueViolation(err) {
 			return TaxpayerStatusRequest{}, refuse(data.partyInfo.Reference, data.partyInfo.Office,
 				domain.NewError(domain.CodeConflict, "a taxpayer status request is already pending"))
 		}
 		return TaxpayerStatusRequest{}, err
+	}
+	if verification != nil {
+		if err := insertGroundVerification(ctx, tx, *verification); err != nil {
+			return TaxpayerStatusRequest{}, err
+		}
 	}
 	if err := s.writeHistory(ctx, tx, data.taxpayer.Reference, revision, ActionTaxpayerStatusProposed,
 		actor.ID, data.partyInfo.Office, state, state, []string{}, reason,
@@ -618,6 +639,9 @@ func (s *Service) checkParentApprovalGuards(ctx context.Context, tx pgx.Tx, acto
 	}
 	if err := s.verifyParentTerminalRequest(ctx, tx, d.partyInfo, dec.statusReq, today); err != nil {
 		return refuse(d.partyInfo.Reference, d.partyInfo.Office, err)
+	}
+	if err := s.enforceTerminalGroundVerification(ctx, tx, actor, requestID, dec, now, today); err != nil {
+		return err
 	}
 	if proposed != TaxpayerStatusDeregistered {
 		return nil
