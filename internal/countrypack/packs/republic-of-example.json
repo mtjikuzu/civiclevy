@@ -259,5 +259,14 @@
   "lifecycle": {
     "liquidation": true,
     "merger": true
-  }
+  },
+  "inputs": [
+    { "name": "economic_activity", "type": "bool" },
+    { "name": "import_intent", "type": "bool" },
+    { "name": "export_intent", "type": "bool" }
+  ],
+  "guards": [
+    { "name": "economic_activity", "expression": "economic_activity" },
+    { "name": "trade_intent", "expression": "import_intent || export_intent" }
+  ]
 }

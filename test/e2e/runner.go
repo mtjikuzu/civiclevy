@@ -87,66 +87,80 @@ type Result struct {
 // have been executed and passed, no journey may have failed, and an empty
 // capability set is always a failure.
 func (r Result) Success() bool {
-	if len(r.Required) == 0 || len(r.Results) == 0 {
+	if len(r.Required) == 0 || len(r.Results) == 0 || hasFailedResult(r.Results) {
 		return false
 	}
-	for _, result := range r.Results {
-		if result.Status == StatusFailed {
-			return false
-		}
-	}
 	for _, capability := range r.Required {
-		found := false
-		for _, result := range r.Results {
-			if result.Capability != capability {
-				continue
-			}
-			found = true
-			if result.Status != StatusPassed {
-				return false
-			}
-		}
-		if !found {
+		if !requiredCapabilityPassed(r.Results, capability) {
 			return false
 		}
 	}
 	return true
 }
 
+func hasFailedResult(results []CapabilityResult) bool {
+	for _, result := range results {
+		if result.Status == StatusFailed {
+			return true
+		}
+	}
+	return false
+}
+
+func requiredCapabilityPassed(results []CapabilityResult, capability Capability) bool {
+	found := false
+	for _, result := range results {
+		if result.Capability != capability {
+			continue
+		}
+		found = true
+		if result.Status != StatusPassed {
+			return false
+		}
+	}
+	return found
+}
+
 // FailingCapabilities lists every capability that prevents overall success,
 // in result order followed by required-list order for absent capabilities.
 func (r Result) FailingCapabilities() []Capability {
 	out := make([]Capability, 0)
-	appendUnique := func(capability Capability) {
-		for _, existing := range out {
-			if existing == capability {
-				return
-			}
-		}
-		out = append(out, capability)
-	}
 	for _, result := range r.Results {
-		if result.Status == StatusFailed {
-			appendUnique(result.Capability)
-			continue
-		}
-		if result.Status != StatusPassed && containsCapability(r.Required, result.Capability) {
-			appendUnique(result.Capability)
+		if resultPreventsSuccess(result, r.Required) {
+			appendCapabilityUnique(&out, result.Capability)
 		}
 	}
 	for _, capability := range r.Required {
-		found := false
-		for _, result := range r.Results {
-			if result.Capability == capability {
-				found = true
-				break
-			}
-		}
-		if !found {
-			appendUnique(capability)
+		if !resultCapabilityPresent(r.Results, capability) {
+			appendCapabilityUnique(&out, capability)
 		}
 	}
 	return out
+}
+
+func resultPreventsSuccess(result CapabilityResult, required []Capability) bool {
+	if result.Status == StatusFailed {
+		return true
+	}
+	return result.Status != StatusPassed && containsCapability(required, result.Capability)
+}
+
+func appendCapabilityUnique(out *[]Capability, capability Capability) {
+	for _, existing := range *out {
+		if existing == capability {
+			return
+		}
+	}
+	*out = append(*out, capability)
+}
+
+func resultCapabilityPresent(results []CapabilityResult, capability Capability) bool {
+	for _, result := range results {
+		if result.Capability == capability {
+			return true
+		}
+	}
+	return false
 }
 
 func containsCapability(capabilities []Capability, want Capability) bool {

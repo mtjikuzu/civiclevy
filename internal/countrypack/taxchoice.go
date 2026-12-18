@@ -1,6 +1,10 @@
 package countrypack
 
-import "time"
+import (
+	"time"
+
+	"github.com/mtjikuzu/civiclevy/internal/countrypack/celguard"
+)
 
 // Tax type codes understood by the reference rules. The pack lists which
 // types are enabled; these codes name the eligibility rule for each one.
@@ -51,6 +55,12 @@ const (
 	ReasonOutsidePackValidity      = "outside_pack_validity"
 	ReasonOnCompletionNotAllowed   = "on_completion_not_allowed"
 	ReasonRequestedStartCompletion = "on_completion"
+)
+
+// Guard names for the customs requirements declared by the pack.
+const (
+	GuardEconomicActivity = ReasonEconomicActivity
+	GuardTradeIntent      = ReasonTradeIntent
 )
 
 // TaxChoice is one requested tax type, with the requested start day and the
@@ -119,7 +129,7 @@ func (p *Pack) HasTaxType(code string) bool {
 
 // EvaluateTaxChoice applies section 4 to one choice using the pack's
 // configured thresholds, horizon and validity window.
-func (p *Pack) EvaluateTaxChoice(choice TaxChoice, facts TaxChoiceFacts) TaxDecision {
+func (p *Pack) EvaluateTaxChoice(choice TaxChoice, facts TaxChoiceFacts, opts ...EvalOption) TaxDecision {
 	start := choice.RequestedStart
 	if start == "" {
 		if facts.Initial {
@@ -141,7 +151,7 @@ func (p *Pack) EvaluateTaxChoice(choice TaxChoice, facts TaxChoiceFacts) TaxDeci
 		return decision
 	}
 	decision.RuleID = taxRuleID(choice.Type)
-	outcome, reasons := p.taxTypeEligibility(choice.Type, facts)
+	outcome, reasons := p.taxTypeEligibility(choice.Type, facts, opts...)
 	decision.Outcome = outcome
 	decision.Reasons = append(decision.Reasons, reasons...)
 	if !facts.SkipStart {
@@ -155,10 +165,10 @@ func (p *Pack) EvaluateTaxChoice(choice TaxChoice, facts TaxChoiceFacts) TaxDeci
 }
 
 // EvaluateTaxChoices evaluates every supplied choice against the same facts.
-func (p *Pack) EvaluateTaxChoices(choices []TaxChoice, facts TaxChoiceFacts) []TaxDecision {
+func (p *Pack) EvaluateTaxChoices(choices []TaxChoice, facts TaxChoiceFacts, opts ...EvalOption) []TaxDecision {
 	decisions := make([]TaxDecision, 0, len(choices))
 	for _, choice := range choices {
-		decisions = append(decisions, p.EvaluateTaxChoice(choice, facts))
+		decisions = append(decisions, p.EvaluateTaxChoice(choice, facts, opts...))
 	}
 	return decisions
 }
@@ -178,7 +188,7 @@ func taxRuleID(code string) string {
 	}
 }
 
-func (p *Pack) taxTypeEligibility(code string, facts TaxChoiceFacts) (string, []string) {
+func (p *Pack) taxTypeEligibility(code string, facts TaxChoiceFacts, opts ...EvalOption) (string, []string) {
 	switch code {
 	case TaxTypeIncome:
 		return p.incomeTaxEligibility(facts)
@@ -187,7 +197,7 @@ func (p *Pack) taxTypeEligibility(code string, facts TaxChoiceFacts) (string, []
 	case TaxTypePAYE:
 		return p.payeEligibility(facts)
 	case TaxTypeCustomsExcise:
-		return p.customsEligibility(facts)
+		return p.customsEligibility(facts, opts...)
 	default:
 		return TaxOutcomeRefused, []string{ReasonRuleUnavailable}
 	}
@@ -289,16 +299,44 @@ func (p *Pack) payeEligibility(facts TaxChoiceFacts) (string, []string) {
 	return TaxOutcomeDirectlyEligible, reasons
 }
 
-func (p *Pack) customsEligibility(facts TaxChoiceFacts) (string, []string) {
+// CustomsEligibility evaluates the customs requirements declared by the pack
+// guards under the supplied per-evaluation cost limit.
+func (p *Pack) CustomsEligibility(facts TaxChoiceFacts, opts ...EvalOption) (string, []string) {
+	return p.customsEligibility(facts, opts...)
+}
+
+func (p *Pack) customsEligibility(facts TaxChoiceFacts, opts ...EvalOption) (string, []string) {
+	cfg := newEvalConfig(opts)
+	vars := map[string]any{
+		"economic_activity": facts.EconomicActivity,
+		"import_intent":     facts.ImportIntent,
+		"export_intent":     facts.ExportIntent,
+	}
+	results, err := celguard.Evaluate(p.Guards, vars, cfg.guardCostLimit)
+	if err != nil {
+		return TaxOutcomeRefused, []string{ReasonRuleUnavailable}
+	}
+	byName := make(map[string]celguard.Result, len(results))
+	for _, result := range results {
+		byName[result.Name] = result
+		if !result.Passed && result.Name != GuardEconomicActivity && result.Name != GuardTradeIntent {
+			return TaxOutcomeRefused, []string{ReasonRuleUnavailable}
+		}
+	}
+	economic, hasEconomic := byName[GuardEconomicActivity]
+	trade, hasTrade := byName[GuardTradeIntent]
+	if !hasEconomic || !hasTrade {
+		return TaxOutcomeRefused, []string{ReasonRuleUnavailable}
+	}
 	reasons := make([]string, 0, 2)
 	failed := false
-	if facts.EconomicActivity {
+	if economic.Passed {
 		reasons = append(reasons, ReasonEconomicActivity)
 	} else {
 		reasons = append(reasons, ReasonNoEconomicActivity)
 		failed = true
 	}
-	if facts.ImportIntent || facts.ExportIntent {
+	if trade.Passed {
 		reasons = append(reasons, ReasonTradeIntent)
 	} else {
 		reasons = append(reasons, ReasonNoTradeIntent)

@@ -46,30 +46,39 @@ func TestR14bCase1TwoIndependentCleanRuns(t *testing.T) {
 		runRegistrySuite(t, "run-2"),
 	}
 	for i, result := range runs {
-		if !result.Success() {
-			t.Fatalf("clean run %d failed:\n%s", i+1, FormatReport(result))
+		assertCleanRegistryRun(t, i+1, result, required)
+	}
+	assertMatchingRunOutcomes(t, required, runs)
+
+	t.Run("skipped required capability fails", runSkippedRequiredCapabilityCase)
+	t.Run("unexecuted required capability fails", runUnexecutedRequiredCapabilityCase)
+}
+
+func assertCleanRegistryRun(t *testing.T, index int, result Result, required []Capability) {
+	t.Helper()
+	if !result.Success() {
+		t.Fatalf("clean run %d failed:\n%s", index, FormatReport(result))
+	}
+	if len(result.Required) != len(required) {
+		t.Fatalf("run %d required capabilities = %v, want %v", index, result.Required, required)
+	}
+	for j, capability := range required {
+		if result.Required[j] != capability {
+			t.Fatalf("run %d required[%d] = %s, want %s", index, j, result.Required[j], capability)
 		}
-		if len(result.Required) != len(required) {
-			t.Fatalf("run %d required capabilities = %v, want %v", i+1, result.Required, required)
-		}
-		for j, capability := range required {
-			if result.Required[j] != capability {
-				t.Fatalf("run %d required[%d] = %s, want %s", i+1, j, result.Required[j], capability)
-			}
-			status := statusFor(t, result, capability)
-			if status == StatusSkipped || status == StatusNotExecuted {
-				t.Fatalf("run %d capability %s recorded %s, want executed_passed", i+1, capability, status)
-			}
-			if status != StatusPassed {
-				t.Fatalf("run %d capability %s recorded %s, want executed_passed", i+1, capability, status)
-			}
-		}
-		for _, capabilityResult := range result.Results {
-			if capabilityResult.Status == StatusSkipped {
-				t.Fatalf("run %d skipped capability %s", i+1, capabilityResult.Capability)
-			}
+		if status := statusFor(t, result, capability); status != StatusPassed {
+			t.Fatalf("run %d capability %s recorded %s, want executed_passed", index, capability, status)
 		}
 	}
+	for _, capabilityResult := range result.Results {
+		if capabilityResult.Status == StatusSkipped {
+			t.Fatalf("run %d skipped capability %s", index, capabilityResult.Capability)
+		}
+	}
+}
+
+func assertMatchingRunOutcomes(t *testing.T, required []Capability, runs []Result) {
+	t.Helper()
 	for _, capability := range required {
 		first := statusFor(t, runs[0], capability)
 		second := statusFor(t, runs[1], capability)
@@ -77,44 +86,45 @@ func TestR14bCase1TwoIndependentCleanRuns(t *testing.T) {
 			t.Fatalf("capability %s outcomes differ between runs: %s vs %s", capability, first, second)
 		}
 	}
+}
 
-	t.Run("skipped required capability fails", func(t *testing.T) {
-		t.Parallel()
-		synthetic := Capability("SYNTHETIC-SKIP")
-		runner := NewRunner([]Capability{R1, synthetic}, []Journey{
-			{Capability: R1, Name: "passing", Run: func(context.Context) error { return nil }},
-			{Capability: synthetic, Name: "deliberately skipped", Run: func(context.Context) error { return ErrSkipped }},
-		})
-		result := runner.Run(t.Context())
-		if result.Success() {
-			t.Fatal("result.Success = true with a skipped required capability")
-		}
-		if got := statusFor(t, result, synthetic); got != StatusSkipped {
-			t.Fatalf("synthetic status = %s, want %s", got, StatusSkipped)
-		}
-		report := FormatReport(result)
-		if !strings.Contains(report, string(synthetic)) || !strings.Contains(report, "FAILURE (success withheld)") {
-			t.Fatalf("report did not name skipped capability or withhold success:\n%s", report)
-		}
+func runSkippedRequiredCapabilityCase(t *testing.T) {
+	t.Parallel()
+	synthetic := Capability("SYNTHETIC-SKIP")
+	runner := NewRunner([]Capability{R1, synthetic}, []Journey{
+		{Capability: R1, Name: "passing", Run: func(context.Context) error { return nil }},
+		{Capability: synthetic, Name: "deliberately skipped", Run: func(context.Context) error { return ErrSkipped }},
 	})
-	t.Run("unexecuted required capability fails", func(t *testing.T) {
-		t.Parallel()
-		synthetic := Capability("SYNTHETIC-ABSENT")
-		runner := NewRunner([]Capability{R1, synthetic}, []Journey{
-			{Capability: R1, Name: "passing", Run: func(context.Context) error { return nil }},
-		})
-		result := runner.Run(t.Context())
-		if result.Success() {
-			t.Fatal("result.Success = true with an unexecuted required capability")
-		}
-		if got := statusFor(t, result, synthetic); got != StatusNotExecuted {
-			t.Fatalf("synthetic status = %s, want %s", got, StatusNotExecuted)
-		}
-		report := FormatReport(result)
-		if !strings.Contains(report, string(synthetic)) || !strings.Contains(report, "FAILURE (success withheld)") {
-			t.Fatalf("report did not name unexecuted capability or withhold success:\n%s", report)
-		}
+	result := runner.Run(t.Context())
+	if result.Success() {
+		t.Fatal("result.Success = true with a skipped required capability")
+	}
+	if got := statusFor(t, result, synthetic); got != StatusSkipped {
+		t.Fatalf("synthetic status = %s, want %s", got, StatusSkipped)
+	}
+	report := FormatReport(result)
+	if !strings.Contains(report, string(synthetic)) || !strings.Contains(report, "FAILURE (success withheld)") {
+		t.Fatalf("report did not name skipped capability or withhold success:\n%s", report)
+	}
+}
+
+func runUnexecutedRequiredCapabilityCase(t *testing.T) {
+	t.Parallel()
+	synthetic := Capability("SYNTHETIC-ABSENT")
+	runner := NewRunner([]Capability{R1, synthetic}, []Journey{
+		{Capability: R1, Name: "passing", Run: func(context.Context) error { return nil }},
 	})
+	result := runner.Run(t.Context())
+	if result.Success() {
+		t.Fatal("result.Success = true with an unexecuted required capability")
+	}
+	if got := statusFor(t, result, synthetic); got != StatusNotExecuted {
+		t.Fatalf("synthetic status = %s, want %s", got, StatusNotExecuted)
+	}
+	report := FormatReport(result)
+	if !strings.Contains(report, string(synthetic)) || !strings.Contains(report, "FAILURE (success withheld)") {
+		t.Fatalf("report did not name unexecuted capability or withhold success:\n%s", report)
+	}
 }
 
 func TestR14bCase2DeliberatelyFailingJourneyReport(t *testing.T) {
@@ -514,16 +524,17 @@ func TestR14bReportFormatterEmptyCapabilitySetIsFailure(t *testing.T) {
 	}
 }
 
+type runnerOutcomeCase struct {
+	name       string
+	capability Capability
+	run        func(context.Context) error
+	want       Status
+	wantError  string
+}
+
 func TestR14bRunnerOutcomeCollection(t *testing.T) {
 	t.Parallel()
-	ctx := t.Context()
-	tests := []struct {
-		name       string
-		capability Capability
-		run        func(context.Context) error
-		want       Status
-		wantError  string
-	}{
+	tests := []runnerOutcomeCase{
 		{name: "passed", capability: Capability("PASS"), run: func(context.Context) error { return nil }, want: StatusPassed},
 		{name: "failed", capability: Capability("FAIL"), run: func(context.Context) error { return errors.New("boom") }, want: StatusFailed, wantError: "boom"},
 		{name: "skipped", capability: Capability("SKIP"), run: func(context.Context) error { return ErrSkipped }, want: StatusSkipped, wantError: "skipped"},
@@ -533,94 +544,108 @@ func TestR14bRunnerOutcomeCollection(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			runner := NewRunner([]Capability{tt.capability}, []Journey{{Capability: tt.capability, Name: tt.name, Run: tt.run}})
-			result := runner.Run(ctx)
-			if len(result.Results) != 1 {
-				t.Fatalf("results = %+v, want one", result.Results)
-			}
-			got := result.Results[0]
-			if got.Status != tt.want {
-				t.Fatalf("status = %s, want %s", got.Status, tt.want)
-			}
-			if tt.wantError != "" && (got.Err == nil || !strings.Contains(got.Err.Error(), tt.wantError)) {
-				t.Fatalf("error = %v, want substring %q", got.Err, tt.wantError)
-			}
-			report := FormatReport(result)
-			if !strings.Contains(report, string(tt.capability)) {
-				t.Fatalf("report = %q", report)
-			}
-			if tt.want == StatusPassed {
-				if !result.Success() || !strings.Contains(report, "overall: success") {
-					t.Fatalf("passing result reported failure: %+v / %q", result, report)
-				}
-				return
-			}
-			if result.Success() {
-				t.Fatalf("result.Success = true for %s outcome", tt.want)
-			}
-			if !strings.Contains(report, "FAILURE (success withheld)") {
-				t.Fatalf("report = %q", report)
-			}
+			assertRunnerOutcomeCase(t, tt)
 		})
 	}
+	t.Run("all required passed reports success", runAllRequiredPassedCase)
+	t.Run("missing required capability appended not executed", runMissingRequiredCase)
+	t.Run("duplicate failures reported once", runDuplicateFailuresCase)
+	t.Run("optional skipped result does not fail a passing required set", runOptionalSkippedCase)
+}
 
-	t.Run("all required passed reports success", func(t *testing.T) {
-		t.Parallel()
-		passed := Journey{Capability: R1, Name: "passing", Run: func(context.Context) error { return nil }}
-		result := NewRunner([]Capability{R1}, []Journey{passed}).Run(ctx)
-		if !result.Success() {
-			t.Fatalf("result.Success = false: %+v", result)
-		}
-		report := FormatReport(result)
-		if !strings.Contains(report, "overall: success") || strings.Contains(report, "withheld") {
-			t.Fatalf("success report = %q", report)
-		}
-		if len(result.FailingCapabilities()) != 0 {
-			t.Fatalf("failing capabilities = %v, want none", result.FailingCapabilities())
-		}
-	})
+func assertRunnerOutcomeCase(t *testing.T, tt runnerOutcomeCase) {
+	t.Helper()
+	runner := NewRunner([]Capability{tt.capability}, []Journey{{Capability: tt.capability, Name: tt.name, Run: tt.run}})
+	result := runner.Run(t.Context())
+	if len(result.Results) != 1 {
+		t.Fatalf("results = %+v, want one", result.Results)
+	}
+	got := result.Results[0]
+	if got.Status != tt.want {
+		t.Fatalf("status = %s, want %s", got.Status, tt.want)
+	}
+	if tt.wantError != "" && (got.Err == nil || !strings.Contains(got.Err.Error(), tt.wantError)) {
+		t.Fatalf("error = %v, want substring %q", got.Err, tt.wantError)
+	}
+	report := FormatReport(result)
+	if !strings.Contains(report, string(tt.capability)) {
+		t.Fatalf("report = %q", report)
+	}
+	if tt.want == StatusPassed {
+		assertPassingOutcomeReport(t, result, report)
+		return
+	}
+	if result.Success() {
+		t.Fatalf("result.Success = true for %s outcome", tt.want)
+	}
+	if !strings.Contains(report, "FAILURE (success withheld)") {
+		t.Fatalf("report = %q", report)
+	}
+}
 
-	t.Run("missing required capability appended not executed", func(t *testing.T) {
-		t.Parallel()
-		runner := NewRunner([]Capability{R1, R2}, []Journey{{
-			Capability: R1, Name: "passing", Run: func(context.Context) error { return nil },
-		}})
-		result := runner.Run(ctx)
-		if len(result.Results) != 2 || result.Results[1].Capability != R2 || result.Results[1].Status != StatusNotExecuted {
-			t.Fatalf("results = %+v", result.Results)
-		}
-		if result.Success() {
-			t.Fatal("missing required capability reported success")
-		}
-	})
+func assertPassingOutcomeReport(t *testing.T, result Result, report string) {
+	t.Helper()
+	if !result.Success() || !strings.Contains(report, "overall: success") {
+		t.Fatalf("passing result reported failure: %+v / %q", result, report)
+	}
+}
 
-	t.Run("duplicate failures reported once", func(t *testing.T) {
-		t.Parallel()
-		result := Result{Required: []Capability{R1}, Results: []CapabilityResult{
-			{Capability: R1, Status: StatusFailed, Err: errors.New("first")},
-			{Capability: R1, Status: StatusFailed, Err: errors.New("second")},
-		}}
-		failing := result.FailingCapabilities()
-		if len(failing) != 1 || failing[0] != R1 {
-			t.Fatalf("failing capabilities = %v, want [R1]", failing)
-		}
-	})
+func runAllRequiredPassedCase(t *testing.T) {
+	t.Parallel()
+	passed := Journey{Capability: R1, Name: "passing", Run: func(context.Context) error { return nil }}
+	result := NewRunner([]Capability{R1}, []Journey{passed}).Run(t.Context())
+	if !result.Success() {
+		t.Fatalf("result.Success = false: %+v", result)
+	}
+	report := FormatReport(result)
+	if !strings.Contains(report, "overall: success") || strings.Contains(report, "withheld") {
+		t.Fatalf("success report = %q", report)
+	}
+	if len(result.FailingCapabilities()) != 0 {
+		t.Fatalf("failing capabilities = %v, want none", result.FailingCapabilities())
+	}
+}
 
-	t.Run("optional skipped result does not fail a passing required set", func(t *testing.T) {
-		t.Parallel()
-		result := Result{Required: []Capability{R1}, Results: []CapabilityResult{
-			{Capability: R1, Status: StatusPassed},
-			{Capability: Capability("OPTIONAL"), Status: StatusSkipped, Err: ErrSkipped},
-		}}
-		if !result.Success() {
-			t.Fatalf("optional skip failed required set: %+v", result)
-		}
-		if len(result.FailingCapabilities()) != 0 {
-			t.Fatalf("failing capabilities = %v, want none", result.FailingCapabilities())
-		}
-		report := FormatReport(result)
-		if !strings.Contains(report, "OPTIONAL") || !strings.Contains(report, "overall: success") {
-			t.Fatalf("report = %q", report)
-		}
-	})
+func runMissingRequiredCase(t *testing.T) {
+	t.Parallel()
+	runner := NewRunner([]Capability{R1, R2}, []Journey{{
+		Capability: R1, Name: "passing", Run: func(context.Context) error { return nil },
+	}})
+	result := runner.Run(t.Context())
+	if len(result.Results) != 2 || result.Results[1].Capability != R2 || result.Results[1].Status != StatusNotExecuted {
+		t.Fatalf("results = %+v", result.Results)
+	}
+	if result.Success() {
+		t.Fatal("missing required capability reported success")
+	}
+}
+
+func runDuplicateFailuresCase(t *testing.T) {
+	t.Parallel()
+	result := Result{Required: []Capability{R1}, Results: []CapabilityResult{
+		{Capability: R1, Status: StatusFailed, Err: errors.New("first")},
+		{Capability: R1, Status: StatusFailed, Err: errors.New("second")},
+	}}
+	failing := result.FailingCapabilities()
+	if len(failing) != 1 || failing[0] != R1 {
+		t.Fatalf("failing capabilities = %v, want [R1]", failing)
+	}
+}
+
+func runOptionalSkippedCase(t *testing.T) {
+	t.Parallel()
+	result := Result{Required: []Capability{R1}, Results: []CapabilityResult{
+		{Capability: R1, Status: StatusPassed},
+		{Capability: Capability("OPTIONAL"), Status: StatusSkipped, Err: ErrSkipped},
+	}}
+	if !result.Success() {
+		t.Fatalf("optional skip failed required set: %+v", result)
+	}
+	if len(result.FailingCapabilities()) != 0 {
+		t.Fatalf("failing capabilities = %v, want none", result.FailingCapabilities())
+	}
+	report := FormatReport(result)
+	if !strings.Contains(report, "OPTIONAL") || !strings.Contains(report, "overall: success") {
+		t.Fatalf("report = %q", report)
+	}
 }
