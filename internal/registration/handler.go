@@ -1071,6 +1071,32 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		})
 		return
 	}
+	var walkInBank *WalkInBankAuthorityError
+	if errors.As(err, &walkInBank) {
+		api.WriteProblem(w, r, api.Problem{
+			Type: api.TypeBlank, Title: http.StatusText(http.StatusForbidden),
+			Status: http.StatusForbidden, Detail: safeDetail(http.StatusForbidden),
+			Instance: api.RequestID(r.Context()),
+			Errors: []api.FieldError{{
+				Pointer: "/profile/bank_reference", Reason: reasonDigitalBankAuthority,
+				Detail: walkInBank.Error(),
+			}},
+		})
+		return
+	}
+	var confirmation *BankConfirmationRequiredError
+	if errors.As(err, &confirmation) {
+		api.WriteProblem(w, r, api.Problem{
+			Type: api.TypeBlank, Title: http.StatusText(http.StatusConflict),
+			Status: http.StatusConflict, Detail: safeDetail(http.StatusConflict),
+			Instance: api.RequestID(r.Context()),
+			Errors: []api.FieldError{{
+				Pointer: bankConfirmationPtr, Reason: reasonBankConfirmationRequired,
+				Detail: confirmation.Error(),
+			}},
+		})
+		return
+	}
 	status := api.Status(err)
 	api.WriteProblem(w, r, api.Problem{
 		Type:     api.TypeBlank,

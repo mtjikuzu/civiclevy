@@ -17,7 +17,8 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 	for _, entry := range entries {
 		if entry.Name() == "00030_profile_change_set.sql" ||
 			entry.Name() == "00031_replacement_document.sql" ||
-			entry.Name() == "00032_amendment_tier_routing.sql" {
+			entry.Name() == "00032_amendment_tier_routing.sql" ||
+			entry.Name() == "00033_e2f_walk_in_shared_bank.sql" {
 			continue
 		}
 		data, readErr := fs.ReadFile(defaultMigrations, entry.Name())
@@ -58,8 +59,8 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("current SchemaVersion: %v", err)
 	}
-	if version != 32 {
-		t.Fatalf("current schema version = %d, want 32", version)
+	if version != 33 {
+		t.Fatalf("current schema version = %d, want 33", version)
 	}
 	var exists bool
 	if err := after.QueryRow(t.Context(),
@@ -77,5 +78,13 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 	}
 	if !exists {
 		t.Fatal("amendment tier tables missing after applying migration 32")
+	}
+	if err := after.QueryRow(t.Context(),
+		`SELECT to_regclass('walk_in_authority') IS NOT NULL AND to_regclass('shared_bank_request') IS NOT NULL AND to_regclass('risk_signal') IS NOT NULL`,
+	).Scan(&exists); err != nil {
+		t.Fatalf("check E2f authority tables: %v", err)
+	}
+	if !exists {
+		t.Fatal("E2f authority tables missing after applying migration 33")
 	}
 }
