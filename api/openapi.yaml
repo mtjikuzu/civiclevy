@@ -3741,6 +3741,7 @@ components:
         basis_reference: { type: string }
         channel: { type: string, enum: [service, staff, self_service, none] }
         correlation_reference: { type: string }
+        metadata: { type: object, additionalProperties: true }
     Decision:
       type: object
       required: [target, revision, action, actor, office, recorded_at, pack_version]
@@ -4069,6 +4070,14 @@ components:
         risk: { $ref: '#/components/schemas/RiskAssessment' }
         risk_delivery: { $ref: '#/components/schemas/RiskDelivery' }
         segmentation: { $ref: '#/components/schemas/SegmentationRecord' }
+        effective_date: { type: string, format: date }
+        archived: { type: boolean }
+        archived_at: { type: string }
+        terminal_event_date: { type: string, format: date }
+        retention_years: { type: integer }
+        retention_until: { type: string, format: date }
+        read_only: { type: boolean }
+        history: { type: array, items: { $ref: '#/components/schemas/HistoryEntry' } }
     TaxpayerStatusRequest:
       type: object
       required: [reference, taxpayer, target_revision, previous_state, proposed_state, reason, maker, decision_state, created_at, updated_at]
@@ -4194,6 +4203,9 @@ components:
         closure_reason: { type: string }
         closure_evidence: { type: string }
         closure_request: { type: string }
+        retention_years: { type: integer }
+        retention_until: { type: string, format: date }
+        read_only: { type: boolean }
     DocumentKey:
       type: object
       required: [kind, issuer, document_kind, number]

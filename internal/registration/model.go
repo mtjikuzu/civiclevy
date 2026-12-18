@@ -309,19 +309,27 @@ type TaxpayerSummary struct {
 
 // ProfileView is the scoped lookup result by TIN and the owner's own profile.
 type ProfileView struct {
-	Party               string              `json:"party"`
-	Application         string              `json:"application"`
-	Kind                string              `json:"kind"`
-	DisplayName         string              `json:"display_name"`
-	Office              string              `json:"office"`
-	PackVersion         string              `json:"pack_version"`
-	Revision            int                 `json:"revision"`
-	Profile             party.Profile       `json:"profile"`
-	Taxpayer            TaxpayerSummary     `json:"taxpayer"`
-	FirstImportIntentOn string              `json:"first_import_intent_on,omitempty"`
-	Risk                *RiskAssessment     `json:"risk,omitempty"`
-	RiskDelivery        *RiskDelivery       `json:"risk_delivery,omitempty"`
-	Segmentation        *SegmentationRecord `json:"segmentation,omitempty"`
+	Party               string               `json:"party"`
+	Application         string               `json:"application"`
+	Kind                string               `json:"kind"`
+	DisplayName         string               `json:"display_name"`
+	Office              string               `json:"office"`
+	PackVersion         string               `json:"pack_version"`
+	Revision            int                  `json:"revision"`
+	Profile             party.Profile        `json:"profile"`
+	Taxpayer            TaxpayerSummary      `json:"taxpayer"`
+	FirstImportIntentOn string               `json:"first_import_intent_on,omitempty"`
+	Risk                *RiskAssessment      `json:"risk,omitempty"`
+	RiskDelivery        *RiskDelivery        `json:"risk_delivery,omitempty"`
+	Segmentation        *SegmentationRecord  `json:"segmentation,omitempty"`
+	EffectiveDate       string               `json:"effective_date,omitempty"`
+	Archived            bool                 `json:"archived,omitempty"`
+	ArchivedAt          string               `json:"archived_at,omitempty"`
+	TerminalEventDate   string               `json:"terminal_event_date,omitempty"`
+	RetentionYears      int                  `json:"retention_years,omitempty"`
+	RetentionUntil      string               `json:"retention_until,omitempty"`
+	ReadOnly            bool                 `json:"read_only,omitempty"`
+	History             []audit.HistoryEntry `json:"history,omitempty"`
 }
 
 // SegmentationRecord is one immutable persisted segmentation decision tied to

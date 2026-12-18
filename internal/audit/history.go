@@ -2,6 +2,7 @@ package audit
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -28,27 +29,29 @@ type HistoryRecord struct {
 	BasisReference       string
 	Channel              string
 	CorrelationReference string
+	Metadata             map[string]any
 }
 
 // HistoryEntry is a stored history row including its recorded instant.
 type HistoryEntry struct {
-	ID                   int64     `json:"-"`
-	Target               string    `json:"target,omitempty"`
-	TargetKind           string    `json:"target_kind,omitempty"`
-	TargetRevision       int       `json:"target_revision,omitempty"`
-	Action               string    `json:"action"`
-	Actor                string    `json:"actor"`
-	Office               string    `json:"office"`
-	RecordedAt           time.Time `json:"recorded_at"`
-	Outcome              string    `json:"outcome"`
-	PreviousState        string    `json:"previous_state,omitempty"`
-	NextState            string    `json:"next_state,omitempty"`
-	ChangedFields        []string  `json:"changed_fields"`
-	Reason               string    `json:"reason,omitempty"`
-	Purpose              string    `json:"purpose,omitempty"`
-	BasisReference       string    `json:"basis_reference,omitempty"`
-	Channel              string    `json:"channel"`
-	CorrelationReference string    `json:"correlation_reference"`
+	ID                   int64          `json:"-"`
+	Target               string         `json:"target,omitempty"`
+	TargetKind           string         `json:"target_kind,omitempty"`
+	TargetRevision       int            `json:"target_revision,omitempty"`
+	Action               string         `json:"action"`
+	Actor                string         `json:"actor"`
+	Office               string         `json:"office"`
+	RecordedAt           time.Time      `json:"recorded_at"`
+	Outcome              string         `json:"outcome"`
+	PreviousState        string         `json:"previous_state,omitempty"`
+	NextState            string         `json:"next_state,omitempty"`
+	ChangedFields        []string       `json:"changed_fields"`
+	Reason               string         `json:"reason,omitempty"`
+	Purpose              string         `json:"purpose,omitempty"`
+	BasisReference       string         `json:"basis_reference,omitempty"`
+	Channel              string         `json:"channel"`
+	CorrelationReference string         `json:"correlation_reference"`
+	Metadata             map[string]any `json:"metadata,omitempty"`
 }
 
 // WriteHistory appends r to history_record using the writer's clock. It never
@@ -62,15 +65,19 @@ func (w *Writer) WriteHistory(ctx context.Context, db store.DBTX, r HistoryRecor
 		fields = []string{}
 	}
 	now := w.clock.Now()
-	_, err := db.Exec(ctx,
+	metadata, err := encodeHistoryMetadata(r.Metadata)
+	if err != nil {
+		return err
+	}
+	_, err = db.Exec(ctx,
 		`INSERT INTO history_record
 		 (target, target_revision, action, actor, office, recorded_at, outcome,
 		  previous_state, next_state, changed_fields, reason, purpose,
-		  basis_reference, channel, correlation_reference, target_kind)
-		 VALUES ($1, NULLIF($2, 0), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+		  basis_reference, channel, correlation_reference, target_kind, metadata)
+		 VALUES ($1, NULLIF($2, 0), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
 		r.Target, r.TargetRevision, r.Action, string(r.Actor), r.Office, now,
 		r.Outcome, r.PreviousState, r.NextState, fields, r.Reason, r.Purpose,
-		r.BasisReference, r.Channel, r.CorrelationReference, r.TargetKind,
+		r.BasisReference, r.Channel, r.CorrelationReference, r.TargetKind, metadata,
 	)
 	if err != nil {
 		return fmt.Errorf("write history record: %w", err)
@@ -101,6 +108,17 @@ func (w *Writer) WriteHistory(ctx context.Context, db store.DBTX, r HistoryRecor
 	return nil
 }
 
+func encodeHistoryMetadata(metadata map[string]any) ([]byte, error) {
+	if len(metadata) == 0 {
+		return []byte("{}"), nil
+	}
+	data, err := json.Marshal(metadata)
+	if err != nil {
+		return nil, fmt.Errorf("encode history metadata: %w", err)
+	}
+	return data, nil
+}
+
 func isLifecycleTransition(r HistoryRecord) bool {
 	return r.Target != "" && r.PreviousState != "" && r.NextState != "" &&
 		r.PreviousState != r.NextState
@@ -111,7 +129,7 @@ func ReadHistory(ctx context.Context, db store.DBTX, target string) ([]HistoryEn
 	rows, err := db.Query(ctx,
 		`SELECT id, target, target_kind, COALESCE(target_revision, 0), action, actor, office,
 		        recorded_at, outcome, previous_state, next_state, changed_fields,
-		        reason, purpose, basis_reference, channel, correlation_reference
+		        reason, purpose, basis_reference, channel, correlation_reference, metadata
 		 FROM history_record
 		 WHERE target = $1
 		 ORDER BY id`,
@@ -125,15 +143,26 @@ func ReadHistory(ctx context.Context, db store.DBTX, target string) ([]HistoryEn
 	entries := make([]HistoryEntry, 0)
 	for rows.Next() {
 		var e HistoryEntry
+		var metadata []byte
 		if err := rows.Scan(
 			&e.ID, &e.Target, &e.TargetKind, &e.TargetRevision, &e.Action, &e.Actor, &e.Office,
 			&e.RecordedAt, &e.Outcome, &e.PreviousState, &e.NextState, &e.ChangedFields,
 			&e.Reason, &e.Purpose, &e.BasisReference, &e.Channel, &e.CorrelationReference,
+			&metadata,
 		); err != nil {
 			return nil, fmt.Errorf("scan history record: %w", err)
 		}
 		if e.ChangedFields == nil {
 			e.ChangedFields = []string{}
+		}
+		if len(metadata) > 0 {
+			var decoded map[string]any
+			if err := json.Unmarshal(metadata, &decoded); err != nil {
+				return nil, fmt.Errorf("decode history metadata: %w", err)
+			}
+			if len(decoded) > 0 {
+				e.Metadata = decoded
+			}
 		}
 		entries = append(entries, e)
 	}

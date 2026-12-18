@@ -236,6 +236,14 @@ func loadTaxpayerArchive(ctx context.Context, db store.DBTX, reference string) (
 // state and records the preserved proof alongside it.
 func archiveTaxpayerTerminalRow(ctx context.Context, db store.DBTX, reference, fromStatus, toStatus,
 	eventDate, reason, evidence, requestRef string, now time.Time) (bool, error) {
+	return archiveTaxpayerTerminalRowWithRetention(ctx, db, reference, fromStatus, toStatus,
+		eventDate, reason, evidence, requestRef, 0, "", now)
+}
+
+// archiveTaxpayerTerminalRowWithRetention records the retention period in the
+// same terminal update so the row becomes read-only atomically.
+func archiveTaxpayerTerminalRowWithRetention(ctx context.Context, db store.DBTX, reference, fromStatus, toStatus,
+	eventDate, reason, evidence, requestRef string, retentionYears int, retentionUntil string, now time.Time) (bool, error) {
 	var eventDay any
 	if eventDate != "" {
 		parsed, err := parseDay(eventDate)
@@ -244,15 +252,41 @@ func archiveTaxpayerTerminalRow(ctx context.Context, db store.DBTX, reference, f
 		}
 		eventDay = parsed
 	}
+	var retentionDay any
+	if retentionUntil != "" {
+		parsed, err := parseDay(retentionUntil)
+		if err != nil {
+			return false, err
+		}
+		retentionDay = parsed
+	}
 	tag, err := db.Exec(ctx,
 		`UPDATE taxpayer
 		 SET status = $3, archived_at = $4, terminal_event_date = $5,
-		     closure_reason = $6, closure_evidence = $7, closure_request = $8
+		     closure_reason = $6, closure_evidence = $7, closure_request = $8,
+		     retention_years = $9, retention_until = $10
 		 WHERE reference = $1 AND status = $2`,
 		reference, fromStatus, toStatus, now, eventDay, reason, evidence, requestRef,
+		retentionYears, retentionDay,
 	)
 	if err != nil {
 		return false, fmt.Errorf("archive taxpayer: %w", err)
 	}
 	return tag.RowsAffected() == 1, nil
+}
+
+// loadTaxpayerRetention returns the stored retention metadata of an archived
+// taxpayer. Missing rows return zero values.
+func loadTaxpayerRetention(ctx context.Context, db store.DBTX, reference string) (retentionYears int, retentionUntil string, err error) {
+	err = db.QueryRow(ctx,
+		`SELECT retention_years, COALESCE(to_char(retention_until, 'YYYY-MM-DD'), '')
+		 FROM taxpayer WHERE reference = $1`, reference,
+	).Scan(&retentionYears, &retentionUntil)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, "", nil
+	}
+	if err != nil {
+		return 0, "", fmt.Errorf("load taxpayer retention: %w", err)
+	}
+	return retentionYears, retentionUntil, nil
 }
