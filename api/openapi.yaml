@@ -3597,6 +3597,7 @@ components:
         declared_net_assets: { type: string, pattern: '^[0-9]{1,14}(\.[0-9]{1,2})?$' }
         informal_activity: { type: boolean }
         bank_reference: { type: string, description: 12-character alphanumeric bank token. }
+        financial_year_end: { type: string, description: Recurring financial year end as MM-DD; a YYYY-MM-DD value is accepted and normalised to MM-DD. }
     ProfileInput:
       type: object
       description: Request profile; money fields are decimal strings parsed as exact decimals. Unknown fields are rejected with 400.
@@ -3628,6 +3629,7 @@ components:
         declared_net_assets: { type: string }
         informal_activity: { type: boolean }
         bank_reference: { type: string }
+        financial_year_end: { type: string, description: Recurring financial year end as MM-DD; a YYYY-MM-DD value is accepted and normalised to MM-DD. }
     TaxChoice:
       type: object
       required: [type]

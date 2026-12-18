@@ -122,6 +122,7 @@ type Profile struct {
 	DeclaredNetAssets    *domain.Decimal `json:"declared_net_assets,omitempty"`
 	InformalActivity     *bool           `json:"informal_activity,omitempty"`
 	BankReference        *string         `json:"bank_reference,omitempty"`
+	FinancialYearEnd     *string         `json:"financial_year_end,omitempty"`
 }
 
 // profileInput is the JSON request shape before money strings are parsed into
@@ -154,6 +155,7 @@ type profileInput struct {
 	DeclaredNetAssets    *string   `json:"declared_net_assets"`
 	InformalActivity     *bool     `json:"informal_activity"`
 	BankReference        *string   `json:"bank_reference"`
+	FinancialYearEnd     *string   `json:"financial_year_end"`
 }
 
 func (in *profileInput) toProfile(pack *countrypack.Pack, out *issueList) Profile {
@@ -181,6 +183,7 @@ func (in *profileInput) toProfile(pack *countrypack.Pack, out *issueList) Profil
 		ExportIntent:         in.ExportIntent,
 		InformalActivity:     in.InformalActivity,
 		BankReference:        in.BankReference,
+		FinancialYearEnd:     in.FinancialYearEnd,
 	}
 	p.AnnualTurnover = parseMoneyInput(in.AnnualTurnover, "/profile/annual_turnover", pack.FractionalDigits, out)
 	p.ExpectedRefund = parseMoneyInput(in.ExpectedRefund, "/profile/expected_refund", pack.FractionalDigits, out)
@@ -241,6 +244,7 @@ func validateProfile(kind, purpose string, p *Profile, pack *countrypack.Pack, n
 	validateEvidence(p, pack, out)
 	validateAddresses(p, pack, out)
 	validateContact(p, pack, out)
+	validateFinancialYearEnd(p, out)
 	validateEconomic(p, kind, purpose, pack, out)
 }
 

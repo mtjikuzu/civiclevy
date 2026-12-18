@@ -1,0 +1,58 @@
+package registration
+
+import (
+	"context"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/outbound"
+	"github.com/mtjikuzu/civiclevy/internal/party"
+)
+
+// queueApprovedFollowUps writes every follow-up request implied by the
+// approved amendment into the approval transaction. Replays converge because
+// each request has a deterministic key and the table is unique on amendment
+// and kind.
+func (s *Service) queueApprovedFollowUps(ctx context.Context, tx pgx.Tx, app Application,
+	target partyRecord, taxpayer TaxpayerSummary, priorProfile party.Profile, now time.Time) error {
+	changes, err := diffProfileValues(priorProfile, app.Profile)
+	if err != nil {
+		return err
+	}
+	paths := make([]string, len(changes))
+	for index := range changes {
+		paths[index] = changes[index].FieldPath
+	}
+	decision := s.pack.EvaluateProfileFollowUps(countrypack.ProfileFollowUpFacts{
+		ChangedFields:   paths,
+		PreviousYearEnd: stringValue(priorProfile.FinancialYearEnd),
+		NewYearEnd:      stringValue(app.Profile.FinancialYearEnd),
+		PreviousSector:  stringValue(priorProfile.PrimarySector),
+		NewSector:       stringValue(app.Profile.PrimarySector),
+	})
+	for _, req := range followUpRequests(decision, app.Reference, target.Reference, taxpayer.Reference, now) {
+		if _, err := outbound.EnqueueTx(ctx, tx, req); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func followUpRequests(decision countrypack.ProfileFollowUpDecision, amendment, partyRef, taxpayerRef string, now time.Time) []outbound.Request {
+	requests := make([]outbound.Request, 0, 3)
+	if decision.YearEndChange {
+		requests = append(requests, outbound.YearEndChangeRequest(
+			amendment, partyRef, taxpayerRef, decision.PreviousYearEnd, decision.NewYearEnd, now))
+	}
+	if decision.SectorTransfer {
+		requests = append(requests, outbound.SectorTransferRequest(
+			amendment, partyRef, taxpayerRef, decision.PreviousSector, decision.NewSector, now))
+	}
+	if decision.CertificateReplacement {
+		requests = append(requests, outbound.CertificateReplacementRequest(
+			amendment, partyRef, taxpayerRef, decision.CertificateFields, now))
+	}
+	return requests
+}
