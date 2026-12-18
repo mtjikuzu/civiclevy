@@ -520,6 +520,9 @@ func (p *Pack) checkSuspensionRange() error {
 
 // checkDeregistrationRange validates the terminal deregistration policy.
 func (p *Pack) checkDeregistrationRange() error {
+	if p.Deregistration.RetentionYears < 0 {
+		return invalid("deregistration.retentionYears", "impossible range")
+	}
 	if strings.TrimSpace(p.Deregistration.BalanceTolerance) == "" {
 		return nil
 	}

@@ -676,12 +676,13 @@ func (s *Service) checkParentApprovalGuards(ctx context.Context, tx pgx.Tx, acto
 }
 
 func (s *Service) applyParentStatusRow(ctx context.Context, tx pgx.Tx, dec parentDecisionContext,
-	reason string, now time.Time) (bool, error) {
+	reason string, retentionYears int, retentionUntil string, now time.Time) (bool, error) {
 	d := dec.data
 	if isTerminalTaxpayerStatus(dec.statusReq.ProposedState) {
-		return archiveTaxpayerTerminalRow(ctx, tx, d.taxpayer.Reference, dec.state,
+		return archiveTaxpayerTerminalRowWithRetention(ctx, tx, d.taxpayer.Reference, dec.state,
 			dec.statusReq.ProposedState, dec.statusReq.EventDate, reason,
-			dec.statusReq.SupportingReference, dec.statusReq.Reference, now)
+			dec.statusReq.SupportingReference, dec.statusReq.Reference,
+			retentionYears, retentionUntil, now)
 	}
 	return updateTaxpayerStatusRow(ctx, tx, d.taxpayer.Reference, dec.state, dec.statusReq.ProposedState)
 }
@@ -704,6 +705,12 @@ func (s *Service) applyTerminalClosureEffects(ctx context.Context, tx pgx.Tx, ac
 			if isRefusal(err) {
 				return refuse(d.partyInfo.Reference, d.partyInfo.Office, err)
 			}
+			return err
+		}
+	}
+	if proposed == TaxpayerStatusDeregistered {
+		if err := s.applyDeregistrationTerminalEffects(ctx, tx, actor, requestID,
+			dec, closeReason, now, today); err != nil {
 			return err
 		}
 	}
@@ -732,16 +739,19 @@ func (s *Service) approveTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, acto
 	if !decisionUpdated {
 		return TaxpayerStatusView{}, refuse(d.partyInfo.Reference, d.partyInfo.Office, ErrStateConflict)
 	}
-	updated, err := s.applyParentStatusRow(ctx, tx, dec, reason, now)
+	retentionYears, retentionUntil, changedFields, historyMetadata :=
+		s.terminalApprovalFields(dec.statusReq.ProposedState, event, today)
+	updated, err := s.applyParentStatusRow(ctx, tx, dec, reason,
+		retentionYears, retentionUntil, now)
 	if err != nil {
 		return TaxpayerStatusView{}, err
 	}
 	if !updated {
 		return TaxpayerStatusView{}, refuse(d.partyInfo.Reference, d.partyInfo.Office, ErrStateConflict)
 	}
-	if err := s.writeHistory(ctx, tx, d.taxpayer.Reference, dec.revision, event.Action,
-		actor.ID, d.partyInfo.Office, event.PreviousState, event.NextState, event.ChangedFields,
-		reason, purposeTaxpayerStatus, channelStaff, requestID); err != nil {
+	if err := s.writeHistoryMetadata(ctx, tx, d.taxpayer.Reference, dec.revision, event.Action,
+		actor.ID, d.partyInfo.Office, event.PreviousState, event.NextState, changedFields,
+		reason, purposeTaxpayerStatus, channelStaff, requestID, historyMetadata); err != nil {
 		return TaxpayerStatusView{}, err
 	}
 	if err := s.recordTaxpayerStatusDecision(ctx, tx, d.taxpayer.Reference, dec.revision,
@@ -977,6 +987,13 @@ func (s *Service) taxpayerStatusViewCore(ctx context.Context, tx pgx.Tx, data pa
 	view.ClosureReason = closureReason
 	view.ClosureEvidence = closureEvidence
 	view.ClosureRequest = closureRequest
+	retentionYears, retentionUntil, err := loadTaxpayerRetention(ctx, tx, data.taxpayer.Reference)
+	if err != nil {
+		return TaxpayerStatusView{}, err
+	}
+	view.RetentionYears = retentionYears
+	view.RetentionUntil = retentionUntil
+	view.ReadOnly = archived
 	outstanding, err := loadOutstandingLocalRequests(ctx, tx, data.taxpayer.Reference, data.partyInfo.Reference)
 	if err != nil {
 		return TaxpayerStatusView{}, err

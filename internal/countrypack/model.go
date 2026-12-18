@@ -179,6 +179,7 @@ type Suspension struct {
 // Deregistration holds terminal deregistration clearance policy thresholds.
 type Deregistration struct {
 	BalanceTolerance string `json:"balanceTolerance,omitempty"`
+	RetentionYears   int    `json:"retentionYears,omitempty"`
 }
 
 // TaxType is one enabled tax type in the pack catalogue.

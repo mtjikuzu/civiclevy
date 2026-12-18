@@ -47,6 +47,12 @@ const (
 	// ActionDeregistrationPaymentNotice delivers the owner a payment notice
 	// for a debit balance that blocks deregistration clearance.
 	ActionDeregistrationPaymentNotice = "deregistration_payment_notice"
+	// ActionDeregistrationNotice delivers the formal notice that terminal
+	// deregistration committed with its effective date.
+	ActionDeregistrationNotice = "deregistration_notice"
+	// ActionDeregistrationCertificate queues the deregistration certificate for
+	// the terminal taxpayer.
+	ActionDeregistrationCertificate = "deregistration_certificate"
 )
 
 // Event is one CloudEvents 1.0 envelope for a lifecycle transition.
@@ -167,6 +173,97 @@ type SuspensionNotice struct {
 	Office        string
 	RequestID     string
 	Time          time.Time
+}
+
+const deregistrationNoticePendingState = "pending"
+
+// DeregistrationNotice is one terminal deregistration notification or
+// certificate request. The case, kind and effective date make repeated or
+// concurrent finalisation converge on a single event.
+type DeregistrationNotice struct {
+	CaseReference string
+	Taxpayer      string
+	Owner         string
+	Recipient     string
+	Kind          string
+	Registration  string
+	TaxType       string
+	EffectiveDate string
+	Reason        string
+	Actor         string
+	Office        string
+	RequestID     string
+	Time          time.Time
+}
+
+// DeregistrationNoticeEventID derives the stable event id for one terminal
+// deregistration notice kind, case and effective date.
+func DeregistrationNoticeEventID(caseRef, kind, effectiveDate string) string {
+	sum := sha256.Sum256([]byte("deregistration-notice|" + kind + "|" + caseRef + "|" + effectiveDate))
+	return "dnotice-" + hex.EncodeToString(sum[:])
+}
+
+// AppendDeregistrationNotice appends one terminal deregistration notice event
+// idempotently through db, which may be a pool or a transaction.
+func AppendDeregistrationNotice(ctx context.Context, db store.DBTX, n DeregistrationNotice) (Event, error) {
+	if n.Kind == "" {
+		n.Kind = ActionDeregistrationNotice
+	}
+	return appendDeregistrationEvent(ctx, db, n)
+}
+
+// AppendDeregistrationCertificate queues one deregistration certificate event
+// idempotently through db, which may be a pool or a transaction.
+func AppendDeregistrationCertificate(ctx context.Context, db store.DBTX, n DeregistrationNotice) (Event, error) {
+	if n.Kind == "" {
+		n.Kind = ActionDeregistrationCertificate
+	}
+	return appendDeregistrationEvent(ctx, db, n)
+}
+
+func appendDeregistrationEvent(ctx context.Context, db store.DBTX, n DeregistrationNotice) (Event, error) {
+	if n.CaseReference == "" || n.Kind == "" || n.Recipient == "" ||
+		n.EffectiveDate == "" || n.Time.IsZero() {
+		return Event{}, fmt.Errorf("invalid deregistration notice for case %q kind %q", n.CaseReference, n.Kind)
+	}
+	if _, err := time.Parse("2006-01-02", n.EffectiveDate); err != nil {
+		return Event{}, fmt.Errorf("invalid deregistration effective date %q", n.EffectiveDate)
+	}
+	subject := "taxpayer-status-request:" + n.CaseReference + ":" + n.Kind
+	event := Event{
+		SpecVersion: SpecVersion,
+		ID:          DeregistrationNoticeEventID(n.CaseReference, n.Kind, n.EffectiveDate),
+		Source:      Source,
+		Type:        EventType(n.Kind),
+		Subject:     subject,
+		Time:        n.Time.UTC(),
+		Sequence:    1,
+		Data: TransitionData{
+			Target:                n.CaseReference,
+			TargetKind:            "taxpayer-status-request",
+			Revision:              1,
+			Action:                n.Kind,
+			PreviousState:         deregistrationNoticePendingState,
+			NextState:             "queued",
+			ChangedFields:         []string{},
+			Actor:                 n.Actor,
+			Office:                n.Office,
+			Reason:                n.Reason,
+			Purpose:               "deregistration_closure",
+			CorrelationReference:  n.RequestID,
+			IdempotencyKey:        n.CaseReference + ":" + n.EffectiveDate,
+			CaseReference:         n.CaseReference,
+			Recipient:             n.Recipient,
+			RequestReference:      n.CaseReference,
+			RegistrationReference: n.Registration,
+			TaxType:               n.TaxType,
+			EffectiveDate:         n.EffectiveDate,
+		},
+	}
+	if err := writeEvent(ctx, db, event, 1, true); err != nil {
+		return Event{}, err
+	}
+	return event, nil
 }
 
 // SuspensionNoticeEventID derives the stable event id for one suspension

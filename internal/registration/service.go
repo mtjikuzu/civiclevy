@@ -490,6 +490,11 @@ func (s *Service) authorizeChecker(actor auth.Principal, app Application, contri
 }
 
 func (s *Service) writeHistory(ctx context.Context, tx pgx.Tx, target string, revision int, action string, actor domain.PrincipalID, office, previous, next string, changed []string, reason, purpose, channel, requestID string) error {
+	return s.writeHistoryMetadata(ctx, tx, target, revision, action, actor, office,
+		previous, next, changed, reason, purpose, channel, requestID, nil)
+}
+
+func (s *Service) writeHistoryMetadata(ctx context.Context, tx pgx.Tx, target string, revision int, action string, actor domain.PrincipalID, office, previous, next string, changed []string, reason, purpose, channel, requestID string, metadata map[string]any) error {
 	if changed == nil {
 		changed = []string{}
 	}
@@ -507,6 +512,7 @@ func (s *Service) writeHistory(ctx context.Context, tx pgx.Tx, target string, re
 		Purpose:              purpose,
 		Channel:              channel,
 		CorrelationReference: requestID,
+		Metadata:             metadata,
 	})
 }
 
@@ -2605,6 +2611,18 @@ func (s *Service) profileViewFromTx(ctx context.Context, tx pgx.Tx, partyInfo pa
 		Profile: profile, Taxpayer: taxpayer, FirstImportIntentOn: firstImport,
 		Risk: risk, RiskDelivery: delivery,
 	}
+	terminal, err := s.profileTerminalArchive(ctx, tx, taxpayer)
+	if err != nil {
+		return ProfileView{}, err
+	}
+	view.EffectiveDate = terminal.EffectiveDate
+	view.Archived = terminal.Archived
+	view.ArchivedAt = terminal.ArchivedAt
+	view.TerminalEventDate = terminal.TerminalEventDate
+	view.RetentionYears = terminal.RetentionYears
+	view.RetentionUntil = terminal.RetentionUntil
+	view.ReadOnly = terminal.ReadOnly
+	view.History = terminal.History
 	if withSegmentation {
 		view.Segmentation = segmentation
 	}

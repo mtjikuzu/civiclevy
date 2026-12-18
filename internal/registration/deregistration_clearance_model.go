@@ -53,6 +53,9 @@ const (
 	DeregistrationReasonCreditRefundPending     = "credit_refund_pending"
 	DeregistrationReasonCreditRefundConfirmed   = "credit_refund_confirmed"
 	DeregistrationReasonCreditRefundRejected    = "credit_refund_rejected"
+
+	DeregistrationReasonClearanceMissing = "missing_clearance"
+	DeregistrationReasonClearanceStale   = "stale_clearance"
 )
 
 const deregistrationReasonDefault = "not_clear"

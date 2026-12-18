@@ -11,6 +11,26 @@ func TestE4cDeregistrationPolicyFromPack(t *testing.T) {
 	if got := pack.DeregistrationBalanceTolerance(); got != "0.00" {
 		t.Fatalf("deregistration balance tolerance = %q, want 0.00", got)
 	}
+	if got := pack.DeregistrationRetentionYears(); got != DefaultDeregistrationRetentionYears {
+		t.Fatalf("deregistration retention years = %d, want %d", got, DefaultDeregistrationRetentionYears)
+	}
+	if got := (&Pack{}).DeregistrationRetentionYears(); got != DefaultDeregistrationRetentionYears {
+		t.Fatalf("empty pack retention years = %d, want %d", got, DefaultDeregistrationRetentionYears)
+	}
+	retained, err := loadMutated(t, func(m map[string]any) {
+		set(m, "deregistration", map[string]any{"balanceTolerance": "0.00", "retentionYears": 7})
+	})
+	if err != nil {
+		t.Fatalf("load custom retention pack: %v", err)
+	}
+	if got := retained.DeregistrationRetentionYears(); got != 7 {
+		t.Fatalf("custom retention years = %d, want 7", got)
+	}
+	if _, err := loadMutated(t, func(m map[string]any) {
+		set(m, "deregistration", map[string]any{"balanceTolerance": "0.00", "retentionYears": -1})
+	}); err == nil {
+		t.Fatal("negative retention years = nil error, want validation error")
+	}
 	if minor, err := pack.MoneyMinor("200.00"); err != nil || minor != 20000 {
 		t.Fatalf("MoneyMinor(200.00) = %d/%v, want 20000", minor, err)
 	}

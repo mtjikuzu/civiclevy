@@ -99,6 +99,9 @@ type TaxpayerStatusView struct {
 	ClosureReason        string                  `json:"closure_reason,omitempty"`
 	ClosureEvidence      string                  `json:"closure_evidence,omitempty"`
 	ClosureRequest       string                  `json:"closure_request,omitempty"`
+	RetentionYears       int                     `json:"retention_years,omitempty"`
+	RetentionUntil       string                  `json:"retention_until,omitempty"`
+	ReadOnly             bool                    `json:"read_only,omitempty"`
 }
 
 // EffectivePermissionsView is the dated permission derivation for a taxpayer.

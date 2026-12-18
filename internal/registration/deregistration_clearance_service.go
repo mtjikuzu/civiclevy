@@ -518,6 +518,26 @@ func (s *Service) routeDeregistrationTaskTx(ctx context.Context, tx pgx.Tx,
 
 func (s *Service) enforceDeregistrationClearance(ctx context.Context, tx pgx.Tx,
 	actor auth.Principal, requestID string, dec parentDecisionContext, now time.Time) error {
+	today := now.UTC().Format("2006-01-02")
+	stored, found, err := loadDeregistrationClearance(ctx, tx, dec.statusReq.Reference)
+	if err != nil {
+		return refuse(dec.data.partyInfo.Reference, dec.data.partyInfo.Office, err)
+	}
+	if !found {
+		return s.blockDeregistrationClosure(ctx, tx, actor, requestID, dec,
+			[]string{DeregistrationReasonClearanceMissing}, now)
+	}
+	if stored.ClosureBlocked || stored.State != DeregistrationClearanceStateCleared {
+		blocking := stored.BlockingReasons
+		if len(blocking) == 0 {
+			blocking = []string{deregistrationReasonDefault}
+		}
+		return s.blockDeregistrationClosure(ctx, tx, actor, requestID, dec, blocking, now)
+	}
+	if stored.LastEvaluatedAt.UTC().Format("2006-01-02") != today {
+		return s.blockDeregistrationClosure(ctx, tx, actor, requestID, dec,
+			[]string{DeregistrationReasonClearanceStale}, now)
+	}
 	clearance, err := s.evaluateDeregistrationClearanceTx(ctx, tx, actor, requestID,
 		dec.statusReq, now)
 	if err != nil {
@@ -530,23 +550,8 @@ func (s *Service) enforceDeregistrationClearance(ctx context.Context, tx pgx.Tx,
 	if !clearance.ClosureBlocked {
 		return nil
 	}
-	blockedReason := "deregistration clearance blocked: " +
-		strings.Join(clearance.BlockingReasons, ", ")
-	if err := s.writeHistory(ctx, tx, dec.data.taxpayer.Reference, dec.revision,
-		ActionTaxpayerClosureBlocked, actor.ID, dec.data.partyInfo.Office,
-		dec.state, dec.state, []string{}, blockedReason,
-		purposeTaxpayerStatus, channelStaff, requestID); err != nil {
-		return err
-	}
-	if err := s.recordTaxpayerStatusDecision(ctx, tx, dec.data.taxpayer.Reference, dec.revision,
-		DecisionClosureBlocked, actor.ID, dec.data.partyInfo.Office, blockedReason, now); err != nil {
-		return err
-	}
-	return refuse(dec.data.partyInfo.Reference, dec.data.partyInfo.Office,
-		&DeregistrationClearanceBlockedError{
-			CaseReference: dec.statusReq.Reference,
-			Blocking:      clearance.BlockingReasons,
-		})
+	return s.blockDeregistrationClosure(ctx, tx, actor, requestID, dec,
+		clearance.BlockingReasons, now)
 }
 
 func (s *Service) recheckDeregistrationClearanceTx(ctx context.Context, tx pgx.Tx,
