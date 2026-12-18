@@ -14,7 +14,9 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/party"
+	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
 const (
@@ -849,6 +851,17 @@ func (s *Service) authorizeTypeStatusMaker(actor auth.Principal, partyInfo party
 	return nil
 }
 
+// authorizeTypeStatusProposer allows a party owner to request reinstatement of
+// their own suspended tax type through the same maker-checker decision path as
+// an officer proposal. Other status changes still require a scoped maker.
+func (s *Service) authorizeTypeStatusProposer(actor auth.Principal, partyInfo partyRecord, proposed string) error {
+	if proposed == TypeStatusProposalReactivate && partyInfo.Owner != "" &&
+		string(actor.ID) == partyInfo.Owner {
+		return nil
+	}
+	return s.authorizeTypeStatusMaker(actor, partyInfo)
+}
+
 func (s *Service) proposeTypeStatusCore(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID, tin, reference string,
 	req TypeStatusProposalRequest, now time.Time, today string) (TypeStatusRequest, error) {
 	if actor.ID == "" {
@@ -858,7 +871,11 @@ func (s *Service) proposeTypeStatusCore(ctx context.Context, tx pgx.Tx, actor au
 	if err != nil {
 		return TypeStatusRequest{}, err
 	}
-	if err := s.authorizeTypeStatusMaker(actor, data.partyInfo); err != nil {
+	rawProposed := ""
+	if req.ProposedState != nil {
+		rawProposed = strings.TrimSpace(*req.ProposedState)
+	}
+	if err := s.authorizeTypeStatusProposer(actor, data.partyInfo, rawProposed); err != nil {
 		return TypeStatusRequest{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
 	}
 	if err := s.assertNoPendingSuspensionCaseTx(ctx, tx, data.reg.Reference, data.reg.Type); err != nil {
@@ -988,6 +1005,11 @@ func (s *Service) rejectTypeStatusCore(ctx context.Context, tx pgx.Tx, actor aut
 
 func (s *Service) verifyTypeStatusReactivation(ctx context.Context, tx pgx.Tx, data typeActionContext,
 	statusReq TypeStatusRequest, today string) error {
+	return s.verifyTypeStatusReactivationAt(ctx, tx, data, statusReq, s.clock.Now().UTC(), today)
+}
+
+func (s *Service) verifyTypeStatusReactivationAt(ctx context.Context, tx pgx.Tx, data typeActionContext,
+	statusReq TypeStatusRequest, now time.Time, today string) error {
 	issues := issueList{}
 	if strings.TrimSpace(statusReq.SupportingReference) == "" {
 		issues.add("/supporting_reference", reasonMissing, "supporting reference is required")
@@ -1011,58 +1033,136 @@ func (s *Service) verifyTypeStatusReactivation(ctx context.Context, tx pgx.Tx, d
 	if len(eligibility) > 0 {
 		return refuse(data.partyInfo.Reference, data.partyInfo.Office, validationError(issueList(eligibility)))
 	}
+	evidenceIssues, err := s.reinstatementEvidenceIssues(ctx, tx, data, now)
+	if err != nil {
+		return refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
+	}
+	if len(evidenceIssues) > 0 {
+		return refuse(data.partyInfo.Reference, data.partyInfo.Office, validationError(evidenceIssues))
+	}
 	return nil
+}
+
+func typeStatusEffectiveDate(statusReq TypeStatusRequest) string {
+	if statusReq.ProposedState != TypeStatusProposalReactivate ||
+		statusReq.DecisionState != TypeStatusRequestApproved {
+		return ""
+	}
+	if statusReq.EffectiveDate != "" {
+		return statusReq.EffectiveDate
+	}
+	if statusReq.DecidedAt != nil {
+		return statusReq.DecidedAt.UTC().Format("2006-01-02")
+	}
+	return ""
+}
+
+func latestTypeReinstatementDate(ctx context.Context, db store.DBTX, registration string) (string, error) {
+	var day string
+	err := db.QueryRow(ctx,
+		`SELECT COALESCE(to_char(decided_at AT TIME ZONE 'UTC', 'YYYY-MM-DD'), '')
+		 FROM type_registration_status_request
+		 WHERE registration = $1 AND proposed_state = $2 AND decision_state = $3
+		 ORDER BY decided_at DESC, reference DESC LIMIT 1`,
+		registration, TypeStatusProposalReactivate, TypeStatusRequestApproved,
+	).Scan(&day)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return day, nil
 }
 
 func (s *Service) applyTypeStatusApproval(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string,
 	data typeActionContext, statusReq TypeStatusRequest, event Event, reason string, now time.Time, today string) (TypeRegistration, error) {
-	var updated bool
-	var err error
-	if statusReq.ProposedState == TypeStatusProposalClose {
-		if data.reg.EffectiveStart == "" || today < data.reg.EffectiveStart {
-			return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
-		}
-		updated, err = transitionTypeRegistrationWithEnd(ctx, tx, data.reg.Reference, data.reg.Revision,
-			data.reg.State, statusReq.ProposedState, today, now)
-	} else {
-		updated, err = transitionTypeRegistrationState(ctx, tx, data.reg.Reference, data.reg.Revision,
-			data.reg.State, statusReq.ProposedState, now)
-	}
+	updated, err := s.transitionTypeStatus(ctx, tx, data, statusReq, now, today)
 	if err != nil {
 		return TypeRegistration{}, err
 	}
 	if !updated {
 		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
 	}
-	decisionUpdated, err := updateTypeStatusRequestDecision(ctx, tx, statusReq.Reference,
-		TypeStatusRequestApproved, string(actor.ID), reason, now)
-	if err != nil {
+	if err := s.recordTypeStatusApproval(ctx, tx, actor, requestID, data, statusReq, event, reason, now, today); err != nil {
 		return TypeRegistration{}, err
-	}
-	if !decisionUpdated {
-		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
-	}
-	if err := s.writeHistory(ctx, tx, data.reg.Reference, data.reg.Revision, event.Action,
-		actor.ID, data.partyInfo.Office, event.PreviousState, event.NextState, event.ChangedFields,
-		reason, taxTypeRegistrationPurpose, channelStaff, requestID); err != nil {
-		return TypeRegistration{}, err
-	}
-	if err := s.recordTypeDecision(ctx, tx, data.reg, data.partyInfo.Office,
-		typeStatusDecisionAction(statusReq.ProposedState), actor.ID, reason, now); err != nil {
-		return TypeRegistration{}, err
-	}
-	if statusReq.ProposedState == TypeStatusProposalReactivate {
-		if err := s.recordTaxpayerActivity(ctx, tx, data.reg.Taxpayer, ActivityTypeReactivation,
-			today, data.reg.Reference, actor.ID, data.partyInfo.Office, now, requestID); err != nil {
-			return TypeRegistration{}, err
-		}
 	}
 	data.reg.State = event.NextState
 	if statusReq.ProposedState == TypeStatusProposalClose {
 		data.reg.EffectiveEnd = today
 	}
+	if statusReq.ProposedState == TypeStatusProposalReactivate {
+		data.reg.EffectiveDate = today
+	}
 	data.reg.UpdatedAt = now
 	return data.reg, nil
+}
+
+func (s *Service) transitionTypeStatus(ctx context.Context, tx pgx.Tx, data typeActionContext,
+	statusReq TypeStatusRequest, now time.Time, today string) (bool, error) {
+	if statusReq.ProposedState == TypeStatusProposalClose {
+		if data.reg.EffectiveStart == "" || today < data.reg.EffectiveStart {
+			return false, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
+		}
+		return transitionTypeRegistrationWithEnd(ctx, tx, data.reg.Reference, data.reg.Revision,
+			data.reg.State, statusReq.ProposedState, today, now)
+	}
+	return transitionTypeRegistrationState(ctx, tx, data.reg.Reference, data.reg.Revision,
+		data.reg.State, statusReq.ProposedState, now)
+}
+
+func (s *Service) recordTypeStatusApproval(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string,
+	data typeActionContext, statusReq TypeStatusRequest, event Event, reason string, now time.Time, today string) error {
+	decisionUpdated, err := updateTypeStatusRequestDecision(ctx, tx, statusReq.Reference,
+		TypeStatusRequestApproved, string(actor.ID), reason, now)
+	if err != nil {
+		return err
+	}
+	if !decisionUpdated {
+		return refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
+	}
+	statusReq.DecidedBy = string(actor.ID)
+	statusReq.DecidedAt = &now
+	statusReq.DecisionReason = reason
+	if statusReq.ProposedState == TypeStatusProposalReactivate {
+		statusReq.EffectiveDate = today
+	}
+	if err := s.writeHistory(ctx, tx, data.reg.Reference, data.reg.Revision, event.Action,
+		actor.ID, data.partyInfo.Office, event.PreviousState, event.NextState, event.ChangedFields,
+		reason, taxTypeRegistrationPurpose, channelStaff, requestID); err != nil {
+		return err
+	}
+	if err := s.recordTypeDecision(ctx, tx, data.reg, data.partyInfo.Office,
+		typeStatusDecisionAction(statusReq.ProposedState), actor.ID, reason, now); err != nil {
+		return err
+	}
+	if statusReq.ProposedState != TypeStatusProposalReactivate {
+		return nil
+	}
+	return s.queueTypeReinstatement(ctx, tx, actor, requestID, data, statusReq, reason, now, today)
+}
+
+func (s *Service) queueTypeReinstatement(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string,
+	data typeActionContext, statusReq TypeStatusRequest, reason string, now time.Time, today string) error {
+	if err := s.recordTaxpayerActivity(ctx, tx, data.reg.Taxpayer, ActivityTypeReactivation,
+		today, data.reg.Reference, actor.ID, data.partyInfo.Office, now, requestID); err != nil {
+		return err
+	}
+	_, err := outbox.AppendReinstatementEvents(ctx, tx, outbox.ReinstatementNotice{
+		Registration:     data.reg.Reference,
+		Taxpayer:         data.reg.Taxpayer,
+		TaxType:          data.reg.Type,
+		RequestReference: statusReq.Reference,
+		Owner:            data.partyInfo.Owner,
+		EffectiveDate:    today,
+		Reason:           reason,
+		Actor:            string(actor.ID),
+		Office:           data.partyInfo.Office,
+		RequestID:        requestID,
+		Revision:         data.reg.Revision,
+		Time:             now,
+	})
+	return err
 }
 
 func resolveTypeStatusReference(ctx context.Context, tx pgx.Tx, reference, statusReference string) (string, error) {
@@ -1097,7 +1197,7 @@ func (s *Service) decideTypeStatusCore(ctx context.Context, tx pgx.Tx, actor aut
 		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.ErrNotFound)
 	}
 	if statusReq.DecisionState != TypeStatusRequestPending {
-		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
+		return s.decideDecidedTypeStatus(ctx, tx, actor, data, statusReq, req, approve)
 	}
 	reason, err := parseTypeActionRequest(req.Revision, req.Reason, true, data.reg)
 	if err != nil {
@@ -1109,6 +1209,33 @@ func (s *Service) decideTypeStatusCore(ctx context.Context, tx pgx.Tx, actor aut
 	if !approve {
 		return s.rejectTypeStatusCore(ctx, tx, actor, requestID, data, statusReq, reason, now)
 	}
+	return s.approvePendingTypeStatus(ctx, tx, actor, requestID, data, statusReq, reason, now, today)
+}
+
+func (s *Service) decideDecidedTypeStatus(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	data typeActionContext, statusReq TypeStatusRequest, req TypeStatusDecisionRequest, approve bool) (TypeRegistration, error) {
+	if !approve || statusReq.DecisionState != TypeStatusRequestApproved ||
+		statusReq.ProposedState != TypeStatusProposalReactivate ||
+		statusReq.Maker == string(actor.ID) || data.reg.State != TypeRegistrationStateActive {
+		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
+	}
+	if _, err := parseTypeActionRequest(req.Revision, req.Reason, true, data.reg); err != nil {
+		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
+	}
+	effective := typeStatusEffectiveDate(statusReq)
+	latest, err := latestTypeReinstatementDate(ctx, tx, data.reg.Reference)
+	if err != nil {
+		return TypeRegistration{}, err
+	}
+	if effective == "" || latest != effective {
+		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
+	}
+	data.reg.EffectiveDate = latest
+	return data.reg, nil
+}
+
+func (s *Service) approvePendingTypeStatus(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string,
+	data typeActionContext, statusReq TypeStatusRequest, reason string, now time.Time, today string) (TypeRegistration, error) {
 	if err := s.assertNoPendingSuspensionCaseTx(ctx, tx, data.reg.Reference, data.reg.Type); err != nil {
 		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
 	}
@@ -1120,7 +1247,7 @@ func (s *Service) decideTypeStatusCore(ctx context.Context, tx pgx.Tx, actor aut
 		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
 	}
 	if statusReq.ProposedState == TypeStatusProposalReactivate {
-		if err := s.verifyTypeStatusReactivation(ctx, tx, data, statusReq, today); err != nil {
+		if err := s.verifyTypeStatusReactivationAt(ctx, tx, data, statusReq, now, today); err != nil {
 			return TypeRegistration{}, err
 		}
 	}

@@ -35,6 +35,12 @@ const (
 	// ActionSuspensionExpiryWarning notifies the owner that a time-bound
 	// suspension is approaching its end date.
 	ActionSuspensionExpiryWarning = "suspension_expiry_warning"
+	// ActionFilingResumption queues the filing resumption instruction when a
+	// suspended tax type is reinstated.
+	ActionFilingResumption = "filing_resumption"
+	// ActionCertificateReplacement queues the replacement certificate request
+	// when a suspended tax type is reinstated.
+	ActionCertificateReplacement = "certificate_replacement"
 )
 
 // Event is one CloudEvents 1.0 envelope for a lifecycle transition.
@@ -79,6 +85,7 @@ type TransitionData struct {
 	RegistrationReference string     `json:"registration_reference,omitempty"`
 	TaxType               string     `json:"tax_type,omitempty"`
 	OutstandingPeriods    []string   `json:"outstanding_periods,omitempty"`
+	EffectiveDate         string     `json:"effective_date,omitempty"`
 }
 
 // Transition is one lifecycle step to append to the outbox.
@@ -268,6 +275,118 @@ func AppendOwnerNotice(ctx context.Context, db store.DBTX, n OwnerNotice) (Event
 		return Event{}, err
 	}
 	return event, nil
+}
+
+// ReinstatementNotice is one reinstatement follow-up event queued for a
+// tax type. The effective date is carried in the event payload and in the
+// stable event id so replays converge.
+type ReinstatementNotice struct {
+	Registration     string
+	Taxpayer         string
+	TaxType          string
+	RequestReference string
+	Owner            string
+	EffectiveDate    string
+	Reason           string
+	Actor            string
+	Office           string
+	RequestID        string
+	Revision         int
+	Time             time.Time
+}
+
+// ReinstatementEventID derives the stable event id for one reinstatement
+// follow-up action.
+func ReinstatementEventID(registration, action, effectiveDate string) string {
+	sum := sha256.Sum256([]byte("reinstatement|" + action + "|" + registration + "|" + effectiveDate))
+	return "reinst-" + hex.EncodeToString(sum[:])
+}
+
+func (n ReinstatementNotice) validate() error {
+	if n.Registration == "" || n.EffectiveDate == "" || n.Time.IsZero() {
+		return fmt.Errorf("invalid reinstatement notice for registration %q effective %q",
+			n.Registration, n.EffectiveDate)
+	}
+	return nil
+}
+
+func (n ReinstatementNotice) event(action string) Event {
+	revision := n.Revision
+	if revision < 1 {
+		revision = 1
+	}
+	return Event{
+		SpecVersion: SpecVersion,
+		ID:          ReinstatementEventID(n.Registration, action, n.EffectiveDate),
+		Source:      Source,
+		Type:        EventType(action),
+		Subject:     "type-reinstatement:" + n.Registration + ":" + action,
+		Time:        n.Time.UTC(),
+		Sequence:    1,
+		Data: TransitionData{
+			Target:                n.Registration,
+			TargetKind:            "type-registration",
+			Revision:              revision,
+			Action:                action,
+			PreviousState:         "suspended",
+			NextState:             "active",
+			ChangedFields:         []string{"state", "effective_date"},
+			Actor:                 n.Actor,
+			Office:                n.Office,
+			Reason:                n.Reason,
+			Purpose:               "type_reactivation",
+			CorrelationReference:  n.RequestID,
+			Recipient:             n.Owner,
+			RequestReference:      n.RequestReference,
+			RegistrationReference: n.Registration,
+			TaxType:               n.TaxType,
+			EffectiveDate:         n.EffectiveDate,
+		},
+	}
+}
+
+// AppendFilingResumption queues one filing-resumption event idempotently
+// through db, which may be a pool or a transaction.
+func AppendFilingResumption(ctx context.Context, db store.DBTX, n ReinstatementNotice) (Event, error) {
+	if err := n.validate(); err != nil {
+		return Event{}, err
+	}
+	event := n.event(ActionFilingResumption)
+	if err := writeEvent(ctx, db, event, event.Data.Revision, true); err != nil {
+		return Event{}, err
+	}
+	return event, nil
+}
+
+// AppendCertificateReplacement queues one certificate-replacement event
+// idempotently through db, which may be a pool or a transaction.
+func AppendCertificateReplacement(ctx context.Context, db store.DBTX, n ReinstatementNotice) (Event, error) {
+	if err := n.validate(); err != nil {
+		return Event{}, err
+	}
+	event := n.event(ActionCertificateReplacement)
+	if err := writeEvent(ctx, db, event, event.Data.Revision, true); err != nil {
+		return Event{}, err
+	}
+	return event, nil
+}
+
+// AppendReinstatementEvents queues both the filing-resumption event and the
+// certificate-replacement request together through db, so callers write them
+// in the same transaction as the activation.
+func AppendReinstatementEvents(ctx context.Context, db store.DBTX, n ReinstatementNotice) ([]Event, error) {
+	if err := n.validate(); err != nil {
+		return nil, err
+	}
+	events := make([]Event, 0, 2)
+	for _, action := range []string{ActionFilingResumption, ActionCertificateReplacement} {
+		event := n.event(action)
+		if err := writeEvent(ctx, db, event, event.Data.Revision, true); err != nil {
+			return nil, err
+		}
+		events = append(events, event)
+	}
+	return events, nil
 }
 
 // EventType returns the CloudEvents type for one transition action.
