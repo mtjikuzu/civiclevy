@@ -89,6 +89,8 @@ tags:
     description: Tax type requests, decisions and dated memberships
   - name: Taxpayer status
     description: Parent taxpayer lifecycle status requests and decisions
+  - name: Identity documents
+    description: Statutory-event driven replacement of verified individual identity documents
   - name: Due work
     description: Repeatable daily due-work entry points
   - name: Trader enquiries
@@ -1442,6 +1444,155 @@ paths:
               schema: { $ref: '#/components/schemas/TaxpayerStatusView' }
               examples:
                 example: { $ref: '#/components/examples/TaxpayerStatusViewExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/document-replacements:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+    get:
+      operationId: get_api_v1_taxpayers_tin_document_replacements
+      tags: [Identity documents]
+      summary: List document replacement requests
+      description: Returns every verified document replacement request for the individual in append order.
+      x-access-policy:
+        roles: [applicant, maker, checker, auditor]
+        ownership: owner_or_staff_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: The party owner, or a maker, checker or auditor whose active office is in scope and matches the party's serving office. Another applicant receives 404; other roles receive 403.
+      responses:
+        '200':
+          description: Document replacement requests
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/DocumentReplacementRequest' }
+              examples:
+                example: { $ref: '#/components/examples/DocumentReplacementRequestListExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+    post:
+      operationId: post_api_v1_taxpayers_tin_document_replacements
+      tags: [Identity documents]
+      summary: Request a verified document replacement
+      description: A maker submits an authenticated statutory event with persisted evidence and a candidate document key. Screening and identity checks run before the request becomes pending; an independent checker must approve before the active key swaps. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [maker]
+        ownership: maker_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A maker whose active office is in scope and matches the party's serving office.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DocumentReplacementProposalRequest' }
+            examples:
+              example: { $ref: '#/components/examples/DocumentReplacementProposalRequestExample' }
+      responses:
+        '200':
+          description: Pending document replacement request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DocumentReplacementRequest' }
+              examples:
+                example: { $ref: '#/components/examples/DocumentReplacementRequestExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/document-replacements/{request}/approve:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+      - $ref: '#/components/parameters/RequestPath'
+    post:
+      operationId: post_api_v1_taxpayers_tin_document_replacements_request_approve
+      tags: [Identity documents]
+      summary: Approve a document replacement request
+      description: An independent checker approves a pending replacement after duplicate screening and identity verification are rerun. The active key swaps and the previous verified document is archived atomically. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [checker]
+        ownership: checker_same_office_independent
+        office: party_same_office
+        separation_of_duties: true
+        requires_principal: true
+        description: A checker whose active office is in scope and matches the party's serving office, and who is not a contributor to the registration or the maker of the status proposal.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DocumentReplacementDecisionRequest' }
+            examples:
+              example: { $ref: '#/components/examples/DocumentReplacementDecisionRequestExample' }
+      responses:
+        '200':
+          description: Approved document replacement request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DocumentReplacementRequest' }
+              examples:
+                example: { $ref: '#/components/examples/DocumentReplacementRequestExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/document-replacements/{request}/reject:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+      - $ref: '#/components/parameters/RequestPath'
+    post:
+      operationId: post_api_v1_taxpayers_tin_document_replacements_request_reject
+      tags: [Identity documents]
+      summary: Reject a document replacement request
+      description: An independent checker rejects a pending replacement with a required reason, releases the candidate reservation and leaves the active verified key unchanged. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [checker]
+        ownership: checker_same_office_independent
+        office: party_same_office
+        separation_of_duties: true
+        requires_principal: true
+        description: A checker whose active office is in scope and matches the party's serving office, and who is not a contributor to the registration or the maker of the status proposal.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DocumentReplacementDecisionRequest' }
+            examples:
+              example: { $ref: '#/components/examples/DocumentReplacementDecisionRequestExample' }
+      responses:
+        '200':
+          description: Rejected document replacement request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DocumentReplacementRequest' }
+              examples:
+                example: { $ref: '#/components/examples/DocumentReplacementRequestExample' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -3886,6 +4037,72 @@ components:
         closure_reason: { type: string }
         closure_evidence: { type: string }
         closure_request: { type: string }
+    DocumentKey:
+      type: object
+      required: [kind, issuer, document_kind, number]
+      properties:
+        kind: { type: string, enum: [individual] }
+        issuer: { type: string }
+        document_kind: { type: string }
+        number: { type: string }
+        document_expiry: { type: string, format: date }
+    StatutoryEvent:
+      type: object
+      required: [reference, party, type, evidence_references, authenticated_by, recorded_at]
+      properties:
+        reference: { type: string }
+        party: { type: string }
+        type: { type: string, enum: [citizenship_change, civil_registry_correction, passport_renewal, correction] }
+        reason: { type: string, maxLength: 500 }
+        event_date: { type: string, format: date }
+        evidence_references:
+          type: array
+          items: { type: string }
+        authenticated_by: { type: string }
+        recorded_at: { type: string, format: date-time }
+    DocumentScreening:
+      type: object
+      required: [outcome, candidates]
+      properties:
+        outcome: { type: string, enum: [clear, blocked] }
+        candidates: { type: integer, minimum: 0 }
+    DocumentIdentityCheck:
+      type: object
+      required: [outcome]
+      properties:
+        outcome: { type: string, enum: [pending, passed, failed, inapplicable, missing_evidence, blocked, unavailable, timeout, malformed] }
+        reason: { type: string }
+        basis_reference: { type: string }
+    DocumentReplacementRequest:
+      type: object
+      required: [reference, party, taxpayer, tin, statutory_event, previous_identity, previous_document, candidate_document, revision, target_party_revision, requester, office, decision_state, screening, identity_check, created_at, updated_at]
+      properties:
+        reference: { type: string }
+        party: { type: string }
+        taxpayer: { type: string }
+        tin: { type: string }
+        statutory_event: { $ref: '#/components/schemas/StatutoryEvent' }
+        previous_identity: { type: string }
+        previous_document: { $ref: '#/components/schemas/DocumentKey' }
+        candidate_document: { $ref: '#/components/schemas/DocumentKey' }
+        official_name: { type: string }
+        birth_date: { type: string, format: date }
+        locality: { type: string }
+        revision: { type: integer, minimum: 1 }
+        target_party_revision: { type: integer, minimum: 1 }
+        reason: { type: string, maxLength: 500 }
+        requester: { type: string }
+        office: { type: string }
+        decision_state: { type: string, enum: [pending, approved, rejected] }
+        decided_by: { type: string }
+        decided_at: { type: string, format: date-time }
+        decision_reason: { type: string }
+        screening: { $ref: '#/components/schemas/DocumentScreening' }
+        identity_check: { $ref: '#/components/schemas/DocumentIdentityCheck' }
+        swapped_identity: { type: string }
+        archived_identity: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
     DormantTransition:
       type: object
       required: [taxpayer, previous_state, next_state, activity_date, inactive_days, effective_date]
@@ -4128,6 +4345,34 @@ components:
       additionalProperties: false
       properties:
         revision: { type: integer, minimum: 1, description: Optional expected revision. }
+        reason: { type: string, maxLength: 500 }
+    StatutoryEventProposal:
+      type: object
+      required: [type, evidence_references]
+      additionalProperties: false
+      properties:
+        type: { type: string, enum: [citizenship_change, civil_registry_correction, passport_renewal, correction] }
+        evidence_references:
+          type: array
+          minItems: 1
+          items: { type: string, maxLength: 32 }
+        event_date: { type: string, format: date }
+        reason: { type: string, maxLength: 500 }
+    DocumentReplacementProposalRequest:
+      type: object
+      required: [statutory_event, candidate]
+      additionalProperties: false
+      properties:
+        revision: { type: integer, minimum: 1, description: Optional expected party revision. }
+        statutory_event: { $ref: '#/components/schemas/StatutoryEventProposal' }
+        candidate: { $ref: '#/components/schemas/Identity' }
+        reason: { type: string, maxLength: 500 }
+    DocumentReplacementDecisionRequest:
+      type: object
+      required: [reason]
+      additionalProperties: false
+      properties:
+        revision: { type: integer, minimum: 1, description: Optional expected replacement request revision. }
         reason: { type: string, maxLength: 500 }
     TaxpayerStatusDecisionRequest:
       type: object
@@ -4883,6 +5128,100 @@ components:
           reason: Compliance review
           maker: principal-maker-a
           decision_state: pending
+          created_at: '2026-12-15T12:00:00Z'
+          updated_at: '2026-12-15T12:00:00Z'
+    DocumentReplacementProposalRequestExample:
+      value:
+        revision: 1
+        statutory_event:
+          type: citizenship_change
+          evidence_references: [CITIZEN12345]
+          event_date: '2026-12-15'
+          reason: Naturalisation confirmed
+        candidate:
+          document_kind: card
+          issuing_country: HOME
+          document_number: '000000002'
+        reason: Documented citizenship change
+    DocumentReplacementDecisionRequestExample:
+      value:
+        revision: 1
+        reason: Screening and evidence reviewed
+    DocumentReplacementRequestExample:
+      value:
+        reference: repl-example1234
+        party: party-example1234
+        taxpayer: taxpayer-example1234
+        tin: '000000012'
+        statutory_event:
+          reference: statute-example1234
+          party: party-example1234
+          type: citizenship_change
+          evidence_references: [CITIZEN12345]
+          authenticated_by: principal-maker-a
+          recorded_at: '2026-12-15T12:00:00Z'
+        previous_identity: identity-example1234
+        previous_document:
+          kind: individual
+          issuer: AWAY
+          document_kind: passport
+          number: AB123456
+        candidate_document:
+          kind: individual
+          issuer: HOME
+          document_kind: card
+          number: '000000002'
+        official_name: Ada Lovelace
+        birth_date: '1990-01-01'
+        locality: Town
+        revision: 1
+        target_party_revision: 1
+        reason: Documented citizenship change
+        requester: principal-maker-a
+        office: A
+        decision_state: pending
+        screening:
+          outcome: clear
+          candidates: 0
+        identity_check:
+          outcome: passed
+          basis_reference: EXAMPLE-1/Example 1
+        created_at: '2026-12-15T12:00:00Z'
+        updated_at: '2026-12-15T12:00:00Z'
+    DocumentReplacementRequestListExample:
+      value:
+        - reference: repl-example1234
+          party: party-example1234
+          taxpayer: taxpayer-example1234
+          tin: '000000012'
+          statutory_event:
+            reference: statute-example1234
+            party: party-example1234
+            type: citizenship_change
+            evidence_references: [CITIZEN12345]
+            authenticated_by: principal-maker-a
+            recorded_at: '2026-12-15T12:00:00Z'
+          previous_identity: identity-example1234
+          previous_document:
+            kind: individual
+            issuer: AWAY
+            document_kind: passport
+            number: AB123456
+          candidate_document:
+            kind: individual
+            issuer: HOME
+            document_kind: card
+            number: '000000002'
+          revision: 1
+          target_party_revision: 1
+          requester: principal-maker-a
+          office: A
+          decision_state: pending
+          screening:
+            outcome: clear
+            candidates: 0
+          identity_check:
+            outcome: passed
           created_at: '2026-12-15T12:00:00Z'
           updated_at: '2026-12-15T12:00:00Z'
     TaxpayerStatusViewExample:
