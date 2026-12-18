@@ -105,7 +105,8 @@
   "scheduling": {
     "dailyRunAt": "01:00",
     "dormancyDays": 365,
-    "catchUpOnStartup": true
+    "catchUpOnStartup": true,
+    "taskNoticeSlaDays": 2
   },
   "taxes": {
     "startHorizonDays": 90,

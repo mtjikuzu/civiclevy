@@ -472,6 +472,9 @@ func (p *Pack) checkSchedulingRange() error {
 	if p.Scheduling.DormancyDays <= 0 {
 		return invalid("scheduling.dormancyDays", "impossible range")
 	}
+	if p.Scheduling.TaskNoticeSLADays <= 0 {
+		return invalid("scheduling.taskNoticeSlaDays", "impossible range")
+	}
 	if _, err := time.Parse("15:04", p.Scheduling.DailyRunAt); err != nil {
 		return invalid("scheduling.dailyRunAt", "invalid time")
 	}
