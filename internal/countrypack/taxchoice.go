@@ -104,6 +104,20 @@ type TaxDecision struct {
 // configure one for the scheduled type.
 const FrequencyMonthly = "monthly"
 
+// DefaultFinalReturnDueDays is the fallback calendar-day due interval for
+// final returns generated when deregistration truncates a filing period.
+const DefaultFinalReturnDueDays = 10
+
+// DeregistrationDueInterval returns the pack's calendar-day due interval for a
+// final return generated at deregistration. An unset interval falls back to
+// the reference default of 10 calendar days.
+func (p *Pack) DeregistrationDueInterval() int {
+	if p != nil && p.Taxes.VAT.FinalReturnDueDays > 0 {
+		return p.Taxes.VAT.FinalReturnDueDays
+	}
+	return DefaultFinalReturnDueDays
+}
+
 // ActivationSchedule returns the schedule facts stored with one type
 // activation. Only VAT carries a filing schedule in the reference pack.
 func (p *Pack) ActivationSchedule(taxType, effectiveStart string) (frequency, firstPeriodStart string) {

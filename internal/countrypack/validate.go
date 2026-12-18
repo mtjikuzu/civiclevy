@@ -527,6 +527,9 @@ func (p *Pack) checkTaxesRange() error {
 	if p.Taxes.VAT.DueDay < 1 || p.Taxes.VAT.DueDay > 31 {
 		return invalid("taxes.vat.dueDay", "impossible range")
 	}
+	if p.Taxes.VAT.FinalReturnDueDays < 0 || p.Taxes.VAT.FinalReturnDueDays > 365 {
+		return invalid("taxes.vat.finalReturnDueDays", "impossible range")
+	}
 	if p.Taxes.VAT.Edition == "" {
 		return invalid("taxes.vat.edition", "missing edition")
 	}

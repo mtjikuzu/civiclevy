@@ -133,6 +133,9 @@ func WithFilingInstructionPort(port FilingInstructionPort) Option {
 	return func(s *Service) {
 		if port != nil {
 			s.filingInstructions = port
+			if filing, ok := port.(DeregistrationFilingPort); ok {
+				s.deregistrationFiling = filing
+			}
 		}
 	}
 }
@@ -143,6 +146,19 @@ func WithSuspensionFilingPort(port SuspensionFilingPort) Option {
 		if port != nil {
 			s.unpostedReturns = port
 			s.filingInstructions = port
+			if filing, ok := port.(DeregistrationFilingPort); ok {
+				s.deregistrationFiling = filing
+			}
+		}
+	}
+}
+
+// WithDeregistrationFilingPort replaces the local deregistration filing
+// instruction adapter.
+func WithDeregistrationFilingPort(port DeregistrationFilingPort) Option {
+	return func(s *Service) {
+		if port != nil {
+			s.deregistrationFiling = port
 		}
 	}
 }
@@ -261,9 +277,11 @@ func (a *LocalBalanceAdapter) Balance(_ context.Context, query BalanceQuery) (Ta
 // suspension cases. It holds unposted return fixtures and records pause
 // instructions both in memory and transactionally in filing_instruction.
 type LocalSuspensionFilingAdapter struct {
-	mu      sync.RWMutex
-	returns map[string][]UnpostedReturn
-	pauses  []FilingPauseInstruction
+	mu           sync.RWMutex
+	returns      map[string][]UnpostedReturn
+	pauses       []FilingPauseInstruction
+	finalPeriods []FilingFinalPeriodInstruction
+	restores     []FilingRestoreInstruction
 }
 
 // NewLocalSuspensionFilingAdapter returns an empty local suspension filing
