@@ -143,6 +143,26 @@ var ErrStaleRevision = domain.NewError(domain.CodeConflict, "revision does not m
 // revision that a completed amendment has already replaced.
 var ErrProfileSuperseded = domain.NewError(domain.CodeConflict, "profile revision was superseded by a completed amendment")
 
+const (
+	maintenanceRequestOpenReason  = "maintenance_request_open"
+	pointerOpenMaintenanceRequest = "/open_request"
+)
+
+// openMaintenanceRequestError reports that the taxpayer already has an
+// approval-gated amendment awaiting a decision. It carries the identifier of
+// the request holding the reservation and maps to HTTP 409.
+type openMaintenanceRequestError struct {
+	reference string
+}
+
+func (e *openMaintenanceRequestError) Error() string {
+	return "maintenance request " + e.reference + " is already open"
+}
+
+func (e *openMaintenanceRequestError) Unwrap() error {
+	return domain.ErrConflict
+}
+
 // Event is the history effect of one listed state transition.
 type Event struct {
 	PreviousState string

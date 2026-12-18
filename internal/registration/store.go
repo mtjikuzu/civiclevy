@@ -572,6 +572,30 @@ func isUniqueViolation(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == "23505"
 }
 
+const openMaintenanceRequestIndex = "party_application_one_open_amendment"
+
+// isOpenMaintenanceRequestViolation matches only the partial unique index that
+// reserves a taxpayer's single open amendment request.
+func isOpenMaintenanceRequestViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505" &&
+		pgErr.ConstraintName == openMaintenanceRequestIndex
+}
+
+func loadOpenMaintenanceRequest(ctx context.Context, db store.DBTX, partyRef string) (string, error) {
+	var reference string
+	err := db.QueryRow(ctx,
+		`SELECT reference FROM party_application
+		 WHERE purpose = 'profile_amendment' AND party_ref = $1
+		   AND state IN ('submitted', 'held')
+		 ORDER BY submitted_at, reference LIMIT 1`, partyRef,
+	).Scan(&reference)
+	if err != nil {
+		return "", fmt.Errorf("load open maintenance request: %w", err)
+	}
+	return reference, nil
+}
+
 func loadPartyProfile(ctx context.Context, db store.DBTX, partyRef string, revision int) (party.Profile, bool, error) {
 	var encoded []byte
 	err := db.QueryRow(ctx,

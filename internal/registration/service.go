@@ -707,6 +707,9 @@ func (s *Service) submitCore(ctx context.Context, tx pgx.Tx, actor auth.Principa
 	if err := s.validateSubmitRequest(app, req, now); err != nil {
 		return result{}, err
 	}
+	if app.Purpose == PurposeProfileAmendment {
+		return s.submitWithReservation(ctx, tx, actor, requestID, app, now)
+	}
 	lineage, holds, err := s.submissionGate(ctx, tx, actor, requestID, app, now.Format(time.DateOnly))
 	if err != nil {
 		return result{}, err
@@ -722,6 +725,11 @@ func (s *Service) submitCore(ctx context.Context, tx pgx.Tx, actor auth.Principa
 	if !ok {
 		return result{}, refuse(app.Reference, app.Office, ErrStateConflict)
 	}
+	return s.finishSubmission(ctx, tx, actor, requestID, app, lineage, holds, nextState, now)
+}
+
+func (s *Service) finishSubmission(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string,
+	app Application, lineage string, holds []string, nextState string, now time.Time) (result, error) {
 	if err := s.writeHistory(ctx, tx, app.Reference, app.Revision, ActionSubmitted, actor.ID, app.Office, StateDraft, StateSubmitted, []string{fieldState, "pack_version"}, "", purposeDecision, app.Source, requestID); err != nil {
 		return result{}, err
 	}
@@ -740,6 +748,76 @@ func (s *Service) submitCore(ctx context.Context, tx pgx.Tx, actor auth.Principa
 	app.SubmittedAt = &now
 	app.UpdatedAt = now
 	return result{app: app}, nil
+}
+
+func createMaintenanceRequestSavepoint(ctx context.Context, tx pgx.Tx) error {
+	if _, err := tx.Exec(ctx, "SAVEPOINT open_maintenance_request"); err != nil {
+		return fmt.Errorf("create maintenance request savepoint: %w", err)
+	}
+	return nil
+}
+
+func releaseMaintenanceRequestSavepoint(ctx context.Context, tx pgx.Tx) error {
+	if _, err := tx.Exec(ctx, "RELEASE SAVEPOINT open_maintenance_request"); err != nil {
+		return fmt.Errorf("release maintenance request savepoint: %w", err)
+	}
+	return nil
+}
+
+func rollbackMaintenanceRequestSavepoint(ctx context.Context, tx pgx.Tx) error {
+	if _, err := tx.Exec(ctx, "ROLLBACK TO SAVEPOINT open_maintenance_request"); err != nil {
+		return fmt.Errorf("rollback maintenance request savepoint: %w", err)
+	}
+	return releaseMaintenanceRequestSavepoint(ctx, tx)
+}
+
+func (s *Service) maintenanceRequestConflict(ctx context.Context, tx pgx.Tx, app Application) error {
+	if err := rollbackMaintenanceRequestSavepoint(ctx, tx); err != nil {
+		return err
+	}
+	openReference, err := loadOpenMaintenanceRequest(ctx, tx, app.Party)
+	if err != nil {
+		return err
+	}
+	return refuse(app.Reference, app.Office, &openMaintenanceRequestError{reference: openReference})
+}
+
+// submitWithReservation runs amendment submission side effects inside a
+// savepoint so a losing concurrent submission rolls all of them back, then
+// translates the database reservation guard into a conflict identifying the
+// open request already holding the taxpayer reservation.
+func (s *Service) submitWithReservation(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, app Application, now time.Time) (result, error) {
+	if err := createMaintenanceRequestSavepoint(ctx, tx); err != nil {
+		return result{}, err
+	}
+	lineage, holds, err := s.submissionGate(ctx, tx, actor, requestID, app, now.Format(time.DateOnly))
+	if err != nil {
+		if rollbackErr := rollbackMaintenanceRequestSavepoint(ctx, tx); rollbackErr != nil {
+			return result{}, rollbackErr
+		}
+		return result{}, err
+	}
+	nextState := StateSubmitted
+	if len(holds) > 0 {
+		nextState = StateHeld
+	}
+	ok, err := pinSubmission(ctx, tx, app.Reference, app.Revision, StateDraft, nextState, s.pack.Edition, now, holds, app.PassReason)
+	if err != nil {
+		if !isOpenMaintenanceRequestViolation(err) {
+			return result{}, err
+		}
+		return result{}, s.maintenanceRequestConflict(ctx, tx, app)
+	}
+	if !ok {
+		if rollbackErr := rollbackMaintenanceRequestSavepoint(ctx, tx); rollbackErr != nil {
+			return result{}, rollbackErr
+		}
+		return result{}, refuse(app.Reference, app.Office, ErrStateConflict)
+	}
+	if err := releaseMaintenanceRequestSavepoint(ctx, tx); err != nil {
+		return result{}, err
+	}
+	return s.finishSubmission(ctx, tx, actor, requestID, app, lineage, holds, nextState, now)
 }
 
 func (s *Service) submissionGate(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, app Application, today string) (string, []string, error) {

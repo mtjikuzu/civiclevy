@@ -2,6 +2,7 @@ package registration
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/mtjikuzu/civiclevy/internal/party"
@@ -162,7 +163,18 @@ func TestR6dCompetingAmendmentsFromSameRevisionConflict(t *testing.T) {
 		t.Fatalf("competing amendment bases = %d/%d, want 1/1", first.PriorPartyRevision, second.PriorPartyRevision)
 	}
 	assertStatus(t, submitDraft(t, s, tokenOwner, first.Reference, 1, ""), http.StatusOK)
-	assertStatus(t, submitDraft(t, s, tokenOwner, second.Reference, 1, ""), http.StatusOK)
+	secondSubmit := submitDraft(t, s, tokenOwner, second.Reference, 1, "")
+	assertStatus(t, secondSubmit, http.StatusConflict)
+	if problem := decodeProblem(t, secondSubmit); problem.Detail != "conflict" ||
+		len(problem.Errors) != 1 || problem.Errors[0].Reason != maintenanceRequestOpenReason {
+		t.Fatalf("competing amendment submit problem = %+v", problem)
+	}
+	if !strings.Contains(secondSubmit.Body.String(), first.Reference) {
+		t.Fatalf("competing amendment conflict did not reference open request: %s", secondSubmit.Body.String())
+	}
+	if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, second.Reference); got != StateDraft {
+		t.Fatalf("second amendment state = %q, want draft", got)
+	}
 
 	firstApprove := s.request(t, tokenCheckerA, http.MethodPost, approvePath(first.Reference), approveBody(t, 1), "")
 	assertStatus(t, firstApprove, http.StatusOK)
@@ -170,13 +182,13 @@ func TestR6dCompetingAmendmentsFromSameRevisionConflict(t *testing.T) {
 		t.Fatalf("party revision after first completion = %d, want 2", got)
 	}
 
-	secondApprove := s.request(t, tokenCheckerA, http.MethodPost, approvePath(second.Reference), approveBody(t, 1), "")
-	assertStatus(t, secondApprove, http.StatusConflict)
-	if problem := decodeProblem(t, secondApprove); problem.Detail != "conflict" {
-		t.Fatalf("competing amendment problem = %+v", problem)
+	staleSubmit := submitDraft(t, s, tokenOwner, second.Reference, 1, "")
+	assertStatus(t, staleSubmit, http.StatusConflict)
+	if problem := decodeProblem(t, staleSubmit); problem.Detail != "conflict" {
+		t.Fatalf("stale competing amendment problem = %+v", problem)
 	}
-	if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, second.Reference); got != StateSubmitted {
-		t.Fatalf("second amendment state = %q, want submitted", got)
+	if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, second.Reference); got != StateDraft {
+		t.Fatalf("second amendment state after stale submit = %q, want draft", got)
 	}
 	after := decodeView(t, s.request(t, tokenOwner, http.MethodGet, "/api/v1/profile", "", ""))
 	if after.Revision != 2 || *after.Profile.Addresses[0].FirstLine != "2 First Road" || after.Taxpayer.TIN != tin {
@@ -188,8 +200,8 @@ func TestR6dCompetingAmendmentsFromSameRevisionConflict(t *testing.T) {
 	if got := scalarInt(t, s.store, `SELECT count(*) FROM taxpayer`); got != 1 {
 		t.Fatalf("taxpayer rows after conflict = %d, want 1", got)
 	}
-	if got := scalarInt(t, s.store, `SELECT count(*) FROM audit_record WHERE action = 'refusal' AND target = $1 AND reason = 'conflict'`, second.Reference); got != 1 {
-		t.Fatalf("competing amendment refusal audit rows = %d, want 1", got)
+	if got := scalarInt(t, s.store, `SELECT count(*) FROM audit_record WHERE action = 'refusal' AND target = $1 AND reason = 'conflict'`, second.Reference); got != 2 {
+		t.Fatalf("competing amendment refusal audit rows = %d, want 2", got)
 	}
 }
 
