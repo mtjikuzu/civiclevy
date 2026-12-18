@@ -14,8 +14,8 @@ CREATE TABLE walk_in_authority (
     created_at                       timestamptz NOT NULL,
     CONSTRAINT walk_in_authority_proposal_key UNIQUE (application, application_revision),
     CONSTRAINT walk_in_authority_digital_check CHECK (
-        (digital_bank_authority = false AND digital_bank_authority_reference = '')
-        OR (digital_bank_authority = true AND length(digital_bank_authority_reference) > 0)
+        (NOT digital_bank_authority AND length(digital_bank_authority_reference) = 0)
+        OR (digital_bank_authority AND length(digital_bank_authority_reference) > 0)
     )
 );
 
@@ -38,8 +38,8 @@ CREATE TABLE shared_bank_request (
     updated_at             timestamptz NOT NULL,
     CONSTRAINT shared_bank_request_proposal_key UNIQUE (application, application_revision),
     CONSTRAINT shared_bank_request_confirmation_check CHECK (
-        (cleared = false AND confirmation_reference = '')
-        OR (cleared = true AND length(confirmation_reference) > 0)
+        (NOT cleared AND length(confirmation_reference) = 0)
+        OR (cleared AND length(confirmation_reference) > 0)
     )
 );
 

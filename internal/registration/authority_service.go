@@ -42,7 +42,7 @@ func normalizeProofReferences(inputs []string, pack *countrypack.Pack, pointer s
 	sort.Strings(normalized)
 	addProofIssue(normalized, sawBlank, sawInvalid, pointer, minimum, noun, out)
 	if len(normalized) >= minimum && (sawBlank || sawInvalid) {
-		out.add(pointer, reasonInvalidFormat, "evidence references must be 8 to 32 letters or digits")
+		out.add(pointer, reasonInvalidFormat, evidenceReferenceFormatDetail)
 	}
 	return normalized
 }
@@ -54,7 +54,7 @@ func addProofIssue(valid []string, sawBlank, sawInvalid bool, pointer string,
 	}
 	switch {
 	case len(valid) == 0 && sawInvalid:
-		out.add(pointer, reasonInvalidFormat, "evidence references must be 8 to 32 letters or digits")
+		out.add(pointer, reasonInvalidFormat, evidenceReferenceFormatDetail)
 	case len(valid) == 0 && sawBlank:
 		out.add(pointer, "blank", noun+" evidence references must not be blank")
 	case len(valid) == 0:
@@ -77,7 +77,7 @@ func normalizeWalkInAuthority(input *WalkInRepresentative, pack *countrypack.Pac
 		walkInPOAPointer, 1, "power of attorney", &issues)
 	reference := strings.TrimSpace(input.DigitalBankAuthorityReference)
 	if reference != "" && !validEvidenceReference(reference, pack) {
-		issues.add(walkInDigitalPointer, reasonInvalidFormat, "evidence references must be 8 to 32 letters or digits")
+		issues.add(walkInDigitalPointer, reasonInvalidFormat, evidenceReferenceFormatDetail)
 	}
 	digital := input.DigitalBankAuthority || reference != ""
 	if digital && reference == "" {

@@ -1570,7 +1570,10 @@ func (s *Service) approveCore(ctx context.Context, tx pgx.Tx, actor auth.Princip
 	if len(holds) > 0 {
 		return s.holdApproval(ctx, tx, app, holds, actor.ID, now, requestID)
 	}
-	return s.completeApprovalWithConfirmation(ctx, tx, app, actor.ID, reason, now, requestID, req.BankConfirmationReference)
+	return s.completeApprovalWithConfirmation(ctx, tx, app, completionContext{
+		actor: actor.ID, reason: reason, now: now, requestID: requestID,
+		confirmation: req.BankConfirmationReference,
+	})
 }
 
 func (s *Service) validateApprovalPurpose(ctx context.Context, tx pgx.Tx, app Application, now time.Time) error {
@@ -1712,14 +1715,25 @@ func (s *Service) carryOnboardingTypeRequests(ctx context.Context, tx pgx.Tx, ap
 	return err
 }
 
+type completionContext struct {
+	actor        domain.PrincipalID
+	reason       string
+	now          time.Time
+	requestID    string
+	confirmation string
+}
+
 func (s *Service) completeApproval(ctx context.Context, tx pgx.Tx, app Application, actor domain.PrincipalID, reason string, now time.Time, requestID string) (result, error) {
-	return s.completeApprovalWithConfirmation(ctx, tx, app, actor, reason, now, requestID, "")
+	return s.completeApprovalWithConfirmation(ctx, tx, app, completionContext{
+		actor: actor, reason: reason, now: now, requestID: requestID,
+	})
 }
 
 func (s *Service) completeApprovalWithConfirmation(ctx context.Context, tx pgx.Tx, app Application,
-	actor domain.PrincipalID, reason string, now time.Time, requestID, confirmation string) (result, error) {
+	completion completionContext) (result, error) {
+	actor, reason, now, requestID := completion.actor, completion.reason, completion.now, completion.requestID
 	if app.Purpose == PurposeProfileAmendment {
-		return s.completeAmendmentWithConfirmation(ctx, tx, app, actor, reason, now, requestID, confirmation)
+		return s.completeAmendmentWithConfirmation(ctx, tx, app, completion)
 	}
 	requestedTypes, err := s.onboardingTypeChoices(app, now)
 	if err != nil {
@@ -1893,12 +1907,15 @@ func (s *Service) prepareAmendmentCommit(ctx context.Context, tx pgx.Tx, app App
 }
 
 func (s *Service) completeAmendment(ctx context.Context, tx pgx.Tx, app Application, actor domain.PrincipalID, reason string, now time.Time, requestID string) (result, error) {
-	return s.completeAmendmentWithConfirmation(ctx, tx, app, actor, reason, now, requestID, "")
+	return s.completeAmendmentWithConfirmation(ctx, tx, app, completionContext{
+		actor: actor, reason: reason, now: now, requestID: requestID,
+	})
 }
 
 func (s *Service) completeAmendmentWithConfirmation(ctx context.Context, tx pgx.Tx, app Application,
-	actor domain.PrincipalID, reason string, now time.Time, requestID, confirmation string) (result, error) {
-	commit, err := s.prepareAmendmentCommit(ctx, tx, app, actor, now, confirmation)
+	completion completionContext) (result, error) {
+	actor, reason, now, requestID := completion.actor, completion.reason, completion.now, completion.requestID
+	commit, err := s.prepareAmendmentCommit(ctx, tx, app, actor, now, completion.confirmation)
 	if err != nil {
 		return result{}, err
 	}

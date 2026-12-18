@@ -29,6 +29,7 @@ const (
 	reasonInsufficientProofs         = "insufficient_proofs"
 	reasonDigitalBankAuthority       = "digital_bank_authority_required"
 	reasonBankConfirmationRequired   = "bank_confirmation_required"
+	evidenceReferenceFormatDetail    = "evidence references must be 8 to 32 letters or digits"
 	defaultDigitalAuthorityReference = "digital-bank-authority"
 
 	sharedBankReferencePrefix = "sharedbank-"

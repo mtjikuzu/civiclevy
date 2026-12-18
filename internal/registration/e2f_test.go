@@ -70,7 +70,7 @@ func walkInPayload(identity, poa []string, digital bool, digitalRef string) map[
 	return payload
 }
 
-func walkInSubmitBody(t *testing.T, walkIn map[string]any, extra map[string]any) string {
+func walkInSubmitBody(t *testing.T, walkIn, extra map[string]any) string {
 	t.Helper()
 	body := map[string]any{"revision": 1}
 	if walkIn != nil {
