@@ -110,6 +110,23 @@ func readOutboxEvents(t *testing.T, db store.DBTX) []outbox.Event {
 	return out
 }
 
+func outboxEventsOfType(t *testing.T, db store.DBTX, eventType string) []outbox.Event {
+	t.Helper()
+	all := readOutboxEvents(t, db)
+	out := make([]outbox.Event, 0)
+	for _, event := range all {
+		if event.Type == eventType {
+			out = append(out, event)
+		}
+	}
+	return out
+}
+
+func escalationEvents(t *testing.T, db store.DBTX) []outbox.Event {
+	t.Helper()
+	return outboxEventsOfType(t, db, outbox.EventType(outbox.ActionTaskEscalated))
+}
+
 func captureLogger() (*slog.Logger, *bytes.Buffer) {
 	var buf bytes.Buffer
 	return slog.New(slog.NewTextHandler(&buf, nil)), &buf

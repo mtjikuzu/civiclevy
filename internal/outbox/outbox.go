@@ -71,33 +71,45 @@ type Event struct {
 
 // TransitionData is the data payload of a lifecycle transition event.
 type TransitionData struct {
-	Target                string     `json:"target"`
-	TargetKind            string     `json:"target_kind,omitempty"`
-	Revision              int        `json:"revision"`
-	Action                string     `json:"action"`
-	PreviousState         string     `json:"previous_state"`
-	NextState             string     `json:"next_state"`
-	ChangedFields         []string   `json:"changed_fields"`
-	Actor                 string     `json:"actor,omitempty"`
-	Office                string     `json:"office,omitempty"`
-	Outcome               string     `json:"outcome,omitempty"`
-	Reason                string     `json:"reason,omitempty"`
-	Purpose               string     `json:"purpose,omitempty"`
-	BasisReference        string     `json:"basis_reference,omitempty"`
-	Channel               string     `json:"channel,omitempty"`
-	CorrelationReference  string     `json:"correlation_reference,omitempty"`
-	IdempotencyKey        string     `json:"idempotency_key,omitempty"`
-	CaseReference         string     `json:"case_reference,omitempty"`
-	Destination           string     `json:"destination,omitempty"`
-	TaskAction            string     `json:"task_action,omitempty"`
-	TaskNoticeID          int64      `json:"task_notice_id,omitempty"`
-	TaskDeadline          *time.Time `json:"task_deadline,omitempty"`
-	Recipient             string     `json:"recipient,omitempty"`
-	RequestReference      string     `json:"request_reference,omitempty"`
-	RegistrationReference string     `json:"registration_reference,omitempty"`
-	TaxType               string     `json:"tax_type,omitempty"`
-	OutstandingPeriods    []string   `json:"outstanding_periods,omitempty"`
-	EffectiveDate         string     `json:"effective_date,omitempty"`
+	Target                string       `json:"target"`
+	TargetKind            string       `json:"target_kind,omitempty"`
+	Revision              int          `json:"revision"`
+	Action                string       `json:"action"`
+	PreviousState         string       `json:"previous_state"`
+	NextState             string       `json:"next_state"`
+	ChangedFields         []string     `json:"changed_fields"`
+	Actor                 string       `json:"actor,omitempty"`
+	Office                string       `json:"office,omitempty"`
+	Outcome               string       `json:"outcome,omitempty"`
+	Reason                string       `json:"reason,omitempty"`
+	Purpose               string       `json:"purpose,omitempty"`
+	BasisReference        string       `json:"basis_reference,omitempty"`
+	Channel               string       `json:"channel,omitempty"`
+	CorrelationReference  string       `json:"correlation_reference,omitempty"`
+	IdempotencyKey        string       `json:"idempotency_key,omitempty"`
+	CaseReference         string       `json:"case_reference,omitempty"`
+	Destination           string       `json:"destination,omitempty"`
+	TaskAction            string       `json:"task_action,omitempty"`
+	TaskNoticeID          int64        `json:"task_notice_id,omitempty"`
+	TaskDeadline          *time.Time   `json:"task_deadline,omitempty"`
+	Recipient             string       `json:"recipient,omitempty"`
+	RequestReference      string       `json:"request_reference,omitempty"`
+	RegistrationReference string       `json:"registration_reference,omitempty"`
+	TaxType               string       `json:"tax_type,omitempty"`
+	OutstandingPeriods    []string     `json:"outstanding_periods,omitempty"`
+	EffectiveDate         string       `json:"effective_date,omitempty"`
+	SchemaVersion         int          `json:"schema_version,omitempty"`
+	TaskID                int64        `json:"task_id,omitempty"`
+	OrderingKey           string       `json:"ordering_key,omitempty"`
+	TaskPayload           *TaskPayload `json:"task_payload,omitempty"`
+}
+
+// TaskPayload carries the clearance task details delivered to a destination
+// consumer alongside the versioned task event identifiers.
+type TaskPayload struct {
+	CaseReference string    `json:"case_reference"`
+	Action        string    `json:"action"`
+	Deadline      time.Time `json:"deadline"`
 }
 
 // Transition is one lifecycle step to append to the outbox.
@@ -175,7 +187,7 @@ type SuspensionNotice struct {
 	Time          time.Time
 }
 
-const deregistrationNoticePendingState = "pending"
+const pendingState = "pending"
 
 // DeregistrationNotice is one terminal deregistration notification or
 // certificate request. The case, kind and effective date make repeated or
@@ -243,7 +255,7 @@ func appendDeregistrationEvent(ctx context.Context, db store.DBTX, n Deregistrat
 			TargetKind:            "taxpayer-status-request",
 			Revision:              1,
 			Action:                n.Kind,
-			PreviousState:         deregistrationNoticePendingState,
+			PreviousState:         pendingState,
 			NextState:             "queued",
 			ChangedFields:         []string{},
 			Actor:                 n.Actor,
@@ -296,7 +308,7 @@ func AppendSuspensionNotice(ctx context.Context, db store.DBTX, n SuspensionNoti
 			TargetKind:            "suspension-case",
 			Revision:              1,
 			Action:                n.Kind,
-			PreviousState:         "pending",
+			PreviousState:         pendingState,
 			NextState:             "notified",
 			ChangedFields:         []string{},
 			Actor:                 n.Actor,
@@ -598,7 +610,7 @@ func AppendTaskEscalation(ctx context.Context, db store.DBTX, e TaskEscalation) 
 			TargetKind:           "clearance-case",
 			Revision:             1,
 			Action:               ActionTaskEscalated,
-			PreviousState:        "pending",
+			PreviousState:        pendingState,
 			NextState:            "escalated",
 			ChangedFields:        []string{"escalation_state"},
 			Actor:                e.Actor,

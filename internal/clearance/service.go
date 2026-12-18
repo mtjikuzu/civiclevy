@@ -11,6 +11,7 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
@@ -143,7 +144,26 @@ func (s *Service) enqueueTaskTx(ctx context.Context, tx pgx.Tx, req EnqueueReque
 	now := s.clock.Now().UTC()
 	deadline := now.Add(time.Duration(s.taskSLADays()) * 24 * time.Hour)
 	key := TaskIdempotencyKey(req.CaseRef, req.RetryKey, req.Destination, req.Action)
-	return insertTaskNotice(ctx, tx, req, key, now, deadline)
+	notice, created, err := insertTaskNotice(ctx, tx, req, key, now, deadline)
+	if err != nil {
+		return TaskNotice{}, false, err
+	}
+	if _, err := outbox.AppendTaskEvent(ctx, tx, outbox.TaskEvent{
+		SchemaVersion:  outbox.TaskEventSchemaVersion,
+		TaskID:         notice.ID,
+		Destination:    notice.Destination,
+		IdempotencyKey: notice.IdempotencyKey,
+		OrderingKey:    TaskOrderingKey(notice.CaseRef),
+		Payload: outbox.TaskPayload{
+			CaseReference: notice.CaseRef,
+			Action:        notice.Action,
+			Deadline:      notice.Deadline,
+		},
+		Time: now,
+	}); err != nil {
+		return TaskNotice{}, false, fmt.Errorf("append task event: %w", err)
+	}
+	return notice, created, nil
 }
 
 // EnqueueTask records a task notice in its own transaction.
