@@ -151,6 +151,7 @@ type Service struct {
 	gate              CheckGate
 	guardCostLimit    uint64
 	simulations       map[string]simulation
+	filing            FilingSimulation
 	riskReceiver      *riskReceiverFaults
 	dailyMu           sync.Mutex
 	protectedMaterial []byte
@@ -174,6 +175,7 @@ func NewService(st *store.Store, pack *countrypack.Pack, dup *duplicate.Service,
 		gate:           NoChecks{},
 		guardCostLimit: countrypack.DefaultGuardCostLimit,
 		simulations:    exampleSimulations(),
+		filing:         NewLocalFilingSimulation(),
 		riskReceiver:   &riskReceiverFaults{},
 		oneTimeCode:    defaultOneTimeCodeVerifier{code: DefaultOneTimeCode},
 		stepUp:         defaultStepUpVerifier{},

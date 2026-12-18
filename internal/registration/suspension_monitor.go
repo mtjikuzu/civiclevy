@@ -1,0 +1,335 @@
+package registration
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/outbox"
+	"github.com/mtjikuzu/civiclevy/internal/store"
+)
+
+// Suspension monitor states persisted on a type status request.
+const (
+	MonitorStateNone       = "none"
+	MonitorStateMonitoring = "monitoring"
+	MonitorStateReminded   = "reminded"
+	MonitorStateSatisfied  = "satisfied"
+	MonitorStateCancelled  = "cancelled"
+)
+
+const (
+	defaultSuspensionReminderDays = 7
+	defaultSuspensionCancelDays   = 15
+	suspensionCancellationReason  = "auto_cancelled_outstanding_returns"
+	suspensionReminderReason      = "suspension_reminder"
+)
+
+func positiveDays(value, fallback int) int {
+	if value > 0 {
+		return value
+	}
+	return fallback
+}
+
+// suspensionReminderDays returns the pack reminder delay, defaulting to the
+// reference pack value when a custom pack leaves it unset.
+func (s *Service) suspensionReminderDays() int {
+	if s.pack == nil {
+		return defaultSuspensionReminderDays
+	}
+	return positiveDays(s.pack.Scheduling.SuspensionReminderDays, defaultSuspensionReminderDays)
+}
+
+// suspensionCancelDays returns the pack cancellation delay, defaulting to the
+// reference pack value when a custom pack leaves it unset.
+func (s *Service) suspensionCancelDays() int {
+	if s.pack == nil {
+		return defaultSuspensionCancelDays
+	}
+	return positiveDays(s.pack.Scheduling.SuspensionCancelDays, defaultSuspensionCancelDays)
+}
+
+func addCalendarDays(day string, days int) (string, error) {
+	parsed, err := parseDay(day)
+	if err != nil {
+		return "", err
+	}
+	return parsed.AddDate(0, 0, days).Format("2006-01-02"), nil
+}
+
+// prepareSuspensionMonitoring reads the prerequisite returns due through the
+// proposed suspension date, exposes them on the request and starts the pack
+// reminder and cancellation timers when anything remains outstanding.
+func (s *Service) prepareSuspensionMonitoring(ctx context.Context, data typeActionContext,
+	proposed, eventDate, today string, now time.Time, statusReq *TypeStatusRequest) error {
+	if proposed != TypeStatusProposalSuspended {
+		return nil
+	}
+	proposedDate := eventDate
+	if proposedDate == "" {
+		proposedDate = today
+	}
+	statusReq.EventDate = proposedDate
+	acknowledgedAt := now.UTC()
+	statusReq.AcknowledgedAt = &acknowledgedAt
+	statusReq.MonitorState = MonitorStateNone
+	outstanding, err := s.loadOutstandingReturns(ctx, data.taxpayer.Reference, data.taxpayer.TIN,
+		data.reg.Type, proposedDate)
+	if err != nil {
+		return err
+	}
+	statusReq.OutstandingReturns = outstanding
+	if len(outstanding) == 0 {
+		return nil
+	}
+	reminderDue, err := addCalendarDays(today, s.suspensionReminderDays())
+	if err != nil {
+		return err
+	}
+	cancelDue, err := addCalendarDays(today, s.suspensionCancelDays())
+	if err != nil {
+		return err
+	}
+	statusReq.ReminderDueDate = reminderDue
+	statusReq.CancelDueDate = cancelDue
+	statusReq.MonitorState = MonitorStateMonitoring
+	return nil
+}
+
+func loadDueSuspensionMonitorRows(ctx context.Context, db store.DBTX, day string) ([]TypeStatusRequest, error) {
+	parsed, err := parseDay(day)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := db.Query(ctx,
+		typeStatusRequestSelect+` WHERE decision_state = 'pending'
+		   AND proposed_state = 'suspended'
+		   AND cancel_due_on IS NOT NULL
+		   AND monitor_closed_at IS NULL
+		   AND (reminder_due_on <= $1 OR cancel_due_on <= $1)
+		 ORDER BY created_at, reference
+		 FOR UPDATE SKIP LOCKED`, parsed,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("load due suspension monitor requests: %w", err)
+	}
+	defer rows.Close()
+	out := make([]TypeStatusRequest, 0)
+	for rows.Next() {
+		r, scanErr := scanTypeStatusRequest(rows)
+		if scanErr != nil {
+			return nil, fmt.Errorf("scan suspension monitor request: %w", scanErr)
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate suspension monitor requests: %w", err)
+	}
+	return out, nil
+}
+
+func markStatusRequestReminded(ctx context.Context, db store.DBTX, reference string, now time.Time) (bool, error) {
+	tag, err := db.Exec(ctx,
+		`UPDATE type_registration_status_request
+		 SET reminder_sent_at = $2, monitor_state = $3, updated_at = $2
+		 WHERE reference = $1 AND decision_state = 'pending'
+		   AND reminder_sent_at IS NULL AND monitor_closed_at IS NULL`,
+		reference, now, MonitorStateReminded,
+	)
+	if err != nil {
+		return false, fmt.Errorf("mark suspension reminder sent: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+func closeStatusRequestMonitorSatisfied(ctx context.Context, db store.DBTX, reference string, now time.Time) error {
+	_, err := db.Exec(ctx,
+		`UPDATE type_registration_status_request
+		 SET monitor_state = $2, monitor_closed_at = $3, updated_at = $3
+		 WHERE reference = $1 AND decision_state = 'pending' AND monitor_closed_at IS NULL`,
+		reference, MonitorStateSatisfied, now,
+	)
+	if err != nil {
+		return fmt.Errorf("close satisfied suspension monitor: %w", err)
+	}
+	return nil
+}
+
+func cancelStatusRequestMonitor(ctx context.Context, db store.DBTX, reference string,
+	actor domain.PrincipalID, reason string, now time.Time) (bool, error) {
+	tag, err := db.Exec(ctx,
+		`UPDATE type_registration_status_request
+		 SET decision_state = $2, decided_by = $3, decided_at = $4,
+		     decision_reason = $5, cancellation_sent_at = $4,
+		     monitor_state = $6, monitor_closed_at = $4, updated_at = $4
+		 WHERE reference = $1 AND decision_state = 'pending'
+		   AND cancellation_sent_at IS NULL`,
+		reference, TypeStatusRequestCancelled, string(actor), now, reason, MonitorStateCancelled,
+	)
+	if err != nil {
+		return false, fmt.Errorf("cancel suspension request monitor: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+func suspensionProposedDate(req TypeStatusRequest, day string) string {
+	if validDay(req.EventDate) {
+		return req.EventDate
+	}
+	if !req.CreatedAt.IsZero() {
+		created := req.CreatedAt.UTC().Format("2006-01-02")
+		if validDay(created) {
+			return created
+		}
+	}
+	return day
+}
+
+func (s *Service) monitorSuspensionRequestsTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	requestID, day string, now time.Time, result *DueWorkResult) error {
+	due, err := loadDueSuspensionMonitorRows(ctx, tx, day)
+	if err != nil {
+		return err
+	}
+	for i := range due {
+		if err := s.monitorSuspensionRequestTx(ctx, tx, actor, requestID, day, now, &due[i], result); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func loadSuspensionMonitorTarget(ctx context.Context, tx pgx.Tx,
+	statusReq *TypeStatusRequest) (TypeRegistration, TaxpayerSummary, partyRecord, bool, error) {
+	reg, found, err := loadTypeRegistrationByReference(ctx, tx, statusReq.Registration, false)
+	if err != nil || !found {
+		return TypeRegistration{}, TaxpayerSummary{}, partyRecord{}, false, err
+	}
+	taxpayer, found, err := loadTaxpayerByReference(ctx, tx, reg.Taxpayer)
+	if err != nil || !found {
+		return TypeRegistration{}, TaxpayerSummary{}, partyRecord{}, false, err
+	}
+	partyInfo, found, err := loadPartyByReference(ctx, tx, taxpayer.Party, false)
+	if err != nil || !found {
+		return TypeRegistration{}, TaxpayerSummary{}, partyRecord{}, false, err
+	}
+	return reg, taxpayer, partyInfo, true, nil
+}
+
+func (s *Service) monitorSuspensionRequestTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	requestID, day string, now time.Time, statusReq *TypeStatusRequest, result *DueWorkResult) error {
+	reg, taxpayer, partyInfo, found, err := loadSuspensionMonitorTarget(ctx, tx, statusReq)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return nil
+	}
+	proposedDate := suspensionProposedDate(*statusReq, day)
+	outstanding, err := s.loadOutstandingReturns(ctx, reg.Taxpayer, taxpayer.TIN, reg.Type, proposedDate)
+	if err != nil {
+		return err
+	}
+	if len(outstanding) == 0 {
+		return closeStatusRequestMonitorSatisfied(ctx, tx, statusReq.Reference, now)
+	}
+	reminderDue := statusReq.ReminderDueDate != "" && statusReq.ReminderDueDate <= day && statusReq.ReminderSentAt == nil
+	cancelDue := statusReq.CancelDueDate != "" && statusReq.CancelDueDate <= day && statusReq.CancellationSentAt == nil
+	if reminderDue {
+		if err := s.remindSuspensionRequestTx(ctx, tx, actor, requestID, now, statusReq, reg, partyInfo, outstanding, result); err != nil {
+			return err
+		}
+	}
+	if cancelDue {
+		if err := s.cancelSuspensionRequestTx(ctx, tx, actor, requestID, now, statusReq, reg, partyInfo, outstanding, result); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Service) appendSuspensionOwnerNoticeTx(ctx context.Context, tx pgx.Tx,
+	statusReq *TypeStatusRequest, reg TypeRegistration, partyInfo partyRecord,
+	outstanding []OutstandingReturn, kind string, changed []string, previous, next, reason string,
+	actor domain.PrincipalID, requestID string, now time.Time) error {
+	_, err := outbox.AppendOwnerNotice(ctx, tx, outbox.OwnerNotice{
+		Request:            statusReq.Reference,
+		Registration:       reg.Reference,
+		Owner:              partyInfo.Owner,
+		TaxType:            reg.Type,
+		Kind:               kind,
+		OutstandingPeriods: outstandingPeriodLabels(outstanding),
+		ChangedFields:      changed,
+		PreviousState:      previous,
+		NextState:          next,
+		Revision:           1,
+		Reason:             reason,
+		Actor:              string(actor),
+		Office:             officeOr(partyInfo.Office, fallbackOffice),
+		RequestID:          requestID,
+		Time:               now,
+	})
+	return err
+}
+
+func (s *Service) remindSuspensionRequestTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	requestID string, now time.Time, statusReq *TypeStatusRequest, reg TypeRegistration,
+	partyInfo partyRecord, outstanding []OutstandingReturn, result *DueWorkResult) error {
+	updated, err := markStatusRequestReminded(ctx, tx, statusReq.Reference, now)
+	if err != nil {
+		return err
+	}
+	if !updated {
+		return nil
+	}
+	if err := s.appendSuspensionOwnerNoticeTx(ctx, tx, statusReq, reg, partyInfo, outstanding,
+		outbox.ActionSuspensionReminder, []string{"reminder_sent_at", "monitor_state"},
+		TypeStatusRequestPending, TypeStatusRequestPending, suspensionReminderReason,
+		actor.ID, requestID, now); err != nil {
+		return err
+	}
+	if err := s.writeHistory(ctx, tx, reg.Reference, reg.Revision, ActionTypeStatusReminderSent,
+		actor.ID, partyInfo.Office, reg.State, reg.State, []string{"reminder_sent_at"},
+		suspensionReminderReason, taxTypeRegistrationPurpose, channelService, requestID); err != nil {
+		return err
+	}
+	statusReq.ReminderSentAt = &now
+	result.SuspensionRemindersSent++
+	return nil
+}
+
+func (s *Service) cancelSuspensionRequestTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	requestID string, now time.Time, statusReq *TypeStatusRequest, reg TypeRegistration,
+	partyInfo partyRecord, outstanding []OutstandingReturn, result *DueWorkResult) error {
+	updated, err := cancelStatusRequestMonitor(ctx, tx, statusReq.Reference, actor.ID,
+		suspensionCancellationReason, now)
+	if err != nil {
+		return err
+	}
+	if !updated {
+		return nil
+	}
+	if err := s.appendSuspensionOwnerNoticeTx(ctx, tx, statusReq, reg, partyInfo, outstanding,
+		outbox.ActionSuspensionCancelled, []string{fieldDecisionState, "cancellation_sent_at", "monitor_state"},
+		TypeStatusRequestPending, TypeStatusRequestCancelled, suspensionCancellationReason,
+		actor.ID, requestID, now); err != nil {
+		return err
+	}
+	if err := s.writeHistory(ctx, tx, reg.Reference, reg.Revision, ActionTypeStatusCancelled,
+		actor.ID, partyInfo.Office, reg.State, reg.State, []string{},
+		suspensionCancellationReason, taxTypeRegistrationPurpose, channelService, requestID); err != nil {
+		return err
+	}
+	if err := s.recordTypeDecision(ctx, tx, reg, partyInfo.Office, DecisionStatusCancelled,
+		actor.ID, suspensionCancellationReason, now); err != nil {
+		return err
+	}
+	statusReq.CancellationSentAt = &now
+	result.SuspensionCancellations++
+	return nil
+}

@@ -2,6 +2,7 @@ package registration
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -179,40 +180,83 @@ func transitionTypeRegistrationWithEnd(ctx context.Context, db store.DBTX, refer
 const typeStatusRequestSelect = `SELECT reference, registration, target_revision,
 	       previous_state, proposed_state, reason, supporting_reference,
 	       COALESCE(to_char(event_date, 'YYYY-MM-DD'), ''), maker, decision_state,
-	       decided_by, decided_at, decision_reason, created_at, updated_at
+	       decided_by, decided_at, decision_reason, outstanding_returns,
+	       acknowledged_at, COALESCE(to_char(reminder_due_on, 'YYYY-MM-DD'), ''),
+	       COALESCE(to_char(cancel_due_on, 'YYYY-MM-DD'), ''),
+	       reminder_sent_at, cancellation_sent_at, monitor_state, monitor_closed_at,
+	       created_at, updated_at
 	FROM type_registration_status_request`
 
 func scanTypeStatusRequest(scanner rowScanner) (TypeStatusRequest, error) {
 	var r TypeStatusRequest
+	var returnsJSON []byte
 	if err := scanner.Scan(
 		&r.Reference, &r.Registration, &r.TargetRevision, &r.PreviousState,
 		&r.ProposedState, &r.Reason, &r.SupportingReference, &r.EventDate,
 		&r.Maker, &r.DecisionState, &r.DecidedBy, &r.DecidedAt,
-		&r.DecisionReason, &r.CreatedAt, &r.UpdatedAt,
+		&r.DecisionReason, &returnsJSON, &r.AcknowledgedAt, &r.ReminderDueDate,
+		&r.CancelDueDate, &r.ReminderSentAt, &r.CancellationSentAt, &r.MonitorState,
+		&r.MonitorClosedAt, &r.CreatedAt, &r.UpdatedAt,
 	); err != nil {
 		return TypeStatusRequest{}, err
+	}
+	if len(returnsJSON) > 0 {
+		if err := json.Unmarshal(returnsJSON, &r.OutstandingReturns); err != nil {
+			return TypeStatusRequest{}, fmt.Errorf("decode outstanding returns: %w", err)
+		}
+	}
+	if r.OutstandingReturns == nil {
+		r.OutstandingReturns = []OutstandingReturn{}
 	}
 	return r, nil
 }
 
-func insertTypeStatusRequest(ctx context.Context, db store.DBTX, r TypeStatusRequest) error {
-	var eventDate any
-	if r.EventDate != "" {
-		parsed, err := parseDay(r.EventDate)
-		if err != nil {
-			return err
-		}
-		eventDate = parsed
+func optionalDay(value string) (any, error) {
+	if value == "" {
+		return nil, nil
 	}
-	_, err := db.Exec(ctx,
+	return parseDay(value)
+}
+
+func insertTypeStatusRequest(ctx context.Context, db store.DBTX, r TypeStatusRequest) error {
+	eventDate, err := optionalDay(r.EventDate)
+	if err != nil {
+		return err
+	}
+	reminderDue, err := optionalDay(r.ReminderDueDate)
+	if err != nil {
+		return err
+	}
+	cancelDue, err := optionalDay(r.CancelDueDate)
+	if err != nil {
+		return err
+	}
+	returns := r.OutstandingReturns
+	if returns == nil {
+		returns = []OutstandingReturn{}
+	}
+	returnsJSON, err := json.Marshal(returns)
+	if err != nil {
+		return fmt.Errorf("encode outstanding returns: %w", err)
+	}
+	monitorState := r.MonitorState
+	if monitorState == "" {
+		monitorState = MonitorStateNone
+	}
+	_, err = db.Exec(ctx,
 		`INSERT INTO type_registration_status_request
 		 (reference, registration, target_revision, previous_state, proposed_state,
 		  reason, supporting_reference, event_date, maker, decision_state,
-		  decided_by, decided_at, decision_reason, created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+		  decided_by, decided_at, decision_reason, outstanding_returns,
+		  acknowledged_at, reminder_due_on, cancel_due_on, reminder_sent_at,
+		  cancellation_sent_at, monitor_state, monitor_closed_at, created_at, updated_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
+		         $15, $16, $17, $18, $19, $20, $21, $22, $23)`,
 		r.Reference, r.Registration, r.TargetRevision, r.PreviousState, r.ProposedState,
 		r.Reason, r.SupportingReference, eventDate, r.Maker, r.DecisionState,
-		r.DecidedBy, r.DecidedAt, r.DecisionReason, r.CreatedAt, r.UpdatedAt,
+		r.DecidedBy, r.DecidedAt, r.DecisionReason, returnsJSON,
+		r.AcknowledgedAt, reminderDue, cancelDue, r.ReminderSentAt,
+		r.CancellationSentAt, monitorState, r.MonitorClosedAt, r.CreatedAt, r.UpdatedAt,
 	)
 	if err != nil {
 		return fmt.Errorf("insert type status request: %w", err)

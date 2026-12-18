@@ -141,7 +141,9 @@
     "dailyRunAt": "01:00",
     "dormancyDays": 365,
     "catchUpOnStartup": true,
-    "taskNoticeSlaDays": 2
+    "taskNoticeSlaDays": 2,
+    "suspensionReminderDays": 7,
+    "suspensionCancelDays": 15
   },
   "taxes": {
     "startHorizonDays": 90,
