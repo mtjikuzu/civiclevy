@@ -36,7 +36,7 @@ This is a snapshot of [main at 96e356d](https://github.com/mtjikuzu/civiclevy/tr
 | [REG-005](prd/prd-v1.2.md#reg-005).B | Authorised officer or financial intelligence investigator sees effective indirect percentages | Gap | E7f. E7d computes and aggregates distinct paths for staff only. |
 | [REG-006](prd/prd-v1.2.md#reg-006).1 | Online-only simplified VAT or GST track for non-resident consumer digital and remote services and deemed marketplaces | Gap | E13j, E14z. registration/light_service.go issues temporary trader passes. |
 | [REG-006](prd/prd-v1.2.md#reg-006).2 | Default waiver of domestic address, bank and fiscal representative with pack overrides | Gap | E13j. Ordinary completeness and E12a do not define these waivers. |
-| [REG-006](prd/prd-v1.2.md#reg-006).A | Foreign settlement, corporate details and LEI or home TIN suffice for scoped issue within the default 48 hours | Gap | E13j, E13k. Neither light entry nor conversion measures this deadline. |
+| [REG-006](prd/prd-v1.2.md#reg-006).A | Foreign settlement, corporate details and LEI or home TIN suffice for scoped issue within the default 48 hours of active processing | Gap | E13j, E13k, E13f. Record active time separately from waits for applicant evidence and legal advice. Neither light entry nor conversion measures this deadline. |
 | [REG-006](prd/prd-v1.2.md#reg-006).B | A simplified-only supplier owes only simplified VAT returns with CIT and PAYE suppressed | Gap | E13k, E13v. General tax choice has no supplier-only filter. |
 | [REG-007](prd/prd-v1.2.md#reg-007).1 | Embassy, mission, diplomat, international organisation and statutory charity or exempt profiles with accreditation number, dated immunity and scope | Gap | E13a. E10a covers dated accreditation and exemptions. Require the accreditation number and explicit charity subtype too. |
 | [REG-007](prd/prd-v1.2.md#reg-007).A | Valid accreditation on approval stores both dates and suppresses ordinary income filing | Planned | E10a tests a verified mission from 1 May to 1 August. |
@@ -90,7 +90,7 @@ This is a snapshot of [main at 96e356d](https://github.com/mtjikuzu/civiclevy/tr
 | [REG-016](prd/prd-v1.2.md#reg-016).A | VAT and PAYE viewing and filing through 2027-12-31 cannot authorise bank or CIT changes | Planned | E8b and E8c enforce expiry, type and action and test both 403 denials. |
 | [REG-016](prd/prd-v1.2.md#reg-016).B | Self-service revocation invalidates existing delegated access within 5 seconds | Gap | E14z. E8c proves session denial after one second but does not supply the self-service portal. |
 | [REG-017](prd/prd-v1.2.md#reg-017).1 | Independent registration approval excludes contributors and other offices | Done | [internal/registration/service.go](../internal/registration/service.go) [TestDecisionIndependenceContributorAndCrossOfficeCheckerDenied](../internal/registration/r6b_test.go#L8) |
-| [REG-017](prd/prd-v1.2.md#reg-017).2 | Enforce four eyes on duplicate combinations, Tier 2 and 3, force, suspension, closure and transfer | Gap | E13e, E14n, E3f, E4g. E6a, E5b and E10c cover their own decisions, not every contributor path. See the Tier 2 decision. |
+| [REG-017](prd/prd-v1.2.md#reg-017).2 | Enforce four eyes on duplicate combinations, human Tier 2 decisions, all Tier 3 changes, force, suspension, closure and transfer | Gap | E13e, E14n, E3f, E4g. E6a, E5b and E10c cover their own decisions, not every contributor path. Contributors cannot approve. |
 | [REG-017](prd/prd-v1.2.md#reg-017).3 | Combine jurisdiction and segment restrictions on reads and writes with explicit emergency grants | Gap | E14l, E14m. auth/auth.go and audit/timeline.go provide office and field controls without this exception. |
 | [REG-017](prd/prd-v1.2.md#reg-017).A | Deny and log an out-of-scope large dossier unless a valid audited emergency grant permits it | Gap | E14l, E14m. Office denial alone does not test segment or emergency access. |
 | [REG-017](prd/prd-v1.2.md#reg-017).B | A capturing officer cannot approve the same registration | Done | [internal/registration/service.go](../internal/registration/service.go) [internal/auth/auth.go](../internal/auth/auth.go) [TestDecisionIndependenceContributorAndCrossOfficeCheckerDenied](../internal/registration/r6b_test.go#L8) proves the forbidden self-decision through HTTP. |
@@ -101,9 +101,9 @@ This is a snapshot of [main at 96e356d](https://github.com/mtjikuzu/civiclevy/tr
 | [REG-018](prd/prd-v1.2.md#reg-018).A | Shared bank plus a director linked to two liquidated debtors produces HIGH, mandatory pre-registration visit and Customs alert | Gap | E14b, E14c. The current review band imposes no site-visit gate. |
 | [REG-018](prd/prd-v1.2.md#reg-018).B | Supervisor can inspect every contributing rule factor | Gap | E14d. Stored review reasons do not show all scored inputs and weights. |
 | [REG-019](prd/prd-v1.2.md#reg-019).1 | Rate-limited public API and web verification by TIN or VAT number for active, suspended and deregistered status | Gap | E14i, E14k. The pack has a disclosure grant but api/openapi.yaml has no public validity operation. |
-| [REG-019](prd/prd-v1.2.md#reg-019).2 | Show registered business name without birth date, address or bank information and return a signed consultation reference | Gap | E14i, E14j. Authorised trader enquiries are not public proofs. |
+| [REG-019](prd/prd-v1.2.md#reg-019).2 | For business and VAT lookups, show registered business name without birth date, address or bank information and return a signed consultation reference | Gap | E14i, E14j. Authorised trader enquiries are not public proofs. |
 | [REG-019](prd/prd-v1.2.md#reg-019).A | Buyer gets active VAT, business name, effective date and timestamped proof in under 200 ms | Gap | E14j adds the timed signed lookup to E14i. |
-| [REG-019](prd/prd-v1.2.md#reg-019).B | Individual public result contains only validity and status under pack privacy policy | Gap | E14i, E14k add the limited projection on both surfaces. See the disclosure decision. |
+| [REG-019](prd/prd-v1.2.md#reg-019).B | Individual public result contains only validity and status under pack privacy policy | Gap | E14i, E14k add the limited projection on both surfaces. Even after deregistration, omit dates and signed proof. |
 
 ## History, amendments and onboarding
 
@@ -114,7 +114,7 @@ This is a snapshot of [main at 96e356d](https://github.com/mtjikuzu/civiclevy/tr
 | [REG-020](prd/prd-v1.2.md#reg-020).B | Hash-chain every mutation with actor ID, role, channel, IP or device, timestamp, reason and both values | Gap | E2l, E14p, E14q. Append-only audit and selected protected diffs lack a complete chain and context. |
 | [REG-021](prd/prd-v1.2.md#reg-021).1 | Pack-configurable tiers with the highest changed tier controlling the request | Done | [internal/countrypack/tiers.go](../internal/countrypack/tiers.go) [internal/registration/tier_service.go](../internal/registration/tier_service.go) [TestProfileChangeTiersFallbackAndCustomPack](../internal/countrypack/tiers_test.go#L41) [TestE2eCase4TierAggregationUsesHighestFieldTierRegardlessOfOrder](../internal/registration/e2e_tier_test.go#L265) |
 | [REG-021](prd/prd-v1.2.md#reg-021).2 | Tier 1 direct phone, email, postal and correspondence changes with immediate out-of-band confirmation | Gap | E2i. The example pack lists phone, email and language only. |
-| [REG-021](prd/prd-v1.2.md#reg-021).3 | Tier 2 address, activity, branch and director changes with external check or supervisor | Gap | E7e, E14n. enforceTierTwoRequirements currently needs both a passed check and review. Branch and director paths are missing. See the Tier 2 decision. |
+| [REG-021](prd/prd-v1.2.md#reg-021).3 | Tier 2 address, activity, branch and director changes clear on a definitive automated match or need independent review with documentary evidence after a failed or inconclusive check | Gap | E2m, E7e, E14n. The shipped path requires both a match and review and rejects failures outright. Branch and director paths are missing. |
 | [REG-021](prd/prd-v1.2.md#reg-021).4 | Tier 3 bank, legal name, year end, ownership and type changes require MFA, evidence and four eyes | Gap | E2i, E7e, E14n. Only bank is Tier 3 in the example pack. Year end is Tier 2. |
 | [REG-021](prd/prd-v1.2.md#reg-021).A | Verified Tier 1 contact change commits immediately without a queue and alerts both contacts | Done | [internal/registration/tier_service.go](../internal/registration/tier_service.go) [TestE2eCase1Tier1PhoneChangeCommitsWithoutReviewQueueAndAlertsBothContacts](../internal/registration/e2e_tier_test.go#L67) |
 | [REG-021](prd/prd-v1.2.md#reg-021).B | Bank edit enters review with configured ownership check and pending refunds held until verified | Done | [internal/registration/tier_service.go](../internal/registration/tier_service.go) [internal/registration/verification.go](../internal/registration/verification.go) [TestE2eCase3CombinedTier3PhoneAndBankChangeFlagsRefundsAndWaitsForVerificationAndApproval](../internal/registration/e2e_tier_test.go#L165) checks two pending payouts and excludes a paid one. |
@@ -135,7 +135,7 @@ This is a snapshot of [main at 96e356d](https://github.com/mtjikuzu/civiclevy/tr
 | [REG-024](prd/prd-v1.2.md#reg-024).B | Justified distinct decision advances to supervisor with signed clearance | Gap | E13e. E12c records a reason and reviewer without a verifiable signature. |
 | [REG-025](prd/prd-v1.2.md#reg-025).1 | Supervisor pauses and routes statutory questions to a legal officer until written advice and attachments arrive | Planned | E12d describes the pause, evidence and independent return. |
 | [REG-025](prd/prd-v1.2.md#reg-025).2 | Bind the opinion and attachments immutably to approval | Gap | E13f. E12d retains audit history without specifying immutable attachment linkage across revisions. |
-| [REG-025](prd/prd-v1.2.md#reg-025).A | Legal queue shows the case with paused processing and separate time on hold | Planned | E12d tests two processing hours and three on hold. |
+| [REG-025](prd/prd-v1.2.md#reg-025).A | Legal queue shows the case with paused processing and separate time on hold | Planned | E12d tests two processing hours and three on hold. Only the two active hours count towards the digital VAT limit. |
 | [REG-025](prd/prd-v1.2.md#reg-025).B | Returning advice notifies the supervisor and permanently links the opinion to the taxpayer dossier | Gap | E13f extends E12d notification and audit retention through completion. |
 | [REG-026](prd/prd-v1.2.md#reg-026).1 | Authorised compulsory registration of taxpayer or type with evidence, statutory source, retroactive date, supervisor and formal notice | Planned | E6a covers compulsory capture and independent approval for new and existing taxpayers. |
 | [REG-026](prd/prd-v1.2.md#reg-026).2 | Proceed without taxpayer consent on proven audit, customs or discovery liability | Gap | E6e makes the no-consent path and all evidence origins explicit beyond E6a. |
@@ -219,7 +219,7 @@ This is a snapshot of [main at 96e356d](https://github.com/mtjikuzu/civiclevy/tr
 | [REG-040](prd/prd-v1.2.md#reg-040).1 | Reason-specific expiry ceilings including 36 months study and 6 seasonal | Done | [internal/registration/suspension_expiry_model.go](../internal/registration/suspension_expiry_model.go) [internal/countrypack/packs/republic-of-example.json](../internal/countrypack/packs/republic-of-example.json) [TestE3cPackConfiguresSuspensionExpiryPolicy](../internal/countrypack/e3c_test.go#L8) [TestE3cCase1StudyLeaveBeyondLimitRefused](../internal/registration/e3c_test.go#L113) [TestE3cCase4StudyLeaveExactlyAtLimitAccepted](../internal/registration/e3c_test.go#L128) |
 | [REG-040](prd/prd-v1.2.md#reg-040).2 | Daily advance warning to owner and officer with configurable 30-day lead, extensions need fresh evidence | Done | [internal/registration/suspension_expiry.go](../internal/registration/suspension_expiry.go) [TestE3cCase2And8PreExpiryWarningAndReviewTaskIdempotent](../internal/registration/e3c_test.go#L196) [TestE3cCase12CustomPackLeadTimeIsHonoured](../internal/registration/e3c_test.go#L416) [TestE3cCase5And6ExtensionEvidenceAndEndDate](../internal/registration/e3c_test.go#L145) |
 | [REG-040](prd/prd-v1.2.md#reg-040).3 | Offer reactivation, evidenced extension or closure from review | Gap | E3h. The queue and extension methods lack corresponding officer routes in registration/handler.go. |
-| [REG-040](prd/prd-v1.2.md#reg-040).A | At month 35 of 36 the owner receives a reactivation notice and officer gets a task | Gap | E3h. The warning test advances 30 days into a 60-day leave. See the calendar decision. |
+| [REG-040](prd/prd-v1.2.md#reg-040).A | 30 days before study leave expires the owner receives a reactivation notice and the officer gets a task | Done | [Daily monitor](../internal/registration/suspension_expiry.go#L117) [Study leave warning and task](../internal/registration/e3c_test.go#L196) [No warning with 31 days left](../internal/registration/e3c_test.go#L231). The configured lead applies regardless of leave length. |
 | [REG-040](prd/prd-v1.2.md#reg-040).B | At expiry without extension or deregistration, flag for review or reactivate according to policy | Done | [internal/registration/suspension_expiry.go](../internal/registration/suspension_expiry.go) [TestE3cCase3ExpiryFlagsSuspendedTypeForReview](../internal/registration/e3c_test.go#L253). The example uses the review option. |
 | [REG-041](prd/prd-v1.2.md#reg-041).1 | Owner or authority requests resumption with supervisor approval and current address and bank checks | Done | [internal/registration/type_service.go](../internal/registration/type_service.go) [internal/registration/reinstatement.go](../internal/registration/reinstatement.go) [TestE3dRequestsShareDecisionEffects](../internal/registration/e3d_test.go#L529) [TestE3dReactivationEvidenceRejections](../internal/registration/e3d_test.go#L351) [TestE3dCase1StaleBankEvidenceBlocksReactivation](../internal/registration/e3d_test.go#L192) |
 | [REG-041](prd/prd-v1.2.md#reg-041).2 | Commit the effective date with a Filing resumption event | Done | [internal/registration/type_service.go](../internal/registration/type_service.go) [internal/outbox/outbox.go](../internal/outbox/outbox.go) [TestE3dCase2ApprovalQueuesEffectiveDatedEventsAndReplayIsIdempotent](../internal/registration/e3d_test.go#L228) [TestE3dOutboxFailureRollsBackReactivation](../internal/registration/e3d_test.go#L426) |
@@ -250,7 +250,7 @@ This is a snapshot of [main at 96e356d](https://github.com/mtjikuzu/civiclevy/tr
 | [REG-045](prd/prd-v1.2.md#reg-045).5 | Keep the taxpayer archive and full history read-only for statutory retention, default ten years | Done | [internal/registration/deregistration_closure.go](../internal/registration/deregistration_closure.go) [TestE4dCase3ReadOnlyRetentionAndAuditorLookupAfterNineYears](../internal/registration/e4d_test.go#L380) [TestE4dCase2IndependentApprovalFinalisesClosure](../internal/registration/e4d_test.go#L129) |
 | [REG-045](prd/prd-v1.2.md#reg-045).6 | Issue a formal deregistration certificate and retain account-specific archives | Gap | E4g, E9f. E4d queues a certificate and E9b signs the notice only. |
 | [REG-045](prd/prd-v1.2.md#reg-045).A | Passed gates and independent approval commit Deregistered, invalidate all existing credentials and dispatch a notice | Done | [internal/registration/deregistration_closure.go](../internal/registration/deregistration_closure.go) [internal/credential/credential.go](../internal/credential/credential.go) [TestE4dCase2IndependentApprovalFinalisesClosure](../internal/registration/e4d_test.go#L129) checks invalidation and the transactional notice. Public status list publication is separate. |
-| [REG-045](prd/prd-v1.2.md#reg-045).B | Public lookup explicitly shows Deregistered and its effective date | Gap | E14i, E14k. The existing archival read is scoped to staff. See the individual disclosure decision. |
+| [REG-045](prd/prd-v1.2.md#reg-045).B | Public lookup shows Deregistered with the cessation date only for business and VAT lookups | Gap | E14i, E14k. The existing archival read is scoped to staff. Individuals receive only validity and status. |
 | [REG-046](prd/prd-v1.2.md#reg-046).1 | Owner relocation and authority segment transfers including promotion and demotion | Planned | E5a accepts moves, officer segment changes and automatic recommendations. |
 | [REG-046](prd/prd-v1.2.md#reg-046).2 | Verify physical or business address before opening via district or business registry | Planned | E5a tests a verified move and no reservation for a failed check. |
 | [REG-046](prd/prd-v1.2.md#reg-046).A | Validate a new district polygon for headquarters and route to losing supervisor | Gap | E5d. E5a names a district check but no geometry or explicit supervisor on initiation. |
@@ -282,27 +282,32 @@ This is a snapshot of [main at 96e356d](https://github.com/mtjikuzu/civiclevy/tr
 | [REG-050](prd/prd-v1.2.md#reg-050).A | VAT or customs suspension for non-compliance or deregistration sends a declaration hold within 60 seconds | Gap | E14y. A restricted enquiry result has no push deadline. |
 | [REG-050](prd/prd-v1.2.md#reg-050).B | Customs grants Tier 1 or 2 and registry risk reflects trusted status | Gap | E14x adds versioned inbound changes and reassessment. |
 
-## Decisions needed
+## Decisions
 
-- **Country scope.** Keep the Republic of Example alone or commission separately labelled illustrative packs for the 16 SADC states later.
-- **Risk scoring.** Keep deterministic rules alone or commission a separately governed machine-learning extension.
-- **Module boundary.** Keep registry messages and simulated receipts or separately commission real downstream systems, including Filing, payments and external integrations.
-- **Tier 2 approval.** REG-021 permits an automated check or review. REG-017 calls for four eyes. Choose automated clearance on a match, mandatory independent review with documentary fallback, or the current requirement for both checks.
-- **Individual lookup.** REG-019 limits individual results to validity and status. REG-045 requires a cessation date and REG-019 also requests a consultation proof. Choose a strict two-field result or authorise dated, signed individual replies.
-- **Study leave.** REG-040 gives both month 35 of 36 and 30 days before expiry. Choose a calendar-month warning or the exact configured day count when these differ.
-- **Digital VAT clock.** Specify whether the 48 hours include time awaiting applicant evidence and legal advice or only active processing time under REG-025.
+The [roadmap boundary](roadmap-v1.2.md#not-in-this-backlog) keeps three areas out of scope.
+
+- **Country scope.** Additional country packs are out of scope. Use only the fictional Republic of Example.
+- **Risk scoring.** Machine-learning risk scoring is out of scope. Keep deterministic rules.
+- **Module boundary.** Real downstream systems are out of scope. Test registry messages with simulated consumers.
+
+The following rules resolve the overlapping requirements.
+
+- **Tier 2 approval (REG-021, REG-017).** A definitive automated match clears a Tier 2 change on its own. A failed or inconclusive check sends the change to an independent reviewer who needs documentary evidence to approve it. Tier 3 always requires independent approval. No contributor may approve a change at Tier 2 or above.
+- **Individual lookup (REG-019, REG-045).** Individual lookups return only validity and status. Only business and VAT lookups return dated replies, applicable cessation dates and signed consultation proofs.
+- **Study leave (REG-040).** Count back the configured number of days from the exact expiry date. The Republic of Example warns 30 days before expiry. Month 35 of 36 illustrates this rule and never triggers a separate warning.
+- **Digital VAT clock (REG-006, REG-025).** Only active processing counts towards the 48 hours. Pause while waiting for applicant evidence or legal advice and resume once all requested material arrives. Record active time and time on hold separately.
 
 ## Summary
 
 | Status | Behaviour rows | Acceptance cases | Total |
 | --- | ---: | ---: | ---: |
-| Done | 36 | 26 | 62 |
+| Done | 36 | 27 | 63 |
 | Planned | 25 | 27 | 52 |
-| Gap | 73 | 47 | 120 |
+| Gap | 73 | 46 | 119 |
 | Excluded | 2 | 0 | 2 |
 | **Total** | **136** | **100** | **236** |
 
-The 120 gap rows span 49 requirements. Each entry gives the row suffix followed by the new items that close it. The table above supplies the behaviour and evidence for each row.
+The 119 gap rows span 49 requirements. Each entry gives the row suffix followed by the new items that close it. The table above supplies the behaviour and evidence for each row.
 
 | Requirement | Gap rows and follow-ups |
 | --- | --- |
@@ -311,7 +316,7 @@ The 120 gap rows span 49 requirements. Each entry gives the row suffix followed 
 | REG-003 | 3 (E13a) · A (E13a) |
 | REG-004 | 1 (E13h) · 2 (E13h) · A (E13h) · B (E13i) |
 | REG-005 | 3 (E7e) · A (E7e) · B (E7f) |
-| REG-006 | 1 (E13j, E14z) · 2 (E13j) · A (E13j, E13k) · B (E13k, E13v) |
+| REG-006 | 1 (E13j, E14z) · 2 (E13j) · A (E13j, E13k, E13f) · B (E13k, E13v) |
 | REG-007 | 1 (E13a) |
 | REG-008 | 1 (E11e) · A (E11e) |
 | REG-009 | 2 (E13l) · 3 (E13n) · A (E13m) |
@@ -326,7 +331,7 @@ The 120 gap rows span 49 requirements. Each entry gives the row suffix followed 
 | REG-018 | 3 (E14a, E14b) · 4 (E14c) · A (E14b, E14c) · B (E14d) |
 | REG-019 | 1 (E14i, E14k) · 2 (E14i, E14j) · A (E14j, E14i) · B (E14i, E14k) |
 | REG-020 | 1 (E2k, E14o) · A (E14o) · B (E2l, E14p, E14q) |
-| REG-021 | 2 (E2i) · 3 (E7e, E14n) · 4 (E2i, E7e, E14n) |
+| REG-021 | 2 (E2i) · 3 (E2m, E7e, E14n) · 4 (E2i, E7e, E14n) |
 | REG-022 | 1 (E11f) |
 | REG-023 | 2 (E13o) · 4 (E13p) · A (E13o) · B (E13p) |
 | REG-024 | 1 (E13b, E13d) · 2 (E13e) · A (E13c, E13d) · B (E13e) |
@@ -344,7 +349,7 @@ The 120 gap rows span 49 requirements. Each entry gives the row suffix followed 
 | REG-037 | A (E2j) |
 | REG-038 | 1 (E3e) |
 | REG-039 | 1 (E3f) · 4 (E3g) · 6 (E3g) · A (E3g) |
-| REG-040 | 3 (E3h) · A (E3h) |
+| REG-040 | 3 (E3h) |
 | REG-041 | A (E3i) |
 | REG-042 | 1 (E4e, E4f) |
 | REG-043 | 2 (E4f, E4h, E14s) |

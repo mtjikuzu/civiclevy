@@ -21,6 +21,11 @@ This file maps one onto the other and defines the extended backlog (E0 to E14) t
   That language is CEL ([cel-expr/cel-go](https://github.com/cel-expr/cel-go)): expressions are type-checked when the pack loads, have no I/O, and run under a cost limit.
   CEL is added once, in E0, and is the only new dependency this backlog allows.
 
+- **Tier 2 approval (REG-021, REG-017).** A definitive automated match clears a Tier 2 change on its own. A failed or inconclusive check sends the change to an independent reviewer who needs documentary evidence to approve it. Tier 3 always requires independent approval. No contributor may approve a change at Tier 2 or above.
+- **Individual lookup (REG-019, REG-045).** Individual lookups return only validity and status. Only business and VAT lookups return dated replies, applicable cessation dates and signed consultation proofs.
+- **Study leave (REG-040).** Count back the configured number of days from the exact expiry date. The Republic of Example warns 30 days before expiry. Month 35 of 36 illustrates this rule and never triggers a separate warning.
+- **Digital VAT clock (REG-006, REG-025).** Only active processing counts towards the 48 hours. Pause while waiting for applicant evidence or legal advice and resume once all requested material arrives. Record active time and time on hold separately.
+
 ## R1 to R14 coverage
 
 | Build item | PRD requirements |
@@ -90,7 +95,7 @@ Replace the single-edit rule with a deterministic similarity score for personal,
 
 ### E12d · Route applications for clarification | REG-024, REG-025 | Depends on R14b
 
-Let an independent duplicate reviewer send a case back for evidence through the existing correction path. Let a supervisor instead refer legal questions to a legal officer, pausing the processing clock until a written opinion and evidence are attached. Outside scope are automatic approval and clearing unrelated holds.
+Let an independent duplicate reviewer send a case back for evidence through the existing correction path. Let a supervisor instead refer legal questions to a legal officer, pausing the processing clock until a written opinion and evidence are attached. For digital VAT, pause for either request and resume when all requested evidence and advice arrive. Record active time and time on hold separately. Outside scope are automatic approval and clearing unrelated holds.
 
 - Given 2 possible matches on revision 3, when the reviewer sends it back with a reason, then the owner sees the evidence request and resubmitting revision 4 reruns both comparisons.
 - Given 2 hours of processing, when a supervisor refers a question for 3 hours, then the legal queue shows the case and the clocks show 2 hours processing and 3 hours on hold.
@@ -203,7 +208,7 @@ Add pack-controlled emergency phone and email updates during open work. Require 
 
 ### E2i · Apply the full contact and identity tiers | REG-021 | Depends on E2e, E2g
 
-Support correspondence and postal preferences with immediate out-of-band confirmation. Allow documented legal name changes and classify them and financial year end changes as Tier 3 in the example pack. Use the existing step-up, independent review and printed-field rules. Outside scope are changes to identity numbers.
+Support correspondence and postal preferences with immediate out-of-band confirmation. Allow documented legal name changes and classify them and financial year end changes as Tier 3 in the example pack. Require step-up authentication, evidence and independent approval for every Tier 3 change, even after a definitive match. Contributors cannot approve. Keep the printed-field rules. Outside scope are changes to identity numbers.
 
 - Given a verified Tier 1 postal preference change, when committed, then the owner gets 1 immediate confirmation without a review task.
 - Given a legal name change or a year end moving from 28 February to 31 December, when submitted without step-up or proof, then neither can take effect and a complete request still needs an independent checker.
@@ -228,6 +233,14 @@ Extend the common audit writer to bind actor, role, channel, IP or device finger
 
 - Given 1 approved change of 3 fields, when audited, then the actor context and reason resolve to exactly those 3 before and after pairs.
 - Given 1 failed commit, when the history is reread, then 0 records claim that the change took effect.
+
+### E2m · Clear Tier 2 changes by match or independent review | REG-021, REG-017 | Depends on E2e
+
+Apply a Tier 2 address or activity change on a definitive automated match. Route failed and inconclusive checks to an independent reviewer with documentary evidence. Keep the highest changed tier in control. Outside scope are changes to Tier 1 and Tier 3 requirements.
+
+- Given a Tier 2 address change, when the automated check returns a definitive match, then the new address takes effect without human approval.
+- Given a failed or inconclusive Tier 2 check, when a contributor tries to approve or a reviewer lacks documentary evidence, then approval fails and the old value remains effective.
+- Given the same pending change, when an independent reviewer approves it with documentary evidence, then it takes effect without a successful repeat check.
 
 ### Epic E3 · Suspension and reactivation
 
@@ -284,9 +297,9 @@ Recheck pending Audit and Enforcement cases, returns and balances on the daily r
 
 ### E3h · Expose suspension expiry review | REG-040 | Depends on E3f, E3c
 
-Expose the officer queue and evidenced extensions for approved cases. Carry the reason and end date from the request, and let officers refer cases for reactivation or closure. Exercise the warning against a calendar month of 30 days. Outside scope are unattended approval decisions.
+Expose the officer queue and evidenced extensions for approved cases. Carry the reason and end date from the request, and let officers refer cases for reactivation or closure. Count back the configured warning days from the exact expiry date. Outside scope are unattended approval decisions.
 
-- Given study leave limited to 36 months with 30 days left at month 35, when the monitor runs, then the owner receives 1 notice and the officer sees 1 case with both referral options.
+- Given 36 months of study leave expiring on 1 August and a 30-day lead, when the monitor runs on 1 and 2 July, then it sends nothing on 1 July and on 2 July the owner receives 1 reactivation notice and the officer sees 1 case with both referral options.
 - Given a 6-month seasonal ceiling, when an officer proposes month 7 or omits fresh evidence, then the extension fails and the existing expiry stands.
 
 ### E3i · Deliver dated resumption to Filing | REG-041 | Depends on E3d, E1b
@@ -480,7 +493,7 @@ Traverse the approved graph as of a requested date for authorised staff. Multipl
 
 ### E7e · Collect ownership at application time | REG-005, REG-021 | Depends on E7c
 
-Apply the direct graph checks on entity and trust applications. Distinguish profit, equity, voting and effective control, support directors, partners, shareholders, settlors, trustees, protectors and beneficiaries, and carry PEP flags to protected revisions. Classify director changes as Tier 2 and beneficial ownership edits as Tier 3. Outside scope are public disclosures.
+Apply the direct graph checks on entity and trust applications. Distinguish profit, equity, voting and effective control, support directors, partners, shareholders, settlors, trustees, protectors and beneficiaries, and carry PEP flags to protected revisions. Classify director changes as Tier 2 and clear them on a definitive automated match. Route failed or inconclusive checks to independent review with documentary evidence. Classify beneficial ownership edits as Tier 3 and always require independent approval. Outside scope are public disclosures.
 
 - Given a trust with a settlor controlling 25% and a protector exercising effective control, when submitted with a beneficiary holding 24.99% without control, then both qualifying people are flagged and the BODS 0.4 statements retain their distinct roles.
 - Given direct shares totalling 101%, when captured before issue, then the application identifies the excess and cannot complete.
@@ -701,7 +714,7 @@ Bind each controller disposition to the revision and actor with a verifiable sig
 
 ### E13f · Bind legal advice to the dossier | REG-025 | Depends on E12d
 
-Preserve the questions, written opinion, attachment digests and legal officer identity as immutable evidence through resubmission and final approval. Require a complete opinion before resuming processing. Outside scope are legal research and waiving other holds.
+Preserve the questions, written opinion, attachment digests and legal officer identity as immutable evidence through resubmission and final approval. Resume processing once the opinion is complete and any requested applicant evidence has arrived. Record active time and time on hold separately. Only active time counts towards the 48-hour digital VAT limit. Outside scope are legal research and waiving other holds.
 
 - Given 1 pending referral, when the officer returns an opinion without required attachments, then the clock remains paused and approval stays blocked.
 - Given 2 hours of work and 3 on hold, when the complete opinion returns and registration finishes, then the supervisor is notified and the taxpayer dossier retains the immutable opinion and both durations.
@@ -736,9 +749,10 @@ Provide an online-only non-resident supplier and deemed marketplace track for cr
 
 ### E13k · Issue digital VAT within the pack deadline | REG-006 | Depends on E13j, E1c, E13f
 
-Track elapsed time from submission, queue independent review before the pack deadline and escalate at risk of breach. Issue the single TIN scoped to simplified VAT and filter all automatic and later obligations while that scope alone applies. Outside scope are waiving review and assessing returns.
+From submission, count only active processing towards the pack deadline. Pause for applicant evidence or legal advice and resume when all requested material arrives. Record active time and time on hold separately. Queue independent review before the deadline and escalate at risk of breach. Issue the single TIN scoped to simplified VAT and filter all automatic and later obligations while that scope alone applies. Outside scope are waiving review and assessing returns.
 
-- Given a complete verified SaaS or marketplace submission with review completed at hour 47, when approved, then its digital VAT TIN issues within the default 48 hours and replay cannot issue another.
+- Given a complete verified SaaS or marketplace submission with review completed after 47 active hours, when approved, then its digital VAT TIN issues within the default 48 hours and replay cannot issue another.
+- Given 46 active hours, when the applicant supplies evidence after 4 hours and a subsequent legal referral takes 3 hours, then processing resumes with 46 active hours, 7 hours on hold and 2 hours left under the default limit.
 - Given 1 supplier registered only on this track, when filing signals and type requests are evaluated, then only simplified VAT returns are allowed and CIT and PAYE stay suppressed.
 
 ### E13l · Extend verification adapters | REG-009 | Depends on E7e
@@ -906,21 +920,22 @@ On reconnect submit the queued packet automatically. Verify officer scope, signa
 
 ### E14i · Return public TIN and VAT validity | REG-019, REG-045 | Depends on E13r, E4g
 
-Implement a rate-limited public projection by TIN or VAT number. Return current business status, registered legal or trade name, VAT start and applicable cessation date. Limit individual replies to boolean validity and status. Apply pack privacy rules and omit protected fields from errors. Outside scope are browsing by name and bulk downloads.
+Implement a rate-limited public projection by TIN or VAT number. For business and VAT lookups return current status, registered legal or trade name, effective date and any cessation date. Limit individual replies to boolean validity and status, without dates or signed proof. Apply pack privacy rules and omit protected fields from errors. Outside scope are browsing by name and bulk downloads.
 
 - Given an active business with 1 VAT number, when queried before suspension, during suspension and after deregistration on 18 June, then the replies show Active with its name and start, Suspended and finally Deregistered with 18 June.
-- Given 1 individual TIN, when queried, then only validity and status appear with no name, address, birth date or banking data.
+- Given an individual TIN deregistered on 18 June, when queried, then only validity and Deregistered status appear with no cessation date, signed proof, name, address, birth date or banking data.
 
 ### E14j · Sign and time public consultations | REG-019 | Depends on E14i, E9a
 
-Bind a signed timestamped business consultation reference to the disclosed result. Exercise the full API with fixed local data and measure elapsed time against the 200 ms budget. Test the rate limit before data retrieval. Outside scope are storing buyer identities and public profiling.
+Bind a signed, timestamped consultation reference to the disclosed result only for business and VAT lookups. Exercise the full API with fixed local data and measure elapsed time against the 200 ms budget. Test the rate limit before data retrieval. Outside scope are storing buyer identities and public profiling.
 
 - Given 1 active VAT lookup by a buyer, when completed, then the name, effective date and verifiable token arrive in under 200 ms and changing the status invalidates the proof.
+- Given an individual lookup, when the API returns the result, then it returns only validity and status and issues no signed proof.
 - Given a client at its pack limit, when it sends 1 more lookup, then the request is throttled without disclosing a result.
 
 ### E14k · Provide a public web lookup | REG-019, REG-045 | Depends on E14j, E14e
 
-Add an accessible web form using the limited public API and its rate limit. Display dated business results and consultation proofs and keep individual results minimal. Outside scope are login requirements and public directory listings.
+Add an accessible web form using the limited public API and its rate limit. Show dated results, any cessation date and signed consultation proofs only for business and VAT lookups. Show only validity and status for individuals. Outside scope are login requirements and public directory listings.
 
 - Given a business deregistered on 18 June, when a buyer submits its TIN, then the page shows Deregistered and 18 June with the signed reference.
 - Given 1 individual TIN, when submitted, then the page and its response data disclose only validity and status.
@@ -941,10 +956,11 @@ Accept an explicitly authorised, time-limited emergency grant for a specified do
 
 ### E14n · Enforce review on high-impact changes | REG-017, REG-021 | Depends on E7e, E13v, E5f, E6a, E13e, E2i
 
-Enforce contributor separation on all human Tier 2 decisions and require independent Tier 3 approval and enforce step-up and documents for tax-type edits. Apply the tier rules to new branches, directors and beneficial ownership. Check contributor separation across force, transfer, suspension, closure, duplicate merge and succession decisions. Outside scope are low-risk contact updates and relaxing contributor checks.
+Clear Tier 2 branch and director changes on a definitive automated match alone. Send failed or inconclusive checks for independent review with documentary evidence. Bar contributors from approving any Tier 2 or higher change. Always require step-up authentication, documents and independent approval for Tier 3 changes, including tax-type and beneficial ownership edits. Check contributor separation across force, transfer, suspension, closure, duplicate merge and succession decisions. Outside scope are low-risk contact updates and relaxing contributor checks.
 
 - Given 1 officer contributing to a forced registration, duplicate merge, suspension, closure or transfer, when also holding the checker role, then every self-approval is rejected.
-- Given 1 branch or director edit with an inconclusive check, when submitted, then it needs independent review and adding a type or beneficial owner also requires Tier 3 proof.
+- Given a failed or inconclusive branch or director check, when a contributor tries to approve with documents, then approval fails and independent review remains pending.
+- Given a definitive automated match, when a request also adds a tax type or beneficial owner, then it still needs Tier 3 proof and independent approval.
 
 ### E14o · Reconstruct effective taxpayer history | REG-020 | Depends on E2k, E7e, E13r, E7b
 
@@ -1027,7 +1043,7 @@ Prioritise VAT and customs suspension and deregistration events on commit. Deliv
 
 Connect the simplified supplier form and client mandate controls to the accessible portal. Support grant, inspection, scope replacement and immediate revocation in the current session. Outside scope are managing professional licences and filing returns.
 
-- Given 1 non-resident marketplace with foreign settlement details, when completing the online track, then submission needs no local address and the 48-hour deadline is visible.
+- Given 1 non-resident marketplace with foreign settlement details, when completing the online track, then submission needs no local address and the portal shows the 48-hour active processing limit and explains pauses for applicant evidence or legal advice.
 - Given 1 VAT and PAYE mandate through 2027-12-31, when the client revokes it online, then an existing session loses delegated access within 5 seconds.
 
 ## Not in this backlog
