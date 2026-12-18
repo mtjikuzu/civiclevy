@@ -208,6 +208,10 @@ func scanTypeStatusRequest(scanner rowScanner) (TypeStatusRequest, error) {
 	if r.OutstandingReturns == nil {
 		r.OutstandingReturns = []OutstandingReturn{}
 	}
+	if r.ProposedState == TypeStatusProposalReactivate &&
+		r.DecisionState == TypeStatusRequestApproved && r.DecidedAt != nil {
+		r.EffectiveDate = r.DecidedAt.UTC().Format("2006-01-02")
+	}
 	return r, nil
 }
 

@@ -189,7 +189,7 @@ var typeRegistrationTransitions = map[string]map[string]Event{
 		TypeRegistrationStateClosed:    {PreviousState: TypeRegistrationStateActive, NextState: TypeRegistrationStateClosed, Action: ActionTypeRegistrationClosed, ChangedFields: []string{fieldState, fieldEffectiveEnd}},
 	},
 	TypeRegistrationStateSuspended: {
-		TypeRegistrationStateActive: {PreviousState: TypeRegistrationStateSuspended, NextState: TypeRegistrationStateActive, Action: ActionTypeRegistrationReactivated, ChangedFields: []string{fieldState}},
+		TypeRegistrationStateActive: {PreviousState: TypeRegistrationStateSuspended, NextState: TypeRegistrationStateActive, Action: ActionTypeRegistrationReactivated, ChangedFields: []string{fieldState, fieldEffectiveDate}},
 		TypeRegistrationStateClosed: {PreviousState: TypeRegistrationStateSuspended, NextState: TypeRegistrationStateClosed, Action: ActionTypeRegistrationClosed, ChangedFields: []string{fieldState, fieldEffectiveEnd}},
 	},
 }
@@ -420,6 +420,7 @@ type TypeRegistration struct {
 	Revision          int                  `json:"revision"`
 	EffectiveStart    string               `json:"effective_start,omitempty"`
 	EffectiveEnd      string               `json:"effective_end,omitempty"`
+	EffectiveDate     string               `json:"effective_date,omitempty"`
 	Frequency         string               `json:"frequency,omitempty"`
 	FirstPeriodStart  string               `json:"first_period_start,omitempty"`
 	CreatedAt         time.Time            `json:"created_at"`
@@ -444,6 +445,7 @@ type TypeStatusRequest struct {
 	Reason              string              `json:"reason"`
 	SupportingReference string              `json:"supporting_reference,omitempty"`
 	EventDate           string              `json:"event_date,omitempty"`
+	EffectiveDate       string              `json:"effective_date,omitempty"`
 	Maker               string              `json:"maker"`
 	DecisionState       string              `json:"decision_state"`
 	DecidedBy           string              `json:"decided_by,omitempty"`

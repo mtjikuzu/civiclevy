@@ -468,14 +468,15 @@ func ValidateSuspensionChecks(checks []SuspensionCheck, now time.Time, maxAge ti
 	}
 	for _, kind := range []string{SuspensionCheckOpenCases, SuspensionCheckUnpostedReturns, SuspensionCheckBalances} {
 		check := byKind[kind]
-		if check.EvaluatedAt == nil || check.EvaluatedAt.IsZero() {
+		if check.EvaluatedAt == nil {
 			return &SuspensionCheckStaleError{Reason: kind + " has no evaluation timestamp"}
 		}
-		stamp := check.EvaluatedAt.UTC()
-		if stamp.After(now.UTC()) {
+		switch checkFreshness(*check.EvaluatedAt, now, maxAge) {
+		case freshnessMissingTimestamp:
+			return &SuspensionCheckStaleError{Reason: kind + " has no evaluation timestamp"}
+		case freshnessFuture:
 			return &SuspensionCheckStaleError{Reason: kind + " is recorded in the future"}
-		}
-		if now.UTC().Sub(stamp) > maxAge {
+		case freshnessStale:
 			return &SuspensionCheckStaleError{Reason: kind + " exceeds freshness window"}
 		}
 	}

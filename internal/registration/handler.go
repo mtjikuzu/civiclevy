@@ -208,7 +208,7 @@ func NewHandler(svc *Service) http.Handler {
 		mux.Handle(path+"/withdraw", h.handleTypeWithdraw, httproute.POST(partyOwnerOrMakerAccess))
 		mux.Handle(path+"/cancel", h.handleTypeWithdraw, httproute.POST(partyOwnerOrMakerAccess))
 		mux.Handle(path+"/activate", h.handleTypeActivate, httproute.POST(typeActivateAccess))
-		mux.Handle(path+"/status-requests", h.handleTypeStatusPropose, httproute.POST(partyMakerAccess))
+		mux.Handle(path+"/status-requests", h.handleTypeStatusPropose, httproute.POST(partyOwnerOrMakerAccess))
 		mux.Handle(path+"/status-requests/{request}/approve", h.handleTypeStatusApprove, httproute.POST(partyCheckerAccess))
 		mux.Handle(path+"/status-requests/{request}/reject", h.handleTypeStatusReject, httproute.POST(partyCheckerAccess))
 	}

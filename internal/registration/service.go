@@ -2020,6 +2020,24 @@ func hydrateTypeRegistration(ctx context.Context, db store.DBTX, reg *TypeRegist
 		return err
 	}
 	reg.StatusRequests = statusRequests
+	var latestDecided *time.Time
+	for _, request := range statusRequests {
+		if request.ProposedState != TypeStatusProposalReactivate ||
+			request.DecisionState != TypeStatusRequestApproved || request.EffectiveDate == "" {
+			continue
+		}
+		if request.DecidedAt == nil {
+			if reg.EffectiveDate == "" {
+				reg.EffectiveDate = request.EffectiveDate
+			}
+			continue
+		}
+		if latestDecided == nil || request.DecidedAt.After(*latestDecided) {
+			decided := *request.DecidedAt
+			latestDecided = &decided
+			reg.EffectiveDate = request.EffectiveDate
+		}
+	}
 	return nil
 }
 

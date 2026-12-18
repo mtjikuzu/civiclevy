@@ -2034,16 +2034,16 @@ paths:
       operationId: post_api_v1_taxpayers_tin_tax_types_reference_status_requests
       tags: [Tax types]
       summary: Propose a tax type status change
-      description: A maker proposes a reasoned lifecycle change for one type registration; an independent checker decides it. Supports Idempotency-Key.
+      description: A maker proposes a reasoned lifecycle change for one type registration, or the party owner requests reactivation of their own suspended tax type; an independent checker decides it. Supports Idempotency-Key.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
-        roles: [maker]
-        ownership: maker_same_office
+        roles: [applicant, maker]
+        ownership: owner_or_maker_same_office
         office: party_same_office
         separation_of_duties: false
         requires_principal: true
-        description: A maker whose active office is in scope and matches the party's serving office.
+        description: The party owner, or a maker whose active office is in scope and matches the party's serving office. Other roles receive 403.
       requestBody:
         required: true
         content:
@@ -2358,16 +2358,16 @@ paths:
       operationId: post_api_v1_type_registrations_reference_status_requests
       tags: [Tax types]
       summary: Propose a tax type status change by reference
-      description: Alias of the TIN-scoped type status proposal route. Maker only. Supports Idempotency-Key.
+      description: Alias of the TIN-scoped type status proposal route. Owner or maker. Supports Idempotency-Key.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
-        roles: [maker]
-        ownership: maker_same_office
+        roles: [applicant, maker]
+        ownership: owner_or_maker_same_office
         office: party_same_office
         separation_of_duties: false
         requires_principal: true
-        description: A maker whose active office is in scope and matches the party's serving office.
+        description: The party owner, or a maker whose active office is in scope and matches the party's serving office. Other roles receive 403.
       requestBody:
         required: true
         content:
@@ -3846,6 +3846,7 @@ components:
         reason: { type: string, maxLength: 500 }
         supporting_reference: { type: string, maxLength: 160 }
         event_date: { type: string, format: date }
+        effective_date: { type: string, format: date, description: Date of reinstatement recorded when a reactivation is approved. }
         maker: { type: string }
         decision_state: { type: string, enum: [pending, approved, rejected, cancelled] }
         decided_by: { type: string }
@@ -3880,6 +3881,7 @@ components:
         revision: { type: integer }
         effective_start: { type: string, format: date, description: Inclusive UTC calendar day. }
         effective_end: { type: string, format: date, description: Exclusive UTC calendar day. }
+        effective_date: { type: string, format: date, description: Date of the most recent reinstatement when the tax type was reactivated. }
         frequency: { type: string, enum: [monthly] }
         first_period_start: { type: string, format: date }
         created_at: { type: string, format: date-time }
