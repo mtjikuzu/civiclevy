@@ -145,9 +145,10 @@ type Pass struct {
 
 // Scheduling holds the daily job and dormancy policy.
 type Scheduling struct {
-	DailyRunAt       string `json:"dailyRunAt"`
-	DormancyDays     int    `json:"dormancyDays"`
-	CatchUpOnStartup bool   `json:"catchUpOnStartup"`
+	DailyRunAt        string `json:"dailyRunAt"`
+	DormancyDays      int    `json:"dormancyDays"`
+	CatchUpOnStartup  bool   `json:"catchUpOnStartup"`
+	TaskNoticeSLADays int    `json:"taskNoticeSlaDays"`
 }
 
 // TaxType is one enabled tax type in the pack catalogue.

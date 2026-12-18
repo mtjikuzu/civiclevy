@@ -19,6 +19,7 @@ import (
 	apidocs "github.com/mtjikuzu/civiclevy/api"
 	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/clearance"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
@@ -104,14 +105,16 @@ func runWithListener(ctx context.Context, getenv func(string) string, stdout io.
 		regSvc := registration.NewService(st, pack, dupSvc, taxpayerAllocator{svc: tinSvc}, writer, c)
 		regHandler := registration.NewHandler(regSvc)
 		timelineSvc := audit.NewTimelineService(st, writer, c)
+		taskSvc := buildClearance(st, pack, c, logger)
 		opts = append(opts,
 			server.WithRoute("/api/v1/audit/", audit.NewTimelineHandler(timelineSvc)),
+			server.WithRoute("/api/v1/task-notices/", clearance.NewHandler(taskSvc)),
 			server.WithRoute("/api/v1/registrations/", regHandler),
 			server.WithRoute("/api/v1/taxpayers/", regHandler),
 			server.WithRoute("/api/v1/profile", regHandler),
 			server.WithRoute("/api/v1/", regHandler),
 		)
-		startDailyScheduler(ctx, regSvc, pack, c, logger)
+		startDailyScheduler(ctx, regSvc, pack, c, logger, clearanceDailyJob{svc: taskSvc})
 		dispatcher, err := buildEventDelivery(st, c, getenv, logger)
 		if err != nil {
 			return err
