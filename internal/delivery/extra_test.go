@@ -18,51 +18,65 @@ import (
 
 func TestDeliveryConfig(t *testing.T) {
 	t.Parallel()
-	def := DefaultConfig()
-	if def.MaxAttempts != 3 || def.RetryBase != time.Minute || def.RetryMax != 15*time.Minute ||
-		def.LeaseDuration != 30*time.Second || def.PollInterval != time.Second {
-		t.Fatalf("default config = %+v", def)
-	}
-	if got := (Config{}).normalized(); got.MaxAttempts != 3 || got.RetryBase != time.Minute ||
-		got.LeaseDuration != 30*time.Second || got.PollInterval != time.Second {
-		t.Fatalf("normalized zero config = %+v", got)
-	}
-	base := Config{RetryBase: 10 * time.Second}
-	if got := base.RetryDelay(0); got != 10*time.Second {
-		t.Fatalf("retry delay attempt 0 = %v", got)
-	}
-	if got := base.RetryDelay(1); got != 10*time.Second {
-		t.Fatalf("retry delay attempt 1 = %v", got)
-	}
-	if got := base.RetryDelay(2); got != 20*time.Second {
-		t.Fatalf("retry delay attempt 2 = %v", got)
-	}
-	if got := base.RetryDelay(3); got != 40*time.Second {
-		t.Fatalf("retry delay attempt 3 = %v", got)
-	}
-	capped := Config{RetryBase: 10 * time.Second, RetryMax: 25 * time.Second}
-	if got := capped.RetryDelay(2); got != 20*time.Second {
-		t.Fatalf("capped retry delay attempt 2 = %v", got)
-	}
-	if got := capped.RetryDelay(3); got != 25*time.Second {
-		t.Fatalf("capped retry delay attempt 3 = %v", got)
-	}
-	if got := capped.RetryDelay(10); got != 25*time.Second {
-		t.Fatalf("capped retry delay attempt 10 = %v", got)
-	}
-	overflowBase := Config{RetryBase: time.Duration(math.MaxInt64/2 + 1)}
-	if got := overflowBase.RetryDelay(2); got != overflowBase.RetryBase {
-		t.Fatalf("overflow retry delay = %v, want %v", got, overflowBase.RetryBase)
-	}
-	overflowCapped := Config{RetryBase: time.Duration(math.MaxInt64/2 + 1), RetryMax: time.Duration(math.MaxInt64)}
-	if got := overflowCapped.RetryDelay(2); got != overflowCapped.RetryMax {
-		t.Fatalf("overflow capped retry delay = %v, want %v", got, overflowCapped.RetryMax)
-	}
+	assertDefaultDeliveryConfig(t)
+	assertRetryDelayConfig(t)
+	assertConfigFromEnv(t)
+}
 
-	cfg, err := ConfigFromEnv(nil)
-	if err != nil || cfg != def {
-		t.Fatalf("ConfigFromEnv(nil) = %+v err=%v", cfg, err)
+func assertDefaultDeliveryConfig(t *testing.T) {
+	t.Helper()
+	def := DefaultConfig()
+	requireEqual(t, "default attempts", def.MaxAttempts, 3)
+	requireEqual(t, "default retry base", def.RetryBase, time.Minute)
+	requireEqual(t, "default retry max", def.RetryMax, 15*time.Minute)
+	requireEqual(t, "default lease", def.LeaseDuration, 30*time.Second)
+	requireEqual(t, "default poll", def.PollInterval, time.Second)
+	normalized := (Config{}).normalized()
+	requireEqual(t, "normalized attempts", normalized.MaxAttempts, 3)
+	requireEqual(t, "normalized retry base", normalized.RetryBase, time.Minute)
+	requireEqual(t, "normalized lease", normalized.LeaseDuration, 30*time.Second)
+	requireEqual(t, "normalized poll", normalized.PollInterval, time.Second)
+}
+
+func assertRetryDelayConfig(t *testing.T) {
+	t.Helper()
+	base := Config{RetryBase: 10 * time.Second}
+	capped := Config{RetryBase: 10 * time.Second, RetryMax: 25 * time.Second}
+	overflowBase := Config{RetryBase: time.Duration(math.MaxInt64/2 + 1)}
+	overflowCapped := Config{RetryBase: time.Duration(math.MaxInt64/2 + 1), RetryMax: time.Duration(math.MaxInt64)}
+	checks := []struct {
+		name string
+		cfg  Config
+		n    int
+		want time.Duration
+	}{
+		{"retry 0", base, 0, 10 * time.Second},
+		{"retry 1", base, 1, 10 * time.Second},
+		{"retry 2", base, 2, 20 * time.Second},
+		{"retry 3", base, 3, 40 * time.Second},
+		{"capped 2", capped, 2, 20 * time.Second},
+		{"capped 3", capped, 3, 25 * time.Second},
+		{"capped 10", capped, 10, 25 * time.Second},
+		{"overflow", overflowBase, 2, overflowBase.RetryBase},
+		{"overflow capped", overflowCapped, 2, overflowCapped.RetryMax},
 	}
+	for _, check := range checks {
+		requireEqual(t, check.name, check.cfg.RetryDelay(check.n), check.want)
+	}
+}
+
+func assertConfigFromEnv(t *testing.T) {
+	t.Helper()
+	cfg, err := ConfigFromEnv(nil)
+	requireNoError(t, "ConfigFromEnv(nil)", err)
+	requireEqual(t, "ConfigFromEnv(nil)", cfg, DefaultConfig())
+	assertConfigFromEnvOverrides(t)
+	assertConfigFromEnvZeroCap(t)
+	assertConfigFromEnvInvalid(t)
+}
+
+func assertConfigFromEnvOverrides(t *testing.T) {
+	t.Helper()
 	values := map[string]string{
 		"CIVICLEVY_DELIVERY_MAX_ATTEMPTS":   "5",
 		"CIVICLEVY_DELIVERY_RETRY_BASE":     "2s",
@@ -70,24 +84,29 @@ func TestDeliveryConfig(t *testing.T) {
 		"CIVICLEVY_DELIVERY_LEASE_DURATION": "3s",
 		"CIVICLEVY_DELIVERY_POLL_INTERVAL":  "4s",
 	}
-	cfg, err = ConfigFromEnv(func(key string) string { return values[key] })
-	if err != nil {
-		t.Fatalf("ConfigFromEnv overrides: %v", err)
-	}
-	if cfg.MaxAttempts != 5 || cfg.RetryBase != 2*time.Second || cfg.RetryMax != 20*time.Second ||
-		cfg.LeaseDuration != 3*time.Second || cfg.PollInterval != 4*time.Second {
-		t.Fatalf("overridden config = %+v", cfg)
-	}
+	cfg, err := ConfigFromEnv(func(key string) string { return values[key] })
+	requireNoError(t, "ConfigFromEnv overrides", err)
+	requireEqual(t, "override attempts", cfg.MaxAttempts, 5)
+	requireEqual(t, "override retry base", cfg.RetryBase, 2*time.Second)
+	requireEqual(t, "override retry max", cfg.RetryMax, 20*time.Second)
+	requireEqual(t, "override lease", cfg.LeaseDuration, 3*time.Second)
+	requireEqual(t, "override poll", cfg.PollInterval, 4*time.Second)
+}
+
+func assertConfigFromEnvZeroCap(t *testing.T) {
+	t.Helper()
 	zeroCap, err := ConfigFromEnv(func(key string) string {
 		if key == "CIVICLEVY_DELIVERY_RETRY_MAX" {
 			return "0s"
 		}
 		return ""
 	})
-	if err != nil || zeroCap.RetryMax != 0 {
-		t.Fatalf("zero retry max config = %+v err=%v", zeroCap, err)
-	}
+	requireNoError(t, "zero retry max", err)
+	requireEqual(t, "zero retry max", zeroCap.RetryMax, time.Duration(0))
+}
 
+func assertConfigFromEnvInvalid(t *testing.T) {
+	t.Helper()
 	invalid := []struct {
 		name string
 		env  map[string]string
@@ -106,9 +125,8 @@ func TestDeliveryConfig(t *testing.T) {
 	for _, tt := range invalid {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if _, err := ConfigFromEnv(func(key string) string { return tt.env[key] }); err == nil {
-				t.Fatalf("ConfigFromEnv(%s) = nil error, want error", tt.name)
-			}
+			_, err := ConfigFromEnv(func(key string) string { return tt.env[key] })
+			requireTrue(t, "ConfigFromEnv("+tt.name+") = nil error", err != nil)
 		})
 	}
 }

@@ -19,85 +19,76 @@ func TestE1cCase2DailyJobEscalatesOnlyUnacknowledgedTaskOnceAtDeadline(t *testin
 	logger, logs := captureLogger()
 	svc, st, _ := newTestService(t, c, WithLogger(logger))
 	acked, err := svc.CommitCase(t.Context(), refundCase("case-escalate-acked", "retry-acked"))
-	if err != nil {
-		t.Fatalf("CommitCase acked: %v", err)
-	}
+	requireNoError(t, "CommitCase acked", err)
 	open, err := svc.CommitCase(t.Context(), refundCase("case-escalate-open", "retry-open"))
-	if err != nil {
-		t.Fatalf("CommitCase open: %v", err)
-	}
+	requireNoError(t, "CommitCase open", err)
 	c.Advance(time.Hour)
-	if _, err := svc.AcknowledgeNotice(t.Context(), acked.Tasks[0].ID); err != nil {
-		t.Fatalf("AcknowledgeNotice: %v", err)
-	}
+	_, err = svc.AcknowledgeNotice(t.Context(), acked.Tasks[0].ID)
+	requireNoError(t, "AcknowledgeNotice", err)
 	deadline := testInstant.Add(48 * time.Hour)
 	c.Advance(48*time.Hour - time.Hour)
-	if !c.Now().Equal(deadline) {
-		t.Fatalf("clock = %v, want deadline %v", c.Now(), deadline)
-	}
+	requireTrue(t, "clock at deadline", c.Now().Equal(deadline))
 	first, err := svc.RunDaily(t.Context(), "daily-run-1")
-	if err != nil {
-		t.Fatalf("first RunDaily: %v", err)
-	}
-	if first.Escalated != 1 || first.Due != 1 {
-		t.Fatalf("first result = %+v, want due=1 escalated=1", first)
-	}
+	requireNoError(t, "first RunDaily", err)
+	requireEqual(t, "first escalated", first.Escalated, 1)
+	requireEqual(t, "first due", first.Due, 1)
 	second, err := svc.RunDaily(t.Context(), "daily-run-2")
-	if err != nil {
-		t.Fatalf("second RunDaily: %v", err)
-	}
-	if second.Escalated != 0 || second.Due != 0 {
-		t.Fatalf("second result = %+v, want no work", second)
-	}
+	requireNoError(t, "second RunDaily", err)
+	requireEqual(t, "second escalated", second.Escalated, 0)
+	requireEqual(t, "second due", second.Due, 0)
 	c.Advance(24 * time.Hour)
 	third, err := svc.RunDaily(t.Context(), "daily-run-3")
-	if err != nil {
-		t.Fatalf("third RunDaily: %v", err)
-	}
-	if third.Escalated != 0 {
-		t.Fatalf("later result = %+v, want no escalation", third)
-	}
+	requireNoError(t, "third RunDaily", err)
+	requireEqual(t, "third escalated", third.Escalated, 0)
 
 	counts := scalarCount(t, st,
 		`SELECT count(*) FROM task_notice WHERE acknowledgement_state = 'pending' AND escalation_state = 'escalated'`)
-	if counts != 1 {
-		t.Fatalf("escalated unacknowledged rows = %d, want 1", counts)
-	}
-	if got := scalarCount(t, st,
+	requireEqual(t, "escalated unacknowledged rows", counts, int64(1))
+	got := scalarCount(t, st,
 		`SELECT count(*) FROM task_notice WHERE id = $1 AND acknowledgement_state = 'acknowledged' AND escalation_state = 'pending'`,
-		acked.Tasks[0].ID); got != 1 {
-		t.Fatalf("acknowledged notice state = %d, want acknowledged and not escalated", got)
-	}
+		acked.Tasks[0].ID)
+	requireEqual(t, "acknowledged notice state", got, int64(1))
 	escalated, err := svc.GetNotice(t.Context(), open.Tasks[0].ID)
-	if err != nil {
-		t.Fatalf("GetNotice open: %v", err)
-	}
-	if escalated.EscalationState != EscalationEscalated || escalated.EscalatedAt == nil ||
-		!escalated.EscalatedAt.Equal(deadline) || escalated.EscalationEventID == "" {
-		t.Fatalf("escalated notice = %+v", escalated)
-	}
+	requireNoError(t, "GetNotice open", err)
+	assertEscalatedNotice(t, escalated, deadline)
+	assertEscalationEvent(t, st, escalated, deadline)
+	assertEscalationLogs(t, logs.String())
+}
+
+func assertEscalatedNotice(t *testing.T, escalated TaskNotice, deadline time.Time) {
+	t.Helper()
+	requireEqual(t, "escalation state", escalated.EscalationState, EscalationEscalated)
+	requireTrue(t, "escalated at set", escalated.EscalatedAt != nil)
+	requireTrue(t, "escalated at deadline", escalated.EscalatedAt != nil && escalated.EscalatedAt.Equal(deadline))
+	requireTrue(t, "escalation event id set", escalated.EscalationEventID != "")
+	_ = t
+}
+
+func assertEscalationEvent(t *testing.T, st *store.Store, escalated TaskNotice, deadline time.Time) {
+	t.Helper()
 	events := readOutboxEvents(t, st)
-	if len(events) != 1 {
-		t.Fatalf("escalation outbox rows = %d, want 1", len(events))
-	}
+	requireEqual(t, "escalation outbox rows", len(events), 1)
 	event := events[0]
-	if event.ID != outbox.TaskEscalationEventID(escalated.IdempotencyKey) ||
-		event.ID != escalated.EscalationEventID || event.Type != outbox.EventType(outbox.ActionTaskEscalated) ||
-		event.Subject != "task-notice:"+escalated.IdempotencyKey ||
-		event.Data.IdempotencyKey != escalated.IdempotencyKey ||
-		event.Data.CaseReference != escalated.CaseRef ||
-		event.Data.Destination != DestinationAccounting || event.Data.TaskAction != ActionRefund ||
-		!event.Time.Equal(deadline) || event.Sequence != 1 || event.Data.TaskNoticeID != escalated.ID {
-		t.Fatalf("escalation event = %+v", event)
-	}
-	if event.Data.TaskDeadline == nil || !event.Data.TaskDeadline.Equal(deadline) {
-		t.Fatalf("event deadline = %v, want %v", event.Data.TaskDeadline, deadline)
-	}
-	if !strings.Contains(logs.String(), "task notice escalated") ||
-		!strings.Contains(logs.String(), "task notice escalation run completed") ||
-		!strings.Contains(logs.String(), "escalated=1") {
-		t.Fatalf("escalation logs = %q", logs.String())
-	}
+	requireEqual(t, "event id", event.ID, outbox.TaskEscalationEventID(escalated.IdempotencyKey))
+	requireEqual(t, "event id matches notice", event.ID, escalated.EscalationEventID)
+	requireEqual(t, "event type", event.Type, outbox.EventType(outbox.ActionTaskEscalated))
+	requireEqual(t, "event subject", event.Subject, "task-notice:"+escalated.IdempotencyKey)
+	requireEqual(t, "event idempotency", event.Data.IdempotencyKey, escalated.IdempotencyKey)
+	requireEqual(t, "event case", event.Data.CaseReference, escalated.CaseRef)
+	requireEqual(t, "event destination", event.Data.Destination, DestinationAccounting)
+	requireEqual(t, "event action", event.Data.TaskAction, ActionRefund)
+	requireTrue(t, "event time", event.Time.Equal(deadline))
+	requireEqual(t, "event sequence", event.Sequence, 1)
+	requireEqual(t, "event notice id", event.Data.TaskNoticeID, escalated.ID)
+	requireTrue(t, "event deadline set", event.Data.TaskDeadline != nil)
+	requireTrue(t, "event deadline", event.Data.TaskDeadline != nil && event.Data.TaskDeadline.Equal(deadline))
+}
+
+func assertEscalationLogs(t *testing.T, logs string) {
+	t.Helper()
+	requireTrue(t, "escalation logs missing", strings.Contains(logs, "task notice escalated"))
+	requireTrue(t, "completion logs missing", strings.Contains(logs, "task notice escalation run completed"))
+	requireTrue(t, "escalated count log missing", strings.Contains(logs, "escalated=1"))
 }
 
 func TestE1cRunBeforeDeadlineEscalatesNothing(t *testing.T) {

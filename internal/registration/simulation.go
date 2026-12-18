@@ -64,5 +64,6 @@ func exampleSimulations() map[string]simulation {
 			holders := map[string]string{"BANKREF12345": "PROOF12345", "BANK00000002": "OTHER12345", "BANK00000003": "COMPANY12345"}
 			return holders[f["bank_token"]] == f["subject_evidence_token"]
 		}},
+		registryProvider: {match: func(map[string]string) bool { return true }},
 	}
 }

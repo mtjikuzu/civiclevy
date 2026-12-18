@@ -46,8 +46,10 @@ func (s *Service) captureProfileChangeSet(ctx context.Context, tx pgx.Tx, app Ap
 		return "", err
 	}
 	reference := changeSetReferenceTag + strings.ToLower(rand.Text())
-	inserted, err := insertChangeSet(ctx, tx, reference, app.Reference, app.Revision,
-		app.Party, fromRevision, toRevision, now)
+	inserted, err := insertChangeSet(ctx, tx, changeSetInsert{
+		reference: reference, application: app.Reference, applicationRevision: app.Revision,
+		partyRef: app.Party, fromRevision: fromRevision, toRevision: toRevision, capturedAt: now,
+	})
 	if err != nil {
 		return "", err
 	}
@@ -98,25 +100,36 @@ func (s *Service) captureSubmissionChanges(ctx context.Context, tx pgx.Tx, app A
 	return err
 }
 
-func (s *Service) writeProfileAmendmentHistory(ctx context.Context, tx pgx.Tx, app Application,
-	partyRef string, nextRevision int, actor domain.PrincipalID, reason, changeSetRef string,
-	changed []string, requestID string) error {
+type amendmentHistoryRecord struct {
+	app          Application
+	partyRef     string
+	nextRevision int
+	actor        domain.PrincipalID
+	reason       string
+	changeSetRef string
+	changed      []string
+	requestID    string
+}
+
+func (s *Service) writeProfileAmendmentHistory(ctx context.Context, tx pgx.Tx,
+	h amendmentHistoryRecord) error {
+	changed := h.changed
 	if changed == nil {
 		changed = []string{}
 	}
 	return s.audit.WriteHistory(ctx, tx, audit.HistoryRecord{
-		Target:               partyRef,
-		TargetRevision:       nextRevision,
+		Target:               h.partyRef,
+		TargetRevision:       h.nextRevision,
 		Action:               ActionProfileAmended,
-		Actor:                actor,
-		Office:               officeOr(app.Office, fallbackOffice),
+		Actor:                h.actor,
+		Office:               officeOr(h.app.Office, fallbackOffice),
 		Outcome:              outcomeSuccess,
 		ChangedFields:        changed,
-		Reason:               reason,
+		Reason:               h.reason,
 		Purpose:              PurposeProfileAmendment,
-		BasisReference:       changeSetRef,
+		BasisReference:       h.changeSetRef,
 		Channel:              channelStaff,
-		CorrelationReference: requestID,
+		CorrelationReference: h.requestID,
 	})
 }
 

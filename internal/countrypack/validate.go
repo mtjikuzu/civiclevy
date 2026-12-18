@@ -29,6 +29,7 @@ func (p *Pack) validate(now time.Time) error {
 		p.checkTIN,
 		p.checkRanges,
 		p.checkThresholds,
+		p.checkProfileChangeTiers,
 		p.checkGrants,
 	}
 	for _, check := range checks {
@@ -644,6 +645,27 @@ var knownExchangeFields = map[string]bool{
 	"public_display_name":         true,
 	"answer_time":                 true,
 	"consultation_reference":      true,
+	"field_paths":                 true,
+}
+
+// checkProfileChangeTiers validates that tier paths are distinct profile
+// pointers. An empty table selects the built-in default classification.
+func (p *Pack) checkProfileChangeTiers() error {
+	tiers := p.ProfileChangeTiers
+	if tiers.empty() {
+		return nil
+	}
+	seen := map[string]bool{}
+	for _, entry := range tiers.entries() {
+		if !strings.HasPrefix(entry.path, "/profile/") || len(entry.path) <= len("/profile/") || strings.ContainsAny(entry.path, " \t\n") {
+			return invalid("profileChangeTiers", "invalid field path")
+		}
+		if seen[entry.path] {
+			return invalid("profileChangeTiers", "duplicate field path")
+		}
+		seen[entry.path] = true
+	}
+	return nil
 }
 
 // checkGrants validates grant dates, field scopes and overlaps.

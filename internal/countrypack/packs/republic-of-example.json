@@ -87,6 +87,29 @@
     "requireEmailOrPhone": true,
     "phone": { "prefix": "+", "minDigits": 8, "maxDigits": 15 }
   },
+  "profileChangeTiers": {
+    "tier1": [
+      "/profile/contact/phone",
+      "/profile/contact/email",
+      "/profile/contact/language"
+    ],
+    "tier2": [
+      "/profile/addresses",
+      "/profile/economic_activity",
+      "/profile/primary_sector",
+      "/profile/annual_turnover",
+      "/profile/employee_count",
+      "/profile/import_intent",
+      "/profile/export_intent",
+      "/profile/expected_refund",
+      "/profile/declared_net_assets",
+      "/profile/informal_activity",
+      "/profile/legal_form"
+    ],
+    "tier3": [
+      "/profile/bank_reference"
+    ]
+  },
   "tin": {
     "serialDigits": 8,
     "minSerial": 1,
@@ -213,6 +236,15 @@
       "validFrom": "2026-01-01",
       "validUntil": "2036-01-01",
       "fields": [ "tin", "active_indication", "vat_registration_indication", "public_display_name", "answer_time", "consultation_reference" ],
+      "enabled": true
+    },
+    {
+      "instrument": "Example 8",
+      "recipient": "registry",
+      "purpose": "verify change",
+      "validFrom": "2026-01-01",
+      "validUntil": "2036-01-01",
+      "fields": [ "field_paths", "revision" ],
       "enabled": true
     }
   ],

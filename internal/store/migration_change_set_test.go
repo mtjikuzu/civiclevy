@@ -16,7 +16,8 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 	}
 	for _, entry := range entries {
 		if entry.Name() == "00030_profile_change_set.sql" ||
-			entry.Name() == "00031_replacement_document.sql" {
+			entry.Name() == "00031_replacement_document.sql" ||
+			entry.Name() == "00032_amendment_tier_routing.sql" {
 			continue
 		}
 		data, readErr := fs.ReadFile(defaultMigrations, entry.Name())
@@ -57,8 +58,8 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("current SchemaVersion: %v", err)
 	}
-	if version != 31 {
-		t.Fatalf("current schema version = %d, want 31", version)
+	if version != 32 {
+		t.Fatalf("current schema version = %d, want 32", version)
 	}
 	var exists bool
 	if err := after.QueryRow(t.Context(),
@@ -68,5 +69,13 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 	}
 	if !exists {
 		t.Fatal("profile change tables missing after applying migration 30")
+	}
+	if err := after.QueryRow(t.Context(),
+		`SELECT to_regclass('amendment_tier_route') IS NOT NULL AND to_regclass('contact_alert') IS NOT NULL AND to_regclass('refund_payout') IS NOT NULL`,
+	).Scan(&exists); err != nil {
+		t.Fatalf("check amendment tier tables: %v", err)
+	}
+	if !exists {
+		t.Fatal("amendment tier tables missing after applying migration 32")
 	}
 }

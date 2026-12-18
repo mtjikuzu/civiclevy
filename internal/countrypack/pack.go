@@ -40,6 +40,8 @@ type Pack struct {
 
 	Contact Contact `json:"contact"`
 
+	ProfileChangeTiers ProfileChangeTiers `json:"profileChangeTiers"`
+
 	TIN TIN `json:"tin"`
 
 	NameComparison NameComparison `json:"nameComparison"`
