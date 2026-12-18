@@ -71,6 +71,8 @@ type TaxpayerStatusRequest struct {
 	EffectiveDate       string     `json:"effective_date,omitempty"`
 	CreatedAt           time.Time  `json:"created_at"`
 	UpdatedAt           time.Time  `json:"updated_at"`
+	VerificationState   string     `json:"verification_state,omitempty"`
+	MissingProofs       []string   `json:"missing_proofs,omitempty"`
 }
 
 // TaxpayerStatusView exposes the current parent status, its reasoned status

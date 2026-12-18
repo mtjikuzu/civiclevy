@@ -218,6 +218,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/taxpayers/{tin}/status-requests` | `post_api_v1_taxpayers_tin_status_requests` |
 | POST | `/api/v1/taxpayers/{tin}/status-requests/{request}/approve` | `post_api_v1_taxpayers_tin_status_requests_request_approve` |
 | POST | `/api/v1/taxpayers/{tin}/status-requests/{request}/reject` | `post_api_v1_taxpayers_tin_status_requests_request_reject` |
+| GET | `/api/v1/taxpayers/{tin}/status-requests/{request}/verification` | `get_api_v1_taxpayers_tin_status_requests_request_verification` |
+| POST | `/api/v1/taxpayers/{tin}/status-requests/{request}/verification` | `post_api_v1_taxpayers_tin_status_requests_request_verification` |
 | GET | `/api/v1/taxpayers/{tin}/document-replacements` | `get_api_v1_taxpayers_tin_document_replacements` |
 | POST | `/api/v1/taxpayers/{tin}/document-replacements` | `post_api_v1_taxpayers_tin_document_replacements` |
 | POST | `/api/v1/taxpayers/{tin}/document-replacements/{request}/approve` | `post_api_v1_taxpayers_tin_document_replacements_request_approve` |

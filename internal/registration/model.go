@@ -465,11 +465,12 @@ type TypeStatusRequest struct {
 
 // TypeStatusProposalRequest asks a maker to propose a type status change.
 type TypeStatusProposalRequest struct {
-	Revision            *int    `json:"revision"`
-	ProposedState       *string `json:"proposed_state"`
-	Reason              *string `json:"reason"`
-	SupportingReference *string `json:"supporting_reference"`
-	EventDate           *string `json:"event_date"`
+	Revision            *int                               `json:"revision"`
+	ProposedState       *string                            `json:"proposed_state"`
+	Reason              *string                            `json:"reason"`
+	SupportingReference *string                            `json:"supporting_reference"`
+	EventDate           *string                            `json:"event_date"`
+	Verification        *DeregistrationVerificationRequest `json:"verification,omitempty"`
 }
 
 // TypeStatusDecisionRequest carries an independent checker decision.

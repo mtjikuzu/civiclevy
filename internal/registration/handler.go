@@ -186,6 +186,7 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/taxpayers/{tin}/status-requests", h.handleTaxpayerStatusRequests, httproute.GET(partyOwnerOrStaffAccess), httproute.POST(partyMakerAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/status-requests/{request}/approve", h.handleTaxpayerStatusApprove, httproute.POST(partyCheckerAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/status-requests/{request}/reject", h.handleTaxpayerStatusReject, httproute.POST(partyCheckerAccess))
+	mux.Handle("/api/v1/taxpayers/{tin}/status-requests/{request}/verification", h.handleDeregistrationVerification, httproute.GET(partyOwnerOrStaffAccess), httproute.POST(partyMakerAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/document-replacements", h.handleDocumentReplacements, httproute.GET(partyOwnerOrStaffAccess), httproute.POST(partyMakerAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/document-replacements/{request}/approve", h.handleDocumentReplacementApprove, httproute.POST(partyCheckerAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/document-replacements/{request}/reject", h.handleDocumentReplacementReject, httproute.POST(partyCheckerAccess))
@@ -759,6 +760,37 @@ func (h handler) handleTaxpayerStatusReject(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, view)
 }
 
+func (h handler) handleDeregistrationVerification(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		principal, ok := principalFrom(w, r)
+		if !ok {
+			return
+		}
+		verification, err := h.svc.DeregistrationVerificationForCase(r.Context(), principal,
+			api.RequestID(r.Context()), r.PathValue("tin"), r.PathValue("request"))
+		if err != nil {
+			writeError(w, r, err)
+			return
+		}
+		writeJSON(w, verification)
+	case http.MethodPost:
+		principal, req, ok := decodeAction[DeregistrationVerificationRequest](w, r)
+		if !ok {
+			return
+		}
+		verification, err := h.svc.VerifyDeregistrationGrounds(r.Context(), principal,
+			api.RequestID(r.Context()), r.PathValue("tin"), r.PathValue("request"), req)
+		if err != nil {
+			writeError(w, r, err)
+			return
+		}
+		writeJSON(w, verification)
+	default:
+		writeMethodNotAllowed(w, r, allowGetPost)
+	}
+}
+
 func (h handler) handleDocumentReplacements(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
@@ -1093,6 +1125,35 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 			Errors: []api.FieldError{{
 				Pointer: bankConfirmationPtr, Reason: reasonBankConfirmationRequired,
 				Detail: confirmation.Error(),
+			}},
+		})
+		return
+	}
+	var missingProof *MissingProofError
+	if errors.As(err, &missingProof) {
+		fields := make([]api.FieldError, 0, len(missingProof.MissingProofs))
+		for _, code := range missingProof.MissingProofs {
+			fields = append(fields, api.FieldError{
+				Pointer: "/missing_proofs", Reason: "missing_proof",
+				Detail: code + ": " + proofDisplayName(code),
+			})
+		}
+		api.WriteProblem(w, r, api.Problem{
+			Type: api.TypeBlank, Title: http.StatusText(http.StatusConflict),
+			Status: http.StatusConflict, Detail: safeDetail(http.StatusConflict),
+			Instance: api.RequestID(r.Context()), Errors: fields,
+		})
+		return
+	}
+	var verificationOutcome *VerificationOutcomeError
+	if errors.As(err, &verificationOutcome) {
+		api.WriteProblem(w, r, api.Problem{
+			Type: api.TypeBlank, Title: http.StatusText(http.StatusConflict),
+			Status: http.StatusConflict, Detail: safeDetail(http.StatusConflict),
+			Instance: api.RequestID(r.Context()),
+			Errors: []api.FieldError{{
+				Pointer: "/verification_state", Reason: verificationOutcome.Outcome,
+				Detail: verificationOutcome.Error(),
 			}},
 		})
 		return

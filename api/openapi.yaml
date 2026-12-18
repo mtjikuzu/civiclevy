@@ -1452,6 +1452,72 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/status-requests/{request}/verification:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+      - $ref: '#/components/parameters/RequestPath'
+    get:
+      operationId: get_api_v1_taxpayers_tin_status_requests_request_verification
+      tags: [Taxpayer status]
+      summary: Read deregistration ground verification
+      description: Returns the retained ground verification for one terminal status request, including missing mandatory proof details and civil confirmation event metadata.
+      x-access-policy:
+        roles: [applicant, maker, checker, auditor]
+        ownership: owner_or_staff_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: The party owner, or a maker, checker or auditor whose active office is in scope and matches the party's serving office. Another applicant receives 404; other roles receive 403.
+      responses:
+        '200':
+          description: Retained ground verification
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeregistrationGroundVerification' }
+              examples:
+                example: { $ref: '#/components/examples/DeregistrationGroundVerificationExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+    post:
+      operationId: post_api_v1_taxpayers_tin_status_requests_request_verification
+      tags: [Taxpayer status]
+      summary: Capture deregistration ground verification
+      description: Records the confirming register check or mandatory documentary evidence for a pending terminal deregistration or death case. Missing mandatory proof leaves the case blocked and returns its checklist details. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [maker]
+        ownership: maker_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A maker whose active office is in scope and matches the party's serving office.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DeregistrationVerificationRequest' }
+            examples:
+              example: { $ref: '#/components/examples/DeregistrationVerificationRequestExample' }
+      responses:
+        '200':
+          description: Retained ground verification
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeregistrationGroundVerification' }
+              examples:
+                example: { $ref: '#/components/examples/DeregistrationGroundVerificationExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/taxpayers/{tin}/document-replacements:
     parameters:
       - $ref: '#/components/parameters/TinPath'
@@ -4023,6 +4089,47 @@ components:
         effective_date: { type: string, format: date }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+        verification_state: { type: string, enum: ['', pending, confirmed, rejected, blocked_missing_proof] }
+        missing_proofs:
+          type: array
+          items: { type: string }
+    ProofRequirement:
+      type: object
+      required: [code, name]
+      properties:
+        code: { type: string }
+        name: { type: string }
+    DeregistrationGroundVerification:
+      type: object
+      required: [reference, case_reference, taxpayer, tin, ground, source, outcome, verified_by, created_at, updated_at]
+      properties:
+        reference: { type: string }
+        case_reference: { type: string }
+        taxpayer: { type: string }
+        tin: { type: string }
+        ground: { type: string, enum: [death, liquidation, closure] }
+        source: { type: string, enum: [local_register_check, documentary_evidence] }
+        outcome: { type: string, enum: [confirmed, pending, rejected, blocked_missing_proof] }
+        evidence_items:
+          type: array
+          items: { type: string }
+        evidence_references:
+          type: array
+          items: { type: string }
+        missing_proofs:
+          type: array
+          items: { type: string }
+        missing_proof_details:
+          type: array
+          items: { $ref: '#/components/schemas/ProofRequirement' }
+        register_reference: { type: string }
+        register_confirmed: { type: boolean }
+        event_date: { type: string, format: date }
+        executor_reference: { type: string }
+        reason: { type: string }
+        verified_by: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
     EffectivePermission:
       type: object
       required: [type, registration, date, parent_state, type_state, effective_state, allowed]
@@ -4489,6 +4596,7 @@ components:
         reason: { type: string, maxLength: 500 }
         supporting_reference: { type: string, maxLength: 160, description: "Required for reactivation, deregistration and deceased proposals." }
         event_date: { type: string, format: date, description: "Required for reactivation, deregistration and deceased proposals; must not be in the future." }
+        verification: { $ref: '#/components/schemas/DeregistrationVerificationRequest' }
     TypeRegistrationStatusProposalRequest:
       type: object
       required: [proposed_state, reason]
@@ -4499,6 +4607,26 @@ components:
         reason: { type: string, maxLength: 500 }
         supporting_reference: { type: string, maxLength: 160, description: Required for reactivation and closure proposals. }
         event_date: { type: string, format: date, description: Required for reactivation and closure proposals; must not be in the future. }
+        verification: { $ref: '#/components/schemas/DeregistrationVerificationRequest' }
+    DeregistrationVerificationRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        revision: { type: integer, minimum: 1, description: Optional expected taxpayer revision. }
+        ground: { type: string, enum: [death, liquidation, closure] }
+        source: { type: string, enum: [local_register_check, documentary_evidence] }
+        evidence_items:
+          type: array
+          items: { type: string }
+        evidence_references:
+          type: array
+          items: { type: string }
+        register_reference: { type: string, maxLength: 160 }
+        register_confirmed: { type: boolean }
+        rejected: { type: boolean }
+        event_date: { type: string, format: date }
+        executor_reference: { type: string, maxLength: 160 }
+        reason: { type: string, maxLength: 500 }
     DueWorkRequest:
       type: object
       additionalProperties: false
@@ -5204,6 +5332,34 @@ components:
           decision_state: pending
           created_at: '2026-12-15T12:00:00Z'
           updated_at: '2026-12-15T12:00:00Z'
+    DeregistrationVerificationRequestExample:
+      value:
+        revision: 1
+        ground: liquidation
+        source: documentary_evidence
+        evidence_items: [liquidator_certificate]
+        evidence_references: [CASE-EXAMPLE-001]
+        event_date: '2026-12-15'
+        reason: Closure ground verified
+    DeregistrationGroundVerificationExample:
+      value:
+        reference: groundverify-example1234
+        case_reference: taxpayerstat-example1234
+        taxpayer: taxpayer-example1234
+        tin: '000000012'
+        ground: liquidation
+        source: documentary_evidence
+        outcome: confirmed
+        evidence_items: [liquidator_certificate]
+        evidence_references: [CASE-EXAMPLE-001]
+        missing_proofs: []
+        missing_proof_details: []
+        event_date: '2026-12-15'
+        executor_reference: EXEC-EXAMPLE-001
+        reason: Closure ground verified
+        verified_by: principal-maker-a
+        created_at: '2026-12-15T12:00:00Z'
+        updated_at: '2026-12-15T12:00:00Z'
     DocumentReplacementProposalRequestExample:
       value:
         revision: 1
