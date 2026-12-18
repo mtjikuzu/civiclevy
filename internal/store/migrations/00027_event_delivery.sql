@@ -52,7 +52,7 @@ CREATE TABLE event_delivery_attempt (
     destination     text        NOT NULL,
     event_id        text        NOT NULL,
     attempt_number  integer     NOT NULL CHECK (attempt_number >= 1),
-    outcome         text        NOT NULL CHECK (outcome IN ('acknowledged', 'failed', 'abandoned')),
+    outcome         text        NOT NULL CHECK (outcome ~ '^(acknowledged|failed|abandoned)$'),
     error           text        NOT NULL DEFAULT '',
     attempted_at    timestamptz NOT NULL,
     next_attempt_at timestamptz,
