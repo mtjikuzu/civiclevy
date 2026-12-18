@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -134,70 +133,111 @@ type claimedEvent struct {
 }
 
 func (d *Dispatcher) materialize(ctx context.Context, now time.Time) error {
-	if len(d.destinations) == 0 {
+	if len(d.registry.Names()) == 0 {
 		return nil
 	}
 	if err := d.validateTaskDestinations(ctx); err != nil {
 		return err
 	}
-	includeLocalOnly := slices.Contains(d.destinations, "local")
-	_, err := d.store.Exec(ctx,
-		`INSERT INTO event_delivery
-		 (destination, event_id, subject, revision, sequence, outbox_id,
-		  state, next_attempt_at, created_at, updated_at)
-		 SELECT dest, o.event_id, o.subject, o.revision, o.sequence, o.id,
-		        'pending', $2, $2, $2
-		 FROM unnest($1::text[]) AS dest
-		 CROSS JOIN domain_events_outbox o
-		 WHERE NOT EXISTS (
-		     SELECT 1 FROM event_delivery existing
-		     WHERE existing.destination = dest AND existing.event_id = o.event_id
-		 )
-		 AND (
-		     (o.event_type = $3 AND o.data->>'destination' = dest)
-		     OR (o.event_type <> $3 AND (NOT $4::boolean OR dest = 'local'))
-		 )
-		 ON CONFLICT (destination, event_id) DO NOTHING`,
-		d.destinations, now, outbox.TaskEventType, includeLocalOnly,
-	)
+	return d.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		type outboxRow struct {
+			outboxID                 int64
+			eventID, subject, evType string
+			action, targetKind, dest string
+			revision, sequence       int
+		}
+		rows, err := tx.Query(ctx,
+			`SELECT id, event_id, subject, revision, sequence, event_type,
+			        COALESCE(data->>'action', ''), COALESCE(data->>'target_kind', ''),
+			        COALESCE(data->>'destination', '')
+			 FROM domain_events_outbox ORDER BY id`)
+		if err != nil {
+			return fmt.Errorf("materialize event deliveries: %w", err)
+		}
+		pending := make([]outboxRow, 0)
+		for rows.Next() {
+			var row outboxRow
+			if err := rows.Scan(&row.outboxID, &row.eventID, &row.subject, &row.revision,
+				&row.sequence, &row.evType, &row.action, &row.targetKind, &row.dest); err != nil {
+				rows.Close()
+				return fmt.Errorf("materialize event deliveries: %w", err)
+			}
+			pending = append(pending, row)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return fmt.Errorf("materialize event deliveries: %w", err)
+		}
+		rows.Close()
+		for _, row := range pending {
+			meta := eventMeta{
+				EventType: row.evType, Action: row.action,
+				TargetKind: row.targetKind, Destination: row.dest,
+			}
+			for _, destination := range d.registry.subscribersFor(meta) {
+				if _, err := tx.Exec(ctx,
+					`INSERT INTO event_delivery
+					 (destination, event_id, subject, revision, sequence, outbox_id,
+					  state, next_attempt_at, created_at, updated_at)
+					 VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7, $7, $7)
+					 ON CONFLICT (destination, event_id) DO NOTHING`,
+					destination, row.eventID, row.subject, row.revision, row.sequence,
+					row.outboxID, now,
+				); err != nil {
+					return fmt.Errorf("materialize event deliveries: %w", err)
+				}
+			}
+		}
+		return nil
+	})
+}
+
+func (d *Dispatcher) validateTaskDestinations(ctx context.Context) error {
+	rows, err := d.store.Query(ctx,
+		`SELECT event_id, COALESCE(data->>'destination', ''),
+		        COALESCE(data->>'action', ''), COALESCE(data->>'target_kind', '')
+		 FROM domain_events_outbox
+		 WHERE event_type = $1 ORDER BY id`, outbox.TaskEventType)
 	if err != nil {
-		return fmt.Errorf("materialize event deliveries: %w", err)
+		return fmt.Errorf("validate task event destinations: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var eventID, destination, action, targetKind string
+		if err := rows.Scan(&eventID, &destination, &action, &targetKind); err != nil {
+			return fmt.Errorf("validate task event destinations: %w", err)
+		}
+		meta := eventMeta{
+			EventType: outbox.TaskEventType, Action: action,
+			TargetKind: targetKind, Destination: destination,
+		}
+		if !outbox.IsTaskDestination(destination) || !d.registry.subscribed(destination, meta) {
+			return fmt.Errorf("task event %s has unknown or unconfigured destination %q", eventID, destination)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("validate task event destinations: %w", err)
 	}
 	return nil
 }
 
-func (d *Dispatcher) validateTaskDestinations(ctx context.Context) error {
-	var eventID, destination string
-	err := d.store.QueryRow(ctx,
-		`SELECT o.event_id, COALESCE(o.data->>'destination', '')
-		 FROM domain_events_outbox o
-		 WHERE o.event_type = $1
-		   AND (
-		       NOT (COALESCE(o.data->>'destination', '') = ANY($2::text[]))
-		       OR NOT (COALESCE(o.data->>'destination', '') = ANY($3::text[]))
-		   )
-		 ORDER BY o.id LIMIT 1`,
-		outbox.TaskEventType, outbox.TaskDestinationNames(), d.destinations,
-	).Scan(&eventID, &destination)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("validate task event destinations: %w", err)
-	}
-	return fmt.Errorf("task event %s has unknown or unconfigured destination %q", eventID, destination)
+func (d *Dispatcher) claimReady(ctx context.Context) ([]claimedEvent, error) {
+	return d.claimReadyFor(ctx, d.registry.Names())
 }
 
-func (d *Dispatcher) claimReady(ctx context.Context) ([]claimedEvent, error) {
+func (d *Dispatcher) claimReadyFor(ctx context.Context, destinations []string) ([]claimedEvent, error) {
 	now := d.clock.Now().UTC()
 	claimed := make([]claimedEvent, 0)
 	err := d.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		candidates, err := selectCandidates(ctx, tx, d.destinations, now)
+		candidates, err := selectCandidates(ctx, tx, destinations, now)
 		if err != nil {
 			return err
 		}
 		for i := range candidates {
 			c := candidates[i]
+			if !d.registry.Subscribed(c.destination, c.event) {
+				continue
+			}
 			token := randToken()
 			if c.state == StateClaimed {
 				if err := insertAttempt(ctx, tx, deliveryAttempt{

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clearance"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
@@ -17,7 +18,8 @@ import (
 const LocalDeliveryDestination = "local"
 
 // buildEventDelivery configures the durable event dispatcher from the
-// environment and wires the local deduplicating receiver.
+// environment and registers every local destination with its explicit
+// subscriptions and grant.
 func buildEventDelivery(st *store.Store, c clock.Clock, getenv func(string) string,
 	logger *slog.Logger) (*delivery.Dispatcher, error) {
 	cfg, err := delivery.ConfigFromEnv(getenv)
@@ -29,13 +31,29 @@ func buildEventDelivery(st *store.Store, c clock.Clock, getenv func(string) stri
 	if err != nil {
 		return nil, fmt.Errorf("configure task router: %w", err)
 	}
-	senders := map[string]delivery.Sender{
-		LocalDeliveryDestination: delivery.NewReceiverSender(receiver),
+	registry := delivery.NewRegistry()
+	grant := auth.Principal{Fields: []string{"*"}}
+	if err := registry.Register(delivery.Destination{
+		ID:            LocalDeliveryDestination,
+		Subscriptions: []delivery.Subscription{{EventType: outbox.EventType("*")}},
+		Grant:         grant,
+		Sender:        delivery.NewReceiverSender(receiver),
+	}); err != nil {
+		return nil, fmt.Errorf("configure event delivery: %w", err)
 	}
 	for _, destination := range outbox.TaskDestinationNames() {
-		senders[destination] = router
+		if err := registry.Register(delivery.Destination{
+			ID: destination,
+			Subscriptions: []delivery.Subscription{{
+				EventType: outbox.TaskEventType, Destination: destination,
+			}},
+			Grant:  grant,
+			Sender: router,
+		}); err != nil {
+			return nil, fmt.Errorf("configure event delivery: %w", err)
+		}
 	}
-	dispatcher := delivery.NewDispatcher(st, c, cfg, senders, delivery.WithLogger(logger))
+	dispatcher := delivery.NewDispatcher(st, c, cfg, registry, delivery.WithLogger(logger))
 	return dispatcher, nil
 }
 

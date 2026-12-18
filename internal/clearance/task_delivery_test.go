@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
@@ -154,11 +155,22 @@ func newConsumerMap(t *testing.T, st *store.Store, c clock.Clock,
 }
 
 func newTaskDispatcher(st *store.Store, c clock.Clock, cfg delivery.Config, router *TaskRouter) *delivery.Dispatcher {
-	senders := make(map[string]delivery.Sender, len(outbox.TaskDestinationNames()))
+	registry := delivery.NewRegistry()
+	grant := auth.Principal{Fields: []string{"*"}}
 	for _, destination := range outbox.TaskDestinationNames() {
-		senders[destination] = router
+		err := registry.Register(delivery.Destination{
+			ID: destination,
+			Subscriptions: []delivery.Subscription{{
+				EventType: outbox.TaskEventType, Destination: destination,
+			}},
+			Grant:  grant,
+			Sender: router,
+		})
+		if err != nil {
+			panic(err)
+		}
 	}
-	return delivery.NewDispatcher(st, c, cfg, senders)
+	return delivery.NewDispatcher(st, c, cfg, registry)
 }
 
 func installInsertFailureTrigger(t *testing.T, st *store.Store, table, trigger, function string) {

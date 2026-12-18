@@ -198,7 +198,7 @@ func TestQueriesAndDispatcherWithoutStore(t *testing.T) {
 	t.Parallel()
 	st := storetest.New(t)
 	c := newTestClock(testInstant)
-	dispatcher := NewDispatcher(st, c, testConfig(), map[string]Sender{})
+	dispatcher := NewDispatcher(st, c, testConfig(), testRegistry(t, map[string]Sender{}))
 	if _, found, err := dispatcher.Delivery(t.Context(), "local", "missing"); err != nil || found {
 		t.Fatalf("missing delivery found=%v err=%v", found, err)
 	}
@@ -222,8 +222,8 @@ func TestQueriesAndDispatcherWithoutStore(t *testing.T) {
 		t.Fatalf("no-destination DispatchDue = %+v err=%v", result, err)
 	}
 
-	broken := NewDispatcher(nil, c, testConfig(), map[string]Sender{"local": SenderFunc(
-		func(context.Context, string, outbox.Event) error { return nil })})
+	broken := NewDispatcher(nil, c, testConfig(), testRegistry(t, map[string]Sender{"local": SenderFunc(
+		func(context.Context, string, outbox.Event) error { return nil })}))
 	if _, err := broken.DispatchDue(t.Context()); err == nil {
 		t.Fatal("DispatchDue without store = nil, want error")
 	}
@@ -253,7 +253,7 @@ func TestNilSenderRecordsFailureAndLogs(t *testing.T) {
 	c := newTestClock(testInstant)
 	event := commitEvent(t, st, transition("nil-sender-subject", "application_submitted", "draft", "submitted"))
 	var logs bytes.Buffer
-	dispatcher := NewDispatcher(st, c, testConfig(), map[string]Sender{"broken": nil},
+	dispatcher := NewDispatcher(st, c, testConfig(), testRegistry(t, map[string]Sender{"broken": nil}),
 		WithLogger(slog.New(slog.NewTextHandler(&logs, nil))))
 	result, err := dispatcher.DispatchDue(t.Context())
 	if err != nil || result.Failed != 1 {
@@ -267,7 +267,7 @@ func TestNilSenderRecordsFailureAndLogs(t *testing.T) {
 	if !strings.Contains(logs.String(), "event delivery attempt failed") {
 		t.Fatalf("delivery failure log = %q", logs.String())
 	}
-	withNilLogger := NewDispatcher(st, c, testConfig(), map[string]Sender{}, WithLogger(nil))
+	withNilLogger := NewDispatcher(st, c, testConfig(), testRegistry(t, map[string]Sender{}), WithLogger(nil))
 	if withNilLogger.logger == nil {
 		t.Fatal("WithLogger(nil) cleared logger")
 	}
@@ -281,14 +281,14 @@ func TestRunDispatchesAndStopsOnCancellation(t *testing.T) {
 	delivered := make(chan outbox.Event, 1)
 	cfg := testConfig()
 	cfg.PollInterval = 5 * time.Millisecond
-	dispatcher := NewDispatcher(st, c, cfg, map[string]Sender{"local": SenderFunc(
+	dispatcher := NewDispatcher(st, c, cfg, testRegistry(t, map[string]Sender{"local": SenderFunc(
 		func(_ context.Context, _ string, ev outbox.Event) error {
 			select {
 			case delivered <- ev:
 			default:
 			}
 			return nil
-		})})
+		})}))
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() {
@@ -316,8 +316,8 @@ func TestDispatchAndLogRecordsPassErrors(t *testing.T) {
 	t.Parallel()
 	c := newTestClock(testInstant)
 	var logs bytes.Buffer
-	dispatcher := NewDispatcher(nil, c, testConfig(), map[string]Sender{"local": SenderFunc(
-		func(context.Context, string, outbox.Event) error { return nil })},
+	dispatcher := NewDispatcher(nil, c, testConfig(), testRegistry(t, map[string]Sender{"local": SenderFunc(
+		func(context.Context, string, outbox.Event) error { return nil })}),
 		WithLogger(slog.New(slog.NewTextHandler(&logs, nil))))
 	dispatcher.dispatchAndLog(t.Context())
 	if !strings.Contains(logs.String(), "event delivery pass failed") {
@@ -332,8 +332,8 @@ func TestRequeueDeadLetterRejectsInconsistentState(t *testing.T) {
 	event := commitEvent(t, st, transition("inconsistent-subject", "application_submitted", "draft", "submitted"))
 	cfg := testConfig()
 	cfg.MaxAttempts = 1
-	dispatcher := NewDispatcher(st, c, cfg, map[string]Sender{"local": SenderFunc(
-		func(context.Context, string, outbox.Event) error { return errors.New("fail") })})
+	dispatcher := NewDispatcher(st, c, cfg, testRegistry(t, map[string]Sender{"local": SenderFunc(
+		func(context.Context, string, outbox.Event) error { return errors.New("fail") })}))
 	if _, err := dispatcher.DispatchDue(t.Context()); err != nil {
 		t.Fatalf("DispatchDue: %v", err)
 	}

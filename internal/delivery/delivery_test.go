@@ -161,7 +161,7 @@ func TestOrderRestoredAfterOutageAndRestart(t *testing.T) {
 		return nil
 	})
 	// A fresh dispatcher after the restart resumes delivery from durable rows.
-	dispatcher = NewDispatcher(st, c, testConfig(), map[string]Sender{"local": sender})
+	dispatcher = NewDispatcher(st, c, testConfig(), testRegistry(t, map[string]Sender{"local": sender}))
 
 	result, err := dispatcher.DispatchDue(t.Context())
 	if err != nil {
@@ -214,7 +214,7 @@ func TestLostAcknowledgementDuplicateAppliedOnce(t *testing.T) {
 		mu.Unlock()
 		return errors.New("acknowledgement lost")
 	})
-	dispatcher1 := NewDispatcher(st, c, cfg, map[string]Sender{"local": sender1})
+	dispatcher1 := NewDispatcher(st, c, cfg, testRegistry(t, map[string]Sender{"local": sender1}))
 	result, err := dispatcher1.DispatchDue(t.Context())
 	requireNoError(t, "first DispatchDue", err)
 	requireEqual(t, "first failed", result.Failed, 1)
@@ -233,7 +233,7 @@ func TestLostAcknowledgementDuplicateAppliedOnce(t *testing.T) {
 		mu.Unlock()
 		return nil
 	})
-	dispatcher2 := NewDispatcher(st, c, cfg, map[string]Sender{"local": sender2})
+	dispatcher2 := NewDispatcher(st, c, cfg, testRegistry(t, map[string]Sender{"local": sender2}))
 	result, err = dispatcher2.DispatchDue(t.Context())
 	requireNoError(t, "second DispatchDue", err)
 	requireEqual(t, "second acknowledged", result.Acknowledged, 1)
@@ -277,7 +277,7 @@ func TestAttemptLimitAndHeadOfLineBlocking(t *testing.T) {
 		recorder.add(event)
 		return errors.New("destination unavailable")
 	})
-	dispatcher := NewDispatcher(st, c, cfg, map[string]Sender{"local": sender})
+	dispatcher := NewDispatcher(st, c, cfg, testRegistry(t, map[string]Sender{"local": sender}))
 
 	result, err := dispatcher.DispatchDue(t.Context())
 	requireNoError(t, "attempt 1", err)
@@ -352,7 +352,7 @@ func TestRetryDeadlineSuppressesDispatchUntilDeadlineThenRetryFires(t *testing.T
 		mu.Unlock()
 		return failFirstAttempt(attempt)
 	})
-	dispatcher := NewDispatcher(st, c, cfg, map[string]Sender{"local": sender})
+	dispatcher := NewDispatcher(st, c, cfg, testRegistry(t, map[string]Sender{"local": sender}))
 	deadline := testInstant.Add(30 * time.Second)
 
 	result, err := dispatcher.DispatchDue(t.Context())
@@ -413,8 +413,8 @@ func TestLeaseExpiryAfterCrashAbandonCausesReclaimAndRedeliveryInOrder(t *testin
 	cfg := testConfig()
 	cfg.LeaseDuration = 10 * time.Second
 	cfg.MaxAttempts = 5
-	crashed := NewDispatcher(st, c, cfg, map[string]Sender{"local": SenderFunc(
-		func(context.Context, string, outbox.Event) error { return nil })})
+	crashed := NewDispatcher(st, c, cfg, testRegistry(t, map[string]Sender{"local": SenderFunc(
+		func(context.Context, string, outbox.Event) error { return nil })}))
 	requireNoError(t, "materialize", crashed.materialize(t.Context(), testInstant))
 	claimed, err := crashed.claimReady(t.Context())
 	requireNoError(t, "claimReady", err)
@@ -430,12 +430,12 @@ func TestLeaseExpiryAfterCrashAbandonCausesReclaimAndRedeliveryInOrder(t *testin
 	c.Set(testInstant.Add(10 * time.Second))
 	recorder := &eventRecorder{}
 	receiver := NewLocalReceiver(st, c)
-	restarted := NewDispatcher(st, c, cfg, map[string]Sender{"local": SenderFunc(
+	restarted := NewDispatcher(st, c, cfg, testRegistry(t, map[string]Sender{"local": SenderFunc(
 		func(ctx context.Context, destination string, event outbox.Event) error {
 			requireNoError(t, "restarted receive", receiver.Receive(ctx, destination, event))
 			recorder.add(event)
 			return nil
-		})})
+		})}))
 	result, err := restarted.DispatchDue(t.Context())
 	requireNoError(t, "restarted dispatch", err)
 	requireEqual(t, "restarted acknowledged", result.Acknowledged, 2)
@@ -488,7 +488,7 @@ func TestRecoveryRequeueDeadLetteredEventLetsOrderKeyDrainInOrder(t *testing.T) 
 		mu.Unlock()
 		return sendUnlessFailing(event, shouldFail, recorder)
 	})
-	dispatcher := NewDispatcher(st, c, cfg, map[string]Sender{"local": sender})
+	dispatcher := NewDispatcher(st, c, cfg, testRegistry(t, map[string]Sender{"local": sender}))
 	result, err := dispatcher.DispatchDue(t.Context())
 	requireNoError(t, "dead-letter dispatch", err)
 	requireEqual(t, "dead-lettered count", result.DeadLettered, 1)
@@ -559,7 +559,7 @@ func TestIndependenceAcrossSubjectsAndDestinations(t *testing.T) {
 		betaRecorder.add(event)
 		return nil
 	})
-	dispatcher := NewDispatcher(st, c, cfg, map[string]Sender{"alpha": alphaSender, "beta": betaSender})
+	dispatcher := NewDispatcher(st, c, cfg, testRegistry(t, map[string]Sender{"alpha": alphaSender, "beta": betaSender}))
 	result, err := dispatcher.DispatchDue(t.Context())
 	requireNoError(t, "DispatchDue", err)
 	requireEqual(t, "dead lettered", result.DeadLettered, 1)
@@ -624,7 +624,7 @@ func TestConcurrentDispatchersDoNotClaimTwiceOrBreakOrdering(t *testing.T) {
 		mu.Unlock()
 		return nil
 	})
-	dispatcher := NewDispatcher(st, c, cfg, map[string]Sender{"local": sender})
+	dispatcher := NewDispatcher(st, c, cfg, testRegistry(t, map[string]Sender{"local": sender}))
 	runConcurrentDispatch(t, dispatcher)
 	mu.Lock()
 	got := append([]outbox.Event(nil), sent...)
@@ -720,9 +720,9 @@ func TestDuplicateDeliveryOfAppliedEventReturnsAckWithoutReapplicationAfterResta
 
 	// A fresh dispatcher and receiver instance delivers the already-applied id.
 	restartedReceiver := NewLocalReceiver(st, c)
-	dispatcher := NewDispatcher(st, c, testConfig(), map[string]Sender{
+	dispatcher := NewDispatcher(st, c, testConfig(), testRegistry(t, map[string]Sender{
 		"local": NewReceiverSender(restartedReceiver),
-	})
+	}))
 	result, err := dispatcher.DispatchDue(t.Context())
 	if err != nil || result.Acknowledged != 1 || result.Failed != 0 {
 		t.Fatalf("restarted dispatch result=%+v err=%v", result, err)
