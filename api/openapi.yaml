@@ -1218,6 +1218,46 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/customs-codes:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+    post:
+      operationId: post_api_v1_taxpayers_tin_customs_codes
+      tags: [Taxpayer]
+      summary: Link a separate customs trader code to a taxpayer
+      description: Links one separate empty customs trader code to an active taxpayer when the country pack enables separate customs codes. The active link is one-to-one in both directions. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant, maker]
+        ownership: owner_or_maker_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: The party owner, or a maker whose active office is in scope and matches the party's serving office. Other roles receive 403.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CustomsCodeLinkRequest' }
+            examples:
+              example: { $ref: '#/components/examples/CustomsCodeLinkRequestExample' }
+      responses:
+        '200':
+          description: Active customs trader code link
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomsCodeLink' }
+              examples:
+                example: { $ref: '#/components/examples/CustomsTraderLinkExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/taxpayers/{tin}/segmentation:
     parameters:
       - $ref: '#/components/parameters/TinPath'
@@ -5297,6 +5337,7 @@ components:
         pass_end: { type: string, format: date }
         review_indication: { type: string, enum: [standard, review_required] }
         successor_trader_id: { type: string }
+        customs_trader_id: { type: string }
     TimelineEntry:
       type: object
       required: [target, target_type, version, action, actor, office, recorded_at, outcome, changed_fields, channel, correlation_reference]
@@ -5528,6 +5569,25 @@ components:
           type: array
           minItems: 1
           items: { $ref: '#/components/schemas/TaxChoice' }
+    CustomsCodeLinkRequest:
+      type: object
+      required: [customs_code]
+      additionalProperties: false
+      properties:
+        customs_code: { type: string, description: Separate customs trader code configured by the country pack. }
+    CustomsCodeLink:
+      type: object
+      required: [reference, taxpayer, tin, customs_code, state, pack_version, revision, created_at]
+      additionalProperties: false
+      properties:
+        reference: { type: string }
+        taxpayer: { type: string }
+        tin: { type: string }
+        customs_code: { type: string }
+        state: { type: string, enum: [active] }
+        pack_version: { type: string }
+        revision: { type: integer }
+        created_at: { type: string, format: date-time }
     TaxpayerStatusProposalRequest:
       type: object
       required: [proposed_state, reason]
@@ -5861,6 +5921,19 @@ components:
         selections:
           - type: vat
             voluntary: true
+    CustomsCodeLinkRequestExample:
+      value:
+        customs_code: CC000001
+    CustomsTraderLinkExample:
+      value:
+        reference: customscode-example1234
+        taxpayer: taxpayer-example1234
+        tin: '000000012'
+        customs_code: CC000001
+        state: active
+        pack_version: EXAMPLE-1
+        revision: 1
+        created_at: '2026-12-15T12:00:00Z'
     ReviseRequestExample:
       value:
         revision: 1

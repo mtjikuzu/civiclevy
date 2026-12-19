@@ -23,6 +23,7 @@ type enquiryTarget struct {
 	pass           *TradingPass
 	viaPass        bool
 	traderID       string
+	customsCode    string
 	identifierKind string
 }
 
@@ -210,9 +211,13 @@ func (s *Service) resolveTINTarget(ctx context.Context, tx pgx.Tx, tin string) (
 	if err != nil {
 		return enquiryTarget{}, err
 	}
+	code, err := s.enquiryCustomsCode(ctx, tx, taxpayer.Reference)
+	if err != nil {
+		return enquiryTarget{}, err
+	}
 	return enquiryTarget{
 		party: partyInfo, taxpayer: &taxpayer, profile: profile, pass: pass,
-		traderID: taxpayer.TIN, identifierKind: enquiryIdentifierTIN,
+		traderID: taxpayer.TIN, customsCode: code, identifierKind: enquiryIdentifierTIN,
 	}, nil
 }
 
@@ -249,8 +254,21 @@ func (s *Service) resolvePassTarget(ctx context.Context, tx pgx.Tx, identifier s
 		target.taxpayer = &taxpayer
 		target.traderID = taxpayer.TIN
 		target.identifierKind = enquiryIdentifierTIN
+		code, err := s.enquiryCustomsCode(ctx, tx, taxpayer.Reference)
+		if err != nil {
+			return enquiryTarget{}, err
+		}
+		target.customsCode = code
 	}
 	return target, nil
+}
+
+func (s *Service) enquiryCustomsCode(ctx context.Context, tx pgx.Tx, taxpayer string) (string, error) {
+	if !s.pack.CustomsTraderCodesEnabled() {
+		return "", nil
+	}
+	code, _, err := loadActiveCustomsCode(ctx, tx, taxpayer)
+	return code, err
 }
 
 func loadEnquiryPartyDetails(ctx context.Context, db pgx.Tx, partyInfo partyRecord) (party.Profile, *TradingPass, error) {
@@ -426,6 +444,7 @@ func (s *Service) buildTraderEnquiry(recipient string, target enquiryTarget, gra
 		enquiryFieldIssuer:           s.enquiryIssuer(),
 		enquiryFieldEligibility:      outcome,
 		enquiryFieldReviewIndication: review,
+		enquiryFieldCustomsTraderID:  target.customsCode,
 	}
 	if target.pass != nil && target.pass.stateAt(now) == passLive {
 		values[enquiryFieldPassEnd] = target.pass.Ends

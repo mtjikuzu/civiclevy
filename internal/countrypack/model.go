@@ -171,6 +171,13 @@ type Pass struct {
 	ValidDays    int    `json:"validDays"`
 }
 
+// CustomsTraderCodes configures an optional separate domestic customs code
+// format. When disabled the permanent TIN remains the default Trader ID.
+type CustomsTraderCodes struct {
+	Enabled bool       `json:"enabled"`
+	Format  FormatSpec `json:"format,omitempty"`
+}
+
 // Scheduling holds the daily job and dormancy policy.
 type Scheduling struct {
 	DailyRunAt                  string `json:"dailyRunAt"`

@@ -52,6 +52,8 @@ type Pack struct {
 
 	Pass Pass `json:"pass"`
 
+	CustomsTraderCodes CustomsTraderCodes `json:"customsTraderCodes,omitempty"`
+
 	Scheduling Scheduling `json:"scheduling"`
 
 	Suspension Suspension `json:"suspension"`
@@ -178,6 +180,19 @@ type PublicChoices struct {
 // open. An absent or defaulted option is disabled.
 func (p *Pack) EmergencyContactChangesEnabled() bool {
 	return p != nil && p.EmergencyContactChanges.Enabled
+}
+
+// CustomsTraderCodesEnabled reports whether the pack enables separate customs
+// trader codes. An absent or disabled setting keeps the permanent TIN as the
+// default Trader ID.
+func (p *Pack) CustomsTraderCodesEnabled() bool {
+	return p != nil && p.CustomsTraderCodes.Enabled
+}
+
+// SeparateCustomsCodesEnabled reports whether separate customs trader codes
+// are enabled. It is an alias for CustomsTraderCodesEnabled.
+func (p *Pack) SeparateCustomsCodesEnabled() bool {
+	return p.CustomsTraderCodesEnabled()
 }
 
 // GrantEnabled reports whether the grant named by instrument is enabled. The

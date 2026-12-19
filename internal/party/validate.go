@@ -341,67 +341,11 @@ func validEvidenceToken(s string, spec countrypack.LengthSpec) bool {
 }
 
 func normalizeIdentifier(s string) (string, error) {
-	var b strings.Builder
-	for _, r := range s {
-		switch {
-		case r == ' ' || r == '-':
-		case r >= 'a' && r <= 'z':
-			b.WriteRune(r - 'a' + 'A')
-		case r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
-			b.WriteRune(r)
-		default:
-			return "", fmt.Errorf("invalid identifier character")
-		}
-	}
-	return b.String(), nil
+	return countrypack.NormalizeIdentifier(s)
 }
 
 func matchesFormat(format countrypack.FormatSpec, value string) bool {
-	pos := 0
-	for _, seg := range format.Segments {
-		next, ok := matchSegment(seg, value, pos)
-		if !ok {
-			return false
-		}
-		pos = next
-	}
-	return pos == len(value)
-}
-
-func matchSegment(seg countrypack.Segment, value string, pos int) (int, bool) {
-	switch seg.Kind {
-	case "literal":
-		if !strings.HasPrefix(value[pos:], seg.Literal) {
-			return 0, false
-		}
-		return pos + len(seg.Literal), true
-	case segmentDigits, segmentLetters, segmentAlnum:
-		end := pos + seg.Length
-		if end > len(value) {
-			return 0, false
-		}
-		for i := pos; i < end; i++ {
-			if !matchesCharKind(seg.Kind, value[i]) {
-				return 0, false
-			}
-		}
-		return end, true
-	default:
-		return 0, false
-	}
-}
-
-func matchesCharKind(kind string, c byte) bool {
-	switch kind {
-	case segmentDigits:
-		return isDigit(c)
-	case segmentLetters:
-		return isLetter(c)
-	case segmentAlnum:
-		return isLetter(c) || isDigit(c)
-	default:
-		return false
-	}
+	return format.Matches(value)
 }
 
 func isDigit(c byte) bool {

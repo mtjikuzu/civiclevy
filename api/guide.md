@@ -231,6 +231,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/taxpayer-status-requests/{request}/reject` | `post_api_v1_taxpayer_status_requests_request_reject` |
 | POST | `/api/v1/parent-status-requests/{request}/approve` | `post_api_v1_parent_status_requests_request_approve` |
 | POST | `/api/v1/parent-status-requests/{request}/reject` | `post_api_v1_parent_status_requests_request_reject` |
+| POST | `/api/v1/taxpayers/{tin}/customs-codes` | `post_api_v1_taxpayers_tin_customs_codes` |
 | POST | `/api/v1/taxpayers/{tin}/tax-types/{reference}/approve` | `post_api_v1_taxpayers_tin_tax_types_reference_approve` |
 | POST | `/api/v1/taxpayers/{tin}/tax-types/{reference}/reject` | `post_api_v1_taxpayers_tin_tax_types_reference_reject` |
 | POST | `/api/v1/taxpayers/{tin}/tax-types/{reference}/withdraw` | `post_api_v1_taxpayers_tin_tax_types_reference_withdraw` |
@@ -374,7 +375,13 @@ Operation families:
   `review_required` (and the constant `not_found`); restriction reasons include
   `expired_pass`, `pass_revoked`, `pass_converted`, `pass_not_started`,
   `pass_unusable`, `suspended_parent`, `parent_dormant`, `parent_inactive` and
-  `missing_customs_membership`.
+  `missing_customs_membership`. When the pack enables separate customs codes a
+  linked active customs trader code is returned as `customs_trader_id` beside
+  the TIN `trader_id`.
+- **Customs trader codes**: `POST /api/v1/taxpayers/{tin}/customs-codes` links
+  one separate customs trader code to an active taxpayer when the pack enables
+  separate customs codes. The active link is one-to-one in both directions;
+  the permanent TIN remains the default Trader ID otherwise.
 - **Audit**: `GET /api/v1/audit/timeline` is auditor-only, scoped to the
   auditor's active office, keyset-paginated (`limit` default 50, capped 200) and
   excludes access/refusal evidence. `GET /api/v1/audit/progress` is the

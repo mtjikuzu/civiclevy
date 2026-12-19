@@ -27,6 +27,7 @@ func (p *Pack) validate(now time.Time) error {
 		p.checkLegalFormRules,
 		p.checkSubtypes,
 		p.checkFormats,
+		p.checkCustomsTraderCodes,
 		p.checkTIN,
 		p.checkRanges,
 		p.checkThresholds,
@@ -350,6 +351,14 @@ func (p *Pack) checkFormats() error {
 	return nil
 }
 
+func (p *Pack) checkCustomsTraderCodes() error {
+	cfg := p.CustomsTraderCodes
+	if !cfg.Enabled && len(cfg.Format.Segments) == 0 {
+		return nil
+	}
+	return checkFormat("customsTraderCodes.format", cfg.Format, "")
+}
+
 func checkLengthSpec(setting string, spec LengthSpec) error {
 	if spec.MinLength <= 0 || spec.MaxLength <= 0 {
 		return invalid(setting, "impossible length range")
@@ -366,7 +375,7 @@ func checkFormat(setting string, format FormatSpec, requireKind string) error {
 	}
 	for _, seg := range format.Segments {
 		switch seg.Kind {
-		case "letters", "digits", "alnum":
+		case segmentKindLetters, segmentKindDigits, segmentKindAlnum:
 			if seg.Length <= 0 {
 				return invalid(setting, "inconsistent format")
 			}
@@ -694,6 +703,7 @@ var knownExchangeFields = map[string]bool{
 	"pass_end":                    true,
 	"review_indication":           true,
 	"successor_trader_id":         true,
+	"customs_trader_id":           true,
 	"event_reference":             true,
 	"review_reasons":              true,
 	"assessment_time":             true,

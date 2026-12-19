@@ -25,6 +25,7 @@ const (
 	enquiryFieldPassEnd          = "pass_end"
 	enquiryFieldReviewIndication = "review_indication"
 	enquiryFieldSuccessor        = "successor_trader_id"
+	enquiryFieldCustomsTraderID  = "customs_trader_id"
 )
 
 var enquiryCrosswalk = semanticCrosswalkTable{fields: map[string]string{
@@ -38,6 +39,7 @@ var enquiryCrosswalk = semanticCrosswalkTable{fields: map[string]string{
 	enquiryFieldPassEnd:          enquiryFieldPassEnd,
 	enquiryFieldReviewIndication: enquiryFieldReviewIndication,
 	enquiryFieldSuccessor:        enquiryFieldSuccessor,
+	enquiryFieldCustomsTraderID:  enquiryFieldCustomsTraderID,
 }}
 
 // project translates canonical values to exchange field names and drops any
