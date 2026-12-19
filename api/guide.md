@@ -286,6 +286,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/taxpayers/{tin}/enquiries/{recipient}` | `get_api_v1_taxpayers_tin_enquiries_recipient` |
 | GET | `/api/v1/taxpayers/{tin}/enquiry/{recipient}` | `get_api_v1_taxpayers_tin_enquiry_recipient` |
 | GET | `/api/v1/profile` | `get_api_v1_profile` |
+| POST | `/api/v1/migrations/preview` | `post_api_v1_migrations_preview` |
 
 Operation families:
 
@@ -381,6 +382,13 @@ Operation families:
   same-office staff.
 - **Profile**: `GET /api/v1/profile` reads the completed party owned by the
   signed-in principal ID.
+- **Migration preview**: `POST /api/v1/migrations/preview` dry-runs a migration
+  batch supplied as `application/json` (`rows` of row objects) or `text/csv`
+  with columns `row,tin,kind,issuer,document_kind,document_number,official_name`.
+  It reports passed and failed rows with row numbers and safe reasons for
+  missing required fields, malformed TINs, invalid identifiers, repeated
+  identifiers within the batch and conflicts with the register. No business
+  record is written.
 
 ## Walkthrough
 
