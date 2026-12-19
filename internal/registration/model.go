@@ -584,10 +584,12 @@ type ResolveRequest struct {
 
 // ApproveRequest asks a checker to approve a submitted revision.
 type ApproveRequest struct {
-	Revision                  *int    `json:"revision"`
-	Reason                    *string `json:"reason"`
-	BankConfirmationReference string  `json:"bank_confirmation_reference,omitempty"`
-	EffectiveDate             string  `json:"effective_date,omitempty"`
+	Revision                  *int     `json:"revision"`
+	Reason                    *string  `json:"reason"`
+	BankConfirmationReference string   `json:"bank_confirmation_reference,omitempty"`
+	EffectiveDate             string   `json:"effective_date,omitempty"`
+	EvidenceReferences        []string `json:"evidence_references,omitempty"`
+	EvidenceReference         string   `json:"evidence_reference,omitempty"`
 }
 
 // CheckRequest identifies the frozen application revision for a check gate.

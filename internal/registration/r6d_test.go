@@ -27,7 +27,7 @@ func approveIndividual(t *testing.T, s *testServer) Application {
 	draft := createDraft(t, s, tokenOwner, "individual", "full",
 		withAddress(individualWith("000000001", "Ada", "Lovelace"), "1 Main St"))
 	assertStatus(t, submitDraft(t, s, tokenOwner, draft.Reference, 1, ""), http.StatusOK)
-	rec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), approveBody(t, 1), "")
+	rec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), reviewApproveBody(t, 1), "")
 	assertStatus(t, rec, http.StatusOK)
 	return decodeApp(t, rec)
 }
@@ -41,6 +41,7 @@ func TestR6dAddressAmendmentKeepsApprovedAddressUntilIndependentCompletion(t *te
 	t.Parallel()
 	s := newTestServer(t)
 	approved := approveIndividual(t, s)
+	e2mForceReview(s)
 	if approved.Party == "" || approved.Taxpayer == nil {
 		t.Fatalf("approved application = %+v", approved)
 	}
@@ -85,14 +86,14 @@ func TestR6dAddressAmendmentKeepsApprovedAddressUntilIndependentCompletion(t *te
 		t.Fatalf("submitted amendment changed effective profile before approval: %+v", pending)
 	}
 
-	selfApprove := s.request(t, tokenOwner, http.MethodPost, approvePath(amendment.Reference), approveBody(t, 1), "")
+	selfApprove := s.request(t, tokenOwner, http.MethodPost, approvePath(amendment.Reference), reviewApproveBody(t, 1), "")
 	assertStatus(t, selfApprove, http.StatusForbidden)
 	stillPending := decodeView(t, s.request(t, tokenOwner, http.MethodGet, "/api/v1/profile", "", ""))
 	if stillPending.Revision != 1 || *stillPending.Profile.Addresses[0].FirstLine != "1 Main St" {
 		t.Fatalf("self completion changed profile: %+v", stillPending)
 	}
 
-	approveRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), approveBody(t, 1), "")
+	approveRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), reviewApproveBody(t, 1), "")
 	assertStatus(t, approveRec, http.StatusOK)
 	completed := decodeApp(t, approveRec)
 	if completed.State != StateCompleted || completed.Party != approved.Party || completed.Taxpayer == nil || completed.Taxpayer.TIN != tin {
@@ -155,6 +156,7 @@ func TestR6dCompetingAmendmentsFromSameRevisionConflict(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
 	approved := approveIndividual(t, s)
+	e2mForceReview(s)
 	tin := approved.Taxpayer.TIN
 
 	first := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "2 First Road"))
@@ -176,7 +178,7 @@ func TestR6dCompetingAmendmentsFromSameRevisionConflict(t *testing.T) {
 		t.Fatalf("second amendment state = %q, want draft", got)
 	}
 
-	firstApprove := s.request(t, tokenCheckerA, http.MethodPost, approvePath(first.Reference), approveBody(t, 1), "")
+	firstApprove := s.request(t, tokenCheckerA, http.MethodPost, approvePath(first.Reference), reviewApproveBody(t, 1), "")
 	assertStatus(t, firstApprove, http.StatusOK)
 	if got := scalarInt(t, s.store, `SELECT revision FROM party WHERE reference = $1`, approved.Party); got != 2 {
 		t.Fatalf("party revision after first completion = %d, want 2", got)
@@ -307,6 +309,7 @@ func TestR6dAllowedEconomicAndContactAmendmentsKeepTINAndTrackCurrentRevision(t 
 	t.Parallel()
 	s := newTestServer(t)
 	approved := approveIndividual(t, s)
+	e2mForceReview(s)
 	tin := approved.Taxpayer.TIN
 
 	first := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "2 Economic Road"))
@@ -324,7 +327,7 @@ func TestR6dAllowedEconomicAndContactAmendmentsKeepTINAndTrackCurrentRevision(t 
 		t.Fatalf("revised amendment = %+v", app)
 	}
 	assertStatus(t, submitDraft(t, s, tokenOwner, first.Reference, 2, ""), http.StatusOK)
-	approveRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(first.Reference), approveBody(t, 2), "")
+	approveRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(first.Reference), reviewApproveBody(t, 2), "")
 	assertStatus(t, approveRec, http.StatusOK)
 	completed := decodeApp(t, approveRec)
 	if completed.Taxpayer == nil || completed.Taxpayer.TIN != tin {
@@ -347,7 +350,7 @@ func TestR6dAllowedEconomicAndContactAmendmentsKeepTINAndTrackCurrentRevision(t 
 		t.Fatalf("second proposal prior revision = %d, want 2", second.PriorPartyRevision)
 	}
 	assertStatus(t, submitDraft(t, s, tokenOwner, second.Reference, 1, ""), http.StatusOK)
-	secondApprove := s.request(t, tokenCheckerA, http.MethodPost, approvePath(second.Reference), approveBody(t, 1), "")
+	secondApprove := s.request(t, tokenCheckerA, http.MethodPost, approvePath(second.Reference), reviewApproveBody(t, 1), "")
 	assertStatus(t, secondApprove, http.StatusOK)
 	finalView := decodeView(t, s.request(t, tokenOwner, http.MethodGet, "/api/v1/profile", "", ""))
 	if finalView.Revision != 3 || *finalView.Profile.Addresses[0].FirstLine != "3 Later Road" || finalView.Taxpayer.TIN != tin {
@@ -359,6 +362,7 @@ func TestR6dAmendmentRejectionWithdrawalAndMissingProfilePaths(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
 	approved := approveIndividual(t, s)
+	e2mForceReview(s)
 
 	rejectedDraft := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "2 Reject Road"))
 	assertStatus(t, submitDraft(t, s, tokenOwner, rejectedDraft.Reference, 1, ""), http.StatusOK)
@@ -371,7 +375,7 @@ func TestR6dAmendmentRejectionWithdrawalAndMissingProfilePaths(t *testing.T) {
 	assertStatus(t, s.request(t, tokenOwner, http.MethodPost, revisePath(rejectedDraft.Reference),
 		mustJSON(t, map[string]any{"revision": 1, "reason": "use corrected address", "profile": withAddress(individualWith("000000001", "Ada", "Lovelace"), "4 Corrected Road")}), ""), http.StatusOK)
 	assertStatus(t, submitDraft(t, s, tokenOwner, rejectedDraft.Reference, 2, ""), http.StatusOK)
-	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(rejectedDraft.Reference), approveBody(t, 2), ""), http.StatusOK)
+	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(rejectedDraft.Reference), reviewApproveBody(t, 2), ""), http.StatusOK)
 
 	withdrawDraft := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "5 Withdraw Road"))
 	assertStatus(t, submitDraft(t, s, tokenOwner, withdrawDraft.Reference, 1, ""), http.StatusOK)
@@ -403,5 +407,5 @@ func TestR6dAmendmentRejectionWithdrawalAndMissingProfilePaths(t *testing.T) {
 	if _, err := s.store.Exec(t.Context(), `UPDATE party_application SET party_ref = 'party-absent' WHERE reference = $1`, missingPartyDraft.Reference); err != nil {
 		t.Fatalf("point submitted amendment at missing party: %v", err)
 	}
-	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(missingPartyDraft.Reference), approveBody(t, 1), ""), http.StatusConflict)
+	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(missingPartyDraft.Reference), reviewApproveBody(t, 1), ""), http.StatusConflict)
 }

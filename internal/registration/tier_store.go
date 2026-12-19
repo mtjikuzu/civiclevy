@@ -33,17 +33,22 @@ func insertTierRoute(ctx context.Context, db store.DBTX, app Application, route 
 	if route.EvidenceReferences == nil {
 		route.EvidenceReferences = []string{}
 	}
+	if route.ReviewEvidence == nil {
+		route.ReviewEvidence = []string{}
+	}
 	_, err = db.Exec(ctx,
 		`INSERT INTO amendment_tier_route
 		 (reference, application, application_revision, party, tier, rule,
 		  driver_fields, field_tiers, pack_version, one_time_verified,
 		  registry_check_outcome, step_up_reference, evidence_references,
-		  bank_details_changed, refunds_held, routed_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+		  bank_details_changed, refunds_held, routed_at,
+		  clearance_source, cleared_at, cleared_by, reviewer, review_evidence_references)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)`,
 		route.Reference, app.Reference, app.Revision, app.Party, route.Tier, route.Rule,
 		route.DriverFields, fieldTiers, route.PackVersion, route.OneTimeVerified,
 		route.RegistryCheckOutcome, route.StepUpReference, route.EvidenceReferences,
 		route.BankDetailsChanged, route.RefundsHeld, route.RoutedAt,
+		route.ClearanceSource, route.ClearedAt, route.ClearedBy, route.Reviewer, route.ReviewEvidence,
 	)
 	if err != nil {
 		return fmt.Errorf("insert amendment tier route: %w", err)
@@ -57,7 +62,8 @@ func loadTierRoute(ctx context.Context, db store.DBTX, application string, revis
 	err := db.QueryRow(ctx,
 		`SELECT reference, tier, rule, driver_fields, field_tiers, pack_version,
 		        one_time_verified, registry_check_outcome, step_up_reference,
-		        evidence_references, bank_details_changed, refunds_held, routed_at
+		        evidence_references, bank_details_changed, refunds_held, routed_at,
+		        clearance_source, cleared_at, cleared_by, reviewer, review_evidence_references
 		 FROM amendment_tier_route
 		 WHERE application = $1 AND application_revision = $2`,
 		application, revision,
@@ -66,6 +72,7 @@ func loadTierRoute(ctx context.Context, db store.DBTX, application string, revis
 		&route.PackVersion, &route.OneTimeVerified, &route.RegistryCheckOutcome,
 		&route.StepUpReference, &route.EvidenceReferences, &route.BankDetailsChanged,
 		&route.RefundsHeld, &route.RoutedAt,
+		&route.ClearanceSource, &route.ClearedAt, &route.ClearedBy, &route.Reviewer, &route.ReviewEvidence,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return TierRouting{}, false, nil
@@ -85,7 +92,30 @@ func loadTierRoute(ctx context.Context, db store.DBTX, application string, revis
 	if route.FieldTiers == nil {
 		route.FieldTiers = map[string]int{}
 	}
+	if route.ReviewEvidence == nil {
+		route.ReviewEvidence = []string{}
+	}
 	return route, true, nil
+}
+
+func markTierRouteCleared(ctx context.Context, db store.DBTX, app Application, source, actor, reviewer string,
+	evidence []string, now time.Time) (bool, error) {
+	if evidence == nil {
+		evidence = []string{}
+	}
+	tag, err := db.Exec(ctx,
+		`UPDATE amendment_tier_route
+		 SET clearance_source = $3, cleared_at = $4, cleared_by = $5,
+		     reviewer = $6, review_evidence_references = $7,
+		     evidence_references = CASE WHEN $3 = 'independent_review' THEN $7 ELSE evidence_references END
+		 WHERE application = $1 AND application_revision = $2
+		   AND clearance_source = '' AND cleared_at IS NULL`,
+		app.Reference, app.Revision, source, now, actor, reviewer, evidence,
+	)
+	if err != nil {
+		return false, fmt.Errorf("mark amendment tier route cleared: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
 }
 
 func insertContactAlert(ctx context.Context, db store.DBTX, alert ContactAlert) error {

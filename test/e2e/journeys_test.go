@@ -319,6 +319,7 @@ func (s *suiteSession) journeyR6(ctx context.Context) error {
 	amended := validOrganisationProfile()
 	amended["contact"] = map[string]any{"email": "amended@example.test", "phone": "+12345678"}
 	amended["annual_turnover"] = "10000000.00"
+	amended["financial_year_end"] = "12-31"
 	body, err := draftBody("organisation", "profile_amendment", amended)
 	if err != nil {
 		return err
@@ -338,7 +339,10 @@ func (s *suiteSession) journeyR6(ctx context.Context) error {
 		draft.PriorPartyRevision == 1, "amendment draft = %+v", draft); err != nil {
 		return err
 	}
-	submitBody, err := encodeBody(map[string]any{"revision": 1})
+	submitBody, err := encodeBody(map[string]any{
+		"revision": 1, "step_up_proof": "step-up-proof-123",
+		"evidence_references": []string{"COMPANY12345"},
+	})
 	if err != nil {
 		return err
 	}
@@ -372,6 +376,7 @@ func (s *suiteSession) journeyR6(ctx context.Context) error {
 	corrected := validOrganisationProfile()
 	corrected["contact"] = map[string]any{"email": "amended@example.test", "phone": "+12345679"}
 	corrected["annual_turnover"] = "10000000.00"
+	corrected["financial_year_end"] = "12-31"
 	reviseBody, err := encodeBody(map[string]any{
 		"revision": 1, "reason": "corrected contact", "profile": corrected,
 	})
@@ -394,7 +399,10 @@ func (s *suiteSession) journeyR6(ctx context.Context) error {
 		"revised amendment = %+v", revisedApp); err != nil {
 		return err
 	}
-	resubmitBody, err := encodeBody(map[string]any{"revision": 2})
+	resubmitBody, err := encodeBody(map[string]any{
+		"revision": 2, "step_up_proof": "step-up-proof-123",
+		"evidence_references": []string{"COMPANY12345"},
+	})
 	if err != nil {
 		return err
 	}

@@ -68,7 +68,7 @@ func e2bApproveProfile(t *testing.T, s *testServer, profile map[string]any) Appl
 	t.Helper()
 	draft := createDraft(t, s, tokenOwner, "individual", "full", profile)
 	assertStatus(t, submitDraft(t, s, tokenOwner, draft.Reference, 1, ""), http.StatusOK)
-	rec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), approveBody(t, 1), "")
+	rec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), reviewApproveBody(t, 1), "")
 	assertStatus(t, rec, http.StatusOK)
 	return decodeApp(t, rec)
 }
@@ -229,7 +229,7 @@ func TestE2bCase2HistoricalDifferencesSurviveLaterRevisions(t *testing.T) {
 
 	fifth := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "5 Approval Road"))
 	assertStatus(t, submitDraft(t, s, tokenOwner, fifth.Reference, 1, ""), http.StatusOK)
-	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(fifth.Reference), approveBody(t, 1), ""), http.StatusOK)
+	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(fifth.Reference), reviewApproveBody(t, 1), ""), http.StatusOK)
 	if got := scalarInt(t, s.store, `SELECT revision FROM party WHERE reference = $1`, approved.Party); got != 5 {
 		t.Fatalf("party revision after fifth amendment = %d, want 5", got)
 	}
@@ -260,7 +260,7 @@ func TestE2bCase2HistoricalDifferencesSurviveLaterRevisions(t *testing.T) {
 
 	sixth := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "6 Later Road"))
 	assertStatus(t, submitDraft(t, s, tokenOwner, sixth.Reference, 1, ""), http.StatusOK)
-	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(sixth.Reference), approveBody(t, 1), ""), http.StatusOK)
+	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(sixth.Reference), reviewApproveBody(t, 1), ""), http.StatusOK)
 	if got := scalarInt(t, s.store, `SELECT revision FROM party WHERE reference = $1`, approved.Party); got != 6 {
 		t.Fatalf("party revision after sixth amendment = %d, want 6", got)
 	}
@@ -621,10 +621,11 @@ func TestE2bApprovalLinkageDoesNotDisturbEarlierLink(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
 	approved := approveIndividual(t, s)
+	e2mForceReview(s)
 
 	first := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "2 First Link Road"))
 	assertStatus(t, submitDraft(t, s, tokenOwner, first.Reference, 1, ""), http.StatusOK)
-	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(first.Reference), approveBody(t, 1), ""), http.StatusOK)
+	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(first.Reference), reviewApproveBody(t, 1), ""), http.StatusOK)
 	firstChangeSet := scalarString(t, s.store,
 		`SELECT reference FROM profile_change_set WHERE application = $1`, first.Reference)
 	firstHistory := scalarString(t, s.store,
@@ -637,7 +638,7 @@ func TestE2bApprovalLinkageDoesNotDisturbEarlierLink(t *testing.T) {
 
 	second := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "3 Second Link Road"))
 	assertStatus(t, submitDraft(t, s, tokenOwner, second.Reference, 1, ""), http.StatusOK)
-	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(second.Reference), approveBody(t, 1), ""), http.StatusOK)
+	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(second.Reference), reviewApproveBody(t, 1), ""), http.StatusOK)
 	secondChangeSet := scalarString(t, s.store,
 		`SELECT reference FROM profile_change_set WHERE application = $1`, second.Reference)
 	secondHistory := scalarString(t, s.store,

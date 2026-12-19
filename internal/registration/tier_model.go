@@ -32,6 +32,21 @@ const (
 	refundStatePending = "pending"
 	refundHoldReason   = "tier3_bank_amendment_pending"
 
+	// ClearanceSourceAutomatedMatch records that a definitive automated check
+	// cleared a Tier 2 change without human approval.
+	ClearanceSourceAutomatedMatch = "automated_match"
+	// ClearanceSourceIndependentReview records an independent reviewer decision
+	// backed by documentary evidence after a non-definitive automated check.
+	ClearanceSourceIndependentReview = "independent_review"
+	// ActionTierCleared is the append-only history action for the Tier 2
+	// clearance decision that applied the profile change.
+	ActionTierCleared           = "amendment_tier_cleared"
+	actionCheckPassed           = "cleared by automated match"
+	automatedMatchActor         = domain.PrincipalID("system:automated_match")
+	evidenceReferencesPointer   = "/evidence_references"
+	missingReviewEvidenceDetail = "documentary evidence is required for independent review"
+	blankReviewEvidenceDetail   = "evidence references must not be blank"
+
 	// DefaultOneTimeCode is the fixed local stub code accepted for Tier 1
 	// self-service verification. Live authentication is out of scope.
 	DefaultOneTimeCode = "123456"
@@ -53,6 +68,11 @@ type TierRouting struct {
 	BankDetailsChanged   bool           `json:"bank_details_changed"`
 	RefundsHeld          int            `json:"refunds_held"`
 	RoutedAt             time.Time      `json:"routed_at"`
+	ClearanceSource      string         `json:"clearance_source"`
+	ClearedAt            *time.Time     `json:"cleared_at"`
+	ClearedBy            string         `json:"cleared_by"`
+	Reviewer             string         `json:"reviewer"`
+	ReviewEvidence       []string       `json:"review_evidence_references"`
 }
 
 // ContactAlert is one out-of-band notice sent to an old or new contact value.

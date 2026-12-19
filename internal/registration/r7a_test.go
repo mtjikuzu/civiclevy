@@ -48,7 +48,7 @@ func approveBusiness(t *testing.T, s *testServer, number, given, family, turnove
 	profile["annual_turnover"] = turnover
 	draft := createDraftWithSelections(t, s, profile, selections)
 	assertStatus(t, submitDraft(t, s, tokenOwner, draft.Reference, 1, ""), http.StatusOK)
-	approveRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), approveBody(t, 1), "")
+	approveRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), reviewApproveBody(t, 1), "")
 	assertStatus(t, approveRec, http.StatusOK)
 	app := decodeApp(t, approveRec)
 	if app.State != StateCompleted || app.Taxpayer == nil || app.Party == "" {
@@ -282,7 +282,7 @@ func TestR7aPayeCustomsAndResidentWithoutBusiness(t *testing.T) {
 		t.Fatalf("stored resident income evaluation = %+v", got)
 	}
 	assertStatus(t, submitDraft(t, s, tokenOwner, incomeDraft.Reference, 1, ""), http.StatusOK)
-	approveRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(incomeDraft.Reference), approveBody(t, 1), "")
+	approveRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(incomeDraft.Reference), reviewApproveBody(t, 1), "")
 	assertStatus(t, approveRec, http.StatusOK)
 	approved := decodeApp(t, approveRec)
 	laterRec := s.request(t, tokenOwner, http.MethodPost, "/api/v1/taxpayers/"+approved.Taxpayer.TIN+"/tax-types/evaluate",
@@ -298,6 +298,7 @@ func TestR7aPayeCustomsAndResidentWithoutBusiness(t *testing.T) {
 func TestR7aAmendmentRechecksAffectedRegistrations(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
+	e2mForceReview(s)
 	selections := []any{
 		map[string]any{"type": "vat", "voluntary": true},
 		map[string]any{"type": "paye"},
@@ -411,7 +412,7 @@ func TestR7aAmendmentRechecksAffectedRegistrations(t *testing.T) {
 		 WHERE application = $1 AND revision = 1`, approveDraftApp.Reference); err != nil {
 		t.Fatalf("tamper amendment profile for approval: %v", err)
 	}
-	approveRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(approveDraftApp.Reference), approveBody(t, 1), "")
+	approveRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(approveDraftApp.Reference), reviewApproveBody(t, 1), "")
 	assertStatus(t, approveRec, http.StatusUnprocessableEntity)
 	if issue, ok := findIssue(decodeProblem(t, approveRec).Errors, "/profile"); !ok || issue.Reason != "invalidates_registration" {
 		t.Fatalf("approve invalidating amendment errors = %+v", decodeProblem(t, approveRec).Errors)

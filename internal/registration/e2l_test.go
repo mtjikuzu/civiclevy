@@ -20,7 +20,7 @@ func e2lAmendmentProposal() map[string]any {
 
 func e2lApproveWithMetadata(t *testing.T, s *testServer, reference, reason string) *httptest.ResponseRecorder {
 	t.Helper()
-	body := mustJSON(t, map[string]any{"revision": 1, "reason": reason})
+	body := mustJSON(t, map[string]any{"revision": 1, "reason": reason, "evidence_references": []string{e2mReviewEvidence}})
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, approvePath(reference), strings.NewReader(body))
 	req.RemoteAddr = ""
 	req.Header.Set(auth.SyntheticPrincipalHeader, tokenCheckerA)
@@ -34,6 +34,7 @@ func TestE2lApprovalThreeFieldsAudited(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
 	approved := e2bApproveProfile(t, s, e2bRichProfile())
+	e2mForceReview(s)
 	amendment := createAmendment(t, s, e2lAmendmentProposal())
 	assertStatus(t, submitDraft(t, s, tokenOwner, amendment.Reference, 1, ""), http.StatusOK)
 
@@ -95,12 +96,13 @@ func TestE2lFailedApprovalRollsBack(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
 	approved := e2bApproveProfile(t, s, e2bRichProfile())
+	e2mForceReview(s)
 	amendment := createAmendment(t, s, e2lAmendmentProposal())
 	assertStatus(t, submitDraft(t, s, tokenOwner, amendment.Reference, 1, ""), http.StatusOK)
 
 	installTriggerFailure(t, s.store, "fail_e2l_profile_interval_history", ActionProfileIntervalRecorded)
 	rec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference),
-		actionBody(t, 1, "forced rollback"), "")
+		mustJSON(t, map[string]any{"revision": 1, "reason": "forced rollback", "evidence_references": []string{e2mReviewEvidence}}), "")
 	assertStatus(t, rec, http.StatusInternalServerError)
 
 	entries, err := audit.ReadMutationAudit(t.Context(), s.store, approved.Party)

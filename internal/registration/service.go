@@ -956,7 +956,11 @@ func (s *Service) submitAmendmentInSavepoint(ctx context.Context, tx pgx.Tx, act
 	if err != nil {
 		return result{}, err
 	}
-	return s.maybeAutoCommitTierOne(ctx, tx, actor, requestID, res, now, storedState)
+	res, err = s.maybeAutoCommitTierOne(ctx, tx, actor, requestID, res, now, storedState)
+	if err != nil {
+		return result{}, err
+	}
+	return s.maybeAutoClearTierTwo(ctx, tx, actor, requestID, res, now, storedState)
 }
 
 func (s *Service) maybeAutoCommitTierOne(ctx context.Context, tx pgx.Tx, actor auth.Principal,
@@ -1566,31 +1570,75 @@ func (s *Service) Approve(ctx context.Context, actor auth.Principal, requestID, 
 	})
 }
 
+type approvalPreparation struct {
+	reason         string
+	effectiveDate  string
+	tierTwoReview  bool
+	reviewEvidence []string
+}
+
+func (s *Service) prepareApproval(ctx context.Context, tx pgx.Tx, actor auth.Principal, app Application,
+	req ApproveRequest, now time.Time) (approvalPreparation, error) {
+	revision, reason, effectiveDate, err := parseApproveRequest(req)
+	if err != nil {
+		return approvalPreparation{}, refuse(app.Reference, app.Office, err)
+	}
+	if revision != app.Revision {
+		return approvalPreparation{}, refuse(app.Reference, app.Office, ErrStaleRevision)
+	}
+	tierTwoReview, reviewEvidence, err := s.authorizeTierTwoApproval(ctx, tx, actor, app, req)
+	if err != nil {
+		return approvalPreparation{}, err
+	}
+	if app.PackVersion != s.pack.Edition {
+		return approvalPreparation{}, refuse(app.Reference, app.Office, domain.NewError(domain.CodeConflict, "pack edition is no longer effective"))
+	}
+	if err := s.validateApprovalPurpose(ctx, tx, app, now); err != nil {
+		return approvalPreparation{}, err
+	}
+	if app.Purpose == PurposeProfileAmendment {
+		if err := s.precheckAmendmentAuthority(ctx, tx, app, req.BankConfirmationReference); err != nil {
+			return approvalPreparation{}, err
+		}
+	}
+	return approvalPreparation{
+		reason: reason, effectiveDate: effectiveDate,
+		tierTwoReview: tierTwoReview, reviewEvidence: reviewEvidence,
+	}, nil
+}
+
+func (s *Service) authorizeTierTwoApproval(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	app Application, req ApproveRequest) (bool, []string, error) {
+	route, found, err := loadApprovalTierRoute(ctx, tx, app)
+	if err != nil {
+		return false, nil, err
+	}
+	tierTwoReview := found && route.Tier == countrypack.ChangeTierMedium &&
+		route.RegistryCheckOutcome != CheckOutcomePassed && route.ClearanceSource == ""
+	if app.State != StateSubmitted && (app.State != StateHeld || !tierTwoReview) {
+		return false, nil, refuse(app.Reference, app.Office, ErrStateConflict)
+	}
+	if !tierTwoReview {
+		return false, nil, nil
+	}
+	if err := s.requireIndependentApproval(ctx, tx, app, actor.ID); err != nil {
+		return false, nil, err
+	}
+	evidence, err := parseTierTwoReviewEvidence(req)
+	if err != nil {
+		return false, nil, refuse(app.Reference, app.Office, err)
+	}
+	return true, evidence, nil
+}
+
 func (s *Service) approveCore(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID, reference string, req ApproveRequest, now time.Time) (result, error) {
 	app, _, err := s.loadForChecker(ctx, tx, actor, reference)
 	if err != nil {
 		return result{}, err
 	}
-	revision, reason, effectiveDate, err := parseApproveRequest(req)
+	preparation, err := s.prepareApproval(ctx, tx, actor, app, req, now)
 	if err != nil {
-		return result{}, refuse(app.Reference, app.Office, err)
-	}
-	if revision != app.Revision {
-		return result{}, refuse(app.Reference, app.Office, ErrStaleRevision)
-	}
-	if app.State != StateSubmitted {
-		return result{}, refuse(app.Reference, app.Office, ErrStateConflict)
-	}
-	if app.PackVersion != s.pack.Edition {
-		return result{}, refuse(app.Reference, app.Office, domain.NewError(domain.CodeConflict, "pack edition is no longer effective"))
-	}
-	if err := s.validateApprovalPurpose(ctx, tx, app, now); err != nil {
 		return result{}, err
-	}
-	if app.Purpose == PurposeProfileAmendment {
-		if err := s.precheckAmendmentAuthority(ctx, tx, app, req.BankConfirmationReference); err != nil {
-			return result{}, err
-		}
 	}
 	subject, err := subjectFromProfile(app.Kind, app.Profile)
 	if err != nil {
@@ -1618,10 +1666,27 @@ func (s *Service) approveCore(ctx context.Context, tx pgx.Tx, actor auth.Princip
 	if len(holds) > 0 {
 		return s.holdApproval(ctx, tx, app, holds, actor.ID, now, requestID)
 	}
-	return s.completeApprovalWithConfirmation(ctx, tx, app, completionContext{
-		actor: actor.ID, reason: reason, now: now, requestID: requestID,
-		confirmation: req.BankConfirmationReference, effectiveDate: effectiveDate,
-	})
+	completion := completionContext{
+		actor: actor.ID, reason: preparation.reason, now: now, requestID: requestID,
+		confirmation: req.BankConfirmationReference, effectiveDate: preparation.effectiveDate,
+		storedState: app.State,
+	}
+	if preparation.tierTwoReview {
+		completion.clearanceSource = ClearanceSourceIndependentReview
+		completion.reviewer = string(actor.ID)
+		completion.reviewEvidence = preparation.reviewEvidence
+		if strings.TrimSpace(completion.reason) == "" {
+			completion.reason = "cleared by independent review with documentary evidence"
+		}
+	}
+	return s.completeApprovalWithConfirmation(ctx, tx, app, completion)
+}
+
+func loadApprovalTierRoute(ctx context.Context, tx pgx.Tx, app Application) (TierRouting, bool, error) {
+	if app.Purpose != PurposeProfileAmendment {
+		return TierRouting{}, false, nil
+	}
+	return loadTierRoute(ctx, tx, app.Reference, app.Revision)
 }
 
 func (s *Service) validateApprovalPurpose(ctx context.Context, tx pgx.Tx, app Application, now time.Time) error {
@@ -1764,13 +1829,16 @@ func (s *Service) carryOnboardingTypeRequests(ctx context.Context, tx pgx.Tx, ap
 }
 
 type completionContext struct {
-	actor         domain.PrincipalID
-	reason        string
-	now           time.Time
-	requestID     string
-	confirmation  string
-	storedState   string
-	effectiveDate string
+	actor           domain.PrincipalID
+	reason          string
+	now             time.Time
+	requestID       string
+	confirmation    string
+	storedState     string
+	effectiveDate   string
+	clearanceSource string
+	reviewer        string
+	reviewEvidence  []string
 }
 
 func (s *Service) completeApproval(ctx context.Context, tx pgx.Tx, app Application, actor domain.PrincipalID, reason string, now time.Time, requestID string) (result, error) {
@@ -1800,7 +1868,7 @@ func (s *Service) completeApprovalWithConfirmation(ctx context.Context, tx pgx.T
 		return result{}, err
 	}
 	app.TaxpayerRef = taxpayer.Reference
-	if err := s.finishApproval(ctx, tx, &app, actor, reason, now, requestID, StateSubmitted); err != nil {
+	if err := s.finishApproval(ctx, tx, &app, actor, reason, now, requestID, StateSubmitted, nil); err != nil {
 		return result{}, err
 	}
 	risk, err := s.persistFinalRisk(ctx, tx, app, app.Party, app.PriorPartyRevision+1, actor, now, requestID)
@@ -1855,14 +1923,19 @@ func (s *Service) createIdentity(ctx context.Context, tx pgx.Tx, app *Applicatio
 	return taxpayer, err
 }
 
-func (s *Service) finishApproval(ctx context.Context, tx pgx.Tx, app *Application, actor domain.PrincipalID, reason string, now time.Time, requestID, storedState string) error {
+func (s *Service) finishApproval(ctx context.Context, tx pgx.Tx, app *Application, actor domain.PrincipalID, reason string, now time.Time, requestID, storedState string, metadata map[string]any) error {
 	if storedState == "" {
 		storedState = StateSubmitted
+	}
+	previous := storedState
+	approvalChannel := channelStaff
+	if actor == automatedMatchActor {
+		approvalChannel = channelService
 	}
 	if err := s.recordDecision(ctx, tx, *app, DecisionApproved, actor, reason, app.PackVersion, now); err != nil {
 		return err
 	}
-	if err := s.writeHistory(ctx, tx, app.Reference, app.Revision, ActionApproved, actor, app.Office, StateSubmitted, StateApproved, []string{fieldState}, reason, purposeDecision, channelStaff, requestID); err != nil {
+	if err := s.writeHistoryMetadata(ctx, tx, app.Reference, app.Revision, ActionApproved, actor, app.Office, previous, StateApproved, []string{fieldState}, reason, purposeDecision, approvalChannel, requestID, metadata); err != nil {
 		return err
 	}
 	completed, err := completeApplication(ctx, tx, app.Reference, app.Revision, storedState, app.Party, app.TaxpayerRef, now)
@@ -1937,7 +2010,7 @@ type amendmentCommit struct {
 }
 
 func (s *Service) prepareAmendmentCommit(ctx context.Context, tx pgx.Tx, app Application,
-	actor domain.PrincipalID, now time.Time, confirmation string) (amendmentCommit, error) {
+	completion completionContext) (amendmentCommit, error) {
 	target, taxpayer, err := s.lockAmendmentTarget(ctx, tx, app)
 	if err != nil {
 		return amendmentCommit{}, err
@@ -1949,23 +2022,33 @@ func (s *Service) prepareAmendmentCommit(ctx context.Context, tx pgx.Tx, app App
 	if !found {
 		return amendmentCommit{}, fmt.Errorf("party profile missing for %s revision %d", target.Reference, target.Revision)
 	}
-	route, err := s.enforceAmendmentTierGate(ctx, tx, app, actor, now)
+	route, err := s.enforceAmendmentTierGate(ctx, tx, app, completion)
 	if err != nil {
 		return amendmentCommit{}, err
 	}
 	if err := s.enforceWalkInApproval(ctx, tx, app, route); err != nil {
 		return amendmentCommit{}, err
 	}
-	shared, err := s.prepareSharedBankCommit(ctx, tx, app, route.BankDetailsChanged, confirmation, now)
+	shared, err := s.prepareSharedBankCommit(ctx, tx, app, route.BankDetailsChanged, completion.confirmation, completion.now)
 	if err != nil {
 		return amendmentCommit{}, err
 	}
 	if route.Tier == countrypack.ChangeTierHigh && route.BankDetailsChanged {
-		if _, err := flagPendingRefundsForHold(ctx, tx, taxpayer.Reference, now); err != nil {
+		if _, err := flagPendingRefundsForHold(ctx, tx, taxpayer.Reference, completion.now); err != nil {
 			return amendmentCommit{}, err
 		}
 	}
 	return amendmentCommit{target: target, taxpayer: taxpayer, priorProfile: priorProfile, route: route, shared: shared}, nil
+}
+
+func (s *Service) finishTierApproval(ctx context.Context, tx pgx.Tx, app *Application,
+	route TierRouting, completion completionContext) error {
+	clearanceMetadata := tierClearanceMetadata(*app, route, completion)
+	if err := s.finishApproval(ctx, tx, app, completion.actor, completion.reason, completion.now,
+		completion.requestID, completion.storedState, clearanceMetadata); err != nil {
+		return err
+	}
+	return s.writeTierClearanceHistory(ctx, tx, *app, route, completion)
 }
 
 func (s *Service) completeAmendment(ctx context.Context, tx pgx.Tx, app Application, actor domain.PrincipalID, reason string, now time.Time, requestID string) (result, error) {
@@ -1982,7 +2065,7 @@ func (s *Service) completeAmendmentFromState(ctx context.Context, tx pgx.Tx, app
 func (s *Service) completeAmendmentWithConfirmation(ctx context.Context, tx pgx.Tx, app Application,
 	completion completionContext) (result, error) {
 	actor, reason, now, requestID := completion.actor, completion.reason, completion.now, completion.requestID
-	commit, err := s.prepareAmendmentCommit(ctx, tx, app, actor, now, completion.confirmation)
+	commit, err := s.prepareAmendmentCommit(ctx, tx, app, completion)
 	if err != nil {
 		return result{}, err
 	}
@@ -2007,7 +2090,7 @@ func (s *Service) completeAmendmentWithConfirmation(ctx context.Context, tx pgx.
 	if err := s.queueApprovedFollowUps(ctx, tx, app, target, taxpayer, priorProfile, actor, requestID, now); err != nil {
 		return result{}, err
 	}
-	if err := s.finishApproval(ctx, tx, &app, actor, reason, now, requestID, completion.storedState); err != nil {
+	if err := s.finishTierApproval(ctx, tx, &app, commit.route, completion); err != nil {
 		return result{}, err
 	}
 	if err := s.writeProfileAmendmentHistory(ctx, tx, amendmentHistoryRecord{

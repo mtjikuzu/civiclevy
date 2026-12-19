@@ -38,7 +38,7 @@ func approveNewProfile(t *testing.T, s *testServer, kind string, profile map[str
 	t.Helper()
 	draft := createDraft(t, s, tokenOwner, kind, "full", profile)
 	assertStatus(t, submitDraft(t, s, tokenOwner, draft.Reference, 1, ""), http.StatusOK)
-	rec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), approveBody(t, 1), "")
+	rec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), reviewApproveBody(t, 1), "")
 	assertStatus(t, rec, http.StatusOK)
 	return decodeApp(t, rec)
 }
@@ -53,7 +53,7 @@ func approveLightProfile(t *testing.T, s *testServer, kind string, profile map[s
 		pending.RiskPreview.Band != countrypack.RiskOutcomeStandard || len(pending.RiskPreview.Reasons) != 0 {
 		t.Fatalf("light submission preview = %+v", pending.RiskPreview)
 	}
-	approveRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(pending.Reference), approveBody(t, 1), "")
+	approveRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(pending.Reference), reviewApproveBody(t, 1), "")
 	assertStatus(t, approveRec, http.StatusOK)
 	return decodeApp(t, approveRec)
 }
@@ -86,7 +86,7 @@ func TestR12aRefundBoundaryImmediate(t *testing.T) {
 			if got := submitted.RiskPreview.Band == countrypack.RiskOutcomeReview; got != tc.wantReview {
 				t.Fatalf("preview band = %q, want review %v", submitted.RiskPreview.Band, tc.wantReview)
 			}
-			approveRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), approveBody(t, 1), "")
+			approveRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), reviewApproveBody(t, 1), "")
 			assertStatus(t, approveRec, http.StatusOK)
 			approved := decodeApp(t, approveRec)
 			if approved.State != StateCompleted || approved.Risk == nil {
@@ -187,7 +187,7 @@ func TestR12aFirstImportIntentPreservedAcrossConversion(t *testing.T) {
 	applyRec := s.request(t, tokenOwner, http.MethodPost, lightPath, body, "")
 	assertStatus(t, applyRec, http.StatusOK)
 	app := decodeApp(t, applyRec)
-	approveRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(app.Reference), approveBody(t, 1), "")
+	approveRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(app.Reference), reviewApproveBody(t, 1), "")
 	assertStatus(t, approveRec, http.StatusOK)
 	light := decodeApp(t, approveRec)
 	if got := scalarString(t, s.store,
@@ -210,7 +210,7 @@ func TestR12aFirstImportIntentPreservedAcrossConversion(t *testing.T) {
 		hasRiskReason(pending.RiskPreview.Reasons, countrypack.ReasonNewImporterExpectedRefund) {
 		t.Fatalf("conversion preview used later date instead of first import date: %+v", pending.RiskPreview)
 	}
-	approveConversion := s.request(t, tokenCheckerA, http.MethodPost, approvePath(pending.Reference), approveBody(t, 1), "")
+	approveConversion := s.request(t, tokenCheckerA, http.MethodPost, approvePath(pending.Reference), reviewApproveBody(t, 1), "")
 	assertStatus(t, approveConversion, http.StatusOK)
 	converted := decodeApp(t, approveConversion)
 	if converted.State != StateCompleted || converted.Risk == nil ||
@@ -235,6 +235,7 @@ func TestR12aFirstImportIntentPreservedAcrossConversion(t *testing.T) {
 func TestR12aExactlyOneFinalOutcomePerRevision(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
+	e2mForceReview(s)
 	profile := validIndividual()
 	profile["import_intent"] = true
 	profile["export_intent"] = false
@@ -274,7 +275,7 @@ func TestR12aExactlyOneFinalOutcomePerRevision(t *testing.T) {
 	amended["expected_refund"] = "50000.00"
 	amendment := createDraft(t, s, tokenOwner, "individual", "profile_amendment", amended)
 	assertStatus(t, submitDraft(t, s, tokenOwner, amendment.Reference, 1, ""), http.StatusOK)
-	approveRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), approveBody(t, 1), "")
+	approveRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), reviewApproveBody(t, 1), "")
 	assertStatus(t, approveRec, http.StatusOK)
 	second := decodeApp(t, approveRec)
 	if second.Risk == nil || second.Risk.Revision != 2 || !second.Risk.IsReview() ||
@@ -292,7 +293,7 @@ func TestR12aExactlyOneFinalOutcomePerRevision(t *testing.T) {
 		`SELECT band FROM risk_assessment WHERE subject=$1 AND revision=2`, approved.Party); got != countrypack.RiskOutcomeReview {
 		t.Fatalf("revision 2 band = %q", got)
 	}
-	replayRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), approveBody(t, 1), "")
+	replayRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), reviewApproveBody(t, 1), "")
 	assertStatus(t, replayRec, http.StatusConflict)
 	if got := scalarInt(t, s.store, `SELECT count(*) FROM risk_assessment WHERE subject=$1`, approved.Party); got != 2 {
 		t.Fatalf("repeated approval added outcome: %d", got)
@@ -353,7 +354,7 @@ func TestR12aPreviewAndFinalDecisionsConsistent(t *testing.T) {
 			submitRec := submitDraft(t, s, tokenOwner, draft.Reference, 1, "")
 			assertStatus(t, submitRec, http.StatusOK)
 			preview := decodeApp(t, submitRec).RiskPreview
-			approveRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), approveBody(t, 1), "")
+			approveRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), reviewApproveBody(t, 1), "")
 			assertStatus(t, approveRec, http.StatusOK)
 			final := decodeApp(t, approveRec).Risk
 			if preview == nil || final == nil {

@@ -56,8 +56,12 @@ func e2kSubmitComplete(t *testing.T, s *testServer, reference string) {
 
 func e2kApproveAmendment(t *testing.T, s *testServer, reference, effectiveDate string) {
 	t.Helper()
+	body := map[string]any{"revision": 1, "evidence_references": []string{e2mReviewEvidence}}
+	if effectiveDate != "" {
+		body["effective_date"] = effectiveDate
+	}
 	rec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(reference),
-		e2kApproveBody(t, 1, effectiveDate), "")
+		mustJSON(t, body), "")
 	assertStatus(t, rec, http.StatusOK)
 }
 
@@ -90,6 +94,7 @@ func e2kAssertName(t *testing.T, profile party.Profile, given, family string) {
 func TestE2kCase1EffectiveDateReconstructionAcrossChanges(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
+	e2mForceReview(s)
 	clk := useMutableClock(t, s)
 	const number = "000000001"
 
@@ -190,6 +195,7 @@ func TestE2kCase2RecordingCutoffHidesLaterRecordedCorrection(t *testing.T) {
 func TestE2kCase3EffectiveDateBoundary(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
+	e2mForceReview(s)
 	clk := useMutableClock(t, s)
 	clk.Set(e2kApprovalInstant(0))
 	approved := e2kApproveInitial(t, s, "individual",
@@ -224,6 +230,7 @@ func TestE2kCase3EffectiveDateBoundary(t *testing.T) {
 func TestE2kCase4RecordingCutoffBoundary(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
+	e2mForceReview(s)
 	clk := useMutableClock(t, s)
 
 	clk.Set(e2kApprovalInstant(0))
@@ -479,6 +486,7 @@ func TestE2kCase6AllAttributesCovered(t *testing.T) {
 func TestE2kCase7IdempotentRecording(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
+	e2mForceReview(s)
 	clk := useMutableClock(t, s)
 	clk.Set(e2kApprovalInstant(0))
 	approved := e2kApproveInitial(t, s, "individual",
@@ -538,6 +546,7 @@ func TestE2kCase7IdempotentRecording(t *testing.T) {
 func TestE2kValidationErrorsAndMissingKnowledge(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
+	e2mForceReview(s)
 	clk := useMutableClock(t, s)
 	clk.Set(e2kApprovalInstant(0))
 	approved := e2kApproveInitial(t, s, "individual",

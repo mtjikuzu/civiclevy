@@ -14,6 +14,7 @@ import (
 
 func e2aAdvanceRevisionToFour(t *testing.T, s *testServer) {
 	t.Helper()
+	e2mForceReview(s)
 	for revision := 2; revision <= 4; revision++ {
 		profile := withAddress(individualWith("000000001", "Ada", "Lovelace"),
 			fmt.Sprintf("%d Advance Road", revision))
@@ -23,7 +24,7 @@ func e2aAdvanceRevisionToFour(t *testing.T, s *testServer) {
 		}
 		assertStatus(t, submitDraft(t, s, tokenOwner, amendment.Reference, 1, ""), http.StatusOK)
 		assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost,
-			approvePath(amendment.Reference), approveBody(t, 1), ""), http.StatusOK)
+			approvePath(amendment.Reference), reviewApproveBody(t, 1), ""), http.StatusOK)
 	}
 }
 
@@ -176,6 +177,7 @@ func runE2aReservationRelease(t *testing.T, action string) {
 	t.Helper()
 	s := newTestServer(t)
 	approved := approveIndividual(t, s)
+	e2mForceReview(s)
 	open := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "2 Open Road"))
 	assertStatus(t, submitDraft(t, s, tokenOwner, open.Reference, 1, ""), http.StatusOK)
 	blocked := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "3 Blocked Road"))
@@ -199,7 +201,7 @@ func runE2aReservationRelease(t *testing.T, action string) {
 
 func runE2aReleaseApprove(t *testing.T, s *testServer, reference string) {
 	t.Helper()
-	rec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(reference), approveBody(t, 1), "")
+	rec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(reference), reviewApproveBody(t, 1), "")
 	assertStatus(t, rec, http.StatusOK)
 	if app := decodeApp(t, rec); app.State != StateCompleted {
 		t.Fatalf("approved amendment = %+v", app)
@@ -247,6 +249,7 @@ func TestE2aReservationRollback(t *testing.T) {
 			t.Parallel()
 			s := newTestServer(t)
 			approved := approveIndividual(t, s)
+			e2mForceReview(s)
 			open := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "2 Rollback Road"))
 			assertStatus(t, submitDraft(t, s, tokenOwner, open.Reference, 1, ""), http.StatusOK)
 			blocked := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "3 Still Blocked Road"))
@@ -255,7 +258,7 @@ func TestE2aReservationRollback(t *testing.T) {
 			var rec *httptest.ResponseRecorder
 			switch tc.name {
 			case "approve":
-				rec = s.request(t, tokenCheckerA, http.MethodPost, approvePath(open.Reference), approveBody(t, 1), "")
+				rec = s.request(t, tokenCheckerA, http.MethodPost, approvePath(open.Reference), reviewApproveBody(t, 1), "")
 			case "reject":
 				rec = s.request(t, tokenCheckerA, http.MethodPost, rejectPath(open.Reference),
 					actionBody(t, 1, "rollback reject"), "")
@@ -284,6 +287,7 @@ func TestE2aStaleBaseRevisionRejectedWithoutReservation(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
 	approved := approveIndividual(t, s)
+	e2mForceReview(s)
 
 	stale := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "2 Stale Road"))
 	if stale.PriorPartyRevision != 1 {
@@ -292,7 +296,7 @@ func TestE2aStaleBaseRevisionRejectedWithoutReservation(t *testing.T) {
 	current := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "2 Current Road"))
 	assertStatus(t, submitDraft(t, s, tokenOwner, current.Reference, 1, ""), http.StatusOK)
 	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost,
-		approvePath(current.Reference), approveBody(t, 1), ""), http.StatusOK)
+		approvePath(current.Reference), reviewApproveBody(t, 1), ""), http.StatusOK)
 	if got := scalarInt(t, s.store, `SELECT revision FROM party WHERE reference = $1`, approved.Party); got != 2 {
 		t.Fatalf("party revision after current amendment = %d, want 2", got)
 	}
@@ -325,6 +329,7 @@ func TestE2aCompetingDraftsAllowedUntilSubmission(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
 	approved := approveIndividual(t, s)
+	e2mForceReview(s)
 
 	refs := make([]string, 0, 3)
 	for index := 0; index < 3; index++ {
@@ -357,6 +362,7 @@ func TestE2aReservationAuth(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
 	approved := approveIndividual(t, s)
+	e2mForceReview(s)
 	open := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "2 Open Road"))
 	assertStatus(t, submitDraft(t, s, tokenOwner, open.Reference, 1, ""), http.StatusOK)
 	draft := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "3 Private Road"))
