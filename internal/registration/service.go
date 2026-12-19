@@ -132,6 +132,16 @@ func WithStepUpVerifier(verifier StepUpVerifier) Option {
 	}
 }
 
+// WithGroundVerificationAdapter replaces the local terminal-ground
+// confirmation adapter. The production path always uses the local adapter.
+func WithGroundVerificationAdapter(adapter GroundVerificationAdapter) Option {
+	return func(s *Service) {
+		if adapter != nil {
+			s.groundVerification = adapter
+		}
+	}
+}
+
 func (s *Service) evalOptions() []countrypack.EvalOption {
 	limit := s.guardCostLimit
 	if limit == 0 {
@@ -164,6 +174,7 @@ type Service struct {
 	protectedKey         protected.Key
 	oneTimeCode          OneTimeCodeVerifier
 	stepUp               StepUpVerifier
+	groundVerification   GroundVerificationAdapter
 }
 
 // NewService builds the registration service from its dependencies.
@@ -172,22 +183,23 @@ func NewService(st *store.Store, pack *countrypack.Pack, dup *duplicate.Service,
 		writer = audit.NewWriter(c)
 	}
 	s := &Service{
-		store:          st,
-		pack:           pack,
-		duplicate:      dup,
-		tins:           tins,
-		audit:          writer,
-		clock:          c,
-		gate:           NoChecks{},
-		guardCostLimit: countrypack.DefaultGuardCostLimit,
-		simulations:    exampleSimulations(),
-		filing:         NewLocalFilingSimulation(),
-		openCases:      NewLocalOpenCasesAdapter(),
-		balances:       NewLocalBalanceAdapter(),
-		holidays:       map[string]bool{},
-		riskReceiver:   &riskReceiverFaults{},
-		oneTimeCode:    defaultOneTimeCodeVerifier{code: DefaultOneTimeCode},
-		stepUp:         defaultStepUpVerifier{},
+		store:              st,
+		pack:               pack,
+		duplicate:          dup,
+		tins:               tins,
+		audit:              writer,
+		clock:              c,
+		gate:               NoChecks{},
+		guardCostLimit:     countrypack.DefaultGuardCostLimit,
+		simulations:        exampleSimulations(),
+		filing:             NewLocalFilingSimulation(),
+		openCases:          NewLocalOpenCasesAdapter(),
+		balances:           NewLocalBalanceAdapter(),
+		holidays:           map[string]bool{},
+		riskReceiver:       &riskReceiverFaults{},
+		oneTimeCode:        defaultOneTimeCodeVerifier{code: DefaultOneTimeCode},
+		stepUp:             defaultStepUpVerifier{},
+		groundVerification: NewLocalGroundVerificationAdapter(),
 	}
 	localFiling := NewLocalSuspensionFilingAdapter()
 	s.unpostedReturns = localFiling

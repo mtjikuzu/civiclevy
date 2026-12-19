@@ -38,6 +38,8 @@ const (
 	ProofDeathCertificate      = "death_certificate"
 	ProofLiquidatorCertificate = "liquidator_certificate"
 	ProofClosureEvidence       = "closure_evidence"
+	ProofDissolutionEvidence   = "dissolution_evidence"
+	ProofPermanentEmigration   = "emigration_evidence"
 )
 
 const (
@@ -115,41 +117,49 @@ func (e *VerificationOutcomeError) Unwrap() []error {
 // DeregistrationGroundVerification is one recorded verification of the grounds
 // for a terminal deregistration or death case.
 type DeregistrationGroundVerification struct {
-	Reference           string             `json:"reference"`
-	CaseReference       string             `json:"case_reference"`
-	Taxpayer            string             `json:"taxpayer"`
-	TIN                 string             `json:"tin"`
-	Ground              string             `json:"ground"`
-	Source              string             `json:"source"`
-	Outcome             string             `json:"outcome"`
-	EvidenceItems       []string           `json:"evidence_items,omitempty"`
-	EvidenceReferences  []string           `json:"evidence_references,omitempty"`
-	MissingProofs       []string           `json:"missing_proofs,omitempty"`
-	MissingProofDetails []ProofRequirement `json:"missing_proof_details,omitempty"`
-	RegisterReference   string             `json:"register_reference,omitempty"`
-	RegisterConfirmed   *bool              `json:"register_confirmed,omitempty"`
-	EventDate           string             `json:"event_date,omitempty"`
-	ExecutorReference   string             `json:"executor_reference,omitempty"`
-	Reason              string             `json:"reason,omitempty"`
-	VerifiedBy          string             `json:"verified_by"`
-	CreatedAt           time.Time          `json:"created_at"`
-	UpdatedAt           time.Time          `json:"updated_at"`
+	Reference             string             `json:"reference"`
+	CaseReference         string             `json:"case_reference"`
+	Taxpayer              string             `json:"taxpayer"`
+	TIN                   string             `json:"tin"`
+	Ground                string             `json:"ground"`
+	Source                string             `json:"source"`
+	Outcome               string             `json:"outcome"`
+	EvidenceItems         []string           `json:"evidence_items,omitempty"`
+	EvidenceReferences    []string           `json:"evidence_references,omitempty"`
+	MissingProofs         []string           `json:"missing_proofs,omitempty"`
+	MissingProofDetails   []ProofRequirement `json:"missing_proof_details,omitempty"`
+	RegisterReference     string             `json:"register_reference,omitempty"`
+	RegisterConfirmed     *bool              `json:"register_confirmed,omitempty"`
+	AdapterStatus         string             `json:"adapter_status,omitempty"`
+	ConfirmationIssuer    string             `json:"confirmation_issuer,omitempty"`
+	ConfirmationReference string             `json:"confirmation_reference,omitempty"`
+	ConfirmationDate      string             `json:"confirmation_date,omitempty"`
+	TerminalOutcome       string             `json:"terminal_outcome,omitempty"`
+	EventDate             string             `json:"event_date,omitempty"`
+	ExecutorReference     string             `json:"executor_reference,omitempty"`
+	Reason                string             `json:"reason,omitempty"`
+	Evidence              []GroundEvidence   `json:"evidence,omitempty"`
+	LinkedParties         []CasePartyLink    `json:"linked_parties,omitempty"`
+	VerifiedBy            string             `json:"verified_by"`
+	CreatedAt             time.Time          `json:"created_at"`
+	UpdatedAt             time.Time          `json:"updated_at"`
 }
 
 // DeregistrationVerificationRequest carries the confirmation source, evidence
 // and terminal event metadata to verify against a deregistration case.
 type DeregistrationVerificationRequest struct {
-	Revision           *int     `json:"revision,omitempty"`
-	Ground             *string  `json:"ground,omitempty"`
-	Source             *string  `json:"source,omitempty"`
-	EvidenceItems      []string `json:"evidence_items,omitempty"`
-	EvidenceReferences []string `json:"evidence_references,omitempty"`
-	RegisterReference  *string  `json:"register_reference,omitempty"`
-	RegisterConfirmed  *bool    `json:"register_confirmed,omitempty"`
-	Rejected           *bool    `json:"rejected,omitempty"`
-	EventDate          *string  `json:"event_date,omitempty"`
-	ExecutorReference  *string  `json:"executor_reference,omitempty"`
-	Reason             *string  `json:"reason,omitempty"`
+	Revision           *int                  `json:"revision,omitempty"`
+	Ground             *string               `json:"ground,omitempty"`
+	Source             *string               `json:"source,omitempty"`
+	EvidenceItems      []string              `json:"evidence_items,omitempty"`
+	EvidenceReferences []string              `json:"evidence_references,omitempty"`
+	RegisterReference  *string               `json:"register_reference,omitempty"`
+	RegisterConfirmed  *bool                 `json:"register_confirmed,omitempty"`
+	Rejected           *bool                 `json:"rejected,omitempty"`
+	EventDate          *string               `json:"event_date,omitempty"`
+	ExecutorReference  *string               `json:"executor_reference,omitempty"`
+	Reason             *string               `json:"reason,omitempty"`
+	Evidence           []GroundEvidenceInput `json:"evidence,omitempty"`
 }
 
 // checklistForGround returns the mandatory documentary evidence checklist for
@@ -162,6 +172,10 @@ func checklistForGround(ground string) []ProofRequirement {
 		return []ProofRequirement{{Code: ProofLiquidatorCertificate, Name: "liquidator certificate"}}
 	case GroundClosure:
 		return []ProofRequirement{{Code: ProofClosureEvidence, Name: "closure evidence"}}
+	case GroundDissolution:
+		return []ProofRequirement{{Code: ProofDissolutionEvidence, Name: "dissolution certificate"}}
+	case GroundPermanentEmigration:
+		return []ProofRequirement{{Code: ProofPermanentEmigration, Name: "emigration or exit proof"}}
 	default:
 		return nil
 	}
@@ -178,7 +192,7 @@ func missingProofDetails(codes []string) []ProofRequirement {
 		return nil
 	}
 	labels := make(map[string]string)
-	for _, ground := range []string{GroundDeath, GroundLiquidation, GroundClosure} {
+	for _, ground := range []string{GroundDeath, GroundLiquidation, GroundClosure, GroundDissolution, GroundPermanentEmigration} {
 		for _, item := range checklistForGround(ground) {
 			labels[item.Code] = item.Name
 		}
@@ -212,27 +226,67 @@ func defaultGroundForTerminal(partyKind, proposedState string) string {
 	return GroundLiquidation
 }
 
-func resolveVerificationGround(raw, partyKind, proposedState string, issues *issueList) string {
+func normalizeVerificationGround(raw string) string {
 	ground := strings.ToLower(strings.TrimSpace(raw))
+	if ground == GroundAliasEmigration {
+		return GroundPermanentEmigration
+	}
+	return ground
+}
+
+func terminalOutcomeForGround(ground string) string {
+	switch ground {
+	case GroundDeath:
+		return TerminalOutcomeDeath
+	case GroundLiquidation:
+		return TerminalOutcomeLiquidated
+	case GroundClosure, GroundDissolution, GroundPermanentEmigration:
+		return TerminalOutcomeClosure
+	default:
+		return ""
+	}
+}
+
+func groundProposalDisallowed(ground, partyKind, proposedState string) (string, bool) {
+	deregistered := proposedState == TaxpayerStatusDeregistered
+	individual := partyKind == duplicate.KindIndividual
+	switch ground {
+	case GroundDeath:
+		return "death applies only to a deceased individual",
+			proposedState != TaxpayerStatusDeceased || !individual
+	case GroundLiquidation:
+		return "liquidation applies only to an entity deregistration", !deregistered || individual
+	case GroundClosure:
+		return "closure applies only to a deregistration", !deregistered
+	case GroundDissolution:
+		return "dissolution applies only to a company deregistration", !deregistered || individual
+	case GroundPermanentEmigration:
+		return "permanent emigration applies only to an individual deregistration",
+			!deregistered || !individual
+	default:
+		return "ground must be death, liquidation, closure, dissolution or permanent_emigration", true
+	}
+}
+
+func validateGroundForProposal(ground, partyKind, proposedState string, issues *issueList) {
+	detail, disallowed := groundProposalDisallowed(ground, partyKind, proposedState)
+	if !disallowed {
+		return
+	}
+	reason := reasonNotAllowed
+	if ground != GroundDeath && ground != GroundLiquidation && ground != GroundClosure &&
+		ground != GroundDissolution && ground != GroundPermanentEmigration {
+		reason = "unknown_code"
+	}
+	issues.add("/ground", reason, detail)
+}
+
+func resolveVerificationGround(raw, partyKind, proposedState string, issues *issueList) string {
+	ground := normalizeVerificationGround(raw)
 	if ground == "" {
 		ground = defaultGroundForTerminal(partyKind, proposedState)
 	}
-	switch ground {
-	case GroundDeath:
-		if proposedState != TaxpayerStatusDeceased || partyKind != duplicate.KindIndividual {
-			issues.add("/ground", reasonNotAllowed, "death applies only to a deceased individual")
-		}
-	case GroundLiquidation:
-		if proposedState != TaxpayerStatusDeregistered || partyKind == duplicate.KindIndividual {
-			issues.add("/ground", reasonNotAllowed, "liquidation applies only to an entity deregistration")
-		}
-	case GroundClosure:
-		if proposedState != TaxpayerStatusDeregistered || partyKind != duplicate.KindIndividual {
-			issues.add("/ground", reasonNotAllowed, "closure applies only to an individual deregistration")
-		}
-	default:
-		issues.add("/ground", "unknown_code", "ground must be death, liquidation or closure")
-	}
+	validateGroundForProposal(ground, partyKind, proposedState, issues)
 	return ground
 }
 
@@ -316,152 +370,8 @@ func parseVerificationEventDate(reqValue, stored, today string, issues *issueLis
 	return eventDate
 }
 
-func evaluateVerificationOutcome(req DeregistrationVerificationRequest, source, ground, registerRef string,
-	evidenceItems, evidenceRefs []string, storedReason string, issues *issueList) (outcome, reason string, missing []string) {
-	reason = storedReason
-	isRejected := req.Rejected != nil && *req.Rejected
-	switch {
-	case isRejected:
-		outcome = VerificationOutcomeRejected
-		if reason == "" {
-			reason = "ground verification rejected"
-		}
-	case source == VerificationSourceRegister:
-		outcome, reason = evaluateRegisterOutcome(req.RegisterConfirmed, registerRef, reason, issues)
-	default:
-		outcome, reason, missing = evaluateDocumentaryOutcome(ground, evidenceItems, evidenceRefs, reason, issues)
-	}
-	return outcome, reason, missing
-}
-
-func evaluateRegisterOutcome(confirmed *bool, registerRef, reason string, issues *issueList) (string, string) {
-	switch {
-	case confirmed == nil:
-		if reason == "" {
-			reason = "register confirmation pending"
-		}
-		return VerificationOutcomePending, reason
-	case !*confirmed:
-		if reason == "" {
-			reason = "register did not confirm the ground"
-		}
-		return VerificationOutcomeRejected, reason
-	default:
-		if registerRef == "" {
-			issues.add("/register_reference", reasonMissing, "register reference is required for a confirmed register check")
-		}
-		return VerificationOutcomeConfirmed, reason
-	}
-}
-
-func evaluateDocumentaryOutcome(ground string, evidenceItems, evidenceRefs []string, reason string, issues *issueList) (string, string, []string) {
-	present := make(map[string]struct{}, len(evidenceItems))
-	for _, item := range evidenceItems {
-		present[item] = struct{}{}
-	}
-	missing := make([]string, 0)
-	for _, required := range checklistForGround(ground) {
-		if _, ok := present[required.Code]; !ok {
-			missing = append(missing, required.Code)
-		}
-	}
-	sort.Strings(missing)
-	if len(missing) > 0 {
-		if reason == "" {
-			reason = "missing mandatory proof: " + strings.Join(missing, ", ")
-		}
-		return VerificationOutcomeBlockedMissingProof, reason, missing
-	}
-	if len(evidenceRefs) == 0 {
-		issues.add("/evidence_references", reasonMissing, "documentary evidence reference is required")
-	}
-	if reason == "" {
-		reason = "documentary evidence verified"
-	}
-	return VerificationOutcomeConfirmed, reason, missing
-}
-
-func legacyVerificationRequest(data parentActionContext, statusReq TaxpayerStatusRequest) DeregistrationVerificationRequest {
-	source := VerificationSourceDocumentary
-	reason := statusReq.Reason
-	eventDate := statusReq.EventDate
-	supporting := strings.TrimSpace(statusReq.SupportingReference)
-	req := DeregistrationVerificationRequest{
-		Source:    &source,
-		EventDate: &eventDate,
-		Reason:    &reason,
-	}
-	if supporting != "" {
-		req.EvidenceReferences = []string{supporting}
-	}
-	ground := defaultGroundForTerminal(data.partyInfo.Kind, statusReq.ProposedState)
-	if ground != GroundLiquidation && len(req.EvidenceReferences) > 0 {
-		if required := checklistForGround(ground); len(required) == 1 {
-			req.EvidenceItems = []string{required[0].Code}
-		}
-	}
-	return req
-}
-
-func planDeregistrationVerification(data parentActionContext, statusReq TaxpayerStatusRequest,
-	req DeregistrationVerificationRequest, actor domain.PrincipalID, now time.Time, today string,
-	existing *DeregistrationGroundVerification) (DeregistrationGroundVerification, error) {
-	issues := issueList{}
-	ground := resolveVerificationGround(pointerValue(req.Ground), data.partyInfo.Kind, statusReq.ProposedState, &issues)
-	source := resolveVerificationSource(pointerValue(req.Source), req, &issues)
-	evidenceItems := normalizeVerificationTokens(req.EvidenceItems, "/evidence_items", true, &issues)
-	evidenceRefs := normalizeVerificationTokens(req.EvidenceReferences, "/evidence_references", false, &issues)
-	eventDate := parseVerificationEventDate(pointerValue(req.EventDate), statusReq.EventDate, today, &issues)
-	executorRef, ok := parseVerificationText(req.ExecutorReference, verificationTokenLimit)
-	if !ok {
-		issues.add("/executor_reference", "too_long", "executor reference must be at most 160 characters")
-	}
-	registerRef, ok := parseVerificationText(req.RegisterReference, verificationTokenLimit)
-	if !ok {
-		issues.add("/register_reference", "too_long", "register reference must be at most 160 characters")
-	}
-	reason, ok := parseVerificationText(req.Reason, verificationReasonLimit)
-	if !ok {
-		issues.add("/reason", "too_long", "reason must be at most 500 characters")
-	}
-	if reason == "" {
-		reason = strings.TrimSpace(statusReq.Reason)
-	}
-	outcome, reason, missing := evaluateVerificationOutcome(req, source, ground, registerRef,
-		evidenceItems, evidenceRefs, reason, &issues)
-	if len(issues) > 0 {
-		return DeregistrationGroundVerification{}, validationError(issues)
-	}
-	reference := groundVerificationPrefix + strings.ToLower(rand.Text())
-	createdAt := now
-	if existing != nil {
-		reference = existing.Reference
-		createdAt = existing.CreatedAt
-	}
-	if missing == nil {
-		missing = []string{}
-	}
-	return DeregistrationGroundVerification{
-		Reference:           reference,
-		CaseReference:       statusReq.Reference,
-		Taxpayer:            statusReq.Taxpayer,
-		TIN:                 data.taxpayer.TIN,
-		Ground:              ground,
-		Source:              source,
-		Outcome:             outcome,
-		EvidenceItems:       evidenceItems,
-		EvidenceReferences:  evidenceRefs,
-		MissingProofs:       missing,
-		MissingProofDetails: missingProofDetails(missing),
-		RegisterReference:   registerRef,
-		RegisterConfirmed:   req.RegisterConfirmed,
-		EventDate:           eventDate,
-		ExecutorReference:   executorRef,
-		Reason:              reason,
-		VerifiedBy:          string(actor),
-		CreatedAt:           createdAt,
-		UpdatedAt:           now,
-	}, nil
+func newGroundVerificationReference() string {
+	return groundVerificationPrefix + strings.ToLower(rand.Text())
 }
 
 // GroundsBlocked reports whether the case is persisted in the blocked

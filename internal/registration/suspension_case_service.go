@@ -234,14 +234,18 @@ func (s *Service) evaluateUnpostedReturnsCheck(ctx context.Context, tx pgx.Tx, a
 			obligation = fmt.Sprintf("unposted-%d", i)
 		}
 		obligations = append(obligations, obligation)
-		if err := s.recordReturnOfficerNotification(ctx, tx, actor, requestID, c, data, obligation, now); err != nil {
+		cmd := suspensionNoticeCommand{
+			Actor: actor, RequestID: requestID, Case: c, Data: data,
+			Obligation: obligation, Now: now,
+		}
+		if err := s.recordReturnOfficerNotification(ctx, tx, cmd); err != nil {
 			return SuspensionCheck{}, err
 		}
 		if !ExceedsBusinessDays(item.UnpostedAt, now, suspensionUnpostedEscalationBusinessDays, s.holidays) {
 			continue
 		}
 		escalated = append(escalated, obligation)
-		if err := s.appendReturnEscalationNotice(ctx, tx, actor, requestID, c, data, obligation, now); err != nil {
+		if err := s.appendReturnEscalationNotice(ctx, tx, cmd); err != nil {
 			return SuspensionCheck{}, err
 		}
 	}
@@ -263,16 +267,26 @@ func (s *Service) evaluateUnpostedReturnsCheck(ctx context.Context, tx pgx.Tx, a
 	}, nil
 }
 
-func (s *Service) recordReturnOfficerNotification(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID string, c *SuspensionCase, data typeActionContext, obligation string, now time.Time) error {
+type suspensionNoticeCommand struct {
+	Actor      auth.Principal
+	RequestID  string
+	Case       *SuspensionCase
+	Data       typeActionContext
+	Obligation string
+	Now        time.Time
+}
+
+func (s *Service) recordReturnOfficerNotification(ctx context.Context, tx pgx.Tx,
+	cmd suspensionNoticeCommand) error {
+	c := cmd.Case
 	if err := recordSuspensionTask(ctx, tx, suspensionTaskRoute{
-		ClearanceReference: "sc-return-" + c.Reference + "-" + obligation,
+		ClearanceReference: "sc-return-" + c.Reference + "-" + cmd.Obligation,
 		CaseReference:      c.Reference,
-		RetryKey:           "suspension_return_officer:" + obligation,
+		RetryKey:           "suspension_return_officer:" + cmd.Obligation,
 		Destination:        SuspensionTaskDestinationReturnOfficer,
 		Action:             SuspensionTaskActionPostReturn,
-		Deadline:           now.Add(time.Duration(s.suspensionTaskSLADays()) * 24 * time.Hour),
-		Now:                now,
+		Deadline:           cmd.Now.Add(time.Duration(s.suspensionTaskSLADays()) * 24 * time.Hour),
+		Now:                cmd.Now,
 	}); err != nil {
 		return err
 	}
@@ -282,26 +296,27 @@ func (s *Service) recordReturnOfficerNotification(ctx context.Context, tx pgx.Tx
 		TaxType:       c.TaxType,
 		Recipient:     SuspensionRecipientReturnOfficer,
 		Kind:          outbox.ActionSuspensionReturnOfficer,
-		Reference:     obligation,
+		Reference:     cmd.Obligation,
 		Reason:        "unposted_return_first_detection",
-		Actor:         string(actor.ID),
-		Office:        officeOr(data.partyInfo.Office, fallbackOffice),
-		RequestID:     requestID,
-		Time:          now,
+		Actor:         string(cmd.Actor.ID),
+		Office:        officeOr(cmd.Data.partyInfo.Office, fallbackOffice),
+		RequestID:     cmd.RequestID,
+		Time:          cmd.Now,
 	})
 	return err
 }
 
-func (s *Service) appendReturnEscalationNotice(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID string, c *SuspensionCase, data typeActionContext, obligation string, now time.Time) error {
+func (s *Service) appendReturnEscalationNotice(ctx context.Context, tx pgx.Tx,
+	cmd suspensionNoticeCommand) error {
+	c := cmd.Case
 	if err := recordSuspensionTask(ctx, tx, suspensionTaskRoute{
-		ClearanceReference: "sc-escalate-" + c.Reference + "-" + obligation,
+		ClearanceReference: "sc-escalate-" + c.Reference + "-" + cmd.Obligation,
 		CaseReference:      c.Reference,
-		RetryKey:           "suspension_return_escalation:" + obligation,
+		RetryKey:           "suspension_return_escalation:" + cmd.Obligation,
 		Destination:        SuspensionTaskDestinationManager,
 		Action:             SuspensionTaskActionReturnEscalation,
-		Deadline:           now.Add(time.Duration(s.suspensionTaskSLADays()) * 24 * time.Hour),
-		Now:                now,
+		Deadline:           cmd.Now.Add(time.Duration(s.suspensionTaskSLADays()) * 24 * time.Hour),
+		Now:                cmd.Now,
 	}); err != nil {
 		return err
 	}
@@ -311,12 +326,12 @@ func (s *Service) appendReturnEscalationNotice(ctx context.Context, tx pgx.Tx, a
 		TaxType:       c.TaxType,
 		Recipient:     SuspensionRecipientProcessingManager,
 		Kind:          outbox.ActionSuspensionReturnEscalated,
-		Reference:     obligation,
+		Reference:     cmd.Obligation,
 		Reason:        "unposted_return_over_2_business_days",
-		Actor:         string(actor.ID),
-		Office:        data.partyInfo.Office,
-		RequestID:     requestID,
-		Time:          now,
+		Actor:         string(cmd.Actor.ID),
+		Office:        cmd.Data.partyInfo.Office,
+		RequestID:     cmd.RequestID,
+		Time:          cmd.Now,
 	})
 	return err
 }

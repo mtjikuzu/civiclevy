@@ -32,6 +32,15 @@ func boolPointer(value bool) *bool {
 	return &value
 }
 
+func documentaryClosureVerification(reference, eventDate string) map[string]any {
+	return map[string]any{
+		"source":              VerificationSourceDocumentary,
+		"evidence_items":      []string{ProofClosureEvidence},
+		"evidence_references": []string{reference},
+		"event_date":          eventDate,
+	}
+}
+
 func e4aCheckerPrincipal() auth.Principal {
 	return auth.Principal{
 		ID:      domain.PrincipalID("principal-checker-a"),
@@ -153,14 +162,23 @@ func TestE4aCase1MissingLiquidator(t *testing.T) {
 		t.Fatalf("reloaded status view after block = %+v", view.StatusRequests)
 	}
 
-	// Positive control: a local company-register confirmation allows the same
-	// pending case to proceed without a liquidator certificate.
+	// Positive control: a local verification-adapter confirmation allows the
+	// same pending case to proceed without a liquidator certificate.
+	adapter, ok := s.svc.groundVerification.(*LocalGroundVerificationAdapter)
+	if !ok {
+		t.Fatal("default ground verification adapter is not local")
+	}
+	adapter.SeedConfirmation(tin, GroundLiquidation, GroundConfirmation{
+		Issuer: "Company Register", ExternalReference: "COMPANY-REG-501", ConfirmedOn: today,
+		Officials: []GroundOfficial{{
+			Role: LinkedPartyRoleLiquidator, Name: "Lena Liquidator",
+			Identifier: "LIQ-501", Capacity: "liquidator",
+		}},
+	})
 	registerBody := mustJSON(t, map[string]any{
-		"revision":           1,
-		"ground":             GroundLiquidation,
-		"source":             VerificationSourceRegister,
-		"register_reference": "COMPANY-REG-501",
-		"register_confirmed": true,
+		"revision": 1,
+		"ground":   GroundLiquidation,
+		"source":   VerificationSourceRegister,
 	})
 	confirmRec := s.request(t, tokenMakerA, http.MethodPost,
 		deregistrationVerificationPath(tin, statusReq.Reference), registerBody, "")
@@ -169,7 +187,9 @@ func TestE4aCase1MissingLiquidator(t *testing.T) {
 	if confirmed.Outcome != VerificationOutcomeConfirmed || len(confirmed.MissingProofs) != 0 ||
 		confirmed.Ground != GroundLiquidation || confirmed.Source != VerificationSourceRegister ||
 		confirmed.RegisterConfirmed == nil || !*confirmed.RegisterConfirmed ||
-		confirmed.RegisterReference != "COMPANY-REG-501" {
+		confirmed.RegisterReference != "COMPANY-REG-501" ||
+		confirmed.ConfirmationIssuer != "Company Register" ||
+		confirmed.ConfirmationReference != "COMPANY-REG-501" {
 		t.Fatalf("register-confirmed verification = %+v", confirmed)
 	}
 	if got := scalarInt(t, s.store,
@@ -222,14 +242,24 @@ func TestE4aCase2ConfirmedDeath(t *testing.T) {
 		t.Fatalf("death proposal verification state missing: %+v", statusReq)
 	}
 
+	adapter, ok := s.svc.groundVerification.(*LocalGroundVerificationAdapter)
+	if !ok {
+		t.Fatal("default ground verification adapter is not local")
+	}
+	adapter.SeedConfirmation(tin, GroundDeath, GroundConfirmation{
+		Issuer: "Civil Registry", ExternalReference: "CIVIL-DEATH-601",
+		ConfirmedOn: deathDate, EventDate: deathDate,
+		Officials: []GroundOfficial{{
+			Role: LinkedPartyRoleExecutor, Name: "Gale Executor",
+			Contact: "exec@example.test", Address: "1 Executor Way",
+			Identifier: "EXEC-REF-601", Capacity: "executor",
+		}},
+	})
 	verifyBody := mustJSON(t, map[string]any{
-		"revision":           1,
-		"ground":             GroundDeath,
-		"source":             VerificationSourceRegister,
-		"register_reference": "CIVIL-DEATH-601",
-		"register_confirmed": true,
-		"event_date":         deathDate,
-		"executor_reference": "EXEC-REF-601",
+		"revision":   1,
+		"ground":     GroundDeath,
+		"source":     VerificationSourceRegister,
+		"event_date": deathDate,
 	})
 	verifyRec := s.request(t, tokenMakerA, http.MethodPost,
 		deregistrationVerificationPath(tin, statusReq.Reference), verifyBody, "")
@@ -238,7 +268,10 @@ func TestE4aCase2ConfirmedDeath(t *testing.T) {
 	if verification.Outcome != VerificationOutcomeConfirmed || len(verification.MissingProofs) != 0 ||
 		verification.EventDate != deathDate || verification.ExecutorReference != "EXEC-REF-601" ||
 		verification.TIN != tin || verification.Taxpayer != ref ||
-		verification.CaseReference != statusReq.Reference || verification.Ground != GroundDeath {
+		verification.CaseReference != statusReq.Reference || verification.Ground != GroundDeath ||
+		verification.ConfirmationIssuer != "Civil Registry" ||
+		verification.ConfirmationReference != "CIVIL-DEATH-601" ||
+		len(verification.LinkedParties) != 1 || verification.LinkedParties[0].Role != LinkedPartyRoleExecutor {
 		t.Fatalf("confirmed death verification = %+v", verification)
 	}
 
@@ -252,12 +285,17 @@ func TestE4aCase2ConfirmedDeath(t *testing.T) {
 		t.Fatalf("repeated verification reference = %q, want %q", repeat.Reference, verification.Reference)
 	}
 
+	if got := scalarInt(t, s.store,
+		`SELECT count(*) FROM case_linked_party WHERE case_reference = $1 AND role = $2`,
+		statusReq.Reference, LinkedPartyRoleExecutor); got != 1 {
+		t.Fatalf("executor party links after repeated verification = %d, want 1", got)
+	}
 	reloaded := decodeDeregistrationVerification(t, s.request(t, tokenOwner, http.MethodGet,
 		deregistrationVerificationPath(tin, statusReq.Reference), "", ""))
 	if reloaded.Outcome != VerificationOutcomeConfirmed ||
 		reloaded.EventDate != deathDate || reloaded.ExecutorReference != "EXEC-REF-601" ||
 		reloaded.TIN != tin || reloaded.Taxpayer != ref ||
-		reloaded.CaseReference != statusReq.Reference {
+		reloaded.CaseReference != statusReq.Reference || len(reloaded.LinkedParties) != 1 {
 		t.Fatalf("reloaded death verification = %+v", reloaded)
 	}
 	if got := scalarString(t, s.store,
@@ -461,7 +499,7 @@ func TestE4aSupportingChecklists(t *testing.T) {
 
 func TestE4aSupportingOutcomes(t *testing.T) {
 	t.Parallel()
-	t.Run("pending register confirmation blocks proceed", func(t *testing.T) {
+	t.Run("adapter not found requires documentary proof", func(t *testing.T) {
 		t.Parallel()
 		s := newTestServer(t)
 		org := approveNewProfile(t, s, "organisation", validOrganisation())
@@ -474,36 +512,36 @@ func TestE4aSupportingOutcomes(t *testing.T) {
 			})
 		assertStatus(t, propose, http.StatusOK)
 		statusReq := decodeTaxpayerStatusRequest(t, propose)
-		if statusReq.VerificationState != VerificationOutcomePending ||
+		if statusReq.VerificationState != VerificationOutcomeBlockedMissingProof ||
+			!slices.Contains(statusReq.MissingProofs, ProofLiquidatorCertificate) ||
 			statusReq.GroundsCanProceed() {
-			t.Fatalf("pending verification proposal = %+v", statusReq)
+			t.Fatalf("proof-required verification proposal = %+v", statusReq)
 		}
 		_, err := s.svc.ApproveTaxpayerStatus(t.Context(), e4aCheckerPrincipal(), "req-e4a-pending",
 			org.Taxpayer.TIN, statusReq.Reference, TaxpayerStatusDecisionRequest{
 				Revision: stringInt(1), Reason: stringPtr("liquidation review"),
 			})
-		if !errors.Is(err, ErrDeregistrationVerificationPending) {
-			t.Fatalf("pending approve error = %v, want pending sentinel", err)
-		}
-		var outcomeErr *VerificationOutcomeError
-		if !errors.As(err, &outcomeErr) || outcomeErr.Outcome != VerificationOutcomePending {
-			t.Fatalf("pending approve typed error = %+v", outcomeErr)
+		var missingErr *MissingProofError
+		if !errors.Is(err, ErrDeregistrationProofMissing) || !errors.As(err, &missingErr) ||
+			missingErr.Ground != GroundLiquidation ||
+			!slices.Contains(missingErr.MissingProofs, ProofLiquidatorCertificate) {
+			t.Fatalf("proof-required approve error = %v", err)
 		}
 		blockedHTTP := s.request(t, tokenCheckerA, http.MethodPost,
 			taxpayerStatusDecisionPath(org.Taxpayer.TIN, statusReq.Reference, "approve"),
 			actionBody(t, 1, "liquidation review"), "")
 		assertStatus(t, blockedHTTP, http.StatusConflict)
 		problem := decodeProblem(t, blockedHTTP)
-		if len(problem.Errors) != 1 || problem.Errors[0].Reason != VerificationOutcomePending {
-			t.Fatalf("pending problem = %+v", problem)
+		if len(problem.Errors) != 1 || problem.Errors[0].Reason != "missing_proof" {
+			t.Fatalf("proof-required problem = %+v", problem)
 		}
 		if got := scalarString(t, s.store,
-			`SELECT verification_state FROM taxpayer_status_request WHERE reference = $1`, statusReq.Reference); got != VerificationOutcomePending {
-			t.Fatalf("persisted pending state = %q", got)
+			`SELECT verification_state FROM taxpayer_status_request WHERE reference = $1`, statusReq.Reference); got != VerificationOutcomeBlockedMissingProof {
+			t.Fatalf("persisted blocked state = %q", got)
 		}
 	})
 
-	t.Run("rejected register confirmation blocks proceed", func(t *testing.T) {
+	t.Run("caller rejected flag is not a register assertion", func(t *testing.T) {
 		t.Parallel()
 		s := newTestServer(t)
 		org := approveNewProfile(t, s, "organisation", validOrganisation())
@@ -516,17 +554,9 @@ func TestE4aSupportingOutcomes(t *testing.T) {
 				"register_confirmed": false,
 				"event_date":         today,
 			})
-		assertStatus(t, propose, http.StatusOK)
-		statusReq := decodeTaxpayerStatusRequest(t, propose)
-		if statusReq.VerificationState != VerificationOutcomeRejected {
-			t.Fatalf("rejected verification proposal = %+v", statusReq)
-		}
-		_, err := s.svc.ApproveTaxpayerStatus(t.Context(), e4aCheckerPrincipal(), "req-e4a-rejected",
-			org.Taxpayer.TIN, statusReq.Reference, TaxpayerStatusDecisionRequest{
-				Revision: stringInt(1), Reason: stringPtr("liquidation review"),
-			})
-		if !errors.Is(err, ErrDeregistrationVerificationRejected) {
-			t.Fatalf("rejected approve error = %v, want rejected sentinel", err)
+		assertStatus(t, propose, http.StatusUnprocessableEntity)
+		if issue, ok := findIssue(decodeProblem(t, propose).Errors, "/register_confirmed"); !ok || issue.Reason != reasonNotAllowed {
+			t.Fatalf("caller flag issue = %+v", decodeProblem(t, propose).Errors)
 		}
 	})
 
@@ -574,11 +604,12 @@ func TestE4aSupportingValidation(t *testing.T) {
 		pointer string
 	}{
 		{
-			name: "confirmed register requires reference",
+			name: "caller confirmation flag is rejected",
 			body: map[string]any{
 				"source": VerificationSourceRegister, "register_confirmed": true,
+				"register_reference": "REG-1",
 			},
-			status: http.StatusUnprocessableEntity, pointer: "/register_reference",
+			status: http.StatusUnprocessableEntity, pointer: "/register_confirmed",
 		},
 		{
 			name:   "invalid ground",
@@ -719,7 +750,7 @@ func TestE4aSupportingRecapture(t *testing.T) {
 	app := approveBusiness(t, s, "000000618", "Otto", "Orchard", "100000.00", []any{})
 	today := fixedInstant.Format("2006-01-02")
 	propose := proposeWithVerification(t, s, app.Taxpayer.TIN, TaxpayerStatusDeregistered,
-		"CLOSE-618", today, nil)
+		"CLOSE-618", today, documentaryClosureVerification("CLOSE-618", today))
 	assertStatus(t, propose, http.StatusOK)
 	statusReq := decodeTaxpayerStatusRequest(t, propose)
 	if _, err := s.store.Exec(t.Context(),
@@ -753,6 +784,10 @@ func TestE4aSupportingRecapture(t *testing.T) {
 	if got := scalarString(t, blockedServer.store,
 		`SELECT verification_state FROM taxpayer_status_request WHERE reference = $1`, orgReq.Reference); got != VerificationOutcomeBlockedMissingProof {
 		t.Fatalf("auto-captured blocked state = %q", got)
+	}
+	if got := scalarInt(t, blockedServer.store,
+		`SELECT count(*) FROM deregistration_ground_verification WHERE case_reference = $1`, orgReq.Reference); got != 0 {
+		t.Fatalf("blocked approval persisted verification rows = %d, want 0", got)
 	}
 }
 
@@ -821,7 +856,7 @@ func TestE4aSupportingHelpers(t *testing.T) {
 	app := approveBusiness(t, s, "000000616", "Mona", "Marsh", "100000.00", []any{})
 	today := fixedInstant.Format("2006-01-02")
 	propose := proposeWithVerification(t, s, app.Taxpayer.TIN, TaxpayerStatusDeregistered,
-		"CLOSE-616", today, nil)
+		"CLOSE-616", today, documentaryClosureVerification("CLOSE-616", today))
 	assertStatus(t, propose, http.StatusOK)
 	statusReq := decodeTaxpayerStatusRequest(t, propose)
 	existing, found, err := loadGroundVerificationByCase(t.Context(), s.store, statusReq.Reference)

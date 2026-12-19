@@ -62,14 +62,24 @@ func e3iAppendResumptionRevision(t *testing.T, st *store.Store, registration, ta
 	return event
 }
 
-func e3iSeedHistoricalEntry(t *testing.T, st *store.Store, taxType, period, effectiveDate, registration, eventID string, appliedAt time.Time) {
+type e3iHistoricalEntry struct {
+	taxType       string
+	period        string
+	effectiveDate string
+	registration  string
+	eventID       string
+	appliedAt     time.Time
+}
+
+func e3iSeedHistoricalEntry(t *testing.T, st *store.Store, entry e3iHistoricalEntry) {
 	t.Helper()
-	periodStart := period + "-01"
+	periodStart := entry.period + "-01"
 	execR7bSQL(t, &testServer{store: st},
 		`INSERT INTO filing_schedule_projection
 		 (tax_type, period, period_start, effective_date, registration, event_id, payload, applied_at)
 		 VALUES ($1, $2, $3, $4, $5, $6, '{"historical":true}'::jsonb, $7)`,
-		taxType, period, periodStart, effectiveDate, registration, eventID, appliedAt.UTC())
+		entry.taxType, entry.period, periodStart, entry.effectiveDate,
+		entry.registration, entry.eventID, entry.appliedAt.UTC())
 }
 
 func TestE3iCase1SuspendedVATResumesInJulyWithoutTouchingJune(t *testing.T) {
@@ -86,8 +96,11 @@ func TestE3iCase1SuspendedVATResumesInJulyWithoutTouchingJune(t *testing.T) {
 	event := e3iLoadResumptionEvent(t, fx.s.store, effective)
 
 	juneApplied := time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)
-	e3iSeedHistoricalEntry(t, fx.s.store, "vat", "2026-06", "2026-06-01",
-		"typereg-historical-june", "historical-june", juneApplied)
+	e3iSeedHistoricalEntry(t, fx.s.store, e3iHistoricalEntry{
+		taxType: "vat", period: "2026-06", effectiveDate: "2026-06-01",
+		registration: "typereg-historical-june", eventID: "historical-june",
+		appliedAt: juneApplied,
+	})
 	juneBefore := scalarString(t, fx.s.store,
 		`SELECT event_id || '|' || effective_date::text || '|' ||
 		        to_char(applied_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')
