@@ -455,6 +455,7 @@ type TypeStatusRequest struct {
 	SupportingReference string              `json:"supporting_reference,omitempty"`
 	EventDate           string              `json:"event_date,omitempty"`
 	EffectiveDate       string              `json:"effective_date,omitempty"`
+	Owner               string              `json:"owner,omitempty"`
 	Maker               string              `json:"maker"`
 	DecisionState       string              `json:"decision_state"`
 	DecidedBy           string              `json:"decided_by,omitempty"`

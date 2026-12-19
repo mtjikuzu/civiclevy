@@ -83,8 +83,9 @@ OpenAPI `x-access-policy` extension:
 - **Owner or staff**: ordinary reads of drafts, applications, profiles, tax
   type memberships, segmentation, status and effective permissions allow the
   owner as well as a maker, checker or auditor in the serving office. Tax type
-  requests, withdrawals and application writes allow the owner or a maker in
-  that office. Pass use and conversion are owner-only.
+  requests, withdrawals, owner suspension or reactivation requests and
+  application writes allow the owner or a maker in that office. Pass use and
+  conversion are owner-only.
 
 ## Payload shapes
 

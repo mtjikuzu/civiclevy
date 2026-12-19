@@ -62,8 +62,9 @@ func addCalendarDays(day string, days int) (string, error) {
 	return parsed.AddDate(0, 0, days).Format("2006-01-02"), nil
 }
 
-// prepareSuspensionMonitoring reads the prerequisite returns due through the
-// proposed suspension date, exposes them on the request and starts the pack
+// prepareSuspensionMonitoring prepares any missing pre-populated returns
+// through the proposed suspension date, then reads the prerequisite returns
+// due through that date, exposes them on the request and starts the pack
 // reminder and cancellation timers when anything remains outstanding.
 func (s *Service) prepareSuspensionMonitoring(ctx context.Context, data typeActionContext,
 	proposed, eventDate, today string, now time.Time, statusReq *TypeStatusRequest) error {
@@ -78,6 +79,10 @@ func (s *Service) prepareSuspensionMonitoring(ctx context.Context, data typeActi
 	acknowledgedAt := now.UTC()
 	statusReq.AcknowledgedAt = &acknowledgedAt
 	statusReq.MonitorState = MonitorStateNone
+	if err := s.prepareMissingReturns(ctx, data.taxpayer.Reference, data.taxpayer.TIN,
+		data.reg.Type, proposedDate); err != nil {
+		return err
+	}
 	outstanding, err := s.loadOutstandingReturns(ctx, data.taxpayer.Reference, data.taxpayer.TIN,
 		data.reg.Type, proposedDate)
 	if err != nil {
@@ -231,22 +236,24 @@ func (s *Service) monitorSuspensionRequestTx(ctx context.Context, tx pgx.Tx, act
 		return nil
 	}
 	proposedDate := suspensionProposedDate(*statusReq, day)
-	outstanding, err := s.loadOutstandingReturns(ctx, reg.Taxpayer, taxpayer.TIN, reg.Type, proposedDate)
+	current, err := s.loadOutstandingReturns(ctx, reg.Taxpayer, taxpayer.TIN, reg.Type, proposedDate)
 	if err != nil {
 		return err
 	}
-	if len(outstanding) == 0 {
+	captured := trimOutstandingReturns(append([]OutstandingReturn(nil), statusReq.OutstandingReturns...))
+	remaining := unfiledPrerequisites(captured, current)
+	if len(remaining) == 0 {
 		return closeStatusRequestMonitorSatisfied(ctx, tx, statusReq.Reference, now)
 	}
 	reminderDue := statusReq.ReminderDueDate != "" && statusReq.ReminderDueDate <= day && statusReq.ReminderSentAt == nil
 	cancelDue := statusReq.CancelDueDate != "" && statusReq.CancelDueDate <= day && statusReq.CancellationSentAt == nil
 	if reminderDue {
-		if err := s.remindSuspensionRequestTx(ctx, tx, actor, requestID, now, statusReq, reg, partyInfo, outstanding, result); err != nil {
+		if err := s.remindSuspensionRequestTx(ctx, tx, actor, requestID, now, statusReq, reg, partyInfo, remaining, result); err != nil {
 			return err
 		}
 	}
 	if cancelDue {
-		if err := s.cancelSuspensionRequestTx(ctx, tx, actor, requestID, now, statusReq, reg, partyInfo, outstanding, result); err != nil {
+		if err := s.cancelSuspensionRequestTx(ctx, tx, actor, requestID, now, statusReq, reg, partyInfo, remaining, result); err != nil {
 			return err
 		}
 	}

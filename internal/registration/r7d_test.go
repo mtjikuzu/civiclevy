@@ -289,7 +289,7 @@ func TestR7dReasonedProposalsDecisionsAndValidation(t *testing.T) {
 	ref := active["vat"].Reference
 
 	assertStatus(t, s.request(t, tokenOwner, http.MethodPost, typeStatusRequestsPath(tin, ref),
-		proposeStatusBody(t, 1, TypeStatusProposalSuspended, "owner cannot propose", nil), ""), http.StatusForbidden)
+		proposeStatusBody(t, 1, TypeStatusProposalClose, "owner cannot close", nil), ""), http.StatusForbidden)
 	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, typeStatusRequestsPath(tin, ref),
 		proposeStatusBody(t, 1, TypeStatusProposalSuspended, "checker cannot propose", nil), ""), http.StatusForbidden)
 	assertStatus(t, s.request(t, tokenMakerB, http.MethodPost, typeStatusRequestsPath(tin, ref),
