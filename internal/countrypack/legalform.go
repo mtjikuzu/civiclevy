@@ -184,6 +184,16 @@ func (p *Pack) checkSubtypes() error {
 }
 
 func checkSubtypeDefinition(subtype Subtype, forms map[string]bool) error {
+	if err := checkSubtypeBasics(subtype); err != nil {
+		return err
+	}
+	if err := checkSubtypeLegalForm(subtype, forms); err != nil {
+		return err
+	}
+	return checkSubtypeRequiredFields(subtype)
+}
+
+func checkSubtypeBasics(subtype Subtype) error {
 	if subtype.Label == "" {
 		return invalid("subtypes", "missing label")
 	}
@@ -196,14 +206,23 @@ func checkSubtypeDefinition(subtype Subtype, forms map[string]bool) error {
 	if subtype.Kind == PartyKindOrganisation && subtype.LegalForm == "" {
 		return invalid("subtypes", "missing legal form")
 	}
-	if subtype.LegalForm != "" {
-		if subtype.Kind != PartyKindOrganisation {
-			return invalid("subtypes", "legal form on individual subtype")
-		}
-		if !forms[subtype.LegalForm] {
-			return invalid("subtypes", "unknown legal form")
-		}
+	return nil
+}
+
+func checkSubtypeLegalForm(subtype Subtype, forms map[string]bool) error {
+	if subtype.LegalForm == "" {
+		return nil
 	}
+	if subtype.Kind != PartyKindOrganisation {
+		return invalid("subtypes", "legal form on individual subtype")
+	}
+	if !forms[subtype.LegalForm] {
+		return invalid("subtypes", "unknown legal form")
+	}
+	return nil
+}
+
+func checkSubtypeRequiredFields(subtype Subtype) error {
 	seen := map[string]bool{}
 	for _, pointer := range subtype.RequiredFields {
 		if !subtypeRequiredFields[pointer] {

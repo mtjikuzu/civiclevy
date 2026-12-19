@@ -69,74 +69,98 @@ func TestE12aCase1TrustMissingRoles(t *testing.T) {
 // validated, submitted and freshly read.
 func TestE12aCase2CompanySubtypeSurvivesFreshRead(t *testing.T) {
 	t.Parallel()
-	cases := []struct {
-		name      string
-		legalForm string
-		subtype   string
-		iso20275  string
-	}{
+	cases := []e12aCompanyCase{
 		{name: "priv", legalForm: "private_company", subtype: "private_company", iso20275: "GQVQ"},
 		{name: "pub", legalForm: "public_company", subtype: "public_company", iso20275: "XE4Z"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			s := newTestServer(t)
-			profile := e12aCompanyProfile(tc.legalForm, tc.subtype)
-			delete(profile, "company_number")
-			delete(profile, "financial_year_end")
-			draft := createDraft(t, s, tokenOwner, "organisation", "full", profile)
-			completeness := s.request(t, tokenOwner, http.MethodGet,
-				"/api/v1/parties/drafts/"+draft.Reference+"/completeness", "", "")
-			assertStatus(t, completeness, http.StatusOK)
-			var result party.CompletenessResult
-			if err := json.Unmarshal(completeness.Body.Bytes(), &result); err != nil {
-				t.Fatalf("decode completeness: %v", err)
-			}
-			for _, pointer := range []string{"/profile/company_number", "/profile/financial_year_end"} {
-				if issue, ok := findPartyIssue(result.Missing, pointer); !ok || issue.Reason != "missing" {
-					t.Fatalf("completeness missing %s: %+v", pointer, result.Missing)
-				}
-			}
-
-			profile["company_number"] = "00001234"
-			profile["financial_year_end"] = "02-28"
-			revise := s.request(t, tokenOwner, http.MethodPut, "/api/v1/parties/drafts/"+draft.Reference,
-				mustJSON(t, map[string]any{"revision": 1, "profile": profile}), "")
-			assertStatus(t, revise, http.StatusOK)
-			submit := submitDraft(t, s, tokenOwner, draft.Reference, 2, "")
-			assertStatus(t, submit, http.StatusOK)
-
-			// Fresh read through the API after submission.
-			fresh := s.request(t, tokenOwner, http.MethodGet, "/api/v1/registrations/"+draft.Reference, "", "")
-			assertStatus(t, fresh, http.StatusOK)
-			app := decodeApp(t, fresh)
-			if app.Profile.Subtype == nil || *app.Profile.Subtype != tc.subtype {
-				t.Fatalf("fresh read subtype = %v, want %s", app.Profile.Subtype, tc.subtype)
-			}
-			if app.Profile.LegalForm == nil || *app.Profile.LegalForm != tc.legalForm {
-				t.Fatalf("fresh read legal form = %v, want %s", app.Profile.LegalForm, tc.legalForm)
-			}
-			if app.Profile.CompanyNumber == nil || *app.Profile.CompanyNumber != "00001234" {
-				t.Fatalf("fresh read company number = %v, want 00001234", app.Profile.CompanyNumber)
-			}
-			if app.Profile.FinancialYearEnd == nil || *app.Profile.FinancialYearEnd != "02-28" {
-				t.Fatalf("fresh read year end = %v, want 02-28", app.Profile.FinancialYearEnd)
-			}
-			// Independent fresh database read of the saved profile.
-			if got := scalarString(t, s.store,
-				`SELECT profile->>'subtype' FROM party_application_version WHERE application = $1 AND revision = 2`,
-				draft.Reference); got != tc.subtype {
-				t.Fatalf("stored subtype = %q, want %q", got, tc.subtype)
-			}
-			if got := scalarString(t, s.store,
-				`SELECT profile->>'legal_form' FROM party_application_version WHERE application = $1 AND revision = 2`,
-				draft.Reference); got != tc.legalForm {
-				t.Fatalf("stored legal form = %q, want %q", got, tc.legalForm)
-			}
-			if iso, ok := s.pack.LegalFormISOCode(tc.legalForm); !ok || iso != tc.iso20275 {
-				t.Fatalf("configured ISO 20275 code for %s = %q (%v), want %s", tc.legalForm, iso, ok, tc.iso20275)
-			}
+			runE12aCompanyCase(t, tc)
 		})
+	}
+}
+
+type e12aCompanyCase struct {
+	name      string
+	legalForm string
+	subtype   string
+	iso20275  string
+}
+
+func runE12aCompanyCase(t *testing.T, tc e12aCompanyCase) {
+	t.Helper()
+	s := newTestServer(t)
+	profile := e12aCompanyProfile(tc.legalForm, tc.subtype)
+	delete(profile, "company_number")
+	delete(profile, "financial_year_end")
+	draft := createDraft(t, s, tokenOwner, "organisation", "full", profile)
+	assertE12aCompanyCompleteness(t, s, draft.Reference)
+
+	profile["company_number"] = "00001234"
+	profile["financial_year_end"] = "02-28"
+	revise := s.request(t, tokenOwner, http.MethodPut, "/api/v1/parties/drafts/"+draft.Reference,
+		mustJSON(t, map[string]any{"revision": 1, "profile": profile}), "")
+	assertStatus(t, revise, http.StatusOK)
+	submit := submitDraft(t, s, tokenOwner, draft.Reference, 2, "")
+	assertStatus(t, submit, http.StatusOK)
+
+	fresh := s.request(t, tokenOwner, http.MethodGet, "/api/v1/registrations/"+draft.Reference, "", "")
+	assertStatus(t, fresh, http.StatusOK)
+	assertE12aFreshRead(t, decodeApp(t, fresh), tc)
+	assertE12aStoredProfile(t, s, draft.Reference, tc)
+	assertE12aCompanyISOCode(t, s, tc)
+}
+
+func assertE12aCompanyCompleteness(t *testing.T, s *testServer, reference string) {
+	t.Helper()
+	completeness := s.request(t, tokenOwner, http.MethodGet,
+		"/api/v1/parties/drafts/"+reference+"/completeness", "", "")
+	assertStatus(t, completeness, http.StatusOK)
+	var result party.CompletenessResult
+	if err := json.Unmarshal(completeness.Body.Bytes(), &result); err != nil {
+		t.Fatalf("decode completeness: %v", err)
+	}
+	for _, pointer := range []string{"/profile/company_number", "/profile/financial_year_end"} {
+		if issue, ok := findPartyIssue(result.Missing, pointer); !ok || issue.Reason != "missing" {
+			t.Fatalf("completeness missing %s: %+v", pointer, result.Missing)
+		}
+	}
+}
+
+func assertE12aFreshRead(t *testing.T, app Application, tc e12aCompanyCase) {
+	t.Helper()
+	if app.Profile.Subtype == nil || *app.Profile.Subtype != tc.subtype {
+		t.Fatalf("fresh read subtype = %v, want %s", app.Profile.Subtype, tc.subtype)
+	}
+	if app.Profile.LegalForm == nil || *app.Profile.LegalForm != tc.legalForm {
+		t.Fatalf("fresh read legal form = %v, want %s", app.Profile.LegalForm, tc.legalForm)
+	}
+	if app.Profile.CompanyNumber == nil || *app.Profile.CompanyNumber != "00001234" {
+		t.Fatalf("fresh read company number = %v, want 00001234", app.Profile.CompanyNumber)
+	}
+	if app.Profile.FinancialYearEnd == nil || *app.Profile.FinancialYearEnd != "02-28" {
+		t.Fatalf("fresh read year end = %v, want 02-28", app.Profile.FinancialYearEnd)
+	}
+}
+
+func assertE12aStoredProfile(t *testing.T, s *testServer, reference string, tc e12aCompanyCase) {
+	t.Helper()
+	if got := scalarString(t, s.store,
+		`SELECT profile->>'subtype' FROM party_application_version WHERE application = $1 AND revision = 2`,
+		reference); got != tc.subtype {
+		t.Fatalf("stored subtype = %q, want %q", got, tc.subtype)
+	}
+	if got := scalarString(t, s.store,
+		`SELECT profile->>'legal_form' FROM party_application_version WHERE application = $1 AND revision = 2`,
+		reference); got != tc.legalForm {
+		t.Fatalf("stored legal form = %q, want %q", got, tc.legalForm)
+	}
+}
+
+func assertE12aCompanyISOCode(t *testing.T, s *testServer, tc e12aCompanyCase) {
+	t.Helper()
+	if iso, ok := s.pack.LegalFormISOCode(tc.legalForm); !ok || iso != tc.iso20275 {
+		t.Fatalf("configured ISO 20275 code for %s = %q (%v), want %s", tc.legalForm, iso, ok, tc.iso20275)
 	}
 }
