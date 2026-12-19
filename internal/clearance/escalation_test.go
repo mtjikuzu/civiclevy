@@ -66,7 +66,7 @@ func assertEscalatedNotice(t *testing.T, escalated TaskNotice, deadline time.Tim
 
 func assertEscalationEvent(t *testing.T, st *store.Store, escalated TaskNotice, deadline time.Time) {
 	t.Helper()
-	events := readOutboxEvents(t, st)
+	events := escalationEvents(t, st)
 	requireEqual(t, "escalation outbox rows", len(events), 1)
 	event := events[0]
 	requireEqual(t, "event id", event.ID, outbox.TaskEscalationEventID(escalated.IdempotencyKey))
@@ -107,7 +107,7 @@ func TestE1cRunBeforeDeadlineEscalatesNothing(t *testing.T) {
 	if result.Escalated != 0 || result.Due != 0 {
 		t.Fatalf("early result = %+v, want no escalation", result)
 	}
-	if events := readOutboxEvents(t, st); len(events) != 0 {
+	if events := escalationEvents(t, st); len(events) != 0 {
 		t.Fatalf("early outbox rows = %d, want 0", len(events))
 	}
 	notice, err := svc.GetNotice(t.Context(), committed.Tasks[0].ID)
@@ -147,7 +147,7 @@ func TestE1cAcknowledgementBeforeDeadlineSuppressesEscalation(t *testing.T) {
 	if result.Escalated != 0 || result.Due != 0 {
 		t.Fatalf("result = %+v, want suppressed escalation", result)
 	}
-	if events := readOutboxEvents(t, st); len(events) != 0 {
+	if events := escalationEvents(t, st); len(events) != 0 {
 		t.Fatalf("outbox rows = %d, want 0", len(events))
 	}
 	notice, err := svc.GetNotice(t.Context(), committed.Tasks[0].ID)
@@ -200,7 +200,7 @@ func TestE1cAcknowledgementAfterEscalationKeepsEscalation(t *testing.T) {
 	if result.Escalated != 0 {
 		t.Fatalf("result after ack = %+v, want 0", result)
 	}
-	if events := readOutboxEvents(t, st); len(events) != 1 {
+	if events := escalationEvents(t, st); len(events) != 1 {
 		t.Fatalf("outbox rows = %d, want 1", len(events))
 	}
 }
@@ -222,7 +222,7 @@ func TestE1cEscalationOutboxSharesTransactionWithEscalatedMark(t *testing.T) {
 	if got := scalarCount(t, st, `SELECT count(*) FROM task_notice WHERE id = $1 AND escalation_state = 'pending'`, notice.ID); got != 1 {
 		t.Fatalf("notice pending after failed mark = %d, want 1", got)
 	}
-	if events := readOutboxEvents(t, st); len(events) != 0 {
+	if events := escalationEvents(t, st); len(events) != 0 {
 		t.Fatalf("outbox rows after rolled-back mark = %d, want 0", len(events))
 	}
 	dropFailureTrigger(t, st, "task_notice", "fail_e1c_task_notice_update", "fail_e1c_task_notice_update")
@@ -233,7 +233,7 @@ func TestE1cEscalationOutboxSharesTransactionWithEscalatedMark(t *testing.T) {
 	if result.Escalated != 1 {
 		t.Fatalf("recovered result = %+v, want 1 escalated", result)
 	}
-	events := readOutboxEvents(t, st)
+	events := escalationEvents(t, st)
 	if len(events) != 1 {
 		t.Fatalf("outbox rows after recovery = %d, want 1", len(events))
 	}
@@ -264,7 +264,7 @@ func TestE1cCommittedEscalationEventBeforeMarkNeverDuplicates(t *testing.T) {
 	if err != nil {
 		t.Fatalf("simulated committed outbox event: %v", err)
 	}
-	if events := readOutboxEvents(t, st); len(events) != 1 {
+	if events := escalationEvents(t, st); len(events) != 1 {
 		t.Fatalf("simulated outbox rows = %d, want 1", len(events))
 	}
 	c.Advance(48 * time.Hour)
@@ -275,7 +275,7 @@ func TestE1cCommittedEscalationEventBeforeMarkNeverDuplicates(t *testing.T) {
 	if result.Escalated != 1 {
 		t.Fatalf("result = %+v, want 1 escalated", result)
 	}
-	if events := readOutboxEvents(t, st); len(events) != 1 {
+	if events := escalationEvents(t, st); len(events) != 1 {
 		t.Fatalf("outbox rows after crash recovery = %d, want 1", len(events))
 	}
 	escalated, err := svc.GetNotice(t.Context(), notice.ID)

@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/mtjikuzu/civiclevy/internal/clearance"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
+	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
@@ -23,9 +25,17 @@ func buildEventDelivery(st *store.Store, c clock.Clock, getenv func(string) stri
 		return nil, fmt.Errorf("configure event delivery: %w", err)
 	}
 	receiver := delivery.NewLocalReceiver(st, c, delivery.WithReceiverName(LocalDeliveryDestination))
-	dispatcher := delivery.NewDispatcher(st, c, cfg, map[string]delivery.Sender{
+	router, err := clearance.NewLocalTaskRouter(st, c)
+	if err != nil {
+		return nil, fmt.Errorf("configure task router: %w", err)
+	}
+	senders := map[string]delivery.Sender{
 		LocalDeliveryDestination: delivery.NewReceiverSender(receiver),
-	}, delivery.WithLogger(logger))
+	}
+	for _, destination := range outbox.TaskDestinationNames() {
+		senders[destination] = router
+	}
+	dispatcher := delivery.NewDispatcher(st, c, cfg, senders, delivery.WithLogger(logger))
 	return dispatcher, nil
 }
 

@@ -9,12 +9,17 @@ import (
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/outbox"
 )
 
 // Destinations, actions and lifecycle states stored on a task notice.
 const (
-	DestinationAccounting = "accounting"
-	ActionRefund          = "refund"
+	DestinationFiling      = outbox.TaskDestinationFiling
+	DestinationAccounting  = outbox.TaskDestinationAccounting
+	DestinationRefunds     = outbox.TaskDestinationRefunds
+	DestinationAudit       = outbox.TaskDestinationAudit
+	DestinationEnforcement = outbox.TaskDestinationEnforcement
+	ActionRefund           = "refund"
 
 	AcknowledgementPending      = "pending"
 	AcknowledgementAcknowledged = "acknowledged"
@@ -98,4 +103,10 @@ func TaskIdempotencyKey(caseRef, retryKey, destination, action string) string {
 		len(destination), destination, len(action), action)
 	sum := sha256.Sum256([]byte(name))
 	return "task-" + hex.EncodeToString(sum[:])
+}
+
+// TaskOrderingKey derives the ordering key shared by every task produced for
+// the same clearance case so delivery preserves per-case order.
+func TaskOrderingKey(caseRef string) string {
+	return "case:" + caseRef
 }

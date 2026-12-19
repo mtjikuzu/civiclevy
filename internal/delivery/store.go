@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -136,6 +137,10 @@ func (d *Dispatcher) materialize(ctx context.Context, now time.Time) error {
 	if len(d.destinations) == 0 {
 		return nil
 	}
+	if err := d.validateTaskDestinations(ctx); err != nil {
+		return err
+	}
+	includeLocalOnly := slices.Contains(d.destinations, "local")
 	_, err := d.store.Exec(ctx,
 		`INSERT INTO event_delivery
 		 (destination, event_id, subject, revision, sequence, outbox_id,
@@ -148,13 +153,39 @@ func (d *Dispatcher) materialize(ctx context.Context, now time.Time) error {
 		     SELECT 1 FROM event_delivery existing
 		     WHERE existing.destination = dest AND existing.event_id = o.event_id
 		 )
+		 AND (
+		     (o.event_type = $3 AND o.data->>'destination' = dest)
+		     OR (o.event_type <> $3 AND (NOT $4::boolean OR dest = 'local'))
+		 )
 		 ON CONFLICT (destination, event_id) DO NOTHING`,
-		d.destinations, now,
+		d.destinations, now, outbox.TaskEventType, includeLocalOnly,
 	)
 	if err != nil {
 		return fmt.Errorf("materialize event deliveries: %w", err)
 	}
 	return nil
+}
+
+func (d *Dispatcher) validateTaskDestinations(ctx context.Context) error {
+	var eventID, destination string
+	err := d.store.QueryRow(ctx,
+		`SELECT o.event_id, COALESCE(o.data->>'destination', '')
+		 FROM domain_events_outbox o
+		 WHERE o.event_type = $1
+		   AND (
+		       NOT (COALESCE(o.data->>'destination', '') = ANY($2::text[]))
+		       OR NOT (COALESCE(o.data->>'destination', '') = ANY($3::text[]))
+		   )
+		 ORDER BY o.id LIMIT 1`,
+		outbox.TaskEventType, outbox.TaskDestinationNames(), d.destinations,
+	).Scan(&eventID, &destination)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("validate task event destinations: %w", err)
+	}
+	return fmt.Errorf("task event %s has unknown or unconfigured destination %q", eventID, destination)
 }
 
 func (d *Dispatcher) claimReady(ctx context.Context) ([]claimedEvent, error) {
