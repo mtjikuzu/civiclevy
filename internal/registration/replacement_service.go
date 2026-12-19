@@ -786,6 +786,13 @@ func (s *Service) swapActiveIdentity(ctx context.Context, tx pgx.Tx, meta replac
 	if err := insertPartyProfile(ctx, tx, in.partyInfo.Reference, nextRevision, parsed.Profile, in.now); err != nil {
 		return "", "", 0, err
 	}
+	if err := s.recordProfileEffectiveRevision(ctx, tx, profileIntervalRecordInput{
+		Party: in.partyInfo.Reference, Revision: nextRevision, Application: in.req.Reference,
+		EffectiveDate: resolveEffectiveDate("", in.now), RecordedAt: in.now,
+		Actor: meta.actor.ID, Office: meta.office, RequestID: meta.requestID,
+	}); err != nil {
+		return "", "", 0, err
+	}
 	updated, err := updatePartyProfileRevision(ctx, tx, in.partyInfo.Reference, in.partyInfo.Revision,
 		nextRevision, in.partyInfo.DisplayName, "", in.now)
 	if err != nil {

@@ -587,6 +587,7 @@ type ApproveRequest struct {
 	Revision                  *int    `json:"revision"`
 	Reason                    *string `json:"reason"`
 	BankConfirmationReference string  `json:"bank_confirmation_reference,omitempty"`
+	EffectiveDate             string  `json:"effective_date,omitempty"`
 }
 
 // CheckRequest identifies the frozen application revision for a check gate.
@@ -635,6 +636,21 @@ func (l *issueList) add(pointer, reason, detail string) {
 
 func validationError(issues issueList) error {
 	return &party.ValidationError{Issues: []party.FieldIssue(issues)}
+}
+
+func parseApproveRequest(req ApproveRequest) (int, string, string, error) {
+	issues := issueList{}
+	revision := parseRevisionValue(req.Revision, &issues)
+	reason := parseOptionalReason(req.Reason, &issues)
+	effectiveDate := strings.TrimSpace(req.EffectiveDate)
+	if effectiveDate != "" && !validDay(effectiveDate) {
+		issues.add("/effective_date", reasonInvalidValue,
+			"effective_date must be a date in YYYY-MM-DD format")
+	}
+	if len(issues) > 0 {
+		return 0, "", "", validationError(issues)
+	}
+	return revision, reason, effectiveDate, nil
 }
 
 func parseRevisionValue(value *int, issues *issueList) int {
