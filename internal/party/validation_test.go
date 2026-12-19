@@ -176,7 +176,7 @@ func organisationValidationCases() []validationCase {
 		{name: "org registered name control", kind: "organisation", mutate: func(p map[string]any) { p["registered_name"] = "Example\n" }, pointer: "/profile/registered_name", reason: "invalid_characters"},
 		{name: "org registered name too long", kind: "organisation", mutate: func(p map[string]any) { p["registered_name"] = tooLong }, pointer: "/profile/registered_name", reason: "too_long"},
 		{name: "org trading name control", kind: "organisation", mutate: func(p map[string]any) { p["trading_name"] = "Exco\n" }, pointer: "/profile/trading_name", reason: "invalid_characters"},
-		{name: "org legal form unknown", kind: "organisation", mutate: func(p map[string]any) { p["legal_form"] = "partnership" }, pointer: "/profile/legal_form", reason: "unknown_code"},
+		{name: "org legal form unknown", kind: "organisation", mutate: func(p map[string]any) { p["legal_form"] = "unknown_form" }, pointer: "/profile/legal_form", reason: "unknown_code"},
 		{name: "org legal form blank", kind: "organisation", mutate: func(p map[string]any) { p["legal_form"] = "" }, pointer: "/profile/legal_form", reason: "blank"},
 		{name: "org incorporation country unknown", kind: "organisation", mutate: func(p map[string]any) { p["incorporation_country"] = "ZZ" }, pointer: "/profile/incorporation_country", reason: "unknown_code"},
 		{name: "org company number malformed", kind: "organisation", mutate: func(p map[string]any) { p["company_number"] = "1234" }, pointer: "/profile/company_number", reason: "invalid_format"},

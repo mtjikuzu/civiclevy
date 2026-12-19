@@ -126,6 +126,46 @@ func validateIndividual(p *Profile, pack *countrypack.Pack, today string, out *i
 	}
 }
 
+func validateSubtype(p *Profile, kind string, pack *countrypack.Pack, out *issueList) {
+	if p.Subtype == nil {
+		return
+	}
+	if !checkText(p.Subtype, "/profile/subtype", 40, true, out) {
+		return
+	}
+	subtype, found := pack.FindSubtype(*p.Subtype)
+	if !found {
+		out.add("/profile/subtype", "unknown_code", "must be a supported subtype")
+		return
+	}
+	if subtype.Kind != kind {
+		out.add("/profile/subtype", "not_allowed", "subtype is not valid for this party kind")
+		return
+	}
+	if subtype.ResidenceStatus != "" && p.ResidenceStatus != nil && *p.ResidenceStatus != subtype.ResidenceStatus {
+		out.add("/profile/residence_status", "invalid_residence", "residence status does not match the subtype")
+	}
+	if subtype.LegalForm == "" {
+		return
+	}
+	if p.LegalForm == nil {
+		form := subtype.LegalForm
+		p.LegalForm = &form
+		return
+	}
+	if strings.TrimSpace(*p.LegalForm) != subtype.LegalForm {
+		out.add("/profile/legal_form", "not_allowed", "legal form does not match the subtype")
+	}
+}
+
+func validateTrustRoles(p *Profile, kind string, out *issueList) {
+	if kind != kindOrganisation {
+		return
+	}
+	validateOptionalText(p.Trustee, "/profile/trustee", 160, out)
+	validateOptionalText(p.Beneficiary, "/profile/beneficiary", 160, out)
+}
+
 func validateFinancialYearEnd(p *Profile, out *issueList) {
 	if p.FinancialYearEnd == nil {
 		return
