@@ -23,6 +23,7 @@ type enquiryTarget struct {
 	pass           *TradingPass
 	viaPass        bool
 	traderID       string
+	customsCode    string
 	identifierKind string
 }
 
@@ -39,58 +40,86 @@ func (s *Service) TraderEnquiry(ctx context.Context, actor auth.Principal, reque
 			Pointer: "/recipient", Reason: reasonMissing, Detail: "recipient is required",
 		}}))
 	}
-	grant, known, err := s.findEnquiryGrant(recipient)
+	grant, err := s.enquiryGrant(ctx, actor, requestID, recipient)
 	if err != nil {
 		return TraderEnquiry{}, err
 	}
-	if !known {
-		return TraderEnquiry{}, s.denyTraderEnquiry(ctx, actor, requestID, "validation_failed", unknownEnquiryRecipientError())
+	return s.answerTraderEnquiry(ctx, actor, requestID, recipient, tin, grant)
+}
+
+func (s *Service) enquiryGrant(ctx context.Context, actor auth.Principal, requestID, recipient string) (countrypack.Grant, error) {
+	grant, known, err := s.findEnquiryGrant(recipient)
+	if err != nil {
+		return countrypack.Grant{}, err
 	}
-	var out TraderEnquiry
-	var outcomeErr error
-	var office string
-	err = s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		target, err := s.resolveEnquiryTarget(ctx, tx, tin)
+	if !known {
+		return countrypack.Grant{}, s.denyTraderEnquiry(ctx, actor, requestID, "validation_failed", unknownEnquiryRecipientError())
+	}
+	return grant, nil
+}
+
+type enquiryTxOutcome struct {
+	answer  TraderEnquiry
+	refusal error
+}
+
+func (s *Service) answerTraderEnquiry(ctx context.Context, actor auth.Principal, requestID, recipient, tin string,
+	grant countrypack.Grant) (TraderEnquiry, error) {
+	var outcome enquiryTxOutcome
+	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		result, err := s.enquiryTxAnswer(ctx, tx, actor, requestID, recipient, tin, grant)
 		if err != nil {
-			if isRefusal(err) {
-				if auditErr := s.recordReadDenied(ctx, tx, actor, refusalOffice(actor), requestID,
-					audit.PurposeReadRecipient, refusalTargetTraderEnquiry, refusalReason(err)); auditErr != nil {
-					return auditErr
-				}
-				outcomeErr = err
-				return nil
-			}
 			return err
 		}
-		office = officeOr(target.party.Office, refusalOffice(actor))
-		now := s.clock.Now().UTC()
-		today := now.Format(time.DateOnly)
-		if reason := enquiryGrantValidity(grant, now); reason != "" {
-			out, err = restrictedTraderEnquiry(recipient, target.traderID, reason, grant.Fields)
-		} else {
-			out, err = s.enquiryAnswer(ctx, tx, recipient, target, grant, today, now)
-		}
-		if err != nil {
-			if isRefusal(err) {
-				if auditErr := s.recordReadDenied(ctx, tx, actor, office, requestID,
-					audit.PurposeReadRecipient, refusalTargetTraderEnquiry, refusalReason(err)); auditErr != nil {
-					return auditErr
-				}
-				outcomeErr = err
-				return nil
-			}
-			return err
-		}
-		return s.recordRead(ctx, tx, actor, office, requestID,
-			audit.PurposeReadRecipient, refusalTargetTraderEnquiry, refusalTargetTraderEnquiry, "trader_enquiry_read")
+		outcome = result
+		return nil
 	})
 	if err != nil {
 		return TraderEnquiry{}, err
 	}
-	if outcomeErr != nil {
-		return TraderEnquiry{}, outcomeErr
+	if outcome.refusal != nil {
+		return TraderEnquiry{}, outcome.refusal
 	}
-	return out, nil
+	return outcome.answer, nil
+}
+
+func (s *Service) enquiryTxAnswer(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID, recipient, tin string,
+	grant countrypack.Grant) (enquiryTxOutcome, error) {
+	target, err := s.resolveEnquiryTarget(ctx, tx, tin)
+	if err != nil {
+		return s.refusedEnquiryTx(ctx, tx, actor, refusalOffice(actor), requestID, err)
+	}
+	office := officeOr(target.party.Office, refusalOffice(actor))
+	answer, err := s.enquiryOutcome(ctx, tx, recipient, target, grant)
+	if err != nil {
+		return s.refusedEnquiryTx(ctx, tx, actor, office, requestID, err)
+	}
+	if err := s.recordRead(ctx, tx, actor, office, requestID,
+		audit.PurposeReadRecipient, refusalTargetTraderEnquiry, refusalTargetTraderEnquiry, "trader_enquiry_read"); err != nil {
+		return enquiryTxOutcome{}, err
+	}
+	return enquiryTxOutcome{answer: answer}, nil
+}
+
+func (s *Service) refusedEnquiryTx(ctx context.Context, tx pgx.Tx, actor auth.Principal, office, requestID string,
+	cause error) (enquiryTxOutcome, error) {
+	if !isRefusal(cause) {
+		return enquiryTxOutcome{}, cause
+	}
+	if auditErr := s.recordReadDenied(ctx, tx, actor, office, requestID,
+		audit.PurposeReadRecipient, refusalTargetTraderEnquiry, refusalReason(cause)); auditErr != nil {
+		return enquiryTxOutcome{}, auditErr
+	}
+	return enquiryTxOutcome{refusal: cause}, nil
+}
+
+func (s *Service) enquiryOutcome(ctx context.Context, tx pgx.Tx, recipient string,
+	target enquiryTarget, grant countrypack.Grant) (TraderEnquiry, error) {
+	now := s.clock.Now().UTC()
+	if reason := enquiryGrantValidity(grant, now); reason != "" {
+		return restrictedTraderEnquiry(recipient, target.traderID, reason, grant.Fields)
+	}
+	return s.enquiryAnswer(ctx, tx, recipient, target, grant, now.Format(time.DateOnly), now)
 }
 
 func (s *Service) denyTraderEnquiry(ctx context.Context, actor auth.Principal, requestID, reason string, cause error) error {
@@ -210,9 +239,13 @@ func (s *Service) resolveTINTarget(ctx context.Context, tx pgx.Tx, tin string) (
 	if err != nil {
 		return enquiryTarget{}, err
 	}
+	code, err := s.enquiryCustomsCode(ctx, tx, taxpayer.Reference)
+	if err != nil {
+		return enquiryTarget{}, err
+	}
 	return enquiryTarget{
 		party: partyInfo, taxpayer: &taxpayer, profile: profile, pass: pass,
-		traderID: taxpayer.TIN, identifierKind: enquiryIdentifierTIN,
+		traderID: taxpayer.TIN, customsCode: code, identifierKind: enquiryIdentifierTIN,
 	}, nil
 }
 
@@ -249,8 +282,21 @@ func (s *Service) resolvePassTarget(ctx context.Context, tx pgx.Tx, identifier s
 		target.taxpayer = &taxpayer
 		target.traderID = taxpayer.TIN
 		target.identifierKind = enquiryIdentifierTIN
+		code, err := s.enquiryCustomsCode(ctx, tx, taxpayer.Reference)
+		if err != nil {
+			return enquiryTarget{}, err
+		}
+		target.customsCode = code
 	}
 	return target, nil
+}
+
+func (s *Service) enquiryCustomsCode(ctx context.Context, tx pgx.Tx, taxpayer string) (string, error) {
+	if !s.pack.CustomsTraderCodesEnabled() {
+		return "", nil
+	}
+	code, err := loadActiveCustomsCode(ctx, tx, taxpayer)
+	return code, err
 }
 
 func loadEnquiryPartyDetails(ctx context.Context, db pgx.Tx, partyInfo partyRecord) (party.Profile, *TradingPass, error) {
@@ -426,6 +472,7 @@ func (s *Service) buildTraderEnquiry(recipient string, target enquiryTarget, gra
 		enquiryFieldIssuer:           s.enquiryIssuer(),
 		enquiryFieldEligibility:      outcome,
 		enquiryFieldReviewIndication: review,
+		enquiryFieldCustomsTraderID:  target.customsCode,
 	}
 	if target.pass != nil && target.pass.stateAt(now) == passLive {
 		values[enquiryFieldPassEnd] = target.pass.Ends
