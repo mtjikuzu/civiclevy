@@ -43,17 +43,25 @@ func buildEventDelivery(st *store.Store, c clock.Clock, getenv func(string) stri
 		return nil, fmt.Errorf("configure event delivery: %w", err)
 	}
 	yearEndFiling := registration.NewYearEndFilingConsumer(st, c)
+	resumptionFiling := registration.NewFilingResumptionConsumer(st, c)
 	for _, destination := range outbox.TaskDestinationNames() {
 		subscriptions := []delivery.Subscription{{
 			EventType: outbox.TaskEventType, Destination: destination,
 		}}
 		var sender delivery.Sender = router
 		if destination == outbox.TaskDestinationFiling {
-			subscriptions = append(subscriptions, delivery.Subscription{
-				EventType:   outbox.EventType(outbox.ActionYearEndChange),
-				Destination: outbox.DestinationFiling,
-			})
-			sender = filingDestinationSender{router: router, yearEnd: yearEndFiling}
+			subscriptions = append(subscriptions,
+				delivery.Subscription{
+					EventType:   outbox.EventType(outbox.ActionYearEndChange),
+					Destination: outbox.DestinationFiling,
+				},
+				delivery.Subscription{
+					EventType: outbox.EventType(outbox.ActionFilingResumption),
+				},
+			)
+			sender = filingDestinationSender{
+				router: router, yearEnd: yearEndFiling, resumption: resumptionFiling,
+			}
 		}
 		if err := registry.Register(delivery.Destination{
 			ID:            destination,
@@ -68,18 +76,26 @@ func buildEventDelivery(st *store.Store, c clock.Clock, getenv func(string) stri
 	return dispatcher, nil
 }
 
-// filingDestinationSender routes year end changes to the local Filing consumer
-// while keeping clearance task events on the task router.
+// filingDestinationSender routes year end changes and filing resumptions to
+// the local Filing consumers while keeping clearance task events on the task
+// router.
 type filingDestinationSender struct {
-	router  delivery.Sender
-	yearEnd delivery.Receiver
+	router     delivery.Sender
+	yearEnd    delivery.Receiver
+	resumption delivery.Receiver
 }
 
 func (s filingDestinationSender) Send(ctx context.Context, destination string, event outbox.Event) error {
-	if event.Type == outbox.TaskEventType {
+	switch event.Type {
+	case outbox.TaskEventType:
 		return s.router.Send(ctx, destination, event)
+	case outbox.EventType(outbox.ActionYearEndChange):
+		return s.yearEnd.Receive(ctx, destination, event)
+	case outbox.EventType(outbox.ActionFilingResumption):
+		return s.resumption.Receive(ctx, destination, event)
+	default:
+		return fmt.Errorf("filing destination received unsupported event type %q", event.Type)
 	}
-	return s.yearEnd.Receive(ctx, destination, event)
 }
 
 // startEventDelivery runs the dispatcher until ctx is cancelled.

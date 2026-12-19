@@ -99,6 +99,70 @@ func TestAppendReinstatementEventsWritesBothAndConverges(t *testing.T) {
 	}
 }
 
+func TestReadFilingResumptionDecodesValidEvent(t *testing.T) {
+	t.Parallel()
+	s := storetest.New(t)
+	notice := sampleReinstatementNotice()
+	event, err := AppendFilingResumption(t.Context(), s, notice)
+	if err != nil {
+		t.Fatalf("AppendFilingResumption: %v", err)
+	}
+	got, err := ReadFilingResumption(event)
+	if err != nil {
+		t.Fatalf("ReadFilingResumption: %v", err)
+	}
+	if got.EventID != event.ID || got.Subject != event.Subject ||
+		got.Registration != notice.Registration || got.TaxType != notice.TaxType ||
+		got.EffectiveDate != notice.EffectiveDate ||
+		got.RequestReference != notice.RequestReference ||
+		!got.Time.Equal(notice.Time.UTC()) {
+		t.Fatalf("parsed filing resumption = %+v", got)
+	}
+}
+
+func TestReadFilingResumptionRejectsMalformedEvents(t *testing.T) {
+	t.Parallel()
+	valid := Event{
+		ID:      "reinst-e3i",
+		Type:    EventType(ActionFilingResumption),
+		Subject: "type-reinstatement:reg-e3i:filing_resumption",
+		Time:    outboxTime,
+		Data: TransitionData{
+			Action:                ActionFilingResumption,
+			Revision:              1,
+			RegistrationReference: "reg-e3i",
+			TaxType:               "vat",
+			EffectiveDate:         "2026-07-01",
+		},
+	}
+	if _, err := ReadFilingResumption(valid); err != nil {
+		t.Fatalf("valid event rejected: %v", err)
+	}
+	cases := []struct {
+		name   string
+		mutate func(*Event)
+	}{
+		{name: "missing event id", mutate: func(e *Event) { e.ID = "" }},
+		{name: "wrong event type", mutate: func(e *Event) { e.Type = EventType(ActionYearEndChange) }},
+		{name: "wrong action", mutate: func(e *Event) { e.Data.Action = ActionCertificateReplacement }},
+		{name: "missing registration", mutate: func(e *Event) { e.Data.RegistrationReference = "" }},
+		{name: "missing tax type", mutate: func(e *Event) { e.Data.TaxType = "" }},
+		{name: "missing effective date", mutate: func(e *Event) { e.Data.EffectiveDate = "" }},
+		{name: "invalid effective date", mutate: func(e *Event) { e.Data.EffectiveDate = "2026-7-1" }},
+		{name: "missing revision", mutate: func(e *Event) { e.Data.Revision = 0 }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			event := valid
+			tc.mutate(&event)
+			if _, err := ReadFilingResumption(event); err == nil {
+				t.Fatalf("%s = nil error, want error", tc.name)
+			}
+		})
+	}
+}
+
 func TestAppendFilingResumptionAndCertificateReplacementDirectly(t *testing.T) {
 	t.Parallel()
 	s := storetest.New(t)
