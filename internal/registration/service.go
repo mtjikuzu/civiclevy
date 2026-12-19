@@ -233,6 +233,9 @@ func refuseSilent(target, office string, cause error) error {
 }
 
 func (s *Service) execute(ctx context.Context, actor auth.Principal, requestID, purpose string, fn func(context.Context, pgx.Tx) (result, error)) (Application, error) {
+	if actor.ID != "" {
+		ctx = auth.WithPrincipal(ctx, actor)
+	}
 	var out Application
 	var deliveries []string
 	var outcomeErr error
@@ -1789,9 +1792,9 @@ func (s *Service) completeApprovalWithConfirmation(ctx context.Context, tx pgx.T
 	effectiveDate := resolveEffectiveDate(completion.effectiveDate, now)
 	var taxpayer TINRecord
 	if app.Purpose == party.PurposeConversion {
-		taxpayer, err = s.convertIdentity(ctx, tx, app, actor, effectiveDate, now, requestID)
+		taxpayer, err = s.convertIdentity(ctx, tx, app, actor, reason, effectiveDate, now, requestID)
 	} else {
-		taxpayer, err = s.createIdentity(ctx, tx, &app, actor, effectiveDate, now, requestID)
+		taxpayer, err = s.createIdentity(ctx, tx, &app, actor, reason, effectiveDate, now, requestID)
 	}
 	if err != nil {
 		return result{}, err
@@ -1823,7 +1826,7 @@ func (s *Service) completeApprovalWithConfirmation(ctx context.Context, tx pgx.T
 }
 
 func (s *Service) createIdentity(ctx context.Context, tx pgx.Tx, app *Application, actor domain.PrincipalID,
-	effectiveDate string, now time.Time, requestID string) (TINRecord, error) {
+	reason, effectiveDate string, now time.Time, requestID string) (TINRecord, error) {
 	partyRef := "party-" + strings.ToLower(rand.Text())
 	record := partyRecord{
 		Reference: partyRef, Application: app.Reference, Kind: app.Kind, Owner: app.Owner,
@@ -1839,7 +1842,7 @@ func (s *Service) createIdentity(ctx context.Context, tx pgx.Tx, app *Applicatio
 	if err := s.recordProfileEffectiveRevision(ctx, tx, profileIntervalRecordInput{
 		Party: partyRef, Revision: 1, Application: app.Reference,
 		EffectiveDate: effectiveDate, RecordedAt: now,
-		Actor: actor, Office: app.Office, RequestID: requestID,
+		Actor: actor, Office: app.Office, RequestID: requestID, Reason: reason,
 	}); err != nil {
 		return TINRecord{}, err
 	}
@@ -1995,7 +1998,7 @@ func (s *Service) completeAmendmentWithConfirmation(ctx context.Context, tx pgx.
 	if err := s.recordProfileEffectiveRevision(ctx, tx, profileIntervalRecordInput{
 		Party: target.Reference, Revision: nextRevision, Application: app.Reference,
 		ChangeSet: changeSetRef, EffectiveDate: resolveEffectiveDate(completion.effectiveDate, now),
-		RecordedAt: now, Actor: actor, Office: app.Office, RequestID: requestID,
+		RecordedAt: now, Actor: actor, Office: app.Office, RequestID: requestID, Reason: reason,
 	}); err != nil {
 		return result{}, err
 	}

@@ -85,6 +85,7 @@ type profileIntervalRecordInput struct {
 	Actor         domain.PrincipalID
 	Office        string
 	RequestID     string
+	Reason        string
 }
 
 type storedFieldFactRow struct {
