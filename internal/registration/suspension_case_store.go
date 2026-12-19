@@ -432,6 +432,174 @@ func loadFlaggedSuspensionCasesForOffice(ctx context.Context, db store.DBTX, off
 		"scan flagged suspension case", "iterate flagged suspension cases")
 }
 
+func loadReviewSuspensionCasesForOffice(ctx context.Context, db store.DBTX, office, cutoff string) ([]SuspensionCase, error) {
+	through, err := parseDay(cutoff)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := db.Query(ctx,
+		suspensionCaseSelect+`
+			 JOIN taxpayer t ON t.reference = r.taxpayer
+			 JOIN party p ON p.reference = t.party
+			 WHERE c.state = 'executed' AND r.state = 'suspended'
+			   AND (c.review_flagged = true OR (c.end_date IS NOT NULL AND c.end_date <= $2))
+			   AND p.office = $1
+			 ORDER BY c.end_date NULLS LAST, c.reference`, office, through,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("load review suspension cases: %w", err)
+	}
+	defer rows.Close()
+	cases, err := collectRows(rows, scanSuspensionCase,
+		"scan review suspension case", "iterate review suspension cases")
+	if err != nil {
+		return nil, err
+	}
+	for i := range cases {
+		if err := hydrateSuspensionReview(ctx, db, &cases[i]); err != nil {
+			return nil, err
+		}
+	}
+	return cases, nil
+}
+
+func loadSuspensionExtensions(ctx context.Context, db store.DBTX, caseRef string) ([]SuspensionExtension, error) {
+	rows, err := db.Query(ctx,
+		`SELECT reference, case_ref, COALESCE(to_char(previous_end_date, 'YYYY-MM-DD'), ''),
+		        to_char(end_date, 'YYYY-MM-DD'), reason, evidence_references, recorded_by, recorded_at
+		 FROM suspension_extension
+		 WHERE case_ref = $1
+		 ORDER BY id`, caseRef,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("load suspension extensions: %w", err)
+	}
+	defer rows.Close()
+	out := make([]SuspensionExtension, 0)
+	for rows.Next() {
+		var ext SuspensionExtension
+		if err := rows.Scan(&ext.Reference, &ext.CaseReference, &ext.PreviousEndDate,
+			&ext.EndDate, &ext.Reason, &ext.EvidenceReferences, &ext.RecordedBy, &ext.RecordedAt); err != nil {
+			return nil, fmt.Errorf("scan suspension extension: %w", err)
+		}
+		if ext.EvidenceReferences == nil {
+			ext.EvidenceReferences = []string{}
+		}
+		out = append(out, ext)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate suspension extensions: %w", err)
+	}
+	return out, nil
+}
+
+func insertSuspensionExtension(ctx context.Context, db store.DBTX, ext SuspensionExtension) error {
+	previous, err := optionalDay(ext.PreviousEndDate)
+	if err != nil {
+		return fmt.Errorf("insert suspension extension previous end date: %w", err)
+	}
+	endDate, err := optionalDay(ext.EndDate)
+	if err != nil {
+		return fmt.Errorf("insert suspension extension end date: %w", err)
+	}
+	evidence := normalizeEvidenceReferences(ext.EvidenceReferences)
+	_, err = db.Exec(ctx,
+		`INSERT INTO suspension_extension
+		 (reference, case_ref, previous_end_date, end_date, reason, evidence_references, recorded_by, recorded_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+		ext.Reference, ext.CaseReference, previous, endDate, ext.Reason, evidence,
+		ext.RecordedBy, ext.RecordedAt.UTC(),
+	)
+	if err != nil {
+		return fmt.Errorf("insert suspension extension: %w", err)
+	}
+	return nil
+}
+
+func loadSuspensionReferrals(ctx context.Context, db store.DBTX, caseRef string) ([]SuspensionReferral, error) {
+	rows, err := db.Query(ctx,
+		`SELECT reference, case_ref, target, reason, recorded_by, recorded_at
+		 FROM suspension_referral
+		 WHERE case_ref = $1
+		 ORDER BY id`, caseRef,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("load suspension referrals: %w", err)
+	}
+	defer rows.Close()
+	out := make([]SuspensionReferral, 0)
+	for rows.Next() {
+		var referral SuspensionReferral
+		if err := rows.Scan(&referral.Reference, &referral.CaseReference, &referral.Target,
+			&referral.Reason, &referral.RecordedBy, &referral.RecordedAt); err != nil {
+			return nil, fmt.Errorf("scan suspension referral: %w", err)
+		}
+		out = append(out, referral)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate suspension referrals: %w", err)
+	}
+	return out, nil
+}
+
+func insertSuspensionReferral(ctx context.Context, db store.DBTX, referral SuspensionReferral) error {
+	_, err := db.Exec(ctx,
+		`INSERT INTO suspension_referral
+		 (reference, case_ref, target, reason, recorded_by, recorded_at)
+		 VALUES ($1, $2, $3, $4, $5, $6)`,
+		referral.Reference, referral.CaseReference, referral.Target, referral.Reason,
+		referral.RecordedBy, referral.RecordedAt.UTC(),
+	)
+	if err != nil {
+		return fmt.Errorf("insert suspension referral: %w", err)
+	}
+	return nil
+}
+
+func updateSuspensionCaseReviewRevision(ctx context.Context, db store.DBTX, reference string, revision int,
+	now time.Time) (bool, error) {
+	tag, err := db.Exec(ctx,
+		`UPDATE suspension_case
+		 SET revision = revision + 1, updated_at = $3
+		 WHERE reference = $1 AND revision = $2 AND state = 'executed'`,
+		reference, revision, now.UTC(),
+	)
+	if err != nil {
+		return false, fmt.Errorf("update suspension case review revision: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+func hydrateSuspensionReview(ctx context.Context, db store.DBTX, c *SuspensionCase) error {
+	extensions, err := loadSuspensionExtensions(ctx, db, c.Reference)
+	if err != nil {
+		return err
+	}
+	c.Extensions = extensions
+	if len(extensions) > 0 {
+		latest := extensions[len(extensions)-1]
+		c.LatestExtension = &latest
+		c.ExtensionReason = latest.Reason
+		c.ExtensionEndDate = latest.EndDate
+	}
+	referrals, err := loadSuspensionReferrals(ctx, db, c.Reference)
+	if err != nil {
+		return err
+	}
+	c.Referrals = referrals
+	if len(referrals) > 0 {
+		latest := referrals[len(referrals)-1]
+		c.Referral = latest.Target
+		c.ReferralReason = latest.Reason
+		c.ReferralRecordedBy = latest.RecordedBy
+		c.ReferralRecordedAt = &latest.RecordedAt
+	}
+	if c.State == SuspensionCaseStateExecuted {
+		c.ReferralOptions = []string{SuspensionReferralReactivation, SuspensionReferralClosure}
+	}
+	return nil
+}
+
 func isSuspensionLockViolation(err error) bool {
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) {

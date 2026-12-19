@@ -254,6 +254,9 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/suspension-cases/{reference}/checks/unposted_returns` | `post_api_v1_suspension_cases_reference_checks_unposted_returns` |
 | POST | `/api/v1/suspension-cases/{reference}/checks/balances` | `post_api_v1_suspension_cases_reference_checks_balances` |
 | POST | `/api/v1/suspension-cases/{reference}/approve` | `post_api_v1_suspension_cases_reference_approve` |
+| GET | `/api/v1/suspension-cases/review-queue` | `get_api_v1_suspension_cases_review_queue` |
+| POST | `/api/v1/suspension-cases/{reference}/extensions` | `post_api_v1_suspension_cases_reference_extensions` |
+| POST | `/api/v1/suspension-cases/{reference}/referrals` | `post_api_v1_suspension_cases_reference_referrals` |
 | POST | `/api/v1/due-work` | `post_api_v1_due_work` |
 | POST | `/api/v1/due-work/run` | `post_api_v1_due_work_run` |
 | POST | `/api/v1/due-work/complete` | `post_api_v1_due_work_complete` |
@@ -307,6 +310,13 @@ Operation families:
   an unknown proposal.
   Application states are `draft`, `submitted`, `held`, `returned`, `rejected`,
   `approved`, `completed` and `cancelled`.
+- **Suspension expiry review**: `GET /api/v1/suspension-cases/review-queue` lists approved
+  suspensions in the checker's office that are inside the pack warning lead window
+  or flagged for review, exposing both reactivation and closure referral options.
+  `POST /api/v1/suspension-cases/{reference}/extensions` records an evidenced
+  extension with its reason and requested end date within the reason ceiling;
+  `POST /api/v1/suspension-cases/{reference}/referrals` records an officer referral
+  for reactivation or closure without auto-approving either outcome.
 - **Trading passes**: `POST /api/v1/registrations/light` creates and submits a
   customs-only application for `pass_reason` `non_resident` or
   `occasional_trade`; it refuses domestic selections. Approval issues a `TEMP`

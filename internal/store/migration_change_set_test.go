@@ -31,7 +31,8 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 			entry.Name() == "00043_profile_effective_intervals.sql" ||
 			entry.Name() == "00044_mutation_audit.sql" ||
 			entry.Name() == "00045_tier_change_clearance.sql" ||
-			entry.Name() == "00046_suspension_request_owner.sql" {
+			entry.Name() == "00046_suspension_request_owner.sql" ||
+			entry.Name() == "00047_suspension_expiry_review.sql" {
 			continue
 		}
 		data, readErr := fs.ReadFile(defaultMigrations, entry.Name())
@@ -72,8 +73,8 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("current SchemaVersion: %v", err)
 	}
-	if version != 46 {
-		t.Fatalf("current schema version = %d, want 46", version)
+	if version != 47 {
+		t.Fatalf("current schema version = %d, want 47", version)
 	}
 	var exists bool
 	if err := after.QueryRow(t.Context(),
@@ -205,6 +206,14 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 	if !exists {
 		t.Fatal("suspension request owner column missing after applying migration 46")
 	}
+	if err := after.QueryRow(t.Context(),
+		`SELECT to_regclass('suspension_extension') IS NOT NULL AND to_regclass('suspension_referral') IS NOT NULL`,
+	).Scan(&exists); err != nil {
+		t.Fatalf("check suspension expiry review tables: %v", err)
+	}
+	if !exists {
+		t.Fatal("suspension expiry review tables missing after applying migration 47")
+	}
 }
 
 func TestSuspensionCaseMigrationAppliesFromVersion35(t *testing.T) {
@@ -226,7 +235,8 @@ func TestSuspensionCaseMigrationAppliesFromVersion35(t *testing.T) {
 			entry.Name() == "00043_profile_effective_intervals.sql" ||
 			entry.Name() == "00044_mutation_audit.sql" ||
 			entry.Name() == "00045_tier_change_clearance.sql" ||
-			entry.Name() == "00046_suspension_request_owner.sql" {
+			entry.Name() == "00046_suspension_request_owner.sql" ||
+			entry.Name() == "00047_suspension_expiry_review.sql" {
 			continue
 		}
 		data, readErr := fs.ReadFile(defaultMigrations, entry.Name())
@@ -266,8 +276,8 @@ func TestSuspensionCaseMigrationAppliesFromVersion35(t *testing.T) {
 	if err != nil {
 		t.Fatalf("current SchemaVersion: %v", err)
 	}
-	if version != 46 {
-		t.Fatalf("current schema version = %d, want 46", version)
+	if version != 47 {
+		t.Fatalf("current schema version = %d, want 47", version)
 	}
 	var exists bool
 	if err := after.QueryRow(t.Context(),

@@ -2,7 +2,9 @@ package registration
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -28,6 +30,14 @@ func (s *Service) suspensionExpiryWarningDays() int {
 	return defaultSuspensionExpiryWarningDays
 }
 
+func suspensionExtensionReference() string {
+	return "suspext-" + strings.ToLower(rand.Text())
+}
+
+func suspensionReferralReference() string {
+	return "suspref-" + strings.ToLower(rand.Text())
+}
+
 // ExtendSuspensionCase accepts an extension request for a reason-coded
 // suspension when the new end date stays within the reason's duration ceiling
 // and any required fresh evidence is present.
@@ -49,6 +59,9 @@ func (s *Service) ExtendSuspensionCase(ctx context.Context, actor auth.Principal
 		}
 		merged := append(append([]string(nil), c.EvidenceReferences...), evidence...)
 		merged = normalizeEvidenceReferences(merged)
+		if strings.TrimSpace(reason) == "" {
+			reason = suspensionExtensionReason
+		}
 		updated, err := updateSuspensionCaseEndDate(ctx, tx, c.Reference, c.Revision, endDate, merged, now)
 		if err != nil {
 			return err
@@ -56,8 +69,18 @@ func (s *Service) ExtendSuspensionCase(ctx context.Context, actor auth.Principal
 		if !updated {
 			return refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStaleRevision)
 		}
-		if reason == "" {
-			reason = suspensionExtensionReason
+		extension := SuspensionExtension{
+			Reference:          suspensionExtensionReference(),
+			CaseReference:      c.Reference,
+			PreviousEndDate:    c.EndDate,
+			EndDate:            endDate,
+			Reason:             reason,
+			EvidenceReferences: evidence,
+			RecordedBy:         string(actor.ID),
+			RecordedAt:         now,
+		}
+		if err := insertSuspensionExtension(ctx, tx, extension); err != nil {
+			return err
 		}
 		if err := s.writeHistory(ctx, tx, data.reg.Reference, data.reg.Revision, ActionTypeSuspensionExtended,
 			actor.ID, data.partyInfo.Office, data.reg.State, data.reg.State, []string{"end_date"},
@@ -68,6 +91,9 @@ func (s *Service) ExtendSuspensionCase(ctx context.Context, actor auth.Principal
 		c.EvidenceReferences = merged
 		c.Revision++
 		c.UpdatedAt = now
+		if err := hydrateSuspensionReview(ctx, tx, &c); err != nil {
+			return err
+		}
 		out = c
 		return nil
 	})
@@ -214,8 +240,134 @@ func (s *Service) ensureSuspensionReviewTaskTx(ctx context.Context, tx pgx.Tx, n
 	return nil
 }
 
-// SuspensionReviewQueue lists suspensions flagged for review in the checker's
-// office and records the read in the audit log.
+// ReferSuspensionCase records an officer referral for reactivation or closure
+// from the expiry review queue and audits the referral on the registration.
+func (s *Service) ReferSuspensionCase(ctx context.Context, actor auth.Principal, requestID, reference string,
+	req SuspensionReferralRequest) (SuspensionCase, error) {
+	if s.store == nil {
+		return SuspensionCase{}, fmt.Errorf("refer suspension case: store unavailable")
+	}
+	target, reason, err := parseSuspensionReferralRequest(req)
+	if err != nil {
+		return SuspensionCase{}, err
+	}
+	now := s.clock.Now().UTC()
+	var out SuspensionCase
+	err = s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		referralCase, err := s.referSuspensionCaseTx(ctx, tx, actor, requestID, reference, req.Revision, target, reason, now)
+		if err != nil {
+			return err
+		}
+		out = referralCase
+		return nil
+	})
+	if err != nil {
+		return SuspensionCase{}, unwrapRefusal(err)
+	}
+	return out, nil
+}
+
+func (s *Service) prepareSuspensionReferral(ctx context.Context, tx pgx.Tx, reference string,
+	revision *int) (SuspensionCase, typeActionContext, error) {
+	c, found, err := loadSuspensionCase(ctx, tx, reference, true)
+	if err != nil {
+		return SuspensionCase{}, typeActionContext{}, err
+	}
+	if !found {
+		return SuspensionCase{}, typeActionContext{}, &SuspensionCaseNotFoundError{Reference: reference}
+	}
+	if c.State == SuspensionCaseStateRejected || c.State == SuspensionCaseStateWithdrawn {
+		return SuspensionCase{}, typeActionContext{},
+			&SuspensionCaseClosedError{Reference: c.Reference, State: c.State}
+	}
+	if revision != nil && *revision != c.Revision {
+		return SuspensionCase{}, typeActionContext{}, ErrStaleRevision
+	}
+	data, err := loadSuspensionContext(ctx, tx, c, false)
+	if err != nil {
+		return SuspensionCase{}, typeActionContext{}, err
+	}
+	return c, data, nil
+}
+
+func (s *Service) referSuspensionCaseTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	requestID, reference string, revision *int, target, reason string, now time.Time) (SuspensionCase, error) {
+	c, data, err := s.prepareSuspensionReferral(ctx, tx, reference, revision)
+	if err != nil {
+		return SuspensionCase{}, err
+	}
+	if err := s.authorizeSuspensionChecker(ctx, tx, actor, data); err != nil {
+		return SuspensionCase{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
+	}
+	if c.State != SuspensionCaseStateExecuted || data.reg.State != TypeRegistrationStateSuspended {
+		return SuspensionCase{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
+	}
+	updated, err := updateSuspensionCaseReviewRevision(ctx, tx, c.Reference, c.Revision, now)
+	if err != nil {
+		return SuspensionCase{}, err
+	}
+	if !updated {
+		return SuspensionCase{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStaleRevision)
+	}
+	referral := SuspensionReferral{
+		Reference: suspensionReferralReference(), CaseReference: c.Reference,
+		Target: target, Reason: reason, RecordedBy: string(actor.ID), RecordedAt: now,
+	}
+	if err := insertSuspensionReferral(ctx, tx, referral); err != nil {
+		return SuspensionCase{}, err
+	}
+	if err := s.writeHistory(ctx, tx, data.reg.Reference, data.reg.Revision, ActionTypeSuspensionReferred,
+		actor.ID, data.partyInfo.Office, data.reg.State, data.reg.State, []string{"referral"},
+		reason, taxTypeRegistrationPurpose, channelStaff, requestID); err != nil {
+		return SuspensionCase{}, err
+	}
+	c.Revision++
+	c.UpdatedAt = now
+	if err := hydrateSuspensionReview(ctx, tx, &c); err != nil {
+		return SuspensionCase{}, err
+	}
+	return c, nil
+}
+
+// RecordSuspensionReferral is an alias for ReferSuspensionCase.
+func (s *Service) RecordSuspensionReferral(ctx context.Context, actor auth.Principal, requestID, reference string,
+	req SuspensionReferralRequest) (SuspensionCase, error) {
+	return s.ReferSuspensionCase(ctx, actor, requestID, reference, req)
+}
+
+func parseSuspensionReferralRequest(req SuspensionReferralRequest) (string, string, error) {
+	issues := issueList{}
+	rawTarget := ""
+	for _, candidate := range []*string{req.Referral, req.Target, req.Outcome} {
+		if candidate != nil && strings.TrimSpace(*candidate) != "" {
+			rawTarget = strings.TrimSpace(*candidate)
+			break
+		}
+	}
+	target := ""
+	switch strings.ToLower(rawTarget) {
+	case "":
+		issues.add("/referral", reasonMissing, "referral outcome is required")
+	case SuspensionReferralReactivation, "reactivate", "refer_for_reactivation":
+		target = SuspensionReferralReactivation
+	case SuspensionReferralClosure, "close", "refer_for_closure":
+		target = SuspensionReferralClosure
+	default:
+		issues.add("/referral", reasonNotAllowed, "referral must be reactivation or closure")
+	}
+	reason := strings.TrimSpace(parseOptionalReason(req.Reason, &issues))
+	if len(issues) > 0 {
+		return "", "", validationError(issues)
+	}
+	if reason == "" {
+		reason = suspensionReferralDefaultReason
+	}
+	return target, reason, nil
+}
+
+// SuspensionReviewQueue lists suspensions awaiting officer review in the
+// checker's office, including cases inside the configured expiry warning
+// window, and records the read in the audit log.
 func (s *Service) SuspensionReviewQueue(ctx context.Context, actor auth.Principal, requestID string) ([]SuspensionCase, error) {
 	if s.store == nil {
 		return nil, fmt.Errorf("suspension review queue: store unavailable")
@@ -232,9 +384,13 @@ func (s *Service) SuspensionReviewQueue(ctx context.Context, actor auth.Principa
 		}
 		return nil, outcomeErr
 	}
+	cutoff, err := addSuspensionDays(suspensionToday(s.clock.Now().UTC()), s.suspensionExpiryWarningDays())
+	if err != nil {
+		return nil, err
+	}
 	var out []SuspensionCase
-	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		cases, err := loadFlaggedSuspensionCasesForOffice(ctx, tx, string(actor.Office))
+	err = s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		cases, err := loadReviewSuspensionCasesForOffice(ctx, tx, string(actor.Office), cutoff)
 		if err != nil {
 			return err
 		}

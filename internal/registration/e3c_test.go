@@ -475,8 +475,11 @@ func TestE3cValidationHelpersAndDayArithmetic(t *testing.T) {
 		[]string{"EVIDENCE-1"}); err != nil {
 		t.Fatalf("extension with evidence refused: %v", err)
 	}
-	if err := ValidateSuspensionExtension(pack, SuspensionReasonSeasonalHalt, start, "2027-02-15", "2027-05-15", nil); err != nil {
-		t.Fatalf("seasonal extension without evidence refused: %v", err)
+	e3cAssertIssue(t, ValidateSuspensionExtension(pack, SuspensionReasonSeasonalHalt, start, "2027-02-15", "2027-05-15", nil),
+		"/evidence_references", SuspensionValidationEvidenceRequired)
+	if err := ValidateSuspensionExtension(pack, SuspensionReasonSeasonalHalt, start, "2027-02-15", "2027-05-15",
+		[]string{"EVIDENCE-1"}); err != nil {
+		t.Fatalf("seasonal extension with evidence refused: %v", err)
 	}
 	e3cAssertIssue(t, ValidateSuspensionExtension(pack, SuspensionReasonStudyLeave, start, current, current,
 		[]string{"EVIDENCE-1"}), "/end_date", SuspensionValidationExtensionNotLater)

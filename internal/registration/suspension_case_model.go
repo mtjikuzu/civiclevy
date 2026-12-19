@@ -67,6 +67,10 @@ const (
 	SuspensionTaskActionReturnEscalation   = "return_escalation"
 
 	SuspensionRecipientReturnOfficer = "return_officer"
+
+	// Officer referral outcomes offered from the expiry review queue.
+	SuspensionReferralReactivation = "reactivation"
+	SuspensionReferralClosure      = "closure"
 )
 
 // SuspensionRecipientProcessingManager identifies the escalation recipient for
@@ -98,26 +102,60 @@ var SuspensionBlockingStates = []string{
 
 // SuspensionCase is one governed clearance case bound to exactly one tax type.
 type SuspensionCase struct {
-	Reference          string            `json:"reference"`
-	Registration       string            `json:"registration"`
-	Taxpayer           string            `json:"taxpayer,omitempty"`
-	TaxType            string            `json:"tax_type"`
-	State              string            `json:"state"`
-	Revision           int               `json:"revision"`
-	Supervisor         string            `json:"supervisor"`
-	Reason             string            `json:"reason"`
-	ReasonCode         string            `json:"reason_code,omitempty"`
-	StartDate          string            `json:"start_date,omitempty"`
-	EndDate            string            `json:"end_date,omitempty"`
-	EvidenceReferences []string          `json:"evidence_references,omitempty"`
-	ReviewFlagged      bool              `json:"review_flagged"`
-	ReviewFlaggedAt    *time.Time        `json:"review_flagged_at,omitempty"`
-	FinalChecker       string            `json:"final_checker,omitempty"`
-	ExecutedAt         *time.Time        `json:"executed_at,omitempty"`
-	ClosedAt           *time.Time        `json:"closed_at,omitempty"`
-	CreatedAt          time.Time         `json:"created_at"`
-	UpdatedAt          time.Time         `json:"updated_at"`
-	Checks             []SuspensionCheck `json:"checks,omitempty"`
+	Reference          string                `json:"reference"`
+	Registration       string                `json:"registration"`
+	Taxpayer           string                `json:"taxpayer,omitempty"`
+	TaxType            string                `json:"tax_type"`
+	State              string                `json:"state"`
+	Revision           int                   `json:"revision"`
+	Supervisor         string                `json:"supervisor"`
+	Reason             string                `json:"reason"`
+	ReasonCode         string                `json:"reason_code,omitempty"`
+	StartDate          string                `json:"start_date,omitempty"`
+	EndDate            string                `json:"end_date,omitempty"`
+	EvidenceReferences []string              `json:"evidence_references,omitempty"`
+	ReviewFlagged      bool                  `json:"review_flagged"`
+	ReviewFlaggedAt    *time.Time            `json:"review_flagged_at,omitempty"`
+	FinalChecker       string                `json:"final_checker,omitempty"`
+	ExecutedAt         *time.Time            `json:"executed_at,omitempty"`
+	ClosedAt           *time.Time            `json:"closed_at,omitempty"`
+	CreatedAt          time.Time             `json:"created_at"`
+	UpdatedAt          time.Time             `json:"updated_at"`
+	Checks             []SuspensionCheck     `json:"checks,omitempty"`
+	Extensions         []SuspensionExtension `json:"extensions,omitempty"`
+	LatestExtension    *SuspensionExtension  `json:"latest_extension,omitempty"`
+	ExtensionReason    string                `json:"extension_reason,omitempty"`
+	ExtensionEndDate   string                `json:"extension_end_date,omitempty"`
+	Referral           string                `json:"referral,omitempty"`
+	ReferralReason     string                `json:"referral_reason,omitempty"`
+	ReferralRecordedBy string                `json:"referral_recorded_by,omitempty"`
+	ReferralRecordedAt *time.Time            `json:"referral_recorded_at,omitempty"`
+	Referrals          []SuspensionReferral  `json:"referrals,omitempty"`
+	ReferralOptions    []string              `json:"referral_options,omitempty"`
+}
+
+// SuspensionExtension is one persisted evidenced extension request on an
+// approved suspension case. Reason and EndDate carry the officer request.
+type SuspensionExtension struct {
+	Reference          string    `json:"reference"`
+	CaseReference      string    `json:"case_reference"`
+	PreviousEndDate    string    `json:"previous_end_date,omitempty"`
+	EndDate            string    `json:"end_date"`
+	Reason             string    `json:"reason"`
+	EvidenceReferences []string  `json:"evidence_references"`
+	RecordedBy         string    `json:"recorded_by"`
+	RecordedAt         time.Time `json:"recorded_at"`
+}
+
+// SuspensionReferral is one recorded officer referral from the expiry review
+// queue for either reactivation or closure.
+type SuspensionReferral struct {
+	Reference     string    `json:"reference"`
+	CaseReference string    `json:"case_reference"`
+	Target        string    `json:"target"`
+	Reason        string    `json:"reason,omitempty"`
+	RecordedBy    string    `json:"recorded_by"`
+	RecordedAt    time.Time `json:"recorded_at"`
 }
 
 // SuspensionCheck is one recorded clearance check outcome.
@@ -151,6 +189,17 @@ type SuspensionExtensionRequest struct {
 // SuspensionCaseDecisionRequest carries a final checker decision on a case.
 type SuspensionCaseDecisionRequest struct {
 	Revision *int    `json:"revision,omitempty"`
+	Reason   *string `json:"reason,omitempty"`
+}
+
+// SuspensionReferralRequest asks an officer to refer a case in the expiry
+// review queue for reactivation or closure. Referral and Target are accepted
+// aliases for the referral outcome so existing client vocabulary maps cleanly.
+type SuspensionReferralRequest struct {
+	Revision *int    `json:"revision,omitempty"`
+	Referral *string `json:"referral,omitempty"`
+	Target   *string `json:"target,omitempty"`
+	Outcome  *string `json:"outcome,omitempty"`
 	Reason   *string `json:"reason,omitempty"`
 }
 
