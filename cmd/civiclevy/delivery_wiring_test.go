@@ -135,6 +135,54 @@ func TestBuildEventDeliveryWiresLocalReceiver(t *testing.T) {
 	startEventDelivery(ctx, nilDispatcher)
 }
 
+func TestBuildEventDeliveryRoutesFilingResumptionToProjection(t *testing.T) {
+	t.Parallel()
+	st := storetest.New(t)
+	instant := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
+	c := clock.NewFixedClock(instant)
+	dispatcher, err := buildEventDelivery(st, c, func(string) string { return "" },
+		slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatalf("buildEventDelivery: %v", err)
+	}
+	event, err := outbox.AppendFilingResumption(t.Context(), st, outbox.ReinstatementNotice{
+		Registration:     "typereg-e3i-wiring",
+		Taxpayer:         "taxpayer-e3i-wiring",
+		TaxType:          "vat",
+		RequestReference: "typeregstat-e3i-wiring",
+		Owner:            "principal-owner",
+		EffectiveDate:    "2026-07-01",
+		Reason:           "verified",
+		Actor:            "principal-checker-a",
+		Office:           "A",
+		RequestID:        "req-e3i-wiring",
+		Revision:         2,
+		Time:             instant,
+	})
+	if err != nil {
+		t.Fatalf("append filing resumption event: %v", err)
+	}
+	result, err := dispatcher.DispatchDue(t.Context())
+	if err != nil || result.Acknowledged != 2 || result.Failed != 0 {
+		t.Fatalf("DispatchDue result=%+v err=%v", result, err)
+	}
+	record, found, err := dispatcher.Delivery(t.Context(), outbox.TaskDestinationFiling, event.ID)
+	if err != nil || !found || record.State != delivery.StateAcknowledged {
+		t.Fatalf("Filing delivery = %+v found=%v err=%v", record, found, err)
+	}
+	var count int
+	if err := st.QueryRow(t.Context(),
+		`SELECT count(*) FROM filing_schedule_projection
+		 WHERE tax_type = 'vat' AND period = '2026-07' AND event_id = $1
+		   AND registration = 'typereg-e3i-wiring'`,
+		event.ID).Scan(&count); err != nil {
+		t.Fatalf("count filing schedule projection entries: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("filing schedule projection entries = %d, want 1", count)
+	}
+}
+
 func TestBuildEventDeliveryRoutesYearEndChangeToFilingConsumer(t *testing.T) {
 	t.Parallel()
 	st := storetest.New(t)

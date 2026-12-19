@@ -32,7 +32,8 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 			entry.Name() == "00044_mutation_audit.sql" ||
 			entry.Name() == "00045_tier_change_clearance.sql" ||
 			entry.Name() == "00046_suspension_request_owner.sql" ||
-			entry.Name() == "00047_suspension_expiry_review.sql" {
+			entry.Name() == "00047_suspension_expiry_review.sql" ||
+			entry.Name() == "00048_filing_schedule_projection.sql" {
 			continue
 		}
 		data, readErr := fs.ReadFile(defaultMigrations, entry.Name())
@@ -73,8 +74,8 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("current SchemaVersion: %v", err)
 	}
-	if version != 47 {
-		t.Fatalf("current schema version = %d, want 47", version)
+	if version != 48 {
+		t.Fatalf("current schema version = %d, want 48", version)
 	}
 	var exists bool
 	if err := after.QueryRow(t.Context(),
@@ -214,6 +215,14 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 	if !exists {
 		t.Fatal("suspension expiry review tables missing after applying migration 47")
 	}
+	if err := after.QueryRow(t.Context(),
+		`SELECT to_regclass('filing_schedule_projection') IS NOT NULL`,
+	).Scan(&exists); err != nil {
+		t.Fatalf("check filing schedule projection table: %v", err)
+	}
+	if !exists {
+		t.Fatal("filing schedule projection table missing after applying migration 48")
+	}
 }
 
 func TestSuspensionCaseMigrationAppliesFromVersion35(t *testing.T) {
@@ -236,7 +245,8 @@ func TestSuspensionCaseMigrationAppliesFromVersion35(t *testing.T) {
 			entry.Name() == "00044_mutation_audit.sql" ||
 			entry.Name() == "00045_tier_change_clearance.sql" ||
 			entry.Name() == "00046_suspension_request_owner.sql" ||
-			entry.Name() == "00047_suspension_expiry_review.sql" {
+			entry.Name() == "00047_suspension_expiry_review.sql" ||
+			entry.Name() == "00048_filing_schedule_projection.sql" {
 			continue
 		}
 		data, readErr := fs.ReadFile(defaultMigrations, entry.Name())
@@ -276,8 +286,8 @@ func TestSuspensionCaseMigrationAppliesFromVersion35(t *testing.T) {
 	if err != nil {
 		t.Fatalf("current SchemaVersion: %v", err)
 	}
-	if version != 47 {
-		t.Fatalf("current schema version = %d, want 47", version)
+	if version != 48 {
+		t.Fatalf("current schema version = %d, want 48", version)
 	}
 	var exists bool
 	if err := after.QueryRow(t.Context(),
