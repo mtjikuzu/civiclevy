@@ -86,7 +86,10 @@ func insertTaxpayerStatusRequest(ctx context.Context, db store.DBTX, r TaxpayerS
 
 func loadTaxpayerStatusRequests(ctx context.Context, db store.DBTX, taxpayer string) ([]TaxpayerStatusRequest, error) {
 	rows, err := db.Query(ctx,
-		taxpayerStatusRequestSelect+` WHERE taxpayer = $1 ORDER BY created_at, reference`, taxpayer,
+		taxpayerStatusRequestSelect+` WHERE taxpayer = $1
+		   AND NOT EXISTS (SELECT 1 FROM type_registration_status_request ts
+		                   WHERE ts.reference = taxpayer_status_request.reference)
+		 ORDER BY created_at, reference`, taxpayer,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("load taxpayer status requests: %w", err)
@@ -125,6 +128,8 @@ func loadLatestApprovedTaxpayerStatusRequest(ctx context.Context, db store.DBTX,
 	r, err := scanTaxpayerStatusRequest(db.QueryRow(ctx,
 		taxpayerStatusRequestSelect+` WHERE taxpayer = $1 AND proposed_state = $2
 		 AND decision_state = 'approved'
+		 AND NOT EXISTS (SELECT 1 FROM type_registration_status_request ts
+		                 WHERE ts.reference = taxpayer_status_request.reference)
 		 ORDER BY decided_at DESC, created_at DESC, reference DESC LIMIT 1`, taxpayer, proposedState,
 	))
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -161,8 +166,10 @@ func updateTaxpayerStatusRequestDecision(ctx context.Context, db store.DBTX, ref
 func pendingTaxpayerStatusRequest(ctx context.Context, db store.DBTX, taxpayer string) (bool, error) {
 	var exists bool
 	if err := db.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM taxpayer_status_request
-		 WHERE taxpayer = $1 AND decision_state = 'pending')`, taxpayer,
+		`SELECT EXISTS (SELECT 1 FROM taxpayer_status_request c
+		 WHERE c.taxpayer = $1 AND c.decision_state = 'pending'
+		   AND NOT EXISTS (SELECT 1 FROM type_registration_status_request ts
+		                   WHERE ts.reference = c.reference))`, taxpayer,
 	).Scan(&exists); err != nil {
 		return false, fmt.Errorf("check pending taxpayer status request: %w", err)
 	}
@@ -564,6 +571,11 @@ func (s *Service) loadParentDecisionContext(ctx context.Context, tx pgx.Tx, acto
 	}
 	if !found {
 		return parentDecisionContext{}, refuse(refusalTargetTaxpayerStatus, "", domain.ErrNotFound)
+	}
+	if scoped, scopeErr := s.isTypeClosureCaseTx(ctx, tx, statusReference); scopeErr != nil {
+		return parentDecisionContext{}, scopeErr
+	} else if scoped {
+		return parentDecisionContext{}, refuse(refusalTargetTaxpayerStatus, "", ErrStateConflict)
 	}
 	data, err := s.resolveTaxpayerStatusContext(ctx, tx, tin, probe)
 	if err != nil {

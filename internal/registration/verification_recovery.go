@@ -993,7 +993,7 @@ func selectCycleTargets(app Application, latest map[string]CheckAttempt, provide
 		check, found := checkForProvider(app, provider)
 		if !found {
 			return nil, validationError(issueList{{
-				Pointer: "/provider", Reason: "unknown_code", Detail: "provider is not configured for this application",
+				Pointer: "/provider", Reason: reasonUnknownCode, Detail: "provider is not configured for this application",
 			}})
 		}
 		attempt, ok := latest[provider]

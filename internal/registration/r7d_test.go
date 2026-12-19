@@ -92,6 +92,18 @@ func activateTypes(t *testing.T, s *testServer, tin, day string, types ...string
 
 func proposeAndApproveStatus(t *testing.T, s *testServer, tin, reference, proposed, reason string, extra map[string]any) TypeRegistration {
 	t.Helper()
+	if proposed == TypeStatusProposalClose {
+		cloned := make(map[string]any, len(extra)+1)
+		for key, value := range extra {
+			cloned[key] = value
+		}
+		if _, ok := cloned["verification"]; !ok {
+			supporting, _ := cloned["supporting_reference"].(string)
+			eventDate, _ := cloned["event_date"].(string)
+			cloned["verification"] = documentaryClosureVerification(supporting, eventDate)
+		}
+		extra = cloned
+	}
 	propose := s.request(t, tokenMakerA, http.MethodPost, typeStatusRequestsPath(tin, reference),
 		proposeStatusBody(t, 1, proposed, reason, extra), "")
 	assertStatus(t, propose, http.StatusOK)

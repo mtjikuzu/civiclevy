@@ -38,13 +38,20 @@ func (s *Service) loadDeregistrationClearanceContext(ctx context.Context, tx pgx
 	if !found {
 		return deregistrationClearanceContext{}, domain.NewError(domain.CodeNotFound, "party not found")
 	}
-	registrations, err := s.loadTypeRegistrationsForTerminal(ctx, tx, statusReq.Taxpayer)
-	if err != nil {
-		return deregistrationClearanceContext{}, err
-	}
 	ctxInfo := deregistrationClearanceContext{
 		taxpayer: taxpayer, partyInfo: partyInfo,
 		types: []string{}, registrationByType: make(map[string]string),
+	}
+	scoped, err := s.applyTypeClosureClearanceScope(ctx, tx, statusReq, &ctxInfo)
+	if err != nil {
+		return deregistrationClearanceContext{}, err
+	}
+	if scoped {
+		return ctxInfo, nil
+	}
+	registrations, err := s.loadTypeRegistrationsForTerminal(ctx, tx, statusReq.Taxpayer)
+	if err != nil {
+		return deregistrationClearanceContext{}, err
 	}
 	seen := make(map[string]bool)
 	for _, reg := range registrations {
@@ -63,10 +70,40 @@ func (s *Service) loadDeregistrationClearanceContext(ctx context.Context, tx pgx
 	return ctxInfo, nil
 }
 
+func (s *Service) applyTypeClosureClearanceScope(ctx context.Context, tx pgx.Tx,
+	statusReq TaxpayerStatusRequest, ctxInfo *deregistrationClearanceContext) (bool, error) {
+	scope, scoped, err := s.typeClosureScopeTx(ctx, tx, statusReq.Reference)
+	if err != nil || !scoped {
+		return scoped, err
+	}
+	if scope.Registration.Taxpayer != statusReq.Taxpayer {
+		return true, domain.NewError(domain.CodeNotFound, "type closure scope does not match taxpayer")
+	}
+	reg, found, err := loadTypeRegistrationByReference(ctx, tx, scope.Registration.Reference, true)
+	if err != nil {
+		return true, err
+	}
+	if !found || reg.Taxpayer != statusReq.Taxpayer {
+		return true, domain.NewError(domain.CodeNotFound, "type closure registration not found")
+	}
+	taxType := strings.TrimSpace(reg.Type)
+	if taxType != "" && (reg.State == TypeRegistrationStateActive || reg.State == TypeRegistrationStateSuspended) {
+		ctxInfo.types = append(ctxInfo.types, taxType)
+		ctxInfo.registrationByType[taxType] = reg.Reference
+	}
+	return true, nil
+}
+
 func (s *Service) evaluateProposedDeregistrationClearanceTx(ctx context.Context, tx pgx.Tx,
 	actor auth.Principal, requestID string, statusReq TaxpayerStatusRequest, now time.Time) error {
 	if statusReq.ProposedState != TaxpayerStatusDeregistered {
-		return nil
+		scoped, err := s.isTypeClosureCaseTx(ctx, tx, statusReq.Reference)
+		if err != nil {
+			return err
+		}
+		if !scoped {
+			return nil
+		}
 	}
 	_, err := s.evaluateDeregistrationClearanceTx(ctx, tx, actor, requestID, statusReq, now)
 	return err
@@ -519,24 +556,30 @@ func (s *Service) routeDeregistrationTaskTx(ctx context.Context, tx pgx.Tx,
 func (s *Service) enforceDeregistrationClearance(ctx context.Context, tx pgx.Tx,
 	actor auth.Principal, requestID string, dec parentDecisionContext, now time.Time) error {
 	today := now.UTC().Format("2006-01-02")
+	scoped, err := s.isTypeClosureCaseTx(ctx, tx, dec.statusReq.Reference)
+	if err != nil {
+		return err
+	}
 	stored, found, err := loadDeregistrationClearance(ctx, tx, dec.statusReq.Reference)
 	if err != nil {
 		return refuse(dec.data.partyInfo.Reference, dec.data.partyInfo.Office, err)
 	}
-	if !found {
-		return s.blockDeregistrationClosure(ctx, tx, actor, requestID, dec,
-			[]string{DeregistrationReasonClearanceMissing}, now)
-	}
-	if stored.ClosureBlocked || stored.State != DeregistrationClearanceStateCleared {
-		blocking := stored.BlockingReasons
-		if len(blocking) == 0 {
-			blocking = []string{deregistrationReasonDefault}
+	if !scoped {
+		if !found {
+			return s.blockDeregistrationClosure(ctx, tx, actor, requestID, dec,
+				[]string{DeregistrationReasonClearanceMissing}, now)
 		}
-		return s.blockDeregistrationClosure(ctx, tx, actor, requestID, dec, blocking, now)
-	}
-	if stored.LastEvaluatedAt.UTC().Format("2006-01-02") != today {
-		return s.blockDeregistrationClosure(ctx, tx, actor, requestID, dec,
-			[]string{DeregistrationReasonClearanceStale}, now)
+		if stored.ClosureBlocked || stored.State != DeregistrationClearanceStateCleared {
+			blocking := stored.BlockingReasons
+			if len(blocking) == 0 {
+				blocking = []string{deregistrationReasonDefault}
+			}
+			return s.blockDeregistrationClosure(ctx, tx, actor, requestID, dec, blocking, now)
+		}
+		if stored.LastEvaluatedAt.UTC().Format("2006-01-02") != today {
+			return s.blockDeregistrationClosure(ctx, tx, actor, requestID, dec,
+				[]string{DeregistrationReasonClearanceStale}, now)
+		}
 	}
 	clearance, err := s.evaluateDeregistrationClearanceTx(ctx, tx, actor, requestID,
 		dec.statusReq, now)
@@ -560,6 +603,11 @@ func (s *Service) recheckDeregistrationClearanceTx(ctx context.Context, tx pgx.T
 	if err != nil {
 		return err
 	}
+	closureCases, err := loadPendingTypeClosureCases(ctx, tx)
+	if err != nil {
+		return err
+	}
+	cases = append(cases, closureCases...)
 	for i := range cases {
 		if _, err := s.evaluateDeregistrationClearanceTx(ctx, tx, actor, requestID,
 			cases[i], now); err != nil {

@@ -228,8 +228,11 @@ func defaultGroundForTerminal(partyKind, proposedState string) string {
 
 func normalizeVerificationGround(raw string) string {
 	ground := strings.ToLower(strings.TrimSpace(raw))
-	if ground == GroundAliasEmigration {
+	switch ground {
+	case GroundAliasEmigration:
 		return GroundPermanentEmigration
+	case GroundAliasCessation:
+		return GroundClosure
 	}
 	return ground
 }
@@ -276,7 +279,7 @@ func validateGroundForProposal(ground, partyKind, proposedState string, issues *
 	reason := reasonNotAllowed
 	if ground != GroundDeath && ground != GroundLiquidation && ground != GroundClosure &&
 		ground != GroundDissolution && ground != GroundPermanentEmigration {
-		reason = "unknown_code"
+		reason = reasonUnknownCode
 	}
 	issues.add("/ground", reason, detail)
 }
@@ -287,6 +290,26 @@ func resolveVerificationGround(raw, partyKind, proposedState string, issues *iss
 		ground = defaultGroundForTerminal(partyKind, proposedState)
 	}
 	validateGroundForProposal(ground, partyKind, proposedState, issues)
+	return ground
+}
+
+func resolveVerificationGroundForContext(eval groundContext, raw string, issues *issueList) string {
+	if !eval.TypeClosure {
+		return resolveVerificationGround(raw, eval.Data.partyInfo.Kind, eval.StatusReq.ProposedState, issues)
+	}
+	ground := normalizeVerificationGround(raw)
+	if ground == "" {
+		ground = GroundClosure
+	}
+	if ground != GroundClosure {
+		reason := reasonNotAllowed
+		switch ground {
+		case GroundDeath, GroundLiquidation, GroundDissolution, GroundPermanentEmigration:
+		default:
+			reason = reasonUnknownCode
+		}
+		issues.add("/ground", reason, "ground must be closure for a single tax type closure")
+	}
 	return ground
 }
 
@@ -302,7 +325,7 @@ func resolveVerificationSource(raw string, req DeregistrationVerificationRequest
 	switch source {
 	case VerificationSourceRegister, VerificationSourceDocumentary:
 	default:
-		issues.add("/source", "unknown_code", "source must be local_register_check or documentary_evidence")
+		issues.add("/source", reasonUnknownCode, "source must be local_register_check or documentary_evidence")
 	}
 	return source
 }

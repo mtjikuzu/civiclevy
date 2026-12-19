@@ -239,6 +239,10 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/taxpayers/{tin}/tax-types/{reference}/status-requests` | `post_api_v1_taxpayers_tin_tax_types_reference_status_requests` |
 | POST | `/api/v1/taxpayers/{tin}/tax-types/{reference}/status-requests/{request}/approve` | `post_api_v1_taxpayers_tin_tax_types_reference_status_requests_request_approve` |
 | POST | `/api/v1/taxpayers/{tin}/tax-types/{reference}/status-requests/{request}/reject` | `post_api_v1_taxpayers_tin_tax_types_reference_status_requests_request_reject` |
+| POST | `/api/v1/taxpayers/{tin}/tax-types/{reference}/status-requests/{request}/withdraw` | `post_api_v1_taxpayers_tin_tax_types_reference_status_requests_request_withdraw` |
+| POST | `/api/v1/taxpayers/{tin}/tax-types/{reference}/status-requests/{request}/cancel` | `post_api_v1_taxpayers_tin_tax_types_reference_status_requests_request_cancel` |
+| GET | `/api/v1/taxpayers/{tin}/tax-types/{reference}/status-requests/{request}/verification` | `get_api_v1_taxpayers_tin_tax_types_reference_status_requests_request_verification` |
+| POST | `/api/v1/taxpayers/{tin}/tax-types/{reference}/status-requests/{request}/verification` | `post_api_v1_taxpayers_tin_tax_types_reference_status_requests_request_verification` |
 | POST | `/api/v1/type-registrations/{reference}/approve` | `post_api_v1_type_registrations_reference_approve` |
 | POST | `/api/v1/type-registrations/{reference}/reject` | `post_api_v1_type_registrations_reference_reject` |
 | POST | `/api/v1/type-registrations/{reference}/withdraw` | `post_api_v1_type_registrations_reference_withdraw` |
@@ -247,8 +251,12 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/type-registrations/{reference}/status-requests` | `post_api_v1_type_registrations_reference_status_requests` |
 | POST | `/api/v1/type-registrations/{reference}/status-requests/{request}/approve` | `post_api_v1_type_registrations_reference_status_requests_request_approve` |
 | POST | `/api/v1/type-registrations/{reference}/status-requests/{request}/reject` | `post_api_v1_type_registrations_reference_status_requests_request_reject` |
+| POST | `/api/v1/type-registrations/{reference}/status-requests/{request}/withdraw` | `post_api_v1_type_registrations_reference_status_requests_request_withdraw` |
+| POST | `/api/v1/type-registrations/{reference}/status-requests/{request}/cancel` | `post_api_v1_type_registrations_reference_status_requests_request_cancel` |
 | POST | `/api/v1/type-status-requests/{request}/approve` | `post_api_v1_type_status_requests_request_approve` |
 | POST | `/api/v1/type-status-requests/{request}/reject` | `post_api_v1_type_status_requests_request_reject` |
+| POST | `/api/v1/type-status-requests/{request}/withdraw` | `post_api_v1_type_status_requests_request_withdraw` |
+| POST | `/api/v1/type-status-requests/{request}/cancel` | `post_api_v1_type_status_requests_request_cancel` |
 | GET | `/api/v1/suspension-cases/{reference}` | `get_api_v1_suspension_cases_reference` |
 | POST | `/api/v1/suspension-cases/{reference}/checks/open_cases` | `post_api_v1_suspension_cases_reference_checks_open_cases` |
 | POST | `/api/v1/suspension-cases/{reference}/checks/unposted_returns` | `post_api_v1_suspension_cases_reference_checks_unposted_returns` |

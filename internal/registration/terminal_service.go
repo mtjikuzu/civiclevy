@@ -78,6 +78,14 @@ func (s *Service) cancelPendingTypeStatusRequestsForType(ctx context.Context, tx
 			actor, reason, now); err != nil {
 			return err
 		}
+		if statusReq, found, err := loadTypeStatusRequest(ctx, tx, ref, false); err != nil {
+			return err
+		} else if found && statusReq.ProposedState == TypeStatusProposalClose {
+			if err := updateTypeClosureCaseDecision(ctx, tx, statusReq.Reference,
+				TypeStatusRequestCancelled, string(actor), reason, now); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

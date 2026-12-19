@@ -357,6 +357,11 @@ func TestE3cCase11ClosedSuspensionProducesNothing(t *testing.T) {
 			Revision: &revision, ProposedState: e3bStringPtr(TypeStatusProposalClose),
 			Reason:              e3bStringPtr("closed before expiry"),
 			SupportingReference: e3bStringPtr("CEASE-E3C-1"), EventDate: e3bStringPtr(today),
+			Verification: &DeregistrationVerificationRequest{
+				EvidenceItems:      []string{ProofClosureEvidence},
+				EvidenceReferences: []string{"CEASE-E3C-1"},
+				EventDate:          e3bStringPtr(today),
+			},
 		})
 	if err != nil {
 		t.Fatalf("propose closure: %v", err)
@@ -732,6 +737,11 @@ func TestE3cExtensionAfterClose(t *testing.T) {
 			Revision: &revision, ProposedState: e3bStringPtr(TypeStatusProposalClose),
 			Reason:              e3bStringPtr("closed"),
 			SupportingReference: e3bStringPtr("CEASE-E3C-2"), EventDate: e3bStringPtr(today),
+			Verification: &DeregistrationVerificationRequest{
+				EvidenceItems:      []string{ProofClosureEvidence},
+				EvidenceReferences: []string{"CEASE-E3C-2"},
+				EventDate:          e3bStringPtr(today),
+			},
 		})
 	if err != nil {
 		t.Fatalf("propose closure: %v", err)

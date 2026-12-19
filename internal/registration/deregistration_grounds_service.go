@@ -23,10 +23,11 @@ type groundVerificationCall struct {
 }
 
 type groundVerificationState struct {
-	Data      parentActionContext
-	StatusReq TaxpayerStatusRequest
-	Existing  *DeregistrationGroundVerification
-	Evidence  []GroundEvidence
+	Data        parentActionContext
+	StatusReq   TaxpayerStatusRequest
+	Existing    *DeregistrationGroundVerification
+	Evidence    []GroundEvidence
+	TypeClosure bool
 }
 
 func (s *Service) loadVerificationCase(ctx context.Context, tx pgx.Tx, data parentActionContext,
@@ -76,6 +77,7 @@ func (s *Service) verifyGroundsCore(ctx context.Context, tx pgx.Tx,
 	eval := groundContext{
 		Data: state.Data, StatusReq: state.StatusReq, ExistingEvidence: state.Evidence,
 		Actor: call.Actor.ID, Now: call.Now, Today: call.Today,
+		TypeClosure: state.TypeClosure,
 	}
 	plan, err := s.planGroundVerification(ctx, eval, call.Request, state.Existing)
 	if err != nil {
@@ -111,7 +113,14 @@ func (s *Service) loadVerificationState(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return groundVerificationState{}, err
 	}
-	if err := s.checkVerificationCase(statusReq, data); err != nil {
+	scope, typeClosure, err := s.typeClosureScopeTx(ctx, tx, call.StatusReference)
+	if err != nil {
+		return groundVerificationState{}, err
+	}
+	if typeClosure && scope.StatusRequest.DecisionState != TypeStatusRequestPending {
+		return groundVerificationState{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
+	}
+	if err := s.checkVerificationCase(statusReq, data, typeClosure); err != nil {
 		return groundVerificationState{}, err
 	}
 	if err := validateVerificationRevision(call.Request.Revision, statusReq.TargetRevision, data); err != nil {
@@ -130,12 +139,19 @@ func (s *Service) loadVerificationState(ctx context.Context, tx pgx.Tx,
 		return groundVerificationState{}, err
 	}
 	return groundVerificationState{
-		Data: data, StatusReq: statusReq, Existing: existingPtr, Evidence: evidence,
+		Data: data, StatusReq: statusReq, Existing: existingPtr,
+		Evidence: evidence, TypeClosure: typeClosure,
 	}, nil
 }
 
 func (s *Service) checkVerificationCase(statusReq TaxpayerStatusRequest,
-	data parentActionContext) error {
+	data parentActionContext, typeClosure bool) error {
+	if typeClosure {
+		if statusReq.Taxpayer != data.taxpayer.Reference {
+			return refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.ErrNotFound)
+		}
+		return nil
+	}
 	if statusReq.DecisionState != TypeStatusRequestPending {
 		return refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
 	}
@@ -320,9 +336,21 @@ func (s *Service) enforceTerminalGroundVerification(ctx context.Context, tx pgx.
 	if err != nil {
 		return err
 	}
+	scope, typeClosure, err := s.typeClosureScopeTx(ctx, tx, dec.statusReq.Reference)
+	if err != nil {
+		return err
+	}
+	if typeClosure {
+		if scope.Registration.Taxpayer != d.taxpayer.Reference {
+			return refuse(d.partyInfo.Reference, d.partyInfo.Office, domain.ErrNotFound)
+		}
+		if scope.StatusRequest.DecisionState != TypeStatusRequestPending {
+			return refuse(d.partyInfo.Reference, d.partyInfo.Office, ErrStateConflict)
+		}
+	}
 	eval := groundContext{
 		Data: d, StatusReq: dec.statusReq, ExistingEvidence: evidence,
-		Actor: actor.ID, Now: now, Today: today,
+		Actor: actor.ID, Now: now, Today: today, TypeClosure: typeClosure,
 	}
 	decision, err := s.evaluateGroundForApproval(ctx, eval, existingPtr)
 	if err != nil {

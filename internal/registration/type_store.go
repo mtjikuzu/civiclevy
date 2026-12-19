@@ -307,17 +307,24 @@ func loadTypeStatusRequests(ctx context.Context, db store.DBTX, registration str
 	if err != nil {
 		return nil, fmt.Errorf("load type status requests: %w", err)
 	}
-	defer rows.Close()
 	out := make([]TypeStatusRequest, 0)
 	for rows.Next() {
 		r, scanErr := scanTypeStatusRequest(rows)
 		if scanErr != nil {
+			rows.Close()
 			return nil, fmt.Errorf("scan type status request: %w", scanErr)
 		}
 		out = append(out, r)
 	}
 	if err := rows.Err(); err != nil {
+		rows.Close()
 		return nil, fmt.Errorf("iterate type status requests: %w", err)
+	}
+	rows.Close()
+	for i := range out {
+		if hydrateErr := hydrateTypeStatusClosureFields(ctx, db, &out[i]); hydrateErr != nil {
+			return nil, hydrateErr
+		}
 	}
 	return out, nil
 }
@@ -334,6 +341,9 @@ func loadTypeStatusRequest(ctx context.Context, db store.DBTX, reference string,
 	if err != nil {
 		return TypeStatusRequest{}, false, fmt.Errorf("load type status request: %w", err)
 	}
+	if hydrateErr := hydrateTypeStatusClosureFields(ctx, db, &r); hydrateErr != nil {
+		return TypeStatusRequest{}, false, hydrateErr
+	}
 	return r, true, nil
 }
 
@@ -348,6 +358,9 @@ func loadTypeStatusRequestForRegistration(ctx context.Context, db store.DBTX, re
 	}
 	if err != nil {
 		return TypeStatusRequest{}, false, fmt.Errorf("load registration type status request: %w", err)
+	}
+	if hydrateErr := hydrateTypeStatusClosureFields(ctx, db, &r); hydrateErr != nil {
+		return TypeStatusRequest{}, false, hydrateErr
 	}
 	return r, true, nil
 }
