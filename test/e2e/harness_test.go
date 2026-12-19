@@ -3,8 +3,6 @@ package e2e
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -66,10 +64,6 @@ func newTestDatabase(t *testing.T, label string) *testDatabase {
 		t.Fatal("CIVICLEVY_TEST_DATABASE_URL is required; the registry journey suite fails loudly instead of skipping")
 	}
 	name := storetest.DatabaseName("r14b_" + label)
-	if len(name) > 54 {
-		name = name[:54]
-	}
-	name += "_" + randomHex(4)
 	url, err := storetest.DatabaseURL(base, name)
 	if err != nil {
 		t.Fatalf("build test database URL: %v", err)
@@ -155,14 +149,6 @@ func (d *testDatabase) tableCount(t *testing.T) int {
 		t.Fatalf("count tables in %s: %v", d.name, err)
 	}
 	return count
-}
-
-func randomHex(n int) string {
-	buf := make([]byte, n)
-	if _, err := rand.Read(buf); err != nil {
-		return strings.Repeat("0", n*2)
-	}
-	return hex.EncodeToString(buf)
 }
 
 // toggleResolver is the existing auth.Resolver injection seam, wrapped so a

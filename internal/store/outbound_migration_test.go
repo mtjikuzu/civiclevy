@@ -1,15 +1,17 @@
-package store
+package store_test
 
 import (
 	"io/fs"
 	"strings"
 	"testing"
+
+	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
 func TestOutboundRequestMigrationDownDropsTable(t *testing.T) {
 	t.Parallel()
 	url := integrationURL(t)
-	st, err := New(t.Context(), url)
+	st, err := store.New(t.Context(), url)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

@@ -1,9 +1,11 @@
-package store
+package store_test
 
 import (
 	"io/fs"
 	"testing"
 	"testing/fstest"
+
+	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
 func previousMigrationsWithout(t *testing.T, skip ...string) fstest.MapFS {
@@ -30,7 +32,7 @@ func previousMigrationsWithout(t *testing.T, skip ...string) fstest.MapFS {
 	return previous
 }
 
-func assertSchemaCondition(t *testing.T, st *Store, query, failure string) {
+func assertSchemaCondition(t *testing.T, st *store.Store, query, failure string) {
 	t.Helper()
 	var ok bool
 	if err := st.QueryRow(t.Context(), query).Scan(&ok); err != nil {
@@ -46,14 +48,14 @@ type schemaCondition struct {
 	failure string
 }
 
-func assertSchemaConditions(t *testing.T, st *Store, conditions ...schemaCondition) {
+func assertSchemaConditions(t *testing.T, st *store.Store, conditions ...schemaCondition) {
 	t.Helper()
 	for _, condition := range conditions {
 		assertSchemaCondition(t, st, condition.query, condition.failure)
 	}
 }
 
-func assertSchemaVersion(t *testing.T, st *Store, want int64) {
+func assertSchemaVersion(t *testing.T, st *store.Store, want int64) {
 	t.Helper()
 	version, err := st.SchemaVersion(t.Context())
 	if err != nil {
@@ -82,7 +84,7 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 		"00048_filing_schedule_projection.sql", "00049_terminal_ground_evidence.sql",
 		"00050_type_closure_archive.sql", "00051_name_match_scores.sql",
 	)
-	before, err := New(t.Context(), url, WithMigrations(previous))
+	before, err := store.New(t.Context(), url, store.WithMigrations(previous))
 	if err != nil {
 		t.Fatalf("New previous schema: %v", err)
 	}
@@ -93,7 +95,7 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 	assertSchemaVersion(t, before, 29)
 	before.Close()
 
-	after, err := New(t.Context(), url)
+	after, err := store.New(t.Context(), url)
 	if err != nil {
 		t.Fatalf("New current schema: %v", err)
 	}
@@ -226,7 +228,7 @@ func TestSuspensionCaseMigrationAppliesFromVersion35(t *testing.T) {
 		"00048_filing_schedule_projection.sql", "00049_terminal_ground_evidence.sql",
 		"00050_type_closure_archive.sql", "00051_name_match_scores.sql",
 	)
-	before, err := New(t.Context(), url, WithMigrations(previous))
+	before, err := store.New(t.Context(), url, store.WithMigrations(previous))
 	if err != nil {
 		t.Fatalf("New previous schema: %v", err)
 	}
@@ -237,7 +239,7 @@ func TestSuspensionCaseMigrationAppliesFromVersion35(t *testing.T) {
 	assertSchemaVersion(t, before, 35)
 	before.Close()
 
-	after, err := New(t.Context(), url)
+	after, err := store.New(t.Context(), url)
 	if err != nil {
 		t.Fatalf("New current schema: %v", err)
 	}

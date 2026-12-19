@@ -62,7 +62,7 @@ func URL(t *testing.T) string {
 // cleanup that drops it.
 func provision(t *testing.T, base string) (string, error) {
 	t.Helper()
-	name := DatabaseName(t.Name()) + "_" + randomSuffix()
+	name := DatabaseName(t.Name())
 
 	u, err := DatabaseURL(base, name)
 	if err != nil {
@@ -79,9 +79,17 @@ func provision(t *testing.T, base string) (string, error) {
 	return u, nil
 }
 
-// DatabaseName derives a stable database name from a test name.
+// DatabaseName derives a unique database name for a test name. The name
+// starts with civiclevy_test_, carries an 8-hex-character random suffix that
+// differs per call, and is truncated to PostgreSQL's 63-byte identifier
+// limit by shortening only the sanitized test-name part.
 func DatabaseName(testName string) string {
-	return "civiclevy_test_" + sanitizeName(testName)
+	prefix := "civiclevy_test_" + randomSuffix() + "_"
+	name := sanitizeName(testName)
+	if maxLen := 63 - len(prefix); len(name) > maxLen {
+		name = name[:maxLen]
+	}
+	return prefix + name
 }
 
 func sanitizeName(s string) string {

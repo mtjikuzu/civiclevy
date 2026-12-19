@@ -5,6 +5,34 @@ import (
 	"testing"
 )
 
+func isHex8(s string) bool {
+	if len(s) != 8 {
+		return false
+	}
+	for _, r := range s {
+		if !strings.ContainsRune("0123456789abcdef", r) {
+			return false
+		}
+	}
+	return true
+}
+
+func splitName(t *testing.T, name string) (suffix, testPart string) {
+	t.Helper()
+	if !strings.HasPrefix(name, "civiclevy_test_") {
+		t.Fatalf("DatabaseName = %q, want civiclevy_test_ prefix", name)
+	}
+	rest := strings.TrimPrefix(name, "civiclevy_test_")
+	parts := strings.SplitN(rest, "_", 2)
+	if len(parts) != 2 {
+		t.Fatalf("DatabaseName = %q, want unique suffix and test-name part", name)
+	}
+	if !isHex8(parts[0]) {
+		t.Fatalf("DatabaseName suffix %q is not 8 hex chars", parts[0])
+	}
+	return parts[0], parts[1]
+}
+
 func TestDatabaseNameSanitizes(t *testing.T) {
 	t.Parallel()
 
@@ -13,19 +41,59 @@ func TestDatabaseNameSanitizes(t *testing.T) {
 		in   string
 		want string
 	}{
-		{name: "plain", in: "TestFoo", want: "civiclevy_test_testfoo"},
-		{name: "slash path", in: "TestFoo/Bar", want: "civiclevy_test_testfoo_bar"},
-		{name: "spaces and case", in: "Test Foo/Baz Q", want: "civiclevy_test_test_foo_baz_q"},
-		{name: "punctuation", in: "A.B-C", want: "civiclevy_test_a_b_c"},
+		{name: "plain", in: "TestFoo", want: "testfoo"},
+		{name: "slash path", in: "TestFoo/Bar", want: "testfoo_bar"},
+		{name: "spaces and case", in: "Test Foo/Baz Q", want: "test_foo_baz_q"},
+		{name: "punctuation", in: "A.B-C", want: "a_b_c"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if got := DatabaseName(tt.in); got != tt.want {
-				t.Fatalf("DatabaseName(%q) = %q, want %q", tt.in, got, tt.want)
+			_, got := splitName(t, DatabaseName(tt.in))
+			if got != tt.want {
+				t.Fatalf("DatabaseName(%q) test part = %q, want %q", tt.in, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestDatabaseNameUniquePerCall(t *testing.T) {
+	t.Parallel()
+	first := DatabaseName("TestFoo")
+	second := DatabaseName("TestFoo")
+	if first == second {
+		t.Fatalf("DatabaseName called twice returned the same name %q", first)
+	}
+	suffix1, part1 := splitName(t, first)
+	suffix2, part2 := splitName(t, second)
+	if suffix1 == suffix2 {
+		t.Fatalf("DatabaseName suffixes equal: %q", suffix1)
+	}
+	if part1 != "testfoo" || part2 != "testfoo" {
+		t.Fatalf("DatabaseName test parts = %q, %q, want testfoo", part1, part2)
+	}
+}
+
+func TestDatabaseNameTruncatesLongName(t *testing.T) {
+	t.Parallel()
+	long := "Test" + strings.Repeat("VeryLongName", 10)
+	name := DatabaseName(long)
+	if len(name) > 63 {
+		t.Fatalf("DatabaseName length = %d, want <= 63: %q", len(name), name)
+	}
+	if len(name) != 63 {
+		t.Fatalf("DatabaseName length = %d, want 63 for a long test name", len(name))
+	}
+	suffix, part := splitName(t, name)
+	if !isHex8(suffix) {
+		t.Fatalf("DatabaseName suffix %q was truncated", suffix)
+	}
+	if part != sanitizeName(long)[:len(part)] {
+		t.Fatalf("DatabaseName test part %q is not a prefix of the sanitized test name", part)
+	}
+	if part == sanitizeName(long) {
+		t.Fatal("DatabaseName did not truncate the long test-name part")
 	}
 }
 

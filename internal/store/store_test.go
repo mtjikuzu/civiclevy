@@ -1,68 +1,55 @@
-package store
+package store_test
 
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"net"
-	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/store"
+	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 )
+
+var defaultMigrations = os.DirFS("migrations")
 
 // integrationURL provisions a uniquely named disposable database and returns
 // a URL for it. It registers cleanup that drops the database. It skips when
 // CIVICLEVY_TEST_DATABASE_URL is unset.
 func integrationURL(t *testing.T) string {
 	t.Helper()
-	base := os.Getenv("CIVICLEVY_TEST_DATABASE_URL")
-	if base == "" {
-		if os.Getenv("CIVICLEVY_REQUIRE_DB") == "1" {
-			t.Fatal("CIVICLEVY_TEST_DATABASE_URL not set")
-		}
-		t.Skip("CIVICLEVY_TEST_DATABASE_URL not set")
-	}
-
-	ctx := t.Context()
-	name := "civiclevy_test_" + strings.ToLower(strings.ReplaceAll(t.Name(), "/", "_"))
-
-	admin, err := pgx.Connect(ctx, base)
-	if err != nil {
-		t.Fatalf("connect to admin database: %v", err)
-	}
-	if _, err := admin.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()); err != nil {
-		_ = admin.Close(ctx)
-		t.Fatalf("create test database: %v", err)
-	}
-	_ = admin.Close(ctx)
-
-	u, err := url.Parse(base)
-	if err != nil {
-		t.Fatalf("parse test database url: %v", err)
-	}
-	u.Path = "/" + name
-
-	t.Cleanup(func() {
-		drop, err := pgx.Connect(context.Background(), base)
-		if err != nil {
-			t.Errorf("connect to admin database for cleanup: %v", err)
-			return
-		}
-		defer func() { _ = drop.Close(context.Background()) }()
-		if _, err := drop.Exec(context.Background(), "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()); err != nil {
-			t.Errorf("drop test database: %v", err)
-		}
-	})
-
-	return u.String()
+	return storetest.URL(t)
 }
 
-func newTestStore(t *testing.T, url string) *Store {
+func expectedSchemaVersion(t *testing.T) int64 {
 	t.Helper()
-	s, err := New(t.Context(), url)
+	entries, err := fs.ReadDir(defaultMigrations, ".")
+	if err != nil {
+		t.Fatalf("read migrations: %v", err)
+	}
+	var latest int64
+	for _, entry := range entries {
+		prefix, _, _ := strings.Cut(entry.Name(), "_")
+		version, err := strconv.ParseInt(prefix, 10, 64)
+		if err != nil {
+			t.Fatalf("parse migration %s: %v", entry.Name(), err)
+		}
+		if version > latest {
+			latest = version
+		}
+	}
+	return latest
+}
+
+func newTestStore(t *testing.T, url string) *store.Store {
+	t.Helper()
+	s, err := store.New(t.Context(), url)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -94,8 +81,9 @@ func TestInitTwiceLeavesSameSchemaVersion(t *testing.T) {
 	if first != second {
 		t.Fatalf("schema version changed across init: first=%d second=%d", first, second)
 	}
-	if first != s.expected {
-		t.Fatalf("schema version = %d, want expected %d", first, s.expected)
+	want := expectedSchemaVersion(t)
+	if first != want {
+		t.Fatalf("schema version = %d, want expected %d", first, want)
 	}
 }
 
@@ -108,10 +96,14 @@ func TestFailedTransactionLeavesNoRows(t *testing.T) {
 		t.Fatalf("Init: %v", err)
 	}
 
-	if _, err := s.recordWrite(ctx, "rolled-back", func() error {
+	err := s.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "INSERT INTO technical_write_probe (note) VALUES ('rolled-back')"); err != nil {
+			return err
+		}
 		return errors.New("injected failure after insert")
-	}); err == nil {
-		t.Fatal("recordWrite = nil, want error")
+	})
+	if err == nil {
+		t.Fatal("WithTx = nil, want error")
 	}
 
 	n, err := s.CountRows(ctx)
@@ -169,7 +161,7 @@ func TestReadinessAfterMigrationsOnly(t *testing.T) {
 
 func TestNewInvalidURL(t *testing.T) {
 	t.Parallel()
-	if _, err := New(t.Context(), "://not-a-url"); err == nil {
+	if _, err := store.New(t.Context(), "://not-a-url"); err == nil {
 		t.Fatal("New with invalid URL = nil, want error")
 	}
 }
@@ -214,7 +206,7 @@ func TestReadyWhenSchemaBehind(t *testing.T) {
 	if err := s.Init(ctx); err != nil {
 		t.Fatalf("Init: %v", err)
 	}
-	if _, err := s.pool.Exec(ctx, "DELETE FROM goose_db_version"); err != nil {
+	if _, err := s.Exec(ctx, "DELETE FROM goose_db_version"); err != nil {
 		t.Fatalf("delete version rows: %v", err)
 	}
 
@@ -231,9 +223,9 @@ func TestReadyWhenSchemaAhead(t *testing.T) {
 	if err := s.Init(ctx); err != nil {
 		t.Fatalf("Init: %v", err)
 	}
-	if _, err := s.pool.Exec(ctx,
+	if _, err := s.Exec(ctx,
 		"INSERT INTO goose_db_version (version_id, is_applied) VALUES ($1, true)",
-		s.expected+1,
+		expectedSchemaVersion(t)+1,
 	); err != nil {
 		t.Fatalf("insert ahead version: %v", err)
 	}
@@ -254,7 +246,7 @@ DROP TABLE partial_probe;
 `)},
 	}
 
-	s, err := New(t.Context(), integrationURL(t), WithMigrations(broken))
+	s, err := store.New(t.Context(), integrationURL(t), store.WithMigrations(broken))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -266,7 +258,7 @@ DROP TABLE partial_probe;
 	}
 
 	var exists bool
-	if err := s.pool.QueryRow(ctx,
+	if err := s.QueryRow(ctx,
 		"SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'partial_probe')",
 	).Scan(&exists); err != nil {
 		t.Fatalf("check partial_probe existence: %v", err)
@@ -287,7 +279,7 @@ DROP TABLE partial_probe;
 func TestNewWithNoMigrations(t *testing.T) {
 	t.Parallel()
 	empty := fstest.MapFS{}
-	if _, err := New(t.Context(), integrationURL(t), WithMigrations(empty)); err == nil {
+	if _, err := store.New(t.Context(), integrationURL(t), store.WithMigrations(empty)); err == nil {
 		t.Fatal("New with empty migrations = nil, want error")
 	}
 }
@@ -301,10 +293,10 @@ func TestClosedPoolWriteAndCountErrors(t *testing.T) {
 		t.Fatalf("Init: %v", err)
 	}
 
-	s.pool.Close()
+	s.Close()
 
-	if _, err := s.recordWrite(ctx, "note", nil); err == nil {
-		t.Fatal("recordWrite after pool close = nil, want error")
+	if _, err := s.RecordWrite(ctx, "note"); err == nil {
+		t.Fatal("RecordWrite after pool close = nil, want error")
 	}
 	if _, err := s.CountRows(ctx); err == nil {
 		t.Fatal("CountRows after pool close = nil, want error")
@@ -402,7 +394,7 @@ func TestStoreSatisfiesDBTX(t *testing.T) {
 		t.Fatalf("Init: %v", err)
 	}
 
-	var db DBTX = s
+	var db store.DBTX = s
 	if _, err := db.Exec(ctx, "INSERT INTO technical_write_probe (note) VALUES ('dbtx')"); err != nil {
 		t.Fatalf("DBTX.Exec: %v", err)
 	}
