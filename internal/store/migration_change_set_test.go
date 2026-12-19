@@ -28,7 +28,8 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 			entry.Name() == "00040_deregistration_clearance.sql" ||
 			entry.Name() == "00041_deregistration_closure_archive.sql" ||
 			entry.Name() == "00042_year_end_filing_instruction.sql" ||
-			entry.Name() == "00043_profile_effective_intervals.sql" {
+			entry.Name() == "00043_profile_effective_intervals.sql" ||
+			entry.Name() == "00044_mutation_audit.sql" {
 			continue
 		}
 		data, readErr := fs.ReadFile(defaultMigrations, entry.Name())
@@ -69,8 +70,8 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("current SchemaVersion: %v", err)
 	}
-	if version != 43 {
-		t.Fatalf("current schema version = %d, want 43", version)
+	if version != 44 {
+		t.Fatalf("current schema version = %d, want 44", version)
 	}
 	var exists bool
 	if err := after.QueryRow(t.Context(),
@@ -172,6 +173,14 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 	if !exists {
 		t.Fatal("profile effective tables missing after applying migration 43")
 	}
+	if err := after.QueryRow(t.Context(),
+		`SELECT to_regclass('mutation_audit') IS NOT NULL`,
+	).Scan(&exists); err != nil {
+		t.Fatalf("check mutation audit table: %v", err)
+	}
+	if !exists {
+		t.Fatal("mutation_audit table missing after applying migration 44")
+	}
 }
 
 func TestSuspensionCaseMigrationAppliesFromVersion35(t *testing.T) {
@@ -190,7 +199,8 @@ func TestSuspensionCaseMigrationAppliesFromVersion35(t *testing.T) {
 			entry.Name() == "00040_deregistration_clearance.sql" ||
 			entry.Name() == "00041_deregistration_closure_archive.sql" ||
 			entry.Name() == "00042_year_end_filing_instruction.sql" ||
-			entry.Name() == "00043_profile_effective_intervals.sql" {
+			entry.Name() == "00043_profile_effective_intervals.sql" ||
+			entry.Name() == "00044_mutation_audit.sql" {
 			continue
 		}
 		data, readErr := fs.ReadFile(defaultMigrations, entry.Name())
@@ -230,8 +240,8 @@ func TestSuspensionCaseMigrationAppliesFromVersion35(t *testing.T) {
 	if err != nil {
 		t.Fatalf("current SchemaVersion: %v", err)
 	}
-	if version != 43 {
-		t.Fatalf("current schema version = %d, want 43", version)
+	if version != 44 {
+		t.Fatalf("current schema version = %d, want 44", version)
 	}
 	var exists bool
 	if err := after.QueryRow(t.Context(),

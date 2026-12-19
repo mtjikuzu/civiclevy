@@ -789,7 +789,7 @@ func (s *Service) swapActiveIdentity(ctx context.Context, tx pgx.Tx, meta replac
 	if err := s.recordProfileEffectiveRevision(ctx, tx, profileIntervalRecordInput{
 		Party: in.partyInfo.Reference, Revision: nextRevision, Application: in.req.Reference,
 		EffectiveDate: resolveEffectiveDate("", in.now), RecordedAt: in.now,
-		Actor: meta.actor.ID, Office: meta.office, RequestID: meta.requestID,
+		Actor: meta.actor.ID, Office: meta.office, RequestID: meta.requestID, Reason: in.reason,
 	}); err != nil {
 		return "", "", 0, err
 	}

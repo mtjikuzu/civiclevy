@@ -174,7 +174,9 @@ func Middleware(resolver Resolver) func(http.Handler) http.Handler {
 				})
 				return
 			}
-			next.ServeHTTP(w, r.WithContext(WithPrincipal(r.Context(), p)))
+			ctx := WithPrincipal(r.Context(), p)
+			ctx = WithRequestMetadata(ctx, RequestMetadataFromHTTP(r))
+			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
 }

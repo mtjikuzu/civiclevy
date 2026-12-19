@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/party"
 	"github.com/mtjikuzu/civiclevy/internal/protected"
@@ -36,11 +37,30 @@ func (s *Service) recordProfileEffectiveRevision(ctx context.Context, db store.D
 	if !inserted {
 		return nil
 	}
-	paths, err := s.storeProfileEffectiveChanges(ctx, db, normalized, recordedAt)
+	paths, pairs, err := s.storeProfileEffectiveChanges(ctx, db, normalized, recordedAt)
 	if err != nil {
 		return err
 	}
-	return insertProfileIntervalHistory(ctx, db, normalized, recordedAt, paths)
+	mutationContext := audit.MutationContextFor(ctx, normalized.Actor, "", normalized.Reason)
+	versionReference := normalized.ChangeSet
+	if versionReference == "" {
+		versionReference = fmt.Sprintf("%s@%d", normalized.Party, normalized.Revision)
+	}
+	if err := s.audit.WriteMutation(ctx, db, audit.MutationRecord{
+		Target:               normalized.Party,
+		TargetKind:           targetKindProfile,
+		TargetRevision:       normalized.Revision,
+		Action:               ActionProfileIntervalRecorded,
+		Outcome:              audit.OutcomeSuccess,
+		Purpose:              purposeProfileIntervals,
+		CorrelationReference: normalized.RequestID,
+		VersionReference:     versionReference,
+		Context:              mutationContext,
+		Changes:              pairs,
+	}); err != nil {
+		return fmt.Errorf("record profile effective revision: %w", err)
+	}
+	return insertProfileIntervalHistory(ctx, db, normalized, recordedAt, paths, mutationContext.Channel)
 }
 
 func normalizeProfileIntervalInput(in profileIntervalRecordInput) (profileIntervalRecordInput, time.Time, error) {
@@ -62,31 +82,34 @@ func normalizeProfileIntervalInput(in profileIntervalRecordInput) (profileInterv
 }
 
 func (s *Service) storeProfileEffectiveChanges(ctx context.Context, db store.DBTX,
-	in profileIntervalRecordInput, recordedAt time.Time) ([]string, error) {
+	in profileIntervalRecordInput, recordedAt time.Time) ([]string, []audit.ProtectedChange, error) {
 	next, found, err := loadProfileForFact(ctx, db, in.Party, in.Revision)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if !found {
-		return nil, fmt.Errorf("record profile effective revision: profile revision missing for %s revision %d",
+		return nil, nil, fmt.Errorf("record profile effective revision: profile revision missing for %s revision %d",
 			in.Party, in.Revision)
 	}
 	previous, err := loadPreviousProfileForFact(ctx, db, in.Party, in.Revision)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	changes, err := profileRevisionFieldChanges(previous, next)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	paths := make([]string, 0, len(changes))
+	pairs := make([]audit.ProtectedChange, 0, len(changes))
 	for _, change := range changes {
 		paths = append(paths, change.FieldPath)
-		if err := s.storeProfileEffectiveChange(ctx, db, in, recordedAt, change); err != nil {
-			return nil, err
+		pair, err := s.storeProfileEffectiveChange(ctx, db, in, recordedAt, change)
+		if err != nil {
+			return nil, nil, err
 		}
+		pairs = append(pairs, pair)
 	}
-	return paths, nil
+	return paths, pairs, nil
 }
 
 func loadPreviousProfileForFact(ctx context.Context, db store.DBTX, partyRef string,
@@ -105,16 +128,23 @@ func loadPreviousProfileForFact(ctx context.Context, db store.DBTX, partyRef str
 }
 
 func (s *Service) storeProfileEffectiveChange(ctx context.Context, db store.DBTX,
-	in profileIntervalRecordInput, recordedAt time.Time, change fieldDifference) error {
+	in profileIntervalRecordInput, recordedAt time.Time, change fieldDifference) (audit.ProtectedChange, error) {
 	before, err := s.protectedKey.Seal(change.Before)
 	if err != nil {
-		return fmt.Errorf("protect profile interval before value for %s: %w", change.FieldPath, err)
+		return audit.ProtectedChange{}, fmt.Errorf("protect profile interval before value for %s: %w", change.FieldPath, err)
 	}
 	after, err := s.protectedKey.Seal(change.After)
 	if err != nil {
-		return fmt.Errorf("protect profile interval after value for %s: %w", change.FieldPath, err)
+		return audit.ProtectedChange{}, fmt.Errorf("protect profile interval after value for %s: %w", change.FieldPath, err)
 	}
-	return insertProfileEffectiveChange(ctx, db, in, recordedAt, change.FieldPath, before, after)
+	if err := insertProfileEffectiveChange(ctx, db, in, recordedAt, change.FieldPath, before, after); err != nil {
+		return audit.ProtectedChange{}, err
+	}
+	return audit.ProtectedChange{
+		FieldPath:        change.FieldPath,
+		BeforeCiphertext: before,
+		AfterCiphertext:  after,
+	}, nil
 }
 
 // EffectiveProfileAsOf returns the single profile revision that supplies every

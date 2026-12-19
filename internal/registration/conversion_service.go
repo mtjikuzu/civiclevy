@@ -111,7 +111,7 @@ func advancePartyProfile(ctx context.Context, tx pgx.Tx, app Application, now ti
 }
 
 func (s *Service) convertIdentity(ctx context.Context, tx pgx.Tx, app Application, actor domain.PrincipalID,
-	effectiveDate string, now time.Time, requestID string) (TINRecord, error) {
+	reason, effectiveDate string, now time.Time, requestID string) (TINRecord, error) {
 	p, err := lockConvertiblePass(ctx, tx, app, now)
 	if err != nil {
 		return TINRecord{}, err
@@ -122,7 +122,7 @@ func (s *Service) convertIdentity(ctx context.Context, tx pgx.Tx, app Applicatio
 	if err := s.recordProfileEffectiveRevision(ctx, tx, profileIntervalRecordInput{
 		Party: app.Party, Revision: app.PriorPartyRevision + 1, Application: app.Reference,
 		EffectiveDate: effectiveDate, RecordedAt: now,
-		Actor: actor, Office: app.Office, RequestID: requestID,
+		Actor: actor, Office: app.Office, RequestID: requestID, Reason: reason,
 	}); err != nil {
 		return TINRecord{}, err
 	}

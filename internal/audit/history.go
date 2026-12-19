@@ -82,6 +82,26 @@ func (w *Writer) WriteHistory(ctx context.Context, db store.DBTX, r HistoryRecor
 	if err != nil {
 		return fmt.Errorf("write history record: %w", err)
 	}
+	versionReference := r.BasisReference
+	if versionReference == "" && r.TargetRevision > 0 {
+		versionReference = fmt.Sprintf("%s@%d", r.Target, r.TargetRevision)
+	}
+	if versionReference == "" {
+		versionReference = r.Target
+	}
+	if err := w.WriteMutation(ctx, db, MutationRecord{
+		Target:               r.Target,
+		TargetKind:           r.TargetKind,
+		TargetRevision:       r.TargetRevision,
+		Action:               r.Action,
+		Outcome:              r.Outcome,
+		Purpose:              r.Purpose,
+		CorrelationReference: r.CorrelationReference,
+		VersionReference:     versionReference,
+		Context:              MutationContextFor(ctx, r.Actor, r.Channel, r.Reason),
+	}); err != nil {
+		return fmt.Errorf("write history mutation context: %w", err)
+	}
 	if !isLifecycleTransition(r) {
 		return nil
 	}

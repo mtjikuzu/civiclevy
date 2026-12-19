@@ -56,7 +56,7 @@ const (
 )
 
 func insertProfileIntervalHistory(ctx context.Context, db store.DBTX, in profileIntervalRecordInput,
-	recordedAt time.Time, fieldPaths []string) error {
+	recordedAt time.Time, fieldPaths []string, channel string) error {
 	metadata, err := json.Marshal(map[string]any{
 		intervalKeyParty:         in.Party,
 		intervalKeyRevision:      in.Revision,
@@ -81,14 +81,17 @@ func insertProfileIntervalHistory(ctx context.Context, db store.DBTX, in profile
 	if office == "" {
 		office = fallbackOffice
 	}
+	if channel == "" {
+		channel = channelStaff
+	}
 	_, err = db.Exec(ctx,
 		`INSERT INTO history_record
 		 (target, target_revision, action, actor, office, recorded_at, outcome,
 		  previous_state, next_state, changed_fields, reason, purpose,
 		  basis_reference, channel, correlation_reference, target_kind, metadata)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, '', '', $8, '', $9, $10, $11, $12, $13, $14)`,
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, '', '', $8, $9, $10, $11, $12, $13, $14, $15)`,
 		in.Party, in.Revision, ActionProfileIntervalRecorded, actor, office, recordedAt,
-		outcomeSuccess, fieldPaths, purposeProfileIntervals, basis, channelStaff,
+		outcomeSuccess, fieldPaths, in.Reason, purposeProfileIntervals, basis, channel,
 		in.RequestID, targetKindProfile, metadata,
 	)
 	if err != nil {
