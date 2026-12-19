@@ -26,7 +26,9 @@ const (
 const (
 	stageActivateDue                    = "activate_due_types"
 	stageCheckDormancy                  = "check_dormancy"
+	stageRecheckSuspensionClearance     = "recheck_suspension_clearance"
 	stageRecheckDeregistrationClearance = "recheck_deregistration_clearance"
+	suspensionClearanceRecheckKind      = "suspension_clearance_recheck"
 	deregistrationClearanceRecheckKind  = "deregistration_clearance_recheck"
 	dormancyReason                      = "inactivity_threshold_reached"
 	missingActivityReason               = "missing_activity_history"
@@ -232,6 +234,9 @@ func (s *Service) runDailyWorkTx(ctx context.Context, tx pgx.Tx, actor auth.Prin
 		return DueWorkResult{}, err
 	}
 	if err := s.monitorSuspensionExpiryTx(ctx, tx, actor, requestID, day, now, &result); err != nil {
+		return DueWorkResult{}, err
+	}
+	if err := s.recheckSuspensionClearanceTx(ctx, tx, actor, requestID, now, &result); err != nil {
 		return DueWorkResult{}, err
 	}
 	if err := s.recheckDeregistrationClearanceTx(ctx, tx, actor, requestID, now, &result); err != nil {
