@@ -26,6 +26,27 @@ type LegalFormTransitionDecision struct {
 	PackVersion string
 }
 
+// FindSubtype returns the configured subtype named by code.
+func (p *Pack) FindSubtype(code string) (Subtype, bool) {
+	for _, subtype := range p.Subtypes {
+		if subtype.Code == code {
+			return subtype, true
+		}
+	}
+	return Subtype{}, false
+}
+
+// LegalFormISOCode returns the configured ISO 20275 mapping for a legal form.
+// The second result is false when the legal form is absent.
+func (p *Pack) LegalFormISOCode(code string) (string, bool) {
+	for _, form := range p.LegalForms {
+		if form.Code == code {
+			return form.ISO20275, true
+		}
+	}
+	return "", false
+}
+
 // EvaluateLegalFormTransition applies the pack transition matrix to a move
 // from one legal form to another. An exact cell takes precedence over a
 // wildcard cell; a transition with no listed cell is allowed by default. A
@@ -105,7 +126,114 @@ func (p *Pack) checkLegalFormRules() error {
 	if err := checkLegalFormTransitions(p.LegalFormTransitions, forms); err != nil {
 		return err
 	}
+	if err := checkLegalFormISOCodes(p.LegalForms); err != nil {
+		return err
+	}
 	return checkTaxTypeLegalForms(p.Taxes.Types, forms)
+}
+
+func checkLegalFormISOCodes(legalForms []LegalForm) error {
+	for _, form := range legalForms {
+		if !validISOCode(form.ISO20275) {
+			return invalid("legalForms", "invalid ISO 20275 code")
+		}
+	}
+	return nil
+}
+
+func validISOCode(code string) bool {
+	if code == "" {
+		return true
+	}
+	if len(code) != 4 {
+		return false
+	}
+	for i := 0; i < len(code); i++ {
+		c := code[i]
+		if (c < 'A' || c > 'Z') && (c < '0' || c > '9') {
+			return false
+		}
+	}
+	return true
+}
+
+var subtypeRequiredFields = map[string]bool{
+	"/profile/given_names":           true,
+	"/profile/family_name":           true,
+	"/profile/birth_date":            true,
+	"/profile/nationality":           true,
+	"/profile/registered_name":       true,
+	"/profile/trading_name":          true,
+	"/profile/legal_form":            true,
+	"/profile/incorporation_country": true,
+	"/profile/company_number":        true,
+	"/profile/incorporation_date":    true,
+	"/profile/financial_year_end":    true,
+	"/profile/trustee":               true,
+	"/profile/beneficiary":           true,
+}
+
+func (p *Pack) checkSubtypes() error {
+	forms := legalFormSet(p.LegalForms)
+	for _, subtype := range p.Subtypes {
+		if err := checkSubtypeDefinition(subtype, forms); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkSubtypeDefinition(subtype Subtype, forms map[string]bool) error {
+	if err := checkSubtypeBasics(subtype); err != nil {
+		return err
+	}
+	if err := checkSubtypeLegalForm(subtype, forms); err != nil {
+		return err
+	}
+	return checkSubtypeRequiredFields(subtype)
+}
+
+func checkSubtypeBasics(subtype Subtype) error {
+	if subtype.Label == "" {
+		return invalid("subtypes", "missing label")
+	}
+	if subtype.Kind != PartyKindIndividual && subtype.Kind != PartyKindOrganisation {
+		return invalid("subtypes", "unknown party kind")
+	}
+	if subtype.ResidenceStatus != "" && subtype.ResidenceStatus != "resident" && subtype.ResidenceStatus != "non_resident" {
+		return invalid("subtypes", "unknown residence status")
+	}
+	if subtype.Kind == PartyKindOrganisation && subtype.LegalForm == "" {
+		return invalid("subtypes", "missing legal form")
+	}
+	return nil
+}
+
+func checkSubtypeLegalForm(subtype Subtype, forms map[string]bool) error {
+	if subtype.LegalForm == "" {
+		return nil
+	}
+	if subtype.Kind != PartyKindOrganisation {
+		return invalid("subtypes", "legal form on individual subtype")
+	}
+	if !forms[subtype.LegalForm] {
+		return invalid("subtypes", "unknown legal form")
+	}
+	return nil
+}
+
+func checkSubtypeRequiredFields(subtype Subtype) error {
+	seen := map[string]bool{}
+	for _, pointer := range subtype.RequiredFields {
+		if !subtypeRequiredFields[pointer] {
+			return invalid("subtypes", "unknown required field")
+		}
+		if seen[pointer] {
+			return invalid("subtypes", "duplicate required field")
+		}
+		seen[pointer] = true
+	}
+	return nil
 }
 
 func legalFormSet(legalForms []LegalForm) map[string]bool {

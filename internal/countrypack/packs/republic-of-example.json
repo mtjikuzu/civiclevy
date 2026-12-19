@@ -67,8 +67,41 @@
     "lei": { "segments": [ { "kind": "alnum", "length": 20 } ] }
   },
   "legalForms": [
-    { "code": "company", "label": "Company", "iso20275": "", "issuers": [ "HOME", "AWAY" ] },
-    { "code": "cooperative", "label": "Cooperative", "iso20275": "", "issuers": [ "HOME", "AWAY" ] }
+    { "code": "company", "label": "Company", "iso20275": "H0PO", "issuers": [ "HOME", "AWAY" ] },
+    { "code": "cooperative", "label": "Cooperative", "iso20275": "MZT6", "issuers": [ "HOME", "AWAY" ] },
+    { "code": "private_company", "label": "Private Company", "iso20275": "GQVQ", "issuers": [ "HOME", "AWAY" ] },
+    { "code": "public_company", "label": "Public Company", "iso20275": "XE4Z", "issuers": [ "HOME", "AWAY" ] },
+    { "code": "close_corporation", "label": "Close Corporation", "iso20275": "4YUU", "issuers": [ "HOME", "AWAY" ] },
+    { "code": "state_enterprise", "label": "State Enterprise", "iso20275": "R155", "issuers": [ "HOME", "AWAY" ] },
+    { "code": "partnership", "label": "Partnership", "iso20275": "YPG1", "issuers": [ "HOME", "AWAY" ] },
+    { "code": "trust", "label": "Trust", "iso20275": "W9FI", "issuers": [ "HOME", "AWAY" ] },
+    { "code": "estate", "label": "Estate", "iso20275": "JRTH", "issuers": [ "HOME", "AWAY" ] },
+    { "code": "public_body", "label": "Public Body", "iso20275": "L4QF", "issuers": [ "HOME", "AWAY" ] },
+    { "code": "exempt_body", "label": "Exempt Body", "iso20275": "J7L0", "issuers": [ "HOME", "AWAY" ] },
+    { "code": "mission", "label": "Mission", "iso20275": "DP2E", "issuers": [ "HOME", "AWAY" ] },
+    { "code": "international_organisation", "label": "International Organisation", "iso20275": "72BT", "issuers": [ "HOME", "AWAY" ] },
+    { "code": "vat_group", "label": "VAT Group", "iso20275": "9999", "issuers": [ "HOME", "AWAY" ] },
+    { "code": "corporate_group", "label": "Corporate Group", "iso20275": "9999", "issuers": [ "HOME", "AWAY" ] }
+  ],
+  "subtypes": [
+    { "code": "resident_individual", "label": "Resident individual", "kind": "individual", "residenceStatus": "resident", "requiredFields": [ "/profile/given_names", "/profile/family_name", "/profile/birth_date" ] },
+    { "code": "non_resident_individual", "label": "Non-resident individual", "kind": "individual", "residenceStatus": "non_resident", "requiredFields": [ "/profile/given_names", "/profile/family_name", "/profile/birth_date" ] },
+    { "code": "sole_proprietor", "label": "Sole proprietor", "kind": "individual", "requiredFields": [ "/profile/given_names", "/profile/family_name", "/profile/birth_date" ] },
+    { "code": "diplomat", "label": "Diplomat", "kind": "individual", "requiredFields": [ "/profile/given_names", "/profile/family_name", "/profile/birth_date" ] },
+    { "code": "private_company", "label": "Private company", "kind": "organisation", "legalForm": "private_company", "requiredFields": [ "/profile/registered_name", "/profile/legal_form", "/profile/incorporation_country", "/profile/company_number", "/profile/incorporation_date", "/profile/financial_year_end" ] },
+    { "code": "public_company", "label": "Public company", "kind": "organisation", "legalForm": "public_company", "requiredFields": [ "/profile/registered_name", "/profile/legal_form", "/profile/incorporation_country", "/profile/company_number", "/profile/incorporation_date", "/profile/financial_year_end" ] },
+    { "code": "close_corporation", "label": "Close corporation", "kind": "organisation", "legalForm": "close_corporation", "requiredFields": [ "/profile/registered_name", "/profile/legal_form", "/profile/incorporation_country", "/profile/company_number", "/profile/incorporation_date", "/profile/financial_year_end" ] },
+    { "code": "cooperative", "label": "Cooperative", "kind": "organisation", "legalForm": "cooperative", "requiredFields": [ "/profile/registered_name", "/profile/legal_form", "/profile/incorporation_country", "/profile/company_number", "/profile/incorporation_date" ] },
+    { "code": "state_enterprise", "label": "State enterprise", "kind": "organisation", "legalForm": "state_enterprise", "requiredFields": [ "/profile/registered_name", "/profile/legal_form", "/profile/incorporation_country", "/profile/company_number", "/profile/incorporation_date" ] },
+    { "code": "partnership", "label": "Partnership", "kind": "organisation", "legalForm": "partnership", "requiredFields": [ "/profile/registered_name", "/profile/legal_form", "/profile/incorporation_country", "/profile/company_number", "/profile/incorporation_date" ] },
+    { "code": "trust", "label": "Trust", "kind": "organisation", "legalForm": "trust", "requiredFields": [ "/profile/registered_name", "/profile/legal_form", "/profile/incorporation_country", "/profile/incorporation_date", "/profile/trustee", "/profile/beneficiary" ] },
+    { "code": "estate", "label": "Estate", "kind": "organisation", "legalForm": "estate", "requiredFields": [ "/profile/registered_name", "/profile/legal_form", "/profile/incorporation_country", "/profile/incorporation_date" ] },
+    { "code": "public_body", "label": "Public body", "kind": "organisation", "legalForm": "public_body", "requiredFields": [ "/profile/registered_name", "/profile/legal_form", "/profile/incorporation_country", "/profile/incorporation_date" ] },
+    { "code": "exempt_body", "label": "Exempt body", "kind": "organisation", "legalForm": "exempt_body", "requiredFields": [ "/profile/registered_name", "/profile/legal_form", "/profile/incorporation_country", "/profile/incorporation_date" ] },
+    { "code": "mission", "label": "Mission", "kind": "organisation", "legalForm": "mission", "requiredFields": [ "/profile/registered_name", "/profile/legal_form", "/profile/incorporation_country", "/profile/incorporation_date" ] },
+    { "code": "international_organisation", "label": "International organisation", "kind": "organisation", "legalForm": "international_organisation", "requiredFields": [ "/profile/registered_name", "/profile/legal_form", "/profile/incorporation_country", "/profile/incorporation_date" ] },
+    { "code": "vat_group", "label": "VAT group", "kind": "organisation", "legalForm": "vat_group", "requiredFields": [ "/profile/registered_name", "/profile/legal_form", "/profile/incorporation_country", "/profile/company_number", "/profile/incorporation_date" ] },
+    { "code": "corporate_group", "label": "Corporate group", "kind": "organisation", "legalForm": "corporate_group", "requiredFields": [ "/profile/registered_name", "/profile/legal_form", "/profile/incorporation_country", "/profile/company_number", "/profile/incorporation_date" ] }
   ],
   "sectors": [
     { "code": "4690", "label": "General wholesale" },

@@ -8,11 +8,7 @@ import (
 func e2cPackBytes(t *testing.T) *Pack {
 	t.Helper()
 	pack, err := loadMutated(t, func(m map[string]any) {
-		forms := append(arr(m, "legalForms"),
-			map[string]any{"code": "trust", "label": "Trust", "iso20275": "", "issuers": []any{"HOME", "AWAY"}},
-			map[string]any{"code": "private_company", "label": "Private Company", "iso20275": "", "issuers": []any{"HOME", "AWAY"}},
-		)
-		set(m, "legalForms", forms)
+		_ = arr(m, "legalForms")
 		set(m, "legalFormTransitions", []any{
 			map[string]any{"from": "trust", "to": "private_company", "allowed": false, "rule": "legal_form.trust_private_company_block"},
 			map[string]any{"from": "trust", "to": "*", "allowed": false, "rule": "legal_form.trust_locked"},
@@ -115,10 +111,7 @@ func TestE2cPackValidationRejectsInvalidLegalFormRules(t *testing.T) {
 	t.Parallel()
 	_ = t.Context()
 	valid := func(m map[string]any) {
-		m["legalForms"] = append(arr(m, "legalForms"),
-			map[string]any{"code": "trust", "label": "Trust", "iso20275": "", "issuers": []any{"HOME"}},
-			map[string]any{"code": "private_company", "label": "Private Company", "iso20275": "", "issuers": []any{"HOME"}},
-		)
+		_ = arr(m, "legalForms")
 	}
 	if _, err := loadMutated(t, valid); err != nil {
 		t.Fatalf("valid legal forms pack = %v, want nil", err)

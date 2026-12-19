@@ -25,6 +25,7 @@ func (p *Pack) validate(now time.Time) error {
 		p.checkCatalogues,
 		p.checkCrossReferences,
 		p.checkLegalFormRules,
+		p.checkSubtypes,
 		p.checkFormats,
 		p.checkTIN,
 		p.checkRanges,
@@ -161,6 +162,9 @@ func (p *Pack) checkCatalogueUniqueness() error {
 		return err
 	}
 	if err := unique("legalForms", p.LegalForms, func(f LegalForm) string { return f.Code }); err != nil {
+		return err
+	}
+	if err := unique("subtypes", p.Subtypes, func(s Subtype) string { return s.Code }); err != nil {
 		return err
 	}
 	if err := unique("jurisdictions", p.Jurisdictions, func(j Jurisdiction) string { return j.Code }); err != nil {

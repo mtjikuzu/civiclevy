@@ -24,6 +24,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/duplicate"
+	"github.com/mtjikuzu/civiclevy/internal/migration"
 	"github.com/mtjikuzu/civiclevy/internal/party"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 	"github.com/mtjikuzu/civiclevy/internal/server"
@@ -99,7 +100,11 @@ func runWithListener(ctx context.Context, getenv func(string) string, stdout io.
 	if st != nil {
 		writer := audit.NewWriter(c)
 		svc := party.NewService(st, pack, writer, c)
-		opts = append(opts, server.WithRoute("/api/v1/parties/", party.NewHandler(svc)))
+		migrationSvc := migration.NewService(st, pack, writer, c)
+		opts = append(opts,
+			server.WithRoute("/api/v1/parties/", party.NewHandler(svc)),
+			server.WithRoute("/api/v1/migrations/", migration.NewHandler(migrationSvc)),
+		)
 		dupSvc := duplicate.NewService(st, pack, writer, c)
 		tinSvc := taxpayer.NewService(st, pack, writer, c)
 		regSvc := registration.NewService(st, pack, dupSvc, taxpayerAllocator{svc: tinSvc}, writer, c,

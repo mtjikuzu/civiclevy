@@ -99,6 +99,8 @@ tags:
     description: Auditor timeline and applicant-safe progress
   - name: Profile
     description: Owner-scoped profile read
+  - name: Migration preview
+    description: Dry-run validation of migration batches by row
 security:
   - SyntheticPrincipal: []
 paths:
@@ -3911,6 +3913,46 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/migrations/preview:
+    post:
+      operationId: post_api_v1_migrations_preview
+      tags: [Migration preview]
+      summary: Preview a migration batch by row
+      description: Dry-runs a CSV or JSON migration batch through one shared validation path. Each row reports required fields, TIN format, identifier validity, repeated identifiers within the batch and identifiers already present in the register. No business records are written.
+      x-access-policy:
+        roles: [service, maker, checker]
+        ownership: none
+        office: actor_active_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A service principal with an assigned active office in scope, or a maker or checker whose active office is valid and in scope previews a migration batch without writing business records.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MigrationPreviewRequest' }
+            examples:
+              invalid_rows: { $ref: '#/components/examples/MigrationPreviewRequestExample' }
+          text/csv:
+            schema: { type: string }
+            example: |
+              row,tin,kind,issuer,document_kind,document_number,official_name
+              1,000000012,individual,HOME,card,000000001,Ada Lovelace
+      responses:
+        '200':
+          description: Row-numbered dry-run report
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MigrationPreviewResult' }
+              examples:
+                example: { $ref: '#/components/examples/MigrationPreviewResultExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/profile:
     get:
       operationId: get_api_v1_profile
@@ -4159,6 +4201,51 @@ components:
             example: { $ref: '#/components/examples/UnavailableProblemExample' }
   schemas:
     # --- SCHEMAS ---
+    MigrationPreviewRequest:
+      type: object
+      required: [rows]
+      properties:
+        rows:
+          type: array
+          items: { $ref: '#/components/schemas/MigrationRowInput' }
+    MigrationRowInput:
+      type: object
+      properties:
+        tin: { type: string }
+        kind: { type: string }
+        issuer: { type: string }
+        document_kind: { type: string }
+        document_number: { type: string }
+        official_name: { type: string }
+    MigrationPreviewResult:
+      type: object
+      required: [format, checked_at, total, passed, failed, rows, issues]
+      properties:
+        format: { type: string, enum: [json, csv] }
+        checked_at: { type: string, format: date-time }
+        total: { type: integer }
+        passed: { type: integer }
+        failed: { type: integer }
+        rows:
+          type: array
+          items: { $ref: '#/components/schemas/MigrationPreviewRow' }
+        issues:
+          type: array
+          items: { $ref: '#/components/schemas/MigrationPreviewIssue' }
+    MigrationPreviewRow:
+      type: object
+      required: [row, status]
+      properties:
+        row: { type: integer }
+        status: { type: string, enum: [passed, failed] }
+    MigrationPreviewIssue:
+      type: object
+      required: [row, field, reason, detail]
+      properties:
+        row: { type: integer }
+        field: { type: string }
+        reason: { type: string }
+        detail: { type: string }
     Problem:
       type: object
       description: RFC 9457 problem document used for every non-2xx response.
@@ -4275,6 +4362,9 @@ components:
         bank_reference: { type: string, description: 12-character alphanumeric bank token. }
         lei: { type: string, description: Optional 20-character ISO 17442 Legal Entity Identifier. }
         financial_year_end: { type: string, description: Recurring financial year end as MM-DD; a YYYY-MM-DD value is accepted and normalised to MM-DD. }
+        subtype: { type: string, description: Pack-configured taxpayer subtype code for the party kind. }
+        trustee: { type: string, maxLength: 160, description: Trustee name for a trust subtype. }
+        beneficiary: { type: string, maxLength: 160, description: Beneficiary name for a trust subtype. }
         correspondence_preference: { type: string, maxLength: 40, description: Optional correspondence delivery preference. }
         postal_preference: { type: string, maxLength: 40, description: Optional postal delivery preference. }
     ProfileInput:
@@ -4310,6 +4400,9 @@ components:
         bank_reference: { type: string }
         lei: { type: string }
         financial_year_end: { type: string, description: Recurring financial year end as MM-DD; a YYYY-MM-DD value is accepted and normalised to MM-DD. }
+        subtype: { type: string, description: Pack-configured taxpayer subtype code for the party kind. }
+        trustee: { type: string, maxLength: 160, description: Trustee name for a trust subtype. }
+        beneficiary: { type: string, maxLength: 160, description: Beneficiary name for a trust subtype. }
         correspondence_preference: { type: string, maxLength: 40, description: Optional correspondence delivery preference. }
         postal_preference: { type: string, maxLength: 40, description: Optional postal delivery preference. }
     TaxChoice:
@@ -5525,6 +5618,36 @@ components:
           items: { $ref: '#/components/schemas/FieldIssue' }
         identity_issued: { type: boolean }
   examples:
+    MigrationPreviewRequestExample:
+      value:
+        rows:
+          - tin: '000000012'
+            kind: individual
+            issuer: HOME
+            document_kind: card
+            document_number: '000000001'
+            official_name: Ada Lovelace
+          - tin: '00000001'
+            kind: individual
+            issuer: HOME
+            document_kind: card
+            document_number: '000000002'
+            official_name: Grace Hopper
+    MigrationPreviewResultExample:
+      value:
+        format: json
+        checked_at: '2026-12-15T12:00:00Z'
+        total: 2
+        passed: 1
+        failed: 1
+        rows:
+          - { row: 1, status: passed }
+          - { row: 2, status: failed }
+        issues:
+          - row: 2
+            field: tin
+            reason: malformed_tin
+            detail: does not match the configured TIN format and checksum
     PublicChoicesExample:
       value:
         name: Republic of Example

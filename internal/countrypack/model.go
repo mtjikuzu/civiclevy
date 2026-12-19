@@ -91,6 +91,18 @@ type LegalForm struct {
 	Issuers  []string `json:"issuers"`
 }
 
+// Subtype is one configured taxpayer subtype within an existing party kind.
+// LegalForm links an organisation subtype to its incorporation form, and
+// RequiredFields lists the profile pointers checked for submission.
+type Subtype struct {
+	Code            string   `json:"code"`
+	Label           string   `json:"label"`
+	Kind            string   `json:"kind"`
+	LegalForm       string   `json:"legalForm,omitempty"`
+	ResidenceStatus string   `json:"residenceStatus,omitempty"`
+	RequiredFields  []string `json:"requiredFields,omitempty"`
+}
+
 // Sector is an enabled ISIC Rev.4 class or local equivalent.
 type Sector struct {
 	Code  string `json:"code"`

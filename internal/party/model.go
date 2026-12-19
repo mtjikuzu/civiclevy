@@ -129,6 +129,9 @@ type Profile struct {
 	BankReference            *string         `json:"bank_reference,omitempty"`
 	LEI                      *string         `json:"lei,omitempty"`
 	FinancialYearEnd         *string         `json:"financial_year_end,omitempty"`
+	Subtype                  *string         `json:"subtype,omitempty"`
+	Trustee                  *string         `json:"trustee,omitempty"`
+	Beneficiary              *string         `json:"beneficiary,omitempty"`
 	CorrespondencePreference *string         `json:"correspondence_preference,omitempty"`
 	PostalPreference         *string         `json:"postal_preference,omitempty"`
 }
@@ -165,6 +168,9 @@ type profileInput struct {
 	BankReference            *string   `json:"bank_reference"`
 	LEI                      *string   `json:"lei"`
 	FinancialYearEnd         *string   `json:"financial_year_end"`
+	Subtype                  *string   `json:"subtype"`
+	Trustee                  *string   `json:"trustee"`
+	Beneficiary              *string   `json:"beneficiary"`
 	CorrespondencePreference *string   `json:"correspondence_preference"`
 	PostalPreference         *string   `json:"postal_preference"`
 }
@@ -196,6 +202,9 @@ func (in *profileInput) toProfile(pack *countrypack.Pack, out *issueList) Profil
 		BankReference:            in.BankReference,
 		LEI:                      in.LEI,
 		FinancialYearEnd:         in.FinancialYearEnd,
+		Subtype:                  in.Subtype,
+		Trustee:                  in.Trustee,
+		Beneficiary:              in.Beneficiary,
 		CorrespondencePreference: in.CorrespondencePreference,
 		PostalPreference:         in.PostalPreference,
 	}
@@ -260,6 +269,8 @@ func validateProfile(kind, purpose string, p *Profile, pack *countrypack.Pack, n
 	validateContact(p, pack, out)
 	validatePreferenceFields(p, out)
 	validateFinancialYearEnd(p, out)
+	validateSubtype(p, kind, pack, out)
+	validateTrustRoles(p, kind, out)
 	validateEconomic(p, kind, purpose, pack, out)
 }
 
@@ -271,6 +282,8 @@ func rejectOrganisationFields(p *Profile, out *issueList) {
 	rejectField(p.CompanyNumber, "/profile/company_number", "individual", out)
 	rejectField(p.IncorporationDate, "/profile/incorporation_date", "individual", out)
 	rejectField(p.LEI, "/profile/lei", "individual", out)
+	rejectField(p.Trustee, "/profile/trustee", "individual", out)
+	rejectField(p.Beneficiary, "/profile/beneficiary", "individual", out)
 }
 
 func rejectIndividualFields(p *Profile, out *issueList) {
