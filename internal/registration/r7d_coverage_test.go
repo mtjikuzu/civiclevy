@@ -146,7 +146,8 @@ func TestR7dStatusProposalErrorBranches(t *testing.T) {
 
 	installR7bTriggerFailure(t, s, "fail_r7d_status_refusal", "audit_record", "refusal")
 	assertStatus(t, s.request(t, tokenOwner, http.MethodPost,
-		typeStatusRequestsPath(tin, ref), body, ""), http.StatusInternalServerError)
+		typeStatusRequestsPath(tin, ref),
+		proposeStatusBody(t, 1, TypeStatusProposalClose, "owner cannot close", nil), ""), http.StatusInternalServerError)
 	execR7bSQL(t, s, `DROP TRIGGER fail_r7d_status_refusal ON audit_record`)
 
 	if got := typeStatusDecisionAction("unknown"); got != DecisionStatusRejected {

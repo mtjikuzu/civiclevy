@@ -357,6 +357,10 @@ type e3aFailingFiling struct {
 	err error
 }
 
+func (f e3aFailingFiling) PrepareReturns(context.Context, FilingQuery) ([]OutstandingReturn, error) {
+	return nil, f.err
+}
+
 func (f e3aFailingFiling) OutstandingReturns(context.Context, FilingQuery) ([]OutstandingReturn, error) {
 	return nil, f.err
 }

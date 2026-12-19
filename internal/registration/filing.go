@@ -18,8 +18,8 @@ type OutstandingReturn struct {
 	DueDate     string `json:"due_date"`
 }
 
-// FilingQuery asks the read-only Filing simulation for returns due on or before
-// Through for one taxpayer and tax type.
+// FilingQuery asks the Filing simulation for returns due on or before Through
+// for one taxpayer and tax type.
 type FilingQuery struct {
 	Taxpayer string
 	TIN      string
@@ -27,13 +27,15 @@ type FilingQuery struct {
 	Through  string
 }
 
-// FilingSimulation is the read-only Filing port used by suspension requests.
-// It exposes no write calls: the registry only reads outstanding periods.
+// FilingSimulation is the Filing port used by suspension requests. Preparing
+// creates pre-populated returns for missing obligation periods; it never files
+// a return or moves money.
 type FilingSimulation interface {
+	PrepareReturns(ctx context.Context, query FilingQuery) ([]OutstandingReturn, error)
 	OutstandingReturns(ctx context.Context, query FilingQuery) ([]OutstandingReturn, error)
 }
 
-// WithFilingSimulation replaces the local read-only Filing simulation.
+// WithFilingSimulation replaces the local Filing simulation.
 func WithFilingSimulation(simulation FilingSimulation) Option {
 	return func(s *Service) {
 		if simulation != nil {
@@ -42,12 +44,14 @@ func WithFilingSimulation(simulation FilingSimulation) Option {
 	}
 }
 
-// LocalFilingSimulation is the in-process read-only Filing simulation. Fixture
-// methods support synthetic tests and local setup; no registry call writes to
-// it.
+// LocalFilingSimulation is the in-process Filing simulation. Fixture methods
+// support synthetic tests and local setup; registry calls prepare missing
+// returns as unfiled obligations and never file them.
 type LocalFilingSimulation struct {
-	mu      sync.RWMutex
-	returns map[string][]simulatedReturn
+	mu       sync.RWMutex
+	returns  map[string][]simulatedReturn
+	missing  map[string][]OutstandingReturn
+	prepared []OutstandingReturn
 }
 
 type simulatedReturn struct {
@@ -55,9 +59,12 @@ type simulatedReturn struct {
 	fulfilled bool
 }
 
-// NewLocalFilingSimulation returns an empty read-only Filing simulation.
+// NewLocalFilingSimulation returns an empty Filing simulation.
 func NewLocalFilingSimulation() *LocalFilingSimulation {
-	return &LocalFilingSimulation{returns: make(map[string][]simulatedReturn)}
+	return &LocalFilingSimulation{
+		returns: make(map[string][]simulatedReturn),
+		missing: make(map[string][]OutstandingReturn),
+	}
 }
 
 func filingKey(taxpayer, taxType string) string {
@@ -73,6 +80,90 @@ func (f *LocalFilingSimulation) SeedReturn(taxpayer, taxType string, item Outsta
 	}
 	key := filingKey(taxpayer, taxType)
 	f.returns[key] = append(f.returns[key], simulatedReturn{OutstandingReturn: item})
+}
+
+// SeedMissingReturn declares one obligation period that has no pre-populated
+// return yet. PrepareReturns creates it when the requested halt date covers its
+// due date.
+func (f *LocalFilingSimulation) SeedMissingReturn(taxpayer, taxType string, item OutstandingReturn) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.missing == nil {
+		f.missing = make(map[string][]OutstandingReturn)
+	}
+	key := filingKey(taxpayer, taxType)
+	f.missing[key] = append(f.missing[key], item)
+}
+
+// PrepareReturns creates one pre-populated unfiled return for each missing
+// obligation due on or before the query's inclusive through date. Existing or
+// already-prepared returns are never prepared again, and prepared returns stay
+// unfiled.
+func (f *LocalFilingSimulation) PrepareReturns(_ context.Context, query FilingQuery) ([]OutstandingReturn, error) {
+	if !validDay(query.Through) {
+		return nil, fmt.Errorf("filing query through date %q is invalid", query.Through)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.returns == nil {
+		f.returns = make(map[string][]simulatedReturn)
+	}
+	key := filingKey(query.Taxpayer, query.TaxType)
+	pending := f.missing[key]
+	for _, raw := range pending {
+		item := trimOutstandingReturn(raw)
+		if !validDay(item.DueDate) {
+			return nil, fmt.Errorf("missing return %q has invalid due date %q", item.Obligation, item.DueDate)
+		}
+	}
+	prepared := make([]OutstandingReturn, 0)
+	remaining := make([]OutstandingReturn, 0, len(pending))
+	for _, raw := range pending {
+		item := trimOutstandingReturn(raw)
+		if item.DueDate > query.Through {
+			remaining = append(remaining, item)
+			continue
+		}
+		if simulatedReturnExists(f.returns[key], item) {
+			continue
+		}
+		f.returns[key] = append(f.returns[key], simulatedReturn{OutstandingReturn: item})
+		f.prepared = append(f.prepared, item)
+		prepared = append(prepared, item)
+	}
+	f.missing[key] = remaining
+	return prepared, nil
+}
+
+func simulatedReturnExists(entries []simulatedReturn, item OutstandingReturn) bool {
+	for _, entry := range entries {
+		if matchingOutstandingReturn(entry.OutstandingReturn, item) {
+			return true
+		}
+	}
+	return false
+}
+
+// PreparedReturns returns every return created by PrepareReturns in preparation
+// order so tests can assert idempotent preparation.
+func (f *LocalFilingSimulation) PreparedReturns() []OutstandingReturn {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	return append([]OutstandingReturn(nil), f.prepared...)
+}
+
+// FiledReturns returns the satisfied returns for one taxpayer and tax type.
+func (f *LocalFilingSimulation) FiledReturns(taxpayer, taxType string) []OutstandingReturn {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	entries := f.returns[filingKey(taxpayer, taxType)]
+	filed := make([]OutstandingReturn, 0)
+	for _, entry := range entries {
+		if entry.fulfilled {
+			filed = append(filed, entry.OutstandingReturn)
+		}
+	}
+	return filed
 }
 
 // MarkFiled satisfies the named fixture obligation so later reads no longer
@@ -136,6 +227,29 @@ func filterOutstandingThrough(items []OutstandingReturn, through string) ([]Outs
 	return outstandingThrough(trimOutstandingReturns(items), through)
 }
 
+func matchingOutstandingReturn(a, b OutstandingReturn) bool {
+	if a.Obligation != "" && b.Obligation != "" {
+		return a.Obligation == b.Obligation
+	}
+	return a.PeriodStart == b.PeriodStart && a.PeriodEnd == b.PeriodEnd && a.DueDate == b.DueDate
+}
+
+// unfiledPrerequisites intersects the request's captured prerequisite set with
+// the returns still outstanding in Filing. Later periods outside the captured
+// set are ignored.
+func unfiledPrerequisites(prerequisites, current []OutstandingReturn) []OutstandingReturn {
+	remaining := make([]OutstandingReturn, 0, len(prerequisites))
+	for _, prerequisite := range prerequisites {
+		for _, item := range current {
+			if matchingOutstandingReturn(prerequisite, item) {
+				remaining = append(remaining, prerequisite)
+				break
+			}
+		}
+	}
+	return remaining
+}
+
 func outstandingPeriodLabels(items []OutstandingReturn) []string {
 	labels := make([]string, 0, len(items))
 	for _, item := range items {
@@ -146,6 +260,16 @@ func outstandingPeriodLabels(items []OutstandingReturn) []string {
 		labels = append(labels, period)
 	}
 	return labels
+}
+
+func (s *Service) prepareMissingReturns(ctx context.Context, taxpayer, tin, taxType, through string) error {
+	if s.filing == nil {
+		return nil
+	}
+	_, err := s.filing.PrepareReturns(ctx, FilingQuery{
+		Taxpayer: taxpayer, TIN: tin, TaxType: taxType, Through: through,
+	})
+	return err
 }
 
 func (s *Service) loadOutstandingReturns(ctx context.Context, taxpayer, tin, taxType, through string) ([]OutstandingReturn, error) {
@@ -161,15 +285,20 @@ func (s *Service) loadOutstandingReturns(ctx context.Context, taxpayer, tin, tax
 	return filterOutstandingThrough(items, through)
 }
 
+func trimOutstandingReturn(item OutstandingReturn) OutstandingReturn {
+	item.Obligation = strings.TrimSpace(item.Obligation)
+	item.PeriodStart = strings.TrimSpace(item.PeriodStart)
+	item.PeriodEnd = strings.TrimSpace(item.PeriodEnd)
+	item.DueDate = strings.TrimSpace(item.DueDate)
+	return item
+}
+
 func trimOutstandingReturns(items []OutstandingReturn) []OutstandingReturn {
 	if items == nil {
 		return []OutstandingReturn{}
 	}
 	for i := range items {
-		items[i].Obligation = strings.TrimSpace(items[i].Obligation)
-		items[i].PeriodStart = strings.TrimSpace(items[i].PeriodStart)
-		items[i].PeriodEnd = strings.TrimSpace(items[i].PeriodEnd)
-		items[i].DueDate = strings.TrimSpace(items[i].DueDate)
+		items[i] = trimOutstandingReturn(items[i])
 	}
 	return items
 }

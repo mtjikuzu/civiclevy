@@ -851,12 +851,13 @@ func (s *Service) authorizeTypeStatusMaker(actor auth.Principal, partyInfo party
 	return nil
 }
 
-// authorizeTypeStatusProposer allows a party owner to request reinstatement of
-// their own suspended tax type through the same maker-checker decision path as
-// an officer proposal. Other status changes still require a scoped maker.
+// authorizeTypeStatusProposer allows a party owner to request suspension or
+// reinstatement of their own tax type through the same maker-checker decision
+// path as an officer proposal. Other status changes still require a scoped
+// maker.
 func (s *Service) authorizeTypeStatusProposer(actor auth.Principal, partyInfo partyRecord, proposed string) error {
-	if proposed == TypeStatusProposalReactivate && partyInfo.Owner != "" &&
-		string(actor.ID) == partyInfo.Owner {
+	ownerRequest := proposed == TypeStatusProposalSuspended || proposed == TypeStatusProposalReactivate
+	if ownerRequest && partyInfo.Owner != "" && string(actor.ID) == partyInfo.Owner {
 		return nil
 	}
 	return s.authorizeTypeStatusMaker(actor, partyInfo)
@@ -897,7 +898,7 @@ func (s *Service) proposeTypeStatusCore(ctx context.Context, tx pgx.Tx, actor au
 		Reference: typeStatusRequestReference(), Registration: data.reg.Reference,
 		TargetRevision: data.reg.Revision, PreviousState: data.reg.State,
 		ProposedState: proposed, Reason: reason, SupportingReference: supporting,
-		EventDate: eventDate, Maker: string(actor.ID),
+		EventDate: eventDate, Owner: data.partyInfo.Owner, Maker: string(actor.ID),
 		DecisionState: TypeStatusRequestPending, CreatedAt: now, UpdatedAt: now,
 	}
 	if err := s.prepareSuspensionMonitoring(ctx, data, proposed, eventDate, today, now, &statusReq); err != nil {

@@ -2100,7 +2100,7 @@ paths:
       operationId: post_api_v1_taxpayers_tin_tax_types_reference_status_requests
       tags: [Tax types]
       summary: Propose a tax type status change
-      description: A maker proposes a reasoned lifecycle change for one type registration, or the party owner requests reactivation of their own suspended tax type; an independent checker decides it. Supports Idempotency-Key.
+      description: A maker proposes a reasoned lifecycle change for one type registration, or the party owner requests suspension or reactivation of their own tax type. A suspension request prepares missing returns through the requested halt date before listing unfiled prerequisites; an independent checker decides it. Supports Idempotency-Key.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -3922,6 +3922,7 @@ components:
         supporting_reference: { type: string, maxLength: 160 }
         event_date: { type: string, format: date }
         effective_date: { type: string, format: date, description: Date of reinstatement recorded when a reactivation is approved. }
+        owner: { type: string, description: Owning principal recorded for the status request. }
         maker: { type: string }
         decision_state: { type: string, enum: [pending, approved, rejected, cancelled] }
         decided_by: { type: string }
