@@ -63,6 +63,9 @@ const (
 	// ActionDeregistrationCertificate queues the deregistration certificate for
 	// the terminal taxpayer.
 	ActionDeregistrationCertificate = "deregistration_certificate"
+	// ActionDeregistrationReturnNotice notifies the owner that an outstanding
+	// final or intervening return must be filed for deregistration clearance.
+	ActionDeregistrationReturnNotice = "deregistration_return_notice"
 )
 
 // Event is one CloudEvents 1.0 envelope for a lifecycle transition.
@@ -119,11 +122,18 @@ type TransitionData struct {
 }
 
 // TaskPayload carries the clearance task details delivered to a destination
-// consumer alongside the versioned task event identifiers.
+// consumer alongside the versioned task event identifiers. The optional
+// subject fields keep a task traceable to the exact return, owner notice or
+// refund subject it was generated for without changing the required shape.
 type TaskPayload struct {
-	CaseReference string    `json:"case_reference"`
-	Action        string    `json:"action"`
-	Deadline      time.Time `json:"deadline"`
+	CaseReference      string    `json:"case_reference"`
+	Action             string    `json:"action"`
+	Deadline           time.Time `json:"deadline"`
+	TaxType            string    `json:"tax_type,omitempty"`
+	Registration       string    `json:"registration,omitempty"`
+	ReturnReference    string    `json:"return_reference,omitempty"`
+	OwnerNoticeEventID string    `json:"owner_notice_event_id,omitempty"`
+	RefundReference    string    `json:"refund_reference,omitempty"`
 }
 
 // Transition is one lifecycle step to append to the outbox.
@@ -171,6 +181,7 @@ type OwnerNotice struct {
 	Owner              string
 	TaxType            string
 	Kind               string
+	Reference          string
 	OutstandingPeriods []string
 	ChangedFields      []string
 	PreviousState      string
@@ -346,7 +357,19 @@ func AppendSuspensionNotice(ctx context.Context, db store.DBTX, n SuspensionNoti
 // OwnerNoticeEventID derives the stable event id for one owner notice kind on
 // one suspension request.
 func OwnerNoticeEventID(request, kind string) string {
-	sum := sha256.Sum256([]byte("owner-notice|" + kind + "|" + request))
+	return OwnerNoticeEventIDFor(request, kind, "")
+}
+
+// OwnerNoticeEventIDFor derives the stable event id for one owner notice kind
+// on one request and optional subject reference such as a return obligation.
+// A reference-selected notice is independent of other references of the same
+// kind on the same request.
+func OwnerNoticeEventIDFor(request, kind, reference string) string {
+	name := "owner-notice|" + kind + "|" + request
+	if reference != "" {
+		name += "|" + reference
+	}
+	sum := sha256.Sum256([]byte(name))
 	return "notice-" + hex.EncodeToString(sum[:])
 }
 
@@ -377,17 +400,23 @@ func AppendOwnerNotice(ctx context.Context, db store.DBTX, n OwnerNotice) (Event
 		sequence = 3
 	case ActionDeregistrationPaymentNotice:
 		sequence = 4
+	case ActionDeregistrationReturnNotice:
+		sequence = 5
 	}
 	purpose := n.Purpose
 	if purpose == "" {
 		purpose = "suspension_monitor"
 	}
+	subject := "type-status-request:" + n.Request
+	if n.Reference != "" {
+		subject += ":" + n.Reference
+	}
 	event := Event{
 		SpecVersion: SpecVersion,
-		ID:          OwnerNoticeEventID(n.Request, n.Kind),
+		ID:          OwnerNoticeEventIDFor(n.Request, n.Kind, n.Reference),
 		Source:      Source,
 		Type:        EventType(n.Kind),
-		Subject:     "type-status-request:" + n.Request,
+		Subject:     subject,
 		Time:        n.Time.UTC(),
 		Sequence:    sequence,
 		Data: TransitionData{
@@ -402,8 +431,11 @@ func AppendOwnerNotice(ctx context.Context, db store.DBTX, n OwnerNotice) (Event
 			Office:                n.Office,
 			Reason:                n.Reason,
 			Purpose:               purpose,
+			BasisReference:        n.Reference,
 			CorrelationReference:  n.RequestID,
+			IdempotencyKey:        n.Reference,
 			Recipient:             n.Owner,
+			CaseReference:         n.Request,
 			RequestReference:      n.Request,
 			RegistrationReference: n.Registration,
 			TaxType:               n.TaxType,

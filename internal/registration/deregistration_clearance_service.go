@@ -230,8 +230,11 @@ func (s *Service) evaluateDeregistrationOpenCasesTx(ctx context.Context, tx pgx.
 	for _, item := range items {
 		destination := deregistrationOpenCaseDestination(item.Kind)
 		retryKey := "deregistration_open_case:" + item.Kind + ":" + item.Reference
-		if err := s.routeDeregistrationTaskTx(ctx, tx, statusReq, destination,
-			DeregistrationTaskActionOpenCase, retryKey, now); err != nil {
+		if err := s.routeDeregistrationTaskTx(ctx, tx, statusReq, deregistrationTaskRoute{
+			destination: destination, action: DeregistrationTaskActionOpenCase,
+			retryKey: retryKey, taxType: item.TaxType,
+			basisReference: item.Kind + ":" + item.Reference,
+		}, now); err != nil {
 			return DeregistrationGate{}, err
 		}
 		references = append(references, item.Kind+":"+item.Reference)
@@ -273,36 +276,24 @@ func (s *Service) evaluateDeregistrationReturnsTx(ctx context.Context, tx pgx.Tx
 			if item.Processed {
 				continue
 			}
-			obligation := strings.TrimSpace(item.Obligation)
-			if obligation == "" {
-				obligation = fmt.Sprintf("%s-unposted-%d", taxType, i)
+			outcome, recordErr := s.recordDeregistrationReturnTx(ctx, tx, actor, requestID,
+				statusReq, cctx, taxType, item, i, now)
+			if recordErr != nil {
+				return DeregistrationGate{}, recordErr
 			}
-			reason := DeregistrationReasonUnfiledReturn
-			filed := !item.UnpostedAt.IsZero()
-			if filed {
-				reason = DeregistrationReasonUnpostedReturn
-			}
-			retryKey := "deregistration_return:" + taxType + ":" + obligation
-			if err := s.routeDeregistrationTaskTx(ctx, tx, statusReq,
-				DeregistrationTaskDestinationReturnOfficer, DeregistrationTaskActionPostReturn,
-				retryKey, now); err != nil {
-				return DeregistrationGate{}, err
-			}
-			if filed && ExceedsBusinessDays(item.UnpostedAt, now,
-				suspensionUnpostedEscalationBusinessDays, s.holidays) {
-				if err := s.appendDeregistrationReturnEscalationTx(ctx, tx, actor, requestID,
-					statusReq, cctx, taxType, obligation, now); err != nil {
-					return DeregistrationGate{}, err
-				}
-				reason = DeregistrationReasonUnpostedReturnEscalated
+			reasons[outcome.Reason] = true
+			obligations = append(obligations, outcome.Obligation)
+			if outcome.Escalated {
 				escalated = true
 			}
-			reasons[reason] = true
-			obligations = append(obligations, obligation)
-			details = append(details, map[string]any{
-				"obligation": obligation, "tax_type": taxType, enquiryMetaReason: reason,
-				"filed": filed,
-			})
+			entry := map[string]any{
+				"obligation": outcome.Obligation, "tax_type": taxType,
+				enquiryMetaReason: outcome.Reason, "filed": outcome.Filed,
+			}
+			if outcome.OwnerNoticeEventID != "" {
+				entry["owner_notice_event_id"] = outcome.OwnerNoticeEventID
+			}
+			details = append(details, entry)
 		}
 	}
 	outcome := SuspensionCheckPassed
@@ -319,6 +310,90 @@ func (s *Service) evaluateDeregistrationReturnsTx(ctx context.Context, tx pgx.Tx
 		Kind: SuspensionCheckUnpostedReturns, Outcome: outcome, Reason: gateReason,
 		Detail: map[string]any{"returns": details, "obligations": obligations},
 	}, nil
+}
+
+type deregistrationReturnOutcome struct {
+	Obligation         string
+	Reason             string
+	OwnerNoticeEventID string
+	Filed              bool
+	Escalated          bool
+}
+
+func (s *Service) recordDeregistrationReturnTx(ctx context.Context, tx pgx.Tx,
+	actor auth.Principal, requestID string, statusReq TaxpayerStatusRequest,
+	cctx deregistrationClearanceContext, taxType string, item UnpostedReturn, index int,
+	now time.Time) (deregistrationReturnOutcome, error) {
+	obligation := strings.TrimSpace(item.Obligation)
+	if obligation == "" {
+		obligation = fmt.Sprintf("%s-unposted-%d", taxType, index)
+	}
+	outcome := deregistrationReturnOutcome{
+		Obligation: obligation,
+		Reason:     DeregistrationReasonUnfiledReturn,
+		Filed:      !item.UnpostedAt.IsZero(),
+	}
+	if outcome.Filed {
+		outcome.Reason = DeregistrationReasonUnpostedReturn
+	} else {
+		ownerEventID, err := s.appendDeregistrationReturnOwnerNoticeTx(ctx, tx, actor,
+			requestID, statusReq, cctx, taxType, obligation, now)
+		if err != nil {
+			return deregistrationReturnOutcome{}, err
+		}
+		outcome.OwnerNoticeEventID = ownerEventID
+	}
+	if err := s.routeDeregistrationTaskTx(ctx, tx, statusReq, deregistrationTaskRoute{
+		destination:          DeregistrationTaskDestinationReturnOfficer,
+		action:               DeregistrationTaskActionPostReturn,
+		retryKey:             "deregistration_return:" + taxType + ":" + obligation,
+		taxType:              taxType,
+		registration:         cctx.registrationByType[taxType],
+		returnReference:      obligation,
+		ownerNoticeEventID:   outcome.OwnerNoticeEventID,
+		correlationReference: outcome.OwnerNoticeEventID,
+		basisReference:       obligation,
+	}, now); err != nil {
+		return deregistrationReturnOutcome{}, err
+	}
+	if outcome.Filed && ExceedsBusinessDays(item.UnpostedAt, now,
+		suspensionUnpostedEscalationBusinessDays, s.holidays) {
+		if err := s.appendDeregistrationReturnEscalationTx(ctx, tx, actor, requestID,
+			statusReq, cctx, taxType, obligation, now); err != nil {
+			return deregistrationReturnOutcome{}, err
+		}
+		outcome.Reason = DeregistrationReasonUnpostedReturnEscalated
+		outcome.Escalated = true
+	}
+	return outcome, nil
+}
+
+func (s *Service) appendDeregistrationReturnOwnerNoticeTx(ctx context.Context, tx pgx.Tx,
+	actor auth.Principal, requestID string, statusReq TaxpayerStatusRequest,
+	cctx deregistrationClearanceContext, taxType, obligation string, now time.Time) (string, error) {
+	owner := strings.TrimSpace(cctx.partyInfo.Owner)
+	if owner == "" {
+		return "", fmt.Errorf("deregistration owner unavailable for case %s", statusReq.Reference)
+	}
+	event, err := outbox.AppendOwnerNotice(ctx, tx, outbox.OwnerNotice{
+		Request:            statusReq.Reference,
+		Registration:       cctx.registrationByType[taxType],
+		Owner:              owner,
+		TaxType:            taxType,
+		Kind:               outbox.ActionDeregistrationReturnNotice,
+		Reference:          obligation,
+		OutstandingPeriods: []string{obligation},
+		Reason:             DeregistrationReasonUnfiledReturn,
+		Purpose:            "deregistration_clearance",
+		Actor:              string(actor.ID),
+		Office:             officeOr(cctx.partyInfo.Office, fallbackOffice),
+		RequestID:          requestID,
+		Time:               now,
+	})
+	if err != nil {
+		return "", fmt.Errorf("append deregistration return owner notice: %w", err)
+	}
+	return event.ID, nil
 }
 
 func (s *Service) appendDeregistrationReturnEscalationTx(ctx context.Context, tx pgx.Tx,
@@ -458,9 +533,34 @@ func (s *Service) evaluateDeregistrationCreditTx(ctx context.Context, tx pgx.Tx,
 		}
 		return detail, SuspensionCheckPassed, DeregistrationReasonCreditRefundConfirmed, nil
 	}
-	if err := s.routeDeregistrationTaskTx(ctx, tx, statusReq,
-		DeregistrationTaskDestinationAccounting, DeregistrationTaskActionRefund,
-		"deregistration_refund:"+taxType, now); err != nil {
+	if request.State == DeregistrationRefundStateRequested {
+		acknowledged, ackErr := s.refundClearanceAcknowledgedTx(ctx, tx, statusReq.Reference, taxType)
+		if ackErr != nil {
+			return nil, "", "", ackErr
+		}
+		if acknowledged {
+			confirmed, confirmErr := confirmDeregistrationRefundScoped(ctx, tx, statusReq.Reference,
+				request.Reference, now)
+			if confirmErr != nil {
+				return nil, "", "", confirmErr
+			}
+			detail["refund_state"] = confirmed.State
+			if confirmed.ConfirmedAt != nil {
+				detail["confirmed_at"] = confirmed.ConfirmedAt.UTC().Format(time.RFC3339)
+			}
+			return detail, SuspensionCheckPassed, DeregistrationReasonCreditRefundConfirmed, nil
+		}
+	}
+	if err := s.routeDeregistrationTaskTx(ctx, tx, statusReq, deregistrationTaskRoute{
+		destination:          DeregistrationTaskDestinationAccounting,
+		action:               DeregistrationTaskActionRefund,
+		retryKey:             RefundClearanceRetryKey(taxType),
+		eventType:            outbox.RefundClearanceEventType,
+		taxType:              taxType,
+		refundReference:      request.Reference,
+		correlationReference: request.Reference,
+		basisReference:       statusReq.Reference + ":" + taxType,
+	}, now); err != nil {
 		return nil, "", "", err
 	}
 	if request.State == DeregistrationRefundStateRejected {
@@ -492,9 +592,12 @@ func (s *Service) evaluateDeregistrationDebitTx(ctx context.Context, tx pgx.Tx, 
 	detail["route"] = SuspensionRouteCollection
 	detail["destination"] = DeregistrationTaskDestinationCollection
 	detail["action"] = DeregistrationTaskActionCollection
-	if err := s.routeDeregistrationTaskTx(ctx, tx, statusReq,
-		DeregistrationTaskDestinationCollection, DeregistrationTaskActionCollection,
-		"deregistration_debit:"+taxType, now); err != nil {
+	if err := s.routeDeregistrationTaskTx(ctx, tx, statusReq, deregistrationTaskRoute{
+		destination: DeregistrationTaskDestinationCollection,
+		action:      DeregistrationTaskActionCollection,
+		retryKey:    "deregistration_debit:" + taxType,
+		taxType:     taxType, registration: cctx.registrationByType[taxType],
+	}, now); err != nil {
 		return nil, "", "", err
 	}
 	if err := s.appendDeregistrationDebitOwnerNoticesTx(ctx, tx, actor, requestID,
@@ -503,9 +606,12 @@ func (s *Service) evaluateDeregistrationDebitTx(ctx context.Context, tx pgx.Tx, 
 	}
 	outcome := SuspensionCheckFailed
 	if decision.Escalated {
-		if err := s.routeDeregistrationTaskTx(ctx, tx, statusReq,
-			DeregistrationTaskDestinationEnforcement, DeregistrationTaskActionEnforcement,
-			"deregistration_enforcement:"+taxType, now); err != nil {
+		if err := s.routeDeregistrationTaskTx(ctx, tx, statusReq, deregistrationTaskRoute{
+			destination: DeregistrationTaskDestinationEnforcement,
+			action:      DeregistrationTaskActionEnforcement,
+			retryKey:    "deregistration_enforcement:" + taxType,
+			taxType:     taxType, registration: cctx.registrationByType[taxType],
+		}, now); err != nil {
 			return nil, "", "", err
 		}
 		detail["enforcement"] = true
@@ -546,17 +652,54 @@ func (s *Service) appendDeregistrationDebitOwnerNoticesTx(ctx context.Context, t
 	return nil
 }
 
+type deregistrationTaskRoute struct {
+	destination          string
+	action               string
+	retryKey             string
+	eventType            string
+	taxType              string
+	registration         string
+	returnReference      string
+	ownerNoticeEventID   string
+	refundReference      string
+	correlationReference string
+	basisReference       string
+}
+
 func (s *Service) routeDeregistrationTaskTx(ctx context.Context, tx pgx.Tx,
-	statusReq TaxpayerStatusRequest, destination, action, retryKey string, now time.Time) error {
+	statusReq TaxpayerStatusRequest, route deregistrationTaskRoute, now time.Time) error {
 	return recordSuspensionTask(ctx, tx, suspensionTaskRoute{
-		ClearanceReference: statusReq.Reference,
-		CaseReference:      statusReq.Reference,
-		RetryKey:           retryKey,
-		Destination:        destination,
-		Action:             action,
-		Deadline:           now.Add(time.Duration(s.suspensionTaskSLADays()) * 24 * time.Hour),
-		Now:                now,
+		ClearanceReference:   statusReq.Reference,
+		CaseReference:        statusReq.Reference,
+		RetryKey:             route.retryKey,
+		Destination:          route.destination,
+		Action:               route.action,
+		EventType:            route.eventType,
+		TaxType:              route.taxType,
+		Registration:         route.registration,
+		ReturnReference:      route.returnReference,
+		OwnerNoticeEventID:   route.ownerNoticeEventID,
+		RefundReference:      route.refundReference,
+		CorrelationReference: route.correlationReference,
+		BasisReference:       route.basisReference,
+		Deadline:             now.Add(time.Duration(s.suspensionTaskSLADays()) * 24 * time.Hour),
+		Now:                  now,
 	})
+}
+
+func (s *Service) refundClearanceAcknowledgedTx(ctx context.Context, tx pgx.Tx,
+	caseReference, taxType string) (bool, error) {
+	eventID := outbox.TaskEventID(RefundClearanceIdempotencyKey(caseReference, taxType))
+	var acknowledged bool
+	if err := tx.QueryRow(ctx,
+		`SELECT EXISTS (
+		   SELECT 1 FROM event_delivery
+		   WHERE destination = $1 AND event_id = $2 AND state = 'acknowledged'
+		 )`, DeregistrationTaskDestinationAccounting, eventID,
+	).Scan(&acknowledged); err != nil {
+		return false, fmt.Errorf("load refund clearance acknowledgement: %w", err)
+	}
+	return acknowledged, nil
 }
 
 func deregistrationClearedAt(previous DeregistrationClearance, previousFound bool,
@@ -737,6 +880,124 @@ func (s *Service) ConfirmDeregistrationRefund(ctx context.Context, actor auth.Pr
 		return DeregistrationRefundRequest{}, err
 	}
 	return out, nil
+}
+
+// AcknowledgeRefundClearance records Accounting settlement confirmation for
+// exactly one refund/clearance subject addressed by its case reference and tax
+// type. An acknowledgement for another case or tax type cannot confirm this
+// subject. Repeating the acknowledgement is idempotent.
+func (s *Service) AcknowledgeRefundClearance(ctx context.Context, actor auth.Principal, _ string,
+	caseReference, taxType string) (DeregistrationRefundRequest, error) {
+	if s.store == nil {
+		return DeregistrationRefundRequest{}, fmt.Errorf("acknowledge refund clearance: store unavailable")
+	}
+	if err := authorizeDeregistrationRefundConfirmer(actor); err != nil {
+		return DeregistrationRefundRequest{}, err
+	}
+	caseReference = strings.TrimSpace(caseReference)
+	taxType = strings.TrimSpace(taxType)
+	if caseReference == "" || taxType == "" {
+		return DeregistrationRefundRequest{}, ErrDeregistrationRefundNotFound
+	}
+	now := s.clock.Now().UTC()
+	var out DeregistrationRefundRequest
+	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		existing, found, err := loadDeregistrationRefundByType(ctx, tx, caseReference, taxType)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return ErrDeregistrationRefundNotFound
+		}
+		confirmed, err := confirmDeregistrationRefundScoped(ctx, tx, caseReference,
+			existing.Reference, now)
+		if err != nil {
+			return err
+		}
+		out = confirmed
+		return nil
+	})
+	if err != nil {
+		return DeregistrationRefundRequest{}, err
+	}
+	return out, nil
+}
+
+// AcknowledgeRefundClearanceEvent records settlement confirmation from the
+// acknowledged registry.tpn.refund_clearance task event delivered to
+// Accounting. The event payload scopes the acknowledgement to its exact case,
+// tax type and refund reference, so an event for another subject cannot
+// confirm this one.
+func (s *Service) AcknowledgeRefundClearanceEvent(ctx context.Context, actor auth.Principal, _ string,
+	event outbox.Event) (DeregistrationRefundRequest, error) {
+	if s.store == nil {
+		return DeregistrationRefundRequest{}, fmt.Errorf("acknowledge refund clearance event: store unavailable")
+	}
+	if err := authorizeDeregistrationRefundConfirmer(actor); err != nil {
+		return DeregistrationRefundRequest{}, err
+	}
+	if event.Type != outbox.RefundClearanceEventType {
+		return DeregistrationRefundRequest{},
+			domain.NewError(domain.CodeInvalid, "event is not a refund clearance task")
+	}
+	task, err := outbox.ReadTaskEvent(event)
+	if err != nil {
+		return DeregistrationRefundRequest{}, err
+	}
+	if task.Destination != DeregistrationTaskDestinationAccounting {
+		return DeregistrationRefundRequest{},
+			domain.NewError(domain.CodeInvalid, "refund clearance event is not addressed to accounting")
+	}
+	caseReference := strings.TrimSpace(task.Payload.CaseReference)
+	taxType := strings.TrimSpace(task.Payload.TaxType)
+	refundReference := strings.TrimSpace(task.Payload.RefundReference)
+	if caseReference == "" || (taxType == "" && refundReference == "") {
+		return DeregistrationRefundRequest{}, ErrDeregistrationRefundNotFound
+	}
+	now := s.clock.Now().UTC()
+	var out DeregistrationRefundRequest
+	err = s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		confirmed, confirmErr := confirmRefundClearanceEventTx(ctx, tx, caseReference,
+			taxType, refundReference, now)
+		if confirmErr != nil {
+			return confirmErr
+		}
+		out = confirmed
+		return nil
+	})
+	if err != nil {
+		return DeregistrationRefundRequest{}, err
+	}
+	return out, nil
+}
+
+func confirmRefundClearanceEventTx(ctx context.Context, tx pgx.Tx, caseReference, taxType,
+	refundReference string, now time.Time) (DeregistrationRefundRequest, error) {
+	existing, found, err := loadScopedCompensationRefund(ctx, tx, caseReference, taxType,
+		refundReference)
+	if err != nil {
+		return DeregistrationRefundRequest{}, err
+	}
+	if !found {
+		return DeregistrationRefundRequest{}, ErrDeregistrationRefundNotFound
+	}
+	return confirmDeregistrationRefundScoped(ctx, tx, caseReference, existing.Reference, now)
+}
+
+func loadScopedCompensationRefund(ctx context.Context, tx pgx.Tx, caseReference, taxType,
+	refundReference string) (DeregistrationRefundRequest, bool, error) {
+	if refundReference == "" {
+		return loadDeregistrationRefundByType(ctx, tx, caseReference, taxType)
+	}
+	existing, found, err := loadDeregistrationRefundByReference(ctx, tx, refundReference, true)
+	if err != nil || !found {
+		return existing, found, err
+	}
+	if existing.CaseReference != caseReference ||
+		(taxType != "" && existing.TaxType != taxType) {
+		return DeregistrationRefundRequest{}, false, nil
+	}
+	return existing, true, nil
 }
 
 // GetDeregistrationClearance reads the recorded clearance state and gate

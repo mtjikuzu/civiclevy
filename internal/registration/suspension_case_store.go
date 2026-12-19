@@ -239,13 +239,21 @@ func loadSuspensionChecks(ctx context.Context, db store.DBTX, caseRef string) ([
 // suspensionTaskRoute describes one task notice created by balance routing or
 // unpaid-debit enforcement.
 type suspensionTaskRoute struct {
-	ClearanceReference string
-	CaseReference      string
-	RetryKey           string
-	Destination        string
-	Action             string
-	Deadline           time.Time
-	Now                time.Time
+	ClearanceReference   string
+	CaseReference        string
+	RetryKey             string
+	Destination          string
+	Action               string
+	EventType            string
+	TaxType              string
+	Registration         string
+	ReturnReference      string
+	OwnerNoticeEventID   string
+	RefundReference      string
+	CorrelationReference string
+	BasisReference       string
+	Deadline             time.Time
+	Now                  time.Time
 }
 
 // SuspensionTaskIdempotencyKey derives the stable task-notice key for one
@@ -276,16 +284,28 @@ func recordSuspensionTask(ctx context.Context, db store.DBTX, route suspensionTa
 		return nil
 	}
 	deadline := route.Deadline.UTC()
+	correlation := route.CorrelationReference
+	if correlation == "" {
+		correlation = route.OwnerNoticeEventID
+	}
 	if _, err := outbox.AppendTaskEvent(ctx, db, outbox.TaskEvent{
-		SchemaVersion:  outbox.TaskEventSchemaVersion,
-		TaskID:         taskID,
-		Destination:    route.Destination,
-		IdempotencyKey: key,
-		OrderingKey:    "case:" + route.CaseReference,
+		SchemaVersion:        outbox.TaskEventSchemaVersion,
+		EventType:            route.EventType,
+		TaskID:               taskID,
+		Destination:          route.Destination,
+		IdempotencyKey:       key,
+		OrderingKey:          "case:" + route.CaseReference,
+		CorrelationReference: correlation,
+		BasisReference:       route.BasisReference,
 		Payload: outbox.TaskPayload{
-			CaseReference: route.CaseReference,
-			Action:        route.Action,
-			Deadline:      deadline,
+			CaseReference:      route.CaseReference,
+			Action:             route.Action,
+			Deadline:           deadline,
+			TaxType:            route.TaxType,
+			Registration:       route.Registration,
+			ReturnReference:    route.ReturnReference,
+			OwnerNoticeEventID: route.OwnerNoticeEventID,
+			RefundReference:    route.RefundReference,
 		},
 		Time: route.Now.UTC(),
 	}); err != nil {
