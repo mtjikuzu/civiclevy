@@ -42,7 +42,9 @@
     { "code": "maker", "label": "Maker" },
     { "code": "checker", "label": "Checker" },
     { "code": "auditor", "label": "Auditor" },
-    { "code": "service", "label": "Service" }
+    { "code": "service", "label": "Service" },
+    { "code": "supervisor", "label": "Supervisor" },
+    { "code": "legal_officer", "label": "Legal officer" }
   ],
   "identity": {
     "documentKinds": [
@@ -242,6 +244,9 @@
   "delivery": {
     "retryDelaySeconds": [ 60, 300 ],
     "repeatDelaySeconds": 1800
+  },
+  "processing": {
+    "digitalVatDeadlineHours": 48
   },
   "grants": [
     {

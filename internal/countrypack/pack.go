@@ -80,6 +80,8 @@ type Pack struct {
 
 	Lifecycle Lifecycle `json:"lifecycle"`
 
+	Processing Processing `json:"processing"`
+
 	Inputs []celguard.Input `json:"inputs,omitempty"`
 	Guards []celguard.Guard `json:"guards,omitempty"`
 }

@@ -317,3 +317,8 @@ type Lifecycle struct {
 	Liquidation bool `json:"liquidation"`
 	Merger      bool `json:"merger"`
 }
+
+// Processing holds application processing clock policy.
+type Processing struct {
+	DigitalVatDeadlineHours int `json:"digitalVatDeadlineHours"`
+}

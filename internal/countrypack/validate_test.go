@@ -225,6 +225,9 @@ func TestValidationRules(t *testing.T) {
 		{name: "vat missing edition", setting: "taxes.vat.edition", mutate: func(m map[string]any) {
 			set(obj(obj(m, "taxes"), "vat"), "edition", "")
 		}},
+		{name: "processing deadline", setting: "processing.digitalVatDeadlineHours", mutate: func(m map[string]any) {
+			set(obj(m, "processing"), "digitalVatDeadlineHours", 0)
+		}},
 		{name: "checks range", setting: "checks", mutate: func(m map[string]any) {
 			set(obj(m, "checks"), "timeoutSeconds", 0)
 		}},

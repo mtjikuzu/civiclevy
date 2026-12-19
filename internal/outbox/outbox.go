@@ -66,6 +66,11 @@ const (
 	// ActionDeregistrationReturnNotice notifies the owner that an outstanding
 	// final or intervening return must be filed for deregistration clearance.
 	ActionDeregistrationReturnNotice = "deregistration_return_notice"
+	// ActionLegalAdviceReferred routes a statutory question to the legal queue.
+	ActionLegalAdviceReferred = "legal_advice_referred"
+	// ActionLegalAdviceReturned notifies the referring supervisor that the
+	// legal officer recorded a written opinion and evidence.
+	ActionLegalAdviceReturned = "legal_advice_returned"
 )
 
 // Event is one CloudEvents 1.0 envelope for a lifecycle transition.

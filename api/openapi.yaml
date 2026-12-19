@@ -471,6 +471,112 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/registrations/{id}/legal-referrals:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    post:
+      operationId: post_api_v1_registrations_id_legal_referrals
+      tags: [Registration]
+      summary: Refer an application for legal advice
+      description: Routes a submitted or held application with specific statutory questions to the legal officer queue, adds the legal_advice hold and pauses the processing clock until a written opinion and evidence are recorded. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [supervisor]
+        ownership: staff_same_office_scoped
+        office: application_serving_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A supervisor whose active office is in scope and matches the application's serving office routes a submitted or held application to the legal officer queue.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LegalReferralRequest' }
+            examples:
+              example: { $ref: '#/components/examples/LegalReferralRequestExample' }
+      responses:
+        '200':
+          description: Application with the open legal referral and hold
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Application' }
+              examples:
+                example: { $ref: '#/components/examples/ApplicationExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/legal-referrals/review-queue:
+    get:
+      operationId: get_api_v1_legal_referrals_review_queue
+      tags: [Registration]
+      summary: List open legal referrals for the legal officer's office
+      description: Returns open legal referrals in the legal officer's own active office with application state, holds and the separate active and on-hold processing clock.
+      x-access-policy:
+        roles: [legal_officer]
+        ownership: own_office
+        office: own_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A legal officer with an assigned active office in scope; the queue lists open legal referrals in the officer's own office with holds and the processing clock.
+      responses:
+        '200':
+          description: Legal referral queue
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/LegalReferral' }
+              examples:
+                example: { $ref: '#/components/examples/LegalQueueExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/legal-referrals/{reference}/opinion:
+    parameters:
+      - $ref: '#/components/parameters/ReferencePath'
+    post:
+      operationId: post_api_v1_legal_referrals_reference_opinion
+      tags: [Registration]
+      summary: Record a legal officer written opinion
+      description: Stores the written opinion and attached evidence references on an open referral, notifies the referring supervisor, clears only the legal_advice hold and resumes the processing clock once all requested material has arrived. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [legal_officer]
+        ownership: staff_same_office_scoped
+        office: application_serving_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A legal officer whose active office is in scope and matches the referral's office records a written opinion and evidence references.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LegalOpinionRequest' }
+            examples:
+              example: { $ref: '#/components/examples/LegalOpinionRequestExample' }
+      responses:
+        '200':
+          description: Answered legal referral
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LegalReferral' }
+              examples:
+                example: { $ref: '#/components/examples/LegalReferralExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/registrations/{id}/submit:
     parameters:
       - $ref: '#/components/parameters/IdPath'
@@ -4494,6 +4600,63 @@ components:
         history:
           type: array
           items: { $ref: '#/components/schemas/SegmentationRecord' }
+    Clarification:
+      type: object
+      required: [reference, revision, reason, requested_by, requested_at, status]
+      properties:
+        reference: { type: string }
+        revision: { type: integer, minimum: 1 }
+        reason: { type: string }
+        requested_by: { type: string }
+        requested_at: { type: string, format: date-time }
+        status: { type: string, enum: [open, resolved] }
+        resolved_revision: { type: integer }
+        resolved_at: { type: string, format: date-time }
+    ProcessingClock:
+      type: object
+      required: [application, state, active_seconds, on_hold_seconds, active_hours, on_hold_hours, hold_reasons]
+      properties:
+        application: { type: string }
+        state: { type: string, enum: [active, paused, stopped] }
+        active_seconds: { type: integer }
+        on_hold_seconds: { type: integer }
+        active_hours: { type: number }
+        on_hold_hours: { type: number }
+        hold_reasons: { type: array, items: { type: string } }
+    LegalReferral:
+      type: object
+      required: [reference, application, application_revision, question, state, referred_by, office, pack_version, created_at, updated_at]
+      properties:
+        reference: { type: string }
+        application: { type: string }
+        application_revision: { type: integer }
+        question: { type: string }
+        state: { type: string, enum: [open, answered] }
+        referred_by: { type: string }
+        office: { type: string }
+        answered_by: { type: string }
+        opinion: { type: string }
+        evidence_references: { type: array, items: { type: string } }
+        answered_at: { type: string, format: date-time }
+        pack_version: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        processing_clock: { $ref: '#/components/schemas/ProcessingClock' }
+        application_state: { type: string }
+        holds: { type: array, items: { type: string } }
+    LegalReferralRequest:
+      type: object
+      required: [question]
+      properties:
+        revision: { type: integer, minimum: 1 }
+        question: { type: string, maxLength: 1000 }
+    LegalOpinionRequest:
+      type: object
+      required: [opinion, evidence_references]
+      properties:
+        revision: { type: integer, minimum: 1 }
+        opinion: { type: string, maxLength: 4000 }
+        evidence_references: { type: array, items: { type: string } }
     Candidate:
       type: object
       required: [application, revision, candidate_reference, candidate_kind, candidate_application, criterion, reason, corroboration, office, resolution, pack_version, created_at]
@@ -4792,6 +4955,9 @@ components:
             shared: { type: boolean }
             cleared: { type: boolean }
             requires_bank_confirmation: { type: boolean }
+        clarifications: { type: array, items: { $ref: '#/components/schemas/Clarification' } }
+        legal_referrals: { type: array, items: { $ref: '#/components/schemas/LegalReferral' } }
+        processing_clock: { $ref: '#/components/schemas/ProcessingClock' }
     TierRouting:
       type: object
       required: [reference, tier, rule, driver_fields, field_tiers, pack_version, one_time_verified, registry_check_outcome, step_up_reference, evidence_references, bank_details_changed, refunds_held, routed_at]
@@ -5713,6 +5879,63 @@ components:
     SubmitRequestExample:
       value:
         revision: 1
+    LegalReferralExample:
+      value:
+        reference: legal-example1
+        application: draft-example1234
+        application_revision: 3
+        question: Does the trust structure meet the statutory residency test?
+        state: answered
+        referred_by: principal-supervisor-a
+        office: A
+        answered_by: principal-legal-officer
+        opinion: The trust meets the statutory residency test on the supplied facts.
+        evidence_references: [PROOF12345]
+        answered_at: '2026-12-15T15:00:00Z'
+        pack_version: EXAMPLE-1
+        created_at: '2026-12-15T14:00:00Z'
+        updated_at: '2026-12-15T15:00:00Z'
+        application_state: submitted
+        holds: []
+        processing_clock:
+          application: draft-example1234
+          state: active
+          active_seconds: 7200
+          on_hold_seconds: 10800
+          active_hours: 2
+          on_hold_hours: 3
+          hold_reasons: []
+    LegalQueueExample:
+      value:
+        - reference: legal-example1
+          application: draft-example1234
+          application_revision: 3
+          question: Does the trust structure meet the statutory residency test?
+          state: open
+          referred_by: principal-supervisor-a
+          office: A
+          pack_version: EXAMPLE-1
+          created_at: '2026-12-15T14:00:00Z'
+          updated_at: '2026-12-15T14:00:00Z'
+          application_state: held
+          holds: [legal_advice]
+          processing_clock:
+            application: draft-example1234
+            state: paused
+            active_seconds: 7200
+            on_hold_seconds: 10800
+            active_hours: 2
+            on_hold_hours: 3
+            hold_reasons: [legal_advice]
+    LegalReferralRequestExample:
+      value:
+        revision: 3
+        question: Does the trust structure meet the statutory residency test?
+    LegalOpinionRequestExample:
+      value:
+        revision: 3
+        opinion: The trust meets the statutory residency test on the supplied facts.
+        evidence_references: [PROOF12345]
     ReasonRequestExample:
       value:
         revision: 1
