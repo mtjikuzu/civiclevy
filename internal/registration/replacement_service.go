@@ -873,7 +873,7 @@ func validateStoredStatutoryEvent(event StatutoryEvent, partyRef string, pack *c
 		issues.add(statutoryEventPointer, reasonNotAllowed, "statutory event does not belong to this individual")
 	}
 	if !isAllowedStatutoryEventType(event.Type) {
-		issues.add(statutoryEventPointer+"/type", "unknown_code", "must be a supported statutory event type")
+		issues.add(statutoryEventPointer+"/type", reasonUnknownCode, "must be a supported statutory event type")
 	}
 	if strings.TrimSpace(event.AuthenticatedBy) == "" {
 		issues.add(statutoryEventPointer, reasonMissing, "statutory event must be authenticated")

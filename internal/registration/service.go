@@ -1278,7 +1278,7 @@ func parseResolution(req ResolveRequest, issues *issueList) (string, string) {
 		case duplicate.ResolutionDistinct, duplicate.ResolutionConfirmed:
 			resolution = strings.TrimSpace(*req.Resolution)
 		default:
-			issues.add("/resolution", "unknown_code", "resolution must be distinct or confirmed")
+			issues.add("/resolution", reasonUnknownCode, "resolution must be distinct or confirmed")
 		}
 	}
 	reason := parseRequiredReason(req.Reason, issues)

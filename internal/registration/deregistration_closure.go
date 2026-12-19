@@ -97,6 +97,17 @@ func (s *Service) blockDeregistrationClosure(ctx context.Context, tx pgx.Tx,
 	actor auth.Principal, requestID string, dec parentDecisionContext,
 	blocking []string, now time.Time) error {
 	d := dec.data
+	scoped, err := s.isTypeClosureCaseTx(ctx, tx, dec.statusReq.Reference)
+	if err != nil {
+		return err
+	}
+	if scoped {
+		return refuse(d.partyInfo.Reference, d.partyInfo.Office,
+			&DeregistrationClearanceBlockedError{
+				CaseReference: dec.statusReq.Reference,
+				Blocking:      blocking,
+			})
+	}
 	blockedReason := "deregistration clearance blocked: " + strings.Join(blocking, ", ")
 	if err := s.writeHistory(ctx, tx, d.taxpayer.Reference, dec.revision,
 		ActionTaxpayerClosureBlocked, actor.ID, d.partyInfo.Office,

@@ -863,36 +863,51 @@ func (s *Service) authorizeTypeStatusProposer(actor auth.Principal, partyInfo pa
 	return s.authorizeTypeStatusMaker(actor, partyInfo)
 }
 
-func (s *Service) proposeTypeStatusCore(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID, tin, reference string,
-	req TypeStatusProposalRequest, now time.Time, today string) (TypeStatusRequest, error) {
+func (s *Service) validateTypeStatusProposal(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	tin, reference string, req TypeStatusProposalRequest, today string) (typeActionContext, string, string, string, string, error) {
 	if actor.ID == "" {
-		return TypeStatusRequest{}, refuse(refusalTargetTypeRegistration, "", domain.ErrForbidden)
+		return typeActionContext{}, "", "", "", "",
+			refuse(refusalTargetTypeRegistration, "", domain.ErrForbidden)
 	}
 	data, err := s.loadTypeActionContext(ctx, tx, tin, reference)
 	if err != nil {
-		return TypeStatusRequest{}, err
+		return typeActionContext{}, "", "", "", "", err
 	}
 	rawProposed := ""
 	if req.ProposedState != nil {
 		rawProposed = strings.TrimSpace(*req.ProposedState)
 	}
 	if err := s.authorizeTypeStatusProposer(actor, data.partyInfo, rawProposed); err != nil {
-		return TypeStatusRequest{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
+		return typeActionContext{}, "", "", "", "",
+			refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
 	}
 	if err := s.assertNoPendingSuspensionCaseTx(ctx, tx, data.reg.Reference, data.reg.Type); err != nil {
-		return TypeStatusRequest{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
+		return typeActionContext{}, "", "", "", "",
+			refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
 	}
 	proposed, reason, supporting, eventDate, err := parseTypeStatusProposal(req, data.reg, today)
 	if err != nil {
-		return TypeStatusRequest{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
+		return typeActionContext{}, "", "", "", "",
+			refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
 	}
 	pending, err := pendingTypeStatusRequest(ctx, tx, data.reg.Reference)
 	if err != nil {
-		return TypeStatusRequest{}, err
+		return typeActionContext{}, "", "", "", "", err
 	}
 	if pending {
-		return TypeStatusRequest{}, refuse(data.partyInfo.Reference, data.partyInfo.Office,
-			domain.NewError(domain.CodeConflict, "a type status request is already pending"))
+		return typeActionContext{}, "", "", "", "",
+			refuse(data.partyInfo.Reference, data.partyInfo.Office,
+				domain.NewError(domain.CodeConflict, "a type status request is already pending"))
+	}
+	return data, proposed, reason, supporting, eventDate, nil
+}
+
+func (s *Service) proposeTypeStatusCore(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID, tin, reference string,
+	req TypeStatusProposalRequest, now time.Time, today string) (TypeStatusRequest, error) {
+	data, proposed, reason, supporting, eventDate, err := s.validateTypeStatusProposal(
+		ctx, tx, actor, tin, reference, req, today)
+	if err != nil {
+		return TypeStatusRequest{}, err
 	}
 	statusReq := TypeStatusRequest{
 		Reference: typeStatusRequestReference(), Registration: data.reg.Reference,
@@ -900,6 +915,16 @@ func (s *Service) proposeTypeStatusCore(ctx context.Context, tx pgx.Tx, actor au
 		ProposedState: proposed, Reason: reason, SupportingReference: supporting,
 		EventDate: eventDate, Owner: data.partyInfo.Owner, Maker: string(actor.ID),
 		DecisionState: TypeStatusRequestPending, CreatedAt: now, UpdatedAt: now,
+	}
+	var closingCase TaxpayerStatusRequest
+	var closingPlan *groundVerificationPlan
+	if proposed == TypeStatusProposalClose {
+		var planErr error
+		closingCase, closingPlan, planErr = s.prepareTypeClosureProposal(ctx, data,
+			req.Verification, &statusReq, actor.ID, now, today)
+		if planErr != nil {
+			return TypeStatusRequest{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, planErr)
+		}
 	}
 	if err := s.prepareSuspensionMonitoring(ctx, data, proposed, eventDate, today, now, &statusReq); err != nil {
 		return TypeStatusRequest{}, err
@@ -910,6 +935,12 @@ func (s *Service) proposeTypeStatusCore(ctx context.Context, tx pgx.Tx, actor au
 				domain.NewError(domain.CodeConflict, "a type status request is already pending"))
 		}
 		return TypeStatusRequest{}, err
+	}
+	if proposed == TypeStatusProposalClose {
+		if err := s.openTypeClosureCaseTx(ctx, tx, actor, requestID, data,
+			closingCase, closingPlan, now, today); err != nil {
+			return TypeStatusRequest{}, err
+		}
 	}
 	if err := addTypeRegistrationContributor(ctx, tx, data.reg.Reference, string(actor.ID)); err != nil {
 		return TypeStatusRequest{}, err
@@ -999,6 +1030,10 @@ func (s *Service) rejectTypeStatusCore(ctx context.Context, tx pgx.Tx, actor aut
 	}
 	if err := s.recordTypeDecision(ctx, tx, data.reg, data.partyInfo.Office, DecisionStatusRejected,
 		actor.ID, reason, now); err != nil {
+		return TypeRegistration{}, err
+	}
+	if err := s.cancelTypeClosureCaseTx(ctx, tx, data, statusReq, TypeStatusRequestRejected,
+		string(actor.ID), reason, now); err != nil {
 		return TypeRegistration{}, err
 	}
 	return data.reg, nil
@@ -1201,7 +1236,7 @@ func (s *Service) decideTypeStatusCore(ctx context.Context, tx pgx.Tx, actor aut
 		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.ErrNotFound)
 	}
 	if statusReq.DecisionState != TypeStatusRequestPending {
-		return s.decideDecidedTypeStatus(ctx, tx, actor, data, statusReq, req, approve)
+		return s.decideDecidedTypeStatus(ctx, tx, actor, data, statusReq, req, approve, now)
 	}
 	reason, err := parseTypeActionRequest(req.Revision, req.Reason, true, data.reg)
 	if err != nil {
@@ -1217,7 +1252,11 @@ func (s *Service) decideTypeStatusCore(ctx context.Context, tx pgx.Tx, actor aut
 }
 
 func (s *Service) decideDecidedTypeStatus(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	data typeActionContext, statusReq TypeStatusRequest, req TypeStatusDecisionRequest, approve bool) (TypeRegistration, error) {
+	data typeActionContext, statusReq TypeStatusRequest, req TypeStatusDecisionRequest, approve bool,
+	now time.Time) (TypeRegistration, error) {
+	if statusReq.ProposedState == TypeStatusProposalClose {
+		return s.decideDecidedTypeClosure(ctx, tx, actor, data, statusReq, approve, now)
+	}
 	if statusReq.ProposedState == TypeStatusProposalSuspended {
 		return s.replaySuspensionStatusDecision(ctx, tx, actor, data, statusReq, approve)
 	}
@@ -1268,6 +1307,9 @@ func (s *Service) approvePendingTypeStatus(ctx context.Context, tx pgx.Tx, actor
 	}
 	if statusReq.ProposedState == TypeStatusProposalSuspended {
 		return s.initiateSuspensionClearance(ctx, tx, actor, requestID, data, statusReq, reason, now, today)
+	}
+	if statusReq.ProposedState == TypeStatusProposalClose {
+		return s.approveTypeClosure(ctx, tx, actor, requestID, data, statusReq, reason, now, today)
 	}
 	if err := s.assertNoPendingSuspensionCaseTx(ctx, tx, data.reg.Reference, data.reg.Type); err != nil {
 		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)

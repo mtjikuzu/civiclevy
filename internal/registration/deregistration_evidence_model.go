@@ -7,6 +7,7 @@ const (
 	GroundDissolution         = "dissolution"
 	GroundPermanentEmigration = "permanent_emigration"
 	GroundAliasEmigration     = "emigration"
+	GroundAliasCessation      = "cessation"
 )
 
 // Terminal outcomes recorded on the terminal status case.

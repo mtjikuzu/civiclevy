@@ -259,9 +259,14 @@ func NewHandler(svc *Service) http.Handler {
 		mux.Handle(path+"/status-requests", h.handleTypeStatusPropose, httproute.POST(partyOwnerOrMakerAccess))
 		mux.Handle(path+"/status-requests/{request}/approve", h.handleTypeStatusApprove, httproute.POST(partyCheckerAccess))
 		mux.Handle(path+"/status-requests/{request}/reject", h.handleTypeStatusReject, httproute.POST(partyCheckerAccess))
+		mux.Handle(path+"/status-requests/{request}/withdraw", h.handleTypeStatusWithdraw, httproute.POST(partyOwnerOrMakerAccess))
+		mux.Handle(path+"/status-requests/{request}/cancel", h.handleTypeStatusWithdraw, httproute.POST(partyOwnerOrMakerAccess))
 	}
 	mux.Handle("/api/v1/type-status-requests/{request}/approve", h.handleTypeStatusApprove, httproute.POST(partyCheckerAccess))
 	mux.Handle("/api/v1/type-status-requests/{request}/reject", h.handleTypeStatusReject, httproute.POST(partyCheckerAccess))
+	mux.Handle("/api/v1/type-status-requests/{request}/withdraw", h.handleTypeStatusWithdraw, httproute.POST(partyOwnerOrMakerAccess))
+	mux.Handle("/api/v1/type-status-requests/{request}/cancel", h.handleTypeStatusWithdraw, httproute.POST(partyOwnerOrMakerAccess))
+	mux.Handle("/api/v1/taxpayers/{tin}/tax-types/{reference}/status-requests/{request}/verification", h.handleDeregistrationVerification, httproute.GET(partyOwnerOrStaffAccess), httproute.POST(partyMakerAccess))
 	mux.Handle("/api/v1/suspension-cases/{reference}", h.handleSuspensionCaseCheck, httproute.GET(suspensionCaseCheckAccess))
 	for _, gate := range []struct {
 		path string
@@ -870,6 +875,20 @@ func (h handler) handleTypeStatusReject(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	reg, err := h.svc.RejectTypeStatus(r.Context(), principal, api.RequestID(r.Context()),
+		r.PathValue("tin"), r.PathValue("reference"), r.PathValue("request"), req)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, reg)
+}
+
+func (h handler) handleTypeStatusWithdraw(w http.ResponseWriter, r *http.Request) {
+	principal, req, ok := decodeAction[TypeStatusDecisionRequest](w, r)
+	if !ok {
+		return
+	}
+	reg, err := h.svc.WithdrawTypeStatus(r.Context(), principal, api.RequestID(r.Context()),
 		r.PathValue("tin"), r.PathValue("reference"), r.PathValue("request"), req)
 	if err != nil {
 		writeError(w, r, err)

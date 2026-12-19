@@ -2217,6 +2217,157 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/tax-types/{reference}/status-requests/{request}/verification:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+      - $ref: '#/components/parameters/ReferencePath'
+      - $ref: '#/components/parameters/RequestPath'
+    get:
+      operationId: get_api_v1_taxpayers_tin_tax_types_reference_status_requests_request_verification
+      tags: [Tax types]
+      summary: Read scoped type closure ground verification
+      description: Returns the retained ground verification for one terminal type closure request, including missing mandatory proof details.
+      x-access-policy:
+        roles: [applicant, maker, checker, auditor]
+        ownership: owner_or_staff_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: The party owner, or a maker, checker or auditor whose active office is in scope and matches the party's serving office. Another applicant receives 404; other roles receive 403.
+      responses:
+        '200':
+          description: Retained ground verification
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeregistrationGroundVerification' }
+              examples:
+                example: { $ref: '#/components/examples/DeregistrationGroundVerificationExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+    post:
+      operationId: post_api_v1_taxpayers_tin_tax_types_reference_status_requests_request_verification
+      tags: [Tax types]
+      summary: Capture scoped type closure ground verification
+      description: Records the confirming register check or mandatory documentary evidence for a pending type closure case. Missing mandatory proof leaves the case blocked and returns its checklist details. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [maker]
+        ownership: maker_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A maker whose active office is in scope and matches the party's serving office.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DeregistrationVerificationRequest' }
+            examples:
+              example: { $ref: '#/components/examples/DeregistrationVerificationRequestExample' }
+      responses:
+        '200':
+          description: Retained ground verification
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeregistrationGroundVerification' }
+              examples:
+                example: { $ref: '#/components/examples/DeregistrationGroundVerificationExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/tax-types/{reference}/status-requests/{request}/withdraw:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+      - $ref: '#/components/parameters/ReferencePath'
+      - $ref: '#/components/parameters/RequestPath'
+    post:
+      operationId: post_api_v1_taxpayers_tin_tax_types_reference_status_requests_request_withdraw
+      tags: [Tax types]
+      summary: Withdraw a pending type status proposal
+      description: Owner or serving-office maker withdraws a pending type status proposal with a required reason. Withdrawing a scoped closure case restores only the account that case truncated. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant, maker]
+        ownership: owner_or_maker_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: The party owner, or a maker whose active office is in scope and matches the party's serving office. Other roles receive 403.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TypeStatusDecisionRequest' }
+            examples:
+              example: { $ref: '#/components/examples/TypeStatusDecisionRequestExample' }
+      responses:
+        '200':
+          description: Type registration after decision
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TypeRegistration' }
+              examples:
+                example: { $ref: '#/components/examples/TypeRegistrationExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/tax-types/{reference}/status-requests/{request}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+      - $ref: '#/components/parameters/ReferencePath'
+      - $ref: '#/components/parameters/RequestPath'
+    post:
+      operationId: post_api_v1_taxpayers_tin_tax_types_reference_status_requests_request_cancel
+      tags: [Tax types]
+      summary: Cancel a pending type status proposal (alias)
+      description: Alias of withdraw for a pending type status proposal. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant, maker]
+        ownership: owner_or_maker_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: The party owner, or a maker whose active office is in scope and matches the party's serving office. Other roles receive 403.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TypeStatusDecisionRequest' }
+            examples:
+              example: { $ref: '#/components/examples/TypeStatusDecisionRequestExample' }
+      responses:
+        '200':
+          description: Type registration after decision
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TypeRegistration' }
+              examples:
+                example: { $ref: '#/components/examples/TypeRegistrationExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/type-registrations/{reference}/approve:
     parameters:
       - $ref: '#/components/parameters/ReferencePath'
@@ -2539,6 +2690,88 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/type-registrations/{reference}/status-requests/{request}/withdraw:
+    parameters:
+      - $ref: '#/components/parameters/ReferencePath'
+      - $ref: '#/components/parameters/RequestPath'
+    post:
+      operationId: post_api_v1_type_registrations_reference_status_requests_request_withdraw
+      tags: [Tax types]
+      summary: Withdraw a pending type status proposal by reference
+      description: Alias route that resolves the type registration from the request reference. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant, maker]
+        ownership: owner_or_maker_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: The party owner, or a maker whose active office is in scope and matches the party's serving office. Other roles receive 403.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TypeStatusDecisionRequest' }
+            examples:
+              example: { $ref: '#/components/examples/TypeStatusDecisionRequestExample' }
+      responses:
+        '200':
+          description: Type registration after decision
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TypeRegistration' }
+              examples:
+                example: { $ref: '#/components/examples/TypeRegistrationExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/type-registrations/{reference}/status-requests/{request}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/ReferencePath'
+      - $ref: '#/components/parameters/RequestPath'
+    post:
+      operationId: post_api_v1_type_registrations_reference_status_requests_request_cancel
+      tags: [Tax types]
+      summary: Cancel a pending type status proposal by reference (alias)
+      description: Alias of withdraw by reference for a pending type status proposal. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant, maker]
+        ownership: owner_or_maker_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: The party owner, or a maker whose active office is in scope and matches the party's serving office. Other roles receive 403.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TypeStatusDecisionRequest' }
+            examples:
+              example: { $ref: '#/components/examples/TypeStatusDecisionRequestExample' }
+      responses:
+        '200':
+          description: Type registration after decision
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TypeRegistration' }
+              examples:
+                example: { $ref: '#/components/examples/TypeRegistrationExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/type-status-requests/{request}/approve:
     parameters:
       - $ref: '#/components/parameters/RequestPath'
@@ -2596,6 +2829,86 @@ paths:
         separation_of_duties: true
         requires_principal: true
         description: A checker whose active office is in scope and matches the party's serving office, and who is not a contributor to the registration or the maker of the status proposal.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TypeStatusDecisionRequest' }
+            examples:
+              example: { $ref: '#/components/examples/TypeStatusDecisionRequestExample' }
+      responses:
+        '200':
+          description: Type registration after decision
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TypeRegistration' }
+              examples:
+                example: { $ref: '#/components/examples/TypeRegistrationExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/type-status-requests/{request}/withdraw:
+    parameters:
+      - $ref: '#/components/parameters/RequestPath'
+    post:
+      operationId: post_api_v1_type_status_requests_request_withdraw
+      tags: [Tax types]
+      summary: Withdraw a type status proposal by request reference (alias)
+      description: Alias route that resolves the type registration from the request reference. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant, maker]
+        ownership: owner_or_maker_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: The party owner, or a maker whose active office is in scope and matches the party's serving office. Other roles receive 403.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TypeStatusDecisionRequest' }
+            examples:
+              example: { $ref: '#/components/examples/TypeStatusDecisionRequestExample' }
+      responses:
+        '200':
+          description: Type registration after decision
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TypeRegistration' }
+              examples:
+                example: { $ref: '#/components/examples/TypeRegistrationExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/type-status-requests/{request}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/RequestPath'
+    post:
+      operationId: post_api_v1_type_status_requests_request_cancel
+      tags: [Tax types]
+      summary: Cancel a type status proposal by request reference (alias)
+      description: Alias of withdraw for a type status proposal by request reference. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant, maker]
+        ownership: owner_or_maker_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: The party owner, or a maker whose active office is in scope and matches the party's serving office. Other roles receive 403.
       requestBody:
         required: true
         content:
@@ -4221,6 +4534,11 @@ components:
         decided_by: { type: string }
         decided_at: { type: string, format: date-time }
         decision_reason: { type: string }
+        verification_state: { type: string, enum: ['', pending, confirmed, rejected, blocked_missing_proof] }
+        missing_proofs:
+          type: array
+          items: { type: string }
+        terminal_outcome: { type: string, enum: ['', closure, death, liquidated] }
         outstanding_returns:
           type: array
           items: { $ref: '#/components/schemas/OutstandingReturn' }

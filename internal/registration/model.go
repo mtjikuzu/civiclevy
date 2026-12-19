@@ -103,6 +103,7 @@ const (
 	pointerTaxpayer       = "/taxpayer"
 	reasonMissing         = "missing"
 	reasonNotAllowed      = "not_allowed"
+	reasonUnknownCode     = "unknown_code"
 	kindImmutableDetail   = "party kind cannot be changed by a profile amendment"
 )
 
@@ -463,6 +464,9 @@ type TypeStatusRequest struct {
 	DecidedBy           string              `json:"decided_by,omitempty"`
 	DecidedAt           *time.Time          `json:"decided_at,omitempty"`
 	DecisionReason      string              `json:"decision_reason,omitempty"`
+	VerificationState   string              `json:"verification_state,omitempty"`
+	MissingProofs       []string            `json:"missing_proofs,omitempty"`
+	TerminalOutcome     string              `json:"terminal_outcome,omitempty"`
 	OutstandingReturns  []OutstandingReturn `json:"outstanding_returns,omitempty"`
 	AcknowledgedAt      *time.Time          `json:"acknowledged_at,omitempty"`
 	ReminderDueDate     string              `json:"reminder_due_date,omitempty"`

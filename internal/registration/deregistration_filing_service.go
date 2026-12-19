@@ -27,14 +27,18 @@ func (s *Service) deregistrationDueIntervalDays() int {
 // leave exactly one row.
 func (s *Service) queueDeregistrationFinalPeriodTx(ctx context.Context, tx pgx.Tx,
 	statusReq TaxpayerStatusRequest, now time.Time) error {
-	if !isTerminalTaxpayerStatus(statusReq.ProposedState) {
+	scope, scoped, err := s.typeClosureScopeTx(ctx, tx, statusReq.Reference)
+	if err != nil {
+		return err
+	}
+	if !scoped && !isTerminalTaxpayerStatus(statusReq.ProposedState) {
 		return nil
 	}
 	effectiveDate := statusReq.EventDate
 	if !validDay(effectiveDate) {
 		effectiveDate = now.UTC().Format("2006-01-02")
 	}
-	registrations, err := s.loadTypeRegistrationsForTerminal(ctx, tx, statusReq.Taxpayer)
+	registrations, err := s.deregistrationFilingRegistrations(ctx, tx, statusReq, scoped, scope)
 	if err != nil {
 		return err
 	}
@@ -68,19 +72,34 @@ func (s *Service) queueDeregistrationFinalPeriodTx(ctx context.Context, tx pgx.T
 	})
 }
 
+func (s *Service) deregistrationFilingRegistrations(ctx context.Context, tx pgx.Tx,
+	statusReq TaxpayerStatusRequest, scoped bool, scope typeClosureScope) ([]TypeRegistration, error) {
+	if !scoped {
+		return s.loadTypeRegistrationsForTerminal(ctx, tx, statusReq.Taxpayer)
+	}
+	if scope.Registration.Taxpayer != statusReq.Taxpayer {
+		return nil, fmt.Errorf("type closure filing scope does not match taxpayer")
+	}
+	return []TypeRegistration{scope.Registration}, nil
+}
+
 // queueDeregistrationRestoreTx queues one deterministic restoration
 // instruction for a rejected or withdrawn deregistration case. Replays leave
 // exactly one row.
 func (s *Service) queueDeregistrationRestoreTx(ctx context.Context, tx pgx.Tx,
 	statusReq TaxpayerStatusRequest, reason string, now time.Time) error {
-	if !isTerminalTaxpayerStatus(statusReq.ProposedState) {
+	scope, scoped, err := s.typeClosureScopeTx(ctx, tx, statusReq.Reference)
+	if err != nil {
+		return err
+	}
+	if !scoped && !isTerminalTaxpayerStatus(statusReq.ProposedState) {
 		return nil
 	}
 	effectiveDate := statusReq.EventDate
 	if !validDay(effectiveDate) {
 		effectiveDate = now.UTC().Format("2006-01-02")
 	}
-	registrations, err := s.loadTypeRegistrationsForTerminal(ctx, tx, statusReq.Taxpayer)
+	registrations, err := s.deregistrationFilingRegistrations(ctx, tx, statusReq, scoped, scope)
 	if err != nil {
 		return err
 	}
@@ -125,7 +144,7 @@ func pendingDeregistrationCaseForTaxType(ctx context.Context, db store.DBTX, tax
 		 LIMIT 1`, taxType,
 	).Scan(&reference)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil
+		return pendingTypeClosureCaseForTaxType(ctx, db, taxType)
 	}
 	if err != nil {
 		return "", fmt.Errorf("load pending deregistration case: %w", err)
@@ -147,7 +166,7 @@ func pendingDeregistrationCaseForRegistration(ctx context.Context, db store.DBTX
 		 LIMIT 1`, registration,
 	).Scan(&reference)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil
+		return pendingTypeClosureCaseForRegistration(ctx, db, registration)
 	}
 	if err != nil {
 		return "", fmt.Errorf("load pending deregistration case: %w", err)
@@ -189,6 +208,11 @@ func (s *Service) WithdrawTaxpayerStatus(ctx context.Context, actor auth.Princip
 
 func (s *Service) withdrawTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID,
 	tin, statusReference string, req TypeStatusDecisionRequest, now time.Time, today string) (TaxpayerStatusView, error) {
+	if statusReq, found, err := loadTypeStatusRequest(ctx, tx, statusReference, false); err != nil {
+		return TaxpayerStatusView{}, err
+	} else if found && statusReq.ProposedState == TypeStatusProposalClose {
+		return s.withdrawTypeClosureAsTaxpayerCore(ctx, tx, actor, requestID, tin, statusReference, req, now, today)
+	}
 	data, statusReq, err := s.loadWithdrawableParentStatus(ctx, tx, tin, statusReference)
 	if err != nil {
 		return TaxpayerStatusView{}, err

@@ -287,7 +287,8 @@ func TestR7dReactivationVerificationAndCloseBeforeStart(t *testing.T) {
 	before := clock.Now().UTC().Format("2006-01-02")
 	propose := s.request(t, tokenMakerA, http.MethodPost, typeStatusRequestsPath(tin, reg.Reference),
 		proposeStatusBody(t, 1, TypeStatusProposalClose, "close before start",
-			map[string]any{"supporting_reference": "CEASE", "event_date": before}), "")
+			map[string]any{"supporting_reference": "CEASE", "event_date": before,
+				"verification": documentaryClosureVerification("CEASE", before)}), "")
 	assertStatus(t, propose, http.StatusOK)
 	statusReq := decodeTypeStatusRequest(t, propose)
 	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost,

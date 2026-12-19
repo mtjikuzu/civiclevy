@@ -35,6 +35,7 @@ type groundContext struct {
 	Actor            domain.PrincipalID
 	Now              time.Time
 	Today            string
+	TypeClosure      bool
 }
 
 const groundEvidenceItemsPointer = "/evidence_items"
@@ -238,8 +239,7 @@ func parseGroundVerificationInput(eval groundContext, req DeregistrationVerifica
 		groundInput = existing.Ground
 	}
 	parsed := groundVerificationInput{
-		ground: resolveVerificationGround(groundInput, eval.Data.partyInfo.Kind,
-			eval.StatusReq.ProposedState, &issues),
+		ground: resolveVerificationGroundForContext(eval, groundInput, &issues),
 	}
 	_ = resolveVerificationSource(pointerValue(req.Source), req, &issues)
 	parsed.evidenceItems = normalizeVerificationTokens(req.EvidenceItems, groundEvidenceItemsPointer, true, &issues)
@@ -373,6 +373,9 @@ func approvalGround(eval groundContext, existing *DeregistrationGroundVerificati
 	}
 	if len(eval.ExistingEvidence) > 0 && eval.ExistingEvidence[0].Ground != "" {
 		return normalizeVerificationGround(eval.ExistingEvidence[0].Ground)
+	}
+	if eval.TypeClosure {
+		return GroundClosure
 	}
 	return defaultGroundForTerminal(eval.Data.partyInfo.Kind, eval.StatusReq.ProposedState)
 }
