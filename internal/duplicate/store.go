@@ -2,6 +2,7 @@ package duplicate
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -18,6 +19,7 @@ const reservationColumns = `reference, kind, issuer, document_kind, number,
 
 const candidateColumns = `application, revision, candidate_reference,
 	candidate_kind, candidate_application, criterion, reason, corroboration,
+	score, match_band, field_scores,
 	office, resolution, reviewer, resolution_reason, resolved_at, pack_version,
 	created_at`
 
@@ -235,16 +237,24 @@ func listScreeningRecords(ctx context.Context, db store.DBTX, kind, excludeAppli
 }
 
 func insertCandidate(ctx context.Context, db store.DBTX, c Candidate) (bool, error) {
+	fields := c.FieldScores
+	if fields == nil {
+		fields = []NameFieldScore{}
+	}
+	fieldScores, err := json.Marshal(fields)
+	if err != nil {
+		return false, fmt.Errorf("encode candidate field scores: %w", err)
+	}
 	tag, err := db.Exec(ctx,
 		`INSERT INTO review_candidate
 		 (application, revision, candidate_reference, candidate_kind,
-		  candidate_application, criterion, reason, corroboration, office,
-		  pack_version, created_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+		  candidate_application, criterion, reason, corroboration, score,
+		  match_band, field_scores, office, pack_version, created_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 		 ON CONFLICT (application, revision, candidate_reference) DO NOTHING`,
 		c.Application, c.Revision, c.CandidateReference, c.CandidateKind,
 		c.CandidateApplication, c.Criterion, c.Reason, c.Corroboration,
-		c.Office, c.PackVersion, c.CreatedAt,
+		c.Score, c.MatchBand, fieldScores, c.Office, c.PackVersion, c.CreatedAt,
 	)
 	if err != nil {
 		return false, fmt.Errorf("insert review candidate: %w", err)
@@ -255,9 +265,11 @@ func insertCandidate(ctx context.Context, db store.DBTX, c Candidate) (bool, err
 func scanCandidate(scanner rowScanner) (Candidate, error) {
 	var c Candidate
 	var resolvedAt *time.Time
+	var fieldScoresJSON []byte
 	if err := scanner.Scan(
 		&c.Application, &c.Revision, &c.CandidateReference, &c.CandidateKind,
 		&c.CandidateApplication, &c.Criterion, &c.Reason, &c.Corroboration,
+		&c.Score, &c.MatchBand, &fieldScoresJSON,
 		&c.Office, &c.Resolution, &c.Reviewer, &c.ResolutionReason,
 		&resolvedAt, &c.PackVersion, &c.CreatedAt,
 	); err != nil {
@@ -265,6 +277,9 @@ func scanCandidate(scanner rowScanner) (Candidate, error) {
 	}
 	if c.Corroboration == nil {
 		c.Corroboration = []string{}
+	}
+	if err := json.Unmarshal(fieldScoresJSON, &c.FieldScores); err != nil {
+		return Candidate{}, err
 	}
 	c.ResolvedAt = resolvedAt
 	return c, nil

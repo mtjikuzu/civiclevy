@@ -158,9 +158,13 @@ type TIN struct {
 	Weights      []int  `json:"weights"`
 }
 
-// NameComparison holds the name normalisation and edit-distance rule.
+// NameComparison holds the name normalisation and similarity thresholds. The
+// advisory threshold admits a comparison for review and the blocking threshold
+// holds the application until cleared. The advisory threshold must be lower.
 type NameComparison struct {
-	MinLengthForEdit int `json:"minLengthForEdit"`
+	MinLengthForEdit  int `json:"minLengthForEdit"`
+	AdvisoryThreshold int `json:"advisoryThreshold"`
+	BlockThreshold    int `json:"blockThreshold"`
 }
 
 // Pass describes the temporary customs pass format.

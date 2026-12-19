@@ -6,6 +6,7 @@ package duplicate
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"time"
 	"unicode"
@@ -47,9 +48,16 @@ const (
 // Review candidate criteria.
 const (
 	CriterionNameEqual        = "name_equal"
-	CriterionNameSingleEdit   = "name_single_edit"
+	CriterionNameSimilar      = "name_similar"
 	CriterionPriorRejection   = "prior_rejection"
 	WarningIncompleteIdentity = "incomplete_identity"
+)
+
+// Name match bands derived from the configured advisory and block thresholds.
+const (
+	MatchBandBelowAdvisory = "below_advisory"
+	MatchBandAdvisory      = "advisory"
+	MatchBandBlocking      = "blocking"
 )
 
 // History actions written by this slice.
@@ -128,23 +136,41 @@ type Reservation struct {
 	UpdatedAt    time.Time `json:"updated_at"`
 }
 
+// NameFieldScore is one field-level comparison shown side by side to a
+// scoped reviewer for a possible name match.
+type NameFieldScore struct {
+	Field            string `json:"field"`
+	ApplicationValue string `json:"application_value"`
+	CandidateValue   string `json:"candidate_value"`
+	Score            int    `json:"score"`
+}
+
 // Candidate is one persisted possible match for an application revision.
 type Candidate struct {
-	Application          string     `json:"application"`
-	Revision             int        `json:"revision"`
-	CandidateReference   string     `json:"candidate_reference"`
-	CandidateKind        string     `json:"candidate_kind"`
-	CandidateApplication string     `json:"candidate_application"`
-	Criterion            string     `json:"criterion"`
-	Reason               string     `json:"reason"`
-	Corroboration        []string   `json:"corroboration"`
-	Office               string     `json:"office"`
-	Resolution           string     `json:"resolution"`
-	Reviewer             string     `json:"reviewer,omitempty"`
-	ResolutionReason     string     `json:"resolution_reason,omitempty"`
-	ResolvedAt           *time.Time `json:"resolved_at,omitempty"`
-	PackVersion          string     `json:"pack_version"`
-	CreatedAt            time.Time  `json:"created_at"`
+	Application          string           `json:"application"`
+	Revision             int              `json:"revision"`
+	CandidateReference   string           `json:"candidate_reference"`
+	CandidateKind        string           `json:"candidate_kind"`
+	CandidateApplication string           `json:"candidate_application"`
+	Criterion            string           `json:"criterion"`
+	Reason               string           `json:"reason"`
+	Corroboration        []string         `json:"corroboration"`
+	Score                int              `json:"score"`
+	MatchBand            string           `json:"match_band"`
+	FieldScores          []NameFieldScore `json:"field_scores"`
+	Office               string           `json:"office"`
+	Resolution           string           `json:"resolution"`
+	Reviewer             string           `json:"reviewer,omitempty"`
+	ResolutionReason     string           `json:"resolution_reason,omitempty"`
+	ResolvedAt           *time.Time       `json:"resolved_at,omitempty"`
+	PackVersion          string           `json:"pack_version"`
+	CreatedAt            time.Time        `json:"created_at"`
+}
+
+// Blocks reports whether an open or confirmed candidate prevents approval.
+// Advisory candidates are comparisons only and never block the application.
+func (c Candidate) Blocks() bool {
+	return c.MatchBand == "" || c.MatchBand == MatchBandBlocking
 }
 
 // EntryCommand asks whether a supplied key collides at entry.
@@ -360,38 +386,12 @@ func NormalizeName(s string) string {
 	return b.String()
 }
 
-// CompareNames applies the pack's name rule to the official names and any
-// aliases. It returns the criterion and a safe reason when the names match.
-func CompareNames(pack *countrypack.Pack, left, right Names) (string, string, bool) {
-	minLength := 0
-	if pack != nil {
-		minLength = pack.NameComparison.MinLengthForEdit
-	}
-	pairs := namePairs(left, right)
-	singleEditReason := ""
-	for _, pair := range pairs {
-		if pair.left == "" || pair.right == "" {
-			continue
-		}
-		if pair.left == pair.right {
-			return CriterionNameEqual, pair.leftLabel + " equals " + pair.rightLabel, true
-		}
-		if singleEditReason == "" && bothLongEnough(pair.left, pair.right, minLength) &&
-			withinOneEdit([]rune(pair.left), []rune(pair.right)) {
-			singleEditReason = pair.leftLabel + " differs by one edit from " + pair.rightLabel
-		}
-	}
-	if singleEditReason != "" {
-		return CriterionNameSingleEdit, singleEditReason, true
-	}
-	return "", "", false
-}
-
 type namePair struct {
 	left       string
 	right      string
 	leftLabel  string
 	rightLabel string
+	field      string
 }
 
 func namePairs(left, right Names) []namePair {
@@ -400,10 +400,10 @@ func namePairs(left, right Names) []namePair {
 	ro := NormalizeName(right.OfficialName)
 	ra := NormalizeName(right.TradingName)
 	return []namePair{
-		{left: lo, right: ro, leftLabel: "official name", rightLabel: "candidate official name"},
-		{left: lo, right: ra, leftLabel: "official name", rightLabel: "candidate alias"},
-		{left: la, right: ro, leftLabel: "alias", rightLabel: "candidate official name"},
-		{left: la, right: ra, leftLabel: "alias", rightLabel: "candidate alias"},
+		{left: lo, right: ro, leftLabel: "official name", rightLabel: "candidate official name", field: "official_name:official_name"},
+		{left: lo, right: ra, leftLabel: "official name", rightLabel: "candidate alias", field: "official_name:trading_name"},
+		{left: la, right: ro, leftLabel: "alias", rightLabel: "candidate official name", field: "trading_name:official_name"},
+		{left: la, right: ra, leftLabel: "alias", rightLabel: "candidate alias", field: "trading_name:trading_name"},
 	}
 }
 
@@ -411,49 +411,168 @@ func bothLongEnough(left, right string, minLength int) bool {
 	return len([]rune(left)) >= minLength && len([]rune(right)) >= minLength
 }
 
-func withinOneEdit(left, right []rune) bool {
-	switch {
-	case len(left) == len(right):
-		return oneSubstitution(left, right)
-	case len(left)+1 == len(right):
-		return oneInsertion(left, right)
-	case len(right)+1 == len(left):
-		return oneInsertion(right, left)
-	default:
-		return false
-	}
+// NameMatchResult carries the deterministic comparison outcome for one name
+// pair set, including every field score shown side by side during review.
+type NameMatchResult struct {
+	Criterion   string
+	Reason      string
+	Score       int
+	Band        string
+	FieldScores []NameFieldScore
+	Matched     bool
 }
 
-func oneSubstitution(left, right []rune) bool {
-	differences := 0
-	for i := range left {
-		if left[i] != right[i] {
-			differences++
-		}
-		if differences > 1 {
-			return false
-		}
-	}
-	return differences == 1
+// CompareNames applies the pack's similarity thresholds to the official names
+// and any aliases. It returns the criterion and a safe reason when the names
+// match.
+func CompareNames(pack *countrypack.Pack, left, right Names) (string, string, bool) {
+	result := ScoreNames(pack, left, right)
+	return result.Criterion, result.Reason, result.Matched
 }
 
-func oneInsertion(shorter, longer []rune) bool {
-	shortIndex := 0
-	longIndex := 0
-	skipped := false
-	for shortIndex < len(shorter) && longIndex < len(longer) {
-		if shorter[shortIndex] == longer[longIndex] {
-			shortIndex++
-			longIndex++
+// ScoreNames returns the deterministic similarity score for personal,
+// registered and trading names. Exact equality always matches; otherwise the
+// highest field similarity must reach the pack's advisory threshold.
+func ScoreNames(pack *countrypack.Pack, left, right Names) NameMatchResult {
+	minLength := 0
+	if pack != nil {
+		minLength = pack.NameComparison.MinLengthForEdit
+	}
+	advisory, blocking := nameThresholds(pack)
+	pairs := namePairs(left, right)
+	fields := make([]NameFieldScore, 0, len(pairs))
+	best := -1
+	bestPair := namePair{}
+	lastEqual := namePair{}
+	equal := false
+	for _, pair := range pairs {
+		if pair.left == "" || pair.right == "" {
 			continue
 		}
-		if skipped {
-			return false
+		score := 0
+		switch {
+		case pair.left == pair.right:
+			score = 100
+			equal = true
+			lastEqual = pair
+		case bothLongEnough(pair.left, pair.right, minLength):
+			score = jaroWinklerScore(pair.left, pair.right)
 		}
-		skipped = true
-		longIndex++
+		fields = append(fields, NameFieldScore{
+			Field: pair.field, ApplicationValue: pair.left, CandidateValue: pair.right, Score: score,
+		})
+		if score > best {
+			best = score
+			bestPair = pair
+		}
 	}
-	return true
+	if equal {
+		return NameMatchResult{
+			Criterion: CriterionNameEqual, Reason: lastEqual.leftLabel + " equals " + lastEqual.rightLabel,
+			Score: 100, Band: bandForScore(100, advisory, blocking), FieldScores: fields, Matched: true,
+		}
+	}
+	if best < advisory {
+		return NameMatchResult{Score: max(best, 0), Band: MatchBandBelowAdvisory, FieldScores: fields}
+	}
+	return NameMatchResult{
+		Criterion:   CriterionNameSimilar,
+		Reason:      fmt.Sprintf("%s resembles %s with similarity score %d", bestPair.leftLabel, bestPair.rightLabel, best),
+		Score:       best,
+		Band:        bandForScore(best, advisory, blocking),
+		FieldScores: fields,
+		Matched:     true,
+	}
+}
+
+func nameThresholds(pack *countrypack.Pack) (advisory, blocking int) {
+	if pack == nil {
+		return 100, 100
+	}
+	advisory = pack.NameComparison.AdvisoryThreshold
+	blocking = pack.NameComparison.BlockThreshold
+	if advisory <= 0 || blocking <= 0 || advisory >= blocking {
+		return 100, 100
+	}
+	return advisory, blocking
+}
+
+func bandForScore(score, advisory, blocking int) string {
+	switch {
+	case score >= blocking:
+		return MatchBandBlocking
+	case score >= advisory:
+		return MatchBandAdvisory
+	default:
+		return MatchBandBelowAdvisory
+	}
+}
+
+func jaroWinklerScore(left, right string) int {
+	a := []rune(left)
+	b := []rune(right)
+	if len(a) == 0 || len(b) == 0 {
+		return 0
+	}
+	matches, transpositions, ok := jaroMatches(a, b)
+	if !ok {
+		return 0
+	}
+	jaro := (float64(matches)/float64(len(a)) +
+		float64(matches)/float64(len(b)) +
+		(float64(matches)-float64(transpositions)/2)/float64(matches)) / 3
+	winkler := jaro
+	if jaro > 0.7 {
+		winkler = jaro + 0.1*float64(prefixLength(a, b))*(1-jaro)
+	}
+	return int(math.Round(winkler * 100))
+}
+
+func jaroMatches(a, b []rune) (matched, transpositions int, found bool) {
+	window := max(len(a), len(b))/2 - 1
+	if window < 0 {
+		window = 0
+	}
+	usedA := make([]bool, len(a))
+	usedB := make([]bool, len(b))
+	for i := range a {
+		for j := max(i-window, 0); j < min(i+window+1, len(b)); j++ {
+			if usedB[j] || a[i] != b[j] {
+				continue
+			}
+			usedA[i], usedB[j] = true, true
+			matched++
+			break
+		}
+	}
+	if matched == 0 {
+		return 0, 0, false
+	}
+	matchedB := make([]rune, 0, matched)
+	for j := range b {
+		if usedB[j] {
+			matchedB = append(matchedB, b[j])
+		}
+	}
+	index := 0
+	for i := range a {
+		if !usedA[i] {
+			continue
+		}
+		if a[i] != matchedB[index] {
+			transpositions++
+		}
+		index++
+	}
+	return matched, transpositions, true
+}
+
+func prefixLength(a, b []rune) int {
+	prefix := 0
+	for prefix < min(4, len(a), len(b)) && a[prefix] == b[prefix] {
+		prefix++
+	}
+	return prefix
 }
 
 func corroboration(subject Subject, rec Reservation) []string {

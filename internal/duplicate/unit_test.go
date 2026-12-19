@@ -141,130 +141,114 @@ func TestNameRuleNormalisationAndThresholds(t *testing.T) {
 		wantCriterion string
 		wantMatched   bool
 		wantReason    string
+		wantBand      string
+		wantScoreMin  int
+		wantScoreMax  int
 	}{
 		{
-			name:          "equal after punctuation and case fold",
-			pack:          pack,
-			left:          Names{OfficialName: "Example, Holdings Ltd!"},
-			right:         Names{OfficialName: " example holdings ltd "},
-			wantCriterion: CriterionNameEqual,
-			wantMatched:   true,
-			wantReason:    "official name equals candidate official name",
+			name: "equal after punctuation and case fold", pack: pack,
+			left: Names{OfficialName: "Example, Holdings Ltd!"}, right: Names{OfficialName: " example holdings ltd "},
+			wantCriterion: CriterionNameEqual, wantMatched: true, wantScoreMin: 100, wantScoreMax: 100,
+			wantReason: "official name equals candidate official name", wantBand: MatchBandBlocking,
 		},
 		{
-			name:          "single substitution in long name",
-			pack:          pack,
-			left:          Names{OfficialName: "Katherine Johnson"},
-			right:         Names{OfficialName: "Katharine Johnson"},
-			wantCriterion: CriterionNameSingleEdit,
-			wantMatched:   true,
+			name: "single substitution in long name scores above block", pack: pack,
+			left: Names{OfficialName: "Katherine Johnson"}, right: Names{OfficialName: "Katharine Johnson"},
+			wantCriterion: CriterionNameSimilar, wantMatched: true, wantScoreMin: 95, wantScoreMax: 100, wantBand: MatchBandBlocking,
 		},
 		{
-			name:          "single insertion in long name",
-			pack:          pack,
-			left:          Names{OfficialName: "Katherine"},
-			right:         Names{OfficialName: "Katherinne"},
-			wantCriterion: CriterionNameSingleEdit,
-			wantMatched:   true,
+			name: "single insertion in long name scores above block", pack: pack,
+			left: Names{OfficialName: "Katherine"}, right: Names{OfficialName: "Katherinne"},
+			wantCriterion: CriterionNameSimilar, wantMatched: true, wantScoreMin: 95, wantScoreMax: 100, wantBand: MatchBandBlocking,
 		},
 		{
-			name:          "single deletion in long name",
-			pack:          pack,
-			left:          Names{OfficialName: "Katherine"},
-			right:         Names{OfficialName: "Katherin"},
-			wantCriterion: CriterionNameSingleEdit,
-			wantMatched:   true,
+			name: "single deletion in long name scores above block", pack: pack,
+			left: Names{OfficialName: "Katherine"}, right: Names{OfficialName: "Katherin"},
+			wantCriterion: CriterionNameSimilar, wantMatched: true, wantScoreMin: 95, wantScoreMax: 100, wantBand: MatchBandBlocking,
 		},
 		{
-			name:        "two edits do not qualify",
-			pack:        pack,
-			left:        Names{OfficialName: "Katherine Johnson"},
-			right:       Names{OfficialName: "Kathoxine Johnson"},
-			wantMatched: false,
+			name: "two edits score advisory", pack: pack,
+			left: Names{OfficialName: "Katherine Johnson"}, right: Names{OfficialName: "Kathoxine Johnson"},
+			wantCriterion: CriterionNameSimilar, wantMatched: true, wantScoreMin: 80, wantScoreMax: 94, wantBand: MatchBandAdvisory,
 		},
 		{
-			name:        "one edit in short name does not qualify",
-			pack:        pack,
-			left:        Names{OfficialName: "Ada"},
-			right:       Names{OfficialName: "Aba"},
-			wantMatched: false,
+			name: "one edit in short name below minimum does not qualify", pack: pack,
+			left: Names{OfficialName: "Ada"}, right: Names{OfficialName: "Aba"},
+			wantMatched: false, wantBand: MatchBandBelowAdvisory, wantScoreMax: 100,
 		},
 		{
-			name:          "short names require equality",
-			pack:          pack,
-			left:          Names{OfficialName: "Ada"},
-			right:         Names{OfficialName: "ada!"},
-			wantCriterion: CriterionNameEqual,
-			wantMatched:   true,
+			name: "short names require equality", pack: pack,
+			left: Names{OfficialName: "Ada"}, right: Names{OfficialName: "ada!"},
+			wantCriterion: CriterionNameEqual, wantMatched: true, wantScoreMin: 100, wantScoreMax: 100, wantBand: MatchBandBlocking,
 		},
 		{
-			name:          "exactly five characters allows one edit",
-			pack:          pack,
-			left:          Names{OfficialName: "Adaaa"},
-			right:         Names{OfficialName: "Adaba"},
-			wantCriterion: CriterionNameSingleEdit,
-			wantMatched:   true,
+			name: "five characters allows similarity", pack: pack,
+			left: Names{OfficialName: "Adaaa"}, right: Names{OfficialName: "Adaba"},
+			wantCriterion: CriterionNameSimilar, wantMatched: true, wantScoreMin: 80, wantScoreMax: 100,
 		},
 		{
-			name:          "alias matches candidate official name",
-			pack:          pack,
-			left:          Names{OfficialName: "Different", TradingName: "Katherine"},
-			right:         Names{OfficialName: "KATHERINE"},
-			wantCriterion: CriterionNameEqual,
-			wantMatched:   true,
-			wantReason:    "alias equals candidate official name",
+			name: "alias matches candidate official name", pack: pack,
+			left: Names{OfficialName: "Different", TradingName: "Katherine"}, right: Names{OfficialName: "KATHERINE"},
+			wantCriterion: CriterionNameEqual, wantMatched: true, wantScoreMin: 100, wantScoreMax: 100,
+			wantReason: "alias equals candidate official name", wantBand: MatchBandBlocking,
 		},
 		{
-			name:          "alias single edit matches candidate alias",
-			pack:          pack,
-			left:          Names{OfficialName: "Alpha", TradingName: "Exco Tradin"},
-			right:         Names{OfficialName: "Omega", TradingName: "Exco Trading"},
-			wantCriterion: CriterionNameSingleEdit,
-			wantMatched:   true,
-			wantReason:    "alias differs by one edit from candidate alias",
+			name: "alias similarity matches candidate alias", pack: pack,
+			left: Names{OfficialName: "Alpha", TradingName: "Exco Tradin"}, right: Names{OfficialName: "Omega", TradingName: "Exco Trading"},
+			wantCriterion: CriterionNameSimilar, wantMatched: true, wantScoreMin: 95, wantScoreMax: 100, wantBand: MatchBandBlocking,
 		},
 		{
-			name:          "official single edit matches candidate alias",
-			pack:          pack,
-			left:          Names{OfficialName: "Exco Tradin"},
-			right:         Names{TradingName: "Exco Trading"},
-			wantCriterion: CriterionNameSingleEdit,
-			wantMatched:   true,
-			wantReason:    "official name differs by one edit from candidate alias",
+			name: "official similarity matches candidate alias", pack: pack,
+			left: Names{OfficialName: "Exco Tradin"}, right: Names{TradingName: "Exco Trading"},
+			wantCriterion: CriterionNameSimilar, wantMatched: true, wantScoreMin: 95, wantScoreMax: 100, wantBand: MatchBandBlocking,
 		},
 		{
-			name:        "different names do not match",
-			pack:        pack,
-			left:        Names{OfficialName: "Alpha"},
-			right:       Names{OfficialName: "Omega"},
-			wantMatched: false,
+			name: "different names below advisory do not match", pack: pack,
+			left: Names{OfficialName: "Alpha"}, right: Names{OfficialName: "Omega"},
+			wantMatched: false, wantBand: MatchBandBelowAdvisory, wantScoreMax: 100,
 		},
 		{
-			name:          "nil pack falls back to zero threshold",
-			pack:          nil,
-			left:          Names{OfficialName: "Ada"},
-			right:         Names{OfficialName: "Aba"},
-			wantCriterion: CriterionNameSingleEdit,
-			wantMatched:   true,
+			name: "disjoint names score zero", pack: pack,
+			left: Names{OfficialName: "aaaaa"}, right: Names{OfficialName: "bbbbb"},
+			wantMatched: false, wantBand: MatchBandBelowAdvisory, wantScoreMin: 0, wantScoreMax: 0,
 		},
 		{
-			name:        "configured threshold suppresses single edit",
-			pack:        &countrypack.Pack{NameComparison: countrypack.NameComparison{MinLengthForEdit: 8}},
-			left:        Names{OfficialName: "Helena"},
-			right:       Names{OfficialName: "Helina"},
-			wantMatched: false,
+			name: "empty names score zero", pack: pack,
+			left: Names{OfficialName: "    "}, right: Names{OfficialName: "Example"},
+			wantMatched: false, wantBand: MatchBandBelowAdvisory, wantScoreMin: 0, wantScoreMax: 0,
+		},
+		{
+			name: "nil pack falls back to exact equality", pack: nil,
+			left: Names{OfficialName: "Ada"}, right: Names{OfficialName: "Aba"},
+			wantMatched: false, wantBand: MatchBandBelowAdvisory, wantScoreMax: 100,
+		},
+		{
+			name: "configured threshold suppresses similarity",
+			pack: &countrypack.Pack{NameComparison: countrypack.NameComparison{MinLengthForEdit: 8}},
+			left: Names{OfficialName: "Helena"}, right: Names{OfficialName: "Helina"},
+			wantMatched: false, wantBand: MatchBandBelowAdvisory,
 		},
 	}
 	for _, tc := range cases {
+		result := ScoreNames(tc.pack, tc.left, tc.right)
+		if result.Matched != tc.wantMatched {
+			t.Fatalf("%s: matched = %v, want %v (criterion %q reason %q score %d)", tc.name, result.Matched, tc.wantMatched, result.Criterion, result.Reason, result.Score)
+		}
+		if result.Criterion != tc.wantCriterion {
+			t.Fatalf("%s: criterion = %q, want %q", tc.name, result.Criterion, tc.wantCriterion)
+		}
+		if tc.wantReason != "" && result.Reason != tc.wantReason {
+			t.Fatalf("%s: reason = %q, want %q", tc.name, result.Reason, tc.wantReason)
+		}
+		if tc.wantBand != "" && result.Band != tc.wantBand {
+			t.Fatalf("%s: band = %q, want %q (score %d)", tc.name, result.Band, tc.wantBand, result.Score)
+		}
+		if result.Score < tc.wantScoreMin || result.Score > tc.wantScoreMax {
+			t.Fatalf("%s: score = %d, want %d..%d", tc.name, result.Score, tc.wantScoreMin, tc.wantScoreMax)
+		}
 		criterion, reason, matched := CompareNames(tc.pack, tc.left, tc.right)
-		if matched != tc.wantMatched {
-			t.Fatalf("%s: matched = %v, want %v (criterion %q reason %q)", tc.name, matched, tc.wantMatched, criterion, reason)
-		}
-		if criterion != tc.wantCriterion {
-			t.Fatalf("%s: criterion = %q, want %q", tc.name, criterion, tc.wantCriterion)
-		}
-		if tc.wantReason != "" && reason != tc.wantReason {
-			t.Fatalf("%s: reason = %q, want %q", tc.name, reason, tc.wantReason)
+		if criterion != result.Criterion || reason != result.Reason || matched != result.Matched {
+			t.Fatalf("%s: CompareNames = %q/%q/%v, want %+v", tc.name, criterion, reason, matched, result)
 		}
 	}
 }
