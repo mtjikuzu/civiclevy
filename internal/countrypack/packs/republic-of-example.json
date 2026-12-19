@@ -188,6 +188,10 @@
     "serialDigits": 8,
     "validDays": 30
   },
+  "customsTraderCodes": {
+    "enabled": false,
+    "format": { "segments": [ { "kind": "letters", "length": 2 }, { "kind": "digits", "length": 6 } ] }
+  },
   "scheduling": {
     "dailyRunAt": "01:00",
     "dormancyDays": 365,
@@ -286,7 +290,7 @@
       "purpose": "trader enquiry",
       "validFrom": "2026-01-01",
       "validUntil": "2036-01-01",
-      "fields": [ "trader_id", "identifier_kind", "issuer", "official_display_name", "import_role", "export_role", "eligibility", "pass_end", "review_indication", "successor_trader_id" ],
+      "fields": [ "trader_id", "identifier_kind", "issuer", "official_display_name", "import_role", "export_role", "eligibility", "pass_end", "review_indication", "successor_trader_id", "customs_trader_id" ],
       "enabled": true
     },
     {
