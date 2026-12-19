@@ -38,12 +38,12 @@ func scanActiveCustomsTraderCode(row pgx.Row) (CustomsCodeLink, bool, error) {
 	return link, true, nil
 }
 
-func loadActiveCustomsCode(ctx context.Context, db store.DBTX, taxpayer string) (string, bool, error) {
+func loadActiveCustomsCode(ctx context.Context, db store.DBTX, taxpayer string) (string, error) {
 	link, found, err := loadActiveCustomsTraderCodeByTaxpayer(ctx, db, taxpayer)
 	if err != nil || !found {
-		return "", false, err
+		return "", err
 	}
-	return link.CustomsCode, true, nil
+	return link.CustomsCode, nil
 }
 
 func insertCustomsTraderCode(ctx context.Context, db store.DBTX, link CustomsCodeLink) error {

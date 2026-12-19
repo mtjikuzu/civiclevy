@@ -1,7 +1,8 @@
 -- +goose Up
 -- One active separate customs trader code may be linked to each taxpayer and
--- each active code may belong to only one taxpayer. The partial unique indexes
--- enforce the strict one-to-one active mapping in both directions.
+-- each active code may belong to only one taxpayer. The unique indexes enforce
+-- the strict one-to-one active mapping in both directions; the state check
+-- guarantees every stored link is active.
 CREATE TABLE customs_trader_code (
     reference     text        PRIMARY KEY,
     taxpayer      text        NOT NULL REFERENCES taxpayer(reference),
@@ -13,10 +14,10 @@ CREATE TABLE customs_trader_code (
 );
 
 CREATE UNIQUE INDEX customs_trader_code_active_code
-    ON customs_trader_code (customs_code) WHERE state = 'active';
+    ON customs_trader_code (customs_code);
 
 CREATE UNIQUE INDEX customs_trader_code_active_taxpayer
-    ON customs_trader_code (taxpayer) WHERE state = 'active';
+    ON customs_trader_code (taxpayer);
 
 -- +goose Down
 DROP INDEX IF EXISTS customs_trader_code_active_taxpayer;
