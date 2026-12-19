@@ -4583,18 +4583,31 @@ components:
         history:
           type: array
           items: { $ref: '#/components/schemas/SegmentationRecord' }
+    NameFieldScore:
+      type: object
+      required: [field, application_value, candidate_value, score]
+      properties:
+        field: { type: string }
+        application_value: { type: string }
+        candidate_value: { type: string }
+        score: { type: integer, minimum: 0, maximum: 100 }
     Candidate:
       type: object
-      required: [application, revision, candidate_reference, candidate_kind, candidate_application, criterion, reason, corroboration, office, resolution, pack_version, created_at]
+      required: [application, revision, candidate_reference, candidate_kind, candidate_application, criterion, reason, corroboration, score, match_band, field_scores, office, resolution, pack_version, created_at]
       properties:
         application: { type: string }
         revision: { type: integer }
         candidate_reference: { type: string }
         candidate_kind: { type: string }
         candidate_application: { type: string }
-        criterion: { type: string, enum: [name_equal, name_single_edit, prior_rejection] }
+        criterion: { type: string, enum: [name_equal, name_similar, prior_rejection] }
         reason: { type: string }
         corroboration: { type: array, items: { type: string } }
+        score: { type: integer, minimum: 0, maximum: 100 }
+        match_band: { type: string, enum: [below_advisory, advisory, blocking] }
+        field_scores:
+          type: array
+          items: { $ref: '#/components/schemas/NameFieldScore' }
         office: { type: string }
         resolution: { type: string, enum: [open, distinct, confirmed] }
         reviewer: { type: string }

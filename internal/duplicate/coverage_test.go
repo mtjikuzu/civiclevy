@@ -76,8 +76,12 @@ func TestDefaultsRefusalHelpersAndScannerErrors(t *testing.T) {
 		t.Fatalf("refusalOffice office = %q", got)
 	}
 	criterion, _, matched := CompareNames(pack, Names{OfficialName: "Katherine"}, Names{OfficialName: "Kxthxrine"})
-	if matched || criterion != "" {
-		t.Fatalf("two insertion match = %q/%v, want no match", criterion, matched)
+	if !matched || criterion != CriterionNameSimilar {
+		t.Fatalf("two insertion match = %q/%v, want similarity", criterion, matched)
+	}
+	below := ScoreNames(pack, Names{OfficialName: "Katherine Johnson"}, Names{OfficialName: "eatherine Jehnson"})
+	if below.Matched || below.Band != MatchBandBelowAdvisory {
+		t.Fatalf("below-advisory score = %+v, want no match", below)
 	}
 	if _, err := scanReservation(failingScanner{err: errors.New("scan failed")}); err == nil {
 		t.Fatal("scanReservation error = nil, want error")

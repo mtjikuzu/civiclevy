@@ -323,7 +323,9 @@ func candidateCountsTx(ctx context.Context, db store.DBTX, application string, r
 	if err = db.QueryRow(ctx,
 		`SELECT COALESCE(SUM(CASE WHEN resolution = 'open' THEN 1 ELSE 0 END), 0),
 		        COALESCE(SUM(CASE WHEN resolution = 'confirmed' THEN 1 ELSE 0 END), 0)
-		 FROM review_candidate WHERE application = $1 AND revision = $2`,
+		 FROM review_candidate
+		 WHERE application = $1 AND revision = $2
+		   AND match_band IN ('', 'blocking')`,
 		application, revision,
 	).Scan(&open, &confirmed); err != nil {
 		return 0, 0, fmt.Errorf("count review candidates: %w", err)

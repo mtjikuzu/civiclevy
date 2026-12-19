@@ -39,22 +39,28 @@ func TestScreenNameRuleCandidatesReasonsAndPersistence(t *testing.T) {
 		t.Fatalf("Screen single-edit error = %v", err)
 	}
 	if len(result.Candidates) != 1 || result.NewCandidates != 1 {
-		t.Fatalf("single-edit screening = %+v, want one new candidate", result)
+		t.Fatalf("similar screening = %+v, want one new candidate", result)
 	}
 	candidate := result.Candidates[0]
-	if candidate.Criterion != CriterionNameSingleEdit || candidate.CandidateReference != existing.Reference ||
+	if candidate.Criterion != CriterionNameSimilar || candidate.CandidateReference != existing.Reference ||
 		candidate.CandidateKind != StatePending || candidate.CandidateApplication != "application-existing" ||
 		candidate.Office != "A" || candidate.Resolution != ResolutionOpen {
-		t.Fatalf("single-edit candidate = %+v", candidate)
+		t.Fatalf("similar candidate = %+v", candidate)
 	}
-	if candidate.Reason != "official name differs by one edit from candidate official name" {
-		t.Fatalf("single-edit reason = %q", candidate.Reason)
+	if candidate.Score < 95 || candidate.MatchBand != MatchBandBlocking || len(candidate.FieldScores) != 1 ||
+		candidate.FieldScores[0].Field != "official_name:official_name" || candidate.FieldScores[0].Score != candidate.Score {
+		t.Fatalf("similar candidate scores = %+v", candidate)
+	}
+	if !strings.Contains(candidate.Reason, "resembles") {
+		t.Fatalf("similar reason = %q", candidate.Reason)
 	}
 	if strings.Join(candidate.Corroboration, ",") != "birth_date" {
-		t.Fatalf("single-edit corroboration = %v", candidate.Corroboration)
+		t.Fatalf("similar corroboration = %v", candidate.Corroboration)
 	}
 	fresh := freshCandidate(t, st, "application-single", 1, existing.Reference)
 	if fresh.Criterion != candidate.Criterion || fresh.Reason != candidate.Reason ||
+		fresh.Score != candidate.Score || fresh.MatchBand != candidate.MatchBand ||
+		len(fresh.FieldScores) != 1 || fresh.FieldScores[0] != candidate.FieldScores[0] ||
 		fresh.Resolution != ResolutionOpen || fresh.Reviewer != "" || fresh.ResolutionReason != "" ||
 		fresh.ResolvedAt != nil || fresh.PackVersion != "EXAMPLE-1" || !fresh.CreatedAt.Equal(fixedInstant) {
 		t.Fatalf("fresh candidate = %+v", fresh)
@@ -80,11 +86,12 @@ func TestScreenNameRuleCandidatesReasonsAndPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Screen two-edit error = %v", err)
 	}
-	if len(twoEdits.Candidates) != 0 || twoEdits.NewCandidates != 0 {
-		t.Fatalf("two-edit screening = %+v, want no candidates", twoEdits)
+	if len(twoEdits.Candidates) != 1 || twoEdits.NewCandidates != 1 ||
+		twoEdits.Candidates[0].MatchBand != MatchBandAdvisory {
+		t.Fatalf("two-edit screening = %+v, want one advisory comparison", twoEdits)
 	}
-	if got := scalarInt(t, st, `SELECT count(*) FROM review_candidate WHERE application = 'application-two'`); got != 0 {
-		t.Fatalf("two-edit persisted candidates = %d, want 0", got)
+	if got := scalarInt(t, st, `SELECT count(*) FROM review_candidate WHERE application = 'application-two' AND match_band = 'advisory'`); got != 1 {
+		t.Fatalf("two-edit persisted candidates = %d, want 1 advisory", got)
 	}
 
 	equal, err := svc.Screen(t.Context(), screeningCommand("application-equal", 1,
@@ -299,7 +306,7 @@ func TestIndependentResolutionsStillBlockApproval(t *testing.T) {
 	for _, candidate := range screen.Candidates {
 		criteria[candidate.CandidateReference] = candidate.Criterion
 	}
-	if criteria[first.Reference] != CriterionNameEqual || criteria[second.Reference] != CriterionNameSingleEdit {
+	if criteria[first.Reference] != CriterionNameEqual || criteria[second.Reference] != CriterionNameSimilar {
 		t.Fatalf("candidate criteria = %+v", criteria)
 	}
 
