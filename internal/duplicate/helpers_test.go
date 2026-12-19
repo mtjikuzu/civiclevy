@@ -2,6 +2,7 @@ package duplicate
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -162,6 +163,7 @@ func freshCandidate(t *testing.T, st *store.Store, application string, revision 
 	t.Helper()
 	var c Candidate
 	var resolvedAt *time.Time
+	var fieldScoresJSON []byte
 	err := st.QueryRow(t.Context(),
 		`SELECT `+candidateColumns+` FROM review_candidate
 		 WHERE application = $1 AND revision = $2 AND candidate_reference = $3`,
@@ -169,11 +171,15 @@ func freshCandidate(t *testing.T, st *store.Store, application string, revision 
 	).Scan(
 		&c.Application, &c.Revision, &c.CandidateReference, &c.CandidateKind,
 		&c.CandidateApplication, &c.Criterion, &c.Reason, &c.Corroboration,
+		&c.Score, &c.MatchBand, &fieldScoresJSON,
 		&c.Office, &c.Resolution, &c.Reviewer, &c.ResolutionReason,
 		&resolvedAt, &c.PackVersion, &c.CreatedAt,
 	)
 	if err != nil {
 		t.Fatalf("fresh read review candidate %q: %v", reference, err)
+	}
+	if err := json.Unmarshal(fieldScoresJSON, &c.FieldScores); err != nil {
+		t.Fatalf("fresh decode candidate field scores %q: %v", reference, err)
 	}
 	c.ResolvedAt = resolvedAt
 	return c
