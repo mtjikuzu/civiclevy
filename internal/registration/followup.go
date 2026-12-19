@@ -7,7 +7,9 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/outbound"
+	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/party"
 )
 
@@ -16,7 +18,8 @@ import (
 // each request has a deterministic key and the table is unique on amendment
 // and kind.
 func (s *Service) queueApprovedFollowUps(ctx context.Context, tx pgx.Tx, app Application,
-	target partyRecord, taxpayer TaxpayerSummary, priorProfile party.Profile, now time.Time) error {
+	target partyRecord, taxpayer TaxpayerSummary, priorProfile party.Profile,
+	actor domain.PrincipalID, requestID string, now time.Time) error {
 	changes, err := diffProfileValues(priorProfile, app.Profile)
 	if err != nil {
 		return err
@@ -34,6 +37,22 @@ func (s *Service) queueApprovedFollowUps(ctx context.Context, tx pgx.Tx, app App
 	})
 	for _, req := range followUpRequests(decision, app.Reference, target.Reference, taxpayer.Reference, now) {
 		if _, err := outbound.EnqueueTx(ctx, tx, req); err != nil {
+			return err
+		}
+	}
+	if decision.YearEndChange {
+		if _, err := outbox.AppendYearEndChange(ctx, tx, outbox.YearEndChangeNotice{
+			Amendment:        app.Reference,
+			Party:            target.Reference,
+			Taxpayer:         taxpayer.Reference,
+			PreviousYearEnd:  decision.PreviousYearEnd,
+			NewYearEnd:       decision.NewYearEnd,
+			TaxpayerRevision: target.Revision + 1,
+			Actor:            string(actor),
+			Office:           officeOr(app.Office, fallbackOffice),
+			RequestID:        requestID,
+			Time:             now,
+		}); err != nil {
 			return err
 		}
 	}

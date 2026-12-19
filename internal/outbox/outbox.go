@@ -102,6 +102,10 @@ type TransitionData struct {
 	TaskID                int64        `json:"task_id,omitempty"`
 	OrderingKey           string       `json:"ordering_key,omitempty"`
 	TaskPayload           *TaskPayload `json:"task_payload,omitempty"`
+	PreviousYearEnd       string       `json:"previous_year_end,omitempty"`
+	NewYearEnd            string       `json:"new_year_end,omitempty"`
+	TaxpayerReference     string       `json:"taxpayer_reference,omitempty"`
+	TaxpayerRevision      int          `json:"taxpayer_revision,omitempty"`
 }
 
 // TaskPayload carries the clearance task details delivered to a destination
