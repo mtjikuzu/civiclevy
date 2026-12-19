@@ -145,6 +145,11 @@ func (s *Service) evaluateDeregistrationClearanceTx(ctx context.Context, tx pgx.
 	if len(blocking) > 0 {
 		state = DeregistrationClearanceStateBlocked
 	}
+	previous, previousFound, err := loadDeregistrationClearance(ctx, tx, statusReq.Reference)
+	if err != nil {
+		return DeregistrationClearance{}, err
+	}
+	clearedAt := deregistrationClearedAt(previous, previousFound, state, evaluatedAt)
 	clearance := DeregistrationClearance{
 		CaseReference:   statusReq.Reference,
 		Taxpayer:        statusReq.Taxpayer,
@@ -153,6 +158,7 @@ func (s *Service) evaluateDeregistrationClearanceTx(ctx context.Context, tx pgx.
 		BlockingReasons: blocking,
 		Gates:           gates,
 		LastEvaluatedAt: evaluatedAt,
+		ClearedAt:       clearedAt,
 		CreatedAt:       evaluatedAt,
 		UpdatedAt:       evaluatedAt,
 	}
@@ -553,20 +559,47 @@ func (s *Service) routeDeregistrationTaskTx(ctx context.Context, tx pgx.Tx,
 	})
 }
 
+func deregistrationClearedAt(previous DeregistrationClearance, previousFound bool,
+	state string, evaluatedAt time.Time) *time.Time {
+	if state != DeregistrationClearanceStateCleared {
+		return nil
+	}
+	if previousFound && previous.State == DeregistrationClearanceStateCleared &&
+		!previous.ClosureBlocked && previous.ClearedAt != nil {
+		preserved := previous.ClearedAt.UTC()
+		return &preserved
+	}
+	cleared := evaluatedAt.UTC()
+	return &cleared
+}
+
+func deregistrationClosureDate(clearance DeregistrationClearance, now time.Time) string {
+	switch {
+	case clearance.ClearedAt != nil:
+		return clearance.ClearedAt.UTC().Format("2006-01-02")
+	case !clearance.LastEvaluatedAt.IsZero():
+		return clearance.LastEvaluatedAt.UTC().Format("2006-01-02")
+	default:
+		return now.UTC().Format("2006-01-02")
+	}
+}
+
+// enforceDeregistrationClearance re-evaluates the three gates in the commit
+// path and returns the date the final gate passed when closure may proceed.
 func (s *Service) enforceDeregistrationClearance(ctx context.Context, tx pgx.Tx,
-	actor auth.Principal, requestID string, dec parentDecisionContext, now time.Time) error {
+	actor auth.Principal, requestID string, dec parentDecisionContext, now time.Time) (string, error) {
 	today := now.UTC().Format("2006-01-02")
 	scoped, err := s.isTypeClosureCaseTx(ctx, tx, dec.statusReq.Reference)
 	if err != nil {
-		return err
+		return "", err
 	}
 	stored, found, err := loadDeregistrationClearance(ctx, tx, dec.statusReq.Reference)
 	if err != nil {
-		return refuse(dec.data.partyInfo.Reference, dec.data.partyInfo.Office, err)
+		return "", refuse(dec.data.partyInfo.Reference, dec.data.partyInfo.Office, err)
 	}
 	if !scoped {
 		if !found {
-			return s.blockDeregistrationClosure(ctx, tx, actor, requestID, dec,
+			return "", s.blockDeregistrationClosure(ctx, tx, actor, requestID, dec,
 				[]string{DeregistrationReasonClearanceMissing}, now)
 		}
 		if stored.ClosureBlocked || stored.State != DeregistrationClearanceStateCleared {
@@ -574,10 +607,10 @@ func (s *Service) enforceDeregistrationClearance(ctx context.Context, tx pgx.Tx,
 			if len(blocking) == 0 {
 				blocking = []string{deregistrationReasonDefault}
 			}
-			return s.blockDeregistrationClosure(ctx, tx, actor, requestID, dec, blocking, now)
+			return "", s.blockDeregistrationClosure(ctx, tx, actor, requestID, dec, blocking, now)
 		}
 		if stored.LastEvaluatedAt.UTC().Format("2006-01-02") != today {
-			return s.blockDeregistrationClosure(ctx, tx, actor, requestID, dec,
+			return "", s.blockDeregistrationClosure(ctx, tx, actor, requestID, dec,
 				[]string{DeregistrationReasonClearanceStale}, now)
 		}
 	}
@@ -586,14 +619,14 @@ func (s *Service) enforceDeregistrationClearance(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		var ref refusal
 		if errors.As(err, &ref) {
-			return err
+			return "", err
 		}
-		return refuse(dec.data.partyInfo.Reference, dec.data.partyInfo.Office, err)
+		return "", refuse(dec.data.partyInfo.Reference, dec.data.partyInfo.Office, err)
 	}
 	if !clearance.ClosureBlocked {
-		return nil
+		return deregistrationClosureDate(clearance, now), nil
 	}
-	return s.blockDeregistrationClosure(ctx, tx, actor, requestID, dec,
+	return "", s.blockDeregistrationClosure(ctx, tx, actor, requestID, dec,
 		clearance.BlockingReasons, now)
 }
 

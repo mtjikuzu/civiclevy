@@ -482,7 +482,11 @@ const typeRegistrationSelect = `SELECT r.reference, r.taxpayer, r.type, r.state,
 	       COALESCE(to_char(r.effective_end, 'YYYY-MM-DD'), ''),
 	       COALESCE(r.frequency, ''),
 	       COALESCE(to_char(r.first_period_start, 'YYYY-MM-DD'), ''),
-	       r.created_at, r.updated_at
+	       r.created_at, r.updated_at,
+	       COALESCE(to_char(r.archived_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), ''),
+	       COALESCE(to_char(r.terminal_event_date, 'YYYY-MM-DD'), ''),
+	       r.retention_years,
+	       COALESCE(to_char(r.retention_until, 'YYYY-MM-DD'), '')
 	FROM type_registration r`
 
 func scanTypeRegistration(scanner rowScanner) (TypeRegistration, error) {
@@ -492,9 +496,12 @@ func scanTypeRegistration(scanner rowScanner) (TypeRegistration, error) {
 		&r.Requester, &r.RequestedAt, &r.Voluntary, &r.PackVersion,
 		&r.SourceApplication, &r.Revision, &r.EffectiveStart, &r.EffectiveEnd,
 		&r.Frequency, &r.FirstPeriodStart, &r.CreatedAt, &r.UpdatedAt,
+		&r.ArchivedAt, &r.TerminalEventDate, &r.RetentionYears, &r.RetentionUntil,
 	); err != nil {
 		return TypeRegistration{}, err
 	}
+	r.Archived = r.ArchivedAt != ""
+	r.ReadOnly = r.Archived
 	return r, nil
 }
 
