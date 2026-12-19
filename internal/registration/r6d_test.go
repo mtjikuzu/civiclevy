@@ -215,7 +215,6 @@ func TestR6dIdentityChangeAndOwnershipTransferAreRefused(t *testing.T) {
 		mutate  func(map[string]any)
 		pointer string
 	}{
-		{name: "given names", mutate: func(p map[string]any) { p["given_names"] = "Grace" }, pointer: "/profile/given_names"},
 		{name: "birth date", mutate: func(p map[string]any) { p["birth_date"] = "1991-01-01" }, pointer: "/profile/birth_date"},
 		{name: "document number", mutate: func(p map[string]any) {
 			p["identity"] = map[string]any{"document_kind": "card", "issuing_country": "HOME", "document_number": "000000099"}

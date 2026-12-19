@@ -146,12 +146,12 @@ func TestAmendmentIdentityVisitorsAndReviseValidation(t *testing.T) {
 	draft := decodeDraft(t, rec)
 
 	badRevise := amendmentPayload(t, func(profile map[string]any) {
-		profile["given_names"] = "Grace"
+		profile["birth_date"] = "1991-01-01"
 	})
 	rec = s.request(t, tokenOwner, http.MethodPut, "/api/v1/parties/drafts/"+draft.Reference,
 		mustJSON(t, map[string]any{"revision": 1, "profile": badRevise["profile"]}), "")
 	assertStatus(t, rec, http.StatusUnprocessableEntity)
-	if issue, ok := findIssue(decodeProblem(t, rec).Errors, "/profile/given_names"); !ok || issue.Reason != "not_allowed" {
+	if issue, ok := findIssue(decodeProblem(t, rec).Errors, "/profile/birth_date"); !ok || issue.Reason != "not_allowed" {
 		t.Fatalf("bad amendment revise errors = %+v", decodeProblem(t, rec).Errors)
 	}
 
@@ -192,11 +192,16 @@ func TestValidateAmendmentProfileAndPurposeHelpers(t *testing.T) {
 	}
 	changed := base
 	changed.GivenNames = stringPtrForTest("Grace")
+	changed.PostalPreference = stringPtrForTest("digital")
 	address := "9 New Road"
 	changed.Addresses = []Address{{FirstLine: &address}}
+	if got := ValidateAmendmentProfile(base, changed); len(got) != 0 {
+		t.Fatalf("legal name and postal preference amendment issues = %+v", got)
+	}
+	changed.BirthDate = stringPtrForTest("1991-01-01")
 	got := ValidateAmendmentProfile(base, changed)
-	if len(got) != 1 || got[0].Pointer != "/profile/given_names" || got[0].Reason != "not_allowed" {
-		t.Fatalf("changed amendment issues = %+v", got)
+	if len(got) != 1 || got[0].Pointer != "/profile/birth_date" || got[0].Reason != "not_allowed" {
+		t.Fatalf("immutable amendment issues = %+v", got)
 	}
 	if strings.TrimSpace(got[0].Detail) == "" {
 		t.Fatal("empty amendment issue detail")

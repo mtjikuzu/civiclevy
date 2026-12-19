@@ -48,7 +48,7 @@ func (s *Service) planAmendmentTier(ctx context.Context, tx pgx.Tx, actor auth.P
 	for _, change := range changes {
 		paths = append(paths, change.FieldPath)
 	}
-	tier, drivers, fieldTiers := s.pack.EffectiveChangeTier(paths)
+	tier, drivers, fieldTiers := s.classifyAmendmentChanges(base, app.Profile, paths)
 	plan := tierRoutePlan{
 		tier:               tier,
 		rule:               tierRule(tier),
@@ -67,6 +67,59 @@ func (s *Service) planAmendmentTier(ctx context.Context, tx pgx.Tx, actor auth.P
 	default:
 		return plan, nil
 	}
+}
+
+// classifyAmendmentChanges applies the pack tier table to changed paths. A
+// change confined to a postal address is a Tier 1 postal preference change,
+// even though the pack classifies physical addresses at Tier 2.
+func (s *Service) classifyAmendmentChanges(base, proposed party.Profile, paths []string) (int, []string, map[string]int) {
+	tier, drivers, fieldTiers := s.pack.EffectiveChangeTier(paths)
+	adjusted := false
+	tiers := make(map[string]int, len(paths))
+	for _, path := range paths {
+		value := fieldTiers[path]
+		if postalAddressPath(base, proposed, path) {
+			value = countrypack.ChangeTierLow
+			adjusted = true
+		}
+		tiers[path] = value
+	}
+	if !adjusted {
+		return tier, drivers, fieldTiers
+	}
+	effective := countrypack.ChangeTierNone
+	for _, value := range tiers {
+		if value > effective {
+			effective = value
+		}
+	}
+	drivers = make([]string, 0)
+	for path, value := range tiers {
+		if value == effective {
+			drivers = append(drivers, path)
+		}
+	}
+	sort.Strings(drivers)
+	return effective, drivers, tiers
+}
+
+func postalAddressPath(base, proposed party.Profile, path string) bool {
+	const prefix = "/profile/addresses/"
+	if !strings.HasPrefix(path, prefix) {
+		return false
+	}
+	rest := strings.TrimPrefix(path, prefix)
+	indexText, _, _ := strings.Cut(rest, "/")
+	index, err := strconv.Atoi(indexText)
+	if err != nil || index < 0 {
+		return false
+	}
+	for _, addresses := range [][]party.Address{base.Addresses, proposed.Addresses} {
+		if index < len(addresses) && addresses[index].Use != nil && *addresses[index].Use == "postal" {
+			return true
+		}
+	}
+	return false
 }
 
 func containsPath(paths []string, want string) bool {
@@ -261,7 +314,7 @@ func (s *Service) enforceAmendmentTierGate(ctx context.Context, tx pgx.Tx, app A
 	for _, change := range changes {
 		paths = append(paths, change.FieldPath)
 	}
-	effective, _, _ := s.pack.EffectiveChangeTier(paths)
+	effective, _, _ := s.classifyAmendmentChanges(base, app.Profile, paths)
 	if effective != route.Tier {
 		return TierRouting{}, refuse(app.Reference, app.Office,
 			domain.NewError(domain.CodeConflict, "amendment tier route does not match current changes"))
@@ -380,5 +433,61 @@ func (s *Service) dispatchTierOneContactAlerts(ctx context.Context, tx pgx.Tx, a
 			}
 		}
 	}
+	recipient, channel := ownerConfirmationRecipient(app.Profile)
+	if recipient == "" {
+		return nil
+	}
+	for _, fieldPath := range ownerConfirmationPaths(paths) {
+		alert := ContactAlert{
+			Reference:           alertReference(),
+			Application:         app.Reference,
+			ApplicationRevision: app.Revision,
+			Party:               app.Party,
+			FieldPath:           fieldPath,
+			Channel:             channel,
+			Recipient:           recipient,
+			Side:                alertSideNew,
+			State:               alertDispatched,
+			DispatchedAt:        now,
+		}
+		if err := insertContactAlert(ctx, tx, alert); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+func ownerConfirmationRecipient(profile party.Profile) (string, string) {
+	if email := contactValue(profile, channelEmail); email != "" {
+		return email, channelEmail
+	}
+	if phone := contactValue(profile, channelPhone); phone != "" {
+		return phone, channelPhone
+	}
+	return "", ""
+}
+
+func ownerConfirmationPaths(paths []string) []string {
+	seen := map[string]struct{}{}
+	out := make([]string, 0)
+	for _, path := range paths {
+		if path == contactPhonePath || path == contactEmailPath {
+			continue
+		}
+		key := path
+		const addressPrefix = "/profile/addresses/"
+		if strings.HasPrefix(path, addressPrefix) {
+			rest := strings.TrimPrefix(path, addressPrefix)
+			if index, _, ok := strings.Cut(rest, "/"); ok && index != "" {
+				key = addressPrefix + index
+			}
+		}
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, key)
+	}
+	sort.Strings(out)
+	return out
 }
