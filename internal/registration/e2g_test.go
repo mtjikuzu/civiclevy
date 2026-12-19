@@ -22,13 +22,14 @@ func e2gApproveCompany(t *testing.T, s *testServer, profile map[string]any) Appl
 	t.Helper()
 	draft := createDraft(t, s, tokenOwner, "organisation", "full", profile)
 	assertStatus(t, submitDraft(t, s, tokenOwner, draft.Reference, 1, ""), http.StatusOK)
-	rec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), approveBody(t, 1), "")
+	rec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), reviewApproveBody(t, 1), "")
 	assertStatus(t, rec, http.StatusOK)
 	return decodeApp(t, rec)
 }
 
 func e2gCompanyAmendment(t *testing.T, s *testServer, profile map[string]any) string {
 	t.Helper()
+	e2mForceReview(s)
 	draft := createDraft(t, s, tokenOwner, "organisation", PurposeProfileAmendment, profile)
 	rec := s.request(t, tokenOwner, http.MethodPost, submitPath(draft.Reference), mustJSON(t, map[string]any{
 		"revision": 1, "step_up_proof": "step-up-proof-123",
@@ -63,7 +64,7 @@ func TestE2gCase1YearEndMoveQueuesTransitionalYearEndChange(t *testing.T) {
 	}
 	proposed := e2gCompanyProfile("6201", "12-31", "1 Main St")
 	amendment := e2gCompanyAmendment(t, s, proposed)
-	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment), approveBody(t, 1), ""), http.StatusOK)
+	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment), reviewApproveBody(t, 1), ""), http.StatusOK)
 
 	requests := e2gRequests(t, s, amendment, "")
 	if len(requests) != 1 {
@@ -97,14 +98,14 @@ func TestE2gCase2ReplayQueuesOneTransferAndOneCertificateReplacement(t *testing.
 	proposed := e2gCompanyProfile(designated, "02-28", "2 Printed Road")
 	amendment := e2gCompanyAmendment(t, s, proposed)
 
-	rec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment), approveBody(t, 1), "e2g-approve-case2")
+	rec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment), reviewApproveBody(t, 1), "e2g-approve-case2")
 	assertStatus(t, rec, http.StatusOK)
-	replay := s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment), approveBody(t, 1), "e2g-approve-case2")
+	replay := s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment), reviewApproveBody(t, 1), "e2g-approve-case2")
 	assertStatus(t, replay, http.StatusOK)
 	if replay.Body.String() != rec.Body.String() {
 		t.Fatal("idempotent approval replay returned a different body")
 	}
-	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment), approveBody(t, 1), ""), http.StatusConflict)
+	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment), reviewApproveBody(t, 1), ""), http.StatusConflict)
 
 	transfers := e2gRequests(t, s, amendment, outbound.KindSectorTransfer)
 	if len(transfers) != 1 {
@@ -156,11 +157,11 @@ func TestE2gYearEndChangeReplayConvergesToOne(t *testing.T) {
 	base := e2gCompanyProfile("6201", "02-28", "1 Main St")
 	e2gApproveCompany(t, s, base)
 	amendment := e2gCompanyAmendment(t, s, e2gCompanyProfile("6201", "12-31", "1 Main St"))
-	first := s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment), approveBody(t, 1), "e2g-approve-replay")
+	first := s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment), reviewApproveBody(t, 1), "e2g-approve-replay")
 	assertStatus(t, first, http.StatusOK)
-	replay := s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment), approveBody(t, 1), "e2g-approve-replay")
+	replay := s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment), reviewApproveBody(t, 1), "e2g-approve-replay")
 	assertStatus(t, replay, http.StatusOK)
-	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment), approveBody(t, 1), ""), http.StatusConflict)
+	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment), reviewApproveBody(t, 1), ""), http.StatusConflict)
 	if got := len(e2gRequests(t, s, amendment, outbound.KindYearEndChange)); got != 1 {
 		t.Fatalf("replayed year-end change requests = %d, want 1", got)
 	}
@@ -177,7 +178,7 @@ func TestE2gPackWithoutDesignationsQueuesNoTransferOrCertificate(t *testing.T) {
 	s := newTestServerWithPack(t, &custom)
 	e2gApproveCompany(t, s, e2gCompanyProfile("6201", "02-28", "1 Main St"))
 	amendment := e2gCompanyAmendment(t, s, e2gCompanyProfile("4690", "02-28", "2 Printed Road"))
-	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment), approveBody(t, 1), ""), http.StatusOK)
+	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment), reviewApproveBody(t, 1), ""), http.StatusOK)
 	if got := len(e2gRequests(t, s, amendment, outbound.KindSectorTransfer)); got != 0 {
 		t.Fatalf("pack without designated sectors queued %d transfer requests, want 0", got)
 	}
@@ -194,7 +195,7 @@ func TestE2gFailedApprovalRollsBackQueuedFollowUp(t *testing.T) {
 	amendment := e2gCompanyAmendment(t, s, e2gCompanyProfile("6201", "12-31", "1 Main St"))
 	installTriggerFailure(t, s.store, "fail_e2g_approval", ActionApproved)
 
-	rec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment), approveBody(t, 1), "")
+	rec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment), reviewApproveBody(t, 1), "")
 	assertStatus(t, rec, http.StatusInternalServerError)
 	if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, amendment); got != StateSubmitted {
 		t.Fatalf("amendment state after failed approval = %q, want submitted", got)

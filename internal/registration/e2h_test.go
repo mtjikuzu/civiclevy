@@ -31,6 +31,7 @@ func e2hProfile(phone, email string) map[string]any {
 
 func e2hOpenPendingAddressRequest(t *testing.T, s *testServer) string {
 	t.Helper()
+	e2mForceReview(s)
 	pending := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "2 Pending Road"))
 	rec := submitDraft(t, s, tokenOwner, pending.Reference, 1, "")
 	assertStatus(t, rec, http.StatusOK)

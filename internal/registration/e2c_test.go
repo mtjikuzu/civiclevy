@@ -92,7 +92,7 @@ func e2cApproveOrg(t *testing.T, s *testServer, profile map[string]any, selectio
 	t.Helper()
 	draft := e2cDraft(t, s, "organisation", "full", profile, selections)
 	assertStatus(t, submitDraft(t, s, tokenOwner, draft.Reference, 1, ""), http.StatusOK)
-	rec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), approveBody(t, 1), "")
+	rec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), reviewApproveBody(t, 1), "")
 	assertStatus(t, rec, http.StatusOK)
 	app := decodeApp(t, rec)
 	if app.State != StateCompleted || app.Party == "" || app.Taxpayer == nil {
@@ -178,6 +178,7 @@ func TestE2cCase1ProhibitedTransitionOnSubmission(t *testing.T) {
 func TestE2cCase2InvalidatesActiveTaxTypeSubmissionBeforeAndAfterClose(t *testing.T) {
 	t.Parallel()
 	s := newE2cServer(t)
+	e2mForceReview(s)
 	profile := e2cOrgProfile("company")
 	profile["annual_turnover"] = "500000.00"
 	selections := []any{
@@ -239,6 +240,7 @@ func TestE2cCase2InvalidatesActiveTaxTypeSubmissionBeforeAndAfterClose(t *testin
 func TestE2cCase3ApprovalGuardRejectsNewlyOpenTaxType(t *testing.T) {
 	t.Parallel()
 	s := newE2cServer(t)
+	e2mForceReview(s)
 	approved := e2cApproveOrg(t, s, e2cOrgProfile("company"), []any{})
 	amendment := e2cAmendment(t, s, e2cOrgProfile("private_company"))
 	rec := submitDraft(t, s, tokenOwner, amendment.Reference, 1, "")
@@ -259,7 +261,7 @@ func TestE2cCase3ApprovalGuardRejectsNewlyOpenTaxType(t *testing.T) {
 
 	revision := 1
 	_, err := s.svc.Approve(t.Context(), e2cCheckerPrincipal(), "req-e2c-3a", amendment.Reference,
-		ApproveRequest{Revision: &revision})
+		ApproveRequest{Revision: &revision, EvidenceReferences: []string{e2mReviewEvidence}})
 	var invalidated *InvalidatesActiveTaxTypeError
 	if !errors.As(err, &invalidated) {
 		t.Fatalf("Approve error = %v, want *InvalidatesActiveTaxTypeError", err)
@@ -268,7 +270,7 @@ func TestE2cCase3ApprovalGuardRejectsNewlyOpenTaxType(t *testing.T) {
 		t.Fatalf("approval invalidated tax types = %+v", invalidated)
 	}
 
-	rec = s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), approveBody(t, 1), "")
+	rec = s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), reviewApproveBody(t, 1), "")
 	assertStatus(t, rec, http.StatusUnprocessableEntity)
 	issue, ok := findIssue(decodeProblem(t, rec).Errors, "/profile/legal_form")
 	if !ok || issue.Reason != reasonInvalidatesActiveTaxType || !strings.Contains(issue.Detail, "income_tax") {
@@ -284,7 +286,7 @@ func TestE2cCase3ApprovalGuardRejectsNewlyOpenTaxType(t *testing.T) {
 		fixedInstant); err != nil {
 		t.Fatalf("close income tax registration: %v", err)
 	}
-	rec = s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), approveBody(t, 1), "")
+	rec = s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), reviewApproveBody(t, 1), "")
 	assertStatus(t, rec, http.StatusOK)
 	if app := decodeApp(t, rec); app.State != StateCompleted {
 		t.Fatalf("approval after close state = %q, want completed", app.State)
@@ -295,6 +297,7 @@ func TestE2cCase3ApprovalGuardRejectsNewlyOpenTaxType(t *testing.T) {
 func TestE2cCase3ApprovalGuardRejectsNewlyProhibitedTransition(t *testing.T) {
 	t.Parallel()
 	s := newE2cServer(t)
+	e2mForceReview(s)
 	approved := e2cApproveOrg(t, s, e2cOrgProfile("company"), []any{})
 	amendment := e2cAmendment(t, s, e2cOrgProfile("private_company"))
 	rec := submitDraft(t, s, tokenOwner, amendment.Reference, 1, "")
@@ -315,7 +318,7 @@ func TestE2cCase3ApprovalGuardRejectsNewlyProhibitedTransition(t *testing.T) {
 
 	revision := 1
 	_, err := s.svc.Approve(t.Context(), e2cCheckerPrincipal(), "req-e2c-3b", amendment.Reference,
-		ApproveRequest{Revision: &revision})
+		ApproveRequest{Revision: &revision, EvidenceReferences: []string{e2mReviewEvidence}})
 	var prohibited *ProhibitedLegalFormTransitionError
 	if !errors.As(err, &prohibited) {
 		t.Fatalf("Approve error = %v, want *ProhibitedLegalFormTransitionError", err)
@@ -325,7 +328,7 @@ func TestE2cCase3ApprovalGuardRejectsNewlyProhibitedTransition(t *testing.T) {
 		t.Fatalf("approval prohibited transition error = %+v", prohibited)
 	}
 
-	rec = s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), approveBody(t, 1), "")
+	rec = s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), reviewApproveBody(t, 1), "")
 	assertStatus(t, rec, http.StatusUnprocessableEntity)
 	issue, ok := findIssue(decodeProblem(t, rec).Errors, "/profile/legal_form")
 	if !ok || issue.Reason != reasonProhibitedLegalFormTransition ||
@@ -341,6 +344,7 @@ func TestE2cCase3ApprovalGuardRejectsNewlyProhibitedTransition(t *testing.T) {
 func TestE2cCase4HappyPathApprovedLegalFormChange(t *testing.T) {
 	t.Parallel()
 	s := newE2cServer(t)
+	e2mForceReview(s)
 	profile := e2cOrgProfile("company")
 	profile["annual_turnover"] = "500000.00"
 	selections := []any{
@@ -355,7 +359,7 @@ func TestE2cCase4HappyPathApprovedLegalFormChange(t *testing.T) {
 	if app := decodeApp(t, rec); app.State != StateSubmitted {
 		t.Fatalf("submitted amendment state = %q, want submitted", app.State)
 	}
-	rec = s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), approveBody(t, 1), "")
+	rec = s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), reviewApproveBody(t, 1), "")
 	assertStatus(t, rec, http.StatusOK)
 	completed := decodeApp(t, rec)
 	if completed.State != StateCompleted || completed.Party != approved.Party {

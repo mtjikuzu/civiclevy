@@ -159,7 +159,7 @@ func TestR9bDueActivationBeforeDormancyCountsAsFreshActivity(t *testing.T) {
 		map[string]any{"type": "vat", "requested_start": day(365).Format("2006-01-02")})
 	ref := batch.Registrations[0].Reference
 	approve := s.request(t, tokenCheckerA, http.MethodPost, typeActionPath(tin, ref, "approve"),
-		approveBody(t, 1), "")
+		reviewApproveBody(t, 1), "")
 	assertStatus(t, approve, http.StatusOK)
 	if reg := decodeTypeRegistration(t, approve); reg.State != TypeRegistrationStateApproved {
 		t.Fatalf("future approved VAT = %+v", reg)
@@ -303,7 +303,7 @@ func TestR9bRestartCatchUpAppliesMissedDueActivationOnce(t *testing.T) {
 		map[string]any{"type": "vat", "requested_start": future})
 	ref := batch.Registrations[0].Reference
 	approve := s.request(t, tokenCheckerA, http.MethodPost, typeActionPath(tin, ref, "approve"),
-		approveBody(t, 1), "")
+		reviewApproveBody(t, 1), "")
 	assertStatus(t, approve, http.StatusOK)
 	if reg := decodeTypeRegistration(t, approve); reg.State != TypeRegistrationStateApproved ||
 		reg.EffectiveStart != future {
@@ -467,7 +467,7 @@ func TestR9bDailyRunAppliesDueActivationsBeforeDormancyInPackOrder(t *testing.T)
 		{other.Taxpayer.TIN, batchC.Registrations[0].Reference},
 	} {
 		approve := s.request(t, tokenCheckerA, http.MethodPost, typeActionPath(item.tin, item.ref, "approve"),
-			approveBody(t, 1), "")
+			reviewApproveBody(t, 1), "")
 		assertStatus(t, approve, http.StatusOK)
 		if got := decodeTypeRegistration(t, approve); got.State != TypeRegistrationStateApproved {
 			t.Fatalf("future type approval = %+v", got)
@@ -568,6 +568,7 @@ func TestR9bActivityRecordingRejectsMissingTaxpayerAndBadDay(t *testing.T) {
 func TestR9bQualifyingActivityTrackedAtMutationsOnly(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
+	e2mForceReview(s)
 	clk := useMutableClock(t, s)
 	base := fixedInstant
 	day := func(offset int) time.Time { return base.AddDate(0, 0, offset) }
@@ -581,7 +582,7 @@ func TestR9bQualifyingActivityTrackedAtMutationsOnly(t *testing.T) {
 	amendment := createAmendment(t, s, withAddress(profile, "2 New Road"))
 	assertStatus(t, submitDraft(t, s, tokenOwner, amendment.Reference, 1, ""), http.StatusOK)
 	completeAmendmentRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference),
-		approveBody(t, 1), "")
+		reviewApproveBody(t, 1), "")
 	assertStatus(t, completeAmendmentRec, http.StatusOK)
 
 	clk.Set(day(20))

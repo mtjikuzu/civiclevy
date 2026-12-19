@@ -289,7 +289,7 @@ func runE2fWalkInBankSuccess(t *testing.T) {
 		t.Fatalf("walk-in submitted state = %q, want submitted", got)
 	}
 	assertE2fWalkInAuthorityStored(t, s, amendment.Reference)
-	approveRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), approveBody(t, 1), "")
+	approveRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), reviewApproveBody(t, 1), "")
 	assertStatus(t, approveRec, http.StatusOK)
 	if got := effectiveBank(t, s, approved.Party, 2); got != e2fWalkInBankToken {
 		t.Fatalf("walk-in approved bank = %q, want %q", got, e2fWalkInBankToken)
@@ -311,6 +311,7 @@ func assertE2fWalkInAuthorityStored(t *testing.T, s *testServer, reference strin
 func runE2fWalkInAddressSuccess(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
+	e2mForceReview(s)
 	approved := approveIndividual(t, s)
 	proposed := withAddress(individualWith("000000001", "Ada", "Lovelace"), "2 Walk Address Road")
 	amendment := createAssistedAmendment(t, s, approved.Party, proposed)
@@ -323,7 +324,7 @@ func runE2fWalkInAddressSuccess(t *testing.T) {
 		amendment.Reference); got != 1 {
 		t.Fatalf("walk-in address authority rows = %d, want 1", got)
 	}
-	approveRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), approveBody(t, 1), "")
+	approveRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), reviewApproveBody(t, 1), "")
 	assertStatus(t, approveRec, http.StatusOK)
 	if got := scalarString(t, s.store,
 		`SELECT profile->'addresses'->0->>'first_line'
@@ -352,7 +353,7 @@ func e2fApproveSharedBankHolder(t *testing.T, s *testServer) Application {
 	profile["bank_reference"] = e2fSharedBankToken
 	draft := createDraft(t, s, tokenOther, "individual", "full", profile)
 	assertStatus(t, submitDraft(t, s, tokenOther, draft.Reference, 1, ""), http.StatusOK)
-	rec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), approveBody(t, 1), "")
+	rec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), reviewApproveBody(t, 1), "")
 	assertStatus(t, rec, http.StatusOK)
 	return decodeApp(t, rec)
 }
@@ -447,7 +448,7 @@ func e2fAssertRepeatedEvaluationIsIdempotent(t *testing.T, s *testServer, amendm
 
 func e2fAssertSharedClearanceRequiresConfirmation(t *testing.T, s *testServer, partyRef, reference string) {
 	t.Helper()
-	rec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(reference), approveBody(t, 1), "")
+	rec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(reference), reviewApproveBody(t, 1), "")
 	assertStatus(t, rec, http.StatusConflict)
 	assertE2fRefusalProblem(t, rec.Body.Bytes(), http.StatusConflict,
 		bankConfirmationPtr, reasonBankConfirmationRequired)

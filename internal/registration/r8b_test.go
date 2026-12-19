@@ -26,7 +26,7 @@ func completeIndividualProfile(t *testing.T, s *testServer, profile map[string]a
 	t.Helper()
 	draft := createDraft(t, s, tokenOwner, "individual", "full", profile)
 	assertStatus(t, submitDraft(t, s, tokenOwner, draft.Reference, 1, ""), http.StatusOK)
-	rec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), approveBody(t, 1), "")
+	rec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), reviewApproveBody(t, 1), "")
 	assertStatus(t, rec, http.StatusOK)
 	approved := decodeApp(t, rec)
 	if approved.State != StateCompleted || approved.Party == "" || approved.Taxpayer == nil {
@@ -77,6 +77,7 @@ func readSegmentationRecord(t *testing.T, s *testServer, token, tin string, revi
 func TestR8bApprovedTurnoverChangeKeepsBothRevisionsExplainable(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
+	e2mForceReview(s)
 	approved := completeIndividualProfile(t, s, microInformalProfile())
 	tin := approved.Taxpayer.TIN
 
@@ -98,7 +99,7 @@ func TestR8bApprovedTurnoverChangeKeepsBothRevisionsExplainable(t *testing.T) {
 	amended["annual_turnover"] = "10000000.00"
 	amendment := createDraft(t, s, tokenOwner, "individual", "profile_amendment", amended)
 	assertStatus(t, submitDraft(t, s, tokenOwner, amendment.Reference, 1, ""), http.StatusOK)
-	approveRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), approveBody(t, 1), "")
+	approveRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), reviewApproveBody(t, 1), "")
 	assertStatus(t, approveRec, http.StatusOK)
 
 	after := readSegmentationView(t, s, tokenMakerA, tin)
@@ -150,6 +151,7 @@ func TestR8bApprovedTurnoverChangeKeepsBothRevisionsExplainable(t *testing.T) {
 func TestR8bUnapprovedEditDoesNotChangeCurrentGroup(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
+	e2mForceReview(s)
 	approved := completeIndividualProfile(t, s, microInformalProfile())
 	tin := approved.Taxpayer.TIN
 
@@ -241,7 +243,7 @@ func TestR8bSegmentationFailureRollsBackCompletion(t *testing.T) {
 	}
 	draft := createDraft(t, s, tokenOwner, "individual", "full", microInformalProfile())
 	assertStatus(t, submitDraft(t, s, tokenOwner, draft.Reference, 1, ""), http.StatusOK)
-	rec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), approveBody(t, 1), "")
+	rec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), reviewApproveBody(t, 1), "")
 	assertStatus(t, rec, http.StatusInternalServerError)
 	if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, draft.Reference); got != StateSubmitted {
 		t.Fatalf("application state after failed completion = %q, want submitted", got)
@@ -321,13 +323,14 @@ func TestR8bScopedStaffReadsProtectedExplanation(t *testing.T) {
 func TestR8bNonEconomicAmendmentKeepsDecisionUntilEconomicChange(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
+	e2mForceReview(s)
 	approved := completeIndividualProfile(t, s, microInformalProfile())
 	tin := approved.Taxpayer.TIN
 
 	addressChanged := withAddress(microInformalProfile(), "9 New Lane")
 	addressAmendment := createDraft(t, s, tokenOwner, "individual", "profile_amendment", addressChanged)
 	assertStatus(t, submitDraft(t, s, tokenOwner, addressAmendment.Reference, 1, ""), http.StatusOK)
-	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(addressAmendment.Reference), approveBody(t, 1), ""), http.StatusOK)
+	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(addressAmendment.Reference), reviewApproveBody(t, 1), ""), http.StatusOK)
 
 	afterAddress := readSegmentationView(t, s, tokenAuditorA, tin)
 	if afterAddress.ProfileRevision != 2 || afterAddress.Current.ProfileRevision != 1 ||
@@ -343,7 +346,7 @@ func TestR8bNonEconomicAmendmentKeepsDecisionUntilEconomicChange(t *testing.T) {
 	economicallyChanged["annual_turnover"] = "100000.00"
 	economyAmendment := createDraft(t, s, tokenOwner, "individual", "profile_amendment", economicallyChanged)
 	assertStatus(t, submitDraft(t, s, tokenOwner, economyAmendment.Reference, 1, ""), http.StatusOK)
-	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(economyAmendment.Reference), approveBody(t, 1), ""), http.StatusOK)
+	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(economyAmendment.Reference), reviewApproveBody(t, 1), ""), http.StatusOK)
 
 	afterEconomy := readSegmentationView(t, s, tokenAuditorA, tin)
 	if afterEconomy.ProfileRevision != 3 || afterEconomy.Current.ProfileRevision != 3 ||

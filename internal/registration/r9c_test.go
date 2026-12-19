@@ -199,6 +199,7 @@ func TestR9cConfirmedDeathCancelsPendingWorkClosesTypesAndArchivesIndividual(t *
 	assertStatus(t, pendingStatus, http.StatusOK)
 	pendingStatusReq := decodeTypeStatusRequest(t, pendingStatus)
 
+	e2mForceReview(s)
 	draftAmendment := createAmendment(t, s, withAddress(individualWith("000000311", "Faye", "Fern"), "2 Estate Road"))
 	submittedAmendment := createAmendment(t, s, withAddress(individualWith("000000311", "Faye", "Fern"), "3 Estate Road"))
 	assertStatus(t, submitDraft(t, s, tokenOwner, submittedAmendment.Reference, 1, ""), http.StatusOK)
@@ -616,6 +617,7 @@ func TestR9cRollbackClosure(t *testing.T) {
 			tin := app.Taxpayer.TIN
 			today := fixedInstant.Format("2006-01-02")
 			active := activateTypes(t, s, tin, today, "vat")
+			e2mForceReview(s)
 			amendment := createAmendment(t, s, withAddress(individualWith("000000361", "Mia", "Moss"), "2 Rollback Road"))
 			assertStatus(t, submitDraft(t, s, tokenOwner, amendment.Reference, 1, ""), http.StatusOK)
 			propose := s.request(t, tokenMakerA, http.MethodPost, taxpayerStatusRequestsPath(tin),

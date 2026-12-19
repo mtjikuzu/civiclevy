@@ -4040,6 +4040,11 @@ components:
         bank_details_changed: { type: boolean }
         refunds_held: { type: integer, minimum: 0 }
         routed_at: { type: string, format: date-time }
+        clearance_source: { type: string, enum: ["", automated_match, independent_review] }
+        cleared_at: { type: [string, "null"], format: date-time }
+        cleared_by: { type: string }
+        reviewer: { type: string }
+        review_evidence_references: { type: array, items: { type: string } }
     ChangeSetReview:
       type: object
       required: [request, change_set, from_revision, to_revision, changes]
@@ -4527,6 +4532,8 @@ components:
         reason: { type: string, maxLength: 500 }
         bank_confirmation_reference: { type: string, maxLength: 32, description: Valid bank confirmation letter reference required to clear a shared bank reference. }
         effective_date: { type: string, format: date, description: Optional effective date for an approved profile revision; defaults to the approval day. }
+        evidence_references: { type: array, items: { type: string }, description: Documentary evidence references supplied by an independent reviewer to clear a pending Tier 2 change after a non-definitive automated check. }
+        evidence_reference: { type: string, description: Single documentary evidence reference supplied by an independent reviewer for a Tier 2 review. }
     TypeApproveRequest:
       type: object
       additionalProperties: false
@@ -4535,6 +4542,8 @@ components:
         reason: { type: string, maxLength: 500 }
         bank_confirmation_reference: { type: string, maxLength: 32, description: Valid bank confirmation letter reference required to clear a shared bank reference. }
         effective_date: { type: string, format: date, description: Optional effective date for an approved profile revision; defaults to the approval day. }
+        evidence_references: { type: array, items: { type: string }, description: Documentary evidence references supplied by an independent reviewer to clear a pending Tier 2 change after a non-definitive automated check. }
+        evidence_reference: { type: string, description: Single documentary evidence reference supplied by an independent reviewer for a Tier 2 review. }
     TypeReasonRequest:
       type: object
       required: [reason]

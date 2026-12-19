@@ -79,6 +79,7 @@ func TestR8bSegmentationReadErrorBranches(t *testing.T) {
 func TestR8bAmendmentSegmentationErrorBranches(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
+	e2mForceReview(s)
 	ctx := t.Context()
 	completeIndividualProfile(t, s, microInformalProfile())
 
@@ -102,5 +103,5 @@ func TestR8bAmendmentSegmentationErrorBranches(t *testing.T) {
 	execR7bSQL(t, s, `CREATE TRIGGER fail_r8b_amendment_segmentation BEFORE INSERT ON segmentation_decision
 	FOR EACH ROW EXECUTE FUNCTION fail_r8b_amendment_segmentation()`)
 	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost,
-		approvePath(amendment.Reference), approveBody(t, 1), ""), http.StatusInternalServerError)
+		approvePath(amendment.Reference), reviewApproveBody(t, 1), ""), http.StatusInternalServerError)
 }

@@ -181,16 +181,26 @@ func (s *Service) planTierTwo(ctx context.Context, actor auth.Principal, request
 		Actor: actor.ID, Office: app.Office, RequestID: requestID,
 	})
 	plan.registryOutcome = reply.outcome
-	switch reply.outcome {
-	case CheckOutcomePassed:
-		return plan, nil
-	case CheckOutcomeFailed:
-		return tierRoutePlan{}, refuse(app.Reference, app.Office,
-			domain.NewError(domain.CodeInvalid, "registry check failed"))
-	default:
-		plan.registryHold = true
+	if reply.outcome == CheckOutcomePassed {
 		return plan, nil
 	}
+	// Failed, inconclusive, errored, unknown and non-definitive results never
+	// auto-apply. They stay pending and route the change to independent review;
+	// an inconclusive provider result remains on hold until review clears it.
+	plan.registryHold = reply.outcome != CheckOutcomeFailed
+	return plan, nil
+}
+
+func tierTwoAutomatedMatch(route TierRouting) bool {
+	if route.Tier != countrypack.ChangeTierMedium || route.RegistryCheckOutcome != CheckOutcomePassed {
+		return false
+	}
+	for _, tier := range route.FieldTiers {
+		if tier > countrypack.ChangeTierMedium {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Service) planTierThree(ctx context.Context, actor auth.Principal, app Application,
@@ -208,7 +218,7 @@ func (s *Service) planTierThree(ctx context.Context, actor auth.Principal, app A
 		evidence := normalizeEvidenceReferences(req.EvidenceReferences)
 		if len(evidence) == 0 {
 			return tierRoutePlan{}, refuse(app.Reference, app.Office, validationError(issueList{{
-				Pointer: "/evidence_references", Reason: reasonInvalidValue, Detail: "evidence references must not be blank",
+				Pointer: evidenceReferencesPointer, Reason: reasonInvalidValue, Detail: blankReviewEvidenceDetail,
 			}}))
 		}
 		plan.evidenceReferences = evidence
@@ -290,7 +300,7 @@ func (s *Service) holdPendingRefunds(ctx context.Context, tx pgx.Tx, partyRef st
 }
 
 func (s *Service) enforceAmendmentTierGate(ctx context.Context, tx pgx.Tx, app Application,
-	actor domain.PrincipalID, now time.Time) (TierRouting, error) {
+	completion completionContext) (TierRouting, error) {
 	route, found, err := loadTierRoute(ctx, tx, app.Reference, app.Revision)
 	if err != nil {
 		return TierRouting{}, err
@@ -319,23 +329,20 @@ func (s *Service) enforceAmendmentTierGate(ctx context.Context, tx pgx.Tx, app A
 		return TierRouting{}, refuse(app.Reference, app.Office,
 			domain.NewError(domain.CodeConflict, "amendment tier route does not match current changes"))
 	}
-	if err := s.enforceTierRequirements(ctx, tx, app, actor, route, now); err != nil {
-		return TierRouting{}, err
-	}
-	return route, nil
+	return s.enforceTierRequirements(ctx, tx, app, completion.actor, route, completion, completion.now)
 }
 
 func (s *Service) enforceTierRequirements(ctx context.Context, tx pgx.Tx, app Application,
-	actor domain.PrincipalID, route TierRouting, now time.Time) error {
+	actor domain.PrincipalID, route TierRouting, completion completionContext, now time.Time) (TierRouting, error) {
 	switch route.Tier {
 	case 1:
-		return enforceTierOneRequirements(app, route)
+		return route, enforceTierOneRequirements(app, route)
 	case 2:
-		return s.enforceTierTwoRequirements(ctx, tx, app, actor, route)
+		return s.enforceTierTwoRequirements(ctx, tx, app, actor, route, completion, now)
 	case 3:
-		return s.enforceTierThreeRequirements(ctx, tx, app, actor, route, now)
+		return route, s.enforceTierThreeRequirements(ctx, tx, app, actor, route, now)
 	default:
-		return nil
+		return route, nil
 	}
 }
 
@@ -348,12 +355,64 @@ func enforceTierOneRequirements(app Application, route TierRouting) error {
 }
 
 func (s *Service) enforceTierTwoRequirements(ctx context.Context, tx pgx.Tx, app Application,
-	actor domain.PrincipalID, route TierRouting) error {
-	if route.RegistryCheckOutcome != CheckOutcomePassed {
-		return refuse(app.Reference, app.Office,
-			domain.NewError(domain.CodeConflict, "tier 2 requires a passed registry check"))
+	actor domain.PrincipalID, route TierRouting, completion completionContext, now time.Time) (TierRouting, error) {
+	if route.ClearanceSource != "" {
+		return route, refuse(app.Reference, app.Office,
+			domain.NewError(domain.CodeConflict, "tier 2 change has already been cleared"))
 	}
-	return s.requireIndependentApproval(ctx, tx, app, actor)
+	switch completion.clearanceSource {
+	case ClearanceSourceAutomatedMatch:
+		if !tierTwoAutomatedMatch(route) {
+			return route, refuse(app.Reference, app.Office,
+				domain.NewError(domain.CodeConflict, "tier 2 automated match cannot clear a higher-tier change set"))
+		}
+		cleared, err := markTierRouteCleared(ctx, tx, app, ClearanceSourceAutomatedMatch,
+			string(automatedMatchActor), "", nil, now)
+		if err != nil {
+			return route, err
+		}
+		if !cleared {
+			return route, refuse(app.Reference, app.Office, ErrStateConflict)
+		}
+		route.ClearanceSource = ClearanceSourceAutomatedMatch
+		route.ClearedBy = string(automatedMatchActor)
+		route.ClearedAt = &now
+		return route, nil
+	case ClearanceSourceIndependentReview:
+		if err := s.requireIndependentApproval(ctx, tx, app, actor); err != nil {
+			return route, err
+		}
+		if completion.reviewer == "" || len(completion.reviewEvidence) == 0 {
+			return route, refuse(app.Reference, app.Office, validationError(issueList{{
+				Pointer: evidenceReferencesPointer, Reason: reasonMissing,
+				Detail: missingReviewEvidenceDetail,
+			}}))
+		}
+		cleared, err := markTierRouteCleared(ctx, tx, app, ClearanceSourceIndependentReview,
+			completion.reviewer, completion.reviewer, completion.reviewEvidence, now)
+		if err != nil {
+			return route, err
+		}
+		if !cleared {
+			return route, refuse(app.Reference, app.Office, ErrStateConflict)
+		}
+		route.ClearanceSource = ClearanceSourceIndependentReview
+		route.ClearedBy = completion.reviewer
+		route.Reviewer = completion.reviewer
+		route.ReviewEvidence = append([]string(nil), completion.reviewEvidence...)
+		route.EvidenceReferences = append([]string(nil), completion.reviewEvidence...)
+		route.ClearedAt = &now
+		return route, nil
+	default:
+		if route.RegistryCheckOutcome == CheckOutcomePassed {
+			if err := s.requireIndependentApproval(ctx, tx, app, actor); err != nil {
+				return route, err
+			}
+			return route, nil
+		}
+		return route, refuse(app.Reference, app.Office,
+			domain.NewError(domain.CodeConflict, "tier 2 change requires independent review with documentary evidence"))
+	}
 }
 
 func (s *Service) enforceTierThreeRequirements(ctx context.Context, tx pgx.Tx, app Application,
@@ -397,6 +456,93 @@ func (s *Service) requireIndependentApproval(ctx context.Context, tx pgx.Tx, app
 func (s *Service) autoCommitTierOne(ctx context.Context, tx pgx.Tx, actor auth.Principal,
 	requestID string, app Application, now time.Time, storedState string) (result, error) {
 	return s.completeAmendmentFromState(ctx, tx, app, actor.ID, "verified one-time code", now, requestID, storedState)
+}
+
+func (s *Service) maybeAutoClearTierTwo(ctx context.Context, tx pgx.Tx, _ auth.Principal,
+	requestID string, res result, now time.Time, storedState string) (result, error) {
+	if len(res.app.Holds) > 0 {
+		return res, nil
+	}
+	route, found, err := loadTierRoute(ctx, tx, res.app.Reference, res.app.Revision)
+	if err != nil {
+		return result{}, err
+	}
+	if !found || !tierTwoAutomatedMatch(route) || route.ClearanceSource != "" {
+		return res, nil
+	}
+	return s.completeAmendmentWithConfirmation(ctx, tx, res.app, completionContext{
+		actor:           automatedMatchActor,
+		reason:          actionCheckPassed,
+		now:             now,
+		requestID:       requestID,
+		storedState:     storedState,
+		clearanceSource: ClearanceSourceAutomatedMatch,
+	})
+}
+
+func parseTierTwoReviewEvidence(req ApproveRequest) ([]string, error) {
+	raw := make([]string, 0, len(req.EvidenceReferences)+1)
+	raw = append(raw, req.EvidenceReferences...)
+	if strings.TrimSpace(req.EvidenceReference) != "" {
+		raw = append(raw, req.EvidenceReference)
+	}
+	if len(raw) == 0 {
+		return nil, validationError(issueList{{
+			Pointer: evidenceReferencesPointer, Reason: reasonMissing,
+			Detail: missingReviewEvidenceDetail,
+		}})
+	}
+	for _, value := range raw {
+		if strings.TrimSpace(value) == "" {
+			return nil, validationError(issueList{{
+				Pointer: evidenceReferencesPointer, Reason: "blank",
+				Detail: blankReviewEvidenceDetail,
+			}})
+		}
+	}
+	evidence := normalizeEvidenceReferences(raw)
+	if len(evidence) == 0 {
+		return nil, validationError(issueList{{
+			Pointer: evidenceReferencesPointer, Reason: reasonMissing,
+			Detail: missingReviewEvidenceDetail,
+		}})
+	}
+	return evidence, nil
+}
+
+func tierClearanceMetadata(app Application, route TierRouting, completion completionContext) map[string]any {
+	if completion.clearanceSource == "" {
+		return nil
+	}
+	metadata := map[string]any{
+		"application":            app.Reference,
+		"application_revision":   app.Revision,
+		"tier":                   route.Tier,
+		"clearing_source":        completion.clearanceSource,
+		"registry_check_outcome": route.RegistryCheckOutcome,
+	}
+	if completion.reviewer != "" {
+		metadata["reviewer"] = completion.reviewer
+	}
+	if len(completion.reviewEvidence) > 0 {
+		metadata["evidence_references"] = completion.reviewEvidence
+	}
+	return metadata
+}
+
+func (s *Service) writeTierClearanceHistory(ctx context.Context, tx pgx.Tx, app Application,
+	route TierRouting, completion completionContext) error {
+	if completion.clearanceSource == "" {
+		return nil
+	}
+	metadata := tierClearanceMetadata(app, route, completion)
+	channel := channelStaff
+	if completion.clearanceSource == ClearanceSourceAutomatedMatch {
+		channel = channelService
+	}
+	return s.writeHistoryMetadata(ctx, tx, app.Reference, app.Revision, ActionTierCleared,
+		completion.actor, app.Office, "", "", []string{"clearance_source"}, completion.reason,
+		purposeDecision, channel, completion.requestID, metadata)
 }
 
 func (s *Service) dispatchTierOneContactAlerts(ctx context.Context, tx pgx.Tx, app Application,

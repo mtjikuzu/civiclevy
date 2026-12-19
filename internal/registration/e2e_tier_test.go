@@ -156,9 +156,17 @@ func TestE2eCase2Tier2AddressChangeInconclusiveCheckHoldsOldAddress(t *testing.T
 	if got := scalarInt(t, s.store, `SELECT count(*) FROM party_profile_version WHERE party = $1`, approved.Party); got != 1 {
 		t.Fatalf("effective profile versions while pending = %d, want 1", got)
 	}
-	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), approveBody(t, 1), ""), http.StatusConflict)
+	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), approveBody(t, 1), ""), http.StatusUnprocessableEntity)
 	if got := effectiveFirstLine(t, s, approved.Party); got != "1 Main St" {
-		t.Fatalf("effective address after refused held approval = %q", got)
+		t.Fatalf("effective address after refused missing-evidence approval = %q", got)
+	}
+	approveRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference),
+		reviewApproveBody(t, 1), "")
+	assertStatus(t, approveRec, http.StatusOK)
+	if got := scalarString(t, s.store,
+		`SELECT profile->'addresses'->0->>'first_line'
+		 FROM party_profile_version WHERE party = $1 AND revision = 2`, approved.Party); got != "2 Pending Road" {
+		t.Fatalf("effective address after independent review = %q, want 2 Pending Road", got)
 	}
 }
 
@@ -339,18 +347,19 @@ func assertMixedTierSubmission(t *testing.T, s *testServer) {
 
 func TestE2eCase5TierGateCannotBeBypassed(t *testing.T) {
 	t.Parallel()
-	t.Run("tier 2 route without passed registry check refuses commit", func(t *testing.T) {
+	t.Run("tier 2 route missing refuses commit", func(t *testing.T) {
 		t.Parallel()
 		s := newTestServer(t)
 		approved := approveIndividual(t, s)
+		e2mForceReview(s)
 		amendment := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "2 Bypass Road"))
 		assertStatus(t, submitDraft(t, s, tokenOwner, amendment.Reference, 1, ""), http.StatusOK)
 		if _, err := s.store.Exec(t.Context(),
-			`UPDATE amendment_tier_route SET registry_check_outcome = '' WHERE application = $1`,
+			`DELETE FROM amendment_tier_route WHERE application = $1`,
 			amendment.Reference); err != nil {
 			t.Fatalf("tamper tier route: %v", err)
 		}
-		assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), approveBody(t, 1), ""), http.StatusConflict)
+		assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), reviewApproveBody(t, 1), ""), http.StatusConflict)
 		if got := effectiveFirstLine(t, s, approved.Party); got != "1 Main St" {
 			t.Fatalf("effective address after bypass attempt = %q", got)
 		}
@@ -363,6 +372,7 @@ func TestE2eCase5TierGateCannotBeBypassed(t *testing.T) {
 		t.Parallel()
 		s := newTestServer(t)
 		approved := approveIndividual(t, s)
+		e2mForceReview(s)
 		allowNewBankToken(t, s)
 		amendment := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "2 Recomputed Road"))
 		assertStatus(t, submitDraft(t, s, tokenOwner, amendment.Reference, 1, ""), http.StatusOK)
@@ -372,7 +382,7 @@ func TestE2eCase5TierGateCannotBeBypassed(t *testing.T) {
 			 WHERE application = $1 AND revision = 1`, amendment.Reference, e2eNewBankToken); err != nil {
 			t.Fatalf("tamper profile change: %v", err)
 		}
-		assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), approveBody(t, 1), ""), http.StatusConflict)
+		assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), reviewApproveBody(t, 1), ""), http.StatusConflict)
 		if got := effectiveFirstLine(t, s, approved.Party); got != "1 Main St" {
 			t.Fatalf("effective address after recompute bypass = %q", got)
 		}
@@ -434,15 +444,23 @@ func runE2eFailedRegistry(t *testing.T) {
 	s.svc.simulations[registryProvider] = simulation{match: func(map[string]string) bool { return false }}
 	amendment := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "2 Failed Registry Road"))
 	rec := submitDraft(t, s, tokenOwner, amendment.Reference, 1, "")
-	assertStatus(t, rec, http.StatusUnprocessableEntity)
-	if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, amendment.Reference); got != StateDraft {
-		t.Fatalf("state after failed registry check = %q, want draft", got)
+	assertStatus(t, rec, http.StatusOK)
+	if got := decodeApp(t, rec).State; got != StateSubmitted {
+		t.Fatalf("state after failed registry check = %q, want submitted", got)
 	}
 	if got := effectiveFirstLine(t, s, approved.Party); got != "1 Main St" {
 		t.Fatalf("effective address after failed registry check = %q", got)
 	}
 	if got := scalarInt(t, s.store, `SELECT count(*) FROM party_profile_version WHERE party = $1`, approved.Party); got != 1 {
 		t.Fatalf("profile versions after failed registry check = %d, want 1", got)
+	}
+	approveRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference),
+		reviewApproveBody(t, 1), "")
+	assertStatus(t, approveRec, http.StatusOK)
+	if got := scalarString(t, s.store,
+		`SELECT profile->'addresses'->0->>'first_line'
+		 FROM party_profile_version WHERE party = $1 AND revision = 2`, approved.Party); got != "2 Failed Registry Road" {
+		t.Fatalf("effective address after independent review = %q", got)
 	}
 }
 
@@ -538,6 +556,7 @@ func runE2eApprovalRejected(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
 	approved := approveIndividual(t, s)
+	e2mForceReview(s)
 	amendment := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "2 Rejected Road"))
 	assertStatus(t, submitDraft(t, s, tokenOwner, amendment.Reference, 1, ""), http.StatusOK)
 	rec := s.request(t, tokenCheckerA, http.MethodPost, rejectPath(amendment.Reference), actionBody(t, 1, "not accepted"), "")
@@ -545,7 +564,7 @@ func runE2eApprovalRejected(t *testing.T) {
 	if got := decodeApp(t, rec).State; got != StateRejected {
 		t.Fatalf("rejected state = %q, want rejected", got)
 	}
-	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), approveBody(t, 1), ""), http.StatusConflict)
+	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), reviewApproveBody(t, 1), ""), http.StatusConflict)
 	if got := effectiveFirstLine(t, s, approved.Party); got != "1 Main St" {
 		t.Fatalf("effective address after rejection = %q", got)
 	}

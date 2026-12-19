@@ -16,7 +16,7 @@ func e2iApproveIndividual(t *testing.T, s *testServer, number, given, family str
 	draft := createDraft(t, s, tokenOwner, "individual", "full",
 		withAddress(individualWith(number, given, family), "1 Main St"))
 	assertStatus(t, submitDraft(t, s, tokenOwner, draft.Reference, 1, ""), http.StatusOK)
-	rec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), approveBody(t, 1), "")
+	rec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), reviewApproveBody(t, 1), "")
 	assertStatus(t, rec, http.StatusOK)
 	return decodeApp(t, rec)
 }
@@ -114,7 +114,7 @@ func TestE2iPostalAddressConfirm(t *testing.T) {
 			}
 			draft := createDraft(t, s, tokenOwner, "individual", "full", base)
 			assertStatus(t, submitDraft(t, s, tokenOwner, draft.Reference, 1, ""), http.StatusOK)
-			approveRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), approveBody(t, 1), "")
+			approveRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), reviewApproveBody(t, 1), "")
 			assertStatus(t, approveRec, http.StatusOK)
 			approved := decodeApp(t, approveRec)
 			proposed := withAddress(individualWith("000000001", "Ada", "Lovelace"), "1 Main St")
@@ -161,7 +161,7 @@ func TestE2iCase2NameAndYearEnd(t *testing.T) {
 			t.Fatalf("effective name after incomplete submission = %q %q", given, family)
 		}
 		assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(incomplete.Reference),
-			approveBody(t, 1), ""), http.StatusConflict)
+			reviewApproveBody(t, 1), ""), http.StatusConflict)
 		if given, family := e2iEffectiveName(t, s, approved.Party, 1); given != "Grace" || family != "Hopper" {
 			t.Fatalf("effective name after refused approval = %q %q", given, family)
 		}
@@ -195,7 +195,7 @@ func TestE2iCase2NameAndYearEnd(t *testing.T) {
 			t.Fatalf("effective year end after incomplete submission = %q", got)
 		}
 		assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(incomplete.Reference),
-			approveBody(t, 1), ""), http.StatusConflict)
+			reviewApproveBody(t, 1), ""), http.StatusConflict)
 		if got := e2iEffectiveYearEnd(t, s, approved.Party, 1); got != "02-28" {
 			t.Fatalf("effective year end after refused approval = %q", got)
 		}
@@ -228,7 +228,7 @@ func e2iRejectAndAssert(t *testing.T, s *testServer, reference string) {
 
 func e2iApproveComplete(t *testing.T, s *testServer, partyRef, reference string) {
 	t.Helper()
-	rec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(reference), approveBody(t, 1), "")
+	rec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(reference), reviewApproveBody(t, 1), "")
 	assertStatus(t, rec, http.StatusOK)
 	if got := decodeApp(t, rec).State; got != StateCompleted {
 		t.Fatalf("approved state = %q, want completed", got)
@@ -271,7 +271,7 @@ func TestE2iTier3MissingProof(t *testing.T) {
 				rec := s.request(t, tokenOwner, http.MethodPost, submitPath(reference), mustJSON(t, body), "")
 				assertStatus(t, rec, http.StatusOK)
 				assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(reference),
-					approveBody(t, 1), ""), http.StatusConflict)
+					reviewApproveBody(t, 1), ""), http.StatusConflict)
 				if got := scalarInt(t, s.store, `SELECT count(*) FROM party_profile_version WHERE party = $1`, partyRef); got != 1 {
 					t.Fatalf("profile versions after incomplete tier 3 = %d, want 1", got)
 				}
@@ -321,6 +321,7 @@ func TestE2iCompleteTier3Waits(t *testing.T) {
 func TestE2iContributorBlocked(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
+	e2mForceReview(s)
 	approved := approveIndividual(t, s)
 	proposed := withAddress(individualWith("000000001", "Ada", "Lovelace"), "2 Contributor Road")
 	body := mustJSON(t, map[string]any{
@@ -342,11 +343,11 @@ func TestE2iContributorBlocked(t *testing.T) {
 		t.Fatalf("contributor amendment state = %q, want submitted", got)
 	}
 	assertStatus(t, s.request(t, tokenMakerCheckerA, http.MethodPost, approvePath(draft.Reference),
-		approveBody(t, 1), ""), http.StatusForbidden)
+		reviewApproveBody(t, 1), ""), http.StatusForbidden)
 	if got := effectiveFirstLine(t, s, approved.Party); got != "1 Main St" {
 		t.Fatalf("contributor approval changed address: %q", got)
 	}
-	rec = s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), approveBody(t, 1), "")
+	rec = s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), reviewApproveBody(t, 1), "")
 	assertStatus(t, rec, http.StatusOK)
 	if got := scalarString(t, s.store,
 		`SELECT profile->'addresses'->0->>'first_line'
