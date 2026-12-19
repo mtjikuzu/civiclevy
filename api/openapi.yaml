@@ -4360,6 +4360,7 @@ components:
         declared_net_assets: { type: string, pattern: '^[0-9]{1,14}(\.[0-9]{1,2})?$' }
         informal_activity: { type: boolean }
         bank_reference: { type: string, description: 12-character alphanumeric bank token. }
+        lei: { type: string, description: Optional 20-character ISO 17442 Legal Entity Identifier. }
         financial_year_end: { type: string, description: Recurring financial year end as MM-DD; a YYYY-MM-DD value is accepted and normalised to MM-DD. }
         subtype: { type: string, description: Pack-configured taxpayer subtype code for the party kind. }
         trustee: { type: string, maxLength: 160, description: Trustee name for a trust subtype. }
@@ -4397,6 +4398,7 @@ components:
         declared_net_assets: { type: string }
         informal_activity: { type: boolean }
         bank_reference: { type: string }
+        lei: { type: string }
         financial_year_end: { type: string, description: Recurring financial year end as MM-DD; a YYYY-MM-DD value is accepted and normalised to MM-DD. }
         subtype: { type: string, description: Pack-configured taxpayer subtype code for the party kind. }
         trustee: { type: string, maxLength: 160, description: Trustee name for a trust subtype. }

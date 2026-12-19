@@ -49,6 +49,8 @@ const (
 	CriterionNameEqual        = "name_equal"
 	CriterionNameSingleEdit   = "name_single_edit"
 	CriterionPriorRejection   = "prior_rejection"
+	CriterionBankReference    = "bank_reference_equal"
+	CriterionLEI              = "lei_equal"
 	WarningIncompleteIdentity = "incomplete_identity"
 )
 
@@ -76,14 +78,16 @@ var ErrIncompleteIdentity = domain.NewError(domain.CodeInvalid, "identity key is
 // document kind and number (or kind, issuer and company number for an
 // organisation).
 type Subject struct {
-	Kind         string `json:"kind,omitempty"`
-	Issuer       string `json:"issuer,omitempty"`
-	DocumentKind string `json:"document_kind,omitempty"`
-	Number       string `json:"number,omitempty"`
-	OfficialName string `json:"official_name,omitempty"`
-	TradingName  string `json:"trading_name,omitempty"`
-	BirthDate    string `json:"birth_date,omitempty"`
-	Locality     string `json:"locality,omitempty"`
+	Kind          string `json:"kind,omitempty"`
+	Issuer        string `json:"issuer,omitempty"`
+	DocumentKind  string `json:"document_kind,omitempty"`
+	Number        string `json:"number,omitempty"`
+	OfficialName  string `json:"official_name,omitempty"`
+	TradingName   string `json:"trading_name,omitempty"`
+	BirthDate     string `json:"birth_date,omitempty"`
+	Locality      string `json:"locality,omitempty"`
+	BankReference string `json:"bank_reference,omitempty"`
+	LEI           string `json:"lei,omitempty"`
 }
 
 // Names carries the official name and optional alias used by the name rule.
@@ -184,14 +188,15 @@ type CheckCommand struct {
 
 // ScreeningCommand evaluates and persists review candidates for one revision.
 type ScreeningCommand struct {
-	Application  string
-	Revision     int
-	Lineage      string
-	ExcludeParty string
-	Subject      Subject
-	Actor        domain.PrincipalID
-	Office       string
-	RequestID    string
+	Application     string
+	Revision        int
+	Lineage         string
+	ExcludeParty    string
+	SkipProfileKeys bool
+	Subject         Subject
+	Actor           domain.PrincipalID
+	Office          string
+	RequestID       string
 }
 
 // Screening is the candidate list persisted for an application revision.
@@ -217,14 +222,15 @@ type ResolveCommand struct {
 // ApprovalCommand asks whether a revision may be approved. It reruns exact
 // rechecking and candidate screening in the caller's transaction.
 type ApprovalCommand struct {
-	Application  string
-	Revision     int
-	Lineage      string
-	ExcludeParty string
-	Subject      Subject
-	Actor        domain.PrincipalID
-	Office       string
-	RequestID    string
+	Application     string
+	Revision        int
+	Lineage         string
+	ExcludeParty    string
+	SkipProfileKeys bool
+	Subject         Subject
+	Actor           domain.PrincipalID
+	Office          string
+	RequestID       string
 }
 
 // ApprovalCheck is the result of the final approval gate.
@@ -454,6 +460,26 @@ func oneInsertion(shorter, longer []rune) bool {
 		longIndex++
 	}
 	return true
+}
+
+// NormalizeBankReference trims and normalises a bank reference token to the
+// canonical uppercase form used for exact duplicate screening.
+func NormalizeBankReference(s string) string {
+	return normalizeScreeningKey(s)
+}
+
+// NormalizeLEI trims and normalises a Legal Entity Identifier to the canonical
+// uppercase form used for exact duplicate screening.
+func NormalizeLEI(s string) string {
+	return normalizeScreeningKey(s)
+}
+
+func normalizeScreeningKey(s string) string {
+	normalized, err := normalizeIdentifier(strings.TrimSpace(s))
+	if err != nil {
+		return ""
+	}
+	return normalized
 }
 
 func corroboration(subject Subject, rec Reservation) []string {

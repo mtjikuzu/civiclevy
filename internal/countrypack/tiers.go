@@ -44,6 +44,7 @@ func DefaultProfileChangeTiers() ProfileChangeTiers {
 		},
 		Tier3: []string{
 			"/profile/bank_reference",
+			"/profile/lei",
 			"/profile/given_names",
 			"/profile/family_name",
 			"/profile/registered_name",

@@ -470,6 +470,13 @@ func (s *Service) screenInTx(ctx context.Context, tx pgx.Tx, cmd ScreeningComman
 	now := s.clock.Now().UTC()
 	office := officeOr(cmd.Office, fallbackOffice)
 	candidates := s.buildCandidates(cmd, key, records, office, now)
+	if !cmd.SkipProfileKeys {
+		keyCandidates, err := s.buildKeyCandidates(ctx, tx, cmd, office, now)
+		if err != nil {
+			return Screening{}, err
+		}
+		candidates = append(candidates, keyCandidates...)
+	}
 	inserted := 0
 	for _, candidate := range candidates {
 		added, insertErr := insertCandidate(ctx, tx, candidate)
@@ -532,6 +539,51 @@ func (s *Service) buildCandidates(cmd ScreeningCommand, key Key, records []Reser
 		})
 	}
 	return candidates
+}
+
+func (s *Service) buildKeyCandidates(ctx context.Context, db store.DBTX, cmd ScreeningCommand,
+	office string, now time.Time) ([]Candidate, error) {
+	out := make([]Candidate, 0)
+	bank := NormalizeBankReference(cmd.Subject.BankReference)
+	matches, err := listBankKeyMatches(ctx, db, bank, cmd.ExcludeParty)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, buildKeyCandidateList(cmd, matches, CriterionBankReference,
+		"bank reference equals candidate bank reference", s.pack.Edition, office, now)...)
+	lei := NormalizeLEI(cmd.Subject.LEI)
+	matches, err = listLEIKeyMatches(ctx, db, lei, cmd.ExcludeParty)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, buildKeyCandidateList(cmd, matches, CriterionLEI,
+		"lei equals candidate lei", s.pack.Edition, office, now)...)
+	return out, nil
+}
+
+func buildKeyCandidateList(cmd ScreeningCommand, matches []keyMatch, criterion, reason, packVersion, office string,
+	now time.Time) []Candidate {
+	out := make([]Candidate, 0, len(matches))
+	for _, match := range matches {
+		if match.Reference == "" || match.Application == cmd.Application {
+			continue
+		}
+		out = append(out, Candidate{
+			Application:          cmd.Application,
+			Revision:             cmd.Revision,
+			CandidateReference:   match.Reference,
+			CandidateKind:        match.State,
+			CandidateApplication: match.Application,
+			Criterion:            criterion,
+			Reason:               reason,
+			Corroboration:        []string{},
+			Office:               office,
+			Resolution:           ResolutionOpen,
+			PackVersion:          packVersion,
+			CreatedAt:            now,
+		})
+	}
+	return out
 }
 
 func (s *Service) candidateFor(key Key, subject Subject, rec Reservation) (string, string, bool) {

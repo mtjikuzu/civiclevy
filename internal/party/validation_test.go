@@ -188,6 +188,10 @@ func organisationValidationCases() []validationCase {
 			p["identity"] = map[string]any{"document_kind": "card", "issuing_country": "HOME", "document_number": "000000001"}
 		}, pointer: "/profile/identity", reason: "not_allowed"},
 		{name: "org activity false", kind: "organisation", mutate: func(p map[string]any) { p["economic_activity"] = false }, pointer: "/profile/economic_activity", reason: "must_be_true"},
+		{name: "org lei invalid char", kind: "organisation", mutate: func(p map[string]any) { p["lei"] = "BAD/LEI" }, pointer: "/profile/lei", reason: "invalid_format"},
+		{name: "org lei wrong length", kind: "organisation", mutate: func(p map[string]any) { p["lei"] = "ABC" }, pointer: "/profile/lei", reason: "invalid_format"},
+		{name: "org lei blank", kind: "organisation", mutate: func(p map[string]any) { p["lei"] = "  " }, pointer: "/profile/lei", reason: "blank"},
+		{name: "individual lei not allowed", mutate: func(p map[string]any) { p["lei"] = "5493001KJTIIGC8Y1R12" }, pointer: "/profile/lei", reason: "not_allowed"},
 	}
 }
 
@@ -367,6 +371,22 @@ func TestCompletenessNamesMissingFields(t *testing.T) {
 
 	if got := scalarInt(t, s.store, `SELECT count(*) FROM taxpayer`); got != 0 {
 		t.Fatalf("identity rows exist with count %d, want 0", got)
+	}
+}
+
+func TestLEINormalizationProducesCanonicalStoredValue(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	profile := validOrganisation()
+	profile["lei"] = " 5493001kjt-iigc 8y1r12 "
+	created := createDraft(t, s, tokenOwner, "organisation", "full", profile)
+	if created.Profile.LEI == nil || *created.Profile.LEI != "5493001KJTIIGC8Y1R12" {
+		t.Fatalf("normalized lei = %v", created.Profile.LEI)
+	}
+	if got := scalarString(t, s.store,
+		`SELECT profile->>'lei' FROM party_application_version WHERE application = $1 AND revision = 1`,
+		created.Reference); got != "5493001KJTIIGC8Y1R12" {
+		t.Fatalf("stored normalized lei = %q", got)
 	}
 }
 

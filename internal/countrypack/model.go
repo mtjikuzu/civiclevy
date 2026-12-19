@@ -79,6 +79,7 @@ type Identity struct {
 	EvidenceToken LengthSpec     `json:"evidenceToken"`
 	CompanyNumber FormatSpec     `json:"companyNumber"`
 	BankToken     FormatSpec     `json:"bankToken"`
+	LEI           FormatSpec     `json:"lei"`
 }
 
 // LegalForm is an allowed incorporation form with an optional ISO 20275
