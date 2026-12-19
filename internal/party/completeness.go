@@ -15,14 +15,39 @@ func CheckCompleteness(kind, purpose string, profile Profile, pack *countrypack.
 	validateProfile(kind, validationPurpose, &normalized, pack, today, &invalid)
 
 	missing := issueList{}
+	required := subtypeRequired(normalized, kind, pack)
 	switch kind {
 	case kindIndividual:
-		missingIndividual(&normalized, &missing)
+		missingIndividual(&normalized, required, &missing)
 	case kindOrganisation:
-		missingOrganisation(&normalized, &missing)
+		missingOrganisation(&normalized, required, &missing)
 	}
 	missingShared(&normalized, validationPurpose, pack, &missing)
 	return issueSlice(missing), issueSlice(invalid)
+}
+
+// subtypeRequired returns the configured required pointers for the profile's
+// declared subtype, or nil when no valid subtype applies.
+func subtypeRequired(p Profile, kind string, pack *countrypack.Pack) map[string]bool {
+	if p.Subtype == nil {
+		return nil
+	}
+	subtype, found := pack.FindSubtype(*p.Subtype)
+	if !found || subtype.Kind != kind {
+		return nil
+	}
+	required := make(map[string]bool, len(subtype.RequiredFields))
+	for _, pointer := range subtype.RequiredFields {
+		required[pointer] = true
+	}
+	return required
+}
+
+func requiresField(required map[string]bool, pointer string, fallback bool) bool {
+	if required == nil {
+		return fallback
+	}
+	return required[pointer]
 }
 
 func issueSlice(list issueList) []FieldIssue {
@@ -36,14 +61,14 @@ func addMissing(out *issueList, pointer, detail string) {
 	out.add(pointer, "missing", detail)
 }
 
-func missingIndividual(p *Profile, out *issueList) {
-	if missingText(p.GivenNames) {
+func missingIndividual(p *Profile, required map[string]bool, out *issueList) {
+	if requiresField(required, "/profile/given_names", true) && missingText(p.GivenNames) {
 		addMissing(out, "/profile/given_names", "given names are required")
 	}
-	if missingText(p.FamilyName) {
+	if requiresField(required, "/profile/family_name", true) && missingText(p.FamilyName) {
 		addMissing(out, "/profile/family_name", "family name is required")
 	}
-	if missingText(p.BirthDate) {
+	if requiresField(required, "/profile/birth_date", true) && missingText(p.BirthDate) {
 		addMissing(out, "/profile/birth_date", "birth date is required")
 	}
 	missingIdentity(p.Identity, out)
@@ -70,21 +95,38 @@ func missingIdentity(id *Identity, out *issueList) {
 	}
 }
 
-func missingOrganisation(p *Profile, out *issueList) {
-	if missingText(p.RegisteredName) {
+func missingOrganisation(p *Profile, required map[string]bool, out *issueList) {
+	if requiresField(required, "/profile/registered_name", true) && missingText(p.RegisteredName) {
 		addMissing(out, "/profile/registered_name", "official registered name is required")
 	}
-	if missingText(p.LegalForm) {
+	if requiresField(required, "/profile/legal_form", true) && missingText(p.LegalForm) {
 		addMissing(out, "/profile/legal_form", "legal form is required")
 	}
-	if missingText(p.IncorporationCountry) {
+	if requiresField(required, "/profile/incorporation_country", true) && missingText(p.IncorporationCountry) {
 		addMissing(out, "/profile/incorporation_country", "incorporation country is required")
 	}
-	if missingText(p.CompanyNumber) {
+	if requiresField(required, "/profile/company_number", true) && missingText(p.CompanyNumber) {
 		addMissing(out, "/profile/company_number", "company number is required")
 	}
-	if missingText(p.IncorporationDate) {
+	if requiresField(required, "/profile/incorporation_date", true) && missingText(p.IncorporationDate) {
 		addMissing(out, "/profile/incorporation_date", "incorporation date is required")
+	}
+	missingOrgOptional(p, required, out)
+}
+
+func missingOrgOptional(p *Profile, required map[string]bool, out *issueList) {
+	for _, item := range []struct {
+		pointer string
+		value   *string
+		detail  string
+	}{
+		{"/profile/financial_year_end", p.FinancialYearEnd, "financial year end is required"},
+		{"/profile/trustee", p.Trustee, "trustee is required"},
+		{"/profile/beneficiary", p.Beneficiary, "beneficiary is required"},
+	} {
+		if requiresField(required, item.pointer, false) && missingText(item.value) {
+			addMissing(out, item.pointer, item.detail)
+		}
 	}
 }
 

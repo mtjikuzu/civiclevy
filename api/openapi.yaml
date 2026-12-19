@@ -4274,6 +4274,9 @@ components:
         informal_activity: { type: boolean }
         bank_reference: { type: string, description: 12-character alphanumeric bank token. }
         financial_year_end: { type: string, description: Recurring financial year end as MM-DD; a YYYY-MM-DD value is accepted and normalised to MM-DD. }
+        subtype: { type: string, description: Pack-configured taxpayer subtype code for the party kind. }
+        trustee: { type: string, maxLength: 160, description: Trustee name for a trust subtype. }
+        beneficiary: { type: string, maxLength: 160, description: Beneficiary name for a trust subtype. }
         correspondence_preference: { type: string, maxLength: 40, description: Optional correspondence delivery preference. }
         postal_preference: { type: string, maxLength: 40, description: Optional postal delivery preference. }
     ProfileInput:
@@ -4308,6 +4311,9 @@ components:
         informal_activity: { type: boolean }
         bank_reference: { type: string }
         financial_year_end: { type: string, description: Recurring financial year end as MM-DD; a YYYY-MM-DD value is accepted and normalised to MM-DD. }
+        subtype: { type: string, description: Pack-configured taxpayer subtype code for the party kind. }
+        trustee: { type: string, maxLength: 160, description: Trustee name for a trust subtype. }
+        beneficiary: { type: string, maxLength: 160, description: Beneficiary name for a trust subtype. }
         correspondence_preference: { type: string, maxLength: 40, description: Optional correspondence delivery preference. }
         postal_preference: { type: string, maxLength: 40, description: Optional postal delivery preference. }
     TaxChoice:

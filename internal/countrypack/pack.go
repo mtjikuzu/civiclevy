@@ -34,6 +34,7 @@ type Pack struct {
 	Identity             Identity              `json:"identity"`
 	LegalForms           []LegalForm           `json:"legalForms"`
 	LegalFormTransitions []LegalFormTransition `json:"legalFormTransitions,omitempty"`
+	Subtypes             []Subtype             `json:"subtypes,omitempty"`
 	Sectors              []Sector              `json:"sectors"`
 
 	AddressFormats map[string]AddressFormat `json:"addressFormats"`
@@ -199,8 +200,8 @@ func (p *Pack) Public() PublicChoices {
 		ValidUntil:      p.ValidUntil,
 		DefaultLanguage: p.DefaultLanguage,
 		PartyKinds: []Choice{
-			{Code: "individual", Label: "Individual"},
-			{Code: "organisation", Label: "Organisation"},
+			{Code: PartyKindIndividual, Label: "Individual"},
+			{Code: PartyKindOrganisation, Label: "Organisation"},
 		},
 		ResidenceStatuses: []Choice{
 			{Code: "resident", Label: "Resident"},

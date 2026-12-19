@@ -11,6 +11,12 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
+const (
+	pointerResidenceStatus = "/profile/residence_status"
+	pointerSubtype         = "/profile/subtype"
+	pointerLegalForm       = "/profile/legal_form"
+)
+
 func checkText(s *string, pointer string, limit int, required bool, out *issueList) bool {
 	if s == nil {
 		return false
@@ -88,11 +94,11 @@ func validCalendarDate(s string) bool {
 }
 
 func validateResidence(p *Profile, pack *countrypack.Pack, out *issueList) {
-	statusOK := checkText(p.ResidenceStatus, "/profile/residence_status", 40, true, out)
+	statusOK := checkText(p.ResidenceStatus, pointerResidenceStatus, 40, true, out)
 	if statusOK {
 		status := *p.ResidenceStatus
 		if status != residenceResident && status != residenceNonResident {
-			out.add("/profile/residence_status", "unknown_code", "must be resident or non_resident")
+			out.add(pointerResidenceStatus, "unknown_code", "must be resident or non_resident")
 			statusOK = false
 		}
 	}
@@ -124,6 +130,46 @@ func validateIndividual(p *Profile, pack *countrypack.Pack, today string, out *i
 			out.add("/profile/nationality", "unknown_code", "must be a supported country code")
 		}
 	}
+}
+
+func validateSubtype(p *Profile, kind string, pack *countrypack.Pack, out *issueList) {
+	if p.Subtype == nil {
+		return
+	}
+	if !checkText(p.Subtype, pointerSubtype, 40, true, out) {
+		return
+	}
+	subtype, found := pack.FindSubtype(*p.Subtype)
+	if !found {
+		out.add(pointerSubtype, "unknown_code", "must be a supported subtype")
+		return
+	}
+	if subtype.Kind != kind {
+		out.add(pointerSubtype, "not_allowed", "subtype is not valid for this party kind")
+		return
+	}
+	if subtype.ResidenceStatus != "" && p.ResidenceStatus != nil && *p.ResidenceStatus != subtype.ResidenceStatus {
+		out.add(pointerResidenceStatus, "invalid_residence", "residence status does not match the subtype")
+	}
+	if subtype.LegalForm == "" {
+		return
+	}
+	if p.LegalForm == nil {
+		form := subtype.LegalForm
+		p.LegalForm = &form
+		return
+	}
+	if strings.TrimSpace(*p.LegalForm) != subtype.LegalForm {
+		out.add(pointerLegalForm, "not_allowed", "legal form does not match the subtype")
+	}
+}
+
+func validateTrustRoles(p *Profile, kind string, out *issueList) {
+	if kind != kindOrganisation {
+		return
+	}
+	validateOptionalText(p.Trustee, "/profile/trustee", 160, out)
+	validateOptionalText(p.Beneficiary, "/profile/beneficiary", 160, out)
 }
 
 func validateFinancialYearEnd(p *Profile, out *issueList) {
@@ -160,7 +206,7 @@ func validateOrganisation(p *Profile, pack *countrypack.Pack, today string, out 
 }
 
 func validateLegalForm(p *Profile, pack *countrypack.Pack, out *issueList) {
-	legalOK := checkText(p.LegalForm, "/profile/legal_form", 40, true, out)
+	legalOK := checkText(p.LegalForm, pointerLegalForm, 40, true, out)
 	countryOK := checkText(p.IncorporationCountry, "/profile/incorporation_country", 40, true, out)
 	if countryOK && !hasJurisdiction(pack, *p.IncorporationCountry) {
 		out.add("/profile/incorporation_country", "unknown_code", "must be a supported country code")
@@ -171,11 +217,11 @@ func validateLegalForm(p *Profile, pack *countrypack.Pack, out *issueList) {
 	}
 	form, found := findLegalForm(pack, *p.LegalForm)
 	if !found {
-		out.add("/profile/legal_form", "unknown_code", "must be a supported legal form")
+		out.add(pointerLegalForm, "unknown_code", "must be a supported legal form")
 		return
 	}
 	if countryOK && !containsString(form.Issuers, *p.IncorporationCountry) {
-		out.add("/profile/legal_form", "unsupported", "legal form is not allowed in the incorporation country")
+		out.add(pointerLegalForm, "unsupported", "legal form is not allowed in the incorporation country")
 	}
 }
 
