@@ -14,6 +14,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/party"
+	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
 type tierRoutePlan struct {
@@ -162,6 +163,39 @@ func (s *Service) planTierThree(ctx context.Context, actor auth.Principal, app A
 	return plan, nil
 }
 
+// isEmergencyContactChange reports whether app proposes only a Tier 1 phone
+// or email change. It does not check the pack option or verify the one-time
+// code; the normal Tier 1 route still performs OTP verification before any
+// commit.
+func (s *Service) isEmergencyContactChange(ctx context.Context, db store.DBTX, app Application) (bool, error) {
+	if app.Purpose != PurposeProfileAmendment {
+		return false, nil
+	}
+	base, found, err := loadPartyProfile(ctx, db, app.Party, app.PriorPartyRevision)
+	if err != nil {
+		return false, err
+	}
+	if !found {
+		return false, nil
+	}
+	changes, err := diffProfileValues(base, app.Profile)
+	if err != nil {
+		return false, err
+	}
+	if len(changes) == 0 {
+		return false, nil
+	}
+	paths := make([]string, 0, len(changes))
+	for _, change := range changes {
+		if change.FieldPath != contactPhonePath && change.FieldPath != contactEmailPath {
+			return false, nil
+		}
+		paths = append(paths, change.FieldPath)
+	}
+	tier, _, _ := s.pack.EffectiveChangeTier(paths)
+	return tier == countrypack.ChangeTierLow, nil
+}
+
 func (s *Service) recordAmendmentTier(ctx context.Context, tx pgx.Tx, app Application,
 	plan tierRoutePlan, now time.Time) (TierRouting, error) {
 	route := TierRouting{
@@ -308,8 +342,8 @@ func (s *Service) requireIndependentApproval(ctx context.Context, tx pgx.Tx, app
 }
 
 func (s *Service) autoCommitTierOne(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID string, app Application, now time.Time) (result, error) {
-	return s.completeAmendment(ctx, tx, app, actor.ID, "verified one-time code", now, requestID)
+	requestID string, app Application, now time.Time, storedState string) (result, error) {
+	return s.completeAmendmentFromState(ctx, tx, app, actor.ID, "verified one-time code", now, requestID, storedState)
 }
 
 func (s *Service) dispatchTierOneContactAlerts(ctx context.Context, tx pgx.Tx, app Application,

@@ -168,6 +168,22 @@ func pinSubmission(ctx context.Context, db store.DBTX, reference string, revisio
 	return tag.RowsAffected() == 1, nil
 }
 
+func pinEmergencySubmission(ctx context.Context, db store.DBTX, reference string, revision int, packVersion string, submittedAt time.Time, holds []string, passReason string) (bool, error) {
+	if holds == nil {
+		holds = []string{}
+	}
+	tag, err := db.Exec(ctx,
+		`UPDATE party_application
+		 SET pack_version = $3, submitted_at = $4, holds = $5, updated_at = $4, pass_reason = $6
+		 WHERE reference = $1 AND revision = $2 AND state = 'draft'`,
+		reference, revision, packVersion, submittedAt, holds, passReason,
+	)
+	if err != nil {
+		return false, fmt.Errorf("pin emergency submission: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
 func updateApplicationState(ctx context.Context, db store.DBTX, reference string, revision int, fromState, toState string, holds []string, now time.Time) (bool, error) {
 	if holds == nil {
 		holds = []string{}
@@ -583,6 +599,17 @@ func isOpenMaintenanceRequestViolation(err error) bool {
 }
 
 func loadOpenMaintenanceRequest(ctx context.Context, db store.DBTX, partyRef string) (string, error) {
+	reference, found, err := findOpenMaintenanceRequest(ctx, db, partyRef)
+	if err != nil {
+		return "", err
+	}
+	if !found {
+		return "", fmt.Errorf("load open maintenance request: open request missing")
+	}
+	return reference, nil
+}
+
+func findOpenMaintenanceRequest(ctx context.Context, db store.DBTX, partyRef string) (string, bool, error) {
 	var reference string
 	err := db.QueryRow(ctx,
 		`SELECT reference FROM party_application
@@ -590,10 +617,13 @@ func loadOpenMaintenanceRequest(ctx context.Context, db store.DBTX, partyRef str
 		   AND state IN ('submitted', 'held')
 		 ORDER BY submitted_at, reference LIMIT 1`, partyRef,
 	).Scan(&reference)
-	if err != nil {
-		return "", fmt.Errorf("load open maintenance request: %w", err)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
 	}
-	return reference, nil
+	if err != nil {
+		return "", false, fmt.Errorf("find open maintenance request: %w", err)
+	}
+	return reference, true, nil
 }
 
 func loadPartyProfile(ctx context.Context, db store.DBTX, partyRef string, revision int) (party.Profile, bool, error) {

@@ -87,6 +87,9 @@
     "requireEmailOrPhone": true,
     "phone": { "prefix": "+", "minDigits": 8, "maxDigits": 15 }
   },
+  "emergencyContactChanges": {
+    "enabled": true
+  },
   "profileChangeTiers": {
     "tier1": [
       "/profile/contact/phone",

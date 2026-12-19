@@ -877,10 +877,24 @@ func rollbackMaintenanceRequestSavepoint(ctx context.Context, tx pgx.Tx) error {
 // translates the database reservation guard into a conflict identifying the
 // open request already holding the taxpayer reservation.
 func (s *Service) submitWithReservation(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, app Application, req SubmitRequest, now time.Time) (result, error) {
+	contactChange, err := s.isEmergencyContactChange(ctx, tx, app)
+	if err != nil {
+		return result{}, err
+	}
+	emergency := contactChange && s.pack.EmergencyContactChangesEnabled()
+	if contactChange && !emergency {
+		openReference, found, findErr := findOpenMaintenanceRequest(ctx, tx, app.Party)
+		if findErr != nil {
+			return result{}, findErr
+		}
+		if found {
+			return result{}, refuse(app.Reference, app.Office, &openMaintenanceRequestError{reference: openReference})
+		}
+	}
 	if err := createMaintenanceRequestSavepoint(ctx, tx); err != nil {
 		return result{}, err
 	}
-	res, err := s.submitAmendmentInSavepoint(ctx, tx, actor, requestID, app, req, now)
+	res, err := s.submitAmendmentInSavepoint(ctx, tx, actor, requestID, app, req, now, emergency)
 	if err != nil {
 		if rollbackErr := rollbackMaintenanceRequestSavepoint(ctx, tx); rollbackErr != nil {
 			return result{}, rollbackErr
@@ -905,7 +919,7 @@ func (s *Service) amendmentSubmitError(ctx context.Context, tx pgx.Tx, app Appli
 }
 
 func (s *Service) submitAmendmentInSavepoint(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID string, app Application, req SubmitRequest, now time.Time) (result, error) {
+	requestID string, app Application, req SubmitRequest, now time.Time, emergency bool) (result, error) {
 	lineage, holds, err := s.submissionGate(ctx, tx, actor, requestID, app, req)
 	if err != nil {
 		return result{}, err
@@ -914,12 +928,24 @@ func (s *Service) submitAmendmentInSavepoint(ctx context.Context, tx pgx.Tx, act
 	if len(holds) > 0 {
 		nextState = StateHeld
 	}
-	ok, err := pinSubmission(ctx, tx, app.Reference, app.Revision, StateDraft, nextState, s.pack.Edition, now, holds, app.PassReason)
-	if err != nil {
-		return result{}, err
-	}
-	if !ok {
-		return result{}, refuse(app.Reference, app.Office, ErrStateConflict)
+	storedState := StateSubmitted
+	if emergency && len(holds) == 0 {
+		storedState = StateDraft
+		ok, pinErr := pinEmergencySubmission(ctx, tx, app.Reference, app.Revision, s.pack.Edition, now, holds, app.PassReason)
+		if pinErr != nil {
+			return result{}, pinErr
+		}
+		if !ok {
+			return result{}, refuse(app.Reference, app.Office, ErrStateConflict)
+		}
+	} else {
+		ok, pinErr := pinSubmission(ctx, tx, app.Reference, app.Revision, StateDraft, nextState, s.pack.Edition, now, holds, app.PassReason)
+		if pinErr != nil {
+			return result{}, pinErr
+		}
+		if !ok {
+			return result{}, refuse(app.Reference, app.Office, ErrStateConflict)
+		}
 	}
 	res, err := s.finishSubmission(ctx, tx, actor, requestID, submissionDetails{
 		app: app, lineage: lineage, holds: holds, nextState: nextState, now: now,
@@ -927,11 +953,11 @@ func (s *Service) submitAmendmentInSavepoint(ctx context.Context, tx pgx.Tx, act
 	if err != nil {
 		return result{}, err
 	}
-	return s.maybeAutoCommitTierOne(ctx, tx, actor, requestID, res, now)
+	return s.maybeAutoCommitTierOne(ctx, tx, actor, requestID, res, now, storedState)
 }
 
 func (s *Service) maybeAutoCommitTierOne(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID string, res result, now time.Time) (result, error) {
+	requestID string, res result, now time.Time, storedState string) (result, error) {
 	if len(res.app.Holds) > 0 {
 		return res, nil
 	}
@@ -942,7 +968,7 @@ func (s *Service) maybeAutoCommitTierOne(ctx context.Context, tx pgx.Tx, actor a
 	if !found || route.Tier != countrypack.ChangeTierLow || !route.OneTimeVerified {
 		return res, nil
 	}
-	return s.autoCommitTierOne(ctx, tx, actor, requestID, res.app, now)
+	return s.autoCommitTierOne(ctx, tx, actor, requestID, res.app, now, storedState)
 }
 
 func (s *Service) submissionGate(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, app Application, req SubmitRequest) (string, []string, error) {
@@ -1742,6 +1768,7 @@ type completionContext struct {
 	now          time.Time
 	requestID    string
 	confirmation string
+	storedState  string
 }
 
 func (s *Service) completeApproval(ctx context.Context, tx pgx.Tx, app Application, actor domain.PrincipalID, reason string, now time.Time, requestID string) (result, error) {
@@ -1770,7 +1797,7 @@ func (s *Service) completeApprovalWithConfirmation(ctx context.Context, tx pgx.T
 		return result{}, err
 	}
 	app.TaxpayerRef = taxpayer.Reference
-	if err := s.finishApproval(ctx, tx, &app, actor, reason, now, requestID); err != nil {
+	if err := s.finishApproval(ctx, tx, &app, actor, reason, now, requestID, StateSubmitted); err != nil {
 		return result{}, err
 	}
 	risk, err := s.persistFinalRisk(ctx, tx, app, app.Party, app.PriorPartyRevision+1, actor, now, requestID)
@@ -1817,14 +1844,17 @@ func (s *Service) createIdentity(ctx context.Context, tx pgx.Tx, app *Applicatio
 	return taxpayer, err
 }
 
-func (s *Service) finishApproval(ctx context.Context, tx pgx.Tx, app *Application, actor domain.PrincipalID, reason string, now time.Time, requestID string) error {
+func (s *Service) finishApproval(ctx context.Context, tx pgx.Tx, app *Application, actor domain.PrincipalID, reason string, now time.Time, requestID, storedState string) error {
+	if storedState == "" {
+		storedState = StateSubmitted
+	}
 	if err := s.recordDecision(ctx, tx, *app, DecisionApproved, actor, reason, app.PackVersion, now); err != nil {
 		return err
 	}
 	if err := s.writeHistory(ctx, tx, app.Reference, app.Revision, ActionApproved, actor, app.Office, StateSubmitted, StateApproved, []string{fieldState}, reason, purposeDecision, channelStaff, requestID); err != nil {
 		return err
 	}
-	completed, err := completeApplication(ctx, tx, app.Reference, app.Revision, StateSubmitted, app.Party, app.TaxpayerRef, now)
+	completed, err := completeApplication(ctx, tx, app.Reference, app.Revision, storedState, app.Party, app.TaxpayerRef, now)
 	if err != nil {
 		return err
 	}
@@ -1928,8 +1958,13 @@ func (s *Service) prepareAmendmentCommit(ctx context.Context, tx pgx.Tx, app App
 }
 
 func (s *Service) completeAmendment(ctx context.Context, tx pgx.Tx, app Application, actor domain.PrincipalID, reason string, now time.Time, requestID string) (result, error) {
+	return s.completeAmendmentFromState(ctx, tx, app, actor, reason, now, requestID, StateSubmitted)
+}
+
+func (s *Service) completeAmendmentFromState(ctx context.Context, tx pgx.Tx, app Application,
+	actor domain.PrincipalID, reason string, now time.Time, requestID, storedState string) (result, error) {
 	return s.completeAmendmentWithConfirmation(ctx, tx, app, completionContext{
-		actor: actor, reason: reason, now: now, requestID: requestID,
+		actor: actor, reason: reason, now: now, requestID: requestID, storedState: storedState,
 	})
 }
 
@@ -1954,7 +1989,7 @@ func (s *Service) completeAmendmentWithConfirmation(ctx context.Context, tx pgx.
 	if err := s.queueApprovedFollowUps(ctx, tx, app, target, taxpayer, priorProfile, now); err != nil {
 		return result{}, err
 	}
-	if err := s.finishApproval(ctx, tx, &app, actor, reason, now, requestID); err != nil {
+	if err := s.finishApproval(ctx, tx, &app, actor, reason, now, requestID, completion.storedState); err != nil {
 		return result{}, err
 	}
 	if err := s.writeProfileAmendmentHistory(ctx, tx, amendmentHistoryRecord{
