@@ -90,6 +90,7 @@ const taxTypeRegistrationPurpose = "tax_type_registration"
 
 const (
 	fieldState            = "state"
+	fieldSuspensionCase   = "suspension_case"
 	fieldHolds            = "holds"
 	fieldEffectiveStart   = "effective_start"
 	fieldEffectiveEnd     = "effective_end"
@@ -416,31 +417,32 @@ type TaxChoiceEvaluation struct {
 // carries the requested start day, requester, contributor history and pack
 // edition. Effective dates and filing fields are populated at activation.
 type TypeRegistration struct {
-	Reference         string               `json:"reference"`
-	Taxpayer          string               `json:"taxpayer"`
-	Type              string               `json:"type"`
-	State             string               `json:"state"`
-	RequestedStart    string               `json:"requested_start"`
-	Requester         string               `json:"requester"`
-	RequestedAt       time.Time            `json:"requested_at"`
-	Voluntary         bool                 `json:"voluntary"`
-	PackVersion       string               `json:"pack_version"`
-	SourceApplication string               `json:"source_application,omitempty"`
-	Revision          int                  `json:"revision"`
-	EffectiveStart    string               `json:"effective_start,omitempty"`
-	EffectiveEnd      string               `json:"effective_end,omitempty"`
-	EffectiveDate     string               `json:"effective_date,omitempty"`
-	Frequency         string               `json:"frequency,omitempty"`
-	FirstPeriodStart  string               `json:"first_period_start,omitempty"`
-	CreatedAt         time.Time            `json:"created_at"`
-	UpdatedAt         time.Time            `json:"updated_at"`
-	ParentState       string               `json:"parent_state,omitempty"`
-	EffectiveState    string               `json:"effective_state,omitempty"`
-	EffectiveReason   string               `json:"effective_reason,omitempty"`
-	Contributors      []string             `json:"contributors,omitempty"`
-	History           []audit.HistoryEntry `json:"history,omitempty"`
-	Decisions         []Decision           `json:"decisions,omitempty"`
-	StatusRequests    []TypeStatusRequest  `json:"status_requests,omitempty"`
+	Reference         string                   `json:"reference"`
+	Taxpayer          string                   `json:"taxpayer"`
+	Type              string                   `json:"type"`
+	State             string                   `json:"state"`
+	RequestedStart    string                   `json:"requested_start"`
+	Requester         string                   `json:"requester"`
+	RequestedAt       time.Time                `json:"requested_at"`
+	Voluntary         bool                     `json:"voluntary"`
+	PackVersion       string                   `json:"pack_version"`
+	SourceApplication string                   `json:"source_application,omitempty"`
+	Revision          int                      `json:"revision"`
+	EffectiveStart    string                   `json:"effective_start,omitempty"`
+	EffectiveEnd      string                   `json:"effective_end,omitempty"`
+	EffectiveDate     string                   `json:"effective_date,omitempty"`
+	Frequency         string                   `json:"frequency,omitempty"`
+	FirstPeriodStart  string                   `json:"first_period_start,omitempty"`
+	CreatedAt         time.Time                `json:"created_at"`
+	UpdatedAt         time.Time                `json:"updated_at"`
+	ParentState       string                   `json:"parent_state,omitempty"`
+	EffectiveState    string                   `json:"effective_state,omitempty"`
+	EffectiveReason   string                   `json:"effective_reason,omitempty"`
+	Contributors      []string                 `json:"contributors,omitempty"`
+	History           []audit.HistoryEntry     `json:"history,omitempty"`
+	Decisions         []Decision               `json:"decisions,omitempty"`
+	StatusRequests    []TypeStatusRequest      `json:"status_requests,omitempty"`
+	Suspension        *SuspensionClearanceView `json:"suspension,omitempty"`
 }
 
 // TypeStatusRequest is one reasoned proposal to change a type registration

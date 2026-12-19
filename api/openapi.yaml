@@ -2619,6 +2619,193 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/suspension-cases/{reference}:
+    parameters:
+      - $ref: '#/components/parameters/ReferencePath'
+    get:
+      operationId: get_api_v1_suspension_cases_reference
+      tags: [Tax types]
+      summary: Read a scoped suspension case check
+      description: Returns the case state, per-gate outcomes, passed and outstanding gates and whether the caller may perform the final suspension decision. Out-of-scope callers receive not found; unauthorised callers receive forbidden.
+      x-access-policy:
+        roles: [maker, checker, auditor, service]
+        ownership: staff_same_office_scoped
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A maker, checker, auditor or service whose office is in scope and matches the party's serving office reads the scoped suspension case check; out-of-scope callers receive not found and unauthorised callers receive forbidden.
+      responses:
+        '200':
+          description: Scoped suspension case check
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SuspensionCaseCheck' }
+              examples:
+                example: { $ref: '#/components/examples/SuspensionCaseCheckExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/suspension-cases/{reference}/checks/open_cases:
+    parameters:
+      - $ref: '#/components/parameters/ReferencePath'
+    post:
+      operationId: post_api_v1_suspension_cases_reference_checks_open_cases
+      tags: [Tax types]
+      summary: Record the open cases clearance gate
+      description: Independently records the open cases gate outcome as passed or failed without recording or implying either other gate. Repeating the same outcome is idempotent.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [checker, service]
+        ownership: service_or_checker_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A checker or service whose office is in scope and matches the party's serving office records one independent suspension clearance gate outcome.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SuspensionGateDecisionRequest' }
+            examples:
+              example: { $ref: '#/components/examples/SuspensionGateDecisionRequestExample' }
+      responses:
+        '200':
+          description: Suspension case after recording the gate
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SuspensionCase' }
+              examples:
+                example: { $ref: '#/components/examples/SuspensionCaseExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/suspension-cases/{reference}/checks/unposted_returns:
+    parameters:
+      - $ref: '#/components/parameters/ReferencePath'
+    post:
+      operationId: post_api_v1_suspension_cases_reference_checks_unposted_returns
+      tags: [Tax types]
+      summary: Record the unposted returns clearance gate
+      description: Independently records the unposted returns gate outcome as passed or failed without recording or implying either other gate. Repeating the same outcome is idempotent.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [checker, service]
+        ownership: service_or_checker_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A checker or service whose office is in scope and matches the party's serving office records one independent suspension clearance gate outcome.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SuspensionGateDecisionRequest' }
+            examples:
+              example: { $ref: '#/components/examples/SuspensionGateDecisionRequestExample' }
+      responses:
+        '200':
+          description: Suspension case after recording the gate
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SuspensionCase' }
+              examples:
+                example: { $ref: '#/components/examples/SuspensionCaseExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/suspension-cases/{reference}/checks/balances:
+    parameters:
+      - $ref: '#/components/parameters/ReferencePath'
+    post:
+      operationId: post_api_v1_suspension_cases_reference_checks_balances
+      tags: [Tax types]
+      summary: Record the balances clearance gate
+      description: Independently records the balances gate outcome as passed or failed without recording or implying either other gate. Repeating the same outcome is idempotent.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [checker, service]
+        ownership: service_or_checker_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A checker or service whose office is in scope and matches the party's serving office records one independent suspension clearance gate outcome.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SuspensionGateDecisionRequest' }
+            examples:
+              example: { $ref: '#/components/examples/SuspensionGateDecisionRequestExample' }
+      responses:
+        '200':
+          description: Suspension case after recording the gate
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SuspensionCase' }
+              examples:
+                example: { $ref: '#/components/examples/SuspensionCaseExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/suspension-cases/{reference}/approve:
+    parameters:
+      - $ref: '#/components/parameters/ReferencePath'
+    post:
+      operationId: post_api_v1_suspension_cases_reference_approve
+      tags: [Tax types]
+      summary: Perform the final suspension decision
+      description: Executes the suspension only after all three gates are recorded as passed and only for a different authorised checker than the initiator. Missing, failed or stale gates and same-actor, unprivileged or out-of-scope callers are rejected without side effects.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [checker]
+        ownership: checker_same_office_independent
+        office: party_same_office
+        separation_of_duties: true
+        requires_principal: true
+        description: A checker whose office is in scope and matches the party's serving office, independent of the initiator and contributors, performs the final suspension decision after all three gates pass.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SuspensionCaseDecisionRequest' }
+            examples:
+              example: { $ref: '#/components/examples/SuspensionCaseDecisionRequestExample' }
+      responses:
+        '200':
+          description: Executed suspension case
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SuspensionCase' }
+              examples:
+                example: { $ref: '#/components/examples/SuspensionCaseExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/due-work:
     post:
       operationId: post_api_v1_due_work
@@ -3969,6 +4156,96 @@ components:
         history: { type: array, items: { $ref: '#/components/schemas/HistoryEntry' } }
         decisions: { type: array, items: { $ref: '#/components/schemas/Decision' } }
         status_requests: { type: array, items: { $ref: '#/components/schemas/TypeStatusRequest' } }
+        suspension: { $ref: '#/components/schemas/SuspensionClearanceView' }
+    SuspensionClearanceView:
+      type: object
+      required: [status, suspension_permitted]
+      additionalProperties: false
+      properties:
+        status: { type: string, enum: [waiting, pending_case, suspended] }
+        case_reference: { type: string }
+        case_state: { type: string, enum: [opened, checks_recorded, blocked, cleared, executed, rejected, withdrawn] }
+        gates_passed: { type: array, items: { type: string, enum: [open_cases, unposted_returns, balances] } }
+        gates_outstanding: { type: array, items: { type: string, enum: [open_cases, unposted_returns, balances] } }
+        outstanding_prerequisites:
+          type: array
+          items: { $ref: '#/components/schemas/OutstandingReturn' }
+        suspension_permitted: { type: boolean }
+    SuspensionGateDecisionRequest:
+      type: object
+      required: [outcome]
+      additionalProperties: false
+      properties:
+        revision: { type: integer, minimum: 1 }
+        outcome: { type: string, enum: [passed, failed] }
+        detail: { type: object, additionalProperties: true }
+    SuspensionGateView:
+      type: object
+      required: [kind, outcome]
+      additionalProperties: false
+      properties:
+        kind: { type: string, enum: [open_cases, unposted_returns, balances] }
+        outcome: { type: string, enum: [pending, passed, failed, escalated] }
+        evaluated_at: { type: string, format: date-time }
+        detail: { type: object, additionalProperties: true }
+    SuspensionCaseCheck:
+      type: object
+      required: [reference, registration, tax_type, state, revision, gates, gates_passed, gates_outstanding, suspension_permitted]
+      additionalProperties: false
+      properties:
+        reference: { type: string }
+        registration: { type: string }
+        tax_type: { type: string }
+        state: { type: string, enum: [opened, checks_recorded, blocked, cleared, executed, rejected, withdrawn] }
+        revision: { type: integer }
+        gates:
+          type: array
+          items: { $ref: '#/components/schemas/SuspensionGateView' }
+        gates_passed: { type: array, items: { type: string, enum: [open_cases, unposted_returns, balances] } }
+        gates_outstanding: { type: array, items: { type: string, enum: [open_cases, unposted_returns, balances] } }
+        suspension_permitted: { type: boolean }
+    SuspensionCaseDecisionRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        revision: { type: integer, minimum: 1 }
+        reason: { type: string, maxLength: 500 }
+    SuspensionCheck:
+      type: object
+      required: [kind, outcome]
+      additionalProperties: false
+      properties:
+        kind: { type: string, enum: [open_cases, unposted_returns, balances] }
+        outcome: { type: string, enum: [pending, passed, failed, escalated] }
+        detail: { type: object, additionalProperties: true }
+        evaluated_at: { type: string, format: date-time }
+    SuspensionCase:
+      type: object
+      required: [reference, registration, tax_type, state, revision, supervisor, reason, review_flagged, created_at, updated_at]
+      additionalProperties: false
+      properties:
+        reference: { type: string }
+        registration: { type: string }
+        taxpayer: { type: string }
+        tax_type: { type: string }
+        state: { type: string, enum: [opened, checks_recorded, blocked, cleared, executed, rejected, withdrawn] }
+        revision: { type: integer }
+        supervisor: { type: string }
+        reason: { type: string }
+        reason_code: { type: string }
+        start_date: { type: string, format: date }
+        end_date: { type: string, format: date }
+        evidence_references: { type: array, items: { type: string } }
+        review_flagged: { type: boolean }
+        review_flagged_at: { type: string, format: date-time }
+        final_checker: { type: string }
+        executed_at: { type: string, format: date-time }
+        closed_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        checks:
+          type: array
+          items: { $ref: '#/components/schemas/SuspensionCheck' }
     Application:
       type: object
       required: [reference, kind, purpose, state, revision, source, maker, office, pack_version, lineage, holds, profile, selections, created_at, updated_at]
@@ -5340,6 +5617,46 @@ components:
         decision_state: pending
         created_at: '2026-12-15T12:00:00Z'
         updated_at: '2026-12-15T12:00:00Z'
+    SuspensionGateDecisionRequestExample:
+      value:
+        outcome: passed
+    SuspensionCaseDecisionRequestExample:
+      value:
+        revision: 1
+        reason: Clearance gates verified
+    SuspensionCaseCheckExample:
+      value:
+        reference: suspcase-example1234
+        registration: typereg-example1234
+        tax_type: vat
+        state: checks_recorded
+        revision: 2
+        gates:
+          - kind: open_cases
+            outcome: passed
+          - kind: unposted_returns
+            outcome: pending
+          - kind: balances
+            outcome: pending
+        gates_passed: [open_cases]
+        gates_outstanding: [unposted_returns, balances]
+        suspension_permitted: false
+    SuspensionCaseExample:
+      value:
+        reference: suspcase-example1234
+        registration: typereg-example1234
+        taxpayer: taxpayer-example1234
+        tax_type: vat
+        state: opened
+        revision: 1
+        supervisor: principal-checker-a
+        reason: Compliance review
+        start_date: '2026-12-15'
+        evidence_references: []
+        review_flagged: false
+        created_at: '2026-12-15T12:00:00Z'
+        updated_at: '2026-12-15T12:00:00Z'
+        checks: []
     TaxpayerStatusRequestExample:
       value:
         reference: taxpayerstat-example1234

@@ -77,7 +77,7 @@ func (s *Service) OpenSuspensionCase(ctx context.Context, actor auth.Principal, 
 			return err
 		}
 		if err := s.writeHistory(ctx, tx, data.reg.Reference, data.reg.Revision, ActionSuspensionCaseOpened,
-			actor.ID, data.partyInfo.Office, data.reg.State, data.reg.State, []string{"suspension_case"},
+			actor.ID, data.partyInfo.Office, data.reg.State, data.reg.State, []string{fieldSuspensionCase},
 			parsed.Reason, taxTypeRegistrationPurpose, channelStaff, requestID); err != nil {
 			return err
 		}
@@ -346,9 +346,9 @@ func (s *Service) ApproveSuspensionCase(ctx context.Context, actor auth.Principa
 		return SuspensionCase{}, fmt.Errorf("approve suspension case: store unavailable")
 	}
 	now := s.clock.Now().UTC()
-	reason, err := s.prepareSuspensionApproval(ctx, actor, requestID, reference, req, now)
+	reason, err := s.prepareSuspensionApproval(ctx, actor, reference, req, now)
 	if err != nil {
-		return SuspensionCase{}, err
+		return SuspensionCase{}, unwrapRefusal(err)
 	}
 	out, err := s.executeApprovalTx(ctx, actor, requestID, reference, reason, now)
 	if err != nil {
@@ -357,7 +357,7 @@ func (s *Service) ApproveSuspensionCase(ctx context.Context, actor auth.Principa
 	return out, nil
 }
 
-func (s *Service) prepareSuspensionApproval(ctx context.Context, actor auth.Principal, requestID, reference string,
+func (s *Service) prepareSuspensionApproval(ctx context.Context, actor auth.Principal, reference string,
 	req SuspensionCaseDecisionRequest, now time.Time) (string, error) {
 	current, err := s.loadCaseForApproval(ctx, actor, reference)
 	if err != nil {
@@ -380,15 +380,8 @@ func (s *Service) prepareSuspensionApproval(ctx context.Context, actor auth.Prin
 	if err := ValidateSuspensionChecks(recorded, now, defaultSuspensionCheckMaxAge); err != nil {
 		return "", err
 	}
-	evaluated, err := s.EvaluateSuspensionCaseChecks(ctx, actor, requestID, reference)
-	if err != nil {
-		return "", err
-	}
-	if err := ValidateSuspensionChecks(evaluated.Checks, now, defaultSuspensionCheckMaxAge); err != nil {
-		return "", err
-	}
-	if evaluated.State != SuspensionCaseStateCleared {
-		return "", &SuspensionBlockedError{Blocking: blockingCheckNames(evaluated.Checks)}
+	if current.State != SuspensionCaseStateCleared {
+		return "", &SuspensionBlockedError{Blocking: blockingCheckNames(recorded)}
 	}
 	return reason, nil
 }
@@ -458,8 +451,8 @@ func (s *Service) executeSuspensionTx(ctx context.Context, tx pgx.Tx, actor auth
 	if !executed {
 		return SuspensionCase{}, &SuspensionCaseClosedError{Reference: c.Reference, State: c.State}
 	}
-	moved, err := transitionTypeRegistrationState(ctx, tx, data.reg.Reference, data.reg.Revision,
-		data.reg.State, TypeRegistrationStateSuspended, now)
+	moved, err := transitionTypeRegistrationToSuspended(ctx, tx, data.reg.Reference, data.reg.Revision,
+		data.reg.State, now)
 	if err != nil {
 		return SuspensionCase{}, err
 	}
@@ -602,7 +595,7 @@ func (s *Service) closeSuspensionCase(ctx context.Context, actor auth.Principal,
 			return &SuspensionCaseClosedError{Reference: c.Reference, State: fromState}
 		}
 		if err := s.writeHistory(ctx, tx, data.reg.Reference, data.reg.Revision, historyAction,
-			actor.ID, data.partyInfo.Office, data.reg.State, data.reg.State, []string{"suspension_case"},
+			actor.ID, data.partyInfo.Office, data.reg.State, data.reg.State, []string{fieldSuspensionCase},
 			reason, taxTypeRegistrationPurpose, channelStaff, requestID); err != nil {
 			return err
 		}

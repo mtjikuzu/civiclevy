@@ -315,6 +315,59 @@ func (e *SuspensionCaseNotFoundError) Is(target error) bool {
 // ErrSuspensionCaseNotFound is the sentinel form of SuspensionCaseNotFoundError.
 var ErrSuspensionCaseNotFound = &SuspensionCaseNotFoundError{}
 
+// ErrSuspensionClearanceRequired reports an attempt to suspend a tax type
+// without a completed clearance case.
+var ErrSuspensionClearanceRequired = domain.NewError(domain.CodeConflict, "suspension requires a completed clearance case")
+
+// Suspension clearance view states exposed on a status approval response.
+const (
+	SuspensionClearanceStatusWaiting     = "waiting"
+	SuspensionClearanceStatusPendingCase = "pending_case"
+	SuspensionClearanceStatusSuspended   = "suspended"
+)
+
+// SuspensionClearanceView is the waiting or pending-clearance summary attached
+// to a type registration after a suspension approval or retry.
+type SuspensionClearanceView struct {
+	Status                   string              `json:"status"`
+	CaseReference            string              `json:"case_reference,omitempty"`
+	CaseState                string              `json:"case_state,omitempty"`
+	GatesPassed              []string            `json:"gates_passed,omitempty"`
+	GatesOutstanding         []string            `json:"gates_outstanding,omitempty"`
+	OutstandingPrerequisites []OutstandingReturn `json:"outstanding_prerequisites,omitempty"`
+	SuspensionPermitted      bool                `json:"suspension_permitted"`
+}
+
+// SuspensionGateDecisionRequest records one clearance gate outcome.
+type SuspensionGateDecisionRequest struct {
+	Revision *int           `json:"revision,omitempty"`
+	Outcome  *string        `json:"outcome"`
+	Detail   map[string]any `json:"detail,omitempty"`
+}
+
+// SuspensionGateView renders one of the three clearance gates for a scoped
+// case check.
+type SuspensionGateView struct {
+	Kind        string         `json:"kind"`
+	Outcome     string         `json:"outcome"`
+	EvaluatedAt *time.Time     `json:"evaluated_at,omitempty"`
+	Detail      map[string]any `json:"detail,omitempty"`
+}
+
+// SuspensionCaseCheck is the scoped view of a clearance case, its gates and
+// whether the caller may perform the final suspension decision.
+type SuspensionCaseCheck struct {
+	Reference           string               `json:"reference"`
+	Registration        string               `json:"registration"`
+	TaxType             string               `json:"tax_type"`
+	State               string               `json:"state"`
+	Revision            int                  `json:"revision"`
+	Gates               []SuspensionGateView `json:"gates"`
+	GatesPassed         []string             `json:"gates_passed"`
+	GatesOutstanding    []string             `json:"gates_outstanding"`
+	SuspensionPermitted bool                 `json:"suspension_permitted"`
+}
+
 // IsTerminalSuspensionCaseState reports whether state closes the case.
 func IsTerminalSuspensionCaseState(state string) bool {
 	return state == SuspensionCaseStateExecuted ||
