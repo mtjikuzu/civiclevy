@@ -15,6 +15,7 @@ const (
 	pointerResidenceStatus = "/profile/residence_status"
 	pointerSubtype         = "/profile/subtype"
 	pointerLegalForm       = "/profile/legal_form"
+	pointerLEI             = "/profile/lei"
 )
 
 func checkText(s *string, pointer string, limit int, required bool, out *issueList) bool {
@@ -202,6 +203,7 @@ func validateOrganisation(p *Profile, pack *countrypack.Pack, today string, out 
 	validateOptionalText(p.TradingName, "/profile/trading_name", 160, out)
 	validateLegalForm(p, pack, out)
 	validateCompanyNumber(p, pack, out)
+	validateLEI(p, pack, out)
 	validatePastDate(p.IncorporationDate, "/profile/incorporation_date", today, out)
 }
 
@@ -648,5 +650,23 @@ func validateBankReference(p *Profile, pack *countrypack.Pack, out *issueList) {
 	*p.BankReference = normalized
 	if !matchesFormat(pack.Identity.BankToken, normalized) {
 		out.add("/profile/bank_reference", "invalid_format", "does not match the bank token format")
+	}
+}
+
+func validateLEI(p *Profile, pack *countrypack.Pack, out *issueList) {
+	if p.LEI == nil {
+		return
+	}
+	if !checkText(p.LEI, pointerLEI, 40, true, out) {
+		return
+	}
+	normalized, err := normalizeIdentifier(*p.LEI)
+	if err != nil {
+		out.add(pointerLEI, "invalid_format", "must contain letters, digits, spaces or hyphens only")
+		return
+	}
+	*p.LEI = normalized
+	if !matchesFormat(pack.Identity.LEI, normalized) {
+		out.add(pointerLEI, "invalid_format", "does not match the LEI format")
 	}
 }

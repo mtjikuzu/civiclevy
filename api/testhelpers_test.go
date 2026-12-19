@@ -21,6 +21,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/duplicate"
+	"github.com/mtjikuzu/civiclevy/internal/migration"
 	"github.com/mtjikuzu/civiclevy/internal/party"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 	"github.com/mtjikuzu/civiclevy/internal/server"
@@ -66,6 +67,7 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 	writer := audit.NewWriter(c)
 	partySvc := party.NewService(st, pack, writer, c)
 	dupSvc := duplicate.NewService(st, pack, writer, c)
+	migrationSvc := migration.NewService(st, pack, writer, c)
 	tinSvc := taxpayer.NewService(st, pack, writer, c)
 	regSvc := registration.NewService(st, pack, dupSvc, testAllocator{svc: tinSvc}, writer, c)
 	regHandler := registration.NewHandler(regSvc)
@@ -79,6 +81,7 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		server.WithRoute("/api/v1/pack", countrypack.NewHandler(pack)),
 		server.WithRoute("/api/v1/audit/", audit.NewTimelineHandler(timelineSvc)),
 		server.WithRoute("/api/v1/parties/", party.NewHandler(partySvc)),
+		server.WithRoute("/api/v1/migrations/", migration.NewHandler(migrationSvc)),
 		server.WithRoute("/api/v1/registrations/", regHandler),
 		server.WithRoute("/api/v1/taxpayers/", regHandler),
 		server.WithRoute("/api/v1/profile", regHandler),

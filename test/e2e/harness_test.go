@@ -3,8 +3,6 @@ package e2e
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,6 +26,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/duplicate"
 	"github.com/mtjikuzu/civiclevy/internal/idempotency"
+	"github.com/mtjikuzu/civiclevy/internal/migration"
 	"github.com/mtjikuzu/civiclevy/internal/party"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 	"github.com/mtjikuzu/civiclevy/internal/server"
@@ -65,10 +64,6 @@ func newTestDatabase(t *testing.T, label string) *testDatabase {
 		t.Fatal("CIVICLEVY_TEST_DATABASE_URL is required; the registry journey suite fails loudly instead of skipping")
 	}
 	name := storetest.DatabaseName("r14b_" + label)
-	if len(name) > 54 {
-		name = name[:54]
-	}
-	name += "_" + randomHex(4)
 	url, err := storetest.DatabaseURL(base, name)
 	if err != nil {
 		t.Fatalf("build test database URL: %v", err)
@@ -154,14 +149,6 @@ func (d *testDatabase) tableCount(t *testing.T) int {
 		t.Fatalf("count tables in %s: %v", d.name, err)
 	}
 	return count
-}
-
-func randomHex(n int) string {
-	buf := make([]byte, n)
-	if _, err := rand.Read(buf); err != nil {
-		return strings.Repeat("0", n*2)
-	}
-	return hex.EncodeToString(buf)
 }
 
 // toggleResolver is the existing auth.Resolver injection seam, wrapped so a
@@ -291,6 +278,7 @@ func startApp(t *testing.T, dbURL string) *app {
 	writer := audit.NewWriter(c)
 	partySvc := party.NewService(st, pack, writer, c)
 	dupSvc := duplicate.NewService(st, pack, writer, c)
+	migrationSvc := migration.NewService(st, pack, writer, c)
 	tinSvc := taxpayer.NewService(st, pack, writer, c)
 	regSvc := registration.NewService(st, pack, dupSvc, taxpayerCommandAllocator{svc: tinSvc}, writer, c)
 	regHandler := registration.NewHandler(regSvc)
@@ -304,6 +292,7 @@ func startApp(t *testing.T, dbURL string) *app {
 		resolver,
 		server.WithRoute("/api/v1/pack", countrypack.NewHandler(pack)),
 		server.WithRoute("/api/v1/parties/", party.NewHandler(partySvc)),
+		server.WithRoute("/api/v1/migrations/", migration.NewHandler(migrationSvc)),
 		server.WithRoute("/api/v1/audit/", timelineHandler),
 		server.WithRoute("/api/v1/registrations/", regHandler),
 		server.WithRoute("/api/v1/taxpayers/", regHandler),

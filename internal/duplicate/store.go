@@ -234,6 +234,56 @@ func listScreeningRecords(ctx context.Context, db store.DBTX, kind, excludeAppli
 	return records, nil
 }
 
+type keyMatch struct {
+	Reference   string
+	State       string
+	Application string
+}
+
+func listBankKeyMatches(ctx context.Context, db store.DBTX, normalized, excludeParty string) ([]keyMatch, error) {
+	return listProfileKeyMatches(ctx, db,
+		`upper(replace(replace(coalesce(v.profile->>'bank_reference', ''), ' ', ''), '-', '')) = $1`, normalized, excludeParty)
+}
+
+func listLEIKeyMatches(ctx context.Context, db store.DBTX, normalized, excludeParty string) ([]keyMatch, error) {
+	return listProfileKeyMatches(ctx, db,
+		`upper(replace(replace(coalesce(v.profile->>'lei', ''), ' ', ''), '-', '')) = $1`, normalized, excludeParty)
+}
+
+func listProfileKeyMatches(ctx context.Context, db store.DBTX, matchExpr, normalized, excludeParty string) ([]keyMatch, error) {
+	if normalized == "" {
+		return nil, nil
+	}
+	rows, err := db.Query(ctx,
+		`SELECT i.reference, i.state, i.application
+		 FROM identity_record i
+		 JOIN party p ON p.reference = i.party
+		 JOIN party_profile_version v ON v.party = p.reference AND v.revision = p.revision
+		 JOIN taxpayer t ON t.party = p.reference
+		 WHERE i.state IN ('active', 'archived')
+		   AND t.status IN ('active', 'dormant')
+		   AND ($2 = '' OR i.party <> $2)
+		   AND `+matchExpr+`
+		 ORDER BY i.reference`, normalized, excludeParty,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list profile key matches: %w", err)
+	}
+	defer rows.Close()
+	out := make([]keyMatch, 0)
+	for rows.Next() {
+		var m keyMatch
+		if scanErr := rows.Scan(&m.Reference, &m.State, &m.Application); scanErr != nil {
+			return nil, fmt.Errorf("scan profile key match: %w", scanErr)
+		}
+		out = append(out, m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate profile key matches: %w", err)
+	}
+	return out, nil
+}
+
 func insertCandidate(ctx context.Context, db store.DBTX, c Candidate) (bool, error) {
 	tag, err := db.Exec(ctx,
 		`INSERT INTO review_candidate

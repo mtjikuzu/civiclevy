@@ -425,7 +425,17 @@ func individualWith(number, given, family string) map[string]any {
 		"issuing_country": "HOME",
 		"document_number": number,
 	}
+	if number != "000000001" {
+		profile["bank_reference"] = e12bBankForNumber(number)
+	}
 	return profile
+}
+
+func e12bBankForNumber(number string) string {
+	if len(number) > 2 {
+		return "BANKU" + number[len(number)-7:]
+	}
+	return "BANKU0000000"
 }
 
 func validOrganisation() map[string]any {

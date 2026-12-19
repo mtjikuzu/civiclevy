@@ -127,6 +127,7 @@ type Profile struct {
 	DeclaredNetAssets        *domain.Decimal `json:"declared_net_assets,omitempty"`
 	InformalActivity         *bool           `json:"informal_activity,omitempty"`
 	BankReference            *string         `json:"bank_reference,omitempty"`
+	LEI                      *string         `json:"lei,omitempty"`
 	FinancialYearEnd         *string         `json:"financial_year_end,omitempty"`
 	Subtype                  *string         `json:"subtype,omitempty"`
 	Trustee                  *string         `json:"trustee,omitempty"`
@@ -165,6 +166,7 @@ type profileInput struct {
 	DeclaredNetAssets        *string   `json:"declared_net_assets"`
 	InformalActivity         *bool     `json:"informal_activity"`
 	BankReference            *string   `json:"bank_reference"`
+	LEI                      *string   `json:"lei"`
 	FinancialYearEnd         *string   `json:"financial_year_end"`
 	Subtype                  *string   `json:"subtype"`
 	Trustee                  *string   `json:"trustee"`
@@ -198,6 +200,7 @@ func (in *profileInput) toProfile(pack *countrypack.Pack, out *issueList) Profil
 		ExportIntent:             in.ExportIntent,
 		InformalActivity:         in.InformalActivity,
 		BankReference:            in.BankReference,
+		LEI:                      in.LEI,
 		FinancialYearEnd:         in.FinancialYearEnd,
 		Subtype:                  in.Subtype,
 		Trustee:                  in.Trustee,
@@ -278,6 +281,7 @@ func rejectOrganisationFields(p *Profile, out *issueList) {
 	rejectField(p.IncorporationCountry, "/profile/incorporation_country", "individual", out)
 	rejectField(p.CompanyNumber, "/profile/company_number", "individual", out)
 	rejectField(p.IncorporationDate, "/profile/incorporation_date", "individual", out)
+	rejectField(p.LEI, pointerLEI, "individual", out)
 	rejectField(p.Trustee, "/profile/trustee", "individual", out)
 	rejectField(p.Beneficiary, "/profile/beneficiary", "individual", out)
 }
