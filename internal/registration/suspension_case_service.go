@@ -118,32 +118,44 @@ func (s *Service) EvaluateSuspensionCaseChecks(ctx context.Context, actor auth.P
 		if err := authorizeSuspensionEvaluator(actor, data.partyInfo); err != nil {
 			return refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
 		}
-		checks, err := s.evaluateSuspensionChecksTx(ctx, tx, actor, requestID, &c, data, now)
+		evaluated, err := s.applySuspensionCaseEvaluationTx(ctx, tx, actor, requestID, c, data, now)
 		if err != nil {
 			return err
 		}
-		nextState := SuspensionCaseStateCleared
-		if len(blockingCheckNames(checks)) > 0 {
-			nextState = SuspensionCaseStateBlocked
-		}
-		updated, err := transitionSuspensionCaseState(ctx, tx, c.Reference, c.Revision, c.State, nextState, now)
-		if err != nil {
-			return err
-		}
-		if !updated {
-			return &SuspensionCaseClosedError{Reference: c.Reference, State: c.State}
-		}
-		c.State = nextState
-		c.Revision++
-		c.UpdatedAt = now
-		c.Checks = checks
-		out = c
+		out = evaluated
 		return nil
 	})
 	if err != nil {
 		return SuspensionCase{}, unwrapRefusal(err)
 	}
 	return out, nil
+}
+
+func (s *Service) applySuspensionCaseEvaluationTx(ctx context.Context, tx pgx.Tx,
+	actor auth.Principal, requestID string, c SuspensionCase, data typeActionContext,
+	now time.Time) (SuspensionCase, error) {
+	checks, err := s.evaluateSuspensionChecksTx(ctx, tx, actor, requestID, &c, data, now)
+	if err != nil {
+		return SuspensionCase{}, err
+	}
+	nextState := SuspensionCaseStateCleared
+	if len(blockingCheckNames(checks)) > 0 {
+		nextState = SuspensionCaseStateBlocked
+	}
+	if nextState != c.State {
+		updated, err := transitionSuspensionCaseState(ctx, tx, c.Reference, c.Revision, c.State, nextState, now)
+		if err != nil {
+			return SuspensionCase{}, err
+		}
+		if !updated {
+			return SuspensionCase{}, &SuspensionCaseClosedError{Reference: c.Reference, State: c.State}
+		}
+		c.State = nextState
+		c.Revision++
+		c.UpdatedAt = now
+	}
+	c.Checks = checks
+	return c, nil
 }
 
 func (s *Service) evaluateSuspensionChecksTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
@@ -156,7 +168,7 @@ func (s *Service) evaluateSuspensionChecksTx(ctx context.Context, tx pgx.Tx, act
 	if err != nil {
 		return nil, err
 	}
-	balanceCheck, err := s.evaluateBalancesCheck(ctx, tx, c, data, now)
+	balanceCheck, err := s.evaluateBalancesCheckFor(ctx, tx, actor, requestID, c, data, now)
 	if err != nil {
 		return nil, err
 	}
@@ -222,6 +234,9 @@ func (s *Service) evaluateUnpostedReturnsCheck(ctx context.Context, tx pgx.Tx, a
 			obligation = fmt.Sprintf("unposted-%d", i)
 		}
 		obligations = append(obligations, obligation)
+		if err := s.recordReturnOfficerNotification(ctx, tx, actor, requestID, c, data, obligation, now); err != nil {
+			return SuspensionCheck{}, err
+		}
 		if !ExceedsBusinessDays(item.UnpostedAt, now, suspensionUnpostedEscalationBusinessDays, s.holidays) {
 			continue
 		}
@@ -248,8 +263,48 @@ func (s *Service) evaluateUnpostedReturnsCheck(ctx context.Context, tx pgx.Tx, a
 	}, nil
 }
 
+func (s *Service) recordReturnOfficerNotification(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	requestID string, c *SuspensionCase, data typeActionContext, obligation string, now time.Time) error {
+	if err := recordSuspensionTask(ctx, tx, suspensionTaskRoute{
+		ClearanceReference: "sc-return-" + c.Reference + "-" + obligation,
+		CaseReference:      c.Reference,
+		RetryKey:           "suspension_return_officer:" + obligation,
+		Destination:        SuspensionTaskDestinationReturnOfficer,
+		Action:             SuspensionTaskActionPostReturn,
+		Deadline:           now.Add(time.Duration(s.suspensionTaskSLADays()) * 24 * time.Hour),
+		Now:                now,
+	}); err != nil {
+		return err
+	}
+	_, err := outbox.AppendSuspensionNotice(ctx, tx, outbox.SuspensionNotice{
+		CaseReference: c.Reference,
+		Registration:  c.Registration,
+		TaxType:       c.TaxType,
+		Recipient:     SuspensionRecipientReturnOfficer,
+		Kind:          outbox.ActionSuspensionReturnOfficer,
+		Reference:     obligation,
+		Reason:        "unposted_return_first_detection",
+		Actor:         string(actor.ID),
+		Office:        officeOr(data.partyInfo.Office, fallbackOffice),
+		RequestID:     requestID,
+		Time:          now,
+	})
+	return err
+}
+
 func (s *Service) appendReturnEscalationNotice(ctx context.Context, tx pgx.Tx, actor auth.Principal,
 	requestID string, c *SuspensionCase, data typeActionContext, obligation string, now time.Time) error {
+	if err := recordSuspensionTask(ctx, tx, suspensionTaskRoute{
+		ClearanceReference: "sc-escalate-" + c.Reference + "-" + obligation,
+		CaseReference:      c.Reference,
+		RetryKey:           "suspension_return_escalation:" + obligation,
+		Destination:        SuspensionTaskDestinationManager,
+		Action:             SuspensionTaskActionReturnEscalation,
+		Deadline:           now.Add(time.Duration(s.suspensionTaskSLADays()) * 24 * time.Hour),
+		Now:                now,
+	}); err != nil {
+		return err
+	}
 	_, err := outbox.AppendSuspensionNotice(ctx, tx, outbox.SuspensionNotice{
 		CaseReference: c.Reference,
 		Registration:  c.Registration,
@@ -268,6 +323,11 @@ func (s *Service) appendReturnEscalationNotice(ctx context.Context, tx pgx.Tx, a
 
 func (s *Service) evaluateBalancesCheck(ctx context.Context, tx pgx.Tx, c *SuspensionCase,
 	data typeActionContext, now time.Time) (SuspensionCheck, error) {
+	return s.evaluateBalancesCheckFor(ctx, tx, auth.Principal{}, "", c, data, now)
+}
+
+func (s *Service) evaluateBalancesCheckFor(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	requestID string, c *SuspensionCase, data typeActionContext, now time.Time) (SuspensionCheck, error) {
 	if s.balances == nil {
 		return SuspensionCheck{}, fmt.Errorf("balances adapter unavailable")
 	}
@@ -290,6 +350,11 @@ func (s *Service) evaluateBalancesCheck(ctx context.Context, tx pgx.Tx, c *Suspe
 		detail["route"] = decision.Route
 		detail["destination"] = decision.Destination
 		detail["action"] = decision.Action
+		if balance.Kind == BalanceKindDebit && balance.Unpaid {
+			if err := s.appendSuspensionDebitOwnerNotice(ctx, tx, actor, requestID, c, data, now); err != nil {
+				return SuspensionCheck{}, err
+			}
+		}
 	}
 	if decision.Escalated {
 		if err := s.recordUnpaidDebitEnforcementTask(ctx, tx, c, now); err != nil {
@@ -302,6 +367,31 @@ func (s *Service) evaluateBalancesCheck(ctx context.Context, tx pgx.Tx, c *Suspe
 	return SuspensionCheck{
 		Kind: SuspensionCheckBalances, Outcome: outcome, Detail: detail,
 	}, nil
+}
+
+func (s *Service) appendSuspensionDebitOwnerNotice(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	requestID string, c *SuspensionCase, data typeActionContext, now time.Time) error {
+	recipient := strings.TrimSpace(data.partyInfo.Owner)
+	if recipient == "" {
+		recipient = c.Taxpayer
+	}
+	if recipient == "" {
+		return fmt.Errorf("suspension debit owner unavailable for case %s", c.Reference)
+	}
+	_, err := outbox.AppendSuspensionNotice(ctx, tx, outbox.SuspensionNotice{
+		CaseReference: c.Reference,
+		Registration:  c.Registration,
+		TaxType:       c.TaxType,
+		Recipient:     recipient,
+		Kind:          outbox.ActionSuspensionPaymentNotice,
+		Reference:     c.TaxType,
+		Reason:        "unpaid_debit",
+		Actor:         string(actor.ID),
+		Office:        officeOr(data.partyInfo.Office, fallbackOffice),
+		RequestID:     requestID,
+		Time:          now,
+	})
+	return err
 }
 
 func (s *Service) recordBalanceRouteTask(ctx context.Context, tx pgx.Tx, c *SuspensionCase,

@@ -60,6 +60,13 @@ const (
 	SuspensionTaskActionCollection       = "collection"
 	SuspensionTaskDestinationEnforcement = "enforcement"
 	SuspensionTaskActionEnforcement      = "enforcement"
+
+	SuspensionTaskDestinationReturnOfficer = DeregistrationTaskDestinationReturnOfficer
+	SuspensionTaskActionPostReturn         = DeregistrationTaskActionPostReturn
+	SuspensionTaskDestinationManager       = "processing_manager"
+	SuspensionTaskActionReturnEscalation   = "return_escalation"
+
+	SuspensionRecipientReturnOfficer = "return_officer"
 )
 
 // SuspensionRecipientProcessingManager identifies the escalation recipient for

@@ -26,9 +26,15 @@ const (
 	// ActionSuspensionCancelled notifies the owner that an outstanding
 	// suspension request was automatically cancelled at the pack deadline.
 	ActionSuspensionCancelled = "suspension_request_cancelled"
+	// ActionSuspensionReturnOfficer notifies the return officer that a return
+	// is unposted and awaiting posting.
+	ActionSuspensionReturnOfficer = "suspension_return_officer"
 	// ActionSuspensionReturnEscalated notifies the processing manager that an
 	// unposted return exceeded the two-business-day clearance window.
 	ActionSuspensionReturnEscalated = "suspension_return_escalated"
+	// ActionSuspensionPaymentNotice notifies the owner that an unpaid debit
+	// balance exists on a tax type undergoing suspension clearance.
+	ActionSuspensionPaymentNotice = "suspension_payment_notice"
 	// ActionSuspensionExecuted notifies the owner that the tax type is now
 	// suspended after final clearance.
 	ActionSuspensionExecuted = "suspension_executed"

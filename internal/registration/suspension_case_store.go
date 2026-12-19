@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
@@ -267,18 +268,81 @@ func recordSuspensionTask(ctx context.Context, db store.DBTX, route suspensionTa
 		return fmt.Errorf("insert suspension clearance case: %w", err)
 	}
 	key := SuspensionTaskIdempotencyKey(route.CaseReference, route.RetryKey, route.Destination, route.Action)
-	if _, err := db.Exec(ctx,
+	taskID, err := insertSuspensionTaskNotice(ctx, db, route, key)
+	if err != nil {
+		return err
+	}
+	if !outbox.IsTaskDestination(route.Destination) {
+		return nil
+	}
+	deadline := route.Deadline.UTC()
+	if _, err := outbox.AppendTaskEvent(ctx, db, outbox.TaskEvent{
+		SchemaVersion:  outbox.TaskEventSchemaVersion,
+		TaskID:         taskID,
+		Destination:    route.Destination,
+		IdempotencyKey: key,
+		OrderingKey:    "case:" + route.CaseReference,
+		Payload: outbox.TaskPayload{
+			CaseReference: route.CaseReference,
+			Action:        route.Action,
+			Deadline:      deadline,
+		},
+		Time: route.Now.UTC(),
+	}); err != nil {
+		return fmt.Errorf("append suspension task event: %w", err)
+	}
+	return nil
+}
+
+func insertSuspensionTaskNotice(ctx context.Context, db store.DBTX, route suspensionTaskRoute,
+	key string) (int64, error) {
+	var taskID int64
+	err := db.QueryRow(ctx,
 		`INSERT INTO task_notice
 		 (case_ref, destination, action, idempotency_key, deadline,
 		  acknowledgement_state, escalation_state, created_at, updated_at)
 		 VALUES ($1, $2, $3, $4, $5, 'pending', 'pending', $6, $6)
-		 ON CONFLICT (idempotency_key) DO NOTHING`,
+		 ON CONFLICT (idempotency_key) DO NOTHING
+		 RETURNING id`,
 		route.ClearanceReference, route.Destination, route.Action, key,
 		route.Deadline.UTC(), route.Now.UTC(),
-	); err != nil {
-		return fmt.Errorf("insert suspension task notice: %w", err)
+	).Scan(&taskID)
+	if err == nil {
+		return taskID, nil
 	}
-	return nil
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return 0, fmt.Errorf("insert suspension task notice: %w", err)
+	}
+	if err := db.QueryRow(ctx,
+		`SELECT id FROM task_notice WHERE idempotency_key = $1`, key,
+	).Scan(&taskID); err != nil {
+		return 0, fmt.Errorf("load suspension task notice: %w", err)
+	}
+	return taskID, nil
+}
+
+func loadPendingSuspensionCases(ctx context.Context, db store.DBTX) ([]SuspensionCase, error) {
+	rows, err := db.Query(ctx,
+		suspensionCaseSelect+`
+		 WHERE c.state = ANY($1)
+		 ORDER BY c.created_at, c.reference
+		 FOR UPDATE OF c SKIP LOCKED`, SuspensionBlockingStates)
+	if err != nil {
+		return nil, fmt.Errorf("load pending suspension cases: %w", err)
+	}
+	defer rows.Close()
+	out := make([]SuspensionCase, 0)
+	for rows.Next() {
+		c, scanErr := scanSuspensionCase(rows)
+		if scanErr != nil {
+			return nil, fmt.Errorf("scan pending suspension case: %w", scanErr)
+		}
+		out = append(out, c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate pending suspension cases: %w", err)
+	}
+	return out, nil
 }
 
 func updateSuspensionCaseEndDate(ctx context.Context, db store.DBTX, reference string, revision int,
