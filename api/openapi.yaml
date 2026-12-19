@@ -2806,6 +2806,112 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/suspension-cases/review-queue:
+    get:
+      operationId: get_api_v1_suspension_cases_review_queue
+      tags: [Tax types]
+      summary: List the suspension expiry review queue
+      description: Returns approved suspension cases in the checker's office that are inside the configured expiry warning window or flagged for review, each with both reactivation and closure referral options and any recorded extension or referral.
+      x-access-policy:
+        roles: [checker]
+        ownership: own_office
+        office: own_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A checker with an assigned active office in scope; the queue lists approved suspension expiry cases in the checker's own office with both reactivation and closure referral options.
+      responses:
+        '200':
+          description: Suspension expiry review queue
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/SuspensionCase' }
+              examples:
+                example: { $ref: '#/components/examples/SuspensionReviewQueueExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/suspension-cases/{reference}/extensions:
+    parameters:
+      - $ref: '#/components/parameters/ReferencePath'
+    post:
+      operationId: post_api_v1_suspension_cases_reference_extensions
+      tags: [Tax types]
+      summary: Record an evidenced suspension extension
+      description: Records an evidenced extension request carrying its reason and requested end date when the new end date stays within the reason ceiling and includes fresh evidence. A refused request leaves the existing expiry unchanged.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [checker]
+        ownership: checker_same_office_independent
+        office: party_same_office
+        separation_of_duties: true
+        requires_principal: true
+        description: A checker whose office is in scope and matches the party's serving office, independent of the initiator and contributors, records an evidenced extension request carrying its reason and end date within the reason ceiling.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SuspensionExtensionRequest' }
+            examples:
+              example: { $ref: '#/components/examples/SuspensionExtensionRequestExample' }
+      responses:
+        '200':
+          description: Extended suspension case
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SuspensionCase' }
+              examples:
+                example: { $ref: '#/components/examples/SuspensionCaseExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/suspension-cases/{reference}/referrals:
+    parameters:
+      - $ref: '#/components/parameters/ReferencePath'
+    post:
+      operationId: post_api_v1_suspension_cases_reference_referrals
+      tags: [Tax types]
+      summary: Refer a suspension case for reactivation or closure
+      description: Records an officer referral from the expiry review queue for either reactivation or closure and audits the referral without approving or finalising the outcome.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [checker]
+        ownership: checker_same_office_independent
+        office: party_same_office
+        separation_of_duties: true
+        requires_principal: true
+        description: A checker whose office is in scope and matches the party's serving office, independent of the initiator and contributors, refers an approved suspension case in the expiry review queue for reactivation or closure.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SuspensionReferralRequest' }
+            examples:
+              example: { $ref: '#/components/examples/SuspensionReferralRequestExample' }
+      responses:
+        '200':
+          description: Suspension case with recorded referral
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SuspensionCase' }
+              examples:
+                example: { $ref: '#/components/examples/SuspensionCaseExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/due-work:
     post:
       operationId: post_api_v1_due_work
@@ -4210,6 +4316,47 @@ components:
       properties:
         revision: { type: integer, minimum: 1 }
         reason: { type: string, maxLength: 500 }
+    SuspensionExtensionRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        revision: { type: integer, minimum: 1 }
+        end_date: { type: string, format: date }
+        evidence_references: { type: array, items: { type: string } }
+        reason: { type: string, maxLength: 500 }
+    SuspensionReferralRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        revision: { type: integer, minimum: 1 }
+        referral: { type: string, enum: [reactivation, closure] }
+        target: { type: string, enum: [reactivation, closure] }
+        outcome: { type: string, enum: [reactivation, closure] }
+        reason: { type: string, maxLength: 500 }
+    SuspensionExtension:
+      type: object
+      required: [reference, case_reference, end_date, reason, evidence_references, recorded_by, recorded_at]
+      additionalProperties: false
+      properties:
+        reference: { type: string }
+        case_reference: { type: string }
+        previous_end_date: { type: string, format: date }
+        end_date: { type: string, format: date }
+        reason: { type: string }
+        evidence_references: { type: array, items: { type: string } }
+        recorded_by: { type: string }
+        recorded_at: { type: string, format: date-time }
+    SuspensionReferral:
+      type: object
+      required: [reference, case_reference, target, recorded_by, recorded_at]
+      additionalProperties: false
+      properties:
+        reference: { type: string }
+        case_reference: { type: string }
+        target: { type: string, enum: [reactivation, closure] }
+        reason: { type: string }
+        recorded_by: { type: string }
+        recorded_at: { type: string, format: date-time }
     SuspensionCheck:
       type: object
       required: [kind, outcome]
@@ -4246,6 +4393,22 @@ components:
         checks:
           type: array
           items: { $ref: '#/components/schemas/SuspensionCheck' }
+        extensions:
+          type: array
+          items: { $ref: '#/components/schemas/SuspensionExtension' }
+        latest_extension: { $ref: '#/components/schemas/SuspensionExtension' }
+        extension_reason: { type: string }
+        extension_end_date: { type: string, format: date }
+        referral: { type: string, enum: [reactivation, closure] }
+        referral_reason: { type: string }
+        referral_recorded_by: { type: string }
+        referral_recorded_at: { type: string, format: date-time }
+        referrals:
+          type: array
+          items: { $ref: '#/components/schemas/SuspensionReferral' }
+        referral_options:
+          type: array
+          items: { type: string, enum: [reactivation, closure] }
     Application:
       type: object
       required: [reference, kind, purpose, state, revision, source, maker, office, pack_version, lineage, holds, profile, selections, created_at, updated_at]
@@ -5657,6 +5820,35 @@ components:
         created_at: '2026-12-15T12:00:00Z'
         updated_at: '2026-12-15T12:00:00Z'
         checks: []
+    SuspensionExtensionRequestExample:
+      value:
+        revision: 1
+        end_date: '2027-12-15'
+        reason: Medical grounds
+        evidence_references: [EVIDENCE-EXAMPLE-01]
+    SuspensionReferralRequestExample:
+      value:
+        revision: 2
+        referral: reactivation
+        reason: Owner confirmed reactivation
+    SuspensionReviewQueueExample:
+      value:
+        - reference: suspcase-example1234
+          registration: typereg-example1234
+          taxpayer: taxpayer-example1234
+          tax_type: vat
+          state: executed
+          revision: 2
+          supervisor: principal-checker-a
+          reason: Study leave
+          reason_code: study_leave
+          start_date: '2026-12-15'
+          end_date: '2027-12-15'
+          evidence_references: []
+          review_flagged: false
+          created_at: '2026-12-15T12:00:00Z'
+          updated_at: '2026-12-15T12:00:00Z'
+          referral_options: [reactivation, closure]
     TaxpayerStatusRequestExample:
       value:
         reference: taxpayerstat-example1234

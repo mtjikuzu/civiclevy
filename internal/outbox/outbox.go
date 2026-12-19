@@ -41,6 +41,10 @@ const (
 	// ActionSuspensionExpiryWarning notifies the owner that a time-bound
 	// suspension is approaching its end date.
 	ActionSuspensionExpiryWarning = "suspension_expiry_warning"
+	// ActionSuspensionReactivationNotice is the owner-facing reactivation-due
+	// notice emitted at the configured expiry warning lead time. It reuses the
+	// existing expiry-warning event so E3c consumers keep converging on one event.
+	ActionSuspensionReactivationNotice = ActionSuspensionExpiryWarning
 	// ActionFilingResumption queues the filing resumption instruction when a
 	// suspended tax type is reinstated.
 	ActionFilingResumption = "filing_resumption"

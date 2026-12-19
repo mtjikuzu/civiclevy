@@ -27,6 +27,8 @@ const (
 
 	ActionTypeSuspensionExtended       = "type_suspension_extended"
 	ActionTypeSuspensionReviewFlagged  = "type_suspension_review_flagged"
+	ActionTypeSuspensionReferred       = "type_suspension_referred"
+	suspensionReferralDefaultReason    = "officer_referral"
 	defaultSuspensionExpiryWarningDays = 30
 	suspensionExpiryWarningReason      = "suspension_expiry_warning"
 	suspensionExpiryReviewReason       = "suspension_expiry_review"
@@ -157,9 +159,9 @@ func validateSuspensionExtension(pack *countrypack.Pack, reasonCode, startDay, c
 				"extension end date must be after the current end date")
 		}
 	}
-	if reason.RequiresEvidence && len(normalizeEvidenceReferences(evidence)) == 0 {
+	if len(normalizeEvidenceReferences(evidence)) == 0 {
 		issues.add("/evidence_references", SuspensionValidationEvidenceRequired,
-			"evidence is required for this reason")
+			"fresh evidence is required for an extension")
 	}
 }
 
@@ -239,8 +241,25 @@ func parseSuspensionExtensionRequest(req SuspensionExtensionRequest, c Suspensio
 		startDay = suspensionToday(*c.ExecutedAt)
 	}
 	validateSuspensionExtension(pack, c.ReasonCode, startDay, c.EndDate, endDate, evidence, &issues)
+	if len(evidence) > 0 && !hasFreshEvidence(evidence, c.EvidenceReferences) {
+		issues.add("/evidence_references", SuspensionValidationEvidenceRequired,
+			"extension evidence must include a fresh reference")
+	}
 	if len(issues) > 0 {
 		return "", nil, "", validationError(issues)
 	}
 	return endDate, evidence, reason, nil
+}
+
+func hasFreshEvidence(submitted, existing []string) bool {
+	known := make(map[string]struct{}, len(existing))
+	for _, reference := range normalizeEvidenceReferences(existing) {
+		known[reference] = struct{}{}
+	}
+	for _, reference := range submitted {
+		if _, ok := known[reference]; !ok {
+			return true
+		}
+	}
+	return false
 }

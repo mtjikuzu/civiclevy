@@ -720,6 +720,9 @@ func (s *Service) GetSuspensionCase(ctx context.Context, reference string) (Susp
 		return SuspensionCase{}, err
 	}
 	c.Checks = checks
+	if err := hydrateSuspensionReview(ctx, s.store, &c); err != nil {
+		return SuspensionCase{}, err
+	}
 	return c, nil
 }
 

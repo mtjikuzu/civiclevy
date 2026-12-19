@@ -30,6 +30,7 @@ const (
 	accessOfficeParty                 = "party_same_office"
 	allowGetPost                      = "GET, POST"
 	accessOwnershipCheckerIndependent = "checker_same_office_independent"
+	accessOfficeOwn                   = "own_office"
 )
 
 var (
@@ -92,8 +93,8 @@ var (
 	}
 	applicationCheckerQueueAccess = httproute.Access{
 		Roles:             []string{accessRoleChecker},
-		Ownership:         "own_office",
-		Office:            "own_office",
+		Ownership:         accessOfficeOwn,
+		Office:            accessOfficeOwn,
 		RequiresPrincipal: true,
 		Description:       "A checker with an assigned active office in scope; the queue lists submitted and held applications in the checker's own office.",
 	}
@@ -176,6 +177,29 @@ var (
 		RequiresPrincipal: true,
 		Description:       "A checker whose office is in scope and matches the party's serving office, independent of the initiator and contributors, performs the final suspension decision after all three gates pass.",
 	}
+	suspensionQueueAccess = httproute.Access{
+		Roles:             []string{accessRoleChecker},
+		Ownership:         accessOfficeOwn,
+		Office:            accessOfficeOwn,
+		RequiresPrincipal: true,
+		Description:       "A checker with an assigned active office in scope; the queue lists approved suspension expiry cases in the checker's own office with both reactivation and closure referral options.",
+	}
+	suspensionExtensionAccess = httproute.Access{
+		Roles:             []string{accessRoleChecker},
+		Ownership:         accessOwnershipCheckerIndependent,
+		Office:            accessOfficeParty,
+		SeparationOfDuty:  true,
+		RequiresPrincipal: true,
+		Description:       "A checker whose office is in scope and matches the party's serving office, independent of the initiator and contributors, records an evidenced extension request carrying its reason and end date within the reason ceiling.",
+	}
+	suspensionReferralAccess = httproute.Access{
+		Roles:             []string{accessRoleChecker},
+		Ownership:         accessOwnershipCheckerIndependent,
+		Office:            accessOfficeParty,
+		SeparationOfDuty:  true,
+		RequiresPrincipal: true,
+		Description:       "A checker whose office is in scope and matches the party's serving office, independent of the initiator and contributors, refers an approved suspension case in the expiry review queue for reactivation or closure.",
+	}
 )
 
 // NewHandler returns the HTTP handler for registration decisions, review
@@ -250,6 +274,9 @@ func NewHandler(svc *Service) http.Handler {
 		mux.Handle(gate.path, h.handleSuspensionGate(gate.kind), httproute.POST(suspensionGateAccess))
 	}
 	mux.Handle("/api/v1/suspension-cases/{reference}/approve", h.handleSuspensionApprove, httproute.POST(suspensionFinalDecisionAccess))
+	mux.Handle("/api/v1/suspension-cases/review-queue", h.handleSuspensionReviewQueue, httproute.GET(suspensionQueueAccess))
+	mux.Handle("/api/v1/suspension-cases/{reference}/extensions", h.handleSuspensionExtension, httproute.POST(suspensionExtensionAccess))
+	mux.Handle("/api/v1/suspension-cases/{reference}/referrals", h.handleSuspensionReferral, httproute.POST(suspensionReferralAccess))
 	for _, path := range []string{
 		"/api/v1/due-work", "/api/v1/due-work/run", "/api/v1/due-work/complete",
 		"/api/v1/registrations/due-work", "/api/v1/registrations/due-work/run", "/api/v1/registrations/due",
@@ -775,6 +802,60 @@ func (h handler) handleSuspensionApprove(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	c, err := h.svc.ApproveSuspensionCase(r.Context(), principal, api.RequestID(r.Context()),
+		r.PathValue("reference"), req)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, c)
+}
+
+func (h handler) handleSuspensionReviewQueue(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeMethodNotAllowed(w, r, http.MethodGet)
+		return
+	}
+	if rejectUnexpectedQuery(w, r) {
+		return
+	}
+	principal, ok := principalFrom(w, r)
+	if !ok {
+		return
+	}
+	cases, err := h.svc.SuspensionReviewQueue(r.Context(), principal, api.RequestID(r.Context()))
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, cases)
+}
+
+func (h handler) handleSuspensionExtension(w http.ResponseWriter, r *http.Request) {
+	if rejectUnexpectedQuery(w, r) {
+		return
+	}
+	principal, req, ok := decodeAction[SuspensionExtensionRequest](w, r)
+	if !ok {
+		return
+	}
+	c, err := h.svc.ExtendSuspensionCase(r.Context(), principal, api.RequestID(r.Context()),
+		r.PathValue("reference"), req)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, c)
+}
+
+func (h handler) handleSuspensionReferral(w http.ResponseWriter, r *http.Request) {
+	if rejectUnexpectedQuery(w, r) {
+		return
+	}
+	principal, req, ok := decodeAction[SuspensionReferralRequest](w, r)
+	if !ok {
+		return
+	}
+	c, err := h.svc.ReferSuspensionCase(r.Context(), principal, api.RequestID(r.Context()),
 		r.PathValue("reference"), req)
 	if err != nil {
 		writeError(w, r, err)
