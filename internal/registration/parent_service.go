@@ -338,8 +338,10 @@ func (s *Service) proposeTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, acto
 		return TaxpayerStatusRequest{}, err
 	}
 	if verification != nil {
-		if _, err := s.persistGroundPlan(ctx, tx, statusReq, *verification, nil,
-			actor.ID, now, today); err != nil {
+		eval := groundContext{
+			Data: data, StatusReq: statusReq, Actor: actor.ID, Now: now, Today: today,
+		}
+		if _, err := s.persistGroundPlan(ctx, tx, eval, *verification, nil); err != nil {
 			return TaxpayerStatusRequest{}, err
 		}
 	}
@@ -371,8 +373,10 @@ func (s *Service) planProposedVerification(ctx context.Context, data parentActio
 	if req != nil {
 		verificationReq = *req
 	}
-	planned, err := s.planGroundVerification(ctx, data, *statusReq, verificationReq,
-		nil, actor, now, today, nil)
+	eval := groundContext{
+		Data: data, StatusReq: *statusReq, Actor: actor, Now: now, Today: today,
+	}
+	planned, err := s.planGroundVerification(ctx, eval, verificationReq, nil)
 	if err != nil {
 		return nil, err
 	}

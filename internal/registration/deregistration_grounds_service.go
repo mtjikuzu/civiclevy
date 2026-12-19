@@ -13,6 +13,22 @@ import (
 
 const deregistrationVerificationReadReason = "deregistration_verification_read"
 
+type groundVerificationCall struct {
+	Actor           auth.Principal
+	TIN             string
+	StatusReference string
+	Request         DeregistrationVerificationRequest
+	Now             time.Time
+	Today           string
+}
+
+type groundVerificationState struct {
+	Data      parentActionContext
+	StatusReq TaxpayerStatusRequest
+	Existing  *DeregistrationGroundVerification
+	Evidence  []GroundEvidence
+}
+
 func (s *Service) loadVerificationCase(ctx context.Context, tx pgx.Tx, data parentActionContext,
 	statusReference string, forUpdate bool) (TaxpayerStatusRequest, error) {
 	statusReq, found, err := loadTaxpayerStatusRequest(ctx, tx, statusReference, forUpdate)
@@ -33,8 +49,12 @@ func (s *Service) VerifyDeregistrationGrounds(ctx context.Context, actor auth.Pr
 	now := s.clock.Now().UTC()
 	today := now.Format("2006-01-02")
 	var out DeregistrationGroundVerification
+	call := groundVerificationCall{
+		Actor: actor, TIN: tin, StatusReference: statusReference,
+		Request: req, Now: now, Today: today,
+	}
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		verification, err := s.verifyGroundsCore(ctx, tx, actor, tin, statusReference, req, now, today)
+		verification, err := s.verifyGroundsCore(ctx, tx, call)
 		if err != nil {
 			return err
 		}
@@ -47,53 +67,22 @@ func (s *Service) VerifyDeregistrationGrounds(ctx context.Context, actor auth.Pr
 	return out, nil
 }
 
-func (s *Service) verifyGroundsCore(ctx context.Context, tx pgx.Tx, actor auth.Principal, tin,
-	statusReference string, req DeregistrationVerificationRequest, now time.Time,
-	today string) (DeregistrationGroundVerification, error) {
-	if actor.ID == "" {
-		return DeregistrationGroundVerification{}, refuse(refusalTargetTaxpayerStatus, "", domain.ErrForbidden)
-	}
-	data, err := s.loadParentActionContext(ctx, tx, tin)
+func (s *Service) verifyGroundsCore(ctx context.Context, tx pgx.Tx,
+	call groundVerificationCall) (DeregistrationGroundVerification, error) {
+	state, err := s.loadVerificationState(ctx, tx, call)
 	if err != nil {
 		return DeregistrationGroundVerification{}, err
 	}
-	if err := s.authorizeTypeStatusMaker(actor, data.partyInfo); err != nil {
-		return DeregistrationGroundVerification{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
+	eval := groundContext{
+		Data: state.Data, StatusReq: state.StatusReq, ExistingEvidence: state.Evidence,
+		Actor: call.Actor.ID, Now: call.Now, Today: call.Today,
 	}
-	if _, err := lockTaxpayer(ctx, tx, data.taxpayer.Reference); err != nil {
-		return DeregistrationGroundVerification{}, err
-	}
-	statusReq, err := s.loadVerificationCase(ctx, tx, data, statusReference, true)
+	plan, err := s.planGroundVerification(ctx, eval, call.Request, state.Existing)
 	if err != nil {
-		return DeregistrationGroundVerification{}, err
+		return DeregistrationGroundVerification{}, refuse(state.Data.partyInfo.Reference,
+			state.Data.partyInfo.Office, err)
 	}
-	if statusReq.DecisionState != TypeStatusRequestPending {
-		return DeregistrationGroundVerification{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
-	}
-	if !isTerminalTaxpayerStatus(statusReq.ProposedState) {
-		return DeregistrationGroundVerification{}, refuse(data.partyInfo.Reference, data.partyInfo.Office,
-			domain.NewError(domain.CodeConflict, "ground verification applies only to terminal cases"))
-	}
-	if err := validateVerificationRevision(req.Revision, statusReq.TargetRevision, data); err != nil {
-		return DeregistrationGroundVerification{}, err
-	}
-	existing, found, err := loadGroundVerificationByCase(ctx, tx, statusReference)
-	if err != nil {
-		return DeregistrationGroundVerification{}, err
-	}
-	var existingPtr *DeregistrationGroundVerification
-	if found {
-		existingPtr = &existing
-	}
-	evidence, err := loadGroundEvidenceByCase(ctx, tx, statusReference)
-	if err != nil {
-		return DeregistrationGroundVerification{}, err
-	}
-	plan, err := s.planGroundVerification(ctx, data, statusReq, req, evidence, actor.ID, now, today, existingPtr)
-	if err != nil {
-		return DeregistrationGroundVerification{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
-	}
-	saved, err := s.persistGroundPlan(ctx, tx, statusReq, plan, existingPtr, actor.ID, now, today)
+	saved, err := s.persistGroundPlan(ctx, tx, eval, plan, state.Existing)
 	if err != nil {
 		return DeregistrationGroundVerification{}, err
 	}
@@ -103,20 +92,74 @@ func (s *Service) verifyGroundsCore(ctx context.Context, tx pgx.Tx, actor auth.P
 	return saved, nil
 }
 
-func (s *Service) persistGroundPlan(ctx context.Context, tx pgx.Tx, statusReq TaxpayerStatusRequest,
-	plan groundVerificationPlan, existing *DeregistrationGroundVerification, actor domain.PrincipalID,
-	now time.Time, today string) (DeregistrationGroundVerification, error) {
-	saved, err := saveGroundVerification(ctx, tx, plan.Verification, existing, now)
+func (s *Service) loadVerificationState(ctx context.Context, tx pgx.Tx,
+	call groundVerificationCall) (groundVerificationState, error) {
+	if call.Actor.ID == "" {
+		return groundVerificationState{}, refuse(refusalTargetTaxpayerStatus, "", domain.ErrForbidden)
+	}
+	data, err := s.loadParentActionContext(ctx, tx, call.TIN)
+	if err != nil {
+		return groundVerificationState{}, err
+	}
+	if err := s.authorizeTypeStatusMaker(call.Actor, data.partyInfo); err != nil {
+		return groundVerificationState{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
+	}
+	if _, err := lockTaxpayer(ctx, tx, data.taxpayer.Reference); err != nil {
+		return groundVerificationState{}, err
+	}
+	statusReq, err := s.loadVerificationCase(ctx, tx, data, call.StatusReference, true)
+	if err != nil {
+		return groundVerificationState{}, err
+	}
+	if err := s.checkVerificationCase(statusReq, data); err != nil {
+		return groundVerificationState{}, err
+	}
+	if err := validateVerificationRevision(call.Request.Revision, statusReq.TargetRevision, data); err != nil {
+		return groundVerificationState{}, err
+	}
+	existing, found, err := loadGroundVerificationByCase(ctx, tx, call.StatusReference)
+	if err != nil {
+		return groundVerificationState{}, err
+	}
+	var existingPtr *DeregistrationGroundVerification
+	if found {
+		existingPtr = &existing
+	}
+	evidence, err := loadGroundEvidenceByCase(ctx, tx, call.StatusReference)
+	if err != nil {
+		return groundVerificationState{}, err
+	}
+	return groundVerificationState{
+		Data: data, StatusReq: statusReq, Existing: existingPtr, Evidence: evidence,
+	}, nil
+}
+
+func (s *Service) checkVerificationCase(statusReq TaxpayerStatusRequest,
+	data parentActionContext) error {
+	if statusReq.DecisionState != TypeStatusRequestPending {
+		return refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
+	}
+	if !isTerminalTaxpayerStatus(statusReq.ProposedState) {
+		return refuse(data.partyInfo.Reference, data.partyInfo.Office,
+			domain.NewError(domain.CodeConflict, "ground verification applies only to terminal cases"))
+	}
+	return nil
+}
+
+func (s *Service) persistGroundPlan(ctx context.Context, tx pgx.Tx, eval groundContext,
+	plan groundVerificationPlan, existing *DeregistrationGroundVerification,
+) (DeregistrationGroundVerification, error) {
+	saved, err := saveGroundVerification(ctx, tx, plan.Verification, existing, eval.Now)
 	if err != nil {
 		return DeregistrationGroundVerification{}, err
 	}
-	if err := saveGroundEvidenceInputs(ctx, tx, statusReq, plan.Verification.Ground,
-		plan.EvidenceInputs, actor, now, today); err != nil {
+	if err := saveGroundEvidenceInputs(ctx, tx, eval, plan.Verification.Ground,
+		plan.EvidenceInputs); err != nil {
 		return DeregistrationGroundVerification{}, err
 	}
 	if plan.Confirmation != nil {
-		if err := linkConfirmationOfficials(ctx, tx, statusReq.Reference,
-			plan.Verification.Ground, *plan.Confirmation, now); err != nil {
+		if err := linkConfirmationOfficials(ctx, tx, eval.StatusReq.Reference,
+			plan.Verification.Ground, *plan.Confirmation, eval.Now); err != nil {
 			return DeregistrationGroundVerification{}, err
 		}
 	}
@@ -211,29 +254,9 @@ func (s *Service) ListDeregistrationVerifications(ctx context.Context, actor aut
 	tin string) ([]DeregistrationGroundVerification, error) {
 	var out []DeregistrationGroundVerification
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		if actor.ID == "" {
-			return refuse(refusalTargetTaxpayerStatus, "", domain.ErrForbidden)
-		}
-		data, err := s.loadParentActionContext(ctx, tx, tin)
-		if err != nil {
-			return err
-		}
-		if err := s.authorizeTaxChoiceRead(actor, data.partyInfo); err != nil {
-			return refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
-		}
-		list, listErr := listGroundVerificationsByTaxpayer(ctx, tx, data.taxpayer.Reference)
+		list, listErr := s.listVerificationsCore(ctx, tx, actor, requestID, tin)
 		if listErr != nil {
 			return listErr
-		}
-		for index := range list {
-			if err := s.hydrateVerificationArtifacts(ctx, tx, &list[index]); err != nil {
-				return err
-			}
-		}
-		if err := s.recordRead(ctx, tx, actor, data.partyInfo.Office, requestID,
-			audit.PurposeReadDetail, refusalTargetTaxpayerStatus, data.partyInfo.Reference,
-			deregistrationVerificationReadReason); err != nil {
-			return err
 		}
 		out = list
 		return nil
@@ -242,6 +265,43 @@ func (s *Service) ListDeregistrationVerifications(ctx context.Context, actor aut
 		return nil, err
 	}
 	return out, nil
+}
+
+func (s *Service) listVerificationsCore(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	requestID, tin string) ([]DeregistrationGroundVerification, error) {
+	if actor.ID == "" {
+		return nil, refuse(refusalTargetTaxpayerStatus, "", domain.ErrForbidden)
+	}
+	data, err := s.loadParentActionContext(ctx, tx, tin)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.authorizeTaxChoiceRead(actor, data.partyInfo); err != nil {
+		return nil, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
+	}
+	list, err := listGroundVerificationsByTaxpayer(ctx, tx, data.taxpayer.Reference)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.hydrateVerificationList(ctx, tx, list); err != nil {
+		return nil, err
+	}
+	if err := s.recordRead(ctx, tx, actor, data.partyInfo.Office, requestID,
+		audit.PurposeReadDetail, refusalTargetTaxpayerStatus, data.partyInfo.Reference,
+		deregistrationVerificationReadReason); err != nil {
+		return nil, err
+	}
+	return list, nil
+}
+
+func (s *Service) hydrateVerificationList(ctx context.Context, tx pgx.Tx,
+	list []DeregistrationGroundVerification) error {
+	for index := range list {
+		if err := s.hydrateVerificationArtifacts(ctx, tx, &list[index]); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Service) enforceTerminalGroundVerification(ctx context.Context, tx pgx.Tx, actor auth.Principal,
@@ -260,8 +320,11 @@ func (s *Service) enforceTerminalGroundVerification(ctx context.Context, tx pgx.
 	if err != nil {
 		return err
 	}
-	decision, err := s.evaluateGroundForApproval(ctx, d, dec.statusReq, existingPtr,
-		evidence, actor.ID, now, today)
+	eval := groundContext{
+		Data: d, StatusReq: dec.statusReq, ExistingEvidence: evidence,
+		Actor: actor.ID, Now: now, Today: today,
+	}
+	decision, err := s.evaluateGroundForApproval(ctx, eval, existingPtr)
 	if err != nil {
 		return err
 	}

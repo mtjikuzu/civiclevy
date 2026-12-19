@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
@@ -60,22 +59,21 @@ func evidenceIssueDate(value string) (any, error) {
 	return parsed, nil
 }
 
-func saveGroundEvidenceInputs(ctx context.Context, db store.DBTX, statusReq TaxpayerStatusRequest,
-	ground string, inputs []GroundEvidenceInput, actor domain.PrincipalID, now time.Time,
-	today string) error {
+func saveGroundEvidenceInputs(ctx context.Context, db store.DBTX, eval groundContext,
+	ground string, inputs []GroundEvidenceInput) error {
 	for _, input := range inputs {
 		issueDate, err := evidenceIssueDate(input.IssueDate)
 		if err != nil {
 			return err
 		}
-		verified := evidenceInputVerified(input, today)
+		verified := evidenceInputVerified(input, eval.Today)
 		state := EvidenceStateAttached
 		verifiedBy := ""
 		var verifiedAt any
 		if verified {
 			state = EvidenceStateVerified
-			verifiedBy = string(actor)
-			verifiedAt = now.UTC()
+			verifiedBy = string(eval.Actor)
+			verifiedAt = eval.Now.UTC()
 		}
 		if _, err := db.Exec(ctx,
 			`INSERT INTO terminal_ground_evidence
@@ -94,9 +92,9 @@ func saveGroundEvidenceInputs(ctx context.Context, db store.DBTX, statusReq Taxp
 			   verified_at = CASE WHEN terminal_ground_evidence.verified
 			                    THEN terminal_ground_evidence.verified_at ELSE EXCLUDED.verified_at END,
 			   updated_at = EXCLUDED.updated_at`,
-			statusReq.Reference, statusReq.Taxpayer, ground, input.Kind, input.Reference,
+			eval.StatusReq.Reference, eval.StatusReq.Taxpayer, ground, input.Kind, input.Reference,
 			input.Issuer, issueDate, state, verified, verifiedBy, verifiedAt,
-			now.UTC(), now.UTC(),
+			eval.Now.UTC(), eval.Now.UTC(),
 		); err != nil {
 			return fmt.Errorf("save terminal ground evidence: %w", err)
 		}

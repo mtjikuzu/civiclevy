@@ -28,6 +28,17 @@ type approvalGroundDecision struct {
 	Confirmation  *GroundConfirmation
 }
 
+type groundContext struct {
+	Data             parentActionContext
+	StatusReq        TaxpayerStatusRequest
+	ExistingEvidence []GroundEvidence
+	Actor            domain.PrincipalID
+	Now              time.Time
+	Today            string
+}
+
+const groundEvidenceItemsPointer = "/evidence_items"
+
 func evidenceInputVerified(input GroundEvidenceInput, today string) bool {
 	if strings.TrimSpace(input.Kind) == "" || strings.TrimSpace(input.Reference) == "" ||
 		strings.TrimSpace(input.Issuer) == "" || !validDay(input.IssueDate) {
@@ -68,7 +79,7 @@ func missingRequiredProofs(ground string, verified map[string]bool) []string {
 	return missing
 }
 
-func validateEvidenceInput(input GroundEvidenceInput, pointer string, today string,
+func validateEvidenceInput(input GroundEvidenceInput, pointer, today string,
 	issues *issueList) GroundEvidenceInput {
 	kind := strings.ToLower(strings.TrimSpace(input.Kind))
 	reference := strings.TrimSpace(input.Reference)
@@ -103,16 +114,16 @@ func legacyEvidenceInputs(statusReq TaxpayerStatusRequest, evidenceItems, eviden
 		return nil
 	}
 	if len(evidenceRefs) == 0 {
-		issues.add("/evidence_references", reasonMissing, "documentary evidence reference is required")
+		issues.add(evidenceReferencesPointer, reasonMissing, "documentary evidence reference is required")
 		return nil
 	}
 	if len(evidenceItems) == 0 {
-		issues.add("/evidence_items", reasonMissing, "documentary evidence kind is required")
+		issues.add(groundEvidenceItemsPointer, reasonMissing, "documentary evidence kind is required")
 		return nil
 	}
 	count := min(len(evidenceItems), len(evidenceRefs))
 	if len(evidenceItems) != len(evidenceRefs) {
-		issues.add("/evidence_references", reasonMissing, "evidence items and references must match")
+		issues.add(evidenceReferencesPointer, reasonMissing, "evidence items and references must match")
 	}
 	issueDate := today
 	if validDay(statusReq.EventDate) && (today == "" || statusReq.EventDate <= today) {
@@ -218,9 +229,8 @@ type groundVerificationInput struct {
 	inputs        []GroundEvidenceInput
 }
 
-func parseGroundVerificationInput(data parentActionContext, statusReq TaxpayerStatusRequest,
-	req DeregistrationVerificationRequest, existing *DeregistrationGroundVerification,
-	today string) (groundVerificationInput, error) {
+func parseGroundVerificationInput(eval groundContext, req DeregistrationVerificationRequest,
+	existing *DeregistrationGroundVerification) (groundVerificationInput, error) {
 	issues := issueList{}
 	callerFlagIssues(req, &issues)
 	groundInput := pointerValue(req.Ground)
@@ -228,13 +238,14 @@ func parseGroundVerificationInput(data parentActionContext, statusReq TaxpayerSt
 		groundInput = existing.Ground
 	}
 	parsed := groundVerificationInput{
-		ground: resolveVerificationGround(groundInput, data.partyInfo.Kind,
-			statusReq.ProposedState, &issues),
+		ground: resolveVerificationGround(groundInput, eval.Data.partyInfo.Kind,
+			eval.StatusReq.ProposedState, &issues),
 	}
 	_ = resolveVerificationSource(pointerValue(req.Source), req, &issues)
-	parsed.evidenceItems = normalizeVerificationTokens(req.EvidenceItems, "/evidence_items", true, &issues)
-	parsed.evidenceRefs = normalizeVerificationTokens(req.EvidenceReferences, "/evidence_references", false, &issues)
-	parsed.eventDate = parseVerificationEventDate(pointerValue(req.EventDate), statusReq.EventDate, today, &issues)
+	parsed.evidenceItems = normalizeVerificationTokens(req.EvidenceItems, groundEvidenceItemsPointer, true, &issues)
+	parsed.evidenceRefs = normalizeVerificationTokens(req.EvidenceReferences, evidenceReferencesPointer, false, &issues)
+	parsed.eventDate = parseVerificationEventDate(pointerValue(req.EventDate),
+		eval.StatusReq.EventDate, eval.Today, &issues)
 	parsed.executorRef = parseOptionalVerificationText(req.ExecutorReference,
 		verificationTokenLimit, "/executor_reference", "executor reference", &issues)
 	parsed.registerRef = parseOptionalVerificationText(req.RegisterReference,
@@ -242,10 +253,10 @@ func parseGroundVerificationInput(data parentActionContext, statusReq TaxpayerSt
 	parsed.reason = parseOptionalVerificationText(req.Reason,
 		verificationReasonLimit, "/reason", "reason", &issues)
 	if parsed.reason == "" {
-		parsed.reason = strings.TrimSpace(statusReq.Reason)
+		parsed.reason = strings.TrimSpace(eval.StatusReq.Reason)
 	}
-	parsed.inputs = buildEvidenceInputs(req, statusReq, parsed.evidenceItems,
-		parsed.evidenceRefs, today, &issues)
+	parsed.inputs = buildEvidenceInputs(req, eval.StatusReq, parsed.evidenceItems,
+		parsed.evidenceRefs, eval.Today, &issues)
 	if len(issues) > 0 {
 		return groundVerificationInput{}, validationError(issues)
 	}
@@ -261,9 +272,8 @@ func parseOptionalVerificationText(value *string, limit int, pointer, label stri
 	return parsed
 }
 
-func (s *Service) applyPlannedGroundOutcome(ctx context.Context, data parentActionContext,
-	statusReq TaxpayerStatusRequest, req DeregistrationVerificationRequest,
-	parsed groundVerificationInput, existingEvidence []GroundEvidence, today string,
+func (s *Service) applyPlannedGroundOutcome(ctx context.Context, eval groundContext,
+	req DeregistrationVerificationRequest, parsed groundVerificationInput,
 	verification *DeregistrationGroundVerification, plan *groundVerificationPlan) error {
 	if req.Rejected != nil && *req.Rejected {
 		verification.Outcome = VerificationOutcomeRejected
@@ -273,7 +283,8 @@ func (s *Service) applyPlannedGroundOutcome(ctx context.Context, data parentActi
 		plan.Verification = *verification
 		return nil
 	}
-	result, err := s.groundVerification.VerifyGround(ctx, groundAdapterQuery(data, statusReq, parsed.ground))
+	result, err := s.groundVerification.VerifyGround(ctx,
+		groundAdapterQuery(eval.Data, eval.StatusReq, parsed.ground))
 	if err != nil {
 		return fmt.Errorf("verify %s ground: %w", parsed.ground, err)
 	}
@@ -292,7 +303,7 @@ func (s *Service) applyPlannedGroundOutcome(ctx context.Context, data parentActi
 	if verification.Reason == "" {
 		verification.Reason = result.Reason
 	}
-	evaluateDocumentaryGround(verification, parsed.ground, existingEvidence, parsed.inputs, today)
+	evaluateDocumentaryGround(verification, parsed.ground, eval.ExistingEvidence, parsed.inputs, eval.Today)
 	if result.Reason != "" && len(verification.MissingProofs) > 0 {
 		verification.Reason = strings.TrimSpace(result.Reason + "; " + verification.Reason)
 	}
@@ -300,30 +311,28 @@ func (s *Service) applyPlannedGroundOutcome(ctx context.Context, data parentActi
 	return nil
 }
 
-func (s *Service) planGroundVerification(ctx context.Context, data parentActionContext,
-	statusReq TaxpayerStatusRequest, req DeregistrationVerificationRequest,
-	existingEvidence []GroundEvidence, actor domain.PrincipalID, now time.Time,
-	today string, existing *DeregistrationGroundVerification) (groundVerificationPlan, error) {
-	parsed, err := parseGroundVerificationInput(data, statusReq, req, existing, today)
+func (s *Service) planGroundVerification(ctx context.Context, eval groundContext,
+	req DeregistrationVerificationRequest,
+	existing *DeregistrationGroundVerification) (groundVerificationPlan, error) {
+	parsed, err := parseGroundVerificationInput(eval, req, existing)
 	if err != nil {
 		return groundVerificationPlan{}, err
 	}
 	verification := DeregistrationGroundVerification{
-		Reference: newGroundVerificationReference(), CaseReference: statusReq.Reference,
-		Taxpayer: statusReq.Taxpayer, TIN: data.taxpayer.TIN, Ground: parsed.ground,
+		Reference: newGroundVerificationReference(), CaseReference: eval.StatusReq.Reference,
+		Taxpayer: eval.StatusReq.Taxpayer, TIN: eval.Data.taxpayer.TIN, Ground: parsed.ground,
 		Source: VerificationSourceDocumentary, EvidenceItems: parsed.evidenceItems,
 		EvidenceReferences: parsed.evidenceRefs, EventDate: parsed.eventDate,
 		ExecutorReference: parsed.executorRef, Reason: parsed.reason,
-		RegisterReference: parsed.registerRef, VerifiedBy: string(actor),
-		TerminalOutcome: terminalOutcomeForGround(parsed.ground), CreatedAt: now, UpdatedAt: now,
+		RegisterReference: parsed.registerRef, VerifiedBy: string(eval.Actor),
+		TerminalOutcome: terminalOutcomeForGround(parsed.ground), CreatedAt: eval.Now, UpdatedAt: eval.Now,
 	}
 	if existing != nil {
 		verification.Reference = existing.Reference
 		verification.CreatedAt = existing.CreatedAt
 	}
 	plan := groundVerificationPlan{EvidenceInputs: parsed.inputs}
-	if err := s.applyPlannedGroundOutcome(ctx, data, statusReq, req, parsed,
-		existingEvidence, today, &verification, &plan); err != nil {
+	if err := s.applyPlannedGroundOutcome(ctx, eval, req, parsed, &verification, &plan); err != nil {
 		return groundVerificationPlan{}, err
 	}
 	return plan, nil
@@ -358,90 +367,99 @@ func evidenceSummary(records []GroundEvidence, ground string) (items, references
 	return items, references
 }
 
-func newApprovalVerification(statusReq TaxpayerStatusRequest, data parentActionContext, ground string,
-	actor domain.PrincipalID, now time.Time, evidence []GroundEvidence) DeregistrationGroundVerification {
-	items, references := evidenceSummary(evidence, ground)
+func approvalGround(eval groundContext, existing *DeregistrationGroundVerification) string {
+	if existing != nil && existing.Ground != "" {
+		return normalizeVerificationGround(existing.Ground)
+	}
+	if len(eval.ExistingEvidence) > 0 && eval.ExistingEvidence[0].Ground != "" {
+		return normalizeVerificationGround(eval.ExistingEvidence[0].Ground)
+	}
+	return defaultGroundForTerminal(eval.Data.partyInfo.Kind, eval.StatusReq.ProposedState)
+}
+
+func approvalVerification(eval groundContext, existing *DeregistrationGroundVerification,
+	ground string) DeregistrationGroundVerification {
+	if existing != nil {
+		verification := *existing
+		verification.Ground = ground
+		return verification
+	}
+	items, references := evidenceSummary(eval.ExistingEvidence, ground)
 	return DeregistrationGroundVerification{
-		Reference: newGroundVerificationReference(), CaseReference: statusReq.Reference,
-		Taxpayer: statusReq.Taxpayer, TIN: data.taxpayer.TIN, Ground: ground,
+		Reference: newGroundVerificationReference(), CaseReference: eval.StatusReq.Reference,
+		Taxpayer: eval.StatusReq.Taxpayer, TIN: eval.Data.taxpayer.TIN, Ground: ground,
 		Source: VerificationSourceDocumentary, EvidenceItems: items,
-		EvidenceReferences: references, EventDate: statusReq.EventDate,
-		Reason: strings.TrimSpace(statusReq.Reason), VerifiedBy: string(actor),
-		TerminalOutcome: terminalOutcomeForGround(ground), CreatedAt: now, UpdatedAt: now,
+		EvidenceReferences: references, EventDate: eval.StatusReq.EventDate,
+		Reason: strings.TrimSpace(eval.StatusReq.Reason), VerifiedBy: string(eval.Actor),
+		TerminalOutcome: terminalOutcomeForGround(ground), CreatedAt: eval.Now, UpdatedAt: eval.Now,
 	}
 }
 
-func (s *Service) evaluateGroundForApproval(ctx context.Context, data parentActionContext,
-	statusReq TaxpayerStatusRequest, existing *DeregistrationGroundVerification,
-	existingEvidence []GroundEvidence, actor domain.PrincipalID, now time.Time,
-	today string) (approvalGroundDecision, error) {
-	ground := defaultGroundForTerminal(data.partyInfo.Kind, statusReq.ProposedState)
-	if existing != nil && existing.Ground != "" {
-		ground = normalizeVerificationGround(existing.Ground)
-	} else if len(existingEvidence) > 0 && existingEvidence[0].Ground != "" {
-		ground = normalizeVerificationGround(existingEvidence[0].Ground)
+func approvalConfirmedDecision(eval groundContext, existing *DeregistrationGroundVerification,
+	ground string, result GroundVerificationResult) (approvalGroundDecision, error) {
+	if result.Confirmation == nil {
+		return approvalGroundDecision{}, fmt.Errorf(
+			"ground verification adapter confirmed %s without a confirmation record", ground)
 	}
-	decision := approvalGroundDecision{Ground: ground}
-	result, err := s.groundVerification.VerifyGround(ctx, groundAdapterQuery(data, statusReq, ground))
+	verification := approvalVerification(eval, existing, ground)
+	verification.TerminalOutcome = terminalOutcomeForGround(ground)
+	verification.AdapterStatus = string(result.Status)
+	verification.Reason = "authoritative confirmation"
+	verification.VerifiedBy = string(eval.Actor)
+	verification.UpdatedAt = eval.Now
+	applyAdapterConfirmation(&verification, *result.Confirmation,
+		confirmationExecutorReference(*result.Confirmation))
+	return approvalGroundDecision{
+		Ground: ground, Outcome: VerificationOutcomeConfirmed,
+		Verification: &verification, Confirmation: result.Confirmation,
+		Officials: append([]GroundOfficial(nil), result.Confirmation.Officials...),
+	}, nil
+}
+
+func approvalDocumentaryDecision(eval groundContext, existing *DeregistrationGroundVerification,
+	ground string, result GroundVerificationResult) approvalGroundDecision {
+	missing := missingRequiredProofs(ground,
+		verifiedEvidenceKinds(ground, eval.ExistingEvidence, nil, eval.Today))
+	decision := approvalGroundDecision{
+		Ground: ground, MissingProofs: missing,
+		Outcome: VerificationOutcomeBlockedMissingProof,
+	}
+	if len(missing) > 0 {
+		if existing != nil && existing.Outcome == VerificationOutcomeRejected {
+			decision.Outcome = VerificationOutcomeRejected
+			decision.Rejected = true
+		}
+		return decision
+	}
+	verification := approvalVerification(eval, existing, ground)
+	verification.Source = VerificationSourceDocumentary
+	verification.Outcome = VerificationOutcomeConfirmed
+	verification.AdapterStatus = string(result.Status)
+	verification.MissingProofs = []string{}
+	verification.MissingProofDetails = nil
+	verification.TerminalOutcome = terminalOutcomeForGround(ground)
+	verification.Reason = "documentary evidence verified"
+	verification.VerifiedBy = string(eval.Actor)
+	verification.UpdatedAt = eval.Now
+	items, refs := evidenceSummary(eval.ExistingEvidence, ground)
+	verification.EvidenceItems = items
+	verification.EvidenceReferences = refs
+	decision.Outcome = VerificationOutcomeConfirmed
+	decision.MissingProofs = nil
+	decision.Verification = &verification
+	return decision
+}
+
+func (s *Service) evaluateGroundForApproval(ctx context.Context, eval groundContext,
+	existing *DeregistrationGroundVerification) (approvalGroundDecision, error) {
+	ground := approvalGround(eval, existing)
+	result, err := s.groundVerification.VerifyGround(ctx,
+		groundAdapterQuery(eval.Data, eval.StatusReq, ground))
 	if err != nil {
 		return approvalGroundDecision{}, fmt.Errorf("verify %s ground: %w", ground, err)
 	}
 	if result.Status == GroundConfirmationConfirmed {
-		if result.Confirmation == nil {
-			return approvalGroundDecision{}, fmt.Errorf(
-				"ground verification adapter confirmed %s without a confirmation record", ground)
-		}
-		var verification DeregistrationGroundVerification
-		if existing != nil {
-			verification = *existing
-		} else {
-			verification = newApprovalVerification(statusReq, data, ground, actor, now, existingEvidence)
-		}
-		verification.Ground = ground
-		verification.TerminalOutcome = terminalOutcomeForGround(ground)
-		verification.AdapterStatus = string(result.Status)
-		verification.Reason = "authoritative confirmation"
-		verification.VerifiedBy = string(actor)
-		verification.UpdatedAt = now
-		applyAdapterConfirmation(&verification, *result.Confirmation,
-			confirmationExecutorReference(*result.Confirmation))
-		decision.Outcome = VerificationOutcomeConfirmed
-		decision.Verification = &verification
-		decision.Confirmation = result.Confirmation
-		decision.Officials = append([]GroundOfficial(nil), result.Confirmation.Officials...)
-		return decision, nil
+		return approvalConfirmedDecision(eval, existing, ground, result)
 	}
-	verified := verifiedEvidenceKinds(ground, existingEvidence, nil, today)
-	missing := missingRequiredProofs(ground, verified)
-	if len(missing) == 0 {
-		var verification DeregistrationGroundVerification
-		if existing != nil {
-			verification = *existing
-		} else {
-			verification = newApprovalVerification(statusReq, data, ground, actor, now, existingEvidence)
-		}
-		verification.Ground = ground
-		verification.Source = VerificationSourceDocumentary
-		verification.Outcome = VerificationOutcomeConfirmed
-		verification.AdapterStatus = string(result.Status)
-		verification.MissingProofs = []string{}
-		verification.MissingProofDetails = nil
-		verification.TerminalOutcome = terminalOutcomeForGround(ground)
-		verification.Reason = "documentary evidence verified"
-		verification.VerifiedBy = string(actor)
-		verification.UpdatedAt = now
-		items, refs := evidenceSummary(existingEvidence, ground)
-		verification.EvidenceItems = items
-		verification.EvidenceReferences = refs
-		decision.Outcome = VerificationOutcomeConfirmed
-		decision.Verification = &verification
-		return decision, nil
-	}
-	decision.MissingProofs = missing
-	decision.Outcome = VerificationOutcomeBlockedMissingProof
-	if existing != nil && existing.Outcome == VerificationOutcomeRejected {
-		decision.Outcome = VerificationOutcomeRejected
-		decision.Rejected = true
-	}
-	return decision, nil
+	return approvalDocumentaryDecision(eval, existing, ground, result), nil
 }

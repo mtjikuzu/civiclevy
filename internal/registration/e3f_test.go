@@ -334,7 +334,7 @@ func TestE3fFinalDecisionRejectsMissingOrFailedGate(t *testing.T) {
 		if got := e3bRegistrationState(t, fx, vat.Reference); got != TypeRegistrationStateActive {
 			t.Fatalf("account with missing gate = %q, want active", got)
 		}
-		if got := e3fCaseState(t, s, caseRef); got == SuspensionCaseStateExecuted {
+		if e3fCaseState(t, s, caseRef) == SuspensionCaseStateExecuted {
 			t.Fatalf("case executed despite missing gate")
 		}
 	})

@@ -254,7 +254,10 @@ func (s *Service) ReferSuspensionCase(ctx context.Context, actor auth.Principal,
 	now := s.clock.Now().UTC()
 	var out SuspensionCase
 	err = s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		referralCase, err := s.referSuspensionCaseTx(ctx, tx, actor, requestID, reference, req.Revision, target, reason, now)
+		referralCase, err := s.referSuspensionCaseTx(ctx, tx, suspensionReferralCommand{
+			Actor: actor, RequestID: requestID, Reference: reference,
+			Revision: req.Revision, Target: target, Reason: reason, Now: now,
+		})
 		if err != nil {
 			return err
 		}
@@ -290,19 +293,29 @@ func (s *Service) prepareSuspensionReferral(ctx context.Context, tx pgx.Tx, refe
 	return c, data, nil
 }
 
-func (s *Service) referSuspensionCaseTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID, reference string, revision *int, target, reason string, now time.Time) (SuspensionCase, error) {
-	c, data, err := s.prepareSuspensionReferral(ctx, tx, reference, revision)
+type suspensionReferralCommand struct {
+	Actor     auth.Principal
+	RequestID string
+	Reference string
+	Revision  *int
+	Target    string
+	Reason    string
+	Now       time.Time
+}
+
+func (s *Service) referSuspensionCaseTx(ctx context.Context, tx pgx.Tx,
+	cmd suspensionReferralCommand) (SuspensionCase, error) {
+	c, data, err := s.prepareSuspensionReferral(ctx, tx, cmd.Reference, cmd.Revision)
 	if err != nil {
 		return SuspensionCase{}, err
 	}
-	if err := s.authorizeSuspensionChecker(ctx, tx, actor, data); err != nil {
+	if err := s.authorizeSuspensionChecker(ctx, tx, cmd.Actor, data); err != nil {
 		return SuspensionCase{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
 	}
 	if c.State != SuspensionCaseStateExecuted || data.reg.State != TypeRegistrationStateSuspended {
 		return SuspensionCase{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
 	}
-	updated, err := updateSuspensionCaseReviewRevision(ctx, tx, c.Reference, c.Revision, now)
+	updated, err := updateSuspensionCaseReviewRevision(ctx, tx, c.Reference, c.Revision, cmd.Now)
 	if err != nil {
 		return SuspensionCase{}, err
 	}
@@ -311,18 +324,18 @@ func (s *Service) referSuspensionCaseTx(ctx context.Context, tx pgx.Tx, actor au
 	}
 	referral := SuspensionReferral{
 		Reference: suspensionReferralReference(), CaseReference: c.Reference,
-		Target: target, Reason: reason, RecordedBy: string(actor.ID), RecordedAt: now,
+		Target: cmd.Target, Reason: cmd.Reason, RecordedBy: string(cmd.Actor.ID), RecordedAt: cmd.Now,
 	}
 	if err := insertSuspensionReferral(ctx, tx, referral); err != nil {
 		return SuspensionCase{}, err
 	}
 	if err := s.writeHistory(ctx, tx, data.reg.Reference, data.reg.Revision, ActionTypeSuspensionReferred,
-		actor.ID, data.partyInfo.Office, data.reg.State, data.reg.State, []string{"referral"},
-		reason, taxTypeRegistrationPurpose, channelStaff, requestID); err != nil {
+		cmd.Actor.ID, data.partyInfo.Office, data.reg.State, data.reg.State, []string{"referral"},
+		cmd.Reason, taxTypeRegistrationPurpose, channelStaff, cmd.RequestID); err != nil {
 		return SuspensionCase{}, err
 	}
 	c.Revision++
-	c.UpdatedAt = now
+	c.UpdatedAt = cmd.Now
 	if err := hydrateSuspensionReview(ctx, tx, &c); err != nil {
 		return SuspensionCase{}, err
 	}

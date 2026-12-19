@@ -3,37 +3,42 @@
 -- specific verified documentary evidence attached to the case. Evidence rows
 -- record the issuer, issue date and verified state, while linked parties keep
 -- officials returned by an authoritative confirmation idempotently.
+CREATE DOMAIN terminal_ground_code AS text
+    CHECK (VALUE IN (
+        '', 'death', 'liquidation', 'closure', 'dissolution',
+        'permanent_emigration', 'liquidated'
+    ));
+
 ALTER TABLE deregistration_ground_verification
     DROP CONSTRAINT IF EXISTS deregistration_ground_verification_ground_check;
 ALTER TABLE deregistration_ground_verification
+    ALTER COLUMN ground TYPE terminal_ground_code USING ground::terminal_ground_code;
+ALTER TABLE deregistration_ground_verification
     ADD CONSTRAINT deregistration_ground_verification_ground_check
-    CHECK (ground IN ('death', 'liquidation', 'closure', 'dissolution', 'permanent_emigration'));
+    CHECK (ground ~ '^(death|liquidation|closure|dissolution|permanent_emigration)$');
 
 ALTER TABLE deregistration_ground_verification
     ADD COLUMN IF NOT EXISTS adapter_status text NOT NULL DEFAULT '',
     ADD COLUMN IF NOT EXISTS confirmation_issuer text NOT NULL DEFAULT '',
     ADD COLUMN IF NOT EXISTS confirmation_reference text NOT NULL DEFAULT '',
     ADD COLUMN IF NOT EXISTS confirmation_date date,
-    ADD COLUMN IF NOT EXISTS terminal_outcome text NOT NULL DEFAULT ''
-        CHECK (terminal_outcome IN ('', 'closure', 'death', 'liquidated'));
+    ADD COLUMN IF NOT EXISTS terminal_outcome terminal_ground_code NOT NULL DEFAULT ''
+        CHECK (terminal_outcome ~ '^(closure|death|liquidated)?$');
 
 ALTER TABLE taxpayer_status_request
-    ADD COLUMN IF NOT EXISTS terminal_outcome text NOT NULL DEFAULT ''
-        CHECK (terminal_outcome IN ('', 'closure', 'death', 'liquidated'));
+    ADD COLUMN IF NOT EXISTS terminal_outcome terminal_ground_code NOT NULL DEFAULT ''
+        CHECK (terminal_outcome ~ '^(closure|death|liquidated)?$');
 UPDATE taxpayer_status_request
 SET terminal_outcome = CASE proposed_state
         WHEN 'deceased' THEN 'death'
         WHEN 'deregistered' THEN 'closure'
         ELSE ''
-    END
-WHERE terminal_outcome = '';
+    END;
 
 CREATE TABLE terminal_ground_evidence (
     case_reference text        NOT NULL REFERENCES taxpayer_status_request(reference) ON DELETE CASCADE,
     taxpayer       text        NOT NULL REFERENCES taxpayer(reference),
-    ground         text        NOT NULL CHECK (ground IN (
-                                   'death', 'liquidation', 'closure', 'dissolution', 'permanent_emigration'
-                               )),
+    ground         terminal_ground_code NOT NULL,
     kind           text        NOT NULL CHECK (length(kind) > 0),
     reference      text        NOT NULL CHECK (length(reference) > 0),
     issuer         text        NOT NULL DEFAULT '',
@@ -87,5 +92,8 @@ ALTER TABLE deregistration_ground_verification
 ALTER TABLE deregistration_ground_verification
     DROP CONSTRAINT IF EXISTS deregistration_ground_verification_ground_check;
 ALTER TABLE deregistration_ground_verification
+    ALTER COLUMN ground TYPE text USING ground::text;
+DROP DOMAIN IF EXISTS terminal_ground_code;
+ALTER TABLE deregistration_ground_verification
     ADD CONSTRAINT deregistration_ground_verification_ground_check
-    CHECK (ground IN ('death', 'liquidation', 'closure'));
+    CHECK (ground ~ '^(death|liquidation|closure)$');
