@@ -32,6 +32,7 @@ const (
 	refusalTargetSelection        = "tax-choice-evaluation"
 	refusalTargetTypeRegistration = "type-registration"
 	refusalTargetSegmentation     = "segmentation"
+	refusalTargetLegalQueue       = "legal-queue"
 
 	refusalTargetTraderEnquiry        = "trader-enquiry"
 	refusalTargetEffectivePermissions = "effective-permissions"
@@ -457,7 +458,7 @@ func (s *Service) authorizeRead(actor auth.Principal, app Application) error {
 	if app.Owner != "" && actor.ID == domain.PrincipalID(app.Owner) {
 		return nil
 	}
-	if actor.HasAnyRole(auth.RoleMaker, auth.RoleChecker, auth.RoleAuditor) {
+	if actor.HasAnyRole(auth.RoleMaker, auth.RoleChecker, auth.RoleAuditor, auth.RoleSupervisor, auth.RoleLegalOfficer) {
 		if s.officeMatches(actor, app.Office) {
 			return nil
 		}
@@ -624,7 +625,34 @@ func (s *Service) hydrate(ctx context.Context, actor auth.Principal, app *Applic
 		return err
 	}
 	app.Decisions = decisions
+	app.Clarifications = clarificationsFromHistory(history, app.State)
+	if err := s.hydrateLegalState(ctx, actor, app); err != nil {
+		return err
+	}
 	return s.hydrateBindings(ctx, actor, app)
+}
+
+func (s *Service) hydrateLegalState(ctx context.Context, actor auth.Principal, app *Application) error {
+	now := s.clock.Now().UTC()
+	clockView, err := loadProcessingView(ctx, s.store, app.Reference, now)
+	if err != nil {
+		return err
+	}
+	app.ProcessingClock = clockView
+	if !s.showCandidates(actor, *app) && !actor.HasAnyRole(auth.RoleSupervisor, auth.RoleLegalOfficer) {
+		return nil
+	}
+	referrals, err := listLegalReferralsByApplication(ctx, s.store, app.Reference)
+	if err != nil {
+		return err
+	}
+	for i := range referrals {
+		if err := s.hydrateLegalReferral(ctx, &referrals[i], now); err != nil {
+			return err
+		}
+	}
+	app.LegalReferrals = referrals
+	return nil
 }
 
 func (s *Service) hydrateBindings(ctx context.Context, actor auth.Principal, app *Application) error {
@@ -870,6 +898,13 @@ func (s *Service) finishSubmission(ctx context.Context, tx pgx.Tx, actor auth.Pr
 	app.Lineage = d.lineage
 	app.SubmittedAt = &d.now
 	app.UpdatedAt = d.now
+	legalHold, err := hasOpenLegalReferral(ctx, tx, app.Reference)
+	if err != nil {
+		return result{}, err
+	}
+	if err := startOrResumeProcessing(ctx, tx, app.Reference, legalHold, d.now); err != nil {
+		return result{}, err
+	}
 	return result{app: app}, nil
 }
 
@@ -998,6 +1033,21 @@ func (s *Service) maybeAutoCommitTierOne(ctx context.Context, tx pgx.Tx, actor a
 }
 
 func (s *Service) submissionGate(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, app Application, req SubmitRequest) (string, []string, error) {
+	lineage, holds, err := s.submissionGateBase(ctx, tx, actor, requestID, app, req)
+	if err != nil {
+		return lineage, holds, err
+	}
+	legalHold, err := hasOpenLegalReferral(ctx, tx, app.Reference)
+	if err != nil {
+		return "", nil, err
+	}
+	if legalHold {
+		holds = addHold(holds, HoldLegalAdvice)
+	}
+	return lineage, holds, nil
+}
+
+func (s *Service) submissionGateBase(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, app Application, req SubmitRequest) (string, []string, error) {
 	subject, err := subjectFromProfile(app.Kind, app.Profile)
 	if err != nil {
 		// There is no complete key to reserve or screen. Verification still
@@ -1377,6 +1427,9 @@ func (s *Service) withdrawCore(ctx context.Context, tx pgx.Tx, actor auth.Princi
 	if err := s.recordDecision(ctx, tx, app, DecisionWithdrawn, actor.ID, reason, app.PackVersion, now); err != nil {
 		return result{}, err
 	}
+	if err := stopProcessingClock(ctx, tx, app.Reference, now); err != nil {
+		return result{}, err
+	}
 	app.State = StateCancelled
 	app.Holds = []string{}
 	app.UpdatedAt = now
@@ -1445,6 +1498,9 @@ func (s *Service) reviewCore(ctx context.Context, tx pgx.Tx, actor auth.Principa
 		decisionAction = DecisionRejected
 	}
 	if err := s.recordDecision(ctx, tx, app, decisionAction, actor.ID, reason, app.PackVersion, now); err != nil {
+		return result{}, err
+	}
+	if err := reviewProcessingClock(ctx, tx, app, toState, now); err != nil {
 		return result{}, err
 	}
 	app.State = toState
@@ -1972,6 +2028,9 @@ func (s *Service) finishApproval(ctx context.Context, tx pgx.Tx, app *Applicatio
 		fields = append(fields, "taxpayer_ref")
 	}
 	if err := s.writeHistory(ctx, tx, app.Reference, app.Revision, ActionCompleted, actor, app.Office, StateApproved, StateCompleted, fields, "", purposeCompletion, channelService, requestID); err != nil {
+		return err
+	}
+	if err := stopProcessingClock(ctx, tx, app.Reference, now); err != nil {
 		return err
 	}
 	app.State = StateCompleted

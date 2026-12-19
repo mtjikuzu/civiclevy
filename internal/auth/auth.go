@@ -19,11 +19,13 @@ type Role string
 
 // Roles in the reference pack.
 const (
-	RoleApplicant Role = "applicant"
-	RoleMaker     Role = "maker"
-	RoleChecker   Role = "checker"
-	RoleAuditor   Role = "auditor"
-	RoleService   Role = "service"
+	RoleApplicant    Role = "applicant"
+	RoleMaker        Role = "maker"
+	RoleChecker      Role = "checker"
+	RoleAuditor      Role = "auditor"
+	RoleService      Role = "service"
+	RoleSupervisor   Role = "supervisor"
+	RoleLegalOfficer Role = "legal_officer"
 )
 
 // Office is a pack-supplied office code.

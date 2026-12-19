@@ -46,6 +46,8 @@ const (
 	tokenMakerUnassigned = "maker-unassigned"
 	tokenMakerBadOffice  = "maker-bad-office"
 	tokenService         = "service"
+	tokenSupervisor      = "supervisor"
+	tokenLegalOfficer    = "legal-officer"
 )
 
 var fixedInstant = time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
@@ -183,6 +185,18 @@ func testResolver() auth.Resolver {
 		tokenService: {
 			ID:      domain.PrincipalID("principal-service"),
 			Roles:   []auth.Role{auth.RoleService},
+			Office:  auth.Office("A"),
+			Offices: []auth.Office{"A"},
+		},
+		tokenSupervisor: {
+			ID:      domain.PrincipalID("principal-supervisor-a"),
+			Roles:   []auth.Role{auth.RoleSupervisor},
+			Office:  auth.Office("A"),
+			Offices: []auth.Office{"A"},
+		},
+		tokenLegalOfficer: {
+			ID:      domain.PrincipalID("principal-legal-officer"),
+			Roles:   []auth.Role{auth.RoleLegalOfficer},
 			Office:  auth.Office("A"),
 			Offices: []auth.Office{"A"},
 		},

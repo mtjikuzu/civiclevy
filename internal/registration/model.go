@@ -287,6 +287,9 @@ type Application struct {
 	TypeRegistrations  []TypeRegistration        `json:"type_registrations,omitempty"`
 	TierRouting        *TierRouting              `json:"tier_routing,omitempty"`
 	SharedBank         *SharedBankStatus         `json:"shared_bank,omitempty"`
+	Clarifications     []Clarification           `json:"clarifications,omitempty"`
+	LegalReferrals     []LegalReferral           `json:"legal_referrals,omitempty"`
+	ProcessingClock    *ProcessingClock          `json:"processing_clock,omitempty"`
 }
 
 // Decision is one immutable registration decision record.
