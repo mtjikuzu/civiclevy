@@ -20,15 +20,16 @@ type handler struct {
 }
 
 const (
-	accessNone              = "none"
-	accessRoleApplicant     = string(auth.RoleApplicant)
-	accessRoleMaker         = string(auth.RoleMaker)
-	accessRoleChecker       = string(auth.RoleChecker)
-	accessRoleAuditor       = string(auth.RoleAuditor)
-	accessRoleService       = string(auth.RoleService)
-	accessOfficeApplication = "application_serving_office"
-	accessOfficeParty       = "party_same_office"
-	allowGetPost            = "GET, POST"
+	accessNone                        = "none"
+	accessRoleApplicant               = string(auth.RoleApplicant)
+	accessRoleMaker                   = string(auth.RoleMaker)
+	accessRoleChecker                 = string(auth.RoleChecker)
+	accessRoleAuditor                 = string(auth.RoleAuditor)
+	accessRoleService                 = string(auth.RoleService)
+	accessOfficeApplication           = "application_serving_office"
+	accessOfficeParty                 = "party_same_office"
+	allowGetPost                      = "GET, POST"
+	accessOwnershipCheckerIndependent = "checker_same_office_independent"
 )
 
 var (
@@ -75,7 +76,7 @@ var (
 	}
 	applicationCheckerAccess = httproute.Access{
 		Roles:             []string{accessRoleChecker},
-		Ownership:         "checker_same_office_independent",
+		Ownership:         accessOwnershipCheckerIndependent,
 		Office:            accessOfficeApplication,
 		SeparationOfDuty:  true,
 		RequiresPrincipal: true,
@@ -126,7 +127,7 @@ var (
 	}
 	partyCheckerAccess = httproute.Access{
 		Roles:             []string{accessRoleChecker},
-		Ownership:         "checker_same_office_independent",
+		Ownership:         accessOwnershipCheckerIndependent,
 		Office:            accessOfficeParty,
 		SeparationOfDuty:  true,
 		RequiresPrincipal: true,
@@ -152,6 +153,28 @@ var (
 		Office:            accessNone,
 		RequiresPrincipal: true,
 		Description:       "Any authenticated principal reading the party whose owner is its own principal ID; it cannot address another party.",
+	}
+	suspensionCaseCheckAccess = httproute.Access{
+		Roles:             []string{accessRoleMaker, accessRoleChecker, accessRoleAuditor, accessRoleService},
+		Ownership:         "staff_same_office_scoped",
+		Office:            accessOfficeParty,
+		RequiresPrincipal: true,
+		Description:       "A maker, checker, auditor or service whose office is in scope and matches the party's serving office reads the scoped suspension case check; out-of-scope callers receive not found and unauthorised callers receive forbidden.",
+	}
+	suspensionGateAccess = httproute.Access{
+		Roles:             []string{accessRoleChecker, accessRoleService},
+		Ownership:         "service_or_checker_same_office",
+		Office:            accessOfficeParty,
+		RequiresPrincipal: true,
+		Description:       "A checker or service whose office is in scope and matches the party's serving office records one independent suspension clearance gate outcome.",
+	}
+	suspensionFinalDecisionAccess = httproute.Access{
+		Roles:             []string{accessRoleChecker},
+		Ownership:         accessOwnershipCheckerIndependent,
+		Office:            accessOfficeParty,
+		SeparationOfDuty:  true,
+		RequiresPrincipal: true,
+		Description:       "A checker whose office is in scope and matches the party's serving office, independent of the initiator and contributors, performs the final suspension decision after all three gates pass.",
 	}
 )
 
@@ -215,6 +238,18 @@ func NewHandler(svc *Service) http.Handler {
 	}
 	mux.Handle("/api/v1/type-status-requests/{request}/approve", h.handleTypeStatusApprove, httproute.POST(partyCheckerAccess))
 	mux.Handle("/api/v1/type-status-requests/{request}/reject", h.handleTypeStatusReject, httproute.POST(partyCheckerAccess))
+	mux.Handle("/api/v1/suspension-cases/{reference}", h.handleSuspensionCaseCheck, httproute.GET(suspensionCaseCheckAccess))
+	for _, gate := range []struct {
+		path string
+		kind string
+	}{
+		{"/api/v1/suspension-cases/{reference}/checks/open_cases", SuspensionCheckOpenCases},
+		{"/api/v1/suspension-cases/{reference}/checks/unposted_returns", SuspensionCheckUnpostedReturns},
+		{"/api/v1/suspension-cases/{reference}/checks/balances", SuspensionCheckBalances},
+	} {
+		mux.Handle(gate.path, h.handleSuspensionGate(gate.kind), httproute.POST(suspensionGateAccess))
+	}
+	mux.Handle("/api/v1/suspension-cases/{reference}/approve", h.handleSuspensionApprove, httproute.POST(suspensionFinalDecisionAccess))
 	for _, path := range []string{
 		"/api/v1/due-work", "/api/v1/due-work/run", "/api/v1/due-work/complete",
 		"/api/v1/registrations/due-work", "/api/v1/registrations/due-work/run", "/api/v1/registrations/due",
@@ -655,6 +690,13 @@ func (h handler) handleTypeStatusPropose(w http.ResponseWriter, r *http.Request)
 }
 
 func (h handler) handleTypeStatusApprove(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeMethodNotAllowed(w, r, http.MethodPost)
+		return
+	}
+	if rejectUnexpectedQuery(w, r) {
+		return
+	}
 	principal, req, ok := decodeAction[TypeStatusDecisionRequest](w, r)
 	if !ok {
 		return
@@ -666,6 +708,79 @@ func (h handler) handleTypeStatusApprove(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	writeJSON(w, reg)
+}
+
+func rejectUnexpectedQuery(w http.ResponseWriter, r *http.Request) bool {
+	if r.URL.RawQuery == "" {
+		return false
+	}
+	api.WriteProblem(w, r, api.Problem{
+		Type: api.TypeBlank, Title: http.StatusText(http.StatusBadRequest),
+		Status: http.StatusBadRequest, Detail: "unexpected query parameter",
+		Instance: api.RequestID(r.Context()),
+	})
+	return true
+}
+
+func (h handler) handleSuspensionCaseCheck(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeMethodNotAllowed(w, r, http.MethodGet)
+		return
+	}
+	if rejectUnexpectedQuery(w, r) {
+		return
+	}
+	principal, ok := principalFrom(w, r)
+	if !ok {
+		return
+	}
+	check, err := h.svc.GetSuspensionCaseCheck(r.Context(), principal, api.RequestID(r.Context()),
+		r.PathValue("reference"))
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, check)
+}
+
+func (h handler) handleSuspensionGate(kind string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if rejectUnexpectedQuery(w, r) {
+			return
+		}
+		principal, req, ok := decodeAction[SuspensionGateDecisionRequest](w, r)
+		if !ok {
+			return
+		}
+		c, err := h.svc.RecordSuspensionGate(r.Context(), principal, api.RequestID(r.Context()),
+			r.PathValue("reference"), kind, req)
+		if err != nil {
+			writeError(w, r, err)
+			return
+		}
+		writeJSON(w, c)
+	}
+}
+
+func (h handler) handleSuspensionApprove(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeMethodNotAllowed(w, r, http.MethodPost)
+		return
+	}
+	if rejectUnexpectedQuery(w, r) {
+		return
+	}
+	principal, req, ok := decodeOptionalAction[SuspensionCaseDecisionRequest](w, r)
+	if !ok {
+		return
+	}
+	c, err := h.svc.ApproveSuspensionCase(r.Context(), principal, api.RequestID(r.Context()),
+		r.PathValue("reference"), req)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, c)
 }
 
 func (h handler) handleTypeStatusReject(w http.ResponseWriter, r *http.Request) {

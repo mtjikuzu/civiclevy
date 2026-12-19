@@ -192,29 +192,49 @@ func TestR7dStatusDecisionErrorBranches(t *testing.T) {
 		actionBody(t, 1, "insufficient"), ""), http.StatusInternalServerError)
 	execR7bSQL(t, s, `DROP TRIGGER fail_r7d_reject_decision ON type_registration_decision`)
 
-	execR7bSQL(t, s, `CREATE FUNCTION fail_r7d_registration_update() RETURNS trigger LANGUAGE plpgsql AS $$
+	execR7bSQL(t, s, `CREATE FUNCTION fail_r7d_suspension_case_insert() RETURNS trigger LANGUAGE plpgsql AS $$
 	BEGIN
-		RAISE EXCEPTION 'forced registration update failure';
+		RAISE EXCEPTION 'forced suspension case insert failure';
 	END; $$`)
-	execR7bSQL(t, s, `CREATE TRIGGER fail_r7d_registration_update BEFORE UPDATE ON type_registration
-	FOR EACH ROW EXECUTE FUNCTION fail_r7d_registration_update()`)
+	execR7bSQL(t, s, `CREATE TRIGGER fail_r7d_suspension_case_insert BEFORE INSERT ON suspension_case
+	FOR EACH ROW EXECUTE FUNCTION fail_r7d_suspension_case_insert()`)
 	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, decisionPath,
 		actionBody(t, 1, "verified"), ""), http.StatusInternalServerError)
-	execR7bSQL(t, s, `DROP TRIGGER fail_r7d_registration_update ON type_registration`)
+	execR7bSQL(t, s, `DROP TRIGGER fail_r7d_suspension_case_insert ON suspension_case`)
+	if got := scalarInt(t, s.store, `SELECT count(*) FROM suspension_case`); got != 0 {
+		t.Fatalf("suspension cases after rolled back insert = %d, want 0", got)
+	}
 
-	installR7bTriggerFailure(t, s, "fail_r7d_approve_history", "history_record", ActionTypeRegistrationSuspended)
+	installR7bTriggerFailure(t, s, "fail_r7d_case_open_history", "history_record", ActionSuspensionCaseOpened)
 	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, decisionPath,
 		actionBody(t, 1, "verified"), ""), http.StatusInternalServerError)
-	execR7bSQL(t, s, `DROP TRIGGER fail_r7d_approve_history ON history_record`)
-
-	installR7bTriggerFailure(t, s, "fail_r7d_approve_decision", "type_registration_decision", DecisionSuspended)
-	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, decisionPath,
-		actionBody(t, 1, "verified"), ""), http.StatusInternalServerError)
-	execR7bSQL(t, s, `DROP TRIGGER fail_r7d_approve_decision ON type_registration_decision`)
+	execR7bSQL(t, s, `DROP TRIGGER fail_r7d_case_open_history ON history_record`)
 
 	execR7bSQL(t, s, `UPDATE type_registration SET state = 'suspended' WHERE reference = $1`, ref)
 	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, decisionPath,
 		actionBody(t, 1, "verified"), ""), http.StatusConflict)
+	execR7bSQL(t, s, `UPDATE type_registration SET state = 'active' WHERE reference = $1`, ref)
+
+	approve := s.request(t, tokenCheckerA, http.MethodPost, decisionPath,
+		actionBody(t, 1, "verified"), "")
+	assertStatus(t, approve, http.StatusOK)
+	opened := decodeTypeRegistration(t, approve)
+	caseRef := requireSuspensionCaseReference(t, opened)
+	recordAllSuspensionGatesPassed(t, s, caseRef)
+
+	installR7bTriggerFailure(t, s, "fail_r7d_approve_history", "history_record", ActionTypeRegistrationSuspended)
+	if _, err := s.svc.ApproveSuspensionCase(ctx, e3bFinalChecker, "req-r7d-final",
+		caseRef, SuspensionCaseDecisionRequest{}); err == nil {
+		t.Fatal("final suspension with failing history trigger = nil error, want error")
+	}
+	execR7bSQL(t, s, `DROP TRIGGER fail_r7d_approve_history ON history_record`)
+
+	installR7bTriggerFailure(t, s, "fail_r7d_approve_decision", "type_registration_decision", DecisionSuspended)
+	if _, err := s.svc.ApproveSuspensionCase(ctx, e3bFinalChecker, "req-r7d-final",
+		caseRef, SuspensionCaseDecisionRequest{}); err == nil {
+		t.Fatal("final suspension with failing decision trigger = nil error, want error")
+	}
+	execR7bSQL(t, s, `DROP TRIGGER fail_r7d_approve_decision ON type_registration_decision`)
 
 	execR7bSQL(t, s, `ALTER TABLE type_registration_status_request RENAME TO type_registration_status_request_moved`)
 	if err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {

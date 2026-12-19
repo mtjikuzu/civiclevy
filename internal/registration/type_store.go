@@ -68,6 +68,9 @@ func approveTypeRegistration(ctx context.Context, db store.DBTX, reference strin
 }
 
 func transitionTypeRegistrationState(ctx context.Context, db store.DBTX, reference string, revision int, fromState, toState string, now time.Time) (bool, error) {
+	if toState == TypeRegistrationStateSuspended {
+		return false, ErrSuspensionClearanceRequired
+	}
 	tag, err := db.Exec(ctx,
 		`UPDATE type_registration
 		 SET state = $3, updated_at = $4
@@ -78,6 +81,35 @@ func transitionTypeRegistrationState(ctx context.Context, db store.DBTX, referen
 		return false, fmt.Errorf("transition type registration state: %w", err)
 	}
 	return tag.RowsAffected() == 1, nil
+}
+
+// transitionTypeRegistrationToSuspended performs the single repository write
+// that can suspend a tax type. It succeeds only when the same transaction has
+// already executed a clearance case for the registration with all three gates
+// recorded as passed and an independent final checker.
+func transitionTypeRegistrationToSuspended(ctx context.Context, db store.DBTX, reference string, revision int,
+	fromState string, now time.Time) (bool, error) {
+	tag, err := db.Exec(ctx,
+		`UPDATE type_registration r
+		 SET state = 'suspended', updated_at = $3
+		 WHERE r.reference = $1 AND r.revision = $2 AND r.state = $4
+		   AND EXISTS (
+		       SELECT 1 FROM suspension_case c
+		       WHERE c.registration = r.reference
+		         AND c.state = 'executed'
+		         AND c.final_checker <> ''
+		         AND (SELECT count(*) FROM suspension_check k
+		              WHERE k.case_ref = c.reference AND k.outcome = 'passed') = 3
+		   )`,
+		reference, revision, now, fromState,
+	)
+	if err != nil {
+		return false, fmt.Errorf("transition type registration to suspended: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return false, ErrSuspensionClearanceRequired
+	}
+	return true, nil
 }
 
 func activateTypeRegistrationRow(ctx context.Context, db store.DBTX, reference string, revision int, effectiveStart, frequency, firstPeriodStart string, now time.Time) (bool, error) {

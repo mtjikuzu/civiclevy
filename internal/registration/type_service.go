@@ -1101,6 +1101,9 @@ func (s *Service) applyTypeStatusApproval(ctx context.Context, tx pgx.Tx, actor 
 
 func (s *Service) transitionTypeStatus(ctx context.Context, tx pgx.Tx, data typeActionContext,
 	statusReq TypeStatusRequest, now time.Time, today string) (bool, error) {
+	if statusReq.ProposedState == TypeStatusProposalSuspended {
+		return false, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrSuspensionClearanceRequired)
+	}
 	if statusReq.ProposedState == TypeStatusProposalClose {
 		if data.reg.EffectiveStart == "" || today < data.reg.EffectiveStart {
 			return false, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
@@ -1215,6 +1218,9 @@ func (s *Service) decideTypeStatusCore(ctx context.Context, tx pgx.Tx, actor aut
 
 func (s *Service) decideDecidedTypeStatus(ctx context.Context, tx pgx.Tx, actor auth.Principal,
 	data typeActionContext, statusReq TypeStatusRequest, req TypeStatusDecisionRequest, approve bool) (TypeRegistration, error) {
+	if statusReq.ProposedState == TypeStatusProposalSuspended {
+		return s.replaySuspensionStatusDecision(ctx, tx, actor, data, statusReq, approve)
+	}
 	if !approve || statusReq.DecisionState != TypeStatusRequestApproved ||
 		statusReq.ProposedState != TypeStatusProposalReactivate ||
 		statusReq.Maker == string(actor.ID) || data.reg.State != TypeRegistrationStateActive {
@@ -1235,13 +1241,36 @@ func (s *Service) decideDecidedTypeStatus(ctx context.Context, tx pgx.Tx, actor 
 	return data.reg, nil
 }
 
+func (s *Service) replaySuspensionStatusDecision(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	data typeActionContext, statusReq TypeStatusRequest, approve bool) (TypeRegistration, error) {
+	if !approve || statusReq.DecisionState != TypeStatusRequestApproved || statusReq.Maker == string(actor.ID) {
+		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
+	}
+	c, found, err := s.findSuspensionCaseForStatusRequest(ctx, tx, statusReq, data.reg.Reference)
+	if err != nil {
+		return TypeRegistration{}, unwrapRefusal(err)
+	}
+	if !found {
+		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
+	}
+	view, err := s.suspensionClearanceView(ctx, tx, c, actor, data)
+	if err != nil {
+		return TypeRegistration{}, err
+	}
+	data.reg.Suspension = view
+	return data.reg, nil
+}
+
 func (s *Service) approvePendingTypeStatus(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string,
 	data typeActionContext, statusReq TypeStatusRequest, reason string, now time.Time, today string) (TypeRegistration, error) {
-	if err := s.assertNoPendingSuspensionCaseTx(ctx, tx, data.reg.Reference, data.reg.Type); err != nil {
-		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
-	}
 	if statusReq.TargetRevision != data.reg.Revision || statusReq.PreviousState != data.reg.State {
 		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
+	}
+	if statusReq.ProposedState == TypeStatusProposalSuspended {
+		return s.initiateSuspensionClearance(ctx, tx, actor, requestID, data, statusReq, reason, now, today)
+	}
+	if err := s.assertNoPendingSuspensionCaseTx(ctx, tx, data.reg.Reference, data.reg.Type); err != nil {
+		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
 	}
 	event, ok := TypeRegistrationTransition(data.reg.State, statusReq.ProposedState)
 	if !ok {

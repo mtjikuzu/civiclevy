@@ -103,7 +103,12 @@ func proposeAndApproveStatus(t *testing.T, s *testServer, tin, reference, propos
 		typeStatusDecisionPath(tin, reference, statusReq.Reference, "approve"),
 		actionBody(t, 1, "decision: "+reason), "")
 	assertStatus(t, approve, http.StatusOK)
-	return decodeTypeRegistration(t, approve)
+	reg := decodeTypeRegistration(t, approve)
+	if proposed == TypeStatusProposalSuspended {
+		completeSuspensionClearance(t, s, requireSuspensionCaseReference(t, reg))
+		return loadTypeRegistrationByRef(t, s, tin, reference)
+	}
+	return reg
 }
 
 func TestR7dSuspendOneOfTwoActiveTypesKeepsSiblingEligibleAndPreventsDuplication(t *testing.T) {
@@ -141,7 +146,12 @@ func TestR7dSuspendOneOfTwoActiveTypesKeepsSiblingEligibleAndPreventsDuplication
 		typeStatusDecisionPath(tin, vat.Reference, statusReq.Reference, "approve"),
 		actionBody(t, 1, "grounds verified"), "")
 	assertStatus(t, approve, http.StatusOK)
-	suspended := decodeTypeRegistration(t, approve)
+	openCase := decodeTypeRegistration(t, approve)
+	if openCase.State != TypeRegistrationStateActive {
+		t.Fatalf("approved request before clearance = %+v, want active pending case", openCase)
+	}
+	completeSuspensionClearance(t, s, requireSuspensionCaseReference(t, openCase))
+	suspended := loadTypeRegistrationByRef(t, s, tin, vat.Reference)
 	if suspended.State != TypeRegistrationStateSuspended || suspended.EffectiveEnd != "" {
 		t.Fatalf("suspended registration = %+v", suspended)
 	}
@@ -152,7 +162,7 @@ func TestR7dSuspendOneOfTwoActiveTypesKeepsSiblingEligibleAndPreventsDuplication
 		t.Fatalf("decided status requests = %+v", suspended.StatusRequests)
 	}
 	if got := scalarInt(t, s.store,
-		`SELECT count(*) FROM type_registration_decision WHERE target = $1 AND action = 'suspended' AND actor = 'principal-checker-a'`,
+		`SELECT count(*) FROM type_registration_decision WHERE target = $1 AND action = 'suspended' AND actor = 'principal-e3b-final-checker'`,
 		vat.Reference); got != 1 {
 		t.Fatalf("suspended decision rows = %d, want 1", got)
 	}
@@ -393,7 +403,12 @@ func TestR7dIndependentStatusDecisionsAndCuredReactivationEligibility(t *testing
 		typeStatusDecisionPath(tin, vat.Reference, selfReq.Reference, "approve"),
 		actionBody(t, 1, "independent approval"), "")
 	assertStatus(t, vatApprove, http.StatusOK)
-	if reg := decodeTypeRegistration(t, vatApprove); reg.State != TypeRegistrationStateSuspended {
+	approvedVAT := decodeTypeRegistration(t, vatApprove)
+	if approvedVAT.State != TypeRegistrationStateActive {
+		t.Fatalf("approved VAT before clearance = %+v, want active pending case", approvedVAT)
+	}
+	completeSuspensionClearance(t, s, requireSuspensionCaseReference(t, approvedVAT))
+	if reg := loadTypeRegistrationByRef(t, s, tin, vat.Reference); reg.State != TypeRegistrationStateSuspended {
 		t.Fatalf("independently approved VAT suspension = %+v", reg)
 	}
 
@@ -524,7 +539,12 @@ func TestR7dTopLevelStatusRoutesAndValidationEdges(t *testing.T) {
 		"/api/v1/type-status-requests/"+vatReq.Reference+"/approve",
 		actionBody(t, 1, "top-level approval"), "")
 	assertStatus(t, approve, http.StatusOK)
-	if reg := decodeTypeRegistration(t, approve); reg.State != TypeRegistrationStateSuspended {
+	approvedTopLevel := decodeTypeRegistration(t, approve)
+	if approvedTopLevel.State != TypeRegistrationStateActive {
+		t.Fatalf("top-level approved status before clearance = %+v, want active", approvedTopLevel)
+	}
+	completeSuspensionClearance(t, s, requireSuspensionCaseReference(t, approvedTopLevel))
+	if reg := loadTypeRegistrationByRef(t, s, tin, vat.Reference); reg.State != TypeRegistrationStateSuspended {
 		t.Fatalf("top-level approved status = %+v", reg)
 	}
 

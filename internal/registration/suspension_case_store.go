@@ -86,6 +86,19 @@ func loadSuspensionCase(ctx context.Context, db store.DBTX, reference string, fo
 	return c, true, nil
 }
 
+func loadLatestSuspensionCaseForRegistration(ctx context.Context, db store.DBTX, registration string) (SuspensionCase, bool, error) {
+	c, err := scanSuspensionCase(db.QueryRow(ctx,
+		suspensionCaseSelect+` WHERE c.registration = $1 ORDER BY c.created_at DESC, c.reference DESC LIMIT 1`,
+		registration))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return SuspensionCase{}, false, nil
+	}
+	if err != nil {
+		return SuspensionCase{}, false, fmt.Errorf("load latest suspension case: %w", err)
+	}
+	return c, true, nil
+}
+
 func pendingSuspensionCaseForColumn(ctx context.Context, db store.DBTX, column, value string) (string, error) {
 	query := `SELECT reference FROM suspension_case
 		WHERE ` + column + ` = $1 AND state = ANY($2)

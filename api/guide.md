@@ -249,6 +249,11 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/type-registrations/{reference}/status-requests/{request}/reject` | `post_api_v1_type_registrations_reference_status_requests_request_reject` |
 | POST | `/api/v1/type-status-requests/{request}/approve` | `post_api_v1_type_status_requests_request_approve` |
 | POST | `/api/v1/type-status-requests/{request}/reject` | `post_api_v1_type_status_requests_request_reject` |
+| GET | `/api/v1/suspension-cases/{reference}` | `get_api_v1_suspension_cases_reference` |
+| POST | `/api/v1/suspension-cases/{reference}/checks/open_cases` | `post_api_v1_suspension_cases_reference_checks_open_cases` |
+| POST | `/api/v1/suspension-cases/{reference}/checks/unposted_returns` | `post_api_v1_suspension_cases_reference_checks_unposted_returns` |
+| POST | `/api/v1/suspension-cases/{reference}/checks/balances` | `post_api_v1_suspension_cases_reference_checks_balances` |
+| POST | `/api/v1/suspension-cases/{reference}/approve` | `post_api_v1_suspension_cases_reference_approve` |
 | POST | `/api/v1/due-work` | `post_api_v1_due_work` |
 | POST | `/api/v1/due-work/run` | `post_api_v1_due_work_run` |
 | POST | `/api/v1/due-work/complete` | `post_api_v1_due_work_complete` |
