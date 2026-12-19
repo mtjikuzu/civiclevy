@@ -770,25 +770,28 @@ func subjectFromProfile(kind string, profile party.Profile) (duplicate.Subject, 
 			return duplicate.Subject{}, domain.ErrInvalid
 		}
 		return duplicate.Subject{
-			Kind:         duplicate.KindIndividual,
-			Issuer:       *id.IssuingCountry,
-			DocumentKind: *id.DocumentKind,
-			Number:       *id.DocumentNumber,
-			OfficialName: joinName(profile.GivenNames, profile.FamilyName),
-			BirthDate:    stringValue(profile.BirthDate),
-			Locality:     locality,
+			Kind:          duplicate.KindIndividual,
+			Issuer:        *id.IssuingCountry,
+			DocumentKind:  *id.DocumentKind,
+			Number:        *id.DocumentNumber,
+			OfficialName:  joinName(profile.GivenNames, profile.FamilyName),
+			BirthDate:     stringValue(profile.BirthDate),
+			Locality:      locality,
+			BankReference: stringValue(profile.BankReference),
 		}, nil
 	case duplicate.KindOrganisation:
 		if profile.IncorporationCountry == nil || profile.CompanyNumber == nil {
 			return duplicate.Subject{}, domain.ErrInvalid
 		}
 		return duplicate.Subject{
-			Kind:         duplicate.KindOrganisation,
-			Issuer:       *profile.IncorporationCountry,
-			Number:       *profile.CompanyNumber,
-			OfficialName: stringValue(profile.RegisteredName),
-			TradingName:  stringValue(profile.TradingName),
-			Locality:     locality,
+			Kind:          duplicate.KindOrganisation,
+			Issuer:        *profile.IncorporationCountry,
+			Number:        *profile.CompanyNumber,
+			OfficialName:  stringValue(profile.RegisteredName),
+			TradingName:   stringValue(profile.TradingName),
+			Locality:      locality,
+			BankReference: stringValue(profile.BankReference),
+			LEI:           stringValue(profile.LEI),
 		}, nil
 	default:
 		return duplicate.Subject{}, domain.ErrInvalid

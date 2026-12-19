@@ -325,6 +325,9 @@ func (p *Pack) checkFormats() error {
 	if err := checkFormat("identity.bankToken", p.Identity.BankToken, "alnum"); err != nil {
 		return err
 	}
+	if err := checkFormat("identity.lei", p.Identity.LEI, "alnum"); err != nil {
+		return err
+	}
 
 	seen := map[string][]FormatSpec{}
 	for _, d := range p.Identity.DocumentKinds {

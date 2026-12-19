@@ -63,7 +63,8 @@
     ],
     "evidenceToken": { "minLength": 8, "maxLength": 32 },
     "companyNumber": { "segments": [ { "kind": "digits", "length": 8 } ] },
-    "bankToken": { "segments": [ { "kind": "alnum", "length": 12 } ] }
+    "bankToken": { "segments": [ { "kind": "alnum", "length": 12 } ] },
+    "lei": { "segments": [ { "kind": "alnum", "length": 20 } ] }
   },
   "legalForms": [
     { "code": "company", "label": "Company", "iso20275": "", "issuers": [ "HOME", "AWAY" ] },
@@ -117,6 +118,7 @@
     ],
     "tier3": [
       "/profile/bank_reference",
+      "/profile/lei",
       "/profile/given_names",
       "/profile/family_name",
       "/profile/registered_name",

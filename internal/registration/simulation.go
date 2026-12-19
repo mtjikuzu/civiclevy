@@ -1,6 +1,11 @@
 package registration
 
-import "context"
+import (
+	"context"
+	"strings"
+)
+
+const exampleCivilProof = "PROOF12345"
 
 // A simulation is scoped to one dispatch. Only Receive sees the fields that
 // passed the sharing guard. No mutable result is shared between submissions.
@@ -42,7 +47,7 @@ func (s *simulation) Receive(_ context.Context, _ string, fields map[string]stri
 // The example registries are closed sets: unknown records never match.
 func exampleSimulations() map[string]simulation {
 	return map[string]simulation{
-		civil: {proof: "PROOF12345", match: func(f map[string]string) bool {
+		civil: {proof: exampleCivilProof, match: func(f map[string]string) bool {
 			if f["birth_date"] != "1990-01-01" || f["official_name"] != "Ada Lovelace" {
 				return false
 			}
@@ -61,8 +66,11 @@ func exampleSimulations() map[string]simulation {
 				f["registered_name"] == "Example Holdings Ltd" && f["incorporation_date"] == "2020-01-01"
 		}},
 		bank: {match: func(f map[string]string) bool {
-			holders := map[string]string{"BANKREF12345": "PROOF12345", "BANK00000002": "OTHER12345", "BANK00000003": "COMPANY12345"}
-			return holders[f["bank_token"]] == f["subject_evidence_token"]
+			holders := map[string]string{"BANKREF12345": exampleCivilProof, "BANK00000002": "OTHER12345", "BANK00000003": "COMPANY12345"}
+			if proof, known := holders[f["bank_token"]]; known {
+				return proof == f["subject_evidence_token"]
+			}
+			return strings.HasPrefix(f["bank_token"], "BANKU") && f["subject_evidence_token"] == exampleCivilProof
 		}},
 		registryProvider: {match: func(map[string]string) bool { return true }},
 	}

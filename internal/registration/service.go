@@ -1075,7 +1075,7 @@ func (s *Service) screenExistingParty(ctx context.Context, tx pgx.Tx, actor auth
 	}
 	screening, err := s.duplicate.ScreenTx(ctx, tx, duplicate.ScreeningCommand{
 		Application: app.Reference, Revision: app.Revision, Lineage: lineage,
-		ExcludeParty: app.Party, Subject: subject, Actor: actor.ID, Office: app.Office, RequestID: requestID,
+		ExcludeParty: app.Party, SkipProfileKeys: true, Subject: subject, Actor: actor.ID, Office: app.Office, RequestID: requestID,
 	})
 	if err != nil {
 		return "", nil, err
@@ -1662,6 +1662,9 @@ func (s *Service) approveCore(ctx context.Context, tx pgx.Tx, actor auth.Princip
 	}
 	if app.targetsExistingParty() {
 		approval.ExcludeParty = app.Party
+	}
+	if app.Purpose == PurposeProfileAmendment {
+		approval.SkipProfileKeys = true
 	}
 	check, err := s.duplicate.CheckApprovalTx(ctx, tx, approval)
 	if err != nil {
