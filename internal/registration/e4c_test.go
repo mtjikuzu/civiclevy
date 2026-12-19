@@ -42,7 +42,7 @@ func newE4cFixture(t *testing.T, number, given, family string) *e4cFixture {
 func e4cProposeDeregistration(t *testing.T, fx *e4cFixture, supporting string) TaxpayerStatusRequest {
 	t.Helper()
 	propose := proposeWithVerification(t, fx.s, fx.app.Taxpayer.TIN, TaxpayerStatusDeregistered,
-		supporting, "2026-06-18", nil)
+		supporting, "2026-06-18", documentaryClosureVerification(supporting, "2026-06-18"))
 	assertStatus(t, propose, http.StatusOK)
 	return decodeTaxpayerStatusRequest(t, propose)
 }

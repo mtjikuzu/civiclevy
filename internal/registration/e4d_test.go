@@ -77,6 +77,7 @@ func TestE4dCase1SubmittingOfficerCannotSelfApprove(t *testing.T) {
 		taxpayerStatusRequestsPath(fx.app.Taxpayer.TIN),
 		proposeStatusBody(t, 1, TaxpayerStatusDeregistered, "terminal grounds", map[string]any{
 			"supporting_reference": "CESS-E4D-1", "event_date": "2026-06-18",
+			"verification": documentaryClosureVerification("CESS-E4D-1", "2026-06-18"),
 		}), "")
 	assertStatus(t, propose, http.StatusOK)
 	statusReq := decodeTaxpayerStatusRequest(t, propose)

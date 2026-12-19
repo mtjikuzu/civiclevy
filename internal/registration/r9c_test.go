@@ -19,6 +19,18 @@ func proposeTerminalBody(t *testing.T, revision int, proposed, reason, proof, ev
 	if eventDate != "" {
 		extra["event_date"] = eventDate
 	}
+	if proof != "" && isTerminalTaxpayerStatus(proposed) {
+		proofKind := ProofClosureEvidence
+		if proposed == TaxpayerStatusDeceased {
+			proofKind = ProofDeathCertificate
+		}
+		extra["verification"] = map[string]any{
+			"source":              VerificationSourceDocumentary,
+			"evidence_items":      []string{proofKind},
+			"evidence_references": []string{proof},
+			"event_date":          eventDate,
+		}
+	}
 	return proposeStatusBody(t, revision, proposed, reason, extra)
 }
 

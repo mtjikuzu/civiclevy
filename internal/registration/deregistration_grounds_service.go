@@ -2,7 +2,6 @@ package registration
 
 import (
 	"context"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -12,10 +11,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
-const (
-	deregistrationVerificationReadReason = "deregistration_verification_read"
-	deregistrationBlockedReasonPrefix    = "missing mandatory proof: "
-)
+const deregistrationVerificationReadReason = "deregistration_verification_read"
 
 func (s *Service) loadVerificationCase(ctx context.Context, tx pgx.Tx, data parentActionContext,
 	statusReference string, forUpdate bool) (TaxpayerStatusRequest, error) {
@@ -89,15 +85,57 @@ func (s *Service) verifyGroundsCore(ctx context.Context, tx pgx.Tx, actor auth.P
 	if found {
 		existingPtr = &existing
 	}
-	planned, err := planDeregistrationVerification(data, statusReq, req, actor.ID, now, today, existingPtr)
-	if err != nil {
-		return DeregistrationGroundVerification{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
-	}
-	saved, err := saveGroundVerification(ctx, tx, planned, existingPtr, now)
+	evidence, err := loadGroundEvidenceByCase(ctx, tx, statusReference)
 	if err != nil {
 		return DeregistrationGroundVerification{}, err
 	}
+	plan, err := s.planGroundVerification(ctx, data, statusReq, req, evidence, actor.ID, now, today, existingPtr)
+	if err != nil {
+		return DeregistrationGroundVerification{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
+	}
+	saved, err := s.persistGroundPlan(ctx, tx, statusReq, plan, existingPtr, actor.ID, now, today)
+	if err != nil {
+		return DeregistrationGroundVerification{}, err
+	}
+	if err := s.hydrateVerificationArtifacts(ctx, tx, &saved); err != nil {
+		return DeregistrationGroundVerification{}, err
+	}
 	return saved, nil
+}
+
+func (s *Service) persistGroundPlan(ctx context.Context, tx pgx.Tx, statusReq TaxpayerStatusRequest,
+	plan groundVerificationPlan, existing *DeregistrationGroundVerification, actor domain.PrincipalID,
+	now time.Time, today string) (DeregistrationGroundVerification, error) {
+	saved, err := saveGroundVerification(ctx, tx, plan.Verification, existing, now)
+	if err != nil {
+		return DeregistrationGroundVerification{}, err
+	}
+	if err := saveGroundEvidenceInputs(ctx, tx, statusReq, plan.Verification.Ground,
+		plan.EvidenceInputs, actor, now, today); err != nil {
+		return DeregistrationGroundVerification{}, err
+	}
+	if plan.Confirmation != nil {
+		if err := linkConfirmationOfficials(ctx, tx, statusReq.Reference,
+			plan.Verification.Ground, *plan.Confirmation, now); err != nil {
+			return DeregistrationGroundVerification{}, err
+		}
+	}
+	return saved, nil
+}
+
+func (s *Service) hydrateVerificationArtifacts(ctx context.Context, tx pgx.Tx,
+	verification *DeregistrationGroundVerification) error {
+	evidence, err := loadGroundEvidenceByCase(ctx, tx, verification.CaseReference)
+	if err != nil {
+		return err
+	}
+	linked, err := loadCaseLinkedParties(ctx, tx, verification.CaseReference)
+	if err != nil {
+		return err
+	}
+	verification.Evidence = evidence
+	verification.LinkedParties = linked
+	return nil
 }
 
 func validateVerificationRevision(revision *int, target int, data parentActionContext) error {
@@ -156,6 +194,9 @@ func (s *Service) readVerificationCore(ctx context.Context, tx pgx.Tx, actor aut
 		return DeregistrationGroundVerification{}, refuse(data.partyInfo.Reference, data.partyInfo.Office,
 			domain.ErrNotFound)
 	}
+	if err := s.hydrateVerificationArtifacts(ctx, tx, &verification); err != nil {
+		return DeregistrationGroundVerification{}, err
+	}
 	if err := s.recordRead(ctx, tx, actor, data.partyInfo.Office, requestID,
 		audit.PurposeReadDetail, refusalTargetTaxpayerStatus, data.partyInfo.Reference,
 		deregistrationVerificationReadReason); err != nil {
@@ -184,6 +225,11 @@ func (s *Service) ListDeregistrationVerifications(ctx context.Context, actor aut
 		if listErr != nil {
 			return listErr
 		}
+		for index := range list {
+			if err := s.hydrateVerificationArtifacts(ctx, tx, &list[index]); err != nil {
+				return err
+			}
+		}
 		if err := s.recordRead(ctx, tx, actor, data.partyInfo.Office, requestID,
 			audit.PurposeReadDetail, refusalTargetTaxpayerStatus, data.partyInfo.Reference,
 			deregistrationVerificationReadReason); err != nil {
@@ -201,71 +247,53 @@ func (s *Service) ListDeregistrationVerifications(ctx context.Context, actor aut
 func (s *Service) enforceTerminalGroundVerification(ctx context.Context, tx pgx.Tx, actor auth.Principal,
 	requestID string, dec parentDecisionContext, now time.Time, today string) error {
 	d := dec.data
+	_ = requestID
 	verification, found, err := loadGroundVerificationByCase(ctx, tx, dec.statusReq.Reference)
 	if err != nil {
 		return err
 	}
-	if !found {
-		planned, planErr := planDeregistrationVerification(d, dec.statusReq,
-			legacyVerificationRequest(d, dec.statusReq), actor.ID, now, today, nil)
-		if planErr != nil {
-			return refuse(d.partyInfo.Reference, d.partyInfo.Office, planErr)
-		}
-		saved, saveErr := saveGroundVerification(ctx, tx, planned, nil, now)
-		if saveErr != nil {
-			return saveErr
-		}
-		verification = saved
+	var existingPtr *DeregistrationGroundVerification
+	if found {
+		existingPtr = &verification
 	}
-	return s.requireConfirmedVerification(ctx, tx, actor, requestID, dec, verification, now)
-}
-
-func (s *Service) requireConfirmedVerification(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID string, dec parentDecisionContext, verification DeregistrationGroundVerification, now time.Time) error {
-	d := dec.data
-	switch verification.Outcome {
-	case VerificationOutcomeConfirmed:
-		return nil
-	case VerificationOutcomeBlockedMissingProof:
-		return s.recordGroundProofBlocked(ctx, tx, actor, requestID, dec, verification, now)
-	default:
+	evidence, err := loadGroundEvidenceByCase(ctx, tx, dec.statusReq.Reference)
+	if err != nil {
+		return err
+	}
+	decision, err := s.evaluateGroundForApproval(ctx, d, dec.statusReq, existingPtr,
+		evidence, actor.ID, now, today)
+	if err != nil {
+		return err
+	}
+	if decision.Outcome == VerificationOutcomeConfirmed {
+		return s.applyApprovalGroundDecision(ctx, tx, dec, decision, existingPtr, now)
+	}
+	if decision.Rejected {
 		return refuse(d.partyInfo.Reference, d.partyInfo.Office, &VerificationOutcomeError{
-			CaseReference: verification.CaseReference,
-			Outcome:       verification.Outcome,
+			CaseReference: dec.statusReq.Reference, Outcome: VerificationOutcomeRejected,
 		})
 	}
-}
-
-func (s *Service) recordGroundProofBlocked(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID string, dec parentDecisionContext, verification DeregistrationGroundVerification, now time.Time) error {
-	d := dec.data
-	if err := updateTaxpayerStatusRequestVerification(ctx, tx, dec.statusReq.Reference,
-		verification.Outcome, verification.MissingProofs, now); err != nil {
-		return err
-	}
-	blockedReason := deregistrationBlockedReasonPrefix + strings.Join(verification.MissingProofs, ", ")
-	if err := s.writeHistory(ctx, tx, d.taxpayer.Reference, dec.revision,
-		ActionTaxpayerClosureBlocked, actor.ID, d.partyInfo.Office, dec.state, dec.state,
-		[]string{}, blockedReason, purposeTaxpayerStatus, channelStaff, requestID); err != nil {
-		return err
-	}
-	if err := s.recordTaxpayerStatusDecision(ctx, tx, d.taxpayer.Reference, dec.revision,
-		DecisionClosureBlocked, actor.ID, d.partyInfo.Office, blockedReason, now); err != nil {
-		return err
-	}
 	return refuse(d.partyInfo.Reference, d.partyInfo.Office, &MissingProofError{
-		CaseReference: verification.CaseReference,
-		Ground:        verification.Ground,
-		MissingProofs: append([]string(nil), verification.MissingProofs...),
+		CaseReference: dec.statusReq.Reference,
+		Ground:        decision.Ground,
+		MissingProofs: append([]string(nil), decision.MissingProofs...),
 	})
 }
 
-func verificationPlanFromProposal(data parentActionContext, statusReq *TaxpayerStatusRequest,
-	req *DeregistrationVerificationRequest, actor domain.PrincipalID, now time.Time,
-	today string) (DeregistrationGroundVerification, error) {
-	verificationReq := legacyVerificationRequest(data, *statusReq)
-	if req != nil {
-		verificationReq = *req
+func (s *Service) applyApprovalGroundDecision(ctx context.Context, tx pgx.Tx, dec parentDecisionContext,
+	decision approvalGroundDecision, existing *DeregistrationGroundVerification,
+	now time.Time) error {
+	if decision.Verification == nil {
+		return nil
 	}
-	return planDeregistrationVerification(data, *statusReq, verificationReq, actor, now, today, nil)
+	if _, err := saveGroundVerification(ctx, tx, *decision.Verification, existing, now); err != nil {
+		return err
+	}
+	if decision.Confirmation != nil {
+		if err := linkConfirmationOfficials(ctx, tx, dec.statusReq.Reference,
+			decision.Ground, *decision.Confirmation, now); err != nil {
+			return err
+		}
+	}
+	return nil
 }

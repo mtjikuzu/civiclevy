@@ -33,7 +33,8 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 			entry.Name() == "00045_tier_change_clearance.sql" ||
 			entry.Name() == "00046_suspension_request_owner.sql" ||
 			entry.Name() == "00047_suspension_expiry_review.sql" ||
-			entry.Name() == "00048_filing_schedule_projection.sql" {
+			entry.Name() == "00048_filing_schedule_projection.sql" ||
+			entry.Name() == "00049_terminal_ground_evidence.sql" {
 			continue
 		}
 		data, readErr := fs.ReadFile(defaultMigrations, entry.Name())
@@ -74,8 +75,8 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("current SchemaVersion: %v", err)
 	}
-	if version != 48 {
-		t.Fatalf("current schema version = %d, want 48", version)
+	if version != 49 {
+		t.Fatalf("current schema version = %d, want 49", version)
 	}
 	var exists bool
 	if err := after.QueryRow(t.Context(),
@@ -223,6 +224,15 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 	if !exists {
 		t.Fatal("filing schedule projection table missing after applying migration 48")
 	}
+	if err := after.QueryRow(t.Context(),
+		`SELECT to_regclass('terminal_ground_evidence') IS NOT NULL
+		    AND to_regclass('case_linked_party') IS NOT NULL`,
+	).Scan(&exists); err != nil {
+		t.Fatalf("check terminal ground evidence tables: %v", err)
+	}
+	if !exists {
+		t.Fatal("terminal ground evidence tables missing after applying migration 49")
+	}
 }
 
 func TestSuspensionCaseMigrationAppliesFromVersion35(t *testing.T) {
@@ -246,7 +256,8 @@ func TestSuspensionCaseMigrationAppliesFromVersion35(t *testing.T) {
 			entry.Name() == "00045_tier_change_clearance.sql" ||
 			entry.Name() == "00046_suspension_request_owner.sql" ||
 			entry.Name() == "00047_suspension_expiry_review.sql" ||
-			entry.Name() == "00048_filing_schedule_projection.sql" {
+			entry.Name() == "00048_filing_schedule_projection.sql" ||
+			entry.Name() == "00049_terminal_ground_evidence.sql" {
 			continue
 		}
 		data, readErr := fs.ReadFile(defaultMigrations, entry.Name())
@@ -286,8 +297,8 @@ func TestSuspensionCaseMigrationAppliesFromVersion35(t *testing.T) {
 	if err != nil {
 		t.Fatalf("current SchemaVersion: %v", err)
 	}
-	if version != 48 {
-		t.Fatalf("current schema version = %d, want 48", version)
+	if version != 49 {
+		t.Fatalf("current schema version = %d, want 49", version)
 	}
 	var exists bool
 	if err := after.QueryRow(t.Context(),

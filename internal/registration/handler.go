@@ -1331,7 +1331,7 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		for _, code := range missingProof.MissingProofs {
 			fields = append(fields, api.FieldError{
 				Pointer: "/missing_proofs", Reason: "missing_proof",
-				Detail: code + ": " + proofDisplayName(code),
+				Detail: missingProof.Ground + ": " + code + ": " + proofDisplayName(code),
 			})
 		}
 		api.WriteProblem(w, r, api.Problem{

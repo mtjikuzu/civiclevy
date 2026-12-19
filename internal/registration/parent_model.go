@@ -74,6 +74,7 @@ type TaxpayerStatusRequest struct {
 	UpdatedAt           time.Time  `json:"updated_at"`
 	VerificationState   string     `json:"verification_state,omitempty"`
 	MissingProofs       []string   `json:"missing_proofs,omitempty"`
+	TerminalOutcome     string     `json:"terminal_outcome,omitempty"`
 }
 
 // TaxpayerStatusView exposes the current parent status, its reasoned status
@@ -95,6 +96,7 @@ type TaxpayerStatusView struct {
 	OutstandingRequests  []OutstandingRequest    `json:"outstanding_requests,omitempty"`
 	Archived             bool                    `json:"archived,omitempty"`
 	ArchivedAt           string                  `json:"archived_at,omitempty"`
+	TerminalOutcome      string                  `json:"terminal_outcome,omitempty"`
 	TerminalEventDate    string                  `json:"terminal_event_date,omitempty"`
 	ClosureReason        string                  `json:"closure_reason,omitempty"`
 	ClosureEvidence      string                  `json:"closure_evidence,omitempty"`

@@ -4556,6 +4556,45 @@ components:
         missing_proofs:
           type: array
           items: { type: string }
+        terminal_outcome: { type: string, enum: ['', closure, death, liquidated] }
+    GroundEvidenceInput:
+      type: object
+      properties:
+        kind: { type: string }
+        reference: { type: string }
+        issuer: { type: string }
+        issue_date: { type: string, format: date }
+    GroundEvidence:
+      type: object
+      required: [case_reference, ground, kind, reference, state, verified, attached_at, updated_at]
+      properties:
+        case_reference: { type: string }
+        ground: { type: string, enum: [death, liquidation, closure, dissolution, permanent_emigration] }
+        kind: { type: string }
+        reference: { type: string }
+        issuer: { type: string }
+        issue_date: { type: string, format: date }
+        state: { type: string, enum: [attached, verified] }
+        verified: { type: boolean }
+        verified_by: { type: string }
+        verified_at: { type: string, format: date-time }
+        attached_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    CasePartyLink:
+      type: object
+      required: [case_reference, role, name, source, created_at, updated_at]
+      properties:
+        case_reference: { type: string }
+        role: { type: string, enum: [executor, liquidator, officer] }
+        name: { type: string }
+        contact: { type: string }
+        address: { type: string }
+        identifier: { type: string }
+        capacity: { type: string }
+        source: { type: string, enum: [adapter_confirmation] }
+        confirmation_reference: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
     ProofRequirement:
       type: object
       required: [code, name]
@@ -4570,7 +4609,7 @@ components:
         case_reference: { type: string }
         taxpayer: { type: string }
         tin: { type: string }
-        ground: { type: string, enum: [death, liquidation, closure] }
+        ground: { type: string, enum: [death, liquidation, closure, dissolution, permanent_emigration] }
         source: { type: string, enum: [local_register_check, documentary_evidence] }
         outcome: { type: string, enum: [confirmed, pending, rejected, blocked_missing_proof] }
         evidence_items:
@@ -4587,9 +4626,20 @@ components:
           items: { $ref: '#/components/schemas/ProofRequirement' }
         register_reference: { type: string }
         register_confirmed: { type: boolean }
+        adapter_status: { type: string, enum: [confirmed, not_confirmed, not_found, unavailable] }
+        confirmation_issuer: { type: string }
+        confirmation_reference: { type: string }
+        confirmation_date: { type: string, format: date }
+        terminal_outcome: { type: string, enum: ['', closure, death, liquidated] }
         event_date: { type: string, format: date }
         executor_reference: { type: string }
         reason: { type: string }
+        evidence:
+          type: array
+          items: { $ref: '#/components/schemas/GroundEvidence' }
+        linked_parties:
+          type: array
+          items: { $ref: '#/components/schemas/CasePartyLink' }
         verified_by: { type: string }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
@@ -4654,6 +4704,7 @@ components:
         archived: { type: boolean }
         archived_at: { type: string }
         terminal_event_date: { type: string, format: date }
+        terminal_outcome: { type: string, enum: ['', closure, death, liquidated] }
         closure_reason: { type: string }
         closure_evidence: { type: string }
         closure_request: { type: string }
@@ -5085,7 +5136,7 @@ components:
       additionalProperties: false
       properties:
         revision: { type: integer, minimum: 1, description: Optional expected taxpayer revision. }
-        ground: { type: string, enum: [death, liquidation, closure] }
+        ground: { type: string, enum: [death, liquidation, closure, dissolution, permanent_emigration] }
         source: { type: string, enum: [local_register_check, documentary_evidence] }
         evidence_items:
           type: array
@@ -5093,8 +5144,11 @@ components:
         evidence_references:
           type: array
           items: { type: string }
+        evidence:
+          type: array
+          items: { $ref: '#/components/schemas/GroundEvidenceInput' }
         register_reference: { type: string, maxLength: 160 }
-        register_confirmed: { type: boolean }
+        register_confirmed: { type: boolean, description: Caller-supplied confirmation flags are rejected and never satisfy a ground. }
         rejected: { type: boolean }
         event_date: { type: string, format: date }
         executor_reference: { type: string, maxLength: 160 }
