@@ -38,8 +38,8 @@ func TestClosedStoreReturnsErrors(t *testing.T) {
 	t.Parallel()
 	st := storetest.New(t)
 	c := newTestClock(testInstant)
-	dispatcher := NewDispatcher(st, c, testConfig(), map[string]Sender{"local": SenderFunc(
-		func(context.Context, string, outbox.Event) error { return nil })})
+	dispatcher := NewDispatcher(st, c, testConfig(), testRegistry(t, map[string]Sender{"local": SenderFunc(
+		func(context.Context, string, outbox.Event) error { return nil })}))
 	st.Close()
 
 	if err := dispatcher.materialize(t.Context(), testInstant); err == nil {
@@ -77,8 +77,8 @@ func TestClaimDecodeErrorIsReturned(t *testing.T) {
 		`UPDATE domain_events_outbox SET envelope = '123'::jsonb WHERE event_id = $1`, event.ID); err != nil {
 		t.Fatalf("corrupt envelope: %v", err)
 	}
-	dispatcher := NewDispatcher(st, c, testConfig(), map[string]Sender{"local": SenderFunc(
-		func(context.Context, string, outbox.Event) error { return nil })})
+	dispatcher := NewDispatcher(st, c, testConfig(), testRegistry(t, map[string]Sender{"local": SenderFunc(
+		func(context.Context, string, outbox.Event) error { return nil })}))
 	if _, err := dispatcher.DispatchDue(t.Context()); err == nil ||
 		!strings.Contains(err.Error(), "decode event envelope") {
 		t.Fatalf("DispatchDue with corrupt envelope = %v, want decode error", err)
@@ -100,13 +100,13 @@ func TestAttemptInsertErrorsReturned(t *testing.T) {
 			c := newTestClock(testInstant)
 			commitEvent(t, st, transition("attempt-error-subject", "application_submitted", "draft", "submitted"))
 			createFailTrigger(t, st, "event_delivery_attempt", "INSERT", "fail_attempt_insert")
-			dispatcher := NewDispatcher(st, c, testConfig(), map[string]Sender{"local": SenderFunc(
+			dispatcher := NewDispatcher(st, c, testConfig(), testRegistry(t, map[string]Sender{"local": SenderFunc(
 				func(context.Context, string, outbox.Event) error {
 					if tt.sendFail {
 						return errors.New("send failed")
 					}
 					return nil
-				})})
+				})}))
 			if _, err := dispatcher.DispatchDue(t.Context()); err == nil ||
 				!strings.Contains(err.Error(), "record event delivery attempt") {
 				t.Fatalf("DispatchDue = %v, want attempt insert error", err)
@@ -143,7 +143,7 @@ func runLeaseLostCase(t *testing.T, maxAttempts int, sendFail bool) {
 	sender := SenderFunc(func(ctx context.Context, destination string, ev outbox.Event) error {
 		return stealLeaseAndSend(ctx, st, destination, ev.ID, sendFail)
 	})
-	dispatcher := NewDispatcher(st, c, cfg, map[string]Sender{"local": sender})
+	dispatcher := NewDispatcher(st, c, cfg, testRegistry(t, map[string]Sender{"local": sender}))
 	result, err := dispatcher.DispatchDue(t.Context())
 	requireNoError(t, "DispatchDue", err)
 	requireEqual(t, "lease-lost acknowledged", result.Acknowledged, 0)
@@ -188,10 +188,10 @@ func TestFailureWriteErrorsReturned(t *testing.T) {
 			createFailTriggerWhen(t, st, tt.table, tt.timing, "fail_write", tt.condition)
 			cfg := testConfig()
 			cfg.MaxAttempts = tt.maxAttempts
-			dispatcher := NewDispatcher(st, c, cfg, map[string]Sender{"local": SenderFunc(
+			dispatcher := NewDispatcher(st, c, cfg, testRegistry(t, map[string]Sender{"local": SenderFunc(
 				func(context.Context, string, outbox.Event) error {
 					return errors.New("send failed")
-				})})
+				})}))
 			if _, err := dispatcher.DispatchDue(t.Context()); err == nil {
 				t.Fatalf("DispatchDue with failing %s = nil, want error", tt.table)
 			}
@@ -227,8 +227,8 @@ func runRequeueErrorCase(t *testing.T, tt requeueErrorCase) {
 	event := commitEvent(t, st, transition("requeue-error-subject", "application_submitted", "draft", "submitted"))
 	cfg := testConfig()
 	cfg.MaxAttempts = 1
-	dispatcher := NewDispatcher(st, c, cfg, map[string]Sender{"local": SenderFunc(
-		func(context.Context, string, outbox.Event) error { return errors.New("fail") })})
+	dispatcher := NewDispatcher(st, c, cfg, testRegistry(t, map[string]Sender{"local": SenderFunc(
+		func(context.Context, string, outbox.Event) error { return errors.New("fail") })}))
 	_, err := dispatcher.DispatchDue(t.Context())
 	requireNoError(t, "DispatchDue", err)
 	installRequeueFailure(t, st, tt.table, tt.timing)

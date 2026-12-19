@@ -8,8 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
-	"slices"
+	"sync"
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/clock"
@@ -50,54 +49,85 @@ type Result struct {
 // Dispatcher claims durable deliveries with leases, sends them, and records
 // acknowledgements, retry deadlines or dead letters.
 type Dispatcher struct {
-	store        *store.Store
-	clock        clock.Clock
-	cfg          Config
-	senders      map[string]Sender
-	destinations []string
-	logger       *slog.Logger
-	owner        string
+	store    *store.Store
+	clock    clock.Clock
+	cfg      Config
+	registry *Registry
+	logger   *slog.Logger
+	owner    string
 }
 
-// NewDispatcher builds a dispatcher for the named destination senders.
-func NewDispatcher(st *store.Store, c clock.Clock, cfg Config, senders map[string]Sender, opts ...Option) *Dispatcher {
+// NewDispatcher builds a dispatcher for registry. The registry is the single
+// source of destination subscriptions, grants and senders; destinations not
+// explicitly registered never receive events.
+func NewDispatcher(st *store.Store, c clock.Clock, cfg Config, registry *Registry, opts ...Option) *Dispatcher {
 	if c == nil {
 		c = clock.RealClock{}
 	}
-	d := &Dispatcher{
-		store:   st,
-		clock:   c,
-		cfg:     cfg.normalized(),
-		senders: maps.Clone(senders),
-		logger:  slog.New(slog.DiscardHandler),
-		owner:   rand.Text(),
+	if registry == nil {
+		registry = NewRegistry()
 	}
-	d.destinations = slices.Sorted(maps.Keys(d.senders))
+	d := &Dispatcher{
+		store:    st,
+		clock:    c,
+		cfg:      cfg.normalized(),
+		registry: registry,
+		logger:   slog.New(slog.DiscardHandler),
+		owner:    rand.Text(),
+	}
 	for _, opt := range opts {
 		opt(d)
 	}
 	return d
 }
 
-// DispatchDue delivers every currently eligible head event for every
-// destination, draining each order key in committed order until nothing is
-// due. Sender failures are recorded on the delivery, not returned as fatal.
+// DispatchDue materializes deliveries only for subscribed destinations and
+// drains each destination independently. A failing or slow destination never
+// blocks or reorders another destination's stream. Sender failures are
+// recorded on the delivery, not returned as fatal.
 func (d *Dispatcher) DispatchDue(ctx context.Context) (Result, error) {
-	result := Result{}
 	if d.store == nil {
-		return result, fmt.Errorf("delivery store unavailable")
+		return Result{}, fmt.Errorf("delivery store unavailable")
 	}
-	if len(d.destinations) == 0 {
-		return result, nil
+	destinations := d.registry.Names()
+	if len(destinations) == 0 {
+		return Result{}, nil
 	}
 	if err := d.materialize(ctx, d.clock.Now().UTC()); err != nil {
-		return result, err
+		return Result{}, err
 	}
+	results := make([]Result, len(destinations))
+	errs := make([]error, len(destinations))
+	var wg sync.WaitGroup
+	for i, destination := range destinations {
+		wg.Add(1)
+		go func(i int, destination string) {
+			defer wg.Done()
+			results[i], errs[i] = d.dispatchDestination(ctx, destination)
+		}(i, destination)
+	}
+	wg.Wait()
+	result := Result{}
+	var firstErr error
+	for i := range destinations {
+		result.Acknowledged += results[i].Acknowledged
+		result.Failed += results[i].Failed
+		result.DeadLettered += results[i].DeadLettered
+		result.Deliveries = append(result.Deliveries, results[i].Deliveries...)
+		if firstErr == nil && errs[i] != nil {
+			firstErr = errs[i]
+		}
+	}
+	return result, firstErr
+}
+
+func (d *Dispatcher) dispatchDestination(ctx context.Context, destination string) (Result, error) {
+	result := Result{}
 	for {
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
-		claimed, err := d.claimReady(ctx)
+		claimed, err := d.claimReadyFor(ctx, []string{destination})
 		if err != nil {
 			return result, err
 		}
@@ -113,12 +143,22 @@ func (d *Dispatcher) DispatchDue(ctx context.Context) (Result, error) {
 }
 
 func (d *Dispatcher) deliver(ctx context.Context, c claimedEvent, result *Result) error {
-	sender := d.senders[c.destination]
+	destination, registered := d.registry.Destination(c.destination)
 	var sendErr error
-	if sender == nil {
+	switch {
+	case !registered:
 		sendErr = fmt.Errorf("sender unavailable for destination %s", c.destination)
-	} else {
-		sendErr = sender.Send(ctx, c.destination, c.event)
+	case !d.registry.Subscribed(c.destination, c.event):
+		sendErr = fmt.Errorf("destination %s is not subscribed to event %s", c.destination, c.eventID)
+	case destination.Sender == nil:
+		sendErr = fmt.Errorf("sender unavailable for destination %s", c.destination)
+	default:
+		filtered, filterErr := filterEvent(destination.Grant, c.event)
+		if filterErr != nil {
+			sendErr = fmt.Errorf("filter event %s for destination %s: %w", c.eventID, c.destination, filterErr)
+		} else {
+			sendErr = destination.Sender.Send(ctx, c.destination, filtered)
+		}
 	}
 	if sendErr == nil {
 		if err := d.acknowledge(ctx, c); err != nil {
