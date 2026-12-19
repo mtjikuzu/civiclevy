@@ -432,6 +432,12 @@ type TypeRegistration struct {
 	EffectiveStart    string                   `json:"effective_start,omitempty"`
 	EffectiveEnd      string                   `json:"effective_end,omitempty"`
 	EffectiveDate     string                   `json:"effective_date,omitempty"`
+	Archived          bool                     `json:"archived,omitempty"`
+	ArchivedAt        string                   `json:"archived_at,omitempty"`
+	TerminalEventDate string                   `json:"terminal_event_date,omitempty"`
+	RetentionYears    int                      `json:"retention_years,omitempty"`
+	RetentionUntil    string                   `json:"retention_until,omitempty"`
+	ReadOnly          bool                     `json:"read_only,omitempty"`
 	Frequency         string                   `json:"frequency,omitempty"`
 	FirstPeriodStart  string                   `json:"first_period_start,omitempty"`
 	CreatedAt         time.Time                `json:"created_at"`

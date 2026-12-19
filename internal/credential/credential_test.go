@@ -176,3 +176,70 @@ func TestCredentialValidationAndErrorPaths(t *testing.T) {
 		t.Fatal("domain conflict sentinel missing")
 	}
 }
+
+func TestInvalidateForTaxTypeOnlyAffectsSelectedAccount(t *testing.T) {
+	t.Parallel()
+	st := storetest.New(t)
+	seedTaxpayer(t, st, "taxpayer-4")
+	for _, input := range []IssueRequest{
+		{Reference: "cred-reg-4", Taxpayer: "taxpayer-4"},
+		{Reference: "cred-vat-4", Taxpayer: "taxpayer-4", TaxType: "vat", Kind: KindTaxType},
+		{Reference: "cred-income-4", Taxpayer: "taxpayer-4", TaxType: "income_tax", Kind: KindTaxType},
+	} {
+		if _, err := Issue(t.Context(), st, input, testNow); err != nil {
+			t.Fatalf("issue %s: %v", input.Reference, err)
+		}
+	}
+
+	if _, err := InvalidateForTaxTypeTx(t.Context(), nil, "taxpayer-4", "vat", "2026-06-18", testNow); err == nil {
+		t.Fatal("tax type invalidation without transaction unexpectedly succeeded")
+	}
+	var updated []Credential
+	err := st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		for _, args := range [][3]string{
+			{" ", "vat", "2026-06-18"},
+			{"taxpayer-4", " ", "2026-06-18"},
+			{"taxpayer-4", "vat", "not-a-day"},
+		} {
+			if _, err := InvalidateForTaxTypeTx(ctx, tx, args[0], args[1], args[2], testNow); err == nil {
+				t.Fatalf("invalid tax type invalidation %+v unexpectedly succeeded", args)
+			}
+		}
+		rows, err := InvalidateForTaxTypeTx(ctx, tx, "taxpayer-4", "vat", "2026-06-18", testNow)
+		if err != nil {
+			return err
+		}
+		updated = rows
+		replay, err := InvalidateForTaxTypeTx(ctx, tx, "taxpayer-4", "vat", "2026-06-18", testNow.Add(time.Hour))
+		if err != nil {
+			return err
+		}
+		if len(replay) != 0 {
+			t.Fatalf("replayed tax type invalidation updated %d credentials, want 0", len(replay))
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("invalidate tax type credentials: %v", err)
+	}
+	if len(updated) != 1 || updated[0].Reference != "cred-vat-4" ||
+		updated[0].Status != StatusInvalid || updated[0].InvalidationEffectiveDate != "2026-06-18" {
+		t.Fatalf("invalidated tax type credentials = %+v, want only VAT", updated)
+	}
+	all, err := ListByTaxpayer(t.Context(), st, "taxpayer-4")
+	if err != nil {
+		t.Fatalf("list credentials: %v", err)
+	}
+	for _, item := range all {
+		switch item.Reference {
+		case "cred-vat-4":
+			if item.Status != StatusInvalid || item.InvalidationEffectiveDate != "2026-06-18" {
+				t.Fatalf("VAT credential = %+v, want invalid", item)
+			}
+		default:
+			if item.Status != StatusValid {
+				t.Fatalf("unrelated credential %s = %+v, want valid", item.Reference, item)
+			}
+		}
+	}
+}

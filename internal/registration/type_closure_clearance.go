@@ -251,6 +251,10 @@ func (s *Service) decideDecidedTypeClosure(ctx context.Context, tx pgx.Tx, actor
 func (s *Service) approveTypeClosure(ctx context.Context, tx pgx.Tx, actor auth.Principal,
 	requestID string, data typeActionContext, statusReq TypeStatusRequest, reason string,
 	now time.Time, today string) (TypeRegistration, error) {
+	event, ok := TypeRegistrationTransition(data.reg.State, statusReq.ProposedState)
+	if !ok {
+		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
+	}
 	if pending, err := pendingSuspensionCaseForRegistration(ctx, tx, data.reg.Reference); err != nil {
 		return TypeRegistration{}, err
 	} else if pending != "" {
@@ -289,14 +293,14 @@ func (s *Service) approveTypeClosure(ctx context.Context, tx pgx.Tx, actor auth.
 	if err := s.enforceTerminalGroundVerification(ctx, tx, actor, requestID, dec, now, today); err != nil {
 		return TypeRegistration{}, err
 	}
-	if err := s.enforceDeregistrationClearance(ctx, tx, actor, requestID, dec, now); err != nil {
+	closureDate, err := s.enforceDeregistrationClearance(ctx, tx, actor, requestID, dec, now)
+	if err != nil {
 		return TypeRegistration{}, err
 	}
-	event, ok := TypeRegistrationTransition(data.reg.State, statusReq.ProposedState)
-	if !ok {
+	if data.reg.EffectiveStart == "" || closureDate < data.reg.EffectiveStart {
 		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
 	}
-	return s.applyTypeStatusApproval(ctx, tx, actor, requestID, data, statusReq, event, reason, now, today)
+	return s.applyTypeClosureApproval(ctx, tx, actor, requestID, data, statusReq, event, reason, closureDate, now)
 }
 
 // WithdrawTypeStatus cancels a pending type status request. Withdrawing a

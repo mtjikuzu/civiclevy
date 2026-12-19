@@ -196,6 +196,52 @@ func InvalidateForTaxpayerTx(ctx context.Context, tx pgx.Tx, taxpayer, effective
 	return updated, nil
 }
 
+// InvalidateForTaxTypeTx marks every valid credential for one taxpayer tax
+// type account invalid with the closure effective date inside tx. Credentials
+// of sibling tax types and the master registration stay untouched. Replays
+// are no-ops and keep the original invalidation timestamp and date.
+func InvalidateForTaxTypeTx(ctx context.Context, tx pgx.Tx, taxpayer, taxType, effectiveDate string,
+	now time.Time) ([]Credential, error) {
+	if tx == nil {
+		return nil, fmt.Errorf("invalidate tax type credentials: transaction unavailable")
+	}
+	taxpayer = strings.TrimSpace(taxpayer)
+	taxType = strings.TrimSpace(taxType)
+	if taxpayer == "" || taxType == "" {
+		return nil, fmt.Errorf("invalidate tax type credentials: taxpayer and tax type are required")
+	}
+	if _, err := time.Parse("2006-01-02", effectiveDate); err != nil {
+		return nil, fmt.Errorf("invalidate tax type credentials: invalid effective date %q", effectiveDate)
+	}
+	rows, err := tx.Query(ctx,
+		`UPDATE issued_credential
+		 SET status = 'invalid', invalidated_at = $3,
+		     invalidation_effective_date = $4::date, updated_at = $3
+		 WHERE taxpayer = $1 AND tax_type = $2 AND status = 'valid'
+		 RETURNING `+`reference, taxpayer, tax_type, kind, serial, status,
+		     issued_at, invalidated_at,
+		     COALESCE(to_char(invalidation_effective_date, 'YYYY-MM-DD'), ''),
+		     created_at, updated_at`,
+		taxpayer, taxType, now.UTC(), effectiveDate,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("invalidate tax type issued credentials: %w", err)
+	}
+	defer rows.Close()
+	updated := make([]Credential, 0)
+	for rows.Next() {
+		credential, scanErr := scanCredential(rows)
+		if scanErr != nil {
+			return nil, fmt.Errorf("scan invalidated tax type credential: %w", scanErr)
+		}
+		updated = append(updated, credential)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate invalidated tax type credentials: %w", err)
+	}
+	return updated, nil
+}
+
 func isDuplicate(err error) bool {
 	var pgErr interface{ SQLState() string }
 	return errors.As(err, &pgErr) && pgErr.SQLState() == "23505"

@@ -704,7 +704,8 @@ func (s *Service) checkParentApprovalGuards(ctx context.Context, tx pgx.Tx, acto
 		}
 		return refuse(d.partyInfo.Reference, d.partyInfo.Office, domain.NewError(domain.CodeConflict, blockedReason))
 	}
-	return s.enforceDeregistrationClearance(ctx, tx, actor, requestID, dec, now)
+	_, err = s.enforceDeregistrationClearance(ctx, tx, actor, requestID, dec, now)
+	return err
 }
 
 func (s *Service) applyParentStatusRow(ctx context.Context, tx pgx.Tx, dec parentDecisionContext,

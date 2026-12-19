@@ -13,7 +13,7 @@ import (
 )
 
 const deregistrationClearanceSelect = `SELECT case_ref, taxpayer, state, closure_blocked,
-	       blocking_reasons, revision, last_evaluated_at, created_at, updated_at
+	       blocking_reasons, revision, last_evaluated_at, cleared_at, created_at, updated_at
 	FROM deregistration_clearance`
 
 const deregistrationRefundSelect = `SELECT reference, case_ref, taxpayer, tax_type,
@@ -27,7 +27,8 @@ func scanDeregistrationClearance(scanner rowScanner) (DeregistrationClearance, e
 	var c DeregistrationClearance
 	if err := scanner.Scan(
 		&c.CaseReference, &c.Taxpayer, &c.State, &c.ClosureBlocked,
-		&c.BlockingReasons, &c.Revision, &c.LastEvaluatedAt, &c.CreatedAt, &c.UpdatedAt,
+		&c.BlockingReasons, &c.Revision, &c.LastEvaluatedAt, &c.ClearedAt,
+		&c.CreatedAt, &c.UpdatedAt,
 	); err != nil {
 		return DeregistrationClearance{}, err
 	}
@@ -46,17 +47,18 @@ func upsertDeregistrationClearance(ctx context.Context, db store.DBTX,
 	err := db.QueryRow(ctx,
 		`INSERT INTO deregistration_clearance
 		 (case_ref, taxpayer, state, closure_blocked, blocking_reasons, revision,
-		  last_evaluated_at, created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, 1, $6, $7, $7)
+		  last_evaluated_at, cleared_at, created_at, updated_at)
+		 VALUES ($1, $2, $3, $4, $5, 1, $6, $7, $8, $8)
 		 ON CONFLICT (case_ref) DO UPDATE
 		 SET state = EXCLUDED.state, closure_blocked = EXCLUDED.closure_blocked,
 		     blocking_reasons = EXCLUDED.blocking_reasons,
 		     revision = deregistration_clearance.revision + 1,
 		     last_evaluated_at = EXCLUDED.last_evaluated_at,
+		     cleared_at = EXCLUDED.cleared_at,
 		     updated_at = EXCLUDED.updated_at
 		 RETURNING revision, created_at, updated_at`,
 		c.CaseReference, c.Taxpayer, c.State, c.ClosureBlocked, reasons,
-		c.LastEvaluatedAt.UTC(), c.UpdatedAt.UTC(),
+		c.LastEvaluatedAt.UTC(), clearedAtValue(c.ClearedAt), c.UpdatedAt.UTC(),
 	).Scan(&c.Revision, &c.CreatedAt, &c.UpdatedAt)
 	if err != nil {
 		return DeregistrationClearance{}, fmt.Errorf("upsert deregistration clearance: %w", err)
@@ -65,6 +67,13 @@ func upsertDeregistrationClearance(ctx context.Context, db store.DBTX,
 		c.BlockingReasons = []string{}
 	}
 	return c, nil
+}
+
+func clearedAtValue(value *time.Time) any {
+	if value == nil {
+		return nil
+	}
+	return value.UTC()
 }
 
 func loadDeregistrationClearance(ctx context.Context, db store.DBTX,

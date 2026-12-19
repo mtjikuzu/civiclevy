@@ -4569,6 +4569,12 @@ components:
         effective_start: { type: string, format: date, description: Inclusive UTC calendar day. }
         effective_end: { type: string, format: date, description: Exclusive UTC calendar day. }
         effective_date: { type: string, format: date, description: Date of the most recent reinstatement when the tax type was reactivated. }
+        archived: { type: boolean }
+        archived_at: { type: string }
+        terminal_event_date: { type: string, format: date }
+        retention_years: { type: integer }
+        retention_until: { type: string, format: date }
+        read_only: { type: boolean }
         frequency: { type: string, enum: [monthly] }
         first_period_start: { type: string, format: date }
         created_at: { type: string, format: date-time }
