@@ -2160,10 +2160,7 @@ func hydrateTypeRegistration(ctx context.Context, db store.DBTX, reg *TypeRegist
 	if err != nil {
 		return err
 	}
-	reg.Contributors = make([]string, 0, len(contributors))
-	for _, principal := range contributors {
-		reg.Contributors = append(reg.Contributors, string(principal))
-	}
+	reg.Contributors = typeRegistrationContributorNames(contributors)
 	history, err := audit.ReadHistory(ctx, db, reg.Reference)
 	if err != nil {
 		return err
@@ -2179,25 +2176,48 @@ func hydrateTypeRegistration(ctx context.Context, db store.DBTX, reg *TypeRegist
 		return err
 	}
 	reg.StatusRequests = statusRequests
-	var latestDecided *time.Time
-	for _, request := range statusRequests {
-		if request.ProposedState != TypeStatusProposalReactivate ||
-			request.DecisionState != TypeStatusRequestApproved || request.EffectiveDate == "" {
-			continue
-		}
-		if request.DecidedAt == nil {
-			if reg.EffectiveDate == "" {
-				reg.EffectiveDate = request.EffectiveDate
-			}
-			continue
-		}
-		if latestDecided == nil || request.DecidedAt.After(*latestDecided) {
-			decided := *request.DecidedAt
-			latestDecided = &decided
-			reg.EffectiveDate = request.EffectiveDate
-		}
-	}
+	reg.EffectiveDate = typeRegistrationEffectiveDate(statusRequests, reg.EffectiveDate)
 	return nil
+}
+
+func typeRegistrationContributorNames(contributors []domain.PrincipalID) []string {
+	out := make([]string, 0, len(contributors))
+	for _, principal := range contributors {
+		out = append(out, string(principal))
+	}
+	return out
+}
+
+func typeRegistrationEffectiveDate(statusRequests []TypeStatusRequest, current string) string {
+	var latestDecided *time.Time
+	effective := current
+	for _, request := range statusRequests {
+		if !isApprovedReactivation(request) {
+			continue
+		}
+		effective = applyReactivationEffectiveDate(request, effective, &latestDecided)
+	}
+	return effective
+}
+
+func isApprovedReactivation(request TypeStatusRequest) bool {
+	return request.ProposedState == TypeStatusProposalReactivate &&
+		request.DecisionState == TypeStatusRequestApproved && request.EffectiveDate != ""
+}
+
+func applyReactivationEffectiveDate(request TypeStatusRequest, current string, latestDecided **time.Time) string {
+	if request.DecidedAt == nil {
+		if current == "" {
+			return request.EffectiveDate
+		}
+		return current
+	}
+	if *latestDecided == nil || request.DecidedAt.After(**latestDecided) {
+		decided := *request.DecidedAt
+		*latestDecided = &decided
+		return request.EffectiveDate
+	}
+	return current
 }
 
 func (s *Service) persistTypeRegistrations(ctx context.Context, tx pgx.Tx, taxpayer, requester, office,

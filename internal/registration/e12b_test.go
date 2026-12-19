@@ -40,167 +40,173 @@ func TestE12bCase1ConcurrentCompanyNumberReservesOneKey(t *testing.T) {
 
 func TestE12bCase2(t *testing.T) {
 	t.Parallel()
-	t.Run("lei", func(t *testing.T) {
-		t.Parallel()
-		s := newTestServer(t)
-		holder := withAddress(validOrganisation(), "1 Main St")
-		holder["trading_name"] = "Lei Holder Co"
-		holder["lei"] = e12bLEI
-		approved := approveNewProfile(t, s, "organisation", holder)
-		if _, err := s.store.Exec(t.Context(), `UPDATE taxpayer SET status = 'dormant' WHERE reference = $1`, approved.TaxpayerRef); err != nil {
-			t.Fatalf("set dormant: %v", err)
-		}
-		if got := scalarString(t, s.store, `SELECT status FROM taxpayer WHERE reference = $1`, approved.TaxpayerRef); got != TaxpayerStatusDormant {
-			t.Fatalf("holder status = %q, want dormant", got)
-		}
-		if got := scalarString(t, s.store, `SELECT profile->>'lei' FROM party_profile_version WHERE party = $1 AND revision = 1`, approved.Party); got != e12bLEI {
-			t.Fatalf("holder stored lei = %q", got)
-		}
+	t.Run("lei", e12bCase2LEI)
+	t.Run("bank", e12bCase2Bank)
+}
 
-		acceptNewCompany(t, s, "00001239", "Other Trading Ltd", "2020-06-01")
-		allowBankTokenForProof(t, s, "BANKNEW22334", "COMPANY12345")
-		applicantProfile := e12bOrgProfile("00001239", "Other Trading Ltd")
-		applicantProfile["trading_name"] = "Other Trade Co"
-		applicantProfile["incorporation_date"] = "2020-06-01"
-		applicantProfile["bank_reference"] = "BANKNEW22334"
-		applicantProfile["lei"] = e12bLEI
-		draft := createDraft(t, s, tokenOwner, "organisation", "full", applicantProfile)
-		rec := submitDraft(t, s, tokenOwner, draft.Reference, 1, "")
-		assertStatus(t, rec, http.StatusOK)
-		app := decodeApp(t, rec)
-		if app.State != StateHeld || !hasHold(app, HoldPossibleMatch) {
-			t.Fatalf("lei-matching application = state %q holds %v, want held possible_match", app.State, app.Holds)
-		}
-		if len(app.Candidates) != 0 {
-			t.Fatalf("applicant saw candidates: %+v", app.Candidates)
-		}
-		if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, draft.Reference); got != StateHeld {
-			t.Fatalf("stored state = %q, want held", got)
-		}
-		if got := scalarString(t, s.store, `SELECT COALESCE(string_agg(criterion || ':' || candidate_application, ','),'') FROM review_candidate WHERE application = $1 AND revision = 1`, draft.Reference); !strings.Contains(got, "lei_equal:"+approved.Reference) {
-			t.Fatalf("lei candidate rows = %q, want 1 open lei_equal for %q", got, approved.Reference)
-		}
-		if got := scalarInt(t, s.store, `SELECT count(*) FROM review_candidate WHERE application = $1 AND revision = 1 AND candidate_application = $2`, draft.Reference, approved.Reference); got != 1 {
-			t.Fatalf("lei candidate application link rows = %d, want 1", got)
-		}
-		if got := scalarInt(t, s.store, `SELECT count(*) FROM taxpayer`); got != 1 {
-			t.Fatalf("taxpayer rows = %d, want only the dormant holder", got)
-		}
-		assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), approveBody(t, 1), ""), http.StatusConflict)
-	})
+func e12bCase2LEI(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	holder := withAddress(validOrganisation(), "1 Main St")
+	holder["trading_name"] = "Lei Holder Co"
+	holder["lei"] = e12bLEI
+	approved := approveNewProfile(t, s, "organisation", holder)
+	if _, err := s.store.Exec(t.Context(), `UPDATE taxpayer SET status = 'dormant' WHERE reference = $1`, approved.TaxpayerRef); err != nil {
+		t.Fatalf("set dormant: %v", err)
+	}
+	if got := scalarString(t, s.store, `SELECT status FROM taxpayer WHERE reference = $1`, approved.TaxpayerRef); got != TaxpayerStatusDormant {
+		t.Fatalf("holder status = %q, want dormant", got)
+	}
+	if got := scalarString(t, s.store, `SELECT profile->>'lei' FROM party_profile_version WHERE party = $1 AND revision = 1`, approved.Party); got != e12bLEI {
+		t.Fatalf("holder stored lei = %q", got)
+	}
 
-	t.Run("bank", func(t *testing.T) {
-		t.Parallel()
-		s := newTestServer(t)
-		holder := approveIndividual(t, s)
-		if got := scalarString(t, s.store, `SELECT profile->>'bank_reference' FROM party_profile_version WHERE party = $1 AND revision = 1`, holder.Party); got != "BANKREF12345" {
-			t.Fatalf("holder stored bank = %q", got)
-		}
+	acceptNewCompany(t, s, "00001239", "Other Trading Ltd", "2020-06-01")
+	allowBankTokenForProof(t, s, "BANKNEW22334", "COMPANY12345")
+	applicantProfile := e12bOrgProfile("00001239", "Other Trading Ltd")
+	applicantProfile["trading_name"] = "Other Trade Co"
+	applicantProfile["incorporation_date"] = "2020-06-01"
+	applicantProfile["bank_reference"] = "BANKNEW22334"
+	applicantProfile["lei"] = e12bLEI
+	draft := createDraft(t, s, tokenOwner, "organisation", "full", applicantProfile)
+	rec := submitDraft(t, s, tokenOwner, draft.Reference, 1, "")
+	assertStatus(t, rec, http.StatusOK)
+	app := decodeApp(t, rec)
+	if app.State != StateHeld || !hasHold(app, HoldPossibleMatch) {
+		t.Fatalf("lei-matching application = state %q holds %v, want held possible_match", app.State, app.Holds)
+	}
+	if len(app.Candidates) != 0 {
+		t.Fatalf("applicant saw candidates: %+v", app.Candidates)
+	}
+	if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, draft.Reference); got != StateHeld {
+		t.Fatalf("stored state = %q, want held", got)
+	}
+	if got := scalarString(t, s.store, `SELECT COALESCE(string_agg(criterion || ':' || candidate_application, ','),'') FROM review_candidate WHERE application = $1 AND revision = 1`, draft.Reference); !strings.Contains(got, "lei_equal:"+approved.Reference) {
+		t.Fatalf("lei candidate rows = %q, want 1 open lei_equal for %q", got, approved.Reference)
+	}
+	if got := scalarInt(t, s.store, `SELECT count(*) FROM review_candidate WHERE application = $1 AND revision = 1 AND candidate_application = $2`, draft.Reference, approved.Reference); got != 1 {
+		t.Fatalf("lei candidate application link rows = %d, want 1", got)
+	}
+	if got := scalarInt(t, s.store, `SELECT count(*) FROM taxpayer`); got != 1 {
+		t.Fatalf("taxpayer rows = %d, want only the dormant holder", got)
+	}
+	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), approveBody(t, 1), ""), http.StatusConflict)
+}
 
-		s.addCivilRecord("000000009", "Grace Hopper")
-		applicantProfile := individualWith("000000009", "Grace", "Hopper")
-		applicantProfile["bank_reference"] = "BANKREF12345"
-		draft := createDraft(t, s, tokenOwner, "individual", "full", applicantProfile)
-		rec := submitDraft(t, s, tokenOwner, draft.Reference, 1, "")
-		assertStatus(t, rec, http.StatusOK)
-		app := decodeApp(t, rec)
-		if app.State != StateHeld || !hasHold(app, HoldPossibleMatch) {
-			t.Fatalf("bank-matching application = state %q holds %v, want held possible_match", app.State, app.Holds)
-		}
-		if len(app.Candidates) != 0 {
-			t.Fatalf("applicant saw candidates: %+v", app.Candidates)
-		}
-		if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, draft.Reference); got != StateHeld {
-			t.Fatalf("stored state = %q, want held", got)
-		}
-		if got := scalarInt(t, s.store, `SELECT count(*) FROM review_candidate WHERE application = $1 AND revision = 1 AND criterion = 'bank_reference_equal' AND resolution = 'open'`, draft.Reference); got != 1 {
-			t.Fatalf("bank candidate rows = %d, want 1 open", got)
-		}
-		if got := scalarInt(t, s.store, `SELECT count(*) FROM review_candidate WHERE application = $1 AND revision = 1 AND candidate_application = $2`, draft.Reference, holder.Reference); got != 1 {
-			t.Fatalf("bank candidate application link rows = %d, want 1", got)
-		}
-		if got := scalarInt(t, s.store, `SELECT count(*) FROM taxpayer`); got != 1 {
-			t.Fatalf("taxpayer rows = %d, want only the active holder", got)
-		}
-		assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), approveBody(t, 1), ""), http.StatusConflict)
-		if got := scalarInt(t, s.store, `SELECT count(*) FROM taxpayer`); got != 1 {
-			t.Fatalf("taxpayer rows after refused approval = %d, want 1", got)
-		}
-	})
+func e12bCase2Bank(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	holder := approveIndividual(t, s)
+	if got := scalarString(t, s.store, `SELECT profile->>'bank_reference' FROM party_profile_version WHERE party = $1 AND revision = 1`, holder.Party); got != "BANKREF12345" {
+		t.Fatalf("holder stored bank = %q", got)
+	}
+
+	s.addCivilRecord("000000009", "Grace Hopper")
+	applicantProfile := individualWith("000000009", "Grace", "Hopper")
+	applicantProfile["bank_reference"] = "BANKREF12345"
+	draft := createDraft(t, s, tokenOwner, "individual", "full", applicantProfile)
+	rec := submitDraft(t, s, tokenOwner, draft.Reference, 1, "")
+	assertStatus(t, rec, http.StatusOK)
+	app := decodeApp(t, rec)
+	if app.State != StateHeld || !hasHold(app, HoldPossibleMatch) {
+		t.Fatalf("bank-matching application = state %q holds %v, want held possible_match", app.State, app.Holds)
+	}
+	if len(app.Candidates) != 0 {
+		t.Fatalf("applicant saw candidates: %+v", app.Candidates)
+	}
+	if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, draft.Reference); got != StateHeld {
+		t.Fatalf("stored state = %q, want held", got)
+	}
+	if got := scalarInt(t, s.store, `SELECT count(*) FROM review_candidate WHERE application = $1 AND revision = 1 AND criterion = 'bank_reference_equal' AND resolution = 'open'`, draft.Reference); got != 1 {
+		t.Fatalf("bank candidate rows = %d, want 1 open", got)
+	}
+	if got := scalarInt(t, s.store, `SELECT count(*) FROM review_candidate WHERE application = $1 AND revision = 1 AND candidate_application = $2`, draft.Reference, holder.Reference); got != 1 {
+		t.Fatalf("bank candidate application link rows = %d, want 1", got)
+	}
+	if got := scalarInt(t, s.store, `SELECT count(*) FROM taxpayer`); got != 1 {
+		t.Fatalf("taxpayer rows = %d, want only the active holder", got)
+	}
+	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), approveBody(t, 1), ""), http.StatusConflict)
+	if got := scalarInt(t, s.store, `SELECT count(*) FROM taxpayer`); got != 1 {
+		t.Fatalf("taxpayer rows after refused approval = %d, want 1", got)
+	}
 }
 
 func TestE12bNormalizedStoredKeysMatch(t *testing.T) {
 	t.Parallel()
-	t.Run("bank", func(t *testing.T) {
-		t.Parallel()
-		s := newTestServer(t)
-		holder := approveIndividual(t, s)
-		if _, err := s.store.Exec(t.Context(), `UPDATE party_profile_version SET profile = jsonb_set(profile, '{bank_reference}', to_jsonb('bank-ref 12345'::text)) WHERE party = $1 AND revision = 1`, holder.Party); err != nil {
-			t.Fatalf("set formatted bank reference: %v", err)
-		}
-		if got := scalarString(t, s.store, `SELECT profile->>'bank_reference' FROM party_profile_version WHERE party = $1 AND revision = 1`, holder.Party); got != "bank-ref 12345" {
-			t.Fatalf("holder stored bank = %q", got)
-		}
+	t.Run("bank", e12bNormalizedBankSubtest)
+	t.Run("lei", e12bNormalizedLEISubtest)
+}
 
-		s.addCivilRecord("000000009", "Grace Hopper")
-		applicantProfile := individualWith("000000009", "Grace", "Hopper")
-		applicantProfile["bank_reference"] = "BANK-REF 12345"
-		draft := createDraft(t, s, tokenOwner, "individual", "full", applicantProfile)
-		rec := submitDraft(t, s, tokenOwner, draft.Reference, 1, "")
-		assertStatus(t, rec, http.StatusOK)
-		app := decodeApp(t, rec)
-		if app.State != StateHeld || !hasHold(app, HoldPossibleMatch) {
-			t.Fatalf("bank-matching application = state %q holds %v, want held possible_match", app.State, app.Holds)
-		}
-		if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, draft.Reference); got != StateHeld {
-			t.Fatalf("stored state = %q, want held", got)
-		}
-		if got := scalarInt(t, s.store, `SELECT count(*) FROM review_candidate WHERE application = $1 AND revision = 1 AND criterion = 'bank_reference_equal' AND resolution = 'open' AND candidate_application = $2`, draft.Reference, holder.Reference); got != 1 {
-			t.Fatalf("bank candidate rows = %d, want 1 open for %q", got, holder.Reference)
-		}
-	})
+func e12bNormalizedBankSubtest(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	holder := approveIndividual(t, s)
+	if _, err := s.store.Exec(t.Context(), `UPDATE party_profile_version SET profile = jsonb_set(profile, '{bank_reference}', to_jsonb('bank-ref 12345'::text)) WHERE party = $1 AND revision = 1`, holder.Party); err != nil {
+		t.Fatalf("set formatted bank reference: %v", err)
+	}
+	if got := scalarString(t, s.store, `SELECT profile->>'bank_reference' FROM party_profile_version WHERE party = $1 AND revision = 1`, holder.Party); got != "bank-ref 12345" {
+		t.Fatalf("holder stored bank = %q", got)
+	}
 
-	t.Run("lei", func(t *testing.T) {
-		t.Parallel()
-		s := newTestServer(t)
-		holder := withAddress(validOrganisation(), "1 Main St")
-		holder["trading_name"] = "Lei Holder Co"
-		holder["lei"] = e12bLEI
-		approved := approveNewProfile(t, s, "organisation", holder)
-		if _, err := s.store.Exec(t.Context(), `UPDATE taxpayer SET status = 'dormant' WHERE reference = $1`, approved.TaxpayerRef); err != nil {
-			t.Fatalf("set dormant: %v", err)
-		}
-		if got := scalarString(t, s.store, `SELECT status FROM taxpayer WHERE reference = $1`, approved.TaxpayerRef); got != TaxpayerStatusDormant {
-			t.Fatalf("holder status = %q, want dormant", got)
-		}
-		if _, err := s.store.Exec(t.Context(), `UPDATE party_profile_version SET profile = jsonb_set(profile, '{lei}', to_jsonb('5493001kjt-iigc 8y1r12'::text)) WHERE party = $1 AND revision = 1`, approved.Party); err != nil {
-			t.Fatalf("set formatted lei: %v", err)
-		}
-		if got := scalarString(t, s.store, `SELECT profile->>'lei' FROM party_profile_version WHERE party = $1 AND revision = 1`, approved.Party); got != "5493001kjt-iigc 8y1r12" {
-			t.Fatalf("holder stored lei = %q", got)
-		}
+	s.addCivilRecord("000000009", "Grace Hopper")
+	applicantProfile := individualWith("000000009", "Grace", "Hopper")
+	applicantProfile["bank_reference"] = "BANK-REF 12345"
+	draft := createDraft(t, s, tokenOwner, "individual", "full", applicantProfile)
+	rec := submitDraft(t, s, tokenOwner, draft.Reference, 1, "")
+	assertStatus(t, rec, http.StatusOK)
+	app := decodeApp(t, rec)
+	if app.State != StateHeld || !hasHold(app, HoldPossibleMatch) {
+		t.Fatalf("bank-matching application = state %q holds %v, want held possible_match", app.State, app.Holds)
+	}
+	if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, draft.Reference); got != StateHeld {
+		t.Fatalf("stored state = %q, want held", got)
+	}
+	if got := scalarInt(t, s.store, `SELECT count(*) FROM review_candidate WHERE application = $1 AND revision = 1 AND criterion = 'bank_reference_equal' AND resolution = 'open' AND candidate_application = $2`, draft.Reference, holder.Reference); got != 1 {
+		t.Fatalf("bank candidate rows = %d, want 1 open for %q", got, holder.Reference)
+	}
+}
 
-		acceptNewCompany(t, s, "00001239", "Other Trading Ltd", "2020-06-01")
-		allowBankTokenForProof(t, s, "BANKNEW22334", "COMPANY12345")
-		applicantProfile := e12bOrgProfile("00001239", "Other Trading Ltd")
-		applicantProfile["trading_name"] = "Other Trade Co"
-		applicantProfile["incorporation_date"] = "2020-06-01"
-		applicantProfile["bank_reference"] = "BANKNEW22334"
-		applicantProfile["lei"] = "5493001KJT- IIGC8Y1R12"
-		draft := createDraft(t, s, tokenOwner, "organisation", "full", applicantProfile)
-		rec := submitDraft(t, s, tokenOwner, draft.Reference, 1, "")
-		assertStatus(t, rec, http.StatusOK)
-		app := decodeApp(t, rec)
-		if app.State != StateHeld || !hasHold(app, HoldPossibleMatch) {
-			t.Fatalf("lei-matching application = state %q holds %v, want held possible_match", app.State, app.Holds)
-		}
-		if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, draft.Reference); got != StateHeld {
-			t.Fatalf("stored state = %q, want held", got)
-		}
-		if got := scalarInt(t, s.store, `SELECT count(*) FROM review_candidate WHERE application = $1 AND revision = 1 AND criterion = 'lei_equal' AND resolution = 'open' AND candidate_application = $2`, draft.Reference, approved.Reference); got != 1 {
-			t.Fatalf("lei candidate rows = %d, want 1 open for %q", got, approved.Reference)
-		}
-	})
+func e12bNormalizedLEISubtest(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	holder := withAddress(validOrganisation(), "1 Main St")
+	holder["trading_name"] = "Lei Holder Co"
+	holder["lei"] = e12bLEI
+	approved := approveNewProfile(t, s, "organisation", holder)
+	if _, err := s.store.Exec(t.Context(), `UPDATE taxpayer SET status = 'dormant' WHERE reference = $1`, approved.TaxpayerRef); err != nil {
+		t.Fatalf("set dormant: %v", err)
+	}
+	if got := scalarString(t, s.store, `SELECT status FROM taxpayer WHERE reference = $1`, approved.TaxpayerRef); got != TaxpayerStatusDormant {
+		t.Fatalf("holder status = %q, want dormant", got)
+	}
+	if _, err := s.store.Exec(t.Context(), `UPDATE party_profile_version SET profile = jsonb_set(profile, '{lei}', to_jsonb('5493001kjt-iigc 8y1r12'::text)) WHERE party = $1 AND revision = 1`, approved.Party); err != nil {
+		t.Fatalf("set formatted lei: %v", err)
+	}
+	if got := scalarString(t, s.store, `SELECT profile->>'lei' FROM party_profile_version WHERE party = $1 AND revision = 1`, approved.Party); got != "5493001kjt-iigc 8y1r12" {
+		t.Fatalf("holder stored lei = %q", got)
+	}
+
+	acceptNewCompany(t, s, "00001239", "Other Trading Ltd", "2020-06-01")
+	allowBankTokenForProof(t, s, "BANKNEW22334", "COMPANY12345")
+	applicantProfile := e12bOrgProfile("00001239", "Other Trading Ltd")
+	applicantProfile["trading_name"] = "Other Trade Co"
+	applicantProfile["incorporation_date"] = "2020-06-01"
+	applicantProfile["bank_reference"] = "BANKNEW22334"
+	applicantProfile["lei"] = "5493001KJT- IIGC8Y1R12"
+	draft := createDraft(t, s, tokenOwner, "organisation", "full", applicantProfile)
+	rec := submitDraft(t, s, tokenOwner, draft.Reference, 1, "")
+	assertStatus(t, rec, http.StatusOK)
+	app := decodeApp(t, rec)
+	if app.State != StateHeld || !hasHold(app, HoldPossibleMatch) {
+		t.Fatalf("lei-matching application = state %q holds %v, want held possible_match", app.State, app.Holds)
+	}
+	if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, draft.Reference); got != StateHeld {
+		t.Fatalf("stored state = %q, want held", got)
+	}
+	if got := scalarInt(t, s.store, `SELECT count(*) FROM review_candidate WHERE application = $1 AND revision = 1 AND criterion = 'lei_equal' AND resolution = 'open' AND candidate_application = $2`, draft.Reference, approved.Reference); got != 1 {
+		t.Fatalf("lei candidate rows = %d, want 1 open for %q", got, approved.Reference)
+	}
 }
 
 func TestE12bCase3(t *testing.T) {

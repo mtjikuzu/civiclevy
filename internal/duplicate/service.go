@@ -561,8 +561,8 @@ func (s *Service) buildKeyCandidates(ctx context.Context, db store.DBTX, cmd Scr
 	return out, nil
 }
 
-func buildKeyCandidateList(cmd ScreeningCommand, matches []keyMatch, criterion, reason, packVersion string,
-	office string, now time.Time) []Candidate {
+func buildKeyCandidateList(cmd ScreeningCommand, matches []keyMatch, criterion, reason, packVersion, office string,
+	now time.Time) []Candidate {
 	out := make([]Candidate, 0, len(matches))
 	for _, match := range matches {
 		if match.Reference == "" || match.Application == cmd.Application {

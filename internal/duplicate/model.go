@@ -465,16 +465,16 @@ func oneInsertion(shorter, longer []rune) bool {
 // NormalizeBankReference trims and normalises a bank reference token to the
 // canonical uppercase form used for exact duplicate screening.
 func NormalizeBankReference(s string) string {
-	normalized, err := normalizeIdentifier(strings.TrimSpace(s))
-	if err != nil {
-		return ""
-	}
-	return normalized
+	return normalizeScreeningKey(s)
 }
 
 // NormalizeLEI trims and normalises a Legal Entity Identifier to the canonical
 // uppercase form used for exact duplicate screening.
 func NormalizeLEI(s string) string {
+	return normalizeScreeningKey(s)
+}
+
+func normalizeScreeningKey(s string) string {
 	normalized, err := normalizeIdentifier(strings.TrimSpace(s))
 	if err != nil {
 		return ""

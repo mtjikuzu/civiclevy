@@ -281,7 +281,7 @@ func rejectOrganisationFields(p *Profile, out *issueList) {
 	rejectField(p.IncorporationCountry, "/profile/incorporation_country", "individual", out)
 	rejectField(p.CompanyNumber, "/profile/company_number", "individual", out)
 	rejectField(p.IncorporationDate, "/profile/incorporation_date", "individual", out)
-	rejectField(p.LEI, "/profile/lei", "individual", out)
+	rejectField(p.LEI, pointerLEI, "individual", out)
 	rejectField(p.Trustee, "/profile/trustee", "individual", out)
 	rejectField(p.Beneficiary, "/profile/beneficiary", "individual", out)
 }
