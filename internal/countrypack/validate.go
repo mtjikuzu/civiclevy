@@ -35,6 +35,7 @@ func (p *Pack) validate(now time.Time) error {
 		p.checkProfileChangeTiers,
 		p.checkProfileFollowUp,
 		p.checkGrants,
+		p.checkProcessing,
 	}
 	for _, check := range checks {
 		if err := check(); err != nil {
@@ -641,6 +642,13 @@ func (p *Pack) checkControllingRange() error {
 		if base != "ownership" && base != "voting_rights" && base != "other_control" {
 			return invalid("controllingPersons.bases", "unknown basis")
 		}
+	}
+	return nil
+}
+
+func (p *Pack) checkProcessing() error {
+	if p.Processing.DigitalVatDeadlineHours <= 0 {
+		return invalid("processing.digitalVatDeadlineHours", "impossible range")
 	}
 	return nil
 }

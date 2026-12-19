@@ -26,11 +26,14 @@ const (
 	accessRoleChecker                 = string(auth.RoleChecker)
 	accessRoleAuditor                 = string(auth.RoleAuditor)
 	accessRoleService                 = string(auth.RoleService)
+	accessRoleSupervisor              = string(auth.RoleSupervisor)
+	accessRoleLegalOfficer            = string(auth.RoleLegalOfficer)
 	accessOfficeApplication           = "application_serving_office"
 	accessOfficeParty                 = "party_same_office"
 	allowGetPost                      = "GET, POST"
 	accessOwnershipCheckerIndependent = "checker_same_office_independent"
 	accessOfficeOwn                   = "own_office"
+	accessOwnershipStaffScoped        = "staff_same_office_scoped"
 )
 
 var (
@@ -90,6 +93,27 @@ var (
 		SeparationOfDuty:  false,
 		RequiresPrincipal: true,
 		Description:       "A checker or auditor whose active office is in scope and matches the application's serving office and whose field scope covers at least one changed field. A caller with no field scope, wrong office, or an unknown proposal receives 404; out-of-scope fields are omitted.",
+	}
+	applicationSupervisorAccess = httproute.Access{
+		Roles:             []string{accessRoleSupervisor},
+		Ownership:         accessOwnershipStaffScoped,
+		Office:            accessOfficeApplication,
+		RequiresPrincipal: true,
+		Description:       "A supervisor whose active office is in scope and matches the application's serving office routes a submitted or held application to the legal officer queue.",
+	}
+	legalQueueAccess = httproute.Access{
+		Roles:             []string{accessRoleLegalOfficer},
+		Ownership:         accessOfficeOwn,
+		Office:            accessOfficeOwn,
+		RequiresPrincipal: true,
+		Description:       "A legal officer with an assigned active office in scope; the queue lists open legal referrals in the officer's own office with holds and the processing clock.",
+	}
+	legalOpinionAccess = httproute.Access{
+		Roles:             []string{accessRoleLegalOfficer},
+		Ownership:         accessOwnershipStaffScoped,
+		Office:            accessOfficeApplication,
+		RequiresPrincipal: true,
+		Description:       "A legal officer whose active office is in scope and matches the referral's office records a written opinion and evidence references.",
 	}
 	applicationCheckerQueueAccess = httproute.Access{
 		Roles:             []string{accessRoleChecker},
@@ -157,7 +181,7 @@ var (
 	}
 	suspensionCaseCheckAccess = httproute.Access{
 		Roles:             []string{accessRoleMaker, accessRoleChecker, accessRoleAuditor, accessRoleService},
-		Ownership:         "staff_same_office_scoped",
+		Ownership:         accessOwnershipStaffScoped,
 		Office:            accessOfficeParty,
 		RequiresPrincipal: true,
 		Description:       "A maker, checker, auditor or service whose office is in scope and matches the party's serving office reads the scoped suspension case check; out-of-scope callers receive not found and unauthorised callers receive forbidden.",
@@ -223,6 +247,9 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/registrations/{id}/revise", h.handleRevise, httproute.POST(applicationOwnerOrMakerAccess))
 	mux.Handle("/api/v1/registrations/{id}/approve", h.handleApprove, httproute.POST(applicationCheckerAccess))
 	mux.Handle("/api/v1/registrations/{id}/candidates/{candidate}/resolve", h.handleResolve, httproute.POST(applicationCheckerAccess))
+	mux.Handle("/api/v1/registrations/{id}/legal-referrals", h.handleLegalReferral, httproute.POST(applicationSupervisorAccess))
+	mux.Handle("/api/v1/legal-referrals/review-queue", h.handleLegalQueue, httproute.GET(legalQueueAccess))
+	mux.Handle("/api/v1/legal-referrals/{reference}/opinion", h.handleLegalOpinion, httproute.POST(legalOpinionAccess))
 	mux.Handle("/api/v1/registrations/{id}/selections/evaluate", h.handleEvaluateApplication, httproute.POST(applicationOwnerOrStaffAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}", h.handleLookup, httproute.GET(partyStaffAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/tax-types", h.handleTaxTypes, httproute.GET(partyOwnerOrStaffAccess), httproute.POST(partyOwnerOrMakerAccess))
@@ -507,6 +534,49 @@ func (h handler) handleReturn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, app)
+}
+
+func (h handler) handleLegalReferral(w http.ResponseWriter, r *http.Request) {
+	principal, req, ok := decodeAction[LegalReferralRequest](w, r)
+	if !ok {
+		return
+	}
+	app, err := h.svc.ReferForLegalAdvice(r.Context(), principal, api.RequestID(r.Context()), r.PathValue("id"), req)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, app)
+}
+
+func (h handler) handleLegalQueue(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeMethodNotAllowed(w, r, http.MethodGet)
+		return
+	}
+	principal, ok := principalFrom(w, r)
+	if !ok {
+		return
+	}
+	items, err := h.svc.LegalReferralQueue(r.Context(), principal, api.RequestID(r.Context()))
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, items)
+}
+
+func (h handler) handleLegalOpinion(w http.ResponseWriter, r *http.Request) {
+	principal, req, ok := decodeAction[LegalOpinionRequest](w, r)
+	if !ok {
+		return
+	}
+	referral, err := h.svc.RecordLegalOpinion(r.Context(), principal, api.RequestID(r.Context()), r.PathValue("reference"), req)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, referral)
 }
 
 func (h handler) handleReject(w http.ResponseWriter, r *http.Request) {

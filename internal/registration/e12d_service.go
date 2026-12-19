@@ -1,0 +1,472 @@
+package registration
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/audit"
+	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/outbox"
+)
+
+// LegalReferralQueue lists open legal referrals for the legal officer's own
+// office with the application state, holds and processing clock.
+func (s *Service) LegalReferralQueue(ctx context.Context, actor auth.Principal, requestID string) ([]LegalReferral, error) {
+	if actor.ID == "" || !actor.HasRole(auth.RoleLegalOfficer) || !s.validStaffOffice(actor) {
+		if err := s.recordLegalQueueDenied(ctx, actor, requestID); err != nil {
+			return nil, err
+		}
+		return nil, domain.ErrForbidden
+	}
+	now := s.clock.Now().UTC()
+	var out []LegalReferral
+	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		items, err := listOpenLegalReferrals(ctx, tx, string(actor.Office))
+		if err != nil {
+			return err
+		}
+		if err := s.recordRead(ctx, tx, actor, string(actor.Office), requestID,
+			audit.PurposeReadSearch, refusalTargetLegalQueue, refusalTargetLegalQueue, "legal_queue_read"); err != nil {
+			return err
+		}
+		out = items
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		if err := s.hydrateLegalReferral(ctx, &out[i], now); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func (s *Service) recordLegalQueueDenied(ctx context.Context, actor auth.Principal, requestID string) error {
+	return s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		return s.recordReadDenied(ctx, tx, actor, refusalOffice(actor), requestID,
+			audit.PurposeReadSearch, refusalTargetLegalQueue, "forbidden")
+	})
+}
+
+func (s *Service) hydrateLegalReferral(ctx context.Context, referral *LegalReferral, now time.Time) error {
+	clockView, err := loadProcessingView(ctx, s.store, referral.Application, now)
+	if err != nil {
+		return err
+	}
+	referral.ProcessingClock = clockView
+	app, found, err := loadApplication(ctx, s.store, referral.Application, false)
+	if err != nil {
+		return err
+	}
+	if found {
+		referral.ApplicationState = app.State
+		referral.Holds = append([]string(nil), app.Holds...)
+	}
+	return nil
+}
+
+// ReferForLegalAdvice routes a submitted or held application to the legal
+// officer queue, records the statutory question as append-only history, adds
+// the legal_advice hold and pauses the processing clock until the written
+// opinion and its evidence arrive.
+func (s *Service) ReferForLegalAdvice(ctx context.Context, actor auth.Principal, requestID, reference string,
+	req LegalReferralRequest) (Application, error) {
+	if s.store == nil {
+		return Application{}, fmt.Errorf("refer legal advice: store unavailable")
+	}
+	if err := s.requireReferralRole(actor); err != nil {
+		return Application{}, err
+	}
+	now := s.clock.Now().UTC()
+	var out Application
+	var outcomeErr error
+	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		app, found, err := loadApplication(ctx, tx, reference, true)
+		if err != nil {
+			return err
+		}
+		question, referral, err := s.prepareReferral(ctx, tx, actor, app, found, req, now)
+		if err != nil {
+			return err
+		}
+		out, err = s.persistReferral(ctx, tx, app, referral, question, actor, requestID, now)
+		if errors.As(err, new(refusal)) {
+			outcomeErr = err
+			return nil
+		}
+		return err
+	})
+	if err != nil {
+		return Application{}, err
+	}
+	if outcomeErr != nil {
+		return Application{}, s.recordReferralRefusal(ctx, actor, requestID, outcomeErr)
+	}
+	if err := s.hydrate(ctx, actor, &out); err != nil {
+		return Application{}, err
+	}
+	return out, nil
+}
+
+func (s *Service) requireReferralRole(actor auth.Principal) error {
+	if actor.ID == "" || !actor.HasRole(auth.RoleSupervisor) || !s.validStaffOffice(actor) {
+		return domain.ErrForbidden
+	}
+	return nil
+}
+
+func (s *Service) prepareReferral(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	app Application, found bool, req LegalReferralRequest, now time.Time) (string, LegalReferral, error) {
+	if !found {
+		return "", LegalReferral{}, refuse(refusalTargetApplication, "", domain.ErrNotFound)
+	}
+	if !s.officeMatches(actor, app.Office) {
+		return "", LegalReferral{}, refuse(refusalTargetApplication, app.Office, domain.ErrNotFound)
+	}
+	revision, question, parseErr := parseLegalReferralRequest(app, req)
+	if parseErr != nil {
+		return "", LegalReferral{}, refuse(app.Reference, app.Office, parseErr)
+	}
+	if err := checkReferralState(ctx, tx, app, revision); err != nil {
+		return "", LegalReferral{}, refuse(app.Reference, app.Office, err)
+	}
+	referral := LegalReferral{
+		Reference:           legalReferralReference(),
+		Application:         app.Reference,
+		ApplicationRevision: app.Revision,
+		Question:            question,
+		State:               LegalReferralOpen,
+		ReferredBy:          string(actor.ID),
+		Office:              app.Office,
+		PackVersion:         s.referralPackVersion(app.PackVersion),
+		CreatedAt:           now,
+		UpdatedAt:           now,
+	}
+	return question, referral, nil
+}
+
+func (s *Service) referralPackVersion(version string) string {
+	if version == "" {
+		return s.pack.Edition
+	}
+	return version
+}
+
+func checkReferralState(ctx context.Context, tx pgx.Tx, app Application, revision int) error {
+	if revision != app.Revision {
+		return ErrStaleRevision
+	}
+	if app.State != StateSubmitted && app.State != StateHeld {
+		return ErrStateConflict
+	}
+	open, err := hasOpenLegalReferral(ctx, tx, app.Reference)
+	if err != nil {
+		return err
+	}
+	if open {
+		return ErrStateConflict
+	}
+	return nil
+}
+
+func (s *Service) persistReferral(ctx context.Context, tx pgx.Tx, app Application,
+	referral LegalReferral, question string, actor auth.Principal, requestID string, now time.Time) (Application, error) {
+	if err := insertLegalReferral(ctx, tx, referral); err != nil {
+		return Application{}, refuse(app.Reference, app.Office, err)
+	}
+	holds, nextState := referralState(app)
+	if err := s.moveToLegalHold(ctx, tx, app, holds, nextState, referral, actor, requestID, question, now); err != nil {
+		return Application{}, err
+	}
+	if err := addProcessingPause(ctx, tx, app.Reference, HoldLegalAdvice, now); err != nil {
+		return Application{}, err
+	}
+	if err := s.notifyLegalReferral(ctx, tx, referral, app, string(actor.ID), requestID, question, now); err != nil {
+		return Application{}, err
+	}
+	app.State = nextState
+	app.Holds = holds
+	app.UpdatedAt = now
+	return app, nil
+}
+
+func referralState(app Application) ([]string, string) {
+	holds := addHold(app.Holds, HoldLegalAdvice)
+	nextState := app.State
+	if nextState == StateSubmitted {
+		nextState = StateHeld
+	}
+	return holds, nextState
+}
+
+func (s *Service) moveToLegalHold(ctx context.Context, tx pgx.Tx, app Application, holds []string,
+	nextState string, referral LegalReferral, actor auth.Principal, requestID, question string, now time.Time) error {
+	updated, err := updateApplicationState(ctx, tx, app.Reference, app.Revision, app.State, nextState, holds, now)
+	if err != nil {
+		return err
+	}
+	if !updated {
+		return refuse(app.Reference, app.Office, ErrStateConflict)
+	}
+	changed := []string{fieldHolds, fieldLegalReferral}
+	if nextState != app.State {
+		changed = append([]string{fieldState}, changed...)
+	}
+	metadata := map[string]any{fieldLegalReferral: referral.Reference, "question": question}
+	return s.writeHistoryMetadata(ctx, tx, app.Reference, app.Revision,
+		ActionLegalReferralOpened, actor.ID, app.Office, app.State, nextState,
+		changed, question, purposeDecision, channelStaff, requestID, metadata)
+}
+
+func (s *Service) notifyLegalReferral(ctx context.Context, tx pgx.Tx, referral LegalReferral,
+	app Application, actorID, requestID, reason string, now time.Time) error {
+	_, err := outbox.AppendSuspensionNotice(ctx, tx, outbox.SuspensionNotice{
+		CaseReference: referral.Reference,
+		Registration:  app.Reference,
+		Recipient:     string(auth.RoleLegalOfficer),
+		Kind:          outbox.ActionLegalAdviceReferred,
+		Reason:        reason,
+		Actor:         actorID,
+		Office:        app.Office,
+		RequestID:     requestID,
+		Time:          now,
+	})
+	if err != nil {
+		return fmt.Errorf("append legal referral notice: %w", err)
+	}
+	return nil
+}
+
+func (s *Service) recordReferralRefusal(ctx context.Context, actor auth.Principal, requestID string, err error) error {
+	var ref refusal
+	if !errors.As(err, &ref) {
+		return err
+	}
+	auditErr := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		return s.recordActionFailed(ctx, tx, actor, ref.office, requestID,
+			purposeDecision, ref.target, refusalReason(ref.cause))
+	})
+	if auditErr != nil {
+		return auditErr
+	}
+	return ref.cause
+}
+
+// RecordLegalOpinion records the legal officer's written opinion and evidence
+// on an open referral, notifies the referring supervisor, clears only the legal
+// hold and resumes the processing clock when no other requested material is
+// outstanding.
+func (s *Service) RecordLegalOpinion(ctx context.Context, actor auth.Principal, requestID, reference string,
+	req LegalOpinionRequest) (LegalReferral, error) {
+	if s.store == nil {
+		return LegalReferral{}, fmt.Errorf("record legal opinion: store unavailable")
+	}
+	if err := s.requireLegalOfficerRole(actor); err != nil {
+		return LegalReferral{}, err
+	}
+	now := s.clock.Now().UTC()
+	var out LegalReferral
+	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		referral, app, err := s.loadOpinionTarget(ctx, tx, actor, reference)
+		if err != nil {
+			return err
+		}
+		answered, err := s.applyLegalOpinion(ctx, tx, actor, app, referral, req, requestID, now)
+		if err != nil {
+			return err
+		}
+		out = answered
+		return nil
+	})
+	if err != nil {
+		return LegalReferral{}, err
+	}
+	if err := s.hydrateLegalReferral(ctx, &out, now); err != nil {
+		return LegalReferral{}, err
+	}
+	return out, nil
+}
+
+func (s *Service) requireLegalOfficerRole(actor auth.Principal) error {
+	if actor.ID == "" || !actor.HasRole(auth.RoleLegalOfficer) || !s.validStaffOffice(actor) {
+		return domain.ErrForbidden
+	}
+	return nil
+}
+
+func (s *Service) loadOpinionTarget(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	reference string) (LegalReferral, Application, error) {
+	referral, found, err := loadLegalReferral(ctx, tx, reference, true)
+	if err != nil {
+		return LegalReferral{}, Application{}, err
+	}
+	if !found || !s.officeMatches(actor, referral.Office) {
+		return LegalReferral{}, Application{}, ErrLegalReferralNotFound
+	}
+	if referral.State != LegalReferralOpen {
+		return LegalReferral{}, Application{}, ErrStateConflict
+	}
+	app, found, err := loadApplication(ctx, tx, referral.Application, true)
+	if err != nil {
+		return LegalReferral{}, Application{}, err
+	}
+	if !found {
+		return LegalReferral{}, Application{}, ErrStateConflict
+	}
+	if app.State != StateSubmitted && app.State != StateHeld && app.State != StateReturned {
+		return LegalReferral{}, Application{}, ErrStateConflict
+	}
+	return referral, app, nil
+}
+
+func (s *Service) applyLegalOpinion(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	app Application, referral LegalReferral, req LegalOpinionRequest, requestID string, now time.Time) (LegalReferral, error) {
+	if req.Revision != nil && *req.Revision != app.Revision {
+		return LegalReferral{}, ErrStaleRevision
+	}
+	opinion, evidence, err := parseLegalOpinionRequest(app, req, func(v string) bool {
+		return s.pack != nil && validEvidenceReference(v, s.pack)
+	})
+	if err != nil {
+		return LegalReferral{}, err
+	}
+	answered, err := answerLegalReferral(ctx, tx, referral.Reference, string(actor.ID), opinion, evidence, now)
+	if err != nil {
+		return LegalReferral{}, err
+	}
+	if !answered {
+		return LegalReferral{}, ErrStateConflict
+	}
+	referral = markAnsweredReferral(referral, string(actor.ID), opinion, evidence, now)
+	if err := s.recordOpinionHistory(ctx, tx, actor, app, referral, opinion, evidence, requestID); err != nil {
+		return LegalReferral{}, err
+	}
+	if err := s.applyOpinionHolds(ctx, tx, actor, app, requestID, now); err != nil {
+		return LegalReferral{}, err
+	}
+	if err := clearProcessingPause(ctx, tx, app.Reference, HoldLegalAdvice, now); err != nil {
+		return LegalReferral{}, err
+	}
+	if err := s.notifySupervisor(ctx, tx, referral, app, actor, requestID, now); err != nil {
+		return LegalReferral{}, err
+	}
+	return referral, nil
+}
+
+func markAnsweredReferral(referral LegalReferral, answeredBy, opinion string,
+	evidence []string, now time.Time) LegalReferral {
+	referral.State = LegalReferralAnswered
+	referral.AnsweredBy = answeredBy
+	referral.Opinion = opinion
+	referral.EvidenceReferences = evidence
+	referral.AnsweredAt = &now
+	referral.UpdatedAt = now
+	return referral
+}
+
+func (s *Service) recordOpinionHistory(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	app Application, referral LegalReferral, opinion string, evidence []string, requestID string) error {
+	metadata := map[string]any{
+		fieldLegalReferral:    referral.Reference,
+		"question":            referral.Question,
+		"opinion":             opinion,
+		"evidence_references": evidence,
+	}
+	return s.writeHistoryMetadata(ctx, tx, app.Reference, app.Revision,
+		ActionLegalOpinionRecorded, actor.ID, app.Office, app.State, app.State,
+		[]string{fieldLegalReferral, "legal_opinion"}, opinion, purposeDecision, channelStaff, requestID, metadata)
+}
+
+func (s *Service) applyOpinionHolds(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	app Application, requestID string, now time.Time) error {
+	holds := removeHold(app.Holds, HoldLegalAdvice)
+	nextState := app.State
+	if len(holds) == 0 && app.State == StateHeld {
+		nextState = StateSubmitted
+	}
+	updated, err := updateApplicationState(ctx, tx, app.Reference, app.Revision, app.State, nextState, holds, now)
+	if err != nil {
+		return err
+	}
+	if !updated {
+		return ErrStateConflict
+	}
+	if nextState == app.State {
+		return nil
+	}
+	return s.writeHistory(ctx, tx, app.Reference, app.Revision, ActionSubmitted, actor.ID,
+		app.Office, app.State, nextState, []string{fieldState, fieldHolds},
+		"legal advice received", purposeDecision, channelStaff, requestID)
+}
+
+func (s *Service) notifySupervisor(ctx context.Context, tx pgx.Tx, referral LegalReferral,
+	app Application, actor auth.Principal, requestID string, now time.Time) error {
+	_, err := outbox.AppendSuspensionNotice(ctx, tx, outbox.SuspensionNotice{
+		CaseReference: referral.Reference,
+		Registration:  app.Reference,
+		Recipient:     referral.ReferredBy,
+		Kind:          outbox.ActionLegalAdviceReturned,
+		Reason:        "legal_opinion_recorded",
+		Actor:         string(actor.ID),
+		Office:        referral.Office,
+		RequestID:     requestID,
+		Time:          now,
+	})
+	if err != nil {
+		return fmt.Errorf("append legal advice notice: %w", err)
+	}
+	return nil
+}
+
+// clarificationsFromHistory derives the owner-visible evidence requests from
+// the append-only return history. Each return opens an evidence request; the
+// first later submission in the same lineage resolves it.
+func clarificationsFromHistory(entries []audit.HistoryEntry, currentState string) []Clarification {
+	clarifications := make([]Clarification, 0)
+	for index, entry := range entries {
+		if entry.Action != ActionReturned {
+			continue
+		}
+		c := Clarification{
+			Reference:   fmt.Sprintf("clarification-%d", entry.ID),
+			Revision:    entry.TargetRevision,
+			Reason:      entry.Reason,
+			RequestedBy: entry.Actor,
+			RequestedAt: entry.RecordedAt,
+			Status:      ClarificationOpen,
+		}
+		if later, ok := firstClarificationResolution(entries[index+1:], entry.TargetRevision, currentState); ok {
+			c.Status = ClarificationResolved
+			c.ResolvedRevision = later.TargetRevision
+			at := later.RecordedAt
+			c.ResolvedAt = &at
+		}
+		clarifications = append(clarifications, c)
+	}
+	return clarifications
+}
+
+func firstClarificationResolution(entries []audit.HistoryEntry, returnedRevision int, currentState string) (audit.HistoryEntry, bool) {
+	for _, later := range entries {
+		if later.Action == ActionSubmitted && later.TargetRevision > returnedRevision {
+			return later, true
+		}
+	}
+	if currentState == StateReturned {
+		return audit.HistoryEntry{}, false
+	}
+	for _, later := range entries {
+		if later.Action == ActionSubmitted || later.Action == ActionRevision ||
+			later.Action == ActionWithdrawn || later.Action == ActionRejected {
+			return later, true
+		}
+	}
+	return audit.HistoryEntry{}, false
+}
