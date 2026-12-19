@@ -33,7 +33,8 @@ SET terminal_outcome = CASE proposed_state
         WHEN 'deceased' THEN 'death'
         WHEN 'deregistered' THEN 'closure'
         ELSE ''
-    END;
+    END
+WHERE length(terminal_outcome) = 0;
 
 CREATE TABLE terminal_ground_evidence (
     case_reference text        NOT NULL REFERENCES taxpayer_status_request(reference) ON DELETE CASCADE,
