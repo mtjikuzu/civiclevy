@@ -4526,6 +4526,7 @@ components:
         revision: { type: integer, minimum: 1 }
         reason: { type: string, maxLength: 500 }
         bank_confirmation_reference: { type: string, maxLength: 32, description: Valid bank confirmation letter reference required to clear a shared bank reference. }
+        effective_date: { type: string, format: date, description: Optional effective date for an approved profile revision; defaults to the approval day. }
     TypeApproveRequest:
       type: object
       additionalProperties: false
@@ -4533,6 +4534,7 @@ components:
         revision: { type: integer, minimum: 1, description: Optional expected revision; omitting it skips the revision comparison. }
         reason: { type: string, maxLength: 500 }
         bank_confirmation_reference: { type: string, maxLength: 32, description: Valid bank confirmation letter reference required to clear a shared bank reference. }
+        effective_date: { type: string, format: date, description: Optional effective date for an approved profile revision; defaults to the approval day. }
     TypeReasonRequest:
       type: object
       required: [reason]

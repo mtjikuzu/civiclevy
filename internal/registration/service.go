@@ -1568,11 +1568,9 @@ func (s *Service) approveCore(ctx context.Context, tx pgx.Tx, actor auth.Princip
 	if err != nil {
 		return result{}, err
 	}
-	issues := issueList{}
-	revision := parseRevisionValue(req.Revision, &issues)
-	reason := parseOptionalReason(req.Reason, &issues)
-	if len(issues) > 0 {
-		return result{}, refuse(app.Reference, app.Office, validationError(issues))
+	revision, reason, effectiveDate, err := parseApproveRequest(req)
+	if err != nil {
+		return result{}, refuse(app.Reference, app.Office, err)
 	}
 	if revision != app.Revision {
 		return result{}, refuse(app.Reference, app.Office, ErrStaleRevision)
@@ -1619,7 +1617,7 @@ func (s *Service) approveCore(ctx context.Context, tx pgx.Tx, actor auth.Princip
 	}
 	return s.completeApprovalWithConfirmation(ctx, tx, app, completionContext{
 		actor: actor.ID, reason: reason, now: now, requestID: requestID,
-		confirmation: req.BankConfirmationReference,
+		confirmation: req.BankConfirmationReference, effectiveDate: effectiveDate,
 	})
 }
 
@@ -1763,12 +1761,13 @@ func (s *Service) carryOnboardingTypeRequests(ctx context.Context, tx pgx.Tx, ap
 }
 
 type completionContext struct {
-	actor        domain.PrincipalID
-	reason       string
-	now          time.Time
-	requestID    string
-	confirmation string
-	storedState  string
+	actor         domain.PrincipalID
+	reason        string
+	now           time.Time
+	requestID     string
+	confirmation  string
+	storedState   string
+	effectiveDate string
 }
 
 func (s *Service) completeApproval(ctx context.Context, tx pgx.Tx, app Application, actor domain.PrincipalID, reason string, now time.Time, requestID string) (result, error) {
@@ -1787,11 +1786,12 @@ func (s *Service) completeApprovalWithConfirmation(ctx context.Context, tx pgx.T
 	if err != nil {
 		return result{}, err
 	}
+	effectiveDate := resolveEffectiveDate(completion.effectiveDate, now)
 	var taxpayer TINRecord
 	if app.Purpose == party.PurposeConversion {
-		taxpayer, err = s.convertIdentity(ctx, tx, app, actor, now, requestID)
+		taxpayer, err = s.convertIdentity(ctx, tx, app, actor, effectiveDate, now, requestID)
 	} else {
-		taxpayer, err = s.createIdentity(ctx, tx, &app, actor, now, requestID)
+		taxpayer, err = s.createIdentity(ctx, tx, &app, actor, effectiveDate, now, requestID)
 	}
 	if err != nil {
 		return result{}, err
@@ -1822,7 +1822,8 @@ func (s *Service) completeApprovalWithConfirmation(ctx context.Context, tx pgx.T
 	return result{app: app, riskDeliveries: deliveries}, nil
 }
 
-func (s *Service) createIdentity(ctx context.Context, tx pgx.Tx, app *Application, actor domain.PrincipalID, now time.Time, requestID string) (TINRecord, error) {
+func (s *Service) createIdentity(ctx context.Context, tx pgx.Tx, app *Application, actor domain.PrincipalID,
+	effectiveDate string, now time.Time, requestID string) (TINRecord, error) {
 	partyRef := "party-" + strings.ToLower(rand.Text())
 	record := partyRecord{
 		Reference: partyRef, Application: app.Reference, Kind: app.Kind, Owner: app.Owner,
@@ -1833,6 +1834,13 @@ func (s *Service) createIdentity(ctx context.Context, tx pgx.Tx, app *Applicatio
 		return TINRecord{}, err
 	}
 	if err := insertPartyProfile(ctx, tx, partyRef, 1, app.Profile, now); err != nil {
+		return TINRecord{}, err
+	}
+	if err := s.recordProfileEffectiveRevision(ctx, tx, profileIntervalRecordInput{
+		Party: partyRef, Revision: 1, Application: app.Reference,
+		EffectiveDate: effectiveDate, RecordedAt: now,
+		Actor: actor, Office: app.Office, RequestID: requestID,
+	}); err != nil {
 		return TINRecord{}, err
 	}
 	app.Party = partyRef
@@ -1982,6 +1990,13 @@ func (s *Service) completeAmendmentWithConfirmation(ctx context.Context, tx pgx.
 		return result{}, err
 	}
 	if err := advancePartyProfile(ctx, tx, app, now); err != nil {
+		return result{}, err
+	}
+	if err := s.recordProfileEffectiveRevision(ctx, tx, profileIntervalRecordInput{
+		Party: target.Reference, Revision: nextRevision, Application: app.Reference,
+		ChangeSet: changeSetRef, EffectiveDate: resolveEffectiveDate(completion.effectiveDate, now),
+		RecordedAt: now, Actor: actor, Office: app.Office, RequestID: requestID,
+	}); err != nil {
 		return result{}, err
 	}
 	app.Party = target.Reference
