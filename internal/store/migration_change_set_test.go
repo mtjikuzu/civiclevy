@@ -26,7 +26,8 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 			entry.Name() == "00038_deregistration_ground_verification.sql" ||
 			entry.Name() == "00039_deregistration_filing_instruction.sql" ||
 			entry.Name() == "00040_deregistration_clearance.sql" ||
-			entry.Name() == "00041_deregistration_closure_archive.sql" {
+			entry.Name() == "00041_deregistration_closure_archive.sql" ||
+			entry.Name() == "00042_year_end_filing_instruction.sql" {
 			continue
 		}
 		data, readErr := fs.ReadFile(defaultMigrations, entry.Name())
@@ -67,8 +68,8 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("current SchemaVersion: %v", err)
 	}
-	if version != 41 {
-		t.Fatalf("current schema version = %d, want 41", version)
+	if version != 42 {
+		t.Fatalf("current schema version = %d, want 42", version)
 	}
 	var exists bool
 	if err := after.QueryRow(t.Context(),
@@ -153,6 +154,14 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 	if !exists {
 		t.Fatal("issued_credential table missing after applying migration 41")
 	}
+	if err := after.QueryRow(t.Context(),
+		`SELECT to_regclass('year_end_filing_instruction') IS NOT NULL`,
+	).Scan(&exists); err != nil {
+		t.Fatalf("check year end filing instruction table: %v", err)
+	}
+	if !exists {
+		t.Fatal("year_end_filing_instruction table missing after applying migration 42")
+	}
 }
 
 func TestSuspensionCaseMigrationAppliesFromVersion35(t *testing.T) {
@@ -169,7 +178,8 @@ func TestSuspensionCaseMigrationAppliesFromVersion35(t *testing.T) {
 			entry.Name() == "00038_deregistration_ground_verification.sql" ||
 			entry.Name() == "00039_deregistration_filing_instruction.sql" ||
 			entry.Name() == "00040_deregistration_clearance.sql" ||
-			entry.Name() == "00041_deregistration_closure_archive.sql" {
+			entry.Name() == "00041_deregistration_closure_archive.sql" ||
+			entry.Name() == "00042_year_end_filing_instruction.sql" {
 			continue
 		}
 		data, readErr := fs.ReadFile(defaultMigrations, entry.Name())
@@ -209,8 +219,8 @@ func TestSuspensionCaseMigrationAppliesFromVersion35(t *testing.T) {
 	if err != nil {
 		t.Fatalf("current SchemaVersion: %v", err)
 	}
-	if version != 41 {
-		t.Fatalf("current schema version = %d, want 41", version)
+	if version != 42 {
+		t.Fatalf("current schema version = %d, want 42", version)
 	}
 	var exists bool
 	if err := after.QueryRow(t.Context(),
