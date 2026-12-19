@@ -48,6 +48,38 @@ func EnqueueTx(ctx context.Context, tx pgx.Tx, req Request) (bool, error) {
 	return tag.RowsAffected() == 1, nil
 }
 
+// ListByKind returns every queued request of one kind in creation order.
+func ListByKind(ctx context.Context, db store.DBTX, kind string) ([]Request, error) {
+	if db == nil {
+		return nil, fmt.Errorf("list outbound requests: database unavailable")
+	}
+	if kind == "" {
+		return nil, fmt.Errorf("list outbound requests: kind is required")
+	}
+	rows, err := db.Query(ctx,
+		`SELECT `+requestColumns+`
+		 FROM outbound_request
+		 WHERE kind = $1
+		 ORDER BY id`, kind,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list outbound requests: %w", err)
+	}
+	defer rows.Close()
+	out := make([]Request, 0)
+	for rows.Next() {
+		req, scanErr := scanRequest(rows)
+		if scanErr != nil {
+			return nil, fmt.Errorf("scan outbound request: %w", scanErr)
+		}
+		out = append(out, req)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate outbound requests: %w", err)
+	}
+	return out, nil
+}
+
 // ListByAmendment returns every queued request for one amendment in creation
 // order.
 func ListByAmendment(ctx context.Context, db store.DBTX, amendment string) ([]Request, error) {

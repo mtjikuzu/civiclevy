@@ -251,3 +251,44 @@ func seedPartyApplication(t *testing.T, st *store.Store) {
 		t.Fatalf("insert party: %v", err)
 	}
 }
+
+func TestListByKindFiltersAndRejectsMissingInputs(t *testing.T) {
+	t.Parallel()
+	st := storetest.New(t)
+	seedPartyApplication(t, st)
+	ctx := t.Context()
+	yearEnd := YearEndChangeRequest("app-1", "party-1", "taxpayer-1", "02-28", "12-31", testTime)
+	transfer := SectorTransferRequest("app-1", "party-1", "taxpayer-1", "6201", "4690", testTime)
+	if _, err := enqueueInTx(t, st, yearEnd); err != nil {
+		t.Fatalf("enqueue year end: %v", err)
+	}
+	if _, err := enqueueInTx(t, st, transfer); err != nil {
+		t.Fatalf("enqueue sector transfer: %v", err)
+	}
+	transfers, err := ListByKind(ctx, st, KindSectorTransfer)
+	if err != nil {
+		t.Fatalf("ListByKind sector transfer error = %v", err)
+	}
+	if len(transfers) != 1 || transfers[0].Key != transfer.Key || transfers[0].NewSector != "4690" {
+		t.Fatalf("ListByKind sector transfer = %+v", transfers)
+	}
+	yearEnds, err := ListByKind(ctx, st, KindYearEndChange)
+	if err != nil {
+		t.Fatalf("ListByKind year end error = %v", err)
+	}
+	if len(yearEnds) != 1 || yearEnds[0].Key != yearEnd.Key {
+		t.Fatalf("ListByKind year end = %+v", yearEnds)
+	}
+	if _, err := ListByKind(ctx, nil, KindSectorTransfer); err == nil {
+		t.Fatal("ListByKind nil db = nil, want error")
+	}
+	if _, err := ListByKind(ctx, st, ""); err == nil {
+		t.Fatal("ListByKind empty kind = nil, want error")
+	}
+	if _, err := st.Exec(ctx, `DROP TABLE outbound_request`); err != nil {
+		t.Fatalf("drop outbound_request: %v", err)
+	}
+	if _, err := ListByKind(ctx, st, KindSectorTransfer); err == nil {
+		t.Fatal("ListByKind missing table = nil, want error")
+	}
+}

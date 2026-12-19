@@ -777,6 +777,21 @@ func (p *Pack) checkProfileFollowUp() error {
 	if err := checkFollowUpPaths(rules.CertificateFields); err != nil {
 		return err
 	}
+	if rules.LargeTaxpayerOffice != "" {
+		known := false
+		for _, office := range p.Offices {
+			if office.Code == rules.LargeTaxpayerOffice {
+				known = true
+				break
+			}
+		}
+		if !known {
+			return invalid("profileFollowUp.largeTaxpayerOffice", "reference to an unknown office")
+		}
+	}
+	if len(rules.LargeTaxpayerSegment) > 40 || strings.ContainsAny(rules.LargeTaxpayerSegment, " \t\n") {
+		return invalid("profileFollowUp.largeTaxpayerSegment", "invalid segment")
+	}
 	return checkFollowUpSectors(p, rules.LargeTaxpayerSectors)
 }
 

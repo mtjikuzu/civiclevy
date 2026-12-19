@@ -11,6 +11,14 @@ func TestE2gProfileFollowUpRulesFromPack(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}
+	if pack.LargeTaxpayerOfficeCode() != "B" || pack.LargeTaxpayerSegmentCode() != "large" {
+		t.Fatalf("configured large taxpayer target = %q/%q, want B/large",
+			pack.LargeTaxpayerOfficeCode(), pack.LargeTaxpayerSegmentCode())
+	}
+	var nilPack *Pack
+	if nilPack.LargeTaxpayerOfficeCode() != "" || nilPack.LargeTaxpayerSegmentCode() != "" {
+		t.Fatal("nil pack large taxpayer target should be empty")
+	}
 	if !pack.LargeTaxpayerSector("4690") {
 		t.Fatal("4690 is not designated as a large-taxpayer sector")
 	}
@@ -190,6 +198,12 @@ func TestE2gProfileFollowUpValidation(t *testing.T) {
 		{name: "duplicate large taxpayer sector", set: func(m map[string]any) {
 			set(obj(m, "profileFollowUp"), "largeTaxpayerSectors", []any{"4690", "4690"})
 		}, want: "profileFollowUp.largeTaxpayerSectors"},
+		{name: "unknown large taxpayer office", set: func(m map[string]any) {
+			set(obj(m, "profileFollowUp"), "largeTaxpayerOffice", "Z")
+		}, want: "profileFollowUp.largeTaxpayerOffice"},
+		{name: "invalid large taxpayer segment", set: func(m map[string]any) {
+			set(obj(m, "profileFollowUp"), "largeTaxpayerSegment", "large segment")
+		}, want: "profileFollowUp.largeTaxpayerSegment"},
 		{name: "invalid certificate path", set: func(m map[string]any) {
 			set(obj(m, "profileFollowUp"), "certificateFields", []any{"addresses"})
 		}, want: "profileFollowUp.certificateFields"},

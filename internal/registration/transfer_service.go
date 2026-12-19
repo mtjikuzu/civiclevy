@@ -1,0 +1,529 @@
+package registration
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/outbound"
+	"github.com/mtjikuzu/civiclevy/internal/party"
+	"github.com/mtjikuzu/civiclevy/internal/store"
+)
+
+const (
+	transferHomeCountry      = "HOME"
+	transferHomeSouthRegion  = "SOUTH"
+	transferReasonMaxLength  = 500
+	transferSegmentMaxLength = 40
+)
+
+// PromotionProcessingResult reports automatic strategic-sector promotion
+// requests consumed into pending transfer cases.
+type PromotionProcessingResult struct {
+	Opened  []TransferCase `json:"opened"`
+	Skipped int            `json:"skipped"`
+}
+
+// TransferCaseView is the scoped read of a taxpayer's transfer cases.
+type TransferCaseView struct {
+	Taxpayer          TaxpayerSummary `json:"taxpayer"`
+	HomeOffice        string          `json:"home_office"`
+	ReservationHolder string          `json:"reservation_holder,omitempty"`
+	Cases             []TransferCase  `json:"cases"`
+}
+
+type transferOpen struct {
+	taxpayer        TaxpayerSummary
+	party           partyRecord
+	fromOffice      string
+	toOffice        string
+	fromSegment     string
+	toSegment       string
+	trigger         string
+	state           string
+	districtChecked bool
+	companyChecked  bool
+	sourceKey       string
+	country         string
+	region          string
+	reason          string
+}
+
+func transferCaseReference() string {
+	return "transfer-" + strings.ToLower(rand.Text())
+}
+
+func (s *Service) runTransfer(ctx context.Context, actor auth.Principal, requestID, purpose string,
+	fn func(context.Context, pgx.Tx) (TransferCase, error)) (TransferCase, error) {
+	if actor.ID != "" {
+		ctx = auth.WithPrincipal(ctx, actor)
+	}
+	var out TransferCase
+	var outcomeErr error
+	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		c, err := fn(ctx, tx)
+		if err != nil {
+			var ref refusal
+			if !errors.As(err, &ref) {
+				return err
+			}
+			if !ref.skipAudit {
+				office := ref.office
+				if office == "" {
+					office = refusalOffice(actor)
+				}
+				if auditErr := s.recordActionFailed(ctx, tx, actor, office, requestID,
+					purpose, ref.target, refusalReason(ref.cause)); auditErr != nil {
+					return auditErr
+				}
+			}
+			outcomeErr = ref.cause
+			return nil
+		}
+		out = c
+		return nil
+	})
+	if err != nil {
+		return TransferCase{}, err
+	}
+	if outcomeErr != nil {
+		return TransferCase{}, outcomeErr
+	}
+	return out, nil
+}
+
+func (s *Service) loadTransferContext(ctx context.Context, tx pgx.Tx, tin string) (partyRecord, TaxpayerSummary, party.Profile, error) {
+	if !s.pack.TINRule().ValidTIN(tin) {
+		return partyRecord{}, TaxpayerSummary{}, party.Profile{},
+			refuse(tinPointer, "", validationError(issueList{{
+				Pointer: tinPointer, Reason: reasonInvalidFormat, Detail: detailInvalidTIN,
+			}}))
+	}
+	info, taxpayer, found, err := loadPartyByTIN(ctx, tx, tin)
+	if err != nil {
+		return partyRecord{}, TaxpayerSummary{}, party.Profile{}, err
+	}
+	if !found {
+		return partyRecord{}, TaxpayerSummary{}, party.Profile{}, refuse(refusalTargetLookup, "", domain.ErrNotFound)
+	}
+	if taxpayer.Status != TaxpayerStatusActive {
+		return partyRecord{}, TaxpayerSummary{}, party.Profile{},
+			refuse(refusalTargetLookup, info.Office, domain.NewError(domain.CodeConflict, "taxpayer is not active"))
+	}
+	profile, ok, err := loadPartyProfile(ctx, tx, info.Reference, info.Revision)
+	if err != nil {
+		return partyRecord{}, TaxpayerSummary{}, party.Profile{}, err
+	}
+	if !ok {
+		return partyRecord{}, TaxpayerSummary{}, party.Profile{}, fmt.Errorf("party profile missing for %s revision %d", info.Reference, info.Revision)
+	}
+	return info, taxpayer, profile, nil
+}
+
+func (s *Service) authorizeRelocation(actor auth.Principal, info partyRecord) error {
+	if info.Owner != "" && actor.ID == domain.PrincipalID(info.Owner) {
+		return nil
+	}
+	if actor.HasRole(auth.RoleMaker) {
+		if s.officeMatches(actor, info.Office) {
+			return nil
+		}
+		return domain.ErrNotFound
+	}
+	if actor.HasRole(auth.RoleApplicant) {
+		return domain.ErrNotFound
+	}
+	return domain.ErrForbidden
+}
+
+func (s *Service) authorizeSegmentOfficer(actor auth.Principal, info partyRecord) error {
+	if actor.ID == "" || !actor.HasAnyRole(auth.RoleMaker, auth.RoleChecker) || !s.validStaffOffice(actor) {
+		return domain.ErrForbidden
+	}
+	if !s.officeMatches(actor, info.Office) {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
+// RequestRelocation verifies a proposed physical address against the pack
+// district and, for an organisation, the simulated company record, then opens
+// one pending transfer case in the current home office with the proposed
+// destination attached. The home office is never changed.
+func (s *Service) RequestRelocation(ctx context.Context, actor auth.Principal, requestID, tin string,
+	req RelocationRequest) (TransferCase, error) {
+	now := s.clock.Now().UTC()
+	return s.runTransfer(ctx, actor, requestID, purposeTransfer, func(ctx context.Context, tx pgx.Tx) (TransferCase, error) {
+		info, taxpayer, profile, err := s.loadTransferContext(ctx, tx, tin)
+		if err != nil {
+			return TransferCase{}, err
+		}
+		if err := s.authorizeRelocation(actor, info); err != nil {
+			return TransferCase{}, refuse(refusalTargetLookup, info.Office, err)
+		}
+		toOffice, err := s.verifyRelocation(ctx, actor, requestID, info, profile, req)
+		if err != nil {
+			return TransferCase{}, err
+		}
+		return s.openTransferCaseTx(ctx, tx, actor, requestID, transferOpen{
+			taxpayer: taxpayer, party: info, fromOffice: info.Office, toOffice: toOffice,
+			fromSegment: currentSegment(ctx, tx, info.Reference), trigger: TransferTriggerRelocation,
+			state: TransferStatePending, districtChecked: true,
+			companyChecked: info.Kind == organisationKind,
+			country:        stringValue(req.Address.Country), region: stringValue(req.Address.Region),
+			reason: req.Reason,
+		}, now)
+	})
+}
+
+func (s *Service) verifyRelocation(ctx context.Context, actor auth.Principal, requestID string,
+	info partyRecord, profile party.Profile, req RelocationRequest) (string, error) {
+	if err := validateRelocationRequest(req); err != nil {
+		return "", refuse(refusalTargetLookup, info.Office, err)
+	}
+	if issues := party.ValidateAddress(req.Address, s.pack); len(issues) > 0 {
+		return "", refuse(refusalTargetLookup, info.Office, validationError(remapAddressIssues(issues)))
+	}
+	toOffice := s.districtOffice(req.Address)
+	if !s.hasOffice(toOffice) {
+		return "", refuse(refusalTargetLookup, info.Office, &transferVerificationError{Reason: "district_unverified"})
+	}
+	if info.Kind == organisationKind {
+		if err := s.verifyCompanyRecord(ctx, actor, requestID, info, profile); err != nil {
+			return "", refuse(refusalTargetLookup, info.Office, err)
+		}
+	}
+	return toOffice, nil
+}
+
+func validateRelocationRequest(req RelocationRequest) error {
+	if req.Address.Use == nil || strings.TrimSpace(*req.Address.Use) == "" {
+		issues := issueList{{Pointer: "/address/use", Reason: reasonMissing, Detail: "address use is required"}}
+		return validationError(issues)
+	}
+	if *req.Address.Use != addressPhysicalUse {
+		issues := issueList{{Pointer: "/address/use", Reason: reasonNotAllowed, Detail: "relocation requires a physical address"}}
+		return validationError(issues)
+	}
+	if len(req.Reason) > transferReasonMaxLength {
+		issues := issueList{{Pointer: "/reason", Reason: reasonTooLong, Detail: "reason is too long"}}
+		return validationError(issues)
+	}
+	return nil
+}
+
+func remapAddressIssues(issues []party.FieldIssue) issueList {
+	out := make(issueList, 0, len(issues))
+	prefix := "/profile/addresses/0"
+	for _, issue := range issues {
+		issue.Pointer = "/address" + strings.TrimPrefix(issue.Pointer, prefix)
+		out = append(out, issue)
+	}
+	return out
+}
+
+func (s *Service) districtOffice(address party.Address) string {
+	country := stringValue(address.Country)
+	region := stringValue(address.Region)
+	if country == transferHomeCountry && region == transferHomeSouthRegion {
+		return s.pack.Routing.HomeSouth
+	}
+	return s.pack.Routing.Default
+}
+
+func (s *Service) verifyCompanyRecord(ctx context.Context, actor auth.Principal, requestID string,
+	info partyRecord, profile party.Profile) error {
+	proof := ""
+	if profile.Evidence != nil {
+		proof = stringValue(profile.Evidence.Reference)
+	}
+	fields := map[string]string{
+		"incorporation_country": stringValue(profile.IncorporationCountry),
+		"company_number":        stringValue(profile.CompanyNumber),
+		"registered_name":       stringValue(profile.RegisteredName),
+		"incorporation_date":    stringValue(profile.IncorporationDate),
+	}
+	if strings.TrimSpace(proof) == "" {
+		fields = nil
+	}
+	check := verification{
+		recipient: company, purpose: "verify organisation", required: true,
+		proof: proof, fields: fields,
+	}
+	reply := s.dispatchCheck(ctx, check, CheckRequest{
+		Application: info.Application, Revision: info.Revision, PackVersion: info.PackVersion,
+		Actor: actor.ID, Office: info.Office, RequestID: requestID,
+	})
+	if reply.outcome != passed {
+		reason := reply.reason
+		if reason == "" {
+			reason = reply.outcome
+		}
+		return &transferVerificationError{Reason: "company_" + reason}
+	}
+	return nil
+}
+
+// ChangeSegment records an officer-initiated segment change by opening one
+// pending transfer case with the target segment and destination office.
+func (s *Service) ChangeSegment(ctx context.Context, actor auth.Principal, requestID, tin string,
+	req SegmentChangeRequest) (TransferCase, error) {
+	now := s.clock.Now().UTC()
+	return s.runTransfer(ctx, actor, requestID, purposeTransfer, func(ctx context.Context, tx pgx.Tx) (TransferCase, error) {
+		info, taxpayer, _, err := s.loadTransferContext(ctx, tx, tin)
+		if err != nil {
+			return TransferCase{}, err
+		}
+		if err := s.authorizeSegmentOfficer(actor, info); err != nil {
+			return TransferCase{}, refuse(refusalTargetLookup, info.Office, err)
+		}
+		segment := strings.TrimSpace(req.Segment)
+		if segment == "" || len(segment) > transferSegmentMaxLength || strings.ContainsAny(segment, " \t\n") {
+			issues := issueList{{Pointer: "/segment", Reason: reasonInvalidFormat, Detail: "segment must be a nonempty code"}}
+			return TransferCase{}, refuse(refusalTargetLookup, info.Office, validationError(issues))
+		}
+		if len(req.Reason) > transferReasonMaxLength {
+			issues := issueList{{Pointer: "/reason", Reason: reasonTooLong, Detail: "reason is too long"}}
+			return TransferCase{}, refuse(refusalTargetLookup, info.Office, validationError(issues))
+		}
+		toOffice, err := s.segmentOffice(info, segment, req.Office)
+		if err != nil {
+			return TransferCase{}, refuse(refusalTargetLookup, info.Office, err)
+		}
+		fromSegment := currentSegment(ctx, tx, info.Reference)
+		if segment == fromSegment {
+			return TransferCase{}, refuse(refusalTargetLookup, info.Office,
+				domain.NewError(domain.CodeConflict, "segment is unchanged"))
+		}
+		return s.openTransferCaseTx(ctx, tx, actor, requestID, transferOpen{
+			taxpayer: taxpayer, party: info, fromOffice: info.Office, toOffice: toOffice,
+			fromSegment: fromSegment, toSegment: segment, trigger: TransferTriggerOfficerSegmentChange,
+			state: TransferStatePending, reason: req.Reason,
+		}, now)
+	})
+}
+
+func (s *Service) segmentOffice(info partyRecord, segment, requested string) (string, error) {
+	office := strings.TrimSpace(requested)
+	if office == "" && segment == s.pack.LargeTaxpayerSegmentCode() {
+		office = s.pack.LargeTaxpayerOfficeCode()
+	}
+	if office == "" {
+		office = info.Office
+	}
+	if !s.hasOffice(office) {
+		issues := issueList{{Pointer: "/office", Reason: reasonUnknownCode, Detail: "office is not configured in the pack"}}
+		return "", validationError(issues)
+	}
+	return office, nil
+}
+
+func currentSegment(ctx context.Context, db store.DBTX, partyRef string) string {
+	current, found, err := loadCurrentSegmentation(ctx, db, partyRef)
+	if err != nil || !found {
+		return ""
+	}
+	return current.ServiceGroup
+}
+
+func (s *Service) openTransferCaseTx(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string,
+	open transferOpen, now time.Time) (TransferCase, error) {
+	if open.sourceKey != "" {
+		existing, found, err := loadTransferCaseBySourceKey(ctx, tx, open.sourceKey)
+		if err != nil {
+			return TransferCase{}, err
+		}
+		if found {
+			return existing, nil
+		}
+	}
+	locked, err := lockTaxpayer(ctx, tx, open.taxpayer.Reference)
+	if err != nil {
+		return TransferCase{}, err
+	}
+	if !locked {
+		return TransferCase{}, refuse(refusalTargetLookup, open.fromOffice, domain.ErrNotFound)
+	}
+	if _, held, err := taxpayerReservationHolder(ctx, tx, open.taxpayer.Reference); err != nil {
+		return TransferCase{}, err
+	} else if held {
+		return TransferCase{}, refuse(transferTarget, open.fromOffice, ErrTaxpayerReserved)
+	}
+	c := TransferCase{
+		Reference: transferCaseReference(), Taxpayer: open.taxpayer.Reference, Party: open.party.Reference,
+		FromOffice: open.fromOffice, ToOffice: open.toOffice, FromSegment: open.fromSegment,
+		ToSegment: open.toSegment, TriggerSource: open.trigger, State: open.state,
+		DistrictVerified: open.districtChecked, CompanyVerified: open.companyChecked,
+		SourceKey: open.sourceKey, DestinationCountry: open.country,
+		DestinationRegion: open.region, Reason: open.reason, Revision: 1,
+		CreatedAt: now, UpdatedAt: now,
+	}
+	if err := insertTransferCase(ctx, tx, c); err != nil {
+		return TransferCase{}, err
+	}
+	if err := reserveTaxpayer(ctx, tx, c.Taxpayer, c.Reference, now); err != nil {
+		return TransferCase{}, fmt.Errorf("reserve taxpayer for transfer: %w", err)
+	}
+	action := ActionTransferCaseOpened
+	changed := []string{"state", "to_office", "trigger_source", "reservation"}
+	if open.trigger == TransferTriggerOfficerSegmentChange {
+		action = ActionTransferSegmentChanged
+		changed = append(changed, "from_segment", "to_segment")
+	}
+	reason := open.reason
+	if strings.TrimSpace(reason) == "" {
+		reason = open.trigger
+	}
+	if err := s.writeHistory(ctx, tx, c.Reference, c.Revision, action, actor.ID, c.FromOffice,
+		"", c.State, changed, reason, purposeTransfer, channelForActor(actor), requestID); err != nil {
+		return TransferCase{}, err
+	}
+	return c, nil
+}
+
+// ProcessPromotionRequests consumes queued automatic strategic-sector promotion
+// requests. Repeated delivery of the same deterministic request is idempotent:
+// exactly one pending case opens, routed to the configured large-taxpayer
+// office and segment while the current home office stays unchanged.
+func (s *Service) ProcessPromotionRequests(ctx context.Context, actor auth.Principal, requestID string) (PromotionProcessingResult, error) {
+	requests, err := outbound.ListByKind(ctx, s.store, outbound.KindSectorTransfer)
+	if err != nil {
+		return PromotionProcessingResult{}, err
+	}
+	result := PromotionProcessingResult{Opened: make([]TransferCase, 0)}
+	for _, req := range requests {
+		c, opened, err := s.consumePromotionRequest(ctx, actor, requestID, req)
+		if err != nil {
+			if errors.Is(err, ErrTaxpayerReserved) {
+				result.Skipped++
+				continue
+			}
+			return PromotionProcessingResult{}, err
+		}
+		if !opened {
+			result.Skipped++
+			continue
+		}
+		result.Opened = append(result.Opened, c)
+	}
+	return result, nil
+}
+
+func (s *Service) consumePromotionRequest(ctx context.Context, actor auth.Principal, requestID string,
+	req outbound.Request) (TransferCase, bool, error) {
+	now := s.clock.Now().UTC()
+	opened := false
+	var out TransferCase
+	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		existing, found, err := loadTransferCaseBySourceKey(ctx, tx, req.Key)
+		if err != nil {
+			return err
+		}
+		if found {
+			out = existing
+			return nil
+		}
+		taxpayer, found, err := loadTaxpayerByReference(ctx, tx, req.Taxpayer)
+		if err != nil {
+			return err
+		}
+		if !found {
+			taxpayer, found, err = loadTaxpayerByParty(ctx, tx, req.Party)
+			if err != nil {
+				return err
+			}
+		}
+		if !found {
+			return fmt.Errorf("promotion taxpayer %q not found", req.Taxpayer)
+		}
+		info, found, err := loadPartyByReference(ctx, tx, taxpayer.Party, false)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return fmt.Errorf("promotion party %q not found", taxpayer.Party)
+		}
+		toOffice := s.pack.LargeTaxpayerOfficeCode()
+		if !s.hasOffice(toOffice) {
+			return fmt.Errorf("large taxpayer office is not configured")
+		}
+		toSegment := s.pack.LargeTaxpayerSegmentCode()
+		fromSegment := currentSegment(ctx, tx, info.Reference)
+		if fromSegment == "" {
+			if seg, found, err := loadCurrentSegmentation(ctx, tx, info.Reference); err == nil && found {
+				fromSegment = seg.ServiceGroup
+			}
+		}
+		c, err := s.openTransferCaseTx(ctx, tx, actor, requestID, transferOpen{
+			taxpayer: taxpayer, party: info, fromOffice: info.Office, toOffice: toOffice,
+			fromSegment: fromSegment, toSegment: toSegment,
+			trigger: TransferTriggerStrategicSectorPromotion, state: TransferStatePending,
+			sourceKey: req.Key, reason: "strategic_sector_promotion",
+		}, now)
+		if err != nil {
+			return err
+		}
+		out = c
+		opened = true
+		return nil
+	})
+	if err != nil {
+		return TransferCase{}, false, err
+	}
+	return out, opened, nil
+}
+
+// ListTransferCases returns the pending cases for one taxpayer to scoped
+// owner or staff and reports any reservation holder.
+func (s *Service) ListTransferCases(ctx context.Context, actor auth.Principal, _ string, tin string) (TransferCaseView, error) {
+	if !s.pack.TINRule().ValidTIN(tin) {
+		return TransferCaseView{}, validationError(issueList{{
+			Pointer: tinPointer, Reason: reasonInvalidFormat, Detail: detailInvalidTIN,
+		}})
+	}
+	info, taxpayer, found, err := loadPartyByTIN(ctx, s.store, tin)
+	if err != nil {
+		return TransferCaseView{}, err
+	}
+	if !found {
+		return TransferCaseView{}, domain.ErrNotFound
+	}
+	if err := s.authorizeTransferRead(actor, info); err != nil {
+		return TransferCaseView{}, err
+	}
+	holder, _, err := taxpayerReservationHolder(ctx, s.store, taxpayer.Reference)
+	if err != nil {
+		return TransferCaseView{}, err
+	}
+	cases, err := listTransferCasesForTaxpayer(ctx, s.store, taxpayer.Reference)
+	if err != nil {
+		return TransferCaseView{}, err
+	}
+	return TransferCaseView{Taxpayer: taxpayer, HomeOffice: info.Office, ReservationHolder: holder, Cases: cases}, nil
+}
+
+func (s *Service) authorizeTransferRead(actor auth.Principal, info partyRecord) error {
+	if info.Owner != "" && actor.ID == domain.PrincipalID(info.Owner) {
+		return nil
+	}
+	if actor.HasAnyRole(auth.RoleMaker, auth.RoleChecker, auth.RoleAuditor) {
+		if s.officeMatches(actor, info.Office) {
+			return nil
+		}
+		return domain.ErrNotFound
+	}
+	return domain.ErrForbidden
+}
+
+// ListAllTransferCases returns every case in creation order for internal
+// inspection and tests.
+func (s *Service) ListAllTransferCases(ctx context.Context) ([]TransferCase, error) {
+	return listTransferCases(ctx, s.store)
+}
