@@ -571,11 +571,18 @@ func (s *Service) evaluateChecks(ctx context.Context, tx pgx.Tx, app Application
 	return s.verifyRevision(ctx, tx, app, req, result)
 }
 
-func showCandidates(actor auth.Principal, app Application) bool {
+// showCandidates limits possible-match comparisons, including field scores
+// shown side by side, to scoped reviewers (checkers and auditors) whose
+// assigned active office is in the pack and matches the application's serving
+// office. Applicants and makers never see them.
+func (s *Service) showCandidates(actor auth.Principal, app Application) bool {
 	if app.Owner != "" && actor.ID == domain.PrincipalID(app.Owner) {
 		return false
 	}
-	return actor.HasAnyRole(auth.RoleMaker, auth.RoleChecker, auth.RoleAuditor)
+	if !actor.HasAnyRole(auth.RoleChecker, auth.RoleAuditor) {
+		return false
+	}
+	return s.officeMatches(actor, app.Office)
 }
 
 func (s *Service) hydrate(ctx context.Context, actor auth.Principal, app *Application) error {
@@ -629,7 +636,7 @@ func (s *Service) hydrateBindings(ctx context.Context, actor auth.Principal, app
 		p.State = p.stateAt(s.clock.Now())
 		app.Pass = &p
 	}
-	if showCandidates(actor, *app) {
+	if s.showCandidates(actor, *app) {
 		candidates, err := s.duplicate.Candidates(ctx, app.Reference, app.Revision)
 		if err != nil {
 			return err

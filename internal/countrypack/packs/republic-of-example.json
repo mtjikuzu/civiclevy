@@ -177,7 +177,9 @@
     "weights": [ 9, 8, 7, 6, 5, 4, 3, 2 ]
   },
   "nameComparison": {
-    "minLengthForEdit": 5
+    "minLengthForEdit": 5,
+    "advisoryThreshold": 80,
+    "blockThreshold": 95
   },
   "pass": {
     "prefix": "TEMP",

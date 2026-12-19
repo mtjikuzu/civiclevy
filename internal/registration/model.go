@@ -728,6 +728,9 @@ func holdList(open, confirmed int, gate CheckResult) []string {
 
 func candidateCounts(candidates []duplicate.Candidate) (open, confirmed int) {
 	for _, candidate := range candidates {
+		if !candidate.Blocks() {
+			continue
+		}
 		switch candidate.Resolution {
 		case duplicate.ResolutionOpen:
 			open++

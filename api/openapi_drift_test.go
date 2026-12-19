@@ -319,6 +319,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"SegmentationRecord":               reflect.TypeOf(registration.SegmentationRecord{}),
 		"SegmentationView":                 reflect.TypeOf(registration.SegmentationView{}),
 		"Candidate":                        reflect.TypeOf(duplicate.Candidate{}),
+		"NameFieldScore":                   reflect.TypeOf(duplicate.NameFieldScore{}),
 		"TypeStatusRequest":                reflect.TypeOf(registration.TypeStatusRequest{}),
 		"SuspensionClearanceView":          reflect.TypeOf(registration.SuspensionClearanceView{}),
 		"SuspensionCaseCheck":              reflect.TypeOf(registration.SuspensionCaseCheck{}),
@@ -543,7 +544,10 @@ func assertEnumsAndErrorsMatchConstants(t *testing.T, spec map[string]any) {
 	assertEnum(t, spec, "SizeDecision", "size", segmentationSizes)
 	assertEnum(t, spec, "ServiceGroupDecision", "service_group", segmentationGroups)
 	assertEnum(t, spec, "Candidate", "criterion", []string{
-		duplicate.CriterionNameEqual, duplicate.CriterionNameSingleEdit, duplicate.CriterionPriorRejection,
+		duplicate.CriterionNameEqual, duplicate.CriterionNameSimilar, duplicate.CriterionPriorRejection,
+	})
+	assertEnum(t, spec, "Candidate", "match_band", []string{
+		duplicate.MatchBandBelowAdvisory, duplicate.MatchBandAdvisory, duplicate.MatchBandBlocking,
 	})
 	assertEnum(t, spec, "Candidate", "resolution", []string{
 		duplicate.ResolutionOpen, duplicate.ResolutionDistinct, duplicate.ResolutionConfirmed,

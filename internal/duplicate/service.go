@@ -519,8 +519,8 @@ func (s *Service) screenInTx(ctx context.Context, tx pgx.Tx, cmd ScreeningComman
 func (s *Service) buildCandidates(cmd ScreeningCommand, key Key, records []Reservation, office string, now time.Time) []Candidate {
 	candidates := make([]Candidate, 0)
 	for _, rec := range records {
-		criterion, reason, matched := s.candidateFor(key, cmd.Subject, rec)
-		if !matched {
+		match := s.candidateFor(key, cmd.Subject, rec)
+		if !match.Matched {
 			continue
 		}
 		candidates = append(candidates, Candidate{
@@ -529,9 +529,12 @@ func (s *Service) buildCandidates(cmd ScreeningCommand, key Key, records []Reser
 			CandidateReference:   rec.Reference,
 			CandidateKind:        rec.State,
 			CandidateApplication: rec.Application,
-			Criterion:            criterion,
-			Reason:               reason,
+			Criterion:            match.Criterion,
+			Reason:               match.Reason,
 			Corroboration:        corroboration(cmd.Subject, rec),
+			Score:                match.Score,
+			MatchBand:            match.Band,
+			FieldScores:          match.FieldScores,
 			Office:               office,
 			Resolution:           ResolutionOpen,
 			PackVersion:          s.pack.Edition,
@@ -577,6 +580,8 @@ func buildKeyCandidateList(cmd ScreeningCommand, matches []keyMatch, criterion, 
 			Criterion:            criterion,
 			Reason:               reason,
 			Corroboration:        []string{},
+			MatchBand:            MatchBandBlocking,
+			FieldScores:          []NameFieldScore{},
 			Office:               office,
 			Resolution:           ResolutionOpen,
 			PackVersion:          packVersion,
@@ -586,17 +591,23 @@ func buildKeyCandidateList(cmd ScreeningCommand, matches []keyMatch, criterion, 
 	return out
 }
 
-func (s *Service) candidateFor(key Key, subject Subject, rec Reservation) (string, string, bool) {
+func (s *Service) candidateFor(key Key, subject Subject, rec Reservation) NameMatchResult {
 	if rec.State == StateRejected {
 		if rec.Key != key {
-			return "", "", false
+			return NameMatchResult{}
 		}
-		return CriterionPriorRejection, "candidate was previously rejected for the same identity key", true
+		return NameMatchResult{
+			Criterion:   CriterionPriorRejection,
+			Reason:      "candidate was previously rejected for the same identity key",
+			Score:       100,
+			Band:        MatchBandBlocking,
+			FieldScores: []NameFieldScore{},
+			Matched:     true,
+		}
 	}
 	left := Names{OfficialName: subject.OfficialName, TradingName: subject.TradingName}
 	right := Names{OfficialName: rec.OfficialName, TradingName: rec.TradingName}
-	criterion, reason, matched := CompareNames(s.pack, left, right)
-	return criterion, reason, matched
+	return ScoreNames(s.pack, left, right)
 }
 
 // Candidates returns the persisted candidates for an application revision.
@@ -837,6 +848,9 @@ func summarizeApproval(screening Screening) ApprovalCheck {
 		NewCandidates: screening.NewCandidates,
 	}
 	for _, candidate := range screening.Candidates {
+		if !candidate.Blocks() {
+			continue
+		}
 		switch candidate.Resolution {
 		case ResolutionOpen:
 			check.Open++

@@ -29,6 +29,7 @@ func (p *Pack) validate(now time.Time) error {
 		p.checkFormats,
 		p.checkCustomsTraderCodes,
 		p.checkTIN,
+		p.checkNameComparison,
 		p.checkRanges,
 		p.checkThresholds,
 		p.checkProfileChangeTiers,
@@ -436,6 +437,24 @@ func validateTINConfig(cfg TIN) error {
 		}
 	default:
 		return invalid("tin.algorithm", "unknown check algorithm")
+	}
+	return nil
+}
+
+func (p *Pack) checkNameComparison() error {
+	if p.NameComparison.MinLengthForEdit <= 0 {
+		return invalid("nameComparison.minLengthForEdit", "impossible range")
+	}
+	advisory := p.NameComparison.AdvisoryThreshold
+	blocking := p.NameComparison.BlockThreshold
+	if advisory <= 0 || advisory > 100 {
+		return invalid("nameComparison.advisoryThreshold", "impossible range")
+	}
+	if blocking <= 0 || blocking > 100 {
+		return invalid("nameComparison.blockThreshold", "impossible range")
+	}
+	if advisory >= blocking {
+		return invalid("nameComparison", "unordered thresholds")
 	}
 	return nil
 }
