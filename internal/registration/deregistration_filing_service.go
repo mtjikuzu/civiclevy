@@ -42,16 +42,29 @@ func (s *Service) queueDeregistrationFinalPeriodTx(ctx context.Context, tx pgx.T
 	if err != nil {
 		return err
 	}
+	openingDay := deregistrationCaseOpeningDay(statusReq, now, effectiveDate)
+	tin, err := s.deregistrationFilingTaxpayerTIN(ctx, tx, statusReq.Taxpayer)
+	if err != nil {
+		return err
+	}
+	dueIntervalDays := s.deregistrationDueIntervalDays()
 	targets := make([]FilingPeriodTarget, 0, len(registrations))
 	for _, reg := range registrations {
-		if reg.State != TypeRegistrationStateActive || reg.Frequency == "" {
+		if (reg.State != TypeRegistrationStateActive && reg.State != TypeRegistrationStateSuspended) ||
+			reg.Frequency == "" {
 			continue
 		}
 		target, buildErr := buildFilingPeriodTarget(reg, effectiveDate, reg.Frequency,
-			s.deregistrationDueIntervalDays())
+			dueIntervalDays, openingDay)
 		if buildErr != nil {
 			return buildErr
 		}
+		missing, missingErr := s.missingDeregistrationReturns(ctx, statusReq, tin, reg,
+			effectiveDate, openingDay, dueIntervalDays)
+		if missingErr != nil {
+			return missingErr
+		}
+		target.MissingReturns = missing
 		targets = append(targets, target)
 	}
 	if len(targets) == 0 {
@@ -65,11 +78,97 @@ func (s *Service) queueDeregistrationFinalPeriodTx(ctx context.Context, tx pgx.T
 		CaseReference:   statusReq.Reference,
 		Taxpayer:        statusReq.Taxpayer,
 		EffectiveDate:   effectiveDate,
-		DueIntervalDays: s.deregistrationDueIntervalDays(),
+		DueIntervalDays: dueIntervalDays,
 		Instruction:     FilingInstructionTruncate,
 		Targets:         targets,
 		CreatedAt:       now.UTC(),
 	})
+}
+
+// deregistrationFilingTaxpayerTIN resolves the TIN used by Filing queries for
+// the case taxpayer. Missing taxpayer rows leave the TIN empty so the local
+// Filing simulation still receives the taxpayer reference.
+func (s *Service) deregistrationFilingTaxpayerTIN(ctx context.Context, tx pgx.Tx,
+	taxpayerRef string) (string, error) {
+	if s.filing == nil {
+		return "", nil
+	}
+	taxpayer, found, err := loadTaxpayerByReference(ctx, tx, taxpayerRef)
+	if err != nil {
+		return "", err
+	}
+	if !found {
+		return "", nil
+	}
+	return taxpayer.TIN, nil
+}
+
+// missingDeregistrationReturns compares the Filing snapshot of existing
+// returns with every monthly period through cessation and requests each
+// missing return once using the shared deregistration due deadline.
+func (s *Service) missingDeregistrationReturns(ctx context.Context,
+	statusReq TaxpayerStatusRequest, tin string, reg TypeRegistration,
+	effectiveDate, openingDay string, dueIntervalDays int) ([]FilingReturn, error) {
+	expected, err := monthlyFilingReturns(reg, effectiveDate, reg.Frequency, dueIntervalDays, openingDay)
+	if err != nil {
+		return nil, err
+	}
+	if len(expected) == 0 {
+		return []FilingReturn{}, nil
+	}
+	through := expected[0].DueDate
+	snapshot, err := s.deregistrationFilingSnapshot(ctx, statusReq.Taxpayer, tin, reg.Type, through)
+	if err != nil {
+		return nil, err
+	}
+	missing := make([]FilingReturn, 0, len(expected))
+	for _, item := range expected {
+		if !deregistrationReturnExists(item, snapshot) {
+			missing = append(missing, item)
+		}
+	}
+	if len(missing) > 0 {
+		if err := s.prepareDeregistrationReturns(ctx, statusReq.Taxpayer, tin, reg.Type,
+			through, through, effectiveDate); err != nil {
+			return nil, err
+		}
+	}
+	return missing, nil
+}
+
+// deregistrationFilingSnapshot reads the current unfiled returns through the
+// shared deadline and, when the local simulation is in use, already-filed
+// returns so an existing filing is never requested again.
+func (s *Service) deregistrationFilingSnapshot(ctx context.Context,
+	taxpayer, tin, taxType, through string) ([]OutstandingReturn, error) {
+	if s.filing == nil {
+		return nil, nil
+	}
+	outstanding, err := s.loadOutstandingReturns(ctx, taxpayer, tin, taxType, through)
+	if err != nil {
+		return nil, err
+	}
+	if filed, ok := s.filing.(interface {
+		FiledReturns(string, string) []OutstandingReturn
+	}); ok {
+		outstanding = append(outstanding, filed.FiledReturns(taxpayer, taxType)...)
+	}
+	return outstanding, nil
+}
+
+func deregistrationReturnExists(expected FilingReturn, snapshot []OutstandingReturn) bool {
+	for _, item := range snapshot {
+		if expected.Obligation != "" && item.Obligation != "" {
+			if expected.Obligation == item.Obligation {
+				return true
+			}
+			continue
+		}
+		if expected.PeriodStart == item.PeriodStart && expected.PeriodEnd == item.PeriodEnd {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Service) deregistrationFilingRegistrations(ctx context.Context, tx pgx.Tx,

@@ -1,0 +1,258 @@
+package registration
+
+import (
+	"net/http"
+	"testing"
+	"time"
+)
+
+type e4hFixture struct {
+	s        *testServer
+	app      Application
+	vat      TypeRegistration
+	filing   *LocalSuspensionFilingAdapter
+	sim      *LocalFilingSimulation
+	open     *LocalOpenCasesAdapter
+	balances *LocalBalanceAdapter
+	clock    *mutableClock
+}
+
+func newE4hFixture(t *testing.T, number, given, family, activationDay string) *e4hFixture {
+	t.Helper()
+	activation, err := time.Parse("2006-01-02", activationDay)
+	if err != nil {
+		t.Fatalf("parse activation day %q: %v", activationDay, err)
+	}
+	open := NewLocalOpenCasesAdapter()
+	balances := NewLocalBalanceAdapter()
+	filing := NewLocalSuspensionFilingAdapter()
+	sim := NewLocalFilingSimulation()
+	s := newTestServerWith(t,
+		WithOpenCasesPort(open), WithBalancePort(balances),
+		WithSuspensionFilingPort(filing), WithFilingSimulation(sim))
+	clk := useMutableClock(t, s)
+	clk.Set(activation.Add(9 * time.Hour))
+	app := approveBusiness(t, s, number, given, family, "500000.00", []any{})
+	batch := createLaterTypeBatch(t, s, tokenOwner, app.Taxpayer.TIN,
+		map[string]any{"type": "vat", "requested_start": activationDay})
+	if len(batch.Registrations) != 1 {
+		t.Fatalf("VAT registration batch = %+v, want one registration", batch.Registrations)
+	}
+	approve := s.request(t, tokenCheckerA, http.MethodPost,
+		typeActionPath(app.Taxpayer.TIN, batch.Registrations[0].Reference, "approve"),
+		approveBody(t, 1), "")
+	assertStatus(t, approve, http.StatusOK)
+	vat := decodeTypeRegistration(t, approve)
+	if vat.State != TypeRegistrationStateActive || vat.FirstPeriodStart != activationDay {
+		t.Fatalf("activated VAT registration = %+v", vat)
+	}
+	return &e4hFixture{
+		s: s, app: app, vat: vat, filing: filing, sim: sim,
+		open: open, balances: balances, clock: clk,
+	}
+}
+
+func e4hProposeClose(t *testing.T, fx *e4hFixture, reference, eventDate string) TypeStatusRequest {
+	t.Helper()
+	extra := map[string]any{
+		"supporting_reference": reference,
+		"event_date":           eventDate,
+		"verification":         documentaryClosureVerification(reference, eventDate),
+	}
+	propose := fx.s.request(t, tokenMakerA, http.MethodPost,
+		typeStatusRequestsPath(fx.app.Taxpayer.TIN, fx.vat.Reference),
+		proposeStatusBody(t, 1, TypeStatusProposalClose, "type cessation", extra), "")
+	assertStatus(t, propose, http.StatusOK)
+	return decodeTypeStatusRequest(t, propose)
+}
+
+func TestE4hCase1GivenVATEnding18JuneAndCaseOpened20JuneThenDue30JuneAndJulyCancelled(t *testing.T) {
+	t.Parallel()
+	fx := newE4hFixture(t, "000000971", "Lena", "Linden", "2026-06-01")
+	fx.clock.Set(time.Date(2026, 6, 20, 12, 0, 0, 0, time.UTC))
+
+	statusReq := e4hProposeClose(t, fx, "CESS-E4H-1", "2026-06-18")
+	if statusReq.CreatedAt.UTC().Format("2006-01-02") != "2026-06-20" {
+		t.Fatalf("case opening day = %s, want 2026-06-20", statusReq.CreatedAt.UTC().Format("2006-01-02"))
+	}
+	instructions := fx.filing.FinalPeriodInstructions()
+	if len(instructions) != 1 || len(instructions[0].Targets) != 1 {
+		t.Fatalf("final-period instructions = %+v, want one VAT target", instructions)
+	}
+	target := instructions[0].Targets[0]
+	if target.FinalPeriodStart != "2026-06-01" || target.FinalPeriodEnd != "2026-06-18" ||
+		target.DueDate != "2026-06-30" || target.CancelledFrom != "2026-07-01" {
+		t.Fatalf("final-period target = %+v, want June clipped at cessation, due 30 June, July cancelled", target)
+	}
+	if len(target.MissingReturns) != 1 {
+		t.Fatalf("missing returns = %+v, want only the final June return", target.MissingReturns)
+	}
+	final := target.MissingReturns[0]
+	if final.Obligation != "vat-2026-06" || final.PeriodStart != "2026-06-01" ||
+		final.PeriodEnd != "2026-06-18" || final.DueDate != "2026-06-30" {
+		t.Fatalf("missing final return = %+v, want clipped June due 30 June", final)
+	}
+}
+
+func TestE4hCase2GivenMissingMayAndExistingFinalJuneWhenClearanceOpensThenOnlyMayRequestedOnceDue28June(t *testing.T) {
+	t.Parallel()
+	fx := newE4hFixture(t, "000000972", "Mila", "Maple", "2026-05-01")
+	fx.clock.Set(time.Date(2026, 6, 18, 12, 0, 0, 0, time.UTC))
+	fx.sim.SeedMissingReturn(fx.app.TaxpayerRef, "vat", OutstandingReturn{
+		Obligation: "vat-2026-05", PeriodStart: "2026-05-01", PeriodEnd: "2026-05-31",
+		DueDate: "2026-06-20",
+	})
+	fx.sim.SeedReturn(fx.app.TaxpayerRef, "vat", OutstandingReturn{
+		Obligation: "vat-2026-06", PeriodStart: "2026-06-01", PeriodEnd: "2026-06-18",
+		DueDate: "2026-06-28",
+	})
+	fx.sim.SeedMissingReturn(fx.app.TaxpayerRef, "vat", OutstandingReturn{
+		Obligation: "vat-2026-07", PeriodStart: "2026-07-01", PeriodEnd: "2026-07-31",
+		DueDate: "2026-06-28",
+	})
+
+	statusReq := e4hProposeClose(t, fx, "CESS-E4H-2", "2026-06-18")
+	clearance, err := fx.s.svc.GetDeregistrationClearance(t.Context(), statusReq.Reference)
+	if err != nil {
+		t.Fatalf("get clearance after opening: %v", err)
+	}
+	if clearance.CaseReference != statusReq.Reference {
+		t.Fatalf("clearance case = %+v, want %s", clearance, statusReq.Reference)
+	}
+	instructions := fx.filing.FinalPeriodInstructions()
+	if len(instructions) != 1 || len(instructions[0].Targets) != 1 {
+		t.Fatalf("final-period instructions = %+v, want one VAT target", instructions)
+	}
+	target := instructions[0].Targets[0]
+	if target.FinalPeriodStart != "2026-06-01" || target.FinalPeriodEnd != "2026-06-18" ||
+		target.DueDate != "2026-06-28" || target.CancelledFrom != "2026-07-01" {
+		t.Fatalf("final-period target = %+v, want June due 28 June", target)
+	}
+	if len(target.MissingReturns) != 1 {
+		t.Fatalf("missing returns = %+v, want only the missing May return", target.MissingReturns)
+	}
+	missing := target.MissingReturns[0]
+	if missing.Obligation != "vat-2026-05" || missing.PeriodStart != "2026-05-01" ||
+		missing.PeriodEnd != "2026-05-31" || missing.DueDate != "2026-06-28" {
+		t.Fatalf("missing intervening return = %+v, want May requested due 28 June", missing)
+	}
+	prepared := fx.sim.PreparedReturns()
+	if len(prepared) != 1 || prepared[0].Obligation != "vat-2026-05" ||
+		prepared[0].PeriodEnd != "2026-05-31" || prepared[0].DueDate != "2026-06-28" {
+		t.Fatalf("prepared returns = %+v, want only the missing May return once due 28 June", prepared)
+	}
+	for _, item := range prepared {
+		if item.Obligation == "vat-2026-06" {
+			t.Fatalf("existing final June return was regenerated: %+v", item)
+		}
+	}
+
+	approve := fx.s.request(t, tokenCheckerA, http.MethodPost,
+		typeStatusDecisionPath(fx.app.Taxpayer.TIN, fx.vat.Reference, statusReq.Reference, "approve"),
+		actionBody(t, 1, "closure review after missing return request"), "")
+	assertStatus(t, approve, http.StatusOK)
+	if got := len(fx.sim.PreparedReturns()); got != 1 {
+		t.Fatalf("prepared returns after approval replay = %d, want 1", got)
+	}
+	if got := scalarInt(t, fx.s.store,
+		`SELECT count(*) FROM deregistration_filing_instruction
+		 WHERE case_ref = $1 AND instruction = 'truncate'`, statusReq.Reference); got != 1 {
+		t.Fatalf("persisted truncate instructions = %d, want 1", got)
+	}
+}
+
+func TestE4hSuspendedTypeOutstandingObligationsIncludedInMissingInterveningPeriods(t *testing.T) {
+	t.Parallel()
+	fx := newE4hFixture(t, "000000973", "Nico", "Nettle", "2026-05-01")
+	fx.clock.Set(time.Date(2026, 6, 18, 12, 0, 0, 0, time.UTC))
+	if _, err := fx.s.store.Exec(t.Context(),
+		`UPDATE type_registration SET state = 'suspended' WHERE reference = $1`, fx.vat.Reference); err != nil {
+		t.Fatalf("suspend VAT registration: %v", err)
+	}
+	fx.sim.SeedMissingReturn(fx.app.TaxpayerRef, "vat", OutstandingReturn{
+		Obligation: "vat-2026-05", PeriodStart: "2026-05-01", PeriodEnd: "2026-05-31",
+		DueDate: "2026-06-20",
+	})
+	fx.sim.SeedReturn(fx.app.TaxpayerRef, "vat", OutstandingReturn{
+		Obligation: "vat-2026-06", PeriodStart: "2026-06-01", PeriodEnd: "2026-06-18",
+		DueDate: "2026-06-28",
+	})
+
+	statusReq := e4hProposeClose(t, fx, "CESS-E4H-3", "2026-06-18")
+	instructions := fx.filing.FinalPeriodInstructions()
+	if len(instructions) != 1 || len(instructions[0].Targets) != 1 {
+		t.Fatalf("suspended type instructions = %+v, want one VAT target", instructions)
+	}
+	target := instructions[0].Targets[0]
+	if target.Registration != fx.vat.Reference || target.TaxType != "vat" {
+		t.Fatalf("suspended type target = %+v, want VAT registration", target)
+	}
+	if len(target.MissingReturns) != 1 || target.MissingReturns[0].Obligation != "vat-2026-05" ||
+		target.MissingReturns[0].DueDate != "2026-06-28" {
+		t.Fatalf("suspended type missing returns = %+v, want missing May due 28 June", target.MissingReturns)
+	}
+	prepared := fx.sim.PreparedReturns()
+	if len(prepared) != 1 || prepared[0].Obligation != "vat-2026-05" {
+		t.Fatalf("suspended type prepared returns = %+v, want only missing May once", prepared)
+	}
+	if statusReq.Registration != fx.vat.Reference {
+		t.Fatalf("suspended closure case registration = %q, want %q", statusReq.Registration, fx.vat.Reference)
+	}
+}
+
+func TestE4hPeriodEnumerationAndDueDateEdges(t *testing.T) {
+	t.Parallel()
+	base := TypeRegistration{
+		Reference: "typereg-e4h", Type: "vat", State: TypeRegistrationStateSuspended,
+		Frequency: "monthly", FirstPeriodStart: "2026-05-15",
+	}
+	if _, err := buildFilingPeriodTarget(base, "2026-06-18", "monthly", 10, "bad-day"); err == nil {
+		t.Fatal("invalid case opening day = nil error, want error")
+	}
+	periods, err := monthlyFilingReturns(base, "2026-06-18", "monthly", 10, "2026-06-20")
+	if err != nil {
+		t.Fatalf("monthly filing returns: %v", err)
+	}
+	if len(periods) != 2 ||
+		periods[0].Obligation != "vat-2026-05" || periods[0].PeriodStart != "2026-05-15" ||
+		periods[0].PeriodEnd != "2026-05-31" || periods[0].DueDate != "2026-06-30" ||
+		periods[1].Obligation != "vat-2026-06" || periods[1].PeriodStart != "2026-06-01" ||
+		periods[1].PeriodEnd != "2026-06-18" || periods[1].DueDate != "2026-06-30" {
+		t.Fatalf("monthly filing periods = %+v", periods)
+	}
+	if _, err := monthlyFilingReturns(base, "2026-06-18", "quarterly", 10, "2026-06-20"); err == nil {
+		t.Fatal("unsupported filing frequency = nil error, want error")
+	}
+	if !deregistrationReturnExists(FilingReturn{Obligation: "vat-2026-05"},
+		[]OutstandingReturn{{Obligation: "vat-2026-05"}}) {
+		t.Fatal("matching obligation should count as existing return")
+	}
+	if !deregistrationReturnExists(
+		FilingReturn{Obligation: "vat-2026-05", PeriodStart: "2026-05-01", PeriodEnd: "2026-05-31"},
+		[]OutstandingReturn{{PeriodStart: "2026-05-01", PeriodEnd: "2026-05-31"}}) {
+		t.Fatal("matching period without obligation should count as existing return")
+	}
+	if deregistrationReturnExists(FilingReturn{Obligation: "vat-2026-07"},
+		[]OutstandingReturn{{Obligation: "vat-2026-06"}}) {
+		t.Fatal("different obligation counted as existing return")
+	}
+	sim := NewLocalFilingSimulation()
+	if _, err := sim.PrepareReturns(t.Context(), FilingQuery{
+		Through: "2026-06-28", DueDate: "bad-day",
+	}); err == nil {
+		t.Fatal("invalid filing due date = nil error, want error")
+	}
+	if _, err := sim.PrepareReturns(t.Context(), FilingQuery{
+		Through: "2026-06-28", PeriodThrough: "bad-day",
+	}); err == nil {
+		t.Fatal("invalid filing period through date = nil error, want error")
+	}
+	if err := (&Service{}).prepareDeregistrationReturns(t.Context(), "tax", "tin", "vat",
+		"2026-06-28", "2026-06-28", "2026-06-18"); err != nil {
+		t.Fatalf("nil filing deregistration preparation error = %v, want nil", err)
+	}
+	var nilSvc Service
+	if _, err := nilSvc.deregistrationFilingSnapshot(t.Context(), "tax", "tin", "vat", "2026-06-28"); err != nil {
+		t.Fatalf("nil filing snapshot error = %v, want nil", err)
+	}
+}

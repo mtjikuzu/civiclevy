@@ -100,10 +100,25 @@ func monthlyPeriodBounds(effectiveDate string) (periodStart, nextPeriodStart str
 	return start.Format("2006-01-02"), next.Format("2006-01-02"), nil
 }
 
-// buildFilingPeriodTarget truncates the active monthly period to effectiveDate
-// and computes the final return due date from the pack due interval.
+// deregistrationCaseOpeningDay returns the calendar day the deregistration
+// case was opened. The final return and every missing intervening return
+// request share this due date base instead of the cessation event date.
+func deregistrationCaseOpeningDay(statusReq TaxpayerStatusRequest, now time.Time,
+	effectiveDate string) string {
+	if !statusReq.CreatedAt.IsZero() {
+		return statusReq.CreatedAt.UTC().Format("2006-01-02")
+	}
+	if !now.IsZero() {
+		return now.UTC().Format("2006-01-02")
+	}
+	return effectiveDate
+}
+
+// buildFilingPeriodTarget truncates the active monthly period at cessation and
+// computes the due date from the case opening day plus the pack due interval.
+// When no opening day is supplied the effective date is the legacy fallback.
 func buildFilingPeriodTarget(reg TypeRegistration, effectiveDate, frequency string,
-	dueIntervalDays int) (FilingPeriodTarget, error) {
+	dueIntervalDays int, openingDay ...string) (FilingPeriodTarget, error) {
 	if frequency != countrypack.FrequencyMonthly {
 		return FilingPeriodTarget{}, fmt.Errorf("unsupported filing frequency %q", frequency)
 	}
@@ -112,6 +127,13 @@ func buildFilingPeriodTarget(reg TypeRegistration, effectiveDate, frequency stri
 	}
 	if dueIntervalDays <= 0 {
 		return FilingPeriodTarget{}, fmt.Errorf("invalid due interval %d", dueIntervalDays)
+	}
+	dueBase := effectiveDate
+	if len(openingDay) > 0 && openingDay[0] != "" {
+		if !validDay(openingDay[0]) {
+			return FilingPeriodTarget{}, fmt.Errorf("invalid case opening date %q", openingDay[0])
+		}
+		dueBase = openingDay[0]
 	}
 	periodStart, cancelledFrom, err := monthlyPeriodBounds(effectiveDate)
 	if err != nil {
@@ -125,7 +147,7 @@ func buildFilingPeriodTarget(reg TypeRegistration, effectiveDate, frequency stri
 			periodStart = reg.FirstPeriodStart
 		}
 	}
-	dueDate, err := addCalendarDays(effectiveDate, dueIntervalDays)
+	dueDate, err := addCalendarDays(dueBase, dueIntervalDays)
 	if err != nil {
 		return FilingPeriodTarget{}, err
 	}
@@ -146,4 +168,51 @@ func buildFilingPeriodTarget(reg TypeRegistration, effectiveDate, frequency stri
 			DueDate:     dueDate,
 		}},
 	}, nil
+}
+
+// monthlyFilingReturns enumerates every monthly return period from the
+// registration's first period through cessation, clipping the final period at
+// effectiveDate. Every request shares the final return due date based on the
+// case opening day plus the configured calendar interval.
+func monthlyFilingReturns(reg TypeRegistration, effectiveDate, frequency string,
+	dueIntervalDays int, openingDay string) ([]FilingReturn, error) {
+	target, err := buildFilingPeriodTarget(reg, effectiveDate, frequency, dueIntervalDays, openingDay)
+	if err != nil {
+		return nil, err
+	}
+	anchor := target.FinalPeriodStart
+	if reg.FirstPeriodStart != "" && reg.FirstPeriodStart < anchor {
+		anchor = reg.FirstPeriodStart
+	}
+	startParsed, err := parseDay(anchor)
+	if err != nil {
+		return nil, err
+	}
+	endParsed, err := parseDay(effectiveDate)
+	if err != nil {
+		return nil, err
+	}
+	firstMonth := time.Date(startParsed.Year(), startParsed.Month(), 1, 0, 0, 0, 0, time.UTC)
+	endMonth := time.Date(endParsed.Year(), endParsed.Month(), 1, 0, 0, 0, 0, time.UTC)
+	returns := make([]FilingReturn, 0)
+	for month := firstMonth; !month.After(endMonth); month = month.AddDate(0, 1, 0) {
+		periodStart := month
+		if month.Equal(firstMonth) && startParsed.After(periodStart) {
+			periodStart = startParsed
+		}
+		periodEnd := month.AddDate(0, 1, -1)
+		if month.Equal(endMonth) {
+			periodEnd = endParsed
+		}
+		if periodStart.After(periodEnd) {
+			continue
+		}
+		returns = append(returns, FilingReturn{
+			Obligation:  reg.Type + "-" + month.Format("2006-01"),
+			PeriodStart: periodStart.Format("2006-01-02"),
+			PeriodEnd:   periodEnd.Format("2006-01-02"),
+			DueDate:     target.DueDate,
+		})
+	}
+	return returns, nil
 }
