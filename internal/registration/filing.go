@@ -19,12 +19,16 @@ type OutstandingReturn struct {
 }
 
 // FilingQuery asks the Filing simulation for returns due on or before Through
-// for one taxpayer and tax type.
+// for one taxpayer and tax type. DueDate optionally rebases newly prepared
+// returns onto a case deadline and PeriodThrough excludes later periods from
+// preparation.
 type FilingQuery struct {
-	Taxpayer string
-	TIN      string
-	TaxType  string
-	Through  string
+	Taxpayer      string
+	TIN           string
+	TaxType       string
+	Through       string
+	DueDate       string
+	PeriodThrough string
 }
 
 // FilingSimulation is the Filing port used by suspension requests. Preparing
@@ -95,13 +99,26 @@ func (f *LocalFilingSimulation) SeedMissingReturn(taxpayer, taxType string, item
 	f.missing[key] = append(f.missing[key], item)
 }
 
+func validatePrepareFilingQuery(query FilingQuery) error {
+	if !validDay(query.Through) {
+		return fmt.Errorf("filing query through date %q is invalid", query.Through)
+	}
+	if query.DueDate != "" && !validDay(query.DueDate) {
+		return fmt.Errorf("filing query due date %q is invalid", query.DueDate)
+	}
+	if query.PeriodThrough != "" && !validDay(query.PeriodThrough) {
+		return fmt.Errorf("filing query period through date %q is invalid", query.PeriodThrough)
+	}
+	return nil
+}
+
 // PrepareReturns creates one pre-populated unfiled return for each missing
 // obligation due on or before the query's inclusive through date. Existing or
 // already-prepared returns are never prepared again, and prepared returns stay
 // unfiled.
 func (f *LocalFilingSimulation) PrepareReturns(_ context.Context, query FilingQuery) ([]OutstandingReturn, error) {
-	if !validDay(query.Through) {
-		return nil, fmt.Errorf("filing query through date %q is invalid", query.Through)
+	if err := validatePrepareFilingQuery(query); err != nil {
+		return nil, err
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -124,8 +141,16 @@ func (f *LocalFilingSimulation) PrepareReturns(_ context.Context, query FilingQu
 			remaining = append(remaining, item)
 			continue
 		}
+		if query.PeriodThrough != "" &&
+			(item.PeriodEnd == "" || item.PeriodEnd > query.PeriodThrough) {
+			remaining = append(remaining, item)
+			continue
+		}
 		if simulatedReturnExists(f.returns[key], item) {
 			continue
+		}
+		if query.DueDate != "" {
+			item.DueDate = query.DueDate
 		}
 		f.returns[key] = append(f.returns[key], simulatedReturn{OutstandingReturn: item})
 		f.prepared = append(f.prepared, item)
@@ -268,6 +293,18 @@ func (s *Service) prepareMissingReturns(ctx context.Context, taxpayer, tin, taxT
 	}
 	_, err := s.filing.PrepareReturns(ctx, FilingQuery{
 		Taxpayer: taxpayer, TIN: tin, TaxType: taxType, Through: through,
+	})
+	return err
+}
+
+func (s *Service) prepareDeregistrationReturns(ctx context.Context, taxpayer, tin, taxType,
+	through, dueDate, periodThrough string) error {
+	if s.filing == nil {
+		return nil
+	}
+	_, err := s.filing.PrepareReturns(ctx, FilingQuery{
+		Taxpayer: taxpayer, TIN: tin, TaxType: taxType, Through: through,
+		DueDate: dueDate, PeriodThrough: periodThrough,
 	})
 	return err
 }
