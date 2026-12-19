@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/outbox"
 )
 
 // Deregistration clearance lifecycle states and refund request states.
@@ -159,6 +160,27 @@ func deregistrationBlockingReasons(gates []DeregistrationGate) []string {
 
 func deregistrationRefundReference(caseReference, taxType string) string {
 	return caseReference + "-refund-" + taxType
+}
+
+// RefundClearanceRetryKey returns the retry-key component of one refund
+// clearance subject (the tax type inside the clearance case).
+func RefundClearanceRetryKey(taxType string) string {
+	return "deregistration_refund:" + taxType
+}
+
+// RefundClearanceIdempotencyKey derives the stable idempotency key for the
+// registry.tpn.refund_clearance task of one clearance subject identified by its
+// case reference and tax type. Re-runs and retries reuse this exact key.
+func RefundClearanceIdempotencyKey(caseReference, taxType string) string {
+	return SuspensionTaskIdempotencyKey(caseReference, RefundClearanceRetryKey(taxType),
+		DeregistrationTaskDestinationAccounting, DeregistrationTaskActionRefund)
+}
+
+// DeregistrationReturnOwnerNoticeEventID derives the stable event id for the
+// owner notice of one outstanding return obligation on a clearance case.
+func DeregistrationReturnOwnerNoticeEventID(caseReference, obligation string) string {
+	return outbox.OwnerNoticeEventIDFor(caseReference,
+		outbox.ActionDeregistrationReturnNotice, obligation)
 }
 
 func normalizeDeregistrationOpenCaseKind(raw, reference string) string {

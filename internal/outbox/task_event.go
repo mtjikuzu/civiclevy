@@ -21,6 +21,9 @@ const (
 	ActionTaskRouted = "task_routed"
 	// TaskEventType is the CloudEvents type of a clearance task event.
 	TaskEventType = "io.civiclevy.clearance.task"
+	// RefundClearanceEventType is the CloudEvents type of the Accounting
+	// refund clearance task event emitted by a credit balance gate.
+	RefundClearanceEventType = "registry.tpn.refund_clearance"
 
 	// Task destinations are the closed set of local consumer destinations.
 	TaskDestinationFiling      = "filing"
@@ -62,17 +65,19 @@ func IsTaskDestination(destination string) bool {
 // set SchemaVersion, TaskID, Destination, IdempotencyKey, OrderingKey, Payload
 // and Time.
 type TaskEvent struct {
-	EventID        string
-	EventType      string
-	Subject        string
-	Sequence       int
-	SchemaVersion  int
-	TaskID         int64
-	Destination    string
-	IdempotencyKey string
-	OrderingKey    string
-	Payload        TaskPayload
-	Time           time.Time
+	EventID              string
+	EventType            string
+	Subject              string
+	Sequence             int
+	SchemaVersion        int
+	TaskID               int64
+	Destination          string
+	IdempotencyKey       string
+	OrderingKey          string
+	Payload              TaskPayload
+	CorrelationReference string
+	BasisReference       string
+	Time                 time.Time
 }
 
 // TaskEventID derives the stable event id and deduplication key for one task
@@ -103,6 +108,10 @@ func AppendTaskEvent(ctx context.Context, db store.DBTX, e TaskEvent) (Event, er
 	if err != nil {
 		return Event{}, err
 	}
+	eventType, err := taskEventTypeOrDefault(e.EventType)
+	if err != nil {
+		return Event{}, err
+	}
 	deadline := payload.Deadline.UTC()
 	sequence, err := nextSequence(ctx, db, e.OrderingKey, 1)
 	if err != nil {
@@ -112,29 +121,31 @@ func AppendTaskEvent(ctx context.Context, db store.DBTX, e TaskEvent) (Event, er
 		SpecVersion: SpecVersion,
 		ID:          TaskEventID(e.IdempotencyKey),
 		Source:      Source,
-		Type:        TaskEventType,
+		Type:        eventType,
 		Subject:     e.OrderingKey,
 		Time:        e.Time.UTC(),
 		Sequence:    sequence,
 		Data: TransitionData{
-			Target:         payload.CaseReference,
-			TargetKind:     "clearance-task",
-			Revision:       1,
-			Action:         ActionTaskRouted,
-			PreviousState:  pendingState,
-			NextState:      "routed",
-			ChangedFields:  []string{"task_routed"},
-			Purpose:        "clearance_task",
-			SchemaVersion:  e.SchemaVersion,
-			TaskID:         e.TaskID,
-			IdempotencyKey: e.IdempotencyKey,
-			OrderingKey:    e.OrderingKey,
-			CaseReference:  payload.CaseReference,
-			Destination:    e.Destination,
-			TaskAction:     payload.Action,
-			TaskNoticeID:   e.TaskID,
-			TaskDeadline:   &deadline,
-			TaskPayload:    &payload,
+			Target:               payload.CaseReference,
+			TargetKind:           "clearance-task",
+			Revision:             1,
+			Action:               ActionTaskRouted,
+			PreviousState:        pendingState,
+			NextState:            "routed",
+			ChangedFields:        []string{"task_routed"},
+			Purpose:              "clearance_task",
+			BasisReference:       e.BasisReference,
+			CorrelationReference: e.CorrelationReference,
+			SchemaVersion:        e.SchemaVersion,
+			TaskID:               e.TaskID,
+			IdempotencyKey:       e.IdempotencyKey,
+			OrderingKey:          e.OrderingKey,
+			CaseReference:        payload.CaseReference,
+			Destination:          e.Destination,
+			TaskAction:           payload.Action,
+			TaskNoticeID:         e.TaskID,
+			TaskDeadline:         &deadline,
+			TaskPayload:          &payload,
 		},
 	}
 	if err := writeEvent(ctx, db, event, 1, true); err != nil {
@@ -181,17 +192,19 @@ func ReadTaskEvent(event Event) (TaskEvent, error) {
 		return TaskEvent{}, err
 	}
 	return TaskEvent{
-		EventID:        event.ID,
-		EventType:      event.Type,
-		Subject:        event.Subject,
-		Sequence:       event.Sequence,
-		SchemaVersion:  event.Data.SchemaVersion,
-		TaskID:         event.Data.TaskID,
-		Destination:    event.Data.Destination,
-		IdempotencyKey: event.Data.IdempotencyKey,
-		OrderingKey:    event.Data.OrderingKey,
-		Payload:        payload,
-		Time:           event.Time,
+		EventID:              event.ID,
+		EventType:            event.Type,
+		Subject:              event.Subject,
+		Sequence:             event.Sequence,
+		SchemaVersion:        event.Data.SchemaVersion,
+		TaskID:               event.Data.TaskID,
+		Destination:          event.Data.Destination,
+		IdempotencyKey:       event.Data.IdempotencyKey,
+		OrderingKey:          event.Data.OrderingKey,
+		Payload:              payload,
+		CorrelationReference: event.Data.CorrelationReference,
+		BasisReference:       event.Data.BasisReference,
+		Time:                 event.Time,
 	}, nil
 }
 
@@ -218,12 +231,14 @@ func DecodeTaskEventPayload(data []byte) (TaskEvent, error) {
 		return TaskEvent{}, err
 	}
 	return TaskEvent{
-		SchemaVersion:  payload.SchemaVersion,
-		TaskID:         payload.TaskID,
-		Destination:    payload.Destination,
-		IdempotencyKey: payload.IdempotencyKey,
-		OrderingKey:    payload.OrderingKey,
-		Payload:        taskPayload,
+		SchemaVersion:        payload.SchemaVersion,
+		TaskID:               payload.TaskID,
+		Destination:          payload.Destination,
+		IdempotencyKey:       payload.IdempotencyKey,
+		OrderingKey:          payload.OrderingKey,
+		Payload:              taskPayload,
+		CorrelationReference: payload.CorrelationReference,
+		BasisReference:       payload.BasisReference,
 	}, nil
 }
 
@@ -232,6 +247,17 @@ func validateTaskEventVersion(version int) error {
 		return fmt.Errorf("unsupported task event schema version %d: want %d", version, TaskEventSchemaVersion)
 	}
 	return nil
+}
+
+func taskEventTypeOrDefault(eventType string) (string, error) {
+	switch eventType {
+	case "":
+		return TaskEventType, nil
+	case TaskEventType, RefundClearanceEventType:
+		return eventType, nil
+	default:
+		return "", fmt.Errorf("unsupported task event type %q", eventType)
+	}
 }
 
 func validateTaskDestinationAndPayload(destination string, payload TaskPayload) (TaskPayload, error) {

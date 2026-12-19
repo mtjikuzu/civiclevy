@@ -48,6 +48,11 @@ func buildEventDelivery(st *store.Store, c clock.Clock, getenv func(string) stri
 		subscriptions := []delivery.Subscription{{
 			EventType: outbox.TaskEventType, Destination: destination,
 		}}
+		if destination == outbox.TaskDestinationAccounting {
+			subscriptions = append(subscriptions, delivery.Subscription{
+				EventType: outbox.RefundClearanceEventType, Destination: destination,
+			})
+		}
 		var sender delivery.Sender = router
 		if destination == outbox.TaskDestinationFiling {
 			subscriptions = append(subscriptions,

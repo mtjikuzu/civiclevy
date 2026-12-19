@@ -194,21 +194,22 @@ func (d *Dispatcher) materialize(ctx context.Context, now time.Time) error {
 
 func (d *Dispatcher) validateTaskDestinations(ctx context.Context) error {
 	rows, err := d.store.Query(ctx,
-		`SELECT event_id, COALESCE(data->>'destination', ''),
+		`SELECT event_id, event_type, COALESCE(data->>'destination', ''),
 		        COALESCE(data->>'action', ''), COALESCE(data->>'target_kind', '')
 		 FROM domain_events_outbox
-		 WHERE event_type = $1 ORDER BY id`, outbox.TaskEventType)
+		 WHERE event_type IN ($1, $2) ORDER BY id`,
+		outbox.TaskEventType, outbox.RefundClearanceEventType)
 	if err != nil {
 		return fmt.Errorf("validate task event destinations: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var eventID, destination, action, targetKind string
-		if err := rows.Scan(&eventID, &destination, &action, &targetKind); err != nil {
+		var eventID, eventType, destination, action, targetKind string
+		if err := rows.Scan(&eventID, &eventType, &destination, &action, &targetKind); err != nil {
 			return fmt.Errorf("validate task event destinations: %w", err)
 		}
 		meta := eventMeta{
-			EventType: outbox.TaskEventType, Action: action,
+			EventType: eventType, Action: action,
 			TargetKind: targetKind, Destination: destination,
 		}
 		if !outbox.IsTaskDestination(destination) || !d.registry.subscribed(destination, meta) {

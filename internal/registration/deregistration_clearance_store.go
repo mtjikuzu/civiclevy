@@ -223,11 +223,16 @@ func insertDeregistrationRefund(ctx context.Context, tx pgx.Tx,
 
 func confirmDeregistrationRefund(ctx context.Context, tx pgx.Tx, reference string,
 	now time.Time) (DeregistrationRefundRequest, error) {
+	return confirmDeregistrationRefundScoped(ctx, tx, "", reference, now)
+}
+
+func confirmDeregistrationRefundScoped(ctx context.Context, tx pgx.Tx, caseReference, reference string,
+	now time.Time) (DeregistrationRefundRequest, error) {
 	existing, found, err := loadDeregistrationRefundByReference(ctx, tx, reference, true)
 	if err != nil {
 		return DeregistrationRefundRequest{}, err
 	}
-	if !found {
+	if !found || (caseReference != "" && existing.CaseReference != caseReference) {
 		return DeregistrationRefundRequest{}, ErrDeregistrationRefundNotFound
 	}
 	switch existing.State {

@@ -68,6 +68,55 @@ func TestBuildEventDeliveryRoutesTaskEventToSubscribedDestinationOnly(t *testing
 	}
 }
 
+func TestBuildEventDeliveryRoutesRefundClearanceToAccounting(t *testing.T) {
+	t.Parallel()
+	st := storetest.New(t)
+	instant := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	c := clock.NewFixedClock(instant)
+	dispatcher, err := buildEventDelivery(st, c, func(string) string { return "" },
+		slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatalf("buildEventDelivery: %v", err)
+	}
+	event, err := outbox.AppendTaskEvent(t.Context(), st, outbox.TaskEvent{
+		SchemaVersion:  outbox.TaskEventSchemaVersion,
+		EventType:      outbox.RefundClearanceEventType,
+		TaskID:         7,
+		Destination:    outbox.TaskDestinationAccounting,
+		IdempotencyKey: "task-e4i-refund-wiring",
+		OrderingKey:    "case:case-e4i-refund-wiring",
+		Payload: outbox.TaskPayload{
+			CaseReference:   "case-e4i-refund-wiring",
+			Action:          "refund",
+			Deadline:        instant.Add(48 * time.Hour),
+			TaxType:         "vat",
+			RefundReference: "case-e4i-refund-wiring-refund-vat",
+		},
+		Time: instant,
+	})
+	if err != nil {
+		t.Fatalf("append refund clearance event: %v", err)
+	}
+	result, err := dispatcher.DispatchDue(t.Context())
+	if err != nil || result.Acknowledged != 1 || result.Failed != 0 {
+		t.Fatalf("DispatchDue result=%+v err=%v", result, err)
+	}
+	record, found, err := dispatcher.Delivery(t.Context(),
+		outbox.TaskDestinationAccounting, event.ID)
+	if err != nil || !found || record.State != delivery.StateAcknowledged {
+		t.Fatalf("accounting refund delivery = %+v found=%v err=%v", record, found, err)
+	}
+	var applied int
+	if err := st.QueryRow(t.Context(),
+		`SELECT count(*) FROM receiver_applied_change WHERE receiver = $1 AND event_id = $2`,
+		outbox.TaskDestinationAccounting, event.ID).Scan(&applied); err != nil {
+		t.Fatalf("count applied refund clearance: %v", err)
+	}
+	if applied != 1 {
+		t.Fatalf("accounting applied refund rows = %d, want 1", applied)
+	}
+}
+
 func TestBuildEventDeliveryWiresLocalReceiver(t *testing.T) {
 	t.Parallel()
 	st := storetest.New(t)
