@@ -4882,6 +4882,7 @@ components:
         voluntary: { type: boolean }
         pack_version: { type: string }
         source_application: { type: string }
+        compulsory: { $ref: '#/components/schemas/CompulsoryRegistration' }
         revision: { type: integer }
         effective_start: { type: string, format: date, description: Inclusive UTC calendar day. }
         effective_end: { type: string, format: date, description: Exclusive UTC calendar day. }
@@ -5081,6 +5082,7 @@ components:
         taxpayer: { $ref: '#/components/schemas/TaxpayerSummary' }
         submitted_at: { type: string, format: date-time }
         completed_at: { type: string, format: date-time }
+        compulsory: { $ref: '#/components/schemas/CompulsoryRegistration' }
         profile: { $ref: '#/components/schemas/Profile' }
         selections: { type: array, items: { $ref: '#/components/schemas/TaxChoice' } }
         eligibility: { type: array, items: { $ref: '#/components/schemas/TaxDecision' } }
@@ -5569,6 +5571,14 @@ components:
         progress:
           type: array
           items: { $ref: '#/components/schemas/ProgressEntry' }
+    CompulsoryRegistration:
+      type: object
+      required: [source, evidence_reference, statutory_start]
+      additionalProperties: false
+      properties:
+        source: { type: string, maxLength: 64 }
+        evidence_reference: { type: string }
+        statutory_start: { type: string, format: date }
     CreateDraftRequest:
       type: object
       required: [kind, purpose, profile]
@@ -5585,6 +5595,7 @@ components:
         selections:
           type: array
           items: { $ref: '#/components/schemas/TaxChoice' }
+        compulsory: { $ref: '#/components/schemas/CompulsoryRegistration' }
     ReviseDraftRequest:
       type: object
       required: [revision, profile]
@@ -5754,6 +5765,7 @@ components:
           type: array
           minItems: 1
           items: { $ref: '#/components/schemas/TaxChoice' }
+        compulsory: { $ref: '#/components/schemas/CompulsoryRegistration' }
     CustomsCodeLinkRequest:
       type: object
       required: [customs_code]
@@ -5845,6 +5857,7 @@ components:
         profile: { $ref: '#/components/schemas/Profile' }
         selections: { type: array, items: { $ref: '#/components/schemas/TaxChoice' } }
         eligibility: { type: array, items: { $ref: '#/components/schemas/TaxDecision' } }
+        compulsory: { $ref: '#/components/schemas/CompulsoryRegistration' }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         history: { type: array, items: { $ref: '#/components/schemas/HistoryEntry' } }

@@ -144,6 +144,41 @@ func ValidateTaxChoices(profile Profile, choices []countrypack.TaxChoice, pack *
 	return normalized, decisions, issueSlice(issues)
 }
 
+// ValidateCompulsoryTaxChoices validates a compulsory request's selection
+// batch against eligibility rules while applying the statutory start date
+// instead of the ordinary backdating limits.
+func ValidateCompulsoryTaxChoices(profile Profile, choices []countrypack.TaxChoice, pack *countrypack.Pack,
+	statutoryStart, today string, opts ...countrypack.EvalOption) ([]countrypack.TaxChoice, []countrypack.TaxDecision, []FieldIssue) {
+	normalized, bad, issues := prepareTaxChoices(choices, pack, false, today)
+	facts := TaxChoiceFacts(profile, today, false, true)
+	decisions := make([]countrypack.TaxDecision, 0, len(normalized))
+	for i := range normalized {
+		normalized[i].RequestedStart = statutoryStart
+		normalized[i].Voluntary = false
+		decision := pack.EvaluateTaxChoice(normalized[i], facts, opts...)
+		decision.RequestedStart = statutoryStart
+		decisions = append(decisions, decision)
+		if bad[i] {
+			continue
+		}
+		if decision.Outcome == countrypack.TaxOutcomeRefused {
+			issues = append(issues, FieldIssue{
+				Pointer: "/selections/" + strconv.Itoa(i),
+				Reason:  selectionRefusedReason,
+				Detail:  "selection is refused: " + strings.Join(decision.Reasons, ", "),
+			})
+		}
+		if decision.Outcome == countrypack.TaxOutcomeVoluntaryOnly {
+			issues = append(issues, FieldIssue{
+				Pointer: "/selections/" + strconv.Itoa(i),
+				Reason:  selectionRefusedReason,
+				Detail:  "selection is refused: compulsory registration requires proven liability above the voluntary band",
+			})
+		}
+	}
+	return normalized, decisions, issues
+}
+
 // RecheckTaxChoices re-evaluates existing selections against an amended
 // profile without reapplying their original start date. Any invalidated
 // selection blocks the amendment.

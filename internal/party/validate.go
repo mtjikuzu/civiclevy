@@ -94,6 +94,54 @@ func validCalendarDate(s string) bool {
 	return t.Format("2006-01-02") == s
 }
 
+const (
+	pointerCompulsory               = "/compulsory"
+	pointerCompulsorySource         = "/compulsory/source"
+	pointerCompulsoryEvidence       = "/compulsory/evidence_reference"
+	pointerCompulsoryStatutoryStart = "/compulsory/statutory_start"
+	compulsorySourceLimit           = 64
+)
+
+// ParseCompulsoryRequest validates the compulsory source, evidence and
+// statutory start date of an officer-initiated request.
+func ParseCompulsoryRequest(input *CompulsoryRegistration, assisted bool, pack *countrypack.Pack, _ string) (*CompulsoryRegistration, []FieldIssue) {
+	if input == nil {
+		return nil, nil
+	}
+	issues := issueList{}
+	if !assisted {
+		issues.add(pointerCompulsory, "not_allowed", "compulsory registration requires an assisted officer request")
+	}
+	if input != nil && pack == nil {
+		issues.add(pointerCompulsory, "invalid", "compulsory registration requires the country pack")
+	}
+	sourceValue := strings.TrimSpace(input.Source)
+	switch {
+	case sourceValue == "":
+		issues.add(pointerCompulsorySource, "missing", "compulsory source is required")
+	case utf8.RuneCountInString(sourceValue) > compulsorySourceLimit:
+		issues.add(pointerCompulsorySource, "too_long", "compulsory source must be at most 64 characters")
+	}
+	evidence := strings.TrimSpace(input.EvidenceReference)
+	switch {
+	case evidence == "":
+		issues.add(pointerCompulsoryEvidence, "missing", "compulsory evidence reference is required")
+	case !validEvidenceToken(evidence, pack.Identity.EvidenceToken):
+		issues.add(pointerCompulsoryEvidence, "invalid_format", "must be 8 to 32 letters or digits")
+	}
+	start := strings.TrimSpace(input.StatutoryStart)
+	switch {
+	case start == "":
+		issues.add(pointerCompulsoryStatutoryStart, "missing", "statutory start date is required")
+	case !validCalendarDate(start):
+		issues.add(pointerCompulsoryStatutoryStart, "invalid_format", "must be a valid date in YYYY-MM-DD format")
+	}
+	if len(issues) > 0 {
+		return nil, []FieldIssue(issues)
+	}
+	return &CompulsoryRegistration{Source: sourceValue, EvidenceReference: evidence, StatutoryStart: start}, nil
+}
+
 func validateResidence(p *Profile, pack *countrypack.Pack, out *issueList) {
 	statusOK := checkText(p.ResidenceStatus, pointerResidenceStatus, 40, true, out)
 	if statusOK {

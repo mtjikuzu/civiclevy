@@ -165,6 +165,12 @@ func (s *Service) authorizedTypeCheckerAction(ctx context.Context, tx pgx.Tx, ac
 	if err != nil {
 		return typeActionContext{}, err
 	}
+	if data.reg.Compulsory != nil {
+		if err := s.authorizeCompulsoryTypeChecker(ctx, tx, actor, data.partyInfo, data.reg); err != nil {
+			return typeActionContext{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
+		}
+		return data, nil
+	}
 	if err := s.typeCheckerError(ctx, tx, actor, data.partyInfo, data.reg.Reference); err != nil {
 		return typeActionContext{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
 	}
@@ -278,48 +284,103 @@ func (s *Service) approveTypeRegistrationCore(ctx context.Context, tx pgx.Tx, ac
 	if err != nil {
 		return TypeRegistration{}, err
 	}
-	if err := s.assertNoPendingSuspensionCaseTx(ctx, tx, data.reg.Reference, data.reg.Type); err != nil {
-		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
-	}
-	reason, err := parseTypeActionRequest(req.Revision, req.Reason, false, data.reg)
-	if err != nil {
-		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
-	}
-	if data.reg.State != TypeRegistrationStatePending ||
-		(data.reg.PackVersion != "" && data.reg.PackVersion != s.pack.Edition) {
-		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office,
-			domain.NewError(domain.CodeConflict, "type registration cannot be approved"))
-	}
-	if err := s.recheckTypeApprovalEligibility(ctx, tx, data, today); err != nil {
-		return TypeRegistration{}, err
-	}
-	effectiveStart := effectiveStartForApproval(data.reg.RequestedStart, today)
-	approved, err := approveTypeRegistration(ctx, tx, data.reg.Reference, data.reg.Revision, effectiveStart, now)
+	reason, err := s.validateTypeApproval(ctx, tx, actor, data, req, today)
 	if err != nil {
 		return TypeRegistration{}, err
 	}
-	if !approved {
-		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
-	}
-	if err := s.writeHistory(ctx, tx, data.reg.Reference, data.reg.Revision, ActionTypeRegistrationApproved,
-		actor.ID, data.partyInfo.Office, TypeRegistrationStatePending, TypeRegistrationStateApproved,
-		[]string{fieldState, fieldEffectiveStart}, reason, taxTypeRegistrationPurpose, channelStaff, requestID); err != nil {
-		return TypeRegistration{}, err
-	}
-	if err := s.recordTypeDecision(ctx, tx, data.reg, data.partyInfo.Office, DecisionApproved,
-		actor.ID, reason, now); err != nil {
+	effectiveStart := s.typeApprovalEffectiveStart(data.reg, today)
+	if err := s.recordTypeApproval(ctx, tx, data, actor, reason, effectiveStart, now, requestID); err != nil {
 		return TypeRegistration{}, err
 	}
 	data.reg.State = TypeRegistrationStateApproved
 	data.reg.EffectiveStart = effectiveStart
 	data.reg.UpdatedAt = now
-	if effectiveStart <= today {
-		if _, err := s.activateTypeRegistrationTx(ctx, tx, &data.reg, actor.ID, data.partyInfo.Office,
-			channelService, today, now, requestID); err != nil {
-			return TypeRegistration{}, err
-		}
+	if err := s.activateApprovedType(ctx, tx, &data.reg, actor.ID, data.partyInfo.Office,
+		effectiveStart, today, now, requestID); err != nil {
+		return TypeRegistration{}, err
+	}
+	if err := s.applyCompulsoryTypeApprovalEffects(ctx, tx, data, actor.ID, requestID, effectiveStart, now); err != nil {
+		return TypeRegistration{}, err
 	}
 	return data.reg, nil
+}
+
+func (s *Service) validateTypeApproval(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	data typeActionContext, req ApproveRequest, today string) (string, error) {
+	if err := s.authorizeTypeApprovalReviewer(ctx, tx, actor, data); err != nil {
+		return "", err
+	}
+	if err := s.assertNoPendingSuspensionCaseTx(ctx, tx, data.reg.Reference, data.reg.Type); err != nil {
+		return "", refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
+	}
+	reason, err := parseTypeActionRequest(req.Revision, req.Reason, false, data.reg)
+	if err != nil {
+		return "", refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
+	}
+	if data.reg.State != TypeRegistrationStatePending ||
+		(data.reg.PackVersion != "" && data.reg.PackVersion != s.pack.Edition) {
+		return "", refuse(data.partyInfo.Reference, data.partyInfo.Office,
+			domain.NewError(domain.CodeConflict, "type registration cannot be approved"))
+	}
+	if err := s.recheckTypeApprovalEligibility(ctx, tx, data, today); err != nil {
+		return "", err
+	}
+	return reason, nil
+}
+
+func (s *Service) authorizeTypeApprovalReviewer(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	data typeActionContext) error {
+	if data.reg.Compulsory == nil {
+		return nil
+	}
+	if err := s.authorizeCompulsoryTypeChecker(ctx, tx, actor, data.partyInfo, data.reg); err != nil {
+		return refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
+	}
+	return nil
+}
+
+func (s *Service) typeApprovalEffectiveStart(reg TypeRegistration, today string) string {
+	if reg.Compulsory != nil {
+		return reg.Compulsory.StatutoryStart
+	}
+	return effectiveStartForApproval(reg.RequestedStart, today)
+}
+
+func (s *Service) recordTypeApproval(ctx context.Context, tx pgx.Tx, data typeActionContext,
+	actor auth.Principal, reason, effectiveStart string, now time.Time, requestID string) error {
+	approved, err := approveTypeRegistration(ctx, tx, data.reg.Reference, data.reg.Revision, effectiveStart, now)
+	if err != nil {
+		return err
+	}
+	if !approved {
+		return refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
+	}
+	if data.reg.Compulsory != nil {
+		if err := setTypeRegistrationApproval(ctx, tx, data.reg.Reference, string(actor.ID), &now); err != nil {
+			return refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
+		}
+	}
+	if err := s.writeHistory(ctx, tx, data.reg.Reference, data.reg.Revision, ActionTypeRegistrationApproved,
+		actor.ID, data.partyInfo.Office, TypeRegistrationStatePending, TypeRegistrationStateApproved,
+		[]string{fieldState, fieldEffectiveStart}, reason, taxTypeRegistrationPurpose, channelStaff, requestID); err != nil {
+		return err
+	}
+	return s.recordTypeDecision(ctx, tx, data.reg, data.partyInfo.Office, DecisionApproved,
+		actor.ID, reason, now)
+}
+
+func (s *Service) activateApprovedType(ctx context.Context, tx pgx.Tx, reg *TypeRegistration,
+	actor domain.PrincipalID, office, effectiveStart, today string, now time.Time, requestID string) error {
+	if effectiveStart > today {
+		return nil
+	}
+	activationDay := today
+	if reg.Compulsory != nil {
+		activationDay = effectiveStart
+	}
+	_, err := s.activateTypeRegistrationTx(ctx, tx, reg, actor, office,
+		channelService, activationDay, now, requestID)
+	return err
 }
 
 func (s *Service) recheckTypeApprovalEligibility(ctx context.Context, tx pgx.Tx, data typeActionContext, today string) error {

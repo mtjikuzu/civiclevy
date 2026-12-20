@@ -248,48 +248,55 @@ func Transition(from, to string) (Event, bool) {
 	return event, ok
 }
 
+// CompulsoryRegistration carries the compulsory source, evidence and statutory
+// start date of an officer-initiated registration request.
+type CompulsoryRegistration = party.CompulsoryRegistration
+
 // Application is the stored registration application as exposed over HTTP.
 type Application struct {
-	PassHistory        []audit.HistoryEntry      `json:"pass_history,omitempty"`
-	PassReason         string                    `json:"pass_reason,omitempty"`
-	Pass               *TradingPass              `json:"pass,omitempty"`
-	Reference          string                    `json:"reference"`
-	Kind               string                    `json:"kind"`
-	Purpose            string                    `json:"purpose"`
-	State              string                    `json:"state"`
-	Revision           int                       `json:"revision"`
-	PriorPartyRevision int                       `json:"prior_party_revision,omitempty"`
-	Owner              string                    `json:"owner,omitempty"`
-	Source             string                    `json:"source"`
-	Maker              string                    `json:"maker"`
-	Office             string                    `json:"office"`
-	PackVersion        string                    `json:"pack_version"`
-	Lineage            string                    `json:"lineage"`
-	Holds              []string                  `json:"holds"`
-	Party              string                    `json:"party,omitempty"`
-	TaxpayerRef        string                    `json:"taxpayer_reference,omitempty"`
-	Taxpayer           *TaxpayerSummary          `json:"taxpayer,omitempty"`
-	SubmittedAt        *time.Time                `json:"submitted_at,omitempty"`
-	CompletedAt        *time.Time                `json:"completed_at,omitempty"`
-	Profile            party.Profile             `json:"profile"`
-	priorProfile       *party.Profile            `json:"-"`
-	Selections         []countrypack.TaxChoice   `json:"selections"`
-	Eligibility        []countrypack.TaxDecision `json:"eligibility,omitempty"`
-	Risk               *RiskAssessment           `json:"risk,omitempty"`
-	RiskDelivery       *RiskDelivery             `json:"risk_delivery,omitempty"`
-	RiskPreview        *RiskAssessment           `json:"risk_preview,omitempty"`
-	CreatedAt          time.Time                 `json:"created_at"`
-	UpdatedAt          time.Time                 `json:"updated_at"`
-	Contributors       []string                  `json:"contributors,omitempty"`
-	History            []audit.HistoryEntry      `json:"history,omitempty"`
-	Decisions          []Decision                `json:"decisions,omitempty"`
-	Candidates         []duplicate.Candidate     `json:"candidates,omitempty"`
-	TypeRegistrations  []TypeRegistration        `json:"type_registrations,omitempty"`
-	TierRouting        *TierRouting              `json:"tier_routing,omitempty"`
-	SharedBank         *SharedBankStatus         `json:"shared_bank,omitempty"`
-	Clarifications     []Clarification           `json:"clarifications,omitempty"`
-	LegalReferrals     []LegalReferral           `json:"legal_referrals,omitempty"`
-	ProcessingClock    *ProcessingClock          `json:"processing_clock,omitempty"`
+	PassHistory          []audit.HistoryEntry      `json:"pass_history,omitempty"`
+	PassReason           string                    `json:"pass_reason,omitempty"`
+	Pass                 *TradingPass              `json:"pass,omitempty"`
+	Reference            string                    `json:"reference"`
+	Kind                 string                    `json:"kind"`
+	Purpose              string                    `json:"purpose"`
+	State                string                    `json:"state"`
+	Revision             int                       `json:"revision"`
+	PriorPartyRevision   int                       `json:"prior_party_revision,omitempty"`
+	Owner                string                    `json:"owner,omitempty"`
+	Source               string                    `json:"source"`
+	Maker                string                    `json:"maker"`
+	Office               string                    `json:"office"`
+	PackVersion          string                    `json:"pack_version"`
+	Lineage              string                    `json:"lineage"`
+	Holds                []string                  `json:"holds"`
+	Party                string                    `json:"party,omitempty"`
+	TaxpayerRef          string                    `json:"taxpayer_reference,omitempty"`
+	Taxpayer             *TaxpayerSummary          `json:"taxpayer,omitempty"`
+	SubmittedAt          *time.Time                `json:"submitted_at,omitempty"`
+	CompletedAt          *time.Time                `json:"completed_at,omitempty"`
+	Compulsory           *CompulsoryRegistration   `json:"compulsory,omitempty"`
+	Profile              party.Profile             `json:"profile"`
+	priorProfile         *party.Profile            `json:"-"`
+	Selections           []countrypack.TaxChoice   `json:"selections"`
+	Eligibility          []countrypack.TaxDecision `json:"eligibility,omitempty"`
+	compulsoryApprovedBy string                    `json:"-"`
+	compulsoryApprovedAt *time.Time                `json:"-"`
+	Risk                 *RiskAssessment           `json:"risk,omitempty"`
+	RiskDelivery         *RiskDelivery             `json:"risk_delivery,omitempty"`
+	RiskPreview          *RiskAssessment           `json:"risk_preview,omitempty"`
+	CreatedAt            time.Time                 `json:"created_at"`
+	UpdatedAt            time.Time                 `json:"updated_at"`
+	Contributors         []string                  `json:"contributors,omitempty"`
+	History              []audit.HistoryEntry      `json:"history,omitempty"`
+	Decisions            []Decision                `json:"decisions,omitempty"`
+	Candidates           []duplicate.Candidate     `json:"candidates,omitempty"`
+	TypeRegistrations    []TypeRegistration        `json:"type_registrations,omitempty"`
+	TierRouting          *TierRouting              `json:"tier_routing,omitempty"`
+	SharedBank           *SharedBankStatus         `json:"shared_bank,omitempty"`
+	Clarifications       []Clarification           `json:"clarifications,omitempty"`
+	LegalReferrals       []LegalReferral           `json:"legal_referrals,omitempty"`
+	ProcessingClock      *ProcessingClock          `json:"processing_clock,omitempty"`
 }
 
 // Decision is one immutable registration decision record.
@@ -421,38 +428,45 @@ type TaxChoiceEvaluation struct {
 // carries the requested start day, requester, contributor history and pack
 // edition. Effective dates and filing fields are populated at activation.
 type TypeRegistration struct {
-	Reference         string                   `json:"reference"`
-	Taxpayer          string                   `json:"taxpayer"`
-	Type              string                   `json:"type"`
-	State             string                   `json:"state"`
-	RequestedStart    string                   `json:"requested_start"`
-	Requester         string                   `json:"requester"`
-	RequestedAt       time.Time                `json:"requested_at"`
-	Voluntary         bool                     `json:"voluntary"`
-	PackVersion       string                   `json:"pack_version"`
-	SourceApplication string                   `json:"source_application,omitempty"`
-	Revision          int                      `json:"revision"`
-	EffectiveStart    string                   `json:"effective_start,omitempty"`
-	EffectiveEnd      string                   `json:"effective_end,omitempty"`
-	EffectiveDate     string                   `json:"effective_date,omitempty"`
-	Archived          bool                     `json:"archived,omitempty"`
-	ArchivedAt        string                   `json:"archived_at,omitempty"`
-	TerminalEventDate string                   `json:"terminal_event_date,omitempty"`
-	RetentionYears    int                      `json:"retention_years,omitempty"`
-	RetentionUntil    string                   `json:"retention_until,omitempty"`
-	ReadOnly          bool                     `json:"read_only,omitempty"`
-	Frequency         string                   `json:"frequency,omitempty"`
-	FirstPeriodStart  string                   `json:"first_period_start,omitempty"`
-	CreatedAt         time.Time                `json:"created_at"`
-	UpdatedAt         time.Time                `json:"updated_at"`
-	ParentState       string                   `json:"parent_state,omitempty"`
-	EffectiveState    string                   `json:"effective_state,omitempty"`
-	EffectiveReason   string                   `json:"effective_reason,omitempty"`
-	Contributors      []string                 `json:"contributors,omitempty"`
-	History           []audit.HistoryEntry     `json:"history,omitempty"`
-	Decisions         []Decision               `json:"decisions,omitempty"`
-	StatusRequests    []TypeStatusRequest      `json:"status_requests,omitempty"`
-	Suspension        *SuspensionClearanceView `json:"suspension,omitempty"`
+	Reference          string                   `json:"reference"`
+	Taxpayer           string                   `json:"taxpayer"`
+	Type               string                   `json:"type"`
+	State              string                   `json:"state"`
+	RequestedStart     string                   `json:"requested_start"`
+	Requester          string                   `json:"requester"`
+	RequestedAt        time.Time                `json:"requested_at"`
+	Voluntary          bool                     `json:"voluntary"`
+	PackVersion        string                   `json:"pack_version"`
+	SourceApplication  string                   `json:"source_application,omitempty"`
+	Compulsory         *CompulsoryRegistration  `json:"compulsory,omitempty"`
+	Revision           int                      `json:"revision"`
+	EffectiveStart     string                   `json:"effective_start,omitempty"`
+	EffectiveEnd       string                   `json:"effective_end,omitempty"`
+	EffectiveDate      string                   `json:"effective_date,omitempty"`
+	Archived           bool                     `json:"archived,omitempty"`
+	ArchivedAt         string                   `json:"archived_at,omitempty"`
+	TerminalEventDate  string                   `json:"terminal_event_date,omitempty"`
+	RetentionYears     int                      `json:"retention_years,omitempty"`
+	RetentionUntil     string                   `json:"retention_until,omitempty"`
+	ReadOnly           bool                     `json:"read_only,omitempty"`
+	Frequency          string                   `json:"frequency,omitempty"`
+	FirstPeriodStart   string                   `json:"first_period_start,omitempty"`
+	CreatedAt          time.Time                `json:"created_at"`
+	UpdatedAt          time.Time                `json:"updated_at"`
+	ParentState        string                   `json:"parent_state,omitempty"`
+	EffectiveState     string                   `json:"effective_state,omitempty"`
+	EffectiveReason    string                   `json:"effective_reason,omitempty"`
+	Contributors       []string                 `json:"contributors,omitempty"`
+	History            []audit.HistoryEntry     `json:"history,omitempty"`
+	Decisions          []Decision               `json:"decisions,omitempty"`
+	StatusRequests     []TypeStatusRequest      `json:"status_requests,omitempty"`
+	Suspension         *SuspensionClearanceView `json:"suspension,omitempty"`
+	compulsory         bool                     `json:"-"`
+	compulsorySource   string                   `json:"-"`
+	compulsoryEvidence string                   `json:"-"`
+	statutoryStart     string                   `json:"-"`
+	approvedBy         string                   `json:"-"`
+	approvedAt         *time.Time               `json:"-"`
 }
 
 // TypeStatusRequest is one reasoned proposal to change a type registration
@@ -581,6 +595,7 @@ type DailyWorkStep struct {
 // active taxpayer.
 type RequestTaxTypesRequest struct {
 	Selections *[]countrypack.TaxChoice `json:"selections"`
+	Compulsory *CompulsoryRegistration  `json:"compulsory"`
 }
 
 // TypeRegistrationBatch is the result of persisting a validated selection

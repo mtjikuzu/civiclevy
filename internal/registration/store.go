@@ -19,7 +19,10 @@ import (
 const applicationSelect = `SELECT a.reference, a.kind, a.purpose, a.state,
 		   a.owner, a.source, a.maker, a.office, a.pack_version, a.revision,
 		   a.lineage, a.holds, a.party_ref, a.taxpayer_ref, a.submitted_at,
-		   a.completed_at, a.prior_party_revision, a.selections, v.profile, a.created_at, a.updated_at, a.pass_reason
+		   a.completed_at, a.prior_party_revision, a.selections, v.profile, a.created_at, a.updated_at, a.pass_reason,
+		   a.compulsory, a.compulsory_source, a.compulsory_evidence_reference,
+		   COALESCE(to_char(a.statutory_start, 'YYYY-MM-DD'), ''),
+		   a.compulsory_approved_by, a.compulsory_approved_at
 	FROM party_application a
 	JOIN party_application_version v
 	  ON v.application = a.reference AND v.revision = a.revision`
@@ -34,16 +37,25 @@ func scanApplication(scanner rowScanner) (Application, error) {
 	var a Application
 	var profileJSON []byte
 	var selectionsJSON []byte
+	var compulsory bool
+	var compulsorySource, compulsoryEvidence, statutoryStart string
 	if err := scanner.Scan(
 		&a.Reference, &a.Kind, &a.Purpose, &a.State, &a.Owner, &a.Source,
 		&a.Maker, &a.Office, &a.PackVersion, &a.Revision, &a.Lineage,
 		&a.Holds, &a.Party, &a.TaxpayerRef, &a.SubmittedAt, &a.CompletedAt,
 		&a.PriorPartyRevision, &selectionsJSON, &profileJSON, &a.CreatedAt, &a.UpdatedAt, &a.PassReason,
+		&compulsory, &compulsorySource, &compulsoryEvidence, &statutoryStart,
+		&a.compulsoryApprovedBy, &a.compulsoryApprovedAt,
 	); err != nil {
 		return Application{}, err
 	}
 	if a.Holds == nil {
 		a.Holds = []string{}
+	}
+	if compulsory {
+		a.Compulsory = &CompulsoryRegistration{
+			Source: compulsorySource, EvidenceReference: compulsoryEvidence, StatutoryStart: statutoryStart,
+		}
 	}
 	if err := json.Unmarshal(profileJSON, &a.Profile); err != nil {
 		return Application{}, fmt.Errorf("decode registration profile: %w", err)
@@ -488,7 +500,10 @@ const typeRegistrationSelect = `SELECT r.reference, r.taxpayer, r.type, r.state,
 	       COALESCE(to_char(r.archived_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), ''),
 	       COALESCE(to_char(r.terminal_event_date, 'YYYY-MM-DD'), ''),
 	       r.retention_years,
-	       COALESCE(to_char(r.retention_until, 'YYYY-MM-DD'), '')
+	       COALESCE(to_char(r.retention_until, 'YYYY-MM-DD'), ''),
+	       r.compulsory, r.compulsory_source, r.compulsory_evidence_reference,
+	       COALESCE(to_char(r.statutory_start, 'YYYY-MM-DD'), ''),
+	       r.approved_by, r.approved_at
 	FROM type_registration r`
 
 func scanTypeRegistration(scanner rowScanner) (TypeRegistration, error) {
@@ -499,11 +514,18 @@ func scanTypeRegistration(scanner rowScanner) (TypeRegistration, error) {
 		&r.SourceApplication, &r.Revision, &r.EffectiveStart, &r.EffectiveEnd,
 		&r.Frequency, &r.FirstPeriodStart, &r.CreatedAt, &r.UpdatedAt,
 		&r.ArchivedAt, &r.TerminalEventDate, &r.RetentionYears, &r.RetentionUntil,
+		&r.compulsory, &r.compulsorySource, &r.compulsoryEvidence, &r.statutoryStart,
+		&r.approvedBy, &r.approvedAt,
 	); err != nil {
 		return TypeRegistration{}, err
 	}
 	r.Archived = r.ArchivedAt != ""
 	r.ReadOnly = r.Archived
+	if r.compulsory {
+		r.Compulsory = &CompulsoryRegistration{
+			Source: r.compulsorySource, EvidenceReference: r.compulsoryEvidence, StatutoryStart: r.statutoryStart,
+		}
+	}
 	return r, nil
 }
 
@@ -512,13 +534,28 @@ func insertTypeRegistration(ctx context.Context, db store.DBTX, r TypeRegistrati
 	if err != nil {
 		return fmt.Errorf("parse requested start: %w", err)
 	}
+	compulsory := false
+	compulsorySource, compulsoryEvidence := "", ""
+	var statutoryStart any
+	if r.Compulsory != nil {
+		compulsory = true
+		compulsorySource = r.Compulsory.Source
+		compulsoryEvidence = r.Compulsory.EvidenceReference
+		start, parseErr := time.Parse("2006-01-02", r.Compulsory.StatutoryStart)
+		if parseErr != nil {
+			return fmt.Errorf("parse compulsory statutory start: %w", parseErr)
+		}
+		statutoryStart = start
+	}
 	_, err = db.Exec(ctx,
 		`INSERT INTO type_registration
 		 (reference, taxpayer, type, state, requested_start, requester, requested_at,
-		  voluntary, pack_version, source_application, revision, created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+		  voluntary, pack_version, source_application, revision, created_at, updated_at,
+		  compulsory, compulsory_source, compulsory_evidence_reference, statutory_start)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
 		r.Reference, r.Taxpayer, r.Type, r.State, requested, r.Requester, r.RequestedAt,
 		r.Voluntary, r.PackVersion, r.SourceApplication, r.Revision, r.CreatedAt, r.UpdatedAt,
+		compulsory, compulsorySource, compulsoryEvidence, statutoryStart,
 	)
 	if err != nil {
 		return fmt.Errorf("insert type registration: %w", err)
