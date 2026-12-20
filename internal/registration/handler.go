@@ -289,6 +289,7 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/taxpayers/{tin}/mandates/{mandate}/withdraw", h.handleMandateAction("withdraw"), httproute.POST(partyOwnerOrMakerAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/mandates/{mandate}/revoke", h.handleMandateAction("revoke"), httproute.POST(partyOwnerOrMakerAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/mandates/{mandate}/renounce", h.handleMandateAction("renounce"), httproute.POST(partyOwnerOrMakerAccess))
+	mux.Handle("/api/v1/taxpayers/{tin}/exchange-extracts/{recipient}", h.handleCRSExtract, httproute.GET(anyPrincipalAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/segmentation", h.handleSegmentation, httproute.GET(partyStaffAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/segmentation/{revision}", h.handleSegmentationRevision, httproute.GET(partyStaffAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/status", h.handleTaxpayerStatus, httproute.GET(partyOwnerOrStaffAccess))

@@ -400,6 +400,10 @@ func validateRelationshipLEI(r *Relationship, pointer string, pack *countrypack.
 	r.LEI = normalized
 	if !matchesFormat(pack.Identity.LEI, normalized) {
 		out.add(pointer, "invalid_format", "does not match the LEI format")
+		return
+	}
+	if !countrypack.ValidLEI(normalized) {
+		out.add(pointer, "invalid_checksum", "must satisfy the ISO 17442 Mod 97-10 check digits")
 	}
 }
 
@@ -855,5 +859,9 @@ func validateLEI(p *Profile, pack *countrypack.Pack, out *issueList) {
 	*p.LEI = normalized
 	if !matchesFormat(pack.Identity.LEI, normalized) {
 		out.add(pointerLEI, "invalid_format", "does not match the LEI format")
+		return
+	}
+	if !countrypack.ValidLEI(normalized) {
+		out.add(pointerLEI, "invalid_checksum", "must satisfy the ISO 17442 Mod 97-10 check digits")
 	}
 }
