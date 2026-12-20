@@ -102,9 +102,15 @@ func readSegmentation[T any](ctx context.Context, s *Service, actor auth.Princip
 				audit.PurposeReadDetail, refusalTargetSegmentation, "not_found")
 		}
 		if string(actor.Office) != partyInfo.Office {
-			outcomeErr = domain.ErrNotFound
-			return s.recordReadDenied(ctx, tx, actor, string(actor.Office), requestID,
-				audit.PurposeReadDetail, refusalTargetSegmentation, "not_found")
+			allowed, accessErr := s.receivingDossierAccess(ctx, tx, actor, taxpayer.Reference)
+			if accessErr != nil {
+				return accessErr
+			}
+			if !allowed {
+				outcomeErr = domain.ErrNotFound
+				return s.recordReadDenied(ctx, tx, actor, string(actor.Office), requestID,
+					audit.PurposeReadDetail, refusalTargetSegmentation, "not_found")
+			}
 		}
 		value, ok, err := load(ctx, tx, partyInfo, taxpayer)
 		if err != nil {

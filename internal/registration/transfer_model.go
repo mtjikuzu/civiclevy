@@ -1,15 +1,18 @@
 package registration
 
 import (
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/party"
 )
 
-// Transfer case states. E5a only opens a pending case; later slices decide it.
+// Transfer case states. E5a opens a pending case; E5b hands it over.
 const (
-	TransferStatePending = "pending"
+	TransferStatePending     = "pending"
+	TransferStateTransferred = "transferred"
 )
 
 // Transfer trigger sources recorded on each opened case.
@@ -34,30 +37,40 @@ const (
 const (
 	ActionTransferCaseOpened     = "transfer_case_opened"
 	ActionTransferSegmentChanged = "transfer_segment_changed"
+	ActionTransferHandedOver     = "transfer_handed_over"
+)
+
+// Acceptance task states recorded for the receiving office.
+const (
+	TransferAcceptanceStatePending = "pending"
 )
 
 // TransferCase is one pending transfer opened in the taxpayer's current home
 // office with the proposed destination attached for review. The home office is
 // never changed by opening a case.
 type TransferCase struct {
-	Reference          string    `json:"reference"`
-	Taxpayer           string    `json:"taxpayer"`
-	Party              string    `json:"party"`
-	FromOffice         string    `json:"from_office"`
-	ToOffice           string    `json:"to_office"`
-	FromSegment        string    `json:"from_segment,omitempty"`
-	ToSegment          string    `json:"to_segment,omitempty"`
-	TriggerSource      string    `json:"trigger_source"`
-	State              string    `json:"state"`
-	DistrictVerified   bool      `json:"district_verified"`
-	CompanyVerified    bool      `json:"company_verified"`
-	SourceKey          string    `json:"source_key,omitempty"`
-	DestinationCountry string    `json:"destination_country,omitempty"`
-	DestinationRegion  string    `json:"destination_region,omitempty"`
-	Reason             string    `json:"reason,omitempty"`
-	Revision           int       `json:"revision"`
-	CreatedAt          time.Time `json:"created_at"`
-	UpdatedAt          time.Time `json:"updated_at"`
+	Reference          string     `json:"reference"`
+	Taxpayer           string     `json:"taxpayer"`
+	Party              string     `json:"party"`
+	FromOffice         string     `json:"from_office"`
+	ToOffice           string     `json:"to_office"`
+	FromSegment        string     `json:"from_segment,omitempty"`
+	ToSegment          string     `json:"to_segment,omitempty"`
+	TriggerSource      string     `json:"trigger_source"`
+	State              string     `json:"state"`
+	DistrictVerified   bool       `json:"district_verified"`
+	CompanyVerified    bool       `json:"company_verified"`
+	SourceKey          string     `json:"source_key,omitempty"`
+	DestinationCountry string     `json:"destination_country,omitempty"`
+	DestinationRegion  string     `json:"destination_region,omitempty"`
+	Reason             string     `json:"reason,omitempty"`
+	RequestedBy        string     `json:"requested_by,omitempty"`
+	ApprovedBy         string     `json:"approved_by,omitempty"`
+	ApprovedAt         *time.Time `json:"approved_at,omitempty"`
+	EvidenceReferences []string   `json:"evidence_references,omitempty"`
+	Revision           int        `json:"revision"`
+	CreatedAt          time.Time  `json:"created_at"`
+	UpdatedAt          time.Time  `json:"updated_at"`
 }
 
 // RelocationRequest asks to move a taxpayer to a destination physical address.
@@ -82,6 +95,82 @@ type transferVerificationError struct {
 func (e *transferVerificationError) Error() string {
 	return "transfer verification failed: " + e.Reason
 }
+
+// TransferAcceptanceTask is the one pending acceptance task handed to the
+// receiving office with the dossier's evidence references at handover time.
+type TransferAcceptanceTask struct {
+	Reference          string    `json:"reference"`
+	Transfer           string    `json:"transfer"`
+	Taxpayer           string    `json:"taxpayer"`
+	Office             string    `json:"office"`
+	State              string    `json:"state"`
+	EvidenceReferences []string  `json:"evidence_references"`
+	CreatedAt          time.Time `json:"created_at"`
+	UpdatedAt          time.Time `json:"updated_at"`
+}
+
+// TransferBlockedError reports that one or more pre-handover clearance checks
+// still block approval. It unwraps to a conflict.
+type TransferBlockedError struct {
+	OpenCases       []string
+	UnpostedReturns []string
+}
+
+func (e *TransferBlockedError) checks() []string {
+	blocking := make([]string, 0, 2)
+	if len(e.OpenCases) > 0 {
+		blocking = append(blocking, SuspensionCheckOpenCases)
+	}
+	if len(e.UnpostedReturns) > 0 {
+		blocking = append(blocking, SuspensionCheckUnpostedReturns)
+	}
+	return blocking
+}
+
+func (e *TransferBlockedError) Error() string {
+	blocking := e.checks()
+	if len(blocking) == 0 {
+		return "transfer is blocked by clearance checks"
+	}
+	return "transfer blocked by checks: " + strings.Join(blocking, ", ")
+}
+
+func (e *TransferBlockedError) Unwrap() error { return domain.ErrConflict }
+
+// Is reports whether target is another TransferBlockedError.
+func (e *TransferBlockedError) Is(target error) bool {
+	_, ok := target.(*TransferBlockedError)
+	return ok
+}
+
+// ErrTransferBlocked is the sentinel form of TransferBlockedError.
+var ErrTransferBlocked = &TransferBlockedError{}
+
+// TransferStateError reports an approval on a transfer that is not pending.
+type TransferStateError struct {
+	Reference string
+	State     string
+}
+
+func (e *TransferStateError) Error() string {
+	return fmt.Sprintf("transfer case %s is already %s", e.Reference, e.State)
+}
+
+func (e *TransferStateError) Unwrap() error { return domain.ErrConflict }
+
+// Is reports whether target is another TransferStateError.
+func (e *TransferStateError) Is(target error) bool {
+	_, ok := target.(*TransferStateError)
+	return ok
+}
+
+// ErrTransferState is the sentinel form of TransferStateError.
+var ErrTransferState = &TransferStateError{}
+
+// ErrTransferSelfApproval reports an approval attempted by the principal who
+// requested the transfer.
+var ErrTransferSelfApproval = domain.NewError(domain.CodeForbidden,
+	"transfer approver must be independent of the requester")
 
 // ErrTaxpayerReserved reports that another pending workflow already holds the
 // taxpayer reservation.

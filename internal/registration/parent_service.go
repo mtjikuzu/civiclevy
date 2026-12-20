@@ -1119,7 +1119,7 @@ func (s *Service) effectivePermissionsForActor(ctx context.Context, tx pgx.Tx, a
 	if !found {
 		return EffectivePermissionsView{}, refuse(refusalTargetTaxpayerStatus, refusalOffice(actor), domain.ErrNotFound)
 	}
-	if err := s.authorizeTaxChoiceRead(actor, partyInfo); err != nil {
+	if err := s.authorizeDossierRead(ctx, tx, actor, partyInfo); err != nil {
 		return EffectivePermissionsView{}, refuse(partyInfo.Reference, officeOr(string(actor.Office), refusalOffice(actor)), err)
 	}
 	view, err := s.effectivePermissionsCore(ctx, tx, taxpayer, day)
@@ -1198,7 +1198,7 @@ func (s *Service) taxpayerStatusForActor(ctx context.Context, tx pgx.Tx, actor a
 	if !found {
 		return TaxpayerStatusView{}, refuse(refusalTargetTaxpayerStatus, refusalOffice(actor), domain.ErrNotFound)
 	}
-	if err := s.authorizeTaxChoiceRead(actor, partyInfo); err != nil {
+	if err := s.authorizeDossierRead(ctx, tx, actor, partyInfo); err != nil {
 		return TaxpayerStatusView{}, refuse(partyInfo.Reference, officeOr(string(actor.Office), refusalOffice(actor)), err)
 	}
 	_, revision, found, err := loadTaxpayerStatusState(ctx, tx, taxpayer.Reference, false)

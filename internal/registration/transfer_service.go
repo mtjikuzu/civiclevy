@@ -358,7 +358,8 @@ func (s *Service) openTransferCaseTx(ctx context.Context, tx pgx.Tx, actor auth.
 		ToSegment: open.toSegment, TriggerSource: open.trigger, State: open.state,
 		DistrictVerified: open.districtChecked, CompanyVerified: open.companyChecked,
 		SourceKey: open.sourceKey, DestinationCountry: open.country,
-		DestinationRegion: open.region, Reason: open.reason, Revision: 1,
+		DestinationRegion: open.region, Reason: open.reason,
+		RequestedBy: string(actor.ID), EvidenceReferences: []string{}, Revision: 1,
 		CreatedAt: now, UpdatedAt: now,
 	}
 	if err := insertTransferCase(ctx, tx, c); err != nil {
@@ -503,7 +504,7 @@ func (s *Service) ListTransferCases(ctx context.Context, actor auth.Principal, t
 	if !found {
 		return TransferCaseView{}, domain.ErrNotFound
 	}
-	if err := s.authorizeTransferRead(actor, info); err != nil {
+	if err := s.authorizeTransferRead(ctx, s.store, actor, info); err != nil {
 		return TransferCaseView{}, err
 	}
 	holder, _, err := taxpayerReservationHolder(ctx, s.store, taxpayer.Reference)
@@ -517,13 +518,28 @@ func (s *Service) ListTransferCases(ctx context.Context, actor auth.Principal, t
 	return TransferCaseView{Taxpayer: taxpayer, HomeOffice: info.Office, ReservationHolder: holder, Cases: cases}, nil
 }
 
-func (s *Service) authorizeTransferRead(actor auth.Principal, info partyRecord) error {
+func (s *Service) authorizeTransferRead(ctx context.Context, db store.DBTX, actor auth.Principal, info partyRecord) error {
 	if info.Owner != "" && actor.ID == domain.PrincipalID(info.Owner) {
 		return nil
 	}
 	if actor.HasAnyRole(auth.RoleMaker, auth.RoleChecker, auth.RoleAuditor) {
 		if s.officeMatches(actor, info.Office) {
 			return nil
+		}
+		if s.validStaffOffice(actor) {
+			taxpayer, found, err := loadTaxpayerByParty(ctx, db, info.Reference)
+			if err != nil {
+				return err
+			}
+			if found {
+				ok, accessErr := hasTransferredDossierAccess(ctx, db, taxpayer.Reference, string(actor.Office))
+				if accessErr != nil {
+					return accessErr
+				}
+				if ok {
+					return nil
+				}
+			}
 		}
 		return domain.ErrNotFound
 	}

@@ -614,7 +614,7 @@ func (s *Service) membershipAsOfCore(ctx context.Context, tx pgx.Tx, actor auth.
 	if !found {
 		return nil, refuse(refusalTargetTypeRegistration, refusalOffice(actor), domain.ErrNotFound)
 	}
-	if err := s.authorizeTaxChoiceRead(actor, partyInfo); err != nil {
+	if err := s.authorizeDossierRead(ctx, tx, actor, partyInfo); err != nil {
 		return nil, refuse(partyInfo.Reference, officeOr(string(actor.Office), refusalOffice(actor)), err)
 	}
 	taxpayer, found, err := loadTaxpayerByParty(ctx, tx, partyInfo.Reference)
