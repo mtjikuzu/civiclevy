@@ -108,30 +108,44 @@ func (p *Pack) checkDistricts() error {
 	seenCode := map[string]bool{}
 	seenOffice := map[string]bool{}
 	for _, district := range p.Districts {
-		if district.Code == "" {
-			return invalid("districts", "missing code")
+		if err := p.checkDistrictIdentity(district, seenCode, seenOffice); err != nil {
+			return err
 		}
-		if seenCode[district.Code] {
-			return invalid("districts", "duplicate code")
+		if err := checkDistrictPolygon(district.Polygon); err != nil {
+			return err
 		}
-		seenCode[district.Code] = true
-		if district.Office == "" {
-			return invalid("districts", "missing office")
-		}
-		if seenOffice[district.Office] {
-			return invalid("districts", "duplicate office")
-		}
-		seenOffice[district.Office] = true
-		if !p.hasOfficeCode(district.Office) {
-			return invalid("districts", unknownOfficeReason)
-		}
-		if len(district.Polygon) < 3 {
-			return invalid("districts", "polygon needs at least three points")
-		}
-		for _, point := range district.Polygon {
-			if !point.valid() {
-				return invalid("districts", "invalid polygon coordinate")
-			}
+	}
+	return nil
+}
+
+func (p *Pack) checkDistrictIdentity(district District, seenCode, seenOffice map[string]bool) error {
+	if district.Code == "" {
+		return invalid("districts", "missing code")
+	}
+	if seenCode[district.Code] {
+		return invalid("districts", "duplicate code")
+	}
+	seenCode[district.Code] = true
+	if district.Office == "" {
+		return invalid("districts", "missing office")
+	}
+	if seenOffice[district.Office] {
+		return invalid("districts", "duplicate office")
+	}
+	seenOffice[district.Office] = true
+	if !p.hasOfficeCode(district.Office) {
+		return invalid("districts", unknownOfficeReason)
+	}
+	return nil
+}
+
+func checkDistrictPolygon(polygon Polygon) error {
+	if len(polygon) < 3 {
+		return invalid("districts", "polygon needs at least three points")
+	}
+	for _, point := range polygon {
+		if !point.valid() {
+			return invalid("districts", "invalid polygon coordinate")
 		}
 	}
 	return nil

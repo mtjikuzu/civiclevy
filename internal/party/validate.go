@@ -12,6 +12,7 @@ import (
 )
 
 const (
+	pointerSelections      = "/selections"
 	pointerResidenceStatus = "/profile/residence_status"
 	pointerSubtype         = "/profile/subtype"
 	pointerLegalForm       = "/profile/legal_form"
@@ -112,8 +113,9 @@ func ParseCompulsoryRequest(input *CompulsoryRegistration, assisted bool, pack *
 	if !assisted {
 		issues.add(pointerCompulsory, "not_allowed", "compulsory registration requires an assisted officer request")
 	}
-	if input != nil && pack == nil {
+	if pack == nil {
 		issues.add(pointerCompulsory, "invalid", "compulsory registration requires the country pack")
+		return nil, []FieldIssue(issues)
 	}
 	sourceValue := strings.TrimSpace(input.Source)
 	switch {

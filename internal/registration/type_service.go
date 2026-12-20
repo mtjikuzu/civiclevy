@@ -289,14 +289,17 @@ func (s *Service) approveTypeRegistrationCore(ctx context.Context, tx pgx.Tx, ac
 		return TypeRegistration{}, err
 	}
 	effectiveStart := s.typeApprovalEffectiveStart(data.reg, today)
-	if err := s.recordTypeApproval(ctx, tx, data, actor, reason, effectiveStart, now, requestID); err != nil {
+	review := typeApprovalReview{
+		data: &data, actor: actor, reason: reason, effectiveStart: effectiveStart, today: today,
+		now: now, requestID: requestID,
+	}
+	if err := s.recordTypeApproval(ctx, tx, review); err != nil {
 		return TypeRegistration{}, err
 	}
 	data.reg.State = TypeRegistrationStateApproved
 	data.reg.EffectiveStart = effectiveStart
 	data.reg.UpdatedAt = now
-	if err := s.activateApprovedType(ctx, tx, &data.reg, actor.ID, data.partyInfo.Office,
-		effectiveStart, today, now, requestID); err != nil {
+	if err := s.activateApprovedType(ctx, tx, review); err != nil {
 		return TypeRegistration{}, err
 	}
 	if err := s.applyCompulsoryTypeApprovalEffects(ctx, tx, data, actor.ID, requestID, effectiveStart, now); err != nil {
@@ -346,9 +349,20 @@ func (s *Service) typeApprovalEffectiveStart(reg TypeRegistration, today string)
 	return effectiveStartForApproval(reg.RequestedStart, today)
 }
 
-func (s *Service) recordTypeApproval(ctx context.Context, tx pgx.Tx, data typeActionContext,
-	actor auth.Principal, reason, effectiveStart string, now time.Time, requestID string) error {
-	approved, err := approveTypeRegistration(ctx, tx, data.reg.Reference, data.reg.Revision, effectiveStart, now)
+type typeApprovalReview struct {
+	data           *typeActionContext
+	actor          auth.Principal
+	reason         string
+	effectiveStart string
+	today          string
+	now            time.Time
+	requestID      string
+}
+
+func (s *Service) recordTypeApproval(ctx context.Context, tx pgx.Tx, review typeApprovalReview) error {
+	data := *review.data
+	approved, err := approveTypeRegistration(ctx, tx, data.reg.Reference, data.reg.Revision,
+		review.effectiveStart, review.now)
 	if err != nil {
 		return err
 	}
@@ -356,30 +370,30 @@ func (s *Service) recordTypeApproval(ctx context.Context, tx pgx.Tx, data typeAc
 		return refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
 	}
 	if data.reg.Compulsory != nil {
-		if err := setTypeRegistrationApproval(ctx, tx, data.reg.Reference, string(actor.ID), &now); err != nil {
+		if err := setTypeRegistrationApproval(ctx, tx, data.reg.Reference, string(review.actor.ID), &review.now); err != nil {
 			return refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
 		}
 	}
 	if err := s.writeHistory(ctx, tx, data.reg.Reference, data.reg.Revision, ActionTypeRegistrationApproved,
-		actor.ID, data.partyInfo.Office, TypeRegistrationStatePending, TypeRegistrationStateApproved,
-		[]string{fieldState, fieldEffectiveStart}, reason, taxTypeRegistrationPurpose, channelStaff, requestID); err != nil {
+		review.actor.ID, data.partyInfo.Office, TypeRegistrationStatePending, TypeRegistrationStateApproved,
+		[]string{fieldState, fieldEffectiveStart}, review.reason, taxTypeRegistrationPurpose,
+		channelStaff, review.requestID); err != nil {
 		return err
 	}
 	return s.recordTypeDecision(ctx, tx, data.reg, data.partyInfo.Office, DecisionApproved,
-		actor.ID, reason, now)
+		review.actor.ID, review.reason, review.now)
 }
 
-func (s *Service) activateApprovedType(ctx context.Context, tx pgx.Tx, reg *TypeRegistration,
-	actor domain.PrincipalID, office, effectiveStart, today string, now time.Time, requestID string) error {
-	if effectiveStart > today {
+func (s *Service) activateApprovedType(ctx context.Context, tx pgx.Tx, review typeApprovalReview) error {
+	if review.effectiveStart > review.today {
 		return nil
 	}
-	activationDay := today
-	if reg.Compulsory != nil {
-		activationDay = effectiveStart
+	activationDay := review.today
+	if review.data.reg.Compulsory != nil {
+		activationDay = review.effectiveStart
 	}
-	_, err := s.activateTypeRegistrationTx(ctx, tx, reg, actor, office,
-		channelService, activationDay, now, requestID)
+	_, err := s.activateTypeRegistrationTx(ctx, tx, &review.data.reg, review.actor.ID,
+		review.data.partyInfo.Office, channelService, activationDay, review.now, review.requestID)
 	return err
 }
 

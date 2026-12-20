@@ -25,7 +25,7 @@ const (
 	e6aStatutoryDate = "2026-04-01"
 )
 
-func e6aCompulsory(_ string, evidence, statutory string) map[string]any {
+func e6aCompulsory(evidence, statutory string) map[string]any {
 	return map[string]any{
 		"source":             e6aSource,
 		"evidence_reference": evidence,
@@ -40,7 +40,7 @@ func e6aBusinessProfile(number, turnover string) map[string]any {
 }
 
 func createCompulsoryDraft(t *testing.T, s *testServer, token string, profile map[string]any,
-	selections any, compulsory any) *httptest.ResponseRecorder {
+	selections, compulsory any) *httptest.ResponseRecorder {
 	t.Helper()
 	body := map[string]any{
 		"kind": "individual", "purpose": "full", "profile": profile, "selections": selections,
@@ -72,7 +72,7 @@ func decodeTypeBatch(t *testing.T, rec *httptest.ResponseRecorder) TypeRegistrat
 func e6aSubmittedCompulsoryApp(t *testing.T, s *testServer, token, _ string) Application {
 	t.Helper()
 	rec := createCompulsoryDraft(t, s, token, e6aBusinessProfile("000000002", "600000.00"),
-		[]any{map[string]any{"type": "vat"}}, e6aCompulsory(e6aSource, e6aEvidence, e6aStatutoryDate))
+		[]any{map[string]any{"type": "vat"}}, e6aCompulsory(e6aEvidence, e6aStatutoryDate))
 	assertStatus(t, rec, http.StatusCreated)
 	draft := decodeDraft(t, rec)
 	if draft.Compulsory == nil || draft.Compulsory.Source != e6aSource ||
@@ -149,19 +149,31 @@ func TestE6aCase1CompulsoryVATApprovedForUnregisteredBusiness(t *testing.T) {
 	mc := useMutableClock(t, s)
 	mc.Set(time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC))
 	app := e6aSubmittedCompulsoryApp(t, s, tokenMakerA, "000000002")
-	if app.Compulsory == nil || app.Compulsory.Source != e6aSource ||
-		app.Compulsory.EvidenceReference != e6aEvidence || app.Compulsory.StatutoryStart != e6aStatutoryDate {
-		t.Fatalf("submitted compulsory application = %+v", app)
-	}
+	e6aAssertCompulsoryFields(t, app.Compulsory)
 
 	rec := s.request(t, tokenSupervisor, http.MethodPost, approvePath(app.Reference), approveBody(t, 1), "")
 	assertStatus(t, rec, http.StatusOK)
+	approved := e6aAssertApprovedVAT(t, s, app, rec)
+	e6aAssertNoticeAndFilingEvent(t, s, app, approved.TaxpayerRef)
+	e6aAssertFilingDelivery(t, s, mc.Now(), approved.TaxpayerRef)
+	e6aAssertRepeatApprovalIdempotent(t, s, app)
+}
+
+func e6aAssertCompulsoryFields(t *testing.T, compulsory *CompulsoryRegistration) {
+	t.Helper()
+	if compulsory == nil || compulsory.Source != e6aSource ||
+		compulsory.EvidenceReference != e6aEvidence || compulsory.StatutoryStart != e6aStatutoryDate {
+		t.Fatalf("submitted compulsory application = %+v", compulsory)
+	}
+}
+
+func e6aAssertApprovedVAT(t *testing.T, s *testServer, app Application, rec *httptest.ResponseRecorder) Application {
+	t.Helper()
 	approved := decodeApp(t, rec)
 	if approved.State != StateCompleted || approved.Taxpayer == nil || approved.Taxpayer.TIN == "" {
 		t.Fatalf("approved compulsory application = %+v", approved)
 	}
-	taxpayerRef := approved.TaxpayerRef
-	tin := approved.Taxpayer.TIN
+	taxpayerRef, tin := approved.TaxpayerRef, approved.Taxpayer.TIN
 	if got := scalarInt(t, s.store, `SELECT count(*) FROM taxpayer WHERE party = $1 AND tin = $2`, approved.Party, tin); got != 1 {
 		t.Fatalf("created TIN rows = %d, want 1", got)
 	}
@@ -184,7 +196,11 @@ func TestE6aCase1CompulsoryVATApprovedForUnregisteredBusiness(t *testing.T) {
 		app.Reference, ActionApproved); got != 1 {
 		t.Fatalf("approval history rows = %d, want 1", got)
 	}
+	return approved
+}
 
+func e6aAssertNoticeAndFilingEvent(t *testing.T, s *testServer, app Application, taxpayerRef string) {
+	t.Helper()
 	if got := e6aOutboxCount(t, s, outbox.ActionCompulsoryRegistrationNotice); got != 1 {
 		t.Fatalf("compulsory notices = %d, want 1", got)
 	}
@@ -202,8 +218,12 @@ func TestE6aCase1CompulsoryVATApprovedForUnregisteredBusiness(t *testing.T) {
 		startEvent.Data.TaxpayerReference != taxpayerRef || startEvent.Data.TaxType != "vat" {
 		t.Fatalf("filing start event = %+v", startEvent)
 	}
+}
 
-	consumer := NewFilingRegistrationConsumer(s.store, clock.NewFixedClock(mc.Now()))
+func e6aAssertFilingDelivery(t *testing.T, s *testServer, now time.Time, taxpayerRef string) {
+	t.Helper()
+	startEvent := e6aLoadEvent(t, s, outbox.ActionFilingRegistrationStart)
+	consumer := NewFilingRegistrationConsumer(s.store, clock.NewFixedClock(now))
 	for attempt := 0; attempt < 2; attempt++ {
 		if err := consumer.Receive(t.Context(), outbound.DestinationFiling, startEvent); err != nil {
 			t.Fatalf("filing start delivery %d: %v", attempt, err)
@@ -216,10 +236,14 @@ func TestE6aCase1CompulsoryVATApprovedForUnregisteredBusiness(t *testing.T) {
 	if len(instructions) != 1 {
 		t.Fatalf("filing instructions = %+v, want exactly 1", instructions)
 	}
-	if instructions[0].EffectiveDate != e6aStatutoryDate || instructions[0].Registration != startEvent.Data.RegistrationReference {
+	if instructions[0].EffectiveDate != e6aStatutoryDate || instructions[0].Registration != startEvent.Data.RegistrationReference ||
+		instructions[0].Taxpayer != taxpayerRef {
 		t.Fatalf("filing instruction = %+v, want start %q", instructions[0], e6aStatutoryDate)
 	}
+}
 
+func e6aAssertRepeatApprovalIdempotent(t *testing.T, s *testServer, app Application) {
+	t.Helper()
 	repeat := s.request(t, tokenSupervisor, http.MethodPost, approvePath(app.Reference), approveBody(t, 1), "")
 	assertStatus(t, repeat, http.StatusConflict)
 	if got := scalarInt(t, s.store, `SELECT count(*) FROM taxpayer`); got != 1 {
@@ -254,7 +278,7 @@ func TestE6aCase2InitiatingOfficerCannotApproveSecondType(t *testing.T) {
 	req := s.request(t, tokenMakerCheckerA, http.MethodPost, laterTaxTypesPath(tin),
 		mustJSON(t, map[string]any{
 			"selections": []any{map[string]any{"type": "vat"}},
-			"compulsory": e6aCompulsory(e6aSource, e6aEvidence, "2026-11-01"),
+			"compulsory": e6aCompulsory(e6aEvidence, "2026-11-01"),
 		}), "")
 	assertStatus(t, req, http.StatusOK)
 	batch := decodeTypeBatch(t, req)
@@ -302,7 +326,7 @@ func TestE6aIndependentApproverAddsTypeToExistingTaxpayer(t *testing.T) {
 	req := s.request(t, tokenMakerA, http.MethodPost, laterTaxTypesPath(tin),
 		mustJSON(t, map[string]any{
 			"selections": []any{map[string]any{"type": "vat"}},
-			"compulsory": e6aCompulsory(e6aSource, e6aEvidence, "2026-11-01"),
+			"compulsory": e6aCompulsory(e6aEvidence, "2026-11-01"),
 		}), "")
 	assertStatus(t, req, http.StatusOK)
 	batch := decodeTypeBatch(t, req)
@@ -388,22 +412,22 @@ func TestE6aValidationRejectsIncompleteCompulsoryRequestAndPersistsNothing(t *te
 		},
 		{
 			name: "invalid evidence format", token: tokenMakerA,
-			compulsory: e6aCompulsory(e6aSource, "bad!", e6aStatutoryDate),
+			compulsory: e6aCompulsory("bad!", e6aStatutoryDate),
 			selections: []any{map[string]any{"type": "vat"}}, pointer: "/compulsory/evidence_reference",
 		},
 		{
 			name: "invalid statutory date", token: tokenMakerA,
-			compulsory: e6aCompulsory(e6aSource, e6aEvidence, "2026-13-01"),
+			compulsory: e6aCompulsory(e6aEvidence, "2026-13-01"),
 			selections: []any{map[string]any{"type": "vat"}}, pointer: "/compulsory/statutory_start",
 		},
 		{
 			name: "missing selection", token: tokenMakerA,
-			compulsory: e6aCompulsory(e6aSource, e6aEvidence, e6aStatutoryDate),
+			compulsory: e6aCompulsory(e6aEvidence, e6aStatutoryDate),
 			selections: []any{}, pointer: "/selections",
 		},
 		{
 			name: "self-service compulsory not allowed", token: tokenOwner,
-			compulsory: e6aCompulsory(e6aSource, e6aEvidence, e6aStatutoryDate),
+			compulsory: e6aCompulsory(e6aEvidence, e6aStatutoryDate),
 			selections: []any{map[string]any{"type": "vat"}}, pointer: "/compulsory",
 		},
 	}
@@ -577,6 +601,16 @@ func TestE6aCompulsoryApprovalHelpersValidateInputs(t *testing.T) {
 		}
 		if err := s.svc.applyCompulsoryTypeApprovalEffects(ctx, tx, typeActionContext{}, "principal-checker-a", "req", e6aStatutoryDate, fixedInstant); err != nil {
 			t.Fatalf("non-compulsory type effects = %v, want nil", err)
+		}
+		if err := s.svc.applyCompulsoryTypeApprovalEffects(ctx, tx,
+			typeActionContext{
+				taxpayer: TaxpayerSummary{Reference: "taxpayer-e6a"},
+				reg: TypeRegistration{Reference: "typereg-e6a", Type: "vat", State: TypeRegistrationStateActive,
+					Compulsory: &CompulsoryRegistration{
+						Source: e6aSource, EvidenceReference: e6aEvidence, StatutoryStart: e6aStatutoryDate,
+					}},
+			}, "principal-checker-a", "req", e6aStatutoryDate, fixedInstant); err != nil {
+			t.Fatalf("compulsory type effects with fallback recipient = %v", err)
 		}
 		return nil
 	}); err != nil {

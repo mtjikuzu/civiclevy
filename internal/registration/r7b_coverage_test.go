@@ -186,10 +186,12 @@ func TestR7bCarryFallbackAndPersistBranches(t *testing.T) {
 	var created []TypeRegistration
 	err = s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		var persistErr error
-		created, persistErr = s.svc.persistTypeRegistrations(ctx, tx, app.TaxpayerRef,
-			"principal-requester", app.Office, "", s.pack.Edition,
-			[]countrypack.TaxChoice{{Type: "income_tax"}}, nil,
-			domain.PrincipalID("principal-requester"), channelService, fixedInstant, "req-persist-default")
+		created, persistErr = s.svc.persistTypeRegistrations(ctx, tx, typePersistInput{
+			taxpayer: app.TaxpayerRef, requester: "principal-requester", office: app.Office,
+			packVersion: s.pack.Edition, choices: []countrypack.TaxChoice{{Type: "income_tax"}},
+			actor: domain.PrincipalID("principal-requester"), channel: channelService,
+			now: fixedInstant, requestID: "req-persist-default",
+		})
 		return persistErr
 	})
 	if err != nil || len(created) != 1 {
@@ -199,11 +201,13 @@ func TestR7bCarryFallbackAndPersistBranches(t *testing.T) {
 	var withDuplicates []TypeRegistration
 	err = s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		var persistErr error
-		withDuplicates, persistErr = s.svc.persistTypeRegistrations(ctx, tx, app.TaxpayerRef,
-			"principal-owner", app.Office, "", s.pack.Edition,
-			[]countrypack.TaxChoice{{Type: "customs_excise"}},
-			[]domain.PrincipalID{"", "principal-owner", "principal-owner"},
-			domain.PrincipalID("principal-owner"), channelService, fixedInstant, "req-persist-dupes")
+		withDuplicates, persistErr = s.svc.persistTypeRegistrations(ctx, tx, typePersistInput{
+			taxpayer: app.TaxpayerRef, requester: "principal-owner", office: app.Office,
+			packVersion: s.pack.Edition, choices: []countrypack.TaxChoice{{Type: "customs_excise"}},
+			contributors: []domain.PrincipalID{"", "principal-owner", "principal-owner"},
+			actor:        domain.PrincipalID("principal-owner"), channel: channelService,
+			now: fixedInstant, requestID: "req-persist-dupes",
+		})
 		return persistErr
 	})
 	if err != nil || len(withDuplicates) != 1 {
@@ -216,10 +220,13 @@ func TestR7bCarryFallbackAndPersistBranches(t *testing.T) {
 	}
 
 	err = s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		_, persistErr := s.svc.persistTypeRegistrations(ctx, tx, app.TaxpayerRef,
-			"principal-owner", app.Office, "", s.pack.Edition,
-			[]countrypack.TaxChoice{{Type: "vat"}}, []domain.PrincipalID{"principal-owner"},
-			domain.PrincipalID("principal-owner"), channelService, fixedInstant, "req-persist-conflict")
+		_, persistErr := s.svc.persistTypeRegistrations(ctx, tx, typePersistInput{
+			taxpayer: app.TaxpayerRef, requester: "principal-owner", office: app.Office,
+			packVersion: s.pack.Edition, choices: []countrypack.TaxChoice{{Type: "vat"}},
+			contributors: []domain.PrincipalID{"principal-owner"},
+			actor:        domain.PrincipalID("principal-owner"), channel: channelService,
+			now: fixedInstant, requestID: "req-persist-conflict",
+		})
 		return persistErr
 	})
 	if err == nil || !strings.Contains(err.Error(), "already reserved") {
@@ -235,10 +242,13 @@ func TestR7bPersistContributorHistoryAndCompleteErrors(t *testing.T) {
 	app2 := approveBusiness(t, s2, "000000082", "Mona", "Mike", "500000.00", []any{})
 	execR7bSQL(t, s2, `ALTER TABLE type_registration_contributor RENAME TO type_registration_contributor_moved`)
 	err := s2.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		_, persistErr := s2.svc.persistTypeRegistrations(ctx, tx, app2.TaxpayerRef,
-			"principal-owner", app2.Office, "", s2.pack.Edition,
-			[]countrypack.TaxChoice{{Type: "vat"}}, []domain.PrincipalID{"principal-owner"},
-			domain.PrincipalID("principal-owner"), channelService, fixedInstant, "req-persist-contributor")
+		_, persistErr := s2.svc.persistTypeRegistrations(ctx, tx, typePersistInput{
+			taxpayer: app2.TaxpayerRef, requester: "principal-owner", office: app2.Office,
+			packVersion: s2.pack.Edition, choices: []countrypack.TaxChoice{{Type: "vat"}},
+			contributors: []domain.PrincipalID{"principal-owner"},
+			actor:        domain.PrincipalID("principal-owner"), channel: channelService,
+			now: fixedInstant, requestID: "req-persist-contributor",
+		})
 		return persistErr
 	})
 	if err == nil {
@@ -248,10 +258,13 @@ func TestR7bPersistContributorHistoryAndCompleteErrors(t *testing.T) {
 
 	installR7bTriggerFailure(t, s2, "fail_r7b_type_history", "history_record", ActionTypeRegistrationRequested)
 	err = s2.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		_, persistErr := s2.svc.persistTypeRegistrations(ctx, tx, app2.TaxpayerRef,
-			"principal-owner", app2.Office, "", s2.pack.Edition,
-			[]countrypack.TaxChoice{{Type: "vat"}}, []domain.PrincipalID{"principal-owner"},
-			domain.PrincipalID("principal-owner"), channelService, fixedInstant, "req-persist-history")
+		_, persistErr := s2.svc.persistTypeRegistrations(ctx, tx, typePersistInput{
+			taxpayer: app2.TaxpayerRef, requester: "principal-owner", office: app2.Office,
+			packVersion: s2.pack.Edition, choices: []countrypack.TaxChoice{{Type: "vat"}},
+			contributors: []domain.PrincipalID{"principal-owner"},
+			actor:        domain.PrincipalID("principal-owner"), channel: channelService,
+			now: fixedInstant, requestID: "req-persist-history",
+		})
 		return persistErr
 	})
 	if err == nil {

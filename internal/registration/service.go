@@ -1988,14 +1988,20 @@ func (s *Service) carryOnboardingTypeRequests(ctx context.Context, tx pgx.Tx, ap
 		packVersion = s.pack.Edition
 	}
 	runApproval := app.Compulsory != nil
-	regs, err := s.persistTypeRegistrationsWithApproval(ctx, tx, taxpayer.Reference, requester, app.Office,
-		app.Reference, packVersion, requestedTypes, contributors, actor, channelService, now, requestID,
-		app.Compulsory, app.compulsoryApprovedBy, app.compulsoryApprovedAt, runApproval)
+	regs, err := s.persistTypeRegistrations(ctx, tx, typePersistInput{
+		taxpayer: taxpayer.Reference, requester: requester, office: app.Office,
+		sourceApplication: app.Reference, packVersion: packVersion, choices: requestedTypes,
+		contributors: contributors, actor: actor, channel: channelService, now: now, requestID: requestID,
+		compulsory: app.Compulsory, approvedBy: app.compulsoryApprovedBy,
+		approvedAt: app.compulsoryApprovedAt, runApproval: runApproval,
+	})
 	if err != nil {
 		return err
 	}
 	if app.Compulsory != nil {
-		if err := s.applyCompulsoryApprovalEffects(ctx, tx, app, taxpayer, regs, actor, requestID, now); err != nil {
+		if err := s.applyCompulsoryApprovalEffects(ctx, tx, compulsoryApprovalEffect{
+			app: app, taxpayer: taxpayer, regs: regs, actor: actor, requestID: requestID, now: now,
+		}); err != nil {
 			return err
 		}
 	}
@@ -2392,30 +2398,38 @@ func applyReactivationEffectiveDate(request TypeStatusRequest, current string, l
 	return current
 }
 
-func (s *Service) applyCompulsoryApprovalEffects(ctx context.Context, tx pgx.Tx, app Application,
-	taxpayer TINRecord, regs []TypeRegistration, actor domain.PrincipalID, requestID string, now time.Time) error {
-	if app.Compulsory == nil || len(regs) == 0 {
+type compulsoryApprovalEffect struct {
+	app       Application
+	taxpayer  TINRecord
+	regs      []TypeRegistration
+	actor     domain.PrincipalID
+	requestID string
+	now       time.Time
+}
+
+func (s *Service) applyCompulsoryApprovalEffects(ctx context.Context, tx pgx.Tx, effect compulsoryApprovalEffect) error {
+	if effect.app.Compulsory == nil || len(effect.regs) == 0 {
 		return nil
 	}
-	recipient := strings.TrimSpace(app.Owner)
+	recipient := strings.TrimSpace(effect.app.Owner)
 	if recipient == "" {
-		recipient = strings.TrimSpace(taxpayer.Reference)
+		recipient = strings.TrimSpace(effect.taxpayer.Reference)
 	}
 	if _, err := outbox.AppendCompulsoryRegistrationNotice(ctx, tx, outbox.CompulsoryRegistrationNotice{
-		Request: app.Reference, Registration: regs[0].Reference, Taxpayer: taxpayer.Reference,
-		Owner: app.Owner, Recipient: recipient, TaxType: regs[0].Type, Outcome: "active",
-		EffectiveDate: app.Compulsory.StatutoryStart, Source: app.Compulsory.Source,
-		EvidenceReference: app.Compulsory.EvidenceReference, Actor: string(actor),
-		Office: officeOr(app.Office, fallbackOffice), RequestID: requestID, Time: now,
+		Request: effect.app.Reference, Registration: effect.regs[0].Reference, Taxpayer: effect.taxpayer.Reference,
+		Owner: effect.app.Owner, Recipient: recipient, TaxType: effect.regs[0].Type, Outcome: "active",
+		EffectiveDate: effect.app.Compulsory.StatutoryStart, Source: effect.app.Compulsory.Source,
+		EvidenceReference: effect.app.Compulsory.EvidenceReference, Actor: string(effect.actor),
+		Office: officeOr(effect.app.Office, fallbackOffice), RequestID: effect.requestID, Time: effect.now,
 	}); err != nil {
 		return err
 	}
-	for _, reg := range regs {
+	for _, reg := range effect.regs {
 		if _, err := outbox.AppendFilingRegistrationStart(ctx, tx, outbox.FilingRegistrationStartNotice{
-			Application: app.Reference, Registration: reg.Reference, Taxpayer: taxpayer.Reference,
-			TaxType: reg.Type, EffectiveDate: app.Compulsory.StatutoryStart,
-			Source: app.Compulsory.Source, Actor: string(actor),
-			Office: officeOr(app.Office, fallbackOffice), RequestID: requestID, Time: now,
+			Application: effect.app.Reference, Registration: reg.Reference, Taxpayer: effect.taxpayer.Reference,
+			TaxType: reg.Type, EffectiveDate: effect.app.Compulsory.StatutoryStart,
+			Source: effect.app.Compulsory.Source, Actor: string(effect.actor),
+			Office: officeOr(effect.app.Office, fallbackOffice), RequestID: effect.requestID, Time: effect.now,
 		}); err != nil {
 			return err
 		}
@@ -2423,37 +2437,52 @@ func (s *Service) applyCompulsoryApprovalEffects(ctx context.Context, tx pgx.Tx,
 	return nil
 }
 
-func (s *Service) persistTypeRegistrations(ctx context.Context, tx pgx.Tx, taxpayer, requester, office, _ string,
-	packVersion string, choices []countrypack.TaxChoice,
-	contributors []domain.PrincipalID, actor domain.PrincipalID, _ string, now time.Time, requestID string) ([]TypeRegistration, error) {
-	return s.persistTypeRegistrationsWithApproval(ctx, tx, taxpayer, requester, office,
-		"", packVersion, choices, contributors, actor, channelService, now, requestID, nil, "", nil, false)
+type typePersistInput struct {
+	taxpayer          string
+	requester         string
+	office            string
+	sourceApplication string
+	packVersion       string
+	choices           []countrypack.TaxChoice
+	contributors      []domain.PrincipalID
+	actor             domain.PrincipalID
+	channel           string
+	now               time.Time
+	requestID         string
+	compulsory        *CompulsoryRegistration
+	approvedBy        string
+	approvedAt        *time.Time
+	runApproval       bool
 }
 
-func (s *Service) persistTypeRegistrationsWithApproval(ctx context.Context, tx pgx.Tx, taxpayer, requester, office,
-	sourceApplication, packVersion string, choices []countrypack.TaxChoice,
-	contributors []domain.PrincipalID, actor domain.PrincipalID, channel string, now time.Time, requestID string,
-	compulsory *CompulsoryRegistration, approvedBy string, approvedAt *time.Time, runApproval bool) ([]TypeRegistration, error) {
-	if len(contributors) == 0 && requester != "" {
-		contributors = []domain.PrincipalID{domain.PrincipalID(requester)}
+func (s *Service) persistTypeRegistrations(ctx context.Context, tx pgx.Tx, in typePersistInput) ([]TypeRegistration, error) {
+	contributors := in.contributors
+	if len(contributors) == 0 && in.requester != "" {
+		contributors = []domain.PrincipalID{domain.PrincipalID(in.requester)}
 	}
-	registrationDay := now.Format("2006-01-02")
-	out := make([]TypeRegistration, 0, len(choices))
-	for _, choice := range choices {
-		start := typeChoiceStart(choice, compulsory, registrationDay)
+	registrationDay := in.now.Format("2006-01-02")
+	out := make([]TypeRegistration, 0, len(in.choices))
+	for _, choice := range in.choices {
+		start := typeChoiceStart(choice, in.compulsory, registrationDay)
 		reg := TypeRegistration{
-			Reference: typeRegistrationReference(), Taxpayer: taxpayer, Type: choice.Type,
-			State: TypeRegistrationStatePending, RequestedStart: start, Requester: requester,
-			RequestedAt: now, Voluntary: choice.Voluntary, PackVersion: packVersion,
-			SourceApplication: sourceApplication, Revision: 1, CreatedAt: now, UpdatedAt: now,
-			Compulsory: compulsory,
+			Reference: typeRegistrationReference(), Taxpayer: in.taxpayer, Type: choice.Type,
+			State: TypeRegistrationStatePending, RequestedStart: start, Requester: in.requester,
+			RequestedAt: in.now, Voluntary: choice.Voluntary, PackVersion: in.packVersion,
+			SourceApplication: in.sourceApplication, Revision: 1, CreatedAt: in.now, UpdatedAt: in.now,
+			Compulsory: in.compulsory,
 		}
-		if err := s.insertTypeRegistrationRequest(ctx, tx, &reg, contributors, actor, office, channel, now, requestID); err != nil {
+		if err := s.insertTypeRegistrationRequest(ctx, tx, typeRequestWrite{
+			reg: &reg, contributors: contributors, actor: in.actor, office: in.office,
+			channel: in.channel, requestID: in.requestID,
+		}); err != nil {
 			return nil, err
 		}
-		if runApproval {
-			if err := s.completeCompulsoryTypeInsert(ctx, tx, &reg, actor, office, channel,
-				approvedBy, approvedAt, start, now, requestID); err != nil {
+		if in.runApproval {
+			if err := s.completeCompulsoryTypeInsert(ctx, tx, compulsoryTypeComplete{
+				reg: &reg, actor: in.actor, office: in.office, channel: in.channel,
+				approvedBy: in.approvedBy, approvedAt: in.approvedAt, start: start,
+				now: in.now, requestID: in.requestID,
+			}); err != nil {
 				return nil, err
 			}
 		}
@@ -2472,17 +2501,24 @@ func typeChoiceStart(choice countrypack.TaxChoice, compulsory *CompulsoryRegistr
 	return choice.RequestedStart
 }
 
-func (s *Service) insertTypeRegistrationRequest(ctx context.Context, tx pgx.Tx, reg *TypeRegistration,
-	contributors []domain.PrincipalID, actor domain.PrincipalID, office, channel string,
-	_ time.Time, requestID string) error {
-	if err := insertTypeRegistration(ctx, tx, *reg); err != nil {
+type typeRequestWrite struct {
+	reg          *TypeRegistration
+	contributors []domain.PrincipalID
+	actor        domain.PrincipalID
+	office       string
+	channel      string
+	requestID    string
+}
+
+func (s *Service) insertTypeRegistrationRequest(ctx context.Context, tx pgx.Tx, write typeRequestWrite) error {
+	if err := insertTypeRegistration(ctx, tx, *write.reg); err != nil {
 		if isUniqueViolation(err) {
 			return domain.NewError(domain.CodeConflict, "tax type is already reserved for this taxpayer")
 		}
 		return err
 	}
-	seen := make(map[string]struct{}, len(contributors))
-	for _, contributor := range contributors {
+	seen := make(map[string]struct{}, len(write.contributors))
+	for _, contributor := range write.contributors {
 		principal := string(contributor)
 		if principal == "" {
 			continue
@@ -2491,38 +2527,48 @@ func (s *Service) insertTypeRegistrationRequest(ctx context.Context, tx pgx.Tx, 
 			continue
 		}
 		seen[principal] = struct{}{}
-		if err := addTypeRegistrationContributor(ctx, tx, reg.Reference, principal); err != nil {
+		if err := addTypeRegistrationContributor(ctx, tx, write.reg.Reference, principal); err != nil {
 			return err
 		}
 	}
-	return s.writeHistory(ctx, tx, reg.Reference, reg.Revision, ActionTypeRegistrationRequested,
-		actor, office, "", TypeRegistrationStatePending,
+	return s.writeHistory(ctx, tx, write.reg.Reference, write.reg.Revision, ActionTypeRegistrationRequested,
+		write.actor, write.office, "", TypeRegistrationStatePending,
 		[]string{fieldState, "type", "requested_start", "voluntary"}, "",
-		taxTypeRegistrationPurpose, channel, requestID)
+		taxTypeRegistrationPurpose, write.channel, write.requestID)
 }
 
-func (s *Service) completeCompulsoryTypeInsert(ctx context.Context, tx pgx.Tx, reg *TypeRegistration,
-	actor domain.PrincipalID, office, channel, approvedBy string, approvedAt *time.Time,
-	start string, now time.Time, requestID string) error {
-	if err := s.writeHistory(ctx, tx, reg.Reference, reg.Revision, ActionTypeRegistrationApproved,
-		actor, office, TypeRegistrationStatePending, TypeRegistrationStateApproved,
-		[]string{fieldState, fieldEffectiveStart}, "", taxTypeRegistrationPurpose, channel, requestID); err != nil {
+type compulsoryTypeComplete struct {
+	reg        *TypeRegistration
+	actor      domain.PrincipalID
+	office     string
+	channel    string
+	approvedBy string
+	approvedAt *time.Time
+	start      string
+	now        time.Time
+	requestID  string
+}
+
+func (s *Service) completeCompulsoryTypeInsert(ctx context.Context, tx pgx.Tx, in compulsoryTypeComplete) error {
+	if err := s.writeHistory(ctx, tx, in.reg.Reference, in.reg.Revision, ActionTypeRegistrationApproved,
+		in.actor, in.office, TypeRegistrationStatePending, TypeRegistrationStateApproved,
+		[]string{fieldState, fieldEffectiveStart}, "", taxTypeRegistrationPurpose, in.channel, in.requestID); err != nil {
 		return err
 	}
-	if err := s.recordTypeDecision(ctx, tx, *reg, office, DecisionApproved, actor, "", now); err != nil {
+	if err := s.recordTypeDecision(ctx, tx, *in.reg, in.office, DecisionApproved, in.actor, "", in.now); err != nil {
 		return err
 	}
-	approved, err := approveTypeRegistration(ctx, tx, reg.Reference, reg.Revision, start, now)
+	approved, err := approveTypeRegistration(ctx, tx, in.reg.Reference, in.reg.Revision, in.start, in.now)
 	if err != nil {
 		return err
 	}
 	if !approved {
 		return ErrStateConflict
 	}
-	if err := setTypeRegistrationApproval(ctx, tx, reg.Reference, approvedBy, approvedAt); err != nil {
+	if err := setTypeRegistrationApproval(ctx, tx, in.reg.Reference, in.approvedBy, in.approvedAt); err != nil {
 		return err
 	}
-	_, err = s.activateTypeRegistrationTx(ctx, tx, reg, actor, office, channelService, start, now, requestID)
+	_, err = s.activateTypeRegistrationTx(ctx, tx, in.reg, in.actor, in.office, channelService, in.start, in.now, in.requestID)
 	return err
 }
 
@@ -2639,9 +2685,12 @@ func (s *Service) requestTaxTypesCore(ctx context.Context, tx pgx.Tx, actor auth
 	if err != nil {
 		return TypeRegistrationBatch{}, err
 	}
-	regs, err := s.persistTypeRegistrationsWithApproval(ctx, tx, taxpayer.Reference, string(actor.ID), partyInfo.Office,
-		"", s.pack.Edition, normalized, []domain.PrincipalID{actor.ID}, actor.ID,
-		typeRequestChannel(actor, partyInfo), now, requestID, compulsory, "", nil, false)
+	regs, err := s.persistTypeRegistrations(ctx, tx, typePersistInput{
+		taxpayer: taxpayer.Reference, requester: string(actor.ID), office: partyInfo.Office,
+		packVersion: s.pack.Edition, choices: normalized, contributors: []domain.PrincipalID{actor.ID},
+		actor: actor.ID, channel: typeRequestChannel(actor, partyInfo), now: now, requestID: requestID,
+		compulsory: compulsory,
+	})
 	if err != nil {
 		return TypeRegistrationBatch{}, err
 	}

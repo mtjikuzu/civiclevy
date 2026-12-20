@@ -279,14 +279,14 @@ func (s *Service) validateRequestSelectionsFor(purpose string, profile Profile, 
 	if len(choices) == 0 {
 		if compulsory != nil {
 			return nil, nil, []FieldIssue{{
-				Pointer: "/selections", Reason: "missing", Detail: "at least one tax type selection is required for a compulsory request",
+				Pointer: pointerSelections, Reason: "missing", Detail: "at least one tax type selection is required for a compulsory request",
 			}}
 		}
 		return []countrypack.TaxChoice{}, []countrypack.TaxDecision{}, []FieldIssue{}
 	}
 	if purpose != purposeFull {
 		return nil, nil, []FieldIssue{{
-			Pointer: "/selections", Reason: "not_allowed", Detail: "type selections are only allowed on full registration",
+			Pointer: pointerSelections, Reason: "not_allowed", Detail: "type selections are only allowed on full registration",
 		}}
 	}
 	if compulsory != nil {
@@ -555,7 +555,7 @@ func validateReviseRequest(req reviseRequest, d Draft, pack *countrypack.Pack, t
 		return profile, revision, []countrypack.TaxChoice{}, []countrypack.TaxDecision{}
 	}
 	if d.Purpose != purposeFull && d.Purpose != PurposeConversion {
-		out.add("/selections", "not_allowed", "type selections are only allowed on full registration")
+		out.add(pointerSelections, "not_allowed", "type selections are only allowed on full registration")
 		return profile, revision, nil, nil
 	}
 	if d.Compulsory != nil {

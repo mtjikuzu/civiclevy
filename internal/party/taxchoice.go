@@ -11,6 +11,7 @@ const (
 	selectionRefusedReason        = "refused"
 	selectionInvalidatesReason    = "invalidates_registration"
 	selectionVoluntaryPointerPart = "/voluntary"
+	selectionPointerPrefix        = "/selections/"
 )
 
 // TaxChoiceFacts maps a profile snapshot onto the section 4 rule inputs. It
@@ -71,7 +72,7 @@ func prepareTaxChoices(choices []countrypack.TaxChoice, pack *countrypack.Pack, 
 	normalized := make([]countrypack.TaxChoice, 0, len(choices))
 	seen := map[string]bool{}
 	for i, choice := range choices {
-		base := "/selections/" + strconv.Itoa(i)
+		base := selectionPointerPrefix + strconv.Itoa(i)
 		code := strings.TrimSpace(choice.Type)
 		switch {
 		case code == "":
@@ -125,7 +126,7 @@ func ValidateTaxChoices(profile Profile, choices []countrypack.TaxChoice, pack *
 		if bad[i] {
 			continue
 		}
-		base := "/selections/" + strconv.Itoa(i)
+		base := selectionPointerPrefix + strconv.Itoa(i)
 		switch {
 		case decision.Outcome == countrypack.TaxOutcomeRefused:
 			issues = append(issues, FieldIssue{
@@ -163,14 +164,14 @@ func ValidateCompulsoryTaxChoices(profile Profile, choices []countrypack.TaxChoi
 		}
 		if decision.Outcome == countrypack.TaxOutcomeRefused {
 			issues = append(issues, FieldIssue{
-				Pointer: "/selections/" + strconv.Itoa(i),
+				Pointer: selectionPointerPrefix + strconv.Itoa(i),
 				Reason:  selectionRefusedReason,
 				Detail:  "selection is refused: " + strings.Join(decision.Reasons, ", "),
 			})
 		}
 		if decision.Outcome == countrypack.TaxOutcomeVoluntaryOnly {
 			issues = append(issues, FieldIssue{
-				Pointer: "/selections/" + strconv.Itoa(i),
+				Pointer: selectionPointerPrefix + strconv.Itoa(i),
 				Reason:  selectionRefusedReason,
 				Detail:  "selection is refused: compulsory registration requires proven liability above the voluntary band",
 			})

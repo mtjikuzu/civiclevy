@@ -13,16 +13,16 @@ ALTER TABLE party_application
 
 ALTER TABLE party_application
     ADD CONSTRAINT party_application_compulsory_fields_check CHECK (
-        (compulsory = true AND length(compulsory_source) > 0
+        (compulsory AND length(compulsory_source) > 0
             AND length(compulsory_evidence_reference) > 0 AND statutory_start IS NOT NULL)
-        OR (compulsory = false AND compulsory_source = ''
-            AND compulsory_evidence_reference = '' AND statutory_start IS NULL)
+        OR (NOT compulsory AND length(compulsory_source) = 0
+            AND length(compulsory_evidence_reference) = 0 AND statutory_start IS NULL)
     );
 ALTER TABLE party_application
     ADD CONSTRAINT party_application_compulsory_approval_check CHECK (
         (length(compulsory_approved_by) = 0 AND compulsory_approved_at IS NULL)
         OR (length(compulsory_approved_by) > 0 AND compulsory_approved_at IS NOT NULL
-            AND compulsory = true)
+            AND compulsory)
     );
 ALTER TABLE party_application
     ADD CONSTRAINT party_application_compulsory_independent_check CHECK (
@@ -61,15 +61,15 @@ ALTER TABLE type_registration
 
 ALTER TABLE type_registration
     ADD CONSTRAINT type_registration_compulsory_fields_check CHECK (
-        (compulsory = true AND length(compulsory_source) > 0
+        (compulsory AND length(compulsory_source) > 0
             AND length(compulsory_evidence_reference) > 0 AND statutory_start IS NOT NULL)
-        OR (compulsory = false AND compulsory_source = ''
-            AND compulsory_evidence_reference = '' AND statutory_start IS NULL)
+        OR (NOT compulsory AND length(compulsory_source) = 0
+            AND length(compulsory_evidence_reference) = 0 AND statutory_start IS NULL)
     );
 ALTER TABLE type_registration
     ADD CONSTRAINT type_registration_compulsory_approval_check CHECK (
         (length(approved_by) = 0 AND approved_at IS NULL)
-        OR (length(approved_by) > 0 AND approved_at IS NOT NULL AND compulsory = true)
+        OR (length(approved_by) > 0 AND approved_at IS NOT NULL AND compulsory)
     );
 ALTER TABLE type_registration
     ADD CONSTRAINT type_registration_compulsory_independent_check CHECK (
