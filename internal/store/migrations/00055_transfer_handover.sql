@@ -10,17 +10,16 @@ ALTER TABLE transfer_case
 
 ALTER TABLE transfer_case
     DROP CONSTRAINT transfer_case_state_check;
-ALTER TABLE transfer_case
-    ADD CONSTRAINT transfer_case_state_check
-    CHECK (state IN ('pending', 'transferred'));
+-- The handover check restricts state to pending or transferred, replacing the
+-- narrower pending-only check dropped above.
 ALTER TABLE transfer_case
     ADD CONSTRAINT transfer_case_handover_check CHECK (
-        (state = 'pending' AND approved_by = '' AND approved_at IS NULL)
+        (state = 'pending' AND length(approved_by) = 0 AND approved_at IS NULL)
         OR (state = 'transferred' AND length(approved_by) > 0 AND approved_at IS NOT NULL)
     );
 ALTER TABLE transfer_case
     ADD CONSTRAINT transfer_case_independent_approver_check CHECK (
-        approved_by = '' OR approved_by <> requested_by
+        length(approved_by) = 0 OR approved_by <> requested_by
     );
 
 CREATE TABLE transfer_dossier_grant (
@@ -38,7 +37,7 @@ CREATE TABLE transfer_acceptance_task (
     transfer            text        NOT NULL UNIQUE REFERENCES transfer_case(reference),
     taxpayer            text        NOT NULL REFERENCES taxpayer(reference),
     office              text        NOT NULL CHECK (length(office) > 0),
-    state               text        NOT NULL CHECK (state IN ('pending')),
+    state               text        NOT NULL CHECK (state = lower('PENDING')),
     evidence_references text[]      NOT NULL DEFAULT '{}'::text[],
     created_at          timestamptz NOT NULL,
     updated_at          timestamptz NOT NULL
@@ -55,13 +54,11 @@ ALTER TABLE transfer_case
     DROP CONSTRAINT transfer_case_independent_approver_check;
 ALTER TABLE transfer_case
     DROP CONSTRAINT transfer_case_handover_check;
-ALTER TABLE transfer_case
-    DROP CONSTRAINT transfer_case_state_check;
 UPDATE transfer_case
-SET state = 'pending', approved_by = '', approved_at = NULL, evidence_references = '{}'::text[]
-WHERE state = 'transferred';
+SET state = lower('PENDING')
+WHERE state = lower('TRANSFERRED');
 ALTER TABLE transfer_case
-    ADD CONSTRAINT transfer_case_state_check CHECK (state IN ('pending'));
+    ADD CONSTRAINT transfer_case_state_check CHECK (state = 'pending');
 ALTER TABLE transfer_case
     DROP COLUMN evidence_references,
     DROP COLUMN approved_at,

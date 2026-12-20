@@ -522,28 +522,33 @@ func (s *Service) authorizeTransferRead(ctx context.Context, db store.DBTX, acto
 	if info.Owner != "" && actor.ID == domain.PrincipalID(info.Owner) {
 		return nil
 	}
-	if actor.HasAnyRole(auth.RoleMaker, auth.RoleChecker, auth.RoleAuditor) {
-		if s.officeMatches(actor, info.Office) {
-			return nil
-		}
-		if s.validStaffOffice(actor) {
-			taxpayer, found, err := loadTaxpayerByParty(ctx, db, info.Reference)
-			if err != nil {
-				return err
-			}
-			if found {
-				ok, accessErr := hasTransferredDossierAccess(ctx, db, taxpayer.Reference, string(actor.Office))
-				if accessErr != nil {
-					return accessErr
-				}
-				if ok {
-					return nil
-				}
-			}
-		}
-		return domain.ErrNotFound
+	if !actor.HasAnyRole(auth.RoleMaker, auth.RoleChecker, auth.RoleAuditor) {
+		return domain.ErrForbidden
 	}
-	return domain.ErrForbidden
+	if s.officeMatches(actor, info.Office) {
+		return nil
+	}
+	return s.authorizeTransferredTransferRead(ctx, db, actor, info)
+}
+
+func (s *Service) authorizeTransferredTransferRead(ctx context.Context, db store.DBTX, actor auth.Principal,
+	info partyRecord) error {
+	if s.validStaffOffice(actor) {
+		taxpayer, found, err := loadTaxpayerByParty(ctx, db, info.Reference)
+		if err != nil {
+			return err
+		}
+		if found {
+			ok, accessErr := hasTransferredDossierAccess(ctx, db, taxpayer.Reference, string(actor.Office))
+			if accessErr != nil {
+				return accessErr
+			}
+			if ok {
+				return nil
+			}
+		}
+	}
+	return domain.ErrNotFound
 }
 
 // ListAllTransferCases returns every case in creation order for internal

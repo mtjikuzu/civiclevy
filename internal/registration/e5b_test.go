@@ -175,6 +175,12 @@ func TestE5bCase4ClearedIndependentSupervisorHandsOverDossier(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ApproveTransfer: %v", err)
 	}
+	assertHandoverApplied(t, fx, approved)
+	assertHandoverQueueAndAccess(t, fx, approved)
+}
+
+func assertHandoverApplied(t *testing.T, fx *e5bFixture, approved TransferCase) {
+	t.Helper()
 	if approved.State != TransferStateTransferred || approved.ApprovedBy != "principal-supervisor-a" ||
 		approved.ApprovedAt == nil || approved.Revision != 2 {
 		t.Fatalf("approved transfer = %+v", approved)
@@ -196,27 +202,61 @@ func TestE5bCase4ClearedIndependentSupervisorHandsOverDossier(t *testing.T) {
 	if got := fx.grantCount(t); got != 1 {
 		t.Fatalf("dossier grants = %d, want 1", got)
 	}
+}
+
+func assertHandoverQueueAndAccess(t *testing.T, fx *e5bFixture, approved TransferCase) {
+	t.Helper()
+	assertAcceptanceQueueForB(t, fx, approved)
+	assertOfficeDoesNotSeeQueue(t, fx, tokenCheckerA, "req-a-queue")
+	assertBReadsEvidence(t, fx, approved)
+	if got := scalarString(t, fx.s.store, `SELECT office FROM party WHERE reference = $1`, fx.app.Party); got != "A" {
+		t.Fatalf("home office after handover = %q, want A (final acceptance is out of scope)", got)
+	}
+}
+
+func assertAcceptanceQueueForB(t *testing.T, fx *e5bFixture, approved TransferCase) {
+	t.Helper()
 	tasks, err := fx.s.svc.ListTransferAcceptanceTasks(t.Context(), testPrincipal(t, tokenCheckerB), "req-b-queue")
 	if err != nil {
 		t.Fatalf("ListTransferAcceptanceTasks for B: %v", err)
 	}
-	if len(tasks) != 1 || tasks[0].Transfer != fx.transfer.Reference || tasks[0].Office != "B" ||
-		tasks[0].State != TransferAcceptanceStatePending ||
-		len(tasks[0].EvidenceReferences) != len(approved.EvidenceReferences) {
+	if !singleAcceptanceTask(tasks, fx.transfer.Reference, approved.EvidenceReferences) {
 		t.Fatalf("acceptance tasks for B = %+v", tasks)
 	}
-	for _, ref := range approved.EvidenceReferences {
-		if !containsEvidence(tasks[0].EvidenceReferences, ref) {
-			t.Fatalf("acceptance task evidence %v missing %q", tasks[0].EvidenceReferences, ref)
+}
+
+func singleAcceptanceTask(tasks []TransferAcceptanceTask, transfer string, evidence []string) bool {
+	if len(tasks) != 1 {
+		return false
+	}
+	task := tasks[0]
+	if task.Transfer != transfer || task.Office != "B" || task.State != TransferAcceptanceStatePending {
+		return false
+	}
+	if len(task.EvidenceReferences) != len(evidence) {
+		return false
+	}
+	for _, ref := range evidence {
+		if !containsEvidence(task.EvidenceReferences, ref) {
+			return false
 		}
 	}
-	aTasks, err := fx.s.svc.ListTransferAcceptanceTasks(t.Context(), testPrincipal(t, tokenCheckerA), "req-a-queue")
+	return true
+}
+
+func assertOfficeDoesNotSeeQueue(t *testing.T, fx *e5bFixture, token, requestID string) {
+	t.Helper()
+	tasks, err := fx.s.svc.ListTransferAcceptanceTasks(t.Context(), testPrincipal(t, token), requestID)
 	if err != nil {
-		t.Fatalf("ListTransferAcceptanceTasks for A: %v", err)
+		t.Fatalf("ListTransferAcceptanceTasks for %s: %v", token, err)
 	}
-	if len(aTasks) != 0 {
-		t.Fatalf("acceptance tasks for A = %+v, want none", aTasks)
+	if len(tasks) != 0 {
+		t.Fatalf("acceptance tasks for %s = %+v, want none", token, tasks)
 	}
+}
+
+func assertBReadsEvidence(t *testing.T, fx *e5bFixture, approved TransferCase) {
+	t.Helper()
 	view, err := fx.s.svc.LookupByTIN(t.Context(), testPrincipal(t, tokenMakerB), "req-b-read", fx.tin)
 	if err != nil {
 		t.Fatalf("office B scoped dossier read after transfer: %v", err)
@@ -225,8 +265,8 @@ func TestE5bCase4ClearedIndependentSupervisorHandsOverDossier(t *testing.T) {
 		view.Profile.Evidence.Reference == nil || *view.Profile.Evidence.Reference != "PROOF12345" {
 		t.Fatalf("office B dossier view = %+v, want evidence PROOF12345", view)
 	}
-	if got := scalarString(t, fx.s.store, `SELECT office FROM party WHERE reference = $1`, fx.app.Party); got != "A" {
-		t.Fatalf("home office after handover = %q, want A (final acceptance is out of scope)", got)
+	if len(approved.EvidenceReferences) == 0 {
+		t.Fatal("handover approved no evidence references")
 	}
 }
 

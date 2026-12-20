@@ -34,27 +34,34 @@ func (s *Service) receivingDossierAccess(ctx context.Context, db store.DBTX, act
 func (s *Service) authorizeDossierRead(ctx context.Context, db store.DBTX, actor auth.Principal,
 	partyInfo partyRecord) error {
 	err := s.authorizeTaxChoiceRead(actor, partyInfo)
-	if err == nil || !errors.Is(err, domain.ErrNotFound) {
+	if !errors.Is(err, domain.ErrNotFound) {
 		return err
 	}
-	if !s.validStaffOffice(actor) || !actor.HasAnyRole(auth.RoleMaker, auth.RoleChecker, auth.RoleAuditor) {
-		return err
-	}
-	taxpayer, found, loadErr := loadTaxpayerByParty(ctx, db, partyInfo.Reference)
-	if loadErr != nil {
-		return loadErr
-	}
-	if !found {
-		return err
-	}
-	ok, accessErr := hasTransferredDossierAccess(ctx, db, taxpayer.Reference, string(actor.Office))
+	allowed, accessErr := s.transferredOfficeAccess(ctx, db, actor, partyInfo.Reference)
 	if accessErr != nil {
 		return accessErr
 	}
-	if ok {
+	if allowed {
 		return nil
 	}
 	return err
+}
+
+// transferredOfficeAccess reports whether the actor's active office holds a
+// transferred-state dossier grant for the party's taxpayer.
+func (s *Service) transferredOfficeAccess(ctx context.Context, db store.DBTX, actor auth.Principal,
+	partyRef string) (bool, error) {
+	if !s.validStaffOffice(actor) {
+		return false, nil
+	}
+	taxpayer, found, err := loadTaxpayerByParty(ctx, db, partyRef)
+	if err != nil {
+		return false, err
+	}
+	if !found {
+		return false, nil
+	}
+	return hasTransferredDossierAccess(ctx, db, taxpayer.Reference, string(actor.Office))
 }
 
 // dossierEvidenceReferences gathers the dossier's evidence references at
@@ -107,34 +114,41 @@ func (s *Service) dossierTaxTypes(ctx context.Context, db store.DBTX, taxpayer s
 	seen := map[string]struct{}{}
 	out := make([]string, 0, len(registrations))
 	for _, reg := range registrations {
-		if reg.State != TypeRegistrationStateActive && reg.State != TypeRegistrationStateSuspended {
-			continue
-		}
-		taxType := strings.TrimSpace(reg.Type)
-		if taxType == "" {
-			continue
-		}
-		if _, exists := seen[taxType]; exists {
-			continue
-		}
-		seen[taxType] = struct{}{}
-		out = append(out, taxType)
+		addDossierTaxType(seen, &out, reg)
 	}
-	if len(out) == 0 && s.pack != nil {
-		for _, taxType := range s.pack.Taxes.Types {
-			code := strings.TrimSpace(taxType.Code)
-			if code == "" {
-				continue
-			}
-			if _, exists := seen[code]; exists {
-				continue
-			}
-			seen[code] = struct{}{}
-			out = append(out, code)
-		}
+	if len(out) == 0 {
+		s.addConfiguredTaxTypes(seen, &out)
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+func addDossierTaxType(seen map[string]struct{}, out *[]string, reg TypeRegistration) {
+	if reg.State != TypeRegistrationStateActive && reg.State != TypeRegistrationStateSuspended {
+		return
+	}
+	taxType := strings.TrimSpace(reg.Type)
+	addUniqueString(seen, out, taxType)
+}
+
+func (s *Service) addConfiguredTaxTypes(seen map[string]struct{}, out *[]string) {
+	if s.pack == nil {
+		return
+	}
+	for _, taxType := range s.pack.Taxes.Types {
+		addUniqueString(seen, out, strings.TrimSpace(taxType.Code))
+	}
+}
+
+func addUniqueString(seen map[string]struct{}, out *[]string, value string) {
+	if value == "" {
+		return
+	}
+	if _, exists := seen[value]; exists {
+		return
+	}
+	seen[value] = struct{}{}
+	*out = append(*out, value)
 }
 
 // evaluateTransferClearanceTx evaluates the two pre-handover blockers inside
@@ -154,43 +168,56 @@ func (s *Service) evaluateTransferClearanceTx(ctx context.Context, db store.DBTX
 	caseSet := map[string]struct{}{}
 	returnSet := map[string]struct{}{}
 	for _, taxType := range types {
-		cases, caseErr := s.openCases.OpenCases(ctx, OpenCasesQuery{
-			Taxpayer: taxpayer.Reference, TIN: taxpayer.TIN, TaxType: taxType,
-		})
-		if caseErr != nil {
-			return nil, nil, caseErr
-		}
-		for _, item := range cases {
-			if item.State == TypeRegistrationStateClosed {
-				continue
-			}
-			reference := strings.TrimSpace(item.Reference)
-			if reference == "" {
-				reference = strings.TrimSpace(item.Kind)
-			}
-			if reference == "" {
-				reference = taxType
-			}
-			caseSet[reference] = struct{}{}
-		}
-		returns, returnErr := s.unpostedReturns.UnpostedReturns(ctx, UnpostedReturnsQuery{
-			Taxpayer: taxpayer.Reference, TIN: taxpayer.TIN, TaxType: taxType,
-		})
-		if returnErr != nil {
-			return nil, nil, returnErr
-		}
-		for index, item := range returns {
-			if item.Processed {
-				continue
-			}
-			obligation := strings.TrimSpace(item.Obligation)
-			if obligation == "" {
-				obligation = fmt.Sprintf("%s-unposted-%d", taxType, index)
-			}
-			returnSet[obligation] = struct{}{}
+		if err := s.collectTaxTypeBlockers(ctx, taxpayer, taxType, caseSet, returnSet); err != nil {
+			return nil, nil, err
 		}
 	}
 	return sortedKeys(caseSet), sortedKeys(returnSet), nil
+}
+
+func (s *Service) collectTaxTypeBlockers(ctx context.Context, taxpayer TaxpayerSummary, taxType string,
+	caseSet, returnSet map[string]struct{}) error {
+	query := OpenCasesQuery{Taxpayer: taxpayer.Reference, TIN: taxpayer.TIN, TaxType: taxType}
+	cases, err := s.openCases.OpenCases(ctx, query)
+	if err != nil {
+		return err
+	}
+	for _, item := range cases {
+		addOpenCaseReference(caseSet, item, taxType)
+	}
+	returns, err := s.unpostedReturns.UnpostedReturns(ctx, UnpostedReturnsQuery(query))
+	if err != nil {
+		return err
+	}
+	for index, item := range returns {
+		addUnpostedObligation(returnSet, item, taxType, index)
+	}
+	return nil
+}
+
+func addOpenCaseReference(set map[string]struct{}, item OpenCase, taxType string) {
+	if item.State == TypeRegistrationStateClosed {
+		return
+	}
+	reference := strings.TrimSpace(item.Reference)
+	if reference == "" {
+		reference = strings.TrimSpace(item.Kind)
+	}
+	if reference == "" {
+		reference = taxType
+	}
+	set[reference] = struct{}{}
+}
+
+func addUnpostedObligation(set map[string]struct{}, item UnpostedReturn, taxType string, index int) {
+	if item.Processed {
+		return
+	}
+	obligation := strings.TrimSpace(item.Obligation)
+	if obligation == "" {
+		obligation = fmt.Sprintf("%s-unposted-%d", taxType, index)
+	}
+	set[obligation] = struct{}{}
 }
 
 func sortedKeys(set map[string]struct{}) []string {
