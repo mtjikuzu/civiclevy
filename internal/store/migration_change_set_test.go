@@ -86,7 +86,8 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 		"00052_e12d_legal_referral.sql", "00053_customs_trader_code.sql",
 		"00054_transfer_case.sql", "00055_transfer_handover.sql",
 		"00056_transfer_district.sql", "00057_compulsory_registration.sql",
-		"00058_migration_quarantine.sql", "00061_signed_credentials.sql",
+		"00058_migration_quarantine.sql",
+		"00060_representative_agent.sql", "00061_signed_credentials.sql",
 	)
 	before, err := store.New(t.Context(), url, store.WithMigrations(previous))
 	if err != nil {
@@ -222,6 +223,10 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 			query:   `SELECT to_regclass('quarantine_record') IS NOT NULL`,
 			failure: "quarantine record table missing after applying migration 58",
 		},
+		schemaCondition{
+			query:   `SELECT to_regclass('representative_agent') IS NOT NULL`,
+			failure: "representative agent table missing after applying migration 60",
+		},
 	)
 }
 
@@ -242,7 +247,8 @@ func TestSuspensionCaseMigrationAppliesFromVersion35(t *testing.T) {
 		"00052_e12d_legal_referral.sql", "00053_customs_trader_code.sql",
 		"00054_transfer_case.sql", "00055_transfer_handover.sql",
 		"00056_transfer_district.sql", "00057_compulsory_registration.sql",
-		"00058_migration_quarantine.sql", "00061_signed_credentials.sql",
+		"00058_migration_quarantine.sql",
+		"00060_representative_agent.sql", "00061_signed_credentials.sql",
 	)
 	before, err := store.New(t.Context(), url, store.WithMigrations(previous))
 	if err != nil {

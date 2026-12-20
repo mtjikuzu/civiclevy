@@ -1364,6 +1364,46 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/representative-agents:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+    post:
+      operationId: post_api_v1_taxpayers_tin_representative_agents
+      tags: [Taxpayer]
+      summary: Register a verified representative role for a taxpayer
+      description: Links one verified representative role to an active full taxpayer. Validates the pack-configured representative kind and licence format and runs a simulated practice-number check where the kind requires one. Grants no access to clients. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant, maker]
+        ownership: owner_or_maker_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: The party owner, or a maker whose active office is in scope and matches the party's serving office. Other roles receive 403.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RepresentativeRegistrationRequest' }
+            examples:
+              example: { $ref: '#/components/examples/RepresentativeRegistrationRequestExample' }
+      responses:
+        '200':
+          description: Verified representative role
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RepresentativeAgent' }
+              examples:
+                example: { $ref: '#/components/examples/RepresentativeAgentExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/taxpayers/{tin}/segmentation:
     parameters:
       - $ref: '#/components/parameters/TinPath'
@@ -5811,6 +5851,28 @@ components:
         pack_version: { type: string }
         revision: { type: integer }
         created_at: { type: string, format: date-time }
+    RepresentativeRegistrationRequest:
+      type: object
+      required: [kind]
+      additionalProperties: false
+      properties:
+        kind: { type: string, description: Representative kind configured by the country pack. }
+        practice_number: { type: string, description: Practice number matching the kind licence format when required. }
+    RepresentativeAgent:
+      type: object
+      required: [reference, taxpayer, tin, kind, state, client_count, pack_version, revision, created_at]
+      additionalProperties: false
+      properties:
+        reference: { type: string }
+        taxpayer: { type: string }
+        tin: { type: string }
+        kind: { type: string }
+        practice_number: { type: string }
+        state: { type: string, enum: [verified] }
+        client_count: { type: integer }
+        pack_version: { type: string }
+        revision: { type: integer }
+        created_at: { type: string, format: date-time }
     TaxpayerStatusProposalRequest:
       type: object
       required: [proposed_state, reason]
@@ -6205,6 +6267,22 @@ components:
     CustomsCodeLinkRequestExample:
       value:
         customs_code: CC000001
+    RepresentativeRegistrationRequestExample:
+      value:
+        kind: tax_practitioner
+        practice_number: PR000001
+    RepresentativeAgentExample:
+      value:
+        reference: representative-example1234
+        taxpayer: taxpayer-example1234
+        tin: '000000012'
+        kind: tax_practitioner
+        practice_number: PR000001
+        state: verified
+        client_count: 0
+        pack_version: EXAMPLE-1
+        revision: 1
+        created_at: '2026-12-15T12:00:00Z'
     CustomsTraderLinkExample:
       value:
         reference: customscode-example1234
