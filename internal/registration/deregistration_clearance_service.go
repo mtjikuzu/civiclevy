@@ -188,33 +188,9 @@ func (s *Service) evaluateDeregistrationOpenCasesTx(ctx context.Context, tx pgx.
 	if s.openCases == nil {
 		return DeregistrationGate{}, fmt.Errorf("open cases adapter unavailable")
 	}
-	items := make([]deregistrationOpenCase, 0)
-	seen := make(map[string]bool)
-	for _, taxType := range cctx.types {
-		cases, err := s.openCases.OpenCases(ctx, OpenCasesQuery{
-			Taxpayer: statusReq.Taxpayer, TIN: cctx.taxpayer.TIN, TaxType: taxType,
-		})
-		if err != nil {
-			return DeregistrationGate{}, err
-		}
-		for _, item := range cases {
-			if item.State == TypeRegistrationStateClosed {
-				continue
-			}
-			reference := strings.TrimSpace(item.Reference)
-			if reference == "" {
-				reference = fmt.Sprintf("%s-case-%d", taxType, len(items))
-			}
-			kind := normalizeDeregistrationOpenCaseKind(item.Kind, reference)
-			key := kind + "\x00" + reference
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-			items = append(items, deregistrationOpenCase{
-				Kind: kind, Reference: reference, TaxType: taxType,
-			})
-		}
+	items, err := s.collectDeregistrationOpenCases(ctx, statusReq, cctx)
+	if err != nil {
+		return DeregistrationGate{}, err
 	}
 	sort.Slice(items, func(i, j int) bool {
 		if items[i].Kind != items[j].Kind {
@@ -225,6 +201,53 @@ func (s *Service) evaluateDeregistrationOpenCasesTx(ctx context.Context, tx pgx.
 		}
 		return items[i].TaxType < items[j].TaxType
 	})
+	return s.buildDeregistrationOpenCasesGate(ctx, tx, statusReq, items, now)
+}
+
+func (s *Service) collectDeregistrationOpenCases(ctx context.Context, statusReq TaxpayerStatusRequest,
+	cctx deregistrationClearanceContext,
+) ([]deregistrationOpenCase, error) {
+	items := make([]deregistrationOpenCase, 0)
+	seen := make(map[string]bool)
+	for _, taxType := range cctx.types {
+		cases, err := s.openCases.OpenCases(ctx, OpenCasesQuery{
+			Taxpayer: statusReq.Taxpayer, TIN: cctx.taxpayer.TIN, TaxType: taxType,
+		})
+		if err != nil {
+			return nil, err
+		}
+		items = appendOpenCases(items, cases, taxType, seen)
+	}
+	return items, nil
+}
+
+func appendOpenCases(items []deregistrationOpenCase, cases []OpenCase, taxType string,
+	seen map[string]bool,
+) []deregistrationOpenCase {
+	for _, item := range cases {
+		if item.State == TypeRegistrationStateClosed {
+			continue
+		}
+		reference := strings.TrimSpace(item.Reference)
+		if reference == "" {
+			reference = fmt.Sprintf("%s-case-%d", taxType, len(items))
+		}
+		kind := normalizeDeregistrationOpenCaseKind(item.Kind, reference)
+		key := kind + "\x00" + reference
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		items = append(items, deregistrationOpenCase{
+			Kind: kind, Reference: reference, TaxType: taxType,
+		})
+	}
+	return items
+}
+
+func (s *Service) buildDeregistrationOpenCasesGate(ctx context.Context, tx pgx.Tx,
+	statusReq TaxpayerStatusRequest, items []deregistrationOpenCase, now time.Time,
+) (DeregistrationGate, error) {
 	references := make([]string, 0, len(items))
 	details := make([]map[string]any, 0, len(items))
 	for _, item := range items {
@@ -261,16 +284,33 @@ func (s *Service) evaluateDeregistrationReturnsTx(ctx context.Context, tx pgx.Tx
 	if s.unpostedReturns == nil {
 		return DeregistrationGate{}, fmt.Errorf("unposted returns adapter unavailable")
 	}
-	details := make([]map[string]any, 0)
-	obligations := make([]string, 0)
-	reasons := make(map[string]bool)
-	escalated := false
+	gate := deregistrationReturnsGate{
+		details: make([]map[string]any, 0),
+		reasons: make(map[string]bool),
+	}
+	if err := s.collectDeregistrationReturns(ctx, tx, actor, requestID, statusReq, cctx, now, &gate); err != nil {
+		return DeregistrationGate{}, err
+	}
+	return gate.result(), nil
+}
+
+type deregistrationReturnsGate struct {
+	details     []map[string]any
+	obligations []string
+	reasons     map[string]bool
+	escalated   bool
+}
+
+func (s *Service) collectDeregistrationReturns(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	requestID string, statusReq TaxpayerStatusRequest, cctx deregistrationClearanceContext,
+	now time.Time, gate *deregistrationReturnsGate,
+) error {
 	for _, taxType := range cctx.types {
 		items, err := s.unpostedReturns.UnpostedReturns(ctx, UnpostedReturnsQuery{
 			Taxpayer: statusReq.Taxpayer, TIN: cctx.taxpayer.TIN, TaxType: taxType,
 		})
 		if err != nil {
-			return DeregistrationGate{}, err
+			return err
 		}
 		for i, item := range items {
 			if item.Processed {
@@ -279,37 +319,45 @@ func (s *Service) evaluateDeregistrationReturnsTx(ctx context.Context, tx pgx.Tx
 			outcome, recordErr := s.recordDeregistrationReturnTx(ctx, tx, actor, requestID,
 				statusReq, cctx, taxType, item, i, now)
 			if recordErr != nil {
-				return DeregistrationGate{}, recordErr
+				return recordErr
 			}
-			reasons[outcome.Reason] = true
-			obligations = append(obligations, outcome.Obligation)
-			if outcome.Escalated {
-				escalated = true
-			}
-			entry := map[string]any{
-				"obligation": outcome.Obligation, "tax_type": taxType,
-				enquiryMetaReason: outcome.Reason, "filed": outcome.Filed,
-			}
-			if outcome.OwnerNoticeEventID != "" {
-				entry["owner_notice_event_id"] = outcome.OwnerNoticeEventID
-			}
-			details = append(details, entry)
+			gate.add(taxType, outcome)
 		}
 	}
+	return nil
+}
+
+func (g *deregistrationReturnsGate) add(taxType string, outcome deregistrationReturnOutcome) {
+	g.reasons[outcome.Reason] = true
+	g.obligations = append(g.obligations, outcome.Obligation)
+	if outcome.Escalated {
+		g.escalated = true
+	}
+	entry := map[string]any{
+		"obligation": outcome.Obligation, "tax_type": taxType,
+		enquiryMetaReason: outcome.Reason, "filed": outcome.Filed,
+	}
+	if outcome.OwnerNoticeEventID != "" {
+		entry["owner_notice_event_id"] = outcome.OwnerNoticeEventID
+	}
+	g.details = append(g.details, entry)
+}
+
+func (g *deregistrationReturnsGate) result() DeregistrationGate {
 	outcome := SuspensionCheckPassed
 	gateReason := DeregistrationReasonNoOutstandingReturns
-	if len(details) > 0 {
+	if len(g.details) > 0 {
 		outcome = SuspensionCheckFailed
-		if escalated {
+		if g.escalated {
 			outcome = SuspensionCheckEscalated
 		}
-		gateReason = joinSortedUnique(reasons)
+		gateReason = joinSortedUnique(g.reasons)
 	}
-	sort.Strings(obligations)
+	sort.Strings(g.obligations)
 	return DeregistrationGate{
 		Kind: SuspensionCheckUnpostedReturns, Outcome: outcome, Reason: gateReason,
-		Detail: map[string]any{"returns": details, "obligations": obligations},
-	}, nil
+		Detail: map[string]any{"returns": g.details, "obligations": g.obligations},
+	}
 }
 
 type deregistrationReturnOutcome struct {
@@ -421,10 +469,9 @@ func (s *Service) evaluateDeregistrationBalancesTx(ctx context.Context, tx pgx.T
 	if s.balances == nil {
 		return DeregistrationGate{}, fmt.Errorf("balances adapter unavailable")
 	}
-	toleranceText := s.deregistrationBalanceTolerance()
-	tolerance, err := s.deregistrationMoneyMinor(toleranceText)
+	toleranceText, tolerance, err := s.deregistrationBalanceToleranceMinor()
 	if err != nil {
-		return DeregistrationGate{}, fmt.Errorf("parse deregistration balance tolerance %q: %w", toleranceText, err)
+		return DeregistrationGate{}, err
 	}
 	currency := s.packCurrency()
 	entries := make([]map[string]any, 0, len(cctx.types))
@@ -455,6 +502,22 @@ func (s *Service) evaluateDeregistrationBalancesTx(ctx context.Context, tx pgx.T
 	detail := map[string]any{
 		"balances": entries, "tolerance": toleranceText, "currency": currency,
 	}
+	propagateEntryRouteFields(detail, entries)
+	return DeregistrationGate{
+		Kind: SuspensionCheckBalances, Outcome: outcome, Reason: gateReason, Detail: detail,
+	}, nil
+}
+
+func (s *Service) deregistrationBalanceToleranceMinor() (string, int64, error) {
+	toleranceText := s.deregistrationBalanceTolerance()
+	tolerance, err := s.deregistrationMoneyMinor(toleranceText)
+	if err != nil {
+		return "", 0, fmt.Errorf("parse deregistration balance tolerance %q: %w", toleranceText, err)
+	}
+	return toleranceText, tolerance, nil
+}
+
+func propagateEntryRouteFields(detail map[string]any, entries []map[string]any) {
 	for _, key := range []string{"route", "destination", "action"} {
 		for _, entry := range entries {
 			if value, ok := entry[key].(string); ok && value != "" {
@@ -463,9 +526,6 @@ func (s *Service) evaluateDeregistrationBalancesTx(ctx context.Context, tx pgx.T
 			}
 		}
 	}
-	return DeregistrationGate{
-		Kind: SuspensionCheckBalances, Outcome: outcome, Reason: gateReason, Detail: detail,
-	}, nil
 }
 
 func (s *Service) evaluateDeregistrationBalanceTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
@@ -504,53 +564,84 @@ func (s *Service) evaluateDeregistrationCreditTx(ctx context.Context, tx pgx.Tx,
 	if amount == "" {
 		return nil, "", "", fmt.Errorf("credit balance for tax type %s requires an amount", taxType)
 	}
-	request, found, err := loadDeregistrationRefundByType(ctx, tx, statusReq.Reference, taxType)
+	request, err := s.ensureDeregistrationRefund(ctx, tx, statusReq, taxType, amount, now)
 	if err != nil {
 		return nil, "", "", err
-	}
-	if !found {
-		request = DeregistrationRefundRequest{
-			Reference:     deregistrationRefundReference(statusReq.Reference, taxType),
-			CaseReference: statusReq.Reference,
-			Taxpayer:      statusReq.Taxpayer,
-			TaxType:       taxType,
-			Amount:        amount,
-			Currency:      s.packCurrency(),
-			State:         DeregistrationRefundStateRequested,
-			CreatedAt:     now.UTC(),
-			UpdatedAt:     now.UTC(),
-		}
-		request, _, err = insertDeregistrationRefund(ctx, tx, request)
-		if err != nil {
-			return nil, "", "", err
-		}
 	}
 	detail["refund_reference"] = request.Reference
 	detail["refund_state"] = request.State
 	if request.State == DeregistrationRefundStateConfirmed {
-		if request.ConfirmedAt != nil {
-			detail["confirmed_at"] = request.ConfirmedAt.UTC().Format(time.RFC3339)
-		}
+		recordConfirmedAt(detail, request.ConfirmedAt)
 		return detail, SuspensionCheckPassed, DeregistrationReasonCreditRefundConfirmed, nil
 	}
 	if request.State == DeregistrationRefundStateRequested {
-		acknowledged, ackErr := s.refundClearanceAcknowledgedTx(ctx, tx, statusReq.Reference, taxType)
-		if ackErr != nil {
-			return nil, "", "", ackErr
+		confirmed, answered, err := s.confirmAcknowledgedRefund(ctx, tx, statusReq.Reference, taxType, request.Reference, now)
+		if err != nil {
+			return nil, "", "", err
 		}
-		if acknowledged {
-			confirmed, confirmErr := confirmDeregistrationRefundScoped(ctx, tx, statusReq.Reference,
-				request.Reference, now)
-			if confirmErr != nil {
-				return nil, "", "", confirmErr
-			}
-			detail["refund_state"] = confirmed.State
-			if confirmed.ConfirmedAt != nil {
-				detail["confirmed_at"] = confirmed.ConfirmedAt.UTC().Format(time.RFC3339)
-			}
-			return detail, SuspensionCheckPassed, DeregistrationReasonCreditRefundConfirmed, nil
+		if answered {
+			return s.refundConfirmedOutcome(detail, confirmed)
 		}
 	}
+	return s.routePendingDeregistrationCredit(ctx, tx, statusReq, taxType, request, detail, now)
+}
+
+func (s *Service) ensureDeregistrationRefund(ctx context.Context, tx pgx.Tx,
+	statusReq TaxpayerStatusRequest, taxType, amount string, now time.Time,
+) (DeregistrationRefundRequest, error) {
+	request, found, err := loadDeregistrationRefundByType(ctx, tx, statusReq.Reference, taxType)
+	if err != nil || found {
+		return request, err
+	}
+	request = DeregistrationRefundRequest{
+		Reference:     deregistrationRefundReference(statusReq.Reference, taxType),
+		CaseReference: statusReq.Reference,
+		Taxpayer:      statusReq.Taxpayer,
+		TaxType:       taxType,
+		Amount:        amount,
+		Currency:      s.packCurrency(),
+		State:         DeregistrationRefundStateRequested,
+		CreatedAt:     now.UTC(),
+		UpdatedAt:     now.UTC(),
+	}
+	request, _, err = insertDeregistrationRefund(ctx, tx, request)
+	if err != nil {
+		return DeregistrationRefundRequest{}, err
+	}
+	return request, nil
+}
+
+// confirmAcknowledgedRefund confirms a requested refund when its outbox event was
+// acknowledged. answered reports whether confirmation applied.
+func (s *Service) confirmAcknowledgedRefund(ctx context.Context, tx pgx.Tx, caseRef, taxType, refundRef string,
+	now time.Time) (DeregistrationRefundRequest, bool, error) {
+	acknowledged, err := s.refundClearanceAcknowledgedTx(ctx, tx, caseRef, taxType)
+	if err != nil || !acknowledged {
+		return DeregistrationRefundRequest{}, false, err
+	}
+	confirmed, err := confirmDeregistrationRefundScoped(ctx, tx, caseRef, refundRef, now)
+	if err != nil {
+		return DeregistrationRefundRequest{}, false, err
+	}
+	return confirmed, true, nil
+}
+
+func (s *Service) refundConfirmedOutcome(detail map[string]any, confirmed DeregistrationRefundRequest) (map[string]any, string, string, error) {
+	detail["refund_state"] = confirmed.State
+	recordConfirmedAt(detail, confirmed.ConfirmedAt)
+	return detail, SuspensionCheckPassed, DeregistrationReasonCreditRefundConfirmed, nil
+}
+
+func recordConfirmedAt(detail map[string]any, confirmedAt *time.Time) {
+	if confirmedAt != nil {
+		detail["confirmed_at"] = confirmedAt.UTC().Format(time.RFC3339)
+	}
+}
+
+func (s *Service) routePendingDeregistrationCredit(ctx context.Context, tx pgx.Tx,
+	statusReq TaxpayerStatusRequest, taxType string, request DeregistrationRefundRequest,
+	detail map[string]any, now time.Time,
+) (map[string]any, string, string, error) {
 	if err := s.routeDeregistrationTaskTx(ctx, tx, statusReq, deregistrationTaskRoute{
 		destination:          DeregistrationTaskDestinationAccounting,
 		action:               DeregistrationTaskActionRefund,
@@ -741,20 +832,8 @@ func (s *Service) enforceDeregistrationClearance(ctx context.Context, tx pgx.Tx,
 		return "", refuse(dec.data.partyInfo.Reference, dec.data.partyInfo.Office, err)
 	}
 	if !scoped {
-		if !found {
-			return "", s.blockDeregistrationClosure(ctx, tx, actor, requestID, dec,
-				[]string{DeregistrationReasonClearanceMissing}, now)
-		}
-		if stored.ClosureBlocked || stored.State != DeregistrationClearanceStateCleared {
-			blocking := stored.BlockingReasons
-			if len(blocking) == 0 {
-				blocking = []string{deregistrationReasonDefault}
-			}
-			return "", s.blockDeregistrationClosure(ctx, tx, actor, requestID, dec, blocking, now)
-		}
-		if stored.LastEvaluatedAt.UTC().Format("2006-01-02") != today {
-			return "", s.blockDeregistrationClosure(ctx, tx, actor, requestID, dec,
-				[]string{DeregistrationReasonClearanceStale}, now)
+		if reason := deregistrationStoredBlockReason(stored, found, today); reason != nil {
+			return "", s.blockDeregistrationClosure(ctx, tx, actor, requestID, dec, reason, now)
 		}
 	}
 	clearance, err := s.evaluateDeregistrationClearanceTx(ctx, tx, actor, requestID,
@@ -771,6 +850,25 @@ func (s *Service) enforceDeregistrationClearance(ctx context.Context, tx pgx.Tx,
 	}
 	return "", s.blockDeregistrationClosure(ctx, tx, actor, requestID, dec,
 		clearance.BlockingReasons, now)
+}
+
+// deregistrationStoredBlockReason returns the blocking reasons for a non-scoped
+// case whose stored clearance does not yet permit closure, or nil when it does.
+func deregistrationStoredBlockReason(stored DeregistrationClearance, found bool, today string) []string {
+	if !found {
+		return []string{DeregistrationReasonClearanceMissing}
+	}
+	if stored.ClosureBlocked || stored.State != DeregistrationClearanceStateCleared {
+		blocking := stored.BlockingReasons
+		if len(blocking) == 0 {
+			blocking = []string{deregistrationReasonDefault}
+		}
+		return blocking
+	}
+	if stored.LastEvaluatedAt.UTC().Format("2006-01-02") != today {
+		return []string{DeregistrationReasonClearanceStale}
+	}
+	return nil
 }
 
 func (s *Service) recheckDeregistrationClearanceTx(ctx context.Context, tx pgx.Tx,

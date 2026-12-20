@@ -53,43 +53,51 @@ func grantPermitsAll(grant auth.Principal) bool {
 func filterJSON(grant auth.Principal, prefix string, value any) any {
 	switch typed := value.(type) {
 	case map[string]any:
-		out := make(map[string]any, len(typed))
-		for key, child := range typed {
-			path := prefix + "/" + escapePointer(key)
-			if pathPermitted(grant, path) {
-				out[key] = child
-				continue
-			}
-			if projected := filterJSON(grant, path, child); projected != nil {
-				out[key] = projected
-			}
-		}
-		if len(out) == 0 {
-			return nil
-		}
-		return out
+		return filterObjectJSON(grant, prefix, typed)
 	case []any:
-		out := make([]any, 0, len(typed))
-		for i, child := range typed {
-			path := prefix + "/" + strconv.Itoa(i)
-			if pathPermitted(grant, path) {
-				out = append(out, child)
-				continue
-			}
-			if projected := filterJSON(grant, path, child); projected != nil {
-				out = append(out, projected)
-			}
-		}
-		if len(out) == 0 {
-			return nil
-		}
-		return out
+		return filterArrayJSON(grant, prefix, typed)
 	default:
 		if pathPermitted(grant, prefix) {
 			return value
 		}
 		return nil
 	}
+}
+
+func filterObjectJSON(grant auth.Principal, prefix string, typed map[string]any) any {
+	out := make(map[string]any, len(typed))
+	for key, child := range typed {
+		path := prefix + "/" + escapePointer(key)
+		if pathPermitted(grant, path) {
+			out[key] = child
+			continue
+		}
+		if projected := filterJSON(grant, path, child); projected != nil {
+			out[key] = projected
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func filterArrayJSON(grant auth.Principal, prefix string, typed []any) any {
+	out := make([]any, 0, len(typed))
+	for i, child := range typed {
+		path := prefix + "/" + strconv.Itoa(i)
+		if pathPermitted(grant, path) {
+			out = append(out, child)
+			continue
+		}
+		if projected := filterJSON(grant, path, child); projected != nil {
+			out = append(out, projected)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 func pathPermitted(grant auth.Principal, path string) bool {

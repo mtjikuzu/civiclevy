@@ -138,24 +138,35 @@ func validateTerminalProposalForParty(ctx context.Context, db store.DBTX, partyI
 	}
 	issues := issueList{}
 	if proposed == TaxpayerStatusDeceased {
-		if partyInfo.Kind != "individual" {
-			issues.add("/proposed_state", reasonNotAllowed, "deceased applies only to individuals")
-		}
-		if eventDate != "" {
-			profile, found, err := loadPartyProfile(ctx, db, partyInfo.Reference, partyInfo.Revision)
-			if err != nil {
-				return err
-			}
-			if found && profile.BirthDate != nil {
-				birth := strings.TrimSpace(*profile.BirthDate)
-				if birth != "" && eventDate < birth {
-					issues.add("/event_date", "before_birth", "event date cannot be before birth date")
-				}
-			}
+		if err := validateDeceasedProposalIssues(ctx, db, partyInfo, eventDate, &issues); err != nil {
+			return err
 		}
 	}
 	if len(issues) > 0 {
 		return validationError(issues)
+	}
+	return nil
+}
+
+func validateDeceasedProposalIssues(ctx context.Context, db store.DBTX, partyInfo partyRecord,
+	eventDate string, issues *issueList,
+) error {
+	if partyInfo.Kind != "individual" {
+		issues.add("/proposed_state", reasonNotAllowed, "deceased applies only to individuals")
+	}
+	if eventDate == "" {
+		return nil
+	}
+	profile, found, err := loadPartyProfile(ctx, db, partyInfo.Reference, partyInfo.Revision)
+	if err != nil {
+		return err
+	}
+	if !found || profile.BirthDate == nil {
+		return nil
+	}
+	birth := strings.TrimSpace(*profile.BirthDate)
+	if birth != "" && eventDate < birth {
+		issues.add("/event_date", "before_birth", "event date cannot be before birth date")
 	}
 	return nil
 }

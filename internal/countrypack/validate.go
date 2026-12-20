@@ -250,23 +250,25 @@ func (p *Pack) jurisdictionSet() map[string]bool {
 
 func checkIssuerReferences(jurisdictions map[string]bool, kinds []DocumentKind, forms []LegalForm) error {
 	for _, d := range kinds {
-		if len(d.Issuers) == 0 {
-			return invalid("identity.documentKinds", "missing issuer")
-		}
-		for _, issuer := range d.Issuers {
-			if !jurisdictions[issuer] {
-				return invalid("country mapping", "reference to an unknown country")
-			}
+		if err := checkIssuerList(jurisdictions, d.Issuers, "identity.documentKinds"); err != nil {
+			return err
 		}
 	}
 	for _, f := range forms {
-		if len(f.Issuers) == 0 {
-			return invalid("legalForms", "missing issuer")
+		if err := checkIssuerList(jurisdictions, f.Issuers, "legalForms"); err != nil {
+			return err
 		}
-		for _, issuer := range f.Issuers {
-			if !jurisdictions[issuer] {
-				return invalid("country mapping", "reference to an unknown country")
-			}
+	}
+	return nil
+}
+
+func checkIssuerList(jurisdictions map[string]bool, issuers []string, setting string) error {
+	if len(issuers) == 0 {
+		return invalid(setting, "missing issuer")
+	}
+	for _, issuer := range issuers {
+		if !jurisdictions[issuer] {
+			return invalid("country mapping", "reference to an unknown country")
 		}
 	}
 	return nil
@@ -326,6 +328,13 @@ func grantByInstrument(grants []Grant, instrument string) bool {
 // checkFormats validates identifier formats and rejects overlapping
 // identifier spaces within one issuer.
 func (p *Pack) checkFormats() error {
+	if err := p.checkIdentityFormats(); err != nil {
+		return err
+	}
+	return checkDocumentKindFormats(p.Identity.DocumentKinds)
+}
+
+func (p *Pack) checkIdentityFormats() error {
 	if err := checkLengthSpec("identity.evidenceToken", p.Identity.EvidenceToken); err != nil {
 		return err
 	}
@@ -335,12 +344,12 @@ func (p *Pack) checkFormats() error {
 	if err := checkFormat("identity.bankToken", p.Identity.BankToken, "alnum"); err != nil {
 		return err
 	}
-	if err := checkFormat("identity.lei", p.Identity.LEI, "alnum"); err != nil {
-		return err
-	}
+	return checkFormat("identity.lei", p.Identity.LEI, "alnum")
+}
 
+func checkDocumentKindFormats(kinds []DocumentKind) error {
 	seen := map[string][]FormatSpec{}
-	for _, d := range p.Identity.DocumentKinds {
+	for _, d := range kinds {
 		if err := checkFormat("identity.documentKinds", d.Format, ""); err != nil {
 			return err
 		}
@@ -843,37 +852,51 @@ func (p *Pack) checkGrants() error {
 	seen := map[string]window{}
 
 	for _, g := range p.Grants {
-		if g.Recipient == "" {
-			return invalid("grants", "missing recipient")
-		}
-		if g.Purpose == "" {
-			return invalid("grants", "missing purpose")
-		}
-		from, err := parsePackDate(g.ValidFrom)
+		from, until, err := validateGrant(g)
 		if err != nil {
-			return invalid("grants", "invalid date")
+			return err
 		}
-		until, err := parsePackDate(g.ValidUntil)
-		if err != nil {
-			return invalid("grants", "invalid date")
-		}
-		if !until.After(from) {
-			return invalid("grants", "invalid date")
-		}
-		if len(g.Fields) == 0 {
-			return invalid("grants", "missing fields")
-		}
-		for _, field := range g.Fields {
-			if !knownExchangeFields[field] {
-				return invalid("grants", "recipient asks for an unrecognised field")
-			}
-		}
-
 		key := g.Recipient + "/" + g.Purpose
 		if existing, ok := seen[key]; ok && overlap(existing.from, existing.until, from, until) {
 			return invalid("grants", "overlapping grants")
 		}
 		seen[key] = window{from: from, until: until}
+	}
+	return nil
+}
+
+func validateGrant(g Grant) (time.Time, time.Time, error) {
+	if g.Recipient == "" {
+		return time.Time{}, time.Time{}, invalid("grants", "missing recipient")
+	}
+	if g.Purpose == "" {
+		return time.Time{}, time.Time{}, invalid("grants", "missing purpose")
+	}
+	from, err := parsePackDate(g.ValidFrom)
+	if err != nil {
+		return time.Time{}, time.Time{}, invalid("grants", "invalid date")
+	}
+	until, err := parsePackDate(g.ValidUntil)
+	if err != nil {
+		return time.Time{}, time.Time{}, invalid("grants", "invalid date")
+	}
+	if !until.After(from) {
+		return time.Time{}, time.Time{}, invalid("grants", "invalid date")
+	}
+	if err := validateGrantFields(g.Fields); err != nil {
+		return time.Time{}, time.Time{}, err
+	}
+	return from, until, nil
+}
+
+func validateGrantFields(fields []string) error {
+	if len(fields) == 0 {
+		return invalid("grants", "missing fields")
+	}
+	for _, field := range fields {
+		if !knownExchangeFields[field] {
+			return invalid("grants", "recipient asks for an unrecognised field")
+		}
 	}
 	return nil
 }

@@ -172,33 +172,41 @@ func flattenProfile(profile party.Profile) (map[string]json.RawMessage, error) {
 func flattenJSONValue(pointer string, value any, out map[string]json.RawMessage) error {
 	switch typed := value.(type) {
 	case map[string]any:
-		if len(typed) == 0 {
-			return storeFlattenedLeaf(pointer, typed, out)
-		}
-		keys := make([]string, 0, len(typed))
-		for key := range typed {
-			keys = append(keys, key)
-		}
-		sort.Strings(keys)
-		for _, key := range keys {
-			if err := flattenJSONValue(pointer+"/"+escapePointerToken(key), typed[key], out); err != nil {
-				return err
-			}
-		}
-		return nil
+		return flattenJSONObject(pointer, typed, out)
 	case []any:
-		if len(typed) == 0 {
-			return storeFlattenedLeaf(pointer, typed, out)
-		}
-		for index, item := range typed {
-			if err := flattenJSONValue(pointer+"/"+strconv.Itoa(index), item, out); err != nil {
-				return err
-			}
-		}
-		return nil
+		return flattenJSONArray(pointer, typed, out)
 	default:
 		return storeFlattenedLeaf(pointer, value, out)
 	}
+}
+
+func flattenJSONObject(pointer string, typed map[string]any, out map[string]json.RawMessage) error {
+	if len(typed) == 0 {
+		return storeFlattenedLeaf(pointer, typed, out)
+	}
+	keys := make([]string, 0, len(typed))
+	for key := range typed {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		if err := flattenJSONValue(pointer+"/"+escapePointerToken(key), typed[key], out); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func flattenJSONArray(pointer string, typed []any, out map[string]json.RawMessage) error {
+	if len(typed) == 0 {
+		return storeFlattenedLeaf(pointer, typed, out)
+	}
+	for index, item := range typed {
+		if err := flattenJSONValue(pointer+"/"+strconv.Itoa(index), item, out); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func storeFlattenedLeaf(pointer string, value any, out map[string]json.RawMessage) error {

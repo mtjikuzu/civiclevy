@@ -75,56 +75,68 @@ func (s *Service) CommitCase(ctx context.Context, cmd CaseCommand) (Case, error)
 	if s.store == nil {
 		return Case{}, fmt.Errorf("commit clearance case: store unavailable")
 	}
-	if strings.TrimSpace(cmd.Reference) == "" || strings.TrimSpace(cmd.RetryKey) == "" {
-		return Case{}, ErrInvalidTaskNotice
-	}
-	for _, task := range cmd.Tasks {
-		if strings.TrimSpace(task.Destination) == "" || strings.TrimSpace(task.Action) == "" {
-			return Case{}, ErrInvalidTaskNotice
-		}
+	if err := validateCaseCommand(cmd); err != nil {
+		return Case{}, err
 	}
 	now := s.clock.Now().UTC()
 	var out Case
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		_, err := tx.Exec(ctx,
-			`INSERT INTO clearance_case (reference, retry_key, state, revision, created_at, updated_at)
-			 VALUES ($1, $2, 'open', 1, $3, $3)
-			 ON CONFLICT (reference) DO NOTHING`,
-			cmd.Reference, cmd.RetryKey, now,
-		)
-		if err != nil {
-			return fmt.Errorf("insert clearance case: %w", err)
-		}
-		row, err := loadCase(ctx, tx, cmd.Reference)
-		if err != nil {
-			return err
-		}
-		tasks := make([]TaskNotice, 0, len(cmd.Tasks))
-		for _, task := range cmd.Tasks {
-			notice, _, err := s.enqueueTaskTx(ctx, tx, EnqueueRequest{
-				CaseRef: cmd.Reference, RetryKey: cmd.RetryKey,
-				Destination: task.Destination, Action: task.Action,
-			})
-			if err != nil {
-				return err
-			}
-			tasks = append(tasks, notice)
-		}
-		out = Case{
-			Reference: row.Reference,
-			RetryKey:  row.RetryKey,
-			State:     row.State,
-			Revision:  row.Revision,
-			Tasks:     tasks,
-			CreatedAt: row.CreatedAt,
-			UpdatedAt: row.UpdatedAt,
-		}
-		return nil
+		var err error
+		out, err = s.commitCaseTx(ctx, tx, cmd, now)
+		return err
 	})
 	if err != nil {
 		return Case{}, err
 	}
 	return out, nil
+}
+
+func validateCaseCommand(cmd CaseCommand) error {
+	if strings.TrimSpace(cmd.Reference) == "" || strings.TrimSpace(cmd.RetryKey) == "" {
+		return ErrInvalidTaskNotice
+	}
+	for _, task := range cmd.Tasks {
+		if strings.TrimSpace(task.Destination) == "" || strings.TrimSpace(task.Action) == "" {
+			return ErrInvalidTaskNotice
+		}
+	}
+	return nil
+}
+
+func (s *Service) commitCaseTx(ctx context.Context, tx pgx.Tx, cmd CaseCommand, now time.Time) (Case, error) {
+	_, err := tx.Exec(ctx,
+		`INSERT INTO clearance_case (reference, retry_key, state, revision, created_at, updated_at)
+		 VALUES ($1, $2, 'open', 1, $3, $3)
+		 ON CONFLICT (reference) DO NOTHING`,
+		cmd.Reference, cmd.RetryKey, now,
+	)
+	if err != nil {
+		return Case{}, fmt.Errorf("insert clearance case: %w", err)
+	}
+	row, err := loadCase(ctx, tx, cmd.Reference)
+	if err != nil {
+		return Case{}, err
+	}
+	tasks := make([]TaskNotice, 0, len(cmd.Tasks))
+	for _, task := range cmd.Tasks {
+		notice, _, err := s.enqueueTaskTx(ctx, tx, EnqueueRequest{
+			CaseRef: cmd.Reference, RetryKey: cmd.RetryKey,
+			Destination: task.Destination, Action: task.Action,
+		})
+		if err != nil {
+			return Case{}, err
+		}
+		tasks = append(tasks, notice)
+	}
+	return Case{
+		Reference: row.Reference,
+		RetryKey:  row.RetryKey,
+		State:     row.State,
+		Revision:  row.Revision,
+		Tasks:     tasks,
+		CreatedAt: row.CreatedAt,
+		UpdatedAt: row.UpdatedAt,
+	}, nil
 }
 
 // EnqueueTaskTx records a task notice through the caller's transaction. The

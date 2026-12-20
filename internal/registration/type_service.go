@@ -414,50 +414,70 @@ func (s *Service) RejectTypeRegistration(ctx context.Context, actor auth.Princip
 	req ReasonRequest) (TypeRegistration, error) {
 	now := s.clock.Now().UTC()
 	return s.executeTypeRegistrationAction(ctx, actor, requestID, func(ctx context.Context, tx pgx.Tx) (TypeRegistration, error) {
-		if actor.ID == "" {
-			return TypeRegistration{}, refuse(refusalTargetTypeRegistration, "", domain.ErrForbidden)
-		}
-		data, err := s.loadTypeActionContext(ctx, tx, tin, reference)
+		data, reason, err := s.validateRejectTypeRegistrationTx(ctx, tx, actor, tin, reference, req)
 		if err != nil {
 			return TypeRegistration{}, err
 		}
-		if err := s.typeCheckerError(ctx, tx, actor, data.partyInfo, data.reg.Reference); err != nil {
-			return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
-		}
-		issues := issueList{}
-		revision := parseOptionalTypeRevision(req.Revision, &issues)
-		reason := parseRequiredReason(req.Reason, &issues)
-		if len(issues) > 0 {
-			return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, validationError(issues))
-		}
-		if revision != 0 && revision != data.reg.Revision {
-			return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStaleRevision)
-		}
-		event, ok := TypeRegistrationTransition(data.reg.State, TypeRegistrationStateRejected)
-		if !ok {
-			return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
-		}
-		updated, err := transitionTypeRegistrationState(ctx, tx, data.reg.Reference, data.reg.Revision,
-			data.reg.State, TypeRegistrationStateRejected, now)
-		if err != nil {
-			return TypeRegistration{}, err
-		}
-		if !updated {
-			return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
-		}
-		if err := s.writeHistory(ctx, tx, data.reg.Reference, data.reg.Revision, event.Action,
-			actor.ID, data.partyInfo.Office, event.PreviousState, event.NextState, event.ChangedFields,
-			reason, taxTypeRegistrationPurpose, channelStaff, requestID); err != nil {
-			return TypeRegistration{}, err
-		}
-		if err := s.recordTypeDecision(ctx, tx, data.reg, data.partyInfo.Office, DecisionRejected,
-			actor.ID, reason, now); err != nil {
-			return TypeRegistration{}, err
-		}
-		data.reg.State = TypeRegistrationStateRejected
-		data.reg.UpdatedAt = now
-		return data.reg, nil
+		return s.applyTypeTransitionTx(ctx, tx, actor, requestID, data,
+			TypeRegistrationStateRejected, DecisionRejected, reason, data.partyInfo.Office, channelStaff, now)
 	})
+}
+
+func (s *Service) validateRejectTypeRegistrationTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	tin, reference string, req ReasonRequest,
+) (typeActionContext, string, error) {
+	if actor.ID == "" {
+		return typeActionContext{}, "", refuse(refusalTargetTypeRegistration, "", domain.ErrForbidden)
+	}
+	data, err := s.loadTypeActionContext(ctx, tx, tin, reference)
+	if err != nil {
+		return typeActionContext{}, "", err
+	}
+	if err := s.typeCheckerError(ctx, tx, actor, data.partyInfo, data.reg.Reference); err != nil {
+		return typeActionContext{}, "", refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
+	}
+	issues := issueList{}
+	revision := parseOptionalTypeRevision(req.Revision, &issues)
+	reason := parseRequiredReason(req.Reason, &issues)
+	if len(issues) > 0 {
+		return typeActionContext{}, "", refuse(data.partyInfo.Reference, data.partyInfo.Office, validationError(issues))
+	}
+	if revision != 0 && revision != data.reg.Revision {
+		return typeActionContext{}, "", refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStaleRevision)
+	}
+	return data, reason, nil
+}
+
+// applyTypeTransitionTx moves a type registration to toState and records history
+// and the matching decision.
+func (s *Service) applyTypeTransitionTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	requestID string, data typeActionContext, toState, decision, reason, office, channel string,
+	now time.Time,
+) (TypeRegistration, error) {
+	event, ok := TypeRegistrationTransition(data.reg.State, toState)
+	if !ok {
+		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
+	}
+	updated, err := transitionTypeRegistrationState(ctx, tx, data.reg.Reference, data.reg.Revision,
+		data.reg.State, toState, now)
+	if err != nil {
+		return TypeRegistration{}, err
+	}
+	if !updated {
+		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
+	}
+	if err := s.writeHistory(ctx, tx, data.reg.Reference, data.reg.Revision, event.Action,
+		actor.ID, office, event.PreviousState, event.NextState, event.ChangedFields,
+		reason, taxTypeRegistrationPurpose, channel, requestID); err != nil {
+		return TypeRegistration{}, err
+	}
+	if err := s.recordTypeDecision(ctx, tx, data.reg, office, decision,
+		actor.ID, reason, now); err != nil {
+		return TypeRegistration{}, err
+	}
+	data.reg.State = toState
+	data.reg.UpdatedAt = now
+	return data.reg, nil
 }
 
 // WithdrawTypeRegistration cancels a pending type request with a reason while
@@ -476,41 +496,30 @@ func (s *Service) WithdrawTypeRegistration(ctx context.Context, actor auth.Princ
 		if err := s.authorizeTypeRequest(actor, data.partyInfo); err != nil {
 			return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
 		}
-		issues := issueList{}
-		revision := parseOptionalTypeRevision(req.Revision, &issues)
-		reason := parseRequiredReason(req.Reason, &issues)
-		if len(issues) > 0 {
-			return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, validationError(issues))
-		}
-		if revision != 0 && revision != data.reg.Revision {
-			return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStaleRevision)
-		}
-		event, ok := TypeRegistrationTransition(data.reg.State, TypeRegistrationStateCancelled)
-		if !ok || data.reg.State != TypeRegistrationStatePending {
-			return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
-		}
-		updated, err := transitionTypeRegistrationState(ctx, tx, data.reg.Reference, data.reg.Revision,
-			data.reg.State, TypeRegistrationStateCancelled, now)
+		reason, err := validateTypeActionReason(data, req)
 		if err != nil {
 			return TypeRegistration{}, err
 		}
-		if !updated {
+		if data.reg.State != TypeRegistrationStatePending {
 			return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
 		}
 		channel := typeRequestChannel(actor, data.partyInfo)
-		if err := s.writeHistory(ctx, tx, data.reg.Reference, data.reg.Revision, event.Action,
-			actor.ID, data.partyInfo.Office, event.PreviousState, event.NextState, event.ChangedFields,
-			reason, taxTypeRegistrationPurpose, channel, requestID); err != nil {
-			return TypeRegistration{}, err
-		}
-		if err := s.recordTypeDecision(ctx, tx, data.reg, data.partyInfo.Office, DecisionWithdrawn,
-			actor.ID, reason, now); err != nil {
-			return TypeRegistration{}, err
-		}
-		data.reg.State = TypeRegistrationStateCancelled
-		data.reg.UpdatedAt = now
-		return data.reg, nil
+		return s.applyTypeTransitionTx(ctx, tx, actor, requestID, data,
+			TypeRegistrationStateCancelled, DecisionWithdrawn, reason, data.partyInfo.Office, channel, now)
 	})
+}
+
+func validateTypeActionReason(data typeActionContext, req ReasonRequest) (string, error) {
+	issues := issueList{}
+	revision := parseOptionalTypeRevision(req.Revision, &issues)
+	reason := parseRequiredReason(req.Reason, &issues)
+	if len(issues) > 0 {
+		return "", refuse(data.partyInfo.Reference, data.partyInfo.Office, validationError(issues))
+	}
+	if revision != 0 && revision != data.reg.Revision {
+		return "", refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStaleRevision)
+	}
+	return reason, nil
 }
 
 // ActivateTypeRegistration completes an approved, due type registration once.
@@ -583,30 +592,36 @@ func (s *Service) activateTypeRegistrationTx(ctx context.Context, tx pgx.Tx, reg
 	}
 	eligibility, err := s.typeEligibilityIssues(ctx, tx, *reg, day)
 	if err != nil {
-		if errors.Is(err, domain.ErrConflict) {
-			eligibility = []party.FieldIssue{{Pointer: pointerTaxpayer, Reason: reasonMissing, Detail: "taxpayer or party is missing"}}
-		} else {
+		if !errors.Is(err, domain.ErrConflict) {
 			return false, err
 		}
+		eligibility = []party.FieldIssue{{Pointer: pointerTaxpayer, Reason: reasonMissing, Detail: "taxpayer or party is missing"}}
 	}
 	if len(eligibility) > 0 {
-		blockReason := activationBlockReason(eligibility)
-		inserted, err := insertActivationBlockIfNew(ctx, tx, reg.Reference, day, blockReason, now)
-		if err != nil {
-			return false, err
-		}
-		if inserted {
-			if err := s.writeHistory(ctx, tx, reg.Reference, reg.Revision, ActionTypeRegistrationActivationBlocked,
-				actor, office, TypeRegistrationStateApproved, TypeRegistrationStateApproved, nil,
-				blockReason, taxTypeRegistrationPurpose, channel, requestID); err != nil {
-				return false, err
-			}
-			if err := s.recordTypeDecision(ctx, tx, *reg, office, DecisionBlocked, actor, blockReason, now); err != nil {
-				return false, err
-			}
-		}
-		return false, nil
+		return false, s.recordActivationBlockTx(ctx, tx, *reg, actor, office, channel, day,
+			activationBlockReason(eligibility), now, requestID)
 	}
+	return s.commitTypeActivationTx(ctx, tx, reg, actor, office, channel, day, event, now, requestID)
+}
+
+func (s *Service) recordActivationBlockTx(ctx context.Context, tx pgx.Tx, reg TypeRegistration,
+	actor domain.PrincipalID, office, channel, day, blockReason string, now time.Time, requestID string,
+) error {
+	inserted, err := insertActivationBlockIfNew(ctx, tx, reg.Reference, day, blockReason, now)
+	if err != nil || !inserted {
+		return err
+	}
+	if err := s.writeHistory(ctx, tx, reg.Reference, reg.Revision, ActionTypeRegistrationActivationBlocked,
+		actor, office, TypeRegistrationStateApproved, TypeRegistrationStateApproved, nil,
+		blockReason, taxTypeRegistrationPurpose, channel, requestID); err != nil {
+		return err
+	}
+	return s.recordTypeDecision(ctx, tx, reg, office, DecisionBlocked, actor, blockReason, now)
+}
+
+func (s *Service) commitTypeActivationTx(ctx context.Context, tx pgx.Tx, reg *TypeRegistration,
+	actor domain.PrincipalID, office, channel, day string, event Event, now time.Time, requestID string,
+) (bool, error) {
 	frequency, firstPeriod := s.pack.ActivationSchedule(reg.Type, day)
 	updated, err := activateTypeRegistrationRow(ctx, tx, reg.Reference, reg.Revision, day, frequency, firstPeriod, now)
 	if err != nil {

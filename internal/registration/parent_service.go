@@ -764,43 +764,11 @@ func (s *Service) approveTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, acto
 	if err := s.queueDeregistrationFinalPeriodTx(ctx, tx, dec.statusReq, now); err != nil {
 		return TaxpayerStatusView{}, err
 	}
-	decisionUpdated, err := updateTaxpayerStatusRequestDecision(ctx, tx, dec.statusReq.Reference,
-		TypeStatusRequestApproved, string(actor.ID), reason, today, now)
-	if err != nil {
+	if err := s.applyApprovedStatusTransition(ctx, tx, actor, requestID, dec, reason, event, now, today); err != nil {
 		return TaxpayerStatusView{}, err
 	}
-	if !decisionUpdated {
-		return TaxpayerStatusView{}, refuse(d.partyInfo.Reference, d.partyInfo.Office, ErrStateConflict)
-	}
-	retentionYears, retentionUntil, changedFields, historyMetadata :=
-		s.terminalApprovalFields(dec.statusReq.ProposedState, event, today)
-	updated, err := s.applyParentStatusRow(ctx, tx, dec, reason,
-		retentionYears, retentionUntil, now)
-	if err != nil {
+	if err := s.recordApprovalSideEffects(ctx, tx, actor, requestID, dec, reason, now, today); err != nil {
 		return TaxpayerStatusView{}, err
-	}
-	if !updated {
-		return TaxpayerStatusView{}, refuse(d.partyInfo.Reference, d.partyInfo.Office, ErrStateConflict)
-	}
-	if err := s.writeHistoryMetadata(ctx, tx, d.taxpayer.Reference, dec.revision, event.Action,
-		actor.ID, d.partyInfo.Office, event.PreviousState, event.NextState, changedFields,
-		reason, purposeTaxpayerStatus, channelStaff, requestID, historyMetadata); err != nil {
-		return TaxpayerStatusView{}, err
-	}
-	if err := s.recordTaxpayerStatusDecision(ctx, tx, d.taxpayer.Reference, dec.revision,
-		parentStatusDecisionAction(dec.statusReq.ProposedState), actor.ID, d.partyInfo.Office, reason, now); err != nil {
-		return TaxpayerStatusView{}, err
-	}
-	if dec.statusReq.ProposedState == TaxpayerStatusActive {
-		if err := s.recordTaxpayerActivity(ctx, tx, d.taxpayer.Reference, ActivityTaxpayerReactivation,
-			today, dec.statusReq.Reference, actor.ID, d.partyInfo.Office, now, requestID); err != nil {
-			return TaxpayerStatusView{}, err
-		}
-	}
-	if isTerminalTaxpayerStatus(dec.statusReq.ProposedState) {
-		if err := s.applyTerminalClosureEffects(ctx, tx, actor, requestID, dec, now, today); err != nil {
-			return TaxpayerStatusView{}, err
-		}
 	}
 	decided, _, err := loadTaxpayerStatusRequest(ctx, tx, dec.statusReq.Reference, false)
 	if err != nil {
@@ -808,6 +776,53 @@ func (s *Service) approveTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, acto
 	}
 	d.taxpayer.Status = dec.statusReq.ProposedState
 	return s.taxpayerStatusViewCore(ctx, tx, d, today, &decided)
+}
+
+func (s *Service) applyApprovedStatusTransition(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	requestID string, dec parentDecisionContext, reason string, event Event,
+	now time.Time, today string,
+) error {
+	decisionUpdated, err := updateTaxpayerStatusRequestDecision(ctx, tx, dec.statusReq.Reference,
+		TypeStatusRequestApproved, string(actor.ID), reason, today, now)
+	if err != nil {
+		return err
+	}
+	if !decisionUpdated {
+		return refuse(dec.data.partyInfo.Reference, dec.data.partyInfo.Office, ErrStateConflict)
+	}
+	retentionYears, retentionUntil, changedFields, historyMetadata :=
+		s.terminalApprovalFields(dec.statusReq.ProposedState, event, today)
+	updated, err := s.applyParentStatusRow(ctx, tx, dec, reason,
+		retentionYears, retentionUntil, now)
+	if err != nil {
+		return err
+	}
+	if !updated {
+		return refuse(dec.data.partyInfo.Reference, dec.data.partyInfo.Office, ErrStateConflict)
+	}
+	return s.writeHistoryMetadata(ctx, tx, dec.data.taxpayer.Reference, dec.revision, event.Action,
+		actor.ID, dec.data.partyInfo.Office, event.PreviousState, event.NextState, changedFields,
+		reason, purposeTaxpayerStatus, channelStaff, requestID, historyMetadata)
+}
+
+func (s *Service) recordApprovalSideEffects(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	requestID string, dec parentDecisionContext, reason string, now time.Time, today string,
+) error {
+	d := dec.data
+	if err := s.recordTaxpayerStatusDecision(ctx, tx, d.taxpayer.Reference, dec.revision,
+		parentStatusDecisionAction(dec.statusReq.ProposedState), actor.ID, d.partyInfo.Office, reason, now); err != nil {
+		return err
+	}
+	if dec.statusReq.ProposedState == TaxpayerStatusActive {
+		if err := s.recordTaxpayerActivity(ctx, tx, d.taxpayer.Reference, ActivityTaxpayerReactivation,
+			today, dec.statusReq.Reference, actor.ID, d.partyInfo.Office, now, requestID); err != nil {
+			return err
+		}
+	}
+	if !isTerminalTaxpayerStatus(dec.statusReq.ProposedState) {
+		return nil
+	}
+	return s.applyTerminalClosureEffects(ctx, tx, actor, requestID, dec, now, today)
 }
 
 func (s *Service) decideTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID,
@@ -939,37 +954,46 @@ func (s *Service) effectivePermissionsCore(ctx context.Context, tx pgx.Tx, taxpa
 		return EffectivePermissionsView{}, err
 	}
 	for i := range registrations {
-		reg := registrations[i]
-		if err := hydrateTypeRegistration(ctx, tx, &reg); err != nil {
-			return EffectivePermissionsView{}, err
-		}
-		typeState := membershipStateAsOf(reg, day)
-		allowed, reason := DeriveEffectivePermission(parentState, typeState)
-		permission := EffectivePermission{
-			Type: reg.Type, Registration: reg.Reference, Date: day,
-			ParentState: parentState, TypeState: typeState,
-			EffectiveStart: reg.EffectiveStart, EffectiveEnd: reg.EffectiveEnd,
-		}
-		if allowed {
-			issues, eligErr := s.typeChoiceEligibilityIssues(ctx, tx, reg, day)
-			if eligErr != nil {
-				return EffectivePermissionsView{}, eligErr
-			}
-			if len(issues) > 0 {
-				allowed = false
-				reason = RestrictionIneligible
-				permission.EligibilityReasons = issueReasons(issues)
-			}
-		}
-		permission.Allowed = allowed
-		permission.Reason = reason
-		permission.EffectiveState = "restricted"
-		if allowed {
-			permission.EffectiveState = TypeRegistrationStateActive
+		permission, entryErr := s.effectivePermissionForRegistration(ctx, tx, registrations[i], parentState, day)
+		if entryErr != nil {
+			return EffectivePermissionsView{}, entryErr
 		}
 		view.Permissions = append(view.Permissions, permission)
 	}
 	return view, nil
+}
+
+func (s *Service) effectivePermissionForRegistration(ctx context.Context, tx pgx.Tx,
+	reg TypeRegistration, parentState, day string,
+) (EffectivePermission, error) {
+	if err := hydrateTypeRegistration(ctx, tx, &reg); err != nil {
+		return EffectivePermission{}, err
+	}
+	typeState := membershipStateAsOf(reg, day)
+	allowed, reason := DeriveEffectivePermission(parentState, typeState)
+	permission := EffectivePermission{
+		Type: reg.Type, Registration: reg.Reference, Date: day,
+		ParentState: parentState, TypeState: typeState,
+		EffectiveStart: reg.EffectiveStart, EffectiveEnd: reg.EffectiveEnd,
+	}
+	if allowed {
+		issues, err := s.typeChoiceEligibilityIssues(ctx, tx, reg, day)
+		if err != nil {
+			return EffectivePermission{}, err
+		}
+		if len(issues) > 0 {
+			allowed = false
+			reason = RestrictionIneligible
+			permission.EligibilityReasons = issueReasons(issues)
+		}
+	}
+	permission.Allowed = allowed
+	permission.Reason = reason
+	permission.EffectiveState = "restricted"
+	if allowed {
+		permission.EffectiveState = TypeRegistrationStateActive
+	}
+	return permission, nil
 }
 
 func issueReasons(issues []party.FieldIssue) []string {

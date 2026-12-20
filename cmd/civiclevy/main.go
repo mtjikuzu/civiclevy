@@ -98,46 +98,66 @@ func runWithListener(ctx context.Context, getenv func(string) string, stdout io.
 		server.WithRoute("/api/v1/pack", countrypack.NewHandler(pack)),
 	}
 	if st != nil {
-		writer := audit.NewWriter(c)
-		svc := party.NewService(st, pack, writer, c)
-		migrationSvc := migration.NewService(st, pack, writer, c)
-		opts = append(opts,
-			server.WithRoute("/api/v1/parties/", party.NewHandler(svc)),
-			server.WithRoute("/api/v1/migrations/", migration.NewHandler(migrationSvc)),
-		)
-		dupSvc := duplicate.NewService(st, pack, writer, c)
-		tinSvc := taxpayer.NewService(st, pack, writer, c)
-		regSvc := registration.NewService(st, pack, dupSvc, taxpayerAllocator{svc: tinSvc}, writer, c,
-			protectedRegistrationOptions(getenv)...)
-		regHandler := registration.NewHandler(regSvc)
-		timelineSvc := audit.NewTimelineService(st, writer, c)
-		taskSvc := buildClearance(st, pack, c, logger)
-		opts = append(opts,
-			server.WithRoute("/api/v1/audit/", audit.NewTimelineHandler(timelineSvc)),
-			server.WithRoute("/api/v1/task-notices/", clearance.NewHandler(taskSvc)),
-			server.WithRoute("/api/v1/registrations/", regHandler),
-			server.WithRoute("/api/v1/taxpayers/", regHandler),
-			server.WithRoute("/api/v1/profile", regHandler),
-			server.WithRoute("/api/v1/", regHandler),
-		)
-		startDailyScheduler(ctx, regSvc, pack, c, logger, clearanceDailyJob{svc: taskSvc})
-		dispatcher, err := buildEventDelivery(st, c, getenv, logger)
+		storeOpts, err := wireStoreServices(ctx, st, pack, c, getenv, logger)
 		if err != nil {
 			return err
 		}
-		startEventDelivery(ctx, dispatcher)
+		opts = append(opts, storeOpts...)
 	}
 
 	resolver := resolverFor(ctx, getenv, logger)
 
-	srv := &http.Server{
+	srv := newHTTPServer(c, ready, logger, resolver, opts)
+	return serveHTTP(ctx, logger, l, srv)
+}
+
+// wireStoreServices builds the database-backed slice services, registers their
+// routes and starts the background schedulers that depend on them.
+func wireStoreServices(ctx context.Context, st *store.Store, pack *countrypack.Pack, c clock.RealClock,
+	getenv func(string) string, logger *slog.Logger) ([]server.Option, error) {
+	writer := audit.NewWriter(c)
+	svc := party.NewService(st, pack, writer, c)
+	migrationSvc := migration.NewService(st, pack, writer, c)
+	opts := []server.Option{
+		server.WithRoute("/api/v1/parties/", party.NewHandler(svc)),
+		server.WithRoute("/api/v1/migrations/", migration.NewHandler(migrationSvc)),
+	}
+	dupSvc := duplicate.NewService(st, pack, writer, c)
+	tinSvc := taxpayer.NewService(st, pack, writer, c)
+	regSvc := registration.NewService(st, pack, dupSvc, taxpayerAllocator{svc: tinSvc}, writer, c,
+		protectedRegistrationOptions(getenv)...)
+	regHandler := registration.NewHandler(regSvc)
+	timelineSvc := audit.NewTimelineService(st, writer, c)
+	taskSvc := buildClearance(st, pack, c, logger)
+	opts = append(opts,
+		server.WithRoute("/api/v1/audit/", audit.NewTimelineHandler(timelineSvc)),
+		server.WithRoute("/api/v1/task-notices/", clearance.NewHandler(taskSvc)),
+		server.WithRoute("/api/v1/registrations/", regHandler),
+		server.WithRoute("/api/v1/taxpayers/", regHandler),
+		server.WithRoute("/api/v1/profile", regHandler),
+		server.WithRoute("/api/v1/", regHandler),
+	)
+	startDailyScheduler(ctx, regSvc, pack, c, logger, clearanceDailyJob{svc: taskSvc})
+	dispatcher, err := buildEventDelivery(st, c, getenv, logger)
+	if err != nil {
+		return nil, err
+	}
+	startEventDelivery(ctx, dispatcher)
+	return opts, nil
+}
+
+func newHTTPServer(c clock.RealClock, ready server.ReadinessChecker, logger *slog.Logger,
+	resolver auth.Resolver, opts []server.Option) *http.Server {
+	return &http.Server{
 		Handler:           server.New(c, ready, logger, resolver, opts...),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
+}
 
+func serveHTTP(ctx context.Context, logger *slog.Logger, l net.Listener, srv *http.Server) error {
 	errc := make(chan error, 1)
 	go func() {
 		logger.InfoContext(ctx, "civiclevy listening", slog.String("addr", l.Addr().String()))

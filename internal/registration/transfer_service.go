@@ -71,22 +71,7 @@ func (s *Service) runTransfer(ctx context.Context, actor auth.Principal, request
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		c, err := fn(ctx, tx)
 		if err != nil {
-			var ref refusal
-			if !errors.As(err, &ref) {
-				return err
-			}
-			if !ref.skipAudit {
-				office := ref.office
-				if office == "" {
-					office = refusalOffice(actor)
-				}
-				if auditErr := s.recordActionFailed(ctx, tx, actor, office, requestID,
-					purpose, ref.target, refusalReason(ref.cause)); auditErr != nil {
-					return auditErr
-				}
-			}
-			outcomeErr = ref.cause
-			return nil
+			return s.recordTransferRefusal(ctx, tx, actor, requestID, purpose, err, &outcomeErr)
 		}
 		out = c
 		return nil
@@ -98,6 +83,29 @@ func (s *Service) runTransfer(ctx context.Context, actor auth.Principal, request
 		return TransferCase{}, outcomeErr
 	}
 	return out, nil
+}
+
+// recordTransferRefusal audits a refusal and stores its cause in outcomeErr, or
+// returns non-refusal errors directly. A nil return commits the transaction.
+func (s *Service) recordTransferRefusal(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	requestID, purpose string, err error, outcomeErr *error,
+) error {
+	var ref refusal
+	if !errors.As(err, &ref) {
+		return err
+	}
+	if !ref.skipAudit {
+		office := ref.office
+		if office == "" {
+			office = refusalOffice(actor)
+		}
+		if auditErr := s.recordActionFailed(ctx, tx, actor, office, requestID,
+			purpose, ref.target, refusalReason(ref.cause)); auditErr != nil {
+			return auditErr
+		}
+	}
+	*outcomeErr = ref.cause
+	return nil
 }
 
 func (s *Service) loadTransferContext(ctx context.Context, tx pgx.Tx, tin string) (partyRecord, TaxpayerSummary, party.Profile, error) {
@@ -433,30 +441,7 @@ func (s *Service) consumePromotionRequest(ctx context.Context, actor auth.Princi
 			out = existing
 			return nil
 		}
-		taxpayer, info, err := loadPromotionTarget(ctx, tx, req)
-		if err != nil {
-			return err
-		}
-		toOffice, toSegment, err := s.promotionTarget(req)
-		if err != nil {
-			return err
-		}
-		profile, profileFound, err := loadPartyProfile(ctx, tx, info.Reference, info.Revision)
-		if err != nil {
-			return err
-		}
-		if !profileFound {
-			return fmt.Errorf("party profile missing for %s revision %d", info.Reference, info.Revision)
-		}
-		if err := s.verifyPromotionDestination(ctx, actor, requestID, info, profile, toOffice); err != nil {
-			return err
-		}
-		c, err := s.openTransferCaseTx(ctx, tx, actor, requestID, transferOpen{
-			taxpayer: taxpayer, party: info, fromOffice: info.Office, toOffice: toOffice,
-			fromSegment: currentSegment(ctx, tx, info.Reference), toSegment: toSegment,
-			trigger: TransferTriggerStrategicSectorPromotion, state: TransferStatePending,
-			districtChecked: true, sourceKey: req.Key, reason: "strategic_sector_promotion",
-		}, now)
+		c, err := s.openPromotionTransferTx(ctx, tx, actor, requestID, req, now)
 		if err != nil {
 			return err
 		}
@@ -468,6 +453,35 @@ func (s *Service) consumePromotionRequest(ctx context.Context, actor auth.Princi
 		return TransferCase{}, false, err
 	}
 	return out, opened, nil
+}
+
+func (s *Service) openPromotionTransferTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	requestID string, req outbound.Request, now time.Time,
+) (TransferCase, error) {
+	taxpayer, info, err := loadPromotionTarget(ctx, tx, req)
+	if err != nil {
+		return TransferCase{}, err
+	}
+	toOffice, toSegment, err := s.promotionTarget(req)
+	if err != nil {
+		return TransferCase{}, err
+	}
+	profile, profileFound, err := loadPartyProfile(ctx, tx, info.Reference, info.Revision)
+	if err != nil {
+		return TransferCase{}, err
+	}
+	if !profileFound {
+		return TransferCase{}, fmt.Errorf("party profile missing for %s revision %d", info.Reference, info.Revision)
+	}
+	if err := s.verifyPromotionDestination(ctx, actor, requestID, info, profile, toOffice); err != nil {
+		return TransferCase{}, err
+	}
+	return s.openTransferCaseTx(ctx, tx, actor, requestID, transferOpen{
+		taxpayer: taxpayer, party: info, fromOffice: info.Office, toOffice: toOffice,
+		fromSegment: currentSegment(ctx, tx, info.Reference), toSegment: toSegment,
+		trigger: TransferTriggerStrategicSectorPromotion, state: TransferStatePending,
+		districtChecked: true, sourceKey: req.Key, reason: "strategic_sector_promotion",
+	}, now)
 }
 
 func loadPromotionTarget(ctx context.Context, tx pgx.Tx, req outbound.Request) (TaxpayerSummary, partyRecord, error) {

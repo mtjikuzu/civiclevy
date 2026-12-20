@@ -11,6 +11,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/duplicate"
 	"github.com/mtjikuzu/civiclevy/internal/party"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
@@ -40,6 +41,12 @@ func NewService(st *store.Store, pack *countrypack.Pack, writer *audit.Writer, c
 		party: party.NewService(st, pack, writer, c)}
 }
 
+// txOutcome carries a refusal cause from inside a transaction to the caller,
+// which returns it after the transaction commits and the refusal is audited.
+type txOutcome struct {
+	cause error
+}
+
 // Preview parses format's batch from data, validates every row against the
 // pack and the register, and returns row-numbered findings without writing any
 // business record.
@@ -47,35 +54,19 @@ func (s *Service) Preview(ctx context.Context, actor auth.Principal, requestID, 
 	var out PreviewResult
 	var outcomeErr error
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		if authErr := s.authorize(actor); authErr != nil {
-			if auditErr := s.recordRefusal(ctx, tx, actor, requestID, "forbidden"); auditErr != nil {
-				return auditErr
-			}
-			outcomeErr = authErr
-			return nil
+		rows, refused, txErr := s.previewInput(ctx, tx, actor, requestID, format, data)
+		if txErr != nil {
+			return txErr
 		}
-		rows, parseErr := parseBatch(format, data)
-		if parseErr != nil {
-			if auditErr := s.recordRefusal(ctx, tx, actor, requestID, "malformed_batch"); auditErr != nil {
-				return auditErr
-			}
-			outcomeErr = parseErr
+		if refused != nil {
+			outcomeErr = refused.cause
 			return nil
 		}
 		result, evalErr := s.evaluate(ctx, tx, rows, format)
 		if evalErr != nil {
 			return evalErr
 		}
-		if auditErr := s.audit.RecordRead(ctx, tx, audit.Event{
-			Actor:       actor.ID,
-			Office:      refusalOffice(actor),
-			Channel:     channelForActor(actor),
-			Purpose:     purposePreview,
-			Correlation: requestID,
-			Target:      targetKindPreview,
-			TargetKind:  targetKindPreview,
-			Reason:      "migration_preview",
-		}); auditErr != nil {
+		if auditErr := s.recordPreviewRead(ctx, tx, actor, requestID); auditErr != nil {
 			return auditErr
 		}
 		out = result
@@ -88,6 +79,34 @@ func (s *Service) Preview(ctx context.Context, actor auth.Principal, requestID, 
 		return PreviewResult{}, outcomeErr
 	}
 	return out, nil
+}
+
+// previewInput authorizes the actor and parses the batch. A non-nil outcome is
+// reported after the transaction commits, once the refusal is audited.
+func (s *Service) previewInput(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	requestID, format string, data []byte,
+) ([]batchRow, *txOutcome, error) {
+	if authErr := s.authorize(actor); authErr != nil {
+		return nil, &txOutcome{cause: authErr}, s.recordRefusal(ctx, tx, actor, requestID, "forbidden")
+	}
+	rows, parseErr := parseBatch(format, data)
+	if parseErr != nil {
+		return nil, &txOutcome{cause: parseErr}, s.recordRefusal(ctx, tx, actor, requestID, "malformed_batch")
+	}
+	return rows, nil, nil
+}
+
+func (s *Service) recordPreviewRead(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string) error {
+	return s.audit.RecordRead(ctx, tx, audit.Event{
+		Actor:       actor.ID,
+		Office:      refusalOffice(actor),
+		Channel:     channelForActor(actor),
+		Purpose:     purposePreview,
+		Correlation: requestID,
+		Target:      targetKindPreview,
+		TargetKind:  targetKindPreview,
+		Reason:      "migration_preview",
+	})
 }
 
 func (s *Service) authorize(actor auth.Principal) error {
@@ -191,40 +210,58 @@ func (s *Service) evaluateRow(ctx context.Context, tx pgx.Tx, row batchRow, seen
 	key, keyOK := validateRowKey(row.RowInput, s.pack, &issues)
 
 	if tinOK {
-		if previous, repeated := seenTIN[tin]; repeated {
-			issues = append(issues, PreviewIssue{Field: FieldTIN, Reason: ReasonDuplicateInBatch,
-				Detail: fmt.Sprintf("TIN repeats row %d", previous)})
-		} else {
-			seenTIN[tin] = row.Row
-		}
-		registered, err := tinRegistered(ctx, tx, tin)
-		if err != nil {
+		if err := s.checkRowTIN(ctx, tx, row, tin, seenTIN, &issues); err != nil {
 			return nil, err
-		}
-		if registered {
-			issues = append(issues, PreviewIssue{Field: FieldTIN, Reason: ReasonAlreadyRegistered,
-				Detail: "TIN is already assigned in the register"})
 		}
 	}
 	if keyOK {
-		fingerprint := keyFingerprint(key)
-		if previous, repeated := seenKey[fingerprint]; repeated {
-			issues = append(issues, PreviewIssue{Field: FieldDocumentNumber, Reason: ReasonDuplicateInBatch,
-				Detail: fmt.Sprintf("identifier repeats row %d", previous)})
-		} else {
-			seenKey[fingerprint] = row.Row
-		}
-		registered, err := identityRegistered(ctx, tx, key)
-		if err != nil {
+		if err := s.checkRowKey(ctx, tx, row, key, seenKey, &issues); err != nil {
 			return nil, err
-		}
-		if registered {
-			issues = append(issues, PreviewIssue{Field: FieldDocumentNumber, Reason: ReasonAlreadyRegistered,
-				Detail: "identifier is already assigned in the register"})
 		}
 	}
 	for i := range issues {
 		issues[i].Row = row.Row
 	}
 	return issues, nil
+}
+
+func (s *Service) checkRowTIN(ctx context.Context, tx pgx.Tx, row batchRow, tin string,
+	seenTIN map[string]int, issues *[]PreviewIssue,
+) error {
+	if previous, repeated := seenTIN[tin]; repeated {
+		*issues = append(*issues, PreviewIssue{Field: FieldTIN, Reason: ReasonDuplicateInBatch,
+			Detail: fmt.Sprintf("TIN repeats row %d", previous)})
+	} else {
+		seenTIN[tin] = row.Row
+	}
+	registered, err := tinRegistered(ctx, tx, tin)
+	if err != nil {
+		return err
+	}
+	if registered {
+		*issues = append(*issues, PreviewIssue{Field: FieldTIN, Reason: ReasonAlreadyRegistered,
+			Detail: "TIN is already assigned in the register"})
+	}
+	return nil
+}
+
+func (s *Service) checkRowKey(ctx context.Context, tx pgx.Tx, row batchRow, key duplicate.Key,
+	seenKey map[string]int, issues *[]PreviewIssue,
+) error {
+	fingerprint := keyFingerprint(key)
+	if previous, repeated := seenKey[fingerprint]; repeated {
+		*issues = append(*issues, PreviewIssue{Field: FieldDocumentNumber, Reason: ReasonDuplicateInBatch,
+			Detail: fmt.Sprintf("identifier repeats row %d", previous)})
+	} else {
+		seenKey[fingerprint] = row.Row
+	}
+	registered, err := identityRegistered(ctx, tx, key)
+	if err != nil {
+		return err
+	}
+	if registered {
+		*issues = append(*issues, PreviewIssue{Field: FieldDocumentNumber, Reason: ReasonAlreadyRegistered,
+			Detail: "identifier is already assigned in the register"})
+	}
+	return nil
 }

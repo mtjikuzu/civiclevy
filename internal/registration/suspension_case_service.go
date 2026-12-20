@@ -35,50 +35,12 @@ func (s *Service) OpenSuspensionCase(ctx context.Context, actor auth.Principal, 
 	startDate := suspensionToday(now)
 	var out SuspensionCase
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		data, err := s.loadTypeActionContext(ctx, tx, tin, reference)
+		data, parsed, err := s.validateSuspensionCaseRequestTx(ctx, tx, actor, tin, reference, req, startDate)
 		if err != nil {
 			return err
 		}
-		if err := s.authorizeSuspensionChecker(ctx, tx, actor, data); err != nil {
-			return refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
-		}
-		parsed, err := parseSuspensionCaseRequest(req, startDate, s.pack)
-		if err != nil {
-			return refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
-		}
-		if req.Revision != nil && *req.Revision != data.reg.Revision {
-			return refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStaleRevision)
-		}
-		if data.reg.State != TypeRegistrationStateActive {
-			return refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
-		}
-		pending, err := pendingSuspensionCaseForRegistration(ctx, tx, data.reg.Reference)
-		if err != nil {
-			return err
-		}
-		if pending != "" {
-			return refuse(data.partyInfo.Reference, data.partyInfo.Office,
-				&SuspensionLockedError{TaxType: data.reg.Type, CaseReference: pending, Operation: TaxTypeOperationMaintenance})
-		}
-		c := SuspensionCase{
-			Reference: suspensionCaseReference(), Registration: data.reg.Reference,
-			Taxpayer: data.taxpayer.Reference, TaxType: data.reg.Type,
-			State: SuspensionCaseStateOpened, Revision: 1,
-			Supervisor: string(actor.ID), Reason: parsed.Reason,
-			ReasonCode: parsed.ReasonCode, StartDate: startDate,
-			EndDate: parsed.EndDate, EvidenceReferences: parsed.EvidenceReferences,
-			CreatedAt: now, UpdatedAt: now, Checks: []SuspensionCheck{},
-		}
-		if err := insertSuspensionCase(ctx, tx, c); err != nil {
-			if isUniqueViolation(err) || isSuspensionLockViolation(err) {
-				return refuse(data.partyInfo.Reference, data.partyInfo.Office,
-					&SuspensionLockedError{TaxType: data.reg.Type, Operation: TaxTypeOperationMaintenance})
-			}
-			return err
-		}
-		if err := s.writeHistory(ctx, tx, data.reg.Reference, data.reg.Revision, ActionSuspensionCaseOpened,
-			actor.ID, data.partyInfo.Office, data.reg.State, data.reg.State, []string{fieldSuspensionCase},
-			parsed.Reason, taxTypeRegistrationPurpose, channelStaff, requestID); err != nil {
+		c := newSuspensionCase(actor, data, parsed, startDate, now)
+		if err := s.insertSuspensionCaseWithHistoryTx(ctx, tx, actor, requestID, data, parsed, c); err != nil {
 			return err
 		}
 		out = c
@@ -88,6 +50,69 @@ func (s *Service) OpenSuspensionCase(ctx context.Context, actor auth.Principal, 
 		return SuspensionCase{}, unwrapRefusal(err)
 	}
 	return out, nil
+}
+
+// validateSuspensionCaseRequestTx loads the registration, authorizes the actor,
+// parses the request and checks revision, state and pending-case guards.
+func (s *Service) validateSuspensionCaseRequestTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	tin, reference string, req SuspensionCaseRequest, startDate string,
+) (typeActionContext, parsedSuspensionRequest, error) {
+	data, err := s.loadTypeActionContext(ctx, tx, tin, reference)
+	if err != nil {
+		return typeActionContext{}, parsedSuspensionRequest{}, err
+	}
+	if err := s.authorizeSuspensionChecker(ctx, tx, actor, data); err != nil {
+		return typeActionContext{}, parsedSuspensionRequest{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
+	}
+	parsed, err := parseSuspensionCaseRequest(req, startDate, s.pack)
+	if err != nil {
+		return typeActionContext{}, parsedSuspensionRequest{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
+	}
+	if req.Revision != nil && *req.Revision != data.reg.Revision {
+		return typeActionContext{}, parsedSuspensionRequest{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStaleRevision)
+	}
+	if data.reg.State != TypeRegistrationStateActive {
+		return typeActionContext{}, parsedSuspensionRequest{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
+	}
+	pending, err := pendingSuspensionCaseForRegistration(ctx, tx, data.reg.Reference)
+	if err != nil {
+		return typeActionContext{}, parsedSuspensionRequest{}, err
+	}
+	if pending != "" {
+		return typeActionContext{}, parsedSuspensionRequest{}, refuse(data.partyInfo.Reference, data.partyInfo.Office,
+			&SuspensionLockedError{TaxType: data.reg.Type, CaseReference: pending, Operation: TaxTypeOperationMaintenance})
+	}
+	return data, parsed, nil
+}
+
+func newSuspensionCase(actor auth.Principal, data typeActionContext, parsed parsedSuspensionRequest,
+	startDate string, now time.Time,
+) SuspensionCase {
+	return SuspensionCase{
+		Reference: suspensionCaseReference(), Registration: data.reg.Reference,
+		Taxpayer: data.taxpayer.Reference, TaxType: data.reg.Type,
+		State: SuspensionCaseStateOpened, Revision: 1,
+		Supervisor: string(actor.ID), Reason: parsed.Reason,
+		ReasonCode: parsed.ReasonCode, StartDate: startDate,
+		EndDate: parsed.EndDate, EvidenceReferences: parsed.EvidenceReferences,
+		CreatedAt: now, UpdatedAt: now, Checks: []SuspensionCheck{},
+	}
+}
+
+func (s *Service) insertSuspensionCaseWithHistoryTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	requestID string, data typeActionContext, parsed parsedSuspensionRequest,
+	c SuspensionCase,
+) error {
+	if err := insertSuspensionCase(ctx, tx, c); err != nil {
+		if isUniqueViolation(err) || isSuspensionLockViolation(err) {
+			return refuse(data.partyInfo.Reference, data.partyInfo.Office,
+				&SuspensionLockedError{TaxType: data.reg.Type, Operation: TaxTypeOperationMaintenance})
+		}
+		return err
+	}
+	return s.writeHistory(ctx, tx, data.reg.Reference, data.reg.Revision, ActionSuspensionCaseOpened,
+		actor.ID, data.partyInfo.Office, data.reg.State, data.reg.State, []string{fieldSuspensionCase},
+		parsed.Reason, taxTypeRegistrationPurpose, channelStaff, requestID)
 }
 
 // EvaluateSuspensionCaseChecks queries all three local adapters, records each
@@ -670,52 +695,75 @@ func (s *Service) closeSuspensionCase(ctx context.Context, actor auth.Principal,
 	}
 	var out SuspensionCase
 	err = s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		c, found, err := loadSuspensionCase(ctx, tx, reference, true)
+		c, data, err := s.loadClosableSuspensionCaseTx(ctx, tx, actor, reference, req)
 		if err != nil {
 			return err
 		}
-		if !found {
-			return &SuspensionCaseNotFoundError{Reference: reference}
-		}
-		if IsTerminalSuspensionCaseState(c.State) {
-			return &SuspensionCaseClosedError{Reference: c.Reference, State: c.State}
-		}
-		if req.Revision != nil && *req.Revision != c.Revision {
-			return ErrStaleRevision
-		}
-		data, err := loadSuspensionContext(ctx, tx, c, false)
+		updated, err := s.applySuspensionCaseClosureTx(ctx, tx, actor, requestID, data, c,
+			toState, historyAction, reason, now)
 		if err != nil {
 			return err
 		}
-		if err := s.authorizeSuspensionChecker(ctx, tx, actor, data); err != nil {
-			return refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
-		}
-		fromState := c.State
-		updated, err := closeSuspensionCase(ctx, tx, c.Reference, c.Revision, fromState, toState,
-			string(actor.ID), reason, now)
-		if err != nil {
-			return err
-		}
-		if !updated {
-			return &SuspensionCaseClosedError{Reference: c.Reference, State: fromState}
-		}
-		if err := s.writeHistory(ctx, tx, data.reg.Reference, data.reg.Revision, historyAction,
-			actor.ID, data.partyInfo.Office, data.reg.State, data.reg.State, []string{fieldSuspensionCase},
-			reason, taxTypeRegistrationPurpose, channelStaff, requestID); err != nil {
-			return err
-		}
-		c.State = toState
-		c.Revision++
-		c.FinalChecker = string(actor.ID)
-		c.ClosedAt = &now
-		c.UpdatedAt = now
-		out = c
+		out = updated
 		return nil
 	})
 	if err != nil {
 		return SuspensionCase{}, unwrapRefusal(err)
 	}
 	return out, nil
+}
+
+func (s *Service) loadClosableSuspensionCaseTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	reference string, req SuspensionCaseDecisionRequest,
+) (SuspensionCase, typeActionContext, error) {
+	c, found, err := loadSuspensionCase(ctx, tx, reference, true)
+	if err != nil {
+		return SuspensionCase{}, typeActionContext{}, err
+	}
+	if !found {
+		return SuspensionCase{}, typeActionContext{}, &SuspensionCaseNotFoundError{Reference: reference}
+	}
+	if IsTerminalSuspensionCaseState(c.State) {
+		return SuspensionCase{}, typeActionContext{}, &SuspensionCaseClosedError{Reference: c.Reference, State: c.State}
+	}
+	if req.Revision != nil && *req.Revision != c.Revision {
+		return SuspensionCase{}, typeActionContext{}, ErrStaleRevision
+	}
+	data, err := loadSuspensionContext(ctx, tx, c, false)
+	if err != nil {
+		return SuspensionCase{}, typeActionContext{}, err
+	}
+	if err := s.authorizeSuspensionChecker(ctx, tx, actor, data); err != nil {
+		return SuspensionCase{}, typeActionContext{},
+			refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
+	}
+	return c, data, nil
+}
+
+func (s *Service) applySuspensionCaseClosureTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	requestID string, data typeActionContext, c SuspensionCase, toState, historyAction, reason string,
+	now time.Time,
+) (SuspensionCase, error) {
+	fromState := c.State
+	updated, err := closeSuspensionCase(ctx, tx, c.Reference, c.Revision, fromState, toState,
+		string(actor.ID), reason, now)
+	if err != nil {
+		return SuspensionCase{}, err
+	}
+	if !updated {
+		return SuspensionCase{}, &SuspensionCaseClosedError{Reference: c.Reference, State: fromState}
+	}
+	if err := s.writeHistory(ctx, tx, data.reg.Reference, data.reg.Revision, historyAction,
+		actor.ID, data.partyInfo.Office, data.reg.State, data.reg.State, []string{fieldSuspensionCase},
+		reason, taxTypeRegistrationPurpose, channelStaff, requestID); err != nil {
+		return SuspensionCase{}, err
+	}
+	c.State = toState
+	c.Revision++
+	c.FinalChecker = string(actor.ID)
+	c.ClosedAt = &now
+	c.UpdatedAt = now
+	return c, nil
 }
 
 // GetSuspensionCase reads one case with its recorded checks.

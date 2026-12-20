@@ -133,20 +133,20 @@ func (f *LocalFilingSimulation) PrepareReturns(_ context.Context, query FilingQu
 			return nil, fmt.Errorf("missing return %q has invalid due date %q", item.Obligation, item.DueDate)
 		}
 	}
-	prepared := make([]OutstandingReturn, 0)
-	remaining := make([]OutstandingReturn, 0, len(pending))
+	prepared, remaining := f.preparePendingReturns(key, pending, query)
+	f.missing[key] = remaining
+	return prepared, nil
+}
+
+func (f *LocalFilingSimulation) preparePendingReturns(key string, pending []OutstandingReturn,
+	query FilingQuery,
+) (prepared, remaining []OutstandingReturn) {
+	prepared = make([]OutstandingReturn, 0)
+	remaining = make([]OutstandingReturn, 0, len(pending))
 	for _, raw := range pending {
 		item := trimOutstandingReturn(raw)
-		if item.DueDate > query.Through {
+		if !dueInPrepareQuery(item, query) || simulatedReturnExists(f.returns[key], item) {
 			remaining = append(remaining, item)
-			continue
-		}
-		if query.PeriodThrough != "" &&
-			(item.PeriodEnd == "" || item.PeriodEnd > query.PeriodThrough) {
-			remaining = append(remaining, item)
-			continue
-		}
-		if simulatedReturnExists(f.returns[key], item) {
 			continue
 		}
 		if query.DueDate != "" {
@@ -156,8 +156,17 @@ func (f *LocalFilingSimulation) PrepareReturns(_ context.Context, query FilingQu
 		f.prepared = append(f.prepared, item)
 		prepared = append(prepared, item)
 	}
-	f.missing[key] = remaining
-	return prepared, nil
+	return prepared, remaining
+}
+
+func dueInPrepareQuery(item OutstandingReturn, query FilingQuery) bool {
+	if item.DueDate > query.Through {
+		return false
+	}
+	if query.PeriodThrough != "" && (item.PeriodEnd == "" || item.PeriodEnd > query.PeriodThrough) {
+		return false
+	}
+	return true
 }
 
 func simulatedReturnExists(entries []simulatedReturn, item OutstandingReturn) bool {

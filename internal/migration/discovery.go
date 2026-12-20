@@ -164,15 +164,35 @@ func (s *Service) screenOperatorsTx(ctx context.Context, tx pgx.Tx, actor auth.P
 	}
 	groups := map[string][]operatorCandidate{}
 	order := make([]string, 0)
+	if err := s.screenOperatorRows(ctx, tx, actor, requestID, batchReference,
+		&result, batchRows, thresholdMinor, groups, &order); err != nil {
+		return OperatorScreenResult{}, err
+	}
+	return result, nil
+}
+
+func (s *Service) screenOperatorRows(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	requestID, batchReference string, result *OperatorScreenResult, batchRows []batchRow,
+	thresholdMinor int64, groups map[string][]operatorCandidate, order *[]string,
+) error {
 	for _, row := range batchRows {
 		outcome, err := s.screenOperatorRow(ctx, tx, actor, requestID, batchReference,
-			&result, row, &groups, &order)
+			result, row, &groups, order)
 		if err != nil {
-			return OperatorScreenResult{}, err
+			return err
 		}
 		result.Rows = append(result.Rows, outcome)
 	}
-	leads := buildOperatorLeads(batchReference, groups, order, thresholdMinor)
+	leads := buildOperatorLeads(batchReference, groups, *order, thresholdMinor)
+	s.sortOperatorLeads(leads)
+	if err := s.persistOperatorLeads(ctx, tx, actor, requestID, leads); err != nil {
+		return err
+	}
+	s.assignOperatorLeads(result, leads, thresholdMinor)
+	return nil
+}
+
+func (s *Service) sortOperatorLeads(leads []OperatorLead) {
 	sort.SliceStable(leads, func(i, j int) bool {
 		left, errLeft := s.pack.MoneyMinor(leads[i].Materiality.String())
 		right, errRight := s.pack.MoneyMinor(leads[j].Materiality.String())
@@ -181,9 +201,9 @@ func (s *Service) screenOperatorsTx(ctx context.Context, tx pgx.Tx, actor auth.P
 		}
 		return leads[i].Identity < leads[j].Identity
 	})
-	if err := s.persistOperatorLeads(ctx, tx, actor, requestID, leads); err != nil {
-		return OperatorScreenResult{}, err
-	}
+}
+
+func (s *Service) assignOperatorLeads(result *OperatorScreenResult, leads []OperatorLead, thresholdMinor int64) {
 	leadsByRef := make(map[string]OperatorLead, len(leads))
 	for _, lead := range leads {
 		leadsByRef[lead.Reference] = lead
@@ -204,7 +224,6 @@ func (s *Service) screenOperatorsTx(ctx context.Context, tx pgx.Tx, actor auth.P
 		}
 		row.Materiality = decimalPointer(lead.Materiality.String())
 	}
-	return result, nil
 }
 
 func (s *Service) screenOperatorRow(ctx context.Context, tx pgx.Tx, actor auth.Principal,
