@@ -115,6 +115,12 @@
     { "code": "vat_group", "label": "VAT Group", "iso20275": "9999", "issuers": [ "HOME", "AWAY" ] },
     { "code": "corporate_group", "label": "Corporate Group", "iso20275": "9999", "issuers": [ "HOME", "AWAY" ] }
   ],
+  "accreditations": [
+    { "subtype": "diplomat", "exemptionScopes": [ "income_tax", "customs_duty", "vat_refund" ], "exemptTaxTypes": [ "income_tax" ] },
+    { "subtype": "mission", "exemptionScopes": [ "income_tax", "customs_duty", "vat_refund" ], "exemptTaxTypes": [ "income_tax" ] },
+    { "subtype": "international_organisation", "exemptionScopes": [ "income_tax", "customs_duty", "vat_refund" ], "exemptTaxTypes": [ "income_tax" ] },
+    { "subtype": "exempt_body", "exemptionScopes": [ "income_tax" ], "exemptTaxTypes": [ "income_tax" ] }
+  ],
   "subtypes": [
     { "code": "resident_individual", "label": "Resident individual", "kind": "individual", "residenceStatus": "resident", "requiredFields": [ "/profile/given_names", "/profile/family_name", "/profile/birth_date" ] },
     { "code": "non_resident_individual", "label": "Non-resident individual", "kind": "individual", "residenceStatus": "non_resident", "requiredFields": [ "/profile/given_names", "/profile/family_name", "/profile/birth_date" ] },

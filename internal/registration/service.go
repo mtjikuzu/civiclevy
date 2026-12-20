@@ -2114,6 +2114,9 @@ func (s *Service) completeApprovalWithConfirmation(ctx context.Context, tx pgx.T
 		return result{}, err
 	}
 	app.TaxpayerRef = taxpayer.Reference
+	if err := s.applyApprovalAccreditation(ctx, tx, app, taxpayer, now); err != nil {
+		return result{}, err
+	}
 	if err := s.finishApproval(ctx, tx, &app, actor, reason, now, requestID, StateSubmitted, nil); err != nil {
 		return result{}, err
 	}
@@ -3188,6 +3191,15 @@ func (s *Service) profileViewFromTx(ctx context.Context, tx pgx.Tx, partyInfo pa
 		Risk: risk, RiskDelivery: delivery,
 	}
 	terminal, err := s.profileTerminalArchive(ctx, tx, taxpayer)
+	if err != nil {
+		return ProfileView{}, err
+	}
+	accreditation, err := loadCurrentAccreditation(ctx, tx, partyInfo.Reference)
+	if err != nil {
+		return ProfileView{}, err
+	}
+	view.Accreditation = accreditation
+	view.FilingSignals, err = loadFilingSignals(ctx, tx, partyInfo.Reference)
 	if err != nil {
 		return ProfileView{}, err
 	}
