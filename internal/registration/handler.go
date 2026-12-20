@@ -108,6 +108,13 @@ var (
 		RequiresPrincipal: true,
 		Description:       "A legal officer with an assigned active office in scope; the queue lists open legal referrals in the officer's own office with holds and the processing clock.",
 	}
+	transferAcceptanceAccess = httproute.Access{
+		Roles:             []string{accessRoleSupervisor},
+		Ownership:         accessOwnershipStaffScoped,
+		Office:            accessOfficeParty,
+		RequiresPrincipal: true,
+		Description:       "A supervisor in the destination office lists its acceptance queue or accepts a transferred case; a supervisor in the sending office or another office receives not found.",
+	}
 	legalOpinionAccess = httproute.Access{
 		Roles:             []string{accessRoleLegalOfficer},
 		Ownership:         accessOwnershipStaffScoped,
@@ -354,6 +361,8 @@ func NewHandler(svc *Service) http.Handler {
 		mux.Handle(path, h.handleTraderEnquiry, httproute.GET(anyPrincipalAccess))
 	}
 	mux.Handle("/api/v1/profile", h.handleProfile, httproute.GET(selfProfileAccess))
+	mux.Handle("/api/v1/transfers/acceptance-tasks", h.handleTransferAcceptanceTasks, httproute.GET(transferAcceptanceAccess))
+	mux.Handle("/api/v1/transfers/{reference}/accept", h.handleAcceptTransfer, httproute.POST(transferAcceptanceAccess))
 	mux.HandleUnattended("/", h.handleNotFound)
 	wrapped := idempotency.New(svc.store).WithReplayRefresh(h.refreshPass).Handler(mux)
 	return httproute.Wrap(wrapped, mux.Routes())

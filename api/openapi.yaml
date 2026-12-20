@@ -85,6 +85,8 @@ tags:
     description: Customs-only trading pass presentation, revocation and conversion
   - name: Taxpayer
     description: TIN-scoped taxpayer lookup, segmentation and permissions
+  - name: Transfer
+    description: Transfer acceptance at the receiving office
   - name: Tax types
     description: Tax type requests, decisions and dated memberships
   - name: Taxpayer status
@@ -4588,6 +4590,60 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/transfers/acceptance-tasks:
+    get:
+      operationId: get_api_v1_transfers_acceptance_tasks
+      tags: [Transfer]
+      summary: List receiving-office acceptance tasks
+      description: Returns the pending transfer acceptance tasks for the caller's active destination office.
+      x-access-policy:
+        roles: [supervisor]
+        ownership: staff_same_office_scoped
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A supervisor in the destination office lists its acceptance queue or accepts a transferred case; a supervisor in the sending office or another office receives not found.
+      responses:
+        '200':
+          description: Acceptance task queue
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/TransferAcceptanceTask' } }
+              examples:
+                example: { $ref: '#/components/examples/TransferAcceptanceTasksExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/transfers/{reference}/accept:
+    parameters:
+      - $ref: '#/components/parameters/TransferReferencePath'
+    post:
+      operationId: post_api_v1_transfers_reference_accept
+      tags: [Transfer]
+      summary: Accept a transferred case at the destination
+      description: Activates the destination office and segment for an explicitly accepted transfer, releases the reservation and queues a replacement certificate when the address changed.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [supervisor]
+        ownership: staff_same_office_scoped
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A supervisor in the destination office lists its acceptance queue or accepts a transferred case; a supervisor in the sending office or another office receives not found.
+      responses:
+        '200':
+          description: Accepted transfer case
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TransferCase' }
+              examples:
+                example: { $ref: '#/components/examples/TransferCaseExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/profile:
     get:
       operationId: get_api_v1_profile
@@ -4656,6 +4712,13 @@ components:
       description: "Mandate reference returned by an offer (synthetic example: mandate-example1234)."
       schema: { type: string }
       example: mandate-example1234
+    TransferReferencePath:
+      name: reference
+      in: path
+      required: true
+      description: "Transfer case reference returned by an earlier call (synthetic example: transfer-example1234)."
+      schema: { type: string }
+      example: transfer-example1234
     ReferencePath:
       name: reference
       in: path
@@ -6565,6 +6628,32 @@ components:
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         history: { type: array, items: { $ref: '#/components/schemas/HistoryEntry' } }
+    TransferAcceptanceTask:
+      type: object
+      required: [reference, transfer, taxpayer, office, state, evidence_references, created_at, updated_at]
+      additionalProperties: false
+      properties:
+        reference: { type: string }
+        transfer: { type: string }
+        taxpayer: { type: string }
+        office: { type: string }
+        state: { type: string }
+        evidence_references: { type: array, items: { type: string } }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    TransferCase:
+      type: object
+      required: [reference]
+      additionalProperties: false
+      properties:
+        reference: { type: string }
+        taxpayer: { type: string }
+        party: { type: string }
+        from_office: { type: string }
+        to_office: { type: string }
+        trigger_source: { type: string }
+        state: { type: string }
+        revision: { type: integer }
     CompletenessResult:
       type: object
       required: [reference, revision, complete, missing, invalid, identity_issued]
@@ -6580,6 +6669,26 @@ components:
           items: { $ref: '#/components/schemas/FieldIssue' }
         identity_issued: { type: boolean }
   examples:
+    TransferAcceptanceTasksExample:
+      value:
+        - reference: acceptance-transfer-example1234
+          transfer: transfer-example1234
+          taxpayer: taxpayer-example1234
+          office: B
+          state: pending
+          evidence_references: [PROOF12345]
+          created_at: '2026-12-15T12:00:00Z'
+          updated_at: '2026-12-15T12:00:00Z'
+    TransferCaseExample:
+      value:
+        reference: transfer-example1234
+        taxpayer: taxpayer-example1234
+        party: party-example1234
+        from_office: A
+        to_office: B
+        trigger_source: relocation
+        state: accepted
+        revision: 3
     MigrationPreviewRequestExample:
       value:
         rows:

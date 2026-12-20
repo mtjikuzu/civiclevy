@@ -89,6 +89,7 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 		"00058_migration_quarantine.sql",
 		"00060_representative_agent.sql", "00061_signed_credentials.sql",
 		"00064_ownership_declaration.sql", "00065_representative_mandate.sql",
+		"00066_transfer_acceptance.sql",
 	)
 	before, err := store.New(t.Context(), url, store.WithMigrations(previous))
 	if err != nil {
@@ -109,7 +110,7 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 	if err := after.Init(t.Context()); err != nil {
 		t.Fatalf("Init current schema: %v", err)
 	}
-	assertSchemaVersion(t, after, 65)
+	assertSchemaVersion(t, after, 66)
 	assertSchemaConditions(t, after,
 		schemaCondition{
 			query:   `SELECT to_regclass('profile_change_set') IS NOT NULL AND to_regclass('profile_field_change') IS NOT NULL`,
@@ -251,6 +252,7 @@ func TestSuspensionCaseMigrationAppliesFromVersion35(t *testing.T) {
 		"00058_migration_quarantine.sql",
 		"00060_representative_agent.sql", "00061_signed_credentials.sql",
 		"00064_ownership_declaration.sql", "00065_representative_mandate.sql",
+		"00066_transfer_acceptance.sql",
 	)
 	before, err := store.New(t.Context(), url, store.WithMigrations(previous))
 	if err != nil {
@@ -271,7 +273,7 @@ func TestSuspensionCaseMigrationAppliesFromVersion35(t *testing.T) {
 	if err := after.Init(t.Context()); err != nil {
 		t.Fatalf("Init current schema: %v", err)
 	}
-	assertSchemaVersion(t, after, 65)
+	assertSchemaVersion(t, after, 66)
 	assertSchemaConditions(t, after,
 		schemaCondition{
 			query: `SELECT to_regclass('suspension_case') IS NOT NULL

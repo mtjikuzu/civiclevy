@@ -47,6 +47,7 @@ const (
 	tokenMakerBadOffice  = "maker-bad-office"
 	tokenService         = "service"
 	tokenSupervisor      = "supervisor"
+	tokenSupervisorB     = "supervisor-b"
 	tokenLegalOfficer    = "legal-officer"
 )
 
@@ -193,6 +194,12 @@ func testResolver() auth.Resolver {
 			Roles:   []auth.Role{auth.RoleSupervisor},
 			Office:  auth.Office("A"),
 			Offices: []auth.Office{"A"},
+		},
+		tokenSupervisorB: {
+			ID:      domain.PrincipalID("principal-supervisor-b"),
+			Roles:   []auth.Role{auth.RoleSupervisor},
+			Office:  auth.Office("B"),
+			Offices: []auth.Office{"B"},
 		},
 		tokenLegalOfficer: {
 			ID:      domain.PrincipalID("principal-legal-officer"),
