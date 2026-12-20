@@ -158,6 +158,9 @@ func (p *Pack) checkCatalogues() error {
 	if len(p.Taxes.Types) == 0 {
 		return invalid("taxes.types", "missing tax types")
 	}
+	if len(p.Compulsory.Sources) == 0 {
+		return invalid("compulsory.sources", "missing authority sources")
+	}
 	return nil
 }
 
@@ -190,6 +193,9 @@ func (p *Pack) checkCatalogueUniqueness() error {
 		return err
 	}
 	if err := unique("grants", p.Grants, func(g Grant) string { return g.Instrument }); err != nil {
+		return err
+	}
+	if err := unique("compulsory.sources", p.Compulsory.Sources, func(c Choice) string { return c.Code }); err != nil {
 		return err
 	}
 	return nil

@@ -33,6 +33,7 @@ type CompulsoryRegistrationNotice struct {
 	EffectiveDate     string
 	Source            string
 	EvidenceReference string
+	TIN               string
 	Actor             string
 	Office            string
 	RequestID         string
@@ -86,6 +87,7 @@ func AppendCompulsoryRegistrationNotice(ctx context.Context, db store.DBTX,
 			RequestReference:      n.Request,
 			RegistrationReference: n.Registration,
 			TaxpayerReference:     n.Taxpayer,
+			TIN:                   n.TIN,
 			TaxType:               n.TaxType,
 			EffectiveDate:         n.EffectiveDate,
 		},
@@ -105,6 +107,7 @@ type FilingRegistrationStartNotice struct {
 	TaxType       string
 	EffectiveDate string
 	Source        string
+	TIN           string
 	Actor         string
 	Office        string
 	RequestID     string
@@ -120,6 +123,7 @@ type FilingRegistrationStart struct {
 	Taxpayer      string
 	TaxType       string
 	EffectiveDate string
+	TIN           string
 	Time          time.Time
 }
 
@@ -163,6 +167,7 @@ func AppendFilingRegistrationStart(ctx context.Context, db store.DBTX,
 			RequestReference:      n.Application,
 			RegistrationReference: n.Registration,
 			TaxpayerReference:     n.Taxpayer,
+			TIN:                   n.TIN,
 			TaxType:               n.TaxType,
 			EffectiveDate:         n.EffectiveDate,
 		},
@@ -196,6 +201,7 @@ func ReadFilingRegistrationStart(event Event) (FilingRegistrationStart, error) {
 		Taxpayer:      data.TaxpayerReference,
 		TaxType:       data.TaxType,
 		EffectiveDate: data.EffectiveDate,
+		TIN:           data.TIN,
 		Time:          event.Time.UTC(),
 	}, nil
 }

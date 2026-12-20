@@ -80,8 +80,8 @@ func (s *Service) applyCompulsoryTypeApprovalEffects(ctx context.Context, tx pgx
 		Taxpayer: data.taxpayer.Reference, Owner: data.partyInfo.Owner,
 		Recipient: recipient, TaxType: data.reg.Type, Outcome: data.reg.State,
 		EffectiveDate: effectiveStart, Source: data.reg.Compulsory.Source,
-		EvidenceReference: data.reg.Compulsory.EvidenceReference,
-		Actor:             string(actor), Office: officeOr(data.partyInfo.Office, fallbackOffice),
+		EvidenceReference: data.reg.Compulsory.EvidenceReference, TIN: data.taxpayer.TIN,
+		Actor: string(actor), Office: officeOr(data.partyInfo.Office, fallbackOffice),
 		RequestID: requestID, Time: now,
 	}); err != nil {
 		return err
@@ -90,7 +90,7 @@ func (s *Service) applyCompulsoryTypeApprovalEffects(ctx context.Context, tx pgx
 		Application: data.reg.SourceApplication, Registration: data.reg.Reference,
 		Taxpayer: data.taxpayer.Reference, TaxType: data.reg.Type,
 		EffectiveDate: effectiveStart, Source: data.reg.Compulsory.Source,
-		Actor: string(actor), Office: officeOr(data.partyInfo.Office, fallbackOffice),
+		TIN: data.taxpayer.TIN, Actor: string(actor), Office: officeOr(data.partyInfo.Office, fallbackOffice),
 		RequestID: requestID, Time: now,
 	}); err != nil {
 		return err
@@ -108,6 +108,22 @@ type FilingRegistrationInstruction struct {
 	Taxpayer      string    `json:"taxpayer"`
 	TaxType       string    `json:"tax_type"`
 	EffectiveDate string    `json:"effective_date"`
+	TIN           string    `json:"tin,omitempty"`
+	AppliedAt     time.Time `json:"applied_at"`
+}
+
+// FilingBackPeriod is one monthly period projected by the simulated Filing
+// recipient from an approved compulsory statutory start.
+type FilingBackPeriod struct {
+	Registration  string    `json:"registration"`
+	Period        string    `json:"period"`
+	TaxType       string    `json:"tax_type"`
+	Taxpayer      string    `json:"taxpayer"`
+	TIN           string    `json:"tin,omitempty"`
+	PeriodStart   string    `json:"period_start"`
+	PeriodEnd     string    `json:"period_end"`
+	EffectiveDate string    `json:"effective_date"`
+	EventID       string    `json:"event_id"`
 	AppliedAt     time.Time `json:"applied_at"`
 }
 
@@ -151,6 +167,7 @@ func registrationInstructionFromEvent(event outbox.Event) (FilingRegistrationIns
 		Taxpayer:      start.Taxpayer,
 		TaxType:       start.TaxType,
 		EffectiveDate: start.EffectiveDate,
+		TIN:           start.TIN,
 		AppliedAt:     start.Time,
 	}, nil
 }
@@ -179,16 +196,104 @@ func recordFilingRegistrationInstruction(ctx context.Context, tx pgx.Tx,
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO filing_registration_start
 		 (reference, event_id, application, registration, taxpayer, tax_type,
-		  effective_date, payload, applied_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		  effective_date, tin, payload, applied_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 		 ON CONFLICT DO NOTHING`,
 		instruction.Reference, instruction.EventID, instruction.Application,
 		instruction.Registration, instruction.Taxpayer, instruction.TaxType,
-		day, payload, instruction.AppliedAt.UTC(),
+		day, instruction.TIN, payload, instruction.AppliedAt.UTC(),
 	); err != nil {
 		return fmt.Errorf("record filing registration instruction: %w", err)
 	}
+	periods, err := backPeriodsForStart(instruction, day)
+	if err != nil {
+		return err
+	}
+	for _, period := range periods {
+		periodPayload, marshalErr := json.Marshal(period)
+		if marshalErr != nil {
+			return fmt.Errorf("encode filing back period: %w", marshalErr)
+		}
+		if _, execErr := tx.Exec(ctx,
+			`INSERT INTO filing_back_period
+			 (registration, period, tax_type, taxpayer, tin, period_start, period_end,
+			  effective_date, event_id, payload, applied_at)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+			 ON CONFLICT (registration, period) DO NOTHING`,
+			period.Registration, period.Period, period.TaxType, period.Taxpayer, period.TIN,
+			period.PeriodStart, period.PeriodEnd, day, period.EventID, periodPayload,
+			period.AppliedAt.UTC(),
+		); execErr != nil {
+			return fmt.Errorf("record filing back period: %w", execErr)
+		}
+	}
 	return nil
+}
+
+// backPeriodsForStart projects one monthly period per month from the statutory
+// start through the month the instruction was applied. No period precedes the
+// configured statutory start date.
+func backPeriodsForStart(instruction FilingRegistrationInstruction, start time.Time) ([]FilingBackPeriod, error) {
+	if instruction.AppliedAt.IsZero() {
+		return nil, fmt.Errorf("project filing back periods: missing applied time")
+	}
+	applied := instruction.AppliedAt.UTC()
+	if applied.Before(start) {
+		return nil, fmt.Errorf("project filing back periods: applied time precedes effective date")
+	}
+	first := time.Date(start.Year(), start.Month(), 1, 0, 0, 0, 0, time.UTC)
+	last := time.Date(applied.Year(), applied.Month(), 1, 0, 0, 0, 0, time.UTC)
+	periods := make([]FilingBackPeriod, 0)
+	for month := first; !month.After(last); month = month.AddDate(0, 1, 0) {
+		periodStart := month
+		if month.Equal(first) && start.After(periodStart) {
+			periodStart = start
+		}
+		periods = append(periods, FilingBackPeriod{
+			Registration: instruction.Registration, Period: month.Format("2006-01"),
+			TaxType: instruction.TaxType, Taxpayer: instruction.Taxpayer, TIN: instruction.TIN,
+			PeriodStart:   periodStart.Format("2006-01-02"),
+			PeriodEnd:     month.AddDate(0, 1, -1).Format("2006-01-02"),
+			EffectiveDate: instruction.EffectiveDate,
+			EventID:       instruction.EventID, AppliedAt: applied,
+		})
+	}
+	return periods, nil
+}
+
+// BackPeriods returns the projected monthly periods for one registration in
+// period order.
+func (c *FilingRegistrationConsumer) BackPeriods(ctx context.Context, registration string) ([]FilingBackPeriod, error) {
+	if c.store == nil {
+		return nil, fmt.Errorf("list filing back periods: store unavailable")
+	}
+	rows, err := c.store.Query(ctx,
+		`SELECT registration, period, tax_type, taxpayer, tin,
+		        to_char(period_start, 'YYYY-MM-DD'), to_char(period_end, 'YYYY-MM-DD'),
+		        to_char(effective_date, 'YYYY-MM-DD'), event_id, applied_at
+		 FROM filing_back_period
+		 WHERE registration = $1
+		 ORDER BY period`, registration,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list filing back periods: %w", err)
+	}
+	defer rows.Close()
+	out := make([]FilingBackPeriod, 0)
+	for rows.Next() {
+		var period FilingBackPeriod
+		if err := rows.Scan(&period.Registration, &period.Period, &period.TaxType,
+			&period.Taxpayer, &period.TIN, &period.PeriodStart, &period.PeriodEnd,
+			&period.EffectiveDate, &period.EventID, &period.AppliedAt); err != nil {
+			return nil, fmt.Errorf("scan filing back period: %w", err)
+		}
+		period.AppliedAt = period.AppliedAt.UTC()
+		out = append(out, period)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate filing back periods: %w", err)
+	}
+	return out, nil
 }
 
 // Receive validates and applies one Filing start-date delivery at most once.
@@ -209,7 +314,7 @@ func (c *FilingRegistrationConsumer) Instructions(ctx context.Context) ([]Filing
 	}
 	rows, err := c.store.Query(ctx,
 		`SELECT reference, event_id, application, registration, taxpayer, tax_type,
-		        to_char(effective_date, 'YYYY-MM-DD'), applied_at
+		        to_char(effective_date, 'YYYY-MM-DD'), tin, applied_at
 		 FROM filing_registration_start
 		 ORDER BY applied_at, reference`,
 	)
@@ -222,7 +327,7 @@ func (c *FilingRegistrationConsumer) Instructions(ctx context.Context) ([]Filing
 		var instruction FilingRegistrationInstruction
 		if err := rows.Scan(&instruction.Reference, &instruction.EventID,
 			&instruction.Application, &instruction.Registration, &instruction.Taxpayer,
-			&instruction.TaxType, &instruction.EffectiveDate, &instruction.AppliedAt); err != nil {
+			&instruction.TaxType, &instruction.EffectiveDate, &instruction.TIN, &instruction.AppliedAt); err != nil {
 			return nil, fmt.Errorf("scan filing registration instruction: %w", err)
 		}
 		instruction.AppliedAt = instruction.AppliedAt.UTC()

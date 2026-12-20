@@ -2485,7 +2485,8 @@ func (s *Service) applyCompulsoryApprovalEffects(ctx context.Context, tx pgx.Tx,
 		Request: effect.app.Reference, Registration: effect.regs[0].Reference, Taxpayer: effect.taxpayer.Reference,
 		Owner: effect.app.Owner, Recipient: recipient, TaxType: effect.regs[0].Type, Outcome: "active",
 		EffectiveDate: effect.app.Compulsory.StatutoryStart, Source: effect.app.Compulsory.Source,
-		EvidenceReference: effect.app.Compulsory.EvidenceReference, Actor: string(effect.actor),
+		EvidenceReference: effect.app.Compulsory.EvidenceReference, TIN: effect.taxpayer.TIN,
+		Actor:  string(effect.actor),
 		Office: officeOr(effect.app.Office, fallbackOffice), RequestID: effect.requestID, Time: effect.now,
 	}); err != nil {
 		return err
@@ -2494,7 +2495,7 @@ func (s *Service) applyCompulsoryApprovalEffects(ctx context.Context, tx pgx.Tx,
 		if _, err := outbox.AppendFilingRegistrationStart(ctx, tx, outbox.FilingRegistrationStartNotice{
 			Application: effect.app.Reference, Registration: reg.Reference, Taxpayer: effect.taxpayer.Reference,
 			TaxType: reg.Type, EffectiveDate: effect.app.Compulsory.StatutoryStart,
-			Source: effect.app.Compulsory.Source, Actor: string(effect.actor),
+			Source: effect.app.Compulsory.Source, TIN: effect.taxpayer.TIN, Actor: string(effect.actor),
 			Office: officeOr(effect.app.Office, fallbackOffice), RequestID: effect.requestID, Time: effect.now,
 		}); err != nil {
 			return err

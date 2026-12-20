@@ -123,6 +123,7 @@ type TransitionData struct {
 	PreviousYearEnd       string       `json:"previous_year_end,omitempty"`
 	NewYearEnd            string       `json:"new_year_end,omitempty"`
 	TaxpayerReference     string       `json:"taxpayer_reference,omitempty"`
+	TIN                   string       `json:"tin,omitempty"`
 	TaxpayerRevision      int          `json:"taxpayer_revision,omitempty"`
 }
 

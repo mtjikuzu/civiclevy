@@ -89,7 +89,8 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 		"00058_migration_quarantine.sql",
 		"00060_representative_agent.sql", "00061_signed_credentials.sql",
 		"00064_ownership_declaration.sql", "00065_representative_mandate.sql",
-		"00066_transfer_acceptance.sql", "00070_physical_archive_receipt.sql",
+		"00066_transfer_acceptance.sql", "00069_compulsory_back_period.sql",
+		"00070_physical_archive_receipt.sql",
 	)
 	before, err := store.New(t.Context(), url, store.WithMigrations(previous))
 	if err != nil {
@@ -229,6 +230,10 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 			query:   `SELECT to_regclass('representative_agent') IS NOT NULL`,
 			failure: "representative agent table missing after applying migration 60",
 		},
+		schemaCondition{
+			query:   `SELECT to_regclass('filing_back_period') IS NOT NULL`,
+			failure: "filing back period table missing after applying migration 69",
+		},
 	)
 }
 
@@ -252,7 +257,8 @@ func TestSuspensionCaseMigrationAppliesFromVersion35(t *testing.T) {
 		"00058_migration_quarantine.sql",
 		"00060_representative_agent.sql", "00061_signed_credentials.sql",
 		"00064_ownership_declaration.sql", "00065_representative_mandate.sql",
-		"00066_transfer_acceptance.sql", "00070_physical_archive_receipt.sql",
+		"00066_transfer_acceptance.sql", "00069_compulsory_back_period.sql",
+		"00070_physical_archive_receipt.sql",
 	)
 	before, err := store.New(t.Context(), url, store.WithMigrations(previous))
 	if err != nil {

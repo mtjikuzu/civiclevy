@@ -488,6 +488,14 @@
       { "code": "vehicle", "label": "Vehicle registry" }
     ]
   },
+  "compulsory": {
+    "sources": [
+      { "code": "evidenced_turnover", "label": "Evidenced turnover" },
+      { "code": "audit", "label": "Audit finding" },
+      { "code": "customs_imports", "label": "Customs imports" },
+      { "code": "discovery", "label": "Third-party discovery" }
+    ]
+  },
   "inputs": [
     { "name": "economic_activity", "type": "bool" },
     { "name": "import_intent", "type": "bool" },
