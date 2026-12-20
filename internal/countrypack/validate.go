@@ -1,6 +1,7 @@
 package countrypack
 
 import (
+	"encoding/hex"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -39,6 +40,7 @@ func (p *Pack) validate(now time.Time) error {
 		p.checkDistricts,
 		p.checkGrants,
 		p.checkProcessing,
+		p.checkCredential,
 	}
 	for _, check := range checks {
 		if err := check(); err != nil {
@@ -666,6 +668,70 @@ func (p *Pack) checkControllingRange() error {
 func (p *Pack) checkProcessing() error {
 	if p.Processing.DigitalVatDeadlineHours <= 0 {
 		return invalid("processing.digitalVatDeadlineHours", "impossible range")
+	}
+	return nil
+}
+
+func (p *Pack) checkCredential() error {
+	c := p.Credential
+	if strings.TrimSpace(c.Issuer) == "" {
+		return invalid("credential.issuer", "missing issuer")
+	}
+	if len(c.Contexts) == 0 {
+		return invalid("credential.contexts", "missing contexts")
+	}
+	for _, context := range c.Contexts {
+		if strings.TrimSpace(context) == "" {
+			return invalid("credential.contexts", "blank context")
+		}
+	}
+	if err := checkCredentialTypes(c.RegistrationTypes, "credential.registrationTypes"); err != nil {
+		return err
+	}
+	if err := checkCredentialTypes(c.TaxTypeTypes, "credential.taxTypeTypes"); err != nil {
+		return err
+	}
+	if !editionPattern.MatchString(c.RegistrationSerialPrefix) {
+		return invalid("credential.registrationSerialPrefix", "unrecognised serial prefix")
+	}
+	if !editionPattern.MatchString(c.TaxTypeSerialPrefix) {
+		return invalid("credential.taxTypeSerialPrefix", "unrecognised serial prefix")
+	}
+	if strings.TrimSpace(c.KeyID) == "" {
+		return invalid("credential.keyId", "missing key id")
+	}
+	if err := checkCredentialKey(c.PublicKey); err != nil {
+		return invalid("credential.publicKey", "invalid public key")
+	}
+	if err := checkCredentialKey(c.SigningSeed); err != nil {
+		return invalid("credential.signingSeed", "invalid signing key")
+	}
+	return nil
+}
+
+func checkCredentialTypes(types []string, setting string) error {
+	if len(types) == 0 {
+		return invalid(setting, "missing credential type")
+	}
+	hasVerifiable := false
+	for _, t := range types {
+		if strings.TrimSpace(t) == "" {
+			return invalid(setting, "blank credential type")
+		}
+		if t == "VerifiableCredential" {
+			hasVerifiable = true
+		}
+	}
+	if !hasVerifiable {
+		return invalid(setting, "missing VerifiableCredential type")
+	}
+	return nil
+}
+
+func checkCredentialKey(encoded string) error {
+	decoded, err := hex.DecodeString(strings.TrimSpace(encoded))
+	if err != nil || len(decoded) != 32 {
+		return fmt.Errorf("invalid key length")
 	}
 	return nil
 }
