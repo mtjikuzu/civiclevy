@@ -244,14 +244,14 @@ func (s *Service) verifyCompanyRecord(ctx context.Context, actor auth.Principal,
 	if profile.Evidence != nil {
 		proof = stringValue(profile.Evidence.Reference)
 	}
-	fields := map[string]string{
-		"incorporation_country": stringValue(profile.IncorporationCountry),
-		"company_number":        stringValue(profile.CompanyNumber),
-		"registered_name":       stringValue(profile.RegisteredName),
-		"incorporation_date":    stringValue(profile.IncorporationDate),
-	}
-	if strings.TrimSpace(proof) == "" {
-		fields = nil
+	var fields map[string]string
+	if strings.TrimSpace(proof) != "" {
+		fields = map[string]string{
+			"incorporation_country": stringValue(profile.IncorporationCountry),
+			"company_number":        stringValue(profile.CompanyNumber),
+			"registered_name":       stringValue(profile.RegisteredName),
+			"incorporation_date":    stringValue(profile.IncorporationDate),
+		}
 	}
 	check := verification{
 		recipient: company, purpose: "verify organisation", required: true,
@@ -262,11 +262,7 @@ func (s *Service) verifyCompanyRecord(ctx context.Context, actor auth.Principal,
 		Actor: actor.ID, Office: info.Office, RequestID: requestID,
 	})
 	if reply.outcome != passed {
-		reason := reply.reason
-		if reason == "" {
-			reason = reply.outcome
-		}
-		return &transferVerificationError{Reason: "company_" + reason}
+		return &transferVerificationError{Reason: "company_" + reply.reason}
 	}
 	return nil
 }
@@ -430,40 +426,17 @@ func (s *Service) consumePromotionRequest(ctx context.Context, actor auth.Princi
 			out = existing
 			return nil
 		}
-		taxpayer, found, err := loadTaxpayerByReference(ctx, tx, req.Taxpayer)
+		taxpayer, info, err := loadPromotionTarget(ctx, tx, req)
 		if err != nil {
 			return err
 		}
-		if !found {
-			taxpayer, found, err = loadTaxpayerByParty(ctx, tx, req.Party)
-			if err != nil {
-				return err
-			}
-		}
-		if !found {
-			return fmt.Errorf("promotion taxpayer %q not found", req.Taxpayer)
-		}
-		info, found, err := loadPartyByReference(ctx, tx, taxpayer.Party, false)
+		toOffice, toSegment, err := s.promotionTarget(req)
 		if err != nil {
 			return err
-		}
-		if !found {
-			return fmt.Errorf("promotion party %q not found", taxpayer.Party)
-		}
-		toOffice := s.pack.LargeTaxpayerOfficeCode()
-		if !s.hasOffice(toOffice) {
-			return fmt.Errorf("large taxpayer office is not configured")
-		}
-		toSegment := s.pack.LargeTaxpayerSegmentCode()
-		fromSegment := currentSegment(ctx, tx, info.Reference)
-		if fromSegment == "" {
-			if seg, found, err := loadCurrentSegmentation(ctx, tx, info.Reference); err == nil && found {
-				fromSegment = seg.ServiceGroup
-			}
 		}
 		c, err := s.openTransferCaseTx(ctx, tx, actor, requestID, transferOpen{
 			taxpayer: taxpayer, party: info, fromOffice: info.Office, toOffice: toOffice,
-			fromSegment: fromSegment, toSegment: toSegment,
+			fromSegment: currentSegment(ctx, tx, info.Reference), toSegment: toSegment,
 			trigger: TransferTriggerStrategicSectorPromotion, state: TransferStatePending,
 			sourceKey: req.Key, reason: "strategic_sector_promotion",
 		}, now)
@@ -480,9 +453,44 @@ func (s *Service) consumePromotionRequest(ctx context.Context, actor auth.Princi
 	return out, opened, nil
 }
 
+func loadPromotionTarget(ctx context.Context, tx pgx.Tx, req outbound.Request) (TaxpayerSummary, partyRecord, error) {
+	var (
+		taxpayer TaxpayerSummary
+		found    bool
+		err      error
+	)
+	if req.Taxpayer != "" {
+		taxpayer, found, err = loadTaxpayerByReference(ctx, tx, req.Taxpayer)
+	} else {
+		taxpayer, found, err = loadTaxpayerByParty(ctx, tx, req.Party)
+	}
+	if err != nil {
+		return TaxpayerSummary{}, partyRecord{}, err
+	}
+	if !found {
+		return TaxpayerSummary{}, partyRecord{}, fmt.Errorf("promotion taxpayer %q not found", req.Taxpayer)
+	}
+	info, found, err := loadPartyByReference(ctx, tx, taxpayer.Party, false)
+	if err != nil {
+		return TaxpayerSummary{}, partyRecord{}, err
+	}
+	if !found {
+		return TaxpayerSummary{}, partyRecord{}, fmt.Errorf("promotion party %q not found", taxpayer.Party)
+	}
+	return taxpayer, info, nil
+}
+
+func (s *Service) promotionTarget(req outbound.Request) (string, string, error) {
+	toOffice := s.pack.LargeTaxpayerOfficeCode()
+	if !s.hasOffice(toOffice) {
+		return "", "", fmt.Errorf("large taxpayer office is not configured for request %q", req.Key)
+	}
+	return toOffice, s.pack.LargeTaxpayerSegmentCode(), nil
+}
+
 // ListTransferCases returns the pending cases for one taxpayer to scoped
 // owner or staff and reports any reservation holder.
-func (s *Service) ListTransferCases(ctx context.Context, actor auth.Principal, _ string, tin string) (TransferCaseView, error) {
+func (s *Service) ListTransferCases(ctx context.Context, actor auth.Principal, tin string) (TransferCaseView, error) {
 	if !s.pack.TINRule().ValidTIN(tin) {
 		return TransferCaseView{}, validationError(issueList{{
 			Pointer: tinPointer, Reason: reasonInvalidFormat, Detail: detailInvalidTIN,
@@ -502,7 +510,7 @@ func (s *Service) ListTransferCases(ctx context.Context, actor auth.Principal, _
 	if err != nil {
 		return TransferCaseView{}, err
 	}
-	cases, err := listTransferCasesForTaxpayer(ctx, s.store, taxpayer.Reference)
+	cases, err := listTransferCases(ctx, s.store, taxpayer.Reference)
 	if err != nil {
 		return TransferCaseView{}, err
 	}
@@ -525,5 +533,5 @@ func (s *Service) authorizeTransferRead(actor auth.Principal, info partyRecord) 
 // ListAllTransferCases returns every case in creation order for internal
 // inspection and tests.
 func (s *Service) ListAllTransferCases(ctx context.Context) ([]TransferCase, error) {
-	return listTransferCases(ctx, s.store)
+	return listTransferCases(ctx, s.store, "")
 }

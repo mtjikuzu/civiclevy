@@ -8,6 +8,8 @@ import (
 	"time"
 )
 
+const unknownOfficeReason = "reference to an unknown office"
+
 // invalid builds a validation error that names a setting path and a reason,
 // never the offending value.
 func invalid(setting, reason string) error {
@@ -275,10 +277,10 @@ func (p *Pack) checkRoutingReferences() error {
 		offices[o.Code] = true
 	}
 	if !offices[p.Routing.Default] {
-		return invalid("routing.default", "reference to an unknown office")
+		return invalid("routing.default", unknownOfficeReason)
 	}
 	if !offices[p.Routing.HomeSouth] {
-		return invalid("routing.homeSouth", "reference to an unknown office")
+		return invalid("routing.homeSouth", unknownOfficeReason)
 	}
 	return nil
 }
@@ -786,7 +788,7 @@ func (p *Pack) checkProfileFollowUp() error {
 			}
 		}
 		if !known {
-			return invalid("profileFollowUp.largeTaxpayerOffice", "reference to an unknown office")
+			return invalid("profileFollowUp.largeTaxpayerOffice", unknownOfficeReason)
 		}
 	}
 	if len(rules.LargeTaxpayerSegment) > 40 || strings.ContainsAny(rules.LargeTaxpayerSegment, " \t\n") {

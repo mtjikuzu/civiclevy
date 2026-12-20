@@ -65,8 +65,15 @@ func loadTransferCaseBySourceKey(ctx context.Context, db store.DBTX, key string)
 	return c, true, nil
 }
 
-func listTransferCases(ctx context.Context, db store.DBTX) ([]TransferCase, error) {
-	rows, err := db.Query(ctx, transferCaseSelect+` ORDER BY created_at, reference`)
+func listTransferCases(ctx context.Context, db store.DBTX, taxpayer string) ([]TransferCase, error) {
+	query := transferCaseSelect
+	var args []any
+	if taxpayer != "" {
+		query += ` WHERE taxpayer = $1`
+		args = append(args, taxpayer)
+	}
+	query += ` ORDER BY created_at, reference`
+	rows, err := db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list transfer cases: %w", err)
 	}
@@ -81,27 +88,6 @@ func listTransferCases(ctx context.Context, db store.DBTX) ([]TransferCase, erro
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate transfer cases: %w", err)
-	}
-	return out, nil
-}
-
-func listTransferCasesForTaxpayer(ctx context.Context, db store.DBTX, taxpayer string) ([]TransferCase, error) {
-	rows, err := db.Query(ctx,
-		transferCaseSelect+` WHERE taxpayer = $1 ORDER BY created_at, reference`, taxpayer)
-	if err != nil {
-		return nil, fmt.Errorf("list taxpayer transfer cases: %w", err)
-	}
-	defer rows.Close()
-	out := make([]TransferCase, 0)
-	for rows.Next() {
-		c, scanErr := scanTransferCase(rows)
-		if scanErr != nil {
-			return nil, fmt.Errorf("scan taxpayer transfer case: %w", scanErr)
-		}
-		out = append(out, c)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate taxpayer transfer cases: %w", err)
 	}
 	return out, nil
 }

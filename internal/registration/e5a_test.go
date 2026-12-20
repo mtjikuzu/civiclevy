@@ -218,7 +218,7 @@ func TestE5aOfficerSegmentChangeIsAcceptedAndRecorded(t *testing.T) {
 	if err == nil {
 		t.Fatal("unchanged segment change = nil, want conflict")
 	}
-	if cases, listErr := s.svc.ListTransferCases(t.Context(), testPrincipal(t, tokenOwner), "req-e5a-list",
+	if cases, listErr := s.svc.ListTransferCases(t.Context(), testPrincipal(t, tokenOwner),
 		approved.Taxpayer.TIN); listErr != nil {
 		t.Fatalf("ListTransferCases error = %v", listErr)
 	} else if listErr == nil && (len(cases.Cases) != 1 || cases.HomeOffice != "A" ||
