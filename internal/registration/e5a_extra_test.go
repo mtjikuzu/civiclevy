@@ -481,9 +481,8 @@ func TestE5aTransferReadBranches(t *testing.T) {
 	}
 }
 
-func TestE5aConsumePromotionErrorBranches(t *testing.T) {
+func TestE5aConsumePromotionDuplicateSourceKey(t *testing.T) {
 	t.Parallel()
-	// Duplicate source key returns the existing case without opening a second one.
 	s := newTestServer(t)
 	app := e5aApproved(t, s)
 	req := e5aEnqueuePromotion(t, s, app)
@@ -495,61 +494,64 @@ func TestE5aConsumePromotionErrorBranches(t *testing.T) {
 	if err != nil || openedAgain || again.Reference != first.Reference {
 		t.Fatalf("duplicate consume = %+v opened %v err %v, want existing %q", again, openedAgain, err, first.Reference)
 	}
+}
 
-	// A request without taxpayer reference resolves by party.
-	s2 := newTestServer(t)
-	app2 := e5aApproved(t, s2)
-	byParty := outbound.SectorTransferRequest(app2.Reference, app2.Party, "", "6201", "4690", fixedInstant)
-	if err := s2.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+func TestE5aConsumePromotionByPartyFallback(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	app := e5aApproved(t, s)
+	byParty := outbound.SectorTransferRequest(app.Reference, app.Party, "", "6201", "4690", fixedInstant)
+	if err := s.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
 		_, err := outbound.EnqueueTx(ctx, tx, byParty)
 		return err
 	}); err != nil {
 		t.Fatalf("enqueue by-party promotion: %v", err)
 	}
-	if _, opened, err := s2.svc.consumePromotionRequest(t.Context(), ScheduledServicePrincipal(), "req-by-party", byParty); err != nil || !opened {
+	if _, opened, err := s.svc.consumePromotionRequest(t.Context(), ScheduledServicePrincipal(), "req-by-party", byParty); err != nil || !opened {
 		t.Fatalf("by-party consume = opened %v err %v", opened, err)
 	}
+}
 
-	// Missing party record fails the promotion.
-	s3 := newTestServer(t)
-	app3 := e5aApproved(t, s3)
-	req3 := e5aEnqueuePromotion(t, s3, app3)
-	e5aExec(t, s3, `ALTER TABLE party RENAME TO party_gone`)
-	if _, _, err := s3.svc.consumePromotionRequest(t.Context(), ScheduledServicePrincipal(), "req-party-err", req3); err == nil {
+func TestE5aConsumePromotionTableFailures(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	app := e5aApproved(t, s)
+	req := e5aEnqueuePromotion(t, s, app)
+	e5aExec(t, s, `ALTER TABLE party RENAME TO party_gone`)
+	if _, _, err := s.svc.consumePromotionRequest(t.Context(), ScheduledServicePrincipal(), "req-party-err", req); err == nil {
 		t.Fatal("promotion with broken party tables = nil, want error")
 	}
 
-	// A transfer output table failure aborts the request loop.
-	s4 := newTestServer(t)
-	app4 := e5aApproved(t, s4)
-	e5aEnqueuePromotion(t, s4, app4)
-	e5aExec(t, s4, `ALTER TABLE transfer_case RENAME TO transfer_case_gone`)
-	if _, err := s4.svc.ProcessPromotionRequests(t.Context(), ScheduledServicePrincipal(), "req-loop-error"); err == nil {
+	s2 := newTestServer(t)
+	app2 := e5aApproved(t, s2)
+	e5aEnqueuePromotion(t, s2, app2)
+	e5aExec(t, s2, `ALTER TABLE transfer_case RENAME TO transfer_case_gone`)
+	if _, err := s2.svc.ProcessPromotionRequests(t.Context(), ScheduledServicePrincipal(), "req-loop-error"); err == nil {
 		t.Fatal("promotion with broken case table = nil, want error")
 	}
+}
 
-	// Empty source key returns not found without a query.
+func TestE5aConsumePromotionSourceKeyLookup(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
 	if _, found, err := loadTransferCaseBySourceKey(t.Context(), s.store, ""); err != nil || found {
 		t.Fatalf("empty source key = found %v err %v, want false/nil", found, err)
 	}
-
-	// A direct open for an existing source key returns the stored case.
-	s5 := newTestServer(t)
-	app5 := e5aApproved(t, s5)
-	req5 := e5aEnqueuePromotion(t, s5, app5)
-	if _, opened, err := s5.svc.consumePromotionRequest(t.Context(), ScheduledServicePrincipal(), "req-open-existing", req5); err != nil || !opened {
+	app := e5aApproved(t, s)
+	req := e5aEnqueuePromotion(t, s, app)
+	if _, opened, err := s.svc.consumePromotionRequest(t.Context(), ScheduledServicePrincipal(), "req-open-existing", req); err != nil || !opened {
 		t.Fatalf("open for existing key: opened %v err %v", opened, err)
 	}
-	if err := s5.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
-		existing, err := s5.svc.openTransferCaseTx(ctx, tx, ScheduledServicePrincipal(), "req-direct-existing", transferOpen{
-			taxpayer: *app5.Taxpayer, party: partyRecord{Reference: app5.Party},
+	if err := s.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		existing, err := s.svc.openTransferCaseTx(ctx, tx, ScheduledServicePrincipal(), "req-direct-existing", transferOpen{
+			taxpayer: *app.Taxpayer, party: partyRecord{Reference: app.Party},
 			fromOffice: "A", toOffice: "B", trigger: TransferTriggerStrategicSectorPromotion,
-			state: TransferStatePending, sourceKey: req5.Key,
+			state: TransferStatePending, sourceKey: req.Key,
 		}, fixedInstant)
 		if err != nil {
 			return err
 		}
-		if existing.SourceKey != req5.Key {
+		if existing.SourceKey != req.Key {
 			t.Fatalf("direct existing source key = %q", existing.SourceKey)
 		}
 		return nil
