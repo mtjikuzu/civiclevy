@@ -1855,6 +1855,35 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/exchange-extracts/{recipient}:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+      - $ref: '#/components/parameters/ExtractRecipientPath'
+      - $ref: '#/components/parameters/PurposeQuery'
+    get:
+      operationId: get_api_v1_taxpayers_tin_exchange_extracts_recipient
+      tags: [Taxpayer]
+      summary: Export authorised CRS exchange metadata
+      description: Returns active foreign tax residency country and TIN pairs plus only the CRS classification and ultimate parent LEI fields granted to the recipient for the exact purpose. Withheld grants return no fields.
+      x-access-policy:
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Any authenticated principal with an assigned active office; no role, ownership or office-match check runs in the service.
+      responses:
+        '200':
+          description: Authorised CRS exchange metadata extract
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CRSExtract' }
+              examples:
+                example: { $ref: '#/components/examples/CRSExtractExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/taxpayers/{tin}/segmentation:
     parameters:
       - $ref: '#/components/parameters/TinPath'
@@ -4768,6 +4797,20 @@ components:
       description: Enquiry recipient. The reference pack grants customs and single_window; single-window is accepted as an alias.
       schema: { type: string, enum: [customs, single_window, single-window] }
       example: customs
+    ExtractRecipientPath:
+      name: recipient
+      in: path
+      required: true
+      description: Exchange extract recipient configured in the pack grants.
+      schema: { type: string }
+      example: crs
+    PurposeQuery:
+      name: purpose
+      in: query
+      required: true
+      description: Exchange purpose that must match the grant exactly.
+      schema: { type: string }
+      example: crs extract
     TinQuery:
       name: tin
       in: query
@@ -5041,6 +5084,14 @@ components:
         activity: { type: string, maxLength: 160 }
         contact: { $ref: '#/components/schemas/Contact' }
         type_reference: { type: string, description: Optional enabled tax type reference. }
+    TaxResidency:
+      type: object
+      required: [country, tin, effective_start]
+      properties:
+        country: { type: string, description: Pack jurisdiction code of the foreign residency. }
+        tin: { type: string, description: Foreign TIN in that jurisdiction. }
+        effective_start: { type: string, format: date, description: Inclusive effective day. }
+        effective_end: { type: string, format: date, description: Exclusive effective day. }
     Relationship:
       type: object
       description: One dated head office, parent, subsidiary or VAT group link on an approved profile revision.
@@ -5050,7 +5101,7 @@ components:
         kind: { type: string, enum: [head_office, parent, subsidiary, vat_group] }
         country: { type: string, description: Pack jurisdiction code of the counterparty. }
         tin: { type: string, maxLength: 40, description: Counterparty identifier; foreign identifiers never create a local taxpayer. }
-        lei: { type: string, description: Optional 20-character ISO 17442 Legal Entity Identifier. }
+        lei: { type: string, description: Optional 20-character ISO 17442 Legal Entity Identifier with valid Mod 97-10 check digits. }
         effective_start: { type: string, format: date, description: Inclusive effective day. }
         effective_end: { type: string, format: date, description: Exclusive effective day. }
     Contact:
@@ -5085,6 +5136,11 @@ components:
           type: array
           items: { $ref: '#/components/schemas/Relationship' }
           description: Dated head office, parent, subsidiary and VAT group links.
+        tax_residencies:
+          type: array
+          items: { $ref: '#/components/schemas/TaxResidency' }
+          description: Dated foreign tax residencies with their TINs.
+        crs_classification: { type: string, description: Pack-configured CRS classification for an organisation. }
         legal_form: { type: string }
         incorporation_country: { type: string }
         company_number: { type: string }
@@ -5105,7 +5161,7 @@ components:
         declared_net_assets: { type: string, pattern: '^[0-9]{1,14}(\.[0-9]{1,2})?$' }
         informal_activity: { type: boolean }
         bank_reference: { type: string, description: 12-character alphanumeric bank token. }
-        lei: { type: string, description: Optional 20-character ISO 17442 Legal Entity Identifier. }
+        lei: { type: string, description: Optional 20-character ISO 17442 Legal Entity Identifier with valid Mod 97-10 check digits. }
         financial_year_end: { type: string, description: Recurring financial year end as MM-DD; a YYYY-MM-DD value is accepted and normalised to MM-DD. }
         subtype: { type: string, description: Pack-configured taxpayer subtype code for the party kind. }
         trustee: { type: string, maxLength: 160, description: Trustee name for a trust subtype. }
@@ -5135,6 +5191,11 @@ components:
           type: array
           items: { $ref: '#/components/schemas/Relationship' }
           description: Dated head office, parent, subsidiary and VAT group links.
+        tax_residencies:
+          type: array
+          items: { $ref: '#/components/schemas/TaxResidency' }
+          description: Dated foreign tax residencies with their TINs.
+        crs_classification: { type: string, description: Pack-configured CRS classification for an organisation. }
         legal_form: { type: string }
         incorporation_country: { type: string }
         company_number: { type: string }
@@ -6110,6 +6171,24 @@ components:
         eligibility:
           type: array
           items: { $ref: '#/components/schemas/TaxDecision' }
+    CRSExtract:
+      type: object
+      required: [recipient, purpose, outcome]
+      properties:
+        recipient: { type: string }
+        purpose: { type: string }
+        outcome: { type: string, enum: [allowed, withheld] }
+        reason: { type: string }
+        residencies:
+          type: array
+          items:
+            type: object
+            properties:
+              tax_residency_country: { type: string }
+              foreign_tin: { type: string }
+        fields:
+          type: object
+          additionalProperties: { type: string }
     TraderEnquiry:
       type: object
       description: Recipient-shaped answer. Envelope metadata recipient, outcome and reason sit beside the granted crosswalk fields; ungranted fields are absent rather than empty.
@@ -7057,7 +7136,7 @@ components:
         - kind: parent
           country: AWAY
           tin: FOREIGN123456789
-          lei: 5493001KJTIIGC8Y1R12
+          lei: 5493001KJTIIGC8Y1R35
           effective_start: '2026-01-01'
     MandateActionRequestExample:
       value:
@@ -7858,6 +7937,19 @@ components:
             action: draft_created
             next_state: draft
             recorded_at: '2026-12-15T12:00:00Z'
+    CRSExtractExample:
+      value:
+        recipient: crs
+        purpose: crs extract
+        outcome: allowed
+        residencies:
+          - tax_residency_country: AWAY
+            foreign_tin: AWAYTIN0001
+          - tax_residency_country: FAR
+            foreign_tin: FARTIN0002
+        fields:
+          crs_classification: active_nfe
+          ultimate_parent_lei: 5493001KJTIIGC8Y1R35
     TraderEnquiryExample:
       value:
         recipient: customs

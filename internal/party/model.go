@@ -105,6 +105,15 @@ type Branch struct {
 	TypeReference *string  `json:"type_reference,omitempty"`
 }
 
+// TaxResidency is one dated foreign tax residency with its TIN. EffectiveStart
+// is an inclusive day and EffectiveEnd an exclusive day; an empty end is open.
+type TaxResidency struct {
+	Country        string `json:"country"`
+	TIN            string `json:"tin"`
+	EffectiveStart string `json:"effective_start"`
+	EffectiveEnd   string `json:"effective_end,omitempty"`
+}
+
 // Relationship is one dated head office, parent, subsidiary or VAT group link
 // recorded on an approved profile revision. A foreign counterparty keeps its
 // pack jurisdiction, identifier and optional LEI without creating a local
@@ -142,6 +151,8 @@ type Profile struct {
 	TradingNames             []string        `json:"trading_names,omitempty"`
 	Branches                 []Branch        `json:"branches,omitempty"`
 	Relationships            []Relationship  `json:"relationships,omitempty"`
+	TaxResidencies           []TaxResidency  `json:"tax_residencies,omitempty"`
+	CRSClassification        *string         `json:"crs_classification,omitempty"`
 	LegalForm                *string         `json:"legal_form,omitempty"`
 	IncorporationCountry     *string         `json:"incorporation_country,omitempty"`
 	CompanyNumber            *string         `json:"company_number,omitempty"`
@@ -184,6 +195,8 @@ type profileInput struct {
 	TradingNames             []string       `json:"trading_names"`
 	Branches                 []Branch       `json:"branches"`
 	Relationships            []Relationship `json:"relationships"`
+	TaxResidencies           []TaxResidency `json:"tax_residencies"`
+	CRSClassification        *string        `json:"crs_classification"`
 	LegalForm                *string        `json:"legal_form"`
 	IncorporationCountry     *string        `json:"incorporation_country"`
 	CompanyNumber            *string        `json:"company_number"`
@@ -224,6 +237,8 @@ func (in *profileInput) toProfile(pack *countrypack.Pack, out *issueList) Profil
 		TradingNames:             in.TradingNames,
 		Branches:                 in.Branches,
 		Relationships:            in.Relationships,
+		TaxResidencies:           in.TaxResidencies,
+		CRSClassification:        in.CRSClassification,
 		LegalForm:                in.LegalForm,
 		IncorporationCountry:     in.IncorporationCountry,
 		CompanyNumber:            in.CompanyNumber,
@@ -315,6 +330,8 @@ func validateProfile(kind, purpose string, p *Profile, pack *countrypack.Pack, n
 	validateTradingNames(p, out)
 	validateBranches(p, pack, out)
 	validateRelationships(p, pack, out)
+	validateTaxResidencies(p, pack, out)
+	validateCRSClassification(p, kind, pack, out)
 	validateEconomic(p, kind, purpose, pack, out)
 }
 

@@ -240,7 +240,24 @@ func (p *Pack) checkCrossReferences() error {
 	if err := p.checkMandateActions(); err != nil {
 		return err
 	}
-	return p.checkPublicLookupBasis()
+	if err := p.checkPublicLookupBasis(); err != nil {
+		return err
+	}
+	return p.checkCRSClassifications()
+}
+
+func (p *Pack) checkCRSClassifications() error {
+	seen := map[string]bool{}
+	for _, code := range p.CRSClassifications {
+		if code == "" {
+			return invalid("crsClassifications", "missing code")
+		}
+		if seen[code] {
+			return invalid("crsClassifications", "duplicate code")
+		}
+		seen[code] = true
+	}
+	return nil
 }
 
 func (p *Pack) jurisdictionSet() map[string]bool {
@@ -838,6 +855,10 @@ var knownExchangeFields = map[string]bool{
 	"review_indication":           true,
 	"successor_trader_id":         true,
 	"customs_trader_id":           true,
+	"tax_residency_country":       true,
+	"foreign_tin":                 true,
+	"crs_classification":          true,
+	"ultimate_parent_lei":         true,
 	"event_reference":             true,
 	"review_reasons":              true,
 	"assessment_time":             true,

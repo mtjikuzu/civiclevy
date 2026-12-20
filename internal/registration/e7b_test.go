@@ -37,7 +37,7 @@ func TestE7bCase1SubsidiaryWithForeignParentRetainsCountryTINAndLEI(t *testing.T
 	t.Parallel()
 	s := newTestServer(t)
 	const foreignTIN = "FOREIGN123456789"
-	const lei = "5493001KJTIIGC8Y1R12"
+	const lei = "5493001KJTIIGC8Y1R35"
 	profile := withAddress(validOrganisation(), "1 Subsidiary Road")
 	profile["relationships"] = []any{
 		map[string]any{

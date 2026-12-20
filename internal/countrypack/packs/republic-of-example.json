@@ -27,8 +27,15 @@
       "name": "Away",
       "countryCode": "",
       "subdivisions": []
+    },
+    {
+      "code": "FAR",
+      "name": "Far",
+      "countryCode": "",
+      "subdivisions": []
     }
   ],
+  "crsClassifications": [ "financial_institution", "active_nfe", "passive_nfe" ],
   "offices": [
     { "code": "A", "name": "Office A" },
     { "code": "B", "name": "Office B" }
@@ -374,6 +381,15 @@
       "validFrom": "2026-01-01",
       "validUntil": "2036-01-01",
       "fields": [ "field_paths", "revision" ],
+      "enabled": true
+    },
+    {
+      "instrument": "Example 9",
+      "recipient": "crs",
+      "purpose": "crs extract",
+      "validFrom": "2026-01-01",
+      "validUntil": "2036-01-01",
+      "fields": [ "tax_residency_country", "foreign_tin", "crs_classification", "ultimate_parent_lei" ],
       "enabled": true
     }
   ],

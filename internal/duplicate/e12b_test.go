@@ -86,7 +86,7 @@ func TestE12bNormalizeProfileKeys(t *testing.T) {
 	if got := NormalizeBankReference("bad/ref"); got != "" {
 		t.Fatalf("NormalizeBankReference invalid = %q, want empty", got)
 	}
-	if got := NormalizeLEI(" 5493001kjt-iigc 8y1r12 "); got != "5493001KJTIIGC8Y1R12" {
+	if got := NormalizeLEI(" 5493001kjt-iigc 8y1r35 "); got != "5493001KJTIIGC8Y1R35" {
 		t.Fatalf("NormalizeLEI = %q, want canonical LEI", got)
 	}
 	if got := NormalizeLEI("bad/lei"); got != "" {
@@ -167,7 +167,7 @@ func seedProfileKeyHolders(t *testing.T, st *store.Store) []profileKeyHolder {
 	t.Helper()
 	holders := []profileKeyHolder{
 		{reference: "party-bank-holder", profile: `{"bank_reference":"bank-ref 12345"}`},
-		{reference: "party-lei-holder", profile: `{"lei":"5493001kjt-iigc 8y1r12"}`},
+		{reference: "party-lei-holder", profile: `{"lei":"5493001kjt-iigc 8y1r35"}`},
 	}
 	for index, holder := range holders {
 		seedProfileKeyHolder(t, st, holder, index)
@@ -226,7 +226,7 @@ func TestE12bScreenFindsProfileBankAndLEIKeys(t *testing.T) {
 	seedProfileKeyHolders(t, st)
 	subject := individualSubject("000000002", "Other Name")
 	subject.BankReference = "BANK-REF 12345"
-	subject.LEI = "5493001KJTIIGC8Y1R12"
+	subject.LEI = "5493001KJTIIGC8Y1R35"
 	result, err := svc.Screen(t.Context(), screeningCommand("application-key-applicant", 1, subject))
 	if err != nil {
 		t.Fatalf("Screen error = %v", err)

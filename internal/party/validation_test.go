@@ -191,7 +191,7 @@ func organisationValidationCases() []validationCase {
 		{name: "org lei invalid char", kind: "organisation", mutate: func(p map[string]any) { p["lei"] = "BAD/LEI" }, pointer: "/profile/lei", reason: "invalid_format"},
 		{name: "org lei wrong length", kind: "organisation", mutate: func(p map[string]any) { p["lei"] = "ABC" }, pointer: "/profile/lei", reason: "invalid_format"},
 		{name: "org lei blank", kind: "organisation", mutate: func(p map[string]any) { p["lei"] = "  " }, pointer: "/profile/lei", reason: "blank"},
-		{name: "individual lei not allowed", mutate: func(p map[string]any) { p["lei"] = "5493001KJTIIGC8Y1R12" }, pointer: "/profile/lei", reason: "not_allowed"},
+		{name: "individual lei not allowed", mutate: func(p map[string]any) { p["lei"] = "5493001KJTIIGC8Y1R35" }, pointer: "/profile/lei", reason: "not_allowed"},
 	}
 }
 
@@ -378,14 +378,14 @@ func TestLEINormalizationProducesCanonicalStoredValue(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
 	profile := validOrganisation()
-	profile["lei"] = " 5493001kjt-iigc 8y1r12 "
+	profile["lei"] = " 5493001kjt-iigc 8y1r35 "
 	created := createDraft(t, s, tokenOwner, "organisation", "full", profile)
-	if created.Profile.LEI == nil || *created.Profile.LEI != "5493001KJTIIGC8Y1R12" {
+	if created.Profile.LEI == nil || *created.Profile.LEI != "5493001KJTIIGC8Y1R35" {
 		t.Fatalf("normalized lei = %v", created.Profile.LEI)
 	}
 	if got := scalarString(t, s.store,
 		`SELECT profile->>'lei' FROM party_application_version WHERE application = $1 AND revision = 1`,
-		created.Reference); got != "5493001KJTIIGC8Y1R12" {
+		created.Reference); got != "5493001KJTIIGC8Y1R35" {
 		t.Fatalf("stored normalized lei = %q", got)
 	}
 }
