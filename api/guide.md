@@ -240,6 +240,14 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/taxpayers/{tin}/ownership-declarations` | `post_api_v1_taxpayers_tin_ownership_declarations` |
 | POST | `/api/v1/taxpayers/{tin}/ownership-declarations/{reference}/approve` | `post_api_v1_taxpayers_tin_ownership_declarations_reference_approve` |
 | GET | `/api/v1/taxpayers/{tin}/ownership-export` | `get_api_v1_taxpayers_tin_ownership_export` |
+| GET | `/api/v1/taxpayers/{tin}/mandates` | `get_api_v1_taxpayers_tin_mandates` |
+| POST | `/api/v1/taxpayers/{tin}/mandates` | `post_api_v1_taxpayers_tin_mandates` |
+| GET | `/api/v1/taxpayers/{tin}/mandates/{mandate}` | `get_api_v1_taxpayers_tin_mandates_mandate` |
+| POST | `/api/v1/taxpayers/{tin}/mandates/{mandate}/accept` | `post_api_v1_taxpayers_tin_mandates_mandate_accept` |
+| POST | `/api/v1/taxpayers/{tin}/mandates/{mandate}/decline` | `post_api_v1_taxpayers_tin_mandates_mandate_decline` |
+| POST | `/api/v1/taxpayers/{tin}/mandates/{mandate}/withdraw` | `post_api_v1_taxpayers_tin_mandates_mandate_withdraw` |
+| POST | `/api/v1/taxpayers/{tin}/mandates/{mandate}/revoke` | `post_api_v1_taxpayers_tin_mandates_mandate_revoke` |
+| POST | `/api/v1/taxpayers/{tin}/mandates/{mandate}/renounce` | `post_api_v1_taxpayers_tin_mandates_mandate_renounce` |
 | POST | `/api/v1/taxpayers/{tin}/tax-types/{reference}/approve` | `post_api_v1_taxpayers_tin_tax_types_reference_approve` |
 | POST | `/api/v1/taxpayers/{tin}/tax-types/{reference}/reject` | `post_api_v1_taxpayers_tin_tax_types_reference_reject` |
 | POST | `/api/v1/taxpayers/{tin}/tax-types/{reference}/withdraw` | `post_api_v1_taxpayers_tin_tax_types_reference_withdraw` |
