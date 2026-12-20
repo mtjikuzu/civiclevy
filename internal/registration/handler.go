@@ -256,6 +256,7 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/taxpayers/{tin}/tax-types/evaluate", h.handleEvaluateTaxChoices, httproute.POST(partyOwnerOrStaffAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/customs-codes", h.handleCustomsCodeLink, httproute.POST(partyOwnerOrMakerAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/representative-agents", h.handleRepresentativeRegistration, httproute.POST(partyOwnerOrMakerAccess))
+	mux.Handle("/api/v1/taxpayers/{tin}/relationships", h.handleRelationships, httproute.GET(partyOwnerOrStaffAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/segmentation", h.handleSegmentation, httproute.GET(partyStaffAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/segmentation/{revision}", h.handleSegmentationRevision, httproute.GET(partyStaffAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/status", h.handleTaxpayerStatus, httproute.GET(partyOwnerOrStaffAccess))
@@ -1175,6 +1176,24 @@ func (h handler) handleMembership(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, registrations)
+}
+
+func (h handler) handleRelationships(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeMethodNotAllowed(w, r, http.MethodGet)
+		return
+	}
+	principal, ok := principalFrom(w, r)
+	if !ok {
+		return
+	}
+	day := membershipDate(r)
+	relationships, err := h.svc.RelationshipsAsOf(r.Context(), principal, api.RequestID(r.Context()), r.PathValue("tin"), day)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, relationships)
 }
 
 func (h handler) handleDueWork(w http.ResponseWriter, r *http.Request) {

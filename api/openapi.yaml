@@ -1404,6 +1404,38 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/relationships:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+    get:
+      operationId: get_api_v1_taxpayers_tin_relationships
+      tags: [Taxpayer]
+      summary: Read dated parent and group links
+      description: Returns head office, parent, subsidiary and VAT group links whose inclusive start and exclusive end cover the selected date-only day from the approved profile revision. The day defaults to the current UTC day.
+      parameters:
+        - $ref: '#/components/parameters/DateQuery'
+      x-access-policy:
+        roles: [applicant, maker, checker, auditor]
+        ownership: owner_or_staff_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: The party owner, or a maker, checker or auditor whose active office is in scope and matches the party's serving office. Another applicant receives 404; other roles receive 403.
+      responses:
+        '200':
+          description: Dated relationships
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Relationship' }
+              examples:
+                example: { $ref: '#/components/examples/RelationshipListExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/taxpayers/{tin}/segmentation:
     parameters:
       - $ref: '#/components/parameters/TinPath'
@@ -4522,6 +4554,18 @@ components:
         activity: { type: string, maxLength: 160 }
         contact: { $ref: '#/components/schemas/Contact' }
         type_reference: { type: string, description: Optional enabled tax type reference. }
+    Relationship:
+      type: object
+      description: One dated head office, parent, subsidiary or VAT group link on an approved profile revision.
+      required: [kind, country, tin, effective_start]
+      additionalProperties: false
+      properties:
+        kind: { type: string, enum: [head_office, parent, subsidiary, vat_group] }
+        country: { type: string, description: Pack jurisdiction code of the counterparty. }
+        tin: { type: string, maxLength: 40, description: Counterparty identifier; foreign identifiers never create a local taxpayer. }
+        lei: { type: string, description: Optional 20-character ISO 17442 Legal Entity Identifier. }
+        effective_start: { type: string, format: date, description: Inclusive effective day. }
+        effective_end: { type: string, format: date, description: Exclusive effective day. }
     Contact:
       type: object
       properties:
@@ -4550,6 +4594,10 @@ components:
           type: array
           items: { $ref: '#/components/schemas/Branch' }
           description: Operating branches under the same party TIN.
+        relationships:
+          type: array
+          items: { $ref: '#/components/schemas/Relationship' }
+          description: Dated head office, parent, subsidiary and VAT group links.
         legal_form: { type: string }
         incorporation_country: { type: string }
         company_number: { type: string }
@@ -4596,6 +4644,10 @@ components:
           type: array
           items: { $ref: '#/components/schemas/Branch' }
           description: Operating branches under the same party TIN.
+        relationships:
+          type: array
+          items: { $ref: '#/components/schemas/Relationship' }
+          description: Dated head office, parent, subsidiary and VAT group links.
         legal_form: { type: string }
         incorporation_country: { type: string }
         company_number: { type: string }
@@ -6271,6 +6323,13 @@ components:
       value:
         kind: tax_practitioner
         practice_number: PR000001
+    RelationshipListExample:
+      value:
+        - kind: parent
+          country: AWAY
+          tin: FOREIGN123456789
+          lei: 5493001KJTIIGC8Y1R12
+          effective_start: '2026-01-01'
     RepresentativeAgentExample:
       value:
         reference: representative-example1234

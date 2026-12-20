@@ -59,6 +59,7 @@
       ]
     }
   ],
+  "relationshipKinds": [ "head_office", "parent", "subsidiary", "vat_group" ],
   "roles": [
     { "code": "applicant", "label": "Applicant" },
     { "code": "maker", "label": "Maker" },
@@ -181,7 +182,8 @@
       "/profile/registered_name",
       "/profile/financial_year_end",
       "/profile/trading_names",
-      "/profile/branches"
+      "/profile/branches",
+      "/profile/relationships"
     ]
   },
   "profileFollowUp": {
