@@ -4472,6 +4472,16 @@ components:
           properties:
             latitude: { type: number }
             longitude: { type: number }
+    Branch:
+      type: object
+      description: One operating branch under the same party TIN, with its own address, district, location, activity and contact.
+      properties:
+        address: { $ref: '#/components/schemas/Address' }
+        district: { type: string, description: Pack district code. }
+        location: { type: string, maxLength: 160 }
+        activity: { type: string, maxLength: 160 }
+        contact: { $ref: '#/components/schemas/Contact' }
+        type_reference: { type: string, description: Optional enabled tax type reference. }
     Contact:
       type: object
       properties:
@@ -4492,6 +4502,14 @@ components:
         nationality: { type: string }
         registered_name: { type: string, maxLength: 160 }
         trading_name: { type: string, maxLength: 160 }
+        trading_names:
+          type: array
+          items: { type: string, maxLength: 160 }
+          description: Additional approved trading names (DBA aliases) under the same party.
+        branches:
+          type: array
+          items: { $ref: '#/components/schemas/Branch' }
+          description: Operating branches under the same party TIN.
         legal_form: { type: string }
         incorporation_country: { type: string }
         company_number: { type: string }
@@ -4530,6 +4548,14 @@ components:
         nationality: { type: string }
         registered_name: { type: string, maxLength: 160 }
         trading_name: { type: string, maxLength: 160 }
+        trading_names:
+          type: array
+          items: { type: string, maxLength: 160 }
+          description: Additional approved trading names (DBA aliases) under the same party.
+        branches:
+          type: array
+          items: { $ref: '#/components/schemas/Branch' }
+          description: Operating branches under the same party TIN.
         legal_form: { type: string }
         incorporation_country: { type: string }
         company_number: { type: string }
