@@ -29,6 +29,7 @@ type Pack struct {
 	Jurisdictions []Jurisdiction `json:"jurisdictions"`
 	Offices       []Office       `json:"offices"`
 	Routing       Routing        `json:"routing"`
+	Districts     []District     `json:"districts,omitempty"`
 	Roles         []Role         `json:"roles"`
 
 	Identity             Identity              `json:"identity"`

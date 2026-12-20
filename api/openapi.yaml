@@ -4466,6 +4466,12 @@ components:
         region: { type: string, description: Pack subdivision code; required for HOME addresses. }
         postal_code: { type: string, description: Country-specific postcode; HOME requires 5 digits. }
         country: { type: string, description: Pack jurisdiction code. }
+        geo_point:
+          type: object
+          description: Optional geographic coordinate checked against district catchment polygons.
+          properties:
+            latitude: { type: number }
+            longitude: { type: number }
     Contact:
       type: object
       properties:
