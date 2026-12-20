@@ -11,6 +11,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/party"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
@@ -26,14 +27,17 @@ type Service struct {
 	pack  *countrypack.Pack
 	audit *audit.Writer
 	clock clock.Clock
+	party *party.Service
 }
 
-// NewService builds a migration preview service from a validated pack.
+// NewService builds a migration service from a validated pack. It reuses the
+// party draft service to store partial corrections for quarantined records.
 func NewService(st *store.Store, pack *countrypack.Pack, writer *audit.Writer, c clock.Clock) *Service {
 	if writer == nil {
 		writer = audit.NewWriter(c)
 	}
-	return &Service{store: st, pack: pack, audit: writer, clock: c}
+	return &Service{store: st, pack: pack, audit: writer, clock: c,
+		party: party.NewService(st, pack, writer, c)}
 }
 
 // Preview parses format's batch from data, validates every row against the
@@ -136,14 +140,19 @@ func channelForActor(actor auth.Principal) string {
 }
 
 func (s *Service) recordRefusal(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID, reason string) error {
+	return s.recordRefusalFor(ctx, tx, actor, requestID, targetKindPreview, purposePreview, reason)
+}
+
+func (s *Service) recordRefusalFor(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	requestID, targetKind, purpose, reason string) error {
 	return s.audit.RecordActionFailed(ctx, tx, audit.Event{
 		Actor:       actor.ID,
 		Office:      refusalOffice(actor),
 		Channel:     channelForActor(actor),
-		Purpose:     purposePreview,
+		Purpose:     purpose,
 		Correlation: requestID,
-		Target:      targetKindPreview,
-		TargetKind:  targetKindPreview,
+		Target:      targetKind,
+		TargetKind:  targetKind,
 		Reason:      reason,
 	})
 }

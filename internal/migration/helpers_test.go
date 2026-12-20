@@ -15,6 +15,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/party"
 	"github.com/mtjikuzu/civiclevy/internal/server"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
@@ -55,6 +56,7 @@ func newTestEnv(t *testing.T) *testEnv {
 		slog.New(slog.DiscardHandler),
 		testResolver(),
 		server.WithRoute("/api/v1/migrations/", NewHandler(svc)),
+		server.WithRoute("/api/v1/parties/", party.NewHandler(svc.party)),
 	)
 	return &testEnv{store: st, svc: svc, handler: handler, pack: pack, clock: c}
 }

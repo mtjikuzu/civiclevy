@@ -333,6 +333,30 @@ func (s *Service) createDraft(ctx context.Context, actor auth.Principal, request
 	return draft, nil
 }
 
+// CreateImportedPartialTx stages a partial imported record as a normal party
+// draft inside the caller's transaction, reusing the draft store, reference
+// identity and contribution history without applying full-profile validation.
+func (s *Service) CreateImportedPartialTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	requestID, kind, office string, profile Profile, now time.Time) (Draft, error) {
+	draft := Draft{
+		Reference: "draft-" + strings.ToLower(rand.Text()),
+		Kind:      kind, Purpose: purposeFull, State: string(StateDraft), Revision: 1,
+		Source: sourceAssisted, Maker: string(actor.ID), Office: office,
+		PackVersion: s.pack.Edition, Profile: profile, Selections: []countrypack.TaxChoice{},
+		CreatedAt: now, UpdatedAt: now,
+	}
+	if err := s.saveDraft(ctx, tx, actor, requestID, draft); err != nil {
+		return Draft{}, err
+	}
+	return draft, nil
+}
+
+// LoadDraftTx loads one stored draft inside a caller transaction, optionally
+// locking the application row for update.
+func (s *Service) LoadDraftTx(ctx context.Context, tx pgx.Tx, reference string, forUpdate bool) (Draft, bool, error) {
+	return loadDraft(ctx, tx, reference, forUpdate)
+}
+
 // LightDraftInput uses the same strict profile decoding as the draft endpoint.
 type LightDraftInput struct {
 	Kind    *string       `json:"kind"`
