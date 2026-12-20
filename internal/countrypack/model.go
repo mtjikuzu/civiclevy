@@ -220,6 +220,25 @@ type Deregistration struct {
 	RetentionYears   int    `json:"retentionYears,omitempty"`
 }
 
+// CompulsoryPolicy lists the statutory authority sources that may prove a
+// compulsory registration without the taxpayer's consent.
+type CompulsoryPolicy struct {
+	Sources []Choice `json:"sources"`
+}
+
+// HasCompulsorySource reports whether code is a configured authority source.
+func (p *Pack) HasCompulsorySource(code string) bool {
+	if p == nil {
+		return false
+	}
+	for _, source := range p.Compulsory.Sources {
+		if source.Code == code {
+			return true
+		}
+	}
+	return false
+}
+
 // TaxType is one enabled tax type in the pack catalogue.
 type TaxType struct {
 	Code  string `json:"code"`

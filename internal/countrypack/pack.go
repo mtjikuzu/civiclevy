@@ -92,6 +92,8 @@ type Pack struct {
 
 	Discovery Discovery `json:"discovery"`
 
+	Compulsory CompulsoryPolicy `json:"compulsory"`
+
 	Credential CredentialPolicy `json:"credential"`
 
 	Inputs []celguard.Input `json:"inputs,omitempty"`

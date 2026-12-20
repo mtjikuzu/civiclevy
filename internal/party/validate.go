@@ -123,6 +123,8 @@ func ParseCompulsoryRequest(input *CompulsoryRegistration, assisted bool, pack *
 		issues.add(pointerCompulsorySource, "missing", "compulsory source is required")
 	case utf8.RuneCountInString(sourceValue) > compulsorySourceLimit:
 		issues.add(pointerCompulsorySource, "too_long", "compulsory source must be at most 64 characters")
+	case !pack.HasCompulsorySource(sourceValue):
+		issues.add(pointerCompulsorySource, "unknown_code", "must be a configured authority source")
 	}
 	evidence := strings.TrimSpace(input.EvidenceReference)
 	switch {
