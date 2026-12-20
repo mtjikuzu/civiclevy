@@ -13,7 +13,7 @@ ALTER TABLE transfer_case
     DROP CONSTRAINT transfer_case_trigger_source_check;
 UPDATE transfer_case
 SET trigger_source = replace(trigger_source, '_demotion', '_promotion')
-WHERE trigger_source LIKE '%_demotion';
+WHERE trigger_source = 'strategic_sector_demotion';
 ALTER TABLE transfer_case
     ADD CONSTRAINT transfer_case_trigger_source_check CHECK (trigger_source IN (
         'relocation', 'officer_segment_change', 'strategic_sector_promotion'

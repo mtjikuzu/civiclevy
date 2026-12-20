@@ -24,7 +24,7 @@ func compulsoryProfile(turnover *domain.Decimal) Profile {
 	return Profile{ResidenceStatus: &resident, EconomicActivity: &activity, AnnualTurnover: turnover}
 }
 
-func compulsoryBody(t *testing.T, profile map[string]any, selections any, compulsory any) string {
+func compulsoryBody(t *testing.T, profile map[string]any, selections, compulsory any) string {
 	t.Helper()
 	return mustJSON(t, map[string]any{
 		"kind": "individual", "purpose": "full", "profile": profile,
