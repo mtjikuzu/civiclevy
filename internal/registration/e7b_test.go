@@ -2,9 +2,12 @@ package registration
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
+	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/party"
 )
 
@@ -123,5 +126,97 @@ func TestE7bCase2VATGroupMembershipEndsOnFirstOfMay(t *testing.T) {
 		`SELECT profile->'relationships'->1->>'effective_end'
 		 FROM party_profile_version WHERE party = $1 AND revision = 1`, approved.Party); got != "2026-05-01" {
 		t.Fatalf("stored ending membership day = %q, want 2026-05-01", got)
+	}
+}
+
+func TestE7bRelationshipsDefaultDateAndErrors(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	profile := withAddress(validOrganisation(), "1 Default Date Road")
+	profile["relationships"] = []any{
+		map[string]any{
+			"kind":            "parent",
+			"country":         "AWAY",
+			"tin":             "DEFAULTDATE01",
+			"effective_start": "2026-01-01",
+		},
+	}
+	approved := e7bApproveOrganisation(t, s, profile)
+	if approved.Taxpayer == nil || approved.Taxpayer.TIN == "" {
+		t.Fatalf("approved taxpayer = %+v", approved.Taxpayer)
+	}
+	tin := approved.Taxpayer.TIN
+
+	rec := s.request(t, tokenCheckerA, http.MethodGet, e7bPath(tin), "", "")
+	assertStatus(t, rec, http.StatusOK)
+	links := decodeRelationships(t, rec.Body.Bytes())
+	if len(links) != 1 || links[0].TIN != "DEFAULTDATE01" {
+		t.Fatalf("default date relationships = %+v, want DEFAULTDATE01", links)
+	}
+
+	assertStatus(t, s.request(t, tokenCheckerA, http.MethodGet, e7bPath(tin)+"?date=2026-02-30", "", ""),
+		http.StatusUnprocessableEntity)
+	assertStatus(t, s.request(t, tokenCheckerA, http.MethodGet, e7bPath("000000024"), "", ""),
+		http.StatusNotFound)
+	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, e7bPath(tin), "", ""),
+		http.StatusMethodNotAllowed)
+}
+
+func TestE7bRelationshipHandlerDirectBranches(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	h := handler{svc: s.svc}
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, e7bPath("000000001"), nil)
+	req.SetPathValue("tin", "000000001")
+	h.handleRelationships(rec, req)
+	assertStatus(t, rec, http.StatusMethodNotAllowed)
+
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodGet, e7bPath("000000001"), nil)
+	req.SetPathValue("tin", "000000001")
+	h.handleRelationships(rec, req)
+	assertStatus(t, rec, http.StatusUnauthorized)
+}
+
+func TestE7bActiveRelationshipsIntersections(t *testing.T) {
+	t.Parallel()
+	rels := []party.Relationship{
+		{Kind: "parent", TIN: "A", EffectiveStart: "2026-01-01", EffectiveEnd: "2026-05-01"},
+		{Kind: "parent", TIN: "B", EffectiveStart: "2026-01-01"},
+		{Kind: "parent", TIN: "C", EffectiveStart: "", EffectiveEnd: "2027-01-01"},
+		{Kind: "parent", TIN: "D", EffectiveStart: "2026-05-01"},
+	}
+	before := activeRelationships(rels, "2026-04-30")
+	if len(before) != 2 || before[0].TIN != "A" || before[1].TIN != "B" {
+		t.Fatalf("active on 30 April = %+v, want A and B", before)
+	}
+	onDay := activeRelationships(rels, "2026-05-01")
+	if len(onDay) != 2 || onDay[0].TIN != "B" || onDay[1].TIN != "D" {
+		t.Fatalf("active on 1 May = %+v, want B and D", onDay)
+	}
+	if got := activeRelationships(nil, "2026-05-01"); len(got) != 0 || got == nil {
+		t.Fatalf("active relationships nil = %#v, want empty non-nil slice", got)
+	}
+}
+
+func TestE7bRelationshipsAsOfRejectsInvalidDate(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	_, err := s.svc.RelationshipsAsOf(t.Context(), auth.Principal{}, "request-id", "000000001", "2026-02-30")
+	if err == nil {
+		t.Fatal("RelationshipsAsOf invalid date = nil error, want validation error")
+	}
+	var validation *party.ValidationError
+	if !errors.As(err, &validation) || len(validation.Issues) != 1 || validation.Issues[0].Pointer != datePointer {
+		t.Fatalf("RelationshipsAsOf invalid date error = %v, want %s validation error", err, datePointer)
+	}
+	_, err = s.svc.RelationshipsAsOf(t.Context(), auth.Principal{}, "request-id", "000000001", "")
+	if err == nil {
+		t.Fatal("RelationshipsAsOf without principal = nil error, want forbidden")
+	}
+	if errors.As(err, &validation) {
+		t.Fatalf("RelationshipsAsOf default date error = %v, want authorization error", err)
 	}
 }
