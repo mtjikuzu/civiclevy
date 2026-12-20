@@ -1436,6 +1436,101 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/ownership-declarations:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+    post:
+      operationId: post_api_v1_taxpayers_tin_ownership_declarations
+      tags: [Taxpayer]
+      summary: Declare direct ownership and control
+      description: Validates direct ownership and voting percentages against the pack threshold, keeps the person declarations protected at rest and records one submitted ownership declaration. Direct ownership or voting percentages above 100 fail validation and change no approved ownership version. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant, maker]
+        ownership: owner_or_maker_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: The party owner, or a maker whose active office is in scope and matches the party's serving office. Other roles receive 403.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OwnershipRequest' }
+            examples:
+              example: { $ref: '#/components/examples/OwnershipRequestExample' }
+      responses:
+        '200':
+          description: Submitted ownership declaration
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OwnershipDeclaration' }
+              examples:
+                example: { $ref: '#/components/examples/OwnershipDeclarationExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/ownership-declarations/{reference}/approve:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+      - $ref: '#/components/parameters/ReferencePath'
+    post:
+      operationId: post_api_v1_taxpayers_tin_ownership_declarations_reference_approve
+      tags: [Taxpayer]
+      summary: Approve an ownership declaration
+      description: Creates the next immutable append-only ownership version from a submitted declaration. Requires an independent checker in the serving office.
+      x-access-policy:
+        roles: [checker]
+        ownership: checker_same_office_independent
+        office: party_same_office
+        separation_of_duties: true
+        requires_principal: true
+        description: A checker whose active office is in scope and matches the party's serving office, independent of the declaration submitter.
+      responses:
+        '200':
+          description: Approved ownership version
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OwnershipVersion' }
+              examples:
+                example: { $ref: '#/components/examples/OwnershipVersionExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/ownership-export:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+    get:
+      operationId: get_api_v1_taxpayers_tin_ownership_export
+      tags: [Taxpayer]
+      summary: Export scoped BODS 0.4 ownership statements
+      description: Returns the scoped BODS 0.4 entity, person and relationship statements for the latest approved ownership version, flagging only natural persons that meet the pack threshold or effective control. Records a protected read.
+      x-access-policy:
+        roles: [checker, auditor]
+        ownership: staff_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A checker or auditor whose active office is in scope and matches the party's serving office.
+      responses:
+        '200':
+          description: BODS 0.4 ownership export
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BODSExport' }
+              examples:
+                example: { $ref: '#/components/examples/BODSExportExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/taxpayers/{tin}/segmentation:
     parameters:
       - $ref: '#/components/parameters/TinPath'
@@ -5903,6 +5998,100 @@ components:
         pack_version: { type: string }
         revision: { type: integer }
         created_at: { type: string, format: date-time }
+    OwnershipParty:
+      type: object
+      required: [role, full_name]
+      additionalProperties: false
+      properties:
+        role: { type: string, enum: [shareholder, director, partner, settlor, trustee, protector, beneficiary] }
+        full_name: { type: string }
+        ownership_percent: { type: string }
+        voting_percent: { type: string }
+        effective_control: { type: boolean }
+        pep: { type: boolean }
+    OwnershipRequest:
+      type: object
+      required: [entity_kind, declarations]
+      additionalProperties: false
+      properties:
+        entity_kind: { type: string, enum: [entity, trust] }
+        declarations:
+          type: array
+          items: { $ref: '#/components/schemas/OwnershipParty' }
+    OwnershipDeclaration:
+      type: object
+      required: [reference, taxpayer, tin, entity_kind, state, version, pack_version, threshold_percent]
+      additionalProperties: false
+      properties:
+        reference: { type: string }
+        taxpayer: { type: string }
+        tin: { type: string }
+        entity_kind: { type: string, enum: [entity, trust] }
+        state: { type: string, enum: [submitted, approved] }
+        version: { type: integer }
+        pack_version: { type: string }
+        threshold_percent: { type: integer }
+    OwnershipVersion:
+      type: object
+      required: [taxpayer, version, declaration, entity_kind, pack_version, threshold_percent]
+      additionalProperties: false
+      properties:
+        taxpayer: { type: string }
+        version: { type: integer }
+        declaration: { type: string }
+        entity_kind: { type: string, enum: [entity, trust] }
+        pack_version: { type: string }
+        threshold_percent: { type: integer }
+    BODSEntity:
+      type: object
+      required: [statementId, statementType, recordId, name]
+      additionalProperties: false
+      properties:
+        statementId: { type: string }
+        statementType: { type: string }
+        recordId: { type: string }
+        name: { type: string }
+    BODSPerson:
+      type: object
+      required: [statementId, statementType, recordId, fullName, pep]
+      additionalProperties: false
+      properties:
+        statementId: { type: string }
+        statementType: { type: string }
+        recordId: { type: string }
+        fullName: { type: string }
+        pep: { type: boolean }
+    BODSRelationship:
+      type: object
+      required: [statementId, statementType, recordId, subject, interestedParty, role, effectiveControl, qualified]
+      additionalProperties: false
+      properties:
+        statementId: { type: string }
+        statementType: { type: string }
+        recordId: { type: string }
+        subject: { type: string }
+        interestedParty: { type: string }
+        role: { type: string }
+        ownershipPercent: { type: string }
+        votingPercent: { type: string }
+        effectiveControl: { type: boolean }
+        qualified: { type: boolean }
+    BODSExport:
+      type: object
+      required: [version, taxpayer, tin, ownership_version, entity, persons, relationships]
+      additionalProperties: false
+      properties:
+        version: { type: string }
+        taxpayer: { type: string }
+        tin: { type: string }
+        ownership_version: { type: integer }
+        entity: { $ref: '#/components/schemas/BODSEntity' }
+        persons:
+          type: array
+          items: { $ref: '#/components/schemas/BODSPerson' }
+        relationships:
+          type: array
+          items: { $ref: '#/components/schemas/BODSRelationship' }
     RepresentativeRegistrationRequest:
       type: object
       required: [kind]
@@ -6319,6 +6508,62 @@ components:
     CustomsCodeLinkRequestExample:
       value:
         customs_code: CC000001
+    OwnershipRequestExample:
+      value:
+        entity_kind: entity
+        declarations:
+          - role: shareholder
+            full_name: Ada Lovelace
+            ownership_percent: '25'
+            voting_percent: '25'
+            effective_control: false
+            pep: true
+    OwnershipDeclarationExample:
+      value:
+        reference: ownership-example1234
+        taxpayer: taxpayer-example1234
+        tin: '000000012'
+        entity_kind: entity
+        state: submitted
+        version: 0
+        pack_version: EXAMPLE-1
+        threshold_percent: 25
+    OwnershipVersionExample:
+      value:
+        taxpayer: taxpayer-example1234
+        version: 1
+        declaration: ownership-example1234
+        entity_kind: entity
+        pack_version: EXAMPLE-1
+        threshold_percent: 25
+    BODSExportExample:
+      value:
+        version: '0.4'
+        taxpayer: taxpayer-example1234
+        tin: '000000012'
+        ownership_version: 1
+        entity:
+          statementId: entity-taxpayer-example1234
+          statementType: entity
+          recordId: taxpayer-example1234
+          name: '000000012'
+        persons:
+          - statementId: person-taxpayer-example1234-1
+            statementType: person
+            recordId: person-taxpayer-example1234-1
+            fullName: Ada Lovelace
+            pep: true
+        relationships:
+          - statementId: rel-example-1
+            statementType: relationship
+            recordId: rel-1
+            subject: taxpayer-example1234
+            interestedParty: person-taxpayer-example1234-1
+            role: shareholder
+            ownershipPercent: '25'
+            votingPercent: '25'
+            effectiveControl: false
+            qualified: true
     RepresentativeRegistrationRequestExample:
       value:
         kind: tax_practitioner
