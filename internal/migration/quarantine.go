@@ -175,7 +175,7 @@ func (s *Service) admitRow(ctx context.Context, tx pgx.Tx, actor auth.Principal,
 	return s.audit.WriteHistory(ctx, tx, audit.HistoryRecord{
 		Target: taxpayerRef, TargetKind: "migration-taxpayer", TargetRevision: 1,
 		Action: actionAdmitted, Actor: actor.ID, Office: office, Outcome: outcomeSuccess,
-		NextState: "active", ChangedFields: []string{"tin", "identity"},
+		NextState: "active", ChangedFields: []string{"tin", fieldIdentity},
 		Purpose: purposeScreening, Channel: channelForActor(actor),
 		CorrelationReference: requestID,
 	})
@@ -183,6 +183,13 @@ func (s *Service) admitRow(ctx context.Context, tx pgx.Tx, actor auth.Principal,
 
 func (s *Service) quarantineRow(ctx context.Context, tx pgx.Tx, actor auth.Principal,
 	requestID string, row batchRow, issues []PreviewIssue) (QuarantineRecord, error) {
+	return s.persistQuarantineRow(ctx, tx, actor, requestID,
+		"quarantine-"+strings.ToLower(rand.Text()), "migration_batch", row.Row, row, issues)
+}
+
+func (s *Service) persistQuarantineRow(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	requestID, reference, source string, sourceRow int, row batchRow, issues []PreviewIssue,
+) (QuarantineRecord, error) {
 	now := s.clock.Now().UTC()
 	kind := draftKindFor(row.RowInput)
 	profile := profileFromRow(kind, row.RowInput)
@@ -194,9 +201,9 @@ func (s *Service) quarantineRow(ctx context.Context, tx pgx.Tx, actor auth.Princ
 		return QuarantineRecord{}, err
 	}
 	record := QuarantineRecord{
-		Reference:      "quarantine-" + strings.ToLower(rand.Text()),
-		Source:         "migration_batch",
-		SourceRow:      row.Row,
+		Reference:      reference,
+		Source:         source,
+		SourceRow:      sourceRow,
 		TIN:            derefTrim(row.TIN),
 		Kind:           derefTrim(row.Kind),
 		Reason:         issueSummary(issues),

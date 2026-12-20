@@ -73,6 +73,8 @@ type RowInput struct {
 	DocumentKind   *string `json:"document_kind,omitempty"`
 	DocumentNumber *string `json:"document_number,omitempty"`
 	OfficialName   *string `json:"official_name,omitempty"`
+	Source         *string `json:"source,omitempty"`
+	Worth          *string `json:"worth,omitempty"`
 }
 
 // PreviewRequest is the JSON batch body. Rows carry no implicit row number;
