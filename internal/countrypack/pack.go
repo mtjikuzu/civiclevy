@@ -85,6 +85,8 @@ type Pack struct {
 
 	Processing Processing `json:"processing"`
 
+	Credential CredentialPolicy `json:"credential"`
+
 	Inputs []celguard.Input `json:"inputs,omitempty"`
 	Guards []celguard.Guard `json:"guards,omitempty"`
 }

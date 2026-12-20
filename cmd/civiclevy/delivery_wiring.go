@@ -8,6 +8,8 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clearance"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/credential"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
@@ -39,6 +41,22 @@ func buildEventDelivery(st *store.Store, c clock.Clock, getenv func(string) stri
 		Subscriptions: []delivery.Subscription{{EventType: outbox.EventType("*")}},
 		Grant:         grant,
 		Sender:        delivery.NewReceiverSender(receiver),
+	}); err != nil {
+		return nil, fmt.Errorf("configure event delivery: %w", err)
+	}
+	signer, err := credentialSigner(c)
+	if err != nil {
+		return nil, fmt.Errorf("configure event delivery: %w", err)
+	}
+	credentialConsumer := registration.NewCredentialConsumer(st, c, signer)
+	if err := registry.Register(delivery.Destination{
+		ID: outbox.DestinationCredentials,
+		Subscriptions: []delivery.Subscription{
+			{EventType: outbox.EventType(registration.ActionCompleted)},
+			{EventType: outbox.EventType(registration.ActionTypeRegistrationActivated)},
+		},
+		Grant:  grant,
+		Sender: delivery.NewReceiverSender(credentialConsumer),
 	}); err != nil {
 		return nil, fmt.Errorf("configure event delivery: %w", err)
 	}
@@ -104,6 +122,18 @@ func (s filingDestinationSender) Send(ctx context.Context, destination string, e
 }
 
 // startEventDelivery runs the dispatcher until ctx is cancelled.
+func credentialSigner(c clock.Clock, loaders ...packLoader) (*credential.Signer, error) {
+	loadPack := countrypack.Default
+	if len(loaders) > 0 && loaders[0] != nil {
+		loadPack = loaders[0]
+	}
+	pack, err := loadPack(c)
+	if err != nil {
+		return nil, fmt.Errorf("load country pack: %w", err)
+	}
+	return credential.NewSigner(pack)
+}
+
 func startEventDelivery(ctx context.Context, dispatcher *delivery.Dispatcher) {
 	if dispatcher == nil {
 		return

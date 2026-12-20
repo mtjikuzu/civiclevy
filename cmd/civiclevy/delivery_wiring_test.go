@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"testing"
@@ -10,10 +11,31 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 )
+
+func TestCredentialSignerLoadsPackAndReportsFailure(t *testing.T) {
+	t.Parallel()
+	instant := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	c := clock.NewFixedClock(instant)
+	signer, err := credentialSigner(c)
+	if err != nil || signer == nil || signer.KeyID() == "" {
+		t.Fatalf("credentialSigner default = %v/%v", signer, err)
+	}
+	signer, err = credentialSigner(c, nil)
+	if err != nil || signer == nil {
+		t.Fatalf("credentialSigner nil loader = %v/%v", signer, err)
+	}
+	signer, err = credentialSigner(c, func(clock.Clock) (*countrypack.Pack, error) {
+		return nil, errors.New("pack unavailable")
+	})
+	if err == nil || signer != nil || !strings.Contains(err.Error(), "load country pack") {
+		t.Fatalf("credentialSigner failing loader = %v/%v", signer, err)
+	}
+}
 
 func TestBuildEventDeliveryRoutesTaskEventToSubscribedDestinationOnly(t *testing.T) {
 	t.Parallel()
