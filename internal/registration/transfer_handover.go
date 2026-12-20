@@ -241,7 +241,7 @@ func (s *Service) ApproveTransfer(ctx context.Context, actor auth.Principal, req
 		return TransferCase{}, fmt.Errorf("approve transfer: store unavailable")
 	}
 	now := s.clock.Now().UTC()
-	return s.runTransfer(ctx, actor, requestID, purposeTransfer, func(ctx context.Context, tx pgx.Tx) (TransferCase, error) {
+	return s.runTransfer(ctx, actor, requestID, func(ctx context.Context, tx pgx.Tx) (TransferCase, error) {
 		c, err := s.loadApprovableTransferTx(ctx, tx, actor, reference)
 		if err != nil {
 			return TransferCase{}, err

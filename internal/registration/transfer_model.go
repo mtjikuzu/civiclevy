@@ -20,6 +20,7 @@ const (
 	TransferTriggerRelocation               = "relocation"
 	TransferTriggerOfficerSegmentChange     = "officer_segment_change"
 	TransferTriggerStrategicSectorPromotion = "strategic_sector_promotion"
+	TransferTriggerStrategicSectorDemotion  = "strategic_sector_demotion"
 )
 
 // Transfer reservation kind stored while a case is pending.

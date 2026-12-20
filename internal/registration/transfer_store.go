@@ -190,6 +190,27 @@ func loadTransferCaseBySourceKey(ctx context.Context, db store.DBTX, key string)
 	return c, true, nil
 }
 
+func listPendingTransferCasesByFromOffice(ctx context.Context, db store.DBTX, office string) ([]TransferCase, error) {
+	rows, err := db.Query(ctx,
+		transferCaseSelect+` WHERE from_office = $1 AND state = 'pending' ORDER BY created_at, reference`, office)
+	if err != nil {
+		return nil, fmt.Errorf("list supervisor transfer cases: %w", err)
+	}
+	defer rows.Close()
+	out := make([]TransferCase, 0)
+	for rows.Next() {
+		c, scanErr := scanTransferCase(rows)
+		if scanErr != nil {
+			return nil, fmt.Errorf("scan supervisor transfer case: %w", scanErr)
+		}
+		out = append(out, c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate supervisor transfer cases: %w", err)
+	}
+	return out, nil
+}
+
 func listTransferCases(ctx context.Context, db store.DBTX, taxpayer string) ([]TransferCase, error) {
 	query := transferCaseSelect
 	var args []any

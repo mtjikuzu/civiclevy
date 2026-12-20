@@ -36,6 +36,7 @@ func (p *Pack) validate(now time.Time) error {
 		p.checkThresholds,
 		p.checkProfileChangeTiers,
 		p.checkProfileFollowUp,
+		p.checkDistricts,
 		p.checkGrants,
 		p.checkProcessing,
 	}

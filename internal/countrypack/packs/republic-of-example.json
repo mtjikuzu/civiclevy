@@ -37,6 +37,28 @@
     "default": "A",
     "homeSouth": "B"
   },
+  "districts": [
+    {
+      "code": "DIST-A",
+      "office": "A",
+      "polygon": [
+        { "latitude": 20, "longitude": 20 },
+        { "latitude": 20, "longitude": 30 },
+        { "latitude": 30, "longitude": 30 },
+        { "latitude": 30, "longitude": 20 }
+      ]
+    },
+    {
+      "code": "DIST-B",
+      "office": "B",
+      "polygon": [
+        { "latitude": 0, "longitude": 0 },
+        { "latitude": 0, "longitude": 10 },
+        { "latitude": 10, "longitude": 10 },
+        { "latitude": 10, "longitude": 0 }
+      ]
+    }
+  ],
   "roles": [
     { "code": "applicant", "label": "Applicant" },
     { "code": "maker", "label": "Maker" },

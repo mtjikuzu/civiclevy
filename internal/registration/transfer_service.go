@@ -60,8 +60,9 @@ func transferCaseReference() string {
 	return "transfer-" + strings.ToLower(rand.Text())
 }
 
-func (s *Service) runTransfer(ctx context.Context, actor auth.Principal, requestID, purpose string,
+func (s *Service) runTransfer(ctx context.Context, actor auth.Principal, requestID string,
 	fn func(context.Context, pgx.Tx) (TransferCase, error)) (TransferCase, error) {
+	purpose := purposeTransfer
 	if actor.ID != "" {
 		ctx = auth.WithPrincipal(ctx, actor)
 	}
@@ -160,7 +161,7 @@ func (s *Service) authorizeSegmentOfficer(actor auth.Principal, info partyRecord
 func (s *Service) RequestRelocation(ctx context.Context, actor auth.Principal, requestID, tin string,
 	req RelocationRequest) (TransferCase, error) {
 	now := s.clock.Now().UTC()
-	return s.runTransfer(ctx, actor, requestID, purposeTransfer, func(ctx context.Context, tx pgx.Tx) (TransferCase, error) {
+	return s.runTransfer(ctx, actor, requestID, func(ctx context.Context, tx pgx.Tx) (TransferCase, error) {
 		info, taxpayer, profile, err := s.loadTransferContext(ctx, tx, tin)
 		if err != nil {
 			return TransferCase{}, err
@@ -168,7 +169,7 @@ func (s *Service) RequestRelocation(ctx context.Context, actor auth.Principal, r
 		if err := s.authorizeRelocation(actor, info); err != nil {
 			return TransferCase{}, refuse(refusalTargetLookup, info.Office, err)
 		}
-		toOffice, err := s.verifyRelocation(ctx, actor, requestID, info, profile, req)
+		toOffice, companyChecked, err := s.verifyRelocation(ctx, actor, requestID, info, profile, req)
 		if err != nil {
 			return TransferCase{}, err
 		}
@@ -176,7 +177,7 @@ func (s *Service) RequestRelocation(ctx context.Context, actor auth.Principal, r
 			taxpayer: taxpayer, party: info, fromOffice: info.Office, toOffice: toOffice,
 			fromSegment: currentSegment(ctx, tx, info.Reference), trigger: TransferTriggerRelocation,
 			state: TransferStatePending, districtChecked: true,
-			companyChecked: info.Kind == organisationKind,
+			companyChecked: companyChecked,
 			country:        stringValue(req.Address.Country), region: stringValue(req.Address.Region),
 			reason: req.Reason,
 		}, now)
@@ -184,36 +185,36 @@ func (s *Service) RequestRelocation(ctx context.Context, actor auth.Principal, r
 }
 
 func (s *Service) verifyRelocation(ctx context.Context, actor auth.Principal, requestID string,
-	info partyRecord, profile party.Profile, req RelocationRequest) (string, error) {
+	info partyRecord, profile party.Profile, req RelocationRequest) (string, bool, error) {
 	if err := validateRelocationRequest(req); err != nil {
-		return "", refuse(refusalTargetLookup, info.Office, err)
+		return "", false, refuse(refusalTargetLookup, info.Office, err)
 	}
 	if issues := party.ValidateAddress(req.Address, s.pack); len(issues) > 0 {
-		return "", refuse(refusalTargetLookup, info.Office, validationError(remapAddressIssues(issues)))
+		return "", false, refuse(refusalTargetLookup, info.Office, validationError(remapAddressIssues(issues)))
 	}
 	toOffice := s.districtOffice(req.Address)
 	if !s.hasOffice(toOffice) {
-		return "", refuse(refusalTargetLookup, info.Office, &transferVerificationError{Reason: "district_unverified"})
+		return "", false, refuse(refusalTargetLookup, info.Office,
+			districtVerificationError("/address", "destination office is not configured in the pack"))
 	}
-	if info.Kind == organisationKind {
-		if err := s.verifyCompanyRecord(ctx, actor, requestID, info, profile); err != nil {
-			return "", refuse(refusalTargetLookup, info.Office, err)
-		}
+	companyChecked, err := s.verifyDistrictDestination(ctx, actor, requestID, info, profile, req.Address, toOffice)
+	if err != nil {
+		return "", false, refuse(refusalTargetLookup, info.Office, err)
 	}
-	return toOffice, nil
+	return toOffice, companyChecked, nil
 }
 
 func validateRelocationRequest(req RelocationRequest) error {
 	if req.Address.Use == nil || strings.TrimSpace(*req.Address.Use) == "" {
-		issues := issueList{{Pointer: "/address/use", Reason: reasonMissing, Detail: "address use is required"}}
+		issues := issueList{{Pointer: addressUsePointer, Reason: reasonMissing, Detail: "address use is required"}}
 		return validationError(issues)
 	}
 	if *req.Address.Use != addressPhysicalUse {
-		issues := issueList{{Pointer: "/address/use", Reason: reasonNotAllowed, Detail: "relocation requires a physical address"}}
+		issues := issueList{{Pointer: addressUsePointer, Reason: reasonNotAllowed, Detail: "relocation requires a physical address"}}
 		return validationError(issues)
 	}
 	if len(req.Reason) > transferReasonMaxLength {
-		issues := issueList{{Pointer: "/reason", Reason: reasonTooLong, Detail: "reason is too long"}}
+		issues := issueList{{Pointer: reasonPointer, Reason: reasonTooLong, Detail: reasonTooLongDetail}}
 		return validationError(issues)
 	}
 	return nil
@@ -230,6 +231,11 @@ func remapAddressIssues(issues []party.FieldIssue) issueList {
 }
 
 func (s *Service) districtOffice(address party.Address) string {
+	if point, ok := addressPoint(address); ok {
+		if district, found := s.pack.DistrictForPoint(point); found {
+			return district.Office
+		}
+	}
 	country := stringValue(address.Country)
 	region := stringValue(address.Region)
 	if country == transferHomeCountry && region == transferHomeSouthRegion {
@@ -272,7 +278,7 @@ func (s *Service) verifyCompanyRecord(ctx context.Context, actor auth.Principal,
 func (s *Service) ChangeSegment(ctx context.Context, actor auth.Principal, requestID, tin string,
 	req SegmentChangeRequest) (TransferCase, error) {
 	now := s.clock.Now().UTC()
-	return s.runTransfer(ctx, actor, requestID, purposeTransfer, func(ctx context.Context, tx pgx.Tx) (TransferCase, error) {
+	return s.runTransfer(ctx, actor, requestID, func(ctx context.Context, tx pgx.Tx) (TransferCase, error) {
 		info, taxpayer, _, err := s.loadTransferContext(ctx, tx, tin)
 		if err != nil {
 			return TransferCase{}, err
@@ -435,11 +441,21 @@ func (s *Service) consumePromotionRequest(ctx context.Context, actor auth.Princi
 		if err != nil {
 			return err
 		}
+		profile, profileFound, err := loadPartyProfile(ctx, tx, info.Reference, info.Revision)
+		if err != nil {
+			return err
+		}
+		if !profileFound {
+			return fmt.Errorf("party profile missing for %s revision %d", info.Reference, info.Revision)
+		}
+		if err := s.verifyPromotionDestination(ctx, actor, requestID, info, profile, toOffice); err != nil {
+			return err
+		}
 		c, err := s.openTransferCaseTx(ctx, tx, actor, requestID, transferOpen{
 			taxpayer: taxpayer, party: info, fromOffice: info.Office, toOffice: toOffice,
 			fromSegment: currentSegment(ctx, tx, info.Reference), toSegment: toSegment,
 			trigger: TransferTriggerStrategicSectorPromotion, state: TransferStatePending,
-			sourceKey: req.Key, reason: "strategic_sector_promotion",
+			districtChecked: true, sourceKey: req.Key, reason: "strategic_sector_promotion",
 		}, now)
 		if err != nil {
 			return err

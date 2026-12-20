@@ -75,15 +75,22 @@ type Evidence struct {
 	Reference *string `json:"reference,omitempty"`
 }
 
+// GeoPoint is an optional geographic coordinate attached to an address.
+type GeoPoint struct {
+	Latitude  float64 `json:"latitude"`
+	Longitude float64 `json:"longitude"`
+}
+
 // Address is one physical or postal address in a snapshot.
 type Address struct {
-	Use        *string `json:"use,omitempty"`
-	FirstLine  *string `json:"first_line,omitempty"`
-	SecondLine *string `json:"second_line,omitempty"`
-	Locality   *string `json:"locality,omitempty"`
-	Region     *string `json:"region,omitempty"`
-	PostalCode *string `json:"postal_code,omitempty"`
-	Country    *string `json:"country,omitempty"`
+	Use        *string   `json:"use,omitempty"`
+	FirstLine  *string   `json:"first_line,omitempty"`
+	SecondLine *string   `json:"second_line,omitempty"`
+	Locality   *string   `json:"locality,omitempty"`
+	Region     *string   `json:"region,omitempty"`
+	PostalCode *string   `json:"postal_code,omitempty"`
+	Country    *string   `json:"country,omitempty"`
+	GeoPoint   *GeoPoint `json:"geo_point,omitempty"`
 }
 
 // Contact holds the primary contact channel, language and delivery
