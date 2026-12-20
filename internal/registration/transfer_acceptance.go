@@ -178,12 +178,7 @@ func acceptTransferTask(ctx context.Context, db store.DBTX, transfer string, now
 }
 
 func releaseTaxpayerReservation(ctx context.Context, db store.DBTX, taxpayer, holder string) error {
-	_, err := db.Exec(ctx,
-		`DELETE FROM taxpayer_reservation WHERE taxpayer = $1 AND holder = $2`, taxpayer, holder)
-	if err != nil {
-		return fmt.Errorf("release taxpayer reservation: %w", err)
-	}
-	return nil
+	return Release(ctx, db, taxpayer, holder)
 }
 
 func updatePartyAssignment(ctx context.Context, db store.DBTX, partyRef, office, segment string, now time.Time) error {

@@ -288,7 +288,7 @@ func TestE5cAcceptTransferStorageFailures(t *testing.T) {
 	t.Run("reservation release failure", func(t *testing.T) {
 		t.Parallel()
 		fx, transfer := e5cFixture(t)
-		e5cRaiseTrigger(t, fx.s, "taxpayer_reservation", "DELETE", "e5c_block_reservation_delete")
+		e5cRaiseTrigger(t, fx.s, "registration_reservation", "DELETE", "e5c_block_reservation_delete")
 		if _, err := fx.s.svc.AcceptTransfer(t.Context(), testPrincipal(t, tokenSupervisorB),
 			"req-e5c-release-fail", transfer.Reference); err == nil ||
 			!strings.Contains(err.Error(), "release taxpayer reservation") {

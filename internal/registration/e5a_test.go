@@ -35,7 +35,7 @@ func relocationAddress(country string) party.Address {
 func transferReservationCount(t *testing.T, s *testServer, taxpayerRef string) int64 {
 	t.Helper()
 	return scalarInt(t, s.store,
-		`SELECT count(*) FROM taxpayer_reservation WHERE taxpayer = $1`, taxpayerRef)
+		`SELECT count(*) FROM registration_reservation WHERE taxpayer = $1`, taxpayerRef)
 }
 
 func transferCaseCount(t *testing.T, s *testServer, taxpayerRef string) int64 {
@@ -70,7 +70,7 @@ func TestE5aVerifiedMoveFromAOpensPendingCaseForBAndKeepsHomeOfficeA(t *testing.
 		t.Fatalf("reservation rows after verified move = %d, want 1", got)
 	}
 	if got := scalarString(t, s.store,
-		`SELECT holder FROM taxpayer_reservation WHERE taxpayer = $1`, approved.TaxpayerRef); got != c.Reference {
+		`SELECT holder_id FROM registration_reservation WHERE taxpayer = $1`, approved.TaxpayerRef); got != c.Reference {
 		t.Fatalf("reservation holder = %q, want case %q", got, c.Reference)
 	}
 	if got := scalarInt(t, s.store,

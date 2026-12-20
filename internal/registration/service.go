@@ -1072,6 +1072,36 @@ func (s *Service) submitWithReservation(ctx context.Context, tx pgx.Tx, actor au
 	return res, nil
 }
 
+func (s *Service) reserveMaintenance(ctx context.Context, tx pgx.Tx, app Application, now time.Time) error {
+	taxpayer, found, err := loadTaxpayerByParty(ctx, tx, app.Party)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return nil
+	}
+	if err := Reserve(ctx, tx, Reservation{
+		Taxpayer: taxpayer.Reference, HolderKind: ReservationHolderMaintenance, HolderID: app.Reference,
+	}, now); err != nil {
+		var conflict *ReservationConflictError
+		if errors.As(err, &conflict) {
+			if conflict.HolderKind == ReservationHolderMaintenance && conflict.ActiveID != "" {
+				return refuse(app.Reference, app.Office, &openMaintenanceRequestError{reference: conflict.ActiveID})
+			}
+			return refuse(app.Reference, app.Office, conflict)
+		}
+		return err
+	}
+	return nil
+}
+
+func (s *Service) releaseMaintenanceReservation(ctx context.Context, tx pgx.Tx, app Application) error {
+	if app.Purpose != PurposeProfileAmendment {
+		return nil
+	}
+	return releaseReservationByHolder(ctx, tx, app.Reference)
+}
+
 func (s *Service) amendmentSubmitError(ctx context.Context, tx pgx.Tx, app Application, err error) error {
 	if !isOpenMaintenanceRequestViolation(err) {
 		return err
@@ -1085,6 +1115,11 @@ func (s *Service) amendmentSubmitError(ctx context.Context, tx pgx.Tx, app Appli
 
 func (s *Service) submitAmendmentInSavepoint(ctx context.Context, tx pgx.Tx, actor auth.Principal,
 	requestID string, app Application, req SubmitRequest, now time.Time, emergency bool) (result, error) {
+	if !emergency {
+		if err := s.reserveMaintenance(ctx, tx, app, now); err != nil {
+			return result{}, err
+		}
+	}
 	lineage, holds, err := s.submissionGate(ctx, tx, actor, requestID, app, req)
 	if err != nil {
 		return result{}, err
@@ -1535,6 +1570,9 @@ func (s *Service) withdrawCore(ctx context.Context, tx pgx.Tx, actor auth.Princi
 	if err := s.recordDecision(ctx, tx, app, DecisionWithdrawn, actor.ID, reason, app.PackVersion, now); err != nil {
 		return result{}, err
 	}
+	if err := s.releaseMaintenanceReservation(ctx, tx, app); err != nil {
+		return result{}, err
+	}
 	if err := stopProcessingClock(ctx, tx, app.Reference, now); err != nil {
 		return result{}, err
 	}
@@ -1625,6 +1663,9 @@ func (s *Service) commitReviewState(ctx context.Context, tx pgx.Tx, actor auth.P
 	decisionAction := DecisionReturned
 	if toState == StateRejected {
 		decisionAction = DecisionRejected
+		if err := s.releaseMaintenanceReservation(ctx, tx, app); err != nil {
+			return err
+		}
 	}
 	if err := s.recordDecision(ctx, tx, app, decisionAction, actor.ID, reason, app.PackVersion, now); err != nil {
 		return err
@@ -2383,6 +2424,9 @@ func (s *Service) completeAmendmentWithConfirmation(ctx context.Context, tx pgx.
 		}
 	}
 	if err := s.applySharedBankCommit(ctx, tx, app, commit.shared, now); err != nil {
+		return result{}, err
+	}
+	if err := s.releaseMaintenanceReservation(ctx, tx, app); err != nil {
 		return result{}, err
 	}
 	app.Taxpayer = &taxpayer

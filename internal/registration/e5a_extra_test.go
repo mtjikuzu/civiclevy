@@ -344,7 +344,7 @@ func TestE5aTransferStorageErrorBranches(t *testing.T) {
 	// Reservation insert failure rolls back the case.
 	s2 := newTestServer(t)
 	subject2 := e5aApproved(t, s2)
-	e5aBlockInsert(t, s2, "taxpayer_reservation", "block_reservation_insert")
+	e5aBlockInsert(t, s2, "registration_reservation", "block_reservation_insert")
 	if _, err := s2.svc.RequestRelocation(t.Context(), testPrincipal(t, tokenOwner), "req-reserve-error",
 		subject2.Taxpayer.TIN, RelocationRequest{Address: relocationAddress("HOME")}); err == nil {
 		t.Fatal("blocked reservation insert = nil, want error")
@@ -404,7 +404,7 @@ func TestE5aTransferStorageErrorBranches(t *testing.T) {
 	if got := scalarInt(t, s7.store, `SELECT count(*) FROM transfer_case`); got != 0 {
 		t.Fatalf("initial transfer cases = %d, want 0", got)
 	}
-	e5aExec(t, s7, `ALTER TABLE taxpayer_reservation RENAME TO taxpayer_reservation_gone`)
+	e5aExec(t, s7, `ALTER TABLE registration_reservation RENAME TO taxpayer_reservation_gone`)
 	if _, _, err := taxpayerReservationHolder(t.Context(), s7.store, subject7.TaxpayerRef); err == nil {
 		t.Fatal("reservation holder with missing table = nil, want error")
 	}
@@ -463,7 +463,7 @@ func TestE5aTransferReadBranches(t *testing.T) {
 	// Store failure paths in the read.
 	s2 := newTestServer(t)
 	other := e5aApproved(t, s2)
-	e5aExec(t, s2, `ALTER TABLE taxpayer_reservation RENAME TO taxpayer_reservation_gone`)
+	e5aExec(t, s2, `ALTER TABLE registration_reservation RENAME TO taxpayer_reservation_gone`)
 	if _, err := s2.svc.ListTransferCases(t.Context(), testPrincipal(t, tokenOwner), other.Taxpayer.TIN); err == nil {
 		t.Fatal("ListTransferCases reservation error = nil, want error")
 	}
