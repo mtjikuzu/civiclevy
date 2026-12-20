@@ -182,6 +182,13 @@ type CustomsTraderCodes struct {
 	Format  FormatSpec `json:"format,omitempty"`
 }
 
+// PhysicalArchive configures optional non-blocking paper archive tracking on
+// transfer history. When disabled no archive barcode receipt can be recorded.
+type PhysicalArchive struct {
+	Enabled bool       `json:"enabled"`
+	Format  FormatSpec `json:"format,omitempty"`
+}
+
 // Scheduling holds the daily job and dormancy policy.
 type Scheduling struct {
 	DailyRunAt                  string `json:"dailyRunAt"`

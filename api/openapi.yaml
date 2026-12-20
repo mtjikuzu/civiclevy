@@ -4673,6 +4673,46 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/transfers/{reference}/archive-receipt:
+    parameters:
+      - $ref: '#/components/parameters/TransferReferencePath'
+    post:
+      operationId: post_api_v1_transfers_reference_archive_receipt
+      tags: [Transfer]
+      summary: Record an optional physical archive barcode receipt
+      description: Records a paper archive barcode and receipt on an accepted transfer history when the country pack enables physical archive tracking. Recording the same barcode twice returns the first receipt without adding history or changing the office. The digital dossier handover never depends on a paper barcode.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [supervisor]
+        ownership: staff_same_office_scoped
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A supervisor in the destination office records an optional physical archive barcode and receipt on an accepted transfer; a supervisor in another office receives not found.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PhysicalArchiveReceiptRequest' }
+            examples:
+              example: { $ref: '#/components/examples/PhysicalArchiveReceiptRequestExample' }
+      responses:
+        '200':
+          description: Recorded physical archive receipt
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PhysicalArchiveReceipt' }
+              examples:
+                example: { $ref: '#/components/examples/PhysicalArchiveReceiptExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/profile:
     get:
       operationId: get_api_v1_profile
@@ -6733,6 +6773,25 @@ components:
         trigger_source: { type: string }
         state: { type: string }
         revision: { type: integer }
+    PhysicalArchiveReceiptRequest:
+      type: object
+      required: [barcode]
+      additionalProperties: false
+      properties:
+        barcode: { type: string, description: Physical paper archive barcode configured by the country pack. }
+    PhysicalArchiveReceipt:
+      type: object
+      required: [reference, transfer, taxpayer, barcode, office, received_by, pack_version, received_at]
+      additionalProperties: false
+      properties:
+        reference: { type: string }
+        transfer: { type: string }
+        taxpayer: { type: string }
+        barcode: { type: string }
+        office: { type: string }
+        received_by: { type: string }
+        pack_version: { type: string }
+        received_at: { type: string, format: date-time }
     CompletenessResult:
       type: object
       required: [reference, revision, complete, missing, invalid, identity_issued]
@@ -6768,6 +6827,19 @@ components:
         trigger_source: relocation
         state: accepted
         revision: 3
+    PhysicalArchiveReceiptRequestExample:
+      value:
+        barcode: AR12345678
+    PhysicalArchiveReceiptExample:
+      value:
+        reference: archivereceipt-example1234
+        transfer: transfer-example1234
+        taxpayer: taxpayer-example1234
+        barcode: AR12345678
+        office: B
+        received_by: principal-supervisor-b
+        pack_version: EXAMPLE-1
+        received_at: '2026-12-15T12:00:00Z'
     MigrationPreviewRequestExample:
       value:
         rows:

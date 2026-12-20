@@ -306,6 +306,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/profile` | `get_api_v1_profile` |
 | GET | `/api/v1/transfers/acceptance-tasks` | `get_api_v1_transfers_acceptance_tasks` |
 | POST | `/api/v1/transfers/{reference}/accept` | `post_api_v1_transfers_reference_accept` |
+| POST | `/api/v1/transfers/{reference}/archive-receipt` | `post_api_v1_transfers_reference_archive_receipt` |
 | POST | `/api/v1/migrations/preview` | `post_api_v1_migrations_preview` |
 
 Operation families:
