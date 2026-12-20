@@ -13,6 +13,7 @@ import (
 const (
 	TransferStatePending     = "pending"
 	TransferStateTransferred = "transferred"
+	TransferStateAccepted    = "accepted"
 )
 
 // Transfer trigger sources recorded on each opened case.
@@ -32,6 +33,9 @@ const (
 	reasonTooLong           = "too_long"
 	organisationKind        = "organisation"
 	addressPhysicalUse      = "physical"
+	fieldToOffice           = "to_office"
+	fieldAcceptedBy         = "accepted_by"
+	metadataFromOffice      = "from_office"
 )
 
 // History actions written for transfer cases.
@@ -39,11 +43,14 @@ const (
 	ActionTransferCaseOpened     = "transfer_case_opened"
 	ActionTransferSegmentChanged = "transfer_segment_changed"
 	ActionTransferHandedOver     = "transfer_handed_over"
+	ActionTransferAccepted       = "transfer_accepted"
+	ActionOfficeAssigned         = "office_assigned"
 )
 
 // Acceptance task states recorded for the receiving office.
 const (
-	TransferAcceptanceStatePending = "pending"
+	TransferAcceptanceStatePending  = "pending"
+	TransferAcceptanceStateAccepted = "accepted"
 )
 
 // TransferCase is one pending transfer opened in the taxpayer's current home
