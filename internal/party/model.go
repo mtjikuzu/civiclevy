@@ -105,6 +105,19 @@ type Branch struct {
 	TypeReference *string  `json:"type_reference,omitempty"`
 }
 
+// Relationship is one dated head office, parent, subsidiary or VAT group link
+// recorded on an approved profile revision. A foreign counterparty keeps its
+// pack jurisdiction, identifier and optional LEI without creating a local
+// taxpayer.
+type Relationship struct {
+	Kind           string `json:"kind"`
+	Country        string `json:"country"`
+	TIN            string `json:"tin"`
+	LEI            string `json:"lei,omitempty"`
+	EffectiveStart string `json:"effective_start"`
+	EffectiveEnd   string `json:"effective_end,omitempty"`
+}
+
 // Contact holds the primary contact channel, language and delivery
 // preferences.
 type Contact struct {
@@ -128,6 +141,7 @@ type Profile struct {
 	TradingName              *string         `json:"trading_name,omitempty"`
 	TradingNames             []string        `json:"trading_names,omitempty"`
 	Branches                 []Branch        `json:"branches,omitempty"`
+	Relationships            []Relationship  `json:"relationships,omitempty"`
 	LegalForm                *string         `json:"legal_form,omitempty"`
 	IncorporationCountry     *string         `json:"incorporation_country,omitempty"`
 	CompanyNumber            *string         `json:"company_number,omitempty"`
@@ -161,41 +175,42 @@ type Profile struct {
 // exact decimals, so an invalid amount becomes a field issue rather than a
 // malformed-body rejection.
 type profileInput struct {
-	GivenNames               *string   `json:"given_names"`
-	FamilyName               *string   `json:"family_name"`
-	BirthDate                *string   `json:"birth_date"`
-	Nationality              *string   `json:"nationality"`
-	RegisteredName           *string   `json:"registered_name"`
-	TradingName              *string   `json:"trading_name"`
-	TradingNames             []string  `json:"trading_names"`
-	Branches                 []Branch  `json:"branches"`
-	LegalForm                *string   `json:"legal_form"`
-	IncorporationCountry     *string   `json:"incorporation_country"`
-	CompanyNumber            *string   `json:"company_number"`
-	IncorporationDate        *string   `json:"incorporation_date"`
-	ResidenceStatus          *string   `json:"residence_status"`
-	ResidenceCountry         *string   `json:"residence_country"`
-	Identity                 *Identity `json:"identity"`
-	Evidence                 *Evidence `json:"evidence"`
-	Addresses                []Address `json:"addresses"`
-	Contact                  *Contact  `json:"contact"`
-	EconomicActivity         *bool     `json:"economic_activity"`
-	PrimarySector            *string   `json:"primary_sector"`
-	AnnualTurnover           *string   `json:"annual_turnover"`
-	EmployeeCount            *int      `json:"employee_count"`
-	ImportIntent             *bool     `json:"import_intent"`
-	ExportIntent             *bool     `json:"export_intent"`
-	ExpectedRefund           *string   `json:"expected_refund"`
-	DeclaredNetAssets        *string   `json:"declared_net_assets"`
-	InformalActivity         *bool     `json:"informal_activity"`
-	BankReference            *string   `json:"bank_reference"`
-	LEI                      *string   `json:"lei"`
-	FinancialYearEnd         *string   `json:"financial_year_end"`
-	Subtype                  *string   `json:"subtype"`
-	Trustee                  *string   `json:"trustee"`
-	Beneficiary              *string   `json:"beneficiary"`
-	CorrespondencePreference *string   `json:"correspondence_preference"`
-	PostalPreference         *string   `json:"postal_preference"`
+	GivenNames               *string        `json:"given_names"`
+	FamilyName               *string        `json:"family_name"`
+	BirthDate                *string        `json:"birth_date"`
+	Nationality              *string        `json:"nationality"`
+	RegisteredName           *string        `json:"registered_name"`
+	TradingName              *string        `json:"trading_name"`
+	TradingNames             []string       `json:"trading_names"`
+	Branches                 []Branch       `json:"branches"`
+	Relationships            []Relationship `json:"relationships"`
+	LegalForm                *string        `json:"legal_form"`
+	IncorporationCountry     *string        `json:"incorporation_country"`
+	CompanyNumber            *string        `json:"company_number"`
+	IncorporationDate        *string        `json:"incorporation_date"`
+	ResidenceStatus          *string        `json:"residence_status"`
+	ResidenceCountry         *string        `json:"residence_country"`
+	Identity                 *Identity      `json:"identity"`
+	Evidence                 *Evidence      `json:"evidence"`
+	Addresses                []Address      `json:"addresses"`
+	Contact                  *Contact       `json:"contact"`
+	EconomicActivity         *bool          `json:"economic_activity"`
+	PrimarySector            *string        `json:"primary_sector"`
+	AnnualTurnover           *string        `json:"annual_turnover"`
+	EmployeeCount            *int           `json:"employee_count"`
+	ImportIntent             *bool          `json:"import_intent"`
+	ExportIntent             *bool          `json:"export_intent"`
+	ExpectedRefund           *string        `json:"expected_refund"`
+	DeclaredNetAssets        *string        `json:"declared_net_assets"`
+	InformalActivity         *bool          `json:"informal_activity"`
+	BankReference            *string        `json:"bank_reference"`
+	LEI                      *string        `json:"lei"`
+	FinancialYearEnd         *string        `json:"financial_year_end"`
+	Subtype                  *string        `json:"subtype"`
+	Trustee                  *string        `json:"trustee"`
+	Beneficiary              *string        `json:"beneficiary"`
+	CorrespondencePreference *string        `json:"correspondence_preference"`
+	PostalPreference         *string        `json:"postal_preference"`
 }
 
 func (in *profileInput) toProfile(pack *countrypack.Pack, out *issueList) Profile {
@@ -208,6 +223,7 @@ func (in *profileInput) toProfile(pack *countrypack.Pack, out *issueList) Profil
 		TradingName:              in.TradingName,
 		TradingNames:             in.TradingNames,
 		Branches:                 in.Branches,
+		Relationships:            in.Relationships,
 		LegalForm:                in.LegalForm,
 		IncorporationCountry:     in.IncorporationCountry,
 		CompanyNumber:            in.CompanyNumber,
@@ -298,6 +314,7 @@ func validateProfile(kind, purpose string, p *Profile, pack *countrypack.Pack, n
 	validateTrustRoles(p, kind, out)
 	validateTradingNames(p, out)
 	validateBranches(p, pack, out)
+	validateRelationships(p, pack, out)
 	validateEconomic(p, kind, purpose, pack, out)
 }
 

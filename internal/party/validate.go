@@ -341,6 +341,68 @@ func branchAddressKey(a *Address) (string, bool) {
 	return strings.Join(parts, "|"), true
 }
 
+func validateRelationships(p *Profile, pack *countrypack.Pack, out *issueList) {
+	seen := map[string]bool{}
+	for i := range p.Relationships {
+		validateRelationship(&p.Relationships[i], i, pack, seen, out)
+	}
+}
+
+func validateRelationship(r *Relationship, index int, pack *countrypack.Pack, seen map[string]bool, out *issueList) {
+	base := fmt.Sprintf("/profile/relationships/%d", index)
+	r.Kind = strings.TrimSpace(r.Kind)
+	r.Country = strings.TrimSpace(r.Country)
+	if !pack.HasRelationshipKind(r.Kind) {
+		out.add(base+"/kind", "unknown_code", "must be a configured relationship kind")
+	}
+	if !hasJurisdiction(pack, r.Country) {
+		out.add(base+"/country", "unknown_code", "must be a supported country code")
+	}
+	validateRelationshipTIN(r, base+"/tin", out)
+	validateRelationshipLEI(r, base+"/lei", pack, out)
+	if !validCalendarDate(r.EffectiveStart) {
+		out.add(base+"/effective_start", "invalid_date", "must be a valid date in YYYY-MM-DD format")
+	}
+	if r.EffectiveEnd != "" && (!validCalendarDate(r.EffectiveEnd) || r.EffectiveEnd <= r.EffectiveStart) {
+		out.add(base+"/effective_end", "invalid_date", "must be after effective_start")
+	}
+	key := r.Kind + "|" + r.TIN + "|" + r.EffectiveStart
+	if seen[key] {
+		out.add(base, "duplicate", "relationship is listed more than once")
+	}
+	seen[key] = true
+}
+
+func validateRelationshipTIN(r *Relationship, pointer string, out *issueList) {
+	if !checkText(&r.TIN, pointer, 40, true, out) {
+		return
+	}
+	normalized, err := normalizeIdentifier(r.TIN)
+	if err != nil {
+		out.add(pointer, "invalid_format", "must contain letters, digits, spaces or hyphens only")
+		return
+	}
+	r.TIN = normalized
+}
+
+func validateRelationshipLEI(r *Relationship, pointer string, pack *countrypack.Pack, out *issueList) {
+	if r.LEI == "" {
+		return
+	}
+	if !checkText(&r.LEI, pointer, 40, true, out) {
+		return
+	}
+	normalized, err := normalizeIdentifier(r.LEI)
+	if err != nil {
+		out.add(pointer, "invalid_format", "must contain letters, digits, spaces or hyphens only")
+		return
+	}
+	r.LEI = normalized
+	if !matchesFormat(pack.Identity.LEI, normalized) {
+		out.add(pointer, "invalid_format", "does not match the LEI format")
+	}
+}
+
 func validateFinancialYearEnd(p *Profile, out *issueList) {
 	if p.FinancialYearEnd == nil {
 		return

@@ -26,11 +26,12 @@ type Pack struct {
 	DefaultLanguage  string     `json:"defaultLanguage"`
 	Languages        []Language `json:"languages"`
 
-	Jurisdictions []Jurisdiction `json:"jurisdictions"`
-	Offices       []Office       `json:"offices"`
-	Routing       Routing        `json:"routing"`
-	Districts     []District     `json:"districts,omitempty"`
-	Roles         []Role         `json:"roles"`
+	Jurisdictions     []Jurisdiction `json:"jurisdictions"`
+	Offices           []Office       `json:"offices"`
+	Routing           Routing        `json:"routing"`
+	Districts         []District     `json:"districts,omitempty"`
+	Roles             []Role         `json:"roles"`
+	RelationshipKinds []string       `json:"relationshipKinds,omitempty"`
 
 	Identity             Identity              `json:"identity"`
 	LegalForms           []LegalForm           `json:"legalForms"`
@@ -192,6 +193,19 @@ func (p *Pack) EmergencyContactChangesEnabled() bool {
 // default Trader ID.
 func (p *Pack) CustomsTraderCodesEnabled() bool {
 	return p != nil && p.CustomsTraderCodes.Enabled
+}
+
+// HasRelationshipKind reports whether the pack configures a relationship kind.
+func (p *Pack) HasRelationshipKind(kind string) bool {
+	if p == nil {
+		return false
+	}
+	for _, configured := range p.RelationshipKinds {
+		if configured == kind {
+			return true
+		}
+	}
+	return false
 }
 
 // MandateKind returns the configured representative kind for code. The second

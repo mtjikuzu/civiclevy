@@ -215,6 +215,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/taxpayers/{tin}/membership` | `get_api_v1_taxpayers_tin_membership` |
 | GET | `/api/v1/taxpayers/{tin}/memberships` | `get_api_v1_taxpayers_tin_memberships` |
 | GET | `/api/v1/taxpayers/{tin}/memberships/{date}` | `get_api_v1_taxpayers_tin_memberships_date` |
+| GET | `/api/v1/taxpayers/{tin}/relationships` | `get_api_v1_taxpayers_tin_relationships` |
 | GET | `/api/v1/taxpayers/{tin}/segmentation` | `get_api_v1_taxpayers_tin_segmentation` |
 | GET | `/api/v1/taxpayers/{tin}/segmentation/{revision}` | `get_api_v1_taxpayers_tin_segmentation_revision` |
 | GET | `/api/v1/taxpayers/{tin}/status` | `get_api_v1_taxpayers_tin_status` |
