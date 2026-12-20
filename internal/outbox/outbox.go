@@ -506,7 +506,7 @@ func (n ReinstatementNotice) event(action string) Event {
 			Action:                action,
 			PreviousState:         "suspended",
 			NextState:             "active",
-			ChangedFields:         []string{"state", "effective_date"},
+			ChangedFields:         []string{"state", fieldEffectiveDate},
 			Actor:                 n.Actor,
 			Office:                n.Office,
 			Reason:                n.Reason,

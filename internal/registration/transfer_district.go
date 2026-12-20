@@ -18,7 +18,8 @@ const (
 	districtUnverifiedReason = "district_unverified"
 	refusalTargetSupervisor  = "supervisor-transfer-queue"
 	reasonPointer            = "/reason"
-	addressUsePointer        = "/address/use"
+	addressPointer           = "/address"
+	addressUsePointer        = addressPointer + "/use"
 	reasonTooLongDetail      = "reason is too long"
 )
 
@@ -73,7 +74,7 @@ func addressPoint(address party.Address) (countrypack.Point, bool) {
 func (s *Service) verifyDistrictDestination(ctx context.Context, actor auth.Principal, requestID string,
 	info partyRecord, profile party.Profile, address party.Address, toOffice string) (bool, error) {
 	if !s.hasOffice(toOffice) {
-		return false, districtVerificationError("/address", "destination office is not configured in the pack")
+		return false, districtVerificationError(addressPointer, "destination office is not configured in the pack")
 	}
 	confirmed := false
 	if info.Kind == organisationKind {
@@ -91,7 +92,7 @@ func (s *Service) verifyDistrictDestination(ctx context.Context, actor auth.Prin
 		// authoritative for taxpayer relocations. Organisations additionally
 		// keep the business-register (company record) alternative.
 		if info.Kind == organisationKind && !confirmed {
-			return false, districtVerificationError("/address", "business register did not confirm the organisation")
+			return false, districtVerificationError(addressPointer, "business register did not confirm the organisation")
 		}
 		return confirmed, nil
 	}
@@ -213,7 +214,7 @@ func (s *Service) verifyPromotionDestination(ctx context.Context, actor auth.Pri
 	if !ok {
 		if info.Kind == organisationKind {
 			if err := s.verifyCompanyRecord(ctx, actor, requestID, info, profile); err != nil {
-				return districtVerificationError("/address", "business register did not confirm the organisation")
+				return districtVerificationError(addressPointer, "business register did not confirm the organisation")
 			}
 		}
 		return nil

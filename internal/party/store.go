@@ -21,20 +21,37 @@ func insertDraft(ctx context.Context, db store.DBTX, d Draft) error {
 	if d.Selections == nil {
 		selections = []byte("[]")
 	}
+	compulsory, source, evidence, statutoryStart, err := compulsoryColumns(d.Compulsory)
+	if err != nil {
+		return err
+	}
 	_, err = db.Exec(ctx,
 		`INSERT INTO party_application
 		 (reference, kind, purpose, state, owner, source, maker, office,
 		  pack_version, revision, lineage, party_ref, prior_party_revision,
-		  selections, created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+		  selections, created_at, updated_at,
+		  compulsory, compulsory_source, compulsory_evidence_reference, statutory_start)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)`,
 		d.Reference, d.Kind, d.Purpose, d.State, d.Owner, d.Source, d.Maker,
 		d.Office, d.PackVersion, d.Revision, d.Reference, d.SubjectParty,
 		d.PriorPartyRevision, selections, d.CreatedAt, d.UpdatedAt,
+		compulsory, source, evidence, statutoryStart,
 	)
 	if err != nil {
 		return fmt.Errorf("insert party application: %w", err)
 	}
 	return nil
+}
+
+func compulsoryColumns(c *CompulsoryRegistration) (bool, string, string, any, error) {
+	if c == nil {
+		return false, "", "", nil, nil
+	}
+	start, err := time.Parse(time.DateOnly, c.StatutoryStart)
+	if err != nil {
+		return false, "", "", nil, fmt.Errorf("parse compulsory statutory start %q: %w", c.StatutoryStart, err)
+	}
+	return true, c.Source, c.EvidenceReference, start, nil
 }
 
 func insertVersion(ctx context.Context, db store.DBTX, reference string, revision int, profile Profile, at time.Time) error {
@@ -69,7 +86,9 @@ func addContributor(ctx context.Context, db store.DBTX, reference, principal str
 func loadDraft(ctx context.Context, db store.DBTX, reference string, forUpdate bool) (Draft, bool, error) {
 	query := `SELECT a.reference, a.kind, a.purpose, a.state, a.owner, a.source,
 	                 a.maker, a.office, a.pack_version, a.revision, v.profile,
-	                 a.party_ref, a.prior_party_revision, a.selections, a.created_at, a.updated_at
+	                 a.party_ref, a.prior_party_revision, a.selections, a.created_at, a.updated_at,
+	                 a.compulsory, a.compulsory_source, a.compulsory_evidence_reference,
+	                 COALESCE(to_char(a.statutory_start, 'YYYY-MM-DD'), '')
 	          FROM party_application a
 	          JOIN party_application_version v
 	            ON v.application = a.reference AND v.revision = a.revision
@@ -80,10 +99,13 @@ func loadDraft(ctx context.Context, db store.DBTX, reference string, forUpdate b
 	var d Draft
 	var profileJSON []byte
 	var selectionsJSON []byte
+	var compulsory bool
+	var compulsorySource, compulsoryEvidence, statutoryStart string
 	err := db.QueryRow(ctx, query, reference).Scan(
 		&d.Reference, &d.Kind, &d.Purpose, &d.State, &d.Owner, &d.Source,
 		&d.Maker, &d.Office, &d.PackVersion, &d.Revision, &profileJSON,
 		&d.SubjectParty, &d.PriorPartyRevision, &selectionsJSON, &d.CreatedAt, &d.UpdatedAt,
+		&compulsory, &compulsorySource, &compulsoryEvidence, &statutoryStart,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Draft{}, false, nil
@@ -99,6 +121,11 @@ func loadDraft(ctx context.Context, db store.DBTX, reference string, forUpdate b
 	}
 	if d.Selections == nil {
 		d.Selections = []countrypack.TaxChoice{}
+	}
+	if compulsory {
+		d.Compulsory = &CompulsoryRegistration{
+			Source: compulsorySource, EvidenceReference: compulsoryEvidence, StatutoryStart: statutoryStart,
+		}
 	}
 	return d, true, nil
 }

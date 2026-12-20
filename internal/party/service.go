@@ -19,6 +19,14 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
+// CompulsoryRegistration carries the statutory source, evidence and start
+// date of an officer-initiated compulsory registration request.
+type CompulsoryRegistration struct {
+	Source            string `json:"source"`
+	EvidenceReference string `json:"evidence_reference"`
+	StatutoryStart    string `json:"statutory_start"`
+}
+
 // Draft is a stored party application draft with its current snapshot.
 type Draft struct {
 	Reference          string                    `json:"reference"`
@@ -36,6 +44,7 @@ type Draft struct {
 	Profile            Profile                   `json:"profile"`
 	Selections         []countrypack.TaxChoice   `json:"selections"`
 	Eligibility        []countrypack.TaxDecision `json:"eligibility,omitempty"`
+	Compulsory         *CompulsoryRegistration   `json:"compulsory,omitempty"`
 	CreatedAt          time.Time                 `json:"created_at"`
 	UpdatedAt          time.Time                 `json:"updated_at"`
 	History            []audit.HistoryEntry      `json:"history,omitempty"`
@@ -61,6 +70,7 @@ type createRequest struct {
 	PriorPartyRevision *int                    `json:"prior_party_revision"`
 	Profile            *profileInput           `json:"profile"`
 	Selections         []countrypack.TaxChoice `json:"selections"`
+	Compulsory         *CompulsoryRegistration `json:"compulsory"`
 }
 
 type reviseRequest struct {
@@ -243,7 +253,12 @@ func (s *Service) newDraft(actor auth.Principal, req createRequest, now time.Tim
 	if req.PriorPartyRevision != nil && *req.PriorPartyRevision < 1 {
 		issues.add("/prior_party_revision", "invalid", "prior party revision must be a positive integer")
 	}
-	selections, eligibility, selectionIssues := s.validateRequestSelections(purpose, profile, req.Selections, today)
+	compulsory, compulsoryIssues := ParseCompulsoryRequest(req.Compulsory, source == sourceAssisted, s.pack, today)
+	issues = append(issues, compulsoryIssues...)
+	if compulsory != nil && purpose != purposeFull {
+		issues.add("/compulsory", "not_allowed", "compulsory registration is only allowed on full registration")
+	}
+	selections, eligibility, selectionIssues := s.validateRequestSelectionsFor(purpose, profile, req.Selections, compulsory, today)
 	issues = append(issues, selectionIssues...)
 	if len(issues) > 0 {
 		return Draft{}, &ValidationError{Issues: []FieldIssue(issues)}
@@ -254,18 +269,28 @@ func (s *Service) newDraft(actor auth.Principal, req createRequest, now time.Tim
 		Owner: owner, Source: source, Maker: string(actor.ID),
 		Office:      routeOffice(s.pack, profile, source, string(actor.Office)),
 		PackVersion: s.pack.Edition, Profile: profile, Selections: selections, Eligibility: eligibility,
-		CreatedAt: now, UpdatedAt: now,
+		Compulsory: compulsory,
+		CreatedAt:  now, UpdatedAt: now,
 	}, nil
 }
 
-func (s *Service) validateRequestSelections(purpose string, profile Profile, choices []countrypack.TaxChoice, today string) ([]countrypack.TaxChoice, []countrypack.TaxDecision, []FieldIssue) {
+func (s *Service) validateRequestSelectionsFor(purpose string, profile Profile, choices []countrypack.TaxChoice,
+	compulsory *CompulsoryRegistration, today string) ([]countrypack.TaxChoice, []countrypack.TaxDecision, []FieldIssue) {
 	if len(choices) == 0 {
+		if compulsory != nil {
+			return nil, nil, []FieldIssue{{
+				Pointer: pointerSelections, Reason: "missing", Detail: "at least one tax type selection is required for a compulsory request",
+			}}
+		}
 		return []countrypack.TaxChoice{}, []countrypack.TaxDecision{}, []FieldIssue{}
 	}
 	if purpose != purposeFull {
 		return nil, nil, []FieldIssue{{
-			Pointer: "/selections", Reason: "not_allowed", Detail: "type selections are only allowed on full registration",
+			Pointer: pointerSelections, Reason: "not_allowed", Detail: "type selections are only allowed on full registration",
 		}}
+	}
+	if compulsory != nil {
+		return ValidateCompulsoryTaxChoices(profile, choices, s.pack, compulsory.StatutoryStart, today)
 	}
 	return ValidateTaxChoices(profile, choices, s.pack, today, true)
 }
@@ -530,8 +555,13 @@ func validateReviseRequest(req reviseRequest, d Draft, pack *countrypack.Pack, t
 		return profile, revision, []countrypack.TaxChoice{}, []countrypack.TaxDecision{}
 	}
 	if d.Purpose != purposeFull && d.Purpose != PurposeConversion {
-		out.add("/selections", "not_allowed", "type selections are only allowed on full registration")
+		out.add(pointerSelections, "not_allowed", "type selections are only allowed on full registration")
 		return profile, revision, nil, nil
+	}
+	if d.Compulsory != nil {
+		normalized, decisions, selectionIssues := ValidateCompulsoryTaxChoices(profile, selections, pack, d.Compulsory.StatutoryStart, today)
+		*out = append(*out, selectionIssues...)
+		return profile, revision, normalized, decisions
 	}
 	normalized, decisions, selectionIssues := ValidateTaxChoices(profile, selections, pack, today, true)
 	*out = append(*out, selectionIssues...)

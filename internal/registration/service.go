@@ -18,6 +18,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/duplicate"
+	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/party"
 	"github.com/mtjikuzu/civiclevy/internal/protected"
 	"github.com/mtjikuzu/civiclevy/internal/store"
@@ -505,6 +506,47 @@ func (s *Service) authorizeChecker(actor auth.Principal, app Application, contri
 	return nil
 }
 
+// authorizeCompulsoryReviewer requires an independent checker or supervisor
+// in the serving office who did not make the request or contribute to it.
+func (s *Service) authorizeCompulsoryReviewer(actor auth.Principal, app Application, contributors []domain.PrincipalID) error {
+	if actor.ID == "" || !actor.HasAnyRole(auth.RoleChecker, auth.RoleSupervisor) {
+		return domain.ErrForbidden
+	}
+	if !s.validStaffOffice(actor) {
+		return domain.ErrForbidden
+	}
+	if actor.ID == domain.PrincipalID(app.Maker) || actor.ID == domain.PrincipalID(app.Owner) {
+		return domain.ErrForbidden
+	}
+	if err := auth.CheckSeparation(actor.ID, contributors); err != nil {
+		return err
+	}
+	if string(actor.Office) != app.Office {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
+// authorizeCompulsoryChecker requires an independent checker or supervisor in
+// the serving office for a compulsory application.
+func (s *Service) authorizeCompulsoryChecker(actor auth.Principal, app Application, contributors []domain.PrincipalID) error {
+	return s.authorizeCompulsoryReviewer(actor, app, contributors)
+}
+
+// authorizeCompulsoryTypeChecker requires an independent checker or supervisor
+// in the serving office for a compulsory type registration.
+func (s *Service) authorizeCompulsoryTypeChecker(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	partyInfo partyRecord, reg TypeRegistration) error {
+	if actor.ID == "" || actor.ID == domain.PrincipalID(reg.Requester) {
+		return domain.ErrForbidden
+	}
+	contributors, err := loadTypeRegistrationContributors(ctx, tx, reg.Reference)
+	if err != nil {
+		return err
+	}
+	return s.authorizeCompulsoryReviewer(actor, Application{Maker: reg.Requester, Office: partyInfo.Office}, contributors)
+}
+
 func (s *Service) writeHistory(ctx context.Context, tx pgx.Tx, target string, revision int, action string, actor domain.PrincipalID, office, previous, next string, changed []string, reason, purpose, channel, requestID string) error {
 	return s.writeHistoryMetadata(ctx, tx, target, revision, action, actor, office,
 		previous, next, changed, reason, purpose, channel, requestID, nil)
@@ -758,7 +800,11 @@ func (s *Service) loadForChecker(ctx context.Context, tx pgx.Tx, actor auth.Prin
 	if err != nil {
 		return Application{}, nil, err
 	}
-	if err := s.authorizeChecker(actor, app, contributors); err != nil {
+	if app.Compulsory != nil {
+		if err := s.authorizeCompulsoryChecker(actor, app, contributors); err != nil {
+			return Application{}, nil, refuse(refusalTargetApplication, app.Office, err)
+		}
+	} else if err := s.authorizeChecker(actor, app, contributors); err != nil {
 		return Application{}, nil, refuse(refusalTargetApplication, app.Office, err)
 	}
 	return app, contributors, nil
@@ -782,6 +828,11 @@ func (s *Service) validateSubmitRequest(app Application, req SubmitRequest, now 
 	if len(issues) > 0 {
 		return refuse(app.Reference, app.Office, validationError(issues))
 	}
+	today := now.Format(time.DateOnly)
+	issues = append(issues, s.compulsorySubmitIssues(app, today)...)
+	if len(issues) > 0 {
+		return refuse(app.Reference, app.Office, validationError(issues))
+	}
 	if revision != app.Revision {
 		return refuse(app.Reference, app.Office, ErrStaleRevision)
 	}
@@ -800,12 +851,36 @@ func (s *Service) validateSubmitRequest(app Application, req SubmitRequest, now 
 				Pointer: selectionPointer, Reason: reasonNotAllowed, Detail: "type selections are only allowed on full registration",
 			}}))
 		}
-		_, _, selectionIssues := party.ValidateTaxChoices(app.Profile, app.Selections, s.pack, now.Format(time.DateOnly), true, s.evalOptions()...)
+		_, _, selectionIssues := s.validateOnboardingSelections(app, today)
 		if len(selectionIssues) > 0 {
 			return refuse(app.Reference, app.Office, validationError(issueList(selectionIssues)))
 		}
 	}
+	if app.Compulsory != nil && len(app.Selections) == 0 {
+		return refuse(app.Reference, app.Office, validationError(issueList{{
+			Pointer: selectionPointer, Reason: reasonMissing, Detail: "at least one tax type selection is required for a compulsory request",
+		}}))
+	}
 	return nil
+}
+
+func (s *Service) compulsorySubmitIssues(app Application, today string) issueList {
+	if app.Compulsory == nil {
+		return nil
+	}
+	issues := issueList{}
+	if app.Source != sourceAssisted {
+		issues.add("/compulsory", reasonNotAllowed, "compulsory registration requires an assisted officer request")
+	}
+	_, compulsoryIssues := party.ParseCompulsoryRequest(app.Compulsory, app.Source == sourceAssisted, s.pack, today)
+	return append(issues, compulsoryIssues...)
+}
+
+func (s *Service) validateOnboardingSelections(app Application, today string) ([]countrypack.TaxChoice, []countrypack.TaxDecision, []party.FieldIssue) {
+	if app.Compulsory != nil {
+		return party.ValidateCompulsoryTaxChoices(app.Profile, app.Selections, s.pack, app.Compulsory.StatutoryStart, today, s.evalOptions()...)
+	}
+	return party.ValidateTaxChoices(app.Profile, app.Selections, s.pack, today, true, s.evalOptions()...)
 }
 
 func (s *Service) reserveAndScreen(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, app Application, subject duplicate.Subject) (string, []string, error) {
@@ -1558,7 +1633,13 @@ func (s *Service) validateReviseRequest(app Application, req ReviseRequest, toda
 				Pointer: selectionPointer, Reason: reasonNotAllowed, Detail: "type selections are only allowed on full registration",
 			}}))
 		}
-		normalized, _, selectionIssues := party.ValidateTaxChoices(profile, choices, s.pack, today, true, s.evalOptions()...)
+		var normalized []countrypack.TaxChoice
+		var selectionIssues []party.FieldIssue
+		if app.Compulsory != nil {
+			normalized, _, selectionIssues = party.ValidateCompulsoryTaxChoices(profile, choices, s.pack, app.Compulsory.StatutoryStart, today, s.evalOptions()...)
+		} else {
+			normalized, _, selectionIssues = party.ValidateTaxChoices(profile, choices, s.pack, today, true, s.evalOptions()...)
+		}
 		if len(selectionIssues) > 0 {
 			return "", party.Profile{}, nil, refuse(app.Reference, app.Office, validationError(issueList(selectionIssues)))
 		}
@@ -1673,6 +1754,11 @@ func (s *Service) prepareApproval(ctx context.Context, tx pgx.Tx, actor auth.Pri
 	}
 	if app.Purpose == PurposeProfileAmendment {
 		if err := s.precheckAmendmentAuthority(ctx, tx, app, req.BankConfirmationReference); err != nil {
+			return approvalPreparation{}, err
+		}
+	}
+	if app.Compulsory != nil {
+		if err := s.requireIndependentApproval(ctx, tx, app, actor.ID); err != nil {
 			return approvalPreparation{}, err
 		}
 	}
@@ -1870,7 +1956,7 @@ func (s *Service) onboardingTypeChoices(app Application, now time.Time) ([]count
 	if !app.acceptsSelections() || len(app.Selections) == 0 {
 		return nil, nil
 	}
-	normalized, _, issues := party.ValidateTaxChoices(app.Profile, app.Selections, s.pack, now.Format("2006-01-02"), true, s.evalOptions()...)
+	normalized, _, issues := s.validateOnboardingSelections(app, now.Format("2006-01-02"))
 	if len(issues) > 0 {
 		return nil, refuse(app.Reference, app.Office, validationError(issueList(issues)))
 	}
@@ -1901,9 +1987,25 @@ func (s *Service) carryOnboardingTypeRequests(ctx context.Context, tx pgx.Tx, ap
 	if packVersion == "" {
 		packVersion = s.pack.Edition
 	}
-	_, err = s.persistTypeRegistrations(ctx, tx, taxpayer.Reference, requester, app.Office,
-		app.Reference, packVersion, requestedTypes, contributors, actor, channelService, now, requestID)
-	return err
+	runApproval := app.Compulsory != nil
+	regs, err := s.persistTypeRegistrations(ctx, tx, typePersistInput{
+		taxpayer: taxpayer.Reference, requester: requester, office: app.Office,
+		sourceApplication: app.Reference, packVersion: packVersion, choices: requestedTypes,
+		contributors: contributors, actor: actor, channel: channelService, now: now, requestID: requestID,
+		compulsory: app.Compulsory, approvedBy: app.compulsoryApprovedBy,
+		approvedAt: app.compulsoryApprovedAt, runApproval: runApproval,
+	})
+	if err != nil {
+		return err
+	}
+	if app.Compulsory != nil {
+		if err := s.applyCompulsoryApprovalEffects(ctx, tx, compulsoryApprovalEffect{
+			app: app, taxpayer: taxpayer, regs: regs, actor: actor, requestID: requestID, now: now,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 type completionContext struct {
@@ -2013,7 +2115,17 @@ func (s *Service) finishApproval(ctx context.Context, tx pgx.Tx, app *Applicatio
 	if err := s.recordDecision(ctx, tx, *app, DecisionApproved, actor, reason, app.PackVersion, now); err != nil {
 		return err
 	}
-	if err := s.writeHistoryMetadata(ctx, tx, app.Reference, app.Revision, ActionApproved, actor, app.Office, previous, StateApproved, []string{fieldState}, reason, purposeDecision, approvalChannel, requestID, metadata); err != nil {
+	changedApproval := []string{fieldState}
+	if app.Compulsory != nil {
+		if err := recordCompulsoryApplicationApproval(ctx, tx, app.Reference, actor, now); err != nil {
+			return err
+		}
+		app.compulsoryApprovedBy = string(actor)
+		app.compulsoryApprovedAt = &now
+		changedApproval = []string{fieldState, "compulsory_approved_by"}
+		metadata = mergeHistoryMetadata(metadata, map[string]any{"compulsory": true})
+	}
+	if err := s.writeHistoryMetadata(ctx, tx, app.Reference, app.Revision, ActionApproved, actor, app.Office, previous, StateApproved, changedApproval, reason, purposeDecision, approvalChannel, requestID, metadata); err != nil {
 		return err
 	}
 	completed, err := completeApplication(ctx, tx, app.Reference, app.Revision, storedState, app.Party, app.TaxpayerRef, now)
@@ -2286,54 +2398,191 @@ func applyReactivationEffectiveDate(request TypeStatusRequest, current string, l
 	return current
 }
 
-func (s *Service) persistTypeRegistrations(ctx context.Context, tx pgx.Tx, taxpayer, requester, office,
-	sourceApplication, packVersion string, choices []countrypack.TaxChoice,
-	contributors []domain.PrincipalID, actor domain.PrincipalID, channel string, now time.Time, requestID string) ([]TypeRegistration, error) {
-	if len(contributors) == 0 && requester != "" {
-		contributors = []domain.PrincipalID{domain.PrincipalID(requester)}
+type compulsoryApprovalEffect struct {
+	app       Application
+	taxpayer  TINRecord
+	regs      []TypeRegistration
+	actor     domain.PrincipalID
+	requestID string
+	now       time.Time
+}
+
+func (s *Service) applyCompulsoryApprovalEffects(ctx context.Context, tx pgx.Tx, effect compulsoryApprovalEffect) error {
+	if effect.app.Compulsory == nil || len(effect.regs) == 0 {
+		return nil
 	}
-	registrationDay := now.Format("2006-01-02")
-	out := make([]TypeRegistration, 0, len(choices))
-	for _, choice := range choices {
-		start := choice.RequestedStart
-		if start == "" || start == countrypack.ReasonRequestedStartCompletion {
-			start = registrationDay
+	recipient := strings.TrimSpace(effect.app.Owner)
+	if recipient == "" {
+		recipient = strings.TrimSpace(effect.taxpayer.Reference)
+	}
+	if _, err := outbox.AppendCompulsoryRegistrationNotice(ctx, tx, outbox.CompulsoryRegistrationNotice{
+		Request: effect.app.Reference, Registration: effect.regs[0].Reference, Taxpayer: effect.taxpayer.Reference,
+		Owner: effect.app.Owner, Recipient: recipient, TaxType: effect.regs[0].Type, Outcome: "active",
+		EffectiveDate: effect.app.Compulsory.StatutoryStart, Source: effect.app.Compulsory.Source,
+		EvidenceReference: effect.app.Compulsory.EvidenceReference, Actor: string(effect.actor),
+		Office: officeOr(effect.app.Office, fallbackOffice), RequestID: effect.requestID, Time: effect.now,
+	}); err != nil {
+		return err
+	}
+	for _, reg := range effect.regs {
+		if _, err := outbox.AppendFilingRegistrationStart(ctx, tx, outbox.FilingRegistrationStartNotice{
+			Application: effect.app.Reference, Registration: reg.Reference, Taxpayer: effect.taxpayer.Reference,
+			TaxType: reg.Type, EffectiveDate: effect.app.Compulsory.StatutoryStart,
+			Source: effect.app.Compulsory.Source, Actor: string(effect.actor),
+			Office: officeOr(effect.app.Office, fallbackOffice), RequestID: effect.requestID, Time: effect.now,
+		}); err != nil {
+			return err
 		}
+	}
+	return nil
+}
+
+type typePersistInput struct {
+	taxpayer          string
+	requester         string
+	office            string
+	sourceApplication string
+	packVersion       string
+	choices           []countrypack.TaxChoice
+	contributors      []domain.PrincipalID
+	actor             domain.PrincipalID
+	channel           string
+	now               time.Time
+	requestID         string
+	compulsory        *CompulsoryRegistration
+	approvedBy        string
+	approvedAt        *time.Time
+	runApproval       bool
+}
+
+func (s *Service) persistTypeRegistrations(ctx context.Context, tx pgx.Tx, in typePersistInput) ([]TypeRegistration, error) {
+	contributors := in.contributors
+	if len(contributors) == 0 && in.requester != "" {
+		contributors = []domain.PrincipalID{domain.PrincipalID(in.requester)}
+	}
+	registrationDay := in.now.Format("2006-01-02")
+	out := make([]TypeRegistration, 0, len(in.choices))
+	for _, choice := range in.choices {
+		start := typeChoiceStart(choice, in.compulsory, registrationDay)
 		reg := TypeRegistration{
-			Reference: typeRegistrationReference(), Taxpayer: taxpayer, Type: choice.Type,
-			State: TypeRegistrationStatePending, RequestedStart: start, Requester: requester,
-			RequestedAt: now, Voluntary: choice.Voluntary, PackVersion: packVersion,
-			SourceApplication: sourceApplication, Revision: 1, CreatedAt: now, UpdatedAt: now,
+			Reference: typeRegistrationReference(), Taxpayer: in.taxpayer, Type: choice.Type,
+			State: TypeRegistrationStatePending, RequestedStart: start, Requester: in.requester,
+			RequestedAt: in.now, Voluntary: choice.Voluntary, PackVersion: in.packVersion,
+			SourceApplication: in.sourceApplication, Revision: 1, CreatedAt: in.now, UpdatedAt: in.now,
+			Compulsory: in.compulsory,
 		}
-		if err := insertTypeRegistration(ctx, tx, reg); err != nil {
-			if isUniqueViolation(err) {
-				return nil, domain.NewError(domain.CodeConflict, "tax type is already reserved for this taxpayer")
-			}
+		if err := s.insertTypeRegistrationRequest(ctx, tx, typeRequestWrite{
+			reg: &reg, contributors: contributors, actor: in.actor, office: in.office,
+			channel: in.channel, requestID: in.requestID,
+		}); err != nil {
 			return nil, err
 		}
-		seen := make(map[string]struct{}, len(contributors))
-		for _, contributor := range contributors {
-			principal := string(contributor)
-			if principal == "" {
-				continue
-			}
-			if _, exists := seen[principal]; exists {
-				continue
-			}
-			seen[principal] = struct{}{}
-			if err := addTypeRegistrationContributor(ctx, tx, reg.Reference, principal); err != nil {
+		if in.runApproval {
+			if err := s.completeCompulsoryTypeInsert(ctx, tx, compulsoryTypeComplete{
+				reg: &reg, actor: in.actor, office: in.office, channel: in.channel,
+				approvedBy: in.approvedBy, approvedAt: in.approvedAt, start: start,
+				now: in.now, requestID: in.requestID,
+			}); err != nil {
 				return nil, err
 			}
-		}
-		if err := s.writeHistory(ctx, tx, reg.Reference, reg.Revision, ActionTypeRegistrationRequested,
-			actor, office, "", TypeRegistrationStatePending,
-			[]string{fieldState, "type", "requested_start", "voluntary"}, "",
-			taxTypeRegistrationPurpose, channel, requestID); err != nil {
-			return nil, err
 		}
 		out = append(out, reg)
 	}
 	return out, nil
+}
+
+func typeChoiceStart(choice countrypack.TaxChoice, compulsory *CompulsoryRegistration, registrationDay string) string {
+	if compulsory != nil {
+		return compulsory.StatutoryStart
+	}
+	if choice.RequestedStart == "" || choice.RequestedStart == countrypack.ReasonRequestedStartCompletion {
+		return registrationDay
+	}
+	return choice.RequestedStart
+}
+
+type typeRequestWrite struct {
+	reg          *TypeRegistration
+	contributors []domain.PrincipalID
+	actor        domain.PrincipalID
+	office       string
+	channel      string
+	requestID    string
+}
+
+func (s *Service) insertTypeRegistrationRequest(ctx context.Context, tx pgx.Tx, write typeRequestWrite) error {
+	if err := insertTypeRegistration(ctx, tx, *write.reg); err != nil {
+		if isUniqueViolation(err) {
+			return domain.NewError(domain.CodeConflict, "tax type is already reserved for this taxpayer")
+		}
+		return err
+	}
+	seen := make(map[string]struct{}, len(write.contributors))
+	for _, contributor := range write.contributors {
+		principal := string(contributor)
+		if principal == "" {
+			continue
+		}
+		if _, exists := seen[principal]; exists {
+			continue
+		}
+		seen[principal] = struct{}{}
+		if err := addTypeRegistrationContributor(ctx, tx, write.reg.Reference, principal); err != nil {
+			return err
+		}
+	}
+	return s.writeHistory(ctx, tx, write.reg.Reference, write.reg.Revision, ActionTypeRegistrationRequested,
+		write.actor, write.office, "", TypeRegistrationStatePending,
+		[]string{fieldState, "type", "requested_start", "voluntary"}, "",
+		taxTypeRegistrationPurpose, write.channel, write.requestID)
+}
+
+type compulsoryTypeComplete struct {
+	reg        *TypeRegistration
+	actor      domain.PrincipalID
+	office     string
+	channel    string
+	approvedBy string
+	approvedAt *time.Time
+	start      string
+	now        time.Time
+	requestID  string
+}
+
+func (s *Service) completeCompulsoryTypeInsert(ctx context.Context, tx pgx.Tx, in compulsoryTypeComplete) error {
+	if err := s.writeHistory(ctx, tx, in.reg.Reference, in.reg.Revision, ActionTypeRegistrationApproved,
+		in.actor, in.office, TypeRegistrationStatePending, TypeRegistrationStateApproved,
+		[]string{fieldState, fieldEffectiveStart}, "", taxTypeRegistrationPurpose, in.channel, in.requestID); err != nil {
+		return err
+	}
+	if err := s.recordTypeDecision(ctx, tx, *in.reg, in.office, DecisionApproved, in.actor, "", in.now); err != nil {
+		return err
+	}
+	approved, err := approveTypeRegistration(ctx, tx, in.reg.Reference, in.reg.Revision, in.start, in.now)
+	if err != nil {
+		return err
+	}
+	if !approved {
+		return ErrStateConflict
+	}
+	if err := setTypeRegistrationApproval(ctx, tx, in.reg.Reference, in.approvedBy, in.approvedAt); err != nil {
+		return err
+	}
+	_, err = s.activateTypeRegistrationTx(ctx, tx, in.reg, in.actor, in.office, channelService, in.start, in.now, in.requestID)
+	return err
+}
+
+func (s *Service) parseLaterCompulsoryRequest(actor auth.Principal, partyInfo partyRecord, req RequestTaxTypesRequest,
+	today string) (*CompulsoryRegistration, error) {
+	if req.Compulsory == nil {
+		return nil, nil
+	}
+	assisted := actor.HasRole(auth.RoleMaker)
+	parsed, issues := party.ParseCompulsoryRequest(req.Compulsory, assisted, s.pack, today)
+	if len(issues) > 0 {
+		return nil, refuse(partyInfo.Reference, partyInfo.Office, validationError(issueList(issues)))
+	}
+	return parsed, nil
 }
 
 func (s *Service) authorizeTypeRequest(actor auth.Principal, partyInfo partyRecord) error {
@@ -2360,7 +2609,7 @@ func typeRequestChannel(actor auth.Principal, partyInfo partyRecord) string {
 }
 
 func (s *Service) validateLaterTypeRequest(ctx context.Context, tx pgx.Tx, partyInfo partyRecord,
-	taxpayer TaxpayerSummary, req RequestTaxTypesRequest, today string) ([]countrypack.TaxChoice, error) {
+	taxpayer TaxpayerSummary, req RequestTaxTypesRequest, compulsory *CompulsoryRegistration, today string) ([]countrypack.TaxChoice, error) {
 	if req.Selections == nil || len(*req.Selections) == 0 {
 		return nil, refuse(partyInfo.Reference, partyInfo.Office, validationError(issueList{{
 			Pointer: selectionPointer, Reason: reasonMissing, Detail: "at least one tax type selection is required",
@@ -2373,7 +2622,13 @@ func (s *Service) validateLaterTypeRequest(ctx context.Context, tx pgx.Tx, party
 	if !found {
 		return nil, fmt.Errorf("party profile missing for %s", partyInfo.Reference)
 	}
-	normalized, _, selectionIssues := party.ValidateTaxChoices(profile, *req.Selections, s.pack, today, false, s.evalOptions()...)
+	var normalized []countrypack.TaxChoice
+	var selectionIssues []party.FieldIssue
+	if compulsory != nil {
+		normalized, _, selectionIssues = party.ValidateCompulsoryTaxChoices(profile, *req.Selections, s.pack, compulsory.StatutoryStart, today, s.evalOptions()...)
+	} else {
+		normalized, _, selectionIssues = party.ValidateTaxChoices(profile, *req.Selections, s.pack, today, false, s.evalOptions()...)
+	}
 	if len(selectionIssues) > 0 {
 		return nil, refuse(partyInfo.Reference, partyInfo.Office, validationError(issueList(selectionIssues)))
 	}
@@ -2422,13 +2677,20 @@ func (s *Service) requestTaxTypesCore(ctx context.Context, tx pgx.Tx, actor auth
 		return TypeRegistrationBatch{}, refuse(partyInfo.Reference, partyInfo.Office,
 			domain.NewError(domain.CodeConflict, "taxpayer is not active"))
 	}
-	normalized, err := s.validateLaterTypeRequest(ctx, tx, partyInfo, taxpayer, req, today)
+	compulsory, err := s.parseLaterCompulsoryRequest(actor, partyInfo, req, today)
 	if err != nil {
 		return TypeRegistrationBatch{}, err
 	}
-	regs, err := s.persistTypeRegistrations(ctx, tx, taxpayer.Reference, string(actor.ID), partyInfo.Office,
-		"", s.pack.Edition, normalized, []domain.PrincipalID{actor.ID}, actor.ID,
-		typeRequestChannel(actor, partyInfo), now, requestID)
+	normalized, err := s.validateLaterTypeRequest(ctx, tx, partyInfo, taxpayer, req, compulsory, today)
+	if err != nil {
+		return TypeRegistrationBatch{}, err
+	}
+	regs, err := s.persistTypeRegistrations(ctx, tx, typePersistInput{
+		taxpayer: taxpayer.Reference, requester: string(actor.ID), office: partyInfo.Office,
+		packVersion: s.pack.Edition, choices: normalized, contributors: []domain.PrincipalID{actor.ID},
+		actor: actor.ID, channel: typeRequestChannel(actor, partyInfo), now: now, requestID: requestID,
+		compulsory: compulsory,
+	})
 	if err != nil {
 		return TypeRegistrationBatch{}, err
 	}
