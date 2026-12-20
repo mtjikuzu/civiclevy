@@ -372,9 +372,6 @@ func (s *Service) openTransferCaseTx(ctx context.Context, tx pgx.Tx, actor auth.
 		RequestedBy: string(actor.ID), EvidenceReferences: []string{}, Revision: 1,
 		CreatedAt: now, UpdatedAt: now,
 	}
-	if err := insertTransferCase(ctx, tx, c); err != nil {
-		return TransferCase{}, err
-	}
 	if err := Reserve(ctx, tx, Reservation{
 		Taxpayer: c.Taxpayer, HolderKind: ReservationHolderTransfer, HolderID: c.Reference,
 	}, now); err != nil {
@@ -382,6 +379,9 @@ func (s *Service) openTransferCaseTx(ctx context.Context, tx pgx.Tx, actor auth.
 			return TransferCase{}, refuse(transferTarget, c.FromOffice, err)
 		}
 		return TransferCase{}, fmt.Errorf("reserve taxpayer for transfer: %w", err)
+	}
+	if err := insertTransferCase(ctx, tx, c); err != nil {
+		return TransferCase{}, err
 	}
 	action := ActionTransferCaseOpened
 	changed := []string{fieldState, fieldToOffice, "trigger_source", "reservation"}
