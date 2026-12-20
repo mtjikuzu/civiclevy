@@ -19,6 +19,8 @@ type ProfileFollowUpRules struct {
 	FinancialYearEndField string   `json:"financialYearEndField,omitempty"`
 	PrimarySectorField    string   `json:"primarySectorField,omitempty"`
 	LargeTaxpayerSectors  []string `json:"largeTaxpayerSectors,omitempty"`
+	LargeTaxpayerOffice   string   `json:"largeTaxpayerOffice,omitempty"`
+	LargeTaxpayerSegment  string   `json:"largeTaxpayerSegment,omitempty"`
 	CertificateFields     []string `json:"certificateFields,omitempty"`
 }
 
@@ -61,6 +63,24 @@ func (p *Pack) PrimarySectorField() string {
 		return p.ProfileFollowUp.PrimarySectorField
 	}
 	return FieldProfilePrimarySector
+}
+
+// LargeTaxpayerOfficeCode returns the configured office receiving automatic
+// large-taxpayer promotion cases, or the empty string when none is configured.
+func (p *Pack) LargeTaxpayerOfficeCode() string {
+	if p == nil {
+		return ""
+	}
+	return strings.TrimSpace(p.ProfileFollowUp.LargeTaxpayerOffice)
+}
+
+// LargeTaxpayerSegmentCode returns the configured target segment for automatic
+// large-taxpayer promotion cases, or the empty string when none is configured.
+func (p *Pack) LargeTaxpayerSegmentCode() string {
+	if p == nil {
+		return ""
+	}
+	return strings.TrimSpace(p.ProfileFollowUp.LargeTaxpayerSegment)
 }
 
 // LargeTaxpayerSector reports whether the pack designates code as a

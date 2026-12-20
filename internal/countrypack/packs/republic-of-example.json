@@ -164,6 +164,8 @@
     "financialYearEndField": "/profile/financial_year_end",
     "primarySectorField": "/profile/primary_sector",
     "largeTaxpayerSectors": [ "4690" ],
+    "largeTaxpayerOffice": "B",
+    "largeTaxpayerSegment": "large",
     "certificateFields": [
       "/profile/registered_name",
       "/profile/trading_name",

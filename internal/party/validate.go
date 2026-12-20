@@ -356,6 +356,16 @@ func isLetter(c byte) bool {
 	return c >= 'A' && c <= 'Z'
 }
 
+// ValidateAddress checks one proposed address against the pack address formats
+// and subdivisions. It is used by relocation checks that validate an address
+// outside a full profile snapshot.
+func ValidateAddress(a Address, pack *countrypack.Pack) []FieldIssue {
+	issues := issueList{}
+	seen := map[string]bool{}
+	validateAddress(&a, 0, pack, seen, &issues)
+	return issueSlice(issues)
+}
+
 func validateAddresses(p *Profile, pack *countrypack.Pack, out *issueList) {
 	seenUse := map[string]bool{}
 	for i := range p.Addresses {
