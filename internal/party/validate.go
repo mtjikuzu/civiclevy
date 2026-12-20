@@ -223,6 +223,124 @@ func validateTrustRoles(p *Profile, kind string, out *issueList) {
 	validateOptionalText(p.Beneficiary, "/profile/beneficiary", 160, out)
 }
 
+func validateTradingNames(p *Profile, out *issueList) {
+	seen := map[string]bool{}
+	for i, raw := range p.TradingNames {
+		pointer := fmt.Sprintf("/profile/trading_names/%d", i)
+		value := raw
+		if !checkText(&value, pointer, 160, true, out) {
+			continue
+		}
+		normalized := strings.ToLower(strings.TrimSpace(value))
+		if seen[normalized] {
+			out.add(pointer, "duplicate", "trading name is listed more than once")
+			continue
+		}
+		seen[normalized] = true
+		p.TradingNames[i] = strings.TrimSpace(value)
+	}
+}
+
+func validateBranches(p *Profile, pack *countrypack.Pack, out *issueList) {
+	seen := map[string]bool{}
+	for i := range p.Branches {
+		validateBranch(&p.Branches[i], i, pack, seen, out)
+	}
+}
+
+func validateBranch(b *Branch, index int, pack *countrypack.Pack, seen map[string]bool, out *issueList) {
+	base := fmt.Sprintf("/profile/branches/%d", index)
+	validateBranchAddress(b, base, pack, out)
+	validateBranchFields(b, base, pack, out)
+	if key, ok := branchAddressKey(b.Address); ok {
+		if seen[key] {
+			out.add(base+"/address", "duplicate", "branch address is listed more than once")
+			return
+		}
+		seen[key] = true
+	}
+}
+
+func validateBranchAddress(b *Branch, base string, pack *countrypack.Pack, out *issueList) {
+	if b.Address == nil {
+		out.add(base+"/address", "missing", "branch address is required")
+		return
+	}
+	if b.Address.Use == nil {
+		use := addressPhysical
+		b.Address.Use = &use
+	}
+	validateAddressAt(b.Address, base+"/address", pack, map[string]bool{}, out)
+}
+
+func validateBranchFields(b *Branch, base string, pack *countrypack.Pack, out *issueList) {
+	validateBranchDistrict(b.District, base+"/district", pack, out)
+	checkText(b.Location, base+"/location", 160, true, out)
+	checkText(b.Activity, base+"/activity", 160, true, out)
+	validateBranchContact(b.Contact, base+"/contact", pack, out)
+	validateBranchType(b.TypeReference, base+"/type_reference", pack, out)
+}
+
+func validateBranchContact(c *Contact, base string, pack *countrypack.Pack, out *issueList) {
+	if c == nil {
+		out.add(base, "missing", "branch contact is required")
+		return
+	}
+	if c.Email != nil && checkText(c.Email, base+"/email", 160, true, out) && !validEmail(*c.Email) {
+		out.add(base+"/email", "invalid_format", "must be one email address with no spaces")
+	}
+	if c.Phone != nil && checkText(c.Phone, base+"/phone", 40, true, out) && !validPhone(*c.Phone, pack.Contact.Phone) {
+		out.add(base+"/phone", "invalid_format", "must match the phone format")
+	}
+	if missingText(c.Email) && missingText(c.Phone) {
+		out.add(base, "missing", "branch contact email or phone is required")
+	}
+	validateOptionalText(c.Language, base+"/language", 40, out)
+	validateOptionalText(c.Correspondence, base+"/correspondence", 40, out)
+	validateOptionalText(c.Postal, base+"/postal", 40, out)
+	validateOptionalText(c.CorrespondencePreference, base+"/correspondence_preference", 40, out)
+	validateOptionalText(c.PostalPreference, base+"/postal_preference", 40, out)
+}
+
+func validateBranchDistrict(district *string, pointer string, pack *countrypack.Pack, out *issueList) {
+	if !checkText(district, pointer, 40, true, out) {
+		return
+	}
+	for _, configured := range pack.Districts {
+		if configured.Code == *district {
+			return
+		}
+	}
+	out.add(pointer, "unknown_code", "must be a configured district")
+}
+
+func validateBranchType(ref *string, pointer string, pack *countrypack.Pack, out *issueList) {
+	if ref == nil {
+		return
+	}
+	if !checkText(ref, pointer, 40, true, out) {
+		return
+	}
+	if !pack.HasTaxType(*ref) {
+		out.add(pointer, "unknown_code", "must be an enabled tax type")
+	}
+}
+
+func branchAddressKey(a *Address) (string, bool) {
+	if a == nil || a.FirstLine == nil || a.Country == nil {
+		return "", false
+	}
+	parts := []string{strings.TrimSpace(strings.ToLower(*a.FirstLine))}
+	if a.Locality != nil {
+		parts = append(parts, strings.TrimSpace(strings.ToLower(*a.Locality)))
+	}
+	if a.PostalCode != nil {
+		parts = append(parts, strings.TrimSpace(strings.ToLower(*a.PostalCode)))
+	}
+	parts = append(parts, strings.TrimSpace(strings.ToLower(*a.Country)))
+	return strings.Join(parts, "|"), true
+}
+
 func validateFinancialYearEnd(p *Profile, out *issueList) {
 	if p.FinancialYearEnd == nil {
 		return
@@ -424,7 +542,10 @@ func validateAddresses(p *Profile, pack *countrypack.Pack, out *issueList) {
 }
 
 func validateAddress(a *Address, index int, pack *countrypack.Pack, seenUse map[string]bool, out *issueList) {
-	base := fmt.Sprintf("/profile/addresses/%d", index)
+	validateAddressAt(a, fmt.Sprintf("/profile/addresses/%d", index), pack, seenUse, out)
+}
+
+func validateAddressAt(a *Address, base string, pack *countrypack.Pack, seenUse map[string]bool, out *issueList) {
 	validateAddressUse(a.Use, base+"/use", seenUse, out)
 	checkText(a.FirstLine, base+"/first_line", 160, true, out)
 	validateOptionalText(a.SecondLine, base+"/second_line", 160, out)

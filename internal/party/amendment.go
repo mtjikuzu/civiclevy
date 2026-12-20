@@ -7,6 +7,8 @@ const PurposeProfileAmendment = "profile_amendment"
 
 var amendmentEditableFields = map[string]struct{}{
 	"addresses":                 {},
+	"trading_names":             {},
+	"branches":                  {},
 	"contact":                   {},
 	"economic_activity":         {},
 	"primary_sector":            {},

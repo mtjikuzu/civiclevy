@@ -49,6 +49,8 @@ func DefaultProfileChangeTiers() ProfileChangeTiers {
 			"/profile/family_name",
 			"/profile/registered_name",
 			"/profile/financial_year_end",
+			"/profile/trading_names",
+			"/profile/branches",
 		},
 	}
 }

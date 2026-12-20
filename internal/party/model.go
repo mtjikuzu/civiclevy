@@ -93,6 +93,18 @@ type Address struct {
 	GeoPoint   *GeoPoint `json:"geo_point,omitempty"`
 }
 
+// Branch is one physical operating outlet recorded under the party's single
+// TIN. The branch keeps its own address, pack district, location, activity,
+// contact and optional tax type reference.
+type Branch struct {
+	Address       *Address `json:"address,omitempty"`
+	District      *string  `json:"district,omitempty"`
+	Location      *string  `json:"location,omitempty"`
+	Activity      *string  `json:"activity,omitempty"`
+	Contact       *Contact `json:"contact,omitempty"`
+	TypeReference *string  `json:"type_reference,omitempty"`
+}
+
 // Contact holds the primary contact channel, language and delivery
 // preferences.
 type Contact struct {
@@ -114,6 +126,8 @@ type Profile struct {
 	Nationality              *string         `json:"nationality,omitempty"`
 	RegisteredName           *string         `json:"registered_name,omitempty"`
 	TradingName              *string         `json:"trading_name,omitempty"`
+	TradingNames             []string        `json:"trading_names,omitempty"`
+	Branches                 []Branch        `json:"branches,omitempty"`
 	LegalForm                *string         `json:"legal_form,omitempty"`
 	IncorporationCountry     *string         `json:"incorporation_country,omitempty"`
 	CompanyNumber            *string         `json:"company_number,omitempty"`
@@ -153,6 +167,8 @@ type profileInput struct {
 	Nationality              *string   `json:"nationality"`
 	RegisteredName           *string   `json:"registered_name"`
 	TradingName              *string   `json:"trading_name"`
+	TradingNames             []string  `json:"trading_names"`
+	Branches                 []Branch  `json:"branches"`
 	LegalForm                *string   `json:"legal_form"`
 	IncorporationCountry     *string   `json:"incorporation_country"`
 	CompanyNumber            *string   `json:"company_number"`
@@ -190,6 +206,8 @@ func (in *profileInput) toProfile(pack *countrypack.Pack, out *issueList) Profil
 		Nationality:              in.Nationality,
 		RegisteredName:           in.RegisteredName,
 		TradingName:              in.TradingName,
+		TradingNames:             in.TradingNames,
+		Branches:                 in.Branches,
 		LegalForm:                in.LegalForm,
 		IncorporationCountry:     in.IncorporationCountry,
 		CompanyNumber:            in.CompanyNumber,
@@ -278,6 +296,8 @@ func validateProfile(kind, purpose string, p *Profile, pack *countrypack.Pack, n
 	validateFinancialYearEnd(p, out)
 	validateSubtype(p, kind, pack, out)
 	validateTrustRoles(p, kind, out)
+	validateTradingNames(p, out)
+	validateBranches(p, pack, out)
 	validateEconomic(p, kind, purpose, pack, out)
 }
 
