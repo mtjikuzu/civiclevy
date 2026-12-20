@@ -166,8 +166,10 @@ func (s *Service) admitRow(ctx context.Context, tx pgx.Tx, actor auth.Principal,
 	if err := insertAdmittedTaxpayer(ctx, tx, taxpayerRef, partyRef, tin, now); err != nil {
 		return err
 	}
-	if err := insertActiveIdentity(ctx, tx, key, derefTrim(row.OfficialName), taxpayerRef, office,
-		s.pack.Edition, now); err != nil {
+	if err := insertActiveIdentity(ctx, tx, activeIdentityRecord{
+		key: key, officialName: derefTrim(row.OfficialName), application: taxpayerRef,
+		office: office, packVersion: s.pack.Edition, now: now,
+	}); err != nil {
 		return err
 	}
 	return s.audit.WriteHistory(ctx, tx, audit.HistoryRecord{
@@ -185,7 +187,9 @@ func (s *Service) quarantineRow(ctx context.Context, tx pgx.Tx, actor auth.Princ
 	kind := draftKindFor(row.RowInput)
 	profile := profileFromRow(kind, row.RowInput)
 	office := s.officeFor(actor)
-	draft, err := s.party.CreateImportedPartialTx(ctx, tx, actor, requestID, kind, office, profile, now)
+	draft, err := s.party.CreateImportedPartialTx(ctx, tx, party.ImportedPartialInput{
+		Actor: actor, RequestID: requestID, Kind: kind, Office: office, Profile: profile, Now: now,
+	})
 	if err != nil {
 		return QuarantineRecord{}, err
 	}
@@ -376,8 +380,10 @@ func (s *Service) releaseRecord(ctx context.Context, tx pgx.Tx, actor auth.Princ
 	if err := insertAdmittedTaxpayer(ctx, tx, taxpayerRef, partyRef, tin, now); err != nil {
 		return ReleaseResult{}, err
 	}
-	if err := insertActiveIdentity(ctx, tx, key, derefTrim(row.OfficialName), taxpayerRef,
-		record.Office, s.pack.Edition, now); err != nil {
+	if err := insertActiveIdentity(ctx, tx, activeIdentityRecord{
+		key: key, officialName: derefTrim(row.OfficialName), application: taxpayerRef,
+		office: record.Office, packVersion: s.pack.Edition, now: now,
+	}); err != nil {
 		return ReleaseResult{}, err
 	}
 	if err := markQuarantineReleased(ctx, tx, record.Reference, taxpayerRef, now); err != nil {
@@ -443,9 +449,9 @@ func rowFromDraft(record QuarantineRecord, draft party.Draft) RowInput {
 		Kind: optionalTrim(&kind),
 	}
 	if draft.Kind == kindOrganisation {
-		name := derefText(profile.RegisteredName)
+		name := derefTrim(profile.RegisteredName)
 		if name == "" {
-			name = derefText(profile.TradingName)
+			name = derefTrim(profile.TradingName)
 		}
 		row.OfficialName = optionalTrim(&name)
 	} else {
@@ -460,19 +466,12 @@ func rowFromDraft(record QuarantineRecord, draft party.Draft) RowInput {
 	return row
 }
 
-func derefText(value *string) string {
-	if value == nil {
-		return ""
-	}
-	return strings.TrimSpace(*value)
-}
-
 func joinOfficialName(given, family *string) string {
 	parts := make([]string, 0, 2)
-	if value := derefText(given); value != "" {
+	if value := derefTrim(given); value != "" {
 		parts = append(parts, value)
 	}
-	if value := derefText(family); value != "" {
+	if value := derefTrim(family); value != "" {
 		parts = append(parts, value)
 	}
 	return strings.Join(parts, " ")
@@ -511,7 +510,16 @@ func insertAdmittedTaxpayer(ctx context.Context, db store.DBTX, reference, party
 	return nil
 }
 
-func insertActiveIdentity(ctx context.Context, db store.DBTX, key duplicate.Key, officialName, application, office, packVersion string, now time.Time) error {
+type activeIdentityRecord struct {
+	key          duplicate.Key
+	officialName string
+	application  string
+	office       string
+	packVersion  string
+	now          time.Time
+}
+
+func insertActiveIdentity(ctx context.Context, db store.DBTX, rec activeIdentityRecord) error {
 	reference := "identity-" + strings.ToLower(rand.Text())
 	_, err := db.Exec(ctx,
 		`INSERT INTO identity_record
@@ -519,8 +527,8 @@ func insertActiveIdentity(ctx context.Context, db store.DBTX, key duplicate.Key,
 		  locality, application, revision, lineage, party, office, state, pack_version,
 		  created_at, updated_at)
 		 VALUES ($1, $2, $3, $4, $5, $6, '', '', '', $7, 1, $7, $8, $9, 'active', $10, $11, $11)`,
-		reference, key.Kind, key.Issuer, key.DocumentKind, key.Number, officialName,
-		application, application, office, packVersion, now,
+		reference, rec.key.Kind, rec.key.Issuer, rec.key.DocumentKind, rec.key.Number,
+		rec.officialName, rec.application, rec.application, rec.office, rec.packVersion, rec.now,
 	)
 	if err != nil {
 		return fmt.Errorf("insert active identity: %w", err)

@@ -20,7 +20,7 @@ CREATE TABLE quarantine_record (
     released_at        timestamptz,
     CONSTRAINT quarantine_record_unverified_check CHECK (
         state = 'released'
-        OR (verified = false AND dormant = true AND released_at IS NULL AND taxpayer_reference = '')
+        OR (NOT verified AND dormant AND released_at IS NULL AND length(taxpayer_reference) = 0)
     )
 );
 
