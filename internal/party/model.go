@@ -176,6 +176,10 @@ type Profile struct {
 	LEI                      *string         `json:"lei,omitempty"`
 	FinancialYearEnd         *string         `json:"financial_year_end,omitempty"`
 	Subtype                  *string         `json:"subtype,omitempty"`
+	AccreditationNumber      *string         `json:"accreditation_number,omitempty"`
+	AccreditationValidFrom   *string         `json:"accreditation_valid_from,omitempty"`
+	AccreditationValidUntil  *string         `json:"accreditation_valid_until,omitempty"`
+	ExemptionScope           *string         `json:"exemption_scope,omitempty"`
 	Trustee                  *string         `json:"trustee,omitempty"`
 	Beneficiary              *string         `json:"beneficiary,omitempty"`
 	CorrespondencePreference *string         `json:"correspondence_preference,omitempty"`
@@ -220,6 +224,10 @@ type profileInput struct {
 	LEI                      *string        `json:"lei"`
 	FinancialYearEnd         *string        `json:"financial_year_end"`
 	Subtype                  *string        `json:"subtype"`
+	AccreditationNumber      *string        `json:"accreditation_number"`
+	AccreditationValidFrom   *string        `json:"accreditation_valid_from"`
+	AccreditationValidUntil  *string        `json:"accreditation_valid_until"`
+	ExemptionScope           *string        `json:"exemption_scope"`
 	Trustee                  *string        `json:"trustee"`
 	Beneficiary              *string        `json:"beneficiary"`
 	CorrespondencePreference *string        `json:"correspondence_preference"`
@@ -259,6 +267,10 @@ func (in *profileInput) toProfile(pack *countrypack.Pack, out *issueList) Profil
 		LEI:                      in.LEI,
 		FinancialYearEnd:         in.FinancialYearEnd,
 		Subtype:                  in.Subtype,
+		AccreditationNumber:      in.AccreditationNumber,
+		AccreditationValidFrom:   in.AccreditationValidFrom,
+		AccreditationValidUntil:  in.AccreditationValidUntil,
+		ExemptionScope:           in.ExemptionScope,
 		Trustee:                  in.Trustee,
 		Beneficiary:              in.Beneficiary,
 		CorrespondencePreference: in.CorrespondencePreference,
@@ -326,6 +338,7 @@ func validateProfile(kind, purpose string, p *Profile, pack *countrypack.Pack, n
 	validatePreferenceFields(p, out)
 	validateFinancialYearEnd(p, out)
 	validateSubtype(p, kind, pack, out)
+	validateAccreditation(p, pack, out)
 	validateTrustRoles(p, kind, out)
 	validateTradingNames(p, out)
 	validateBranches(p, pack, out)

@@ -29,6 +29,7 @@ func (p *Pack) validate(now time.Time) error {
 		p.checkCrossReferences,
 		p.checkLegalFormRules,
 		p.checkSubtypes,
+		p.checkAccreditations,
 		p.checkFormats,
 		p.checkCustomsTraderCodes,
 		p.checkPhysicalArchive,

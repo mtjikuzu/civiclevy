@@ -5204,6 +5204,10 @@ components:
         lei: { type: string, description: Optional 20-character ISO 17442 Legal Entity Identifier with valid Mod 97-10 check digits. }
         financial_year_end: { type: string, description: Recurring financial year end as MM-DD; a YYYY-MM-DD value is accepted and normalised to MM-DD. }
         subtype: { type: string, description: Pack-configured taxpayer subtype code for the party kind. }
+        accreditation_number: { type: string, maxLength: 64, description: Dated accreditation reference for a subtype carrying a pack exemption. }
+        accreditation_valid_from: { type: string, format: date, description: Inclusive first day of the accreditation validity window. }
+        accreditation_valid_until: { type: string, format: date, description: Last day of the accreditation validity window; must follow the start day. }
+        exemption_scope: { type: string, maxLength: 40, description: Exemption scope configured for the subtype. }
         trustee: { type: string, maxLength: 160, description: Trustee name for a trust subtype. }
         beneficiary: { type: string, maxLength: 160, description: Beneficiary name for a trust subtype. }
         correspondence_preference: { type: string, maxLength: 40, description: Optional correspondence delivery preference. }
@@ -5259,6 +5263,10 @@ components:
         lei: { type: string }
         financial_year_end: { type: string, description: Recurring financial year end as MM-DD; a YYYY-MM-DD value is accepted and normalised to MM-DD. }
         subtype: { type: string, description: Pack-configured taxpayer subtype code for the party kind. }
+        accreditation_number: { type: string, maxLength: 64, description: Dated accreditation reference for a subtype carrying a pack exemption. }
+        accreditation_valid_from: { type: string, format: date, description: Inclusive first day of the accreditation validity window. }
+        accreditation_valid_until: { type: string, format: date, description: Last day of the accreditation validity window; must follow the start day. }
+        exemption_scope: { type: string, maxLength: 40, description: Exemption scope configured for the subtype. }
         trustee: { type: string, maxLength: 160, description: Trustee name for a trust subtype. }
         beneficiary: { type: string, maxLength: 160, description: Beneficiary name for a trust subtype. }
         correspondence_preference: { type: string, maxLength: 40, description: Optional correspondence delivery preference. }
@@ -5859,6 +5867,27 @@ components:
         evidence_references:
           type: array
           items: { type: string }
+    AccreditationView:
+      type: object
+      required: [reference, subtype, accreditation_number, exemption_scope, valid_start, valid_end, state]
+      properties:
+        reference: { type: string }
+        subtype: { type: string }
+        accreditation_number: { type: string }
+        exemption_scope: { type: string }
+        valid_start: { type: string, format: date }
+        valid_end: { type: string, format: date }
+        state: { type: string, enum: [active, suspended] }
+        suspended_at: { type: string, format: date-time }
+    FilingSignal:
+      type: object
+      required: [party, tax_type, state, updated_at]
+      properties:
+        party: { type: string }
+        tax_type: { type: string }
+        state: { type: string, enum: [active, suppressed] }
+        exemption: { type: string }
+        updated_at: { type: string, format: date-time }
     ProfileView:
       type: object
       required: [party, application, kind, display_name, office, pack_version, revision, profile, taxpayer]
@@ -5871,6 +5900,10 @@ components:
         pack_version: { type: string }
         revision: { type: integer }
         profile: { $ref: '#/components/schemas/Profile' }
+        accreditation: { $ref: '#/components/schemas/AccreditationView' }
+        filing_signals:
+          type: array
+          items: { $ref: '#/components/schemas/FilingSignal' }
         taxpayer: { $ref: '#/components/schemas/TaxpayerSummary' }
         first_import_intent_on: { type: string, format: date }
         risk: { $ref: '#/components/schemas/RiskAssessment' }
@@ -6187,6 +6220,8 @@ components:
         suspension_warnings_sent: { type: integer }
         suspension_review_tasks_created: { type: integer }
         suspension_review_flags_raised: { type: integer }
+        accreditation_exemptions_suspended: { type: integer }
+        accreditation_review_tasks_created: { type: integer }
         already_running: { type: boolean }
         catch_up: { type: boolean }
         previous_run_day: { type: string, format: date }

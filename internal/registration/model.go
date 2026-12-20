@@ -332,6 +332,8 @@ type ProfileView struct {
 	PackVersion         string               `json:"pack_version"`
 	Revision            int                  `json:"revision"`
 	Profile             party.Profile        `json:"profile"`
+	Accreditation       *AccreditationView   `json:"accreditation,omitempty"`
+	FilingSignals       []FilingSignal       `json:"filing_signals,omitempty"`
 	Taxpayer            TaxpayerSummary      `json:"taxpayer"`
 	FirstImportIntentOn string               `json:"first_import_intent_on,omitempty"`
 	Risk                *RiskAssessment      `json:"risk,omitempty"`
@@ -541,29 +543,31 @@ type DueWorkRequest struct {
 
 // DueWorkResult reports the work applied by one daily due-work run.
 type DueWorkResult struct {
-	ExpiredPassCount             int                 `json:"expired_pass_count"`
-	Date                         string              `json:"date"`
-	Day                          string              `json:"day"`
-	Activated                    []TypeRegistration  `json:"activated"`
-	Completed                    []TypeRegistration  `json:"completed"`
-	ActivatedCount               int                 `json:"activated_count"`
-	BlockedCount                 int                 `json:"blocked_count"`
-	Dormant                      []DormantTransition `json:"dormant"`
-	DormantCount                 int                 `json:"dormant_count"`
-	Exceptions                   []DormancyException `json:"exceptions"`
-	ExceptionCount               int                 `json:"exception_count"`
-	SkippedActivity              int                 `json:"skipped_activity"`
-	SkippedPending               int                 `json:"skipped_pending"`
-	SkippedStale                 int                 `json:"skipped_stale"`
-	SuspensionRemindersSent      int                 `json:"suspension_reminders_sent,omitempty"`
-	SuspensionCancellations      int                 `json:"suspension_cancellations,omitempty"`
-	SuspensionWarningsSent       int                 `json:"suspension_warnings_sent,omitempty"`
-	SuspensionReviewTasksCreated int                 `json:"suspension_review_tasks_created,omitempty"`
-	SuspensionReviewFlagsRaised  int                 `json:"suspension_review_flags_raised,omitempty"`
-	AlreadyRunning               bool                `json:"already_running,omitempty"`
-	CatchUp                      bool                `json:"catch_up,omitempty"`
-	PreviousRunDay               string              `json:"previous_run_day,omitempty"`
-	Order                        []DailyWorkStep     `json:"order,omitempty"`
+	ExpiredPassCount                 int                 `json:"expired_pass_count"`
+	Date                             string              `json:"date"`
+	Day                              string              `json:"day"`
+	Activated                        []TypeRegistration  `json:"activated"`
+	Completed                        []TypeRegistration  `json:"completed"`
+	ActivatedCount                   int                 `json:"activated_count"`
+	BlockedCount                     int                 `json:"blocked_count"`
+	Dormant                          []DormantTransition `json:"dormant"`
+	DormantCount                     int                 `json:"dormant_count"`
+	Exceptions                       []DormancyException `json:"exceptions"`
+	ExceptionCount                   int                 `json:"exception_count"`
+	SkippedActivity                  int                 `json:"skipped_activity"`
+	SkippedPending                   int                 `json:"skipped_pending"`
+	SkippedStale                     int                 `json:"skipped_stale"`
+	SuspensionRemindersSent          int                 `json:"suspension_reminders_sent,omitempty"`
+	SuspensionCancellations          int                 `json:"suspension_cancellations,omitempty"`
+	SuspensionWarningsSent           int                 `json:"suspension_warnings_sent,omitempty"`
+	SuspensionReviewTasksCreated     int                 `json:"suspension_review_tasks_created,omitempty"`
+	SuspensionReviewFlagsRaised      int                 `json:"suspension_review_flags_raised,omitempty"`
+	AccreditationExemptionsSuspended int                 `json:"accreditation_exemptions_suspended,omitempty"`
+	AccreditationReviewTasksCreated  int                 `json:"accreditation_review_tasks_created,omitempty"`
+	AlreadyRunning                   bool                `json:"already_running,omitempty"`
+	CatchUp                          bool                `json:"catch_up,omitempty"`
+	PreviousRunDay                   string              `json:"previous_run_day,omitempty"`
+	Order                            []DailyWorkStep     `json:"order,omitempty"`
 }
 
 // DormantTransition reports one taxpayer Active to Dormant transition.

@@ -37,6 +37,7 @@ type Pack struct {
 	LegalForms           []LegalForm           `json:"legalForms"`
 	LegalFormTransitions []LegalFormTransition `json:"legalFormTransitions,omitempty"`
 	Subtypes             []Subtype             `json:"subtypes,omitempty"`
+	Accreditations       []AccreditationPolicy `json:"accreditations,omitempty"`
 	Sectors              []Sector              `json:"sectors"`
 
 	AddressFormats map[string]AddressFormat `json:"addressFormats"`

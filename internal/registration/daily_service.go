@@ -200,6 +200,19 @@ func (s *Service) runDailyWork(ctx context.Context, actor auth.Principal, reques
 	return out, nil
 }
 
+// monitorDueWorkTx runs the suspension expiry, accreditation expiry and
+// clearance recheck stages in pack order.
+func (s *Service) monitorDueWorkTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	requestID, day string, now time.Time, result *DueWorkResult) error {
+	if err := s.monitorSuspensionExpiryTx(ctx, tx, actor, requestID, day, now, result); err != nil {
+		return err
+	}
+	if err := s.monitorAccreditationExpiryTx(ctx, tx, string(actor.ID), requestID, day, now, result); err != nil {
+		return err
+	}
+	return s.recheckSuspensionClearanceTx(ctx, tx, actor, requestID, now, result)
+}
+
 func (s *Service) runDailyWorkTx(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string,
 	req DueWorkRequest, now time.Time) (DueWorkResult, error) {
 	if err := s.authorizeDueWork(actor); err != nil {
@@ -237,10 +250,7 @@ func (s *Service) runDailyWorkTx(ctx context.Context, tx pgx.Tx, actor auth.Prin
 	if err := s.monitorSuspensionRequestsTx(ctx, tx, actor, requestID, day, now, &result); err != nil {
 		return DueWorkResult{}, err
 	}
-	if err := s.monitorSuspensionExpiryTx(ctx, tx, actor, requestID, day, now, &result); err != nil {
-		return DueWorkResult{}, err
-	}
-	if err := s.recheckSuspensionClearanceTx(ctx, tx, actor, requestID, now, &result); err != nil {
+	if err := s.monitorDueWorkTx(ctx, tx, actor, requestID, day, now, &result); err != nil {
 		return DueWorkResult{}, err
 	}
 	if err := s.recheckDeregistrationClearanceTx(ctx, tx, actor, requestID, now, &result); err != nil {

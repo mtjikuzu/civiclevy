@@ -217,6 +217,52 @@ func validateSubtype(p *Profile, kind string, pack *countrypack.Pack, out *issue
 	}
 }
 
+func validateAccreditation(p *Profile, pack *countrypack.Pack, out *issueList) {
+	if p.AccreditationNumber == nil && p.AccreditationValidFrom == nil &&
+		p.AccreditationValidUntil == nil && p.ExemptionScope == nil {
+		return
+	}
+	if !checkText(p.AccreditationNumber, "/profile/accreditation_number", 64, true, out) {
+		return
+	}
+	fromOK := validateAccreditationDate(p.AccreditationValidFrom, "/profile/accreditation_valid_from", out)
+	untilOK := validateAccreditationDate(p.AccreditationValidUntil, "/profile/accreditation_valid_until", out)
+	if fromOK && untilOK && *p.AccreditationValidUntil <= *p.AccreditationValidFrom {
+		out.add("/profile/accreditation_valid_until", "invalid_date", "must be after the validity start date")
+	}
+	scope := p.ExemptionScope
+	if !checkText(scope, "/profile/exemption_scope", 40, true, out) {
+		return
+	}
+	if p.Subtype == nil {
+		out.add("/profile/subtype", "missing", "an accreditation requires a configured subtype")
+		return
+	}
+	policy, found := pack.FindAccreditation(*p.Subtype)
+	if !found {
+		out.add("/profile/accreditation_number", "not_allowed", "subtype does not carry a pack exemption")
+		return
+	}
+	if !policy.ScopeAllowed(*scope) {
+		out.add("/profile/exemption_scope", "unknown_code", "must be an exemption scope configured for the subtype")
+	}
+}
+
+func validateAccreditationDate(value *string, pointer string, out *issueList) bool {
+	if value == nil {
+		out.add(pointer, "missing", "accreditation validity date is required")
+		return false
+	}
+	if !checkText(value, pointer, 10, true, out) {
+		return false
+	}
+	if !validCalendarDate(*value) {
+		out.add(pointer, "invalid_date", "must be a valid calendar date")
+		return false
+	}
+	return true
+}
+
 func validateTrustRoles(p *Profile, kind string, out *issueList) {
 	if kind != kindOrganisation {
 		return
