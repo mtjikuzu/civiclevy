@@ -382,6 +382,38 @@
         "licenceFormat": "",
         "organisationOnly": true,
         "representativeIndividual": true
+      },
+      {
+        "code": "public_officer",
+        "label": "Public officer",
+        "actions": [ "read_profile", "read_history" ],
+        "licenceFormat": "",
+        "organisationOnly": true,
+        "representativeIndividual": true
+      },
+      {
+        "code": "accounting_officer",
+        "label": "Accounting officer",
+        "actions": [ "read_profile", "read_history", "propose_profile_amendment" ],
+        "licenceFormat": "AO-######",
+        "organisationOnly": true,
+        "representativeIndividual": true
+      },
+      {
+        "code": "bookkeeper",
+        "label": "Bookkeeper",
+        "actions": [ "read_profile", "read_history" ],
+        "licenceFormat": "",
+        "organisationOnly": false,
+        "representativeIndividual": false
+      },
+      {
+        "code": "trustee",
+        "label": "Trustee",
+        "actions": [ "read_profile", "read_history" ],
+        "licenceFormat": "",
+        "organisationOnly": true,
+        "representativeIndividual": true
       }
     ]
   },

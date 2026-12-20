@@ -302,6 +302,11 @@ func (p *Pack) checkMandateActions() error {
 				return invalid("mandates.kinds", "names an unknown action")
 			}
 		}
+		if k.LicenceFormat != "" {
+			if _, err := ParseLicenceFormat(k.LicenceFormat); err != nil {
+				return invalid("mandates.kinds", "unsupported licence format")
+			}
+		}
 	}
 	return nil
 }
@@ -393,7 +398,7 @@ func checkFormat(setting string, format FormatSpec, requireKind string) error {
 			if seg.Length <= 0 {
 				return invalid(setting, "inconsistent format")
 			}
-		case "literal":
+		case segmentKindLiteral:
 			if seg.Literal == "" {
 				return invalid(setting, "inconsistent format")
 			}

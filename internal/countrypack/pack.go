@@ -192,6 +192,20 @@ func (p *Pack) CustomsTraderCodesEnabled() bool {
 	return p != nil && p.CustomsTraderCodes.Enabled
 }
 
+// MandateKind returns the configured representative kind for code. The second
+// result is false when the kind is not configured by the pack.
+func (p *Pack) MandateKind(code string) (MandateKind, bool) {
+	if p == nil {
+		return MandateKind{}, false
+	}
+	for _, kind := range p.Mandates.Kinds {
+		if kind.Code == code {
+			return kind, true
+		}
+	}
+	return MandateKind{}, false
+}
+
 // SeparateCustomsCodesEnabled reports whether separate customs trader codes
 // are enabled. It is an alias for CustomsTraderCodesEnabled.
 func (p *Pack) SeparateCustomsCodesEnabled() bool {

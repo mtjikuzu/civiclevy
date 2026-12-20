@@ -262,7 +262,7 @@ func (s *Service) buildDeregistrationOpenCasesGate(ctx context.Context, tx pgx.T
 		}
 		references = append(references, item.Kind+":"+item.Reference)
 		details = append(details, map[string]any{
-			"kind": item.Kind, "reference": item.Reference,
+			fieldKind: item.Kind, "reference": item.Reference,
 			"tax_type": item.TaxType, "destination": destination,
 		})
 	}

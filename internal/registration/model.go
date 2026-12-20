@@ -90,6 +90,8 @@ const taxTypeRegistrationPurpose = "tax_type_registration"
 
 const (
 	fieldState            = "state"
+	fieldKind             = "kind"
+	fieldTaxpayer         = "taxpayer"
 	fieldSuspensionCase   = "suspension_case"
 	fieldHolds            = "holds"
 	fieldEffectiveStart   = "effective_start"

@@ -602,7 +602,7 @@ func stringOr(fallback, value string) string {
 // BalanceSummary describes a balance for the recorded check detail.
 func BalanceSummary(balance TaxTypeBalance) map[string]any {
 	return map[string]any{
-		"kind":                balance.Kind,
+		fieldKind:             balance.Kind,
 		"amount":              balance.Amount,
 		"unpaid":              balance.Unpaid,
 		"payment_notice_date": balance.PaymentNoticeDate,

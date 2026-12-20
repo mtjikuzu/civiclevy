@@ -9,6 +9,7 @@ const (
 	segmentKindDigits  = "digits"
 	segmentKindLetters = "letters"
 	segmentKindAlnum   = "alnum"
+	segmentKindLiteral = "literal"
 )
 
 // NormalizeIdentifier canonicalises an identifier value under the pack rule:
@@ -28,6 +29,46 @@ func NormalizeIdentifier(s string) (string, error) {
 		}
 	}
 	return b.String(), nil
+}
+
+// ParseLicenceFormat converts a representative licence format such as
+// "PR-######" into ordered format segments. Runs of '#' become one digits
+// segment and every other character is a literal.
+func ParseLicenceFormat(raw string) (FormatSpec, error) {
+	if raw == "" {
+		return FormatSpec{}, fmt.Errorf("empty licence format")
+	}
+	var segments []Segment
+	literal := ""
+	digits := 0
+	flushLiteral := func() {
+		if literal != "" {
+			segments = append(segments, Segment{Kind: segmentKindLiteral, Literal: literal})
+			literal = ""
+		}
+	}
+	flushDigits := func() {
+		if digits > 0 {
+			flushLiteral()
+			segments = append(segments, Segment{Kind: segmentKindDigits, Length: digits})
+			digits = 0
+		}
+	}
+	for _, r := range raw {
+		switch {
+		case r == '#':
+			flushLiteral()
+			digits++
+		case r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-':
+			flushDigits()
+			literal += string(r)
+		default:
+			return FormatSpec{}, fmt.Errorf("unsupported licence format character")
+		}
+	}
+	flushDigits()
+	flushLiteral()
+	return FormatSpec{Segments: segments}, nil
 }
 
 // Matches reports whether value matches the ordered format segments exactly.

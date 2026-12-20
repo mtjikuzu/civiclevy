@@ -178,6 +178,7 @@ type Service struct {
 	oneTimeCode          OneTimeCodeVerifier
 	stepUp               StepUpVerifier
 	groundVerification   GroundVerificationAdapter
+	practiceCheck        PracticeCheckAdapter
 }
 
 // NewService builds the registration service from its dependencies.
@@ -203,6 +204,7 @@ func NewService(st *store.Store, pack *countrypack.Pack, dup *duplicate.Service,
 		oneTimeCode:        defaultOneTimeCodeVerifier{code: DefaultOneTimeCode},
 		stepUp:             defaultStepUpVerifier{},
 		groundVerification: NewLocalGroundVerificationAdapter(),
+		practiceCheck:      NewLocalPracticeCheckAdapter(),
 	}
 	localFiling := NewLocalSuspensionFilingAdapter()
 	s.unpostedReturns = localFiling
