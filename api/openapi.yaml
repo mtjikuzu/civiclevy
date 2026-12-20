@@ -1531,6 +1531,328 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/mandates:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+    get:
+      operationId: get_api_v1_taxpayers_tin_mandates
+      tags: [Taxpayer]
+      summary: List representative mandates for a taxpayer
+      description: Lists every dated mandate between the client taxpayer and a verified representative. The client owner sees all mandates; the representative owner sees only mandates naming their party. Expiry is derived at read time from the exclusive valid until day.
+      x-access-policy:
+        roles: [applicant, maker, checker, auditor]
+        ownership: owner_or_staff_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: The party owner, or a maker, checker or auditor whose active office is in scope and matches the party's serving office. Another applicant receives 404; other roles receive 403.
+      responses:
+        '200':
+          description: Mandate list
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/RepresentativeMandate' }
+              examples:
+                example:
+                  value:
+                    - reference: mandate-example1234
+                      client: taxpayer-example1234
+                      client_tin: '000000012'
+                      representative: taxpayer-example5678
+                      representative_tin: '000000013'
+                      representative_agent: representative-example1234
+                      kind: tax_practitioner
+                      licence_reference: PR000001
+                      actions: [read_profile]
+                      tax_types: [vat, paye]
+                      valid_from: '2026-05-01'
+                      valid_until: '2026-07-01'
+                      state: accepted
+                      effective_state: accepted
+                      effective_start: '2026-05-03'
+                      granted_by: principal-applicant-1
+                      granted_at: '2026-05-01T09:00:00Z'
+                      accepted_by: principal-applicant-2
+                      accepted_at: '2026-05-03T10:00:00Z'
+                      pack_version: EXAMPLE-1
+                      revision: 2
+                      created_at: '2026-05-01T09:00:00Z'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+    post:
+      operationId: post_api_v1_taxpayers_tin_mandates
+      tags: [Taxpayer]
+      summary: Offer a dated scope-limited mandate
+      description: The client's owner offers a dated mandate restricted by pack-configured actions and tax types to a verified representative agent. Nothing is in force until the representative's owner accepts. The exclusive valid until day is at most the pack maximum after valid_from. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant, maker]
+        ownership: owner_or_maker_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: The party owner, or a maker whose active office is in scope and matches the party's serving office. Other roles receive 403.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OfferMandateRequest' }
+            examples:
+              example: { $ref: '#/components/examples/OfferMandateRequestExample' }
+      responses:
+        '200':
+          description: Offered mandate
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RepresentativeMandate' }
+              examples:
+                example: { $ref: '#/components/examples/RepresentativeMandateExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/mandates/{mandate}:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+      - $ref: '#/components/parameters/MandatePath'
+    get:
+      operationId: get_api_v1_taxpayers_tin_mandates_mandate
+      tags: [Taxpayer]
+      summary: Inspect one representative mandate
+      description: Returns one mandate and its effective scope when the actor owns either the client or the representative party. Expiry is derived at read time.
+      x-access-policy:
+        roles: [applicant, maker, checker, auditor]
+        ownership: owner_or_staff_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: The party owner, or a maker, checker or auditor whose active office is in scope and matches the party's serving office. Another applicant receives 404; other roles receive 403.
+      responses:
+        '200':
+          description: Mandate
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RepresentativeMandate' }
+              examples:
+                example: { $ref: '#/components/examples/RepresentativeMandateExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/mandates/{mandate}/accept:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+      - $ref: '#/components/parameters/MandatePath'
+    post:
+      operationId: post_api_v1_taxpayers_tin_mandates_mandate_accept
+      tags: [Taxpayer]
+      summary: Accept an offered mandate
+      description: The representative's owner accepts an offered mandate before its exclusive valid until day. Authority begins on the later of valid_from and the acceptance day.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant, maker]
+        ownership: owner_or_maker_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: The party owner, or a maker whose active office is in scope and matches the party's serving office. Other roles receive 403.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MandateActionRequest' }
+            examples:
+              example: { $ref: '#/components/examples/MandateActionRequestExample' }
+      responses:
+        '200':
+          description: Accepted mandate
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RepresentativeMandate' }
+              examples:
+                example: { $ref: '#/components/examples/RepresentativeMandateExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/mandates/{mandate}/decline:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+      - $ref: '#/components/parameters/MandatePath'
+    post:
+      operationId: post_api_v1_taxpayers_tin_mandates_mandate_decline
+      tags: [Taxpayer]
+      summary: Decline an offered mandate
+      description: The representative's owner declines an offered mandate. Decline is terminal.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant, maker]
+        ownership: owner_or_maker_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: The party owner, or a maker whose active office is in scope and matches the party's serving office. Other roles receive 403.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MandateActionRequest' }
+            examples:
+              example: { $ref: '#/components/examples/MandateActionRequestExample' }
+      responses:
+        '200':
+          description: Declined mandate
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RepresentativeMandate' }
+              examples:
+                example: { $ref: '#/components/examples/RepresentativeMandateExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/mandates/{mandate}/withdraw:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+      - $ref: '#/components/parameters/MandatePath'
+    post:
+      operationId: post_api_v1_taxpayers_tin_mandates_mandate_withdraw
+      tags: [Taxpayer]
+      summary: Withdraw an offered mandate
+      description: The client's owner withdraws an offered mandate before acceptance.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant, maker]
+        ownership: owner_or_maker_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: The party owner, or a maker whose active office is in scope and matches the party's serving office. Other roles receive 403.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MandateActionRequest' }
+            examples:
+              example: { $ref: '#/components/examples/MandateActionRequestExample' }
+      responses:
+        '200':
+          description: Withdrawn mandate
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RepresentativeMandate' }
+              examples:
+                example: { $ref: '#/components/examples/RepresentativeMandateExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/mandates/{mandate}/revoke:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+      - $ref: '#/components/parameters/MandatePath'
+    post:
+      operationId: post_api_v1_taxpayers_tin_mandates_mandate_revoke
+      tags: [Taxpayer]
+      summary: Revoke an accepted mandate
+      description: The client's owner revokes an accepted mandate with a reason, effective immediately. To change scope, revoke and offer again.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant, maker]
+        ownership: owner_or_maker_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: The party owner, or a maker whose active office is in scope and matches the party's serving office. Other roles receive 403.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MandateActionRequest' }
+            examples:
+              example: { $ref: '#/components/examples/MandateActionRequestExample' }
+      responses:
+        '200':
+          description: Revoked mandate
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RepresentativeMandate' }
+              examples:
+                example: { $ref: '#/components/examples/RepresentativeMandateExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/mandates/{mandate}/renounce:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+      - $ref: '#/components/parameters/MandatePath'
+    post:
+      operationId: post_api_v1_taxpayers_tin_mandates_mandate_renounce
+      tags: [Taxpayer]
+      summary: Renounce an accepted mandate
+      description: The representative's owner renounces an accepted mandate with a reason. Renounce is terminal.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant, maker]
+        ownership: owner_or_maker_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: The party owner, or a maker whose active office is in scope and matches the party's serving office. Other roles receive 403.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MandateActionRequest' }
+            examples:
+              example: { $ref: '#/components/examples/MandateActionRequestExample' }
+      responses:
+        '200':
+          description: Renounced mandate
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RepresentativeMandate' }
+              examples:
+                example: { $ref: '#/components/examples/RepresentativeMandateExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/taxpayers/{tin}/segmentation:
     parameters:
       - $ref: '#/components/parameters/TinPath'
@@ -4327,6 +4649,13 @@ components:
       description: "Permanent TIN (format validated against the active pack; synthetic example: 000000012)."
       schema: { type: string }
       example: '000000012'
+    MandatePath:
+      name: mandate
+      in: path
+      required: true
+      description: "Mandate reference returned by an offer (synthetic example: mandate-example1234)."
+      schema: { type: string }
+      example: mandate-example1234
     ReferencePath:
       name: reference
       in: path
@@ -5659,7 +5988,7 @@ components:
       type: object
       required: [stage, kind, target]
       properties:
-        stage: { type: string, enum: [expire_passes, activate_due_types, check_dormancy] }
+        stage: { type: string, enum: [expire_passes, expire_mandates, activate_due_types, check_dormancy, recheck_suspension_clearance, recheck_deregistration_clearance] }
         kind: { type: string }
         target: { type: string }
         reference: { type: string }
@@ -6111,6 +6440,52 @@ components:
         practice_number: { type: string }
         state: { type: string, enum: [verified] }
         client_count: { type: integer }
+        pack_version: { type: string }
+        revision: { type: integer }
+        created_at: { type: string, format: date-time }
+    OfferMandateRequest:
+      type: object
+      required: [representative, actions, valid_from, valid_until]
+      additionalProperties: false
+      properties:
+        representative: { type: string, description: Verified representative agent reference. }
+        actions: { type: array, items: { type: string }, description: Pack and kind configured action codes. }
+        tax_types: { type: array, items: { type: string }, description: Enabled tax types; empty means every enabled type the actions apply to. }
+        valid_from: { type: string, format: date }
+        valid_until: { type: string, format: date, description: Exclusive end day. }
+    MandateActionRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        revision: { type: integer, minimum: 1 }
+        reason: { type: string, maxLength: 500 }
+    RepresentativeMandate:
+      type: object
+      required: [reference, client, client_tin, representative, representative_tin, representative_agent, kind, actions, tax_types, valid_from, valid_until, state, effective_state, granted_by, granted_at, pack_version, revision, created_at]
+      additionalProperties: false
+      properties:
+        reference: { type: string }
+        client: { type: string }
+        client_tin: { type: string }
+        representative: { type: string }
+        representative_tin: { type: string }
+        representative_agent: { type: string }
+        kind: { type: string }
+        licence_reference: { type: string }
+        actions: { type: array, items: { type: string } }
+        tax_types: { type: array, items: { type: string } }
+        valid_from: { type: string, format: date }
+        valid_until: { type: string, format: date }
+        state: { type: string, enum: [offered, accepted, declined, withdrawn, revoked, renounced, expired, ended] }
+        effective_state: { type: string, enum: [offered, accepted, declined, withdrawn, revoked, renounced, expired, ended] }
+        effective_start: { type: string, format: date }
+        granted_by: { type: string }
+        granted_at: { type: string, format: date-time }
+        accepted_by: { type: string }
+        accepted_at: { type: string, format: date-time }
+        ended_by: { type: string }
+        ended_at: { type: string, format: date-time }
+        end_reason: { type: string }
         pack_version: { type: string }
         revision: { type: integer }
         created_at: { type: string, format: date-time }
@@ -6575,6 +6950,41 @@ components:
           tin: FOREIGN123456789
           lei: 5493001KJTIIGC8Y1R12
           effective_start: '2026-01-01'
+    MandateActionRequestExample:
+      value:
+        revision: 2
+        reason: Scope changed, revoke and offer again
+    OfferMandateRequestExample:
+      value:
+        representative: representative-example1234
+        actions: [read_profile]
+        tax_types: [vat, paye]
+        valid_from: '2026-05-01'
+        valid_until: '2026-07-01'
+    RepresentativeMandateExample:
+      value:
+        reference: mandate-example1234
+        client: taxpayer-example1234
+        client_tin: '000000012'
+        representative: taxpayer-example5678
+        representative_tin: '000000013'
+        representative_agent: representative-example1234
+        kind: tax_practitioner
+        licence_reference: PR000001
+        actions: [read_profile]
+        tax_types: [vat, paye]
+        valid_from: '2026-05-01'
+        valid_until: '2026-07-01'
+        state: accepted
+        effective_state: accepted
+        effective_start: '2026-05-03'
+        granted_by: principal-applicant-1
+        granted_at: '2026-05-01T09:00:00Z'
+        accepted_by: principal-applicant-2
+        accepted_at: '2026-05-03T10:00:00Z'
+        pack_version: EXAMPLE-1
+        revision: 2
+        created_at: '2026-05-01T09:00:00Z'
     RepresentativeAgentExample:
       value:
         reference: representative-example1234
