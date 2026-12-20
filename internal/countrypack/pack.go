@@ -86,6 +86,8 @@ type Pack struct {
 
 	Processing Processing `json:"processing"`
 
+	Discovery Discovery `json:"discovery"`
+
 	Credential CredentialPolicy `json:"credential"`
 
 	Inputs []celguard.Input `json:"inputs,omitempty"`

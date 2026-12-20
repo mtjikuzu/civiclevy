@@ -271,7 +271,7 @@ func (s *Service) screenOperatorRow(ctx context.Context, tx pgx.Tx, actor auth.P
 	identity := identityKeyString(key)
 	source := derefTrim(row.Source)
 	if source == "" {
-		source = defaultOperatorSource
+		source = s.defaultOperatorSource()
 	}
 	candidate := operatorCandidate{
 		row: row, source: source, key: key, identity: identity,
@@ -440,8 +440,15 @@ func identityKeyString(key duplicate.Key) string {
 	return key.Kind + "|" + key.Issuer + "|" + key.DocumentKind + "|" + key.Number
 }
 
-func leadReference(batchReference, identity string) string {
-	return "lead-" + shortHash(batchReference+"|"+identity)
+func (s *Service) defaultOperatorSource() string {
+	if s.pack != nil && s.pack.Discovery.DefaultSource != "" {
+		return s.pack.Discovery.DefaultSource
+	}
+	return defaultOperatorSource
+}
+
+func leadReference(_ string, identity string) string {
+	return "lead-" + shortHash(identity)
 }
 
 func quarantineReference(batchReference string, row batchRow) string {
