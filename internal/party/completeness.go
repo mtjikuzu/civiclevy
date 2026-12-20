@@ -149,36 +149,40 @@ func missingAddresses(addresses []Address, pack *countrypack.Pack, out *issueLis
 	physicalFound := false
 	for i := range addresses {
 		a := &addresses[i]
-		base := "/profile/addresses/" + strconv.Itoa(i)
 		if a.Use != nil && *a.Use == addressPhysical {
 			physicalFound = true
 		}
-		if missingText(a.Use) {
-			addMissing(out, base+"/use", "address use is required")
-		}
-		if missingText(a.FirstLine) {
-			addMissing(out, base+"/first_line", "address first line is required")
-		}
-		if missingText(a.Locality) {
-			addMissing(out, base+"/locality", "address locality is required")
-		}
-		if missingText(a.Country) {
-			addMissing(out, base+"/country", "address country is required")
-			continue
-		}
-		format, subdivisions, ok := addressRules(pack, *a.Country)
-		if !ok {
-			continue
-		}
-		if format.RequireRegion && len(subdivisions) > 0 && missingText(a.Region) {
-			addMissing(out, base+"/region", "region is required for this country")
-		}
-		if format.Postcode.Length > 0 && missingText(a.PostalCode) {
-			addMissing(out, base+"/postal_code", "postal code is required for this country")
-		}
+		checkAddressFields(i, a, pack, out)
 	}
 	if !physicalFound {
 		addMissing(out, "/profile/addresses", "physical address is required")
+	}
+}
+
+func checkAddressFields(i int, a *Address, pack *countrypack.Pack, out *issueList) {
+	base := "/profile/addresses/" + strconv.Itoa(i)
+	if missingText(a.Use) {
+		addMissing(out, base+"/use", "address use is required")
+	}
+	if missingText(a.FirstLine) {
+		addMissing(out, base+"/first_line", "address first line is required")
+	}
+	if missingText(a.Locality) {
+		addMissing(out, base+"/locality", "address locality is required")
+	}
+	if missingText(a.Country) {
+		addMissing(out, base+"/country", "address country is required")
+		return
+	}
+	format, subdivisions, ok := addressRules(pack, *a.Country)
+	if !ok {
+		return
+	}
+	if format.RequireRegion && len(subdivisions) > 0 && missingText(a.Region) {
+		addMissing(out, base+"/region", "region is required for this country")
+	}
+	if format.Postcode.Length > 0 && missingText(a.PostalCode) {
+		addMissing(out, base+"/postal_code", "postal code is required for this country")
 	}
 }
 

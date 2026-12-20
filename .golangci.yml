@@ -45,6 +45,7 @@ linters:
     - gocritic
     - revive
     - cyclop
+    - gocognit
     - goconst
     - misspell
     - paralleltest
@@ -52,6 +53,8 @@ linters:
   settings:
     cyclop:
       max-complexity: 15
+    gocognit:
+      min-complexity: 15
     sloglint:
       context: all
       attr-only: true
@@ -169,6 +172,7 @@ linters:
       - path: _test\.go$
         linters:
           - cyclop
+          - gocognit
           - goconst
           - gosec
           - errcheck

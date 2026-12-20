@@ -93,29 +93,38 @@ func Compile(inputs []Input, guards []Guard) ([]Guard, error) {
 		}
 		seen[g.Name] = true
 
-		ast, issues := env.Compile(g.Expression)
-		if issues != nil && issues.Err() != nil {
-			return nil, fmt.Errorf("guard %q: %w", g.Name, issues.Err())
-		}
-		if ast == nil {
-			return nil, fmt.Errorf("guard %q: expression did not type-check", g.Name)
-		}
-		if ast.OutputType() != cel.BoolType {
-			return nil, fmt.Errorf("guard %q: expression type %s is not bool", g.Name, ast.OutputType())
-		}
-		program, err := env.Program(ast, cel.CostTracking(nil))
+		compiledGuard, err := compileGuard(env, g)
 		if err != nil {
-			return nil, fmt.Errorf("guard %q: compile program: %w", g.Name, err)
+			return nil, err
 		}
-		compiled = append(compiled, Guard{
-			Name:       g.Name,
-			Expression: g.Expression,
-			ast:        ast,
-			program:    program,
-			env:        env,
-		})
+		compiled = append(compiled, compiledGuard)
 	}
 	return compiled, nil
+}
+
+// compileGuard parses, type-checks and compiles one guard into env.
+func compileGuard(env *cel.Env, g Guard) (Guard, error) {
+	ast, issues := env.Compile(g.Expression)
+	if issues != nil && issues.Err() != nil {
+		return Guard{}, fmt.Errorf("guard %q: %w", g.Name, issues.Err())
+	}
+	if ast == nil {
+		return Guard{}, fmt.Errorf("guard %q: expression did not type-check", g.Name)
+	}
+	if ast.OutputType() != cel.BoolType {
+		return Guard{}, fmt.Errorf("guard %q: expression type %s is not bool", g.Name, ast.OutputType())
+	}
+	program, err := env.Program(ast, cel.CostTracking(nil))
+	if err != nil {
+		return Guard{}, fmt.Errorf("guard %q: compile program: %w", g.Name, err)
+	}
+	return Guard{
+		Name:       g.Name,
+		Expression: g.Expression,
+		ast:        ast,
+		program:    program,
+		env:        env,
+	}, nil
 }
 
 // Evaluate evaluates one compiled guard against vars using at most budget

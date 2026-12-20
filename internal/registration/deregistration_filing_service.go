@@ -38,34 +38,9 @@ func (s *Service) queueDeregistrationFinalPeriodTx(ctx context.Context, tx pgx.T
 	if !validDay(effectiveDate) {
 		effectiveDate = now.UTC().Format("2006-01-02")
 	}
-	registrations, err := s.deregistrationFilingRegistrations(ctx, tx, statusReq, scoped, scope)
+	targets, err := s.deregistrationFinalPeriodTargets(ctx, tx, statusReq, scoped, scope, effectiveDate, now)
 	if err != nil {
 		return err
-	}
-	openingDay := deregistrationCaseOpeningDay(statusReq, now, effectiveDate)
-	tin, err := s.deregistrationFilingTaxpayerTIN(ctx, tx, statusReq.Taxpayer)
-	if err != nil {
-		return err
-	}
-	dueIntervalDays := s.deregistrationDueIntervalDays()
-	targets := make([]FilingPeriodTarget, 0, len(registrations))
-	for _, reg := range registrations {
-		if (reg.State != TypeRegistrationStateActive && reg.State != TypeRegistrationStateSuspended) ||
-			reg.Frequency == "" {
-			continue
-		}
-		target, buildErr := buildFilingPeriodTarget(reg, effectiveDate, reg.Frequency,
-			dueIntervalDays, openingDay)
-		if buildErr != nil {
-			return buildErr
-		}
-		missing, missingErr := s.missingDeregistrationReturns(ctx, statusReq, tin, reg,
-			effectiveDate, openingDay, dueIntervalDays)
-		if missingErr != nil {
-			return missingErr
-		}
-		target.MissingReturns = missing
-		targets = append(targets, target)
 	}
 	if len(targets) == 0 {
 		return nil
@@ -78,11 +53,56 @@ func (s *Service) queueDeregistrationFinalPeriodTx(ctx context.Context, tx pgx.T
 		CaseReference:   statusReq.Reference,
 		Taxpayer:        statusReq.Taxpayer,
 		EffectiveDate:   effectiveDate,
-		DueIntervalDays: dueIntervalDays,
+		DueIntervalDays: s.deregistrationDueIntervalDays(),
 		Instruction:     FilingInstructionTruncate,
 		Targets:         targets,
 		CreatedAt:       now.UTC(),
 	})
+}
+
+func (s *Service) deregistrationFinalPeriodTargets(ctx context.Context, tx pgx.Tx,
+	statusReq TaxpayerStatusRequest, scoped bool, scope typeClosureScope, effectiveDate string,
+	now time.Time,
+) ([]FilingPeriodTarget, error) {
+	registrations, err := s.deregistrationFilingRegistrations(ctx, tx, statusReq, scoped, scope)
+	if err != nil {
+		return nil, err
+	}
+	openingDay := deregistrationCaseOpeningDay(statusReq, now, effectiveDate)
+	tin, err := s.deregistrationFilingTaxpayerTIN(ctx, tx, statusReq.Taxpayer)
+	if err != nil {
+		return nil, err
+	}
+	dueIntervalDays := s.deregistrationDueIntervalDays()
+	targets := make([]FilingPeriodTarget, 0, len(registrations))
+	for _, reg := range registrations {
+		if (reg.State != TypeRegistrationStateActive && reg.State != TypeRegistrationStateSuspended) ||
+			reg.Frequency == "" {
+			continue
+		}
+		target, err := s.buildDeregistrationFilingTarget(ctx, statusReq, tin, reg,
+			effectiveDate, openingDay, dueIntervalDays)
+		if err != nil {
+			return nil, err
+		}
+		targets = append(targets, target)
+	}
+	return targets, nil
+}
+
+func (s *Service) buildDeregistrationFilingTarget(ctx context.Context, statusReq TaxpayerStatusRequest,
+	tin string, reg TypeRegistration, effectiveDate, openingDay string, dueIntervalDays int,
+) (FilingPeriodTarget, error) {
+	target, err := buildFilingPeriodTarget(reg, effectiveDate, reg.Frequency, dueIntervalDays, openingDay)
+	if err != nil {
+		return FilingPeriodTarget{}, err
+	}
+	missing, err := s.missingDeregistrationReturns(ctx, statusReq, tin, reg, effectiveDate, openingDay, dueIntervalDays)
+	if err != nil {
+		return FilingPeriodTarget{}, err
+	}
+	target.MissingReturns = missing
+	return target, nil
 }
 
 // deregistrationFilingTaxpayerTIN resolves the TIN used by Filing queries for

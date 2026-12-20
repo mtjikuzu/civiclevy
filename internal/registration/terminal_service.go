@@ -38,54 +38,68 @@ func (s *Service) loadTypeRegistrationsForTerminal(ctx context.Context, tx pgx.T
 
 func (s *Service) cancelPendingTypeStatusRequestsForType(ctx context.Context, tx pgx.Tx, reg TypeRegistration,
 	actor domain.PrincipalID, office, reason string, now time.Time, requestID string) error {
+	refs, err := loadPendingTypeStatusRefs(ctx, tx, reg.Reference)
+	if err != nil {
+		return err
+	}
+	for _, ref := range refs {
+		if err := s.cancelTypeStatusRequestTx(ctx, tx, reg, ref, actor, office, reason, now, requestID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func loadPendingTypeStatusRefs(ctx context.Context, tx pgx.Tx, registration string) ([]string, error) {
 	rows, err := tx.Query(ctx,
 		`SELECT reference FROM type_registration_status_request
 		 WHERE registration = $1 AND decision_state = 'pending'
-		 ORDER BY created_at, reference FOR UPDATE`, reg.Reference,
+		 ORDER BY created_at, reference FOR UPDATE`, registration,
 	)
 	if err != nil {
-		return fmt.Errorf("load pending type status requests: %w", err)
+		return nil, fmt.Errorf("load pending type status requests: %w", err)
 	}
+	defer rows.Close()
 	refs := make([]string, 0)
 	for rows.Next() {
 		var ref string
 		if err := rows.Scan(&ref); err != nil {
-			rows.Close()
-			return fmt.Errorf("scan pending type status request: %w", err)
+			return nil, fmt.Errorf("scan pending type status request: %w", err)
 		}
 		refs = append(refs, ref)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
-		return fmt.Errorf("iterate pending type status requests: %w", err)
+		return nil, fmt.Errorf("iterate pending type status requests: %w", err)
 	}
-	rows.Close()
-	for _, ref := range refs {
-		updated, err := updateTypeStatusRequestDecision(ctx, tx, ref, TypeStatusRequestCancelled,
-			string(actor), reason, now)
-		if err != nil {
-			return err
-		}
-		if !updated {
-			continue
-		}
-		if err := s.writeHistory(ctx, tx, reg.Reference, reg.Revision, ActionTypeStatusCancelled,
-			actor, office, reg.State, reg.State, []string{}, reason,
-			taxTypeRegistrationPurpose, channelService, requestID); err != nil {
-			return err
-		}
-		if err := s.recordTypeDecision(ctx, tx, reg, office, DecisionStatusCancelled,
-			actor, reason, now); err != nil {
-			return err
-		}
-		if statusReq, found, err := loadTypeStatusRequest(ctx, tx, ref, false); err != nil {
-			return err
-		} else if found && statusReq.ProposedState == TypeStatusProposalClose {
-			if err := updateTypeClosureCaseDecision(ctx, tx, statusReq.Reference,
-				TypeStatusRequestCancelled, string(actor), reason, now); err != nil {
-				return err
-			}
-		}
+	return refs, nil
+}
+
+func (s *Service) cancelTypeStatusRequestTx(ctx context.Context, tx pgx.Tx, reg TypeRegistration,
+	ref string, actor domain.PrincipalID, office, reason string, now time.Time, requestID string) error {
+	updated, err := updateTypeStatusRequestDecision(ctx, tx, ref, TypeStatusRequestCancelled,
+		string(actor), reason, now)
+	if err != nil {
+		return err
+	}
+	if !updated {
+		return nil
+	}
+	if err := s.writeHistory(ctx, tx, reg.Reference, reg.Revision, ActionTypeStatusCancelled,
+		actor, office, reg.State, reg.State, []string{}, reason,
+		taxTypeRegistrationPurpose, channelService, requestID); err != nil {
+		return err
+	}
+	if err := s.recordTypeDecision(ctx, tx, reg, office, DecisionStatusCancelled,
+		actor, reason, now); err != nil {
+		return err
+	}
+	statusReq, found, err := loadTypeStatusRequest(ctx, tx, ref, false)
+	if err != nil {
+		return err
+	}
+	if found && statusReq.ProposedState == TypeStatusProposalClose {
+		return updateTypeClosureCaseDecision(ctx, tx, statusReq.Reference,
+			TypeStatusRequestCancelled, string(actor), reason, now)
 	}
 	return nil
 }
@@ -148,23 +162,29 @@ func (s *Service) closeTypesForTerminal(ctx context.Context, tx pgx.Tx, taxpayer
 		return err
 	}
 	for _, reg := range registrations {
-		if err := s.cancelPendingTypeStatusRequestsForType(ctx, tx, reg, actor, office,
-			cancelReason, now, requestID); err != nil {
+		if err := s.applyTerminalEffectToType(ctx, tx, reg, actor, office, closeReason,
+			cancelReason, now, today, requestID, cancelPending); err != nil {
 			return err
 		}
-		if reg.State == TypeRegistrationStateActive || reg.State == TypeRegistrationStateSuspended {
-			if err := s.closeActiveTypeForTerminal(ctx, tx, reg, actor, office,
-				closeReason, now, today, requestID); err != nil {
-				return err
-			}
-			continue
-		}
-		if cancelPending && (reg.State == TypeRegistrationStatePending || reg.State == TypeRegistrationStateApproved) {
-			if err := s.cancelPendingTypeForTerminal(ctx, tx, reg, actor, office,
-				cancelReason, now, requestID); err != nil {
-				return err
-			}
-		}
+	}
+	return nil
+}
+
+func (s *Service) applyTerminalEffectToType(ctx context.Context, tx pgx.Tx, reg TypeRegistration,
+	actor domain.PrincipalID, office, closeReason, cancelReason string,
+	now time.Time, today, requestID string, cancelPending bool,
+) error {
+	if err := s.cancelPendingTypeStatusRequestsForType(ctx, tx, reg, actor, office,
+		cancelReason, now, requestID); err != nil {
+		return err
+	}
+	if reg.State == TypeRegistrationStateActive || reg.State == TypeRegistrationStateSuspended {
+		return s.closeActiveTypeForTerminal(ctx, tx, reg, actor, office,
+			closeReason, now, today, requestID)
+	}
+	if cancelPending && (reg.State == TypeRegistrationStatePending || reg.State == TypeRegistrationStateApproved) {
+		return s.cancelPendingTypeForTerminal(ctx, tx, reg, actor, office,
+			cancelReason, now, requestID)
 	}
 	return nil
 }

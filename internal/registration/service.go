@@ -3,6 +3,7 @@ package registration
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -256,21 +257,7 @@ func (s *Service) execute(ctx context.Context, actor auth.Principal, requestID, 
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		res, err := fn(ctx, tx)
 		if err != nil {
-			var ref refusal
-			if !errors.As(err, &ref) {
-				return err
-			}
-			if !ref.skipAudit {
-				office := ref.office
-				if office == "" {
-					office = refusalOffice(actor)
-				}
-				if auditErr := s.recordActionFailed(ctx, tx, actor, office, requestID, purpose, ref.target, refusalReason(ref.cause)); auditErr != nil {
-					return auditErr
-				}
-			}
-			outcomeErr = ref.cause
-			return nil
+			return s.handleExecuteRefusal(ctx, tx, actor, requestID, purpose, err, &outcomeErr)
 		}
 		out = res.app
 		deliveries = res.riskDeliveries
@@ -282,13 +269,41 @@ func (s *Service) execute(ctx context.Context, actor auth.Principal, requestID, 
 	if outcomeErr != nil {
 		return Application{}, outcomeErr
 	}
+	return s.finalizeExecutedApplication(ctx, actor, &out, deliveries)
+}
+
+// handleExecuteRefusal audits a refusal and stores its cause in outcomeErr, or
+// returns non-refusal errors directly. A nil return commits the transaction.
+func (s *Service) handleExecuteRefusal(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	requestID, purpose string, err error, outcomeErr *error,
+) error {
+	var ref refusal
+	if !errors.As(err, &ref) {
+		return err
+	}
+	if !ref.skipAudit {
+		office := ref.office
+		if office == "" {
+			office = refusalOffice(actor)
+		}
+		if auditErr := s.recordActionFailed(ctx, tx, actor, office, requestID, purpose, ref.target, refusalReason(ref.cause)); auditErr != nil {
+			return auditErr
+		}
+	}
+	*outcomeErr = ref.cause
+	return nil
+}
+
+func (s *Service) finalizeExecutedApplication(ctx context.Context, actor auth.Principal,
+	out *Application, deliveries []string,
+) (Application, error) {
 	if err := s.attemptCommittedRiskDeliveries(ctx, deliveries, actor.ID); err != nil {
 		return Application{}, err
 	}
-	if err := s.hydrate(ctx, actor, &out); err != nil {
+	if err := s.hydrate(ctx, actor, out); err != nil {
 		return Application{}, err
 	}
-	return out, nil
+	return *out, nil
 }
 
 func channelForActor(actor auth.Principal) string {
@@ -698,13 +713,8 @@ func (s *Service) hydrateLegalState(ctx context.Context, actor auth.Principal, a
 }
 
 func (s *Service) hydrateBindings(ctx context.Context, actor auth.Principal, app *Application) error {
-	if app.Purpose == purposeLight && app.State == StateCompleted {
-		p, err := loadPass(ctx, s.store, app.Party)
-		if err != nil {
-			return err
-		}
-		p.State = p.stateAt(s.clock.Now())
-		app.Pass = &p
+	if err := s.hydratePass(ctx, app); err != nil {
+		return err
 	}
 	if s.showCandidates(actor, *app) {
 		candidates, err := s.duplicate.Candidates(ctx, app.Reference, app.Revision)
@@ -725,22 +735,43 @@ func (s *Service) hydrateBindings(ctx context.Context, actor auth.Principal, app
 		return err
 	}
 	app.RiskPreview = preview
-	if app.State == StateCompleted && app.Party != "" {
-		risk, err := loadProfileRisk(ctx, s.store, app.Party, app.PriorPartyRevision+1)
-		if err != nil {
-			return err
-		}
-		app.Risk = risk
-		delivery, err := loadRiskDeliveryForRisk(ctx, s.store, risk)
-		if err != nil {
-			return err
-		}
-		app.RiskDelivery = delivery
+	if err := s.hydrateCompletedRisk(ctx, app); err != nil {
+		return err
 	}
 	if app.TaxpayerRef == "" {
 		return nil
 	}
 	return s.hydrateTaxpayer(ctx, app)
+}
+
+func (s *Service) hydratePass(ctx context.Context, app *Application) error {
+	if app.Purpose != purposeLight || app.State != StateCompleted {
+		return nil
+	}
+	p, err := loadPass(ctx, s.store, app.Party)
+	if err != nil {
+		return err
+	}
+	p.State = p.stateAt(s.clock.Now())
+	app.Pass = &p
+	return nil
+}
+
+func (s *Service) hydrateCompletedRisk(ctx context.Context, app *Application) error {
+	if app.State != StateCompleted || app.Party == "" {
+		return nil
+	}
+	risk, err := loadProfileRisk(ctx, s.store, app.Party, app.PriorPartyRevision+1)
+	if err != nil {
+		return err
+	}
+	app.Risk = risk
+	delivery, err := loadRiskDeliveryForRisk(ctx, s.store, risk)
+	if err != nil {
+		return err
+	}
+	app.RiskDelivery = delivery
+	return nil
 }
 
 func (s *Service) hydrateTaxpayer(ctx context.Context, app *Application) error {
@@ -1548,40 +1579,55 @@ func (s *Service) reviewCore(ctx context.Context, tx pgx.Tx, actor auth.Principa
 		return result{}, refuse(app.Reference, app.Office, ErrStateConflict)
 	}
 	if toState == StateRejected && !app.targetsExistingParty() {
-		if _, err := s.duplicate.RejectApplicationTx(ctx, tx, duplicate.TransitionCommand{
-			Application: app.Reference, Revision: app.Revision, Reason: reason,
-			Actor: actor.ID, Office: app.Office, RequestID: requestID,
-		}); err != nil {
-			if isRefusal(err) {
-				return result{}, refuse(app.Reference, app.Office, err)
-			}
+		if err := s.rejectExistingPartyTx(ctx, tx, actor, requestID, app, reason); err != nil {
 			return result{}, err
 		}
 	}
-	updated, err := updateApplicationState(ctx, tx, app.Reference, app.Revision, app.State, toState, nil, now)
-	if err != nil {
-		return result{}, err
-	}
-	if !updated {
-		return result{}, refuse(app.Reference, app.Office, ErrStateConflict)
-	}
-	if err := s.writeHistory(ctx, tx, app.Reference, app.Revision, event.Action, actor.ID, app.Office, event.PreviousState, event.NextState, event.ChangedFields, reason, purposeDecision, channelStaff, requestID); err != nil {
-		return result{}, err
-	}
-	decisionAction := DecisionReturned
-	if toState == StateRejected {
-		decisionAction = DecisionRejected
-	}
-	if err := s.recordDecision(ctx, tx, app, decisionAction, actor.ID, reason, app.PackVersion, now); err != nil {
-		return result{}, err
-	}
-	if err := reviewProcessingClock(ctx, tx, app, toState, now); err != nil {
+	if err := s.commitReviewState(ctx, tx, actor, requestID, app, event, toState, reason, now); err != nil {
 		return result{}, err
 	}
 	app.State = toState
 	app.Holds = []string{}
 	app.UpdatedAt = now
 	return result{app: app}, nil
+}
+
+func (s *Service) rejectExistingPartyTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	requestID string, app Application, reason string,
+) error {
+	if _, err := s.duplicate.RejectApplicationTx(ctx, tx, duplicate.TransitionCommand{
+		Application: app.Reference, Revision: app.Revision, Reason: reason,
+		Actor: actor.ID, Office: app.Office, RequestID: requestID,
+	}); err != nil {
+		if isRefusal(err) {
+			return refuse(app.Reference, app.Office, err)
+		}
+		return err
+	}
+	return nil
+}
+
+func (s *Service) commitReviewState(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	requestID string, app Application, event Event, toState, reason string, now time.Time,
+) error {
+	updated, err := updateApplicationState(ctx, tx, app.Reference, app.Revision, app.State, toState, nil, now)
+	if err != nil {
+		return err
+	}
+	if !updated {
+		return refuse(app.Reference, app.Office, ErrStateConflict)
+	}
+	if err := s.writeHistory(ctx, tx, app.Reference, app.Revision, event.Action, actor.ID, app.Office, event.PreviousState, event.NextState, event.ChangedFields, reason, purposeDecision, channelStaff, requestID); err != nil {
+		return err
+	}
+	decisionAction := DecisionReturned
+	if toState == StateRejected {
+		decisionAction = DecisionRejected
+	}
+	if err := s.recordDecision(ctx, tx, app, decisionAction, actor.ID, reason, app.PackVersion, now); err != nil {
+		return err
+	}
+	return reviewProcessingClock(ctx, tx, app, toState, now)
 }
 
 // Revise retains a new draft revision for an owner correction. A rejected
@@ -1597,12 +1643,7 @@ func (s *Service) Revise(ctx context.Context, actor auth.Principal, requestID, r
 func (s *Service) validateReviseRequest(app Application, req ReviseRequest, today string) (string, party.Profile, []countrypack.TaxChoice, error) {
 	issues := issueList{}
 	revision := parseRevisionValue(req.Revision, &issues)
-	var reason string
-	if app.State == StateRejected {
-		reason = parseRequiredReason(req.Reason, &issues)
-	} else {
-		reason = parseOptionalReason(req.Reason, &issues)
-	}
+	reason := parseReviseReason(app.State, req.Reason, &issues)
 	if len(req.Profile) == 0 || string(req.Profile) == "null" {
 		issues.add("/profile", reasonMissing, "profile is required")
 	}
@@ -1615,21 +1656,44 @@ func (s *Service) validateReviseRequest(app Application, req ReviseRequest, toda
 	if !reviseStateAllowed(app.State) {
 		return "", party.Profile{}, nil, refuse(app.Reference, app.Office, ErrStateConflict)
 	}
-	profile, parseIssues := party.ParseProfile(req.Profile, s.pack)
+	profile, err := s.parseAndValidateReviseProfile(app, req.Profile, today)
+	if err != nil {
+		return "", party.Profile{}, nil, err
+	}
+	choices, err := s.validateReviseSelections(app, req.Selections, profile, today)
+	if err != nil {
+		return "", party.Profile{}, nil, err
+	}
+	return reason, profile, choices, nil
+}
+
+func parseReviseReason(state string, raw *string, issues *issueList) string {
+	if state == StateRejected {
+		return parseRequiredReason(raw, issues)
+	}
+	return parseOptionalReason(raw, issues)
+}
+
+func (s *Service) parseAndValidateReviseProfile(app Application, raw json.RawMessage, today string) (party.Profile, error) {
+	profile, parseIssues := party.ParseProfile(raw, s.pack)
 	if len(parseIssues) > 0 {
-		return "", party.Profile{}, nil, refuse(app.Reference, app.Office, &party.ValidationError{Issues: parseIssues})
+		return party.Profile{}, refuse(app.Reference, app.Office, &party.ValidationError{Issues: parseIssues})
 	}
 	invalid := party.ValidateProfile(app.Kind, app.Purpose, &profile, s.pack, today)
 	if len(invalid) > 0 {
-		return "", party.Profile{}, nil, refuse(app.Reference, app.Office, &party.ValidationError{Issues: invalid})
+		return party.Profile{}, refuse(app.Reference, app.Office, &party.ValidationError{Issues: invalid})
 	}
+	return profile, nil
+}
+
+func (s *Service) validateReviseSelections(app Application, raw *[]countrypack.TaxChoice, profile party.Profile, today string) ([]countrypack.TaxChoice, error) {
 	choices := app.Selections
-	if req.Selections != nil {
-		choices = *req.Selections
+	if raw != nil {
+		choices = *raw
 	}
 	if len(choices) > 0 {
 		if !app.acceptsSelections() {
-			return "", party.Profile{}, nil, refuse(app.Reference, app.Office, validationError(issueList{{
+			return nil, refuse(app.Reference, app.Office, validationError(issueList{{
 				Pointer: selectionPointer, Reason: reasonNotAllowed, Detail: "type selections are only allowed on full registration",
 			}}))
 		}
@@ -1641,14 +1705,14 @@ func (s *Service) validateReviseRequest(app Application, req ReviseRequest, toda
 			normalized, _, selectionIssues = party.ValidateTaxChoices(profile, choices, s.pack, today, true, s.evalOptions()...)
 		}
 		if len(selectionIssues) > 0 {
-			return "", party.Profile{}, nil, refuse(app.Reference, app.Office, validationError(issueList(selectionIssues)))
+			return nil, refuse(app.Reference, app.Office, validationError(issueList(selectionIssues)))
 		}
 		choices = normalized
 	}
 	if choices == nil {
 		choices = []countrypack.TaxChoice{}
 	}
-	return reason, profile, choices, nil
+	return choices, nil
 }
 
 func reviseStateAllowed(state string) bool {

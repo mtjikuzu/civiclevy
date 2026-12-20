@@ -53,54 +53,64 @@ func (s *Service) ExtendSuspensionCase(ctx context.Context, actor auth.Principal
 		if err != nil {
 			return err
 		}
-		endDate, evidence, reason, err := parseSuspensionExtensionRequest(req, c, s.pack)
-		if err != nil {
-			return refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
-		}
-		merged := append(append([]string(nil), c.EvidenceReferences...), evidence...)
-		merged = normalizeEvidenceReferences(merged)
-		if strings.TrimSpace(reason) == "" {
-			reason = suspensionExtensionReason
-		}
-		updated, err := updateSuspensionCaseEndDate(ctx, tx, c.Reference, c.Revision, endDate, merged, now)
+		updated, err := s.applySuspensionExtensionTx(ctx, tx, actor, requestID, data, c, req, now)
 		if err != nil {
 			return err
 		}
-		if !updated {
-			return refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStaleRevision)
-		}
-		extension := SuspensionExtension{
-			Reference:          suspensionExtensionReference(),
-			CaseReference:      c.Reference,
-			PreviousEndDate:    c.EndDate,
-			EndDate:            endDate,
-			Reason:             reason,
-			EvidenceReferences: evidence,
-			RecordedBy:         string(actor.ID),
-			RecordedAt:         now,
-		}
-		if err := insertSuspensionExtension(ctx, tx, extension); err != nil {
-			return err
-		}
-		if err := s.writeHistory(ctx, tx, data.reg.Reference, data.reg.Revision, ActionTypeSuspensionExtended,
-			actor.ID, data.partyInfo.Office, data.reg.State, data.reg.State, []string{"end_date"},
-			reason, taxTypeRegistrationPurpose, channelService, requestID); err != nil {
-			return err
-		}
-		c.EndDate = endDate
-		c.EvidenceReferences = merged
-		c.Revision++
-		c.UpdatedAt = now
-		if err := hydrateSuspensionReview(ctx, tx, &c); err != nil {
-			return err
-		}
-		out = c
+		out = updated
 		return nil
 	})
 	if err != nil {
 		return SuspensionCase{}, unwrapRefusal(err)
 	}
 	return out, nil
+}
+
+func (s *Service) applySuspensionExtensionTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	requestID string, data typeActionContext, c SuspensionCase, req SuspensionExtensionRequest,
+	now time.Time,
+) (SuspensionCase, error) {
+	endDate, evidence, reason, err := parseSuspensionExtensionRequest(req, c, s.pack)
+	if err != nil {
+		return SuspensionCase{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
+	}
+	merged := normalizeEvidenceReferences(append(append([]string(nil), c.EvidenceReferences...), evidence...))
+	if strings.TrimSpace(reason) == "" {
+		reason = suspensionExtensionReason
+	}
+	updated, err := updateSuspensionCaseEndDate(ctx, tx, c.Reference, c.Revision, endDate, merged, now)
+	if err != nil {
+		return SuspensionCase{}, err
+	}
+	if !updated {
+		return SuspensionCase{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStaleRevision)
+	}
+	extension := SuspensionExtension{
+		Reference:          suspensionExtensionReference(),
+		CaseReference:      c.Reference,
+		PreviousEndDate:    c.EndDate,
+		EndDate:            endDate,
+		Reason:             reason,
+		EvidenceReferences: evidence,
+		RecordedBy:         string(actor.ID),
+		RecordedAt:         now,
+	}
+	if err := insertSuspensionExtension(ctx, tx, extension); err != nil {
+		return SuspensionCase{}, err
+	}
+	if err := s.writeHistory(ctx, tx, data.reg.Reference, data.reg.Revision, ActionTypeSuspensionExtended,
+		actor.ID, data.partyInfo.Office, data.reg.State, data.reg.State, []string{"end_date"},
+		reason, taxTypeRegistrationPurpose, channelService, requestID); err != nil {
+		return SuspensionCase{}, err
+	}
+	c.EndDate = endDate
+	c.EvidenceReferences = merged
+	c.Revision++
+	c.UpdatedAt = now
+	if err := hydrateSuspensionReview(ctx, tx, &c); err != nil {
+		return SuspensionCase{}, err
+	}
+	return c, nil
 }
 
 func (s *Service) prepareSuspensionExtension(ctx context.Context, tx pgx.Tx, actor auth.Principal,

@@ -33,40 +33,51 @@ func (s *Service) EscalateDue(ctx context.Context, now time.Time, requestID stri
 	instant := now.UTC()
 	result := EscalationResult{}
 	for {
-		if err := ctx.Err(); err != nil {
-			return result, err
-		}
-		due, err := DueForEscalation(ctx, s.store, instant, escalationBatchSize)
+		progressed, err := s.escalateBatch(ctx, instant, requestID, &result)
 		if err != nil {
 			return result, err
-		}
-		if len(due) == 0 {
-			break
-		}
-		result.Due += len(due)
-		progressed := 0
-		for i := range due {
-			escalated, err := s.escalateNotice(ctx, due[i].ID, instant, requestID)
-			if err != nil {
-				return result, err
-			}
-			if escalated {
-				result.Escalated++
-				progressed++
-			} else {
-				result.Skipped++
-			}
 		}
 		if progressed == 0 {
 			break
 		}
 	}
+	s.logEscalationRun(ctx, requestID, result)
+	return result, nil
+}
+
+// escalateBatch escalates one batch of due notices, accumulating counts into
+// result, and returns how many notices escalated in the batch.
+func (s *Service) escalateBatch(ctx context.Context, instant time.Time, requestID string, result *EscalationResult) (int, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	due, err := DueForEscalation(ctx, s.store, instant, escalationBatchSize)
+	if err != nil {
+		return 0, err
+	}
+	result.Due += len(due)
+	progressed := 0
+	for i := range due {
+		escalated, err := s.escalateNotice(ctx, due[i].ID, instant, requestID)
+		if err != nil {
+			return progressed, err
+		}
+		if escalated {
+			result.Escalated++
+			progressed++
+		} else {
+			result.Skipped++
+		}
+	}
+	return progressed, nil
+}
+
+func (s *Service) logEscalationRun(ctx context.Context, requestID string, result EscalationResult) {
 	s.logger.InfoContext(ctx, "task notice escalation run completed",
 		slog.String("request_id", requestID),
 		slog.Int("due", result.Due),
 		slog.Int("escalated", result.Escalated),
 		slog.Int("skipped", result.Skipped))
-	return result, nil
 }
 
 func (s *Service) escalateNotice(ctx context.Context, noticeID int64, now time.Time, requestID string) (bool, error) {

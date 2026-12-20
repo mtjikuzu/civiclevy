@@ -140,56 +140,70 @@ func (d *Dispatcher) materialize(ctx context.Context, now time.Time) error {
 		return err
 	}
 	return d.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		type outboxRow struct {
-			outboxID                 int64
-			eventID, subject, evType string
-			action, targetKind, dest string
-			revision, sequence       int
-		}
-		rows, err := tx.Query(ctx,
-			`SELECT id, event_id, subject, revision, sequence, event_type,
-			        COALESCE(data->>'action', ''), COALESCE(data->>'target_kind', ''),
-			        COALESCE(data->>'destination', '')
-			 FROM domain_events_outbox ORDER BY id`)
+		pending, err := loadOutboxRows(ctx, tx)
 		if err != nil {
-			return fmt.Errorf("materialize event deliveries: %w", err)
+			return err
 		}
-		pending := make([]outboxRow, 0)
-		for rows.Next() {
-			var row outboxRow
-			if err := rows.Scan(&row.outboxID, &row.eventID, &row.subject, &row.revision,
-				&row.sequence, &row.evType, &row.action, &row.targetKind, &row.dest); err != nil {
-				rows.Close()
-				return fmt.Errorf("materialize event deliveries: %w", err)
-			}
-			pending = append(pending, row)
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return fmt.Errorf("materialize event deliveries: %w", err)
-		}
-		rows.Close()
 		for _, row := range pending {
-			meta := eventMeta{
-				EventType: row.evType, Action: row.action,
-				TargetKind: row.targetKind, Destination: row.dest,
-			}
-			for _, destination := range d.registry.subscribersFor(meta) {
-				if _, err := tx.Exec(ctx,
-					`INSERT INTO event_delivery
-					 (destination, event_id, subject, revision, sequence, outbox_id,
-					  state, next_attempt_at, created_at, updated_at)
-					 VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7, $7, $7)
-					 ON CONFLICT (destination, event_id) DO NOTHING`,
-					destination, row.eventID, row.subject, row.revision, row.sequence,
-					row.outboxID, now,
-				); err != nil {
-					return fmt.Errorf("materialize event deliveries: %w", err)
-				}
+			if err := d.materializeRow(ctx, tx, row, now); err != nil {
+				return err
 			}
 		}
 		return nil
 	})
+}
+
+type outboxRow struct {
+	outboxID                 int64
+	eventID, subject, evType string
+	action, targetKind, dest string
+	revision, sequence       int
+}
+
+func loadOutboxRows(ctx context.Context, tx pgx.Tx) ([]outboxRow, error) {
+	rows, err := tx.Query(ctx,
+		`SELECT id, event_id, subject, revision, sequence, event_type,
+		        COALESCE(data->>'action', ''), COALESCE(data->>'target_kind', ''),
+		        COALESCE(data->>'destination', '')
+		 FROM domain_events_outbox ORDER BY id`)
+	if err != nil {
+		return nil, fmt.Errorf("materialize event deliveries: %w", err)
+	}
+	defer rows.Close()
+	pending := make([]outboxRow, 0)
+	for rows.Next() {
+		var row outboxRow
+		if err := rows.Scan(&row.outboxID, &row.eventID, &row.subject, &row.revision,
+			&row.sequence, &row.evType, &row.action, &row.targetKind, &row.dest); err != nil {
+			return nil, fmt.Errorf("materialize event deliveries: %w", err)
+		}
+		pending = append(pending, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("materialize event deliveries: %w", err)
+	}
+	return pending, nil
+}
+
+func (d *Dispatcher) materializeRow(ctx context.Context, tx pgx.Tx, row outboxRow, now time.Time) error {
+	meta := eventMeta{
+		EventType: row.evType, Action: row.action,
+		TargetKind: row.targetKind, Destination: row.dest,
+	}
+	for _, destination := range d.registry.subscribersFor(meta) {
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO event_delivery
+			 (destination, event_id, subject, revision, sequence, outbox_id,
+			  state, next_attempt_at, created_at, updated_at)
+			 VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7, $7, $7)
+			 ON CONFLICT (destination, event_id) DO NOTHING`,
+			destination, row.eventID, row.subject, row.revision, row.sequence,
+			row.outboxID, now,
+		); err != nil {
+			return fmt.Errorf("materialize event deliveries: %w", err)
+		}
+	}
+	return nil
 }
 
 func (d *Dispatcher) validateTaskDestinations(ctx context.Context) error {
@@ -239,32 +253,9 @@ func (d *Dispatcher) claimReadyFor(ctx context.Context, destinations []string) (
 			if !d.registry.Subscribed(c.destination, c.event) {
 				continue
 			}
-			token := randToken()
-			if c.state == StateClaimed {
-				if err := insertAttempt(ctx, tx, deliveryAttempt{
-					deliveryID: c.deliveryID, destination: c.destination, eventID: c.eventID,
-					attempt: c.attempt, outcome: OutcomeAbandoned, errMsg: "lease expired",
-					at: now, next: &now,
-				}); err != nil {
-					return err
-				}
+			if err := d.claimCandidate(ctx, tx, &c, now); err != nil {
+				return err
 			}
-			tag, err := tx.Exec(ctx,
-				`UPDATE event_delivery
-				 SET state = 'claimed', attempts = attempts + 1, next_attempt_at = NULL,
-				     lease_owner = $2, lease_token = $3, lease_expires_at = $4,
-				     updated_at = $1
-				 WHERE id = $5`,
-				now, d.owner, token, now.Add(d.cfg.LeaseDuration), c.deliveryID,
-			)
-			if err != nil {
-				return fmt.Errorf("claim event delivery: %w", err)
-			}
-			if tag.RowsAffected() != 1 {
-				return fmt.Errorf("claim event delivery: row missing")
-			}
-			c.attempt++
-			c.token = token
 			claimed = append(claimed, c.claimedEvent)
 		}
 		return nil
@@ -273,6 +264,36 @@ func (d *Dispatcher) claimReadyFor(ctx context.Context, destinations []string) (
 		return nil, err
 	}
 	return claimed, nil
+}
+
+func (d *Dispatcher) claimCandidate(ctx context.Context, tx pgx.Tx, c *claimCandidate, now time.Time) error {
+	token := randToken()
+	if c.state == StateClaimed {
+		if err := insertAttempt(ctx, tx, deliveryAttempt{
+			deliveryID: c.deliveryID, destination: c.destination, eventID: c.eventID,
+			attempt: c.attempt, outcome: OutcomeAbandoned, errMsg: "lease expired",
+			at: now, next: &now,
+		}); err != nil {
+			return err
+		}
+	}
+	tag, err := tx.Exec(ctx,
+		`UPDATE event_delivery
+		 SET state = 'claimed', attempts = attempts + 1, next_attempt_at = NULL,
+		     lease_owner = $2, lease_token = $3, lease_expires_at = $4,
+		     updated_at = $1
+		 WHERE id = $5`,
+		now, d.owner, token, now.Add(d.cfg.LeaseDuration), c.deliveryID,
+	)
+	if err != nil {
+		return fmt.Errorf("claim event delivery: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return fmt.Errorf("claim event delivery: row missing")
+	}
+	c.attempt++
+	c.token = token
+	return nil
 }
 
 type claimCandidate struct {

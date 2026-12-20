@@ -187,45 +187,48 @@ type parsedSuspensionRequest struct {
 
 func parseSuspensionCaseRequest(req SuspensionCaseRequest, startDay string, pack *countrypack.Pack) (parsedSuspensionRequest, error) {
 	issues := issueList{}
-	reasonCode := ""
-	if req.ReasonCode != nil {
-		reasonCode = strings.TrimSpace(*req.ReasonCode)
-	}
-	endDate := ""
-	if req.EndDate != nil {
-		endDate = strings.TrimSpace(*req.EndDate)
-	}
+	reasonCode := trimmedOptional(req.ReasonCode)
+	endDate := trimmedOptional(req.EndDate)
 	evidence := normalizeEvidenceReferences(req.EvidenceReferences)
-	reason := ""
-	if reasonCode == "" {
-		reason = parseRequiredReason(req.Reason, &issues)
-		if endDate != "" {
-			issues.add("/reason_code", reasonMissing, "reason code is required for a time-bound suspension")
-		}
-	} else {
-		optional := strings.TrimSpace(parseOptionalReason(req.Reason, &issues))
-		configured, ok := pack.SuspensionReason(reasonCode)
-		if !ok {
-			issues.add("/reason_code", SuspensionValidationReasonUnknown, "reason code is not configured")
-		} else {
-			validateSuspensionDurationForReason(configured, startDay, endDate, &issues)
-		}
-		reason = optional
-		if reason == "" {
-			if ok {
-				reason = configured.Label
-			}
-			if reason == "" {
-				reason = reasonCode
-			}
-		}
-	}
+	reason := parseSuspensionCaseReason(req, reasonCode, endDate, startDay, pack, &issues)
 	if len(issues) > 0 {
 		return parsedSuspensionRequest{}, validationError(issues)
 	}
 	return parsedSuspensionRequest{
 		Reason: reason, ReasonCode: reasonCode, EndDate: endDate, EvidenceReferences: evidence,
 	}, nil
+}
+
+func trimmedOptional(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return strings.TrimSpace(*value)
+}
+
+func parseSuspensionCaseReason(req SuspensionCaseRequest, reasonCode, endDate, startDay string,
+	pack *countrypack.Pack, issues *issueList,
+) string {
+	if reasonCode == "" {
+		reason := parseRequiredReason(req.Reason, issues)
+		if endDate != "" {
+			issues.add("/reason_code", reasonMissing, "reason code is required for a time-bound suspension")
+		}
+		return reason
+	}
+	configured, ok := pack.SuspensionReason(reasonCode)
+	if !ok {
+		issues.add("/reason_code", SuspensionValidationReasonUnknown, "reason code is not configured")
+	} else {
+		validateSuspensionDurationForReason(configured, startDay, endDate, issues)
+	}
+	if reason := strings.TrimSpace(parseOptionalReason(req.Reason, issues)); reason != "" {
+		return reason
+	}
+	if ok && configured.Label != "" {
+		return configured.Label
+	}
+	return reasonCode
 }
 
 func parseSuspensionExtensionRequest(req SuspensionExtensionRequest, c SuspensionCase,

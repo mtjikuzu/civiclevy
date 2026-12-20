@@ -65,97 +65,121 @@ func (m *Middleware) WithReplayRefresh(refresh func(context.Context, []byte) ([]
 // non-mutating requests pass through unchanged.
 func (m *Middleware) Handler(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !isMutating(r.Method) {
-			next.ServeHTTP(w, r)
-			return
-		}
 		key := r.Header.Get(HeaderKey)
-		if key == "" {
+		if !isMutating(r.Method) || key == "" {
 			next.ServeHTTP(w, r)
 			return
 		}
-
 		principal, ok := auth.PrincipalFrom(r.Context())
 		if !ok {
-			api.WriteProblem(w, r, api.Problem{
-				Type:   api.TypeBlank,
-				Title:  http.StatusText(http.StatusUnauthorized),
-				Status: http.StatusUnauthorized,
-				Detail: "authentication required",
-			})
+			writeUnauthorized(w, r)
 			return
 		}
-
-		body, err := readBody(r)
-		if err != nil {
-			if errors.Is(err, api.ErrBodyTooLarge) {
-				api.WriteProblem(w, r, api.Problem{
-					Type:   api.TypeBlank,
-					Title:  http.StatusText(http.StatusRequestEntityTooLarge),
-					Status: http.StatusRequestEntityTooLarge,
-					Detail: "request body too large",
-				})
-				return
-			}
-			internalError(w, r)
+		body, ok := readIdempotentBody(w, r)
+		if !ok {
 			return
 		}
-
 		requestHash := hashRequest(r.Method, r.URL.Path, r.URL.RawQuery, body)
 		principalKey := string(principal.ID)
-
-		// Reserve: one short transaction whose primary key serialises
-		// concurrent duplicates.
-		err = m.store.WithTx(r.Context(), func(ctx context.Context, tx pgx.Tx) error {
-			return reserve(ctx, tx, principalKey, key, requestHash)
-		})
-		if err != nil {
-			if !isUniqueViolation(err) {
-				internalError(w, r)
-				return
-			}
-			stored, state, lerr := m.lookup(r.Context(), principalKey, key)
-			if lerr != nil {
-				internalError(w, r)
-				return
-			}
-			m.replay(w, r, stored, state, requestHash)
+		if m.reserveOrReplay(w, r, principalKey, key, requestHash) {
 			return
 		}
-
-		// Execute the handler outside any middleware transaction.
-		rec := httptest.NewRecorder()
-		next.ServeHTTP(rec, r)
-
-		// A 5xx response means the service rolled back its own write on error,
-		// so the reservation is deleted rather than replayed forever.
-		if rec.Code >= http.StatusInternalServerError {
-			if err := m.store.WithTx(r.Context(), func(ctx context.Context, tx pgx.Tx) error {
-				return deleteReservation(ctx, tx, principalKey, key)
-			}); err != nil {
-				api.LoggerFrom(r.Context()).ErrorContext(r.Context(),
-					"delete idempotency reservation failed",
-					slog.String("error", err.Error()),
-					slog.String("principal", principalKey),
-					slog.String("key", key),
-				)
-			}
-			writeStored(w, recorderToStored(rec))
-			return
-		}
-
-		// Complete: a second short transaction stores the outcome. If it fails,
-		// leave the in-progress row in place so a retry cannot re-execute.
-		if err := m.complete(r.Context(), principalKey, key, rec); err != nil {
-			api.LoggerFrom(r.Context()).ErrorContext(r.Context(),
-				"complete idempotency record failed",
-				slog.String("error", err.Error()),
-				slog.String("principal", principalKey),
-				slog.String("key", key),
-			)
-		}
-		writeStored(w, recorderToStored(rec))
+		m.executeAndStore(w, r, next, principalKey, key)
 	})
+}
+
+func writeUnauthorized(w http.ResponseWriter, r *http.Request) {
+	api.WriteProblem(w, r, api.Problem{
+		Type:   api.TypeBlank,
+		Title:  http.StatusText(http.StatusUnauthorized),
+		Status: http.StatusUnauthorized,
+		Detail: "authentication required",
+	})
+}
+
+func writeBodyTooLarge(w http.ResponseWriter, r *http.Request) {
+	api.WriteProblem(w, r, api.Problem{
+		Type:   api.TypeBlank,
+		Title:  http.StatusText(http.StatusRequestEntityTooLarge),
+		Status: http.StatusRequestEntityTooLarge,
+		Detail: "request body too large",
+	})
+}
+
+func readIdempotentBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
+	body, err := readBody(r)
+	if err == nil {
+		return body, true
+	}
+	if errors.Is(err, api.ErrBodyTooLarge) {
+		writeBodyTooLarge(w, r)
+		return nil, false
+	}
+	internalError(w, r)
+	return nil, false
+}
+
+// reserveOrReplay reserves the key or replays a stored response, reporting
+// whether it wrote a response.
+func (m *Middleware) reserveOrReplay(w http.ResponseWriter, r *http.Request, principalKey, key, requestHash string) bool {
+	// Reserve: one short transaction whose primary key serialises
+	// concurrent duplicates.
+	err := m.store.WithTx(r.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		return reserve(ctx, tx, principalKey, key, requestHash)
+	})
+	if err == nil {
+		return false
+	}
+	if !isUniqueViolation(err) {
+		internalError(w, r)
+		return true
+	}
+	stored, state, lerr := m.lookup(r.Context(), principalKey, key)
+	if lerr != nil {
+		internalError(w, r)
+		return true
+	}
+	m.replay(w, r, stored, state, requestHash)
+	return true
+}
+
+func (m *Middleware) executeAndStore(w http.ResponseWriter, r *http.Request, next http.Handler, principalKey, key string) {
+	// Execute the handler outside any middleware transaction.
+	rec := httptest.NewRecorder()
+	next.ServeHTTP(rec, r)
+
+	// A 5xx response means the service rolled back its own write on error,
+	// so the reservation is deleted rather than replayed forever.
+	if rec.Code >= http.StatusInternalServerError {
+		m.deleteReservationBestEffort(r.Context(), principalKey, key)
+		writeStored(w, recorderToStored(rec))
+		return
+	}
+
+	// Complete: a second short transaction stores the outcome. If it fails,
+	// leave the in-progress row in place so a retry cannot re-execute.
+	if err := m.complete(r.Context(), principalKey, key, rec); err != nil {
+		api.LoggerFrom(r.Context()).ErrorContext(r.Context(),
+			"complete idempotency record failed",
+			slog.String("error", err.Error()),
+			slog.String("principal", principalKey),
+			slog.String("key", key),
+		)
+	}
+	writeStored(w, recorderToStored(rec))
+}
+
+func (m *Middleware) deleteReservationBestEffort(ctx context.Context, principalKey, key string) {
+	if err := m.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		return deleteReservation(ctx, tx, principalKey, key)
+	}); err != nil {
+		api.LoggerFrom(ctx).ErrorContext(ctx,
+			"delete idempotency reservation failed",
+			slog.String("error", err.Error()),
+			slog.String("principal", principalKey),
+			slog.String("key", key),
+		)
+	}
 }
 
 func (m *Middleware) complete(ctx context.Context, principal, key string, rec *httptest.ResponseRecorder) error {

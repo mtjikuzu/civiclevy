@@ -541,6 +541,16 @@ func jaroMatches(a, b []rune) (matched, transpositions int, found bool) {
 	}
 	usedA := make([]bool, len(a))
 	usedB := make([]bool, len(b))
+	matched = countMatchingRunes(a, b, window, usedA, usedB)
+	if matched == 0 {
+		return 0, 0, false
+	}
+	matchedB := matchedRunes(b, usedB, matched)
+	return matched, countTranspositions(a, matchedB, usedA), true
+}
+
+func countMatchingRunes(a, b []rune, window int, usedA, usedB []bool) int {
+	matched := 0
 	for i := range a {
 		for j := max(i-window, 0); j < min(i+window+1, len(b)); j++ {
 			if usedB[j] || a[i] != b[j] {
@@ -551,16 +561,22 @@ func jaroMatches(a, b []rune) (matched, transpositions int, found bool) {
 			break
 		}
 	}
-	if matched == 0 {
-		return 0, 0, false
-	}
-	matchedB := make([]rune, 0, matched)
+	return matched
+}
+
+func matchedRunes(b []rune, usedB []bool, matched int) []rune {
+	out := make([]rune, 0, matched)
 	for j := range b {
 		if usedB[j] {
-			matchedB = append(matchedB, b[j])
+			out = append(out, b[j])
 		}
 	}
+	return out
+}
+
+func countTranspositions(a, matchedB []rune, usedA []bool) int {
 	index := 0
+	transpositions := 0
 	for i := range a {
 		if !usedA[i] {
 			continue
@@ -570,7 +586,7 @@ func jaroMatches(a, b []rune) (matched, transpositions int, found bool) {
 		}
 		index++
 	}
-	return matched, transpositions, true
+	return transpositions
 }
 
 func prefixLength(a, b []rune) int {

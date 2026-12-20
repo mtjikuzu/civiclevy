@@ -119,22 +119,26 @@ func (s *Service) reserveInTx(ctx context.Context, tx pgx.Tx, cmd Command) (Reco
 		return existing, nil
 	}
 
+	return s.issueNextTIN(ctx, tx, cmd, nextSerial)
+}
+
+func (s *Service) issueNextTIN(ctx context.Context, tx pgx.Tx, cmd Command, nextSerial int64) (Record, error) {
 	serial := nextSerial
 	if serial < s.rule.MinSerial() {
 		serial = s.rule.MinSerial()
 	}
 	for serial <= s.rule.MaxSerial() {
-		issued, skipped, issueErr := s.rule.Issue(serial)
-		if issueErr != nil {
-			return Record{}, issueErr
+		issued, skipped, err := s.rule.Issue(serial)
+		if err != nil {
+			return Record{}, err
 		}
 		if !skipped {
-			used, usedErr := tinUsed(ctx, tx, issued)
-			if usedErr != nil {
-				return Record{}, usedErr
+			record, stored, err := s.tryInsertTIN(ctx, tx, cmd, issued, serial)
+			if err != nil {
+				return Record{}, err
 			}
-			if !used {
-				return s.persist(ctx, tx, cmd, issued, serial)
+			if stored {
+				return record, nil
 			}
 		}
 		if serial == s.rule.MaxSerial() {
@@ -143,6 +147,20 @@ func (s *Service) reserveInTx(ctx context.Context, tx pgx.Tx, cmd Command) (Reco
 		serial++
 	}
 	return Record{}, ErrExhausted
+}
+
+// tryInsertTIN persists issued when it is not already used in the register.
+// stored reports whether the record was persisted.
+func (s *Service) tryInsertTIN(ctx context.Context, tx pgx.Tx, cmd Command, issued string, serial int64) (Record, bool, error) {
+	used, err := tinUsed(ctx, tx, issued)
+	if err != nil || used {
+		return Record{}, false, err
+	}
+	record, err := s.persist(ctx, tx, cmd, issued, serial)
+	if err != nil {
+		return Record{}, false, err
+	}
+	return record, true, nil
 }
 
 func (s *Service) persist(ctx context.Context, tx pgx.Tx, cmd Command, issued string, serial int64) (Record, error) {

@@ -180,53 +180,15 @@ func (s *Service) ChangeReview(ctx context.Context, actor auth.Principal, reques
 	var out ChangeSetReview
 	var outcomeErr error
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		app, found, err := loadApplication(ctx, tx, reference, false)
-		if err != nil {
-			return err
+		review, refused, txErr := s.buildChangeReviewTx(ctx, tx, actor, requestID, reference, fromRevision, toRevision)
+		if txErr != nil {
+			return txErr
 		}
-		if !found {
-			outcomeErr = domain.ErrNotFound
-			return s.recordReadDenied(ctx, tx, actor, refusalOffice(actor), requestID,
-				audit.PurposeReadChanges, refusalTargetChanges, "not_found")
+		if refused != nil {
+			outcomeErr = refused.cause
+			return nil
 		}
-		if err := s.authorizeChangeReview(actor, app); err != nil {
-			outcomeErr = domain.ErrNotFound
-			return s.recordReadDenied(ctx, tx, actor, officeOr(app.Office, refusalOffice(actor)), requestID,
-				audit.PurposeReadChanges, refusalTargetChanges, "not_found")
-		}
-		from := app.PriorPartyRevision
-		to := from + 1
-		if fromRevision > 0 {
-			from, to = fromRevision, toRevision
-		}
-		changeSetRef, found, err := loadLatestChangeSetForReview(ctx, tx, app.Reference, from, to)
-		if err != nil {
-			return err
-		}
-		if !found {
-			outcomeErr = domain.ErrNotFound
-			return s.recordReadDenied(ctx, tx, actor, app.Office, requestID,
-				audit.PurposeReadChanges, refusalTargetChanges, "not_found")
-		}
-		rows, err := loadStoredFieldChanges(ctx, tx, changeSetRef)
-		if err != nil {
-			return err
-		}
-		changes, err := s.scopedFieldChanges(actor, rows)
-		if err != nil {
-			return err
-		}
-		if err := s.recordRead(ctx, tx, actor, app.Office, requestID,
-			audit.PurposeReadChanges, refusalTargetChanges, app.Reference, "profile_changes_read"); err != nil {
-			return err
-		}
-		out = ChangeSetReview{
-			Request:      app.Reference,
-			ChangeSet:    changeSetRef,
-			FromRevision: from,
-			ToRevision:   to,
-			Changes:      changes,
-		}
+		out = review
 		return nil
 	})
 	if err != nil {
@@ -236,6 +198,77 @@ func (s *Service) ChangeReview(ctx context.Context, actor auth.Principal, reques
 		return ChangeSetReview{}, outcomeErr
 	}
 	return out, nil
+}
+
+// buildChangeReviewTx loads the stored changes for the requested revision pair,
+// checks review authorization and records the protected read. A non-nil refused
+// error is reported after the transaction commits.
+func (s *Service) buildChangeReviewTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	requestID, reference string, fromRevision, toRevision int,
+) (ChangeSetReview, *changeReviewOutcome, error) {
+	app, refused, txErr := s.loadChangeReviewApp(ctx, tx, actor, requestID, reference)
+	if txErr != nil {
+		return ChangeSetReview{}, nil, txErr
+	}
+	if refused != nil {
+		return ChangeSetReview{}, refused, nil
+	}
+	from := app.PriorPartyRevision
+	to := from + 1
+	if fromRevision > 0 {
+		from, to = fromRevision, toRevision
+	}
+	changeSetRef, found, err := loadLatestChangeSetForReview(ctx, tx, app.Reference, from, to)
+	if err != nil {
+		return ChangeSetReview{}, nil, err
+	}
+	if !found {
+		return ChangeSetReview{}, &changeReviewOutcome{cause: domain.ErrNotFound}, s.recordReadDenied(ctx, tx, actor, app.Office, requestID,
+			audit.PurposeReadChanges, refusalTargetChanges, "not_found")
+	}
+	rows, err := loadStoredFieldChanges(ctx, tx, changeSetRef)
+	if err != nil {
+		return ChangeSetReview{}, nil, err
+	}
+	changes, err := s.scopedFieldChanges(actor, rows)
+	if err != nil {
+		return ChangeSetReview{}, nil, err
+	}
+	if err := s.recordRead(ctx, tx, actor, app.Office, requestID,
+		audit.PurposeReadChanges, refusalTargetChanges, app.Reference, "profile_changes_read"); err != nil {
+		return ChangeSetReview{}, nil, err
+	}
+	return ChangeSetReview{
+		Request:      app.Reference,
+		ChangeSet:    changeSetRef,
+		FromRevision: from,
+		ToRevision:   to,
+		Changes:      changes,
+	}, nil, nil
+}
+
+func (s *Service) loadChangeReviewApp(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	requestID, reference string,
+) (Application, *changeReviewOutcome, error) {
+	app, found, err := loadApplication(ctx, tx, reference, false)
+	if err != nil {
+		return Application{}, nil, err
+	}
+	if !found {
+		return Application{}, &changeReviewOutcome{cause: domain.ErrNotFound}, s.recordReadDenied(ctx, tx, actor, refusalOffice(actor), requestID,
+			audit.PurposeReadChanges, refusalTargetChanges, "not_found")
+	}
+	if err := s.authorizeChangeReview(actor, app); err != nil {
+		return Application{}, &changeReviewOutcome{cause: domain.ErrNotFound}, s.recordReadDenied(ctx, tx, actor, officeOr(app.Office, refusalOffice(actor)), requestID,
+			audit.PurposeReadChanges, refusalTargetChanges, "not_found")
+	}
+	return app, nil, nil
+}
+
+// changeReviewOutcome carries a refusal cause from inside a transaction to the
+// caller, which returns it after the transaction commits.
+type changeReviewOutcome struct {
+	cause error
 }
 
 func (s *Service) scopedFieldChanges(actor auth.Principal, rows []storedFieldChange) ([]FieldChange, error) {

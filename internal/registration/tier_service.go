@@ -362,57 +362,69 @@ func (s *Service) enforceTierTwoRequirements(ctx context.Context, tx pgx.Tx, app
 	}
 	switch completion.clearanceSource {
 	case ClearanceSourceAutomatedMatch:
-		if !tierTwoAutomatedMatch(route) {
-			return route, refuse(app.Reference, app.Office,
-				domain.NewError(domain.CodeConflict, "tier 2 automated match cannot clear a higher-tier change set"))
-		}
-		cleared, err := markTierRouteCleared(ctx, tx, app, ClearanceSourceAutomatedMatch,
-			string(automatedMatchActor), "", nil, now)
-		if err != nil {
-			return route, err
-		}
-		if !cleared {
-			return route, refuse(app.Reference, app.Office, ErrStateConflict)
-		}
-		route.ClearanceSource = ClearanceSourceAutomatedMatch
-		route.ClearedBy = string(automatedMatchActor)
-		route.ClearedAt = &now
-		return route, nil
+		return s.clearTierTwoAutomatedMatch(ctx, tx, app, route, now)
 	case ClearanceSourceIndependentReview:
+		return s.clearTierTwoIndependentReview(ctx, tx, app, actor, route, completion, now)
+	default:
+		if route.RegistryCheckOutcome != CheckOutcomePassed {
+			return route, refuse(app.Reference, app.Office,
+				domain.NewError(domain.CodeConflict, "tier 2 change requires independent review with documentary evidence"))
+		}
 		if err := s.requireIndependentApproval(ctx, tx, app, actor); err != nil {
 			return route, err
 		}
-		if completion.reviewer == "" || len(completion.reviewEvidence) == 0 {
-			return route, refuse(app.Reference, app.Office, validationError(issueList{{
-				Pointer: evidenceReferencesPointer, Reason: reasonMissing,
-				Detail: missingReviewEvidenceDetail,
-			}}))
-		}
-		cleared, err := markTierRouteCleared(ctx, tx, app, ClearanceSourceIndependentReview,
-			completion.reviewer, completion.reviewer, completion.reviewEvidence, now)
-		if err != nil {
-			return route, err
-		}
-		if !cleared {
-			return route, refuse(app.Reference, app.Office, ErrStateConflict)
-		}
-		route.ClearanceSource = ClearanceSourceIndependentReview
-		route.ClearedBy = completion.reviewer
-		route.Reviewer = completion.reviewer
-		route.ReviewEvidence = append([]string(nil), completion.reviewEvidence...)
-		route.EvidenceReferences = append([]string(nil), completion.reviewEvidence...)
-		route.ClearedAt = &now
 		return route, nil
-	default:
-		if route.RegistryCheckOutcome == CheckOutcomePassed {
-			if err := s.requireIndependentApproval(ctx, tx, app, actor); err != nil {
-				return route, err
-			}
-			return route, nil
-		}
-		return route, refuse(app.Reference, app.Office,
-			domain.NewError(domain.CodeConflict, "tier 2 change requires independent review with documentary evidence"))
 	}
+}
+
+func (s *Service) clearTierTwoAutomatedMatch(ctx context.Context, tx pgx.Tx, app Application,
+	route TierRouting, now time.Time,
+) (TierRouting, error) {
+	if !tierTwoAutomatedMatch(route) {
+		return route, refuse(app.Reference, app.Office,
+			domain.NewError(domain.CodeConflict, "tier 2 automated match cannot clear a higher-tier change set"))
+	}
+	cleared, err := markTierRouteCleared(ctx, tx, app, ClearanceSourceAutomatedMatch,
+		string(automatedMatchActor), "", nil, now)
+	if err != nil {
+		return route, err
+	}
+	if !cleared {
+		return route, refuse(app.Reference, app.Office, ErrStateConflict)
+	}
+	route.ClearanceSource = ClearanceSourceAutomatedMatch
+	route.ClearedBy = string(automatedMatchActor)
+	route.ClearedAt = &now
+	return route, nil
+}
+
+func (s *Service) clearTierTwoIndependentReview(ctx context.Context, tx pgx.Tx, app Application,
+	actor domain.PrincipalID, route TierRouting, completion completionContext, now time.Time,
+) (TierRouting, error) {
+	if err := s.requireIndependentApproval(ctx, tx, app, actor); err != nil {
+		return route, err
+	}
+	if completion.reviewer == "" || len(completion.reviewEvidence) == 0 {
+		return route, refuse(app.Reference, app.Office, validationError(issueList{{
+			Pointer: evidenceReferencesPointer, Reason: reasonMissing,
+			Detail: missingReviewEvidenceDetail,
+		}}))
+	}
+	cleared, err := markTierRouteCleared(ctx, tx, app, ClearanceSourceIndependentReview,
+		completion.reviewer, completion.reviewer, completion.reviewEvidence, now)
+	if err != nil {
+		return route, err
+	}
+	if !cleared {
+		return route, refuse(app.Reference, app.Office, ErrStateConflict)
+	}
+	route.ClearanceSource = ClearanceSourceIndependentReview
+	route.ClearedBy = completion.reviewer
+	route.Reviewer = completion.reviewer
+	route.ReviewEvidence = append([]string(nil), completion.reviewEvidence...)
+	route.EvidenceReferences = append([]string(nil), completion.reviewEvidence...)
+	route.ClearedAt = &now
+	return route, nil
 }
 
 func (s *Service) enforceTierThreeRequirements(ctx context.Context, tx pgx.Tx, app Application,

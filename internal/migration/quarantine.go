@@ -40,35 +40,19 @@ func (s *Service) Screen(ctx context.Context, actor auth.Principal, requestID, f
 	var out ScreenResult
 	var outcomeErr error
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		if authErr := s.authorize(actor); authErr != nil {
-			if auditErr := s.recordRefusalFor(ctx, tx, actor, requestID, targetKindScreening, purposeScreening, "forbidden"); auditErr != nil {
-				return auditErr
-			}
-			outcomeErr = authErr
-			return nil
+		rows, refused, txErr := s.screenInput(ctx, tx, actor, requestID, format, data)
+		if txErr != nil {
+			return txErr
 		}
-		rows, parseErr := parseBatch(format, data)
-		if parseErr != nil {
-			if auditErr := s.recordRefusalFor(ctx, tx, actor, requestID, targetKindScreening, purposeScreening, "malformed_batch"); auditErr != nil {
-				return auditErr
-			}
-			outcomeErr = parseErr
+		if refused != nil {
+			outcomeErr = refused.cause
 			return nil
 		}
 		result, screenErr := s.screenRows(ctx, tx, actor, requestID, rows, format)
 		if screenErr != nil {
 			return screenErr
 		}
-		if auditErr := s.audit.RecordRead(ctx, tx, audit.Event{
-			Actor:       actor.ID,
-			Office:      refusalOffice(actor),
-			Channel:     channelForActor(actor),
-			Purpose:     purposeScreening,
-			Correlation: requestID,
-			Target:      targetKindScreening,
-			TargetKind:  targetKindScreening,
-			Reason:      purposeScreening,
-		}); auditErr != nil {
+		if auditErr := s.recordScreeningRead(ctx, tx, actor, requestID); auditErr != nil {
 			return auditErr
 		}
 		out = result
@@ -81,6 +65,34 @@ func (s *Service) Screen(ctx context.Context, actor auth.Principal, requestID, f
 		return ScreenResult{}, outcomeErr
 	}
 	return out, nil
+}
+
+// screenInput authorizes the actor and parses the batch. A non-nil outcome is
+// reported after the transaction commits, once the refusal is audited.
+func (s *Service) screenInput(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	requestID, format string, data []byte,
+) ([]batchRow, *txOutcome, error) {
+	if authErr := s.authorize(actor); authErr != nil {
+		return nil, &txOutcome{cause: authErr}, s.recordRefusalFor(ctx, tx, actor, requestID, targetKindScreening, purposeScreening, "forbidden")
+	}
+	rows, parseErr := parseBatch(format, data)
+	if parseErr != nil {
+		return nil, &txOutcome{cause: parseErr}, s.recordRefusalFor(ctx, tx, actor, requestID, targetKindScreening, purposeScreening, "malformed_batch")
+	}
+	return rows, nil, nil
+}
+
+func (s *Service) recordScreeningRead(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string) error {
+	return s.audit.RecordRead(ctx, tx, audit.Event{
+		Actor:       actor.ID,
+		Office:      refusalOffice(actor),
+		Channel:     channelForActor(actor),
+		Purpose:     purposeScreening,
+		Correlation: requestID,
+		Target:      targetKindScreening,
+		TargetKind:  targetKindScreening,
+		Reason:      purposeScreening,
+	})
 }
 
 func (s *Service) screenRows(ctx context.Context, tx pgx.Tx, actor auth.Principal,

@@ -485,40 +485,20 @@ func (s *Service) Get(ctx context.Context, actor auth.Principal, requestID, refe
 	var out Draft
 	var outcomeErr error
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		d, found, err := loadDraft(ctx, tx, reference, false)
+		d, refused, txErr := s.loadReadableDraft(ctx, tx, actor, requestID, reference, "party_draft_read")
+		if txErr != nil {
+			return txErr
+		}
+		if refused != nil {
+			outcomeErr = refused.cause
+			return nil
+		}
+		history, err := audit.ReadHistory(ctx, tx, d.Reference)
 		if err != nil {
 			return err
 		}
-		if !found {
-			if auditErr := s.recordReadDenied(ctx, tx, actor, refusalOffice(actor), requestID,
-				"not_found"); auditErr != nil {
-				return auditErr
-			}
-			outcomeErr = domain.ErrNotFound
-			return nil
-		}
-		if authErr := s.authorizeRead(actor, d); authErr != nil {
-			if auditErr := s.recordReadDenied(ctx, tx, actor, d.Office, requestID,
-				refusalReason(authErr)); auditErr != nil {
-				return auditErr
-			}
-			outcomeErr = authErr
-			return nil
-		}
-		if err := s.recordRead(ctx, tx, actor, d.Office, requestID,
-			targetKindDraft, d.Reference, "party_draft_read"); err != nil {
-			return err
-		}
-		entries, err := audit.ReadHistory(ctx, tx, d.Reference)
-		if err != nil {
-			return err
-		}
-		d.History = entries
-		if len(d.Selections) > 0 {
-			d.Eligibility = EvaluateTaxChoices(d.Profile, d.Selections, s.pack, s.clock.Now().UTC().Format(time.DateOnly), true)
-		} else {
-			d.Eligibility = []countrypack.TaxDecision{}
-		}
+		d.History = history
+		d.Eligibility = s.draftEligibility(d)
 		out = d
 		return nil
 	})
@@ -529,6 +509,50 @@ func (s *Service) Get(ctx context.Context, actor auth.Principal, requestID, refe
 		return Draft{}, outcomeErr
 	}
 	return out, nil
+}
+
+// loadReadableDraft loads a draft, checks read authorization, and records the
+// read or its refusal. A non-nil refused error is an outcome error reported
+// after the transaction commits.
+func (s *Service) loadReadableDraft(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	requestID, reference, readReason string,
+) (Draft, *partyOutcome, error) {
+	d, found, err := loadDraft(ctx, tx, reference, false)
+	if err != nil {
+		return Draft{}, nil, err
+	}
+	if !found {
+		if auditErr := s.recordReadDenied(ctx, tx, actor, refusalOffice(actor), requestID,
+			"not_found"); auditErr != nil {
+			return Draft{}, nil, auditErr
+		}
+		return Draft{}, &partyOutcome{cause: domain.ErrNotFound}, nil
+	}
+	if authErr := s.authorizeRead(actor, d); authErr != nil {
+		if auditErr := s.recordReadDenied(ctx, tx, actor, d.Office, requestID,
+			refusalReason(authErr)); auditErr != nil {
+			return Draft{}, nil, auditErr
+		}
+		return Draft{}, &partyOutcome{cause: authErr}, nil
+	}
+	if err := s.recordRead(ctx, tx, actor, d.Office, requestID,
+		targetKindDraft, d.Reference, readReason); err != nil {
+		return Draft{}, nil, err
+	}
+	return d, nil, nil
+}
+
+// partyOutcome carries a refusal cause from inside a transaction to the caller,
+// which returns it after the transaction commits.
+type partyOutcome struct {
+	cause error
+}
+
+func (s *Service) draftEligibility(d Draft) []countrypack.TaxDecision {
+	if len(d.Selections) == 0 {
+		return []countrypack.TaxDecision{}
+	}
+	return EvaluateTaxChoices(d.Profile, d.Selections, s.pack, s.clock.Now().UTC().Format(time.DateOnly), true)
 }
 
 func (s *Service) authorizeRead(actor auth.Principal, d Draft) error {
@@ -663,37 +687,26 @@ func (s *Service) Revise(ctx context.Context, actor auth.Principal, requestID, r
 	now := s.clock.Now().UTC()
 	today := now.Format(time.DateOnly)
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		d, found, err := loadDraft(ctx, tx, reference, true)
-		if err != nil {
-			return err
+		d, refused, txErr := s.openRevisionTx(ctx, tx, actor, requestID, reference)
+		if txErr != nil {
+			return txErr
 		}
-		if !found {
-			if auditErr := s.recordActionFailed(ctx, tx, actor, refusalOffice(actor), requestID,
-				targetKindDraft, "not_found"); auditErr != nil {
-				return auditErr
-			}
-			outcomeErr = domain.ErrNotFound
+		if refused != nil {
+			outcomeErr = refused.cause
 			return nil
 		}
-		if authErr := s.authorizeWrite(actor, d); authErr != nil {
-			if auditErr := s.recordActionFailed(ctx, tx, actor, d.Office, requestID,
-				targetKindDraft, refusalReason(authErr)); auditErr != nil {
-				return auditErr
-			}
-			outcomeErr = authErr
+		var reviseErr error
+		updated, reviseErr = s.reviseLoaded(ctx, tx, actor, requestID, d, req, today, now)
+		if reviseErr == nil {
 			return nil
 		}
-		updated, err = s.reviseLoaded(ctx, tx, actor, requestID, d, req, today, now)
-		if err == nil {
-			return nil
+		if !isRefusal(reviseErr) {
+			return reviseErr
 		}
-		if !isRefusal(err) {
-			return err
-		}
-		if auditErr := s.recordActionFailed(ctx, tx, actor, d.Office, requestID, d.Reference, refusalReason(err)); auditErr != nil {
+		if auditErr := s.recordActionFailed(ctx, tx, actor, d.Office, requestID, d.Reference, refusalReason(reviseErr)); auditErr != nil {
 			return auditErr
 		}
-		outcomeErr = err
+		outcomeErr = reviseErr
 		return nil
 	})
 	if err != nil {
@@ -703,6 +716,33 @@ func (s *Service) Revise(ctx context.Context, actor auth.Principal, requestID, r
 		return Draft{}, outcomeErr
 	}
 	return updated, nil
+}
+
+// openRevisionTx loads the draft under lock and checks write authorization,
+// auditing not-found and refused attempts. A non-nil refused error is reported
+// after the transaction commits.
+func (s *Service) openRevisionTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	requestID, reference string,
+) (Draft, *partyOutcome, error) {
+	d, found, err := loadDraft(ctx, tx, reference, true)
+	if err != nil {
+		return Draft{}, nil, err
+	}
+	if !found {
+		if auditErr := s.recordActionFailed(ctx, tx, actor, refusalOffice(actor), requestID,
+			targetKindDraft, "not_found"); auditErr != nil {
+			return Draft{}, nil, auditErr
+		}
+		return Draft{}, &partyOutcome{cause: domain.ErrNotFound}, nil
+	}
+	if authErr := s.authorizeWrite(actor, d); authErr != nil {
+		if auditErr := s.recordActionFailed(ctx, tx, actor, d.Office, requestID,
+			targetKindDraft, refusalReason(authErr)); auditErr != nil {
+			return Draft{}, nil, auditErr
+		}
+		return Draft{}, &partyOutcome{cause: authErr}, nil
+	}
+	return d, nil, nil
 }
 
 func (s *Service) writeRevision(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, d Draft, profile Profile, selections []countrypack.TaxChoice, decisions []countrypack.TaxDecision, now time.Time) (Draft, error) {
@@ -759,29 +799,13 @@ func (s *Service) Completeness(ctx context.Context, actor auth.Principal, reques
 	var out CompletenessResult
 	var outcomeErr error
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		d, found, err := loadDraft(ctx, tx, reference, false)
-		if err != nil {
-			return err
+		d, refused, txErr := s.loadReadableDraft(ctx, tx, actor, requestID, reference, "party_completeness")
+		if txErr != nil {
+			return txErr
 		}
-		if !found {
-			if auditErr := s.recordReadDenied(ctx, tx, actor, refusalOffice(actor), requestID,
-				"not_found"); auditErr != nil {
-				return auditErr
-			}
-			outcomeErr = domain.ErrNotFound
+		if refused != nil {
+			outcomeErr = refused.cause
 			return nil
-		}
-		if authErr := s.authorizeRead(actor, d); authErr != nil {
-			if auditErr := s.recordReadDenied(ctx, tx, actor, d.Office, requestID,
-				refusalReason(authErr)); auditErr != nil {
-				return auditErr
-			}
-			outcomeErr = authErr
-			return nil
-		}
-		if err := s.recordRead(ctx, tx, actor, d.Office, requestID,
-			targetKindDraft, d.Reference, "party_completeness"); err != nil {
-			return err
 		}
 		missing, invalid := CheckCompleteness(d.Kind, d.Purpose, d.Profile, s.pack, s.clock.Now().UTC().Format(time.DateOnly))
 		out = CompletenessResult{
