@@ -15,7 +15,8 @@ import (
 const transferCaseSelect = `SELECT reference, taxpayer, party, from_office, to_office,
        from_segment, to_segment, trigger_source, state, district_verified,
        company_verified, source_key, destination_country, destination_region,
-       reason, revision, created_at, updated_at
+       reason, requested_by, approved_by, approved_at, evidence_references,
+       revision, created_at, updated_at
 FROM transfer_case`
 
 func scanTransferCase(scanner rowScanner) (TransferCase, error) {
@@ -23,31 +24,155 @@ func scanTransferCase(scanner rowScanner) (TransferCase, error) {
 	err := scanner.Scan(&c.Reference, &c.Taxpayer, &c.Party, &c.FromOffice, &c.ToOffice,
 		&c.FromSegment, &c.ToSegment, &c.TriggerSource, &c.State, &c.DistrictVerified,
 		&c.CompanyVerified, &c.SourceKey, &c.DestinationCountry, &c.DestinationRegion,
-		&c.Reason, &c.Revision, &c.CreatedAt, &c.UpdatedAt)
+		&c.Reason, &c.RequestedBy, &c.ApprovedBy, &c.ApprovedAt, &c.EvidenceReferences,
+		&c.Revision, &c.CreatedAt, &c.UpdatedAt)
 	if err != nil {
 		return TransferCase{}, err
 	}
+	if c.EvidenceReferences == nil {
+		c.EvidenceReferences = []string{}
+	}
 	c.CreatedAt = c.CreatedAt.UTC()
 	c.UpdatedAt = c.UpdatedAt.UTC()
+	if c.ApprovedAt != nil {
+		at := c.ApprovedAt.UTC()
+		c.ApprovedAt = &at
+	}
 	return c, nil
 }
 
 func insertTransferCase(ctx context.Context, db store.DBTX, c TransferCase) error {
+	if c.EvidenceReferences == nil {
+		c.EvidenceReferences = []string{}
+	}
 	_, err := db.Exec(ctx,
 		`INSERT INTO transfer_case
 		 (reference, taxpayer, party, from_office, to_office, from_segment, to_segment,
 		  trigger_source, state, district_verified, company_verified, source_key,
-		  destination_country, destination_region, reason, revision, created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
+		  destination_country, destination_region, reason, requested_by, approved_by,
+		  approved_at, evidence_references, revision, created_at, updated_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
+		         $17, $18, $19, $20, $21, $22)`,
 		c.Reference, c.Taxpayer, c.Party, c.FromOffice, c.ToOffice, c.FromSegment,
 		c.ToSegment, c.TriggerSource, c.State, c.DistrictVerified, c.CompanyVerified,
-		c.SourceKey, c.DestinationCountry, c.DestinationRegion, c.Reason, c.Revision,
-		c.CreatedAt, c.UpdatedAt,
+		c.SourceKey, c.DestinationCountry, c.DestinationRegion, c.Reason, c.RequestedBy,
+		c.ApprovedBy, c.ApprovedAt, c.EvidenceReferences, c.Revision, c.CreatedAt, c.UpdatedAt,
 	)
 	if err != nil {
 		return fmt.Errorf("insert transfer case: %w", err)
 	}
 	return nil
+}
+
+func loadTransferCase(ctx context.Context, db store.DBTX, reference string, forUpdate bool) (TransferCase, bool, error) {
+	query := transferCaseSelect + ` WHERE reference = $1`
+	if forUpdate {
+		query += forUpdateClause
+	}
+	c, err := scanTransferCase(db.QueryRow(ctx, query, reference))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return TransferCase{}, false, nil
+	}
+	if err != nil {
+		return TransferCase{}, false, fmt.Errorf("load transfer case: %w", err)
+	}
+	return c, true, nil
+}
+
+func updateTransferCaseHandedOver(ctx context.Context, db store.DBTX, reference, approver string,
+	evidence []string, now time.Time, revision int) (bool, error) {
+	if evidence == nil {
+		evidence = []string{}
+	}
+	tag, err := db.Exec(ctx,
+		`UPDATE transfer_case
+		 SET state = 'transferred', approved_by = $3, approved_at = $4,
+		     evidence_references = $5, revision = revision + 1, updated_at = $4
+		 WHERE reference = $1 AND revision = $2 AND state = 'pending'`,
+		reference, revision, approver, now.UTC(), evidence,
+	)
+	if err != nil {
+		return false, fmt.Errorf("hand over transfer case: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+func insertTransferDossierGrant(ctx context.Context, db store.DBTX, transfer, taxpayer, office string,
+	now time.Time) error {
+	_, err := db.Exec(ctx,
+		`INSERT INTO transfer_dossier_grant (transfer, taxpayer, office, granted_at)
+		 VALUES ($1, $2, $3, $4)
+		 ON CONFLICT (transfer, office) DO NOTHING`,
+		transfer, taxpayer, office, now.UTC(),
+	)
+	if err != nil {
+		return fmt.Errorf("grant transfer dossier access: %w", err)
+	}
+	return nil
+}
+
+func hasTransferredDossierAccess(ctx context.Context, db store.DBTX, taxpayer, office string) (bool, error) {
+	var ok bool
+	err := db.QueryRow(ctx,
+		`SELECT EXISTS (
+		     SELECT 1 FROM transfer_dossier_grant g
+		     JOIN transfer_case c ON c.reference = g.transfer
+		     WHERE g.taxpayer = $1 AND g.office = $2 AND c.state = 'transferred'
+		 )`, taxpayer, office,
+	).Scan(&ok)
+	if err != nil {
+		return false, fmt.Errorf("check transferred dossier access: %w", err)
+	}
+	return ok, nil
+}
+
+func insertTransferAcceptanceTask(ctx context.Context, db store.DBTX, task TransferAcceptanceTask) error {
+	if task.EvidenceReferences == nil {
+		task.EvidenceReferences = []string{}
+	}
+	_, err := db.Exec(ctx,
+		`INSERT INTO transfer_acceptance_task
+		 (reference, transfer, taxpayer, office, state, evidence_references, created_at, updated_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		 ON CONFLICT (transfer) DO NOTHING`,
+		task.Reference, task.Transfer, task.Taxpayer, task.Office, task.State,
+		task.EvidenceReferences, task.CreatedAt.UTC(), task.UpdatedAt.UTC(),
+	)
+	if err != nil {
+		return fmt.Errorf("insert transfer acceptance task: %w", err)
+	}
+	return nil
+}
+
+func loadTransferAcceptanceTasks(ctx context.Context, db store.DBTX, office string) ([]TransferAcceptanceTask, error) {
+	rows, err := db.Query(ctx,
+		`SELECT reference, transfer, taxpayer, office, state, evidence_references, created_at, updated_at
+		 FROM transfer_acceptance_task
+		 WHERE office = $1
+		 ORDER BY created_at, reference`, office,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list transfer acceptance tasks: %w", err)
+	}
+	defer rows.Close()
+	out := make([]TransferAcceptanceTask, 0)
+	for rows.Next() {
+		var t TransferAcceptanceTask
+		if scanErr := rows.Scan(&t.Reference, &t.Transfer, &t.Taxpayer, &t.Office, &t.State,
+			&t.EvidenceReferences, &t.CreatedAt, &t.UpdatedAt); scanErr != nil {
+			return nil, fmt.Errorf("scan transfer acceptance task: %w", scanErr)
+		}
+		if t.EvidenceReferences == nil {
+			t.EvidenceReferences = []string{}
+		}
+		t.CreatedAt = t.CreatedAt.UTC()
+		t.UpdatedAt = t.UpdatedAt.UTC()
+		out = append(out, t)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate transfer acceptance tasks: %w", err)
+	}
+	return out, nil
 }
 
 func loadTransferCaseBySourceKey(ctx context.Context, db store.DBTX, key string) (TransferCase, bool, error) {

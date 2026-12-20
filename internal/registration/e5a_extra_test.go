@@ -565,13 +565,15 @@ func TestE5aScannerAndIterationErrorBranches(t *testing.T) {
 	s := newTestServer(t)
 	_ = e5aApproved(t, s)
 	// A scan error inside listTransferCases is propagated.
-	e5aExec(t, s, `DROP TABLE transfer_case`)
+	e5aExec(t, s, `DROP TABLE transfer_dossier_grant, transfer_acceptance_task, transfer_case`)
 	e5aExec(t, s, `CREATE VIEW transfer_case AS SELECT
 		NULL::text AS reference, ''::text AS taxpayer, ''::text AS party,
 		''::text AS from_office, ''::text AS to_office, ''::text AS from_segment,
 		''::text AS to_segment, ''::text AS trigger_source, ''::text AS state,
 		false AS district_verified, false AS company_verified, ''::text AS source_key,
 		''::text AS destination_country, ''::text AS destination_region, ''::text AS reason,
+		''::text AS requested_by, ''::text AS approved_by, NULL::timestamptz AS approved_at,
+		'{}'::text[] AS evidence_references,
 		1 AS revision, now() AS created_at, now() AS updated_at`)
 	if _, err := listTransferCases(t.Context(), s.store, ""); err == nil {
 		t.Fatal("listTransferCases with bad column type = nil, want scan error")

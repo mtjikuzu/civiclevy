@@ -451,26 +451,11 @@ func (s *Service) ActivateTypeRegistration(ctx context.Context, actor auth.Princ
 		if err != nil {
 			return TypeRegistration{}, err
 		}
-		if err := s.authorizeTypeOperator(ctx, tx, actor, data.partyInfo, data.reg.Reference); err != nil {
-			return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
+		if err := s.authorizeTypeActivation(ctx, tx, actor, data, req); err != nil {
+			return TypeRegistration{}, err
 		}
-		if err := s.assertNoPendingSuspensionCaseTx(ctx, tx, data.reg.Reference, data.reg.Type); err != nil {
-			return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
-		}
-		issues := issueList{}
-		revision := parseOptionalTypeRevision(req.Revision, &issues)
-		if len(issues) > 0 {
-			return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, validationError(issues))
-		}
-		if revision != 0 && revision != data.reg.Revision {
-			return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStaleRevision)
-		}
-		if data.reg.State != TypeRegistrationStateApproved {
-			return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
-		}
-		if data.reg.EffectiveStart == "" || data.reg.EffectiveStart > today {
-			return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office,
-				domain.NewError(domain.CodeConflict, "type registration is not due for activation"))
+		if err := s.validateTypeActivation(data, today); err != nil {
+			return TypeRegistration{}, err
 		}
 		activated, err := s.activateTypeRegistrationTx(ctx, tx, &data.reg, actor.ID, data.partyInfo.Office,
 			channelService, today, now, requestID)
@@ -483,6 +468,36 @@ func (s *Service) ActivateTypeRegistration(ctx context.Context, actor auth.Princ
 		}
 		return data.reg, nil
 	})
+}
+
+func (s *Service) authorizeTypeActivation(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	data typeActionContext, req ApproveRequest) error {
+	if err := s.authorizeTypeOperator(ctx, tx, actor, data.partyInfo, data.reg.Reference); err != nil {
+		return refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
+	}
+	if err := s.assertNoPendingSuspensionCaseTx(ctx, tx, data.reg.Reference, data.reg.Type); err != nil {
+		return refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
+	}
+	issues := issueList{}
+	revision := parseOptionalTypeRevision(req.Revision, &issues)
+	if len(issues) > 0 {
+		return refuse(data.partyInfo.Reference, data.partyInfo.Office, validationError(issues))
+	}
+	if revision != 0 && revision != data.reg.Revision {
+		return refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStaleRevision)
+	}
+	return nil
+}
+
+func (s *Service) validateTypeActivation(data typeActionContext, today string) error {
+	if data.reg.State != TypeRegistrationStateApproved {
+		return refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
+	}
+	if data.reg.EffectiveStart == "" || data.reg.EffectiveStart > today {
+		return refuse(data.partyInfo.Reference, data.partyInfo.Office,
+			domain.NewError(domain.CodeConflict, "type registration is not due for activation"))
+	}
+	return nil
 }
 
 func (s *Service) activateTypeRegistrationTx(ctx context.Context, tx pgx.Tx, reg *TypeRegistration,
@@ -614,7 +629,7 @@ func (s *Service) membershipAsOfCore(ctx context.Context, tx pgx.Tx, actor auth.
 	if !found {
 		return nil, refuse(refusalTargetTypeRegistration, refusalOffice(actor), domain.ErrNotFound)
 	}
-	if err := s.authorizeTaxChoiceRead(actor, partyInfo); err != nil {
+	if err := s.authorizeDossierRead(ctx, tx, actor, partyInfo); err != nil {
 		return nil, refuse(partyInfo.Reference, officeOr(string(actor.Office), refusalOffice(actor)), err)
 	}
 	taxpayer, found, err := loadTaxpayerByParty(ctx, tx, partyInfo.Reference)

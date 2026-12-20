@@ -239,7 +239,7 @@ func (s *Service) readVerificationCore(ctx context.Context, tx pgx.Tx, actor aut
 	if err != nil {
 		return DeregistrationGroundVerification{}, err
 	}
-	if err := s.authorizeTaxChoiceRead(actor, data.partyInfo); err != nil {
+	if err := s.authorizeDossierRead(ctx, tx, actor, data.partyInfo); err != nil {
 		return DeregistrationGroundVerification{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
 	}
 	if _, err := s.loadVerificationCase(ctx, tx, data, statusReference, false); err != nil {
@@ -292,7 +292,7 @@ func (s *Service) listVerificationsCore(ctx context.Context, tx pgx.Tx, actor au
 	if err != nil {
 		return nil, err
 	}
-	if err := s.authorizeTaxChoiceRead(actor, data.partyInfo); err != nil {
+	if err := s.authorizeDossierRead(ctx, tx, actor, data.partyInfo); err != nil {
 		return nil, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
 	}
 	list, err := listGroundVerificationsByTaxpayer(ctx, tx, data.taxpayer.Reference)

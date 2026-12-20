@@ -76,35 +76,54 @@ func (s *Service) SegmentationAtRevision(ctx context.Context, actor auth.Princip
 		})
 }
 
+func (s *Service) segmentationReadTarget(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	requestID, tin string) (partyRecord, TaxpayerSummary, error, bool, error) {
+	if actor.ID == "" || !actor.HasAnyRole(auth.RoleMaker, auth.RoleChecker, auth.RoleAuditor) || !s.validStaffOffice(actor) {
+		return partyRecord{}, TaxpayerSummary{}, domain.ErrForbidden, true,
+			s.recordReadDenied(ctx, tx, actor, refusalOffice(actor), requestID,
+				audit.PurposeReadDetail, refusalTargetSegmentation, "forbidden")
+	}
+	if !s.pack.TINRule().ValidTIN(tin) {
+		return partyRecord{}, TaxpayerSummary{}, validationError(issueList{{Pointer: tinPointer, Reason: reasonInvalidFormat, Detail: detailInvalidTIN}}), true,
+			s.recordReadDenied(ctx, tx, actor, string(actor.Office), requestID,
+				audit.PurposeReadDetail, refusalTargetSegmentation, "validation_failed")
+	}
+	partyInfo, taxpayer, found, err := loadPartyByTIN(ctx, tx, tin)
+	if err != nil {
+		return partyRecord{}, TaxpayerSummary{}, nil, false, err
+	}
+	if !found {
+		return partyRecord{}, TaxpayerSummary{}, domain.ErrNotFound, true,
+			s.recordReadDenied(ctx, tx, actor, string(actor.Office), requestID,
+				audit.PurposeReadDetail, refusalTargetSegmentation, "not_found")
+	}
+	if string(actor.Office) != partyInfo.Office {
+		allowed, accessErr := s.receivingDossierAccess(ctx, tx, actor, taxpayer.Reference)
+		if accessErr != nil {
+			return partyRecord{}, TaxpayerSummary{}, nil, false, accessErr
+		}
+		if !allowed {
+			return partyRecord{}, TaxpayerSummary{}, domain.ErrNotFound, true,
+				s.recordReadDenied(ctx, tx, actor, string(actor.Office), requestID,
+					audit.PurposeReadDetail, refusalTargetSegmentation, "not_found")
+		}
+	}
+	return partyInfo, taxpayer, nil, false, nil
+}
+
 func readSegmentation[T any](ctx context.Context, s *Service, actor auth.Principal, requestID, tin, auditReason string,
 	load func(context.Context, pgx.Tx, partyRecord, TaxpayerSummary) (T, bool, error)) (T, error) {
 	var zero T
 	var out T
 	var outcomeErr error
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		if actor.ID == "" || !actor.HasAnyRole(auth.RoleMaker, auth.RoleChecker, auth.RoleAuditor) || !s.validStaffOffice(actor) {
-			outcomeErr = domain.ErrForbidden
-			return s.recordReadDenied(ctx, tx, actor, refusalOffice(actor), requestID,
-				audit.PurposeReadDetail, refusalTargetSegmentation, "forbidden")
+		partyInfo, taxpayer, resultErr, denied, txErr := s.segmentationReadTarget(ctx, tx, actor, requestID, tin)
+		if txErr != nil {
+			return txErr
 		}
-		if !s.pack.TINRule().ValidTIN(tin) {
-			outcomeErr = validationError(issueList{{Pointer: tinPointer, Reason: reasonInvalidFormat, Detail: detailInvalidTIN}})
-			return s.recordReadDenied(ctx, tx, actor, string(actor.Office), requestID,
-				audit.PurposeReadDetail, refusalTargetSegmentation, "validation_failed")
-		}
-		partyInfo, taxpayer, found, err := loadPartyByTIN(ctx, tx, tin)
-		if err != nil {
-			return err
-		}
-		if !found {
-			outcomeErr = domain.ErrNotFound
-			return s.recordReadDenied(ctx, tx, actor, string(actor.Office), requestID,
-				audit.PurposeReadDetail, refusalTargetSegmentation, "not_found")
-		}
-		if string(actor.Office) != partyInfo.Office {
-			outcomeErr = domain.ErrNotFound
-			return s.recordReadDenied(ctx, tx, actor, string(actor.Office), requestID,
-				audit.PurposeReadDetail, refusalTargetSegmentation, "not_found")
+		if denied {
+			outcomeErr = resultErr
+			return nil
 		}
 		value, ok, err := load(ctx, tx, partyInfo, taxpayer)
 		if err != nil {

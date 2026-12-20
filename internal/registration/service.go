@@ -2520,7 +2520,7 @@ func (s *Service) listTypeRegistrationsTx(ctx context.Context, tx pgx.Tx, actor 
 		return nil, domain.ErrNotFound, s.recordReadDenied(ctx, tx, actor, refusalOffice(actor), requestID,
 			audit.PurposeReadSearch, refusalTargetTypeRegistration, "not_found")
 	}
-	if err := s.authorizeTaxChoiceRead(actor, partyInfo); err != nil {
+	if err := s.authorizeDossierRead(ctx, tx, actor, partyInfo); err != nil {
 		return nil, err, s.recordReadDenied(ctx, tx, actor,
 			officeOr(string(actor.Office), refusalOffice(actor)), requestID,
 			audit.PurposeReadSearch, refusalTargetTypeRegistration, refusalReason(err))
@@ -2666,7 +2666,7 @@ func (s *Service) evaluateTaxChoicesTx(ctx context.Context, tx pgx.Tx, actor aut
 		return TaxChoiceEvaluation{}, domain.ErrNotFound, s.recordReadDenied(ctx, tx, actor, string(actor.Office), requestID,
 			audit.PurposeReadDetail, refusalTargetSelection, "not_found")
 	}
-	if err := s.authorizeTaxChoiceRead(actor, partyInfo); err != nil {
+	if err := s.authorizeDossierRead(ctx, tx, actor, partyInfo); err != nil {
 		return TaxChoiceEvaluation{}, err, s.recordReadDenied(ctx, tx, actor,
 			officeOr(string(actor.Office), refusalOffice(actor)), requestID,
 			audit.PurposeReadDetail, refusalTargetSelection, refusalReason(err))
@@ -2749,9 +2749,19 @@ func (s *Service) lookupByTINTx(ctx context.Context, tx pgx.Tx, actor auth.Princ
 	if err != nil {
 		return ProfileView{}, nil, err
 	}
-	if !found || string(actor.Office) != partyInfo.Office {
+	if !found {
 		return ProfileView{}, domain.ErrNotFound, s.recordReadDenied(ctx, tx, actor, string(actor.Office), requestID,
 			audit.PurposeReadDetail, refusalTargetLookup, "not_found")
+	}
+	if string(actor.Office) != partyInfo.Office {
+		allowed, accessErr := s.receivingDossierAccess(ctx, tx, actor, taxpayer.Reference)
+		if accessErr != nil {
+			return ProfileView{}, nil, accessErr
+		}
+		if !allowed {
+			return ProfileView{}, domain.ErrNotFound, s.recordReadDenied(ctx, tx, actor, string(actor.Office), requestID,
+				audit.PurposeReadDetail, refusalTargetLookup, "not_found")
+		}
 	}
 	profile, found, err := loadPartyProfile(ctx, tx, partyInfo.Reference, partyInfo.Revision)
 	if err != nil {
