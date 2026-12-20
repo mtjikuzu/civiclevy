@@ -40,6 +40,7 @@ func (p *Pack) validate(now time.Time) error {
 		p.checkDistricts,
 		p.checkGrants,
 		p.checkProcessing,
+		p.checkDiscovery,
 		p.checkCredential,
 	}
 	for _, check := range checks {
@@ -668,6 +669,29 @@ func (p *Pack) checkControllingRange() error {
 func (p *Pack) checkProcessing() error {
 	if p.Processing.DigitalVatDeadlineHours <= 0 {
 		return invalid("processing.digitalVatDeadlineHours", "impossible range")
+	}
+	return nil
+}
+
+func (p *Pack) checkDiscovery() error {
+	if _, err := parseMoneyMinor(p.Discovery.MaterialityThreshold, p.FractionalDigits); err != nil {
+		return invalid("discovery.materialityThreshold", "invalid threshold")
+	}
+	if len(p.Discovery.Sources) == 0 {
+		return invalid("discovery.sources", "missing discovery sources")
+	}
+	seen := map[string]bool{}
+	for _, source := range p.Discovery.Sources {
+		if source.Code == "" || source.Label == "" {
+			return invalid("discovery.sources", "incomplete discovery source")
+		}
+		if seen[source.Code] {
+			return invalid("discovery.sources", "duplicate discovery source")
+		}
+		seen[source.Code] = true
+	}
+	if !seen[p.Discovery.DefaultSource] {
+		return invalid("discovery.defaultSource", "reference to an unknown discovery source")
 	}
 	return nil
 }

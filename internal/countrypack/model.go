@@ -348,3 +348,16 @@ type Lifecycle struct {
 type Processing struct {
 	DigitalVatDeadlineHours int `json:"digitalVatDeadlineHours"`
 }
+
+// DiscoverySource is one configured third-party discovery source.
+type DiscoverySource struct {
+	Code  string `json:"code"`
+	Label string `json:"label"`
+}
+
+// Discovery holds the configured discovery sources and materiality threshold.
+type Discovery struct {
+	MaterialityThreshold string            `json:"materialityThreshold"`
+	DefaultSource        string            `json:"defaultSource"`
+	Sources              []DiscoverySource `json:"sources"`
+}

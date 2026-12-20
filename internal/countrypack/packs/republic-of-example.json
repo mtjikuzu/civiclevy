@@ -452,6 +452,20 @@
     "liquidation": true,
     "merger": true
   },
+  "discovery": {
+    "materialityThreshold": "10000.00",
+    "defaultSource": "vendor",
+    "sources": [
+      { "code": "vendor", "label": "Public procurement vendors" },
+      { "code": "importer", "label": "Customs importers" },
+      { "code": "company", "label": "Company registrar" },
+      { "code": "mobile_money", "label": "Mobile money operators" },
+      { "code": "payment_gateway", "label": "Payment gateways" },
+      { "code": "digital_platform", "label": "Digital platforms" },
+      { "code": "land", "label": "Land registry" },
+      { "code": "vehicle", "label": "Vehicle registry" }
+    ]
+  },
   "inputs": [
     { "name": "economic_activity", "type": "bool" },
     { "name": "import_intent", "type": "bool" },
