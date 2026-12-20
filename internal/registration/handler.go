@@ -150,6 +150,21 @@ var (
 		RequiresPrincipal: true,
 		Description:       "A maker whose active office is in scope and matches the party's serving office.",
 	}
+	partyOwnershipExportAccess = httproute.Access{
+		Roles:             []string{accessRoleChecker, accessRoleAuditor},
+		Ownership:         "staff_same_office",
+		Office:            accessOfficeParty,
+		RequiresPrincipal: true,
+		Description:       "A checker or auditor whose active office is in scope and matches the party's serving office.",
+	}
+	partyOwnershipCheckerAccess = httproute.Access{
+		Roles:             []string{accessRoleChecker},
+		Ownership:         accessOwnershipCheckerIndependent,
+		Office:            accessOfficeParty,
+		SeparationOfDuty:  true,
+		RequiresPrincipal: true,
+		Description:       "A checker whose active office is in scope and matches the party's serving office, independent of the declaration submitter.",
+	}
 	partyCheckerAccess = httproute.Access{
 		Roles:             []string{accessRoleChecker},
 		Ownership:         accessOwnershipCheckerIndependent,
@@ -257,6 +272,9 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/taxpayers/{tin}/customs-codes", h.handleCustomsCodeLink, httproute.POST(partyOwnerOrMakerAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/representative-agents", h.handleRepresentativeRegistration, httproute.POST(partyOwnerOrMakerAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/relationships", h.handleRelationships, httproute.GET(partyOwnerOrStaffAccess))
+	mux.Handle("/api/v1/taxpayers/{tin}/ownership-declarations", h.handleOwnershipSubmit, httproute.POST(partyOwnerOrMakerAccess))
+	mux.Handle("/api/v1/taxpayers/{tin}/ownership-declarations/{reference}/approve", h.handleOwnershipApprove, httproute.POST(partyOwnershipCheckerAccess))
+	mux.Handle("/api/v1/taxpayers/{tin}/ownership-export", h.handleOwnershipExport, httproute.GET(partyOwnershipExportAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/segmentation", h.handleSegmentation, httproute.GET(partyStaffAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/segmentation/{revision}", h.handleSegmentationRevision, httproute.GET(partyStaffAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/status", h.handleTaxpayerStatus, httproute.GET(partyOwnerOrStaffAccess))
