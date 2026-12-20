@@ -31,6 +31,18 @@ const (
 	StatusFailed = "failed"
 )
 
+// Row statuses reported by migration screening.
+const (
+	StatusAdmitted    = "admitted"
+	StatusQuarantined = "quarantined"
+)
+
+// Quarantine record states.
+const (
+	StateQuarantined = "quarantined"
+	StateReleased    = "released"
+)
+
 // Machine reasons attached to row issues.
 const (
 	ReasonMissing           = "missing"
@@ -92,6 +104,63 @@ type PreviewIssue struct {
 	Field  string `json:"field"`
 	Reason string `json:"reason"`
 	Detail string `json:"detail"`
+}
+
+// ScreenResult is the outcome of screening migrated records. Complete records
+// are admitted to the active register; incomplete records are quarantined and
+// contribute nothing to ActiveCount.
+type ScreenResult struct {
+	Format      string         `json:"format"`
+	CheckedAt   time.Time      `json:"checked_at"`
+	Total       int            `json:"total"`
+	Admitted    int            `json:"admitted"`
+	Quarantined int            `json:"quarantined"`
+	ActiveCount int64          `json:"active_count"`
+	Rows        []ScreenRow    `json:"rows"`
+	Issues      []PreviewIssue `json:"issues"`
+}
+
+// ScreenRow is one screened row outcome with its quarantine and draft
+// references when quarantined.
+type ScreenRow struct {
+	Row                 int    `json:"row"`
+	Status              string `json:"status"`
+	QuarantineReference string `json:"quarantine_reference,omitempty"`
+	DraftReference      string `json:"draft_reference,omitempty"`
+}
+
+// QuarantineRecord is one dormant, unverified migrated record held outside
+// the active register with a reference to its partial correction draft.
+type QuarantineRecord struct {
+	Reference         string     `json:"reference"`
+	Source            string     `json:"source,omitempty"`
+	SourceRow         int        `json:"source_row,omitempty"`
+	TIN               string     `json:"tin,omitempty"`
+	Kind              string     `json:"kind,omitempty"`
+	Reason            string     `json:"reason"`
+	DraftReference    string     `json:"draft_reference"`
+	TaxpayerReference string     `json:"taxpayer_reference,omitempty"`
+	Office            string     `json:"office"`
+	State             string     `json:"state"`
+	Verified          bool       `json:"verified"`
+	Dormant           bool       `json:"dormant"`
+	CreatedAt         time.Time  `json:"created_at"`
+	UpdatedAt         time.Time  `json:"updated_at"`
+	ReleasedAt        *time.Time `json:"released_at,omitempty"`
+}
+
+// ReleaseResult reports whether a quarantined record was released or why it
+// remains quarantined.
+type ReleaseResult struct {
+	Reference         string         `json:"reference"`
+	State             string         `json:"state"`
+	Released          bool           `json:"released"`
+	Verified          bool           `json:"verified"`
+	Dormant           bool           `json:"dormant"`
+	TaxpayerReference string         `json:"taxpayer_reference,omitempty"`
+	TIN               string         `json:"tin,omitempty"`
+	ActiveCount       int64          `json:"active_count"`
+	Issues            []PreviewIssue `json:"issues"`
 }
 
 // batchRow is the parsed form shared by both formats. Row is the reported row

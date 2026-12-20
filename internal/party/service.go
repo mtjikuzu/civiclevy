@@ -27,6 +27,8 @@ type CompulsoryRegistration struct {
 	StatutoryStart    string `json:"statutory_start"`
 }
 
+const draftReferencePrefix = "draft-"
+
 // Draft is a stored party application draft with its current snapshot.
 type Draft struct {
 	Reference          string                    `json:"reference"`
@@ -210,7 +212,7 @@ func (s *Service) recordReadDenied(ctx context.Context, tx pgx.Tx, actor auth.Pr
 
 func (s *Service) recordActionFailed(ctx context.Context, tx pgx.Tx, actor auth.Principal, office, requestID, target, reason string) error {
 	targetKind := target
-	if strings.HasPrefix(target, "draft-") {
+	if strings.HasPrefix(target, draftReferencePrefix) {
 		targetKind = targetKindDraft
 	}
 	return s.audit.RecordActionFailed(ctx, tx, audit.Event{
@@ -264,7 +266,7 @@ func (s *Service) newDraft(actor auth.Principal, req createRequest, now time.Tim
 		return Draft{}, &ValidationError{Issues: []FieldIssue(issues)}
 	}
 	return Draft{
-		Reference: "draft-" + strings.ToLower(rand.Text()),
+		Reference: draftReferencePrefix + strings.ToLower(rand.Text()),
 		Kind:      kind, Purpose: purpose, State: string(StateDraft), Revision: 1,
 		Owner: owner, Source: source, Maker: string(actor.ID),
 		Office:      routeOffice(s.pack, profile, source, string(actor.Office)),
@@ -331,6 +333,40 @@ func (s *Service) createDraft(ctx context.Context, actor auth.Principal, request
 		return Draft{}, outcomeErr
 	}
 	return draft, nil
+}
+
+// ImportedPartialInput carries the actor, serving office and partial profile
+// for an imported record draft.
+type ImportedPartialInput struct {
+	Actor     auth.Principal
+	RequestID string
+	Kind      string
+	Office    string
+	Profile   Profile
+	Now       time.Time
+}
+
+// CreateImportedPartialTx stages a partial imported record as a normal party
+// draft inside the caller's transaction, reusing the draft store, reference
+// identity and contribution history without applying full-profile validation.
+func (s *Service) CreateImportedPartialTx(ctx context.Context, tx pgx.Tx, input ImportedPartialInput) (Draft, error) {
+	draft := Draft{
+		Reference: draftReferencePrefix + strings.ToLower(rand.Text()),
+		Kind:      input.Kind, Purpose: purposeFull, State: string(StateDraft), Revision: 1,
+		Source: sourceAssisted, Maker: string(input.Actor.ID), Office: input.Office,
+		PackVersion: s.pack.Edition, Profile: input.Profile, Selections: []countrypack.TaxChoice{},
+		CreatedAt: input.Now, UpdatedAt: input.Now,
+	}
+	if err := s.saveDraft(ctx, tx, input.Actor, input.RequestID, draft); err != nil {
+		return Draft{}, err
+	}
+	return draft, nil
+}
+
+// LoadDraftTx loads one stored draft inside a caller transaction, optionally
+// locking the application row for update.
+func (s *Service) LoadDraftTx(ctx context.Context, tx pgx.Tx, reference string, forUpdate bool) (Draft, bool, error) {
+	return loadDraft(ctx, tx, reference, forUpdate)
 }
 
 // LightDraftInput uses the same strict profile decoding as the draft endpoint.
