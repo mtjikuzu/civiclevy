@@ -31,6 +31,7 @@ func (p *Pack) validate(now time.Time) error {
 		p.checkSubtypes,
 		p.checkFormats,
 		p.checkCustomsTraderCodes,
+		p.checkPhysicalArchive,
 		p.checkTIN,
 		p.checkNameComparison,
 		p.checkRanges,
@@ -396,6 +397,14 @@ func (p *Pack) checkCustomsTraderCodes() error {
 		return nil
 	}
 	return checkFormat("customsTraderCodes.format", cfg.Format, "")
+}
+
+func (p *Pack) checkPhysicalArchive() error {
+	cfg := p.PhysicalArchive
+	if !cfg.Enabled && len(cfg.Format.Segments) == 0 {
+		return nil
+	}
+	return checkFormat("physicalArchive.format", cfg.Format, "")
 }
 
 func checkLengthSpec(setting string, spec LengthSpec) error {

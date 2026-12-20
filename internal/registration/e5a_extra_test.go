@@ -565,7 +565,7 @@ func TestE5aScannerAndIterationErrorBranches(t *testing.T) {
 	s := newTestServer(t)
 	_ = e5aApproved(t, s)
 	// A scan error inside listTransferCases is propagated.
-	e5aExec(t, s, `DROP TABLE transfer_dossier_grant, transfer_acceptance_task, transfer_case`)
+	e5aExec(t, s, `DROP TABLE physical_archive_receipt, transfer_dossier_grant, transfer_acceptance_task, transfer_case`)
 	e5aExec(t, s, `CREATE VIEW transfer_case AS SELECT
 		NULL::text AS reference, ''::text AS taxpayer, ''::text AS party,
 		''::text AS from_office, ''::text AS to_office, ''::text AS from_segment,

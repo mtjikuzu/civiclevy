@@ -56,6 +56,8 @@ type Pack struct {
 
 	CustomsTraderCodes CustomsTraderCodes `json:"customsTraderCodes,omitempty"`
 
+	PhysicalArchive PhysicalArchive `json:"physicalArchive,omitempty"`
+
 	Scheduling Scheduling `json:"scheduling"`
 
 	Suspension Suspension `json:"suspension"`
@@ -197,6 +199,13 @@ func (p *Pack) EmergencyContactChangesEnabled() bool {
 // default Trader ID.
 func (p *Pack) CustomsTraderCodesEnabled() bool {
 	return p != nil && p.CustomsTraderCodes.Enabled
+}
+
+// PhysicalArchiveEnabled reports whether the pack enables optional paper archive
+// barcode receipt tracking on transfer history. An absent or disabled setting
+// denies archive receipt recording without affecting the digital handover.
+func (p *Pack) PhysicalArchiveEnabled() bool {
+	return p != nil && p.PhysicalArchive.Enabled
 }
 
 // HasRelationshipKind reports whether the pack configures a relationship kind.

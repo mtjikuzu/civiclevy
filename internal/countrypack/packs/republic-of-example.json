@@ -227,6 +227,10 @@
     "enabled": false,
     "format": { "segments": [ { "kind": "letters", "length": 2 }, { "kind": "digits", "length": 6 } ] }
   },
+  "physicalArchive": {
+    "enabled": false,
+    "format": { "segments": [ { "kind": "letters", "length": 2 }, { "kind": "digits", "length": 8 } ] }
+  },
   "scheduling": {
     "dailyRunAt": "01:00",
     "dormancyDays": 365,
