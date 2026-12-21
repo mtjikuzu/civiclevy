@@ -66,6 +66,17 @@ jobs:
       - name: go build
         run: go build ./...
 
+      # The service database is discarded with the job, so crash durability buys
+      # nothing here. Turning it off removes the fsync and checkpoint cost of the
+      # per-test CREATE DATABASE and DROP DATABASE; test behaviour is unchanged.
+      - name: Disable durability on the throwaway test database
+        run: >
+          docker exec ${{ job.services.postgres.id }} psql -U postgres -v ON_ERROR_STOP=1
+          -c "ALTER SYSTEM SET fsync = off"
+          -c "ALTER SYSTEM SET synchronous_commit = off"
+          -c "ALTER SYSTEM SET full_page_writes = off"
+          -c "SELECT pg_reload_conf()"
+
       - name: go test
         run: go test -count=1 -coverprofile=coverage.out -covermode=atomic ./...
 
