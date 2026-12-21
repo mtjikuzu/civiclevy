@@ -1,6 +1,7 @@
 package party
 
 import (
+	"slices"
 	"strconv"
 
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
@@ -14,40 +15,106 @@ func CheckCompleteness(kind, purpose string, profile Profile, pack *countrypack.
 	validationPurpose := ValidationPurpose(purpose)
 	validateProfile(kind, validationPurpose, &normalized, pack, today, &invalid)
 
-	missing := issueList{}
-	required := subtypeRequired(normalized, kind, pack)
-	switch kind {
-	case kindIndividual:
-		missingIndividual(&normalized, required, &missing)
-	case kindOrganisation:
-		missingOrganisation(&normalized, required, &missing)
-	}
-	missingShared(&normalized, validationPurpose, pack, &missing)
+	_, missing := requirements(kind, purpose, normalized, pack)
 	return issueSlice(missing), issueSlice(invalid)
 }
 
-// subtypeRequired returns the configured required pointers for the profile's
-// declared subtype, or nil when no valid subtype applies.
-func subtypeRequired(p Profile, kind string, pack *countrypack.Pack) map[string]bool {
-	if p.Subtype == nil {
-		return nil
-	}
-	subtype, found := pack.FindSubtype(*p.Subtype)
-	if !found || subtype.Kind != kind {
-		return nil
-	}
-	required := make(map[string]bool, len(subtype.RequiredFields))
-	for _, pointer := range subtype.RequiredFields {
-		required[pointer] = true
-	}
-	return required
+// OpeningSchema describes the current profile, including fields already supplied.
+type OpeningSchema struct {
+	RequiredFields  []string            `json:"required_fields"`
+	SubtypeRequired bool                `json:"subtype_required"`
+	DocumentKinds   map[string][]string `json:"document_kinds_by_nationality,omitempty"`
+	RequireArrival  bool                `json:"arrival_required_for_non_nationals"`
+	ExemptionScopes []string            `json:"exemption_scopes,omitempty"`
 }
 
-func requiresField(required map[string]bool, pointer string, fallback bool) bool {
-	if required == nil {
-		return fallback
+type fieldRequirements struct {
+	OpeningSchema
+	missing issueList
+}
+
+func (r *fieldRequirements) require(pointer, detail string, missing bool) {
+	r.RequiredFields = append(r.RequiredFields, pointer)
+	if missing {
+		r.missing.add(pointer, "missing", detail)
 	}
-	return required[pointer]
+}
+
+func requirements(kind, purpose string, p Profile, pack *countrypack.Pack) (OpeningSchema, issueList) {
+	var r fieldRequirements
+	r.SubtypeRequired = pack.RequireSubtype[kind]
+	if r.SubtypeRequired {
+		r.require(pointerSubtype, "subtype is required", missingText(p.Subtype))
+	}
+	fields := defaultFields(kind)
+	if p.Subtype != nil {
+		if sub, ok := pack.FindSubtype(*p.Subtype); ok && sub.Kind == kind {
+			fields = sub.RequiredFields
+			r.DocumentKinds = sub.DocumentKinds
+			r.RequireArrival = sub.RequireArrival
+			policy, _ := pack.FindAccreditation(sub.Code)
+			r.ExemptionScopes = policy.ExemptionScopes
+		}
+	}
+	values := profileRequirements(p)
+	for _, field := range fields {
+		item := values[field]
+		r.require(field, item.detail, missingText(item.value))
+	}
+	if kind == kindIndividual {
+		r.identity(p.Identity, pack)
+		if r.RequireArrival && !missingText(p.Nationality) && *p.Nationality != countryHome {
+			r.require(pointerArrivalDate, "arrival date is required for non-nationals", missingText(p.ArrivalDate))
+		}
+	}
+	r.shared(&p, ValidationPurpose(purpose), pack)
+	return r.OpeningSchema, r.missing
+}
+
+func defaultFields(kind string) []string {
+	switch kind {
+	case kindIndividual:
+		return []string{"/profile/given_names", "/profile/family_name", "/profile/birth_date"}
+	case kindOrganisation:
+		return []string{"/profile/registered_name", pointerLegalForm, "/profile/incorporation_country", pointerCompanyNumber, "/profile/incorporation_date"}
+	}
+	return nil
+}
+
+// RequiresCompanyNumber determines whether company registry verification applies.
+func RequiresCompanyNumber(p Profile, pack *countrypack.Pack) bool {
+	if p.Subtype == nil {
+		return true
+	}
+	sub, ok := pack.FindSubtype(*p.Subtype)
+	return !ok || sub.Kind != kindOrganisation || slices.Contains(sub.RequiredFields, pointerCompanyNumber)
+}
+
+type requirement struct {
+	value  *string
+	detail string
+}
+
+func profileRequirements(p Profile) map[string]requirement {
+	return map[string]requirement{
+		"/profile/given_names":               {p.GivenNames, "given names are required"},
+		"/profile/family_name":               {p.FamilyName, "family name is required"},
+		"/profile/birth_date":                {p.BirthDate, "birth date is required"},
+		"/profile/nationality":               {p.Nationality, "nationality is required"},
+		"/profile/registered_name":           {p.RegisteredName, "official registered name is required"},
+		"/profile/trading_name":              {p.TradingName, "trading name is required"},
+		pointerLegalForm:                     {p.LegalForm, "legal form is required"},
+		"/profile/incorporation_country":     {p.IncorporationCountry, "incorporation country is required"},
+		pointerCompanyNumber:                 {p.CompanyNumber, "company number is required"},
+		"/profile/incorporation_date":        {p.IncorporationDate, "incorporation date is required"},
+		pointerFinancialYear:                 {p.FinancialYearEnd, "financial year end is required"},
+		"/profile/trustee":                   {p.Trustee, "trustee is required"},
+		"/profile/beneficiary":               {p.Beneficiary, "beneficiary is required"},
+		"/profile/accreditation_number":      {p.AccreditationNumber, "Foreign Affairs accreditation number is required"},
+		"/profile/accreditation_valid_from":  {p.AccreditationValidFrom, "accreditation validity start is required"},
+		"/profile/accreditation_valid_until": {p.AccreditationValidUntil, "accreditation validity end is required"},
+		"/profile/exemption_scope":           {p.ExemptionScope, "exemption scope is required"},
+	}
 }
 
 func issueSlice(list issueList) []FieldIssue {
@@ -57,132 +124,60 @@ func issueSlice(list issueList) []FieldIssue {
 	return []FieldIssue(list)
 }
 
-func addMissing(out *issueList, pointer, detail string) {
-	out.add(pointer, "missing", detail)
-}
-
-func missingIndividual(p *Profile, required map[string]bool, out *issueList) {
-	if requiresField(required, "/profile/given_names", true) && missingText(p.GivenNames) {
-		addMissing(out, "/profile/given_names", "given names are required")
-	}
-	if requiresField(required, "/profile/family_name", true) && missingText(p.FamilyName) {
-		addMissing(out, "/profile/family_name", "family name is required")
-	}
-	if requiresField(required, "/profile/birth_date", true) && missingText(p.BirthDate) {
-		addMissing(out, "/profile/birth_date", "birth date is required")
-	}
-	missingIdentity(p.Identity, out)
-}
-
-func missingIdentity(id *Identity, out *issueList) {
+func (r *fieldRequirements) identity(id *Identity, pack *countrypack.Pack) {
 	if id == nil {
-		addMissing(out, "/profile/identity/document_kind", "document kind is required")
-		addMissing(out, "/profile/identity/issuing_country", "issuing country is required")
-		addMissing(out, "/profile/identity/document_number", "document number is required")
-		return
+		id = &Identity{}
 	}
-	if missingText(id.DocumentKind) {
-		addMissing(out, "/profile/identity/document_kind", "document kind is required")
-	}
-	if missingText(id.IssuingCountry) {
-		addMissing(out, "/profile/identity/issuing_country", "issuing country is required")
-	}
-	if missingText(id.DocumentNumber) {
-		addMissing(out, "/profile/identity/document_number", "document number is required")
-	}
-	if id.DocumentKind != nil && *id.DocumentKind == "passport" && missingText(id.DocumentExpiry) {
-		addMissing(out, "/profile/identity/document_expiry", "passport expiry is required")
-	}
-}
-
-func missingOrganisation(p *Profile, required map[string]bool, out *issueList) {
-	if requiresField(required, "/profile/registered_name", true) && missingText(p.RegisteredName) {
-		addMissing(out, "/profile/registered_name", "official registered name is required")
-	}
-	if requiresField(required, "/profile/legal_form", true) && missingText(p.LegalForm) {
-		addMissing(out, "/profile/legal_form", "legal form is required")
-	}
-	if requiresField(required, "/profile/incorporation_country", true) && missingText(p.IncorporationCountry) {
-		addMissing(out, "/profile/incorporation_country", "incorporation country is required")
-	}
-	if requiresField(required, "/profile/company_number", true) && missingText(p.CompanyNumber) {
-		addMissing(out, "/profile/company_number", "company number is required")
-	}
-	if requiresField(required, "/profile/incorporation_date", true) && missingText(p.IncorporationDate) {
-		addMissing(out, "/profile/incorporation_date", "incorporation date is required")
-	}
-	missingOrgOptional(p, required, out)
-}
-
-func missingOrgOptional(p *Profile, required map[string]bool, out *issueList) {
-	for _, item := range []struct {
-		pointer string
-		value   *string
-		detail  string
-	}{
-		{"/profile/financial_year_end", p.FinancialYearEnd, "financial year end is required"},
-		{"/profile/trustee", p.Trustee, "trustee is required"},
-		{"/profile/beneficiary", p.Beneficiary, "beneficiary is required"},
-	} {
-		if requiresField(required, item.pointer, false) && missingText(item.value) {
-			addMissing(out, item.pointer, item.detail)
+	r.require(pointerDocumentKind, "document kind is required", missingText(id.DocumentKind))
+	r.require("/profile/identity/issuing_country", "issuing country is required", missingText(id.IssuingCountry))
+	r.require(pointerDocumentNumber, "document number is required", missingText(id.DocumentNumber))
+	if id.DocumentKind != nil {
+		kind, ok := findDocumentKind(pack, *id.DocumentKind)
+		if ok && kind.RequiresExpiry {
+			r.require("/profile/identity/document_expiry", "document expiry is required", missingText(id.DocumentExpiry))
 		}
 	}
 }
 
-func missingShared(p *Profile, purpose string, pack *countrypack.Pack, out *issueList) {
-	if missingText(p.ResidenceStatus) {
-		addMissing(out, "/profile/residence_status", "residence status is required")
-	}
-	if missingText(p.ResidenceCountry) {
-		addMissing(out, "/profile/residence_country", "residence country is required")
-	}
-	if p.Evidence == nil || missingText(p.Evidence.Reference) {
-		addMissing(out, "/profile/evidence/reference", "evidence reference is required")
-	}
-	missingAddresses(p.Addresses, pack, out)
-	missingContact(p.Contact, out)
-	missingActivity(p, purpose, out)
+func (r *fieldRequirements) shared(p *Profile, purpose string, pack *countrypack.Pack) {
+	r.require("/profile/residence_status", "residence status is required", missingText(p.ResidenceStatus))
+	r.require("/profile/residence_country", "residence country is required", missingText(p.ResidenceCountry))
+	r.require("/profile/evidence/reference", "evidence reference is required", p.Evidence == nil || missingText(p.Evidence.Reference))
+	r.addresses(p.Addresses, pack)
+	r.contact(p.Contact)
+	r.activity(p, purpose)
 }
 
-func missingAddresses(addresses []Address, pack *countrypack.Pack, out *issueList) {
+func (r *fieldRequirements) addresses(addresses []Address, pack *countrypack.Pack) {
 	physicalFound := false
 	for i := range addresses {
 		a := &addresses[i]
 		if a.Use != nil && *a.Use == addressPhysical {
 			physicalFound = true
 		}
-		checkAddressFields(i, a, pack, out)
+		r.checkAddressFields(i, a, pack)
 	}
-	if !physicalFound {
-		addMissing(out, "/profile/addresses", "physical address is required")
-	}
+	r.require("/profile/addresses", "physical address is required", !physicalFound)
 }
 
-func checkAddressFields(i int, a *Address, pack *countrypack.Pack, out *issueList) {
+func (r *fieldRequirements) checkAddressFields(i int, a *Address, pack *countrypack.Pack) {
 	base := "/profile/addresses/" + strconv.Itoa(i)
-	if missingText(a.Use) {
-		addMissing(out, base+"/use", "address use is required")
-	}
-	if missingText(a.FirstLine) {
-		addMissing(out, base+"/first_line", "address first line is required")
-	}
-	if missingText(a.Locality) {
-		addMissing(out, base+"/locality", "address locality is required")
-	}
+	r.require(base+"/use", "address use is required", missingText(a.Use))
+	r.require(base+"/first_line", "address first line is required", missingText(a.FirstLine))
+	r.require(base+"/locality", "address locality is required", missingText(a.Locality))
+	r.require(base+"/country", "address country is required", missingText(a.Country))
 	if missingText(a.Country) {
-		addMissing(out, base+"/country", "address country is required")
 		return
 	}
 	format, subdivisions, ok := addressRules(pack, *a.Country)
 	if !ok {
 		return
 	}
-	if format.RequireRegion && len(subdivisions) > 0 && missingText(a.Region) {
-		addMissing(out, base+"/region", "region is required for this country")
+	if format.RequireRegion && len(subdivisions) > 0 {
+		r.require(base+"/region", "region is required for this country", missingText(a.Region))
 	}
-	if format.Postcode.Length > 0 && missingText(a.PostalCode) {
-		addMissing(out, base+"/postal_code", "postal code is required for this country")
+	if format.Postcode.Length > 0 {
+		r.require(base+"/postal_code", "postal code is required for this country", missingText(a.PostalCode))
 	}
 }
 
@@ -198,49 +193,35 @@ func addressRules(pack *countrypack.Pack, country string) (countrypack.AddressFo
 	return format, j.Subdivisions, true
 }
 
-func missingContact(c *Contact, out *issueList) {
+func (r *fieldRequirements) contact(c *Contact) {
 	if c == nil {
-		addMissing(out, "/profile/contact", "contact email or phone is required")
-		return
+		c = &Contact{}
 	}
-	if missingText(c.Email) && missingText(c.Phone) {
-		addMissing(out, "/profile/contact", "contact email or phone is required")
-	}
-	if missingText(c.Language) {
-		addMissing(out, "/profile/contact/language", "contact language is required")
-	}
+	r.require("/profile/contact", "contact email or phone is required", missingText(c.Email) && missingText(c.Phone))
+	r.require("/profile/contact/language", "contact language is required", missingText(c.Language))
 }
 
-func missingActivity(p *Profile, purpose string, out *issueList) {
-	if p.EconomicActivity == nil {
-		addMissing(out, "/profile/economic_activity", "economic activity flag is required")
-	} else if *p.EconomicActivity && missingText(p.PrimarySector) {
-		addMissing(out, "/profile/primary_sector", "primary sector is required for economic activity")
+func (r *fieldRequirements) activity(p *Profile, purpose string) {
+	r.require("/profile/economic_activity", "economic activity flag is required", p.EconomicActivity == nil)
+	if p.EconomicActivity != nil && *p.EconomicActivity {
+		r.require("/profile/primary_sector", "primary sector is required for economic activity", missingText(p.PrimarySector))
 	}
-	if p.ImportIntent == nil {
-		addMissing(out, "/profile/import_intent", "import intent flag is required")
-	}
-	if p.ExportIntent == nil {
-		addMissing(out, "/profile/export_intent", "export intent flag is required")
-	}
-	missingFinancial(p, purpose, out)
+	r.require("/profile/import_intent", "import intent flag is required", p.ImportIntent == nil)
+	r.require("/profile/export_intent", "export intent flag is required", p.ExportIntent == nil)
+	r.financial(p, purpose)
 }
 
-func missingFinancial(p *Profile, purpose string, out *issueList) {
+func (r *fieldRequirements) financial(p *Profile, purpose string) {
 	if purpose != "full" {
 		return
 	}
-	if p.AnnualTurnover == nil {
-		addMissing(out, "/profile/annual_turnover", "annual turnover is required")
-	}
-	if p.EmployeeCount == nil {
-		addMissing(out, "/profile/employee_count", "employee count is required")
-	}
+	r.require("/profile/annual_turnover", "annual turnover is required", p.AnnualTurnover == nil)
+	r.require("/profile/employee_count", "employee count is required", p.EmployeeCount == nil)
+	r.require("/profile/expected_refund", "expected refund is required", p.ExpectedRefund == nil)
 	if p.ExpectedRefund == nil {
-		addMissing(out, "/profile/expected_refund", "expected refund is required")
 		return
 	}
-	if p.ExpectedRefund.IsPositive() && missingText(p.BankReference) {
-		addMissing(out, "/profile/bank_reference", "bank reference is required for a positive expected refund")
+	if p.ExpectedRefund.IsPositive() {
+		r.require("/profile/bank_reference", "bank reference is required for a positive expected refund", missingText(p.BankReference))
 	}
 }
