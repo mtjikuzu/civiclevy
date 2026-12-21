@@ -1128,24 +1128,9 @@ func (s *Service) submitAmendmentInSavepoint(ctx context.Context, tx pgx.Tx, act
 	if len(holds) > 0 {
 		nextState = StateHeld
 	}
-	storedState := StateSubmitted
-	if emergency && len(holds) == 0 {
-		storedState = StateDraft
-		ok, pinErr := pinEmergencySubmission(ctx, tx, app.Reference, app.Revision, s.pack.Edition, now, holds, app.PassReason)
-		if pinErr != nil {
-			return result{}, pinErr
-		}
-		if !ok {
-			return result{}, refuse(app.Reference, app.Office, ErrStateConflict)
-		}
-	} else {
-		ok, pinErr := pinSubmission(ctx, tx, app.Reference, app.Revision, StateDraft, nextState, s.pack.Edition, now, holds, app.PassReason)
-		if pinErr != nil {
-			return result{}, pinErr
-		}
-		if !ok {
-			return result{}, refuse(app.Reference, app.Office, ErrStateConflict)
-		}
+	storedState, err := s.pinSubmissionState(ctx, tx, app, holds, nextState, now, emergency)
+	if err != nil {
+		return result{}, err
 	}
 	res, err := s.finishSubmission(ctx, tx, actor, requestID, submissionDetails{
 		app: app, lineage: lineage, holds: holds, nextState: nextState, now: now,
@@ -1158,6 +1143,33 @@ func (s *Service) submitAmendmentInSavepoint(ctx context.Context, tx pgx.Tx, act
 		return result{}, err
 	}
 	return s.maybeAutoClearTierTwo(ctx, tx, actor, requestID, res, now, storedState)
+}
+
+// pinSubmissionState advances the application, using the emergency draft path
+// when every hold is absent.
+func (s *Service) pinSubmissionState(ctx context.Context, tx pgx.Tx, app Application, holds []string,
+	nextState string, now time.Time, emergency bool,
+) (string, error) {
+	if emergency && len(holds) == 0 {
+		ok, err := pinEmergencySubmission(ctx, tx, app.Reference, app.Revision,
+			s.pack.Edition, now, holds, app.PassReason)
+		if err != nil {
+			return "", err
+		}
+		if !ok {
+			return "", refuse(app.Reference, app.Office, ErrStateConflict)
+		}
+		return StateDraft, nil
+	}
+	ok, err := pinSubmission(ctx, tx, app.Reference, app.Revision, StateDraft,
+		nextState, s.pack.Edition, now, holds, app.PassReason)
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		return "", refuse(app.Reference, app.Office, ErrStateConflict)
+	}
+	return StateSubmitted, nil
 }
 
 func (s *Service) maybeAutoCommitTierOne(ctx context.Context, tx pgx.Tx, actor auth.Principal,
@@ -2423,7 +2435,12 @@ func (s *Service) completeAmendmentWithConfirmation(ctx context.Context, tx pgx.
 			return result{}, err
 		}
 	}
-	if err := s.applySharedBankCommit(ctx, tx, app, commit.shared, now); err != nil {
+	return s.finishAmendmentCommit(ctx, tx, app, commit.shared, taxpayer, now, deliveries)
+}
+
+func (s *Service) finishAmendmentCommit(ctx context.Context, tx pgx.Tx, app Application,
+	shared *sharedBankCommit, taxpayer TaxpayerSummary, now time.Time, deliveries []string) (result, error) {
+	if err := s.applySharedBankCommit(ctx, tx, app, shared, now); err != nil {
 		return result{}, err
 	}
 	if err := s.releaseMaintenanceReservation(ctx, tx, app); err != nil {
@@ -2808,18 +2825,26 @@ func (s *Service) requestTaxTypesCore(ctx context.Context, tx pgx.Tx, actor auth
 	if err != nil {
 		return TypeRegistrationBatch{}, err
 	}
-	for i := range regs {
-		if err := Reserve(ctx, tx, Reservation{
-			Taxpayer: taxpayer.Reference, Registration: regs[i].Reference,
-			HolderKind: ReservationHolderTypeEdit, HolderID: regs[i].Reference,
-		}, now); err != nil {
-			return TypeRegistrationBatch{}, refuse(partyInfo.Reference, partyInfo.Office, reserveConflict(err))
-		}
-		if err := hydrateTypeRegistration(ctx, tx, &regs[i]); err != nil {
-			return TypeRegistrationBatch{}, err
-		}
+	if err := s.reserveAndHydrateTypeEdits(ctx, tx, taxpayer.Reference, partyInfo, regs, now); err != nil {
+		return TypeRegistrationBatch{}, err
 	}
 	return TypeRegistrationBatch{Taxpayer: taxpayer.Reference, TIN: taxpayer.TIN, Registrations: regs}, nil
+}
+
+func (s *Service) reserveAndHydrateTypeEdits(ctx context.Context, tx pgx.Tx, taxpayer string,
+	partyInfo partyRecord, regs []TypeRegistration, now time.Time) error {
+	for i := range regs {
+		if err := Reserve(ctx, tx, Reservation{
+			Taxpayer: taxpayer, Registration: regs[i].Reference,
+			HolderKind: ReservationHolderTypeEdit, HolderID: regs[i].Reference,
+		}, now); err != nil {
+			return refuse(partyInfo.Reference, partyInfo.Office, reserveConflict(err))
+		}
+		if err := hydrateTypeRegistration(ctx, tx, &regs[i]); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // RequestTaxTypes persists a validated batch of later tax type requests for an

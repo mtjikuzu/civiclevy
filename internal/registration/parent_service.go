@@ -337,27 +337,8 @@ func (s *Service) proposeTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, acto
 	if planErr != nil {
 		return TaxpayerStatusRequest{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, planErr)
 	}
-	if err := insertTaxpayerStatusRequest(ctx, tx, statusReq); err != nil {
-		if isUniqueViolation(err) {
-			return TaxpayerStatusRequest{}, refuse(data.partyInfo.Reference, data.partyInfo.Office,
-				domain.NewError(domain.CodeConflict, "a taxpayer status request is already pending"))
-		}
+	if err := s.insertParentProposal(ctx, tx, data, proposed, statusReq, verification, actor.ID, now, today); err != nil {
 		return TaxpayerStatusRequest{}, err
-	}
-	if isTerminalTaxpayerStatus(proposed) {
-		if err := Reserve(ctx, tx, Reservation{
-			Taxpayer: data.taxpayer.Reference, HolderKind: ReservationHolderClosure, HolderID: statusReq.Reference,
-		}, now); err != nil {
-			return TaxpayerStatusRequest{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, reserveConflict(err))
-		}
-	}
-	if verification != nil {
-		eval := groundContext{
-			Data: data, StatusReq: statusReq, Actor: actor.ID, Now: now, Today: today,
-		}
-		if _, err := s.persistGroundPlan(ctx, tx, eval, *verification, nil); err != nil {
-			return TaxpayerStatusRequest{}, err
-		}
 	}
 	if err := s.writeHistory(ctx, tx, data.taxpayer.Reference, revision, ActionTaxpayerStatusProposed,
 		actor.ID, data.partyInfo.Office, state, state, []string{}, reason,
@@ -375,6 +356,40 @@ func (s *Service) proposeTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, acto
 		return TaxpayerStatusRequest{}, err
 	}
 	return statusReq, nil
+}
+
+func (s *Service) insertParentProposal(ctx context.Context, tx pgx.Tx, data parentActionContext,
+	proposed string, statusReq TaxpayerStatusRequest, verification *groundVerificationPlan,
+	actor domain.PrincipalID, now time.Time, today string) error {
+	if err := insertTaxpayerStatusRequest(ctx, tx, statusReq); err != nil {
+		if isUniqueViolation(err) {
+			return refuse(data.partyInfo.Reference, data.partyInfo.Office,
+				domain.NewError(domain.CodeConflict, "a taxpayer status request is already pending"))
+		}
+		return err
+	}
+	if err := s.reserveParentClosure(ctx, tx, data, proposed, statusReq.Reference, now); err != nil {
+		return err
+	}
+	if verification == nil {
+		return nil
+	}
+	eval := groundContext{Data: data, StatusReq: statusReq, Actor: actor, Now: now, Today: today}
+	_, err := s.persistGroundPlan(ctx, tx, eval, *verification, nil)
+	return err
+}
+
+func (s *Service) reserveParentClosure(ctx context.Context, tx pgx.Tx, data parentActionContext,
+	proposed, reference string, now time.Time) error {
+	if !isTerminalTaxpayerStatus(proposed) {
+		return nil
+	}
+	if err := Reserve(ctx, tx, Reservation{
+		Taxpayer: data.taxpayer.Reference, HolderKind: ReservationHolderClosure, HolderID: reference,
+	}, now); err != nil {
+		return refuse(data.partyInfo.Reference, data.partyInfo.Office, reserveConflict(err))
+	}
+	return nil
 }
 
 func (s *Service) planProposedVerification(ctx context.Context, data parentActionContext,
