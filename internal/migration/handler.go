@@ -1,6 +1,7 @@
 package migration
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -35,6 +36,14 @@ func NewHandler(svc *Service) http.Handler {
 	h := handler{svc: svc}
 	mux := httproute.NewMux()
 	mux.Handle(pathPreview, h.handlePreview, httproute.POST(previewAccess))
+	importAccess := previewAccess
+	importAccess.Description = "A service, maker or checker imports a staged batch in their active office."
+	resolveAccess := previewAccess
+	resolveAccess.Roles = []string{string(auth.RoleMaker), string(auth.RoleChecker)}
+	resolveAccess.SeparationOfDuty = true
+	resolveAccess.Description = "A maker or checker in the batch office who did not upload it resolves an open cluster."
+	mux.Handle("/api/v1/migrations/import", batchHandler(svc.Import), httproute.POST(importAccess))
+	mux.Handle("/api/v1/migrations/resolve", batchHandler(svc.Resolve), httproute.POST(resolveAccess))
 	mux.HandleUnattended("/", h.handleNotFound)
 	return mux
 }
@@ -59,7 +68,7 @@ func (h handler) handlePreview(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	result, err := h.svc.Preview(r.Context(), principal, api.RequestID(r.Context()), format, data)
+	result, err := h.svc.preview(r.Context(), principal, api.RequestID(r.Context()), format, data, r.URL.Query().Get("source"))
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -151,5 +160,30 @@ func safeDetail(status int) string {
 		return "request body too large"
 	default:
 		return "request failed"
+	}
+}
+
+func batchHandler[I, O any](run func(context.Context, auth.Principal, string, I) (O, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeMethodNotAllowed(w, r, http.MethodPost)
+			return
+		}
+		actor, ok := auth.PrincipalFrom(r.Context())
+		if !ok {
+			writeError(w, r, domain.ErrUnauthorized)
+			return
+		}
+		var input I
+		if err := api.DecodeJSON(r, &input); err != nil {
+			writeError(w, r, err)
+			return
+		}
+		out, err := run(r.Context(), actor, api.RequestID(r.Context()), input)
+		if err != nil {
+			writeError(w, r, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, out)
 	}
 }

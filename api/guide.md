@@ -17,6 +17,13 @@ behind one authentication middleware, one request-id middleware and one panic
 recoverer. The public `/healthz` and `/readyz` probes are operational endpoints,
 not business operations, and are deliberately excluded from the API reference.
 
+The public issuer resource at `/credentials/status` returns a signed Bitstring
+Status List 1.0 as `application/vc+jwt`. Fetch the shared list without a principal
+or serial. Verify the list signature and issuer before reading the bit at the
+certificate's signed `credentialStatus.statusListIndex`. A set bit means revoked.
+An unavailable list leaves current status unknown. The endpoint exposes no
+taxpayer records.
+
 For local evaluation, synthetic authentication can be enabled:
 
 ```sh
@@ -42,6 +49,8 @@ These are the synthetic tokens and identities the local demo resolver exposes
 | applicant-2 | principal-applicant-2 | applicant | - | - |
 | maker-a | principal-maker-a | maker | A | A |
 | maker-b | principal-maker-b | maker | B | B |
+| supervisor-a | principal-supervisor-a | supervisor | A | A |
+| commissioner-a | principal-commissioner-a | commissioner | A | A |
 | checker-a | principal-checker-a | checker | A | A |
 | auditor-a | principal-auditor-a | auditor | A | A |
 | service | principal-service | service | A | A |
@@ -180,6 +189,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 
 | Method | Path | operationId |
 | --- | --- | --- |
+| GET | `/api/v1/register/statistics` | `get_api_v1_register_statistics` |
 | GET | `/api/v1/pack` | `get_api_v1_pack` |
 | HEAD | `/api/v1/pack` | `head_api_v1_pack` |
 | POST | `/api/v1/parties/drafts` | `post_api_v1_parties_drafts` |
@@ -310,7 +320,13 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/profile` | `get_api_v1_profile` |
 | GET | `/api/v1/transfers/acceptance-tasks` | `get_api_v1_transfers_acceptance_tasks` |
 | POST | `/api/v1/transfers/{reference}/accept` | `post_api_v1_transfers_reference_accept` |
+| GET | `/api/v1/frequency-changes` | `listFrequencyChanges` |
+| POST | `/api/v1/frequency-changes` | `proposeFrequencyChange` |
+| GET | `/api/v1/frequency-changes/{reference}` | `getFrequencyChange` |
+| POST | `/api/v1/frequency-changes/{reference}/actions` | `actOnFrequencyChange` |
 | POST | `/api/v1/transfers/{reference}/archive-receipt` | `post_api_v1_transfers_reference_archive_receipt` |
+| POST | `/api/v1/migrations/import` | `post_api_v1_migrations_import` |
+| POST | `/api/v1/migrations/resolve` | `post_api_v1_migrations_resolve` |
 | POST | `/api/v1/migrations/preview` | `post_api_v1_migrations_preview` |
 
 Operation families:
@@ -426,6 +442,34 @@ Operation families:
   missing required fields, malformed TINs, invalid identifiers, repeated
   identifiers within the batch and conflicts with the register. No business
   record is written.
+
+## Import a historical batch
+
+Add `?source=legacy` to the preview URL to stage the rows for import. Use a
+unique, non-sensitive source key per file. Both formats accept optional
+`row_key`, `birth_date`, `company_number` and `address`. Row keys default to
+the reported row number. Reusing the source with changed data returns 409.
+
+An open cluster links similar names corroborated by a shared date of birth,
+company number or address. A different maker or checker in the same office
+must resolve each cluster before import. POST to `/api/v1/migrations/resolve`
+with `source`, `cluster` and a `decision` of `distinct` with a nonblank `reason`,
+`exclude` with the row numbers to skip in `rows`, or `keep_one` with a single
+row number in `rows`. Exact duplicate keys remain errors.
+
+POST `{"source":"legacy"}` to `/api/v1/migrations/import` to process pending
+rows. An optional positive `limit` bounds this run. Repeat to resume, or add
+`"failed_only":true` to retry just failures. Inspect each returned status.
+Missing evidence goes to quarantine. Conflicts leave live profiles unchanged.
+
+The CLI sends the same requests to the local demo server and reads stdin.
+Use `-url` to change the server. Omit `-csv` for JSON input.
+
+```sh
+go run ./cmd/civiclevy-migrate -principal maker-a -source legacy -csv preview < legacy.csv
+echo '{"source":"legacy","cluster":1,"decision":"distinct","reason":"Verified separately"}' | go run ./cmd/civiclevy-migrate -principal checker-a resolve
+echo '{"source":"legacy"}' | go run ./cmd/civiclevy-migrate -principal maker-a import
+```
 
 ## Walkthrough
 
@@ -613,3 +657,23 @@ Idempotency-Key: walkthrough-approve
   "revision": 1
 }
 ```
+
+
+## Anonymous register statistics
+
+Any authenticated principal can use `GET /api/v1/register/statistics`. With
+`DATABASE_URL` pointing at a migrated database, run `civiclevy register-statistics`
+for the same JSON on standard output. Both read a single register-wide snapshot.
+
+Each taxpayer counts once in the totals and in each breakdown by latest size
+segment, primary ISIC activity and residence status. Each distinct active,
+suspended or closed tax type counts once per taxpayer, so type totals may
+overlap. Missing or unrecognised categories appear under `unknown`. Omitted
+statuses have count zero.
+
+The TADAT POA 1 section reports active taxpayers over all verified taxpayers,
+with quarantine counted separately. Duplicate clearance counts candidates
+resolved as distinct over all distinct and confirmed decisions. Open candidates
+are separate. Third-party matches count passed checks over passed and failed
+checks. Each rate includes the numerator, denominator and percentage. A zero
+denominator gives a null percentage.

@@ -132,3 +132,11 @@ func RedactedJSON() json.RawMessage {
 	copy(out, redactedJSON)
 	return out
 }
+
+// ProfileKey shares the profile protection configuration across draft and approval services.
+func ProfileKey(material []byte) Key {
+	if len(material) == 0 {
+		material = []byte("civiclevy-local-protected-profile-change")
+	}
+	return NewKey(material)
+}

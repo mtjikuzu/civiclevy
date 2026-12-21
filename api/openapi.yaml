@@ -61,6 +61,11 @@ info:
     decoding adds 400 for malformed/unknown JSON fields and 413 for bodies over
     1 MiB. Panics become a safe 500 problem.
 
+    ## Public issuer resource
+    Outside the authenticated business API, GET `/credentials/status` returns
+    the signed Bitstring Status List 1.0 as `application/vc+jwt` with no-store
+    caching. It takes no identifier and returns 503 if status is unavailable.
+
     ## Excluded endpoints
     `/healthz` and `/readyz` are public operational probes, not business
     operations, and are intentionally excluded from this document. Catch-all
@@ -106,6 +111,153 @@ tags:
 security:
   - SyntheticPrincipal: []
 paths:
+  /api/v1/frequency-changes:
+    get:
+      operationId: listFrequencyChanges
+      tags: [Registration]
+      summary: List VAT frequency cases for review
+      description: Returns open cases in creation order. Commissioners see the statutory queue.
+      x-access-policy:
+        roles: [supervisor, commissioner]
+        ownership: staff_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: Supervisors see pending cases and commissioners see recommended cases in their office.
+      responses:
+        '200':
+          description: VAT frequency request data
+          content:
+            application/json:
+              schema: {type: array, items: { $ref: '#/components/schemas/FrequencyChange' }}
+              example: [{reference: frequency-example, registration: typereg-example, previous_frequency: quarterly, frequency: monthly, start: '2026-07-01', revision: 1, state: pending}]
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+    post:
+      operationId: proposeFrequencyChange
+      tags: [Registration]
+      summary: Propose a VAT frequency change
+      description: Supply the active registration revision and a calendar month start. Returned cases retain the account reservation.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant, maker]
+        ownership: owner_or_maker_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: The taxpayer owner or a maker in the serving office may propose a change.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FrequencyProposal' }
+            example: {registration: typereg-example, expected_revision: 1, frequency: monthly, start: '2026-07-01'}
+      responses:
+        '200':
+          description: VAT frequency request data
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FrequencyChange' }
+              example: {reference: frequency-example, registration: typereg-example, previous_frequency: quarterly, frequency: monthly, start: '2026-07-01', revision: 1, state: pending}
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/frequency-changes/{reference}:
+    parameters:
+      - {name: reference, in: path, required: true, schema: {type: string}, example: frequency-example}
+    get:
+      operationId: getFrequencyChange
+      tags: [Registration]
+      summary: View a VAT frequency request
+      description: Returns the proposed and effective starts separately.
+      x-access-policy:
+        roles: [applicant, maker]
+        ownership: owner_or_maker_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: Only the original proposer may view the request.
+      responses:
+        '200':
+          description: VAT frequency request data
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FrequencyChange' }
+              example: {reference: frequency-example, registration: typereg-example, previous_frequency: quarterly, frequency: monthly, start: '2026-07-01', revision: 1, state: pending}
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/frequency-changes/{reference}/actions:
+    parameters:
+      - {name: reference, in: path, required: true, schema: {type: string}, example: frequency-example}
+    post:
+      operationId: actOnFrequencyChange
+      tags: [Registration]
+      summary: Advance or withdraw a VAT frequency request
+      description: Supply the case revision. Revise a returned start or approve with an optional start override. Filing advances to the first shared unopened boundary.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant, maker, supervisor, commissioner]
+        ownership: owner_or_maker_same_office
+        office: party_same_office
+        separation_of_duties: true
+        requires_principal: true
+        description: The proposer may revise or withdraw. Independent supervisors recommend or return. A separate commissioner decides in the serving office.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FrequencyAction' }
+            example: {action: recommend, expected_revision: 1}
+      responses:
+        '200':
+          description: VAT frequency request data
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FrequencyChange' }
+              example: {reference: frequency-example, registration: typereg-example, previous_frequency: quarterly, frequency: monthly, start: '2026-07-01', revision: 2, state: commissioner_escalation}
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/register/statistics:
+    parameters: []
+    get:
+      operationId: get_api_v1_register_statistics
+      tags: [Taxpayer]
+      summary: Export anonymous register statistics
+      description: Returns register-wide status counts and TADAT POA 1 diagnostics. Tax types may overlap. Quarantine is separate from the verified register.
+      x-access-policy:
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Any authenticated principal can read register-wide anonymous aggregates.
+      responses:
+        '200':
+          description: Anonymous register report
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RegisterStatistics' }
+              examples:
+                example: { $ref: '#/components/examples/RegisterStatisticsExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/pack:
     parameters: []
     get:
@@ -4739,7 +4891,12 @@ paths:
       operationId: post_api_v1_migrations_preview
       tags: [Migration preview]
       summary: Preview a migration batch by row
-      description: Dry-runs a CSV or JSON migration batch through one shared validation path. Each row reports required fields, TIN format, identifier validity, repeated identifiers within the batch and identifiers already present in the register. No business records are written.
+      description: Dry-runs a CSV or JSON migration batch through one shared validation path. Each row reports required fields, TIN format, identifier validity, repeated identifiers within the batch and identifiers already present in the register. An optional source key stages immutable rows and clusters for review without changing the register.
+      parameters:
+        - name: source
+          in: query
+          schema: { type: string }
+          description: Unique batch key for subsequent resolution and import.
       x-access-policy:
         roles: [service, maker, checker]
         ownership: none
@@ -4770,6 +4927,72 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/migrations/import:
+    post:
+      operationId: post_api_v1_migrations_import
+      tags: [Migration preview]
+      summary: Commit pending rows or retry failed rows after independent review
+      description: A service, maker or checker imports a staged batch in their active office. See the guide for resumable imports and decision options.
+      x-access-policy:
+        roles: [service, maker, checker]
+        ownership: none
+        office: actor_active_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A service, maker or checker imports a staged batch in their active office.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MigrationImportRequest' }
+            example: { source: legacy, failed_only: false }
+      responses:
+        '200':
+          description: Commit pending rows or retry failed rows after independent review
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MigrationImportResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/migrations/resolve:
+    post:
+      operationId: post_api_v1_migrations_resolve
+      tags: [Migration preview]
+      summary: Resolve one open migration cluster
+      description: A maker or checker in the batch office who did not upload it resolves an open cluster. See the guide for resumable imports and decision options.
+      x-access-policy:
+        roles: [maker, checker]
+        ownership: none
+        office: actor_active_office
+        separation_of_duties: true
+        requires_principal: true
+        description: A maker or checker in the batch office who did not upload it resolves an open cluster.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MigrationResolveRequest' }
+            example: { source: legacy, cluster: 1, decision: distinct, reason: Verified separately }
+      responses:
+        '200':
+          description: Resolve one open migration cluster
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MigrationCluster' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
@@ -5157,6 +5380,35 @@ components:
           examples:
             example: { $ref: '#/components/examples/UnavailableProblemExample' }
   schemas:
+    FrequencyProposal:
+      type: object
+      additionalProperties: false
+      required: [registration, expected_revision, frequency, start]
+      properties:
+        registration: {type: string}
+        expected_revision: {type: integer, minimum: 1}
+        frequency: {type: string}
+        start: {type: string, format: date}
+    FrequencyAction:
+      type: object
+      additionalProperties: false
+      required: [action, expected_revision]
+      properties:
+        action: {type: string, enum: [recommend, return, revise, approve, reject, withdraw]}
+        expected_revision: {type: integer, minimum: 1}
+        start: {type: string, format: date, description: Required for revision and optional for approval.}
+    FrequencyChange:
+      type: object
+      required: [reference, registration, previous_frequency, frequency, start, revision, state]
+      properties:
+        reference: {type: string}
+        registration: {type: string}
+        previous_frequency: {type: string}
+        frequency: {type: string}
+        start: {type: string, format: date}
+        effective_start: {type: string, format: date}
+        revision: {type: integer}
+        state: {type: string, enum: [pending, returned, commissioner_escalation, approved, rejected, withdrawn]}
     # --- SCHEMAS ---
     MigrationPreviewRequest:
       type: object
@@ -5168,16 +5420,66 @@ components:
     MigrationRowInput:
       type: object
       properties:
+        row_key: { type: string }
+        birth_date: { type: string, format: date }
+        company_number: { type: string }
+        address: { type: string }
         tin: { type: string }
         kind: { type: string }
         issuer: { type: string }
         document_kind: { type: string }
         document_number: { type: string }
         official_name: { type: string }
+    MigrationCluster:
+      type: object
+      required: [cluster, rows, score, status]
+      properties:
+        cluster: { type: integer }
+        rows: { type: array, items: { type: integer } }
+        score: { type: integer }
+        status: { type: string, enum: [open, distinct, exclude, keep_one] }
+    MigrationResolveRequest:
+      type: object
+      required: [source, cluster, decision]
+      properties:
+        source: { type: string }
+        cluster: { type: integer }
+        decision: { type: string, enum: [distinct, exclude, keep_one] }
+        rows: { type: array, items: { type: integer } }
+        reason: { type: string, description: Required for distinct }
+    MigrationImportRequest:
+      type: object
+      required: [source]
+      properties:
+        source: { type: string }
+        failed_only: { type: boolean, default: false }
+        limit: { type: integer, minimum: 0, description: Zero means no limit }
+    MigrationImportResult:
+      type: object
+      required: [source, rows]
+      properties:
+        source: { type: string }
+        rows:
+          type: array
+          items:
+            type: object
+            required: [row, row_key, status, attempts]
+            properties:
+              row: { type: integer }
+              row_key: { type: string }
+              status: { type: string, enum: [pending, failed, admitted, quarantined, skipped] }
+              attempts: { type: integer }
+              reference: { type: string }
+              issues:
+                type: array
+                items: { $ref: '#/components/schemas/MigrationPreviewIssue' }
     MigrationPreviewResult:
       type: object
       required: [format, checked_at, total, passed, failed, rows, issues]
       properties:
+        clusters:
+          type: array
+          items: { $ref: '#/components/schemas/MigrationCluster' }
         format: { type: string, enum: [json, csv] }
         checked_at: { type: string, format: date-time }
         total: { type: integer }
@@ -5239,6 +5541,42 @@ components:
           type: array
           items: { type: string }
         requiresExpiry: { type: boolean }
+    RegisterStatistics:
+      type: object
+      additionalProperties: false
+      required: [status, quarantined, by_segment, by_activity, by_tax_type, by_residence, tadat_poa_1]
+      properties:
+        status: { $ref: '#/components/schemas/StatusCounts' }
+        quarantined: { type: integer, minimum: 0 }
+        by_segment: { $ref: '#/components/schemas/StatusBreakdown' }
+        by_activity: { $ref: '#/components/schemas/StatusBreakdown' }
+        by_tax_type: { $ref: '#/components/schemas/StatusBreakdown' }
+        by_residence: { $ref: '#/components/schemas/StatusBreakdown' }
+        tadat_poa_1:
+          type: object
+          additionalProperties: false
+          required: [active_share, duplicates_cleared, duplicates_confirmed, duplicates_open, third_party_matched]
+          properties:
+            active_share: { $ref: '#/components/schemas/RegisterRate' }
+            duplicates_cleared: { $ref: '#/components/schemas/RegisterRate' }
+            duplicates_confirmed: { type: integer, minimum: 0 }
+            duplicates_open: { type: integer, minimum: 0 }
+            third_party_matched: { $ref: '#/components/schemas/RegisterRate' }
+    StatusCounts:
+      type: object
+      description: Counts keyed by taxpayer status. Missing statuses have zero records.
+      additionalProperties: { type: integer, minimum: 0 }
+    StatusBreakdown:
+      type: object
+      additionalProperties: { $ref: '#/components/schemas/StatusCounts' }
+    RegisterRate:
+      type: object
+      additionalProperties: false
+      required: [count, total, percent]
+      properties:
+        count: { type: integer, minimum: 0 }
+        total: { type: integer, minimum: 0 }
+        percent: { type: [number, 'null'], minimum: 0, maximum: 100, description: Null for an empty denominator. }
     PublicChoices:
       type: object
       required: [name, edition, validFrom, validUntil, defaultLanguage, languages, partyKinds, residenceStatuses, legalForms, sectors, documentKinds, taxTypes]
@@ -5372,6 +5710,7 @@ components:
         bank_reference: { type: string, description: 12-character alphanumeric bank token. }
         lei: { type: string, description: Optional 20-character ISO 17442 Legal Entity Identifier with valid Mod 97-10 check digits. }
         financial_year_end: { type: string, description: Recurring financial year end as MM-DD; a YYYY-MM-DD value is accepted and normalised to MM-DD. }
+        arrival_date: { type: string, format: date, description: Arrival date for non-nationals on or after birth. }
         subtype: { type: string, description: Pack-configured taxpayer subtype code for the party kind. }
         accreditation_number: { type: string, maxLength: 64, description: Dated accreditation reference for a subtype carrying a pack exemption. }
         accreditation_valid_from: { type: string, format: date, description: Inclusive first day of the accreditation validity window. }
@@ -5386,6 +5725,11 @@ components:
       description: Request profile; money fields are decimal strings parsed as exact decimals. Unknown fields are rejected with 400.
       additionalProperties: false
       properties:
+        ownership:
+          type: array
+          writeOnly: true
+          description: Complete replacement of an organisation's protected declarations. Omit to retain the previous revision. Use the legal form's roles and statutory officer kinds. Each person needs an identifier or identifier_absence_reason. Shareholders and partners must declare equity or profit. The reference pack requires a shareholder or senior_managing_official and a public_officer for companies, two partners for partnerships, and a trustee and beneficiary for trusts.
+          items: { $ref: '#/components/schemas/OwnershipParty' }
         given_names: { type: string, maxLength: 160 }
         family_name: { type: string, maxLength: 160 }
         birth_date: { type: string, format: date }
@@ -5431,6 +5775,7 @@ components:
         bank_reference: { type: string }
         lei: { type: string }
         financial_year_end: { type: string, description: Recurring financial year end as MM-DD; a YYYY-MM-DD value is accepted and normalised to MM-DD. }
+        arrival_date: { type: string, format: date, description: Arrival date for non-nationals on or after birth. }
         subtype: { type: string, description: Pack-configured taxpayer subtype code for the party kind. }
         accreditation_number: { type: string, maxLength: 64, description: Dated accreditation reference for a subtype carrying a pack exemption. }
         accreditation_valid_from: { type: string, format: date, description: Inclusive first day of the accreditation validity window. }
@@ -6718,10 +7063,12 @@ components:
       required: [role, full_name]
       additionalProperties: false
       properties:
-        role: { type: string, enum: [shareholder, director, partner, settlor, trustee, protector, beneficiary] }
+        role: { type: string, description: Ownership role or statutory officer kind configured for the legal form. }
         full_name: { type: string }
         identifier: { type: string, maxLength: 40, description: "Optional owner identifier; trimmed, at most 40 characters and must not contain tabs or line breaks." }
-        ownership_percent: { type: string }
+        identifier_absence_reason: { type: string }
+        profit_percent: { type: string, description: Direct profit share as an exact percentage. }
+        ownership_percent: { type: string, description: Direct equity share as an exact percentage. }
         voting_percent: { type: string }
         effective_control: { type: boolean }
         pep: { type: boolean }
@@ -6843,6 +7190,7 @@ components:
         interestedParty: { type: string }
         role: { type: string }
         ownershipPercent: { type: string }
+        profitPercent: { type: string }
         votingPercent: { type: string }
         effectiveControl: { type: boolean }
         qualified: { type: boolean }
@@ -7020,10 +7368,25 @@ components:
         as_of: { type: string, format: date }
         on: { type: string, format: date }
         effective_date: { type: string, format: date }
+    OpeningSchema:
+      type: object
+      required: [required_fields, subtype_required, arrival_required_for_non_nationals]
+      properties:
+        required_fields:
+          description: Applicable submission requirements as JSON Pointers, including supplied values.
+          type: array
+          items: { type: string }
+        subtype_required: { type: boolean }
+        arrival_required_for_non_nationals: { type: boolean }
+        document_kinds_by_nationality:
+          type: object
+          additionalProperties: { type: array, items: { type: string } }
+        exemption_scopes: { type: array, items: { type: string } }
     Draft:
       type: object
-      required: [reference, kind, purpose, state, revision, source, maker, office, pack_version, profile, selections, created_at, updated_at]
+      required: [reference, kind, purpose, state, revision, source, maker, office, pack_version, profile, schema, selections, created_at, updated_at]
       properties:
+        schema: { $ref: '#/components/schemas/OpeningSchema' }
         reference: { type: string }
         kind: { type: string, enum: [individual, organisation] }
         purpose: { type: string, enum: [full, light, profile_amendment] }
@@ -7166,6 +7529,20 @@ components:
             field: tin
             reason: malformed_tin
             detail: does not match the configured TIN format and checksum
+    RegisterStatisticsExample:
+      value:
+        status: { active: 8, dormant: 1, deregistered: 1 }
+        quarantined: 2
+        by_segment: { small: { active: 8, dormant: 1, deregistered: 1 } }
+        by_activity: { '4690': { active: 8, dormant: 1, deregistered: 1 } }
+        by_tax_type: { income_tax: { active: 8, dormant: 1, deregistered: 1 } }
+        by_residence: { resident: { active: 8, dormant: 1, deregistered: 1 } }
+        tadat_poa_1:
+          active_share: { count: 8, total: 10, percent: 80 }
+          duplicates_cleared: { count: 3, total: 4, percent: 75 }
+          duplicates_confirmed: 1
+          duplicates_open: 0
+          third_party_matched: { count: 9, total: 10, percent: 90 }
     PublicChoicesExample:
       value:
         name: Republic of Example
@@ -7445,10 +7822,14 @@ components:
         declarations:
           - role: shareholder
             full_name: Ada Lovelace
+            identifier: EXAMPLE01
             ownership_percent: '25'
             voting_percent: '25'
             effective_control: false
             pep: true
+          - role: public_officer
+            full_name: Example Officer
+            identifier: EXAMPLE02
     OwnershipDeclarationExample:
       value:
         reference: ownership-example1234

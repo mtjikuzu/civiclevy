@@ -35,6 +35,7 @@ const (
 	accessOfficeOwn                   = "own_office"
 	accessOwnershipStaffScoped        = "staff_same_office_scoped"
 	accessOwnershipStaffSameOffice    = "staff_same_office"
+	accessOwnerOrMaker                = "owner_or_maker_same_office"
 )
 
 var (
@@ -67,7 +68,7 @@ var (
 	}
 	applicationOwnerOrMakerAccess = httproute.Access{
 		Roles:             []string{accessRoleApplicant, accessRoleMaker},
-		Ownership:         "owner_or_maker_same_office",
+		Ownership:         accessOwnerOrMaker,
 		Office:            accessOfficeApplication,
 		RequiresPrincipal: true,
 		Description:       "The application owner, or a maker whose active office is in scope and matches the application's serving office. Conversion applications are owner-only. Another applicant receives 404; other roles receive 403.",
@@ -153,7 +154,7 @@ var (
 	}
 	partyOwnerOrMakerAccess = httproute.Access{
 		Roles:             []string{accessRoleApplicant, accessRoleMaker},
-		Ownership:         "owner_or_maker_same_office",
+		Ownership:         accessOwnerOrMaker,
 		Office:            accessOfficeParty,
 		RequiresPrincipal: true,
 		Description:       "The party owner, or a maker whose active office is in scope and matches the party's serving office. Other roles receive 403.",
@@ -269,6 +270,7 @@ var (
 func NewHandler(svc *Service) http.Handler {
 	h := handler{svc: svc}
 	mux := httproute.NewMux()
+	h.frequencyRoutes(mux)
 	mux.Handle("/api/v1/registrations/light", h.handleLight, httproute.POST(createApplicationAccess))
 	mux.Handle("/api/v1/registrations/{id}/pass/convert", h.handleConversion, httproute.POST(applicationOwnerAccess))
 	mux.Handle("/api/v1/registrations/{id}/pass/use", h.handlePassAction(actionPassUsed), httproute.POST(applicationOwnerAccess))

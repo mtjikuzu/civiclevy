@@ -215,3 +215,24 @@ func firstLargeTaxpayerSector(t *testing.T, pack *countrypack.Pack) string {
 	}
 	return pack.ProfileFollowUp.LargeTaxpayerSectors[0]
 }
+
+func TestE2gTradingNameAmendmentQueuesCertificateReplacement(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	base := e2gCompanyProfile("6201", "02-28", "1 Main St")
+	base["trading_names"] = []any{"Exco Wholesale"}
+	e2gApproveCompany(t, s, base)
+	proposed := e2gCompanyProfile("6201", "02-28", "1 Main St")
+	proposed["trading_names"] = []any{"Exco Wholesale", "Exco Retail"}
+	amendment := e2gCompanyAmendment(t, s, proposed)
+	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment), reviewApproveBody(t, 1), ""), http.StatusOK)
+
+	certificates := e2gRequests(t, s, amendment, outbound.KindCertificateReplacement)
+	if len(certificates) != 1 {
+		t.Fatalf("certificate replacement requests = %+v, want exactly 1", certificates)
+	}
+	if len(certificates[0].ChangedFields) != 1 ||
+		certificates[0].ChangedFields[0] != "/profile/trading_names/1" {
+		t.Fatalf("certificate changed fields = %v, want [/profile/trading_names/1]", certificates[0].ChangedFields)
+	}
+}

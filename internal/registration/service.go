@@ -217,10 +217,7 @@ func NewService(st *store.Store, pack *countrypack.Pack, dup *duplicate.Service,
 	for _, opt := range opts {
 		opt(s)
 	}
-	if len(s.protectedMaterial) == 0 {
-		s.protectedMaterial = []byte("civiclevy-local-protected-profile-change")
-	}
-	s.protectedKey = protected.NewKey(s.protectedMaterial)
+	s.protectedKey = protected.ProfileKey(s.protectedMaterial)
 	s.protectedMaterial = nil
 	return s
 }
@@ -897,7 +894,11 @@ func (s *Service) validateEntryProfile(app Application, now time.Time) error {
 			return refuse(app.Reference, app.Office, err)
 		}
 	}
-	if blocked, cause := submissionComplete(app, s.pack, now.Format(time.DateOnly)); blocked {
+	issues, err := s.ownershipIssues(app.Profile, now.Format(time.DateOnly))
+	if err != nil {
+		return err
+	}
+	if blocked, cause := submissionComplete(app, s.pack, now.Format(time.DateOnly), issues); blocked {
 		return refuse(app.Reference, app.Office, cause)
 	}
 	return nil
@@ -1398,8 +1399,9 @@ func (s *Service) holdSubmission(ctx context.Context, tx pgx.Tx, in holdSubmissi
 	return s.recordDecision(ctx, tx, decisionInput{app: app, action: DecisionHeld, actor: actor, reason: reason, packVersion: packVersion, now: now})
 }
 
-func submissionComplete(app Application, pack *countrypack.Pack, today string) (bool, error) {
+func submissionComplete(app Application, pack *countrypack.Pack, today string, ownership issueList) (bool, error) {
 	missing, invalid := party.CheckCompleteness(app.Kind, app.Purpose, app.Profile, pack, today)
+	invalid = append(invalid, ownership...)
 	if app.State == StateDraft {
 		missing = slices.DeleteFunc(missing, verificationInput)
 	}
@@ -1895,6 +1897,9 @@ func (s *Service) reviseCore(ctx context.Context, tx pgx.Tx, in reviseInput) (re
 			return result{}, err
 		}
 	}
+	if err := profile.ProtectOwnership(s.protectedKey, app.Profile.OwnershipCipher); err != nil {
+		return result{}, err
+	}
 	nextRevision := app.Revision + 1
 	updated, err := reviseApplication(ctx, tx, applicationRevisionInput{reference: app.Reference, expectedRevision: app.Revision, nextRevision: nextRevision, selections: selections, fromState: app.State, now: now})
 	if err != nil {
@@ -2075,6 +2080,11 @@ func loadApprovalTierRoute(ctx context.Context, tx pgx.Tx, app Application) (Tie
 }
 
 func (s *Service) validateApprovalPurpose(ctx context.Context, tx pgx.Tx, app Application, now time.Time) error {
+	if app.Kind == "organisation" {
+		if err := s.validateEntryProfile(app, now); err != nil {
+			return err
+		}
+	}
 	switch app.Purpose {
 	case party.PurposeConversion:
 		if err := s.validateEntryProfile(app, now); err != nil {
@@ -2281,6 +2291,9 @@ func (s *Service) completeApprovalWithConfirmation(ctx context.Context, tx pgx.T
 		return result{}, err
 	}
 	app.TaxpayerRef = taxpayer.Reference
+	if err := s.publishOwnership(ctx, tx, app, party.Profile{}, completion); err != nil {
+		return result{}, err
+	}
 	if err := s.applyApprovalAccreditation(ctx, tx, app, taxpayer, now); err != nil {
 		return result{}, err
 	}
@@ -2538,6 +2551,9 @@ func (s *Service) completeAmendmentWithConfirmation(ctx context.Context, tx pgx.
 	}
 	app.Party = target.Reference
 	app.TaxpayerRef = taxpayer.Reference
+	if err := s.publishOwnership(ctx, tx, app, priorProfile, completion); err != nil {
+		return result{}, err
+	}
 	if err := s.queueApprovedFollowUps(ctx, tx, amendmentActivityInput{target: target, priorProfile: priorProfile, app: app, taxpayer: taxpayer, actor: actor, now: now, requestID: requestID}); err != nil {
 		return result{}, err
 	}
@@ -3105,6 +3121,9 @@ func (s *Service) hydrateTypeRegistrationsTx(ctx context.Context, tx pgx.Tx, tax
 		return nil, err
 	}
 	for i := range registrations {
+		if err := projectFrequency(ctx, tx, &registrations[i], s.clock.Now().UTC().Format(isoDateLayout)); err != nil {
+			return nil, err
+		}
 		if err := hydrateTypeRegistration(ctx, tx, &registrations[i]); err != nil {
 			return nil, err
 		}

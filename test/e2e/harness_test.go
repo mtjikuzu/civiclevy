@@ -82,16 +82,13 @@ func newTestDatabase(t *testing.T, label string) *testDatabase {
 	return db
 }
 
+// dbStatementTimeout bounds each administrative database statement. Creation
+// waits for a server-wide storetest creation slot before this bound applies,
+// so concurrently running packages queue instead of starving each other.
+const dbStatementTimeout = 10 * time.Second
+
 func (d *testDatabase) create() error {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	admin, err := pgx.Connect(ctx, d.baseURL)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = admin.Close(ctx) }()
-	_, err = admin.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{d.name}.Sanitize())
-	return err
+	return storetest.CreateDatabase(d.t.Context(), d.baseURL, d.name, "", dbStatementTimeout)
 }
 
 func (d *testDatabase) drop() error {
@@ -101,7 +98,7 @@ func (d *testDatabase) drop() error {
 	if !strings.HasPrefix(d.name, "civiclevy_test_") {
 		return fmt.Errorf("refusing to drop database %q not created by the test harness", d.name)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), dbStatementTimeout)
 	defer cancel()
 	admin, err := pgx.Connect(ctx, d.baseURL)
 	if err != nil {
@@ -117,7 +114,7 @@ func (d *testDatabase) reset() error {
 	if !d.owned || !strings.HasPrefix(d.name, "civiclevy_test_") {
 		return fmt.Errorf("refusing to reset database %q not created by the test harness", d.name)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), dbStatementTimeout)
 	defer cancel()
 	admin, err := pgx.Connect(ctx, d.baseURL)
 	if err != nil {
@@ -127,7 +124,7 @@ func (d *testDatabase) reset() error {
 	if _, err := admin.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{d.name}.Sanitize()+" WITH (FORCE)"); err != nil {
 		return fmt.Errorf("drop database: %w", err)
 	}
-	if _, err := admin.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{d.name}.Sanitize()); err != nil {
+	if err := d.create(); err != nil {
 		return fmt.Errorf("recreate database: %w", err)
 	}
 	return nil
@@ -490,9 +487,13 @@ func validIndividualProfile() map[string]any {
 
 func validOrganisationProfile() map[string]any {
 	return map[string]any{
-		"registered_name":       "Example Holdings Ltd",
-		"trading_name":          "Exco",
-		"legal_form":            "company",
+		"registered_name": "Example Holdings Ltd",
+		"trading_name":    "Exco",
+		"legal_form":      "company",
+		"ownership": []map[string]any{
+			{"role": "senior_managing_official", "full_name": "Example Manager", "identifier": "M01"},
+			{"role": "public_officer", "full_name": "Example Officer", "identifier": "P01"},
+		},
 		"incorporation_country": "HOME",
 		"company_number":        "00001234",
 		"incorporation_date":    "2020-01-01",

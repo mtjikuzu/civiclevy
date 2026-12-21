@@ -189,6 +189,9 @@ func testResolver() auth.Resolver {
 			Office:  auth.Office("A"),
 			Offices: []auth.Office{"A"},
 		},
+		"commissioner": {ID: "principal-commissioner", Roles: []auth.Role{auth.RoleCommissioner}, Office: "A", Offices: []auth.Office{"A"}},
+		"dual":         {ID: "principal-supervisor-a", Roles: []auth.Role{auth.RoleSupervisor, auth.RoleCommissioner}, Office: "A", Offices: []auth.Office{"A"}},
+		"maker-dual":   {ID: "principal-maker-a", Roles: []auth.Role{auth.RoleMaker, auth.RoleCommissioner}, Office: "A", Offices: []auth.Office{"A"}},
 		tokenSupervisor: {
 			ID:      domain.PrincipalID("principal-supervisor-a"),
 			Roles:   []auth.Role{auth.RoleSupervisor},
@@ -447,9 +450,13 @@ func e12bBankForNumber(number string) string {
 
 func validOrganisation() map[string]any {
 	return map[string]any{
-		"registered_name":       "Example Holdings Ltd",
-		"trading_name":          "Exco",
-		"legal_form":            "company",
+		"registered_name": "Example Holdings Ltd",
+		"trading_name":    "Exco",
+		"legal_form":      "company",
+		"ownership": []map[string]any{
+			{"role": "senior_managing_official", "full_name": "Example Manager", "identifier": "M01"},
+			{"role": "public_officer", "full_name": "Example Officer", "identifier": "P01"},
+		},
 		"incorporation_country": "HOME",
 		"company_number":        "00001234",
 		"incorporation_date":    "2020-01-01",

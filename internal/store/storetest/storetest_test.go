@@ -1,8 +1,15 @@
 package storetest
 
 import (
+	"context"
 	"strings"
+	"sync"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
 func isHex8(s string) bool {
@@ -175,14 +182,14 @@ func TestURLBuildsFreshDatabase(t *testing.T) {
 
 func TestProvisionMalformedBase(t *testing.T) {
 	t.Parallel()
-	if _, err := provision(t, "://not-a-url"); err == nil {
+	if _, err := provision(t, "://not-a-url", ""); err == nil {
 		t.Fatal("provision with malformed base = nil, want error")
 	}
 }
 
 func TestProvisionUnreachableBase(t *testing.T) {
 	t.Parallel()
-	if _, err := provision(t, "postgres://nobody@127.0.0.1:1/nope?sslmode=disable"); err == nil {
+	if _, err := provision(t, "postgres://nobody@127.0.0.1:1/nope?sslmode=disable", ""); err == nil {
 		t.Fatal("provision against a closed port = nil, want error")
 	}
 }
@@ -190,7 +197,7 @@ func TestProvisionUnreachableBase(t *testing.T) {
 func TestCreateDatabaseUnreachable(t *testing.T) {
 	t.Parallel()
 	base := "postgres://nobody@127.0.0.1:1/nope?sslmode=disable"
-	if err := createDatabase(t.Context(), base, "civiclevy_test_x"); err == nil {
+	if err := createDatabase(t.Context(), base, "civiclevy_test_x", ""); err == nil {
 		t.Fatal("createDatabase against a closed port = nil, want error")
 	}
 }
@@ -200,5 +207,255 @@ func TestDropDatabaseUnreachable(t *testing.T) {
 	base := "postgres://nobody@127.0.0.1:1/nope?sslmode=disable"
 	if err := dropDatabase(t.Context(), base, "civiclevy_test_x"); err == nil {
 		t.Fatal("dropDatabase against a closed port = nil, want error")
+	}
+}
+
+func TestTemplateNameIsDigestAddressed(t *testing.T) {
+	t.Parallel()
+	name, err := TemplateName()
+	if err != nil {
+		t.Fatalf("TemplateName: %v", err)
+	}
+	digest, err := store.MigrationsDigest()
+	if err != nil {
+		t.Fatalf("MigrationsDigest: %v", err)
+	}
+	if want := templatePrefix + digest[:16]; name != want {
+		t.Fatalf("TemplateName = %q, want %q", name, want)
+	}
+	if len(name+"_staging") > 63 {
+		t.Fatalf("staging name for %q exceeds PostgreSQL's 63-byte identifier limit", name)
+	}
+}
+
+func TestNewClonesMigratedTemplate(t *testing.T) {
+	t.Parallel()
+	s := New(t)
+	tmpl, err := TemplateName()
+	if err != nil {
+		t.Fatalf("TemplateName: %v", err)
+	}
+
+	var allowConn bool
+	if err := s.QueryRow(t.Context(),
+		"SELECT datallowconn FROM pg_database WHERE datname = $1", tmpl,
+	).Scan(&allowConn); err != nil {
+		t.Fatalf("look up template %s: %v", tmpl, err)
+	}
+	if allowConn {
+		t.Fatalf("template %s accepts connections, want it sealed", tmpl)
+	}
+	if _, err := s.RecordWrite(t.Context(), "clone is writable"); err != nil {
+		t.Fatalf("RecordWrite on cloned database: %v", err)
+	}
+}
+
+func TestClonesAreIsolated(t *testing.T) {
+	t.Parallel()
+	a, b := New(t), New(t)
+	if _, err := a.RecordWrite(t.Context(), "only in a"); err != nil {
+		t.Fatalf("RecordWrite: %v", err)
+	}
+	n, err := b.CountRows(t.Context())
+	if err != nil {
+		t.Fatalf("CountRows: %v", err)
+	}
+	if n != 0 {
+		t.Fatalf("CountRows in second clone = %d, want 0", n)
+	}
+}
+
+// TestEnsureTemplateRebuildsFromStaleStaging covers a build interrupted after
+// creating its staging database: the next build drops the leftover, migrates
+// afresh, publishes the template sealed, and a repeat call is a no-op.
+func TestEnsureTemplateRebuildsFromStaleStaging(t *testing.T) {
+	t.Parallel()
+	base := baseURL(t)
+	// A short private name keeps name+"_staging" inside the 63-byte limit.
+	name := "civiclevy_test_" + randomSuffix() + "_tmplbuild"
+	staging := name + "_staging"
+	t.Cleanup(func() {
+		for _, db := range []string{name, staging} {
+			if err := dropDatabase(context.Background(), base, db); err != nil {
+				t.Errorf("drop %s: %v", db, err)
+			}
+		}
+	})
+	if err := createDatabase(t.Context(), base, staging, ""); err != nil {
+		t.Fatalf("create stale staging database: %v", err)
+	}
+
+	if err := ensureTemplate(t.Context(), base, name); err != nil {
+		t.Fatalf("ensureTemplate: %v", err)
+	}
+	if err := ensureTemplate(t.Context(), base, name); err != nil {
+		t.Fatalf("ensureTemplate on existing template: %v", err)
+	}
+
+	admin, err := pgx.Connect(t.Context(), base)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer func() { _ = admin.Close(context.Background()) }()
+	var stagingLeft, allowConn bool
+	if err := admin.QueryRow(t.Context(),
+		"SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)", staging,
+	).Scan(&stagingLeft); err != nil {
+		t.Fatalf("look up staging: %v", err)
+	}
+	if stagingLeft {
+		t.Fatal("staging database still exists after publish")
+	}
+	if err := admin.QueryRow(t.Context(),
+		"SELECT datallowconn FROM pg_database WHERE datname = $1", name,
+	).Scan(&allowConn); err != nil {
+		t.Fatalf("look up template: %v", err)
+	}
+	if allowConn {
+		t.Fatal("published template accepts connections, want it sealed")
+	}
+
+	clone := DatabaseName("clone")
+	if err := createDatabase(t.Context(), base, clone, name); err != nil {
+		t.Fatalf("clone template: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := dropDatabase(context.Background(), base, clone); err != nil {
+			t.Errorf("drop clone: %v", err)
+		}
+	})
+	u, err := DatabaseURL(base, clone)
+	if err != nil {
+		t.Fatalf("DatabaseURL: %v", err)
+	}
+	s, err := store.New(t.Context(), u)
+	if err != nil {
+		t.Fatalf("store.New: %v", err)
+	}
+	defer s.Close()
+	if err := s.Ready(t.Context()); err != nil {
+		t.Fatalf("Ready on clone = %v, want nil (fully migrated)", err)
+	}
+}
+
+// TestEnsureTemplateConcurrentBuildersAgree races several sessions, as
+// separate test binaries would, to build one missing template: one builds it
+// and the rest wait and reuse it.
+func TestEnsureTemplateConcurrentBuildersAgree(t *testing.T) {
+	t.Parallel()
+	base := baseURL(t)
+	name := "civiclevy_test_" + randomSuffix() + "_tmplrace"
+	t.Cleanup(func() {
+		for _, db := range []string{name, name + "_staging"} {
+			if err := dropDatabase(context.Background(), base, db); err != nil {
+				t.Errorf("drop %s: %v", db, err)
+			}
+		}
+	})
+
+	const builders = 4
+	errs := make(chan error, builders)
+	var wg sync.WaitGroup
+	for range builders {
+		wg.Go(func() { errs <- ensureTemplate(t.Context(), base, name) })
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent ensureTemplate = %v, want nil for every builder", err)
+		}
+	}
+}
+
+func TestEnsureTemplateUnreachable(t *testing.T) {
+	t.Parallel()
+	base := "postgres://nobody@127.0.0.1:1/nope?sslmode=disable"
+	if err := ensureTemplate(t.Context(), base, "civiclevy_test_template_x"); err == nil {
+		t.Fatal("ensureTemplate against a closed port = nil, want error")
+	}
+}
+
+func TestMigratedTemplateDoesNotCacheFailure(t *testing.T) {
+	t.Parallel()
+	base := "postgres://nobody@127.0.0.1:1/nope?sslmode=disable"
+	for i := range 2 {
+		if _, err := migratedTemplate(t.Context(), base); err == nil {
+			t.Fatalf("migratedTemplate attempt %d against a closed port = nil, want error", i+1)
+		}
+	}
+}
+
+func TestMigrateUnreachable(t *testing.T) {
+	t.Parallel()
+	if err := migrate(t.Context(), "://not-a-url", "x"); err == nil {
+		t.Fatal("migrate with malformed base = nil, want error")
+	}
+	if err := migrate(t.Context(), "postgres://nobody@127.0.0.1:1/nope?sslmode=disable", "x"); err == nil {
+		t.Fatal("migrate against a closed port = nil, want error")
+	}
+}
+
+func TestExecAllStopsAtFirstFailure(t *testing.T) {
+	t.Parallel()
+	conn, err := pgx.Connect(t.Context(), baseURL(t))
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer func() { _ = conn.Close(context.Background()) }()
+
+	err = execAll(t.Context(), conn, "SELECT 1", "SELECT storetest_no_such_function()", "SELECT 2")
+	if err == nil || !strings.Contains(err.Error(), "storetest_no_such_function") {
+		t.Fatalf("execAll = %v, want error naming the failing statement", err)
+	}
+	if err := execAll(t.Context(), conn, "SELECT 1", "SELECT 2"); err != nil {
+		t.Fatalf("execAll on valid statements = %v, want nil", err)
+	}
+}
+
+// TestCreateDatabaseQueuesForSlotThenBoundsStatement holds every creation slot
+// from another session: a creation must wait rather than run, and once a slot
+// frees it creates the database within its statement bound.
+func TestCreateDatabaseQueuesForSlotThenBoundsStatement(t *testing.T) {
+	t.Parallel()
+	base := baseURL(t)
+	holder, err := pgx.Connect(t.Context(), base)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer func() { _ = holder.Close(context.Background()) }()
+	for slot := range int32(createSlots) {
+		if _, err := holder.Exec(t.Context(), "SELECT pg_advisory_lock($1, $2)", createSlotLockClass, slot); err != nil {
+			t.Fatalf("hold slot %d: %v", slot, err)
+		}
+	}
+
+	name := DatabaseName(t.Name())
+	t.Cleanup(func() {
+		if err := dropDatabase(context.Background(), base, name); err != nil {
+			t.Errorf("drop %s: %v", name, err)
+		}
+	})
+	waitCtx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	err = CreateDatabase(waitCtx, base, name, "", 10*time.Second)
+	if err == nil || !strings.Contains(err.Error(), "creation slot") {
+		t.Fatalf("CreateDatabase with every slot held = %v, want slot wait error", err)
+	}
+
+	if _, err := holder.Exec(t.Context(), "SELECT pg_advisory_unlock_all()"); err != nil {
+		t.Fatalf("release slots: %v", err)
+	}
+	if err := CreateDatabase(t.Context(), base, name, "", 10*time.Second); err != nil {
+		t.Fatalf("CreateDatabase after slots free = %v, want nil", err)
+	}
+}
+
+func TestRandomSlotInRange(t *testing.T) {
+	t.Parallel()
+	for range 64 {
+		if s := randomSlot(); s < 0 || s >= createSlots {
+			t.Fatalf("randomSlot = %d, want 0..%d", s, createSlots-1)
+		}
 	}
 }

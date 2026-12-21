@@ -3,6 +3,7 @@ package countrypack
 import (
 	"encoding/hex"
 	"fmt"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -10,6 +11,7 @@ import (
 )
 
 const (
+	reasonSerialPrefix        = "unrecognised serial prefix"
 	unknownOfficeReason       = "reference to an unknown office"
 	reasonMissingCode         = "missing code"
 	reasonDuplicateCode       = "duplicate code"
@@ -46,6 +48,7 @@ func (p *Pack) validate(now time.Time) error {
 		p.checkCatalogues,
 		p.checkCrossReferences,
 		p.checkLegalFormRules,
+		p.checkOwnershipRules,
 		p.checkSubtypes,
 		p.checkAccreditations,
 		p.checkFormats,
@@ -671,7 +674,7 @@ func (p *Pack) checkTaxesRange() error {
 	if p.Taxes.VAT.Edition == "" {
 		return invalid("taxes.vat.edition", "missing edition")
 	}
-	return nil
+	return p.validateFrequencyGuards()
 }
 
 func (p *Pack) checkChecksRange() error {
@@ -783,10 +786,10 @@ func (p *Pack) checkCredential() error {
 		return err
 	}
 	if !editionPattern.MatchString(c.RegistrationSerialPrefix) {
-		return invalid("credential.registrationSerialPrefix", "unrecognised serial prefix")
+		return invalid("credential.registrationSerialPrefix", reasonSerialPrefix)
 	}
 	if !editionPattern.MatchString(c.TaxTypeSerialPrefix) {
-		return invalid("credential.taxTypeSerialPrefix", "unrecognised serial prefix")
+		return invalid("credential.taxTypeSerialPrefix", reasonSerialPrefix)
 	}
 	if strings.TrimSpace(c.KeyID) == "" {
 		return invalid("credential.keyId", "missing key id")
@@ -797,7 +800,18 @@ func (p *Pack) checkCredential() error {
 	if err := checkCredentialKey(c.SigningSeed); err != nil {
 		return invalid("credential.signingSeed", "invalid signing key")
 	}
-	return nil
+	return checkNoticePolicy(c)
+}
+
+func checkNoticePolicy(c CredentialPolicy) error {
+	u, err := url.Parse(c.StatusListURL)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Path != "/credentials/status" || u.RawQuery != "" || u.Fragment != "" {
+		return invalid("credential.statusListURL", "expected HTTPS status list endpoint")
+	}
+	if !editionPattern.MatchString(c.NoticeSerialPrefix) {
+		return invalid("credential.noticeSerialPrefix", reasonSerialPrefix)
+	}
+	return checkCredentialTypes(c.NoticeTypes, "credential.noticeTypes")
 }
 
 func checkCredentialTypes(types []string, setting string) error {
@@ -938,6 +952,9 @@ func (p *Pack) checkProfileChangeTiers() error {
 			return invalid("profileChangeTiers", "duplicate field path")
 		}
 		seen[entry.path] = true
+	}
+	if p.ChangeTierForField("/profile/ownership") != ChangeTierHigh || p.ChangeTierForField("/profile/directors") != ChangeTierMedium {
+		return invalid("profileChangeTiers", "invalid ownership or director tier")
 	}
 	return nil
 }

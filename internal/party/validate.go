@@ -3,6 +3,7 @@ package party
 import (
 	"fmt"
 	"math/big"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -13,6 +14,7 @@ import (
 )
 
 const (
+	pointerArrivalDate      = "/profile/arrival_date"
 	pointerSelections       = "/selections"
 	pointerResidenceStatus  = "/profile/residence_status"
 	pointerSubtype          = "/profile/subtype"
@@ -191,6 +193,15 @@ func validateIndividual(p *Profile, pack *countrypack.Pack, today string, out *i
 	checkText(p.GivenNames, "/profile/given_names", 160, true, out)
 	checkText(p.FamilyName, "/profile/family_name", 160, true, out)
 	validatePastDate(p.BirthDate, "/profile/birth_date", today, out)
+	if p.ArrivalDate != nil {
+		validatePastDate(p.ArrivalDate, pointerArrivalDate, today, out)
+		if p.Nationality != nil && *p.Nationality == countryHome {
+			out.add(pointerArrivalDate, "not_allowed", "arrival date applies only to non-nationals")
+		}
+		if p.BirthDate != nil && validCalendarDate(*p.BirthDate) && validCalendarDate(*p.ArrivalDate) && *p.ArrivalDate < *p.BirthDate {
+			out.add(pointerArrivalDate, "invalid_date", "arrival date cannot precede birth date")
+		}
+	}
 	if p.Nationality != nil {
 		if checkText(p.Nationality, "/profile/nationality", 40, true, out) &&
 			!hasJurisdiction(pack, *p.Nationality) {
@@ -565,7 +576,9 @@ func validateIdentity(p *Profile, pack *countrypack.Pack, today string, out *iss
 	id := p.Identity
 	kind, kindFound := validateDocumentKind(id, pack, out)
 	issuerOK := validateIssuingCountry(id, pack, kind, kindFound, out)
-	validateResidenceIdentityRule(p, id, kind, kindFound, issuerOK, out)
+	if !validateNationalityDocument(p, pack, kind, kindFound, out) {
+		validateResidenceIdentityRule(p, id, kind, kindFound, issuerOK, out)
+	}
 	validateDocumentNumber(id, kind, kindFound, out)
 	validateDocumentExpiry(id, kind, kindFound, today, out)
 }
@@ -946,4 +959,30 @@ func validateLEI(p *Profile, pack *countrypack.Pack, out *issueList) {
 	if !countrypack.ValidLEI(normalized) {
 		out.add(pointerLEI, "invalid_checksum", "must satisfy the ISO 17442 Mod 97-10 check digits")
 	}
+}
+
+// A configured document rule takes precedence over the legacy residence default.
+func validateNationalityDocument(p *Profile, pack *countrypack.Pack, kind countrypack.DocumentKind, known bool, out *issueList) bool {
+	if p.Subtype == nil || !known {
+		return false
+	}
+	sub, _ := pack.FindSubtype(*p.Subtype)
+	if len(sub.DocumentKinds) == 0 {
+		return false
+	}
+	// A partial draft may still select any kind allowed for at least one nationality.
+	if p.Nationality == nil {
+		for _, allowed := range sub.DocumentKinds {
+			if slices.Contains(allowed, kind.Code) {
+				return true
+			}
+		}
+		out.add(pointerDocumentKind, "not_allowed", "document kind refused by rule "+sub.Code)
+	} else {
+		allowed, found := sub.DocumentKinds[*p.Nationality]
+		if found && !slices.Contains(allowed, kind.Code) {
+			out.add(pointerDocumentKind, "not_allowed", "document kind refused by rule "+sub.Code+"."+*p.Nationality)
+		}
+	}
+	return true
 }

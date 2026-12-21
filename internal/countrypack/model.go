@@ -95,12 +95,15 @@ type LegalForm struct {
 // LegalForm links an organisation subtype to its incorporation form, and
 // RequiredFields lists the profile pointers checked for submission.
 type Subtype struct {
-	Code            string   `json:"code"`
-	Label           string   `json:"label"`
-	Kind            string   `json:"kind"`
-	LegalForm       string   `json:"legalForm,omitempty"`
-	ResidenceStatus string   `json:"residenceStatus,omitempty"`
-	RequiredFields  []string `json:"requiredFields,omitempty"`
+	Immutable       bool                `json:"immutable,omitempty"`
+	DocumentKinds   map[string][]string `json:"documentKinds,omitempty"`
+	RequireArrival  bool                `json:"requireArrival,omitempty"`
+	Code            string              `json:"code"`
+	Label           string              `json:"label"`
+	Kind            string              `json:"kind"`
+	LegalForm       string              `json:"legalForm,omitempty"`
+	ResidenceStatus string              `json:"residenceStatus,omitempty"`
+	RequiredFields  []string            `json:"requiredFields,omitempty"`
 }
 
 // Sector is an enabled ISIC Rev.4 class or local equivalent.
@@ -256,13 +259,14 @@ type TaxType struct {
 
 // VAT holds the stretch VAT filing settings.
 type VAT struct {
-	Edition            string `json:"edition"`
-	Rate               int    `json:"rate"`
-	VoluntaryFrom      string `json:"voluntaryFrom"`
-	DirectFrom         string `json:"directFrom"`
-	DueDay             int    `json:"dueDay"`
-	Frequency          string `json:"frequency,omitempty"`
-	FinalReturnDueDays int    `json:"finalReturnDueDays,omitempty"`
+	Edition            string          `json:"edition"`
+	Rate               int             `json:"rate"`
+	VoluntaryFrom      string          `json:"voluntaryFrom"`
+	DirectFrom         string          `json:"directFrom"`
+	DueDay             int             `json:"dueDay"`
+	Frequency          string          `json:"frequency,omitempty"`
+	FrequencyGuard     *FrequencyGuard `json:"frequencyGuard,omitempty"`
+	FinalReturnDueDays int             `json:"finalReturnDueDays,omitempty"`
 }
 
 // Taxes holds the tax catalogue and its shared horizon.
@@ -308,6 +312,9 @@ type Risk struct {
 // CredentialPolicy configures W3C Verifiable Credential 2.0 issuance and the
 // public offline verification key. Key material is synthetic and local.
 type CredentialPolicy struct {
+	NoticeTypes              []string `json:"noticeTypes"`
+	NoticeSerialPrefix       string   `json:"noticeSerialPrefix"`
+	StatusListURL            string   `json:"statusListURL"`
 	Issuer                   string   `json:"issuer"`
 	Contexts                 []string `json:"contexts"`
 	RegistrationTypes        []string `json:"registrationTypes"`

@@ -16,6 +16,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/protected"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
@@ -31,6 +32,7 @@ const draftReferencePrefix = "draft-"
 
 // Draft is a stored party application draft with its current snapshot.
 type Draft struct {
+	Schema             OpeningSchema             `json:"schema"`
 	Reference          string                    `json:"reference"`
 	Kind               string                    `json:"kind"`
 	Purpose            string                    `json:"purpose"`
@@ -83,15 +85,16 @@ type reviseRequest struct {
 
 // Service orchestrates party draft use cases inside store transactions.
 type Service struct {
-	store *store.Store
-	pack  *countrypack.Pack
-	audit *audit.Writer
-	clock clock.Clock
+	ownershipKey protected.Key
+	store        *store.Store
+	pack         *countrypack.Pack
+	audit        *audit.Writer
+	clock        clock.Clock
 }
 
 // NewService builds a party service.
 func NewService(st *store.Store, pack *countrypack.Pack, writer *audit.Writer, c clock.Clock) *Service {
-	return &Service{store: st, pack: pack, audit: writer, clock: c}
+	return &Service{ownershipKey: protected.ProfileKey(nil), store: st, pack: pack, audit: writer, clock: c}
 }
 
 func choiceValue(value *string, pointer string, allowed []string, out *issueList) string {
@@ -332,7 +335,7 @@ func (s *Service) createDraft(ctx context.Context, actor auth.Principal, request
 			return s.recordActionFailed(ctx, tx, actor, refusalOffice(actor), requestID,
 				targetKindNewDraft, refusalReason(outcomeErr))
 		}
-		return s.saveDraft(ctx, tx, actor, requestID, draft)
+		return s.saveDraft(ctx, tx, actor, requestID, &draft)
 	})
 	if err != nil {
 		return Draft{}, err
@@ -340,6 +343,7 @@ func (s *Service) createDraft(ctx context.Context, actor auth.Principal, request
 	if outcomeErr != nil {
 		return Draft{}, outcomeErr
 	}
+	draft.Schema, _ = requirements(draft.Kind, draft.Purpose, draft.Profile, s.pack)
 	return draft, nil
 }
 
@@ -365,7 +369,7 @@ func (s *Service) CreateImportedPartialTx(ctx context.Context, tx pgx.Tx, input 
 		PackVersion: s.pack.Edition, Profile: input.Profile, Selections: []countrypack.TaxChoice{},
 		CreatedAt: input.Now, UpdatedAt: input.Now,
 	}
-	if err := s.saveDraft(ctx, tx, input.Actor, input.RequestID, draft); err != nil {
+	if err := s.saveDraft(ctx, tx, input.Actor, input.RequestID, &draft); err != nil {
 		return Draft{}, err
 	}
 	return draft, nil
@@ -413,7 +417,8 @@ func (s *Service) CreateConversionTx(ctx context.Context, tx pgx.Tx, actor auth.
 	draft.SubjectParty = target.Reference
 	draft.PriorPartyRevision = target.Revision
 	draft.Office = target.Office
-	return draft, s.saveDraft(ctx, tx, actor, requestID, draft)
+	err = s.saveDraft(ctx, tx, actor, requestID, &draft)
+	return draft, err
 }
 
 // CreateLightTx stages a light draft within the caller's submission transaction.
@@ -423,11 +428,15 @@ func (s *Service) CreateLightTx(ctx context.Context, tx pgx.Tx, actor auth.Princ
 	if err != nil {
 		return Draft{}, err
 	}
-	return draft, s.saveDraft(ctx, tx, actor, requestID, draft)
+	err = s.saveDraft(ctx, tx, actor, requestID, &draft)
+	return draft, err
 }
 
-func (s *Service) saveDraft(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, draft Draft) error {
-	if err := insertDraft(ctx, tx, draft); err != nil {
+func (s *Service) saveDraft(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, draft *Draft) error {
+	if err := draft.Profile.ProtectOwnership(s.ownershipKey, draft.Profile.OwnershipCipher); err != nil {
+		return err
+	}
+	if err := insertDraft(ctx, tx, *draft); err != nil {
 		return err
 	}
 	if err := addContributor(ctx, tx, draft.Reference, string(actor.ID)); err != nil {
@@ -459,7 +468,7 @@ func (s *Service) prepareAmendmentDraft(ctx context.Context, tx pgx.Tx, actor au
 	}
 	if target.Kind != draft.Kind {
 		return &ValidationError{Issues: []FieldIssue{{
-			Pointer: "/kind", Reason: "not_allowed", Detail: "party kind cannot be changed by a profile amendment",
+			Pointer: "/kind", Reason: "not_allowed", Detail: "party kind changes require closure and fresh registration",
 		}}}
 	}
 	if err := checkAmendmentTaxpayerActive(ctx, tx, target.Reference); err != nil {
@@ -475,7 +484,8 @@ func (s *Service) prepareAmendmentDraft(ctx context.Context, tx pgx.Tx, actor au
 	if !found {
 		return fmt.Errorf("party profile missing for %s revision %d", target.Reference, target.Revision)
 	}
-	if issues := ValidateAmendmentProfile(base, draft.Profile); len(issues) > 0 {
+	draft.Profile.OwnershipCipher = base.OwnershipCipher
+	if issues := s.amendmentIssues(base, draft.Profile); len(issues) > 0 {
 		return &ValidationError{Issues: issues}
 	}
 	if err := s.recheckAmendmentSelections(ctx, tx, target.Reference, draft.Profile, now); err != nil {
@@ -516,6 +526,7 @@ func (s *Service) Get(ctx context.Context, actor auth.Principal, requestID, refe
 	if outcomeErr != nil {
 		return Draft{}, outcomeErr
 	}
+	out.Schema, _ = requirements(out.Kind, out.Purpose, out.Profile, s.pack)
 	return out, nil
 }
 
@@ -648,7 +659,7 @@ func (s *Service) checkAmendmentRevision(ctx context.Context, tx pgx.Tx, d Draft
 	if !found {
 		return fmt.Errorf("party profile missing for %s revision %d", d.SubjectParty, d.PriorPartyRevision)
 	}
-	if issues := ValidateAmendmentProfile(base, profile); len(issues) > 0 {
+	if issues := s.amendmentIssues(base, profile); len(issues) > 0 {
 		return &ValidationError{Issues: issues}
 	}
 	selections, err := loadPartySelectionsForAmendment(ctx, tx, d.SubjectParty)
@@ -696,6 +707,9 @@ func (s *Service) reviseLoaded(ctx context.Context, tx pgx.Tx, actor auth.Princi
 			return Draft{}, err
 		}
 	}
+	if err := profile.ProtectOwnership(s.ownershipKey, w.draft.Profile.OwnershipCipher); err != nil {
+		return Draft{}, err
+	}
 	w.profile = profile
 	w.selections = selections
 	w.decisions = decisions
@@ -737,6 +751,7 @@ func (s *Service) Revise(ctx context.Context, actor auth.Principal, requestID, r
 	if outcomeErr != nil {
 		return Draft{}, outcomeErr
 	}
+	updated.Schema, _ = requirements(updated.Kind, updated.Purpose, updated.Profile, s.pack)
 	return updated, nil
 }
 

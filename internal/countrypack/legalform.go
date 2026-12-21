@@ -1,6 +1,9 @@
 package countrypack
 
-import "sort"
+import (
+	"slices"
+	"sort"
+)
 
 // LegalFormWildcard matches every legal form code in a transition rule.
 const LegalFormWildcard = "*"
@@ -158,26 +161,74 @@ func validISOCode(code string) bool {
 }
 
 var subtypeRequiredFields = map[string]bool{
-	"/profile/given_names":           true,
-	"/profile/family_name":           true,
-	"/profile/birth_date":            true,
-	"/profile/nationality":           true,
-	"/profile/registered_name":       true,
-	"/profile/trading_name":          true,
-	"/profile/legal_form":            true,
-	"/profile/incorporation_country": true,
-	"/profile/company_number":        true,
-	"/profile/incorporation_date":    true,
-	"/profile/financial_year_end":    true,
-	"/profile/trustee":               true,
-	"/profile/beneficiary":           true,
+	"/profile/accreditation_number":      true,
+	"/profile/accreditation_valid_from":  true,
+	"/profile/accreditation_valid_until": true,
+	"/profile/exemption_scope":           true,
+	"/profile/given_names":               true,
+	"/profile/family_name":               true,
+	"/profile/birth_date":                true,
+	"/profile/nationality":               true,
+	"/profile/registered_name":           true,
+	"/profile/trading_name":              true,
+	"/profile/legal_form":                true,
+	"/profile/incorporation_country":     true,
+	"/profile/company_number":            true,
+	"/profile/incorporation_date":        true,
+	"/profile/financial_year_end":        true,
+	"/profile/trustee":                   true,
+	"/profile/beneficiary":               true,
 }
 
 func (p *Pack) checkSubtypes() error {
 	forms := legalFormSet(p.LegalForms)
+	kinds := map[string]bool{}
 	for _, subtype := range p.Subtypes {
+		kinds[subtype.Kind] = true
+		if err := p.checkNationalityRules(subtype); err != nil {
+			return err
+		}
 		if err := checkSubtypeDefinition(subtype, forms); err != nil {
 			return err
+		}
+	}
+	for kind, required := range p.RequireSubtype {
+		if kind != PartyKindIndividual && kind != PartyKindOrganisation || required && !kinds[kind] {
+			return invalid("requireSubtype", "unknown kind or no configured subtypes")
+		}
+	}
+	return nil
+}
+
+func (p *Pack) checkNationalityRules(s Subtype) error {
+	if !s.RequireArrival && s.DocumentKinds == nil {
+		return nil
+	}
+	if s.Kind != PartyKindIndividual || !slices.Contains(s.RequiredFields, "/profile/nationality") {
+		return invalid("subtypes", "nationality rules require an individual and mandatory nationality")
+	}
+	if s.DocumentKinds == nil {
+		return nil
+	}
+	return p.checkNationalityDocuments(s.DocumentKinds)
+}
+
+func (p *Pack) checkNationalityDocuments(documents map[string][]string) error {
+	if len(documents) != len(p.Jurisdictions) {
+		return invalid("subtypes", "document rules must cover all nationalities")
+	}
+	for _, j := range p.Jurisdictions {
+		kinds := documents[j.Code]
+		if len(kinds) == 0 {
+			return invalid("subtypes", "missing document kinds for nationality")
+		}
+		if err := unique("subtypes", kinds, func(code string) string { return code }); err != nil {
+			return err
+		}
+		for _, code := range kinds {
+			if !slices.ContainsFunc(p.Identity.DocumentKinds, func(d DocumentKind) bool { return d.Code == code }) {
+				return invalid("subtypes", "unknown document kind")
+			}
 		}
 	}
 	return nil

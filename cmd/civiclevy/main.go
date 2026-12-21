@@ -22,12 +22,15 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clearance"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/credential"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/duplicate"
 	"github.com/mtjikuzu/civiclevy/internal/migration"
 	"github.com/mtjikuzu/civiclevy/internal/party"
+	"github.com/mtjikuzu/civiclevy/internal/protected"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 	"github.com/mtjikuzu/civiclevy/internal/server"
+	"github.com/mtjikuzu/civiclevy/internal/statistics"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/taxpayer"
 )
@@ -37,16 +40,27 @@ import (
 var _, _ = apidocs.OpenAPI, apidocs.Guide
 
 func main() {
-	os.Exit(start(context.Background(), os.Getenv, os.Stdout))
+	os.Exit(start(context.Background(), os.Getenv, os.Stdout, os.Args[1:]...))
 }
 
 // start wires the service and returns the process exit code. It derives the
 // signal-handling context from parent; main passes context.Background, while
 // tests pass a cancellable context to exercise both outcomes.
-func start(parent context.Context, getenv func(string) string, stdout io.Writer) int {
+func start(parent context.Context, getenv func(string) string, stdout io.Writer, args ...string) int {
 	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	if len(args) > 0 {
+		if len(args) != 1 || args[0] != "register-statistics" {
+			_, _ = io.WriteString(os.Stderr, "usage: civiclevy [register-statistics]\n")
+			return 1
+		}
+		if err := exportStatistics(ctx, getenv, stdout); err != nil {
+			_, _ = io.WriteString(os.Stderr, "register statistics unavailable, check DATABASE_URL and the migrated schema\n")
+			return 1
+		}
+		return 0
+	}
 	if err := run(ctx, getenv, stdout); err != nil {
 		logger := slog.New(slog.NewTextHandler(stdout, nil))
 		logger.ErrorContext(ctx, "civiclevy startup failed", slog.Any("error", err))
@@ -115,11 +129,18 @@ func runWithListener(ctx context.Context, getenv func(string) string, stdout io.
 // routes and starts the background schedulers that depend on them.
 func wireStoreServices(ctx context.Context, st *store.Store, pack *countrypack.Pack, c clock.RealClock,
 	getenv func(string) string, logger *slog.Logger) ([]server.Option, error) {
+	signer, err := credential.NewSigner(pack)
+	if err != nil {
+		return nil, err
+	}
 	writer := audit.NewWriter(c)
 	svc := party.NewService(st, pack, writer, c)
+	svc.SetOwnershipKey(protected.ProfileKey([]byte(envOr(getenv, "CIVICLEVY_PROTECTED_KEY", ""))))
 	migrationSvc := migration.NewService(st, pack, writer, c)
 	opts := []server.Option{
+		server.WithStatusList(signer.StatusHandler(st, c)),
 		server.WithRoute("/api/v1/parties/", party.NewHandler(svc)),
+		server.WithRoute(statistics.Path, statistics.NewHandler(statistics.NewService(st, pack))),
 		server.WithRoute("/api/v1/migrations/", migration.NewHandler(migrationSvc)),
 	}
 	dupSvc := duplicate.NewService(st, pack, writer, c)
@@ -264,6 +285,8 @@ func demoResolver() auth.Resolver {
 			Office:  auth.Office("B"),
 			Offices: []auth.Office{"B"},
 		},
+		"supervisor-a":   {ID: "principal-supervisor-a", Roles: []auth.Role{auth.RoleSupervisor}, Office: "A", Offices: []auth.Office{"A"}},
+		"commissioner-a": {ID: "principal-commissioner-a", Roles: []auth.Role{auth.RoleCommissioner}, Office: "A", Offices: []auth.Office{"A"}},
 		"checker-a": {
 			ID:      domain.PrincipalID("principal-checker-a"),
 			Roles:   []auth.Role{auth.RoleChecker},

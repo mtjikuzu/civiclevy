@@ -411,7 +411,7 @@ func normalizeDeliveredOutcome(outcome, reason string) (string, string) {
 func (s *Service) startSubmissionChecks(ctx context.Context, tx pgx.Tx, app Application,
 	req CheckRequest, gate CheckResult) (CheckResult, error) {
 	now := s.clock.Now().UTC()
-	for _, check := range checksFor(app) {
+	for _, check := range s.checksFor(app) {
 		attempt, err := s.startCheckAttempt(ctx, tx, app, check, req,
 			checkAttemptSchedule{Cycle: 1, Attempt: 1, Now: now})
 		if err != nil {
@@ -498,7 +498,7 @@ func (s *Service) applyStoredVerification(ctx context.Context, tx pgx.Tx, app Ap
 		return CheckResult{}, err
 	}
 	var recorded map[string]string
-	for _, check := range checksFor(app) {
+	for _, check := range s.checksFor(app) {
 		outcome, exhausted, err := s.storedCheckOutcome(ctx, tx, app, latest, check, &recorded)
 		if err != nil {
 			return CheckResult{}, err
@@ -779,7 +779,7 @@ func (s *Service) retryDueAttempt(ctx context.Context, tx pgx.Tx, app Applicatio
 	if err != nil || !cleared {
 		return CheckAttempt{}, false, err
 	}
-	check, found := checkForProvider(app, row.Provider)
+	check, found := s.checkForProvider(app, row.Provider)
 	if !found {
 		return CheckAttempt{}, false, nil
 	}
@@ -816,8 +816,8 @@ func clearStaleSchedule(ctx context.Context, db store.DBTX, id int64, now time.T
 	return nil
 }
 
-func checkForProvider(app Application, provider string) (verification, bool) {
-	for _, check := range checksFor(app) {
+func (s *Service) checkForProvider(app Application, provider string) (verification, bool) {
+	for _, check := range s.checksFor(app) {
 		if check.recipient == provider {
 			return check, true
 		}
@@ -877,7 +877,7 @@ func (s *Service) deliverCheckResultTx(ctx context.Context, tx pgx.Tx, action de
 		meta := checkAuditMeta{Revision: app.Revision, Delivery: d, Outcome: checkAuditStale, Reason: staleReason, Actor: action.Actor.ID, RequestID: action.RequestID}
 		return s.ignoreDelivery(ctx, tx, action, meta, ErrStaleCheckResult)
 	}
-	outcome, reason := deliveryOutcome(app, d)
+	outcome, reason := s.deliveryOutcome(app, d)
 	if attempt.Outcome != CheckOutcomePending {
 		return s.resolvedDelivery(ctx, tx, action, attempt, outcome)
 	}
@@ -933,10 +933,10 @@ func (s *Service) currentDeliveryAttempt(ctx context.Context, tx pgx.Tx,
 	return attempt, "", true, nil
 }
 
-func deliveryOutcome(app Application, d CheckResultDelivery) (string, string) {
+func (s *Service) deliveryOutcome(app Application, d CheckResultDelivery) (string, string) {
 	outcome, reason := normalizeDeliveredOutcome(d.Outcome, d.Reason)
 	if outcome == CheckOutcomePassed {
-		if check, ok := checkForProvider(app, d.Provider); ok && d.EvidenceToken != "" && check.proof != "" && d.EvidenceToken != check.proof {
+		if check, ok := s.checkForProvider(app, d.Provider); ok && d.EvidenceToken != "" && check.proof != "" && d.EvidenceToken != check.proof {
 			return CheckOutcomeFailed, reasonMismatch
 		}
 	}
@@ -984,9 +984,9 @@ type checkCycleTarget struct {
 	latest CheckAttempt
 }
 
-func selectCycleTargets(app Application, latest map[string]CheckAttempt, provider string) ([]checkCycleTarget, error) {
+func (s *Service) selectCycleTargets(app Application, latest map[string]CheckAttempt, provider string) ([]checkCycleTarget, error) {
 	if provider != "" {
-		check, found := checkForProvider(app, provider)
+		check, found := s.checkForProvider(app, provider)
 		if !found {
 			return nil, validationError(issueList{{
 				Pointer: "/provider", Reason: reasonUnknownCode, Detail: "provider is not configured for this application",
@@ -999,7 +999,7 @@ func selectCycleTargets(app Application, latest map[string]CheckAttempt, provide
 		return []checkCycleTarget{{check: check, latest: attempt}}, nil
 	}
 	targets := make([]checkCycleTarget, 0)
-	for _, check := range checksFor(app) {
+	for _, check := range s.checksFor(app) {
 		if attempt, ok := latest[check.recipient]; ok && attempt.Exhausted {
 			targets = append(targets, checkCycleTarget{check: check, latest: attempt})
 		}
@@ -1050,7 +1050,7 @@ func (s *Service) startCheckCycleCore(ctx context.Context, tx pgx.Tx, actor auth
 	if err != nil {
 		return result{}, err
 	}
-	targets, err := selectCycleTargets(app, latest, strings.TrimSpace(req.Provider))
+	targets, err := s.selectCycleTargets(app, latest, strings.TrimSpace(req.Provider))
 	if err != nil {
 		return result{}, refuse(app.Reference, app.Office, err)
 	}

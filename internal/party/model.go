@@ -143,10 +143,14 @@ type Contact struct {
 // Profile is the stored proposed party snapshot. Money fields use the exact
 // decimal type so values survive storage and JSON without floating point.
 type Profile struct {
+	ownership       []OwnershipParty `json:"-"`
+	OwnershipCipher []byte           `json:"-"`
+
 	GivenNames               *string         `json:"given_names,omitempty"`
 	FamilyName               *string         `json:"family_name,omitempty"`
 	BirthDate                *string         `json:"birth_date,omitempty"`
 	Nationality              *string         `json:"nationality,omitempty"`
+	ArrivalDate              *string         `json:"arrival_date,omitempty"`
 	RegisteredName           *string         `json:"registered_name,omitempty"`
 	TradingName              *string         `json:"trading_name,omitempty"`
 	TradingNames             []string        `json:"trading_names,omitempty"`
@@ -191,10 +195,13 @@ type Profile struct {
 // exact decimals, so an invalid amount becomes a field issue rather than a
 // malformed-body rejection.
 type profileInput struct {
+	Ownership []OwnershipParty `json:"ownership"`
+
 	GivenNames               *string        `json:"given_names"`
 	FamilyName               *string        `json:"family_name"`
 	BirthDate                *string        `json:"birth_date"`
 	Nationality              *string        `json:"nationality"`
+	ArrivalDate              *string        `json:"arrival_date"`
 	RegisteredName           *string        `json:"registered_name"`
 	TradingName              *string        `json:"trading_name"`
 	TradingNames             []string       `json:"trading_names"`
@@ -237,10 +244,12 @@ type profileInput struct {
 
 func (in *profileInput) toProfile(pack *countrypack.Pack, out *issueList) Profile {
 	p := Profile{
+		ownership:                in.Ownership,
 		GivenNames:               in.GivenNames,
 		FamilyName:               in.FamilyName,
 		BirthDate:                in.BirthDate,
 		Nationality:              in.Nationality,
+		ArrivalDate:              in.ArrivalDate,
 		RegisteredName:           in.RegisteredName,
 		TradingName:              in.TradingName,
 		TradingNames:             in.TradingNames,
@@ -321,6 +330,9 @@ func parseMoneyInput(raw *string, pointer string, fracDigits int, out *issueList
 func validateProfile(kind, purpose string, p *Profile, pack *countrypack.Pack, now string, out *issueList) {
 	switch kind {
 	case kindIndividual:
+		if p.ownership != nil || len(p.OwnershipCipher) > 0 {
+			out.add("/profile/ownership", "not_allowed", "only organisations may declare ownership")
+		}
 		rejectOrganisationFields(p, out)
 	case kindOrganisation:
 		rejectIndividualFields(p, out)
@@ -365,6 +377,7 @@ func rejectIndividualFields(p *Profile, out *issueList) {
 	rejectField(p.GivenNames, "/profile/given_names", "organisation", out)
 	rejectField(p.FamilyName, "/profile/family_name", "organisation", out)
 	rejectField(p.BirthDate, "/profile/birth_date", "organisation", out)
+	rejectField(p.ArrivalDate, pointerArrivalDate, "organisation", out)
 	rejectField(p.Nationality, "/profile/nationality", "organisation", out)
 	if p.Identity != nil {
 		out.add("/profile/identity", "not_allowed", "identity document is not valid for an organisation")
@@ -402,7 +415,7 @@ func changedProfileFields(oldProfile, newProfile Profile) []string {
 }
 
 func profileFieldMap(p Profile) map[string]json.RawMessage {
-	data, _ := json.Marshal(p)
+	data, _ := p.StoredJSON()
 	var fields map[string]json.RawMessage
 	_ = json.Unmarshal(data, &fields)
 	return fields

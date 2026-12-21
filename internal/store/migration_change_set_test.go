@@ -2,25 +2,28 @@ package store_test
 
 import (
 	"io/fs"
+	"strconv"
+	"strings"
 	"testing"
 	"testing/fstest"
 
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
-func previousMigrationsWithout(t *testing.T, skip ...string) fstest.MapFS {
+func migrationsThrough(t *testing.T, version int) fstest.MapFS {
 	t.Helper()
-	skipped := make(map[string]bool, len(skip))
-	for _, name := range skip {
-		skipped[name] = true
-	}
 	entries, err := fs.ReadDir(defaultMigrations, ".")
 	if err != nil {
 		t.Fatalf("read embedded migrations: %v", err)
 	}
 	previous := fstest.MapFS{}
 	for _, entry := range entries {
-		if skipped[entry.Name()] {
+		prefix, _, _ := strings.Cut(entry.Name(), "_")
+		number, parseErr := strconv.Atoi(prefix)
+		if parseErr != nil {
+			t.Fatalf("migration %s has invalid version: %v", entry.Name(), parseErr)
+		}
+		if number > version {
 			continue
 		}
 		data, readErr := fs.ReadFile(defaultMigrations, entry.Name())
@@ -66,33 +69,19 @@ func assertSchemaVersion(t *testing.T, st *store.Store, want int64) {
 	}
 }
 
+func assertCurrentMigrationSchema(t *testing.T, st *store.Store) {
+	t.Helper()
+	assertSchemaVersion(t, st, 80)
+	assertSchemaCondition(t, st, `SELECT to_regclass('migration_batch') IS NOT NULL
+		AND to_regclass('migration_cluster') IS NOT NULL
+		AND to_regclass('migration_row') IS NOT NULL`,
+		"migration import tables missing after applying migration 80")
+}
+
 func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 	t.Parallel()
 	url := integrationURL(t)
-	previous := previousMigrationsWithout(t,
-		"00030_profile_change_set.sql", "00031_replacement_document.sql",
-		"00032_amendment_tier_routing.sql", "00033_e2f_walk_in_shared_bank.sql",
-		"00034_outbound_request.sql", "00035_suspension_return_monitor.sql",
-		"00036_suspension_case.sql", "00037_suspension_expiry.sql",
-		"00038_deregistration_ground_verification.sql",
-		"00039_deregistration_filing_instruction.sql",
-		"00040_deregistration_clearance.sql",
-		"00041_deregistration_closure_archive.sql",
-		"00042_year_end_filing_instruction.sql", "00043_profile_effective_intervals.sql",
-		"00044_mutation_audit.sql", "00045_tier_change_clearance.sql",
-		"00046_suspension_request_owner.sql", "00047_suspension_expiry_review.sql",
-		"00048_filing_schedule_projection.sql", "00049_terminal_ground_evidence.sql",
-		"00050_type_closure_archive.sql", "00051_name_match_scores.sql",
-		"00052_e12d_legal_referral.sql", "00053_customs_trader_code.sql",
-		"00054_transfer_case.sql", "00055_transfer_handover.sql",
-		"00056_transfer_district.sql", "00057_compulsory_registration.sql",
-		"00058_migration_quarantine.sql",
-		"00060_representative_agent.sql", "00061_signed_credentials.sql",
-		"00064_ownership_declaration.sql", "00065_representative_mandate.sql",
-		"00066_transfer_acceptance.sql", "00067_accreditation_exemptions.sql",
-		"00069_compulsory_back_period.sql", "00070_physical_archive_receipt.sql",
-		"00071_share_reservations.sql", "00077_representative_role_lifecycle.sql",
-	)
+	previous := migrationsThrough(t, 29)
 	before, err := store.New(t.Context(), url, store.WithMigrations(previous))
 	if err != nil {
 		t.Fatalf("New previous schema: %v", err)
@@ -112,7 +101,7 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 	if err := after.Init(t.Context()); err != nil {
 		t.Fatalf("Init current schema: %v", err)
 	}
-	assertSchemaVersion(t, after, 77)
+	assertCurrentMigrationSchema(t, after)
 	assertSchemaConditions(t, after,
 		schemaCondition{
 			query:   `SELECT to_regclass('profile_change_set') IS NOT NULL AND to_regclass('profile_field_change') IS NOT NULL`,
@@ -153,8 +142,8 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 			failure: "deregistration clearance tables missing after applying migration 40",
 		},
 		schemaCondition{
-			query:   `SELECT to_regclass('issued_credential') IS NOT NULL`,
-			failure: "issued_credential table missing after applying migration 41",
+			query:   `SELECT to_regclass('issued_credential') IS NOT NULL AND to_regclass('credential_status_index') IS NOT NULL`,
+			failure: "issued_credential table or status sequence missing after upgrade",
 		},
 		schemaCondition{
 			query:   `SELECT to_regclass('year_end_filing_instruction') IS NOT NULL`,
@@ -241,27 +230,7 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 func TestSuspensionCaseMigrationAppliesFromVersion35(t *testing.T) {
 	t.Parallel()
 	url := integrationURL(t)
-	previous := previousMigrationsWithout(t,
-		"00036_suspension_case.sql", "00037_suspension_expiry.sql",
-		"00038_deregistration_ground_verification.sql",
-		"00039_deregistration_filing_instruction.sql",
-		"00040_deregistration_clearance.sql",
-		"00041_deregistration_closure_archive.sql",
-		"00042_year_end_filing_instruction.sql", "00043_profile_effective_intervals.sql",
-		"00044_mutation_audit.sql", "00045_tier_change_clearance.sql",
-		"00046_suspension_request_owner.sql", "00047_suspension_expiry_review.sql",
-		"00048_filing_schedule_projection.sql", "00049_terminal_ground_evidence.sql",
-		"00050_type_closure_archive.sql", "00051_name_match_scores.sql",
-		"00052_e12d_legal_referral.sql", "00053_customs_trader_code.sql",
-		"00054_transfer_case.sql", "00055_transfer_handover.sql",
-		"00056_transfer_district.sql", "00057_compulsory_registration.sql",
-		"00058_migration_quarantine.sql",
-		"00060_representative_agent.sql", "00061_signed_credentials.sql",
-		"00064_ownership_declaration.sql", "00065_representative_mandate.sql",
-		"00066_transfer_acceptance.sql", "00067_accreditation_exemptions.sql",
-		"00069_compulsory_back_period.sql", "00070_physical_archive_receipt.sql",
-		"00071_share_reservations.sql", "00077_representative_role_lifecycle.sql",
-	)
+	previous := migrationsThrough(t, 35)
 	before, err := store.New(t.Context(), url, store.WithMigrations(previous))
 	if err != nil {
 		t.Fatalf("New previous schema: %v", err)
@@ -281,7 +250,7 @@ func TestSuspensionCaseMigrationAppliesFromVersion35(t *testing.T) {
 	if err := after.Init(t.Context()); err != nil {
 		t.Fatalf("Init current schema: %v", err)
 	}
-	assertSchemaVersion(t, after, 77)
+	assertCurrentMigrationSchema(t, after)
 	assertSchemaConditions(t, after,
 		schemaCondition{
 			query: `SELECT to_regclass('suspension_case') IS NOT NULL

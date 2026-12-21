@@ -1,5 +1,7 @@
 package party
 
+import "github.com/mtjikuzu/civiclevy/internal/countrypack"
+
 // PurposeProfileAmendment identifies an application that proposes changing an
 // approved party profile. It uses the registration workflow without replacing
 // the party identity or its taxpayer binding.
@@ -9,6 +11,7 @@ var amendmentEditableFields = map[string]struct{}{
 	"addresses":                 {},
 	"trading_names":             {},
 	"branches":                  {},
+	"ownership":                 {},
 	"relationships":             {},
 	"tax_residencies":           {},
 	"crs_classification":        {},
@@ -55,4 +58,33 @@ func ValidateAmendmentProfile(base, proposed Profile) []FieldIssue {
 		issues.add("/profile/"+field, "not_allowed", "field cannot be changed by a profile amendment")
 	}
 	return issueSlice(issues)
+}
+
+// SubtypeTransition applies the subtype lock before the ordinary form matrix.
+// A missing target subtype also matters, since it would drop the lock.
+func SubtypeTransition(base, proposed Profile, pack *countrypack.Pack) countrypack.LegalFormTransitionDecision {
+	if base.Subtype == nil {
+		return countrypack.LegalFormTransitionDecision{Allowed: true}
+	}
+	from := *base.Subtype
+	to := "natural_person"
+	if proposed.Subtype != nil {
+		to = *proposed.Subtype
+	} else if proposed.LegalForm != nil {
+		to = *proposed.LegalForm
+	}
+	sub, _ := pack.FindSubtype(from)
+	changed := proposed.Subtype == nil || from != to
+	if !changed && proposed.LegalForm != nil && sub.LegalForm != *proposed.LegalForm {
+		to = *proposed.LegalForm
+		changed = true
+	}
+	return countrypack.LegalFormTransitionDecision{From: from, To: to, Allowed: !sub.Immutable || !changed, Rule: "subtype." + from + ".immutable", PackVersion: pack.Edition}
+}
+
+func (s *Service) amendmentIssues(base, proposed Profile) []FieldIssue {
+	if decision := SubtypeTransition(base, proposed, s.pack); !decision.Allowed {
+		return []FieldIssue{{Pointer: pointerSubtype, Reason: "prohibited_legal_form_transition", Detail: decision.Rule + " requires closure and fresh registration"}}
+	}
+	return ValidateAmendmentProfile(base, proposed)
 }
