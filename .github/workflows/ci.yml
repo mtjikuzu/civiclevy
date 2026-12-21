@@ -16,7 +16,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     env:
       CIVICLEVY_TEST_DATABASE_URL: postgres://postgres@localhost:5432/postgres?sslmode=disable
       CIVICLEVY_REQUIRE_DB: "1"
