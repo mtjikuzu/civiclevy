@@ -61,7 +61,7 @@ func e4bProposeDeregistration(t *testing.T, fx *e4bFixture, supporting string) T
 
 func e4bAssertLocked(t *testing.T, fx *e4bFixture, caseRef string) {
 	t.Helper()
-	err := fx.s.svc.AuthorizeTaxTypeOperation(t.Context(), "vat", TaxTypeOperationMaintenance)
+	err := fx.s.svc.AuthorizeTaxTypeOperation(t.Context(), fx.vat.Reference, TaxTypeOperationMaintenance)
 	var locked *SuspensionLockedError
 	if !errors.As(err, &locked) {
 		t.Fatalf("maintenance operation while pending = %v, want SuspensionLockedError", err)
@@ -78,7 +78,7 @@ func e4bAssertLocked(t *testing.T, fx *e4bFixture, caseRef string) {
 func e4bAssertUnlocked(t *testing.T, fx *e4bFixture) {
 	t.Helper()
 	for _, operation := range []TaxTypeOperation{TaxTypeOperationMaintenance, TaxTypeOperationTransfer} {
-		if err := fx.s.svc.AuthorizeTaxTypeOperation(t.Context(), "vat", operation); err != nil {
+		if err := fx.s.svc.AuthorizeTaxTypeOperation(t.Context(), fx.vat.Reference, operation); err != nil {
 			t.Fatalf("%s after release = %v, want nil", operation, err)
 		}
 	}
@@ -86,9 +86,8 @@ func e4bAssertUnlocked(t *testing.T, fx *e4bFixture) {
 		`UPDATE type_registration SET updated_at = updated_at WHERE reference = $1`, fx.vat.Reference); err != nil {
 		t.Fatalf("direct maintenance update after release = %v, want nil", err)
 	}
-	pending, err := pendingDeregistrationCaseForTaxType(t.Context(), fx.s.store, "vat")
-	if err != nil || pending != "" {
-		t.Fatalf("pending deregistration lock = %q/%v, want empty", pending, err)
+	if _, found, err := ActiveReservation(t.Context(), fx.s.store, fx.app.TaxpayerRef, fx.vat.Reference); err != nil || found {
+		t.Fatalf("active reservation after release found=%v err=%v, want none", found, err)
 	}
 }
 

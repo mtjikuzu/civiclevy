@@ -182,4 +182,4 @@ var ErrTransferSelfApproval = domain.NewError(domain.CodeForbidden,
 
 // ErrTaxpayerReserved reports that another pending workflow already holds the
 // taxpayer reservation.
-var ErrTaxpayerReserved = domain.NewError(domain.CodeConflict, "taxpayer is already reserved")
+var ErrTaxpayerReserved = ErrReservationConflict

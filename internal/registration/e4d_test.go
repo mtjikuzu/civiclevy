@@ -120,9 +120,9 @@ func TestE4dCase1SubmittingOfficerCannotSelfApprove(t *testing.T) {
 		statusReq.Reference); got != TypeStatusRequestPending {
 		t.Fatalf("closure case after self approval = %q, want pending", got)
 	}
-	pending, err := pendingDeregistrationCaseForTaxType(t.Context(), fx.s.store, "vat")
-	if err != nil || pending != statusReq.Reference {
-		t.Fatalf("pending closure lock = %q/%v, want %s", pending, err, statusReq.Reference)
+	active, found, err := ActiveReservation(t.Context(), fx.s.store, fx.app.TaxpayerRef, "")
+	if err != nil || !found || active.HolderID != statusReq.Reference {
+		t.Fatalf("pending closure reservation = %+v/%v/%v, want %s", active, found, err, statusReq.Reference)
 	}
 	e4dAssertNoTerminalArtifacts(t, fx, fx.app.TaxpayerRef)
 }

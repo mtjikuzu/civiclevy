@@ -137,7 +137,7 @@ func TestE3gGivenUnpaidDebitDay30EnforcementAndSuspensionBlocked(t *testing.T) {
 	if got := e3bRegistrationState(t, fx, fx.vat.Reference); got != TypeRegistrationStateActive {
 		t.Fatalf("tax type state = %q, want active (suspension blocked)", got)
 	}
-	if err := fx.s.svc.AuthorizeTaxTypeOperation(t.Context(), "vat", TaxTypeOperationMaintenance); err == nil {
+	if err := fx.s.svc.AuthorizeTaxTypeOperation(t.Context(), fx.vat.Reference, TaxTypeOperationMaintenance); err == nil {
 		t.Fatal("maintenance while suspension blocked = nil error, want SuspensionLockedError")
 	} else {
 		var locked *SuspensionLockedError

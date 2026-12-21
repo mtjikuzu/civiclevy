@@ -501,6 +501,11 @@ func (s *Service) requestDocumentReplacementCore(ctx context.Context, tx pgx.Tx,
 		event:   event,
 		request: request,
 	}
+	if err := Reserve(ctx, tx, Reservation{
+		Taxpayer: taxpayer.Reference, HolderKind: ReservationHolderDocumentChange, HolderID: request.Reference,
+	}, now); err != nil {
+		return DocumentReplacementRequest{}, refuse(meta.office, partyInfo.Office, reserveConflict(err))
+	}
 	if err := s.storeReplacementRequest(ctx, tx, meta, partyInfo, taxpayer, payload); err != nil {
 		return DocumentReplacementRequest{}, err
 	}
@@ -641,6 +646,9 @@ func (s *Service) rejectDocumentReplacementCore(ctx context.Context, tx pgx.Tx, 
 		return DocumentReplacementRequest{}, err
 	}
 	if err := s.writeReplacementHistory(ctx, tx, meta, event); err != nil {
+		return DocumentReplacementRequest{}, err
+	}
+	if err := releaseReservationByHolder(ctx, tx, req.Reference); err != nil {
 		return DocumentReplacementRequest{}, err
 	}
 	return req, nil
@@ -862,6 +870,9 @@ func (s *Service) approveDocumentReplacementCore(ctx context.Context, tx pgx.Tx,
 		return DocumentReplacementRequest{}, ErrStateConflict
 	}
 	if err := s.recordReplacementApproval(ctx, tx, meta, in, nextRevision); err != nil {
+		return DocumentReplacementRequest{}, err
+	}
+	if err := releaseReservationByHolder(ctx, tx, in.req.Reference); err != nil {
 		return DocumentReplacementRequest{}, err
 	}
 	return in.req, nil

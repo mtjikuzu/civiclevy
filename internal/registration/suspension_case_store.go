@@ -115,10 +115,6 @@ func pendingSuspensionCaseForColumn(ctx context.Context, db store.DBTX, column, 
 	return reference, nil
 }
 
-func pendingSuspensionCaseForTaxType(ctx context.Context, db store.DBTX, taxType string) (string, error) {
-	return pendingSuspensionCaseForColumn(ctx, db, "tax_type", taxType)
-}
-
 func pendingSuspensionCaseForRegistration(ctx context.Context, db store.DBTX, registration string) (string, error) {
 	return pendingSuspensionCaseForColumn(ctx, db, "registration", registration)
 }

@@ -139,6 +139,12 @@ func (s *Service) resolveOrCreateSuspensionCaseTx(ctx context.Context, tx pgx.Tx
 		}
 		return SuspensionCase{}, false, err
 	}
+	if err := Reserve(ctx, tx, Reservation{
+		Taxpayer: data.taxpayer.Reference, Registration: data.reg.Reference,
+		HolderKind: ReservationHolderSuspension, HolderID: c.Reference,
+	}, now); err != nil {
+		return SuspensionCase{}, false, err
+	}
 	return c, true, nil
 }
 

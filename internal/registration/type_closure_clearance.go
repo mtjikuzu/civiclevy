@@ -463,6 +463,9 @@ func (s *Service) cancelTypeClosureCaseTx(ctx context.Context, tx pgx.Tx,
 	if err := s.queueDeregistrationRestoreTx(ctx, tx, backing, reason, now); err != nil {
 		return err
 	}
+	if err := releaseReservationByHolder(ctx, tx, statusReq.Reference); err != nil {
+		return err
+	}
 	return updateTypeClosureCaseDecision(ctx, tx, statusReq.Reference, decisionState, actor, reason, now)
 }
 
@@ -514,26 +517,6 @@ func pendingTypeClosureCaseForRegistration(ctx context.Context, db store.DBTX,
 		 WHERE registration = $1 AND proposed_state = 'closed'
 		   AND decision_state = 'pending'
 		 ORDER BY created_at, reference LIMIT 1`, registration,
-	).Scan(&reference)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil
-	}
-	if err != nil {
-		return "", fmt.Errorf("load pending type closure case: %w", err)
-	}
-	return reference, nil
-}
-
-func pendingTypeClosureCaseForTaxType(ctx context.Context, db store.DBTX,
-	taxType string) (string, error) {
-	var reference string
-	err := db.QueryRow(ctx,
-		`SELECT ts.reference
-		 FROM type_registration_status_request ts
-		 JOIN type_registration r ON r.reference = ts.registration
-		 WHERE r.type = $1 AND ts.proposed_state = 'closed'
-		   AND ts.decision_state = 'pending'
-		 ORDER BY ts.created_at, ts.reference LIMIT 1`, taxType,
 	).Scan(&reference)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil

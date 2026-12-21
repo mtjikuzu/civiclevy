@@ -361,11 +361,7 @@ func (s *Service) openTransferCaseTx(ctx context.Context, tx pgx.Tx, actor auth.
 	if !locked {
 		return TransferCase{}, refuse(refusalTargetLookup, open.fromOffice, domain.ErrNotFound)
 	}
-	if _, held, err := taxpayerReservationHolder(ctx, tx, open.taxpayer.Reference); err != nil {
-		return TransferCase{}, err
-	} else if held {
-		return TransferCase{}, refuse(transferTarget, open.fromOffice, ErrTaxpayerReserved)
-	}
+
 	c := TransferCase{
 		Reference: transferCaseReference(), Taxpayer: open.taxpayer.Reference, Party: open.party.Reference,
 		FromOffice: open.fromOffice, ToOffice: open.toOffice, FromSegment: open.fromSegment,
@@ -376,11 +372,16 @@ func (s *Service) openTransferCaseTx(ctx context.Context, tx pgx.Tx, actor auth.
 		RequestedBy: string(actor.ID), EvidenceReferences: []string{}, Revision: 1,
 		CreatedAt: now, UpdatedAt: now,
 	}
+	if err := Reserve(ctx, tx, Reservation{
+		Taxpayer: c.Taxpayer, HolderKind: ReservationHolderTransfer, HolderID: c.Reference,
+	}, now); err != nil {
+		if errors.Is(err, ErrReservationConflict) {
+			return TransferCase{}, refuse(transferTarget, c.FromOffice, err)
+		}
+		return TransferCase{}, fmt.Errorf("reserve taxpayer for transfer: %w", err)
+	}
 	if err := insertTransferCase(ctx, tx, c); err != nil {
 		return TransferCase{}, err
-	}
-	if err := reserveTaxpayer(ctx, tx, c.Taxpayer, c.Reference, now); err != nil {
-		return TransferCase{}, fmt.Errorf("reserve taxpayer for transfer: %w", err)
 	}
 	action := ActionTransferCaseOpened
 	changed := []string{fieldState, fieldToOffice, "trigger_source", "reservation"}
@@ -537,7 +538,7 @@ func (s *Service) ListTransferCases(ctx context.Context, actor auth.Principal, t
 	if err := s.authorizeTransferRead(ctx, s.store, actor, info); err != nil {
 		return TransferCaseView{}, err
 	}
-	holder, _, err := taxpayerReservationHolder(ctx, s.store, taxpayer.Reference)
+	holder, err := taxpayerReservationHolder(ctx, s.store, taxpayer.Reference)
 	if err != nil {
 		return TransferCaseView{}, err
 	}

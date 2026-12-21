@@ -93,6 +93,9 @@ func (s *Service) applyTypeClosureApproval(ctx context.Context, tx pgx.Tx, actor
 		statusReq, reason, effectiveDate, now); err != nil {
 		return TypeRegistration{}, err
 	}
+	if err := releaseReservationByHolder(ctx, tx, statusReq.Reference); err != nil {
+		return TypeRegistration{}, err
+	}
 	data.reg.State = event.NextState
 	data.reg.EffectiveEnd = effectiveDate
 	data.reg.Archived = true

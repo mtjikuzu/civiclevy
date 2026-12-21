@@ -248,29 +248,6 @@ func (s *Service) queueDeregistrationRestoreTx(ctx context.Context, tx pgx.Tx,
 	})
 }
 
-func pendingDeregistrationCaseForTaxType(ctx context.Context, db store.DBTX, taxType string) (string, error) {
-	var reference string
-	err := db.QueryRow(ctx,
-		`SELECT c.reference
-		 FROM taxpayer_status_request c
-		 JOIN type_registration r ON r.taxpayer = c.taxpayer
-		 WHERE c.decision_state = 'pending'
-		   AND c.proposed_state IN ('deregistered', 'deceased')
-		   AND r.type = $1
-		   AND r.state IN ('active', 'suspended')
-		   AND r.frequency IS NOT NULL AND r.frequency <> ''
-		 ORDER BY c.created_at, c.reference
-		 LIMIT 1`, taxType,
-	).Scan(&reference)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return pendingTypeClosureCaseForTaxType(ctx, db, taxType)
-	}
-	if err != nil {
-		return "", fmt.Errorf("load pending deregistration case: %w", err)
-	}
-	return reference, nil
-}
-
 func pendingDeregistrationCaseForRegistration(ctx context.Context, db store.DBTX, registration string) (string, error) {
 	var reference string
 	err := db.QueryRow(ctx,
@@ -411,6 +388,9 @@ func (s *Service) cancelPendingParentStatusRequest(ctx context.Context, tx pgx.T
 		return err
 	}
 	if err := s.queueDeregistrationRestoreTx(ctx, tx, *statusReq, reason, now); err != nil {
+		return err
+	}
+	if err := releaseReservationByHolder(ctx, tx, statusReq.Reference); err != nil {
 		return err
 	}
 	statusReq.DecisionState = TypeStatusRequestCancelled

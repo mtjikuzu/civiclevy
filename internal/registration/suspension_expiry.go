@@ -186,6 +186,9 @@ func (s *Service) monitorSuspensionExpiryCaseTx(ctx context.Context, tx pgx.Tx, 
 		if err != nil {
 			return err
 		}
+		if err := releaseReservationByHolder(ctx, tx, c.Reference); err != nil {
+			return err
+		}
 		if flagged {
 			result.SuspensionReviewFlagsRaised++
 			if err := s.writeHistory(ctx, tx, reg.Reference, reg.Revision, ActionTypeSuspensionReviewFlagged,

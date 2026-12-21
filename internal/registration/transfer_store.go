@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
@@ -238,32 +237,19 @@ func listTransferCases(ctx context.Context, db store.DBTX, taxpayer string) ([]T
 	return out, nil
 }
 
-func taxpayerReservationHolder(ctx context.Context, db store.DBTX, taxpayer string) (string, bool, error) {
-	var holder string
-	err := db.QueryRow(ctx,
-		`SELECT holder FROM taxpayer_reservation WHERE taxpayer = $1`, taxpayer,
-	).Scan(&holder)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", false, nil
-	}
+func taxpayerReservationHolder(ctx context.Context, db store.DBTX, taxpayer string) (string, error) {
+	active, found, err := ActiveReservation(ctx, db, taxpayer, "")
 	if err != nil {
-		return "", false, fmt.Errorf("load taxpayer reservation: %w", err)
+		return "", err
 	}
-	return holder, true, nil
+	if !found {
+		return "", nil
+	}
+	return active.HolderID, nil
 }
 
 func reserveTaxpayer(ctx context.Context, db store.DBTX, taxpayer, holder string, now time.Time) error {
-	_, err := db.Exec(ctx,
-		`INSERT INTO taxpayer_reservation (taxpayer, holder, kind, created_at)
-		 VALUES ($1, $2, $3, $4)`,
-		taxpayer, holder, transferReservationKind, now,
-	)
-	if err != nil {
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-			return ErrTaxpayerReserved
-		}
-		return fmt.Errorf("reserve taxpayer: %w", err)
-	}
-	return nil
+	return Reserve(ctx, db, Reservation{
+		Taxpayer: taxpayer, HolderKind: ReservationHolderTransfer, HolderID: holder,
+	}, now)
 }

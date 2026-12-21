@@ -110,6 +110,15 @@ func (s *Service) insertSuspensionCaseWithHistoryTx(ctx context.Context, tx pgx.
 		}
 		return err
 	}
+	if err := Reserve(ctx, tx, Reservation{
+		Taxpayer: data.taxpayer.Reference, Registration: data.reg.Reference,
+		HolderKind: ReservationHolderSuspension, HolderID: c.Reference,
+	}, c.CreatedAt); err != nil {
+		if errors.Is(err, ErrReservationConflict) {
+			return refuse(data.partyInfo.Reference, data.partyInfo.Office, reserveConflict(err))
+		}
+		return err
+	}
 	return s.writeHistory(ctx, tx, data.reg.Reference, data.reg.Revision, ActionSuspensionCaseOpened,
 		actor.ID, data.partyInfo.Office, data.reg.State, data.reg.State, []string{fieldSuspensionCase},
 		parsed.Reason, taxTypeRegistrationPurpose, channelStaff, requestID)
@@ -630,6 +639,9 @@ func (s *Service) executeSuspensionTx(ctx context.Context, tx pgx.Tx, actor auth
 	}); err != nil {
 		return SuspensionCase{}, err
 	}
+	if err := releaseReservationByHolder(ctx, tx, c.Reference); err != nil {
+		return SuspensionCase{}, err
+	}
 	c.State = SuspensionCaseStateExecuted
 	c.Revision++
 	c.FinalChecker = string(actor.ID)
@@ -758,6 +770,9 @@ func (s *Service) applySuspensionCaseClosureTx(ctx context.Context, tx pgx.Tx, a
 		reason, taxTypeRegistrationPurpose, channelStaff, requestID); err != nil {
 		return SuspensionCase{}, err
 	}
+	if err := releaseReservationByHolder(ctx, tx, c.Reference); err != nil {
+		return SuspensionCase{}, err
+	}
 	c.State = toState
 	c.Revision++
 	c.FinalChecker = string(actor.ID)
@@ -790,8 +805,10 @@ func (s *Service) GetSuspensionCase(ctx context.Context, reference string) (Susp
 }
 
 // AuthorizeTaxTypeOperation is the domain guard for conflicting maintenance
-// and transfers on a tax type. Corrections and payments always proceed.
-func (s *Service) AuthorizeTaxTypeOperation(ctx context.Context, taxType string, operation TaxTypeOperation) error {
+// and transfers on one account registration. Corrections and payments always
+// proceed; other accounts and whole-taxpayer reservations follow the shared
+// reservation scope rather than a shared tax code.
+func (s *Service) AuthorizeTaxTypeOperation(ctx context.Context, registration string, operation TaxTypeOperation) error {
 	if !operation.Valid() {
 		return domain.NewError(domain.CodeInvalid, "unknown tax type operation")
 	}
@@ -801,19 +818,20 @@ func (s *Service) AuthorizeTaxTypeOperation(ctx context.Context, taxType string,
 	if s.store == nil {
 		return fmt.Errorf("authorize tax type operation: store unavailable")
 	}
-	reference, err := pendingSuspensionCaseForTaxType(ctx, s.store, taxType)
+	reg, found, err := loadTypeRegistrationByReference(ctx, s.store, registration, false)
 	if err != nil {
 		return err
 	}
-	if reference == "" {
-		reference, err = pendingDeregistrationCaseForTaxType(ctx, s.store, taxType)
-		if err != nil {
-			return err
-		}
+	if !found {
+		return nil
 	}
-	if reference != "" {
+	active, held, err := ActiveReservation(ctx, s.store, reg.Taxpayer, reg.Reference)
+	if err != nil {
+		return err
+	}
+	if held {
 		return &SuspensionLockedError{
-			TaxType: taxType, CaseReference: reference, Operation: operation,
+			TaxType: reg.Type, CaseReference: active.HolderID, Operation: operation,
 		}
 	}
 	return nil

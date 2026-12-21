@@ -305,6 +305,9 @@ func (s *Service) approveTypeRegistrationCore(ctx context.Context, tx pgx.Tx, ac
 	if err := s.applyCompulsoryTypeApprovalEffects(ctx, tx, data, actor.ID, requestID, effectiveStart, now); err != nil {
 		return TypeRegistration{}, err
 	}
+	if err := releaseReservationByHolder(ctx, tx, data.reg.Reference); err != nil {
+		return TypeRegistration{}, err
+	}
 	return data.reg, nil
 }
 
@@ -473,6 +476,9 @@ func (s *Service) applyTypeTransitionTx(ctx context.Context, tx pgx.Tx, actor au
 	}
 	if err := s.recordTypeDecision(ctx, tx, data.reg, office, decision,
 		actor.ID, reason, now); err != nil {
+		return TypeRegistration{}, err
+	}
+	if err := releaseReservationByHolder(ctx, tx, data.reg.Reference); err != nil {
 		return TypeRegistration{}, err
 	}
 	data.reg.State = toState
@@ -1034,18 +1040,9 @@ func (s *Service) proposeTypeStatusCore(ctx context.Context, tx pgx.Tx, actor au
 	if err := s.prepareSuspensionMonitoring(ctx, data, proposed, eventDate, today, now, &statusReq); err != nil {
 		return TypeStatusRequest{}, err
 	}
-	if err := insertTypeStatusRequest(ctx, tx, statusReq); err != nil {
-		if isUniqueViolation(err) {
-			return TypeStatusRequest{}, refuse(data.partyInfo.Reference, data.partyInfo.Office,
-				domain.NewError(domain.CodeConflict, "a type status request is already pending"))
-		}
+	if err := s.insertTypeStatusProposal(ctx, tx, actor, requestID, data, statusReq,
+		proposed, closingCase, closingPlan, now, today); err != nil {
 		return TypeStatusRequest{}, err
-	}
-	if proposed == TypeStatusProposalClose {
-		if err := s.openTypeClosureCaseTx(ctx, tx, actor, requestID, data,
-			closingCase, closingPlan, now, today); err != nil {
-			return TypeStatusRequest{}, err
-		}
 	}
 	if err := addTypeRegistrationContributor(ctx, tx, data.reg.Reference, string(actor.ID)); err != nil {
 		return TypeStatusRequest{}, err
@@ -1060,6 +1057,37 @@ func (s *Service) proposeTypeStatusCore(ctx context.Context, tx pgx.Tx, actor au
 		return TypeStatusRequest{}, err
 	}
 	return statusReq, nil
+}
+
+func (s *Service) insertTypeStatusProposal(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	requestID string, data typeActionContext, statusReq TypeStatusRequest, proposed string,
+	closingCase TaxpayerStatusRequest, closingPlan *groundVerificationPlan, now time.Time, today string) error {
+	if err := insertTypeStatusRequest(ctx, tx, statusReq); err != nil {
+		if isUniqueViolation(err) {
+			return refuse(data.partyInfo.Reference, data.partyInfo.Office,
+				domain.NewError(domain.CodeConflict, "a type status request is already pending"))
+		}
+		return err
+	}
+	if proposed != TypeStatusProposalClose {
+		return nil
+	}
+	if err := s.openTypeClosureCaseTx(ctx, tx, actor, requestID, data,
+		closingCase, closingPlan, now, today); err != nil {
+		return err
+	}
+	return s.reserveTypeClosure(ctx, tx, data, statusReq.Reference, now)
+}
+
+func (s *Service) reserveTypeClosure(ctx context.Context, tx pgx.Tx, data typeActionContext,
+	reference string, now time.Time) error {
+	if err := Reserve(ctx, tx, Reservation{
+		Taxpayer: data.taxpayer.Reference, Registration: data.reg.Reference,
+		HolderKind: ReservationHolderClosure, HolderID: reference,
+	}, now); err != nil {
+		return refuse(data.partyInfo.Reference, data.partyInfo.Office, reserveConflict(err))
+	}
+	return nil
 }
 
 // ProposeTypeStatus records a reasoned maker proposal for one allowed lifecycle
