@@ -350,6 +350,73 @@ func TestR9bRestartCatchUpAppliesMissedDueActivationOnce(t *testing.T) {
 	}
 }
 
+type r9bOutcome struct {
+	result DueWorkResult
+	err    error
+}
+
+// r9bHoldTaxpayerRows locks every taxpayer row, signals ready, and holds the
+// lock until release is closed.
+func r9bHoldTaxpayerRows(ctx context.Context, tx pgx.Tx, ready, release chan struct{}) error {
+	rows, err := tx.Query(ctx, `SELECT reference FROM taxpayer FOR UPDATE`)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var reference string
+		if err := rows.Scan(&reference); err != nil {
+			rows.Close()
+			return err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	close(ready)
+	<-release
+	return nil
+}
+
+func r9bStartConcurrentDailyRuns(t *testing.T, s *testServer) <-chan r9bOutcome {
+	t.Helper()
+	start := make(chan struct{})
+	outcomes := make(chan r9bOutcome, 2)
+	for i := 0; i < 2; i++ {
+		go func(index int) {
+			<-start
+			result, err := s.svc.RunDailyWork(t.Context(), ScheduledServicePrincipal(), fmt.Sprintf("req-concurrent-%d", index))
+			outcomes <- r9bOutcome{result: result, err: err}
+		}(i)
+	}
+	close(start)
+	return outcomes
+}
+
+func r9bAssertConcurrentDormancy(t *testing.T, s *testServer, taxpayers []Application) {
+	t.Helper()
+	for _, app := range taxpayers {
+		r9bAssertTaxpayerStatus(t, s, app.TaxpayerRef, TaxpayerStatusDormant, "taxpayer status after concurrent runs")
+		if got := r9bDormantEventCount(t, s, app.TaxpayerRef); got != 1 {
+			t.Fatalf("dormancy events after concurrent runs = %d, want 1", got)
+		}
+	}
+	if got := scalarInt(t, s.store, `SELECT count(*) FROM history_record WHERE action = $1`, ActionTaxpayerDormant); got != 5 {
+		t.Fatalf("total dormancy events = %d, want 5", got)
+	}
+	if got := scalarInt(t, s.store, `SELECT count(*) FROM taxpayer_status_decision WHERE action = $1`, DecisionDormant); got != 5 {
+		t.Fatalf("total dormancy decisions = %d, want 5", got)
+	}
+}
+
+func r9bAssertTaxpayerStatus(t *testing.T, s *testServer, ref, want, label string) {
+	t.Helper()
+	if got := scalarString(t, s.store, `SELECT status FROM taxpayer WHERE reference = $1`, ref); got != want {
+		t.Fatalf("%s = %q, want %s", label, got, want)
+	}
+}
+
 func TestR9bConcurrentDailyRunsGuardAllowsOneMutatingRun(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
@@ -370,43 +437,12 @@ func TestR9bConcurrentDailyRunsGuardAllowsOneMutatingRun(t *testing.T) {
 	lockErr := make(chan error, 1)
 	go func() {
 		lockErr <- s.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
-			rows, err := tx.Query(ctx, `SELECT reference FROM taxpayer FOR UPDATE`)
-			if err != nil {
-				return err
-			}
-			for rows.Next() {
-				var reference string
-				if err := rows.Scan(&reference); err != nil {
-					rows.Close()
-					return err
-				}
-			}
-			if err := rows.Err(); err != nil {
-				rows.Close()
-				return err
-			}
-			rows.Close()
-			close(ready)
-			<-release
-			return nil
+			return r9bHoldTaxpayerRows(ctx, tx, ready, release)
 		})
 	}()
 	<-ready
 
-	type outcome struct {
-		result DueWorkResult
-		err    error
-	}
-	start := make(chan struct{})
-	outcomes := make(chan outcome, 2)
-	for i := 0; i < 2; i++ {
-		go func(index int) {
-			<-start
-			result, err := s.svc.RunDailyWork(t.Context(), ScheduledServicePrincipal(), fmt.Sprintf("req-concurrent-%d", index))
-			outcomes <- outcome{result: result, err: err}
-		}(i)
-	}
-	close(start)
+	outcomes := r9bStartConcurrentDailyRuns(t, s)
 	first := <-outcomes
 	if first.err != nil {
 		t.Fatalf("concurrent daily run error = %v", first.err)
@@ -425,19 +461,36 @@ func TestR9bConcurrentDailyRunsGuardAllowsOneMutatingRun(t *testing.T) {
 	if second.result.AlreadyRunning || second.result.DormantCount != 5 {
 		t.Fatalf("mutating daily run = %+v", second.result)
 	}
-	for _, app := range taxpayers {
-		if got := scalarString(t, s.store, `SELECT status FROM taxpayer WHERE reference = $1`, app.TaxpayerRef); got != TaxpayerStatusDormant {
-			t.Fatalf("taxpayer status after concurrent runs = %q, want dormant", got)
-		}
-		if got := r9bDormantEventCount(t, s, app.TaxpayerRef); got != 1 {
-			t.Fatalf("dormancy events after concurrent runs = %d, want 1", got)
+	r9bAssertConcurrentDormancy(t, s, taxpayers)
+}
+
+func r9bApproveFutureTypes(t *testing.T, s *testServer, items []struct{ tin, ref string }) {
+	t.Helper()
+	for _, item := range items {
+		approve := s.request(t, tokenCheckerA, http.MethodPost, typeActionPath(item.tin, item.ref, "approve"),
+			reviewApproveBody(t, 1), "")
+		assertStatus(t, approve, http.StatusOK)
+		if got := decodeTypeRegistration(t, approve); got.State != TypeRegistrationStateApproved {
+			t.Fatalf("future type approval = %+v", got)
 		}
 	}
-	if got := scalarInt(t, s.store, `SELECT count(*) FROM history_record WHERE action = $1`, ActionTaxpayerDormant); got != 5 {
-		t.Fatalf("total dormancy events = %d, want 5", got)
+}
+
+func r9bAssertPackOrderSteps(t *testing.T, result DueWorkResult) {
+	t.Helper()
+	if len(result.Order) != 4 {
+		t.Fatalf("pack order steps = %+v, want 4", result.Order)
 	}
-	if got := scalarInt(t, s.store, `SELECT count(*) FROM taxpayer_status_decision WHERE action = $1`, DecisionDormant); got != 5 {
-		t.Fatalf("total dormancy decisions = %d, want 5", got)
+	for i, step := range result.Order {
+		if i < 2 {
+			if step.Stage != stageActivateDue || step.Kind != ActivityTypeActivation {
+				t.Fatalf("pack order step %d = %+v, want due activation", i, step)
+			}
+			continue
+		}
+		if step.Stage != stageCheckDormancy || step.Kind != DecisionDormant {
+			t.Fatalf("pack order step %d = %+v, want dormancy", i, step)
+		}
 	}
 }
 
@@ -459,41 +512,17 @@ func TestR9bDailyRunAppliesDueActivationsBeforeDormancyInPackOrder(t *testing.T)
 		map[string]any{"type": "vat", "requested_start": startDay})
 	batchC := createLaterTypeBatch(t, s, tokenOwner, other.Taxpayer.TIN,
 		map[string]any{"type": "income_tax", "requested_start": startDay})
-	for _, item := range []struct {
-		tin string
-		ref string
-	}{
+	r9bApproveFutureTypes(t, s, []struct{ tin, ref string }{
 		{activated.Taxpayer.TIN, batchB.Registrations[0].Reference},
 		{other.Taxpayer.TIN, batchC.Registrations[0].Reference},
-	} {
-		approve := s.request(t, tokenCheckerA, http.MethodPost, typeActionPath(item.tin, item.ref, "approve"),
-			reviewApproveBody(t, 1), "")
-		assertStatus(t, approve, http.StatusOK)
-		if got := decodeTypeRegistration(t, approve); got.State != TypeRegistrationStateApproved {
-			t.Fatalf("future type approval = %+v", got)
-		}
-	}
+	})
 
 	clk.Set(day(365))
 	result := r9bRunDailyHTTP(t, s)
 	if result.ActivatedCount != 2 || result.DormantCount != 2 {
 		t.Fatalf("pack order run = %+v, want 2 activated and 2 dormant", result)
 	}
-	if len(result.Order) != 4 {
-		t.Fatalf("pack order steps = %+v, want 4", result.Order)
-	}
-	for i, step := range result.Order {
-		switch {
-		case i < 2:
-			if step.Stage != stageActivateDue || step.Kind != ActivityTypeActivation {
-				t.Fatalf("pack order step %d = %+v, want due activation", i, step)
-			}
-		default:
-			if step.Stage != stageCheckDormancy || step.Kind != DecisionDormant {
-				t.Fatalf("pack order step %d = %+v, want dormancy", i, step)
-			}
-		}
-	}
+	r9bAssertPackOrderSteps(t, result)
 	maxActivation := scalarInt(t, s.store,
 		`SELECT COALESCE(MAX(id), 0) FROM history_record WHERE action = $1`, ActionTypeRegistrationActivated)
 	minDormant := scalarInt(t, s.store,
@@ -502,16 +531,10 @@ func TestR9bDailyRunAppliesDueActivationsBeforeDormancyInPackOrder(t *testing.T)
 		t.Fatalf("history order activation max=%d dormant min=%d, want activations first", maxActivation, minDormant)
 	}
 	for _, app := range []Application{dormantOne, dormantTwo} {
-		if got := scalarString(t, s.store, `SELECT status FROM taxpayer WHERE reference = $1`, app.TaxpayerRef); got != TaxpayerStatusDormant {
-			t.Fatalf("dormancy candidate status = %q, want dormant", got)
-		}
+		r9bAssertTaxpayerStatus(t, s, app.TaxpayerRef, TaxpayerStatusDormant, "dormancy candidate status")
 	}
-	if got := scalarString(t, s.store, `SELECT status FROM taxpayer WHERE reference = $1`, activated.TaxpayerRef); got != TaxpayerStatusActive {
-		t.Fatalf("activation taxpayer status = %q, want active", got)
-	}
-	if got := scalarString(t, s.store, `SELECT status FROM taxpayer WHERE reference = $1`, other.TaxpayerRef); got != TaxpayerStatusActive {
-		t.Fatalf("other activation taxpayer status = %q, want active", got)
-	}
+	r9bAssertTaxpayerStatus(t, s, activated.TaxpayerRef, TaxpayerStatusActive, "activation taxpayer status")
+	r9bAssertTaxpayerStatus(t, s, other.TaxpayerRef, TaxpayerStatusActive, "other activation taxpayer status")
 }
 
 func TestR9bActivityRecordingRejectsMissingTaxpayerAndBadDay(t *testing.T) {

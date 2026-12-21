@@ -59,6 +59,84 @@ func createLaterTypeBatch(t *testing.T, s *testServer, token, tin string, select
 	return batch
 }
 
+func r7cApproveTodayVAT(t *testing.T, s *testServer, tin, vatRef, today string) {
+	t.Helper()
+	approveVAT := s.request(t, tokenCheckerA, http.MethodPost, typeActionPath(tin, vatRef, "approve"),
+		approveBody(t, 1), "")
+	assertStatus(t, approveVAT, http.StatusOK)
+	vat := decodeTypeRegistration(t, approveVAT)
+	if vat.State != TypeRegistrationStateActive || vat.EffectiveStart != today ||
+		vat.EffectiveEnd != "" || vat.Frequency != "monthly" || vat.FirstPeriodStart != today {
+		t.Fatalf("approved today VAT = %+v", vat)
+	}
+	if got := scalarString(t, s.store,
+		`SELECT state FROM type_registration WHERE reference = $1`, vatRef); got != TypeRegistrationStateActive {
+		t.Fatalf("today VAT database state = %q, want active", got)
+	}
+	if got := scalarString(t, s.store,
+		`SELECT COALESCE(to_char(first_period_start, 'YYYY-MM-DD'), '') FROM type_registration WHERE reference = $1`,
+		vatRef); got != today {
+		t.Fatalf("VAT first_period_start = %q, want %q", got, today)
+	}
+}
+
+func r7cApproveFuturePAYE(t *testing.T, s *testServer, tin, payeRef, future string) {
+	t.Helper()
+	approvePAYE := s.request(t, tokenCheckerA, http.MethodPost, typeActionPath(tin, payeRef, "approve"),
+		approveBody(t, 1), "")
+	assertStatus(t, approvePAYE, http.StatusOK)
+	paye := decodeTypeRegistration(t, approvePAYE)
+	if paye.State != TypeRegistrationStateApproved || paye.EffectiveStart != future ||
+		paye.Frequency != "" || paye.FirstPeriodStart != "" {
+		t.Fatalf("future PAYE approval = %+v", paye)
+	}
+	if got := scalarString(t, s.store,
+		`SELECT state FROM type_registration WHERE reference = $1`, payeRef); got != TypeRegistrationStateApproved {
+		t.Fatalf("future PAYE database state = %q, want approved", got)
+	}
+	if got := scalarInt(t, s.store,
+		`SELECT count(*) FROM history_record WHERE target = $1 AND action = 'type_registration_activated'`,
+		payeRef); got != 0 {
+		t.Fatalf("future PAYE activation history rows = %d, want 0", got)
+	}
+}
+
+func r7cRunDueWork(t *testing.T, s *testServer, date string) DueWorkResult {
+	t.Helper()
+	rec := s.request(t, tokenService, http.MethodPost, "/api/v1/due-work",
+		mustJSON(t, map[string]any{"date": date}), "")
+	assertStatus(t, rec, http.StatusOK)
+	return decodeDueWork(t, rec)
+}
+
+func r7cAssertDueWorkActivatesOnce(t *testing.T, s *testServer, payeRef, future string) {
+	t.Helper()
+	if res := r7cRunDueWork(t, s, fixedInstant.AddDate(0, 0, 29).Format("2006-01-02")); res.ActivatedCount != 0 {
+		t.Fatalf("due work before start = %+v", res)
+	}
+	result := r7cRunDueWork(t, s, future)
+	if result.ActivatedCount != 1 || len(result.Activated) != 1 ||
+		result.Activated[0].Reference != payeRef || result.Activated[0].State != TypeRegistrationStateActive {
+		t.Fatalf("future day due work = %+v", result)
+	}
+	if got := scalarString(t, s.store,
+		`SELECT state || ':' || to_char(effective_start, 'YYYY-MM-DD') FROM type_registration WHERE reference = $1`,
+		payeRef); got != "active:"+future {
+		t.Fatalf("activated PAYE state and date = %q", got)
+	}
+	if res := r7cRunDueWork(t, s, future); res.ActivatedCount != 0 {
+		t.Fatalf("repeated due work = %+v", res)
+	}
+	if got := scalarInt(t, s.store,
+		`SELECT count(*) FROM history_record WHERE target = $1 AND action = 'type_registration_activated'`,
+		payeRef); got != 1 {
+		t.Fatalf("PAYE activation history rows = %d, want 1", got)
+	}
+	if got := scalarInt(t, s.store, `SELECT count(*) FROM type_registration`); got != 2 {
+		t.Fatalf("type registration rows after due work = %d, want 2", got)
+	}
+}
+
 func TestR7cApproveTodayAndFutureStartsAndDueWorkIdempotent(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
@@ -80,41 +158,8 @@ func TestR7cApproveTodayAndFutureStartsAndDueWorkIdempotent(t *testing.T) {
 	vatRef := byType["vat"].Reference
 	payeRef := byType["paye"].Reference
 
-	approveVAT := s.request(t, tokenCheckerA, http.MethodPost, typeActionPath(tin, vatRef, "approve"),
-		approveBody(t, 1), "")
-	assertStatus(t, approveVAT, http.StatusOK)
-	vat := decodeTypeRegistration(t, approveVAT)
-	if vat.State != TypeRegistrationStateActive || vat.EffectiveStart != today ||
-		vat.EffectiveEnd != "" || vat.Frequency != "monthly" || vat.FirstPeriodStart != today {
-		t.Fatalf("approved today VAT = %+v", vat)
-	}
-	if got := scalarString(t, s.store,
-		`SELECT state FROM type_registration WHERE reference = $1`, vatRef); got != TypeRegistrationStateActive {
-		t.Fatalf("today VAT database state = %q, want active", got)
-	}
-	if got := scalarString(t, s.store,
-		`SELECT COALESCE(to_char(first_period_start, 'YYYY-MM-DD'), '') FROM type_registration WHERE reference = $1`,
-		vatRef); got != today {
-		t.Fatalf("VAT first_period_start = %q, want %q", got, today)
-	}
-
-	approvePAYE := s.request(t, tokenCheckerA, http.MethodPost, typeActionPath(tin, payeRef, "approve"),
-		approveBody(t, 1), "")
-	assertStatus(t, approvePAYE, http.StatusOK)
-	paye := decodeTypeRegistration(t, approvePAYE)
-	if paye.State != TypeRegistrationStateApproved || paye.EffectiveStart != future ||
-		paye.Frequency != "" || paye.FirstPeriodStart != "" {
-		t.Fatalf("future PAYE approval = %+v", paye)
-	}
-	if got := scalarString(t, s.store,
-		`SELECT state FROM type_registration WHERE reference = $1`, payeRef); got != TypeRegistrationStateApproved {
-		t.Fatalf("future PAYE database state = %q, want approved", got)
-	}
-	if got := scalarInt(t, s.store,
-		`SELECT count(*) FROM history_record WHERE target = $1 AND action = 'type_registration_activated'`,
-		payeRef); got != 0 {
-		t.Fatalf("future PAYE activation history rows = %d, want 0", got)
-	}
+	r7cApproveTodayVAT(t, s, tin, vatRef, today)
+	r7cApproveFuturePAYE(t, s, tin, payeRef, future)
 
 	todayMemberships := decodeTypeRegistrations(t, s.request(t, tokenOwner, http.MethodGet,
 		"/api/v1/taxpayers/"+tin+"/membership?date="+today, "", ""))
@@ -123,41 +168,7 @@ func TestR7cApproveTodayAndFutureStartsAndDueWorkIdempotent(t *testing.T) {
 		t.Fatalf("today memberships = %+v", todayMemberships)
 	}
 
-	beforeDue := s.request(t, tokenService, http.MethodPost, "/api/v1/due-work",
-		mustJSON(t, map[string]any{"date": fixedInstant.AddDate(0, 0, 29).Format("2006-01-02")}), "")
-	assertStatus(t, beforeDue, http.StatusOK)
-	if res := decodeDueWork(t, beforeDue); res.ActivatedCount != 0 {
-		t.Fatalf("due work before start = %+v", res)
-	}
-
-	due := s.request(t, tokenService, http.MethodPost, "/api/v1/due-work",
-		mustJSON(t, map[string]any{"date": future}), "")
-	assertStatus(t, due, http.StatusOK)
-	result := decodeDueWork(t, due)
-	if result.ActivatedCount != 1 || len(result.Activated) != 1 ||
-		result.Activated[0].Reference != payeRef || result.Activated[0].State != TypeRegistrationStateActive {
-		t.Fatalf("future day due work = %+v", result)
-	}
-	if got := scalarString(t, s.store,
-		`SELECT state || ':' || to_char(effective_start, 'YYYY-MM-DD') FROM type_registration WHERE reference = $1`,
-		payeRef); got != "active:"+future {
-		t.Fatalf("activated PAYE state and date = %q", got)
-	}
-
-	repeat := s.request(t, tokenService, http.MethodPost, "/api/v1/due-work",
-		mustJSON(t, map[string]any{"date": future}), "")
-	assertStatus(t, repeat, http.StatusOK)
-	if res := decodeDueWork(t, repeat); res.ActivatedCount != 0 {
-		t.Fatalf("repeated due work = %+v", res)
-	}
-	if got := scalarInt(t, s.store,
-		`SELECT count(*) FROM history_record WHERE target = $1 AND action = 'type_registration_activated'`,
-		payeRef); got != 1 {
-		t.Fatalf("PAYE activation history rows = %d, want 1", got)
-	}
-	if got := scalarInt(t, s.store, `SELECT count(*) FROM type_registration`); got != 2 {
-		t.Fatalf("type registration rows after due work = %d, want 2", got)
-	}
+	r7cAssertDueWorkActivatesOnce(t, s, payeRef, future)
 
 	futureMemberships := decodeTypeRegistrations(t, s.request(t, tokenOwner, http.MethodGet,
 		"/api/v1/taxpayers/"+tin+"/membership?date="+future, "", ""))

@@ -426,7 +426,7 @@ func e8bAssertOfferRepAndCapBranches(t *testing.T, s *testServer,
 }
 
 func e8bAssertRequireActiveFullRepresentativeErrors(t *testing.T, s *testServer,
-	rowErr, noRows e12eRow, activeRepRow, repPartyRow e12eRow, party partyRecord, agent RepresentativeAgent) {
+	rowErr, noRows, activeRepRow, repPartyRow e12eRow, party partyRecord, agent RepresentativeAgent) {
 	t.Helper()
 	ctx := t.Context()
 	if err := s.svc.requireFullTaxpayer(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, party); err == nil {

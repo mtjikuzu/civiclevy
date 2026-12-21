@@ -353,8 +353,7 @@ func e3bApproveClearance(t *testing.T, fx *e3bFixture, c SuspensionCase) Suspens
 	return executed
 }
 
-func e3bAssertSuspensionExecution(t *testing.T, fx *e3bFixture, c SuspensionCase,
-	executed SuspensionCase, sibling TypeRegistration) {
+func e3bAssertSuspensionExecution(t *testing.T, fx *e3bFixture, c, executed SuspensionCase, sibling TypeRegistration) {
 	t.Helper()
 	if executed.State != SuspensionCaseStateExecuted || executed.FinalChecker != string(e3bFinalChecker.ID) ||
 		executed.ExecutedAt == nil {

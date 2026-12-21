@@ -65,7 +65,13 @@ func assertReasonParsing(t *testing.T) {
 		t.Fatalf("valid revision parse = %d/%+v", rev, issues)
 	}
 
-	issues = issueList{}
+	r4uAssertRequiredReasonParsing(t)
+	r4uAssertOptionalReasonParsing(t)
+}
+
+func r4uAssertRequiredReasonParsing(t *testing.T) {
+	t.Helper()
+	issues := issueList{}
 	if got := parseRequiredReason(nil, &issues); got != "" || len(issues) != 1 || issues[0].Reason != "missing" {
 		t.Fatalf("missing reason parse = %q/%+v", got, issues)
 	}
@@ -79,7 +85,12 @@ func assertReasonParsing(t *testing.T) {
 	if got := parseRequiredReason(&long, &issues); got != "" || issues[0].Reason != "too_long" {
 		t.Fatalf("long reason parse = %q/%+v", got, issues)
 	}
-	issues = issueList{}
+}
+
+func r4uAssertOptionalReasonParsing(t *testing.T) {
+	t.Helper()
+	issues := issueList{}
+	long := strings.Repeat("a", 501)
 	if got := parseOptionalReason(nil, &issues); got != "" || len(issues) != 0 {
 		t.Fatalf("nil optional reason = %q/%+v", got, issues)
 	}

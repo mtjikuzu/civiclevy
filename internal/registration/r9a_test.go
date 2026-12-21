@@ -92,6 +92,85 @@ func suspendParent(t *testing.T, s *testServer, tin, reason string) {
 	}
 }
 
+func r9aAssertDueActivationBlocked(t *testing.T, s *testServer, tin, payeRef, future string) {
+	t.Helper()
+	due := s.request(t, tokenService, http.MethodPost, "/api/v1/due-work",
+		mustJSON(t, map[string]any{"date": future}), "")
+	assertStatus(t, due, http.StatusOK)
+	if result := decodeDueWork(t, due); result.ActivatedCount != 0 || result.BlockedCount != 1 {
+		t.Fatalf("due work under suspended parent = %+v", result)
+	}
+	r9aAssertTypeState(t, s, payeRef, TypeRegistrationStateApproved, "approved future PAYE state after blocked activation")
+	directActivate := s.request(t, tokenService, http.MethodPost, typeActionPath(tin, payeRef, "activate"),
+		approveBody(t, 1), "")
+	assertStatus(t, directActivate, http.StatusConflict)
+}
+
+func r9aAssertHistoricalMembership(t *testing.T, s *testServer, tin string, days []string) {
+	t.Helper()
+	for _, historicalDay := range days {
+		members := decodeTypeRegistrations(t, s.request(t, tokenOwner, http.MethodGet,
+			"/api/v1/taxpayers/"+tin+"/membership?date="+historicalDay, "", ""))
+		if len(members) != 2 {
+			t.Fatalf("historical membership on %s = %+v, want two active types", historicalDay, members)
+		}
+		for _, member := range members {
+			if member.State != TypeRegistrationStateActive ||
+				member.EffectiveState != TypeRegistrationStateActive {
+				t.Fatalf("historical membership on %s = %+v, want active effective membership", historicalDay, member)
+			}
+		}
+	}
+}
+
+func r9aAssertRestrictedMembership(t *testing.T, s *testServer, tin, suspensionDay string) {
+	t.Helper()
+	members := decodeTypeRegistrations(t, s.request(t, tokenOwner, http.MethodGet,
+		"/api/v1/taxpayers/"+tin+"/membership?date="+suspensionDay, "", ""))
+	if len(members) != 2 {
+		t.Fatalf("membership on suspension day = %+v, want two readable memberships", members)
+	}
+	for _, member := range members {
+		if member.State != TypeRegistrationStateActive || member.ParentState != TaxpayerStatusSuspended ||
+			member.EffectiveState != "restricted" || member.EffectiveReason != RestrictionParentSuspended {
+			t.Fatalf("restricted membership on suspension day = %+v", member)
+		}
+	}
+}
+
+func r9aAssertSuspensionPermissions(t *testing.T, s *testServer, tin, beforeDay, suspensionDay string) {
+	t.Helper()
+	historicalPermissions := decodeEffectivePermissions(t, s.request(t, tokenOwner, http.MethodGet,
+		taxpayerPermissionsPath(tin)+"?date="+beforeDay, "", ""))
+	if historicalPermissions.ParentState != TaxpayerStatusActive || len(historicalPermissions.Permissions) != 2 {
+		t.Fatalf("historical effective permissions = %+v", historicalPermissions)
+	}
+	for _, permission := range historicalPermissions.Permissions {
+		if !permission.Allowed || permission.EffectiveState != TypeRegistrationStateActive {
+			t.Fatalf("historical permission = %+v, want allowed", permission)
+		}
+	}
+	currentPermissions := decodeEffectivePermissions(t, s.request(t, tokenOwner, http.MethodGet,
+		taxpayerPermissionsPath(tin)+"?date="+suspensionDay, "", ""))
+	if currentPermissions.ParentState != TaxpayerStatusSuspended ||
+		currentPermissions.ParentRestriction != RestrictionParentSuspended {
+		t.Fatalf("suspended effective permissions = %+v", currentPermissions)
+	}
+	r9aAssertAllParentRestricted(t, currentPermissions, "suspended permission")
+}
+
+func r9aAssertChildrenUntouchedBySuspension(t *testing.T, s *testServer, vatRef, incomeRef string, historyBefore int64) {
+	t.Helper()
+	for _, ref := range []string{vatRef, incomeRef} {
+		r9aAssertTypeState(t, s, ref, TypeRegistrationStateActive, "child state after parent suspension")
+	}
+	historyAfter := scalarInt(t, s.store,
+		`SELECT count(*) FROM history_record WHERE target IN ($1, $2)`, vatRef, incomeRef)
+	if historyAfter != historyBefore {
+		t.Fatalf("parent suspension rewrote child history: %d -> %d", historyBefore, historyAfter)
+	}
+}
+
 func TestR9aParentSuspensionStopsNewTypeRequestsAndActivationsAndKeepsDatedMembership(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
@@ -128,81 +207,19 @@ func TestR9aParentSuspensionStopsNewTypeRequestsAndActivationsAndKeepsDatedMembe
 
 	// A due activation is blocked and does not become active.
 	clock.Set(day0.AddDate(0, 0, 10))
-	due := s.request(t, tokenService, http.MethodPost, "/api/v1/due-work",
-		mustJSON(t, map[string]any{"date": future}), "")
-	assertStatus(t, due, http.StatusOK)
-	if result := decodeDueWork(t, due); result.ActivatedCount != 0 || result.BlockedCount != 1 {
-		t.Fatalf("due work under suspended parent = %+v", result)
-	}
-	if got := scalarString(t, s.store, `SELECT state FROM type_registration WHERE reference = $1`, payeRef); got != TypeRegistrationStateApproved {
-		t.Fatalf("approved future PAYE state after blocked activation = %q", got)
-	}
-	directActivate := s.request(t, tokenService, http.MethodPost, typeActionPath(tin, payeRef, "activate"),
-		approveBody(t, 1), "")
-	assertStatus(t, directActivate, http.StatusConflict)
+	r9aAssertDueActivationBlocked(t, s, tin, payeRef, future)
 
 	// Prior dated membership remains readable and the suspension did not rewrite
 	// the independent status of the child types.
-	for _, historicalDay := range []string{day(0), day(1)} {
-		members := decodeTypeRegistrations(t, s.request(t, tokenOwner, http.MethodGet,
-			"/api/v1/taxpayers/"+tin+"/membership?date="+historicalDay, "", ""))
-		if len(members) != 2 {
-			t.Fatalf("historical membership on %s = %+v, want two active types", historicalDay, members)
-		}
-		for _, member := range members {
-			if member.State != TypeRegistrationStateActive ||
-				member.EffectiveState != TypeRegistrationStateActive {
-				t.Fatalf("historical membership on %s = %+v, want active effective membership", historicalDay, member)
-			}
-		}
-	}
-	for _, ref := range []string{vatRef, incomeRef} {
-		if got := scalarString(t, s.store, `SELECT state FROM type_registration WHERE reference = $1`, ref); got != TypeRegistrationStateActive {
-			t.Fatalf("child state after parent suspension = %q, want active", got)
-		}
-	}
-	typeHistoryAfter := scalarInt(t, s.store,
-		`SELECT count(*) FROM history_record WHERE target IN ($1, $2)`, vatRef, incomeRef)
-	if typeHistoryAfter != typeHistoryBefore {
-		t.Fatalf("parent suspension rewrote child history: %d -> %d", typeHistoryBefore, typeHistoryAfter)
-	}
+	r9aAssertHistoricalMembership(t, s, tin, []string{day(0), day(1)})
+	r9aAssertChildrenUntouchedBySuspension(t, s, vatRef, incomeRef, typeHistoryBefore)
 
 	// Dated membership on and after suspension is still readable, marked with the
 	// parent restriction rather than erased.
-	day2Members := decodeTypeRegistrations(t, s.request(t, tokenOwner, http.MethodGet,
-		"/api/v1/taxpayers/"+tin+"/membership?date="+day(2), "", ""))
-	if len(day2Members) != 2 {
-		t.Fatalf("membership on suspension day = %+v, want two readable memberships", day2Members)
-	}
-	for _, member := range day2Members {
-		if member.State != TypeRegistrationStateActive || member.ParentState != TaxpayerStatusSuspended ||
-			member.EffectiveState != "restricted" || member.EffectiveReason != RestrictionParentSuspended {
-			t.Fatalf("restricted membership on suspension day = %+v", member)
-		}
-	}
+	r9aAssertRestrictedMembership(t, s, tin, day(2))
 
 	// Effective permissions combine parent and type histories.
-	historicalPermissions := decodeEffectivePermissions(t, s.request(t, tokenOwner, http.MethodGet,
-		taxpayerPermissionsPath(tin)+"?date="+day(1), "", ""))
-	if historicalPermissions.ParentState != TaxpayerStatusActive || len(historicalPermissions.Permissions) != 2 {
-		t.Fatalf("historical effective permissions = %+v", historicalPermissions)
-	}
-	for _, permission := range historicalPermissions.Permissions {
-		if !permission.Allowed || permission.EffectiveState != TypeRegistrationStateActive {
-			t.Fatalf("historical permission = %+v, want allowed", permission)
-		}
-	}
-	currentPermissions := decodeEffectivePermissions(t, s.request(t, tokenOwner, http.MethodGet,
-		taxpayerPermissionsPath(tin)+"?date="+day(2), "", ""))
-	if currentPermissions.ParentState != TaxpayerStatusSuspended ||
-		currentPermissions.ParentRestriction != RestrictionParentSuspended {
-		t.Fatalf("suspended effective permissions = %+v", currentPermissions)
-	}
-	for _, permission := range currentPermissions.Permissions {
-		if permission.Allowed || permission.Reason != RestrictionParentSuspended {
-			t.Fatalf("suspended permission = %+v, want parent restriction", permission)
-		}
-	}
+	r9aAssertSuspensionPermissions(t, s, tin, day(1), day(2))
 }
 
 func TestR9aParentSuspensionBlocksPendingTypeApproval(t *testing.T) {
@@ -306,6 +323,67 @@ func TestR9aReactivationFailsSameMakerOrAbsentProof(t *testing.T) {
 	}
 }
 
+func r9aAssertTypeState(t *testing.T, s *testServer, ref, want, label string) {
+	t.Helper()
+	if got := scalarString(t, s.store, `SELECT state FROM type_registration WHERE reference = $1`, ref); got != want {
+		t.Fatalf("%s = %q, want %s", label, got, want)
+	}
+}
+
+func r9aAssertCount(t *testing.T, s *testServer, query string, arg any, want int64, label string) {
+	t.Helper()
+	if got := scalarInt(t, s.store, query, arg); got != want {
+		t.Fatalf("%s = %d, want %d", label, got, want)
+	}
+}
+
+func r9aAssertAllParentRestricted(t *testing.T, view EffectivePermissionsView, label string) {
+	t.Helper()
+	for _, permission := range view.Permissions {
+		if permission.Allowed || permission.Reason != RestrictionParentSuspended {
+			t.Fatalf("%s = %+v", label, permission)
+		}
+	}
+}
+
+func r9aReactivateParent(t *testing.T, s *testServer, tin, eventDay string) {
+	t.Helper()
+	reactivateProposal := s.request(t, tokenMakerCheckerA, http.MethodPost, taxpayerStatusRequestsPath(tin),
+		proposeStatusBody(t, 1, TaxpayerStatusActive, "suspension resolved",
+			map[string]any{"supporting_reference": "RESOLUTION-1", "event_date": eventDay}), "")
+	assertStatus(t, reactivateProposal, http.StatusOK)
+	reactivateReq := decodeTaxpayerStatusRequest(t, reactivateProposal)
+	approved := s.request(t, tokenCheckerA, http.MethodPost,
+		taxpayerStatusDecisionPath(tin, reactivateReq.Reference, "approve"),
+		actionBody(t, 1, "independent verification complete"), "")
+	assertStatus(t, approved, http.StatusOK)
+	view := decodeTaxpayerStatusView(t, approved)
+	if view.Status != TaxpayerStatusActive || view.Request == nil ||
+		view.Request.DecisionState != TypeStatusRequestApproved ||
+		view.Request.DecidedBy != "principal-checker-a" || view.Request.EffectiveDate != eventDay {
+		t.Fatalf("reactivated parent view = %+v", view)
+	}
+}
+
+func r9aAssertRestoredPermissions(t *testing.T, permissions EffectivePermissionsView) {
+	t.Helper()
+	if permissions.ParentState != TaxpayerStatusActive {
+		t.Fatalf("parent state after reactivation = %+v", permissions)
+	}
+	income := permissionByType(t, permissions, "income_tax")
+	if !income.Allowed || income.EffectiveState != TypeRegistrationStateActive || income.Reason != "" {
+		t.Fatalf("eligible restored permission = %+v", income)
+	}
+	vat := permissionByType(t, permissions, "vat")
+	if vat.Allowed || vat.Reason != RestrictionTypeSuspended || vat.TypeState != TypeRegistrationStateSuspended {
+		t.Fatalf("independently restricted permission = %+v", vat)
+	}
+	paye := permissionByType(t, permissions, "paye")
+	if paye.Allowed || paye.Reason != RestrictionIneligible || len(paye.EligibilityReasons) == 0 {
+		t.Fatalf("ineligible permission = %+v", paye)
+	}
+}
+
 func TestR9aVerifiedIndependentReactivationRestoresOnlyEligibleTypes(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
@@ -343,67 +421,26 @@ func TestR9aVerifiedIndependentReactivationRestoresOnlyEligibleTypes(t *testing.
 	if suspendedPermissions.ParentState != TaxpayerStatusSuspended || len(suspendedPermissions.Permissions) != 3 {
 		t.Fatalf("permissions during parent suspension = %+v", suspendedPermissions)
 	}
-	for _, permission := range suspendedPermissions.Permissions {
-		if permission.Allowed || permission.Reason != RestrictionParentSuspended {
-			t.Fatalf("permission during parent suspension = %+v", permission)
-		}
-	}
+	r9aAssertAllParentRestricted(t, suspendedPermissions, "permission during parent suspension")
 
 	clock.Set(day0.AddDate(0, 0, 4))
-	reactivateProposal := s.request(t, tokenMakerCheckerA, http.MethodPost, taxpayerStatusRequestsPath(tin),
-		proposeStatusBody(t, 1, TaxpayerStatusActive, "suspension resolved",
-			map[string]any{"supporting_reference": "RESOLUTION-1", "event_date": day(4)}), "")
-	assertStatus(t, reactivateProposal, http.StatusOK)
-	reactivateReq := decodeTaxpayerStatusRequest(t, reactivateProposal)
-	approved := s.request(t, tokenCheckerA, http.MethodPost,
-		taxpayerStatusDecisionPath(tin, reactivateReq.Reference, "approve"),
-		actionBody(t, 1, "independent verification complete"), "")
-	assertStatus(t, approved, http.StatusOK)
-	view := decodeTaxpayerStatusView(t, approved)
-	if view.Status != TaxpayerStatusActive || view.Request == nil ||
-		view.Request.DecisionState != TypeStatusRequestApproved ||
-		view.Request.DecidedBy != "principal-checker-a" || view.Request.EffectiveDate != day(4) {
-		t.Fatalf("reactivated parent view = %+v", view)
-	}
+	r9aReactivateParent(t, s, tin, day(4))
 
 	// Only the eligible, active type is effectively restored. The independently
 	// suspended type and the ineligible type stay restricted.
-	permissions := decodeEffectivePermissions(t, s.request(t, tokenOwner, http.MethodGet,
-		taxpayerPermissionsPath(tin)+"?date="+day(4), "", ""))
-	if permissions.ParentState != TaxpayerStatusActive {
-		t.Fatalf("parent state after reactivation = %+v", permissions)
-	}
-	income := permissionByType(t, permissions, "income_tax")
-	if !income.Allowed || income.EffectiveState != TypeRegistrationStateActive || income.Reason != "" {
-		t.Fatalf("eligible restored permission = %+v", income)
-	}
-	vat := permissionByType(t, permissions, "vat")
-	if vat.Allowed || vat.Reason != RestrictionTypeSuspended || vat.TypeState != TypeRegistrationStateSuspended {
-		t.Fatalf("independently restricted permission = %+v", vat)
-	}
-	paye := permissionByType(t, permissions, "paye")
-	if paye.Allowed || paye.Reason != RestrictionIneligible || len(paye.EligibilityReasons) == 0 {
-		t.Fatalf("ineligible permission = %+v", paye)
-	}
+	r9aAssertRestoredPermissions(t, decodeEffectivePermissions(t, s.request(t, tokenOwner, http.MethodGet,
+		taxpayerPermissionsPath(tin)+"?date="+day(4), "", "")))
 
 	// Parent reactivation did not rewrite child states or prior child history.
-	if got := scalarString(t, s.store, `SELECT state FROM type_registration WHERE reference = $1`, vatRef); got != TypeRegistrationStateSuspended {
-		t.Fatalf("VAT state after parent reactivation = %q, want suspended", got)
-	}
-	if got := scalarString(t, s.store, `SELECT state FROM type_registration WHERE reference = $1`, incomeRef); got != TypeRegistrationStateActive {
-		t.Fatalf("income state after parent reactivation = %q, want active", got)
-	}
-	if got := scalarString(t, s.store, `SELECT state FROM type_registration WHERE reference = $1`, payeRef); got != TypeRegistrationStateActive {
-		t.Fatalf("PAYE state after parent reactivation = %q, want active", got)
-	}
-	if got := scalarInt(t, s.store,
-		`SELECT count(*) FROM taxpayer_status_decision WHERE target = $1 AND action = 'reactivated'`, app.TaxpayerRef); got != 1 {
-		t.Fatalf("reactivation decision rows = %d, want 1", got)
-	}
-	if got := scalarInt(t, s.store,
-		`SELECT count(*) FROM history_record WHERE target = $1 AND action = 'taxpayer_reactivated'`, app.TaxpayerRef); got != 1 {
-		t.Fatalf("reactivation history rows = %d, want 1", got)
-	}
+	r9aAssertTypeState(t, s, vatRef, TypeRegistrationStateSuspended, "VAT state after parent reactivation")
+	r9aAssertTypeState(t, s, incomeRef, TypeRegistrationStateActive, "income state after parent reactivation")
+	r9aAssertTypeState(t, s, payeRef, TypeRegistrationStateActive, "PAYE state after parent reactivation")
+	r9aAssertCount(t, s,
+		`SELECT count(*) FROM taxpayer_status_decision WHERE target = $1 AND action = 'reactivated'`,
+		app.TaxpayerRef, 1, "reactivation decision rows")
+	r9aAssertCount(t, s,
+		`SELECT count(*) FROM history_record WHERE target = $1 AND action = 'taxpayer_reactivated'`,
+		app.TaxpayerRef, 1, "reactivation history rows")
 
 	// Historical parent history still reports the suspended interval.
 	historical := decodeEffectivePermissions(t, s.request(t, tokenOwner, http.MethodGet,
@@ -643,6 +680,14 @@ func TestR9aEffectivePermissionAndParentHistoryDomainRules(t *testing.T) {
 		})
 	}
 
+	r9aCheckStatusTransitions(t)
+	r9aCheckParentStateHistory(t)
+	r9aCheckParseProposedState(t)
+	r9aCheckParseProposal(t)
+}
+
+func r9aCheckStatusTransitions(t *testing.T) {
+	t.Helper()
 	if event, ok := TaxpayerStatusTransition(TaxpayerStatusActive, TaxpayerStatusSuspended); !ok ||
 		event.Action != ActionTaxpayerSuspended || event.NextState != TaxpayerStatusSuspended {
 		t.Fatalf("active to suspended transition = %+v/%v", event, ok)
@@ -664,7 +709,10 @@ func TestR9aEffectivePermissionAndParentHistoryDomainRules(t *testing.T) {
 	if _, ok := TaxpayerStatusTransition("unknown", TaxpayerStatusSuspended); ok {
 		t.Fatal("unknown source transition unexpectedly allowed")
 	}
+}
 
+func r9aCheckParentStateHistory(t *testing.T) {
+	t.Helper()
 	base := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
 	entries := []audit.HistoryEntry{
 		{Action: "tin_assigned", NextState: TaxpayerStatusActive, RecordedAt: base},
@@ -701,27 +749,43 @@ func TestR9aEffectivePermissionAndParentHistoryDomainRules(t *testing.T) {
 	}, 1); got != "older-approver" {
 		t.Fatalf("suspension maker prior cycle = %q, want older-approver", got)
 	}
+}
 
-	issues := issueList{}
-	if got := parseTaxpayerStatusProposedState(nil, &issues); got != "" || len(issues) != 1 || issues[0].Reason != reasonMissing {
-		t.Fatalf("missing parent state parse = %q/%+v", got, issues)
-	}
-	issues = issueList{}
+func r9aCheckParseProposedState(t *testing.T) {
+	t.Helper()
 	blank := "   "
-	if got := parseTaxpayerStatusProposedState(&blank, &issues); got != "" || len(issues) != 1 || issues[0].Reason != "blank" {
-		t.Fatalf("blank parent state parse = %q/%+v", got, issues)
-	}
-	issues = issueList{}
 	bad := "archived"
-	if got := parseTaxpayerStatusProposedState(&bad, &issues); got != "archived" || len(issues) != 1 || issues[0].Reason != "invalid" {
-		t.Fatalf("invalid parent state parse = %q/%+v", got, issues)
-	}
-	issues = issueList{}
 	good := TaxpayerStatusSuspended
-	if got := parseTaxpayerStatusProposedState(&good, &issues); got != TaxpayerStatusSuspended || len(issues) != 0 {
-		t.Fatalf("valid parent state parse = %q/%+v", got, issues)
+	for _, tc := range []struct {
+		label      string
+		input      *string
+		wantState  string
+		wantReason string
+	}{
+		{"missing", nil, "", reasonMissing},
+		{"blank", &blank, "", "blank"},
+		{"invalid", &bad, "archived", "invalid"},
+		{"valid", &good, TaxpayerStatusSuspended, ""},
+	} {
+		issues := issueList{}
+		got := parseTaxpayerStatusProposedState(tc.input, &issues)
+		if got != tc.wantState {
+			t.Fatalf("%s parent state parse = %q/%+v", tc.label, got, issues)
+		}
+		if tc.wantReason == "" {
+			if len(issues) != 0 {
+				t.Fatalf("%s parent state parse = %q/%+v", tc.label, got, issues)
+			}
+			continue
+		}
+		if len(issues) != 1 || issues[0].Reason != tc.wantReason {
+			t.Fatalf("%s parent state parse = %q/%+v", tc.label, got, issues)
+		}
 	}
+}
 
+func r9aCheckParseProposal(t *testing.T) {
+	t.Helper()
 	proposal := TypeStatusProposalRequest{
 		Revision: stringInt(1), ProposedState: stringPtr(TaxpayerStatusActive),
 		Reason: stringPtr("resume"), SupportingReference: stringPtr("PROOF"), EventDate: stringPtr("2026-12-15"),
