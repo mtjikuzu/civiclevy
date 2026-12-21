@@ -53,7 +53,9 @@ func (s *Service) ExtendSuspensionCase(ctx context.Context, actor auth.Principal
 		if err != nil {
 			return err
 		}
-		updated, err := s.applySuspensionExtensionTx(ctx, tx, actor, requestID, data, c, req, now)
+		updated, err := s.applySuspensionExtensionTx(ctx, tx, suspensionExtensionInput{
+			actor: actor, requestID: requestID, data: data, caseRec: c, req: req, now: now,
+		})
 		if err != nil {
 			return err
 		}
@@ -66,10 +68,18 @@ func (s *Service) ExtendSuspensionCase(ctx context.Context, actor auth.Principal
 	return out, nil
 }
 
-func (s *Service) applySuspensionExtensionTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID string, data typeActionContext, c SuspensionCase, req SuspensionExtensionRequest,
-	now time.Time,
-) (SuspensionCase, error) {
+type suspensionExtensionInput struct {
+	actor     auth.Principal
+	requestID string
+	data      typeActionContext
+	caseRec   SuspensionCase
+	req       SuspensionExtensionRequest
+	now       time.Time
+}
+
+func (s *Service) applySuspensionExtensionTx(ctx context.Context, tx pgx.Tx, in suspensionExtensionInput) (SuspensionCase, error) {
+	actor, requestID, data := in.actor, in.requestID, in.data
+	c, req, now := in.caseRec, in.req, in.now
 	endDate, evidence, reason, err := parseSuspensionExtensionRequest(req, c, s.pack)
 	if err != nil {
 		return SuspensionCase{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
@@ -157,15 +167,23 @@ func (s *Service) monitorSuspensionExpiryTx(ctx context.Context, tx pgx.Tx, acto
 		return err
 	}
 	for i := range due {
-		if err := s.monitorSuspensionExpiryCaseTx(ctx, tx, actor, requestID, day, now, &due[i], result); err != nil {
+		if err := s.monitorSuspensionExpiryCaseTx(ctx, tx, suspensionMonitorInput{actor: actor, requestID: requestID, day: day, now: now, result: result}, &due[i]); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (s *Service) monitorSuspensionExpiryCaseTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID, day string, now time.Time, c *SuspensionCase, result *DueWorkResult) error {
+type suspensionMonitorInput struct {
+	actor     auth.Principal
+	requestID string
+	day       string
+	now       time.Time
+	result    *DueWorkResult
+}
+
+func (s *Service) monitorSuspensionExpiryCaseTx(ctx context.Context, tx pgx.Tx, in suspensionMonitorInput, c *SuspensionCase) error {
+	actor, requestID, day, now, result := in.actor, in.requestID, in.day, in.now, in.result
 	cmp, err := compareSuspensionDays(day, c.EndDate)
 	if err != nil {
 		return fmt.Errorf("compare suspension expiry day: %w", err)
@@ -195,15 +213,29 @@ func (s *Service) monitorSuspensionExpiryCaseTx(ctx context.Context, tx pgx.Tx, 
 		}
 		return s.ensureSuspensionReviewTaskTx(ctx, tx, now, c, windowKey, result)
 	}
-	if err := s.ensureSuspensionOwnerWarningTx(ctx, tx, actor, requestID, now, c, reg, partyInfo, windowKey, result); err != nil {
+	if err := s.ensureSuspensionOwnerWarningTx(ctx, tx, suspensionOwnerWarningInput{
+		actor: actor, requestID: requestID, now: now, c: c, reg: reg, partyInfo: partyInfo, windowKey: windowKey, result: result,
+	}); err != nil {
 		return err
 	}
 	return s.ensureSuspensionReviewTaskTx(ctx, tx, now, c, windowKey, result)
 }
 
-func (s *Service) ensureSuspensionOwnerWarningTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID string, now time.Time, c *SuspensionCase, reg TypeRegistration, partyInfo partyRecord,
-	windowKey string, result *DueWorkResult) error {
+type suspensionOwnerWarningInput struct {
+	actor     auth.Principal
+	requestID string
+	now       time.Time
+	c         *SuspensionCase
+	reg       TypeRegistration
+	partyInfo partyRecord
+	windowKey string
+	result    *DueWorkResult
+}
+
+func (s *Service) ensureSuspensionOwnerWarningTx(ctx context.Context, tx pgx.Tx, in suspensionOwnerWarningInput) error {
+	actor, requestID, now := in.actor, in.requestID, in.now
+	c, reg, partyInfo := in.c, in.reg, in.partyInfo
+	windowKey, result := in.windowKey, in.result
 	inserted, err := recordSuspensionExpiryNotice(ctx, tx, c.Reference, SuspensionExpiryNoticeOwnerWarning, windowKey, now)
 	if err != nil || !inserted {
 		return err

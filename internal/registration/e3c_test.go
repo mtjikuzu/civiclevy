@@ -682,13 +682,12 @@ func e3cAssertQueueAndMonitorErrors(ctx context.Context, t *testing.T, fx *e3bFi
 	err = fx.s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		badDayErr = fx.s.svc.monitorSuspensionExpiryTx(ctx, tx, ScheduledServicePrincipal(),
 			"req-e3c-bad-day", "bad-day", fixedInstant, &DueWorkResult{})
-		badEndErr = fx.s.svc.monitorSuspensionExpiryCaseTx(ctx, tx, ScheduledServicePrincipal(),
-			"req-e3c-bad-end", "2026-12-15", fixedInstant,
-			&SuspensionCase{Reference: c.Reference, Registration: c.Registration, EndDate: "bad"}, &DueWorkResult{})
-		return fx.s.svc.monitorSuspensionExpiryCaseTx(ctx, tx, ScheduledServicePrincipal(),
-			"req-e3c-missing-target", "2026-12-15", fixedInstant,
-			&SuspensionCase{Reference: c.Reference, Registration: "missing", TaxType: "vat", EndDate: "2026-12-20"},
-			&DueWorkResult{})
+		badEndErr = fx.s.svc.monitorSuspensionExpiryCaseTx(ctx, tx,
+			suspensionMonitorInput{actor: ScheduledServicePrincipal(), requestID: "req-e3c-bad-end", day: "2026-12-15", now: fixedInstant, result: &DueWorkResult{}},
+			&SuspensionCase{Reference: c.Reference, Registration: c.Registration, EndDate: "bad"})
+		return fx.s.svc.monitorSuspensionExpiryCaseTx(ctx, tx,
+			suspensionMonitorInput{actor: ScheduledServicePrincipal(), requestID: "req-e3c-missing-target", day: "2026-12-15", now: fixedInstant, result: &DueWorkResult{}},
+			&SuspensionCase{Reference: c.Reference, Registration: "missing", TaxType: "vat", EndDate: "2026-12-20"})
 	})
 	if err != nil || badDayErr == nil || badEndErr == nil {
 		t.Fatalf("monitor errors: tx=%v day=%v end=%v", err, badDayErr, badEndErr)
