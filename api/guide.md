@@ -189,6 +189,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 
 | Method | Path | operationId |
 | --- | --- | --- |
+| GET | `/api/v1/register/statistics` | `get_api_v1_register_statistics` |
 | GET | `/api/v1/pack` | `get_api_v1_pack` |
 | HEAD | `/api/v1/pack` | `head_api_v1_pack` |
 | POST | `/api/v1/parties/drafts` | `post_api_v1_parties_drafts` |
@@ -623,3 +624,23 @@ Idempotency-Key: walkthrough-approve
   "revision": 1
 }
 ```
+
+
+## Anonymous register statistics
+
+Any authenticated principal can use `GET /api/v1/register/statistics`. With
+`DATABASE_URL` pointing at a migrated database, run `civiclevy register-statistics`
+for the same JSON on standard output. Both read a single register-wide snapshot.
+
+Each taxpayer counts once in the totals and in each breakdown by latest size
+segment, primary ISIC activity and residence status. Each distinct active,
+suspended or closed tax type counts once per taxpayer, so type totals may
+overlap. Missing or unrecognised categories appear under `unknown`. Omitted
+statuses have count zero.
+
+The TADAT POA 1 section reports active taxpayers over all verified taxpayers,
+with quarantine counted separately. Duplicate clearance counts candidates
+resolved as distinct over all distinct and confirmed decisions. Open candidates
+are separate. Third-party matches count passed checks over passed and failed
+checks. Each rate includes the numerator, denominator and percentage. A zero
+denominator gives a null percentage.
