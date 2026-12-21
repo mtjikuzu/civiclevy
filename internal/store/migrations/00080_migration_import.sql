@@ -1,6 +1,6 @@
 -- +goose Up
 CREATE TABLE migration_batch (
-    source text PRIMARY KEY CHECK (btrim(source) <> ''),
+    source text PRIMARY KEY CHECK (length(btrim(source)) > 0),
     fingerprint bytea NOT NULL,
     office text NOT NULL,
     uploader text NOT NULL,
@@ -21,12 +21,12 @@ CREATE TABLE migration_cluster (
     FOREIGN KEY (source, uploader) REFERENCES migration_batch(source, uploader),
     CHECK (decided_by IS DISTINCT FROM uploader),
     CHECK ((decision = 'open') = (decided_by IS NULL)),
-    CHECK (decision <> 'distinct' OR btrim(reason) <> '')
+    CHECK (decision <> 'distinct' OR length(btrim(reason)) > 0)
 );
 
 CREATE TABLE migration_row (
     source text NOT NULL REFERENCES migration_batch(source),
-    row_key text NOT NULL CHECK (btrim(row_key) <> ''),
+    row_key text NOT NULL CHECK (length(btrim(row_key)) > 0),
     row_no integer NOT NULL CHECK (row_no > 0),
     input jsonb NOT NULL,
     repeated jsonb NOT NULL,
