@@ -71,7 +71,7 @@ func assertSchemaVersion(t *testing.T, st *store.Store, want int64) {
 
 func assertCurrentMigrationSchema(t *testing.T, st *store.Store) {
 	t.Helper()
-	assertSchemaVersion(t, st, 82)
+	assertSchemaVersion(t, st, 83)
 	assertSchemaCondition(t, st, `SELECT count(*) = 2 FROM information_schema.columns
 		WHERE table_schema = 'public' AND table_name = 'legal_referral'
 		AND column_name IN ('attachment_digests', 'withdrawal_reason')`,
@@ -80,6 +80,9 @@ func assertCurrentMigrationSchema(t *testing.T, st *store.Store) {
 		AND to_regclass('migration_cluster') IS NOT NULL
 		AND to_regclass('migration_row') IS NOT NULL`,
 		"migration import tables missing after applying migration 80")
+	assertSchemaCondition(t, st, `SELECT to_regclass('representative_role_request') IS NOT NULL
+		AND to_regclass('representative_agent_practice_active') IS NOT NULL`,
+		"representative role lifecycle missing after applying migration 83")
 }
 
 func upgradeSchemaFrom(t *testing.T, version int) *store.Store {

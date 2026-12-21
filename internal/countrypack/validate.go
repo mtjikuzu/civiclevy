@@ -347,16 +347,26 @@ func (p *Pack) checkMandateActions() error {
 		knownActions[a] = true
 	}
 	for _, k := range p.Mandates.Kinds {
-		for _, action := range k.Actions {
-			if !knownActions[action] {
-				return invalid(settingMandatesKinds, "names an unknown action")
-			}
+		if err := checkMandateKind(k, knownActions); err != nil {
+			return err
 		}
-		if k.LicenceFormat != "" {
-			if _, err := ParseLicenceFormat(k.LicenceFormat); err != nil {
-				return invalid(settingMandatesKinds, "unsupported licence format")
-			}
+	}
+	return nil
+}
+
+func checkMandateKind(k MandateKind, knownActions map[string]bool) error {
+	for _, action := range k.Actions {
+		if !knownActions[action] {
+			return invalid(settingMandatesKinds, "names an unknown action")
 		}
+	}
+	if k.LicenceFormat != "" {
+		if _, err := ParseLicenceFormat(k.LicenceFormat); err != nil {
+			return invalid(settingMandatesKinds, "unsupported licence format")
+		}
+	}
+	if k.MaxAcceptedPerClient <= 0 {
+		return invalid(settingMandatesKinds, "nonpositive per-client cap")
 	}
 	return nil
 }
