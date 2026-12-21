@@ -204,10 +204,10 @@ func TestLoggerContextRoundTrip(t *testing.T) {
 	t.Parallel()
 	l := slog.New(slog.DiscardHandler)
 	ctx := WithLogger(t.Context(), l)
-	if got := LoggerFrom(ctx); got != l {
+	if LoggerFrom(ctx) != l {
 		t.Fatalf("LoggerFrom returned a different logger")
 	}
-	if got := LoggerFrom(context.Background()); got == nil {
+	if LoggerFrom(context.Background()) == nil {
 		t.Fatal("LoggerFrom without value = nil, want slog.Default")
 	}
 }

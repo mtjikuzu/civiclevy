@@ -238,8 +238,8 @@ func TestE2hCase4StaleVerificationDecisionDoesNotOverwriteLaterContact(t *testin
 		`SELECT state FROM party_application WHERE reference = $1`, stale.Reference); got != StateDraft {
 		t.Fatalf("stale application state = %q, want draft", got)
 	}
-	if got := scalarInt(t, s.store,
-		`SELECT count(*) FROM party_application WHERE reference = $1 AND submitted_at IS NULL`, stale.Reference); got != 1 {
+	if scalarInt(t, s.store,
+		`SELECT count(*) FROM party_application WHERE reference = $1 AND submitted_at IS NULL`, stale.Reference) != 1 {
 		t.Fatalf("stale application retained submission metadata")
 	}
 	e2hAssertPendingLock(t, s, approved.Party, pendingRef)

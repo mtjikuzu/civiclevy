@@ -41,7 +41,21 @@ func TestE2lApprovalThreeFieldsAudited(t *testing.T) {
 	const reason = "verified three-field change"
 	assertStatus(t, e2lApproveWithMetadata(t, s, amendment.Reference, reason), http.StatusOK)
 
-	entries, err := audit.ReadMutationAudit(t.Context(), s.store, approved.Party)
+	entries := e2lRevisionAuditEntries(t, s, approved.Party)
+	expected := map[string][2]string{
+		"/profile/addresses/0/first_line": {`"1 Main St"`, `"2 Context Road"`},
+		"/profile/contact/email":          {`"ada@example.test"`, `"context@example.test"`},
+		"/profile/primary_sector":         {`"6201"`, `"4690"`},
+	}
+	seen := make(map[string]struct{}, len(entries))
+	for _, entry := range entries {
+		e2lAssertMutationEntry(t, s, entry, expected, seen, reason)
+	}
+}
+
+func e2lRevisionAuditEntries(t *testing.T, s *testServer, partyRef string) []audit.MutationEntry {
+	t.Helper()
+	entries, err := audit.ReadMutationAudit(t.Context(), s.store, partyRef)
 	if err != nil {
 		t.Fatalf("read mutation audit: %v", err)
 	}
@@ -54,41 +68,39 @@ func TestE2lApprovalThreeFieldsAudited(t *testing.T) {
 	if len(revisionEntries) != 3 {
 		t.Fatalf("revision 2 mutation audit pairs = %d, want 3", len(revisionEntries))
 	}
-	expected := map[string][2]string{
-		"/profile/addresses/0/first_line": {`"1 Main St"`, `"2 Context Road"`},
-		"/profile/contact/email":          {`"ada@example.test"`, `"context@example.test"`},
-		"/profile/primary_sector":         {`"6201"`, `"4690"`},
+	return revisionEntries
+}
+
+func e2lAssertMutationEntry(t *testing.T, s *testServer, entry audit.MutationEntry,
+	expected map[string][2]string, seen map[string]struct{}, reason string) {
+	t.Helper()
+	if _, duplicate := seen[entry.FieldPath]; duplicate {
+		t.Fatalf("duplicate mutation audit pair for %q", entry.FieldPath)
 	}
-	seen := make(map[string]struct{}, len(revisionEntries))
-	for _, entry := range revisionEntries {
-		if _, duplicate := seen[entry.FieldPath]; duplicate {
-			t.Fatalf("duplicate mutation audit pair for %q", entry.FieldPath)
-		}
-		seen[entry.FieldPath] = struct{}{}
-		want, ok := expected[entry.FieldPath]
-		if !ok {
-			t.Fatalf("unexpected changed field %q", entry.FieldPath)
-		}
-		before, err := s.svc.protectedKey.Open(entry.BeforeCiphertext)
-		if err != nil {
-			t.Fatalf("open before %q: %v", entry.FieldPath, err)
-		}
-		after, err := s.svc.protectedKey.Open(entry.AfterCiphertext)
-		if err != nil {
-			t.Fatalf("open after %q: %v", entry.FieldPath, err)
-		}
-		if string(before) != want[0] || string(after) != want[1] {
-			t.Fatalf("pair %q = %s/%s, want %s/%s", entry.FieldPath, before, after, want[0], want[1])
-		}
-		if entry.Actor != "principal-checker-a" || entry.Role != "checker" ||
-			entry.Channel != audit.ChannelStaff || entry.IPAddress != "" ||
-			entry.DeviceFingerprint != "device-fp-e2l" || entry.Reason != reason ||
-			!entry.RecordedAt.Equal(fixedInstant) {
-			t.Fatalf("pair %q context = %+v", entry.FieldPath, entry)
-		}
-		if entry.VersionReference == "" {
-			t.Fatalf("pair %q has no version reference", entry.FieldPath)
-		}
+	seen[entry.FieldPath] = struct{}{}
+	want, ok := expected[entry.FieldPath]
+	if !ok {
+		t.Fatalf("unexpected changed field %q", entry.FieldPath)
+	}
+	before, err := s.svc.protectedKey.Open(entry.BeforeCiphertext)
+	if err != nil {
+		t.Fatalf("open before %q: %v", entry.FieldPath, err)
+	}
+	after, err := s.svc.protectedKey.Open(entry.AfterCiphertext)
+	if err != nil {
+		t.Fatalf("open after %q: %v", entry.FieldPath, err)
+	}
+	if string(before) != want[0] || string(after) != want[1] {
+		t.Fatalf("pair %q = %s/%s, want %s/%s", entry.FieldPath, before, after, want[0], want[1])
+	}
+	if entry.Actor != "principal-checker-a" || entry.Role != "checker" ||
+		entry.Channel != audit.ChannelStaff || entry.IPAddress != "" ||
+		entry.DeviceFingerprint != "device-fp-e2l" || entry.Reason != reason ||
+		!entry.RecordedAt.Equal(fixedInstant) {
+		t.Fatalf("pair %q context = %+v", entry.FieldPath, entry)
+	}
+	if entry.VersionReference == "" {
+		t.Fatalf("pair %q has no version reference", entry.FieldPath)
 	}
 }
 

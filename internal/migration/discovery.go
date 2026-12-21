@@ -162,33 +162,43 @@ func (s *Service) screenOperatorsTx(ctx context.Context, tx pgx.Tx, actor auth.P
 		Rows:      make([]OperatorScreenRow, 0, len(batchRows)),
 		Leads:     []OperatorLead{},
 	}
-	groups := map[string][]operatorCandidate{}
-	order := make([]string, 0)
-	if err := s.screenOperatorRows(ctx, tx, actor, requestID, batchReference,
-		&result, batchRows, thresholdMinor, groups, &order); err != nil {
+	screen := &operatorScreen{
+		ctx: ctx, tx: tx, actor: actor, requestID: requestID, batchReference: batchReference,
+		result: &result, thresholdMinor: thresholdMinor,
+		groups: map[string][]operatorCandidate{}, order: []string{},
+	}
+	if err := s.screenOperatorRows(screen, batchRows); err != nil {
 		return OperatorScreenResult{}, err
 	}
 	return result, nil
 }
 
-func (s *Service) screenOperatorRows(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID, batchReference string, result *OperatorScreenResult, batchRows []batchRow,
-	thresholdMinor int64, groups map[string][]operatorCandidate, order *[]string,
-) error {
+type operatorScreen struct {
+	ctx            context.Context
+	tx             pgx.Tx
+	actor          auth.Principal
+	requestID      string
+	batchReference string
+	result         *OperatorScreenResult
+	thresholdMinor int64
+	groups         map[string][]operatorCandidate
+	order          []string
+}
+
+func (s *Service) screenOperatorRows(sc *operatorScreen, batchRows []batchRow) error {
 	for _, row := range batchRows {
-		outcome, err := s.screenOperatorRow(ctx, tx, actor, requestID, batchReference,
-			result, row, &groups, order)
+		outcome, err := s.screenOperatorRow(sc.ctx, sc, row)
 		if err != nil {
 			return err
 		}
-		result.Rows = append(result.Rows, outcome)
+		sc.result.Rows = append(sc.result.Rows, outcome)
 	}
-	leads := buildOperatorLeads(batchReference, groups, *order, thresholdMinor)
+	leads := buildOperatorLeads(sc.batchReference, sc.groups, sc.order, sc.thresholdMinor)
 	s.sortOperatorLeads(leads)
-	if err := s.persistOperatorLeads(ctx, tx, actor, requestID, leads); err != nil {
+	if err := s.persistOperatorLeads(sc.ctx, sc.tx, sc.actor, sc.requestID, leads); err != nil {
 		return err
 	}
-	s.assignOperatorLeads(result, leads, thresholdMinor)
+	s.assignOperatorLeads(sc.result, leads, sc.thresholdMinor)
 	return nil
 }
 
@@ -226,42 +236,23 @@ func (s *Service) assignOperatorLeads(result *OperatorScreenResult, leads []Oper
 	}
 }
 
-func (s *Service) screenOperatorRow(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID, batchReference string, result *OperatorScreenResult, row batchRow,
-	groups *map[string][]operatorCandidate, order *[]string,
-) (OperatorScreenRow, error) {
+func (s *Service) screenOperatorRow(ctx context.Context, sc *operatorScreen, row batchRow) (OperatorScreenRow, error) {
 	issues := operatorIdentityIssues(row.RowInput, s.pack)
 	if len(issues) > 0 {
-		record, err := s.ensureOperatorQuarantine(ctx, tx, actor, requestID, batchReference, row, issues)
-		if err != nil {
-			return OperatorScreenRow{}, err
-		}
-		result.Quarantined++
-		return OperatorScreenRow{
-			Row: row.Row, Status: StatusQuarantined,
-			QuarantineReference: record.Reference, DraftReference: record.DraftReference,
-		}, nil
+		return s.quarantineScreenRow(ctx, sc, row, issues)
 	}
 	key, full, err := duplicate.NormalizeKey(subjectFromRow(row.RowInput), s.pack)
 	if err != nil || !full {
 		issues = append(issues, PreviewIssue{Field: FieldDocumentNumber, Reason: ReasonInvalidIdentifier,
 			Detail: "identifier does not satisfy the configured format and issuers"})
-		record, qErr := s.ensureOperatorQuarantine(ctx, tx, actor, requestID, batchReference, row, issues)
-		if qErr != nil {
-			return OperatorScreenRow{}, qErr
-		}
-		result.Quarantined++
-		return OperatorScreenRow{
-			Row: row.Row, Status: StatusQuarantined,
-			QuarantineReference: record.Reference, DraftReference: record.DraftReference,
-		}, nil
+		return s.quarantineScreenRow(ctx, sc, row, issues)
 	}
-	matched, err := operatorRegistered(ctx, tx, derefTrim(row.TIN), key)
+	matched, err := operatorRegistered(ctx, sc.tx, derefTrim(row.TIN), key)
 	if err != nil {
 		return OperatorScreenRow{}, err
 	}
 	if matched {
-		result.Matched++
+		sc.result.Matched++
 		return OperatorScreenRow{Row: row.Row, Status: StatusMatched}, nil
 	}
 	materiality, minor, err := s.parseOperatorWorth(row.RowInput)
@@ -277,13 +268,25 @@ func (s *Service) screenOperatorRow(ctx context.Context, tx pgx.Tx, actor auth.P
 		row: row, source: source, key: key, identity: identity,
 		materialty: minor, decimal: materiality,
 	}
-	if _, seen := (*groups)[identity]; !seen {
-		*order = append(*order, identity)
+	if _, seen := sc.groups[identity]; !seen {
+		sc.order = append(sc.order, identity)
 	}
-	(*groups)[identity] = append((*groups)[identity], candidate)
-	ref := leadReference(batchReference, identity)
+	sc.groups[identity] = append(sc.groups[identity], candidate)
+	ref := leadReference(sc.batchReference, identity)
 	return OperatorScreenRow{
 		Row: row.Row, Status: StatusLead, Materiality: &materiality, LeadReference: ref,
+	}, nil
+}
+
+func (s *Service) quarantineScreenRow(ctx context.Context, sc *operatorScreen, row batchRow, issues []PreviewIssue) (OperatorScreenRow, error) {
+	record, err := s.ensureOperatorQuarantine(ctx, sc.tx, sc.actor, sc.requestID, sc.batchReference, row, issues)
+	if err != nil {
+		return OperatorScreenRow{}, err
+	}
+	sc.result.Quarantined++
+	return OperatorScreenRow{
+		Row: row.Row, Status: StatusQuarantined,
+		QuarantineReference: record.Reference, DraftReference: record.DraftReference,
 	}, nil
 }
 
@@ -298,7 +301,9 @@ func (s *Service) ensureOperatorQuarantine(ctx context.Context, tx pgx.Tx, actor
 	if found {
 		return existing, nil
 	}
-	return s.persistQuarantineRow(ctx, tx, actor, requestID, reference, batchReference, row.Row, row, issues)
+	return s.persistQuarantineRow(ctx, tx, actor, quarantineInput{
+		requestID: requestID, reference: reference, source: batchReference, sourceRow: row.Row, row: row, issues: issues,
+	})
 }
 
 func operatorIdentityIssues(input RowInput, pack *countrypack.Pack) []PreviewIssue {
@@ -447,7 +452,7 @@ func (s *Service) defaultOperatorSource() string {
 	return defaultOperatorSource
 }
 
-func leadReference(_ string, identity string) string {
+func leadReference(_, identity string) string {
 	return "lead-" + shortHash(identity)
 }
 

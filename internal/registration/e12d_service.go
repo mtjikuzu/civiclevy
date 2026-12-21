@@ -30,8 +30,7 @@ func (s *Service) LegalReferralQueue(ctx context.Context, actor auth.Principal, 
 		if err != nil {
 			return err
 		}
-		if err := s.recordRead(ctx, tx, actor, string(actor.Office), requestID,
-			audit.PurposeReadSearch, refusalTargetLegalQueue, refusalTargetLegalQueue, "legal_queue_read"); err != nil {
+		if err := s.recordRead(ctx, tx, actor, auditReadInput{office: string(actor.Office), requestID: requestID, purpose: audit.PurposeReadSearch, targetKind: refusalTargetLegalQueue, target: refusalTargetLegalQueue, reason: "legal_queue_read"}); err != nil {
 			return err
 		}
 		out = items
@@ -50,8 +49,7 @@ func (s *Service) LegalReferralQueue(ctx context.Context, actor auth.Principal, 
 
 func (s *Service) recordLegalQueueDenied(ctx context.Context, actor auth.Principal, requestID string) error {
 	return s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		return s.recordReadDenied(ctx, tx, actor, refusalOffice(actor), requestID,
-			audit.PurposeReadSearch, refusalTargetLegalQueue, "forbidden")
+		return s.recordReadDenied(ctx, tx, actor, auditReadInput{office: refusalOffice(actor), requestID: requestID, purpose: audit.PurposeReadSearch, targetKind: refusalTargetLegalQueue, reason: refusalReasonForbidden})
 	})
 }
 
@@ -220,9 +218,7 @@ func (s *Service) moveToLegalHold(ctx context.Context, tx pgx.Tx, app Applicatio
 		changed = append([]string{fieldState}, changed...)
 	}
 	metadata := map[string]any{fieldLegalReferral: referral.Reference, "question": question}
-	return s.writeHistoryMetadata(ctx, tx, app.Reference, app.Revision,
-		ActionLegalReferralOpened, actor.ID, app.Office, app.State, nextState,
-		changed, question, purposeDecision, channelStaff, requestID, metadata)
+	return s.writeHistoryMetadata(ctx, tx, historyInput{target: app.Reference, revision: app.Revision, action: ActionLegalReferralOpened, actor: actor.ID, office: app.Office, previous: app.State, next: nextState, changed: changed, reason: question, purpose: purposeDecision, channel: channelStaff, requestID: requestID, metadata: metadata})
 }
 
 func (s *Service) notifyLegalReferral(ctx context.Context, tx pgx.Tx, referral LegalReferral,
@@ -250,8 +246,7 @@ func (s *Service) recordReferralRefusal(ctx context.Context, actor auth.Principa
 		return err
 	}
 	auditErr := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		return s.recordActionFailed(ctx, tx, actor, ref.office, requestID,
-			purposeDecision, ref.target, refusalReason(ref.cause))
+		return s.recordActionFailed(ctx, tx, actor, actionFailedInput{office: ref.office, requestID: requestID, purpose: purposeDecision, target: ref.target, reason: refusalReason(ref.cause)})
 	})
 	if auditErr != nil {
 		return auditErr
@@ -379,9 +374,7 @@ func (s *Service) recordOpinionHistory(ctx context.Context, tx pgx.Tx, actor aut
 		"opinion":             opinion,
 		"evidence_references": evidence,
 	}
-	return s.writeHistoryMetadata(ctx, tx, app.Reference, app.Revision,
-		ActionLegalOpinionRecorded, actor.ID, app.Office, app.State, app.State,
-		[]string{fieldLegalReferral, "legal_opinion"}, opinion, purposeDecision, channelStaff, requestID, metadata)
+	return s.writeHistoryMetadata(ctx, tx, historyInput{target: app.Reference, revision: app.Revision, action: ActionLegalOpinionRecorded, actor: actor.ID, office: app.Office, previous: app.State, next: app.State, changed: []string{fieldLegalReferral, "legal_opinion"}, reason: opinion, purpose: purposeDecision, channel: channelStaff, requestID: requestID, metadata: metadata})
 }
 
 func (s *Service) applyOpinionHolds(ctx context.Context, tx pgx.Tx, actor auth.Principal,
@@ -401,9 +394,7 @@ func (s *Service) applyOpinionHolds(ctx context.Context, tx pgx.Tx, actor auth.P
 	if nextState == app.State {
 		return nil
 	}
-	return s.writeHistory(ctx, tx, app.Reference, app.Revision, ActionSubmitted, actor.ID,
-		app.Office, app.State, nextState, []string{fieldState, fieldHolds},
-		"legal advice received", purposeDecision, channelStaff, requestID)
+	return s.writeHistory(ctx, tx, historyInput{target: app.Reference, revision: app.Revision, action: ActionSubmitted, actor: actor.ID, office: app.Office, previous: app.State, next: nextState, changed: []string{fieldState, fieldHolds}, reason: "legal advice received", purpose: purposeDecision, channel: channelStaff, requestID: requestID})
 }
 
 func (s *Service) notifySupervisor(ctx context.Context, tx pgx.Tx, referral LegalReferral,

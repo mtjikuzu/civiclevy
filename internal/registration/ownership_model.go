@@ -51,10 +51,13 @@ type OwnershipRequest struct {
 type OwnershipParty struct {
 	Role             string `json:"role"`
 	FullName         string `json:"full_name"`
+	Identifier       string `json:"identifier,omitempty"`
 	OwnershipPercent string `json:"ownership_percent,omitempty"`
 	VotingPercent    string `json:"voting_percent,omitempty"`
 	EffectiveControl bool   `json:"effective_control,omitempty"`
 	PEP              bool   `json:"pep,omitempty"`
+	EffectiveStart   string `json:"effective_start,omitempty"`
+	EffectiveEnd     string `json:"effective_end,omitempty"`
 }
 
 // OwnershipDeclaration is the metadata of one submitted declaration. Its party
@@ -142,16 +145,16 @@ func validateOwnershipHeader(req OwnershipRequest, issues *issueList) {
 		issues.add("/entity_kind", "unknown_code", "entity_kind must be entity or trust")
 	}
 	if len(req.Declarations) == 0 {
-		issues.add("/declarations", "missing", "at least one declaration is required")
+		issues.add(declarationsPointer, "missing", "at least one declaration is required")
 	}
 }
 
 func validateOwnershipTotals(ownership, voting int, issues *issueList) {
 	if ownership > ownershipPercentLimit*ownershipPercentScale {
-		issues.add("/declarations", "total_exceeds_limit", "direct ownership percentages total more than 100")
+		issues.add(declarationsPointer, "total_exceeds_limit", "direct ownership percentages total more than 100")
 	}
 	if voting > ownershipPercentLimit*ownershipPercentScale {
-		issues.add("/declarations", "total_exceeds_limit", "voting percentages total more than 100")
+		issues.add(declarationsPointer, "total_exceeds_limit", "voting percentages total more than 100")
 	}
 }
 
@@ -162,7 +165,27 @@ func validateOwnershipParty(p *OwnershipParty, index int, entityKind string, see
 	ownership := validatedHundredths(p.OwnershipPercent)
 	validateOwnershipPercentPointer(p.OwnershipPercent, base+"/ownership_percent", issues)
 	validateOwnershipPercentPointer(p.VotingPercent, base+"/voting_percent", issues)
+	validateOwnershipStakeDates(p, base, issues)
 	return ownership
+}
+
+func validateOwnershipStakeDates(p *OwnershipParty, base string, issues *issueList) {
+	p.EffectiveStart = strings.TrimSpace(p.EffectiveStart)
+	p.EffectiveEnd = strings.TrimSpace(p.EffectiveEnd)
+	p.Identifier = strings.TrimSpace(p.Identifier)
+	if p.Identifier != "" && (len(p.Identifier) > 40 || strings.ContainsAny(p.Identifier, "\t\r\n")) {
+		issues.add(base+"/identifier", "invalid_format", "identifier must be at most 40 characters")
+	}
+	if p.EffectiveStart != "" && !validDay(p.EffectiveStart) {
+		issues.add(base+"/effective_start", "invalid_date", "must be a valid date in YYYY-MM-DD format")
+	}
+	if p.EffectiveEnd != "" && !validDay(p.EffectiveEnd) {
+		issues.add(base+"/effective_end", "invalid_date", "must be a valid date in YYYY-MM-DD format")
+		return
+	}
+	if p.EffectiveEnd != "" && p.EffectiveStart != "" && p.EffectiveEnd <= p.EffectiveStart {
+		issues.add(base+"/effective_end", "invalid_date", "must be after effective_start")
+	}
 }
 
 func validateOwnershipRole(p *OwnershipParty, base, entityKind string, issues *issueList) {
@@ -178,16 +201,16 @@ func validateOwnershipRole(p *OwnershipParty, base, entityKind string, issues *i
 func validateOwnershipName(p *OwnershipParty, base string, seen map[string]bool, issues *issueList) {
 	name := strings.TrimSpace(p.FullName)
 	if name == "" {
-		issues.add(base+"/full_name", "missing", "full_name is required")
+		issues.add(base+fullNamePointer, "missing", "full_name is required")
 		return
 	}
 	if len(name) > 160 {
-		issues.add(base+"/full_name", "too_long", "full_name must be at most 160 characters")
+		issues.add(base+fullNamePointer, "too_long", "full_name must be at most 160 characters")
 		return
 	}
 	key := strings.ToLower(name)
 	if seen[key] {
-		issues.add(base+"/full_name", "duplicate", "the person is declared more than once")
+		issues.add(base+fullNamePointer, "duplicate", "the person is declared more than once")
 		return
 	}
 	seen[key] = true

@@ -229,8 +229,7 @@ func TestE5fReservationConflictThroughHTTPPaths(t *testing.T) {
 			CreatedAt: fixedInstant, UpdatedAt: fixedInstant,
 		}
 		err := s.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
-			return s.svc.insertTypeStatusProposal(ctx, tx, e4bMaker, "req-e5f-dup", data, dup,
-				TypeStatusProposalSuspended, TaxpayerStatusRequest{}, nil, fixedInstant, today)
+			return s.svc.insertTypeStatusProposal(ctx, tx, typeStatusProposalInsert{actor: e4bMaker, requestID: "req-e5f-dup", data: data, statusReq: dup, proposed: TypeStatusProposalSuspended, closingCase: TaxpayerStatusRequest{}, closingPlan: nil, now: fixedInstant, today: today})
 		})
 		if !errors.Is(err, domain.ErrConflict) {
 			t.Fatalf("insertTypeStatusProposal duplicate = %v, want conflict", err)
@@ -241,8 +240,7 @@ func TestE5fReservationConflictThroughHTTPPaths(t *testing.T) {
 			if _, err := tx.Exec(ctx, `ALTER TABLE type_registration_status_request RENAME TO trsr_e5f_gone`); err != nil {
 				return err
 			}
-			return s.svc.insertTypeStatusProposal(ctx, tx, e4bMaker, "req-e5f-missing", data, missing,
-				TypeStatusProposalSuspended, TaxpayerStatusRequest{}, nil, fixedInstant, today)
+			return s.svc.insertTypeStatusProposal(ctx, tx, typeStatusProposalInsert{actor: e4bMaker, requestID: "req-e5f-missing", data: data, statusReq: missing, proposed: TypeStatusProposalSuspended, closingCase: TaxpayerStatusRequest{}, closingPlan: nil, now: fixedInstant, today: today})
 		})
 		if err == nil || errors.Is(err, domain.ErrConflict) {
 			t.Fatalf("insertTypeStatusProposal missing table = %v, want storage error", err)
@@ -281,8 +279,10 @@ func TestE5fParentStatusInsertProposalBranches(t *testing.T) {
 	}
 
 	err := s.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
-		return s.svc.insertParentProposal(ctx, tx, data, TaxpayerStatusDeregistered, statusReq, nil,
-			domain.PrincipalID("principal-maker-a"), fixedInstant, today)
+		return s.svc.insertParentProposal(ctx, tx, parentProposalInsert{
+			data: data, proposed: TaxpayerStatusDeregistered, statusReq: statusReq,
+			actor: domain.PrincipalID("principal-maker-a"), now: fixedInstant, today: today,
+		})
 	})
 	if !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("insertParentProposal duplicate = %v, want conflict", err)
@@ -295,8 +295,10 @@ func TestE5fParentStatusInsertProposalBranches(t *testing.T) {
 		if _, err := tx.Exec(ctx, `ALTER TABLE taxpayer_status_request RENAME TO tsr_e5f_gone`); err != nil {
 			return err
 		}
-		return s.svc.insertParentProposal(ctx, tx, data, TaxpayerStatusSuspended, missing, nil,
-			domain.PrincipalID("principal-maker-a"), fixedInstant, today)
+		return s.svc.insertParentProposal(ctx, tx, parentProposalInsert{
+			data: data, proposed: TaxpayerStatusSuspended, statusReq: missing,
+			actor: domain.PrincipalID("principal-maker-a"), now: fixedInstant, today: today,
+		})
 	})
 	if err == nil || errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("insertParentProposal missing table = %v, want storage error", err)
@@ -305,120 +307,131 @@ func TestE5fParentStatusInsertProposalBranches(t *testing.T) {
 
 func TestE5fReleaseReservationFailureBranches(t *testing.T) {
 	t.Parallel()
-	t.Run("type_registration_approve_and_reject", func(t *testing.T) {
+	t.Run("type_registration_approve_and_reject", e5fTestTypeRegistrationApproveRejectReleaseFailure)
+	t.Run("document_replacement_reject_and_approve", e5fTestDocumentReplacementReleaseFailure)
+	t.Run("taxpayer_status_reject_withdraw_approve", e5fTestTaxpayerStatusReleaseFailures)
+	t.Run("type_closure_approve_and_withdraw", e5fTestTypeClosureReleaseFailures)
+}
+
+func e5fTestTypeRegistrationApproveRejectReleaseFailure(t *testing.T) {
+	t.Parallel()
+	for _, action := range []string{"approve", "reject"} {
+		t.Run(action, func(t *testing.T) {
+			t.Parallel()
+			s := newTestServer(t)
+			app := approveBusiness(t, s, "000000966", "Sage", "Stone", "500000.00", []any{})
+			tin := app.Taxpayer.TIN
+			today := fixedInstant.Format("2006-01-02")
+			batch := createLaterTypeBatch(t, s, tokenOwner, tin, map[string]any{"type": "vat", "requested_start": today})
+			ref := batch.Registrations[0].Reference
+			cleanup := failRelation(t, s, "e5f_fail_release_reservation", "registration_reservation", "DELETE")
+			defer cleanup()
+			rec := s.request(t, tokenCheckerA, http.MethodPost, typeActionPath(tin, ref, action),
+				actionBody(t, 1, "e5f release failure"), "")
+			assertStatus(t, rec, http.StatusInternalServerError)
+		})
+	}
+}
+
+func e5fTestDocumentReplacementReleaseFailure(t *testing.T) {
+	t.Parallel()
+	for _, action := range []string{"reject", "approve"} {
+		t.Run(action, func(t *testing.T) {
+			t.Parallel()
+			s := newTestServer(t)
+			approved := approveIndividual(t, s)
+			body := documentReplacementProposal(t, StatutoryEventCivilRegistryCorrection, []string{"CORRECTION123"},
+				documentCandidate("card", "HOME", "000000002"), "correction")
+			propose := s.request(t, tokenMakerA, http.MethodPost, documentReplacementsPath(approved.Taxpayer.TIN), body, "")
+			assertStatus(t, propose, http.StatusOK)
+			request := decodeDocumentReplacementRequest(t, propose)
+			cleanup := failRelation(t, s, "e5f_fail_release_reservation", "registration_reservation", "DELETE")
+			defer cleanup()
+			rec := s.request(t, tokenCheckerA, http.MethodPost,
+				documentReplacementDecisionPath(approved.Taxpayer.TIN, request.Reference, action),
+				actionBody(t, 1, "e5f release failure"), "")
+			assertStatus(t, rec, http.StatusInternalServerError)
+		})
+	}
+}
+
+func e5fTestTaxpayerStatusReleaseFailures(t *testing.T) {
+	t.Parallel()
+	t.Run("reject", func(t *testing.T) {
 		t.Parallel()
-		for _, action := range []string{"approve", "reject"} {
-			t.Run(action, func(t *testing.T) {
-				t.Parallel()
-				s := newTestServer(t)
-				app := approveBusiness(t, s, "000000966", "Sage", "Stone", "500000.00", []any{})
-				tin := app.Taxpayer.TIN
-				today := fixedInstant.Format("2006-01-02")
-				batch := createLaterTypeBatch(t, s, tokenOwner, tin, map[string]any{"type": "vat", "requested_start": today})
-				ref := batch.Registrations[0].Reference
-				cleanup := failRelation(t, s, "e5f_fail_release_reservation", "registration_reservation", "DELETE")
-				defer cleanup()
-				var rec = s.request(t, tokenCheckerA, http.MethodPost, typeActionPath(tin, ref, action),
-					actionBody(t, 1, "e5f release failure"), "")
-				assertStatus(t, rec, http.StatusInternalServerError)
-			})
+		fx := newE4bFixture(t, "000000967", "Tara", "Tide")
+		statusReq := e4bProposeDeregistration(t, fx, "CESS-E5F-R")
+		cleanup := failRelation(t, fx.s, "e5f_fail_release_reservation", "registration_reservation", "DELETE")
+		defer cleanup()
+		if _, err := fx.s.svc.RejectTaxpayerStatus(t.Context(), e4bChecker, "req-e5f-reject",
+			fx.app.Taxpayer.TIN, statusReq.Reference,
+			TypeStatusDecisionRequest{Revision: stringInt(1), Reason: stringPtr("insufficient")}); err == nil {
+			t.Fatal("reject with failing reservation release = nil, want error")
 		}
 	})
-
-	t.Run("document_replacement_reject_and_approve", func(t *testing.T) {
+	t.Run("withdraw", func(t *testing.T) {
 		t.Parallel()
-		for _, action := range []string{"reject", "approve"} {
-			t.Run(action, func(t *testing.T) {
-				t.Parallel()
-				s := newTestServer(t)
-				approved := approveIndividual(t, s)
-				body := documentReplacementProposal(t, StatutoryEventCivilRegistryCorrection, []string{"CORRECTION123"},
-					documentCandidate("card", "HOME", "000000002"), "correction")
-				propose := s.request(t, tokenMakerA, http.MethodPost, documentReplacementsPath(approved.Taxpayer.TIN), body, "")
-				assertStatus(t, propose, http.StatusOK)
-				request := decodeDocumentReplacementRequest(t, propose)
-				cleanup := failRelation(t, s, "e5f_fail_release_reservation", "registration_reservation", "DELETE")
-				defer cleanup()
-				rec := s.request(t, tokenCheckerA, http.MethodPost,
-					documentReplacementDecisionPath(approved.Taxpayer.TIN, request.Reference, action),
-					actionBody(t, 1, "e5f release failure"), "")
-				assertStatus(t, rec, http.StatusInternalServerError)
-			})
+		fx := newE4bFixture(t, "000000968", "Uma", "Umber")
+		statusReq := e4bProposeDeregistration(t, fx, "CESS-E5F-W")
+		cleanup := failRelation(t, fx.s, "e5f_fail_release_reservation", "registration_reservation", "DELETE")
+		defer cleanup()
+		if _, err := fx.s.svc.WithdrawTaxpayerStatus(t.Context(), e4bMaker, "req-e5f-withdraw",
+			fx.app.Taxpayer.TIN, statusReq.Reference,
+			TypeStatusDecisionRequest{Revision: stringInt(1), Reason: stringPtr("withdrawn")}); err == nil {
+			t.Fatal("withdraw with failing reservation release = nil, want error")
 		}
 	})
-
-	t.Run("taxpayer_status_reject_withdraw_approve", func(t *testing.T) {
+	t.Run("approve", func(t *testing.T) {
 		t.Parallel()
-		t.Run("reject", func(t *testing.T) {
-			t.Parallel()
-			fx := newE4bFixture(t, "000000967", "Tara", "Tide")
-			statusReq := e4bProposeDeregistration(t, fx, "CESS-E5F-R")
-			cleanup := failRelation(t, fx.s, "e5f_fail_release_reservation", "registration_reservation", "DELETE")
-			defer cleanup()
-			if _, err := fx.s.svc.RejectTaxpayerStatus(t.Context(), e4bChecker, "req-e5f-reject",
-				fx.app.Taxpayer.TIN, statusReq.Reference,
-				TypeStatusDecisionRequest{Revision: stringInt(1), Reason: stringPtr("insufficient")}); err == nil {
-				t.Fatal("reject with failing reservation release = nil, want error")
-			}
-		})
-		t.Run("withdraw", func(t *testing.T) {
-			t.Parallel()
-			fx := newE4bFixture(t, "000000968", "Uma", "Umber")
-			statusReq := e4bProposeDeregistration(t, fx, "CESS-E5F-W")
-			cleanup := failRelation(t, fx.s, "e5f_fail_release_reservation", "registration_reservation", "DELETE")
-			defer cleanup()
-			if _, err := fx.s.svc.WithdrawTaxpayerStatus(t.Context(), e4bMaker, "req-e5f-withdraw",
-				fx.app.Taxpayer.TIN, statusReq.Reference,
-				TypeStatusDecisionRequest{Revision: stringInt(1), Reason: stringPtr("withdrawn")}); err == nil {
-				t.Fatal("withdraw with failing reservation release = nil, want error")
-			}
-		})
-		t.Run("approve", func(t *testing.T) {
-			t.Parallel()
-			fx := newE4cFixture(t, "000000969", "Vera", "Vale")
-			e4dSeedCredentials(t, fx, fx.app.TaxpayerRef)
-			statusReq := e4cProposeDeregistration(t, fx, "CESS-E5F-A")
-			cleanup := failRelation(t, fx.s, "e5f_fail_release_reservation", "registration_reservation", "DELETE")
-			defer cleanup()
-			if _, err := fx.s.svc.ApproveTaxpayerStatus(t.Context(), e4bChecker, "req-e5f-approve",
-				fx.app.Taxpayer.TIN, statusReq.Reference,
-				TypeStatusDecisionRequest{Revision: stringInt(1), Reason: stringPtr("approved")}); err == nil {
-				t.Fatal("approve with failing reservation release = nil, want error")
-			}
-		})
-	})
-
-	t.Run("type_closure_approve_and_withdraw", func(t *testing.T) {
-		t.Parallel()
-		for _, action := range []string{"approve", "withdraw"} {
-			t.Run(action, func(t *testing.T) {
-				t.Parallel()
-				fx := tirionE4fNewFixture(t, "000000970", "Wren", "West", "500000.00",
-					map[string]any{"type": "vat"}, map[string]any{"type": "income_tax"})
-				vat := fx.active["vat"]
-				statusReq := tirionE4fProposeClose(t, fx,
-					typeStatusRequestsPath(fx.app.Taxpayer.TIN, vat.Reference),
-					"CESS-E5F-C", documentaryClosureVerification("CESS-E5F-C", "2026-06-18"))
-				cleanup := failRelation(t, fx.s, "e5f_fail_release_reservation", "registration_reservation", "DELETE")
-				defer cleanup()
-				if action == "approve" {
-					_, err := fx.s.svc.ApproveTypeStatus(t.Context(), e4bChecker, "req-e5f-tc-approve",
-						fx.app.Taxpayer.TIN, vat.Reference, statusReq.Reference,
-						TypeStatusDecisionRequest{Revision: stringInt(1), Reason: stringPtr("verified")})
-					if err == nil {
-						t.Fatal("type closure approve with failing release = nil, want error")
-					}
-				} else {
-					_, err := fx.s.svc.WithdrawTaxpayerStatus(t.Context(), e4bMaker, "req-e5f-tc-withdraw",
-						fx.app.Taxpayer.TIN, statusReq.Reference,
-						TypeStatusDecisionRequest{Revision: stringInt(1), Reason: stringPtr("withdrawn")})
-					if err == nil {
-						t.Fatal("type closure withdraw with failing release = nil, want error")
-					}
-				}
-			})
+		fx := newE4cFixture(t, "000000969", "Vera", "Vale")
+		e4dSeedCredentials(t, fx, fx.app.TaxpayerRef)
+		statusReq := e4cProposeDeregistration(t, fx, "CESS-E5F-A")
+		cleanup := failRelation(t, fx.s, "e5f_fail_release_reservation", "registration_reservation", "DELETE")
+		defer cleanup()
+		if _, err := fx.s.svc.ApproveTaxpayerStatus(t.Context(), e4bChecker, "req-e5f-approve",
+			fx.app.Taxpayer.TIN, statusReq.Reference,
+			TypeStatusDecisionRequest{Revision: stringInt(1), Reason: stringPtr("approved")}); err == nil {
+			t.Fatal("approve with failing reservation release = nil, want error")
 		}
 	})
+}
+
+func e5fTestTypeClosureReleaseFailures(t *testing.T) {
+	t.Parallel()
+	for _, action := range []string{"approve", "withdraw"} {
+		t.Run(action, func(t *testing.T) {
+			t.Parallel()
+			fx := tirionE4fNewFixture(t, "000000970", "Wren", "West", "500000.00",
+				map[string]any{"type": "vat"}, map[string]any{"type": "income_tax"})
+			vat := fx.active["vat"]
+			statusReq := tirionE4fProposeClose(t, fx,
+				typeStatusRequestsPath(fx.app.Taxpayer.TIN, vat.Reference),
+				"CESS-E5F-C", documentaryClosureVerification("CESS-E5F-C", "2026-06-18"))
+			cleanup := failRelation(t, fx.s, "e5f_fail_release_reservation", "registration_reservation", "DELETE")
+			defer cleanup()
+			e5fAssertTypeClosureReleaseFails(t, fx, vat, statusReq, action)
+		})
+	}
+}
+
+func e5fAssertTypeClosureReleaseFails(t *testing.T, fx *tirionE4fFixture, vat TypeRegistration,
+	statusReq TypeStatusRequest, action string) {
+	t.Helper()
+	if action == "approve" {
+		_, err := fx.s.svc.ApproveTypeStatus(t.Context(), e4bChecker, "req-e5f-tc-approve",
+			fx.app.Taxpayer.TIN, vat.Reference, statusReq.Reference,
+			TypeStatusDecisionRequest{Revision: stringInt(1), Reason: stringPtr("verified")})
+		if err == nil {
+			t.Fatal("type closure approve with failing release = nil, want error")
+		}
+		return
+	}
+	_, err := fx.s.svc.WithdrawTaxpayerStatus(t.Context(), e4bMaker, "req-e5f-tc-withdraw",
+		fx.app.Taxpayer.TIN, statusReq.Reference,
+		TypeStatusDecisionRequest{Revision: stringInt(1), Reason: stringPtr("withdrawn")})
+	if err == nil {
+		t.Fatal("type closure withdraw with failing release = nil, want error")
+	}
 }
 
 func TestE5fSubmissionReleaseAndEmergencyPinFailures(t *testing.T) {
@@ -477,123 +490,137 @@ func TestE5fSubmissionReleaseAndEmergencyPinFailures(t *testing.T) {
 
 func TestE5fSuspensionReservationBranches(t *testing.T) {
 	t.Parallel()
-	t.Run("open_case_reserve_conflict_and_storage_failure", func(t *testing.T) {
-		t.Parallel()
-		t.Run("conflict", func(t *testing.T) {
-			t.Parallel()
-			fx := newE3bFixture(t, "000000975", "Xena", "Xenon")
-			e5fInsertReservation(t, fx.s, fx.app.TaxpayerRef, "", ReservationHolderMaintenance, "app-e5f-open")
-			_, err := fx.s.svc.OpenSuspensionCase(t.Context(), e3bSupervisor, "req-e5f-susp-conflict",
-				fx.app.Taxpayer.TIN, fx.vat.Reference, SuspensionCaseRequest{Reason: e3bStringPtr("conflict")})
-			if !errors.Is(err, ErrReservationConflict) {
-				t.Fatalf("OpenSuspensionCase with conflicting reservation = %v, want reservation conflict", err)
-			}
-		})
-		t.Run("storage_failure", func(t *testing.T) {
-			t.Parallel()
-			fx := newE3bFixture(t, "000000976", "Yuri", "Yale")
-			cleanup := failRelation(t, fx.s, "e5f_fail_reservation_insert", "registration_reservation", "INSERT")
-			defer cleanup()
-			if _, err := fx.s.svc.OpenSuspensionCase(t.Context(), e3bSupervisor, "req-e5f-susp-store",
-				fx.app.Taxpayer.TIN, fx.vat.Reference, SuspensionCaseRequest{Reason: e3bStringPtr("storage")}); err == nil {
-				t.Fatal("OpenSuspensionCase with failing reservation insert = nil, want error")
-			}
-		})
-	})
+	t.Run("open_case_reserve_conflict_and_storage_failure", e5fTestOpenCaseReservationBranches)
+	t.Run("type_status_suspension_clearance_reserve_conflict", e5fTestTypeStatusSuspensionReservationConflict)
+	t.Run("authorize_unknown_registration_and_storage_failure", e5fTestAuthorizeRegistrationReservationBranches)
+	t.Run("execute_and_close_release_failure", e5fTestExecuteCloseReleaseFailures)
+	t.Run("expiry_flag_and_release_failure", e5fTestExpiryFlagAndReleaseFailures)
+}
 
-	t.Run("type_status_suspension_clearance_reserve_conflict", func(t *testing.T) {
+func e5fTestOpenCaseReservationBranches(t *testing.T) {
+	t.Parallel()
+	t.Run("conflict", func(t *testing.T) {
 		t.Parallel()
-		fx := newE3bFixture(t, "000000977", "Zara", "Zion")
+		fx := newE3bFixture(t, "000000975", "Xena", "Xenon")
 		e5fInsertReservation(t, fx.s, fx.app.TaxpayerRef, "", ReservationHolderMaintenance, "app-e5f-open")
-		proposeRec := fx.s.request(t, tokenMakerA, http.MethodPost,
-			typeStatusRequestsPath(fx.app.Taxpayer.TIN, fx.vat.Reference),
-			proposeStatusBody(t, 1, TypeStatusProposalSuspended, "grounds recorded", nil), "")
-		assertStatus(t, proposeRec, http.StatusOK)
-		statusReq := decodeTypeStatusRequest(t, proposeRec)
-		rec := fx.s.request(t, tokenCheckerA, http.MethodPost,
-			typeStatusDecisionPath(fx.app.Taxpayer.TIN, fx.vat.Reference, statusReq.Reference, "approve"),
-			actionBody(t, 1, "verified"), "")
-		assertStatus(t, rec, http.StatusConflict)
-	})
-
-	t.Run("authorize_unknown_registration_and_storage_failure", func(t *testing.T) {
-		t.Parallel()
-		fx := newE3bFixture(t, "000000978", "Abel", "Ash")
-		if err := fx.s.svc.AuthorizeTaxTypeOperation(t.Context(), "typereg-missing-e5f", TaxTypeOperationMaintenance); err != nil {
-			t.Fatalf("AuthorizeTaxTypeOperation unknown registration = %v, want nil", err)
+		_, err := fx.s.svc.OpenSuspensionCase(t.Context(), e3bSupervisor, "req-e5f-susp-conflict",
+			fx.app.Taxpayer.TIN, fx.vat.Reference, SuspensionCaseRequest{Reason: e3bStringPtr("conflict")})
+		if !errors.Is(err, ErrReservationConflict) {
+			t.Fatalf("OpenSuspensionCase with conflicting reservation = %v, want reservation conflict", err)
 		}
-		execR7bSQL(t, fx.s, `ALTER TABLE registration_reservation RENAME TO registration_reservation_e5f_gone`)
-		if err := fx.s.svc.AuthorizeTaxTypeOperation(t.Context(), fx.vat.Reference, TaxTypeOperationMaintenance); err == nil {
-			t.Fatal("AuthorizeTaxTypeOperation with missing reservation table = nil, want error")
+	})
+	t.Run("storage_failure", func(t *testing.T) {
+		t.Parallel()
+		fx := newE3bFixture(t, "000000976", "Yuri", "Yale")
+		cleanup := failRelation(t, fx.s, "e5f_fail_reservation_insert", "registration_reservation", "INSERT")
+		defer cleanup()
+		if _, err := fx.s.svc.OpenSuspensionCase(t.Context(), e3bSupervisor, "req-e5f-susp-store",
+			fx.app.Taxpayer.TIN, fx.vat.Reference, SuspensionCaseRequest{Reason: e3bStringPtr("storage")}); err == nil {
+			t.Fatal("OpenSuspensionCase with failing reservation insert = nil, want error")
 		}
-		execR7bSQL(t, fx.s, `ALTER TABLE registration_reservation_e5f_gone RENAME TO registration_reservation`)
 	})
+}
 
-	t.Run("execute_and_close_release_failure", func(t *testing.T) {
-		t.Parallel()
-		t.Run("execute", func(t *testing.T) {
-			t.Parallel()
-			fx := newE3bFixture(t, "000000979", "Bryn", "Birch")
-			c, err := fx.s.svc.OpenSuspensionCase(t.Context(), e3bSupervisor, "req-e5f-susp-exec",
-				fx.app.Taxpayer.TIN, fx.vat.Reference, SuspensionCaseRequest{Reason: e3bStringPtr("execute")})
-			if err != nil {
-				t.Fatalf("open suspension case: %v", err)
-			}
-			if _, err := fx.s.svc.EvaluateSuspensionCaseChecks(t.Context(), e3bFinalChecker, "req-e5f-eval", c.Reference); err != nil {
-				t.Fatalf("evaluate suspension checks: %v", err)
-			}
-			cleanup := failRelation(t, fx.s, "e5f_fail_release_reservation", "registration_reservation", "DELETE")
-			defer cleanup()
-			if _, err := fx.s.svc.ApproveSuspensionCase(t.Context(), e3bFinalChecker, "req-e5f-approve",
-				c.Reference, SuspensionCaseDecisionRequest{}); err == nil {
-				t.Fatal("ApproveSuspensionCase with failing release = nil, want error")
-			}
-		})
-		t.Run("close", func(t *testing.T) {
-			t.Parallel()
-			fx := newE3bFixture(t, "000000980", "Cora", "Cypress")
-			c, err := fx.s.svc.OpenSuspensionCase(t.Context(), e3bSupervisor, "req-e5f-susp-close",
-				fx.app.Taxpayer.TIN, fx.vat.Reference, SuspensionCaseRequest{Reason: e3bStringPtr("close")})
-			if err != nil {
-				t.Fatalf("open suspension case: %v", err)
-			}
-			cleanup := failRelation(t, fx.s, "e5f_fail_release_reservation", "registration_reservation", "DELETE")
-			defer cleanup()
-			if _, err := fx.s.svc.RejectSuspensionCase(t.Context(), e3bFinalChecker, "req-e5f-reject",
-				c.Reference, SuspensionCaseDecisionRequest{Reason: e3bStringPtr("reject")}); err == nil {
-				t.Fatal("RejectSuspensionCase with failing release = nil, want error")
-			}
-		})
-	})
+func e5fTestTypeStatusSuspensionReservationConflict(t *testing.T) {
+	t.Parallel()
+	fx := newE3bFixture(t, "000000977", "Zara", "Zion")
+	e5fInsertReservation(t, fx.s, fx.app.TaxpayerRef, "", ReservationHolderMaintenance, "app-e5f-open")
+	proposeRec := fx.s.request(t, tokenMakerA, http.MethodPost,
+		typeStatusRequestsPath(fx.app.Taxpayer.TIN, fx.vat.Reference),
+		proposeStatusBody(t, 1, TypeStatusProposalSuspended, "grounds recorded", nil), "")
+	assertStatus(t, proposeRec, http.StatusOK)
+	statusReq := decodeTypeStatusRequest(t, proposeRec)
+	rec := fx.s.request(t, tokenCheckerA, http.MethodPost,
+		typeStatusDecisionPath(fx.app.Taxpayer.TIN, fx.vat.Reference, statusReq.Reference, "approve"),
+		actionBody(t, 1, "verified"), "")
+	assertStatus(t, rec, http.StatusConflict)
+}
 
-	t.Run("expiry_flag_and_release_failure", func(t *testing.T) {
-		t.Parallel()
-		t.Run("flag", func(t *testing.T) {
-			t.Parallel()
-			fx := newE3bFixture(t, "000000981", "Dax", "Dune")
-			clk := useMutableClock(t, fx.s)
-			e3cApprovedLeave(t, fx, SuspensionReasonStudyLeave, e3cDay(60))
-			clk.Set(fixedInstant.AddDate(0, 0, 60))
-			cleanup := failRelation(t, fx.s, "e5f_fail_suspension_flag", "suspension_case", "UPDATE")
-			defer cleanup()
-			if _, err := fx.s.svc.RunDailyWork(t.Context(), ScheduledServicePrincipal(), "req-e5f-expiry-flag"); err == nil {
-				t.Fatal("daily expiry with failing flag update = nil, want error")
-			}
-		})
-		t.Run("release", func(t *testing.T) {
-			t.Parallel()
-			fx := newE3bFixture(t, "000000982", "Elin", "Elm")
-			clk := useMutableClock(t, fx.s)
-			c := e3cApprovedLeave(t, fx, SuspensionReasonStudyLeave, e3cDay(60))
-			e5fInsertReservation(t, fx.s, fx.app.TaxpayerRef, c.Registration, ReservationHolderSuspension, c.Reference)
-			clk.Set(fixedInstant.AddDate(0, 0, 60))
-			cleanup := failRelation(t, fx.s, "e5f_fail_release_reservation", "registration_reservation", "DELETE")
-			defer cleanup()
-			if _, err := fx.s.svc.RunDailyWork(t.Context(), ScheduledServicePrincipal(), "req-e5f-expiry-release"); err == nil {
-				t.Fatal("daily expiry with failing reservation release = nil, want error")
-			}
-		})
-	})
+func e5fTestAuthorizeRegistrationReservationBranches(t *testing.T) {
+	t.Parallel()
+	fx := newE3bFixture(t, "000000978", "Abel", "Ash")
+	if err := fx.s.svc.AuthorizeTaxTypeOperation(t.Context(), "typereg-missing-e5f", TaxTypeOperationMaintenance); err != nil {
+		t.Fatalf("AuthorizeTaxTypeOperation unknown registration = %v, want nil", err)
+	}
+	execR7bSQL(t, fx.s, `ALTER TABLE registration_reservation RENAME TO registration_reservation_e5f_gone`)
+	if err := fx.s.svc.AuthorizeTaxTypeOperation(t.Context(), fx.vat.Reference, TaxTypeOperationMaintenance); err == nil {
+		t.Fatal("AuthorizeTaxTypeOperation with missing reservation table = nil, want error")
+	}
+	execR7bSQL(t, fx.s, `ALTER TABLE registration_reservation_e5f_gone RENAME TO registration_reservation`)
+}
+
+func e5fTestExecuteCloseReleaseFailures(t *testing.T) {
+	t.Parallel()
+	t.Run("execute", e5fTestExecuteReleaseFailure)
+	t.Run("close", e5fTestCloseReleaseFailure)
+}
+
+func e5fTestExecuteReleaseFailure(t *testing.T) {
+	t.Parallel()
+	fx := newE3bFixture(t, "000000979", "Bryn", "Birch")
+	c, err := fx.s.svc.OpenSuspensionCase(t.Context(), e3bSupervisor, "req-e5f-susp-exec",
+		fx.app.Taxpayer.TIN, fx.vat.Reference, SuspensionCaseRequest{Reason: e3bStringPtr("execute")})
+	if err != nil {
+		t.Fatalf("open suspension case: %v", err)
+	}
+	if _, err := fx.s.svc.EvaluateSuspensionCaseChecks(t.Context(), e3bFinalChecker, "req-e5f-eval", c.Reference); err != nil {
+		t.Fatalf("evaluate suspension checks: %v", err)
+	}
+	cleanup := failRelation(t, fx.s, "e5f_fail_release_reservation", "registration_reservation", "DELETE")
+	defer cleanup()
+	if _, err := fx.s.svc.ApproveSuspensionCase(t.Context(), e3bFinalChecker, "req-e5f-approve",
+		c.Reference, SuspensionCaseDecisionRequest{}); err == nil {
+		t.Fatal("ApproveSuspensionCase with failing release = nil, want error")
+	}
+}
+
+func e5fTestCloseReleaseFailure(t *testing.T) {
+	t.Parallel()
+	fx := newE3bFixture(t, "000000980", "Cora", "Cypress")
+	c, err := fx.s.svc.OpenSuspensionCase(t.Context(), e3bSupervisor, "req-e5f-susp-close",
+		fx.app.Taxpayer.TIN, fx.vat.Reference, SuspensionCaseRequest{Reason: e3bStringPtr("close")})
+	if err != nil {
+		t.Fatalf("open suspension case: %v", err)
+	}
+	cleanup := failRelation(t, fx.s, "e5f_fail_release_reservation", "registration_reservation", "DELETE")
+	defer cleanup()
+	if _, err := fx.s.svc.RejectSuspensionCase(t.Context(), e3bFinalChecker, "req-e5f-reject",
+		c.Reference, SuspensionCaseDecisionRequest{Reason: e3bStringPtr("reject")}); err == nil {
+		t.Fatal("RejectSuspensionCase with failing release = nil, want error")
+	}
+}
+
+func e5fTestExpiryFlagAndReleaseFailures(t *testing.T) {
+	t.Parallel()
+	t.Run("flag", e5fTestExpiryFlagFailure)
+	t.Run("release", e5fTestExpiryReleaseFailure)
+}
+
+func e5fTestExpiryFlagFailure(t *testing.T) {
+	t.Parallel()
+	fx := newE3bFixture(t, "000000981", "Dax", "Dune")
+	clk := useMutableClock(t, fx.s)
+	e3cApprovedLeave(t, fx, SuspensionReasonStudyLeave, e3cDay(60))
+	clk.Set(fixedInstant.AddDate(0, 0, 60))
+	cleanup := failRelation(t, fx.s, "e5f_fail_suspension_flag", "suspension_case", "UPDATE")
+	defer cleanup()
+	if _, err := fx.s.svc.RunDailyWork(t.Context(), ScheduledServicePrincipal(), "req-e5f-expiry-flag"); err == nil {
+		t.Fatal("daily expiry with failing flag update = nil, want error")
+	}
+}
+
+func e5fTestExpiryReleaseFailure(t *testing.T) {
+	t.Parallel()
+	fx := newE3bFixture(t, "000000982", "Elin", "Elm")
+	clk := useMutableClock(t, fx.s)
+	c := e3cApprovedLeave(t, fx, SuspensionReasonStudyLeave, e3cDay(60))
+	e5fInsertReservation(t, fx.s, fx.app.TaxpayerRef, c.Registration, ReservationHolderSuspension, c.Reference)
+	clk.Set(fixedInstant.AddDate(0, 0, 60))
+	cleanup := failRelation(t, fx.s, "e5f_fail_release_reservation", "registration_reservation", "DELETE")
+	defer cleanup()
+	if _, err := fx.s.svc.RunDailyWork(t.Context(), ScheduledServicePrincipal(), "req-e5f-expiry-release"); err == nil {
+		t.Fatal("daily expiry with failing reservation release = nil, want error")
+	}
 }
 
 func TestE5fVerificationOutcomeHandlerProblem(t *testing.T) {

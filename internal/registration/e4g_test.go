@@ -155,7 +155,22 @@ func TestE4gCase2IndependentApprovalFinalisesClearedVAT(t *testing.T) {
 	statusReq := tirionE4fProposeClose(t, fx,
 		typeStatusRequestsPath(fx.app.Taxpayer.TIN, vat.Reference),
 		"CESS-E4G-CLEAR", documentaryClosureVerification("CESS-E4G-CLEAR", e4gVATClosureDate))
-	clearance, err := fx.s.svc.GetDeregistrationClearance(t.Context(), statusReq.Reference)
+	e4gAssertThreePassedGates(t, fx, statusReq.Reference)
+
+	approve := fx.s.request(t, tokenCheckerA, http.MethodPost,
+		typeStatusDecisionPath(fx.app.Taxpayer.TIN, vat.Reference, statusReq.Reference, "approve"),
+		actionBody(t, 1, "independent VAT closure"), "")
+	assertStatus(t, approve, http.StatusOK)
+	closed := decodeTypeRegistration(t, approve)
+	e4gAssertClosedVATView(t, closed)
+	e4gAssertArchivedAndUntouchedRows(t, fx, vat, sibling, tinBefore, statusReq.Reference)
+	e4gAssertVATCredentialsAfterClosure(t, fx)
+	e4gAssertVATClosureEventsAndHistory(t, fx, vat)
+}
+
+func e4gAssertThreePassedGates(t *testing.T, fx *tirionE4fFixture, caseRef string) {
+	t.Helper()
+	clearance, err := fx.s.svc.GetDeregistrationClearance(t.Context(), caseRef)
 	if err != nil {
 		t.Fatalf("get scoped clearance: %v", err)
 	}
@@ -171,22 +186,25 @@ func TestE4gCase2IndependentApprovalFinalisesClearedVAT(t *testing.T) {
 	if clearance.ClearedAt == nil || clearance.ClearedAt.UTC().Format("2006-01-02") != e4gVATClosureDate {
 		t.Fatalf("clearance passed date = %+v, want %s", clearance.ClearedAt, e4gVATClosureDate)
 	}
+}
 
-	approve := fx.s.request(t, tokenCheckerA, http.MethodPost,
-		typeStatusDecisionPath(fx.app.Taxpayer.TIN, vat.Reference, statusReq.Reference, "approve"),
-		actionBody(t, 1, "independent VAT closure"), "")
-	assertStatus(t, approve, http.StatusOK)
-	closed := decodeTypeRegistration(t, approve)
+func e4gAssertClosedVATView(t *testing.T, closed TypeRegistration) {
+	t.Helper()
 	if closed.State != TypeRegistrationStateClosed || closed.EffectiveEnd != e4gVATClosureDate ||
 		!closed.Archived || closed.ArchivedAt == "" || closed.TerminalEventDate != e4gVATClosureDate ||
 		closed.RetentionYears != 10 || closed.RetentionUntil != "2036-06-18" || !closed.ReadOnly {
 		t.Fatalf("closed VAT registration = %+v", closed)
 	}
+}
+
+func e4gAssertArchivedAndUntouchedRows(t *testing.T, fx *tirionE4fFixture, vat, sibling TypeRegistration,
+	tinBefore, caseRef string) {
+	t.Helper()
 	if got := scalarString(t, fx.s.store,
 		`SELECT state || ':' || to_char(effective_end, 'YYYY-MM-DD') || ':' ||
 		        (archived_at IS NOT NULL) || ':' || retention_years || ':' ||
 		        to_char(retention_until, 'YYYY-MM-DD') || ':' || closure_request || ':' || closure_evidence
-		 FROM type_registration WHERE reference = $1`, vat.Reference); got != "closed:2026-06-18:true:10:2036-06-18:"+statusReq.Reference+":CESS-E4G-CLEAR" {
+		 FROM type_registration WHERE reference = $1`, vat.Reference); got != "closed:2026-06-18:true:10:2036-06-18:"+caseRef+":CESS-E4G-CLEAR" {
 		t.Fatalf("archived VAT row = %q", got)
 	}
 	if got := scalarString(t, fx.s.store,
@@ -199,7 +217,10 @@ func TestE4gCase2IndependentApprovalFinalisesClearedVAT(t *testing.T) {
 		`SELECT status || ':' || tin FROM taxpayer WHERE tin = $1`, fx.app.Taxpayer.TIN); got != TaxpayerStatusActive+":"+tinBefore {
 		t.Fatalf("master taxpayer after VAT closure = %q", got)
 	}
+}
 
+func e4gAssertVATCredentialsAfterClosure(t *testing.T, fx *tirionE4fFixture) {
+	t.Helper()
 	if got := e4gCredentialState(t, fx, "cred-vat-"+fx.app.TaxpayerRef); got != "invalid:2026-06-18" {
 		t.Fatalf("VAT credential after closure = %q, want invalid on closure date", got)
 	}
@@ -211,7 +232,10 @@ func TestE4gCase2IndependentApprovalFinalisesClearedVAT(t *testing.T) {
 			t.Fatalf("unrelated credential %s after VAT closure = %q, want valid", reference, got)
 		}
 	}
+}
 
+func e4gAssertVATClosureEventsAndHistory(t *testing.T, fx *tirionE4fFixture, vat TypeRegistration) {
+	t.Helper()
 	if got := e4gEventCount(t, fx, outbox.ActionDeregistrationNotice); got != 1 {
 		t.Fatalf("VAT closure notices = %d, want 1", got)
 	}
@@ -510,13 +534,20 @@ func TestE4gReadOnlyArchiveAndReadableHistoryAfterNineYears(t *testing.T) {
 	}
 
 	fx.clock.Set(time.Date(2035, 6, 18, 12, 0, 0, 0, time.UTC))
+	e4gAssertArchivedVATAfterNineYears(t, fx, vat.Reference)
+	e4gAssertArchivedVATImmutable(t, fx, vat.Reference, statusReq.Reference, sibling.Reference)
+	e4gAssertHistoryReadableAfterRetentionWindow(t, fx, vat.Reference)
+}
+
+func e4gAssertArchivedVATAfterNineYears(t *testing.T, fx *tirionE4fFixture, vatRef string) {
+	t.Helper()
 	list := fx.s.request(t, tokenAuditorA, http.MethodGet,
 		"/api/v1/taxpayers/"+fx.app.Taxpayer.TIN+"/tax-types", "", "")
 	assertStatus(t, list, http.StatusOK)
 	registrations := decodeTypeRegistrations(t, list)
 	var archived *TypeRegistration
 	for i := range registrations {
-		if registrations[i].Reference == vat.Reference {
+		if registrations[i].Reference == vatRef {
 			archived = &registrations[i]
 		}
 	}
@@ -538,35 +569,41 @@ func TestE4gReadOnlyArchiveAndReadableHistoryAfterNineYears(t *testing.T) {
 	if !foundTerminal {
 		t.Fatalf("archived VAT history missing closure entry: %+v", archived.History)
 	}
+}
 
+func e4gAssertArchivedVATImmutable(t *testing.T, fx *tirionE4fFixture, vatRef, statusReqRef, siblingRef string) {
+	t.Helper()
 	for _, statement := range []string{
-		`UPDATE type_registration SET state = 'active' WHERE reference = '` + vat.Reference + `'`,
-		`DELETE FROM type_registration WHERE reference = '` + vat.Reference + `'`,
-		`UPDATE type_registration_status_request SET decision_reason = 'tampered' WHERE reference = '` + statusReq.Reference + `'`,
-		`DELETE FROM type_registration_status_request WHERE reference = '` + statusReq.Reference + `'`,
-		`UPDATE history_record SET reason = 'tampered' WHERE target = '` + vat.Reference + `'`,
-		`DELETE FROM history_record WHERE target = '` + vat.Reference + `'`,
+		`UPDATE type_registration SET state = 'active' WHERE reference = '` + vatRef + `'`,
+		`DELETE FROM type_registration WHERE reference = '` + vatRef + `'`,
+		`UPDATE type_registration_status_request SET decision_reason = 'tampered' WHERE reference = '` + statusReqRef + `'`,
+		`DELETE FROM type_registration_status_request WHERE reference = '` + statusReqRef + `'`,
+		`UPDATE history_record SET reason = 'tampered' WHERE target = '` + vatRef + `'`,
+		`DELETE FROM history_record WHERE target = '` + vatRef + `'`,
 	} {
 		if _, err := fx.s.store.Exec(t.Context(), statement); err == nil {
 			t.Fatalf("read-only archive mutation unexpectedly succeeded: %s", statement)
 		}
 	}
 	if _, err := fx.s.store.Exec(t.Context(),
-		`UPDATE type_registration SET updated_at = updated_at WHERE reference = $1`, sibling.Reference); err != nil {
+		`UPDATE type_registration SET updated_at = updated_at WHERE reference = $1`, siblingRef); err != nil {
 		t.Fatalf("sibling registration became read-only = %v", err)
 	}
 	if got := scalarString(t, fx.s.store,
 		`SELECT status || ':' || tin FROM taxpayer WHERE tin = $1`, fx.app.Taxpayer.TIN); got != TaxpayerStatusActive+":"+fx.app.Taxpayer.TIN {
 		t.Fatalf("master taxpayer after archive = %q", got)
 	}
+}
 
+func e4gAssertHistoryReadableAfterRetentionWindow(t *testing.T, fx *tirionE4fFixture, vatRef string) {
+	t.Helper()
 	fx.clock.Set(time.Date(2036, 6, 19, 12, 0, 0, 0, time.UTC))
 	later := fx.s.request(t, tokenAuditorA, http.MethodGet,
 		"/api/v1/taxpayers/"+fx.app.Taxpayer.TIN+"/tax-types", "", "")
 	assertStatus(t, later, http.StatusOK)
-	registrations = decodeTypeRegistrations(t, later)
+	registrations := decodeTypeRegistrations(t, later)
 	for _, reg := range registrations {
-		if reg.Reference == vat.Reference && len(reg.History) == 0 {
+		if reg.Reference == vatRef && len(reg.History) == 0 {
 			t.Fatalf("archived VAT history became unreadable after retention window: %+v", reg)
 		}
 	}

@@ -84,18 +84,28 @@ func TestE2lThreeFieldPairsBindContext(t *testing.T) {
 			t.Fatalf("duplicate pair for field %q", entry.FieldPath)
 		}
 		byPath[entry.FieldPath] = entry
-		if entry.Actor != string(rec.Context.Actor) || entry.Role != rec.Context.Role ||
-			entry.Channel != rec.Context.Channel || entry.IPAddress != rec.Context.IPAddress ||
-			entry.DeviceFingerprint != "" || entry.Reason != rec.Context.Reason {
-			t.Fatalf("pair %q context = %+v", entry.FieldPath, entry)
-		}
-		if !entry.RecordedAt.Equal(fixedTime()) {
-			t.Fatalf("pair %q recorded_at = %v, want %v", entry.FieldPath, entry.RecordedAt, fixedTime())
-		}
-		if entry.VersionReference != rec.VersionReference {
-			t.Fatalf("pair %q version reference = %q, want %q", entry.FieldPath, entry.VersionReference, rec.VersionReference)
-		}
+		assertMutationEntryContext(t, entry, rec)
 	}
+	assertMutationValues(t, key, changes, byPath)
+}
+
+func assertMutationEntryContext(t *testing.T, entry MutationEntry, rec MutationRecord) {
+	t.Helper()
+	if entry.Actor != string(rec.Context.Actor) || entry.Role != rec.Context.Role ||
+		entry.Channel != rec.Context.Channel || entry.IPAddress != rec.Context.IPAddress ||
+		entry.DeviceFingerprint != "" || entry.Reason != rec.Context.Reason {
+		t.Fatalf("pair %q context = %+v", entry.FieldPath, entry)
+	}
+	if !entry.RecordedAt.Equal(fixedTime()) {
+		t.Fatalf("pair %q recorded_at = %v, want %v", entry.FieldPath, entry.RecordedAt, fixedTime())
+	}
+	if entry.VersionReference != rec.VersionReference {
+		t.Fatalf("pair %q version reference = %q, want %q", entry.FieldPath, entry.VersionReference, rec.VersionReference)
+	}
+}
+
+func assertMutationValues(t *testing.T, key protected.Key, changes []ProtectedChange, byPath map[string]MutationEntry) {
+	t.Helper()
 	for _, change := range changes {
 		entry, ok := byPath[change.FieldPath]
 		if !ok {

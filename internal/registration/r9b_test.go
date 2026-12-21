@@ -540,8 +540,7 @@ func TestR9bActivityRecordingRejectsMissingTaxpayerAndBadDay(t *testing.T) {
 	}); err != nil || updated {
 		t.Fatalf("stale revision dormant row = %v/%v, want false/nil", updated, err)
 	}
-	if err := s.svc.recordAmendmentActivity(t.Context(), nil, app.Profile, app, TaxpayerSummary{},
-		"actor", fixedInstant, "req-no-amendment-activity"); err != nil {
+	if err := s.svc.recordAmendmentActivity(t.Context(), nil, amendmentActivityInput{priorProfile: app.Profile, app: app, taxpayer: TaxpayerSummary{}, actor: "actor", now: fixedInstant, requestID: "req-no-amendment-activity"}); err != nil {
 		t.Fatalf("unchanged amendment activity = %v, want nil", err)
 	}
 	day := fixedInstant.AddDate(0, 0, 365).Format("2006-01-02")

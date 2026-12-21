@@ -217,6 +217,13 @@ func TestE9aCredentialConsumerNilDependenciesAndMissingSources(t *testing.T) {
 func TestE9aCredentialSourceIncompleteAndQueryErrors(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
+	e9aSeedIncompleteSources(t, s)
+	e9aAssertIncompleteSourceErrors(t, s)
+	e9aAssertSourceQueryErrors(t, s)
+}
+
+func e9aSeedIncompleteSources(t *testing.T, s *testServer) {
+	t.Helper()
 	err := s.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx,
 			`INSERT INTO party_application
@@ -231,14 +238,22 @@ func TestE9aCredentialSourceIncompleteAndQueryErrors(t *testing.T) {
 			 VALUES ('taxpayer-e9a', 'party-e9a', 'TIN-E9A', '2026-01-01', 'active', $1)`, fixedInstant); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx,
+		_, err := tx.Exec(ctx,
 			`INSERT INTO type_registration
 			 (reference, taxpayer, type, state, requested_start, requester, requested_at,
 			  pack_version, revision, effective_start, created_at, updated_at)
 			 VALUES ('typereg-e9a-nodate', 'taxpayer-e9a', 'vat', 'active', '2026-12-15',
-			         'principal-owner', $1, 'EXAMPLE-1', 1, NULL, $1, $1)`, fixedInstant); err != nil {
-			return err
-		}
+			         'principal-owner', $1, 'EXAMPLE-1', 1, NULL, $1, $1)`, fixedInstant)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("seed incomplete credential sources: %v", err)
+	}
+}
+
+func e9aAssertIncompleteSourceErrors(t *testing.T, s *testServer) {
+	t.Helper()
+	err := s.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
 		if _, _, err := loadRegistrationCredentialSource(ctx, tx, "app-e9a-missing-taxpayer"); err == nil ||
 			!strings.Contains(err.Error(), "incomplete") {
 			t.Fatalf("incomplete registration source error = %v", err)
@@ -250,12 +265,16 @@ func TestE9aCredentialSourceIncompleteAndQueryErrors(t *testing.T) {
 		return nil
 	})
 	if err != nil {
-		t.Fatalf("seed incomplete credential sources: %v", err)
+		t.Fatalf("check incomplete credential sources: %v", err)
 	}
+}
+
+func e9aAssertSourceQueryErrors(t *testing.T, s *testServer) {
+	t.Helper()
 	if _, err := s.store.Exec(t.Context(), `ALTER TABLE party_application RENAME TO party_application_moved`); err != nil {
 		t.Fatalf("rename party_application: %v", err)
 	}
-	err = s.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+	err := s.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
 		_, _, err := loadRegistrationCredentialSource(ctx, tx, "app-e9a-missing-taxpayer")
 		return err
 	})

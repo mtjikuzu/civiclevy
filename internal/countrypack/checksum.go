@@ -13,6 +13,8 @@ const (
 	AlgorithmMod97 = "mod97-10"
 )
 
+const settingTinAlgorithm = "tin.algorithm"
+
 // ErrSerialOutOfRange reports a serial outside the configured inclusive range.
 var ErrSerialOutOfRange = errors.New("pack tin: serial outside configured range")
 
@@ -206,7 +208,7 @@ func luhnValid(s string) bool {
 func checkChecksum(cfg TIN) error {
 	first, found := firstUsableSerial(cfg)
 	if !found {
-		return invalid("tin.algorithm", "algorithm admits no serials")
+		return invalid(settingTinAlgorithm, "algorithm admits no serials")
 	}
 
 	samples := []int64{first}
@@ -222,7 +224,7 @@ func checkChecksum(cfg TIN) error {
 			continue
 		}
 		if !ValidTIN(issued, cfg) {
-			return invalid("tin.algorithm", "issued value fails validation")
+			return invalid(settingTinAlgorithm, "issued value fails validation")
 		}
 		if err := checkSubstitutions(issued, cfg); err != nil {
 			return err
@@ -242,7 +244,7 @@ func checkSubstitutions(issued string, cfg TIN) error {
 			changed := []byte(issued)
 			changed[position] = byte(digit)
 			if ValidTIN(string(changed), cfg) {
-				setting := "tin.algorithm"
+				setting := settingTinAlgorithm
 				if cfg.Algorithm == AlgorithmMod11 {
 					setting = "tin.weights"
 				}

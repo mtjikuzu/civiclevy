@@ -54,8 +54,7 @@ func (s *Service) SubmitOwnershipDeclaration(ctx context.Context, actor auth.Pri
 			if office == "" {
 				office = refusalOffice(actor)
 			}
-			if auditErr := s.recordActionFailed(ctx, tx, actor, office, requestID,
-				ownershipPurposeRequired, ref.target, refusalReason(ref.cause)); auditErr != nil {
+			if auditErr := s.recordActionFailed(ctx, tx, actor, actionFailedInput{office: office, requestID: requestID, purpose: ownershipPurposeRequired, target: ref.target, reason: refusalReason(ref.cause)}); auditErr != nil {
 				return auditErr
 			}
 		}
@@ -89,10 +88,7 @@ func (s *Service) submitOwnershipCore(ctx context.Context, tx pgx.Tx, actor auth
 		string(actor.ID), subject.partyInfo.Office, payload, now); err != nil {
 		return OwnershipDeclaration{}, err
 	}
-	if err := s.writeHistory(ctx, tx, decl.Reference, decl.Version, ownershipActionSubmitted,
-		actor.ID, subject.partyInfo.Office, "", ownershipStateSubmitted,
-		[]string{fieldState, fieldKind}, "", ownershipPurposeRequired,
-		channelForActor(actor), requestID); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: decl.Reference, revision: decl.Version, action: ownershipActionSubmitted, actor: actor.ID, office: subject.partyInfo.Office, previous: "", next: ownershipStateSubmitted, changed: []string{fieldState, fieldKind}, reason: "", purpose: ownershipPurposeRequired, channel: channelForActor(actor), requestID: requestID}); err != nil {
 		return OwnershipDeclaration{}, err
 	}
 	return decl, nil
@@ -194,8 +190,7 @@ func (s *Service) ApproveOwnershipDeclaration(ctx context.Context, actor auth.Pr
 			if office == "" {
 				office = refusalOffice(actor)
 			}
-			if auditErr := s.recordActionFailed(ctx, tx, actor, office, requestID,
-				ownershipPurposeRequired, ref.target, refusalReason(ref.cause)); auditErr != nil {
+			if auditErr := s.recordActionFailed(ctx, tx, actor, actionFailedInput{office: office, requestID: requestID, purpose: ownershipPurposeRequired, target: ref.target, reason: refusalReason(ref.cause)}); auditErr != nil {
 				return auditErr
 			}
 		}
@@ -242,10 +237,7 @@ func (s *Service) approveOwnershipCore(ctx context.Context, tx pgx.Tx, actor aut
 		string(actor.ID), row.Payload, now); err != nil {
 		return OwnershipVersion{}, err
 	}
-	if err := s.writeHistory(ctx, tx, version.Declaration, version.Version, ownershipActionApproved,
-		actor.ID, subject.partyInfo.Office, ownershipStateSubmitted, ownershipStateApproved,
-		[]string{fieldState, "version"}, "", ownershipPurposeRequired,
-		channelForActor(actor), requestID); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: version.Declaration, revision: version.Version, action: ownershipActionApproved, actor: actor.ID, office: subject.partyInfo.Office, previous: ownershipStateSubmitted, next: ownershipStateApproved, changed: []string{fieldState, "version"}, reason: "", purpose: ownershipPurposeRequired, channel: channelForActor(actor), requestID: requestID}); err != nil {
 		return OwnershipVersion{}, err
 	}
 	return version, nil

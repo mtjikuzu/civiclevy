@@ -107,6 +107,17 @@ const (
 	reasonNotAllowed      = "not_allowed"
 	reasonUnknownCode     = "unknown_code"
 	kindImmutableDetail   = "party kind cannot be changed by a profile amendment"
+
+	isoDateLayout                 = "2006-01-02"
+	eventDatePointer              = "/event_date"
+	proposedStatePointer          = "/proposed_state"
+	supportingReferencePointer    = "/supporting_reference"
+	declarationsPointer           = "/declarations"
+	fullNamePointer               = "/full_name"
+	bankReferencePointer          = "/profile/bank_reference"
+	suspensionEndDatePointer      = "/end_date"
+	suspensionReasonCodePointer   = "/reason_code"
+	suspensionReasonNotConfigured = "reason code is not configured"
 )
 
 // Hold reason codes stored on an application revision.
@@ -708,16 +719,16 @@ func parseRevisionValue(value *int, issues *issueList) int {
 
 func parseRequiredReason(value *string, issues *issueList) string {
 	if value == nil {
-		issues.add("/reason", reasonMissing, "reason is required")
+		issues.add(reasonPointer, reasonMissing, "reason is required")
 		return ""
 	}
 	trimmed := strings.TrimSpace(*value)
 	if trimmed == "" {
-		issues.add("/reason", "blank", "reason must not be blank")
+		issues.add(reasonPointer, "blank", "reason must not be blank")
 		return ""
 	}
 	if utf8.RuneCountInString(*value) > 500 {
-		issues.add("/reason", "too_long", "reason must be at most 500 characters")
+		issues.add(reasonPointer, "too_long", "reason must be at most 500 characters")
 		return ""
 	}
 	return *value
@@ -728,7 +739,7 @@ func parseOptionalReason(value *string, issues *issueList) string {
 		return ""
 	}
 	if utf8.RuneCountInString(*value) > 500 {
-		issues.add("/reason", "too_long", "reason must be at most 500 characters")
+		issues.add(reasonPointer, "too_long", "reason must be at most 500 characters")
 		return ""
 	}
 	return *value

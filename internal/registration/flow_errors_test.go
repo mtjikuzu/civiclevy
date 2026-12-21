@@ -19,23 +19,37 @@ func TestSubmitWithdrawReturnRejectErrorAndValidationPaths(t *testing.T) {
 	s := newTestServer(t)
 	draft := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000001", "Ada", "Lovelace"))
 
-	missingRev := s.request(t, tokenOwner, http.MethodPost, submitPath(draft.Reference), "{}", "")
+	assertSubmitValidationAndScopeErrors(t, s, draft.Reference)
+	assertDuplicateSubmissionRefused(t, s)
+	assertTamperedSubmissionRejected(t, s)
+	assertWithdrawDraftPaths(t, s)
+	assertUnsubmittedDecisionConflicts(t, s)
+	assertReturnWorkflowAndReturnedWithdrawal(t, s)
+	assertRejectWithoutReservationNotFound(t, s)
+}
+
+func assertSubmitValidationAndScopeErrors(t *testing.T, s *testServer, reference string) {
+	t.Helper()
+	missingRev := s.request(t, tokenOwner, http.MethodPost, submitPath(reference), "{}", "")
 	assertStatus(t, missingRev, http.StatusUnprocessableEntity)
 	if issue, ok := findIssue(decodeProblem(t, missingRev).Errors, "/revision"); !ok || issue.Reason != "missing" {
 		t.Fatalf("submit missing revision errors = %+v", decodeProblem(t, missingRev).Errors)
 	}
-	zeroRev := s.request(t, tokenOwner, http.MethodPost, submitPath(draft.Reference), `{"revision":0}`, "")
+	zeroRev := s.request(t, tokenOwner, http.MethodPost, submitPath(reference), `{"revision":0}`, "")
 	assertStatus(t, zeroRev, http.StatusUnprocessableEntity)
 	if issue, ok := findIssue(decodeProblem(t, zeroRev).Errors, "/revision"); !ok || issue.Reason != "invalid" {
 		t.Fatalf("submit zero revision errors = %+v", decodeProblem(t, zeroRev).Errors)
 	}
-	assertStatus(t, submitDraft(t, s, tokenOwner, draft.Reference, 2, ""), http.StatusConflict)
+	assertStatus(t, submitDraft(t, s, tokenOwner, reference, 2, ""), http.StatusConflict)
 	assertStatus(t, submitDraft(t, s, tokenOwner, "draft-absent", 1, ""), http.StatusNotFound)
-	assertStatus(t, submitDraft(t, s, tokenOther, draft.Reference, 1, ""), http.StatusNotFound)
-	assertStatus(t, submitDraft(t, s, tokenMakerB, draft.Reference, 1, ""), http.StatusNotFound)
-	assertStatus(t, submitDraft(t, s, tokenCheckerA, draft.Reference, 1, ""), http.StatusForbidden)
-	assertStatus(t, submitDraft(t, s, tokenAuditorA, draft.Reference, 1, ""), http.StatusForbidden)
+	assertStatus(t, submitDraft(t, s, tokenOther, reference, 1, ""), http.StatusNotFound)
+	assertStatus(t, submitDraft(t, s, tokenMakerB, reference, 1, ""), http.StatusNotFound)
+	assertStatus(t, submitDraft(t, s, tokenCheckerA, reference, 1, ""), http.StatusForbidden)
+	assertStatus(t, submitDraft(t, s, tokenAuditorA, reference, 1, ""), http.StatusForbidden)
+}
 
+func assertDuplicateSubmissionRefused(t *testing.T, s *testServer) {
+	t.Helper()
 	first := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000011", "Katherine", "Johnson"))
 	assertStatus(t, submitDraft(t, s, tokenOwner, first.Reference, 1, ""), http.StatusOK)
 	second := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000011", "Different", "Name"))
@@ -54,11 +68,14 @@ func TestSubmitWithdrawReturnRejectErrorAndValidationPaths(t *testing.T) {
 		`SELECT count(*) FROM audit_record WHERE action = 'refusal' AND target = 'identity-reservation' AND reason = 'duplicate_identity'`); got != 1 {
 		t.Fatalf("duplicate refusal audit rows = %d, want 1", got)
 	}
+}
 
+func assertTamperedSubmissionRejected(t *testing.T, s *testServer) {
+	t.Helper()
 	tampered := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000021", "Tampered", "Profile"))
 	if _, err := s.store.Exec(t.Context(),
 		`UPDATE party_application_version SET profile = jsonb_set(profile, '{birth_date}', '"2030-01-01"')
-		 WHERE application = $1 AND revision = 1`, tampered.Reference); err != nil {
+	 WHERE application = $1 AND revision = 1`, tampered.Reference); err != nil {
 		t.Fatalf("tamper profile: %v", err)
 	}
 	tamperedRec := submitDraft(t, s, tokenOwner, tampered.Reference, 1, "")
@@ -69,7 +86,10 @@ func TestSubmitWithdrawReturnRejectErrorAndValidationPaths(t *testing.T) {
 	if got := scalarInt(t, s.store, `SELECT count(*) FROM identity_record WHERE application = $1`, tampered.Reference); got != 0 {
 		t.Fatalf("tampered submit identity rows = %d, want 0", got)
 	}
+}
 
+func assertWithdrawDraftPaths(t *testing.T, s *testServer) {
+	t.Helper()
 	withdrawDraft := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000031", "Withdraw", "Me"))
 	assertStatus(t, s.request(t, tokenOwner, http.MethodPost, withdrawPath("draft-absent"),
 		actionBody(t, 1, "missing"), ""), http.StatusNotFound)
@@ -99,13 +119,19 @@ func TestSubmitWithdrawReturnRejectErrorAndValidationPaths(t *testing.T) {
 	}
 	assertStatus(t, s.request(t, tokenOwner, http.MethodPost, withdrawPath(withdrawDraft.Reference),
 		actionBody(t, 1, "again"), ""), http.StatusConflict)
+}
 
+func assertUnsubmittedDecisionConflicts(t *testing.T, s *testServer) {
+	t.Helper()
 	draftX := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000041", "Draft", "X"))
 	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, returnPath(draftX.Reference),
 		actionBody(t, 1, "fix"), ""), http.StatusConflict)
 	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, rejectPath(draftX.Reference),
 		actionBody(t, 1, "fix"), ""), http.StatusConflict)
+}
 
+func assertReturnWorkflowAndReturnedWithdrawal(t *testing.T, s *testServer) {
+	t.Helper()
 	y := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000051", "Return", "Me"))
 	assertStatus(t, submitDraft(t, s, tokenOwner, y.Reference, 1, ""), http.StatusOK)
 	returnMissingRev := s.request(t, tokenCheckerA, http.MethodPost, returnPath(y.Reference),
@@ -148,7 +174,10 @@ func TestSubmitWithdrawReturnRejectErrorAndValidationPaths(t *testing.T) {
 	if got := scalarString(t, s.store, `SELECT state FROM identity_record WHERE application = $1`, y.Reference); got != "released" {
 		t.Fatalf("reservation state after returned withdraw = %q, want released", got)
 	}
+}
 
+func assertRejectWithoutReservationNotFound(t *testing.T, s *testServer) {
+	t.Helper()
 	s.addCivilRecord("000000061", "Reject NoReservation")
 	z := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000061", "Reject", "NoReservation"))
 	assertStatus(t, submitDraft(t, s, tokenOwner, z.Reference, 1, ""), http.StatusOK)
@@ -181,22 +210,33 @@ func TestReviseResolveApproveErrorAndHoldPaths(t *testing.T) {
 	profile := individualWith("000000001", "Revise", "Me")
 	profileBody := mustJSON(t, map[string]any{"revision": 1, "profile": profile})
 
+	assertReviseErrorPaths(t, s, draft.Reference, profileBody)
+	assertReviseSuccessPaths(t, s, draft.Reference, profile, profileBody)
+	assertSubmittedDraftReviseConflict(t, s)
+	assertCandidateResolutionPaths(t, s, draft.Reference)
+	assertApproveValidationAndEditionErrors(t, s)
+	assertApproveMissingIdentityRaceAndNilAllocator(t, s)
+}
+
+func assertReviseErrorPaths(t *testing.T, s *testServer, reference, profileBody string) {
+	t.Helper()
 	assertStatus(t, s.request(t, tokenOwner, http.MethodPost, revisePath("draft-absent"), profileBody, ""), http.StatusNotFound)
-	assertStatus(t, s.request(t, tokenOther, http.MethodPost, revisePath(draft.Reference), profileBody, ""), http.StatusNotFound)
-	assertStatus(t, s.request(t, tokenMakerB, http.MethodPost, revisePath(draft.Reference), profileBody, ""), http.StatusNotFound)
-	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, revisePath(draft.Reference), profileBody, ""), http.StatusForbidden)
-	missingProfile := s.request(t, tokenOwner, http.MethodPost, revisePath(draft.Reference),
+	assertStatus(t, s.request(t, tokenOther, http.MethodPost, revisePath(reference), profileBody, ""), http.StatusNotFound)
+	assertStatus(t, s.request(t, tokenMakerB, http.MethodPost, revisePath(reference), profileBody, ""), http.StatusNotFound)
+	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, revisePath(reference), profileBody, ""), http.StatusForbidden)
+	missingProfile := s.request(t, tokenOwner, http.MethodPost, revisePath(reference),
 		mustJSON(t, map[string]any{"revision": 1}), "")
 	assertStatus(t, missingProfile, http.StatusUnprocessableEntity)
 	if issue, ok := findIssue(decodeProblem(t, missingProfile).Errors, "/profile"); !ok || issue.Reason != "missing" {
 		t.Fatalf("revise missing profile errors = %+v", decodeProblem(t, missingProfile).Errors)
 	}
-	nullProfile := s.request(t, tokenOwner, http.MethodPost, revisePath(draft.Reference), `{"revision":1,"profile":null}`, "")
+	nullProfile := s.request(t, tokenOwner, http.MethodPost, revisePath(reference), `{"revision":1,"profile":null}`, "")
 	assertStatus(t, nullProfile, http.StatusUnprocessableEntity)
 	if issue, ok := findIssue(decodeProblem(t, nullProfile).Errors, "/profile"); !ok || issue.Reason != "missing" {
 		t.Fatalf("revise null profile errors = %+v", decodeProblem(t, nullProfile).Errors)
 	}
-	unknownProfile := s.request(t, tokenOwner, http.MethodPost, revisePath(draft.Reference),
+	profile := individualWith("000000001", "Revise", "Me")
+	unknownProfile := s.request(t, tokenOwner, http.MethodPost, revisePath(reference),
 		mustJSON(t, map[string]any{"revision": 1, "profile": map[string]any{"unknown_field": 1}}), "")
 	assertStatus(t, unknownProfile, http.StatusUnprocessableEntity)
 	if issue, ok := findIssue(decodeProblem(t, unknownProfile).Errors, "/profile"); !ok || issue.Reason != "invalid" {
@@ -204,15 +244,19 @@ func TestReviseResolveApproveErrorAndHoldPaths(t *testing.T) {
 	}
 	futureProfile := individualWith("000000001", "Revise", "Me")
 	futureProfile["birth_date"] = "2030-01-01"
-	futureRec := s.request(t, tokenOwner, http.MethodPost, revisePath(draft.Reference),
+	futureRec := s.request(t, tokenOwner, http.MethodPost, revisePath(reference),
 		mustJSON(t, map[string]any{"revision": 1, "profile": futureProfile}), "")
 	assertStatus(t, futureRec, http.StatusUnprocessableEntity)
 	if issue, ok := findIssue(decodeProblem(t, futureRec).Errors, "/profile/birth_date"); !ok || issue.Reason != "future_date" {
 		t.Fatalf("revise future birth errors = %+v", decodeProblem(t, futureRec).Errors)
 	}
-	assertStatus(t, s.request(t, tokenOwner, http.MethodPost, revisePath(draft.Reference),
+	assertStatus(t, s.request(t, tokenOwner, http.MethodPost, revisePath(reference),
 		mustJSON(t, map[string]any{"revision": 2, "profile": profile}), ""), http.StatusConflict)
-	revised := s.request(t, tokenOwner, http.MethodPost, revisePath(draft.Reference), profileBody, "")
+}
+
+func assertReviseSuccessPaths(t *testing.T, s *testServer, reference string, profile map[string]any, profileBody string) {
+	t.Helper()
+	revised := s.request(t, tokenOwner, http.MethodPost, revisePath(reference), profileBody, "")
 	assertStatus(t, revised, http.StatusOK)
 	revisedApp := decodeApp(t, revised)
 	if revisedApp.State != StateDraft || revisedApp.Revision != 2 {
@@ -220,28 +264,34 @@ func TestReviseResolveApproveErrorAndHoldPaths(t *testing.T) {
 	}
 	if got := scalarInt(t, s.store,
 		`SELECT count(*) FROM history_record WHERE target = $1 AND action = 'draft_revised' AND previous_state = 'draft' AND next_state = 'draft' AND target_revision = 2`,
-		draft.Reference); got != 1 {
+		reference); got != 1 {
 		t.Fatalf("draft revise history rows = %d, want 1", got)
 	}
 	if got := scalarInt(t, s.store,
 		`SELECT count(*) FROM registration_decision WHERE target = $1 AND action = 'revised' AND target_revision = 2`,
-		draft.Reference); got != 1 {
+		reference); got != 1 {
 		t.Fatalf("draft revise decision rows = %d, want 1", got)
 	}
-	assertStatus(t, s.request(t, tokenOwner, http.MethodPost, revisePath(draft.Reference), profileBody, ""), http.StatusConflict)
+	assertStatus(t, s.request(t, tokenOwner, http.MethodPost, revisePath(reference), profileBody, ""), http.StatusConflict)
 	longReason := strings.Repeat("a", 501)
-	tooLongRevise := s.request(t, tokenOwner, http.MethodPost, revisePath(draft.Reference),
+	tooLongRevise := s.request(t, tokenOwner, http.MethodPost, revisePath(reference),
 		mustJSON(t, map[string]any{"revision": 2, "reason": longReason, "profile": profile}), "")
 	assertStatus(t, tooLongRevise, http.StatusUnprocessableEntity)
 	if issue, ok := findIssue(decodeProblem(t, tooLongRevise).Errors, "/reason"); !ok || issue.Reason != "too_long" {
 		t.Fatalf("revise long optional reason errors = %+v", decodeProblem(t, tooLongRevise).Errors)
 	}
+}
 
+func assertSubmittedDraftReviseConflict(t *testing.T, s *testServer) {
+	t.Helper()
 	submitted := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000002", "Submitted", "Rev"))
 	assertStatus(t, submitDraft(t, s, tokenOwner, submitted.Reference, 1, ""), http.StatusOK)
 	assertStatus(t, s.request(t, tokenOwner, http.MethodPost, revisePath(submitted.Reference),
 		mustJSON(t, map[string]any{"revision": 1, "profile": individualWith("000000002", "Submitted", "Rev")}), ""), http.StatusConflict)
+}
 
+func assertCandidateResolutionPaths(t *testing.T, s *testServer, draftReference string) {
+	t.Helper()
 	first := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000011", "Katherine", "Johnson"))
 	assertStatus(t, submitDraft(t, s, tokenOwner, first.Reference, 1, ""), http.StatusOK)
 	heldDraft := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000012", "Katherine", "Johnson"))
@@ -278,9 +328,12 @@ func TestReviseResolveApproveErrorAndHoldPaths(t *testing.T) {
 	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, resolveBase+candidateRef+"/resolve",
 		mustJSON(t, map[string]any{"revision": 1, "resolution": "distinct", "reason": "again"}), ""), http.StatusConflict)
 	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost,
-		"/api/v1/registrations/"+draft.Reference+"/candidates/identity-x/resolve",
+		"/api/v1/registrations/"+draftReference+"/candidates/identity-x/resolve",
 		mustJSON(t, map[string]any{"revision": 2, "resolution": "distinct", "reason": "x"}), ""), http.StatusConflict)
+}
 
+func assertApproveValidationAndEditionErrors(t *testing.T, s *testServer) {
+	t.Helper()
 	s.addCivilRecord("000000031", "Approve Errors")
 	s.addCivilRecord("000000041", "Missing Identity")
 	s.addCivilRecord("000000051", "Approval Race")
@@ -296,6 +349,7 @@ func TestReviseResolveApproveErrorAndHoldPaths(t *testing.T) {
 	if issue, ok := findIssue(decodeProblem(t, approveMissing).Errors, "/revision"); !ok || issue.Reason != "missing" {
 		t.Fatalf("approve missing revision errors = %+v", decodeProblem(t, approveMissing).Errors)
 	}
+	longReason := strings.Repeat("a", 501)
 	approveLong := s.request(t, tokenCheckerA, http.MethodPost, approvePath(appDraft.Reference),
 		mustJSON(t, map[string]any{"revision": 1, "reason": longReason}), "")
 	assertStatus(t, approveLong, http.StatusUnprocessableEntity)
@@ -318,7 +372,10 @@ func TestReviseResolveApproveErrorAndHoldPaths(t *testing.T) {
 	if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, appDraft.Reference); got != StateSubmitted {
 		t.Fatalf("state after stale edition approve = %q, want submitted", got)
 	}
+}
 
+func assertApproveMissingIdentityRaceAndNilAllocator(t *testing.T, s *testServer) {
+	t.Helper()
 	subjectDraft := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000041", "Missing", "Identity"))
 	assertStatus(t, submitDraft(t, s, tokenOwner, subjectDraft.Reference, 1, ""), http.StatusOK)
 	if _, err := s.store.Exec(t.Context(),

@@ -62,8 +62,8 @@ func (s *Service) applyApprovalAccreditation(ctx context.Context, tx pgx.Tx, app
 // monitorAccreditationExpiryTx suspends exemptions whose validity ended on or
 // before the daily date and raises one officer review task per expired
 // accreditation. Repeated runs converge on the same task and state.
-func (s *Service) monitorAccreditationExpiryTx(ctx context.Context, tx pgx.Tx, actor string,
-	requestID, day string, now time.Time, result *DueWorkResult) error {
+func (s *Service) monitorAccreditationExpiryTx(ctx context.Context, tx pgx.Tx, actor, requestID, day string,
+	now time.Time, result *DueWorkResult) error {
 	due, err := loadDueAccreditationExpiries(ctx, tx, day)
 	if err != nil {
 		return err
@@ -88,10 +88,7 @@ func (s *Service) monitorAccreditationExpiryRecordTx(ctx context.Context, tx pgx
 	if err := restoreFilingSignalsForExemption(ctx, tx, a.Party, a.Reference, now); err != nil {
 		return err
 	}
-	if err := s.writeHistory(ctx, tx, a.Party, a.PartyRevision, ActionAccreditationSuspension,
-		domain.PrincipalID(actor), fallbackOffice, accreditationStateActive,
-		accreditationStateSuspend, []string{"state", "accreditation_exemption"},
-		accreditationReason, purposeAccreditation, channelService, requestID); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: a.Party, revision: a.PartyRevision, action: ActionAccreditationSuspension, actor: domain.PrincipalID(actor), office: fallbackOffice, previous: accreditationStateActive, next: accreditationStateSuspend, changed: []string{"state", "accreditation_exemption"}, reason: accreditationReason, purpose: purposeAccreditation, channel: channelService, requestID: requestID}); err != nil {
 		return err
 	}
 	deadline := now.Add(time.Duration(s.suspensionTaskSLADays()) * 24 * time.Hour)

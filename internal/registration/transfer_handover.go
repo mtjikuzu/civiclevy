@@ -333,10 +333,7 @@ func (s *Service) commitTransferHandoverTx(ctx context.Context, tx pgx.Tx, actor
 	}); err != nil {
 		return TransferCase{}, err
 	}
-	if err := s.writeHistory(ctx, tx, c.Reference, c.Revision, ActionTransferHandedOver,
-		actor.ID, c.FromOffice, TransferStatePending, TransferStateTransferred,
-		[]string{fieldState, "approved_by", "evidence_references"}, "transfer_handover",
-		purposeTransfer, channelForActor(actor), requestID); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: c.Reference, revision: c.Revision, action: ActionTransferHandedOver, actor: actor.ID, office: c.FromOffice, previous: TransferStatePending, next: TransferStateTransferred, changed: []string{fieldState, "approved_by", "evidence_references"}, reason: "transfer_handover", purpose: purposeTransfer, channel: channelForActor(actor), requestID: requestID}); err != nil {
 		return TransferCase{}, err
 	}
 	c.State = TransferStateTransferred
@@ -376,8 +373,7 @@ func (s *Service) ListTransferAcceptanceTasks(ctx context.Context, actor auth.Pr
 		if listErr != nil {
 			return listErr
 		}
-		if err := s.recordRead(ctx, tx, actor, string(actor.Office), requestID,
-			audit.PurposeReadDetail, "transfer-acceptance-task", string(actor.Office), "transfer_acceptance_queue"); err != nil {
+		if err := s.recordRead(ctx, tx, actor, auditReadInput{office: string(actor.Office), requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: "transfer-acceptance-task", target: string(actor.Office), reason: "transfer_acceptance_queue"}); err != nil {
 			return err
 		}
 		out = tasks

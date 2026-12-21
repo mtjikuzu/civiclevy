@@ -184,16 +184,24 @@ func channelForActor(actor auth.Principal) string {
 	}
 }
 
-func (s *Service) recordRead(ctx context.Context, tx pgx.Tx, actor auth.Principal, office, requestID, targetKind, target, reason string) error {
+type readAuditRecord struct {
+	office     string
+	requestID  string
+	targetKind string
+	target     string
+	reason     string
+}
+
+func (s *Service) recordRead(ctx context.Context, tx pgx.Tx, actor auth.Principal, rec readAuditRecord) error {
 	return s.audit.RecordRead(ctx, tx, audit.Event{
 		Actor:       actor.ID,
-		Office:      office,
+		Office:      rec.office,
 		Channel:     channelForActor(actor),
 		Purpose:     audit.PurposeReadDetail,
-		Correlation: requestID,
-		Target:      target,
-		TargetKind:  targetKind,
-		Reason:      reason,
+		Correlation: rec.requestID,
+		Target:      rec.target,
+		TargetKind:  rec.targetKind,
+		Reason:      rec.reason,
 	})
 }
 
@@ -535,8 +543,9 @@ func (s *Service) loadReadableDraft(ctx context.Context, tx pgx.Tx, actor auth.P
 		}
 		return Draft{}, &partyOutcome{cause: authErr}, nil
 	}
-	if err := s.recordRead(ctx, tx, actor, d.Office, requestID,
-		targetKindDraft, d.Reference, readReason); err != nil {
+	if err := s.recordRead(ctx, tx, actor, readAuditRecord{
+		office: d.Office, requestID: requestID, targetKind: targetKindDraft, target: d.Reference, reason: readReason,
+	}); err != nil {
 		return Draft{}, nil, err
 	}
 	return d, nil, nil
@@ -663,21 +672,34 @@ func (s *Service) recheckAmendmentSelections(ctx context.Context, tx pgx.Tx, par
 	return nil
 }
 
-func (s *Service) reviseLoaded(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, d Draft, req reviseRequest, today string, now time.Time) (Draft, error) {
+type revisionWrite struct {
+	requestID  string
+	draft      Draft
+	profile    Profile
+	selections []countrypack.TaxChoice
+	decisions  []countrypack.TaxDecision
+	today      string
+	now        time.Time
+}
+
+func (s *Service) reviseLoaded(ctx context.Context, tx pgx.Tx, actor auth.Principal, w revisionWrite, req reviseRequest) (Draft, error) {
 	issues := issueList{}
-	profile, revision, selections, decisions := validateReviseRequest(req, d, s.pack, today, &issues)
+	profile, revision, selections, decisions := validateReviseRequest(req, w.draft, s.pack, w.today, &issues)
 	if len(issues) > 0 {
 		return Draft{}, &ValidationError{Issues: []FieldIssue(issues)}
 	}
-	if revision != d.Revision {
+	if revision != w.draft.Revision {
 		return Draft{}, domain.ErrConflict
 	}
-	if d.Purpose == PurposeProfileAmendment {
-		if err := s.checkAmendmentRevision(ctx, tx, d, profile, today); err != nil {
+	if w.draft.Purpose == PurposeProfileAmendment {
+		if err := s.checkAmendmentRevision(ctx, tx, w.draft, profile, w.today); err != nil {
 			return Draft{}, err
 		}
 	}
-	return s.writeRevision(ctx, tx, actor, requestID, d, profile, selections, decisions, now)
+	w.profile = profile
+	w.selections = selections
+	w.decisions = decisions
+	return s.writeRevision(ctx, tx, actor, w)
 }
 
 // Revise writes a new snapshot when the expected revision matches.
@@ -696,7 +718,7 @@ func (s *Service) Revise(ctx context.Context, actor auth.Principal, requestID, r
 			return nil
 		}
 		var reviseErr error
-		updated, reviseErr = s.reviseLoaded(ctx, tx, actor, requestID, d, req, today, now)
+		updated, reviseErr = s.reviseLoaded(ctx, tx, actor, revisionWrite{requestID: requestID, draft: d, today: today, now: now}, req)
 		if reviseErr == nil {
 			return nil
 		}
@@ -745,7 +767,13 @@ func (s *Service) openRevisionTx(ctx context.Context, tx pgx.Tx, actor auth.Prin
 	return d, nil, nil
 }
 
-func (s *Service) writeRevision(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, d Draft, profile Profile, selections []countrypack.TaxChoice, decisions []countrypack.TaxDecision, now time.Time) (Draft, error) {
+func (s *Service) writeRevision(ctx context.Context, tx pgx.Tx, actor auth.Principal, w revisionWrite) (Draft, error) {
+	d := w.draft
+	profile := w.profile
+	selections := w.selections
+	decisions := w.decisions
+	now := w.now
+	requestID := w.requestID
 	changed := changedProfileFields(d.Profile, profile)
 	if len(d.Selections) != len(selections) {
 		changed = append(changed, "selections")

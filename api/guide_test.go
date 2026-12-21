@@ -5,9 +5,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/mtjikuzu/civiclevy/internal/auth"
 )
 
 func TestGuideWalkthroughIsSelfSufficient(t *testing.T) {
@@ -15,90 +18,132 @@ func TestGuideWalkthroughIsSelfSufficient(t *testing.T) {
 	guide := string(Guide())
 	spec, ops := validateDocument(t)
 	tokens, tokenSet := parseGuideTokens(t, guide)
+	assertGuideTokensSynthetic(t, tokenSet)
+	steps := parseGuideWalkthrough(t, guide)
+	assertGuideStepShape(t, steps, []string{"POST", "POST", "POST", "POST", "GET", "POST", "POST"}, []string{
+		"/api/v1/parties/drafts",
+		"/api/v1/registrations/{}/submit",
+		"/api/v1/parties/drafts",
+		"/api/v1/registrations/{}/submit",
+		"/api/v1/registrations/{}",
+		"/api/v1/registrations/{}/candidates/{}/resolve",
+		"/api/v1/registrations/{}/approve",
+	})
+	for _, step := range steps {
+		assertGuideStepDocumented(t, spec, ops, step, tokenSet)
+	}
+	executeGuideSteps(t, steps, ops, tokens, spec)
+}
+
+func assertGuideTokensSynthetic(t *testing.T, tokenSet map[string]bool) {
+	t.Helper()
 	for token := range tokenSet {
 		if !regexp.MustCompile(`^[a-z][a-z0-9-]{1,31}$`).MatchString(token) {
 			t.Fatalf("documented token %q does not look clearly synthetic", token)
 		}
 	}
-	steps := parseGuideWalkthrough(t, guide)
+}
+
+func assertGuideStepShape(t *testing.T, steps []guideStep, expectedMethods, expectedPaths []string) {
+	t.Helper()
 	if len(steps) != 7 {
 		t.Fatalf("walkthrough has %d steps, want 7", len(steps))
 	}
-	expectedSteps := []struct {
-		Method string
-		Path   string
-	}{
-		{"POST", "/api/v1/parties/drafts"},
-		{"POST", "/api/v1/registrations/{}/submit"},
-		{"POST", "/api/v1/parties/drafts"},
-		{"POST", "/api/v1/registrations/{}/submit"},
-		{"GET", "/api/v1/registrations/{}"},
-		{"POST", "/api/v1/registrations/{}/candidates/{}/resolve"},
-		{"POST", "/api/v1/registrations/{}/approve"},
-	}
 	for index, step := range steps {
-		if step.Method != expectedSteps[index].Method || normalizePath(step.Path) != expectedSteps[index].Path {
+		if step.Method != expectedMethods[index] || normalizePath(step.Path) != expectedPaths[index] {
 			t.Fatalf("step %d = %s %s, want %s %s", step.Number, step.Method, step.Path,
-				expectedSteps[index].Method, expectedSteps[index].Path)
-		}
-		assertGuideStepSynthetic(t, step, tokenSet)
-		opKey := step.Method + " " + normalizePath(step.Path)
-		op, ok := ops[opKey]
-		if !ok {
-			t.Fatalf("step %d operation %s is not documented in OpenAPI", step.Number, opKey)
-		}
-		if step.Body != "" {
-			examples := requestExampleValues(t, spec, op)
-			matched := false
-			for _, example := range examples {
-				if jsonEqual(t, step.BodyObj, example) {
-					matched = true
-					break
-				}
-			}
-			if !matched {
-				t.Fatalf("step %d body differs from every OpenAPI request example for %s", step.Number, op.OpID)
-			}
-		}
-		if !operationHasExample(t, spec, op.Op) {
-			t.Fatalf("step %d operation %s has no OpenAPI example", step.Number, op.OpID)
+				expectedMethods[index], expectedPaths[index])
 		}
 	}
+}
 
+func assertGuideStepDocumented(t *testing.T, spec map[string]any, ops map[string]specOperation, step guideStep, tokenSet map[string]bool) {
+	t.Helper()
+	assertGuideStepSynthetic(t, step, tokenSet)
+	opKey := step.Method + " " + normalizePath(step.Path)
+	op, ok := ops[opKey]
+	if !ok {
+		t.Fatalf("step %d operation %s is not documented in OpenAPI", step.Number, opKey)
+	}
+	if step.Body != "" {
+		assertStepBodyMatchesExample(t, spec, op, step)
+	}
+	if !operationHasExample(t, spec, op.Op) {
+		t.Fatalf("step %d operation %s has no OpenAPI example", step.Number, op.OpID)
+	}
+}
+
+func assertStepBodyMatchesExample(t *testing.T, spec map[string]any, op specOperation, step guideStep) {
+	t.Helper()
+	examples := requestExampleValues(t, spec, op)
+	for _, example := range examples {
+		if jsonEqual(t, step.BodyObj, example) {
+			return
+		}
+	}
+	t.Fatalf("step %d body differs from every OpenAPI request example for %s", step.Number, op.OpID)
+}
+
+func executeGuideSteps(t *testing.T, steps []guideStep, ops map[string]specOperation, tokens map[string]auth.Principal, spec map[string]any) {
+	t.Helper()
 	env := newTestEnv(t, tokens)
-
 	responses := make(map[int]map[string]any)
 	for _, step := range steps {
-		path := substituteStepPlaceholders(t, step.Path, responses)
-		body := substituteBodyPlaceholders(t, step.Body, responses)
-		req := httptest.NewRequestWithContext(t.Context(), step.Method, path, strings.NewReader(body))
-		for name, value := range step.Headers {
-			req.Header.Set(name, value)
-		}
-		rec := httptest.NewRecorder()
-		env.server.ServeHTTP(rec, req)
-
-		key := step.Method + " " + normalizePath(step.Path)
-		op := ops[key]
-		expectedStatus := http.StatusOK
-		if _, isCreated := asMap(t, op.Op["responses"])["201"]; isCreated {
-			expectedStatus = http.StatusCreated
-		}
-		if rec.Code != expectedStatus {
-			t.Fatalf("step %d %s %s status = %d, want %d; body=%s",
-				step.Number, step.Method, path, rec.Code, expectedStatus, rec.Body.String())
-		}
-		if got := rec.Header().Get("Content-Type"); !strings.HasPrefix(got, "application/json") {
-			t.Fatalf("step %d Content-Type = %q, want application/json", step.Number, got)
-		}
-		var decoded map[string]any
-		if err := json.Unmarshal(rec.Body.Bytes(), &decoded); err != nil {
-			t.Fatalf("step %d response is not a JSON object: %v; body=%s", step.Number, err, rec.Body.String())
-		}
-		responses[step.Number] = decoded
-		assertStepResponseSchema(t, spec, op, step, rec.Code, decoded)
-		assertStepState(t, step.Number, decoded)
+		executeGuideStep(t, env, spec, ops, step, responses)
 	}
+}
+
+func executeGuideStep(t *testing.T, env *testEnv, spec map[string]any, ops map[string]specOperation, step guideStep, responses map[int]map[string]any) {
+	t.Helper()
+	path := substituteStepPlaceholders(t, step.Path, responses)
+	body := substituteBodyPlaceholders(t, step.Body, responses)
+	req := httptest.NewRequestWithContext(t.Context(), step.Method, path, strings.NewReader(body))
+	for name, value := range step.Headers {
+		req.Header.Set(name, value)
+	}
+	rec := httptest.NewRecorder()
+	env.server.ServeHTTP(rec, req)
+
+	op := ops[step.Method+" "+normalizePath(step.Path)]
+	expectedStatus := expectedGuideStatus(t, op)
+	assertGuideStatus(t, step, path, rec, expectedStatus)
+	assertGuideContentType(t, step, rec)
+	decoded := decodeGuideResponse(t, step.Number, rec)
+	responses[step.Number] = decoded
+	assertStepResponseSchema(t, spec, op, step, rec.Code, decoded)
+	assertStepState(t, step.Number, decoded)
+}
+
+func expectedGuideStatus(t *testing.T, op specOperation) int {
+	t.Helper()
+	if _, isCreated := asMap(t, op.Op["responses"])["201"]; isCreated {
+		return http.StatusCreated
+	}
+	return http.StatusOK
+}
+
+func assertGuideStatus(t *testing.T, step guideStep, path string, rec *httptest.ResponseRecorder, expectedStatus int) {
+	t.Helper()
+	if rec.Code != expectedStatus {
+		t.Fatalf("step %d %s %s status = %d, want %d; body=%s",
+			step.Number, step.Method, path, rec.Code, expectedStatus, rec.Body.String())
+	}
+}
+
+func assertGuideContentType(t *testing.T, step guideStep, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	if got := rec.Header().Get("Content-Type"); !strings.HasPrefix(got, "application/json") {
+		t.Fatalf("step %d Content-Type = %q, want application/json", step.Number, got)
+	}
+}
+
+func decodeGuideResponse(t *testing.T, step int, rec *httptest.ResponseRecorder) map[string]any {
+	t.Helper()
+	var decoded map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &decoded); err != nil {
+		t.Fatalf("step %d response is not a JSON object: %v; body=%s", step, err, rec.Body.String())
+	}
+	return decoded
 }
 
 func assertGuideStepSynthetic(t *testing.T, step guideStep, tokenSet map[string]bool) {
@@ -195,49 +240,62 @@ func assertStepState(t *testing.T, step int, response map[string]any) {
 	t.Helper()
 	switch step {
 	case 2:
-		if state := asString(t, response["state"]); state != "submitted" {
-			t.Fatalf("step 2 state = %q, want submitted", state)
-		}
+		assertStepStateValue(t, step, response, "submitted")
 	case 4:
-		if state := asString(t, response["state"]); state != "held" {
-			t.Fatalf("step 4 state = %q, want held", state)
-		}
-		holds := stringList(t, response["holds"])
-		found := false
-		for _, hold := range holds {
-			if hold == "possible_match" {
-				found = true
-			}
-		}
-		if !found {
-			t.Fatalf("step 4 holds = %v, want possible_match", holds)
-		}
+		assertStepHeldState(t, response)
 	case 5:
-		candidates, ok := response["candidates"].([]any)
-		if !ok || len(candidates) == 0 {
-			t.Fatalf("step 5 candidates = %v, want at least one", response["candidates"])
-		}
-		candidate := asMap(t, candidates[0])
-		if asString(t, candidate["candidate_reference"]) == "" {
-			t.Fatal("step 5 first candidate has no candidate_reference")
-		}
+		assertStepCandidate(t, response)
 	case 6:
-		if state := asString(t, response["state"]); state != "submitted" {
-			t.Fatalf("step 6 state = %q, want submitted", state)
-		}
-		if holds := stringList(t, response["holds"]); len(holds) != 0 {
-			t.Fatalf("step 6 holds = %v, want empty", holds)
-		}
+		assertStepSubmittedWithoutHolds(t, response)
 	case 7:
-		if state := asString(t, response["state"]); state != "completed" {
-			t.Fatalf("step 7 state = %q, want completed", state)
-		}
-		taxpayer := asMap(t, response["taxpayer"])
-		if asString(t, taxpayer["tin"]) == "" {
-			t.Fatal("step 7 completed application has no taxpayer TIN")
-		}
-		if asString(t, response["party"]) == "" {
-			t.Fatal("step 7 completed application has no party reference")
-		}
+		assertStepCompleted(t, response)
+	}
+}
+
+func assertStepStateValue(t *testing.T, step int, response map[string]any, want string) {
+	t.Helper()
+	if state := asString(t, response["state"]); state != want {
+		t.Fatalf("step %d state = %q, want %s", step, state, want)
+	}
+}
+
+func assertStepHeldState(t *testing.T, response map[string]any) {
+	t.Helper()
+	assertStepStateValue(t, 4, response, "held")
+	holds := stringList(t, response["holds"])
+	if !slices.Contains(holds, "possible_match") {
+		t.Fatalf("step 4 holds = %v, want possible_match", holds)
+	}
+}
+
+func assertStepCandidate(t *testing.T, response map[string]any) {
+	t.Helper()
+	candidates, ok := response["candidates"].([]any)
+	if !ok || len(candidates) == 0 {
+		t.Fatalf("step 5 candidates = %v, want at least one", response["candidates"])
+	}
+	candidate := asMap(t, candidates[0])
+	if asString(t, candidate["candidate_reference"]) == "" {
+		t.Fatal("step 5 first candidate has no candidate_reference")
+	}
+}
+
+func assertStepSubmittedWithoutHolds(t *testing.T, response map[string]any) {
+	t.Helper()
+	assertStepStateValue(t, 6, response, "submitted")
+	if holds := stringList(t, response["holds"]); len(holds) != 0 {
+		t.Fatalf("step 6 holds = %v, want empty", holds)
+	}
+}
+
+func assertStepCompleted(t *testing.T, response map[string]any) {
+	t.Helper()
+	assertStepStateValue(t, 7, response, "completed")
+	taxpayer := asMap(t, response["taxpayer"])
+	if asString(t, taxpayer["tin"]) == "" {
+		t.Fatal("step 7 completed application has no taxpayer TIN")
+	}
+	if asString(t, response["party"]) == "" {
+		t.Fatal("step 7 completed application has no party reference")
 	}
 }

@@ -176,33 +176,37 @@ func TestTINRuleAcrossRange(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			cfg := tinConfig(tt.algorithm, tt.weights)
-			rule, err := NewTINRule(cfg)
-			if err != nil {
-				t.Fatalf("NewTINRule: %v", err)
-			}
-			if rule.Algorithm() != tt.algorithm || rule.SerialDigits() != 8 || rule.CheckDigits() != tt.checkLen {
-				t.Fatalf("rule settings = %s/%d/%d", rule.Algorithm(), rule.SerialDigits(), rule.CheckDigits())
-			}
-			if rule.MinSerial() != 1 || rule.MaxSerial() != 99999999 {
-				t.Fatalf("rule range = %d..%d", rule.MinSerial(), rule.MaxSerial())
-			}
-			minTin, skipped, err := rule.Issue(rule.MinSerial())
-			if err != nil || skipped || minTin != tt.minWant {
-				t.Fatalf("Issue(min) = %q skipped=%v err=%v, want %q", minTin, skipped, err, tt.minWant)
-			}
-			maxTin, skipped, err := rule.Issue(rule.MaxSerial())
-			if err != nil || skipped || maxTin != tt.maxWant {
-				t.Fatalf("Issue(max) = %q skipped=%v err=%v, want %q", maxTin, skipped, err, tt.maxWant)
-			}
-			if !rule.ValidTIN(minTin) || !rule.ValidTIN(maxTin) {
-				t.Fatalf("range edge validation failed: %q %q", minTin, maxTin)
-			}
-			five, skipped, err := rule.Issue(5)
-			if err != nil || skipped != tt.skipFive {
-				t.Fatalf("Issue(5) = %q skipped=%v err=%v, want skip=%v", five, skipped, err, tt.skipFive)
-			}
+			assertRuleRangeCase(t, tt.algorithm, tt.weights, tt.checkLen, tt.minWant, tt.maxWant, tt.skipFive)
 		})
+	}
+}
+
+func assertRuleRangeCase(t *testing.T, algorithm string, weights []int, checkLen int, minWant, maxWant string, skipFive bool) {
+	t.Helper()
+	rule, err := NewTINRule(tinConfig(algorithm, weights))
+	if err != nil {
+		t.Fatalf("NewTINRule: %v", err)
+	}
+	if rule.Algorithm() != algorithm || rule.SerialDigits() != 8 || rule.CheckDigits() != checkLen {
+		t.Fatalf("rule settings = %s/%d/%d", rule.Algorithm(), rule.SerialDigits(), rule.CheckDigits())
+	}
+	if rule.MinSerial() != 1 || rule.MaxSerial() != 99999999 {
+		t.Fatalf("rule range = %d..%d", rule.MinSerial(), rule.MaxSerial())
+	}
+	minTin, skipped, err := rule.Issue(rule.MinSerial())
+	if err != nil || skipped || minTin != minWant {
+		t.Fatalf("Issue(min) = %q skipped=%v err=%v, want %q", minTin, skipped, err, minWant)
+	}
+	maxTin, skipped, err := rule.Issue(rule.MaxSerial())
+	if err != nil || skipped || maxTin != maxWant {
+		t.Fatalf("Issue(max) = %q skipped=%v err=%v, want %q", maxTin, skipped, err, maxWant)
+	}
+	if !rule.ValidTIN(minTin) || !rule.ValidTIN(maxTin) {
+		t.Fatalf("range edge validation failed: %q %q", minTin, maxTin)
+	}
+	five, skipped, err := rule.Issue(5)
+	if err != nil || skipped != skipFive {
+		t.Fatalf("Issue(5) = %q skipped=%v err=%v, want skip=%v", five, skipped, err, skipFive)
 	}
 }
 
@@ -221,35 +225,39 @@ func TestTINRuleRejectsSingleDigitChangeForManySamples(t *testing.T) {
 	}
 	serials := []int64{1, 2, 4, 6, 12, 12345678, 50000000, 99999999}
 	for _, cfg := range configs {
-		rule := TINRule{cfg: cfg}
-		validSamples := 0
-		for _, serial := range serials {
-			issued, skipped, err := rule.Issue(serial)
-			if err != nil {
-				t.Fatalf("Issue(%d): %v", serial, err)
-			}
-			if skipped {
-				continue
-			}
-			validSamples++
-			if !rule.ValidTIN(issued) {
-				t.Fatalf("ValidTIN(%q) = false", issued)
-			}
-			assertNoSingleSubstitution(t, rule, issued)
-			for _, wrong := range []string{issued[:len(issued)-1], issued + "0", "0" + issued} {
-				if rule.ValidTIN(wrong) {
-					t.Fatalf("ValidTIN(%q) = true for wrong width", wrong)
-				}
-			}
-			withLetter := []byte(issued)
-			withLetter[0] = 'A'
-			if rule.ValidTIN(string(withLetter)) {
-				t.Fatalf("ValidTIN(%q) = true for non-digit", withLetter)
+		assertTINRuleSamples(t, TINRule{cfg: cfg}, serials)
+	}
+}
+
+func assertTINRuleSamples(t *testing.T, rule TINRule, serials []int64) {
+	t.Helper()
+	validSamples := 0
+	for _, serial := range serials {
+		issued, skipped, err := rule.Issue(serial)
+		if err != nil {
+			t.Fatalf("Issue(%d): %v", serial, err)
+		}
+		if skipped {
+			continue
+		}
+		validSamples++
+		if !rule.ValidTIN(issued) {
+			t.Fatalf("ValidTIN(%q) = false", issued)
+		}
+		assertNoSingleSubstitution(t, rule, issued)
+		for _, wrong := range []string{issued[:len(issued)-1], issued + "0", "0" + issued} {
+			if rule.ValidTIN(wrong) {
+				t.Fatalf("ValidTIN(%q) = true for wrong width", wrong)
 			}
 		}
-		if validSamples < 6 {
-			t.Fatalf("algorithm %s produced only %d valid samples", cfg.Algorithm, validSamples)
+		withLetter := []byte(issued)
+		withLetter[0] = 'A'
+		if rule.ValidTIN(string(withLetter)) {
+			t.Fatalf("ValidTIN(%q) = true for non-digit", withLetter)
 		}
+	}
+	if validSamples < 6 {
+		t.Fatalf("algorithm %s produced only %d valid samples", rule.Algorithm(), validSamples)
 	}
 }
 
@@ -269,22 +277,17 @@ func assertNoSingleSubstitution(t *testing.T, rule TINRule, issued string) {
 	}
 }
 
-// TestTINRuleRejectsBadConfigurationAndOutOfRangeRange proves configuration
-// errors name the setting without its value and out-of-range serials fail.
-func TestTINRuleRejectsBadConfigurationAndOutOfRangeRange(t *testing.T) {
-	t.Parallel()
-	_ = t.Context()
-
-	weights := []int{9, 8, 7, 6, 5, 4, 3, 2}
-	rule, err := NewTINRule(tinConfig(AlgorithmMod11, weights))
-	if err != nil {
-		t.Fatalf("NewTINRule: %v", err)
-	}
+func assertOutOfRangeRejected(t *testing.T, rule TINRule) {
+	t.Helper()
 	for _, serial := range []int64{0, -1, rule.MaxSerial() + 1} {
 		if _, _, err := rule.Issue(serial); !errors.Is(err, ErrSerialOutOfRange) {
 			t.Fatalf("Issue(%d) = %v, want ErrSerialOutOfRange", serial, err)
 		}
 	}
+}
+
+func assertUnknownAlgorithmRejected(t *testing.T) {
+	t.Helper()
 	if (TINRule{cfg: TIN{Algorithm: "unknown"}}).CheckDigits() != 0 {
 		t.Fatal("CheckDigits for unknown algorithm = nonzero")
 	}
@@ -301,6 +304,21 @@ func TestTINRuleRejectsBadConfigurationAndOutOfRangeRange(t *testing.T) {
 	if _, ok := firstUsableSerial(TIN{SerialDigits: 1, MinSerial: 5, MaxSerial: 5, Algorithm: AlgorithmMod11, Weights: []int{2}}); ok {
 		t.Fatal("firstUsableSerial found only forbidden serial 5")
 	}
+}
+
+// TestTINRuleRejectsBadConfigurationAndOutOfRangeRange proves configuration
+// errors name the setting without its value and out-of-range serials fail.
+func TestTINRuleRejectsBadConfigurationAndOutOfRangeRange(t *testing.T) {
+	t.Parallel()
+	_ = t.Context()
+
+	weights := []int{9, 8, 7, 6, 5, 4, 3, 2}
+	rule, err := NewTINRule(tinConfig(AlgorithmMod11, weights))
+	if err != nil {
+		t.Fatalf("NewTINRule: %v", err)
+	}
+	assertOutOfRangeRejected(t, rule)
+	assertUnknownAlgorithmRejected(t)
 
 	badWeights := append([]int(nil), weights...)
 	badWeights[0] = 11

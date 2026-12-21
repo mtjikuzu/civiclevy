@@ -301,17 +301,30 @@ func TestE2kCase5AppendOnlyCorrections(t *testing.T) {
 	clk.Set(correctionRecorded)
 	e2kApproveAmendment(t, s, amendment, "2019-06-01")
 
-	effective, recorded, before, after := e2kStoredFact(t, s, approved.Party, 1, fieldPath)
+	e2kAssertOriginalFactUnchanged(t, s, approved.Party, fieldPath, origEffective, origRecorded, origBefore, origAfter)
+	e2kAssertCorrectionRowsGrew(t, s, approved.Party, fieldPath, origIntervalCount)
+	e2kAssertCorrectionSupersedes(t, s, approved.Party, correctionRecorded)
+	e2kAssertFactsImmutable(t, s, approved.Party)
+}
+
+func e2kAssertOriginalFactUnchanged(t *testing.T, s *testServer, partyRef, fieldPath,
+	origEffective string, origRecorded time.Time, origBefore, origAfter []byte) {
+	t.Helper()
+	effective, recorded, before, after := e2kStoredFact(t, s, partyRef, 1, fieldPath)
 	if effective != origEffective || !recorded.Equal(origRecorded) ||
 		!bytes.Equal(before, origBefore) || !bytes.Equal(after, origAfter) {
 		t.Fatalf("earlier fact was rewritten: effective %s/%s recorded %v/%v",
 			effective, origEffective, recorded, origRecorded)
 	}
+}
+
+func e2kAssertCorrectionRowsGrew(t *testing.T, s *testServer, partyRef, fieldPath string, origIntervalCount int64) {
+	t.Helper()
 	var origIntervalEffective string
 	var origIntervalRecorded time.Time
 	if err := s.store.QueryRow(t.Context(),
 		`SELECT to_char(effective_date, 'YYYY-MM-DD'), recorded_at FROM profile_effective_interval
-		 WHERE party = $1 AND revision = 1`, approved.Party,
+		 WHERE party = $1 AND revision = 1`, partyRef,
 	).Scan(&origIntervalEffective, &origIntervalRecorded); err != nil {
 		t.Fatalf("reload revision 1 interval: %v", err)
 	}
@@ -319,21 +332,24 @@ func TestE2kCase5AppendOnlyCorrections(t *testing.T) {
 		t.Fatalf("revision 1 interval rewritten: %s %v", origIntervalEffective, origIntervalRecorded)
 	}
 	if got := scalarInt(t, s.store,
-		`SELECT count(*) FROM profile_effective_interval WHERE party = $1`, approved.Party); got != 2 {
+		`SELECT count(*) FROM profile_effective_interval WHERE party = $1`, partyRef); got != 2 {
 		t.Fatalf("interval rows after correction = %d, want 2", got)
 	}
 	if got := scalarInt(t, s.store,
 		`SELECT count(*) FROM profile_effective_change WHERE party = $1 AND revision = 2 AND field_path = $2`,
-		approved.Party, fieldPath); got != 1 {
+		partyRef, fieldPath); got != 1 {
 		t.Fatalf("correction change rows = %d, want 1", got)
 	}
 	if got := scalarInt(t, s.store,
-		`SELECT count(*) FROM profile_effective_change WHERE party = $1`, approved.Party); got <= origIntervalCount {
+		`SELECT count(*) FROM profile_effective_change WHERE party = $1`, partyRef); got <= origIntervalCount {
 		t.Fatalf("change rows did not grow: before %d after %d", origIntervalCount, got)
 	}
+}
 
+func e2kAssertCorrectionSupersedes(t *testing.T, s *testServer, partyRef string, correctionRecorded time.Time) {
+	t.Helper()
 	// The later-recorded backdated correction supersedes the earlier fact.
-	latest, err := s.svc.EffectiveProfileAsOf(t.Context(), approved.Party, "2024-06-30", time.Time{})
+	latest, err := s.svc.EffectiveProfileAsOf(t.Context(), partyRef, "2024-06-30", time.Time{})
 	if err != nil {
 		t.Fatalf("reconstruct after correction: %v", err)
 	}
@@ -341,7 +357,7 @@ func TestE2kCase5AppendOnlyCorrections(t *testing.T) {
 		*latest.Profile.FinancialYearEnd != "12-31" {
 		t.Fatalf("superseding correction not effective: %+v", latest)
 	}
-	pre, err := s.svc.EffectiveProfileAsOf(t.Context(), approved.Party, "2024-06-30",
+	pre, err := s.svc.EffectiveProfileAsOf(t.Context(), partyRef, "2024-06-30",
 		correctionRecorded.Add(-time.Minute))
 	if err != nil {
 		t.Fatalf("reconstruct with pre-correction cutoff: %v", err)
@@ -350,12 +366,15 @@ func TestE2kCase5AppendOnlyCorrections(t *testing.T) {
 		*pre.Profile.FinancialYearEnd != "02-28" {
 		t.Fatalf("pre-correction knowledge = %+v", pre)
 	}
+}
 
+func e2kAssertFactsImmutable(t *testing.T, s *testServer, partyRef string) {
+	t.Helper()
 	sqlStatements := []string{
-		`UPDATE profile_effective_interval SET effective_date = '2000-01-01' WHERE party = '` + approved.Party + `'`,
-		`DELETE FROM profile_effective_interval WHERE party = '` + approved.Party + `'`,
-		`UPDATE profile_effective_change SET recorded_at = now() WHERE party = '` + approved.Party + `'`,
-		`DELETE FROM profile_effective_change WHERE party = '` + approved.Party + `'`,
+		`UPDATE profile_effective_interval SET effective_date = '2000-01-01' WHERE party = '` + partyRef + `'`,
+		`DELETE FROM profile_effective_interval WHERE party = '` + partyRef + `'`,
+		`UPDATE profile_effective_change SET recorded_at = now() WHERE party = '` + partyRef + `'`,
+		`DELETE FROM profile_effective_change WHERE party = '` + partyRef + `'`,
 	}
 	for _, statement := range sqlStatements {
 		if _, err := s.store.Exec(t.Context(), statement); err == nil {
@@ -420,6 +439,15 @@ func TestE2kCase6AllAttributesCovered(t *testing.T) {
 		"/profile/financial_year_end":     `"12-31"`,
 		"/profile/primary_sector":         `"4690"`,
 	}
+	e2kAssertProfileChangeFacts(t, facts, expected, recordedAt)
+	e2kAssertReconstructedAllAttributes(t, s, approved.Party)
+	e2kAssertProfileIntervalAudit(t, s, approved.Party, amendment.Reference, expected)
+	e2kAssertChangeCiphertext(t, s, approved.Party)
+}
+
+func e2kAssertProfileChangeFacts(t *testing.T, facts []ProfileFieldFact,
+	expected map[string]string, recordedAt time.Time) {
+	t.Helper()
 	for path, wantAfter := range expected {
 		fact := e2kFactByRevisionPath(t, facts, 2, path)
 		if fact.EffectiveDate != "2024-06-30" ||
@@ -430,8 +458,11 @@ func TestE2kCase6AllAttributesCovered(t *testing.T) {
 			t.Fatalf("%s after = %s, want %s", path, got, wantAfter)
 		}
 	}
+}
 
-	reconstructed, err := s.svc.EffectiveProfileAsOf(t.Context(), approved.Party, "2024-06-30", time.Time{})
+func e2kAssertReconstructedAllAttributes(t *testing.T, s *testServer, partyRef string) {
+	t.Helper()
+	reconstructed, err := s.svc.EffectiveProfileAsOf(t.Context(), partyRef, "2024-06-30", time.Time{})
 	if err != nil {
 		t.Fatalf("reconstruct all attributes: %v", err)
 	}
@@ -442,7 +473,11 @@ func TestE2kCase6AllAttributesCovered(t *testing.T) {
 		reconstructed.Profile.PrimarySector == nil || *reconstructed.Profile.PrimarySector != "4690" {
 		t.Fatalf("reconstructed all attributes = %+v", reconstructed.Profile)
 	}
+}
 
+func e2kAssertProfileIntervalAudit(t *testing.T, s *testServer, partyRef, application string,
+	expected map[string]string) {
+	t.Helper()
 	expectedPaths := make([]string, 0, len(expected))
 	for path := range expected {
 		expectedPaths = append(expectedPaths, path)
@@ -456,7 +491,7 @@ func TestE2kCase6AllAttributesCovered(t *testing.T) {
 		 FROM history_record h
 		 WHERE h.target = $1 AND h.action = $2 AND h.target_revision = 2
 		 ORDER BY h.id DESC LIMIT 1`,
-		approved.Party, ActionProfileIntervalRecorded,
+		partyRef, ActionProfileIntervalRecorded,
 	).Scan(&rowJSON, &metadataJSON, &changedFields); err != nil {
 		t.Fatalf("load profile interval audit entry: %v", err)
 	}
@@ -468,7 +503,7 @@ func TestE2kCase6AllAttributesCovered(t *testing.T) {
 		t.Fatalf("decode audit metadata: %v", err)
 	}
 	if metadata["effective_date"] != "2024-06-30" || metadata["revision"] != float64(2) ||
-		metadata["application"] != amendment.Reference || metadata["recorded_at"] == nil {
+		metadata["application"] != application || metadata["recorded_at"] == nil {
 		t.Fatalf("audit metadata = %+v", metadata)
 	}
 	for _, secret := range []string{"Katherine", "Johnson", "2 Secret Road", "BANKNEW00009", "12-31"} {
@@ -476,7 +511,11 @@ func TestE2kCase6AllAttributesCovered(t *testing.T) {
 			t.Fatalf("audit entry leaked protected value %q: %s", secret, rowJSON)
 		}
 	}
-	_, _, beforeCipher, afterCipher := e2kStoredFact(t, s, approved.Party, 2, "/profile/bank_reference")
+}
+
+func e2kAssertChangeCiphertext(t *testing.T, s *testServer, partyRef string) {
+	t.Helper()
+	_, _, beforeCipher, afterCipher := e2kStoredFact(t, s, partyRef, 2, "/profile/bank_reference")
 	if bytes.Contains(beforeCipher, []byte("BANKREF12345")) ||
 		bytes.Contains(afterCipher, []byte("BANKNEW00009")) {
 		t.Fatal("stored profile change ciphertext contains plaintext bank values")
@@ -573,34 +612,44 @@ func TestE2kValidationErrorsAndMissingKnowledge(t *testing.T) {
 		t.Fatalf("interval rows after invalid effective date = %d, want 1", got)
 	}
 
-	if _, err := s.svc.EffectiveProfileAsOf(t.Context(), approved.Party, "not-a-date", time.Time{}); err == nil {
+	e2kAssertEffectiveProfileErrors(t, s, approved.Party)
+	e2kAssertInvalidIntervalInputs(t, s, approved.Party)
+	e2kAssertProfileFactRedaction(t, approved.Party)
+}
+
+func e2kAssertEffectiveProfileErrors(t *testing.T, s *testServer, partyRef string) {
+	t.Helper()
+	if _, err := s.svc.EffectiveProfileAsOf(t.Context(), partyRef, "not-a-date", time.Time{}); err == nil {
 		t.Fatal("EffectiveProfileAsOf invalid date = nil, want error")
 	}
-	if _, err := s.svc.EffectiveProfileAsOf(t.Context(), approved.Party, "2020-01-01", time.Time{}); !errors.Is(err, domain.ErrNotFound) {
+	if _, err := s.svc.EffectiveProfileAsOf(t.Context(), partyRef, "2020-01-01", time.Time{}); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("EffectiveProfileAsOf before first effective date = %v, want not found", err)
 	}
 	if _, err := s.svc.EffectiveProfileAsOf(t.Context(), "", "2024-01-10", time.Time{}); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("EffectiveProfileAsOf empty party = %v, want not found", err)
 	}
-	if _, err := s.svc.ProfileChangeFacts(t.Context(), approved.Party, "bad", time.Time{}); err == nil {
+	if _, err := s.svc.ProfileChangeFacts(t.Context(), partyRef, "bad", time.Time{}); err == nil {
 		t.Fatal("ProfileChangeFacts invalid date = nil, want error")
 	}
 	emptyFacts, err := s.svc.ProfileChangeFacts(t.Context(), "party-unknown", "2024-01-10", time.Time{})
 	if err != nil || len(emptyFacts) != 0 {
 		t.Fatalf("ProfileChangeFacts unknown party = %+v/%v, want empty", emptyFacts, err)
 	}
+}
 
-	err = s.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+func e2kAssertInvalidIntervalInputs(t *testing.T, s *testServer, partyRef string) {
+	t.Helper()
+	err := s.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
 		if err := s.svc.recordProfileEffectiveRevision(ctx, tx, profileIntervalRecordInput{}); err == nil {
 			t.Fatal("empty interval input = nil, want error")
 		}
 		if err := s.svc.recordProfileEffectiveRevision(ctx, tx, profileIntervalRecordInput{
-			Party: approved.Party, Revision: 1,
+			Party: partyRef, Revision: 1,
 		}); err == nil {
 			t.Fatal("interval input without recorded time = nil, want error")
 		}
 		if err := s.svc.recordProfileEffectiveRevision(ctx, tx, profileIntervalRecordInput{
-			Party: approved.Party, Revision: 1, RecordedAt: fixedInstant, EffectiveDate: "bad",
+			Party: partyRef, Revision: 1, RecordedAt: fixedInstant, EffectiveDate: "bad",
 		}); err == nil {
 			t.Fatal("interval input with invalid effective date = nil, want error")
 		}
@@ -611,10 +660,13 @@ func TestE2kValidationErrorsAndMissingKnowledge(t *testing.T) {
 	if err == nil {
 		t.Fatal("interval input for missing party = nil, want error")
 	}
+}
 
+func e2kAssertProfileFactRedaction(t *testing.T, partyRef string) {
+	t.Helper()
 	const secret = "secret-fact-value-55555"
 	fact := ProfileFieldFact{
-		Party: approved.Party, Revision: 2, FieldPath: "/profile/bank_reference",
+		Party: partyRef, Revision: 2, FieldPath: "/profile/bank_reference",
 		EffectiveDate: "2024-06-30", RecordedAt: fixedInstant,
 		Before: protected.NewValue([]byte(`"` + secret + `"`)),
 		After:  protected.NewValue([]byte(`"` + secret + `"`)),

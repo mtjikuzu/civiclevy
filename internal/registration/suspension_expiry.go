@@ -98,9 +98,7 @@ func (s *Service) applySuspensionExtensionTx(ctx context.Context, tx pgx.Tx, act
 	if err := insertSuspensionExtension(ctx, tx, extension); err != nil {
 		return SuspensionCase{}, err
 	}
-	if err := s.writeHistory(ctx, tx, data.reg.Reference, data.reg.Revision, ActionTypeSuspensionExtended,
-		actor.ID, data.partyInfo.Office, data.reg.State, data.reg.State, []string{"end_date"},
-		reason, taxTypeRegistrationPurpose, channelService, requestID); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: data.reg.Reference, revision: data.reg.Revision, action: ActionTypeSuspensionExtended, actor: actor.ID, office: data.partyInfo.Office, previous: data.reg.State, next: data.reg.State, changed: []string{"end_date"}, reason: reason, purpose: taxTypeRegistrationPurpose, channel: channelService, requestID: requestID}); err != nil {
 		return SuspensionCase{}, err
 	}
 	c.EndDate = endDate
@@ -191,9 +189,7 @@ func (s *Service) monitorSuspensionExpiryCaseTx(ctx context.Context, tx pgx.Tx, 
 		}
 		if flagged {
 			result.SuspensionReviewFlagsRaised++
-			if err := s.writeHistory(ctx, tx, reg.Reference, reg.Revision, ActionTypeSuspensionReviewFlagged,
-				actor.ID, partyInfo.Office, reg.State, reg.State, []string{"review_flagged"},
-				suspensionExpiryReviewReason, taxTypeRegistrationPurpose, channelService, requestID); err != nil {
+			if err := s.writeHistory(ctx, tx, historyInput{target: reg.Reference, revision: reg.Revision, action: ActionTypeSuspensionReviewFlagged, actor: actor.ID, office: partyInfo.Office, previous: reg.State, next: reg.State, changed: []string{"review_flagged"}, reason: suspensionExpiryReviewReason, purpose: taxTypeRegistrationPurpose, channel: channelService, requestID: requestID}); err != nil {
 				return err
 			}
 		}
@@ -342,9 +338,7 @@ func (s *Service) referSuspensionCaseTx(ctx context.Context, tx pgx.Tx,
 	if err := insertSuspensionReferral(ctx, tx, referral); err != nil {
 		return SuspensionCase{}, err
 	}
-	if err := s.writeHistory(ctx, tx, data.reg.Reference, data.reg.Revision, ActionTypeSuspensionReferred,
-		cmd.Actor.ID, data.partyInfo.Office, data.reg.State, data.reg.State, []string{"referral"},
-		cmd.Reason, taxTypeRegistrationPurpose, channelStaff, cmd.RequestID); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: data.reg.Reference, revision: data.reg.Revision, action: ActionTypeSuspensionReferred, actor: cmd.Actor.ID, office: data.partyInfo.Office, previous: data.reg.State, next: data.reg.State, changed: []string{"referral"}, reason: cmd.Reason, purpose: taxTypeRegistrationPurpose, channel: channelStaff, requestID: cmd.RequestID}); err != nil {
 		return SuspensionCase{}, err
 	}
 	c.Revision++
@@ -402,8 +396,7 @@ func (s *Service) SuspensionReviewQueue(ctx context.Context, actor auth.Principa
 		var outcomeErr error
 		err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 			outcomeErr = domain.ErrForbidden
-			return s.recordReadDenied(ctx, tx, actor, refusalOffice(actor), requestID,
-				audit.PurposeReadSearch, refusalTargetSuspensionQueue, "forbidden")
+			return s.recordReadDenied(ctx, tx, actor, auditReadInput{office: refusalOffice(actor), requestID: requestID, purpose: audit.PurposeReadSearch, targetKind: refusalTargetSuspensionQueue, reason: refusalReasonForbidden})
 		})
 		if err != nil {
 			return nil, err
@@ -420,9 +413,7 @@ func (s *Service) SuspensionReviewQueue(ctx context.Context, actor auth.Principa
 		if err != nil {
 			return err
 		}
-		if err := s.recordRead(ctx, tx, actor, string(actor.Office), requestID,
-			audit.PurposeReadSearch, refusalTargetSuspensionQueue,
-			refusalTargetSuspensionQueue, "suspension_review_queue_read"); err != nil {
+		if err := s.recordRead(ctx, tx, actor, auditReadInput{office: string(actor.Office), requestID: requestID, purpose: audit.PurposeReadSearch, targetKind: refusalTargetSuspensionQueue, target: refusalTargetSuspensionQueue, reason: "suspension_review_queue_read"}); err != nil {
 			return err
 		}
 		out = cases

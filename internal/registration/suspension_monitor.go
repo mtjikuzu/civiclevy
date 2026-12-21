@@ -300,9 +300,7 @@ func (s *Service) remindSuspensionRequestTx(ctx context.Context, tx pgx.Tx, acto
 		actor.ID, requestID, now); err != nil {
 		return err
 	}
-	if err := s.writeHistory(ctx, tx, reg.Reference, reg.Revision, ActionTypeStatusReminderSent,
-		actor.ID, partyInfo.Office, reg.State, reg.State, []string{"reminder_sent_at"},
-		suspensionReminderReason, taxTypeRegistrationPurpose, channelService, requestID); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: reg.Reference, revision: reg.Revision, action: ActionTypeStatusReminderSent, actor: actor.ID, office: partyInfo.Office, previous: reg.State, next: reg.State, changed: []string{"reminder_sent_at"}, reason: suspensionReminderReason, purpose: taxTypeRegistrationPurpose, channel: channelService, requestID: requestID}); err != nil {
 		return err
 	}
 	statusReq.ReminderSentAt = &now
@@ -327,13 +325,10 @@ func (s *Service) cancelSuspensionRequestTx(ctx context.Context, tx pgx.Tx, acto
 		actor.ID, requestID, now); err != nil {
 		return err
 	}
-	if err := s.writeHistory(ctx, tx, reg.Reference, reg.Revision, ActionTypeStatusCancelled,
-		actor.ID, partyInfo.Office, reg.State, reg.State, []string{},
-		suspensionCancellationReason, taxTypeRegistrationPurpose, channelService, requestID); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: reg.Reference, revision: reg.Revision, action: ActionTypeStatusCancelled, actor: actor.ID, office: partyInfo.Office, previous: reg.State, next: reg.State, changed: []string{}, reason: suspensionCancellationReason, purpose: taxTypeRegistrationPurpose, channel: channelService, requestID: requestID}); err != nil {
 		return err
 	}
-	if err := s.recordTypeDecision(ctx, tx, reg, partyInfo.Office, DecisionStatusCancelled,
-		actor.ID, suspensionCancellationReason, now); err != nil {
+	if err := s.recordTypeDecision(ctx, tx, typeDecisionInput{reg: reg, office: partyInfo.Office, action: DecisionStatusCancelled, actor: actor.ID, reason: suspensionCancellationReason, now: now}); err != nil {
 		return err
 	}
 	statusReq.CancellationSentAt = &now

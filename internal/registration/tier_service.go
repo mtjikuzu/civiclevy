@@ -467,7 +467,7 @@ func (s *Service) requireIndependentApproval(ctx context.Context, tx pgx.Tx, app
 
 func (s *Service) autoCommitTierOne(ctx context.Context, tx pgx.Tx, actor auth.Principal,
 	requestID string, app Application, now time.Time, storedState string) (result, error) {
-	return s.completeAmendmentFromState(ctx, tx, app, actor.ID, "verified one-time code", now, requestID, storedState)
+	return s.completeAmendmentFromState(ctx, tx, app, completionContext{actor: actor.ID, reason: "verified one-time code", now: now, requestID: requestID, storedState: storedState})
 }
 
 func (s *Service) maybeAutoClearTierTwo(ctx context.Context, tx pgx.Tx, _ auth.Principal,
@@ -552,9 +552,7 @@ func (s *Service) writeTierClearanceHistory(ctx context.Context, tx pgx.Tx, app 
 	if completion.clearanceSource == ClearanceSourceAutomatedMatch {
 		channel = channelService
 	}
-	return s.writeHistoryMetadata(ctx, tx, app.Reference, app.Revision, ActionTierCleared,
-		completion.actor, app.Office, "", "", []string{"clearance_source"}, completion.reason,
-		purposeDecision, channel, completion.requestID, metadata)
+	return s.writeHistoryMetadata(ctx, tx, historyInput{target: app.Reference, revision: app.Revision, action: ActionTierCleared, actor: completion.actor, office: app.Office, previous: "", next: "", changed: []string{"clearance_source"}, reason: completion.reason, purpose: purposeDecision, channel: channel, requestID: completion.requestID, metadata: metadata})
 }
 
 func (s *Service) dispatchTierOneContactAlerts(ctx context.Context, tx pgx.Tx, app Application,

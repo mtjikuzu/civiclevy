@@ -84,13 +84,10 @@ func (s *Service) cancelTypeStatusRequestTx(ctx context.Context, tx pgx.Tx, reg 
 	if !updated {
 		return nil
 	}
-	if err := s.writeHistory(ctx, tx, reg.Reference, reg.Revision, ActionTypeStatusCancelled,
-		actor, office, reg.State, reg.State, []string{}, reason,
-		taxTypeRegistrationPurpose, channelService, requestID); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: reg.Reference, revision: reg.Revision, action: ActionTypeStatusCancelled, actor: actor, office: office, previous: reg.State, next: reg.State, changed: []string{}, reason: reason, purpose: taxTypeRegistrationPurpose, channel: channelService, requestID: requestID}); err != nil {
 		return err
 	}
-	if err := s.recordTypeDecision(ctx, tx, reg, office, DecisionStatusCancelled,
-		actor, reason, now); err != nil {
+	if err := s.recordTypeDecision(ctx, tx, typeDecisionInput{reg: reg, office: office, action: DecisionStatusCancelled, actor: actor, reason: reason, now: now}); err != nil {
 		return err
 	}
 	statusReq, found, err := loadTypeStatusRequest(ctx, tx, ref, false)
@@ -121,12 +118,10 @@ func (s *Service) closeActiveTypeForTerminal(ctx context.Context, tx pgx.Tx, reg
 	if !updated {
 		return ErrStateConflict
 	}
-	if err := s.writeHistory(ctx, tx, reg.Reference, reg.Revision, event.Action,
-		actor, office, event.PreviousState, event.NextState, event.ChangedFields,
-		reason, taxTypeRegistrationPurpose, channelService, requestID); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: reg.Reference, revision: reg.Revision, action: event.Action, actor: actor, office: office, previous: event.PreviousState, next: event.NextState, changed: event.ChangedFields, reason: reason, purpose: taxTypeRegistrationPurpose, channel: channelService, requestID: requestID}); err != nil {
 		return err
 	}
-	return s.recordTypeDecision(ctx, tx, reg, office, DecisionClosed, actor, reason, now)
+	return s.recordTypeDecision(ctx, tx, typeDecisionInput{reg: reg, office: office, action: DecisionClosed, actor: actor, reason: reason, now: now})
 }
 
 func (s *Service) cancelPendingTypeForTerminal(ctx context.Context, tx pgx.Tx, reg TypeRegistration,
@@ -143,12 +138,10 @@ func (s *Service) cancelPendingTypeForTerminal(ctx context.Context, tx pgx.Tx, r
 	if !updated {
 		return ErrStateConflict
 	}
-	if err := s.writeHistory(ctx, tx, reg.Reference, reg.Revision, event.Action,
-		actor, office, event.PreviousState, event.NextState, event.ChangedFields,
-		reason, taxTypeRegistrationPurpose, channelService, requestID); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: reg.Reference, revision: reg.Revision, action: event.Action, actor: actor, office: office, previous: event.PreviousState, next: event.NextState, changed: event.ChangedFields, reason: reason, purpose: taxTypeRegistrationPurpose, channel: channelService, requestID: requestID}); err != nil {
 		return err
 	}
-	return s.recordTypeDecision(ctx, tx, reg, office, DecisionWithdrawn, actor, reason, now)
+	return s.recordTypeDecision(ctx, tx, typeDecisionInput{reg: reg, office: office, action: DecisionWithdrawn, actor: actor, reason: reason, now: now})
 }
 
 // closeTypesForTerminal applies the terminal parent effect to every type the
@@ -211,12 +204,10 @@ func (s *Service) cancelTerminalApplication(ctx context.Context, tx pgx.Tx, app 
 	if event, ok := Transition(app.State, StateCancelled); ok {
 		action = event.Action
 	}
-	if err := s.writeHistory(ctx, tx, app.Reference, app.Revision, action,
-		actor, app.Office, app.State, StateCancelled, []string{fieldState},
-		reason, purposeDecision, channelService, requestID); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: app.Reference, revision: app.Revision, action: action, actor: actor, office: app.Office, previous: app.State, next: StateCancelled, changed: []string{fieldState}, reason: reason, purpose: purposeDecision, channel: channelService, requestID: requestID}); err != nil {
 		return err
 	}
-	return s.recordDecision(ctx, tx, app, DecisionWithdrawn, actor, reason, app.PackVersion, now)
+	return s.recordDecision(ctx, tx, decisionInput{app: app, action: DecisionWithdrawn, actor: actor, reason: reason, packVersion: app.PackVersion, now: now})
 }
 
 // cancelPendingApplicationsForTerminal cancels unfinished local applications

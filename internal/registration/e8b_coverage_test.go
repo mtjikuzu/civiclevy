@@ -80,157 +80,174 @@ func e8bMandateRow(state string) e12eRow {
 
 func e8bClientPartyRowRow() e12eRow { return e12ePartyRow("000000002") }
 
+func e8bActiveRepRow() e12eRow {
+	return func(dest ...any) error {
+		return e12eAssign(dest, "tax-rep-1", "party-rep-1", "000000009", "2026-01-01", TaxpayerStatusActive)
+	}
+}
+
+func e8bRepPartyRow() e12eRow {
+	return func(dest ...any) error {
+		return e12eAssign(dest, "party-rep-1", "app-2", "individual", "principal-other", "A", "EXAMPLE-1", 1,
+			"Grace", fixedInstant, fixedInstant)
+	}
+}
+
 func TestE8bOfferRefusalsAndValidation(t *testing.T) {
 	t.Parallel()
+	t.Run("ownership_missing_and_unknown_agent", runE8bOfferOwnershipRefusals)
+	t.Run("same_taxpayer_and_scope_validation", runE8bOfferScopeValidation)
+	t.Run("client_inactive_and_not_full", runE8bOfferClientInactive)
+	t.Run("representative_inactive_and_not_full", runE8bOfferRepresentativeInactive)
+	t.Run("duplicate_active_pair_and_cap", runE8bOfferDuplicateAndCap)
+}
 
-	t.Run("ownership_missing_and_unknown_agent", func(t *testing.T) {
-		t.Parallel()
-		f := e8bNewFixture(t, nil)
-		missing := f.s.request(t, tokenMakerA, http.MethodPost, e8bMandatePath("000000024"),
-			mustJSON(t, map[string]any{
-				"representative": f.agent.Reference, "actions": []string{"read_profile"},
-				"valid_from": "2026-05-01", "valid_until": "2026-07-01",
-			}), "")
-		assertStatus(t, missing, http.StatusForbidden)
-		wrongActor := f.s.request(t, tokenOther, http.MethodPost, e8bMandatePath(f.client.Taxpayer.TIN),
-			mustJSON(t, map[string]any{
-				"representative": f.agent.Reference, "actions": []string{"read_profile"},
-				"valid_from": "2026-05-01", "valid_until": "2026-07-01",
-			}), "")
-		assertStatus(t, wrongActor, http.StatusForbidden)
-		noAgent := f.s.request(t, tokenOwner, http.MethodPost, e8bMandatePath(f.client.Taxpayer.TIN),
-			mustJSON(t, map[string]any{
-				"actions": []string{"read_profile"}, "valid_from": "2026-05-01", "valid_until": "2026-07-01",
-			}), "")
-		assertStatus(t, noAgent, http.StatusUnprocessableEntity)
-		if issue, ok := findIssue(decodeProblem(t, noAgent).Errors, pointerMandateAgent); !ok || issue.Reason != reasonMissing {
-			t.Fatalf("missing agent issue = %+v", decodeProblem(t, noAgent).Errors)
-		}
-		unknown := f.s.request(t, tokenOwner, http.MethodPost, e8bMandatePath(f.client.Taxpayer.TIN),
-			mustJSON(t, map[string]any{
-				"representative": "rep-missing", "actions": []string{"read_profile"},
-				"valid_from": "2026-05-01", "valid_until": "2026-07-01",
-			}), "")
-		assertStatus(t, unknown, http.StatusUnprocessableEntity)
-		if issue, ok := findIssue(decodeProblem(t, unknown).Errors, pointerMandateAgent); !ok || issue.Reason != reasonUnknownAgent {
-			t.Fatalf("unknown agent issue = %+v", decodeProblem(t, unknown).Errors)
-		}
-	})
-
-	t.Run("same_taxpayer_and_scope_validation", func(t *testing.T) {
-		t.Parallel()
-		f := e8bNewFixture(t, nil)
-		ownAgent := e8bRegisterAgent(t, f.s, tokenOwner, f.client.Taxpayer.TIN, "PR-000002")
-		same := f.s.request(t, tokenOwner, http.MethodPost, e8bMandatePath(f.client.Taxpayer.TIN),
-			mustJSON(t, map[string]any{
-				"representative": ownAgent.Reference, "actions": []string{"read_profile"},
-				"valid_from": "2026-05-01", "valid_until": "2026-07-01",
-			}), "")
-		assertStatus(t, same, http.StatusUnprocessableEntity)
-		if issue, ok := findIssue(decodeProblem(t, same).Errors, pointerMandateAgent); !ok || issue.Reason != reasonSameTaxpayer {
-			t.Fatalf("same taxpayer issue = %+v", decodeProblem(t, same).Errors)
-		}
-		for _, tc := range []struct {
-			name    string
-			body    map[string]any
-			pointer string
-			reason  string
-		}{
-			{"no_actions", map[string]any{"representative": f.agent.Reference, "actions": []string{},
-				"valid_from": "2026-05-01", "valid_until": "2026-07-01"}, pointerActions, reasonMissing},
-			{"action_not_allowed", map[string]any{"representative": f.agent.Reference, "actions": []string{"nope"},
-				"valid_from": "2026-05-01", "valid_until": "2026-07-01"}, pointerActions, reasonActionNotAllowed},
-			{"bad_tax_type", map[string]any{"representative": f.agent.Reference, "actions": []string{"read_profile"},
-				"tax_types": []string{"nope"}, "valid_from": "2026-05-01", "valid_until": "2026-07-01"}, pointerTaxTypes, reasonUnknownCode},
-			{"bad_from", map[string]any{"representative": f.agent.Reference, "actions": []string{"read_profile"},
-				"valid_from": "2026-13-01", "valid_until": "2026-07-01"}, pointerValidFrom, reasonInvalidDate},
-			{"bad_until", map[string]any{"representative": f.agent.Reference, "actions": []string{"read_profile"},
-				"valid_from": "2026-05-01", "valid_until": "bad"}, pointerValidUntil, reasonInvalidDate},
-			{"until_not_after", map[string]any{"representative": f.agent.Reference, "actions": []string{"read_profile"},
-				"valid_from": "2026-05-01", "valid_until": "2026-05-01"}, pointerValidUntil, reasonInvalidFormat},
-			{"beyond_max", map[string]any{"representative": f.agent.Reference, "actions": []string{"read_profile"},
-				"valid_from": "2026-05-01", "valid_until": "2028-05-01"}, pointerValidUntil, reasonInvalidFormat},
-		} {
-			rec := f.s.request(t, tokenOwner, http.MethodPost, e8bMandatePath(f.client.Taxpayer.TIN),
-				mustJSON(t, tc.body), "")
-			assertStatus(t, rec, http.StatusUnprocessableEntity)
-			if issue, ok := findIssue(decodeProblem(t, rec).Errors, tc.pointer); !ok || issue.Reason != tc.reason {
-				t.Fatalf("%s issue = %+v", tc.name, decodeProblem(t, rec).Errors)
-			}
-		}
-	})
-
-	t.Run("client_inactive_and_not_full", func(t *testing.T) {
-		t.Parallel()
-		f := e8bNewFixture(t, nil)
-		execR7bSQL(t, f.s, `UPDATE party_application SET purpose = 'light' WHERE reference = $1`, f.client.Reference)
-		body := mustJSON(t, map[string]any{
+func runE8bOfferOwnershipRefusals(t *testing.T) {
+	t.Parallel()
+	f := e8bNewFixture(t, nil)
+	missing := f.s.request(t, tokenMakerA, http.MethodPost, e8bMandatePath("000000024"),
+		mustJSON(t, map[string]any{
 			"representative": f.agent.Reference, "actions": []string{"read_profile"},
 			"valid_from": "2026-05-01", "valid_until": "2026-07-01",
-		})
-		notFull := f.s.request(t, tokenOwner, http.MethodPost, e8bMandatePath(f.client.Taxpayer.TIN), body, "")
-		assertStatus(t, notFull, http.StatusConflict)
-
-		f2 := e8bNewFixture(t, nil)
-		execR7bSQL(t, f2.s, `UPDATE taxpayer SET status = 'dormant' WHERE reference = $1`, f2.client.TaxpayerRef)
-		inactive := f2.s.request(t, tokenOwner, http.MethodPost, e8bMandatePath(f2.client.Taxpayer.TIN), body, "")
-		assertStatus(t, inactive, http.StatusConflict)
-	})
-
-	t.Run("representative_inactive_and_not_full", func(t *testing.T) {
-		t.Parallel()
-		f := e8bNewFixture(t, nil)
-		execR7bSQL(t, f.s, `UPDATE taxpayer SET status = 'dormant' WHERE reference = $1`, f.rep.TaxpayerRef)
-		body := mustJSON(t, map[string]any{
+		}), "")
+	assertStatus(t, missing, http.StatusForbidden)
+	wrongActor := f.s.request(t, tokenOther, http.MethodPost, e8bMandatePath(f.client.Taxpayer.TIN),
+		mustJSON(t, map[string]any{
 			"representative": f.agent.Reference, "actions": []string{"read_profile"},
 			"valid_from": "2026-05-01", "valid_until": "2026-07-01",
-		})
-		inactive := f.s.request(t, tokenOwner, http.MethodPost, e8bMandatePath(f.client.Taxpayer.TIN), body, "")
-		assertStatus(t, inactive, http.StatusUnprocessableEntity)
-		if issue, ok := findIssue(decodeProblem(t, inactive).Errors, pointerMandateAgent); !ok || issue.Reason != reasonNotActive {
-			t.Fatalf("inactive representative issue = %+v", decodeProblem(t, inactive).Errors)
-		}
+		}), "")
+	assertStatus(t, wrongActor, http.StatusForbidden)
+	noAgent := f.s.request(t, tokenOwner, http.MethodPost, e8bMandatePath(f.client.Taxpayer.TIN),
+		mustJSON(t, map[string]any{
+			"actions": []string{"read_profile"}, "valid_from": "2026-05-01", "valid_until": "2026-07-01",
+		}), "")
+	assertStatus(t, noAgent, http.StatusUnprocessableEntity)
+	if issue, ok := findIssue(decodeProblem(t, noAgent).Errors, pointerMandateAgent); !ok || issue.Reason != reasonMissing {
+		t.Fatalf("missing agent issue = %+v", decodeProblem(t, noAgent).Errors)
+	}
+	unknown := f.s.request(t, tokenOwner, http.MethodPost, e8bMandatePath(f.client.Taxpayer.TIN),
+		mustJSON(t, map[string]any{
+			"representative": "rep-missing", "actions": []string{"read_profile"},
+			"valid_from": "2026-05-01", "valid_until": "2026-07-01",
+		}), "")
+	assertStatus(t, unknown, http.StatusUnprocessableEntity)
+	if issue, ok := findIssue(decodeProblem(t, unknown).Errors, pointerMandateAgent); !ok || issue.Reason != reasonUnknownAgent {
+		t.Fatalf("unknown agent issue = %+v", decodeProblem(t, unknown).Errors)
+	}
+}
 
-		f2 := e8bNewFixture(t, nil)
-		execR7bSQL(t, f2.s, `UPDATE party_application SET purpose = 'light' WHERE reference = $1`, f2.rep.Reference)
-		body = mustJSON(t, map[string]any{
+func runE8bOfferScopeValidation(t *testing.T) {
+	t.Parallel()
+	f := e8bNewFixture(t, nil)
+	ownAgent := e8bRegisterAgent(t, f.s, tokenOwner, f.client.Taxpayer.TIN, "PR-000002")
+	same := f.s.request(t, tokenOwner, http.MethodPost, e8bMandatePath(f.client.Taxpayer.TIN),
+		mustJSON(t, map[string]any{
+			"representative": ownAgent.Reference, "actions": []string{"read_profile"},
+			"valid_from": "2026-05-01", "valid_until": "2026-07-01",
+		}), "")
+	assertStatus(t, same, http.StatusUnprocessableEntity)
+	if issue, ok := findIssue(decodeProblem(t, same).Errors, pointerMandateAgent); !ok || issue.Reason != reasonSameTaxpayer {
+		t.Fatalf("same taxpayer issue = %+v", decodeProblem(t, same).Errors)
+	}
+	for _, tc := range []struct {
+		name    string
+		body    map[string]any
+		pointer string
+		reason  string
+	}{
+		{"no_actions", map[string]any{"representative": f.agent.Reference, "actions": []string{},
+			"valid_from": "2026-05-01", "valid_until": "2026-07-01"}, pointerActions, reasonMissing},
+		{"action_not_allowed", map[string]any{"representative": f.agent.Reference, "actions": []string{"nope"},
+			"valid_from": "2026-05-01", "valid_until": "2026-07-01"}, pointerActions, reasonActionNotAllowed},
+		{"bad_tax_type", map[string]any{"representative": f.agent.Reference, "actions": []string{"read_profile"},
+			"tax_types": []string{"nope"}, "valid_from": "2026-05-01", "valid_until": "2026-07-01"}, pointerTaxTypes, reasonUnknownCode},
+		{"bad_from", map[string]any{"representative": f.agent.Reference, "actions": []string{"read_profile"},
+			"valid_from": "2026-13-01", "valid_until": "2026-07-01"}, pointerValidFrom, reasonInvalidDate},
+		{"bad_until", map[string]any{"representative": f.agent.Reference, "actions": []string{"read_profile"},
+			"valid_from": "2026-05-01", "valid_until": "bad"}, pointerValidUntil, reasonInvalidDate},
+		{"until_not_after", map[string]any{"representative": f.agent.Reference, "actions": []string{"read_profile"},
+			"valid_from": "2026-05-01", "valid_until": "2026-05-01"}, pointerValidUntil, reasonInvalidFormat},
+		{"beyond_max", map[string]any{"representative": f.agent.Reference, "actions": []string{"read_profile"},
+			"valid_from": "2026-05-01", "valid_until": "2028-05-01"}, pointerValidUntil, reasonInvalidFormat},
+	} {
+		rec := f.s.request(t, tokenOwner, http.MethodPost, e8bMandatePath(f.client.Taxpayer.TIN),
+			mustJSON(t, tc.body), "")
+		assertStatus(t, rec, http.StatusUnprocessableEntity)
+		if issue, ok := findIssue(decodeProblem(t, rec).Errors, tc.pointer); !ok || issue.Reason != tc.reason {
+			t.Fatalf("%s issue = %+v", tc.name, decodeProblem(t, rec).Errors)
+		}
+	}
+}
+
+func runE8bOfferClientInactive(t *testing.T) {
+	t.Parallel()
+	f := e8bNewFixture(t, nil)
+	execR7bSQL(t, f.s, `UPDATE party_application SET purpose = 'light' WHERE reference = $1`, f.client.Reference)
+	body := mustJSON(t, map[string]any{
+		"representative": f.agent.Reference, "actions": []string{"read_profile"},
+		"valid_from": "2026-05-01", "valid_until": "2026-07-01",
+	})
+	notFull := f.s.request(t, tokenOwner, http.MethodPost, e8bMandatePath(f.client.Taxpayer.TIN), body, "")
+	assertStatus(t, notFull, http.StatusConflict)
+
+	f2 := e8bNewFixture(t, nil)
+	execR7bSQL(t, f2.s, `UPDATE taxpayer SET status = 'dormant' WHERE reference = $1`, f2.client.TaxpayerRef)
+	inactive := f2.s.request(t, tokenOwner, http.MethodPost, e8bMandatePath(f2.client.Taxpayer.TIN), body, "")
+	assertStatus(t, inactive, http.StatusConflict)
+}
+
+func runE8bOfferRepresentativeInactive(t *testing.T) {
+	t.Parallel()
+	f := e8bNewFixture(t, nil)
+	execR7bSQL(t, f.s, `UPDATE taxpayer SET status = 'dormant' WHERE reference = $1`, f.rep.TaxpayerRef)
+	body := mustJSON(t, map[string]any{
+		"representative": f.agent.Reference, "actions": []string{"read_profile"},
+		"valid_from": "2026-05-01", "valid_until": "2026-07-01",
+	})
+	inactive := f.s.request(t, tokenOwner, http.MethodPost, e8bMandatePath(f.client.Taxpayer.TIN), body, "")
+	assertStatus(t, inactive, http.StatusUnprocessableEntity)
+	if issue, ok := findIssue(decodeProblem(t, inactive).Errors, pointerMandateAgent); !ok || issue.Reason != reasonNotActive {
+		t.Fatalf("inactive representative issue = %+v", decodeProblem(t, inactive).Errors)
+	}
+
+	f2 := e8bNewFixture(t, nil)
+	execR7bSQL(t, f2.s, `UPDATE party_application SET purpose = 'light' WHERE reference = $1`, f2.rep.Reference)
+	body = mustJSON(t, map[string]any{
+		"representative": f2.agent.Reference, "actions": []string{"read_profile"},
+		"valid_from": "2026-05-01", "valid_until": "2026-07-01",
+	})
+	notFull := f2.s.request(t, tokenOwner, http.MethodPost, e8bMandatePath(f2.client.Taxpayer.TIN), body, "")
+	assertStatus(t, notFull, http.StatusUnprocessableEntity)
+	if issue, ok := findIssue(decodeProblem(t, notFull).Errors, pointerMandateAgent); !ok || issue.Reason != reasonNotActive {
+		t.Fatalf("light representative issue = %+v", decodeProblem(t, notFull).Errors)
+	}
+}
+
+func runE8bOfferDuplicateAndCap(t *testing.T) {
+	t.Parallel()
+	f := e8bNewFixture(t, nil)
+	f.offer(t)
+	body := mustJSON(t, map[string]any{
+		"representative": f.agent.Reference, "actions": []string{"read_profile"},
+		"valid_from": "2026-05-01", "valid_until": "2026-07-01",
+	})
+	dup := f.s.request(t, tokenOwner, http.MethodPost, e8bMandatePath(f.client.Taxpayer.TIN), body, "")
+	assertStatus(t, dup, http.StatusConflict)
+
+	f2 := e8bNewFixture(t, func(s *testServer) {
+		s.pack.Mandates.MaxAcceptedPerRepresentative = 0
+	})
+	capRec := f2.s.request(t, tokenOwner, http.MethodPost, e8bMandatePath(f2.client.Taxpayer.TIN),
+		mustJSON(t, map[string]any{
 			"representative": f2.agent.Reference, "actions": []string{"read_profile"},
 			"valid_from": "2026-05-01", "valid_until": "2026-07-01",
-		})
-		notFull := f2.s.request(t, tokenOwner, http.MethodPost, e8bMandatePath(f2.client.Taxpayer.TIN), body, "")
-		assertStatus(t, notFull, http.StatusUnprocessableEntity)
-		if issue, ok := findIssue(decodeProblem(t, notFull).Errors, pointerMandateAgent); !ok || issue.Reason != reasonNotActive {
-			t.Fatalf("light representative issue = %+v", decodeProblem(t, notFull).Errors)
-		}
-	})
-
-	t.Run("duplicate_active_pair_and_cap", func(t *testing.T) {
-		t.Parallel()
-		f := e8bNewFixture(t, nil)
-		f.offer(t)
-		body := mustJSON(t, map[string]any{
-			"representative": f.agent.Reference, "actions": []string{"read_profile"},
-			"valid_from": "2026-05-01", "valid_until": "2026-07-01",
-		})
-		dup := f.s.request(t, tokenOwner, http.MethodPost, e8bMandatePath(f.client.Taxpayer.TIN), body, "")
-		assertStatus(t, dup, http.StatusConflict)
-
-		f2 := e8bNewFixture(t, func(s *testServer) {
-			s.pack.Mandates.MaxAcceptedPerRepresentative = 0
-		})
-		capRec := f2.s.request(t, tokenOwner, http.MethodPost, e8bMandatePath(f2.client.Taxpayer.TIN),
-			mustJSON(t, map[string]any{
-				"representative": f2.agent.Reference, "actions": []string{"read_profile"},
-				"valid_from": "2026-05-01", "valid_until": "2026-07-01",
-			}), "")
-		assertStatus(t, capRec, http.StatusConflict)
-	})
+		}), "")
+	assertStatus(t, capRec, http.StatusConflict)
 }
 
 func TestE8bOfferAndActionScriptedEdges(t *testing.T) {
 	t.Parallel()
 	s := newTestServerWithPack(t, e8aTestPack(t))
-	ctx := t.Context()
 	boom := errors.New("boom")
 	rowErr := e12eRow(func(...any) error { return boom })
 	noRows := e12eRow(func(...any) error { return pgx.ErrNoRows })
@@ -240,6 +257,42 @@ func TestE8bOfferAndActionScriptedEdges(t *testing.T) {
 	req := OfferMandateRequest{Representative: "rep-agent-1", Actions: []string{"read_profile"},
 		ValidFrom: "2026-05-01", ValidUntil: "2026-07-01"}
 
+	activeRepRow := e8bActiveRepRow()
+	repPartyRow := e8bRepPartyRow()
+	e8bAssertMandateEntryActorErrors(t, s, req, rowErr)
+
+	// Missing party at each core entry.
+	e8bAssertMandateCoreEntryErrors(t, s, rowErr, noRows)
+
+	// Offer party validation branches with scripted rows.
+	e8bAssertOfferPartyValidationBranches(t, s, rowErr, noRows, party, client, req)
+
+	// requireFullTaxpayer and requireActiveFullRepresentative direct errors.
+	e8bAssertRequireActiveFullRepresentativeErrors(t, s, rowErr, noRows, activeRepRow, repPartyRow, party, agent)
+
+	// Scope validation branches.
+	e8bAssertMandateScopeValidationErrors(t, s, party, agent, req)
+
+	// newMandate unique and generic insert failures.
+	e8bAssertNewMandateInsertErrors(t, s, boom, party, agent)
+
+	// Authorize and filter helpers.
+	e8bAssertMandateAuthorizeAndFilterErrors(t, s, rowErr, noRows, activeRepRow, repPartyRow, party)
+
+	// Action authorization and transition branches.
+	e8bAssertMandateActionAndTransitionBranches(t, s, rowErr, party)
+
+	// handleMandateWriteRefusal generic error and audit failure.
+	e8bAssertMandateWriteRefusalBranches(t, s, rowErr, boom)
+
+	// expireMandatesTx store errors.
+	e8bAssertExpireMandatesStoreError(t, s, boom)
+}
+
+func e8bAssertMandateEntryActorErrors(t *testing.T, s *testServer,
+	req OfferMandateRequest, rowErr e12eRow) {
+	t.Helper()
+	ctx := t.Context()
 	if _, err := s.svc.OfferMandate(ctx, auth.Principal{}, "req", "000000002", req); !errors.Is(err, domain.ErrForbidden) {
 		t.Fatalf("empty offer actor = %v", err)
 	}
@@ -261,8 +314,12 @@ func TestE8bOfferAndActionScriptedEdges(t *testing.T) {
 	if _, err := s.svc.MandateAction(ctx, auth.Principal{}, "req", "000000002", "mandate-1", mandateActionAccept, MandateActionRequest{}); !errors.Is(err, domain.ErrForbidden) {
 		t.Fatalf("empty action actor = %v", err)
 	}
+}
 
-	// Missing party at each core entry.
+func e8bAssertMandateCoreEntryErrors(t *testing.T, s *testServer,
+	rowErr, noRows e12eRow) {
+	t.Helper()
+	ctx := t.Context()
 	if _, err := s.svc.getMandateCore(ctx, &e12eScriptedTx{rows: []e12eRow{noRows}}, ownerPrincipal, "req", "000000002", "mandate-1"); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("get missing tin = %v", err)
 	}
@@ -278,8 +335,12 @@ func TestE8bOfferAndActionScriptedEdges(t *testing.T) {
 	if _, err := s.svc.mandateActionCore(ctx, &e12eScriptedTx{rows: []e12eRow{noRows}}, ownerPrincipal, "req", "000000002", "mandate-1", mandateActionAccept, MandateActionRequest{}, fixedInstant); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("action missing tin = %v", err)
 	}
+}
 
-	// Offer party validation branches with scripted rows.
+func e8bAssertOfferPartyValidationBranches(t *testing.T, s *testServer,
+	rowErr, noRows e12eRow, party partyRecord, client TaxpayerSummary, req OfferMandateRequest) {
+	t.Helper()
+	ctx := t.Context()
 	if _, err := s.svc.validateMandateOfferParties(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, party, client, req); err == nil {
 		t.Fatal("validate full lookup error = nil")
 	}
@@ -292,7 +353,15 @@ func TestE8bOfferAndActionScriptedEdges(t *testing.T) {
 	if _, err := s.svc.validateMandateOfferParties(ctx, &e12eScriptedTx{rows: []e12eRow{e12eStringRow(purposeFull), e8bAgentRow("offered")}}, party, client, req); err == nil {
 		t.Fatal("validate unverified agent = nil")
 	}
-	if _, err := s.svc.validateMandateOfferParties(ctx, &e12eScriptedTx{rows: []e12eRow{e12eStringRow(purposeFull), e8bAgentRow(RepresentativeStateVerified), rowErr}}, party, client, req); err == nil {
+	e8bAssertOfferRepTaxpayerBranches(t, s, noRows, party, client, req)
+	e8bAssertOfferRepAndCapBranches(t, s, rowErr, noRows, party, client, req)
+}
+
+func e8bAssertOfferRepTaxpayerBranches(t *testing.T, s *testServer,
+	noRows e12eRow, party partyRecord, client TaxpayerSummary, req OfferMandateRequest) {
+	t.Helper()
+	ctx := t.Context()
+	if _, err := s.svc.validateMandateOfferParties(ctx, &e12eScriptedTx{rows: []e12eRow{e12eStringRow(purposeFull), e8bAgentRow(RepresentativeStateVerified), rowErrForE8b()}}, party, client, req); err == nil {
 		t.Fatal("validate rep taxpayer error = nil")
 	}
 	if _, err := s.svc.validateMandateOfferParties(ctx, &e12eScriptedTx{rows: []e12eRow{e12eStringRow(purposeFull), e8bAgentRow(RepresentativeStateVerified), noRows}}, party, client, req); err == nil {
@@ -304,6 +373,16 @@ func TestE8bOfferAndActionScriptedEdges(t *testing.T) {
 	if _, err := s.svc.validateMandateOfferParties(ctx, &e12eScriptedTx{rows: []e12eRow{e12eStringRow(purposeFull), e8bAgentRow(RepresentativeStateVerified), inactiveRow}}, party, client, req); err == nil {
 		t.Fatal("validate inactive rep taxpayer = nil")
 	}
+}
+
+func rowErrForE8b() e12eRow {
+	return e12eRow(func(...any) error { return errors.New("boom") })
+}
+
+func e8bAssertOfferRepAndCapBranches(t *testing.T, s *testServer,
+	rowErr, noRows e12eRow, party partyRecord, client TaxpayerSummary, req OfferMandateRequest) {
+	t.Helper()
+	ctx := t.Context()
 	activeRepRow := func(dest ...any) error {
 		return e12eAssign(dest, "tax-rep-1", "party-rep-1", "000000009", "2026-01-01", TaxpayerStatusActive)
 	}
@@ -344,16 +423,17 @@ func TestE8bOfferAndActionScriptedEdges(t *testing.T) {
 		e12eStringRow(purposeFull), e8bAgentRow(RepresentativeStateVerified), activeRepRow, repPartyRow,
 		e12eStringRow(purposeFull), noRows, e12eStringRow("")}}
 	_ = atCap
+}
 
-	// requireFullTaxpayer and requireActiveFullRepresentative direct errors.
+func e8bAssertRequireActiveFullRepresentativeErrors(t *testing.T, s *testServer,
+	rowErr, noRows e12eRow, activeRepRow, repPartyRow e12eRow, party partyRecord, agent RepresentativeAgent) {
+	t.Helper()
+	ctx := t.Context()
 	if err := s.svc.requireFullTaxpayer(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, party); err == nil {
 		t.Fatal("requireFullTaxpayer error = nil")
 	}
 	if err := s.svc.requireActiveFullRepresentative(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, party, agent); err == nil {
 		t.Fatal("requireActiveFullRepresentative error = nil")
-	}
-	if err := s.svc.requireActiveFullRepresentative(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, party, agent); err == nil {
-		t.Fatal("requireActive representative taxpayer error = nil")
 	}
 	if err := s.svc.requireActiveFullRepresentative(ctx, &e12eScriptedTx{rows: []e12eRow{noRows}}, party, agent); err == nil {
 		t.Fatal("requireActive missing representative taxpayer = nil")
@@ -367,8 +447,11 @@ func TestE8bOfferAndActionScriptedEdges(t *testing.T) {
 	if err := s.svc.requireActiveFullRepresentative(ctx, &e12eScriptedTx{rows: []e12eRow{activeRepRow, repPartyRow, rowErr}}, party, agent); err == nil {
 		t.Fatal("requireActive full error = nil")
 	}
+}
 
-	// Scope validation branches.
+func e8bAssertMandateScopeValidationErrors(t *testing.T, s *testServer,
+	party partyRecord, agent RepresentativeAgent, req OfferMandateRequest) {
+	t.Helper()
 	if _, _, _, err := s.svc.validateMandateScope(party, RepresentativeAgent{Kind: "unknown"}, req, fixedInstant); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("unknown kind scope = %v", err)
 	}
@@ -380,8 +463,12 @@ func TestE8bOfferAndActionScriptedEdges(t *testing.T) {
 		OfferMandateRequest{Actions: []string{"read_profile"}, TaxTypes: []string{"bad"}, ValidFrom: "2026-05-01", ValidUntil: "2026-07-01"}, fixedInstant); err == nil {
 		t.Fatal("bad tax type scope = nil")
 	}
+}
 
-	// newMandate unique and generic insert failures.
+func e8bAssertNewMandateInsertErrors(t *testing.T, s *testServer,
+	boom error, party partyRecord, agent RepresentativeAgent) {
+	t.Helper()
+	ctx := t.Context()
 	if _, err := s.svc.newMandate(ctx, &e12eScriptedTx{execErr: &pgconn.PgError{Code: "23505"}}, party, "tax-1", ownerPrincipal, agent,
 		[]string{"read_profile"}, nil, [2]string{"2026-05-01", "2026-07-01"}, fixedInstant); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("unique newMandate = %v", err)
@@ -390,8 +477,20 @@ func TestE8bOfferAndActionScriptedEdges(t *testing.T) {
 		[]string{"read_profile"}, nil, [2]string{"2026-05-01", "2026-07-01"}, fixedInstant); err == nil {
 		t.Fatal("generic newMandate error = nil")
 	}
+}
 
-	// Authorize and filter helpers.
+func e8bAssertMandateAuthorizeAndFilterErrors(t *testing.T, s *testServer,
+	rowErr, noRows, activeRepRow, repPartyRow e12eRow, party partyRecord) {
+	t.Helper()
+	e8bAssertMandateOwnerPairErrors(t, s, rowErr, noRows, activeRepRow, repPartyRow)
+	e8bAssertMandatePartyErrors(t, s, rowErr, noRows, activeRepRow, repPartyRow, party)
+	e8bAssertMandateFilterBranches(t, s, rowErr, activeRepRow, repPartyRow)
+}
+
+func e8bAssertMandateOwnerPairErrors(t *testing.T, s *testServer,
+	rowErr, noRows, activeRepRow, repPartyRow e12eRow) {
+	t.Helper()
+	ctx := t.Context()
 	if err := s.svc.authorizeMandateOwnerPair(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, ownerPrincipal, "tax-rep-1"); err == nil {
 		t.Fatal("owner pair taxpayer error = nil")
 	}
@@ -407,6 +506,12 @@ func TestE8bOfferAndActionScriptedEdges(t *testing.T) {
 	if err := s.svc.authorizeMandateOwnerPair(ctx, &e12eScriptedTx{rows: []e12eRow{activeRepRow, repPartyRow}}, ownerPrincipal, "tax-rep-1"); !errors.Is(err, domain.ErrForbidden) {
 		t.Fatalf("owner pair forbidden = %v", err)
 	}
+}
+
+func e8bAssertMandatePartyErrors(t *testing.T, s *testServer,
+	rowErr, noRows, activeRepRow, repPartyRow e12eRow, party partyRecord) {
+	t.Helper()
+	ctx := t.Context()
 	if err := s.svc.authorizeMandateParty(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, auth.Principal{ID: "stranger"}, party, RepresentativeMandate{Representative: "tax-rep-1"}); err == nil {
 		t.Fatal("authorize party taxpayer error = nil")
 	}
@@ -422,6 +527,12 @@ func TestE8bOfferAndActionScriptedEdges(t *testing.T) {
 	if err := s.svc.authorizeMandateParty(ctx, &e12eScriptedTx{rows: []e12eRow{activeRepRow, repPartyRow}}, auth.Principal{ID: "principal-other"}, party, RepresentativeMandate{Representative: "tax-rep-1"}); err != nil {
 		t.Fatalf("authorize party rep owner = %v", err)
 	}
+}
+
+func e8bAssertMandateFilterBranches(t *testing.T, s *testServer,
+	rowErr, activeRepRow, repPartyRow e12eRow) {
+	t.Helper()
+	ctx := t.Context()
 	list := []RepresentativeMandate{{Representative: "tax-rep-1"}}
 	if _, err := s.svc.filterMandatesForRepresentativeOwner(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, ownerPrincipal, list); err == nil {
 		t.Fatal("filter row error = nil")
@@ -432,8 +543,12 @@ func TestE8bOfferAndActionScriptedEdges(t *testing.T) {
 	if out, err := s.svc.filterMandatesForRepresentativeOwner(ctx, &e12eScriptedTx{rows: []e12eRow{activeRepRow, repPartyRow}}, auth.Principal{ID: "principal-other"}, list); err != nil || len(out) != 1 {
 		t.Fatalf("filter match = %v, %d", err, len(out))
 	}
+}
 
-	// Action authorization and transition branches.
+func e8bAssertMandateActionAndTransitionBranches(t *testing.T, s *testServer,
+	rowErr e12eRow, party partyRecord) {
+	t.Helper()
+	ctx := t.Context()
 	m := RepresentativeMandate{Reference: "mandate-1", Client: "tax-1", Representative: "tax-rep-1",
 		State: MandateStateOffered, ValidFrom: "2026-05-01", ValidUntil: "2026-07-01", Revision: 1}
 	empty := ""
@@ -462,18 +577,21 @@ func TestE8bOfferAndActionScriptedEdges(t *testing.T) {
 	if _, err := s.svc.authorizeMandateAction(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, auth.Principal{ID: "principal-other"}, party, expired, mandateActionAccept, nil, fixedInstant); !errors.Is(err, ErrStateConflict) {
 		t.Fatalf("accept expired = %v", err)
 	}
-	// Accept cap branch.
 	s.pack.Mandates.MaxAcceptedPerRepresentative = 0
 	if _, err := s.svc.authorizeMandateAction(ctx, &e12eScriptedTx{rows: []e12eRow{e12eStringRow("")}}, auth.Principal{ID: "principal-other"}, party, m, mandateActionAccept, nil, fixedInstant); err == nil {
 		t.Fatal("accept cap = nil")
 	}
 	s.pack.Mandates.MaxAcceptedPerRepresentative = 50
-	// Accept with count query error.
 	if target, err := s.svc.authorizeMandateAction(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, auth.Principal{ID: "principal-other"}, party, m, mandateActionAccept, nil, fixedInstant); err == nil || target != "" {
 		t.Fatalf("accept count error = %v %q", err, target)
 	}
+	e8bAssertApplyMandateTransitionBranches(t, s, rowErr, party, m, mAccepted)
+}
 
-	// applyMandateTransition direct edges.
+func e8bAssertApplyMandateTransitionBranches(t *testing.T, s *testServer,
+	rowErr e12eRow, party partyRecord, m, mAccepted RepresentativeMandate) {
+	t.Helper()
+	ctx := t.Context()
 	if _, err := s.svc.applyMandateTransition(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, ownerPrincipal, party, mAccepted, MandateStateOffered, nil, "req", fixedInstant); !errors.Is(err, ErrStateConflict) {
 		t.Fatalf("invalid transition = %v", err)
 	}
@@ -501,8 +619,12 @@ func TestE8bOfferAndActionScriptedEdges(t *testing.T) {
 	if got := MandateEffectiveStart("2026-05-01", nil); got != "" {
 		t.Fatalf("nil accepted start = %q", got)
 	}
+}
 
-	// handleMandateWriteRefusal generic error and audit failure.
+func e8bAssertMandateWriteRefusalBranches(t *testing.T, s *testServer,
+	rowErr e12eRow, boom error) {
+	t.Helper()
+	ctx := t.Context()
 	var outcome error
 	if err := s.svc.handleMandateWriteRefusal(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, ownerPrincipal, "req", boom, &outcome); err == nil {
 		t.Fatal("generic refusal passthrough = nil")
@@ -515,8 +637,11 @@ func TestE8bOfferAndActionScriptedEdges(t *testing.T) {
 		refuseSilent("target", "", domain.ErrForbidden), &outcome); err != nil || !errors.Is(outcome, domain.ErrForbidden) {
 		t.Fatalf("silent refusal = %v %v", err, outcome)
 	}
+}
 
-	// expireMandatesTx store errors.
+func e8bAssertExpireMandatesStoreError(t *testing.T, s *testServer, boom error) {
+	t.Helper()
+	ctx := t.Context()
 	if err := s.svc.expireMandatesTx(ctx, &e8bTagTx{writeErr: boom}, servicePrincipal, "req", "2026-07-01", fixedInstant, &DueWorkResult{}); err == nil {
 		t.Fatal("expire load error = nil")
 	}
@@ -545,11 +670,18 @@ func (t *e8bTagTx) Query(context.Context, string, ...any) (pgx.Rows, error) {
 
 func TestE8bStoreMandateCoverage(t *testing.T) {
 	t.Parallel()
-	ctx := t.Context()
 	boom := errors.New("boom")
 	errDB := errDBTX{err: boom}
 
-	// insertMandate parse and Exec failures, nil slices.
+	e8bAssertStoreMandateInsertAndLoadErrors(t, errDB)
+	e8bAssertStoreMandateQueryErrors(t, boom, errDB)
+	e8bAssertStoreMandateStateAndAgentErrors(t, errDB)
+	e8bAssertStoreMandateDueAndTrimmedUnique(t, boom, errDB)
+}
+
+func e8bAssertStoreMandateInsertAndLoadErrors(t *testing.T, errDB errDBTX) {
+	t.Helper()
+	ctx := t.Context()
 	if err := insertMandate(ctx, errDB, RepresentativeMandate{ValidFrom: "bad", ValidUntil: "2026-07-01"}); err == nil {
 		t.Fatal("insert bad from = nil")
 	}
@@ -559,14 +691,17 @@ func TestE8bStoreMandateCoverage(t *testing.T) {
 	if err := insertMandate(ctx, errDB, RepresentativeMandate{ValidFrom: "2026-05-01", ValidUntil: "2026-07-01"}); err == nil {
 		t.Fatal("insert exec error = nil")
 	}
-
 	if _, found, err := loadMandateByReference(ctx, errDB, "mandate-1", false); err == nil || found {
 		t.Fatalf("load mandate error = %v found=%v", err, found)
 	}
 	if _, found, err := loadMandateByReference(ctx, &e12eScriptedTx{rows: []e12eRow{func(...any) error { return pgx.ErrNoRows }}}, "mandate-1", true); err != nil || found {
 		t.Fatalf("load mandate missing = %v found=%v", err, found)
 	}
+}
 
+func e8bAssertStoreMandateQueryErrors(t *testing.T, boom error, errDB errDBTX) {
+	t.Helper()
+	ctx := t.Context()
 	if _, err := loadMandatesForClient(ctx, errDB, "tax-1"); err == nil {
 		t.Fatal("load mandates query error = nil")
 	}
@@ -576,7 +711,6 @@ func TestE8bStoreMandateCoverage(t *testing.T) {
 	if _, err := loadMandatesForClient(ctx, rowsDBTX{rows: &failingRows{remaining: 0, err: boom}}, "tax-1"); err == nil {
 		t.Fatal("load mandates rows.Err = nil")
 	}
-
 	if _, err := countOpenMandatesForRepresentative(ctx, errDB, "tax-rep-1"); err == nil {
 		t.Fatal("count open error = nil")
 	}
@@ -589,6 +723,11 @@ func TestE8bStoreMandateCoverage(t *testing.T) {
 	if ok, err := mandatePairActive(ctx, &e12eScriptedTx{rows: []e12eRow{func(dest ...any) error { return e12eAssign(dest, "mandate-1") }}}, "tax-1", "tax-rep-1"); err != nil || !ok {
 		t.Fatalf("pair active found = %v %v", ok, err)
 	}
+}
+
+func e8bAssertStoreMandateStateAndAgentErrors(t *testing.T, errDB errDBTX) {
+	t.Helper()
+	ctx := t.Context()
 	if _, err := updateMandateState(ctx, errDB, RepresentativeMandate{Reference: "m"}, 1, MandateStateOffered, fixedInstant); err == nil {
 		t.Fatal("update state error = nil")
 	}
@@ -601,6 +740,11 @@ func TestE8bStoreMandateCoverage(t *testing.T) {
 	if _, found, err := loadAgentByReference(ctx, &e12eScriptedTx{rows: []e12eRow{func(...any) error { return pgx.ErrNoRows }}}, "rep-agent-1"); err != nil || found {
 		t.Fatalf("load agent missing = %v found=%v", err, found)
 	}
+}
+
+func e8bAssertStoreMandateDueAndTrimmedUnique(t *testing.T, boom error, errDB errDBTX) {
+	t.Helper()
+	ctx := t.Context()
 	if _, err := loadOpenMandatesDue(ctx, errDB, "2026-07-01"); err == nil {
 		t.Fatal("load due query error = nil")
 	}
@@ -610,9 +754,6 @@ func TestE8bStoreMandateCoverage(t *testing.T) {
 	if got := trimmedUnique([]string{" a ", "a", "", " b "}); len(got) != 2 || got[0] != "a" || got[1] != "b" {
 		t.Fatalf("trimmedUnique = %v", got)
 	}
-	if _, err := loadMandatesForClient(ctx, rowsDBTX{rows: &failingRows{remaining: 0, err: boom}}, "tax-1"); err == nil {
-		t.Fatal("load mandates rows error = nil")
-	}
 	if _, err := loadOpenMandatesDue(ctx, rowsDBTX{rows: &failingRows{remaining: 0, err: boom}}, "2026-07-01"); err == nil {
 		t.Fatal("load due rows error = nil")
 	}
@@ -620,194 +761,215 @@ func TestE8bStoreMandateCoverage(t *testing.T) {
 
 func TestE8bGetListAndActionHTTP(t *testing.T) {
 	t.Parallel()
-	t.Run("list_and_get_visibility", func(t *testing.T) {
-		t.Parallel()
-		f := e8bNewFixture(t, nil)
-		offered := f.offer(t)
-		f.accept(t, offered)
+	t.Run("list_and_get_visibility", runE8bListAndGetVisibility)
+	t.Run("action_refusals_and_reasons", runE8bActionRefusalsAndReasons)
+	t.Run("audit_history_and_update_failures", runE8bAuditHistoryFailures)
+	t.Run("accept_cap", runE8bAcceptCap)
+}
 
-		listClient := f.s.request(t, tokenOwner, http.MethodGet, e8bMandatePath(f.client.Taxpayer.TIN), "", "")
-		assertStatus(t, listClient, http.StatusOK)
-		var list []RepresentativeMandate
-		if err := decodeJSONBytes(listClient.Body.Bytes(), &list); err != nil || len(list) != 1 || list[0].State != MandateStateAccepted {
-			t.Fatalf("client list = %+v err=%v", list, err)
-		}
-		listRep := f.s.request(t, f.repTok, http.MethodGet, e8bMandatePath(f.client.Taxpayer.TIN), "", "")
-		assertStatus(t, listRep, http.StatusOK)
-		stranger := f.s.request(t, tokenMakerA, http.MethodGet, e8bMandatePath(f.client.Taxpayer.TIN), "", "")
-		assertStatus(t, stranger, http.StatusForbidden)
-		missing := f.s.request(t, tokenMakerA, http.MethodGet, e8bMandatePath("000000024"), "", "")
-		assertStatus(t, missing, http.StatusForbidden)
-		notAllowed := f.s.request(t, tokenOwner, http.MethodPut, e8bMandatePath(f.client.Taxpayer.TIN), "", "")
-		assertStatus(t, notAllowed, http.StatusMethodNotAllowed)
+func runE8bListAndGetVisibility(t *testing.T) {
+	t.Parallel()
+	f := e8bNewFixture(t, nil)
+	offered := f.offer(t)
+	f.accept(t, offered)
+	path := e8bMandatePath(f.client.Taxpayer.TIN)
 
-		getClient := f.s.request(t, tokenOwner, http.MethodGet, e8bMandatePath(f.client.Taxpayer.TIN)+"/"+offered.Reference, "", "")
-		assertStatus(t, getClient, http.StatusOK)
-		getRep := f.s.request(t, f.repTok, http.MethodGet, e8bMandatePath(f.client.Taxpayer.TIN)+"/"+offered.Reference, "", "")
-		assertStatus(t, getRep, http.StatusOK)
-		getStranger := f.s.request(t, tokenMakerA, http.MethodGet, e8bMandatePath(f.client.Taxpayer.TIN)+"/"+offered.Reference, "", "")
-		assertStatus(t, getStranger, http.StatusForbidden)
-		getMissingTin := f.s.request(t, tokenMakerA, http.MethodGet, e8bMandatePath("000000024")+"/"+offered.Reference, "", "")
-		assertStatus(t, getMissingTin, http.StatusNotFound)
-		getMissingRef := f.s.request(t, tokenOwner, http.MethodGet, e8bMandatePath(f.client.Taxpayer.TIN)+"/mandate-missing", "", "")
-		assertStatus(t, getMissingRef, http.StatusNotFound)
-		getWrongClient := f.s.request(t, tokenOther, http.MethodGet, e8bMandatePath(f.rep.Taxpayer.TIN)+"/"+offered.Reference, "", "")
-		assertStatus(t, getWrongClient, http.StatusNotFound)
-		badMethod := f.s.request(t, tokenOwner, http.MethodPost, e8bMandatePath(f.client.Taxpayer.TIN)+"/"+offered.Reference, "", "")
-		assertStatus(t, badMethod, http.StatusMethodNotAllowed)
+	listClient := f.s.request(t, tokenOwner, http.MethodGet, path, "", "")
+	assertStatus(t, listClient, http.StatusOK)
+	var list []RepresentativeMandate
+	if err := decodeJSONBytes(listClient.Body.Bytes(), &list); err != nil || len(list) != 1 || list[0].State != MandateStateAccepted {
+		t.Fatalf("client list = %+v err=%v", list, err)
+	}
+	listRep := f.s.request(t, f.repTok, http.MethodGet, path, "", "")
+	assertStatus(t, listRep, http.StatusOK)
+	stranger := f.s.request(t, tokenMakerA, http.MethodGet, path, "", "")
+	assertStatus(t, stranger, http.StatusForbidden)
+	missing := f.s.request(t, tokenMakerA, http.MethodGet, e8bMandatePath("000000024"), "", "")
+	assertStatus(t, missing, http.StatusForbidden)
+	notAllowed := f.s.request(t, tokenOwner, http.MethodPut, path, "", "")
+	assertStatus(t, notAllowed, http.StatusMethodNotAllowed)
 
-		h := handler{svc: f.s.svc}
-		rec := httptest.NewRecorder()
-		h.handleMandates(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, e8bMandatePath(f.client.Taxpayer.TIN), nil))
-		if rec.Code != http.StatusUnauthorized {
-			t.Fatalf("no principal list status = %d", rec.Code)
-		}
-		rec = httptest.NewRecorder()
-		h.handleMandateGet(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, e8bMandatePath(f.client.Taxpayer.TIN)+"/"+offered.Reference, nil))
-		if rec.Code != http.StatusUnauthorized {
-			t.Fatalf("no principal get status = %d", rec.Code)
-		}
+	getPath := path + "/" + offered.Reference
+	getClient := f.s.request(t, tokenOwner, http.MethodGet, getPath, "", "")
+	assertStatus(t, getClient, http.StatusOK)
+	getRep := f.s.request(t, f.repTok, http.MethodGet, getPath, "", "")
+	assertStatus(t, getRep, http.StatusOK)
+	getStranger := f.s.request(t, tokenMakerA, http.MethodGet, getPath, "", "")
+	assertStatus(t, getStranger, http.StatusForbidden)
+	getMissingTin := f.s.request(t, tokenMakerA, http.MethodGet, e8bMandatePath("000000024")+"/"+offered.Reference, "", "")
+	assertStatus(t, getMissingTin, http.StatusNotFound)
+	getMissingRef := f.s.request(t, tokenOwner, http.MethodGet, path+"/mandate-missing", "", "")
+	assertStatus(t, getMissingRef, http.StatusNotFound)
+	getWrongClient := f.s.request(t, tokenOther, http.MethodGet, e8bMandatePath(f.rep.Taxpayer.TIN)+"/"+offered.Reference, "", "")
+	assertStatus(t, getWrongClient, http.StatusNotFound)
+	badMethod := f.s.request(t, tokenOwner, http.MethodPost, getPath, "", "")
+	assertStatus(t, badMethod, http.StatusMethodNotAllowed)
 
-		// Handler bad-body branches.
-		badOffer := f.s.request(t, tokenOwner, http.MethodPost, e8bMandatePath(f.client.Taxpayer.TIN), "{", "")
-		assertStatus(t, badOffer, http.StatusBadRequest)
-		badAction := f.s.request(t, f.repTok, http.MethodPost,
-			e8bMandatePath(f.client.Taxpayer.TIN)+"/"+offered.Reference+"/accept", "{", "")
-		assertStatus(t, badAction, http.StatusBadRequest)
-		rec = httptest.NewRecorder()
-		h.handleMandateAction(mandateActionAccept)(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet,
-			e8bMandatePath(f.client.Taxpayer.TIN)+"/"+offered.Reference+"/accept", nil))
-		if rec.Code != http.StatusMethodNotAllowed {
-			t.Fatalf("action wrong method status = %d", rec.Code)
-		}
-		rec = httptest.NewRecorder()
-		h.handleMandateAction(mandateActionAccept)(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost,
-			e8bMandatePath(f.client.Taxpayer.TIN)+"/"+offered.Reference+"/accept", nil))
-		if rec.Code != http.StatusUnauthorized {
-			t.Fatalf("action no principal status = %d", rec.Code)
-		}
-	})
+	h := handler{svc: f.s.svc}
+	rec := httptest.NewRecorder()
+	h.handleMandates(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("no principal list status = %d", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	h.handleMandateGet(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, getPath, nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("no principal get status = %d", rec.Code)
+	}
 
-	t.Run("action_refusals_and_reasons", func(t *testing.T) {
-		t.Parallel()
-		f := e8bNewFixture(t, nil)
-		m := f.offer(t)
-		path := e8bMandatePath(f.client.Taxpayer.TIN) + "/" + m.Reference
+	// Handler bad-body branches.
+	badOffer := f.s.request(t, tokenOwner, http.MethodPost, path, "{", "")
+	assertStatus(t, badOffer, http.StatusBadRequest)
+	badAction := f.s.request(t, f.repTok, http.MethodPost, getPath+"/accept", "{", "")
+	assertStatus(t, badAction, http.StatusBadRequest)
+	rec = httptest.NewRecorder()
+	h.handleMandateAction(mandateActionAccept)(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, getPath+"/accept", nil))
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("action wrong method status = %d", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	h.handleMandateAction(mandateActionAccept)(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, getPath+"/accept", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("action no principal status = %d", rec.Code)
+	}
+}
 
-		missingTin := f.s.request(t, tokenMakerA, http.MethodPost, e8bMandatePath("000000024")+"/"+m.Reference+"/withdraw", `{}`, "")
-		assertStatus(t, missingTin, http.StatusNotFound)
-		missingRef := f.s.request(t, tokenOwner, http.MethodPost, e8bMandatePath(f.client.Taxpayer.TIN)+"/mandate-missing/withdraw", `{}`, "")
-		assertStatus(t, missingRef, http.StatusNotFound)
-		wrongClient := f.s.request(t, tokenOther, http.MethodPost, e8bMandatePath(f.rep.Taxpayer.TIN)+"/"+m.Reference+"/withdraw", `{}`, "")
-		assertStatus(t, wrongClient, http.StatusNotFound)
-		stale := f.s.request(t, tokenOwner, http.MethodPost, path+"/withdraw", `{"revision":99}`, "")
-		assertStatus(t, stale, http.StatusConflict)
-		emptyReason := f.s.request(t, tokenOwner, http.MethodPost, path+"/revoke", `{}`, "")
-		assertStatus(t, emptyReason, http.StatusUnprocessableEntity)
-		blankReason := f.s.request(t, tokenOwner, http.MethodPost, path+"/revoke", `{"reason":"   "}`, "")
-		assertStatus(t, blankReason, http.StatusUnprocessableEntity)
-		stranger := f.s.request(t, tokenMakerA, http.MethodPost, path+"/withdraw", `{}`, "")
-		assertStatus(t, stranger, http.StatusForbidden)
-		repWithdraw := f.s.request(t, f.repTok, http.MethodPost, path+"/withdraw", `{}`, "")
-		assertStatus(t, repWithdraw, http.StatusForbidden)
-		clientAccept := f.s.request(t, tokenOwner, http.MethodPost, path+"/accept", `{}`, "")
-		assertStatus(t, clientAccept, http.StatusForbidden)
+func runE8bActionRefusalsAndReasons(t *testing.T) {
+	t.Parallel()
+	f := e8bNewFixture(t, nil)
+	m := f.offer(t)
+	path := e8bMandatePath(f.client.Taxpayer.TIN) + "/" + m.Reference
 
-		withdraw := f.s.request(t, tokenOwner, http.MethodPost, path+"/withdraw", `{"reason":"client requested"}`, "")
-		assertStatus(t, withdraw, http.StatusOK)
-		w := decodeMandate(t, withdraw.Body.Bytes())
-		if w.State != MandateStateWithdrawn || w.EndedBy != "principal-owner" || w.EndReason != "client requested" || w.EndedAt == nil {
-			t.Fatalf("withdrawn = %+v", w)
-		}
-		again := f.s.request(t, tokenOwner, http.MethodPost, path+"/withdraw", `{}`, "")
-		assertStatus(t, again, http.StatusConflict)
+	e8bAssertActionRefusals(t, f, m, path)
+	e8bAssertActionTransitions(t, f, path)
+	e8bAssertDeclineFallback(t)
+	e8bAssertAcceptedTransitionsAndExpiry(t)
+}
 
-		// Decline without reason falls back to target as end reason.
-		f2 := e8bNewFixture(t, nil)
-		m2 := f2.offer(t)
-		decline := f2.s.request(t, f2.repTok, http.MethodPost,
-			e8bMandatePath(f2.client.Taxpayer.TIN)+"/"+m2.Reference+"/decline", `{}`, "")
-		assertStatus(t, decline, http.StatusOK)
-		if d := decodeMandate(t, decline.Body.Bytes()); d.State != MandateStateDeclined || d.EndReason != MandateStateDeclined {
-			t.Fatalf("declined = %+v", d)
-		}
+func e8bAssertActionRefusals(t *testing.T, f *e8bFixture, m RepresentativeMandate, path string) {
+	t.Helper()
+	missingTin := f.s.request(t, tokenMakerA, http.MethodPost, e8bMandatePath("000000024")+"/"+m.Reference+"/withdraw", `{}`, "")
+	assertStatus(t, missingTin, http.StatusNotFound)
+	missingRef := f.s.request(t, tokenOwner, http.MethodPost, e8bMandatePath(f.client.Taxpayer.TIN)+"/mandate-missing/withdraw", `{}`, "")
+	assertStatus(t, missingRef, http.StatusNotFound)
+	wrongClient := f.s.request(t, tokenOther, http.MethodPost, e8bMandatePath(f.rep.Taxpayer.TIN)+"/"+m.Reference+"/withdraw", `{}`, "")
+	assertStatus(t, wrongClient, http.StatusNotFound)
+	stale := f.s.request(t, tokenOwner, http.MethodPost, path+"/withdraw", `{"revision":99}`, "")
+	assertStatus(t, stale, http.StatusConflict)
+	emptyReason := f.s.request(t, tokenOwner, http.MethodPost, path+"/revoke", `{}`, "")
+	assertStatus(t, emptyReason, http.StatusUnprocessableEntity)
+	blankReason := f.s.request(t, tokenOwner, http.MethodPost, path+"/revoke", `{"reason":"   "}`, "")
+	assertStatus(t, blankReason, http.StatusUnprocessableEntity)
+	stranger := f.s.request(t, tokenMakerA, http.MethodPost, path+"/withdraw", `{}`, "")
+	assertStatus(t, stranger, http.StatusForbidden)
+	repWithdraw := f.s.request(t, f.repTok, http.MethodPost, path+"/withdraw", `{}`, "")
+	assertStatus(t, repWithdraw, http.StatusForbidden)
+	clientAccept := f.s.request(t, tokenOwner, http.MethodPost, path+"/accept", `{}`, "")
+	assertStatus(t, clientAccept, http.StatusForbidden)
+}
 
-		// Accepted renounce and revoke plus expired accept.
-		f3 := e8bNewFixture(t, nil)
-		m3 := f3.offer(t)
-		f3.accept(t, m3)
-		acceptAgain := f3.s.request(t, f3.repTok, http.MethodPost,
-			e8bMandatePath(f3.client.Taxpayer.TIN)+"/"+m3.Reference+"/accept", `{}`, "")
-		assertStatus(t, acceptAgain, http.StatusConflict)
-		renounce := f3.s.request(t, f3.repTok, http.MethodPost,
-			e8bMandatePath(f3.client.Taxpayer.TIN)+"/"+m3.Reference+"/renounce", `{"reason":"leaving"}`, "")
-		assertStatus(t, renounce, http.StatusOK)
-		if r := decodeMandate(t, renounce.Body.Bytes()); r.State != MandateStateRenounced || r.EndReason != "leaving" {
-			t.Fatalf("renounced = %+v", r)
-		}
+func e8bAssertActionTransitions(t *testing.T, f *e8bFixture, path string) {
+	t.Helper()
+	withdraw := f.s.request(t, tokenOwner, http.MethodPost, path+"/withdraw", `{"reason":"client requested"}`, "")
+	assertStatus(t, withdraw, http.StatusOK)
+	w := decodeMandate(t, withdraw.Body.Bytes())
+	if w.State != MandateStateWithdrawn || w.EndedBy != "principal-owner" || w.EndReason != "client requested" || w.EndedAt == nil {
+		t.Fatalf("withdrawn = %+v", w)
+	}
+	again := f.s.request(t, tokenOwner, http.MethodPost, path+"/withdraw", `{}`, "")
+	assertStatus(t, again, http.StatusConflict)
+}
 
-		f4 := e8bNewFixture(t, nil)
-		m4 := f4.offer(t)
-		f4.mc.Set(time.Date(2026, 7, 1, 8, 0, 0, 0, time.UTC))
-		expiredAccept := f4.s.request(t, f4.repTok, http.MethodPost,
-			e8bMandatePath(f4.client.Taxpayer.TIN)+"/"+m4.Reference+"/accept", `{}`, "")
-		assertStatus(t, expiredAccept, http.StatusConflict)
+func e8bAssertDeclineFallback(t *testing.T) {
+	t.Helper()
+	// Decline without reason falls back to target as end reason.
+	f2 := e8bNewFixture(t, nil)
+	m2 := f2.offer(t)
+	decline := f2.s.request(t, f2.repTok, http.MethodPost,
+		e8bMandatePath(f2.client.Taxpayer.TIN)+"/"+m2.Reference+"/decline", `{}`, "")
+	assertStatus(t, decline, http.StatusOK)
+	if d := decodeMandate(t, decline.Body.Bytes()); d.State != MandateStateDeclined || d.EndReason != MandateStateDeclined {
+		t.Fatalf("declined = %+v", d)
+	}
+}
 
-		// Wrong role for decline (client cannot decline).
-		f5 := e8bNewFixture(t, nil)
-		m5 := f5.offer(t)
-		clientDecline := f5.s.request(t, tokenOwner, http.MethodPost,
-			e8bMandatePath(f5.client.Taxpayer.TIN)+"/"+m5.Reference+"/decline", `{}`, "")
-		assertStatus(t, clientDecline, http.StatusForbidden)
-	})
+func e8bAssertAcceptedTransitionsAndExpiry(t *testing.T) {
+	t.Helper()
+	// Accepted renounce and revoke plus expired accept.
+	f3 := e8bNewFixture(t, nil)
+	m3 := f3.offer(t)
+	f3.accept(t, m3)
+	acceptAgain := f3.s.request(t, f3.repTok, http.MethodPost,
+		e8bMandatePath(f3.client.Taxpayer.TIN)+"/"+m3.Reference+"/accept", `{}`, "")
+	assertStatus(t, acceptAgain, http.StatusConflict)
+	renounce := f3.s.request(t, f3.repTok, http.MethodPost,
+		e8bMandatePath(f3.client.Taxpayer.TIN)+"/"+m3.Reference+"/renounce", `{"reason":"leaving"}`, "")
+	assertStatus(t, renounce, http.StatusOK)
+	if r := decodeMandate(t, renounce.Body.Bytes()); r.State != MandateStateRenounced || r.EndReason != "leaving" {
+		t.Fatalf("renounced = %+v", r)
+	}
 
-	t.Run("audit_history_and_update_failures", func(t *testing.T) {
-		t.Parallel()
-		f := e8bNewFixture(t, nil)
-		m := f.offer(t)
+	f4 := e8bNewFixture(t, nil)
+	m4 := f4.offer(t)
+	f4.mc.Set(time.Date(2026, 7, 1, 8, 0, 0, 0, time.UTC))
+	expiredAccept := f4.s.request(t, f4.repTok, http.MethodPost,
+		e8bMandatePath(f4.client.Taxpayer.TIN)+"/"+m4.Reference+"/accept", `{}`, "")
+	assertStatus(t, expiredAccept, http.StatusConflict)
 
-		cleanupGet := failRelation(t, f.s, "e8b_fail_read_audit", "audit_record", "INSERT")
-		getFail := f.s.request(t, tokenOwner, http.MethodGet, e8bMandatePath(f.client.Taxpayer.TIN)+"/"+m.Reference, "", "")
-		cleanupGet()
-		assertStatus(t, getFail, http.StatusInternalServerError)
+	// Wrong role for decline (client cannot decline).
+	f5 := e8bNewFixture(t, nil)
+	m5 := f5.offer(t)
+	clientDecline := f5.s.request(t, tokenOwner, http.MethodPost,
+		e8bMandatePath(f5.client.Taxpayer.TIN)+"/"+m5.Reference+"/decline", `{}`, "")
+	assertStatus(t, clientDecline, http.StatusForbidden)
+}
 
-		cleanupRead := failRelation(t, f.s, "e8b_fail_list_audit", "audit_record", "INSERT")
-		listFail := f.s.request(t, tokenOwner, http.MethodGet, e8bMandatePath(f.client.Taxpayer.TIN), "", "")
-		cleanupRead()
-		assertStatus(t, listFail, http.StatusInternalServerError)
+func runE8bAuditHistoryFailures(t *testing.T) {
+	t.Parallel()
+	f := e8bNewFixture(t, nil)
+	m := f.offer(t)
 
-		cleanupUpdate := failRelation(t, f.s, "e8b_fail_mandate_update", "representative_mandate", "UPDATE")
-		updateFail := f.s.request(t, f.repTok, http.MethodPost,
-			e8bMandatePath(f.client.Taxpayer.TIN)+"/"+m.Reference+"/accept", `{}`, "")
-		cleanupUpdate()
-		assertStatus(t, updateFail, http.StatusInternalServerError)
+	cleanupGet := failRelation(t, f.s, "e8b_fail_read_audit", "audit_record", "INSERT")
+	getFail := f.s.request(t, tokenOwner, http.MethodGet, e8bMandatePath(f.client.Taxpayer.TIN)+"/"+m.Reference, "", "")
+	cleanupGet()
+	assertStatus(t, getFail, http.StatusInternalServerError)
 
-		installTriggerFailure(t, f.s.store, "e8b_fail_accept_history", ActionMandateAccepted)
-		historyFail := f.s.request(t, f.repTok, http.MethodPost,
-			e8bMandatePath(f.client.Taxpayer.TIN)+"/"+m.Reference+"/accept", `{}`, "")
-		assertStatus(t, historyFail, http.StatusInternalServerError)
-	})
+	cleanupRead := failRelation(t, f.s, "e8b_fail_list_audit", "audit_record", "INSERT")
+	listFail := f.s.request(t, tokenOwner, http.MethodGet, e8bMandatePath(f.client.Taxpayer.TIN), "", "")
+	cleanupRead()
+	assertStatus(t, listFail, http.StatusInternalServerError)
 
-	t.Run("accept_cap", func(t *testing.T) {
-		t.Parallel()
-		f := e8bNewFixture(t, nil)
-		m1 := f.offer(t)
-		// Create a second client and mandate for the same representative.
-		client2 := e8aApprove(t, f.s, e12eProfile("000000011", "Katherine", "Johnson"))
-		rec := f.s.request(t, tokenOwner, http.MethodPost, e8bMandatePath(client2.Taxpayer.TIN),
-			mustJSON(t, map[string]any{
-				"representative": f.agent.Reference, "actions": []string{"read_profile"},
-				"valid_from": "2026-05-01", "valid_until": "2026-07-01",
-			}), "")
-		// The second client is owned by tokenOwner as well.
-		assertStatus(t, rec, http.StatusOK)
-		m2 := decodeMandate(t, rec.Body.Bytes())
-		f.accept(t, m1)
-		f.s.pack.Mandates.MaxAcceptedPerRepresentative = 0
-		capRec := f.s.request(t, f.repTok, http.MethodPost,
-			e8bMandatePath(client2.Taxpayer.TIN)+"/"+m2.Reference+"/accept", `{}`, "")
-		assertStatus(t, capRec, http.StatusConflict)
-	})
+	cleanupUpdate := failRelation(t, f.s, "e8b_fail_mandate_update", "representative_mandate", "UPDATE")
+	updateFail := f.s.request(t, f.repTok, http.MethodPost,
+		e8bMandatePath(f.client.Taxpayer.TIN)+"/"+m.Reference+"/accept", `{}`, "")
+	cleanupUpdate()
+	assertStatus(t, updateFail, http.StatusInternalServerError)
+
+	installTriggerFailure(t, f.s.store, "e8b_fail_accept_history", ActionMandateAccepted)
+	historyFail := f.s.request(t, f.repTok, http.MethodPost,
+		e8bMandatePath(f.client.Taxpayer.TIN)+"/"+m.Reference+"/accept", `{}`, "")
+	assertStatus(t, historyFail, http.StatusInternalServerError)
+}
+
+func runE8bAcceptCap(t *testing.T) {
+	t.Parallel()
+	f := e8bNewFixture(t, nil)
+	m1 := f.offer(t)
+	// Create a second client and mandate for the same representative.
+	client2 := e8aApprove(t, f.s, e12eProfile("000000011", "Katherine", "Johnson"))
+	rec := f.s.request(t, tokenOwner, http.MethodPost, e8bMandatePath(client2.Taxpayer.TIN),
+		mustJSON(t, map[string]any{
+			"representative": f.agent.Reference, "actions": []string{"read_profile"},
+			"valid_from": "2026-05-01", "valid_until": "2026-07-01",
+		}), "")
+	// The second client is owned by tokenOwner as well.
+	assertStatus(t, rec, http.StatusOK)
+	m2 := decodeMandate(t, rec.Body.Bytes())
+	f.accept(t, m1)
+	f.s.pack.Mandates.MaxAcceptedPerRepresentative = 0
+	capRec := f.s.request(t, f.repTok, http.MethodPost,
+		e8bMandatePath(client2.Taxpayer.TIN)+"/"+m2.Reference+"/accept", `{}`, "")
+	assertStatus(t, capRec, http.StatusConflict)
 }
 
 var _ = func() {

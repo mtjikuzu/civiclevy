@@ -208,7 +208,7 @@ func TestInProgressDuplicateReturns409WithRetryAfter(t *testing.T) {
 	if second.Code != http.StatusConflict {
 		t.Fatalf("in-progress duplicate status = %d, want 409", second.Code)
 	}
-	if ra := second.Header().Get("Retry-After"); ra == "" {
+	if second.Header().Get("Retry-After") == "" {
 		t.Fatal("in-progress duplicate is missing Retry-After header")
 	}
 	if ct := second.Header().Get("Content-Type"); ct != api.ProblemMediaType {

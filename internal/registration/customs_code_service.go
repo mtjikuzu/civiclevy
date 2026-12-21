@@ -46,8 +46,7 @@ func (s *Service) LinkCustomsCode(ctx context.Context, actor auth.Principal, req
 			if office == "" {
 				office = refusalOffice(actor)
 			}
-			if auditErr := s.recordActionFailed(ctx, tx, actor, office, requestID,
-				customsTraderCodePurpose, ref.target, refusalReason(ref.cause)); auditErr != nil {
+			if auditErr := s.recordActionFailed(ctx, tx, actor, actionFailedInput{office: office, requestID: requestID, purpose: customsTraderCodePurpose, target: ref.target, reason: refusalReason(ref.cause)}); auditErr != nil {
 				return auditErr
 			}
 		}
@@ -88,10 +87,7 @@ func (s *Service) linkCustomsCodeCore(ctx context.Context, tx pgx.Tx, actor auth
 		}
 		return CustomsCodeLink{}, err
 	}
-	if err := s.writeHistory(ctx, tx, link.Reference, link.Revision, ActionCustomsCodeLinked,
-		actor.ID, partyInfo.Office, "", CustomsCodeStateActive,
-		[]string{fieldTaxpayer, "customs_code", fieldState}, "", customsTraderCodePurpose,
-		channelForActor(actor), requestID); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: link.Reference, revision: link.Revision, action: ActionCustomsCodeLinked, actor: actor.ID, office: partyInfo.Office, previous: "", next: CustomsCodeStateActive, changed: []string{fieldTaxpayer, "customs_code", fieldState}, reason: "", purpose: customsTraderCodePurpose, channel: channelForActor(actor), requestID: requestID}); err != nil {
 		return CustomsCodeLink{}, err
 	}
 	return link, nil

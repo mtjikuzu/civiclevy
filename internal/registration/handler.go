@@ -34,6 +34,7 @@ const (
 	accessOwnershipCheckerIndependent = "checker_same_office_independent"
 	accessOfficeOwn                   = "own_office"
 	accessOwnershipStaffScoped        = "staff_same_office_scoped"
+	accessOwnershipStaffSameOffice    = "staff_same_office"
 )
 
 var (
@@ -138,7 +139,7 @@ var (
 	}
 	partyStaffAccess = httproute.Access{
 		Roles:             []string{accessRoleMaker, accessRoleChecker, accessRoleAuditor},
-		Ownership:         "staff_same_office",
+		Ownership:         accessOwnershipStaffSameOffice,
 		Office:            accessOfficeParty,
 		RequiresPrincipal: true,
 		Description:       "A maker, checker or auditor whose active office is in scope and matches the party's serving office.",
@@ -166,7 +167,14 @@ var (
 	}
 	partyOwnershipExportAccess = httproute.Access{
 		Roles:             []string{accessRoleChecker, accessRoleAuditor},
-		Ownership:         "staff_same_office",
+		Ownership:         accessOwnershipStaffSameOffice,
+		Office:            accessOfficeParty,
+		RequiresPrincipal: true,
+		Description:       "A checker or auditor whose active office is in scope and matches the party's serving office.",
+	}
+	partyEffectiveOwnershipAccess = httproute.Access{
+		Roles:             []string{accessRoleChecker, accessRoleAuditor},
+		Ownership:         accessOwnershipStaffSameOffice,
 		Office:            accessOfficeParty,
 		RequiresPrincipal: true,
 		Description:       "A checker or auditor whose active office is in scope and matches the party's serving office.",
@@ -289,6 +297,7 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/taxpayers/{tin}/ownership-declarations", h.handleOwnershipSubmit, httproute.POST(partyOwnerOrMakerAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/ownership-declarations/{reference}/approve", h.handleOwnershipApprove, httproute.POST(partyOwnershipCheckerAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/ownership-export", h.handleOwnershipExport, httproute.GET(partyOwnershipExportAccess))
+	mux.Handle("/api/v1/taxpayers/{tin}/effective-ownership", h.handleEffectiveOwnership, httproute.GET(partyEffectiveOwnershipAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/mandates", h.handleMandates, httproute.GET(partyOwnerOrStaffAccess), httproute.POST(partyOwnerOrMakerAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/mandates/{mandate}", h.handleMandateGet, httproute.GET(partyOwnerOrStaffAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/mandates/{mandate}/accept", h.handleMandateAction("accept"), httproute.POST(partyOwnerOrMakerAccess))
@@ -1549,7 +1558,7 @@ func safeDetail(status int) string {
 	case http.StatusUnauthorized:
 		return "authentication required"
 	case http.StatusForbidden:
-		return "forbidden"
+		return refusalReasonForbidden
 	case http.StatusNotFound:
 		return "not found"
 	case http.StatusConflict:

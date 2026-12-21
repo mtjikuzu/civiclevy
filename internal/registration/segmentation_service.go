@@ -31,9 +31,7 @@ func (s *Service) persistSegmentation(ctx context.Context, tx pgx.Tx, actor doma
 	if err := insertSegmentationDecision(ctx, tx, record); err != nil {
 		return err
 	}
-	return s.writeHistory(ctx, tx, partyRef, revision, ActionSegmentationRecorded, actor, office,
-		"", decision.ServiceGroup, []string{"segmentation"}, strings.Join(decision.Reasons, ","),
-		purposeSegmentation, channelService, requestID)
+	return s.writeHistory(ctx, tx, historyInput{target: partyRef, revision: revision, action: ActionSegmentationRecorded, actor: actor, office: office, previous: "", next: decision.ServiceGroup, changed: []string{"segmentation"}, reason: strings.Join(decision.Reasons, ","), purpose: purposeSegmentation, channel: channelService, requestID: requestID})
 }
 
 func parseSegmentationRevision(raw string) (int, error) {
@@ -80,13 +78,11 @@ func (s *Service) segmentationReadTarget(ctx context.Context, tx pgx.Tx, actor a
 	requestID, tin string) (partyRecord, TaxpayerSummary, error, bool, error) {
 	if actor.ID == "" || !actor.HasAnyRole(auth.RoleMaker, auth.RoleChecker, auth.RoleAuditor) || !s.validStaffOffice(actor) {
 		return partyRecord{}, TaxpayerSummary{}, domain.ErrForbidden, true,
-			s.recordReadDenied(ctx, tx, actor, refusalOffice(actor), requestID,
-				audit.PurposeReadDetail, refusalTargetSegmentation, "forbidden")
+			s.recordReadDenied(ctx, tx, actor, auditReadInput{office: refusalOffice(actor), requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetSegmentation, reason: refusalReasonForbidden})
 	}
 	if !s.pack.TINRule().ValidTIN(tin) {
 		return partyRecord{}, TaxpayerSummary{}, validationError(issueList{{Pointer: tinPointer, Reason: reasonInvalidFormat, Detail: detailInvalidTIN}}), true,
-			s.recordReadDenied(ctx, tx, actor, string(actor.Office), requestID,
-				audit.PurposeReadDetail, refusalTargetSegmentation, "validation_failed")
+			s.recordReadDenied(ctx, tx, actor, auditReadInput{office: string(actor.Office), requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetSegmentation, reason: refusalReasonValidationFailed})
 	}
 	partyInfo, taxpayer, found, err := loadPartyByTIN(ctx, tx, tin)
 	if err != nil {
@@ -94,8 +90,7 @@ func (s *Service) segmentationReadTarget(ctx context.Context, tx pgx.Tx, actor a
 	}
 	if !found {
 		return partyRecord{}, TaxpayerSummary{}, domain.ErrNotFound, true,
-			s.recordReadDenied(ctx, tx, actor, string(actor.Office), requestID,
-				audit.PurposeReadDetail, refusalTargetSegmentation, "not_found")
+			s.recordReadDenied(ctx, tx, actor, auditReadInput{office: string(actor.Office), requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetSegmentation, reason: refusalReasonNotFound})
 	}
 	if string(actor.Office) != partyInfo.Office {
 		allowed, accessErr := s.receivingDossierAccess(ctx, tx, actor, taxpayer.Reference)
@@ -104,8 +99,7 @@ func (s *Service) segmentationReadTarget(ctx context.Context, tx pgx.Tx, actor a
 		}
 		if !allowed {
 			return partyRecord{}, TaxpayerSummary{}, domain.ErrNotFound, true,
-				s.recordReadDenied(ctx, tx, actor, string(actor.Office), requestID,
-					audit.PurposeReadDetail, refusalTargetSegmentation, "not_found")
+				s.recordReadDenied(ctx, tx, actor, auditReadInput{office: string(actor.Office), requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetSegmentation, reason: refusalReasonNotFound})
 		}
 	}
 	return partyInfo, taxpayer, nil, false, nil
@@ -131,11 +125,9 @@ func readSegmentation[T any](ctx context.Context, s *Service, actor auth.Princip
 		}
 		if !ok {
 			outcomeErr = domain.ErrNotFound
-			return s.recordReadDenied(ctx, tx, actor, partyInfo.Office, requestID,
-				audit.PurposeReadDetail, refusalTargetSegmentation, "not_found")
+			return s.recordReadDenied(ctx, tx, actor, auditReadInput{office: partyInfo.Office, requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetSegmentation, reason: refusalReasonNotFound})
 		}
-		if err := s.recordRead(ctx, tx, actor, partyInfo.Office, requestID,
-			audit.PurposeReadDetail, refusalTargetSegmentation, partyInfo.Reference, auditReason); err != nil {
+		if err := s.recordRead(ctx, tx, actor, auditReadInput{office: partyInfo.Office, requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetSegmentation, target: partyInfo.Reference, reason: auditReason}); err != nil {
 			return err
 		}
 		out = value

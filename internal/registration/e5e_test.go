@@ -208,6 +208,55 @@ func TestE5eArchiveReceiptUniqueConflictReturnsStoredReceipt(t *testing.T) {
 
 func TestE5eArchiveReceiptServiceBranchesAndStorageFailures(t *testing.T) {
 	t.Parallel()
+	e5eAssertArchiveReceiptServiceBranches(t)
+
+	t.Run("history write failure", func(t *testing.T) {
+		t.Parallel()
+		sub, subTransfer := e5eFixture(t, true)
+		installTriggerFailure(t, sub.s.store, "e5e_fail_archive_history", ActionArchiveReceiptRecorded)
+		e5eAssertRecordArchiveReceiptFails(t, sub, subTransfer, "req-e5e-history",
+			"archive history failure = nil, want error")
+		if got := scalarInt(t, sub.s.store, `SELECT count(*) FROM physical_archive_receipt`); got != 0 {
+			t.Fatalf("receipts after rolled-back history = %d, want 0", got)
+		}
+	})
+	t.Run("receipt insert failure", func(t *testing.T) {
+		t.Parallel()
+		sub, subTransfer := e5eFixture(t, true)
+		e5cRaiseTrigger(t, sub.s, "physical_archive_receipt", "INSERT", "e5e_block_receipt_insert")
+		e5eAssertRecordArchiveReceiptFails(t, sub, subTransfer, "req-e5e-insert",
+			"blocked receipt insert = nil, want error")
+	})
+	t.Run("transfer load failure", func(t *testing.T) {
+		t.Parallel()
+		e5eAssertArchiveReceiptStoragePathFails(t,
+			`ALTER TABLE transfer_case RENAME TO e5e_transfer_case_gone`,
+			"req-e5e-load", "record with missing transfer table = nil, want error")
+	})
+	t.Run("receipt lookup failure after acceptance", func(t *testing.T) {
+		t.Parallel()
+		e5eAssertArchiveReceiptStoragePathFails(t,
+			`ALTER TABLE physical_archive_receipt RENAME TO e5e_receipt_gone`,
+			"req-e5e-lookup", "record with missing receipt table = nil, want error")
+	})
+	t.Run("store conflict branches", func(t *testing.T) {
+		t.Parallel()
+		e5eAssertArchiveReceiptStoreConflicts(t)
+	})
+	t.Run("refusal audit failure", func(t *testing.T) {
+		t.Parallel()
+		sub, subTransfer := e5eFixture(t, true)
+		cleanup := failRelation(t, sub.s, "e5e_fail_refusal_audit", "audit_record", "INSERT")
+		defer cleanup()
+		if _, err := sub.s.svc.RecordArchiveReceipt(t.Context(), testPrincipal(t, tokenSupervisor), "req-e5e-audit",
+			subTransfer.Reference, RecordArchiveReceiptRequest{Barcode: ptrString("AR12345678")}); err == nil {
+			t.Fatal("archive refusal with blocked audit = nil, want error")
+		}
+	})
+}
+
+func e5eAssertArchiveReceiptServiceBranches(t *testing.T) {
+	t.Helper()
 	if _, err := (&Service{}).RecordArchiveReceipt(t.Context(), auth.Principal{}, "req-nil-store", "transfer-x",
 		RecordArchiveReceiptRequest{}); err == nil {
 		t.Fatal("record with nil store = nil, want error")
@@ -229,81 +278,40 @@ func TestE5eArchiveReceiptServiceBranchesAndStorageFailures(t *testing.T) {
 	if _, err := insertPhysicalArchiveReceipt(t.Context(), errDBTX{err: boom}, PhysicalArchiveReceipt{Reference: "r"}); err == nil {
 		t.Fatal("insert receipt error = nil, want error")
 	}
+}
 
-	t.Run("history write failure", func(t *testing.T) {
-		t.Parallel()
-		sub, subTransfer := e5eFixture(t, true)
-		installTriggerFailure(t, sub.s.store, "e5e_fail_archive_history", ActionArchiveReceiptRecorded)
-		if _, err := sub.s.svc.RecordArchiveReceipt(t.Context(), testPrincipal(t, tokenSupervisorB),
-			"req-e5e-history", subTransfer.Reference,
-			RecordArchiveReceiptRequest{Barcode: ptrString("AR12345678")}); err == nil {
-			t.Fatal("archive history failure = nil, want error")
-		}
-		if got := scalarInt(t, sub.s.store, `SELECT count(*) FROM physical_archive_receipt`); got != 0 {
-			t.Fatalf("receipts after rolled-back history = %d, want 0", got)
-		}
-	})
+func e5eAssertRecordArchiveReceiptFails(t *testing.T, fx *e5bFixture, transfer TransferCase,
+	requestID, message string) {
+	t.Helper()
+	if _, err := fx.s.svc.RecordArchiveReceipt(t.Context(), testPrincipal(t, tokenSupervisorB),
+		requestID, transfer.Reference,
+		RecordArchiveReceiptRequest{Barcode: ptrString("AR12345678")}); err == nil {
+		t.Fatal(message)
+	}
+}
 
-	t.Run("receipt insert failure", func(t *testing.T) {
-		t.Parallel()
-		sub, subTransfer := e5eFixture(t, true)
-		e5cRaiseTrigger(t, sub.s, "physical_archive_receipt", "INSERT", "e5e_block_receipt_insert")
-		if _, err := sub.s.svc.RecordArchiveReceipt(t.Context(), testPrincipal(t, tokenSupervisorB),
-			"req-e5e-insert", subTransfer.Reference,
-			RecordArchiveReceiptRequest{Barcode: ptrString("AR12345678")}); err == nil {
-			t.Fatal("blocked receipt insert = nil, want error")
-		}
-	})
+func e5eAssertArchiveReceiptStoragePathFails(t *testing.T, sql, requestID, message string) {
+	t.Helper()
+	sub, subTransfer := e5eFixture(t, true)
+	e5aExec(t, sub.s, sql)
+	e5eAssertRecordArchiveReceiptFails(t, sub, subTransfer, requestID, message)
+}
 
-	t.Run("transfer load failure", func(t *testing.T) {
-		t.Parallel()
-		sub, subTransfer := e5eFixture(t, true)
-		e5aExec(t, sub.s, `ALTER TABLE transfer_case RENAME TO e5e_transfer_case_gone`)
-		if _, err := sub.s.svc.RecordArchiveReceipt(t.Context(), testPrincipal(t, tokenSupervisorB),
-			"req-e5e-load", subTransfer.Reference,
-			RecordArchiveReceiptRequest{Barcode: ptrString("AR12345678")}); err == nil {
-			t.Fatal("record with missing transfer table = nil, want error")
-		}
-	})
-
-	t.Run("receipt lookup failure after acceptance", func(t *testing.T) {
-		t.Parallel()
-		sub, subTransfer := e5eFixture(t, true)
-		e5aExec(t, sub.s, `ALTER TABLE physical_archive_receipt RENAME TO e5e_receipt_gone`)
-		if _, err := sub.s.svc.RecordArchiveReceipt(t.Context(), testPrincipal(t, tokenSupervisorB),
-			"req-e5e-lookup", subTransfer.Reference,
-			RecordArchiveReceiptRequest{Barcode: ptrString("AR12345678")}); err == nil {
-			t.Fatal("record with missing receipt table = nil, want error")
-		}
-	})
-
-	t.Run("store conflict branches", func(t *testing.T) {
-		t.Parallel()
-		sub, subTransfer := e5eFixture(t, true)
-		accepted, found, loadErr := loadTransferCase(t.Context(), sub.s.store, subTransfer.Reference, false)
-		if loadErr != nil || !found {
-			t.Fatalf("load accepted transfer: %+v, %v", accepted, loadErr)
-		}
-		boomRow := func(_ ...any) error { return boom }
-		if _, err := sub.s.svc.storeArchiveReceiptTx(t.Context(), &e12eScriptedTx{rows: []e12eRow{boomRow}},
-			testPrincipal(t, tokenSupervisorB), "req-e5e-store-err", accepted, "AR12345678", fixedInstant); err == nil {
-			t.Fatal("store conflict with lookup error = nil, want error")
-		}
-		if _, err := sub.s.svc.storeArchiveReceiptTx(t.Context(), &e12eScriptedTx{rows: []e12eRow{
-			func(_ ...any) error { return pgx.ErrNoRows },
-		}}, testPrincipal(t, tokenSupervisorB), "req-e5e-store-missing", accepted, "AR12345678", fixedInstant); err == nil {
-			t.Fatal("store conflict without stored receipt = nil, want error")
-		}
-	})
-
-	t.Run("refusal audit failure", func(t *testing.T) {
-		t.Parallel()
-		sub, subTransfer := e5eFixture(t, true)
-		cleanup := failRelation(t, sub.s, "e5e_fail_refusal_audit", "audit_record", "INSERT")
-		defer cleanup()
-		if _, err := sub.s.svc.RecordArchiveReceipt(t.Context(), testPrincipal(t, tokenSupervisor), "req-e5e-audit",
-			subTransfer.Reference, RecordArchiveReceiptRequest{Barcode: ptrString("AR12345678")}); err == nil {
-			t.Fatal("archive refusal with blocked audit = nil, want error")
-		}
-	})
+func e5eAssertArchiveReceiptStoreConflicts(t *testing.T) {
+	t.Helper()
+	sub, subTransfer := e5eFixture(t, true)
+	accepted, found, loadErr := loadTransferCase(t.Context(), sub.s.store, subTransfer.Reference, false)
+	if loadErr != nil || !found {
+		t.Fatalf("load accepted transfer: %+v, %v", accepted, loadErr)
+	}
+	boomRow := func(_ ...any) error { return errors.New("boom") }
+	if _, err := sub.s.svc.storeArchiveReceiptTx(t.Context(), &e12eScriptedTx{rows: []e12eRow{boomRow}},
+		testPrincipal(t, tokenSupervisorB), "req-e5e-store-err", accepted, "AR12345678", fixedInstant); err == nil {
+		t.Fatal("store conflict with lookup error = nil, want error")
+	}
+	if _, err := sub.s.svc.storeArchiveReceiptTx(t.Context(), &e12eScriptedTx{rows: []e12eRow{
+		func(_ ...any) error { return pgx.ErrNoRows },
+	}}, testPrincipal(t, tokenSupervisorB), "req-e5e-store-missing", accepted, "AR12345678", fixedInstant); err == nil {
+		t.Fatal("store conflict without stored receipt = nil, want error")
+	}
 }

@@ -36,7 +36,7 @@ func (s *Service) queueDeregistrationFinalPeriodTx(ctx context.Context, tx pgx.T
 	}
 	effectiveDate := statusReq.EventDate
 	if !validDay(effectiveDate) {
-		effectiveDate = now.UTC().Format("2006-01-02")
+		effectiveDate = now.UTC().Format(isoDateLayout)
 	}
 	targets, err := s.deregistrationFinalPeriodTargets(ctx, tx, statusReq, scoped, scope, effectiveDate, now)
 	if err != nil {
@@ -216,7 +216,7 @@ func (s *Service) queueDeregistrationRestoreTx(ctx context.Context, tx pgx.Tx,
 	}
 	effectiveDate := statusReq.EventDate
 	if !validDay(effectiveDate) {
-		effectiveDate = now.UTC().Format("2006-01-02")
+		effectiveDate = now.UTC().Format(isoDateLayout)
 	}
 	registrations, err := s.deregistrationFilingRegistrations(ctx, tx, statusReq, scoped, scope)
 	if err != nil {
@@ -296,7 +296,7 @@ func (s *Service) WithdrawTaxpayerStatus(ctx context.Context, actor auth.Princip
 		return TaxpayerStatusView{}, fmt.Errorf("withdraw taxpayer status: store unavailable")
 	}
 	now := s.clock.Now().UTC()
-	today := now.Format("2006-01-02")
+	today := now.Format(isoDateLayout)
 	return s.executeTaxpayerStatusDecision(ctx, actor, requestID, func(ctx context.Context, tx pgx.Tx) (TaxpayerStatusView, error) {
 		return s.withdrawTaxpayerStatusCore(ctx, tx, actor, requestID, tin, statusReference, req, now, today)
 	})
@@ -370,21 +370,23 @@ func (s *Service) loadWithdrawableParentStatus(ctx context.Context, tx pgx.Tx, t
 
 func (s *Service) cancelPendingParentStatusRequest(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string,
 	data parentActionContext, statusReq *TaxpayerStatusRequest, reason string, now time.Time) error {
-	updated, err := updateTaxpayerStatusRequestDecision(ctx, tx, statusReq.Reference,
-		TypeStatusRequestCancelled, string(actor.ID), reason, "", now)
+	updated, err := updateTaxpayerStatusRequestDecision(ctx, tx, taxpayerStatusDecisionUpdate{
+		reference: statusReq.Reference, decisionState: TypeStatusRequestCancelled,
+		decidedBy: string(actor.ID), reason: reason, now: now,
+	})
 	if err != nil {
 		return err
 	}
 	if !updated {
 		return refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
 	}
-	if err := s.writeHistory(ctx, tx, data.taxpayer.Reference, data.revision, ActionTaxpayerStatusWithdrawn,
-		actor.ID, data.partyInfo.Office, data.taxpayer.Status, data.taxpayer.Status, []string{},
-		reason, purposeTaxpayerStatus, channelStaff, requestID); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: data.taxpayer.Reference, revision: data.revision, action: ActionTaxpayerStatusWithdrawn, actor: actor.ID, office: data.partyInfo.Office, previous: data.taxpayer.Status, next: data.taxpayer.Status, changed: []string{}, reason: reason, purpose: purposeTaxpayerStatus, channel: channelStaff, requestID: requestID}); err != nil {
 		return err
 	}
-	if err := s.recordTaxpayerStatusDecision(ctx, tx, data.taxpayer.Reference, data.revision,
-		DecisionStatusCancelled, actor.ID, data.partyInfo.Office, reason, now); err != nil {
+	if err := s.recordTaxpayerStatusDecision(ctx, tx, taxpayerStatusDecisionRecord{
+		target: data.taxpayer.Reference, revision: data.revision, action: DecisionStatusCancelled,
+		actor: actor.ID, office: data.partyInfo.Office, reason: reason, now: now,
+	}); err != nil {
 		return err
 	}
 	if err := s.queueDeregistrationRestoreTx(ctx, tx, *statusReq, reason, now); err != nil {

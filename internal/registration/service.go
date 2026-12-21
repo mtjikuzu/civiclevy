@@ -26,6 +26,10 @@ import (
 )
 
 const (
+	refusalReasonNotFound         = "not_found"
+	refusalReasonForbidden        = "forbidden"
+	refusalReasonValidationFailed = "validation_failed"
+	allCurrentCausesClearedReason = "all current causes cleared"
 	refusalTargetApplication      = "registration-application"
 	refusalTargetDecision         = "registration-decision"
 	refusalTargetLookup           = "taxpayer-lookup"
@@ -288,7 +292,7 @@ func (s *Service) handleExecuteRefusal(ctx context.Context, tx pgx.Tx, actor aut
 		if office == "" {
 			office = refusalOffice(actor)
 		}
-		if auditErr := s.recordActionFailed(ctx, tx, actor, office, requestID, purpose, ref.target, refusalReason(ref.cause)); auditErr != nil {
+		if auditErr := s.recordActionFailed(ctx, tx, actor, actionFailedInput{office: office, requestID: requestID, purpose: purpose, target: ref.target, reason: refusalReason(ref.cause)}); auditErr != nil {
 			return auditErr
 		}
 	}
@@ -346,40 +350,59 @@ func targetKindFor(target string) string {
 	}
 }
 
-func (s *Service) recordRead(ctx context.Context, tx pgx.Tx, actor auth.Principal, office, requestID, purpose, targetKind, target, reason string) error {
+type auditReadInput struct {
+	office     string
+	requestID  string
+	purpose    string
+	targetKind string
+	target     string
+	reason     string
+}
+
+type actionFailedInput struct {
+	office    string
+	requestID string
+	purpose   string
+	target    string
+	reason    string
+}
+
+func (s *Service) recordRead(ctx context.Context, tx pgx.Tx, actor auth.Principal, in auditReadInput) error {
 	return s.audit.RecordRead(ctx, tx, audit.Event{
 		Actor:       actor.ID,
-		Office:      office,
+		Office:      in.office,
 		Channel:     channelForActor(actor),
-		Purpose:     purpose,
-		Correlation: requestID,
-		Target:      target,
-		TargetKind:  targetKind,
-		Reason:      reason,
+		Purpose:     in.purpose,
+		Correlation: in.requestID,
+		Target:      in.target,
+		TargetKind:  in.targetKind,
+		Reason:      in.reason,
 	})
 }
 
-func (s *Service) recordReadDenied(ctx context.Context, tx pgx.Tx, actor auth.Principal, office, requestID, purpose, targetKind, reason string) error {
+func (s *Service) recordReadDenied(ctx context.Context, tx pgx.Tx, actor auth.Principal, in auditReadInput) error {
 	return s.audit.RecordReadDenied(ctx, tx, audit.Event{
 		Actor:       actor.ID,
-		Office:      office,
+		Office:      in.office,
 		Channel:     channelForActor(actor),
-		Purpose:     purpose,
-		Correlation: requestID,
-		Target:      targetKind,
-		TargetKind:  targetKind,
-		Reason:      reason,
+		Purpose:     in.purpose,
+		Correlation: in.requestID,
+		Target:      in.targetKind,
+		TargetKind:  in.targetKind,
+		Reason:      in.reason,
 	})
 }
 
-func (s *Service) recordActionFailed(ctx context.Context, tx pgx.Tx, actor auth.Principal, office, requestID, purpose, target, reason string) error {
-	return s.recordActionFailedChannel(ctx, tx, actor.ID, channelForActor(actor), office, requestID, purpose, target, reason)
+func (s *Service) recordActionFailed(ctx context.Context, tx pgx.Tx, actor auth.Principal, in actionFailedInput) error {
+	return s.recordActionFailedChannel(ctx, tx, actor.ID, channelForActor(actor), in)
 }
 
 func (s *Service) recordDueWorkFailed(ctx context.Context, actor auth.Principal, requestID, purpose string, cause error) error {
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		return s.recordActionFailed(ctx, tx, actor, refusalOffice(actor), requestID,
-			purpose, refusalTargetDueWork, refusalReason(cause))
+		return s.recordActionFailed(ctx, tx, actor, actionFailedInput{
+			office: refusalOffice(actor), requestID: requestID,
+			purpose: purpose, target: refusalTargetDueWork, reason: refusalReason(cause),
+		})
 	})
 	if err != nil {
 		return err
@@ -387,16 +410,16 @@ func (s *Service) recordDueWorkFailed(ctx context.Context, actor auth.Principal,
 	return cause
 }
 
-func (s *Service) recordActionFailedChannel(ctx context.Context, tx pgx.Tx, actor domain.PrincipalID, channel, office, requestID, purpose, target, reason string) error {
+func (s *Service) recordActionFailedChannel(ctx context.Context, tx pgx.Tx, actor domain.PrincipalID, channel string, in actionFailedInput) error {
 	return s.audit.RecordActionFailed(ctx, tx, audit.Event{
 		Actor:       actor,
-		Office:      office,
+		Office:      in.office,
 		Channel:     channel,
-		Purpose:     purpose,
-		Correlation: requestID,
-		Target:      target,
-		TargetKind:  targetKindFor(target),
-		Reason:      reason,
+		Purpose:     in.purpose,
+		Correlation: in.requestID,
+		Target:      in.target,
+		TargetKind:  targetKindFor(in.target),
+		Reason:      in.reason,
 	})
 }
 
@@ -423,13 +446,13 @@ func refusalReason(err error) string {
 				return reason
 			}
 		}
-		return "validation_failed"
+		return refusalReasonValidationFailed
 	}
 	switch {
 	case errors.Is(err, domain.ErrForbidden):
-		return "forbidden"
+		return refusalReasonForbidden
 	case errors.Is(err, domain.ErrNotFound):
-		return "not_found"
+		return refusalReasonNotFound
 	case errors.Is(err, domain.ErrConflict):
 		return "conflict"
 	case errors.Is(err, ErrProhibitedLegalFormTransition):
@@ -437,7 +460,7 @@ func refusalReason(err error) string {
 	case errors.Is(err, ErrLegalFormInvalidatesTaxType):
 		return reasonInvalidatesActiveTaxType
 	case errors.Is(err, domain.ErrInvalid):
-		return "validation_failed"
+		return refusalReasonValidationFailed
 	default:
 		return "refused"
 	}
@@ -564,43 +587,68 @@ func (s *Service) authorizeCompulsoryTypeChecker(ctx context.Context, tx pgx.Tx,
 	return s.authorizeCompulsoryReviewer(actor, Application{Maker: reg.Requester, Office: partyInfo.Office}, contributors)
 }
 
-func (s *Service) writeHistory(ctx context.Context, tx pgx.Tx, target string, revision int, action string, actor domain.PrincipalID, office, previous, next string, changed []string, reason, purpose, channel, requestID string) error {
-	return s.writeHistoryMetadata(ctx, tx, target, revision, action, actor, office,
-		previous, next, changed, reason, purpose, channel, requestID, nil)
+type historyInput struct {
+	target    string
+	revision  int
+	action    string
+	actor     domain.PrincipalID
+	office    string
+	previous  string
+	next      string
+	changed   []string
+	reason    string
+	purpose   string
+	channel   string
+	requestID string
+	metadata  map[string]any
 }
 
-func (s *Service) writeHistoryMetadata(ctx context.Context, tx pgx.Tx, target string, revision int, action string, actor domain.PrincipalID, office, previous, next string, changed []string, reason, purpose, channel, requestID string, metadata map[string]any) error {
+func (s *Service) writeHistory(ctx context.Context, tx pgx.Tx, in historyInput) error {
+	return s.writeHistoryMetadata(ctx, tx, in)
+}
+
+func (s *Service) writeHistoryMetadata(ctx context.Context, tx pgx.Tx, in historyInput) error {
+	changed := in.changed
 	if changed == nil {
 		changed = []string{}
 	}
 	return s.audit.WriteHistory(ctx, tx, audit.HistoryRecord{
-		Target:               target,
-		TargetRevision:       revision,
-		Action:               action,
-		Actor:                actor,
-		Office:               officeOr(office, fallbackOffice),
+		Target:               in.target,
+		TargetRevision:       in.revision,
+		Action:               in.action,
+		Actor:                in.actor,
+		Office:               officeOr(in.office, fallbackOffice),
 		Outcome:              outcomeSuccess,
-		PreviousState:        previous,
-		NextState:            next,
+		PreviousState:        in.previous,
+		NextState:            in.next,
 		ChangedFields:        changed,
-		Reason:               reason,
-		Purpose:              purpose,
-		Channel:              channel,
-		CorrelationReference: requestID,
-		Metadata:             metadata,
+		Reason:               in.reason,
+		Purpose:              in.purpose,
+		Channel:              in.channel,
+		CorrelationReference: in.requestID,
+		Metadata:             in.metadata,
 	})
 }
 
-func (s *Service) recordDecision(ctx context.Context, tx pgx.Tx, app Application, action string, actor domain.PrincipalID, reason, packVersion string, now time.Time) error {
+type decisionInput struct {
+	app         Application
+	action      string
+	actor       domain.PrincipalID
+	reason      string
+	packVersion string
+	now         time.Time
+}
+
+func (s *Service) recordDecision(ctx context.Context, tx pgx.Tx, in decisionInput) error {
 	return insertDecision(ctx, tx, Decision{
-		Target:      app.Reference,
-		Revision:    app.Revision,
-		Action:      action,
-		Actor:       string(actor),
-		Office:      officeOr(app.Office, fallbackOffice),
-		Reason:      reason,
-		RecordedAt:  now,
-		PackVersion: officeOr(packVersion, s.pack.Edition),
+		Target:      in.app.Reference,
+		Revision:    in.app.Revision,
+		Action:      in.action,
+		Actor:       string(in.actor),
+		Office:      officeOr(in.app.Office, fallbackOffice),
+		Reason:      in.reason,
+		RecordedAt:  in.now,
+		PackVersion: officeOr(in.packVersion, s.pack.Edition),
 	})
 }
 
@@ -726,7 +774,7 @@ func (s *Service) hydrateBindings(ctx context.Context, actor auth.Principal, app
 		app.Candidates = candidates
 	}
 	now := s.clock.Now().UTC()
-	today := now.Format("2006-01-02")
+	today := now.Format(isoDateLayout)
 	if len(app.Selections) > 0 {
 		app.Eligibility = party.EvaluateTaxChoices(app.Profile, app.Selections, s.pack, today, true, s.evalOptions()...)
 	} else {
@@ -986,16 +1034,14 @@ func (s *Service) finishSubmission(ctx context.Context, tx pgx.Tx, actor auth.Pr
 	if err := s.captureSubmissionChanges(ctx, tx, d.app, d.now); err != nil {
 		return result{}, err
 	}
-	if err := s.writeHistory(ctx, tx, d.app.Reference, d.app.Revision, ActionSubmitted, actor.ID,
-		d.app.Office, StateDraft, StateSubmitted, []string{fieldState, "pack_version"}, "",
-		purposeDecision, d.app.Source, requestID); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: d.app.Reference, revision: d.app.Revision, action: ActionSubmitted, actor: actor.ID, office: d.app.Office, previous: StateDraft, next: StateSubmitted, changed: []string{fieldState, "pack_version"}, reason: "", purpose: purposeDecision, channel: d.app.Source, requestID: requestID}); err != nil {
 		return result{}, err
 	}
-	if err := s.recordDecision(ctx, tx, d.app, DecisionSubmitted, actor.ID, "", s.pack.Edition, d.now); err != nil {
+	if err := s.recordDecision(ctx, tx, decisionInput{app: d.app, action: DecisionSubmitted, actor: actor.ID, reason: "", packVersion: s.pack.Edition, now: d.now}); err != nil {
 		return result{}, err
 	}
 	if len(d.holds) > 0 {
-		if err := s.holdSubmission(ctx, tx, d.app, d.holds, actor.ID, s.pack.Edition, d.now, requestID); err != nil {
+		if err := s.holdSubmission(ctx, tx, holdSubmissionInput{app: d.app, holds: d.holds, actor: actor.ID, packVersion: s.pack.Edition, now: d.now, requestID: requestID}); err != nil {
 			return result{}, err
 		}
 	}
@@ -1059,7 +1105,7 @@ func (s *Service) submitWithReservation(ctx context.Context, tx pgx.Tx, actor au
 	if err := createMaintenanceRequestSavepoint(ctx, tx); err != nil {
 		return result{}, err
 	}
-	res, err := s.submitAmendmentInSavepoint(ctx, tx, actor, requestID, app, req, now, emergency)
+	res, err := s.submitAmendmentInSavepoint(ctx, tx, amendmentSubmitInput{actor: actor, requestID: requestID, app: app, req: req, now: now, emergency: emergency})
 	if err != nil {
 		if rollbackErr := rollbackMaintenanceRequestSavepoint(ctx, tx); rollbackErr != nil {
 			return result{}, rollbackErr
@@ -1113,8 +1159,17 @@ func (s *Service) amendmentSubmitError(ctx context.Context, tx pgx.Tx, app Appli
 	return refuse(app.Reference, app.Office, &openMaintenanceRequestError{reference: openReference})
 }
 
-func (s *Service) submitAmendmentInSavepoint(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID string, app Application, req SubmitRequest, now time.Time, emergency bool) (result, error) {
+type amendmentSubmitInput struct {
+	actor     auth.Principal
+	requestID string
+	app       Application
+	req       SubmitRequest
+	now       time.Time
+	emergency bool
+}
+
+func (s *Service) submitAmendmentInSavepoint(ctx context.Context, tx pgx.Tx, in amendmentSubmitInput) (result, error) {
+	actor, requestID, app, req, now, emergency := in.actor, in.requestID, in.app, in.req, in.now, in.emergency
 	if !emergency {
 		if err := s.reserveMaintenance(ctx, tx, app, now); err != nil {
 			return result{}, err
@@ -1326,12 +1381,22 @@ func (s *Service) reserveFailure(app Application, err error) error {
 	return err
 }
 
-func (s *Service) holdSubmission(ctx context.Context, tx pgx.Tx, app Application, holds []string, actor domain.PrincipalID, packVersion string, now time.Time, requestID string) error {
+type holdSubmissionInput struct {
+	app         Application
+	holds       []string
+	actor       domain.PrincipalID
+	packVersion string
+	now         time.Time
+	requestID   string
+}
+
+func (s *Service) holdSubmission(ctx context.Context, tx pgx.Tx, in holdSubmissionInput) error {
+	app, holds, actor, packVersion, now, requestID := in.app, in.holds, in.actor, in.packVersion, in.now, in.requestID
 	reason := strings.Join(holds, ",")
-	if err := s.writeHistory(ctx, tx, app.Reference, app.Revision, ActionHeld, actor, app.Office, StateSubmitted, StateHeld, []string{fieldState, fieldHolds}, reason, purposeDecision, channelService, requestID); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: app.Reference, revision: app.Revision, action: ActionHeld, actor: actor, office: app.Office, previous: StateSubmitted, next: StateHeld, changed: []string{fieldState, fieldHolds}, reason: reason, purpose: purposeDecision, channel: channelService, requestID: requestID}); err != nil {
 		return err
 	}
-	return s.recordDecision(ctx, tx, app, DecisionHeld, actor, reason, packVersion, now)
+	return s.recordDecision(ctx, tx, decisionInput{app: app, action: DecisionHeld, actor: actor, reason: reason, packVersion: packVersion, now: now})
 }
 
 func submissionComplete(app Application, pack *countrypack.Pack, today string) (bool, error) {
@@ -1360,16 +1425,13 @@ func (s *Service) Get(ctx context.Context, actor auth.Principal, requestID, refe
 		}
 		if !found {
 			outcomeErr = domain.ErrNotFound
-			return s.recordReadDenied(ctx, tx, actor, refusalOffice(actor), requestID,
-				audit.PurposeReadDetail, refusalTargetApplication, "not_found")
+			return s.recordReadDenied(ctx, tx, actor, auditReadInput{office: refusalOffice(actor), requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetApplication, reason: refusalReasonNotFound})
 		}
 		if err := s.authorizeRead(actor, app); err != nil {
 			outcomeErr = err
-			return s.recordReadDenied(ctx, tx, actor, officeOr(app.Office, refusalOffice(actor)), requestID,
-				audit.PurposeReadDetail, refusalTargetApplication, refusalReason(err))
+			return s.recordReadDenied(ctx, tx, actor, auditReadInput{office: officeOr(app.Office, refusalOffice(actor)), requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetApplication, reason: refusalReason(err)})
 		}
-		if err := s.recordRead(ctx, tx, actor, app.Office, requestID,
-			audit.PurposeReadDetail, refusalTargetApplication, app.Reference, "registration_read"); err != nil {
+		if err := s.recordRead(ctx, tx, actor, auditReadInput{office: app.Office, requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetApplication, target: app.Reference, reason: "registration_read"}); err != nil {
 			return err
 		}
 		out = app
@@ -1399,8 +1461,7 @@ func (s *Service) ReviewQueue(ctx context.Context, actor auth.Principal, request
 		var outcomeErr error
 		err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 			outcomeErr = domain.ErrForbidden
-			return s.recordReadDenied(ctx, tx, actor, refusalOffice(actor), requestID,
-				audit.PurposeReadSearch, refusalTargetQueue, "forbidden")
+			return s.recordReadDenied(ctx, tx, actor, auditReadInput{office: refusalOffice(actor), requestID: requestID, purpose: audit.PurposeReadSearch, targetKind: refusalTargetQueue, reason: refusalReasonForbidden})
 		})
 		if err != nil {
 			return nil, err
@@ -1413,8 +1474,7 @@ func (s *Service) ReviewQueue(ctx context.Context, actor auth.Principal, request
 		if err != nil {
 			return err
 		}
-		if err := s.recordRead(ctx, tx, actor, string(actor.Office), requestID,
-			audit.PurposeReadSearch, refusalTargetQueue, refusalTargetQueue, "review_queue_read"); err != nil {
+		if err := s.recordRead(ctx, tx, actor, auditReadInput{office: string(actor.Office), requestID: requestID, purpose: audit.PurposeReadSearch, targetKind: refusalTargetQueue, target: refusalTargetQueue, reason: "review_queue_read"}); err != nil {
 			return err
 		}
 		out = apps
@@ -1436,11 +1496,22 @@ func (s *Service) ReviewQueue(ctx context.Context, actor auth.Principal, request
 func (s *Service) ResolveCandidate(ctx context.Context, actor auth.Principal, requestID, reference, candidateRef string, req ResolveRequest) (Application, error) {
 	now := s.clock.Now().UTC()
 	return s.execute(ctx, actor, requestID, purposeDecision, func(ctx context.Context, tx pgx.Tx) (result, error) {
-		return s.resolveCore(ctx, tx, actor, requestID, reference, candidateRef, req, now)
+		return s.resolveCore(ctx, tx, resolveInput{actor: actor, requestID: requestID, reference: reference, candidateRef: candidateRef, req: req, now: now})
 	})
 }
 
-func (s *Service) resolveCore(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID, reference, candidateRef string, req ResolveRequest, now time.Time) (result, error) {
+type resolveInput struct {
+	actor        auth.Principal
+	requestID    string
+	reference    string
+	candidateRef string
+	req          ResolveRequest
+	now          time.Time
+}
+
+func (s *Service) resolveCore(ctx context.Context, tx pgx.Tx, in resolveInput) (result, error) {
+	actor, requestID, reference, candidateRef, req, now :=
+		in.actor, in.requestID, in.reference, in.candidateRef, in.req, in.now
 	app, contributors, err := s.loadForChecker(ctx, tx, actor, reference)
 	if err != nil {
 		return result{}, err
@@ -1510,10 +1581,10 @@ func (s *Service) applyHoldsAfterResolution(ctx context.Context, tx pgx.Tx, app 
 		if !updated {
 			return ErrStateConflict
 		}
-		if err := s.writeHistory(ctx, tx, app.Reference, app.Revision, event.Action, actor, app.Office, event.PreviousState, event.NextState, event.ChangedFields, "all current causes cleared", purposeDecision, channelStaff, requestID); err != nil {
+		if err := s.writeHistory(ctx, tx, historyInput{target: app.Reference, revision: app.Revision, action: event.Action, actor: actor, office: app.Office, previous: event.PreviousState, next: event.NextState, changed: event.ChangedFields, reason: allCurrentCausesClearedReason, purpose: purposeDecision, channel: channelStaff, requestID: requestID}); err != nil {
 			return err
 		}
-		if err := s.recordDecision(ctx, tx, *app, DecisionSubmitted, actor, "all current causes cleared", app.PackVersion, now); err != nil {
+		if err := s.recordDecision(ctx, tx, decisionInput{app: *app, action: DecisionSubmitted, actor: actor, reason: allCurrentCausesClearedReason, packVersion: app.PackVersion, now: now}); err != nil {
 			return err
 		}
 		app.State = StateSubmitted
@@ -1576,10 +1647,10 @@ func (s *Service) withdrawCore(ctx context.Context, tx pgx.Tx, actor auth.Princi
 	if !updated {
 		return result{}, refuse(app.Reference, app.Office, ErrStateConflict)
 	}
-	if err := s.writeHistory(ctx, tx, app.Reference, app.Revision, event.Action, actor.ID, app.Office, event.PreviousState, event.NextState, event.ChangedFields, reason, purposeDecision, app.Source, requestID); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: app.Reference, revision: app.Revision, action: event.Action, actor: actor.ID, office: app.Office, previous: event.PreviousState, next: event.NextState, changed: event.ChangedFields, reason: reason, purpose: purposeDecision, channel: app.Source, requestID: requestID}); err != nil {
 		return result{}, err
 	}
-	if err := s.recordDecision(ctx, tx, app, DecisionWithdrawn, actor.ID, reason, app.PackVersion, now); err != nil {
+	if err := s.recordDecision(ctx, tx, decisionInput{app: app, action: DecisionWithdrawn, actor: actor.ID, reason: reason, packVersion: app.PackVersion, now: now}); err != nil {
 		return result{}, err
 	}
 	if err := s.releaseMaintenanceReservation(ctx, tx, app); err != nil {
@@ -1599,7 +1670,7 @@ func (s *Service) withdrawCore(ctx context.Context, tx pgx.Tx, actor auth.Princi
 func (s *Service) Return(ctx context.Context, actor auth.Principal, requestID, reference string, req ReasonRequest) (Application, error) {
 	now := s.clock.Now().UTC()
 	return s.execute(ctx, actor, requestID, purposeDecision, func(ctx context.Context, tx pgx.Tx) (result, error) {
-		return s.reviewCore(ctx, tx, actor, requestID, reference, req, StateReturned, now)
+		return s.reviewCore(ctx, tx, reviewInput{actor: actor, requestID: requestID, reference: reference, req: req, toState: StateReturned, now: now})
 	})
 }
 
@@ -1608,11 +1679,22 @@ func (s *Service) Return(ctx context.Context, actor auth.Principal, requestID, r
 func (s *Service) Reject(ctx context.Context, actor auth.Principal, requestID, reference string, req ReasonRequest) (Application, error) {
 	now := s.clock.Now().UTC()
 	return s.execute(ctx, actor, requestID, purposeDecision, func(ctx context.Context, tx pgx.Tx) (result, error) {
-		return s.reviewCore(ctx, tx, actor, requestID, reference, req, StateRejected, now)
+		return s.reviewCore(ctx, tx, reviewInput{actor: actor, requestID: requestID, reference: reference, req: req, toState: StateRejected, now: now})
 	})
 }
 
-func (s *Service) reviewCore(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID, reference string, req ReasonRequest, toState string, now time.Time) (result, error) {
+type reviewInput struct {
+	actor     auth.Principal
+	requestID string
+	reference string
+	req       ReasonRequest
+	toState   string
+	now       time.Time
+}
+
+func (s *Service) reviewCore(ctx context.Context, tx pgx.Tx, in reviewInput) (result, error) {
+	actor, requestID, reference, req, toState, now :=
+		in.actor, in.requestID, in.reference, in.req, in.toState, in.now
 	app, _, err := s.loadForChecker(ctx, tx, actor, reference)
 	if err != nil {
 		return result{}, err
@@ -1635,7 +1717,7 @@ func (s *Service) reviewCore(ctx context.Context, tx pgx.Tx, actor auth.Principa
 			return result{}, err
 		}
 	}
-	if err := s.commitReviewState(ctx, tx, actor, requestID, app, event, toState, reason, now); err != nil {
+	if err := s.commitReviewState(ctx, tx, reviewCommitInput{actor: actor, requestID: requestID, app: app, event: event, toState: toState, reason: reason, now: now}); err != nil {
 		return result{}, err
 	}
 	app.State = toState
@@ -1659,9 +1741,19 @@ func (s *Service) rejectExistingPartyTx(ctx context.Context, tx pgx.Tx, actor au
 	return nil
 }
 
-func (s *Service) commitReviewState(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID string, app Application, event Event, toState, reason string, now time.Time,
-) error {
+type reviewCommitInput struct {
+	actor     auth.Principal
+	requestID string
+	app       Application
+	event     Event
+	toState   string
+	reason    string
+	now       time.Time
+}
+
+func (s *Service) commitReviewState(ctx context.Context, tx pgx.Tx, in reviewCommitInput) error {
+	actor, requestID, app, event, toState, reason, now :=
+		in.actor, in.requestID, in.app, in.event, in.toState, in.reason, in.now
 	updated, err := updateApplicationState(ctx, tx, app.Reference, app.Revision, app.State, toState, nil, now)
 	if err != nil {
 		return err
@@ -1669,7 +1761,7 @@ func (s *Service) commitReviewState(ctx context.Context, tx pgx.Tx, actor auth.P
 	if !updated {
 		return refuse(app.Reference, app.Office, ErrStateConflict)
 	}
-	if err := s.writeHistory(ctx, tx, app.Reference, app.Revision, event.Action, actor.ID, app.Office, event.PreviousState, event.NextState, event.ChangedFields, reason, purposeDecision, channelStaff, requestID); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: app.Reference, revision: app.Revision, action: event.Action, actor: actor.ID, office: app.Office, previous: event.PreviousState, next: event.NextState, changed: event.ChangedFields, reason: reason, purpose: purposeDecision, channel: channelStaff, requestID: requestID}); err != nil {
 		return err
 	}
 	decisionAction := DecisionReturned
@@ -1679,7 +1771,7 @@ func (s *Service) commitReviewState(ctx context.Context, tx pgx.Tx, actor auth.P
 			return err
 		}
 	}
-	if err := s.recordDecision(ctx, tx, app, decisionAction, actor.ID, reason, app.PackVersion, now); err != nil {
+	if err := s.recordDecision(ctx, tx, decisionInput{app: app, action: decisionAction, actor: actor.ID, reason: reason, packVersion: app.PackVersion, now: now}); err != nil {
 		return err
 	}
 	return reviewProcessingClock(ctx, tx, app, toState, now)
@@ -1689,9 +1781,9 @@ func (s *Service) commitReviewState(ctx context.Context, tx pgx.Tx, actor auth.P
 // application requires a reason and stays in its original lineage.
 func (s *Service) Revise(ctx context.Context, actor auth.Principal, requestID, reference string, req ReviseRequest) (Application, error) {
 	now := s.clock.Now().UTC()
-	today := now.Format("2006-01-02")
+	today := now.Format(isoDateLayout)
 	return s.execute(ctx, actor, requestID, purposeRevision, func(ctx context.Context, tx pgx.Tx) (result, error) {
-		return s.reviseCore(ctx, tx, actor, requestID, reference, req, now, today)
+		return s.reviseCore(ctx, tx, reviseInput{actor: actor, requestID: requestID, reference: reference, req: req, now: now, today: today})
 	})
 }
 
@@ -1779,7 +1871,18 @@ func reviseStateAllowed(state string) bool {
 	}
 }
 
-func (s *Service) reviseCore(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID, reference string, req ReviseRequest, now time.Time, today string) (result, error) {
+type reviseInput struct {
+	actor     auth.Principal
+	requestID string
+	reference string
+	req       ReviseRequest
+	now       time.Time
+	today     string
+}
+
+func (s *Service) reviseCore(ctx context.Context, tx pgx.Tx, in reviseInput) (result, error) {
+	actor, requestID, reference, req, now, today :=
+		in.actor, in.requestID, in.reference, in.req, in.now, in.today
 	app, err := s.loadForWrite(ctx, tx, actor, reference)
 	if err != nil {
 		return result{}, err
@@ -1819,12 +1922,12 @@ func (s *Service) reviseCore(ctx context.Context, tx pgx.Tx, actor auth.Principa
 		previous = event.PreviousState
 		changed = append([]string{fieldState}, changed...)
 	}
-	if err := s.writeHistory(ctx, tx, app.Reference, nextRevision, action, actor.ID, app.Office, previous, StateDraft, changed, reason, purposeRevision, app.Source, requestID); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: app.Reference, revision: nextRevision, action: action, actor: actor.ID, office: app.Office, previous: previous, next: StateDraft, changed: changed, reason: reason, purpose: purposeRevision, channel: app.Source, requestID: requestID}); err != nil {
 		return result{}, err
 	}
 	decisionApp := app
 	decisionApp.Revision = nextRevision
-	if err := s.recordDecision(ctx, tx, decisionApp, DecisionRevised, actor.ID, reason, app.PackVersion, now); err != nil {
+	if err := s.recordDecision(ctx, tx, decisionInput{app: decisionApp, action: DecisionRevised, actor: actor.ID, reason: reason, packVersion: app.PackVersion, now: now}); err != nil {
 		return result{}, err
 	}
 	app.Revision = nextRevision
@@ -1998,10 +2101,10 @@ func (s *Service) holdApproval(ctx context.Context, tx pgx.Tx, app Application, 
 		return result{}, refuse(app.Reference, app.Office, ErrStateConflict)
 	}
 	reason := strings.Join(holds, ",")
-	if err := s.writeHistory(ctx, tx, app.Reference, app.Revision, ActionHeld, actor, app.Office, StateSubmitted, StateHeld, []string{fieldState, fieldHolds}, reason, purposeDecision, channelService, requestID); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: app.Reference, revision: app.Revision, action: ActionHeld, actor: actor, office: app.Office, previous: StateSubmitted, next: StateHeld, changed: []string{fieldState, fieldHolds}, reason: reason, purpose: purposeDecision, channel: channelService, requestID: requestID}); err != nil {
 		return result{}, err
 	}
-	if err := s.recordDecision(ctx, tx, app, DecisionHeld, actor, reason, app.PackVersion, now); err != nil {
+	if err := s.recordDecision(ctx, tx, decisionInput{app: app, action: DecisionHeld, actor: actor, reason: reason, packVersion: app.PackVersion, now: now}); err != nil {
 		return result{}, err
 	}
 	app.State = StateHeld
@@ -2075,17 +2178,27 @@ func (s *Service) onboardingTypeChoices(app Application, now time.Time) ([]count
 	if !app.acceptsSelections() || len(app.Selections) == 0 {
 		return nil, nil
 	}
-	normalized, _, issues := s.validateOnboardingSelections(app, now.Format("2006-01-02"))
+	normalized, _, issues := s.validateOnboardingSelections(app, now.Format(isoDateLayout))
 	if len(issues) > 0 {
 		return nil, refuse(app.Reference, app.Office, validationError(issueList(issues)))
 	}
 	return normalized, nil
 }
 
-func (s *Service) carryOnboardingTypeRequests(ctx context.Context, tx pgx.Tx, app Application,
-	taxpayer TINRecord, requestedTypes []countrypack.TaxChoice, actor domain.PrincipalID, now time.Time, requestID string) error {
+type onboardingTypesInput struct {
+	app            Application
+	taxpayer       TINRecord
+	requestedTypes []countrypack.TaxChoice
+	actor          domain.PrincipalID
+	now            time.Time
+	requestID      string
+}
+
+func (s *Service) carryOnboardingTypeRequests(ctx context.Context, tx pgx.Tx, in onboardingTypesInput) error {
+	app, taxpayer, requestedTypes, actor, now, requestID :=
+		in.app, in.taxpayer, in.requestedTypes, in.actor, in.now, in.requestID
 	if err := s.recordTaxpayerActivity(ctx, tx, taxpayer.Reference, ActivityRegistration,
-		now.Format("2006-01-02"), app.Reference, actor, app.Office, now, requestID); err != nil {
+		now.Format(isoDateLayout), app.Reference, actor, app.Office, now, requestID); err != nil {
 		return err
 	}
 	if len(requestedTypes) == 0 {
@@ -2161,7 +2274,7 @@ func (s *Service) completeApprovalWithConfirmation(ctx context.Context, tx pgx.T
 	if app.Purpose == party.PurposeConversion {
 		taxpayer, err = s.convertIdentity(ctx, tx, app, actor, reason, effectiveDate, now, requestID)
 	} else {
-		taxpayer, err = s.createIdentity(ctx, tx, &app, actor, reason, effectiveDate, now, requestID)
+		taxpayer, err = s.createIdentity(ctx, tx, identityCreateInput{app: &app, actor: actor, reason: reason, effectiveDate: effectiveDate, now: now, requestID: requestID})
 	}
 	if err != nil {
 		return result{}, err
@@ -2170,7 +2283,7 @@ func (s *Service) completeApprovalWithConfirmation(ctx context.Context, tx pgx.T
 	if err := s.applyApprovalAccreditation(ctx, tx, app, taxpayer, now); err != nil {
 		return result{}, err
 	}
-	if err := s.finishApproval(ctx, tx, &app, actor, reason, now, requestID, StateSubmitted, nil); err != nil {
+	if err := s.finishApproval(ctx, tx, approvalFinishInput{app: &app, actor: actor, reason: reason, now: now, requestID: requestID, storedState: StateSubmitted, metadata: nil}); err != nil {
 		return result{}, err
 	}
 	risk, err := s.persistFinalRisk(ctx, tx, app, app.Party, app.PriorPartyRevision+1, actor, now, requestID)
@@ -2185,7 +2298,7 @@ func (s *Service) completeApprovalWithConfirmation(ctx context.Context, tx pgx.T
 	if app.Purpose == purposeLight {
 		return result{app: app, riskDeliveries: deliveries}, nil
 	}
-	if err := s.carryOnboardingTypeRequests(ctx, tx, app, taxpayer, requestedTypes, actor, now, requestID); err != nil {
+	if err := s.carryOnboardingTypeRequests(ctx, tx, onboardingTypesInput{app: app, taxpayer: taxpayer, requestedTypes: requestedTypes, actor: actor, now: now, requestID: requestID}); err != nil {
 		return result{}, err
 	}
 	if err := s.persistSegmentation(ctx, tx, actor, app.Reference, app.Office, app.Party, app.Kind, app.Profile, app.PriorPartyRevision+1, false, now, requestID); err != nil {
@@ -2195,8 +2308,18 @@ func (s *Service) completeApprovalWithConfirmation(ctx context.Context, tx pgx.T
 	return result{app: app, riskDeliveries: deliveries}, nil
 }
 
-func (s *Service) createIdentity(ctx context.Context, tx pgx.Tx, app *Application, actor domain.PrincipalID,
-	reason, effectiveDate string, now time.Time, requestID string) (TINRecord, error) {
+type identityCreateInput struct {
+	app           *Application
+	actor         domain.PrincipalID
+	reason        string
+	effectiveDate string
+	now           time.Time
+	requestID     string
+}
+
+func (s *Service) createIdentity(ctx context.Context, tx pgx.Tx, in identityCreateInput) (TINRecord, error) {
+	app, actor, reason, effectiveDate, now, requestID :=
+		in.app, in.actor, in.reason, in.effectiveDate, in.now, in.requestID
 	partyRef := "party-" + strings.ToLower(rand.Text())
 	record := partyRecord{
 		Reference: partyRef, Application: app.Reference, Kind: app.Kind, Owner: app.Owner,
@@ -2225,7 +2348,19 @@ func (s *Service) createIdentity(ctx context.Context, tx pgx.Tx, app *Applicatio
 	return taxpayer, err
 }
 
-func (s *Service) finishApproval(ctx context.Context, tx pgx.Tx, app *Application, actor domain.PrincipalID, reason string, now time.Time, requestID, storedState string, metadata map[string]any) error {
+type approvalFinishInput struct {
+	app         *Application
+	actor       domain.PrincipalID
+	reason      string
+	now         time.Time
+	requestID   string
+	storedState string
+	metadata    map[string]any
+}
+
+func (s *Service) finishApproval(ctx context.Context, tx pgx.Tx, in approvalFinishInput) error {
+	app, actor, reason, now, requestID, storedState, metadata :=
+		in.app, in.actor, in.reason, in.now, in.requestID, in.storedState, in.metadata
 	if storedState == "" {
 		storedState = StateSubmitted
 	}
@@ -2234,7 +2369,7 @@ func (s *Service) finishApproval(ctx context.Context, tx pgx.Tx, app *Applicatio
 	if actor == automatedMatchActor {
 		approvalChannel = channelService
 	}
-	if err := s.recordDecision(ctx, tx, *app, DecisionApproved, actor, reason, app.PackVersion, now); err != nil {
+	if err := s.recordDecision(ctx, tx, decisionInput{app: *app, action: DecisionApproved, actor: actor, reason: reason, packVersion: app.PackVersion, now: now}); err != nil {
 		return err
 	}
 	changedApproval := []string{fieldState}
@@ -2247,7 +2382,7 @@ func (s *Service) finishApproval(ctx context.Context, tx pgx.Tx, app *Applicatio
 		changedApproval = []string{fieldState, "compulsory_approved_by"}
 		metadata = mergeHistoryMetadata(metadata, map[string]any{"compulsory": true})
 	}
-	if err := s.writeHistoryMetadata(ctx, tx, app.Reference, app.Revision, ActionApproved, actor, app.Office, previous, StateApproved, changedApproval, reason, purposeDecision, approvalChannel, requestID, metadata); err != nil {
+	if err := s.writeHistoryMetadata(ctx, tx, historyInput{target: app.Reference, revision: app.Revision, action: ActionApproved, actor: actor, office: app.Office, previous: previous, next: StateApproved, changed: changedApproval, reason: reason, purpose: purposeDecision, channel: approvalChannel, requestID: requestID, metadata: metadata}); err != nil {
 		return err
 	}
 	completed, err := completeApplication(ctx, tx, app.Reference, app.Revision, storedState, app.Party, app.TaxpayerRef, now)
@@ -2261,7 +2396,7 @@ func (s *Service) finishApproval(ctx context.Context, tx pgx.Tx, app *Applicatio
 	if app.Purpose != purposeLight {
 		fields = append(fields, "taxpayer_ref")
 	}
-	if err := s.writeHistory(ctx, tx, app.Reference, app.Revision, ActionCompleted, actor, app.Office, StateApproved, StateCompleted, fields, "", purposeCompletion, channelService, requestID); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: app.Reference, revision: app.Revision, action: ActionCompleted, actor: actor, office: app.Office, previous: StateApproved, next: StateCompleted, changed: fields, reason: "", purpose: purposeCompletion, channel: channelService, requestID: requestID}); err != nil {
 		return err
 	}
 	if err := stopProcessingClock(ctx, tx, app.Reference, now); err != nil {
@@ -2359,22 +2494,19 @@ func (s *Service) prepareAmendmentCommit(ctx context.Context, tx pgx.Tx, app App
 func (s *Service) finishTierApproval(ctx context.Context, tx pgx.Tx, app *Application,
 	route TierRouting, completion completionContext) error {
 	clearanceMetadata := tierClearanceMetadata(*app, route, completion)
-	if err := s.finishApproval(ctx, tx, app, completion.actor, completion.reason, completion.now,
-		completion.requestID, completion.storedState, clearanceMetadata); err != nil {
+	if err := s.finishApproval(ctx, tx, approvalFinishInput{app: app, actor: completion.actor, reason: completion.reason, now: completion.now, requestID: completion.requestID, storedState: completion.storedState, metadata: clearanceMetadata}); err != nil {
 		return err
 	}
 	return s.writeTierClearanceHistory(ctx, tx, *app, route, completion)
 }
 
 func (s *Service) completeAmendment(ctx context.Context, tx pgx.Tx, app Application, actor domain.PrincipalID, reason string, now time.Time, requestID string) (result, error) {
-	return s.completeAmendmentFromState(ctx, tx, app, actor, reason, now, requestID, StateSubmitted)
+	return s.completeAmendmentFromState(ctx, tx, app, completionContext{actor: actor, reason: reason, now: now, requestID: requestID, storedState: StateSubmitted})
 }
 
 func (s *Service) completeAmendmentFromState(ctx context.Context, tx pgx.Tx, app Application,
-	actor domain.PrincipalID, reason string, now time.Time, requestID, storedState string) (result, error) {
-	return s.completeAmendmentWithConfirmation(ctx, tx, app, completionContext{
-		actor: actor, reason: reason, now: now, requestID: requestID, storedState: storedState,
-	})
+	completion completionContext) (result, error) {
+	return s.completeAmendmentWithConfirmation(ctx, tx, app, completion)
 }
 
 func (s *Service) completeAmendmentWithConfirmation(ctx context.Context, tx pgx.Tx, app Application,
@@ -2426,7 +2558,7 @@ func (s *Service) completeAmendmentWithConfirmation(ctx context.Context, tx pgx.
 	if err != nil {
 		return result{}, err
 	}
-	if err := s.recordAmendmentActivity(ctx, tx, priorProfile, app, taxpayer, actor, now, requestID); err != nil {
+	if err := s.recordAmendmentActivity(ctx, tx, amendmentActivityInput{priorProfile: priorProfile, app: app, taxpayer: taxpayer, actor: actor, now: now, requestID: requestID}); err != nil {
 		return result{}, err
 	}
 	if party.SegmentationInputsChanged(priorProfile, app.Profile) {
@@ -2450,13 +2582,23 @@ func (s *Service) finishAmendmentCommit(ctx context.Context, tx pgx.Tx, app Appl
 	return result{app: app, riskDeliveries: deliveries}, nil
 }
 
-func (s *Service) recordAmendmentActivity(ctx context.Context, tx pgx.Tx, priorProfile party.Profile,
-	app Application, taxpayer TaxpayerSummary, actor domain.PrincipalID, now time.Time, requestID string) error {
+type amendmentActivityInput struct {
+	priorProfile party.Profile
+	app          Application
+	taxpayer     TaxpayerSummary
+	actor        domain.PrincipalID
+	now          time.Time
+	requestID    string
+}
+
+func (s *Service) recordAmendmentActivity(ctx context.Context, tx pgx.Tx, in amendmentActivityInput) error {
+	priorProfile, app, taxpayer, actor, now, requestID :=
+		in.priorProfile, in.app, in.taxpayer, in.actor, in.now, in.requestID
 	if len(changedProfileFields(priorProfile, app.Profile)) == 0 {
 		return nil
 	}
 	return s.recordTaxpayerActivity(ctx, tx, taxpayer.Reference, ActivityProfileChange,
-		now.Format("2006-01-02"), app.Reference, actor, app.Office, now, requestID)
+		now.Format(isoDateLayout), app.Reference, actor, app.Office, now, requestID)
 }
 
 func typeRegistrationReference() string {
@@ -2591,7 +2733,7 @@ func (s *Service) persistTypeRegistrations(ctx context.Context, tx pgx.Tx, in ty
 	if len(contributors) == 0 && in.requester != "" {
 		contributors = []domain.PrincipalID{domain.PrincipalID(in.requester)}
 	}
-	registrationDay := in.now.Format("2006-01-02")
+	registrationDay := in.now.Format(isoDateLayout)
 	out := make([]TypeRegistration, 0, len(in.choices))
 	for _, choice := range in.choices {
 		start := typeChoiceStart(choice, in.compulsory, registrationDay)
@@ -2662,10 +2804,7 @@ func (s *Service) insertTypeRegistrationRequest(ctx context.Context, tx pgx.Tx, 
 			return err
 		}
 	}
-	return s.writeHistory(ctx, tx, write.reg.Reference, write.reg.Revision, ActionTypeRegistrationRequested,
-		write.actor, write.office, "", TypeRegistrationStatePending,
-		[]string{fieldState, "type", "requested_start", "voluntary"}, "",
-		taxTypeRegistrationPurpose, write.channel, write.requestID)
+	return s.writeHistory(ctx, tx, historyInput{target: write.reg.Reference, revision: write.reg.Revision, action: ActionTypeRegistrationRequested, actor: write.actor, office: write.office, previous: "", next: TypeRegistrationStatePending, changed: []string{fieldState, "type", "requested_start", "voluntary"}, reason: "", purpose: taxTypeRegistrationPurpose, channel: write.channel, requestID: write.requestID})
 }
 
 type compulsoryTypeComplete struct {
@@ -2681,12 +2820,10 @@ type compulsoryTypeComplete struct {
 }
 
 func (s *Service) completeCompulsoryTypeInsert(ctx context.Context, tx pgx.Tx, in compulsoryTypeComplete) error {
-	if err := s.writeHistory(ctx, tx, in.reg.Reference, in.reg.Revision, ActionTypeRegistrationApproved,
-		in.actor, in.office, TypeRegistrationStatePending, TypeRegistrationStateApproved,
-		[]string{fieldState, fieldEffectiveStart}, "", taxTypeRegistrationPurpose, in.channel, in.requestID); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: in.reg.Reference, revision: in.reg.Revision, action: ActionTypeRegistrationApproved, actor: in.actor, office: in.office, previous: TypeRegistrationStatePending, next: TypeRegistrationStateApproved, changed: []string{fieldState, fieldEffectiveStart}, reason: "", purpose: taxTypeRegistrationPurpose, channel: in.channel, requestID: in.requestID}); err != nil {
 		return err
 	}
-	if err := s.recordTypeDecision(ctx, tx, *in.reg, in.office, DecisionApproved, in.actor, "", in.now); err != nil {
+	if err := s.recordTypeDecision(ctx, tx, typeDecisionInput{reg: *in.reg, office: in.office, action: DecisionApproved, actor: in.actor, reason: "", now: in.now}); err != nil {
 		return err
 	}
 	approved, err := approveTypeRegistration(ctx, tx, in.reg.Reference, in.reg.Revision, in.start, in.now)
@@ -2699,7 +2836,7 @@ func (s *Service) completeCompulsoryTypeInsert(ctx context.Context, tx pgx.Tx, i
 	if err := setTypeRegistrationApproval(ctx, tx, in.reg.Reference, in.approvedBy, in.approvedAt); err != nil {
 		return err
 	}
-	_, err = s.activateTypeRegistrationTx(ctx, tx, in.reg, in.actor, in.office, channelService, in.start, in.now, in.requestID)
+	_, err = s.activateTypeRegistrationTx(ctx, tx, typeActivationInput{reg: in.reg, actor: in.actor, office: in.office, channel: channelService, day: in.start, now: in.now, requestID: in.requestID})
 	return err
 }
 
@@ -2778,8 +2915,18 @@ func (s *Service) validateLaterTypeRequest(ctx context.Context, tx pgx.Tx, party
 	return normalized, nil
 }
 
-func (s *Service) requestTaxTypesCore(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID, tin string,
-	req RequestTaxTypesRequest, now time.Time, today string) (TypeRegistrationBatch, error) {
+type taxTypesRequestInput struct {
+	actor     auth.Principal
+	requestID string
+	tin       string
+	req       RequestTaxTypesRequest
+	now       time.Time
+	today     string
+}
+
+func (s *Service) requestTaxTypesCore(ctx context.Context, tx pgx.Tx, in taxTypesRequestInput) (TypeRegistrationBatch, error) {
+	actor, requestID, tin, req, now, today :=
+		in.actor, in.requestID, in.tin, in.req, in.now, in.today
 	if actor.ID == "" {
 		return TypeRegistrationBatch{}, refuse(refusalTargetTypeRegistration, "", domain.ErrForbidden)
 	}
@@ -2854,9 +3001,9 @@ func (s *Service) RequestTaxTypes(ctx context.Context, actor auth.Principal, req
 	var out TypeRegistrationBatch
 	var outcomeErr error
 	now := s.clock.Now().UTC()
-	today := now.Format("2006-01-02")
+	today := now.Format(isoDateLayout)
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		batch, err := s.requestTaxTypesCore(ctx, tx, actor, requestID, tin, req, now, today)
+		batch, err := s.requestTaxTypesCore(ctx, tx, taxTypesRequestInput{actor: actor, requestID: requestID, tin: tin, req: req, now: now, today: today})
 		if err == nil {
 			out = batch
 			return nil
@@ -2870,8 +3017,7 @@ func (s *Service) RequestTaxTypes(ctx context.Context, actor auth.Principal, req
 			if office == "" {
 				office = refusalOffice(actor)
 			}
-			if auditErr := s.recordActionFailed(ctx, tx, actor, office, requestID,
-				taxTypeRegistrationPurpose, ref.target, refusalReason(ref.cause)); auditErr != nil {
+			if auditErr := s.recordActionFailed(ctx, tx, actor, actionFailedInput{office: office, requestID: requestID, purpose: taxTypeRegistrationPurpose, target: ref.target, reason: refusalReason(ref.cause)}); auditErr != nil {
 				return auditErr
 			}
 		}
@@ -2911,41 +3057,34 @@ func (s *Service) ListTypeRegistrations(ctx context.Context, actor auth.Principa
 
 func (s *Service) listTypeRegistrationsTx(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID, tin string) ([]TypeRegistration, error, error) {
 	if actor.ID == "" {
-		return nil, domain.ErrForbidden, s.recordReadDenied(ctx, tx, actor, refusalOffice(actor), requestID,
-			audit.PurposeReadSearch, refusalTargetTypeRegistration, "forbidden")
+		return nil, domain.ErrForbidden, s.recordReadDenied(ctx, tx, actor, auditReadInput{office: refusalOffice(actor), requestID: requestID, purpose: audit.PurposeReadSearch, targetKind: refusalTargetTypeRegistration, reason: refusalReasonForbidden})
 	}
 	if !s.pack.TINRule().ValidTIN(tin) {
 		return nil, validationError(issueList{{Pointer: tinPointer, Reason: reasonInvalidFormat, Detail: detailInvalidTIN}}),
-			s.recordReadDenied(ctx, tx, actor, string(actor.Office), requestID,
-				audit.PurposeReadSearch, refusalTargetTypeRegistration, "validation_failed")
+			s.recordReadDenied(ctx, tx, actor, auditReadInput{office: string(actor.Office), requestID: requestID, purpose: audit.PurposeReadSearch, targetKind: refusalTargetTypeRegistration, reason: refusalReasonValidationFailed})
 	}
 	partyInfo, _, found, err := loadPartyByTIN(ctx, tx, tin)
 	if err != nil {
 		return nil, nil, err
 	}
 	if !found {
-		return nil, domain.ErrNotFound, s.recordReadDenied(ctx, tx, actor, refusalOffice(actor), requestID,
-			audit.PurposeReadSearch, refusalTargetTypeRegistration, "not_found")
+		return nil, domain.ErrNotFound, s.recordReadDenied(ctx, tx, actor, auditReadInput{office: refusalOffice(actor), requestID: requestID, purpose: audit.PurposeReadSearch, targetKind: refusalTargetTypeRegistration, reason: refusalReasonNotFound})
 	}
 	if err := s.authorizeDossierRead(ctx, tx, actor, partyInfo); err != nil {
-		return nil, err, s.recordReadDenied(ctx, tx, actor,
-			officeOr(string(actor.Office), refusalOffice(actor)), requestID,
-			audit.PurposeReadSearch, refusalTargetTypeRegistration, refusalReason(err))
+		return nil, err, s.recordReadDenied(ctx, tx, actor, auditReadInput{office: officeOr(string(actor.Office), refusalOffice(actor)), requestID: requestID, purpose: audit.PurposeReadSearch, targetKind: refusalTargetTypeRegistration, reason: refusalReason(err)})
 	}
 	taxpayer, found, err := loadTaxpayerByParty(ctx, tx, partyInfo.Reference)
 	if err != nil {
 		return nil, nil, err
 	}
 	if !found {
-		return nil, domain.ErrNotFound, s.recordReadDenied(ctx, tx, actor, partyInfo.Office, requestID,
-			audit.PurposeReadSearch, refusalTargetTypeRegistration, "not_found")
+		return nil, domain.ErrNotFound, s.recordReadDenied(ctx, tx, actor, auditReadInput{office: partyInfo.Office, requestID: requestID, purpose: audit.PurposeReadSearch, targetKind: refusalTargetTypeRegistration, reason: refusalReasonNotFound})
 	}
 	registrations, err := s.hydrateTypeRegistrationsTx(ctx, tx, taxpayer.Reference)
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := s.recordRead(ctx, tx, actor, partyInfo.Office, requestID,
-		audit.PurposeReadSearch, refusalTargetTypeRegistration, partyInfo.Reference, "type_registration_read"); err != nil {
+	if err := s.recordRead(ctx, tx, actor, auditReadInput{office: partyInfo.Office, requestID: requestID, purpose: audit.PurposeReadSearch, targetKind: refusalTargetTypeRegistration, target: partyInfo.Reference, reason: "type_registration_read"}); err != nil {
 		return nil, nil, err
 	}
 	return registrations, nil, nil
@@ -2970,7 +3109,7 @@ func (s *Service) hydrateTypeRegistrationsTx(ctx context.Context, tx pgx.Tx, tax
 func (s *Service) EvaluateApplicationSelections(ctx context.Context, actor auth.Principal, requestID, reference string, req EvaluateSelectionsRequest) (TaxChoiceEvaluation, error) {
 	var out TaxChoiceEvaluation
 	var outcomeErr error
-	today := s.clock.Now().UTC().Format("2006-01-02")
+	today := s.clock.Now().UTC().Format(isoDateLayout)
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		app, found, err := loadApplication(ctx, tx, reference, false)
 		if err != nil {
@@ -2978,31 +3117,26 @@ func (s *Service) EvaluateApplicationSelections(ctx context.Context, actor auth.
 		}
 		if !found {
 			outcomeErr = domain.ErrNotFound
-			return s.recordReadDenied(ctx, tx, actor, refusalOffice(actor), requestID,
-				audit.PurposeReadDetail, refusalTargetSelection, "not_found")
+			return s.recordReadDenied(ctx, tx, actor, auditReadInput{office: refusalOffice(actor), requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetSelection, reason: refusalReasonNotFound})
 		}
 		if err := s.authorizeRead(actor, app); err != nil {
 			outcomeErr = err
-			return s.recordReadDenied(ctx, tx, actor, officeOr(app.Office, refusalOffice(actor)), requestID,
-				audit.PurposeReadDetail, refusalTargetSelection, refusalReason(err))
+			return s.recordReadDenied(ctx, tx, actor, auditReadInput{office: officeOr(app.Office, refusalOffice(actor)), requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetSelection, reason: refusalReason(err)})
 		}
 		if app.Purpose == purposeLight && req.Selections != nil && len(*req.Selections) > 0 {
 			outcomeErr = validationError(issueList{{
 				Pointer: selectionPointer, Reason: reasonNotAllowed, Detail: "type selections are not allowed on the light path",
 			}})
-			return s.recordReadDenied(ctx, tx, actor, app.Office, requestID,
-				audit.PurposeReadDetail, refusalTargetSelection, "validation_failed")
+			return s.recordReadDenied(ctx, tx, actor, auditReadInput{office: app.Office, requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetSelection, reason: refusalReasonValidationFailed})
 		}
 		choices := onboardingChoices(app, req, s.pack)
 		normalized, syntaxIssues := party.PrepareTaxChoices(choices, s.pack, true, today)
 		if len(syntaxIssues) > 0 {
 			outcomeErr = validationError(issueList(syntaxIssues))
-			return s.recordReadDenied(ctx, tx, actor, app.Office, requestID,
-				audit.PurposeReadDetail, refusalTargetSelection, "validation_failed")
+			return s.recordReadDenied(ctx, tx, actor, auditReadInput{office: app.Office, requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetSelection, reason: refusalReasonValidationFailed})
 		}
 		decisions := party.EvaluateTaxChoices(app.Profile, normalized, s.pack, today, true, s.evalOptions()...)
-		if err := s.recordRead(ctx, tx, actor, app.Office, requestID,
-			audit.PurposeReadDetail, refusalTargetSelection, app.Reference, "tax_choice_evaluation"); err != nil {
+		if err := s.recordRead(ctx, tx, actor, auditReadInput{office: app.Office, requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetSelection, target: app.Reference, reason: "tax_choice_evaluation"}); err != nil {
 			return err
 		}
 		out = TaxChoiceEvaluation{PackVersion: s.pack.Edition, Context: contextOnboarding, Eligibility: decisions}
@@ -3035,7 +3169,7 @@ func onboardingChoices(app Application, req EvaluateSelectionsRequest, pack *cou
 func (s *Service) EvaluateTaxChoices(ctx context.Context, actor auth.Principal, requestID, tin string, req EvaluateSelectionsRequest) (TaxChoiceEvaluation, error) {
 	var out TaxChoiceEvaluation
 	var outcomeErr error
-	today := s.clock.Now().UTC().Format("2006-01-02")
+	today := s.clock.Now().UTC().Format(isoDateLayout)
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		evaluation, resultErr, txErr := s.evaluateTaxChoicesTx(ctx, tx, actor, requestID, tin, req, today)
 		if txErr != nil {
@@ -3057,26 +3191,21 @@ func (s *Service) EvaluateTaxChoices(ctx context.Context, actor auth.Principal, 
 func (s *Service) evaluateTaxChoicesTx(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID, tin string,
 	req EvaluateSelectionsRequest, today string) (TaxChoiceEvaluation, error, error) {
 	if actor.ID == "" {
-		return TaxChoiceEvaluation{}, domain.ErrForbidden, s.recordReadDenied(ctx, tx, actor, refusalOffice(actor), requestID,
-			audit.PurposeReadDetail, refusalTargetSelection, "forbidden")
+		return TaxChoiceEvaluation{}, domain.ErrForbidden, s.recordReadDenied(ctx, tx, actor, auditReadInput{office: refusalOffice(actor), requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetSelection, reason: refusalReasonForbidden})
 	}
 	if !s.pack.TINRule().ValidTIN(tin) {
 		return TaxChoiceEvaluation{}, validationError(issueList{{Pointer: tinPointer, Reason: reasonInvalidFormat, Detail: detailInvalidTIN}}),
-			s.recordReadDenied(ctx, tx, actor, string(actor.Office), requestID,
-				audit.PurposeReadDetail, refusalTargetSelection, "validation_failed")
+			s.recordReadDenied(ctx, tx, actor, auditReadInput{office: string(actor.Office), requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetSelection, reason: refusalReasonValidationFailed})
 	}
 	partyInfo, _, found, err := loadPartyByTIN(ctx, tx, tin)
 	if err != nil {
 		return TaxChoiceEvaluation{}, nil, err
 	}
 	if !found {
-		return TaxChoiceEvaluation{}, domain.ErrNotFound, s.recordReadDenied(ctx, tx, actor, string(actor.Office), requestID,
-			audit.PurposeReadDetail, refusalTargetSelection, "not_found")
+		return TaxChoiceEvaluation{}, domain.ErrNotFound, s.recordReadDenied(ctx, tx, actor, auditReadInput{office: string(actor.Office), requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetSelection, reason: refusalReasonNotFound})
 	}
 	if err := s.authorizeDossierRead(ctx, tx, actor, partyInfo); err != nil {
-		return TaxChoiceEvaluation{}, err, s.recordReadDenied(ctx, tx, actor,
-			officeOr(string(actor.Office), refusalOffice(actor)), requestID,
-			audit.PurposeReadDetail, refusalTargetSelection, refusalReason(err))
+		return TaxChoiceEvaluation{}, err, s.recordReadDenied(ctx, tx, actor, auditReadInput{office: officeOr(string(actor.Office), refusalOffice(actor)), requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetSelection, reason: refusalReason(err)})
 	}
 	profile, found, err := loadPartyProfile(ctx, tx, partyInfo.Reference, partyInfo.Revision)
 	if err != nil {
@@ -3088,12 +3217,10 @@ func (s *Service) evaluateTaxChoicesTx(ctx context.Context, tx pgx.Tx, actor aut
 	normalized, syntaxIssues := party.PrepareTaxChoices(laterTaxChoices(req, s.pack), s.pack, false, today)
 	if len(syntaxIssues) > 0 {
 		return TaxChoiceEvaluation{}, validationError(issueList(syntaxIssues)),
-			s.recordReadDenied(ctx, tx, actor, partyInfo.Office, requestID,
-				audit.PurposeReadDetail, refusalTargetSelection, "validation_failed")
+			s.recordReadDenied(ctx, tx, actor, auditReadInput{office: partyInfo.Office, requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetSelection, reason: refusalReasonValidationFailed})
 	}
 	decisions := party.EvaluateTaxChoices(profile, normalized, s.pack, today, false, s.evalOptions()...)
-	if err := s.recordRead(ctx, tx, actor, partyInfo.Office, requestID,
-		audit.PurposeReadDetail, refusalTargetSelection, partyInfo.Reference, "tax_choice_evaluation"); err != nil {
+	if err := s.recordRead(ctx, tx, actor, auditReadInput{office: partyInfo.Office, requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetSelection, target: partyInfo.Reference, reason: "tax_choice_evaluation"}); err != nil {
 		return TaxChoiceEvaluation{}, nil, err
 	}
 	return TaxChoiceEvaluation{PackVersion: s.pack.Edition, Context: contextLater, Eligibility: decisions}, nil, nil
@@ -3144,21 +3271,18 @@ func (s *Service) LookupByTIN(ctx context.Context, actor auth.Principal, request
 
 func (s *Service) lookupByTINTx(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID, tin string) (ProfileView, error, error) {
 	if actor.ID == "" || !actor.HasAnyRole(auth.RoleMaker, auth.RoleChecker, auth.RoleAuditor) || !s.validStaffOffice(actor) {
-		return ProfileView{}, domain.ErrForbidden, s.recordReadDenied(ctx, tx, actor, refusalOffice(actor), requestID,
-			audit.PurposeReadDetail, refusalTargetLookup, "forbidden")
+		return ProfileView{}, domain.ErrForbidden, s.recordReadDenied(ctx, tx, actor, auditReadInput{office: refusalOffice(actor), requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetLookup, reason: refusalReasonForbidden})
 	}
 	if !s.pack.TINRule().ValidTIN(tin) {
 		return ProfileView{}, validationError(issueList{{Pointer: tinPointer, Reason: reasonInvalidFormat, Detail: detailInvalidTIN}}),
-			s.recordReadDenied(ctx, tx, actor, string(actor.Office), requestID,
-				audit.PurposeReadDetail, refusalTargetLookup, "validation_failed")
+			s.recordReadDenied(ctx, tx, actor, auditReadInput{office: string(actor.Office), requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetLookup, reason: refusalReasonValidationFailed})
 	}
 	partyInfo, taxpayer, found, err := loadPartyByTIN(ctx, tx, tin)
 	if err != nil {
 		return ProfileView{}, nil, err
 	}
 	if !found {
-		return ProfileView{}, domain.ErrNotFound, s.recordReadDenied(ctx, tx, actor, string(actor.Office), requestID,
-			audit.PurposeReadDetail, refusalTargetLookup, "not_found")
+		return ProfileView{}, domain.ErrNotFound, s.recordReadDenied(ctx, tx, actor, auditReadInput{office: string(actor.Office), requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetLookup, reason: refusalReasonNotFound})
 	}
 	if string(actor.Office) != partyInfo.Office {
 		allowed, accessErr := s.receivingDossierAccess(ctx, tx, actor, taxpayer.Reference)
@@ -3166,8 +3290,7 @@ func (s *Service) lookupByTINTx(ctx context.Context, tx pgx.Tx, actor auth.Princ
 			return ProfileView{}, nil, accessErr
 		}
 		if !allowed {
-			return ProfileView{}, domain.ErrNotFound, s.recordReadDenied(ctx, tx, actor, string(actor.Office), requestID,
-				audit.PurposeReadDetail, refusalTargetLookup, "not_found")
+			return ProfileView{}, domain.ErrNotFound, s.recordReadDenied(ctx, tx, actor, auditReadInput{office: string(actor.Office), requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetLookup, reason: refusalReasonNotFound})
 		}
 	}
 	profile, found, err := loadPartyProfile(ctx, tx, partyInfo.Reference, partyInfo.Revision)
@@ -3177,8 +3300,7 @@ func (s *Service) lookupByTINTx(ctx context.Context, tx pgx.Tx, actor auth.Princ
 	if !found {
 		return ProfileView{}, nil, fmt.Errorf("party profile missing for %s", partyInfo.Reference)
 	}
-	if err := s.recordRead(ctx, tx, actor, partyInfo.Office, requestID,
-		audit.PurposeReadDetail, refusalTargetLookup, partyInfo.Reference, "taxpayer_lookup"); err != nil {
+	if err := s.recordRead(ctx, tx, actor, auditReadInput{office: partyInfo.Office, requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetLookup, target: partyInfo.Reference, reason: "taxpayer_lookup"}); err != nil {
 		return ProfileView{}, nil, err
 	}
 	view, err := s.profileViewFromTx(ctx, tx, partyInfo, taxpayer, profile, true)
@@ -3212,16 +3334,14 @@ func (s *Service) OwnProfile(ctx context.Context, actor auth.Principal, requestI
 
 func (s *Service) ownProfileTx(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string) (ProfileView, error, error) {
 	if actor.ID == "" {
-		return ProfileView{}, domain.ErrForbidden, s.recordReadDenied(ctx, tx, actor, refusalOffice(actor), requestID,
-			audit.PurposeReadDetail, refusalTargetProfile, "forbidden")
+		return ProfileView{}, domain.ErrForbidden, s.recordReadDenied(ctx, tx, actor, auditReadInput{office: refusalOffice(actor), requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetProfile, reason: refusalReasonForbidden})
 	}
 	partyInfo, found, err := loadPartyByOwner(ctx, tx, string(actor.ID))
 	if err != nil {
 		return ProfileView{}, nil, err
 	}
 	if !found {
-		return ProfileView{}, domain.ErrNotFound, s.recordReadDenied(ctx, tx, actor, refusalOffice(actor), requestID,
-			audit.PurposeReadDetail, refusalTargetProfile, "not_found")
+		return ProfileView{}, domain.ErrNotFound, s.recordReadDenied(ctx, tx, actor, auditReadInput{office: refusalOffice(actor), requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetProfile, reason: refusalReasonNotFound})
 	}
 	taxpayer, found, err := loadTaxpayerByParty(ctx, tx, partyInfo.Reference)
 	if err != nil {
@@ -3237,8 +3357,7 @@ func (s *Service) ownProfileTx(ctx context.Context, tx pgx.Tx, actor auth.Princi
 	if !found {
 		return ProfileView{}, nil, fmt.Errorf("party profile missing for %s", partyInfo.Reference)
 	}
-	if err := s.recordRead(ctx, tx, actor, partyInfo.Office, requestID,
-		audit.PurposeReadDetail, refusalTargetProfile, partyInfo.Reference, "own_profile_read"); err != nil {
+	if err := s.recordRead(ctx, tx, actor, auditReadInput{office: partyInfo.Office, requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetProfile, target: partyInfo.Reference, reason: "own_profile_read"}); err != nil {
 		return ProfileView{}, nil, err
 	}
 	view, err := s.profileViewFromTx(ctx, tx, partyInfo, taxpayer, profile, false)

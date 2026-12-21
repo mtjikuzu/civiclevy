@@ -60,8 +60,7 @@ func (s *Service) recordArchiveRefusal(ctx context.Context, tx pgx.Tx, actor aut
 		if office == "" {
 			office = refusalOffice(actor)
 		}
-		if auditErr := s.recordActionFailed(ctx, tx, actor, office, requestID,
-			purposeTransfer, ref.target, refusalReason(ref.cause)); auditErr != nil {
+		if auditErr := s.recordActionFailed(ctx, tx, actor, actionFailedInput{office: office, requestID: requestID, purpose: purposeTransfer, target: ref.target, reason: refusalReason(ref.cause)}); auditErr != nil {
 			return auditErr
 		}
 	}
@@ -166,11 +165,7 @@ func (s *Service) storeArchiveReceiptTx(ctx context.Context, tx pgx.Tx, actor au
 		}
 		return PhysicalArchiveReceipt{}, fmt.Errorf("physical archive receipt conflict without stored receipt")
 	}
-	if err := s.writeHistoryMetadata(ctx, tx, c.Reference, c.Revision, ActionArchiveReceiptRecorded,
-		actor.ID, c.ToOffice, TransferStateAccepted, TransferStateAccepted,
-		[]string{"archive_barcode", "archive_receipt"}, "physical_archive_receipt",
-		purposeTransfer, channelForActor(actor), requestID,
-		map[string]any{"barcode": barcode, "archive_receipt": receipt.Reference}); err != nil {
+	if err := s.writeHistoryMetadata(ctx, tx, historyInput{target: c.Reference, revision: c.Revision, action: ActionArchiveReceiptRecorded, actor: actor.ID, office: c.ToOffice, previous: TransferStateAccepted, next: TransferStateAccepted, changed: []string{"archive_barcode", "archive_receipt"}, reason: "physical_archive_receipt", purpose: purposeTransfer, channel: channelForActor(actor), requestID: requestID, metadata: map[string]any{"barcode": barcode, "archive_receipt": receipt.Reference}}); err != nil {
 		return PhysicalArchiveReceipt{}, err
 	}
 	return receipt, nil

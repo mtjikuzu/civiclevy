@@ -448,6 +448,15 @@ func TestE3cValidationHelpersAndDayArithmetic(t *testing.T) {
 	t.Parallel()
 	pack := e3cPackWithLeadDays(t, 30)
 	start := "2026-12-15"
+
+	e3cAssertSuspensionEndDateValidation(t, pack, start)
+	e3cAssertSuspensionExtensionValidation(t, pack, start)
+	e3cAssertSuspensionDayArithmetic(t, start)
+	e3cAssertSuspensionWarningLeadDays(t, pack)
+}
+
+func e3cAssertSuspensionEndDateValidation(t *testing.T, pack *countrypack.Pack, start string) {
+	t.Helper()
 	if err := ValidateSuspensionEndDate(pack, SuspensionReasonStudyLeave, start, "2029-12-15"); err != nil {
 		t.Fatalf("36-month boundary refused: %v", err)
 	}
@@ -469,38 +478,46 @@ func TestE3cValidationHelpersAndDayArithmetic(t *testing.T) {
 		"/start_date", reasonInvalidFormat)
 	e3cAssertIssue(t, ValidateSuspensionEndDate(nil, SuspensionReasonStudyLeave, start, "2027-01-01"),
 		"/reason_code", SuspensionValidationReasonUnknown)
+}
 
+func e3cAssertSuspensionExtensionValidation(t *testing.T, pack *countrypack.Pack, start string) {
+	t.Helper()
 	current := "2027-06-15"
 	newEnd := "2028-06-15"
+	const evidence = "EVIDENCE-1"
+
 	e3cAssertIssue(t, ValidateSuspensionExtension(pack, SuspensionReasonStudyLeave, start, current, newEnd, nil),
 		"/evidence_references", SuspensionValidationEvidenceRequired)
 	e3cAssertIssue(t, ValidateSuspensionExtension(pack, SuspensionReasonStudyLeave, start, current, newEnd,
 		[]string{"   "}), "/evidence_references", SuspensionValidationEvidenceRequired)
 	if err := ValidateSuspensionExtension(pack, SuspensionReasonStudyLeave, start, current, newEnd,
-		[]string{"EVIDENCE-1"}); err != nil {
+		[]string{evidence}); err != nil {
 		t.Fatalf("extension with evidence refused: %v", err)
 	}
 	e3cAssertIssue(t, ValidateSuspensionExtension(pack, SuspensionReasonSeasonalHalt, start, "2027-02-15", "2027-05-15", nil),
 		"/evidence_references", SuspensionValidationEvidenceRequired)
 	if err := ValidateSuspensionExtension(pack, SuspensionReasonSeasonalHalt, start, "2027-02-15", "2027-05-15",
-		[]string{"EVIDENCE-1"}); err != nil {
+		[]string{evidence}); err != nil {
 		t.Fatalf("seasonal extension with evidence refused: %v", err)
 	}
 	e3cAssertIssue(t, ValidateSuspensionExtension(pack, SuspensionReasonStudyLeave, start, current, current,
-		[]string{"EVIDENCE-1"}), "/end_date", SuspensionValidationExtensionNotLater)
+		[]string{evidence}), "/end_date", SuspensionValidationExtensionNotLater)
 	e3cAssertIssue(t, ValidateSuspensionExtension(pack, SuspensionReasonStudyLeave, start, current, "2030-01-01",
-		[]string{"EVIDENCE-1"}), "/end_date", SuspensionValidationDurationExceeded)
+		[]string{evidence}), "/end_date", SuspensionValidationDurationExceeded)
 	e3cAssertIssue(t, ValidateSuspensionExtension(pack, SuspensionReasonStudyLeave, start, current, "bad",
-		[]string{"EVIDENCE-1"}), "/end_date", reasonInvalidFormat)
-	e3cAssertIssue(t, ValidateSuspensionExtension(pack, "", start, current, newEnd, []string{"EVIDENCE-1"}),
+		[]string{evidence}), "/end_date", reasonInvalidFormat)
+	e3cAssertIssue(t, ValidateSuspensionExtension(pack, "", start, current, newEnd, []string{evidence}),
 		"/reason_code", reasonMissing)
 	e3cAssertIssue(t, ValidateSuspensionExtension(pack, "", start, current, "", nil),
 		"/end_date", reasonMissing)
-	e3cAssertIssue(t, ValidateSuspensionExtension(pack, "unknown", start, current, newEnd, []string{"EVIDENCE-1"}),
+	e3cAssertIssue(t, ValidateSuspensionExtension(pack, "unknown", start, current, newEnd, []string{evidence}),
 		"/reason_code", SuspensionValidationReasonUnknown)
 	e3cAssertIssue(t, ValidateSuspensionExtension(pack, SuspensionReasonStudyLeave, "bad", current, newEnd,
-		[]string{"EVIDENCE-1"}), "/start_date", reasonInvalidFormat)
+		[]string{evidence}), "/start_date", reasonInvalidFormat)
+}
 
+func e3cAssertSuspensionDayArithmetic(t *testing.T, start string) {
+	t.Helper()
 	if got := suspensionToday(time.Date(2026, 12, 16, 2, 0, 0, 0, time.FixedZone("IST", 5*3600+1800))); got != "2026-12-15" {
 		t.Fatalf("suspensionToday = %q, want 2026-12-15", got)
 	}
@@ -531,7 +548,10 @@ func TestE3cValidationHelpersAndDayArithmetic(t *testing.T) {
 	if cmp, err := compareSuspensionDays(start, start); err != nil || cmp != 0 {
 		t.Fatalf("compare equal = %d %v", cmp, err)
 	}
+}
 
+func e3cAssertSuspensionWarningLeadDays(t *testing.T, pack *countrypack.Pack) {
+	t.Helper()
 	var svc Service
 	if svc.suspensionExpiryWarningDays() != 30 {
 		t.Fatalf("nil-pack lead days = %d, want 30", svc.suspensionExpiryWarningDays())
@@ -609,6 +629,13 @@ func TestE3cStoreHelpersAndExpiryFailurePaths(t *testing.T) {
 	ctx := t.Context()
 	c := e3cApprovedLeave(t, fx, SuspensionReasonStudyLeave, e3cDay(60))
 
+	e3cAssertExtensionErrors(ctx, t, fx, c)
+	e3cAssertQueueAndMonitorErrors(ctx, t, fx, c)
+	e3cAssertClosedStoreErrors(ctx, t, fx, c)
+}
+
+func e3cAssertExtensionErrors(ctx context.Context, t *testing.T, fx *e3bFixture, c SuspensionCase) {
+	t.Helper()
 	if _, err := fx.s.svc.ExtendSuspensionCase(ctx, e3bFinalChecker, "req-e3c-stale",
 		c.Reference, SuspensionExtensionRequest{
 			Revision: e3bIntPtr(c.Revision + 5), EndDate: e3bStringPtr(e3cDay(90)),
@@ -626,7 +653,10 @@ func TestE3cStoreHelpersAndExpiryFailurePaths(t *testing.T) {
 	if !errors.As(err, &notFound) {
 		t.Fatalf("missing case error = %v, want SuspensionCaseNotFoundError", err)
 	}
+}
 
+func e3cAssertQueueAndMonitorErrors(ctx context.Context, t *testing.T, fx *e3bFixture, c SuspensionCase) {
+	t.Helper()
 	withdrawn, err := fx.s.svc.OpenSuspensionCase(ctx, e3bSupervisor, "req-e3c-open-withdrawn",
 		fx.app.Taxpayer.TIN, fx.vat.Reference, SuspensionCaseRequest{
 			Reason: e3bStringPtr("already suspended"),
@@ -677,7 +707,10 @@ func TestE3cStoreHelpersAndExpiryFailurePaths(t *testing.T) {
 	if _, err := emptySvc.SuspensionReviewQueue(ctx, e3bFinalChecker, "req"); err == nil {
 		t.Fatal("queue on nil store = nil error")
 	}
+}
 
+func e3cAssertClosedStoreErrors(ctx context.Context, t *testing.T, fx *e3bFixture, c SuspensionCase) {
+	t.Helper()
 	fx.s.store.Close()
 	if _, err := fx.s.svc.ExtendSuspensionCase(ctx, e3bFinalChecker, "req-e3c-closed-store",
 		c.Reference, SuspensionExtensionRequest{EndDate: e3bStringPtr(e3cDay(90))}); err == nil {

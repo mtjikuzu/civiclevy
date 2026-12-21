@@ -484,6 +484,12 @@ func TestE1eSubscriptionMatchingRoutesAAndNotBAndBoth(t *testing.T) {
 
 func TestE1eGrantFilteringProducesDifferentPerDestinationProjections(t *testing.T) {
 	t.Parallel()
+	event, first, second := runGrantFilteringDispatch(t)
+	assertGrantProjections(t, event, first, second)
+}
+
+func runGrantFilteringDispatch(t *testing.T) (outbox.Event, outbox.Event, outbox.Event) {
+	t.Helper()
 	st := storetest.New(t)
 	c := newTestClock(testInstant)
 	nextOnly := &delayRecorder{online: true}
@@ -532,7 +538,11 @@ func TestE1eGrantFilteringProducesDifferentPerDestinationProjections(t *testing.
 		t.Fatalf("projected event counts = %d/%d, want 1/1",
 			len(projectedNext), len(projectedPrevious))
 	}
-	first, second := projectedNext[0], projectedPrevious[0]
+	return event, projectedNext[0], projectedPrevious[0]
+}
+
+func assertGrantProjections(t *testing.T, event, first, second outbox.Event) {
+	t.Helper()
 	if first.ID != event.ID || first.Type != event.Type || first.Subject != event.Subject {
 		t.Fatalf("next-only envelope metadata changed: %+v", first)
 	}
@@ -663,57 +673,119 @@ func TestE1eGrantProjectionHandlesNestedAndArrayFields(t *testing.T) {
 	}
 }
 
+type dispatchOutcome struct {
+	result Result
+	err    error
+}
+
 func TestE1eFailingDestinationDoesNotDelayOrReorderHealthyDestination(t *testing.T) {
 	t.Parallel()
 	st := storetest.New(t)
 	c := newTestClock(testInstant)
 	healthy := &delayRecorder{online: true}
-	waitCh := make(chan struct{})
-	releaseCh := sync.OnceFunc(func() { close(waitCh) })
-	defer releaseCh()
-	var failMu sync.Mutex
-	failCalls := 0
-	failingSender := SenderFunc(func(ctx context.Context, _ string, _ outbox.Event) error {
-		select {
-		case <-waitCh:
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-		failMu.Lock()
-		failCalls++
-		failMu.Unlock()
-		return errors.New("destination failing")
-	})
-	registry := NewRegistry()
-	subscription := Subscription{TargetKind: "registration-application"}
-	registerDestination(t, registry, Destination{
-		ID: "aaa-failing", Subscriptions: []Subscription{subscription},
-		Grant: allowedGrant(), Sender: failingSender,
-	})
-	registerDestination(t, registry, Destination{
-		ID: "zzz-healthy", Subscriptions: []Subscription{subscription},
-		Grant: allowedGrant(), Sender: healthy,
-	})
+	failing := newBlockingFailingSender()
+	defer failing.release()
+	registry := failingDestinationRegistry(t, failing, healthy)
 	first := commitEvent(t, st, transition("independent-subject", "application_submitted", "draft", "submitted"))
 	second := commitEvent(t, st, transition("independent-subject", "application_approved", "submitted", "approved"))
 	third := commitEvent(t, st, transition("independent-subject", "registration_completed", "approved", "completed"))
 	committed := []string{first.ID, second.ID, third.ID}
 
+	dispatcher := NewDispatcher(st, c, failingRetryConfig(), registry)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	outcomes := dispatchAsync(ctx, dispatcher)
+	assertHealthyDispatch(t, dispatcher, healthy, committed)
+	failing.release()
+	outcome := awaitDispatch(t, outcomes)
+	assertFailingDispatchOutcome(t, outcome)
+	if calls := failing.callCount(); calls != 1 {
+		t.Fatalf("failing sender calls = %d, want 1", calls)
+	}
+	assertFailingDeliveryRecords(t, dispatcher, first.ID, second.ID, third.ID)
+	assertFailingRetry(ctx, t, dispatcher, c, healthy, committed, first.ID)
+}
+
+type blockingFailingSender struct {
+	waitCh    chan struct{}
+	releaseCh func()
+	mu        sync.Mutex
+	calls     int
+	sender    SenderFunc
+}
+
+func newBlockingFailingSender() *blockingFailingSender {
+	waitCh := make(chan struct{})
+	return &blockingFailingSender{waitCh: waitCh, releaseCh: sync.OnceFunc(func() { close(waitCh) })}
+}
+
+func (b *blockingFailingSender) release() { b.releaseCh() }
+
+func (b *blockingFailingSender) callCount() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.calls
+}
+
+func (b *blockingFailingSender) senderFunc() SenderFunc {
+	b.sender = SenderFunc(func(ctx context.Context, _ string, _ outbox.Event) error {
+		select {
+		case <-b.waitCh:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		b.mu.Lock()
+		b.calls++
+		b.mu.Unlock()
+		return errors.New("destination failing")
+	})
+	return b.sender
+}
+
+func failingDestinationRegistry(t *testing.T, failing *blockingFailingSender, healthy *delayRecorder) *Registry {
+	t.Helper()
+	registry := NewRegistry()
+	subscription := Subscription{TargetKind: "registration-application"}
+	registerDestination(t, registry, Destination{
+		ID: "aaa-failing", Subscriptions: []Subscription{subscription},
+		Grant: allowedGrant(), Sender: failing.senderFunc(),
+	})
+	registerDestination(t, registry, Destination{
+		ID: "zzz-healthy", Subscriptions: []Subscription{subscription},
+		Grant: allowedGrant(), Sender: healthy,
+	})
+	return registry
+}
+
+func failingRetryConfig() Config {
 	cfg := testConfig()
 	cfg.MaxAttempts = 3
 	cfg.RetryBase = 30 * time.Second
-	dispatcher := NewDispatcher(st, c, cfg, registry)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	type dispatchOutcome struct {
-		result Result
-		err    error
-	}
+	return cfg
+}
+
+func dispatchAsync(ctx context.Context, dispatcher *Dispatcher) chan dispatchOutcome {
 	outcomes := make(chan dispatchOutcome, 1)
 	go func() {
 		result, err := dispatcher.DispatchDue(ctx)
 		outcomes <- dispatchOutcome{result: result, err: err}
 	}()
+	return outcomes
+}
+
+func awaitDispatch(t *testing.T, outcomes chan dispatchOutcome) dispatchOutcome {
+	t.Helper()
+	select {
+	case outcome := <-outcomes:
+		return outcome
+	case <-time.After(3 * time.Second):
+		t.Fatal("DispatchDue did not finish after releasing failing destination")
+		return dispatchOutcome{}
+	}
+}
+
+func assertHealthyDispatch(t *testing.T, dispatcher *Dispatcher, healthy *delayRecorder, committed []string) {
+	t.Helper()
 	waitForHealthyAcknowledgements(t, dispatcher, committed)
 	gotHealthy := eventIDs(healthy.snapshot())
 	if !reflect.DeepEqual(gotHealthy, committed) {
@@ -725,37 +797,35 @@ func TestE1eFailingDestinationDoesNotDelayOrReorderHealthyDestination(t *testing
 			t.Fatalf("healthy delivery %s = %+v found=%v err=%v", eventID, record, found, err)
 		}
 	}
-	releaseCh()
-	var outcome dispatchOutcome
-	select {
-	case outcome = <-outcomes:
-	case <-time.After(3 * time.Second):
-		t.Fatal("DispatchDue did not finish after releasing failing destination")
-	}
+}
+
+func assertFailingDispatchOutcome(t *testing.T, outcome dispatchOutcome) {
+	t.Helper()
 	if outcome.err != nil {
 		t.Fatalf("DispatchDue: %v", outcome.err)
 	}
 	if outcome.result.Acknowledged != 3 || outcome.result.Failed != 1 {
 		t.Fatalf("DispatchDue result = %+v", outcome.result)
 	}
-	failMu.Lock()
-	calls := failCalls
-	failMu.Unlock()
-	if calls != 1 {
-		t.Fatalf("failing sender calls = %d, want 1", calls)
-	}
-	failingHead, found, err := dispatcher.Delivery(t.Context(), "aaa-failing", first.ID)
+}
+
+func assertFailingDeliveryRecords(t *testing.T, dispatcher *Dispatcher, firstID, secondID, thirdID string) {
+	t.Helper()
+	failingHead, found, err := dispatcher.Delivery(t.Context(), "aaa-failing", firstID)
 	if err != nil || !found || failingHead.State != StatePending ||
 		failingHead.Attempts != 1 || !strings.Contains(failingHead.LastError, "destination failing") {
 		t.Fatalf("failing head delivery = %+v found=%v err=%v", failingHead, found, err)
 	}
-	for _, eventID := range []string{second.ID, third.ID} {
+	for _, eventID := range []string{secondID, thirdID} {
 		record, found, err := dispatcher.Delivery(t.Context(), "aaa-failing", eventID)
 		if err != nil || !found || record.State != StatePending || record.Attempts != 0 {
 			t.Fatalf("blocked failing delivery %s = %+v found=%v err=%v", eventID, record, found, err)
 		}
 	}
+}
 
+func assertFailingRetry(ctx context.Context, t *testing.T, dispatcher *Dispatcher, c *testClock, healthy *delayRecorder, committed []string, firstID string) {
+	t.Helper()
 	c.Advance(30 * time.Second)
 	result, err := dispatcher.DispatchDue(ctx)
 	if err != nil {
@@ -767,7 +837,7 @@ func TestE1eFailingDestinationDoesNotDelayOrReorderHealthyDestination(t *testing
 	if got := eventIDs(healthy.snapshot()); !reflect.DeepEqual(got, committed) {
 		t.Fatalf("healthy stream after retry = %v, want %v", got, committed)
 	}
-	failingHead, found, err = dispatcher.Delivery(t.Context(), "aaa-failing", first.ID)
+	failingHead, found, err := dispatcher.Delivery(ctx, "aaa-failing", firstID)
 	if err != nil || !found || failingHead.State != StatePending || failingHead.Attempts != 2 {
 		t.Fatalf("failing head after retry = %+v found=%v err=%v", failingHead, found, err)
 	}
@@ -785,15 +855,24 @@ func TestE1ePerDestinationOrderingAcrossOfflineRecovery(t *testing.T) {
 		Grant:         allowedGrant(),
 		Sender:        ordered,
 	})
+	first, second, third := commitOrderingEvents(t, st)
+	committed := []string{first.ID, second.ID, third.ID}
+	dispatcher := NewDispatcher(st, c, failingRetryConfig(), registry)
+	assertOfflineDispatchState(t, dispatcher, ordered, first.ID, second.ID, third.ID)
+	assertOfflineRecoveredDispatch(t, dispatcher, c, ordered, committed)
+	assertPostRecoveryIdle(t, dispatcher, ordered, committed)
+}
+
+func commitOrderingEvents(t *testing.T, st *store.Store) (outbox.Event, outbox.Event, outbox.Event) {
+	t.Helper()
 	first := commitEvent(t, st, transition("offline-order-subject", "application_submitted", "draft", "submitted"))
 	second := commitEvent(t, st, transition("offline-order-subject", "application_approved", "submitted", "approved"))
 	third := commitEvent(t, st, transition("offline-order-subject", "registration_completed", "approved", "completed"))
-	committed := []string{first.ID, second.ID, third.ID}
+	return first, second, third
+}
 
-	cfg := testConfig()
-	cfg.MaxAttempts = 3
-	cfg.RetryBase = 30 * time.Second
-	dispatcher := NewDispatcher(st, c, cfg, registry)
+func assertOfflineDispatchState(t *testing.T, dispatcher *Dispatcher, ordered *delayRecorder, firstID, secondID, thirdID string) {
+	t.Helper()
 	result, err := dispatcher.DispatchDue(t.Context())
 	if err != nil {
 		t.Fatalf("offline DispatchDue: %v", err)
@@ -804,20 +883,23 @@ func TestE1ePerDestinationOrderingAcrossOfflineRecovery(t *testing.T) {
 	if got := ordered.snapshot(); len(got) != 0 {
 		t.Fatalf("offline destination received %d events, want 0", len(got))
 	}
-	head, found, err := dispatcher.Delivery(t.Context(), "ordered-destination", first.ID)
+	head, found, err := dispatcher.Delivery(t.Context(), "ordered-destination", firstID)
 	if err != nil || !found || head.State != StatePending || head.Attempts != 1 {
 		t.Fatalf("offline head delivery = %+v found=%v err=%v", head, found, err)
 	}
-	for _, eventID := range []string{second.ID, third.ID} {
+	for _, eventID := range []string{secondID, thirdID} {
 		record, found, err := dispatcher.Delivery(t.Context(), "ordered-destination", eventID)
 		if err != nil || !found || record.State != StatePending || record.Attempts != 0 {
 			t.Fatalf("queued delivery %s = %+v found=%v err=%v", eventID, record, found, err)
 		}
 	}
+}
 
+func assertOfflineRecoveredDispatch(t *testing.T, dispatcher *Dispatcher, c *testClock, ordered *delayRecorder, committed []string) {
+	t.Helper()
 	ordered.setOnline(true)
 	c.Advance(30 * time.Second)
-	result, err = dispatcher.DispatchDue(t.Context())
+	result, err := dispatcher.DispatchDue(t.Context())
 	if err != nil {
 		t.Fatalf("recovery DispatchDue: %v", err)
 	}
@@ -841,7 +923,11 @@ func TestE1ePerDestinationOrderingAcrossOfflineRecovery(t *testing.T) {
 				eventID, record.Attempts, wantAttempts)
 		}
 	}
-	result, err = dispatcher.DispatchDue(t.Context())
+}
+
+func assertPostRecoveryIdle(t *testing.T, dispatcher *Dispatcher, ordered *delayRecorder, committed []string) {
+	t.Helper()
+	result, err := dispatcher.DispatchDue(t.Context())
 	if err != nil || len(result.Deliveries) != 0 {
 		t.Fatalf("post-recovery DispatchDue result=%+v err=%v", result, err)
 	}
@@ -866,11 +952,15 @@ func TestE1eSingleDeliveryPerSubscribedDestinationAndNoRedeliveryAfterRecovery(t
 		ID: "second-destination", Subscriptions: []Subscription{subscription},
 		Grant: allowedGrant(), Sender: secondDestination,
 	})
-	cfg := testConfig()
-	cfg.MaxAttempts = 3
-	cfg.RetryBase = 30 * time.Second
-	dispatcher := NewDispatcher(st, c, cfg, registry)
+	dispatcher := NewDispatcher(st, c, failingRetryConfig(), registry)
+	first, second := dispatchTwoEvents(t, st, dispatcher, firstDestination, secondDestination)
+	assertDeliveryDedupState(t, st, first.ID, second.ID)
+	assertDeliveryDedupAttempts(t, dispatcher, first.ID, second.ID)
+}
 
+func dispatchTwoEvents(t *testing.T, st *store.Store, dispatcher *Dispatcher, firstDestination, secondDestination *delayRecorder) (outbox.Event, outbox.Event) {
+	t.Helper()
+	c := dispatcher.clock.(*testClock)
 	first := commitEvent(t, st, transition("dedupe-subject", "application_submitted", "draft", "submitted"))
 	result, err := dispatcher.DispatchDue(t.Context())
 	if err != nil || result.Acknowledged != 2 {
@@ -890,25 +980,31 @@ func TestE1eSingleDeliveryPerSubscribedDestinationAndNoRedeliveryAfterRecovery(t
 	}
 	secondDestination.setOnline(true)
 	c.Advance(30 * time.Second)
-	result, err = dispatcher.DispatchDue(t.Context())
+	assertDeliveryRecovery(t, dispatcher, firstDestination, secondDestination, first.ID, second.ID)
+	return first, second
+}
+
+func assertDeliveryRecovery(t *testing.T, dispatcher *Dispatcher, firstDestination, secondDestination *delayRecorder, firstID, secondID string) {
+	t.Helper()
+	result, err := dispatcher.DispatchDue(t.Context())
 	if err != nil || result.Acknowledged != 1 || result.Failed != 0 {
 		t.Fatalf("recovery DispatchDue result=%+v err=%v", result, err)
 	}
-	if got := eventIDs(firstDestination.snapshot()); !reflect.DeepEqual(got, []string{first.ID, second.ID}) {
-		t.Fatalf("first destination after recovery = %v, want [%s %s]", got, first.ID, second.ID)
+	if got := eventIDs(firstDestination.snapshot()); !reflect.DeepEqual(got, []string{firstID, secondID}) {
+		t.Fatalf("first destination after recovery = %v, want [%s %s]", got, firstID, secondID)
 	}
-	if got := eventIDs(secondDestination.snapshot()); !reflect.DeepEqual(got, []string{first.ID, second.ID}) {
-		t.Fatalf("second destination after recovery = %v, want [%s %s]", got, first.ID, second.ID)
+	if got := eventIDs(secondDestination.snapshot()); !reflect.DeepEqual(got, []string{firstID, secondID}) {
+		t.Fatalf("second destination after recovery = %v, want [%s %s]", got, firstID, secondID)
 	}
-	result, err = dispatcher.DispatchDue(t.Context())
-	if err != nil || len(result.Deliveries) != 0 {
-		t.Fatalf("idle DispatchDue result=%+v err=%v", result, err)
-	}
+}
+
+func assertDeliveryDedupState(t *testing.T, st *store.Store, firstID, secondID string) {
+	t.Helper()
 	if got := scalarCount(t, st, `SELECT count(*) FROM event_delivery`); got != 4 {
 		t.Fatalf("event_delivery rows = %d, want 4", got)
 	}
 	for _, destination := range []string{"first-destination", "second-destination"} {
-		for _, eventID := range []string{first.ID, second.ID} {
+		for _, eventID := range []string{firstID, secondID} {
 			if got := scalarCount(t, st,
 				`SELECT count(*) FROM event_delivery WHERE destination = $1 AND event_id = $2`,
 				destination, eventID); got != 1 {
@@ -916,11 +1012,15 @@ func TestE1eSingleDeliveryPerSubscribedDestinationAndNoRedeliveryAfterRecovery(t
 			}
 		}
 	}
-	firstAttempts, err := dispatcher.Attempts(t.Context(), "second-destination", first.ID)
+}
+
+func assertDeliveryDedupAttempts(t *testing.T, dispatcher *Dispatcher, firstID, secondID string) {
+	t.Helper()
+	firstAttempts, err := dispatcher.Attempts(t.Context(), "second-destination", firstID)
 	if err != nil || len(firstAttempts) != 1 || firstAttempts[0].Outcome != OutcomeAcknowledged {
 		t.Fatalf("second destination first event attempts = %+v err=%v", firstAttempts, err)
 	}
-	secondAttempts, err := dispatcher.Attempts(t.Context(), "second-destination", second.ID)
+	secondAttempts, err := dispatcher.Attempts(t.Context(), "second-destination", secondID)
 	if err != nil || len(secondAttempts) != 2 ||
 		secondAttempts[0].Outcome != OutcomeFailed ||
 		secondAttempts[1].Outcome != OutcomeAcknowledged {

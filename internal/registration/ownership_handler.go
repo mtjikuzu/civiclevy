@@ -37,8 +37,7 @@ func (s *Service) exportOwnershipTx(ctx context.Context, tx pgx.Tx, actor auth.P
 		return BODSExport{}, err
 	}
 	if !found || !actor.HasAnyRole(auth.RoleChecker, auth.RoleAuditor) || !s.officeMatches(actor, partyInfo.Office) {
-		if err := s.recordReadDenied(ctx, tx, actor, refusalOffice(actor), requestID,
-			purposeOwnershipRead, refusalTargetOwnership, "not_found"); err != nil {
+		if err := s.recordReadDenied(ctx, tx, actor, auditReadInput{office: refusalOffice(actor), requestID: requestID, purpose: purposeOwnershipRead, targetKind: refusalTargetOwnership, reason: refusalReasonNotFound}); err != nil {
 			return BODSExport{}, err
 		}
 		return BODSExport{}, domain.ErrNotFound
@@ -54,8 +53,7 @@ func (s *Service) exportOwnershipTx(ctx context.Context, tx pgx.Tx, actor auth.P
 	if err != nil {
 		return BODSExport{}, err
 	}
-	if err := s.recordRead(ctx, tx, actor, partyInfo.Office, requestID,
-		purposeOwnershipRead, refusalTargetOwnership, partyInfo.Reference, "ownership_export"); err != nil {
+	if err := s.recordRead(ctx, tx, actor, auditReadInput{office: partyInfo.Office, requestID: requestID, purpose: purposeOwnershipRead, targetKind: refusalTargetOwnership, target: partyInfo.Reference, reason: "ownership_export"}); err != nil {
 		return BODSExport{}, err
 	}
 	return buildBODSExport(taxpayer, version, parties), nil

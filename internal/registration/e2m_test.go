@@ -165,22 +165,27 @@ func TestE2mCase1AutoMatch(t *testing.T) {
 				t.Fatalf("definitive match route = %+v", completed.TierRouting)
 			}
 			tc.check(s, approved.Party)
-			e2mAssertRouteClearance(t, s, amendment.Reference, ClearanceSourceAutomatedMatch, "", nil)
-			metadata := e2mAuditMetadata(t, s, amendment.Reference, ActionTierCleared)
-			if metadata["clearing_source"] != ClearanceSourceAutomatedMatch {
-				t.Fatalf("audit clearing source = %+v", metadata)
-			}
-			if got := scalarInt(t, s.store,
-				`SELECT count(*) FROM history_record WHERE target = $1 AND action = 'application_approved' AND actor LIKE 'principal-%'`,
-				amendment.Reference); got != 0 {
-				t.Fatalf("human approval records for automated match = %d, want 0", got)
-			}
-			if got := scalarInt(t, s.store,
-				`SELECT count(*) FROM registration_decision WHERE target = $1 AND action = 'approved' AND actor LIKE 'principal-%'`,
-				amendment.Reference); got != 0 {
-				t.Fatalf("human approval decisions for automated match = %d, want 0", got)
-			}
+			e2mAssertAutomatedMatchAudit(t, s, amendment.Reference)
 		})
+	}
+}
+
+func e2mAssertAutomatedMatchAudit(t *testing.T, s *testServer, reference string) {
+	t.Helper()
+	e2mAssertRouteClearance(t, s, reference, ClearanceSourceAutomatedMatch, "", nil)
+	metadata := e2mAuditMetadata(t, s, reference, ActionTierCleared)
+	if metadata["clearing_source"] != ClearanceSourceAutomatedMatch {
+		t.Fatalf("audit clearing source = %+v", metadata)
+	}
+	if got := scalarInt(t, s.store,
+		`SELECT count(*) FROM history_record WHERE target = $1 AND action = 'application_approved' AND actor LIKE 'principal-%'`,
+		reference); got != 0 {
+		t.Fatalf("human approval records for automated match = %d, want 0", got)
+	}
+	if got := scalarInt(t, s.store,
+		`SELECT count(*) FROM registration_decision WHERE target = $1 AND action = 'approved' AND actor LIKE 'principal-%'`,
+		reference); got != 0 {
+		t.Fatalf("human approval decisions for automated match = %d, want 0", got)
 	}
 }
 
@@ -264,185 +269,200 @@ func TestE2mCase4Review(t *testing.T) {
 	for _, failure := range []string{CheckOutcomeFailed, CheckOutcomeUnavailable, CheckOutcomeTimeout, CheckOutcomeMalformed} {
 		t.Run(failure, func(t *testing.T) {
 			t.Parallel()
-			s := newTestServer(t)
-			approved, reference := e2mPendingAmendment(t, s, failure)
-			calls := 0
-			s.svc.simulations[registryProvider] = simulation{match: func(map[string]string) bool {
-				calls++
-				return true
-			}}
-			rec := e2mApproveWithEvidence(t, s, tokenCheckerA, reference, []string{e2mReviewEvidence})
-			assertStatus(t, rec, http.StatusOK)
-			if calls != 0 {
-				t.Fatalf("approval invoked automated check %d times, want 0", calls)
-			}
-			completed := decodeApp(t, rec)
-			if completed.State != StateCompleted {
-				t.Fatalf("review approval state = %q, want completed", completed.State)
-			}
-			if got := e2mEffectiveAddress(t, s, approved.Party, 2); got != "2 Review Road" {
-				t.Fatalf("effective address after review = %q, want 2 Review Road", got)
-			}
-			e2mAssertRouteClearance(t, s, reference, ClearanceSourceIndependentReview, "principal-checker-a", []string{e2mReviewEvidence})
-			metadata := e2mAuditMetadata(t, s, reference, ActionTierCleared)
-			if metadata["clearing_source"] != ClearanceSourceIndependentReview ||
-				metadata["reviewer"] != "principal-checker-a" {
-				t.Fatalf("review audit metadata = %+v", metadata)
-			}
-			evidence, ok := metadata["evidence_references"].([]any)
-			if !ok || len(evidence) != 1 || evidence[0] != e2mReviewEvidence {
-				t.Fatalf("review audit evidence = %+v", metadata["evidence_references"])
-			}
-			if got := scalarInt(t, s.store,
-				`SELECT count(*) FROM registration_decision WHERE target = $1 AND action = 'approved' AND actor = 'principal-checker-a'`,
-				reference); got != 1 {
-				t.Fatalf("review approval decisions = %d, want 1", got)
-			}
+			runE2mCase4Review(t, failure)
 		})
+	}
+}
+
+func runE2mCase4Review(t *testing.T, failure string) {
+	t.Helper()
+	s := newTestServer(t)
+	approved, reference := e2mPendingAmendment(t, s, failure)
+	calls := 0
+	s.svc.simulations[registryProvider] = simulation{match: func(map[string]string) bool {
+		calls++
+		return true
+	}}
+	rec := e2mApproveWithEvidence(t, s, tokenCheckerA, reference, []string{e2mReviewEvidence})
+	assertStatus(t, rec, http.StatusOK)
+	if calls != 0 {
+		t.Fatalf("approval invoked automated check %d times, want 0", calls)
+	}
+	completed := decodeApp(t, rec)
+	if completed.State != StateCompleted {
+		t.Fatalf("review approval state = %q, want completed", completed.State)
+	}
+	if got := e2mEffectiveAddress(t, s, approved.Party, 2); got != "2 Review Road" {
+		t.Fatalf("effective address after review = %q, want 2 Review Road", got)
+	}
+	e2mAssertRouteClearance(t, s, reference, ClearanceSourceIndependentReview, "principal-checker-a", []string{e2mReviewEvidence})
+	metadata := e2mAuditMetadata(t, s, reference, ActionTierCleared)
+	if metadata["clearing_source"] != ClearanceSourceIndependentReview ||
+		metadata["reviewer"] != "principal-checker-a" {
+		t.Fatalf("review audit metadata = %+v", metadata)
+	}
+	evidence, ok := metadata["evidence_references"].([]any)
+	if !ok || len(evidence) != 1 || evidence[0] != e2mReviewEvidence {
+		t.Fatalf("review audit evidence = %+v", metadata["evidence_references"])
+	}
+	if got := scalarInt(t, s.store,
+		`SELECT count(*) FROM registration_decision WHERE target = $1 AND action = 'approved' AND actor = 'principal-checker-a'`,
+		reference); got != 1 {
+		t.Fatalf("review approval decisions = %d, want 1", got)
 	}
 }
 
 func TestE2mCase5TierControl(t *testing.T) {
 	t.Parallel()
-	t.Run("tier2only_auto_applies", func(t *testing.T) {
-		t.Parallel()
-		s := newTestServer(t)
-		e2mRegistryMatch(s, true)
-		approved := approveIndividual(t, s)
-		amendment := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "3 Tier Two Only Road"))
-		rec := submitDraft(t, s, tokenOwner, amendment.Reference, 1, "")
-		assertStatus(t, rec, http.StatusOK)
-		if got := decodeApp(t, rec).State; got != StateCompleted {
-			t.Fatalf("tier 2 only state = %q, want completed", got)
-		}
-		if got := e2mEffectiveAddress(t, s, approved.Party, 2); got != "3 Tier Two Only Road" {
-			t.Fatalf("tier 2 only effective address = %q", got)
-		}
-	})
-	t.Run("higher_tier_blocks_tier2_auto_apply", func(t *testing.T) {
-		t.Parallel()
-		s := newTestServer(t)
-		e2mRegistryMatch(s, true)
-		approved := approveIndividual(t, s)
-		proposed := withAddress(individualWith("000000001", "Ada", "Lovelace"), "4 Higher Control Road")
-		proposed["given_names"] = "Grace"
-		proposed["family_name"] = "Hopper"
-		amendment := createAmendment(t, s, proposed)
-		rec := s.request(t, tokenOwner, http.MethodPost, submitPath(amendment.Reference), mustJSON(t, map[string]any{
-			"revision": 1, "step_up_proof": "step-up-proof-123",
-			"evidence_references": []string{e2mReviewEvidence},
-		}), "")
-		assertStatus(t, rec, http.StatusOK)
-		pending := decodeApp(t, rec)
-		if pending.State != StateSubmitted {
-			t.Fatalf("higher tier change set state = %q, want submitted", pending.State)
-		}
-		if pending.TierRouting == nil || pending.TierRouting.Tier != countrypack.ChangeTierHigh ||
-			pending.TierRouting.ClearanceSource != "" {
-			t.Fatalf("higher tier change set route = %+v", pending.TierRouting)
-		}
-		if got := e2mEffectiveAddress(t, s, approved.Party, 1); got != "1 Main St" {
-			t.Fatalf("tier 2 portion applied under higher control = %q", got)
-		}
-		if given, family := e2iEffectiveName(t, s, approved.Party, 1); given != "Ada" || family != "Lovelace" {
-			t.Fatalf("higher tier effective name changed early = %q %q", given, family)
-		}
-		if got := scalarInt(t, s.store,
-			`SELECT count(*) FROM amendment_tier_route WHERE application = $1 AND clearance_source <> ''`,
-			amendment.Reference); got != 0 {
-			t.Fatalf("cleared route rows under higher control = %d, want 0", got)
-		}
-		if tierTwoAutomatedMatch(*pending.TierRouting) {
-			t.Fatal("tier two automated match predicate accepted a higher-tier route")
-		}
-	})
+	t.Run("tier2only_auto_applies", runE2mTier2OnlyAutoApplies)
+	t.Run("higher_tier_blocks_tier2_auto_apply", runE2mHigherTierBlocksTier2AutoApply)
+}
+
+func runE2mTier2OnlyAutoApplies(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	e2mRegistryMatch(s, true)
+	approved := approveIndividual(t, s)
+	amendment := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "3 Tier Two Only Road"))
+	rec := submitDraft(t, s, tokenOwner, amendment.Reference, 1, "")
+	assertStatus(t, rec, http.StatusOK)
+	if got := decodeApp(t, rec).State; got != StateCompleted {
+		t.Fatalf("tier 2 only state = %q, want completed", got)
+	}
+	if got := e2mEffectiveAddress(t, s, approved.Party, 2); got != "3 Tier Two Only Road" {
+		t.Fatalf("tier 2 only effective address = %q", got)
+	}
+}
+
+func runE2mHigherTierBlocksTier2AutoApply(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	e2mRegistryMatch(s, true)
+	approved := approveIndividual(t, s)
+	proposed := withAddress(individualWith("000000001", "Ada", "Lovelace"), "4 Higher Control Road")
+	proposed["given_names"] = "Grace"
+	proposed["family_name"] = "Hopper"
+	amendment := createAmendment(t, s, proposed)
+	rec := s.request(t, tokenOwner, http.MethodPost, submitPath(amendment.Reference), mustJSON(t, map[string]any{
+		"revision": 1, "step_up_proof": "step-up-proof-123",
+		"evidence_references": []string{e2mReviewEvidence},
+	}), "")
+	assertStatus(t, rec, http.StatusOK)
+	pending := decodeApp(t, rec)
+	if pending.State != StateSubmitted {
+		t.Fatalf("higher tier change set state = %q, want submitted", pending.State)
+	}
+	if pending.TierRouting == nil || pending.TierRouting.Tier != countrypack.ChangeTierHigh ||
+		pending.TierRouting.ClearanceSource != "" {
+		t.Fatalf("higher tier change set route = %+v", pending.TierRouting)
+	}
+	if got := e2mEffectiveAddress(t, s, approved.Party, 1); got != "1 Main St" {
+		t.Fatalf("tier 2 portion applied under higher control = %q", got)
+	}
+	if given, family := e2iEffectiveName(t, s, approved.Party, 1); given != "Ada" || family != "Lovelace" {
+		t.Fatalf("higher tier effective name changed early = %q %q", given, family)
+	}
+	if got := scalarInt(t, s.store,
+		`SELECT count(*) FROM amendment_tier_route WHERE application = $1 AND clearance_source <> ''`,
+		amendment.Reference); got != 0 {
+		t.Fatalf("cleared route rows under higher control = %d, want 0", got)
+	}
+	if tierTwoAutomatedMatch(*pending.TierRouting) {
+		t.Fatal("tier two automated match predicate accepted a higher-tier route")
+	}
 }
 
 func TestE2mCase6Duplicates(t *testing.T) {
 	t.Parallel()
-	t.Run("duplicate_automated_match", func(t *testing.T) {
-		t.Parallel()
-		s := newTestServer(t)
-		e2mRegistryMatch(s, true)
-		approved := approveIndividual(t, s)
-		amendment := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "5 Duplicate Auto Road"))
-		assertStatus(t, submitDraft(t, s, tokenOwner, amendment.Reference, 1, ""), http.StatusOK)
-		assertStatus(t, submitDraft(t, s, tokenOwner, amendment.Reference, 1, ""), http.StatusConflict)
-		if got := e2mEffectiveAddress(t, s, approved.Party, 2); got != "5 Duplicate Auto Road" {
-			t.Fatalf("effective address after duplicate match = %q", got)
-		}
-		if got := scalarInt(t, s.store, `SELECT revision FROM party WHERE reference = $1`, approved.Party); got != 2 {
-			t.Fatalf("party revision after duplicate match = %d, want 2", got)
-		}
-		if got := scalarInt(t, s.store, `SELECT count(*) FROM party_profile_version WHERE party = $1`, approved.Party); got != 2 {
-			t.Fatalf("profile versions after duplicate match = %d, want 2", got)
-		}
-		if got := scalarInt(t, s.store,
-			`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2`,
-			amendment.Reference, ActionTierCleared); got != 1 {
-			t.Fatalf("tier clearance audit rows after duplicate match = %d, want 1", got)
-		}
-	})
-	t.Run("duplicate_review_approval", func(t *testing.T) {
-		t.Parallel()
-		s := newTestServer(t)
-		approved, reference := e2mPendingAmendment(t, s, CheckOutcomeFailed)
-		assertStatus(t, e2mApproveWithEvidence(t, s, tokenCheckerA, reference, []string{e2mReviewEvidence}), http.StatusOK)
-		assertStatus(t, e2mApproveWithEvidence(t, s, tokenCheckerA, reference, []string{e2mReviewEvidence}), http.StatusConflict)
-		if got := scalarInt(t, s.store, `SELECT revision FROM party WHERE reference = $1`, approved.Party); got != 2 {
-			t.Fatalf("party revision after duplicate review = %d, want 2", got)
-		}
-		if got := scalarInt(t, s.store, `SELECT count(*) FROM party_profile_version WHERE party = $1`, approved.Party); got != 2 {
-			t.Fatalf("profile versions after duplicate review = %d, want 2", got)
-		}
-		if got := scalarInt(t, s.store,
-			`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2`,
-			reference, ActionTierCleared); got != 1 {
-			t.Fatalf("tier clearance audit rows after duplicate review = %d, want 1", got)
-		}
-		if got := scalarInt(t, s.store,
-			`SELECT count(*) FROM history_record WHERE target = $1 AND action = 'application_approved'`,
-			reference); got != 1 {
-			t.Fatalf("approval audit rows after duplicate review = %d, want 1", got)
-		}
-	})
-	t.Run("racing_review_approvals", func(t *testing.T) {
-		t.Parallel()
-		s := newTestServer(t)
-		approved, reference := e2mPendingAmendment(t, s, CheckOutcomeUnavailable)
-		body := mustJSON(t, map[string]any{"revision": 1, "evidence_references": []string{e2mReviewEvidence}})
-		results := make([]*httptest.ResponseRecorder, 2)
-		start := make(chan struct{})
-		var wg sync.WaitGroup
-		for i := 0; i < 2; i++ {
-			wg.Add(1)
-			go func(index int) {
-				defer wg.Done()
-				<-start
-				results[index] = e2aSend(t.Context(), s.handler, tokenCheckerA, http.MethodPost,
-					approvePath(reference), body)
-			}(i)
-		}
-		close(start)
-		wg.Wait()
-		codes := []int{results[0].Code, results[1].Code}
-		oneEach := (codes[0] == http.StatusOK && codes[1] == http.StatusConflict) ||
-			(codes[1] == http.StatusOK && codes[0] == http.StatusConflict)
-		if !oneEach {
-			t.Fatalf("racing approval statuses = %v, want one 200 and one 409", codes)
-		}
-		if got := scalarInt(t, s.store, `SELECT revision FROM party WHERE reference = $1`, approved.Party); got != 2 {
-			t.Fatalf("party revision after racing review = %d, want 2", got)
-		}
-		if got := scalarInt(t, s.store, `SELECT count(*) FROM party_profile_version WHERE party = $1`, approved.Party); got != 2 {
-			t.Fatalf("profile versions after racing review = %d, want 2", got)
-		}
-		if got := scalarInt(t, s.store,
-			`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2`,
-			reference, ActionTierCleared); got != 1 {
-			t.Fatalf("tier clearance audit rows after racing review = %d, want 1", got)
-		}
-	})
+	t.Run("duplicate_automated_match", runE2mDuplicateAutomatedMatch)
+	t.Run("duplicate_review_approval", runE2mDuplicateReviewApproval)
+	t.Run("racing_review_approvals", runE2mRacingReviewApprovals)
+}
+
+func runE2mDuplicateAutomatedMatch(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	e2mRegistryMatch(s, true)
+	approved := approveIndividual(t, s)
+	amendment := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "5 Duplicate Auto Road"))
+	assertStatus(t, submitDraft(t, s, tokenOwner, amendment.Reference, 1, ""), http.StatusOK)
+	assertStatus(t, submitDraft(t, s, tokenOwner, amendment.Reference, 1, ""), http.StatusConflict)
+	if got := e2mEffectiveAddress(t, s, approved.Party, 2); got != "5 Duplicate Auto Road" {
+		t.Fatalf("effective address after duplicate match = %q", got)
+	}
+	if got := scalarInt(t, s.store, `SELECT revision FROM party WHERE reference = $1`, approved.Party); got != 2 {
+		t.Fatalf("party revision after duplicate match = %d, want 2", got)
+	}
+	if got := scalarInt(t, s.store, `SELECT count(*) FROM party_profile_version WHERE party = $1`, approved.Party); got != 2 {
+		t.Fatalf("profile versions after duplicate match = %d, want 2", got)
+	}
+	if got := scalarInt(t, s.store,
+		`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2`,
+		amendment.Reference, ActionTierCleared); got != 1 {
+		t.Fatalf("tier clearance audit rows after duplicate match = %d, want 1", got)
+	}
+}
+
+func runE2mDuplicateReviewApproval(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	approved, reference := e2mPendingAmendment(t, s, CheckOutcomeFailed)
+	assertStatus(t, e2mApproveWithEvidence(t, s, tokenCheckerA, reference, []string{e2mReviewEvidence}), http.StatusOK)
+	assertStatus(t, e2mApproveWithEvidence(t, s, tokenCheckerA, reference, []string{e2mReviewEvidence}), http.StatusConflict)
+	if got := scalarInt(t, s.store, `SELECT revision FROM party WHERE reference = $1`, approved.Party); got != 2 {
+		t.Fatalf("party revision after duplicate review = %d, want 2", got)
+	}
+	if got := scalarInt(t, s.store, `SELECT count(*) FROM party_profile_version WHERE party = $1`, approved.Party); got != 2 {
+		t.Fatalf("profile versions after duplicate review = %d, want 2", got)
+	}
+	if got := scalarInt(t, s.store,
+		`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2`,
+		reference, ActionTierCleared); got != 1 {
+		t.Fatalf("tier clearance audit rows after duplicate review = %d, want 1", got)
+	}
+	if got := scalarInt(t, s.store,
+		`SELECT count(*) FROM history_record WHERE target = $1 AND action = 'application_approved'`,
+		reference); got != 1 {
+		t.Fatalf("approval audit rows after duplicate review = %d, want 1", got)
+	}
+}
+
+func runE2mRacingReviewApprovals(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	approved, reference := e2mPendingAmendment(t, s, CheckOutcomeUnavailable)
+	body := mustJSON(t, map[string]any{"revision": 1, "evidence_references": []string{e2mReviewEvidence}})
+	results := make([]*httptest.ResponseRecorder, 2)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func(index int) {
+			defer wg.Done()
+			<-start
+			results[index] = e2aSend(t.Context(), s.handler, tokenCheckerA, http.MethodPost,
+				approvePath(reference), body)
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	codes := []int{results[0].Code, results[1].Code}
+	oneEach := (codes[0] == http.StatusOK && codes[1] == http.StatusConflict) ||
+		(codes[1] == http.StatusOK && codes[0] == http.StatusConflict)
+	if !oneEach {
+		t.Fatalf("racing approval statuses = %v, want one 200 and one 409", codes)
+	}
+	if got := scalarInt(t, s.store, `SELECT revision FROM party WHERE reference = $1`, approved.Party); got != 2 {
+		t.Fatalf("party revision after racing review = %d, want 2", got)
+	}
+	if got := scalarInt(t, s.store, `SELECT count(*) FROM party_profile_version WHERE party = $1`, approved.Party); got != 2 {
+		t.Fatalf("profile versions after racing review = %d, want 2", got)
+	}
+	if got := scalarInt(t, s.store,
+		`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2`,
+		reference, ActionTierCleared); got != 1 {
+		t.Fatalf("tier clearance audit rows after racing review = %d, want 1", got)
+	}
 }
 
 func TestE2mEvidence(t *testing.T) {

@@ -45,8 +45,8 @@ func (s *Service) loadVerificationCase(ctx context.Context, tx pgx.Tx, data pare
 // VerifyDeregistrationGrounds captures the confirming source and evidence for
 // a pending terminal deregistration or death case, returning the persisted
 // verification result and any missing-proof checklist entries.
-func (s *Service) VerifyDeregistrationGrounds(ctx context.Context, actor auth.Principal, _ string,
-	tin, statusReference string, req DeregistrationVerificationRequest) (DeregistrationGroundVerification, error) {
+func (s *Service) VerifyDeregistrationGrounds(ctx context.Context, actor auth.Principal, _, tin, statusReference string,
+	req DeregistrationVerificationRequest) (DeregistrationGroundVerification, error) {
 	now := s.clock.Now().UTC()
 	today := now.Format("2006-01-02")
 	var out DeregistrationGroundVerification
@@ -256,9 +256,7 @@ func (s *Service) readVerificationCore(ctx context.Context, tx pgx.Tx, actor aut
 	if err := s.hydrateVerificationArtifacts(ctx, tx, &verification); err != nil {
 		return DeregistrationGroundVerification{}, err
 	}
-	if err := s.recordRead(ctx, tx, actor, data.partyInfo.Office, requestID,
-		audit.PurposeReadDetail, refusalTargetTaxpayerStatus, data.partyInfo.Reference,
-		deregistrationVerificationReadReason); err != nil {
+	if err := s.recordRead(ctx, tx, actor, auditReadInput{office: data.partyInfo.Office, requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetTaxpayerStatus, target: data.partyInfo.Reference, reason: deregistrationVerificationReadReason}); err != nil {
 		return DeregistrationGroundVerification{}, err
 	}
 	return verification, nil
@@ -302,9 +300,7 @@ func (s *Service) listVerificationsCore(ctx context.Context, tx pgx.Tx, actor au
 	if err := s.hydrateVerificationList(ctx, tx, list); err != nil {
 		return nil, err
 	}
-	if err := s.recordRead(ctx, tx, actor, data.partyInfo.Office, requestID,
-		audit.PurposeReadDetail, refusalTargetTaxpayerStatus, data.partyInfo.Reference,
-		deregistrationVerificationReadReason); err != nil {
+	if err := s.recordRead(ctx, tx, actor, auditReadInput{office: data.partyInfo.Office, requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetTaxpayerStatus, target: data.partyInfo.Reference, reason: deregistrationVerificationReadReason}); err != nil {
 		return nil, err
 	}
 	return list, nil

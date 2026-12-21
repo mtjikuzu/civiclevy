@@ -89,48 +89,59 @@ func TestRejectionRequiresReasonAndResubmissionPreservesRejectionAndRerunsChecks
 	draft := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000001", "Ada", "Lovelace"))
 	assertStatus(t, submitDraft(t, s, tokenOwner, draft.Reference, 1, ""), http.StatusOK)
 
-	blankRec := s.request(t, tokenCheckerA, http.MethodPost, rejectPath(draft.Reference),
+	r6bAssertRejectReasonRequired(t, s, draft.Reference)
+	r6bAssertRejectionRecordedAndReadable(t, s, draft.Reference)
+	r6bAssertReviseAfterRejection(t, s, draft.Reference)
+	r6bAssertResubmitRerunsChecks(t, s, draft.Reference)
+}
+
+func r6bAssertRejectReasonRequired(t *testing.T, s *testServer, reference string) {
+	t.Helper()
+	blankRec := s.request(t, tokenCheckerA, http.MethodPost, rejectPath(reference),
 		actionBody(t, 1, "   "), "")
 	assertStatus(t, blankRec, http.StatusUnprocessableEntity)
 	problem := decodeProblem(t, blankRec)
 	if issue, ok := findIssue(problem.Errors, "/reason"); !ok || issue.Reason != "blank" {
 		t.Fatalf("blank rejection errors = %+v, want blank reason", problem.Errors)
 	}
-	missingRec := s.request(t, tokenCheckerA, http.MethodPost, rejectPath(draft.Reference),
+	missingRec := s.request(t, tokenCheckerA, http.MethodPost, rejectPath(reference),
 		mustJSON(t, map[string]any{"revision": 1}), "")
 	assertStatus(t, missingRec, http.StatusUnprocessableEntity)
 	problem = decodeProblem(t, missingRec)
 	if issue, ok := findIssue(problem.Errors, "/reason"); !ok || issue.Reason != "missing" {
 		t.Fatalf("missing rejection errors = %+v, want missing reason", problem.Errors)
 	}
-	if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, draft.Reference); got != StateSubmitted {
+	if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, reference); got != StateSubmitted {
 		t.Fatalf("state after blank rejections = %q, want submitted", got)
 	}
 	if got := scalarInt(t, s.store,
-		`SELECT count(*) FROM registration_decision WHERE target = $1 AND action = 'rejected'`, draft.Reference); got != 0 {
+		`SELECT count(*) FROM registration_decision WHERE target = $1 AND action = 'rejected'`, reference); got != 0 {
 		t.Fatalf("rejected decisions after blank reasons = %d, want 0", got)
 	}
+}
 
-	rejectRec := s.request(t, tokenCheckerA, http.MethodPost, rejectPath(draft.Reference),
+func r6bAssertRejectionRecordedAndReadable(t *testing.T, s *testServer, reference string) {
+	t.Helper()
+	rejectRec := s.request(t, tokenCheckerA, http.MethodPost, rejectPath(reference),
 		actionBody(t, 1, "identity document number needs correction"), "")
 	assertStatus(t, rejectRec, http.StatusOK)
 	rejected := decodeApp(t, rejectRec)
 	if rejected.State != StateRejected {
 		t.Fatalf("rejected state = %q", rejected.State)
 	}
-	if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, draft.Reference); got != StateRejected {
+	if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, reference); got != StateRejected {
 		t.Fatalf("stored rejected state = %q", got)
 	}
-	if got := scalarString(t, s.store, `SELECT state FROM identity_record WHERE application = $1 AND revision = 1`, draft.Reference); got != "rejected" {
+	if got := scalarString(t, s.store, `SELECT state FROM identity_record WHERE application = $1 AND revision = 1`, reference); got != "rejected" {
 		t.Fatalf("reservation state after rejection = %q, want rejected", got)
 	}
 	if got := scalarInt(t, s.store,
 		`SELECT count(*) FROM registration_decision WHERE target = $1 AND action = 'rejected' AND reason = 'identity document number needs correction' AND actor = 'principal-checker-a'`,
-		draft.Reference); got != 1 {
+		reference); got != 1 {
 		t.Fatalf("rejected decisions = %d, want 1", got)
 	}
 
-	readRejected := s.request(t, tokenOwner, http.MethodGet, "/api/v1/registrations/"+draft.Reference, "", "")
+	readRejected := s.request(t, tokenOwner, http.MethodGet, "/api/v1/registrations/"+reference, "", "")
 	assertStatus(t, readRejected, http.StatusOK)
 	rejectedView := decodeApp(t, readRejected)
 	if rejectedView.State != StateRejected || len(rejectedView.Decisions) == 0 {
@@ -145,14 +156,17 @@ func TestRejectionRequiresReasonAndResubmissionPreservesRejectionAndRerunsChecks
 	if !foundReject {
 		t.Fatalf("previous rejection missing from decisions: %+v", rejectedView.Decisions)
 	}
+}
 
-	blankReviseRec := s.request(t, tokenOwner, http.MethodPost, revisePath(draft.Reference),
+func r6bAssertReviseAfterRejection(t *testing.T, s *testServer, reference string) {
+	t.Helper()
+	blankReviseRec := s.request(t, tokenOwner, http.MethodPost, revisePath(reference),
 		mustJSON(t, map[string]any{"revision": 1, "reason": " ", "profile": individualWith("000000002", "Ada", "Lovelace")}), "")
 	assertStatus(t, blankReviseRec, http.StatusUnprocessableEntity)
 	if issue, ok := findIssue(decodeProblem(t, blankReviseRec).Errors, "/reason"); !ok || issue.Reason != "blank" {
 		t.Fatalf("blank revise reason issue = %+v", decodeProblem(t, blankReviseRec).Errors)
 	}
-	if got := scalarInt(t, s.store, `SELECT revision FROM party_application WHERE reference = $1`, draft.Reference); got != 1 {
+	if got := scalarInt(t, s.store, `SELECT revision FROM party_application WHERE reference = $1`, reference); got != 1 {
 		t.Fatalf("revision after blank revise = %d, want 1", got)
 	}
 
@@ -163,7 +177,7 @@ func TestRejectionRequiresReasonAndResubmissionPreservesRejectionAndRerunsChecks
 			"region": "NORTH", "postal_code": "12345", "country": "HOME",
 		},
 	}
-	reviseRec := s.request(t, tokenOwner, http.MethodPost, revisePath(draft.Reference),
+	reviseRec := s.request(t, tokenOwner, http.MethodPost, revisePath(reference),
 		mustJSON(t, map[string]any{
 			"revision": 1, "reason": "corrected identity document number", "profile": corrected,
 		}), "")
@@ -172,54 +186,57 @@ func TestRejectionRequiresReasonAndResubmissionPreservesRejectionAndRerunsChecks
 	if revised.State != StateDraft || revised.Revision != 2 {
 		t.Fatalf("revised rejected app = %+v", revised)
 	}
-	if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, draft.Reference); got != StateDraft {
+	if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, reference); got != StateDraft {
 		t.Fatalf("stored state after revise = %q, want draft", got)
 	}
-	if got := scalarInt(t, s.store, `SELECT revision FROM party_application WHERE reference = $1`, draft.Reference); got != 2 {
+	if got := scalarInt(t, s.store, `SELECT revision FROM party_application WHERE reference = $1`, reference); got != 2 {
 		t.Fatalf("stored revision after revise = %d, want 2", got)
 	}
-	if got := scalarInt(t, s.store, `SELECT count(*) FROM party_application_version WHERE application = $1`, draft.Reference); got != 2 {
+	if got := scalarInt(t, s.store, `SELECT count(*) FROM party_application_version WHERE application = $1`, reference); got != 2 {
 		t.Fatalf("version rows after revise = %d, want 2", got)
 	}
 	if got := scalarString(t, s.store,
 		`SELECT profile->'identity'->>'document_number' FROM party_application_version WHERE application = $1 AND revision = 1`,
-		draft.Reference); got != "000000001" {
+		reference); got != "000000001" {
 		t.Fatalf("revision 1 identity = %q, want preserved 000000001", got)
 	}
 	if got := scalarString(t, s.store,
 		`SELECT profile->'identity'->>'document_number' FROM party_application_version WHERE application = $1 AND revision = 2`,
-		draft.Reference); got != "000000002" {
+		reference); got != "000000002" {
 		t.Fatalf("revision 2 identity = %q, want 000000002", got)
 	}
 	if got := scalarInt(t, s.store,
 		`SELECT count(*) FROM registration_decision WHERE target = $1 AND action = 'rejected' AND reason = 'identity document number needs correction'`,
-		draft.Reference); got != 1 {
+		reference); got != 1 {
 		t.Fatalf("previous rejection no longer readable rows = %d, want 1", got)
 	}
 	if got := scalarInt(t, s.store,
 		`SELECT count(*) FROM history_record WHERE target = $1 AND action = 'application_revision_started' AND target_revision = 2 AND previous_state = 'rejected' AND next_state = 'draft' AND reason = 'corrected identity document number'`,
-		draft.Reference); got != 1 {
+		reference); got != 1 {
 		t.Fatalf("revision history rows = %d, want 1", got)
 	}
+}
 
-	resubmitRec := submitDraft(t, s, tokenOwner, draft.Reference, 2, "")
+func r6bAssertResubmitRerunsChecks(t *testing.T, s *testServer, reference string) {
+	t.Helper()
+	resubmitRec := submitDraft(t, s, tokenOwner, reference, 2, "")
 	assertStatus(t, resubmitRec, http.StatusOK)
 	resubmitted := decodeApp(t, resubmitRec)
 	if resubmitted.State != StateSubmitted {
 		t.Fatalf("resubmitted state = %q, want submitted", resubmitted.State)
 	}
 	if got := scalarInt(t, s.store,
-		`SELECT count(*) FROM identity_record WHERE application = $1`, draft.Reference); got != 2 {
+		`SELECT count(*) FROM identity_record WHERE application = $1`, reference); got != 2 {
 		t.Fatalf("identity reservations after resubmission = %d, want 2 rerun records", got)
 	}
 	if got := scalarInt(t, s.store,
 		`SELECT count(*) FROM identity_record WHERE application = $1 AND revision = 1 AND state = 'rejected' AND number = '000000001'`,
-		draft.Reference); got != 1 {
+		reference); got != 1 {
 		t.Fatalf("prior rejected identity rows = %d, want 1", got)
 	}
 	if got := scalarInt(t, s.store,
 		`SELECT count(*) FROM identity_record WHERE application = $1 AND revision = 2 AND state = 'pending' AND number = '000000002'`,
-		draft.Reference); got != 1 {
+		reference); got != 1 {
 		t.Fatalf("rerun pending identity rows = %d, want 1", got)
 	}
 	if got := scalarInt(t, s.store, `SELECT count(*) FROM taxpayer`); got != 0 {

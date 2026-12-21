@@ -32,11 +32,11 @@ type enquiryTarget struct {
 // Eligibility is evaluated before any granted field is projected.
 func (s *Service) TraderEnquiry(ctx context.Context, actor auth.Principal, requestID, recipient, tin string) (TraderEnquiry, error) {
 	if actor.ID == "" {
-		return TraderEnquiry{}, s.denyTraderEnquiry(ctx, actor, requestID, "forbidden", domain.ErrForbidden)
+		return TraderEnquiry{}, s.denyTraderEnquiry(ctx, actor, requestID, refusalReasonForbidden, domain.ErrForbidden)
 	}
 	recipient = normalizeEnquiryRecipient(recipient)
 	if recipient == "" {
-		return TraderEnquiry{}, s.denyTraderEnquiry(ctx, actor, requestID, "validation_failed", validationError(issueList{{
+		return TraderEnquiry{}, s.denyTraderEnquiry(ctx, actor, requestID, refusalReasonValidationFailed, validationError(issueList{{
 			Pointer: "/recipient", Reason: reasonMissing, Detail: "recipient is required",
 		}}))
 	}
@@ -53,7 +53,7 @@ func (s *Service) enquiryGrant(ctx context.Context, actor auth.Principal, reques
 		return countrypack.Grant{}, err
 	}
 	if !known {
-		return countrypack.Grant{}, s.denyTraderEnquiry(ctx, actor, requestID, "validation_failed", unknownEnquiryRecipientError())
+		return countrypack.Grant{}, s.denyTraderEnquiry(ctx, actor, requestID, refusalReasonValidationFailed, unknownEnquiryRecipientError())
 	}
 	return grant, nil
 }
@@ -94,8 +94,7 @@ func (s *Service) enquiryTxAnswer(ctx context.Context, tx pgx.Tx, actor auth.Pri
 	if err != nil {
 		return s.refusedEnquiryTx(ctx, tx, actor, office, requestID, err)
 	}
-	if err := s.recordRead(ctx, tx, actor, office, requestID,
-		audit.PurposeReadRecipient, refusalTargetTraderEnquiry, refusalTargetTraderEnquiry, "trader_enquiry_read"); err != nil {
+	if err := s.recordRead(ctx, tx, actor, auditReadInput{office: office, requestID: requestID, purpose: audit.PurposeReadRecipient, targetKind: refusalTargetTraderEnquiry, target: refusalTargetTraderEnquiry, reason: "trader_enquiry_read"}); err != nil {
 		return enquiryTxOutcome{}, err
 	}
 	return enquiryTxOutcome{answer: answer}, nil
@@ -106,8 +105,7 @@ func (s *Service) refusedEnquiryTx(ctx context.Context, tx pgx.Tx, actor auth.Pr
 	if !isRefusal(cause) {
 		return enquiryTxOutcome{}, cause
 	}
-	if auditErr := s.recordReadDenied(ctx, tx, actor, office, requestID,
-		audit.PurposeReadRecipient, refusalTargetTraderEnquiry, refusalReason(cause)); auditErr != nil {
+	if auditErr := s.recordReadDenied(ctx, tx, actor, auditReadInput{office: office, requestID: requestID, purpose: audit.PurposeReadRecipient, targetKind: refusalTargetTraderEnquiry, reason: refusalReason(cause)}); auditErr != nil {
 		return enquiryTxOutcome{}, auditErr
 	}
 	return enquiryTxOutcome{refusal: cause}, nil
@@ -125,8 +123,7 @@ func (s *Service) enquiryOutcome(ctx context.Context, tx pgx.Tx, recipient strin
 func (s *Service) denyTraderEnquiry(ctx context.Context, actor auth.Principal, requestID, reason string, cause error) error {
 	office := officeOr(string(actor.Office), refusalOffice(actor))
 	if err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		return s.recordReadDenied(ctx, tx, actor, office, requestID,
-			audit.PurposeReadRecipient, refusalTargetTraderEnquiry, reason)
+		return s.recordReadDenied(ctx, tx, actor, auditReadInput{office: office, requestID: requestID, purpose: audit.PurposeReadRecipient, targetKind: refusalTargetTraderEnquiry, reason: reason})
 	}); err != nil {
 		return err
 	}
