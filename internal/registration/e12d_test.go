@@ -144,7 +144,17 @@ func TestE12dCase2SupervisorReferralPausesClockAndShowsLegalQueue(t *testing.T) 
 
 	// Advance 2 processing hours before the supervisor referral.
 	mc.Set(fixedInstant.Add(2 * time.Hour))
-	referRec := s.request(t, tokenSupervisor, http.MethodPost, legalReferralPath(draft.Reference),
+	e12dAssertSupervisorReferralHeld(t, s, draft.Reference)
+
+	// Advance 3 hours while the referral is pending.
+	mc.Set(fixedInstant.Add(5 * time.Hour))
+	e12dAssertLegalQueueShowsHoldClock(t, s, draft.Reference)
+	e12dAssertApplicationClocksAndRoleRefusals(t, s, draft.Reference)
+}
+
+func e12dAssertSupervisorReferralHeld(t *testing.T, s *testServer, draftRef string) {
+	t.Helper()
+	referRec := s.request(t, tokenSupervisor, http.MethodPost, legalReferralPath(draftRef),
 		mustJSON(t, map[string]any{"revision": 1, "question": "Does the residency test apply to this individual?"}), "")
 	assertStatus(t, referRec, http.StatusOK)
 	referred := decodeApp(t, referRec)
@@ -155,21 +165,22 @@ func TestE12dCase2SupervisorReferralPausesClockAndShowsLegalQueue(t *testing.T) 
 		t.Fatalf("referred legal referrals = %+v", referred.LegalReferrals)
 	}
 	if got := scalarString(t, s.store,
-		`SELECT state FROM party_application WHERE reference = $1`, draft.Reference); got != StateHeld {
+		`SELECT state FROM party_application WHERE reference = $1`, draftRef); got != StateHeld {
 		t.Fatalf("fresh stored state after referral = %q, want held", got)
 	}
 	if got := scalarString(t, s.store,
-		`SELECT state FROM legal_referral WHERE application = $1 AND state = 'open'`, draft.Reference); got != LegalReferralOpen {
+		`SELECT state FROM legal_referral WHERE application = $1 AND state = 'open'`, draftRef); got != LegalReferralOpen {
 		t.Fatalf("fresh stored open referral state = %q, want open", got)
 	}
+}
 
-	// Advance 3 hours while the referral is pending.
-	mc.Set(fixedInstant.Add(5 * time.Hour))
+func e12dAssertLegalQueueShowsHoldClock(t *testing.T, s *testServer, draftRef string) {
+	t.Helper()
 	queueRec := s.request(t, tokenLegalOfficer, http.MethodGet, "/api/v1/legal-referrals/review-queue", "", "")
 	assertStatus(t, queueRec, http.StatusOK)
 	queue := decodeLegalQueue(t, queueRec.Body.Bytes())
-	if len(queue) != 1 || queue[0].Application != draft.Reference || queue[0].State != LegalReferralOpen {
-		t.Fatalf("legal queue = %+v, want one open referral for %s", queue, draft.Reference)
+	if len(queue) != 1 || queue[0].Application != draftRef || queue[0].State != LegalReferralOpen {
+		t.Fatalf("legal queue = %+v, want one open referral for %s", queue, draftRef)
 	}
 	clock := queue[0].ProcessingClock
 	if clock == nil {
@@ -187,25 +198,27 @@ func TestE12dCase2SupervisorReferralPausesClockAndShowsLegalQueue(t *testing.T) 
 	if queue[0].ApplicationState != StateHeld || !containsHold(queue[0].Holds, HoldLegalAdvice) {
 		t.Fatalf("queue referral application state/holds = %q %v", queue[0].ApplicationState, queue[0].Holds)
 	}
+}
 
+func e12dAssertApplicationClocksAndRoleRefusals(t *testing.T, s *testServer, draftRef string) {
+	t.Helper()
 	// The application view reports the same separate clocks.
-	getRec := s.request(t, tokenSupervisor, http.MethodGet, "/api/v1/registrations/"+draft.Reference, "", "")
+	getRec := s.request(t, tokenSupervisor, http.MethodGet, "/api/v1/registrations/"+draftRef, "", "")
 	assertStatus(t, getRec, http.StatusOK)
 	view := decodeApp(t, getRec)
 	if view.ProcessingClock == nil || view.ProcessingClock.ActiveHours != 2 || view.ProcessingClock.OnHoldHours != 3 {
 		t.Fatalf("application processing clock = %+v, want 2 active and 3 on hold", view.ProcessingClock)
 	}
 	if got := scalarInt(t, s.store,
-		`SELECT active_seconds FROM application_processing_clock WHERE application = $1`, draft.Reference); got != 7200 {
+		`SELECT active_seconds FROM application_processing_clock WHERE application = $1`, draftRef); got != 7200 {
 		t.Fatalf("stored active seconds = %d, want 7200", got)
 	}
 	if got := scalarString(t, s.store,
-		`SELECT state FROM application_processing_clock WHERE application = $1`, draft.Reference); got != ProcessingStatePaused {
+		`SELECT state FROM application_processing_clock WHERE application = $1`, draftRef); got != ProcessingStatePaused {
 		t.Fatalf("stored clock state = %q, want paused", got)
 	}
-
 	// Non-supervisors cannot refer and non-legal-officers cannot read the queue.
-	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, legalReferralPath(draft.Reference),
+	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, legalReferralPath(draftRef),
 		mustJSON(t, map[string]any{"revision": 1, "question": "not allowed"}), ""), http.StatusForbidden)
 	assertStatus(t, s.request(t, tokenSupervisor, http.MethodGet, "/api/v1/legal-referrals/review-queue", "", ""), http.StatusForbidden)
 }
@@ -218,24 +231,50 @@ func TestE12dCase3OpinionNotifiesSupervisorRetainsAuditAndClearsOnlyLegalHold(t 
 	t.Parallel()
 	s := newTestServer(t)
 
-	// Set up the duplicate hold: two existing candidates and a new application
-	// that matches both names on revision 1.
+	draftRef := e12dCreateDuplicateHoldCandidates(t, s)
+	e12dAssertDuplicateHoldState(t, s, draftRef)
+	referralRef := e12dSupervisorLegalReferral(t, s, draftRef)
+	answered := e12dRecordLegalOpinion(t, s, referralRef)
+
+	// Fresh read: answered referral persisted and only the legal hold cleared.
+	e12dAssertLegalOpinionPersisted(t, s, draftRef, referralRef, answered)
+
+	// Opinion remains in the application audit history and supervisor is notified.
+	e12dAssertOpinionAuditAndSupervisorNotification(t, s, draftRef, answered)
+
+	// A second submission produces no duplicate notification on the same answer
+	// and the referral remains answered.
+	assertStatus(t, s.request(t, tokenLegalOfficer, http.MethodPost, legalOpinionPath(referralRef),
+		mustJSON(t, map[string]any{"revision": 1, "opinion": "duplicate", "evidence_references": []string{"PROOF12345"}}), ""), http.StatusConflict)
+}
+
+// e12dCreateDuplicateHoldCandidates sets up the duplicate hold: two existing
+// candidates and a new application that matches both names on revision 1.
+func e12dCreateDuplicateHoldCandidates(t *testing.T, s *testServer) string {
+	t.Helper()
 	first := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000011", "Katherine", "Johnson"))
 	assertStatus(t, submitDraft(t, s, tokenOwner, first.Reference, 1, ""), http.StatusOK)
 	second := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000012", "Katharine", "Johnson"))
 	assertStatus(t, submitDraft(t, s, tokenOwner, second.Reference, 1, ""), http.StatusOK)
 	draft := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000013", "Katherine", "Johnson"))
 	assertStatus(t, submitDraft(t, s, tokenOwner, draft.Reference, 1, ""), http.StatusOK)
+	return draft.Reference
+}
 
-	staffRec := s.request(t, tokenCheckerA, http.MethodGet, "/api/v1/registrations/"+draft.Reference, "", "")
+func e12dAssertDuplicateHoldState(t *testing.T, s *testServer, draftRef string) {
+	t.Helper()
+	staffRec := s.request(t, tokenCheckerA, http.MethodGet, "/api/v1/registrations/"+draftRef, "", "")
 	assertStatus(t, staffRec, http.StatusOK)
 	staff := decodeApp(t, staffRec)
 	if staff.State != StateHeld || !hasHold(staff, HoldPossibleMatch) || len(staff.Candidates) != 2 {
 		t.Fatalf("duplicate-held app = state %q holds %v candidates %d", staff.State, staff.Holds, len(staff.Candidates))
 	}
+}
 
-	// Supervisor adds the legal hold on top of the duplicate hold.
-	referRec := s.request(t, tokenSupervisor, http.MethodPost, legalReferralPath(draft.Reference),
+// e12dSupervisorLegalReferral adds the legal hold on top of the duplicate hold.
+func e12dSupervisorLegalReferral(t *testing.T, s *testServer, draftRef string) string {
+	t.Helper()
+	referRec := s.request(t, tokenSupervisor, http.MethodPost, legalReferralPath(draftRef),
 		mustJSON(t, map[string]any{"revision": 1, "question": "Which match criterion applies?"}), "")
 	assertStatus(t, referRec, http.StatusOK)
 	referred := decodeApp(t, referRec)
@@ -245,9 +284,12 @@ func TestE12dCase3OpinionNotifiesSupervisorRetainsAuditAndClearsOnlyLegalHold(t 
 	if len(referred.LegalReferrals) != 1 {
 		t.Fatalf("referred legal referrals = %+v", referred.LegalReferrals)
 	}
-	referralRef := referred.LegalReferrals[0].Reference
+	return referred.LegalReferrals[0].Reference
+}
 
-	// Legal officer records the written opinion with evidence.
+// e12dRecordLegalOpinion records the legal officer's written opinion with evidence.
+func e12dRecordLegalOpinion(t *testing.T, s *testServer, referralRef string) LegalReferral {
+	t.Helper()
 	opinionRec := s.request(t, tokenLegalOfficer, http.MethodPost, legalOpinionPath(referralRef),
 		mustJSON(t, map[string]any{
 			"revision":            1,
@@ -262,8 +304,11 @@ func TestE12dCase3OpinionNotifiesSupervisorRetainsAuditAndClearsOnlyLegalHold(t 
 	if len(answered.EvidenceReferences) != 1 || answered.EvidenceReferences[0] != "PROOF12345" {
 		t.Fatalf("answered evidence = %v", answered.EvidenceReferences)
 	}
+	return answered
+}
 
-	// Fresh read: answered referral persisted and only the legal hold cleared.
+func e12dAssertLegalOpinionPersisted(t *testing.T, s *testServer, draftRef, referralRef string, answered LegalReferral) {
+	t.Helper()
 	if got := scalarString(t, s.store,
 		`SELECT state FROM legal_referral WHERE reference = $1`, referralRef); got != LegalReferralAnswered {
 		t.Fatalf("stored referral state = %q, want answered", got)
@@ -279,12 +324,14 @@ func TestE12dCase3OpinionNotifiesSupervisorRetainsAuditAndClearsOnlyLegalHold(t 
 	}
 	if got := scalarInt(t, s.store,
 		`SELECT count(*) FROM party_application WHERE reference = $1 AND state = 'held' AND holds = ARRAY['possible_match']`,
-		draft.Reference); got != 1 {
+		draftRef); got != 1 {
 		t.Fatalf("fresh application state/holds rows = %d, want held with only duplicate hold", got)
 	}
+}
 
-	// Opinion remains in the application audit history and supervisor is notified.
-	auditRec := s.request(t, tokenAuditorA, http.MethodGet, "/api/v1/registrations/"+draft.Reference, "", "")
+func e12dAssertOpinionAuditAndSupervisorNotification(t *testing.T, s *testServer, draftRef string, answered LegalReferral) {
+	t.Helper()
+	auditRec := s.request(t, tokenAuditorA, http.MethodGet, "/api/v1/registrations/"+draftRef, "", "")
 	assertStatus(t, auditRec, http.StatusOK)
 	appView := decodeApp(t, auditRec)
 	foundOpinion := false
@@ -301,7 +348,7 @@ func TestE12dCase3OpinionNotifiesSupervisorRetainsAuditAndClearsOnlyLegalHold(t 
 	}
 	if got := scalarInt(t, s.store,
 		`SELECT count(*) FROM history_record WHERE target = $1 AND action = 'legal_opinion_recorded' AND metadata->>'opinion' = $2`,
-		draft.Reference, answered.Opinion); got != 1 {
+		draftRef, answered.Opinion); got != 1 {
 		t.Fatalf("stored opinion audit rows = %d, want 1", got)
 	}
 	if got := scalarInt(t, s.store,
@@ -309,9 +356,4 @@ func TestE12dCase3OpinionNotifiesSupervisorRetainsAuditAndClearsOnlyLegalHold(t 
 		"legal_advice_returned"); got != 1 {
 		t.Fatalf("supervisor notification rows = %d, want 1", got)
 	}
-
-	// A second submission produces no duplicate notification on the same answer
-	// and the referral remains answered.
-	assertStatus(t, s.request(t, tokenLegalOfficer, http.MethodPost, legalOpinionPath(referralRef),
-		mustJSON(t, map[string]any{"revision": 1, "opinion": "duplicate", "evidence_references": []string{"PROOF12345"}}), ""), http.StatusConflict)
 }

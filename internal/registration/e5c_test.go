@@ -227,6 +227,61 @@ func TestE5cAcceptTransferStorageFailures(t *testing.T) {
 	boom := errors.New("boom")
 
 	// Helper functions propagate database errors and missing acceptance tasks.
+	e5cAssertAcceptTransferHelperErrors(t, boom)
+
+	t.Run("case update failure", func(t *testing.T) {
+		t.Parallel()
+		e5cAssertAcceptTransferBlockedError(t, "transfer_case", "UPDATE", "e5c_block_case_update",
+			"req-e5c-case-fail", "accept transfer case")
+	})
+	t.Run("stale case update", func(t *testing.T) {
+		t.Parallel()
+		fx, transfer := e5cFixture(t)
+		e5cSkipUpdateTrigger(t, fx.s)
+		if _, err := fx.s.svc.AcceptTransfer(t.Context(), testPrincipal(t, tokenSupervisorB),
+			"req-e5c-stale", transfer.Reference); !errors.Is(err, ErrTransferState) {
+			t.Fatalf("accept with skipped case update = %v, want transfer state error", err)
+		}
+	})
+	t.Run("transfer load failure", func(t *testing.T) {
+		t.Parallel()
+		e5cAssertAcceptTransferStorageFailure(t, `ALTER TABLE transfer_case RENAME TO e5c_transfer_case_gone`,
+			"req-e5c-load-fail", "accept with missing transfer table = nil, want error")
+	})
+	t.Run("task missing", func(t *testing.T) {
+		t.Parallel()
+		fx, transfer := e5cFixture(t)
+		e5aExec(t, fx.s, `DELETE FROM transfer_acceptance_task`)
+		if _, err := fx.s.svc.AcceptTransfer(t.Context(), testPrincipal(t, tokenSupervisorB),
+			"req-e5c-task-missing", transfer.Reference); err == nil ||
+			!strings.Contains(err.Error(), "acceptance task missing") {
+			t.Fatalf("accept without task = %v, want acceptance task missing error", err)
+		}
+	})
+	t.Run("reservation release failure", func(t *testing.T) {
+		t.Parallel()
+		e5cAssertAcceptTransferBlockedError(t, "registration_reservation", "DELETE", "e5c_block_reservation_delete",
+			"req-e5c-release-fail", "release taxpayer reservation")
+	})
+	t.Run("party assignment failure", func(t *testing.T) {
+		t.Parallel()
+		e5cAssertAcceptTransferBlockedError(t, "party", "UPDATE", "e5c_block_party_update",
+			"req-e5c-party-fail", "update party assignment")
+	})
+	t.Run("outbound enqueue failure", func(t *testing.T) {
+		t.Parallel()
+		e5cAssertAcceptTransferBlockedInsert(t, "outbound_request", "INSERT", "e5c_block_outbound_insert",
+			"req-e5c-outbound-fail", "accept with blocked outbound insert = nil, want error")
+	})
+	t.Run("history write failure", func(t *testing.T) {
+		t.Parallel()
+		e5cAssertAcceptTransferBlockedInsert(t, "history_record", "INSERT", "e5c_block_history_insert",
+			"req-e5c-history-fail", "accept with blocked history insert = nil, want error")
+	})
+}
+
+func e5cAssertAcceptTransferHelperErrors(t *testing.T, boom error) {
+	t.Helper()
 	if _, err := updateTransferCaseAccepted(t.Context(), errDBTX{err: boom}, "transfer-x", "actor", fixedInstant, 1); err == nil {
 		t.Fatal("updateTransferCaseAccepted error = nil, want error")
 	}
@@ -242,91 +297,36 @@ func TestE5cAcceptTransferStorageFailures(t *testing.T) {
 	if err := updatePartyAssignment(t.Context(), errDBTX{err: boom}, "party-x", "B", "SEG", fixedInstant); err == nil {
 		t.Fatal("updatePartyAssignment error = nil, want error")
 	}
+}
 
-	t.Run("case update failure", func(t *testing.T) {
-		t.Parallel()
-		fx, transfer := e5cFixture(t)
-		e5cRaiseTrigger(t, fx.s, "transfer_case", "UPDATE", "e5c_block_case_update")
-		if _, err := fx.s.svc.AcceptTransfer(t.Context(), testPrincipal(t, tokenSupervisorB),
-			"req-e5c-case-fail", transfer.Reference); err == nil ||
-			!strings.Contains(err.Error(), "accept transfer case") {
-			t.Fatalf("accept with blocked case update = %v, want accept transfer case error", err)
-		}
-	})
+func e5cAssertAcceptTransferBlockedError(t *testing.T, table, event, trigger, requestID, wantSubstring string) {
+	t.Helper()
+	fx, transfer := e5cFixture(t)
+	e5cRaiseTrigger(t, fx.s, table, event, trigger)
+	if _, err := fx.s.svc.AcceptTransfer(t.Context(), testPrincipal(t, tokenSupervisorB),
+		requestID, transfer.Reference); err == nil || !strings.Contains(err.Error(), wantSubstring) {
+		t.Fatalf("accept with blocked %s update = %v, want %s error", table, err, wantSubstring)
+	}
+}
 
-	t.Run("stale case update", func(t *testing.T) {
-		t.Parallel()
-		fx, transfer := e5cFixture(t)
-		e5cSkipUpdateTrigger(t, fx.s)
-		if _, err := fx.s.svc.AcceptTransfer(t.Context(), testPrincipal(t, tokenSupervisorB),
-			"req-e5c-stale", transfer.Reference); !errors.Is(err, ErrTransferState) {
-			t.Fatalf("accept with skipped case update = %v, want transfer state error", err)
-		}
-	})
+func e5cAssertAcceptTransferBlockedInsert(t *testing.T, table, event, trigger, requestID, message string) {
+	t.Helper()
+	fx, transfer := e5cFixture(t)
+	e5cRaiseTrigger(t, fx.s, table, event, trigger)
+	if _, err := fx.s.svc.AcceptTransfer(t.Context(), testPrincipal(t, tokenSupervisorB),
+		requestID, transfer.Reference); err == nil {
+		t.Fatal(message)
+	}
+}
 
-	t.Run("transfer load failure", func(t *testing.T) {
-		t.Parallel()
-		fx, transfer := e5cFixture(t)
-		e5aExec(t, fx.s, `ALTER TABLE transfer_case RENAME TO e5c_transfer_case_gone`)
-		if _, err := fx.s.svc.AcceptTransfer(t.Context(), testPrincipal(t, tokenSupervisorB),
-			"req-e5c-load-fail", transfer.Reference); err == nil {
-			t.Fatal("accept with missing transfer table = nil, want error")
-		}
-	})
-
-	t.Run("task missing", func(t *testing.T) {
-		t.Parallel()
-		fx, transfer := e5cFixture(t)
-		e5aExec(t, fx.s, `DELETE FROM transfer_acceptance_task`)
-		if _, err := fx.s.svc.AcceptTransfer(t.Context(), testPrincipal(t, tokenSupervisorB),
-			"req-e5c-task-missing", transfer.Reference); err == nil ||
-			!strings.Contains(err.Error(), "acceptance task missing") {
-			t.Fatalf("accept without task = %v, want acceptance task missing error", err)
-		}
-	})
-
-	t.Run("reservation release failure", func(t *testing.T) {
-		t.Parallel()
-		fx, transfer := e5cFixture(t)
-		e5cRaiseTrigger(t, fx.s, "registration_reservation", "DELETE", "e5c_block_reservation_delete")
-		if _, err := fx.s.svc.AcceptTransfer(t.Context(), testPrincipal(t, tokenSupervisorB),
-			"req-e5c-release-fail", transfer.Reference); err == nil ||
-			!strings.Contains(err.Error(), "release taxpayer reservation") {
-			t.Fatalf("accept with blocked reservation delete = %v, want release error", err)
-		}
-	})
-
-	t.Run("party assignment failure", func(t *testing.T) {
-		t.Parallel()
-		fx, transfer := e5cFixture(t)
-		e5cRaiseTrigger(t, fx.s, "party", "UPDATE", "e5c_block_party_update")
-		if _, err := fx.s.svc.AcceptTransfer(t.Context(), testPrincipal(t, tokenSupervisorB),
-			"req-e5c-party-fail", transfer.Reference); err == nil ||
-			!strings.Contains(err.Error(), "update party assignment") {
-			t.Fatalf("accept with blocked party update = %v, want party assignment error", err)
-		}
-	})
-
-	t.Run("outbound enqueue failure", func(t *testing.T) {
-		t.Parallel()
-		fx, transfer := e5cFixture(t)
-		e5cRaiseTrigger(t, fx.s, "outbound_request", "INSERT", "e5c_block_outbound_insert")
-		if _, err := fx.s.svc.AcceptTransfer(t.Context(), testPrincipal(t, tokenSupervisorB),
-			"req-e5c-outbound-fail", transfer.Reference); err == nil {
-			t.Fatal("accept with blocked outbound insert = nil, want error")
-		}
-	})
-
-	t.Run("history write failure", func(t *testing.T) {
-		t.Parallel()
-		fx, transfer := e5cFixture(t)
-		e5cRaiseTrigger(t, fx.s, "history_record", "INSERT", "e5c_block_history_insert")
-		if _, err := fx.s.svc.AcceptTransfer(t.Context(), testPrincipal(t, tokenSupervisorB),
-			"req-e5c-history-fail", transfer.Reference); err == nil {
-			t.Fatal("accept with blocked history insert = nil, want error")
-		}
-	})
-
+func e5cAssertAcceptTransferStorageFailure(t *testing.T, sql, requestID, message string) {
+	t.Helper()
+	fx, transfer := e5cFixture(t)
+	e5aExec(t, fx.s, sql)
+	if _, err := fx.s.svc.AcceptTransfer(t.Context(), testPrincipal(t, tokenSupervisorB),
+		requestID, transfer.Reference); err == nil {
+		t.Fatal(message)
+	}
 }
 
 type e5cScriptedTx struct {

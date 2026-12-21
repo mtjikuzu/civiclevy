@@ -108,6 +108,19 @@ func TestR13bCase1PagingTimeline(t *testing.T) {
 	draft := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000002", "Ada", "Lovelace"))
 	ref := draft.Reference
 
+	r13bReviseSubmitApproveWithRetries(t, s, ref)
+	dbCount := r13bAssertRetriedHistoryCounts(t, s, ref)
+	entries := r13bFetchAll(t, s, tokenAuditorA,
+		url.Values{"target_type": {"registration-application"}, "target": {ref}}, 2)
+	r13bAssertPagedEntries(t, s, ref, dbCount, entries)
+	r13bAssertRepeatedPageStable(t, s, ref)
+	r13bAssertInsertionBetweenPages(t, s)
+	r13bAssertTimelineFilters(t, s, ref, dbCount)
+	r13bAssertEmptyTimelineFilters(t, s)
+}
+
+func r13bReviseSubmitApproveWithRetries(t *testing.T, s *testServer, ref string) {
+	t.Helper()
 	reviseBodyText := mustJSON(t, map[string]any{
 		"revision": 1, "reason": "r13b edit", "profile": r13bRevisedProfile("000000002", "Ada", "Lovelace"),
 	})
@@ -144,7 +157,10 @@ func TestR13bCase1PagingTimeline(t *testing.T) {
 	approveRetry := s.request(t, tokenCheckerA, http.MethodPost, approvePath(ref),
 		approveBody(t, 2), "r13b-approve")
 	assertStatus(t, approveRetry, http.StatusOK)
+}
 
+func r13bAssertRetriedHistoryCounts(t *testing.T, s *testServer, ref string) int64 {
+	t.Helper()
 	// Retried writes leave exactly one history row and one version per change.
 	if got := scalarInt(t, s.store,
 		`SELECT count(*) FROM history_record WHERE target = $1 AND action = 'draft_revised' AND target_revision = 2`, ref); got != 1 {
@@ -168,8 +184,11 @@ func TestR13bCase1PagingTimeline(t *testing.T) {
 	if dbCount < 5 {
 		t.Fatalf("business history rows = %d, want at least 5", dbCount)
 	}
-	params := url.Values{"target_type": {"registration-application"}, "target": {ref}}
-	entries := r13bFetchAll(t, s, tokenAuditorA, params, 2)
+	return dbCount
+}
+
+func r13bAssertPagedEntries(t *testing.T, s *testServer, ref string, dbCount int64, entries []audit.TimelineEntry) {
+	t.Helper()
 	if int64(len(entries)) != dbCount {
 		t.Fatalf("paged entries = %d, want %d (actions %v)", len(entries), dbCount, r13bActions(entries))
 	}
@@ -181,6 +200,11 @@ func TestR13bCase1PagingTimeline(t *testing.T) {
 			t.Fatalf("entry time = %v, want %v", entry.RecordedAt, fixedInstant)
 		}
 	}
+	r13bAssertEntryActions(t, s, ref, entries)
+}
+
+func r13bAssertEntryActions(t *testing.T, s *testServer, ref string, entries []audit.TimelineEntry) {
+	t.Helper()
 	if r13bActionCount(entries, "draft_created") != 1 || r13bActionCount(entries, "draft_revised") != 1 ||
 		r13bActionCount(entries, "application_submitted") != 1 || r13bActionCount(entries, "application_approved") != 1 ||
 		r13bActionCount(entries, "registration_completed") != 1 {
@@ -193,7 +217,10 @@ func TestR13bCase1PagingTimeline(t *testing.T) {
 			t.Fatalf("legitimate distinct %s entries = %d, want %d", action, r13bActionCount(entries, action), want)
 		}
 	}
+}
 
+func r13bAssertRepeatedPageStable(t *testing.T, s *testServer, ref string) {
+	t.Helper()
 	// Repeating the same page returns identical ordering and cursor.
 	firstRec := r13aRequest(t, s, tokenAuditorA, http.MethodGet,
 		r13bTimelinePath(url.Values{"target_type": {"registration-application"}, "target": {ref}, "limit": {"2"}}), "", "r13b-repeat")
@@ -204,7 +231,10 @@ func TestR13bCase1PagingTimeline(t *testing.T) {
 	if firstRec.Body.String() != repeatRec.Body.String() {
 		t.Fatalf("repeated page differs:\nfirst=%s\nsecond=%s", firstRec.Body.String(), repeatRec.Body.String())
 	}
+}
 
+func r13bAssertInsertionBetweenPages(t *testing.T, s *testServer) {
+	t.Helper()
 	// Appending a new event between page fetches does not duplicate or skip
 	// events already seen, including equal-timestamp entries.
 	second := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000011", "Grace", "Hopper"))
@@ -240,7 +270,60 @@ func TestR13bCase1PagingTimeline(t *testing.T) {
 	if len(all) != 3 || r13bActionCount(all, "draft_revised") != 2 {
 		t.Fatalf("combined pages after insertion = %v", r13bActions(all))
 	}
+}
 
+func r13bCheckTargetTypeFilter(t *testing.T, got []audit.TimelineEntry) {
+	t.Helper()
+	if len(got) < 5 {
+		t.Fatalf("target_type entries = %d, want shared changes", len(got))
+	}
+}
+
+func r13bCheckTargetFilter(t *testing.T, got []audit.TimelineEntry, dbCount int64) {
+	t.Helper()
+	if int64(len(got)) != dbCount {
+		t.Fatalf("target entries = %d, want %d", len(got), dbCount)
+	}
+}
+
+func r13bCheckActorFilter(t *testing.T, got []audit.TimelineEntry) {
+	t.Helper()
+	for _, entry := range got {
+		if entry.Actor != "principal-owner" {
+			t.Fatalf("actor filter leaked %+v", entry)
+		}
+	}
+	if r13bActionCount(got, "draft_created") == 0 {
+		t.Fatalf("actor filter missing draft_created: %v", r13bActions(got))
+	}
+}
+
+func r13bCheckTimeFilter(t *testing.T, got []audit.TimelineEntry) {
+	t.Helper()
+	if len(got) < 5 {
+		t.Fatalf("time filter entries = %d, want shared changes", len(got))
+	}
+}
+
+func r13bCheckCombinedFilter(t *testing.T, s *testServer, ref string, got []audit.TimelineEntry) {
+	t.Helper()
+	want := scalarInt(t, s.store,
+		`SELECT count(*) FROM history_record WHERE target = $1 AND actor = 'principal-owner' AND action NOT IN ('protected_read', 'refusal')`, ref)
+	if int64(len(got)) != want {
+		t.Fatalf("combined entries = %d, want %d", len(got), want)
+	}
+	for _, entry := range got {
+		if entry.Target != ref || entry.Actor != "principal-owner" || entry.TargetType != "registration-application" {
+			t.Fatalf("combined filter leaked %+v", entry)
+		}
+	}
+	if r13bActionCount(got, "application_approved") != 0 {
+		t.Fatalf("combined actor filter included checker approval: %v", r13bActions(got))
+	}
+}
+
+func r13bAssertTimelineFilters(t *testing.T, s *testServer, ref string, dbCount int64) {
+	t.Helper()
 	// Filters individually and combined.
 	type filterCase struct {
 		name   string
@@ -251,47 +334,22 @@ func TestR13bCase1PagingTimeline(t *testing.T) {
 	to := fixedInstant.Add(1 * time.Second).Format(time.RFC3339Nano)
 	cases := []filterCase{
 		{name: "target_type", params: url.Values{"target_type": {"registration-application"}, "limit": {"50"}}, check: func(got []audit.TimelineEntry) {
-			if len(got) < 5 {
-				t.Fatalf("target_type entries = %d, want shared changes", len(got))
-			}
+			r13bCheckTargetTypeFilter(t, got)
 		}},
 		{name: "target", params: url.Values{"target": {ref}, "limit": {"50"}}, check: func(got []audit.TimelineEntry) {
-			if int64(len(got)) != dbCount {
-				t.Fatalf("target entries = %d, want %d", len(got), dbCount)
-			}
+			r13bCheckTargetFilter(t, got, dbCount)
 		}},
 		{name: "actor", params: url.Values{"actor": {"principal-owner"}, "limit": {"50"}}, check: func(got []audit.TimelineEntry) {
-			for _, entry := range got {
-				if entry.Actor != "principal-owner" {
-					t.Fatalf("actor filter leaked %+v", entry)
-				}
-			}
-			if r13bActionCount(got, "draft_created") == 0 {
-				t.Fatalf("actor filter missing draft_created: %v", r13bActions(got))
-			}
+			r13bCheckActorFilter(t, got)
 		}},
 		{name: "time", params: url.Values{"from": {from}, "to": {to}, "limit": {"50"}}, check: func(got []audit.TimelineEntry) {
-			if len(got) < 5 {
-				t.Fatalf("time filter entries = %d, want shared changes", len(got))
-			}
+			r13bCheckTimeFilter(t, got)
 		}},
 		{name: "combined", params: url.Values{
 			"target_type": {"registration-application"}, "target": {ref},
 			"actor": {"principal-owner"}, "from": {from}, "to": {to}, "limit": {"50"},
 		}, check: func(got []audit.TimelineEntry) {
-			want := scalarInt(t, s.store,
-				`SELECT count(*) FROM history_record WHERE target = $1 AND actor = 'principal-owner' AND action NOT IN ('protected_read', 'refusal')`, ref)
-			if int64(len(got)) != want {
-				t.Fatalf("combined entries = %d, want %d", len(got), want)
-			}
-			for _, entry := range got {
-				if entry.Target != ref || entry.Actor != "principal-owner" || entry.TargetType != "registration-application" {
-					t.Fatalf("combined filter leaked %+v", entry)
-				}
-			}
-			if r13bActionCount(got, "application_approved") != 0 {
-				t.Fatalf("combined actor filter included checker approval: %v", r13bActions(got))
-			}
+			r13bCheckCombinedFilter(t, s, ref, got)
 		}},
 	}
 	for _, tc := range cases {
@@ -300,6 +358,12 @@ func TestR13bCase1PagingTimeline(t *testing.T) {
 		page := r13bDecodeTimeline(t, rec.Body.Bytes())
 		tc.check(page.Entries)
 	}
+}
+
+func r13bAssertEmptyTimelineFilters(t *testing.T, s *testServer) {
+	t.Helper()
+	from := fixedInstant.Add(-1 * time.Second).Format(time.RFC3339Nano)
+	to := fixedInstant.Add(1 * time.Second).Format(time.RFC3339Nano)
 	emptyFilters := []url.Values{
 		{"actor": {"principal-missing"}},
 		{"target": {"draft-missing"}},
@@ -394,6 +458,14 @@ func TestR13bCase3AuthorizationAndProgress(t *testing.T) {
 	draft := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000002", "Ada", "Lovelace"))
 	ref := draft.Reference
 
+	r13bAssertApplicantTimelineDenied(t, s, ref)
+	r13bAssertInScopeAuditorAllowed(t, s, ref)
+	r13bAssertOutOfScopeAuditorDenied(t, s)
+	r13bAssertApplicantProgressAllowed(t, s, ref)
+}
+
+func r13bAssertApplicantTimelineDenied(t *testing.T, s *testServer, ref string) {
+	t.Helper()
 	// Applicant requesting internal timeline detail is denied without disclosure.
 	deniedRec := r13aRequest(t, s, tokenOwner, http.MethodGet,
 		r13bTimelinePath(url.Values{"target": {ref}}), "", "r13b-denied-applicant")
@@ -412,7 +484,10 @@ func TestR13bCase3AuthorizationAndProgress(t *testing.T) {
 		`SELECT count(*) FROM audit_record WHERE request_id = 'r13b-denied-applicant' AND action = 'refusal' AND outcome = 'denied' AND purpose = 'read_timeline' AND actor = 'principal-owner' AND target = 'audit-timeline'`); got != 1 {
 		t.Fatalf("applicant denial audit rows = %d, want 1", got)
 	}
+}
 
+func r13bAssertInScopeAuditorAllowed(t *testing.T, s *testServer, ref string) {
+	t.Helper()
 	// In-scope auditor is allowed.
 	inScope := r13aRequest(t, s, tokenAuditorA, http.MethodGet,
 		r13bTimelinePath(url.Values{"target_type": {"registration-application"}, "target": {ref}}), "", "r13b-in-scope")
@@ -420,7 +495,10 @@ func TestR13bCase3AuthorizationAndProgress(t *testing.T) {
 	if page := r13bDecodeTimeline(t, inScope.Body.Bytes()); r13bActionCount(page.Entries, "draft_created") != 1 {
 		t.Fatalf("in-scope timeline = %+v", page.Entries)
 	}
+}
 
+func r13bAssertOutOfScopeAuditorDenied(t *testing.T, s *testServer) {
+	t.Helper()
 	// Out-of-scope auditor targeting office B is denied.
 	south := individualWith("000000021", "South", "Person")
 	south["addresses"] = []any{map[string]any{
@@ -441,7 +519,10 @@ func TestR13bCase3AuthorizationAndProgress(t *testing.T) {
 		`SELECT count(*) FROM audit_record WHERE request_id = 'r13b-out-of-scope' AND action = 'refusal' AND outcome = 'denied' AND purpose = 'read_timeline' AND actor = 'principal-auditor-a'`); got != 1 {
 		t.Fatalf("out-of-scope denial audit rows = %d, want 1", got)
 	}
+}
 
+func r13bAssertApplicantProgressAllowed(t *testing.T, s *testServer, ref string) {
+	t.Helper()
 	// Applicant-safe progress is allowed for the owner and contains no internal
 	// fields, actor/office internals or access evidence.
 	progressRec := r13aRequest(t, s, tokenOwner, http.MethodGet,
@@ -501,12 +582,12 @@ func TestR13bCase4NoTrailMutationPath(t *testing.T) {
 			}
 		}
 	}
-	if got := scalarString(t, s.store,
-		`SELECT COALESCE(jsonb_agg(to_jsonb(r) ORDER BY r.id), '[]'::jsonb)::text FROM history_record r`); got != historyBefore {
+	if scalarString(t, s.store,
+		`SELECT COALESCE(jsonb_agg(to_jsonb(r) ORDER BY r.id), '[]'::jsonb)::text FROM history_record r`) != historyBefore {
 		t.Fatal("history_record changed across rejected transport mutations")
 	}
-	if got := scalarString(t, s.store,
-		`SELECT COALESCE(jsonb_agg(to_jsonb(r) ORDER BY r.id), '[]'::jsonb)::text FROM audit_record r`); got != auditBefore {
+	if scalarString(t, s.store,
+		`SELECT COALESCE(jsonb_agg(to_jsonb(r) ORDER BY r.id), '[]'::jsonb)::text FROM audit_record r`) != auditBefore {
 		t.Fatal("audit_record changed across rejected transport mutations")
 	}
 	if _, err := s.store.Exec(t.Context(), `UPDATE history_record SET action = 'tampered'`); err == nil {

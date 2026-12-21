@@ -48,6 +48,13 @@ func TestR6dAddressAmendmentKeepsApprovedAddressUntilIndependentCompletion(t *te
 	tin := approved.Taxpayer.TIN
 	registeredOn := approved.Taxpayer.RegisteredOn
 
+	amendment := r6dAssertProposalBeforeCompletion(t, s, approved, tin)
+	r6dAssertCompletedAmendmentAndViews(t, s, approved, amendment, tin)
+	r6dAssertAmendmentStorage(t, s, approved, amendment, tin, registeredOn)
+}
+
+func r6dAssertProposalBeforeCompletion(t *testing.T, s *testServer, approved Application, tin string) party.Draft {
+	t.Helper()
 	beforeRec := s.request(t, tokenOwner, http.MethodGet, "/api/v1/profile", "", "")
 	assertStatus(t, beforeRec, http.StatusOK)
 	before := decodeView(t, beforeRec)
@@ -92,7 +99,11 @@ func TestR6dAddressAmendmentKeepsApprovedAddressUntilIndependentCompletion(t *te
 	if stillPending.Revision != 1 || *stillPending.Profile.Addresses[0].FirstLine != "1 Main St" {
 		t.Fatalf("self completion changed profile: %+v", stillPending)
 	}
+	return amendment
+}
 
+func r6dAssertCompletedAmendmentAndViews(t *testing.T, s *testServer, approved Application, amendment party.Draft, tin string) {
+	t.Helper()
 	approveRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), reviewApproveBody(t, 1), "")
 	assertStatus(t, approveRec, http.StatusOK)
 	completed := decodeApp(t, approveRec)
@@ -110,7 +121,10 @@ func TestR6dAddressAmendmentKeepsApprovedAddressUntilIndependentCompletion(t *te
 	if lookup.Revision != 2 || *lookup.Profile.Addresses[0].FirstLine != "2 New Road" || lookup.Taxpayer.TIN != tin {
 		t.Fatalf("lookup after completion = %+v", lookup)
 	}
+}
 
+func r6dAssertAmendmentStorage(t *testing.T, s *testServer, approved Application, amendment party.Draft, tin, registeredOn string) {
+	t.Helper()
 	if got := scalarInt(t, s.store, `SELECT count(*) FROM taxpayer`); got != 1 {
 		t.Fatalf("taxpayer rows after completion = %d, want 1", got)
 	}

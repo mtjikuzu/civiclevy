@@ -82,6 +82,16 @@ func TestE4aCase1MissingLiquidator(t *testing.T) {
 	propose := proposeWithVerification(t, s, tin, TaxpayerStatusDeregistered, "LIQPETITION01", today, nil)
 	assertStatus(t, propose, http.StatusOK)
 	statusReq := decodeTaxpayerStatusRequest(t, propose)
+	e4aAssertMissingLiquidatorCaptured(t, statusReq)
+	e4aAssertMissingLiquidatorPersisted(t, s, statusReq)
+	e4aAssertMissingLiquidatorVerificationReload(t, s, tin, statusReq)
+	e4aAssertBlockedApprovalErrors(t, s, tin, statusReq)
+	e4aAssertBlockedHTTPAndStatusView(t, s, tin, statusReq)
+	e4aConfirmLiquidationProceeds(t, s, tin, ref, today, statusReq)
+}
+
+func e4aAssertMissingLiquidatorCaptured(t *testing.T, statusReq TaxpayerStatusRequest) {
+	t.Helper()
 	if statusReq.VerificationState != VerificationOutcomeBlockedMissingProof ||
 		!slices.Contains(statusReq.MissingProofs, ProofLiquidatorCertificate) {
 		t.Fatalf("captured liquidation verification = %+v", statusReq)
@@ -89,7 +99,10 @@ func TestE4aCase1MissingLiquidator(t *testing.T) {
 	if !statusReq.GroundsBlocked() || statusReq.GroundsCanProceed() {
 		t.Fatal("missing liquidator certificate must leave the case blocked")
 	}
+}
 
+func e4aAssertMissingLiquidatorPersisted(t *testing.T, s *testServer, statusReq TaxpayerStatusRequest) {
+	t.Helper()
 	if got := scalarString(t, s.store,
 		`SELECT verification_state FROM taxpayer_status_request WHERE reference = $1`, statusReq.Reference); got != VerificationOutcomeBlockedMissingProof {
 		t.Fatalf("persisted case verification state = %q", got)
@@ -102,7 +115,10 @@ func TestE4aCase1MissingLiquidator(t *testing.T) {
 		`SELECT outcome FROM deregistration_ground_verification WHERE case_reference = $1`, statusReq.Reference); got != VerificationOutcomeBlockedMissingProof {
 		t.Fatalf("persisted verification outcome = %q", got)
 	}
+}
 
+func e4aAssertMissingLiquidatorVerificationReload(t *testing.T, s *testServer, tin string, statusReq TaxpayerStatusRequest) {
+	t.Helper()
 	reloaded := decodeDeregistrationVerification(t, s.request(t, tokenOwner, http.MethodGet,
 		deregistrationVerificationPath(tin, statusReq.Reference), "", ""))
 	if reloaded.Outcome != VerificationOutcomeBlockedMissingProof ||
@@ -120,7 +136,10 @@ func TestE4aCase1MissingLiquidator(t *testing.T) {
 	if !foundDetail {
 		t.Fatalf("missing proof details = %+v, want liquidator certificate checklist entry", reloaded.MissingProofDetails)
 	}
+}
 
+func e4aAssertBlockedApprovalErrors(t *testing.T, s *testServer, tin string, statusReq TaxpayerStatusRequest) {
+	t.Helper()
 	_, err := s.svc.ApproveTaxpayerStatus(t.Context(), e4aCheckerPrincipal(), "req-e4a-blocked",
 		tin, statusReq.Reference, TaxpayerStatusDecisionRequest{
 			Revision: stringInt(1), Reason: stringPtr("closure review"),
@@ -133,7 +152,10 @@ func TestE4aCase1MissingLiquidator(t *testing.T) {
 		missingErr.Ground != GroundLiquidation {
 		t.Fatalf("missing proof error = %+v", missingErr)
 	}
+}
 
+func e4aAssertBlockedHTTPAndStatusView(t *testing.T, s *testServer, tin string, statusReq TaxpayerStatusRequest) {
+	t.Helper()
 	blockedHTTP := s.request(t, tokenCheckerA, http.MethodPost,
 		taxpayerStatusDecisionPath(tin, statusReq.Reference, "approve"),
 		actionBody(t, 1, "closure review"), "")
@@ -161,9 +183,13 @@ func TestE4aCase1MissingLiquidator(t *testing.T) {
 		!slices.Contains(view.StatusRequests[0].MissingProofs, ProofLiquidatorCertificate) {
 		t.Fatalf("reloaded status view after block = %+v", view.StatusRequests)
 	}
+}
 
-	// Positive control: a local verification-adapter confirmation allows the
-	// same pending case to proceed without a liquidator certificate.
+// e4aConfirmLiquidationProceeds covers the positive control: a local
+// verification-adapter confirmation allows the same pending case to proceed
+// without a liquidator certificate.
+func e4aConfirmLiquidationProceeds(t *testing.T, s *testServer, tin, ref, today string, statusReq TaxpayerStatusRequest) {
+	t.Helper()
 	adapter, ok := s.svc.groundVerification.(*LocalGroundVerificationAdapter)
 	if !ok {
 		t.Fatal("default ground verification adapter is not local")
@@ -242,6 +268,13 @@ func TestE4aCase2ConfirmedDeath(t *testing.T) {
 		t.Fatalf("death proposal verification state missing: %+v", statusReq)
 	}
 
+	verification, verifyBody := e4aConfirmDeathVerification(t, s, tin, ref, deathDate, statusReq)
+	e4aAssertRepeatedDeathVerificationRetained(t, s, tin, ref, deathDate, statusReq, verification, verifyBody)
+	e4aAssertDeathApprovalAndRows(t, s, app, tin, ref, deathDate, statusReq)
+}
+
+func e4aConfirmDeathVerification(t *testing.T, s *testServer, tin, ref, deathDate string, statusReq TaxpayerStatusRequest) (DeregistrationGroundVerification, string) {
+	t.Helper()
 	adapter, ok := s.svc.groundVerification.(*LocalGroundVerificationAdapter)
 	if !ok {
 		t.Fatal("default ground verification adapter is not local")
@@ -274,9 +307,15 @@ func TestE4aCase2ConfirmedDeath(t *testing.T) {
 		len(verification.LinkedParties) != 1 || verification.LinkedParties[0].Role != LinkedPartyRoleExecutor {
 		t.Fatalf("confirmed death verification = %+v", verification)
 	}
+	return verification, verifyBody
+}
 
-	// Repeating the same verification updates the retained record and never
-	// creates a duplicate for the case.
+// e4aAssertRepeatedDeathVerificationRetained verifies that repeating the same
+// verification updates the retained record and never creates a duplicate for
+// the case.
+func e4aAssertRepeatedDeathVerificationRetained(t *testing.T, s *testServer, tin, ref, deathDate string,
+	statusReq TaxpayerStatusRequest, verification DeregistrationGroundVerification, verifyBody string) {
+	t.Helper()
 	repeatRec := s.request(t, tokenMakerA, http.MethodPost,
 		deregistrationVerificationPath(tin, statusReq.Reference), verifyBody, "")
 	assertStatus(t, repeatRec, http.StatusOK)
@@ -284,7 +323,6 @@ func TestE4aCase2ConfirmedDeath(t *testing.T) {
 	if repeat.Reference != verification.Reference {
 		t.Fatalf("repeated verification reference = %q, want %q", repeat.Reference, verification.Reference)
 	}
-
 	if got := scalarInt(t, s.store,
 		`SELECT count(*) FROM case_linked_party WHERE case_reference = $1 AND role = $2`,
 		statusReq.Reference, LinkedPartyRoleExecutor); got != 1 {
@@ -298,6 +336,11 @@ func TestE4aCase2ConfirmedDeath(t *testing.T) {
 		reloaded.CaseReference != statusReq.Reference || len(reloaded.LinkedParties) != 1 {
 		t.Fatalf("reloaded death verification = %+v", reloaded)
 	}
+	e4aAssertStoredDeathVerification(t, s, tin, deathDate, statusReq)
+}
+
+func e4aAssertStoredDeathVerification(t *testing.T, s *testServer, tin, deathDate string, statusReq TaxpayerStatusRequest) {
+	t.Helper()
 	if got := scalarString(t, s.store,
 		`SELECT COALESCE(to_char(event_date, 'YYYY-MM-DD'), '') FROM deregistration_ground_verification WHERE case_reference = $1`,
 		statusReq.Reference); got != deathDate {
@@ -308,7 +351,10 @@ func TestE4aCase2ConfirmedDeath(t *testing.T) {
 		statusReq.Reference); got != "EXEC-REF-601:"+tin {
 		t.Fatalf("stored executor/tin = %q", got)
 	}
+}
 
+func e4aAssertDeathApprovalAndRows(t *testing.T, s *testServer, app Application, tin, ref, deathDate string, statusReq TaxpayerStatusRequest) {
+	t.Helper()
 	approved := s.request(t, tokenCheckerA, http.MethodPost,
 		taxpayerStatusDecisionPath(tin, statusReq.Reference, "approve"),
 		actionBody(t, 1, "death confirmed"), "")
@@ -322,13 +368,17 @@ func TestE4aCase2ConfirmedDeath(t *testing.T) {
 		len(view.Request.MissingProofs) != 0 {
 		t.Fatalf("approved death request = %+v", view.Request)
 	}
+	e4aAssertDeathRows(t, s, app.Party, tin, ref, statusReq)
+}
 
+func e4aAssertDeathRows(t *testing.T, s *testServer, party, tin, ref string, statusReq TaxpayerStatusRequest) {
+	t.Helper()
 	if got := scalarInt(t, s.store, `SELECT count(*) FROM taxpayer`); got != 1 {
 		t.Fatalf("taxpayer rows after death confirmation = %d, want 1", got)
 	}
 	if got := scalarInt(t, s.store,
 		`SELECT count(*) FROM taxpayer WHERE party = $1 AND tin = $2 AND status = $3`,
-		app.Party, tin, TaxpayerStatusDeceased); got != 1 {
+		party, tin, TaxpayerStatusDeceased); got != 1 {
 		t.Fatalf("same-TIN deceased taxpayer rows = %d, want 1", got)
 	}
 	if got := scalarString(t, s.store, `SELECT tin FROM taxpayer WHERE reference = $1`, ref); got != tin {
@@ -793,6 +843,13 @@ func TestE4aSupportingRecapture(t *testing.T) {
 
 func TestE4aSupportingHelpers(t *testing.T) {
 	t.Parallel()
+	e4aAssertProofHelpers(t)
+	e4aAssertVerificationErrorsAndHelpers(t)
+	e4aAssertGroundVerificationStoreEdges(t)
+}
+
+func e4aAssertProofHelpers(t *testing.T) {
+	t.Helper()
 	if got := RequiredProofsForGround(GroundLiquidation); len(got) != 1 ||
 		got[0].Code != ProofLiquidatorCertificate || !strings.Contains(got[0].Name, "liquidator") {
 		t.Fatalf("liquidation checklist = %+v", got)
@@ -819,6 +876,10 @@ func TestE4aSupportingHelpers(t *testing.T) {
 	if got := (&MissingProofError{}).Error(); !strings.Contains(got, "mandatory proof is missing") {
 		t.Fatalf("empty missing proof error = %q", got)
 	}
+}
+
+func e4aAssertVerificationErrorsAndHelpers(t *testing.T) {
+	t.Helper()
 	pendingErr := &VerificationOutcomeError{CaseReference: "case-1", Outcome: VerificationOutcomePending}
 	if !errors.Is(pendingErr, ErrDeregistrationVerificationPending) ||
 		!errors.Is(pendingErr, domain.ErrConflict) {
@@ -828,10 +889,10 @@ func TestE4aSupportingHelpers(t *testing.T) {
 	if !errors.Is(rejectedErr, ErrDeregistrationVerificationRejected) {
 		t.Fatalf("rejected outcome error = %v", rejectedErr)
 	}
-	if got := (&TaxpayerStatusRequest{ProposedState: TaxpayerStatusSuspended}).GroundsCanProceed(); !got {
+	if !(&TaxpayerStatusRequest{ProposedState: TaxpayerStatusSuspended}).GroundsCanProceed() {
 		t.Fatal("non-terminal case should be allowed to proceed")
 	}
-	if got := (&TaxpayerStatusRequest{ProposedState: TaxpayerStatusDeregistered}).GroundsCanProceed(); got {
+	if (&TaxpayerStatusRequest{ProposedState: TaxpayerStatusDeregistered}).GroundsCanProceed() {
 		t.Fatal("terminal case without confirmation must not proceed")
 	}
 	if got := pointerValue(nil); got != "" {
@@ -851,7 +912,10 @@ func TestE4aSupportingHelpers(t *testing.T) {
 	}, &issues); got != VerificationSourceRegister || len(issues) != 0 {
 		t.Fatalf("source inference result = %q issues=%+v", got, issues)
 	}
+}
 
+func e4aAssertGroundVerificationStoreEdges(t *testing.T) {
+	t.Helper()
 	s := newTestServer(t)
 	app := approveBusiness(t, s, "000000616", "Mona", "Marsh", "100000.00", []any{})
 	today := fixedInstant.Format("2006-01-02")
@@ -866,6 +930,14 @@ func TestE4aSupportingHelpers(t *testing.T) {
 	if _, found, err := loadGroundVerificationByCase(t.Context(), s.store, "missing-case"); err != nil || found {
 		t.Fatalf("missing verification = found %v err %v", found, err)
 	}
+	e4aAssertGroundVerificationMissingWrites(t, s, statusReq)
+	e4aAssertGroundVerificationExistingWrites(t, s, statusReq, existing)
+	e4aAssertGroundVerificationCanceledWrites(t, s, statusReq, app.TaxpayerRef, existing)
+	e4aAssertGroundVerificationMissingTable(t, s, statusReq, app.TaxpayerRef)
+}
+
+func e4aAssertGroundVerificationMissingWrites(t *testing.T, s *testServer, statusReq TaxpayerStatusRequest) {
+	t.Helper()
 	if err := updateTaxpayerStatusRequestVerification(t.Context(), s.store, "missing-case",
 		VerificationOutcomeConfirmed, nil, fixedInstant); err == nil {
 		t.Fatal("missing status request verification update unexpectedly succeeded")
@@ -879,6 +951,10 @@ func TestE4aSupportingHelpers(t *testing.T) {
 	}); err == nil {
 		t.Fatal("invalid event date verification insert unexpectedly succeeded")
 	}
+}
+
+func e4aAssertGroundVerificationExistingWrites(t *testing.T, s *testServer, statusReq TaxpayerStatusRequest, existing DeregistrationGroundVerification) {
+	t.Helper()
 	if err := updateGroundVerification(t.Context(), s.store, DeregistrationGroundVerification{
 		Reference: existing.Reference, EventDate: "not-a-day",
 	}); err == nil {
@@ -899,13 +975,16 @@ func TestE4aSupportingHelpers(t *testing.T) {
 	if _, err := saveGroundVerification(t.Context(), s.store, existing, nil, fixedInstant); err == nil {
 		t.Fatal("duplicate verification insert unexpectedly succeeded")
 	}
+}
 
+func e4aAssertGroundVerificationCanceledWrites(t *testing.T, s *testServer, statusReq TaxpayerStatusRequest, taxpayerRef string, existing DeregistrationGroundVerification) {
+	t.Helper()
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
 	if _, _, err := loadGroundVerificationByCase(canceled, s.store, statusReq.Reference); err == nil {
 		t.Fatal("canceled load verification unexpectedly succeeded")
 	}
-	if _, err := listGroundVerificationsByTaxpayer(canceled, s.store, app.TaxpayerRef); err == nil {
+	if _, err := listGroundVerificationsByTaxpayer(canceled, s.store, taxpayerRef); err == nil {
 		t.Fatal("canceled list verification unexpectedly succeeded")
 	}
 	if err := insertGroundVerification(canceled, s.store, existing); err == nil {
@@ -921,12 +1000,15 @@ func TestE4aSupportingHelpers(t *testing.T) {
 	if _, err := saveGroundVerification(canceled, s.store, existing, &existing, fixedInstant); err == nil {
 		t.Fatal("canceled save verification unexpectedly succeeded")
 	}
+}
 
+func e4aAssertGroundVerificationMissingTable(t *testing.T, s *testServer, statusReq TaxpayerStatusRequest, taxpayerRef string) {
+	t.Helper()
 	renameTable(t, s, "deregistration_ground_verification", "deregistration_ground_verification_moved")
 	if _, _, err := loadGroundVerificationByCase(t.Context(), s.store, statusReq.Reference); err == nil {
 		t.Fatal("load verification from missing table unexpectedly succeeded")
 	}
-	if _, err := listGroundVerificationsByTaxpayer(t.Context(), s.store, app.TaxpayerRef); err == nil {
+	if _, err := listGroundVerificationsByTaxpayer(t.Context(), s.store, taxpayerRef); err == nil {
 		t.Fatal("list verification from missing table unexpectedly succeeded")
 	}
 	renameTable(t, s, "deregistration_ground_verification_moved", "deregistration_ground_verification")

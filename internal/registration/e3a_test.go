@@ -129,20 +129,33 @@ func TestE3aCase2DailyRunsDay7And15SendOneReminderAndOneCancellation(t *testing.
 
 	statusReq := e3aProposeSuspension(t, s, app.Taxpayer.TIN, vat.Reference, today)
 
-	// Repeated runs before day 7 do not emit a reminder.
-	clk.Set(day(6))
+	e3aAssertEarlyDailyRunsEmitNoNotices(t, s, clk, day(6), statusReq.Reference)
+	e3aAssertDay7DailyRunsEmitOneReminder(t, s, clk, day(7), statusReq.Reference)
+	e3aAssertDay15DailyRunsEmitOneCancellation(t, s, clk, day(15), statusReq.Reference, vat.Reference)
+	e3aAssertFreshSuspensionAfterCancellation(t, s, app.Taxpayer.TIN, vat.Reference, day(15), statusReq.Reference)
+}
+
+// e3aAssertEarlyDailyRunsEmitNoNotices covers repeated runs before day 7 not
+// emitting a reminder.
+func e3aAssertEarlyDailyRunsEmitNoNotices(t *testing.T, s *testServer, clk *mutableClock, at time.Time, requestRef string) {
+	t.Helper()
+	clk.Set(at)
 	for i := 0; i < 3; i++ {
 		result := e3aRunDaily(t, s.svc, fmt.Sprintf("req-e3a-early-%d", i))
 		if result.SuspensionRemindersSent != 0 || result.SuspensionCancellations != 0 {
 			t.Fatalf("early daily run %d = %+v, want no suspension notices", i, result)
 		}
 	}
-	if got := e3aOutboxNoticeCount(t, s, statusReq.Reference, outbox.ActionSuspensionReminder); got != 0 {
+	if got := e3aOutboxNoticeCount(t, s, requestRef, outbox.ActionSuspensionReminder); got != 0 {
 		t.Fatalf("early reminder notices = %d, want 0", got)
 	}
+}
 
-	// Repeated runs on day 7 emit exactly one reminder.
-	clk.Set(day(7))
+// e3aAssertDay7DailyRunsEmitOneReminder covers repeated runs on day 7 emitting
+// exactly one reminder.
+func e3aAssertDay7DailyRunsEmitOneReminder(t *testing.T, s *testServer, clk *mutableClock, at time.Time, requestRef string) {
+	t.Helper()
+	clk.Set(at)
 	for i := 0; i < 3; i++ {
 		result := e3aRunDaily(t, s.svc, fmt.Sprintf("req-e3a-day7-%d", i))
 		if i == 0 && result.SuspensionRemindersSent != 1 {
@@ -152,22 +165,26 @@ func TestE3aCase2DailyRunsDay7And15SendOneReminderAndOneCancellation(t *testing.
 			t.Fatalf("repeat day 7 result %d = %+v, want no reminder", i, result)
 		}
 	}
-	if got := e3aOutboxNoticeCount(t, s, statusReq.Reference, outbox.ActionSuspensionReminder); got != 1 {
+	if got := e3aOutboxNoticeCount(t, s, requestRef, outbox.ActionSuspensionReminder); got != 1 {
 		t.Fatalf("day 7 reminder notices = %d, want 1", got)
 	}
 	if got := scalarString(t, s.store,
-		`SELECT monitor_state FROM type_registration_status_request WHERE reference = $1`, statusReq.Reference); got != MonitorStateReminded {
+		`SELECT monitor_state FROM type_registration_status_request WHERE reference = $1`, requestRef); got != MonitorStateReminded {
 		t.Fatalf("monitor state after day 7 = %q, want reminded", got)
 	}
 	if got := scalarString(t, s.store,
 		`SELECT COALESCE(to_char(reminder_sent_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), '') FROM type_registration_status_request WHERE reference = $1`,
-		statusReq.Reference); got != day(7).UTC().Format(time.RFC3339) {
-		t.Fatalf("reminder sent at = %q, want %s", got, day(7).UTC().Format(time.RFC3339))
+		requestRef); got != at.UTC().Format(time.RFC3339) {
+		t.Fatalf("reminder sent at = %q, want %s", got, at.UTC().Format(time.RFC3339))
 	}
+}
 
-	// Repeated runs on day 15 emit exactly one cancellation and close the
-	// request while leaving the registration type Active.
-	clk.Set(day(15))
+// e3aAssertDay15DailyRunsEmitOneCancellation covers repeated runs on day 15
+// emitting exactly one cancellation and closing the request while leaving the
+// registration type Active.
+func e3aAssertDay15DailyRunsEmitOneCancellation(t *testing.T, s *testServer, clk *mutableClock, at time.Time, requestRef, registrationRef string) {
+	t.Helper()
+	clk.Set(at)
 	for i := 0; i < 3; i++ {
 		result := e3aRunDaily(t, s.svc, fmt.Sprintf("req-e3a-day15-%d", i))
 		if i == 0 && result.SuspensionCancellations != 1 {
@@ -177,28 +194,32 @@ func TestE3aCase2DailyRunsDay7And15SendOneReminderAndOneCancellation(t *testing.
 			t.Fatalf("repeat day 15 result %d = %+v, want no cancellation", i, result)
 		}
 	}
-	if got := e3aOutboxNoticeCount(t, s, statusReq.Reference, outbox.ActionSuspensionReminder); got != 1 {
+	if got := e3aOutboxNoticeCount(t, s, requestRef, outbox.ActionSuspensionReminder); got != 1 {
 		t.Fatalf("total reminder notices = %d, want 1", got)
 	}
-	if got := e3aOutboxNoticeCount(t, s, statusReq.Reference, outbox.ActionSuspensionCancelled); got != 1 {
+	if got := e3aOutboxNoticeCount(t, s, requestRef, outbox.ActionSuspensionCancelled); got != 1 {
 		t.Fatalf("total cancellation notices = %d, want 1", got)
 	}
 	if got := scalarString(t, s.store,
-		`SELECT decision_state FROM type_registration_status_request WHERE reference = $1`, statusReq.Reference); got != TypeStatusRequestCancelled {
+		`SELECT decision_state FROM type_registration_status_request WHERE reference = $1`, requestRef); got != TypeStatusRequestCancelled {
 		t.Fatalf("request decision state after day 15 = %q, want cancelled", got)
 	}
-	if got := scalarString(t, s.store, `SELECT state FROM type_registration WHERE reference = $1`, vat.Reference); got != TypeRegistrationStateActive {
+	if got := scalarString(t, s.store, `SELECT state FROM type_registration WHERE reference = $1`, registrationRef); got != TypeRegistrationStateActive {
 		t.Fatalf("registration type state after cancellation = %q, want active", got)
 	}
 	if got := scalarInt(t, s.store,
-		`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2`, vat.Reference, ActionTypeRegistrationSuspended); got != 0 {
+		`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2`, registrationRef, ActionTypeRegistrationSuspended); got != 0 {
 		t.Fatalf("suspension history rows after cancellation = %d, want 0", got)
 	}
+}
 
-	// Closing the request releases the pending reservation so a fresh request
-	// can be made against the still-active type.
-	fresh := e3aProposeSuspension(t, s, app.Taxpayer.TIN, vat.Reference, day(15).Format("2006-01-02"))
-	if fresh.Reference == statusReq.Reference || fresh.DecisionState != TypeStatusRequestPending {
+// e3aAssertFreshSuspensionAfterCancellation checks that closing the request
+// releases the pending reservation so a fresh request can be made against the
+// still-active type.
+func e3aAssertFreshSuspensionAfterCancellation(t *testing.T, s *testServer, tin, registrationRef string, at time.Time, previousRequestRef string) {
+	t.Helper()
+	fresh := e3aProposeSuspension(t, s, tin, registrationRef, at.Format("2006-01-02"))
+	if fresh.Reference == previousRequestRef || fresh.DecisionState != TypeStatusRequestPending {
 		t.Fatalf("fresh suspension request after cancellation = %+v", fresh)
 	}
 }
@@ -442,6 +463,14 @@ func TestE3aFilingSimulationBoundarySortingAndErrors(t *testing.T) {
 
 func TestE3aMonitorFallbackHelpersAndStoreEdges(t *testing.T) {
 	t.Parallel()
+	e3aAssertTimerDefaults(t)
+	e3aAssertDateHelpers(t)
+	e3aAssertScanOutstandingReturns(t)
+	e3aAssertMonitorStoreEdges(t)
+}
+
+func e3aAssertTimerDefaults(t *testing.T) {
+	t.Helper()
 	var svc Service
 	if svc.suspensionReminderDays() != 7 || svc.suspensionCancelDays() != 15 {
 		t.Fatalf("nil pack timer defaults = %d/%d, want 7/15", svc.suspensionReminderDays(), svc.suspensionCancelDays())
@@ -454,6 +483,10 @@ func TestE3aMonitorFallbackHelpersAndStoreEdges(t *testing.T) {
 	if svc.suspensionReminderDays() != 3 || svc.suspensionCancelDays() != 9 {
 		t.Fatalf("configured timer days = %d/%d, want 3/9", svc.suspensionReminderDays(), svc.suspensionCancelDays())
 	}
+}
+
+func e3aAssertDateHelpers(t *testing.T) {
+	t.Helper()
 	if _, err := addCalendarDays("bad-day", 7); err == nil {
 		t.Fatal("bad calendar day = nil error, want error")
 	}
@@ -466,7 +499,10 @@ func TestE3aMonitorFallbackHelpersAndStoreEdges(t *testing.T) {
 	if got := suspensionProposedDate(TypeStatusRequest{EventDate: "bad"}, "2026-12-20"); got != "2026-12-20" {
 		t.Fatalf("proposed date fallback = %q", got)
 	}
+}
 
+func e3aAssertScanOutstandingReturns(t *testing.T) {
+	t.Helper()
 	if _, err := scanTypeStatusRequest(e3aScanner{returns: []byte("{")}); err == nil {
 		t.Fatal("scan invalid outstanding returns = nil error, want error")
 	}
@@ -474,12 +510,24 @@ func TestE3aMonitorFallbackHelpersAndStoreEdges(t *testing.T) {
 	if err != nil || scanned.OutstandingReturns == nil || len(scanned.OutstandingReturns) != 0 {
 		t.Fatalf("scan null outstanding returns = %+v, %v; want empty non-nil", scanned.OutstandingReturns, err)
 	}
+}
 
+func e3aAssertMonitorStoreEdges(t *testing.T) {
+	t.Helper()
 	s := newTestServer(t)
 	ctx := t.Context()
 	if _, err := loadDueSuspensionMonitorRows(ctx, s.store, "bad-day"); err == nil {
 		t.Fatal("load due monitor rows bad day = nil error, want error")
 	}
+	e3aAssertBadStatusRequestDatesRejected(t, s)
+	e3aAssertMonitorBadDayRejected(t, s)
+	s.store.Close()
+	e3aAssertMonitorClosedStoreErrors(t, s)
+}
+
+func e3aAssertBadStatusRequestDatesRejected(t *testing.T, s *testServer) {
+	t.Helper()
+	ctx := t.Context()
 	base := TypeStatusRequest{
 		Reference: "status-bad-dates", Registration: "missing", TargetRevision: 1,
 		PreviousState: TypeRegistrationStateActive, ProposedState: TypeStatusProposalSuspended,
@@ -496,7 +544,12 @@ func TestE3aMonitorFallbackHelpersAndStoreEdges(t *testing.T) {
 	if err := insertTypeStatusRequest(ctx, s.store, badCancel); err == nil {
 		t.Fatal("insert bad cancel date = nil error, want error")
 	}
-	err = s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+}
+
+func e3aAssertMonitorBadDayRejected(t *testing.T, s *testServer) {
+	t.Helper()
+	ctx := t.Context()
+	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if _, _, _, _, err := loadSuspensionMonitorTarget(ctx, tx, &TypeStatusRequest{Registration: "missing"}); err != nil {
 			return err
 		}
@@ -510,7 +563,11 @@ func TestE3aMonitorFallbackHelpersAndStoreEdges(t *testing.T) {
 	if err == nil {
 		t.Fatal("monitor with bad day = nil error, want error")
 	}
-	s.store.Close()
+}
+
+func e3aAssertMonitorClosedStoreErrors(t *testing.T, s *testServer) {
+	t.Helper()
+	ctx := t.Context()
 	if _, err := loadDueSuspensionMonitorRows(ctx, s.store, "2026-12-15"); err == nil {
 		t.Fatal("load due monitor rows on closed store = nil error, want error")
 	}

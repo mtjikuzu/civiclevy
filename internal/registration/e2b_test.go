@@ -384,9 +384,16 @@ func TestE2bIdempotencyUniquenessAndImmutability(t *testing.T) {
 		t.Fatalf("load captured rows: %v", err)
 	}
 
+	e2bAssertIdempotentChangeSetCapture(t, s, amendment.Reference, changeSetRef, rowsBefore)
+	e2bAssertDuplicateChangeRowsRejected(t, s, amendment.Reference, approved.Party, changeSetRef, rowsBefore[0].FieldPath)
+	e2bAssertChangeSetRowsImmutable(t, s, changeSetRef, rowsBefore)
+}
+
+func e2bAssertIdempotentChangeSetCapture(t *testing.T, s *testServer, amendmentRef, changeSetRef string, rowsBefore []storedFieldChange) {
+	t.Helper()
 	for attempt := 0; attempt < 2; attempt++ {
 		err := s.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
-			app, found, err := loadApplication(ctx, tx, amendment.Reference, false)
+			app, found, err := loadApplication(ctx, tx, amendmentRef, false)
 			if err != nil || !found {
 				return fmt.Errorf("load amendment: found=%v err=%w", found, err)
 			}
@@ -404,7 +411,7 @@ func TestE2bIdempotencyUniquenessAndImmutability(t *testing.T) {
 		}
 	}
 	if got := scalarInt(t, s.store,
-		`SELECT count(*) FROM profile_change_set WHERE application = $1`, amendment.Reference); got != 1 {
+		`SELECT count(*) FROM profile_change_set WHERE application = $1`, amendmentRef); got != 1 {
 		t.Fatalf("change sets for repeated proposal = %d, want 1", got)
 	}
 	rowsAfter, err := loadStoredFieldChanges(t.Context(), s.store, changeSetRef)
@@ -414,7 +421,10 @@ func TestE2bIdempotencyUniquenessAndImmutability(t *testing.T) {
 	if !reflect.DeepEqual(rowsBefore, rowsAfter) {
 		t.Fatal("repeated capture altered the first captured set")
 	}
-	firstPath := rowsBefore[0].FieldPath
+}
+
+func e2bAssertDuplicateChangeRowsRejected(t *testing.T, s *testServer, amendmentRef, partyRef, changeSetRef, firstPath string) {
+	t.Helper()
 	if _, err := s.store.Exec(t.Context(),
 		`INSERT INTO profile_field_change
 		 (change_set, field_path, before_ciphertext, after_ciphertext, evidence_references)
@@ -425,9 +435,13 @@ func TestE2bIdempotencyUniquenessAndImmutability(t *testing.T) {
 		`INSERT INTO profile_change_set
 		 (reference, application, application_revision, party, from_revision, to_revision, captured_at)
 		 VALUES ('changeset-duplicate', $1, 1, $2, 1, 2, now())`,
-		amendment.Reference, approved.Party); err == nil {
+		amendmentRef, partyRef); err == nil {
 		t.Fatal("duplicate change set insert = nil, want unique error")
 	}
+}
+
+func e2bAssertChangeSetRowsImmutable(t *testing.T, s *testServer, changeSetRef string, rowsBefore []storedFieldChange) {
+	t.Helper()
 	for _, statement := range []string{
 		`UPDATE profile_field_change SET before_ciphertext = '\\x00' WHERE change_set = '` + changeSetRef + `'`,
 		`DELETE FROM profile_field_change WHERE change_set = '` + changeSetRef + `'`,

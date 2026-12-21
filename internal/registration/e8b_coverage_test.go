@@ -80,6 +80,19 @@ func e8bMandateRow(state string) e12eRow {
 
 func e8bClientPartyRowRow() e12eRow { return e12ePartyRow("000000002") }
 
+func e8bActiveRepRow() e12eRow {
+	return func(dest ...any) error {
+		return e12eAssign(dest, "tax-rep-1", "party-rep-1", "000000009", "2026-01-01", TaxpayerStatusActive)
+	}
+}
+
+func e8bRepPartyRow() e12eRow {
+	return func(dest ...any) error {
+		return e12eAssign(dest, "party-rep-1", "app-2", "individual", "principal-other", "A", "EXAMPLE-1", 1,
+			"Grace", fixedInstant, fixedInstant)
+	}
+}
+
 func TestE8bOfferRefusalsAndValidation(t *testing.T) {
 	t.Parallel()
 
@@ -230,7 +243,6 @@ func TestE8bOfferRefusalsAndValidation(t *testing.T) {
 func TestE8bOfferAndActionScriptedEdges(t *testing.T) {
 	t.Parallel()
 	s := newTestServerWithPack(t, e8aTestPack(t))
-	ctx := t.Context()
 	boom := errors.New("boom")
 	rowErr := e12eRow(func(...any) error { return boom })
 	noRows := e12eRow(func(...any) error { return pgx.ErrNoRows })
@@ -240,6 +252,42 @@ func TestE8bOfferAndActionScriptedEdges(t *testing.T) {
 	req := OfferMandateRequest{Representative: "rep-agent-1", Actions: []string{"read_profile"},
 		ValidFrom: "2026-05-01", ValidUntil: "2026-07-01"}
 
+	activeRepRow := e8bActiveRepRow()
+	repPartyRow := e8bRepPartyRow()
+	e8bAssertMandateEntryActorErrors(t, s, req, rowErr)
+
+	// Missing party at each core entry.
+	e8bAssertMandateCoreEntryErrors(t, s, rowErr, noRows)
+
+	// Offer party validation branches with scripted rows.
+	e8bAssertOfferPartyValidationBranches(t, s, rowErr, noRows, party, client, req)
+
+	// requireFullTaxpayer and requireActiveFullRepresentative direct errors.
+	e8bAssertRequireActiveFullRepresentativeErrors(t, s, rowErr, noRows, activeRepRow, repPartyRow, party, agent)
+
+	// Scope validation branches.
+	e8bAssertMandateScopeValidationErrors(t, s, party, agent, req)
+
+	// newMandate unique and generic insert failures.
+	e8bAssertNewMandateInsertErrors(t, s, boom, party, agent)
+
+	// Authorize and filter helpers.
+	e8bAssertMandateAuthorizeAndFilterErrors(t, s, rowErr, noRows, activeRepRow, repPartyRow, party)
+
+	// Action authorization and transition branches.
+	e8bAssertMandateActionAndTransitionBranches(t, s, rowErr, party)
+
+	// handleMandateWriteRefusal generic error and audit failure.
+	e8bAssertMandateWriteRefusalBranches(t, s, rowErr, boom)
+
+	// expireMandatesTx store errors.
+	e8bAssertExpireMandatesStoreError(t, s, boom)
+}
+
+func e8bAssertMandateEntryActorErrors(t *testing.T, s *testServer,
+	req OfferMandateRequest, rowErr e12eRow) {
+	t.Helper()
+	ctx := t.Context()
 	if _, err := s.svc.OfferMandate(ctx, auth.Principal{}, "req", "000000002", req); !errors.Is(err, domain.ErrForbidden) {
 		t.Fatalf("empty offer actor = %v", err)
 	}
@@ -261,8 +309,12 @@ func TestE8bOfferAndActionScriptedEdges(t *testing.T) {
 	if _, err := s.svc.MandateAction(ctx, auth.Principal{}, "req", "000000002", "mandate-1", mandateActionAccept, MandateActionRequest{}); !errors.Is(err, domain.ErrForbidden) {
 		t.Fatalf("empty action actor = %v", err)
 	}
+}
 
-	// Missing party at each core entry.
+func e8bAssertMandateCoreEntryErrors(t *testing.T, s *testServer,
+	rowErr, noRows e12eRow) {
+	t.Helper()
+	ctx := t.Context()
 	if _, err := s.svc.getMandateCore(ctx, &e12eScriptedTx{rows: []e12eRow{noRows}}, ownerPrincipal, "req", "000000002", "mandate-1"); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("get missing tin = %v", err)
 	}
@@ -278,8 +330,12 @@ func TestE8bOfferAndActionScriptedEdges(t *testing.T) {
 	if _, err := s.svc.mandateActionCore(ctx, &e12eScriptedTx{rows: []e12eRow{noRows}}, ownerPrincipal, "req", "000000002", "mandate-1", mandateActionAccept, MandateActionRequest{}, fixedInstant); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("action missing tin = %v", err)
 	}
+}
 
-	// Offer party validation branches with scripted rows.
+func e8bAssertOfferPartyValidationBranches(t *testing.T, s *testServer,
+	rowErr, noRows e12eRow, party partyRecord, client TaxpayerSummary, req OfferMandateRequest) {
+	t.Helper()
+	ctx := t.Context()
 	if _, err := s.svc.validateMandateOfferParties(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, party, client, req); err == nil {
 		t.Fatal("validate full lookup error = nil")
 	}
@@ -292,7 +348,15 @@ func TestE8bOfferAndActionScriptedEdges(t *testing.T) {
 	if _, err := s.svc.validateMandateOfferParties(ctx, &e12eScriptedTx{rows: []e12eRow{e12eStringRow(purposeFull), e8bAgentRow("offered")}}, party, client, req); err == nil {
 		t.Fatal("validate unverified agent = nil")
 	}
-	if _, err := s.svc.validateMandateOfferParties(ctx, &e12eScriptedTx{rows: []e12eRow{e12eStringRow(purposeFull), e8bAgentRow(RepresentativeStateVerified), rowErr}}, party, client, req); err == nil {
+	e8bAssertOfferRepTaxpayerBranches(t, s, noRows, party, client, req)
+	e8bAssertOfferRepAndCapBranches(t, s, rowErr, noRows, party, client, req)
+}
+
+func e8bAssertOfferRepTaxpayerBranches(t *testing.T, s *testServer,
+	noRows e12eRow, party partyRecord, client TaxpayerSummary, req OfferMandateRequest) {
+	t.Helper()
+	ctx := t.Context()
+	if _, err := s.svc.validateMandateOfferParties(ctx, &e12eScriptedTx{rows: []e12eRow{e12eStringRow(purposeFull), e8bAgentRow(RepresentativeStateVerified), rowErrForE8b()}}, party, client, req); err == nil {
 		t.Fatal("validate rep taxpayer error = nil")
 	}
 	if _, err := s.svc.validateMandateOfferParties(ctx, &e12eScriptedTx{rows: []e12eRow{e12eStringRow(purposeFull), e8bAgentRow(RepresentativeStateVerified), noRows}}, party, client, req); err == nil {
@@ -304,6 +368,16 @@ func TestE8bOfferAndActionScriptedEdges(t *testing.T) {
 	if _, err := s.svc.validateMandateOfferParties(ctx, &e12eScriptedTx{rows: []e12eRow{e12eStringRow(purposeFull), e8bAgentRow(RepresentativeStateVerified), inactiveRow}}, party, client, req); err == nil {
 		t.Fatal("validate inactive rep taxpayer = nil")
 	}
+}
+
+func rowErrForE8b() e12eRow {
+	return e12eRow(func(...any) error { return errors.New("boom") })
+}
+
+func e8bAssertOfferRepAndCapBranches(t *testing.T, s *testServer,
+	rowErr, noRows e12eRow, party partyRecord, client TaxpayerSummary, req OfferMandateRequest) {
+	t.Helper()
+	ctx := t.Context()
 	activeRepRow := func(dest ...any) error {
 		return e12eAssign(dest, "tax-rep-1", "party-rep-1", "000000009", "2026-01-01", TaxpayerStatusActive)
 	}
@@ -344,16 +418,17 @@ func TestE8bOfferAndActionScriptedEdges(t *testing.T) {
 		e12eStringRow(purposeFull), e8bAgentRow(RepresentativeStateVerified), activeRepRow, repPartyRow,
 		e12eStringRow(purposeFull), noRows, e12eStringRow("")}}
 	_ = atCap
+}
 
-	// requireFullTaxpayer and requireActiveFullRepresentative direct errors.
+func e8bAssertRequireActiveFullRepresentativeErrors(t *testing.T, s *testServer,
+	rowErr, noRows e12eRow, activeRepRow, repPartyRow e12eRow, party partyRecord, agent RepresentativeAgent) {
+	t.Helper()
+	ctx := t.Context()
 	if err := s.svc.requireFullTaxpayer(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, party); err == nil {
 		t.Fatal("requireFullTaxpayer error = nil")
 	}
 	if err := s.svc.requireActiveFullRepresentative(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, party, agent); err == nil {
 		t.Fatal("requireActiveFullRepresentative error = nil")
-	}
-	if err := s.svc.requireActiveFullRepresentative(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, party, agent); err == nil {
-		t.Fatal("requireActive representative taxpayer error = nil")
 	}
 	if err := s.svc.requireActiveFullRepresentative(ctx, &e12eScriptedTx{rows: []e12eRow{noRows}}, party, agent); err == nil {
 		t.Fatal("requireActive missing representative taxpayer = nil")
@@ -367,8 +442,11 @@ func TestE8bOfferAndActionScriptedEdges(t *testing.T) {
 	if err := s.svc.requireActiveFullRepresentative(ctx, &e12eScriptedTx{rows: []e12eRow{activeRepRow, repPartyRow, rowErr}}, party, agent); err == nil {
 		t.Fatal("requireActive full error = nil")
 	}
+}
 
-	// Scope validation branches.
+func e8bAssertMandateScopeValidationErrors(t *testing.T, s *testServer,
+	party partyRecord, agent RepresentativeAgent, req OfferMandateRequest) {
+	t.Helper()
 	if _, _, _, err := s.svc.validateMandateScope(party, RepresentativeAgent{Kind: "unknown"}, req, fixedInstant); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("unknown kind scope = %v", err)
 	}
@@ -380,8 +458,12 @@ func TestE8bOfferAndActionScriptedEdges(t *testing.T) {
 		OfferMandateRequest{Actions: []string{"read_profile"}, TaxTypes: []string{"bad"}, ValidFrom: "2026-05-01", ValidUntil: "2026-07-01"}, fixedInstant); err == nil {
 		t.Fatal("bad tax type scope = nil")
 	}
+}
 
-	// newMandate unique and generic insert failures.
+func e8bAssertNewMandateInsertErrors(t *testing.T, s *testServer,
+	boom error, party partyRecord, agent RepresentativeAgent) {
+	t.Helper()
+	ctx := t.Context()
 	if _, err := s.svc.newMandate(ctx, &e12eScriptedTx{execErr: &pgconn.PgError{Code: "23505"}}, party, "tax-1", ownerPrincipal, agent,
 		[]string{"read_profile"}, nil, [2]string{"2026-05-01", "2026-07-01"}, fixedInstant); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("unique newMandate = %v", err)
@@ -390,8 +472,20 @@ func TestE8bOfferAndActionScriptedEdges(t *testing.T) {
 		[]string{"read_profile"}, nil, [2]string{"2026-05-01", "2026-07-01"}, fixedInstant); err == nil {
 		t.Fatal("generic newMandate error = nil")
 	}
+}
 
-	// Authorize and filter helpers.
+func e8bAssertMandateAuthorizeAndFilterErrors(t *testing.T, s *testServer,
+	rowErr, noRows, activeRepRow, repPartyRow e12eRow, party partyRecord) {
+	t.Helper()
+	e8bAssertMandateOwnerPairErrors(t, s, rowErr, noRows, activeRepRow, repPartyRow)
+	e8bAssertMandatePartyErrors(t, s, rowErr, noRows, activeRepRow, repPartyRow, party)
+	e8bAssertMandateFilterBranches(t, s, rowErr, activeRepRow, repPartyRow)
+}
+
+func e8bAssertMandateOwnerPairErrors(t *testing.T, s *testServer,
+	rowErr, noRows, activeRepRow, repPartyRow e12eRow) {
+	t.Helper()
+	ctx := t.Context()
 	if err := s.svc.authorizeMandateOwnerPair(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, ownerPrincipal, "tax-rep-1"); err == nil {
 		t.Fatal("owner pair taxpayer error = nil")
 	}
@@ -407,6 +501,12 @@ func TestE8bOfferAndActionScriptedEdges(t *testing.T) {
 	if err := s.svc.authorizeMandateOwnerPair(ctx, &e12eScriptedTx{rows: []e12eRow{activeRepRow, repPartyRow}}, ownerPrincipal, "tax-rep-1"); !errors.Is(err, domain.ErrForbidden) {
 		t.Fatalf("owner pair forbidden = %v", err)
 	}
+}
+
+func e8bAssertMandatePartyErrors(t *testing.T, s *testServer,
+	rowErr, noRows, activeRepRow, repPartyRow e12eRow, party partyRecord) {
+	t.Helper()
+	ctx := t.Context()
 	if err := s.svc.authorizeMandateParty(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, auth.Principal{ID: "stranger"}, party, RepresentativeMandate{Representative: "tax-rep-1"}); err == nil {
 		t.Fatal("authorize party taxpayer error = nil")
 	}
@@ -422,6 +522,12 @@ func TestE8bOfferAndActionScriptedEdges(t *testing.T) {
 	if err := s.svc.authorizeMandateParty(ctx, &e12eScriptedTx{rows: []e12eRow{activeRepRow, repPartyRow}}, auth.Principal{ID: "principal-other"}, party, RepresentativeMandate{Representative: "tax-rep-1"}); err != nil {
 		t.Fatalf("authorize party rep owner = %v", err)
 	}
+}
+
+func e8bAssertMandateFilterBranches(t *testing.T, s *testServer,
+	rowErr, activeRepRow, repPartyRow e12eRow) {
+	t.Helper()
+	ctx := t.Context()
 	list := []RepresentativeMandate{{Representative: "tax-rep-1"}}
 	if _, err := s.svc.filterMandatesForRepresentativeOwner(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, ownerPrincipal, list); err == nil {
 		t.Fatal("filter row error = nil")
@@ -432,8 +538,12 @@ func TestE8bOfferAndActionScriptedEdges(t *testing.T) {
 	if out, err := s.svc.filterMandatesForRepresentativeOwner(ctx, &e12eScriptedTx{rows: []e12eRow{activeRepRow, repPartyRow}}, auth.Principal{ID: "principal-other"}, list); err != nil || len(out) != 1 {
 		t.Fatalf("filter match = %v, %d", err, len(out))
 	}
+}
 
-	// Action authorization and transition branches.
+func e8bAssertMandateActionAndTransitionBranches(t *testing.T, s *testServer,
+	rowErr e12eRow, party partyRecord) {
+	t.Helper()
+	ctx := t.Context()
 	m := RepresentativeMandate{Reference: "mandate-1", Client: "tax-1", Representative: "tax-rep-1",
 		State: MandateStateOffered, ValidFrom: "2026-05-01", ValidUntil: "2026-07-01", Revision: 1}
 	empty := ""
@@ -462,18 +572,21 @@ func TestE8bOfferAndActionScriptedEdges(t *testing.T) {
 	if _, err := s.svc.authorizeMandateAction(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, auth.Principal{ID: "principal-other"}, party, expired, mandateActionAccept, nil, fixedInstant); !errors.Is(err, ErrStateConflict) {
 		t.Fatalf("accept expired = %v", err)
 	}
-	// Accept cap branch.
 	s.pack.Mandates.MaxAcceptedPerRepresentative = 0
 	if _, err := s.svc.authorizeMandateAction(ctx, &e12eScriptedTx{rows: []e12eRow{e12eStringRow("")}}, auth.Principal{ID: "principal-other"}, party, m, mandateActionAccept, nil, fixedInstant); err == nil {
 		t.Fatal("accept cap = nil")
 	}
 	s.pack.Mandates.MaxAcceptedPerRepresentative = 50
-	// Accept with count query error.
 	if target, err := s.svc.authorizeMandateAction(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, auth.Principal{ID: "principal-other"}, party, m, mandateActionAccept, nil, fixedInstant); err == nil || target != "" {
 		t.Fatalf("accept count error = %v %q", err, target)
 	}
+	e8bAssertApplyMandateTransitionBranches(t, s, rowErr, party, m, mAccepted)
+}
 
-	// applyMandateTransition direct edges.
+func e8bAssertApplyMandateTransitionBranches(t *testing.T, s *testServer,
+	rowErr e12eRow, party partyRecord, m, mAccepted RepresentativeMandate) {
+	t.Helper()
+	ctx := t.Context()
 	if _, err := s.svc.applyMandateTransition(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, ownerPrincipal, party, mAccepted, MandateStateOffered, nil, "req", fixedInstant); !errors.Is(err, ErrStateConflict) {
 		t.Fatalf("invalid transition = %v", err)
 	}
@@ -501,8 +614,12 @@ func TestE8bOfferAndActionScriptedEdges(t *testing.T) {
 	if got := MandateEffectiveStart("2026-05-01", nil); got != "" {
 		t.Fatalf("nil accepted start = %q", got)
 	}
+}
 
-	// handleMandateWriteRefusal generic error and audit failure.
+func e8bAssertMandateWriteRefusalBranches(t *testing.T, s *testServer,
+	rowErr e12eRow, boom error) {
+	t.Helper()
+	ctx := t.Context()
 	var outcome error
 	if err := s.svc.handleMandateWriteRefusal(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, ownerPrincipal, "req", boom, &outcome); err == nil {
 		t.Fatal("generic refusal passthrough = nil")
@@ -515,8 +632,11 @@ func TestE8bOfferAndActionScriptedEdges(t *testing.T) {
 		refuseSilent("target", "", domain.ErrForbidden), &outcome); err != nil || !errors.Is(outcome, domain.ErrForbidden) {
 		t.Fatalf("silent refusal = %v %v", err, outcome)
 	}
+}
 
-	// expireMandatesTx store errors.
+func e8bAssertExpireMandatesStoreError(t *testing.T, s *testServer, boom error) {
+	t.Helper()
+	ctx := t.Context()
 	if err := s.svc.expireMandatesTx(ctx, &e8bTagTx{writeErr: boom}, servicePrincipal, "req", "2026-07-01", fixedInstant, &DueWorkResult{}); err == nil {
 		t.Fatal("expire load error = nil")
 	}
@@ -545,11 +665,18 @@ func (t *e8bTagTx) Query(context.Context, string, ...any) (pgx.Rows, error) {
 
 func TestE8bStoreMandateCoverage(t *testing.T) {
 	t.Parallel()
-	ctx := t.Context()
 	boom := errors.New("boom")
 	errDB := errDBTX{err: boom}
 
-	// insertMandate parse and Exec failures, nil slices.
+	e8bAssertStoreMandateInsertAndLoadErrors(t, errDB)
+	e8bAssertStoreMandateQueryErrors(t, boom, errDB)
+	e8bAssertStoreMandateStateAndAgentErrors(t, errDB)
+	e8bAssertStoreMandateDueAndTrimmedUnique(t, boom, errDB)
+}
+
+func e8bAssertStoreMandateInsertAndLoadErrors(t *testing.T, errDB errDBTX) {
+	t.Helper()
+	ctx := t.Context()
 	if err := insertMandate(ctx, errDB, RepresentativeMandate{ValidFrom: "bad", ValidUntil: "2026-07-01"}); err == nil {
 		t.Fatal("insert bad from = nil")
 	}
@@ -559,14 +686,17 @@ func TestE8bStoreMandateCoverage(t *testing.T) {
 	if err := insertMandate(ctx, errDB, RepresentativeMandate{ValidFrom: "2026-05-01", ValidUntil: "2026-07-01"}); err == nil {
 		t.Fatal("insert exec error = nil")
 	}
-
 	if _, found, err := loadMandateByReference(ctx, errDB, "mandate-1", false); err == nil || found {
 		t.Fatalf("load mandate error = %v found=%v", err, found)
 	}
 	if _, found, err := loadMandateByReference(ctx, &e12eScriptedTx{rows: []e12eRow{func(...any) error { return pgx.ErrNoRows }}}, "mandate-1", true); err != nil || found {
 		t.Fatalf("load mandate missing = %v found=%v", err, found)
 	}
+}
 
+func e8bAssertStoreMandateQueryErrors(t *testing.T, boom error, errDB errDBTX) {
+	t.Helper()
+	ctx := t.Context()
 	if _, err := loadMandatesForClient(ctx, errDB, "tax-1"); err == nil {
 		t.Fatal("load mandates query error = nil")
 	}
@@ -576,7 +706,6 @@ func TestE8bStoreMandateCoverage(t *testing.T) {
 	if _, err := loadMandatesForClient(ctx, rowsDBTX{rows: &failingRows{remaining: 0, err: boom}}, "tax-1"); err == nil {
 		t.Fatal("load mandates rows.Err = nil")
 	}
-
 	if _, err := countOpenMandatesForRepresentative(ctx, errDB, "tax-rep-1"); err == nil {
 		t.Fatal("count open error = nil")
 	}
@@ -589,6 +718,11 @@ func TestE8bStoreMandateCoverage(t *testing.T) {
 	if ok, err := mandatePairActive(ctx, &e12eScriptedTx{rows: []e12eRow{func(dest ...any) error { return e12eAssign(dest, "mandate-1") }}}, "tax-1", "tax-rep-1"); err != nil || !ok {
 		t.Fatalf("pair active found = %v %v", ok, err)
 	}
+}
+
+func e8bAssertStoreMandateStateAndAgentErrors(t *testing.T, errDB errDBTX) {
+	t.Helper()
+	ctx := t.Context()
 	if _, err := updateMandateState(ctx, errDB, RepresentativeMandate{Reference: "m"}, 1, MandateStateOffered, fixedInstant); err == nil {
 		t.Fatal("update state error = nil")
 	}
@@ -601,6 +735,11 @@ func TestE8bStoreMandateCoverage(t *testing.T) {
 	if _, found, err := loadAgentByReference(ctx, &e12eScriptedTx{rows: []e12eRow{func(...any) error { return pgx.ErrNoRows }}}, "rep-agent-1"); err != nil || found {
 		t.Fatalf("load agent missing = %v found=%v", err, found)
 	}
+}
+
+func e8bAssertStoreMandateDueAndTrimmedUnique(t *testing.T, boom error, errDB errDBTX) {
+	t.Helper()
+	ctx := t.Context()
 	if _, err := loadOpenMandatesDue(ctx, errDB, "2026-07-01"); err == nil {
 		t.Fatal("load due query error = nil")
 	}
@@ -609,9 +748,6 @@ func TestE8bStoreMandateCoverage(t *testing.T) {
 	}
 	if got := trimmedUnique([]string{" a ", "a", "", " b "}); len(got) != 2 || got[0] != "a" || got[1] != "b" {
 		t.Fatalf("trimmedUnique = %v", got)
-	}
-	if _, err := loadMandatesForClient(ctx, rowsDBTX{rows: &failingRows{remaining: 0, err: boom}}, "tax-1"); err == nil {
-		t.Fatal("load mandates rows error = nil")
 	}
 	if _, err := loadOpenMandatesDue(ctx, rowsDBTX{rows: &failingRows{remaining: 0, err: boom}}, "2026-07-01"); err == nil {
 		t.Fatal("load due rows error = nil")
