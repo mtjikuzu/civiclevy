@@ -534,28 +534,28 @@ func TestR9cTerminalServiceAndRollbackEdges(t *testing.T) {
 		t.Fatalf("nil duplicate archive = %v", err)
 	}
 	if err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		if err := s.svc.closeTypesForTerminal(ctx, tx, "taxpayer-missing", "actor", "A", "close", "cancel", fixedInstant, fixedInstant.Format("2006-01-02"), "req", true); err != nil {
+		if err := s.svc.closeTypesForTerminal(ctx, tx, terminalTypesInput{taxpayerRef: "taxpayer-missing", actor: "actor", office: "A", closeReason: "close", cancelReason: "cancel", now: fixedInstant, today: fixedInstant.Format("2006-01-02"), requestID: "req", cancelPending: true}); err != nil {
 			return err
 		}
-		if err := s.svc.cancelPendingApplicationsForTerminal(ctx, tx, "party-missing", "actor", "A", "cancel", fixedInstant, "req"); err != nil {
+		if err := s.svc.cancelPendingApplicationsForTerminal(ctx, tx, terminalApplicationsInput{partyRef: "party-missing", actor: "actor", office: "A", reason: "cancel", now: fixedInstant, requestID: "req"}); err != nil {
 			return err
 		}
-		if err := s.svc.cancelPendingTypeForTerminal(ctx, tx, TypeRegistration{Reference: "typereg-missing", State: TypeRegistrationStateActive}, "actor", "A", "cancel", fixedInstant, "req"); err == nil {
+		if err := s.svc.cancelPendingTypeForTerminal(ctx, tx, terminalTypeInput{reg: TypeRegistration{Reference: "typereg-missing", State: TypeRegistrationStateActive}, actor: "actor", office: "A", reason: "cancel", now: fixedInstant, requestID: "req"}); err == nil {
 			t.Fatal("invalid pending transition unexpectedly succeeded")
 		}
-		if err := s.svc.cancelPendingTypeForTerminal(ctx, tx, TypeRegistration{Reference: "typereg-missing", Revision: 1, State: TypeRegistrationStatePending}, "actor", "A", "cancel", fixedInstant, "req"); err == nil {
+		if err := s.svc.cancelPendingTypeForTerminal(ctx, tx, terminalTypeInput{reg: TypeRegistration{Reference: "typereg-missing", Revision: 1, State: TypeRegistrationStatePending}, actor: "actor", office: "A", reason: "cancel", now: fixedInstant, requestID: "req"}); err == nil {
 			t.Fatal("missing pending type unexpectedly cancelled")
 		}
-		if err := s.svc.closeActiveTypeForTerminal(ctx, tx, TypeRegistration{Reference: "typereg-missing", State: TypeRegistrationStateActive, Revision: 1}, "actor", "A", "close", fixedInstant, fixedInstant.Format("2006-01-02"), "req"); err == nil {
+		if err := s.svc.closeActiveTypeForTerminal(ctx, tx, terminalTypeInput{reg: TypeRegistration{Reference: "typereg-missing", State: TypeRegistrationStateActive, Revision: 1}, actor: "actor", office: "A", reason: "close", now: fixedInstant, today: fixedInstant.Format("2006-01-02"), requestID: "req"}); err == nil {
 			t.Fatal("active type without start unexpectedly closed")
 		}
-		if err := s.svc.closeActiveTypeForTerminal(ctx, tx, TypeRegistration{Reference: "typereg-missing", State: TypeRegistrationStatePending, Revision: 1, EffectiveStart: fixedInstant.Format("2006-01-02")}, "actor", "A", "close", fixedInstant, fixedInstant.Format("2006-01-02"), "req"); err == nil {
+		if err := s.svc.closeActiveTypeForTerminal(ctx, tx, terminalTypeInput{reg: TypeRegistration{Reference: "typereg-missing", State: TypeRegistrationStatePending, Revision: 1, EffectiveStart: fixedInstant.Format("2006-01-02")}, actor: "actor", office: "A", reason: "close", now: fixedInstant, today: fixedInstant.Format("2006-01-02"), requestID: "req"}); err == nil {
 			t.Fatal("pending type unexpectedly closed")
 		}
-		if err := s.svc.closeActiveTypeForTerminal(ctx, tx, TypeRegistration{Reference: "typereg-missing", State: TypeRegistrationStateActive, Revision: 1, EffectiveStart: fixedInstant.Format("2006-01-02")}, "actor", "A", "close", fixedInstant, fixedInstant.Format("2006-01-02"), "req"); err == nil {
+		if err := s.svc.closeActiveTypeForTerminal(ctx, tx, terminalTypeInput{reg: TypeRegistration{Reference: "typereg-missing", State: TypeRegistrationStateActive, Revision: 1, EffectiveStart: fixedInstant.Format("2006-01-02")}, actor: "actor", office: "A", reason: "close", now: fixedInstant, today: fixedInstant.Format("2006-01-02"), requestID: "req"}); err == nil {
 			t.Fatal("missing active type unexpectedly closed")
 		}
-		if err := s.svc.cancelTerminalApplication(ctx, tx, Application{Reference: "app-missing", Revision: 1, State: StateDraft, Office: "A"}, "actor", "A", "cancel", fixedInstant, "req"); err == nil {
+		if err := s.svc.cancelTerminalApplication(ctx, tx, terminalApplicationInput{app: Application{Reference: "app-missing", Revision: 1, State: StateDraft, Office: "A"}, actor: "actor", office: "A", reason: "cancel", now: fixedInstant, requestID: "req"}); err == nil {
 			t.Fatal("missing application unexpectedly cancelled")
 		}
 		if err := s.svc.archivePartyIdentityForTerminal(ctx, tx, "party-missing", "actor", "A", "reason", "req"); err != nil {
@@ -570,16 +570,16 @@ func TestR9cTerminalServiceAndRollbackEdges(t *testing.T) {
 			t.Fatal("canceled terminal type load unexpectedly succeeded")
 		}
 		if err := s.svc.cancelPendingTypeStatusRequestsForType(canceledCtx, tx,
-			TypeRegistration{Reference: "typereg"}, "actor", "A", "reason", fixedInstant, "req"); err == nil {
+			terminalTypeInput{reg: TypeRegistration{Reference: "typereg"}, actor: "actor", office: "A", reason: "reason", now: fixedInstant, requestID: "req"}); err == nil {
 			t.Fatal("canceled pending type status query unexpectedly succeeded")
 		}
-		if err := s.svc.cancelPendingApplicationsForTerminal(canceledCtx, tx, "party",
-			"actor", "A", "reason", fixedInstant, "req"); err == nil {
+		if err := s.svc.cancelPendingApplicationsForTerminal(canceledCtx, tx, terminalApplicationsInput{partyRef: "party",
+			actor: "actor", office: "A", reason: "reason", now: fixedInstant, requestID: "req"}); err == nil {
 			t.Fatal("canceled pending application query unexpectedly succeeded")
 		}
 		if err := (&Service{}).cancelTerminalApplication(canceledCtx, tx,
-			Application{Reference: "app", Revision: 1, State: StateDraft, Office: "A"},
-			"actor", "A", "reason", fixedInstant, "req"); err == nil {
+			terminalApplicationInput{app: Application{Reference: "app", Revision: 1, State: StateDraft, Office: "A"},
+				actor: "actor", office: "A", reason: "reason", now: fixedInstant, requestID: "req"}); err == nil {
 			t.Fatal("canceled application update unexpectedly succeeded")
 		}
 		return nil
