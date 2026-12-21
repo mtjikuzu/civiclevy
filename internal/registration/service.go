@@ -2787,6 +2787,11 @@ func (s *Service) requestTaxTypesCore(ctx context.Context, tx pgx.Tx, actor auth
 	if !locked {
 		return TypeRegistrationBatch{}, refuse(partyInfo.Reference, partyInfo.Office, domain.ErrNotFound)
 	}
+	if err := Reserve(ctx, tx, Reservation{
+		Taxpayer: taxpayer.Reference, HolderKind: ReservationHolderTypeEdit, HolderID: requestID,
+	}, now); err != nil {
+		return TypeRegistrationBatch{}, refuse(partyInfo.Reference, partyInfo.Office, reserveConflict(err))
+	}
 	if taxpayer.Status != "active" {
 		return TypeRegistrationBatch{}, refuse(partyInfo.Reference, partyInfo.Office,
 			domain.NewError(domain.CodeConflict, "taxpayer is not active"))

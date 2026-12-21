@@ -639,6 +639,9 @@ func (s *Service) executeSuspensionTx(ctx context.Context, tx pgx.Tx, actor auth
 	}); err != nil {
 		return SuspensionCase{}, err
 	}
+	if err := releaseReservationByHolder(ctx, tx, c.Reference); err != nil {
+		return SuspensionCase{}, err
+	}
 	c.State = SuspensionCaseStateExecuted
 	c.Revision++
 	c.FinalChecker = string(actor.ID)
@@ -765,6 +768,9 @@ func (s *Service) applySuspensionCaseClosureTx(ctx context.Context, tx pgx.Tx, a
 	if err := s.writeHistory(ctx, tx, data.reg.Reference, data.reg.Revision, historyAction,
 		actor.ID, data.partyInfo.Office, data.reg.State, data.reg.State, []string{fieldSuspensionCase},
 		reason, taxTypeRegistrationPurpose, channelStaff, requestID); err != nil {
+		return SuspensionCase{}, err
+	}
+	if err := releaseReservationByHolder(ctx, tx, c.Reference); err != nil {
 		return SuspensionCase{}, err
 	}
 	c.State = toState
