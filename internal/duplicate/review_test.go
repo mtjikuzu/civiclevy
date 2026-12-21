@@ -11,6 +11,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
 func checker(office auth.Office, id string) auth.Principal {
@@ -94,6 +95,14 @@ func TestScreenNameRuleCandidatesReasonsAndPersistence(t *testing.T) {
 		t.Fatalf("two-edit persisted candidates = %d, want 1 advisory", got)
 	}
 
+	assertScreenEquality(t, svc)
+	assertScreenShortNames(t, svc, st)
+	assertScreenBadCases(t, svc)
+	assertScreenTxPersists(t, svc, st)
+}
+
+func assertScreenEquality(t *testing.T, svc *Service) {
+	t.Helper()
 	equal, err := svc.Screen(t.Context(), screeningCommand("application-equal", 1,
 		individualSubject("000000004", "KATHERINE, JOHNSON!")))
 	if err != nil {
@@ -106,7 +115,10 @@ func TestScreenNameRuleCandidatesReasonsAndPersistence(t *testing.T) {
 	if strings.Join(equal.Candidates[0].Corroboration, ",") != "birth_date,locality" {
 		t.Fatalf("equality corroboration = %v", equal.Candidates[0].Corroboration)
 	}
+}
 
+func assertScreenShortNames(t *testing.T, svc *Service, st *store.Store) {
+	t.Helper()
 	short, err := svc.Reserve(t.Context(), reservationCommand("application-short", 1,
 		individualSubject("000000005", "Ada")))
 	if err != nil {
@@ -129,7 +141,10 @@ func TestScreenNameRuleCandidatesReasonsAndPersistence(t *testing.T) {
 		shortEqual.Candidates[0].Criterion != CriterionNameEqual {
 		t.Fatalf("short equal screening = %+v", shortEqual)
 	}
+}
 
+func assertScreenBadCases(t *testing.T, svc *Service) {
+	t.Helper()
 	badCases := []struct {
 		name string
 		cmd  ScreeningCommand
@@ -145,7 +160,10 @@ func TestScreenNameRuleCandidatesReasonsAndPersistence(t *testing.T) {
 			t.Fatalf("%s: Screen error = %v, want %v", tc.name, err, tc.want)
 		}
 	}
+}
 
+func assertScreenTxPersists(t *testing.T, svc *Service, st *store.Store) {
+	t.Helper()
 	if err := withTx(t, st, func(ctx context.Context, tx pgx.Tx) error {
 		txScreening, err := svc.ScreenTx(ctx, tx, screeningCommand("application-tx-screen", 1,
 			individualSubject("000000009", "Katharine Johnson")))
@@ -299,6 +317,12 @@ func TestIndependentResolutionsStillBlockApproval(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Screen error = %v", err)
 	}
+	assertIndependentScreenCriteria(t, screen, first.Reference, second.Reference)
+	assertIndependentResolution(t, svc, st, first.Reference, second.Reference)
+}
+
+func assertIndependentScreenCriteria(t *testing.T, screen Screening, firstRef, secondRef string) {
+	t.Helper()
 	if len(screen.Candidates) != 2 || screen.NewCandidates != 2 {
 		t.Fatalf("screening = %+v, want two candidates", screen)
 	}
@@ -306,10 +330,13 @@ func TestIndependentResolutionsStillBlockApproval(t *testing.T) {
 	for _, candidate := range screen.Candidates {
 		criteria[candidate.CandidateReference] = candidate.Criterion
 	}
-	if criteria[first.Reference] != CriterionNameEqual || criteria[second.Reference] != CriterionNameSimilar {
+	if criteria[firstRef] != CriterionNameEqual || criteria[secondRef] != CriterionNameSimilar {
 		t.Fatalf("candidate criteria = %+v", criteria)
 	}
+}
 
+func assertIndependentResolution(t *testing.T, svc *Service, st *store.Store, firstRef, secondRef string) {
+	t.Helper()
 	before, err := svc.CheckApproval(t.Context(), approvalCommand("application-review", 1,
 		individualSubject("000000013", "Katherine Johnson")))
 	if err != nil {
@@ -318,26 +345,36 @@ func TestIndependentResolutionsStillBlockApproval(t *testing.T) {
 	if before.Allowed || !before.Held || before.Open != 2 || before.NewCandidates != 0 {
 		t.Fatalf("approval before resolution = %+v, want held with two open", before)
 	}
+	assertIndependentValidation(t, svc, st, firstRef)
+	assertIndependentFirstResolve(t, svc, st, firstRef, secondRef)
+	assertIndependentRefusals(t, svc, st, firstRef)
+	assertIndependentSecondResolve(t, svc, st, secondRef)
+}
 
+func assertIndependentValidation(t *testing.T, svc *Service, st *store.Store, firstRef string) {
+	t.Helper()
 	validationCases := []ResolveCommand{
-		{Application: " ", Revision: 1, CandidateReference: first.Reference, Resolution: ResolutionDistinct, Reason: "ok"},
-		{Application: "application-review", Revision: 0, CandidateReference: first.Reference, Resolution: ResolutionDistinct, Reason: "ok"},
+		{Application: " ", Revision: 1, CandidateReference: firstRef, Resolution: ResolutionDistinct, Reason: "ok"},
+		{Application: "application-review", Revision: 0, CandidateReference: firstRef, Resolution: ResolutionDistinct, Reason: "ok"},
 		{Application: "application-review", Revision: 1, CandidateReference: " ", Resolution: ResolutionDistinct, Reason: "ok"},
-		{Application: "application-review", Revision: 1, CandidateReference: first.Reference, Resolution: "maybe", Reason: "ok"},
-		{Application: "application-review", Revision: 1, CandidateReference: first.Reference, Resolution: ResolutionDistinct, Reason: "   "},
-		{Application: "application-review", Revision: 1, CandidateReference: first.Reference, Resolution: ResolutionConfirmed, Reason: ""},
+		{Application: "application-review", Revision: 1, CandidateReference: firstRef, Resolution: "maybe", Reason: "ok"},
+		{Application: "application-review", Revision: 1, CandidateReference: firstRef, Resolution: ResolutionDistinct, Reason: "   "},
+		{Application: "application-review", Revision: 1, CandidateReference: firstRef, Resolution: ResolutionConfirmed, Reason: ""},
 	}
 	for _, cmd := range validationCases {
 		if _, err := svc.Resolve(t.Context(), cmd); !errors.Is(err, domain.ErrInvalid) {
 			t.Fatalf("Resolve validation command %+v error = %v, want ErrInvalid", cmd, err)
 		}
 	}
-	if fresh := freshCandidate(t, st, "application-review", 1, first.Reference); fresh.Resolution != ResolutionOpen {
+	if fresh := freshCandidate(t, st, "application-review", 1, firstRef); fresh.Resolution != ResolutionOpen {
 		t.Fatalf("candidate changed by invalid resolution: %+v", fresh)
 	}
+}
 
+func assertIndependentFirstResolve(t *testing.T, svc *Service, st *store.Store, firstRef, secondRef string) {
+	t.Helper()
 	resolved, err := svc.Resolve(t.Context(), ResolveCommand{
-		Application: "application-review", Revision: 1, CandidateReference: first.Reference,
+		Application: "application-review", Revision: 1, CandidateReference: firstRef,
 		Resolution: ResolutionDistinct, Reason: "verified different person", Actor: checker("A", "principal-checker-a"),
 		RequestID: "req-resolve-first",
 	})
@@ -349,12 +386,12 @@ func TestIndependentResolutionsStillBlockApproval(t *testing.T) {
 		!resolved.ResolvedAt.Equal(fixedInstant) {
 		t.Fatalf("resolved candidate = %+v", resolved)
 	}
-	freshFirst := freshCandidate(t, st, "application-review", 1, first.Reference)
+	freshFirst := freshCandidate(t, st, "application-review", 1, firstRef)
 	if freshFirst.Resolution != ResolutionDistinct || freshFirst.Reviewer != "principal-checker-a" ||
 		freshFirst.ResolutionReason != "verified different person" || freshFirst.ResolvedAt == nil {
 		t.Fatalf("fresh resolved first candidate = %+v", freshFirst)
 	}
-	freshSecond := freshCandidate(t, st, "application-review", 1, second.Reference)
+	freshSecond := freshCandidate(t, st, "application-review", 1, secondRef)
 	if freshSecond.Resolution != ResolutionOpen || freshSecond.Reviewer != "" {
 		t.Fatalf("second candidate changed by first resolution: %+v", freshSecond)
 	}
@@ -362,9 +399,12 @@ func TestIndependentResolutionsStillBlockApproval(t *testing.T) {
 		`SELECT count(*) FROM history_record WHERE target = 'application-review' AND target_revision = 1 AND action = 'review_candidate_resolved' AND actor = 'principal-checker-a' AND office = 'A' AND previous_state = 'open' AND next_state = 'distinct' AND reason = 'verified different person' AND channel = 'staff' AND correlation_reference = 'req-resolve-first'`); got != 1 {
 		t.Fatalf("resolution history rows = %d, want 1", got)
 	}
+}
 
+func assertIndependentRefusals(t *testing.T, svc *Service, st *store.Store, firstRef string) {
+	t.Helper()
 	if _, err := svc.Resolve(t.Context(), ResolveCommand{
-		Application: "application-review", Revision: 1, CandidateReference: first.Reference,
+		Application: "application-review", Revision: 1, CandidateReference: firstRef,
 		Resolution: ResolutionDistinct, Reason: "again", Actor: checker("A", "principal-checker-a"), RequestID: "req-resolve-again",
 	}); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("Resolve already resolved error = %v, want ErrConflict", err)
@@ -383,7 +423,6 @@ func TestIndependentResolutionsStillBlockApproval(t *testing.T) {
 		`SELECT count(*) FROM audit_record WHERE action = 'refusal' AND request_id = 'req-resolve-missing' AND reason = 'not_found'`); got != 1 {
 		t.Fatalf("missing candidate refusal audit rows = %d, want 1", got)
 	}
-
 	afterOne, err := svc.CheckApproval(t.Context(), approvalCommand("application-review", 1,
 		individualSubject("000000013", "Katherine Johnson")))
 	if err != nil {
@@ -392,9 +431,12 @@ func TestIndependentResolutionsStillBlockApproval(t *testing.T) {
 	if afterOne.Allowed || !afterOne.Held || afterOne.Open != 1 {
 		t.Fatalf("approval after one dismissal = %+v, want still held by open candidate", afterOne)
 	}
+}
 
+func assertIndependentSecondResolve(t *testing.T, svc *Service, st *store.Store, secondRef string) {
+	t.Helper()
 	if _, err := svc.Resolve(t.Context(), ResolveCommand{
-		Application: "application-review", Revision: 1, CandidateReference: second.Reference,
+		Application: "application-review", Revision: 1, CandidateReference: secondRef,
 		Resolution: ResolutionDistinct, Reason: "different locality evidence", Actor: checker("A", "principal-checker-a"),
 		RequestID: "req-resolve-second",
 	}); err != nil {
@@ -588,6 +630,13 @@ func TestCorrectionInvalidatesClearancesAndApprovalFindsNewCandidates(t *testing
 		t.Fatalf("Reserve existing error = %v", err)
 	}
 	subject := individualSubject("000000002", "Katharine Johnson")
+	ref := assertCorrectionRev1Cleared(t, svc, st, subject)
+	assertCorrectionRev2(t, svc, st, subject, ref)
+	assertCorrectionNewTarget(t, svc, st)
+}
+
+func assertCorrectionRev1Cleared(t *testing.T, svc *Service, st *store.Store, subject Subject) string {
+	t.Helper()
 	screen, err := svc.Screen(t.Context(), screeningCommand("application-review", 1, subject))
 	if err != nil {
 		t.Fatalf("Screen rev1 error = %v", err)
@@ -610,7 +659,11 @@ func TestCorrectionInvalidatesClearancesAndApprovalFindsNewCandidates(t *testing
 	if !allowedRev1.Allowed {
 		t.Fatalf("rev1 approval = %+v, want allowed", allowedRev1)
 	}
+	return ref
+}
 
+func assertCorrectionRev2(t *testing.T, svc *Service, st *store.Store, subject Subject, ref string) {
+	t.Helper()
 	blockedRev2, err := svc.CheckApproval(t.Context(), approvalCommand("application-review", 2, subject))
 	if err != nil {
 		t.Fatalf("CheckApproval rev2 error = %v", err)
@@ -638,7 +691,10 @@ func TestCorrectionInvalidatesClearancesAndApprovalFindsNewCandidates(t *testing
 	if !allowedRev2.Allowed || allowedRev2.NewCandidates != 0 {
 		t.Fatalf("rev2 approval after resolution = %+v, want allowed", allowedRev2)
 	}
+}
 
+func assertCorrectionNewTarget(t *testing.T, svc *Service, st *store.Store) {
+	t.Helper()
 	targetSubject := individualSubject("000000010", "New Person")
 	empty, err := svc.Screen(t.Context(), screeningCommand("application-target", 1, targetSubject))
 	if err != nil {

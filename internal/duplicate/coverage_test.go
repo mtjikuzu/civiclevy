@@ -158,7 +158,7 @@ func TestStoreHelpersOpenAndClosedPaths(t *testing.T) {
 	if err != nil || moved {
 		t.Fatalf("updateState wrong state = %v/%v, want false nil", moved, err)
 	}
-	if resolved, err := resolveCandidateUpdate(t.Context(), st, "app", 1, "ref", ResolutionDistinct, "p", "r", fixedInstant); err != nil || resolved {
+	if resolved, err := resolveCandidateUpdate(t.Context(), st, candidateResolution{application: "app", revision: 1, reference: "ref", resolution: ResolutionDistinct, reviewer: "p", reason: "r", now: fixedInstant}); err != nil || resolved {
 		t.Fatalf("resolveCandidateUpdate missing = %v/%v, want false nil", resolved, err)
 	}
 	if _, found, err := loadBlockingByPartyKey(t.Context(), st, key, "party-missing"); err != nil || found {
@@ -167,6 +167,12 @@ func TestStoreHelpersOpenAndClosedPaths(t *testing.T) {
 	if list, err := listCandidates(t.Context(), st, "application-none", 1); err != nil || len(list) != 0 {
 		t.Fatalf("listCandidates missing = %+v/%v", list, err)
 	}
+	assertStoreHelperTransaction(t, st)
+	assertStoreHelperClosedErrors(t, st, key)
+}
+
+func assertStoreHelperTransaction(t *testing.T, st *store.Store) {
+	t.Helper()
 	if err := withTx(t, st, func(ctx context.Context, tx pgx.Tx) error {
 		if _, found, err := loadCandidateForUpdate(ctx, tx, "app", 1, "ref"); err != nil || found {
 			t.Fatalf("loadCandidateForUpdate missing = %v/%v", found, err)
@@ -178,7 +184,10 @@ func TestStoreHelpersOpenAndClosedPaths(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("helper transaction error = %v", err)
 	}
+}
 
+func assertStoreHelperClosedErrors(t *testing.T, st *store.Store, key Key) {
+	t.Helper()
 	st.Close()
 	if _, _, err := loadPendingByApplication(t.Context(), st, "x", false); err == nil {
 		t.Fatal("loadPending closed = nil, want error")
@@ -210,7 +219,7 @@ func TestStoreHelpersOpenAndClosedPaths(t *testing.T) {
 	if _, err := listCandidates(t.Context(), st, "a", 1); err == nil {
 		t.Fatal("listCandidates closed = nil, want error")
 	}
-	if _, err := resolveCandidateUpdate(t.Context(), st, "a", 1, "r", ResolutionDistinct, "p", "reason", fixedInstant); err == nil {
+	if _, err := resolveCandidateUpdate(t.Context(), st, candidateResolution{application: "a", revision: 1, reference: "r", resolution: ResolutionDistinct, reviewer: "p", reason: "reason", now: fixedInstant}); err == nil {
 		t.Fatal("resolveCandidateUpdate closed = nil, want error")
 	}
 }

@@ -378,13 +378,23 @@ func loadCandidateForUpdate(ctx context.Context, tx pgx.Tx, application string, 
 	return c, true, nil
 }
 
-func resolveCandidateUpdate(ctx context.Context, db store.DBTX, application string, revision int, reference, resolution, reviewer, reason string, now time.Time) (bool, error) {
+type candidateResolution struct {
+	application string
+	revision    int
+	reference   string
+	resolution  string
+	reviewer    string
+	reason      string
+	now         time.Time
+}
+
+func resolveCandidateUpdate(ctx context.Context, db store.DBTX, p candidateResolution) (bool, error) {
 	tag, err := db.Exec(ctx,
 		`UPDATE review_candidate
 		 SET resolution = $4, reviewer = $5, resolution_reason = $6, resolved_at = $7
 		 WHERE application = $1 AND revision = $2 AND candidate_reference = $3
 		   AND resolution = 'open'`,
-		application, revision, reference, resolution, reviewer, reason, now,
+		p.application, p.revision, p.reference, p.resolution, p.reviewer, p.reason, p.now,
 	)
 	if err != nil {
 		return false, fmt.Errorf("resolve review candidate: %w", err)

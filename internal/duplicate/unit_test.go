@@ -124,6 +124,15 @@ func TestNameRuleNormalisationAndThresholds(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}
+	assertNameNormalisation(t)
+	cases := nameRuleCases(pack)
+	for _, tc := range cases {
+		assertNameRuleCase(t, tc)
+	}
+}
+
+func assertNameNormalisation(t *testing.T) {
+	t.Helper()
 	if got := NormalizeName("  Example,  HOLDINGS--Ltd! "); got != "example holdings ltd" {
 		t.Fatalf("NormalizeName punctuation = %q", got)
 	}
@@ -133,18 +142,47 @@ func TestNameRuleNormalisationAndThresholds(t *testing.T) {
 	if got := NormalizeName("---"); got != "" {
 		t.Fatalf("NormalizeName punctuation only = %q", got)
 	}
-	cases := []struct {
-		name          string
-		pack          *countrypack.Pack
-		left          Names
-		right         Names
-		wantCriterion string
-		wantMatched   bool
-		wantReason    string
-		wantBand      string
-		wantScoreMin  int
-		wantScoreMax  int
-	}{
+}
+
+type nameRuleCase struct {
+	name          string
+	pack          *countrypack.Pack
+	left          Names
+	right         Names
+	wantCriterion string
+	wantMatched   bool
+	wantReason    string
+	wantBand      string
+	wantScoreMin  int
+	wantScoreMax  int
+}
+
+func assertNameRuleCase(t *testing.T, tc nameRuleCase) {
+	t.Helper()
+	result := ScoreNames(tc.pack, tc.left, tc.right)
+	if result.Matched != tc.wantMatched {
+		t.Fatalf("%s: matched = %v, want %v (criterion %q reason %q score %d)", tc.name, result.Matched, tc.wantMatched, result.Criterion, result.Reason, result.Score)
+	}
+	if result.Criterion != tc.wantCriterion {
+		t.Fatalf("%s: criterion = %q, want %q", tc.name, result.Criterion, tc.wantCriterion)
+	}
+	if tc.wantReason != "" && result.Reason != tc.wantReason {
+		t.Fatalf("%s: reason = %q, want %q", tc.name, result.Reason, tc.wantReason)
+	}
+	if tc.wantBand != "" && result.Band != tc.wantBand {
+		t.Fatalf("%s: band = %q, want %q (score %d)", tc.name, result.Band, tc.wantBand, result.Score)
+	}
+	if result.Score < tc.wantScoreMin || result.Score > tc.wantScoreMax {
+		t.Fatalf("%s: score = %d, want %d..%d", tc.name, result.Score, tc.wantScoreMin, tc.wantScoreMax)
+	}
+	criterion, reason, matched := CompareNames(tc.pack, tc.left, tc.right)
+	if criterion != result.Criterion || reason != result.Reason || matched != result.Matched {
+		t.Fatalf("%s: CompareNames = %q/%q/%v, want %+v", tc.name, criterion, reason, matched, result)
+	}
+}
+
+func nameRuleCases(pack *countrypack.Pack) []nameRuleCase {
+	return []nameRuleCase{
 		{
 			name: "equal after punctuation and case fold", pack: pack,
 			left: Names{OfficialName: "Example, Holdings Ltd!"}, right: Names{OfficialName: " example holdings ltd "},
@@ -228,28 +266,6 @@ func TestNameRuleNormalisationAndThresholds(t *testing.T) {
 			left: Names{OfficialName: "Helena"}, right: Names{OfficialName: "Helina"},
 			wantMatched: false, wantBand: MatchBandBelowAdvisory,
 		},
-	}
-	for _, tc := range cases {
-		result := ScoreNames(tc.pack, tc.left, tc.right)
-		if result.Matched != tc.wantMatched {
-			t.Fatalf("%s: matched = %v, want %v (criterion %q reason %q score %d)", tc.name, result.Matched, tc.wantMatched, result.Criterion, result.Reason, result.Score)
-		}
-		if result.Criterion != tc.wantCriterion {
-			t.Fatalf("%s: criterion = %q, want %q", tc.name, result.Criterion, tc.wantCriterion)
-		}
-		if tc.wantReason != "" && result.Reason != tc.wantReason {
-			t.Fatalf("%s: reason = %q, want %q", tc.name, result.Reason, tc.wantReason)
-		}
-		if tc.wantBand != "" && result.Band != tc.wantBand {
-			t.Fatalf("%s: band = %q, want %q (score %d)", tc.name, result.Band, tc.wantBand, result.Score)
-		}
-		if result.Score < tc.wantScoreMin || result.Score > tc.wantScoreMax {
-			t.Fatalf("%s: score = %d, want %d..%d", tc.name, result.Score, tc.wantScoreMin, tc.wantScoreMax)
-		}
-		criterion, reason, matched := CompareNames(tc.pack, tc.left, tc.right)
-		if criterion != result.Criterion || reason != result.Reason || matched != result.Matched {
-			t.Fatalf("%s: CompareNames = %q/%q/%v, want %+v", tc.name, criterion, reason, matched, result)
-		}
 	}
 }
 
