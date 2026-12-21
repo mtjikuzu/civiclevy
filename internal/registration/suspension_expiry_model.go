@@ -38,7 +38,7 @@ const (
 // date calculation and day-level comparison in this package goes through these
 // UTC day helpers so timezone ambiguity is confined to one place.
 func suspensionToday(now time.Time) string {
-	return now.UTC().Format("2006-01-02")
+	return now.UTC().Format(isoDateLayout)
 }
 
 func addSuspensionDays(day string, days int) (string, error) {
@@ -46,7 +46,7 @@ func addSuspensionDays(day string, days int) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return parsed.AddDate(0, 0, days).Format("2006-01-02"), nil
+	return parsed.AddDate(0, 0, days).Format(isoDateLayout), nil
 }
 
 func addSuspensionMonths(day string, months int) (string, error) {
@@ -54,7 +54,7 @@ func addSuspensionMonths(day string, months int) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return parsed.AddDate(0, months, 0).Format("2006-01-02"), nil
+	return parsed.AddDate(0, months, 0).Format(isoDateLayout), nil
 }
 
 func compareSuspensionDays(left, right string) (int, error) {
@@ -86,38 +86,38 @@ func validateSuspensionDurationForReason(reason countrypack.SuspensionReason, st
 		return
 	}
 	if endDay == "" {
-		issues.add("/end_date", reasonMissing, "end date is required")
+		issues.add(suspensionEndDatePointer, reasonMissing, "end date is required")
 		return
 	}
 	if !validDay(endDay) {
-		issues.add("/end_date", reasonInvalidFormat, detailInvalidDate)
+		issues.add(suspensionEndDatePointer, reasonInvalidFormat, detailInvalidDate)
 		return
 	}
 	cmp, err := compareSuspensionDays(endDay, startDay)
 	if err != nil || cmp <= 0 {
-		issues.add("/end_date", SuspensionValidationEndDateNotAfterStart, "end date must be after start date")
+		issues.add(suspensionEndDatePointer, SuspensionValidationEndDateNotAfterStart, "end date must be after start date")
 		return
 	}
 	maxEnd, err := addSuspensionMonths(startDay, reason.MaxMonths)
 	if err != nil {
-		issues.add("/end_date", SuspensionValidationDurationExceeded, "end date exceeds reason maximum duration")
+		issues.add(suspensionEndDatePointer, SuspensionValidationDurationExceeded, "end date exceeds reason maximum duration")
 		return
 	}
 	cmp, err = compareSuspensionDays(endDay, maxEnd)
 	if err != nil || cmp > 0 {
-		issues.add("/end_date", SuspensionValidationDurationExceeded, "end date exceeds reason maximum duration")
+		issues.add(suspensionEndDatePointer, SuspensionValidationDurationExceeded, "end date exceeds reason maximum duration")
 	}
 }
 
 func validateSuspensionEndDateReason(pack *countrypack.Pack, reasonCode, startDay, endDay string,
 	issues *issueList) {
 	if reasonCode == "" {
-		issues.add("/reason_code", reasonMissing, "reason code is required")
+		issues.add(suspensionReasonCodePointer, reasonMissing, "reason code is required")
 		return
 	}
 	reason, ok := pack.SuspensionReason(reasonCode)
 	if !ok {
-		issues.add("/reason_code", SuspensionValidationReasonUnknown, "reason code is not configured")
+		issues.add(suspensionReasonCodePointer, SuspensionValidationReasonUnknown, suspensionReasonNotConfigured)
 		return
 	}
 	validateSuspensionDurationForReason(reason, startDay, endDay, issues)
@@ -141,21 +141,21 @@ func validateSuspensionExtension(pack *countrypack.Pack, reasonCode, startDay, c
 		startDay = ""
 	}
 	if reasonCode == "" {
-		issues.add("/reason_code", reasonMissing, "suspension has no reason code")
+		issues.add(suspensionReasonCodePointer, reasonMissing, "suspension has no reason code")
 		if newEndDay == "" {
-			issues.add("/end_date", reasonMissing, "end date is required")
+			issues.add(suspensionEndDatePointer, reasonMissing, "end date is required")
 		}
 		return
 	}
 	reason, ok := pack.SuspensionReason(reasonCode)
 	if !ok {
-		issues.add("/reason_code", SuspensionValidationReasonUnknown, "reason code is not configured")
+		issues.add(suspensionReasonCodePointer, SuspensionValidationReasonUnknown, suspensionReasonNotConfigured)
 		return
 	}
 	validateSuspensionDurationForReason(reason, startDay, newEndDay, issues)
 	if validDay(currentEndDay) && validDay(newEndDay) {
 		if cmp, err := compareSuspensionDays(newEndDay, currentEndDay); err == nil && cmp <= 0 {
-			issues.add("/end_date", SuspensionValidationExtensionNotLater,
+			issues.add(suspensionEndDatePointer, SuspensionValidationExtensionNotLater,
 				"extension end date must be after the current end date")
 		}
 	}
@@ -212,13 +212,13 @@ func parseSuspensionCaseReason(req SuspensionCaseRequest, reasonCode, endDate, s
 	if reasonCode == "" {
 		reason := parseRequiredReason(req.Reason, issues)
 		if endDate != "" {
-			issues.add("/reason_code", reasonMissing, "reason code is required for a time-bound suspension")
+			issues.add(suspensionReasonCodePointer, reasonMissing, "reason code is required for a time-bound suspension")
 		}
 		return reason
 	}
 	configured, ok := pack.SuspensionReason(reasonCode)
 	if !ok {
-		issues.add("/reason_code", SuspensionValidationReasonUnknown, "reason code is not configured")
+		issues.add(suspensionReasonCodePointer, SuspensionValidationReasonUnknown, suspensionReasonNotConfigured)
 	} else {
 		validateSuspensionDurationForReason(configured, startDay, endDate, issues)
 	}

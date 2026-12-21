@@ -97,7 +97,7 @@ func monthlyPeriodBounds(effectiveDate string) (periodStart, nextPeriodStart str
 	}
 	start := time.Date(parsed.Year(), parsed.Month(), 1, 0, 0, 0, 0, time.UTC)
 	next := start.AddDate(0, 1, 0)
-	return start.Format("2006-01-02"), next.Format("2006-01-02"), nil
+	return start.Format(isoDateLayout), next.Format(isoDateLayout), nil
 }
 
 // deregistrationCaseOpeningDay returns the calendar day the deregistration
@@ -106,10 +106,10 @@ func monthlyPeriodBounds(effectiveDate string) (periodStart, nextPeriodStart str
 func deregistrationCaseOpeningDay(statusReq TaxpayerStatusRequest, now time.Time,
 	effectiveDate string) string {
 	if !statusReq.CreatedAt.IsZero() {
-		return statusReq.CreatedAt.UTC().Format("2006-01-02")
+		return statusReq.CreatedAt.UTC().Format(isoDateLayout)
 	}
 	if !now.IsZero() {
-		return now.UTC().Format("2006-01-02")
+		return now.UTC().Format(isoDateLayout)
 	}
 	return effectiveDate
 }
@@ -209,8 +209,8 @@ func monthlyFilingReturns(reg TypeRegistration, effectiveDate, frequency string,
 		}
 		returns = append(returns, FilingReturn{
 			Obligation:  reg.Type + "-" + month.Format("2006-01"),
-			PeriodStart: periodStart.Format("2006-01-02"),
-			PeriodEnd:   periodEnd.Format("2006-01-02"),
+			PeriodStart: periodStart.Format(isoDateLayout),
+			PeriodEnd:   periodEnd.Format(isoDateLayout),
 			DueDate:     target.DueDate,
 		})
 	}

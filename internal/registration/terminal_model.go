@@ -152,7 +152,7 @@ func validateDeceasedProposalIssues(ctx context.Context, db store.DBTX, partyInf
 	eventDate string, issues *issueList,
 ) error {
 	if partyInfo.Kind != "individual" {
-		issues.add("/proposed_state", reasonNotAllowed, "deceased applies only to individuals")
+		issues.add(proposedStatePointer, reasonNotAllowed, "deceased applies only to individuals")
 	}
 	if eventDate == "" {
 		return nil
@@ -166,7 +166,7 @@ func validateDeceasedProposalIssues(ctx context.Context, db store.DBTX, partyInf
 	}
 	birth := strings.TrimSpace(*profile.BirthDate)
 	if birth != "" && eventDate < birth {
-		issues.add("/event_date", "before_birth", "event date cannot be before birth date")
+		issues.add(eventDatePointer, "before_birth", "event date cannot be before birth date")
 	}
 	return nil
 }
@@ -174,15 +174,15 @@ func validateDeceasedProposalIssues(ctx context.Context, db store.DBTX, partyInf
 func terminalEvidenceIssues(statusReq TaxpayerStatusRequest, today string) issueList {
 	issues := issueList{}
 	if strings.TrimSpace(statusReq.SupportingReference) == "" {
-		issues.add("/supporting_reference", reasonMissing, "supporting reference is required")
+		issues.add(supportingReferencePointer, reasonMissing, "supporting reference is required")
 	}
 	switch {
 	case statusReq.EventDate == "":
-		issues.add("/event_date", reasonMissing, "event date is required")
+		issues.add(eventDatePointer, reasonMissing, "event date is required")
 	case !validDay(statusReq.EventDate):
-		issues.add("/event_date", reasonInvalidFormat, detailInvalidDate)
+		issues.add(eventDatePointer, reasonInvalidFormat, detailInvalidDate)
 	case statusReq.EventDate > today:
-		issues.add("/event_date", "future_date", "event date cannot be in the future")
+		issues.add(eventDatePointer, "future_date", "event date cannot be in the future")
 	}
 	return issues
 }
@@ -190,7 +190,7 @@ func terminalEvidenceIssues(statusReq TaxpayerStatusRequest, today string) issue
 func addDeceasedPartyIssues(ctx context.Context, db store.DBTX, partyInfo partyRecord,
 	eventDate string, issues *issueList) error {
 	if partyInfo.Kind != "individual" {
-		issues.add("/proposed_state", reasonNotAllowed, "deceased applies only to individuals")
+		issues.add(proposedStatePointer, reasonNotAllowed, "deceased applies only to individuals")
 	}
 	if eventDate == "" || !validDay(eventDate) {
 		return nil
@@ -202,7 +202,7 @@ func addDeceasedPartyIssues(ctx context.Context, db store.DBTX, partyInfo partyR
 	if found && profile.BirthDate != nil {
 		birth := strings.TrimSpace(*profile.BirthDate)
 		if birth != "" && eventDate < birth {
-			issues.add("/event_date", "before_birth", "event date cannot be before birth date")
+			issues.add(eventDatePointer, "before_birth", "event date cannot be before birth date")
 		}
 	}
 	return nil

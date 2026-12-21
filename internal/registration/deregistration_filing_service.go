@@ -36,7 +36,7 @@ func (s *Service) queueDeregistrationFinalPeriodTx(ctx context.Context, tx pgx.T
 	}
 	effectiveDate := statusReq.EventDate
 	if !validDay(effectiveDate) {
-		effectiveDate = now.UTC().Format("2006-01-02")
+		effectiveDate = now.UTC().Format(isoDateLayout)
 	}
 	targets, err := s.deregistrationFinalPeriodTargets(ctx, tx, statusReq, scoped, scope, effectiveDate, now)
 	if err != nil {
@@ -216,7 +216,7 @@ func (s *Service) queueDeregistrationRestoreTx(ctx context.Context, tx pgx.Tx,
 	}
 	effectiveDate := statusReq.EventDate
 	if !validDay(effectiveDate) {
-		effectiveDate = now.UTC().Format("2006-01-02")
+		effectiveDate = now.UTC().Format(isoDateLayout)
 	}
 	registrations, err := s.deregistrationFilingRegistrations(ctx, tx, statusReq, scoped, scope)
 	if err != nil {
@@ -296,7 +296,7 @@ func (s *Service) WithdrawTaxpayerStatus(ctx context.Context, actor auth.Princip
 		return TaxpayerStatusView{}, fmt.Errorf("withdraw taxpayer status: store unavailable")
 	}
 	now := s.clock.Now().UTC()
-	today := now.Format("2006-01-02")
+	today := now.Format(isoDateLayout)
 	return s.executeTaxpayerStatusDecision(ctx, actor, requestID, func(ctx context.Context, tx pgx.Tx) (TaxpayerStatusView, error) {
 		return s.withdrawTaxpayerStatusCore(ctx, tx, actor, requestID, tin, statusReference, req, now, today)
 	})
