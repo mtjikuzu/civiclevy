@@ -205,21 +205,32 @@ func TestRetryAfterLostAcknowledgementAndRestartIsIdempotent(t *testing.T) {
 	if first.ReceiptReference != "" || first.AcknowledgedAt != nil {
 		t.Fatalf("lost acknowledgement recorded as receipt: %+v", first)
 	}
+	r12bAssertLostAcknowledgedState(t, s, first.EventReference)
+
+	restarted := restartRiskService(s)
+	mc.Set(fixedInstant.Add(60 * time.Second))
+	r12bAssertRetryProcessedOnce(t, s, restarted, first)
+	r12bAssertRetryIdempotent(t, s, restarted)
+}
+
+func r12bAssertLostAcknowledgedState(t *testing.T, s *testServer, eventRef string) {
+	t.Helper()
 	if got := scalarInt(t, s.store,
-		`SELECT count(*) FROM joint_risk_receiver_event WHERE event_reference = $1`, first.EventReference); got != 1 {
+		`SELECT count(*) FROM joint_risk_receiver_event WHERE event_reference = $1`, eventRef); got != 1 {
 		t.Fatalf("receiver events after lost ack = %d, want 1", got)
 	}
 	if got := scalarInt(t, s.store, `SELECT count(*) FROM review_delivery_receipt`); got != 0 {
 		t.Fatalf("receipt rows after lost ack = %d, want 0", got)
 	}
-	firstAttempts := readRiskAttempts(t, s, first.EventReference)
+	firstAttempts := readRiskAttempts(t, s, eventRef)
 	if len(firstAttempts) != 1 || firstAttempts[0].Outcome != riskDeliveryFailed ||
 		firstAttempts[0].Reason != "acknowledgement_lost" {
 		t.Fatalf("lost ack attempts = %+v", firstAttempts)
 	}
+}
 
-	restarted := restartRiskService(s)
-	mc.Set(fixedInstant.Add(60 * time.Second))
+func r12bAssertRetryProcessedOnce(t *testing.T, s *testServer, restarted *Service, first RiskDelivery) {
+	t.Helper()
 	result, err := restarted.ProcessDueRiskDeliveries(t.Context(), servicePrincipal, "retry-after-restart")
 	if err != nil {
 		t.Fatalf("process due risk deliveries after restart: %v", err)
@@ -257,6 +268,10 @@ func TestRetryAfterLostAcknowledgementAndRestartIsIdempotent(t *testing.T) {
 		first.EventReference, final.ReceiptReference); got != 1 {
 		t.Fatalf("receipt rows after retry = %d, want 1", got)
 	}
+}
+
+func r12bAssertRetryIdempotent(t *testing.T, s *testServer, restarted *Service) {
+	t.Helper()
 	again, err := restarted.ProcessDueRiskDeliveries(t.Context(), servicePrincipal, "retry-again")
 	if err != nil || again.Processed != 0 {
 		t.Fatalf("repeated retry = %+v/%v, want no work", again, err)
@@ -282,6 +297,16 @@ func TestRevokedAuthorityBlocksRetryUntilRestored(t *testing.T) {
 	grant.Enabled = false
 	retryDue := fixedInstant.Add(60 * time.Second)
 	mc.Set(retryDue)
+	r12bAssertRevokedRetryWithheld(t, s, eventReference, retryDue)
+
+	grant.Enabled = true
+	restoredDue := retryDue.Add(300 * time.Second)
+	mc.Set(restoredDue)
+	r12bAssertRestoredRetryAcknowledges(t, s, eventReference)
+}
+
+func r12bAssertRevokedRetryWithheld(t *testing.T, s *testServer, eventReference string, retryDue time.Time) {
+	t.Helper()
 	blocked, err := s.svc.ProcessDueRiskDeliveries(t.Context(), servicePrincipal, "revoked-retry")
 	if err != nil {
 		t.Fatalf("revoked retry: %v", err)
@@ -314,10 +339,10 @@ func TestRevokedAuthorityBlocksRetryUntilRestored(t *testing.T) {
 		`SELECT count(*) FROM history_record WHERE target = 'exchange:risk' AND action = 'exchange_dispatch' AND outcome = 'withheld' AND reason = 'disabled'`); got != 1 {
 		t.Fatalf("withheld dispatch history rows = %d, want 1", got)
 	}
+}
 
-	grant.Enabled = true
-	restoredDue := retryDue.Add(300 * time.Second)
-	mc.Set(restoredDue)
+func r12bAssertRestoredRetryAcknowledges(t *testing.T, s *testServer, eventReference string) {
+	t.Helper()
 	restored, err := s.svc.ProcessDueRiskDeliveries(t.Context(), servicePrincipal, "restored-retry")
 	if err != nil {
 		t.Fatalf("restored retry: %v", err)
@@ -355,33 +380,43 @@ func TestRiskDeliveryRecordsRetryTimesAndReceipts(t *testing.T) {
 
 	firstDue := fixedInstant.Add(60 * time.Second)
 	mc.Set(firstDue)
-	result, err := s.svc.ProcessDueRiskDeliveries(t.Context(), servicePrincipal, "retry-1")
-	if err != nil || result.Processed != 1 {
-		t.Fatalf("retry 1 = %+v/%v", result, err)
-	}
-	delivery := readRiskDelivery(t, s, eventReference)
-	assertDeliveryAttempt(t, delivery, riskDeliveryPending, 2, "")
-	assertNextRetry(t, delivery, firstDue.Add(300*time.Second))
+	r12bAssertRetryPending(t, s, eventReference, "retry-1", 2, firstDue.Add(300*time.Second))
 
 	secondDue := firstDue.Add(300 * time.Second)
 	mc.Set(secondDue)
-	result, err = s.svc.ProcessDueRiskDeliveries(t.Context(), servicePrincipal, "retry-2")
-	if err != nil || result.Processed != 1 {
-		t.Fatalf("retry 2 = %+v/%v", result, err)
-	}
-	delivery = readRiskDelivery(t, s, eventReference)
-	assertDeliveryAttempt(t, delivery, riskDeliveryPending, 3, "")
-	assertNextRetry(t, delivery, secondDue.Add(1800*time.Second))
+	r12bAssertRetryPending(t, s, eventReference, "retry-2", 3, secondDue.Add(1800*time.Second))
 
 	thirdDue := secondDue.Add(1800 * time.Second)
 	mc.Set(thirdDue.Add(-time.Second))
-	result, err = s.svc.ProcessDueRiskDeliveries(t.Context(), servicePrincipal, "retry-early")
+	r12bAssertNoEarlyRetry(t, s)
+	s.svc.riskReceiver.set("")
+	mc.Set(thirdDue)
+	r12bAssertFinalRetryAcknowledges(t, s, eventReference, thirdDue)
+}
+
+func r12bAssertRetryPending(t *testing.T, s *testServer, eventReference, requestID string,
+	wantAttempts int, wantNext time.Time) {
+	t.Helper()
+	result, err := s.svc.ProcessDueRiskDeliveries(t.Context(), servicePrincipal, requestID)
+	if err != nil || result.Processed != 1 {
+		t.Fatalf("%s = %+v/%v", requestID, result, err)
+	}
+	delivery := readRiskDelivery(t, s, eventReference)
+	assertDeliveryAttempt(t, delivery, riskDeliveryPending, wantAttempts, "")
+	assertNextRetry(t, delivery, wantNext)
+}
+
+func r12bAssertNoEarlyRetry(t *testing.T, s *testServer) {
+	t.Helper()
+	result, err := s.svc.ProcessDueRiskDeliveries(t.Context(), servicePrincipal, "retry-early")
 	if err != nil || result.Processed != 0 {
 		t.Fatalf("early retry = %+v/%v, want no work", result, err)
 	}
-	s.svc.riskReceiver.set("")
-	mc.Set(thirdDue)
-	result, err = s.svc.ProcessDueRiskDeliveries(t.Context(), servicePrincipal, "retry-3")
+}
+
+func r12bAssertFinalRetryAcknowledges(t *testing.T, s *testServer, eventReference string, thirdDue time.Time) {
+	t.Helper()
+	result, err := s.svc.ProcessDueRiskDeliveries(t.Context(), servicePrincipal, "retry-3")
 	if err != nil || result.Processed != 1 {
 		t.Fatalf("retry 3 = %+v/%v", result, err)
 	}
@@ -400,8 +435,8 @@ func TestRiskDeliveryRecordsRetryTimesAndReceipts(t *testing.T) {
 			t.Fatalf("failed attempt %d = %+v", i+1, attempts[i])
 		}
 	}
-	if attempts[1].NextRetry == nil || !attempts[1].NextRetry.Equal(firstDue.Add(300*time.Second)) ||
-		attempts[2].NextRetry == nil || !attempts[2].NextRetry.Equal(secondDue.Add(1800*time.Second)) {
+	if attempts[1].NextRetry == nil || !attempts[1].NextRetry.Equal(fixedInstant.Add(60*time.Second).Add(300*time.Second)) ||
+		attempts[2].NextRetry == nil || !attempts[2].NextRetry.Equal(fixedInstant.Add(60*time.Second).Add(300*time.Second).Add(1800*time.Second)) {
 		t.Fatalf("recorded retry times = %+v", attempts[:3])
 	}
 	if attempts[3].Outcome != riskDeliveryAcknowledged || attempts[3].ReceiptReference != final.ReceiptReference ||
