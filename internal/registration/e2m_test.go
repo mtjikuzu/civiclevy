@@ -276,7 +276,6 @@ func TestE2mCase4Review(t *testing.T) {
 
 func runE2mCase4Review(t *testing.T, failure string) {
 	t.Helper()
-	t.Parallel()
 	s := newTestServer(t)
 	approved, reference := e2mPendingAmendment(t, s, failure)
 	calls := 0
@@ -315,58 +314,62 @@ func runE2mCase4Review(t *testing.T, failure string) {
 
 func TestE2mCase5TierControl(t *testing.T) {
 	t.Parallel()
-	t.Run("tier2only_auto_applies", func(t *testing.T) {
-		t.Parallel()
-		s := newTestServer(t)
-		e2mRegistryMatch(s, true)
-		approved := approveIndividual(t, s)
-		amendment := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "3 Tier Two Only Road"))
-		rec := submitDraft(t, s, tokenOwner, amendment.Reference, 1, "")
-		assertStatus(t, rec, http.StatusOK)
-		if got := decodeApp(t, rec).State; got != StateCompleted {
-			t.Fatalf("tier 2 only state = %q, want completed", got)
-		}
-		if got := e2mEffectiveAddress(t, s, approved.Party, 2); got != "3 Tier Two Only Road" {
-			t.Fatalf("tier 2 only effective address = %q", got)
-		}
-	})
-	t.Run("higher_tier_blocks_tier2_auto_apply", func(t *testing.T) {
-		t.Parallel()
-		s := newTestServer(t)
-		e2mRegistryMatch(s, true)
-		approved := approveIndividual(t, s)
-		proposed := withAddress(individualWith("000000001", "Ada", "Lovelace"), "4 Higher Control Road")
-		proposed["given_names"] = "Grace"
-		proposed["family_name"] = "Hopper"
-		amendment := createAmendment(t, s, proposed)
-		rec := s.request(t, tokenOwner, http.MethodPost, submitPath(amendment.Reference), mustJSON(t, map[string]any{
-			"revision": 1, "step_up_proof": "step-up-proof-123",
-			"evidence_references": []string{e2mReviewEvidence},
-		}), "")
-		assertStatus(t, rec, http.StatusOK)
-		pending := decodeApp(t, rec)
-		if pending.State != StateSubmitted {
-			t.Fatalf("higher tier change set state = %q, want submitted", pending.State)
-		}
-		if pending.TierRouting == nil || pending.TierRouting.Tier != countrypack.ChangeTierHigh ||
-			pending.TierRouting.ClearanceSource != "" {
-			t.Fatalf("higher tier change set route = %+v", pending.TierRouting)
-		}
-		if got := e2mEffectiveAddress(t, s, approved.Party, 1); got != "1 Main St" {
-			t.Fatalf("tier 2 portion applied under higher control = %q", got)
-		}
-		if given, family := e2iEffectiveName(t, s, approved.Party, 1); given != "Ada" || family != "Lovelace" {
-			t.Fatalf("higher tier effective name changed early = %q %q", given, family)
-		}
-		if got := scalarInt(t, s.store,
-			`SELECT count(*) FROM amendment_tier_route WHERE application = $1 AND clearance_source <> ''`,
-			amendment.Reference); got != 0 {
-			t.Fatalf("cleared route rows under higher control = %d, want 0", got)
-		}
-		if tierTwoAutomatedMatch(*pending.TierRouting) {
-			t.Fatal("tier two automated match predicate accepted a higher-tier route")
-		}
-	})
+	t.Run("tier2only_auto_applies", runE2mTier2OnlyAutoApplies)
+	t.Run("higher_tier_blocks_tier2_auto_apply", runE2mHigherTierBlocksTier2AutoApply)
+}
+
+func runE2mTier2OnlyAutoApplies(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	e2mRegistryMatch(s, true)
+	approved := approveIndividual(t, s)
+	amendment := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "3 Tier Two Only Road"))
+	rec := submitDraft(t, s, tokenOwner, amendment.Reference, 1, "")
+	assertStatus(t, rec, http.StatusOK)
+	if got := decodeApp(t, rec).State; got != StateCompleted {
+		t.Fatalf("tier 2 only state = %q, want completed", got)
+	}
+	if got := e2mEffectiveAddress(t, s, approved.Party, 2); got != "3 Tier Two Only Road" {
+		t.Fatalf("tier 2 only effective address = %q", got)
+	}
+}
+
+func runE2mHigherTierBlocksTier2AutoApply(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	e2mRegistryMatch(s, true)
+	approved := approveIndividual(t, s)
+	proposed := withAddress(individualWith("000000001", "Ada", "Lovelace"), "4 Higher Control Road")
+	proposed["given_names"] = "Grace"
+	proposed["family_name"] = "Hopper"
+	amendment := createAmendment(t, s, proposed)
+	rec := s.request(t, tokenOwner, http.MethodPost, submitPath(amendment.Reference), mustJSON(t, map[string]any{
+		"revision": 1, "step_up_proof": "step-up-proof-123",
+		"evidence_references": []string{e2mReviewEvidence},
+	}), "")
+	assertStatus(t, rec, http.StatusOK)
+	pending := decodeApp(t, rec)
+	if pending.State != StateSubmitted {
+		t.Fatalf("higher tier change set state = %q, want submitted", pending.State)
+	}
+	if pending.TierRouting == nil || pending.TierRouting.Tier != countrypack.ChangeTierHigh ||
+		pending.TierRouting.ClearanceSource != "" {
+		t.Fatalf("higher tier change set route = %+v", pending.TierRouting)
+	}
+	if got := e2mEffectiveAddress(t, s, approved.Party, 1); got != "1 Main St" {
+		t.Fatalf("tier 2 portion applied under higher control = %q", got)
+	}
+	if given, family := e2iEffectiveName(t, s, approved.Party, 1); given != "Ada" || family != "Lovelace" {
+		t.Fatalf("higher tier effective name changed early = %q %q", given, family)
+	}
+	if got := scalarInt(t, s.store,
+		`SELECT count(*) FROM amendment_tier_route WHERE application = $1 AND clearance_source <> ''`,
+		amendment.Reference); got != 0 {
+		t.Fatalf("cleared route rows under higher control = %d, want 0", got)
+	}
+	if tierTwoAutomatedMatch(*pending.TierRouting) {
+		t.Fatal("tier two automated match predicate accepted a higher-tier route")
+	}
 }
 
 func TestE2mCase6Duplicates(t *testing.T) {
