@@ -229,6 +229,30 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/register/statistics:
+    parameters: []
+    get:
+      operationId: get_api_v1_register_statistics
+      tags: [Taxpayer]
+      summary: Export anonymous register statistics
+      description: Returns register-wide status counts and TADAT POA 1 diagnostics. Tax types may overlap. Quarantine is separate from the verified register.
+      x-access-policy:
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Any authenticated principal can read register-wide anonymous aggregates.
+      responses:
+        '200':
+          description: Anonymous register report
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RegisterStatistics' }
+              examples:
+                example: { $ref: '#/components/examples/RegisterStatisticsExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/pack:
     parameters: []
     get:
@@ -5252,6 +5276,42 @@ components:
           type: array
           items: { type: string }
         requiresExpiry: { type: boolean }
+    RegisterStatistics:
+      type: object
+      additionalProperties: false
+      required: [status, quarantined, by_segment, by_activity, by_tax_type, by_residence, tadat_poa_1]
+      properties:
+        status: { $ref: '#/components/schemas/StatusCounts' }
+        quarantined: { type: integer, minimum: 0 }
+        by_segment: { $ref: '#/components/schemas/StatusBreakdown' }
+        by_activity: { $ref: '#/components/schemas/StatusBreakdown' }
+        by_tax_type: { $ref: '#/components/schemas/StatusBreakdown' }
+        by_residence: { $ref: '#/components/schemas/StatusBreakdown' }
+        tadat_poa_1:
+          type: object
+          additionalProperties: false
+          required: [active_share, duplicates_cleared, duplicates_confirmed, duplicates_open, third_party_matched]
+          properties:
+            active_share: { $ref: '#/components/schemas/RegisterRate' }
+            duplicates_cleared: { $ref: '#/components/schemas/RegisterRate' }
+            duplicates_confirmed: { type: integer, minimum: 0 }
+            duplicates_open: { type: integer, minimum: 0 }
+            third_party_matched: { $ref: '#/components/schemas/RegisterRate' }
+    StatusCounts:
+      type: object
+      description: Counts keyed by taxpayer status. Missing statuses have zero records.
+      additionalProperties: { type: integer, minimum: 0 }
+    StatusBreakdown:
+      type: object
+      additionalProperties: { $ref: '#/components/schemas/StatusCounts' }
+    RegisterRate:
+      type: object
+      additionalProperties: false
+      required: [count, total, percent]
+      properties:
+        count: { type: integer, minimum: 0 }
+        total: { type: integer, minimum: 0 }
+        percent: { type: [number, 'null'], minimum: 0, maximum: 100, description: Null for an empty denominator. }
     PublicChoices:
       type: object
       required: [name, edition, validFrom, validUntil, defaultLanguage, languages, partyKinds, residenceStatuses, legalForms, sectors, documentKinds, taxTypes]
@@ -7142,6 +7202,20 @@ components:
             field: tin
             reason: malformed_tin
             detail: does not match the configured TIN format and checksum
+    RegisterStatisticsExample:
+      value:
+        status: { active: 8, dormant: 1, deregistered: 1 }
+        quarantined: 2
+        by_segment: { small: { active: 8, dormant: 1, deregistered: 1 } }
+        by_activity: { '4690': { active: 8, dormant: 1, deregistered: 1 } }
+        by_tax_type: { income_tax: { active: 8, dormant: 1, deregistered: 1 } }
+        by_residence: { resident: { active: 8, dormant: 1, deregistered: 1 } }
+        tadat_poa_1:
+          active_share: { count: 8, total: 10, percent: 80 }
+          duplicates_cleared: { count: 3, total: 4, percent: 75 }
+          duplicates_confirmed: 1
+          duplicates_open: 0
+          third_party_matched: { count: 9, total: 10, percent: 90 }
     PublicChoicesExample:
       value:
         name: Republic of Example
