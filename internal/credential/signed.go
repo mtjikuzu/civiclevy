@@ -21,18 +21,20 @@ import (
 // Document is the W3C Verifiable Credential 2.0 payload carried in
 // the JOSE payload of a signed registry credential.
 type Document struct {
-	Context           []string `json:"@context"`
-	ID                string   `json:"id"`
-	Type              []string `json:"type"`
-	Issuer            string   `json:"issuer"`
-	ValidFrom         string   `json:"validFrom"`
-	CredentialSubject Subject  `json:"credentialSubject"`
+	CredentialStatus  *StatusEntry `json:"credentialStatus,omitempty"`
+	Context           []string     `json:"@context"`
+	ID                string       `json:"id"`
+	Type              []string     `json:"type"`
+	Issuer            string       `json:"issuer"`
+	ValidFrom         string       `json:"validFrom"`
+	CredentialSubject Subject      `json:"credentialSubject"`
 }
 
 // Subject identifies the taxpayer and registration the credential
 // asserts. EffectiveDate is inside the signed payload so changing it fails
 // offline verification.
 type Subject struct {
+	Reason                string `json:"reason,omitempty"`
 	ID                    string `json:"id"`
 	TIN                   string `json:"tin"`
 	TaxType               string `json:"tax_type,omitempty"`
@@ -44,6 +46,8 @@ type Subject struct {
 // IssueInput describes one credential issuance. IssuanceKey selects the stable
 // serial and makes repeated deliveries converge.
 type IssueInput struct {
+	StatusIndex           *int64
+	Reason                string
 	IssuanceKey           string
 	Kind                  string
 	Taxpayer              string
@@ -65,16 +69,19 @@ type SignedCredential struct {
 // Signer signs registry credentials with Ed25519 JOSE using pack-configured
 // issuer, contexts, credential types, serial prefixes and local keys.
 type Signer struct {
-	issuer     string
-	contexts   []string
-	regTypes   []string
-	taxTypes   []string
-	regPrefix  string
-	taxPrefix  string
-	keyID      string
-	privateKey ed25519.PrivateKey
-	publicKey  ed25519.PublicKey
-	marshal    func(any) ([]byte, error)
+	statusURL    string
+	noticeTypes  []string
+	noticePrefix string
+	issuer       string
+	contexts     []string
+	regTypes     []string
+	taxTypes     []string
+	regPrefix    string
+	taxPrefix    string
+	keyID        string
+	privateKey   ed25519.PrivateKey
+	publicKey    ed25519.PublicKey
+	marshal      func(any) ([]byte, error)
 }
 
 // NewSigner builds a signer from the validated country pack credential policy.
@@ -103,6 +110,7 @@ func NewSigner(pack *countrypack.Pack) (*Signer, error) {
 		return nil, fmt.Errorf("credential signer: public key does not match signing seed")
 	}
 	return &Signer{
+		statusURL: policy.StatusListURL, noticeTypes: append([]string(nil), policy.NoticeTypes...), noticePrefix: policy.NoticeSerialPrefix,
 		issuer: policy.Issuer, contexts: append([]string(nil), policy.Contexts...),
 		regTypes:  append([]string(nil), policy.RegistrationTypes...),
 		taxTypes:  append([]string(nil), policy.TaxTypeTypes...),
@@ -138,8 +146,11 @@ func (s *Signer) KeyID() string {
 
 func (s *Signer) serialFor(kind, issuanceKey string) string {
 	prefix := s.regPrefix
-	if kind == KindTaxType {
+	switch kind {
+	case KindTaxType:
 		prefix = s.taxPrefix
+	case KindNotice:
+		prefix = s.noticePrefix
 	}
 	sum := sha256.Sum256([]byte("credential|" + kind + "|" + issuanceKey))
 	return prefix + "-" + strings.ToUpper(hex.EncodeToString(sum[:8]))
@@ -160,7 +171,7 @@ func (s *Signer) validateInput(input IssueInput) (IssueInput, error) {
 		input.RegistrationReference == "" || input.EffectiveDate == "" || input.IssuedAt.IsZero() {
 		return IssueInput{}, fmt.Errorf("credential issuance: required field missing")
 	}
-	if input.Kind != KindRegistration && input.Kind != KindTaxType {
+	if input.Kind != KindRegistration && input.Kind != KindTaxType && input.Kind != KindNotice {
 		return IssueInput{}, fmt.Errorf("credential issuance: unsupported kind %q", input.Kind)
 	}
 	if input.Kind == KindTaxType && input.TaxType == "" {
@@ -181,8 +192,11 @@ func (s *Signer) Sign(input IssueInput) (SignedCredential, error) {
 	}
 	serial := s.serialFor(normalized.Kind, normalized.IssuanceKey)
 	types := s.regTypes
-	if normalized.Kind == KindTaxType {
+	switch normalized.Kind {
+	case KindTaxType:
 		types = s.taxTypes
+	case KindNotice:
+		types = s.noticeTypes
 	}
 	document := Document{
 		Context:   append([]string(nil), s.contexts...),
@@ -199,26 +213,37 @@ func (s *Signer) Sign(input IssueInput) (SignedCredential, error) {
 			Status:                StatusValid,
 		},
 	}
+	if normalized.Kind == KindNotice {
+		document.CredentialSubject.Status = "deregistered"
+		document.CredentialSubject.Reason = normalized.Reason
+	}
+	if normalized.StatusIndex != nil {
+		document.CredentialStatus = s.entry(*normalized.StatusIndex)
+	}
+	compact, err := s.signDocument(document)
+	if err != nil {
+		return SignedCredential{}, err
+	}
+	return SignedCredential{Serial: serial, Compact: compact, Document: document}, nil
+}
+
+func (s *Signer) signDocument(document any) (string, error) {
 	headerJSON, err := s.marshal(struct {
 		Alg string `json:"alg"`
 		Typ string `json:"typ"`
 		Kid string `json:"kid"`
 	}{Alg: "EdDSA", Typ: "vc+jwt", Kid: s.keyID})
 	if err != nil {
-		return SignedCredential{}, fmt.Errorf("credential issuance: encode header: %w", err)
+		return "", fmt.Errorf("credential issuance: encode header: %w", err)
 	}
 	payloadJSON, err := s.marshal(document)
 	if err != nil {
-		return SignedCredential{}, fmt.Errorf("credential issuance: encode payload: %w", err)
+		return "", fmt.Errorf("credential issuance: encode payload: %w", err)
 	}
 	signingInput := base64.RawURLEncoding.EncodeToString(headerJSON) + "." +
 		base64.RawURLEncoding.EncodeToString(payloadJSON)
 	signature := ed25519.Sign(s.privateKey, []byte(signingInput))
-	return SignedCredential{
-		Serial:   serial,
-		Compact:  signingInput + "." + base64.RawURLEncoding.EncodeToString(signature),
-		Document: document,
-	}, nil
+	return signingInput + "." + base64.RawURLEncoding.EncodeToString(signature), nil
 }
 
 // VerifyCredential verifies a compact JOSE credential offline with pub and
@@ -361,16 +386,20 @@ func IssueSigned(ctx context.Context, db store.DBTX, req SignedIssueRequest, now
 		return SignedRecord{}, fmt.Errorf("issue signed credential: key id missing")
 	}
 	reference := signedReference(req.Signed.Serial)
+	var index *string
+	if entry := req.Signed.Document.CredentialStatus; entry != nil {
+		index = &entry.StatusListIndex
+	}
 	record, err := scanSignedRecord(db.QueryRow(ctx,
 		`INSERT INTO issued_credential
 		 (reference, taxpayer, tax_type, kind, serial, status, issued_at, created_at, updated_at,
-		  issuance_key, registration_reference, effective_date, key_id, credential)
-		 VALUES ($1, $2, $3, $4, $5, 'valid', $6, $7, $7, $8, $9, $10::date, $11, $12)
+		  issuance_key, registration_reference, effective_date, key_id, credential, status_index)
+		 VALUES ($1, $2, $3, $4, $5, 'valid', $6, $7, $7, $8, $9, $10::date, $11, $12, $13::text::bigint)
 		 ON CONFLICT DO NOTHING
 		 RETURNING `+signedCredentialColumns,
 		reference, req.Taxpayer, req.TaxType, req.Kind, req.Signed.Serial,
 		req.IssuedAt.UTC(), now.UTC(), req.IssuanceKey, req.RegistrationReference,
-		req.EffectiveDate, req.KeyID, req.Signed.Compact,
+		req.EffectiveDate, req.KeyID, req.Signed.Compact, index,
 	))
 	if err == nil {
 		return record, nil
@@ -412,4 +441,31 @@ func ListSignedByTaxpayer(ctx context.Context, db store.DBTX, taxpayer string) (
 		return nil, fmt.Errorf("iterate signed credentials: %w", err)
 	}
 	return out, nil
+}
+
+// SupersedeTx retires the current signed certificates and returns the claims
+// to reissue in the same transaction. Reinstatement targets one account.
+func SupersedeTx(ctx context.Context, tx pgx.Tx, taxpayer, registration, date string, now time.Time) ([]IssueInput, error) {
+	rows, err := tx.Query(ctx, `UPDATE issued_credential c
+        SET status = 'invalid', invalidated_at = $4, updated_at = $4,
+            invalidation_effective_date = $3::date
+        FROM taxpayer t
+        WHERE c.taxpayer = $1 AND t.reference = c.taxpayer
+          AND c.kind IN ('registration', 'tax_type') AND c.status = 'valid' AND c.credential <> ''
+          AND ($2 = '' OR (c.kind = 'tax_type' AND c.registration_reference = $2))
+        RETURNING c.kind, c.taxpayer, t.tin, c.tax_type, c.registration_reference,
+                  to_char(c.effective_date, 'YYYY-MM-DD')`, taxpayer, registration, date, now.UTC())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var inputs []IssueInput
+	for rows.Next() {
+		var in IssueInput
+		if err := rows.Scan(&in.Kind, &in.Taxpayer, &in.TIN, &in.TaxType, &in.RegistrationReference, &in.EffectiveDate); err != nil {
+			return nil, err
+		}
+		inputs = append(inputs, in)
+	}
+	return inputs, rows.Err()
 }

@@ -22,6 +22,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clearance"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/credential"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/duplicate"
 	"github.com/mtjikuzu/civiclevy/internal/migration"
@@ -115,10 +116,15 @@ func runWithListener(ctx context.Context, getenv func(string) string, stdout io.
 // routes and starts the background schedulers that depend on them.
 func wireStoreServices(ctx context.Context, st *store.Store, pack *countrypack.Pack, c clock.RealClock,
 	getenv func(string) string, logger *slog.Logger) ([]server.Option, error) {
+	signer, err := credential.NewSigner(pack)
+	if err != nil {
+		return nil, err
+	}
 	writer := audit.NewWriter(c)
 	svc := party.NewService(st, pack, writer, c)
 	migrationSvc := migration.NewService(st, pack, writer, c)
 	opts := []server.Option{
+		server.WithStatusList(signer.StatusHandler(st, c)),
 		server.WithRoute("/api/v1/parties/", party.NewHandler(svc)),
 		server.WithRoute("/api/v1/migrations/", migration.NewHandler(migrationSvc)),
 	}

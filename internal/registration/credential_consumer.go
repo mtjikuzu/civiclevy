@@ -15,8 +15,8 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
-// CredentialConsumer signs and stores one W3C Verifiable Credential 2.0 for
-// each completed registration or activated tax type delivered from the outbox.
+// CredentialConsumer signs registration credentials, replacements and
+// formal notices from committed registry events.
 // Deliveries are deduplicated by the durable receiver and by the issuance key.
 type CredentialConsumer struct {
 	store    *store.Store
@@ -39,7 +39,7 @@ func NewCredentialConsumer(st *store.Store, c clock.Clock, signer *credential.Si
 	return consumer
 }
 
-// Receive validates one completion or activation event and applies it at most
+// Receive validates one credential event and applies it at most
 // once for the credentials destination.
 func (c *CredentialConsumer) Receive(ctx context.Context, destination string, event outbox.Event) error {
 	if c == nil || c.receiver == nil {
@@ -60,6 +60,10 @@ func credentialEventAction(event outbox.Event) (string, string, error) {
 	switch action {
 	case ActionCompleted:
 		kind = credential.KindRegistration
+	case outbox.ActionDeregistrationNotice:
+		kind = credential.KindNotice
+	case outbox.ActionCertificateReplacement:
+		kind = outbox.ActionCertificateReplacement
 	case ActionTypeRegistrationActivated:
 		kind = credential.KindTaxType
 	default:
@@ -89,6 +93,12 @@ func (c *CredentialConsumer) apply(ctx context.Context, tx pgx.Tx, _ string, eve
 	if c.signer == nil {
 		return fmt.Errorf("credential consumer: signer unavailable")
 	}
+	switch kind {
+	case outbox.ActionCertificateReplacement:
+		return c.replace(ctx, tx, event)
+	case credential.KindNotice:
+		return c.notice(ctx, tx, event)
+	}
 	source, ok, err := loadCredentialSource(ctx, tx, kind, target)
 	if err != nil {
 		return err
@@ -96,7 +106,11 @@ func (c *CredentialConsumer) apply(ctx context.Context, tx pgx.Tx, _ string, eve
 	if !ok {
 		return nil
 	}
-	input := credential.IssueInput{
+	status, _, _, err := loadTaxpayerStatusState(ctx, tx, source.taxpayer, true)
+	if err != nil || isTerminalTaxpayerStatus(status) {
+		return err
+	}
+	return c.issue(ctx, tx, credential.IssueInput{
 		IssuanceKey:           kind + ":" + event.ID,
 		Kind:                  kind,
 		Taxpayer:              source.taxpayer,
@@ -105,7 +119,15 @@ func (c *CredentialConsumer) apply(ctx context.Context, tx pgx.Tx, _ string, eve
 		RegistrationReference: target,
 		EffectiveDate:         source.effectiveDate,
 		IssuedAt:              event.Time.UTC(),
+	})
+}
+
+func (c *CredentialConsumer) issue(ctx context.Context, tx pgx.Tx, input credential.IssueInput) error {
+	var index int64
+	if err := tx.QueryRow(ctx, `SELECT nextval('credential_status_index')`).Scan(&index); err != nil {
+		return err
 	}
+	input.StatusIndex = &index
 	signed, err := c.signer.Sign(input)
 	if err != nil {
 		return err
@@ -164,20 +186,83 @@ func loadRegistrationCredentialSource(ctx context.Context, tx pgx.Tx, applicatio
 
 func loadTaxTypeCredentialSource(ctx context.Context, tx pgx.Tx, registration string) (credentialSource, bool, error) {
 	var source credentialSource
+	var state string
 	err := tx.QueryRow(ctx,
-		`SELECT r.taxpayer, r.type, COALESCE(to_char(r.effective_start, 'YYYY-MM-DD'), ''), t.tin
+		`SELECT r.state, r.taxpayer, r.type, COALESCE(to_char(r.effective_start, 'YYYY-MM-DD'), ''), t.tin
 		 FROM type_registration r
 		 JOIN taxpayer t ON t.reference = r.taxpayer
-		 WHERE r.reference = $1`, registration,
-	).Scan(&source.taxpayer, &source.taxType, &source.effectiveDate, &source.tin)
+		 WHERE r.reference = $1 FOR UPDATE OF r`, registration,
+	).Scan(&state, &source.taxpayer, &source.taxType, &source.effectiveDate, &source.tin)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return credentialSource{}, false, fmt.Errorf("credential consumer: type registration %q not found", registration)
 	}
 	if err != nil {
 		return credentialSource{}, false, fmt.Errorf("credential consumer: load type registration: %w", err)
 	}
+	if state == TypeRegistrationStateClosed {
+		return credentialSource{}, false, nil
+	}
 	if strings.TrimSpace(source.effectiveDate) == "" || strings.TrimSpace(source.tin) == "" {
 		return credentialSource{}, false, fmt.Errorf("credential consumer: type registration %q incomplete", registration)
 	}
 	return source, true, nil
+}
+
+func (c *CredentialConsumer) notice(ctx context.Context, tx pgx.Tx, event outbox.Event) error {
+	data := event.Data
+	// Resolve the subject from the case, including notices queued before
+	// status lists were enabled. Never use the delivery recipient as the subject.
+	var taxpayer, tin string
+	err := tx.QueryRow(ctx, `SELECT t.reference,t.tin FROM taxpayer t
+ WHERE t.reference = (
+  SELECT taxpayer FROM taxpayer_status_request WHERE reference=$1 AND $2=''
+  UNION ALL
+  SELECT r.taxpayer FROM type_registration_status_request q
+  JOIN type_registration r ON r.reference=q.registration
+  WHERE q.reference=$1 AND q.registration=$2
+ )`, data.CaseReference, data.RegistrationReference).Scan(&taxpayer, &tin)
+	if err != nil {
+		return err
+	}
+	return c.issue(ctx, tx, credential.IssueInput{
+		IssuanceKey: credential.KindNotice + ":" + event.ID, Kind: credential.KindNotice,
+		Taxpayer: taxpayer, TIN: tin, TaxType: data.TaxType, RegistrationReference: data.CaseReference,
+		Reason: data.Reason, EffectiveDate: data.EffectiveDate, IssuedAt: event.Time.UTC(),
+	})
+}
+
+func (c *CredentialConsumer) replace(ctx context.Context, tx pgx.Tx, event outbox.Event) error {
+	data := event.Data
+	taxpayer := data.TaxpayerReference
+	registration := data.RegistrationReference
+	if registration != "" {
+		source, ok, err := loadTaxTypeCredentialSource(ctx, tx, registration)
+		if err != nil || !ok {
+			return err
+		}
+		taxpayer = source.taxpayer
+	}
+	status, _, _, err := loadTaxpayerStatusState(ctx, tx, taxpayer, true)
+	if err != nil || isTerminalTaxpayerStatus(status) {
+		return err
+	}
+	date := data.EffectiveDate
+	if date == "" {
+		date = event.Time.UTC().Format("2006-01-02")
+	}
+	inputs, err := credential.SupersedeTx(ctx, tx, taxpayer, registration, date, c.clock.Now())
+	if err != nil {
+		return err
+	}
+	for _, input := range inputs {
+		input.IssuanceKey = event.ID + ":" + input.RegistrationReference
+		input.IssuedAt = event.Time.UTC()
+		if registration != "" {
+			input.EffectiveDate = date
+		}
+		if err := c.issue(ctx, tx, input); err != nil {
+			return err
+		}
+	}
+	return nil
 }

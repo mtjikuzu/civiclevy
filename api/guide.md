@@ -17,6 +17,13 @@ behind one authentication middleware, one request-id middleware and one panic
 recoverer. The public `/healthz` and `/readyz` probes are operational endpoints,
 not business operations, and are deliberately excluded from the API reference.
 
+The public issuer resource at `/credentials/status` returns a signed Bitstring
+Status List 1.0 as `application/vc+jwt`. Fetch the shared list without a principal
+or serial. Verify the list signature and issuer before reading the bit at the
+certificate's signed `credentialStatus.statusListIndex`. A set bit means revoked.
+An unavailable list leaves current status unknown. The endpoint exposes no
+taxpayer records.
+
 For local evaluation, synthetic authentication can be enabled:
 
 ```sh
