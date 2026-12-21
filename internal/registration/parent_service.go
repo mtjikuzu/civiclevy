@@ -811,10 +811,12 @@ func (s *Service) applyParentStatusRow(ctx context.Context, tx pgx.Tx, dec paren
 	reason string, retentionYears int, retentionUntil string, now time.Time) (bool, error) {
 	d := dec.data
 	if isTerminalTaxpayerStatus(dec.statusReq.ProposedState) {
-		return archiveTaxpayerTerminalRowWithRetention(ctx, tx, d.taxpayer.Reference, dec.state,
-			dec.statusReq.ProposedState, dec.statusReq.EventDate, reason,
-			dec.statusReq.SupportingReference, dec.statusReq.Reference,
-			retentionYears, retentionUntil, now)
+		return archiveTaxpayerTerminalRowWithRetention(ctx, tx, taxpayerTerminalArchiveInput{
+			reference: d.taxpayer.Reference, fromStatus: dec.state, toStatus: dec.statusReq.ProposedState,
+			eventDate: dec.statusReq.EventDate, reason: reason, evidence: dec.statusReq.SupportingReference,
+			requestRef: dec.statusReq.Reference, retentionYears: retentionYears,
+			retentionUntil: retentionUntil, now: now,
+		})
 	}
 	return updateTaxpayerStatusRow(ctx, tx, d.taxpayer.Reference, dec.state, dec.statusReq.ProposedState)
 }
