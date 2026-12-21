@@ -384,8 +384,9 @@ func (s *Service) clearTierTwoAutomatedMatch(ctx context.Context, tx pgx.Tx, app
 		return route, refuse(app.Reference, app.Office,
 			domain.NewError(domain.CodeConflict, "tier 2 automated match cannot clear a higher-tier change set"))
 	}
-	cleared, err := markTierRouteCleared(ctx, tx, app, ClearanceSourceAutomatedMatch,
-		string(automatedMatchActor), "", nil, now)
+	cleared, err := markTierRouteCleared(ctx, tx, tierRouteClearInput{
+		app: app, source: ClearanceSourceAutomatedMatch, actor: string(automatedMatchActor), now: now,
+	})
 	if err != nil {
 		return route, err
 	}
@@ -410,8 +411,10 @@ func (s *Service) clearTierTwoIndependentReview(ctx context.Context, tx pgx.Tx, 
 			Detail: missingReviewEvidenceDetail,
 		}}))
 	}
-	cleared, err := markTierRouteCleared(ctx, tx, app, ClearanceSourceIndependentReview,
-		completion.reviewer, completion.reviewer, completion.reviewEvidence, now)
+	cleared, err := markTierRouteCleared(ctx, tx, tierRouteClearInput{
+		app: app, source: ClearanceSourceIndependentReview, actor: completion.reviewer,
+		reviewer: completion.reviewer, evidence: completion.reviewEvidence, now: now,
+	})
 	if err != nil {
 		return route, err
 	}
