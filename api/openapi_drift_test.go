@@ -57,81 +57,109 @@ func assertRoutesMatchInventory(t *testing.T, ops map[string]specOperation, env 
 	if len(inventory) == 0 {
 		t.Fatal("running router exposed no business routes")
 	}
-	inventoryByKey := make(map[string]map[string]any)
-	for _, route := range inventory {
-		key := route.Method + " " + normalizePath(route.Path)
-		if _, exists := inventoryByKey[key]; exists {
-			t.Fatalf("running router exposed duplicate operation %s", key)
-		}
-		item := ops[key]
-		if item.OpID == "" {
-			t.Fatalf("exposed operation %s (%s) is not documented", key, route.Path)
-		}
-		inventoryByKey[key] = map[string]any{"route": route, "path": route.Path}
-	}
-	if len(inventoryByKey) != len(ops) {
-		var missing []string
-		for key, item := range ops {
-			if _, ok := inventoryByKey[key]; !ok {
-				missing = append(missing, item.Method+" "+item.Path)
-			}
-		}
-		sort.Strings(missing)
-		t.Fatalf("documented operations not exposed by router: %v", missing)
-	}
+	index := indexInventory(t, ops, inventory)
+	assertInventoryComplete(t, ops, index)
 	opIDs := make(map[string]bool)
 	for key, item := range ops {
-		entry := inventoryByKey[key]
-		route := entry["route"].(httproute.Route)
-		inventoryPath := entry["path"].(string)
-		// Route path parameter count must match the documented template even
-		// though parameter names are normalized for matching.
-		if len(pathParams(inventoryPath)) != len(pathParams(item.Path)) {
-			t.Fatalf("%s parameter count differs: inventory %q vs doc %q", key, inventoryPath, item.Path)
-		}
-		if item.OpID == "" {
-			t.Fatalf("%s has empty operationId", key)
-		}
-		if opIDs[item.OpID] {
-			t.Fatalf("duplicate operationId %q", item.OpID)
-		}
-		opIDs[item.OpID] = true
-		if tags, ok := item.Op["tags"]; !ok || len(asSlice(t, tags)) == 0 {
-			t.Fatalf("%s has no tags", key)
-		}
-		if strings.TrimSpace(asString(t, item.Op["summary"])) == "" {
-			t.Fatalf("%s has no summary", key)
-		}
-		if strings.TrimSpace(asString(t, item.Op["description"])) == "" {
-			t.Fatalf("%s has no description", key)
-		}
-		policy, ok := item.Op["x-access-policy"]
-		if !ok {
-			t.Fatalf("%s has no x-access-policy", key)
-		}
-		policyMap := asMap(t, policy)
-		access := route.Access
-		docRoles := stringList(t, policyMap["roles"])
-		if !sameStrings(docRoles, access.Roles) {
-			t.Errorf("%s documented roles %v, enforced roles %v", key, docRoles, access.Roles)
-		}
-		compareField := func(docKey, want string) {
-			got := asString(t, policyMap[docKey])
-			if got != want {
-				t.Errorf("%s documented %s %q, enforced %q", key, docKey, got, want)
-			}
-		}
-		compareField("ownership", access.Ownership)
-		compareField("office", access.Office)
-		compareField("description", access.Description)
-		if got := asBool(t, policyMap["separation_of_duties"]); got != access.SeparationOfDuty {
-			t.Errorf("%s documented separation_of_duties %v, enforced %v", key, got, access.SeparationOfDuty)
-		}
-		if got := asBool(t, policyMap["requires_principal"]); got != access.RequiresPrincipal {
-			t.Errorf("%s documented requires_principal %v, enforced %v", key, got, access.RequiresPrincipal)
-		}
+		assertOperationIdentity(t, key, item, index[key], opIDs)
+		assertOperationMetadata(t, key, item)
+		assertAccessPolicy(t, key, item, index[key].route)
 		assertPathParams(t, item)
 		assertResponsesDocumented(t, item)
+	}
+}
+
+type inventoryEntry struct {
+	route httproute.Route
+	path  string
+}
+
+func indexInventory(t *testing.T, ops map[string]specOperation, inventory []httproute.Route) map[string]inventoryEntry {
+	t.Helper()
+	byKey := make(map[string]inventoryEntry)
+	for _, route := range inventory {
+		key := route.Method + " " + normalizePath(route.Path)
+		if _, exists := byKey[key]; exists {
+			t.Fatalf("running router exposed duplicate operation %s", key)
+		}
+		if ops[key].OpID == "" {
+			t.Fatalf("exposed operation %s (%s) is not documented", key, route.Path)
+		}
+		byKey[key] = inventoryEntry{route: route, path: route.Path}
+	}
+	return byKey
+}
+
+func assertInventoryComplete(t *testing.T, ops map[string]specOperation, byKey map[string]inventoryEntry) {
+	t.Helper()
+	if len(byKey) == len(ops) {
+		return
+	}
+	var missing []string
+	for key, item := range ops {
+		if _, ok := byKey[key]; !ok {
+			missing = append(missing, item.Method+" "+item.Path)
+		}
+	}
+	sort.Strings(missing)
+	t.Fatalf("documented operations not exposed by router: %v", missing)
+}
+
+func assertOperationIdentity(t *testing.T, key string, item specOperation, entry inventoryEntry, opIDs map[string]bool) {
+	t.Helper()
+	// Route path parameter count must match the documented template even
+	// though parameter names are normalized for matching.
+	if len(pathParams(entry.route.Path)) != len(pathParams(item.Path)) {
+		t.Fatalf("%s parameter count differs: inventory %q vs doc %q", key, entry.route.Path, item.Path)
+	}
+	if item.OpID == "" {
+		t.Fatalf("%s has empty operationId", key)
+	}
+	if opIDs[item.OpID] {
+		t.Fatalf("duplicate operationId %q", item.OpID)
+	}
+	opIDs[item.OpID] = true
+}
+
+func assertOperationMetadata(t *testing.T, key string, item specOperation) {
+	t.Helper()
+	if tags, ok := item.Op["tags"]; !ok || len(asSlice(t, tags)) == 0 {
+		t.Fatalf("%s has no tags", key)
+	}
+	if strings.TrimSpace(asString(t, item.Op["summary"])) == "" {
+		t.Fatalf("%s has no summary", key)
+	}
+	if strings.TrimSpace(asString(t, item.Op["description"])) == "" {
+		t.Fatalf("%s has no description", key)
+	}
+}
+
+func assertAccessPolicy(t *testing.T, key string, item specOperation, route httproute.Route) {
+	t.Helper()
+	policy, ok := item.Op["x-access-policy"]
+	if !ok {
+		t.Fatalf("%s has no x-access-policy", key)
+	}
+	policyMap := asMap(t, policy)
+	access := route.Access
+	docRoles := stringList(t, policyMap["roles"])
+	if !sameStrings(docRoles, access.Roles) {
+		t.Errorf("%s documented roles %v, enforced roles %v", key, docRoles, access.Roles)
+	}
+	compareField := func(docKey, want string) {
+		got := asString(t, policyMap[docKey])
+		if got != want {
+			t.Errorf("%s documented %s %q, enforced %q", key, docKey, got, want)
+		}
+	}
+	compareField("ownership", access.Ownership)
+	compareField("office", access.Office)
+	compareField("description", access.Description)
+	if got := asBool(t, policyMap["separation_of_duties"]); got != access.SeparationOfDuty {
+		t.Errorf("%s documented separation_of_duties %v, enforced %v", key, got, access.SeparationOfDuty)
+	}
+	if got := asBool(t, policyMap["requires_principal"]); got != access.RequiresPrincipal {
+		t.Errorf("%s documented requires_principal %v, enforced %v", key, got, access.RequiresPrincipal)
 	}
 }
 
@@ -164,6 +192,16 @@ var allowedStatusCodes = map[string]bool{
 
 func assertResponsesDocumented(t *testing.T, item specOperation) {
 	t.Helper()
+	statuses := documentedStatuses(t, item)
+	assertCommonErrorStatuses(t, item, statuses)
+	expectedSuccess := expectedSuccessStatus(item)
+	assertSuccessStatus(t, item, statuses, expectedSuccess)
+	assertRequestBodyStatuses(t, item, statuses)
+	assertUnavailableStatus(t, item, statuses)
+}
+
+func documentedStatuses(t *testing.T, item specOperation) map[string]bool {
+	t.Helper()
 	responses := asMap(t, item.Op["responses"])
 	statuses := make(map[string]bool)
 	for code := range responses {
@@ -173,15 +211,27 @@ func assertResponsesDocumented(t *testing.T, item specOperation) {
 		}
 		statuses[code] = true
 	}
+	return statuses
+}
+
+func assertCommonErrorStatuses(t *testing.T, item specOperation, statuses map[string]bool) {
+	t.Helper()
 	for _, required := range []string{"401", "403", "500"} {
 		if !statuses[required] {
 			t.Errorf("%s is missing common error status %s", item.OpID, required)
 		}
 	}
-	expectedSuccess := "200"
+}
+
+func expectedSuccessStatus(item specOperation) string {
 	if item.Method == "POST" && item.Path == "/api/v1/parties/drafts" {
-		expectedSuccess = "201"
+		return "201"
 	}
+	return "200"
+}
+
+func assertSuccessStatus(t *testing.T, item specOperation, statuses map[string]bool, expectedSuccess string) {
+	t.Helper()
 	if !statuses[expectedSuccess] {
 		t.Errorf("%s is missing success status %s", item.OpID, expectedSuccess)
 	}
@@ -192,6 +242,10 @@ func assertResponsesDocumented(t *testing.T, item specOperation) {
 	if statuses[otherSuccess] {
 		t.Errorf("%s documents both 200 and 201", item.OpID)
 	}
+}
+
+func assertRequestBodyStatuses(t *testing.T, item specOperation, statuses map[string]bool) {
+	t.Helper()
 	_, hasBody := item.Op["requestBody"]
 	if hasBody {
 		for _, required := range []string{"400", "409", "413", "422"} {
@@ -199,13 +253,17 @@ func assertResponsesDocumented(t *testing.T, item specOperation) {
 				t.Errorf("%s with request body is missing status %s", item.OpID, required)
 			}
 		}
-	} else {
-		for _, forbidden := range []string{"400", "409", "413"} {
-			if statuses[forbidden] {
-				t.Errorf("%s without request body documents status %s", item.OpID, forbidden)
-			}
+		return
+	}
+	for _, forbidden := range []string{"400", "409", "413"} {
+		if statuses[forbidden] {
+			t.Errorf("%s without request body documents status %s", item.OpID, forbidden)
 		}
 	}
+}
+
+func assertUnavailableStatus(t *testing.T, item specOperation, statuses map[string]bool) {
+	t.Helper()
 	if statuses["503"] && item.OpID != "post_api_v1_registrations_light" {
 		t.Errorf("%s documents 503 but cannot produce unavailable", item.OpID)
 	}

@@ -254,7 +254,10 @@ func (s *Service) reserveInTx(ctx context.Context, tx pgx.Tx, cmd ReservationCom
 	if !inserted {
 		return Reservation{}, ErrDuplicateIdentity
 	}
-	if err := s.writeReservationHistory(ctx, tx, cmd.Actor, cmd.RequestID, rec, HistoryActionReserved, "", StatePending, reservationKeyFields()); err != nil {
+	if err := s.writeReservationHistory(ctx, tx, reservationHistoryParams{
+		actor: cmd.Actor, requestID: cmd.RequestID, rec: rec,
+		action: HistoryActionReserved, previous: "", next: StatePending, changed: reservationKeyFields(),
+	}); err != nil {
 		return Reservation{}, err
 	}
 	return rec, nil
@@ -311,7 +314,10 @@ func (s *Service) updateExistingReservation(ctx context.Context, tx pgx.Tx, cmd 
 		return Reservation{}, err
 	}
 	changed := append(reservationKeyFields(), reservationChangedFields(existing, updated)...)
-	if err := s.writeReservationHistory(ctx, tx, cmd.Actor, cmd.RequestID, updated, HistoryActionExchanged, StatePending, StatePending, changed); err != nil {
+	if err := s.writeReservationHistory(ctx, tx, reservationHistoryParams{
+		actor: cmd.Actor, requestID: cmd.RequestID, rec: updated,
+		action: HistoryActionExchanged, previous: StatePending, next: StatePending, changed: changed,
+	}); err != nil {
 		return Reservation{}, err
 	}
 	return updated, nil
@@ -325,7 +331,10 @@ func (s *Service) updateSameKeyReservation(ctx context.Context, tx pgx.Tx, cmd R
 	if err := updateReservationSameKey(ctx, tx, updated); err != nil {
 		return Reservation{}, err
 	}
-	if err := s.writeReservationHistory(ctx, tx, cmd.Actor, cmd.RequestID, updated, HistoryActionReserved, StatePending, StatePending, changed); err != nil {
+	if err := s.writeReservationHistory(ctx, tx, reservationHistoryParams{
+		actor: cmd.Actor, requestID: cmd.RequestID, rec: updated,
+		action: HistoryActionReserved, previous: StatePending, next: StatePending, changed: changed,
+	}); err != nil {
 		return Reservation{}, err
 	}
 	return updated, nil
@@ -360,20 +369,30 @@ func reservationChangedFields(old, updated Reservation) []string {
 	return changed
 }
 
-func (s *Service) writeReservationHistory(ctx context.Context, tx pgx.Tx, actor domain.PrincipalID, requestID string, rec Reservation, action, previous, next string, changed []string) error {
+type reservationHistoryParams struct {
+	actor     domain.PrincipalID
+	requestID string
+	rec       Reservation
+	action    string
+	previous  string
+	next      string
+	changed   []string
+}
+
+func (s *Service) writeReservationHistory(ctx context.Context, tx pgx.Tx, p reservationHistoryParams) error {
 	return s.history(ctx, tx, audit.HistoryRecord{
-		Target:               rec.Reference,
-		TargetRevision:       rec.Revision,
-		Action:               action,
-		Actor:                actor,
-		Office:               rec.Office,
+		Target:               p.rec.Reference,
+		TargetRevision:       p.rec.Revision,
+		Action:               p.action,
+		Actor:                p.actor,
+		Office:               p.rec.Office,
 		Outcome:              outcomeSuccess,
-		PreviousState:        previous,
-		NextState:            next,
-		ChangedFields:        changed,
+		PreviousState:        p.previous,
+		NextState:            p.next,
+		ChangedFields:        p.changed,
 		Purpose:              purposeDuplicate,
 		Channel:              channelService,
-		CorrelationReference: requestID,
+		CorrelationReference: p.requestID,
 	})
 }
 
@@ -719,8 +738,10 @@ func (s *Service) resolveCoreInTx(ctx context.Context, tx pgx.Tx, cmd ResolveCom
 		return Candidate{}, domain.ErrConflict
 	}
 	now := s.clock.Now().UTC()
-	resolved, err := resolveCandidateUpdate(ctx, tx, cmd.Application, cmd.Revision,
-		cmd.CandidateReference, cmd.Resolution, string(cmd.Actor.ID), cmd.Reason, now)
+	resolved, err := resolveCandidateUpdate(ctx, tx, candidateResolution{
+		application: cmd.Application, revision: cmd.Revision, reference: cmd.CandidateReference,
+		resolution: cmd.Resolution, reviewer: string(cmd.Actor.ID), reason: cmd.Reason, now: now,
+	})
 	if err != nil {
 		return Candidate{}, err
 	}

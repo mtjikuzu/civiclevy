@@ -117,7 +117,20 @@ func TestTimelinePaginationOrderingAndFilters(t *testing.T) {
 	base := timelineBaseTime()
 	s := newTimelineStore(t)
 	svc := NewTimelineService(s, NewWriter(clock.NewFixedClock(base)), clock.NewFixedClock(base))
+	writeTimelinePageFixtures(t, s, base)
+	assertTimelinePaging(t, svc, s, base)
+	assertTimelineFilters(t, svc)
+	assertTimelineEmptyFilters(t, svc, base)
+}
 
+func writeTimelinePageFixtures(t *testing.T, s *store.Store, base time.Time) {
+	t.Helper()
+	writeTimelinePageFirst(t, s, base)
+	writeTimelinePageSecond(t, s, base)
+}
+
+func writeTimelinePageFirst(t *testing.T, s *store.Store, base time.Time) {
+	t.Helper()
 	// Deliberately equal timestamps prove the (recorded_at, id) tie-break.
 	writeTimelineHistory(t, s, base, HistoryRecord{
 		Target: "draft-a1", TargetRevision: 1, Action: "draft_created",
@@ -131,6 +144,10 @@ func TestTimelinePaginationOrderingAndFilters(t *testing.T) {
 		Target: "draft-a1", TargetRevision: 2, Action: "application_submitted",
 		Actor: "principal-owner", Office: "A", Purpose: "registration_decision", CorrelationReference: "req-3",
 	})
+}
+
+func writeTimelinePageSecond(t *testing.T, s *store.Store, base time.Time) {
+	t.Helper()
 	writeTimelineHistory(t, s, base.Add(time.Second), HistoryRecord{
 		Target: "party-a1", TargetRevision: 1, Action: "tIN_assigned",
 		Actor: "principal-service", Office: "A", Purpose: "permanent_tin", CorrelationReference: "req-4",
@@ -139,7 +156,10 @@ func TestTimelinePaginationOrderingAndFilters(t *testing.T) {
 		Target: "draft-b1", TargetRevision: 1, Action: "draft_created",
 		Actor: "principal-owner", Office: "B", Purpose: "party_draft", CorrelationReference: "req-5",
 	})
+}
 
+func assertTimelinePaging(t *testing.T, svc *TimelineService, s *store.Store, base time.Time) {
+	t.Helper()
 	// Repeated reads of the same page return identical ordering.
 	first := timelinePage(t, svc, TimelineFilter{TargetType: TargetKindApplication, Target: "draft-a1", Limit: 2})
 	again := timelinePage(t, svc, TimelineFilter{TargetType: TargetKindApplication, Target: "draft-a1", Limit: 2})
@@ -178,7 +198,10 @@ func TestTimelinePaginationOrderingAndFilters(t *testing.T) {
 			t.Fatalf("action %q appeared %d times, want once", action, count)
 		}
 	}
+}
 
+func assertTimelineFilters(t *testing.T, svc *TimelineService) {
+	t.Helper()
 	// Filters work individually and combined.
 	byTargetType := timelinePage(t, svc, TimelineFilter{TargetType: TargetKindApplication})
 	assertActions(t, entryActions(byTargetType.Entries), "draft_created", "draft_revised", "application_submitted", "draft_revised_again")
@@ -186,17 +209,21 @@ func TestTimelinePaginationOrderingAndFilters(t *testing.T) {
 	assertActions(t, entryActions(byTarget.Entries), "tIN_assigned")
 	byActor := timelinePage(t, svc, TimelineFilter{Actor: "principal-service"})
 	assertActions(t, entryActions(byActor.Entries), "tIN_assigned")
-	from := base.Add(-time.Second)
-	to := base.Add(time.Second)
+	from := timelineBaseTime().Add(-time.Second)
+	to := timelineBaseTime().Add(time.Second)
 	byTime := timelinePage(t, svc, TimelineFilter{From: &from, To: &to})
 	assertActions(t, entryActions(byTime.Entries), "draft_created", "draft_revised", "application_submitted", "draft_revised_again")
 	combined := timelinePage(t, svc, TimelineFilter{
 		TargetType: TargetKindApplication, Target: "draft-a1", Actor: "principal-owner", From: &from, To: &to,
 	})
 	assertActions(t, entryActions(combined.Entries), "draft_created", "draft_revised", "application_submitted", "draft_revised_again")
+}
 
+func assertTimelineEmptyFilters(t *testing.T, svc *TimelineService, base time.Time) {
+	t.Helper()
 	// Unmatched or out-of-range filters return an empty page, not an error.
 	farFuture := base.Add(time.Hour)
+	from := base.Add(-time.Second)
 	emptyCases := []TimelineFilter{
 		{TargetType: "unknown-type"},
 		{Target: "missing-target"},
@@ -260,26 +287,50 @@ func TestTimelineAccessRecordingIsBoundedAndNonRecursive(t *testing.T) {
 
 	queryCalls := 0
 	recordCalls := 0
-	realQuery := svc.queryTimeline
-	realRecord := svc.recordRead
-	svc.queryTimeline = func(ctx context.Context, db store.DBTX, filter TimelineFilter, office string, cursor *timelineCursor) ([]TimelineEntry, error) {
-		queryCalls++
-		return realQuery(ctx, db, filter, office, cursor)
-	}
-	svc.recordRead = func(ctx context.Context, db store.DBTX, e Event) error {
-		recordCalls++
-		if queryCalls != recordCalls {
-			t.Fatalf("access recording observed %d timeline reads for %d records, want bounded one-to-one", queryCalls, recordCalls)
-		}
-		return realRecord(ctx, db, e)
-	}
+	installTimelineCounters(t, svc, &queryCalls, &recordCalls)
 
 	page := timelinePage(t, svc, TimelineFilter{TargetType: TargetKindApplication, Target: "draft-access"})
 	if queryCalls != 1 || recordCalls != 1 {
 		t.Fatalf("read calls = %d, record calls = %d, want 1/1", queryCalls, recordCalls)
 	}
 	assertActions(t, entryActions(page.Entries), "draft_created")
+	assertTimelineAccessAuditRows(t, s, base)
+	if got := scalarIntAudit(t, s, `SELECT count(*) FROM history_record WHERE action = 'protected_read' AND correlation_reference = 'req-timeline'`); got != 1 {
+		t.Fatalf("history access events = %d, want 1", got)
+	}
+	if got := scalarIntAudit(t, s, `SELECT count(*) FROM history_record WHERE target = 'draft-access' AND action NOT IN ('protected_read', 'refusal')`); got != businessBefore {
+		t.Fatalf("business history changed after timeline read: %d -> %d", businessBefore, got)
+	}
+	// The access event is not a business change and does not recursively appear.
+	second := timelinePage(t, svc, TimelineFilter{TargetType: TargetKindApplication, Target: "draft-access"})
+	assertActions(t, entryActions(second.Entries), "draft_created")
+	if queryCalls != 2 || recordCalls != 2 {
+		t.Fatalf("second read calls = %d, record calls = %d, want 2/2", queryCalls, recordCalls)
+	}
+	if got := scalarIntAudit(t, s, `SELECT count(*) FROM history_record WHERE action = 'protected_read'`); got != 2 {
+		t.Fatalf("access history rows after two reads = %d, want 2", got)
+	}
+}
 
+func installTimelineCounters(t *testing.T, svc *TimelineService, queryCalls, recordCalls *int) {
+	t.Helper()
+	realQuery := svc.queryTimeline
+	realRecord := svc.recordRead
+	svc.queryTimeline = func(ctx context.Context, db store.DBTX, filter TimelineFilter, office string, cursor *timelineCursor) ([]TimelineEntry, error) {
+		*queryCalls++
+		return realQuery(ctx, db, filter, office, cursor)
+	}
+	svc.recordRead = func(ctx context.Context, db store.DBTX, e Event) error {
+		*recordCalls++
+		if *queryCalls != *recordCalls {
+			t.Fatalf("access recording observed %d timeline reads for %d records, want bounded one-to-one", *queryCalls, *recordCalls)
+		}
+		return realRecord(ctx, db, e)
+	}
+}
+
+func assertTimelineAccessAuditRows(t *testing.T, s *store.Store, base time.Time) {
+	t.Helper()
 	rows, err := s.Query(t.Context(),
 		`SELECT actor, office, action, outcome, target, target_kind, purpose, reason, scope, recorded_at
 		 FROM audit_record WHERE request_id = 'req-timeline'`)
@@ -314,21 +365,6 @@ func TestTimelineAccessRecordingIsBoundedAndNonRecursive(t *testing.T) {
 	}
 	if auditEvents != 1 {
 		t.Fatalf("audit access events = %d, want 1", auditEvents)
-	}
-	if got := scalarIntAudit(t, s, `SELECT count(*) FROM history_record WHERE action = 'protected_read' AND correlation_reference = 'req-timeline'`); got != 1 {
-		t.Fatalf("history access events = %d, want 1", got)
-	}
-	if got := scalarIntAudit(t, s, `SELECT count(*) FROM history_record WHERE target = 'draft-access' AND action NOT IN ('protected_read', 'refusal')`); got != businessBefore {
-		t.Fatalf("business history changed after timeline read: %d -> %d", businessBefore, got)
-	}
-	// The access event is not a business change and does not recursively appear.
-	second := timelinePage(t, svc, TimelineFilter{TargetType: TargetKindApplication, Target: "draft-access"})
-	assertActions(t, entryActions(second.Entries), "draft_created")
-	if queryCalls != 2 || recordCalls != 2 {
-		t.Fatalf("second read calls = %d, record calls = %d, want 2/2", queryCalls, recordCalls)
-	}
-	if got := scalarIntAudit(t, s, `SELECT count(*) FROM history_record WHERE action = 'protected_read'`); got != 2 {
-		t.Fatalf("access history rows after two reads = %d, want 2", got)
 	}
 }
 
@@ -564,65 +600,90 @@ func TestTimelineResolveTargetKindQueries(t *testing.T) {
 	s := newTimelineStore(t)
 	svc := NewTimelineService(s, NewWriter(clock.NewFixedClock(base)), clock.NewFixedClock(base))
 	insertTimelineApplication(t, s, "draft-q", "principal-owner", "A", base)
+	seedResolveTargetTables(t, s, base)
+	assertResolveTargets(t, svc, s)
+}
+
+func seedResolveTargetTables(t *testing.T, s *store.Store, base time.Time) {
+	t.Helper()
 	inTx := func(fn func(pgx.Tx) error) error {
 		return s.WithTx(t.Context(), func(_ context.Context, tx pgx.Tx) error { return fn(tx) })
 	}
 	if err := inTx(func(tx pgx.Tx) error {
-		_, err := tx.Exec(t.Context(),
-			`INSERT INTO party
-			 (reference, application, kind, owner, office, pack_version, revision, display_name, created_at, updated_at)
-			 VALUES ('party-q', 'draft-q', 'individual', 'principal-owner', 'A', 'EXAMPLE-1', 1, 'Ada', $1, $1)`, base)
-		if err != nil {
+		if err := seedResolveTargetPartyAndTaxpayer(t, tx, base); err != nil {
 			return err
 		}
-		_, err = tx.Exec(t.Context(),
-			`INSERT INTO taxpayer (reference, party, tin, registered_on, status, created_at)
-			 VALUES ('taxpayer-q', 'party-q', '000000012', '2026-12-15', 'active', $1)`, base)
-		if err != nil {
+		if err := seedResolveTargetApplicationAndPass(t, tx, base); err != nil {
 			return err
 		}
-		_, err = tx.Exec(t.Context(),
-			`INSERT INTO type_registration
-			 (reference, taxpayer, type, state, requested_start, requester, requested_at,
-			  pack_version, revision, created_at, updated_at)
-			 VALUES ('typereg-q', 'taxpayer-q', 'vat', 'pending', '2026-12-15', 'principal-owner', $1,
-			         'EXAMPLE-1', 1, $1, $1)`, base)
-		if err != nil {
-			return err
-		}
-		_, err = tx.Exec(t.Context(),
-			`INSERT INTO party_application
-			 (reference, kind, purpose, state, owner, source, maker, office,
-			  pack_version, revision, lineage, pass_reason, created_at, updated_at)
-			 VALUES ('draft-pass', 'individual', 'light', 'draft', 'principal-owner', 'self_service',
-			         'principal-maker-a', 'A', 'EXAMPLE-1', 1, 'draft-pass', 'non_resident', $1, $1)`, base)
-		if err != nil {
-			return err
-		}
-		_, err = tx.Exec(t.Context(),
-			`INSERT INTO party
-			 (reference, application, kind, owner, office, pack_version, revision, display_name, created_at, updated_at)
-			 VALUES ('party-pass', 'draft-pass', 'individual', 'principal-owner', 'A', 'EXAMPLE-1', 1, 'Ada', $1, $1)`, base)
-		if err != nil {
-			return err
-		}
-		_, err = tx.Exec(t.Context(),
-			`INSERT INTO trading_pass
-			 (party, identifier, reason, starts, ends, state, revision, decided_by, created_at)
-			 VALUES ('party-pass', 'TEMP9', 'non_resident', '2026-12-15', '2027-01-15', 'live', 1, 'principal-checker-a', $1)`, base)
-		if err != nil {
-			return err
-		}
-		_, err = tx.Exec(t.Context(),
-			`INSERT INTO identity_record
-			 (reference, kind, issuer, document_kind, number, application, revision, lineage, office,
-			  state, pack_version, created_at, updated_at)
-			 VALUES ('identity-q', 'individual', 'HOME', 'card', '000000012', 'draft-q', 1, 'identity-q', 'A',
-			         'pending', 'EXAMPLE-1', $1, $1)`, base)
-		return err
+		return seedResolveTargetIdentity(t, tx, base)
 	}); err != nil {
 		t.Fatalf("seed target tables: %v", err)
 	}
+}
+
+func seedResolveTargetPartyAndTaxpayer(t *testing.T, tx pgx.Tx, base time.Time) error {
+	t.Helper()
+	_, err := tx.Exec(t.Context(),
+		`INSERT INTO party
+		 (reference, application, kind, owner, office, pack_version, revision, display_name, created_at, updated_at)
+		 VALUES ('party-q', 'draft-q', 'individual', 'principal-owner', 'A', 'EXAMPLE-1', 1, 'Ada', $1, $1)`, base)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(t.Context(),
+		`INSERT INTO taxpayer (reference, party, tin, registered_on, status, created_at)
+		 VALUES ('taxpayer-q', 'party-q', '000000012', '2026-12-15', 'active', $1)`, base)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(t.Context(),
+		`INSERT INTO type_registration
+		 (reference, taxpayer, type, state, requested_start, requester, requested_at,
+		  pack_version, revision, created_at, updated_at)
+		 VALUES ('typereg-q', 'taxpayer-q', 'vat', 'pending', '2026-12-15', 'principal-owner', $1,
+		         'EXAMPLE-1', 1, $1, $1)`, base)
+	return err
+}
+
+func seedResolveTargetApplicationAndPass(t *testing.T, tx pgx.Tx, base time.Time) error {
+	t.Helper()
+	_, err := tx.Exec(t.Context(),
+		`INSERT INTO party_application
+		 (reference, kind, purpose, state, owner, source, maker, office,
+		  pack_version, revision, lineage, pass_reason, created_at, updated_at)
+		 VALUES ('draft-pass', 'individual', 'light', 'draft', 'principal-owner', 'self_service',
+		         'principal-maker-a', 'A', 'EXAMPLE-1', 1, 'draft-pass', 'non_resident', $1, $1)`, base)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(t.Context(),
+		`INSERT INTO party
+		 (reference, application, kind, owner, office, pack_version, revision, display_name, created_at, updated_at)
+		 VALUES ('party-pass', 'draft-pass', 'individual', 'principal-owner', 'A', 'EXAMPLE-1', 1, 'Ada', $1, $1)`, base)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(t.Context(),
+		`INSERT INTO trading_pass
+		 (party, identifier, reason, starts, ends, state, revision, decided_by, created_at)
+		 VALUES ('party-pass', 'TEMP9', 'non_resident', '2026-12-15', '2027-01-15', 'live', 1, 'principal-checker-a', $1)`, base)
+	return err
+}
+
+func seedResolveTargetIdentity(t *testing.T, tx pgx.Tx, base time.Time) error {
+	t.Helper()
+	_, err := tx.Exec(t.Context(),
+		`INSERT INTO identity_record
+		 (reference, kind, issuer, document_kind, number, application, revision, lineage, office,
+		  state, pack_version, created_at, updated_at)
+		 VALUES ('identity-q', 'individual', 'HOME', 'card', '000000012', 'draft-q', 1, 'identity-q', 'A',
+		         'pending', 'EXAMPLE-1', $1, $1)`, base)
+	return err
+}
+
+func assertResolveTargets(t *testing.T, svc *TimelineService, s *store.Store) {
+	t.Helper()
 	targets := map[string]string{
 		TargetKindParty:            "party-q",
 		TargetKindTaxpayer:         "taxpayer-q",
@@ -699,7 +760,22 @@ func TestTimelineHandlerReadOnlyAndSafeErrors(t *testing.T) {
 	if len(progress.Progress) != 1 || progress.Target != "draft-handler" {
 		t.Fatalf("progress response = %+v", progress)
 	}
+	assertTimelineHandlerSafeErrors(t, do)
+	historyBefore := snapshotTable(t, s, "history_record")
+	auditBefore := snapshotTable(t, s, "audit_record")
+	assertTimelineHandlerTransportMutations(t, do)
+	if got := snapshotTable(t, s, "history_record"); got != historyBefore {
+		t.Fatalf("history_record changed across transport mutations")
+	}
+	if got := snapshotTable(t, s, "audit_record"); got != auditBefore {
+		t.Fatalf("audit_record changed across transport mutations")
+	}
+	assertTimelineHandlerDatabaseMutations(t, s, historyBefore, auditBefore)
+	assertTimelineServiceMethods(t)
+}
 
+func assertTimelineHandlerSafeErrors(t *testing.T, do func(auth.Principal, bool, string, string) *httptest.ResponseRecorder) {
+	t.Helper()
 	// Unauthenticated and unknown route paths use the problem shape.
 	unauth := do(auth.Principal{}, false, http.MethodGet, "/api/v1/audit/timeline")
 	if unauth.Code != http.StatusUnauthorized || unauth.Header().Get("Content-Type") != api.ProblemMediaType {
@@ -709,7 +785,6 @@ func TestTimelineHandlerReadOnlyAndSafeErrors(t *testing.T) {
 	if missing.Code != http.StatusNotFound {
 		t.Fatalf("unknown route = %d", missing.Code)
 	}
-
 	// Invalid query parameters return safe 422 problems.
 	for _, target := range []string{
 		"/api/v1/audit/timeline?from=bad",
@@ -733,7 +808,6 @@ func TestTimelineHandlerReadOnlyAndSafeErrors(t *testing.T) {
 	if dateOnly.Code != http.StatusOK {
 		t.Fatalf("date-only filter = %d: %s", dateOnly.Code, dateOnly.Body.String())
 	}
-
 	// Denied internal detail has the established problem shape and leaks nothing.
 	denied := do(applicantOwner(), true, http.MethodGet,
 		"/api/v1/audit/timeline?target=draft-handler")
@@ -743,11 +817,12 @@ func TestTimelineHandlerReadOnlyAndSafeErrors(t *testing.T) {
 	if strings.Contains(denied.Body.String(), "draft-handler") || strings.Contains(denied.Body.String(), "draft_created") {
 		t.Fatalf("denied response leaked internal content: %s", denied.Body.String())
 	}
+}
 
+func assertTimelineHandlerTransportMutations(t *testing.T, do func(auth.Principal, bool, string, string) *httptest.ResponseRecorder) {
+	t.Helper()
 	// Transport-level update/delete attempts are rejected for every role and
 	// leave both append-only tables byte-for-byte unchanged.
-	historyBefore := snapshotTable(t, s, "history_record")
-	auditBefore := snapshotTable(t, s, "audit_record")
 	roles := []auth.Principal{
 		applicantOwner(),
 		makerA(),
@@ -765,24 +840,25 @@ func TestTimelineHandlerReadOnlyAndSafeErrors(t *testing.T) {
 			}
 		}
 	}
-	if got := snapshotTable(t, s, "history_record"); got != historyBefore {
-		t.Fatalf("history_record changed across transport mutations")
-	}
-	if got := snapshotTable(t, s, "audit_record"); got != auditBefore {
-		t.Fatalf("audit_record changed across transport mutations")
-	}
+}
 
+func assertTimelineHandlerDatabaseMutations(t *testing.T, s *store.Store, historyBefore, auditBefore string) {
+	t.Helper()
 	// Database-level mutations are also rejected and leave rows unchanged.
-	if _, err := s.Exec(t.Context(), `UPDATE history_record SET action = 'tampered'`); err == nil {
+	_, err := s.Exec(t.Context(), `UPDATE history_record SET action = 'tampered'`)
+	if err == nil {
 		t.Fatal("history_record update succeeded")
 	}
-	if _, err := s.Exec(t.Context(), `DELETE FROM history_record`); err == nil {
+	_, err = s.Exec(t.Context(), `DELETE FROM history_record`)
+	if err == nil {
 		t.Fatal("history_record delete succeeded")
 	}
-	if _, err := s.Exec(t.Context(), `UPDATE audit_record SET target = 'tampered'`); err == nil {
+	_, err = s.Exec(t.Context(), `UPDATE audit_record SET target = 'tampered'`)
+	if err == nil {
 		t.Fatal("audit_record update succeeded")
 	}
-	if _, err := s.Exec(t.Context(), `DELETE FROM audit_record`); err == nil {
+	_, err = s.Exec(t.Context(), `DELETE FROM audit_record`)
+	if err == nil {
 		t.Fatal("audit_record delete succeeded")
 	}
 	if got := snapshotTable(t, s, "history_record"); got != historyBefore {
@@ -791,7 +867,10 @@ func TestTimelineHandlerReadOnlyAndSafeErrors(t *testing.T) {
 	if got := snapshotTable(t, s, "audit_record"); got != auditBefore {
 		t.Fatalf("audit_record changed across database mutations")
 	}
+}
 
+func assertTimelineServiceMethods(t *testing.T) {
+	t.Helper()
 	// The service exposes only read operations.
 	methods := map[string]bool{}
 	typ := reflect.TypeOf(&TimelineService{})

@@ -9,7 +9,25 @@ import (
 	"time"
 )
 
-const unknownOfficeReason = "reference to an unknown office"
+const (
+	unknownOfficeReason       = "reference to an unknown office"
+	reasonMissingCode         = "missing code"
+	reasonDuplicateCode       = "duplicate code"
+	settingDiscoverySources   = "discovery.sources"
+	settingMandatesKinds      = "mandates.kinds"
+	reasonUnorderedThresholds = "unordered thresholds"
+	reasonInvalidThreshold    = "invalid threshold"
+	settingSuspensionReasons  = "suspension.reasons"
+	profilePrefix             = "/profile/"
+	reasonInvalidFieldPath    = "invalid field path"
+	reasonInvalidDate         = "invalid date"
+	settingDocumentKinds      = "identity.documentKinds"
+	reasonInconsistentFormat  = "inconsistent format"
+	reasonImpossibleRange     = "impossible range"
+	settingTinWeights         = "tin.weights"
+	settingSizesTurnover      = "sizes.turnover"
+	reasonUnknownSizeLevel    = "unknown size level"
+)
 
 // invalid builds a validation error that names a setting path and a reason,
 // never the offending value.
@@ -75,11 +93,11 @@ func (p *Pack) checkIdentity() error {
 func (p *Pack) checkEditionActive(now time.Time) error {
 	from, err := parsePackDate(p.ValidFrom)
 	if err != nil {
-		return invalid("validFrom", "invalid date")
+		return invalid("validFrom", reasonInvalidDate)
 	}
 	until, err := parsePackDate(p.ValidUntil)
 	if err != nil {
-		return invalid("validUntil", "invalid date")
+		return invalid("validUntil", reasonInvalidDate)
 	}
 	if !until.After(from) {
 		return invalid("validUntil", "must be after validFrom")
@@ -117,13 +135,13 @@ func (p *Pack) checkLanguages() error {
 	seen := map[string]bool{}
 	for _, l := range p.Languages {
 		if l.Code == "" {
-			return invalid("languages", "missing code")
+			return invalid("languages", reasonMissingCode)
 		}
 		if l.Label == "" {
 			return invalid("languages", "missing label")
 		}
 		if seen[l.Code] {
-			return invalid("languages", "duplicate code")
+			return invalid("languages", reasonDuplicateCode)
 		}
 		seen[l.Code] = true
 	}
@@ -154,7 +172,7 @@ func (p *Pack) checkCatalogues() error {
 		}
 	}
 	if len(p.Identity.DocumentKinds) == 0 {
-		return invalid("identity.documentKinds", "missing document kinds")
+		return invalid(settingDocumentKinds, "missing document kinds")
 	}
 	if len(p.Taxes.Types) == 0 {
 		return invalid("taxes.types", "missing tax types")
@@ -184,13 +202,13 @@ func (p *Pack) checkCatalogueUniqueness() error {
 	if err := unique("jurisdictions", p.Jurisdictions, func(j Jurisdiction) string { return j.Code }); err != nil {
 		return err
 	}
-	if err := unique("identity.documentKinds", p.Identity.DocumentKinds, func(d DocumentKind) string { return d.Code }); err != nil {
+	if err := unique(settingDocumentKinds, p.Identity.DocumentKinds, func(d DocumentKind) string { return d.Code }); err != nil {
 		return err
 	}
 	if err := unique("taxes.types", p.Taxes.Types, func(t TaxType) string { return t.Code }); err != nil {
 		return err
 	}
-	if err := unique("mandates.kinds", p.Mandates.Kinds, func(k MandateKind) string { return k.Code }); err != nil {
+	if err := unique(settingMandatesKinds, p.Mandates.Kinds, func(k MandateKind) string { return k.Code }); err != nil {
 		return err
 	}
 	if err := unique("grants", p.Grants, func(g Grant) string { return g.Instrument }); err != nil {
@@ -220,10 +238,10 @@ func unique[T any](setting string, items []T, code func(T) string) error {
 	for _, it := range items {
 		c := code(it)
 		if c == "" {
-			return invalid(setting, "missing code")
+			return invalid(setting, reasonMissingCode)
 		}
 		if seen[c] {
-			return invalid(setting, "duplicate code")
+			return invalid(setting, reasonDuplicateCode)
 		}
 		seen[c] = true
 	}
@@ -258,10 +276,10 @@ func (p *Pack) checkCRSClassifications() error {
 	seen := map[string]bool{}
 	for _, code := range p.CRSClassifications {
 		if code == "" {
-			return invalid("crsClassifications", "missing code")
+			return invalid("crsClassifications", reasonMissingCode)
 		}
 		if seen[code] {
-			return invalid("crsClassifications", "duplicate code")
+			return invalid("crsClassifications", reasonDuplicateCode)
 		}
 		seen[code] = true
 	}
@@ -278,7 +296,7 @@ func (p *Pack) jurisdictionSet() map[string]bool {
 
 func checkIssuerReferences(jurisdictions map[string]bool, kinds []DocumentKind, forms []LegalForm) error {
 	for _, d := range kinds {
-		if err := checkIssuerList(jurisdictions, d.Issuers, "identity.documentKinds"); err != nil {
+		if err := checkIssuerList(jurisdictions, d.Issuers, settingDocumentKinds); err != nil {
 			return err
 		}
 	}
@@ -327,12 +345,12 @@ func (p *Pack) checkMandateActions() error {
 	for _, k := range p.Mandates.Kinds {
 		for _, action := range k.Actions {
 			if !knownActions[action] {
-				return invalid("mandates.kinds", "names an unknown action")
+				return invalid(settingMandatesKinds, "names an unknown action")
 			}
 		}
 		if k.LicenceFormat != "" {
 			if _, err := ParseLicenceFormat(k.LicenceFormat); err != nil {
-				return invalid("mandates.kinds", "unsupported licence format")
+				return invalid(settingMandatesKinds, "unsupported licence format")
 			}
 		}
 	}
@@ -383,13 +401,13 @@ func (p *Pack) checkIdentityFormats() error {
 func checkDocumentKindFormats(kinds []DocumentKind) error {
 	seen := map[string][]FormatSpec{}
 	for _, d := range kinds {
-		if err := checkFormat("identity.documentKinds", d.Format, ""); err != nil {
+		if err := checkFormat(settingDocumentKinds, d.Format, ""); err != nil {
 			return err
 		}
 		for _, issuer := range d.Issuers {
 			for _, existing := range seen[issuer] {
 				if formatEqual(existing, d.Format) {
-					return invalid("identity.documentKinds", "overlapping identifier spaces")
+					return invalid(settingDocumentKinds, "overlapping identifier spaces")
 				}
 			}
 			seen[issuer] = append(seen[issuer], d.Format)
@@ -432,17 +450,17 @@ func checkFormat(setting string, format FormatSpec, requireKind string) error {
 		switch seg.Kind {
 		case segmentKindLetters, segmentKindDigits, segmentKindAlnum:
 			if seg.Length <= 0 {
-				return invalid(setting, "inconsistent format")
+				return invalid(setting, reasonInconsistentFormat)
 			}
 		case segmentKindLiteral:
 			if seg.Literal == "" {
-				return invalid(setting, "inconsistent format")
+				return invalid(setting, reasonInconsistentFormat)
 			}
 		default:
 			return invalid(setting, "unsupported format")
 		}
 		if requireKind != "" && seg.Kind != requireKind {
-			return invalid(setting, "inconsistent format")
+			return invalid(setting, reasonInconsistentFormat)
 		}
 	}
 	return nil
@@ -467,7 +485,7 @@ func (p *Pack) checkTIN() error {
 
 func validateTINConfig(cfg TIN) error {
 	if cfg.SerialDigits <= 0 {
-		return invalid("tin.serialDigits", "impossible range")
+		return invalid("tin.serialDigits", reasonImpossibleRange)
 	}
 	if cfg.MinSerial < 1 || cfg.MaxSerial < cfg.MinSerial {
 		return invalid("tin", "impossible serial range")
@@ -478,16 +496,16 @@ func validateTINConfig(cfg TIN) error {
 	switch cfg.Algorithm {
 	case AlgorithmMod11:
 		if len(cfg.Weights) != cfg.SerialDigits {
-			return invalid("tin.weights", "wrong weight count")
+			return invalid(settingTinWeights, "wrong weight count")
 		}
 		for _, w := range cfg.Weights {
 			if w <= 0 {
-				return invalid("tin.weights", "nonpositive weight")
+				return invalid(settingTinWeights, "nonpositive weight")
 			}
 		}
 	case AlgorithmLuhn, AlgorithmMod97:
 		if len(cfg.Weights) != 0 {
-			return invalid("tin.weights", "weights supplied for an algorithm that takes none")
+			return invalid(settingTinWeights, "weights supplied for an algorithm that takes none")
 		}
 	default:
 		return invalid("tin.algorithm", "unknown check algorithm")
@@ -497,18 +515,18 @@ func validateTINConfig(cfg TIN) error {
 
 func (p *Pack) checkNameComparison() error {
 	if p.NameComparison.MinLengthForEdit <= 0 {
-		return invalid("nameComparison.minLengthForEdit", "impossible range")
+		return invalid("nameComparison.minLengthForEdit", reasonImpossibleRange)
 	}
 	advisory := p.NameComparison.AdvisoryThreshold
 	blocking := p.NameComparison.BlockThreshold
 	if advisory <= 0 || advisory > 100 {
-		return invalid("nameComparison.advisoryThreshold", "impossible range")
+		return invalid("nameComparison.advisoryThreshold", reasonImpossibleRange)
 	}
 	if blocking <= 0 || blocking > 100 {
-		return invalid("nameComparison.blockThreshold", "impossible range")
+		return invalid("nameComparison.blockThreshold", reasonImpossibleRange)
 	}
 	if advisory >= blocking {
-		return invalid("nameComparison", "unordered thresholds")
+		return invalid("nameComparison", reasonUnorderedThresholds)
 	}
 	return nil
 }
@@ -545,7 +563,7 @@ func (p *Pack) checkContactRange() error {
 		return invalid("contact.phone", "missing prefix")
 	}
 	if p.Contact.Phone.MinDigits <= 0 || p.Contact.Phone.MaxDigits < p.Contact.Phone.MinDigits {
-		return invalid("contact.phone", "impossible range")
+		return invalid("contact.phone", reasonImpossibleRange)
 	}
 	return nil
 }
@@ -557,26 +575,26 @@ func (p *Pack) checkPassRange() error {
 		return invalid("pass.prefix", "expected alphabetic prefix")
 	}
 	if p.Pass.SerialDigits <= 0 || p.Pass.SerialDigits > 18 || p.Pass.ValidDays <= 0 {
-		return invalid("pass", "impossible range")
+		return invalid("pass", reasonImpossibleRange)
 	}
 	return nil
 }
 
 func (p *Pack) checkSchedulingRange() error {
 	if p.Scheduling.DormancyDays <= 0 {
-		return invalid("scheduling.dormancyDays", "impossible range")
+		return invalid("scheduling.dormancyDays", reasonImpossibleRange)
 	}
 	if p.Scheduling.TaskNoticeSLADays <= 0 {
-		return invalid("scheduling.taskNoticeSlaDays", "impossible range")
+		return invalid("scheduling.taskNoticeSlaDays", reasonImpossibleRange)
 	}
 	if p.Scheduling.SuspensionReminderDays <= 0 {
-		return invalid("scheduling.suspensionReminderDays", "impossible range")
+		return invalid("scheduling.suspensionReminderDays", reasonImpossibleRange)
 	}
 	if p.Scheduling.SuspensionCancelDays <= p.Scheduling.SuspensionReminderDays {
 		return invalid("scheduling.suspensionCancelDays", "must follow the reminder")
 	}
 	if p.Scheduling.SuspensionExpiryWarningDays <= 0 {
-		return invalid("scheduling.suspensionExpiryWarningDays", "impossible range")
+		return invalid("scheduling.suspensionExpiryWarningDays", reasonImpossibleRange)
 	}
 	if _, err := time.Parse("15:04", p.Scheduling.DailyRunAt); err != nil {
 		return invalid("scheduling.dailyRunAt", "invalid time")
@@ -591,16 +609,16 @@ func (p *Pack) checkSuspensionRange() error {
 	seen := map[string]bool{}
 	for _, reason := range p.Suspension.Reasons {
 		if !suspensionReasonCodePattern.MatchString(reason.Code) {
-			return invalid("suspension.reasons", "invalid reason code")
+			return invalid(settingSuspensionReasons, "invalid reason code")
 		}
 		if reason.Label == "" {
-			return invalid("suspension.reasons", "missing label")
+			return invalid(settingSuspensionReasons, "missing label")
 		}
 		if reason.MaxMonths <= 0 {
-			return invalid("suspension.reasons", "impossible maxMonths")
+			return invalid(settingSuspensionReasons, "impossible maxMonths")
 		}
 		if seen[reason.Code] {
-			return invalid("suspension.reasons", "duplicate reason code")
+			return invalid(settingSuspensionReasons, "duplicate reason code")
 		}
 		seen[reason.Code] = true
 	}
@@ -610,29 +628,29 @@ func (p *Pack) checkSuspensionRange() error {
 // checkDeregistrationRange validates the terminal deregistration policy.
 func (p *Pack) checkDeregistrationRange() error {
 	if p.Deregistration.RetentionYears < 0 {
-		return invalid("deregistration.retentionYears", "impossible range")
+		return invalid("deregistration.retentionYears", reasonImpossibleRange)
 	}
 	if strings.TrimSpace(p.Deregistration.BalanceTolerance) == "" {
 		return nil
 	}
 	if _, err := parseMoneyMinor(p.Deregistration.BalanceTolerance, p.FractionalDigits); err != nil {
-		return invalid("deregistration.balanceTolerance", "invalid threshold")
+		return invalid("deregistration.balanceTolerance", reasonInvalidThreshold)
 	}
 	return nil
 }
 
 func (p *Pack) checkTaxesRange() error {
 	if p.Taxes.StartHorizonDays <= 0 {
-		return invalid("taxes.startHorizonDays", "impossible range")
+		return invalid("taxes.startHorizonDays", reasonImpossibleRange)
 	}
 	if p.Taxes.VAT.Rate <= 0 {
-		return invalid("taxes.vat.rate", "impossible range")
+		return invalid("taxes.vat.rate", reasonImpossibleRange)
 	}
 	if p.Taxes.VAT.DueDay < 1 || p.Taxes.VAT.DueDay > 31 {
-		return invalid("taxes.vat.dueDay", "impossible range")
+		return invalid("taxes.vat.dueDay", reasonImpossibleRange)
 	}
 	if p.Taxes.VAT.FinalReturnDueDays < 0 || p.Taxes.VAT.FinalReturnDueDays > 365 {
-		return invalid("taxes.vat.finalReturnDueDays", "impossible range")
+		return invalid("taxes.vat.finalReturnDueDays", reasonImpossibleRange)
 	}
 	if p.Taxes.VAT.Edition == "" {
 		return invalid("taxes.vat.edition", "missing edition")
@@ -642,14 +660,14 @@ func (p *Pack) checkTaxesRange() error {
 
 func (p *Pack) checkChecksRange() error {
 	if p.Checks.TimeoutSeconds <= 0 || p.Checks.AttemptsPerCycle <= 0 {
-		return invalid("checks", "impossible range")
+		return invalid("checks", reasonImpossibleRange)
 	}
 	if len(p.Checks.RetryDelaySeconds) != p.Checks.AttemptsPerCycle-1 {
 		return invalid("checks.retryDelaySeconds", "wrong retry count")
 	}
 	for _, delay := range p.Checks.RetryDelaySeconds {
 		if delay <= 0 {
-			return invalid("checks.retryDelaySeconds", "impossible range")
+			return invalid("checks.retryDelaySeconds", reasonImpossibleRange)
 		}
 	}
 	return nil
@@ -657,21 +675,21 @@ func (p *Pack) checkChecksRange() error {
 
 func (p *Pack) checkRiskRange() error {
 	if p.Risk.NewImporterWindowDays <= 0 || p.Risk.ShellAgeDays <= 0 {
-		return invalid("risk", "impossible range")
+		return invalid("risk", reasonImpossibleRange)
 	}
 	if _, err := parseMoneyMinor(p.Risk.RefundFlagThreshold, p.FractionalDigits); err != nil {
-		return invalid("risk.refundFlagThreshold", "impossible range")
+		return invalid("risk.refundFlagThreshold", reasonImpossibleRange)
 	}
 	return nil
 }
 
 func (p *Pack) checkDeliveryRange() error {
 	if len(p.Delivery.RetryDelaySeconds) == 0 || p.Delivery.RepeatDelaySeconds <= 0 {
-		return invalid("delivery", "impossible range")
+		return invalid("delivery", reasonImpossibleRange)
 	}
 	for _, delay := range p.Delivery.RetryDelaySeconds {
 		if delay <= 0 {
-			return invalid("delivery.retryDelaySeconds", "impossible range")
+			return invalid("delivery.retryDelaySeconds", reasonImpossibleRange)
 		}
 	}
 	return nil
@@ -682,7 +700,7 @@ func (p *Pack) checkMandatesRange() error {
 		return invalid("mandates.maxAcceptedPerRepresentative", "nonpositive client cap")
 	}
 	if p.Mandates.MaxValidDays <= 0 {
-		return invalid("mandates.maxValidDays", "impossible range")
+		return invalid("mandates.maxValidDays", reasonImpossibleRange)
 	}
 	return nil
 }
@@ -701,25 +719,25 @@ func (p *Pack) checkControllingRange() error {
 
 func (p *Pack) checkProcessing() error {
 	if p.Processing.DigitalVatDeadlineHours <= 0 {
-		return invalid("processing.digitalVatDeadlineHours", "impossible range")
+		return invalid("processing.digitalVatDeadlineHours", reasonImpossibleRange)
 	}
 	return nil
 }
 
 func (p *Pack) checkDiscovery() error {
 	if _, err := parseMoneyMinor(p.Discovery.MaterialityThreshold, p.FractionalDigits); err != nil {
-		return invalid("discovery.materialityThreshold", "invalid threshold")
+		return invalid("discovery.materialityThreshold", reasonInvalidThreshold)
 	}
 	if len(p.Discovery.Sources) == 0 {
-		return invalid("discovery.sources", "missing discovery sources")
+		return invalid(settingDiscoverySources, "missing discovery sources")
 	}
 	seen := map[string]bool{}
 	for _, source := range p.Discovery.Sources {
 		if source.Code == "" || source.Label == "" {
-			return invalid("discovery.sources", "incomplete discovery source")
+			return invalid(settingDiscoverySources, "incomplete discovery source")
 		}
 		if seen[source.Code] {
-			return invalid("discovery.sources", "duplicate discovery source")
+			return invalid(settingDiscoverySources, "duplicate discovery source")
 		}
 		seen[source.Code] = true
 	}
@@ -809,37 +827,37 @@ func (p *Pack) checkThresholds() error {
 	for i, band := range p.Sizes.Turnover {
 		value, err := parseMoneyMinor(band.From, p.FractionalDigits)
 		if err != nil {
-			return invalid("sizes.turnover", "invalid threshold")
+			return invalid(settingSizesTurnover, reasonInvalidThreshold)
 		}
 		if i > 0 && value <= previous {
-			return invalid("sizes.turnover", "unordered thresholds")
+			return invalid(settingSizesTurnover, reasonUnorderedThresholds)
 		}
 		if band.Level != "small" && band.Level != "medium" && band.Level != "large" {
-			return invalid("sizes.turnover", "unknown size level")
+			return invalid(settingSizesTurnover, reasonUnknownSizeLevel)
 		}
 		previous = value
 	}
 	if !isSizeLevel(p.Sizes.ImporterMinimum) {
-		return invalid("sizes.importerMinimum", "unknown size level")
+		return invalid("sizes.importerMinimum", reasonUnknownSizeLevel)
 	}
 	if !isSizeLevel(p.Sizes.Sector4690Minimum) {
-		return invalid("sizes.sector4690Minimum", "unknown size level")
+		return invalid("sizes.sector4690Minimum", reasonUnknownSizeLevel)
 	}
 
 	if _, err := parseMoneyMinor(p.ServiceGroups.HNWIAssetThreshold, p.FractionalDigits); err != nil {
-		return invalid("serviceGroups.hnwiAssetThreshold", "invalid threshold")
+		return invalid("serviceGroups.hnwiAssetThreshold", reasonInvalidThreshold)
 	}
 
 	voluntary, err := parseMoneyMinor(p.Taxes.VAT.VoluntaryFrom, p.FractionalDigits)
 	if err != nil {
-		return invalid("taxes.vat.voluntaryFrom", "invalid threshold")
+		return invalid("taxes.vat.voluntaryFrom", reasonInvalidThreshold)
 	}
 	direct, err := parseMoneyMinor(p.Taxes.VAT.DirectFrom, p.FractionalDigits)
 	if err != nil {
-		return invalid("taxes.vat.directFrom", "invalid threshold")
+		return invalid("taxes.vat.directFrom", reasonInvalidThreshold)
 	}
 	if voluntary >= direct {
-		return invalid("taxes.vat", "unordered thresholds")
+		return invalid("taxes.vat", reasonUnorderedThresholds)
 	}
 	return nil
 }
@@ -897,8 +915,8 @@ func (p *Pack) checkProfileChangeTiers() error {
 	}
 	seen := map[string]bool{}
 	for _, entry := range tiers.entries() {
-		if !strings.HasPrefix(entry.path, "/profile/") || len(entry.path) <= len("/profile/") || strings.ContainsAny(entry.path, " \t\n") {
-			return invalid("profileChangeTiers", "invalid field path")
+		if !strings.HasPrefix(entry.path, profilePrefix) || len(entry.path) <= len(profilePrefix) || strings.ContainsAny(entry.path, " \t\n") {
+			return invalid("profileChangeTiers", reasonInvalidFieldPath)
 		}
 		if seen[entry.path] {
 			return invalid("profileChangeTiers", "duplicate field path")
@@ -913,10 +931,10 @@ func (p *Pack) checkProfileChangeTiers() error {
 func (p *Pack) checkProfileFollowUp() error {
 	rules := p.ProfileFollowUp
 	if rules.FinancialYearEndField != "" && !validProfilePointer(rules.FinancialYearEndField) {
-		return invalid("profileFollowUp.financialYearEndField", "invalid field path")
+		return invalid("profileFollowUp.financialYearEndField", reasonInvalidFieldPath)
 	}
 	if rules.PrimarySectorField != "" && !validProfilePointer(rules.PrimarySectorField) {
-		return invalid("profileFollowUp.primarySectorField", "invalid field path")
+		return invalid("profileFollowUp.primarySectorField", reasonInvalidFieldPath)
 	}
 	if err := checkFollowUpPaths(rules.CertificateFields); err != nil {
 		return err
@@ -943,7 +961,7 @@ func checkFollowUpPaths(paths []string) error {
 	seen := map[string]bool{}
 	for _, path := range paths {
 		if !validProfilePointer(path) {
-			return invalid("profileFollowUp.certificateFields", "invalid field path")
+			return invalid("profileFollowUp.certificateFields", reasonInvalidFieldPath)
 		}
 		if seen[path] {
 			return invalid("profileFollowUp.certificateFields", "duplicate field path")
@@ -972,7 +990,7 @@ func checkFollowUpSectors(p *Pack, sectors []string) error {
 }
 
 func validProfilePointer(path string) bool {
-	return strings.HasPrefix(path, "/profile/") && len(path) > len("/profile/") &&
+	return strings.HasPrefix(path, profilePrefix) && len(path) > len(profilePrefix) &&
 		!strings.ContainsAny(path, " \t\n")
 }
 
@@ -1006,14 +1024,14 @@ func validateGrant(g Grant) (time.Time, time.Time, error) {
 	}
 	from, err := parsePackDate(g.ValidFrom)
 	if err != nil {
-		return time.Time{}, time.Time{}, invalid("grants", "invalid date")
+		return time.Time{}, time.Time{}, invalid("grants", reasonInvalidDate)
 	}
 	until, err := parsePackDate(g.ValidUntil)
 	if err != nil {
-		return time.Time{}, time.Time{}, invalid("grants", "invalid date")
+		return time.Time{}, time.Time{}, invalid("grants", reasonInvalidDate)
 	}
 	if !until.After(from) {
-		return time.Time{}, time.Time{}, invalid("grants", "invalid date")
+		return time.Time{}, time.Time{}, invalid("grants", reasonInvalidDate)
 	}
 	if err := validateGrantFields(g.Fields); err != nil {
 		return time.Time{}, time.Time{}, err
@@ -1038,5 +1056,5 @@ func overlap(aFrom, aUntil, bFrom, bUntil time.Time) bool {
 }
 
 func parsePackDate(s string) (time.Time, error) {
-	return time.Parse("2006-01-02", strings.TrimSpace(s))
+	return time.Parse(isoDateLayout, strings.TrimSpace(s))
 }

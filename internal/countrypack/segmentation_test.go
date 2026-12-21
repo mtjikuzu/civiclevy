@@ -24,13 +24,7 @@ func baseSegmentationFacts() SegmentationFacts {
 func TestSegmentationSizeBoundariesWithoutTradeIntent(t *testing.T) {
 	t.Parallel()
 	pack := segmentationPack(t)
-	cases := []struct {
-		name      string
-		turnover  string
-		size      string
-		threshold string
-		reason    string
-	}{
+	cases := []sizeBoundaryCase{
 		{name: "one minor unit below small", turnover: "99999.99", size: SizeMicro, threshold: "100000.00", reason: ReasonTurnoverBelowSmall},
 		{name: "exactly at small", turnover: "100000", size: SizeSmall, threshold: "100000.00", reason: ReasonTurnoverAtOrAboveSmall},
 		{name: "small with scale", turnover: "100000.00", size: SizeSmall, threshold: "100000.00", reason: ReasonTurnoverAtOrAboveSmall},
@@ -42,28 +36,41 @@ func TestSegmentationSizeBoundariesWithoutTradeIntent(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			facts := baseSegmentationFacts()
-			facts.AnnualTurnover = tc.turnover
-			decision := pack.EvaluateSegmentation(facts)
-			assertClassified(t, decision)
-			if decision.Size != tc.size || decision.SizeDecision.Size != tc.size {
-				t.Fatalf("size = %q / %q, want %q (decision %+v)", decision.Size, decision.SizeDecision.Size, tc.size, decision)
-			}
-			if decision.SizeDecision.RuleID != SizeRuleThreshold {
-				t.Fatalf("size rule = %q, want %q", decision.SizeDecision.RuleID, SizeRuleThreshold)
-			}
-			if decision.SizeDecision.Threshold != tc.threshold {
-				t.Fatalf("size threshold = %q, want %q", decision.SizeDecision.Threshold, tc.threshold)
-			}
-			if len(decision.SizeDecision.Reasons) != 1 || decision.SizeDecision.Reasons[0] != tc.reason {
-				t.Fatalf("size reasons = %v, want [%s]", decision.SizeDecision.Reasons, tc.reason)
-			}
-			for _, floorReason := range []string{ReasonImporterFloorApplied, ReasonSector4690FloorApplied} {
-				if containsReason(decision.Reasons, floorReason) {
-					t.Fatalf("unexpected floor reason %q in %+v", floorReason, decision)
-				}
-			}
+			assertSizeBoundaryCase(t, pack, tc)
 		})
+	}
+}
+
+type sizeBoundaryCase struct {
+	name      string
+	turnover  string
+	size      string
+	threshold string
+	reason    string
+}
+
+func assertSizeBoundaryCase(t *testing.T, pack *Pack, tc sizeBoundaryCase) {
+	t.Helper()
+	facts := baseSegmentationFacts()
+	facts.AnnualTurnover = tc.turnover
+	decision := pack.EvaluateSegmentation(facts)
+	assertClassified(t, decision)
+	if decision.Size != tc.size || decision.SizeDecision.Size != tc.size {
+		t.Fatalf("size = %q / %q, want %q (decision %+v)", decision.Size, decision.SizeDecision.Size, tc.size, decision)
+	}
+	if decision.SizeDecision.RuleID != SizeRuleThreshold {
+		t.Fatalf("size rule = %q, want %q", decision.SizeDecision.RuleID, SizeRuleThreshold)
+	}
+	if decision.SizeDecision.Threshold != tc.threshold {
+		t.Fatalf("size threshold = %q, want %q", decision.SizeDecision.Threshold, tc.threshold)
+	}
+	if len(decision.SizeDecision.Reasons) != 1 || decision.SizeDecision.Reasons[0] != tc.reason {
+		t.Fatalf("size reasons = %v, want [%s]", decision.SizeDecision.Reasons, tc.reason)
+	}
+	for _, floorReason := range []string{ReasonImporterFloorApplied, ReasonSector4690FloorApplied} {
+		if containsReason(decision.Reasons, floorReason) {
+			t.Fatalf("unexpected floor reason %q in %+v", floorReason, decision)
+		}
 	}
 }
 
@@ -100,17 +107,7 @@ func TestSegmentationLowTurnover4690ExporterIsMedium(t *testing.T) {
 func TestSegmentationHighAssetIndividualReceivesHNWI(t *testing.T) {
 	t.Parallel()
 	pack := segmentationPack(t)
-	cases := []struct {
-		name       string
-		kind       string
-		turnover   string
-		assets     string
-		informal   bool
-		wantSize   string
-		wantGroup  string
-		wantHNWI   bool
-		wantRuleID string
-	}{
+	cases := []highAssetCase{
 		{name: "at threshold with micro size", kind: PartyKindIndividual, turnover: "1000.00", assets: "5000000.00", wantSize: SizeMicro, wantGroup: ServiceGroupHNWI, wantHNWI: true, wantRuleID: ServiceGroupRuleHNWI},
 		{name: "above threshold overriding large", kind: PartyKindIndividual, turnover: "20000000.00", assets: "9000000.50", wantSize: SizeLarge, wantGroup: ServiceGroupHNWI, wantHNWI: true, wantRuleID: ServiceGroupRuleHNWI},
 		{name: "above threshold overriding informal", kind: PartyKindIndividual, turnover: "1000.00", assets: "5000000.00", informal: true, wantSize: SizeMicro, wantGroup: ServiceGroupHNWI, wantHNWI: true, wantRuleID: ServiceGroupRuleHNWI},
@@ -120,50 +117,56 @@ func TestSegmentationHighAssetIndividualReceivesHNWI(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			facts := baseSegmentationFacts()
-			facts.Kind = tc.kind
-			facts.AnnualTurnover = tc.turnover
-			facts.DeclaredNetAssets = tc.assets
-			facts.InformalActivity = tc.informal
-			decision := pack.EvaluateSegmentation(facts)
-			assertClassified(t, decision)
-			if decision.Size != tc.wantSize || decision.ServiceGroup != tc.wantGroup {
-				t.Fatalf("size/group = %q/%q, want %q/%q", decision.Size, decision.ServiceGroup, tc.wantSize, tc.wantGroup)
-			}
-			if decision.ServiceGroupDecision.RuleID != tc.wantRuleID {
-				t.Fatalf("group rule = %q, want %q", decision.ServiceGroupDecision.RuleID, tc.wantRuleID)
-			}
-			if decision.ServiceGroupDecision.Threshold != "5000000.00" && tc.wantHNWI {
-				t.Fatalf("group threshold = %q, want HNWI threshold", decision.ServiceGroupDecision.Threshold)
-			}
-			if tc.wantHNWI {
-				if !containsReason(decision.ServiceGroupDecision.Reasons, ReasonHNWIThresholdMet) ||
-					!containsReason(decision.ServiceGroupDecision.Reasons, ReasonPrecedenceHNWI) {
-					t.Fatalf("HNWI reasons = %v", decision.ServiceGroupDecision.Reasons)
-				}
-			}
-			if !tc.wantHNWI && containsReason(decision.ServiceGroupDecision.Reasons, ReasonHNWIThresholdMet) {
-				t.Fatalf("unexpected HNWI reason in %v", decision.ServiceGroupDecision.Reasons)
-			}
+			assertHighAssetCase(t, pack, tc)
 		})
+	}
+}
+
+type highAssetCase struct {
+	name       string
+	kind       string
+	turnover   string
+	assets     string
+	informal   bool
+	wantSize   string
+	wantGroup  string
+	wantHNWI   bool
+	wantRuleID string
+}
+
+func assertHighAssetCase(t *testing.T, pack *Pack, tc highAssetCase) {
+	t.Helper()
+	facts := baseSegmentationFacts()
+	facts.Kind = tc.kind
+	facts.AnnualTurnover = tc.turnover
+	facts.DeclaredNetAssets = tc.assets
+	facts.InformalActivity = tc.informal
+	decision := pack.EvaluateSegmentation(facts)
+	assertClassified(t, decision)
+	if decision.Size != tc.wantSize || decision.ServiceGroup != tc.wantGroup {
+		t.Fatalf("size/group = %q/%q, want %q/%q", decision.Size, decision.ServiceGroup, tc.wantSize, tc.wantGroup)
+	}
+	if decision.ServiceGroupDecision.RuleID != tc.wantRuleID {
+		t.Fatalf("group rule = %q, want %q", decision.ServiceGroupDecision.RuleID, tc.wantRuleID)
+	}
+	if decision.ServiceGroupDecision.Threshold != "5000000.00" && tc.wantHNWI {
+		t.Fatalf("group threshold = %q, want HNWI threshold", decision.ServiceGroupDecision.Threshold)
+	}
+	if tc.wantHNWI {
+		if !containsReason(decision.ServiceGroupDecision.Reasons, ReasonHNWIThresholdMet) ||
+			!containsReason(decision.ServiceGroupDecision.Reasons, ReasonPrecedenceHNWI) {
+			t.Fatalf("HNWI reasons = %v", decision.ServiceGroupDecision.Reasons)
+		}
+	}
+	if !tc.wantHNWI && containsReason(decision.ServiceGroupDecision.Reasons, ReasonHNWIThresholdMet) {
+		t.Fatalf("unexpected HNWI reason in %v", decision.ServiceGroupDecision.Reasons)
 	}
 }
 
 func TestSegmentationTradeFloorsAndExplanation(t *testing.T) {
 	t.Parallel()
 	pack := segmentationPack(t)
-	cases := []struct {
-		name          string
-		turnover      string
-		sector        string
-		importIntent  bool
-		exportIntent  bool
-		wantSize      string
-		wantRuleID    string
-		wantThreshold string
-		wantReasons   []string
-		forbidReasons []string
-	}{
+	cases := []tradeFloorCase{
 		{
 			name: "importer minimum raises micro to small", turnover: "100.00", sector: "6201", importIntent: true,
 			wantSize: SizeSmall, wantRuleID: SizeRuleImporterFloor, wantThreshold: "100000.00",
@@ -198,53 +201,58 @@ func TestSegmentationTradeFloorsAndExplanation(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			facts := baseSegmentationFacts()
-			facts.AnnualTurnover = tc.turnover
-			facts.PrimarySector = tc.sector
-			facts.ImportIntent = tc.importIntent
-			facts.ExportIntent = tc.exportIntent
-			decision := pack.EvaluateSegmentation(facts)
-			assertClassified(t, decision)
-			if decision.Size != tc.wantSize {
-				t.Fatalf("size = %q, want %q", decision.Size, tc.wantSize)
-			}
-			if decision.SizeDecision.RuleID != tc.wantRuleID || decision.SizeDecision.Threshold != tc.wantThreshold {
-				t.Fatalf("decisive size rule = %+v, want rule %q threshold %q", decision.SizeDecision, tc.wantRuleID, tc.wantThreshold)
-			}
-			if len(decision.SizeDecision.Reasons) != len(tc.wantReasons) {
-				t.Fatalf("size reasons = %v, want %v", decision.SizeDecision.Reasons, tc.wantReasons)
-			}
-			for i, reason := range tc.wantReasons {
-				if decision.SizeDecision.Reasons[i] != reason {
-					t.Fatalf("size reasons = %v, want %v", decision.SizeDecision.Reasons, tc.wantReasons)
-				}
-			}
-			for _, reason := range tc.forbidReasons {
-				if containsReason(decision.Reasons, reason) {
-					t.Fatalf("unexpected reason %q in %v", reason, decision.Reasons)
-				}
-			}
+			assertTradeFloorCase(t, pack, tc)
 		})
+	}
+}
+
+type tradeFloorCase struct {
+	name          string
+	turnover      string
+	sector        string
+	importIntent  bool
+	exportIntent  bool
+	wantSize      string
+	wantRuleID    string
+	wantThreshold string
+	wantReasons   []string
+	forbidReasons []string
+}
+
+func assertTradeFloorCase(t *testing.T, pack *Pack, tc tradeFloorCase) {
+	t.Helper()
+	facts := baseSegmentationFacts()
+	facts.AnnualTurnover = tc.turnover
+	facts.PrimarySector = tc.sector
+	facts.ImportIntent = tc.importIntent
+	facts.ExportIntent = tc.exportIntent
+	decision := pack.EvaluateSegmentation(facts)
+	assertClassified(t, decision)
+	if decision.Size != tc.wantSize {
+		t.Fatalf("size = %q, want %q", decision.Size, tc.wantSize)
+	}
+	if decision.SizeDecision.RuleID != tc.wantRuleID || decision.SizeDecision.Threshold != tc.wantThreshold {
+		t.Fatalf("decisive size rule = %+v, want rule %q threshold %q", decision.SizeDecision, tc.wantRuleID, tc.wantThreshold)
+	}
+	if len(decision.SizeDecision.Reasons) != len(tc.wantReasons) {
+		t.Fatalf("size reasons = %v, want %v", decision.SizeDecision.Reasons, tc.wantReasons)
+	}
+	for i, reason := range tc.wantReasons {
+		if decision.SizeDecision.Reasons[i] != reason {
+			t.Fatalf("size reasons = %v, want %v", decision.SizeDecision.Reasons, tc.wantReasons)
+		}
+	}
+	for _, reason := range tc.forbidReasons {
+		if containsReason(decision.Reasons, reason) {
+			t.Fatalf("unexpected reason %q in %v", reason, decision.Reasons)
+		}
 	}
 }
 
 func TestSegmentationServiceGroupPrecedence(t *testing.T) {
 	t.Parallel()
 	pack := segmentationPack(t)
-	cases := []struct {
-		name          string
-		kind          string
-		turnover      string
-		assets        string
-		informal      bool
-		economic      bool
-		temporary     bool
-		wantSize      string
-		wantGroup     string
-		wantRuleID    string
-		wantReasons   []string
-		forbidReasons []string
-	}{
+	cases := []serviceGroupCase{
 		{
 			name: "HNWI precedes large", kind: PartyKindIndividual, turnover: "20000000.00", assets: "5000000.00", economic: true,
 			wantSize: SizeLarge, wantGroup: ServiceGroupHNWI, wantRuleID: ServiceGroupRuleHNWI,
@@ -294,32 +302,52 @@ func TestSegmentationServiceGroupPrecedence(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			facts := baseSegmentationFacts()
-			facts.Kind = tc.kind
-			facts.AnnualTurnover = tc.turnover
-			facts.DeclaredNetAssets = tc.assets
-			facts.InformalActivity = tc.informal
-			facts.EconomicActivity = tc.economic
-			facts.Temporary = tc.temporary
-			decision := pack.EvaluateSegmentation(facts)
-			assertClassified(t, decision)
-			if decision.Size != tc.wantSize || decision.ServiceGroup != tc.wantGroup {
-				t.Fatalf("size/group = %q/%q, want %q/%q", decision.Size, decision.ServiceGroup, tc.wantSize, tc.wantGroup)
-			}
-			if decision.ServiceGroupDecision.RuleID != tc.wantRuleID {
-				t.Fatalf("group rule = %q, want %q", decision.ServiceGroupDecision.RuleID, tc.wantRuleID)
-			}
-			for _, reason := range tc.wantReasons {
-				if !containsReason(decision.ServiceGroupDecision.Reasons, reason) && !containsReason(decision.Reasons, reason) {
-					t.Fatalf("missing reason %q in group %v / all %v", reason, decision.ServiceGroupDecision.Reasons, decision.Reasons)
-				}
-			}
-			for _, reason := range tc.forbidReasons {
-				if containsReason(decision.Reasons, reason) {
-					t.Fatalf("unexpected reason %q in %v", reason, decision.Reasons)
-				}
-			}
+			assertServiceGroupCase(t, pack, tc)
 		})
+	}
+}
+
+type serviceGroupCase struct {
+	name          string
+	kind          string
+	turnover      string
+	assets        string
+	informal      bool
+	economic      bool
+	temporary     bool
+	wantSize      string
+	wantGroup     string
+	wantRuleID    string
+	wantReasons   []string
+	forbidReasons []string
+}
+
+func assertServiceGroupCase(t *testing.T, pack *Pack, tc serviceGroupCase) {
+	t.Helper()
+	facts := baseSegmentationFacts()
+	facts.Kind = tc.kind
+	facts.AnnualTurnover = tc.turnover
+	facts.DeclaredNetAssets = tc.assets
+	facts.InformalActivity = tc.informal
+	facts.EconomicActivity = tc.economic
+	facts.Temporary = tc.temporary
+	decision := pack.EvaluateSegmentation(facts)
+	assertClassified(t, decision)
+	if decision.Size != tc.wantSize || decision.ServiceGroup != tc.wantGroup {
+		t.Fatalf("size/group = %q/%q, want %q/%q", decision.Size, decision.ServiceGroup, tc.wantSize, tc.wantGroup)
+	}
+	if decision.ServiceGroupDecision.RuleID != tc.wantRuleID {
+		t.Fatalf("group rule = %q, want %q", decision.ServiceGroupDecision.RuleID, tc.wantRuleID)
+	}
+	for _, reason := range tc.wantReasons {
+		if !containsReason(decision.ServiceGroupDecision.Reasons, reason) && !containsReason(decision.Reasons, reason) {
+			t.Fatalf("missing reason %q in group %v / all %v", reason, decision.ServiceGroupDecision.Reasons, decision.Reasons)
+		}
+	}
+	for _, reason := range tc.forbidReasons {
+		if containsReason(decision.Reasons, reason) {
+			t.Fatalf("unexpected reason %q in %v", reason, decision.Reasons)
+		}
 	}
 }
 

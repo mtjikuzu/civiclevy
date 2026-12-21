@@ -6,6 +6,7 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
 func e12cPackWithThresholds(t *testing.T, advisory, block int) *countrypack.Pack {
@@ -47,6 +48,12 @@ func TestE12cAdvisoryCandidatePersistsScoresAndDoesNotBlockApproval(t *testing.T
 	if err != nil {
 		t.Fatalf("Reserve existing error = %v", err)
 	}
+	assertE12cAdvisoryCandidate(t, svc, st, existing.Reference)
+	assertE12cBelowAdvisory(t, svc, st, pack)
+}
+
+func assertE12cAdvisoryCandidate(t *testing.T, svc *Service, st *store.Store, existingReference string) {
+	t.Helper()
 	advisory, err := svc.Screen(t.Context(), screeningCommand("application-e12c-advisory", 1,
 		individualSubject("000000002", "Kathoxine Johnson")))
 	if err != nil {
@@ -56,7 +63,7 @@ func TestE12cAdvisoryCandidatePersistsScoresAndDoesNotBlockApproval(t *testing.T
 		t.Fatalf("advisory screening = %+v, want one candidate", advisory)
 	}
 	candidate := advisory.Candidates[0]
-	if candidate.CandidateReference != existing.Reference || candidate.Criterion != CriterionNameSimilar ||
+	if candidate.CandidateReference != existingReference || candidate.Criterion != CriterionNameSimilar ||
 		candidate.MatchBand != MatchBandAdvisory || candidate.Score != 90 || len(candidate.FieldScores) != 1 {
 		t.Fatalf("advisory candidate = %+v", candidate)
 	}
@@ -68,7 +75,7 @@ func TestE12cAdvisoryCandidatePersistsScoresAndDoesNotBlockApproval(t *testing.T
 	if !strings.Contains(candidate.Reason, "score 90") {
 		t.Fatalf("advisory reason = %q, want score", candidate.Reason)
 	}
-	fresh := freshCandidate(t, st, "application-e12c-advisory", 1, existing.Reference)
+	fresh := freshCandidate(t, st, "application-e12c-advisory", 1, existingReference)
 	if fresh.Score != 90 || fresh.MatchBand != MatchBandAdvisory || len(fresh.FieldScores) != 1 ||
 		fresh.FieldScores[0] != field || fresh.Resolution != ResolutionOpen {
 		t.Fatalf("fresh advisory candidate = %+v", fresh)
@@ -81,7 +88,10 @@ func TestE12cAdvisoryCandidatePersistsScoresAndDoesNotBlockApproval(t *testing.T
 	if !check.Allowed || check.Held || check.Open != 0 || check.Confirmed != 0 || check.NewCandidates != 0 {
 		t.Fatalf("advisory approval check = %+v, want allowed without blocking", check)
 	}
+}
 
+func assertE12cBelowAdvisory(t *testing.T, svc *Service, st *store.Store, pack *countrypack.Pack) {
+	t.Helper()
 	below, err := svc.Screen(t.Context(), screeningCommand("application-e12c-below", 1,
 		individualSubject("000000003", "eatherine Jehnson")))
 	if err != nil {

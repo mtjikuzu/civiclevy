@@ -360,46 +360,55 @@ func TestSyntheticPrincipalsAreGated(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			l := listenLocal(t)
-			var logs bytes.Buffer
-			getenv := func(key string) string {
-				if key == "CIVICLEVY_SYNTHETIC_PRINCIPALS" {
-					return tt.setting
-				}
-				return ""
-			}
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			errc := make(chan error, 1)
-			go func() {
-				errc <- runWithListener(ctx, getenv, &logs, l)
-			}()
-
-			base := "http://" + l.Addr().String()
-			waitForStatus(t, base+"/healthz", http.StatusOK)
-			status, err := getWithSyntheticToken(t, base+"/api/v1/pack", tt.token)
-			cancel()
-			runErr := <-errc
-			if err != nil {
-				t.Fatalf("pack request: %v", err)
-			}
-			if runErr != nil {
-				t.Fatalf("runWithListener = %v, want nil", runErr)
-			}
-			if status != tt.wantStatus {
-				t.Fatalf("pack status = %d, want %d", status, tt.wantStatus)
-			}
-			got := logs.String()
-			if tt.wantLog != "" && !strings.Contains(got, tt.wantLog) {
-				t.Fatalf("startup log = %q, missing %q", got, tt.wantLog)
-			}
-			if tt.wantNoLog != "" && strings.Contains(got, tt.wantNoLog) {
-				t.Fatalf("startup log = %q, unexpectedly contains %q", got, tt.wantNoLog)
-			}
-			if strings.Contains(got, "maker-a") {
-				t.Fatalf("startup log leaked synthetic token: %q", got)
-			}
+			runSyntheticPrincipalCase(t, tt.setting, tt.token, tt.wantStatus, tt.wantLog, tt.wantNoLog)
 		})
+	}
+}
+
+func runSyntheticPrincipalCase(t *testing.T, setting, token string, wantStatus int, wantLog, wantNoLog string) {
+	t.Helper()
+	l := listenLocal(t)
+	var logs bytes.Buffer
+	getenv := func(key string) string {
+		if key == "CIVICLEVY_SYNTHETIC_PRINCIPALS" {
+			return setting
+		}
+		return ""
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	errc := make(chan error, 1)
+	go func() {
+		errc <- runWithListener(ctx, getenv, &logs, l)
+	}()
+
+	base := "http://" + l.Addr().String()
+	waitForStatus(t, base+"/healthz", http.StatusOK)
+	status, err := getWithSyntheticToken(t, base+"/api/v1/pack", token)
+	cancel()
+	runErr := <-errc
+	if err != nil {
+		t.Fatalf("pack request: %v", err)
+	}
+	if runErr != nil {
+		t.Fatalf("runWithListener = %v, want nil", runErr)
+	}
+	if status != wantStatus {
+		t.Fatalf("pack status = %d, want %d", status, wantStatus)
+	}
+	assertSyntheticPrincipalLog(t, logs.String(), wantLog, wantNoLog)
+}
+
+func assertSyntheticPrincipalLog(t *testing.T, got, wantLog, wantNoLog string) {
+	t.Helper()
+	if wantLog != "" && !strings.Contains(got, wantLog) {
+		t.Fatalf("startup log = %q, missing %q", got, wantLog)
+	}
+	if wantNoLog != "" && strings.Contains(got, wantNoLog) {
+		t.Fatalf("startup log = %q, unexpectedly contains %q", got, wantNoLog)
+	}
+	if strings.Contains(got, "maker-a") {
+		t.Fatalf("startup log leaked synthetic token: %q", got)
 	}
 }
 

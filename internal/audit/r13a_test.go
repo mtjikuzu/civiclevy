@@ -220,36 +220,41 @@ func TestR13aWriteRoundTrip(t *testing.T) {
 	for _, tc := range records {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			s := storetest.New(t)
-			w := NewWriter(clock.NewFixedClock(fixedTime()))
-			if err := w.WriteHistory(t.Context(), s, tc.rec); err != nil {
-				t.Fatalf("WriteHistory: %v", err)
-			}
-			entries, err := ReadHistory(t.Context(), s, tc.rec.Target)
-			if err != nil {
-				t.Fatalf("ReadHistory: %v", err)
-			}
-			if len(entries) != 1 {
-				t.Fatalf("history rows = %d, want 1", len(entries))
-			}
-			got := entries[0]
-			if got.Target != tc.rec.Target || got.TargetRevision != tc.rec.TargetRevision ||
-				got.Action != tc.rec.Action || got.Actor != string(tc.rec.Actor) ||
-				got.Office != tc.rec.Office || got.Outcome != tc.rec.Outcome ||
-				got.PreviousState != tc.rec.PreviousState || got.NextState != tc.rec.NextState ||
-				got.Reason != tc.rec.Reason || got.Purpose != tc.rec.Purpose ||
-				got.Channel != tc.rec.Channel || got.CorrelationReference != tc.rec.CorrelationReference ||
-				got.TargetKind != "" || !got.RecordedAt.Equal(fixedTime()) {
-				t.Fatalf("history entry = %+v, want %+v", got, tc.rec)
-			}
-			if len(got.ChangedFields) != len(tc.rec.ChangedFields) {
-				t.Fatalf("changed fields = %v, want %v", got.ChangedFields, tc.rec.ChangedFields)
-			}
-			for i := range got.ChangedFields {
-				if got.ChangedFields[i] != tc.rec.ChangedFields[i] {
-					t.Fatalf("changed fields = %v, want %v", got.ChangedFields, tc.rec.ChangedFields)
-				}
-			}
+			assertR13aWriteRoundTrip(t, tc.rec)
 		})
+	}
+}
+
+func assertR13aWriteRoundTrip(t *testing.T, rec HistoryRecord) {
+	t.Helper()
+	s := storetest.New(t)
+	w := NewWriter(clock.NewFixedClock(fixedTime()))
+	if err := w.WriteHistory(t.Context(), s, rec); err != nil {
+		t.Fatalf("WriteHistory: %v", err)
+	}
+	entries, err := ReadHistory(t.Context(), s, rec.Target)
+	if err != nil {
+		t.Fatalf("ReadHistory: %v", err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("history rows = %d, want 1", len(entries))
+	}
+	got := entries[0]
+	if got.Target != rec.Target || got.TargetRevision != rec.TargetRevision ||
+		got.Action != rec.Action || got.Actor != string(rec.Actor) ||
+		got.Office != rec.Office || got.Outcome != rec.Outcome ||
+		got.PreviousState != rec.PreviousState || got.NextState != rec.NextState ||
+		got.Reason != rec.Reason || got.Purpose != rec.Purpose ||
+		got.Channel != rec.Channel || got.CorrelationReference != rec.CorrelationReference ||
+		got.TargetKind != "" || !got.RecordedAt.Equal(fixedTime()) {
+		t.Fatalf("history entry = %+v, want %+v", got, rec)
+	}
+	if len(got.ChangedFields) != len(rec.ChangedFields) {
+		t.Fatalf("changed fields = %v, want %v", got.ChangedFields, rec.ChangedFields)
+	}
+	for i := range got.ChangedFields {
+		if got.ChangedFields[i] != rec.ChangedFields[i] {
+			t.Fatalf("changed fields = %v, want %v", got.ChangedFields, rec.ChangedFields)
+		}
 	}
 }

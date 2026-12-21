@@ -74,21 +74,34 @@ func strPtr(v string) *string { return &v }
 func TestE7aBranchValidation(t *testing.T) {
 	t.Parallel()
 	pack := e7aPack(t)
-	if issues := ValidateProfile(kindOrganisation, purposeFull, &Profile{ResidenceStatus: strPtr(residenceResident), ResidenceCountry: strPtr(countryHome), Branches: []Branch{e7aBranchFixture()}}, pack, "2026-12-15"); !hasIssue(issueList(issues), "/profile/branches/0/location", "x") && len(issues) > 0 {
-		// Expected unrelated issues only; ensure branch issues are not invented.
-		for _, issue := range issues {
-			if issue.Pointer == "/profile/branches/0" || issue.Pointer == "/profile/branches/0/location" {
-				t.Fatalf("unexpected branch issue %+v", issue)
-			}
+	assertE7aBranchIssuesIsolated(t, pack)
+	assertE7aBranchCases(t, pack)
+	assertE7aBranchAddressCases(t, pack)
+}
+
+type e7aBranchCase struct {
+	name    string
+	mutate  func(*Profile)
+	pointer string
+	reason  string
+}
+
+func assertE7aBranchIssuesIsolated(t *testing.T, pack *countrypack.Pack) {
+	t.Helper()
+	profile := &Profile{ResidenceStatus: strPtr(residenceResident), ResidenceCountry: strPtr(countryHome), Branches: []Branch{e7aBranchFixture()}}
+	issues := ValidateProfile(kindOrganisation, purposeFull, profile, pack, "2026-12-15")
+	if hasIssue(issueList(issues), "/profile/branches/0/location", "x") || len(issues) == 0 {
+		return
+	}
+	for _, issue := range issues {
+		if issue.Pointer == "/profile/branches/0" || issue.Pointer == "/profile/branches/0/location" {
+			t.Fatalf("unexpected branch issue %+v", issue)
 		}
 	}
+}
 
-	cases := []struct {
-		name    string
-		mutate  func(*Profile)
-		pointer string
-		reason  string
-	}{
+func e7aBranchCases() []e7aBranchCase {
+	return []e7aBranchCase{
 		{name: "missing address", mutate: func(p *Profile) { p.Branches[0].Address = nil }, pointer: "/profile/branches/0/address", reason: "missing"},
 		{name: "duplicate address", mutate: func(p *Profile) { p.Branches = append(p.Branches, e7aBranchFixture()) }, pointer: "/profile/branches/1/address", reason: "duplicate"},
 		{name: "unknown district", mutate: func(p *Profile) { p.Branches[0].District = strPtr("ZZZ") }, pointer: "/profile/branches/0/district", reason: "unknown_code"},
@@ -103,50 +116,69 @@ func TestE7aBranchValidation(t *testing.T) {
 		{name: "blank type", mutate: func(p *Profile) { p.Branches[0].TypeReference = strPtr(" ") }, pointer: "/profile/branches/0/type_reference", reason: "blank"},
 		{name: "valid type", mutate: func(p *Profile) { p.Branches[0].TypeReference = strPtr("vat") }, pointer: "", reason: ""},
 	}
-	for _, tc := range cases {
+}
+
+func assertE7aBranchCases(t *testing.T, pack *countrypack.Pack) {
+	t.Helper()
+	for _, tc := range e7aBranchCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			profile := Profile{Branches: []Branch{e7aBranchFixture()}}
-			tc.mutate(&profile)
-			issues := issueList{}
-			validateBranches(&profile, pack, &issues)
-			if tc.pointer == "" {
-				if len(issues) != 0 {
-					t.Fatalf("issues = %+v, want none", issues)
-				}
-				return
-			}
-			if !hasIssue(issues, tc.pointer, tc.reason) {
-				t.Fatalf("issues = %+v, want %s/%s", issues, tc.pointer, tc.reason)
-			}
+			assertE7aBranchCase(t, pack, tc)
 		})
 	}
-	for _, tc := range []struct {
+}
+
+func assertE7aBranchCase(t *testing.T, pack *countrypack.Pack, tc e7aBranchCase) {
+	t.Helper()
+	profile := Profile{Branches: []Branch{e7aBranchFixture()}}
+	tc.mutate(&profile)
+	issues := issueList{}
+	validateBranches(&profile, pack, &issues)
+	if tc.pointer == "" {
+		if len(issues) != 0 {
+			t.Fatalf("issues = %+v, want none", issues)
+		}
+		return
+	}
+	if !hasIssue(issues, tc.pointer, tc.reason) {
+		t.Fatalf("issues = %+v, want %s/%s", issues, tc.pointer, tc.reason)
+	}
+}
+
+func assertE7aBranchAddressCases(t *testing.T, pack *countrypack.Pack) {
+	t.Helper()
+	cases := []struct {
 		name   string
 		mutate func(*Address)
 	}{
 		{name: "nil use defaults to physical", mutate: func(a *Address) { a.Use = nil }},
 		{name: "invalid address reports issue", mutate: func(a *Address) { a.Locality = strPtr(" ") }},
-	} {
+	}
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			branch := e7aBranchFixture()
-			tc.mutate(branch.Address)
-			profile := Profile{Branches: []Branch{branch}}
-			issues := issueList{}
-			validateBranches(&profile, pack, &issues)
-			if tc.name == "nil use defaults to physical" {
-				if len(issues) != 0 {
-					t.Fatalf("issues = %+v, want none", issues)
-				}
-				if branch.Address.Use == nil || *branch.Address.Use != addressPhysical {
-					t.Fatalf("use = %v, want %q", branch.Address.Use, addressPhysical)
-				}
-				return
-			}
-			if !hasIssue(issues, "/profile/branches/0/address/first_line", "blank") && len(issues) == 0 {
-				t.Fatalf("issues = %+v, want address issue", issues)
-			}
+			assertE7aBranchAddressCase(t, pack, tc.name, tc.mutate)
 		})
+	}
+}
+
+func assertE7aBranchAddressCase(t *testing.T, pack *countrypack.Pack, name string, mutate func(*Address)) {
+	t.Helper()
+	branch := e7aBranchFixture()
+	mutate(branch.Address)
+	profile := Profile{Branches: []Branch{branch}}
+	issues := issueList{}
+	validateBranches(&profile, pack, &issues)
+	if name == "nil use defaults to physical" {
+		if len(issues) != 0 {
+			t.Fatalf("issues = %+v, want none", issues)
+		}
+		if branch.Address.Use == nil || *branch.Address.Use != addressPhysical {
+			t.Fatalf("use = %v, want %q", branch.Address.Use, addressPhysical)
+		}
+		return
+	}
+	if !hasIssue(issues, "/profile/branches/0/address/first_line", "blank") && len(issues) == 0 {
+		t.Fatalf("issues = %+v, want address issue", issues)
 	}
 }

@@ -10,40 +10,43 @@ func TestProfileChangeTiersClassifyAndAggregate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}
-	if got := pack.ChangeTierForField("/profile/contact/phone"); got != ChangeTierLow {
-		t.Fatalf("phone tier = %d, want 1", got)
-	}
-	if got := pack.ChangeTierForField("/profile/addresses/0/locality"); got != ChangeTierMedium {
-		t.Fatalf("address tier = %d, want 2", got)
-	}
-	if got := pack.ChangeTierForField("/profile/bank_reference"); got != ChangeTierHigh {
-		t.Fatalf("bank tier = %d, want 3", got)
-	}
-	for _, path := range []string{
+	assertProfileTier(t, pack, "/profile/contact/phone", ChangeTierLow, 1)
+	assertProfileTier(t, pack, "/profile/addresses/0/locality", ChangeTierMedium, 2)
+	assertProfileTier(t, pack, "/profile/bank_reference", ChangeTierHigh, 3)
+	assertProfileTiers(t, pack, []string{
 		"/profile/contact/postal_preference",
 		"/profile/contact/correspondence_preference",
 		"/profile/contact/postal",
 		"/profile/contact/correspondence",
 		"/profile/postal_preference",
 		"/profile/correspondence_preference",
-	} {
-		if got := pack.ChangeTierForField(path); got != ChangeTierLow {
-			t.Fatalf("%s tier = %d, want 1", path, got)
-		}
-	}
-	for _, path := range []string{
+	}, ChangeTierLow, 1)
+	assertProfileTiers(t, pack, []string{
 		"/profile/given_names",
 		"/profile/family_name",
 		"/profile/registered_name",
 		"/profile/financial_year_end",
-	} {
-		if got := pack.ChangeTierForField(path); got != ChangeTierHigh {
-			t.Fatalf("%s tier = %d, want 3", path, got)
-		}
+	}, ChangeTierHigh, 3)
+	assertProfileTier(t, pack, "/profile/not_classified", ChangeTierHigh, 3)
+	assertEffectiveChangeTier(t, pack)
+}
+
+func assertProfileTiers(t *testing.T, pack *Pack, paths []string, wantTier, wantNumber int) {
+	t.Helper()
+	for _, path := range paths {
+		assertProfileTier(t, pack, path, wantTier, wantNumber)
 	}
-	if got := pack.ChangeTierForField("/profile/not_classified"); got != ChangeTierHigh {
-		t.Fatalf("unclassified tier = %d, want fail-safe 3", got)
+}
+
+func assertProfileTier(t *testing.T, pack *Pack, path string, wantTier, wantNumber int) {
+	t.Helper()
+	if got := pack.ChangeTierForField(path); got != wantTier {
+		t.Fatalf("%s tier = %d, want %d", path, got, wantNumber)
 	}
+}
+
+func assertEffectiveChangeTier(t *testing.T, pack *Pack) {
+	t.Helper()
 	tier, drivers, tiers := pack.EffectiveChangeTier([]string{
 		"/profile/contact/phone", "/profile/bank_reference", "/profile/addresses/0/first_line",
 	})

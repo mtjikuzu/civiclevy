@@ -24,45 +24,48 @@ func TestProfileValidationCases(t *testing.T) {
 	cases := individualValidationCases()
 	cases = append(cases, organisationValidationCases()...)
 	for _, tc := range cases {
-		kind := tc.kind
-		if kind == "" {
-			kind = "individual"
-		}
-		purpose := tc.purpose
-		if purpose == "" {
-			purpose = "full"
-		}
-		var profile map[string]any
-		if kind == "organisation" {
-			profile = validOrganisation()
-		} else {
-			profile = validIndividual()
-		}
-		tc.mutate(profile)
-		rec := s.request(t, tokenOwner, http.MethodPost, "/api/v1/parties/drafts",
-			createBody(t, kind, purpose, profile), "")
-		if rec.Code != http.StatusUnprocessableEntity {
-			t.Errorf("case %q: status = %d, want 422; body=%s", tc.name, rec.Code, rec.Body.String())
-			continue
-		}
-		if rec.Header().Get("Content-Type") != "application/problem+json" {
-			t.Errorf("case %q: Content-Type = %q, want problem JSON", tc.name, rec.Header().Get("Content-Type"))
-		}
-		problem := decodeProblem(t, rec)
-		issue, ok := findIssue(problem.Errors, tc.pointer)
-		if !ok {
-			t.Errorf("case %q: pointer %q missing from errors %+v", tc.name, tc.pointer, problem.Errors)
-			continue
-		}
-		if tc.reason != "" && issue.Reason != tc.reason {
-			t.Errorf("case %q: reason = %q, want %q", tc.name, issue.Reason, tc.reason)
-		}
+		assertValidationCase(t, s, tc)
 	}
 	if got := scalarInt(t, s.store, `SELECT count(*) FROM party_application`); got != 0 {
 		t.Fatalf("invalid submissions created %d applications", got)
 	}
-	if got := scalarInt(t, s.store, `SELECT count(*) FROM audit_record WHERE action = 'refusal'`); got == 0 {
+	if scalarInt(t, s.store, `SELECT count(*) FROM audit_record WHERE action = 'refusal'`) == 0 {
 		t.Fatal("validation refusals were not audited")
+	}
+}
+
+func assertValidationCase(t *testing.T, s *testServer, tc validationCase) {
+	t.Helper()
+	kind := tc.kind
+	if kind == "" {
+		kind = "individual"
+	}
+	purpose := tc.purpose
+	if purpose == "" {
+		purpose = "full"
+	}
+	profile := validIndividual()
+	if kind == "organisation" {
+		profile = validOrganisation()
+	}
+	tc.mutate(profile)
+	rec := s.request(t, tokenOwner, http.MethodPost, "/api/v1/parties/drafts",
+		createBody(t, kind, purpose, profile), "")
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Errorf("case %q: status = %d, want 422; body=%s", tc.name, rec.Code, rec.Body.String())
+		return
+	}
+	if rec.Header().Get("Content-Type") != "application/problem+json" {
+		t.Errorf("case %q: Content-Type = %q, want problem JSON", tc.name, rec.Header().Get("Content-Type"))
+	}
+	problem := decodeProblem(t, rec)
+	issue, ok := findIssue(problem.Errors, tc.pointer)
+	if !ok {
+		t.Errorf("case %q: pointer %q missing from errors %+v", tc.name, tc.pointer, problem.Errors)
+		return
+	}
+	if tc.reason != "" && issue.Reason != tc.reason {
+		t.Errorf("case %q: reason = %q, want %q", tc.name, issue.Reason, tc.reason)
 	}
 }
 
@@ -258,21 +261,30 @@ func TestRequestShapeAndRevisionValidation(t *testing.T) {
 func TestCompletenessNamesMissingFields(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
+	assertSparseCompleteness(t, s)
+	assertPartialCompleteness(t, s)
+	assertNoChannelCompleteness(t, s)
+	assertInvalidCompleteness(t, s)
+	if got := scalarInt(t, s.store, `SELECT count(*) FROM taxpayer`); got != 0 {
+		t.Fatalf("identity rows exist with count %d, want 0", got)
+	}
+}
 
+func assertSparseCompleteness(t *testing.T, s *testServer) {
+	t.Helper()
 	individual := createDraft(t, s, tokenOwner, "individual", "full", map[string]any{})
 	rec := s.request(t, tokenOwner, http.MethodGet,
 		"/api/v1/parties/drafts/"+individual.Reference+"/completeness", "", "")
 	assertStatus(t, rec, http.StatusOK)
 	result := decodeCompleteness(t, rec)
-	wantIndividual := []string{
+	for _, pointer := range []string{
 		"/profile/given_names", "/profile/family_name", "/profile/birth_date",
 		"/profile/identity/document_kind", "/profile/identity/issuing_country",
 		"/profile/identity/document_number", "/profile/evidence/reference",
 		"/profile/addresses", "/profile/contact", "/profile/economic_activity",
 		"/profile/import_intent", "/profile/export_intent", "/profile/annual_turnover",
 		"/profile/employee_count", "/profile/expected_refund",
-	}
-	for _, pointer := range wantIndividual {
+	} {
 		if issue, ok := findFieldIssue(result.Missing, pointer); !ok || issue.Reason != "missing" {
 			t.Errorf("individual completeness missing %s; got %+v", pointer, result.Missing)
 		}
@@ -298,7 +310,10 @@ func TestCompletenessNamesMissingFields(t *testing.T) {
 			t.Errorf("organisation completeness missing %s; got %+v", pointer, orgResult.Missing)
 		}
 	}
+}
 
+func assertPartialCompleteness(t *testing.T, s *testServer) {
+	t.Helper()
 	partial := validIndividual()
 	partial["identity"] = map[string]any{
 		"document_kind":   "passport",
@@ -334,17 +349,23 @@ func TestCompletenessNamesMissingFields(t *testing.T) {
 	if _, ok := findFieldIssue(partialResult.Missing, "/profile/contact"); ok {
 		t.Fatalf("contact with email reported missing: %+v", partialResult.Missing)
 	}
+}
 
+func assertNoChannelCompleteness(t *testing.T, s *testServer) {
+	t.Helper()
 	noChannel := validIndividual()
 	noChannel["contact"] = map[string]any{"language": "en"}
 	noChannelDraft := createDraft(t, s, tokenOwner, "individual", "full", noChannel)
 	noChannelRec := s.request(t, tokenOwner, http.MethodGet,
 		"/api/v1/parties/drafts/"+noChannelDraft.Reference+"/completeness", "", "")
-	result = decodeCompleteness(t, noChannelRec)
+	result := decodeCompleteness(t, noChannelRec)
 	if _, ok := findFieldIssue(result.Missing, "/profile/contact"); !ok {
 		t.Fatalf("contact without email/phone not reported missing: %+v", result.Missing)
 	}
+}
 
+func assertInvalidCompleteness(t *testing.T, s *testServer) {
+	t.Helper()
 	invalidDraft := createDraft(t, s, tokenOwner, "individual", "full", validIndividual())
 	if _, err := s.store.Exec(t.Context(),
 		`UPDATE party_application_version
@@ -367,10 +388,6 @@ func TestCompletenessNamesMissingFields(t *testing.T) {
 	}
 	if issue, ok := findFieldIssue(invalidResult.Invalid, "/profile/addresses/0/country"); !ok || issue.Reason != "unknown_code" {
 		t.Fatalf("invalid stored address country = %+v", issue)
-	}
-
-	if got := scalarInt(t, s.store, `SELECT count(*) FROM taxpayer`); got != 0 {
-		t.Fatalf("identity rows exist with count %d, want 0", got)
 	}
 }
 

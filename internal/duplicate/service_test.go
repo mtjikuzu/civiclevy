@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
 func TestCheckEntryBlocksWithoutDisclosingHolder(t *testing.T) {
@@ -54,7 +55,11 @@ func TestCheckEntryBlocksWithoutDisclosingHolder(t *testing.T) {
 	if err != nil || !clearEntry.Complete || clearEntry.Warning != "" {
 		t.Fatalf("clear entry = %+v/%v, want complete", clearEntry, err)
 	}
+	assertEntryWarnings(t, svc, st)
+}
 
+func assertEntryWarnings(t *testing.T, svc *Service, st *store.Store) {
+	t.Helper()
 	partial, err := svc.CheckEntry(t.Context(), EntryCommand{
 		Application: "application-partial",
 		Subject:     Subject{Kind: KindIndividual, Issuer: "HOME"},
@@ -73,7 +78,11 @@ func TestCheckEntryBlocksWithoutDisclosingHolder(t *testing.T) {
 	}); !errors.Is(err, domain.ErrInvalid) {
 		t.Fatalf("invalid entry error = %v, want ErrInvalid", err)
 	}
+	assertEntryTxChecks(t, svc, st)
+}
 
+func assertEntryTxChecks(t *testing.T, svc *Service, st *store.Store) {
+	t.Helper()
 	var txErr error
 	if err := withTx(t, st, func(ctx context.Context, tx pgx.Tx) error {
 		_, txErr = svc.CheckEntryTx(ctx, tx, EntryCommand{
@@ -168,6 +177,12 @@ func TestReservePersistsNormalisedKeyAndIsIdempotent(t *testing.T) {
 		t.Fatalf("reservation rows after revision = %d, want 1", got)
 	}
 
+	assertReservationValidation(t, svc, st)
+	assertReservationTxChecks(t, svc, st)
+}
+
+func assertReservationValidation(t *testing.T, svc *Service, st *store.Store) {
+	t.Helper()
 	validationCases := []struct {
 		name string
 		cmd  ReservationCommand
@@ -187,7 +202,10 @@ func TestReservePersistsNormalisedKeyAndIsIdempotent(t *testing.T) {
 	if got := scalarInt(t, st, `SELECT count(*) FROM identity_record`); got != 1 {
 		t.Fatalf("rows after rejected commands = %d, want 1", got)
 	}
+}
 
+func assertReservationTxChecks(t *testing.T, svc *Service, st *store.Store) {
+	t.Helper()
 	var txRec Reservation
 	if err := withTx(t, st, func(ctx context.Context, tx pgx.Tx) error {
 		var txErr error
@@ -349,11 +367,14 @@ func TestConcurrentReservationExactlyOneWinnerAndDatabaseConstraint(t *testing.T
 	t.Parallel()
 	svc, st, _ := newTestService(t)
 	const workers = 8
-	type result struct {
-		application string
-		rec         Reservation
-		err         error
-	}
+	results := runConcurrentReservations(t, svc, workers)
+	assertConcurrentWinner(t, st, results, workers)
+	assertDirectDuplicateConstraint(t, st)
+}
+
+func runConcurrentReservations(t *testing.T, svc *Service, workers int) []concurrentReservationResult {
+	t.Helper()
+	type result = concurrentReservationResult
 	start := make(chan struct{})
 	results := make(chan result, workers)
 	var wg sync.WaitGroup
@@ -374,10 +395,18 @@ func TestConcurrentReservationExactlyOneWinnerAndDatabaseConstraint(t *testing.T
 	close(start)
 	wg.Wait()
 	close(results)
+	all := make([]concurrentReservationResult, 0, workers)
+	for res := range results {
+		all = append(all, res)
+	}
+	return all
+}
 
+func assertConcurrentWinner(t *testing.T, st *store.Store, results []concurrentReservationResult, workers int) string {
+	t.Helper()
 	winners := 0
 	winnerApp := ""
-	for res := range results {
+	for _, res := range results {
 		if res.err == nil {
 			winners++
 			winnerApp = res.application
@@ -402,10 +431,14 @@ func TestConcurrentReservationExactlyOneWinnerAndDatabaseConstraint(t *testing.T
 	if got := scalarString(t, st, `SELECT application FROM identity_record WHERE number = '000000001'`); got != winnerApp {
 		t.Fatalf("persisted winner application = %q, want %q", got, winnerApp)
 	}
-	if got := scalarInt(t, st, `SELECT count(*) FROM audit_record WHERE action = 'refusal' AND target = 'identity-reservation' AND reason = 'duplicate_identity'`); got != workers-1 {
+	if got := scalarInt(t, st, `SELECT count(*) FROM audit_record WHERE action = 'refusal' AND target = 'identity-reservation' AND reason = 'duplicate_identity'`); got != int64(workers-1) {
 		t.Fatalf("concurrent refusal audit rows = %d, want %d", got, workers-1)
 	}
+	return winnerApp
+}
 
+func assertDirectDuplicateConstraint(t *testing.T, st *store.Store) {
+	t.Helper()
 	_, err := st.Exec(t.Context(),
 		`INSERT INTO identity_record
 		 (reference, kind, issuer, document_kind, number, official_name, alias, birth_date,
@@ -423,9 +456,23 @@ func TestConcurrentReservationExactlyOneWinnerAndDatabaseConstraint(t *testing.T
 	}
 }
 
+type concurrentReservationResult struct {
+	application string
+	rec         Reservation
+	err         error
+}
+
 func TestLifecycleTransitionsRejectAndRelease(t *testing.T) {
 	t.Parallel()
 	svc, st, _ := newTestService(t)
+	assertConfirmPartyErrorPaths(t, svc, st)
+	assertRejectInvalidCases(t, svc, st)
+	assertRejectSuccess(t, svc, st)
+	assertReleaseAndArchive(t, svc, st)
+}
+
+func assertConfirmPartyErrorPaths(t *testing.T, svc *Service, st *store.Store) {
+	t.Helper()
 	if _, err := svc.Reserve(t.Context(), reservationCommand("application-mismatch", 1,
 		individualSubject("000000001", "Mismatch"))); err != nil {
 		t.Fatalf("Reserve mismatch error = %v", err)
@@ -450,7 +497,10 @@ func TestLifecycleTransitionsRejectAndRelease(t *testing.T) {
 	if fresh := freshReservation(t, st, "application-mismatch"); fresh.State != StatePending {
 		t.Fatalf("pending state after failed confirm = %q", fresh.State)
 	}
+}
 
+func assertRejectInvalidCases(t *testing.T, svc *Service, st *store.Store) {
+	t.Helper()
 	if _, err := svc.Reserve(t.Context(), reservationCommand("application-reject", 1,
 		individualSubject("000000002", "Reject Me"))); err != nil {
 		t.Fatalf("Reserve reject error = %v", err)
@@ -476,7 +526,10 @@ func TestLifecycleTransitionsRejectAndRelease(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("RejectApplicationTx error-path transaction error = %v", err)
 	}
+}
 
+func assertRejectSuccess(t *testing.T, svc *Service, st *store.Store) {
+	t.Helper()
 	var rejected Reservation
 	if err := withTx(t, st, func(ctx context.Context, tx pgx.Tx) error {
 		var txErr error
@@ -497,7 +550,10 @@ func TestLifecycleTransitionsRejectAndRelease(t *testing.T) {
 		rejected.Reference); got != 1 {
 		t.Fatalf("rejected history rows = %d, want 1", got)
 	}
+}
 
+func assertReleaseAndArchive(t *testing.T, svc *Service, st *store.Store) {
+	t.Helper()
 	if _, err := svc.Reserve(t.Context(), reservationCommand("application-release", 1,
 		individualSubject("000000003", "Release Me"))); err != nil {
 		t.Fatalf("Reserve release error = %v", err)
@@ -517,12 +573,10 @@ func TestLifecycleTransitionsRejectAndRelease(t *testing.T) {
 		t.Fatalf("released state = %q", released.State)
 	}
 	assertReservationEqual(t, released, freshReservation(t, st, "application-release"))
-
 	if _, err := svc.Reserve(t.Context(), reservationCommand("application-after-reject", 1,
 		individualSubject("000000002", "Released Key Reused"))); err != nil {
 		t.Fatalf("rejected key should no longer block exact reservation: %v", err)
 	}
-
 	if err := withTx(t, st, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := svc.ArchivePartyTx(ctx, tx, TransitionCommand{Party: " ", Actor: domain.PrincipalID("x")}); !errors.Is(err, domain.ErrInvalid) {
 			t.Fatalf("ArchivePartyTx invalid error = %v, want ErrInvalid", err)
@@ -672,6 +726,13 @@ func TestRecheckAndApprovalExactCollisionPaths(t *testing.T) {
 	if _, err := svc.Reserve(t.Context(), existingCmd); err != nil {
 		t.Fatalf("Reserve existing error = %v", err)
 	}
+	assertRecheckPaths(t, svc, st, existingCmd)
+	assertRecheckTxPaths(t, svc, st)
+	assertApprovalPaths(t, svc, st, existingCmd)
+}
+
+func assertRecheckPaths(t *testing.T, svc *Service, st *store.Store, existingCmd ReservationCommand) {
+	t.Helper()
 	if err := svc.Recheck(t.Context(), CheckCommand{Application: "application-existing", Subject: existingCmd.Subject}); err != nil {
 		t.Fatalf("Recheck own reservation error = %v", err)
 	}
@@ -691,7 +752,10 @@ func TestRecheckAndApprovalExactCollisionPaths(t *testing.T) {
 	if err := svc.Recheck(t.Context(), CheckCommand{Application: "application-other", Subject: Subject{Kind: KindIndividual}}); !errors.Is(err, ErrIncompleteIdentity) {
 		t.Fatalf("Recheck incomplete error = %v, want ErrIncompleteIdentity", err)
 	}
+}
 
+func assertRecheckTxPaths(t *testing.T, svc *Service, st *store.Store) {
+	t.Helper()
 	if err := withTx(t, st, func(ctx context.Context, tx pgx.Tx) error {
 		if err := svc.RecheckTx(ctx, tx, CheckCommand{
 			Application: "application-tx-check", Subject: individualSubject("000000001", "Other"),
@@ -702,7 +766,6 @@ func TestRecheckAndApprovalExactCollisionPaths(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("RecheckTx transaction error = %v", err)
 	}
-
 	if err := withTx(t, st, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := svc.ReserveTx(ctx, tx, reservationCommand("application-in-flight", 1,
 			individualSubject("000000009", "In Flight"))); err != nil {
@@ -725,7 +788,10 @@ func TestRecheckAndApprovalExactCollisionPaths(t *testing.T) {
 	if got := scalarInt(t, st, `SELECT count(*) FROM identity_record WHERE application = 'application-in-flight'`); got != 0 {
 		t.Fatalf("rolled back in-flight rows = %d, want 0", got)
 	}
+}
 
+func assertApprovalPaths(t *testing.T, svc *Service, st *store.Store, existingCmd ReservationCommand) {
+	t.Helper()
 	if _, err := svc.CheckApproval(t.Context(), ApprovalCommand{
 		Application: "application-other", Revision: 1, Subject: individualSubject("000000001", "Other"),
 		Actor: domain.PrincipalID("principal-service"), Office: "A", RequestID: "req-approval-dup",
@@ -751,7 +817,6 @@ func TestRecheckAndApprovalExactCollisionPaths(t *testing.T) {
 	if _, err := svc.CheckApproval(t.Context(), ApprovalCommand{Application: "application-other", Revision: 1, Subject: Subject{Kind: KindIndividual}}); !errors.Is(err, ErrIncompleteIdentity) {
 		t.Fatalf("CheckApproval incomplete error = %v, want ErrIncompleteIdentity", err)
 	}
-
 	own, err := svc.CheckApproval(t.Context(), approvalCommand("application-existing", 1, existingCmd.Subject))
 	if err != nil {
 		t.Fatalf("CheckApproval own reservation error = %v", err)

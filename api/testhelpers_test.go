@@ -271,7 +271,7 @@ func operationParameters(t *testing.T, spec map[string]any, op specOperation) []
 	return out
 }
 
-func resolveParameter(t *testing.T, spec map[string]any, param map[string]any) map[string]any {
+func resolveParameter(t *testing.T, spec, param map[string]any) map[string]any {
 	t.Helper()
 	if ref, ok := param["$ref"].(string); ok {
 		return asMap(t, resolveLocalRef(t, spec, ref))
@@ -283,30 +283,47 @@ func operationHasExample(t *testing.T, spec map[string]any, value any) bool {
 	t.Helper()
 	switch typed := value.(type) {
 	case map[string]any:
-		if ref, ok := typed["$ref"].(string); ok {
-			_ = resolveLocalRef(t, spec, ref)
-		}
-		if _, ok := typed["example"]; ok {
+		return mapHasExample(t, spec, typed)
+	case []any:
+		return anyHasExample(t, spec, typed)
+	}
+	return false
+}
+
+func mapHasExample(t *testing.T, spec, typed map[string]any) bool {
+	t.Helper()
+	if ref, ok := typed["$ref"].(string); ok {
+		_ = resolveLocalRef(t, spec, ref)
+	}
+	if _, ok := typed["example"]; ok {
+		return true
+	}
+	if examples, ok := typed["examples"]; ok && examplesNonEmpty(examples) {
+		return true
+	}
+	for _, item := range typed {
+		if operationHasExample(t, spec, item) {
 			return true
 		}
-		if examples, ok := typed["examples"]; ok {
-			if list, ok := examples.([]any); ok && len(list) > 0 {
-				return true
-			}
-			if entries, ok := examples.(map[string]any); ok && len(entries) > 0 {
-				return true
-			}
-		}
-		for _, item := range typed {
-			if operationHasExample(t, spec, item) {
-				return true
-			}
-		}
-	case []any:
-		for _, item := range typed {
-			if operationHasExample(t, spec, item) {
-				return true
-			}
+	}
+	return false
+}
+
+func examplesNonEmpty(examples any) bool {
+	if list, ok := examples.([]any); ok {
+		return len(list) > 0
+	}
+	if entries, ok := examples.(map[string]any); ok {
+		return len(entries) > 0
+	}
+	return false
+}
+
+func anyHasExample(t *testing.T, spec map[string]any, typed []any) bool {
+	t.Helper()
+	for _, item := range typed {
+		if operationHasExample(t, spec, item) {
+			return true
 		}
 	}
 	return false
@@ -330,7 +347,7 @@ func requestExampleValues(t *testing.T, spec map[string]any, op specOperation) [
 	return exampleValuesFromMedia(t, spec, media)
 }
 
-func exampleValuesFromMedia(t *testing.T, spec map[string]any, media map[string]any) []any {
+func exampleValuesFromMedia(t *testing.T, spec, media map[string]any) []any {
 	t.Helper()
 	var out []any
 	if example, ok := media["example"]; ok {
