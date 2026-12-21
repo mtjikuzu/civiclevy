@@ -2,7 +2,7 @@
 
 The product reference is [PRD v1.2](prd/prd-v1.2.md) ([PDF](prd/prd-v1.2.pdf)), which defines REG-001 to REG-050.
 The build contract is [the registry build pack](registry-build-pack.md) (R1 to R14) plus [ARCHITECTURE.md](../ARCHITECTURE.md).
-This file maps one onto the other and defines the extended backlog (E0 to E14) that follows R14b.
+This file maps one onto the other and defines the extended backlog (E0 to E15) that follows R14b.
 
 ## Precedence
 
@@ -44,6 +44,7 @@ This file maps one onto the other and defines the extended backlog (E0 to E14) t
 | R12 joint risk and customs | REG-018, REG-050 (part). Finish with E14a to E14d, E14v to E14y |
 | R13 audit and access | REG-017, REG-020 (part). Finish with E2k, E2l, E14l to E14q |
 | R14 public contract and proof | REG-019, OpenAPI contract (section 8.1, part). Finish with E14e to E14k and the API contract for each new route |
+| Second source study (registry) | Finish with E1f to E1i, E12f to E12n, E15a to E15j |
 
 ## Extended backlog
 
@@ -108,6 +109,83 @@ Keep the permanent TIN as the default Trader ID. When the pack enables separate 
 - Given 1 taxpayer with income tax and customs active under the default pack, when customs enquires, then the Trader ID is the same TIN used for income tax.
 - Given a permitted link from TIN A to code C1, when another TIN claims C1 or A claims C2, then both attempts fail and the authorised reply still shows A and C1.
 
+### E12f · Tighten personal name and age checks | REG-003 | Depends on E12a
+
+Refuse digits in given and family names. Add pack bounds on age at the submission date:
+- a minimum age that refuses submission unless the subtype allows minors;
+- a maximum plausible age, reported as a non-blocking warning.
+
+Outside scope are guardians and name transliteration.
+
+- Given a given name containing a digit, when validated, then the field is refused.
+- Given a Republic of Example minimum age of 16 and an applicant aged 15 under the resident individual subtype, when submitted, then submission is refused naming the birth date.
+- Given an applicant aged 121, when validated, then a warning is returned and the draft can still be saved.
+
+### E12g · Capture marital status and a spouse link | REG-003 | Depends on E12f
+
+Add an optional marital status to individual profiles, from a pack list. When the pack marks a status as requiring a spouse, require a spouse name. Accept an optional spouse TIN, which must pass the TIN check and belong to an existing individual, without disclosing that individual's details. Outside scope are joint assessment and spouse consent.
+
+- Given a married applicant without a spouse name, when submitted, then the spouse name is identified as missing.
+- Given a spouse TIN valid in form but not issued, when validated, then the field is refused with a safe reason and no other party is revealed.
+
+### E12h · Accept secondary activity sectors | REG-003 | Depends on E12a
+
+Allow an ordered list of secondary sectors beside the primary sector. Each must be enabled in the pack, appear once and differ from the primary. Segmentation and tax-choice rules stay on the primary sector unless a pack rule names secondary sectors. Outside scope are activity start dates and sector licences.
+
+- Given secondaries 6201 and 6201, when validated, then the repeated code is refused.
+- Given a secondary equal to the primary, when validated, then it is refused and the saved profile keeps the earlier revision.
+
+### E12i · Apply a pack contact policy and flag shared contacts | REG-003, REG-010 | Depends on E12a, E12b
+
+Let the pack require email, phone, either, or both. Normalise email (trimmed and case-folded) and phone (one international form), and store blind indexes beside the sealed values. At submission and at final review, compare them against active, dormant and pending parties across offices. A pack uniqueness mode per contact kind sets the outcome:
+- off;
+- advisory review signal (the default);
+- blocking hold until an independent checker records the parties as distinct.
+
+Never reveal the other holder to the applicant. Add a scoped report listing contact values held by more than one party. Outside scope are contact verification codes and changing exact identity reservations.
+
+- Given the pack requiring both email and phone, when an applicant supplies only email, then the phone is identified as missing.
+- Given an active party with `a.citizen@example.org`, when a new application uses `A.Citizen@Example.org`, then it is held with one advisory contact candidate and the applicant sees only a generic reason.
+- Given 3 parties sharing one phone, when a scoped officer runs the contact report, then 1 row lists the 3 parties and no out-of-scope party is named.
+
+### E12j · Limit open applications and create attempts | REG-015 | Depends on R14b
+
+Allow each self-service owner only one open full registration application (draft, submitted, held or returned) at a time, enforced under concurrency. Add a pack limit on application creates per owner per window. It is enforced durably and before any draft is saved, and returns 429 with a retry time. Assisted officers are exempt from both limits. Outside scope are anonymous traffic limits and amendment applications.
+
+- Given an owner with 1 returned application, when they open another full application, then the request is refused as a conflict naming the open reference.
+- Given a Republic of Example limit of 5 creates per hour, when a sixth create arrives within the hour, then it returns 429 with a retry time and no draft is stored, also after a service restart.
+
+### E12k · Keep draft routing and applicant guidance current | REG-015, REG-023 | Depends on E12l
+
+Re-derive the owning office when a revision changes the physical address of a self-service draft. Give each application a capture due date from a pack number of days. Return next-step guidance for each state in the applicant's own view: what to do next and which channels to use. Outside scope are notifications and changing the office after submission.
+
+- Given a self-service draft whose physical district changes, when revised, then the next read shows the newly routed office and history records the change.
+- Given an assisted draft opened on 2 March with a pack capture limit of 3 days, when read, then the due date is 5 March.
+- Given a returned application, when the owner reads it, then the guidance names the correction step and channels, without internal flags.
+
+### E12l · Route applications by district and segment rules | REG-013, REG-017 | Depends on E12a
+
+Replace fixed region routing with a priority-ordered pack routing table matched on region, district code, party kind and declared size. A blank field matches any value, and a default office applies when nothing matches. A declared large taxpayer always routes to the large-taxpayer office. An assisted channel may name an office, which must exist in the pack. Record the matched rule id and the office in submission history, and keep the submission office separate from the deciding office. Outside scope are transfers after completion and segment recalculation.
+
+- Given a rule for district D2 at priority 10 and a default rule at 1000, when a party with a D2 address submits, then it routes to D2's office and history names rule 10.
+- Given a declared large company in D2, when submitted, then it routes to the large-taxpayer office.
+- Given an assisted capture naming an unknown office, when submitted, then it fails validation on the office field.
+
+### E12m · Claim and reassign review work | REG-017, REG-024 | Depends on E12d
+
+Let a checker claim an unclaimed application in their office queue. A second claim conflicts, and only the claimant may decide while the claim stands. A supervisor in the same office may release a claim, or reassign it to another checker with a reason. Reassignment to a contributor is refused. Claims and reassignments go to history. The queue shows the claimant and counts by state. Outside scope are cross-office reassignment and workload balancing.
+
+- Given one claimed application, when another checker tries to decide it, then the decision is refused and the claim remains.
+- Given a reassignment to the application's maker, when submitted by the supervisor, then it is refused as a contributor action.
+
+### E12n · Escalate overdue registration reviews | REG-017, REG-049 | Depends on E1c, E12d
+
+Add pack review deadlines in business days for each stage: review, correction and legal opinion. Deadlines use the pack weekday and holiday calendar and count only active processing time. A daily job finds applications past their stage deadline and emits one escalation per breach to the office supervisor, through the E1c task path. A breach in review also lists the application in the supervisor's overdue view. Outside scope are automatic decisions and deadlines for other modules.
+
+- Given a 5-business-day review deadline and a submission on a Friday before a pack holiday Monday, when the job runs, then the due date skips both weekend days and the holiday.
+- Given one overdue application, when the daily job runs twice, then the supervisor receives exactly one escalation.
+- Given 3 days paused for legal advice, when the job runs, then those days do not count.
+
 ### Epic E1 · Lifecycle events and outbox
 
 ### E1a · Save lifecycle events with each transition | REG-014, REG-049 | Depends on R14b
@@ -145,6 +223,43 @@ Replace the single catch-all local receiver with a destination registry and expl
 
 - Given 2 subscribers to 1 committed transition, when one is offline, then the other acknowledges immediately and the first receives the same event on recovery.
 - Given 1 unsubscribed recipient, when a taxpayer status change commits, then it receives no payload or delivery record.
+
+### E1f · Render pack notice templates for owners | REG-049, REG-021 | Depends on E1e, E2i
+
+Add a notice destination that subscribes to owner notice events and renders a pack template. The template is chosen by family, channel, language and effective date, and the highest version wins. Substitute named fields and refuse a template with an unknown field when the pack loads. Mask personal identifiers unless the family allows them. Resolve the recipient from the owner's correspondence preference, using the postal address before the physical address for letters and never inventing an address. Record one notice per event, family and channel. Outside scope are sending through real providers and changing lifecycle decisions.
+
+- Given a completion event and a Republic of Example template for email and letter, when delivered twice, then exactly 1 email notice and 1 letter notice exist with the TIN and a masked phone.
+- Given an owner with no email and no postal or physical address, when a rejection event arrives, then the notice is recorded as unsendable with the reason and no channel is invented.
+- Given a template version effective from 1 July, when an event dated 30 June is rendered, then the earlier version is used.
+
+### E1g · Track notice delivery with bounded retries | REG-049 | Depends on E1f
+
+Send rendered email and SMS notices through a simulated channel adapter. Keep each notice's state as pending, sent, delivered, failed or unsendable. Count attempts and retry failures with backoff inside a pack window and limit. Accept delivery and failure callbacks once. Let an operator retry only notices that are still retryable. Portal inbox notices stay delivered on commit. Outside scope are real providers and marketing messages.
+
+- Given a channel outage and a pack limit of 3 attempts in 72 hours, when the third attempt fails, then the notice stays failed, is visible to operators and is not retried again.
+- Given an unsendable notice, when an operator asks for a retry, then the request is refused and the notice is unchanged.
+- Given a delivered callback received twice, when processed, then the notice is delivered once and history has 1 entry.
+
+### E1h · Queue postal letters for office printing | REG-049, REG-021 | Depends on E1f, R13a
+
+Store each rendered letter as an accessible PDF with escaped content and the pack issuer footer, in a print queue scoped to the owner's office. Refuse a letter without a resolvable address. Let officers in scope list and download letters, and mark them printed with a batch reference. Marking is idempotent and records the actor in history. Outside scope are printer hardware and postage.
+
+- Given 2 letters in office A and 1 in office B, when an office A officer lists the queue, then 2 letters appear and reading the office B letter is refused.
+- Given a printed letter, when it is marked printed again, then the batch reference is unchanged and history records 1 print.
+
+### E1i · Expose delivery status and dead-letter recovery | REG-049 | Depends on E1e, R13a
+
+Add authorised reads of deliveries per destination and subject, with their attempts and unresolved dead letters. Add a per-application roll-up status:
+- complete when every subscribed destination has acknowledged;
+- in progress while retries are pending;
+- partial when some destinations acknowledged and others are dead-lettered;
+- failed when every destination is dead-lettered.
+
+Add a separately permissioned requeue that keeps the event id, destination and subject order, and record every requeue in history. Outside scope are editing payloads and external brokers.
+
+- Given 1 dead-lettered event and 1 later event for the same subject, when an operator requeues the first, then it is delivered before the second and both keep their ids.
+- Given two subscribers where one acknowledged and one is dead-lettered, when the application view is read, then the status is partial and both destinations are listed.
+- Given a reader without the recovery permission, when they request a requeue, then access is refused and the dead letter stays unresolved.
 
 ### Epic E2 · Profile maintenance
 
@@ -242,6 +357,32 @@ Apply a Tier 2 address or activity change on a definitive automated match. Route
 - Given a failed or inconclusive Tier 2 check, when a contributor tries to approve or a reviewer lacks documentary evidence, then approval fails and the old value remains effective.
 - Given the same pending change, when an independent reviewer approves it with documentary evidence, then it takes effect without a successful repeat check.
 
+### E2n · Refuse empty amendments and notify decisions | REG-033, REG-021 | Depends on E2b, E2e
+
+Refuse a profile amendment at submission when the proposed revision differs from its base in no field. The refusal names the request and leaves no reservation behind. Queue one owner notice event when a Tier 2 or Tier 3 amendment is approved, returned or rejected. The notice carries the request reference and the decision, never the protected values. Keep the Tier 1 alerts to the old and new contacts. Outside scope are letter templates and new delivery channels.
+
+- Given an amendment whose proposed profile equals revision 4, when the owner submits it, then the request is refused as unchanged and no reservation exists.
+- Given a Tier 3 legal name change, when an independent checker approves it, then exactly 1 decision notice is queued with the request reference and no name values.
+
+### E2o · Bound year end changes by pack period limits | REG-037 | Depends on E2j
+
+At submission and at approval, compute the transitional period between the old and new financial year end. Refuse it when it exceeds the pack's maximum in months. Return non-blocking warnings in three cases:
+- the period is shorter or longer than twelve months;
+- the taxpayer holds no active income tax type;
+- open income tax periods will be replaced.
+
+Record the computed period on the Filing instruction. Outside scope are stub returns and recalculating assessments.
+
+- Given a Republic of Example maximum of 18 months, when a company's change gives a 19-month transitional period, then the amendment is refused and the old year end stays effective.
+- Given a move from 28 February to 31 December, when submitted, then the response warns of a 10-month short period and approval sends Filing 1 instruction carrying both dates and the length.
+
+### E2p · Keep a verified refund account on bank removal | REG-021, REG-036 | Depends on E2f
+
+Refuse an amendment that clears the bank reference while the taxpayer holds an active type that can receive refunds. The amendment is allowed only if it also supplies a replacement that passes bank verification. Keep the prior reference readable in effective history. Preserve the Tier 3 step-up, evidence and refund-hold rules. Outside scope are paying refunds and closing bank accounts.
+
+- Given an active VAT registration and a verified bank reference, when an amendment removes the reference without a replacement, then it is refused and the old reference stays effective.
+- Given a replacement that passes verification and independent approval, when committed, then the new reference takes effect and the old one remains in history.
+
 ### Epic E3 · Suspension and reactivation
 
 ### E3a · Monitor returns due before suspension | REG-038 | Depends on E2a, E1c
@@ -308,6 +449,13 @@ Consume the approved resumption event in a local Filing schedule projection keye
 
 - Given suspended VAT resuming on 1 July, when approved and delivered twice, then the projection starts in July with 1 entry per due period and no change to June.
 - Given 1 existing July entry, when the same effective period arrives after restart, then no second July entry appears.
+
+### E3j · Start an approved suspension on a future date | REG-039, REG-038 | Depends on E3f, E3g
+
+Let the owner or a maker request a suspension start on or after today and carry it into the pending case. When all gates pass and an independent checker approves before that date, hold the case as cleared. The daily run suspends the type on the start date, after rechecking the gates. Never accept a start earlier than the approval day. Outside scope are backdated suspensions and ledger writes.
+
+- Given a request starting on 1 September with all 3 gates passing on 20 August, when the checker approves on 20 August, then the type stays Active until the daily run on 1 September suspends it and Filing receives 1 pause instruction.
+- Given a cleared case starting on 1 September and a new open case on 31 August, when the daily run reaches 1 September, then the type stays Active and the case is blocked.
 
 ### Epic E4 · Deregistration and archival
 
@@ -377,6 +525,34 @@ Send the owner a notice for outstanding final returns alongside the officer task
 - Given 1 unfiled final return, when clearance runs twice, then the owner receives 1 notice and the return officer gets 1 linked task.
 - Given 1 net credit and no open cases or returns, when Accounting is unavailable and later acknowledges the refund clearance event, then the same key retries and closure waits for confirmed settlement.
 
+### E4j · Let owners request whole-taxpayer closure | REG-042, REG-045 | Depends on E4g, E4i
+
+Let a signed-in owner propose closure of their own taxpayer record, list their closure requests and withdraw one while it is pending. The request uses the same proposal, ground verification and clearance case as an officer proposal and records the owner channel. An officer confirms it before an independent checker decides. The owner sees the blocking gates in plain words, without internal case details. Outside scope are owner approval of any closure and closing another party's record.
+
+- Given an owner of an active individual record with no open work, when they propose closure with a ground and an event date, then 1 pending case opens on the owner channel, the record is reserved and no status changes until an independent checker approves.
+- Given an owner with 1 unfiled final return, when they read their request, then it lists that period as blocking and shows no other party's or officer's data.
+- Given a pending owner request with a final-period instruction queued, when the owner withdraws it twice, then the reservation is released and Filing receives exactly 1 restoration.
+
+### E4k · Require a verified payout account before closing with a credit | REG-044 | Depends on E4i, E2f
+
+When a closure case covers a type the pack marks as refund-bearing, require at least one current bank account with verified ownership before the case opens. When the balance gate later finds a credit, recheck that a verified account still exists before routing the refund task. Outside scope are paying refunds and changing bank details inside the case.
+
+- Given a VAT closure for a taxpayer with no verified bank account, when proposed, then it is refused naming the missing account and no reservation is taken.
+- Given a credit of 50 and the only verified account removed after the case opened, when the daily recheck runs, then the balance gate stays blocked with a payout-account reason and no refund task is sent.
+- Given a credit of 50 and a verified account, when the gate runs twice, then exactly 1 refund task is routed.
+
+### E4l · Send back, hold and record administrative closure grounds | REG-042, REG-045 | Depends on E4g
+
+Let an independent checker send a pending closure case back to its maker with a required reason. Let the maker hold a case with a reason while waiting for the applicant. A returned case keeps its reservation and gates, and resubmission re-evaluates clearance. Add two grounds that need no external register:
+- duplicate record, which must name the surviving TIN;
+- administrative closure, which requires a decision reference.
+
+None of these actions is allowed once the case is final. Outside scope are merging records and reopening a terminal TIN.
+
+- Given a pending case, when a checker sends it back without a reason, then the request is refused and the case is unchanged.
+- Given a case on hold, when the daily job runs, then no gate task is re-sent until the hold is lifted.
+- Given a duplicate-record ground naming an unknown TIN, when proposed, then it is refused.
+
 ### Epic E5 · Transfers
 
 ### E5a · Open a verified transfer case | REG-046 | Depends on E2g
@@ -423,6 +599,33 @@ Check maintenance, document changes, type edits, suspension, closure and transfe
 - Given 2 independent accounts, when VAT suspension opens, then unrelated payroll work can proceed but a whole-taxpayer change waits until rejection, withdrawal or completion commits.
 - Given 2 unrelated VAT holders, when the first requests closure, then the second can still submit a VAT amendment.
 
+### E5g · Apply the verified relocation address on acceptance | REG-046, REG-047 | Depends on E5c, E5d
+
+Store the verified destination address on the relocation case. When the receiving office accepts, write it to the profile as a new effective revision so that the reissued certificate shows the new address. Refuse a relocation whose verified district resolves to the current office, and point the requester to an ordinary address amendment. Require a non-blank reason on every transfer request. Opening a case still never changes the home office. Outside scope are postal address changes and moving open filing periods.
+
+- Given a taxpayer in office A relocating to a point in the South region, when office B accepts, then the profile's physical address is the verified destination, the revision increases by 1 and 1 certificate replacement is queued.
+- Given a relocation to an address that still routes to office A, when submitted, then no case opens and the response explains that an address amendment is required.
+
+### E5h · Withdraw or reject a pending transfer | REG-047, REG-032 | Depends on E5c, E5f
+
+Add three terminal outcomes to the transfer case:
+- the requester or a scoped maker withdraws a pending case;
+- a supervisor in the losing office rejects a pending case;
+- a supervisor in the receiving office rejects a transferred case.
+
+Each needs a reason, releases the taxpayer reservation, revokes any receiving-office dossier grant and leaves the home office unchanged. Outside scope are reopening a closed case and physical archive returns.
+
+- Given a pending transfer from A to B, when the owner withdraws it with a reason, then the case is withdrawn and a maintenance amendment can submit immediately.
+- Given a transferred case, when a supervisor in B rejects it with a reason, then B can no longer read the dossier and the taxpayer stays in A.
+- Given a transferred case, when a supervisor in A tries to reject it as the receiving office, then the request fails and the case stays Transferred.
+
+### E5i · Block handover on overdue unfiled periods | REG-047 | Depends on E5b
+
+Extend transfer clearance with the existing adapter pattern. Block losing-office approval while any registered type has an unfiled obligation past its due date. Return draft returns and a non-zero account balance as handover warnings. Fail closed when a blocking source is unavailable, and list any unavailable warning sources. Outside scope are posting returns and settling balances.
+
+- Given 1 overdue unfiled VAT period, when a supervisor in office A approves the transfer, then it stays pending and the blocker names the period.
+- Given 1 draft return and a credit balance but no blockers, when approved, then the status becomes Transferred and both warnings are recorded on the handover.
+
 ### Epic E6 · Officer-initiated and migrated records
 
 ### E6a · Register a proven liability on an officer's request | REG-026 | Depends on E1c
@@ -460,6 +663,17 @@ Carry the authority source and audit, customs or discovery evidence through appr
 - Given a business liable from 1 April and approved on 1 June, when Filing receives the order twice, then the first monthly period is April and none precedes April.
 - Given 1 existing TIN with audit proof and no consent, when an independent supervisor adds VAT, then the authority source persists and 1 formal notice uses the existing TIN.
 
+### E6f · Warn when importers lack a required type | REG-011, REG-050 | Depends on E6d, E0b
+
+Evaluate each taxpayer's recent synthetic customs declarations within the pack lookback, ignoring rejected and cancelled ones. Raise two kinds of warning:
+- a missing-registration warning when imports exist without an active, approved or pending import tax type;
+- a review warning when declarations exist without an active-like VAT registration.
+
+Show the warnings at type eligibility and at VAT request time. An unavailable source returns an explicit unavailable result, never "no issues". Outside scope are compulsory cases and live customs feeds.
+
+- Given 2 accepted imports in the last 6 months and no import tax type, when eligibility is evaluated, then 1 missing-registration warning appears, and a rejected declaration alone produces none.
+- Given the customs source is down, when readiness is evaluated, then the result is unavailable.
+
 ### Epic E7 · Structures and ownership
 
 ### E7a · Attach branches and trading names to one TIN | REG-031, REG-003 | Depends on E2e
@@ -491,12 +705,23 @@ Traverse the approved graph as of a requested date for authorised staff. Multipl
 - Given a second direct stake of 5% ending on 1 June, when queried for 31 May and 1 June, then total effective ownership is 35% and 30% respectively.
 - Given a link back to a visited company, when traversal reaches it, then the cycle is flagged and no stake is counted twice.
 
-### E7e · Collect ownership at application time | REG-005, REG-021 | Depends on E7c
+### E7e · Collect ownership at application time | REG-005, REG-021, REG-003 | Depends on E7c
 
 Apply the direct graph checks on entity and trust applications. Distinguish profit, equity, voting and effective control, support directors, partners, shareholders, settlors, trustees, protectors and beneficiaries, and carry PEP flags to protected revisions. Classify director changes as Tier 2 and clear them on a definitive automated match. Route failed or inconclusive checks to independent review with documentary evidence. Classify beneficial ownership edits as Tier 3 and always require independent approval. Outside scope are public disclosures.
 
+Also in scope: apply a pack table per legal form when ownership and control are collected:
+- the roles allowed for the form, with trust roles allowed only on trusts;
+- the minimum count of each role, for example two partners for a partnership, one owner or one senior managing official for a company, and one trustee and one beneficiary for a trust;
+- the statutory officer kinds the form must name.
+
+Require a percentage on share-holding roles. Require an identifier, or a recorded reason for its absence, for every declared person. Refuse ending the last trustee or beneficiary without a replacement. Report every shortfall and every disallowed role at submission.
+
 - Given a trust with a settlor controlling 25% and a protector exercising effective control, when submitted with a beneficiary holding 24.99% without control, then both qualifying people are flagged and the BODS 0.4 statements retain their distinct roles.
 - Given direct shares totalling 101%, when captured before issue, then the application identifies the excess and cannot complete.
+- Given a Republic of Example partnership declaring 1 partner, when submitted, then the partner count is identified and the application cannot complete.
+- Given a trust listing a shareholder, when submitted, then the role is refused for the trust form.
+- Given a trust whose only trustee is ended without a replacement, when the amendment is submitted, then it fails and the trustee stays current.
+- Given a company without the public officer its legal form requires, when submitted, then the missing officer is reported.
 
 ### E7f · Authorise financial intelligence graph queries | REG-005 | Depends on E7d, E7e
 
@@ -504,6 +729,20 @@ Expose effective ownership and BODS 0.4 JSON to the financial intelligence role 
 
 - Given a 60% stake in a parent holding 50% of its subsidiary, when a scoped investigator queries the subsidiary, then the graph reports 30% and flags the person at a 25% threshold.
 - Given the same 2 links outside the warrant, when queried, then no relationship is returned and the refusal is recorded.
+
+### E7g · Give branches stable references and a dated lifecycle | REG-031 | Depends on E7a, E2b
+
+Give each branch on an approved revision:
+- a stable reference that is unique within its TIN and survives later revisions;
+- a name;
+- an optional pack establishment category;
+- an opening date.
+
+Mark exactly one establishment as the main place of business. Let an amendment close a branch with a reason and a closing date after its opening date. Refuse closing or removing the main establishment until another is marked main. Reopen only a closed branch, with a reason. Outside scope are branch TINs, sub-account numbers and payroll.
+
+- Given a company with 3 branches and 1 main establishment, when an amendment marks a second branch as main, then exactly 1 branch is main on the new revision and the earlier revision still shows the first.
+- Given a branch opened on 1 March, when an amendment closes it on 28 February or without a reason, then validation fails.
+- Given the main establishment, when an amendment tries to close it, then the request fails until another branch is marked main.
 
 ### Epic E8 · Tax agents and mandates
 
@@ -535,6 +774,31 @@ Resolve exceptional walk-in bank authority against an active taxpayer-signed hig
 - Given a representative with 2 identity proofs and power of attorney but only VAT and PAYE viewing and filing through 2027-12-31, when editing bank details, then the fields are read-only and both a direct bank write and a CIT edit return 403.
 - Given 1 signed bank mandate revoked 1 second before approval, when checked again, then the edit is refused even with the old reference.
 
+### E8e · Enforce representative kind eligibility and caps | REG-016 | Depends on E8b
+
+Apply the pack's representative kind flags when a mandate is offered and again when it is accepted:
+- an organisation-only kind may act only for an organisation client;
+- an individual-representative kind must be held by an individual taxpayer.
+
+Add a pack maximum of accepted mandates per client for each kind, for example one bookkeeper and one accounting officer, and recheck it at acceptance. Keep the existing per-representative client cap. Outside scope are delegated action enforcement and live professional registers.
+
+- Given a public officer kind marked organisation-only, when an individual client offers it a mandate, then the offer fails with a field error.
+- Given a bookkeeper kind limited to 1 per client and 1 accepted bookkeeper mandate, when a second bookkeeper accepts an offer from the same client, then acceptance fails and the first stays accepted.
+
+### E8f · Suspend and withdraw representative roles | REG-016 | Depends on E8b
+
+Add suspended and withdrawn states to representative roles, each with a reason and an independent checker.
+- A suspended role cannot receive or accept offers. Its accepted mandates are ineffective while it is suspended, without being rewritten.
+- Withdrawing a role ends every open mandate in the same transaction.
+- When a client or representative reaches a terminal status, end their open mandates with the terminal-party reason in the closure transaction.
+- A practice number is unique among active roles of the same kind.
+
+Outside scope are live professional registers and staff-created mandates.
+
+- Given a practitioner with 2 accepted mandates, when the role is suspended, then both mandates read as ineffective, and after reinstatement both are effective again without new acceptance.
+- Given a client deregistered on 18 June, when the closure commits, then its open mandates are ended in the same transaction.
+- Given an active practitioner holding practice number PR-000123, when a second taxpayer registers the same number for the same kind, then registration fails.
+
 ### Epic E9 · Verifiable certificates
 
 ### E9a · Sign registration credentials | REG-048 | Depends on E1b
@@ -562,8 +826,12 @@ Encode a short verification link as a QR symbol using a fixed format sized for t
 
 Render a downloadable PDF from the issued credential with selectable text, reading order, serial, dates, QR symbol and a text link. Use the same data for the document and verification response. Outside scope are a web viewer and printing services.
 
+Also in scope: let the owner download the current certificate at any time. A reprint returns the same serial and records who asked. Refuse a download when no credential is current, for example after closure. Issue a new serial only through the replacement triggers. Keep the verification link free of the TIN and profile data.
+
 - Given 1 active registration, when the owner downloads its PDF, then the readable serial and the scanned QR link identify the same signed credential.
 - Given an earlier PDF after replacement, when its text link is followed, then the old serial shows revoked and the replacement remains current.
+- Given 1 current registration credential, when the owner downloads it 3 times, then all 3 PDFs show the same serial and history records 3 reprints.
+- Given a deregistered taxpayer with only invalid credentials, when a download is requested, then it fails and no serial is created.
 
 ### E9e · Support offline QR verification | REG-048 | Depends on E9d
 
@@ -578,6 +846,13 @@ Process taxpayer and single-type closure requests into accessible signed deregis
 
 - Given 2 active types, when VAT alone closes, then its old serial fails immediately and its signed closure document scans while the other type stays valid.
 - Given a taxpayer closed on 18 June, when the notice and certificate requests replay, then each document keeps 1 serial and both accessible PDFs show 18 June.
+
+### E9g · Remind owners before credentials lapse | REG-048 | Depends on E9b, E1c
+
+Let the pack give each credential family an optional validity period and reminder offsets. Record the end of validity in the signed credential and report the credential as lapsed after that day. Queue one reminder per credential serial and offset, so a replacement credential gets its own reminders. Remind about identity document expiry only when an expiry date is recorded, and never copy the document number into events. Outside scope are automatic renewal and status changes.
+
+- Given a credential valid until 31 December with offsets of 30, 14 and 7 days, when the daily job runs twice on 1 December, then exactly 1 reminder for that serial is queued.
+- Given that credential replaced on 10 December, when the job runs on 24 December, then the new serial gets its own reminder and the old serial gets none.
 
 ### Epic E10 · Special taxpayers and filing frequency
 
@@ -595,19 +870,30 @@ Issue and renew signed VAT refund certificates for accredited diplomats, mission
 - Given a valid mission with 2 authorised signatories, when its certificate is approved for 1 April through 30 June, then Refunds sees an active serial on 30 June and an expired one on 1 July.
 - Given a renewed certificate, when accreditation is revoked on 15 May, then that serial is revoked immediately and its predecessor remains invalid.
 
-### E10c · Record business succession | REG-030 | Depends on E4d
+### E10c · Record business succession | REG-030, REG-035 | Depends on E4d
 
 Capture the predecessor TIN, name, type reference, transaction date, value and succession kind. Check the predecessor and signal outstanding debt to Compliance. On approved merger retain a permanent link to a distinct active successor. Outside scope are transferring balances and combining duplicate registrations.
 
+Also in scope: when a succession is approved, mark the predecessor as taken over. Refuse later amendments to its registered name, company number and legal form, while still allowing contact and address changes. Record the lock with the succession reference in history.
+
 - Given a going concern purchased on 1 May and a predecessor with unpaid debt, when the acquisition is recorded, then the validated predecessor links to the buyer and Compliance receives 1 alert.
 - Given 2 active companies, when the merger into the second is independently approved, then the first becomes Merged, its successor link cannot change and the second keeps its TIN.
+- Given an approved acquisition of a going concern, when an officer proposes a new registered name for the predecessor, then the amendment is refused citing the succession reference.
+- Given the same predecessor, when its owner changes the email address, then the Tier 1 change commits normally.
 
-### E10d · Escalate filing frequency exceptions | REG-028 | Depends on E0b, E1c
+### E10d · Escalate filing frequency exceptions | REG-028, REG-017 | Depends on E0b, E1c
 
 Evaluate a pack guard on a proposed VAT frequency change. Route a gated supervisor recommendation to the statutory approver and send the approved frequency to Filing from the first eligible unopened period. Outside scope are changing open periods and filing returns.
 
+Also in scope:
+- Let the owner or a maker propose a frequency change, and let the owner view and withdraw their own open request.
+- Hold one open change per registration, counting requests returned for correction.
+- Bar the proposer and the recommending supervisor from the statutory decision.
+
 - Given a quarterly VAT schedule and a gated monthly request, when the supervisor recommends it, then it enters the commissioner queue and quarterly filing remains in effect.
 - Given June already open and July unopened, when the commissioner approves a 1 July start, then Filing receives 1 monthly schedule change from July and June stays unchanged.
+- Given an open request returned for correction, when a second change is proposed for the same VAT registration, then it is refused with a reservation conflict.
+- Given a supervisor who recommended the change and also holds the statutory approver role, when that supervisor approves it, then the decision is refused and the case waits for another approver.
 
 ### E10e · Extend statutory frequency exceptions | REG-028 | Depends on E10d
 
@@ -629,6 +915,63 @@ Carry quarterly and annual pack ceilings into each issued and renewed diplomatic
 
 - Given 1 accredited mission with 2 signatories and a quarterly ceiling, when issued for April through June, then its scanned PDF and signed claims agree on the period and ceiling.
 - Given an annual ceiling on renewal, when accreditation ends on 15 May, then Refunds and live QR verification both show the renewed serial revoked.
+
+### E10h · Guard repeated and reverting frequency changes | REG-028, REG-027 | Depends on E10d
+
+Before a frequency change reaches the statutory queue, refuse three kinds of request:
+- a request for the frequency already in effect;
+- a return to the frequency held before the last change;
+- a change within the pack's minimum interval since the last approved change.
+
+Evaluate the pack turnover band for the requested frequency as a guard. Record whether the move is to more or less frequent filing as a warning on the request. Refusal reasons are stable codes. Keep the first-eligible-unopened-period rule. Outside scope are changing open periods and computing turnover.
+
+- Given a quarterly VAT schedule, when the owner proposes quarterly again, then it fails with a same-frequency reason and no case is created.
+- Given a change approved 200 days ago and a Republic of Example minimum interval of 365 days, when another change is proposed, then it is refused with the next permitted date.
+- Given a monthly schedule that was quarterly before, when quarterly is requested, then it is refused as a reversion.
+
+### E10i · Renew and extend dated accreditations | REG-007 | Depends on E10a
+
+Let a scoped maker propose renewal or extension of an accreditation or exemption, and let an independent checker decide it against the current revision.
+- A renewal needs a new end date after today. It may restore an exemption that the daily job suspended at expiry.
+- An extension needs an active exemption and a new end date after the current one.
+
+Record the action, reason, old and new end dates and the effective date in history. Re-apply the filing suppression when a suspended exemption is renewed. Outside scope are certificate reissue and changing the exemption scope.
+
+- Given a mission exemption ending on 1 August and suspended by the daily job, when a checker approves a renewal to 1 August next year, then the exemption is active, the ordinary filing signal is suppressed again and history shows both end dates.
+- Given an active exemption ending on 1 August, when an extension to 15 July is proposed, then it is refused.
+
+### E10j · Suspend, revoke and restore accreditations | REG-007 | Depends on E10a
+
+Add officer suspension, revocation and restoration of an accreditation, exemption or approved programme through a maker and a checker, with a reason and an effective date. Define the permitted moves in one table:
+- active to suspended or revoked;
+- suspended to active or revoked;
+- expired to active only through renewal;
+- revoked and withdrawn are terminal.
+
+No edit may write the status directly. Reject any other move before a side effect. Restore or suppress the filing signal in the same transaction. Expose the effective status on a given day to consumers. Outside scope are appeals and relief reversal.
+
+- Given an active exempt body, when a checker approves revocation effective today, then it is revoked, the filing signal returns to active and a later restoration is refused.
+- Given a suspended exemption, when a direct move to expired is attempted, then a state error leaves history and the filing signal unchanged.
+
+### E10k · List exemptions nearing expiry | REG-007, REG-040 | Depends on E10a, E3h
+
+Expose a scoped officer list of accreditations, exemptions and programmes whose end date falls within a requested number of days. The window defaults to the pack warning lead. Sort by end date, then party name. Include the scope and current state. Refuse a non-positive window. Outside scope are certificate expiry and exports.
+
+- Given 2 exemptions ending in 20 and 40 days, when an officer asks for 30 days, then only the first is listed.
+- Given a window of 0 days, then the request is refused with a validation error.
+
+### E10l · Decide special-status programme applications | REG-007, REG-012 | Depends on E10j, E13o
+
+Let the pack define special-status programmes, for example an approved savings fund or an incentive scheme, each with:
+- a checklist;
+- required evidence;
+- conflicting programmes;
+- a default validity.
+
+Submission needs a complete checklist, the required checksummed evidence, an existing taxpayer and no conflicting active programme. A reviewer may refer the application back with a mandatory reason. Approval needs a passed review recorded by a different person, an independent second approver and a fresh conflict check. Approval stamps the approval day and the validity end, and the programme then follows the E10j lifecycle. Edits are refused while the application awaits approval. Outside scope are relief calculation and contribution records.
+
+- Given an application missing 1 required attachment, when submitted, then it fails naming the missing evidence and no review task exists.
+- Given a passed review, when the same reviewer approves, then it fails. An independent approval on 1 May with a 10-year pack default sets validity to 30 April ten years later.
 
 ### Epic E11 · Exchange and open data
 
@@ -653,12 +996,23 @@ Read CSV and JSON batches through a shared dry run. Validate required fields and
 - Given a malformed TIN in row 2 and a repeated identifier in row 4, when previewed in either format, then both row numbers and reasons appear and no business records change.
 - Given 3 valid rows including 1 identifier already assigned to another party, when checked, then 2 rows pass and the conflict reveals no other party's details.
 
-### E11d · Import validated migration rows once | REG-022, REG-011 | Depends on E11c, E6b
+### E11d · Import validated migration rows once | REG-022, REG-011, REG-010 | Depends on E11c, E6b
 
 Reuse the preview checks at import time through the API and command line. Track source and row keys across retries, preserve existing TIN assignments and route incomplete historical identities to quarantine. Outside scope are overwriting live profiles and resolving conflicts automatically.
 
+Also in scope: before commit, score the rows in a batch against each other. Use the pack name rule corroborated by birth date, company number or address, and group rows above the advisory band into clusters. An independent officer resolves each cluster in one of three ways:
+- keep all rows as distinct parties, with a reason;
+- exclude named rows;
+- keep one row and skip the rest.
+
+The uploading officer may not resolve their own cluster. Allow retrying only failed rows, keeping source and row keys, and record batch lifecycle events. Exact repeated keys stay errors from E11c.
+
 - Given 5 eligible rows and an interruption after 2 commits, when the same batch resumes, then 5 distinct records exist and the first 2 retain their identifiers.
 - Given 1 incomplete historical identity and 1 TIN claimed since preview, when imported, then the first stays quarantined, the second reports a conflict and neither becomes active.
+- Given 2 rows with names scoring 92, the same birth date and different document numbers, when previewed, then 1 open cluster lists both rows and the batch cannot commit them.
+- Given the officer keeps both rows as distinct with a reason, when the batch commits, then 2 parties exist and the reason is in history.
+- Given the uploading officer tries to resolve their own cluster, then the decision is refused for separation of duties.
+- Given 1 row that failed for an unavailable check, when failed rows are retried, then only that row reruns.
 
 ### E11e · Refresh entity metadata on request | REG-008 | Depends on E11a
 
@@ -674,15 +1028,36 @@ Complete both aggregate interfaces with gender and age bands, including unknowns
 - Given 8 active, 1 dormant and 1 deregistered taxpayer, when both exports run, then totals reconcile across gender and age bands without names, birth dates or TINs.
 - Given 2 quarantined rows, when the diagnostic runs with the same 10 verified taxpayers, then the active ratio stays 8 of 10.
 
+### E11g · Profile register data quality | REG-022, REG-011 | Depends on E11c, E6b
+
+Provide a read-only data-quality profile of live, dormant and suspended records through the API and the command line, bounded by a configurable record cap. It checks three dimensions:
+- completeness: name, a contact channel, an address, and a TIN on active records;
+- validity: TIN format and check digit under the pack;
+- uniqueness: TIN, normalised identity number, case-insensitive email, and a company number shared by different parties.
+
+Each finding carries a dimension, a severity and a record reference visible only to scoped staff. Aggregate counts can be exported without identifiers. Outside scope are correcting records and merging duplicates.
+
+- Given 2 active records sharing 1 company number, when the profile runs, then 1 high-severity uniqueness finding references both and the aggregate export shows a count only.
+- Given a cap of 500 on a register of 800, when profiled, then 500 records are examined and the result says it was truncated.
+
 ### Epic E13 · Complete registration and obligation rules
 
 ### E13a · Expose the subtype schema at opening | REG-003, REG-007, REG-034 | Depends on E12a, E2c, E10a
 
 Return only applicable required fields when opening or resuming each configured subtype, including statutory charities and non-profits. Require a recorded Foreign Affairs accreditation number for accredited diplomatic profiles. Share the submission rules, remove conflicting generic checks and bind the immutable-form matrix to the new subtypes. Outside scope are new party kinds and replacing the TIN.
 
+Also in scope:
+- Let the pack name, per subtype and nationality, the identity document kinds allowed.
+- Add a pack switch that makes the subtype mandatory for each party kind.
+- Add an arrival date for individuals who are not nationals. It is required when the pack says so and may not precede the birth date.
+- Return these rules in the opening schema.
+
 - Given a trust and a private company, when opened, then only the trust requires trustee and beneficiary and only the company requires incorporation number and year end.
 - Given 1 embassy and 1 statutory charity, when their forms open, then only the embassy requires a diplomatic accreditation number and each retains its applicable exemption scope.
 - Given 1 mission, diplomat, trust, public body or international organisation, when a forbidden move to company or natural person is attempted, then ERR_IMMUTABLE_LEGAL_FORM_TRANSITION or its typed equivalent requires closure and fresh registration.
+- Given the pack requires a subtype for individuals, when an individual draft without a subtype is submitted, then the subtype is identified as missing and nothing is reserved.
+- Given a home national using a passport under the resident individual subtype and a diplomat using an identity card, when both are validated, then each document kind is refused with a reason naming the rule.
+- Given a non-national resident with an arrival date before the birth date, when validated, then the arrival date is refused.
 
 ### E13b · Hold exact identity conflicts for review | REG-010, REG-024 | Depends on E12b, E12c
 
@@ -702,8 +1077,17 @@ Capture missing gender and trade number fields under pack policy. Score names wi
 
 Provide a scoped independent controller queue and accessible comparison view. Highlight exact conflicts and scored differences for each candidate including names, birth dates, identifiers and trade numbers. Give supervisors the advisory comparison. Outside scope are applicant access to matches and public searches.
 
+Also in scope: show each candidate's current registration status and the allowed next step in the scoped controller view.
+- An active party means the applicant may already be registered.
+- A suspended party points to reactivation.
+- A terminal party points to its record and history.
+
+The applicant still sees only a generic reason.
+
 - Given 1 held application matching 2 taxpayers, when the independent controller opens it, then both appear alongside the applicant with each conflict highlighted.
 - Given 1 advisory score of 90 between 80 and 95, when the supervisor opens review, then the contributing field scores appear side by side without a blocking flag.
+- Given a held application matching a suspended party, when the controller opens it, then the candidate shows Suspended with a reactivation hint and approval stays blocked.
+- Given the same application seen by the applicant, then no candidate status or identifier appears.
 
 ### E13e · Sign duplicate dispositions | REG-017, REG-024 | Depends on E13d
 
@@ -712,12 +1096,19 @@ Bind each controller disposition to the revision and actor with a verifiable sig
 - Given 1 remaining match, when the controller signs a justified distinct decision, then supervisor review opens with the signed clearance and a changed reason fails verification.
 - Given 1 confirmed duplicate, when the controller recommends rejection, then the controller cannot approve their own decision and an independent rejection or merge records the reason without issuing another TIN.
 
-### E13f · Bind legal advice to the dossier | REG-025 | Depends on E12d
+### E13f · Bind legal advice to the dossier | REG-025, REG-021 | Depends on E12d
 
 Preserve the questions, written opinion, attachment digests and legal officer identity as immutable evidence through resubmission and final approval. Resume processing once the opinion is complete and any requested applicant evidence has arrived. Record active time and time on hold separately. Only active time counts towards the 48-hour digital VAT limit. Outside scope are legal research and waiving other holds.
 
+Also in scope:
+- Let the referring supervisor withdraw an open legal referral with a reason. Withdrawal clears only the legal hold, resumes the clock and is written to history. An answered referral cannot be withdrawn.
+- Let the pack list amendment fields that require a legal referral. An amendment changing such a field cannot be approved until a referral on that revision has a recorded opinion.
+
 - Given 1 pending referral, when the officer returns an opinion without required attachments, then the clock remains paused and approval stays blocked.
 - Given 2 hours of work and 3 on hold, when the complete opinion returns and registration finishes, then the supervisor is notified and the taxpayer dossier retains the immutable opinion and both durations.
+- Given an open referral, when the supervisor withdraws it with a reason, then the legal hold clears, the time on hold stops and the legal queue no longer lists it.
+- Given an answered referral, when withdrawal is attempted, then it conflicts.
+- Given a pack-listed field changed by an amendment, when a checker approves without an opinion, then approval is refused and the application stays held.
 
 ### E13g · Reject terminal TIN claims explicitly | REG-001 | Depends on E11d
 
@@ -780,8 +1171,19 @@ Route offline checks to an officer with protected documentary evidence, reason a
 
 Accept scanned and digital attachments from owners and assisted officers. Protect content, bind SHA-256 digests to the application revision and resolve walk-in, shared bank confirmation and legal references against the stored evidence. Outside scope are operating scanners and public file links.
 
+Also in scope: screen every file before it is accepted.
+- Check the declared type against a pack allow-list and enforce a pack size limit.
+- Reject empty files, and content whose signature does not match its type.
+- Run a malware scan through a local adapter. Evidence pending a scan or found infected never counts towards completeness.
+- Apply pack expiry and maximum-age rules to dated evidence.
+- A storage or scanner outage refuses the upload with 503 and never diverts the file to another store.
+
 - Given 1 officer saving a partial multi-page business application with 2 scans, when a new session resumes by reference, then every saved field and both verified digests remain.
 - Given 1 changed power of attorney attachment, when a walk-in submission is checked, then the digest mismatch blocks use as proof.
+- Given a 6 MB file under a 5 MB limit, when uploaded, then it is refused with the limit named and nothing is stored.
+- Given a file declared as PDF whose bytes are an image, when uploaded, then it is refused.
+- Given the scan adapter reports infected, when the draft is checked, then the item counts as missing and the applicant sees a safe reason.
+- Given the scan adapter is unavailable, when a file is uploaded, then the response is 503 and no evidence row exists.
 
 ### E13p · Issue one acknowledgement receipt | REG-023 | Depends on E13o, E9a
 
@@ -790,12 +1192,22 @@ Bind a signed receipt to the first committed submission, including held applicat
 - Given 2 concurrent submissions of 1 draft, when committed, then exactly 1 original verifies against the submitted revision and altered content fails verification.
 - Given 1 issued receipt, when printed again, then the output reads DUPLICATE COPY and history records who requested the copy.
 
-### E13q · Generalise tax type policies | REG-012 | Depends on E12a, E13k, E4g
+### E13q · Generalise tax type policies | REG-012, REG-039, REG-041 | Depends on E12a, E13k, E4g
 
 Extend validated pack definitions and eligibility across corporate and personal income, VAT or GST, payroll and withholding, excise, presumptive or turnover, environmental or carbon and customs types. Persist provisional flags and reuse the existing change and closure workflows for each. Outside scope are rate calculation and tax assessment.
 
+Also in scope: for each enabled type the pack declares three things.
+- The types that must already be active, or be requested in the same batch.
+- Advisory companion types.
+- Whether the type may be suspended, reinstated or closed on its own.
+
+Evaluate prerequisites with eligibility and return a safe reason. Show companions as advice only. Refuse a forbidden status move before any case, reservation or event exists. Fail closed when the type has no pack definition.
+
 - Given 1 company and 1 individual, when evaluated for their respective income types, then each receives the applicable eligibility and provisional flag.
 - Given a pack enabling turnover and carbon accounts, when 2 eligible registrations are approved and 1 is later amended and closed, then the sibling stays active under the same TIN.
+- Given a pack where payroll requires active income tax, when an employer without income tax requests payroll alone, then the batch is refused with reason `prerequisite_missing`, and requesting both together succeeds.
+- Given a pack marking withholding accounts as not suspendable, when an owner proposes suspension, then the proposal is refused and no case or reservation exists.
+- Given a type missing from the pack, when a reinstatement is approved, then it is refused and the type stays Suspended.
 
 ### E13r · Assign optional sub-account numbers | REG-012, REG-030, REG-031 | Depends on E13q, E7a, E10f
 
@@ -808,8 +1220,12 @@ Issue stable unique FINs where configured. Allow branch payroll and VAT accounts
 
 Support pack-selected commencement or approval for income tax and bound ordinary backdating by type. Require evidenced supervisor or commissioner authority for exceptions and preserve approved compulsory starts. Send the fiscal start to simulated Filing. Outside scope are recalculating assessments and waiving liability.
 
+Also in scope: each type may declare a start-day alignment (any day, or the first of the month) and its own forward horizon. Without its own horizon it uses the shared 90-day horizon. A later request that omits its start defaults to the next aligned day. A misaligned or out-of-horizon start is refused with a safe reason.
+
 - Given 1 historical commencement within the ceiling, when CIT activates under the commencement rule, then Filing receives the commencement fiscal year and the approval rule instead starts at approval.
 - Given a date 1 day beyond the ceiling, when requested without and with authorised override, then only the evidenced exception succeeds and its approver is recorded.
+- Given income tax aligned to the first of the month, when a request on 18 June omits the start, then the start is 1 July, and an explicit 18 June start is refused with `start_not_aligned`.
+- Given VAT with a 30-day horizon and payroll on the shared 90 days, when both request a start 45 days ahead, then VAT is refused with `beyond_start_horizon` and payroll is accepted.
 
 ### E13t · Apply VAT calendar start rules | REG-012, REG-027 | Depends on E13s
 
@@ -822,8 +1238,12 @@ Calculate the first day of the first or second calendar month after approval for
 
 Derive monthly, every two months, quarterly, semi-annual, annual and non-regular or occasional schedules from the pack at activation. Persist the first period and respect approved exceptions. Make period bounds reusable for closure. Outside scope are filing returns and moving opened periods.
 
+Also in scope: remove the silent monthly fallback. A type the pack marks as scheduled must have a configured cadence; otherwise activation is blocked with a recorded reason and retried by due work once the pack is fixed. Exempt, dormant and occasional registrations store no recurring cadence. Every first period is clipped to the effective start.
+
 - Given VAT starting 1 July, when the monthly policy applies, then the first period starts 1 July and a full year has 12 periods.
 - Given a taxpayer starting a full fiscal year, when each remaining cadence is selected, then scheduled counts are 6, 4, 2 and 1 respectively and occasional filing creates no recurring periods.
+- Given an annual income type with no pack cadence, when due work activates it, then activation is blocked once with a reason and no monthly first period is stored.
+- Given a dormant company approved for corporate income tax, when activated, then no recurring cadence is stored and the activation event says so.
 
 ### E13v · Activate mandatory types on approval | REG-012, REG-006 | Depends on E13u, E13k, E10a, E1d
 
@@ -836,15 +1256,23 @@ Evaluate the subtype matrix in the taxpayer approval transaction. Create and act
 
 Apply pack documentary guards to below-compulsory VAT elections on both onboarding and later requests. Check current evidence before independent approval. Outside scope are changing threshold amounts and compulsory orders.
 
+Also in scope: extend the documentary guards beyond the voluntary VAT band to every enabled type and eligibility outcome. Examples are proof of turnover for directly eligible VAT and an accreditation letter for exempt bodies. Return the required evidence list with each eligibility decision. Block submission until every item is attached, and block independent approval until every item is verified as current.
+
 - Given turnover of 100,000 below the 500,000 compulsory threshold, when voluntary VAT is elected without required proof, then supervisor approval is blocked.
 - Given the same election with valid evidence, when independently approved on 18 June, then the next-month rule starts VAT on 1 July.
+- Given VAT directly eligible at a turnover of 500,000, when requested without proof of turnover, then the batch is refused naming the missing evidence.
+- Given all required evidence attached but one item unverified, when the checker approves, then approval fails until that item is verified.
 
-### E13x · Combine segmentation facts | REG-013 | Depends on E5a, E2g
+### E13x · Combine segmentation facts | REG-013, REG-003 | Depends on E5a, E2g
 
 Evaluate declared or assessed turnover, assets, tax paid, employee count and strategic ISIC sectors together under pack rules. Retain the decisive facts and reasons across all size and high-wealth bands. Outside scope are estimating missing assessments and moving the home office.
 
+Also in scope: let the pack set a minimum and a maximum size segment per subtype, applied after the turnover bands. For example, public bodies are always large and resident individuals are never large. Record the subtype rule in the segment reasons.
+
 - Given declared turnover below 10,000,000 and an assessment at that large threshold, when reassessed, then the large classification records the decisive assessment.
 - Given 2 otherwise equal taxpayers differing in headcount and tax paid, when a configured rule distinguishes them, then both results explain the relevant facts and thresholds.
+- Given a public body with turnover in the small band, when segmented, then the result is large and the reasons name the subtype rule.
+- Given a resident individual with large-band turnover and a subtype maximum of medium, when segmented, then the result is medium.
 
 ### E13y · Schedule annual segmentation with hysteresis | REG-013 | Depends on E13x
 
@@ -876,12 +1304,20 @@ Add disqualified and repeat debtor directors, young or high-risk beneficial owne
 - Given a VAT applicant with a shared account and a director linked to 2 liquidated debtors, when scored, then the tier is HIGH and both factors are retained.
 - Given 1 high-risk ownership amendment introducing a young controller, when submitted, then a new assessment records that contribution without changing the prior score.
 
-### E14c · Require a site visit and alert both recipients | REG-018 | Depends on E14b
+### E14c · Require a site visit and alert both recipients | REG-018, REG-017 | Depends on E14b
 
 Block high-risk approval pending verified site evidence. Deliver distinct idempotent alerts to simulated Compliance and Customs at assessment, including pre-TIN cases. Outside scope are conducting visits and accepting the visit as final approval.
 
+Also in scope: when the final risk tier for the submitted revision is HIGH or above, approval needs an independent checker who also holds the supervisor role. A missing or stale assessment is recomputed in the approval transaction and never defaulted. Add a read-only approval policy view that tells a checker three things without revealing other parties' data:
+- the tier;
+- the requirements;
+- whether they personally are barred.
+
 - Given 1 shared bank and a director linked to 2 liquidated debtors, when a VAT application scores HIGH, then both recipients receive 1 alert and approval waits for the visit.
 - Given 1 completed site visit, when evidence is verified and the assessment retried, then independent review can proceed without repeating either alert.
+- Given a HIGH-tier application in office A, when a checker without the supervisor role approves, then approval is refused with a role error and the refusal is audited.
+- Given the same application, when an independent supervisor-checker in office A approves, then the taxpayer completes atomically.
+- Given a MEDIUM-tier application, when its maker reads the policy view, then it shows "independent checker" and marks the maker as barred.
 
 ### E14d · Explain every automated risk decision | REG-018 | Depends on E14b
 
@@ -944,8 +1380,17 @@ Add an accessible web form using the limited public API and its rate limit. Show
 
 Combine role, district, office and segment policy on dossier reads, searches, protected fields and writes. Deny and log mismatches without leaking existence, including after transfer. Outside scope are altering taxpayer classifications and granting permanent exceptions.
 
+Also in scope: mask protected fields on every staff read path, including lists, searches, lookups by TIN and dossier views.
+- Identity numbers, phone numbers and bank references show only their last 4 characters.
+- Names show as the first name plus initials.
+- Email shows as the first character plus the domain.
+
+A pack-defined unmask permission per field kind lifts the masking. Revealing a full value is a separate protected read with a purpose.
+
 - Given 1 regional officer sharing an office with a large taxpayer but lacking large-segment scope, when reading or modifying the dossier, then both attempts are denied and logged.
 - Given 1 completed move from A to B, when an officer limited to A searches, then the old dossier no longer appears.
+- Given an officer without unmask permission, when listing applications, then every identity number shows as `*****6789` and no full value appears.
+- Given a supervisor with unmask permission, when revealing one bank reference with a purpose, then the full value returns once and 1 protected read is recorded.
 
 ### E14m · Grant audited emergency access | REG-017 | Depends on E14l, E2l
 
@@ -1045,6 +1490,125 @@ Connect the simplified supplier form and client mandate controls to the accessib
 
 - Given 1 non-resident marketplace with foreign settlement details, when completing the online track, then submission needs no local address and the portal shows the 48-hour active processing limit and explains pauses for applicant evidence or legal advice.
 - Given 1 VAT and PAYE mandate through 2027-12-31, when the client revokes it online, then an existing session loses delegated access within 5 seconds.
+
+### Epic E15 · Complete registry review, evidence and type rules
+
+Close the remaining registry rules found by the second source study: identifier history, account binding, evidence review, type details and review tiers, owner notices and the senior review path.
+
+### E15a · Keep a typed history of secondary identifiers | REG-002 | Depends on E12e
+
+Generalise the one-to-one customs code link into pack-defined secondary identifier kinds, for example a per-type account reference, a passport or a national identity number.
+- Each value is normalised, unique among active holders and never reissued once revoked or historical.
+- Changes go through a maker and a checker with a reason, keep active, revoked and historical history, and never alter the TIN.
+- Scoped staff can find a party by kind and value.
+- A pack-enabled per-type account reference is issued on activation from a per-kind sequence, and a retry is idempotent.
+- A pack display pattern groups the TIN for screens and print without changing the stored value.
+
+Outside scope are renumbering TINs and public exposure of secondary identifiers.
+
+- Given the pack enables a VAT account reference, when VAT activates, then 1 active reference exists and a retried activation issues no second one.
+- Given a revoked passport value on party A, when party B is linked to the same value, then the link fails and A's history still shows it as revoked.
+- Given display pattern `####-###-#`, when TIN `12345678` is shown, then it reads `1234-567-8`, and searches with or without dashes find the party.
+
+### E15b · Link an existing taxpayer to a self-service account | REG-004 | Depends on E13h, E11d
+
+Let a signed-in person bind their account to an existing individual taxpayer, for example one created by an officer or by import. Binding needs two things:
+- a verified identity assertion that matches the taxpayer's identity record;
+- a one-time code sent to a contact already on file, returned by the person.
+
+A typed TIN or birth date alone never binds. Mismatch, unknown TIN, inactive status and missing data all return one identical refusal, which is rate limited and audited. Organisations bind only through a verified representative mandate. Outside scope are creating a taxpayer and changing contacts during binding.
+
+- Given an imported active individual and a matching verified identity assertion, when the code sent to the phone on file is entered, then the account is bound and 1 binding event is recorded.
+- Given a correct TIN and birth date but no verified identity assertion, when binding is attempted, then the generic refusal returns and nothing is bound.
+- Given 5 failed attempts within the pack window, when a sixth arrives, then 429 returns with a retry time.
+
+### E15c · Signal parties that share a controlling person | REG-010 | Depends on E7c, E12b
+
+When an application names a controlling person, trustee or representative whose identity key already controls or represents other parties, record an advisory review signal that lists the shared roles for scoped reviewers. Combine it with the shared bank reference signal without changing exact reservations. Signals never block on their own and are recomputed at final review. Outside scope are automatic linking and treating shared control as proof of duplication.
+
+- Given a new company whose sole director already directs 2 active companies, when submitted, then 1 advisory signal lists 2 related parties and approval remains possible.
+- Given the director removed in a corrected revision, when re-screened, then the signal clears from the current revision and stays in history.
+
+### E15d · Configure required evidence per party kind and action | REG-023, REG-036, REG-012 | Depends on E13o
+
+Add a pack evidence catalogue. Each entry names:
+- the action: registration, profile change by field path, bank change (with removed-account and new-account rows), closure ground or type application;
+- the party kind or legal form, the channel and an optional tax type;
+- the accepted evidence kinds, any one of which satisfies the entry;
+- whether the entry is mandatory.
+
+Catalogue versions are ordered numerically, validated at load and frozen on the application revision at submission. The same catalogue drives the applicant checklist and the submission check. A missing or unreadable catalogue refuses submission rather than falling back to built-in lists. Outside scope are uploading files and supervisor overrides.
+
+- Given a company registration under catalogue version 1.9 requiring a certificate of incorporation (mandatory) and a clearance letter (optional), when submitted without the optional item, then submission succeeds and the revision records version 1.9.
+- Given version 1.10 published after submission, when the same revision is checked again, then version 1.9 still applies.
+- Given a company name change tied to a resolution and an amended constitution, when submitted with only the resolution, then submission is refused naming the missing kind.
+- Given the checklist and the submission check for the same draft, when both run, then they list identical missing items.
+
+### E15e · Verify, reject and replace evidence | REG-023, REG-036 | Depends on E15d
+
+Give every stored evidence item a review state: attached, verified, rejected or superseded.
+- Verification and rejection are independent officer decisions, and a rejection needs a reason.
+- Replacing an item supersedes the old one and resets review on the new one.
+- Items are never physically deleted.
+- Approval requires every mandatory item for the revision to be verified.
+- Completeness ranks a rejected item first, then a missing mandatory item, then pending review, then complete.
+- Officers read content only through an authorised link that expires after a pack number of minutes.
+- An optional paper-original receipt can be recorded but never blocks digital review.
+
+Outside scope are public links and records-management holds.
+
+- Given a verified bank letter, when the applicant replaces it, then the old item is superseded, the new one is attached and unverified, and completeness reports pending review.
+- Given both required documents attached but one pending, when a checker approves, then approval fails until it is verified.
+- Given a request to delete a stored item, when made by any role, then it is refused and the item is still readable to authorised officers.
+- Given an issued download link used after expiry, then access is refused and the attempt is audited.
+
+### E15f · Persist validated type-specific registration details | REG-012 | Depends on E13q
+
+Store one details record per type registration, validated by pack rules for that type:
+- income sources and category for personal income;
+- category requirements for corporate income, such as a licence for extractive work, a head office country for a foreign branch, exemption evidence for a non-profit, and at least two partners for a partnership;
+- headcount and pay day for payroll, where permanent plus temporary staff is at most the total and the pay day is 1 to 31.
+
+Derive and persist the provisional, dormant and exempt flags. Refine the individual's subtype from the chosen income category. Outside scope are rate calculation and assessment.
+
+- Given a partnership requesting corporate income tax with 1 partner, when submitted, then it fails on the partner count and no pending registration exists.
+- Given a payroll request with 10 permanent and 5 temporary staff out of 12, when validated, then it fails, and with 7 temporary staff out of 17 it is saved with 1 details record.
+
+### E15g · Version tax type details by effective date | REG-012, REG-027 | Depends on E15f
+
+Changing a type's details creates a new dated version and closes the current one on the day before the new start. Only the current version is editable. A new version takes effect only after independent approval, and a change to the filing period always needs approval. Reads return the version in force on a given day. Outside scope are lifecycle changes and moving open periods.
+
+- Given payroll details effective 1 January, when a headcount change from 1 June is approved, then reading 31 May returns the January version and reading 1 June returns the new one.
+- Given a pending version, when its maker approves it, or when an earlier closed version is edited, then both attempts fail.
+
+### E15h · Route type requests through pack review tiers | REG-012, REG-017, REG-025 | Depends on E13f, E13w
+
+Let the pack declare an ordered review chain per type, for example officer review then supervisor approval for VAT. The reference default stays one independent checker.
+- Pin the chain to the request at submission.
+- Record each tier's decision against the pinned chain, with a distinct principal per tier.
+- Let a supervisor place a pending type request on legal hold, routed to the legal queue, until advice is recorded. Notify the supervisor when advice arrives.
+- The final tier performs the existing Pending to Approved transition.
+
+Outside scope are send-back for correction and relaxing checker separation.
+
+- Given VAT configured with officer then supervisor review, when the same principal records both tiers, then the second decision is refused.
+- Given a pending VAT request on legal hold, when the supervisor approves before advice is recorded, then approval fails, and once advice is recorded it succeeds.
+- Given a chain edited after submission, when the request is reviewed, then it follows the chain pinned at submission.
+
+### E15i · Notify owners of tax-type request outcomes | REG-049, REG-012 | Depends on E1c, E4i
+
+Queue one owner notice event through the outbox each time a type request is recorded, approved, activated, blocked, rejected or withdrawn. Each notice carries the type, the reference, the effective start and a safe reason. A replayed decision never sends a second notice. When the owner has no contact channel, record that instead of inventing one. A failed delivery never rolls back the decision. Outside scope are template wording and message gateways; E1f renders the notice once it exists.
+
+- Given a self-service VAT request approved for a future start, when approval and activation commit and are replayed, then the owner receives exactly 1 approval notice and 1 activation notice.
+- Given an owner without a contact channel, when a request is rejected, then the rejection commits and 1 undelivered-notice record names the missing contact.
+
+### E15j · Escalate applications to a senior approver | REG-017 | Depends on E12d, E14n
+
+Let a checker or supervisor who did not contribute to an application escalate it from Submitted or Held, with a justification of 5 to 1000 characters. Escalation adds a senior-review hold and sends the application to the office's senior queue. Only a distinct senior-approver role may decide. When the pack marks the application type as needing dual sign-off, the first senior approval is recorded as partial, and a second, different senior approver completes it. Every step goes to history. Outside scope are overrides of separation, cross-office review and bulk escalation.
+
+- Given an application the supervisor captured, when that supervisor escalates it, then it is refused as a contributor action.
+- Given a dual sign-off type, when one senior approver approves twice, then the second call is refused and the application stays held with one partial approval.
+- Given two distinct senior approvers, when both approve, then exactly one taxpayer and one TIN exist.
 
 ## Not in this backlog
 
