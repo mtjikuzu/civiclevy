@@ -596,6 +596,12 @@ func (p *Pack) checkSchedulingRange() error {
 	if p.Scheduling.SuspensionExpiryWarningDays <= 0 {
 		return invalid("scheduling.suspensionExpiryWarningDays", reasonImpossibleRange)
 	}
+	if p.Scheduling.UnpostedReturnEscalationDays <= 0 {
+		return invalid("scheduling.unpostedReturnEscalationDays", reasonImpossibleRange)
+	}
+	if p.Scheduling.DebitBalanceEnforcementDays <= 0 {
+		return invalid("scheduling.debitBalanceEnforcementDays", reasonImpossibleRange)
+	}
 	if _, err := time.Parse("15:04", p.Scheduling.DailyRunAt); err != nil {
 		return invalid("scheduling.dailyRunAt", "invalid time")
 	}

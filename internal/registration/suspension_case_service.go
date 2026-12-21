@@ -19,6 +19,10 @@ import (
 
 const defaultSuspensionTaskSLADays = 2
 
+// suspensionDetailPackVersion is the check detail key recording the country
+// pack edition whose thresholds produced the outcome.
+const suspensionDetailPackVersion = "pack_version"
+
 func suspensionCaseReference() string {
 	return "suspcase-" + strings.ToLower(rand.Text())
 }
@@ -255,6 +259,10 @@ func (s *Service) evaluateUnpostedReturnsCheck(ctx context.Context, tx pgx.Tx, a
 	if err != nil {
 		return SuspensionCheck{}, err
 	}
+	escalationDays, err := s.unpostedReturnEscalationDays()
+	if err != nil {
+		return SuspensionCheck{}, err
+	}
 	obligations := make([]string, 0, len(items))
 	escalated := make([]string, 0)
 	for i, item := range items {
@@ -273,7 +281,7 @@ func (s *Service) evaluateUnpostedReturnsCheck(ctx context.Context, tx pgx.Tx, a
 		if err := s.recordReturnOfficerNotification(ctx, tx, cmd); err != nil {
 			return SuspensionCheck{}, err
 		}
-		if !ExceedsBusinessDays(item.UnpostedAt, now, suspensionUnpostedEscalationBusinessDays, s.holidays) {
+		if !ExceedsBusinessDays(item.UnpostedAt, now, escalationDays, s.holidays) {
 			continue
 		}
 		escalated = append(escalated, obligation)
@@ -293,8 +301,10 @@ func (s *Service) evaluateUnpostedReturnsCheck(ctx context.Context, tx pgx.Tx, a
 	return SuspensionCheck{
 		Kind: SuspensionCheckUnpostedReturns, Outcome: outcome,
 		Detail: map[string]any{
-			"obligations": obligations,
-			"escalated":   escalated,
+			"obligations":               obligations,
+			"escalated":                 escalated,
+			"escalation_business_days":  escalationDays,
+			suspensionDetailPackVersion: s.pack.Edition,
 		},
 	}, nil
 }
@@ -384,7 +394,7 @@ func (s *Service) evaluateBalancesCheckFor(ctx context.Context, tx pgx.Tx, actor
 	if err != nil {
 		return SuspensionCheck{}, err
 	}
-	decision, err := DecideBalanceRoute(balance, now.Format("2006-01-02"))
+	decision, enforcementDays, err := s.decideSuspensionBalanceRoute(balance, now)
 	if err != nil {
 		return SuspensionCheck{}, err
 	}
@@ -407,13 +417,33 @@ func (s *Service) evaluateBalancesCheckFor(ctx context.Context, tx pgx.Tx, actor
 		if err := s.recordUnpaidDebitEnforcementTask(ctx, tx, c, now); err != nil {
 			return SuspensionCheck{}, err
 		}
-		detail["enforcement"] = true
-		detail["enforcement_route"] = SuspensionRouteEnforcement
+		s.recordEnforcementProvenance(detail, enforcementDays)
 		outcome = SuspensionCheckEscalated
 	}
 	return SuspensionCheck{
 		Kind: SuspensionCheckBalances, Outcome: outcome, Detail: detail,
 	}, nil
+}
+
+// decideSuspensionBalanceRoute routes a balance using the pack enforcement
+// threshold and returns that threshold for provenance.
+func (s *Service) decideSuspensionBalanceRoute(balance TaxTypeBalance, now time.Time) (BalanceRouteDecision, int, error) {
+	days, err := s.debitEnforcementDays()
+	if err != nil {
+		return BalanceRouteDecision{}, 0, err
+	}
+	decision, err := DecideBalanceRoute(balance, now.Format("2006-01-02"), days)
+	return decision, days, err
+}
+
+// recordEnforcementProvenance stamps the check detail with the threshold and
+// pack edition that routed enforcement, so later pack edits do not rewrite
+// why the task exists.
+func (s *Service) recordEnforcementProvenance(detail map[string]any, enforcementDays int) {
+	detail["enforcement"] = true
+	detail["enforcement_days"] = enforcementDays
+	detail[suspensionDetailPackVersion] = s.pack.Edition
+	detail["enforcement_route"] = SuspensionRouteEnforcement
 }
 
 func (s *Service) appendSuspensionDebitOwnerNotice(ctx context.Context, tx pgx.Tx, actor auth.Principal,
@@ -465,6 +495,25 @@ func (s *Service) recordUnpaidDebitEnforcementTask(ctx context.Context, tx pgx.T
 		Deadline:           now.Add(time.Duration(s.suspensionTaskSLADays()) * 24 * time.Hour),
 		Now:                now,
 	})
+}
+
+// unpostedReturnEscalationDays returns the pack business-day window after
+// which an unposted return escalates. The pack validates it at load, so a
+// missing value is a wiring fault rather than a default.
+func (s *Service) unpostedReturnEscalationDays() (int, error) {
+	if s.pack == nil || s.pack.Scheduling.UnpostedReturnEscalationDays <= 0 {
+		return 0, fmt.Errorf("country pack scheduling.unpostedReturnEscalationDays unavailable")
+	}
+	return s.pack.Scheduling.UnpostedReturnEscalationDays, nil
+}
+
+// debitEnforcementDays returns the pack calendar-day window after which an
+// unpaid debit requires enforcement.
+func (s *Service) debitEnforcementDays() (int, error) {
+	if s.pack == nil || s.pack.Scheduling.DebitBalanceEnforcementDays <= 0 {
+		return 0, fmt.Errorf("country pack scheduling.debitBalanceEnforcementDays unavailable")
+	}
+	return s.pack.Scheduling.DebitBalanceEnforcementDays, nil
 }
 
 func (s *Service) suspensionTaskSLADays() int {
