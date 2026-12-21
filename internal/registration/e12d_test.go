@@ -312,6 +312,7 @@ func e12dRecordLegalOpinion(t *testing.T, s *testServer, referralRef string) Leg
 			"revision":            1,
 			"opinion":             "Both comparisons remain open until the applicant supplies evidence.",
 			"evidence_references": []string{"PROOF12345"},
+			"attachment_digests":  map[string]string{"PROOF12345": legalDigest},
 		}), "")
 	assertStatus(t, opinionRec, http.StatusOK)
 	answered := decodeLegalReferral(t, opinionRec.Body.Bytes())

@@ -124,6 +124,13 @@ var (
 		RequiresPrincipal: true,
 		Description:       "A supervisor in the destination office lists its acceptance queue or accepts a transferred case; a supervisor in the sending office or another office receives not found.",
 	}
+	legalWithdrawalAccess = httproute.Access{
+		Roles:             []string{accessRoleSupervisor},
+		Ownership:         accessOwnershipStaffScoped,
+		Office:            accessOfficeApplication,
+		RequiresPrincipal: true,
+		Description:       "Only the referring supervisor in the serving office can withdraw an open referral.",
+	}
 	legalOpinionAccess = httproute.Access{
 		Roles:             []string{accessRoleLegalOfficer},
 		Ownership:         accessOwnershipStaffScoped,
@@ -288,6 +295,7 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/registrations/{id}/candidates/{candidate}/resolve", h.handleResolve, httproute.POST(applicationCheckerAccess))
 	mux.Handle("/api/v1/registrations/{id}/legal-referrals", h.handleLegalReferral, httproute.POST(applicationSupervisorAccess))
 	mux.Handle("/api/v1/legal-referrals/review-queue", h.handleLegalQueue, httproute.GET(legalQueueAccess))
+	mux.Handle("/api/v1/legal-referrals/{reference}/withdraw", h.handleLegalWithdrawal, httproute.POST(legalWithdrawalAccess))
 	mux.Handle("/api/v1/legal-referrals/{reference}/opinion", h.handleLegalOpinion, httproute.POST(legalOpinionAccess))
 	mux.Handle("/api/v1/registrations/{id}/selections/evaluate", h.handleEvaluateApplication, httproute.POST(applicationOwnerOrStaffAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}", h.handleLookup, httproute.GET(partyStaffAccess))
@@ -622,6 +630,19 @@ func (h handler) handleLegalQueue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, items)
+}
+
+func (h handler) handleLegalWithdrawal(w http.ResponseWriter, r *http.Request) {
+	principal, req, ok := decodeAction[ReasonRequest](w, r)
+	if !ok {
+		return
+	}
+	app, err := h.svc.WithdrawLegalReferral(r.Context(), principal, api.RequestID(r.Context()), r.PathValue("reference"), req)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, app)
 }
 
 func (h handler) handleLegalOpinion(w http.ResponseWriter, r *http.Request) {

@@ -1,6 +1,7 @@
 package registration
 
 import (
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -13,8 +14,11 @@ import (
 // uses the existing correction path and pauses the processing clock under its
 // own reason.
 const (
-	HoldLegalAdvice       = "legal_advice"
-	holdApplicantEvidence = "applicant_evidence"
+	holdOpinionRequired          = "legal_opinion_required"
+	ActionLegalReferralWithdrawn = "legal_referral_withdrawn"
+	LegalReferralWithdrawn       = "withdrawn"
+	HoldLegalAdvice              = "legal_advice"
+	holdApplicantEvidence        = "applicant_evidence"
 
 	ActionLegalReferralOpened  = "legal_referral_opened"
 	ActionLegalOpinionRecorded = "legal_opinion_recorded"
@@ -49,35 +53,38 @@ type Clarification struct {
 // view fields carry the application state, holds and processing clock when a
 // referral is read from the legal queue.
 type LegalReferral struct {
-	Reference           string           `json:"reference"`
-	Application         string           `json:"application"`
-	ApplicationRevision int              `json:"application_revision"`
-	Question            string           `json:"question"`
-	State               string           `json:"state"`
-	ReferredBy          string           `json:"referred_by"`
-	Office              string           `json:"office"`
-	AnsweredBy          string           `json:"answered_by,omitempty"`
-	Opinion             string           `json:"opinion,omitempty"`
-	EvidenceReferences  []string         `json:"evidence_references,omitempty"`
-	AnsweredAt          *time.Time       `json:"answered_at,omitempty"`
-	PackVersion         string           `json:"pack_version"`
-	CreatedAt           time.Time        `json:"created_at"`
-	UpdatedAt           time.Time        `json:"updated_at"`
-	ProcessingClock     *ProcessingClock `json:"processing_clock,omitempty"`
-	ApplicationState    string           `json:"application_state,omitempty"`
-	Holds               []string         `json:"holds,omitempty"`
+	AttachmentDigests   map[string]string `json:"attachment_digests,omitempty"`
+	WithdrawalReason    string            `json:"withdrawal_reason,omitempty"`
+	Reference           string            `json:"reference"`
+	Application         string            `json:"application"`
+	ApplicationRevision int               `json:"application_revision"`
+	Question            string            `json:"question"`
+	State               string            `json:"state"`
+	ReferredBy          string            `json:"referred_by"`
+	Office              string            `json:"office"`
+	AnsweredBy          string            `json:"answered_by,omitempty"`
+	Opinion             string            `json:"opinion,omitempty"`
+	EvidenceReferences  []string          `json:"evidence_references,omitempty"`
+	AnsweredAt          *time.Time        `json:"answered_at,omitempty"`
+	PackVersion         string            `json:"pack_version"`
+	CreatedAt           time.Time         `json:"created_at"`
+	UpdatedAt           time.Time         `json:"updated_at"`
+	ProcessingClock     *ProcessingClock  `json:"processing_clock,omitempty"`
+	ApplicationState    string            `json:"application_state,omitempty"`
+	Holds               []string          `json:"holds,omitempty"`
 }
 
 // ProcessingClock reports active processing time and time on hold separately.
 // Durations are exact seconds and fractional hours calculated at read time.
 type ProcessingClock struct {
-	Application   string   `json:"application"`
-	State         string   `json:"state"`
-	ActiveSeconds int64    `json:"active_seconds"`
-	OnHoldSeconds int64    `json:"on_hold_seconds"`
-	ActiveHours   float64  `json:"active_hours"`
-	OnHoldHours   float64  `json:"on_hold_hours"`
-	HoldReasons   []string `json:"hold_reasons"`
+	DigitalVATRemainingSeconds int64    `json:"digital_vat_remaining_seconds"`
+	Application                string   `json:"application"`
+	State                      string   `json:"state"`
+	ActiveSeconds              int64    `json:"active_seconds"`
+	OnHoldSeconds              int64    `json:"on_hold_seconds"`
+	ActiveHours                float64  `json:"active_hours"`
+	OnHoldHours                float64  `json:"on_hold_hours"`
+	HoldReasons                []string `json:"hold_reasons"`
 }
 
 // LegalReferralRequest asks a supervisor to refer specific statutory questions
@@ -90,9 +97,10 @@ type LegalReferralRequest struct {
 // LegalOpinionRequest carries the legal officer's written opinion and the
 // evidence references attached to it.
 type LegalOpinionRequest struct {
-	Revision           *int     `json:"revision,omitempty"`
-	Opinion            *string  `json:"opinion"`
-	EvidenceReferences []string `json:"evidence_references"`
+	AttachmentDigests  map[string]string `json:"attachment_digests"`
+	Revision           *int              `json:"revision,omitempty"`
+	Opinion            *string           `json:"opinion"`
+	EvidenceReferences []string          `json:"evidence_references"`
 }
 
 const (
@@ -130,6 +138,8 @@ func parseLegalReferralRequest(app Application, req LegalReferralRequest) (int, 
 	return revision, question, nil
 }
 
+var attachmentDigest = regexp.MustCompile(`^[a-f0-9]{64}$`)
+
 func parseLegalOpinionRequest(app Application, req LegalOpinionRequest, packEvidence func(string) bool) (string, []string, error) {
 	issues := issueList{}
 	if req.Revision != nil {
@@ -140,6 +150,9 @@ func parseLegalOpinionRequest(app Application, req LegalOpinionRequest, packEvid
 	}
 	opinion := parseOpinionText(req.Opinion, &issues)
 	normalized := normalizeLegalEvidence(req.EvidenceReferences, packEvidence, &issues)
+	if !validDigests(normalized, req.AttachmentDigests) {
+		issues.add("/attachment_digests", reasonInvalidFormat, "supply one lowercase SHA-256 digest per evidence reference")
+	}
 	if len(issues) > 0 {
 		return "", nil, validationError(issues)
 	}
@@ -223,3 +236,37 @@ func addHold(holds []string, reason string) []string {
 
 // ErrLegalReferralNotFound reports an unknown legal referral reference.
 var ErrLegalReferralNotFound = domain.NewError(domain.CodeNotFound, "legal referral not found")
+
+func validDigests(refs []string, digests map[string]string) bool {
+	if len(refs) != len(digests) {
+		return false
+	}
+	for _, ref := range refs {
+		if !attachmentDigest.MatchString(digests[ref]) {
+			return false
+		}
+	}
+	return true
+}
+
+func preserveLegalHolds(existing, holds []string) []string {
+	for _, reason := range []string{HoldLegalAdvice, holdOpinionRequired} {
+		if containsHold(existing, reason) {
+			holds = addHold(holds, reason)
+		}
+	}
+	return holds
+}
+
+func parseReferralWithdrawal(req ReasonRequest, expected int) (string, error) {
+	issues := issueList{}
+	revision := parseRevisionValue(req.Revision, &issues)
+	reason := parseRequiredReason(req.Reason, &issues)
+	if len(issues) > 0 {
+		return "", validationError(issues)
+	}
+	if revision != expected {
+		return "", ErrStaleRevision
+	}
+	return reason, nil
+}
