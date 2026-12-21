@@ -33,6 +33,33 @@ func TestIssueListAndInvalidateCredentials(t *testing.T) {
 	seedTaxpayer(t, st, "taxpayer-1")
 	seedTaxpayer(t, st, "taxpayer-2")
 
+	seedCredentials(t, st)
+	assertIssueValidation(t, st)
+
+	before, err := ListByTaxpayer(t.Context(), st, "taxpayer-1")
+	if err != nil || len(before) != 2 {
+		t.Fatalf("credentials before invalidation = %+v/%v", before, err)
+	}
+
+	updated := invalidateTaxpayerCredentials(t, st)
+	if len(updated) != 2 {
+		t.Fatalf("invalidated credentials = %+v, want 2", updated)
+	}
+	assertInvalidatedCredentials(t, updated)
+
+	after, err := ListByTaxpayer(t.Context(), st, "taxpayer-1")
+	if err != nil || len(after) != 2 {
+		t.Fatalf("credentials after invalidation = %+v/%v", after, err)
+	}
+	assertPersistedInvalidated(t, after)
+	untouched, err := ListByTaxpayer(t.Context(), st, "taxpayer-2")
+	if err != nil || len(untouched) != 1 || untouched[0].Status != StatusValid {
+		t.Fatalf("other taxpayer credentials = %+v/%v", untouched, err)
+	}
+}
+
+func seedCredentials(t *testing.T, st *store.Store) {
+	t.Helper()
 	first, err := Issue(t.Context(), st, IssueRequest{
 		Reference: "cred-1", Taxpayer: "taxpayer-1", TaxType: "vat",
 		Kind: KindTaxType, Serial: "SER-1", IssuedAt: testNow.Add(-time.Hour),
@@ -62,7 +89,10 @@ func TestIssueListAndInvalidateCredentials(t *testing.T) {
 	if other.Taxpayer != "taxpayer-2" {
 		t.Fatalf("other credential = %+v", other)
 	}
+}
 
+func assertIssueValidation(t *testing.T, st *store.Store) {
+	t.Helper()
 	if _, err := Issue(t.Context(), st, IssueRequest{
 		Reference: "cred-1", Taxpayer: "taxpayer-1",
 	}, testNow); !errors.Is(err, ErrDuplicateCredential) {
@@ -74,14 +104,12 @@ func TestIssueListAndInvalidateCredentials(t *testing.T) {
 	if _, err := Issue(t.Context(), st, IssueRequest{Reference: " ", Taxpayer: "taxpayer-1"}, testNow); err == nil {
 		t.Fatal("issue without reference unexpectedly succeeded")
 	}
+}
 
-	before, err := ListByTaxpayer(t.Context(), st, "taxpayer-1")
-	if err != nil || len(before) != 2 {
-		t.Fatalf("credentials before invalidation = %+v/%v", before, err)
-	}
-
+func invalidateTaxpayerCredentials(t *testing.T, st *store.Store) []Credential {
+	t.Helper()
 	var updated []Credential
-	err = st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+	err := st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := InvalidateForTaxpayerTx(ctx, tx, "taxpayer-1", "2026-06-18", testNow)
 		if err != nil {
 			return err
@@ -99,28 +127,25 @@ func TestIssueListAndInvalidateCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatalf("invalidate credentials: %v", err)
 	}
-	if len(updated) != 2 {
-		t.Fatalf("invalidated credentials = %+v, want 2", updated)
-	}
+	return updated
+}
+
+func assertInvalidatedCredentials(t *testing.T, updated []Credential) {
+	t.Helper()
 	for _, item := range updated {
 		if item.Status != StatusInvalid || item.InvalidatedAt == nil ||
 			!item.InvalidatedAt.Equal(testNow) || item.InvalidationEffectiveDate != "2026-06-18" {
 			t.Fatalf("invalidated credential = %+v", item)
 		}
 	}
+}
 
-	after, err := ListByTaxpayer(t.Context(), st, "taxpayer-1")
-	if err != nil || len(after) != 2 {
-		t.Fatalf("credentials after invalidation = %+v/%v", after, err)
-	}
+func assertPersistedInvalidated(t *testing.T, after []Credential) {
+	t.Helper()
 	for _, item := range after {
 		if item.Status != StatusInvalid || item.InvalidationEffectiveDate != "2026-06-18" {
 			t.Fatalf("persisted invalidated credential = %+v", item)
 		}
-	}
-	untouched, err := ListByTaxpayer(t.Context(), st, "taxpayer-2")
-	if err != nil || len(untouched) != 1 || untouched[0].Status != StatusValid {
-		t.Fatalf("other taxpayer credentials = %+v/%v", untouched, err)
 	}
 }
 
