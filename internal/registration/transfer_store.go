@@ -237,15 +237,15 @@ func listTransferCases(ctx context.Context, db store.DBTX, taxpayer string) ([]T
 	return out, nil
 }
 
-func taxpayerReservationHolder(ctx context.Context, db store.DBTX, taxpayer string) (string, bool, error) {
+func taxpayerReservationHolder(ctx context.Context, db store.DBTX, taxpayer string) (string, error) {
 	active, found, err := ActiveReservation(ctx, db, taxpayer, "")
 	if err != nil {
-		return "", false, err
+		return "", err
 	}
 	if !found {
-		return "", false, nil
+		return "", nil
 	}
-	return active.HolderID, true, nil
+	return active.HolderID, nil
 }
 
 func reserveTaxpayer(ctx context.Context, db store.DBTX, taxpayer, holder string, now time.Time) error {

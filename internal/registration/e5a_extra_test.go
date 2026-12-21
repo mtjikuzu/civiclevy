@@ -405,7 +405,7 @@ func TestE5aTransferStorageErrorBranches(t *testing.T) {
 		t.Fatalf("initial transfer cases = %d, want 0", got)
 	}
 	e5aExec(t, s7, `ALTER TABLE registration_reservation RENAME TO taxpayer_reservation_gone`)
-	if _, _, err := taxpayerReservationHolder(t.Context(), s7.store, subject7.TaxpayerRef); err == nil {
+	if _, err := taxpayerReservationHolder(t.Context(), s7.store, subject7.TaxpayerRef); err == nil {
 		t.Fatal("reservation holder with missing table = nil, want error")
 	}
 	e5aExec(t, s7, `ALTER TABLE transfer_case RENAME TO transfer_case_gone`)

@@ -538,7 +538,7 @@ func (s *Service) ListTransferCases(ctx context.Context, actor auth.Principal, t
 	if err := s.authorizeTransferRead(ctx, s.store, actor, info); err != nil {
 		return TransferCaseView{}, err
 	}
-	holder, _, err := taxpayerReservationHolder(ctx, s.store, taxpayer.Reference)
+	holder, err := taxpayerReservationHolder(ctx, s.store, taxpayer.Reference)
 	if err != nil {
 		return TransferCaseView{}, err
 	}
