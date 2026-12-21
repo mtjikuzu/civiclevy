@@ -263,7 +263,6 @@ func TestE2iTier3MissingProof(t *testing.T) {
 
 func runE2iTier3MissingProof(t *testing.T, kind, missing string) {
 	t.Helper()
-	t.Parallel()
 	s := newTestServer(t)
 	body := map[string]any{"revision": 1}
 	partyRef, reference := e2iTier3MissingProofSetup(t, s, kind)
