@@ -700,7 +700,7 @@ paths:
       operationId: post_api_v1_legal_referrals_reference_opinion
       tags: [Registration]
       summary: Record a legal officer written opinion
-      description: Stores the written opinion and attached evidence references on an open referral, notifies the referring supervisor, clears only the legal_advice hold and resumes the processing clock once all requested material has arrived. Supports Idempotency-Key.
+      description: Stores the written opinion, evidence references and their SHA-256 digests on an open referral, notifies the referring supervisor, clears only the legal_advice hold and resumes the processing clock once all requested material has arrived. Supports Idempotency-Key.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -725,6 +725,46 @@ paths:
               schema: { $ref: '#/components/schemas/LegalReferral' }
               examples:
                 example: { $ref: '#/components/examples/LegalReferralExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/legal-referrals/{reference}/withdraw:
+    parameters:
+      - $ref: '#/components/parameters/ReferencePath'
+    post:
+      operationId: post_api_v1_legal_referrals_reference_withdraw
+      tags: [Registration]
+      summary: Withdraw an open legal referral
+      description: Records the reason, clears the referral pause and preserves other holds and mandatory opinion requirements. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [supervisor]
+        ownership: staff_same_office_scoped
+        office: application_serving_office
+        separation_of_duties: false
+        requires_principal: true
+        description: Only the referring supervisor in the serving office can withdraw an open referral.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReasonRequest' }
+            examples:
+              example: { $ref: '#/components/examples/ReasonRequestExample' }
+      responses:
+        '200':
+          description: Application after withdrawal
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Application' }
+              examples:
+                example: { $ref: '#/components/examples/ApplicationExample' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -1478,6 +1518,87 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/successions:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+    post:
+      operationId: post_api_v1_taxpayers_tin_successions
+      tags: [Taxpayer]
+      summary: Record business succession
+      description: The path identifies the predecessor. The registry snapshots its name and links the specified type registration to the purchase. An unpaid debit generates one Compliance alert.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [maker]
+        ownership: maker_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A maker whose active office is in scope and matches the party's serving office.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SuccessionRequest' }
+            examples:
+              example: { $ref: '#/components/examples/SuccessionRequestExample' }
+      responses:
+        '200':
+          description: Business succession with validated predecessor
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BusinessSuccession' }
+              examples:
+                example: { $ref: '#/components/examples/PendingSuccessionExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/successions/{reference}/approve:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+      - $ref: '#/components/parameters/ReferencePath'
+    post:
+      operationId: post_api_v1_taxpayers_tin_successions_reference_approve
+      tags: [Taxpayer]
+      summary: Approve business succession
+      description: Rechecks the active successor and locks the predecessor identity. A merger permanently closes the predecessor and its tax types.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [checker]
+        ownership: checker_same_office_independent
+        office: party_same_office
+        separation_of_duties: true
+        requires_principal: true
+        description: A checker whose active office is in scope and matches the party's serving office, and who is not a contributor to the registration or the maker of the status proposal.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SuccessionApproval' }
+            examples:
+              example: { $ref: '#/components/examples/SuccessionApprovalExample' }
+      responses:
+        '200':
+          description: Business succession with validated predecessor
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BusinessSuccession' }
+              examples:
+                example: { $ref: '#/components/examples/ApprovedSuccessionExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/taxpayers/{tin}/customs-codes:
     parameters:
       - $ref: '#/components/parameters/TinPath'
@@ -1550,6 +1671,131 @@ paths:
               schema: { $ref: '#/components/schemas/RepresentativeAgent' }
               examples:
                 example: { $ref: '#/components/examples/RepresentativeAgentExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/representative-agents/{agent}/status-requests:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+      - $ref: '#/components/parameters/AgentPath'
+    post:
+      operationId: post_api_v1_taxpayers_tin_representative_agents_agent_status_requests
+      tags: [Taxpayer]
+      summary: Propose suspending, reinstating or withdrawing a representative role
+      description: A maker proposes a reasoned change to one representative role of the taxpayer. The role changes only after an independent checker approves. A suspended role cannot receive or accept offers and its accepted mandates read as ineffective without being rewritten. A withdrawn role is final and its approval ends every open mandate of the role in the same transaction. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [maker]
+        ownership: maker_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A maker whose active office is in scope and matches the party's serving office.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RepresentativeRoleChangeRequest' }
+            examples:
+              example: { $ref: '#/components/examples/RepresentativeRoleChangeRequestExample' }
+      responses:
+        '200':
+          description: Pending role change request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RepresentativeRoleChange' }
+              examples:
+                example: { $ref: '#/components/examples/RepresentativeRoleChangeExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/representative-agents/{agent}/status-requests/{request}/approve:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+      - $ref: '#/components/parameters/AgentPath'
+      - $ref: '#/components/parameters/RoleRequestPath'
+    post:
+      operationId: post_api_v1_taxpayers_tin_representative_agents_agent_status_requests_request_approve
+      tags: [Taxpayer]
+      summary: Approve a representative role change
+      description: An independent checker applies a pending role change against the live role. Approving a withdrawal ends every offered or accepted mandate of the role and reports how many. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [checker]
+        ownership: checker_same_office_independent
+        office: party_same_office
+        separation_of_duties: true
+        requires_principal: true
+        description: A checker whose active office is in scope and matches the party's serving office, and who is not a contributor to the registration or the maker of the status proposal.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RepresentativeRoleDecisionRequest' }
+            examples:
+              example: { $ref: '#/components/examples/RepresentativeRoleDecisionRequestExample' }
+      responses:
+        '200':
+          description: Approved role change
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RepresentativeRoleChange' }
+              examples:
+                example: { $ref: '#/components/examples/RepresentativeRoleChangeExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/representative-agents/{agent}/status-requests/{request}/reject:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+      - $ref: '#/components/parameters/AgentPath'
+      - $ref: '#/components/parameters/RoleRequestPath'
+    post:
+      operationId: post_api_v1_taxpayers_tin_representative_agents_agent_status_requests_request_reject
+      tags: [Taxpayer]
+      summary: Reject a representative role change
+      description: An independent checker refuses a pending role change with a reason. The role stays as it was. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [checker]
+        ownership: checker_same_office_independent
+        office: party_same_office
+        separation_of_duties: true
+        requires_principal: true
+        description: A checker whose active office is in scope and matches the party's serving office, and who is not a contributor to the registration or the maker of the status proposal.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RepresentativeRoleDecisionRequest' }
+            examples:
+              example: { $ref: '#/components/examples/RepresentativeRoleDecisionRequestExample' }
+      responses:
+        '200':
+          description: Rejected role change
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RepresentativeRoleChange' }
+              examples:
+                example: { $ref: '#/components/examples/RepresentativeRoleChangeExample' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -5027,6 +5273,20 @@ components:
       description: "Permanent TIN (format validated against the active pack; synthetic example: 000000012)."
       schema: { type: string }
       example: '000000012'
+    AgentPath:
+      name: agent
+      in: path
+      required: true
+      description: "Representative role reference returned at registration (synthetic example: representative-example1234)."
+      schema: { type: string }
+      example: representative-example1234
+    RoleRequestPath:
+      name: request
+      in: path
+      required: true
+      description: "Role change request reference returned by the proposal (synthetic example: rolerequest-example1234)."
+      schema: { type: string }
+      example: rolerequest-example1234
     MandatePath:
       name: mandate
       in: path
@@ -5714,7 +5974,7 @@ components:
         party: { type: string }
         tin: { type: string }
         registered_on: { type: string, format: date }
-        status: { type: string, enum: [active, dormant, suspended, deregistered, deceased] }
+        status: { type: string, enum: [active, dormant, suspended, deregistered, deceased, merged] }
     TradingPass:
       type: object
       required: [party, identifier, reason, starts, ends, state, revision]
@@ -5838,10 +6098,11 @@ components:
         resolved_at: { type: string, format: date-time }
     ProcessingClock:
       type: object
-      required: [application, state, active_seconds, on_hold_seconds, active_hours, on_hold_hours, hold_reasons]
+      required: [application, state, active_seconds, digital_vat_remaining_seconds, on_hold_seconds, active_hours, on_hold_hours, hold_reasons]
       properties:
         application: { type: string }
         state: { type: string, enum: [active, paused, stopped] }
+        digital_vat_remaining_seconds: { type: integer, minimum: 0 }
         active_seconds: { type: integer }
         on_hold_seconds: { type: integer }
         active_hours: { type: number }
@@ -5855,11 +6116,16 @@ components:
         application: { type: string }
         application_revision: { type: integer }
         question: { type: string }
-        state: { type: string, enum: [open, answered] }
+        state: { type: string, enum: [open, answered, withdrawn] }
         referred_by: { type: string }
         office: { type: string }
         answered_by: { type: string }
         opinion: { type: string }
+        attachment_digests:
+          type: object
+          description: One lowercase SHA-256 digest keyed by each evidence reference.
+          additionalProperties: { type: string, pattern: '^[a-f0-9]{64}$' }
+        withdrawal_reason: { type: string }
         evidence_references: { type: array, items: { type: string } }
         answered_at: { type: string, format: date-time }
         pack_version: { type: string }
@@ -5876,10 +6142,14 @@ components:
         question: { type: string, maxLength: 1000 }
     LegalOpinionRequest:
       type: object
-      required: [opinion, evidence_references]
+      required: [opinion, evidence_references, attachment_digests]
       properties:
         revision: { type: integer, minimum: 1 }
         opinion: { type: string, maxLength: 4000 }
+        attachment_digests:
+          type: object
+          description: One lowercase SHA-256 digest keyed by each evidence reference.
+          additionalProperties: { type: string, pattern: '^[a-f0-9]{64}$' }
         evidence_references: { type: array, items: { type: string } }
     NameFieldScore:
       type: object
@@ -5986,7 +6256,7 @@ components:
         first_period_start: { type: string, format: date }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
-        parent_state: { type: string, enum: [active, dormant, suspended, deregistered, deceased] }
+        parent_state: { type: string, enum: [active, dormant, suspended, deregistered, deceased, merged] }
         effective_state: { type: string, enum: [active, restricted] }
         effective_reason: { type: string, enum: [parent_suspended, parent_dormant, parent_inactive, type_suspended, type_closed, type_inactive, ineligible] }
         contributors: { type: array, items: { type: string } }
@@ -6267,6 +6537,7 @@ components:
       type: object
       required: [party, application, kind, display_name, office, pack_version, revision, profile, taxpayer]
       properties:
+        legal_referrals: { type: array, description: Staff lookup only. Includes completed applications and their final clocks., items: { $ref: '#/components/schemas/LegalReferral' } }
         party: { type: string }
         application: { type: string }
         kind: { type: string, enum: [individual, organisation] }
@@ -6299,7 +6570,7 @@ components:
         reference: { type: string }
         taxpayer: { type: string }
         target_revision: { type: integer }
-        previous_state: { type: string, enum: [active, dormant, suspended, deregistered, deceased] }
+        previous_state: { type: string, enum: [active, dormant, suspended, deregistered, deceased, merged] }
         proposed_state: { type: string, enum: [suspended, active, deregistered, deceased] }
         reason: { type: string, maxLength: 500 }
         supporting_reference: { type: string, maxLength: 160 }
@@ -6410,7 +6681,7 @@ components:
         type: { type: string, enum: [income_tax, vat, paye, customs_excise] }
         registration: { type: string }
         date: { type: string, format: date }
-        parent_state: { type: string, enum: [active, dormant, suspended, deregistered, deceased] }
+        parent_state: { type: string, enum: [active, dormant, suspended, deregistered, deceased, merged] }
         type_state: { type: string, enum: [pending, approved, rejected, active, suspended, closed, cancelled] }
         effective_state: { type: string, enum: [active, restricted] }
         allowed: { type: boolean }
@@ -6425,7 +6696,7 @@ components:
         taxpayer: { type: string }
         tin: { type: string }
         date: { type: string, format: date }
-        parent_state: { type: string, enum: [active, dormant, suspended, deregistered, deceased] }
+        parent_state: { type: string, enum: [active, dormant, suspended, deregistered, deceased, merged] }
         permissions:
           type: array
           items: { $ref: '#/components/schemas/EffectivePermission' }
@@ -6443,7 +6714,7 @@ components:
       properties:
         taxpayer: { type: string }
         tin: { type: string }
-        status: { type: string, enum: [active, dormant, suspended, deregistered, deceased] }
+        status: { type: string, enum: [active, dormant, suspended, deregistered, deceased, merged] }
         revision: { type: integer }
         date: { type: string, format: date }
         effective_date: { type: string, format: date }
@@ -6902,6 +7173,36 @@ components:
           minItems: 1
           items: { $ref: '#/components/schemas/TaxChoice' }
         compulsory: { $ref: '#/components/schemas/CompulsoryRegistration' }
+    SuccessionApproval:
+      type: object
+      required: [revision]
+      properties:
+        revision: { type: integer, minimum: 1 }
+    SuccessionRequest:
+      type: object
+      required: [kind, successor_tin, type_reference, transaction_date, value, supporting_reference]
+      properties:
+        kind: { type: string, enum: [acquisition, merger] }
+        successor_tin: { type: string }
+        type_reference: { type: string, description: A tax type registration of the predecessor. }
+        transaction_date: { type: string, format: date }
+        value: { type: string, description: Non-negative amount in the country pack currency. }
+        supporting_reference: { type: string }
+    BusinessSuccession:
+      type: object
+      required: [reference, predecessor_tin, predecessor_name, kind, successor_tin, type_reference, transaction_date, value, supporting_reference, revision, state]
+      properties:
+        reference: { type: string }
+        predecessor_tin: { type: string }
+        predecessor_name: { type: string }
+        revision: { type: integer }
+        state: { type: string, enum: [pending, approved] }
+        kind: { type: string, enum: [acquisition, merger] }
+        successor_tin: { type: string }
+        type_reference: { type: string, description: A tax type registration of the predecessor. }
+        transaction_date: { type: string, format: date }
+        value: { type: string, description: Non-negative amount in the country pack currency. }
+        supporting_reference: { type: string }
     CustomsCodeLinkRequest:
       type: object
       required: [customs_code]
@@ -7090,9 +7391,44 @@ components:
         tin: { type: string }
         kind: { type: string }
         practice_number: { type: string }
-        state: { type: string, enum: [verified] }
+        state: { type: string, enum: [verified, suspended, withdrawn] }
         client_count: { type: integer }
         pack_version: { type: string }
+        revision: { type: integer }
+        created_at: { type: string, format: date-time }
+    RepresentativeRoleChangeRequest:
+      type: object
+      required: [proposed_state, reason]
+      additionalProperties: false
+      properties:
+        proposed_state: { type: string, enum: [verified, suspended, withdrawn], description: "verified reinstates a suspended role; a withdrawn role cannot change." }
+        reason: { type: string, maxLength: 500 }
+    RepresentativeRoleDecisionRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        reason: { type: string, maxLength: 500, description: Optional note on an approval; required on a rejection. }
+    RepresentativeRoleChange:
+      type: object
+      required: [reference, agent, taxpayer, tin, kind, previous_state, proposed_state, agent_state, reason, proposed_by, proposed_at, decision_state, ended_mandates, revision, created_at]
+      additionalProperties: false
+      properties:
+        reference: { type: string }
+        agent: { type: string }
+        taxpayer: { type: string }
+        tin: { type: string }
+        kind: { type: string }
+        previous_state: { type: string, enum: [verified, suspended] }
+        proposed_state: { type: string, enum: [verified, suspended, withdrawn] }
+        agent_state: { type: string, enum: [verified, suspended, withdrawn], description: The role state now; unchanged until the request is approved. }
+        reason: { type: string }
+        proposed_by: { type: string }
+        proposed_at: { type: string, format: date-time }
+        decision_state: { type: string, enum: [pending, approved, rejected] }
+        decided_by: { type: string }
+        decided_at: { type: string, format: date-time }
+        decision_reason: { type: string }
+        ended_mandates: { type: integer, description: Mandates ended by an approved withdrawal. }
         revision: { type: integer }
         created_at: { type: string, format: date-time }
     OfferMandateRequest:
@@ -7113,7 +7449,7 @@ components:
         reason: { type: string, maxLength: 500 }
     RepresentativeMandate:
       type: object
-      required: [reference, client, client_tin, representative, representative_tin, representative_agent, kind, actions, tax_types, valid_from, valid_until, state, effective_state, granted_by, granted_at, pack_version, revision, created_at]
+      required: [reference, client, client_tin, representative, representative_tin, representative_agent, kind, actions, tax_types, valid_from, valid_until, state, effective_state, representative_role_state, granted_by, granted_at, pack_version, revision, created_at]
       additionalProperties: false
       properties:
         reference: { type: string }
@@ -7129,7 +7465,9 @@ components:
         valid_from: { type: string, format: date }
         valid_until: { type: string, format: date }
         state: { type: string, enum: [offered, accepted, declined, withdrawn, revoked, renounced, expired, ended] }
-        effective_state: { type: string, enum: [offered, accepted, declined, withdrawn, revoked, renounced, expired, ended] }
+        effective_state: { type: string, enum: [offered, accepted, declined, withdrawn, revoked, renounced, expired, ended, ineffective], description: "ineffective marks an accepted mandate whose representative role is suspended; the stored state stays accepted." }
+        ineffective_reason: { type: string, enum: [representative_role_suspended] }
+        representative_role_state: { type: string, enum: [verified, suspended, withdrawn] }
         effective_start: { type: string, format: date }
         granted_by: { type: string }
         granted_at: { type: string, format: date-time }
@@ -7564,6 +7902,7 @@ components:
         office: A
         answered_by: principal-legal-officer
         opinion: The trust meets the statutory residency test on the supplied facts.
+        attachment_digests: { PROOF12345: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa }
         evidence_references: [PROOF12345]
         answered_at: '2026-12-15T15:00:00Z'
         pack_version: EXAMPLE-1
@@ -7574,6 +7913,7 @@ components:
         processing_clock:
           application: draft-example1234
           state: active
+          digital_vat_remaining_seconds: 165600
           active_seconds: 7200
           on_hold_seconds: 10800
           active_hours: 2
@@ -7596,6 +7936,7 @@ components:
           processing_clock:
             application: draft-example1234
             state: paused
+            digital_vat_remaining_seconds: 165600
             active_seconds: 7200
             on_hold_seconds: 10800
             active_hours: 2
@@ -7609,6 +7950,7 @@ components:
       value:
         revision: 3
         opinion: The trust meets the statutory residency test on the supplied facts.
+        attachment_digests: { PROOF12345: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa }
         evidence_references: [PROOF12345]
     ReasonRequestExample:
       value:
@@ -7639,6 +7981,42 @@ components:
         selections:
           - type: vat
             voluntary: true
+    SuccessionApprovalExample:
+      value: { revision: 1 }
+    SuccessionRequestExample:
+      value:
+        kind: acquisition
+        successor_tin: '000000013'
+        type_reference: type-example
+        transaction_date: '2026-05-01'
+        value: '7500.00'
+        supporting_reference: SALE-01
+    PendingSuccessionExample:
+      value:
+        reference: succession-example
+        predecessor_tin: '000000012'
+        predecessor_name: Example Holdings Ltd
+        revision: 1
+        state: pending
+        kind: acquisition
+        successor_tin: '000000013'
+        type_reference: type-example
+        transaction_date: '2026-05-01'
+        value: '7500.00'
+        supporting_reference: SALE-01
+    ApprovedSuccessionExample:
+      value:
+        reference: succession-example
+        predecessor_tin: '000000012'
+        predecessor_name: Example Holdings Ltd
+        revision: 2
+        state: approved
+        kind: acquisition
+        successor_tin: '000000013'
+        type_reference: type-example
+        transaction_date: '2026-05-01'
+        value: '7500.00'
+        supporting_reference: SALE-01
     CustomsCodeLinkRequestExample:
       value:
         customs_code: CC000001
@@ -7780,6 +8158,30 @@ components:
         state: verified
         client_count: 0
         pack_version: EXAMPLE-1
+        revision: 1
+        created_at: '2026-12-15T12:00:00Z'
+    RepresentativeRoleChangeRequestExample:
+      value:
+        proposed_state: suspended
+        reason: Practice licence under review
+    RepresentativeRoleDecisionRequestExample:
+      value:
+        reason: Evidence confirmed
+    RepresentativeRoleChangeExample:
+      value:
+        reference: rolerequest-example1234
+        agent: representative-example1234
+        taxpayer: taxpayer-example1234
+        tin: '000000012'
+        kind: tax_practitioner
+        previous_state: verified
+        proposed_state: suspended
+        agent_state: verified
+        reason: Practice licence under review
+        proposed_by: principal-maker-a
+        proposed_at: '2026-12-15T12:00:00Z'
+        decision_state: pending
+        ended_mandates: 0
         revision: 1
         created_at: '2026-12-15T12:00:00Z'
     CustomsTraderLinkExample:

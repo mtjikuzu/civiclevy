@@ -107,24 +107,47 @@ func (s *Service) validateMandateOfferParties(ctx context.Context, tx pgx.Tx, cl
 			Pointer: pointerMandateAgent, Reason: reasonSameTaxpayer, Detail: "client and representative must be different taxpayers",
 		}}))
 	}
-	if err := s.requireActiveFullRepresentative(ctx, tx, clientParty, agent); err != nil {
+	if err := s.checkMandateOfferCapacity(ctx, tx, clientParty, client, agent); err != nil {
 		return RepresentativeAgent{}, err
 	}
+	return agent, nil
+}
+
+// checkMandateOfferCapacity applies the kind eligibility flags and every cap an
+// offer must respect: one open mandate per pair, the representative's client cap
+// and the client's per-kind cap.
+func (s *Service) checkMandateOfferCapacity(ctx context.Context, tx pgx.Tx, clientParty partyRecord,
+	client TaxpayerSummary, agent RepresentativeAgent) error {
+	repKind, err := s.requireActiveFullRepresentative(ctx, tx, clientParty, agent)
+	if err != nil {
+		return err
+	}
+	kind, kindConfigured := s.pack.MandateKind(agent.Kind)
+	if kindConfigured {
+		if err := checkRepresentativeKindEligibility(kind, clientParty.Kind, repKind); err != nil {
+			return refuse(clientParty.Reference, clientParty.Office, err)
+		}
+	}
 	if active, err := mandatePairActive(ctx, tx, client.Reference, agent.Taxpayer); err != nil {
-		return RepresentativeAgent{}, err
+		return err
 	} else if active {
-		return RepresentativeAgent{}, refuse(clientParty.Reference, clientParty.Office,
+		return refuse(clientParty.Reference, clientParty.Office,
 			domain.NewError(domain.CodeConflict, "an offered or accepted mandate already exists for the pair"))
 	}
 	count, err := countOpenMandatesForRepresentative(ctx, tx, agent.Taxpayer)
 	if err != nil {
-		return RepresentativeAgent{}, err
+		return err
 	}
 	if count >= s.pack.Mandates.MaxAcceptedPerRepresentative {
-		return RepresentativeAgent{}, refuse(clientParty.Reference, clientParty.Office,
+		return refuse(clientParty.Reference, clientParty.Office,
 			domain.NewError(domain.CodeConflict, "representative is at the mandate client cap"))
 	}
-	return agent, nil
+	if kindConfigured {
+		if err := s.checkClientKindCap(ctx, tx, kind, client.Reference, ""); err != nil {
+			return refuse(clientParty.Reference, clientParty.Office, err)
+		}
+	}
+	return nil
 }
 
 func (s *Service) requireFullTaxpayer(ctx context.Context, tx pgx.Tx, partyInfo partyRecord) error {
@@ -139,38 +162,38 @@ func (s *Service) requireFullTaxpayer(ctx context.Context, tx pgx.Tx, partyInfo 
 }
 
 func (s *Service) requireActiveFullRepresentative(ctx context.Context, tx pgx.Tx, clientParty partyRecord,
-	agent RepresentativeAgent) error {
+	agent RepresentativeAgent) (string, error) {
 	repTaxpayer, found, err := loadTaxpayerByReference(ctx, tx, agent.Taxpayer)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if !found {
-		return refuse(clientParty.Reference, clientParty.Office, validationError(issueList{{
+		return "", refuse(clientParty.Reference, clientParty.Office, validationError(issueList{{
 			Pointer: pointerMandateAgent, Reason: reasonUnknownAgent, Detail: "representative taxpayer does not exist",
 		}}))
 	}
 	if repTaxpayer.Status != TaxpayerStatusActive {
-		return refuse(clientParty.Reference, clientParty.Office, validationError(issueList{{
+		return "", refuse(clientParty.Reference, clientParty.Office, validationError(issueList{{
 			Pointer: pointerMandateAgent, Reason: reasonNotActive, Detail: "representative taxpayer is not active",
 		}}))
 	}
 	repParty, found, err := loadPartyByReference(ctx, tx, repTaxpayer.Party, false)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if !found {
-		return refuse(clientParty.Reference, clientParty.Office, domain.ErrNotFound)
+		return "", refuse(clientParty.Reference, clientParty.Office, domain.ErrNotFound)
 	}
 	full, err := loadFullTaxpayer(ctx, tx, repParty.Application)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if !full {
-		return refuse(clientParty.Reference, clientParty.Office, validationError(issueList{{
+		return "", refuse(clientParty.Reference, clientParty.Office, validationError(issueList{{
 			Pointer: pointerMandateAgent, Reason: reasonNotActive, Detail: "representative is not a full taxpayer",
 		}}))
 	}
-	return nil
+	return repParty.Kind, nil
 }
 
 func (s *Service) validateMandateScope(clientParty partyRecord, agent RepresentativeAgent,
@@ -478,9 +501,13 @@ func (s *Service) authorizeMandateOwnerPair(ctx context.Context, tx pgx.Tx, acto
 
 func (s *Service) hydrateMandate(m RepresentativeMandate, now time.Time) RepresentativeMandate {
 	day := now.UTC().Format("2006-01-02")
-	m.EffectiveState = MandateEffectiveState(m.State, m.ValidUntil, day)
-	m.State = m.EffectiveState
-	if m.EffectiveState == MandateStateAccepted {
+	m.EffectiveState = MandateEffectiveStateForRole(m.State, m.ValidUntil, day, m.RepresentativeRoleState)
+	if m.EffectiveState == MandateEffectiveStateIneffective {
+		m.IneffectiveReason = mandateIneffectiveRoleSuspended
+	} else {
+		m.State = m.EffectiveState
+	}
+	if m.State == MandateStateAccepted && m.EffectiveState != MandateStateExpired {
 		m.EffectiveStart = MandateEffectiveStart(m.ValidFrom, m.AcceptedAt)
 	}
 	return m
@@ -561,16 +588,26 @@ func (s *Service) authorizeMandateAction(ctx context.Context, tx pgx.Tx, in mand
 		return "", err
 	}
 	if target == MandateStateAccepted {
-		count, err := countOpenMandatesForRepresentative(ctx, tx, m.Representative)
-		if err != nil {
+		if err := s.authorizeMandateAcceptance(ctx, tx, clientParty, m); err != nil {
 			return "", err
-		}
-		if count > s.pack.Mandates.MaxAcceptedPerRepresentative {
-			return "", domain.NewError(domain.CodeConflict, "representative is at the mandate client cap")
 		}
 	}
 	_ = event
 	return target, nil
+}
+
+// authorizeMandateAcceptance applies the caps and the kind eligibility that must
+// still hold when the representative accepts.
+func (s *Service) authorizeMandateAcceptance(ctx context.Context, tx pgx.Tx, clientParty partyRecord,
+	m RepresentativeMandate) error {
+	count, err := countOpenMandatesForRepresentative(ctx, tx, m.Representative)
+	if err != nil {
+		return err
+	}
+	if count > s.pack.Mandates.MaxAcceptedPerRepresentative {
+		return domain.NewError(domain.CodeConflict, "representative is at the mandate client cap")
+	}
+	return s.recheckMandateAcceptance(ctx, tx, clientParty.Kind, m)
 }
 
 var mandateActionTargets = map[string]string{

@@ -138,6 +138,10 @@ type EffectivePermission struct {
 // reasoned changes in this slice. Terminal states are intentionally absent.
 var taxpayerStatusTransitions = map[string]map[string]Event{
 	TaxpayerStatusActive: {
+		TaxpayerStatusMerged: {
+			PreviousState: TaxpayerStatusActive, NextState: TaxpayerStatusMerged,
+			Action: actionTakenOver, ChangedFields: []string{fieldStatus, "taken_over_by"},
+		},
 		TaxpayerStatusSuspended: {
 			PreviousState: TaxpayerStatusActive, NextState: TaxpayerStatusSuspended,
 			Action: ActionTaxpayerSuspended, ChangedFields: []string{fieldStatus, fieldEffectiveDate},
@@ -220,7 +224,7 @@ func parentStateAsOf(entries []audit.HistoryEntry, day, fallback string) string 
 		eventDay := entry.RecordedAt.UTC().Format(isoDateLayout)
 		switch entry.Action {
 		case ActionTaxpayerSuspended, ActionTaxpayerReactivated, ActionTaxpayerDormant,
-			ActionTaxpayerDeregistered, ActionTaxpayerDeceased, "tin_assigned":
+			ActionTaxpayerDeregistered, ActionTaxpayerDeceased, actionTakenOver, "tin_assigned":
 		default:
 			continue
 		}

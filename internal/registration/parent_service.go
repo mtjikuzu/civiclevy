@@ -833,6 +833,13 @@ func (s *Service) applyTerminalClosureEffects(ctx context.Context, tx pgx.Tx, ac
 		}
 		return err
 	}
+	if err := s.endRepresentativeRolesForTerminal(ctx, tx, terminalRepresentativeInput{taxpayerRef: d.taxpayer.Reference,
+		actor: actor.ID, office: d.partyInfo.Office, requestID: requestID, now: now}); err != nil {
+		if isRefusal(err) {
+			return refuse(d.partyInfo.Reference, d.partyInfo.Office, err)
+		}
+		return err
+	}
 	if proposed == TaxpayerStatusDeceased {
 		if err := s.cancelPendingApplicationsForTerminal(ctx, tx, terminalApplicationsInput{partyRef: d.partyInfo.Reference,
 			actor: actor.ID, office: d.partyInfo.Office, reason: cancelReason, now: now, requestID: requestID}); err != nil {
@@ -1181,19 +1188,23 @@ func (s *Service) taxpayerStatusViewCore(ctx context.Context, tx pgx.Tx, data pa
 	}
 	view.RetentionYears = retentionYears
 	view.RetentionUntil = retentionUntil
-	view.ReadOnly = archived
+	view.ReadOnly = archived || view.Status == TaxpayerStatusMerged
 	outstanding, err := loadOutstandingLocalRequests(ctx, tx, data.taxpayer.Reference, data.partyInfo.Reference)
 	if err != nil {
 		return TaxpayerStatusView{}, err
 	}
 	view.OutstandingRequests = outstanding
+	view.EffectiveDate = latestStatusEffectiveDate(requests)
+	return view, nil
+}
+
+func latestStatusEffectiveDate(requests []TaxpayerStatusRequest) string {
 	for i := len(requests) - 1; i >= 0; i-- {
 		if requests[i].EffectiveDate != "" {
-			view.EffectiveDate = requests[i].EffectiveDate
-			break
+			return requests[i].EffectiveDate
 		}
 	}
-	return view, nil
+	return ""
 }
 
 // EffectivePermissionsAsOf derives effective permissions for a taxpayer on day

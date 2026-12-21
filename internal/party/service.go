@@ -507,6 +507,9 @@ func (s *Service) prepareAmendmentDraft(ctx context.Context, tx pgx.Tx, actor au
 	if !found {
 		return fmt.Errorf("party profile missing for %s revision %d", target.Reference, target.Revision)
 	}
+	if err := CheckTakeover(ctx, tx, target.Reference, base, draft.Profile); err != nil {
+		return err
+	}
 	draft.Profile.OwnershipCipher = base.OwnershipCipher
 	if issues := s.amendmentIssues(base, draft.Profile); len(issues) > 0 {
 		return &ValidationError{Issues: issues}
@@ -681,6 +684,9 @@ func (s *Service) checkAmendmentRevision(ctx context.Context, tx pgx.Tx, d Draft
 	}
 	if !found {
 		return fmt.Errorf("party profile missing for %s revision %d", d.SubjectParty, d.PriorPartyRevision)
+	}
+	if err := CheckTakeover(ctx, tx, d.SubjectParty, base, profile); err != nil {
+		return err
 	}
 	if issues := s.amendmentIssues(base, profile); len(issues) > 0 {
 		return &ValidationError{Issues: issues}

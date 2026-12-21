@@ -134,3 +134,15 @@ func TestProfileChangeTiersValidation(t *testing.T) {
 		}
 	})
 }
+
+func TestLegalReferralFields(t *testing.T) {
+	t.Parallel()
+	for _, fields := range [][]string{{"/profile/typo"}, {"/profile/addresses", "/profile/addresses"}} {
+		_, err := loadMutated(t, func(m map[string]any) { set(m, "legalReferralFields", fields) })
+		assertNamedFailure(t, err, "legalReferralFields", "")
+	}
+	p, err := loadMutated(t, func(m map[string]any) { set(m, "legalReferralFields", []string{"/profile/addresses"}) })
+	if err != nil || !p.RequiresLegalReferral(map[string]int{"/profile/addresses/0": 2}) || p.RequiresLegalReferral(map[string]int{"/profile/addresses_extra": 2}) {
+		t.Fatalf("legal referral fields: %v", err)
+	}
+}

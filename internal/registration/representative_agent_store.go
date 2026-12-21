@@ -24,12 +24,15 @@ func insertRepresentativeAgent(ctx context.Context, db store.DBTX, agent Represe
 	return nil
 }
 
-// representativeAgentExists reports whether a verified role is already stored
-// for the taxpayer and kind. The check runs inside the write transaction.
+// representativeAgentExists reports whether an active (verified or suspended)
+// role is already stored for the taxpayer and kind. A withdrawn role does not
+// count, so the taxpayer may register the kind again. The check runs inside the
+// write transaction.
 func representativeAgentExists(ctx context.Context, db store.DBTX, taxpayer, kind string) (bool, error) {
 	var found string
 	err := db.QueryRow(ctx,
-		`SELECT reference FROM representative_agent WHERE taxpayer = $1 AND kind = $2`,
+		`SELECT reference FROM representative_agent
+		 WHERE taxpayer = $1 AND kind = $2 AND state IN ('verified', 'suspended')`,
 		taxpayer, kind,
 	).Scan(&found)
 	if errors.Is(err, pgx.ErrNoRows) {

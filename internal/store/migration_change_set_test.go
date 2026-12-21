@@ -74,16 +74,23 @@ func assertCurrentMigrationSchema(t *testing.T, st *store.Store) {
 	assertSchemaVersion(t, st, expectedSchemaVersion(t))
 	assertSchemaCondition(t, st, `SELECT to_regclass('entity_metadata_snapshot') IS NOT NULL`,
 		"entity metadata table missing after applying migration 84")
+	assertSchemaCondition(t, st, `SELECT count(*) = 2 FROM information_schema.columns
+		WHERE table_schema = 'public' AND table_name = 'legal_referral'
+		AND column_name IN ('attachment_digests', 'withdrawal_reason')`,
+		"legal dossier columns missing after applying migration 82")
 	assertSchemaCondition(t, st, `SELECT to_regclass('migration_batch') IS NOT NULL
 		AND to_regclass('migration_cluster') IS NOT NULL
 		AND to_regclass('migration_row') IS NOT NULL`,
 		"migration import tables missing after applying migration 80")
+	assertSchemaCondition(t, st, `SELECT to_regclass('representative_role_request') IS NOT NULL
+		AND to_regclass('representative_agent_practice_active') IS NOT NULL`,
+		"representative role lifecycle missing after applying migration 83")
 }
 
-func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
-	t.Parallel()
+func upgradeSchemaFrom(t *testing.T, version int) *store.Store {
+	t.Helper()
 	url := integrationURL(t)
-	previous := migrationsThrough(t, 29)
+	previous := migrationsThrough(t, version)
 	before, err := store.New(t.Context(), url, store.WithMigrations(previous))
 	if err != nil {
 		t.Fatalf("New previous schema: %v", err)
@@ -92,7 +99,7 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 		before.Close()
 		t.Fatalf("Init previous schema: %v", err)
 	}
-	assertSchemaVersion(t, before, 29)
+	assertSchemaVersion(t, before, int64(version))
 	before.Close()
 
 	after, err := store.New(t.Context(), url)
@@ -104,6 +111,20 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 		t.Fatalf("Init current schema: %v", err)
 	}
 	assertCurrentMigrationSchema(t, after)
+	return after
+}
+
+func TestBusinessSuccessionMigrationAppliesFromVersion80(t *testing.T) {
+	t.Parallel()
+	after := upgradeSchemaFrom(t, 80)
+	assertSchemaCondition(t, after, `SELECT to_regclass('business_succession') IS NOT NULL
+ AND EXISTS (SELECT FROM information_schema.columns WHERE table_name='taxpayer' AND column_name='taken_over_by')`,
+		"succession record or takeover link missing after upgrading from migration 80")
+}
+
+func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
+	t.Parallel()
+	after := upgradeSchemaFrom(t, 29)
 	assertSchemaConditions(t, after,
 		schemaCondition{
 			query:   `SELECT to_regclass('profile_change_set') IS NOT NULL AND to_regclass('profile_field_change') IS NOT NULL`,
@@ -231,28 +252,7 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 
 func TestSuspensionCaseMigrationAppliesFromVersion35(t *testing.T) {
 	t.Parallel()
-	url := integrationURL(t)
-	previous := migrationsThrough(t, 35)
-	before, err := store.New(t.Context(), url, store.WithMigrations(previous))
-	if err != nil {
-		t.Fatalf("New previous schema: %v", err)
-	}
-	if err := before.Init(t.Context()); err != nil {
-		before.Close()
-		t.Fatalf("Init previous schema: %v", err)
-	}
-	assertSchemaVersion(t, before, 35)
-	before.Close()
-
-	after, err := store.New(t.Context(), url)
-	if err != nil {
-		t.Fatalf("New current schema: %v", err)
-	}
-	t.Cleanup(after.Close)
-	if err := after.Init(t.Context()); err != nil {
-		t.Fatalf("Init current schema: %v", err)
-	}
-	assertCurrentMigrationSchema(t, after)
+	after := upgradeSchemaFrom(t, 35)
 	assertSchemaConditions(t, after,
 		schemaCondition{
 			query: `SELECT to_regclass('suspension_case') IS NOT NULL
