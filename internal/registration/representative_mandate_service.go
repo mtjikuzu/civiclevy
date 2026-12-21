@@ -297,8 +297,7 @@ func (s *Service) getMandateCore(ctx context.Context, tx pgx.Tx, actor auth.Prin
 	if err := s.authorizeMandateParty(ctx, tx, actor, clientParty, m); err != nil {
 		return RepresentativeMandate{}, refuse(clientParty.Reference, clientParty.Office, err)
 	}
-	if err := s.recordRead(ctx, tx, actor, clientParty.Office, requestID,
-		audit.PurposeReadDetail, refusalTargetMandate, m.Reference, mandateReadReason); err != nil {
+	if err := s.recordRead(ctx, tx, actor, auditReadInput{office: clientParty.Office, requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetMandate, target: m.Reference, reason: mandateReadReason}); err != nil {
 		return RepresentativeMandate{}, err
 	}
 	return m, nil
@@ -382,8 +381,7 @@ func (s *Service) listMandatesCore(ctx context.Context, tx pgx.Tx, actor auth.Pr
 			return nil, refuse(clientParty.Reference, clientParty.Office, err)
 		}
 	}
-	if err := s.recordRead(ctx, tx, actor, clientParty.Office, requestID,
-		audit.PurposeReadDetail, refusalTargetMandate, clientParty.Reference, mandateReadReason); err != nil {
+	if err := s.recordRead(ctx, tx, actor, auditReadInput{office: clientParty.Office, requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetMandate, target: clientParty.Reference, reason: mandateReadReason}); err != nil {
 		return nil, err
 	}
 	return list, nil
@@ -580,9 +578,7 @@ func (s *Service) applyMandateTransition(ctx context.Context, tx pgx.Tx, actor a
 	if target == MandateStateAccepted {
 		reasonText = "mandate accepted"
 	}
-	if err := s.writeHistory(ctx, tx, m.Reference, m.Revision, event.Action, actor.ID,
-		clientParty.Office, previous, target, event.ChangedFields, reasonText,
-		mandatePurpose, channelForActor(actor), requestID); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: m.Reference, revision: m.Revision, action: event.Action, actor: actor.ID, office: clientParty.Office, previous: previous, next: target, changed: event.ChangedFields, reason: reasonText, purpose: mandatePurpose, channel: channelForActor(actor), requestID: requestID}); err != nil {
 		return RepresentativeMandate{}, err
 	}
 	return updated, nil
@@ -604,8 +600,7 @@ func mandateEndReason(target string, reason *string) string {
 func (s *Service) writeMandateHistory(ctx context.Context, tx pgx.Tx, m RepresentativeMandate,
 	previous string, actor auth.Principal, office, action string, changed []string,
 	purpose, requestID string) error {
-	return s.writeHistory(ctx, tx, m.Reference, 1, action, actor.ID, office, previous, m.State,
-		changed, "", purpose, channelForActor(actor), requestID)
+	return s.writeHistory(ctx, tx, historyInput{target: m.Reference, revision: 1, action: action, actor: actor.ID, office: office, previous: previous, next: m.State, changed: changed, reason: "", purpose: purpose, channel: channelForActor(actor), requestID: requestID})
 }
 
 func (s *Service) handleMandateWriteRefusal(ctx context.Context, tx pgx.Tx, actor auth.Principal,
@@ -619,8 +614,7 @@ func (s *Service) handleMandateWriteRefusal(ctx context.Context, tx pgx.Tx, acto
 		if office == "" {
 			office = refusalOffice(actor)
 		}
-		if auditErr := s.recordActionFailed(ctx, tx, actor, office, requestID,
-			mandatePurpose, ref.target, refusalReason(ref.cause)); auditErr != nil {
+		if auditErr := s.recordActionFailed(ctx, tx, actor, actionFailedInput{office: office, requestID: requestID, purpose: mandatePurpose, target: ref.target, reason: refusalReason(ref.cause)}); auditErr != nil {
 			return auditErr
 		}
 	}
@@ -655,9 +649,7 @@ func (s *Service) expireMandatesTx(ctx context.Context, tx pgx.Tx, actor auth.Pr
 		if !updated {
 			continue
 		}
-		if err := s.writeHistory(ctx, tx, m.Reference, m.Revision, event.Action, actor.ID,
-			fallbackOffice, previous, MandateStateExpired, event.ChangedFields,
-			mandateExpiredReason, mandatePurpose, channelService, requestID); err != nil {
+		if err := s.writeHistory(ctx, tx, historyInput{target: m.Reference, revision: m.Revision, action: event.Action, actor: actor.ID, office: fallbackOffice, previous: previous, next: MandateStateExpired, changed: event.ChangedFields, reason: mandateExpiredReason, purpose: mandatePurpose, channel: channelService, requestID: requestID}); err != nil {
 			return err
 		}
 		result.Order = append(result.Order, DailyWorkStep{

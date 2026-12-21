@@ -134,6 +134,6 @@ func (s *Service) convertIdentity(ctx context.Context, tx pgx.Tx, app Applicatio
 	if err := transitionPass(ctx, tx, p, passConverted); err != nil {
 		return TINRecord{}, err
 	}
-	err = s.writeHistory(ctx, tx, p.Identifier, p.Revision+1, actionPassConverted, actor, app.Office, p.stateAt(now), passConverted, []string{fieldState, "successor"}, app.Reference, purposePass, channelService, requestID)
+	err = s.writeHistory(ctx, tx, historyInput{target: p.Identifier, revision: p.Revision + 1, action: actionPassConverted, actor: actor, office: app.Office, previous: p.stateAt(now), next: passConverted, changed: []string{fieldState, "successor"}, reason: app.Reference, purpose: purposePass, channel: channelService, requestID: requestID})
 	return taxpayer, err
 }

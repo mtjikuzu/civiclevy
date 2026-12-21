@@ -537,9 +537,7 @@ func (s *Service) RequestDocumentReplacement(ctx context.Context, actor auth.Pri
 			if office == "" {
 				office = refusalOffice(actor)
 			}
-			if auditErr := s.recordActionFailedChannel(ctx, tx, actor.ID, channelForActor(actor),
-				office, requestID, purposeDocumentReplacement, refusalTargetDocumentReplacement,
-				refusalReason(ref.cause)); auditErr != nil {
+			if auditErr := s.recordActionFailedChannel(ctx, tx, actor.ID, channelForActor(actor), actionFailedInput{office: office, requestID: requestID, purpose: purposeDocumentReplacement, target: refusalTargetDocumentReplacement, reason: refusalReason(ref.cause)}); auditErr != nil {
 				return auditErr
 			}
 		}
@@ -924,9 +922,7 @@ func (s *Service) executeDocumentReplacementDecision(ctx context.Context, actor 
 			if office == "" {
 				office = refusalOffice(actor)
 			}
-			if auditErr := s.recordActionFailedChannel(ctx, tx, actor.ID, channelForActor(actor),
-				office, requestID, purposeDocumentReplacement, refusalTargetDocumentReplacement,
-				refusalReason(ref.cause)); auditErr != nil {
+			if auditErr := s.recordActionFailedChannel(ctx, tx, actor.ID, channelForActor(actor), actionFailedInput{office: office, requestID: requestID, purpose: purposeDocumentReplacement, target: refusalTargetDocumentReplacement, reason: refusalReason(ref.cause)}); auditErr != nil {
 				return auditErr
 			}
 		}
@@ -1007,8 +1003,7 @@ func (s *Service) ListDocumentReplacements(ctx context.Context, actor auth.Princ
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if !s.pack.TINRule().ValidTIN(tin) {
 			outcomeErr = validationError(issueList{{Pointer: tinPointer, Reason: reasonInvalidFormat, Detail: detailInvalidTIN}})
-			return s.recordReadDenied(ctx, tx, actor, refusalOffice(actor), requestID,
-				audit.PurposeReadDetail, refusalTargetDocumentReplacement, "validation_failed")
+			return s.recordReadDenied(ctx, tx, actor, auditReadInput{office: refusalOffice(actor), requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetDocumentReplacement, reason: refusalReasonValidationFailed})
 		}
 		partyInfo, _, found, err := loadPartyByTIN(ctx, tx, tin)
 		if err != nil {
@@ -1016,20 +1011,17 @@ func (s *Service) ListDocumentReplacements(ctx context.Context, actor auth.Princ
 		}
 		if !found {
 			outcomeErr = domain.ErrNotFound
-			return s.recordReadDenied(ctx, tx, actor, refusalOffice(actor), requestID,
-				audit.PurposeReadDetail, refusalTargetDocumentReplacement, "not_found")
+			return s.recordReadDenied(ctx, tx, actor, auditReadInput{office: refusalOffice(actor), requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetDocumentReplacement, reason: refusalReasonNotFound})
 		}
 		if err := s.authorizeReplacementRead(actor, partyInfo); err != nil {
 			outcomeErr = err
-			return s.recordReadDenied(ctx, tx, actor, officeOr(partyInfo.Office, refusalOffice(actor)),
-				requestID, audit.PurposeReadDetail, refusalTargetDocumentReplacement, refusalReason(err))
+			return s.recordReadDenied(ctx, tx, actor, auditReadInput{office: officeOr(partyInfo.Office, refusalOffice(actor)), requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetDocumentReplacement, reason: refusalReason(err)})
 		}
 		list, err := listDocumentReplacements(ctx, tx, partyInfo.Reference)
 		if err != nil {
 			return err
 		}
-		if err := s.recordRead(ctx, tx, actor, partyInfo.Office, requestID, audit.PurposeReadDetail,
-			refusalTargetDocumentReplacement, partyInfo.Reference, "document_replacement_read"); err != nil {
+		if err := s.recordRead(ctx, tx, actor, auditReadInput{office: partyInfo.Office, requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetDocumentReplacement, target: partyInfo.Reference, reason: "document_replacement_read"}); err != nil {
 			return err
 		}
 		out = list

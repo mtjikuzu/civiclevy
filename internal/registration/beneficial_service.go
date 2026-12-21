@@ -51,8 +51,7 @@ func (s *Service) effectiveOwnershipTx(ctx context.Context, tx pgx.Tx, actor aut
 		return EffectiveOwnership{}, err
 	}
 	if !found || !actor.HasAnyRole(auth.RoleChecker, auth.RoleAuditor) || !s.officeMatches(actor, partyInfo.Office) {
-		if err := s.recordReadDenied(ctx, tx, actor, refusalOffice(actor), requestID,
-			purposeOwnershipRead, refusalTargetOwnership, "not_found"); err != nil {
+		if err := s.recordReadDenied(ctx, tx, actor, auditReadInput{office: refusalOffice(actor), requestID: requestID, purpose: purposeOwnershipRead, targetKind: refusalTargetOwnership, reason: refusalReasonNotFound}); err != nil {
 			return EffectiveOwnership{}, err
 		}
 		return EffectiveOwnership{}, domain.ErrNotFound
@@ -61,8 +60,7 @@ func (s *Service) effectiveOwnershipTx(ctx context.Context, tx pgx.Tx, actor aut
 	if err := walker.walkRoot(tin); err != nil {
 		return EffectiveOwnership{}, err
 	}
-	if err := s.recordRead(ctx, tx, actor, partyInfo.Office, requestID,
-		purposeOwnershipRead, refusalTargetOwnership, partyInfo.Reference, beneficialReadReason); err != nil {
+	if err := s.recordRead(ctx, tx, actor, auditReadInput{office: partyInfo.Office, requestID: requestID, purpose: purposeOwnershipRead, targetKind: refusalTargetOwnership, target: partyInfo.Reference, reason: beneficialReadReason}); err != nil {
 		return EffectiveOwnership{}, err
 	}
 	return EffectiveOwnership{

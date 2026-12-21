@@ -1558,7 +1558,7 @@ func safeDetail(status int) string {
 	case http.StatusUnauthorized:
 		return "authentication required"
 	case http.StatusForbidden:
-		return "forbidden"
+		return refusalReasonForbidden
 	case http.StatusNotFound:
 		return "not found"
 	case http.StatusConflict:

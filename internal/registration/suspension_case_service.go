@@ -119,9 +119,7 @@ func (s *Service) insertSuspensionCaseWithHistoryTx(ctx context.Context, tx pgx.
 		}
 		return err
 	}
-	return s.writeHistory(ctx, tx, data.reg.Reference, data.reg.Revision, ActionSuspensionCaseOpened,
-		actor.ID, data.partyInfo.Office, data.reg.State, data.reg.State, []string{fieldSuspensionCase},
-		parsed.Reason, taxTypeRegistrationPurpose, channelStaff, requestID)
+	return s.writeHistory(ctx, tx, historyInput{target: data.reg.Reference, revision: data.reg.Revision, action: ActionSuspensionCaseOpened, actor: actor.ID, office: data.partyInfo.Office, previous: data.reg.State, next: data.reg.State, changed: []string{fieldSuspensionCase}, reason: parsed.Reason, purpose: taxTypeRegistrationPurpose, channel: channelStaff, requestID: requestID})
 }
 
 // EvaluateSuspensionCaseChecks queries all three local adapters, records each
@@ -602,13 +600,10 @@ func (s *Service) executeSuspensionTx(ctx context.Context, tx pgx.Tx, actor auth
 	if decisionReason == "" {
 		decisionReason = c.Reason
 	}
-	if err := s.writeHistory(ctx, tx, data.reg.Reference, data.reg.Revision, event.Action,
-		actor.ID, data.partyInfo.Office, event.PreviousState, event.NextState, event.ChangedFields,
-		decisionReason, taxTypeRegistrationPurpose, channelStaff, requestID); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: data.reg.Reference, revision: data.reg.Revision, action: event.Action, actor: actor.ID, office: data.partyInfo.Office, previous: event.PreviousState, next: event.NextState, changed: event.ChangedFields, reason: decisionReason, purpose: taxTypeRegistrationPurpose, channel: channelStaff, requestID: requestID}); err != nil {
 		return SuspensionCase{}, err
 	}
-	if err := s.recordTypeDecision(ctx, tx, data.reg, data.partyInfo.Office, DecisionSuspended,
-		actor.ID, decisionReason, now); err != nil {
+	if err := s.recordTypeDecision(ctx, tx, typeDecisionInput{reg: data.reg, office: data.partyInfo.Office, action: DecisionSuspended, actor: actor.ID, reason: decisionReason, now: now}); err != nil {
 		return SuspensionCase{}, err
 	}
 	if _, err := outbox.AppendSuspensionNotice(ctx, tx, outbox.SuspensionNotice{
@@ -765,9 +760,7 @@ func (s *Service) applySuspensionCaseClosureTx(ctx context.Context, tx pgx.Tx, a
 	if !updated {
 		return SuspensionCase{}, &SuspensionCaseClosedError{Reference: c.Reference, State: fromState}
 	}
-	if err := s.writeHistory(ctx, tx, data.reg.Reference, data.reg.Revision, historyAction,
-		actor.ID, data.partyInfo.Office, data.reg.State, data.reg.State, []string{fieldSuspensionCase},
-		reason, taxTypeRegistrationPurpose, channelStaff, requestID); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: data.reg.Reference, revision: data.reg.Revision, action: historyAction, actor: actor.ID, office: data.partyInfo.Office, previous: data.reg.State, next: data.reg.State, changed: []string{fieldSuspensionCase}, reason: reason, purpose: taxTypeRegistrationPurpose, channel: channelStaff, requestID: requestID}); err != nil {
 		return SuspensionCase{}, err
 	}
 	if err := releaseReservationByHolder(ctx, tx, c.Reference); err != nil {

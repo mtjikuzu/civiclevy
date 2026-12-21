@@ -37,7 +37,7 @@ func (s *Service) expirePasses(ctx context.Context, tx pgx.Tx, actor domain.Prin
 		if err := transitionPass(ctx, tx, p, passExpired); err != nil {
 			return err
 		}
-		if err := s.writeHistory(ctx, tx, p.Identifier, p.Revision+1, actionPassExpired, actor, candidate.Office, p.State, passExpired, []string{fieldState}, p.Ends, purposePass, channelService, requestID); err != nil {
+		if err := s.writeHistory(ctx, tx, historyInput{target: p.Identifier, revision: p.Revision + 1, action: actionPassExpired, actor: actor, office: candidate.Office, previous: p.State, next: passExpired, changed: []string{fieldState}, reason: p.Ends, purpose: purposePass, channel: channelService, requestID: requestID}); err != nil {
 			return err
 		}
 		out.ExpiredPassCount++
@@ -142,6 +142,5 @@ func (s *Service) recordPassAction(ctx context.Context, tx pgx.Tx, p TradingPass
 		next, changed = passRevoked, []string{fieldState}
 		p.Revision++
 	}
-	return s.writeHistory(ctx, tx, p.Identifier, p.Revision, event.action, event.actor, event.office,
-		p.State, next, changed, event.reason, purposePass, channel, event.requestID)
+	return s.writeHistory(ctx, tx, historyInput{target: p.Identifier, revision: p.Revision, action: event.action, actor: event.actor, office: event.office, previous: p.State, next: next, changed: changed, reason: event.reason, purpose: purposePass, channel: channel, requestID: event.requestID})
 }

@@ -433,9 +433,9 @@ func TestR7cEligibilityAndOperatorBranches(t *testing.T) {
 			TypeRegistration{Taxpayer: "missing-taxpayer", Type: "vat", RequestedStart: today}, today); !errors.Is(err, domain.ErrConflict) {
 			t.Errorf("missing taxpayer eligibility error = %v, want conflict", err)
 		}
-		if err := s.svc.recordTypeDecision(ctx, tx, TypeRegistration{
+		if err := s.svc.recordTypeDecision(ctx, tx, typeDecisionInput{reg: TypeRegistration{
 			Reference: reg.Reference, Revision: 1, Type: "vat", PackVersion: "",
-		}, "A", DecisionApproved, "actor", "reason", fixedInstant); err != nil {
+		}, office: "A", action: DecisionApproved, actor: "actor", reason: "reason", now: fixedInstant}); err != nil {
 			t.Errorf("recordTypeDecision fallback version = %v", err)
 		}
 		return nil
@@ -652,15 +652,13 @@ func TestR7cDueWorkBranches(t *testing.T) {
 		}
 		missing := reg
 		missing.Taxpayer = "missing-taxpayer"
-		activated, err := s.svc.activateTypeRegistrationTx(ctx, tx, &missing, servicePrincipal.ID,
-			app.Office, channelStaff, today, fixedInstant, "req-direct-missing")
+		activated, err := s.svc.activateTypeRegistrationTx(ctx, tx, typeActivationInput{reg: &missing, actor: servicePrincipal.ID, office: app.Office, channel: channelStaff, day: today, now: fixedInstant, requestID: "req-direct-missing"})
 		if err != nil || activated {
 			t.Errorf("activateTypeRegistrationTx missing taxpayer = %v, %v", activated, err)
 		}
 		stale := reg
 		stale.Revision = 999
-		if _, err := s.svc.activateTypeRegistrationTx(ctx, tx, &stale, servicePrincipal.ID,
-			app.Office, channelStaff, today, fixedInstant, "req-direct-stale"); !errors.Is(err, ErrStateConflict) {
+		if _, err := s.svc.activateTypeRegistrationTx(ctx, tx, typeActivationInput{reg: &stale, actor: servicePrincipal.ID, office: app.Office, channel: channelStaff, day: today, now: fixedInstant, requestID: "req-direct-stale"}); !errors.Is(err, ErrStateConflict) {
 			t.Errorf("activateTypeRegistrationTx stale revision = %v, want state conflict", err)
 		}
 		return nil

@@ -934,16 +934,20 @@ func TestR9aParentStatusPersistenceEdgeFailures(t *testing.T) {
 	}); err == nil {
 		t.Fatal("invalid stored event date unexpectedly inserted")
 	}
-	if _, err := updateTaxpayerStatusRequestDecision(ctx, s.store, "taxpayerstat-missing",
-		TypeStatusRequestRejected, "actor", "reason", "not-a-day", fixedInstant); err == nil {
+	if _, err := updateTaxpayerStatusRequestDecision(ctx, s.store, taxpayerStatusDecisionUpdate{
+		reference: "taxpayerstat-missing", decisionState: TypeStatusRequestRejected,
+		decidedBy: "actor", reason: "reason", effectiveDate: "not-a-day", now: fixedInstant,
+	}); err == nil {
 		t.Fatal("invalid effective date unexpectedly updated a status request")
 	}
 	if updated, err := updateTaxpayerStatusRow(ctx, s.store, "taxpayer-missing",
 		TaxpayerStatusActive, TaxpayerStatusSuspended); err != nil || updated {
 		t.Fatalf("missing taxpayer status update = %v/%v", updated, err)
 	}
-	if err := insertTaxpayerStatusDecision(ctx, s.store, "taxpayer-missing", 1,
-		"not-an-action", "actor", "A", "reason", fixedInstant, "edition"); err == nil {
+	if err := insertTaxpayerStatusDecision(ctx, s.store, Decision{
+		Target: "taxpayer-missing", Revision: 1, Action: "not-an-action", Actor: "actor",
+		Office: "A", Reason: "reason", RecordedAt: fixedInstant, PackVersion: "edition",
+	}); err == nil {
 		t.Fatal("invalid parent status decision action unexpectedly inserted")
 	}
 

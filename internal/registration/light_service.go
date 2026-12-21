@@ -83,5 +83,5 @@ func (s *Service) issuePass(ctx context.Context, tx pgx.Tx, app Application, act
 	if err := insertPass(ctx, tx, pass, actor, now); err != nil {
 		return err
 	}
-	return s.writeHistory(ctx, tx, identifier, 1, "pass_issued", actor, app.Office, "", passLive, []string{"party", "identifier", "reason", "starts", "ends", fieldState}, app.PassReason, purposeCompletion, channelService, requestID)
+	return s.writeHistory(ctx, tx, historyInput{target: identifier, revision: 1, action: "pass_issued", actor: actor, office: app.Office, previous: "", next: passLive, changed: []string{"party", "identifier", "reason", "starts", "ends", fieldState}, reason: app.PassReason, purpose: purposeCompletion, channel: channelService, requestID: requestID})
 }

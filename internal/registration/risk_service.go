@@ -88,9 +88,7 @@ func (s *Service) persistFinalRisk(ctx context.Context, tx pgx.Tx, app Applicati
 		return nil, err
 	}
 	if inserted {
-		if err := s.writeHistory(ctx, tx, partyRef, profileRevision, ActionRiskAssessed, actor,
-			app.Office, "", assessment.Band, []string{"risk"}, strings.Join(assessment.Reasons, ","),
-			"risk_assessment", channelService, requestID); err != nil {
+		if err := s.writeHistory(ctx, tx, historyInput{target: partyRef, revision: profileRevision, action: ActionRiskAssessed, actor: actor, office: app.Office, previous: "", next: assessment.Band, changed: []string{"risk"}, reason: strings.Join(assessment.Reasons, ","), purpose: "risk_assessment", channel: channelService, requestID: requestID}); err != nil {
 			return nil, err
 		}
 	}

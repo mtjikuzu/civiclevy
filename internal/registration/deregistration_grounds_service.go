@@ -256,9 +256,7 @@ func (s *Service) readVerificationCore(ctx context.Context, tx pgx.Tx, actor aut
 	if err := s.hydrateVerificationArtifacts(ctx, tx, &verification); err != nil {
 		return DeregistrationGroundVerification{}, err
 	}
-	if err := s.recordRead(ctx, tx, actor, data.partyInfo.Office, requestID,
-		audit.PurposeReadDetail, refusalTargetTaxpayerStatus, data.partyInfo.Reference,
-		deregistrationVerificationReadReason); err != nil {
+	if err := s.recordRead(ctx, tx, actor, auditReadInput{office: data.partyInfo.Office, requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetTaxpayerStatus, target: data.partyInfo.Reference, reason: deregistrationVerificationReadReason}); err != nil {
 		return DeregistrationGroundVerification{}, err
 	}
 	return verification, nil
@@ -302,9 +300,7 @@ func (s *Service) listVerificationsCore(ctx context.Context, tx pgx.Tx, actor au
 	if err := s.hydrateVerificationList(ctx, tx, list); err != nil {
 		return nil, err
 	}
-	if err := s.recordRead(ctx, tx, actor, data.partyInfo.Office, requestID,
-		audit.PurposeReadDetail, refusalTargetTaxpayerStatus, data.partyInfo.Reference,
-		deregistrationVerificationReadReason); err != nil {
+	if err := s.recordRead(ctx, tx, actor, auditReadInput{office: data.partyInfo.Office, requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetTaxpayerStatus, target: data.partyInfo.Reference, reason: deregistrationVerificationReadReason}); err != nil {
 		return nil, err
 	}
 	return list, nil
