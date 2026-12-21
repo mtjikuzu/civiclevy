@@ -9,6 +9,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/external"
+	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 )
 
@@ -31,27 +32,34 @@ func TestEveryRecipientRechecksCurrentAuthority(t *testing.T) {
 
 			// The same queued request must not retain its earlier authority,
 			// even when a replacement covers the same purpose and fields.
-			current = example(t)
-			current.Grants[i].ValidUntil = "2027-01-01"
-			replacement := g
-			replacement.ValidFrom, replacement.Instrument = "2027-01-01", "replacement"
-			current.Grants = append(current.Grants, replacement)
-			assertWithheld(t, d, r, "expired")
-			r.Instrument = replacement.Instrument
-			r.Fields["private_notes"] = "secret"
-			assertWithheld(t, d, r, "field_not_permitted")
-			if fake.calls != 1 {
-				t.Fatalf("withheld calls reached receiver: %d", fake.calls)
-			}
-			delete(r.Fields, "private_notes")
-			if err := d.Dispatch(t.Context(), r); err != nil || fake.calls != 2 {
-				t.Fatalf("replacement grant: %v, calls %d", err, fake.calls)
-			}
-			h, err := audit.ReadHistory(t.Context(), s, "exchange:"+g.Recipient)
-			if err != nil || len(h) != 4 || h[1].Reason != "expired" || h[2].Reason != "field_not_permitted" || h[3].BasisReference != current.Edition+"/replacement" {
-				t.Fatalf("attempt history: %+v, %v", h, err)
-			}
+			setCurrent := func(next *countrypack.Pack) { current = next }
+			assertReplacementAuthority(t, s, d, r, g, i, fake, setCurrent)
 		})
+	}
+}
+
+func assertReplacementAuthority(t *testing.T, s *store.Store, d *external.Dispatcher, r external.Request, g countrypack.Grant, i int, fake *receiver, setCurrent func(*countrypack.Pack)) {
+	t.Helper()
+	updated := example(t)
+	updated.Grants[i].ValidUntil = "2027-01-01"
+	replacement := g
+	replacement.ValidFrom, replacement.Instrument = "2027-01-01", "replacement"
+	updated.Grants = append(updated.Grants, replacement)
+	setCurrent(updated)
+	assertWithheld(t, d, r, "expired")
+	r.Instrument = replacement.Instrument
+	r.Fields["private_notes"] = "secret"
+	assertWithheld(t, d, r, "field_not_permitted")
+	if fake.calls != 1 {
+		t.Fatalf("withheld calls reached receiver: %d", fake.calls)
+	}
+	delete(r.Fields, "private_notes")
+	if err := d.Dispatch(t.Context(), r); err != nil || fake.calls != 2 {
+		t.Fatalf("replacement grant: %v, calls %d", err, fake.calls)
+	}
+	h, err := audit.ReadHistory(t.Context(), s, "exchange:"+g.Recipient)
+	if err != nil || len(h) != 4 || h[1].Reason != "expired" || h[2].Reason != "field_not_permitted" || h[3].BasisReference != updated.Edition+"/replacement" {
+		t.Fatalf("attempt history: %+v, %v", h, err)
 	}
 }
 

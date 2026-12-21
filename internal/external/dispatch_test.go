@@ -12,6 +12,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/external"
+	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 )
 
@@ -74,28 +75,37 @@ func TestDispatchSharingBasis(t *testing.T) {
 			fake := &receiver{}
 			d := external.NewDispatcher(s, clock.NewFixedClock(at), func() *countrypack.Pack { return p }, map[string]external.Receiver{r.Recipient: fake})
 			err := d.Dispatch(t.Context(), r)
-			outcome, basis := "allowed", p.Edition+"/"+p.Grants[0].Instrument
-			if tc.reason == "" {
-				if err != nil || fake.calls != 1 || !maps.Equal(fake.fields, r.Fields) {
-					t.Fatalf("dispatch: %v, receiver: %+v", err, fake)
-				}
-			} else {
-				outcome, basis = "withheld", r.Instrument
-				var denied *external.Denied
-				if !errors.As(err, &denied) || denied.Reason != tc.reason || fake.calls != 0 {
-					t.Fatalf("dispatch: %v, calls: %d", err, fake.calls)
-				}
-			}
-			rows, err := audit.ReadHistory(t.Context(), s, "exchange:"+r.Recipient)
-			if err != nil || len(rows) != 1 {
-				t.Fatalf("history: %+v, %v", rows, err)
-			}
-			h := rows[0]
-			if h.Outcome != outcome || h.BasisReference != basis || h.Purpose != r.Purpose || h.Reason != tc.reason ||
-				h.CorrelationReference != r.Correlation || !h.RecordedAt.Equal(at) || !slices.Equal(h.ChangedFields, slices.Sorted(maps.Keys(r.Fields))) ||
-				h.Actor != string(r.Actor) || h.Office != r.Office || h.Action != "exchange_dispatch" {
-				t.Fatalf("unexpected dispatch history: %+v", h)
-			}
+			outcome, basis := assertDispatchOutcome(t, tc.reason, err, r, fake, p)
+			assertDispatchHistory(t, s, r, tc.reason, outcome, basis, at)
 		})
+	}
+}
+
+func assertDispatchOutcome(t *testing.T, reason string, err error, r external.Request, fake *receiver, p *countrypack.Pack) (string, string) {
+	t.Helper()
+	if reason == "" {
+		if err != nil || fake.calls != 1 || !maps.Equal(fake.fields, r.Fields) {
+			t.Fatalf("dispatch: %v, receiver: %+v", err, fake)
+		}
+		return "allowed", p.Edition + "/" + p.Grants[0].Instrument
+	}
+	var denied *external.Denied
+	if !errors.As(err, &denied) || denied.Reason != reason || fake.calls != 0 {
+		t.Fatalf("dispatch: %v, calls: %d", err, fake.calls)
+	}
+	return "withheld", r.Instrument
+}
+
+func assertDispatchHistory(t *testing.T, s *store.Store, r external.Request, reason, outcome, basis string, at time.Time) {
+	t.Helper()
+	rows, err := audit.ReadHistory(t.Context(), s, "exchange:"+r.Recipient)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("history: %+v, %v", rows, err)
+	}
+	h := rows[0]
+	if h.Outcome != outcome || h.BasisReference != basis || h.Purpose != r.Purpose || h.Reason != reason ||
+		h.CorrelationReference != r.Correlation || !h.RecordedAt.Equal(at) || !slices.Equal(h.ChangedFields, slices.Sorted(maps.Keys(r.Fields))) ||
+		h.Actor != string(r.Actor) || h.Office != r.Office || h.Action != "exchange_dispatch" {
+		t.Fatalf("unexpected dispatch history: %+v", h)
 	}
 }
