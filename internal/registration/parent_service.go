@@ -841,8 +841,9 @@ func (s *Service) applyTerminalClosureEffects(ctx context.Context, tx pgx.Tx, ac
 		}
 	}
 	if proposed == TaxpayerStatusDeregistered {
-		if err := s.applyDeregistrationTerminalEffects(ctx, tx, actor, requestID,
-			dec, closeReason, now, today); err != nil {
+		if err := s.applyDeregistrationTerminalEffects(ctx, tx, deregistrationTerminalEffectInput{
+			actor: actor, requestID: requestID, dec: dec, reason: closeReason, now: now, effectiveDate: today,
+		}); err != nil {
 			return err
 		}
 	}
