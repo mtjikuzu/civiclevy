@@ -22,6 +22,22 @@ type deregistrationClearanceContext struct {
 	registrationByType map[string]string
 }
 
+type deregistrationClearanceInput struct {
+	actor     auth.Principal
+	requestID string
+	statusReq TaxpayerStatusRequest
+	cctx      deregistrationClearanceContext
+	now       time.Time
+}
+
+type deregistrationBalanceInput struct {
+	clearance     deregistrationClearanceInput
+	taxType       string
+	balance       TaxTypeBalance
+	toleranceText string
+	tolerance     int64
+}
+
 func (s *Service) loadDeregistrationClearanceContext(ctx context.Context, tx pgx.Tx,
 	statusReq TaxpayerStatusRequest) (deregistrationClearanceContext, error) {
 	taxpayer, found, err := loadTaxpayerByReference(ctx, tx, statusReq.Taxpayer)
@@ -127,7 +143,7 @@ func (s *Service) evaluateDeregistrationClearanceTx(ctx context.Context, tx pgx.
 	}
 	gates = append(gates, openGate)
 
-	returnsGate, err := s.evaluateDeregistrationReturnsTx(ctx, tx, actor, requestID, statusReq, cctx, now)
+	returnsGate, err := s.evaluateDeregistrationReturnsTx(ctx, tx, deregistrationClearanceInput{actor: actor, requestID: requestID, statusReq: statusReq, cctx: cctx, now: now})
 	if err != nil {
 		return DeregistrationClearance{}, err
 	}
@@ -278,9 +294,7 @@ func (s *Service) buildDeregistrationOpenCasesGate(ctx context.Context, tx pgx.T
 	}, nil
 }
 
-func (s *Service) evaluateDeregistrationReturnsTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID string, statusReq TaxpayerStatusRequest, cctx deregistrationClearanceContext,
-	now time.Time) (DeregistrationGate, error) {
+func (s *Service) evaluateDeregistrationReturnsTx(ctx context.Context, tx pgx.Tx, in deregistrationClearanceInput) (DeregistrationGate, error) {
 	if s.unpostedReturns == nil {
 		return DeregistrationGate{}, fmt.Errorf("unposted returns adapter unavailable")
 	}
@@ -288,7 +302,7 @@ func (s *Service) evaluateDeregistrationReturnsTx(ctx context.Context, tx pgx.Tx
 		details: make([]map[string]any, 0),
 		reasons: make(map[string]bool),
 	}
-	if err := s.collectDeregistrationReturns(ctx, tx, actor, requestID, statusReq, cctx, now, &gate); err != nil {
+	if err := s.collectDeregistrationReturns(ctx, tx, in, &gate); err != nil {
 		return DeregistrationGate{}, err
 	}
 	return gate.result(), nil
@@ -301,13 +315,12 @@ type deregistrationReturnsGate struct {
 	escalated   bool
 }
 
-func (s *Service) collectDeregistrationReturns(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID string, statusReq TaxpayerStatusRequest, cctx deregistrationClearanceContext,
-	now time.Time, gate *deregistrationReturnsGate,
+func (s *Service) collectDeregistrationReturns(ctx context.Context, tx pgx.Tx, in deregistrationClearanceInput,
+	gate *deregistrationReturnsGate,
 ) error {
-	for _, taxType := range cctx.types {
+	for _, taxType := range in.cctx.types {
 		items, err := s.unpostedReturns.UnpostedReturns(ctx, UnpostedReturnsQuery{
-			Taxpayer: statusReq.Taxpayer, TIN: cctx.taxpayer.TIN, TaxType: taxType,
+			Taxpayer: in.statusReq.Taxpayer, TIN: in.cctx.taxpayer.TIN, TaxType: taxType,
 		})
 		if err != nil {
 			return err
@@ -316,8 +329,7 @@ func (s *Service) collectDeregistrationReturns(ctx context.Context, tx pgx.Tx, a
 			if item.Processed {
 				continue
 			}
-			outcome, recordErr := s.recordDeregistrationReturnTx(ctx, tx, actor, requestID,
-				statusReq, cctx, taxType, item, i, now)
+			outcome, recordErr := s.recordDeregistrationReturnTx(ctx, tx, in, taxType, item, i)
 			if recordErr != nil {
 				return recordErr
 			}
@@ -369,9 +381,8 @@ type deregistrationReturnOutcome struct {
 }
 
 func (s *Service) recordDeregistrationReturnTx(ctx context.Context, tx pgx.Tx,
-	actor auth.Principal, requestID string, statusReq TaxpayerStatusRequest,
-	cctx deregistrationClearanceContext, taxType string, item UnpostedReturn, index int,
-	now time.Time) (deregistrationReturnOutcome, error) {
+	in deregistrationClearanceInput, taxType string, item UnpostedReturn, index int,
+) (deregistrationReturnOutcome, error) {
 	obligation := strings.TrimSpace(item.Obligation)
 	if obligation == "" {
 		obligation = fmt.Sprintf("%s-unposted-%d", taxType, index)
@@ -384,30 +395,28 @@ func (s *Service) recordDeregistrationReturnTx(ctx context.Context, tx pgx.Tx,
 	if outcome.Filed {
 		outcome.Reason = DeregistrationReasonUnpostedReturn
 	} else {
-		ownerEventID, err := s.appendDeregistrationReturnOwnerNoticeTx(ctx, tx, actor,
-			requestID, statusReq, cctx, taxType, obligation, now)
+		ownerEventID, err := s.appendDeregistrationReturnOwnerNoticeTx(ctx, tx, in, taxType, obligation)
 		if err != nil {
 			return deregistrationReturnOutcome{}, err
 		}
 		outcome.OwnerNoticeEventID = ownerEventID
 	}
-	if err := s.routeDeregistrationTaskTx(ctx, tx, statusReq, deregistrationTaskRoute{
+	if err := s.routeDeregistrationTaskTx(ctx, tx, in.statusReq, deregistrationTaskRoute{
 		destination:          DeregistrationTaskDestinationReturnOfficer,
 		action:               DeregistrationTaskActionPostReturn,
 		retryKey:             "deregistration_return:" + taxType + ":" + obligation,
 		taxType:              taxType,
-		registration:         cctx.registrationByType[taxType],
+		registration:         in.cctx.registrationByType[taxType],
 		returnReference:      obligation,
 		ownerNoticeEventID:   outcome.OwnerNoticeEventID,
 		correlationReference: outcome.OwnerNoticeEventID,
 		basisReference:       obligation,
-	}, now); err != nil {
+	}, in.now); err != nil {
 		return deregistrationReturnOutcome{}, err
 	}
-	if outcome.Filed && ExceedsBusinessDays(item.UnpostedAt, now,
+	if outcome.Filed && ExceedsBusinessDays(item.UnpostedAt, in.now,
 		suspensionUnpostedEscalationBusinessDays, s.holidays) {
-		if err := s.appendDeregistrationReturnEscalationTx(ctx, tx, actor, requestID,
-			statusReq, cctx, taxType, obligation, now); err != nil {
+		if err := s.appendDeregistrationReturnEscalationTx(ctx, tx, in, taxType, obligation); err != nil {
 			return deregistrationReturnOutcome{}, err
 		}
 		outcome.Reason = DeregistrationReasonUnpostedReturnEscalated
@@ -417,15 +426,14 @@ func (s *Service) recordDeregistrationReturnTx(ctx context.Context, tx pgx.Tx,
 }
 
 func (s *Service) appendDeregistrationReturnOwnerNoticeTx(ctx context.Context, tx pgx.Tx,
-	actor auth.Principal, requestID string, statusReq TaxpayerStatusRequest,
-	cctx deregistrationClearanceContext, taxType, obligation string, now time.Time) (string, error) {
-	owner := strings.TrimSpace(cctx.partyInfo.Owner)
+	in deregistrationClearanceInput, taxType, obligation string) (string, error) {
+	owner := strings.TrimSpace(in.cctx.partyInfo.Owner)
 	if owner == "" {
-		return "", fmt.Errorf("deregistration owner unavailable for case %s", statusReq.Reference)
+		return "", fmt.Errorf("deregistration owner unavailable for case %s", in.statusReq.Reference)
 	}
 	event, err := outbox.AppendOwnerNotice(ctx, tx, outbox.OwnerNotice{
-		Request:            statusReq.Reference,
-		Registration:       cctx.registrationByType[taxType],
+		Request:            in.statusReq.Reference,
+		Registration:       in.cctx.registrationByType[taxType],
 		Owner:              owner,
 		TaxType:            taxType,
 		Kind:               outbox.ActionDeregistrationReturnNotice,
@@ -433,10 +441,10 @@ func (s *Service) appendDeregistrationReturnOwnerNoticeTx(ctx context.Context, t
 		OutstandingPeriods: []string{obligation},
 		Reason:             DeregistrationReasonUnfiledReturn,
 		Purpose:            "deregistration_clearance",
-		Actor:              string(actor.ID),
-		Office:             officeOr(cctx.partyInfo.Office, fallbackOffice),
-		RequestID:          requestID,
-		Time:               now,
+		Actor:              string(in.actor.ID),
+		Office:             officeOr(in.cctx.partyInfo.Office, fallbackOffice),
+		RequestID:          in.requestID,
+		Time:               in.now,
 	})
 	if err != nil {
 		return "", fmt.Errorf("append deregistration return owner notice: %w", err)
@@ -445,20 +453,19 @@ func (s *Service) appendDeregistrationReturnOwnerNoticeTx(ctx context.Context, t
 }
 
 func (s *Service) appendDeregistrationReturnEscalationTx(ctx context.Context, tx pgx.Tx,
-	actor auth.Principal, requestID string, statusReq TaxpayerStatusRequest,
-	cctx deregistrationClearanceContext, taxType, obligation string, now time.Time) error {
+	in deregistrationClearanceInput, taxType, obligation string) error {
 	_, err := outbox.AppendSuspensionNotice(ctx, tx, outbox.SuspensionNotice{
-		CaseReference: statusReq.Reference,
-		Registration:  cctx.registrationByType[taxType],
+		CaseReference: in.statusReq.Reference,
+		Registration:  in.cctx.registrationByType[taxType],
 		TaxType:       taxType,
 		Recipient:     SuspensionRecipientProcessingManager,
 		Kind:          outbox.ActionSuspensionReturnEscalated,
 		Reference:     obligation,
 		Reason:        "unposted_return_over_2_business_days",
-		Actor:         string(actor.ID),
-		Office:        officeOr(cctx.partyInfo.Office, fallbackOffice),
-		RequestID:     requestID,
-		Time:          now,
+		Actor:         string(in.actor.ID),
+		Office:        officeOr(in.cctx.partyInfo.Office, fallbackOffice),
+		RequestID:     in.requestID,
+		Time:          in.now,
 	})
 	return err
 }
@@ -473,6 +480,7 @@ func (s *Service) evaluateDeregistrationBalancesTx(ctx context.Context, tx pgx.T
 	if err != nil {
 		return DeregistrationGate{}, err
 	}
+	clearance := deregistrationClearanceInput{actor: actor, requestID: requestID, statusReq: statusReq, cctx: cctx, now: now}
 	currency := s.packCurrency()
 	entries := make([]map[string]any, 0, len(cctx.types))
 	reasons := make(map[string]bool)
@@ -484,8 +492,9 @@ func (s *Service) evaluateDeregistrationBalancesTx(ctx context.Context, tx pgx.T
 		if err != nil {
 			return DeregistrationGate{}, err
 		}
-		entry, entryOutcome, entryReason, err := s.evaluateDeregistrationBalanceTx(ctx, tx,
-			actor, requestID, statusReq, cctx, taxType, balance, toleranceText, tolerance, now)
+		entry, entryOutcome, entryReason, err := s.evaluateDeregistrationBalanceTx(ctx, tx, deregistrationBalanceInput{
+			clearance: clearance, taxType: taxType, balance: balance, toleranceText: toleranceText, tolerance: tolerance,
+		})
 		if err != nil {
 			return DeregistrationGate{}, err
 		}
@@ -528,27 +537,23 @@ func propagateEntryRouteFields(detail map[string]any, entries []map[string]any) 
 	}
 }
 
-func (s *Service) evaluateDeregistrationBalanceTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID string, statusReq TaxpayerStatusRequest, cctx deregistrationClearanceContext,
-	taxType string, balance TaxTypeBalance, toleranceText string, tolerance int64,
-	now time.Time) (map[string]any, string, string, error) {
-	decision, err := DecideBalanceRoute(balance, now.Format(isoDateLayout))
+func (s *Service) evaluateDeregistrationBalanceTx(ctx context.Context, tx pgx.Tx, in deregistrationBalanceInput) (map[string]any, string, string, error) {
+	decision, err := DecideBalanceRoute(in.balance, in.clearance.now.Format(isoDateLayout))
 	if err != nil {
 		return nil, "", "", err
 	}
-	switch balance.Kind {
+	switch in.balance.Kind {
 	case "", BalanceKindNone:
-		detail := BalanceSummary(balance)
-		detail["tolerance"] = toleranceText
+		detail := BalanceSummary(in.balance)
+		detail["tolerance"] = in.toleranceText
 		detail["currency"] = s.packCurrency()
 		return detail, SuspensionCheckPassed, DeregistrationReasonZeroBalance, nil
 	case BalanceKindCredit:
-		return s.evaluateDeregistrationCreditTx(ctx, tx, statusReq, taxType, balance, now)
+		return s.evaluateDeregistrationCreditTx(ctx, tx, in.clearance.statusReq, in.taxType, in.balance, in.clearance.now)
 	case BalanceKindDebit:
-		return s.evaluateDeregistrationDebitTx(ctx, tx, actor, requestID, statusReq, cctx,
-			taxType, balance, decision, toleranceText, tolerance, now)
+		return s.evaluateDeregistrationDebitTx(ctx, tx, in, decision)
 	default:
-		return nil, "", "", fmt.Errorf("unknown balance kind %q", balance.Kind)
+		return nil, "", "", fmt.Errorf("unknown balance kind %q", in.balance.Kind)
 	}
 }
 
@@ -660,12 +665,12 @@ func (s *Service) routePendingDeregistrationCredit(ctx context.Context, tx pgx.T
 	return detail, SuspensionCheckFailed, DeregistrationReasonCreditRefundPending, nil
 }
 
-func (s *Service) evaluateDeregistrationDebitTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID string, statusReq TaxpayerStatusRequest, cctx deregistrationClearanceContext,
-	taxType string, balance TaxTypeBalance, decision BalanceRouteDecision,
-	toleranceText string, tolerance int64, now time.Time) (map[string]any, string, string, error) {
+func (s *Service) evaluateDeregistrationDebitTx(ctx context.Context, tx pgx.Tx,
+	in deregistrationBalanceInput, decision BalanceRouteDecision) (map[string]any, string, string, error) {
+	clearance := in.clearance
+	taxType, balance := in.taxType, in.balance
 	detail := BalanceSummary(balance)
-	detail["tolerance"] = toleranceText
+	detail["tolerance"] = in.toleranceText
 	detail["currency"] = s.packCurrency()
 	amount := strings.TrimSpace(balance.Amount)
 	if amount == "" {
@@ -675,7 +680,7 @@ func (s *Service) evaluateDeregistrationDebitTx(ctx context.Context, tx pgx.Tx, 
 	if err != nil {
 		return nil, "", "", fmt.Errorf("parse debit balance %q: %w", amount, err)
 	}
-	if amountMinor <= tolerance {
+	if amountMinor <= in.tolerance {
 		detail["within_tolerance"] = true
 		detail["write_off"] = true
 		return detail, SuspensionCheckPassed, DeregistrationReasonDebitWithinTolerance, nil
@@ -683,26 +688,25 @@ func (s *Service) evaluateDeregistrationDebitTx(ctx context.Context, tx pgx.Tx, 
 	detail["route"] = SuspensionRouteCollection
 	detail["destination"] = DeregistrationTaskDestinationCollection
 	detail["action"] = DeregistrationTaskActionCollection
-	if err := s.routeDeregistrationTaskTx(ctx, tx, statusReq, deregistrationTaskRoute{
+	if err := s.routeDeregistrationTaskTx(ctx, tx, clearance.statusReq, deregistrationTaskRoute{
 		destination: DeregistrationTaskDestinationCollection,
 		action:      DeregistrationTaskActionCollection,
 		retryKey:    "deregistration_debit:" + taxType,
-		taxType:     taxType, registration: cctx.registrationByType[taxType],
-	}, now); err != nil {
+		taxType:     taxType, registration: clearance.cctx.registrationByType[taxType],
+	}, clearance.now); err != nil {
 		return nil, "", "", err
 	}
-	if err := s.appendDeregistrationDebitOwnerNoticesTx(ctx, tx, actor, requestID,
-		statusReq, cctx, taxType, now); err != nil {
+	if err := s.appendDeregistrationDebitOwnerNoticesTx(ctx, tx, clearance, taxType); err != nil {
 		return nil, "", "", err
 	}
 	outcome := SuspensionCheckFailed
 	if decision.Escalated {
-		if err := s.routeDeregistrationTaskTx(ctx, tx, statusReq, deregistrationTaskRoute{
+		if err := s.routeDeregistrationTaskTx(ctx, tx, clearance.statusReq, deregistrationTaskRoute{
 			destination: DeregistrationTaskDestinationEnforcement,
 			action:      DeregistrationTaskActionEnforcement,
 			retryKey:    "deregistration_enforcement:" + taxType,
-			taxType:     taxType, registration: cctx.registrationByType[taxType],
-		}, now); err != nil {
+			taxType:     taxType, registration: clearance.cctx.registrationByType[taxType],
+		}, clearance.now); err != nil {
 			return nil, "", "", err
 		}
 		detail["enforcement"] = true
@@ -714,28 +718,27 @@ func (s *Service) evaluateDeregistrationDebitTx(ctx context.Context, tx pgx.Tx, 
 }
 
 func (s *Service) appendDeregistrationDebitOwnerNoticesTx(ctx context.Context, tx pgx.Tx,
-	actor auth.Principal, requestID string, statusReq TaxpayerStatusRequest,
-	cctx deregistrationClearanceContext, taxType string, now time.Time) error {
-	if strings.TrimSpace(cctx.partyInfo.Owner) == "" {
-		return fmt.Errorf("deregistration owner unavailable for case %s", statusReq.Reference)
+	in deregistrationClearanceInput, taxType string) error {
+	if strings.TrimSpace(in.cctx.partyInfo.Owner) == "" {
+		return fmt.Errorf("deregistration owner unavailable for case %s", in.statusReq.Reference)
 	}
-	office := officeOr(cctx.partyInfo.Office, fallbackOffice)
+	office := officeOr(in.cctx.partyInfo.Office, fallbackOffice)
 	for _, kind := range []string{
 		outbox.ActionDeregistrationStatement,
 		outbox.ActionDeregistrationPaymentNotice,
 	} {
 		if _, err := outbox.AppendOwnerNotice(ctx, tx, outbox.OwnerNotice{
-			Request:      statusReq.Reference,
-			Registration: cctx.registrationByType[taxType],
-			Owner:        cctx.partyInfo.Owner,
+			Request:      in.statusReq.Reference,
+			Registration: in.cctx.registrationByType[taxType],
+			Owner:        in.cctx.partyInfo.Owner,
 			TaxType:      taxType,
 			Kind:         kind,
 			Reason:       DeregistrationReasonDebitAboveTolerance,
 			Purpose:      "deregistration_clearance",
-			Actor:        string(actor.ID),
+			Actor:        string(in.actor.ID),
 			Office:       office,
-			RequestID:    requestID,
-			Time:         now,
+			RequestID:    in.requestID,
+			Time:         in.now,
 		}); err != nil {
 			return fmt.Errorf("append deregistration owner notice %s: %w", kind, err)
 		}

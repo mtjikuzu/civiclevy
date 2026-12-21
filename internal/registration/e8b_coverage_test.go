@@ -329,10 +329,10 @@ func e8bAssertMandateCoreEntryErrors(t *testing.T, s *testServer,
 	if _, err := s.svc.listMandatesCore(ctx, &e12eScriptedTx{rows: []e12eRow{noRows}}, ownerPrincipal, "req", "000000002"); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("list missing tin = %v", err)
 	}
-	if _, err := s.svc.mandateActionCore(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, ownerPrincipal, "req", "000000002", "mandate-1", mandateActionAccept, MandateActionRequest{}, fixedInstant); err == nil {
+	if _, err := s.svc.mandateActionCore(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, mandateActionInput{actor: ownerPrincipal, requestID: "req", tin: "000000002", reference: "mandate-1", action: mandateActionAccept, req: MandateActionRequest{}, now: fixedInstant}); err == nil {
 		t.Fatal("action core failing DB = nil")
 	}
-	if _, err := s.svc.mandateActionCore(ctx, &e12eScriptedTx{rows: []e12eRow{noRows}}, ownerPrincipal, "req", "000000002", "mandate-1", mandateActionAccept, MandateActionRequest{}, fixedInstant); !errors.Is(err, domain.ErrNotFound) {
+	if _, err := s.svc.mandateActionCore(ctx, &e12eScriptedTx{rows: []e12eRow{noRows}}, mandateActionInput{actor: ownerPrincipal, requestID: "req", tin: "000000002", reference: "mandate-1", action: mandateActionAccept, req: MandateActionRequest{}, now: fixedInstant}); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("action missing tin = %v", err)
 	}
 }
@@ -469,12 +469,10 @@ func e8bAssertNewMandateInsertErrors(t *testing.T, s *testServer,
 	boom error, party partyRecord, agent RepresentativeAgent) {
 	t.Helper()
 	ctx := t.Context()
-	if _, err := s.svc.newMandate(ctx, &e12eScriptedTx{execErr: &pgconn.PgError{Code: "23505"}}, party, "tax-1", ownerPrincipal, agent,
-		[]string{"read_profile"}, nil, [2]string{"2026-05-01", "2026-07-01"}, fixedInstant); !errors.Is(err, domain.ErrConflict) {
+	if _, err := s.svc.newMandate(ctx, &e12eScriptedTx{execErr: &pgconn.PgError{Code: "23505"}}, mandateOfferInput{clientParty: party, clientRef: "tax-1", actor: ownerPrincipal, agent: agent, actions: []string{"read_profile"}, dates: [2]string{"2026-05-01", "2026-07-01"}, now: fixedInstant}); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("unique newMandate = %v", err)
 	}
-	if _, err := s.svc.newMandate(ctx, &e12eScriptedTx{execErr: boom}, party, "tax-1", ownerPrincipal, agent,
-		[]string{"read_profile"}, nil, [2]string{"2026-05-01", "2026-07-01"}, fixedInstant); err == nil {
+	if _, err := s.svc.newMandate(ctx, &e12eScriptedTx{execErr: boom}, mandateOfferInput{clientParty: party, clientRef: "tax-1", actor: ownerPrincipal, agent: agent, actions: []string{"read_profile"}, dates: [2]string{"2026-05-01", "2026-07-01"}, now: fixedInstant}); err == nil {
 		t.Fatal("generic newMandate error = nil")
 	}
 }
@@ -552,21 +550,21 @@ func e8bAssertMandateActionAndTransitionBranches(t *testing.T, s *testServer,
 	m := RepresentativeMandate{Reference: "mandate-1", Client: "tax-1", Representative: "tax-rep-1",
 		State: MandateStateOffered, ValidFrom: "2026-05-01", ValidUntil: "2026-07-01", Revision: 1}
 	empty := ""
-	if _, err := s.svc.authorizeMandateAction(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, ownerPrincipal, party, m, mandateActionRevoke, &empty, fixedInstant); err == nil {
+	if _, err := s.svc.authorizeMandateAction(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, mandateActionDecisionInput{actor: ownerPrincipal, clientParty: party, m: m, action: mandateActionRevoke, reason: &empty, now: fixedInstant}); err == nil {
 		t.Fatal("revoke empty reason = nil")
 	}
-	if _, err := s.svc.authorizeMandateAction(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, ownerPrincipal, party, m, mandateActionRevoke, ptrString("because"), fixedInstant); err == nil {
+	if _, err := s.svc.authorizeMandateAction(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, mandateActionDecisionInput{actor: ownerPrincipal, clientParty: party, m: m, action: mandateActionRevoke, reason: ptrString("because"), now: fixedInstant}); err == nil {
 		t.Fatal("revoke transition conflict/actor = nil")
 	}
 	mAccepted := m
 	mAccepted.State = MandateStateAccepted
-	if _, err := s.svc.authorizeMandateAction(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, ownerPrincipal, party, mAccepted, mandateActionWithdraw, nil, fixedInstant); !errors.Is(err, ErrStateConflict) {
+	if _, err := s.svc.authorizeMandateAction(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, mandateActionDecisionInput{actor: ownerPrincipal, clientParty: party, m: mAccepted, action: mandateActionWithdraw, reason: nil, now: fixedInstant}); !errors.Is(err, ErrStateConflict) {
 		t.Fatalf("withdraw accepted conflict = %v", err)
 	}
-	if _, err := s.svc.authorizeMandateAction(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, auth.Principal{ID: "stranger"}, party, m, mandateActionWithdraw, nil, fixedInstant); !errors.Is(err, domain.ErrForbidden) {
+	if _, err := s.svc.authorizeMandateAction(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, mandateActionDecisionInput{actor: auth.Principal{ID: "stranger"}, clientParty: party, m: m, action: mandateActionWithdraw, reason: nil, now: fixedInstant}); !errors.Is(err, domain.ErrForbidden) {
 		t.Fatalf("withdraw stranger = %v", err)
 	}
-	if _, err := s.svc.authorizeMandateAction(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, ownerPrincipal, party, m, "unknown", nil, fixedInstant); !errors.Is(err, ErrStateConflict) {
+	if _, err := s.svc.authorizeMandateAction(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, mandateActionDecisionInput{actor: ownerPrincipal, clientParty: party, m: m, action: "unknown", reason: nil, now: fixedInstant}); !errors.Is(err, ErrStateConflict) {
 		t.Fatalf("unknown action = %v", err)
 	}
 	if err := s.svc.authorizeMandateActionActor(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, ownerPrincipal, party, m, "unknown"); !errors.Is(err, domain.ErrForbidden) {
@@ -574,15 +572,15 @@ func e8bAssertMandateActionAndTransitionBranches(t *testing.T, s *testServer,
 	}
 	expired := m
 	expired.ValidUntil = "2026-05-01"
-	if _, err := s.svc.authorizeMandateAction(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, auth.Principal{ID: "principal-other"}, party, expired, mandateActionAccept, nil, fixedInstant); !errors.Is(err, ErrStateConflict) {
+	if _, err := s.svc.authorizeMandateAction(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, mandateActionDecisionInput{actor: auth.Principal{ID: "principal-other"}, clientParty: party, m: expired, action: mandateActionAccept, reason: nil, now: fixedInstant}); !errors.Is(err, ErrStateConflict) {
 		t.Fatalf("accept expired = %v", err)
 	}
 	s.pack.Mandates.MaxAcceptedPerRepresentative = 0
-	if _, err := s.svc.authorizeMandateAction(ctx, &e12eScriptedTx{rows: []e12eRow{e12eStringRow("")}}, auth.Principal{ID: "principal-other"}, party, m, mandateActionAccept, nil, fixedInstant); err == nil {
+	if _, err := s.svc.authorizeMandateAction(ctx, &e12eScriptedTx{rows: []e12eRow{e12eStringRow("")}}, mandateActionDecisionInput{actor: auth.Principal{ID: "principal-other"}, clientParty: party, m: m, action: mandateActionAccept, reason: nil, now: fixedInstant}); err == nil {
 		t.Fatal("accept cap = nil")
 	}
 	s.pack.Mandates.MaxAcceptedPerRepresentative = 50
-	if target, err := s.svc.authorizeMandateAction(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, auth.Principal{ID: "principal-other"}, party, m, mandateActionAccept, nil, fixedInstant); err == nil || target != "" {
+	if target, err := s.svc.authorizeMandateAction(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, mandateActionDecisionInput{actor: auth.Principal{ID: "principal-other"}, clientParty: party, m: m, action: mandateActionAccept, reason: nil, now: fixedInstant}); err == nil || target != "" {
 		t.Fatalf("accept count error = %v %q", err, target)
 	}
 	e8bAssertApplyMandateTransitionBranches(t, s, rowErr, party, m, mAccepted)
@@ -592,13 +590,13 @@ func e8bAssertApplyMandateTransitionBranches(t *testing.T, s *testServer,
 	rowErr e12eRow, party partyRecord, m, mAccepted RepresentativeMandate) {
 	t.Helper()
 	ctx := t.Context()
-	if _, err := s.svc.applyMandateTransition(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, ownerPrincipal, party, mAccepted, MandateStateOffered, nil, "req", fixedInstant); !errors.Is(err, ErrStateConflict) {
+	if _, err := s.svc.applyMandateTransition(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, mandateTransitionInput{actor: ownerPrincipal, clientParty: party, m: mAccepted, target: MandateStateOffered, reason: nil, requestID: "req", now: fixedInstant}); !errors.Is(err, ErrStateConflict) {
 		t.Fatalf("invalid transition = %v", err)
 	}
-	if _, err := s.svc.applyMandateTransition(ctx, &e12eScriptedTx{}, ownerPrincipal, party, m, MandateStateAccepted, nil, "req", fixedInstant); !errors.Is(err, ErrStateConflict) {
+	if _, err := s.svc.applyMandateTransition(ctx, &e12eScriptedTx{}, mandateTransitionInput{actor: ownerPrincipal, clientParty: party, m: m, target: MandateStateAccepted, reason: nil, requestID: "req", now: fixedInstant}); !errors.Is(err, ErrStateConflict) {
 		t.Fatalf("no rows update = %v", err)
 	}
-	if _, err := s.svc.applyMandateTransition(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, ownerPrincipal, party, m, MandateStateAccepted, nil, "req", fixedInstant); err == nil {
+	if _, err := s.svc.applyMandateTransition(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, mandateTransitionInput{actor: ownerPrincipal, clientParty: party, m: m, target: MandateStateAccepted, reason: nil, requestID: "req", now: fixedInstant}); err == nil {
 		t.Fatal("update error = nil")
 	}
 	if got := mandateEndReason(MandateStateExpired, nil); got != mandateExpiredReason {

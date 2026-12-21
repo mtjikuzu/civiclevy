@@ -61,12 +61,11 @@ func (s *Service) offerMandateCore(ctx context.Context, tx pgx.Tx, actor auth.Pr
 	if err != nil {
 		return RepresentativeMandate{}, err
 	}
-	m, err := s.newMandate(ctx, tx, clientParty, client.Reference, actor, agent, actions, taxTypes, dates, now)
+	m, err := s.newMandate(ctx, tx, mandateOfferInput{clientParty: clientParty, clientRef: client.Reference, actor: actor, agent: agent, actions: actions, taxTypes: taxTypes, dates: dates, now: now})
 	if err != nil {
 		return RepresentativeMandate{}, err
 	}
-	if err := s.writeMandateHistory(ctx, tx, m, MandateStateOffered, actor, clientParty.Office,
-		ActionMandateOffered, []string{fieldState}, mandatePurpose, requestID); err != nil {
+	if err := s.writeMandateHistory(ctx, tx, mandateHistoryInput{m: m, previous: MandateStateOffered, actor: actor, office: clientParty.Office, action: ActionMandateOffered, changed: []string{fieldState}, purpose: mandatePurpose, requestID: requestID}); err != nil {
 		return RepresentativeMandate{}, err
 	}
 	return m, nil
@@ -230,14 +229,65 @@ func (s *Service) validateMandateDates(from, until string, issues *issueList) [2
 	return [2]string{from, until}
 }
 
-func (s *Service) newMandate(ctx context.Context, tx pgx.Tx, clientParty partyRecord, clientRef string, actor auth.Principal,
-	agent RepresentativeAgent, actions, taxTypes []string, dates [2]string, now time.Time) (RepresentativeMandate, error) {
+type mandateOfferInput struct {
+	clientParty partyRecord
+	clientRef   string
+	actor       auth.Principal
+	agent       RepresentativeAgent
+	actions     []string
+	taxTypes    []string
+	dates       [2]string
+	now         time.Time
+}
+
+type mandateHistoryInput struct {
+	m         RepresentativeMandate
+	previous  string
+	actor     auth.Principal
+	office    string
+	action    string
+	changed   []string
+	purpose   string
+	requestID string
+}
+
+type mandateActionInput struct {
+	actor     auth.Principal
+	requestID string
+	tin       string
+	reference string
+	action    string
+	req       MandateActionRequest
+	now       time.Time
+}
+
+type mandateActionDecisionInput struct {
+	actor       auth.Principal
+	clientParty partyRecord
+	m           RepresentativeMandate
+	action      string
+	reason      *string
+	now         time.Time
+}
+
+type mandateTransitionInput struct {
+	actor       auth.Principal
+	clientParty partyRecord
+	m           RepresentativeMandate
+	target      string
+	reason      *string
+	requestID   string
+	now         time.Time
+}
+
+func (s *Service) newMandate(ctx context.Context, tx pgx.Tx, in mandateOfferInput) (RepresentativeMandate, error) {
+	clientParty, clientRef, actor, agent := in.clientParty, in.clientRef, in.actor, in.agent
 	m := RepresentativeMandate{
 		Reference: mandateReference(), Client: clientRef, Representative: agent.Taxpayer,
 		RepresentativeAgent: agent.Reference, Kind: agent.Kind, LicenceReference: agent.PracticeNumber,
-		Actions: actions, TaxTypes: taxTypes, ValidFrom: dates[0], ValidUntil: dates[1],
-		State: MandateStateOffered, GrantedBy: string(actor.ID), GrantedAt: now,
-		PackVersion: s.pack.Edition, Revision: 1, CreatedAt: now,
+		Actions: in.actions, TaxTypes: in.taxTypes, ValidFrom: in.dates[0], ValidUntil: in.dates[1],
+		State: MandateStateOffered, GrantedBy: string(actor.ID), GrantedAt: in.now,
+		PackVersion: s.pack.Edition, Revision: 1, CreatedAt: in.now,
 	}
 	if err := insertMandate(ctx, tx, m); err != nil {
 		if isUniqueViolation(err) {
@@ -443,7 +493,7 @@ func (s *Service) MandateAction(ctx context.Context, actor auth.Principal, reque
 	var out RepresentativeMandate
 	var outcomeErr error
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		m, err := s.mandateActionCore(ctx, tx, actor, requestID, tin, reference, action, req, now)
+		m, err := s.mandateActionCore(ctx, tx, mandateActionInput{actor: actor, requestID: requestID, tin: tin, reference: reference, action: action, req: req, now: now})
 		if err == nil {
 			out = m
 			return nil
@@ -459,8 +509,8 @@ func (s *Service) MandateAction(ctx context.Context, actor auth.Principal, reque
 	return s.hydrateMandate(out, now), nil
 }
 
-func (s *Service) mandateActionCore(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID, tin, reference,
-	action string, req MandateActionRequest, now time.Time) (RepresentativeMandate, error) {
+func (s *Service) mandateActionCore(ctx context.Context, tx pgx.Tx, in mandateActionInput) (RepresentativeMandate, error) {
+	actor, requestID, tin, reference, action, req := in.actor, in.requestID, in.tin, in.reference, in.action, in.req
 	if actor.ID == "" {
 		return RepresentativeMandate{}, refuse(refusalTargetMandate, "", domain.ErrForbidden)
 	}
@@ -481,15 +531,15 @@ func (s *Service) mandateActionCore(ctx context.Context, tx pgx.Tx, actor auth.P
 	if req.Revision != nil && *req.Revision != m.Revision {
 		return RepresentativeMandate{}, refuse(clientParty.Reference, clientParty.Office, ErrStaleRevision)
 	}
-	target, err := s.authorizeMandateAction(ctx, tx, actor, clientParty, m, action, req.Reason, now)
+	target, err := s.authorizeMandateAction(ctx, tx, mandateActionDecisionInput{actor: actor, clientParty: clientParty, m: m, action: action, reason: req.Reason, now: in.now})
 	if err != nil {
 		return RepresentativeMandate{}, refuse(clientParty.Reference, clientParty.Office, err)
 	}
-	return s.applyMandateTransition(ctx, tx, actor, clientParty, m, target, req.Reason, requestID, now)
+	return s.applyMandateTransition(ctx, tx, mandateTransitionInput{actor: actor, clientParty: clientParty, m: m, target: target, reason: req.Reason, requestID: requestID, now: in.now})
 }
 
-func (s *Service) authorizeMandateAction(ctx context.Context, tx pgx.Tx, actor auth.Principal, clientParty partyRecord,
-	m RepresentativeMandate, action string, reason *string, now time.Time) (string, error) {
+func (s *Service) authorizeMandateAction(ctx context.Context, tx pgx.Tx, in mandateActionDecisionInput) (string, error) {
+	action, reason, m, clientParty, actor := in.action, in.reason, in.m, in.clientParty, in.actor
 	if action == mandateActionRevoke || action == mandateActionRenounce {
 		trimmed := ""
 		if reason != nil {
@@ -504,7 +554,7 @@ func (s *Service) authorizeMandateAction(ctx context.Context, tx pgx.Tx, actor a
 	if !ok {
 		return "", ErrStateConflict
 	}
-	if target == MandateStateAccepted && now.UTC().Format("2006-01-02") >= m.ValidUntil {
+	if target == MandateStateAccepted && in.now.UTC().Format("2006-01-02") >= m.ValidUntil {
 		return "", ErrStateConflict
 	}
 	if err := s.authorizeMandateActionActor(ctx, tx, actor, clientParty, m, action); err != nil {
@@ -544,8 +594,8 @@ func (s *Service) authorizeMandateActionActor(ctx context.Context, tx pgx.Tx, ac
 	return domain.ErrForbidden
 }
 
-func (s *Service) applyMandateTransition(ctx context.Context, tx pgx.Tx, actor auth.Principal, clientParty partyRecord,
-	m RepresentativeMandate, target string, reason *string, requestID string, now time.Time) (RepresentativeMandate, error) {
+func (s *Service) applyMandateTransition(ctx context.Context, tx pgx.Tx, in mandateTransitionInput) (RepresentativeMandate, error) {
+	actor, clientParty, m, target, reason, requestID, now := in.actor, in.clientParty, in.m, in.target, in.reason, in.requestID, in.now
 	event, ok := MandateTransition(m.State, target)
 	if !ok {
 		return RepresentativeMandate{}, ErrStateConflict
@@ -597,10 +647,8 @@ func mandateEndReason(target string, reason *string) string {
 	return target
 }
 
-func (s *Service) writeMandateHistory(ctx context.Context, tx pgx.Tx, m RepresentativeMandate,
-	previous string, actor auth.Principal, office, action string, changed []string,
-	purpose, requestID string) error {
-	return s.writeHistory(ctx, tx, historyInput{target: m.Reference, revision: 1, action: action, actor: actor.ID, office: office, previous: previous, next: m.State, changed: changed, reason: "", purpose: purpose, channel: channelForActor(actor), requestID: requestID})
+func (s *Service) writeMandateHistory(ctx context.Context, tx pgx.Tx, in mandateHistoryInput) error {
+	return s.writeHistory(ctx, tx, historyInput{target: in.m.Reference, revision: 1, action: in.action, actor: in.actor.ID, office: in.office, previous: in.previous, next: in.m.State, changed: in.changed, reason: "", purpose: in.purpose, channel: channelForActor(in.actor), requestID: in.requestID})
 }
 
 func (s *Service) handleMandateWriteRefusal(ctx context.Context, tx pgx.Tx, actor auth.Principal,

@@ -74,16 +74,16 @@ func TestStoreHelperErrorAndScanPaths(t *testing.T) {
 	if err := insertApplicationVersion(ctx, s.store, "x", 1, party.Profile{}, fixedInstant); err == nil {
 		t.Fatal("insertApplicationVersion on closed store = nil, want error")
 	}
-	if _, err := pinSubmission(ctx, s.store, "x", 1, StateDraft, StateSubmitted, "EXAMPLE-1", fixedInstant, nil, ""); err == nil {
+	if _, err := pinSubmission(ctx, s.store, submissionPinInput{reference: "x", revision: 1, fromState: StateDraft, toState: StateSubmitted, packVersion: "EXAMPLE-1", now: fixedInstant, holds: nil, passReason: ""}); err == nil {
 		t.Fatal("pinSubmission on closed store = nil, want error")
 	}
-	if _, err := updateApplicationState(ctx, s.store, "x", 1, StateDraft, StateCancelled, nil, fixedInstant); err == nil {
+	if _, err := updateApplicationState(ctx, s.store, applicationStateInput{reference: "x", revision: 1, fromState: StateDraft, toState: StateCancelled, holds: nil, now: fixedInstant}); err == nil {
 		t.Fatal("updateApplicationState on closed store = nil, want error")
 	}
-	if _, err := reviseApplication(ctx, s.store, "x", 1, 2, nil, StateDraft, fixedInstant); err == nil {
+	if _, err := reviseApplication(ctx, s.store, applicationRevisionInput{reference: "x", expectedRevision: 1, nextRevision: 2, selections: nil, fromState: StateDraft, now: fixedInstant}); err == nil {
 		t.Fatal("reviseApplication on closed store = nil, want error")
 	}
-	if _, err := completeApplication(ctx, s.store, "x", 1, StateSubmitted, "party", "taxpayer", fixedInstant); err == nil {
+	if _, err := completeApplication(ctx, s.store, applicationCompletionInput{reference: "x", revision: 1, fromState: StateSubmitted, partyRef: "party", taxpayerRef: "taxpayer", completedAt: fixedInstant}); err == nil {
 		t.Fatal("completeApplication on closed store = nil, want error")
 	}
 	if err := insertDecision(ctx, s.store, Decision{

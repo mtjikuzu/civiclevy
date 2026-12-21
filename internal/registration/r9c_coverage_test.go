@@ -54,8 +54,8 @@ func TestR9cTerminalHelperErrorBranches(t *testing.T) {
 
 	renameTable(t, s, "type_registration", "type_registration_moved")
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		return s.svc.closeTypesForTerminal(ctx, tx, app.TaxpayerRef, "actor", "A",
-			"close", "cancel", fixedInstant, today, "req-close-load-error", true)
+		return s.svc.closeTypesForTerminal(ctx, tx, terminalTypesInput{taxpayerRef: app.TaxpayerRef, actor: "actor", office: "A",
+			closeReason: "close", cancelReason: "cancel", now: fixedInstant, today: today, requestID: "req-close-load-error", cancelPending: true})
 	})
 	if err == nil {
 		t.Fatal("closeTypesForTerminal with missing registration table = nil, want error")
@@ -91,8 +91,8 @@ func TestR9cTerminalServiceTriggerBranches(t *testing.T) {
 
 	closeTerminal := func(requestID string) error {
 		return s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-			return s.svc.closeTypesForTerminal(ctx, tx, app.TaxpayerRef, "actor", "A",
-				"close", "cancel", fixedInstant, today, requestID, true)
+			return s.svc.closeTypesForTerminal(ctx, tx, terminalTypesInput{taxpayerRef: app.TaxpayerRef, actor: "actor", office: "A",
+				closeReason: "close", cancelReason: "cancel", now: fixedInstant, today: today, requestID: requestID, cancelPending: true})
 		})
 	}
 
@@ -127,8 +127,8 @@ func TestR9cTerminalServiceTriggerBranches(t *testing.T) {
 
 	createRaiseUpdateTrigger(t, s, "fail_r9c_pending_update")
 	if err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		return s.svc.cancelPendingTypeForTerminal(ctx, tx, pending, "actor", "A",
-			"cancel", fixedInstant, "req-cancel-pending-update")
+		return s.svc.cancelPendingTypeForTerminal(ctx, tx, terminalTypeInput{reg: pending, actor: "actor", office: "A",
+			reason: "cancel", now: fixedInstant, requestID: "req-cancel-pending-update"})
 	}); err == nil {
 		t.Fatal("cancelPendingTypeForTerminal with failing transition = nil, want error")
 	}
@@ -140,8 +140,8 @@ func TestR9cTerminalServiceTriggerBranches(t *testing.T) {
 	s.svc.duplicate = nil
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		return s.svc.cancelTerminalApplication(ctx, tx,
-			Application{Reference: draft.Reference, Revision: 1, State: StateDraft, Office: "A", PackVersion: "EXAMPLE-1"},
-			"actor", "A", "reason", fixedInstant, "req-cancel-app-update")
+			terminalApplicationInput{app: Application{Reference: draft.Reference, Revision: 1, State: StateDraft, Office: "A", PackVersion: "EXAMPLE-1"},
+				actor: "actor", office: "A", reason: "reason", now: fixedInstant, requestID: "req-cancel-app-update"})
 	})
 	s.svc.duplicate = originalDuplicate
 	if err == nil {

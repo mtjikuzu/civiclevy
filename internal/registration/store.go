@@ -192,7 +192,55 @@ func insertApplicationVersion(ctx context.Context, db store.DBTX, reference stri
 	return nil
 }
 
-func pinSubmission(ctx context.Context, db store.DBTX, reference string, revision int, fromState, toState, packVersion string, submittedAt time.Time, holds []string, passReason string) (bool, error) {
+type submissionPinInput struct {
+	reference   string
+	revision    int
+	fromState   string
+	toState     string
+	packVersion string
+	now         time.Time
+	holds       []string
+	passReason  string
+}
+
+type applicationStateInput struct {
+	reference string
+	revision  int
+	fromState string
+	toState   string
+	holds     []string
+	now       time.Time
+}
+
+type applicationRevisionInput struct {
+	reference        string
+	expectedRevision int
+	nextRevision     int
+	selections       []countrypack.TaxChoice
+	fromState        string
+	now              time.Time
+}
+
+type applicationCompletionInput struct {
+	reference   string
+	revision    int
+	fromState   string
+	partyRef    string
+	taxpayerRef string
+	completedAt time.Time
+}
+
+type partyProfileRevisionInput struct {
+	reference        string
+	expectedRevision int
+	nextRevision     int
+	display          string
+	onboarding       string
+	now              time.Time
+}
+
+func pinSubmission(ctx context.Context, db store.DBTX, in submissionPinInput) (bool, error) {
+	holds := in.holds
 	if holds == nil {
 		holds = []string{}
 	}
@@ -200,7 +248,7 @@ func pinSubmission(ctx context.Context, db store.DBTX, reference string, revisio
 		`UPDATE party_application
 		 SET state = $3, pack_version = $4, submitted_at = $5, holds = $6, updated_at = $5, pass_reason = $7
 		 WHERE reference = $1 AND revision = $2 AND state = $8`,
-		reference, revision, toState, packVersion, submittedAt, holds, passReason, fromState,
+		in.reference, in.revision, in.toState, in.packVersion, in.now, holds, in.passReason, in.fromState,
 	)
 	if err != nil {
 		return false, fmt.Errorf("pin submission state: %w", err)
@@ -208,7 +256,8 @@ func pinSubmission(ctx context.Context, db store.DBTX, reference string, revisio
 	return tag.RowsAffected() == 1, nil
 }
 
-func pinEmergencySubmission(ctx context.Context, db store.DBTX, reference string, revision int, packVersion string, submittedAt time.Time, holds []string, passReason string) (bool, error) {
+func pinEmergencySubmission(ctx context.Context, db store.DBTX, in submissionPinInput) (bool, error) {
+	holds := in.holds
 	if holds == nil {
 		holds = []string{}
 	}
@@ -216,7 +265,7 @@ func pinEmergencySubmission(ctx context.Context, db store.DBTX, reference string
 		`UPDATE party_application
 		 SET pack_version = $3, submitted_at = $4, holds = $5, updated_at = $4, pass_reason = $6
 		 WHERE reference = $1 AND revision = $2 AND state = 'draft'`,
-		reference, revision, packVersion, submittedAt, holds, passReason,
+		in.reference, in.revision, in.packVersion, in.now, holds, in.passReason,
 	)
 	if err != nil {
 		return false, fmt.Errorf("pin emergency submission: %w", err)
@@ -224,7 +273,8 @@ func pinEmergencySubmission(ctx context.Context, db store.DBTX, reference string
 	return tag.RowsAffected() == 1, nil
 }
 
-func updateApplicationState(ctx context.Context, db store.DBTX, reference string, revision int, fromState, toState string, holds []string, now time.Time) (bool, error) {
+func updateApplicationState(ctx context.Context, db store.DBTX, in applicationStateInput) (bool, error) {
+	holds := in.holds
 	if holds == nil {
 		holds = []string{}
 	}
@@ -232,7 +282,7 @@ func updateApplicationState(ctx context.Context, db store.DBTX, reference string
 		`UPDATE party_application
 		 SET state = $3, holds = $4, updated_at = $5
 		 WHERE reference = $1 AND revision = $2 AND state = $6`,
-		reference, revision, toState, holds, now, fromState,
+		in.reference, in.revision, in.toState, holds, in.now, in.fromState,
 	)
 	if err != nil {
 		return false, fmt.Errorf("update application state: %w", err)
@@ -240,19 +290,19 @@ func updateApplicationState(ctx context.Context, db store.DBTX, reference string
 	return tag.RowsAffected() == 1, nil
 }
 
-func reviseApplication(ctx context.Context, db store.DBTX, reference string, expectedRevision, nextRevision int, selections []countrypack.TaxChoice, fromState string, now time.Time) (bool, error) {
-	encoded, err := json.Marshal(selections)
+func reviseApplication(ctx context.Context, db store.DBTX, in applicationRevisionInput) (bool, error) {
+	encoded, err := json.Marshal(in.selections)
 	if err != nil {
 		return false, fmt.Errorf("encode application selections: %w", err)
 	}
-	if selections == nil {
+	if in.selections == nil {
 		encoded = []byte("[]")
 	}
 	tag, err := db.Exec(ctx,
 		`UPDATE party_application
 		 SET revision = $3, state = 'draft', holds = '{}', selections = $4, updated_at = $5
 		 WHERE reference = $1 AND revision = $2 AND state = $6`,
-		reference, expectedRevision, nextRevision, encoded, now, fromState,
+		in.reference, in.expectedRevision, in.nextRevision, encoded, in.now, in.fromState,
 	)
 	if err != nil {
 		return false, fmt.Errorf("revise application: %w", err)
@@ -281,13 +331,13 @@ func loadApplicationSelections(ctx context.Context, db store.DBTX, reference str
 	return selections, nil
 }
 
-func completeApplication(ctx context.Context, db store.DBTX, reference string, revision int, fromState, partyRef, taxpayerRef string, completedAt time.Time) (bool, error) {
+func completeApplication(ctx context.Context, db store.DBTX, in applicationCompletionInput) (bool, error) {
 	tag, err := db.Exec(ctx,
 		`UPDATE party_application
 		 SET state = 'completed', holds = '{}', party_ref = $4, taxpayer_ref = $5,
 		     completed_at = $6, updated_at = $6
 		 WHERE reference = $1 AND revision = $2 AND state = $3`,
-		reference, revision, fromState, partyRef, taxpayerRef, completedAt,
+		in.reference, in.revision, in.fromState, in.partyRef, in.taxpayerRef, in.completedAt,
 	)
 	if err != nil {
 		return false, fmt.Errorf("complete application: %w", err)
@@ -475,13 +525,13 @@ func loadPartyByReference(ctx context.Context, db store.DBTX, reference string, 
 	return p, true, nil
 }
 
-func updatePartyProfileRevision(ctx context.Context, db store.DBTX, reference string, expectedRevision, nextRevision int, display, onboarding string, now time.Time) (bool, error) {
+func updatePartyProfileRevision(ctx context.Context, db store.DBTX, in partyProfileRevisionInput) (bool, error) {
 	tag, err := db.Exec(ctx,
 		`UPDATE party
 		 SET revision = $3, display_name = $4, updated_at = $5,
              application = coalesce(nullif($6, ''), application)
 		 WHERE reference = $1 AND revision = $2`,
-		reference, expectedRevision, nextRevision, display, now, onboarding,
+		in.reference, in.expectedRevision, in.nextRevision, in.display, in.now, in.onboarding,
 	)
 	if err != nil {
 		return false, fmt.Errorf("update party profile revision: %w", err)

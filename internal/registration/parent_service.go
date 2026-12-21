@@ -824,16 +824,16 @@ func (s *Service) applyTerminalClosureEffects(ctx context.Context, tx pgx.Tx, ac
 	d := dec.data
 	proposed := dec.statusReq.ProposedState
 	closeReason, cancelReason, archiveReason := terminalClosureReasons(dec.statusReq, proposed)
-	if err := s.closeTypesForTerminal(ctx, tx, d.taxpayer.Reference, actor.ID, d.partyInfo.Office,
-		closeReason, cancelReason, now, today, requestID, proposed == TaxpayerStatusDeceased); err != nil {
+	if err := s.closeTypesForTerminal(ctx, tx, terminalTypesInput{taxpayerRef: d.taxpayer.Reference, actor: actor.ID, office: d.partyInfo.Office,
+		closeReason: closeReason, cancelReason: cancelReason, now: now, today: today, requestID: requestID, cancelPending: proposed == TaxpayerStatusDeceased}); err != nil {
 		if isRefusal(err) {
 			return refuse(d.partyInfo.Reference, d.partyInfo.Office, err)
 		}
 		return err
 	}
 	if proposed == TaxpayerStatusDeceased {
-		if err := s.cancelPendingApplicationsForTerminal(ctx, tx, d.partyInfo.Reference,
-			actor.ID, d.partyInfo.Office, cancelReason, now, requestID); err != nil {
+		if err := s.cancelPendingApplicationsForTerminal(ctx, tx, terminalApplicationsInput{partyRef: d.partyInfo.Reference,
+			actor: actor.ID, office: d.partyInfo.Office, reason: cancelReason, now: now, requestID: requestID}); err != nil {
 			if isRefusal(err) {
 				return refuse(d.partyInfo.Reference, d.partyInfo.Office, err)
 			}

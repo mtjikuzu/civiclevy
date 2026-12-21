@@ -1136,8 +1136,8 @@ func (s *Service) insertTypeStatusProposal(ctx context.Context, tx pgx.Tx, in ty
 	if proposed != TypeStatusProposalClose {
 		return nil
 	}
-	if err := s.openTypeClosureCaseTx(ctx, tx, actor, requestID, data,
-		closingCase, closingPlan, now, today); err != nil {
+	if err := s.openTypeClosureCaseTx(ctx, tx, typeClosureOpenInput{
+		action: typeClosureActionInput{actor: actor, requestID: requestID, data: data, statusReq: statusReq, now: now}, closing: closingCase, plan: closingPlan, today: today}); err != nil {
 		return err
 	}
 	return s.reserveTypeClosure(ctx, tx, data, statusReq.Reference, now)
@@ -1239,8 +1239,8 @@ func (s *Service) rejectTypeStatusCore(ctx context.Context, tx pgx.Tx, in typeSt
 	if err := s.recordTypeDecision(ctx, tx, typeDecisionInput{reg: data.reg, office: data.partyInfo.Office, action: DecisionStatusRejected, actor: actor.ID, reason: reason, now: now}); err != nil {
 		return TypeRegistration{}, err
 	}
-	if err := s.cancelTypeClosureCaseTx(ctx, tx, data, statusReq, TypeStatusRequestRejected,
-		string(actor.ID), reason, now); err != nil {
+	if err := s.cancelTypeClosureCaseTx(ctx, tx, typeClosureCancelInput{data: data, statusReq: statusReq, decisionState: TypeStatusRequestRejected,
+		actor: string(actor.ID), reason: reason, now: now}); err != nil {
 		return TypeRegistration{}, err
 	}
 	return data.reg, nil
@@ -1529,7 +1529,7 @@ func (s *Service) approvePendingTypeStatus(ctx context.Context, tx pgx.Tx, in ty
 		return s.initiateSuspensionClearance(ctx, tx, actor, requestID, data, statusReq, reason, now, today)
 	}
 	if statusReq.ProposedState == TypeStatusProposalClose {
-		return s.approveTypeClosure(ctx, tx, actor, requestID, data, statusReq, reason, now, today)
+		return s.approveTypeClosure(ctx, tx, typeClosureApprovalInput{action: typeClosureActionInput{actor: actor, requestID: requestID, data: data, statusReq: statusReq, now: now}, reason: reason, today: today})
 	}
 	if err := s.assertNoPendingSuspensionCaseTx(ctx, tx, data.reg.Reference, data.reg.Type); err != nil {
 		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)

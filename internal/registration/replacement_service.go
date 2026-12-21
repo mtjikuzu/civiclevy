@@ -799,8 +799,8 @@ func (s *Service) swapActiveIdentity(ctx context.Context, tx pgx.Tx, meta replac
 	}); err != nil {
 		return "", "", 0, err
 	}
-	updated, err := updatePartyProfileRevision(ctx, tx, in.partyInfo.Reference, in.partyInfo.Revision,
-		nextRevision, in.partyInfo.DisplayName, "", in.now)
+	updated, err := updatePartyProfileRevision(ctx, tx, partyProfileRevisionInput{reference: in.partyInfo.Reference, expectedRevision: in.partyInfo.Revision,
+		nextRevision: nextRevision, display: in.partyInfo.DisplayName, onboarding: "", now: in.now})
 	if err != nil {
 		return "", "", 0, err
 	}
