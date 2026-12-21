@@ -1,0 +1,86 @@
+# Contributing to CivicLevy
+
+Thank you for helping. CivicLevy is a Go and PostgreSQL taxpayer registry core, released under the Apache License 2.0.
+Please read the [Code of Conduct](CODE_OF_CONDUCT.md) first. Report security problems as described in [SECURITY.md](SECURITY.md), not in public issues.
+
+## Where to start
+
+- [`ARCHITECTURE.md`](ARCHITECTURE.md) explains package layout, import rules and the non-negotiable design rules. Read it before your first change.
+- [`specs/registry-build-pack.md`](specs/registry-build-pack.md) is the build specification and [`specs/roadmap-v1.2.md`](specs/roadmap-v1.2.md) is the backlog. When code and specification disagree on behaviour, the specification wins; raise the conflict in your pull request.
+- Open an issue before starting a large change so the approach can be agreed first.
+
+## Development setup
+
+You need:
+
+- Go, at the version in [`go.mod`](go.mod)
+- PostgreSQL 18 (the version CI uses)
+- [golangci-lint](https://golangci-lint.run/) v2
+
+A disposable database with Docker. The raised connection limit matters because Go runs test packages in parallel and each opens its own connections:
+
+```sh
+docker run -d --rm --name civiclevy-pg -e POSTGRES_HOST_AUTH_METHOD=trust \
+  -p 5432:5432 postgres:18 -c max_connections=500
+```
+
+Build and run the service (see the [README](README.md#quick-start) for the full quick start):
+
+```sh
+make build
+```
+
+## Running the tests
+
+Without a database, `go test ./...` runs the unit tests and skips the integration tests:
+
+```sh
+make test
+```
+
+The integration tests need `CIVICLEVY_TEST_DATABASE_URL`, a connection string to a server where the tests may create and drop disposable databases (named `civiclevy_test_*`). Set `CIVICLEVY_REQUIRE_DB=1` to make a missing database a failure instead of a skip, as CI does:
+
+```sh
+export CIVICLEVY_TEST_DATABASE_URL="postgres://postgres@localhost:5432/postgres?sslmode=disable"
+export CIVICLEVY_REQUIRE_DB=1
+go test -count=1 ./...
+```
+
+For a local server reached over a Unix socket, use a URL such as `postgres:///postgres?host=/var/run/postgresql`.
+
+Coverage:
+
+```sh
+make cover
+go tool cover -func=coverage.out
+```
+
+## Style and checks
+
+Run all of these and make them pass before you open a pull request:
+
+```sh
+gofmt -l .          # must print nothing
+go vet ./...
+golangci-lint run   # also enforces package boundaries (depguard)
+go build ./...
+go test -count=1 ./...
+```
+
+Write the failing test first, then the code. Migrations in `internal/store/migrations` are append-only: never edit one after it has merged. Do not hand-edit generated files or `go.sum`.
+Use only synthetic data. Do not add real personal data, real credentials or real tax rules to tests, fixtures or packs.
+
+## Pull requests
+
+- Branch from `main` and target `main`. Keep each pull request to one coherent change.
+- Describe what changed and why, and name the specification item or issue it implements.
+- Add or update tests for the behaviour you changed, and update [`api/openapi.yaml`](api/openapi.yaml) and [`api/guide.md`](api/guide.md) when you change the HTTP interface. Drift tests check the contract against the router.
+- CI must pass: gofmt, go vet, golangci-lint, build, and the full PostgreSQL test suite.
+- The SonarQube Cloud quality gate must pass, including at least 80% coverage on new code. Fix findings rather than suppressing them.
+- If you used an AI coding agent, you are responsible for the result: review it, run the checks above, and say so in the pull request.
+
+Maintainers review for correctness, consistency with ARCHITECTURE.md and test quality. Expect requests for changes; they are about the code, not about you.
+
+## Licence
+
+By contributing you agree that your contribution is licensed under the Apache License 2.0, as in [LICENSE](LICENSE).
