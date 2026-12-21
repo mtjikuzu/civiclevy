@@ -13,7 +13,10 @@ import (
 func e7dApproveCompany(t *testing.T, s *testServer, number, name string, relationships []any) Application {
 	t.Helper()
 	acceptNewCompany(t, s, number, name, "2020-01-01")
+	token := "BANKU" + number[len(number)-7:]
+	allowBankTokenForProof(t, s, token, "COMPANY12345")
 	profile := withAddress(e12bOrgProfile(number, name), "1 Main St")
+	profile["bank_reference"] = token
 	if relationships != nil {
 		profile["relationships"] = relationships
 	}
