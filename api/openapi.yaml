@@ -4766,7 +4766,12 @@ paths:
       operationId: post_api_v1_migrations_preview
       tags: [Migration preview]
       summary: Preview a migration batch by row
-      description: Dry-runs a CSV or JSON migration batch through one shared validation path. Each row reports required fields, TIN format, identifier validity, repeated identifiers within the batch and identifiers already present in the register. No business records are written.
+      description: Dry-runs a CSV or JSON migration batch through one shared validation path. Each row reports required fields, TIN format, identifier validity, repeated identifiers within the batch and identifiers already present in the register. An optional source key stages immutable rows and clusters for review without changing the register.
+      parameters:
+        - name: source
+          in: query
+          schema: { type: string }
+          description: Unique batch key for subsequent resolution and import.
       x-access-policy:
         roles: [service, maker, checker]
         ownership: none
@@ -4797,6 +4802,72 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/migrations/import:
+    post:
+      operationId: post_api_v1_migrations_import
+      tags: [Migration preview]
+      summary: Commit pending rows or retry failed rows after independent review
+      description: A service, maker or checker imports a staged batch in their active office. See the guide for resumable imports and decision options.
+      x-access-policy:
+        roles: [service, maker, checker]
+        ownership: none
+        office: actor_active_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A service, maker or checker imports a staged batch in their active office.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MigrationImportRequest' }
+            example: { source: legacy, failed_only: false }
+      responses:
+        '200':
+          description: Commit pending rows or retry failed rows after independent review
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MigrationImportResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/migrations/resolve:
+    post:
+      operationId: post_api_v1_migrations_resolve
+      tags: [Migration preview]
+      summary: Resolve one open migration cluster
+      description: A maker or checker in the batch office who did not upload it resolves an open cluster. See the guide for resumable imports and decision options.
+      x-access-policy:
+        roles: [maker, checker]
+        ownership: none
+        office: actor_active_office
+        separation_of_duties: true
+        requires_principal: true
+        description: A maker or checker in the batch office who did not upload it resolves an open cluster.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MigrationResolveRequest' }
+            example: { source: legacy, cluster: 1, decision: distinct, reason: Verified separately }
+      responses:
+        '200':
+          description: Resolve one open migration cluster
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MigrationCluster' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
@@ -5210,16 +5281,66 @@ components:
     MigrationRowInput:
       type: object
       properties:
+        row_key: { type: string }
+        birth_date: { type: string, format: date }
+        company_number: { type: string }
+        address: { type: string }
         tin: { type: string }
         kind: { type: string }
         issuer: { type: string }
         document_kind: { type: string }
         document_number: { type: string }
         official_name: { type: string }
+    MigrationCluster:
+      type: object
+      required: [cluster, rows, score, status]
+      properties:
+        cluster: { type: integer }
+        rows: { type: array, items: { type: integer } }
+        score: { type: integer }
+        status: { type: string, enum: [open, distinct, exclude, keep_one] }
+    MigrationResolveRequest:
+      type: object
+      required: [source, cluster, decision]
+      properties:
+        source: { type: string }
+        cluster: { type: integer }
+        decision: { type: string, enum: [distinct, exclude, keep_one] }
+        rows: { type: array, items: { type: integer } }
+        reason: { type: string, description: Required for distinct }
+    MigrationImportRequest:
+      type: object
+      required: [source]
+      properties:
+        source: { type: string }
+        failed_only: { type: boolean, default: false }
+        limit: { type: integer, minimum: 0, description: Zero means no limit }
+    MigrationImportResult:
+      type: object
+      required: [source, rows]
+      properties:
+        source: { type: string }
+        rows:
+          type: array
+          items:
+            type: object
+            required: [row, row_key, status, attempts]
+            properties:
+              row: { type: integer }
+              row_key: { type: string }
+              status: { type: string, enum: [pending, failed, admitted, quarantined, skipped] }
+              attempts: { type: integer }
+              reference: { type: string }
+              issues:
+                type: array
+                items: { $ref: '#/components/schemas/MigrationPreviewIssue' }
     MigrationPreviewResult:
       type: object
       required: [format, checked_at, total, passed, failed, rows, issues]
       properties:
+        clusters:
+          type: array
+          items: { $ref: '#/components/schemas/MigrationCluster' }
         format: { type: string, enum: [json, csv] }
         checked_at: { type: string, format: date-time }
         total: { type: integer }

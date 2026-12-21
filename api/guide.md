@@ -322,6 +322,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/frequency-changes/{reference}` | `getFrequencyChange` |
 | POST | `/api/v1/frequency-changes/{reference}/actions` | `actOnFrequencyChange` |
 | POST | `/api/v1/transfers/{reference}/archive-receipt` | `post_api_v1_transfers_reference_archive_receipt` |
+| POST | `/api/v1/migrations/import` | `post_api_v1_migrations_import` |
+| POST | `/api/v1/migrations/resolve` | `post_api_v1_migrations_resolve` |
 | POST | `/api/v1/migrations/preview` | `post_api_v1_migrations_preview` |
 
 Operation families:
@@ -437,6 +439,34 @@ Operation families:
   missing required fields, malformed TINs, invalid identifiers, repeated
   identifiers within the batch and conflicts with the register. No business
   record is written.
+
+## Import a historical batch
+
+Add `?source=legacy` to the preview URL to stage the rows for import. Use a
+unique, non-sensitive source key per file. Both formats accept optional
+`row_key`, `birth_date`, `company_number` and `address`. Row keys default to
+the reported row number. Reusing the source with changed data returns 409.
+
+An open cluster links similar names corroborated by a shared date of birth,
+company number or address. A different maker or checker in the same office
+must resolve each cluster before import. POST to `/api/v1/migrations/resolve`
+with `source`, `cluster` and a `decision` of `distinct` with a nonblank `reason`,
+`exclude` with the row numbers to skip in `rows`, or `keep_one` with a single
+row number in `rows`. Exact duplicate keys remain errors.
+
+POST `{"source":"legacy"}` to `/api/v1/migrations/import` to process pending
+rows. An optional positive `limit` bounds this run. Repeat to resume, or add
+`"failed_only":true` to retry just failures. Inspect each returned status.
+Missing evidence goes to quarantine. Conflicts leave live profiles unchanged.
+
+The CLI sends the same requests to the local demo server and reads stdin.
+Use `-url` to change the server. Omit `-csv` for JSON input.
+
+```sh
+go run ./cmd/civiclevy-migrate -principal maker-a -source legacy -csv preview < legacy.csv
+echo '{"source":"legacy","cluster":1,"decision":"distinct","reason":"Verified separately"}' | go run ./cmd/civiclevy-migrate -principal checker-a resolve
+echo '{"source":"legacy"}' | go run ./cmd/civiclevy-migrate -principal maker-a import
+```
 
 ## Walkthrough
 

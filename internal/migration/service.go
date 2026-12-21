@@ -21,8 +21,7 @@ const (
 	purposePreview    = "migration_preview"
 )
 
-// Service evaluates migration batches in a dry run inside one transaction. It
-// never inserts, updates or deletes business records.
+// Service validates, reviews and imports historical batches.
 type Service struct {
 	store *store.Store
 	pack  *countrypack.Pack
@@ -51,6 +50,10 @@ type txOutcome struct {
 // pack and the register, and returns row-numbered findings without writing any
 // business record.
 func (s *Service) Preview(ctx context.Context, actor auth.Principal, requestID, format string, data []byte) (PreviewResult, error) {
+	return s.preview(ctx, actor, requestID, format, data, "")
+}
+
+func (s *Service) preview(ctx context.Context, actor auth.Principal, requestID, format string, data []byte, source string) (PreviewResult, error) {
 	var out PreviewResult
 	var outcomeErr error
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
@@ -68,6 +71,13 @@ func (s *Service) Preview(ctx context.Context, actor auth.Principal, requestID, 
 		}
 		if auditErr := s.recordPreviewRead(ctx, tx, actor, requestID); auditErr != nil {
 			return auditErr
+		}
+		result.Clusters = clusters(s.pack, rows, result.Issues)
+		if source != "" {
+			cmd := batchCommand{actor, requestID, source}
+			if err := s.stage(ctx, tx, cmd, rows, &result); err != nil {
+				return s.refuseBatch(ctx, tx, cmd, err, &outcomeErr)
+			}
 		}
 		out = result
 		return nil
