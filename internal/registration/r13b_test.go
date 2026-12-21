@@ -400,6 +400,12 @@ func TestR13bCase2AccessRecordingWithoutRecursion(t *testing.T) {
 		"", "r13b-access-1")
 	assertStatus(t, rec, http.StatusOK)
 	page := r13bDecodeTimeline(t, rec.Body.Bytes())
+	r13bAssertFirstTimelineReadRecorded(t, s, ref, page, dbBefore, accessBefore)
+	r13bAssertSecondTimelineReadRecorded(t, s, ref, dbBefore, accessBefore)
+}
+
+func r13bAssertFirstTimelineReadRecorded(t *testing.T, s *testServer, ref string, page audit.TimelinePage, dbBefore, accessBefore int64) {
+	t.Helper()
 	if int64(len(page.Entries)) != dbBefore || r13bActionCount(page.Entries, "draft_created") != 1 {
 		t.Fatalf("timeline page = %+v", page.Entries)
 	}
@@ -437,6 +443,10 @@ func TestR13bCase2AccessRecordingWithoutRecursion(t *testing.T) {
 		`SELECT count(*) FROM history_record WHERE target = $1 AND action NOT IN ('protected_read', 'refusal')`, ref); got != dbBefore {
 		t.Fatalf("business rows changed after timeline read: %d -> %d", dbBefore, got)
 	}
+}
+
+func r13bAssertSecondTimelineReadRecorded(t *testing.T, s *testServer, ref string, dbBefore, accessBefore int64) {
+	t.Helper()
 	// A second read records its own single access event and still no recursion.
 	rec2 := r13aRequest(t, s, tokenAuditorA, http.MethodGet,
 		r13bTimelinePath(url.Values{"target_type": {"registration-application"}, "target": {ref}}),
@@ -556,18 +566,8 @@ func r13bAssertApplicantProgressAllowed(t *testing.T, s *testServer, ref string)
 	}
 }
 
-func TestR13bCase4NoTrailMutationPath(t *testing.T) {
-	t.Parallel()
-	s := newTestServer(t)
-	draft := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000002", "Ada", "Lovelace"))
-	ref := draft.Reference
-	assertStatus(t, r13aRequest(t, s, tokenAuditorA, http.MethodGet,
-		r13bTimelinePath(url.Values{"target": {ref}}), "", "r13b-seed-read"), http.StatusOK)
-
-	historyBefore := scalarString(t, s.store,
-		`SELECT COALESCE(jsonb_agg(to_jsonb(r) ORDER BY r.id), '[]'::jsonb)::text FROM history_record r`)
-	auditBefore := scalarString(t, s.store,
-		`SELECT COALESCE(jsonb_agg(to_jsonb(r) ORDER BY r.id), '[]'::jsonb)::text FROM audit_record r`)
+func r13bAssertMutationMethodsRefused(t *testing.T, s *testServer, ref string) {
+	t.Helper()
 	for _, token := range []string{tokenOwner, tokenMakerA, tokenCheckerA, tokenAuditorA, tokenService} {
 		for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
 			for _, path := range []string{
@@ -582,6 +582,21 @@ func TestR13bCase4NoTrailMutationPath(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestR13bCase4NoTrailMutationPath(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	draft := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000002", "Ada", "Lovelace"))
+	ref := draft.Reference
+	assertStatus(t, r13aRequest(t, s, tokenAuditorA, http.MethodGet,
+		r13bTimelinePath(url.Values{"target": {ref}}), "", "r13b-seed-read"), http.StatusOK)
+
+	historyBefore := scalarString(t, s.store,
+		`SELECT COALESCE(jsonb_agg(to_jsonb(r) ORDER BY r.id), '[]'::jsonb)::text FROM history_record r`)
+	auditBefore := scalarString(t, s.store,
+		`SELECT COALESCE(jsonb_agg(to_jsonb(r) ORDER BY r.id), '[]'::jsonb)::text FROM audit_record r`)
+	r13bAssertMutationMethodsRefused(t, s, ref)
 	if scalarString(t, s.store,
 		`SELECT COALESCE(jsonb_agg(to_jsonb(r) ORDER BY r.id), '[]'::jsonb)::text FROM history_record r`) != historyBefore {
 		t.Fatal("history_record changed across rejected transport mutations")

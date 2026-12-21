@@ -95,6 +95,11 @@ func r6cAssertApprovalStorage(t *testing.T, s *testServer, reference string, app
 		`SELECT party_ref FROM party_application WHERE reference = $1`, reference); got != approved.Party {
 		t.Fatalf("stored application party_ref = %q", got)
 	}
+	r6cAssertApprovalHistory(t, s, reference, approved)
+}
+
+func r6cAssertApprovalHistory(t *testing.T, s *testServer, reference string, approved Application) {
+	t.Helper()
 	if got := scalarInt(t, s.store,
 		`SELECT count(*) FROM party_application WHERE reference = $1 AND taxpayer_ref = $2 AND completed_at = $3`,
 		reference, approved.TaxpayerRef, fixedInstant); got != 1 {
@@ -355,6 +360,12 @@ func TestInterruptedApprovalRollsBackPartyTaxpayerTINAndBothHistoryEvents(t *tes
 		t.Fatalf("interrupted approval problem = %+v", got)
 	}
 
+	r6cAssertInterruptedExistingState(t, s, existingApp, previousTIN)
+	r6cAssertInterruptedSecondState(t, s, secondDraft.Reference)
+}
+
+func r6cAssertInterruptedExistingState(t *testing.T, s *testServer, existingApp Application, previousTIN string) {
+	t.Helper()
 	if got := scalarInt(t, s.store, `SELECT count(*) FROM taxpayer`); got != 1 {
 		t.Fatalf("taxpayer rows after interrupted approval = %d, want 1", got)
 	}
@@ -373,24 +384,28 @@ func TestInterruptedApprovalRollsBackPartyTaxpayerTINAndBothHistoryEvents(t *tes
 	if got := scalarInt(t, s.store, `SELECT next_serial FROM tin_sequence WHERE id = 1`); got != 2 {
 		t.Fatalf("sequence after interrupted approval = %d, want 2", got)
 	}
-	if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, secondDraft.Reference); got != StateSubmitted {
+}
+
+func r6cAssertInterruptedSecondState(t *testing.T, s *testServer, secondRef string) {
+	t.Helper()
+	if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, secondRef); got != StateSubmitted {
 		t.Fatalf("second application state = %q, want submitted", got)
 	}
 	if got := scalarInt(t, s.store,
 		`SELECT count(*) FROM party_application WHERE reference = $1 AND party_ref = '' AND taxpayer_ref = '' AND completed_at IS NULL`,
-		secondDraft.Reference); got != 1 {
+		secondRef); got != 1 {
 		t.Fatalf("second application bindings after interrupt = %d, want clean row", got)
 	}
-	if got := scalarString(t, s.store, `SELECT state FROM identity_record WHERE application = $1`, secondDraft.Reference); got != duplicateStatePending {
+	if got := scalarString(t, s.store, `SELECT state FROM identity_record WHERE application = $1`, secondRef); got != duplicateStatePending {
 		t.Fatalf("second reservation state after interrupt = %q, want pending", got)
 	}
 	if got := scalarInt(t, s.store,
-		`SELECT count(*) FROM registration_decision WHERE target = $1 AND action = 'approved'`, secondDraft.Reference); got != 0 {
+		`SELECT count(*) FROM registration_decision WHERE target = $1 AND action = 'approved'`, secondRef); got != 0 {
 		t.Fatalf("second approved decisions after interrupt = %d, want 0", got)
 	}
 	if got := scalarInt(t, s.store,
 		`SELECT count(*) FROM history_record WHERE target = $1 AND action IN ('application_approved', 'registration_completed')`,
-		secondDraft.Reference); got != 0 {
+		secondRef); got != 0 {
 		t.Fatalf("second approval history rows after interrupt = %d, want 0", got)
 	}
 	if got := scalarInt(t, s.store,

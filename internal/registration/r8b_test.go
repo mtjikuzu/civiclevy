@@ -82,6 +82,24 @@ func TestR8bApprovedTurnoverChangeKeepsBothRevisionsExplainable(t *testing.T) {
 	tin := approved.Taxpayer.TIN
 
 	before := readSegmentationView(t, s, tokenAuditorA, tin)
+	r8bAssertInitialSegmentation(t, s, before, approved)
+
+	amended := microInformalProfile()
+	amended["annual_turnover"] = "10000000.00"
+	amendment := createDraft(t, s, tokenOwner, "individual", "profile_amendment", amended)
+	assertStatus(t, submitDraft(t, s, tokenOwner, amendment.Reference, 1, ""), http.StatusOK)
+	approveRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), reviewApproveBody(t, 1), "")
+	assertStatus(t, approveRec, http.StatusOK)
+
+	after := readSegmentationView(t, s, tokenMakerA, tin)
+	r8bAssertLargeSegmentation(t, s, after)
+	r8bAssertDecisionHistory(t, after, approved.Reference, amendment.Reference)
+	r8bAssertRevisionExplanations(t, s, tin)
+	r8bAssertStoredDecisions(t, s, approved.Party)
+}
+
+func r8bAssertInitialSegmentation(t *testing.T, s *testServer, before SegmentationView, approved Application) {
+	t.Helper()
 	if before.Party != approved.Party || before.ProfileRevision != 1 ||
 		before.Current.ProfileRevision != 1 ||
 		before.Current.Outcome != countrypack.SegmentationOutcomeClassified ||
@@ -94,15 +112,10 @@ func TestR8bApprovedTurnoverChangeKeepsBothRevisionsExplainable(t *testing.T) {
 	if len(before.Current.Reasons) == 0 || before.Current.ServiceGroupDecision.RuleID != countrypack.ServiceGroupRuleInformal {
 		t.Fatalf("initial segmentation reasons = %+v", before.Current)
 	}
+}
 
-	amended := microInformalProfile()
-	amended["annual_turnover"] = "10000000.00"
-	amendment := createDraft(t, s, tokenOwner, "individual", "profile_amendment", amended)
-	assertStatus(t, submitDraft(t, s, tokenOwner, amendment.Reference, 1, ""), http.StatusOK)
-	approveRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), reviewApproveBody(t, 1), "")
-	assertStatus(t, approveRec, http.StatusOK)
-
-	after := readSegmentationView(t, s, tokenMakerA, tin)
+func r8bAssertLargeSegmentation(t *testing.T, s *testServer, after SegmentationView) {
+	t.Helper()
 	if after.ProfileRevision != 2 || after.Current.ProfileRevision != 2 ||
 		after.Current.Size != countrypack.SizeLarge || after.Current.ServiceGroup != countrypack.ServiceGroupLarge {
 		t.Fatalf("segmentation after approved turnover change = %+v", after)
@@ -112,6 +125,10 @@ func TestR8bApprovedTurnoverChangeKeepsBothRevisionsExplainable(t *testing.T) {
 		!segmentationHasReason(after.Current.Reasons, countrypack.ReasonServiceGroupLarge) {
 		t.Fatalf("large segmentation explanation = %+v", after.Current)
 	}
+}
+
+func r8bAssertDecisionHistory(t *testing.T, after SegmentationView, firstApplication, secondApplication string) {
+	t.Helper()
 	if len(after.History) != 2 {
 		t.Fatalf("segmentation history = %+v", after.History)
 	}
@@ -122,10 +139,13 @@ func TestR8bApprovedTurnoverChangeKeepsBothRevisionsExplainable(t *testing.T) {
 	if second.ProfileRevision != 2 || second.Size != countrypack.SizeLarge || second.ServiceGroup != countrypack.ServiceGroupLarge {
 		t.Fatalf("second decision = %+v", second)
 	}
-	if first.Application != approved.Reference || second.Application != amendment.Reference {
+	if first.Application != firstApplication || second.Application != secondApplication {
 		t.Fatalf("decision applications = %q / %q", first.Application, second.Application)
 	}
+}
 
+func r8bAssertRevisionExplanations(t *testing.T, s *testServer, tin string) {
+	t.Helper()
 	revised := readSegmentationRecord(t, s, tokenAuditorA, tin, 1)
 	if revised.ProfileRevision != 1 || revised.Size != countrypack.SizeMicro ||
 		revised.ServiceGroup != countrypack.ServiceGroupInformal || len(revised.Reasons) == 0 {
@@ -136,14 +156,17 @@ func TestR8bApprovedTurnoverChangeKeepsBothRevisionsExplainable(t *testing.T) {
 		latest.ServiceGroup != countrypack.ServiceGroupLarge {
 		t.Fatalf("explanation for input revision 2 = %+v", latest)
 	}
+}
 
-	if got := scalarInt(t, s.store, `SELECT count(*) FROM segmentation_decision WHERE party = $1`, approved.Party); got != 2 {
+func r8bAssertStoredDecisions(t *testing.T, s *testServer, party string) {
+	t.Helper()
+	if got := scalarInt(t, s.store, `SELECT count(*) FROM segmentation_decision WHERE party = $1`, party); got != 2 {
 		t.Fatalf("stored segmentation decisions = %d, want 2", got)
 	}
-	if got := scalarString(t, s.store, `SELECT size FROM segmentation_decision WHERE party = $1 AND profile_revision = 1`, approved.Party); got != countrypack.SizeMicro {
+	if got := scalarString(t, s.store, `SELECT size FROM segmentation_decision WHERE party = $1 AND profile_revision = 1`, party); got != countrypack.SizeMicro {
 		t.Fatalf("preserved stored size at revision 1 = %q", got)
 	}
-	if got := scalarString(t, s.store, `SELECT service_group FROM segmentation_decision WHERE party = $1 AND profile_revision = 2`, approved.Party); got != countrypack.ServiceGroupLarge {
+	if got := scalarString(t, s.store, `SELECT service_group FROM segmentation_decision WHERE party = $1 AND profile_revision = 2`, party); got != countrypack.ServiceGroupLarge {
 		t.Fatalf("stored service group at revision 2 = %q", got)
 	}
 }
