@@ -3105,6 +3105,9 @@ func (s *Service) hydrateTypeRegistrationsTx(ctx context.Context, tx pgx.Tx, tax
 		return nil, err
 	}
 	for i := range registrations {
+		if err := projectFrequency(ctx, tx, &registrations[i], s.clock.Now().UTC().Format(isoDateLayout)); err != nil {
+			return nil, err
+		}
 		if err := hydrateTypeRegistration(ctx, tx, &registrations[i]); err != nil {
 			return nil, err
 		}

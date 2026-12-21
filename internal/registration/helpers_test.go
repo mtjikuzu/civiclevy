@@ -189,6 +189,9 @@ func testResolver() auth.Resolver {
 			Office:  auth.Office("A"),
 			Offices: []auth.Office{"A"},
 		},
+		"commissioner": {ID: "principal-commissioner", Roles: []auth.Role{auth.RoleCommissioner}, Office: "A", Offices: []auth.Office{"A"}},
+		"dual":         {ID: "principal-supervisor-a", Roles: []auth.Role{auth.RoleSupervisor, auth.RoleCommissioner}, Office: "A", Offices: []auth.Office{"A"}},
+		"maker-dual":   {ID: "principal-maker-a", Roles: []auth.Role{auth.RoleMaker, auth.RoleCommissioner}, Office: "A", Offices: []auth.Office{"A"}},
 		tokenSupervisor: {
 			ID:      domain.PrincipalID("principal-supervisor-a"),
 			Roles:   []auth.Role{auth.RoleSupervisor},

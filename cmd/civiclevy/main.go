@@ -264,6 +264,8 @@ func demoResolver() auth.Resolver {
 			Office:  auth.Office("B"),
 			Offices: []auth.Office{"B"},
 		},
+		"supervisor-a":   {ID: "principal-supervisor-a", Roles: []auth.Role{auth.RoleSupervisor}, Office: "A", Offices: []auth.Office{"A"}},
+		"commissioner-a": {ID: "principal-commissioner-a", Roles: []auth.Role{auth.RoleCommissioner}, Office: "A", Offices: []auth.Office{"A"}},
 		"checker-a": {
 			ID:      domain.PrincipalID("principal-checker-a"),
 			Roles:   []auth.Role{auth.RoleChecker},

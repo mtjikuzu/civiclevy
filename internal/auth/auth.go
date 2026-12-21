@@ -25,6 +25,7 @@ const (
 	RoleAuditor      Role = "auditor"
 	RoleService      Role = "service"
 	RoleSupervisor   Role = "supervisor"
+	RoleCommissioner Role = "commissioner"
 	RoleLegalOfficer Role = "legal_officer"
 )
 

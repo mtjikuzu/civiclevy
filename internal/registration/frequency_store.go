@@ -1,0 +1,107 @@
+package registration
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/store"
+)
+
+const frequencySelect = `SELECT c.reference,c.registration,c.previous_frequency,c.frequency,
+ c.proposed_start::text,c.state,c.revision,c.proposed_by,COALESCE(c.recommended_by,''),
+ COALESCE(c.decided_by,''),c.guard,COALESCE(i.effective_start::text,'')
+ FROM vat_frequency_change c LEFT JOIN filing_frequency_instruction i ON i.change_ref=c.reference `
+
+func scanFrequency(row pgx.Row) (frequencyChange, error) {
+	var c frequencyChange
+	err := row.Scan(&c.Reference, &c.Registration, &c.Previous, &c.Frequency, &c.Start, &c.State, &c.Revision, &c.proposer, &c.recommender, &c.decider, &c.guard, &c.Effective)
+	return c, err
+}
+
+func loadFrequency(ctx context.Context, tx pgx.Tx, ref string) (frequencyChange, error) {
+	c, err := scanFrequency(tx.QueryRow(ctx, frequencySelect+" WHERE c.reference=$1 FOR UPDATE OF c", ref))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return c, refuse(refusalTargetTypeRegistration, "", domain.ErrNotFound)
+	}
+	return c, err
+}
+
+func frequencyQueue(ctx context.Context, tx pgx.Tx, office, state string) ([]frequencyChange, error) {
+	rows, err := tx.Query(ctx, frequencySelect+`
+ JOIN type_registration r ON r.reference=c.registration
+ JOIN taxpayer t ON t.reference=r.taxpayer
+ JOIN party p ON p.reference=t.party
+ WHERE p.office=$1 AND c.state=$2 ORDER BY c.created_at,c.reference`, office, state)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := []frequencyChange{}
+	for rows.Next() {
+		c, err := scanFrequency(rows)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, c)
+	}
+	return result, rows.Err()
+}
+
+func saveFrequency(ctx context.Context, tx pgx.Tx, c frequencyChange, now time.Time) error {
+	if c.Revision == 1 {
+		_, err := tx.Exec(ctx, `INSERT INTO vat_frequency_change
+ (reference,registration,previous_frequency,frequency,proposed_start,state,revision,proposed_by,guard,created_at)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, c.Reference, c.Registration, c.Previous, c.Frequency, c.Start, c.State, c.Revision, c.proposer, c.guard, now)
+		return err
+	}
+	tag, err := tx.Exec(ctx, `UPDATE vat_frequency_change SET state=$3,revision=revision+1,
+ recommended_by=NULLIF($4,''),decided_by=NULLIF($5,''),proposed_start=$6,guard=$7
+ WHERE reference=$1 AND revision=$2`, c.Reference, c.Revision-1, c.State, c.recommender, c.decider, c.Start, c.guard)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return domain.ErrConflict
+	}
+	return nil
+}
+
+// The local Filing projection and decision commit together. Serialize with
+// resumption and respect periods already opened ahead of the calendar.
+func applyFrequency(ctx context.Context, tx pgx.Tx, c *frequencyChange, start string, now time.Time) error {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, c.guard.Type); err != nil {
+		return err
+	}
+	var open time.Time
+	err := tx.QueryRow(ctx, `SELECT GREATEST($2::date,max(period_start)) FROM filing_schedule_projection WHERE registration=$1`, c.Registration, now).Scan(&open)
+	if err != nil {
+		return err
+	}
+	c.Effective = firstUnopenedStart(start, c.Previous, c.Frequency, open)
+	tag, err := tx.Exec(ctx, `INSERT INTO filing_frequency_instruction
+ (change_ref,registration,frequency,effective_start,applied_at) VALUES ($1,$2,$3,$4,$5)
+ ON CONFLICT DO NOTHING`, c.Reference, c.Registration, c.Frequency, c.Effective, now)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return domain.ErrConflict
+	}
+	return nil
+}
+
+func projectFrequency(ctx context.Context, db store.DBTX, reg *TypeRegistration, day string) error {
+	if reg.Frequency == "" {
+		return nil
+	}
+	err := db.QueryRow(ctx, `SELECT frequency FROM filing_frequency_instruction
+ WHERE registration=$1 AND effective_start <= $2 ORDER BY effective_start DESC LIMIT 1`, reg.Reference, day).Scan(&reg.Frequency)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	return err
+}

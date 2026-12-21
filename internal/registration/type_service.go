@@ -807,6 +807,9 @@ func (s *Service) membershipAsOfCore(ctx context.Context, tx pgx.Tx, actor auth.
 func (s *Service) enrichDatedMemberships(ctx context.Context, tx pgx.Tx, registrations []TypeRegistration,
 	parentState, day string) error {
 	for i := range registrations {
+		if err := projectFrequency(ctx, tx, &registrations[i], day); err != nil {
+			return err
+		}
 		if err := hydrateTypeRegistration(ctx, tx, &registrations[i]); err != nil {
 			return err
 		}
