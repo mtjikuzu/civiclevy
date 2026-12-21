@@ -9,7 +9,7 @@ func TestE11aTaxResidencyValidationTable(t *testing.T) {
 	t.Parallel()
 	pack := e7aPack(t)
 	base := func() TaxResidency {
-		return TaxResidency{Country: "AWAY", TIN: "AWAYTIN0001", EffectiveStart: "2026-01-01"}
+		return TaxResidency{Country: "NA", TIN: "AWAYTIN0001", EffectiveStart: "2026-01-01"}
 	}
 	cases := []struct {
 		name        string
@@ -19,7 +19,7 @@ func TestE11aTaxResidencyValidationTable(t *testing.T) {
 		noIssues    bool
 	}{
 		{name: "valid with end", residencies: []TaxResidency{{
-			Country: "AWAY", TIN: "AWAYTIN0001", EffectiveStart: "2026-01-01", EffectiveEnd: "2026-06-01",
+			Country: "NA", TIN: "AWAYTIN0001", EffectiveStart: "2026-01-01", EffectiveEnd: "2026-06-01",
 		}}, noIssues: true},
 		{name: "blank country", residencies: []TaxResidency{func() TaxResidency {
 			r := base()
@@ -92,7 +92,7 @@ func TestE11aTaxResidencyValidationNormalisesValues(t *testing.T) {
 	t.Parallel()
 	pack := e7aPack(t)
 	profile := Profile{TaxResidencies: []TaxResidency{{
-		Country: " AWAY ", TIN: "away-tin 0001", EffectiveStart: "2026-01-01",
+		Country: " NA ", TIN: "away-tin 0001", EffectiveStart: "2026-01-01",
 	}}}
 	issues := issueList{}
 	validateTaxResidencies(&profile, pack, &issues)
@@ -100,7 +100,7 @@ func TestE11aTaxResidencyValidationNormalisesValues(t *testing.T) {
 		t.Fatalf("issues = %+v, want none", issues)
 	}
 	r := profile.TaxResidencies[0]
-	if r.Country != "AWAY" || r.TIN != "AWAYTIN0001" {
+	if r.Country != "NA" || r.TIN != "AWAYTIN0001" {
 		t.Fatalf("normalised residency = %+v", r)
 	}
 }
@@ -123,6 +123,8 @@ func TestE11aCRSClassificationValidationTable(t *testing.T) {
 			pointer: "/profile/crs_classification", reason: "not_allowed"},
 		{name: "unknown code", kind: kindOrganisation, value: stringPtrForTest("unknown_crs"),
 			pointer: "/profile/crs_classification", reason: "unknown_code"},
+		{name: "financial institution", kind: kindOrganisation, value: stringPtrForTest("financial_institution"), noIssues: true},
+		{name: "passive NFE", kind: kindOrganisation, value: stringPtrForTest("passive_nfe"), noIssues: true},
 		{name: "configured code", kind: kindOrganisation, value: stringPtrForTest("active_nfe"), noIssues: true},
 	}
 	for _, tc := range cases {
@@ -147,13 +149,13 @@ func TestE11aCRSClassificationValidationTable(t *testing.T) {
 func TestE11aProfileLEIValidationChecksDigits(t *testing.T) {
 	t.Parallel()
 	pack := e7aPack(t)
-	profile := Profile{LEI: stringPtrForTest("5493001KJTIIGC8Y1R36")}
+	profile := Profile{LEI: stringPtrForTest("TEST00SYNTHETICAAA23")}
 	issues := issueList{}
 	validateLEI(&profile, pack, &issues)
 	if !hasIssue(issues, "/profile/lei", "invalid_checksum") {
 		t.Fatalf("issues = %+v, want invalid_checksum at /profile/lei", issues)
 	}
-	valid := Profile{LEI: stringPtrForTest("5493001KJTIIGC8Y1R35")}
+	valid := Profile{LEI: stringPtrForTest("TEST00SYNTHETICAAA22")}
 	issues = issueList{}
 	validateLEI(&valid, pack, &issues)
 	if len(issues) != 0 {

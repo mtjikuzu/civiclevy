@@ -99,10 +99,10 @@ func runE11aParentLEIAndResidency(t *testing.T) {
 	profile := e11aProfile()
 	profile["relationships"] = []any{map[string]any{
 		"kind": "parent", "country": "AWAY", "tin": "FOREIGN123456789",
-		"lei": "5493001KJTIIGC8Y1R35", "effective_start": "2026-01-01",
+		"lei": "TEST00SYNTHETICAAA22", "effective_start": "2026-01-01",
 	}}
 	profile["tax_residencies"] = []any{map[string]any{
-		"country": "AWAY", "tin": "AWAYTIN0001", "effective_start": "2026-01-01",
+		"country": "NA", "tin": "AWAYTIN0001", "effective_start": "2026-01-01",
 	}}
 	approved := e7bApproveOrganisation(t, s, profile)
 	rec := s.request(t, tokenService, http.MethodGet, e11aExtractPath(approved.Taxpayer.TIN, "crs", ExtractPurposeCRS), "", "")
@@ -111,11 +111,11 @@ func runE11aParentLEIAndResidency(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &extract); err != nil {
 		t.Fatalf("decode extract %s: %v", rec.Body.String(), err)
 	}
-	if extract.Fields[ExtractFieldParentLEI] != "5493001KJTIIGC8Y1R35" {
+	if extract.Fields[ExtractFieldParentLEI] != "TEST00SYNTHETICAAA22" {
 		t.Fatalf("fields = %+v, want parent LEI", extract.Fields)
 	}
-	if len(extract.Residencies) != 1 || extract.Residencies[0].Country != "AWAY" {
-		t.Fatalf("residencies = %+v, want one AWAY pair", extract.Residencies)
+	if len(extract.Residencies) != 1 || extract.Residencies[0].Country != "NA" {
+		t.Fatalf("residencies = %+v, want one NA pair", extract.Residencies)
 	}
 }
 
@@ -127,7 +127,7 @@ func runE11aScalarOnlyGrant(t *testing.T) {
 	s := newTestServerWithPack(t, pack)
 	profile := e11aProfile()
 	profile["tax_residencies"] = []any{map[string]any{
-		"country": "AWAY", "tin": "AWAYTIN0001", "effective_start": "2026-01-01",
+		"country": "NA", "tin": "AWAYTIN0001", "effective_start": "2026-01-01",
 	}}
 	approved := e7bApproveOrganisation(t, s, profile)
 	rec := s.request(t, tokenService, http.MethodGet, e11aExtractPath(approved.Taxpayer.TIN, "crs", ExtractPurposeCRS), "", "")
@@ -246,11 +246,11 @@ func TestE11aResidencyAndScalarHelpers(t *testing.T) {
 	t.Parallel()
 	crsClass := "active_nfe"
 	day := "2026-12-15"
-	residency := party.TaxResidency{Country: "AWAY", TIN: "", EffectiveStart: "2026-01-01"}
+	residency := party.TaxResidency{Country: "NA", TIN: "", EffectiveStart: "2026-01-01"}
 	if pairs := activeResidencyPairs([]party.TaxResidency{residency}, day, map[string]bool{ExtractFieldForeignTIN: true}); len(pairs) != 0 {
 		t.Fatalf("empty-TIN pairs = %+v, want none", pairs)
 	}
-	openStart := party.TaxResidency{Country: "AWAY", TIN: "AWAYTIN0001", EffectiveStart: ""}
+	openStart := party.TaxResidency{Country: "NA", TIN: "AWAYTIN0001", EffectiveStart: ""}
 	if pairs := activeResidencyPairs([]party.TaxResidency{openStart}, day, map[string]bool{ExtractFieldCountry: true}); len(pairs) != 0 {
 		t.Fatalf("open-start pairs = %+v, want none", pairs)
 	}
@@ -260,14 +260,14 @@ func TestE11aResidencyAndScalarHelpers(t *testing.T) {
 	profile := party.Profile{
 		CRSClassification: &crsClass,
 		Relationships: []party.Relationship{
-			{Kind: "subsidiary", LEI: "5493001KJTIIGC8Y1R35"},
-			{Kind: "parent", LEI: "5493001KJTIIGC8Y1R36"},
+			{Kind: "subsidiary", LEI: "TEST00SYNTHETICAAA22"},
+			{Kind: "parent", LEI: "TEST00SYNTHETICAAA23"},
 			{Kind: "parent", LEI: ""},
 		},
 	}
 	granted := map[string]bool{ExtractFieldCRSClass: true, ExtractFieldParentLEI: true}
 	fields := extractScalarFields(profile, granted, "organisation")
-	if fields[ExtractFieldCRSClass] != "active_nfe" || fields[ExtractFieldParentLEI] != "5493001KJTIIGC8Y1R36" {
+	if fields[ExtractFieldCRSClass] != "active_nfe" || fields[ExtractFieldParentLEI] != "TEST00SYNTHETICAAA23" {
 		t.Fatalf("scalar fields = %+v", fields)
 	}
 	if got := extractScalarFields(party.Profile{}, map[string]bool{}, "organisation"); got != nil {

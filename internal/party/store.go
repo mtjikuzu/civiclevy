@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/external"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
@@ -148,4 +149,12 @@ func updateDraftRevision(ctx context.Context, db store.DBTX, reference string, e
 		return false, fmt.Errorf("update party application revision: %w", err)
 	}
 	return tag.RowsAffected() == 1, nil
+}
+
+func insertEntitySnapshot(ctx context.Context, db store.DBTX, d Draft, m external.EntityMetadata) error {
+	_, err := db.Exec(ctx, `INSERT INTO entity_metadata_snapshot
+ (application,revision,lei,legal_name,direct_parent_lei,ultimate_parent_lei,refreshed_at)
+ VALUES ($1,$2,$3,$4,NULLIF($5,''),NULLIF($6,''),$7)`,
+		d.Reference, d.Revision, m.LEI, m.LegalName, m.DirectParentLEI, m.UltimateParentLEI, d.UpdatedAt)
+	return err
 }

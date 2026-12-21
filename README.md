@@ -61,6 +61,21 @@ curl localhost:8080/readyz
 
 `CIVICLEVY_SYNTHETIC_PRINCIPALS=enabled` turns on fictional demo identities selected by the `X-Synthetic-Principal` header, for local evaluation only. Without it every business route answers `401`. The tokens and example requests are in [`api/guide.md`](api/guide.md).
 
+### Optional local GLEIF refresh
+
+Set `CIVICLEVY_GLEIF_DIR` to a trusted directory of local JSON records, one per uppercase LEI. For example, `TEST00SYNTHETICAAA22.json` can contain the following synthetic record.
+
+```json
+{
+  "lei": "TEST00SYNTHETICAAA22",
+  "legal_name": "Synthetic Co",
+  "direct_parent_lei": "TEST00SYNTHETICBBB80",
+  "ultimate_parent_lei": "TEST00SYNTHETICBBB80"
+}
+```
+
+Include `"refresh_gleif": true` alongside `profile` when creating or revising an organisation draft with a valid LEI. The service stores the legal name and available parent identifiers against that revision. Missing or invalid records leave the draft save unaffected. Directory data never changes reviewed relationships or CRS exports.
+
 ## Development
 
 ```sh
