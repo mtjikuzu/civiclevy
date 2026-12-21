@@ -144,3 +144,29 @@ func pathCovers(prefix, path string) bool {
 	}
 	return strings.HasPrefix(path, strings.TrimSuffix(prefix, "/")+"/")
 }
+
+func (p *Pack) checkLegalReferralFields() error {
+	known := make(map[string]bool)
+	for _, entry := range p.effectiveChangeTiers().entries() {
+		known[entry.path] = true
+	}
+	for _, field := range p.LegalReferralFields {
+		if !known[field] {
+			return invalid("legalReferralFields", "expected a distinct profile tier field")
+		}
+		delete(known, field)
+	}
+	return nil
+}
+
+// RequiresLegalReferral matches amendment changes against the configured tier paths.
+func (p *Pack) RequiresLegalReferral(fields map[string]int) bool {
+	for _, prefix := range p.LegalReferralFields {
+		for path := range fields {
+			if pathCovers(prefix, path) {
+				return true
+			}
+		}
+	}
+	return false
+}

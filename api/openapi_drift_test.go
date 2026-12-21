@@ -671,7 +671,7 @@ func taxpayerStates() []string {
 	return []string{
 		registration.TaxpayerStatusActive, registration.TaxpayerStatusDormant,
 		registration.TaxpayerStatusSuspended, registration.TaxpayerStatusDeregistered,
-		registration.TaxpayerStatusDeceased,
+		registration.TaxpayerStatusDeceased, registration.TaxpayerStatusMerged,
 	}
 }
 

@@ -194,6 +194,7 @@
   "emergencyContactChanges": {
     "enabled": true
   },
+  "legalReferralFields": [],
   "profileChangeTiers": {
     "tier1": [
       "/profile/contact/phone",

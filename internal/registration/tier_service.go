@@ -661,3 +661,13 @@ func ownerConfirmationPaths(paths []string) []string {
 	sort.Strings(out)
 	return out
 }
+
+func (s *Service) amendmentReviewHolds(holds []string, plan tierRoutePlan) []string {
+	if s.pack.RequiresLegalReferral(plan.fieldTiers) {
+		holds = addHold(holds, holdOpinionRequired)
+	}
+	if plan.registryHold {
+		holds = append(holds, holdRegistryInconclusive)
+	}
+	return holds
+}
