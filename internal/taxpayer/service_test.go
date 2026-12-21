@@ -13,6 +13,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 )
 
@@ -298,13 +299,8 @@ func TestParallelDistinctCompletionsProduceUniqueValidTINs(t *testing.T) {
 	svc, st, rule := newTestService(t)
 
 	const workers = 12
-	type result struct {
-		party string
-		rec   Record
-		err   error
-	}
 	start := make(chan struct{})
-	results := make(chan result, workers)
+	results := make(chan parallelResult, workers)
 	var wg sync.WaitGroup
 	for index := 0; index < workers; index++ {
 		wg.Add(1)
@@ -313,15 +309,28 @@ func TestParallelDistinctCompletionsProduceUniqueValidTINs(t *testing.T) {
 			<-start
 			party := fmt.Sprintf("parallel-party-%02d", index)
 			rec, err := svc.Reserve(t.Context(), testCommand(party, fmt.Sprintf("parallel-req-%02d", index)))
-			results <- result{party: party, rec: rec, err: err}
+			results <- parallelResult{party: party, rec: rec, err: err}
 		}(index)
 	}
 	close(start)
 	wg.Wait()
 	close(results)
 
+	seenTIN := collectParallelTINs(t, results, rule, workers)
+	partyTIN := parallelPartyTIN(seenTIN)
+	assertPersistedParallelTaxpayers(t, st, rule, partyTIN, workers)
+	assertParallelCounts(t, st, workers)
+}
+
+type parallelResult struct {
+	party string
+	rec   Record
+	err   error
+}
+
+func collectParallelTINs(t *testing.T, results <-chan parallelResult, rule countrypack.TINRule, workers int) map[string]string {
+	t.Helper()
 	seenTIN := map[string]string{}
-	partyTIN := map[string]string{}
 	for res := range results {
 		if res.err != nil {
 			t.Fatalf("parallel Reserve(%s) error = %v", res.party, res.err)
@@ -340,12 +349,23 @@ func TestParallelDistinctCompletionsProduceUniqueValidTINs(t *testing.T) {
 			t.Fatalf("duplicate TIN %q assigned to %q and %q", tin, owner, res.party)
 		}
 		seenTIN[tin] = res.party
-		partyTIN[res.party] = tin
 	}
 	if len(seenTIN) != workers {
 		t.Fatalf("committed TINs = %d, want %d", len(seenTIN), workers)
 	}
+	return seenTIN
+}
 
+func parallelPartyTIN(seenTIN map[string]string) map[string]string {
+	partyTIN := map[string]string{}
+	for tin, party := range seenTIN {
+		partyTIN[party] = tin
+	}
+	return partyTIN
+}
+
+func assertPersistedParallelTaxpayers(t *testing.T, st *store.Store, rule countrypack.TINRule, partyTIN map[string]string, workers int) {
+	t.Helper()
 	rows, err := st.Query(t.Context(),
 		`SELECT party, tin, to_char(registered_on, 'YYYY-MM-DD'), status, created_at
 		 FROM taxpayer ORDER BY party`,
@@ -378,13 +398,18 @@ func TestParallelDistinctCompletionsProduceUniqueValidTINs(t *testing.T) {
 	if len(readParties) != workers {
 		t.Fatalf("fresh taxpayer rows = %d, want %d", len(readParties), workers)
 	}
-	if got := scalarInt(t, st, `SELECT count(DISTINCT tin) FROM taxpayer`); got != workers {
+}
+
+func assertParallelCounts(t *testing.T, st *store.Store, workers int) {
+	t.Helper()
+	want := int64(workers)
+	if got := scalarInt(t, st, `SELECT count(DISTINCT tin) FROM taxpayer`); got != want {
 		t.Fatalf("distinct TIN rows = %d, want %d", got, workers)
 	}
-	if got := scalarInt(t, st, `SELECT count(*) FROM history_record WHERE action = $1`, HistoryActionTINAssigned); got != workers {
+	if got := scalarInt(t, st, `SELECT count(*) FROM history_record WHERE action = $1`, HistoryActionTINAssigned); got != want {
 		t.Fatalf("history rows = %d, want %d", got, workers)
 	}
-	if got := scalarInt(t, st, `SELECT count(DISTINCT target) FROM history_record WHERE action = $1`, HistoryActionTINAssigned); got != workers {
+	if got := scalarInt(t, st, `SELECT count(DISTINCT target) FROM history_record WHERE action = $1`, HistoryActionTINAssigned); got != want {
 		t.Fatalf("distinct history targets = %d, want %d", got, workers)
 	}
 	if got := scalarInt(t, st, `SELECT next_serial FROM tin_sequence WHERE id = 1`); got != 14 {
