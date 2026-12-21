@@ -301,17 +301,30 @@ func TestE2kCase5AppendOnlyCorrections(t *testing.T) {
 	clk.Set(correctionRecorded)
 	e2kApproveAmendment(t, s, amendment, "2019-06-01")
 
-	effective, recorded, before, after := e2kStoredFact(t, s, approved.Party, 1, fieldPath)
+	e2kAssertOriginalFactUnchanged(t, s, approved.Party, fieldPath, origEffective, origRecorded, origBefore, origAfter)
+	e2kAssertCorrectionRowsGrew(t, s, approved.Party, fieldPath, origIntervalCount)
+	e2kAssertCorrectionSupersedes(t, s, approved.Party, correctionRecorded)
+	e2kAssertFactsImmutable(t, s, approved.Party)
+}
+
+func e2kAssertOriginalFactUnchanged(t *testing.T, s *testServer, partyRef, fieldPath,
+	origEffective string, origRecorded time.Time, origBefore, origAfter []byte) {
+	t.Helper()
+	effective, recorded, before, after := e2kStoredFact(t, s, partyRef, 1, fieldPath)
 	if effective != origEffective || !recorded.Equal(origRecorded) ||
 		!bytes.Equal(before, origBefore) || !bytes.Equal(after, origAfter) {
 		t.Fatalf("earlier fact was rewritten: effective %s/%s recorded %v/%v",
 			effective, origEffective, recorded, origRecorded)
 	}
+}
+
+func e2kAssertCorrectionRowsGrew(t *testing.T, s *testServer, partyRef, fieldPath string, origIntervalCount int64) {
+	t.Helper()
 	var origIntervalEffective string
 	var origIntervalRecorded time.Time
 	if err := s.store.QueryRow(t.Context(),
 		`SELECT to_char(effective_date, 'YYYY-MM-DD'), recorded_at FROM profile_effective_interval
-		 WHERE party = $1 AND revision = 1`, approved.Party,
+		 WHERE party = $1 AND revision = 1`, partyRef,
 	).Scan(&origIntervalEffective, &origIntervalRecorded); err != nil {
 		t.Fatalf("reload revision 1 interval: %v", err)
 	}
@@ -319,21 +332,24 @@ func TestE2kCase5AppendOnlyCorrections(t *testing.T) {
 		t.Fatalf("revision 1 interval rewritten: %s %v", origIntervalEffective, origIntervalRecorded)
 	}
 	if got := scalarInt(t, s.store,
-		`SELECT count(*) FROM profile_effective_interval WHERE party = $1`, approved.Party); got != 2 {
+		`SELECT count(*) FROM profile_effective_interval WHERE party = $1`, partyRef); got != 2 {
 		t.Fatalf("interval rows after correction = %d, want 2", got)
 	}
 	if got := scalarInt(t, s.store,
 		`SELECT count(*) FROM profile_effective_change WHERE party = $1 AND revision = 2 AND field_path = $2`,
-		approved.Party, fieldPath); got != 1 {
+		partyRef, fieldPath); got != 1 {
 		t.Fatalf("correction change rows = %d, want 1", got)
 	}
 	if got := scalarInt(t, s.store,
-		`SELECT count(*) FROM profile_effective_change WHERE party = $1`, approved.Party); got <= origIntervalCount {
+		`SELECT count(*) FROM profile_effective_change WHERE party = $1`, partyRef); got <= origIntervalCount {
 		t.Fatalf("change rows did not grow: before %d after %d", origIntervalCount, got)
 	}
+}
 
+func e2kAssertCorrectionSupersedes(t *testing.T, s *testServer, partyRef string, correctionRecorded time.Time) {
+	t.Helper()
 	// The later-recorded backdated correction supersedes the earlier fact.
-	latest, err := s.svc.EffectiveProfileAsOf(t.Context(), approved.Party, "2024-06-30", time.Time{})
+	latest, err := s.svc.EffectiveProfileAsOf(t.Context(), partyRef, "2024-06-30", time.Time{})
 	if err != nil {
 		t.Fatalf("reconstruct after correction: %v", err)
 	}
@@ -341,7 +357,7 @@ func TestE2kCase5AppendOnlyCorrections(t *testing.T) {
 		*latest.Profile.FinancialYearEnd != "12-31" {
 		t.Fatalf("superseding correction not effective: %+v", latest)
 	}
-	pre, err := s.svc.EffectiveProfileAsOf(t.Context(), approved.Party, "2024-06-30",
+	pre, err := s.svc.EffectiveProfileAsOf(t.Context(), partyRef, "2024-06-30",
 		correctionRecorded.Add(-time.Minute))
 	if err != nil {
 		t.Fatalf("reconstruct with pre-correction cutoff: %v", err)
@@ -350,12 +366,15 @@ func TestE2kCase5AppendOnlyCorrections(t *testing.T) {
 		*pre.Profile.FinancialYearEnd != "02-28" {
 		t.Fatalf("pre-correction knowledge = %+v", pre)
 	}
+}
 
+func e2kAssertFactsImmutable(t *testing.T, s *testServer, partyRef string) {
+	t.Helper()
 	sqlStatements := []string{
-		`UPDATE profile_effective_interval SET effective_date = '2000-01-01' WHERE party = '` + approved.Party + `'`,
-		`DELETE FROM profile_effective_interval WHERE party = '` + approved.Party + `'`,
-		`UPDATE profile_effective_change SET recorded_at = now() WHERE party = '` + approved.Party + `'`,
-		`DELETE FROM profile_effective_change WHERE party = '` + approved.Party + `'`,
+		`UPDATE profile_effective_interval SET effective_date = '2000-01-01' WHERE party = '` + partyRef + `'`,
+		`DELETE FROM profile_effective_interval WHERE party = '` + partyRef + `'`,
+		`UPDATE profile_effective_change SET recorded_at = now() WHERE party = '` + partyRef + `'`,
+		`DELETE FROM profile_effective_change WHERE party = '` + partyRef + `'`,
 	}
 	for _, statement := range sqlStatements {
 		if _, err := s.store.Exec(t.Context(), statement); err == nil {

@@ -533,25 +533,30 @@ func TestE3fDirectSuspensionShortcutsAreBlocked(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			rec := s2.request(t, tokenCheckerA, tc.method, tc.path, tc.body, "")
-			if rec.Code < 400 || rec.Code >= 500 {
-				t.Fatalf("%s status = %d (%s), want 4xx rejection", tc.name, rec.Code, rec.Body.String())
-			}
-			if got := scalarString(t, s2.store, `SELECT state FROM type_registration WHERE reference = $1`, vat2.Reference); got != TypeRegistrationStateActive {
-				t.Fatalf("%s changed account state to %q", tc.name, got)
-			}
-			if got := scalarInt(t, s2.store, `SELECT count(*) FROM suspension_case`); got != 0 {
-				t.Fatalf("%s created %d suspension cases", tc.name, got)
-			}
-			if got := scalarString(t, s2.store,
-				`SELECT decision_state FROM type_registration_status_request WHERE reference = $1`,
-				req.Reference); got != TypeStatusRequestPending {
-				t.Fatalf("%s altered status request state to %q", tc.name, got)
-			}
-			if got := e3fSuspendedHistoryCount(t, s2, vat2.Reference); got != 0 {
-				t.Fatalf("%s recorded %d suspension history rows", tc.name, got)
-			}
+			e3fAssertShortcutBlocked(t, s2, vat2.Reference, req.Reference, tc.name, tc.method, tc.path, tc.body)
 		})
+	}
+}
+
+func e3fAssertShortcutBlocked(t *testing.T, s *testServer, vatRef, requestRef, name, method, path, body string) {
+	t.Helper()
+	rec := s.request(t, tokenCheckerA, method, path, body, "")
+	if rec.Code < 400 || rec.Code >= 500 {
+		t.Fatalf("%s status = %d (%s), want 4xx rejection", name, rec.Code, rec.Body.String())
+	}
+	if got := scalarString(t, s.store, `SELECT state FROM type_registration WHERE reference = $1`, vatRef); got != TypeRegistrationStateActive {
+		t.Fatalf("%s changed account state to %q", name, got)
+	}
+	if got := scalarInt(t, s.store, `SELECT count(*) FROM suspension_case`); got != 0 {
+		t.Fatalf("%s created %d suspension cases", name, got)
+	}
+	if got := scalarString(t, s.store,
+		`SELECT decision_state FROM type_registration_status_request WHERE reference = $1`,
+		requestRef); got != TypeStatusRequestPending {
+		t.Fatalf("%s altered status request state to %q", name, got)
+	}
+	if got := e3fSuspendedHistoryCount(t, s, vatRef); got != 0 {
+		t.Fatalf("%s recorded %d suspension history rows", name, got)
 	}
 }
 

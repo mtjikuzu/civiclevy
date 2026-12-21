@@ -17,13 +17,24 @@ func TestE10aCoverageApprovalAndAmendmentErrorBranches(t *testing.T) {
 	s := newTestServer(t)
 	app := approveBusiness(t, s, "000000911", "Nia", "Nolan", "500000.00", []any{})
 
+	e10aAssertClosedStoreLoadFails(t)
+	e10aAssertApprovalTableRenameErrors(t, s)
+	e10aAssertOperationTableRenameErrors(t, s, app)
+	e10aAssertMissingApplicationLoadsFail(t, s, app)
+}
+
+func e10aAssertClosedStoreLoadFails(t *testing.T) {
+	t.Helper()
 	// Direct DB helper error paths over closed store.
 	closed := newTestServer(t)
 	closed.store.Close()
 	if _, _, err := loadApplication(t.Context(), closed.store, "x", false); err == nil {
 		t.Fatal("loadApplication closed = nil")
 	}
+}
 
+func e10aAssertApprovalTableRenameErrors(t *testing.T, s *testServer) {
+	t.Helper()
 	// Approve flow failure branches via renamed tables and decision triggers.
 	for _, tc := range []struct {
 		table string
@@ -42,11 +53,15 @@ func TestE10aCoverageApprovalAndAmendmentErrorBranches(t *testing.T) {
 			t.Errorf("approve with %s renamed = %d, want error", tc.table, rec.Code)
 		}
 	}
+}
 
+func e10aAssertOperationTableRenameErrors(t *testing.T, s *testServer, app Application) {
+	t.Helper()
 	// Revise/Withdraw/Return failure branches on table renames.
 	for _, tc := range []struct {
-		table string
-		op    func() error
+		table   string
+		op      func() error
+		revised bool
 	}{
 		{"party_application", func() error {
 			ref := mustDraft(t, s).Reference
@@ -55,7 +70,7 @@ func TestE10aCoverageApprovalAndAmendmentErrorBranches(t *testing.T) {
 				ReviseRequest{Revision: ptrInt(1), Profile: json.RawMessage(mustJSON(t, validIndividual())), Reason: ptrString("fix")})
 			renameTable(t, s, "party_application_e10a_moved", "party_application")
 			return err
-		}},
+		}, true},
 		{"party_application_version", func() error {
 			ref := mustDraft(t, s).Reference
 			renameTable(t, s, "party_application_version", "party_application_version_e10a_moved")
@@ -63,15 +78,15 @@ func TestE10aCoverageApprovalAndAmendmentErrorBranches(t *testing.T) {
 				ReviseRequest{Revision: ptrInt(1), Profile: json.RawMessage(mustJSON(t, validIndividual())), Reason: ptrString("fix")})
 			renameTable(t, s, "party_application_version_e10a_moved", "party_application_version")
 			return err
-		}},
+		}, true},
 		{"taxpayer", func() error {
 			_, err := s.svc.EvaluateTaxChoices(t.Context(), authOwner(), "req-tax-taxpayer", app.Taxpayer.TIN,
 				EvaluateSelectionsRequest{})
 			return err
-		}},
+		}, false},
 	} {
 		var err error
-		if tc.table != "party_application" && tc.table != "party_application_version" {
+		if !tc.revised {
 			renameTable(t, s, tc.table, tc.table+"_e10a_moved")
 			err = tc.op()
 			renameTable(t, s, tc.table+"_e10a_moved", tc.table)
@@ -82,7 +97,10 @@ func TestE10aCoverageApprovalAndAmendmentErrorBranches(t *testing.T) {
 			t.Errorf("operation with %s renamed = nil, want error", tc.table)
 		}
 	}
+}
 
+func e10aAssertMissingApplicationLoadsFail(t *testing.T, s *testServer, app Application) {
+	t.Helper()
 	// Missing application paths loadForWrite/loadForChecker.
 	if err := s.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := s.svc.loadForWrite(ctx, tx, authOwner(), "missing-ref"); err == nil {
