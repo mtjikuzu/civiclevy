@@ -118,10 +118,7 @@ func (s *Service) queueAcceptanceCertificate(ctx context.Context, tx pgx.Tx,
 	}
 	req := outbound.CertificateReplacementRequest(amendment, c.Party, c.Taxpayer,
 		decision.CertificateFields, now)
-	if _, err := outbound.EnqueueTx(ctx, tx, req); err != nil {
-		return err
-	}
-	return nil
+	return enqueueFollowUp(ctx, tx, req)
 }
 
 func transferAddressChanged(c TransferCase) bool {

@@ -33,11 +33,12 @@ func (f ReadinessFunc) Ready(ctx context.Context) error {
 
 // Server handles HTTP requests.
 type Server struct {
-	clock  clock.Clock
-	ready  ReadinessChecker
-	logger *slog.Logger
-	routes []route
-	root   http.Handler
+	clock      clock.Clock
+	ready      ReadinessChecker
+	logger     *slog.Logger
+	routes     []route
+	root       http.Handler
+	statusList http.Handler
 }
 
 // route is an additional business route mounted behind authentication.
@@ -48,6 +49,11 @@ type route struct {
 
 // Option configures a Server during assembly.
 type Option func(*Server)
+
+// WithStatusList exposes the signed public credential revocation list.
+func WithStatusList(handler http.Handler) Option {
+	return func(s *Server) { s.statusList = handler }
+}
 
 // WithRoute mounts handler at pattern on the authenticated business mux.
 func WithRoute(pattern string, handler http.Handler) Option {
@@ -65,7 +71,7 @@ const (
 // service.
 const requestIDHeader = "X-Request-Id"
 
-// New builds the HTTP handler. Public health and readiness routes stay
+// New builds the HTTP handler. Public probes and the signed status list stay
 // unauthenticated; every other route resolves a principal through resolver
 // and carries a request id in its context and logs.
 func New(c clock.Clock, ready ReadinessChecker, logger *slog.Logger, resolver auth.Resolver, opts ...Option) *Server {
@@ -90,6 +96,9 @@ func New(c clock.Clock, ready ReadinessChecker, logger *slog.Logger, resolver au
 	root := http.NewServeMux()
 	root.HandleFunc("/healthz", s.handleHealthz)
 	root.HandleFunc("/readyz", s.handleReadyz)
+	if s.statusList != nil {
+		root.Handle("/credentials/status", s.statusList)
+	}
 	root.Handle("/", protected)
 
 	s.root = recoverer(logger)(root)
