@@ -71,7 +71,11 @@ func assertSchemaVersion(t *testing.T, st *store.Store, want int64) {
 
 func assertCurrentMigrationSchema(t *testing.T, st *store.Store) {
 	t.Helper()
-	assertSchemaVersion(t, st, 80)
+	assertSchemaVersion(t, st, 82)
+	assertSchemaCondition(t, st, `SELECT count(*) = 2 FROM information_schema.columns
+ WHERE table_schema = 'public' AND table_name = 'legal_referral'
+ AND column_name IN ('attachment_digests', 'withdrawal_reason')`,
+		"legal dossier columns missing after applying migration 82")
 	assertSchemaCondition(t, st, `SELECT to_regclass('migration_batch') IS NOT NULL
 		AND to_regclass('migration_cluster') IS NOT NULL
 		AND to_regclass('migration_row') IS NOT NULL`,
