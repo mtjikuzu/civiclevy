@@ -152,7 +152,7 @@ func diffProfileValues(base, proposed party.Profile) ([]fieldDifference, error) 
 }
 
 func flattenProfile(profile party.Profile) (map[string]json.RawMessage, error) {
-	data, err := json.Marshal(profile)
+	data, err := profile.StoredJSON()
 	if err != nil {
 		return nil, fmt.Errorf("encode profile for change capture: %w", err)
 	}

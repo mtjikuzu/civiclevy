@@ -177,7 +177,7 @@ func addContributor(ctx context.Context, db store.DBTX, application, principal s
 }
 
 func insertApplicationVersion(ctx context.Context, db store.DBTX, reference string, revision int, profile party.Profile, at time.Time) error {
-	encoded, err := json.Marshal(profile)
+	encoded, err := profile.StoredJSON()
 	if err != nil {
 		return fmt.Errorf("encode application profile: %w", err)
 	}
@@ -424,7 +424,7 @@ func insertParty(ctx context.Context, db store.DBTX, p partyRecord) error {
 }
 
 func insertPartyProfile(ctx context.Context, db store.DBTX, partyRef string, revision int, profile party.Profile, at time.Time) error {
-	encoded, err := json.Marshal(profile)
+	encoded, err := profile.StoredJSON()
 	if err != nil {
 		return fmt.Errorf("encode party profile: %w", err)
 	}

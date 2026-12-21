@@ -17,6 +17,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/external"
+	"github.com/mtjikuzu/civiclevy/internal/protected"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
@@ -87,16 +88,17 @@ type reviseRequest struct {
 
 // Service orchestrates party draft use cases inside store transactions.
 type Service struct {
-	directory external.LocalGLEIF
-	store     *store.Store
-	pack      *countrypack.Pack
-	audit     *audit.Writer
-	clock     clock.Clock
+	directory    external.LocalGLEIF
+	ownershipKey protected.Key
+	store        *store.Store
+	pack         *countrypack.Pack
+	audit        *audit.Writer
+	clock        clock.Clock
 }
 
 // NewService builds a party service.
 func NewService(st *store.Store, pack *countrypack.Pack, writer *audit.Writer, c clock.Clock) *Service {
-	return &Service{store: st, pack: pack, audit: writer, clock: c}
+	return &Service{ownershipKey: protected.ProfileKey(nil), store: st, pack: pack, audit: writer, clock: c}
 }
 
 // SetDirectory configures the optional local directory before serving requests.
@@ -353,7 +355,7 @@ func (s *Service) createDraft(ctx context.Context, actor auth.Principal, request
 			return s.recordActionFailed(ctx, tx, actor, refusalOffice(actor), requestID,
 				targetKindNewDraft, refusalReason(outcomeErr))
 		}
-		if err := s.saveDraft(ctx, tx, actor, requestID, draft); err != nil {
+		if err := s.saveDraft(ctx, tx, actor, requestID, &draft); err != nil {
 			return err
 		}
 		return s.refreshEntity(ctx, tx, draft, req.RefreshGLEIF)
@@ -390,7 +392,7 @@ func (s *Service) CreateImportedPartialTx(ctx context.Context, tx pgx.Tx, input 
 		PackVersion: s.pack.Edition, Profile: input.Profile, Selections: []countrypack.TaxChoice{},
 		CreatedAt: input.Now, UpdatedAt: input.Now,
 	}
-	if err := s.saveDraft(ctx, tx, input.Actor, input.RequestID, draft); err != nil {
+	if err := s.saveDraft(ctx, tx, input.Actor, input.RequestID, &draft); err != nil {
 		return Draft{}, err
 	}
 	return draft, nil
@@ -438,7 +440,8 @@ func (s *Service) CreateConversionTx(ctx context.Context, tx pgx.Tx, actor auth.
 	draft.SubjectParty = target.Reference
 	draft.PriorPartyRevision = target.Revision
 	draft.Office = target.Office
-	return draft, s.saveDraft(ctx, tx, actor, requestID, draft)
+	err = s.saveDraft(ctx, tx, actor, requestID, &draft)
+	return draft, err
 }
 
 // CreateLightTx stages a light draft within the caller's submission transaction.
@@ -448,11 +451,15 @@ func (s *Service) CreateLightTx(ctx context.Context, tx pgx.Tx, actor auth.Princ
 	if err != nil {
 		return Draft{}, err
 	}
-	return draft, s.saveDraft(ctx, tx, actor, requestID, draft)
+	err = s.saveDraft(ctx, tx, actor, requestID, &draft)
+	return draft, err
 }
 
-func (s *Service) saveDraft(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, draft Draft) error {
-	if err := insertDraft(ctx, tx, draft); err != nil {
+func (s *Service) saveDraft(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, draft *Draft) error {
+	if err := draft.Profile.ProtectOwnership(s.ownershipKey, draft.Profile.OwnershipCipher); err != nil {
+		return err
+	}
+	if err := insertDraft(ctx, tx, *draft); err != nil {
 		return err
 	}
 	if err := addContributor(ctx, tx, draft.Reference, string(actor.ID)); err != nil {
@@ -500,6 +507,7 @@ func (s *Service) prepareAmendmentDraft(ctx context.Context, tx pgx.Tx, actor au
 	if !found {
 		return fmt.Errorf("party profile missing for %s revision %d", target.Reference, target.Revision)
 	}
+	draft.Profile.OwnershipCipher = base.OwnershipCipher
 	if issues := s.amendmentIssues(base, draft.Profile); len(issues) > 0 {
 		return &ValidationError{Issues: issues}
 	}
@@ -721,6 +729,9 @@ func (s *Service) reviseLoaded(ctx context.Context, tx pgx.Tx, actor auth.Princi
 		if err := s.checkAmendmentRevision(ctx, tx, w.draft, profile, w.today); err != nil {
 			return Draft{}, err
 		}
+	}
+	if err := profile.ProtectOwnership(s.ownershipKey, w.draft.Profile.OwnershipCipher); err != nil {
+		return Draft{}, err
 	}
 	w.profile = profile
 	w.selections = selections

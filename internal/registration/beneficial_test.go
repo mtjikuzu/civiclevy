@@ -29,6 +29,10 @@ func e7dApproveCompany(t *testing.T, s *testServer, number, name string, relatio
 
 func e7dDeclare(t *testing.T, s *testServer, tin string, declarations []any) {
 	t.Helper()
+	for _, d := range declarations {
+		d.(map[string]any)["identifier_absence_reason"] = "Not issued"
+	}
+	declarations = append(declarations, map[string]any{"role": "senior_managing_official", "full_name": "Example Manager", "identifier": "M01"}, map[string]any{"role": "public_officer", "full_name": "Example Officer", "identifier": "P01"})
 	body := mustJSON(t, map[string]any{"entity_kind": "entity", "declarations": declarations})
 	submitted := s.request(t, tokenMakerA, http.MethodPost,
 		"/api/v1/taxpayers/"+tin+"/ownership-declarations", body, "")

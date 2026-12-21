@@ -487,9 +487,13 @@ func validIndividualProfile() map[string]any {
 
 func validOrganisationProfile() map[string]any {
 	return map[string]any{
-		"registered_name":       "Example Holdings Ltd",
-		"trading_name":          "Exco",
-		"legal_form":            "company",
+		"registered_name": "Example Holdings Ltd",
+		"trading_name":    "Exco",
+		"legal_form":      "company",
+		"ownership": []map[string]any{
+			{"role": "senior_managing_official", "full_name": "Example Manager", "identifier": "M01"},
+			{"role": "public_officer", "full_name": "Example Officer", "identifier": "P01"},
+		},
 		"incorporation_country": "HOME",
 		"company_number":        "00001234",
 		"incorporation_date":    "2020-01-01",

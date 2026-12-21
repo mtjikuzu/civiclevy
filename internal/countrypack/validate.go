@@ -50,6 +50,7 @@ func (p *Pack) validate(now time.Time) error {
 		p.checkCatalogues,
 		p.checkCrossReferences,
 		p.checkLegalFormRules,
+		p.checkOwnershipRules,
 		p.checkSubtypes,
 		p.checkAccreditations,
 		p.checkFormats,
@@ -970,6 +971,9 @@ func (p *Pack) checkProfileChangeTiers() error {
 			return invalid("profileChangeTiers", "duplicate field path")
 		}
 		seen[entry.path] = true
+	}
+	if p.ChangeTierForField("/profile/ownership") != ChangeTierHigh || p.ChangeTierForField("/profile/directors") != ChangeTierMedium {
+		return invalid("profileChangeTiers", "invalid ownership or director tier")
 	}
 	return nil
 }
