@@ -115,8 +115,10 @@ func (s *Service) blockDeregistrationClosure(ctx context.Context, tx pgx.Tx,
 		purposeTaxpayerStatus, channelStaff, requestID); err != nil {
 		return err
 	}
-	if err := s.recordTaxpayerStatusDecision(ctx, tx, d.taxpayer.Reference, dec.revision,
-		DecisionClosureBlocked, actor.ID, d.partyInfo.Office, blockedReason, now); err != nil {
+	if err := s.recordTaxpayerStatusDecision(ctx, tx, taxpayerStatusDecisionRecord{
+		target: d.taxpayer.Reference, revision: dec.revision, action: DecisionClosureBlocked,
+		actor: actor.ID, office: d.partyInfo.Office, reason: blockedReason, now: now,
+	}); err != nil {
 		return err
 	}
 	return refuse(d.partyInfo.Reference, d.partyInfo.Office,

@@ -370,8 +370,10 @@ func (s *Service) loadWithdrawableParentStatus(ctx context.Context, tx pgx.Tx, t
 
 func (s *Service) cancelPendingParentStatusRequest(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string,
 	data parentActionContext, statusReq *TaxpayerStatusRequest, reason string, now time.Time) error {
-	updated, err := updateTaxpayerStatusRequestDecision(ctx, tx, statusReq.Reference,
-		TypeStatusRequestCancelled, string(actor.ID), reason, "", now)
+	updated, err := updateTaxpayerStatusRequestDecision(ctx, tx, taxpayerStatusDecisionUpdate{
+		reference: statusReq.Reference, decisionState: TypeStatusRequestCancelled,
+		decidedBy: string(actor.ID), reason: reason, now: now,
+	})
 	if err != nil {
 		return err
 	}
@@ -383,8 +385,10 @@ func (s *Service) cancelPendingParentStatusRequest(ctx context.Context, tx pgx.T
 		reason, purposeTaxpayerStatus, channelStaff, requestID); err != nil {
 		return err
 	}
-	if err := s.recordTaxpayerStatusDecision(ctx, tx, data.taxpayer.Reference, data.revision,
-		DecisionStatusCancelled, actor.ID, data.partyInfo.Office, reason, now); err != nil {
+	if err := s.recordTaxpayerStatusDecision(ctx, tx, taxpayerStatusDecisionRecord{
+		target: data.taxpayer.Reference, revision: data.revision, action: DecisionStatusCancelled,
+		actor: actor.ID, office: data.partyInfo.Office, reason: reason, now: now,
+	}); err != nil {
 		return err
 	}
 	if err := s.queueDeregistrationRestoreTx(ctx, tx, *statusReq, reason, now); err != nil {

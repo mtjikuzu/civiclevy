@@ -443,8 +443,10 @@ func (s *Service) transitionDormancy(ctx context.Context, tx pgx.Tx, actor auth.
 		dormancyReason, purposeTaxpayerStatus, channelService, requestID); err != nil {
 		return dormancyDecision{}, err
 	}
-	if err := s.recordTaxpayerStatusDecision(ctx, tx, candidate.Taxpayer, revision,
-		DecisionDormant, actor.ID, office, dormancyReason, now); err != nil {
+	if err := s.recordTaxpayerStatusDecision(ctx, tx, taxpayerStatusDecisionRecord{
+		target: candidate.Taxpayer, revision: revision, action: DecisionDormant,
+		actor: actor.ID, office: office, reason: dormancyReason, now: now,
+	}); err != nil {
 		return dormancyDecision{}, err
 	}
 	return dormancyDecision{

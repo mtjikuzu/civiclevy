@@ -30,6 +30,74 @@ type parentActionContext struct {
 	revision  int
 }
 
+type taxpayerStatusDecisionUpdate struct {
+	reference     string
+	decisionState string
+	decidedBy     string
+	reason        string
+	effectiveDate string
+	now           time.Time
+}
+
+type taxpayerStatusDecisionRecord struct {
+	target   string
+	revision int
+	action   string
+	actor    domain.PrincipalID
+	office   string
+	reason   string
+	now      time.Time
+}
+
+type taxpayerStatusProposalInput struct {
+	actor     auth.Principal
+	requestID string
+	tin       string
+	req       TypeStatusProposalRequest
+	now       time.Time
+	today     string
+}
+
+type parentProposalInsert struct {
+	data         parentActionContext
+	proposed     string
+	statusReq    TaxpayerStatusRequest
+	verification *groundVerificationPlan
+	actor        domain.PrincipalID
+	now          time.Time
+	today        string
+}
+
+type parentDecisionRun struct {
+	actor     auth.Principal
+	requestID string
+	dec       parentDecisionContext
+	reason    string
+	now       time.Time
+	today     string
+}
+
+type parentApprovedTransition struct {
+	actor     auth.Principal
+	requestID string
+	dec       parentDecisionContext
+	reason    string
+	event     Event
+	now       time.Time
+	today     string
+}
+
+type taxpayerStatusDecisionInput struct {
+	actor           auth.Principal
+	requestID       string
+	tin             string
+	statusReference string
+	req             TypeStatusDecisionRequest
+	approve         bool
+	now             time.Time
+	today           string
+}
+
 func taxpayerStatusRequestReference() string {
 	return "taxpayerstat-" + strings.ToLower(rand.Text())
 }
@@ -141,10 +209,10 @@ func loadLatestApprovedTaxpayerStatusRequest(ctx context.Context, db store.DBTX,
 	return r, true, nil
 }
 
-func updateTaxpayerStatusRequestDecision(ctx context.Context, db store.DBTX, reference, decisionState, decidedBy, reason, effectiveDate string, now time.Time) (bool, error) {
+func updateTaxpayerStatusRequestDecision(ctx context.Context, db store.DBTX, u taxpayerStatusDecisionUpdate) (bool, error) {
 	var effective any
-	if effectiveDate != "" {
-		parsed, err := parseDay(effectiveDate)
+	if u.effectiveDate != "" {
+		parsed, err := parseDay(u.effectiveDate)
 		if err != nil {
 			return false, err
 		}
@@ -155,7 +223,7 @@ func updateTaxpayerStatusRequestDecision(ctx context.Context, db store.DBTX, ref
 		 SET decision_state = $2, decided_by = $3, decided_at = $4,
 		     decision_reason = $5, effective_date = $6, updated_at = $4
 		 WHERE reference = $1 AND decision_state = 'pending'`,
-		reference, decisionState, decidedBy, now, reason, effective,
+		u.reference, u.decisionState, u.decidedBy, u.now, u.reason, effective,
 	)
 	if err != nil {
 		return false, fmt.Errorf("decide taxpayer status request: %w", err)
@@ -204,12 +272,12 @@ func updateTaxpayerStatusRow(ctx context.Context, db store.DBTX, reference, from
 	return tag.RowsAffected() == 1, nil
 }
 
-func insertTaxpayerStatusDecision(ctx context.Context, db store.DBTX, target string, revision int, action, actor, office, reason string, now time.Time, packVersion string) error {
+func insertTaxpayerStatusDecision(ctx context.Context, db store.DBTX, d Decision) error {
 	_, err := db.Exec(ctx,
 		`INSERT INTO taxpayer_status_decision
 		 (target, target_revision, action, actor, office, reason, recorded_at, pack_version)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		target, revision, action, actor, office, reason, now, packVersion,
+		d.Target, d.Revision, d.Action, d.Actor, d.Office, d.Reason, d.RecordedAt, d.PackVersion,
 	)
 	if err != nil {
 		return fmt.Errorf("insert taxpayer status decision: %w", err)
@@ -217,10 +285,12 @@ func insertTaxpayerStatusDecision(ctx context.Context, db store.DBTX, target str
 	return nil
 }
 
-func (s *Service) recordTaxpayerStatusDecision(ctx context.Context, tx pgx.Tx, target string, revision int,
-	action string, actor domain.PrincipalID, office, reason string, now time.Time) error {
-	return insertTaxpayerStatusDecision(ctx, tx, target, revision, action, string(actor),
-		officeOr(office, fallbackOffice), reason, now, s.pack.Edition)
+func (s *Service) recordTaxpayerStatusDecision(ctx context.Context, tx pgx.Tx, d taxpayerStatusDecisionRecord) error {
+	return insertTaxpayerStatusDecision(ctx, tx, Decision{
+		Target: d.target, Revision: d.revision, Action: d.action, Actor: string(d.actor),
+		Office: officeOr(d.office, fallbackOffice), Reason: d.reason, RecordedAt: d.now,
+		PackVersion: s.pack.Edition,
+	})
 }
 
 func parseTaxpayerStatusProposal(req TypeStatusProposalRequest, state string, revision int, today string) (proposed, reason, supporting, eventDate string, err error) {
@@ -309,59 +379,62 @@ func (s *Service) checkProposalAvailability(ctx context.Context, tx pgx.Tx, acto
 	return nil
 }
 
-func (s *Service) proposeTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID, tin string,
-	req TypeStatusProposalRequest, now time.Time, today string) (TaxpayerStatusRequest, error) {
-	data, state, revision, err := s.loadLockedParentForProposal(ctx, tx, actor, tin)
+func (s *Service) proposeTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, in taxpayerStatusProposalInput) (TaxpayerStatusRequest, error) {
+	data, state, revision, err := s.loadLockedParentForProposal(ctx, tx, in.actor, in.tin)
 	if err != nil {
 		return TaxpayerStatusRequest{}, err
 	}
-	proposed, reason, supporting, eventDate, err := parseTaxpayerStatusProposal(req, state, revision, today)
+	proposed, reason, supporting, eventDate, err := parseTaxpayerStatusProposal(in.req, state, revision, in.today)
 	if err != nil {
 		return TaxpayerStatusRequest{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
 	}
 	if err := validateTerminalProposalForParty(ctx, tx, data.partyInfo, proposed, eventDate); err != nil {
 		return TaxpayerStatusRequest{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
 	}
-	if err := s.checkProposalAvailability(ctx, tx, actor, data, proposed); err != nil {
+	if err := s.checkProposalAvailability(ctx, tx, in.actor, data, proposed); err != nil {
 		return TaxpayerStatusRequest{}, err
 	}
 	statusReq := TaxpayerStatusRequest{
 		Reference: taxpayerStatusRequestReference(), Taxpayer: data.taxpayer.Reference,
 		TargetRevision: revision, PreviousState: state, ProposedState: proposed,
 		Reason: reason, SupportingReference: supporting, EventDate: eventDate,
-		Maker: string(actor.ID), DecisionState: TypeStatusRequestPending,
-		CreatedAt: now, UpdatedAt: now,
+		Maker: string(in.actor.ID), DecisionState: TypeStatusRequestPending,
+		CreatedAt: in.now, UpdatedAt: in.now,
 	}
-	verification, planErr := s.planProposedVerification(ctx, data, &statusReq, req.Verification,
-		actor.ID, now, today)
+	verification, planErr := s.planProposedVerification(ctx, data, &statusReq, in.req.Verification,
+		in.actor.ID, in.now, in.today)
 	if planErr != nil {
 		return TaxpayerStatusRequest{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, planErr)
 	}
-	if err := s.insertParentProposal(ctx, tx, data, proposed, statusReq, verification, actor.ID, now, today); err != nil {
+	if err := s.insertParentProposal(ctx, tx, parentProposalInsert{
+		data: data, proposed: proposed, statusReq: statusReq, verification: verification,
+		actor: in.actor.ID, now: in.now, today: in.today,
+	}); err != nil {
 		return TaxpayerStatusRequest{}, err
 	}
 	if err := s.writeHistory(ctx, tx, data.taxpayer.Reference, revision, ActionTaxpayerStatusProposed,
-		actor.ID, data.partyInfo.Office, state, state, []string{}, reason,
-		purposeTaxpayerStatus, channelStaff, requestID); err != nil {
+		in.actor.ID, data.partyInfo.Office, state, state, []string{}, reason,
+		purposeTaxpayerStatus, channelStaff, in.requestID); err != nil {
 		return TaxpayerStatusRequest{}, err
 	}
-	if err := s.recordTaxpayerStatusDecision(ctx, tx, data.taxpayer.Reference, revision,
-		DecisionStatusProposed, actor.ID, data.partyInfo.Office, reason, now); err != nil {
+	if err := s.recordTaxpayerStatusDecision(ctx, tx, taxpayerStatusDecisionRecord{
+		target: data.taxpayer.Reference, revision: revision, action: DecisionStatusProposed,
+		actor: in.actor.ID, office: data.partyInfo.Office, reason: reason, now: in.now,
+	}); err != nil {
 		return TaxpayerStatusRequest{}, err
 	}
-	if err := s.queueDeregistrationFinalPeriodTx(ctx, tx, statusReq, now); err != nil {
+	if err := s.queueDeregistrationFinalPeriodTx(ctx, tx, statusReq, in.now); err != nil {
 		return TaxpayerStatusRequest{}, err
 	}
-	if err := s.evaluateProposedDeregistrationClearanceTx(ctx, tx, actor, requestID, statusReq, now); err != nil {
+	if err := s.evaluateProposedDeregistrationClearanceTx(ctx, tx, in.actor, in.requestID, statusReq, in.now); err != nil {
 		return TaxpayerStatusRequest{}, err
 	}
 	return statusReq, nil
 }
 
-func (s *Service) insertParentProposal(ctx context.Context, tx pgx.Tx, data parentActionContext,
-	proposed string, statusReq TaxpayerStatusRequest, verification *groundVerificationPlan,
-	actor domain.PrincipalID, now time.Time, today string) error {
-	if err := s.reserveParentClosure(ctx, tx, data, proposed, statusReq.Reference, now); err != nil {
+func (s *Service) insertParentProposal(ctx context.Context, tx pgx.Tx, in parentProposalInsert) error {
+	data, proposed, statusReq, verification := in.data, in.proposed, in.statusReq, in.verification
+	if err := s.reserveParentClosure(ctx, tx, data, proposed, statusReq.Reference, in.now); err != nil {
 		return err
 	}
 	if err := insertTaxpayerStatusRequest(ctx, tx, statusReq); err != nil {
@@ -374,7 +447,7 @@ func (s *Service) insertParentProposal(ctx context.Context, tx pgx.Tx, data pare
 	if verification == nil {
 		return nil
 	}
-	eval := groundContext{Data: data, StatusReq: statusReq, Actor: actor, Now: now, Today: today}
+	eval := groundContext{Data: data, StatusReq: statusReq, Actor: in.actor, Now: in.now, Today: in.today}
 	_, err := s.persistGroundPlan(ctx, tx, eval, *verification, nil)
 	return err
 }
@@ -464,7 +537,9 @@ func (s *Service) ProposeTaxpayerStatus(ctx context.Context, actor auth.Principa
 	var out TaxpayerStatusRequest
 	var outcomeErr error
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		statusReq, err := s.proposeTaxpayerStatusCore(ctx, tx, actor, requestID, tin, req, now, today)
+		statusReq, err := s.proposeTaxpayerStatusCore(ctx, tx, taxpayerStatusProposalInput{
+			actor: actor, requestID: requestID, tin: tin, req: req, now: now, today: today,
+		})
 		if err == nil {
 			out = statusReq
 			return nil
@@ -657,11 +732,13 @@ func parseParentStatusDecision(req TypeStatusDecisionRequest, revision int, data
 	return reason, nil
 }
 
-func (s *Service) rejectTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string,
-	dec parentDecisionContext, reason string, now time.Time, today string) (TaxpayerStatusView, error) {
+func (s *Service) rejectTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, in parentDecisionRun) (TaxpayerStatusView, error) {
+	actor, requestID, dec, reason, now, today := in.actor, in.requestID, in.dec, in.reason, in.now, in.today
 	d := dec.data
-	updated, err := updateTaxpayerStatusRequestDecision(ctx, tx, dec.statusReq.Reference,
-		TypeStatusRequestRejected, string(actor.ID), reason, "", now)
+	updated, err := updateTaxpayerStatusRequestDecision(ctx, tx, taxpayerStatusDecisionUpdate{
+		reference: dec.statusReq.Reference, decisionState: TypeStatusRequestRejected,
+		decidedBy: string(actor.ID), reason: reason, now: now,
+	})
 	if err != nil {
 		return TaxpayerStatusView{}, err
 	}
@@ -673,8 +750,10 @@ func (s *Service) rejectTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, actor
 		purposeTaxpayerStatus, channelStaff, requestID); err != nil {
 		return TaxpayerStatusView{}, err
 	}
-	if err := s.recordTaxpayerStatusDecision(ctx, tx, d.taxpayer.Reference, dec.revision,
-		DecisionStatusRejected, actor.ID, d.partyInfo.Office, reason, now); err != nil {
+	if err := s.recordTaxpayerStatusDecision(ctx, tx, taxpayerStatusDecisionRecord{
+		target: d.taxpayer.Reference, revision: dec.revision, action: DecisionStatusRejected,
+		actor: actor.ID, office: d.partyInfo.Office, reason: reason, now: now,
+	}); err != nil {
 		return TaxpayerStatusView{}, err
 	}
 	if err := s.queueDeregistrationRestoreTx(ctx, tx, dec.statusReq, reason, now); err != nil {
@@ -723,8 +802,10 @@ func (s *Service) checkParentApprovalGuards(ctx context.Context, tx pgx.Tx, acto
 			[]string{}, blockedReason, purposeTaxpayerStatus, channelStaff, requestID); err != nil {
 			return err
 		}
-		if err := s.recordTaxpayerStatusDecision(ctx, tx, d.taxpayer.Reference, dec.revision,
-			DecisionClosureBlocked, actor.ID, d.partyInfo.Office, blockedReason, now); err != nil {
+		if err := s.recordTaxpayerStatusDecision(ctx, tx, taxpayerStatusDecisionRecord{
+			target: d.taxpayer.Reference, revision: dec.revision, action: DecisionClosureBlocked,
+			actor: actor.ID, office: d.partyInfo.Office, reason: blockedReason, now: now,
+		}); err != nil {
 			return err
 		}
 		return refuse(d.partyInfo.Reference, d.partyInfo.Office, domain.NewError(domain.CodeConflict, blockedReason))
@@ -776,8 +857,8 @@ func (s *Service) applyTerminalClosureEffects(ctx context.Context, tx pgx.Tx, ac
 		d.partyInfo.Office, archiveReason, requestID)
 }
 
-func (s *Service) approveTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string,
-	dec parentDecisionContext, reason string, now time.Time, today string) (TaxpayerStatusView, error) {
+func (s *Service) approveTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, in parentDecisionRun) (TaxpayerStatusView, error) {
+	actor, requestID, dec, reason, now, today := in.actor, in.requestID, in.dec, in.reason, in.now, in.today
 	d := dec.data
 	event, ok := TaxpayerStatusTransition(dec.state, dec.statusReq.ProposedState)
 	if !ok {
@@ -789,10 +870,12 @@ func (s *Service) approveTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, acto
 	if err := s.queueDeregistrationFinalPeriodTx(ctx, tx, dec.statusReq, now); err != nil {
 		return TaxpayerStatusView{}, err
 	}
-	if err := s.applyApprovedStatusTransition(ctx, tx, actor, requestID, dec, reason, event, now, today); err != nil {
+	if err := s.applyApprovedStatusTransition(ctx, tx, parentApprovedTransition{
+		actor: actor, requestID: requestID, dec: dec, reason: reason, event: event, now: now, today: today,
+	}); err != nil {
 		return TaxpayerStatusView{}, err
 	}
-	if err := s.recordApprovalSideEffects(ctx, tx, actor, requestID, dec, reason, now, today); err != nil {
+	if err := s.recordApprovalSideEffects(ctx, tx, in); err != nil {
 		return TaxpayerStatusView{}, err
 	}
 	if err := releaseReservationByHolder(ctx, tx, dec.statusReq.Reference); err != nil {
@@ -806,12 +889,13 @@ func (s *Service) approveTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, acto
 	return s.taxpayerStatusViewCore(ctx, tx, d, today, &decided)
 }
 
-func (s *Service) applyApprovedStatusTransition(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID string, dec parentDecisionContext, reason string, event Event,
-	now time.Time, today string,
-) error {
-	decisionUpdated, err := updateTaxpayerStatusRequestDecision(ctx, tx, dec.statusReq.Reference,
-		TypeStatusRequestApproved, string(actor.ID), reason, today, now)
+func (s *Service) applyApprovedStatusTransition(ctx context.Context, tx pgx.Tx, in parentApprovedTransition) error {
+	actor, requestID, dec, reason, event, now, today :=
+		in.actor, in.requestID, in.dec, in.reason, in.event, in.now, in.today
+	decisionUpdated, err := updateTaxpayerStatusRequestDecision(ctx, tx, taxpayerStatusDecisionUpdate{
+		reference: dec.statusReq.Reference, decisionState: TypeStatusRequestApproved,
+		decidedBy: string(actor.ID), reason: reason, effectiveDate: today, now: now,
+	})
 	if err != nil {
 		return err
 	}
@@ -833,12 +917,14 @@ func (s *Service) applyApprovedStatusTransition(ctx context.Context, tx pgx.Tx, 
 		reason, purposeTaxpayerStatus, channelStaff, requestID, historyMetadata)
 }
 
-func (s *Service) recordApprovalSideEffects(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID string, dec parentDecisionContext, reason string, now time.Time, today string,
-) error {
+func (s *Service) recordApprovalSideEffects(ctx context.Context, tx pgx.Tx, in parentDecisionRun) error {
+	actor, requestID, dec, reason, now, today := in.actor, in.requestID, in.dec, in.reason, in.now, in.today
 	d := dec.data
-	if err := s.recordTaxpayerStatusDecision(ctx, tx, d.taxpayer.Reference, dec.revision,
-		parentStatusDecisionAction(dec.statusReq.ProposedState), actor.ID, d.partyInfo.Office, reason, now); err != nil {
+	if err := s.recordTaxpayerStatusDecision(ctx, tx, taxpayerStatusDecisionRecord{
+		target: d.taxpayer.Reference, revision: dec.revision,
+		action: parentStatusDecisionAction(dec.statusReq.ProposedState), actor: actor.ID,
+		office: d.partyInfo.Office, reason: reason, now: now,
+	}); err != nil {
 		return err
 	}
 	if dec.statusReq.ProposedState == TaxpayerStatusActive {
@@ -853,9 +939,9 @@ func (s *Service) recordApprovalSideEffects(ctx context.Context, tx pgx.Tx, acto
 	return s.applyTerminalClosureEffects(ctx, tx, actor, requestID, dec, now, today)
 }
 
-func (s *Service) decideTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID,
-	tin, statusReference string, req TypeStatusDecisionRequest, approve bool, now time.Time, today string) (TaxpayerStatusView, error) {
-	dec, err := s.loadParentDecisionContext(ctx, tx, actor, tin, statusReference)
+func (s *Service) decideTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, in taxpayerStatusDecisionInput) (TaxpayerStatusView, error) {
+	actor, requestID, req, approve, now, today := in.actor, in.requestID, in.req, in.approve, in.now, in.today
+	dec, err := s.loadParentDecisionContext(ctx, tx, actor, in.tin, in.statusReference)
 	if err != nil {
 		return TaxpayerStatusView{}, err
 	}
@@ -872,13 +958,16 @@ func (s *Service) decideTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, actor
 	if dec.statusReq.DecisionState != TypeStatusRequestPending {
 		return TaxpayerStatusView{}, refuse(dec.data.partyInfo.Reference, dec.data.partyInfo.Office, ErrStateConflict)
 	}
+	run := parentDecisionRun{
+		actor: actor, requestID: requestID, dec: dec, reason: reason, now: now, today: today,
+	}
 	if !approve {
-		return s.rejectTaxpayerStatusCore(ctx, tx, actor, requestID, dec, reason, now, today)
+		return s.rejectTaxpayerStatusCore(ctx, tx, run)
 	}
 	if dec.statusReq.TargetRevision != dec.revision || dec.statusReq.PreviousState != dec.state {
 		return TaxpayerStatusView{}, refuse(dec.data.partyInfo.Reference, dec.data.partyInfo.Office, ErrStateConflict)
 	}
-	return s.approveTaxpayerStatusCore(ctx, tx, actor, requestID, dec, reason, now, today)
+	return s.approveTaxpayerStatusCore(ctx, tx, run)
 }
 
 // ApproveTaxpayerStatus applies a pending parent status proposal after an
@@ -889,7 +978,10 @@ func (s *Service) ApproveTaxpayerStatus(ctx context.Context, actor auth.Principa
 	now := s.clock.Now().UTC()
 	today := now.Format(isoDateLayout)
 	return s.executeTaxpayerStatusDecision(ctx, actor, requestID, func(ctx context.Context, tx pgx.Tx) (TaxpayerStatusView, error) {
-		return s.decideTaxpayerStatusCore(ctx, tx, actor, requestID, tin, statusReference, req, true, now, today)
+		return s.decideTaxpayerStatusCore(ctx, tx, taxpayerStatusDecisionInput{
+			actor: actor, requestID: requestID, tin: tin, statusReference: statusReference,
+			req: req, approve: true, now: now, today: today,
+		})
 	})
 }
 
@@ -906,7 +998,10 @@ func (s *Service) RejectTaxpayerStatus(ctx context.Context, actor auth.Principal
 	now := s.clock.Now().UTC()
 	today := now.Format(isoDateLayout)
 	return s.executeTaxpayerStatusDecision(ctx, actor, requestID, func(ctx context.Context, tx pgx.Tx) (TaxpayerStatusView, error) {
-		return s.decideTaxpayerStatusCore(ctx, tx, actor, requestID, tin, statusReference, req, false, now, today)
+		return s.decideTaxpayerStatusCore(ctx, tx, taxpayerStatusDecisionInput{
+			actor: actor, requestID: requestID, tin: tin, statusReference: statusReference,
+			req: req, approve: false, now: now, today: today,
+		})
 	})
 }
 
