@@ -204,6 +204,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/registrations/{id}/legal-referrals` | `post_api_v1_registrations_id_legal_referrals` |
 | GET | `/api/v1/legal-referrals/review-queue` | `get_api_v1_legal_referrals_review_queue` |
 | POST | `/api/v1/legal-referrals/{reference}/opinion` | `post_api_v1_legal_referrals_reference_opinion` |
+| POST | `/api/v1/legal-referrals/{reference}/withdraw` | `post_api_v1_legal_referrals_reference_withdraw` |
 | POST | `/api/v1/registrations/{id}/selections/evaluate` | `post_api_v1_registrations_id_selections_evaluate` |
 | POST | `/api/v1/registrations/{id}/pass/convert` | `post_api_v1_registrations_id_pass_convert` |
 | POST | `/api/v1/registrations/{id}/pass/use` | `post_api_v1_registrations_id_pass_use` |

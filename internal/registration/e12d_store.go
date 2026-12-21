@@ -15,7 +15,7 @@ import (
 
 const legalReferralColumns = `reference, application, application_revision,
 	question, state, referred_by, office, answered_by, opinion,
-	evidence_references, answered_at, pack_version, created_at, updated_at`
+	evidence_references, answered_at, pack_version, created_at, updated_at, attachment_digests, withdrawal_reason`
 
 type legalRowScanner interface {
 	Scan(dest ...any) error
@@ -27,7 +27,7 @@ func scanLegalReferral(scanner legalRowScanner) (LegalReferral, error) {
 	if err := scanner.Scan(
 		&r.Reference, &r.Application, &r.ApplicationRevision, &r.Question,
 		&r.State, &r.ReferredBy, &r.Office, &r.AnsweredBy, &r.Opinion,
-		&r.EvidenceReferences, &answeredAt, &r.PackVersion, &r.CreatedAt, &r.UpdatedAt,
+		&r.EvidenceReferences, &answeredAt, &r.PackVersion, &r.CreatedAt, &r.UpdatedAt, &r.AttachmentDigests, &r.WithdrawalReason,
 	); err != nil {
 		return LegalReferral{}, err
 	}
@@ -134,13 +134,13 @@ func hasOpenLegalReferral(ctx context.Context, db store.DBTX, application string
 }
 
 func answerLegalReferral(ctx context.Context, db store.DBTX, reference, answeredBy, opinion string,
-	evidence []string, now time.Time) (bool, error) {
+	evidence []string, digests map[string]string, now time.Time) (bool, error) {
 	tag, err := db.Exec(ctx,
 		`UPDATE legal_referral
 		 SET state = 'answered', answered_by = $2, opinion = $3,
-		     evidence_references = $4, answered_at = $5, updated_at = $5
+		     evidence_references = $4, answered_at = $5, updated_at = $5, attachment_digests = $6
 		 WHERE reference = $1 AND state = 'open'`,
-		reference, answeredBy, opinion, evidence, now,
+		reference, answeredBy, opinion, evidence, now, digests,
 	)
 	if err != nil {
 		return false, fmt.Errorf("answer legal referral: %w", err)
@@ -355,7 +355,7 @@ func processingView(r processingRow, now time.Time) ProcessingClock {
 	}
 }
 
-func loadProcessingView(ctx context.Context, db store.DBTX, application string, now time.Time) (*ProcessingClock, error) {
+func loadProcessingView(ctx context.Context, db store.DBTX, application string, now time.Time, deadlineHours int) (*ProcessingClock, error) {
 	r, found, err := loadProcessingRow(ctx, db, application, false)
 	if err != nil {
 		return nil, err
@@ -364,9 +364,39 @@ func loadProcessingView(ctx context.Context, db store.DBTX, application string, 
 		return nil, nil
 	}
 	view := processingView(r, now)
+	view.DigitalVATRemainingSeconds = max(0, int64(deadlineHours)*3600-view.ActiveSeconds)
 	return &view, nil
 }
 
 func legalReferralReference() string {
 	return "legal-" + strings.ToLower(rand.Text())
+}
+
+func withdrawReferral(ctx context.Context, tx pgx.Tx, reference, reason string, now time.Time) error {
+	tag, err := tx.Exec(ctx, `UPDATE legal_referral SET state='withdrawn', withdrawal_reason=$2, updated_at=$3
+ WHERE reference=$1 AND state='open'`, reference, reason, now)
+	if err != nil {
+		return fmt.Errorf("withdraw referral: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return ErrStateConflict
+	}
+	return nil
+}
+
+func hasRevisionOpinion(ctx context.Context, tx pgx.Tx, app Application) (bool, error) {
+	var answered bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM legal_referral WHERE application=$1
+ AND application_revision=$2 AND state='answered')`, app.Reference, app.Revision).Scan(&answered)
+	return answered, err
+}
+
+func listDossierReferrals(ctx context.Context, tx pgx.Tx, party string) ([]LegalReferral, error) {
+	rows, err := tx.Query(ctx, `SELECT `+legalReferralColumns+` FROM legal_referral
+ WHERE application IN (SELECT reference FROM party_application WHERE party_ref=$1 AND state='completed')
+ ORDER BY created_at,reference`, party)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (LegalReferral, error) { return scanLegalReferral(row) })
 }

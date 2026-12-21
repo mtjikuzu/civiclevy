@@ -741,7 +741,7 @@ func (s *Service) hydrate(ctx context.Context, actor auth.Principal, app *Applic
 
 func (s *Service) hydrateLegalState(ctx context.Context, actor auth.Principal, app *Application) error {
 	now := s.clock.Now().UTC()
-	clockView, err := loadProcessingView(ctx, s.store, app.Reference, now)
+	clockView, err := loadProcessingView(ctx, s.store, app.Reference, now, s.pack.Processing.DigitalVatDeadlineHours)
 	if err != nil {
 		return err
 	}
@@ -1322,9 +1322,7 @@ func (s *Service) amendmentSubmissionGate(ctx context.Context, tx pgx.Tx, actor 
 	if err != nil {
 		return "", nil, err
 	}
-	if plan.registryHold {
-		holds = append(holds, holdRegistryInconclusive)
-	}
+	holds = s.amendmentReviewHolds(holds, plan)
 	if _, err := s.recordAmendmentTier(ctx, tx, app, plan, now); err != nil {
 		return "", nil, err
 	}
@@ -1544,7 +1542,7 @@ func (s *Service) resolveCore(ctx context.Context, tx pgx.Tx, in resolveInput) (
 	if err != nil {
 		return result{}, err
 	}
-	holds := holdList(open, confirmed, gate)
+	holds := preserveLegalHolds(app.Holds, holdList(open, confirmed, gate))
 	if err := s.applyHoldsAfterResolution(ctx, tx, &app, holds, actor.ID, requestID, now); err != nil {
 		return result{}, err
 	}
@@ -1993,6 +1991,9 @@ func (s *Service) authorizeTierTwoApproval(ctx context.Context, tx pgx.Tx, actor
 	app Application, req ApproveRequest) (bool, []string, error) {
 	route, found, err := loadApprovalTierRoute(ctx, tx, app)
 	if err != nil {
+		return false, nil, err
+	}
+	if err := s.checkLegalApproval(ctx, tx, app, route); err != nil {
 		return false, nil, err
 	}
 	tierTwoReview := found && route.Tier == countrypack.ChangeTierMedium &&
@@ -2578,6 +2579,9 @@ func (s *Service) completeAmendmentWithConfirmation(ctx context.Context, tx pgx.
 
 func (s *Service) finishAmendmentCommit(ctx context.Context, tx pgx.Tx, app Application,
 	shared *sharedBankCommit, taxpayer TaxpayerSummary, now time.Time, deliveries []string) (result, error) {
+	if err := stopProcessingClock(ctx, tx, app.Reference, now); err != nil {
+		return result{}, err
+	}
 	if err := s.applySharedBankCommit(ctx, tx, app, shared, now); err != nil {
 		return result{}, err
 	}
@@ -3319,7 +3323,8 @@ func (s *Service) lookupByTINTx(ctx context.Context, tx pgx.Tx, actor auth.Princ
 	if err != nil {
 		return ProfileView{}, nil, err
 	}
-	return view, nil, nil
+	view.LegalReferrals, err = s.dossierReferrals(ctx, tx, partyInfo.Reference)
+	return view, nil, err
 }
 
 // OwnProfile returns the profile bound to the signed-in owner.

@@ -72,7 +72,7 @@ func e12dAssertClosedStoreQueryErrors(t *testing.T, s *testServer) {
 	if _, err := hasOpenLegalReferral(ctx, s.store, "a"); err == nil {
 		t.Fatal("hasOpenLegalReferral on closed store = nil, want error")
 	}
-	if _, err := answerLegalReferral(ctx, s.store, "r", "a", "o", []string{"e"}, fixedInstant); err == nil {
+	if _, err := answerLegalReferral(ctx, s.store, "r", "a", "o", []string{"e"}, map[string]string{"PROOF12345": legalDigest}, fixedInstant); err == nil {
 		t.Fatal("answerLegalReferral on closed store = nil, want error")
 	}
 	if _, _, err := loadProcessingRow(ctx, s.store, "a", false); err == nil {
@@ -96,7 +96,7 @@ func e12dAssertClosedStoreQueryErrors(t *testing.T, s *testServer) {
 	if err := stopProcessingClock(ctx, s.store, "a", fixedInstant); err == nil {
 		t.Fatal("stopProcessingClock on closed store = nil, want error")
 	}
-	if _, err := loadProcessingView(ctx, s.store, "a", fixedInstant); err == nil {
+	if _, err := loadProcessingView(ctx, s.store, "a", fixedInstant, s.svc.pack.Processing.DigitalVatDeadlineHours); err == nil {
 		t.Fatal("loadProcessingView on closed store = nil, want error")
 	}
 }
@@ -144,7 +144,7 @@ func e12dAssertMissingProcessingRowsHandled(t *testing.T, s *testServer) {
 	if err := stopProcessingClock(ctx, s.store, "missing", fixedInstant); err != nil {
 		t.Fatalf("stopProcessingClock missing row = %v, want nil", err)
 	}
-	if view, err := loadProcessingView(ctx, s.store, "missing", fixedInstant); err != nil || view != nil {
+	if view, err := loadProcessingView(ctx, s.store, "missing", fixedInstant, s.svc.pack.Processing.DigitalVatDeadlineHours); err != nil || view != nil {
 		t.Fatalf("loadProcessingView missing = %v, %v want nil,nil", view, err)
 	}
 }
@@ -202,10 +202,10 @@ func e12dAssertLegalReferralEdgeRows(t *testing.T, s *testServer, reference stri
 		 VALUES ('legal-edge', $1, 1, 'q', 'open', 'sup', 'A', 'EXAMPLE-1', $2, $2)`, reference, fixedInstant); err != nil {
 		t.Fatalf("insert legal referral: %v", err)
 	}
-	if answered, err := answerLegalReferral(ctx, s.store, "legal-edge", "officer", "opinion", []string{"PROOF12345"}, fixedInstant); err != nil || !answered {
+	if answered, err := answerLegalReferral(ctx, s.store, "legal-edge", "officer", "opinion", []string{"PROOF12345"}, map[string]string{"PROOF12345": legalDigest}, fixedInstant); err != nil || !answered {
 		t.Fatalf("answerLegalReferral = %v, %v", answered, err)
 	}
-	if answered, err := answerLegalReferral(ctx, s.store, "legal-edge", "officer", "opinion", []string{"PROOF12345"}, fixedInstant); err != nil || answered {
+	if answered, err := answerLegalReferral(ctx, s.store, "legal-edge", "officer", "opinion", []string{"PROOF12345"}, map[string]string{"PROOF12345": legalDigest}, fixedInstant); err != nil || answered {
 		t.Fatalf("answerLegalReferral already answered = %v, %v want false,nil", answered, err)
 	}
 	// Duplicate insert translates unique violation to ErrStateConflict.
@@ -297,7 +297,7 @@ func TestE12dSubmissionAndApprovalClockErrors(t *testing.T) {
 	}
 	cleanupOutbox2 := failRelation(t, s, "e12d_fail_opinion_outbox", "domain_events_outbox", "INSERT")
 	assertStatus(t, s.request(t, tokenLegalOfficer, http.MethodPost, legalOpinionPath(referralRef),
-		mustJSON(t, map[string]any{"opinion": "written opinion", "evidence_references": []string{"PROOF12345"}}), ""), http.StatusInternalServerError)
+		mustJSON(t, map[string]any{"opinion": "written opinion", "attachment_digests": map[string]string{"PROOF12345": legalDigest}, "evidence_references": []string{"PROOF12345"}}), ""), http.StatusInternalServerError)
 	cleanupOutbox2()
 
 	// Hide the legal referral table to force the open-referral check error in submission.

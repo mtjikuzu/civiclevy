@@ -174,7 +174,7 @@ func TestE12dLegalQueueAndOpinionValidationAndRefusals(t *testing.T) {
 	}
 
 	assertStatus(t, s.request(t, tokenLegalOfficer, http.MethodPost, opinionPath,
-		mustJSON(t, map[string]any{"opinion": "valid opinion", "evidence_references": []string{"PROOF12345"}}), ""), http.StatusOK)
+		mustJSON(t, map[string]any{"opinion": "valid opinion", "attachment_digests": map[string]string{"PROOF12345": legalDigest}, "evidence_references": []string{"PROOF12345"}}), ""), http.StatusOK)
 	if _, err := s.svc.RecordLegalOpinion(t.Context(), legalOfficerA(), "req-answered", referral.Reference,
 		LegalOpinionRequest{Opinion: ptrString("again"), EvidenceReferences: []string{"PROOF12345"}}); !errors.Is(err, ErrStateConflict) {
 		t.Fatalf("answer answered referral = %v, want state conflict", err)
@@ -223,7 +223,7 @@ func TestE12dCase4DigitalVatBothRequestsPauseUntilAllArrive(t *testing.T) {
 		t.Fatalf("load referral: %v", err)
 	}
 	opinion := s.request(t, tokenLegalOfficer, http.MethodPost, legalOpinionPath(referralRef),
-		mustJSON(t, map[string]any{"revision": 2, "opinion": "Residency applies.", "evidence_references": []string{"PROOF12345"}}), "")
+		mustJSON(t, map[string]any{"revision": 2, "opinion": "Residency applies.", "attachment_digests": map[string]string{"PROOF12345": legalDigest}, "evidence_references": []string{"PROOF12345"}}), "")
 	assertStatus(t, opinion, http.StatusOK)
 	if got := scalarString(t, s.store,
 		`SELECT state FROM party_application WHERE reference = $1`, draft.Reference); got != StateSubmitted {

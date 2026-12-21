@@ -671,7 +671,7 @@ paths:
       operationId: post_api_v1_legal_referrals_reference_opinion
       tags: [Registration]
       summary: Record a legal officer written opinion
-      description: Stores the written opinion and attached evidence references on an open referral, notifies the referring supervisor, clears only the legal_advice hold and resumes the processing clock once all requested material has arrived. Supports Idempotency-Key.
+      description: Stores the written opinion, evidence references and their SHA-256 digests on an open referral, notifies the referring supervisor, clears only the legal_advice hold and resumes the processing clock once all requested material has arrived. Supports Idempotency-Key.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -696,6 +696,46 @@ paths:
               schema: { $ref: '#/components/schemas/LegalReferral' }
               examples:
                 example: { $ref: '#/components/examples/LegalReferralExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/legal-referrals/{reference}/withdraw:
+    parameters:
+      - $ref: '#/components/parameters/ReferencePath'
+    post:
+      operationId: post_api_v1_legal_referrals_reference_withdraw
+      tags: [Registration]
+      summary: Withdraw an open legal referral
+      description: Records the reason, clears the referral pause and preserves other holds and mandatory opinion requirements. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [supervisor]
+        ownership: staff_same_office_scoped
+        office: application_serving_office
+        separation_of_duties: false
+        requires_principal: true
+        description: Only the referring supervisor in the serving office can withdraw an open referral.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReasonRequest' }
+            examples:
+              example: { $ref: '#/components/examples/ReasonRequestExample' }
+      responses:
+        '200':
+          description: Application after withdrawal
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Application' }
+              examples:
+                example: { $ref: '#/components/examples/ApplicationExample' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -5647,10 +5687,11 @@ components:
         resolved_at: { type: string, format: date-time }
     ProcessingClock:
       type: object
-      required: [application, state, active_seconds, on_hold_seconds, active_hours, on_hold_hours, hold_reasons]
+      required: [application, state, active_seconds, digital_vat_remaining_seconds, on_hold_seconds, active_hours, on_hold_hours, hold_reasons]
       properties:
         application: { type: string }
         state: { type: string, enum: [active, paused, stopped] }
+        digital_vat_remaining_seconds: { type: integer, minimum: 0 }
         active_seconds: { type: integer }
         on_hold_seconds: { type: integer }
         active_hours: { type: number }
@@ -5664,11 +5705,16 @@ components:
         application: { type: string }
         application_revision: { type: integer }
         question: { type: string }
-        state: { type: string, enum: [open, answered] }
+        state: { type: string, enum: [open, answered, withdrawn] }
         referred_by: { type: string }
         office: { type: string }
         answered_by: { type: string }
         opinion: { type: string }
+        attachment_digests:
+          type: object
+          description: One lowercase SHA-256 digest keyed by each evidence reference.
+          additionalProperties: { type: string, pattern: '^[a-f0-9]{64}$' }
+        withdrawal_reason: { type: string }
         evidence_references: { type: array, items: { type: string } }
         answered_at: { type: string, format: date-time }
         pack_version: { type: string }
@@ -5685,10 +5731,14 @@ components:
         question: { type: string, maxLength: 1000 }
     LegalOpinionRequest:
       type: object
-      required: [opinion, evidence_references]
+      required: [opinion, evidence_references, attachment_digests]
       properties:
         revision: { type: integer, minimum: 1 }
         opinion: { type: string, maxLength: 4000 }
+        attachment_digests:
+          type: object
+          description: One lowercase SHA-256 digest keyed by each evidence reference.
+          additionalProperties: { type: string, pattern: '^[a-f0-9]{64}$' }
         evidence_references: { type: array, items: { type: string } }
     NameFieldScore:
       type: object
@@ -6076,6 +6126,7 @@ components:
       type: object
       required: [party, application, kind, display_name, office, pack_version, revision, profile, taxpayer]
       properties:
+        legal_referrals: { type: array, description: Staff lookup only. Includes completed applications and their final clocks., items: { $ref: '#/components/schemas/LegalReferral' } }
         party: { type: string }
         application: { type: string }
         kind: { type: string, enum: [individual, organisation] }
@@ -7354,6 +7405,7 @@ components:
         office: A
         answered_by: principal-legal-officer
         opinion: The trust meets the statutory residency test on the supplied facts.
+        attachment_digests: { PROOF12345: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa }
         evidence_references: [PROOF12345]
         answered_at: '2026-12-15T15:00:00Z'
         pack_version: EXAMPLE-1
@@ -7364,6 +7416,7 @@ components:
         processing_clock:
           application: draft-example1234
           state: active
+          digital_vat_remaining_seconds: 165600
           active_seconds: 7200
           on_hold_seconds: 10800
           active_hours: 2
@@ -7386,6 +7439,7 @@ components:
           processing_clock:
             application: draft-example1234
             state: paused
+            digital_vat_remaining_seconds: 165600
             active_seconds: 7200
             on_hold_seconds: 10800
             active_hours: 2
@@ -7399,6 +7453,7 @@ components:
       value:
         revision: 3
         opinion: The trust meets the statutory residency test on the supplied facts.
+        attachment_digests: { PROOF12345: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa }
         evidence_references: [PROOF12345]
     ReasonRequestExample:
       value:

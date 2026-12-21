@@ -555,7 +555,7 @@ func (s *Service) reconcileApplicationHolds(ctx context.Context, tx pgx.Tx, app 
 	if err != nil {
 		return err
 	}
-	holds := holdList(open, confirmed, gate)
+	holds := preserveLegalHolds(app.Holds, holdList(open, confirmed, gate))
 	if app.State == StateHeld {
 		return s.reconcileHeldApplication(ctx, tx, app, holds, rc)
 	}

@@ -47,8 +47,9 @@ type Pack struct {
 
 	EmergencyContactChanges EmergencyContactChanges `json:"emergencyContactChanges,omitempty"`
 
-	ProfileChangeTiers ProfileChangeTiers   `json:"profileChangeTiers"`
-	ProfileFollowUp    ProfileFollowUpRules `json:"profileFollowUp,omitempty"`
+	LegalReferralFields []string             `json:"legalReferralFields,omitempty"`
+	ProfileChangeTiers  ProfileChangeTiers   `json:"profileChangeTiers"`
+	ProfileFollowUp     ProfileFollowUpRules `json:"profileFollowUp,omitempty"`
 
 	TIN TIN `json:"tin"`
 
