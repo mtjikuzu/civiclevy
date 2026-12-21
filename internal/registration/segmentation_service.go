@@ -17,9 +17,23 @@ import (
 // persistSegmentation evaluates and stores the immutable segmentation decision
 // for one party profile revision inside the caller's transaction, together with
 // its explanation history event.
-func (s *Service) persistSegmentation(ctx context.Context, tx pgx.Tx, actor domain.PrincipalID,
-	application, office, partyRef, kind string, profile party.Profile, revision int,
-	temporary bool, now time.Time, requestID string) error {
+type segmentationPersistInput struct {
+	application string
+	office      string
+	partyRef    string
+	kind        string
+	profile     party.Profile
+	revision    int
+	temporary   bool
+	actor       domain.PrincipalID
+	now         time.Time
+	requestID   string
+}
+
+func (s *Service) persistSegmentation(ctx context.Context, tx pgx.Tx, in segmentationPersistInput) error {
+	application, office, partyRef := in.application, in.office, in.partyRef
+	kind, profile, revision := in.kind, in.profile, in.revision
+	temporary, actor, now, requestID := in.temporary, in.actor, in.now, in.requestID
 	decision := party.EvaluateSegmentation(kind, profile, s.pack, temporary)
 	record := SegmentationRecord{
 		Party:                partyRef,

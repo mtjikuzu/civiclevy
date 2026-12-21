@@ -376,8 +376,10 @@ func (s *Service) recordRiskAttempt(ctx context.Context, tx pgx.Tx, delivery Ris
 	if result.nextRetry == nil {
 		return fmt.Errorf("review delivery retry schedule missing")
 	}
-	return updateRiskDeliveryScheduled(ctx, tx, delivery, attempt, result.outcome,
-		result.reason, result.basis, now, *result.nextRetry)
+	return updateRiskDeliveryScheduled(ctx, tx, riskDeliveryAttemptInput{
+		eventReference: delivery.EventReference, attempt: attempt, outcome: result.outcome,
+		reason: result.reason, basis: result.basis, attemptedAt: now, nextRetry: result.nextRetry,
+	})
 }
 
 func loadRiskDeliveryForRisk(ctx context.Context, db store.DBTX, risk *RiskAssessment) (*RiskDelivery, error) {

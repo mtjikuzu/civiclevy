@@ -7,7 +7,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/credential"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/store"
@@ -25,9 +24,19 @@ func (s *Service) typeClosureArchiveMetadata(effectiveDate string, data typeActi
 // archiveTypeRegistrationOnClosure moves only the selected account into its
 // read-only retained archive and records the closure effective date in the
 // same write, so the state and retention metadata commit atomically.
-func archiveTypeRegistrationOnClosure(ctx context.Context, db store.DBTX, reg TypeRegistration,
-	statusReq TypeStatusRequest, effectiveDate, reason string, retentionYears int, retentionUntil string,
-	now time.Time) (bool, error) {
+type typeClosureArchiveInput struct {
+	reg            TypeRegistration
+	statusReq      TypeStatusRequest
+	effectiveDate  string
+	reason         string
+	retentionYears int
+	retentionUntil string
+	now            time.Time
+}
+
+func archiveTypeRegistrationOnClosure(ctx context.Context, db store.DBTX, in typeClosureArchiveInput) (bool, error) {
+	reg, statusReq, effectiveDate := in.reg, in.statusReq, in.effectiveDate
+	reason, retentionYears, retentionUntil, now := in.reason, in.retentionYears, in.retentionUntil, in.now
 	end, err := parseDay(effectiveDate)
 	if err != nil {
 		return false, err
@@ -58,14 +67,16 @@ func archiveTypeRegistrationOnClosure(ctx context.Context, db store.DBTX, reg Ty
 
 // applyTypeClosureApproval commits the single-type closure and its account
 // scoped terminal effects atomically.
-func (s *Service) applyTypeClosureApproval(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID string, data typeActionContext, statusReq TypeStatusRequest, event Event,
-	reason, effectiveDate string, now time.Time) (TypeRegistration, error) {
+func (s *Service) applyTypeClosureApproval(ctx context.Context, tx pgx.Tx, action typeClosureActionInput,
+	event Event, reason, effectiveDate string) (TypeRegistration, error) {
+	actor, requestID, data, statusReq, now := action.actor, action.requestID, action.data, action.statusReq, action.now
 	years, until, metadata := s.typeClosureArchiveMetadata(effectiveDate, data)
 	changed := append(append([]string{}, event.ChangedFields...),
 		"archived_at", "terminal_event_date", "retention_years", "retention_until", "read_only")
-	updated, err := archiveTypeRegistrationOnClosure(ctx, tx, data.reg, statusReq,
-		effectiveDate, reason, years, until, now)
+	updated, err := archiveTypeRegistrationOnClosure(ctx, tx, typeClosureArchiveInput{
+		reg: data.reg, statusReq: statusReq, effectiveDate: effectiveDate, reason: reason,
+		retentionYears: years, retentionUntil: until, now: now,
+	})
 	if err != nil {
 		return TypeRegistration{}, err
 	}
@@ -86,8 +97,7 @@ func (s *Service) applyTypeClosureApproval(ctx context.Context, tx pgx.Tx, actor
 	if err := s.recordTypeDecision(ctx, tx, typeDecisionInput{reg: data.reg, office: data.partyInfo.Office, action: DecisionClosed, actor: actor.ID, reason: reason, now: now}); err != nil {
 		return TypeRegistration{}, err
 	}
-	if err := s.applyTypeClosureTerminalEffects(ctx, tx, actor, requestID, data,
-		statusReq, reason, effectiveDate, now); err != nil {
+	if err := s.applyTypeClosureTerminalEffects(ctx, tx, action, reason, effectiveDate); err != nil {
 		return TypeRegistration{}, err
 	}
 	if err := releaseReservationByHolder(ctx, tx, statusReq.Reference); err != nil {
@@ -107,9 +117,9 @@ func (s *Service) applyTypeClosureApproval(ctx context.Context, tx pgx.Tx, actor
 
 // applyTypeClosureTerminalEffects invalidates only the closed account's
 // credentials and queues exactly one notice and one certificate request.
-func (s *Service) applyTypeClosureTerminalEffects(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID string, data typeActionContext, statusReq TypeStatusRequest, reason, effectiveDate string,
-	now time.Time) error {
+func (s *Service) applyTypeClosureTerminalEffects(ctx context.Context, tx pgx.Tx, action typeClosureActionInput,
+	reason, effectiveDate string) error {
+	actor, requestID, data, statusReq, now := action.actor, action.requestID, action.data, action.statusReq, action.now
 	if _, err := credential.InvalidateForTaxTypeTx(ctx, tx, data.taxpayer.Reference,
 		data.reg.Type, effectiveDate, now); err != nil {
 		return err

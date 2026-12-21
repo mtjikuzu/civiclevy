@@ -361,7 +361,7 @@ func (s *Service) approveTypeClosure(ctx context.Context, tx pgx.Tx, in typeClos
 	if data.reg.EffectiveStart == "" || closureDate < data.reg.EffectiveStart {
 		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
 	}
-	return s.applyTypeClosureApproval(ctx, tx, actor, requestID, data, statusReq, event, reason, closureDate, now)
+	return s.applyTypeClosureApproval(ctx, tx, typeClosureActionInput{actor: actor, requestID: requestID, data: data, statusReq: statusReq, now: now}, event, reason, closureDate)
 }
 
 // WithdrawTypeStatus cancels a pending type status request. Withdrawing a

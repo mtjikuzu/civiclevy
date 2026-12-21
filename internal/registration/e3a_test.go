@@ -553,8 +553,9 @@ func e3aAssertMonitorBadDayRejected(t *testing.T, s *testServer) {
 		if _, _, _, _, err := loadSuspensionMonitorTarget(ctx, tx, &TypeStatusRequest{Registration: "missing"}); err != nil {
 			return err
 		}
-		if err := s.svc.monitorSuspensionRequestTx(ctx, tx, ScheduledServicePrincipal(), "req-missing",
-			"2026-12-15", fixedInstant, &TypeStatusRequest{Registration: "missing"}, &DueWorkResult{}); err != nil {
+		if err := s.svc.monitorSuspensionRequestTx(ctx, tx,
+			suspensionMonitorInput{actor: ScheduledServicePrincipal(), requestID: "req-missing", day: "2026-12-15", now: fixedInstant, result: &DueWorkResult{}},
+			&TypeStatusRequest{Registration: "missing"}); err != nil {
 			return err
 		}
 		return s.svc.monitorSuspensionRequestsTx(ctx, tx, ScheduledServicePrincipal(), "req-bad-day",

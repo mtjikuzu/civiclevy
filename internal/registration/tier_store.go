@@ -98,8 +98,18 @@ func loadTierRoute(ctx context.Context, db store.DBTX, application string, revis
 	return route, true, nil
 }
 
-func markTierRouteCleared(ctx context.Context, db store.DBTX, app Application, source, actor, reviewer string,
-	evidence []string, now time.Time) (bool, error) {
+type tierRouteClearInput struct {
+	app      Application
+	source   string
+	actor    string
+	reviewer string
+	evidence []string
+	now      time.Time
+}
+
+func markTierRouteCleared(ctx context.Context, db store.DBTX, in tierRouteClearInput) (bool, error) {
+	app, source, actor, reviewer := in.app, in.source, in.actor, in.reviewer
+	evidence, now := in.evidence, in.now
 	if evidence == nil {
 		evidence = []string{}
 	}

@@ -2196,8 +2196,10 @@ type onboardingTypesInput struct {
 func (s *Service) carryOnboardingTypeRequests(ctx context.Context, tx pgx.Tx, in onboardingTypesInput) error {
 	app, taxpayer, requestedTypes, actor, now, requestID :=
 		in.app, in.taxpayer, in.requestedTypes, in.actor, in.now, in.requestID
-	if err := s.recordTaxpayerActivity(ctx, tx, taxpayer.Reference, ActivityRegistration,
-		now.Format(isoDateLayout), app.Reference, actor, app.Office, now, requestID); err != nil {
+	if err := s.recordTaxpayerActivity(ctx, tx, taxpayerActivityInput{
+		taxpayerRef: taxpayer.Reference, kind: ActivityRegistration, day: now.Format(isoDateLayout),
+		source: app.Reference, actor: actor, office: app.Office, now: now, requestID: requestID,
+	}); err != nil {
 		return err
 	}
 	if len(requestedTypes) == 0 {
@@ -2271,7 +2273,7 @@ func (s *Service) completeApprovalWithConfirmation(ctx context.Context, tx pgx.T
 	effectiveDate := resolveEffectiveDate(completion.effectiveDate, now)
 	var taxpayer TINRecord
 	if app.Purpose == party.PurposeConversion {
-		taxpayer, err = s.convertIdentity(ctx, tx, app, actor, reason, effectiveDate, now, requestID)
+		taxpayer, err = s.convertIdentity(ctx, tx, identityCreateInput{app: &app, actor: actor, reason: reason, effectiveDate: effectiveDate, now: now, requestID: requestID})
 	} else {
 		taxpayer, err = s.createIdentity(ctx, tx, identityCreateInput{app: &app, actor: actor, reason: reason, effectiveDate: effectiveDate, now: now, requestID: requestID})
 	}
@@ -2285,7 +2287,7 @@ func (s *Service) completeApprovalWithConfirmation(ctx context.Context, tx pgx.T
 	if err := s.finishApproval(ctx, tx, approvalFinishInput{app: &app, actor: actor, reason: reason, now: now, requestID: requestID, storedState: StateSubmitted, metadata: nil}); err != nil {
 		return result{}, err
 	}
-	risk, err := s.persistFinalRisk(ctx, tx, app, app.Party, app.PriorPartyRevision+1, actor, now, requestID)
+	risk, err := s.persistFinalRisk(ctx, tx, riskPersistInput{app: app, partyRef: app.Party, profileRevision: app.PriorPartyRevision + 1, actor: actor, now: now, requestID: requestID})
 	if err != nil {
 		return result{}, err
 	}
@@ -2300,7 +2302,10 @@ func (s *Service) completeApprovalWithConfirmation(ctx context.Context, tx pgx.T
 	if err := s.carryOnboardingTypeRequests(ctx, tx, onboardingTypesInput{app: app, taxpayer: taxpayer, requestedTypes: requestedTypes, actor: actor, now: now, requestID: requestID}); err != nil {
 		return result{}, err
 	}
-	if err := s.persistSegmentation(ctx, tx, actor, app.Reference, app.Office, app.Party, app.Kind, app.Profile, app.PriorPartyRevision+1, false, now, requestID); err != nil {
+	if err := s.persistSegmentation(ctx, tx, segmentationPersistInput{
+		application: app.Reference, office: app.Office, partyRef: app.Party, kind: app.Kind,
+		profile: app.Profile, revision: app.PriorPartyRevision + 1, actor: actor, now: now, requestID: requestID,
+	}); err != nil {
 		return result{}, err
 	}
 	app.Taxpayer = &TaxpayerSummary{Reference: taxpayer.Reference, Party: taxpayer.Party, TIN: taxpayer.TIN, RegisteredOn: taxpayer.RegisteredOn, Status: taxpayer.Status}
@@ -2533,7 +2538,7 @@ func (s *Service) completeAmendmentWithConfirmation(ctx context.Context, tx pgx.
 	}
 	app.Party = target.Reference
 	app.TaxpayerRef = taxpayer.Reference
-	if err := s.queueApprovedFollowUps(ctx, tx, app, target, taxpayer, priorProfile, actor, requestID, now); err != nil {
+	if err := s.queueApprovedFollowUps(ctx, tx, amendmentActivityInput{target: target, priorProfile: priorProfile, app: app, taxpayer: taxpayer, actor: actor, now: now, requestID: requestID}); err != nil {
 		return result{}, err
 	}
 	if err := s.finishTierApproval(ctx, tx, &app, commit.route, completion); err != nil {
@@ -2548,7 +2553,7 @@ func (s *Service) completeAmendmentWithConfirmation(ctx context.Context, tx pgx.
 	if err := s.dispatchTierOneContactAlerts(ctx, tx, app, priorProfile, commit.route, now); err != nil {
 		return result{}, err
 	}
-	risk, err := s.persistFinalRisk(ctx, tx, app, target.Reference, nextRevision, actor, now, requestID)
+	risk, err := s.persistFinalRisk(ctx, tx, riskPersistInput{app: app, partyRef: target.Reference, profileRevision: nextRevision, actor: actor, now: now, requestID: requestID})
 	if err != nil {
 		return result{}, err
 	}
@@ -2561,8 +2566,10 @@ func (s *Service) completeAmendmentWithConfirmation(ctx context.Context, tx pgx.
 		return result{}, err
 	}
 	if party.SegmentationInputsChanged(priorProfile, app.Profile) {
-		if err := s.persistSegmentation(ctx, tx, actor, app.Reference, app.Office, target.Reference,
-			target.Kind, app.Profile, nextRevision, false, now, requestID); err != nil {
+		if err := s.persistSegmentation(ctx, tx, segmentationPersistInput{
+			application: app.Reference, office: app.Office, partyRef: target.Reference, kind: target.Kind,
+			profile: app.Profile, revision: nextRevision, actor: actor, now: now, requestID: requestID,
+		}); err != nil {
 			return result{}, err
 		}
 	}
@@ -2582,6 +2589,7 @@ func (s *Service) finishAmendmentCommit(ctx context.Context, tx pgx.Tx, app Appl
 }
 
 type amendmentActivityInput struct {
+	target       partyRecord
 	priorProfile party.Profile
 	app          Application
 	taxpayer     TaxpayerSummary
@@ -2596,8 +2604,10 @@ func (s *Service) recordAmendmentActivity(ctx context.Context, tx pgx.Tx, in ame
 	if len(changedProfileFields(priorProfile, app.Profile)) == 0 {
 		return nil
 	}
-	return s.recordTaxpayerActivity(ctx, tx, taxpayer.Reference, ActivityProfileChange,
-		now.Format(isoDateLayout), app.Reference, actor, app.Office, now, requestID)
+	return s.recordTaxpayerActivity(ctx, tx, taxpayerActivityInput{
+		taxpayerRef: taxpayer.Reference, kind: ActivityProfileChange, day: now.Format(isoDateLayout),
+		source: app.Reference, actor: actor, office: app.Office, now: now, requestID: requestID,
+	})
 }
 
 func typeRegistrationReference() string {

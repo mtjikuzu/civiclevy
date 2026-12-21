@@ -254,8 +254,10 @@ func TestR12aExactlyOneFinalOutcomePerRevision(t *testing.T) {
 		var repeated *RiskAssessment
 		err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 			var err error
-			repeated, err = s.svc.persistFinalRisk(ctx, tx, approved, approved.Party, 1,
-				domain.PrincipalID("principal-checker-a"), fixedInstant, "repeat-risk")
+			repeated, err = s.svc.persistFinalRisk(ctx, tx, riskPersistInput{
+				app: approved, partyRef: approved.Party, profileRevision: 1,
+				actor: domain.PrincipalID("principal-checker-a"), now: fixedInstant, requestID: "repeat-risk",
+			})
 			return err
 		})
 		if err != nil {

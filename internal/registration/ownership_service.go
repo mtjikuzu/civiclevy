@@ -84,8 +84,10 @@ func (s *Service) submitOwnershipCore(ctx context.Context, tx pgx.Tx, actor auth
 		return OwnershipDeclaration{}, err
 	}
 	decl := s.newOwnershipDeclaration(subject.taxpayer.TIN, subject.taxpayer, req.EntityKind)
-	if err := insertOwnershipDeclaration(ctx, tx, decl, subject.partyInfo.Reference,
-		string(actor.ID), subject.partyInfo.Office, payload, now); err != nil {
+	if err := insertOwnershipDeclaration(ctx, tx, ownershipDeclarationInput{
+		decl: decl, partyRef: subject.partyInfo.Reference, submittedBy: string(actor.ID),
+		office: subject.partyInfo.Office, payloadCipher: payload, submittedAt: now,
+	}); err != nil {
 		return OwnershipDeclaration{}, err
 	}
 	if err := s.writeHistory(ctx, tx, historyInput{target: decl.Reference, revision: decl.Version, action: ownershipActionSubmitted, actor: actor.ID, office: subject.partyInfo.Office, previous: "", next: ownershipStateSubmitted, changed: []string{fieldState, fieldKind}, reason: "", purpose: ownershipPurposeRequired, channel: channelForActor(actor), requestID: requestID}); err != nil {
@@ -233,8 +235,10 @@ func (s *Service) approveOwnershipCore(ctx context.Context, tx pgx.Tx, actor aut
 		PackVersion: row.Decl.PackVersion, ThresholdPercent: row.Decl.ThresholdPercent,
 		Parties: parties,
 	}
-	if err := insertOwnershipVersion(ctx, tx, version, version.Declaration, subject.partyInfo.Reference,
-		string(actor.ID), row.Payload, now); err != nil {
+	if err := insertOwnershipVersion(ctx, tx, ownershipVersionInput{
+		version: version, declaration: version.Declaration, partyRef: subject.partyInfo.Reference,
+		approvedBy: string(actor.ID), payloadCipher: row.Payload, approvedAt: now,
+	}); err != nil {
 		return OwnershipVersion{}, err
 	}
 	if err := s.writeHistory(ctx, tx, historyInput{target: version.Declaration, revision: version.Version, action: ownershipActionApproved, actor: actor.ID, office: subject.partyInfo.Office, previous: ownershipStateSubmitted, next: ownershipStateApproved, changed: []string{fieldState, "version"}, reason: "", purpose: ownershipPurposeRequired, channel: channelForActor(actor), requestID: requestID}); err != nil {

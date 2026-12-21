@@ -149,8 +149,10 @@ func (s *Service) closeActiveTypeForTerminal(ctx context.Context, tx pgx.Tx, in 
 	if !ok {
 		return ErrStateConflict
 	}
-	updated, err := transitionTypeRegistrationWithEnd(ctx, tx, reg.Reference, reg.Revision,
-		reg.State, TypeRegistrationStateClosed, today, now)
+	updated, err := transitionTypeRegistrationWithEnd(ctx, tx, typeRegistrationEndInput{
+		reference: reg.Reference, revision: reg.Revision, fromState: reg.State,
+		toState: TypeRegistrationStateClosed, effectiveEnd: today, now: now,
+	})
 	if err != nil {
 		return err
 	}

@@ -120,8 +120,10 @@ func updateRiskDeliveryAcknowledged(ctx context.Context, tx pgx.Tx, eventReferen
 	if tag.RowsAffected() != 1 {
 		return fmt.Errorf("acknowledge review delivery: row missing or already acknowledged")
 	}
-	if err := insertRiskDeliveryAttempt(ctx, tx, eventReference, attempt, "acknowledged",
-		"", basis, receipt, now, nil); err != nil {
+	if err := insertRiskDeliveryAttempt(ctx, tx, riskDeliveryAttemptInput{
+		eventReference: eventReference, attempt: attempt, outcome: "acknowledged",
+		basis: basis, receipt: receipt, attemptedAt: now,
+	}); err != nil {
 		return err
 	}
 	_, err = tx.Exec(ctx,
@@ -135,8 +137,20 @@ func updateRiskDeliveryAcknowledged(ctx context.Context, tx pgx.Tx, eventReferen
 	return nil
 }
 
-func updateRiskDeliveryScheduled(ctx context.Context, tx pgx.Tx, d RiskDelivery, attempt int,
-	outcome, reason, basis string, now, nextRetry time.Time) error {
+type riskDeliveryAttemptInput struct {
+	eventReference string
+	attempt        int
+	outcome        string
+	reason         string
+	basis          string
+	receipt        string
+	attemptedAt    time.Time
+	nextRetry      *time.Time
+}
+
+func updateRiskDeliveryScheduled(ctx context.Context, tx pgx.Tx, in riskDeliveryAttemptInput) error {
+	eventReference, attempt, outcome, reason := in.eventReference, in.attempt, in.outcome, in.reason
+	now, nextRetry := in.attemptedAt, in.nextRetry
 	withheld := outcome == riskDeliveryWithheld
 	state := riskDeliveryPending
 	if withheld {
@@ -155,7 +169,7 @@ func updateRiskDeliveryScheduled(ctx context.Context, tx pgx.Tx, d RiskDelivery,
 		 SET state = $2, attempts = $3, next_retry = $4, withholding_reason = $5,
 		     withheld_at = $6, acknowledged_at = NULL, receipt_reference = '', updated_at = $7
 		 WHERE event_reference = $1 AND state <> 'acknowledged'`,
-		d.EventReference, state, attempt, nextRetry, withholdingReason, withheldAt, now,
+		eventReference, state, attempt, nextRetry, withholdingReason, withheldAt, now,
 	)
 	if err != nil {
 		return fmt.Errorf("schedule review delivery retry: %w", err)
@@ -167,12 +181,14 @@ func updateRiskDeliveryScheduled(ctx context.Context, tx pgx.Tx, d RiskDelivery,
 	if withheld {
 		attemptOutcome = riskDeliveryWithheld
 	}
-	return insertRiskDeliveryAttempt(ctx, tx, d.EventReference, attempt, attemptOutcome,
-		reason, basis, "", now, &nextRetry)
+	in.outcome = attemptOutcome
+	in.receipt = ""
+	return insertRiskDeliveryAttempt(ctx, tx, in)
 }
 
-func insertRiskDeliveryAttempt(ctx context.Context, tx pgx.Tx, eventReference string, attempt int,
-	outcome, reason, basis, receipt string, attemptedAt time.Time, nextRetry *time.Time) error {
+func insertRiskDeliveryAttempt(ctx context.Context, tx pgx.Tx, in riskDeliveryAttemptInput) error {
+	eventReference, attempt, outcome, reason := in.eventReference, in.attempt, in.outcome, in.reason
+	basis, receipt, attemptedAt, nextRetry := in.basis, in.receipt, in.attemptedAt, in.nextRetry
 	_, err := tx.Exec(ctx,
 		`INSERT INTO review_delivery_attempt
 		 (event_reference, attempt_number, outcome, reason, basis_reference,

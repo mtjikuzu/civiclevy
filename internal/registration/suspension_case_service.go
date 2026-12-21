@@ -531,7 +531,9 @@ func (s *Service) executeApprovalTx(ctx context.Context, actor auth.Principal, r
 		if err != nil {
 			return err
 		}
-		out, err = s.executeSuspensionTx(ctx, tx, actor, requestID, c, data, checks, reason, now)
+		out, err = s.executeSuspensionTx(ctx, tx, suspensionExecuteInput{
+			actor: actor, requestID: requestID, c: c, data: data, checks: checks, reason: reason, now: now,
+		})
 		return err
 	})
 	if err != nil {
@@ -575,8 +577,19 @@ func (s *Service) lockSuspensionApproval(ctx context.Context, tx pgx.Tx, actor a
 	return c, checks, data, nil
 }
 
-func (s *Service) executeSuspensionTx(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string,
-	c SuspensionCase, data typeActionContext, checks []SuspensionCheck, reason string, now time.Time) (SuspensionCase, error) {
+type suspensionExecuteInput struct {
+	actor     auth.Principal
+	requestID string
+	c         SuspensionCase
+	data      typeActionContext
+	checks    []SuspensionCheck
+	reason    string
+	now       time.Time
+}
+
+func (s *Service) executeSuspensionTx(ctx context.Context, tx pgx.Tx, in suspensionExecuteInput) (SuspensionCase, error) {
+	actor, requestID, c := in.actor, in.requestID, in.c
+	data, checks, reason, now := in.data, in.checks, in.reason, in.now
 	event, ok := TypeRegistrationTransition(data.reg.State, TypeRegistrationStateSuspended)
 	if !ok {
 		return SuspensionCase{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
@@ -706,8 +719,10 @@ func (s *Service) closeSuspensionCase(ctx context.Context, actor auth.Principal,
 		if err != nil {
 			return err
 		}
-		updated, err := s.applySuspensionCaseClosureTx(ctx, tx, actor, requestID, data, c,
-			toState, historyAction, reason, now)
+		updated, err := s.applySuspensionCaseClosureTx(ctx, tx, suspensionCaseClosureInput{
+			actor: actor, requestID: requestID, data: data, c: c,
+			toState: toState, historyAction: historyAction, reason: reason, now: now,
+		})
 		if err != nil {
 			return err
 		}
@@ -747,13 +762,25 @@ func (s *Service) loadClosableSuspensionCaseTx(ctx context.Context, tx pgx.Tx, a
 	return c, data, nil
 }
 
-func (s *Service) applySuspensionCaseClosureTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID string, data typeActionContext, c SuspensionCase, toState, historyAction, reason string,
-	now time.Time,
-) (SuspensionCase, error) {
+type suspensionCaseClosureInput struct {
+	actor         auth.Principal
+	requestID     string
+	data          typeActionContext
+	c             SuspensionCase
+	toState       string
+	historyAction string
+	reason        string
+	now           time.Time
+}
+
+func (s *Service) applySuspensionCaseClosureTx(ctx context.Context, tx pgx.Tx, in suspensionCaseClosureInput) (SuspensionCase, error) {
+	actor, requestID, data := in.actor, in.requestID, in.data
+	c, toState, historyAction, reason, now := in.c, in.toState, in.historyAction, in.reason, in.now
 	fromState := c.State
-	updated, err := closeSuspensionCase(ctx, tx, c.Reference, c.Revision, fromState, toState,
-		string(actor.ID), reason, now)
+	updated, err := closeSuspensionCase(ctx, tx, suspensionCaseCloseInput{
+		reference: c.Reference, revision: c.Revision, fromState: fromState, toState: toState,
+		finalChecker: string(actor.ID), reason: reason, now: now,
+	})
 	if err != nil {
 		return SuspensionCase{}, err
 	}
