@@ -2,6 +2,7 @@ package party
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -210,4 +211,23 @@ func TestValidateAmendmentProfileAndPurposeHelpers(t *testing.T) {
 
 func stringPtrForTest(value string) *string {
 	return &value
+}
+
+func TestTakeoverProtectsAllIdentityFields(t *testing.T) {
+	t.Parallel()
+	name, number, form := "Example Ltd", "00001234", "company"
+	base := Profile{RegisteredName: &name, CompanyNumber: &number, LegalForm: &form}
+	if err := validateTakeover("purchase-1", base, base); err != nil {
+		t.Fatal(err)
+	}
+	err := validateTakeover("purchase-1", base, Profile{})
+	var validation *ValidationError
+	if !errors.As(err, &validation) || len(validation.Issues) != 3 {
+		t.Fatalf("identity issues = %v", err)
+	}
+	for _, issue := range validation.Issues {
+		if issue.Reason != "identity_locked" || !strings.Contains(issue.Detail, "purchase-1") {
+			t.Fatalf("issue = %+v", issue)
+		}
+	}
 }

@@ -160,3 +160,17 @@ func (s *Service) resolveAmendmentTarget(ctx context.Context, db store.DBTX, act
 	}
 	return target, nil
 }
+
+// CheckTakeover protects the same fields at draft creation, revision and
+// final review, including proposals opened before succession approval.
+func CheckTakeover(ctx context.Context, db store.DBTX, partyRef string, base, proposed Profile) error {
+	var ref string
+	err := db.QueryRow(ctx, `SELECT taken_over_by FROM taxpayer WHERE party=$1 AND taken_over_by IS NOT NULL`, partyRef).Scan(&ref)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("load takeover: %w", err)
+	}
+	return validateTakeover(ref, base, proposed)
+}
