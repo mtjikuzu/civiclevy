@@ -39,9 +39,18 @@ func suspensionCaseReferenceForRequest(statusReference string) string {
 // initiateSuspensionClearance is the only route from a status approval into a
 // suspension. Missing prerequisites leave the request waiting; a ready request
 // opens or advances exactly one pending case and never suspends directly.
-func (s *Service) initiateSuspensionClearance(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID string, data typeActionContext, statusReq TypeStatusRequest, reason string,
-	now time.Time, today string) (TypeRegistration, error) {
+type suspensionClearanceInput struct {
+	actor     auth.Principal
+	requestID string
+	data      typeActionContext
+	statusReq TypeStatusRequest
+	reason    string
+	now       time.Time
+	today     string
+}
+
+func (s *Service) initiateSuspensionClearance(ctx context.Context, tx pgx.Tx, in suspensionClearanceInput) (TypeRegistration, error) {
+	actor, data, statusReq, today := in.actor, in.data, in.statusReq, in.today
 	proposedDate := statusReq.EventDate
 	if !validDay(proposedDate) {
 		proposedDate = today
@@ -60,7 +69,7 @@ func (s *Service) initiateSuspensionClearance(ctx context.Context, tx pgx.Tx, ac
 		}
 		return data.reg, nil
 	}
-	c, err := s.openOrAdvanceSuspensionCaseTx(ctx, tx, actor, requestID, data, statusReq, reason, now, today)
+	c, err := s.openOrAdvanceSuspensionCaseTx(ctx, tx, in)
 	if err != nil {
 		return TypeRegistration{}, err
 	}
@@ -72,10 +81,10 @@ func (s *Service) initiateSuspensionClearance(ctx context.Context, tx pgx.Tx, ac
 	return data.reg, nil
 }
 
-func (s *Service) openOrAdvanceSuspensionCaseTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID string, data typeActionContext, statusReq TypeStatusRequest, reason string,
-	now time.Time, today string) (SuspensionCase, error) {
-	c, created, err := s.resolveOrCreateSuspensionCaseTx(ctx, tx, actor, data, statusReq, reason, now, today)
+func (s *Service) openOrAdvanceSuspensionCaseTx(ctx context.Context, tx pgx.Tx, in suspensionClearanceInput) (SuspensionCase, error) {
+	actor, requestID, data := in.actor, in.requestID, in.data
+	statusReq, reason, now := in.statusReq, in.reason, in.now
+	c, created, err := s.resolveOrCreateSuspensionCaseTx(ctx, tx, in)
 	if err != nil {
 		return SuspensionCase{}, err
 	}
@@ -95,9 +104,9 @@ func (s *Service) openOrAdvanceSuspensionCaseTx(ctx context.Context, tx pgx.Tx, 
 	return c, nil
 }
 
-func (s *Service) resolveOrCreateSuspensionCaseTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	data typeActionContext, statusReq TypeStatusRequest, reason string,
-	now time.Time, today string) (SuspensionCase, bool, error) {
+func (s *Service) resolveOrCreateSuspensionCaseTx(ctx context.Context, tx pgx.Tx, in suspensionClearanceInput) (SuspensionCase, bool, error) {
+	actor, data, statusReq := in.actor, in.data, in.statusReq
+	reason, now, today := in.reason, in.now, in.today
 	pendingRef, err := pendingSuspensionCaseForRegistration(ctx, tx, data.reg.Reference)
 	if err != nil {
 		return SuspensionCase{}, false, err

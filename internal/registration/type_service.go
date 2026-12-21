@@ -678,7 +678,10 @@ func (s *Service) commitTypeActivationTx(ctx context.Context, tx pgx.Tx, in type
 	reg, actor, office, channel, day, event, now, requestID :=
 		in.reg, in.actor, in.office, in.channel, in.day, in.event, in.now, in.requestID
 	frequency, firstPeriod := s.pack.ActivationSchedule(reg.Type, day)
-	updated, err := activateTypeRegistrationRow(ctx, tx, reg.Reference, reg.Revision, day, frequency, firstPeriod, now)
+	updated, err := activateTypeRegistrationRow(ctx, tx, typeActivationRowInput{
+		reference: reg.Reference, revision: reg.Revision, effectiveStart: day,
+		frequency: frequency, firstPeriodStart: firstPeriod, now: now,
+	})
 	if err != nil {
 		return false, err
 	}
@@ -1353,8 +1356,10 @@ func (s *Service) transitionTypeStatus(ctx context.Context, tx pgx.Tx, data type
 		if data.reg.EffectiveStart == "" || today < data.reg.EffectiveStart {
 			return false, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
 		}
-		return transitionTypeRegistrationWithEnd(ctx, tx, data.reg.Reference, data.reg.Revision,
-			data.reg.State, statusReq.ProposedState, today, now)
+		return transitionTypeRegistrationWithEnd(ctx, tx, typeRegistrationEndInput{
+			reference: data.reg.Reference, revision: data.reg.Revision, fromState: data.reg.State,
+			toState: statusReq.ProposedState, effectiveEnd: today, now: now,
+		})
 	}
 	return transitionTypeRegistrationState(ctx, tx, data.reg.Reference, data.reg.Revision,
 		data.reg.State, statusReq.ProposedState, now)
@@ -1530,7 +1535,7 @@ func (s *Service) approvePendingTypeStatus(ctx context.Context, tx pgx.Tx, in ty
 		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
 	}
 	if statusReq.ProposedState == TypeStatusProposalSuspended {
-		return s.initiateSuspensionClearance(ctx, tx, actor, requestID, data, statusReq, reason, now, today)
+		return s.initiateSuspensionClearance(ctx, tx, suspensionClearanceInput{actor: actor, requestID: requestID, data: data, statusReq: statusReq, reason: reason, now: now, today: today})
 	}
 	if statusReq.ProposedState == TypeStatusProposalClose {
 		return s.approveTypeClosure(ctx, tx, typeClosureApprovalInput{action: typeClosureActionInput{actor: actor, requestID: requestID, data: data, statusReq: statusReq, now: now}, reason: reason, today: today})
