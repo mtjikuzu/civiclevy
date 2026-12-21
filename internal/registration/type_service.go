@@ -688,8 +688,10 @@ func (s *Service) commitTypeActivationTx(ctx context.Context, tx pgx.Tx, in type
 	if err := s.writeHistory(ctx, tx, historyInput{target: reg.Reference, revision: reg.Revision, action: event.Action, actor: actor, office: office, previous: event.PreviousState, next: event.NextState, changed: event.ChangedFields, reason: "", purpose: taxTypeRegistrationPurpose, channel: channel, requestID: requestID}); err != nil {
 		return false, err
 	}
-	if err := s.recordTaxpayerActivity(ctx, tx, reg.Taxpayer, ActivityTypeActivation,
-		day, reg.Reference, actor, office, now, requestID); err != nil {
+	if err := s.recordTaxpayerActivity(ctx, tx, taxpayerActivityInput{
+		taxpayerRef: reg.Taxpayer, kind: ActivityTypeActivation, day: day,
+		source: reg.Reference, actor: actor, office: office, now: now, requestID: requestID,
+	}); err != nil {
 		return false, err
 	}
 	reg.State = TypeRegistrationStateActive
@@ -1390,8 +1392,10 @@ func (s *Service) recordTypeStatusApproval(ctx context.Context, tx pgx.Tx, in ty
 func (s *Service) queueTypeReinstatement(ctx context.Context, tx pgx.Tx, in typeStatusDecisionRun) error {
 	actor, requestID, data, statusReq, reason, now, today :=
 		in.actor, in.requestID, in.data, in.statusReq, in.reason, in.now, in.today
-	if err := s.recordTaxpayerActivity(ctx, tx, data.reg.Taxpayer, ActivityTypeReactivation,
-		today, data.reg.Reference, actor.ID, data.partyInfo.Office, now, requestID); err != nil {
+	if err := s.recordTaxpayerActivity(ctx, tx, taxpayerActivityInput{
+		taxpayerRef: data.reg.Taxpayer, kind: ActivityTypeReactivation, day: today,
+		source: data.reg.Reference, actor: actor.ID, office: data.partyInfo.Office, now: now, requestID: requestID,
+	}); err != nil {
 		return err
 	}
 	_, err := outbox.AppendReinstatementEvents(ctx, tx, outbox.ReinstatementNotice{

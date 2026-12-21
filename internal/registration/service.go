@@ -2196,8 +2196,10 @@ type onboardingTypesInput struct {
 func (s *Service) carryOnboardingTypeRequests(ctx context.Context, tx pgx.Tx, in onboardingTypesInput) error {
 	app, taxpayer, requestedTypes, actor, now, requestID :=
 		in.app, in.taxpayer, in.requestedTypes, in.actor, in.now, in.requestID
-	if err := s.recordTaxpayerActivity(ctx, tx, taxpayer.Reference, ActivityRegistration,
-		now.Format(isoDateLayout), app.Reference, actor, app.Office, now, requestID); err != nil {
+	if err := s.recordTaxpayerActivity(ctx, tx, taxpayerActivityInput{
+		taxpayerRef: taxpayer.Reference, kind: ActivityRegistration, day: now.Format(isoDateLayout),
+		source: app.Reference, actor: actor, office: app.Office, now: now, requestID: requestID,
+	}); err != nil {
 		return err
 	}
 	if len(requestedTypes) == 0 {
@@ -2271,7 +2273,7 @@ func (s *Service) completeApprovalWithConfirmation(ctx context.Context, tx pgx.T
 	effectiveDate := resolveEffectiveDate(completion.effectiveDate, now)
 	var taxpayer TINRecord
 	if app.Purpose == party.PurposeConversion {
-		taxpayer, err = s.convertIdentity(ctx, tx, app, actor, reason, effectiveDate, now, requestID)
+		taxpayer, err = s.convertIdentity(ctx, tx, identityCreateInput{app: &app, actor: actor, reason: reason, effectiveDate: effectiveDate, now: now, requestID: requestID})
 	} else {
 		taxpayer, err = s.createIdentity(ctx, tx, identityCreateInput{app: &app, actor: actor, reason: reason, effectiveDate: effectiveDate, now: now, requestID: requestID})
 	}
@@ -2596,8 +2598,10 @@ func (s *Service) recordAmendmentActivity(ctx context.Context, tx pgx.Tx, in ame
 	if len(changedProfileFields(priorProfile, app.Profile)) == 0 {
 		return nil
 	}
-	return s.recordTaxpayerActivity(ctx, tx, taxpayer.Reference, ActivityProfileChange,
-		now.Format(isoDateLayout), app.Reference, actor, app.Office, now, requestID)
+	return s.recordTaxpayerActivity(ctx, tx, taxpayerActivityInput{
+		taxpayerRef: taxpayer.Reference, kind: ActivityProfileChange, day: now.Format(isoDateLayout),
+		source: app.Reference, actor: actor, office: app.Office, now: now, requestID: requestID,
+	})
 }
 
 func typeRegistrationReference() string {

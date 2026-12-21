@@ -102,11 +102,23 @@ func elapsedCalendarDays(fromDay, toDay string) (int, error) {
 	return int(to.Sub(from) / (24 * time.Hour)), nil
 }
 
+type taxpayerActivityInput struct {
+	taxpayerRef string
+	kind        string
+	day         string
+	source      string
+	actor       domain.PrincipalID
+	office      string
+	now         time.Time
+	requestID   string
+}
+
 // recordTaxpayerActivity appends one qualifying activity inside tx. It locks
 // the taxpayer row so a concurrent daily dormancy recheck observes activity in
 // mutation order.
-func (s *Service) recordTaxpayerActivity(ctx context.Context, tx pgx.Tx, taxpayerRef, kind, day, source string,
-	actor domain.PrincipalID, office string, now time.Time, requestID string) error {
+func (s *Service) recordTaxpayerActivity(ctx context.Context, tx pgx.Tx, in taxpayerActivityInput) error {
+	taxpayerRef, kind, day, source := in.taxpayerRef, in.kind, in.day, in.source
+	actor, office, now, requestID := in.actor, in.office, in.now, in.requestID
 	found, err := lockTaxpayer(ctx, tx, taxpayerRef)
 	if err != nil {
 		return err
@@ -339,7 +351,9 @@ func (s *Service) checkDormancyTx(ctx context.Context, tx pgx.Tx, actor auth.Pri
 	}
 	threshold := s.dormancyDays()
 	for i := range candidates {
-		decision, err := s.recheckDormancyCandidate(ctx, tx, actor, requestID, candidates[i], day, now, threshold)
+		decision, err := s.recheckDormancyCandidate(ctx, tx, dormancyCheckInput{
+			actor: actor, requestID: requestID, candidate: candidates[i], day: day, now: now, threshold: threshold,
+		})
 		if err != nil {
 			return err
 		}
@@ -363,8 +377,20 @@ func (s *Service) checkDormancyTx(ctx context.Context, tx pgx.Tx, actor auth.Pri
 	return nil
 }
 
-func (s *Service) recheckDormancyCandidate(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID string, candidate dormancyCandidate, day string, now time.Time, threshold int) (dormancyDecision, error) {
+type dormancyCheckInput struct {
+	actor        auth.Principal
+	requestID    string
+	candidate    dormancyCandidate
+	day          string
+	now          time.Time
+	threshold    int
+	activityDate string
+	inactiveDays int
+	revision     int
+}
+
+func (s *Service) recheckDormancyCandidate(ctx context.Context, tx pgx.Tx, in dormancyCheckInput) (dormancyDecision, error) {
+	candidate, day, now, threshold := in.candidate, in.day, in.now, in.threshold
 	state, revision, found, err := loadTaxpayerStatusState(ctx, tx, candidate.Taxpayer, true)
 	if err != nil {
 		return dormancyDecision{}, err
@@ -393,8 +419,8 @@ func (s *Service) recheckDormancyCandidate(ctx context.Context, tx pgx.Tx, actor
 	if inactiveDays < threshold {
 		return dormancyDecision{outcome: dormancyRecentActivity}, nil
 	}
-	return s.transitionDormancy(ctx, tx, actor, requestID, candidate, activityDate, inactiveDays,
-		day, revision, now)
+	in.activityDate, in.inactiveDays, in.revision = activityDate, inactiveDays, revision
+	return s.transitionDormancy(ctx, tx, in)
 }
 
 func (s *Service) recordMissingActivityException(ctx context.Context, tx pgx.Tx, taxpayer, day string,
@@ -421,9 +447,10 @@ func (s *Service) recordMissingActivityException(ctx context.Context, tx pgx.Tx,
 	}, nil
 }
 
-func (s *Service) transitionDormancy(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID string, candidate dormancyCandidate, activityDate string, inactiveDays int,
-	day string, revision int, now time.Time) (dormancyDecision, error) {
+func (s *Service) transitionDormancy(ctx context.Context, tx pgx.Tx, in dormancyCheckInput) (dormancyDecision, error) {
+	actor, requestID, candidate := in.actor, in.requestID, in.candidate
+	activityDate, inactiveDays, revision := in.activityDate, in.inactiveDays, in.revision
+	day, now := in.day, in.now
 	event, ok := TaxpayerStatusTransition(TaxpayerStatusActive, TaxpayerStatusDormant)
 	if !ok {
 		return dormancyDecision{}, ErrStateConflict

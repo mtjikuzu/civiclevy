@@ -518,16 +518,21 @@ func TestR9bActivityRecordingRejectsMissingTaxpayerAndBadDay(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
 	missingErr := s.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
-		return s.svc.recordTaxpayerActivity(ctx, tx, "missing-taxpayer", ActivityRegistration,
-			fixedInstant.Format("2006-01-02"), "source", "actor", "A", fixedInstant, "req-activity-missing")
+		return s.svc.recordTaxpayerActivity(ctx, tx, taxpayerActivityInput{
+			taxpayerRef: "missing-taxpayer", kind: ActivityRegistration,
+			day: fixedInstant.Format("2006-01-02"), source: "source", actor: "actor", office: "A",
+			now: fixedInstant, requestID: "req-activity-missing",
+		})
 	})
 	if missingErr == nil {
 		t.Fatal("missing taxpayer activity = nil error")
 	}
 	app := approveBusiness(t, s, "000000251", "Zara", "Zoom", "500000.00", []any{})
 	badDayErr := s.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
-		return s.svc.recordTaxpayerActivity(ctx, tx, app.TaxpayerRef, ActivityRegistration,
-			"bad-day", "source", "actor", "A", fixedInstant, "req-activity-bad-day")
+		return s.svc.recordTaxpayerActivity(ctx, tx, taxpayerActivityInput{
+			taxpayerRef: app.TaxpayerRef, kind: ActivityRegistration, day: "bad-day",
+			source: "source", actor: "actor", office: "A", now: fixedInstant, requestID: "req-activity-bad-day",
+		})
 	})
 	if badDayErr == nil {
 		t.Fatal("bad activity day = nil error")
@@ -545,9 +550,11 @@ func TestR9bActivityRecordingRejectsMissingTaxpayerAndBadDay(t *testing.T) {
 	}
 	day := fixedInstant.AddDate(0, 0, 365).Format("2006-01-02")
 	if err := s.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
-		decision, transitionErr := s.svc.transitionDormancy(ctx, tx, ScheduledServicePrincipal(), "req-stale-dormancy",
-			dormancyCandidate{Taxpayer: app.TaxpayerRef, TIN: app.Taxpayer.TIN, Office: "A"},
-			fixedInstant.Format("2006-01-02"), 365, day, 99, fixedInstant)
+		decision, transitionErr := s.svc.transitionDormancy(ctx, tx, dormancyCheckInput{
+			actor: ScheduledServicePrincipal(), requestID: "req-stale-dormancy",
+			candidate:    dormancyCandidate{Taxpayer: app.TaxpayerRef, TIN: app.Taxpayer.TIN, Office: "A"},
+			activityDate: fixedInstant.Format("2006-01-02"), inactiveDays: 365, day: day, revision: 99, now: fixedInstant,
+		})
 		if transitionErr != nil {
 			return transitionErr
 		}

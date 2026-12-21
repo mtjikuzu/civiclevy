@@ -919,8 +919,10 @@ func (s *Service) recordApprovalSideEffects(ctx context.Context, tx pgx.Tx, in p
 		return err
 	}
 	if dec.statusReq.ProposedState == TaxpayerStatusActive {
-		if err := s.recordTaxpayerActivity(ctx, tx, d.taxpayer.Reference, ActivityTaxpayerReactivation,
-			today, dec.statusReq.Reference, actor.ID, d.partyInfo.Office, now, requestID); err != nil {
+		if err := s.recordTaxpayerActivity(ctx, tx, taxpayerActivityInput{
+			taxpayerRef: d.taxpayer.Reference, kind: ActivityTaxpayerReactivation, day: today,
+			source: dec.statusReq.Reference, actor: actor.ID, office: d.partyInfo.Office, now: now, requestID: requestID,
+		}); err != nil {
 			return err
 		}
 	}
