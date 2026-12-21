@@ -10,7 +10,16 @@ import (
 func TestIndividualDraftJourney(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
+	created := createIndividualDraft(t, s)
+	assertIndividualDraftRow(t, s, created)
+	assertIndividualDraftCounts(t, s, created)
+	assertIndividualDraftRevision(t, s, created)
+	assertIndividualDraftRead(t, s, created)
+	assertIndividualDraftCompleteness(t, s, created)
+}
 
+func createIndividualDraft(t *testing.T, s *testServer) Draft {
+	t.Helper()
 	createRec := s.request(t, tokenOwner, http.MethodPost, "/api/v1/parties/drafts",
 		createBody(t, "individual", "full", map[string]any{}), "")
 	assertStatus(t, createRec, http.StatusCreated)
@@ -24,8 +33,11 @@ func TestIndividualDraftJourney(t *testing.T) {
 	if created.Profile.GivenNames != nil {
 		t.Fatalf("sparse draft unexpectedly has given names %v", *created.Profile.GivenNames)
 	}
+	return created
+}
 
-	// Independent fresh read of the first persistent write.
+func assertIndividualDraftRow(t *testing.T, s *testServer, created Draft) {
+	t.Helper()
 	var kind, purpose, state, owner, source, maker, office, packVersion string
 	var revision int
 	var createdAt, updatedAt time.Time
@@ -45,6 +57,10 @@ func TestIndividualDraftJourney(t *testing.T) {
 	if packVersion != "EXAMPLE-1" || !createdAt.Equal(fixedInstant) || !updatedAt.Equal(fixedInstant) {
 		t.Fatalf("application edition/time = %q %v %v", packVersion, createdAt, updatedAt)
 	}
+}
+
+func assertIndividualDraftCounts(t *testing.T, s *testServer, created Draft) {
+	t.Helper()
 	if got := scalarInt(t, s.store, `SELECT count(*) FROM party_application_version WHERE application = $1`, created.Reference); got != 1 {
 		t.Fatalf("version rows = %d, want 1", got)
 	}
@@ -54,10 +70,12 @@ func TestIndividualDraftJourney(t *testing.T) {
 	if got := scalarInt(t, s.store, `SELECT count(*) FROM history_record WHERE target = $1 AND action = 'draft_created'`, created.Reference); got != 1 {
 		t.Fatalf("created history rows = %d, want 1", got)
 	}
+}
 
-	fullProfile := validIndividual()
+func assertIndividualDraftRevision(t *testing.T, s *testServer, created Draft) {
+	t.Helper()
 	reviseRec := s.request(t, tokenOwner, http.MethodPut, "/api/v1/parties/drafts/"+created.Reference,
-		reviseBody(t, 1, fullProfile), "")
+		reviseBody(t, 1, validIndividual()), "")
 	assertStatus(t, reviseRec, http.StatusOK)
 	revised := decodeDraft(t, reviseRec)
 	if revised.Revision != 2 {
@@ -69,8 +87,11 @@ func TestIndividualDraftJourney(t *testing.T) {
 	if revised.Profile.AnnualTurnover == nil || revised.Profile.AnnualTurnover.String() != "100000.00" {
 		t.Fatalf("revised turnover = %v, want exact 100000.00", revised.Profile.AnnualTurnover)
 	}
+	assertIndividualDraftStoredRevision(t, s, created)
+}
 
-	// Independent fresh reads of the revision and snapshots.
+func assertIndividualDraftStoredRevision(t *testing.T, s *testServer, created Draft) {
+	t.Helper()
 	if got := scalarInt(t, s.store, `SELECT revision FROM party_application WHERE reference = $1`, created.Reference); got != 2 {
 		t.Fatalf("stored revision = %d, want 2", got)
 	}
@@ -102,7 +123,10 @@ func TestIndividualDraftJourney(t *testing.T) {
 		created.Reference); got != 1 {
 		t.Fatalf("changed field history rows = %d, want 1", got)
 	}
+}
 
+func assertIndividualDraftRead(t *testing.T, s *testServer, created Draft) {
+	t.Helper()
 	getRec := s.request(t, tokenOwner, http.MethodGet, "/api/v1/parties/drafts/"+created.Reference, "", "")
 	assertStatus(t, getRec, http.StatusOK)
 	readBack := decodeDraft(t, getRec)
@@ -120,7 +144,10 @@ func TestIndividualDraftJourney(t *testing.T) {
 		created.Reference); got != 1 {
 		t.Fatalf("protected read audit rows = %d, want 1", got)
 	}
+}
 
+func assertIndividualDraftCompleteness(t *testing.T, s *testServer, created Draft) {
+	t.Helper()
 	completenessRec := s.request(t, tokenOwner, http.MethodGet,
 		"/api/v1/parties/drafts/"+created.Reference+"/completeness", "", "")
 	assertStatus(t, completenessRec, http.StatusOK)

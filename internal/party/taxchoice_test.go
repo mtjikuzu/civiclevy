@@ -19,7 +19,15 @@ func createSelectionsBody(t *testing.T, purpose string, profile map[string]any, 
 func TestDraftTaxSelectionsThresholdsAndSafeReasons(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
+	assertVATThresholdSelections(t, s)
+	assertVATDirectSelection(t, s)
+	assertPAYESelections(t, s)
+	assertCustomsSelections(t, s)
+	assertIncomeSelection(t, s)
+}
 
+func assertVATThresholdSelections(t *testing.T, s *testServer) {
+	t.Helper()
 	refused := s.request(t, tokenOwner, http.MethodPost, "/api/v1/parties/drafts",
 		createSelectionsBody(t, "full", withTurnover(validIndividual(), "99999.99"),
 			[]any{map[string]any{"type": "vat"}}), "")
@@ -60,7 +68,10 @@ func TestDraftTaxSelectionsThresholdsAndSafeReasons(t *testing.T) {
 		voluntaryDraft.Reference); got != "vat:on_completion:true" {
 		t.Fatalf("stored voluntary selection = %q", got)
 	}
+}
 
+func assertVATDirectSelection(t *testing.T, s *testServer) {
+	t.Helper()
 	direct := s.request(t, tokenOwner, http.MethodPost, "/api/v1/parties/drafts",
 		createSelectionsBody(t, "full", withTurnover(validIndividual(), "500000"),
 			[]any{map[string]any{"type": "vat"}}), "")
@@ -73,7 +84,10 @@ func TestDraftTaxSelectionsThresholdsAndSafeReasons(t *testing.T) {
 	if got := scalarString(t, s.store, `SELECT selections->0->>'type' FROM party_application WHERE reference = $1`, directDraft.Reference); got != "vat" {
 		t.Fatalf("stored direct selection type = %q", got)
 	}
+}
 
+func assertPAYESelections(t *testing.T, s *testServer) {
+	t.Helper()
 	noEmployees := validIndividual()
 	noEmployees["employee_count"] = 0
 	payeRefused := s.request(t, tokenOwner, http.MethodPost, "/api/v1/parties/drafts",
@@ -92,7 +106,10 @@ func TestDraftTaxSelectionsThresholdsAndSafeReasons(t *testing.T) {
 		!hasReason(eligibility[0].Reasons, countrypack.ReasonEmployeesPresent) {
 		t.Fatalf("PAYE eligibility = %+v", eligibility)
 	}
+}
 
+func assertCustomsSelections(t *testing.T, s *testServer) {
+	t.Helper()
 	noTrade := validIndividual()
 	noTrade["import_intent"] = false
 	noTrade["export_intent"] = false
@@ -109,7 +126,10 @@ func TestDraftTaxSelectionsThresholdsAndSafeReasons(t *testing.T) {
 	if eligibility := decodeDraft(t, customs).Eligibility; len(eligibility) != 1 || eligibility[0].Outcome != countrypack.TaxOutcomeDirectlyEligible {
 		t.Fatalf("customs eligibility = %+v", eligibility)
 	}
+}
 
+func assertIncomeSelection(t *testing.T, s *testServer) {
+	t.Helper()
 	resident := validIndividual()
 	resident["economic_activity"] = false
 	delete(resident, "primary_sector")
@@ -147,7 +167,14 @@ func hasReason(reasons []string, want string) bool {
 func TestDraftSelectionShapeReviseAndProtectedPurposeRules(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
+	assertSelectionShapeCases(t, s)
+	assertSelectionPurposeRules(t, s)
+	assertSelectionRevisionRules(t, s)
+	assertSelectionGuardedRevision(t, s)
+}
 
+func assertSelectionShapeCases(t *testing.T, s *testServer) {
+	t.Helper()
 	shapeCases := []struct {
 		name       string
 		selections any
@@ -161,17 +188,25 @@ func TestDraftSelectionShapeReviseAndProtectedPurposeRules(t *testing.T) {
 		{name: "long start", selections: []any{map[string]any{"type": "income_tax", "requested_start": strings.Repeat("x", 41)}}, pointer: "/selections/0/requested_start", reason: "too_long"},
 	}
 	for _, tc := range shapeCases {
-		rec := s.request(t, tokenOwner, http.MethodPost, "/api/v1/parties/drafts",
-			createSelectionsBody(t, "full", validIndividual(), tc.selections), "")
-		assertStatus(t, rec, http.StatusUnprocessableEntity)
-		if issue, ok := findIssue(decodeProblem(t, rec).Errors, tc.pointer); !ok || issue.Reason != tc.reason {
-			t.Fatalf("%s errors = %+v, want %s at %s", tc.name, decodeProblem(t, rec).Errors, tc.reason, tc.pointer)
-		}
+		assertSelectionShapeCase(t, s, tc.name, tc.selections, tc.pointer, tc.reason)
 	}
 	if got := scalarInt(t, s.store, `SELECT count(*) FROM party_application`); got != 0 {
 		t.Fatalf("shape-refused drafts = %d, want 0", got)
 	}
+}
 
+func assertSelectionShapeCase(t *testing.T, s *testServer, name string, selections any, pointer, reason string) {
+	t.Helper()
+	rec := s.request(t, tokenOwner, http.MethodPost, "/api/v1/parties/drafts",
+		createSelectionsBody(t, "full", validIndividual(), selections), "")
+	assertStatus(t, rec, http.StatusUnprocessableEntity)
+	if issue, ok := findIssue(decodeProblem(t, rec).Errors, pointer); !ok || issue.Reason != reason {
+		t.Fatalf("%s errors = %+v, want %s at %s", name, decodeProblem(t, rec).Errors, reason, pointer)
+	}
+}
+
+func assertSelectionPurposeRules(t *testing.T, s *testServer) {
+	t.Helper()
 	light := validIndividual()
 	delete(light, "annual_turnover")
 	delete(light, "employee_count")
@@ -191,7 +226,10 @@ func TestDraftSelectionShapeReviseAndProtectedPurposeRules(t *testing.T) {
 	if issue, ok := findIssue(decodeProblem(t, amendmentRec).Errors, "/selections"); !ok || issue.Reason != "not_allowed" {
 		t.Fatalf("amendment selection errors = %+v", decodeProblem(t, amendmentRec).Errors)
 	}
+}
 
+func assertSelectionRevisionRules(t *testing.T, s *testServer) {
+	t.Helper()
 	draft := s.request(t, tokenOwner, http.MethodPost, "/api/v1/parties/drafts",
 		createSelectionsBody(t, "full", withTurnover(validIndividual(), "100000"),
 			[]any{map[string]any{"type": "vat", "voluntary": true}}), "")
@@ -217,7 +255,10 @@ func TestDraftSelectionShapeReviseAndProtectedPurposeRules(t *testing.T) {
 	if read := decodeDraft(t, getRec); len(read.Eligibility) != 1 || read.Eligibility[0].Outcome != countrypack.TaxOutcomeDirectlyEligible {
 		t.Fatalf("read draft eligibility = %+v", read.Eligibility)
 	}
+}
 
+func assertSelectionGuardedRevision(t *testing.T, s *testServer) {
+	t.Helper()
 	guarded := decodeDraft(t, s.request(t, tokenOwner, http.MethodPost, "/api/v1/parties/drafts",
 		createSelectionsBody(t, "full", withTurnover(validIndividual(), "100000"),
 			[]any{map[string]any{"type": "vat", "voluntary": true}}), ""))
@@ -258,6 +299,15 @@ func seedApprovedPartyWithSelections(t *testing.T, s *testServer, reference stri
 func TestAmendmentDraftRechecksStoredSelections(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
+	assertAmendmentSeededSelections(t, s)
+	assertAmendmentInvalidCases(t, s)
+	draft, validProfile := assertAmendmentValidDraft(t, s)
+	assertAmendmentRefusedRevise(t, s, draft)
+	assertAmendmentSelectionPayloadRules(t, s, draft, validProfile)
+}
+
+func assertAmendmentSeededSelections(t *testing.T, s *testServer) {
+	t.Helper()
 	selections := []countrypack.TaxChoice{
 		{Type: countrypack.TaxTypeVAT, RequestedStart: "on_completion", Voluntary: true},
 		{Type: countrypack.TaxTypePAYE, RequestedStart: "on_completion"},
@@ -267,7 +317,10 @@ func TestAmendmentDraftRechecksStoredSelections(t *testing.T) {
 	if got := scalarInt(t, s.store, `SELECT jsonb_array_length(selections) FROM party_application WHERE reference = 'party-selected-app'`); got != 3 {
 		t.Fatalf("seeded selections = %d, want 3", got)
 	}
+}
 
+func assertAmendmentInvalidCases(t *testing.T, s *testServer) {
+	t.Helper()
 	invalidCases := []struct {
 		name   string
 		mutate func(map[string]any)
@@ -278,18 +331,26 @@ func TestAmendmentDraftRechecksStoredSelections(t *testing.T) {
 		{name: "intent invalidates customs", mutate: func(p map[string]any) { p["import_intent"] = false; p["export_intent"] = false }, detail: countrypack.ReasonNoTradeIntent},
 	}
 	for _, tc := range invalidCases {
-		payload := amendmentPayload(t, tc.mutate)
-		rec := s.request(t, tokenOwner, http.MethodPost, "/api/v1/parties/drafts", mustJSON(t, payload), "")
-		assertStatus(t, rec, http.StatusUnprocessableEntity)
-		if issue, ok := findIssue(decodeProblem(t, rec).Errors, "/profile"); !ok || issue.Reason != "invalidates_registration" ||
-			!strings.Contains(issue.Detail, tc.detail) {
-			t.Fatalf("%s errors = %+v", tc.name, decodeProblem(t, rec).Errors)
-		}
+		assertAmendmentInvalidCase(t, s, tc.name, tc.mutate, tc.detail)
 	}
 	if got := scalarInt(t, s.store, `SELECT count(*) FROM party_application WHERE purpose = 'profile_amendment'`); got != 0 {
 		t.Fatalf("invalid amendments stored = %d, want 0", got)
 	}
+}
 
+func assertAmendmentInvalidCase(t *testing.T, s *testServer, name string, mutate func(map[string]any), detail string) {
+	t.Helper()
+	payload := amendmentPayload(t, mutate)
+	rec := s.request(t, tokenOwner, http.MethodPost, "/api/v1/parties/drafts", mustJSON(t, payload), "")
+	assertStatus(t, rec, http.StatusUnprocessableEntity)
+	if issue, ok := findIssue(decodeProblem(t, rec).Errors, "/profile"); !ok || issue.Reason != "invalidates_registration" ||
+		!strings.Contains(issue.Detail, detail) {
+		t.Fatalf("%s errors = %+v", name, decodeProblem(t, rec).Errors)
+	}
+}
+
+func assertAmendmentValidDraft(t *testing.T, s *testServer) (Draft, map[string]any) {
+	t.Helper()
 	validProfile := validIndividual()
 	validProfile["annual_turnover"] = "200000.00"
 	validPayload := map[string]any{"kind": "individual", "purpose": PurposeProfileAmendment, "profile": validProfile}
@@ -305,7 +366,11 @@ func TestAmendmentDraftRechecksStoredSelections(t *testing.T) {
 	if got := scalarInt(t, s.store, `SELECT jsonb_array_length(selections) FROM party_application WHERE reference = 'party-selected-app'`); got != 3 {
 		t.Fatalf("original selections changed = %d, want 3", got)
 	}
+	return draft, validProfile
+}
 
+func assertAmendmentRefusedRevise(t *testing.T, s *testServer, draft Draft) {
+	t.Helper()
 	badRevise := validIndividual()
 	badRevise["annual_turnover"] = "50000.00"
 	reviseRec := s.request(t, tokenOwner, http.MethodPut, "/api/v1/parties/drafts/"+draft.Reference,
@@ -318,7 +383,10 @@ func TestAmendmentDraftRechecksStoredSelections(t *testing.T) {
 		`SELECT a.revision::text || ':' || (v.profile->>'annual_turnover') FROM party_application_version v JOIN party_application a ON a.reference = v.application AND a.revision = v.revision WHERE a.reference = $1`, draft.Reference); got != "1:200000.00" {
 		t.Fatalf("amendment after refused revise = %q", got)
 	}
+}
 
+func assertAmendmentSelectionPayloadRules(t *testing.T, s *testServer, draft Draft, validProfile map[string]any) {
+	t.Helper()
 	amendSelections := amendmentPayload(t, nil)
 	amendSelections["subject_party"] = "party-selected"
 	amendSelections["selections"] = []any{map[string]any{"type": "income_tax"}}

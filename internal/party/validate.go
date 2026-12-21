@@ -12,11 +12,24 @@ import (
 )
 
 const (
-	pointerSelections      = "/selections"
-	pointerResidenceStatus = "/profile/residence_status"
-	pointerSubtype         = "/profile/subtype"
-	pointerLegalForm       = "/profile/legal_form"
-	pointerLEI             = "/profile/lei"
+	pointerSelections       = "/selections"
+	pointerResidenceStatus  = "/profile/residence_status"
+	pointerSubtype          = "/profile/subtype"
+	pointerLegalForm        = "/profile/legal_form"
+	pointerLEI              = "/profile/lei"
+	pointerAddress          = "/address"
+	pointerFinancialYear    = "/profile/financial_year_end"
+	pointerResidenceCountry = "/profile/residence_country"
+	pointerCompanyNumber    = "/profile/company_number"
+	pointerDocumentKind     = "/profile/identity/document_kind"
+	pointerIssuingCountry   = "/profile/identity/issuing_country"
+	pointerDocumentNumber   = "/profile/identity/document_number"
+	pointerBankReference    = "/profile/bank_reference"
+	reasonCalendarDate      = "must be a valid calendar date"
+	reasonMonthAndDay       = "must be a valid month and day"
+	reasonIdentifierFormat  = "must contain letters, digits, spaces or hyphens only"
+	reasonCountryCode       = "must be a supported country code"
+	reasonLightPath         = "not applicable to the light path"
 )
 
 func checkText(s *string, pointer string, limit int, required bool, out *issueList) bool {
@@ -63,7 +76,7 @@ func validatePastDate(s *string, pointer, today string, out *issueList) {
 		return
 	}
 	if !validCalendarDate(*s) {
-		out.add(pointer, "invalid_date", "must be a valid calendar date")
+		out.add(pointer, "invalid_date", reasonCalendarDate)
 		return
 	}
 	if *s > today {
@@ -76,7 +89,7 @@ func validateExpiryDate(s *string, pointer, today string, out *issueList) {
 		return
 	}
 	if !validCalendarDate(*s) {
-		out.add(pointer, "invalid_date", "must be a valid calendar date")
+		out.add(pointer, "invalid_date", reasonCalendarDate)
 		return
 	}
 	if *s < today {
@@ -155,9 +168,9 @@ func validateResidence(p *Profile, pack *countrypack.Pack, out *issueList) {
 			statusOK = false
 		}
 	}
-	countryOK := checkText(p.ResidenceCountry, "/profile/residence_country", 40, true, out)
+	countryOK := checkText(p.ResidenceCountry, pointerResidenceCountry, 40, true, out)
 	if countryOK && !hasJurisdiction(pack, *p.ResidenceCountry) {
-		out.add("/profile/residence_country", "unknown_code", "must be a supported country code")
+		out.add(pointerResidenceCountry, "unknown_code", reasonCountryCode)
 		countryOK = false
 	}
 	if !statusOK || !countryOK {
@@ -166,10 +179,10 @@ func validateResidence(p *Profile, pack *countrypack.Pack, out *issueList) {
 	status := *p.ResidenceStatus
 	country := *p.ResidenceCountry
 	if status == residenceResident && country != countryHome {
-		out.add("/profile/residence_country", "invalid_residence", "resident must reside in the home country")
+		out.add(pointerResidenceCountry, "invalid_residence", "resident must reside in the home country")
 	}
 	if status == residenceNonResident && country == countryHome {
-		out.add("/profile/residence_country", "invalid_residence", "non-resident must reside outside the home country")
+		out.add(pointerResidenceCountry, "invalid_residence", "non-resident must reside outside the home country")
 	}
 }
 
@@ -180,7 +193,7 @@ func validateIndividual(p *Profile, pack *countrypack.Pack, today string, out *i
 	if p.Nationality != nil {
 		if checkText(p.Nationality, "/profile/nationality", 40, true, out) &&
 			!hasJurisdiction(pack, *p.Nationality) {
-			out.add("/profile/nationality", "unknown_code", "must be a supported country code")
+			out.add("/profile/nationality", "unknown_code", reasonCountryCode)
 		}
 	}
 }
@@ -257,7 +270,7 @@ func validateAccreditationDate(value *string, pointer string, out *issueList) bo
 		return false
 	}
 	if !validCalendarDate(*value) {
-		out.add(pointer, "invalid_date", "must be a valid calendar date")
+		out.add(pointer, "invalid_date", reasonCalendarDate)
 		return false
 	}
 	return true
@@ -302,7 +315,7 @@ func validateBranch(b *Branch, index int, pack *countrypack.Pack, seen map[strin
 	validateBranchFields(b, base, pack, out)
 	if key, ok := branchAddressKey(b.Address); ok {
 		if seen[key] {
-			out.add(base+"/address", "duplicate", "branch address is listed more than once")
+			out.add(base+pointerAddress, "duplicate", "branch address is listed more than once")
 			return
 		}
 		seen[key] = true
@@ -311,14 +324,14 @@ func validateBranch(b *Branch, index int, pack *countrypack.Pack, seen map[strin
 
 func validateBranchAddress(b *Branch, base string, pack *countrypack.Pack, out *issueList) {
 	if b.Address == nil {
-		out.add(base+"/address", "missing", "branch address is required")
+		out.add(base+pointerAddress, "missing", "branch address is required")
 		return
 	}
 	if b.Address.Use == nil {
 		use := addressPhysical
 		b.Address.Use = &use
 	}
-	validateAddressAt(b.Address, base+"/address", pack, map[string]bool{}, out)
+	validateAddressAt(b.Address, base+pointerAddress, pack, map[string]bool{}, out)
 }
 
 func validateBranchFields(b *Branch, base string, pack *countrypack.Pack, out *issueList) {
@@ -404,7 +417,7 @@ func validateRelationship(r *Relationship, index int, pack *countrypack.Pack, se
 		out.add(base+"/kind", "unknown_code", "must be a configured relationship kind")
 	}
 	if !hasJurisdiction(pack, r.Country) {
-		out.add(base+"/country", "unknown_code", "must be a supported country code")
+		out.add(base+"/country", "unknown_code", reasonCountryCode)
 	}
 	validateRelationshipTIN(r, base+"/tin", out)
 	validateRelationshipLEI(r, base+"/lei", pack, out)
@@ -427,7 +440,7 @@ func validateRelationshipTIN(r *Relationship, pointer string, out *issueList) {
 	}
 	normalized, err := normalizeIdentifier(r.TIN)
 	if err != nil {
-		out.add(pointer, "invalid_format", "must contain letters, digits, spaces or hyphens only")
+		out.add(pointer, "invalid_format", reasonIdentifierFormat)
 		return
 	}
 	r.TIN = normalized
@@ -442,7 +455,7 @@ func validateRelationshipLEI(r *Relationship, pointer string, pack *countrypack.
 	}
 	normalized, err := normalizeIdentifier(r.LEI)
 	if err != nil {
-		out.add(pointer, "invalid_format", "must contain letters, digits, spaces or hyphens only")
+		out.add(pointer, "invalid_format", reasonIdentifierFormat)
 		return
 	}
 	r.LEI = normalized
@@ -463,18 +476,18 @@ func validateFinancialYearEnd(p *Profile, out *issueList) {
 	if len(value) == 10 {
 		date, err := time.Parse(time.DateOnly, value)
 		if err != nil || date.Format(time.DateOnly) != value {
-			out.add("/profile/financial_year_end", "invalid_date", "must be a valid month and day")
+			out.add(pointerFinancialYear, "invalid_date", reasonMonthAndDay)
 			return
 		}
 		value = date.Format("01-02")
 	}
 	if len(value) != 5 {
-		out.add("/profile/financial_year_end", "invalid_date", "must be a valid month and day")
+		out.add(pointerFinancialYear, "invalid_date", reasonMonthAndDay)
 		return
 	}
 	date, err := time.Parse("01-02", value)
 	if err != nil || date.Format("01-02") != value {
-		out.add("/profile/financial_year_end", "invalid_date", "must be a valid month and day")
+		out.add(pointerFinancialYear, "invalid_date", reasonMonthAndDay)
 		return
 	}
 	*p.FinancialYearEnd = value
@@ -493,7 +506,7 @@ func validateLegalForm(p *Profile, pack *countrypack.Pack, out *issueList) {
 	legalOK := checkText(p.LegalForm, pointerLegalForm, 40, true, out)
 	countryOK := checkText(p.IncorporationCountry, "/profile/incorporation_country", 40, true, out)
 	if countryOK && !hasJurisdiction(pack, *p.IncorporationCountry) {
-		out.add("/profile/incorporation_country", "unknown_code", "must be a supported country code")
+		out.add("/profile/incorporation_country", "unknown_code", reasonCountryCode)
 		countryOK = false
 	}
 	if !legalOK {
@@ -510,17 +523,17 @@ func validateLegalForm(p *Profile, pack *countrypack.Pack, out *issueList) {
 }
 
 func validateCompanyNumber(p *Profile, pack *countrypack.Pack, out *issueList) {
-	if !checkText(p.CompanyNumber, "/profile/company_number", 40, true, out) {
+	if !checkText(p.CompanyNumber, pointerCompanyNumber, 40, true, out) {
 		return
 	}
 	normalized, err := normalizeIdentifier(*p.CompanyNumber)
 	if err != nil {
-		out.add("/profile/company_number", "invalid_format", "must contain letters, digits, spaces or hyphens only")
+		out.add(pointerCompanyNumber, "invalid_format", reasonIdentifierFormat)
 		return
 	}
 	*p.CompanyNumber = normalized
 	if !matchesFormat(pack.Identity.CompanyNumber, normalized) {
-		out.add("/profile/company_number", "invalid_format", "does not match the company number format")
+		out.add(pointerCompanyNumber, "invalid_format", "does not match the company number format")
 	}
 }
 
@@ -537,26 +550,26 @@ func validateIdentity(p *Profile, pack *countrypack.Pack, today string, out *iss
 }
 
 func validateDocumentKind(id *Identity, pack *countrypack.Pack, out *issueList) (countrypack.DocumentKind, bool) {
-	if !checkText(id.DocumentKind, "/profile/identity/document_kind", 40, true, out) {
+	if !checkText(id.DocumentKind, pointerDocumentKind, 40, true, out) {
 		return countrypack.DocumentKind{}, false
 	}
 	kind, found := findDocumentKind(pack, *id.DocumentKind)
 	if !found {
-		out.add("/profile/identity/document_kind", "unknown_code", "must be a supported document kind")
+		out.add(pointerDocumentKind, "unknown_code", "must be a supported document kind")
 	}
 	return kind, found
 }
 
 func validateIssuingCountry(id *Identity, pack *countrypack.Pack, kind countrypack.DocumentKind, kindFound bool, out *issueList) bool {
-	if !checkText(id.IssuingCountry, "/profile/identity/issuing_country", 40, true, out) {
+	if !checkText(id.IssuingCountry, pointerIssuingCountry, 40, true, out) {
 		return false
 	}
 	if !hasJurisdiction(pack, *id.IssuingCountry) {
-		out.add("/profile/identity/issuing_country", "unknown_code", "must be a supported country code")
+		out.add(pointerIssuingCountry, "unknown_code", reasonCountryCode)
 		return false
 	}
 	if kindFound && !containsString(kind.Issuers, *id.IssuingCountry) {
-		out.add("/profile/identity/issuing_country", "not_allowed", "issuer is not allowed for this document kind")
+		out.add(pointerIssuingCountry, "not_allowed", "issuer is not allowed for this document kind")
 		return false
 	}
 	return true
@@ -567,22 +580,22 @@ func validateResidenceIdentityRule(p *Profile, id *Identity, kind countrypack.Do
 		return
 	}
 	if kind.Code != "passport" || id.IssuingCountry == nil || *id.IssuingCountry != "AWAY" {
-		out.add("/profile/identity/document_kind", "not_allowed", "non-resident individual must use an AWAY passport")
+		out.add(pointerDocumentKind, "not_allowed", "non-resident individual must use an AWAY passport")
 	}
 }
 
 func validateDocumentNumber(id *Identity, kind countrypack.DocumentKind, kindFound bool, out *issueList) {
-	if !checkText(id.DocumentNumber, "/profile/identity/document_number", 40, true, out) {
+	if !checkText(id.DocumentNumber, pointerDocumentNumber, 40, true, out) {
 		return
 	}
 	normalized, err := normalizeIdentifier(*id.DocumentNumber)
 	if err != nil {
-		out.add("/profile/identity/document_number", "invalid_format", "must contain letters, digits, spaces or hyphens only")
+		out.add(pointerDocumentNumber, "invalid_format", reasonIdentifierFormat)
 		return
 	}
 	*id.DocumentNumber = normalized
 	if kindFound && !matchesFormat(kind.Format, normalized) {
-		out.add("/profile/identity/document_number", "invalid_format", "does not match the document format")
+		out.add(pointerDocumentNumber, "invalid_format", "does not match the document format")
 	}
 }
 
@@ -691,7 +704,7 @@ func validateAddressCountry(country *string, pointer string, pack *countrypack.P
 	}
 	countryValue := *country
 	if !hasJurisdiction(pack, countryValue) {
-		out.add(pointer, "unknown_code", "must be a supported country code")
+		out.add(pointer, "unknown_code", reasonCountryCode)
 		return countrypack.AddressFormat{}, nil, false
 	}
 	format, ok := pack.AddressFormats[countryValue]
@@ -843,16 +856,16 @@ func validateEconomic(p *Profile, kind, purpose string, pack *countrypack.Pack, 
 
 func rejectLightFinancial(p *Profile, out *issueList) {
 	if p.AnnualTurnover != nil {
-		out.add("/profile/annual_turnover", "not_allowed", "not applicable to the light path")
+		out.add("/profile/annual_turnover", "not_allowed", reasonLightPath)
 	}
 	if p.EmployeeCount != nil {
-		out.add("/profile/employee_count", "not_allowed", "not applicable to the light path")
+		out.add("/profile/employee_count", "not_allowed", reasonLightPath)
 	}
 	if p.ExpectedRefund != nil {
-		out.add("/profile/expected_refund", "not_allowed", "not applicable to the light path")
+		out.add("/profile/expected_refund", "not_allowed", reasonLightPath)
 	}
 	if p.BankReference != nil {
-		out.add("/profile/bank_reference", "not_allowed", "not applicable to the light path")
+		out.add(pointerBankReference, "not_allowed", reasonLightPath)
 	}
 }
 
@@ -878,17 +891,17 @@ func validateEmployeeCount(p *Profile, out *issueList) {
 }
 
 func validateBankReference(p *Profile, pack *countrypack.Pack, out *issueList) {
-	if !checkText(p.BankReference, "/profile/bank_reference", 40, true, out) {
+	if !checkText(p.BankReference, pointerBankReference, 40, true, out) {
 		return
 	}
 	normalized, err := normalizeIdentifier(*p.BankReference)
 	if err != nil {
-		out.add("/profile/bank_reference", "invalid_format", "must contain letters, digits, spaces or hyphens only")
+		out.add(pointerBankReference, "invalid_format", reasonIdentifierFormat)
 		return
 	}
 	*p.BankReference = normalized
 	if !matchesFormat(pack.Identity.BankToken, normalized) {
-		out.add("/profile/bank_reference", "invalid_format", "does not match the bank token format")
+		out.add(pointerBankReference, "invalid_format", "does not match the bank token format")
 	}
 }
 
@@ -901,7 +914,7 @@ func validateLEI(p *Profile, pack *countrypack.Pack, out *issueList) {
 	}
 	normalized, err := normalizeIdentifier(*p.LEI)
 	if err != nil {
-		out.add(pointerLEI, "invalid_format", "must contain letters, digits, spaces or hyphens only")
+		out.add(pointerLEI, "invalid_format", reasonIdentifierFormat)
 		return
 	}
 	*p.LEI = normalized
