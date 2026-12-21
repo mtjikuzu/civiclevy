@@ -36,6 +36,7 @@ The product code and tests in this repository were written by AI coding agents, 
 
 - **Tirion** writes all product code and tests: Go services, SQL migrations, OpenAPI, the guide and the acceptance suites.
   Each backlog item is one Tirion run on its own `night/<item>` branch.
+  From 21 December, daytime Tirion runs moved to a developer workstation, built on the `develop` branch and merged into main the same day: E7d (effective beneficial ownership) and SonarQube cleanup refactors that clear complexity, duplicated-literal and long-parameter-list findings without changing behaviour.
   - Build, plan, ask and utility roles run on **DeepSeek V4.1 Flash through Command Code** (`deepseek/deepseek-v4.1-flash`) since 20 December 2026.
   - Earlier runs used DeepSeek Flash through the DeepSeek API (from 17 December) and through Openference (19 to 20 December).
   - A five-item trial on 17 December ran Tirion on OpenAI `gpt-6.3-astra`.
