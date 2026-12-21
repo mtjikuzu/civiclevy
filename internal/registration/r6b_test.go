@@ -234,6 +234,35 @@ func TestRejectionRequiresReasonAndResubmissionPreservesRejectionAndRerunsChecks
 	assertStatus(t, lookup, http.StatusNotFound)
 }
 
+func TestReturnedAmendmentResubmitKeepsReservationAndRefusesOtherHolder(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	_ = approveIndividual(t, s)
+	e2mForceReview(s)
+	draft := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "2 Returned Road"))
+	assertStatus(t, submitDraft(t, s, tokenOwner, draft.Reference, 1, ""), http.StatusOK)
+
+	returned := s.request(t, tokenCheckerA, http.MethodPost, returnPath(draft.Reference),
+		actionBody(t, 1, "correct address"), "")
+	assertStatus(t, returned, http.StatusOK)
+	if decodeApp(t, returned).State != StateReturned {
+		t.Fatalf("returned state = %q", decodeApp(t, returned).State)
+	}
+	corrected := withAddress(individualWith("000000001", "Ada", "Lovelace"), "3 Corrected Road")
+	revised := s.request(t, tokenOwner, http.MethodPost, revisePath(draft.Reference),
+		mustJSON(t, map[string]any{"revision": 1, "reason": "corrected address", "profile": corrected}), "")
+	assertStatus(t, revised, http.StatusOK)
+	assertStatus(t, submitDraft(t, s, tokenOwner, draft.Reference, 2, ""), http.StatusOK)
+
+	competing := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "4 Competing Road"))
+	conflict := submitDraft(t, s, tokenOwner, competing.Reference, 1, "")
+	assertStatus(t, conflict, http.StatusConflict)
+	if problem := decodeProblem(t, conflict); problem.Detail != "conflict" ||
+		len(problem.Errors) != 1 || problem.Errors[0].Reason != maintenanceRequestOpenReason {
+		t.Fatalf("competing amendment problem = %+v", problem)
+	}
+}
+
 func TestReturnRequiresReasonAndCorrectionKeepsReservation(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)

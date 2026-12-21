@@ -71,6 +71,9 @@ func Reserve(ctx context.Context, db store.DBTX, r Reservation, now time.Time) e
 		return err
 	}
 	if found {
+		if active.HolderKind == r.HolderKind && active.ActiveID == r.HolderID {
+			return nil
+		}
 		return active
 	}
 	_, err = db.Exec(ctx,
