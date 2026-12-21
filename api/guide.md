@@ -241,6 +241,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/taxpayers/{tin}/ownership-declarations` | `post_api_v1_taxpayers_tin_ownership_declarations` |
 | POST | `/api/v1/taxpayers/{tin}/ownership-declarations/{reference}/approve` | `post_api_v1_taxpayers_tin_ownership_declarations_reference_approve` |
 | GET | `/api/v1/taxpayers/{tin}/ownership-export` | `get_api_v1_taxpayers_tin_ownership_export` |
+| GET | `/api/v1/taxpayers/{tin}/effective-ownership` | `get_api_v1_taxpayers_tin_effective_ownership` |
 | GET | `/api/v1/taxpayers/{tin}/mandates` | `get_api_v1_taxpayers_tin_mandates` |
 | POST | `/api/v1/taxpayers/{tin}/mandates` | `post_api_v1_taxpayers_tin_mandates` |
 | GET | `/api/v1/taxpayers/{tin}/mandates/{mandate}` | `get_api_v1_taxpayers_tin_mandates_mandate` |
@@ -373,6 +374,12 @@ Operation families:
   in the party's serving office. Type states are `pending`, `approved`,
   `rejected`, `active`, `suspended`, `closed`, `cancelled`; proposal states are
   `suspended`, `active` (reactivate), `closed`, `cancelled`.
+- **Effective ownership**: `GET /api/v1/taxpayers/{tin}/effective-ownership` lets a
+  checker or auditor in the party's serving office trace indirect beneficial
+  ownership as of the selected date-only day. Shares multiply along each
+  ownership path, distinct paths are aggregated per natural person and cycles
+  are flagged without counting a stake twice. The day defaults to the clock's
+  current UTC day.
 - **Taxpayer status**: a maker proposes a reasoned parent status change at
   `POST /api/v1/taxpayers/{tin}/status-requests`; an independent checker
   approves or rejects it. Parent states are `active`, `dormant`, `suspended`,

@@ -1533,6 +1533,36 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/effective-ownership:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+    get:
+      operationId: get_api_v1_taxpayers_tin_effective_ownership
+      tags: [Taxpayer]
+      summary: Trace effective beneficial ownership
+      description: Traverses the approved direct ownership and parent-link graph as of the selected date-only day for scoped staff in the party's serving office. Multiplies shares along each path, aggregates distinct paths per natural person, stops cycles without counting a stake twice and records a protected read.
+      parameters:
+        - $ref: '#/components/parameters/DateQuery'
+      x-access-policy:
+        roles: [checker, auditor]
+        ownership: staff_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A checker or auditor whose active office is in scope and matches the party's serving office.
+      responses:
+        '200':
+          description: Effective beneficial ownership as of the requested day
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EffectiveOwnership' }
+              examples:
+                example: { $ref: '#/components/examples/EffectiveOwnershipExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/taxpayers/{tin}/mandates:
     parameters:
       - $ref: '#/components/parameters/TinPath'
@@ -6591,6 +6621,58 @@ components:
         entity_kind: { type: string, enum: [entity, trust] }
         pack_version: { type: string }
         threshold_percent: { type: integer }
+    EffectiveOwnership:
+      type: object
+      required: [taxpayer, tin, as_of, owners, cycles]
+      additionalProperties: false
+      properties:
+        taxpayer: { type: string }
+        tin: { type: string }
+        as_of: { type: string, format: date }
+        owners:
+          type: array
+          items: { $ref: '#/components/schemas/EffectiveOwner' }
+        cycles:
+          type: array
+          items: { $ref: '#/components/schemas/CycleFlag' }
+    EffectiveOwner:
+      type: object
+      required: [key, full_name, effective_percent, paths]
+      additionalProperties: false
+      properties:
+        key: { type: string }
+        full_name: { type: string }
+        identifier: { type: string }
+        effective_percent: { type: string }
+        paths:
+          type: array
+          items: { $ref: '#/components/schemas/OwnershipPath' }
+    OwnershipPath:
+      type: object
+      required: [links, percent]
+      additionalProperties: false
+      properties:
+        links:
+          type: array
+          items: { $ref: '#/components/schemas/PathLink' }
+        percent: { type: string }
+    PathLink:
+      type: object
+      required: [from, to, percent]
+      additionalProperties: false
+      properties:
+        from: { type: string }
+        to: { type: string }
+        percent: { type: string }
+    CycleFlag:
+      type: object
+      required: [path, repeated_tin]
+      additionalProperties: false
+      properties:
+        path:
+          type: array
+          items: { type: string }
+        repeated_tin: { type: string }
     BODSEntity:
       type: object
       required: [statementId, statementType, recordId, name]
@@ -7209,6 +7291,28 @@ components:
         entity_kind: entity
         pack_version: EXAMPLE-1
         threshold_percent: 25
+    EffectiveOwnershipExample:
+      value:
+        taxpayer: taxpayer-example1234
+        tin: '000000012'
+        as_of: '2026-04-30'
+        owners:
+          - key: ADA-ID
+            full_name: Ada Lovelace
+            identifier: ADA-ID
+            effective_percent: '30'
+            paths:
+              - links:
+                  - from: '000000012'
+                    to: '000000011'
+                    percent: '50'
+                  - from: '000000011'
+                    to: ADA-ID
+                    percent: '60'
+                percent: '30'
+        cycles:
+          - path: ['000000012', '000000011', '000000012']
+            repeated_tin: '000000012'
     BODSExportExample:
       value:
         version: '0.4'
