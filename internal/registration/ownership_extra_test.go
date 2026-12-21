@@ -18,12 +18,12 @@ import (
 func TestE7cCase1ThresholdQualifiesOnlyFirstAndBothAppearInExportExtra(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
-	app := e7cApproveCompany(t, s)
+	app := e2cApproveOrg(t, s, e2cOrgProfile("trust"), nil)
 	tin := app.Taxpayer.TIN
 	decls := []any{
-		map[string]any{"role": "beneficiary", "full_name": "Don Director"},
-		map[string]any{"role": "trustee", "full_name": "Tess Trustee", "voting_percent": "25"},
-		map[string]any{"role": "protector", "full_name": "Pat Protector", "effective_control": true},
+		map[string]any{"role": "beneficiary", "identifier_absence_reason": "Not issued", "full_name": "Don Director"},
+		map[string]any{"role": "trustee", "identifier_absence_reason": "Not issued", "full_name": "Tess Trustee", "voting_percent": "25"},
+		map[string]any{"role": "protector", "identifier_absence_reason": "Not issued", "full_name": "Pat Protector", "effective_control": true},
 	}
 	submit := s.request(t, tokenMakerA, http.MethodPost, "/api/v1/taxpayers/"+tin+"/ownership-declarations",
 		mustJSON(t, map[string]any{"entity_kind": "trust", "declarations": decls}), "")
@@ -55,8 +55,9 @@ func TestE7cCase1ThresholdQualifiesOnlyFirstAndBothAppearInExportExtra(t *testin
 		}
 	}
 	pepSubmit := s.request(t, tokenMakerA, http.MethodPost, "/api/v1/taxpayers/"+tin+"/ownership-declarations",
-		mustJSON(t, map[string]any{"entity_kind": "entity", "declarations": []any{
-			map[string]any{"role": "shareholder", "full_name": "Pia Pep", "ownership_percent": "10", "pep": true},
+		mustJSON(t, map[string]any{"entity_kind": "trust", "declarations": []any{
+			decls[0], decls[1],
+			map[string]any{"role": "settlor", "identifier_absence_reason": "Not issued", "full_name": "Pia Pep", "ownership_percent": "10", "pep": true},
 		}}), "")
 	assertStatus(t, pepSubmit, http.StatusOK)
 }
@@ -71,26 +72,26 @@ func TestE7cOwnershipValidationErrors(t *testing.T) {
 		body map[string]any
 	}{
 		{"kind", map[string]any{"entity_kind": "other", "declarations": []any{
-			map[string]any{"role": "shareholder", "full_name": "Ada"}}}},
+			map[string]any{"role": "shareholder", "identifier_absence_reason": "Not issued", "full_name": "Ada"}}}},
 		{"empty", map[string]any{"entity_kind": "entity", "declarations": []any{}}},
 		{"role", map[string]any{"entity_kind": "entity", "declarations": []any{
 			map[string]any{"role": "ghost", "full_name": "Ada"}}}},
 		{"trust-role", map[string]any{"entity_kind": "trust", "declarations": []any{
 			map[string]any{"role": "director", "full_name": "Ada"}}}},
 		{"name-missing", map[string]any{"entity_kind": "entity", "declarations": []any{
-			map[string]any{"role": "shareholder", "full_name": "  "}}}},
+			map[string]any{"role": "shareholder", "identifier_absence_reason": "Not issued", "full_name": "  "}}}},
 		{"name-long", map[string]any{"entity_kind": "entity", "declarations": []any{
-			map[string]any{"role": "shareholder", "full_name": strings.Repeat("A", 161)}}}},
+			map[string]any{"role": "shareholder", "identifier_absence_reason": "Not issued", "full_name": strings.Repeat("A", 161)}}}},
 		{"name-dup", map[string]any{"entity_kind": "entity", "declarations": []any{
-			map[string]any{"role": "shareholder", "full_name": "Ada"},
+			map[string]any{"role": "shareholder", "identifier_absence_reason": "Not issued", "full_name": "Ada"},
 			map[string]any{"role": "director", "full_name": "ada"}}}},
 		{"percent", map[string]any{"entity_kind": "entity", "declarations": []any{
-			map[string]any{"role": "shareholder", "full_name": "Ada", "ownership_percent": "101"}}}},
+			map[string]any{"role": "shareholder", "identifier_absence_reason": "Not issued", "full_name": "Ada", "ownership_percent": "101"}}}},
 		{"percent-scale", map[string]any{"entity_kind": "entity", "declarations": []any{
-			map[string]any{"role": "shareholder", "full_name": "Ada", "ownership_percent": "1.234"}}}},
+			map[string]any{"role": "shareholder", "identifier_absence_reason": "Not issued", "full_name": "Ada", "ownership_percent": "1.234"}}}},
 		{"voting-total", map[string]any{"entity_kind": "entity", "declarations": []any{
-			map[string]any{"role": "shareholder", "full_name": "Ada", "voting_percent": "60"},
-			map[string]any{"role": "shareholder", "full_name": "Grace", "voting_percent": "41"}}}},
+			map[string]any{"role": "shareholder", "identifier_absence_reason": "Not issued", "full_name": "Ada", "voting_percent": "60"},
+			map[string]any{"role": "shareholder", "identifier_absence_reason": "Not issued", "full_name": "Grace", "voting_percent": "41"}}}},
 	}
 	for _, tc := range cases {
 		rec := s.request(t, tokenMakerA, http.MethodPost, path, mustJSON(t, tc.body), "")
@@ -98,9 +99,9 @@ func TestE7cOwnershipValidationErrors(t *testing.T) {
 	}
 	// Almond-trimming and one decimal digit exercise percent parsing branches.
 	ok := s.request(t, tokenMakerA, http.MethodPost, path, mustJSON(t, map[string]any{
-		"entity_kind": "trust", "declarations": []any{
-			map[string]any{"role": "beneficiary", "full_name": "Bea", "ownership_percent": "2.5"},
-			map[string]any{"role": "settlor", "full_name": "Sam", "ownership_percent": "1", "voting_percent": "10.05"},
+		"entity_kind": "entity", "declarations": []any{
+			map[string]any{"role": "shareholder", "identifier_absence_reason": "Not issued", "full_name": "Bea", "ownership_percent": "2.5"},
+			map[string]any{"role": "shareholder", "identifier_absence_reason": "Not issued", "full_name": "Sam", "ownership_percent": "1", "voting_percent": "10.05"},
 		},
 	}), "")
 	assertStatus(t, ok, http.StatusOK)
@@ -113,7 +114,7 @@ func TestE7cOwnershipApproveRefusalsAndExportErrors(t *testing.T) {
 	tin := app.Taxpayer.TIN
 	base := "/api/v1/taxpayers/" + tin + "/ownership-declarations"
 	body := mustJSON(t, map[string]any{"entity_kind": "entity", "declarations": []any{
-		map[string]any{"role": "shareholder", "full_name": "Ada", "ownership_percent": "25"}}})
+		map[string]any{"role": "shareholder", "identifier_absence_reason": "Not issued", "full_name": "Ada", "ownership_percent": "25"}}})
 	export := s.request(t, tokenAuditorA, http.MethodGet, "/api/v1/taxpayers/"+tin+"/ownership-export", "", "")
 	assertStatus(t, export, http.StatusNotFound)
 
@@ -306,7 +307,7 @@ func TestE7cOwnershipServiceBranchCoverage(t *testing.T) {
 	tin := app.Taxpayer.TIN
 	path := "/api/v1/taxpayers/" + tin + "/ownership-declarations"
 	body := mustJSON(t, map[string]any{"entity_kind": "entity", "declarations": []any{
-		map[string]any{"role": "shareholder", "full_name": "Ada", "ownership_percent": "25"}}})
+		map[string]any{"role": "shareholder", "identifier_absence_reason": "Not issued", "full_name": "Ada", "ownership_percent": "25"}}})
 
 	// A failing insert of the declaration surfaces as an internal error and rolls back.
 	if _, err := s.store.Exec(t.Context(), `CREATE FUNCTION e7c_fail_decl_insert() RETURNS trigger

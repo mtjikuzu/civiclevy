@@ -26,6 +26,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/duplicate"
 	"github.com/mtjikuzu/civiclevy/internal/migration"
 	"github.com/mtjikuzu/civiclevy/internal/party"
+	"github.com/mtjikuzu/civiclevy/internal/protected"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 	"github.com/mtjikuzu/civiclevy/internal/server"
 	"github.com/mtjikuzu/civiclevy/internal/store"
@@ -117,6 +118,7 @@ func wireStoreServices(ctx context.Context, st *store.Store, pack *countrypack.P
 	getenv func(string) string, logger *slog.Logger) ([]server.Option, error) {
 	writer := audit.NewWriter(c)
 	svc := party.NewService(st, pack, writer, c)
+	svc.SetOwnershipKey(protected.ProfileKey([]byte(envOr(getenv, "CIVICLEVY_PROTECTED_KEY", ""))))
 	migrationSvc := migration.NewService(st, pack, writer, c)
 	opts := []server.Option{
 		server.WithRoute("/api/v1/parties/", party.NewHandler(svc)),

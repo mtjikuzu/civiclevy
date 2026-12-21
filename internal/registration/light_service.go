@@ -37,7 +37,9 @@ func (s *Service) stageEntry(ctx context.Context, actor auth.Principal, requestI
 		// execute commits refusals to preserve their audit. Roll back the staged
 		// draft and any reservation first, including on an exact-key race.
 		err := pgx.BeginFunc(ctx, tx, func(inner pgx.Tx) error {
-			draft, err := create(inner, party.NewService(s.store, s.pack, s.audit, s.clock), now)
+			drafts := party.NewService(s.store, s.pack, s.audit, s.clock)
+			drafts.SetOwnershipKey(s.protectedKey)
+			draft, err := create(inner, drafts, now)
 			if err != nil {
 				return err
 			}

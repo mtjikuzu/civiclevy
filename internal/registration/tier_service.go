@@ -40,13 +40,9 @@ func (s *Service) planAmendmentTier(ctx context.Context, tx pgx.Tx, actor auth.P
 	if !found {
 		return tierRoutePlan{}, fmt.Errorf("party profile missing for %s revision %d", app.Party, app.PriorPartyRevision)
 	}
-	changes, err := diffProfileValues(base, app.Profile)
+	paths, err := s.amendmentPaths(ctx, tx, base, app)
 	if err != nil {
 		return tierRoutePlan{}, err
-	}
-	paths := make([]string, 0, len(changes))
-	for _, change := range changes {
-		paths = append(paths, change.FieldPath)
 	}
 	tier, drivers, fieldTiers := s.classifyAmendmentChanges(base, app.Profile, paths)
 	plan := tierRoutePlan{
@@ -67,6 +63,25 @@ func (s *Service) planAmendmentTier(ctx context.Context, tx pgx.Tx, actor auth.P
 	default:
 		return plan, nil
 	}
+}
+
+func (s *Service) amendmentPaths(ctx context.Context, tx pgx.Tx, base party.Profile, app Application) ([]string, error) {
+	changes, err := diffProfileValues(base, app.Profile)
+	if err != nil {
+		return nil, err
+	}
+	paths := make([]string, 0, len(changes))
+	for _, change := range changes {
+		path := change.FieldPath
+		if path == ownershipPath {
+			path, err = s.ownershipChangePath(ctx, tx, app)
+			if err != nil {
+				return nil, err
+			}
+		}
+		paths = append(paths, path)
+	}
+	return paths, nil
 }
 
 // classifyAmendmentChanges applies the pack tier table to changed paths. A
@@ -316,13 +331,9 @@ func (s *Service) enforceAmendmentTierGate(ctx context.Context, tx pgx.Tx, app A
 	if !found {
 		return TierRouting{}, fmt.Errorf("party profile missing for %s revision %d", app.Party, app.PriorPartyRevision)
 	}
-	changes, err := diffProfileValues(base, app.Profile)
+	paths, err := s.amendmentPaths(ctx, tx, base, app)
 	if err != nil {
 		return TierRouting{}, err
-	}
-	paths := make([]string, 0, len(changes))
-	for _, change := range changes {
-		paths = append(paths, change.FieldPath)
 	}
 	effective, _, _ := s.classifyAmendmentChanges(base, app.Profile, paths)
 	if effective != route.Tier {

@@ -20,6 +20,7 @@ func findPartyIssue(issues []party.FieldIssue, pointer string) (party.FieldIssue
 func e12aTrustProfile() map[string]any {
 	profile := validOrganisation()
 	profile["legal_form"] = "trust"
+	delete(profile, "ownership")
 	profile["subtype"] = "trust"
 	delete(profile, "company_number")
 	return profile

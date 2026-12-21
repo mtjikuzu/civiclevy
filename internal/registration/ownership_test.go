@@ -8,7 +8,11 @@ import (
 
 func e7cApproveCompany(t *testing.T, s *testServer) Application {
 	t.Helper()
-	draft := createDraft(t, s, tokenOwner, "organisation", "full", validOrganisation())
+	// Start without an application graph to exercise the first standalone declaration.
+	profile := validOrganisation()
+	profile["legal_form"] = "cooperative"
+	delete(profile, "ownership")
+	draft := createDraft(t, s, tokenOwner, "organisation", "full", profile)
 	assertStatus(t, submitDraft(t, s, tokenOwner, draft.Reference, 1, ""), http.StatusOK)
 	rec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), reviewApproveBody(t, 1), "")
 	assertStatus(t, rec, http.StatusOK)
@@ -23,8 +27,8 @@ func TestE7cCase1ThresholdQualifiesOnlyFirstAndBothAppearInExport(t *testing.T) 
 	body := mustJSON(t, map[string]any{
 		"entity_kind": "entity",
 		"declarations": []any{
-			map[string]any{"role": "shareholder", "full_name": "Ada Lovelace", "ownership_percent": "25"},
-			map[string]any{"role": "shareholder", "full_name": "Grace Hopper", "ownership_percent": "24.99"},
+			map[string]any{"role": "shareholder", "identifier_absence_reason": "Not issued", "full_name": "Ada Lovelace", "ownership_percent": "25"},
+			map[string]any{"role": "shareholder", "identifier_absence_reason": "Not issued", "full_name": "Grace Hopper", "ownership_percent": "24.99"},
 		},
 	})
 	submitted := s.request(t, tokenOwner, http.MethodPost,
@@ -68,8 +72,8 @@ func TestE7cCase2TotalAbove100FailsAndKeepsApprovedVersion(t *testing.T) {
 	body := mustJSON(t, map[string]any{
 		"entity_kind": "entity",
 		"declarations": []any{
-			map[string]any{"role": "shareholder", "full_name": "Ada Lovelace", "ownership_percent": "51"},
-			map[string]any{"role": "shareholder", "full_name": "Grace Hopper", "ownership_percent": "50"},
+			map[string]any{"role": "shareholder", "identifier_absence_reason": "Not issued", "full_name": "Ada Lovelace", "ownership_percent": "51"},
+			map[string]any{"role": "shareholder", "identifier_absence_reason": "Not issued", "full_name": "Grace Hopper", "ownership_percent": "50"},
 		},
 	})
 	rec := s.request(t, tokenMakerA, http.MethodPost,
