@@ -1,6 +1,7 @@
 package migration
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"fmt"
@@ -184,6 +185,10 @@ func (s *Service) admitRow(ctx context.Context, tx pgx.Tx, actor auth.Principal,
 	}); err != nil {
 		return err
 	}
+	return s.recordAdmission(ctx, tx, actor, requestID, taxpayerRef, office)
+}
+
+func (s *Service) recordAdmission(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID, taxpayerRef, office string) error {
 	return s.audit.WriteHistory(ctx, tx, audit.HistoryRecord{
 		Target: taxpayerRef, TargetKind: "migration-taxpayer", TargetRevision: 1,
 		Action: actionAdmitted, Actor: actor.ID, Office: office, Outcome: outcomeSuccess,
@@ -242,7 +247,7 @@ func (s *Service) persistQuarantineRow(ctx context.Context, tx pgx.Tx, actor aut
 	if err := s.audit.WriteHistory(ctx, tx, audit.HistoryRecord{
 		Target: record.Reference, TargetKind: targetKindQuarantine, TargetRevision: 1,
 		Action: actionQuarantined, Actor: actor.ID, Office: office, Outcome: outcomeSuccess,
-		NextState: StateQuarantined, ChangedFields: []string{"state", "verified", "dormant", "draft_reference"},
+		NextState: StateQuarantined, ChangedFields: []string{FieldState, "verified", "dormant", "draft_reference"},
 		Reason: record.Reason, Purpose: purposeScreening, Channel: channelForActor(actor),
 		CorrelationReference: in.requestID,
 	}); err != nil {
@@ -275,6 +280,11 @@ func profileFromRow(kind string, row RowInput) party.Profile {
 			profile.GivenNames = &given
 			profile.FamilyName = &family
 		}
+	}
+	profile.BirthDate = optionalTrim(row.BirthDate)
+	profile.CompanyNumber = optionalTrim(row.CompanyNumber)
+	if line := optionalTrim(row.Address); line != nil {
+		profile.Addresses = []party.Address{{FirstLine: line}}
 	}
 	profile.Identity = identityFromRow(row)
 	return profile
@@ -421,7 +431,7 @@ func (s *Service) releaseRecord(ctx context.Context, tx pgx.Tx, actor auth.Princ
 		Target: record.Reference, TargetKind: targetKindQuarantine, TargetRevision: 1,
 		Action: actionReleased, Actor: actor.ID, Office: record.Office, Outcome: outcomeSuccess,
 		PreviousState: StateQuarantined, NextState: StateReleased,
-		ChangedFields: []string{"state", "verified", "dormant", "taxpayer_reference"},
+		ChangedFields: []string{FieldState, "verified", "dormant", "taxpayer_reference"},
 		Purpose:       purposeScreening, Channel: channelForActor(actor), CorrelationReference: requestID,
 	}); err != nil {
 		return ReleaseResult{}, err
@@ -539,12 +549,13 @@ func insertAdmittedTaxpayer(ctx context.Context, db store.DBTX, reference, party
 }
 
 type activeIdentityRecord struct {
-	key          duplicate.Key
-	officialName string
-	application  string
-	office       string
-	packVersion  string
-	now          time.Time
+	party, birthDate string
+	key              duplicate.Key
+	officialName     string
+	application      string
+	office           string
+	packVersion      string
+	now              time.Time
 }
 
 func insertActiveIdentity(ctx context.Context, db store.DBTX, rec activeIdentityRecord) error {
@@ -554,9 +565,9 @@ func insertActiveIdentity(ctx context.Context, db store.DBTX, rec activeIdentity
 		 (reference, kind, issuer, document_kind, number, official_name, alias, birth_date,
 		  locality, application, revision, lineage, party, office, state, pack_version,
 		  created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, '', '', '', $7, 1, $7, $8, $9, 'active', $10, $11, $11)`,
+		 VALUES ($1, $2, $3, $4, $5, $6, '', $12, '', $7, 1, $7, $8, $9, 'active', $10, $11, $11)`,
 		reference, rec.key.Kind, rec.key.Issuer, rec.key.DocumentKind, rec.key.Number,
-		rec.officialName, rec.application, rec.application, rec.office, rec.packVersion, rec.now,
+		rec.officialName, rec.application, cmp.Or(rec.party, rec.application), rec.office, rec.packVersion, rec.now, rec.birthDate,
 	)
 	if err != nil {
 		return fmt.Errorf("insert active identity: %w", err)
