@@ -952,8 +952,7 @@ func authorizeDeregistrationRefundConfirmer(actor auth.Principal) error {
 // ConfirmDeregistrationRefund records Accounting confirmation that the
 // requested refund for a credit balance was completed. Confirmation is
 // idempotent and later daily rechecks pass the balance gate.
-func (s *Service) ConfirmDeregistrationRefund(ctx context.Context, actor auth.Principal, _ string,
-	reference string) (DeregistrationRefundRequest, error) {
+func (s *Service) ConfirmDeregistrationRefund(ctx context.Context, actor auth.Principal, _, reference string) (DeregistrationRefundRequest, error) {
 	if s.store == nil {
 		return DeregistrationRefundRequest{}, fmt.Errorf("confirm deregistration refund: store unavailable")
 	}
@@ -984,8 +983,7 @@ func (s *Service) ConfirmDeregistrationRefund(ctx context.Context, actor auth.Pr
 // exactly one refund/clearance subject addressed by its case reference and tax
 // type. An acknowledgement for another case or tax type cannot confirm this
 // subject. Repeating the acknowledgement is idempotent.
-func (s *Service) AcknowledgeRefundClearance(ctx context.Context, actor auth.Principal, _ string,
-	caseReference, taxType string) (DeregistrationRefundRequest, error) {
+func (s *Service) AcknowledgeRefundClearance(ctx context.Context, actor auth.Principal, _, caseReference, taxType string) (DeregistrationRefundRequest, error) {
 	if s.store == nil {
 		return DeregistrationRefundRequest{}, fmt.Errorf("acknowledge refund clearance: store unavailable")
 	}

@@ -62,8 +62,8 @@ func (s *Service) applyApprovalAccreditation(ctx context.Context, tx pgx.Tx, app
 // monitorAccreditationExpiryTx suspends exemptions whose validity ended on or
 // before the daily date and raises one officer review task per expired
 // accreditation. Repeated runs converge on the same task and state.
-func (s *Service) monitorAccreditationExpiryTx(ctx context.Context, tx pgx.Tx, actor string,
-	requestID, day string, now time.Time, result *DueWorkResult) error {
+func (s *Service) monitorAccreditationExpiryTx(ctx context.Context, tx pgx.Tx, actor, requestID, day string,
+	now time.Time, result *DueWorkResult) error {
 	due, err := loadDueAccreditationExpiries(ctx, tx, day)
 	if err != nil {
 		return err
