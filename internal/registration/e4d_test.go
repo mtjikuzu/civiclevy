@@ -139,14 +139,14 @@ func TestE4dCase2IndependentApprovalFinalisesClosure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("independent approval: %v", err)
 	}
-	e4dAssertApprovedClosure(t, fx, approved)
+	e4dAssertApprovedClosure(t, approved)
 	e4dAssertTerminalRowImmutable(t, fx)
 	e4dAssertCredentialsInvalidated(t, fx)
 	e4dAssertTerminalArtifacts(t, fx, 1)
 	e4dAssertTerminalHistoryMetadata(t, fx)
 }
 
-func e4dAssertApprovedClosure(t *testing.T, fx *e4cFixture, approved TaxpayerStatusView) {
+func e4dAssertApprovedClosure(t *testing.T, approved TaxpayerStatusView) {
 	t.Helper()
 	if approved.Status != TaxpayerStatusDeregistered || !approved.Archived ||
 		approved.EffectiveDate != "2026-06-18" || approved.TerminalEventDate != "2026-06-18" {

@@ -365,8 +365,8 @@ func e4bAssertFilingAdapterValidation(t *testing.T, fx *e4bFixture) {
 		t.Fatalf("nil-tx restore instruction error = %v", err)
 	}
 	err := fx.s.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
-		e4bAssertFinalPeriodInstructionErrors(t, adapter, ctx, tx)
-		e4bAssertRestoreInstructionErrors(t, adapter, ctx, tx)
+		e4bAssertFinalPeriodInstructionErrors(ctx, t, adapter, tx)
+		e4bAssertRestoreInstructionErrors(ctx, t, adapter, tx)
 		return nil
 	})
 	if err != nil {
@@ -374,8 +374,7 @@ func e4bAssertFilingAdapterValidation(t *testing.T, fx *e4bFixture) {
 	}
 }
 
-func e4bAssertFinalPeriodInstructionErrors(t *testing.T, adapter *LocalSuspensionFilingAdapter,
-	ctx context.Context, tx pgx.Tx) {
+func e4bAssertFinalPeriodInstructionErrors(ctx context.Context, t *testing.T, adapter *LocalSuspensionFilingAdapter, tx pgx.Tx) {
 	t.Helper()
 	if err := adapter.QueueFinalPeriodInstruction(ctx, tx, FilingFinalPeriodInstruction{}); err == nil ||
 		!strings.Contains(err.Error(), "missing required field") {
@@ -388,8 +387,7 @@ func e4bAssertFinalPeriodInstructionErrors(t *testing.T, adapter *LocalSuspensio
 	}
 }
 
-func e4bAssertRestoreInstructionErrors(t *testing.T, adapter *LocalSuspensionFilingAdapter,
-	ctx context.Context, tx pgx.Tx) {
+func e4bAssertRestoreInstructionErrors(ctx context.Context, t *testing.T, adapter *LocalSuspensionFilingAdapter, tx pgx.Tx) {
 	t.Helper()
 	if err := adapter.QueueRestoreInstruction(ctx, tx, FilingRestoreInstruction{}); err == nil ||
 		!strings.Contains(err.Error(), "missing required field") {

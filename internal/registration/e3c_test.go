@@ -629,12 +629,12 @@ func TestE3cStoreHelpersAndExpiryFailurePaths(t *testing.T) {
 	ctx := t.Context()
 	c := e3cApprovedLeave(t, fx, SuspensionReasonStudyLeave, e3cDay(60))
 
-	e3cAssertExtensionErrors(t, fx, ctx, c)
-	e3cAssertQueueAndMonitorErrors(t, fx, ctx, c)
-	e3cAssertClosedStoreErrors(t, fx, ctx, c)
+	e3cAssertExtensionErrors(ctx, t, fx, c)
+	e3cAssertQueueAndMonitorErrors(ctx, t, fx, c)
+	e3cAssertClosedStoreErrors(ctx, t, fx, c)
 }
 
-func e3cAssertExtensionErrors(t *testing.T, fx *e3bFixture, ctx context.Context, c SuspensionCase) {
+func e3cAssertExtensionErrors(ctx context.Context, t *testing.T, fx *e3bFixture, c SuspensionCase) {
 	t.Helper()
 	if _, err := fx.s.svc.ExtendSuspensionCase(ctx, e3bFinalChecker, "req-e3c-stale",
 		c.Reference, SuspensionExtensionRequest{
@@ -655,7 +655,7 @@ func e3cAssertExtensionErrors(t *testing.T, fx *e3bFixture, ctx context.Context,
 	}
 }
 
-func e3cAssertQueueAndMonitorErrors(t *testing.T, fx *e3bFixture, ctx context.Context, c SuspensionCase) {
+func e3cAssertQueueAndMonitorErrors(ctx context.Context, t *testing.T, fx *e3bFixture, c SuspensionCase) {
 	t.Helper()
 	withdrawn, err := fx.s.svc.OpenSuspensionCase(ctx, e3bSupervisor, "req-e3c-open-withdrawn",
 		fx.app.Taxpayer.TIN, fx.vat.Reference, SuspensionCaseRequest{
@@ -709,7 +709,7 @@ func e3cAssertQueueAndMonitorErrors(t *testing.T, fx *e3bFixture, ctx context.Co
 	}
 }
 
-func e3cAssertClosedStoreErrors(t *testing.T, fx *e3bFixture, ctx context.Context, c SuspensionCase) {
+func e3cAssertClosedStoreErrors(ctx context.Context, t *testing.T, fx *e3bFixture, c SuspensionCase) {
 	t.Helper()
 	fx.s.store.Close()
 	if _, err := fx.s.svc.ExtendSuspensionCase(ctx, e3bFinalChecker, "req-e3c-closed-store",
