@@ -207,7 +207,7 @@
     "largeTaxpayerSegment": "large",
     "certificateFields": [
       "/profile/registered_name",
-      "/profile/trading_name",
+      "/profile/trading_names",
       "/profile/legal_form",
       "/profile/addresses"
     ]
