@@ -203,7 +203,9 @@ func ensureListener(ctx context.Context, getenv func(string) string, l net.Liste
 // When the database is absent readiness stays unavailable; when present it
 // reports store readiness. The returned cleanup closes the store.
 func buildReadiness(ctx context.Context, getenv func(string) string, logger *slog.Logger) (*store.Store, server.ReadinessChecker, func(), error) {
-	noop := func() {}
+	noop := func() {
+		// No store was opened, so there is nothing to clean up.
+	}
 	ready := server.ReadinessChecker(server.ReadinessFunc(func(context.Context) error {
 		return errors.New("DATABASE_URL is not set")
 	}))

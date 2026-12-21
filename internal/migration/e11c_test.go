@@ -48,49 +48,65 @@ func TestE11cCase1PreviewByRowNoWrites(t *testing.T) {
 	for _, tc := range formats {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			env := newTestEnv(t)
-			before := businessCounts(t, env.store)
-			rec := env.preview(t, tokenMakerA, tc.contentType, tc.rows(t, env))
-			assertStatus(t, rec, http.StatusOK)
-			result := decodePreview(t, rec)
-			if result.Format != tc.format || result.Total != 4 {
-				t.Fatalf("result format/total = %q/%d, want %q/4", result.Format, result.Total, tc.format)
-			}
-			if !result.CheckedAt.Equal(fixedInstant) {
-				t.Fatalf("checked_at = %v, want %v", result.CheckedAt, fixedInstant)
-			}
-			if result.Passed != 2 || result.Failed != 2 {
-				t.Fatalf("passed/failed = %d/%d, want 2/2; issues=%+v", result.Passed, result.Failed, result.Issues)
-			}
-			statuses := map[int]string{}
-			for _, row := range result.Rows {
-				statuses[row.Row] = row.Status
-			}
-			if statuses[1] != StatusPassed || statuses[2] != StatusFailed ||
-				statuses[3] != StatusPassed || statuses[4] != StatusFailed {
-				t.Fatalf("row statuses = %v, want row 2 and row 4 failed", statuses)
-			}
-			assertIssue(t, result.Issues, 2, FieldTIN, ReasonMalformedTIN)
-			repeat := assertIssue(t, result.Issues, 4, FieldDocumentNumber, ReasonDuplicateInBatch)
-			if !strings.Contains(repeat.Detail, "row 1") {
-				t.Fatalf("repeat detail = %q, want row 1 named", repeat.Detail)
-			}
-			after := businessCounts(t, env.store)
-			for table, beforeCount := range before {
-				if after[table] != beforeCount {
-					t.Errorf("business table %s changed from %d to %d", table, beforeCount, after[table])
-				}
-			}
-			var auditCount int64
-			if err := env.store.QueryRow(t.Context(),
-				`SELECT count(*) FROM audit_record WHERE action = 'protected_read' AND target = 'migration-preview'`,
-			).Scan(&auditCount); err != nil {
-				t.Fatalf("count preview audit records: %v", err)
-			}
-			if auditCount != 1 {
-				t.Fatalf("preview audit records = %d, want 1", auditCount)
-			}
+			assertE11cCase1Format(t, tc.name, tc.contentType, tc.rows, tc.format)
 		})
+	}
+}
+
+type e11cCase1Format struct {
+	name        string
+	contentType string
+	rows        func(t *testing.T, env *testEnv) string
+	format      string
+}
+
+func assertE11cCase1Format(t *testing.T, name, contentType string, rows func(t *testing.T, env *testEnv) string, format string) {
+	t.Helper()
+	env := newTestEnv(t)
+	before := businessCounts(t, env.store)
+	rec := env.preview(t, tokenMakerA, contentType, rows(t, env))
+	assertStatus(t, rec, http.StatusOK)
+	assertE11cCase1Result(t, decodePreview(t, rec), format)
+	after := businessCounts(t, env.store)
+	for table, beforeCount := range before {
+		if after[table] != beforeCount {
+			t.Errorf("business table %s changed from %d to %d", table, beforeCount, after[table])
+		}
+	}
+	var auditCount int64
+	if err := env.store.QueryRow(t.Context(),
+		`SELECT count(*) FROM audit_record WHERE action = 'protected_read' AND target = 'migration-preview'`,
+	).Scan(&auditCount); err != nil {
+		t.Fatalf("count preview audit records: %v", err)
+	}
+	if auditCount != 1 {
+		t.Fatalf("preview audit records = %d, want 1", auditCount)
+	}
+}
+
+func assertE11cCase1Result(t *testing.T, result PreviewResult, format string) {
+	t.Helper()
+	if result.Format != format || result.Total != 4 {
+		t.Fatalf("result format/total = %q/%d, want %q/4", result.Format, result.Total, format)
+	}
+	if !result.CheckedAt.Equal(fixedInstant) {
+		t.Fatalf("checked_at = %v, want %v", result.CheckedAt, fixedInstant)
+	}
+	if result.Passed != 2 || result.Failed != 2 {
+		t.Fatalf("passed/failed = %d/%d, want 2/2; issues=%+v", result.Passed, result.Failed, result.Issues)
+	}
+	statuses := map[int]string{}
+	for _, row := range result.Rows {
+		statuses[row.Row] = row.Status
+	}
+	if statuses[1] != StatusPassed || statuses[2] != StatusFailed ||
+		statuses[3] != StatusPassed || statuses[4] != StatusFailed {
+		t.Fatalf("row statuses = %v, want row 2 and row 4 failed", statuses)
+	}
+	assertIssue(t, result.Issues, 2, FieldTIN, ReasonMalformedTIN)
+	repeat := assertIssue(t, result.Issues, 4, FieldDocumentNumber, ReasonDuplicateInBatch)
+	if !strings.Contains(repeat.Detail, "row 1") {
+		t.Fatalf("repeat detail = %q, want row 1 named", repeat.Detail)
 	}
 }
 

@@ -365,7 +365,7 @@ func TestWithTxRollsBackOnPanic(t *testing.T) {
 
 	func() {
 		defer func() {
-			if rec := recover(); rec == nil {
+			if recover() == nil {
 				t.Error("WithTx panic was swallowed, want it re-panicked")
 			}
 		}()

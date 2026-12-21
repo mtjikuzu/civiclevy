@@ -114,19 +114,7 @@ func TestE6dCase2RepeatedOperatorAcrossSourcesYieldsOnePrioritisedLead(t *testin
 	}
 	var firstReference string
 	for _, file := range files {
-		row := e6cRow(tin, number, "Repeated Operator", file.source, file.worth)
-		result := e6cScreen(t, env, file.batch, "10000", []RowInput{row})
-		if len(result.Leads) != 1 {
-			t.Fatalf("%s leads = %+v, want 1", file.batch, result.Leads)
-		}
-		if firstReference == "" {
-			firstReference = result.Leads[0].Reference
-		} else if result.Leads[0].Reference != firstReference {
-			t.Fatalf("%s lead reference = %q, want shared %q", file.batch, result.Leads[0].Reference, firstReference)
-		}
-		if result.Leads[0].Source != file.source {
-			t.Fatalf("%s lead source = %q, want %q", file.batch, result.Leads[0].Source, file.source)
-		}
+		firstReference = assertE6dRepeatedFileLead(t, env, file.batch, file.source, file.worth, tin, number, firstReference)
 	}
 	if got := e6dLeadHistoryCount(t, env, firstReference); got != 1 {
 		t.Fatalf("lead history rows across files and replays = %d, want 1", got)
@@ -163,6 +151,24 @@ func TestE6dCase2RepeatedOperatorAcrossSourcesYieldsOnePrioritisedLead(t *testin
 	if got := e6dLeadHistoryCount(t, env, result.Leads[1].Reference); got != 1 {
 		t.Fatalf("lower operator lead history rows = %d, want 1", got)
 	}
+}
+
+func assertE6dRepeatedFileLead(t *testing.T, env *testEnv, batch, source, worth, tin, number, firstReference string) string {
+	t.Helper()
+	row := e6cRow(tin, number, "Repeated Operator", source, worth)
+	result := e6cScreen(t, env, batch, "10000", []RowInput{row})
+	if len(result.Leads) != 1 {
+		t.Fatalf("%s leads = %+v, want 1", batch, result.Leads)
+	}
+	if firstReference == "" {
+		firstReference = result.Leads[0].Reference
+	} else if result.Leads[0].Reference != firstReference {
+		t.Fatalf("%s lead reference = %q, want shared %q", batch, result.Leads[0].Reference, firstReference)
+	}
+	if result.Leads[0].Source != source {
+		t.Fatalf("%s lead source = %q, want %q", batch, result.Leads[0].Source, source)
+	}
+	return firstReference
 }
 
 func TestE6dDefaultSourceComesFromPack(t *testing.T) {

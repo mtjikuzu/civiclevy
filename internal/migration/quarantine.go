@@ -193,32 +193,41 @@ func (s *Service) admitRow(ctx context.Context, tx pgx.Tx, actor auth.Principal,
 	})
 }
 
-func (s *Service) quarantineRow(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID string, row batchRow, issues []PreviewIssue) (QuarantineRecord, error) {
-	return s.persistQuarantineRow(ctx, tx, actor, requestID,
-		"quarantine-"+strings.ToLower(rand.Text()), "migration_batch", row.Row, row, issues)
+type quarantineInput struct {
+	requestID string
+	reference string
+	source    string
+	sourceRow int
+	row       batchRow
+	issues    []PreviewIssue
 }
 
-func (s *Service) persistQuarantineRow(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID, reference, source string, sourceRow int, row batchRow, issues []PreviewIssue,
-) (QuarantineRecord, error) {
+func (s *Service) quarantineRow(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	requestID string, row batchRow, issues []PreviewIssue) (QuarantineRecord, error) {
+	return s.persistQuarantineRow(ctx, tx, actor, quarantineInput{
+		requestID: requestID, reference: "quarantine-" + strings.ToLower(rand.Text()),
+		source: "migration_batch", sourceRow: row.Row, row: row, issues: issues,
+	})
+}
+
+func (s *Service) persistQuarantineRow(ctx context.Context, tx pgx.Tx, actor auth.Principal, in quarantineInput) (QuarantineRecord, error) {
 	now := s.clock.Now().UTC()
-	kind := draftKindFor(row.RowInput)
-	profile := profileFromRow(kind, row.RowInput)
+	kind := draftKindFor(in.row.RowInput)
+	profile := profileFromRow(kind, in.row.RowInput)
 	office := s.officeFor(actor)
 	draft, err := s.party.CreateImportedPartialTx(ctx, tx, party.ImportedPartialInput{
-		Actor: actor, RequestID: requestID, Kind: kind, Office: office, Profile: profile, Now: now,
+		Actor: actor, RequestID: in.requestID, Kind: kind, Office: office, Profile: profile, Now: now,
 	})
 	if err != nil {
 		return QuarantineRecord{}, err
 	}
 	record := QuarantineRecord{
-		Reference:      reference,
-		Source:         source,
-		SourceRow:      sourceRow,
-		TIN:            derefTrim(row.TIN),
-		Kind:           derefTrim(row.Kind),
-		Reason:         issueSummary(issues),
+		Reference:      in.reference,
+		Source:         in.source,
+		SourceRow:      in.sourceRow,
+		TIN:            derefTrim(in.row.TIN),
+		Kind:           derefTrim(in.row.Kind),
+		Reason:         issueSummary(in.issues),
 		DraftReference: draft.Reference,
 		Office:         office,
 		State:          StateQuarantined,
@@ -235,7 +244,7 @@ func (s *Service) persistQuarantineRow(ctx context.Context, tx pgx.Tx, actor aut
 		Action: actionQuarantined, Actor: actor.ID, Office: office, Outcome: outcomeSuccess,
 		NextState: StateQuarantined, ChangedFields: []string{"state", "verified", "dormant", "draft_reference"},
 		Reason: record.Reason, Purpose: purposeScreening, Channel: channelForActor(actor),
-		CorrelationReference: requestID,
+		CorrelationReference: in.requestID,
 	}); err != nil {
 		return QuarantineRecord{}, err
 	}

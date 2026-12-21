@@ -191,7 +191,7 @@ func parseJSONBatch(data []byte) ([]batchRow, error) {
 		return nil, ErrMalformedBatch
 	}
 	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
+	if dec.Decode(&extra) != io.EOF {
 		return nil, ErrMalformedBatch
 	}
 	out := make([]batchRow, 0, len(req.Rows))
