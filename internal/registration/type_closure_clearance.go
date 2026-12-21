@@ -463,6 +463,9 @@ func (s *Service) cancelTypeClosureCaseTx(ctx context.Context, tx pgx.Tx,
 	if err := s.queueDeregistrationRestoreTx(ctx, tx, backing, reason, now); err != nil {
 		return err
 	}
+	if err := releaseReservationByHolder(ctx, tx, statusReq.Reference); err != nil {
+		return err
+	}
 	return updateTypeClosureCaseDecision(ctx, tx, statusReq.Reference, decisionState, actor, reason, now)
 }
 

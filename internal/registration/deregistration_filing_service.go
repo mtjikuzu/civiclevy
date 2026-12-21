@@ -413,6 +413,9 @@ func (s *Service) cancelPendingParentStatusRequest(ctx context.Context, tx pgx.T
 	if err := s.queueDeregistrationRestoreTx(ctx, tx, *statusReq, reason, now); err != nil {
 		return err
 	}
+	if err := releaseReservationByHolder(ctx, tx, statusReq.Reference); err != nil {
+		return err
+	}
 	statusReq.DecisionState = TypeStatusRequestCancelled
 	statusReq.DecisionReason = reason
 	statusReq.DecidedBy = string(actor.ID)

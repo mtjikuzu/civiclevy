@@ -2787,11 +2787,6 @@ func (s *Service) requestTaxTypesCore(ctx context.Context, tx pgx.Tx, actor auth
 	if !locked {
 		return TypeRegistrationBatch{}, refuse(partyInfo.Reference, partyInfo.Office, domain.ErrNotFound)
 	}
-	if err := Reserve(ctx, tx, Reservation{
-		Taxpayer: taxpayer.Reference, HolderKind: ReservationHolderTypeEdit, HolderID: requestID,
-	}, now); err != nil {
-		return TypeRegistrationBatch{}, refuse(partyInfo.Reference, partyInfo.Office, reserveConflict(err))
-	}
 	if taxpayer.Status != "active" {
 		return TypeRegistrationBatch{}, refuse(partyInfo.Reference, partyInfo.Office,
 			domain.NewError(domain.CodeConflict, "taxpayer is not active"))
@@ -2814,6 +2809,12 @@ func (s *Service) requestTaxTypesCore(ctx context.Context, tx pgx.Tx, actor auth
 		return TypeRegistrationBatch{}, err
 	}
 	for i := range regs {
+		if err := Reserve(ctx, tx, Reservation{
+			Taxpayer: taxpayer.Reference, Registration: regs[i].Reference,
+			HolderKind: ReservationHolderTypeEdit, HolderID: regs[i].Reference,
+		}, now); err != nil {
+			return TypeRegistrationBatch{}, refuse(partyInfo.Reference, partyInfo.Office, reserveConflict(err))
+		}
 		if err := hydrateTypeRegistration(ctx, tx, &regs[i]); err != nil {
 			return TypeRegistrationBatch{}, err
 		}

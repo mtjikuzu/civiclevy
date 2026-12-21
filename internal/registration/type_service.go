@@ -305,6 +305,9 @@ func (s *Service) approveTypeRegistrationCore(ctx context.Context, tx pgx.Tx, ac
 	if err := s.applyCompulsoryTypeApprovalEffects(ctx, tx, data, actor.ID, requestID, effectiveStart, now); err != nil {
 		return TypeRegistration{}, err
 	}
+	if err := releaseReservationByHolder(ctx, tx, data.reg.Reference); err != nil {
+		return TypeRegistration{}, err
+	}
 	return data.reg, nil
 }
 
@@ -473,6 +476,9 @@ func (s *Service) applyTypeTransitionTx(ctx context.Context, tx pgx.Tx, actor au
 	}
 	if err := s.recordTypeDecision(ctx, tx, data.reg, office, decision,
 		actor.ID, reason, now); err != nil {
+		return TypeRegistration{}, err
+	}
+	if err := releaseReservationByHolder(ctx, tx, data.reg.Reference); err != nil {
 		return TypeRegistration{}, err
 	}
 	data.reg.State = toState
@@ -1045,6 +1051,12 @@ func (s *Service) proposeTypeStatusCore(ctx context.Context, tx pgx.Tx, actor au
 		if err := s.openTypeClosureCaseTx(ctx, tx, actor, requestID, data,
 			closingCase, closingPlan, now, today); err != nil {
 			return TypeStatusRequest{}, err
+		}
+		if err := Reserve(ctx, tx, Reservation{
+			Taxpayer: data.taxpayer.Reference, Registration: data.reg.Reference,
+			HolderKind: ReservationHolderClosure, HolderID: statusReq.Reference,
+		}, now); err != nil {
+			return TypeStatusRequest{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, reserveConflict(err))
 		}
 	}
 	if err := addTypeRegistrationContributor(ctx, tx, data.reg.Reference, string(actor.ID)); err != nil {

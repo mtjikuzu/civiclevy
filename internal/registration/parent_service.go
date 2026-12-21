@@ -344,6 +344,13 @@ func (s *Service) proposeTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, acto
 		}
 		return TaxpayerStatusRequest{}, err
 	}
+	if isTerminalTaxpayerStatus(proposed) {
+		if err := Reserve(ctx, tx, Reservation{
+			Taxpayer: data.taxpayer.Reference, HolderKind: ReservationHolderClosure, HolderID: statusReq.Reference,
+		}, now); err != nil {
+			return TaxpayerStatusRequest{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, reserveConflict(err))
+		}
+	}
 	if verification != nil {
 		eval := groundContext{
 			Data: data, StatusReq: statusReq, Actor: actor.ID, Now: now, Today: today,
@@ -658,6 +665,9 @@ func (s *Service) rejectTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, actor
 	if err := s.queueDeregistrationRestoreTx(ctx, tx, dec.statusReq, reason, now); err != nil {
 		return TaxpayerStatusView{}, err
 	}
+	if err := releaseReservationByHolder(ctx, tx, dec.statusReq.Reference); err != nil {
+		return TaxpayerStatusView{}, err
+	}
 	decided, _, err := loadTaxpayerStatusRequest(ctx, tx, dec.statusReq.Reference, false)
 	if err != nil {
 		return TaxpayerStatusView{}, err
@@ -768,6 +778,9 @@ func (s *Service) approveTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, acto
 		return TaxpayerStatusView{}, err
 	}
 	if err := s.recordApprovalSideEffects(ctx, tx, actor, requestID, dec, reason, now, today); err != nil {
+		return TaxpayerStatusView{}, err
+	}
+	if err := releaseReservationByHolder(ctx, tx, dec.statusReq.Reference); err != nil {
 		return TaxpayerStatusView{}, err
 	}
 	decided, _, err := loadTaxpayerStatusRequest(ctx, tx, dec.statusReq.Reference, false)
