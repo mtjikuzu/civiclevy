@@ -1,4 +1,4 @@
-// Package migration previews bulk migration batches without writing business
+// Package migration previews and imports bulk migration batches. Preview writes no business
 // records. CSV and JSON batches share one dry-run validation path: required
 // fields, TIN format, identifier validity, repeated identifiers within the
 // batch and conflicts against the register.
@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -54,6 +55,7 @@ const (
 
 // Field names used in issue reports.
 const (
+	FieldState          = "state"
 	FieldTIN            = "tin"
 	FieldKind           = "kind"
 	FieldIssuer         = "issuer"
@@ -67,6 +69,10 @@ var ErrMalformedBatch = domain.NewError(domain.CodeBadRequest, "invalid batch")
 
 // RowInput is one migration row supplied in a JSON batch.
 type RowInput struct {
+	RowKey         string  `json:"row_key,omitempty"`
+	BirthDate      *string `json:"birth_date,omitempty"`
+	CompanyNumber  *string `json:"company_number,omitempty"`
+	Address        *string `json:"address,omitempty"`
 	TIN            *string `json:"tin,omitempty"`
 	Kind           *string `json:"kind,omitempty"`
 	Issuer         *string `json:"issuer,omitempty"`
@@ -85,6 +91,7 @@ type PreviewRequest struct {
 
 // PreviewResult is the dry-run report for a batch.
 type PreviewResult struct {
+	Clusters  []Cluster      `json:"clusters,omitempty"`
 	Format    string         `json:"format"`
 	CheckedAt time.Time      `json:"checked_at"`
 	Total     int            `json:"total"`
@@ -240,12 +247,22 @@ func parseCSVBatch(data []byte) ([]batchRow, error) {
 }
 
 func csvHeaderIndex(header []string) (map[string]int, error) {
-	if len(header) != len(csvColumns) {
+	if len(header) < len(csvColumns) {
 		return nil, ErrMalformedBatch
 	}
 	index := make(map[string]int, len(header))
 	for i, name := range header {
 		clean := strings.ToLower(strings.TrimSpace(name))
+		if _, exists := index[clean]; exists {
+			return nil, ErrMalformedBatch
+		}
+		switch clean {
+		case "row_key", "birth_date", "company_number", "address":
+		default:
+			if !slices.Contains(csvColumns, clean) {
+				return nil, ErrMalformedBatch
+			}
+		}
 		index[clean] = i
 	}
 	for _, name := range csvColumns {
@@ -257,7 +274,7 @@ func csvHeaderIndex(header []string) (map[string]int, error) {
 }
 
 func csvRecord(record []string, index map[string]int, position int) (batchRow, error) {
-	if len(record) != len(csvColumns) {
+	if len(record) != len(index) {
 		return batchRow{}, ErrMalformedBatch
 	}
 	rowNumber, err := strconv.Atoi(strings.TrimSpace(record[index["row"]]))
@@ -265,7 +282,11 @@ func csvRecord(record []string, index map[string]int, position int) (batchRow, e
 		rowNumber = position
 	}
 	value := func(column string) *string {
-		cell := strings.TrimSpace(record[index[column]])
+		i, ok := index[column]
+		if !ok {
+			return nil
+		}
+		cell := strings.TrimSpace(record[i])
 		if cell == "" {
 			return nil
 		}
@@ -274,6 +295,7 @@ func csvRecord(record []string, index map[string]int, position int) (batchRow, e
 	return batchRow{
 		Row: rowNumber,
 		RowInput: RowInput{
+			RowKey: derefTrim(value("row_key")), BirthDate: value("birth_date"), CompanyNumber: value("company_number"), Address: value("address"),
 			TIN:            value("tin"),
 			Kind:           value("kind"),
 			Issuer:         value("issuer"),

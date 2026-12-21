@@ -1,0 +1,151 @@
+package migration
+
+import (
+	"context"
+	"errors"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/party"
+	"github.com/mtjikuzu/civiclevy/internal/store"
+)
+
+type storedBatch struct {
+	uploader, office, edition string
+	digest                    []byte
+}
+
+func (b storedBatch) check(c batchCommand, edition string) error {
+	if b.office != string(c.actor.Office) {
+		return domain.ErrForbidden
+	}
+	if b.edition != edition {
+		return domain.ErrConflict
+	}
+	return nil
+}
+
+func insertBatch(ctx context.Context, db store.DBTX, c batchCommand, digest []byte, edition string) (bool, error) {
+	tag, err := db.Exec(ctx, `INSERT INTO migration_batch(source,fingerprint,office,uploader,pack_version)
+ VALUES($1,$2,$3,$4,$5) ON CONFLICT(source) DO NOTHING`, c.source, digest, c.actor.Office, c.actor.ID, edition)
+	return tag.RowsAffected() == 1, err
+}
+
+func loadBatch(ctx context.Context, db store.DBTX, source string) (storedBatch, error) {
+	var b storedBatch
+	err := db.QueryRow(ctx, `SELECT uploader,office,pack_version,fingerprint FROM migration_batch WHERE source=$1 FOR UPDATE`, source).Scan(&b.uploader, &b.office, &b.edition, &b.digest)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return b, domain.ErrNotFound
+	}
+	return b, err
+}
+
+func insertMembers(ctx context.Context, db store.DBTX, c batchCommand, rows []batchRow, out PreviewResult) error {
+	repeated := repeatedIssues(out.Issues)
+	for _, row := range rows {
+		_, err := db.Exec(ctx, `INSERT INTO migration_row(source,row_key,row_no,input,repeated) VALUES($1,$2,$3,$4,COALESCE($5::jsonb,'[]'))`,
+			c.source, row.key(), row.Row, row.RowInput, repeated[row.Row])
+		if err != nil {
+			return err
+		}
+	}
+	for _, cluster := range out.Clusters {
+		_, err := db.Exec(ctx, `INSERT INTO migration_cluster(source,cluster,uploader,members,score) VALUES($1,$2,$3,$4,$5)`, c.source, cluster.ID, c.actor.ID, cluster.Rows, cluster.Score)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func readClusters(ctx context.Context, db store.DBTX, source string) ([]Cluster, error) {
+	rows, err := db.Query(ctx, `SELECT cluster,members,score,decision FROM migration_cluster WHERE source=$1 ORDER BY cluster`, source)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[Cluster])
+}
+
+func openForDecision(ctx context.Context, db store.DBTX, r Resolution) (Cluster, error) {
+	var c Cluster
+	err := db.QueryRow(ctx, `SELECT cluster,members,score,decision FROM migration_cluster WHERE source=$1 AND cluster=$2 AND decision='open'`, r.Source, r.Cluster).Scan(&c.ID, &c.Rows, &c.Score, &c.Status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return c, domain.ErrConflict
+	}
+	return c, err
+}
+
+func saveDecision(ctx context.Context, db store.DBTX, c batchCommand, r Resolution, skip []int) error {
+	_, err := db.Exec(ctx, `UPDATE migration_cluster SET decision=$3,reason=$4,decided_by=$5 WHERE source=$1 AND cluster=$2 AND decision='open'`, r.Source, r.Cluster, r.Decision, r.Reason, c.actor.ID)
+	if err != nil {
+		return err
+	}
+	_, err = db.Exec(ctx, `UPDATE migration_row SET status='skipped' WHERE source=$1 AND row_no=ANY($2) AND status='pending'`, r.Source, skip)
+	return err
+}
+
+func eligibleRows(ctx context.Context, db store.DBTX, in ImportRequest) ([]ImportRow, error) {
+	var blocked bool
+	err := db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM migration_cluster WHERE source=$1 AND decision='open')`, in.Source).Scan(&blocked)
+	if err != nil {
+		return nil, err
+	}
+	if blocked {
+		return nil, domain.ErrConflict
+	}
+	status := pending
+	if in.FailedOnly {
+		status = StatusFailed
+	}
+	rows, err := db.Query(ctx, `SELECT row_no,row_key,status,attempts,reference,issues FROM migration_row
+ WHERE source=$1 AND status=$2 ORDER BY row_no LIMIT NULLIF($3::bigint,0)`, in.Source, status, in.Limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[ImportRow])
+}
+
+func importRows(ctx context.Context, db store.DBTX, source string) ([]ImportRow, error) {
+	rows, err := db.Query(ctx, `SELECT row_no,row_key,status,attempts,reference,issues FROM migration_row WHERE source=$1 ORDER BY row_no`, source)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[ImportRow])
+}
+
+func loadAttempt(ctx context.Context, db store.DBTX, source string, item ImportRow) (batchRow, []PreviewIssue, bool, error) {
+	row := batchRow{Row: item.Row}
+	var repeated []PreviewIssue
+	err := db.QueryRow(ctx, `SELECT input,repeated FROM migration_row WHERE source=$1 AND row_key=$2 AND status=$3 AND attempts=$4 FOR UPDATE`, source, item.Key, item.Status, item.Attempts).Scan(&row.RowInput, &repeated)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return row, nil, false, nil
+	}
+	return row, repeated, err == nil, err
+}
+
+func saveAttempt(ctx context.Context, db store.DBTX, source string, item ImportRow) error {
+	tag, err := db.Exec(ctx, `UPDATE migration_row SET status=$3,reference=$4,issues=COALESCE($5::jsonb,'[]'),attempts=attempts+1
+ WHERE source=$1 AND row_key=$2 AND attempts=$6`, source, item.Key, item.Status, item.Reference, item.Issues, item.Attempts)
+	if err == nil && tag.RowsAffected() != 1 {
+		return errors.New("migration attempt changed under lock")
+	}
+	return err
+}
+
+func completeParty(ctx context.Context, db store.DBTX, draft party.Draft, ref, taxpayer, name string) error {
+	_, err := db.Exec(ctx, `INSERT INTO party(reference,application,kind,office,pack_version,revision,display_name,created_at,updated_at)
+ VALUES($1,$2,$3,$4,$5,1,$6,$7,$7)`, ref, draft.Reference, draft.Kind, draft.Office, draft.PackVersion, name, draft.CreatedAt)
+	if err != nil {
+		return err
+	}
+	_, err = db.Exec(ctx, `INSERT INTO party_profile_version(party,revision,profile,recorded_at) VALUES($1,1,$2,$3)`, ref, draft.Profile, draft.CreatedAt)
+	if err != nil {
+		return err
+	}
+	tag, err := db.Exec(ctx, `UPDATE party_application SET state='completed',party_ref=$2,taxpayer_ref=$3,completed_at=$4 WHERE reference=$1 AND state='draft' AND revision=1`, draft.Reference, ref, taxpayer, draft.CreatedAt)
+	if err == nil && tag.RowsAffected() != 1 {
+		return errors.New("migration draft changed under lock")
+	}
+	return err
+}
