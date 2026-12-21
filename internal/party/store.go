@@ -55,7 +55,7 @@ func compulsoryColumns(c *CompulsoryRegistration) (bool, string, string, any, er
 }
 
 func insertVersion(ctx context.Context, db store.DBTX, reference string, revision int, profile Profile, at time.Time) error {
-	encoded, err := json.Marshal(profile)
+	encoded, err := profile.StoredJSON()
 	if err != nil {
 		return fmt.Errorf("encode party profile: %w", err)
 	}

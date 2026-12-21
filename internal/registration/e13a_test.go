@@ -118,6 +118,7 @@ func TestE13aTrustSubmissionWithoutCompanyVerification(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
 	p := e12aTrustProfile()
+	p["ownership"] = trustDeclarations()
 	p["trustee"], p["beneficiary"] = "Example trustee", "Example beneficiary"
 	draft := createDraft(t, s, tokenOwner, "organisation", "full", p)
 	rec := submitDraft(t, s, tokenOwner, draft.Reference, 1, "")

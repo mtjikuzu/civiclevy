@@ -5405,6 +5405,11 @@ components:
       description: Request profile; money fields are decimal strings parsed as exact decimals. Unknown fields are rejected with 400.
       additionalProperties: false
       properties:
+        ownership:
+          type: array
+          writeOnly: true
+          description: Complete replacement of an organisation's protected declarations. Omit to retain the previous revision. Use the legal form's roles and statutory officer kinds. Each person needs an identifier or identifier_absence_reason. Shareholders and partners must declare equity or profit. The reference pack requires a shareholder or senior_managing_official and a public_officer for companies, two partners for partnerships, and a trustee and beneficiary for trusts.
+          items: { $ref: '#/components/schemas/OwnershipParty' }
         given_names: { type: string, maxLength: 160 }
         family_name: { type: string, maxLength: 160 }
         birth_date: { type: string, format: date }
@@ -6738,10 +6743,12 @@ components:
       required: [role, full_name]
       additionalProperties: false
       properties:
-        role: { type: string, enum: [shareholder, director, partner, settlor, trustee, protector, beneficiary] }
+        role: { type: string, description: Ownership role or statutory officer kind configured for the legal form. }
         full_name: { type: string }
         identifier: { type: string, maxLength: 40, description: "Optional owner identifier; trimmed, at most 40 characters and must not contain tabs or line breaks." }
-        ownership_percent: { type: string }
+        identifier_absence_reason: { type: string }
+        profit_percent: { type: string, description: Direct profit share as an exact percentage. }
+        ownership_percent: { type: string, description: Direct equity share as an exact percentage. }
         voting_percent: { type: string }
         effective_control: { type: boolean }
         pep: { type: boolean }
@@ -6863,6 +6870,7 @@ components:
         interestedParty: { type: string }
         role: { type: string }
         ownershipPercent: { type: string }
+        profitPercent: { type: string }
         votingPercent: { type: string }
         effectiveControl: { type: boolean }
         qualified: { type: boolean }
@@ -7443,10 +7451,14 @@ components:
         declarations:
           - role: shareholder
             full_name: Ada Lovelace
+            identifier: EXAMPLE01
             ownership_percent: '25'
             voting_percent: '25'
             effective_control: false
             pep: true
+          - role: public_officer
+            full_name: Example Officer
+            identifier: EXAMPLE02
     OwnershipDeclarationExample:
       value:
         reference: ownership-example1234

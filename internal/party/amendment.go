@@ -11,6 +11,7 @@ var amendmentEditableFields = map[string]struct{}{
 	"addresses":                 {},
 	"trading_names":             {},
 	"branches":                  {},
+	"ownership":                 {},
 	"relationships":             {},
 	"tax_residencies":           {},
 	"crs_classification":        {},
