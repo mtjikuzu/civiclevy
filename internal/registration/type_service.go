@@ -678,7 +678,10 @@ func (s *Service) commitTypeActivationTx(ctx context.Context, tx pgx.Tx, in type
 	reg, actor, office, channel, day, event, now, requestID :=
 		in.reg, in.actor, in.office, in.channel, in.day, in.event, in.now, in.requestID
 	frequency, firstPeriod := s.pack.ActivationSchedule(reg.Type, day)
-	updated, err := activateTypeRegistrationRow(ctx, tx, reg.Reference, reg.Revision, day, frequency, firstPeriod, now)
+	updated, err := activateTypeRegistrationRow(ctx, tx, typeActivationRowInput{
+		reference: reg.Reference, revision: reg.Revision, effectiveStart: day,
+		frequency: frequency, firstPeriodStart: firstPeriod, now: now,
+	})
 	if err != nil {
 		return false, err
 	}
@@ -688,8 +691,10 @@ func (s *Service) commitTypeActivationTx(ctx context.Context, tx pgx.Tx, in type
 	if err := s.writeHistory(ctx, tx, historyInput{target: reg.Reference, revision: reg.Revision, action: event.Action, actor: actor, office: office, previous: event.PreviousState, next: event.NextState, changed: event.ChangedFields, reason: "", purpose: taxTypeRegistrationPurpose, channel: channel, requestID: requestID}); err != nil {
 		return false, err
 	}
-	if err := s.recordTaxpayerActivity(ctx, tx, reg.Taxpayer, ActivityTypeActivation,
-		day, reg.Reference, actor, office, now, requestID); err != nil {
+	if err := s.recordTaxpayerActivity(ctx, tx, taxpayerActivityInput{
+		taxpayerRef: reg.Taxpayer, kind: ActivityTypeActivation, day: day,
+		source: reg.Reference, actor: actor, office: office, now: now, requestID: requestID,
+	}); err != nil {
 		return false, err
 	}
 	reg.State = TypeRegistrationStateActive
@@ -1136,8 +1141,8 @@ func (s *Service) insertTypeStatusProposal(ctx context.Context, tx pgx.Tx, in ty
 	if proposed != TypeStatusProposalClose {
 		return nil
 	}
-	if err := s.openTypeClosureCaseTx(ctx, tx, actor, requestID, data,
-		closingCase, closingPlan, now, today); err != nil {
+	if err := s.openTypeClosureCaseTx(ctx, tx, typeClosureOpenInput{
+		action: typeClosureActionInput{actor: actor, requestID: requestID, data: data, statusReq: statusReq, now: now}, closing: closingCase, plan: closingPlan, today: today}); err != nil {
 		return err
 	}
 	return s.reserveTypeClosure(ctx, tx, data, statusReq.Reference, now)
@@ -1239,8 +1244,8 @@ func (s *Service) rejectTypeStatusCore(ctx context.Context, tx pgx.Tx, in typeSt
 	if err := s.recordTypeDecision(ctx, tx, typeDecisionInput{reg: data.reg, office: data.partyInfo.Office, action: DecisionStatusRejected, actor: actor.ID, reason: reason, now: now}); err != nil {
 		return TypeRegistration{}, err
 	}
-	if err := s.cancelTypeClosureCaseTx(ctx, tx, data, statusReq, TypeStatusRequestRejected,
-		string(actor.ID), reason, now); err != nil {
+	if err := s.cancelTypeClosureCaseTx(ctx, tx, typeClosureCancelInput{data: data, statusReq: statusReq, decisionState: TypeStatusRequestRejected,
+		actor: string(actor.ID), reason: reason, now: now}); err != nil {
 		return TypeRegistration{}, err
 	}
 	return data.reg, nil
@@ -1351,8 +1356,10 @@ func (s *Service) transitionTypeStatus(ctx context.Context, tx pgx.Tx, data type
 		if data.reg.EffectiveStart == "" || today < data.reg.EffectiveStart {
 			return false, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
 		}
-		return transitionTypeRegistrationWithEnd(ctx, tx, data.reg.Reference, data.reg.Revision,
-			data.reg.State, statusReq.ProposedState, today, now)
+		return transitionTypeRegistrationWithEnd(ctx, tx, typeRegistrationEndInput{
+			reference: data.reg.Reference, revision: data.reg.Revision, fromState: data.reg.State,
+			toState: statusReq.ProposedState, effectiveEnd: today, now: now,
+		})
 	}
 	return transitionTypeRegistrationState(ctx, tx, data.reg.Reference, data.reg.Revision,
 		data.reg.State, statusReq.ProposedState, now)
@@ -1390,8 +1397,10 @@ func (s *Service) recordTypeStatusApproval(ctx context.Context, tx pgx.Tx, in ty
 func (s *Service) queueTypeReinstatement(ctx context.Context, tx pgx.Tx, in typeStatusDecisionRun) error {
 	actor, requestID, data, statusReq, reason, now, today :=
 		in.actor, in.requestID, in.data, in.statusReq, in.reason, in.now, in.today
-	if err := s.recordTaxpayerActivity(ctx, tx, data.reg.Taxpayer, ActivityTypeReactivation,
-		today, data.reg.Reference, actor.ID, data.partyInfo.Office, now, requestID); err != nil {
+	if err := s.recordTaxpayerActivity(ctx, tx, taxpayerActivityInput{
+		taxpayerRef: data.reg.Taxpayer, kind: ActivityTypeReactivation, day: today,
+		source: data.reg.Reference, actor: actor.ID, office: data.partyInfo.Office, now: now, requestID: requestID,
+	}); err != nil {
 		return err
 	}
 	_, err := outbox.AppendReinstatementEvents(ctx, tx, outbox.ReinstatementNotice{
@@ -1526,10 +1535,10 @@ func (s *Service) approvePendingTypeStatus(ctx context.Context, tx pgx.Tx, in ty
 		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
 	}
 	if statusReq.ProposedState == TypeStatusProposalSuspended {
-		return s.initiateSuspensionClearance(ctx, tx, actor, requestID, data, statusReq, reason, now, today)
+		return s.initiateSuspensionClearance(ctx, tx, suspensionClearanceInput{actor: actor, requestID: requestID, data: data, statusReq: statusReq, reason: reason, now: now, today: today})
 	}
 	if statusReq.ProposedState == TypeStatusProposalClose {
-		return s.approveTypeClosure(ctx, tx, actor, requestID, data, statusReq, reason, now, today)
+		return s.approveTypeClosure(ctx, tx, typeClosureApprovalInput{action: typeClosureActionInput{actor: actor, requestID: requestID, data: data, statusReq: statusReq, now: now}, reason: reason, today: today})
 	}
 	if err := s.assertNoPendingSuspensionCaseTx(ctx, tx, data.reg.Reference, data.reg.Type); err != nil {
 		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)

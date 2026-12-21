@@ -100,7 +100,7 @@ func advancePartyProfile(ctx context.Context, tx pgx.Tx, app Application, now ti
 	if app.Purpose == party.PurposeConversion {
 		onboarding = app.Reference
 	}
-	updated, err := updatePartyProfileRevision(ctx, tx, app.Party, app.PriorPartyRevision, next, displayName(app.Kind, app.Profile), onboarding, now)
+	updated, err := updatePartyProfileRevision(ctx, tx, partyProfileRevisionInput{reference: app.Party, expectedRevision: app.PriorPartyRevision, nextRevision: next, display: displayName(app.Kind, app.Profile), onboarding: onboarding, now: now})
 	if err != nil {
 		return err
 	}
@@ -110,8 +110,9 @@ func advancePartyProfile(ctx context.Context, tx pgx.Tx, app Application, now ti
 	return nil
 }
 
-func (s *Service) convertIdentity(ctx context.Context, tx pgx.Tx, app Application, actor domain.PrincipalID,
-	reason, effectiveDate string, now time.Time, requestID string) (TINRecord, error) {
+func (s *Service) convertIdentity(ctx context.Context, tx pgx.Tx, in identityCreateInput) (TINRecord, error) {
+	app, actor, reason, effectiveDate, now, requestID :=
+		*in.app, in.actor, in.reason, in.effectiveDate, in.now, in.requestID
 	p, err := lockConvertiblePass(ctx, tx, app, now)
 	if err != nil {
 		return TINRecord{}, err

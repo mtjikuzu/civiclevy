@@ -202,7 +202,7 @@ func (s *Service) monitorSuspensionRequestsTx(ctx context.Context, tx pgx.Tx, ac
 		return err
 	}
 	for i := range due {
-		if err := s.monitorSuspensionRequestTx(ctx, tx, actor, requestID, day, now, &due[i], result); err != nil {
+		if err := s.monitorSuspensionRequestTx(ctx, tx, suspensionMonitorInput{actor: actor, requestID: requestID, day: day, now: now, result: result}, &due[i]); err != nil {
 			return err
 		}
 	}
@@ -226,8 +226,8 @@ func loadSuspensionMonitorTarget(ctx context.Context, tx pgx.Tx,
 	return reg, taxpayer, partyInfo, true, nil
 }
 
-func (s *Service) monitorSuspensionRequestTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID, day string, now time.Time, statusReq *TypeStatusRequest, result *DueWorkResult) error {
+func (s *Service) monitorSuspensionRequestTx(ctx context.Context, tx pgx.Tx, in suspensionMonitorInput, statusReq *TypeStatusRequest) error {
+	actor, requestID, day, now, result := in.actor, in.requestID, in.day, in.now, in.result
 	reg, taxpayer, partyInfo, found, err := loadSuspensionMonitorTarget(ctx, tx, statusReq)
 	if err != nil {
 		return err
@@ -248,22 +248,44 @@ func (s *Service) monitorSuspensionRequestTx(ctx context.Context, tx pgx.Tx, act
 	reminderDue := statusReq.ReminderDueDate != "" && statusReq.ReminderDueDate <= day && statusReq.ReminderSentAt == nil
 	cancelDue := statusReq.CancelDueDate != "" && statusReq.CancelDueDate <= day && statusReq.CancellationSentAt == nil
 	if reminderDue {
-		if err := s.remindSuspensionRequestTx(ctx, tx, actor, requestID, now, statusReq, reg, partyInfo, remaining, result); err != nil {
+		if err := s.remindSuspensionRequestTx(ctx, tx, suspensionRequestMonitorInput{
+			actor: actor, requestID: requestID, now: now, statusReq: statusReq, reg: reg,
+			partyInfo: partyInfo, outstanding: remaining, result: result,
+		}); err != nil {
 			return err
 		}
 	}
 	if cancelDue {
-		if err := s.cancelSuspensionRequestTx(ctx, tx, actor, requestID, now, statusReq, reg, partyInfo, remaining, result); err != nil {
+		if err := s.cancelSuspensionRequestTx(ctx, tx, suspensionRequestMonitorInput{
+			actor: actor, requestID: requestID, now: now, statusReq: statusReq, reg: reg,
+			partyInfo: partyInfo, outstanding: remaining, result: result,
+		}); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (s *Service) appendSuspensionOwnerNoticeTx(ctx context.Context, tx pgx.Tx,
-	statusReq *TypeStatusRequest, reg TypeRegistration, partyInfo partyRecord,
-	outstanding []OutstandingReturn, kind string, changed []string, previous, next, reason string,
-	actor domain.PrincipalID, requestID string, now time.Time) error {
+type suspensionOwnerNoticeInput struct {
+	statusReq   *TypeStatusRequest
+	reg         TypeRegistration
+	partyInfo   partyRecord
+	outstanding []OutstandingReturn
+	kind        string
+	changed     []string
+	previous    string
+	next        string
+	reason      string
+	actor       domain.PrincipalID
+	requestID   string
+	now         time.Time
+}
+
+func (s *Service) appendSuspensionOwnerNoticeTx(ctx context.Context, tx pgx.Tx, in suspensionOwnerNoticeInput) error {
+	statusReq, reg, partyInfo := in.statusReq, in.reg, in.partyInfo
+	outstanding, kind, changed := in.outstanding, in.kind, in.changed
+	previous, next, reason := in.previous, in.next, in.reason
+	actor, requestID, now := in.actor, in.requestID, in.now
 	_, err := outbox.AppendOwnerNotice(ctx, tx, outbox.OwnerNotice{
 		Request:            statusReq.Reference,
 		Registration:       reg.Reference,
@@ -284,9 +306,21 @@ func (s *Service) appendSuspensionOwnerNoticeTx(ctx context.Context, tx pgx.Tx,
 	return err
 }
 
-func (s *Service) remindSuspensionRequestTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID string, now time.Time, statusReq *TypeStatusRequest, reg TypeRegistration,
-	partyInfo partyRecord, outstanding []OutstandingReturn, result *DueWorkResult) error {
+type suspensionRequestMonitorInput struct {
+	actor       auth.Principal
+	requestID   string
+	now         time.Time
+	statusReq   *TypeStatusRequest
+	reg         TypeRegistration
+	partyInfo   partyRecord
+	outstanding []OutstandingReturn
+	result      *DueWorkResult
+}
+
+func (s *Service) remindSuspensionRequestTx(ctx context.Context, tx pgx.Tx, in suspensionRequestMonitorInput) error {
+	actor, requestID, now := in.actor, in.requestID, in.now
+	statusReq, reg, partyInfo := in.statusReq, in.reg, in.partyInfo
+	outstanding, result := in.outstanding, in.result
 	updated, err := markStatusRequestReminded(ctx, tx, statusReq.Reference, now)
 	if err != nil {
 		return err
@@ -294,10 +328,12 @@ func (s *Service) remindSuspensionRequestTx(ctx context.Context, tx pgx.Tx, acto
 	if !updated {
 		return nil
 	}
-	if err := s.appendSuspensionOwnerNoticeTx(ctx, tx, statusReq, reg, partyInfo, outstanding,
-		outbox.ActionSuspensionReminder, []string{"reminder_sent_at", "monitor_state"},
-		TypeStatusRequestPending, TypeStatusRequestPending, suspensionReminderReason,
-		actor.ID, requestID, now); err != nil {
+	if err := s.appendSuspensionOwnerNoticeTx(ctx, tx, suspensionOwnerNoticeInput{
+		statusReq: statusReq, reg: reg, partyInfo: partyInfo, outstanding: outstanding,
+		kind: outbox.ActionSuspensionReminder, changed: []string{"reminder_sent_at", "monitor_state"},
+		previous: TypeStatusRequestPending, next: TypeStatusRequestPending, reason: suspensionReminderReason,
+		actor: actor.ID, requestID: requestID, now: now,
+	}); err != nil {
 		return err
 	}
 	if err := s.writeHistory(ctx, tx, historyInput{target: reg.Reference, revision: reg.Revision, action: ActionTypeStatusReminderSent, actor: actor.ID, office: partyInfo.Office, previous: reg.State, next: reg.State, changed: []string{"reminder_sent_at"}, reason: suspensionReminderReason, purpose: taxTypeRegistrationPurpose, channel: channelService, requestID: requestID}); err != nil {
@@ -308,9 +344,10 @@ func (s *Service) remindSuspensionRequestTx(ctx context.Context, tx pgx.Tx, acto
 	return nil
 }
 
-func (s *Service) cancelSuspensionRequestTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID string, now time.Time, statusReq *TypeStatusRequest, reg TypeRegistration,
-	partyInfo partyRecord, outstanding []OutstandingReturn, result *DueWorkResult) error {
+func (s *Service) cancelSuspensionRequestTx(ctx context.Context, tx pgx.Tx, in suspensionRequestMonitorInput) error {
+	actor, requestID, now := in.actor, in.requestID, in.now
+	statusReq, reg, partyInfo := in.statusReq, in.reg, in.partyInfo
+	outstanding, result := in.outstanding, in.result
 	updated, err := cancelStatusRequestMonitor(ctx, tx, statusReq.Reference, actor.ID,
 		suspensionCancellationReason, now)
 	if err != nil {
@@ -319,10 +356,12 @@ func (s *Service) cancelSuspensionRequestTx(ctx context.Context, tx pgx.Tx, acto
 	if !updated {
 		return nil
 	}
-	if err := s.appendSuspensionOwnerNoticeTx(ctx, tx, statusReq, reg, partyInfo, outstanding,
-		outbox.ActionSuspensionCancelled, []string{fieldDecisionState, "cancellation_sent_at", "monitor_state"},
-		TypeStatusRequestPending, TypeStatusRequestCancelled, suspensionCancellationReason,
-		actor.ID, requestID, now); err != nil {
+	if err := s.appendSuspensionOwnerNoticeTx(ctx, tx, suspensionOwnerNoticeInput{
+		statusReq: statusReq, reg: reg, partyInfo: partyInfo, outstanding: outstanding,
+		kind: outbox.ActionSuspensionCancelled, changed: []string{fieldDecisionState, "cancellation_sent_at", "monitor_state"},
+		previous: TypeStatusRequestPending, next: TypeStatusRequestCancelled, reason: suspensionCancellationReason,
+		actor: actor.ID, requestID: requestID, now: now,
+	}); err != nil {
 		return err
 	}
 	if err := s.writeHistory(ctx, tx, historyInput{target: reg.Reference, revision: reg.Revision, action: ActionTypeStatusCancelled, actor: actor.ID, office: partyInfo.Office, previous: reg.State, next: reg.State, changed: []string{}, reason: suspensionCancellationReason, purpose: taxTypeRegistrationPurpose, channel: channelService, requestID: requestID}); err != nil {

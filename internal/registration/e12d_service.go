@@ -94,7 +94,7 @@ func (s *Service) ReferForLegalAdvice(ctx context.Context, actor auth.Principal,
 		if err != nil {
 			return err
 		}
-		out, err = s.persistReferral(ctx, tx, app, referral, question, actor, requestID, now)
+		out, err = s.persistReferral(ctx, tx, legalReferralInput{actor: actor, requestID: requestID, app: app, referral: referral, question: question, now: now})
 		if errors.As(err, new(refusal)) {
 			outcomeErr = err
 			return nil
@@ -174,24 +174,53 @@ func checkReferralState(ctx context.Context, tx pgx.Tx, app Application, revisio
 	return nil
 }
 
-func (s *Service) persistReferral(ctx context.Context, tx pgx.Tx, app Application,
-	referral LegalReferral, question string, actor auth.Principal, requestID string, now time.Time) (Application, error) {
-	if err := insertLegalReferral(ctx, tx, referral); err != nil {
-		return Application{}, refuse(app.Reference, app.Office, err)
+// legalReferralInput carries the values shared by the legal referral
+// persistence helpers.
+type legalReferralInput struct {
+	actor     auth.Principal
+	requestID string
+	app       Application
+	referral  LegalReferral
+	question  string
+	now       time.Time
+}
+
+type legalOpinionInput struct {
+	actor     auth.Principal
+	requestID string
+	app       Application
+	referral  LegalReferral
+	req       LegalOpinionRequest
+	now       time.Time
+}
+
+type legalOpinionRecordInput struct {
+	actor     auth.Principal
+	requestID string
+	app       Application
+	referral  LegalReferral
+	opinion   string
+	evidence  []string
+}
+
+func (s *Service) persistReferral(ctx context.Context, tx pgx.Tx, in legalReferralInput) (Application, error) {
+	if err := insertLegalReferral(ctx, tx, in.referral); err != nil {
+		return Application{}, refuse(in.app.Reference, in.app.Office, err)
 	}
-	holds, nextState := referralState(app)
-	if err := s.moveToLegalHold(ctx, tx, app, holds, nextState, referral, actor, requestID, question, now); err != nil {
+	holds, nextState := referralState(in.app)
+	if err := s.moveToLegalHold(ctx, tx, in, holds, nextState); err != nil {
 		return Application{}, err
 	}
-	if err := addProcessingPause(ctx, tx, app.Reference, HoldLegalAdvice, now); err != nil {
+	if err := addProcessingPause(ctx, tx, in.app.Reference, HoldLegalAdvice, in.now); err != nil {
 		return Application{}, err
 	}
-	if err := s.notifyLegalReferral(ctx, tx, referral, app, string(actor.ID), requestID, question, now); err != nil {
+	if err := s.notifyLegalReferral(ctx, tx, in, in.question); err != nil {
 		return Application{}, err
 	}
+	app := in.app
 	app.State = nextState
 	app.Holds = holds
-	app.UpdatedAt = now
+	app.UpdatedAt = in.now
 	return app, nil
 }
 
@@ -204,9 +233,10 @@ func referralState(app Application) ([]string, string) {
 	return holds, nextState
 }
 
-func (s *Service) moveToLegalHold(ctx context.Context, tx pgx.Tx, app Application, holds []string,
-	nextState string, referral LegalReferral, actor auth.Principal, requestID, question string, now time.Time) error {
-	updated, err := updateApplicationState(ctx, tx, app.Reference, app.Revision, app.State, nextState, holds, now)
+func (s *Service) moveToLegalHold(ctx context.Context, tx pgx.Tx, in legalReferralInput, holds []string,
+	nextState string) error {
+	app, referral := in.app, in.referral
+	updated, err := updateApplicationState(ctx, tx, applicationStateInput{reference: app.Reference, revision: app.Revision, fromState: app.State, toState: nextState, holds: holds, now: in.now})
 	if err != nil {
 		return err
 	}
@@ -217,22 +247,21 @@ func (s *Service) moveToLegalHold(ctx context.Context, tx pgx.Tx, app Applicatio
 	if nextState != app.State {
 		changed = append([]string{fieldState}, changed...)
 	}
-	metadata := map[string]any{fieldLegalReferral: referral.Reference, "question": question}
-	return s.writeHistoryMetadata(ctx, tx, historyInput{target: app.Reference, revision: app.Revision, action: ActionLegalReferralOpened, actor: actor.ID, office: app.Office, previous: app.State, next: nextState, changed: changed, reason: question, purpose: purposeDecision, channel: channelStaff, requestID: requestID, metadata: metadata})
+	metadata := map[string]any{fieldLegalReferral: referral.Reference, "question": in.question}
+	return s.writeHistoryMetadata(ctx, tx, historyInput{target: app.Reference, revision: app.Revision, action: ActionLegalReferralOpened, actor: in.actor.ID, office: app.Office, previous: app.State, next: nextState, changed: changed, reason: in.question, purpose: purposeDecision, channel: channelStaff, requestID: in.requestID, metadata: metadata})
 }
 
-func (s *Service) notifyLegalReferral(ctx context.Context, tx pgx.Tx, referral LegalReferral,
-	app Application, actorID, requestID, reason string, now time.Time) error {
+func (s *Service) notifyLegalReferral(ctx context.Context, tx pgx.Tx, in legalReferralInput, reason string) error {
 	_, err := outbox.AppendSuspensionNotice(ctx, tx, outbox.SuspensionNotice{
-		CaseReference: referral.Reference,
-		Registration:  app.Reference,
+		CaseReference: in.referral.Reference,
+		Registration:  in.app.Reference,
 		Recipient:     string(auth.RoleLegalOfficer),
 		Kind:          outbox.ActionLegalAdviceReferred,
 		Reason:        reason,
-		Actor:         actorID,
-		Office:        app.Office,
-		RequestID:     requestID,
-		Time:          now,
+		Actor:         string(in.actor.ID),
+		Office:        in.app.Office,
+		RequestID:     in.requestID,
+		Time:          in.now,
 	})
 	if err != nil {
 		return fmt.Errorf("append legal referral notice: %w", err)
@@ -273,7 +302,7 @@ func (s *Service) RecordLegalOpinion(ctx context.Context, actor auth.Principal, 
 		if err != nil {
 			return err
 		}
-		answered, err := s.applyLegalOpinion(ctx, tx, actor, app, referral, req, requestID, now)
+		answered, err := s.applyLegalOpinion(ctx, tx, legalOpinionInput{actor: actor, requestID: requestID, app: app, referral: referral, req: req, now: now})
 		if err != nil {
 			return err
 		}
@@ -321,8 +350,8 @@ func (s *Service) loadOpinionTarget(ctx context.Context, tx pgx.Tx, actor auth.P
 	return referral, app, nil
 }
 
-func (s *Service) applyLegalOpinion(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	app Application, referral LegalReferral, req LegalOpinionRequest, requestID string, now time.Time) (LegalReferral, error) {
+func (s *Service) applyLegalOpinion(ctx context.Context, tx pgx.Tx, in legalOpinionInput) (LegalReferral, error) {
+	app, referral, req := in.app, in.referral, in.req
 	if req.Revision != nil && *req.Revision != app.Revision {
 		return LegalReferral{}, ErrStaleRevision
 	}
@@ -332,24 +361,24 @@ func (s *Service) applyLegalOpinion(ctx context.Context, tx pgx.Tx, actor auth.P
 	if err != nil {
 		return LegalReferral{}, err
 	}
-	answered, err := answerLegalReferral(ctx, tx, referral.Reference, string(actor.ID), opinion, evidence, now)
+	answered, err := answerLegalReferral(ctx, tx, referral.Reference, string(in.actor.ID), opinion, evidence, in.now)
 	if err != nil {
 		return LegalReferral{}, err
 	}
 	if !answered {
 		return LegalReferral{}, ErrStateConflict
 	}
-	referral = markAnsweredReferral(referral, string(actor.ID), opinion, evidence, now)
-	if err := s.recordOpinionHistory(ctx, tx, actor, app, referral, opinion, evidence, requestID); err != nil {
+	referral = markAnsweredReferral(referral, string(in.actor.ID), opinion, evidence, in.now)
+	if err := s.recordOpinionHistory(ctx, tx, legalOpinionRecordInput{actor: in.actor, requestID: in.requestID, app: app, referral: referral, opinion: opinion, evidence: evidence}); err != nil {
 		return LegalReferral{}, err
 	}
-	if err := s.applyOpinionHolds(ctx, tx, actor, app, requestID, now); err != nil {
+	if err := s.applyOpinionHolds(ctx, tx, in.actor, app, in.requestID, in.now); err != nil {
 		return LegalReferral{}, err
 	}
-	if err := clearProcessingPause(ctx, tx, app.Reference, HoldLegalAdvice, now); err != nil {
+	if err := clearProcessingPause(ctx, tx, app.Reference, HoldLegalAdvice, in.now); err != nil {
 		return LegalReferral{}, err
 	}
-	if err := s.notifySupervisor(ctx, tx, referral, app, actor, requestID, now); err != nil {
+	if err := s.notifySupervisor(ctx, tx, referral, app, in.actor, in.requestID, in.now); err != nil {
 		return LegalReferral{}, err
 	}
 	return referral, nil
@@ -366,15 +395,14 @@ func markAnsweredReferral(referral LegalReferral, answeredBy, opinion string,
 	return referral
 }
 
-func (s *Service) recordOpinionHistory(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	app Application, referral LegalReferral, opinion string, evidence []string, requestID string) error {
+func (s *Service) recordOpinionHistory(ctx context.Context, tx pgx.Tx, in legalOpinionRecordInput) error {
 	metadata := map[string]any{
-		fieldLegalReferral:    referral.Reference,
-		"question":            referral.Question,
-		"opinion":             opinion,
-		"evidence_references": evidence,
+		fieldLegalReferral:    in.referral.Reference,
+		"question":            in.referral.Question,
+		"opinion":             in.opinion,
+		"evidence_references": in.evidence,
 	}
-	return s.writeHistoryMetadata(ctx, tx, historyInput{target: app.Reference, revision: app.Revision, action: ActionLegalOpinionRecorded, actor: actor.ID, office: app.Office, previous: app.State, next: app.State, changed: []string{fieldLegalReferral, "legal_opinion"}, reason: opinion, purpose: purposeDecision, channel: channelStaff, requestID: requestID, metadata: metadata})
+	return s.writeHistoryMetadata(ctx, tx, historyInput{target: in.app.Reference, revision: in.app.Revision, action: ActionLegalOpinionRecorded, actor: in.actor.ID, office: in.app.Office, previous: in.app.State, next: in.app.State, changed: []string{fieldLegalReferral, "legal_opinion"}, reason: in.opinion, purpose: purposeDecision, channel: channelStaff, requestID: in.requestID, metadata: metadata})
 }
 
 func (s *Service) applyOpinionHolds(ctx context.Context, tx pgx.Tx, actor auth.Principal,
@@ -384,7 +412,7 @@ func (s *Service) applyOpinionHolds(ctx context.Context, tx pgx.Tx, actor auth.P
 	if len(holds) == 0 && app.State == StateHeld {
 		nextState = StateSubmitted
 	}
-	updated, err := updateApplicationState(ctx, tx, app.Reference, app.Revision, app.State, nextState, holds, now)
+	updated, err := updateApplicationState(ctx, tx, applicationStateInput{reference: app.Reference, revision: app.Revision, fromState: app.State, toState: nextState, holds: holds, now: now})
 	if err != nil {
 		return err
 	}

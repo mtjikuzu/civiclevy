@@ -811,10 +811,12 @@ func (s *Service) applyParentStatusRow(ctx context.Context, tx pgx.Tx, dec paren
 	reason string, retentionYears int, retentionUntil string, now time.Time) (bool, error) {
 	d := dec.data
 	if isTerminalTaxpayerStatus(dec.statusReq.ProposedState) {
-		return archiveTaxpayerTerminalRowWithRetention(ctx, tx, d.taxpayer.Reference, dec.state,
-			dec.statusReq.ProposedState, dec.statusReq.EventDate, reason,
-			dec.statusReq.SupportingReference, dec.statusReq.Reference,
-			retentionYears, retentionUntil, now)
+		return archiveTaxpayerTerminalRowWithRetention(ctx, tx, taxpayerTerminalArchiveInput{
+			reference: d.taxpayer.Reference, fromStatus: dec.state, toStatus: dec.statusReq.ProposedState,
+			eventDate: dec.statusReq.EventDate, reason: reason, evidence: dec.statusReq.SupportingReference,
+			requestRef: dec.statusReq.Reference, retentionYears: retentionYears,
+			retentionUntil: retentionUntil, now: now,
+		})
 	}
 	return updateTaxpayerStatusRow(ctx, tx, d.taxpayer.Reference, dec.state, dec.statusReq.ProposedState)
 }
@@ -824,16 +826,16 @@ func (s *Service) applyTerminalClosureEffects(ctx context.Context, tx pgx.Tx, ac
 	d := dec.data
 	proposed := dec.statusReq.ProposedState
 	closeReason, cancelReason, archiveReason := terminalClosureReasons(dec.statusReq, proposed)
-	if err := s.closeTypesForTerminal(ctx, tx, d.taxpayer.Reference, actor.ID, d.partyInfo.Office,
-		closeReason, cancelReason, now, today, requestID, proposed == TaxpayerStatusDeceased); err != nil {
+	if err := s.closeTypesForTerminal(ctx, tx, terminalTypesInput{taxpayerRef: d.taxpayer.Reference, actor: actor.ID, office: d.partyInfo.Office,
+		closeReason: closeReason, cancelReason: cancelReason, now: now, today: today, requestID: requestID, cancelPending: proposed == TaxpayerStatusDeceased}); err != nil {
 		if isRefusal(err) {
 			return refuse(d.partyInfo.Reference, d.partyInfo.Office, err)
 		}
 		return err
 	}
 	if proposed == TaxpayerStatusDeceased {
-		if err := s.cancelPendingApplicationsForTerminal(ctx, tx, d.partyInfo.Reference,
-			actor.ID, d.partyInfo.Office, cancelReason, now, requestID); err != nil {
+		if err := s.cancelPendingApplicationsForTerminal(ctx, tx, terminalApplicationsInput{partyRef: d.partyInfo.Reference,
+			actor: actor.ID, office: d.partyInfo.Office, reason: cancelReason, now: now, requestID: requestID}); err != nil {
 			if isRefusal(err) {
 				return refuse(d.partyInfo.Reference, d.partyInfo.Office, err)
 			}
@@ -841,8 +843,9 @@ func (s *Service) applyTerminalClosureEffects(ctx context.Context, tx pgx.Tx, ac
 		}
 	}
 	if proposed == TaxpayerStatusDeregistered {
-		if err := s.applyDeregistrationTerminalEffects(ctx, tx, actor, requestID,
-			dec, closeReason, now, today); err != nil {
+		if err := s.applyDeregistrationTerminalEffects(ctx, tx, deregistrationTerminalEffectInput{
+			actor: actor, requestID: requestID, dec: dec, reason: closeReason, now: now, effectiveDate: today,
+		}); err != nil {
 			return err
 		}
 	}
@@ -919,8 +922,10 @@ func (s *Service) recordApprovalSideEffects(ctx context.Context, tx pgx.Tx, in p
 		return err
 	}
 	if dec.statusReq.ProposedState == TaxpayerStatusActive {
-		if err := s.recordTaxpayerActivity(ctx, tx, d.taxpayer.Reference, ActivityTaxpayerReactivation,
-			today, dec.statusReq.Reference, actor.ID, d.partyInfo.Office, now, requestID); err != nil {
+		if err := s.recordTaxpayerActivity(ctx, tx, taxpayerActivityInput{
+			taxpayerRef: d.taxpayer.Reference, kind: ActivityTaxpayerReactivation, day: today,
+			source: dec.statusReq.Reference, actor: actor.ID, office: d.partyInfo.Office, now: now, requestID: requestID,
+		}); err != nil {
 			return err
 		}
 	}

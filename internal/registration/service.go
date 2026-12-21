@@ -1009,7 +1009,7 @@ func (s *Service) submitCore(ctx context.Context, tx pgx.Tx, actor auth.Principa
 	if len(holds) > 0 {
 		nextState = StateHeld
 	}
-	ok, err := pinSubmission(ctx, tx, app.Reference, app.Revision, StateDraft, nextState, s.pack.Edition, now, holds, app.PassReason)
+	ok, err := pinSubmission(ctx, tx, submissionPinInput{reference: app.Reference, revision: app.Revision, fromState: StateDraft, toState: nextState, packVersion: s.pack.Edition, now: now, holds: holds, passReason: app.PassReason})
 	if err != nil {
 		return result{}, err
 	}
@@ -1206,8 +1206,8 @@ func (s *Service) pinSubmissionState(ctx context.Context, tx pgx.Tx, app Applica
 	nextState string, now time.Time, emergency bool,
 ) (string, error) {
 	if emergency && len(holds) == 0 {
-		ok, err := pinEmergencySubmission(ctx, tx, app.Reference, app.Revision,
-			s.pack.Edition, now, holds, app.PassReason)
+		ok, err := pinEmergencySubmission(ctx, tx,
+			submissionPinInput{reference: app.Reference, revision: app.Revision, packVersion: s.pack.Edition, now: now, holds: holds, passReason: app.PassReason})
 		if err != nil {
 			return "", err
 		}
@@ -1216,8 +1216,7 @@ func (s *Service) pinSubmissionState(ctx context.Context, tx pgx.Tx, app Applica
 		}
 		return StateDraft, nil
 	}
-	ok, err := pinSubmission(ctx, tx, app.Reference, app.Revision, StateDraft,
-		nextState, s.pack.Edition, now, holds, app.PassReason)
+	ok, err := pinSubmission(ctx, tx, submissionPinInput{reference: app.Reference, revision: app.Revision, fromState: StateDraft, toState: nextState, packVersion: s.pack.Edition, now: now, holds: holds, passReason: app.PassReason})
 	if err != nil {
 		return "", err
 	}
@@ -1574,7 +1573,7 @@ func (s *Service) applyHoldsAfterResolution(ctx context.Context, tx pgx.Tx, app 
 		if !ok {
 			return ErrStateConflict
 		}
-		updated, err := updateApplicationState(ctx, tx, app.Reference, app.Revision, StateHeld, StateSubmitted, nil, now)
+		updated, err := updateApplicationState(ctx, tx, applicationStateInput{reference: app.Reference, revision: app.Revision, fromState: StateHeld, toState: StateSubmitted, holds: nil, now: now})
 		if err != nil {
 			return err
 		}
@@ -1592,7 +1591,7 @@ func (s *Service) applyHoldsAfterResolution(ctx context.Context, tx pgx.Tx, app 
 		app.UpdatedAt = now
 		return nil
 	}
-	updated, err := updateApplicationState(ctx, tx, app.Reference, app.Revision, StateHeld, StateHeld, holds, now)
+	updated, err := updateApplicationState(ctx, tx, applicationStateInput{reference: app.Reference, revision: app.Revision, fromState: StateHeld, toState: StateHeld, holds: holds, now: now})
 	if err != nil {
 		return err
 	}
@@ -1640,7 +1639,7 @@ func (s *Service) withdrawCore(ctx context.Context, tx pgx.Tx, actor auth.Princi
 		}
 		return result{}, err
 	}
-	updated, err := updateApplicationState(ctx, tx, app.Reference, app.Revision, app.State, StateCancelled, nil, now)
+	updated, err := updateApplicationState(ctx, tx, applicationStateInput{reference: app.Reference, revision: app.Revision, fromState: app.State, toState: StateCancelled, holds: nil, now: now})
 	if err != nil {
 		return result{}, err
 	}
@@ -1754,7 +1753,7 @@ type reviewCommitInput struct {
 func (s *Service) commitReviewState(ctx context.Context, tx pgx.Tx, in reviewCommitInput) error {
 	actor, requestID, app, event, toState, reason, now :=
 		in.actor, in.requestID, in.app, in.event, in.toState, in.reason, in.now
-	updated, err := updateApplicationState(ctx, tx, app.Reference, app.Revision, app.State, toState, nil, now)
+	updated, err := updateApplicationState(ctx, tx, applicationStateInput{reference: app.Reference, revision: app.Revision, fromState: app.State, toState: toState, holds: nil, now: now})
 	if err != nil {
 		return err
 	}
@@ -1897,7 +1896,7 @@ func (s *Service) reviseCore(ctx context.Context, tx pgx.Tx, in reviseInput) (re
 		}
 	}
 	nextRevision := app.Revision + 1
-	updated, err := reviseApplication(ctx, tx, app.Reference, app.Revision, nextRevision, selections, app.State, now)
+	updated, err := reviseApplication(ctx, tx, applicationRevisionInput{reference: app.Reference, expectedRevision: app.Revision, nextRevision: nextRevision, selections: selections, fromState: app.State, now: now})
 	if err != nil {
 		return result{}, err
 	}
@@ -2093,7 +2092,7 @@ func (s *Service) validateApprovalPurpose(ctx context.Context, tx pgx.Tx, app Ap
 }
 
 func (s *Service) holdApproval(ctx context.Context, tx pgx.Tx, app Application, holds []string, actor domain.PrincipalID, now time.Time, requestID string) (result, error) {
-	updated, err := updateApplicationState(ctx, tx, app.Reference, app.Revision, StateSubmitted, StateHeld, holds, now)
+	updated, err := updateApplicationState(ctx, tx, applicationStateInput{reference: app.Reference, revision: app.Revision, fromState: StateSubmitted, toState: StateHeld, holds: holds, now: now})
 	if err != nil {
 		return result{}, err
 	}
@@ -2197,8 +2196,10 @@ type onboardingTypesInput struct {
 func (s *Service) carryOnboardingTypeRequests(ctx context.Context, tx pgx.Tx, in onboardingTypesInput) error {
 	app, taxpayer, requestedTypes, actor, now, requestID :=
 		in.app, in.taxpayer, in.requestedTypes, in.actor, in.now, in.requestID
-	if err := s.recordTaxpayerActivity(ctx, tx, taxpayer.Reference, ActivityRegistration,
-		now.Format(isoDateLayout), app.Reference, actor, app.Office, now, requestID); err != nil {
+	if err := s.recordTaxpayerActivity(ctx, tx, taxpayerActivityInput{
+		taxpayerRef: taxpayer.Reference, kind: ActivityRegistration, day: now.Format(isoDateLayout),
+		source: app.Reference, actor: actor, office: app.Office, now: now, requestID: requestID,
+	}); err != nil {
 		return err
 	}
 	if len(requestedTypes) == 0 {
@@ -2272,7 +2273,7 @@ func (s *Service) completeApprovalWithConfirmation(ctx context.Context, tx pgx.T
 	effectiveDate := resolveEffectiveDate(completion.effectiveDate, now)
 	var taxpayer TINRecord
 	if app.Purpose == party.PurposeConversion {
-		taxpayer, err = s.convertIdentity(ctx, tx, app, actor, reason, effectiveDate, now, requestID)
+		taxpayer, err = s.convertIdentity(ctx, tx, identityCreateInput{app: &app, actor: actor, reason: reason, effectiveDate: effectiveDate, now: now, requestID: requestID})
 	} else {
 		taxpayer, err = s.createIdentity(ctx, tx, identityCreateInput{app: &app, actor: actor, reason: reason, effectiveDate: effectiveDate, now: now, requestID: requestID})
 	}
@@ -2286,7 +2287,7 @@ func (s *Service) completeApprovalWithConfirmation(ctx context.Context, tx pgx.T
 	if err := s.finishApproval(ctx, tx, approvalFinishInput{app: &app, actor: actor, reason: reason, now: now, requestID: requestID, storedState: StateSubmitted, metadata: nil}); err != nil {
 		return result{}, err
 	}
-	risk, err := s.persistFinalRisk(ctx, tx, app, app.Party, app.PriorPartyRevision+1, actor, now, requestID)
+	risk, err := s.persistFinalRisk(ctx, tx, riskPersistInput{app: app, partyRef: app.Party, profileRevision: app.PriorPartyRevision + 1, actor: actor, now: now, requestID: requestID})
 	if err != nil {
 		return result{}, err
 	}
@@ -2301,7 +2302,10 @@ func (s *Service) completeApprovalWithConfirmation(ctx context.Context, tx pgx.T
 	if err := s.carryOnboardingTypeRequests(ctx, tx, onboardingTypesInput{app: app, taxpayer: taxpayer, requestedTypes: requestedTypes, actor: actor, now: now, requestID: requestID}); err != nil {
 		return result{}, err
 	}
-	if err := s.persistSegmentation(ctx, tx, actor, app.Reference, app.Office, app.Party, app.Kind, app.Profile, app.PriorPartyRevision+1, false, now, requestID); err != nil {
+	if err := s.persistSegmentation(ctx, tx, segmentationPersistInput{
+		application: app.Reference, office: app.Office, partyRef: app.Party, kind: app.Kind,
+		profile: app.Profile, revision: app.PriorPartyRevision + 1, actor: actor, now: now, requestID: requestID,
+	}); err != nil {
 		return result{}, err
 	}
 	app.Taxpayer = &TaxpayerSummary{Reference: taxpayer.Reference, Party: taxpayer.Party, TIN: taxpayer.TIN, RegisteredOn: taxpayer.RegisteredOn, Status: taxpayer.Status}
@@ -2385,7 +2389,7 @@ func (s *Service) finishApproval(ctx context.Context, tx pgx.Tx, in approvalFini
 	if err := s.writeHistoryMetadata(ctx, tx, historyInput{target: app.Reference, revision: app.Revision, action: ActionApproved, actor: actor, office: app.Office, previous: previous, next: StateApproved, changed: changedApproval, reason: reason, purpose: purposeDecision, channel: approvalChannel, requestID: requestID, metadata: metadata}); err != nil {
 		return err
 	}
-	completed, err := completeApplication(ctx, tx, app.Reference, app.Revision, storedState, app.Party, app.TaxpayerRef, now)
+	completed, err := completeApplication(ctx, tx, applicationCompletionInput{reference: app.Reference, revision: app.Revision, fromState: storedState, partyRef: app.Party, taxpayerRef: app.TaxpayerRef, completedAt: now})
 	if err != nil {
 		return err
 	}
@@ -2534,7 +2538,7 @@ func (s *Service) completeAmendmentWithConfirmation(ctx context.Context, tx pgx.
 	}
 	app.Party = target.Reference
 	app.TaxpayerRef = taxpayer.Reference
-	if err := s.queueApprovedFollowUps(ctx, tx, app, target, taxpayer, priorProfile, actor, requestID, now); err != nil {
+	if err := s.queueApprovedFollowUps(ctx, tx, amendmentActivityInput{target: target, priorProfile: priorProfile, app: app, taxpayer: taxpayer, actor: actor, now: now, requestID: requestID}); err != nil {
 		return result{}, err
 	}
 	if err := s.finishTierApproval(ctx, tx, &app, commit.route, completion); err != nil {
@@ -2549,7 +2553,7 @@ func (s *Service) completeAmendmentWithConfirmation(ctx context.Context, tx pgx.
 	if err := s.dispatchTierOneContactAlerts(ctx, tx, app, priorProfile, commit.route, now); err != nil {
 		return result{}, err
 	}
-	risk, err := s.persistFinalRisk(ctx, tx, app, target.Reference, nextRevision, actor, now, requestID)
+	risk, err := s.persistFinalRisk(ctx, tx, riskPersistInput{app: app, partyRef: target.Reference, profileRevision: nextRevision, actor: actor, now: now, requestID: requestID})
 	if err != nil {
 		return result{}, err
 	}
@@ -2562,8 +2566,10 @@ func (s *Service) completeAmendmentWithConfirmation(ctx context.Context, tx pgx.
 		return result{}, err
 	}
 	if party.SegmentationInputsChanged(priorProfile, app.Profile) {
-		if err := s.persistSegmentation(ctx, tx, actor, app.Reference, app.Office, target.Reference,
-			target.Kind, app.Profile, nextRevision, false, now, requestID); err != nil {
+		if err := s.persistSegmentation(ctx, tx, segmentationPersistInput{
+			application: app.Reference, office: app.Office, partyRef: target.Reference, kind: target.Kind,
+			profile: app.Profile, revision: nextRevision, actor: actor, now: now, requestID: requestID,
+		}); err != nil {
 			return result{}, err
 		}
 	}
@@ -2583,6 +2589,7 @@ func (s *Service) finishAmendmentCommit(ctx context.Context, tx pgx.Tx, app Appl
 }
 
 type amendmentActivityInput struct {
+	target       partyRecord
 	priorProfile party.Profile
 	app          Application
 	taxpayer     TaxpayerSummary
@@ -2597,8 +2604,10 @@ func (s *Service) recordAmendmentActivity(ctx context.Context, tx pgx.Tx, in ame
 	if len(changedProfileFields(priorProfile, app.Profile)) == 0 {
 		return nil
 	}
-	return s.recordTaxpayerActivity(ctx, tx, taxpayer.Reference, ActivityProfileChange,
-		now.Format(isoDateLayout), app.Reference, actor, app.Office, now, requestID)
+	return s.recordTaxpayerActivity(ctx, tx, taxpayerActivityInput{
+		taxpayerRef: taxpayer.Reference, kind: ActivityProfileChange, day: now.Format(isoDateLayout),
+		source: app.Reference, actor: actor, office: app.Office, now: now, requestID: requestID,
+	})
 }
 
 func typeRegistrationReference() string {

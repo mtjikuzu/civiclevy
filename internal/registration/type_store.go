@@ -112,7 +112,18 @@ func transitionTypeRegistrationToSuspended(ctx context.Context, db store.DBTX, r
 	return true, nil
 }
 
-func activateTypeRegistrationRow(ctx context.Context, db store.DBTX, reference string, revision int, effectiveStart, frequency, firstPeriodStart string, now time.Time) (bool, error) {
+type typeActivationRowInput struct {
+	reference        string
+	revision         int
+	effectiveStart   string
+	frequency        string
+	firstPeriodStart string
+	now              time.Time
+}
+
+func activateTypeRegistrationRow(ctx context.Context, db store.DBTX, in typeActivationRowInput) (bool, error) {
+	reference, revision, effectiveStart := in.reference, in.revision, in.effectiveStart
+	frequency, firstPeriodStart, now := in.frequency, in.firstPeriodStart, in.now
 	day, err := parseDay(effectiveStart)
 	if err != nil {
 		return false, err
@@ -191,8 +202,18 @@ func loadDatedMemberships(ctx context.Context, db store.DBTX, taxpayer, day stri
 	return collectRows(rows, scanTypeRegistration, "scan dated membership", "iterate dated memberships")
 }
 
-func transitionTypeRegistrationWithEnd(ctx context.Context, db store.DBTX, reference string, revision int,
-	fromState, toState, effectiveEnd string, now time.Time) (bool, error) {
+type typeRegistrationEndInput struct {
+	reference    string
+	revision     int
+	fromState    string
+	toState      string
+	effectiveEnd string
+	now          time.Time
+}
+
+func transitionTypeRegistrationWithEnd(ctx context.Context, db store.DBTX, in typeRegistrationEndInput) (bool, error) {
+	reference, revision, fromState, toState := in.reference, in.revision, in.fromState, in.toState
+	effectiveEnd, now := in.effectiveEnd, in.now
 	end, err := parseDay(effectiveEnd)
 	if err != nil {
 		return false, err

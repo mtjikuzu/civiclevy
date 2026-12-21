@@ -570,7 +570,7 @@ func (s *Service) reconcileHeldApplication(ctx context.Context, tx pgx.Tx, app *
 	if slices.Equal(app.Holds, holds) {
 		return nil
 	}
-	updated, err := updateApplicationState(ctx, tx, app.Reference, app.Revision, StateHeld, StateHeld, holds, rc.Now)
+	updated, err := updateApplicationState(ctx, tx, applicationStateInput{reference: app.Reference, revision: app.Revision, fromState: StateHeld, toState: StateHeld, holds: holds, now: rc.Now})
 	if err != nil {
 		return err
 	}
@@ -587,7 +587,7 @@ func (s *Service) clearHeldApplication(ctx context.Context, tx pgx.Tx, app *Appl
 	if !ok {
 		return ErrStateConflict
 	}
-	updated, err := updateApplicationState(ctx, tx, app.Reference, app.Revision, StateHeld, StateSubmitted, nil, rc.Now)
+	updated, err := updateApplicationState(ctx, tx, applicationStateInput{reference: app.Reference, revision: app.Revision, fromState: StateHeld, toState: StateSubmitted, holds: nil, now: rc.Now})
 	if err != nil {
 		return err
 	}
@@ -615,7 +615,7 @@ func (s *Service) reconcileSubmittedApplication(ctx context.Context, tx pgx.Tx, 
 	if !ok {
 		return ErrStateConflict
 	}
-	updated, err := updateApplicationState(ctx, tx, app.Reference, app.Revision, StateSubmitted, StateHeld, holds, rc.Now)
+	updated, err := updateApplicationState(ctx, tx, applicationStateInput{reference: app.Reference, revision: app.Revision, fromState: StateSubmitted, toState: StateHeld, holds: holds, now: rc.Now})
 	if err != nil {
 		return err
 	}

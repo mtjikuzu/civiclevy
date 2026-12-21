@@ -245,16 +245,29 @@ func loadTaxpayerArchive(ctx context.Context, db store.DBTX, reference string) (
 
 // archiveTaxpayerTerminalRow moves a non-terminal taxpayer into a terminal
 // state and records the preserved proof alongside it.
-func archiveTaxpayerTerminalRow(ctx context.Context, db store.DBTX, reference, fromStatus, toStatus,
-	eventDate, reason, evidence, requestRef string, now time.Time) (bool, error) {
-	return archiveTaxpayerTerminalRowWithRetention(ctx, db, reference, fromStatus, toStatus,
-		eventDate, reason, evidence, requestRef, 0, "", now)
+type taxpayerTerminalArchiveInput struct {
+	reference      string
+	fromStatus     string
+	toStatus       string
+	eventDate      string
+	reason         string
+	evidence       string
+	requestRef     string
+	retentionYears int
+	retentionUntil string
+	now            time.Time
+}
+
+func archiveTaxpayerTerminalRow(ctx context.Context, db store.DBTX, in taxpayerTerminalArchiveInput) (bool, error) {
+	return archiveTaxpayerTerminalRowWithRetention(ctx, db, in)
 }
 
 // archiveTaxpayerTerminalRowWithRetention records the retention period in the
 // same terminal update so the row becomes read-only atomically.
-func archiveTaxpayerTerminalRowWithRetention(ctx context.Context, db store.DBTX, reference, fromStatus, toStatus,
-	eventDate, reason, evidence, requestRef string, retentionYears int, retentionUntil string, now time.Time) (bool, error) {
+func archiveTaxpayerTerminalRowWithRetention(ctx context.Context, db store.DBTX, in taxpayerTerminalArchiveInput) (bool, error) {
+	reference, fromStatus, toStatus := in.reference, in.fromStatus, in.toStatus
+	eventDate, reason, evidence, requestRef := in.eventDate, in.reason, in.evidence, in.requestRef
+	retentionYears, retentionUntil, now := in.retentionYears, in.retentionUntil, in.now
 	var eventDay any
 	if eventDate != "" {
 		parsed, err := parseDay(eventDate)

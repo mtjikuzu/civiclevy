@@ -93,13 +93,19 @@ func TestR7cTypeStoreHelperErrors(t *testing.T) {
 	if _, err := transitionTypeRegistrationState(ctx, s.store, "missing", 1, "pending", "approved", fixedInstant); err != nil {
 		t.Fatalf("transitionTypeRegistrationState missing = %v, want nil error", err)
 	}
-	if _, err := activateTypeRegistrationRow(ctx, s.store, "missing", 1, "bad-day", "", "", fixedInstant); err == nil {
+	if _, err := activateTypeRegistrationRow(ctx, s.store, typeActivationRowInput{
+		reference: "missing", revision: 1, effectiveStart: "bad-day", now: fixedInstant,
+	}); err == nil {
 		t.Fatal("activateTypeRegistrationRow with bad start = nil, want error")
 	}
-	if _, err := activateTypeRegistrationRow(ctx, s.store, "missing", 1, "2026-12-15", "", "bad-day", fixedInstant); err == nil {
+	if _, err := activateTypeRegistrationRow(ctx, s.store, typeActivationRowInput{
+		reference: "missing", revision: 1, effectiveStart: "2026-12-15", firstPeriodStart: "bad-day", now: fixedInstant,
+	}); err == nil {
 		t.Fatal("activateTypeRegistrationRow with bad period = nil, want error")
 	}
-	if _, err := activateTypeRegistrationRow(ctx, s.store, "missing", 1, "2026-12-15", "", "", fixedInstant); err != nil {
+	if _, err := activateTypeRegistrationRow(ctx, s.store, typeActivationRowInput{
+		reference: "missing", revision: 1, effectiveStart: "2026-12-15", now: fixedInstant,
+	}); err != nil {
 		t.Fatalf("activateTypeRegistrationRow missing = %v, want nil error", err)
 	}
 	if _, err := approveTypeRegistration(ctx, s.store, "missing", 1, "2026-12-15", fixedInstant); err != nil {
@@ -140,7 +146,9 @@ func TestR7cTypeStoreHelperErrors(t *testing.T) {
 	if _, err := transitionTypeRegistrationState(ctx, s.store, "x", 1, "pending", "approved", fixedInstant); err == nil {
 		t.Fatal("transitionTypeRegistrationState on closed store = nil, want error")
 	}
-	if _, err := activateTypeRegistrationRow(ctx, s.store, "x", 1, "2026-12-15", "", "", fixedInstant); err == nil {
+	if _, err := activateTypeRegistrationRow(ctx, s.store, typeActivationRowInput{
+		reference: "x", revision: 1, effectiveStart: "2026-12-15", now: fixedInstant,
+	}); err == nil {
 		t.Fatal("activateTypeRegistrationRow on closed store = nil, want error")
 	}
 	if _, err := loadDueApprovedRegistrations(ctx, s.store, "2026-12-15"); err == nil {

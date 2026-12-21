@@ -298,16 +298,17 @@ func (s *Service) WithdrawTaxpayerStatus(ctx context.Context, actor auth.Princip
 	now := s.clock.Now().UTC()
 	today := now.Format(isoDateLayout)
 	return s.executeTaxpayerStatusDecision(ctx, actor, requestID, func(ctx context.Context, tx pgx.Tx) (TaxpayerStatusView, error) {
-		return s.withdrawTaxpayerStatusCore(ctx, tx, actor, requestID, tin, statusReference, req, now, today)
+		return s.withdrawTaxpayerStatusCore(ctx, tx, typeClosureTaxpayerWithdrawalInput{actor: actor, requestID: requestID, tin: tin, statusReference: statusReference, req: req, now: now, today: today})
 	})
 }
 
-func (s *Service) withdrawTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID,
-	tin, statusReference string, req TypeStatusDecisionRequest, now time.Time, today string) (TaxpayerStatusView, error) {
+func (s *Service) withdrawTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, in typeClosureTaxpayerWithdrawalInput) (TaxpayerStatusView, error) {
+	actor, requestID, tin := in.actor, in.requestID, in.tin
+	statusReference, req, now, today := in.statusReference, in.req, in.now, in.today
 	if statusReq, found, err := loadTypeStatusRequest(ctx, tx, statusReference, false); err != nil {
 		return TaxpayerStatusView{}, err
 	} else if found && statusReq.ProposedState == TypeStatusProposalClose {
-		return s.withdrawTypeClosureAsTaxpayerCore(ctx, tx, actor, requestID, tin, statusReference, req, now, today)
+		return s.withdrawTypeClosureAsTaxpayerCore(ctx, tx, typeClosureTaxpayerWithdrawalInput{actor: actor, requestID: requestID, tin: tin, statusReference: statusReference, req: req, now: now, today: today})
 	}
 	data, statusReq, err := s.loadWithdrawableParentStatus(ctx, tx, tin, statusReference)
 	if err != nil {
@@ -329,7 +330,9 @@ func (s *Service) withdrawTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, act
 	if err != nil {
 		return TaxpayerStatusView{}, err
 	}
-	if err := s.cancelPendingParentStatusRequest(ctx, tx, actor, requestID, data, &statusReq, reason, now); err != nil {
+	if err := s.cancelPendingParentStatusRequest(ctx, tx, parentStatusCancellationInput{
+		actor: actor, requestID: requestID, data: data, statusReq: &statusReq, reason: reason, now: now,
+	}); err != nil {
 		return TaxpayerStatusView{}, err
 	}
 	return s.taxpayerStatusViewCore(ctx, tx, data, today, &statusReq)
@@ -368,8 +371,18 @@ func (s *Service) loadWithdrawableParentStatus(ctx context.Context, tx pgx.Tx, t
 	return data, statusReq, nil
 }
 
-func (s *Service) cancelPendingParentStatusRequest(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string,
-	data parentActionContext, statusReq *TaxpayerStatusRequest, reason string, now time.Time) error {
+type parentStatusCancellationInput struct {
+	actor     auth.Principal
+	requestID string
+	data      parentActionContext
+	statusReq *TaxpayerStatusRequest
+	reason    string
+	now       time.Time
+}
+
+func (s *Service) cancelPendingParentStatusRequest(ctx context.Context, tx pgx.Tx, in parentStatusCancellationInput) error {
+	actor, requestID, data := in.actor, in.requestID, in.data
+	statusReq, reason, now := in.statusReq, in.reason, in.now
 	updated, err := updateTaxpayerStatusRequestDecision(ctx, tx, taxpayerStatusDecisionUpdate{
 		reference: statusReq.Reference, decisionState: TypeStatusRequestCancelled,
 		decidedBy: string(actor.ID), reason: reason, now: now,

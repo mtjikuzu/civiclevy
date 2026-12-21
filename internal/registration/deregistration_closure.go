@@ -55,9 +55,18 @@ func (s *Service) terminalApprovalFields(proposed string, event Event, today str
 // artifacts atomically: credential invalidation from the effective date, one
 // formal notice and one deregistration certificate. Every write is idempotent
 // so a replay cannot duplicate them.
-func (s *Service) applyDeregistrationTerminalEffects(ctx context.Context, tx pgx.Tx,
-	actor auth.Principal, requestID string, dec parentDecisionContext, reason string,
-	now time.Time, effectiveDate string) error {
+type deregistrationTerminalEffectInput struct {
+	actor         auth.Principal
+	requestID     string
+	dec           parentDecisionContext
+	reason        string
+	now           time.Time
+	effectiveDate string
+}
+
+func (s *Service) applyDeregistrationTerminalEffects(ctx context.Context, tx pgx.Tx, in deregistrationTerminalEffectInput) error {
+	actor, requestID, dec := in.actor, in.requestID, in.dec
+	reason, now, effectiveDate := in.reason, in.now, in.effectiveDate
 	d := dec.data
 	if _, err := credential.InvalidateForTaxpayerTx(ctx, tx, d.taxpayer.Reference,
 		effectiveDate, now); err != nil {
