@@ -71,10 +71,7 @@ func Reserve(ctx context.Context, db store.DBTX, r Reservation, now time.Time) e
 		return err
 	}
 	if found {
-		if active.HolderKind == r.HolderKind && active.ActiveID == r.HolderID {
-			return nil
-		}
-		return active
+		return sameHolderReservation(active, r)
 	}
 	_, err = db.Exec(ctx,
 		`INSERT INTO registration_reservation (taxpayer, registration, holder_kind, holder_id, created_at)
@@ -96,6 +93,15 @@ func Reserve(ctx context.Context, db store.DBTX, r Reservation, now time.Time) e
 		return fmt.Errorf("reserve taxpayer: %w", err)
 	}
 	return nil
+}
+
+// sameHolderReservation treats a repeated reservation by the already active
+// holder (same kind and id) as success; any other holder gets the conflict.
+func sameHolderReservation(active *ReservationConflictError, r Reservation) error {
+	if active.HolderKind == r.HolderKind && active.ActiveID == r.HolderID {
+		return nil
+	}
+	return active
 }
 
 // findConflictingReservation returns the active reservation that blocks a new
