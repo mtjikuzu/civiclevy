@@ -361,14 +361,14 @@ func (s *Service) proposeTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, acto
 func (s *Service) insertParentProposal(ctx context.Context, tx pgx.Tx, data parentActionContext,
 	proposed string, statusReq TaxpayerStatusRequest, verification *groundVerificationPlan,
 	actor domain.PrincipalID, now time.Time, today string) error {
+	if err := s.reserveParentClosure(ctx, tx, data, proposed, statusReq.Reference, now); err != nil {
+		return err
+	}
 	if err := insertTaxpayerStatusRequest(ctx, tx, statusReq); err != nil {
 		if isUniqueViolation(err) {
 			return refuse(data.partyInfo.Reference, data.partyInfo.Office,
 				domain.NewError(domain.CodeConflict, "a taxpayer status request is already pending"))
 		}
-		return err
-	}
-	if err := s.reserveParentClosure(ctx, tx, data, proposed, statusReq.Reference, now); err != nil {
 		return err
 	}
 	if verification == nil {

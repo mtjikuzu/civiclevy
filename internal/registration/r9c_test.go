@@ -48,13 +48,10 @@ func TestR9cDeregistrationBlocksOnOutstandingLocalRequestThenArchivesAndReserves
 		t.Fatalf("suspended income type = %+v", suspendParent)
 	}
 
-	// Create an outstanding local type request before proposing deregistration.
-	pendingBatch := createLaterTypeBatch(t, s, tokenOwner, tin,
-		map[string]any{"type": "paye", "requested_start": today})
-	pendingType := pendingBatch.Registrations[0]
-	if pendingType.State != TypeRegistrationStatePending {
-		t.Fatalf("pending type = %+v", pendingType)
-	}
+	// Create an outstanding draft application before proposing deregistration;
+	// an unsent draft holds no reservation, so the whole-taxpayer closure
+	// proposal can proceed while the local request stays unresolved.
+	pendingDraft := createAmendment(t, s, withAddress(individualWith("000000301", "Dana", "Dune"), "2 Pending Road"))
 
 	propose := s.request(t, tokenMakerA, http.MethodPost, taxpayerStatusRequestsPath(tin),
 		proposeTerminalBody(t, 1, TaxpayerStatusDeregistered, "cessation confirmed", "CESS-301", today), "")
@@ -79,13 +76,13 @@ func TestR9cDeregistrationBlocksOnOutstandingLocalRequestThenArchivesAndReserves
 		t.Fatalf("request state after blocked deregistration = %q, want pending", got)
 	}
 	if got := scalarString(t, s.store,
-		`SELECT state FROM type_registration WHERE reference = $1`, pendingType.Reference); got != TypeRegistrationStatePending {
-		t.Fatalf("outstanding type request state = %q, want pending", got)
+		`SELECT state FROM party_application WHERE reference = $1`, pendingDraft.Reference); got != StateDraft {
+		t.Fatalf("outstanding application state = %q, want draft", got)
 	}
 	if got := scalarInt(t, s.store,
 		`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2 AND reason LIKE '%' || $3 || '%'`,
-		app.TaxpayerRef, ActionTaxpayerClosureBlocked, pendingType.Reference); got != 1 {
-		t.Fatalf("closure blocked history rows = %d, want 1 referencing %s", got, pendingType.Reference)
+		app.TaxpayerRef, ActionTaxpayerClosureBlocked, pendingDraft.Reference); got != 1 {
+		t.Fatalf("closure blocked history rows = %d, want 1 referencing %s", got, pendingDraft.Reference)
 	}
 	if got := scalarInt(t, s.store,
 		`SELECT count(*) FROM taxpayer_status_decision WHERE target = $1 AND action = $2`,
@@ -97,13 +94,13 @@ func TestR9cDeregistrationBlocksOnOutstandingLocalRequestThenArchivesAndReserves
 		t.Fatalf("history after blocked closure = %d, want %d", got, beforeHistory+1)
 	}
 	statusView := decodeTaxpayerStatusView(t, s.request(t, tokenOwner, http.MethodGet, taxpayerStatusPath(tin), "", ""))
-	if len(statusView.OutstandingRequests) != 1 || statusView.OutstandingRequests[0].Reference != pendingType.Reference {
+	if len(statusView.OutstandingRequests) != 1 || statusView.OutstandingRequests[0].Reference != pendingDraft.Reference {
 		t.Fatalf("outstanding requests view = %+v", statusView.OutstandingRequests)
 	}
 
 	// Resolve the outstanding request; the same pending status request can then
 	// complete without recreating it.
-	withdraw := s.request(t, tokenOwner, http.MethodPost, typeActionPath(tin, pendingType.Reference, "withdraw"),
+	withdraw := s.request(t, tokenOwner, http.MethodPost, withdrawPath(pendingDraft.Reference),
 		actionBody(t, 1, "resolved before closure"), "")
 	assertStatus(t, withdraw, http.StatusOK)
 
@@ -201,20 +198,22 @@ func TestR9cConfirmedDeathCancelsPendingWorkClosesTypesAndArchivesIndividual(t *
 		t.Fatalf("suspended type = %+v", suspended)
 	}
 
+	futureStart := fixedInstant.AddDate(0, 0, 10).Format("2006-01-02")
 	pendingBatch := createLaterTypeBatch(t, s, tokenOwner, tin,
-		map[string]any{"type": "paye", "requested_start": today})
+		map[string]any{"type": "paye", "requested_start": futureStart})
 	pendingType := pendingBatch.Registrations[0]
+	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost,
+		typeActionPath(tin, pendingType.Reference, "approve"), approveBody(t, 1), ""), http.StatusOK)
 	pendingStatus := s.request(t, tokenMakerA, http.MethodPost,
 		typeStatusRequestsPath(tin, active["vat"].Reference),
-		proposeStatusBody(t, 1, TypeStatusProposalClose, "planned closure",
-			map[string]any{"supporting_reference": "PLAN-311", "event_date": today}), "")
+		proposeStatusBody(t, 1, TypeStatusProposalSuspended, "planned closure",
+			map[string]any{"event_date": today}), "")
 	assertStatus(t, pendingStatus, http.StatusOK)
 	pendingStatusReq := decodeTypeStatusRequest(t, pendingStatus)
 
 	e2mForceReview(s)
 	draftAmendment := createAmendment(t, s, withAddress(individualWith("000000311", "Faye", "Fern"), "2 Estate Road"))
 	submittedAmendment := createAmendment(t, s, withAddress(individualWith("000000311", "Faye", "Fern"), "3 Estate Road"))
-	assertStatus(t, submitDraft(t, s, tokenOwner, submittedAmendment.Reference, 1, ""), http.StatusOK)
 
 	propose := s.request(t, tokenMakerA, http.MethodPost, taxpayerStatusRequestsPath(tin),
 		proposeTerminalBody(t, 1, TaxpayerStatusDeceased, "death confirmed", "DEATH-311", today), "")
@@ -366,12 +365,15 @@ func TestR9cOutstandingRequestsRecordAllLocalKinds(t *testing.T) {
 	tin := app.Taxpayer.TIN
 	today := fixedInstant.Format("2006-01-02")
 	active := activateTypes(t, s, tin, today, "vat")
+	futureStart := fixedInstant.AddDate(0, 0, 10).Format("2006-01-02")
 	pendingType := createLaterTypeBatch(t, s, tokenOwner, tin,
-		map[string]any{"type": "paye", "requested_start": today}).Registrations[0]
+		map[string]any{"type": "paye", "requested_start": futureStart}).Registrations[0]
+	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost,
+		typeActionPath(tin, pendingType.Reference, "approve"), approveBody(t, 1), ""), http.StatusOK)
 	pendingStatus := s.request(t, tokenMakerA, http.MethodPost,
 		typeStatusRequestsPath(tin, active["vat"].Reference),
-		proposeStatusBody(t, 1, TypeStatusProposalClose, "planned",
-			map[string]any{"supporting_reference": "PLAN-331", "event_date": today}), "")
+		proposeStatusBody(t, 1, TypeStatusProposalSuspended, "planned",
+			map[string]any{"event_date": today}), "")
 	assertStatus(t, pendingStatus, http.StatusOK)
 	pendingStatusReq := decodeTypeStatusRequest(t, pendingStatus)
 	draftAmendment := createAmendment(t, s, withAddress(individualWith("000000331", "Jade", "Juniper"), "2 Pending Road"))
@@ -631,7 +633,6 @@ func TestR9cRollbackClosure(t *testing.T) {
 			active := activateTypes(t, s, tin, today, "vat")
 			e2mForceReview(s)
 			amendment := createAmendment(t, s, withAddress(individualWith("000000361", "Mia", "Moss"), "2 Rollback Road"))
-			assertStatus(t, submitDraft(t, s, tokenOwner, amendment.Reference, 1, ""), http.StatusOK)
 			propose := s.request(t, tokenMakerA, http.MethodPost, taxpayerStatusRequestsPath(tin),
 				proposeTerminalBody(t, 1, TaxpayerStatusDeceased, "death confirmed", "DEATH-361", today), "")
 			assertStatus(t, propose, http.StatusOK)
@@ -647,8 +648,8 @@ func TestR9cRollbackClosure(t *testing.T) {
 			if got := scalarString(t, s.store, `SELECT state FROM type_registration WHERE reference = $1`, active["vat"].Reference); got != TypeRegistrationStateActive {
 				t.Fatalf("type after failed %s effect = %q, want active", failureAction, got)
 			}
-			if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, amendment.Reference); got != StateSubmitted {
-				t.Fatalf("amendment after failed %s effect = %q, want submitted", failureAction, got)
+			if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, amendment.Reference); got != StateDraft {
+				t.Fatalf("amendment after failed %s effect = %q, want draft", failureAction, got)
 			}
 			if got := scalarString(t, s.store, `SELECT state FROM identity_record WHERE party = $1`, app.Party); got != "active" {
 				t.Fatalf("identity after failed %s effect = %q, want active", failureAction, got)
@@ -657,5 +658,33 @@ func TestR9cRollbackClosure(t *testing.T) {
 				t.Fatalf("request after failed %s effect = %q, want pending", failureAction, got)
 			}
 		})
+	}
+}
+
+func TestR9cClosureProposalConflictsWithActiveReservation(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	app := approveBusiness(t, s, "000000371", "Nora", "Nolan", "500000.00", []any{})
+	tin := app.Taxpayer.TIN
+	today := fixedInstant.Format("2006-01-02")
+	activateTypes(t, s, tin, today, "vat")
+	e2mForceReview(s)
+	amendment := createAmendment(t, s, withAddress(individualWith("000000371", "Nora", "Nolan"), "2 Active Road"))
+	assertStatus(t, submitDraft(t, s, tokenOwner, amendment.Reference, 1, ""), http.StatusOK)
+
+	propose := s.request(t, tokenMakerA, http.MethodPost, taxpayerStatusRequestsPath(tin),
+		proposeTerminalBody(t, 1, TaxpayerStatusDeregistered, "cessation", "CESS-371", today), "")
+	assertStatus(t, propose, http.StatusConflict)
+	problem := decodeProblem(t, propose)
+	issue, ok := findIssue(problem.Errors, "/active_reservation")
+	if !ok || issue.Reason != "reservation_conflict" || !strings.Contains(issue.Detail, amendment.Reference) {
+		t.Fatalf("closure conflict issues = %+v, want reservation_conflict naming %s", problem.Errors, amendment.Reference)
+	}
+	if got := scalarString(t, s.store, `SELECT status FROM taxpayer WHERE tin = $1`, tin); got != TaxpayerStatusActive {
+		t.Fatalf("status after conflicted closure proposal = %q, want active", got)
+	}
+	if got := scalarInt(t, s.store,
+		`SELECT count(*) FROM taxpayer_status_request WHERE taxpayer = $1 AND decision_state = 'pending'`, app.TaxpayerRef); got != 0 {
+		t.Fatalf("pending status requests after conflicted closure proposal = %d, want 0", got)
 	}
 }
