@@ -1009,7 +1009,7 @@ func (s *Service) submitCore(ctx context.Context, tx pgx.Tx, actor auth.Principa
 	if len(holds) > 0 {
 		nextState = StateHeld
 	}
-	ok, err := pinSubmission(ctx, tx, app.Reference, app.Revision, StateDraft, nextState, s.pack.Edition, now, holds, app.PassReason)
+	ok, err := pinSubmission(ctx, tx, submissionPinInput{reference: app.Reference, revision: app.Revision, fromState: StateDraft, toState: nextState, packVersion: s.pack.Edition, now: now, holds: holds, passReason: app.PassReason})
 	if err != nil {
 		return result{}, err
 	}
@@ -1206,8 +1206,8 @@ func (s *Service) pinSubmissionState(ctx context.Context, tx pgx.Tx, app Applica
 	nextState string, now time.Time, emergency bool,
 ) (string, error) {
 	if emergency && len(holds) == 0 {
-		ok, err := pinEmergencySubmission(ctx, tx, app.Reference, app.Revision,
-			s.pack.Edition, now, holds, app.PassReason)
+		ok, err := pinEmergencySubmission(ctx, tx,
+			submissionPinInput{reference: app.Reference, revision: app.Revision, packVersion: s.pack.Edition, now: now, holds: holds, passReason: app.PassReason})
 		if err != nil {
 			return "", err
 		}
@@ -1216,8 +1216,7 @@ func (s *Service) pinSubmissionState(ctx context.Context, tx pgx.Tx, app Applica
 		}
 		return StateDraft, nil
 	}
-	ok, err := pinSubmission(ctx, tx, app.Reference, app.Revision, StateDraft,
-		nextState, s.pack.Edition, now, holds, app.PassReason)
+	ok, err := pinSubmission(ctx, tx, submissionPinInput{reference: app.Reference, revision: app.Revision, fromState: StateDraft, toState: nextState, packVersion: s.pack.Edition, now: now, holds: holds, passReason: app.PassReason})
 	if err != nil {
 		return "", err
 	}
@@ -1574,7 +1573,7 @@ func (s *Service) applyHoldsAfterResolution(ctx context.Context, tx pgx.Tx, app 
 		if !ok {
 			return ErrStateConflict
 		}
-		updated, err := updateApplicationState(ctx, tx, app.Reference, app.Revision, StateHeld, StateSubmitted, nil, now)
+		updated, err := updateApplicationState(ctx, tx, applicationStateInput{reference: app.Reference, revision: app.Revision, fromState: StateHeld, toState: StateSubmitted, holds: nil, now: now})
 		if err != nil {
 			return err
 		}
@@ -1592,7 +1591,7 @@ func (s *Service) applyHoldsAfterResolution(ctx context.Context, tx pgx.Tx, app 
 		app.UpdatedAt = now
 		return nil
 	}
-	updated, err := updateApplicationState(ctx, tx, app.Reference, app.Revision, StateHeld, StateHeld, holds, now)
+	updated, err := updateApplicationState(ctx, tx, applicationStateInput{reference: app.Reference, revision: app.Revision, fromState: StateHeld, toState: StateHeld, holds: holds, now: now})
 	if err != nil {
 		return err
 	}
@@ -1640,7 +1639,7 @@ func (s *Service) withdrawCore(ctx context.Context, tx pgx.Tx, actor auth.Princi
 		}
 		return result{}, err
 	}
-	updated, err := updateApplicationState(ctx, tx, app.Reference, app.Revision, app.State, StateCancelled, nil, now)
+	updated, err := updateApplicationState(ctx, tx, applicationStateInput{reference: app.Reference, revision: app.Revision, fromState: app.State, toState: StateCancelled, holds: nil, now: now})
 	if err != nil {
 		return result{}, err
 	}
@@ -1754,7 +1753,7 @@ type reviewCommitInput struct {
 func (s *Service) commitReviewState(ctx context.Context, tx pgx.Tx, in reviewCommitInput) error {
 	actor, requestID, app, event, toState, reason, now :=
 		in.actor, in.requestID, in.app, in.event, in.toState, in.reason, in.now
-	updated, err := updateApplicationState(ctx, tx, app.Reference, app.Revision, app.State, toState, nil, now)
+	updated, err := updateApplicationState(ctx, tx, applicationStateInput{reference: app.Reference, revision: app.Revision, fromState: app.State, toState: toState, holds: nil, now: now})
 	if err != nil {
 		return err
 	}
@@ -1897,7 +1896,7 @@ func (s *Service) reviseCore(ctx context.Context, tx pgx.Tx, in reviseInput) (re
 		}
 	}
 	nextRevision := app.Revision + 1
-	updated, err := reviseApplication(ctx, tx, app.Reference, app.Revision, nextRevision, selections, app.State, now)
+	updated, err := reviseApplication(ctx, tx, applicationRevisionInput{reference: app.Reference, expectedRevision: app.Revision, nextRevision: nextRevision, selections: selections, fromState: app.State, now: now})
 	if err != nil {
 		return result{}, err
 	}
@@ -2093,7 +2092,7 @@ func (s *Service) validateApprovalPurpose(ctx context.Context, tx pgx.Tx, app Ap
 }
 
 func (s *Service) holdApproval(ctx context.Context, tx pgx.Tx, app Application, holds []string, actor domain.PrincipalID, now time.Time, requestID string) (result, error) {
-	updated, err := updateApplicationState(ctx, tx, app.Reference, app.Revision, StateSubmitted, StateHeld, holds, now)
+	updated, err := updateApplicationState(ctx, tx, applicationStateInput{reference: app.Reference, revision: app.Revision, fromState: StateSubmitted, toState: StateHeld, holds: holds, now: now})
 	if err != nil {
 		return result{}, err
 	}
@@ -2385,7 +2384,7 @@ func (s *Service) finishApproval(ctx context.Context, tx pgx.Tx, in approvalFini
 	if err := s.writeHistoryMetadata(ctx, tx, historyInput{target: app.Reference, revision: app.Revision, action: ActionApproved, actor: actor, office: app.Office, previous: previous, next: StateApproved, changed: changedApproval, reason: reason, purpose: purposeDecision, channel: approvalChannel, requestID: requestID, metadata: metadata}); err != nil {
 		return err
 	}
-	completed, err := completeApplication(ctx, tx, app.Reference, app.Revision, storedState, app.Party, app.TaxpayerRef, now)
+	completed, err := completeApplication(ctx, tx, applicationCompletionInput{reference: app.Reference, revision: app.Revision, fromState: storedState, partyRef: app.Party, taxpayerRef: app.TaxpayerRef, completedAt: now})
 	if err != nil {
 		return err
 	}

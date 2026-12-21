@@ -100,7 +100,7 @@ func advancePartyProfile(ctx context.Context, tx pgx.Tx, app Application, now ti
 	if app.Purpose == party.PurposeConversion {
 		onboarding = app.Reference
 	}
-	updated, err := updatePartyProfileRevision(ctx, tx, app.Party, app.PriorPartyRevision, next, displayName(app.Kind, app.Profile), onboarding, now)
+	updated, err := updatePartyProfileRevision(ctx, tx, partyProfileRevisionInput{reference: app.Party, expectedRevision: app.PriorPartyRevision, nextRevision: next, display: displayName(app.Kind, app.Profile), onboarding: onboarding, now: now})
 	if err != nil {
 		return err
 	}
