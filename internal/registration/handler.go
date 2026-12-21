@@ -1507,6 +1507,19 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		})
 		return
 	}
+	var conflict *ReservationConflictError
+	if errors.As(err, &conflict) {
+		api.WriteProblem(w, r, api.Problem{
+			Type: api.TypeBlank, Title: http.StatusText(http.StatusConflict),
+			Status: http.StatusConflict, Detail: safeDetail(http.StatusConflict),
+			Instance: api.RequestID(r.Context()),
+			Errors: []api.FieldError{{
+				Pointer: pointerActiveReservation, Reason: reasonReservationConflict,
+				Detail: conflict.Error(),
+			}},
+		})
+		return
+	}
 	status := api.Status(err)
 	api.WriteProblem(w, r, api.Problem{
 		Type:     api.TypeBlank,

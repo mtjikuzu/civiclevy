@@ -152,6 +152,8 @@ var ErrProfileSuperseded = domain.NewError(domain.CodeConflict, "profile revisio
 const (
 	maintenanceRequestOpenReason  = "maintenance_request_open"
 	pointerOpenMaintenanceRequest = "/open_request"
+	pointerActiveReservation      = "/active_reservation"
+	reasonReservationConflict     = "reservation_conflict"
 )
 
 // openMaintenanceRequestError reports that the taxpayer already has an

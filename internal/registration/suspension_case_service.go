@@ -110,6 +110,15 @@ func (s *Service) insertSuspensionCaseWithHistoryTx(ctx context.Context, tx pgx.
 		}
 		return err
 	}
+	if err := Reserve(ctx, tx, Reservation{
+		Taxpayer: data.taxpayer.Reference, Registration: data.reg.Reference,
+		HolderKind: ReservationHolderSuspension, HolderID: c.Reference,
+	}, c.CreatedAt); err != nil {
+		if errors.Is(err, ErrReservationConflict) {
+			return refuse(data.partyInfo.Reference, data.partyInfo.Office, reserveConflict(err))
+		}
+		return err
+	}
 	return s.writeHistory(ctx, tx, data.reg.Reference, data.reg.Revision, ActionSuspensionCaseOpened,
 		actor.ID, data.partyInfo.Office, data.reg.State, data.reg.State, []string{fieldSuspensionCase},
 		parsed.Reason, taxTypeRegistrationPurpose, channelStaff, requestID)
