@@ -3,7 +3,9 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -27,6 +29,36 @@ var defaultMigrations = func() fs.FS {
 	}
 	return sub
 }()
+
+// MigrationsDigest returns a hex SHA-256 digest over the names and contents of
+// the embedded migration files, in lexical order. Two builds with the same
+// digest apply byte-identical migrations, so the digest identifies the schema
+// that Init produces; test helpers use it to name a reusable migrated
+// template database.
+func MigrationsDigest() (string, error) {
+	return digestMigrations(defaultMigrations)
+}
+
+func digestMigrations(fsys fs.FS) (string, error) {
+	entries, err := fs.ReadDir(fsys, ".")
+	if err != nil {
+		return "", fmt.Errorf("list migrations: %w", err)
+	}
+	h := sha256.New()
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		body, err := fs.ReadFile(fsys, e.Name())
+		if err != nil {
+			return "", fmt.Errorf("read migration %s: %w", e.Name(), err)
+		}
+		// Length-prefix both fields so no two file sets share a byte stream.
+		_, _ = fmt.Fprintf(h, "%d:%s\n%d:", len(e.Name()), e.Name(), len(body))
+		_, _ = h.Write(body)
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
 
 // Store wraps a PostgreSQL connection pool and its migrated schema.
 type Store struct {

@@ -312,6 +312,9 @@ type Risk struct {
 // CredentialPolicy configures W3C Verifiable Credential 2.0 issuance and the
 // public offline verification key. Key material is synthetic and local.
 type CredentialPolicy struct {
+	NoticeTypes              []string `json:"noticeTypes"`
+	NoticeSerialPrefix       string   `json:"noticeSerialPrefix"`
+	StatusListURL            string   `json:"statusListURL"`
 	Issuer                   string   `json:"issuer"`
 	Contexts                 []string `json:"contexts"`
 	RegistrationTypes        []string `json:"registrationTypes"`

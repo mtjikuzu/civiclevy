@@ -340,3 +340,15 @@ func TestNewRequestIDIsSafeAndUnique(t *testing.T) {
 		t.Fatal("two generated request ids are identical")
 	}
 }
+
+func TestStatusListPublicOnlyAtExactPath(t *testing.T) {
+	t.Parallel()
+	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	srv := New(clock.RealClock{}, nil, nil, auth.NewSyntheticResolver(nil), WithStatusList(handler))
+	if got := doRequest(t, srv, http.MethodGet, "/credentials/status"); got.Code != http.StatusOK {
+		t.Fatalf("public list returned %d", got.Code)
+	}
+	if got := doRequest(t, srv, http.MethodGet, "/credentials/status/serial"); got.Code != http.StatusUnauthorized {
+		t.Fatalf("unexpected public lookup %d", got.Code)
+	}
+}

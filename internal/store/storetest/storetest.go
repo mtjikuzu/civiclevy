@@ -1,21 +1,40 @@
 // Package storetest provisions fresh, uniquely named, migrated PostgreSQL
 // databases for integration tests in any package. Each database is dropped in
 // t.Cleanup, so callers can run with t.Parallel.
+//
+// Migrated databases are cloned from a shared template database instead of
+// replaying every migration per test. The template is named after
+// store.MigrationsDigest, built once per migration set under a PostgreSQL
+// advisory lock so concurrently running test binaries never race to build it,
+// and kept between runs so later runs skip the build. A changed migration set
+// gets a new template; obsolete civiclevy_test_template_* databases are
+// harmless and may be dropped by hand.
 package storetest
 
 import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
+
+// templatePrefix names the shared migrated template databases. It sits under
+// the civiclevy_test_ namespace so it reads as test-owned.
+const templatePrefix = "civiclevy_test_template_"
+
+// templateLockKey is the PostgreSQL advisory lock key that serialises template
+// builds across every test binary sharing one server.
+const templateLockKey int64 = 0x63697669636c6576 // "civiclev"
 
 // New returns a Store connected to a fresh database with all migrations
 // applied. The store is closed and the database dropped in t.Cleanup.
@@ -28,11 +47,19 @@ func New(t *testing.T) *store.Store {
 	return s
 }
 
-// Setup provisions and migrates a fresh database, returning the ready store.
-// It returns an error instead of failing so callers can inspect failures.
+// Setup provisions a fresh database holding the fully migrated schema,
+// returning the ready store. The database is cloned from the shared migrated
+// template, and Init still runs against it so the store confirms every
+// migration is recorded as applied. It returns an error instead of failing so
+// callers can inspect failures.
 func Setup(t *testing.T) (*store.Store, error) {
 	t.Helper()
-	u, err := provision(t, baseURL(t))
+	base := baseURL(t)
+	tmpl, err := migratedTemplate(t.Context(), base)
+	if err != nil {
+		return nil, err
+	}
+	u, err := provision(t, base, tmpl)
 	if err != nil {
 		return nil, err
 	}
@@ -51,16 +78,16 @@ func Setup(t *testing.T) (*store.Store, error) {
 // dropped in t.Cleanup. The schema is not applied.
 func URL(t *testing.T) string {
 	t.Helper()
-	u, err := provision(t, baseURL(t))
+	u, err := provision(t, baseURL(t), "")
 	if err != nil {
 		t.Fatalf("storetest: %v", err)
 	}
 	return u
 }
 
-// provision creates a uniquely named database and returns its URL, registering
-// cleanup that drops it.
-func provision(t *testing.T, base string) (string, error) {
+// provision creates a uniquely named database, cloned from template when it is
+// not empty, and returns its URL, registering cleanup that drops it.
+func provision(t *testing.T, base, template string) (string, error) {
 	t.Helper()
 	name := DatabaseName(t.Name())
 
@@ -68,7 +95,7 @@ func provision(t *testing.T, base string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := createDatabase(t.Context(), base, name); err != nil {
+	if err := createDatabase(t.Context(), base, name, template); err != nil {
 		return "", err
 	}
 	t.Cleanup(func() {
@@ -134,15 +161,79 @@ func randomSuffix() string {
 	return hex.EncodeToString(buf)
 }
 
-func createDatabase(ctx context.Context, base, name string) error {
+// createSlots bounds how many CREATE DATABASE statements run at once on one
+// PostgreSQL server across every test process using it. go test runs packages
+// in parallel and each package runs its tests in parallel, so without a bound
+// a full local run starts hundreds of creations together and each one stalls
+// on the server's shared WAL and checkpoint I/O. A few slots keep the server
+// busy while giving every creation a predictable latency.
+const createSlots = 4
+
+// createSlotLockClass is the first key of the two-key advisory locks that
+// represent creation slots; the second key is the slot number.
+const createSlotLockClass int32 = 0x636c7663 // "clvc"
+
+// CreateDatabase creates the database name on the server behind base, as a
+// copy of template when template is not empty and as an empty database
+// otherwise. It first waits, under ctx, for a server-wide creation slot.
+// When limit is positive it bounds the CREATE DATABASE statement itself,
+// once a slot is held, rather than the wait for a slot.
+func CreateDatabase(ctx context.Context, base, name, template string, limit time.Duration) error {
 	admin, err := pgx.Connect(ctx, base)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = admin.Close(ctx) }()
+	// Closing the session releases the slot, even after ctx ends.
+	defer func() { _ = admin.Close(context.WithoutCancel(ctx)) }()
 
-	_, err = admin.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize())
+	if err := acquireCreateSlot(ctx, admin); err != nil {
+		return fmt.Errorf("wait for database creation slot: %w", err)
+	}
+	stmtCtx := ctx
+	if limit > 0 {
+		var cancel context.CancelFunc
+		stmtCtx, cancel = context.WithTimeout(ctx, limit)
+		defer cancel()
+	}
+	stmt := "CREATE DATABASE " + pgx.Identifier{name}.Sanitize()
+	if template != "" {
+		stmt += " TEMPLATE " + pgx.Identifier{template}.Sanitize()
+	}
+	_, err = admin.Exec(stmtCtx, stmt)
 	return err
+}
+
+// acquireCreateSlot takes a free creation slot for the session, or when all
+// are busy waits for one picked at random. The slot is a session advisory
+// lock, so it is released when the session ends, even if the process dies.
+func acquireCreateSlot(ctx context.Context, conn *pgx.Conn) error {
+	start := randomSlot()
+	for i := range int32(createSlots) {
+		slot := (start + i) % createSlots
+		var got bool
+		if err := conn.QueryRow(ctx,
+			"SELECT pg_try_advisory_lock($1, $2)", createSlotLockClass, slot,
+		).Scan(&got); err != nil {
+			return err
+		}
+		if got {
+			return nil
+		}
+	}
+	_, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1, $2)", createSlotLockClass, start)
+	return err
+}
+
+// randomSlot spreads callers across slots so waiters do not all queue on one.
+func randomSlot() int32 {
+	var b [1]byte
+	_, _ = rand.Read(b[:])
+	return int32(b[0]) % createSlots
+}
+
+// createDatabase creates name with no bound beyond ctx; see CreateDatabase.
+func createDatabase(ctx context.Context, base, name, template string) error {
+	return CreateDatabase(ctx, base, name, template, 0)
 }
 
 func dropDatabase(ctx context.Context, base, name string) error {
@@ -154,4 +245,114 @@ func dropDatabase(ctx context.Context, base, name string) error {
 
 	_, err = admin.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize())
 	return err
+}
+
+// TemplateName returns the name of the shared migrated template database for
+// the embedded migration set.
+func TemplateName() (string, error) {
+	digest, err := store.MigrationsDigest()
+	if err != nil {
+		return "", err
+	}
+	return templatePrefix + digest[:16], nil
+}
+
+var (
+	templateMu    sync.Mutex
+	templateReady = map[string]string{} // base URL -> ready template name
+)
+
+// migratedTemplate returns the name of the migrated template database on the
+// server behind base, building it first when no test binary has yet. Only
+// success is cached, so a transient failure is retried by the next caller.
+func migratedTemplate(ctx context.Context, base string) (string, error) {
+	templateMu.Lock()
+	defer templateMu.Unlock()
+	if name, ok := templateReady[base]; ok {
+		return name, nil
+	}
+	name, err := TemplateName()
+	if err != nil {
+		return "", err
+	}
+	if err := ensureTemplate(ctx, base, name); err != nil {
+		return "", fmt.Errorf("prepare migrated template %s: %w", name, err)
+	}
+	templateReady[base] = name
+	return name, nil
+}
+
+// ensureTemplate makes sure the migrated template database name exists. The
+// build holds a session advisory lock, so concurrent test binaries wait for one
+// builder and then reuse its result. The template is migrated under a staging
+// name and renamed into place only when complete, so a template that exists is
+// always fully migrated; a staging database left by an interrupted build is
+// dropped and rebuilt. Connections to the finished template are disallowed so
+// a stray session can never block cloning it.
+func ensureTemplate(ctx context.Context, base, name string) error {
+	admin, err := pgx.Connect(ctx, base)
+	if err != nil {
+		return err
+	}
+	// Closing the session also releases the advisory lock, even after ctx ends.
+	defer func() { _ = admin.Close(context.WithoutCancel(ctx)) }()
+
+	if _, err := admin.Exec(ctx, "SELECT pg_advisory_lock($1)", templateLockKey); err != nil {
+		return fmt.Errorf("lock template build: %w", err)
+	}
+	// The check must be a separate statement from the lock: a statement's
+	// snapshot is taken before it waits, so it would miss a template that the
+	// previous lock holder published meanwhile.
+	var exists bool
+	if err := admin.QueryRow(ctx,
+		"SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)", name,
+	).Scan(&exists); err != nil {
+		return fmt.Errorf("look up template: %w", err)
+	}
+	if exists {
+		return nil
+	}
+
+	staging := pgx.Identifier{name + "_staging"}.Sanitize()
+	if err := execAll(ctx, admin,
+		"DROP DATABASE IF EXISTS "+staging+" WITH (FORCE)",
+		"CREATE DATABASE "+staging,
+	); err != nil {
+		return err
+	}
+	if err := migrate(ctx, base, name+"_staging"); err != nil {
+		return err
+	}
+	return execAll(ctx, admin,
+		"ALTER DATABASE "+staging+" ALLOW_CONNECTIONS false",
+		"ALTER DATABASE "+staging+" RENAME TO "+pgx.Identifier{name}.Sanitize(),
+	)
+}
+
+// execAll runs each statement in order, stopping at the first failure.
+func execAll(ctx context.Context, conn *pgx.Conn, stmts ...string) error {
+	for _, stmt := range stmts {
+		if _, err := conn.Exec(ctx, stmt); err != nil {
+			return fmt.Errorf("%s: %w", stmt, err)
+		}
+	}
+	return nil
+}
+
+// migrate applies every embedded migration to the named database and closes
+// its connections again.
+func migrate(ctx context.Context, base, name string) error {
+	u, err := DatabaseURL(base, name)
+	if err != nil {
+		return err
+	}
+	s, err := store.New(ctx, u)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	if err := s.Init(ctx); err != nil {
+		return fmt.Errorf("migrate %s: %w", name, err)
+	}
+	return nil
 }

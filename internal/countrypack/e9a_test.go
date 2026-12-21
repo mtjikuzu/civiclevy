@@ -9,6 +9,11 @@ func TestCredentialPolicyValidationRules(t *testing.T) {
 	t.Parallel()
 	_ = t.Context()
 	cases := []validationCase{
+		{name: "invalid status endpoint", setting: "credential.statusListURL", mutate: func(m map[string]any) {
+			set(obj(m, "credential"), "statusListURL", "http://registry.example/credentials/status")
+		}},
+		{name: "invalid notice prefix", setting: "credential.noticeSerialPrefix", mutate: func(m map[string]any) { set(obj(m, "credential"), "noticeSerialPrefix", "!") }},
+		{name: "missing notice type", setting: "credential.noticeTypes", mutate: func(m map[string]any) { set(obj(m, "credential"), "noticeTypes", []any{}) }},
 		{name: "credential missing issuer", setting: "credential.issuer", mutate: func(m map[string]any) {
 			set(obj(m, "credential"), "issuer", " ")
 		}},

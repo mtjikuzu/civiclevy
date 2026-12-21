@@ -92,7 +92,7 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 	if err := after.Init(t.Context()); err != nil {
 		t.Fatalf("Init current schema: %v", err)
 	}
-	assertSchemaVersion(t, after, 73)
+	assertSchemaVersion(t, after, 75)
 	assertSchemaConditions(t, after,
 		schemaCondition{
 			query:   `SELECT to_regclass('profile_change_set') IS NOT NULL AND to_regclass('profile_field_change') IS NOT NULL`,
@@ -133,8 +133,8 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 			failure: "deregistration clearance tables missing after applying migration 40",
 		},
 		schemaCondition{
-			query:   `SELECT to_regclass('issued_credential') IS NOT NULL`,
-			failure: "issued_credential table missing after applying migration 41",
+			query:   `SELECT to_regclass('issued_credential') IS NOT NULL AND to_regclass('credential_status_index') IS NOT NULL`,
+			failure: "issued_credential table or status sequence missing after upgrade",
 		},
 		schemaCondition{
 			query:   `SELECT to_regclass('year_end_filing_instruction') IS NOT NULL`,
@@ -241,7 +241,7 @@ func TestSuspensionCaseMigrationAppliesFromVersion35(t *testing.T) {
 	if err := after.Init(t.Context()); err != nil {
 		t.Fatalf("Init current schema: %v", err)
 	}
-	assertSchemaVersion(t, after, 73)
+	assertSchemaVersion(t, after, 75)
 	assertSchemaConditions(t, after,
 		schemaCondition{
 			query: `SELECT to_regclass('suspension_case') IS NOT NULL
