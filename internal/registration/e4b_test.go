@@ -311,17 +311,27 @@ func TestE4bWithdrawalAuthorizationAndAdapterValidation(t *testing.T) {
 	fx := newE4bFixture(t, "000000905", "Uma", "Umber")
 	statusReq := e4bProposeDeregistration(t, fx, "CESS-E4B-5")
 
-	_, err := fx.s.svc.WithdrawTaxpayerStatus(t.Context(), auth.Principal{}, "req-e4b-anon",
-		fx.app.Taxpayer.TIN, statusReq.Reference, TypeStatusDecisionRequest{Reason: stringPtr("anon")})
-	if !errors.Is(err, domain.ErrForbidden) {
+	e4bAssertWithdrawalForbidden(t, fx, statusReq)
+	e4bAssertWithdrawalValidationErrors(t, fx, statusReq)
+	e4bAssertOwnerWithdrawal(t, fx, statusReq)
+	e4bAssertFilingAdapterValidation(t, fx)
+}
+
+func e4bAssertWithdrawalForbidden(t *testing.T, fx *e4bFixture, statusReq TaxpayerStatusRequest) {
+	t.Helper()
+	if _, err := fx.s.svc.WithdrawTaxpayerStatus(t.Context(), auth.Principal{}, "req-e4b-anon",
+		fx.app.Taxpayer.TIN, statusReq.Reference, TypeStatusDecisionRequest{Reason: stringPtr("anon")}); !errors.Is(err, domain.ErrForbidden) {
 		t.Fatalf("anonymous withdrawal error = %v, want forbidden", err)
 	}
 	other := auth.Principal{ID: domain.PrincipalID("principal-other"), Roles: []auth.Role{auth.RoleApplicant}}
-	_, err = fx.s.svc.WithdrawTaxpayerStatus(t.Context(), other, "req-e4b-other",
-		fx.app.Taxpayer.TIN, statusReq.Reference, TypeStatusDecisionRequest{Reason: stringPtr("other")})
-	if !errors.Is(err, domain.ErrForbidden) {
+	if _, err := fx.s.svc.WithdrawTaxpayerStatus(t.Context(), other, "req-e4b-other",
+		fx.app.Taxpayer.TIN, statusReq.Reference, TypeStatusDecisionRequest{Reason: stringPtr("other")}); !errors.Is(err, domain.ErrForbidden) {
 		t.Fatalf("other actor withdrawal error = %v, want forbidden", err)
 	}
+}
+
+func e4bAssertWithdrawalValidationErrors(t *testing.T, fx *e4bFixture, statusReq TaxpayerStatusRequest) {
+	t.Helper()
 	if _, err := fx.s.svc.WithdrawTaxpayerStatus(t.Context(), e4bMaker, "req-e4b-missing-reason",
 		fx.app.Taxpayer.TIN, statusReq.Reference, TypeStatusDecisionRequest{}); err == nil {
 		t.Fatal("withdrawal without reason = nil error, want validation error")
@@ -330,7 +340,10 @@ func TestE4bWithdrawalAuthorizationAndAdapterValidation(t *testing.T) {
 		fx.app.Taxpayer.TIN, "taxpayerstat-missing", TypeStatusDecisionRequest{Reason: stringPtr("missing")}); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("withdrawal of missing case = %v, want not found", err)
 	}
+}
 
+func e4bAssertOwnerWithdrawal(t *testing.T, fx *e4bFixture, statusReq TaxpayerStatusRequest) {
+	t.Helper()
 	// The owner may withdraw their own pending request.
 	owner := auth.Principal{ID: domain.PrincipalID("principal-owner"), Roles: []auth.Role{auth.RoleApplicant}}
 	view, err := fx.s.svc.WithdrawTaxpayerStatus(t.Context(), owner, "req-e4b-owner-withdraw",
@@ -338,6 +351,10 @@ func TestE4bWithdrawalAuthorizationAndAdapterValidation(t *testing.T) {
 	if err != nil || view.Request == nil || view.Request.DecisionState != TypeStatusRequestCancelled {
 		t.Fatalf("owner withdrawal = %+v/%v", view, err)
 	}
+}
+
+func e4bAssertFilingAdapterValidation(t *testing.T, fx *e4bFixture) {
+	t.Helper()
 	adapter := fx.filing
 	if err := adapter.QueueFinalPeriodInstruction(t.Context(), nil, FilingFinalPeriodInstruction{}); err == nil ||
 		!strings.Contains(err.Error(), "transaction unavailable") {
@@ -347,29 +364,41 @@ func TestE4bWithdrawalAuthorizationAndAdapterValidation(t *testing.T) {
 		!strings.Contains(err.Error(), "transaction unavailable") {
 		t.Fatalf("nil-tx restore instruction error = %v", err)
 	}
-	err = fx.s.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
-		if err := adapter.QueueFinalPeriodInstruction(ctx, tx, FilingFinalPeriodInstruction{}); err == nil ||
-			!strings.Contains(err.Error(), "missing required field") {
-			t.Fatalf("missing final instruction fields error = %v", err)
-		}
-		if err := adapter.QueueFinalPeriodInstruction(ctx, tx, FilingFinalPeriodInstruction{
-			Reference: "r", CaseReference: "c", Taxpayer: "t", EffectiveDate: "2026-06-18", Instruction: "pause",
-		}); err == nil || !strings.Contains(err.Error(), "invalid instruction") {
-			t.Fatalf("invalid final instruction kind error = %v", err)
-		}
-		if err := adapter.QueueRestoreInstruction(ctx, tx, FilingRestoreInstruction{}); err == nil ||
-			!strings.Contains(err.Error(), "missing required field") {
-			t.Fatalf("missing restore instruction fields error = %v", err)
-		}
-		if err := adapter.QueueRestoreInstruction(ctx, tx, FilingRestoreInstruction{
-			Reference: "r", CaseReference: "c", Taxpayer: "t", Instruction: "pause",
-		}); err == nil || !strings.Contains(err.Error(), "invalid instruction") {
-			t.Fatalf("invalid restore instruction kind error = %v", err)
-		}
+	err := fx.s.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		e4bAssertFinalPeriodInstructionErrors(t, adapter, ctx, tx)
+		e4bAssertRestoreInstructionErrors(t, adapter, ctx, tx)
 		return nil
 	})
 	if err != nil {
 		t.Fatalf("adapter validation transaction: %v", err)
+	}
+}
+
+func e4bAssertFinalPeriodInstructionErrors(t *testing.T, adapter *LocalSuspensionFilingAdapter,
+	ctx context.Context, tx pgx.Tx) {
+	t.Helper()
+	if err := adapter.QueueFinalPeriodInstruction(ctx, tx, FilingFinalPeriodInstruction{}); err == nil ||
+		!strings.Contains(err.Error(), "missing required field") {
+		t.Fatalf("missing final instruction fields error = %v", err)
+	}
+	if err := adapter.QueueFinalPeriodInstruction(ctx, tx, FilingFinalPeriodInstruction{
+		Reference: "r", CaseReference: "c", Taxpayer: "t", EffectiveDate: "2026-06-18", Instruction: "pause",
+	}); err == nil || !strings.Contains(err.Error(), "invalid instruction") {
+		t.Fatalf("invalid final instruction kind error = %v", err)
+	}
+}
+
+func e4bAssertRestoreInstructionErrors(t *testing.T, adapter *LocalSuspensionFilingAdapter,
+	ctx context.Context, tx pgx.Tx) {
+	t.Helper()
+	if err := adapter.QueueRestoreInstruction(ctx, tx, FilingRestoreInstruction{}); err == nil ||
+		!strings.Contains(err.Error(), "missing required field") {
+		t.Fatalf("missing restore instruction fields error = %v", err)
+	}
+	if err := adapter.QueueRestoreInstruction(ctx, tx, FilingRestoreInstruction{
+		Reference: "r", CaseReference: "c", Taxpayer: "t", Instruction: "pause",
+	}); err == nil || !strings.Contains(err.Error(), "invalid instruction") {
+		t.Fatalf("invalid restore instruction kind error = %v", err)
 	}
 }
 

@@ -489,8 +489,8 @@ func TestE4iBalanceAndOpenCaseNoticesDeliveredThroughTransactionalDispatcher(t *
 	})
 	statusReq := e4cProposeDeregistration(t, fx, "CESS-E4I-5")
 
-	var deliveredMu sync.Mutex
 	delivered := make(map[string][]outbox.Event)
+	var deliveredMu sync.Mutex
 	record := func(destination string) delivery.Sender {
 		return delivery.SenderFunc(func(_ context.Context, _ string, event outbox.Event) error {
 			deliveredMu.Lock()
@@ -499,6 +499,15 @@ func TestE4iBalanceAndOpenCaseNoticesDeliveredThroughTransactionalDispatcher(t *
 			return nil
 		})
 	}
+	registry := e4iNoticeRegistry(t, record)
+	dispatcher := delivery.NewDispatcher(fx.s.store, fx.clock, e4iDeliveryConfig(), registry)
+
+	e4iAssertFirstDelivery(t, fx, statusReq, dispatcher, delivered)
+	e4iAssertRerunsDoNotDuplicate(t, fx)
+}
+
+func e4iNoticeRegistry(t *testing.T, record func(string) delivery.Sender) *delivery.Registry {
+	t.Helper()
 	registry := delivery.NewRegistry()
 	grant := auth.Principal{Fields: []string{"*"}}
 	for _, item := range []struct {
@@ -525,7 +534,12 @@ func TestE4iBalanceAndOpenCaseNoticesDeliveredThroughTransactionalDispatcher(t *
 			t.Fatalf("register %s: %v", item.destination, err)
 		}
 	}
-	dispatcher := delivery.NewDispatcher(fx.s.store, fx.clock, e4iDeliveryConfig(), registry)
+	return registry
+}
+
+func e4iAssertFirstDelivery(t *testing.T, fx *e4cFixture, statusReq TaxpayerStatusRequest,
+	dispatcher *delivery.Dispatcher, delivered map[string][]outbox.Event) {
+	t.Helper()
 	result, err := dispatcher.DispatchDue(t.Context())
 	if err != nil {
 		t.Fatalf("DispatchDue: %v", err)
@@ -567,7 +581,10 @@ func TestE4iBalanceAndOpenCaseNoticesDeliveredThroughTransactionalDispatcher(t *
 	if err != nil || !found || recordDelivery.State != delivery.StateAcknowledged {
 		t.Fatalf("audit delivery = %+v found=%v err=%v", recordDelivery, found, err)
 	}
+}
 
+func e4iAssertRerunsDoNotDuplicate(t *testing.T, fx *e4cFixture) {
+	t.Helper()
 	for i := 0; i < 2; i++ {
 		e4cRunDaily(t, fx, "req-e4i-5-rerun")
 	}
