@@ -290,7 +290,7 @@ func operationHasExample(t *testing.T, spec map[string]any, value any) bool {
 	return false
 }
 
-func mapHasExample(t *testing.T, spec map[string]any, typed map[string]any) bool {
+func mapHasExample(t *testing.T, spec, typed map[string]any) bool {
 	t.Helper()
 	if ref, ok := typed["$ref"].(string); ok {
 		_ = resolveLocalRef(t, spec, ref)

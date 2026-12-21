@@ -3,6 +3,7 @@ package credential
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -153,29 +154,54 @@ func TestCredentialValidationAndErrorPaths(t *testing.T) {
 	t.Parallel()
 	st := storetest.New(t)
 	seedTaxpayer(t, st, "taxpayer-3")
+	assertListErrorPaths(t, st)
+	assertInvalidationValidation(t, st)
+	assertCanceledContextErrors(t, st)
+	cred, err := Issue(t.Context(), st, IssueRequest{Reference: "cred-3", Taxpayer: "taxpayer-3"}, testNow)
+	if err != nil || cred.Reference != "cred-3" {
+		t.Fatalf("issue for canceled context test = %+v/%v", cred, err)
+	}
+	if domain.ErrConflict == nil {
+		t.Fatal("domain conflict sentinel missing")
+	}
+}
+
+func assertListErrorPaths(t *testing.T, st *store.Store) {
+	t.Helper()
 	if _, err := ListByTaxpayer(t.Context(), nil, "taxpayer-3"); err == nil {
 		t.Fatal("list with nil database unexpectedly succeeded")
 	}
 	if blockers, err := ListByTaxpayer(t.Context(), st, "missing"); err != nil || len(blockers) != 0 {
 		t.Fatalf("missing taxpayer credentials = %+v/%v", blockers, err)
 	}
+}
 
+func assertInvalidationValidation(t *testing.T, st *store.Store) {
+	t.Helper()
 	if _, err := InvalidateForTaxpayerTx(t.Context(), nil, "taxpayer-3", "2026-06-18", testNow); err == nil {
 		t.Fatal("invalidation without transaction unexpectedly succeeded")
 	}
 	err := st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := InvalidateForTaxpayerTx(ctx, tx, " ", "2026-06-18", testNow); err == nil {
-			t.Fatal("invalidation without taxpayer unexpectedly succeeded")
-		}
-		if _, err := InvalidateForTaxpayerTx(ctx, tx, "taxpayer-3", "not-a-day", testNow); err == nil {
-			t.Fatal("invalidation with invalid date unexpectedly succeeded")
-		}
+		assertInvalidationRejects(t, ctx, tx)
 		return nil
 	})
 	if err != nil {
 		t.Fatalf("validation transaction: %v", err)
 	}
+}
 
+func assertInvalidationRejects(t *testing.T, ctx context.Context, tx pgx.Tx) {
+	t.Helper()
+	if _, err := InvalidateForTaxpayerTx(ctx, tx, " ", "2026-06-18", testNow); err == nil {
+		t.Fatal("invalidation without taxpayer unexpectedly succeeded")
+	}
+	if _, err := InvalidateForTaxpayerTx(ctx, tx, "taxpayer-3", "not-a-day", testNow); err == nil {
+		t.Fatal("invalidation with invalid date unexpectedly succeeded")
+	}
+}
+
+func assertCanceledContextErrors(t *testing.T, st *store.Store) {
+	t.Helper()
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
 	if _, err := Issue(canceled, st, IssueRequest{Reference: "cred-x", Taxpayer: "taxpayer-3"}, testNow); err == nil {
@@ -192,20 +218,28 @@ func TestCredentialValidationAndErrorPaths(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("canceled invalidation transaction: %v", err)
 	}
-
-	cred, err := Issue(t.Context(), st, IssueRequest{Reference: "cred-3", Taxpayer: "taxpayer-3"}, testNow)
-	if err != nil || cred.Reference != "cred-3" {
-		t.Fatalf("issue for canceled context test = %+v/%v", cred, err)
-	}
-	if domain.ErrConflict == nil {
-		t.Fatal("domain conflict sentinel missing")
-	}
 }
 
 func TestInvalidateForTaxTypeOnlyAffectsSelectedAccount(t *testing.T) {
 	t.Parallel()
 	st := storetest.New(t)
 	seedTaxpayer(t, st, "taxpayer-4")
+	seedTaxTypeCredentials(t, st)
+	assertTaxTypeTxRequired(t)
+	updated := invalidateTaxTypeCredentials(t, st)
+	if len(updated) != 1 || updated[0].Reference != "cred-vat-4" ||
+		updated[0].Status != StatusInvalid || updated[0].InvalidationEffectiveDate != "2026-06-18" {
+		t.Fatalf("invalidated tax type credentials = %+v, want only VAT", updated)
+	}
+	all, err := ListByTaxpayer(t.Context(), st, "taxpayer-4")
+	if err != nil {
+		t.Fatalf("list credentials: %v", err)
+	}
+	assertTaxTypeCredentialStates(t, all)
+}
+
+func seedTaxTypeCredentials(t *testing.T, st *store.Store) {
+	t.Helper()
 	for _, input := range []IssueRequest{
 		{Reference: "cred-reg-4", Taxpayer: "taxpayer-4"},
 		{Reference: "cred-vat-4", Taxpayer: "taxpayer-4", TaxType: "vat", Kind: KindTaxType},
@@ -215,46 +249,60 @@ func TestInvalidateForTaxTypeOnlyAffectsSelectedAccount(t *testing.T) {
 			t.Fatalf("issue %s: %v", input.Reference, err)
 		}
 	}
+}
 
+func assertTaxTypeTxRequired(t *testing.T) {
+	t.Helper()
 	if _, err := InvalidateForTaxTypeTx(t.Context(), nil, "taxpayer-4", "vat", "2026-06-18", testNow); err == nil {
 		t.Fatal("tax type invalidation without transaction unexpectedly succeeded")
 	}
+}
+
+func invalidateTaxTypeCredentials(t *testing.T, st *store.Store) []Credential {
+	t.Helper()
 	var updated []Credential
 	err := st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
-		for _, args := range [][3]string{
-			{" ", "vat", "2026-06-18"},
-			{"taxpayer-4", " ", "2026-06-18"},
-			{"taxpayer-4", "vat", "not-a-day"},
-		} {
-			if _, err := InvalidateForTaxTypeTx(ctx, tx, args[0], args[1], args[2], testNow); err == nil {
-				t.Fatalf("invalid tax type invalidation %+v unexpectedly succeeded", args)
-			}
-		}
-		rows, err := InvalidateForTaxTypeTx(ctx, tx, "taxpayer-4", "vat", "2026-06-18", testNow)
-		if err != nil {
-			return err
-		}
-		updated = rows
-		replay, err := InvalidateForTaxTypeTx(ctx, tx, "taxpayer-4", "vat", "2026-06-18", testNow.Add(time.Hour))
-		if err != nil {
-			return err
-		}
-		if len(replay) != 0 {
-			t.Fatalf("replayed tax type invalidation updated %d credentials, want 0", len(replay))
-		}
-		return nil
+		assertTaxTypeInvalidArgs(t, ctx, tx)
+		var err error
+		updated, err = invalidateTaxTypeTwice(ctx, tx)
+		return err
 	})
 	if err != nil {
 		t.Fatalf("invalidate tax type credentials: %v", err)
 	}
-	if len(updated) != 1 || updated[0].Reference != "cred-vat-4" ||
-		updated[0].Status != StatusInvalid || updated[0].InvalidationEffectiveDate != "2026-06-18" {
-		t.Fatalf("invalidated tax type credentials = %+v, want only VAT", updated)
+	return updated
+}
+
+func assertTaxTypeInvalidArgs(t *testing.T, ctx context.Context, tx pgx.Tx) {
+	t.Helper()
+	for _, args := range [][3]string{
+		{" ", "vat", "2026-06-18"},
+		{"taxpayer-4", " ", "2026-06-18"},
+		{"taxpayer-4", "vat", "not-a-day"},
+	} {
+		if _, err := InvalidateForTaxTypeTx(ctx, tx, args[0], args[1], args[2], testNow); err == nil {
+			t.Fatalf("invalid tax type invalidation %+v unexpectedly succeeded", args)
+		}
 	}
-	all, err := ListByTaxpayer(t.Context(), st, "taxpayer-4")
+}
+
+func invalidateTaxTypeTwice(ctx context.Context, tx pgx.Tx) ([]Credential, error) {
+	rows, err := InvalidateForTaxTypeTx(ctx, tx, "taxpayer-4", "vat", "2026-06-18", testNow)
 	if err != nil {
-		t.Fatalf("list credentials: %v", err)
+		return nil, err
 	}
+	replay, err := InvalidateForTaxTypeTx(ctx, tx, "taxpayer-4", "vat", "2026-06-18", testNow.Add(time.Hour))
+	if err != nil {
+		return nil, err
+	}
+	if len(replay) != 0 {
+		return nil, fmt.Errorf("replayed tax type invalidation updated %d credentials, want 0", len(replay))
+	}
+	return rows, nil
+}
+
+func assertTaxTypeCredentialStates(t *testing.T, all []Credential) {
+	t.Helper()
 	for _, item := range all {
 		switch item.Reference {
 		case "cred-vat-4":

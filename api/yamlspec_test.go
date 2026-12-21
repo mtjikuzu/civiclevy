@@ -1282,22 +1282,26 @@ func validateOperationStrings(op map[string]any, opPath string, add addError) {
 func validateOperationPathParams(spec map[string]any, path, opPath string, item, op map[string]any, add addError) {
 	pathParamNames := map[string]bool{}
 	for _, list := range []any{item["parameters"], op["parameters"]} {
-		if list == nil {
-			continue
-		}
-		entries, _ := list.([]any)
-		for _, entry := range entries {
-			param := resolveOperationParameter(spec, entry)
-			if param != nil && param["in"] == "path" {
-				if name, ok := param["name"].(string); ok {
-					pathParamNames[name] = true
-				}
-			}
-		}
+		collectPathParamNames(spec, list, pathParamNames)
 	}
 	for _, name := range pathParams(path) {
 		if !pathParamNames[name] {
 			add("%s: path template parameter {%s} is not declared", opPath, name)
+		}
+	}
+}
+
+func collectPathParamNames(spec map[string]any, list any, pathParamNames map[string]bool) {
+	if list == nil {
+		return
+	}
+	entries, _ := list.([]any)
+	for _, entry := range entries {
+		param := resolveOperationParameter(spec, entry)
+		if param != nil && param["in"] == "path" {
+			if name, ok := param["name"].(string); ok {
+				pathParamNames[name] = true
+			}
 		}
 	}
 }
@@ -1348,32 +1352,37 @@ func validateRequestBody(spec map[string]any, raw any, path string, add addError
 		}
 		return
 	}
+	content, ok := requestBodyContent(body, path, add)
+	if !ok {
+		return
+	}
+	for mediaType, rawMedia := range content {
+		validateRequestBodyMedia(spec, mediaType, rawMedia, path, add)
+	}
+}
+
+func requestBodyContent(body map[string]any, path string, add addError) (map[string]any, bool) {
 	rawContent, ok := body["content"]
 	if !ok {
 		add("%s.content: required object missing", path)
-		return
+		return nil, false
 	}
 	content, ok := rawContent.(map[string]any)
 	if !ok || len(content) == 0 {
 		add("%s.content: must be a non-empty object", path)
+		return nil, false
+	}
+	return content, true
+}
+
+func validateRequestBodyMedia(spec map[string]any, mediaType string, rawMedia any, path string, add addError) {
+	media, ok := rawMedia.(map[string]any)
+	if !ok {
+		add("%s.content[%q]: media type object must be an object", path, mediaType)
 		return
 	}
-	for mediaType, rawMedia := range content {
-		media, ok := rawMedia.(map[string]any)
-		if !ok {
-			add("%s.content[%q]: media type object must be an object", path, mediaType)
-			continue
-		}
-		if rawSchema, ok := media["schema"]; ok {
-			schema, ok := rawSchema.(map[string]any)
-			if !ok {
-				add("%s.content[%q].schema: must be an object", path, mediaType)
-			} else {
-				validateSchema(spec, schema, path+".content["+mediaType+"].schema", 0, map[string]bool{}, add)
-			}
-		}
-		validateExamples(spec, media, path+".content["+mediaType+"].examples", add)
-	}
+	validateMediaSchema(spec, media, fmt.Sprintf("%s.content[%q].schema", path, mediaType), add)
+	validateExamples(spec, media, path+".content["+mediaType+"].examples", add)
 }
 
 func validateExamples(spec, media map[string]any, path string, add addError) {
