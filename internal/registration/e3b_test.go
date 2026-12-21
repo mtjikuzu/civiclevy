@@ -1283,8 +1283,10 @@ func TestE3bSuspensionStoreHelperErrorsOnClosedStore(t *testing.T) {
 	if _, err := markSuspensionCaseExecuted(ctx, fx.s.store, c.Reference, 1, "checker", "reason", fixedInstant); err == nil {
 		t.Fatal("markSuspensionCaseExecuted on closed store = nil error, want error")
 	}
-	if _, err := closeSuspensionCase(ctx, fx.s.store, c.Reference, 1,
-		SuspensionCaseStateOpened, SuspensionCaseStateRejected, "checker", "reason", fixedInstant); err == nil {
+	if _, err := closeSuspensionCase(ctx, fx.s.store, suspensionCaseCloseInput{
+		reference: c.Reference, revision: 1, fromState: SuspensionCaseStateOpened,
+		toState: SuspensionCaseStateRejected, finalChecker: "checker", reason: "reason", now: fixedInstant,
+	}); err == nil {
 		t.Fatal("closeSuspensionCase on closed store = nil error, want error")
 	}
 	if err := upsertSuspensionCheck(ctx, fx.s.store, c.Reference,

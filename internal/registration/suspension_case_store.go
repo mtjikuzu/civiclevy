@@ -152,8 +152,19 @@ func markSuspensionCaseExecuted(ctx context.Context, db store.DBTX, reference st
 	return tag.RowsAffected() == 1, nil
 }
 
-func closeSuspensionCase(ctx context.Context, db store.DBTX, reference string, revision int,
-	fromState, toState, finalChecker, reason string, now time.Time) (bool, error) {
+type suspensionCaseCloseInput struct {
+	reference    string
+	revision     int
+	fromState    string
+	toState      string
+	finalChecker string
+	reason       string
+	now          time.Time
+}
+
+func closeSuspensionCase(ctx context.Context, db store.DBTX, in suspensionCaseCloseInput) (bool, error) {
+	reference, revision, fromState, toState := in.reference, in.revision, in.fromState, in.toState
+	finalChecker, reason, now := in.finalChecker, in.reason, in.now
 	tag, err := db.Exec(ctx,
 		`UPDATE suspension_case
 		 SET state = $3, revision = revision + 1, final_checker = $4,
