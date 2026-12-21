@@ -216,14 +216,14 @@ func TestE3fAllPrerequisitesFiledInitiatesOnePendingCaseAndLocks(t *testing.T) {
 		t.Fatalf("account state after initiation = %q, want active", got)
 	}
 	for _, operation := range []TaxTypeOperation{TaxTypeOperationMaintenance, TaxTypeOperationTransfer} {
-		err := s.svc.AuthorizeTaxTypeOperation(t.Context(), "vat", operation)
+		err := s.svc.AuthorizeTaxTypeOperation(t.Context(), vat.Reference, operation)
 		var locked *SuspensionLockedError
 		if !errors.As(err, &locked) {
 			t.Fatalf("%s while case pending = %v, want SuspensionLockedError", operation, err)
 		}
 	}
 	for _, operation := range []TaxTypeOperation{TaxTypeOperationCorrection, TaxTypeOperationPayment} {
-		if err := s.svc.AuthorizeTaxTypeOperation(t.Context(), "vat", operation); err != nil {
+		if err := s.svc.AuthorizeTaxTypeOperation(t.Context(), vat.Reference, operation); err != nil {
 			t.Fatalf("%s while case pending = %v, want nil", operation, err)
 		}
 	}

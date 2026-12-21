@@ -522,7 +522,7 @@ func TestE3bPendingCaseLocksMaintenanceAndTransferAllowsCorrectionsAndPayments(t
 	c := e3bOpenCase(t, fx, "locking")
 
 	for _, operation := range []TaxTypeOperation{TaxTypeOperationMaintenance, TaxTypeOperationTransfer} {
-		err := fx.s.svc.AuthorizeTaxTypeOperation(t.Context(), "vat", operation)
+		err := fx.s.svc.AuthorizeTaxTypeOperation(t.Context(), fx.vat.Reference, operation)
 		var locked *SuspensionLockedError
 		if !errors.As(err, &locked) {
 			t.Fatalf("%s operation error = %v, want SuspensionLockedError", operation, err)
@@ -535,11 +535,11 @@ func TestE3bPendingCaseLocksMaintenanceAndTransferAllowsCorrectionsAndPayments(t
 		}
 	}
 	for _, operation := range []TaxTypeOperation{TaxTypeOperationCorrection, TaxTypeOperationPayment} {
-		if err := fx.s.svc.AuthorizeTaxTypeOperation(t.Context(), "vat", operation); err != nil {
+		if err := fx.s.svc.AuthorizeTaxTypeOperation(t.Context(), fx.vat.Reference, operation); err != nil {
 			t.Fatalf("%s operation while pending = %v, want nil", operation, err)
 		}
 	}
-	if err := fx.s.svc.AuthorizeTaxTypeOperation(t.Context(), "vat", TaxTypeOperation("unknown")); api.Status(err) != 422 {
+	if err := fx.s.svc.AuthorizeTaxTypeOperation(t.Context(), fx.vat.Reference, TaxTypeOperation("unknown")); api.Status(err) != 422 {
 		t.Fatalf("unknown operation error = %v (status %d), want 422", err, api.Status(err))
 	}
 
@@ -583,7 +583,7 @@ func TestE3bPendingCaseLocksMaintenanceAndTransferAllowsCorrectionsAndPayments(t
 		TaxTypeOperationMaintenance, TaxTypeOperationTransfer,
 		TaxTypeOperationCorrection, TaxTypeOperationPayment,
 	} {
-		if err := fx.s.svc.AuthorizeTaxTypeOperation(t.Context(), "vat", operation); err != nil {
+		if err := fx.s.svc.AuthorizeTaxTypeOperation(t.Context(), fx.vat.Reference, operation); err != nil {
 			t.Fatalf("%s after rejection = %v, want nil", operation, err)
 		}
 	}
@@ -1172,8 +1172,8 @@ func TestE3bSuspensionStoreHelperErrorsOnClosedStore(t *testing.T) {
 	if _, _, err := loadSuspensionCase(ctx, fx.s.store, c.Reference, false); err == nil {
 		t.Fatal("loadSuspensionCase on closed store = nil error, want error")
 	}
-	if _, err := pendingSuspensionCaseForTaxType(ctx, fx.s.store, "vat"); err == nil {
-		t.Fatal("pendingSuspensionCaseForTaxType on closed store = nil error, want error")
+	if _, _, err := ActiveReservation(ctx, fx.s.store, fx.app.TaxpayerRef, c.Registration); err == nil {
+		t.Fatal("ActiveReservation on closed store = nil error, want error")
 	}
 	if _, err := pendingSuspensionCaseForRegistration(ctx, fx.s.store, c.Registration); err == nil {
 		t.Fatal("pendingSuspensionCaseForRegistration on closed store = nil error, want error")
@@ -1208,7 +1208,7 @@ func TestE3bSuspensionStoreHelperErrorsOnClosedStore(t *testing.T) {
 	if _, err := fx.s.svc.GetSuspensionCase(ctx, c.Reference); err == nil {
 		t.Fatal("GetSuspensionCase on closed store = nil error, want error")
 	}
-	if err := fx.s.svc.AuthorizeTaxTypeOperation(ctx, "vat", TaxTypeOperationTransfer); err == nil {
+	if err := fx.s.svc.AuthorizeTaxTypeOperation(ctx, c.Registration, TaxTypeOperationTransfer); err == nil {
 		t.Fatal("AuthorizeTaxTypeOperation on closed store = nil error, want error")
 	}
 }
