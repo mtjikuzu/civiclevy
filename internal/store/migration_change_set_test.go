@@ -71,11 +71,14 @@ func assertSchemaVersion(t *testing.T, st *store.Store, want int64) {
 
 func assertCurrentMigrationSchema(t *testing.T, st *store.Store) {
 	t.Helper()
-	assertSchemaVersion(t, st, 80)
+	assertSchemaVersion(t, st, 83)
 	assertSchemaCondition(t, st, `SELECT to_regclass('migration_batch') IS NOT NULL
 		AND to_regclass('migration_cluster') IS NOT NULL
 		AND to_regclass('migration_row') IS NOT NULL`,
 		"migration import tables missing after applying migration 80")
+	assertSchemaCondition(t, st, `SELECT to_regclass('representative_role_request') IS NOT NULL
+		AND to_regclass('representative_agent_practice_active') IS NOT NULL`,
+		"representative role lifecycle missing after applying migration 83")
 }
 
 func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
