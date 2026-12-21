@@ -249,6 +249,13 @@ func TestR12aExactlyOneFinalOutcomePerRevision(t *testing.T) {
 	if approved.Risk == nil || approved.Risk.Band != countrypack.RiskOutcomeStandard {
 		t.Fatalf("initial risk = %+v", approved.Risk)
 	}
+	r12aAssertRepeatPersistKeepsOneOutcome(t, s, approved)
+
+	r12aAssertAmendmentAddsSecondOutcome(t, s, approved)
+}
+
+func r12aAssertRepeatPersistKeepsOneOutcome(t *testing.T, s *testServer, approved Application) {
+	t.Helper()
 	ctx := t.Context()
 	for attempt := 0; attempt < 2; attempt++ {
 		var repeated *RiskAssessment
@@ -275,7 +282,10 @@ func TestR12aExactlyOneFinalOutcomePerRevision(t *testing.T) {
 		approved.Party, ActionRiskAssessed); got != 1 {
 		t.Fatalf("risk history rows for revision 1 = %d, want 1", got)
 	}
+}
 
+func r12aAssertAmendmentAddsSecondOutcome(t *testing.T, s *testServer, approved Application) {
+	t.Helper()
 	amended := validIndividual()
 	amended["import_intent"] = true
 	amended["export_intent"] = false
@@ -304,6 +314,31 @@ func TestR12aExactlyOneFinalOutcomePerRevision(t *testing.T) {
 	assertStatus(t, replayRec, http.StatusConflict)
 	if got := scalarInt(t, s.store, `SELECT count(*) FROM risk_assessment WHERE subject=$1`, approved.Party); got != 2 {
 		t.Fatalf("repeated approval added outcome: %d", got)
+	}
+}
+
+func r12aAssertPreviewMatchesFinal(t *testing.T, s *testServer, setup func(*testing.T, *testServer), makeProfile func() map[string]any) {
+	t.Helper()
+	if setup != nil {
+		setup(t, s)
+	}
+	profile := makeProfile()
+	draft := createDraft(t, s, tokenOwner, "organisation", "full", profile)
+	submitRec := submitDraft(t, s, tokenOwner, draft.Reference, 1, "")
+	assertStatus(t, submitRec, http.StatusOK)
+	preview := decodeApp(t, submitRec).RiskPreview
+	approveRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), reviewApproveBody(t, 1), "")
+	assertStatus(t, approveRec, http.StatusOK)
+	final := decodeApp(t, approveRec).Risk
+	if preview == nil || final == nil {
+		t.Fatalf("preview=%+v final=%+v", preview, final)
+	}
+	if preview.Band != final.Band || !reflect.DeepEqual(preview.Reasons, final.Reasons) ||
+		preview.RuleID != final.RuleID || preview.PackVersion != final.PackVersion {
+		t.Fatalf("preview %+v differs from final %+v", preview, final)
+	}
+	if preview.AssessedAt.IsZero() || final.AssessedAt.IsZero() {
+		t.Fatal("assessment timestamp missing")
 	}
 }
 
@@ -353,27 +388,7 @@ func TestR12aPreviewAndFinalDecisionsConsistent(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			s := newTestServer(t)
-			if tc.setup != nil {
-				tc.setup(t, s)
-			}
-			profile := tc.profile()
-			draft := createDraft(t, s, tokenOwner, "organisation", "full", profile)
-			submitRec := submitDraft(t, s, tokenOwner, draft.Reference, 1, "")
-			assertStatus(t, submitRec, http.StatusOK)
-			preview := decodeApp(t, submitRec).RiskPreview
-			approveRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), reviewApproveBody(t, 1), "")
-			assertStatus(t, approveRec, http.StatusOK)
-			final := decodeApp(t, approveRec).Risk
-			if preview == nil || final == nil {
-				t.Fatalf("preview=%+v final=%+v", preview, final)
-			}
-			if preview.Band != final.Band || !reflect.DeepEqual(preview.Reasons, final.Reasons) ||
-				preview.RuleID != final.RuleID || preview.PackVersion != final.PackVersion {
-				t.Fatalf("preview %+v differs from final %+v", preview, final)
-			}
-			if preview.AssessedAt.IsZero() || final.AssessedAt.IsZero() {
-				t.Fatal("assessment timestamp missing")
-			}
+			r12aAssertPreviewMatchesFinal(t, s, tc.setup, tc.profile)
 		})
 	}
 }

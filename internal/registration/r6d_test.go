@@ -226,50 +226,9 @@ func TestR6dIdentityChangeAndOwnershipTransferAreRefused(t *testing.T) {
 	s := newTestServer(t)
 	approved := approveIndividual(t, s)
 
-	cases := []struct {
-		name    string
-		mutate  func(map[string]any)
-		pointer string
-	}{
-		{name: "birth date", mutate: func(p map[string]any) { p["birth_date"] = "1991-01-01" }, pointer: "/profile/birth_date"},
-		{name: "document number", mutate: func(p map[string]any) {
-			p["identity"] = map[string]any{"document_kind": "card", "issuing_country": "HOME", "document_number": "000000099"}
-		}, pointer: "/profile/identity"},
-		{name: "evidence", mutate: func(p map[string]any) { p["evidence"] = map[string]any{"reference": "PROOF99999"} }, pointer: "/profile/evidence"},
-		{name: "nationality", mutate: func(p map[string]any) { p["nationality"] = "AWAY" }, pointer: "/profile/nationality"},
-	}
-	for _, tc := range cases {
-		profile := individualWith("000000001", "Ada", "Lovelace")
-		tc.mutate(profile)
-		rec := s.request(t, tokenOwner, http.MethodPost, "/api/v1/parties/drafts",
-			createBody(t, "individual", PurposeProfileAmendment, profile), "")
-		assertStatus(t, rec, http.StatusUnprocessableEntity)
-		problem := decodeProblem(t, rec)
-		if issue, ok := findIssue(problem.Errors, tc.pointer); !ok || issue.Reason != "not_allowed" {
-			t.Fatalf("%s amendment errors = %+v, want not_allowed at %s", tc.name, problem.Errors, tc.pointer)
-		}
-	}
-	if got := scalarInt(t, s.store, `SELECT count(*) FROM party_application WHERE purpose = 'profile_amendment'`); got != 0 {
-		t.Fatalf("refused identity amendments stored = %d, want 0", got)
-	}
+	r6dAssertIdentityAmendmentRefusals(t, s)
 
-	valid := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "2 New Road"))
-	changed := individualWith("000000009", "Ada", "Lovelace")
-	registrationRevise := s.request(t, tokenOwner, http.MethodPost, revisePath(valid.Reference),
-		mustJSON(t, map[string]any{"revision": 1, "profile": changed}), "")
-	assertStatus(t, registrationRevise, http.StatusUnprocessableEntity)
-	if issue, ok := findIssue(decodeProblem(t, registrationRevise).Errors, "/profile/identity"); !ok || issue.Reason != "not_allowed" {
-		t.Fatalf("registration amendment revise errors = %+v", decodeProblem(t, registrationRevise).Errors)
-	}
-	partyRevise := s.request(t, tokenOwner, http.MethodPut, "/api/v1/parties/drafts/"+valid.Reference,
-		mustJSON(t, map[string]any{"revision": 1, "profile": changed}), "")
-	assertStatus(t, partyRevise, http.StatusUnprocessableEntity)
-	if issue, ok := findIssue(decodeProblem(t, partyRevise).Errors, "/profile/identity"); !ok || issue.Reason != "not_allowed" {
-		t.Fatalf("party amendment revise errors = %+v", decodeProblem(t, partyRevise).Errors)
-	}
-	if got := scalarInt(t, s.store, `SELECT revision FROM party_application WHERE reference = $1`, valid.Reference); got != 1 {
-		t.Fatalf("revision after refused amendment revise = %d, want 1", got)
-	}
+	r6dAssertAmendmentReviseRefusals(t, s)
 
 	otherBody := mustJSON(t, map[string]any{
 		"kind": "individual", "purpose": PurposeProfileAmendment,
@@ -316,6 +275,57 @@ func TestR6dIdentityChangeAndOwnershipTransferAreRefused(t *testing.T) {
 	assertStatus(t, zeroRec, http.StatusUnprocessableEntity)
 	if issue, ok := findIssue(decodeProblem(t, zeroRec).Errors, "/prior_party_revision"); !ok || issue.Reason != "invalid" {
 		t.Fatalf("zero prior revision errors = %+v", decodeProblem(t, zeroRec).Errors)
+	}
+}
+
+func r6dAssertIdentityAmendmentRefusals(t *testing.T, s *testServer) {
+	t.Helper()
+	cases := []struct {
+		name    string
+		mutate  func(map[string]any)
+		pointer string
+	}{
+		{name: "birth date", mutate: func(p map[string]any) { p["birth_date"] = "1991-01-01" }, pointer: "/profile/birth_date"},
+		{name: "document number", mutate: func(p map[string]any) {
+			p["identity"] = map[string]any{"document_kind": "card", "issuing_country": "HOME", "document_number": "000000099"}
+		}, pointer: "/profile/identity"},
+		{name: "evidence", mutate: func(p map[string]any) { p["evidence"] = map[string]any{"reference": "PROOF99999"} }, pointer: "/profile/evidence"},
+		{name: "nationality", mutate: func(p map[string]any) { p["nationality"] = "AWAY" }, pointer: "/profile/nationality"},
+	}
+	for _, tc := range cases {
+		profile := individualWith("000000001", "Ada", "Lovelace")
+		tc.mutate(profile)
+		rec := s.request(t, tokenOwner, http.MethodPost, "/api/v1/parties/drafts",
+			createBody(t, "individual", PurposeProfileAmendment, profile), "")
+		assertStatus(t, rec, http.StatusUnprocessableEntity)
+		problem := decodeProblem(t, rec)
+		if issue, ok := findIssue(problem.Errors, tc.pointer); !ok || issue.Reason != "not_allowed" {
+			t.Fatalf("%s amendment errors = %+v, want not_allowed at %s", tc.name, problem.Errors, tc.pointer)
+		}
+	}
+	if got := scalarInt(t, s.store, `SELECT count(*) FROM party_application WHERE purpose = 'profile_amendment'`); got != 0 {
+		t.Fatalf("refused identity amendments stored = %d, want 0", got)
+	}
+}
+
+func r6dAssertAmendmentReviseRefusals(t *testing.T, s *testServer) {
+	t.Helper()
+	valid := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "2 New Road"))
+	changed := individualWith("000000009", "Ada", "Lovelace")
+	registrationRevise := s.request(t, tokenOwner, http.MethodPost, revisePath(valid.Reference),
+		mustJSON(t, map[string]any{"revision": 1, "profile": changed}), "")
+	assertStatus(t, registrationRevise, http.StatusUnprocessableEntity)
+	if issue, ok := findIssue(decodeProblem(t, registrationRevise).Errors, "/profile/identity"); !ok || issue.Reason != "not_allowed" {
+		t.Fatalf("registration amendment revise errors = %+v", decodeProblem(t, registrationRevise).Errors)
+	}
+	partyRevise := s.request(t, tokenOwner, http.MethodPut, "/api/v1/parties/drafts/"+valid.Reference,
+		mustJSON(t, map[string]any{"revision": 1, "profile": changed}), "")
+	assertStatus(t, partyRevise, http.StatusUnprocessableEntity)
+	if issue, ok := findIssue(decodeProblem(t, partyRevise).Errors, "/profile/identity"); !ok || issue.Reason != "not_allowed" {
+		t.Fatalf("party amendment revise errors = %+v", decodeProblem(t, partyRevise).Errors)
+	}
+	if got := scalarInt(t, s.store, `SELECT revision FROM party_application WHERE reference = $1`, valid.Reference); got != 1 {
+		t.Fatalf("revision after refused amendment revise = %d, want 1", got)
 	}
 }
 

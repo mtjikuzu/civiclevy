@@ -43,29 +43,8 @@ func TestScreenNameRuleCandidatesReasonsAndPersistence(t *testing.T) {
 		t.Fatalf("similar screening = %+v, want one new candidate", result)
 	}
 	candidate := result.Candidates[0]
-	if candidate.Criterion != CriterionNameSimilar || candidate.CandidateReference != existing.Reference ||
-		candidate.CandidateKind != StatePending || candidate.CandidateApplication != "application-existing" ||
-		candidate.Office != "A" || candidate.Resolution != ResolutionOpen {
-		t.Fatalf("similar candidate = %+v", candidate)
-	}
-	if candidate.Score < 95 || candidate.MatchBand != MatchBandBlocking || len(candidate.FieldScores) != 1 ||
-		candidate.FieldScores[0].Field != "official_name:official_name" || candidate.FieldScores[0].Score != candidate.Score {
-		t.Fatalf("similar candidate scores = %+v", candidate)
-	}
-	if !strings.Contains(candidate.Reason, "resembles") {
-		t.Fatalf("similar reason = %q", candidate.Reason)
-	}
-	if strings.Join(candidate.Corroboration, ",") != "birth_date" {
-		t.Fatalf("similar corroboration = %v", candidate.Corroboration)
-	}
-	fresh := freshCandidate(t, st, "application-single", 1, existing.Reference)
-	if fresh.Criterion != candidate.Criterion || fresh.Reason != candidate.Reason ||
-		fresh.Score != candidate.Score || fresh.MatchBand != candidate.MatchBand ||
-		len(fresh.FieldScores) != 1 || fresh.FieldScores[0] != candidate.FieldScores[0] ||
-		fresh.Resolution != ResolutionOpen || fresh.Reviewer != "" || fresh.ResolutionReason != "" ||
-		fresh.ResolvedAt != nil || fresh.PackVersion != "EXAMPLE-1" || !fresh.CreatedAt.Equal(fixedInstant) {
-		t.Fatalf("fresh candidate = %+v", fresh)
-	}
+	assertSimilarCandidate(t, candidate, existing)
+	assertFreshCandidateMatches(t, freshCandidate(t, st, "application-single", 1, existing.Reference), candidate)
 	if got := scalarInt(t, st,
 		`SELECT count(*) FROM history_record WHERE target = 'application-single' AND target_revision = 1 AND action = 'review_candidates_screened' AND correlation_reference = 'req-screen-application-single'`); got != 1 {
 		t.Fatalf("screening history rows = %d, want 1", got)
@@ -99,6 +78,36 @@ func TestScreenNameRuleCandidatesReasonsAndPersistence(t *testing.T) {
 	assertScreenShortNames(t, svc)
 	assertScreenBadCases(t, svc)
 	assertScreenTxPersists(t, svc, st)
+}
+
+func assertSimilarCandidate(t *testing.T, candidate Candidate, existing Reservation) {
+	t.Helper()
+	if candidate.Criterion != CriterionNameSimilar || candidate.CandidateReference != existing.Reference ||
+		candidate.CandidateKind != StatePending || candidate.CandidateApplication != "application-existing" ||
+		candidate.Office != "A" || candidate.Resolution != ResolutionOpen {
+		t.Fatalf("similar candidate = %+v", candidate)
+	}
+	if candidate.Score < 95 || candidate.MatchBand != MatchBandBlocking || len(candidate.FieldScores) != 1 ||
+		candidate.FieldScores[0].Field != "official_name:official_name" || candidate.FieldScores[0].Score != candidate.Score {
+		t.Fatalf("similar candidate scores = %+v", candidate)
+	}
+	if !strings.Contains(candidate.Reason, "resembles") {
+		t.Fatalf("similar reason = %q", candidate.Reason)
+	}
+	if strings.Join(candidate.Corroboration, ",") != "birth_date" {
+		t.Fatalf("similar corroboration = %v", candidate.Corroboration)
+	}
+}
+
+func assertFreshCandidateMatches(t *testing.T, fresh, candidate Candidate) {
+	t.Helper()
+	if fresh.Criterion != candidate.Criterion || fresh.Reason != candidate.Reason ||
+		fresh.Score != candidate.Score || fresh.MatchBand != candidate.MatchBand ||
+		len(fresh.FieldScores) != 1 || fresh.FieldScores[0] != candidate.FieldScores[0] ||
+		fresh.Resolution != ResolutionOpen || fresh.Reviewer != "" || fresh.ResolutionReason != "" ||
+		fresh.ResolvedAt != nil || fresh.PackVersion != "EXAMPLE-1" || !fresh.CreatedAt.Equal(fixedInstant) {
+		t.Fatalf("fresh candidate = %+v", fresh)
+	}
 }
 
 func assertScreenEquality(t *testing.T, svc *Service) {

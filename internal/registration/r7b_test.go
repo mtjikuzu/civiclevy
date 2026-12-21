@@ -29,6 +29,78 @@ func decodeJSONBody(t *testing.T, rec *httptest.ResponseRecorder, out any) error
 	return json.Unmarshal(rec.Body.Bytes(), out)
 }
 
+func r7bAssertPendingRows(t *testing.T, s *testServer, taxpayerRef, draftRef string) {
+	t.Helper()
+	if got := scalarInt(t, s.store, `SELECT count(*) FROM type_registration`); got != 4 {
+		t.Fatalf("type registration rows = %d, want 4", got)
+	}
+	if got := scalarInt(t, s.store,
+		`SELECT count(*) FROM type_registration WHERE taxpayer = $1 AND state = 'pending' AND requester = 'principal-owner' AND requested_at = $2 AND pack_version = 'EXAMPLE-1' AND source_application = $3`,
+		taxpayerRef, fixedInstant, draftRef); got != 4 {
+		t.Fatalf("shared pending taxpayer rows = %d, want 4", got)
+	}
+	if got := scalarInt(t, s.store, `SELECT count(DISTINCT taxpayer) FROM type_registration`); got != 1 {
+		t.Fatalf("distinct taxpayer rows = %d, want 1", got)
+	}
+}
+
+func r7bAssertRequestedStarts(t *testing.T, s *testServer, label, taxpayerRef string, expectedStarts map[string]string) {
+	t.Helper()
+	for code, start := range expectedStarts {
+		if got := scalarString(t, s.store,
+			`SELECT to_char(requested_start, 'YYYY-MM-DD') FROM type_registration WHERE taxpayer = $1 AND type = $2`,
+			taxpayerRef, code); got != start {
+			t.Fatalf("%s%s requested_start = %q, want %q", label, code, got, start)
+		}
+	}
+}
+
+func r7bAssertVoluntaryContributorsHistory(t *testing.T, s *testServer, taxpayerRef string) {
+	t.Helper()
+	if got := scalarInt(t, s.store,
+		`SELECT count(*) FROM type_registration WHERE taxpayer = $1 AND type = 'vat' AND voluntary`,
+		taxpayerRef); got != 1 {
+		t.Fatalf("voluntary VAT rows = %d, want 1", got)
+	}
+	if got := scalarInt(t, s.store,
+		`SELECT count(*) FROM type_registration_contributor c JOIN type_registration r ON r.reference = c.registration
+		 WHERE r.taxpayer = $1 AND c.principal = 'principal-owner'`,
+		taxpayerRef); got != 4 {
+		t.Fatalf("type registration contributor rows = %d, want 4", got)
+	}
+	if got := scalarInt(t, s.store,
+		`SELECT count(*) FROM history_record h JOIN type_registration r ON r.reference = h.target
+		 WHERE r.taxpayer = $1 AND h.action = 'type_registration_requested' AND h.next_state = 'pending'`,
+		taxpayerRef); got != 4 {
+		t.Fatalf("type registration history rows = %d, want 4", got)
+	}
+}
+
+func r7bAssertListedRegistrations(t *testing.T, s *testServer, app Application) {
+	t.Helper()
+	listRec := s.request(t, tokenOwner, http.MethodGet, laterTaxTypesPath(app.Taxpayer.TIN), "", "")
+	assertStatus(t, listRec, http.StatusOK)
+	var listed []TypeRegistration
+	if err := decodeJSONBody(t, listRec, &listed); err != nil {
+		t.Fatalf("decode listed type registrations: %v", err)
+	}
+	if len(listed) != 4 {
+		t.Fatalf("listed type registrations = %d, want 4", len(listed))
+	}
+	for _, reg := range listed {
+		if reg.Taxpayer != app.TaxpayerRef || reg.State != TypeRegistrationStatePending ||
+			len(reg.Contributors) != 1 || reg.Contributors[0] != "principal-owner" ||
+			len(reg.History) != 1 || reg.History[0].Action != ActionTypeRegistrationRequested {
+			t.Fatalf("listed registration = %+v", reg)
+		}
+	}
+	if got := scalarInt(t, s.store,
+		`SELECT count(*) FROM audit_record WHERE action = 'protected_read' AND actor = 'principal-owner' AND target = $1 AND reason = 'type_registration_read'`,
+		app.Party); got != 1 {
+		t.Fatalf("type registration protected read audit rows = %d, want 1", got)
+	}
+}
+
 func TestR7bFullCompletionPersistsFourPendingRequests(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
@@ -52,67 +124,12 @@ func TestR7bFullCompletionPersistsFourPendingRequests(t *testing.T) {
 	if len(app.TypeRegistrations) != 4 {
 		t.Fatalf("application type registrations = %+v, want 4", app.TypeRegistrations)
 	}
-	taxpayerRef := app.TaxpayerRef
-	if got := scalarInt(t, s.store, `SELECT count(*) FROM type_registration`); got != 4 {
-		t.Fatalf("type registration rows = %d, want 4", got)
-	}
-	if got := scalarInt(t, s.store,
-		`SELECT count(*) FROM type_registration WHERE taxpayer = $1 AND state = 'pending' AND requester = 'principal-owner' AND requested_at = $2 AND pack_version = 'EXAMPLE-1' AND source_application = $3`,
-		taxpayerRef, fixedInstant, draft.Reference); got != 4 {
-		t.Fatalf("shared pending taxpayer rows = %d, want 4", got)
-	}
-	if got := scalarInt(t, s.store, `SELECT count(DISTINCT taxpayer) FROM type_registration`); got != 1 {
-		t.Fatalf("distinct taxpayer rows = %d, want 1", got)
-	}
-	expectedStarts := map[string]string{
+	r7bAssertPendingRows(t, s, app.TaxpayerRef, draft.Reference)
+	r7bAssertRequestedStarts(t, s, "", app.TaxpayerRef, map[string]string{
 		"income_tax": today, "vat": today, "paye": day30, "customs_excise": day90,
-	}
-	for code, start := range expectedStarts {
-		if got := scalarString(t, s.store,
-			`SELECT to_char(requested_start, 'YYYY-MM-DD') FROM type_registration WHERE taxpayer = $1 AND type = $2`,
-			taxpayerRef, code); got != start {
-			t.Fatalf("%s requested_start = %q, want %q", code, got, start)
-		}
-	}
-	if got := scalarInt(t, s.store,
-		`SELECT count(*) FROM type_registration WHERE taxpayer = $1 AND type = 'vat' AND voluntary`,
-		taxpayerRef); got != 1 {
-		t.Fatalf("voluntary VAT rows = %d, want 1", got)
-	}
-	if got := scalarInt(t, s.store,
-		`SELECT count(*) FROM type_registration_contributor c JOIN type_registration r ON r.reference = c.registration
-		 WHERE r.taxpayer = $1 AND c.principal = 'principal-owner'`,
-		taxpayerRef); got != 4 {
-		t.Fatalf("type registration contributor rows = %d, want 4", got)
-	}
-	if got := scalarInt(t, s.store,
-		`SELECT count(*) FROM history_record h JOIN type_registration r ON r.reference = h.target
-		 WHERE r.taxpayer = $1 AND h.action = 'type_registration_requested' AND h.next_state = 'pending'`,
-		taxpayerRef); got != 4 {
-		t.Fatalf("type registration history rows = %d, want 4", got)
-	}
-
-	listRec := s.request(t, tokenOwner, http.MethodGet, laterTaxTypesPath(app.Taxpayer.TIN), "", "")
-	assertStatus(t, listRec, http.StatusOK)
-	var listed []TypeRegistration
-	if err := decodeJSONBody(t, listRec, &listed); err != nil {
-		t.Fatalf("decode listed type registrations: %v", err)
-	}
-	if len(listed) != 4 {
-		t.Fatalf("listed type registrations = %d, want 4", len(listed))
-	}
-	for _, reg := range listed {
-		if reg.Taxpayer != taxpayerRef || reg.State != TypeRegistrationStatePending ||
-			len(reg.Contributors) != 1 || reg.Contributors[0] != "principal-owner" ||
-			len(reg.History) != 1 || reg.History[0].Action != ActionTypeRegistrationRequested {
-			t.Fatalf("listed registration = %+v", reg)
-		}
-	}
-	if got := scalarInt(t, s.store,
-		`SELECT count(*) FROM audit_record WHERE action = 'protected_read' AND actor = 'principal-owner' AND target = $1 AND reason = 'type_registration_read'`,
-		app.Party); got != 1 {
-		t.Fatalf("type registration protected read audit rows = %d, want 1", got)
-	}
+	})
+	r7bAssertVoluntaryContributorsHistory(t, s, app.TaxpayerRef)
+	r7bAssertListedRegistrations(t, s, app)
 }
 
 func TestR7bInvalidSelectionBlocksEntireOnboardingBatch(t *testing.T) {
@@ -166,13 +183,9 @@ func TestR7bInvalidSelectionBlocksEntireOnboardingBatch(t *testing.T) {
 	}
 }
 
-func TestR7bLaterAuthorisedRequestPersistsBatchAndEnforcesExclusivity(t *testing.T) {
-	t.Parallel()
-	s := newTestServer(t)
-	app := approveBusiness(t, s, "000000071", "Grace", "Golf", "500000.00", []any{})
+func r7bAssertLaterBatchPersisted(t *testing.T, s *testServer, app Application, today, day90 string) {
+	t.Helper()
 	tin := app.Taxpayer.TIN
-	today := fixedInstant.Format("2006-01-02")
-	day90 := fixedInstant.AddDate(0, 0, 90).Format("2006-01-02")
 	selections := []any{
 		map[string]any{"type": "vat", "requested_start": today},
 		map[string]any{"type": "paye", "requested_start": "2026-12-20"},
@@ -200,16 +213,14 @@ func TestR7bLaterAuthorisedRequestPersistsBatchAndEnforcesExclusivity(t *testing
 		app.TaxpayerRef); got != 3 {
 		t.Fatalf("later type registration rows = %d, want 3", got)
 	}
-	for code, start := range map[string]string{"vat": today, "paye": "2026-12-20", "income_tax": day90} {
-		if got := scalarString(t, s.store,
-			`SELECT to_char(requested_start, 'YYYY-MM-DD') FROM type_registration WHERE taxpayer = $1 AND type = $2`,
-			app.TaxpayerRef, code); got != start {
-			t.Fatalf("later %s requested_start = %q, want %q", code, got, start)
-		}
-	}
+	r7bAssertRequestedStarts(t, s, "later ", app.TaxpayerRef,
+		map[string]string{"vat": today, "paye": "2026-12-20", "income_tax": day90})
+}
 
+func r7bAssertConflictingBatchRejected(t *testing.T, s *testServer, app Application) {
+	t.Helper()
 	// A batch containing one already reserved type must reject every selection.
-	conflicting := s.request(t, tokenOwner, http.MethodPost, laterTaxTypesPath(tin),
+	conflicting := s.request(t, tokenOwner, http.MethodPost, laterTaxTypesPath(app.Taxpayer.TIN),
 		requestTaxTypesBody(t, []any{
 			map[string]any{"type": "vat"},
 			map[string]any{"type": "customs_excise"},
@@ -227,8 +238,11 @@ func TestR7bLaterAuthorisedRequestPersistsBatchAndEnforcesExclusivity(t *testing
 		app.Party); got != 1 {
 		t.Fatalf("conflict refusal audit rows = %d, want 1", got)
 	}
+}
 
-	duplicateInBatch := s.request(t, tokenOwner, http.MethodPost, laterTaxTypesPath(tin),
+func r7bAssertDuplicateInBatchRejected(t *testing.T, s *testServer, app Application) {
+	t.Helper()
+	duplicateInBatch := s.request(t, tokenOwner, http.MethodPost, laterTaxTypesPath(app.Taxpayer.TIN),
 		requestTaxTypesBody(t, []any{
 			map[string]any{"type": "customs_excise"},
 			map[string]any{"type": "customs_excise", "requested_start": "2026-12-20"},
@@ -238,8 +252,11 @@ func TestR7bLaterAuthorisedRequestPersistsBatchAndEnforcesExclusivity(t *testing
 		`SELECT count(*) FROM type_registration WHERE taxpayer = $1 AND type = 'customs_excise'`, app.TaxpayerRef); got != 0 {
 		t.Fatalf("duplicate batch rows = %d, want 0", got)
 	}
+}
 
-	makerRec := s.request(t, tokenMakerA, http.MethodPost, laterTaxTypesPath(tin),
+func r7bAssertMakerRequestAccepted(t *testing.T, s *testServer, app Application) {
+	t.Helper()
+	makerRec := s.request(t, tokenMakerA, http.MethodPost, laterTaxTypesPath(app.Taxpayer.TIN),
 		requestTaxTypesBody(t, []any{map[string]any{"type": "customs_excise"}}), "")
 	assertStatus(t, makerRec, http.StatusOK)
 	var makerBatch TypeRegistrationBatch
@@ -258,6 +275,18 @@ func TestR7bLaterAuthorisedRequestPersistsBatchAndEnforcesExclusivity(t *testing
 		app.TaxpayerRef); got != 1 {
 		t.Fatalf("maker type registration history rows = %d, want 1", got)
 	}
+}
+
+func TestR7bLaterAuthorisedRequestPersistsBatchAndEnforcesExclusivity(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	app := approveBusiness(t, s, "000000071", "Grace", "Golf", "500000.00", []any{})
+	today := fixedInstant.Format("2006-01-02")
+	day90 := fixedInstant.AddDate(0, 0, 90).Format("2006-01-02")
+	r7bAssertLaterBatchPersisted(t, s, app, today, day90)
+	r7bAssertConflictingBatchRejected(t, s, app)
+	r7bAssertDuplicateInBatchRejected(t, s, app)
+	r7bAssertMakerRequestAccepted(t, s, app)
 }
 
 func TestR7bLaterRequestRefusesOutsideStartWindowAndUnauthorisedCallers(t *testing.T) {

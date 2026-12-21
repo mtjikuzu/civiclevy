@@ -37,13 +37,7 @@ func TestR10cConvertCustomsPending(t *testing.T) {
 			c := useMutableClock(t, s)
 			app := marchPass(t, s, c)
 			path := "/api/v1/registrations/" + app.Reference
-			if state != passLive {
-				c.Set(fixedInstant)
-			}
-			if state == passExpired {
-				r9bRunDailyHTTP(t, s)
-				app = readMarchPass(t, s, tokenOwner, path, passExpired)
-			}
+			app = r10cPrepareState(t, s, c, app, path, state)
 			pending := submitConversion(t, s, app)
 			competing := submitConversion(t, s, app)
 			assertStatus(t, s.request(t, tokenOwner, http.MethodPost, approvePath(pending.Reference), approveBody(t, 1), ""), http.StatusForbidden)
@@ -54,9 +48,7 @@ func TestR10cConvertCustomsPending(t *testing.T) {
 				t.Fatalf("completion: %+v", done)
 			}
 			retired := readMarchPass(t, s, tokenAuditorA, path, "converted")
-			if retired.Pass.Successor != done.TaxpayerRef || retired.Pass.Ends != app.Pass.Ends || retired.Pass.Revision != app.Pass.Revision+1 || retired.PassHistory[len(retired.PassHistory)-1].Action != "pass_converted" {
-				t.Fatalf("retired: %+v", retired.Pass)
-			}
+			r10cAssertRetiredPass(t, retired, done, app)
 			assertStatus(t, s.request(t, tokenOwner, http.MethodPost, path+passUsePath, actionBody(t, retired.Pass.Revision, "use"), ""), http.StatusConflict)
 			assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(pending.Reference), approveBody(t, 1), "convert"), http.StatusOK)
 			for _, ref := range []string{pending.Reference, competing.Reference} {
@@ -65,6 +57,25 @@ func TestR10cConvertCustomsPending(t *testing.T) {
 			assertStatus(t, s.request(t, tokenOwner, http.MethodPost, conversionPath(app), conversionBody(t, retired.Pass.Revision, validIndividual()), ""), http.StatusConflict)
 			assertConvertedLinks(t, s, done)
 		})
+	}
+}
+
+func r10cPrepareState(t *testing.T, s *testServer, c *mutableClock, app Application, path, state string) Application {
+	t.Helper()
+	if state != passLive {
+		c.Set(fixedInstant)
+	}
+	if state == passExpired {
+		r9bRunDailyHTTP(t, s)
+		app = readMarchPass(t, s, tokenOwner, path, passExpired)
+	}
+	return app
+}
+
+func r10cAssertRetiredPass(t *testing.T, retired, done, app Application) {
+	t.Helper()
+	if retired.Pass.Successor != done.TaxpayerRef || retired.Pass.Ends != app.Pass.Ends || retired.Pass.Revision != app.Pass.Revision+1 || retired.PassHistory[len(retired.PassHistory)-1].Action != "pass_converted" {
+		t.Fatalf("retired: %+v", retired.Pass)
 	}
 }
 

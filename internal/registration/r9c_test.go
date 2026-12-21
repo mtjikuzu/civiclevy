@@ -34,6 +34,66 @@ func proposeTerminalBody(t *testing.T, revision int, proposed, reason, proof, ev
 	return proposeStatusBody(t, revision, proposed, reason, extra)
 }
 
+func r9cAssertBlockedDeregistration(t *testing.T, s *testServer, app Application, tin, requestRef, draftRef string, beforeHistory int64) {
+	t.Helper()
+	r9cAssertString(t, s, `SELECT status FROM taxpayer WHERE tin = $1`, tin, TaxpayerStatusActive,
+		"status after blocked deregistration")
+	r9cAssertString(t, s, `SELECT decision_state FROM taxpayer_status_request WHERE reference = $1`, requestRef,
+		TypeStatusRequestPending, "request state after blocked deregistration")
+	r9cAssertString(t, s, `SELECT state FROM party_application WHERE reference = $1`, draftRef,
+		StateDraft, "outstanding application state")
+	r9cAssertCount(t, s,
+		`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2 AND reason LIKE '%' || $3 || '%'`,
+		1, "closure blocked history rows referencing "+draftRef, app.TaxpayerRef, ActionTaxpayerClosureBlocked, draftRef)
+	r9cAssertCount(t, s,
+		`SELECT count(*) FROM taxpayer_status_decision WHERE target = $1 AND action = $2`,
+		1, "closure blocked decision rows", app.TaxpayerRef, DecisionClosureBlocked)
+	r9cAssertCount(t, s, `SELECT count(*) FROM history_record WHERE target = $1`,
+		beforeHistory+1, "history after blocked closure", app.TaxpayerRef)
+	statusView := decodeTaxpayerStatusView(t, s.request(t, tokenOwner, http.MethodGet, taxpayerStatusPath(tin), "", ""))
+	if len(statusView.OutstandingRequests) != 1 || statusView.OutstandingRequests[0].Reference != draftRef {
+		t.Fatalf("outstanding requests view = %+v", statusView.OutstandingRequests)
+	}
+}
+
+func r9cAssertDeregisteredView(t *testing.T, view TaxpayerStatusView, requestRef, today string) {
+	t.Helper()
+	if view.Status != TaxpayerStatusDeregistered || !view.Archived || view.ArchivedAt == "" ||
+		view.TerminalEventDate != today || view.ClosureEvidence != "CESS-301" ||
+		view.ClosureRequest != requestRef {
+		t.Fatalf("deregistered view = %+v", view)
+	}
+	if view.Request == nil || view.Request.DecisionState != TypeStatusRequestApproved ||
+		view.Request.SupportingReference != "CESS-301" || view.Request.EventDate != today ||
+		view.Request.EffectiveDate != today || view.Request.DecidedBy != "principal-checker-a" {
+		t.Fatalf("preserved terminal proof = %+v", view.Request)
+	}
+}
+
+func r9cAssertDeregisteredRows(t *testing.T, s *testServer, app Application, tin string, typeRefs []string, today string) {
+	t.Helper()
+	// Active and suspended types both close with today's exclusive end; all prior
+	// rows and proof remain in place.
+	r9cAssertTypesClosed(t, s, typeRefs, today, "closed type row")
+	for _, ref := range typeRefs {
+		r9cAssertCount(t, s,
+			`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2 AND next_state = 'closed'`,
+			1, "closed type history rows", ref, ActionTypeRegistrationClosed)
+	}
+	r9cAssertString(t, s, `SELECT status FROM taxpayer WHERE tin = $1`, tin, TaxpayerStatusDeregistered,
+		"terminal taxpayer status")
+	r9cAssertCount(t, s,
+		`SELECT count(*) FROM taxpayer_status_decision WHERE target = $1 AND action = $2`,
+		1, "deregistered decision rows", app.TaxpayerRef, DecisionDeregistered)
+	r9cAssertCount(t, s,
+		`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2`,
+		1, "deregistered history rows", app.TaxpayerRef, ActionTaxpayerDeregistered)
+	r9cAssertString(t, s, `SELECT state FROM identity_record WHERE party = $1`, app.Party,
+		"archived", "archived identity record state")
+	r9cAssertCount(t, s, `SELECT count(*) FROM party_profile_version WHERE party = $1`,
+		1, "preserved profile versions", app.Party)
+}
+
 func TestR9cDeregistrationBlocksOnOutstandingLocalRequestThenArchivesAndReservesTIN(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
@@ -68,35 +128,7 @@ func TestR9cDeregistrationBlocksOnOutstandingLocalRequestThenArchivesAndReserves
 		taxpayerStatusDecisionPath(tin, statusReq.Reference, "approve"),
 		actionBody(t, 1, "closure review"), "")
 	assertStatus(t, blocked, http.StatusConflict)
-	if got := scalarString(t, s.store, `SELECT status FROM taxpayer WHERE tin = $1`, tin); got != TaxpayerStatusActive {
-		t.Fatalf("status after blocked deregistration = %q, want active", got)
-	}
-	if got := scalarString(t, s.store,
-		`SELECT decision_state FROM taxpayer_status_request WHERE reference = $1`, statusReq.Reference); got != TypeStatusRequestPending {
-		t.Fatalf("request state after blocked deregistration = %q, want pending", got)
-	}
-	if got := scalarString(t, s.store,
-		`SELECT state FROM party_application WHERE reference = $1`, pendingDraft.Reference); got != StateDraft {
-		t.Fatalf("outstanding application state = %q, want draft", got)
-	}
-	if got := scalarInt(t, s.store,
-		`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2 AND reason LIKE '%' || $3 || '%'`,
-		app.TaxpayerRef, ActionTaxpayerClosureBlocked, pendingDraft.Reference); got != 1 {
-		t.Fatalf("closure blocked history rows = %d, want 1 referencing %s", got, pendingDraft.Reference)
-	}
-	if got := scalarInt(t, s.store,
-		`SELECT count(*) FROM taxpayer_status_decision WHERE target = $1 AND action = $2`,
-		app.TaxpayerRef, DecisionClosureBlocked); got != 1 {
-		t.Fatalf("closure blocked decision rows = %d, want 1", got)
-	}
-	if got := scalarInt(t, s.store,
-		`SELECT count(*) FROM history_record WHERE target = $1`, app.TaxpayerRef); got != beforeHistory+1 {
-		t.Fatalf("history after blocked closure = %d, want %d", got, beforeHistory+1)
-	}
-	statusView := decodeTaxpayerStatusView(t, s.request(t, tokenOwner, http.MethodGet, taxpayerStatusPath(tin), "", ""))
-	if len(statusView.OutstandingRequests) != 1 || statusView.OutstandingRequests[0].Reference != pendingDraft.Reference {
-		t.Fatalf("outstanding requests view = %+v", statusView.OutstandingRequests)
-	}
+	r9cAssertBlockedDeregistration(t, s, app, tin, statusReq.Reference, pendingDraft.Reference, beforeHistory)
 
 	// Resolve the outstanding request; the same pending status request can then
 	// complete without recreating it.
@@ -108,52 +140,9 @@ func TestR9cDeregistrationBlocksOnOutstandingLocalRequestThenArchivesAndReserves
 		taxpayerStatusDecisionPath(tin, statusReq.Reference, "approve"),
 		actionBody(t, 1, "cessation verified"), "")
 	assertStatus(t, approved, http.StatusOK)
-	view := decodeTaxpayerStatusView(t, approved)
-	if view.Status != TaxpayerStatusDeregistered || !view.Archived || view.ArchivedAt == "" ||
-		view.TerminalEventDate != today || view.ClosureEvidence != "CESS-301" ||
-		view.ClosureRequest != statusReq.Reference {
-		t.Fatalf("deregistered view = %+v", view)
-	}
-	if view.Request == nil || view.Request.DecisionState != TypeStatusRequestApproved ||
-		view.Request.SupportingReference != "CESS-301" || view.Request.EventDate != today ||
-		view.Request.EffectiveDate != today || view.Request.DecidedBy != "principal-checker-a" {
-		t.Fatalf("preserved terminal proof = %+v", view.Request)
-	}
-
-	// Active and suspended types both close with today's exclusive end; all prior
-	// rows and proof remain in place.
-	for _, ref := range []string{active["vat"].Reference, active["income_tax"].Reference} {
-		if got := scalarString(t, s.store,
-			`SELECT state || ':' || COALESCE(to_char(effective_end, 'YYYY-MM-DD'), '') FROM type_registration WHERE reference = $1`, ref); got != TypeRegistrationStateClosed+":"+today {
-			t.Fatalf("closed type row = %q, want closed:%s", got, today)
-		}
-		if got := scalarInt(t, s.store,
-			`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2 AND next_state = 'closed'`,
-			ref, ActionTypeRegistrationClosed); got != 1 {
-			t.Fatalf("closed type history rows = %d, want 1", got)
-		}
-	}
-	if got := scalarString(t, s.store, `SELECT status FROM taxpayer WHERE tin = $1`, tin); got != TaxpayerStatusDeregistered {
-		t.Fatalf("terminal taxpayer status = %q", got)
-	}
-	if got := scalarInt(t, s.store,
-		`SELECT count(*) FROM taxpayer_status_decision WHERE target = $1 AND action = $2`,
-		app.TaxpayerRef, DecisionDeregistered); got != 1 {
-		t.Fatalf("deregistered decision rows = %d, want 1", got)
-	}
-	if got := scalarInt(t, s.store,
-		`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2`,
-		app.TaxpayerRef, ActionTaxpayerDeregistered); got != 1 {
-		t.Fatalf("deregistered history rows = %d, want 1", got)
-	}
-	if got := scalarString(t, s.store,
-		`SELECT state FROM identity_record WHERE party = $1`, app.Party); got != "archived" {
-		t.Fatalf("archived identity record state = %q", got)
-	}
-	if got := scalarInt(t, s.store,
-		`SELECT count(*) FROM party_profile_version WHERE party = $1`, app.Party); got != 1 {
-		t.Fatalf("preserved profile versions = %d, want 1", got)
-	}
+	r9cAssertDeregisteredView(t, decodeTaxpayerStatusView(t, approved), statusReq.Reference, today)
+	r9cAssertDeregisteredRows(t, s, app, tin,
+		[]string{active["vat"].Reference, active["income_tax"].Reference}, today)
 
 	// A terminal taxpayer cannot reactivate, request types or start amendments.
 	assertStatus(t, s.request(t, tokenMakerA, http.MethodPost, taxpayerStatusRequestsPath(tin),
@@ -166,9 +155,8 @@ func TestR9cDeregistrationBlocksOnOutstandingLocalRequestThenArchivesAndReserves
 
 	// The TIN stays on the terminal row and archived identity keys still block
 	// re-registration, so the identifier cannot be reused.
-	if got := scalarInt(t, s.store, `SELECT count(*) FROM taxpayer WHERE tin = $1 AND status = $2`, tin, TaxpayerStatusDeregistered); got != 1 {
-		t.Fatalf("reserved TIN rows = %d, want 1", got)
-	}
+	r9cAssertCount(t, s, `SELECT count(*) FROM taxpayer WHERE tin = $1 AND status = $2`,
+		1, "reserved TIN rows", tin, TaxpayerStatusDeregistered)
 	draft := createDraft(t, s, tokenOther, "individual", "full", individualWith("000000301", "Dana", "Dune"))
 	assertStatus(t, submitDraft(t, s, tokenOther, draft.Reference, 1, ""), http.StatusConflict)
 	other := approveBusiness(t, s, "000000302", "Eli", "Edge", "100000.00", []any{})
@@ -182,6 +170,94 @@ func TestR9cDeregistrationBlocksOnOutstandingLocalRequestThenArchivesAndReserves
 	}
 	if _, err := s.store.Exec(ctx, `DELETE FROM taxpayer WHERE tin = $1`, tin); err == nil {
 		t.Fatal("terminal taxpayer delete unexpectedly succeeded")
+	}
+}
+
+func r9cAssertString(t *testing.T, s *testServer, query string, arg any, want, label string) {
+	t.Helper()
+	if got := scalarString(t, s.store, query, arg); got != want {
+		t.Fatalf("%s = %q, want %q", label, got, want)
+	}
+}
+
+func r9cAssertCount(t *testing.T, s *testServer, query string, want int64, label string, args ...any) {
+	t.Helper()
+	if got := scalarInt(t, s.store, query, args...); got != want {
+		t.Fatalf("%s = %d, want %d", label, got, want)
+	}
+}
+
+func r9cAssertDeceasedView(t *testing.T, view TaxpayerStatusView, today string) {
+	t.Helper()
+	if view.Status != TaxpayerStatusDeceased || !view.Archived || view.ClosureEvidence != "DEATH-311" ||
+		view.TerminalEventDate != today {
+		t.Fatalf("deceased view = %+v", view)
+	}
+	if view.Request == nil || view.Request.SupportingReference != "DEATH-311" ||
+		view.Request.EventDate != today || view.Request.DecisionState != TypeStatusRequestApproved {
+		t.Fatalf("preserved death proof = %+v", view.Request)
+	}
+}
+
+func r9cAssertTypesClosed(t *testing.T, s *testServer, refs []string, today, label string) {
+	t.Helper()
+	for _, ref := range refs {
+		r9cAssertString(t, s,
+			`SELECT state || ':' || COALESCE(to_char(effective_end, 'YYYY-MM-DD'), '') FROM type_registration WHERE reference = $1`,
+			ref, TypeRegistrationStateClosed+":"+today, label)
+	}
+}
+
+func r9cAssertDeathCancellations(t *testing.T, s *testServer, app Application, vatRef, pendingTypeRef, pendingStatusRef string, amendmentRefs []string) {
+	t.Helper()
+	r9cAssertString(t, s, `SELECT state FROM type_registration WHERE reference = $1`, pendingTypeRef,
+		TypeRegistrationStateCancelled, "pending type after death")
+	r9cAssertString(t, s, `SELECT decision_state FROM type_registration_status_request WHERE reference = $1`, pendingStatusRef,
+		TypeStatusRequestCancelled, "pending type status request after death")
+	for _, ref := range amendmentRefs {
+		r9cAssertString(t, s, `SELECT state FROM party_application WHERE reference = $1`, ref,
+			StateCancelled, "pending application "+ref+" after death")
+	}
+	r9cAssertCount(t, s,
+		`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2 AND reason LIKE '%death%'`,
+		1, "cancelled pending type history rows", pendingTypeRef, ActionTypeRegistrationWithdrawn)
+	r9cAssertCount(t, s,
+		`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2`,
+		1, "cancelled type status history rows", vatRef, ActionTypeStatusCancelled)
+	r9cAssertCount(t, s,
+		`SELECT count(*) FROM taxpayer_status_decision WHERE target = $1 AND action = $2`,
+		1, "deceased decision rows", app.TaxpayerRef, DecisionDeceased)
+	r9cAssertCount(t, s,
+		`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2`,
+		1, "deceased history rows", app.TaxpayerRef, ActionTaxpayerDeceased)
+	r9cAssertString(t, s, `SELECT state FROM identity_record WHERE party = $1`, app.Party,
+		"archived", "identity state after death")
+}
+
+func r9cCheckDeathEvidenceGuards(t *testing.T, s *testServer, today string) {
+	t.Helper()
+	early := approveBusiness(t, s, "000000312", "Gail", "Grove", "100000.00", []any{})
+	earlyTin := early.Taxpayer.TIN
+	beforeBirth := s.request(t, tokenMakerA, http.MethodPost, taxpayerStatusRequestsPath(earlyTin),
+		proposeTerminalBody(t, 1, TaxpayerStatusDeceased, "invalid death date", "DEATH-312", "1989-12-31"), "")
+	assertStatus(t, beforeBirth, http.StatusUnprocessableEntity)
+	if issue, ok := findIssue(decodeProblem(t, beforeBirth).Errors, "/event_date"); !ok || issue.Reason != "before_birth" {
+		t.Fatalf("before-birth issues = %+v", decodeProblem(t, beforeBirth).Errors)
+	}
+	missingProof := s.request(t, tokenMakerA, http.MethodPost, taxpayerStatusRequestsPath(earlyTin),
+		proposeTerminalBody(t, 1, TaxpayerStatusDeceased, "no proof", "", today), "")
+	assertStatus(t, missingProof, http.StatusUnprocessableEntity)
+
+	orgDraft := createDraft(t, s, tokenOwner, "organisation", "full", validOrganisation())
+	assertStatus(t, submitDraft(t, s, tokenOwner, orgDraft.Reference, 1, ""), http.StatusOK)
+	orgApprove := s.request(t, tokenCheckerA, http.MethodPost, approvePath(orgDraft.Reference), approveBody(t, 1), "")
+	assertStatus(t, orgApprove, http.StatusOK)
+	orgApp := decodeApp(t, orgApprove)
+	orgDeceased := s.request(t, tokenMakerA, http.MethodPost, taxpayerStatusRequestsPath(orgApp.Taxpayer.TIN),
+		proposeTerminalBody(t, 1, TaxpayerStatusDeceased, "organisation cannot die", "DEATH-ORG", today), "")
+	assertStatus(t, orgDeceased, http.StatusUnprocessableEntity)
+	if issue, ok := findIssue(decodeProblem(t, orgDeceased).Errors, "/proposed_state"); !ok || issue.Reason != "not_allowed" {
+		t.Fatalf("organisation death issues = %+v", decodeProblem(t, orgDeceased).Errors)
 	}
 }
 
@@ -223,86 +299,18 @@ func TestR9cConfirmedDeathCancelsPendingWorkClosesTypesAndArchivesIndividual(t *
 		taxpayerStatusDecisionPath(tin, statusReq.Reference, "approve"),
 		actionBody(t, 1, "death certificate verified"), "")
 	assertStatus(t, approved, http.StatusOK)
-	view := decodeTaxpayerStatusView(t, approved)
-	if view.Status != TaxpayerStatusDeceased || !view.Archived || view.ClosureEvidence != "DEATH-311" ||
-		view.TerminalEventDate != today {
-		t.Fatalf("deceased view = %+v", view)
-	}
-	if view.Request == nil || view.Request.SupportingReference != "DEATH-311" ||
-		view.Request.EventDate != today || view.Request.DecisionState != TypeStatusRequestApproved {
-		t.Fatalf("preserved death proof = %+v", view.Request)
-	}
+	r9cAssertDeceasedView(t, decodeTaxpayerStatusView(t, approved), today)
 
-	for _, ref := range []string{active["vat"].Reference, active["income_tax"].Reference} {
-		if got := scalarString(t, s.store,
-			`SELECT state || ':' || COALESCE(to_char(effective_end, 'YYYY-MM-DD'), '') FROM type_registration WHERE reference = $1`, ref); got != TypeRegistrationStateClosed+":"+today {
-			t.Fatalf("type row after death = %q, want closed:%s", got, today)
-		}
-	}
-	if got := scalarString(t, s.store, `SELECT state FROM type_registration WHERE reference = $1`, pendingType.Reference); got != TypeRegistrationStateCancelled {
-		t.Fatalf("pending type after death = %q, want cancelled", got)
-	}
-	if got := scalarString(t, s.store,
-		`SELECT decision_state FROM type_registration_status_request WHERE reference = $1`, pendingStatusReq.Reference); got != TypeStatusRequestCancelled {
-		t.Fatalf("pending type status request after death = %q, want cancelled", got)
-	}
-	for _, ref := range []string{draftAmendment.Reference, submittedAmendment.Reference} {
-		if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, ref); got != StateCancelled {
-			t.Fatalf("pending application %s after death = %q, want cancelled", ref, got)
-		}
-	}
-	if got := scalarInt(t, s.store,
-		`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2 AND reason LIKE '%death%'`,
-		pendingType.Reference, ActionTypeRegistrationWithdrawn); got != 1 {
-		t.Fatalf("cancelled pending type history rows = %d, want 1", got)
-	}
-	if got := scalarInt(t, s.store,
-		`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2`,
-		active["vat"].Reference, ActionTypeStatusCancelled); got != 1 {
-		t.Fatalf("cancelled type status history rows = %d, want 1", got)
-	}
-	if got := scalarInt(t, s.store,
-		`SELECT count(*) FROM taxpayer_status_decision WHERE target = $1 AND action = $2`,
-		app.TaxpayerRef, DecisionDeceased); got != 1 {
-		t.Fatalf("deceased decision rows = %d, want 1", got)
-	}
-	if got := scalarInt(t, s.store,
-		`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2`,
-		app.TaxpayerRef, ActionTaxpayerDeceased); got != 1 {
-		t.Fatalf("deceased history rows = %d, want 1", got)
-	}
-	if got := scalarString(t, s.store, `SELECT state FROM identity_record WHERE party = $1`, app.Party); got != "archived" {
-		t.Fatalf("identity state after death = %q, want archived", got)
-	}
+	r9cAssertTypesClosed(t, s, []string{active["vat"].Reference, active["income_tax"].Reference}, today, "type row after death")
+	r9cAssertDeathCancellations(t, s, app, active["vat"].Reference, pendingType.Reference,
+		pendingStatusReq.Reference, []string{draftAmendment.Reference, submittedAmendment.Reference})
 
 	// Neither terminal state can reactivate.
 	assertStatus(t, s.request(t, tokenMakerA, http.MethodPost, taxpayerStatusRequestsPath(tin),
 		proposeTerminalBody(t, 1, TaxpayerStatusActive, "reactivate", "CURE-311", today), ""), http.StatusConflict)
 
 	// Death evidence and kind guards.
-	early := approveBusiness(t, s, "000000312", "Gail", "Grove", "100000.00", []any{})
-	earlyTin := early.Taxpayer.TIN
-	beforeBirth := s.request(t, tokenMakerA, http.MethodPost, taxpayerStatusRequestsPath(earlyTin),
-		proposeTerminalBody(t, 1, TaxpayerStatusDeceased, "invalid death date", "DEATH-312", "1989-12-31"), "")
-	assertStatus(t, beforeBirth, http.StatusUnprocessableEntity)
-	if issue, ok := findIssue(decodeProblem(t, beforeBirth).Errors, "/event_date"); !ok || issue.Reason != "before_birth" {
-		t.Fatalf("before-birth issues = %+v", decodeProblem(t, beforeBirth).Errors)
-	}
-	missingProof := s.request(t, tokenMakerA, http.MethodPost, taxpayerStatusRequestsPath(earlyTin),
-		proposeTerminalBody(t, 1, TaxpayerStatusDeceased, "no proof", "", today), "")
-	assertStatus(t, missingProof, http.StatusUnprocessableEntity)
-
-	orgDraft := createDraft(t, s, tokenOwner, "organisation", "full", validOrganisation())
-	assertStatus(t, submitDraft(t, s, tokenOwner, orgDraft.Reference, 1, ""), http.StatusOK)
-	orgApprove := s.request(t, tokenCheckerA, http.MethodPost, approvePath(orgDraft.Reference), approveBody(t, 1), "")
-	assertStatus(t, orgApprove, http.StatusOK)
-	orgApp := decodeApp(t, orgApprove)
-	orgDeceased := s.request(t, tokenMakerA, http.MethodPost, taxpayerStatusRequestsPath(orgApp.Taxpayer.TIN),
-		proposeTerminalBody(t, 1, TaxpayerStatusDeceased, "organisation cannot die", "DEATH-ORG", today), "")
-	assertStatus(t, orgDeceased, http.StatusUnprocessableEntity)
-	if issue, ok := findIssue(decodeProblem(t, orgDeceased).Errors, "/proposed_state"); !ok || issue.Reason != "not_allowed" {
-		t.Fatalf("organisation death issues = %+v", decodeProblem(t, orgDeceased).Errors)
-	}
+	r9cCheckDeathEvidenceGuards(t, s, today)
 }
 
 func TestR9cDormantAndSuspendedTaxpayersCanReachTerminalStates(t *testing.T) {
@@ -410,12 +418,8 @@ func TestR9cOutstandingRequestsRecordAllLocalKinds(t *testing.T) {
 	}
 }
 
-func TestR9cTerminalValidationAndHelperEdges(t *testing.T) {
-	t.Parallel()
-	s := newTestServer(t)
-	app := approveBusiness(t, s, "000000341", "Kai", "Knoll", "100000.00", []any{})
-	today := fixedInstant.Format("2006-01-02")
-
+func r9cCheckTerminalClassification(t *testing.T, today string) {
+	t.Helper()
 	if !isTerminalTaxpayerStatus(TaxpayerStatusDeregistered) ||
 		!isTerminalTaxpayerStatus(TaxpayerStatusDeceased) ||
 		isTerminalTaxpayerStatus(TaxpayerStatusActive) {
@@ -451,7 +455,10 @@ func TestR9cTerminalValidationAndHelperEdges(t *testing.T) {
 	if issues := terminalEvidenceIssues(TaxpayerStatusRequest{SupportingReference: "P", EventDate: today}, today); len(issues) != 0 {
 		t.Fatalf("valid evidence issues = %+v", issues)
 	}
+}
 
+func r9cCheckTerminalGuards(t *testing.T, s *testServer, app Application, today string) {
+	t.Helper()
 	if err := validateTerminalProposalForParty(t.Context(), s.store,
 		partyRecord{Reference: app.Party, Kind: "individual", Revision: 1}, TaxpayerStatusDeregistered, ""); err != nil {
 		t.Fatalf("deregistration proposal guard = %v", err)
@@ -490,7 +497,10 @@ func TestR9cTerminalValidationAndHelperEdges(t *testing.T) {
 		partyRecord{Reference: app.Party, Kind: "individual", Revision: 1}, "", &issues); err != nil || len(issues) != 0 {
 		t.Fatalf("empty death date issues = %+v/%v", issues, err)
 	}
+}
 
+func r9cCheckTerminalArchiveEdges(t *testing.T, s *testServer, app Application, today string) {
+	t.Helper()
 	if archivedAt, eventDate, reason, evidence, requestRef, archived, err := loadTaxpayerArchive(t.Context(), s.store, "taxpayer-missing"); err != nil || archived || archivedAt != "" || eventDate != "" || reason != "" || evidence != "" || requestRef != "" {
 		t.Fatalf("missing archive = %q/%q/%q/%q/%q/%v/%v", archivedAt, eventDate, reason, evidence, requestRef, archived, err)
 	}
@@ -531,6 +541,86 @@ func TestR9cTerminalValidationAndHelperEdges(t *testing.T) {
 	}
 }
 
+func TestR9cTerminalValidationAndHelperEdges(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	app := approveBusiness(t, s, "000000341", "Kai", "Knoll", "100000.00", []any{})
+	today := fixedInstant.Format("2006-01-02")
+
+	r9cCheckTerminalClassification(t, today)
+	r9cCheckTerminalGuards(t, s, app, today)
+	r9cCheckTerminalArchiveEdges(t, s, app, today)
+}
+
+func r9cCheckTerminalMissingEdges(ctx context.Context, t *testing.T, s *testServer, tx pgx.Tx) error {
+	t.Helper()
+	if err := s.svc.closeTypesForTerminal(ctx, tx, terminalTypesInput{taxpayerRef: "taxpayer-missing", actor: "actor", office: "A", closeReason: "close", cancelReason: "cancel", now: fixedInstant, today: fixedInstant.Format("2006-01-02"), requestID: "req", cancelPending: true}); err != nil {
+		return err
+	}
+	if err := s.svc.cancelPendingApplicationsForTerminal(ctx, tx, terminalApplicationsInput{partyRef: "party-missing", actor: "actor", office: "A", reason: "cancel", now: fixedInstant, requestID: "req"}); err != nil {
+		return err
+	}
+	if err := s.svc.cancelPendingTypeForTerminal(ctx, tx, terminalTypeInput{reg: TypeRegistration{Reference: "typereg-missing", State: TypeRegistrationStateActive}, actor: "actor", office: "A", reason: "cancel", now: fixedInstant, requestID: "req"}); err == nil {
+		t.Fatal("invalid pending transition unexpectedly succeeded")
+	}
+	if err := s.svc.cancelPendingTypeForTerminal(ctx, tx, terminalTypeInput{reg: TypeRegistration{Reference: "typereg-missing", Revision: 1, State: TypeRegistrationStatePending}, actor: "actor", office: "A", reason: "cancel", now: fixedInstant, requestID: "req"}); err == nil {
+		t.Fatal("missing pending type unexpectedly cancelled")
+	}
+	if err := s.svc.closeActiveTypeForTerminal(ctx, tx, terminalTypeInput{reg: TypeRegistration{Reference: "typereg-missing", State: TypeRegistrationStateActive, Revision: 1}, actor: "actor", office: "A", reason: "close", now: fixedInstant, today: fixedInstant.Format("2006-01-02"), requestID: "req"}); err == nil {
+		t.Fatal("active type without start unexpectedly closed")
+	}
+	if err := s.svc.closeActiveTypeForTerminal(ctx, tx, terminalTypeInput{reg: TypeRegistration{Reference: "typereg-missing", State: TypeRegistrationStatePending, Revision: 1, EffectiveStart: fixedInstant.Format("2006-01-02")}, actor: "actor", office: "A", reason: "close", now: fixedInstant, today: fixedInstant.Format("2006-01-02"), requestID: "req"}); err == nil {
+		t.Fatal("pending type unexpectedly closed")
+	}
+	if err := s.svc.closeActiveTypeForTerminal(ctx, tx, terminalTypeInput{reg: TypeRegistration{Reference: "typereg-missing", State: TypeRegistrationStateActive, Revision: 1, EffectiveStart: fixedInstant.Format("2006-01-02")}, actor: "actor", office: "A", reason: "close", now: fixedInstant, today: fixedInstant.Format("2006-01-02"), requestID: "req"}); err == nil {
+		t.Fatal("missing active type unexpectedly closed")
+	}
+	if err := s.svc.cancelTerminalApplication(ctx, tx, terminalApplicationInput{app: Application{Reference: "app-missing", Revision: 1, State: StateDraft, Office: "A"}, actor: "actor", office: "A", reason: "cancel", now: fixedInstant, requestID: "req"}); err == nil {
+		t.Fatal("missing application unexpectedly cancelled")
+	}
+	if err := s.svc.archivePartyIdentityForTerminal(ctx, tx, "party-missing", "actor", "A", "reason", "req"); err != nil {
+		return err
+	}
+	return nil
+}
+
+func r9cCheckTerminalCanceledEdges(ctx context.Context, t *testing.T, s *testServer, tx pgx.Tx) {
+	t.Helper()
+	canceledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := s.svc.archivePartyIdentityForTerminal(canceledCtx, tx, "party-missing", "actor", "A", "reason", "req"); err == nil {
+		t.Fatal("canceled archive query unexpectedly succeeded")
+	}
+	if _, err := s.svc.loadTypeRegistrationsForTerminal(canceledCtx, tx, "taxpayer"); err == nil {
+		t.Fatal("canceled terminal type load unexpectedly succeeded")
+	}
+	if err := s.svc.cancelPendingTypeStatusRequestsForType(canceledCtx, tx,
+		terminalTypeInput{reg: TypeRegistration{Reference: "typereg"}, actor: "actor", office: "A", reason: "reason", now: fixedInstant, requestID: "req"}); err == nil {
+		t.Fatal("canceled pending type status query unexpectedly succeeded")
+	}
+	if err := s.svc.cancelPendingApplicationsForTerminal(canceledCtx, tx, terminalApplicationsInput{partyRef: "party",
+		actor: "actor", office: "A", reason: "reason", now: fixedInstant, requestID: "req"}); err == nil {
+		t.Fatal("canceled pending application query unexpectedly succeeded")
+	}
+	if err := (&Service{}).cancelTerminalApplication(canceledCtx, tx,
+		terminalApplicationInput{app: Application{Reference: "app", Revision: 1, State: StateDraft, Office: "A"},
+			actor: "actor", office: "A", reason: "reason", now: fixedInstant, requestID: "req"}); err == nil {
+		t.Fatal("canceled application update unexpectedly succeeded")
+	}
+}
+
+func r9cAssertTerminalFailureRollback(t *testing.T, s *testServer, app Application, tin, vatRef, requestRef string) {
+	t.Helper()
+	r9cAssertString(t, s, `SELECT status FROM taxpayer WHERE tin = $1`, tin, TaxpayerStatusActive,
+		"status after failed terminal history")
+	r9cAssertString(t, s, `SELECT state FROM type_registration WHERE reference = $1`, vatRef, TypeRegistrationStateActive,
+		"type after failed terminal history")
+	r9cAssertString(t, s, `SELECT decision_state FROM taxpayer_status_request WHERE reference = $1`, requestRef, TypeStatusRequestPending,
+		"request after failed terminal history")
+	r9cAssertString(t, s, `SELECT state FROM identity_record WHERE party = $1`, app.Party, "active",
+		"identity after failed terminal history")
+}
+
 func TestR9cTerminalServiceAndRollbackEdges(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
@@ -540,54 +630,10 @@ func TestR9cTerminalServiceAndRollbackEdges(t *testing.T) {
 		t.Fatalf("nil duplicate archive = %v", err)
 	}
 	if err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		if err := s.svc.closeTypesForTerminal(ctx, tx, terminalTypesInput{taxpayerRef: "taxpayer-missing", actor: "actor", office: "A", closeReason: "close", cancelReason: "cancel", now: fixedInstant, today: fixedInstant.Format("2006-01-02"), requestID: "req", cancelPending: true}); err != nil {
+		if err := r9cCheckTerminalMissingEdges(ctx, t, s, tx); err != nil {
 			return err
 		}
-		if err := s.svc.cancelPendingApplicationsForTerminal(ctx, tx, terminalApplicationsInput{partyRef: "party-missing", actor: "actor", office: "A", reason: "cancel", now: fixedInstant, requestID: "req"}); err != nil {
-			return err
-		}
-		if err := s.svc.cancelPendingTypeForTerminal(ctx, tx, terminalTypeInput{reg: TypeRegistration{Reference: "typereg-missing", State: TypeRegistrationStateActive}, actor: "actor", office: "A", reason: "cancel", now: fixedInstant, requestID: "req"}); err == nil {
-			t.Fatal("invalid pending transition unexpectedly succeeded")
-		}
-		if err := s.svc.cancelPendingTypeForTerminal(ctx, tx, terminalTypeInput{reg: TypeRegistration{Reference: "typereg-missing", Revision: 1, State: TypeRegistrationStatePending}, actor: "actor", office: "A", reason: "cancel", now: fixedInstant, requestID: "req"}); err == nil {
-			t.Fatal("missing pending type unexpectedly cancelled")
-		}
-		if err := s.svc.closeActiveTypeForTerminal(ctx, tx, terminalTypeInput{reg: TypeRegistration{Reference: "typereg-missing", State: TypeRegistrationStateActive, Revision: 1}, actor: "actor", office: "A", reason: "close", now: fixedInstant, today: fixedInstant.Format("2006-01-02"), requestID: "req"}); err == nil {
-			t.Fatal("active type without start unexpectedly closed")
-		}
-		if err := s.svc.closeActiveTypeForTerminal(ctx, tx, terminalTypeInput{reg: TypeRegistration{Reference: "typereg-missing", State: TypeRegistrationStatePending, Revision: 1, EffectiveStart: fixedInstant.Format("2006-01-02")}, actor: "actor", office: "A", reason: "close", now: fixedInstant, today: fixedInstant.Format("2006-01-02"), requestID: "req"}); err == nil {
-			t.Fatal("pending type unexpectedly closed")
-		}
-		if err := s.svc.closeActiveTypeForTerminal(ctx, tx, terminalTypeInput{reg: TypeRegistration{Reference: "typereg-missing", State: TypeRegistrationStateActive, Revision: 1, EffectiveStart: fixedInstant.Format("2006-01-02")}, actor: "actor", office: "A", reason: "close", now: fixedInstant, today: fixedInstant.Format("2006-01-02"), requestID: "req"}); err == nil {
-			t.Fatal("missing active type unexpectedly closed")
-		}
-		if err := s.svc.cancelTerminalApplication(ctx, tx, terminalApplicationInput{app: Application{Reference: "app-missing", Revision: 1, State: StateDraft, Office: "A"}, actor: "actor", office: "A", reason: "cancel", now: fixedInstant, requestID: "req"}); err == nil {
-			t.Fatal("missing application unexpectedly cancelled")
-		}
-		if err := s.svc.archivePartyIdentityForTerminal(ctx, tx, "party-missing", "actor", "A", "reason", "req"); err != nil {
-			return err
-		}
-		canceledCtx, cancel := context.WithCancel(ctx)
-		cancel()
-		if err := s.svc.archivePartyIdentityForTerminal(canceledCtx, tx, "party-missing", "actor", "A", "reason", "req"); err == nil {
-			t.Fatal("canceled archive query unexpectedly succeeded")
-		}
-		if _, err := s.svc.loadTypeRegistrationsForTerminal(canceledCtx, tx, "taxpayer"); err == nil {
-			t.Fatal("canceled terminal type load unexpectedly succeeded")
-		}
-		if err := s.svc.cancelPendingTypeStatusRequestsForType(canceledCtx, tx,
-			terminalTypeInput{reg: TypeRegistration{Reference: "typereg"}, actor: "actor", office: "A", reason: "reason", now: fixedInstant, requestID: "req"}); err == nil {
-			t.Fatal("canceled pending type status query unexpectedly succeeded")
-		}
-		if err := s.svc.cancelPendingApplicationsForTerminal(canceledCtx, tx, terminalApplicationsInput{partyRef: "party",
-			actor: "actor", office: "A", reason: "reason", now: fixedInstant, requestID: "req"}); err == nil {
-			t.Fatal("canceled pending application query unexpectedly succeeded")
-		}
-		if err := (&Service{}).cancelTerminalApplication(canceledCtx, tx,
-			terminalApplicationInput{app: Application{Reference: "app", Revision: 1, State: StateDraft, Office: "A"},
-				actor: "actor", office: "A", reason: "reason", now: fixedInstant, requestID: "req"}); err == nil {
-			t.Fatal("canceled application update unexpectedly succeeded")
-		}
+		r9cCheckTerminalCanceledEdges(ctx, t, s, tx)
 		return nil
 	}); err != nil {
 		t.Fatalf("terminal service edge transaction: %v", err)
@@ -606,18 +652,21 @@ func TestR9cTerminalServiceAndRollbackEdges(t *testing.T) {
 		taxpayerStatusDecisionPath(tin, statusReq.Reference, "approve"),
 		actionBody(t, 1, "closure review"), "")
 	assertStatus(t, failed, http.StatusInternalServerError)
-	if got := scalarString(t, s.store, `SELECT status FROM taxpayer WHERE tin = $1`, tin); got != TaxpayerStatusActive {
-		t.Fatalf("status after failed terminal history = %q, want active", got)
-	}
-	if got := scalarString(t, s.store, `SELECT state FROM type_registration WHERE reference = $1`, active["vat"].Reference); got != TypeRegistrationStateActive {
-		t.Fatalf("type after failed terminal history = %q, want active", got)
-	}
-	if got := scalarString(t, s.store, `SELECT decision_state FROM taxpayer_status_request WHERE reference = $1`, statusReq.Reference); got != TypeStatusRequestPending {
-		t.Fatalf("request after failed terminal history = %q, want pending", got)
-	}
-	if got := scalarString(t, s.store, `SELECT state FROM identity_record WHERE party = $1`, app.Party); got != "active" {
-		t.Fatalf("identity after failed terminal history = %q, want active", got)
-	}
+	r9cAssertTerminalFailureRollback(t, s, app, tin, active["vat"].Reference, statusReq.Reference)
+}
+
+func r9cAssertRollbackState(t *testing.T, s *testServer, failureAction, tin, vatRef, amendmentRef, statusRef, party string) {
+	t.Helper()
+	r9cAssertString(t, s, `SELECT status FROM taxpayer WHERE tin = $1`, tin, TaxpayerStatusActive,
+		"status after failed "+failureAction+" effect")
+	r9cAssertString(t, s, `SELECT state FROM type_registration WHERE reference = $1`, vatRef, TypeRegistrationStateActive,
+		"type after failed "+failureAction+" effect")
+	r9cAssertString(t, s, `SELECT state FROM party_application WHERE reference = $1`, amendmentRef, StateDraft,
+		"amendment after failed "+failureAction+" effect")
+	r9cAssertString(t, s, `SELECT state FROM identity_record WHERE party = $1`, party, "active",
+		"identity after failed "+failureAction+" effect")
+	r9cAssertString(t, s, `SELECT decision_state FROM taxpayer_status_request WHERE reference = $1`, statusRef, TypeStatusRequestPending,
+		"request after failed "+failureAction+" effect")
 }
 
 func TestR9cRollbackClosure(t *testing.T) {
@@ -648,21 +697,8 @@ func TestR9cRollbackClosure(t *testing.T) {
 				taxpayerStatusDecisionPath(tin, statusReq.Reference, "approve"),
 				actionBody(t, 1, "closure review"), "")
 			assertStatus(t, failed, http.StatusInternalServerError)
-			if got := scalarString(t, s.store, `SELECT status FROM taxpayer WHERE tin = $1`, tin); got != TaxpayerStatusActive {
-				t.Fatalf("status after failed %s effect = %q, want active", failureAction, got)
-			}
-			if got := scalarString(t, s.store, `SELECT state FROM type_registration WHERE reference = $1`, active["vat"].Reference); got != TypeRegistrationStateActive {
-				t.Fatalf("type after failed %s effect = %q, want active", failureAction, got)
-			}
-			if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, amendment.Reference); got != StateDraft {
-				t.Fatalf("amendment after failed %s effect = %q, want draft", failureAction, got)
-			}
-			if got := scalarString(t, s.store, `SELECT state FROM identity_record WHERE party = $1`, app.Party); got != "active" {
-				t.Fatalf("identity after failed %s effect = %q, want active", failureAction, got)
-			}
-			if got := scalarString(t, s.store, `SELECT decision_state FROM taxpayer_status_request WHERE reference = $1`, statusReq.Reference); got != TypeStatusRequestPending {
-				t.Fatalf("request after failed %s effect = %q, want pending", failureAction, got)
-			}
+			r9cAssertRollbackState(t, s, failureAction, tin, active["vat"].Reference,
+				amendment.Reference, statusReq.Reference, app.Party)
 		})
 	}
 }

@@ -67,6 +67,13 @@ func TestE3aCase1OutstandingReturnsShownAndDay7ReminderScheduled(t *testing.T) {
 	sim.SeedReturn(app.TaxpayerRef, "vat", e3aReturn("vat-2026-11", "2026-11-01", "2026-11-30", today))
 
 	statusReq := e3aProposeSuspension(t, s, app.Taxpayer.TIN, vat.Reference, today)
+	r3aAssertProposedRequestFields(t, statusReq, day(7), day(15))
+	r3aAssertOwnerSeesOutstanding(t, s, app.Taxpayer.TIN, vat.Reference)
+	r3aAssertPendingReservationAndNoNotices(t, s, app.Taxpayer.TIN, vat.Reference, statusReq.Reference, today)
+}
+
+func r3aAssertProposedRequestFields(t *testing.T, statusReq TypeStatusRequest, reminderDue, cancelDue string) {
+	t.Helper()
 	if len(statusReq.OutstandingReturns) != 2 {
 		t.Fatalf("outstanding returns = %+v, want both periods", statusReq.OutstandingReturns)
 	}
@@ -74,9 +81,9 @@ func TestE3aCase1OutstandingReturnsShownAndDay7ReminderScheduled(t *testing.T) {
 		statusReq.OutstandingReturns[1].Obligation != "vat-2026-11" {
 		t.Fatalf("outstanding periods = %+v, want ordered October then November", statusReq.OutstandingReturns)
 	}
-	if statusReq.ReminderDueDate != day(7) || statusReq.CancelDueDate != day(15) {
+	if statusReq.ReminderDueDate != reminderDue || statusReq.CancelDueDate != cancelDue {
 		t.Fatalf("timer dates = reminder %q cancel %q, want %q and %q",
-			statusReq.ReminderDueDate, statusReq.CancelDueDate, day(7), day(15))
+			statusReq.ReminderDueDate, statusReq.CancelDueDate, reminderDue, cancelDue)
 	}
 	if statusReq.AcknowledgedAt == nil || !statusReq.AcknowledgedAt.Equal(fixedInstant) {
 		t.Fatalf("acknowledged_at = %v, want %v", statusReq.AcknowledgedAt, fixedInstant)
@@ -84,15 +91,19 @@ func TestE3aCase1OutstandingReturnsShownAndDay7ReminderScheduled(t *testing.T) {
 	if statusReq.MonitorState != MonitorStateMonitoring {
 		t.Fatalf("monitor state = %q, want %q", statusReq.MonitorState, MonitorStateMonitoring)
 	}
-	if got := scalarString(t, s.store, `SELECT state FROM type_registration WHERE reference = $1`, vat.Reference); got != TypeRegistrationStateActive {
+}
+
+func r3aAssertOwnerSeesOutstanding(t *testing.T, s *testServer, tin, vatRef string) {
+	t.Helper()
+	if got := scalarString(t, s.store, `SELECT state FROM type_registration WHERE reference = $1`, vatRef); got != TypeRegistrationStateActive {
 		t.Fatalf("registration type state after proposal = %q, want active", got)
 	}
 
 	list := decodeTypeRegistrations(t, s.request(t, tokenOwner, http.MethodGet,
-		"/api/v1/taxpayers/"+app.Taxpayer.TIN+"/tax-types", "", ""))
+		"/api/v1/taxpayers/"+tin+"/tax-types", "", ""))
 	var ownerSeen *TypeStatusRequest
 	for i := range list {
-		if list[i].Reference == vat.Reference && len(list[i].StatusRequests) == 1 {
+		if list[i].Reference == vatRef && len(list[i].StatusRequests) == 1 {
 			ownerSeen = &list[i].StatusRequests[0]
 		}
 	}
@@ -101,18 +112,21 @@ func TestE3aCase1OutstandingReturnsShownAndDay7ReminderScheduled(t *testing.T) {
 		ownerSeen.OutstandingReturns[1].PeriodEnd != "2026-11-30" {
 		t.Fatalf("owner-visible request = %+v, want both outstanding periods", ownerSeen)
 	}
+}
 
+func r3aAssertPendingReservationAndNoNotices(t *testing.T, s *testServer, tin, vatRef, requestRef, today string) {
+	t.Helper()
 	// The pending request holds the existing one-pending reservation on the target.
-	conflict := s.request(t, tokenMakerA, http.MethodPost, typeStatusRequestsPath(app.Taxpayer.TIN, vat.Reference),
+	conflict := s.request(t, tokenMakerA, http.MethodPost, typeStatusRequestsPath(tin, vatRef),
 		proposeStatusBody(t, 1, TypeStatusProposalSuspended, "concurrent suspension", map[string]any{"event_date": today}), "")
 	assertStatus(t, conflict, http.StatusConflict)
 	if got := scalarInt(t, s.store,
 		`SELECT count(*) FROM type_registration_status_request WHERE registration = $1 AND decision_state = 'pending'`,
-		vat.Reference); got != 1 {
+		vatRef); got != 1 {
 		t.Fatalf("pending reservations on target = %d, want 1", got)
 	}
-	if got := e3aOutboxNoticeCount(t, s, statusReq.Reference, outbox.ActionSuspensionReminder) +
-		e3aOutboxNoticeCount(t, s, statusReq.Reference, outbox.ActionSuspensionCancelled); got != 0 {
+	if got := e3aOutboxNoticeCount(t, s, requestRef, outbox.ActionSuspensionReminder) +
+		e3aOutboxNoticeCount(t, s, requestRef, outbox.ActionSuspensionCancelled); got != 0 {
 		t.Fatalf("notices before timers = %d, want 0", got)
 	}
 }
@@ -435,6 +449,12 @@ func TestE3aFilingSimulationBoundarySortingAndErrors(t *testing.T) {
 	if err != nil || len(items) != 3 {
 		t.Fatalf("filed return still outstanding: %+v, %v", items, err)
 	}
+	r3aAssertFilingSimulationErrorEdges(t, sim)
+}
+
+func r3aAssertFilingSimulationErrorEdges(t *testing.T, sim *LocalFilingSimulation) {
+	t.Helper()
+	ctx := t.Context()
 	if _, err := sim.OutstandingReturns(ctx, FilingQuery{Taxpayer: "tax", TaxType: "vat", Through: "bad-day"}); err == nil {
 		t.Fatal("invalid through date = nil error, want error")
 	}

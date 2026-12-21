@@ -123,16 +123,14 @@ func proposeAndApproveStatus(t *testing.T, s *testServer, tin, reference, propos
 	return reg
 }
 
-func TestR7dSuspendOneOfTwoActiveTypesKeepsSiblingEligibleAndPreventsDuplication(t *testing.T) {
-	t.Parallel()
-	s := newTestServer(t)
-	app := approveBusiness(t, s, "000000091", "Sara", "Sierra", "500000.00", []any{})
-	tin := app.Taxpayer.TIN
-	today := fixedInstant.Format("2006-01-02")
-	active := activateTypes(t, s, tin, today, "vat", "income_tax")
-	vat := active["vat"]
-	sibling := active["income_tax"]
+func r7dMembershipAt(t *testing.T, s *testServer, tin, date string) []TypeRegistration {
+	t.Helper()
+	return decodeTypeRegistrations(t, s.request(t, tokenOwner, http.MethodGet,
+		"/api/v1/taxpayers/"+tin+"/membership?date="+date, "", ""))
+}
 
+func r7dProposeSuspension(t *testing.T, s *testServer, tin string, vat TypeRegistration) TypeStatusRequest {
+	t.Helper()
 	propose := s.request(t, tokenMakerA, http.MethodPost, typeStatusRequestsPath(tin, vat.Reference),
 		proposeStatusBody(t, 1, TypeStatusProposalSuspended, "recorded compliance grounds", nil), "")
 	assertStatus(t, propose, http.StatusOK)
@@ -147,15 +145,17 @@ func TestR7dSuspendOneOfTwoActiveTypesKeepsSiblingEligibleAndPreventsDuplication
 	if got := scalarString(t, s.store, `SELECT state FROM type_registration WHERE reference = $1`, vat.Reference); got != TypeRegistrationStateActive {
 		t.Fatalf("state after proposal = %q, want active", got)
 	}
+	return statusReq
+}
 
-	assertStatus(t, s.request(t, tokenMakerA, http.MethodPost,
-		typeStatusDecisionPath(tin, vat.Reference, statusReq.Reference, "approve"),
+func r7dApproveSuspension(t *testing.T, s *testServer, tin string, vat TypeRegistration, statusReq TypeStatusRequest) {
+	t.Helper()
+	decisionPath := typeStatusDecisionPath(tin, vat.Reference, statusReq.Reference, "approve")
+	assertStatus(t, s.request(t, tokenMakerA, http.MethodPost, decisionPath,
 		actionBody(t, 1, "maker cannot decide"), ""), http.StatusForbidden)
-	assertStatus(t, s.request(t, tokenCheckerB, http.MethodPost,
-		typeStatusDecisionPath(tin, vat.Reference, statusReq.Reference, "approve"),
+	assertStatus(t, s.request(t, tokenCheckerB, http.MethodPost, decisionPath,
 		actionBody(t, 1, "wrong office"), ""), http.StatusNotFound)
-	approve := s.request(t, tokenCheckerA, http.MethodPost,
-		typeStatusDecisionPath(tin, vat.Reference, statusReq.Reference, "approve"),
+	approve := s.request(t, tokenCheckerA, http.MethodPost, decisionPath,
 		actionBody(t, 1, "grounds verified"), "")
 	assertStatus(t, approve, http.StatusOK)
 	openCase := decodeTypeRegistration(t, approve)
@@ -163,7 +163,11 @@ func TestR7dSuspendOneOfTwoActiveTypesKeepsSiblingEligibleAndPreventsDuplication
 		t.Fatalf("approved request before clearance = %+v, want active pending case", openCase)
 	}
 	completeSuspensionClearance(t, s, requireSuspensionCaseReference(t, openCase))
-	suspended := loadTypeRegistrationByRef(t, s, tin, vat.Reference)
+}
+
+func r7dAssertSuspendedRecorded(t *testing.T, s *testServer, tin, vatRef string) {
+	t.Helper()
+	suspended := loadTypeRegistrationByRef(t, s, tin, vatRef)
 	if suspended.State != TypeRegistrationStateSuspended || suspended.EffectiveEnd != "" {
 		t.Fatalf("suspended registration = %+v", suspended)
 	}
@@ -175,19 +179,21 @@ func TestR7dSuspendOneOfTwoActiveTypesKeepsSiblingEligibleAndPreventsDuplication
 	}
 	if got := scalarInt(t, s.store,
 		`SELECT count(*) FROM type_registration_decision WHERE target = $1 AND action = 'suspended' AND actor = 'principal-e3b-final-checker'`,
-		vat.Reference); got != 1 {
+		vatRef); got != 1 {
 		t.Fatalf("suspended decision rows = %d, want 1", got)
 	}
 	if got := scalarInt(t, s.store,
 		`SELECT count(*) FROM history_record WHERE target = $1 AND action = 'type_registration_suspended'`,
-		vat.Reference); got != 1 {
+		vatRef); got != 1 {
 		t.Fatalf("suspended history rows = %d, want 1", got)
 	}
+}
 
+func r7dAssertSiblingStaysEligible(t *testing.T, s *testServer, tin, today, siblingRef string) {
+	t.Helper()
 	// The sibling remains eligible (active membership) while the suspended type
 	// is shown with its own state for the day.
-	members := decodeTypeRegistrations(t, s.request(t, tokenOwner, http.MethodGet,
-		"/api/v1/taxpayers/"+tin+"/membership?date="+today, "", ""))
+	members := r7dMembershipAt(t, s, tin, today)
 	states := map[string]string{}
 	for _, reg := range members {
 		states[reg.Type] = reg.State
@@ -196,21 +202,100 @@ func TestR7dSuspendOneOfTwoActiveTypesKeepsSiblingEligibleAndPreventsDuplication
 		states["vat"] != TypeRegistrationStateSuspended || len(members) != 2 {
 		t.Fatalf("membership states after suspension = %v (%+v)", states, members)
 	}
-	if got := scalarString(t, s.store, `SELECT state FROM type_registration WHERE reference = $1`, sibling.Reference); got != TypeRegistrationStateActive {
+	if got := scalarString(t, s.store, `SELECT state FROM type_registration WHERE reference = $1`, siblingRef); got != TypeRegistrationStateActive {
 		t.Fatalf("sibling state = %q, want active", got)
 	}
+}
 
+func r7dAssertSuspendedStillReserves(t *testing.T, s *testServer, tin, taxpayerRef, today string) {
+	t.Helper()
 	// Suspended still reserves the type for duplicate prevention.
 	duplicateRec := s.request(t, tokenOwner, http.MethodPost, laterTaxTypesPath(tin),
 		requestTaxTypesBody(t, []any{map[string]any{"type": "vat", "requested_start": today}}), "")
 	assertStatus(t, duplicateRec, http.StatusConflict)
 	if got := scalarString(t, s.store,
-		`SELECT state FROM type_registration WHERE taxpayer = $1 AND type = 'vat'`, app.TaxpayerRef); got != TypeRegistrationStateSuspended {
+		`SELECT state FROM type_registration WHERE taxpayer = $1 AND type = 'vat'`, taxpayerRef); got != TypeRegistrationStateSuspended {
 		t.Fatalf("vat state after duplicate attempt = %q, want suspended", got)
 	}
 	if got := scalarInt(t, s.store,
-		`SELECT count(*) FROM type_registration WHERE taxpayer = $1 AND type = 'vat'`, app.TaxpayerRef); got != 1 {
+		`SELECT count(*) FROM type_registration WHERE taxpayer = $1 AND type = 'vat'`, taxpayerRef); got != 1 {
 		t.Fatalf("vat rows after duplicate attempt = %d, want 1", got)
+	}
+}
+
+func TestR7dSuspendOneOfTwoActiveTypesKeepsSiblingEligibleAndPreventsDuplication(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	app := approveBusiness(t, s, "000000091", "Sara", "Sierra", "500000.00", []any{})
+	tin := app.Taxpayer.TIN
+	today := fixedInstant.Format("2006-01-02")
+	active := activateTypes(t, s, tin, today, "vat", "income_tax")
+	vat := active["vat"]
+	sibling := active["income_tax"]
+
+	statusReq := r7dProposeSuspension(t, s, tin, vat)
+	r7dApproveSuspension(t, s, tin, vat, statusReq)
+	r7dAssertSuspendedRecorded(t, s, tin, vat.Reference)
+	r7dAssertSiblingStaysEligible(t, s, tin, today, sibling.Reference)
+	r7dAssertSuspendedStillReserves(t, s, tin, app.TaxpayerRef, today)
+}
+
+func r7dReactivateCured(t *testing.T, s *testServer, tin, vatRef string, day func(int) string) {
+	t.Helper()
+	reactivateProposal := s.request(t, tokenMakerA, http.MethodPost, typeStatusRequestsPath(tin, vatRef),
+		proposeStatusBody(t, 1, TypeStatusProposalReactivate, "suspension cured",
+			map[string]any{"supporting_reference": "CURE-2026-01", "event_date": day(1)}), "")
+	assertStatus(t, reactivateProposal, http.StatusOK)
+	reactivateReq := decodeTypeStatusRequest(t, reactivateProposal)
+	reactivate := s.request(t, tokenCheckerA, http.MethodPost,
+		typeStatusDecisionPath(tin, vatRef, reactivateReq.Reference, "approve"),
+		actionBody(t, 1, "cure verified"), "")
+	assertStatus(t, reactivate, http.StatusOK)
+	reactivated := decodeTypeRegistration(t, reactivate)
+	if reactivated.State != TypeRegistrationStateActive || reactivated.EffectiveStart != day(0) ||
+		reactivated.EffectiveEnd != "" {
+		t.Fatalf("reactivated registration = %+v", reactivated)
+	}
+
+	membersDay1 := r7dMembershipAt(t, s, tin, day(1))
+	if len(membersDay1) != 1 || membersDay1[0].State != TypeRegistrationStateSuspended {
+		t.Fatalf("membership during suspension = %+v, want suspended", membersDay1)
+	}
+	membersDay2 := r7dMembershipAt(t, s, tin, day(2))
+	if len(membersDay2) != 1 || membersDay2[0].State != TypeRegistrationStateActive {
+		t.Fatalf("membership after reactivation = %+v, want active", membersDay2)
+	}
+}
+
+func r7dAssertExclusiveEnd(t *testing.T, s *testServer, tin, vatRef string, day func(int) string) {
+	t.Helper()
+	// Exclusive end: the closure day and later exclude the closed interval,
+	// while earlier historical days still show the membership.
+	if members := r7dMembershipAt(t, s, tin, day(5)); len(members) != 0 {
+		t.Fatalf("membership on exclusive end day = %+v, want none", members)
+	}
+	if members := r7dMembershipAt(t, s, tin, day(4)); len(members) != 1 ||
+		members[0].Reference != vatRef || members[0].State != TypeRegistrationStateActive {
+		t.Fatalf("membership before closure = %+v, want active vat", members)
+	}
+	if members := r7dMembershipAt(t, s, tin, day(0)); len(members) != 1 {
+		t.Fatalf("historical membership on activation day = %+v, want 1", members)
+	}
+}
+
+func r7dAssertNonOverlappingRequest(t *testing.T, s *testServer, tin, taxpayerRef, vatRef string, day func(int) string) {
+	t.Helper()
+	// A later request starting at the exclusive end is non-overlapping and allowed.
+	later := createLaterTypeBatch(t, s, tokenOwner, tin,
+		map[string]any{"type": "vat", "requested_start": day(5)})
+	if len(later.Registrations) != 1 || later.Registrations[0].Reference == vatRef ||
+		later.Registrations[0].State != TypeRegistrationStatePending ||
+		later.Registrations[0].RequestedStart != day(5) {
+		t.Fatalf("later non-overlapping request = %+v", later)
+	}
+	if got := scalarInt(t, s.store,
+		`SELECT count(*) FROM type_registration WHERE taxpayer = $1 AND type = 'vat'`, taxpayerRef); got != 2 {
+		t.Fatalf("vat rows after later request = %d, want 2", got)
 	}
 }
 
@@ -232,31 +317,7 @@ func TestR7dCuredSuspensionReactivatedThenClosedExclusiveEndAndNonOverlappingReq
 	}
 
 	clock.Set(day0.AddDate(0, 0, 2))
-	reactivateProposal := s.request(t, tokenMakerA, http.MethodPost, typeStatusRequestsPath(tin, vatRef),
-		proposeStatusBody(t, 1, TypeStatusProposalReactivate, "suspension cured",
-			map[string]any{"supporting_reference": "CURE-2026-01", "event_date": day(1)}), "")
-	assertStatus(t, reactivateProposal, http.StatusOK)
-	reactivateReq := decodeTypeStatusRequest(t, reactivateProposal)
-	reactivate := s.request(t, tokenCheckerA, http.MethodPost,
-		typeStatusDecisionPath(tin, vatRef, reactivateReq.Reference, "approve"),
-		actionBody(t, 1, "cure verified"), "")
-	assertStatus(t, reactivate, http.StatusOK)
-	reactivated := decodeTypeRegistration(t, reactivate)
-	if reactivated.State != TypeRegistrationStateActive || reactivated.EffectiveStart != day(0) ||
-		reactivated.EffectiveEnd != "" {
-		t.Fatalf("reactivated registration = %+v", reactivated)
-	}
-
-	membersDay1 := decodeTypeRegistrations(t, s.request(t, tokenOwner, http.MethodGet,
-		"/api/v1/taxpayers/"+tin+"/membership?date="+day(1), "", ""))
-	if len(membersDay1) != 1 || membersDay1[0].State != TypeRegistrationStateSuspended {
-		t.Fatalf("membership during suspension = %+v, want suspended", membersDay1)
-	}
-	membersDay2 := decodeTypeRegistrations(t, s.request(t, tokenOwner, http.MethodGet,
-		"/api/v1/taxpayers/"+tin+"/membership?date="+day(2), "", ""))
-	if len(membersDay2) != 1 || membersDay2[0].State != TypeRegistrationStateActive {
-		t.Fatalf("membership after reactivation = %+v, want active", membersDay2)
-	}
+	r7dReactivateCured(t, s, tin, vatRef, day)
 
 	clock.Set(day0.AddDate(0, 0, 5))
 	closed := proposeAndApproveStatus(t, s, tin, vatRef,
@@ -271,34 +332,8 @@ func TestR7dCuredSuspensionReactivatedThenClosedExclusiveEndAndNonOverlappingReq
 		t.Fatalf("closed row state:end = %q", got)
 	}
 
-	// Exclusive end: the closure day and later exclude the closed interval,
-	// while earlier historical days still show the membership.
-	if members := decodeTypeRegistrations(t, s.request(t, tokenOwner, http.MethodGet,
-		"/api/v1/taxpayers/"+tin+"/membership?date="+day(5), "", "")); len(members) != 0 {
-		t.Fatalf("membership on exclusive end day = %+v, want none", members)
-	}
-	if members := decodeTypeRegistrations(t, s.request(t, tokenOwner, http.MethodGet,
-		"/api/v1/taxpayers/"+tin+"/membership?date="+day(4), "", "")); len(members) != 1 ||
-		members[0].Reference != vatRef || members[0].State != TypeRegistrationStateActive {
-		t.Fatalf("membership before closure = %+v, want active vat", members)
-	}
-	if members := decodeTypeRegistrations(t, s.request(t, tokenOwner, http.MethodGet,
-		"/api/v1/taxpayers/"+tin+"/membership?date="+day(0), "", "")); len(members) != 1 {
-		t.Fatalf("historical membership on activation day = %+v, want 1", members)
-	}
-
-	// A later request starting at the exclusive end is non-overlapping and allowed.
-	later := createLaterTypeBatch(t, s, tokenOwner, tin,
-		map[string]any{"type": "vat", "requested_start": day(5)})
-	if len(later.Registrations) != 1 || later.Registrations[0].Reference == vatRef ||
-		later.Registrations[0].State != TypeRegistrationStatePending ||
-		later.Registrations[0].RequestedStart != day(5) {
-		t.Fatalf("later non-overlapping request = %+v", later)
-	}
-	if got := scalarInt(t, s.store,
-		`SELECT count(*) FROM type_registration WHERE taxpayer = $1 AND type = 'vat'`, app.TaxpayerRef); got != 2 {
-		t.Fatalf("vat rows after later request = %d, want 2", got)
-	}
+	r7dAssertExclusiveEnd(t, s, tin, vatRef, day)
+	r7dAssertNonOverlappingRequest(t, s, tin, app.TaxpayerRef, vatRef, day)
 }
 
 func TestR7dReasonedProposalsDecisionsAndValidation(t *testing.T) {

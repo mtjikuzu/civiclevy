@@ -106,45 +106,40 @@ func e4iAssertActive(t *testing.T, fx *e4cFixture) {
 	}
 }
 
-// Given 1 unfiled final return, when clearance runs twice, then the owner
-// receives exactly 1 notice and the return officer gets exactly 1 linked task.
-func TestE4iCase1GivenUnfiledFinalReturnWhenClearanceRunsTwiceOwnerAndOfficerOnce(t *testing.T) {
-	t.Parallel()
-	fx := newE4cFixture(t, "000000991", "Ara", "Ash")
-	fx.filing.SeedUnpostedReturn(fx.app.TaxpayerRef, "vat", UnpostedReturn{
-		Obligation: "vat-2026-06", TaxType: "vat",
-	})
-	statusReq := e4cProposeDeregistration(t, fx, "CESS-E4I-1")
-
-	ownerNoticeType := outbox.EventType(outbox.ActionDeregistrationReturnNotice)
+func r4iAssertOwnerReturnNotice(t *testing.T, fx *e4cFixture, ownerNoticeType, caseRef string) outbox.Event {
+	t.Helper()
 	if got := scalarInt(t, fx.s.store,
 		`SELECT count(*) FROM domain_events_outbox
 		 WHERE event_type = $1 AND data->>'recipient' = $2`,
 		ownerNoticeType, "principal-owner"); got != 1 {
 		t.Fatalf("owner return notices = %d, want 1", got)
 	}
-	ownerEvent := e4iStoredEvent(t, fx, ownerNoticeType, statusReq.Reference)
-	expectedOwnerID := DeregistrationReturnOwnerNoticeEventID(statusReq.Reference, "vat-2026-06")
+	ownerEvent := e4iStoredEvent(t, fx, ownerNoticeType, caseRef)
+	expectedOwnerID := DeregistrationReturnOwnerNoticeEventID(caseRef, "vat-2026-06")
 	if ownerEvent.ID != expectedOwnerID {
 		t.Fatalf("owner notice event id = %q, want %q", ownerEvent.ID, expectedOwnerID)
 	}
-	if ownerEvent.Subject != "type-status-request:"+statusReq.Reference+":vat-2026-06" ||
+	if ownerEvent.Subject != "type-status-request:"+caseRef+":vat-2026-06" ||
 		ownerEvent.Data.BasisReference != "vat-2026-06" ||
-		ownerEvent.Data.RequestReference != statusReq.Reference ||
+		ownerEvent.Data.RequestReference != caseRef ||
 		ownerEvent.Data.RegistrationReference != fx.vat.Reference ||
 		ownerEvent.Data.TaxType != "vat" ||
 		len(ownerEvent.Data.OutstandingPeriods) != 1 ||
 		ownerEvent.Data.OutstandingPeriods[0] != "vat-2026-06" {
 		t.Fatalf("owner return notice event = %+v", ownerEvent)
 	}
+	return ownerEvent
+}
 
+func r4iAssertOfficerTaskAndGateLink(t *testing.T, fx *e4cFixture, caseRef, ownerEventID string) {
+	t.Helper()
 	officerTasks := scalarInt(t, fx.s.store,
 		`SELECT count(*) FROM task_notice WHERE destination = $1 AND action = $2`,
 		DeregistrationTaskDestinationReturnOfficer, DeregistrationTaskActionPostReturn)
 	if officerTasks != 1 {
 		t.Fatalf("return officer tasks = %d, want 1", officerTasks)
 	}
-	expectedOfficerKey := SuspensionTaskIdempotencyKey(statusReq.Reference,
+	expectedOfficerKey := SuspensionTaskIdempotencyKey(caseRef,
 		"deregistration_return:vat:vat-2026-06",
 		DeregistrationTaskDestinationReturnOfficer, DeregistrationTaskActionPostReturn)
 	if got := scalarString(t, fx.s.store,
@@ -154,17 +149,20 @@ func TestE4iCase1GivenUnfiledFinalReturnWhenClearanceRunsTwiceOwnerAndOfficerOnc
 	}
 	if got := scalarString(t, fx.s.store,
 		`SELECT case_ref FROM task_notice WHERE destination = $1 AND action = $2`,
-		DeregistrationTaskDestinationReturnOfficer, DeregistrationTaskActionPostReturn); got != statusReq.Reference {
-		t.Fatalf("officer task case = %q, want %q", got, statusReq.Reference)
+		DeregistrationTaskDestinationReturnOfficer, DeregistrationTaskActionPostReturn); got != caseRef {
+		t.Fatalf("officer task case = %q, want %q", got, caseRef)
 	}
 	if got := scalarString(t, fx.s.store,
 		`SELECT detail->'returns'->0->>'owner_notice_event_id'
 		 FROM deregistration_clearance_gate
 		 WHERE case_ref = $1 AND gate_kind = 'unposted_returns'`,
-		statusReq.Reference); got != ownerEvent.ID {
-		t.Fatalf("returns gate owner notice link = %q, want %q", got, ownerEvent.ID)
+		caseRef); got != ownerEventID {
+		t.Fatalf("returns gate owner notice link = %q, want %q", got, ownerEventID)
 	}
+}
 
+func r4iAssertRerunsKeepSingleNoticeAndTask(t *testing.T, fx *e4cFixture, ownerNoticeType, caseRef, ownerEventID string) {
+	t.Helper()
 	for i := 0; i < 2; i++ {
 		e4cRunDaily(t, fx, "req-e4i-scope1-rerun")
 	}
@@ -182,9 +180,25 @@ func TestE4iCase1GivenUnfiledFinalReturnWhenClearanceRunsTwiceOwnerAndOfficerOnc
 	if got := scalarString(t, fx.s.store,
 		`SELECT event_id FROM domain_events_outbox
 		 WHERE event_type = $1 AND data->>'case_reference' = $2`,
-		ownerNoticeType, statusReq.Reference); got != ownerEvent.ID {
-		t.Fatalf("owner notice id after reruns = %q, want %q", got, ownerEvent.ID)
+		ownerNoticeType, caseRef); got != ownerEventID {
+		t.Fatalf("owner notice id after reruns = %q, want %q", got, ownerEventID)
 	}
+}
+
+// Given 1 unfiled final return, when clearance runs twice, then the owner
+// receives exactly 1 notice and the return officer gets exactly 1 linked task.
+func TestE4iCase1GivenUnfiledFinalReturnWhenClearanceRunsTwiceOwnerAndOfficerOnce(t *testing.T) {
+	t.Parallel()
+	fx := newE4cFixture(t, "000000991", "Ara", "Ash")
+	fx.filing.SeedUnpostedReturn(fx.app.TaxpayerRef, "vat", UnpostedReturn{
+		Obligation: "vat-2026-06", TaxType: "vat",
+	})
+	statusReq := e4cProposeDeregistration(t, fx, "CESS-E4I-1")
+
+	ownerNoticeType := outbox.EventType(outbox.ActionDeregistrationReturnNotice)
+	ownerEvent := r4iAssertOwnerReturnNotice(t, fx, ownerNoticeType, statusReq.Reference)
+	r4iAssertOfficerTaskAndGateLink(t, fx, statusReq.Reference, ownerEvent.ID)
+	r4iAssertRerunsKeepSingleNoticeAndTask(t, fx, ownerNoticeType, statusReq.Reference, ownerEvent.ID)
 
 	clearance := e4cClearance(t, fx, statusReq.Reference)
 	if !clearance.ClosureBlocked || clearance.State != DeregistrationClearanceStateBlocked {
