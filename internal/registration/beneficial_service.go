@@ -56,8 +56,8 @@ func (s *Service) effectiveOwnershipTx(ctx context.Context, tx pgx.Tx, actor aut
 		}
 		return EffectiveOwnership{}, domain.ErrNotFound
 	}
-	walker := newOwnershipWalker(ctx, s, tx, day)
-	if err := walker.walkRoot(tin); err != nil {
+	walker := newOwnershipWalker(s, tx, day)
+	if err := walker.walkRoot(ctx, tin); err != nil {
 		return EffectiveOwnership{}, err
 	}
 	if err := s.recordRead(ctx, tx, actor, auditReadInput{office: partyInfo.Office, requestID: requestID, purpose: purposeOwnershipRead, targetKind: refusalTargetOwnership, target: partyInfo.Reference, reason: beneficialReadReason}); err != nil {
@@ -77,7 +77,6 @@ type graphNode struct {
 
 type ownershipWalker struct {
 	svc     *Service
-	ctx     context.Context
 	tx      pgx.Tx
 	day     string
 	cache   map[string]*graphNode
@@ -86,19 +85,19 @@ type ownershipWalker struct {
 	visited map[string]bool
 }
 
-func newOwnershipWalker(ctx context.Context, svc *Service, tx pgx.Tx, day string) *ownershipWalker {
+func newOwnershipWalker(svc *Service, tx pgx.Tx, day string) *ownershipWalker {
 	return &ownershipWalker{
-		svc: svc, ctx: ctx, tx: tx, day: day,
+		svc: svc, tx: tx, day: day,
 		cache: map[string]*graphNode{}, owners: newOwnerAggregation(),
 		cycles: []CycleFlag{}, visited: map[string]bool{},
 	}
 }
 
-func (w *ownershipWalker) loadNode(tin string) (*graphNode, error) {
+func (w *ownershipWalker) loadNode(ctx context.Context, tin string) (*graphNode, error) {
 	if node, ok := w.cache[tin]; ok {
 		return node, nil
 	}
-	partyInfo, taxpayer, found, err := loadPartyByTIN(w.ctx, w.tx, tin)
+	partyInfo, taxpayer, found, err := loadPartyByTIN(ctx, w.tx, tin)
 	if err != nil {
 		return nil, err
 	}
@@ -106,7 +105,7 @@ func (w *ownershipWalker) loadNode(tin string) (*graphNode, error) {
 		w.cache[tin] = nil
 		return nil, nil
 	}
-	node, err := w.buildNode(partyInfo, taxpayer)
+	node, err := w.buildNode(ctx, partyInfo, taxpayer)
 	if err != nil {
 		return nil, err
 	}
@@ -114,8 +113,8 @@ func (w *ownershipWalker) loadNode(tin string) (*graphNode, error) {
 	return node, nil
 }
 
-func (w *ownershipWalker) buildNode(partyInfo partyRecord, taxpayer TaxpayerSummary) (*graphNode, error) {
-	profile, found, err := loadPartyProfile(w.ctx, w.tx, partyInfo.Reference, partyInfo.Revision)
+func (w *ownershipWalker) buildNode(ctx context.Context, partyInfo partyRecord, taxpayer TaxpayerSummary) (*graphNode, error) {
+	profile, found, err := loadPartyProfile(ctx, w.tx, partyInfo.Reference, partyInfo.Revision)
 	if err != nil {
 		return nil, err
 	}
@@ -128,7 +127,7 @@ func (w *ownershipWalker) buildNode(partyInfo partyRecord, taxpayer TaxpayerSumm
 			node.parents = append(node.parents, rel)
 		}
 	}
-	_, payload, ok, err := loadLatestOwnershipVersion(w.ctx, w.tx, taxpayer.Reference)
+	_, payload, ok, err := loadLatestOwnershipVersion(ctx, w.tx, taxpayer.Reference)
 	if err != nil {
 		return nil, err
 	}
@@ -157,23 +156,23 @@ func stakeActive(p OwnershipParty, day string) bool {
 	return true
 }
 
-func (w *ownershipWalker) walkRoot(tin string) error {
-	node, err := w.loadNode(tin)
+func (w *ownershipWalker) walkRoot(ctx context.Context, tin string) error {
+	node, err := w.loadNode(ctx, tin)
 	if err != nil || node == nil {
 		return err
 	}
 	w.visited[tin] = true
-	err = w.walkNode(node, nil, big.NewRat(100, 1), []string{tin})
+	err = w.walkNode(ctx, node, nil, big.NewRat(100, 1), []string{tin})
 	delete(w.visited, tin)
 	return err
 }
 
-func (w *ownershipWalker) walkNode(node *graphNode, prefix []PathLink, percent *big.Rat, path []string) error {
+func (w *ownershipWalker) walkNode(ctx context.Context, node *graphNode, prefix []PathLink, percent *big.Rat, path []string) error {
 	for _, owner := range node.owners {
 		w.recordDirect(node.tin, owner, prefix, percent)
 	}
 	for _, link := range node.parents {
-		if err := w.followParent(node.tin, link, prefix, percent, path); err != nil {
+		if err := w.followParent(ctx, node.tin, link, prefix, percent, path); err != nil {
 			return err
 		}
 	}
@@ -192,7 +191,7 @@ func (w *ownershipWalker) recordDirect(tin string, owner OwnershipParty, prefix 
 	w.owners.add(owner.FullName, owner.Identifier, key, OwnershipPath{Links: links, Percent: formatPercent(total)}, total)
 }
 
-func (w *ownershipWalker) followParent(from string, link party.Relationship, prefix []PathLink, percent *big.Rat, path []string) error {
+func (w *ownershipWalker) followParent(ctx context.Context, from string, link party.Relationship, prefix []PathLink, percent *big.Rat, path []string) error {
 	linkPercent, ok := percentRat(link.OwnershipPercent)
 	if !ok {
 		return nil
@@ -204,7 +203,7 @@ func (w *ownershipWalker) followParent(from string, link party.Relationship, pre
 	}
 	total := new(big.Rat).Mul(percent, linkPercent)
 	total.Quo(total, big.NewRat(100, 1))
-	parent, err := w.loadNode(link.TIN)
+	parent, err := w.loadNode(ctx, link.TIN)
 	if err != nil {
 		return err
 	}
@@ -213,7 +212,7 @@ func (w *ownershipWalker) followParent(from string, link party.Relationship, pre
 		return nil
 	}
 	w.visited[link.TIN] = true
-	err = w.walkNode(parent, links, total, appendStrings(path, link.TIN))
+	err = w.walkNode(ctx, parent, links, total, appendStrings(path, link.TIN))
 	delete(w.visited, link.TIN)
 	return err
 }

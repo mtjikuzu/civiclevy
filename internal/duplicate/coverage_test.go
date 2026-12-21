@@ -11,6 +11,7 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
@@ -135,6 +136,23 @@ func TestStoreHelpersOpenAndClosedPaths(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Reserve error = %v", err)
 	}
+	assertStoreHelperMissingAndDuplicate(t, st, pack, reserved)
+	if resolved, err := resolveCandidateUpdate(t.Context(), st, candidateResolution{application: "app", revision: 1, reference: "ref", resolution: ResolutionDistinct, reviewer: "p", reason: "r", now: fixedInstant}); err != nil || resolved {
+		t.Fatalf("resolveCandidateUpdate missing = %v/%v, want false nil", resolved, err)
+	}
+	key, _, _ := NormalizeKey(individualSubject("000000002", "Other"), pack)
+	if _, found, err := loadBlockingByPartyKey(t.Context(), st, key, "party-missing"); err != nil || found {
+		t.Fatalf("loadBlockingByPartyKey missing = %v/%v", found, err)
+	}
+	if list, err := listCandidates(t.Context(), st, "application-none", 1); err != nil || len(list) != 0 {
+		t.Fatalf("listCandidates missing = %+v/%v", list, err)
+	}
+	assertStoreHelperTransaction(t, st)
+	assertStoreHelperClosedErrors(t, st, key)
+}
+
+func assertStoreHelperMissingAndDuplicate(t *testing.T, st *store.Store, pack *countrypack.Pack, reserved Reservation) {
+	t.Helper()
 	if _, found, err := loadPendingByApplication(t.Context(), st, "missing", false); err != nil || found {
 		t.Fatalf("loadPending missing = %v/%v", found, err)
 	}
@@ -158,17 +176,6 @@ func TestStoreHelpersOpenAndClosedPaths(t *testing.T) {
 	if err != nil || moved {
 		t.Fatalf("updateState wrong state = %v/%v, want false nil", moved, err)
 	}
-	if resolved, err := resolveCandidateUpdate(t.Context(), st, candidateResolution{application: "app", revision: 1, reference: "ref", resolution: ResolutionDistinct, reviewer: "p", reason: "r", now: fixedInstant}); err != nil || resolved {
-		t.Fatalf("resolveCandidateUpdate missing = %v/%v, want false nil", resolved, err)
-	}
-	if _, found, err := loadBlockingByPartyKey(t.Context(), st, key, "party-missing"); err != nil || found {
-		t.Fatalf("loadBlockingByPartyKey missing = %v/%v", found, err)
-	}
-	if list, err := listCandidates(t.Context(), st, "application-none", 1); err != nil || len(list) != 0 {
-		t.Fatalf("listCandidates missing = %+v/%v", list, err)
-	}
-	assertStoreHelperTransaction(t, st)
-	assertStoreHelperClosedErrors(t, st, key)
 }
 
 func assertStoreHelperTransaction(t *testing.T, st *store.Store) {

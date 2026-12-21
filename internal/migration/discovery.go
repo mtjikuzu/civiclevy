@@ -163,18 +163,17 @@ func (s *Service) screenOperatorsTx(ctx context.Context, tx pgx.Tx, actor auth.P
 		Leads:     []OperatorLead{},
 	}
 	screen := &operatorScreen{
-		ctx: ctx, tx: tx, actor: actor, requestID: requestID, batchReference: batchReference,
+		tx: tx, actor: actor, requestID: requestID, batchReference: batchReference,
 		result: &result, thresholdMinor: thresholdMinor,
 		groups: map[string][]operatorCandidate{}, order: []string{},
 	}
-	if err := s.screenOperatorRows(screen, batchRows); err != nil {
+	if err := s.screenOperatorRows(ctx, screen, batchRows); err != nil {
 		return OperatorScreenResult{}, err
 	}
 	return result, nil
 }
 
 type operatorScreen struct {
-	ctx            context.Context
 	tx             pgx.Tx
 	actor          auth.Principal
 	requestID      string
@@ -185,9 +184,9 @@ type operatorScreen struct {
 	order          []string
 }
 
-func (s *Service) screenOperatorRows(sc *operatorScreen, batchRows []batchRow) error {
+func (s *Service) screenOperatorRows(ctx context.Context, sc *operatorScreen, batchRows []batchRow) error {
 	for _, row := range batchRows {
-		outcome, err := s.screenOperatorRow(sc.ctx, sc, row)
+		outcome, err := s.screenOperatorRow(ctx, sc, row)
 		if err != nil {
 			return err
 		}
@@ -195,7 +194,7 @@ func (s *Service) screenOperatorRows(sc *operatorScreen, batchRows []batchRow) e
 	}
 	leads := buildOperatorLeads(sc.batchReference, sc.groups, sc.order, sc.thresholdMinor)
 	s.sortOperatorLeads(leads)
-	if err := s.persistOperatorLeads(sc.ctx, sc.tx, sc.actor, sc.requestID, leads); err != nil {
+	if err := s.persistOperatorLeads(ctx, sc.tx, sc.actor, sc.requestID, leads); err != nil {
 		return err
 	}
 	s.assignOperatorLeads(sc.result, leads, sc.thresholdMinor)

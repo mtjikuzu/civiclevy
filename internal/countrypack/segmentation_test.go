@@ -356,17 +356,7 @@ func TestSegmentationRefusalsAndNonTradingIndividual(t *testing.T) {
 	pack := segmentationPack(t)
 	t.Run("non-trading individual receives individual", func(t *testing.T) {
 		t.Parallel()
-		facts := baseSegmentationFacts()
-		facts.EconomicActivity = false
-		facts.AnnualTurnover = "0.00"
-		decision := pack.EvaluateSegmentation(facts)
-		assertClassified(t, decision)
-		if decision.Size != SizeIndividual || decision.ServiceGroup != ServiceGroupIndividual {
-			t.Fatalf("size/group = %q/%q, want individual/individual", decision.Size, decision.ServiceGroup)
-		}
-		if decision.SizeDecision.RuleID != SizeRuleIndividual || !containsReason(decision.SizeDecision.Reasons, ReasonNonTradingIndividual) {
-			t.Fatalf("size decision = %+v", decision.SizeDecision)
-		}
+		assertNonTradingIndividual(t, pack)
 	})
 
 	refusals := []struct {
@@ -440,22 +430,41 @@ func TestSegmentationRefusalsAndNonTradingIndividual(t *testing.T) {
 			t.Parallel()
 			facts := baseSegmentationFacts()
 			tc.mutate(&facts)
-			decision := pack.EvaluateSegmentation(facts)
-			if decision.Outcome != SegmentationOutcomeRefused || decision.RuleID != SegmentationRuleFacts {
-				t.Fatalf("decision = %+v, want refused", decision)
-			}
-			if decision.PackVersion != "EXAMPLE-1" {
-				t.Fatalf("pack version = %q", decision.PackVersion)
-			}
-			if decision.Size != "" || decision.ServiceGroup != "" {
-				t.Fatalf("refused decision fabricated outputs: %+v", decision)
-			}
-			for _, reason := range tc.reasons {
-				if !containsReason(decision.Reasons, reason) {
-					t.Fatalf("reasons = %v, want %q", decision.Reasons, reason)
-				}
-			}
+			assertRefusedFacts(t, pack.EvaluateSegmentation(facts), tc.reasons)
 		})
+	}
+}
+
+func assertNonTradingIndividual(t *testing.T, pack *Pack) {
+	t.Helper()
+	facts := baseSegmentationFacts()
+	facts.EconomicActivity = false
+	facts.AnnualTurnover = "0.00"
+	decision := pack.EvaluateSegmentation(facts)
+	assertClassified(t, decision)
+	if decision.Size != SizeIndividual || decision.ServiceGroup != ServiceGroupIndividual {
+		t.Fatalf("size/group = %q/%q, want individual/individual", decision.Size, decision.ServiceGroup)
+	}
+	if decision.SizeDecision.RuleID != SizeRuleIndividual || !containsReason(decision.SizeDecision.Reasons, ReasonNonTradingIndividual) {
+		t.Fatalf("size decision = %+v", decision.SizeDecision)
+	}
+}
+
+func assertRefusedFacts(t *testing.T, decision SegmentationDecision, wantReasons []string) {
+	t.Helper()
+	if decision.Outcome != SegmentationOutcomeRefused || decision.RuleID != SegmentationRuleFacts {
+		t.Fatalf("decision = %+v, want refused", decision)
+	}
+	if decision.PackVersion != "EXAMPLE-1" {
+		t.Fatalf("pack version = %q", decision.PackVersion)
+	}
+	if decision.Size != "" || decision.ServiceGroup != "" {
+		t.Fatalf("refused decision fabricated outputs: %+v", decision)
+	}
+	for _, reason := range wantReasons {
+		if !containsReason(decision.Reasons, reason) {
+			t.Fatalf("reasons = %v, want %q", decision.Reasons, reason)
+		}
 	}
 }
 

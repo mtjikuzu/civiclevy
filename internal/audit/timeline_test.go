@@ -764,10 +764,10 @@ func TestTimelineHandlerReadOnlyAndSafeErrors(t *testing.T) {
 	historyBefore := snapshotTable(t, s, "history_record")
 	auditBefore := snapshotTable(t, s, "audit_record")
 	assertTimelineHandlerTransportMutations(t, do)
-	if got := snapshotTable(t, s, "history_record"); got != historyBefore {
+	if snapshotTable(t, s, "history_record") != historyBefore {
 		t.Fatalf("history_record changed across transport mutations")
 	}
-	if got := snapshotTable(t, s, "audit_record"); got != auditBefore {
+	if snapshotTable(t, s, "audit_record") != auditBefore {
 		t.Fatalf("audit_record changed across transport mutations")
 	}
 	assertTimelineHandlerDatabaseMutations(t, s, historyBefore, auditBefore)
@@ -861,10 +861,10 @@ func assertTimelineHandlerDatabaseMutations(t *testing.T, s *store.Store, histor
 	if err == nil {
 		t.Fatal("audit_record delete succeeded")
 	}
-	if got := snapshotTable(t, s, "history_record"); got != historyBefore {
+	if snapshotTable(t, s, "history_record") != historyBefore {
 		t.Fatalf("history_record changed across database mutations")
 	}
-	if got := snapshotTable(t, s, "audit_record"); got != auditBefore {
+	if snapshotTable(t, s, "audit_record") != auditBefore {
 		t.Fatalf("audit_record changed across database mutations")
 	}
 }

@@ -41,9 +41,9 @@ func TestE7dOwnershipWalkerPureHelpers(t *testing.T) {
 		t.Fatalf("owner key = %q, want identifier", got)
 	}
 
-	walker := newOwnershipWalker(t.Context(), nil, nil, "2026-01-04")
+	walker := newOwnershipWalker(nil, nil, "2026-01-04")
 	walker.recordDirect("tin-1", OwnershipParty{FullName: "Ada", OwnershipPercent: "0"}, nil, big.NewRat(100, 1))
-	if err := walker.followParent("tin-1", party.Relationship{TIN: "tin-2", OwnershipPercent: "0"},
+	if err := walker.followParent(t.Context(), "tin-1", party.Relationship{TIN: "tin-2", OwnershipPercent: "0"},
 		nil, big.NewRat(100, 1), []string{"tin-1"}); err != nil {
 		t.Fatalf("followParent invalid percent = %v, want nil", err)
 	}
