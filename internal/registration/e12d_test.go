@@ -50,67 +50,84 @@ func TestE12dCase1DuplicateReviewerSendsBackAndResubmissionRerunsBothComparisons
 
 	draft := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000013", "Katherine", "Johnson"))
 	assertStatus(t, submitDraft(t, s, tokenOwner, draft.Reference, 1, ""), http.StatusOK)
+	e12dResubmitToHeldRevisionThree(t, s, draft.Reference)
+	e12dAssertHeldRevisionThree(t, s, draft.Reference)
+	e12dAssertReturnAndOwnerEvidence(t, s, draft.Reference)
+	e12dAssertResubmissionRerunsComparisons(t, s, draft.Reference)
+}
+
+func e12dResubmitToHeldRevisionThree(t *testing.T, s *testServer, ref string) {
+	t.Helper()
 	// Create revisions 2 and 3 by returning and revising twice so the held
 	// revision carries two candidate matches on revision 3.
 	for revision := 1; revision <= 2; revision++ {
-		rec := s.request(t, tokenCheckerA, http.MethodPost, returnPath(draft.Reference),
+		rec := s.request(t, tokenCheckerA, http.MethodPost, returnPath(ref),
 			actionBody(t, revision, "clarify the matching details"), "")
 		assertStatus(t, rec, http.StatusOK)
-		revise := s.request(t, tokenOwner, http.MethodPost, revisePath(draft.Reference),
+		revise := s.request(t, tokenOwner, http.MethodPost, revisePath(ref),
 			mustJSON(t, map[string]any{"revision": revision, "profile": individualWith("000000013", "Katherine", "Johnson")}), "")
 		assertStatus(t, revise, http.StatusOK)
-		assertStatus(t, submitDraft(t, s, tokenOwner, draft.Reference, revision+1, ""), http.StatusOK)
+		assertStatus(t, submitDraft(t, s, tokenOwner, ref, revision+1, ""), http.StatusOK)
 	}
+}
 
-	var held Application
-	heldRec := s.request(t, tokenCheckerA, http.MethodGet, "/api/v1/registrations/"+draft.Reference, "", "")
+func e12dAssertHeldRevisionThree(t *testing.T, s *testServer, ref string) {
+	t.Helper()
+	heldRec := s.request(t, tokenCheckerA, http.MethodGet, "/api/v1/registrations/"+ref, "", "")
 	assertStatus(t, heldRec, http.StatusOK)
-	held = decodeApp(t, heldRec)
+	held := decodeApp(t, heldRec)
 	if held.Revision != 3 || held.State != StateHeld {
 		t.Fatalf("held revision = %d state = %q, want revision 3 held", held.Revision, held.State)
 	}
 	if len(held.Candidates) != 2 {
 		t.Fatalf("revision 3 candidates = %+v, want 2", held.Candidates)
 	}
+}
 
+func e12dAssertReturnAndOwnerEvidence(t *testing.T, s *testServer, ref string) {
+	t.Helper()
 	// Independent duplicate reviewer sends the case back with a reason through
 	// the existing correction path.
-	returnRec := s.request(t, tokenCheckerA, http.MethodPost, returnPath(draft.Reference),
-		actionBody(t, 3, "supply documentary evidence of the two possible matches"), "")
+	const reason = "supply documentary evidence of the two possible matches"
+	returnRec := s.request(t, tokenCheckerA, http.MethodPost, returnPath(ref),
+		actionBody(t, 3, reason), "")
 	assertStatus(t, returnRec, http.StatusOK)
 	returned := decodeApp(t, returnRec)
 	if returned.State != StateReturned || returned.Revision != 3 {
 		t.Fatalf("returned app = state %q revision %d, want returned 3", returned.State, returned.Revision)
 	}
 	if got := scalarString(t, s.store,
-		`SELECT state FROM party_application WHERE reference = $1`, draft.Reference); got != StateReturned {
+		`SELECT state FROM party_application WHERE reference = $1`, ref); got != StateReturned {
 		t.Fatalf("fresh stored state after send-back = %q, want returned", got)
 	}
 	if got := scalarInt(t, s.store,
-		`SELECT count(*) FROM history_record WHERE target = $1 AND target_revision = 3 AND action = 'application_returned' AND reason = 'supply documentary evidence of the two possible matches'`,
-		draft.Reference); got != 1 {
+		`SELECT count(*) FROM history_record WHERE target = $1 AND target_revision = 3 AND action = 'application_returned' AND reason = '`+reason+`'`,
+		ref); got != 1 {
 		t.Fatalf("returned history rows = %d, want 1", got)
 	}
 
 	// The owner sees the evidence request with its reason and open status.
-	ownerRec := s.request(t, tokenOwner, http.MethodGet, "/api/v1/registrations/"+draft.Reference, "", "")
+	ownerRec := s.request(t, tokenOwner, http.MethodGet, "/api/v1/registrations/"+ref, "", "")
 	assertStatus(t, ownerRec, http.StatusOK)
 	ownerView := decodeApp(t, ownerRec)
 	if len(ownerView.Clarifications) == 0 {
 		t.Fatalf("owner clarifications = %+v, want an open evidence request", ownerView.Clarifications)
 	}
 	last := ownerView.Clarifications[len(ownerView.Clarifications)-1]
-	if last.Reason != "supply documentary evidence of the two possible matches" || last.Status != ClarificationOpen || last.Revision != 3 {
+	if last.Reason != reason || last.Status != ClarificationOpen || last.Revision != 3 {
 		t.Fatalf("owner evidence request = %+v", last)
 	}
+}
 
+func e12dAssertResubmissionRerunsComparisons(t *testing.T, s *testServer, ref string) {
+	t.Helper()
 	// Resubmitting revision 4 reruns both comparisons.
-	revise := s.request(t, tokenOwner, http.MethodPost, revisePath(draft.Reference),
+	revise := s.request(t, tokenOwner, http.MethodPost, revisePath(ref),
 		mustJSON(t, map[string]any{"revision": 3, "profile": individualWith("000000013", "Katherine", "Johnson")}), "")
 	assertStatus(t, revise, http.StatusOK)
-	assertStatus(t, submitDraft(t, s, tokenOwner, draft.Reference, 4, ""), http.StatusOK)
+	assertStatus(t, submitDraft(t, s, tokenOwner, ref, 4, ""), http.StatusOK)
 
-	staffRec := s.request(t, tokenCheckerA, http.MethodGet, "/api/v1/registrations/"+draft.Reference, "", "")
+	staffRec := s.request(t, tokenCheckerA, http.MethodGet, "/api/v1/registrations/"+ref, "", "")
 	assertStatus(t, staffRec, http.StatusOK)
 	staff := decodeApp(t, staffRec)
 	if staff.Revision != 4 || staff.State != StateHeld || len(staff.Candidates) != 2 {
@@ -118,15 +135,15 @@ func TestE12dCase1DuplicateReviewerSendsBackAndResubmissionRerunsBothComparisons
 			staff.Revision, staff.State, len(staff.Candidates))
 	}
 	if got := scalarInt(t, s.store,
-		`SELECT count(*) FROM review_candidate WHERE application = $1 AND revision = 4`, draft.Reference); got != 2 {
+		`SELECT count(*) FROM review_candidate WHERE application = $1 AND revision = 4`, ref); got != 2 {
 		t.Fatalf("revision 4 persisted candidates = %d, want 2 rerun comparisons", got)
 	}
 	if got := scalarInt(t, s.store,
-		`SELECT count(*) FROM review_candidate WHERE application = $1 AND revision = 3`, draft.Reference); got != 2 {
+		`SELECT count(*) FROM review_candidate WHERE application = $1 AND revision = 3`, ref); got != 2 {
 		t.Fatalf("revision 3 persisted candidates = %d, want 2", got)
 	}
 	if got := scalarString(t, s.store,
-		`SELECT state FROM identity_record WHERE application = $1 AND state = 'pending'`, draft.Reference); got != "pending" {
+		`SELECT state FROM identity_record WHERE application = $1 AND state = 'pending'`, ref); got != "pending" {
 		t.Fatalf("pending reservation after resubmission = %q, want pending", got)
 	}
 }

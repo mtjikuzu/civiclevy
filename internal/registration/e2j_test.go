@@ -128,6 +128,13 @@ func TestE2jRolledBackApprovalDeliversNoFilingInstruction(t *testing.T) {
 func TestE2jFilingConsumerRejectsInvalidEventAndInstructionInputs(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
+	event := e2jAppendDirectYearEndEvent(t, s)
+	e2jAssertConsumerRejectsBadInput(t, s, event)
+	e2jAssertInstructionValidationErrors(t, s, event)
+}
+
+func e2jAppendDirectYearEndEvent(t *testing.T, s *testServer) outbox.Event {
+	t.Helper()
 	event, err := outbox.AppendYearEndChange(t.Context(), s.store, outbox.YearEndChangeNotice{
 		Amendment:        "app-e2j-direct",
 		Party:            "party-e2j-direct",
@@ -140,6 +147,11 @@ func TestE2jFilingConsumerRejectsInvalidEventAndInstructionInputs(t *testing.T) 
 	if err != nil {
 		t.Fatalf("append direct year end event: %v", err)
 	}
+	return event
+}
+
+func e2jAssertConsumerRejectsBadInput(t *testing.T, s *testServer, event outbox.Event) {
+	t.Helper()
 	consumer := NewYearEndFilingConsumer(s.store, clock.NewFixedClock(fixedInstant))
 	if err := consumer.Receive(t.Context(), "accounting", event); err == nil ||
 		!strings.Contains(err.Error(), "received delivery for destination") {
@@ -158,12 +170,15 @@ func TestE2jFilingConsumerRejectsInvalidEventAndInstructionInputs(t *testing.T) 
 	if err := nilStore.Receive(t.Context(), outbound.DestinationFiling, event); err == nil {
 		t.Fatal("nil store Receive = nil, want error")
 	}
+}
 
+func e2jAssertInstructionValidationErrors(t *testing.T, s *testServer, event outbox.Event) {
+	t.Helper()
 	if err := recordYearEndFilingInstruction(t.Context(), nil, FilingYearEndInstruction{}); err == nil ||
 		!strings.Contains(err.Error(), "transaction unavailable") {
 		t.Fatalf("nil transaction error = %v", err)
 	}
-	err = s.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+	err := s.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
 		if err := recordYearEndFilingInstruction(ctx, tx, FilingYearEndInstruction{}); err == nil ||
 			!strings.Contains(err.Error(), "missing required field") {
 			t.Fatalf("missing fields error = %v", err)

@@ -230,13 +230,18 @@ func TestE2bCase2HistoricalDifferencesSurviveLaterRevisions(t *testing.T) {
 	fifth := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "5 Approval Road"))
 	assertStatus(t, submitDraft(t, s, tokenOwner, fifth.Reference, 1, ""), http.StatusOK)
 	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(fifth.Reference), reviewApproveBody(t, 1), ""), http.StatusOK)
-	if got := scalarInt(t, s.store, `SELECT revision FROM party WHERE reference = $1`, approved.Party); got != 5 {
+	e2bAssertRevisionFiveChangeSet(t, s, approved.Party, fifth.Reference)
+}
+
+func e2bAssertRevisionFiveChangeSet(t *testing.T, s *testServer, partyRef, amendmentRef string) {
+	t.Helper()
+	if got := scalarInt(t, s.store, `SELECT revision FROM party WHERE reference = $1`, partyRef); got != 5 {
 		t.Fatalf("party revision after fifth amendment = %d, want 5", got)
 	}
 	changeSetRef := scalarString(t, s.store,
 		`SELECT basis_reference FROM history_record
 		 WHERE target = $1 AND target_revision = 5 AND action = $2
-		 ORDER BY id DESC LIMIT 1`, approved.Party, ActionProfileAmended)
+		 ORDER BY id DESC LIMIT 1`, partyRef, ActionProfileAmended)
 	if changeSetRef == "" {
 		t.Fatal("revision 5 profile history has no change set link")
 	}
@@ -245,7 +250,7 @@ func TestE2bCase2HistoricalDifferencesSurviveLaterRevisions(t *testing.T) {
 		t.Fatalf("load revision 5 stored rows: %v", err)
 	}
 	beforeReview := decodeChangeReview(t, s.request(t, tokenAuditorFields, http.MethodGet,
-		changesPath(fifth.Reference), "", ""))
+		changesPath(amendmentRef), "", ""))
 	if beforeReview.ChangeSet != changeSetRef || beforeReview.FromRevision != 4 || beforeReview.ToRevision != 5 {
 		t.Fatalf("revision 5 review = %+v", beforeReview)
 	}
@@ -257,43 +262,54 @@ func TestE2bCase2HistoricalDifferencesSurviveLaterRevisions(t *testing.T) {
 	if got := changeJSON(t, addressChange.After); got != `"5 Approval Road"` {
 		t.Fatalf("revision 5 after = %s, want 5 Approval Road", got)
 	}
+	beforeState := e2bHistorySnapshot{changeSetRef: changeSetRef, rows: beforeRows}
+	e2bAssertLaterRevisionKeepsHistoryState(t, s, partyRef, amendmentRef, beforeState, beforeReview)
+}
 
+type e2bHistorySnapshot struct {
+	changeSetRef string
+	rows         []storedFieldChange
+}
+
+func e2bAssertLaterRevisionKeepsHistoryState(t *testing.T, s *testServer, partyRef, amendmentRef string,
+	before e2bHistorySnapshot, beforeReview ChangeSetReview) {
+	t.Helper()
 	sixth := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "6 Later Road"))
 	assertStatus(t, submitDraft(t, s, tokenOwner, sixth.Reference, 1, ""), http.StatusOK)
 	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(sixth.Reference), reviewApproveBody(t, 1), ""), http.StatusOK)
-	if got := scalarInt(t, s.store, `SELECT revision FROM party WHERE reference = $1`, approved.Party); got != 6 {
+	if got := scalarInt(t, s.store, `SELECT revision FROM party WHERE reference = $1`, partyRef); got != 6 {
 		t.Fatalf("party revision after sixth amendment = %d, want 6", got)
 	}
 	if got := scalarString(t, s.store,
 		`SELECT basis_reference FROM history_record
 		 WHERE target = $1 AND target_revision = 6 AND action = $2
-		 ORDER BY id DESC LIMIT 1`, approved.Party, ActionProfileAmended); got == "" || got == changeSetRef {
+		 ORDER BY id DESC LIMIT 1`, partyRef, ActionProfileAmended); got == "" || got == before.changeSetRef {
 		t.Fatalf("revision 6 change set link = %q, want a distinct reference", got)
 	}
 
 	afterReview := decodeChangeReview(t, s.request(t, tokenAuditorFields, http.MethodGet,
-		changesPath(fifth.Reference), "", ""))
+		changesPath(amendmentRef), "", ""))
 	if afterReview.ChangeSet != beforeReview.ChangeSet || len(afterReview.Changes) != len(beforeReview.Changes) {
 		t.Fatalf("revision 5 review after revision 6 = %+v, want %+v", afterReview, beforeReview)
 	}
-	afterAddress := changeByPath(t, afterReview, addressPath)
+	afterAddress := changeByPath(t, afterReview, "/profile/addresses/0/first_line")
 	if got := changeJSON(t, afterAddress.Before); got != `"4 Advance Road"` {
 		t.Fatalf("revision 5 before after revision 6 = %s", got)
 	}
 	if got := changeJSON(t, afterAddress.After); got != `"5 Approval Road"` {
 		t.Fatalf("revision 5 after after revision 6 = %s", got)
 	}
-	afterRows, err := loadStoredFieldChanges(t.Context(), s.store, changeSetRef)
+	afterRows, err := loadStoredFieldChanges(t.Context(), s.store, before.changeSetRef)
 	if err != nil {
 		t.Fatalf("load revision 5 stored rows after revision 6: %v", err)
 	}
-	if !reflect.DeepEqual(beforeRows, afterRows) {
+	if !reflect.DeepEqual(before.rows, afterRows) {
 		t.Fatalf("revision 5 stored rows changed after revision 6")
 	}
 	if got := scalarInt(t, s.store,
 		`SELECT count(*) FROM history_record
 		 WHERE target = $1 AND target_revision = 5 AND action = $2 AND basis_reference = $3`,
-		approved.Party, ActionProfileAmended, changeSetRef); got != 1 {
+		partyRef, ActionProfileAmended, before.changeSetRef); got != 1 {
 		t.Fatalf("revision 5 history link rows = %d, want 1", got)
 	}
 }

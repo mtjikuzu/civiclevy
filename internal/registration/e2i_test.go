@@ -107,43 +107,48 @@ func TestE2iPostalAddressConfirm(t *testing.T) {
 	for _, channel := range []string{"email", "phone"} {
 		t.Run(channel, func(t *testing.T) {
 			t.Parallel()
-			s := newTestServer(t)
-			base := withAddress(individualWith("000000001", "Ada", "Lovelace"), "1 Main St")
-			if channel == "phone" {
-				base["contact"] = map[string]any{"phone": "+12345678"}
-			}
-			draft := createDraft(t, s, tokenOwner, "individual", "full", base)
-			assertStatus(t, submitDraft(t, s, tokenOwner, draft.Reference, 1, ""), http.StatusOK)
-			approveRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), reviewApproveBody(t, 1), "")
-			assertStatus(t, approveRec, http.StatusOK)
-			approved := decodeApp(t, approveRec)
-			proposed := withAddress(individualWith("000000001", "Ada", "Lovelace"), "1 Main St")
-			if channel == "phone" {
-				proposed["contact"] = map[string]any{"phone": "+12345678"}
-			}
-			proposed["addresses"] = append(proposed["addresses"].([]any), map[string]any{
-				"use": "postal", "first_line": "PO Box 9", "locality": "Town",
-				"region": "NORTH", "postal_code": "12345", "country": "HOME",
-			})
-			amendment := createAmendment(t, s, proposed)
-			rec := s.request(t, tokenOwner, http.MethodPost, submitPath(amendment.Reference),
-				mustJSON(t, map[string]any{"revision": 1, "one_time_code": DefaultOneTimeCode}), "")
-			assertStatus(t, rec, http.StatusOK)
-			completed := decodeApp(t, rec)
-			if completed.State != StateCompleted || completed.TierRouting == nil ||
-				completed.TierRouting.Tier != countrypack.ChangeTierLow {
-				t.Fatalf("postal address state/route = %q/%+v", completed.State, completed.TierRouting)
-			}
-			if got := scalarInt(t, s.store,
-				`SELECT count(*) FROM contact_alert WHERE application = $1 AND state = 'dispatched'`,
-				amendment.Reference); got != 1 {
-				t.Fatalf("postal address confirmations = %d, want 1", got)
-			}
-			if got := scalarInt(t, s.store,
-				`SELECT count(*) FROM party_profile_version WHERE party = $1`, approved.Party); got != 2 {
-				t.Fatalf("postal address profile versions = %d, want 2", got)
-			}
+			e2iAssertPostalAddressConfirm(t, channel)
 		})
+	}
+}
+
+func e2iAssertPostalAddressConfirm(t *testing.T, channel string) {
+	t.Helper()
+	s := newTestServer(t)
+	base := withAddress(individualWith("000000001", "Ada", "Lovelace"), "1 Main St")
+	if channel == "phone" {
+		base["contact"] = map[string]any{"phone": "+12345678"}
+	}
+	draft := createDraft(t, s, tokenOwner, "individual", "full", base)
+	assertStatus(t, submitDraft(t, s, tokenOwner, draft.Reference, 1, ""), http.StatusOK)
+	approveRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), reviewApproveBody(t, 1), "")
+	assertStatus(t, approveRec, http.StatusOK)
+	approved := decodeApp(t, approveRec)
+	proposed := withAddress(individualWith("000000001", "Ada", "Lovelace"), "1 Main St")
+	if channel == "phone" {
+		proposed["contact"] = map[string]any{"phone": "+12345678"}
+	}
+	proposed["addresses"] = append(proposed["addresses"].([]any), map[string]any{
+		"use": "postal", "first_line": "PO Box 9", "locality": "Town",
+		"region": "NORTH", "postal_code": "12345", "country": "HOME",
+	})
+	amendment := createAmendment(t, s, proposed)
+	rec := s.request(t, tokenOwner, http.MethodPost, submitPath(amendment.Reference),
+		mustJSON(t, map[string]any{"revision": 1, "one_time_code": DefaultOneTimeCode}), "")
+	assertStatus(t, rec, http.StatusOK)
+	completed := decodeApp(t, rec)
+	if completed.State != StateCompleted || completed.TierRouting == nil ||
+		completed.TierRouting.Tier != countrypack.ChangeTierLow {
+		t.Fatalf("postal address state/route = %q/%+v", completed.State, completed.TierRouting)
+	}
+	if got := scalarInt(t, s.store,
+		`SELECT count(*) FROM contact_alert WHERE application = $1 AND state = 'dispatched'`,
+		amendment.Reference); got != 1 {
+		t.Fatalf("postal address confirmations = %d, want 1", got)
+	}
+	if got := scalarInt(t, s.store,
+		`SELECT count(*) FROM party_profile_version WHERE party = $1`, approved.Party); got != 2 {
+		t.Fatalf("postal address profile versions = %d, want 2", got)
 	}
 }
 
