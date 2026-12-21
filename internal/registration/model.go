@@ -902,7 +902,7 @@ func changedProfileFields(oldProfile, newProfile party.Profile) []string {
 }
 
 func profileFieldMap(profile party.Profile) map[string]json.RawMessage {
-	data, _ := json.Marshal(profile)
+	data, _ := profile.StoredJSON()
 	fields := make(map[string]json.RawMessage)
 	_ = json.Unmarshal(data, &fields)
 	return fields

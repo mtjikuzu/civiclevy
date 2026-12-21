@@ -17,6 +17,8 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/store"
+	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 )
 
 // waitForStatus polls url until it responds with wantStatus, returning the
@@ -437,4 +439,24 @@ func TestStartCleanRunReturnsZero(t *testing.T) {
 	if code := <-codec; code != 0 {
 		t.Fatalf("start = %d, want 0", code)
 	}
+}
+
+// Finish schema setup before starting the HTTP readiness deadline.
+func migratedDatabaseURL(t *testing.T, seed string) string {
+	t.Helper()
+	url := storetest.URL(t)
+	st, err := store.New(t.Context(), url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err = st.Init(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if seed != "" {
+		if _, err := st.Exec(t.Context(), seed); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return url
 }

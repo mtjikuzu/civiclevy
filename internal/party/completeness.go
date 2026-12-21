@@ -58,6 +58,9 @@ func requirements(kind, purpose string, p Profile, pack *countrypack.Pack) (Open
 	}
 	values := profileRequirements(p)
 	for _, field := range fields {
+		if len(p.OwnershipCipher) > 0 && (field == "/profile/trustee" || field == "/profile/beneficiary") {
+			continue
+		}
 		item := values[field]
 		r.require(field, item.detail, missingText(item.value))
 	}

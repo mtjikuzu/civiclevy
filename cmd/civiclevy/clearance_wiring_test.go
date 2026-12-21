@@ -124,7 +124,7 @@ func TestStartDailySchedulerRunsAdditionalDailyJobsOnCatchUp(t *testing.T) {
 
 func TestRunWithDatabaseWiresTaskNoticeRoute(t *testing.T) {
 	t.Parallel()
-	dbURL := storetest.URL(t)
+	dbURL := migratedDatabaseURL(t, "")
 	l := listenLocal(t)
 	getenv := func(key string) string {
 		switch key {

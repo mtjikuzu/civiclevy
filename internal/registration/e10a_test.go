@@ -12,6 +12,7 @@ func e10aMissionProfile() map[string]any {
 	profile := validOrganisation()
 	profile["subtype"] = "mission"
 	profile["legal_form"] = "mission"
+	delete(profile, "ownership")
 	profile["accreditation_number"] = "FA-2026-0042"
 	profile["accreditation_valid_from"] = "2026-05-01"
 	profile["accreditation_valid_until"] = "2026-08-01"

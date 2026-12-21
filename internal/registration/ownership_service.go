@@ -72,11 +72,11 @@ func (s *Service) SubmitOwnershipDeclaration(ctx context.Context, actor auth.Pri
 
 func (s *Service) submitOwnershipCore(ctx context.Context, tx pgx.Tx, actor auth.Principal,
 	requestID, tin string, req OwnershipRequest, now time.Time) (OwnershipDeclaration, error) {
-	if issue := validateOwnershipForSubmit(req); issue != nil {
-		return OwnershipDeclaration{}, issue
-	}
 	subject, err := s.authorizeOwnershipActor(ctx, tx, actor, tin)
 	if err != nil {
+		return OwnershipDeclaration{}, err
+	}
+	if err := s.checkDeclarationForm(ctx, tx, subject, req, now); err != nil {
 		return OwnershipDeclaration{}, err
 	}
 	payload, err := s.sealOwnershipPayload(req.Declarations)
@@ -96,9 +96,26 @@ func (s *Service) submitOwnershipCore(ctx context.Context, tx pgx.Tx, actor auth
 	return decl, nil
 }
 
-func validateOwnershipForSubmit(req OwnershipRequest) error {
-	if issues := validateOwnershipRequest(req); len(issues) > 0 {
-		return refuse(refusalTargetOwnership, "", validationError(issueList(issues)))
+func (s *Service) checkDeclarationForm(ctx context.Context, tx pgx.Tx, subject ownershipSubject, req OwnershipRequest, now time.Time) error {
+	info := subject.partyInfo
+	profile, found, err := loadPartyProfile(ctx, tx, info.Reference, info.Revision)
+	if err != nil {
+		return err
+	}
+	if !found || profile.LegalForm == nil {
+		return refuse(info.Reference, info.Office, domain.ErrInvalid)
+	}
+	var issues issueList
+	validateOwnershipHeader(req, &issues)
+	if (req.EntityKind == ownershipEntityKindTrust) != (*profile.LegalForm == ownershipEntityKindTrust) {
+		issues.add("/entity_kind", "not_allowed", "entity kind must match the registered legal form")
+	}
+	for _, issue := range checkApplicationPeople(req.Declarations, s.pack.OwnershipByForm[*profile.LegalForm], now.Format(time.DateOnly)) {
+		issue.Pointer = declarationsPointer + strings.TrimPrefix(issue.Pointer, ownershipPath)
+		issues = append(issues, issue)
+	}
+	if len(issues) > 0 {
+		return refuse(info.Reference, info.Office, validationError(issues))
 	}
 	return nil
 }
@@ -218,6 +235,13 @@ func (s *Service) approveOwnershipCore(ctx context.Context, tx pgx.Tx, actor aut
 	if err != nil {
 		return OwnershipVersion{}, err
 	}
+	if err := s.checkDeclarationForm(ctx, tx, subject, OwnershipRequest{EntityKind: row.Decl.EntityKind, Declarations: parties}, now); err != nil {
+		return OwnershipVersion{}, err
+	}
+	return s.commitOwnership(ctx, tx, subject, row, parties, now, requestID, actor)
+}
+
+func (s *Service) commitOwnership(ctx context.Context, tx pgx.Tx, subject ownershipSubject, row ownershipDeclarationRow, parties []OwnershipParty, now time.Time, requestID string, actor auth.Principal) (OwnershipVersion, error) {
 	next, err := currentOwnershipVersion(ctx, tx, subject.taxpayer.Reference)
 	if err != nil {
 		return OwnershipVersion{}, err
