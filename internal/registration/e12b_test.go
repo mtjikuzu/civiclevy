@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-const e12bLEI = "5493001KJTIIGC8Y1R35"
+const e12bLEI = "TEST00SYNTHETICAAA22"
 
 func e12bOrgProfile(number, name string) map[string]any {
 	profile := validOrganisation()
@@ -180,10 +180,10 @@ func e12bNormalizedLEISubtest(t *testing.T) {
 	if got := scalarString(t, s.store, `SELECT status FROM taxpayer WHERE reference = $1`, approved.TaxpayerRef); got != TaxpayerStatusDormant {
 		t.Fatalf("holder status = %q, want dormant", got)
 	}
-	if _, err := s.store.Exec(t.Context(), `UPDATE party_profile_version SET profile = jsonb_set(profile, '{lei}', to_jsonb('5493001kjt-iigc 8y1r35'::text)) WHERE party = $1 AND revision = 1`, approved.Party); err != nil {
+	if _, err := s.store.Exec(t.Context(), `UPDATE party_profile_version SET profile = jsonb_set(profile, '{lei}', to_jsonb('test00synt-hetic aaa22'::text)) WHERE party = $1 AND revision = 1`, approved.Party); err != nil {
 		t.Fatalf("set formatted lei: %v", err)
 	}
-	if got := scalarString(t, s.store, `SELECT profile->>'lei' FROM party_profile_version WHERE party = $1 AND revision = 1`, approved.Party); got != "5493001kjt-iigc 8y1r35" {
+	if got := scalarString(t, s.store, `SELECT profile->>'lei' FROM party_profile_version WHERE party = $1 AND revision = 1`, approved.Party); got != "test00synt-hetic aaa22" {
 		t.Fatalf("holder stored lei = %q", got)
 	}
 
@@ -193,7 +193,7 @@ func e12bNormalizedLEISubtest(t *testing.T) {
 	applicantProfile["trading_name"] = "Other Trade Co"
 	applicantProfile["incorporation_date"] = "2020-06-01"
 	applicantProfile["bank_reference"] = "BANKNEW22334"
-	applicantProfile["lei"] = "5493001KJT- IIGC8Y1R35"
+	applicantProfile["lei"] = "TEST00SYNT- HETICAAA22"
 	draft := createDraft(t, s, tokenOwner, "organisation", "full", applicantProfile)
 	rec := submitDraft(t, s, tokenOwner, draft.Reference, 1, "")
 	assertStatus(t, rec, http.StatusOK)

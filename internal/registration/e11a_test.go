@@ -15,7 +15,7 @@ func e11aProfile() map[string]any {
 func TestE11aLeiCheckDigitChangeFailsAndOriginalRemains(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
-	const validLEI = "5493001KJTIIGC8Y1R35"
+	const validLEI = "TEST00SYNTHETICAAA22"
 	profile := e11aProfile()
 	profile["lei"] = validLEI
 	approved := e7bApproveOrganisation(t, s, profile)
@@ -25,10 +25,10 @@ func TestE11aLeiCheckDigitChangeFailsAndOriginalRemains(t *testing.T) {
 	}
 	amendment := withAddress(validOrganisation(), "2 Exchange Road")
 	amendment["crs_classification"] = "active_nfe"
-	amendment["lei"] = "5493001KJTIIGC8Y1R36"
+	amendment["lei"] = "TEST00SYNTHETICAAA23"
 	amendment["relationships"] = []any{map[string]any{
 		"kind": "parent", "country": "AWAY", "tin": "FOREIGN123456789",
-		"lei": "5493001KJTIIGC8Y1R36", "effective_start": "2026-01-01",
+		"lei": "TEST00SYNTHETICAAA23", "effective_start": "2026-01-01",
 	}}
 	rec := s.request(t, tokenOwner, http.MethodPost, "/api/v1/parties/drafts",
 		createBody(t, "organisation", PurposeProfileAmendment, amendment), "")
@@ -51,9 +51,9 @@ func TestE11aCRSExtractExportsActiveResidencyPairs(t *testing.T) {
 	s := newTestServer(t)
 	profile := e11aProfile()
 	profile["tax_residencies"] = []any{
-		map[string]any{"country": "AWAY", "tin": "AWAY-TIN-0001", "effective_start": "2026-01-01"},
-		map[string]any{"country": "FAR", "tin": "FAR-TIN-0002", "effective_start": "2026-01-01"},
-		map[string]any{"country": "AWAY", "tin": "AWAY-TIN-0003", "effective_start": "2026-01-01", "effective_end": "2026-06-01"},
+		map[string]any{"country": "NA", "tin": "AWAY-TIN-0001", "effective_start": "2026-01-01"},
+		map[string]any{"country": "ZA", "tin": "FAR-TIN-0002", "effective_start": "2026-01-01"},
+		map[string]any{"country": "NA", "tin": "AWAY-TIN-0003", "effective_start": "2026-01-01", "effective_end": "2026-06-01"},
 	}
 	approved := e7bApproveOrganisation(t, s, profile)
 	if approved.Taxpayer == nil {
@@ -73,15 +73,15 @@ func TestE11aCRSExtractExportsActiveResidencyPairs(t *testing.T) {
 	for _, pair := range extract.Residencies {
 		got[pair.Country] = pair.ForeignTIN
 	}
-	if got["AWAY"] != "AWAYTIN0001" || got["FAR"] != "FARTIN0002" || len(got) != 2 {
-		t.Fatalf("pairs = %v, want AWAY/FAR active pairs only", got)
+	if got["NA"] != "AWAYTIN0001" || got["ZA"] != "FARTIN0002" || len(got) != 2 {
+		t.Fatalf("pairs = %v, want NA/ZA active pairs only", got)
 	}
 	if extract.Fields[ExtractFieldCRSClass] != "active_nfe" {
 		t.Fatalf("crs classification = %v", extract.Fields)
 	}
 	if got := scalarInt(t, s.store,
 		`SELECT count(*) FROM party_profile_version WHERE party = $1 AND profile->'tax_residencies' = $2::jsonb`,
-		approved.Party, `[{"country":"AWAY","tin":"AWAYTIN0001","effective_start":"2026-01-01"},{"country":"FAR","tin":"FARTIN0002","effective_start":"2026-01-01"},{"country":"AWAY","tin":"AWAYTIN0003","effective_start":"2026-01-01","effective_end":"2026-06-01"}]`); got != 1 {
+		approved.Party, `[{"country":"NA","tin":"AWAYTIN0001","effective_start":"2026-01-01"},{"country":"ZA","tin":"FARTIN0002","effective_start":"2026-01-01"},{"country":"NA","tin":"AWAYTIN0003","effective_start":"2026-01-01","effective_end":"2026-06-01"}]`); got != 1 {
 		t.Fatalf("stored residencies rows = %d, want 1", got)
 	}
 }

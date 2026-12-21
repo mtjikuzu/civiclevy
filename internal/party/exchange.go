@@ -2,13 +2,14 @@ package party
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 )
 
 // validateTaxResidencies checks each dated residency country, TIN and interval.
-// A residency is valid only for a supported pack jurisdiction other than the
+// A residency is valid only for an ISO alpha-2 country other than the
 // home country, with a normalised TIN and an inclusive start before its
 // exclusive end when one is given.
 func validateTaxResidencies(p *Profile, pack *countrypack.Pack, out *issueList) {
@@ -36,12 +37,14 @@ func validateResidencyCountry(r *TaxResidency, pointer string, pack *countrypack
 		out.add(pointer, "missing", "residency country is required")
 		return
 	}
-	if !hasJurisdiction(pack, r.Country) {
-		out.add(pointer, "unknown_code", "must be a supported country code")
-		return
+	for _, j := range pack.Jurisdictions {
+		if j.Code == countryHome && (r.Country == countryHome || r.Country == j.CountryCode) {
+			out.add(pointer, "not_allowed", "foreign residency must not be the home country")
+			return
+		}
 	}
-	if r.Country == countryHome {
-		out.add(pointer, "not_allowed", "foreign residency must not be the home country")
+	if !slices.Contains(pack.ResidencyCountries, r.Country) {
+		out.add(pointer, "unknown_code", "must be an ISO 3166-1 alpha-2 country code")
 	}
 }
 

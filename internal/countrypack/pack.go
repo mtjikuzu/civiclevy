@@ -82,6 +82,7 @@ type Pack struct {
 
 	Grants []Grant `json:"grants"`
 
+	ResidencyCountries []string `json:"residencyCountries"`
 	CRSClassifications []string `json:"crsClassifications,omitempty"`
 
 	Mandates Mandates `json:"mandates"`

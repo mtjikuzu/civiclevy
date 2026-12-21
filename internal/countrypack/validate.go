@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/text/language"
 )
 
 const (
@@ -273,7 +275,29 @@ func (p *Pack) checkCrossReferences() error {
 	if err := p.checkPublicLookupBasis(); err != nil {
 		return err
 	}
+	if err := p.checkResidencyCountries(); err != nil {
+		return err
+	}
 	return p.checkCRSClassifications()
+}
+
+func (p *Pack) checkResidencyCountries() error {
+	const field = "residencyCountries"
+	if len(p.ResidencyCountries) == 0 {
+		return invalid(field, reasonMissingCode)
+	}
+	seen := map[string]bool{}
+	for _, code := range p.ResidencyCountries {
+		region, err := language.ParseRegion(code)
+		if err != nil || len(code) != 2 || region.String() != code || !region.IsCountry() || region.IsPrivateUse() || region.M49() == 0 {
+			return invalid(field, "invalid ISO alpha-2 code")
+		}
+		if seen[code] {
+			return invalid(field, reasonDuplicateCode)
+		}
+		seen[code] = true
+	}
+	return nil
 }
 
 func (p *Pack) checkCRSClassifications() error {
@@ -281,6 +305,11 @@ func (p *Pack) checkCRSClassifications() error {
 	for _, code := range p.CRSClassifications {
 		if code == "" {
 			return invalid("crsClassifications", reasonMissingCode)
+		}
+		switch code {
+		case "financial_institution", "active_nfe", "passive_nfe":
+		default:
+			return invalid("crsClassifications", "unknown classification")
 		}
 		if seen[code] {
 			return invalid("crsClassifications", reasonDuplicateCode)

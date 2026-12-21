@@ -16,6 +16,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/external"
 	"github.com/mtjikuzu/civiclevy/internal/protected"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
@@ -65,6 +66,7 @@ type CompletenessResult struct {
 }
 
 type createRequest struct {
+	RefreshGLEIF       bool                    `json:"refresh_gleif"`
 	Kind               *string                 `json:"kind"`
 	Purpose            *string                 `json:"purpose"`
 	SubjectParty       *string                 `json:"subject_party"`
@@ -78,13 +80,15 @@ type createRequest struct {
 }
 
 type reviseRequest struct {
-	Revision   *int                     `json:"revision"`
-	Profile    *profileInput            `json:"profile"`
-	Selections *[]countrypack.TaxChoice `json:"selections"`
+	RefreshGLEIF bool                     `json:"refresh_gleif"`
+	Revision     *int                     `json:"revision"`
+	Profile      *profileInput            `json:"profile"`
+	Selections   *[]countrypack.TaxChoice `json:"selections"`
 }
 
 // Service orchestrates party draft use cases inside store transactions.
 type Service struct {
+	directory    external.LocalGLEIF
 	ownershipKey protected.Key
 	store        *store.Store
 	pack         *countrypack.Pack
@@ -95,6 +99,22 @@ type Service struct {
 // NewService builds a party service.
 func NewService(st *store.Store, pack *countrypack.Pack, writer *audit.Writer, c clock.Clock) *Service {
 	return &Service{ownershipKey: protected.ProfileKey(nil), store: st, pack: pack, audit: writer, clock: c}
+}
+
+// SetDirectory configures the optional local directory before serving requests.
+func (s *Service) SetDirectory(directory external.LocalGLEIF) {
+	s.directory = directory
+}
+
+func (s *Service) refreshEntity(ctx context.Context, tx pgx.Tx, d Draft, requested bool) error {
+	if !requested || d.Profile.LEI == nil {
+		return nil
+	}
+	metadata, ok := s.directory.Lookup(*d.Profile.LEI)
+	if !ok {
+		return nil
+	}
+	return insertEntitySnapshot(ctx, tx, d, metadata)
 }
 
 func choiceValue(value *string, pointer string, allowed []string, out *issueList) string {
@@ -335,7 +355,10 @@ func (s *Service) createDraft(ctx context.Context, actor auth.Principal, request
 			return s.recordActionFailed(ctx, tx, actor, refusalOffice(actor), requestID,
 				targetKindNewDraft, refusalReason(outcomeErr))
 		}
-		return s.saveDraft(ctx, tx, actor, requestID, &draft)
+		if err := s.saveDraft(ctx, tx, actor, requestID, &draft); err != nil {
+			return err
+		}
+		return s.refreshEntity(ctx, tx, draft, req.RefreshGLEIF)
 	})
 	if err != nil {
 		return Draft{}, err
@@ -740,7 +763,7 @@ func (s *Service) Revise(ctx context.Context, actor auth.Principal, requestID, r
 		var reviseErr error
 		updated, reviseErr = s.reviseLoaded(ctx, tx, actor, revisionWrite{requestID: requestID, draft: d, today: today, now: now}, req)
 		if reviseErr == nil {
-			return nil
+			return s.refreshEntity(ctx, tx, updated, req.RefreshGLEIF)
 		}
 		if !isRefusal(reviseErr) {
 			return reviseErr

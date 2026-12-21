@@ -10,7 +10,7 @@ func e7bRelationshipFixture() Relationship {
 		Kind:           "parent",
 		Country:        "AWAY",
 		TIN:            "FOREIGN123456789",
-		LEI:            "5493001KJTIIGC8Y1R35",
+		LEI:            "TEST00SYNTHETICAAA22",
 		EffectiveStart: "2026-01-01",
 	}
 }
@@ -36,7 +36,7 @@ func TestE7bRelationshipValidationTable(t *testing.T) {
 			p.Relationships[0].TIN = "foreign 123-456 789"
 		}},
 		{name: "normalises lei", mutate: func(p *Profile) {
-			p.Relationships[0].LEI = "5493001kjt-iigc8y1r35"
+			p.Relationships[0].LEI = "test00synt-heticaaa22"
 		}},
 		{name: "empty lei allowed", mutate: func(p *Profile) {
 			p.Relationships[0].LEI = ""
@@ -116,7 +116,7 @@ func TestE7bRelationshipValidationNormalisesValues(t *testing.T) {
 		Kind:           "  vat_group ",
 		Country:        " HOME ",
 		TIN:            "00000001 1",
-		LEI:            "5493001kjt-iigc8y1r35",
+		LEI:            "test00synt-heticaaa22",
 		EffectiveStart: "2026-01-01",
 	}}}
 	issues := issueList{}
@@ -125,7 +125,7 @@ func TestE7bRelationshipValidationNormalisesValues(t *testing.T) {
 		t.Fatalf("issues = %+v, want none", issues)
 	}
 	rel := profile.Relationships[0]
-	if rel.Kind != "vat_group" || rel.Country != "HOME" || rel.TIN != "000000011" || rel.LEI != "5493001KJTIIGC8Y1R35" {
+	if rel.Kind != "vat_group" || rel.Country != "HOME" || rel.TIN != "000000011" || rel.LEI != "TEST00SYNTHETICAAA22" {
 		t.Fatalf("normalised relationship = %+v", rel)
 	}
 }

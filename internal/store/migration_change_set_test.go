@@ -71,7 +71,9 @@ func assertSchemaVersion(t *testing.T, st *store.Store, want int64) {
 
 func assertCurrentMigrationSchema(t *testing.T, st *store.Store) {
 	t.Helper()
-	assertSchemaVersion(t, st, 83)
+	assertSchemaVersion(t, st, expectedSchemaVersion(t))
+	assertSchemaCondition(t, st, `SELECT to_regclass('entity_metadata_snapshot') IS NOT NULL`,
+		"entity metadata table missing after applying migration 84")
 	assertSchemaCondition(t, st, `SELECT count(*) = 2 FROM information_schema.columns
 		WHERE table_schema = 'public' AND table_name = 'legal_referral'
 		AND column_name IN ('attachment_digests', 'withdrawal_reason')`,
