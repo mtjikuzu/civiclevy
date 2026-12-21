@@ -246,6 +246,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/taxpayer-status-requests/{request}/reject` | `post_api_v1_taxpayer_status_requests_request_reject` |
 | POST | `/api/v1/parent-status-requests/{request}/approve` | `post_api_v1_parent_status_requests_request_approve` |
 | POST | `/api/v1/parent-status-requests/{request}/reject` | `post_api_v1_parent_status_requests_request_reject` |
+| POST | `/api/v1/taxpayers/{tin}/successions` | `post_api_v1_taxpayers_tin_successions` |
+| POST | `/api/v1/taxpayers/{tin}/successions/{reference}/approve` | `post_api_v1_taxpayers_tin_successions_reference_approve` |
 | POST | `/api/v1/taxpayers/{tin}/customs-codes` | `post_api_v1_taxpayers_tin_customs_codes` |
 | POST | `/api/v1/taxpayers/{tin}/representative-agents` | `post_api_v1_taxpayers_tin_representative_agents` |
 | POST | `/api/v1/taxpayers/{tin}/ownership-declarations` | `post_api_v1_taxpayers_tin_ownership_declarations` |

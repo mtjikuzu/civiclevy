@@ -1,6 +1,10 @@
 package party
 
-import "github.com/mtjikuzu/civiclevy/internal/countrypack"
+import (
+	"slices"
+
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+)
 
 // PurposeProfileAmendment identifies an application that proposes changing an
 // approved party profile. It uses the registration workflow without replacing
@@ -87,4 +91,23 @@ func (s *Service) amendmentIssues(base, proposed Profile) []FieldIssue {
 		return []FieldIssue{{Pointer: pointerSubtype, Reason: "prohibited_legal_form_transition", Detail: decision.Rule + " requires closure and fresh registration"}}
 	}
 	return ValidateAmendmentProfile(base, proposed)
+}
+
+// TakeoverFields lists the identity fields frozen by succession approval.
+func TakeoverFields() []string {
+	return []string{"registered_name", "company_number", "legal_form"}
+}
+
+func validateTakeover(ref string, base, proposed Profile) error {
+	issues := issueList{}
+	locked := TakeoverFields()
+	for _, field := range changedProfileFields(base, proposed) {
+		if slices.Contains(locked, field) {
+			issues.add("/profile/"+field, "identity_locked", "identity locked by succession "+ref)
+		}
+	}
+	if len(issues) > 0 {
+		return &ValidationError{Issues: issueSlice(issues)}
+	}
+	return nil
 }

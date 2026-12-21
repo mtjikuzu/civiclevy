@@ -1,0 +1,71 @@
+package registration
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+)
+
+// Lock both registrations in a stable order, including for reciprocal proposals.
+func lockSuccessionParties(ctx context.Context, tx pgx.Tx, old, buyer string) error {
+	var active int
+	err := tx.QueryRow(ctx, `SELECT count(*) FROM (
+     SELECT reference FROM taxpayer WHERE reference IN ($1,$2) AND status='active'
+     ORDER BY reference FOR UPDATE
+ ) locked`, old, buyer).Scan(&active)
+	if err != nil {
+		return err
+	}
+	if active != 2 {
+		return ErrStateConflict
+	}
+	return nil
+}
+
+func insertSuccession(ctx context.Context, tx pgx.Tx, r succession, old, pack string, now time.Time) error {
+	tag, err := tx.Exec(ctx, `INSERT INTO business_succession
+ (reference,predecessor,successor,predecessor_tin,predecessor_name,type_reference,kind,transaction_date,value,supporting_reference,pack_version,maker,recorded_at)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT (predecessor) DO NOTHING`,
+		r.Reference, old, r.successor, r.PredecessorTIN, r.PredecessorName, r.TypeReference, r.Kind, r.TransactionDate, r.Value, r.SupportingReference, pack, r.maker, now)
+	if err == nil && tag.RowsAffected() != 1 {
+		return ErrStateConflict
+	}
+	return err
+}
+
+func loadSuccession(ctx context.Context, tx pgx.Tx, old, reference string) (succession, error) {
+	var r succession
+	err := tx.QueryRow(ctx, `SELECT s.reference,s.predecessor_tin,s.predecessor_name,s.successor,t.tin,s.type_reference,
+ s.kind,to_char(s.transaction_date,'YYYY-MM-DD'),s.value::text,s.supporting_reference,s.maker,s.revision
+ FROM business_succession s JOIN taxpayer t ON t.reference=s.successor
+ WHERE s.predecessor=$1 AND s.reference=$2 FOR UPDATE OF s`, old, reference).Scan(
+		&r.Reference, &r.PredecessorTIN, &r.PredecessorName, &r.successor, &r.SuccessorTIN, &r.TypeReference, &r.Kind, &r.TransactionDate, &r.Value, &r.SupportingReference, &r.maker, &r.Revision)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return succession{}, domain.ErrNotFound
+	}
+	return r, err
+}
+
+func approveSuccession(ctx context.Context, tx pgx.Tx, r succession, old parentActionContext, checker domain.PrincipalID, status string, now time.Time) error {
+	tag, err := tx.Exec(ctx, `UPDATE business_succession SET revision=revision+1,decided_by=$3,approved_at=$4
+ WHERE reference=$1 AND revision=$2 AND decided_by IS NULL`, r.Reference, r.Revision, checker, now)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return ErrStateConflict
+	}
+	tag, err = tx.Exec(ctx, `UPDATE taxpayer SET taken_over_by=$3,status=$4,revision=revision+1
+ WHERE reference=$1 AND revision=$2 AND status='active' AND taken_over_by IS NULL`, old.taxpayer.Reference, old.revision, r.Reference, status)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return ErrStateConflict
+	}
+	return nil
+}

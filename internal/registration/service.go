@@ -1365,6 +1365,9 @@ func (s *Service) validateAmendmentIdentity(ctx context.Context, tx pgx.Tx, app 
 	if !found {
 		return fmt.Errorf("party profile missing for %s revision %d", app.Party, app.PriorPartyRevision)
 	}
+	if err := party.CheckTakeover(ctx, tx, app.Party, base, proposed); err != nil {
+		return refuse(app.Reference, app.Office, err)
+	}
 	if issues := party.ValidateAmendmentProfile(base, proposed); len(issues) > 0 {
 		return refuse(app.Reference, app.Office, &party.ValidationError{Issues: issues})
 	}
