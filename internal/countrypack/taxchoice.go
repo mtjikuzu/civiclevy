@@ -57,6 +57,8 @@ const (
 	ReasonRequestedStartCompletion = "on_completion"
 )
 
+const isoDateLayout = "2006-01-02"
+
 // Guard names for the customs requirements declared by the pack.
 const (
 	GuardEconomicActivity = ReasonEconomicActivity
@@ -372,11 +374,11 @@ func (p *Pack) taxStartReasons(start string, facts TaxChoiceFacts) []string {
 		}
 		return nil
 	}
-	requested, err := time.Parse("2006-01-02", start)
-	if err != nil || requested.Format("2006-01-02") != start {
+	requested, err := time.Parse(isoDateLayout, start)
+	if err != nil || requested.Format(isoDateLayout) != start {
 		return []string{ReasonInvalidStartDate}
 	}
-	today, err := time.Parse("2006-01-02", facts.Today)
+	today, err := time.Parse(isoDateLayout, facts.Today)
 	if err != nil {
 		return []string{ReasonInvalidStartDate}
 	}
