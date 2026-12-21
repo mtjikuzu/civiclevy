@@ -13,10 +13,10 @@ import (
 func e7dApproveCompany(t *testing.T, s *testServer, number, name string, relationships []any) Application {
 	t.Helper()
 	acceptNewCompany(t, s, number, name, "2020-01-01")
-	profile := withAddress(validOrganisation(), number+" Dossier Road")
-	profile["company_number"] = number
-	profile["registered_name"] = name
-	profile["relationships"] = relationships
+	profile := withAddress(e12bOrgProfile(number, name), "1 Main St")
+	if relationships != nil {
+		profile["relationships"] = relationships
+	}
 	return e7bApproveOrganisation(t, s, profile)
 }
 
