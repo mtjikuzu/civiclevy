@@ -61,6 +61,11 @@ info:
     decoding adds 400 for malformed/unknown JSON fields and 413 for bodies over
     1 MiB. Panics become a safe 500 problem.
 
+    ## Public issuer resource
+    Outside the authenticated business API, GET `/credentials/status` returns
+    the signed Bitstring Status List 1.0 as `application/vc+jwt` with no-store
+    caching. It takes no identifier and returns 503 if status is unavailable.
+
     ## Excluded endpoints
     `/healthz` and `/readyz` are public operational probes, not business
     operations, and are intentionally excluded from this document. Catch-all

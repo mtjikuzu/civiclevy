@@ -331,6 +331,9 @@
     "digitalVatDeadlineHours": 48
   },
   "credential": {
+    "statusListURL": "https://registry.example/credentials/status",
+    "noticeTypes": ["VerifiableCredential", "DeregistrationNotice"],
+    "noticeSerialPrefix": "CLNOTICE",
     "issuer": "did:example:republic-of-example-registry",
     "contexts": [
       "https://www.w3.org/ns/credentials/v2"

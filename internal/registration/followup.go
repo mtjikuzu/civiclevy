@@ -34,7 +34,7 @@ func (s *Service) queueApprovedFollowUps(ctx context.Context, tx pgx.Tx, in amen
 		NewSector:       stringValue(app.Profile.PrimarySector),
 	})
 	for _, req := range followUpRequests(decision, app.Reference, target.Reference, taxpayer.Reference, now) {
-		if _, err := outbound.EnqueueTx(ctx, tx, req); err != nil {
+		if err := enqueueFollowUp(ctx, tx, req); err != nil {
 			return err
 		}
 	}
@@ -72,4 +72,14 @@ func followUpRequests(decision countrypack.ProfileFollowUpDecision, amendment, p
 			amendment, partyRef, taxpayerRef, decision.CertificateFields, now))
 	}
 	return requests
+}
+
+func enqueueFollowUp(ctx context.Context, tx pgx.Tx, req outbound.Request) error {
+	if _, err := outbound.EnqueueTx(ctx, tx, req); err != nil {
+		return err
+	}
+	if req.Kind == outbound.KindCertificateReplacement && req.Taxpayer != "" {
+		return outbox.AppendProfileReplacement(ctx, tx, req.Key, req.Taxpayer, req.CreatedAt)
+	}
+	return nil
 }
