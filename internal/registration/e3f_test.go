@@ -318,53 +318,57 @@ func TestE3fThreeIndependentGatesRequiredBeforeFinalDecision(t *testing.T) {
 
 func TestE3fFinalDecisionRejectsMissingOrFailedGate(t *testing.T) {
 	t.Parallel()
-	t.Run("missing gate", func(t *testing.T) {
-		t.Parallel()
-		fx, vat, caseRef := e3fOpenPendingCase(t, "000000905", "Rami", "River")
-		s := fx.s
-		for _, kind := range []string{SuspensionCheckOpenCases, SuspensionCheckUnpostedReturns} {
-			if _, err := s.svc.RecordSuspensionGate(t.Context(), e3bFinalChecker, "req-e3f-missing",
-				caseRef, kind, SuspensionGateDecisionRequest{Outcome: e3bStringPtr(SuspensionCheckPassed)}); err != nil {
-				t.Fatalf("record gate %s: %v", kind, err)
-			}
+	t.Run("missing gate", runE3fFinalDecisionMissingGate)
+	t.Run("failed gate", runE3fFinalDecisionFailedGate)
+}
+
+func runE3fFinalDecisionMissingGate(t *testing.T) {
+	t.Parallel()
+	fx, vat, caseRef := e3fOpenPendingCase(t, "000000905", "Rami", "River")
+	s := fx.s
+	for _, kind := range []string{SuspensionCheckOpenCases, SuspensionCheckUnpostedReturns} {
+		if _, err := s.svc.RecordSuspensionGate(t.Context(), e3bFinalChecker, "req-e3f-missing",
+			caseRef, kind, SuspensionGateDecisionRequest{Outcome: e3bStringPtr(SuspensionCheckPassed)}); err != nil {
+			t.Fatalf("record gate %s: %v", kind, err)
 		}
-		rec := s.request(t, tokenCheckerFields, http.MethodPost,
-			"/api/v1/suspension-cases/"+caseRef+"/approve", e3fReasonBody(t, "missing balances"), "")
-		assertStatus(t, rec, http.StatusConflict)
-		if got := e3bRegistrationState(t, fx, vat.Reference); got != TypeRegistrationStateActive {
-			t.Fatalf("account with missing gate = %q, want active", got)
+	}
+	rec := s.request(t, tokenCheckerFields, http.MethodPost,
+		"/api/v1/suspension-cases/"+caseRef+"/approve", e3fReasonBody(t, "missing balances"), "")
+	assertStatus(t, rec, http.StatusConflict)
+	if got := e3bRegistrationState(t, fx, vat.Reference); got != TypeRegistrationStateActive {
+		t.Fatalf("account with missing gate = %q, want active", got)
+	}
+	if e3fCaseState(t, s, caseRef) == SuspensionCaseStateExecuted {
+		t.Fatalf("case executed despite missing gate")
+	}
+}
+
+func runE3fFinalDecisionFailedGate(t *testing.T) {
+	t.Parallel()
+	fx, vat, caseRef := e3fOpenPendingCase(t, "000000906", "Sami", "Stone")
+	s := fx.s
+	for _, gate := range []struct{ kind, outcome string }{
+		{SuspensionCheckOpenCases, SuspensionCheckPassed},
+		{SuspensionCheckUnpostedReturns, SuspensionCheckPassed},
+		{SuspensionCheckBalances, SuspensionCheckFailed},
+	} {
+		if _, err := s.svc.RecordSuspensionGate(t.Context(), e3bFinalChecker, "req-e3f-failed",
+			caseRef, gate.kind, SuspensionGateDecisionRequest{Outcome: e3bStringPtr(gate.outcome)}); err != nil {
+			t.Fatalf("record gate %s: %v", gate.kind, err)
 		}
-		if e3fCaseState(t, s, caseRef) == SuspensionCaseStateExecuted {
-			t.Fatalf("case executed despite missing gate")
-		}
-	})
-	t.Run("failed gate", func(t *testing.T) {
-		t.Parallel()
-		fx, vat, caseRef := e3fOpenPendingCase(t, "000000906", "Sami", "Stone")
-		s := fx.s
-		for _, gate := range []struct{ kind, outcome string }{
-			{SuspensionCheckOpenCases, SuspensionCheckPassed},
-			{SuspensionCheckUnpostedReturns, SuspensionCheckPassed},
-			{SuspensionCheckBalances, SuspensionCheckFailed},
-		} {
-			if _, err := s.svc.RecordSuspensionGate(t.Context(), e3bFinalChecker, "req-e3f-failed",
-				caseRef, gate.kind, SuspensionGateDecisionRequest{Outcome: e3bStringPtr(gate.outcome)}); err != nil {
-				t.Fatalf("record gate %s: %v", gate.kind, err)
-			}
-		}
-		rec := s.request(t, tokenCheckerFields, http.MethodPost,
-			"/api/v1/suspension-cases/"+caseRef+"/approve", e3fReasonBody(t, "failed gate"), "")
-		assertStatus(t, rec, http.StatusConflict)
-		if got := e3bRegistrationState(t, fx, vat.Reference); got != TypeRegistrationStateActive {
-			t.Fatalf("account with failed gate = %q, want active", got)
-		}
-		if got := e3fCaseState(t, s, caseRef); got != SuspensionCaseStateBlocked {
-			t.Fatalf("case state with failed gate = %q, want blocked", got)
-		}
-		if got := e3fSuspendedHistoryCount(t, s, vat.Reference); got != 0 {
-			t.Fatalf("suspension history rows after failed gate = %d, want 0", got)
-		}
-	})
+	}
+	rec := s.request(t, tokenCheckerFields, http.MethodPost,
+		"/api/v1/suspension-cases/"+caseRef+"/approve", e3fReasonBody(t, "failed gate"), "")
+	assertStatus(t, rec, http.StatusConflict)
+	if got := e3bRegistrationState(t, fx, vat.Reference); got != TypeRegistrationStateActive {
+		t.Fatalf("account with failed gate = %q, want active", got)
+	}
+	if got := e3fCaseState(t, s, caseRef); got != SuspensionCaseStateBlocked {
+		t.Fatalf("case state with failed gate = %q, want blocked", got)
+	}
+	if got := e3fSuspendedHistoryCount(t, s, vat.Reference); got != 0 {
+		t.Fatalf("suspension history rows after failed gate = %d, want 0", got)
+	}
 }
 
 func TestE3fDifferentAuthorisedCheckerRequiredForFinalDecision(t *testing.T) {
