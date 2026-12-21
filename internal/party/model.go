@@ -119,12 +119,13 @@ type TaxResidency struct {
 // pack jurisdiction, identifier and optional LEI without creating a local
 // taxpayer.
 type Relationship struct {
-	Kind           string `json:"kind"`
-	Country        string `json:"country"`
-	TIN            string `json:"tin"`
-	LEI            string `json:"lei,omitempty"`
-	EffectiveStart string `json:"effective_start"`
-	EffectiveEnd   string `json:"effective_end,omitempty"`
+	Kind             string `json:"kind"`
+	Country          string `json:"country"`
+	TIN              string `json:"tin"`
+	LEI              string `json:"lei,omitempty"`
+	EffectiveStart   string `json:"effective_start"`
+	EffectiveEnd     string `json:"effective_end,omitempty"`
+	OwnershipPercent string `json:"ownership_percent,omitempty"`
 }
 
 // Contact holds the primary contact channel, language and delivery

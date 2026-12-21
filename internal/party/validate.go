@@ -2,6 +2,7 @@ package party
 
 import (
 	"fmt"
+	"math/big"
 	"strings"
 	"time"
 	"unicode"
@@ -427,11 +428,31 @@ func validateRelationship(r *Relationship, index int, pack *countrypack.Pack, se
 	if r.EffectiveEnd != "" && (!validCalendarDate(r.EffectiveEnd) || r.EffectiveEnd <= r.EffectiveStart) {
 		out.add(base+"/effective_end", "invalid_date", "must be after effective_start")
 	}
+	validateRelationshipPercent(r, base+"/ownership_percent", out)
 	key := r.Kind + "|" + r.TIN + "|" + r.EffectiveStart
 	if seen[key] {
 		out.add(base, "duplicate", "relationship is listed more than once")
 	}
 	seen[key] = true
+}
+
+func validateRelationshipPercent(r *Relationship, pointer string, out *issueList) {
+	if r.OwnershipPercent == "" {
+		return
+	}
+	if r.Kind != "parent" {
+		out.add(pointer, "not_allowed", "ownership_percent is only valid on parent relationships")
+		return
+	}
+	parsed, err := domain.ParseDecimal(r.OwnershipPercent, 2)
+	if err != nil || !parsed.IsPositive() {
+		out.add(pointer, "invalid_percent", "must be a decimal greater than 0 and at most 100 with at most 2 fractional digits")
+		return
+	}
+	value, ok := new(big.Rat).SetString(parsed.String())
+	if !ok || value.Cmp(big.NewRat(100, 1)) > 0 {
+		out.add(pointer, "invalid_percent", "must be a decimal greater than 0 and at most 100 with at most 2 fractional digits")
+	}
 }
 
 func validateRelationshipTIN(r *Relationship, pointer string, out *issueList) {

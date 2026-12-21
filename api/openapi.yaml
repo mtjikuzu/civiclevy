@@ -6551,10 +6551,13 @@ components:
       properties:
         role: { type: string, enum: [shareholder, director, partner, settlor, trustee, protector, beneficiary] }
         full_name: { type: string }
+        identifier: { type: string, maxLength: 40, description: "Optional owner identifier; trimmed, at most 40 characters and must not contain tabs or line breaks." }
         ownership_percent: { type: string }
         voting_percent: { type: string }
         effective_control: { type: boolean }
         pep: { type: boolean }
+        effective_start: { type: string, format: date, description: "Inclusive effective day in YYYY-MM-DD form; when set the stake is inactive before this day." }
+        effective_end: { type: string, format: date, description: "Exclusive effective day in YYYY-MM-DD form; must be after effective_start when both are set." }
     OwnershipRequest:
       type: object
       required: [entity_kind, declarations]
