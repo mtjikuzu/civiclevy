@@ -58,7 +58,7 @@ func TestE7cOwnershipSubmitRefusalsAndErrors(t *testing.T) {
 	tin := app.Taxpayer.TIN
 	path := "/api/v1/taxpayers/" + tin + "/ownership-declarations"
 	body := mustJSON(t, map[string]any{"entity_kind": "entity", "declarations": []any{
-		map[string]any{"role": "shareholder", "full_name": "Ada", "ownership_percent": "25"}}})
+		map[string]any{"role": "shareholder", "identifier_absence_reason": "Not issued", "full_name": "Ada", "ownership_percent": "25"}}})
 	assertStatus(t, s.request(t, tokenMakerA, http.MethodPost, "/api/v1/taxpayers/000000000/ownership-declarations", body, ""), http.StatusNotFound)
 	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, path, body, ""), http.StatusForbidden)
 	assertStatus(t, s.request(t, tokenMakerB, http.MethodPost, path, body, ""), http.StatusNotFound)
@@ -83,7 +83,7 @@ func TestE7cOwnershipApproveAndExportFailurePaths(t *testing.T) {
 	tin := app.Taxpayer.TIN
 	base := "/api/v1/taxpayers/" + tin + "/ownership-declarations"
 	body := mustJSON(t, map[string]any{"entity_kind": "entity", "declarations": []any{
-		map[string]any{"role": "shareholder", "full_name": "Ada", "ownership_percent": "25"}}})
+		map[string]any{"role": "shareholder", "identifier_absence_reason": "Not issued", "full_name": "Ada", "ownership_percent": "25"}}})
 	submitted := s.request(t, tokenMakerA, http.MethodPost, base, body, "")
 	assertStatus(t, submitted, http.StatusOK)
 	var decl OwnershipDeclaration

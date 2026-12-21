@@ -143,6 +143,9 @@ type Contact struct {
 // Profile is the stored proposed party snapshot. Money fields use the exact
 // decimal type so values survive storage and JSON without floating point.
 type Profile struct {
+	ownership       []OwnershipParty `json:"-"`
+	OwnershipCipher []byte           `json:"-"`
+
 	GivenNames               *string         `json:"given_names,omitempty"`
 	FamilyName               *string         `json:"family_name,omitempty"`
 	BirthDate                *string         `json:"birth_date,omitempty"`
@@ -192,6 +195,8 @@ type Profile struct {
 // exact decimals, so an invalid amount becomes a field issue rather than a
 // malformed-body rejection.
 type profileInput struct {
+	Ownership []OwnershipParty `json:"ownership"`
+
 	GivenNames               *string        `json:"given_names"`
 	FamilyName               *string        `json:"family_name"`
 	BirthDate                *string        `json:"birth_date"`
@@ -239,6 +244,7 @@ type profileInput struct {
 
 func (in *profileInput) toProfile(pack *countrypack.Pack, out *issueList) Profile {
 	p := Profile{
+		ownership:                in.Ownership,
 		GivenNames:               in.GivenNames,
 		FamilyName:               in.FamilyName,
 		BirthDate:                in.BirthDate,
@@ -324,6 +330,9 @@ func parseMoneyInput(raw *string, pointer string, fracDigits int, out *issueList
 func validateProfile(kind, purpose string, p *Profile, pack *countrypack.Pack, now string, out *issueList) {
 	switch kind {
 	case kindIndividual:
+		if p.ownership != nil || len(p.OwnershipCipher) > 0 {
+			out.add("/profile/ownership", "not_allowed", "only organisations may declare ownership")
+		}
 		rejectOrganisationFields(p, out)
 	case kindOrganisation:
 		rejectIndividualFields(p, out)
@@ -406,7 +415,7 @@ func changedProfileFields(oldProfile, newProfile Profile) []string {
 }
 
 func profileFieldMap(p Profile) map[string]json.RawMessage {
-	data, _ := json.Marshal(p)
+	data, _ := p.StoredJSON()
 	var fields map[string]json.RawMessage
 	_ = json.Unmarshal(data, &fields)
 	return fields

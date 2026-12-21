@@ -79,7 +79,7 @@ func buildBODSExport(taxpayer TaxpayerSummary, version OwnershipVersion, parties
 			StatementID:   fmt.Sprintf("relationship-%s-%d", taxpayer.Reference, i+1),
 			StatementType: "relationship", RecordID: fmt.Sprintf("rel-%d", i+1),
 			Subject: taxpayer.Reference, InterestedParty: id, Role: party.Role,
-			OwnershipPercent: party.OwnershipPercent, VotingPercent: party.VotingPercent,
+			ProfitPercent: party.ProfitPercent, OwnershipPercent: party.OwnershipPercent, VotingPercent: party.VotingPercent,
 			EffectiveControl: party.EffectiveControl,
 			Qualified:        partyQualifies(party, version.ThresholdPercent),
 		})

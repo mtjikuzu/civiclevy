@@ -98,6 +98,23 @@
     "bankToken": { "segments": [ { "kind": "alnum", "length": 12 } ] },
     "lei": { "segments": [ { "kind": "alnum", "length": 20 } ] }
   },
+  "ownershipByForm": {
+    "company": {"roles": ["director", "senior_managing_official", "shareholder"], "requirements": [{"roles": ["shareholder", "senior_managing_official"], "minimum": 1}], "officers": ["public_officer"]},
+    "cooperative": {"roles": ["director", "senior_managing_official", "shareholder"]},
+    "private_company": {"roles": ["director", "senior_managing_official", "shareholder"], "requirements": [{"roles": ["shareholder", "senior_managing_official"], "minimum": 1}], "officers": ["public_officer"]},
+    "public_company": {"roles": ["director", "senior_managing_official", "shareholder"], "requirements": [{"roles": ["shareholder", "senior_managing_official"], "minimum": 1}], "officers": ["public_officer"]},
+    "close_corporation": {"roles": ["director", "senior_managing_official", "shareholder"]},
+    "state_enterprise": {"roles": ["director", "senior_managing_official", "shareholder"]},
+    "partnership": {"roles": ["partner"], "requirements": [{"roles": ["partner"], "minimum": 2}]},
+    "trust": {"roles": ["settlor", "trustee", "protector", "beneficiary"], "requirements": [{"roles": ["trustee"], "minimum": 1}, {"roles": ["beneficiary"], "minimum": 1}]},
+    "estate": {"roles": ["director", "senior_managing_official"]},
+    "public_body": {"roles": ["director", "senior_managing_official"]},
+    "exempt_body": {"roles": ["director", "senior_managing_official"]},
+    "mission": {"roles": ["director", "senior_managing_official"]},
+    "international_organisation": {"roles": ["director", "senior_managing_official"]},
+    "vat_group": {"roles": ["director", "senior_managing_official"]},
+    "corporate_group": {"roles": ["director", "senior_managing_official", "shareholder"]}
+  },
   "legalForms": [
     { "code": "company", "label": "Company", "iso20275": "H0PO", "issuers": [ "HOME", "AWAY" ] },
     { "code": "cooperative", "label": "Cooperative", "iso20275": "MZT6", "issuers": [ "HOME", "AWAY" ] },
@@ -200,7 +217,8 @@
       "/profile/expected_refund",
       "/profile/declared_net_assets",
       "/profile/informal_activity",
-      "/profile/legal_form"
+      "/profile/legal_form",
+      "/profile/directors"
     ],
     "tier3": [
       "/profile/bank_reference",
@@ -211,7 +229,8 @@
       "/profile/financial_year_end",
       "/profile/trading_names",
       "/profile/branches",
-      "/profile/relationships"
+      "/profile/relationships",
+      "/profile/ownership"
     ]
   },
   "profileFollowUp": {

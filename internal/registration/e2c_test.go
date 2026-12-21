@@ -56,6 +56,9 @@ func newE2cServer(t *testing.T) *testServer {
 func e2cOrgProfile(legalForm string) map[string]any {
 	profile := validOrganisation()
 	profile["legal_form"] = legalForm
+	if legalForm == "trust" {
+		profile["ownership"] = trustDeclarations()
+	}
 	return profile
 }
 
@@ -112,6 +115,9 @@ func e2cChangeLegalForm(profile map[string]any, target string) map[string]any {
 		changed[key] = value
 	}
 	changed["legal_form"] = target
+	if target == "cooperative" {
+		changed["ownership"] = profile["ownership"].([]map[string]any)[:1]
+	}
 	return changed
 }
 
@@ -354,7 +360,7 @@ func TestE2cCase4HappyPathApprovedLegalFormChange(t *testing.T) {
 	approved := e2cApproveOrg(t, s, profile, selections)
 	amendment := e2cAmendment(t, s, e2cChangeLegalForm(profile, "cooperative"))
 
-	rec := submitDraft(t, s, tokenOwner, amendment.Reference, 1, "")
+	rec := s.request(t, tokenOwner, http.MethodPost, submitPath(amendment.Reference), mustJSON(t, map[string]any{"revision": 1, "step_up_proof": "proof", "evidence_references": []string{"OWNERSHIP1"}}), "")
 	assertStatus(t, rec, http.StatusOK)
 	if app := decodeApp(t, rec); app.State != StateSubmitted {
 		t.Fatalf("submitted amendment state = %q, want submitted", app.State)
