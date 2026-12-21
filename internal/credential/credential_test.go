@@ -182,7 +182,7 @@ func assertInvalidationValidation(t *testing.T, st *store.Store) {
 		t.Fatal("invalidation without transaction unexpectedly succeeded")
 	}
 	err := st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
-		assertInvalidationRejects(t, ctx, tx)
+		assertInvalidationRejects(ctx, t, tx)
 		return nil
 	})
 	if err != nil {
@@ -190,7 +190,7 @@ func assertInvalidationValidation(t *testing.T, st *store.Store) {
 	}
 }
 
-func assertInvalidationRejects(t *testing.T, ctx context.Context, tx pgx.Tx) {
+func assertInvalidationRejects(ctx context.Context, t *testing.T, tx pgx.Tx) {
 	t.Helper()
 	if _, err := InvalidateForTaxpayerTx(ctx, tx, " ", "2026-06-18", testNow); err == nil {
 		t.Fatal("invalidation without taxpayer unexpectedly succeeded")
@@ -262,7 +262,7 @@ func invalidateTaxTypeCredentials(t *testing.T, st *store.Store) []Credential {
 	t.Helper()
 	var updated []Credential
 	err := st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
-		assertTaxTypeInvalidArgs(t, ctx, tx)
+		assertTaxTypeInvalidArgs(ctx, t, tx)
 		var err error
 		updated, err = invalidateTaxTypeTwice(ctx, tx)
 		return err
@@ -273,7 +273,7 @@ func invalidateTaxTypeCredentials(t *testing.T, st *store.Store) []Credential {
 	return updated
 }
 
-func assertTaxTypeInvalidArgs(t *testing.T, ctx context.Context, tx pgx.Tx) {
+func assertTaxTypeInvalidArgs(ctx context.Context, t *testing.T, tx pgx.Tx) {
 	t.Helper()
 	for _, args := range [][3]string{
 		{" ", "vat", "2026-06-18"},
