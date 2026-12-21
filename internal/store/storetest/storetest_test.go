@@ -3,7 +3,9 @@ package storetest
 import (
 	"context"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -336,6 +338,36 @@ func TestEnsureTemplateRebuildsFromStaleStaging(t *testing.T) {
 	}
 }
 
+// TestEnsureTemplateConcurrentBuildersAgree races several sessions, as
+// separate test binaries would, to build one missing template: one builds it
+// and the rest wait and reuse it.
+func TestEnsureTemplateConcurrentBuildersAgree(t *testing.T) {
+	t.Parallel()
+	base := baseURL(t)
+	name := "civiclevy_test_" + randomSuffix() + "_tmplrace"
+	t.Cleanup(func() {
+		for _, db := range []string{name, name + "_staging"} {
+			if err := dropDatabase(context.Background(), base, db); err != nil {
+				t.Errorf("drop %s: %v", db, err)
+			}
+		}
+	})
+
+	const builders = 4
+	errs := make(chan error, builders)
+	var wg sync.WaitGroup
+	for range builders {
+		wg.Go(func() { errs <- ensureTemplate(t.Context(), base, name) })
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent ensureTemplate = %v, want nil for every builder", err)
+		}
+	}
+}
+
 func TestEnsureTemplateUnreachable(t *testing.T) {
 	t.Parallel()
 	base := "postgres://nobody@127.0.0.1:1/nope?sslmode=disable"
@@ -361,5 +393,69 @@ func TestMigrateUnreachable(t *testing.T) {
 	}
 	if err := migrate(t.Context(), "postgres://nobody@127.0.0.1:1/nope?sslmode=disable", "x"); err == nil {
 		t.Fatal("migrate against a closed port = nil, want error")
+	}
+}
+
+func TestExecAllStopsAtFirstFailure(t *testing.T) {
+	t.Parallel()
+	conn, err := pgx.Connect(t.Context(), baseURL(t))
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer func() { _ = conn.Close(context.Background()) }()
+
+	err = execAll(t.Context(), conn, "SELECT 1", "SELECT storetest_no_such_function()", "SELECT 2")
+	if err == nil || !strings.Contains(err.Error(), "storetest_no_such_function") {
+		t.Fatalf("execAll = %v, want error naming the failing statement", err)
+	}
+	if err := execAll(t.Context(), conn, "SELECT 1", "SELECT 2"); err != nil {
+		t.Fatalf("execAll on valid statements = %v, want nil", err)
+	}
+}
+
+// TestCreateDatabaseQueuesForSlotThenBoundsStatement holds every creation slot
+// from another session: a creation must wait rather than run, and once a slot
+// frees it creates the database within its statement bound.
+func TestCreateDatabaseQueuesForSlotThenBoundsStatement(t *testing.T) {
+	t.Parallel()
+	base := baseURL(t)
+	holder, err := pgx.Connect(t.Context(), base)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer func() { _ = holder.Close(context.Background()) }()
+	for slot := range int32(createSlots) {
+		if _, err := holder.Exec(t.Context(), "SELECT pg_advisory_lock($1, $2)", createSlotLockClass, slot); err != nil {
+			t.Fatalf("hold slot %d: %v", slot, err)
+		}
+	}
+
+	name := DatabaseName(t.Name())
+	t.Cleanup(func() {
+		if err := dropDatabase(context.Background(), base, name); err != nil {
+			t.Errorf("drop %s: %v", name, err)
+		}
+	})
+	waitCtx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	err = CreateDatabase(waitCtx, base, name, "", 10*time.Second)
+	if err == nil || !strings.Contains(err.Error(), "creation slot") {
+		t.Fatalf("CreateDatabase with every slot held = %v, want slot wait error", err)
+	}
+
+	if _, err := holder.Exec(t.Context(), "SELECT pg_advisory_unlock_all()"); err != nil {
+		t.Fatalf("release slots: %v", err)
+	}
+	if err := CreateDatabase(t.Context(), base, name, "", 10*time.Second); err != nil {
+		t.Fatalf("CreateDatabase after slots free = %v, want nil", err)
+	}
+}
+
+func TestRandomSlotInRange(t *testing.T) {
+	t.Parallel()
+	for range 64 {
+		if s := randomSlot(); s < 0 || s >= createSlots {
+			t.Fatalf("randomSlot = %d, want 0..%d", s, createSlots-1)
+		}
 	}
 }

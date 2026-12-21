@@ -21,6 +21,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -160,21 +161,79 @@ func randomSuffix() string {
 	return hex.EncodeToString(buf)
 }
 
-// createDatabase creates name, as a copy of template when template is not
-// empty and as an empty database otherwise.
-func createDatabase(ctx context.Context, base, name, template string) error {
+// createSlots bounds how many CREATE DATABASE statements run at once on one
+// PostgreSQL server across every test process using it. go test runs packages
+// in parallel and each package runs its tests in parallel, so without a bound
+// a full local run starts hundreds of creations together and each one stalls
+// on the server's shared WAL and checkpoint I/O. A few slots keep the server
+// busy while giving every creation a predictable latency.
+const createSlots = 4
+
+// createSlotLockClass is the first key of the two-key advisory locks that
+// represent creation slots; the second key is the slot number.
+const createSlotLockClass int32 = 0x636c7663 // "clvc"
+
+// CreateDatabase creates the database name on the server behind base, as a
+// copy of template when template is not empty and as an empty database
+// otherwise. It first waits, under ctx, for a server-wide creation slot.
+// When limit is positive it bounds the CREATE DATABASE statement itself,
+// once a slot is held, rather than the wait for a slot.
+func CreateDatabase(ctx context.Context, base, name, template string, limit time.Duration) error {
 	admin, err := pgx.Connect(ctx, base)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = admin.Close(ctx) }()
+	// Closing the session releases the slot, even after ctx ends.
+	defer func() { _ = admin.Close(context.WithoutCancel(ctx)) }()
 
+	if err := acquireCreateSlot(ctx, admin); err != nil {
+		return fmt.Errorf("wait for database creation slot: %w", err)
+	}
+	stmtCtx := ctx
+	if limit > 0 {
+		var cancel context.CancelFunc
+		stmtCtx, cancel = context.WithTimeout(ctx, limit)
+		defer cancel()
+	}
 	stmt := "CREATE DATABASE " + pgx.Identifier{name}.Sanitize()
 	if template != "" {
 		stmt += " TEMPLATE " + pgx.Identifier{template}.Sanitize()
 	}
-	_, err = admin.Exec(ctx, stmt)
+	_, err = admin.Exec(stmtCtx, stmt)
 	return err
+}
+
+// acquireCreateSlot takes a free creation slot for the session, or when all
+// are busy waits for one picked at random. The slot is a session advisory
+// lock, so it is released when the session ends, even if the process dies.
+func acquireCreateSlot(ctx context.Context, conn *pgx.Conn) error {
+	start := randomSlot()
+	for i := range int32(createSlots) {
+		slot := (start + i) % createSlots
+		var got bool
+		if err := conn.QueryRow(ctx,
+			"SELECT pg_try_advisory_lock($1, $2)", createSlotLockClass, slot,
+		).Scan(&got); err != nil {
+			return err
+		}
+		if got {
+			return nil
+		}
+	}
+	_, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1, $2)", createSlotLockClass, start)
+	return err
+}
+
+// randomSlot spreads callers across slots so waiters do not all queue on one.
+func randomSlot() int32 {
+	var b [1]byte
+	_, _ = rand.Read(b[:])
+	return int32(b[0]) % createSlots
+}
+
+// createDatabase creates name with no bound beyond ctx; see CreateDatabase.
+func createDatabase(ctx context.Context, base, name, template string) error {
+	return CreateDatabase(ctx, base, name, template, 0)
 }
 
 func dropDatabase(ctx context.Context, base, name string) error {
@@ -241,6 +300,9 @@ func ensureTemplate(ctx context.Context, base, name string) error {
 	if _, err := admin.Exec(ctx, "SELECT pg_advisory_lock($1)", templateLockKey); err != nil {
 		return fmt.Errorf("lock template build: %w", err)
 	}
+	// The check must be a separate statement from the lock: a statement's
+	// snapshot is taken before it waits, so it would miss a template that the
+	// previous lock holder published meanwhile.
 	var exists bool
 	if err := admin.QueryRow(ctx,
 		"SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)", name,
@@ -251,24 +313,28 @@ func ensureTemplate(ctx context.Context, base, name string) error {
 		return nil
 	}
 
-	staging := name + "_staging"
-	stagingIdent := pgx.Identifier{staging}.Sanitize()
-	if _, err := admin.Exec(ctx, "DROP DATABASE IF EXISTS "+stagingIdent+" WITH (FORCE)"); err != nil {
-		return fmt.Errorf("drop stale staging database: %w", err)
-	}
-	if _, err := admin.Exec(ctx, "CREATE DATABASE "+stagingIdent); err != nil {
-		return fmt.Errorf("create staging database: %w", err)
-	}
-	if err := migrate(ctx, base, staging); err != nil {
+	staging := pgx.Identifier{name + "_staging"}.Sanitize()
+	if err := execAll(ctx, admin,
+		"DROP DATABASE IF EXISTS "+staging+" WITH (FORCE)",
+		"CREATE DATABASE "+staging,
+	); err != nil {
 		return err
 	}
-	if _, err := admin.Exec(ctx, "ALTER DATABASE "+stagingIdent+" ALLOW_CONNECTIONS false"); err != nil {
-		return fmt.Errorf("seal staging database: %w", err)
+	if err := migrate(ctx, base, name+"_staging"); err != nil {
+		return err
 	}
-	if _, err := admin.Exec(ctx,
-		"ALTER DATABASE "+stagingIdent+" RENAME TO "+pgx.Identifier{name}.Sanitize(),
-	); err != nil {
-		return fmt.Errorf("publish template: %w", err)
+	return execAll(ctx, admin,
+		"ALTER DATABASE "+staging+" ALLOW_CONNECTIONS false",
+		"ALTER DATABASE "+staging+" RENAME TO "+pgx.Identifier{name}.Sanitize(),
+	)
+}
+
+// execAll runs each statement in order, stopping at the first failure.
+func execAll(ctx context.Context, conn *pgx.Conn, stmts ...string) error {
+	for _, stmt := range stmts {
+		if _, err := conn.Exec(ctx, stmt); err != nil {
+			return fmt.Errorf("%s: %w", stmt, err)
+		}
 	}
 	return nil
 }
