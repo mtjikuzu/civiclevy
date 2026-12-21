@@ -45,8 +45,8 @@ func (s *Service) loadVerificationCase(ctx context.Context, tx pgx.Tx, data pare
 // VerifyDeregistrationGrounds captures the confirming source and evidence for
 // a pending terminal deregistration or death case, returning the persisted
 // verification result and any missing-proof checklist entries.
-func (s *Service) VerifyDeregistrationGrounds(ctx context.Context, actor auth.Principal, _ string,
-	tin, statusReference string, req DeregistrationVerificationRequest) (DeregistrationGroundVerification, error) {
+func (s *Service) VerifyDeregistrationGrounds(ctx context.Context, actor auth.Principal, _, tin, statusReference string,
+	req DeregistrationVerificationRequest) (DeregistrationGroundVerification, error) {
 	now := s.clock.Now().UTC()
 	today := now.Format("2006-01-02")
 	var out DeregistrationGroundVerification

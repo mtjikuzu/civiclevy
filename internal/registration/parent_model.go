@@ -217,7 +217,7 @@ var taxpayerStatusProposals = map[string]map[string]bool{
 func parentStateAsOf(entries []audit.HistoryEntry, day, fallback string) string {
 	state := ""
 	for _, entry := range entries {
-		eventDay := entry.RecordedAt.UTC().Format("2006-01-02")
+		eventDay := entry.RecordedAt.UTC().Format(isoDateLayout)
 		switch entry.Action {
 		case ActionTaxpayerSuspended, ActionTaxpayerReactivated, ActionTaxpayerDormant,
 			ActionTaxpayerDeregistered, ActionTaxpayerDeceased, "tin_assigned":
@@ -266,17 +266,17 @@ func DeriveEffectivePermission(parentState, typeState string) (bool, string) {
 
 func parseTaxpayerStatusProposedState(value *string, issues *issueList) string {
 	if value == nil {
-		issues.add("/proposed_state", reasonMissing, "proposed state is required")
+		issues.add(proposedStatePointer, reasonMissing, "proposed state is required")
 		return ""
 	}
 	proposed := strings.TrimSpace(*value)
 	switch proposed {
 	case "":
-		issues.add("/proposed_state", "blank", "proposed state must not be blank")
+		issues.add(proposedStatePointer, "blank", "proposed state must not be blank")
 	case TaxpayerStatusSuspended, TaxpayerStatusActive,
 		TaxpayerStatusDeregistered, TaxpayerStatusDeceased:
 	default:
-		issues.add("/proposed_state", "invalid", "proposed state is not recognized")
+		issues.add(proposedStatePointer, "invalid", "proposed state is not recognized")
 	}
 	return proposed
 }

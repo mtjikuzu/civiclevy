@@ -13,7 +13,17 @@ func TestSubmitCompleteUniqueAndUncertainDraftsAndScopedResolution(t *testing.T)
 	s := newTestServer(t)
 
 	first := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000001", "Ada", "Lovelace"))
-	firstSubmit := submitDraft(t, s, tokenOwner, first.Reference, 1, "")
+	r6aAssertUniqueSubmission(t, s, first.Reference)
+
+	uncertain := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000002", "Ada", "Lovelace"))
+	r6aAssertUncertainSubmission(t, s, uncertain.Reference)
+	r6aAssertReviewQueueAndAccess(t, s, first.Reference, uncertain.Reference)
+	r6aAssertScopedResolution(t, s, uncertain.Reference)
+}
+
+func r6aAssertUniqueSubmission(t *testing.T, s *testServer, reference string) {
+	t.Helper()
+	firstSubmit := submitDraft(t, s, tokenOwner, reference, 1, "")
 	assertStatus(t, firstSubmit, http.StatusOK)
 	firstApp := decodeApp(t, firstSubmit)
 	if firstApp.State != StateSubmitted || len(firstApp.Holds) != 0 || firstApp.PackVersion != "EXAMPLE-1" {
@@ -22,25 +32,27 @@ func TestSubmitCompleteUniqueAndUncertainDraftsAndScopedResolution(t *testing.T)
 	if firstApp.SubmittedAt == nil || !firstApp.SubmittedAt.Equal(fixedInstant) {
 		t.Fatalf("submitted_at = %v, want %v", firstApp.SubmittedAt, fixedInstant)
 	}
-	if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, first.Reference); got != StateSubmitted {
+	if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, reference); got != StateSubmitted {
 		t.Fatalf("stored first state = %q, want submitted", got)
 	}
-	if got := scalarString(t, s.store, `SELECT pack_version FROM party_application WHERE reference = $1`, first.Reference); got != "EXAMPLE-1" {
+	if got := scalarString(t, s.store, `SELECT pack_version FROM party_application WHERE reference = $1`, reference); got != "EXAMPLE-1" {
 		t.Fatalf("stored first pack edition = %q", got)
 	}
 	if got := scalarInt(t, s.store,
 		`SELECT count(*) FROM registration_decision WHERE target = $1 AND action = 'submitted' AND pack_version = 'EXAMPLE-1' AND actor = 'principal-owner' AND office = 'A' AND recorded_at = $2`,
-		first.Reference, fixedInstant); got != 1 {
+		reference, fixedInstant); got != 1 {
 		t.Fatalf("first submitted decision rows = %d, want 1", got)
 	}
 	if got := scalarInt(t, s.store,
 		`SELECT count(*) FROM history_record WHERE target = $1 AND action = 'application_submitted' AND previous_state = 'draft' AND next_state = 'submitted' AND channel = 'self_service'`,
-		first.Reference); got != 1 {
+		reference); got != 1 {
 		t.Fatalf("first submit history rows = %d, want 1", got)
 	}
+}
 
-	uncertain := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000002", "Ada", "Lovelace"))
-	uncertainSubmit := submitDraft(t, s, tokenOwner, uncertain.Reference, 1, "")
+func r6aAssertUncertainSubmission(t *testing.T, s *testServer, reference string) {
+	t.Helper()
+	uncertainSubmit := submitDraft(t, s, tokenOwner, reference, 1, "")
 	assertStatus(t, uncertainSubmit, http.StatusOK)
 	heldApp := decodeApp(t, uncertainSubmit)
 	if heldApp.State != StateHeld || len(heldApp.Holds) != 1 || heldApp.Holds[0] != HoldPossibleMatch {
@@ -49,19 +61,22 @@ func TestSubmitCompleteUniqueAndUncertainDraftsAndScopedResolution(t *testing.T)
 	if len(heldApp.Candidates) != 0 {
 		t.Fatalf("applicant response exposed candidates: %+v", heldApp.Candidates)
 	}
-	if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, uncertain.Reference); got != StateHeld {
+	if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, reference); got != StateHeld {
 		t.Fatalf("stored uncertain state = %q, want held", got)
 	}
 	if got := scalarInt(t, s.store,
-		`SELECT count(*) FROM party_application WHERE reference = $1 AND holds = ARRAY['possible_match']`, uncertain.Reference); got != 1 {
+		`SELECT count(*) FROM party_application WHERE reference = $1 AND holds = ARRAY['possible_match']`, reference); got != 1 {
 		t.Fatalf("stored holds rows = %d, want 1", got)
 	}
 	if got := scalarInt(t, s.store,
 		`SELECT count(*) FROM history_record WHERE target = $1 AND action = 'application_held' AND previous_state = 'submitted' AND next_state = 'held' AND reason = 'possible_match'`,
-		uncertain.Reference); got != 1 {
+		reference); got != 1 {
 		t.Fatalf("held history rows = %d, want 1", got)
 	}
+}
 
+func r6aAssertReviewQueueAndAccess(t *testing.T, s *testServer, firstRef, uncertainRef string) {
+	t.Helper()
 	queueRec := s.request(t, tokenCheckerA, http.MethodGet, "/api/v1/registrations/review-queue", "", "")
 	assertStatus(t, queueRec, http.StatusOK)
 	queue := decodeQueue(t, queueRec)
@@ -72,13 +87,16 @@ func TestSubmitCompleteUniqueAndUncertainDraftsAndScopedResolution(t *testing.T)
 	for _, item := range queue {
 		states[item.Reference] = item.State
 	}
-	if states[first.Reference] != StateSubmitted || states[uncertain.Reference] != StateHeld {
+	if states[firstRef] != StateSubmitted || states[uncertainRef] != StateHeld {
 		t.Fatalf("review queue states = %+v", states)
 	}
 	assertStatus(t, s.request(t, tokenOwner, http.MethodGet, "/api/v1/registrations/review-queue", "", ""), http.StatusForbidden)
 	assertStatus(t, s.request(t, tokenMakerA, http.MethodGet, "/api/v1/registrations/review-queue", "", ""), http.StatusForbidden)
+}
 
-	staffViewRec := s.request(t, tokenCheckerA, http.MethodGet, "/api/v1/registrations/"+uncertain.Reference, "", "")
+func r6aAssertScopedResolution(t *testing.T, s *testServer, uncertainRef string) {
+	t.Helper()
+	staffViewRec := s.request(t, tokenCheckerA, http.MethodGet, "/api/v1/registrations/"+uncertainRef, "", "")
 	assertStatus(t, staffViewRec, http.StatusOK)
 	staffView := decodeApp(t, staffViewRec)
 	if len(staffView.Candidates) != 1 || staffView.Candidates[0].Criterion != "name_equal" ||
@@ -86,7 +104,7 @@ func TestSubmitCompleteUniqueAndUncertainDraftsAndScopedResolution(t *testing.T)
 		t.Fatalf("staff candidate view = %+v", staffView.Candidates)
 	}
 	candidateRef := staffView.Candidates[0].CandidateReference
-	resolvePath := "/api/v1/registrations/" + uncertain.Reference + "/candidates/" + candidateRef + "/resolve"
+	resolvePath := "/api/v1/registrations/" + uncertainRef + "/candidates/" + candidateRef + "/resolve"
 	resolveBody := mustJSON(t, map[string]any{
 		"revision": 1, "resolution": "distinct", "reason": "birth date and evidence confirm different person",
 	})
@@ -96,7 +114,7 @@ func TestSubmitCompleteUniqueAndUncertainDraftsAndScopedResolution(t *testing.T)
 	assertStatus(t, s.request(t, tokenCheckerB, http.MethodPost, resolvePath, resolveBody, ""), http.StatusNotFound)
 	if got := scalarInt(t, s.store,
 		`SELECT count(*) FROM review_candidate WHERE application = $1 AND revision = 1 AND resolution = 'open'`,
-		uncertain.Reference); got != 1 {
+		uncertainRef); got != 1 {
 		t.Fatalf("candidate resolution changed by refused calls: open rows = %d", got)
 	}
 
@@ -106,26 +124,26 @@ func TestSubmitCompleteUniqueAndUncertainDraftsAndScopedResolution(t *testing.T)
 	if resolvedApp.State != StateSubmitted || len(resolvedApp.Holds) != 0 {
 		t.Fatalf("resolved app = %+v", resolvedApp)
 	}
-	if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, uncertain.Reference); got != StateSubmitted {
+	if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, uncertainRef); got != StateSubmitted {
 		t.Fatalf("stored state after resolution = %q, want submitted", got)
 	}
 	if got := scalarInt(t, s.store,
 		`SELECT count(*) FROM review_candidate WHERE application = $1 AND revision = 1 AND resolution = 'distinct' AND reviewer = 'principal-checker-a' AND resolution_reason = 'birth date and evidence confirm different person' AND resolved_at = $2`,
-		uncertain.Reference, fixedInstant); got != 1 {
+		uncertainRef, fixedInstant); got != 1 {
 		t.Fatalf("fresh resolved candidate rows = %d, want 1", got)
 	}
 	if got := scalarString(t, s.store,
-		`SELECT state FROM identity_record WHERE application = $1 AND revision = 1`, uncertain.Reference); got != duplicateStatePending {
+		`SELECT state FROM identity_record WHERE application = $1 AND revision = 1`, uncertainRef); got != duplicateStatePending {
 		t.Fatalf("identity reservation state after dismissal = %q, want pending", got)
 	}
 	if got := scalarInt(t, s.store,
 		`SELECT count(*) FROM history_record WHERE target = $1 AND action = 'review_candidate_resolved' AND reason = 'birth date and evidence confirm different person'`,
-		uncertain.Reference); got != 1 {
+		uncertainRef); got != 1 {
 		t.Fatalf("resolution history rows = %d, want 1", got)
 	}
 	if got := scalarInt(t, s.store,
 		`SELECT count(*) FROM history_record WHERE target = $1 AND action = 'application_submitted' AND previous_state = 'held' AND next_state = 'submitted'`,
-		uncertain.Reference); got != 1 {
+		uncertainRef); got != 1 {
 		t.Fatalf("held-to-submitted history rows = %d, want 1", got)
 	}
 }
@@ -135,7 +153,12 @@ const duplicateStatePending = "pending"
 func TestWithdrawHeldReleasesReservationAndMissingContactNeverEntersQueue(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
+	r6aAssertMissingContactNeverQueued(t, s)
+	r6aAssertHeldWithdrawalReleases(t, s)
+}
 
+func r6aAssertMissingContactNeverQueued(t *testing.T, s *testServer) {
+	t.Helper()
 	missingContact := validIndividual()
 	delete(missingContact, "contact")
 	incomplete := createDraft(t, s, tokenOwner, "individual", "full", missingContact)
@@ -156,7 +179,10 @@ func TestWithdrawHeldReleasesReservationAndMissingContactNeverEntersQueue(t *tes
 	if queue := decodeQueue(t, queueRec); len(queue) != 0 {
 		t.Fatalf("missing contact entered queue: %+v", queue)
 	}
+}
 
+func r6aAssertHeldWithdrawalReleases(t *testing.T, s *testServer) {
+	t.Helper()
 	first := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000001", "Ada", "Lovelace"))
 	assertStatus(t, submitDraft(t, s, tokenOwner, first.Reference, 1, ""), http.StatusOK)
 	heldDraft := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000002", "Ada", "Lovelace"))

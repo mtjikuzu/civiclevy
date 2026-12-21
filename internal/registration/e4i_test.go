@@ -212,6 +212,24 @@ func TestE4iCase2GivenNetCreditAccountingUnavailableThenAcknowledgesSameKeyAndCl
 
 	event := e4iStoredEvent(t, fx, outbox.RefundClearanceEventType, statusReq.Reference)
 	expectedKey := RefundClearanceIdempotencyKey(statusReq.Reference, "vat")
+	e4iAssertRefundClearanceEvent(t, event, expectedKey, statusReq.Reference)
+
+	e4iAssertRefundStateRequested(t, fx, statusReq.Reference)
+
+	receiver := e4iAccountingReceiverWithFailure(fx)
+	dispatcher := e4iAccountingDispatcher(t, fx, receiver)
+	e4iAssertFirstDispatchFails(t, dispatcher, receiver, event, expectedKey)
+	e4iAssertPendingRefundReplay(t, fx, statusReq.Reference)
+
+	fx.clock.Set(fx.clock.Now().Add(31 * time.Second))
+	e4iAssertSecondDispatchAcknowledges(t, dispatcher, receiver, event, expectedKey)
+
+	e4cRunDaily(t, fx, "req-e4i-2-acked")
+	e4iAssertSettledRefundAndApproval(t, fx, statusReq.Reference, expectedKey)
+}
+
+func e4iAssertRefundClearanceEvent(t *testing.T, event outbox.Event, expectedKey, caseRef string) {
+	t.Helper()
 	if event.Data.IdempotencyKey != expectedKey ||
 		event.ID != outbox.TaskEventID(expectedKey) {
 		t.Fatalf("refund clearance event key/id = %q/%q, want %q/%q",
@@ -219,22 +237,31 @@ func TestE4iCase2GivenNetCreditAccountingUnavailableThenAcknowledgesSameKeyAndCl
 	}
 	if event.Data.Destination != DeregistrationTaskDestinationAccounting ||
 		event.Data.TaskPayload == nil ||
-		event.Data.TaskPayload.RefundReference != statusReq.Reference+"-refund-vat" ||
+		event.Data.TaskPayload.RefundReference != caseRef+"-refund-vat" ||
 		event.Data.TaskPayload.TaxType != "vat" ||
-		event.Data.TaskPayload.CaseReference != statusReq.Reference {
+		event.Data.TaskPayload.CaseReference != caseRef {
 		t.Fatalf("refund clearance event payload = %+v", event.Data)
 	}
+}
+
+func e4iAssertRefundStateRequested(t *testing.T, fx *e4cFixture, caseRef string) {
+	t.Helper()
 	if got := scalarString(t, fx.s.store,
 		`SELECT state FROM deregistration_refund_request WHERE case_ref = $1 AND tax_type = 'vat'`,
-		statusReq.Reference); got != DeregistrationRefundStateRequested {
+		caseRef); got != DeregistrationRefundStateRequested {
 		t.Fatalf("refund state before Accounting ack = %q, want requested", got)
 	}
+}
 
+func e4iAccountingReceiverWithFailure(fx *e4cFixture) *e4iAccountingReceiver {
 	inner := delivery.NewLocalReceiver(fx.s.store, fx.clock,
 		delivery.WithReceiverName(outbox.TaskDestinationAccounting))
-	receiver := &e4iAccountingReceiver{inner: inner, failCalls: 1}
-	dispatcher := e4iAccountingDispatcher(t, fx, receiver)
+	return &e4iAccountingReceiver{inner: inner, failCalls: 1}
+}
 
+func e4iAssertFirstDispatchFails(t *testing.T, dispatcher *delivery.Dispatcher,
+	receiver *e4iAccountingReceiver, event outbox.Event, expectedKey string) {
+	t.Helper()
 	first, err := dispatcher.DispatchDue(t.Context())
 	if err != nil {
 		t.Fatalf("first DispatchDue: %v", err)
@@ -251,7 +278,10 @@ func TestE4iCase2GivenNetCreditAccountingUnavailableThenAcknowledgesSameKeyAndCl
 	if calls != 1 || len(eventIDs) != 1 || eventIDs[0] != event.ID || keys[0] != expectedKey {
 		t.Fatalf("receiver after failure calls=%d ids=%v keys=%v", calls, eventIDs, keys)
 	}
+}
 
+func e4iAssertPendingRefundReplay(t *testing.T, fx *e4cFixture, caseRef string) {
+	t.Helper()
 	// A daily recheck while the refund is unsettled must replay the same key
 	// without creating a second event or task, and closure must stay blocked.
 	e4cRunDaily(t, fx, "req-e4i-2-pending")
@@ -264,10 +294,13 @@ func TestE4iCase2GivenNetCreditAccountingUnavailableThenAcknowledgesSameKeyAndCl
 		DeregistrationTaskActionRefund); got != 1 {
 		t.Fatalf("refund tasks while pending = %d, want 1", got)
 	}
-	e4cAssertBlockedApproval(t, e4cAttemptApproval(t, fx, statusReq.Reference))
+	e4cAssertBlockedApproval(t, e4cAttemptApproval(t, fx, caseRef))
 	e4iAssertActive(t, fx)
+}
 
-	fx.clock.Set(fx.clock.Now().Add(31 * time.Second))
+func e4iAssertSecondDispatchAcknowledges(t *testing.T, dispatcher *delivery.Dispatcher,
+	receiver *e4iAccountingReceiver, event outbox.Event, expectedKey string) {
+	t.Helper()
 	second, err := dispatcher.DispatchDue(t.Context())
 	if err != nil {
 		t.Fatalf("second DispatchDue: %v", err)
@@ -275,25 +308,27 @@ func TestE4iCase2GivenNetCreditAccountingUnavailableThenAcknowledgesSameKeyAndCl
 	if second.Acknowledged != 1 || second.Failed != 0 {
 		t.Fatalf("second dispatch = %+v, want acknowledged", second)
 	}
-	record, found, err = dispatcher.Delivery(t.Context(),
+	record, found, err := dispatcher.Delivery(t.Context(),
 		outbox.TaskDestinationAccounting, event.ID)
 	if err != nil || !found || record.State != delivery.StateAcknowledged || record.Attempts != 2 {
 		t.Fatalf("delivery after Accounting ack = %+v found=%v err=%v", record, found, err)
 	}
-	calls, eventIDs, keys = receiver.snapshot()
+	calls, eventIDs, keys := receiver.snapshot()
 	if calls != 2 || len(eventIDs) != 2 || eventIDs[0] != event.ID || eventIDs[1] != event.ID ||
 		keys[0] != expectedKey || keys[1] != expectedKey {
 		t.Fatalf("retry did not reuse the same key/id: calls=%d ids=%v keys=%v", calls, eventIDs, keys)
 	}
+}
 
-	e4cRunDaily(t, fx, "req-e4i-2-acked")
+func e4iAssertSettledRefundAndApproval(t *testing.T, fx *e4cFixture, caseRef, expectedKey string) {
+	t.Helper()
 	if got := scalarString(t, fx.s.store,
 		`SELECT state || ':' || (confirmed_at IS NOT NULL)
-		 FROM deregistration_refund_request WHERE case_ref = $1 AND tax_type = 'vat'`,
-		statusReq.Reference); got != DeregistrationRefundStateConfirmed+":true" {
+	 FROM deregistration_refund_request WHERE case_ref = $1 AND tax_type = 'vat'`,
+		caseRef); got != DeregistrationRefundStateConfirmed+":true" {
 		t.Fatalf("refund state after scoped acknowledgement = %q, want confirmed", got)
 	}
-	clearance := e4cClearance(t, fx, statusReq.Reference)
+	clearance := e4cClearance(t, fx, caseRef)
 	if clearance.ClosureBlocked || clearance.State != DeregistrationClearanceStateCleared {
 		t.Fatalf("clearance after settlement = %+v, want cleared", clearance)
 	}
@@ -307,7 +342,7 @@ func TestE4iCase2GivenNetCreditAccountingUnavailableThenAcknowledgesSameKeyAndCl
 		t.Fatalf("refund tasks after settlement = %d, want 1", got)
 	}
 	view, err := fx.s.svc.ApproveTaxpayerStatus(t.Context(), e4bChecker,
-		"req-e4i-2-approve", fx.app.Taxpayer.TIN, statusReq.Reference,
+		"req-e4i-2-approve", fx.app.Taxpayer.TIN, caseRef,
 		TypeStatusDecisionRequest{Reason: stringPtr("refund settled")})
 	if err != nil || view.Status != TaxpayerStatusDeregistered {
 		t.Fatalf("approval after settlement = %+v/%v", view, err)
@@ -454,8 +489,8 @@ func TestE4iBalanceAndOpenCaseNoticesDeliveredThroughTransactionalDispatcher(t *
 	})
 	statusReq := e4cProposeDeregistration(t, fx, "CESS-E4I-5")
 
-	var deliveredMu sync.Mutex
 	delivered := make(map[string][]outbox.Event)
+	var deliveredMu sync.Mutex
 	record := func(destination string) delivery.Sender {
 		return delivery.SenderFunc(func(_ context.Context, _ string, event outbox.Event) error {
 			deliveredMu.Lock()
@@ -464,6 +499,15 @@ func TestE4iBalanceAndOpenCaseNoticesDeliveredThroughTransactionalDispatcher(t *
 			return nil
 		})
 	}
+	registry := e4iNoticeRegistry(t, record)
+	dispatcher := delivery.NewDispatcher(fx.s.store, fx.clock, e4iDeliveryConfig(), registry)
+
+	e4iAssertFirstDelivery(t, fx, statusReq, dispatcher, delivered)
+	e4iAssertRerunsDoNotDuplicate(t, fx)
+}
+
+func e4iNoticeRegistry(t *testing.T, record func(string) delivery.Sender) *delivery.Registry {
+	t.Helper()
 	registry := delivery.NewRegistry()
 	grant := auth.Principal{Fields: []string{"*"}}
 	for _, item := range []struct {
@@ -490,7 +534,12 @@ func TestE4iBalanceAndOpenCaseNoticesDeliveredThroughTransactionalDispatcher(t *
 			t.Fatalf("register %s: %v", item.destination, err)
 		}
 	}
-	dispatcher := delivery.NewDispatcher(fx.s.store, fx.clock, e4iDeliveryConfig(), registry)
+	return registry
+}
+
+func e4iAssertFirstDelivery(t *testing.T, fx *e4cFixture, statusReq TaxpayerStatusRequest,
+	dispatcher *delivery.Dispatcher, delivered map[string][]outbox.Event) {
+	t.Helper()
 	result, err := dispatcher.DispatchDue(t.Context())
 	if err != nil {
 		t.Fatalf("DispatchDue: %v", err)
@@ -532,7 +581,10 @@ func TestE4iBalanceAndOpenCaseNoticesDeliveredThroughTransactionalDispatcher(t *
 	if err != nil || !found || recordDelivery.State != delivery.StateAcknowledged {
 		t.Fatalf("audit delivery = %+v found=%v err=%v", recordDelivery, found, err)
 	}
+}
 
+func e4iAssertRerunsDoNotDuplicate(t *testing.T, fx *e4cFixture) {
+	t.Helper()
 	for i := 0; i < 2; i++ {
 		e4cRunDaily(t, fx, "req-e4i-5-rerun")
 	}

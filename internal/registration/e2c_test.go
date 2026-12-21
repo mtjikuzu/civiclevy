@@ -393,28 +393,34 @@ func TestE2cTransitionMatrixGuardAcrossForms(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			var guardErr error
-			err := s.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
-				guardErr = s.svc.validateLegalFormChange(ctx, tx, "party-without-taxpayer",
-					e2cProfileWithForm(tc.from), e2cProfileWithForm(tc.to))
-				return nil
-			})
-			if err != nil {
-				t.Fatalf("guard transaction: %v", err)
-			}
-			if !tc.wantProhibited {
-				if guardErr != nil {
-					t.Fatalf("allowed transition %s -> %s returned %v", tc.from, tc.to, guardErr)
-				}
-				return
-			}
-			var prohibited *ProhibitedLegalFormTransitionError
-			if !errors.As(guardErr, &prohibited) {
-				t.Fatalf("transition %s -> %s error = %v, want prohibited transition", tc.from, tc.to, guardErr)
-			}
-			if prohibited.From != tc.from || prohibited.To != tc.to || prohibited.Rule != tc.wantRule {
-				t.Fatalf("prohibited error = %+v, want %s -> %s rule %q", prohibited, tc.from, tc.to, tc.wantRule)
-			}
+			e2cAssertTransitionGuard(t, s, tc.from, tc.to, tc.wantProhibited, tc.wantRule)
 		})
+	}
+}
+
+func e2cAssertTransitionGuard(t *testing.T, s *testServer, from, to string,
+	wantProhibited bool, wantRule string) {
+	t.Helper()
+	var guardErr error
+	err := s.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		guardErr = s.svc.validateLegalFormChange(ctx, tx, "party-without-taxpayer",
+			e2cProfileWithForm(from), e2cProfileWithForm(to))
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("guard transaction: %v", err)
+	}
+	if !wantProhibited {
+		if guardErr != nil {
+			t.Fatalf("allowed transition %s -> %s returned %v", from, to, guardErr)
+		}
+		return
+	}
+	var prohibited *ProhibitedLegalFormTransitionError
+	if !errors.As(guardErr, &prohibited) {
+		t.Fatalf("transition %s -> %s error = %v, want prohibited transition", from, to, guardErr)
+	}
+	if prohibited.From != from || prohibited.To != to || prohibited.Rule != wantRule {
+		t.Fatalf("prohibited error = %+v, want %s -> %s rule %q", prohibited, from, to, wantRule)
 	}
 }

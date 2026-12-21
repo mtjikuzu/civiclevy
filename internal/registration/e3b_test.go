@@ -322,6 +322,17 @@ func TestE3bCase3HappyPathSuspendsOnlyTarget(t *testing.T) {
 	c := e3bOpenCase(t, fx, "all checks clear")
 
 	evaluated := e3bEvaluate(t, fx, c.Reference)
+	e3bAssertClearedCase(t, evaluated)
+	if got := e3bTaskCount(t, fx, SuspensionTaskDestinationAccounting); got != 1 {
+		t.Fatalf("refund instructions = %d, want 1", got)
+	}
+
+	executed := e3bApproveClearance(t, fx, c)
+	e3bAssertSuspensionExecution(t, fx, c, executed, sibling)
+}
+
+func e3bAssertClearedCase(t *testing.T, evaluated SuspensionCase) {
+	t.Helper()
 	if evaluated.State != SuspensionCaseStateCleared {
 		t.Fatalf("evaluated case state = %q, want cleared; checks=%+v", evaluated.State, evaluated.Checks)
 	}
@@ -330,15 +341,21 @@ func TestE3bCase3HappyPathSuspendsOnlyTarget(t *testing.T) {
 			t.Fatalf("check %s = %+v, want passed with timestamp", check.Kind, check)
 		}
 	}
-	if got := e3bTaskCount(t, fx, SuspensionTaskDestinationAccounting); got != 1 {
-		t.Fatalf("refund instructions = %d, want 1", got)
-	}
+}
 
+func e3bApproveClearance(t *testing.T, fx *e3bFixture, c SuspensionCase) SuspensionCase {
+	t.Helper()
 	executed, err := fx.s.svc.ApproveSuspensionCase(t.Context(), e3bFinalChecker, "req-e3b-approve",
 		c.Reference, SuspensionCaseDecisionRequest{Reason: e3bStringPtr("clearance verified")})
 	if err != nil {
 		t.Fatalf("final approval: %v", err)
 	}
+	return executed
+}
+
+func e3bAssertSuspensionExecution(t *testing.T, fx *e3bFixture, c SuspensionCase,
+	executed SuspensionCase, sibling TypeRegistration) {
+	t.Helper()
 	if executed.State != SuspensionCaseStateExecuted || executed.FinalChecker != string(e3bFinalChecker.ID) ||
 		executed.ExecutedAt == nil {
 		t.Fatalf("executed case = %+v", executed)
@@ -521,24 +538,8 @@ func TestE3bPendingCaseLocksMaintenanceAndTransferAllowsCorrectionsAndPayments(t
 	fx := newE3bFixture(t, "000000611", "Xena", "Xray")
 	c := e3bOpenCase(t, fx, "locking")
 
-	for _, operation := range []TaxTypeOperation{TaxTypeOperationMaintenance, TaxTypeOperationTransfer} {
-		err := fx.s.svc.AuthorizeTaxTypeOperation(t.Context(), fx.vat.Reference, operation)
-		var locked *SuspensionLockedError
-		if !errors.As(err, &locked) {
-			t.Fatalf("%s operation error = %v, want SuspensionLockedError", operation, err)
-		}
-		if locked.CaseReference != c.Reference || locked.TaxType != "vat" || locked.Operation != operation {
-			t.Fatalf("lock error = %+v", locked)
-		}
-		if api.Status(err) != 409 {
-			t.Fatalf("%s operation status = %d, want 409", operation, api.Status(err))
-		}
-	}
-	for _, operation := range []TaxTypeOperation{TaxTypeOperationCorrection, TaxTypeOperationPayment} {
-		if err := fx.s.svc.AuthorizeTaxTypeOperation(t.Context(), fx.vat.Reference, operation); err != nil {
-			t.Fatalf("%s operation while pending = %v, want nil", operation, err)
-		}
-	}
+	e3bAssertOperationsLocked(t, fx, c, []TaxTypeOperation{TaxTypeOperationMaintenance, TaxTypeOperationTransfer})
+	e3bAssertOperationsAllowed(t, fx, []TaxTypeOperation{TaxTypeOperationCorrection, TaxTypeOperationPayment}, "while pending")
 	if err := fx.s.svc.AuthorizeTaxTypeOperation(t.Context(), fx.vat.Reference, TaxTypeOperation("unknown")); api.Status(err) != 422 {
 		t.Fatalf("unknown operation error = %v (status %d), want 422", err, api.Status(err))
 	}
@@ -559,16 +560,12 @@ func TestE3bPendingCaseLocksMaintenanceAndTransferAllowsCorrectionsAndPayments(t
 	}
 
 	// Database layer: direct configuration and transfer updates are refused.
-	_, err = fx.s.store.Exec(t.Context(),
-		`UPDATE type_registration SET state = 'closed' WHERE reference = $1`, fx.vat.Reference)
-	if err == nil || !isSuspensionLockViolation(err) {
-		t.Fatalf("direct maintenance update error = %v, want suspension lock violation", err)
-	}
-	_, err = fx.s.store.Exec(t.Context(),
-		`UPDATE type_registration SET taxpayer = taxpayer WHERE reference = $1`, fx.vat.Reference)
-	if err == nil || !isSuspensionLockViolation(err) {
-		t.Fatalf("direct transfer update error = %v, want suspension lock violation", err)
-	}
+	e3bAssertSuspensionLockViolation(t, fx,
+		`UPDATE type_registration SET state = 'closed' WHERE reference = $1`,
+		"direct maintenance update error = %v, want suspension lock violation")
+	e3bAssertSuspensionLockViolation(t, fx,
+		`UPDATE type_registration SET taxpayer = taxpayer WHERE reference = $1`,
+		"direct transfer update error = %v, want suspension lock violation")
 
 	// Rejecting the case closes it and releases both layers.
 	rejected, err := fx.s.svc.RejectSuspensionCase(t.Context(), e3bFinalChecker, "req-e3b-lock-reject",
@@ -579,21 +576,54 @@ func TestE3bPendingCaseLocksMaintenanceAndTransferAllowsCorrectionsAndPayments(t
 	if rejected.State != SuspensionCaseStateRejected || rejected.ClosedAt == nil {
 		t.Fatalf("rejected case = %+v", rejected)
 	}
-	for _, operation := range []TaxTypeOperation{
+	e3bAssertOperationsAllowed(t, fx, []TaxTypeOperation{
 		TaxTypeOperationMaintenance, TaxTypeOperationTransfer,
 		TaxTypeOperationCorrection, TaxTypeOperationPayment,
-	} {
-		if err := fx.s.svc.AuthorizeTaxTypeOperation(t.Context(), fx.vat.Reference, operation); err != nil {
-			t.Fatalf("%s after rejection = %v, want nil", operation, err)
+	}, "after rejection")
+	e3bAssertDirectUpdateAllowed(t, fx, `UPDATE type_registration SET updated_at = updated_at WHERE reference = $1`,
+		"maintenance update after rejection = %v, want nil")
+	e3bAssertDirectUpdateAllowed(t, fx, `UPDATE type_registration SET taxpayer = taxpayer WHERE reference = $1`,
+		"transfer update after rejection = %v, want nil")
+}
+
+func e3bAssertOperationsLocked(t *testing.T, fx *e3bFixture, c SuspensionCase, operations []TaxTypeOperation) {
+	t.Helper()
+	for _, operation := range operations {
+		err := fx.s.svc.AuthorizeTaxTypeOperation(t.Context(), fx.vat.Reference, operation)
+		var locked *SuspensionLockedError
+		if !errors.As(err, &locked) {
+			t.Fatalf("%s operation error = %v, want SuspensionLockedError", operation, err)
+		}
+		if locked.CaseReference != c.Reference || locked.TaxType != "vat" || locked.Operation != operation {
+			t.Fatalf("lock error = %+v", locked)
+		}
+		if api.Status(err) != 409 {
+			t.Fatalf("%s operation status = %d, want 409", operation, api.Status(err))
 		}
 	}
-	if _, err := fx.s.store.Exec(t.Context(),
-		`UPDATE type_registration SET updated_at = updated_at WHERE reference = $1`, fx.vat.Reference); err != nil {
-		t.Fatalf("maintenance update after rejection = %v, want nil", err)
+}
+
+func e3bAssertOperationsAllowed(t *testing.T, fx *e3bFixture, operations []TaxTypeOperation, phase string) {
+	t.Helper()
+	for _, operation := range operations {
+		if err := fx.s.svc.AuthorizeTaxTypeOperation(t.Context(), fx.vat.Reference, operation); err != nil {
+			t.Fatalf("%s operation %s = %v, want nil", operation, phase, err)
+		}
 	}
-	if _, err := fx.s.store.Exec(t.Context(),
-		`UPDATE type_registration SET taxpayer = taxpayer WHERE reference = $1`, fx.vat.Reference); err != nil {
-		t.Fatalf("transfer update after rejection = %v, want nil", err)
+}
+
+func e3bAssertSuspensionLockViolation(t *testing.T, fx *e3bFixture, query, message string) {
+	t.Helper()
+	_, err := fx.s.store.Exec(t.Context(), query, fx.vat.Reference)
+	if err == nil || !isSuspensionLockViolation(err) {
+		t.Fatalf(message, err)
+	}
+}
+
+func e3bAssertDirectUpdateAllowed(t *testing.T, fx *e3bFixture, query, message string) {
+	t.Helper()
+	if _, err := fx.s.store.Exec(t.Context(), query, fx.vat.Reference); err != nil {
+		t.Fatalf(message, err)
 	}
 }
 
@@ -608,18 +638,8 @@ func TestE3bBalanceRouting(t *testing.T) {
 		if evaluated.State != SuspensionCaseStateCleared {
 			t.Fatalf("credit case state = %q, want cleared", evaluated.State)
 		}
-		check := e3bFindCheck(t, evaluated.Checks, SuspensionCheckBalances)
-		if check.Detail["route"] != SuspensionRouteRefund || check.Detail["destination"] != SuspensionTaskDestinationAccounting {
-			t.Fatalf("credit balance detail = %+v", check.Detail)
-		}
-		if got := scalarInt(t, fx.s.store,
-			`SELECT count(*) FROM task_notice WHERE destination = $1 AND action = $2`,
-			SuspensionTaskDestinationAccounting, SuspensionTaskActionRefund); got != 1 {
-			t.Fatalf("refund instructions = %d, want 1", got)
-		}
-		if got := scalarInt(t, fx.s.store, `SELECT count(*) FROM refund_payout`); got != 0 {
-			t.Fatalf("refund payout rows = %d, want 0", got)
-		}
+		e3bAssertBalanceRoute(t, fx, evaluated, SuspensionRouteRefund,
+			SuspensionTaskDestinationAccounting, SuspensionTaskActionRefund, 1, 1)
 	})
 	t.Run("debit below 30 days routes collection", func(t *testing.T) {
 		t.Parallel()
@@ -634,22 +654,29 @@ func TestE3bBalanceRouting(t *testing.T) {
 		if evaluated.State != SuspensionCaseStateCleared {
 			t.Fatalf("debit case state = %q, want cleared", evaluated.State)
 		}
-		check := e3bFindCheck(t, evaluated.Checks, SuspensionCheckBalances)
-		if check.Detail["route"] != SuspensionRouteCollection || check.Detail["destination"] != SuspensionTaskDestinationCollection {
-			t.Fatalf("debit balance detail = %+v", check.Detail)
-		}
-		if got := scalarInt(t, fx.s.store,
-			`SELECT count(*) FROM task_notice WHERE destination = $1 AND action = $2`,
-			SuspensionTaskDestinationCollection, SuspensionTaskActionCollection); got != 1 {
-			t.Fatalf("collection instructions = %d, want 1", got)
-		}
-		if got := e3bTaskCount(t, fx, SuspensionTaskDestinationAccounting); got != 0 {
-			t.Fatalf("refund instructions = %d, want 0", got)
-		}
-		if got := scalarInt(t, fx.s.store, `SELECT count(*) FROM refund_payout`); got != 0 {
-			t.Fatalf("refund payout rows = %d, want 0", got)
-		}
+		e3bAssertBalanceRoute(t, fx, evaluated, SuspensionRouteCollection,
+			SuspensionTaskDestinationCollection, SuspensionTaskActionCollection, 1, 0)
 	})
+}
+
+func e3bAssertBalanceRoute(t *testing.T, fx *e3bFixture, evaluated SuspensionCase,
+	route, destination, action string, wantNotices, wantAccounting int64) {
+	t.Helper()
+	check := e3bFindCheck(t, evaluated.Checks, SuspensionCheckBalances)
+	if check.Detail["route"] != route || check.Detail["destination"] != destination {
+		t.Fatalf("balance detail = %+v, want route %s destination %s", check.Detail, route, destination)
+	}
+	if got := scalarInt(t, fx.s.store,
+		`SELECT count(*) FROM task_notice WHERE destination = $1 AND action = $2`,
+		destination, action); got != wantNotices {
+		t.Fatalf("%s instructions = %d, want %d", action, got, wantNotices)
+	}
+	if got := e3bTaskCount(t, fx, SuspensionTaskDestinationAccounting); got != wantAccounting {
+		t.Fatalf("refund instructions = %d, want %d", got, wantAccounting)
+	}
+	if got := scalarInt(t, fx.s.store, `SELECT count(*) FROM refund_payout`); got != 0 {
+		t.Fatalf("refund payout rows = %d, want 0", got)
+	}
 }
 
 func TestE3bExecutionAtomicity(t *testing.T) {
@@ -668,33 +695,10 @@ func TestE3bExecutionAtomicity(t *testing.T) {
 		END; $$`)
 		execR7bSQL(t, fx.s, `CREATE TRIGGER fail_e3b_exec_notice BEFORE INSERT ON domain_events_outbox
 			FOR EACH ROW EXECUTE FUNCTION fail_e3b_exec_notice()`)
-		if _, err := fx.s.svc.ApproveSuspensionCase(t.Context(), e3bFinalChecker, "req-e3b-atomic-notice",
-			c.Reference, SuspensionCaseDecisionRequest{}); err == nil {
-			t.Fatal("approval with failing notification = nil error, want error")
-		}
+		e3bAssertApprovalFails(t, fx, c, "req-e3b-atomic-notice", "approval with failing notification = nil error, want error")
 		dropTrigger(t, fx.s, "fail_e3b_exec_notice", "domain_events_outbox")
-		if got := e3bCaseState(t, fx, c.Reference); got != SuspensionCaseStateCleared {
-			t.Fatalf("case state after failed execution = %q, want cleared", got)
-		}
-		if got := e3bRegistrationState(t, fx, fx.vat.Reference); got != TypeRegistrationStateActive {
-			t.Fatalf("tax type state after failed execution = %q, want active", got)
-		}
-		if got := scalarInt(t, fx.s.store,
-			`SELECT count(*) FROM filing_instruction WHERE case_ref = $1`, c.Reference); got != 0 {
-			t.Fatalf("filing instructions after rollback = %d, want 0", got)
-		}
-		if got := e3bOutboxCount(t, fx, outbox.ActionSuspensionExecuted); got != 0 {
-			t.Fatalf("execution notices after rollback = %d, want 0", got)
-		}
-		if got := scalarInt(t, fx.s.store,
-			`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2`,
-			fx.vat.Reference, ActionTypeRegistrationSuspended); got != 0 {
-			t.Fatalf("suspension history rows after rollback = %d, want 0", got)
-		}
-		if _, err := fx.s.svc.ApproveSuspensionCase(t.Context(), e3bFinalChecker, "req-e3b-atomic-retry",
-			c.Reference, SuspensionCaseDecisionRequest{}); err != nil {
-			t.Fatalf("retry after dropping trigger: %v", err)
-		}
+		e3bAssertExecutionRolledBack(t, fx, c, 0)
+		e3bRetryApprovalAfterTriggerDrop(t, fx, c, "req-e3b-atomic-retry")
 		if got := e3bRegistrationState(t, fx, fx.vat.Reference); got != TypeRegistrationStateSuspended {
 			t.Fatalf("tax type state after retry = %q, want suspended", got)
 		}
@@ -710,34 +714,53 @@ func TestE3bExecutionAtomicity(t *testing.T) {
 		END; $$`)
 		execR7bSQL(t, fx.s, `CREATE TRIGGER fail_e3b_pause_insert BEFORE INSERT ON filing_instruction
 			FOR EACH ROW EXECUTE FUNCTION fail_e3b_pause_insert()`)
-		if _, err := fx.s.svc.ApproveSuspensionCase(t.Context(), e3bFinalChecker, "req-e3b-atomic-filing",
-			c.Reference, SuspensionCaseDecisionRequest{}); err == nil {
-			t.Fatal("approval with failing filing instruction = nil error, want error")
-		}
+		e3bAssertApprovalFails(t, fx, c, "req-e3b-atomic-filing", "approval with failing filing instruction = nil error, want error")
 		dropTrigger(t, fx.s, "fail_e3b_pause_insert", "filing_instruction")
-		if got := e3bCaseState(t, fx, c.Reference); got != SuspensionCaseStateCleared {
-			t.Fatalf("case state after filing rollback = %q, want cleared", got)
-		}
-		if got := e3bRegistrationState(t, fx, fx.vat.Reference); got != TypeRegistrationStateActive {
-			t.Fatalf("tax type state after filing rollback = %q, want active", got)
-		}
-		if got := e3bOutboxCount(t, fx, outbox.ActionSuspensionExecuted); got != 0 {
-			t.Fatalf("execution notices after filing rollback = %d, want 0", got)
-		}
-		if got := scalarInt(t, fx.s.store,
-			`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2`,
-			fx.vat.Reference, ActionTypeRegistrationSuspended); got != 0 {
-			t.Fatalf("suspension history rows after filing rollback = %d, want 0", got)
-		}
-		if _, err := fx.s.svc.ApproveSuspensionCase(t.Context(), e3bFinalChecker, "req-e3b-atomic-filing-retry",
-			c.Reference, SuspensionCaseDecisionRequest{}); err != nil {
-			t.Fatalf("retry after dropping filing trigger: %v", err)
-		}
+		e3bAssertExecutionRolledBack(t, fx, c, 0)
+		e3bRetryApprovalAfterTriggerDrop(t, fx, c, "req-e3b-atomic-filing-retry")
 		if got := scalarInt(t, fx.s.store,
 			`SELECT count(*) FROM filing_instruction WHERE case_ref = $1`, c.Reference); got != 1 {
 			t.Fatalf("filing instructions after retry = %d, want 1", got)
 		}
 	})
+}
+
+func e3bAssertApprovalFails(t *testing.T, fx *e3bFixture, c SuspensionCase, requestID, message string) {
+	t.Helper()
+	if _, err := fx.s.svc.ApproveSuspensionCase(t.Context(), e3bFinalChecker, requestID,
+		c.Reference, SuspensionCaseDecisionRequest{}); err == nil {
+		t.Fatal(message)
+	}
+}
+
+func e3bAssertExecutionRolledBack(t *testing.T, fx *e3bFixture, c SuspensionCase, wantFilingInstructions int64) {
+	t.Helper()
+	if got := e3bCaseState(t, fx, c.Reference); got != SuspensionCaseStateCleared {
+		t.Fatalf("case state after failed execution = %q, want cleared", got)
+	}
+	if got := e3bRegistrationState(t, fx, fx.vat.Reference); got != TypeRegistrationStateActive {
+		t.Fatalf("tax type state after failed execution = %q, want active", got)
+	}
+	if got := scalarInt(t, fx.s.store,
+		`SELECT count(*) FROM filing_instruction WHERE case_ref = $1`, c.Reference); got != wantFilingInstructions {
+		t.Fatalf("filing instructions after rollback = %d, want %d", got, wantFilingInstructions)
+	}
+	if got := e3bOutboxCount(t, fx, outbox.ActionSuspensionExecuted); got != 0 {
+		t.Fatalf("execution notices after rollback = %d, want 0", got)
+	}
+	if got := scalarInt(t, fx.s.store,
+		`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2`,
+		fx.vat.Reference, ActionTypeRegistrationSuspended); got != 0 {
+		t.Fatalf("suspension history rows after rollback = %d, want 0", got)
+	}
+}
+
+func e3bRetryApprovalAfterTriggerDrop(t *testing.T, fx *e3bFixture, c SuspensionCase, requestID string) {
+	t.Helper()
+	if _, err := fx.s.svc.ApproveSuspensionCase(t.Context(), e3bFinalChecker, requestID,
+		c.Reference, SuspensionCaseDecisionRequest{}); err != nil {
+		t.Fatalf("retry after dropping trigger: %v", err)
+	}
 }
 
 func TestE3bConcurrentFinalApprovalsExecuteOnce(t *testing.T) {
@@ -823,33 +846,38 @@ func TestE3bCloseWithoutSuspension(t *testing.T) {
 			if closed.State != tc.state || closed.ClosedAt == nil {
 				t.Fatalf("closed case = %+v", closed)
 			}
-			if got := e3bRegistrationState(t, fx, fx.vat.Reference); got != TypeRegistrationStateActive {
-				t.Fatalf("tax type state = %q, want active", got)
-			}
-			if got := e3bOutboxCount(t, fx, outbox.ActionSuspensionExecuted); got != 0 {
-				t.Fatalf("execution notices = %d, want 0", got)
-			}
-			if got := scalarInt(t, fx.s.store, `SELECT count(*) FROM task_notice`); got != 0 {
-				t.Fatalf("task notices = %d, want 0", got)
-			}
-			if got := scalarInt(t, fx.s.store, `SELECT count(*) FROM filing_instruction`); got != 0 {
-				t.Fatalf("filing instructions = %d, want 0", got)
-			}
-			if got := scalarInt(t, fx.s.store,
-				`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2`,
-				fx.vat.Reference, ActionTypeRegistrationSuspended); got != 0 {
-				t.Fatalf("suspension history rows = %d, want 0", got)
-			}
-			if len(fx.filing.PauseInstructions()) != 0 {
-				t.Fatalf("filing adapter pauses = %+v, want none", fx.filing.PauseInstructions())
-			}
-			_, err = fx.s.svc.ApproveSuspensionCase(t.Context(), e3bFinalChecker, "req-e3b-after-close",
-				c.Reference, SuspensionCaseDecisionRequest{})
-			var caseClosed *SuspensionCaseClosedError
-			if !errors.As(err, &caseClosed) {
-				t.Fatalf("approval after %s = %v, want SuspensionCaseClosedError", tc.name, err)
-			}
+			e3bAssertNoSuspensionEffects(t, fx, tc.name, c.Reference)
 		})
+	}
+}
+
+func e3bAssertNoSuspensionEffects(t *testing.T, fx *e3bFixture, name, caseRef string) {
+	t.Helper()
+	if got := e3bRegistrationState(t, fx, fx.vat.Reference); got != TypeRegistrationStateActive {
+		t.Fatalf("tax type state = %q, want active", got)
+	}
+	if got := e3bOutboxCount(t, fx, outbox.ActionSuspensionExecuted); got != 0 {
+		t.Fatalf("execution notices = %d, want 0", got)
+	}
+	if got := scalarInt(t, fx.s.store, `SELECT count(*) FROM task_notice`); got != 0 {
+		t.Fatalf("task notices = %d, want 0", got)
+	}
+	if got := scalarInt(t, fx.s.store, `SELECT count(*) FROM filing_instruction`); got != 0 {
+		t.Fatalf("filing instructions = %d, want 0", got)
+	}
+	if got := scalarInt(t, fx.s.store,
+		`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2`,
+		fx.vat.Reference, ActionTypeRegistrationSuspended); got != 0 {
+		t.Fatalf("suspension history rows = %d, want 0", got)
+	}
+	if len(fx.filing.PauseInstructions()) != 0 {
+		t.Fatalf("filing adapter pauses = %+v, want none", fx.filing.PauseInstructions())
+	}
+	_, err := fx.s.svc.ApproveSuspensionCase(t.Context(), e3bFinalChecker, "req-e3b-after-close",
+		caseRef, SuspensionCaseDecisionRequest{})
+	var caseClosed *SuspensionCaseClosedError
+	if !errors.As(err, &caseClosed) {
+		t.Fatalf("approval after %s = %v, want SuspensionCaseClosedError", name, err)
 	}
 }
 
@@ -896,9 +924,32 @@ func TestE3bBusinessDayHelperWeekendsHolidaysAndInjectedClock(t *testing.T) {
 
 func TestE3bSuspensionErrorsAndEdgeBranches(t *testing.T) {
 	t.Parallel()
-	ctx := t.Context()
 
 	// Zero-value service methods fail cleanly rather than panicking.
+	e3bAssertZeroServiceErrors(t)
+
+	fx := newE3bFixture(t, "000000618", "Eli", "Echo")
+	c := e3bOpenCase(t, fx, "edge cases")
+
+	// Validation and authority refusals.
+	e3bAssertOpenValidationAndAuthority(t, fx)
+
+	// Evaluating requires an authorized checker or service actor.
+	e3bAssertEvaluationAuthorityErrors(t, fx, c)
+
+	// Missing references report typed not-found errors.
+	e3bAssertMissingCaseErrors(t, fx)
+
+	// Close decisions require a reason and matching revision.
+	e3bAssertCloseDecisionErrors(t, fx, c)
+
+	// Approve with stale revision and closed case after withdrawal.
+	e3bAssertApproveStaleAndClosedCase(t, fx, c)
+}
+
+func e3bAssertZeroServiceErrors(t *testing.T) {
+	t.Helper()
+	ctx := t.Context()
 	var zero Service
 	if _, err := zero.OpenSuspensionCase(ctx, e3bSupervisor, "req", "tin", "ref", SuspensionCaseRequest{}); err == nil {
 		t.Fatal("zero service open = nil error, want error")
@@ -921,11 +972,11 @@ func TestE3bSuspensionErrorsAndEdgeBranches(t *testing.T) {
 	if err := zero.AuthorizeTaxTypeOperation(ctx, "vat", TaxTypeOperationCorrection); err != nil {
 		t.Fatalf("zero service correction guard = %v, want nil", err)
 	}
+}
 
-	fx := newE3bFixture(t, "000000618", "Eli", "Echo")
-	c := e3bOpenCase(t, fx, "edge cases")
-
-	// Validation and authority refusals.
+func e3bAssertOpenValidationAndAuthority(t *testing.T, fx *e3bFixture) {
+	t.Helper()
+	ctx := t.Context()
 	var validation *party.ValidationError
 	if _, err := fx.s.svc.OpenSuspensionCase(ctx, e3bSupervisor, "req-invalid",
 		fx.app.Taxpayer.TIN, fx.vat.Reference, SuspensionCaseRequest{}); !errors.As(err, &validation) {
@@ -941,24 +992,33 @@ func TestE3bSuspensionErrorsAndEdgeBranches(t *testing.T) {
 		fx.app.Taxpayer.TIN, fx.vat.Reference, SuspensionCaseRequest{Reason: e3bStringPtr("maker")}); api.Status(err) != 403 {
 		t.Fatalf("maker open = %v, want forbidden", err)
 	}
-	badOffice := auth.Principal{
-		ID: e3bSupervisor.ID, Roles: []auth.Role{auth.RoleChecker},
-		Office: auth.Office("C"), Offices: []auth.Office{"A"},
-	}
+	badOffice, otherOffice := e3bOfficeMismatchPrincipals()
 	if _, err := fx.s.svc.OpenSuspensionCase(ctx, badOffice, "req-bad-office",
 		fx.app.Taxpayer.TIN, fx.vat.Reference, SuspensionCaseRequest{Reason: e3bStringPtr("office")}); api.Status(err) != 403 {
 		t.Fatalf("bad-office open = %v, want forbidden", err)
-	}
-	otherOffice := auth.Principal{
-		ID: e3bSupervisor.ID, Roles: []auth.Role{auth.RoleChecker},
-		Office: auth.Office("B"), Offices: []auth.Office{"B"},
 	}
 	if _, err := fx.s.svc.OpenSuspensionCase(ctx, otherOffice, "req-other-office",
 		fx.app.Taxpayer.TIN, fx.vat.Reference, SuspensionCaseRequest{Reason: e3bStringPtr("office")}); api.Status(err) != 404 {
 		t.Fatalf("other-office open = %v, want not found", err)
 	}
+}
 
-	// Evaluating requires an authorized checker or service actor.
+func e3bOfficeMismatchPrincipals() (auth.Principal, auth.Principal) {
+	badOffice := auth.Principal{
+		ID: e3bSupervisor.ID, Roles: []auth.Role{auth.RoleChecker},
+		Office: auth.Office("C"), Offices: []auth.Office{"A"},
+	}
+	otherOffice := auth.Principal{
+		ID: e3bSupervisor.ID, Roles: []auth.Role{auth.RoleChecker},
+		Office: auth.Office("B"), Offices: []auth.Office{"B"},
+	}
+	return badOffice, otherOffice
+}
+
+func e3bAssertEvaluationAuthorityErrors(t *testing.T, fx *e3bFixture, c SuspensionCase) {
+	t.Helper()
+	ctx := t.Context()
+	badOffice, otherOffice := e3bOfficeMismatchPrincipals()
 	if _, err := fx.s.svc.EvaluateSuspensionCaseChecks(ctx, e3bMaker, "req-eval-maker", c.Reference); api.Status(err) != 403 {
 		t.Fatalf("maker evaluation = %v, want forbidden", err)
 	}
@@ -968,8 +1028,11 @@ func TestE3bSuspensionErrorsAndEdgeBranches(t *testing.T) {
 	if _, err := fx.s.svc.EvaluateSuspensionCaseChecks(ctx, otherOffice, "req-eval-office", c.Reference); api.Status(err) != 404 {
 		t.Fatalf("other-office evaluation = %v, want not found", err)
 	}
+}
 
-	// Missing references report typed not-found errors.
+func e3bAssertMissingCaseErrors(t *testing.T, fx *e3bFixture) {
+	t.Helper()
+	ctx := t.Context()
 	if _, err := fx.s.svc.GetSuspensionCase(ctx, "missing"); !errors.Is(err, ErrSuspensionCaseNotFound) {
 		t.Fatalf("get missing = %v, want not found", err)
 	}
@@ -982,8 +1045,12 @@ func TestE3bSuspensionErrorsAndEdgeBranches(t *testing.T) {
 	if _, err := fx.s.svc.RejectSuspensionCase(ctx, e3bFinalChecker, "req", "missing", SuspensionCaseDecisionRequest{Reason: e3bStringPtr("r")}); !errors.Is(err, ErrSuspensionCaseNotFound) {
 		t.Fatalf("reject missing = %v, want not found", err)
 	}
+}
 
-	// Close decisions require a reason and matching revision.
+func e3bAssertCloseDecisionErrors(t *testing.T, fx *e3bFixture, c SuspensionCase) {
+	t.Helper()
+	ctx := t.Context()
+	var validation *party.ValidationError
 	if _, err := fx.s.svc.RejectSuspensionCase(ctx, e3bFinalChecker, "req", c.Reference, SuspensionCaseDecisionRequest{}); !errors.As(err, &validation) {
 		t.Fatalf("reject without reason = %v, want validation error", err)
 	}
@@ -995,8 +1062,11 @@ func TestE3bSuspensionErrorsAndEdgeBranches(t *testing.T) {
 		SuspensionCaseDecisionRequest{Reason: e3bStringPtr("r")}); api.Status(err) != 403 {
 		t.Fatalf("maker reject = %v, want forbidden", err)
 	}
+}
 
-	// Approve with stale revision and closed case after withdrawal.
+func e3bAssertApproveStaleAndClosedCase(t *testing.T, fx *e3bFixture, c SuspensionCase) {
+	t.Helper()
+	ctx := t.Context()
 	e3bEvaluate(t, fx, c.Reference)
 	if _, err := fx.s.svc.ApproveSuspensionCase(ctx, e3bFinalChecker, "req-app-stale", c.Reference,
 		SuspensionCaseDecisionRequest{Revision: e3bIntPtr(99)}); !errors.Is(err, ErrStaleRevision) {
@@ -1018,8 +1088,17 @@ func TestE3bSuspensionErrorsAndEdgeBranches(t *testing.T) {
 
 func TestE3bSuspensionAdaptersStoreAndHelperEdges(t *testing.T) {
 	t.Parallel()
-	ctx := t.Context()
 
+	e3bAssertOpenCasesAdapterEdges(t)
+	e3bAssertBalanceAdapterEdges(t)
+	e3bAssertFilingAdapterEdges(t)
+	e3bAssertBalanceRoutingAndStateHelpers(t)
+	e3bAssertCheckValidationAndNilAdapters(t)
+}
+
+func e3bAssertOpenCasesAdapterEdges(t *testing.T) {
+	t.Helper()
+	ctx := t.Context()
 	openAdapter := NewLocalOpenCasesAdapter()
 	if _, err := openAdapter.OpenCases(ctx, OpenCasesQuery{}); err == nil {
 		t.Fatal("open cases with empty tax type = nil error, want error")
@@ -1035,7 +1114,11 @@ func TestE3bSuspensionAdaptersStoreAndHelperEdges(t *testing.T) {
 	if err != nil || len(items) != 1 || items[0].Reference != "c2" {
 		t.Fatalf("open cases after close = %+v, %v", items, err)
 	}
+}
 
+func e3bAssertBalanceAdapterEdges(t *testing.T) {
+	t.Helper()
+	ctx := t.Context()
 	balanceAdapter := NewLocalBalanceAdapter()
 	if _, err := balanceAdapter.Balance(ctx, BalanceQuery{}); err == nil {
 		t.Fatal("balance with empty tax type = nil error, want error")
@@ -1050,7 +1133,11 @@ func TestE3bSuspensionAdaptersStoreAndHelperEdges(t *testing.T) {
 	if err != nil || zero.Kind != BalanceKindNone {
 		t.Fatalf("cleared balance = %+v, %v", zero, err)
 	}
+}
 
+func e3bAssertFilingAdapterEdges(t *testing.T) {
+	t.Helper()
+	ctx := t.Context()
 	filingAdapter := NewLocalSuspensionFilingAdapter()
 	if _, err := filingAdapter.UnpostedReturns(ctx, UnpostedReturnsQuery{}); err == nil {
 		t.Fatal("unposted returns with empty tax type = nil error, want error")
@@ -1065,7 +1152,10 @@ func TestE3bSuspensionAdaptersStoreAndHelperEdges(t *testing.T) {
 	if err := filingAdapter.PauseTaxType(ctx, nil, FilingPauseInstruction{}); err == nil {
 		t.Fatal("pause with nil transaction = nil error, want error")
 	}
+}
 
+func e3bAssertBalanceRoutingAndStateHelpers(t *testing.T) {
+	t.Helper()
 	for _, tc := range []struct {
 		balance TaxTypeBalance
 		today   string
@@ -1088,6 +1178,11 @@ func TestE3bSuspensionAdaptersStoreAndHelperEdges(t *testing.T) {
 	if !IsTerminalSuspensionCaseState(SuspensionCaseStateExecuted) || IsTerminalSuspensionCaseState(SuspensionCaseStateOpened) {
 		t.Fatal("terminal state classification mismatch")
 	}
+}
+
+func e3bAssertCheckValidationAndNilAdapters(t *testing.T) {
+	t.Helper()
+	ctx := t.Context()
 	if err := ValidateSuspensionChecks([]SuspensionCheck{
 		{Kind: SuspensionCheckOpenCases, Outcome: SuspensionCheckPassed, EvaluatedAt: e3bTimePtr(fixedInstant.Add(time.Hour))},
 		{Kind: SuspensionCheckUnpostedReturns, Outcome: SuspensionCheckPassed, EvaluatedAt: e3bTimePtr(fixedInstant)},
@@ -1102,10 +1197,10 @@ func TestE3bSuspensionAdaptersStoreAndHelperEdges(t *testing.T) {
 	}, fixedInstant, 0); !errors.As(err, new(*SuspensionCheckStaleError)) {
 		t.Fatalf("missing check timestamp = %v, want stale error", err)
 	}
-	if got := SuspensionTaskIdempotencyKey("case", "retry", "dest", "act"); got != SuspensionTaskIdempotencyKey("case", "retry", "dest", "act") {
-		t.Fatal("task idempotency key is not deterministic")
+	key := SuspensionTaskIdempotencyKey("case", "retry", "dest", "act")
+	if key != SuspensionTaskIdempotencyKey("case", "retry", "dest", "act") {
+		t.Fatalf("task idempotency key is not deterministic: %q", key)
 	}
-
 	svc := &Service{}
 	if _, err := svc.evaluateOpenCasesCheck(ctx, &SuspensionCase{TaxType: "vat"}, typeActionContext{}); err == nil {
 		t.Fatal("nil open cases adapter = nil error, want error")

@@ -347,84 +347,88 @@ func assertMixedTierSubmission(t *testing.T, s *testServer) {
 
 func TestE2eCase5TierGateCannotBeBypassed(t *testing.T) {
 	t.Parallel()
-	t.Run("tier 2 route missing refuses commit", func(t *testing.T) {
-		t.Parallel()
-		s := newTestServer(t)
-		approved := approveIndividual(t, s)
-		e2mForceReview(s)
-		amendment := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "2 Bypass Road"))
-		assertStatus(t, submitDraft(t, s, tokenOwner, amendment.Reference, 1, ""), http.StatusOK)
-		if _, err := s.store.Exec(t.Context(),
-			`DELETE FROM amendment_tier_route WHERE application = $1`,
-			amendment.Reference); err != nil {
-			t.Fatalf("tamper tier route: %v", err)
-		}
-		assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), reviewApproveBody(t, 1), ""), http.StatusConflict)
-		if got := effectiveFirstLine(t, s, approved.Party); got != "1 Main St" {
-			t.Fatalf("effective address after bypass attempt = %q", got)
-		}
-		if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, amendment.Reference); got != StateSubmitted {
-			t.Fatalf("state after refused bypass = %q, want submitted", got)
-		}
-	})
+	t.Run("tier 2 route missing refuses commit", runE2eTier2RouteMissingRefusesCommit)
+	t.Run("recomputed higher tier after submission refuses commit", runE2eRecomputedHigherTierRefusesCommit)
+	t.Run("tier 1 route without verified one-time code refuses commit", runE2eTier1UnverifiedOneTimeCodeRefusesCommit)
+}
 
-	t.Run("recomputed higher tier after submission refuses commit", func(t *testing.T) {
-		t.Parallel()
-		s := newTestServer(t)
-		approved := approveIndividual(t, s)
-		e2mForceReview(s)
-		allowNewBankToken(t, s)
-		amendment := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "2 Recomputed Road"))
-		assertStatus(t, submitDraft(t, s, tokenOwner, amendment.Reference, 1, ""), http.StatusOK)
-		if _, err := s.store.Exec(t.Context(),
-			`UPDATE party_application_version
-			 SET profile = jsonb_set(profile, '{bank_reference}', to_jsonb($2::text))
-			 WHERE application = $1 AND revision = 1`, amendment.Reference, e2eNewBankToken); err != nil {
-			t.Fatalf("tamper profile change: %v", err)
-		}
-		assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), reviewApproveBody(t, 1), ""), http.StatusConflict)
-		if got := effectiveFirstLine(t, s, approved.Party); got != "1 Main St" {
-			t.Fatalf("effective address after recompute bypass = %q", got)
-		}
-		if got := effectiveBank(t, s, approved.Party, 1); got != "BANKREF12345" {
-			t.Fatalf("effective bank after recompute bypass = %q", got)
-		}
-	})
+func runE2eTier2RouteMissingRefusesCommit(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	approved := approveIndividual(t, s)
+	e2mForceReview(s)
+	amendment := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "2 Bypass Road"))
+	assertStatus(t, submitDraft(t, s, tokenOwner, amendment.Reference, 1, ""), http.StatusOK)
+	if _, err := s.store.Exec(t.Context(),
+		`DELETE FROM amendment_tier_route WHERE application = $1`,
+		amendment.Reference); err != nil {
+		t.Fatalf("tamper tier route: %v", err)
+	}
+	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), reviewApproveBody(t, 1), ""), http.StatusConflict)
+	if got := effectiveFirstLine(t, s, approved.Party); got != "1 Main St" {
+		t.Fatalf("effective address after bypass attempt = %q", got)
+	}
+	if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, amendment.Reference); got != StateSubmitted {
+		t.Fatalf("state after refused bypass = %q, want submitted", got)
+	}
+}
 
-	t.Run("tier 1 route without verified one-time code refuses commit", func(t *testing.T) {
-		t.Parallel()
-		s := newTestServer(t)
-		approved := approveIndividual(t, s)
-		proposed := withAddress(individualWith("000000001", "Ada", "Lovelace"), "1 Main St")
-		proposed["contact"] = map[string]any{"email": "ada@example.test", "phone": "+19876543"}
-		amendment := createAmendment(t, s, proposed)
-		ctx := t.Context()
-		err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-			app, found, loadErr := loadApplication(ctx, tx, amendment.Reference, false)
-			if loadErr != nil || !found {
-				return loadErr
-			}
-			route := TierRouting{
-				Reference: "tier-unverified", Tier: 1, Rule: tierRule(1),
-				DriverFields: []string{contactPhonePath}, FieldTiers: map[string]int{contactPhonePath: 1},
-				PackVersion: s.pack.Edition, RoutedAt: fixedInstant,
-			}
-			if insertErr := insertTierRoute(ctx, tx, app, route); insertErr != nil {
-				return insertErr
-			}
-			_, completeErr := s.svc.completeAmendment(ctx, tx, app, domain.PrincipalID("principal-owner"), "bypass", fixedInstant, "req-bypass")
-			if completeErr == nil {
-				return nil
-			}
-			return completeErr
-		})
-		if err == nil {
-			t.Fatal("completeAmendment without verified one-time code = nil, want refusal")
+func runE2eRecomputedHigherTierRefusesCommit(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	approved := approveIndividual(t, s)
+	e2mForceReview(s)
+	allowNewBankToken(t, s)
+	amendment := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "2 Recomputed Road"))
+	assertStatus(t, submitDraft(t, s, tokenOwner, amendment.Reference, 1, ""), http.StatusOK)
+	if _, err := s.store.Exec(t.Context(),
+		`UPDATE party_application_version
+		 SET profile = jsonb_set(profile, '{bank_reference}', to_jsonb($2::text))
+		 WHERE application = $1 AND revision = 1`, amendment.Reference, e2eNewBankToken); err != nil {
+		t.Fatalf("tamper profile change: %v", err)
+	}
+	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), reviewApproveBody(t, 1), ""), http.StatusConflict)
+	if got := effectiveFirstLine(t, s, approved.Party); got != "1 Main St" {
+		t.Fatalf("effective address after recompute bypass = %q", got)
+	}
+	if got := effectiveBank(t, s, approved.Party, 1); got != "BANKREF12345" {
+		t.Fatalf("effective bank after recompute bypass = %q", got)
+	}
+}
+
+func runE2eTier1UnverifiedOneTimeCodeRefusesCommit(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	approved := approveIndividual(t, s)
+	proposed := withAddress(individualWith("000000001", "Ada", "Lovelace"), "1 Main St")
+	proposed["contact"] = map[string]any{"email": "ada@example.test", "phone": "+19876543"}
+	amendment := createAmendment(t, s, proposed)
+	ctx := t.Context()
+	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		app, found, loadErr := loadApplication(ctx, tx, amendment.Reference, false)
+		if loadErr != nil || !found {
+			return loadErr
 		}
-		if got := effectivePhone(t, s, approved.Party, 1); got != "+12345678" {
-			t.Fatalf("effective phone after tier 1 bypass = %q", got)
+		route := TierRouting{
+			Reference: "tier-unverified", Tier: 1, Rule: tierRule(1),
+			DriverFields: []string{contactPhonePath}, FieldTiers: map[string]int{contactPhonePath: 1},
+			PackVersion: s.pack.Edition, RoutedAt: fixedInstant,
 		}
+		if insertErr := insertTierRoute(ctx, tx, app, route); insertErr != nil {
+			return insertErr
+		}
+		_, completeErr := s.svc.completeAmendment(ctx, tx, app, domain.PrincipalID("principal-owner"), "bypass", fixedInstant, "req-bypass")
+		if completeErr == nil {
+			return nil
+		}
+		return completeErr
 	})
+	if err == nil {
+		t.Fatal("completeAmendment without verified one-time code = nil, want refusal")
+	}
+	if got := effectivePhone(t, s, approved.Party, 1); got != "+12345678" {
+		t.Fatalf("effective phone after tier 1 bypass = %q", got)
+	}
 }
 
 func TestE2eCase6Failures(t *testing.T) {

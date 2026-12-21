@@ -25,8 +25,17 @@ func stringPtr(value string) *string {
 
 func TestModelAndServicePureHelpers(t *testing.T) {
 	t.Parallel()
-	ctx := t.Context()
+	assertModelTransitions(t)
+	assertReasonParsing(t)
+	assertHoldHelpers(t)
+	assertProfileHelpers(t)
+	assertGateAndRefusalHelpers(t)
+	assertAuthorizationRules(t)
+	assertServiceHelpers(t)
+}
 
+func assertModelTransitions(t *testing.T) {
+	t.Helper()
 	if event, ok := Transition(StateDraft, StateSubmitted); !ok || event.Action != ActionSubmitted ||
 		event.PreviousState != StateDraft || event.NextState != StateSubmitted {
 		t.Fatalf("draft to submitted transition = %+v/%v", event, ok)
@@ -37,7 +46,10 @@ func TestModelAndServicePureHelpers(t *testing.T) {
 	if _, ok := Transition("unknown", StateDraft); ok {
 		t.Fatal("unknown source unexpectedly allowed")
 	}
+}
 
+func assertReasonParsing(t *testing.T) {
+	t.Helper()
 	issues := issueList{}
 	if rev := parseRevisionValue(nil, &issues); rev != 0 || len(issues) != 1 || issues[0].Reason != "missing" {
 		t.Fatalf("missing revision parse = %d/%+v", rev, issues)
@@ -79,7 +91,10 @@ func TestModelAndServicePureHelpers(t *testing.T) {
 	if got := parseOptionalReason(&long, &issues); got != "" || issues[0].Reason != "too_long" {
 		t.Fatalf("long optional reason = %q/%+v", got, issues)
 	}
+}
 
+func assertHoldHelpers(t *testing.T) {
+	t.Helper()
 	if holds := holdList(1, 1, CheckResult{Clear: false}); len(holds) != 3 ||
 		holds[0] != HoldPossibleMatch || holds[1] != HoldPossibleMatchConfirmed || holds[2] != HoldChecksPending {
 		t.Fatalf("hold list without gate reasons = %+v", holds)
@@ -104,7 +119,10 @@ func TestModelAndServicePureHelpers(t *testing.T) {
 	if got := dedupeStrings([]string{" a ", "", "a", "b", "b"}); len(got) != 2 || got[0] != "a" || got[1] != "b" {
 		t.Fatalf("dedupeStrings = %+v", got)
 	}
+}
 
+func assertProfileHelpers(t *testing.T) {
+	t.Helper()
 	individual := party.Profile{
 		GivenNames: stringPtr("Ada"), FamilyName: stringPtr("Lovelace"), BirthDate: stringPtr("1990-01-01"),
 		Identity: &party.Identity{
@@ -158,7 +176,11 @@ func TestModelAndServicePureHelpers(t *testing.T) {
 	if len(changed) == 0 {
 		t.Fatal("changedProfileFields found no changes")
 	}
+}
 
+func assertGateAndRefusalHelpers(t *testing.T) {
+	t.Helper()
+	ctx := t.Context()
 	res, err := NoChecks{}.Evaluate(ctx, nil, CheckRequest{})
 	if err != nil || !res.Clear {
 		t.Fatalf("NoChecks Evaluate = %+v/%v", res, err)
@@ -199,7 +221,10 @@ func TestModelAndServicePureHelpers(t *testing.T) {
 	if refusalOffice(auth.Principal{}) != fallbackOffice || refusalOffice(auth.Principal{Office: "A"}) != "A" {
 		t.Fatal("refusalOffice mismatch")
 	}
+}
 
+func assertAuthorizationRules(t *testing.T) {
+	t.Helper()
 	c := clock.NewFixedClock(fixedInstant)
 	pack, err := countrypack.Default(c)
 	if err != nil {
@@ -233,28 +258,24 @@ func TestModelAndServicePureHelpers(t *testing.T) {
 		{name: "stranger", actor: stranger, want: domain.ErrForbidden},
 	}
 	for _, tc := range readCases {
-		err := svcPack.authorizeRead(tc.actor, app)
-		if (tc.want == nil && err != nil) || (tc.want != nil && !errors.Is(err, tc.want)) {
-			t.Fatalf("authorizeRead %s = %v, want %v", tc.name, err, tc.want)
-		}
+		assertAccessError(t, "authorizeRead", tc.name, svcPack.authorizeRead(tc.actor, app), tc.want)
 	}
-	writeCases := []struct {
-		name  string
-		actor auth.Principal
-		want  error
-	}{
-		{name: "owner", actor: owner, want: nil},
-		{name: "other applicant", actor: other, want: domain.ErrNotFound},
-		{name: "maker same office", actor: makerA, want: nil},
-		{name: "maker other office", actor: makerB, want: domain.ErrNotFound},
-		{name: "stranger", actor: stranger, want: domain.ErrForbidden},
+	for _, tc := range readCases {
+		assertAccessError(t, "authorizeWrite", tc.name, svcPack.authorizeWrite(tc.actor, app), tc.want)
 	}
-	for _, tc := range writeCases {
-		err := svcPack.authorizeWrite(tc.actor, app)
-		if (tc.want == nil && err != nil) || (tc.want != nil && !errors.Is(err, tc.want)) {
-			t.Fatalf("authorizeWrite %s = %v, want %v", tc.name, err, tc.want)
-		}
+	assertCheckerRules(t, svcPack, app, makerA, checkerA, checkerB)
+}
+
+func assertAccessError(t *testing.T, op, name string, err, want error) {
+	t.Helper()
+	if (want == nil && err != nil) || (want != nil && !errors.Is(err, want)) {
+		t.Fatalf("%s %s = %v, want %v", op, name, err, want)
 	}
+}
+
+func assertCheckerRules(t *testing.T, svcPack *Service, app Application,
+	makerA, checkerA, checkerB auth.Principal) {
+	t.Helper()
 	if err := svcPack.authorizeChecker(auth.Principal{}, app, nil); !errors.Is(err, domain.ErrForbidden) {
 		t.Fatalf("empty checker error = %v", err)
 	}
@@ -274,7 +295,16 @@ func TestModelAndServicePureHelpers(t *testing.T) {
 	if err := svcPack.authorizeChecker(checkerA, app, []domain.PrincipalID{"principal-maker-a"}); err != nil {
 		t.Fatalf("valid checker error = %v", err)
 	}
+}
 
+func assertServiceHelpers(t *testing.T) {
+	t.Helper()
+	ctx := t.Context()
+	c := clock.NewFixedClock(fixedInstant)
+	pack, err := countrypack.Default(c)
+	if err != nil {
+		t.Fatalf("load pack: %v", err)
+	}
 	evalSvc := &Service{pack: pack}
 	if res, err := evalSvc.evaluateChecks(ctx, nil, Application{Reference: "a", Revision: 1}, "principal", "req"); err == nil || res.Clear {
 		t.Fatalf("evaluateChecks nil transaction = %+v/%v", res, err)
@@ -303,6 +333,7 @@ func TestModelAndServicePureHelpers(t *testing.T) {
 			t.Fatalf("safeDetail(%d) = %q, want %q", status, got, want)
 		}
 	}
+	validation := validationError(issueList{{Pointer: "/x", Reason: "missing", Detail: "required"}})
 	for _, cause := range []error{api.ErrBodyTooLarge, domain.ErrForbidden, validation, errors.New("boom")} {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/test", nil)

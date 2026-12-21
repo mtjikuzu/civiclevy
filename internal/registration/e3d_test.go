@@ -237,6 +237,29 @@ func TestE3dCase2ApprovalQueuesEffectiveDatedEventsAndReplayIsIdempotent(t *test
 	approve := fx.s.request(t, tokenCheckerA, http.MethodPost, decisionPath, actionBody(t, 1, "verified"), "")
 	assertStatus(t, approve, http.StatusOK)
 	reg := decodeTypeRegistration(t, approve)
+	e3dAssertReactivationApproved(t, reg, effective, statusReq)
+	e3dAssertReinstatementQueued(t, fx, effective, "initial")
+
+	decidedBefore := e3dReadOutboxStatusDecidedAt(t, fx, statusReq.Reference)
+	replay := fx.s.request(t, tokenCheckerA, http.MethodPost, decisionPath, actionBody(t, 1, "verified"), "")
+	assertStatus(t, replay, http.StatusOK)
+	again := decodeTypeRegistration(t, replay)
+	if again.Reference != reg.Reference || again.State != TypeRegistrationStateActive || again.EffectiveDate != effective {
+		t.Fatalf("replayed registration = %+v, want active effective %s", again, effective)
+	}
+	if decidedAfter := e3dReadOutboxStatusDecidedAt(t, fx, statusReq.Reference); decidedAfter != decidedBefore {
+		t.Fatalf("replay changed decided_at = %q, want %q", decidedAfter, decidedBefore)
+	}
+	e3dAssertReinstatementQueued(t, fx, effective, "replay")
+	if got := scalarInt(t, fx.s.store,
+		`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2`,
+		fx.vat.Reference, ActionTypeRegistrationReactivated); got != 1 {
+		t.Fatalf("reactivation history rows after replay = %d, want 1", got)
+	}
+}
+
+func e3dAssertReactivationApproved(t *testing.T, reg TypeRegistration, effective string, statusReq TypeStatusRequest) {
+	t.Helper()
 	if reg.State != TypeRegistrationStateActive || reg.EffectiveDate != effective {
 		t.Fatalf("reactivated registration = %+v, want active effective %s", reg, effective)
 	}
@@ -252,49 +275,28 @@ func TestE3dCase2ApprovalQueuesEffectiveDatedEventsAndReplayIsIdempotent(t *test
 	if !foundStatus {
 		t.Fatalf("approved status request missing from registration: %+v", reg.StatusRequests)
 	}
-	if got := e3dOutboxEventCount(t, fx.s, outbox.ActionFilingResumption, effective); got != 1 {
-		t.Fatalf("filing resumption events for %s = %d, want 1", effective, got)
-	}
-	if got := e3dOutboxEventCount(t, fx.s, outbox.ActionCertificateReplacement, effective); got != 1 {
-		t.Fatalf("certificate replacement events for %s = %d, want 1", effective, got)
-	}
-	if got := scalarInt(t, fx.s.store,
-		`SELECT count(*) FROM domain_events_outbox WHERE event_type IN ($1, $2)`,
-		outbox.EventType(outbox.ActionFilingResumption), outbox.EventType(outbox.ActionCertificateReplacement)); got != 2 {
-		t.Fatalf("reinstatement outbox rows = %d, want 2", got)
-	}
+}
 
-	decidedBefore := scalarString(t, fx.s.store,
-		`SELECT COALESCE(to_char(decided_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'), '')
-		 FROM type_registration_status_request WHERE reference = $1`, statusReq.Reference)
-	replay := fx.s.request(t, tokenCheckerA, http.MethodPost, decisionPath, actionBody(t, 1, "verified"), "")
-	assertStatus(t, replay, http.StatusOK)
-	again := decodeTypeRegistration(t, replay)
-	if again.Reference != reg.Reference || again.State != TypeRegistrationStateActive || again.EffectiveDate != effective {
-		t.Fatalf("replayed registration = %+v, want active effective %s", again, effective)
-	}
-	decidedAfter := scalarString(t, fx.s.store,
-		`SELECT COALESCE(to_char(decided_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'), '')
-		 FROM type_registration_status_request WHERE reference = $1`, statusReq.Reference)
-	if decidedAfter != decidedBefore {
-		t.Fatalf("replay changed decided_at = %q, want %q", decidedAfter, decidedBefore)
-	}
+func e3dAssertReinstatementQueued(t *testing.T, fx *e3bFixture, effective, stage string) {
+	t.Helper()
 	if got := e3dOutboxEventCount(t, fx.s, outbox.ActionFilingResumption, effective); got != 1 {
-		t.Fatalf("filing resumption events after replay = %d, want 1", got)
+		t.Fatalf("filing resumption events after %s = %d, want 1", stage, got)
 	}
 	if got := e3dOutboxEventCount(t, fx.s, outbox.ActionCertificateReplacement, effective); got != 1 {
-		t.Fatalf("certificate replacement events after replay = %d, want 1", got)
+		t.Fatalf("certificate replacement events after %s = %d, want 1", stage, got)
 	}
 	if got := scalarInt(t, fx.s.store,
 		`SELECT count(*) FROM domain_events_outbox WHERE event_type IN ($1, $2)`,
 		outbox.EventType(outbox.ActionFilingResumption), outbox.EventType(outbox.ActionCertificateReplacement)); got != 2 {
-		t.Fatalf("reinstatement outbox rows after replay = %d, want 2", got)
+		t.Fatalf("reinstatement outbox rows after %s = %d, want 2", stage, got)
 	}
-	if got := scalarInt(t, fx.s.store,
-		`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2`,
-		fx.vat.Reference, ActionTypeRegistrationReactivated); got != 1 {
-		t.Fatalf("reactivation history rows after replay = %d, want 1", got)
-	}
+}
+
+func e3dReadOutboxStatusDecidedAt(t *testing.T, fx *e3bFixture, reference string) string {
+	t.Helper()
+	return scalarString(t, fx.s.store,
+		`SELECT COALESCE(to_char(decided_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'), '')
+		 FROM type_registration_status_request WHERE reference = $1`, reference)
 }
 
 func TestE3dReactivationRejectsInactiveParent(t *testing.T) {
@@ -428,51 +430,61 @@ func TestE3dOutboxFailureRollsBackReactivation(t *testing.T) {
 	for _, action := range []string{outbox.ActionFilingResumption, outbox.ActionCertificateReplacement} {
 		t.Run(action, func(t *testing.T) {
 			t.Parallel()
-			fx := newE3dFixtureAt(t, fixedInstant, "000000806", "Sara", "Sierra")
-			e3dSuspendTarget(t, fx)
-			today := fixedInstant.Format("2006-01-02")
-			statusReq := e3dProposeReactivation(t, fx, tokenMakerA, today)
-			eventType := outbox.EventType(action)
-			execR7bSQL(t, fx.s, `CREATE FUNCTION fail_e3d_outbox() RETURNS trigger LANGUAGE plpgsql AS $$
-			BEGIN
-				IF NEW.event_type = '`+eventType+`' THEN
-					RAISE EXCEPTION 'forced outbox failure';
-				END IF;
-				RETURN NEW;
-			END; $$`)
-			execR7bSQL(t, fx.s, `CREATE TRIGGER fail_e3d_outbox BEFORE INSERT ON domain_events_outbox
-				FOR EACH ROW EXECUTE FUNCTION fail_e3d_outbox()`)
-			decisionPath := typeStatusDecisionPath(fx.app.Taxpayer.TIN, fx.vat.Reference, statusReq.Reference, "approve")
-			rec := fx.s.request(t, tokenCheckerA, http.MethodPost, decisionPath, actionBody(t, 1, "verified"), "")
-			assertStatus(t, rec, http.StatusInternalServerError)
-			dropTrigger(t, fx.s, "fail_e3d_outbox", "domain_events_outbox")
-			if got := e3bRegistrationState(t, fx, fx.vat.Reference); got != TypeRegistrationStateSuspended {
-				t.Fatalf("tax type state after outbox failure = %q, want suspended", got)
-			}
-			if got := scalarString(t, fx.s.store,
-				`SELECT decision_state FROM type_registration_status_request WHERE reference = $1`,
-				statusReq.Reference); got != TypeStatusRequestPending {
-				t.Fatalf("status request state after outbox failure = %q, want pending", got)
-			}
-			if got := scalarInt(t, fx.s.store,
-				`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2`,
-				fx.vat.Reference, ActionTypeRegistrationReactivated); got != 0 {
-				t.Fatalf("reactivation history rows after failure = %d, want 0", got)
-			}
-			e3dAssertNoReinstatementOutbox(t, fx.s)
-			retry := fx.s.request(t, tokenCheckerA, http.MethodPost, decisionPath, actionBody(t, 1, "verified"), "")
-			assertStatus(t, retry, http.StatusOK)
-			if got := e3bRegistrationState(t, fx, fx.vat.Reference); got != TypeRegistrationStateActive {
-				t.Fatalf("tax type state after retry = %q, want active", got)
-			}
-			if got := e3dOutboxEventCount(t, fx.s, outbox.ActionFilingResumption, today); got != 1 {
-				t.Fatalf("filing resumption events after retry = %d, want 1", got)
-			}
-			if got := e3dOutboxEventCount(t, fx.s, outbox.ActionCertificateReplacement, today); got != 1 {
-				t.Fatalf("certificate replacement events after retry = %d, want 1", got)
-			}
+			e3dAssertOutboxFailureRollsBack(t, action)
 		})
 	}
+}
+
+func e3dAssertOutboxFailureRollsBack(t *testing.T, action string) {
+	t.Helper()
+	fx := newE3dFixtureAt(t, fixedInstant, "000000806", "Sara", "Sierra")
+	e3dSuspendTarget(t, fx)
+	today := fixedInstant.Format("2006-01-02")
+	statusReq := e3dProposeReactivation(t, fx, tokenMakerA, today)
+	eventType := outbox.EventType(action)
+	execR7bSQL(t, fx.s, `CREATE FUNCTION fail_e3d_outbox() RETURNS trigger LANGUAGE plpgsql AS $$
+	BEGIN
+		IF NEW.event_type = '`+eventType+`' THEN
+			RAISE EXCEPTION 'forced outbox failure';
+		END IF;
+		RETURN NEW;
+	END; $$`)
+	execR7bSQL(t, fx.s, `CREATE TRIGGER fail_e3d_outbox BEFORE INSERT ON domain_events_outbox
+		FOR EACH ROW EXECUTE FUNCTION fail_e3d_outbox()`)
+	decisionPath := typeStatusDecisionPath(fx.app.Taxpayer.TIN, fx.vat.Reference, statusReq.Reference, "approve")
+	rec := fx.s.request(t, tokenCheckerA, http.MethodPost, decisionPath, actionBody(t, 1, "verified"), "")
+	assertStatus(t, rec, http.StatusInternalServerError)
+	dropTrigger(t, fx.s, "fail_e3d_outbox", "domain_events_outbox")
+	e3dAssertOutboxFailureLeftPending(t, fx, statusReq)
+	retry := fx.s.request(t, tokenCheckerA, http.MethodPost, decisionPath, actionBody(t, 1, "verified"), "")
+	assertStatus(t, retry, http.StatusOK)
+	if got := e3bRegistrationState(t, fx, fx.vat.Reference); got != TypeRegistrationStateActive {
+		t.Fatalf("tax type state after retry = %q, want active", got)
+	}
+	if got := e3dOutboxEventCount(t, fx.s, outbox.ActionFilingResumption, today); got != 1 {
+		t.Fatalf("filing resumption events after retry = %d, want 1", got)
+	}
+	if got := e3dOutboxEventCount(t, fx.s, outbox.ActionCertificateReplacement, today); got != 1 {
+		t.Fatalf("certificate replacement events after retry = %d, want 1", got)
+	}
+}
+
+func e3dAssertOutboxFailureLeftPending(t *testing.T, fx *e3bFixture, statusReq TypeStatusRequest) {
+	t.Helper()
+	if got := e3bRegistrationState(t, fx, fx.vat.Reference); got != TypeRegistrationStateSuspended {
+		t.Fatalf("tax type state after outbox failure = %q, want suspended", got)
+	}
+	if got := scalarString(t, fx.s.store,
+		`SELECT decision_state FROM type_registration_status_request WHERE reference = $1`,
+		statusReq.Reference); got != TypeStatusRequestPending {
+		t.Fatalf("status request state after outbox failure = %q, want pending", got)
+	}
+	if got := scalarInt(t, fx.s.store,
+		`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2`,
+		fx.vat.Reference, ActionTypeRegistrationReactivated); got != 0 {
+		t.Fatalf("reactivation history rows after failure = %d, want 0", got)
+	}
+	e3dAssertNoReinstatementOutbox(t, fx.s)
 }
 
 func TestE3dConcurrentDuplicateApprovalsQueueOnce(t *testing.T) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -162,6 +163,29 @@ func TestE4fGivenTwoActiveTypesVerifiedVATCessationWithdrawnRestoresVATOnly(t *t
 	statusReq := tirionE4fProposeClose(t, fx,
 		typeStatusRequestsPath(fx.app.Taxpayer.TIN, vat.Reference),
 		"CESS-VAT-18", documentaryClosureVerification("CESS-VAT-18", "2026-06-18"))
+	e4fAssertVATTruncation(t, fx, statusReq, vat, sibling)
+	e4fAssertScopedClearanceCleared(t, fx, statusReq.Reference)
+
+	withdraw := fx.s.request(t, tokenMakerA, http.MethodPost,
+		typeStatusDecisionPath(fx.app.Taxpayer.TIN, vat.Reference, statusReq.Reference, "withdraw"),
+		actionBody(t, 1, "applicant withdrew"), "")
+	assertStatus(t, withdraw, http.StatusOK)
+	withdrawn := decodeTypeRegistration(t, withdraw)
+	if withdrawn.State != TypeRegistrationStateActive {
+		t.Fatalf("withdrawn VAT registration = %+v, want active", withdrawn)
+	}
+	e4fAssertVATRestore(t, fx, statusReq, vat, sibling)
+
+	replayed := fx.s.request(t, tokenMakerA, http.MethodPost,
+		typeStatusDecisionPath(fx.app.Taxpayer.TIN, vat.Reference, statusReq.Reference, "withdraw"),
+		actionBody(t, 1, "applicant withdrew again"), "")
+	assertStatus(t, replayed, http.StatusOK)
+	e4fAssertWithdrawalReplayEffects(t, fx, statusReq, vat, sibling)
+}
+
+func e4fAssertVATTruncation(t *testing.T, fx *tirionE4fFixture, statusReq TypeStatusRequest,
+	vat, sibling TypeRegistration) {
+	t.Helper()
 	if statusReq.VerificationState != VerificationOutcomeConfirmed {
 		t.Fatalf("verified VAT closure case = %+v", statusReq)
 	}
@@ -176,14 +200,7 @@ func TestE4fGivenTwoActiveTypesVerifiedVATCessationWithdrawnRestoresVATOnly(t *t
 		truncate.EffectiveDate != "2026-06-18" {
 		t.Fatalf("truncation instruction = %+v", truncate)
 	}
-	if len(truncate.Targets) != 1 || truncate.Targets[0].Registration != vat.Reference ||
-		truncate.Targets[0].TaxType != "vat" ||
-		truncate.Targets[0].FinalPeriodStart != "2026-06-01" ||
-		truncate.Targets[0].FinalPeriodEnd != "2026-06-18" ||
-		truncate.Targets[0].DueDate != "2026-06-28" ||
-		truncate.Targets[0].CancelledFrom != "2026-07-01" {
-		t.Fatalf("truncation targets = %+v", truncate.Targets)
-	}
+	e4fAssertVATTruncationTargets(t, truncate.Targets, vat)
 	if got := scalarInt(t, fx.s.store,
 		`SELECT count(*) FROM deregistration_filing_instruction
 		 WHERE case_ref = $1 AND instruction = 'truncate'`, statusReq.Reference); got != 1 {
@@ -193,22 +210,34 @@ func TestE4fGivenTwoActiveTypesVerifiedVATCessationWithdrawnRestoresVATOnly(t *t
 		statusReq.Reference); strings.Contains(got, sibling.Reference) {
 		t.Fatalf("sibling account leaked into truncation payload: %s", got)
 	}
-	clearance, err := fx.s.svc.GetDeregistrationClearance(t.Context(), statusReq.Reference)
+}
+
+func e4fAssertVATTruncationTargets(t *testing.T, targets []FilingPeriodTarget, vat TypeRegistration) {
+	t.Helper()
+	if len(targets) != 1 || targets[0].Registration != vat.Reference ||
+		targets[0].TaxType != "vat" ||
+		targets[0].FinalPeriodStart != "2026-06-01" ||
+		targets[0].FinalPeriodEnd != "2026-06-18" ||
+		targets[0].DueDate != "2026-06-28" ||
+		targets[0].CancelledFrom != "2026-07-01" {
+		t.Fatalf("truncation targets = %+v", targets)
+	}
+}
+
+func e4fAssertScopedClearanceCleared(t *testing.T, fx *tirionE4fFixture, caseRef string) {
+	t.Helper()
+	clearance, err := fx.s.svc.GetDeregistrationClearance(t.Context(), caseRef)
 	if err != nil {
 		t.Fatalf("get scoped clearance: %v", err)
 	}
 	if clearance.ClosureBlocked || clearance.State != DeregistrationClearanceStateCleared {
 		t.Fatalf("scoped clearance = %+v, want cleared despite sibling open case", clearance)
 	}
+}
 
-	withdraw := fx.s.request(t, tokenMakerA, http.MethodPost,
-		typeStatusDecisionPath(fx.app.Taxpayer.TIN, vat.Reference, statusReq.Reference, "withdraw"),
-		actionBody(t, 1, "applicant withdrew"), "")
-	assertStatus(t, withdraw, http.StatusOK)
-	withdrawn := decodeTypeRegistration(t, withdraw)
-	if withdrawn.State != TypeRegistrationStateActive {
-		t.Fatalf("withdrawn VAT registration = %+v, want active", withdrawn)
-	}
+func e4fAssertVATRestore(t *testing.T, fx *tirionE4fFixture, statusReq TypeStatusRequest,
+	vat, sibling TypeRegistration) {
+	t.Helper()
 	restores := fx.filing.RestoreInstructions()
 	if len(restores) != 1 {
 		t.Fatalf("restore instructions = %+v, want 1", restores)
@@ -233,11 +262,11 @@ func TestE4fGivenTwoActiveTypesVerifiedVATCessationWithdrawnRestoresVATOnly(t *t
 		statusReq.Reference); strings.Contains(got, sibling.Reference) {
 		t.Fatalf("sibling account leaked into restore payload: %s", got)
 	}
+}
 
-	replayed := fx.s.request(t, tokenMakerA, http.MethodPost,
-		typeStatusDecisionPath(fx.app.Taxpayer.TIN, vat.Reference, statusReq.Reference, "withdraw"),
-		actionBody(t, 1, "applicant withdrew again"), "")
-	assertStatus(t, replayed, http.StatusOK)
+func e4fAssertWithdrawalReplayEffects(t *testing.T, fx *tirionE4fFixture, statusReq TypeStatusRequest,
+	vat, sibling TypeRegistration) {
+	t.Helper()
 	if got := len(fx.filing.RestoreInstructions()); got != 1 {
 		t.Fatalf("restore instructions after replay = %d, want 1", got)
 	}
@@ -293,41 +322,58 @@ func TestE4fGroundOutcomes(t *testing.T) {
 				map[string]any{"type": "vat", "voluntary": true})
 			vat := fx.active["vat"]
 			if tc.seedRegister {
-				adapter, ok := fx.s.svc.groundVerification.(*LocalGroundVerificationAdapter)
-				if !ok {
-					t.Fatalf("default ground adapter = %T", fx.s.svc.groundVerification)
-				}
-				adapter.SeedConfirmation(fx.app.Taxpayer.TIN, GroundClosure, GroundConfirmation{
-					Issuer: "Company Register", ExternalReference: "REG-CLOSE-18",
-					ConfirmedOn: "2026-06-18", EventDate: "2026-06-18",
-				})
+				e4fSeedRegisterClosureConfirmation(t, fx)
 			}
 			statusReq := tirionE4fProposeClose(t, fx,
 				typeStatusRequestsPath(fx.app.Taxpayer.TIN, vat.Reference),
 				"CESS-BELOW-"+tc.name, tc.verification)
-			if tc.wantBlocked {
-				if statusReq.VerificationState != VerificationOutcomeBlockedMissingProof ||
-					!slicesContains(statusReq.MissingProofs, ProofClosureEvidence) {
-					t.Fatalf("blocked proposal = %+v", statusReq)
-				}
-			} else if statusReq.VerificationState != VerificationOutcomeConfirmed ||
-				len(statusReq.MissingProofs) != 0 || statusReq.TerminalOutcome != TerminalOutcomeClosure {
-				t.Fatalf("verified proposal = %+v", statusReq)
-			}
+			e4fAssertGroundProposalOutcome(t, statusReq, tc.wantBlocked)
 			approve := fx.s.request(t, tokenCheckerA, http.MethodPost,
 				typeStatusDecisionPath(fx.app.Taxpayer.TIN, vat.Reference, statusReq.Reference, "approve"),
 				actionBody(t, 1, "closure review"), "")
-			if tc.wantBlocked {
-				assertStatus(t, approve, http.StatusConflict)
-			} else {
-				assertStatus(t, approve, http.StatusOK)
-			}
+			e4fAssertGroundApprovalStatus(t, approve, tc.wantBlocked)
 			if got := scalarString(t, fx.s.store,
 				`SELECT state FROM type_registration WHERE reference = $1`, vat.Reference); got != tc.wantState {
 				t.Fatalf("VAT state = %q, want %q", got, tc.wantState)
 			}
 		})
 	}
+}
+
+func e4fSeedRegisterClosureConfirmation(t *testing.T, fx *tirionE4fFixture) {
+	t.Helper()
+	adapter, ok := fx.s.svc.groundVerification.(*LocalGroundVerificationAdapter)
+	if !ok {
+		t.Fatalf("default ground adapter = %T", fx.s.svc.groundVerification)
+	}
+	adapter.SeedConfirmation(fx.app.Taxpayer.TIN, GroundClosure, GroundConfirmation{
+		Issuer: "Company Register", ExternalReference: "REG-CLOSE-18",
+		ConfirmedOn: "2026-06-18", EventDate: "2026-06-18",
+	})
+}
+
+func e4fAssertGroundProposalOutcome(t *testing.T, statusReq TypeStatusRequest, wantBlocked bool) {
+	t.Helper()
+	if wantBlocked {
+		if statusReq.VerificationState != VerificationOutcomeBlockedMissingProof ||
+			!slicesContains(statusReq.MissingProofs, ProofClosureEvidence) {
+			t.Fatalf("blocked proposal = %+v", statusReq)
+		}
+		return
+	}
+	if statusReq.VerificationState != VerificationOutcomeConfirmed ||
+		len(statusReq.MissingProofs) != 0 || statusReq.TerminalOutcome != TerminalOutcomeClosure {
+		t.Fatalf("verified proposal = %+v", statusReq)
+	}
+}
+
+func e4fAssertGroundApprovalStatus(t *testing.T, approve *httptest.ResponseRecorder, wantBlocked bool) {
+	t.Helper()
+	if wantBlocked {
+		assertStatus(t, approve, http.StatusConflict)
+		return
+	}
+	assertStatus(t, approve, http.StatusOK)
 }
 
 func TestE4fDirectApprovalBlockedUntilAllClearanceGatesPass(t *testing.T) {

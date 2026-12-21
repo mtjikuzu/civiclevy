@@ -532,7 +532,7 @@ func (s *Service) evaluateDeregistrationBalanceTx(ctx context.Context, tx pgx.Tx
 	requestID string, statusReq TaxpayerStatusRequest, cctx deregistrationClearanceContext,
 	taxType string, balance TaxTypeBalance, toleranceText string, tolerance int64,
 	now time.Time) (map[string]any, string, string, error) {
-	decision, err := DecideBalanceRoute(balance, now.Format("2006-01-02"))
+	decision, err := DecideBalanceRoute(balance, now.Format(isoDateLayout))
 	if err != nil {
 		return nil, "", "", err
 	}
@@ -810,11 +810,11 @@ func deregistrationClearedAt(previous DeregistrationClearance, previousFound boo
 func deregistrationClosureDate(clearance DeregistrationClearance, now time.Time) string {
 	switch {
 	case clearance.ClearedAt != nil:
-		return clearance.ClearedAt.UTC().Format("2006-01-02")
+		return clearance.ClearedAt.UTC().Format(isoDateLayout)
 	case !clearance.LastEvaluatedAt.IsZero():
-		return clearance.LastEvaluatedAt.UTC().Format("2006-01-02")
+		return clearance.LastEvaluatedAt.UTC().Format(isoDateLayout)
 	default:
-		return now.UTC().Format("2006-01-02")
+		return now.UTC().Format(isoDateLayout)
 	}
 }
 
@@ -822,7 +822,7 @@ func deregistrationClosureDate(clearance DeregistrationClearance, now time.Time)
 // path and returns the date the final gate passed when closure may proceed.
 func (s *Service) enforceDeregistrationClearance(ctx context.Context, tx pgx.Tx,
 	actor auth.Principal, requestID string, dec parentDecisionContext, now time.Time) (string, error) {
-	today := now.UTC().Format("2006-01-02")
+	today := now.UTC().Format(isoDateLayout)
 	scoped, err := s.isTypeClosureCaseTx(ctx, tx, dec.statusReq.Reference)
 	if err != nil {
 		return "", err
@@ -865,7 +865,7 @@ func deregistrationStoredBlockReason(stored DeregistrationClearance, found bool,
 		}
 		return blocking
 	}
-	if stored.LastEvaluatedAt.UTC().Format("2006-01-02") != today {
+	if stored.LastEvaluatedAt.UTC().Format(isoDateLayout) != today {
 		return []string{DeregistrationReasonClearanceStale}
 	}
 	return nil
@@ -952,8 +952,7 @@ func authorizeDeregistrationRefundConfirmer(actor auth.Principal) error {
 // ConfirmDeregistrationRefund records Accounting confirmation that the
 // requested refund for a credit balance was completed. Confirmation is
 // idempotent and later daily rechecks pass the balance gate.
-func (s *Service) ConfirmDeregistrationRefund(ctx context.Context, actor auth.Principal, _ string,
-	reference string) (DeregistrationRefundRequest, error) {
+func (s *Service) ConfirmDeregistrationRefund(ctx context.Context, actor auth.Principal, _, reference string) (DeregistrationRefundRequest, error) {
 	if s.store == nil {
 		return DeregistrationRefundRequest{}, fmt.Errorf("confirm deregistration refund: store unavailable")
 	}
@@ -984,8 +983,7 @@ func (s *Service) ConfirmDeregistrationRefund(ctx context.Context, actor auth.Pr
 // exactly one refund/clearance subject addressed by its case reference and tax
 // type. An acknowledgement for another case or tax type cannot confirm this
 // subject. Repeating the acknowledgement is idempotent.
-func (s *Service) AcknowledgeRefundClearance(ctx context.Context, actor auth.Principal, _ string,
-	caseReference, taxType string) (DeregistrationRefundRequest, error) {
+func (s *Service) AcknowledgeRefundClearance(ctx context.Context, actor auth.Principal, _, caseReference, taxType string) (DeregistrationRefundRequest, error) {
 	if s.store == nil {
 		return DeregistrationRefundRequest{}, fmt.Errorf("acknowledge refund clearance: store unavailable")
 	}

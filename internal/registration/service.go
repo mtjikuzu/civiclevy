@@ -726,7 +726,7 @@ func (s *Service) hydrateBindings(ctx context.Context, actor auth.Principal, app
 		app.Candidates = candidates
 	}
 	now := s.clock.Now().UTC()
-	today := now.Format("2006-01-02")
+	today := now.Format(isoDateLayout)
 	if len(app.Selections) > 0 {
 		app.Eligibility = party.EvaluateTaxChoices(app.Profile, app.Selections, s.pack, today, true, s.evalOptions()...)
 	} else {
@@ -1689,7 +1689,7 @@ func (s *Service) commitReviewState(ctx context.Context, tx pgx.Tx, actor auth.P
 // application requires a reason and stays in its original lineage.
 func (s *Service) Revise(ctx context.Context, actor auth.Principal, requestID, reference string, req ReviseRequest) (Application, error) {
 	now := s.clock.Now().UTC()
-	today := now.Format("2006-01-02")
+	today := now.Format(isoDateLayout)
 	return s.execute(ctx, actor, requestID, purposeRevision, func(ctx context.Context, tx pgx.Tx) (result, error) {
 		return s.reviseCore(ctx, tx, actor, requestID, reference, req, now, today)
 	})
@@ -2075,7 +2075,7 @@ func (s *Service) onboardingTypeChoices(app Application, now time.Time) ([]count
 	if !app.acceptsSelections() || len(app.Selections) == 0 {
 		return nil, nil
 	}
-	normalized, _, issues := s.validateOnboardingSelections(app, now.Format("2006-01-02"))
+	normalized, _, issues := s.validateOnboardingSelections(app, now.Format(isoDateLayout))
 	if len(issues) > 0 {
 		return nil, refuse(app.Reference, app.Office, validationError(issueList(issues)))
 	}
@@ -2085,7 +2085,7 @@ func (s *Service) onboardingTypeChoices(app Application, now time.Time) ([]count
 func (s *Service) carryOnboardingTypeRequests(ctx context.Context, tx pgx.Tx, app Application,
 	taxpayer TINRecord, requestedTypes []countrypack.TaxChoice, actor domain.PrincipalID, now time.Time, requestID string) error {
 	if err := s.recordTaxpayerActivity(ctx, tx, taxpayer.Reference, ActivityRegistration,
-		now.Format("2006-01-02"), app.Reference, actor, app.Office, now, requestID); err != nil {
+		now.Format(isoDateLayout), app.Reference, actor, app.Office, now, requestID); err != nil {
 		return err
 	}
 	if len(requestedTypes) == 0 {
@@ -2456,7 +2456,7 @@ func (s *Service) recordAmendmentActivity(ctx context.Context, tx pgx.Tx, priorP
 		return nil
 	}
 	return s.recordTaxpayerActivity(ctx, tx, taxpayer.Reference, ActivityProfileChange,
-		now.Format("2006-01-02"), app.Reference, actor, app.Office, now, requestID)
+		now.Format(isoDateLayout), app.Reference, actor, app.Office, now, requestID)
 }
 
 func typeRegistrationReference() string {
@@ -2591,7 +2591,7 @@ func (s *Service) persistTypeRegistrations(ctx context.Context, tx pgx.Tx, in ty
 	if len(contributors) == 0 && in.requester != "" {
 		contributors = []domain.PrincipalID{domain.PrincipalID(in.requester)}
 	}
-	registrationDay := in.now.Format("2006-01-02")
+	registrationDay := in.now.Format(isoDateLayout)
 	out := make([]TypeRegistration, 0, len(in.choices))
 	for _, choice := range in.choices {
 		start := typeChoiceStart(choice, in.compulsory, registrationDay)
@@ -2854,7 +2854,7 @@ func (s *Service) RequestTaxTypes(ctx context.Context, actor auth.Principal, req
 	var out TypeRegistrationBatch
 	var outcomeErr error
 	now := s.clock.Now().UTC()
-	today := now.Format("2006-01-02")
+	today := now.Format(isoDateLayout)
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		batch, err := s.requestTaxTypesCore(ctx, tx, actor, requestID, tin, req, now, today)
 		if err == nil {
@@ -2970,7 +2970,7 @@ func (s *Service) hydrateTypeRegistrationsTx(ctx context.Context, tx pgx.Tx, tax
 func (s *Service) EvaluateApplicationSelections(ctx context.Context, actor auth.Principal, requestID, reference string, req EvaluateSelectionsRequest) (TaxChoiceEvaluation, error) {
 	var out TaxChoiceEvaluation
 	var outcomeErr error
-	today := s.clock.Now().UTC().Format("2006-01-02")
+	today := s.clock.Now().UTC().Format(isoDateLayout)
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		app, found, err := loadApplication(ctx, tx, reference, false)
 		if err != nil {
@@ -3035,7 +3035,7 @@ func onboardingChoices(app Application, req EvaluateSelectionsRequest, pack *cou
 func (s *Service) EvaluateTaxChoices(ctx context.Context, actor auth.Principal, requestID, tin string, req EvaluateSelectionsRequest) (TaxChoiceEvaluation, error) {
 	var out TaxChoiceEvaluation
 	var outcomeErr error
-	today := s.clock.Now().UTC().Format("2006-01-02")
+	today := s.clock.Now().UTC().Format(isoDateLayout)
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		evaluation, resultErr, txErr := s.evaluateTaxChoicesTx(ctx, tx, actor, requestID, tin, req, today)
 		if txErr != nil {

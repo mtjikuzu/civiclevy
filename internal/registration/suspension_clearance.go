@@ -337,8 +337,8 @@ func recordGateCheckTx(ctx context.Context, tx pgx.Tx, c *SuspensionCase, kind, 
 // RecordSuspensionGate records exactly one independent clearance gate outcome.
 // Repeating the same outcome for the same gate is idempotent and never records
 // or implies either of the other gates.
-func (s *Service) RecordSuspensionGate(ctx context.Context, actor auth.Principal, _ string, reference,
-	kind string, req SuspensionGateDecisionRequest) (SuspensionCase, error) {
+func (s *Service) RecordSuspensionGate(ctx context.Context, actor auth.Principal, _, reference, kind string,
+	req SuspensionGateDecisionRequest) (SuspensionCase, error) {
 	if s.store == nil {
 		return SuspensionCase{}, errors.New("record suspension gate: store unavailable")
 	}
@@ -392,8 +392,7 @@ func authorizeSuspensionCaseRead(actor auth.Principal, partyInfo partyRecord) er
 
 // GetSuspensionCaseCheck returns the scoped case state, per-gate outcomes and
 // whether the caller may perform the final suspension decision.
-func (s *Service) GetSuspensionCaseCheck(ctx context.Context, actor auth.Principal, _ string,
-	reference string) (SuspensionCaseCheck, error) {
+func (s *Service) GetSuspensionCaseCheck(ctx context.Context, actor auth.Principal, _, reference string) (SuspensionCaseCheck, error) {
 	if s.store == nil {
 		return SuspensionCaseCheck{}, errors.New("get suspension case check: store unavailable")
 	}

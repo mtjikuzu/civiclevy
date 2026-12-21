@@ -71,51 +71,56 @@ func TestR12aRefundBoundaryImmediate(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			s := newTestServer(t)
-			profile := validOrganisation()
-			profile["import_intent"] = true
-			profile["export_intent"] = false
-			profile["expected_refund"] = tc.refund
-			draft := createDraft(t, s, tokenOwner, "organisation", "full", profile)
-			submitRec := submitDraft(t, s, tokenOwner, draft.Reference, 1, "")
-			assertStatus(t, submitRec, http.StatusOK)
-			submitted := decodeApp(t, submitRec)
-			if submitted.RiskPreview == nil {
-				t.Fatal("submission preview missing")
-			}
-			if got := submitted.RiskPreview.Band == countrypack.RiskOutcomeReview; got != tc.wantReview {
-				t.Fatalf("preview band = %q, want review %v", submitted.RiskPreview.Band, tc.wantReview)
-			}
-			approveRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), reviewApproveBody(t, 1), "")
-			assertStatus(t, approveRec, http.StatusOK)
-			approved := decodeApp(t, approveRec)
-			if approved.State != StateCompleted || approved.Risk == nil {
-				t.Fatalf("approval did not expose risk immediately: %+v", approved)
-			}
-			if approved.Risk.Band != countrypack.RiskOutcomeReview && approved.Risk.Band != countrypack.RiskOutcomeStandard {
-				t.Fatalf("unexpected band: %+v", approved.Risk)
-			}
-			if got := approved.Risk.IsReview(); got != tc.wantReview {
-				t.Fatalf("final band = %q, want review %v", approved.Risk.Band, tc.wantReview)
-			}
-			refundReason := hasRiskReason(approved.Risk.Reasons, countrypack.ReasonNewImporterExpectedRefund)
-			if tc.wantReview && !refundReason {
-				t.Fatalf("missing refund reason: %+v", approved.Risk)
-			}
-			if !tc.wantReview && refundReason {
-				t.Fatalf("refund reason fired below threshold: %+v", approved.Risk)
-			}
-			if got := scalarInt(t, s.store,
-				`SELECT count(*) FROM risk_assessment WHERE subject=$1 AND revision=1 AND band=$2`,
-				approved.Party, approved.Risk.Band); got != 1 {
-				t.Fatalf("persisted risk rows = %d, want 1", got)
-			}
-			if got := scalarString(t, s.store,
-				`SELECT COALESCE(to_char(first_import_intent_on, 'YYYY-MM-DD'), '') FROM party WHERE reference=$1`,
-				approved.Party); got != fixedInstant.UTC().Format(time.DateOnly) {
-				t.Fatalf("first import intent date = %q", got)
-			}
+			assertRefundImmediateCase(t, tc.refund, tc.wantReview)
 		})
+	}
+}
+
+func assertRefundImmediateCase(t *testing.T, refund string, wantReview bool) {
+	t.Helper()
+	s := newTestServer(t)
+	profile := validOrganisation()
+	profile["import_intent"] = true
+	profile["export_intent"] = false
+	profile["expected_refund"] = refund
+	draft := createDraft(t, s, tokenOwner, "organisation", "full", profile)
+	submitRec := submitDraft(t, s, tokenOwner, draft.Reference, 1, "")
+	assertStatus(t, submitRec, http.StatusOK)
+	submitted := decodeApp(t, submitRec)
+	if submitted.RiskPreview == nil {
+		t.Fatal("submission preview missing")
+	}
+	if (submitted.RiskPreview.Band == countrypack.RiskOutcomeReview) != wantReview {
+		t.Fatalf("preview band = %q, want review %v", submitted.RiskPreview.Band, wantReview)
+	}
+	approveRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), reviewApproveBody(t, 1), "")
+	assertStatus(t, approveRec, http.StatusOK)
+	approved := decodeApp(t, approveRec)
+	if approved.State != StateCompleted || approved.Risk == nil {
+		t.Fatalf("approval did not expose risk immediately: %+v", approved)
+	}
+	if approved.Risk.Band != countrypack.RiskOutcomeReview && approved.Risk.Band != countrypack.RiskOutcomeStandard {
+		t.Fatalf("unexpected band: %+v", approved.Risk)
+	}
+	if approved.Risk.IsReview() != wantReview {
+		t.Fatalf("final band = %q, want review %v", approved.Risk.Band, wantReview)
+	}
+	refundReason := hasRiskReason(approved.Risk.Reasons, countrypack.ReasonNewImporterExpectedRefund)
+	if wantReview && !refundReason {
+		t.Fatalf("missing refund reason: %+v", approved.Risk)
+	}
+	if !wantReview && refundReason {
+		t.Fatalf("refund reason fired below threshold: %+v", approved.Risk)
+	}
+	if got := scalarInt(t, s.store,
+		`SELECT count(*) FROM risk_assessment WHERE subject=$1 AND revision=1 AND band=$2`,
+		approved.Party, approved.Risk.Band); got != 1 {
+		t.Fatalf("persisted risk rows = %d, want 1", got)
+	}
+	if got := scalarString(t, s.store,
+		`SELECT COALESCE(to_char(first_import_intent_on, 'YYYY-MM-DD'), '') FROM party WHERE reference=$1`,
+		approved.Party); got != fixedInstant.UTC().Format(time.DateOnly) {
+		t.Fatalf("first import intent date = %q", got)
 	}
 }
 

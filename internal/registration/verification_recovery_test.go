@@ -11,6 +11,7 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/party"
 )
 
 var (
@@ -458,6 +459,13 @@ func assertUnknownAttemptRejected(t *testing.T, s *testServer, reference string)
 
 func TestR11cStaleAttemptResultCannotClearNewerAttempt(t *testing.T) {
 	t.Parallel()
+	s, draft := startStaleAttemptScenario(t)
+	verifyOlderAttemptRejected(t, s, draft, 1)
+	verifyCurrentAttemptClearsHold(t, s, draft, 2)
+}
+
+func startStaleAttemptScenario(t *testing.T) (*testServer, party.Draft) {
+	t.Helper()
 	s := newTestServer(t)
 	mc := useMutableClock(t, s)
 	s.svc.simulations[civil] = simulation{fault: "unavailable"}
@@ -467,7 +475,6 @@ func TestR11cStaleAttemptResultCannotClearNewerAttempt(t *testing.T) {
 	if first.Attempt != 1 || first.Outcome != CheckOutcomeUnavailable {
 		t.Fatalf("first attempt = %+v", first)
 	}
-
 	mc.Set(fixedInstant.Add(60 * time.Second))
 	s.svc.simulations[civil] = simulation{fault: "pending"}
 	res, err := s.svc.ProcessDueChecks(t.Context(), servicePrincipal, "due-retry")
@@ -478,8 +485,13 @@ func TestR11cStaleAttemptResultCannotClearNewerAttempt(t *testing.T) {
 	if len(attempts) != 2 || attempts[1].Outcome != CheckOutcomePending {
 		t.Fatalf("newer attempt rows = %+v", attempts)
 	}
+	return s, draft
+}
+
+func verifyOlderAttemptRejected(t *testing.T, s *testServer, draft party.Draft, attempt int) {
+	t.Helper()
 	_, applied, err := s.svc.DeliverCheckResult(t.Context(), servicePrincipal, "old-attempt", CheckResultDelivery{
-		Application: draft.Reference, Revision: 1, Provider: civil, Cycle: 1, Attempt: 1,
+		Application: draft.Reference, Revision: 1, Provider: civil, Cycle: 1, Attempt: attempt,
 		Outcome: CheckOutcomePassed, EvidenceToken: "PROOF12345",
 	})
 	if !errors.Is(err, ErrStaleCheckResult) || applied {
@@ -493,8 +505,12 @@ func TestR11cStaleAttemptResultCannotClearNewerAttempt(t *testing.T) {
 	if unchanged[0].Outcome != CheckOutcomeUnavailable || unchanged[1].Outcome != CheckOutcomePending {
 		t.Fatalf("old attempt mutated newer state = %+v", unchanged)
 	}
+}
+
+func verifyCurrentAttemptClearsHold(t *testing.T, s *testServer, draft party.Draft, attempt int) {
+	t.Helper()
 	updated, applied, err := s.svc.DeliverCheckResult(t.Context(), servicePrincipal, "current-attempt", CheckResultDelivery{
-		Application: draft.Reference, Revision: 1, Provider: civil, Cycle: 1, Attempt: 2,
+		Application: draft.Reference, Revision: 1, Provider: civil, Cycle: 1, Attempt: attempt,
 		Outcome: CheckOutcomePassed, EvidenceToken: "PROOF12345",
 	})
 	if err != nil || !applied || updated.Outcome != CheckOutcomePassed {

@@ -14,13 +14,20 @@ import (
 func TestE12dStoreAndServiceErrorBranches(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
-	ctx := t.Context()
 	if _, err := scanLegalReferral(failingScanner{err: errors.New("scan failed")}); err == nil {
 		t.Fatal("scanLegalReferral failing scanner = nil, want error")
 	}
 	// A zero value referral has nil answered_at and evidence; append to hit scan path directly
 	// through a closed store for the remaining query helpers.
 	s.store.Close()
+	e12dAssertClosedStoreServiceErrors(t, s)
+	e12dAssertClosedStoreQueryErrors(t, s)
+	e12dAssertClosedStoreHydrateErrors(t, s)
+}
+
+func e12dAssertClosedStoreServiceErrors(t *testing.T, s *testServer) {
+	t.Helper()
+	ctx := t.Context()
 	if _, err := s.svc.LegalReferralQueue(ctx, auth.Principal{}, "req"); err == nil {
 		t.Fatal("queue unknown actor on closed store = nil, want error")
 	}
@@ -45,6 +52,11 @@ func TestE12dStoreAndServiceErrorBranches(t *testing.T) {
 	if _, err := s.svc.LegalReferralQueue(ctx, legalOfficerA(), "req"); err == nil {
 		t.Fatal("queue on closed store = nil, want error")
 	}
+}
+
+func e12dAssertClosedStoreQueryErrors(t *testing.T, s *testServer) {
+	t.Helper()
+	ctx := t.Context()
 	if err := insertLegalReferral(ctx, s.store, LegalReferral{Reference: "r"}); err == nil {
 		t.Fatal("insertLegalReferral on closed store = nil, want error")
 	}
@@ -87,6 +99,11 @@ func TestE12dStoreAndServiceErrorBranches(t *testing.T) {
 	if _, err := loadProcessingView(ctx, s.store, "a", fixedInstant); err == nil {
 		t.Fatal("loadProcessingView on closed store = nil, want error")
 	}
+}
+
+func e12dAssertClosedStoreHydrateErrors(t *testing.T, s *testServer) {
+	t.Helper()
+	ctx := t.Context()
 	if err := s.svc.hydrateLegalState(ctx, supervisorA(), &Application{Reference: "a"}); err == nil {
 		t.Fatal("hydrateLegalState on closed store = nil, want error")
 	}
@@ -98,14 +115,29 @@ func TestE12dStoreAndServiceErrorBranches(t *testing.T) {
 func TestE12dProcessingEdgeBranches(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
-	ctx := t.Context()
-	// Negative elapsed interval settles at zero.
+	e12dAssertNegativeElapsedSettlesAtZero(t)
+	e12dAssertMissingProcessingRowsHandled(t, s)
+	reference := e12dStartPausedProcessingAfterDelete(t, s)
+	e12dAssertProcessingRowDefaultEdges(t, s)
+	e12dAssertLegalReferralEdgeRows(t, s, reference)
+}
+
+// e12dAssertNegativeElapsedSettlesAtZero checks that a negative elapsed interval
+// settles at zero.
+func e12dAssertNegativeElapsedSettlesAtZero(t *testing.T) {
+	t.Helper()
 	row := processingRow{State: ProcessingStateActive, LastChangedAt: fixedInstant.Add(time.Hour)}
 	settleProcessing(&row, fixedInstant)
 	if row.ActiveSeconds != 0 {
 		t.Fatalf("negative elapsed active seconds = %d, want 0", row.ActiveSeconds)
 	}
-	// Helpers handle missing clock rows and nil reason slices.
+}
+
+// e12dAssertMissingProcessingRowsHandled covers helpers handling missing clock
+// rows.
+func e12dAssertMissingProcessingRowsHandled(t *testing.T, s *testServer) {
+	t.Helper()
+	ctx := t.Context()
 	if err := clearProcessingPause(ctx, s.store, "missing", HoldLegalAdvice, fixedInstant); err != nil {
 		t.Fatalf("clearProcessingPause missing row = %v, want nil", err)
 	}
@@ -115,7 +147,13 @@ func TestE12dProcessingEdgeBranches(t *testing.T) {
 	if view, err := loadProcessingView(ctx, s.store, "missing", fixedInstant); err != nil || view != nil {
 		t.Fatalf("loadProcessingView missing = %v, %v want nil,nil", view, err)
 	}
-	// Start with legalHold true creates paused clock; update on missing row errors.
+}
+
+// e12dStartPausedProcessingAfterDelete checks that starting with legalHold true
+// creates a paused clock, and that updating a missing row errors.
+func e12dStartPausedProcessingAfterDelete(t *testing.T, s *testServer) string {
+	t.Helper()
+	ctx := t.Context()
 	reference := completeSubmittedIndividual(t, s)
 	if _, err := s.svc.store.Exec(ctx, `DELETE FROM application_processing_clock WHERE application = $1`, reference); err != nil {
 		t.Fatalf("delete clock: %v", err)
@@ -129,7 +167,14 @@ func TestE12dProcessingEdgeBranches(t *testing.T) {
 	if err := updateProcessingRow(ctx, s.store, processingRow{Application: "missing-update"}); err == nil {
 		t.Fatal("updateProcessingRow missing row = nil, want error")
 	}
-	// Insert with nil hold reasons and duplicate reference exercises default paths.
+	return reference
+}
+
+// e12dAssertProcessingRowDefaultEdges inserts with nil hold reasons, exercises
+// duplicate insert errors, and checks the default reason update path.
+func e12dAssertProcessingRowDefaultEdges(t *testing.T, s *testServer) {
+	t.Helper()
+	ctx := t.Context()
 	clockDraft := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000010", "Marie", "Curie"))
 	if err := insertProcessingRow(ctx, s.store, processingRow{
 		Application: clockDraft.Reference, State: ProcessingStateActive, LastChangedAt: fixedInstant, CreatedAt: fixedInstant, UpdatedAt: fixedInstant,
@@ -145,7 +190,13 @@ func TestE12dProcessingEdgeBranches(t *testing.T) {
 	if _, found, err := loadProcessingRow(ctx, s.store, clockDraft.Reference, false); err != nil || !found {
 		t.Fatalf("loadProcessingRow default reasons = found %v err %v", found, err)
 	}
-	// nil evidence answer path stores empty array.
+}
+
+// e12dAssertLegalReferralEdgeRows covers the answer path and referral insert
+// errors.
+func e12dAssertLegalReferralEdgeRows(t *testing.T, s *testServer, reference string) {
+	t.Helper()
+	ctx := t.Context()
 	if _, err := s.store.Exec(ctx,
 		`INSERT INTO legal_referral (reference, application, application_revision, question, state, referred_by, office, pack_version, created_at, updated_at)
 		 VALUES ('legal-edge', $1, 1, 'q', 'open', 'sup', 'A', 'EXAMPLE-1', $2, $2)`, reference, fixedInstant); err != nil {

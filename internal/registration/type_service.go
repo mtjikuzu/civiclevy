@@ -272,7 +272,7 @@ func (s *Service) recordTypeDecision(ctx context.Context, tx pgx.Tx, reg TypeReg
 func (s *Service) ApproveTypeRegistration(ctx context.Context, actor auth.Principal, requestID, tin, reference string,
 	req ApproveRequest) (TypeRegistration, error) {
 	now := s.clock.Now().UTC()
-	today := now.Format("2006-01-02")
+	today := now.Format(isoDateLayout)
 	return s.executeTypeRegistrationAction(ctx, actor, requestID, func(ctx context.Context, tx pgx.Tx) (TypeRegistration, error) {
 		return s.approveTypeRegistrationCore(ctx, tx, actor, requestID, tin, reference, req, now, today)
 	})
@@ -532,7 +532,7 @@ func validateTypeActionReason(data typeActionContext, req ReasonRequest) (string
 func (s *Service) ActivateTypeRegistration(ctx context.Context, actor auth.Principal, requestID, tin, reference string,
 	req ApproveRequest) (TypeRegistration, error) {
 	now := s.clock.Now().UTC()
-	today := now.Format("2006-01-02")
+	today := now.Format(isoDateLayout)
 	return s.executeTypeRegistrationAction(ctx, actor, requestID, func(ctx context.Context, tx pgx.Tx) (TypeRegistration, error) {
 		if actor.ID == "" {
 			return TypeRegistration{}, refuse(refusalTargetTypeRegistration, "", domain.ErrForbidden)
@@ -670,7 +670,7 @@ func activationBlockReason(issues []party.FieldIssue) string {
 // covers day. An empty day defaults to the clock's current day.
 func (s *Service) MembershipAsOf(ctx context.Context, actor auth.Principal, requestID, tin, day string) ([]TypeRegistration, error) {
 	if day == "" {
-		day = s.clock.Now().UTC().Format("2006-01-02")
+		day = s.clock.Now().UTC().Format(isoDateLayout)
 	}
 	var out []TypeRegistration
 	var outcomeErr error
@@ -788,8 +788,8 @@ func (s *Service) ListDatedMemberships(ctx context.Context, actor auth.Principal
 }
 
 func validDay(day string) bool {
-	parsed, err := time.Parse("2006-01-02", day)
-	return err == nil && parsed.Format("2006-01-02") == day
+	parsed, err := time.Parse(isoDateLayout, day)
+	return err == nil && parsed.Format(isoDateLayout) == day
 }
 
 func (s *Service) authorizeDueWork(actor auth.Principal) error {
@@ -826,7 +826,7 @@ func dueWorkDay(req DueWorkRequest, now time.Time) string {
 			return value
 		}
 	}
-	return now.Format("2006-01-02")
+	return now.Format(isoDateLayout)
 }
 
 func (s *Service) partyForTypeRegistration(ctx context.Context, tx pgx.Tx, reg TypeRegistration) (partyRecord, bool, error) {
@@ -856,7 +856,7 @@ func typeStatusRequestReference() string {
 func membershipStateAsOf(reg TypeRegistration, day string) string {
 	state := reg.State
 	for _, entry := range reg.History {
-		eventDay := entry.RecordedAt.UTC().Format("2006-01-02")
+		eventDay := entry.RecordedAt.UTC().Format(isoDateLayout)
 		switch entry.Action {
 		case ActionTypeRegistrationActivated:
 			if reg.EffectiveStart != "" {
@@ -889,16 +889,16 @@ var typeStatusProposals = map[string]map[string]bool{
 
 func parseTypeStatusProposedState(value *string, issues *issueList) string {
 	if value == nil {
-		issues.add("/proposed_state", reasonMissing, "proposed state is required")
+		issues.add(proposedStatePointer, reasonMissing, "proposed state is required")
 		return ""
 	}
 	proposed := strings.TrimSpace(*value)
 	switch proposed {
 	case "":
-		issues.add("/proposed_state", "blank", "proposed state must not be blank")
+		issues.add(proposedStatePointer, "blank", "proposed state must not be blank")
 	case TypeStatusProposalSuspended, TypeStatusProposalReactivate, TypeStatusProposalClose, TypeStatusProposalCancel:
 	default:
-		issues.add("/proposed_state", "invalid", "proposed state is not recognized")
+		issues.add(proposedStatePointer, "invalid", "proposed state is not recognized")
 	}
 	return proposed
 }
@@ -907,7 +907,7 @@ func parseTypeStatusEvidence(req TypeStatusProposalRequest, proposed, today stri
 	if req.SupportingReference != nil {
 		supporting = *req.SupportingReference
 		if utf8.RuneCountInString(supporting) > 160 {
-			issues.add("/supporting_reference", "too_long", "supporting reference must be at most 160 characters")
+			issues.add(supportingReferencePointer, "too_long", "supporting reference must be at most 160 characters")
 		}
 	}
 	if req.EventDate != nil {
@@ -916,16 +916,16 @@ func parseTypeStatusEvidence(req TypeStatusProposalRequest, proposed, today stri
 	required := proposed == TypeStatusProposalReactivate || proposed == TypeStatusProposalClose ||
 		proposed == TaxpayerStatusDeregistered || proposed == TaxpayerStatusDeceased
 	if required && strings.TrimSpace(supporting) == "" {
-		issues.add("/supporting_reference", reasonMissing, "supporting reference is required")
+		issues.add(supportingReferencePointer, reasonMissing, "supporting reference is required")
 	}
 	if required && eventDate == "" {
-		issues.add("/event_date", reasonMissing, "event date is required")
+		issues.add(eventDatePointer, reasonMissing, "event date is required")
 	}
 	if eventDate != "" {
 		if !validDay(eventDate) {
-			issues.add("/event_date", reasonInvalidFormat, detailInvalidDate)
+			issues.add(eventDatePointer, reasonInvalidFormat, detailInvalidDate)
 		} else if eventDate > today {
-			issues.add("/event_date", "future_date", "event date cannot be in the future")
+			issues.add(eventDatePointer, "future_date", "event date cannot be in the future")
 		}
 	}
 	return supporting, eventDate
@@ -1096,7 +1096,7 @@ func (s *Service) reserveTypeClosure(ctx context.Context, tx pgx.Tx, data typeAc
 func (s *Service) ProposeTypeStatus(ctx context.Context, actor auth.Principal, requestID, tin, reference string,
 	req TypeStatusProposalRequest) (TypeStatusRequest, error) {
 	now := s.clock.Now().UTC()
-	today := now.Format("2006-01-02")
+	today := now.Format(isoDateLayout)
 	var out TypeStatusRequest
 	var outcomeErr error
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
@@ -1181,12 +1181,12 @@ func (s *Service) verifyTypeStatusReactivationAt(ctx context.Context, tx pgx.Tx,
 	statusReq TypeStatusRequest, now time.Time, today string) error {
 	issues := issueList{}
 	if strings.TrimSpace(statusReq.SupportingReference) == "" {
-		issues.add("/supporting_reference", reasonMissing, "supporting reference is required")
+		issues.add(supportingReferencePointer, reasonMissing, "supporting reference is required")
 	}
 	if statusReq.EventDate == "" {
-		issues.add("/event_date", reasonMissing, "event date is required")
+		issues.add(eventDatePointer, reasonMissing, "event date is required")
 	} else if statusReq.EventDate > today {
-		issues.add("/event_date", "future_date", "event date cannot be in the future")
+		issues.add(eventDatePointer, "future_date", "event date cannot be in the future")
 	}
 	if len(issues) > 0 {
 		return refuse(data.partyInfo.Reference, data.partyInfo.Office, validationError(issues))
@@ -1221,7 +1221,7 @@ func typeStatusEffectiveDate(statusReq TypeStatusRequest) string {
 		return statusReq.EffectiveDate
 	}
 	if statusReq.DecidedAt != nil {
-		return statusReq.DecidedAt.UTC().Format("2006-01-02")
+		return statusReq.DecidedAt.UTC().Format(isoDateLayout)
 	}
 	return ""
 }
@@ -1465,7 +1465,7 @@ func (s *Service) approvePendingTypeStatus(ctx context.Context, tx pgx.Tx, actor
 func (s *Service) ApproveTypeStatus(ctx context.Context, actor auth.Principal, requestID, tin, reference, statusReference string,
 	req TypeStatusDecisionRequest) (TypeRegistration, error) {
 	now := s.clock.Now().UTC()
-	today := now.Format("2006-01-02")
+	today := now.Format(isoDateLayout)
 	return s.executeTypeRegistrationAction(ctx, actor, requestID, func(ctx context.Context, tx pgx.Tx) (TypeRegistration, error) {
 		return s.decideTypeStatusCore(ctx, tx, actor, requestID, tin, reference, statusReference, req, true, now, today)
 	})
@@ -1476,7 +1476,7 @@ func (s *Service) ApproveTypeStatus(ctx context.Context, actor auth.Principal, r
 func (s *Service) RejectTypeStatus(ctx context.Context, actor auth.Principal, requestID, tin, reference, statusReference string,
 	req TypeStatusDecisionRequest) (TypeRegistration, error) {
 	now := s.clock.Now().UTC()
-	today := now.Format("2006-01-02")
+	today := now.Format(isoDateLayout)
 	return s.executeTypeRegistrationAction(ctx, actor, requestID, func(ctx context.Context, tx pgx.Tx) (TypeRegistration, error) {
 		return s.decideTypeStatusCore(ctx, tx, actor, requestID, tin, reference, statusReference, req, false, now, today)
 	})

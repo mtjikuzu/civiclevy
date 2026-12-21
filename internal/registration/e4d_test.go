@@ -139,6 +139,15 @@ func TestE4dCase2IndependentApprovalFinalisesClosure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("independent approval: %v", err)
 	}
+	e4dAssertApprovedClosure(t, approved)
+	e4dAssertTerminalRowImmutable(t, fx)
+	e4dAssertCredentialsInvalidated(t, fx)
+	e4dAssertTerminalArtifacts(t, fx, 1)
+	e4dAssertTerminalHistoryMetadata(t, fx)
+}
+
+func e4dAssertApprovedClosure(t *testing.T, approved TaxpayerStatusView) {
+	t.Helper()
 	if approved.Status != TaxpayerStatusDeregistered || !approved.Archived ||
 		approved.EffectiveDate != "2026-06-18" || approved.TerminalEventDate != "2026-06-18" {
 		t.Fatalf("approved deregistration view = %+v", approved)
@@ -146,7 +155,10 @@ func TestE4dCase2IndependentApprovalFinalisesClosure(t *testing.T) {
 	if approved.RetentionYears != 10 || approved.RetentionUntil != "2036-06-18" || !approved.ReadOnly {
 		t.Fatalf("retention metadata = %+v", approved)
 	}
+}
 
+func e4dAssertTerminalRowImmutable(t *testing.T, fx *e4cFixture) {
+	t.Helper()
 	// The TIN remains reserved on the archived terminal row.
 	if got := scalarString(t, fx.s.store,
 		`SELECT status FROM taxpayer WHERE tin = $1`, fx.app.Taxpayer.TIN); got != TaxpayerStatusDeregistered {
@@ -160,7 +172,10 @@ func TestE4dCase2IndependentApprovalFinalisesClosure(t *testing.T) {
 		`DELETE FROM taxpayer WHERE tin = $1`, fx.app.Taxpayer.TIN); err == nil {
 		t.Fatal("terminal taxpayer delete unexpectedly succeeded")
 	}
+}
 
+func e4dAssertCredentialsInvalidated(t *testing.T, fx *e4cFixture) {
+	t.Helper()
 	// Every credential is invalid from the closure effective date.
 	credentials, err := credential.ListByTaxpayer(t.Context(), fx.s.store, fx.app.TaxpayerRef)
 	if err != nil {
@@ -176,18 +191,24 @@ func TestE4dCase2IndependentApprovalFinalisesClosure(t *testing.T) {
 			t.Fatalf("credential after closure = %+v", item)
 		}
 	}
+}
 
+func e4dAssertTerminalArtifacts(t *testing.T, fx *e4cFixture, want int64) {
+	t.Helper()
 	// Exactly one formal notice and one deregistration certificate are queued.
-	if got := e4dEventCount(t, fx, outbox.ActionDeregistrationNotice); got != 1 {
-		t.Fatalf("formal notices = %d, want 1", got)
+	if got := e4dEventCount(t, fx, outbox.ActionDeregistrationNotice); got != want {
+		t.Fatalf("formal notices = %d, want %d", got, want)
 	}
-	if got := e4cOutboxNoticeCount(t, fx, outbox.ActionDeregistrationNotice); got != 1 {
-		t.Fatalf("owner formal notices = %d, want 1", got)
+	if got := e4cOutboxNoticeCount(t, fx, outbox.ActionDeregistrationNotice); got != want {
+		t.Fatalf("owner formal notices = %d, want %d", got, want)
 	}
-	if got := e4dEventCount(t, fx, outbox.ActionDeregistrationCertificate); got != 1 {
-		t.Fatalf("deregistration certificates = %d, want 1", got)
+	if got := e4dEventCount(t, fx, outbox.ActionDeregistrationCertificate); got != want {
+		t.Fatalf("deregistration certificates = %d, want %d", got, want)
 	}
+}
 
+func e4dAssertTerminalHistoryMetadata(t *testing.T, fx *e4cFixture) {
+	t.Helper()
 	// Terminal history carries the effective date and retention metadata.
 	if got := scalarString(t, fx.s.store,
 		`SELECT next_state FROM history_record
@@ -213,72 +234,83 @@ func TestE4dCase2IndependentApprovalFinalisesClosure(t *testing.T) {
 
 func TestE4dApprovalRejectsStaleExpiredClearance(t *testing.T) {
 	t.Parallel()
-	t.Run("gate regressed after cleared snapshot", func(t *testing.T) {
-		t.Parallel()
-		fx := newE4cFixture(t, "000000973", "Cora", "Cedar")
-		statusReq := e4cProposeDeregistration(t, fx, "CESS-E4D-3A")
-		if clearance := e4cClearance(t, fx, statusReq.Reference); clearance.ClosureBlocked {
-			t.Fatalf("clearance before regression = %+v, want cleared", clearance)
-		}
-		fx.open.SeedOpenCase(OpenCase{
-			Reference: "audit-e4d-stale", TaxType: "vat", Kind: "audit", State: "open",
-		})
-		err := e4cAttemptApproval(t, fx, statusReq.Reference)
-		var blocked *DeregistrationClearanceBlockedError
-		if !errors.As(err, &blocked) || !errors.Is(err, domain.ErrConflict) {
-			t.Fatalf("approval after gate regression = %v, want blocked conflict", err)
-		}
-		if got := scalarString(t, fx.s.store, `SELECT status FROM taxpayer WHERE tin = $1`,
-			fx.app.Taxpayer.TIN); got != TaxpayerStatusActive {
-			t.Fatalf("status after stale clearance refusal = %q, want active", got)
-		}
-		e4dAssertNoTerminalArtifacts(t, fx, fx.app.TaxpayerRef)
-	})
+	t.Run("gate regressed after cleared snapshot", runE4dApprovalRejectsRegressedGate)
+	t.Run("clearance snapshot from earlier day expired", runE4dApprovalRejectsExpiredClearance)
+	t.Run("missing clearance record rejected", runE4dApprovalRejectsMissingClearance)
+}
 
-	t.Run("clearance snapshot from earlier day expired", func(t *testing.T) {
-		t.Parallel()
-		fx := newE4cFixture(t, "000000974", "Dax", "Dune")
-		statusReq := e4cProposeDeregistration(t, fx, "CESS-E4D-3B")
-		fx.clock.Set(time.Date(2026, 6, 19, 12, 0, 0, 0, time.UTC))
-		err := e4cAttemptApproval(t, fx, statusReq.Reference)
-		var blocked *DeregistrationClearanceBlockedError
-		if !errors.As(err, &blocked) || !errors.Is(err, domain.ErrConflict) {
-			t.Fatalf("approval with expired clearance snapshot = %v, want blocked conflict", err)
-		}
-		if len(blocked.Blocking) != 1 || blocked.Blocking[0] != DeregistrationReasonClearanceStale {
-			t.Fatalf("expired clearance blocking = %+v, want stale", blocked.Blocking)
-		}
-		if got := scalarString(t, fx.s.store, `SELECT status FROM taxpayer WHERE tin = $1`,
-			fx.app.Taxpayer.TIN); got != TaxpayerStatusActive {
-			t.Fatalf("status after expired clearance refusal = %q, want active", got)
-		}
-		e4dAssertNoTerminalArtifacts(t, fx, fx.app.TaxpayerRef)
-
-		// A current daily recheck clears the expiry and allows independent approval.
-		e4cRunDaily(t, fx, "req-e4d-daily-refresh")
-		view, err := fx.s.svc.ApproveTaxpayerStatus(t.Context(), e4bChecker, "req-e4d-after-refresh",
-			fx.app.Taxpayer.TIN, statusReq.Reference,
-			TypeStatusDecisionRequest{Reason: stringPtr("cleared after daily recheck")})
-		if err != nil || view.Status != TaxpayerStatusDeregistered {
-			t.Fatalf("approval after daily refresh = %+v/%v", view, err)
-		}
+func runE4dApprovalRejectsRegressedGate(t *testing.T) {
+	t.Parallel()
+	fx := newE4cFixture(t, "000000973", "Cora", "Cedar")
+	statusReq := e4cProposeDeregistration(t, fx, "CESS-E4D-3A")
+	if clearance := e4cClearance(t, fx, statusReq.Reference); clearance.ClosureBlocked {
+		t.Fatalf("clearance before regression = %+v, want cleared", clearance)
+	}
+	fx.open.SeedOpenCase(OpenCase{
+		Reference: "audit-e4d-stale", TaxType: "vat", Kind: "audit", State: "open",
 	})
+	err := e4cAttemptApproval(t, fx, statusReq.Reference)
+	e4dAssertBlockedConflict(t, err, "approval after gate regression")
+	e4dAssertStillActiveWithoutArtifacts(t, fx, "status after stale clearance refusal")
+}
 
-	t.Run("missing clearance record rejected", func(t *testing.T) {
-		t.Parallel()
-		fx := newE4cFixture(t, "000000975", "Elin", "Elm")
-		statusReq := e4cProposeDeregistration(t, fx, "CESS-E4D-3C")
-		if _, err := fx.s.store.Exec(t.Context(),
-			`DELETE FROM deregistration_clearance WHERE case_ref = $1`, statusReq.Reference); err != nil {
-			t.Fatalf("remove clearance snapshot: %v", err)
-		}
-		err := e4cAttemptApproval(t, fx, statusReq.Reference)
-		var blocked *DeregistrationClearanceBlockedError
-		if !errors.As(err, &blocked) || !errors.Is(err, domain.ErrConflict) {
-			t.Fatalf("approval without clearance = %v, want blocked conflict", err)
-		}
-		e4dAssertNoTerminalArtifacts(t, fx, fx.app.TaxpayerRef)
-	})
+func runE4dApprovalRejectsExpiredClearance(t *testing.T) {
+	t.Parallel()
+	fx := newE4cFixture(t, "000000974", "Dax", "Dune")
+	statusReq := e4cProposeDeregistration(t, fx, "CESS-E4D-3B")
+	fx.clock.Set(time.Date(2026, 6, 19, 12, 0, 0, 0, time.UTC))
+	err := e4cAttemptApproval(t, fx, statusReq.Reference)
+	var blocked *DeregistrationClearanceBlockedError
+	if !errors.As(err, &blocked) || !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("approval with expired clearance snapshot = %v, want blocked conflict", err)
+	}
+	if len(blocked.Blocking) != 1 || blocked.Blocking[0] != DeregistrationReasonClearanceStale {
+		t.Fatalf("expired clearance blocking = %+v, want stale", blocked.Blocking)
+	}
+	if got := scalarString(t, fx.s.store, `SELECT status FROM taxpayer WHERE tin = $1`,
+		fx.app.Taxpayer.TIN); got != TaxpayerStatusActive {
+		t.Fatalf("status after expired clearance refusal = %q, want active", got)
+	}
+	e4dAssertNoTerminalArtifacts(t, fx, fx.app.TaxpayerRef)
+
+	// A current daily recheck clears the expiry and allows independent approval.
+	e4cRunDaily(t, fx, "req-e4d-daily-refresh")
+	view, err := fx.s.svc.ApproveTaxpayerStatus(t.Context(), e4bChecker, "req-e4d-after-refresh",
+		fx.app.Taxpayer.TIN, statusReq.Reference,
+		TypeStatusDecisionRequest{Reason: stringPtr("cleared after daily recheck")})
+	if err != nil || view.Status != TaxpayerStatusDeregistered {
+		t.Fatalf("approval after daily refresh = %+v/%v", view, err)
+	}
+}
+
+func runE4dApprovalRejectsMissingClearance(t *testing.T) {
+	t.Parallel()
+	fx := newE4cFixture(t, "000000975", "Elin", "Elm")
+	statusReq := e4cProposeDeregistration(t, fx, "CESS-E4D-3C")
+	if _, err := fx.s.store.Exec(t.Context(),
+		`DELETE FROM deregistration_clearance WHERE case_ref = $1`, statusReq.Reference); err != nil {
+		t.Fatalf("remove clearance snapshot: %v", err)
+	}
+	err := e4cAttemptApproval(t, fx, statusReq.Reference)
+	e4dAssertBlockedConflict(t, err, "approval without clearance")
+	e4dAssertNoTerminalArtifacts(t, fx, fx.app.TaxpayerRef)
+}
+
+func e4dAssertBlockedConflict(t *testing.T, err error, message string) {
+	t.Helper()
+	var blocked *DeregistrationClearanceBlockedError
+	if !errors.As(err, &blocked) || !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("%s = %v, want blocked conflict", message, err)
+	}
+}
+
+func e4dAssertStillActiveWithoutArtifacts(t *testing.T, fx *e4cFixture, message string) {
+	t.Helper()
+	if got := scalarString(t, fx.s.store, `SELECT status FROM taxpayer WHERE tin = $1`,
+		fx.app.Taxpayer.TIN); got != TaxpayerStatusActive {
+		t.Fatalf("%s = %q, want active", message, got)
+	}
+	e4dAssertNoTerminalArtifacts(t, fx, fx.app.TaxpayerRef)
 }
 
 func TestE4dRepeatApprovalDoesNotDuplicateTerminalEffects(t *testing.T) {
@@ -391,6 +423,13 @@ func TestE4dCase3ReadOnlyRetentionAndAuditorLookupAfterNineYears(t *testing.T) {
 
 	// Nine years after the 18 June effective date the archive is still present.
 	fx.clock.Set(time.Date(2035, 6, 18, 12, 0, 0, 0, time.UTC))
+	view := e4dAssertArchivedAuditorStatusView(t, fx)
+	e4dAssertAuditorLookup(t, fx, len(view.History))
+	e4dAssertTerminalAndHistoryImmutable(t, fx, statusReq.Reference)
+}
+
+func e4dAssertArchivedAuditorStatusView(t *testing.T, fx *e4cFixture) TaxpayerStatusView {
+	t.Helper()
 	statusRec := fx.s.request(t, tokenAuditorA, http.MethodGet, taxpayerStatusPath(fx.app.Taxpayer.TIN), "", "")
 	assertStatus(t, statusRec, http.StatusOK)
 	view := decodeTaxpayerStatusView(t, statusRec)
@@ -418,7 +457,11 @@ func TestE4dCase3ReadOnlyRetentionAndAuditorLookupAfterNineYears(t *testing.T) {
 	if !foundTerminal {
 		t.Fatalf("auditor history missing terminal deregistration: %+v", view.History)
 	}
+	return view
+}
 
+func e4dAssertAuditorLookup(t *testing.T, fx *e4cFixture, historyLength int) {
+	t.Helper()
 	lookupRec := fx.s.request(t, tokenAuditorA, http.MethodGet,
 		"/api/v1/taxpayers/"+fx.app.Taxpayer.TIN, "", "")
 	assertStatus(t, lookupRec, http.StatusOK)
@@ -426,10 +469,13 @@ func TestE4dCase3ReadOnlyRetentionAndAuditorLookupAfterNineYears(t *testing.T) {
 	if lookup.Taxpayer.Status != TaxpayerStatusDeregistered ||
 		lookup.EffectiveDate != "2026-06-18" || lookup.TerminalEventDate != "2026-06-18" ||
 		!lookup.Archived || !lookup.ReadOnly || lookup.RetentionYears != 10 ||
-		lookup.RetentionUntil != "2036-06-18" || len(lookup.History) != len(view.History) {
+		lookup.RetentionUntil != "2036-06-18" || len(lookup.History) != historyLength {
 		t.Fatalf("auditor TIN lookup after 9 years = %+v", lookup)
 	}
+}
 
+func e4dAssertTerminalAndHistoryImmutable(t *testing.T, fx *e4cFixture, statusRequestRef string) {
+	t.Helper()
 	if got := scalarInt(t, fx.s.store,
 		`SELECT count(*) FROM taxpayer WHERE tin = $1 AND status = $2`,
 		fx.app.Taxpayer.TIN, TaxpayerStatusDeregistered); got != 1 {
@@ -445,7 +491,7 @@ func TestE4dCase3ReadOnlyRetentionAndAuditorLookupAfterNineYears(t *testing.T) {
 	}
 	if _, err := fx.s.store.Exec(t.Context(),
 		`UPDATE taxpayer_status_request SET decision_reason = 'tampered' WHERE reference = $1`,
-		statusReq.Reference); err == nil {
+		statusRequestRef); err == nil {
 		t.Fatal("terminal status request was mutable after 9 years")
 	}
 }

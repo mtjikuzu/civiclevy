@@ -139,7 +139,7 @@ func (s *Service) reinstatementEvidenceIssues(ctx context.Context, tx pgx.Tx, da
 			"address evidence "+reinstatementFreshnessDetail(problem))
 	}
 	if strings.TrimSpace(stringValue(profile.BankReference)) == "" {
-		issues.add("/profile/bank_reference", reinstatementEvidenceMissing,
+		issues.add(bankReferencePointer, reinstatementEvidenceMissing,
 			"current bank verification evidence is required")
 		return issues, nil
 	}
@@ -148,10 +148,10 @@ func (s *Service) reinstatementEvidenceIssues(ctx context.Context, tx pgx.Tx, da
 		return nil, err
 	}
 	if !found {
-		issues.add("/profile/bank_reference", reinstatementEvidenceMissing,
+		issues.add(bankReferencePointer, reinstatementEvidenceMissing,
 			"current bank verification evidence is required")
 	} else if problem := checkFreshness(bankAt, now, maxAge); problem != "" {
-		issues.add("/profile/bank_reference", reinstatementEvidenceStale,
+		issues.add(bankReferencePointer, reinstatementEvidenceStale,
 			"bank evidence "+reinstatementFreshnessDetail(problem))
 	}
 	return issues, nil

@@ -460,7 +460,7 @@ func parentSuspensionMakerFromHistory(entries []audit.HistoryEntry, suspensionIn
 func (s *Service) ProposeTaxpayerStatus(ctx context.Context, actor auth.Principal, requestID, tin string,
 	req TaxpayerStatusProposalRequest) (TaxpayerStatusRequest, error) {
 	now := s.clock.Now().UTC()
-	today := now.Format("2006-01-02")
+	today := now.Format(isoDateLayout)
 	var out TaxpayerStatusRequest
 	var outcomeErr error
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
@@ -540,15 +540,15 @@ func (s *Service) resolveTaxpayerStatusContext(ctx context.Context, tx pgx.Tx, t
 func (s *Service) verifyParentReactivation(statusReq TaxpayerStatusRequest, today string) error {
 	issues := issueList{}
 	if strings.TrimSpace(statusReq.SupportingReference) == "" {
-		issues.add("/supporting_reference", reasonMissing, "supporting reference is required")
+		issues.add(supportingReferencePointer, reasonMissing, "supporting reference is required")
 	}
 	switch {
 	case statusReq.EventDate == "":
-		issues.add("/event_date", reasonMissing, "event date is required")
+		issues.add(eventDatePointer, reasonMissing, "event date is required")
 	case !validDay(statusReq.EventDate):
-		issues.add("/event_date", reasonInvalidFormat, detailInvalidDate)
+		issues.add(eventDatePointer, reasonInvalidFormat, detailInvalidDate)
 	case statusReq.EventDate > today:
-		issues.add("/event_date", "future_date", "event date cannot be in the future")
+		issues.add(eventDatePointer, "future_date", "event date cannot be in the future")
 	}
 	if len(issues) > 0 {
 		return validationError(issues)
@@ -887,7 +887,7 @@ func (s *Service) decideTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, actor
 func (s *Service) ApproveTaxpayerStatus(ctx context.Context, actor auth.Principal, requestID, tin, statusReference string,
 	req TaxpayerStatusDecisionRequest) (TaxpayerStatusView, error) {
 	now := s.clock.Now().UTC()
-	today := now.Format("2006-01-02")
+	today := now.Format(isoDateLayout)
 	return s.executeTaxpayerStatusDecision(ctx, actor, requestID, func(ctx context.Context, tx pgx.Tx) (TaxpayerStatusView, error) {
 		return s.decideTaxpayerStatusCore(ctx, tx, actor, requestID, tin, statusReference, req, true, now, today)
 	})
@@ -904,7 +904,7 @@ func (s *Service) ApproveParentStatus(ctx context.Context, actor auth.Principal,
 func (s *Service) RejectTaxpayerStatus(ctx context.Context, actor auth.Principal, requestID, tin, statusReference string,
 	req TaxpayerStatusDecisionRequest) (TaxpayerStatusView, error) {
 	now := s.clock.Now().UTC()
-	today := now.Format("2006-01-02")
+	today := now.Format(isoDateLayout)
 	return s.executeTaxpayerStatusDecision(ctx, actor, requestID, func(ctx context.Context, tx pgx.Tx) (TaxpayerStatusView, error) {
 		return s.decideTaxpayerStatusCore(ctx, tx, actor, requestID, tin, statusReference, req, false, now, today)
 	})
@@ -1110,7 +1110,7 @@ func (s *Service) taxpayerStatusViewCore(ctx context.Context, tx pgx.Tx, data pa
 // from both the parent status history and each type's status history.
 func (s *Service) EffectivePermissionsAsOf(ctx context.Context, actor auth.Principal, requestID, tin, day string) (EffectivePermissionsView, error) {
 	if day == "" {
-		day = s.clock.Now().UTC().Format("2006-01-02")
+		day = s.clock.Now().UTC().Format(isoDateLayout)
 	}
 	var out EffectivePermissionsView
 	var outcomeErr error
@@ -1148,7 +1148,7 @@ func (s *Service) EffectivePermissionsAsOf(ctx context.Context, actor auth.Princ
 
 // EffectivePermissions returns effective permissions for today.
 func (s *Service) EffectivePermissions(ctx context.Context, actor auth.Principal, requestID, tin string) (EffectivePermissionsView, error) {
-	return s.EffectivePermissionsAsOf(ctx, actor, requestID, tin, s.clock.Now().UTC().Format("2006-01-02"))
+	return s.EffectivePermissionsAsOf(ctx, actor, requestID, tin, s.clock.Now().UTC().Format(isoDateLayout))
 }
 
 func (s *Service) effectivePermissionsForActor(ctx context.Context, tx pgx.Tx, actor auth.Principal,
@@ -1189,7 +1189,7 @@ func (s *Service) effectivePermissionsForActor(ctx context.Context, tx pgx.Tx, a
 // taxpayer on day. An empty day defaults to the clock's current day.
 func (s *Service) TaxpayerStatusAsOf(ctx context.Context, actor auth.Principal, requestID, tin, day string) (TaxpayerStatusView, error) {
 	if day == "" {
-		day = s.clock.Now().UTC().Format("2006-01-02")
+		day = s.clock.Now().UTC().Format(isoDateLayout)
 	}
 	var out TaxpayerStatusView
 	var outcomeErr error
@@ -1227,7 +1227,7 @@ func (s *Service) TaxpayerStatusAsOf(ctx context.Context, actor auth.Principal, 
 
 // TaxpayerStatus returns the parent status view for today.
 func (s *Service) TaxpayerStatus(ctx context.Context, actor auth.Principal, requestID, tin string) (TaxpayerStatusView, error) {
-	return s.TaxpayerStatusAsOf(ctx, actor, requestID, tin, s.clock.Now().UTC().Format("2006-01-02"))
+	return s.TaxpayerStatusAsOf(ctx, actor, requestID, tin, s.clock.Now().UTC().Format(isoDateLayout))
 }
 
 func (s *Service) taxpayerStatusForActor(ctx context.Context, tx pgx.Tx, actor auth.Principal,

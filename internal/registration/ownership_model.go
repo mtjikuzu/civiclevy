@@ -145,16 +145,16 @@ func validateOwnershipHeader(req OwnershipRequest, issues *issueList) {
 		issues.add("/entity_kind", "unknown_code", "entity_kind must be entity or trust")
 	}
 	if len(req.Declarations) == 0 {
-		issues.add("/declarations", "missing", "at least one declaration is required")
+		issues.add(declarationsPointer, "missing", "at least one declaration is required")
 	}
 }
 
 func validateOwnershipTotals(ownership, voting int, issues *issueList) {
 	if ownership > ownershipPercentLimit*ownershipPercentScale {
-		issues.add("/declarations", "total_exceeds_limit", "direct ownership percentages total more than 100")
+		issues.add(declarationsPointer, "total_exceeds_limit", "direct ownership percentages total more than 100")
 	}
 	if voting > ownershipPercentLimit*ownershipPercentScale {
-		issues.add("/declarations", "total_exceeds_limit", "voting percentages total more than 100")
+		issues.add(declarationsPointer, "total_exceeds_limit", "voting percentages total more than 100")
 	}
 }
 
@@ -201,16 +201,16 @@ func validateOwnershipRole(p *OwnershipParty, base, entityKind string, issues *i
 func validateOwnershipName(p *OwnershipParty, base string, seen map[string]bool, issues *issueList) {
 	name := strings.TrimSpace(p.FullName)
 	if name == "" {
-		issues.add(base+"/full_name", "missing", "full_name is required")
+		issues.add(base+fullNamePointer, "missing", "full_name is required")
 		return
 	}
 	if len(name) > 160 {
-		issues.add(base+"/full_name", "too_long", "full_name must be at most 160 characters")
+		issues.add(base+fullNamePointer, "too_long", "full_name must be at most 160 characters")
 		return
 	}
 	key := strings.ToLower(name)
 	if seen[key] {
-		issues.add(base+"/full_name", "duplicate", "the person is declared more than once")
+		issues.add(base+fullNamePointer, "duplicate", "the person is declared more than once")
 		return
 	}
 	seen[key] = true

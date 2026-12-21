@@ -94,6 +94,13 @@ func TestE5bApprovalErrorPathsAndAdapterFailures(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open transfer: %v", err)
 	}
+	e5bAssertMissingAdaptersFail(t, s, transfer)
+	e5bAssertAdapterErrorsPropagate(t)
+	e5bAssertMissingRecordsAndRace(t)
+}
+
+func e5bAssertMissingAdaptersFail(t *testing.T, s *testServer, transfer TransferCase) {
+	t.Helper()
 	s.svc.openCases = nil
 	if _, err := s.svc.ApproveTransfer(t.Context(), testPrincipal(t, tokenSupervisor), "req-e5b-adapter-approve",
 		transfer.Reference); err == nil {
@@ -105,7 +112,10 @@ func TestE5bApprovalErrorPathsAndAdapterFailures(t *testing.T) {
 		transfer.Reference); err == nil {
 		t.Fatal("approval without unposted returns adapter = nil, want error")
 	}
+}
 
+func e5bAssertAdapterErrorsPropagate(t *testing.T) {
+	t.Helper()
 	// Adapter errors propagate.
 	s2 := newTestServerWith(t, WithOpenCasesPort(failingOpenCases{err: errors.New("open cases down")}))
 	app2 := approveIndividual(t, s2)
@@ -129,8 +139,10 @@ func TestE5bApprovalErrorPathsAndAdapterFailures(t *testing.T) {
 		t3.Reference); err == nil || err.Error() != "returns down" {
 		t.Fatalf("returns adapter error = %v, want returns down", err)
 	}
+}
 
-	// Missing party and taxpayer records on a transfer are not found.
+func e5bAssertMissingRecordsAndRace(t *testing.T) {
+	t.Helper()
 	s4 := newTestServer(t)
 	app4 := approveIndividual(t, s4)
 	t4, err := s4.svc.RequestRelocation(t.Context(), testPrincipal(t, tokenOwner), "req-e5b-missing-open",

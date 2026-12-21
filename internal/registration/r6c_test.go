@@ -3,6 +3,7 @@ package registration
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -15,6 +16,22 @@ func TestApproveTwiceWithSameIdempotencyKeyCreatesOnePartyTaxpayerTINAndDecision
 
 	first := s.request(t, tokenCheckerA, http.MethodPost, approvePath(reference),
 		approveBody(t, 1), "approve-key")
+	approved := r6cAssertFirstApproval(t, s, reference, first)
+	second := s.request(t, tokenCheckerA, http.MethodPost, approvePath(reference),
+		approveBody(t, 1), "approve-key")
+	assertStatus(t, second, http.StatusOK)
+	if second.Body.String() != first.Body.String() {
+		t.Fatalf("idempotent approval replay body = %q, want %q", second.Body.String(), first.Body.String())
+	}
+
+	tin := approved.Taxpayer.TIN
+	r6cAssertApprovalStorage(t, s, reference, approved, tin)
+	r6cAssertProfileAndTaxpayerViews(t, s, approved, tin)
+	r6cAssertDifferentKeyConflict(t, s, reference)
+}
+
+func r6cAssertFirstApproval(t *testing.T, s *testServer, _ string, first *httptest.ResponseRecorder) Application {
+	t.Helper()
 	assertStatus(t, first, http.StatusOK)
 	approved := decodeApp(t, first)
 	if approved.State != StateCompleted || approved.Revision != 1 {
@@ -33,14 +50,11 @@ func TestApproveTwiceWithSameIdempotencyKeyCreatesOnePartyTaxpayerTINAndDecision
 	if !s.pack.TINRule().ValidTIN(tin) {
 		t.Fatalf("issued TIN %q fails pack validation", tin)
 	}
+	return approved
+}
 
-	second := s.request(t, tokenCheckerA, http.MethodPost, approvePath(reference),
-		approveBody(t, 1), "approve-key")
-	assertStatus(t, second, http.StatusOK)
-	if second.Body.String() != first.Body.String() {
-		t.Fatalf("idempotent approval replay body = %q, want %q", second.Body.String(), first.Body.String())
-	}
-
+func r6cAssertApprovalStorage(t *testing.T, s *testServer, reference string, approved Application, tin string) {
+	t.Helper()
 	if got := scalarInt(t, s.store, `SELECT count(*) FROM taxpayer`); got != 1 {
 		t.Fatalf("taxpayer rows = %d, want 1", got)
 	}
@@ -108,7 +122,10 @@ func TestApproveTwiceWithSameIdempotencyKeyCreatesOnePartyTaxpayerTINAndDecision
 	if got := scalarInt(t, s.store, `SELECT next_serial FROM tin_sequence WHERE id = 1`); got != 2 {
 		t.Fatalf("sequence after one approval = %d, want 2", got)
 	}
+}
 
+func r6cAssertProfileAndTaxpayerViews(t *testing.T, s *testServer, approved Application, tin string) {
+	t.Helper()
 	ownProfile := s.request(t, tokenOwner, http.MethodGet, "/api/v1/profile", "", "")
 	assertStatus(t, ownProfile, http.StatusOK)
 	view := decodeView(t, ownProfile)
@@ -147,7 +164,10 @@ func TestApproveTwiceWithSameIdempotencyKeyCreatesOnePartyTaxpayerTINAndDecision
 	unknownLookup := s.request(t, tokenCheckerA, http.MethodGet, "/api/v1/taxpayers/000000024", "", "")
 	assertStatus(t, unknownLookup, http.StatusNotFound)
 	assertStatus(t, s.request(t, tokenOther, http.MethodGet, "/api/v1/profile", "", ""), http.StatusNotFound)
+}
 
+func r6cAssertDifferentKeyConflict(t *testing.T, s *testServer, reference string) {
+	t.Helper()
 	differentKey := s.request(t, tokenCheckerA, http.MethodPost, approvePath(reference),
 		approveBody(t, 1), "approve-key-2")
 	assertStatus(t, differentKey, http.StatusConflict)

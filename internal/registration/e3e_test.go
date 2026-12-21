@@ -74,7 +74,14 @@ func TestSubmissionPreparesMissingReturnOnceAndListsBothPrerequisites(t *testing
 	sim.SeedMissingReturn(app.TaxpayerRef, "vat", missing)
 
 	statusReq := e3eSubmitOwnerSuspension(t, s, app.Taxpayer.TIN, vat.Reference, today)
+	e3eAssertPreparedOnceAndListed(t, sim, recording, app.TaxpayerRef)
+	e3eAssertOutstandingReturnsAndTimers(t, statusReq, day)
+	e3eAssertOwnerAndPersistence(t, s, statusReq)
+	e3eAssertRepeatedPreparationIsIdempotent(t, sim, app.TaxpayerRef, today)
+}
 
+func e3eAssertPreparedOnceAndListed(t *testing.T, sim *LocalFilingSimulation, recording *e3eRecordingFiling, taxpayerRef string) {
+	t.Helper()
 	prepared := sim.PreparedReturns()
 	if len(prepared) != 1 || prepared[0].Obligation != "vat-2026-11" || prepared[0].PeriodEnd != "2026-11-30" {
 		t.Fatalf("prepared returns = %+v, want only the missing November return", prepared)
@@ -86,9 +93,13 @@ func TestSubmissionPreparesMissingReturnOnceAndListsBothPrerequisites(t *testing
 	if seen != 1 {
 		t.Fatalf("prepared returns visible when prerequisites listed = %d, want 1", seen)
 	}
-	if filed := sim.FiledReturns(app.TaxpayerRef, "vat"); len(filed) != 0 {
+	if filed := sim.FiledReturns(taxpayerRef, "vat"); len(filed) != 0 {
 		t.Fatalf("filed returns after suspension request = %+v, want none", filed)
 	}
+}
+
+func e3eAssertOutstandingReturnsAndTimers(t *testing.T, statusReq TypeStatusRequest, day func(int) string) {
+	t.Helper()
 	if len(statusReq.OutstandingReturns) != 2 ||
 		statusReq.OutstandingReturns[0].Obligation != "vat-2026-10" ||
 		statusReq.OutstandingReturns[1].Obligation != "vat-2026-11" {
@@ -102,6 +113,10 @@ func TestSubmissionPreparesMissingReturnOnceAndListsBothPrerequisites(t *testing
 		statusReq.MonitorState != MonitorStateMonitoring {
 		t.Fatalf("acknowledgement = %+v, want monitoring with day 7 reminder", statusReq)
 	}
+}
+
+func e3eAssertOwnerAndPersistence(t *testing.T, s *testServer, statusReq TypeStatusRequest) {
+	t.Helper()
 	if statusReq.Owner != "principal-owner" || statusReq.Maker != "principal-owner" {
 		t.Fatalf("requester owner = %q maker = %q, want principal-owner", statusReq.Owner, statusReq.Maker)
 	}
@@ -109,9 +124,12 @@ func TestSubmissionPreparesMissingReturnOnceAndListsBothPrerequisites(t *testing
 		`SELECT owner FROM type_registration_status_request WHERE reference = $1`, statusReq.Reference); got != "principal-owner" {
 		t.Fatalf("persisted owner = %q, want principal-owner", got)
 	}
+}
 
+func e3eAssertRepeatedPreparationIsIdempotent(t *testing.T, sim *LocalFilingSimulation, taxpayerRef, today string) {
+	t.Helper()
 	again, err := sim.PrepareReturns(t.Context(), FilingQuery{
-		Taxpayer: app.TaxpayerRef, TaxType: "vat", Through: today,
+		Taxpayer: taxpayerRef, TaxType: "vat", Through: today,
 	})
 	if err != nil || len(again) != 0 {
 		t.Fatalf("repeated preparation = %+v, %v; want empty nil error", again, err)
