@@ -10,9 +10,9 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 )
 
-func seedReservationTaxpayer(t *testing.T, tx pgx.Tx, reference, tin string) {
+func seedReservationTaxpayer(ctx context.Context, t *testing.T, tx pgx.Tx, reference, tin string) {
 	t.Helper()
-	_, err := tx.Exec(t.Context(),
+	_, err := tx.Exec(ctx,
 		`INSERT INTO taxpayer (reference, party, tin, registered_on, status, created_at)
 		 VALUES ($1, $2, $3, '2026-01-01', 'active', $4)`,
 		reference, "party-"+reference, tin, fixedInstant)
@@ -26,7 +26,7 @@ func TestReservationReserveAccountAndWholeTaxpayerConflicts(t *testing.T) {
 	st := storetest.New(t)
 
 	err := st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
-		seedReservationTaxpayer(t, tx, "taxpayer-res-a", "RESA001")
+		seedReservationTaxpayer(ctx, t, tx, "taxpayer-res-a", "RESA001")
 		first := Reservation{
 			Taxpayer: "taxpayer-res-a", Registration: "vat-1",
 			HolderKind: ReservationHolderSuspension, HolderID: "susp-1",
@@ -77,7 +77,7 @@ func TestReservationReleaseIsIdempotentAndScopesByHolder(t *testing.T) {
 	st := storetest.New(t)
 
 	err := st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
-		seedReservationTaxpayer(t, tx, "taxpayer-res-b", "RESB001")
+		seedReservationTaxpayer(ctx, t, tx, "taxpayer-res-b", "RESB001")
 		r := Reservation{
 			Taxpayer: "taxpayer-res-b", HolderKind: ReservationHolderTransfer, HolderID: "holder-1",
 		}
