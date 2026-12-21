@@ -15,12 +15,16 @@ func TestR7dTypeStoreHelperErrors(t *testing.T) {
 	s := newTestServer(t)
 	ctx := t.Context()
 
-	if _, err := transitionTypeRegistrationWithEnd(ctx, s.store, "missing", 1,
-		TypeRegistrationStateActive, TypeRegistrationStateClosed, "bad-day", fixedInstant); err == nil {
+	if _, err := transitionTypeRegistrationWithEnd(ctx, s.store, typeRegistrationEndInput{
+		reference: "missing", revision: 1, fromState: TypeRegistrationStateActive,
+		toState: TypeRegistrationStateClosed, effectiveEnd: "bad-day", now: fixedInstant,
+	}); err == nil {
 		t.Fatal("transitionTypeRegistrationWithEnd with bad day = nil, want error")
 	}
-	if _, err := transitionTypeRegistrationWithEnd(ctx, s.store, "missing", 1,
-		TypeRegistrationStateActive, TypeRegistrationStateClosed, "2026-12-15", fixedInstant); err != nil {
+	if _, err := transitionTypeRegistrationWithEnd(ctx, s.store, typeRegistrationEndInput{
+		reference: "missing", revision: 1, fromState: TypeRegistrationStateActive,
+		toState: TypeRegistrationStateClosed, effectiveEnd: "2026-12-15", now: fixedInstant,
+	}); err != nil {
 		t.Fatalf("transitionTypeRegistrationWithEnd missing = %v, want nil error", err)
 	}
 	if _, err := scanTypeStatusRequest(failingScanner{err: errors.New("scan failed")}); err == nil {
@@ -50,8 +54,10 @@ func TestR7dTypeStoreHelperErrors(t *testing.T) {
 	}
 
 	s.store.Close()
-	if _, err := transitionTypeRegistrationWithEnd(ctx, s.store, "missing", 1,
-		TypeRegistrationStateActive, TypeRegistrationStateClosed, "2026-12-15", fixedInstant); err == nil {
+	if _, err := transitionTypeRegistrationWithEnd(ctx, s.store, typeRegistrationEndInput{
+		reference: "missing", revision: 1, fromState: TypeRegistrationStateActive,
+		toState: TypeRegistrationStateClosed, effectiveEnd: "2026-12-15", now: fixedInstant,
+	}); err == nil {
 		t.Fatal("transitionTypeRegistrationWithEnd on closed store = nil, want error")
 	}
 	if err := insertTypeStatusRequest(ctx, s.store, TypeStatusRequest{
