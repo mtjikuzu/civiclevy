@@ -74,7 +74,7 @@ func e8bMandateRow(state string) e12eRow {
 			"tax_practitioner", "PR-000001", []string{"read_profile"}, []string{"vat"},
 			"2026-05-01", "2026-07-01", state, "principal-owner", fixedInstant,
 			"", (*time.Time)(nil), "", (*time.Time)(nil), "", "EXAMPLE-1", 1, fixedInstant,
-			"party-client-1", "000000002", "party-rep-1", "000000009")
+			"party-client-1", "000000002", "party-rep-1", "000000009", RepresentativeStateVerified)
 	}
 }
 
@@ -432,19 +432,19 @@ func e8bAssertRequireActiveFullRepresentativeErrors(t *testing.T, s *testServer,
 	if err := s.svc.requireFullTaxpayer(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, party); err == nil {
 		t.Fatal("requireFullTaxpayer error = nil")
 	}
-	if err := s.svc.requireActiveFullRepresentative(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, party, agent); err == nil {
+	if _, err := s.svc.requireActiveFullRepresentative(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, party, agent); err == nil {
 		t.Fatal("requireActiveFullRepresentative error = nil")
 	}
-	if err := s.svc.requireActiveFullRepresentative(ctx, &e12eScriptedTx{rows: []e12eRow{noRows}}, party, agent); err == nil {
+	if _, err := s.svc.requireActiveFullRepresentative(ctx, &e12eScriptedTx{rows: []e12eRow{noRows}}, party, agent); err == nil {
 		t.Fatal("requireActive missing representative taxpayer = nil")
 	}
-	if err := s.svc.requireActiveFullRepresentative(ctx, &e12eScriptedTx{rows: []e12eRow{activeRepRow, rowErr}}, party, agent); err == nil {
+	if _, err := s.svc.requireActiveFullRepresentative(ctx, &e12eScriptedTx{rows: []e12eRow{activeRepRow, rowErr}}, party, agent); err == nil {
 		t.Fatal("requireActive party error = nil")
 	}
-	if err := s.svc.requireActiveFullRepresentative(ctx, &e12eScriptedTx{rows: []e12eRow{activeRepRow, noRows}}, party, agent); !errors.Is(err, domain.ErrNotFound) {
+	if _, err := s.svc.requireActiveFullRepresentative(ctx, &e12eScriptedTx{rows: []e12eRow{activeRepRow, noRows}}, party, agent); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("requireActive missing party = %v", err)
 	}
-	if err := s.svc.requireActiveFullRepresentative(ctx, &e12eScriptedTx{rows: []e12eRow{activeRepRow, repPartyRow, rowErr}}, party, agent); err == nil {
+	if _, err := s.svc.requireActiveFullRepresentative(ctx, &e12eScriptedTx{rows: []e12eRow{activeRepRow, repPartyRow, rowErr}}, party, agent); err == nil {
 		t.Fatal("requireActive full error = nil")
 	}
 }

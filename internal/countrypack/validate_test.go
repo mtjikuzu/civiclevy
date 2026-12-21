@@ -88,6 +88,7 @@ func TestValidationRules(t *testing.T) {
 			set(mandates, "kinds", append(arr(mandates, "kinds"), map[string]any{
 				"code": "tax_practitioner", "label": "Dup", "actions": []any{"read_profile"},
 				"licenceFormat": "PR-######", "organisationOnly": false, "representativeIndividual": false,
+				"maxAcceptedPerClient": 1,
 			}))
 		}},
 		{name: "duplicate grant instrument", setting: "grants", mutate: func(m map[string]any) {
@@ -187,6 +188,14 @@ func TestValidationRules(t *testing.T) {
 		}},
 		{name: "nonpositive client cap", setting: "mandates.maxAcceptedPerRepresentative", mutate: func(m map[string]any) {
 			set(obj(m, "mandates"), "maxAcceptedPerRepresentative", 0)
+		}},
+		{name: "nonpositive per-kind client cap", setting: "mandates.kinds", mutate: func(m map[string]any) {
+			kind := arr(obj(m, "mandates"), "kinds")[0].(map[string]any)
+			set(kind, "maxAcceptedPerClient", 0)
+		}},
+		{name: "missing per-kind client cap", setting: "mandates.kinds", mutate: func(m map[string]any) {
+			kind := arr(obj(m, "mandates"), "kinds")[0].(map[string]any)
+			delete(kind, "maxAcceptedPerClient")
 		}},
 		{name: "mandate max valid days", setting: "mandates.maxValidDays", mutate: func(m map[string]any) {
 			set(obj(m, "mandates"), "maxValidDays", 0)

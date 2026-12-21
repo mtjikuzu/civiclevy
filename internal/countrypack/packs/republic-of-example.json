@@ -416,7 +416,8 @@
         "actions": [ "read_profile", "read_history", "propose_profile_amendment", "request_tax_type", "withdraw_pending_request", "file_vat_return" ],
         "licenceFormat": "PR-######",
         "organisationOnly": false,
-        "representativeIndividual": false
+        "representativeIndividual": false,
+        "maxAcceptedPerClient": 3
       },
       {
         "code": "customs_broker",
@@ -424,7 +425,8 @@
         "actions": [ "read_profile", "read_history", "request_tax_type" ],
         "licenceFormat": "CB-######",
         "organisationOnly": false,
-        "representativeIndividual": false
+        "representativeIndividual": false,
+        "maxAcceptedPerClient": 2
       },
       {
         "code": "corporate_officer",
@@ -432,7 +434,8 @@
         "actions": [ "read_profile", "read_history", "propose_profile_amendment", "request_tax_type", "withdraw_pending_request" ],
         "licenceFormat": "",
         "organisationOnly": true,
-        "representativeIndividual": true
+        "representativeIndividual": true,
+        "maxAcceptedPerClient": 2
       },
       {
         "code": "public_officer",
@@ -440,7 +443,8 @@
         "actions": [ "read_profile", "read_history" ],
         "licenceFormat": "",
         "organisationOnly": true,
-        "representativeIndividual": true
+        "representativeIndividual": true,
+        "maxAcceptedPerClient": 1
       },
       {
         "code": "accounting_officer",
@@ -448,7 +452,8 @@
         "actions": [ "read_profile", "read_history", "propose_profile_amendment" ],
         "licenceFormat": "AO-######",
         "organisationOnly": true,
-        "representativeIndividual": true
+        "representativeIndividual": true,
+        "maxAcceptedPerClient": 1
       },
       {
         "code": "bookkeeper",
@@ -456,7 +461,8 @@
         "actions": [ "read_profile", "read_history" ],
         "licenceFormat": "",
         "organisationOnly": false,
-        "representativeIndividual": false
+        "representativeIndividual": false,
+        "maxAcceptedPerClient": 1
       },
       {
         "code": "trustee",
@@ -464,7 +470,8 @@
         "actions": [ "read_profile", "read_history" ],
         "licenceFormat": "",
         "organisationOnly": true,
-        "representativeIndividual": true
+        "representativeIndividual": true,
+        "maxAcceptedPerClient": 3
       }
     ]
   },

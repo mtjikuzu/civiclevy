@@ -19,6 +19,7 @@ const (
 	practiceNumberPointer       = "/practice_number"
 	reasonUnknownRepresentative = "unknown_kind"
 	reasonPracticeCheckFailed   = "practice_check_failed"
+	reasonPracticeInUse         = "practice_number_in_use"
 )
 
 // RepresentativeRegistrationRequest links one verified representative role to an
@@ -29,8 +30,9 @@ type RepresentativeRegistrationRequest struct {
 	PracticeNumber string `json:"practice_number,omitempty"`
 }
 
-// RepresentativeAgent is one verified representative role. ClientCount stays at
-// zero because registering a role grants no access to clients.
+// RepresentativeAgent is one representative role: verified at registration, then
+// possibly suspended, reinstated or withdrawn. ClientCount stays at zero because
+// registering a role grants no access to clients.
 type RepresentativeAgent struct {
 	Reference      string    `json:"reference"`
 	Taxpayer       string    `json:"taxpayer"`

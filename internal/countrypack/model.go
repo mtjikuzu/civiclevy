@@ -346,6 +346,7 @@ type MandateKind struct {
 	LicenceFormat            string   `json:"licenceFormat"`
 	OrganisationOnly         bool     `json:"organisationOnly"`
 	RepresentativeIndividual bool     `json:"representativeIndividual"`
+	MaxAcceptedPerClient     int      `json:"maxAcceptedPerClient"`
 }
 
 // Mandates holds the representative-mandate policy.

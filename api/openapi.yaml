@@ -1406,6 +1406,131 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/representative-agents/{agent}/status-requests:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+      - $ref: '#/components/parameters/AgentPath'
+    post:
+      operationId: post_api_v1_taxpayers_tin_representative_agents_agent_status_requests
+      tags: [Taxpayer]
+      summary: Propose suspending, reinstating or withdrawing a representative role
+      description: A maker proposes a reasoned change to one representative role of the taxpayer. The role changes only after an independent checker approves. A suspended role cannot receive or accept offers and its accepted mandates read as ineffective without being rewritten. A withdrawn role is final and its approval ends every open mandate of the role in the same transaction. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [maker]
+        ownership: maker_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A maker whose active office is in scope and matches the party's serving office.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RepresentativeRoleChangeRequest' }
+            examples:
+              example: { $ref: '#/components/examples/RepresentativeRoleChangeRequestExample' }
+      responses:
+        '200':
+          description: Pending role change request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RepresentativeRoleChange' }
+              examples:
+                example: { $ref: '#/components/examples/RepresentativeRoleChangeExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/representative-agents/{agent}/status-requests/{request}/approve:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+      - $ref: '#/components/parameters/AgentPath'
+      - $ref: '#/components/parameters/RoleRequestPath'
+    post:
+      operationId: post_api_v1_taxpayers_tin_representative_agents_agent_status_requests_request_approve
+      tags: [Taxpayer]
+      summary: Approve a representative role change
+      description: An independent checker applies a pending role change against the live role. Approving a withdrawal ends every offered or accepted mandate of the role and reports how many. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [checker]
+        ownership: checker_same_office_independent
+        office: party_same_office
+        separation_of_duties: true
+        requires_principal: true
+        description: A checker whose active office is in scope and matches the party's serving office, and who is not a contributor to the registration or the maker of the status proposal.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RepresentativeRoleDecisionRequest' }
+            examples:
+              example: { $ref: '#/components/examples/RepresentativeRoleDecisionRequestExample' }
+      responses:
+        '200':
+          description: Approved role change
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RepresentativeRoleChange' }
+              examples:
+                example: { $ref: '#/components/examples/RepresentativeRoleChangeExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/representative-agents/{agent}/status-requests/{request}/reject:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+      - $ref: '#/components/parameters/AgentPath'
+      - $ref: '#/components/parameters/RoleRequestPath'
+    post:
+      operationId: post_api_v1_taxpayers_tin_representative_agents_agent_status_requests_request_reject
+      tags: [Taxpayer]
+      summary: Reject a representative role change
+      description: An independent checker refuses a pending role change with a reason. The role stays as it was. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [checker]
+        ownership: checker_same_office_independent
+        office: party_same_office
+        separation_of_duties: true
+        requires_principal: true
+        description: A checker whose active office is in scope and matches the party's serving office, and who is not a contributor to the registration or the maker of the status proposal.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RepresentativeRoleDecisionRequest' }
+            examples:
+              example: { $ref: '#/components/examples/RepresentativeRoleDecisionRequestExample' }
+      responses:
+        '200':
+          description: Rejected role change
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RepresentativeRoleChange' }
+              examples:
+                example: { $ref: '#/components/examples/RepresentativeRoleChangeExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/taxpayers/{tin}/relationships:
     parameters:
       - $ref: '#/components/parameters/TinPath'
@@ -4804,6 +4929,20 @@ components:
       description: "Permanent TIN (format validated against the active pack; synthetic example: 000000012)."
       schema: { type: string }
       example: '000000012'
+    AgentPath:
+      name: agent
+      in: path
+      required: true
+      description: "Representative role reference returned at registration (synthetic example: representative-example1234)."
+      schema: { type: string }
+      example: representative-example1234
+    RoleRequestPath:
+      name: request
+      in: path
+      required: true
+      description: "Role change request reference returned by the proposal (synthetic example: rolerequest-example1234)."
+      schema: { type: string }
+      example: rolerequest-example1234
     MandatePath:
       name: mandate
       in: path
@@ -6740,9 +6879,44 @@ components:
         tin: { type: string }
         kind: { type: string }
         practice_number: { type: string }
-        state: { type: string, enum: [verified] }
+        state: { type: string, enum: [verified, suspended, withdrawn] }
         client_count: { type: integer }
         pack_version: { type: string }
+        revision: { type: integer }
+        created_at: { type: string, format: date-time }
+    RepresentativeRoleChangeRequest:
+      type: object
+      required: [proposed_state, reason]
+      additionalProperties: false
+      properties:
+        proposed_state: { type: string, enum: [verified, suspended, withdrawn], description: "verified reinstates a suspended role; a withdrawn role cannot change." }
+        reason: { type: string, maxLength: 500 }
+    RepresentativeRoleDecisionRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        reason: { type: string, maxLength: 500, description: Optional note on an approval; required on a rejection. }
+    RepresentativeRoleChange:
+      type: object
+      required: [reference, agent, taxpayer, tin, kind, previous_state, proposed_state, agent_state, reason, proposed_by, proposed_at, decision_state, ended_mandates, revision, created_at]
+      additionalProperties: false
+      properties:
+        reference: { type: string }
+        agent: { type: string }
+        taxpayer: { type: string }
+        tin: { type: string }
+        kind: { type: string }
+        previous_state: { type: string, enum: [verified, suspended] }
+        proposed_state: { type: string, enum: [verified, suspended, withdrawn] }
+        agent_state: { type: string, enum: [verified, suspended, withdrawn], description: The role state now; unchanged until the request is approved. }
+        reason: { type: string }
+        proposed_by: { type: string }
+        proposed_at: { type: string, format: date-time }
+        decision_state: { type: string, enum: [pending, approved, rejected] }
+        decided_by: { type: string }
+        decided_at: { type: string, format: date-time }
+        decision_reason: { type: string }
+        ended_mandates: { type: integer, description: Mandates ended by an approved withdrawal. }
         revision: { type: integer }
         created_at: { type: string, format: date-time }
     OfferMandateRequest:
@@ -6763,7 +6937,7 @@ components:
         reason: { type: string, maxLength: 500 }
     RepresentativeMandate:
       type: object
-      required: [reference, client, client_tin, representative, representative_tin, representative_agent, kind, actions, tax_types, valid_from, valid_until, state, effective_state, granted_by, granted_at, pack_version, revision, created_at]
+      required: [reference, client, client_tin, representative, representative_tin, representative_agent, kind, actions, tax_types, valid_from, valid_until, state, effective_state, representative_role_state, granted_by, granted_at, pack_version, revision, created_at]
       additionalProperties: false
       properties:
         reference: { type: string }
@@ -6779,7 +6953,9 @@ components:
         valid_from: { type: string, format: date }
         valid_until: { type: string, format: date }
         state: { type: string, enum: [offered, accepted, declined, withdrawn, revoked, renounced, expired, ended] }
-        effective_state: { type: string, enum: [offered, accepted, declined, withdrawn, revoked, renounced, expired, ended] }
+        effective_state: { type: string, enum: [offered, accepted, declined, withdrawn, revoked, renounced, expired, ended, ineffective], description: "ineffective marks an accepted mandate whose representative role is suspended; the stored state stays accepted." }
+        ineffective_reason: { type: string, enum: [representative_role_suspended] }
+        representative_role_state: { type: string, enum: [verified, suspended, withdrawn] }
         effective_start: { type: string, format: date }
         granted_by: { type: string }
         granted_at: { type: string, format: date-time }
@@ -7397,6 +7573,30 @@ components:
         state: verified
         client_count: 0
         pack_version: EXAMPLE-1
+        revision: 1
+        created_at: '2026-12-15T12:00:00Z'
+    RepresentativeRoleChangeRequestExample:
+      value:
+        proposed_state: suspended
+        reason: Practice licence under review
+    RepresentativeRoleDecisionRequestExample:
+      value:
+        reason: Evidence confirmed
+    RepresentativeRoleChangeExample:
+      value:
+        reference: rolerequest-example1234
+        agent: representative-example1234
+        taxpayer: taxpayer-example1234
+        tin: '000000012'
+        kind: tax_practitioner
+        previous_state: verified
+        proposed_state: suspended
+        agent_state: verified
+        reason: Practice licence under review
+        proposed_by: principal-maker-a
+        proposed_at: '2026-12-15T12:00:00Z'
+        decision_state: pending
+        ended_mandates: 0
         revision: 1
         created_at: '2026-12-15T12:00:00Z'
     CustomsTraderLinkExample:

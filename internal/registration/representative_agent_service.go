@@ -74,6 +74,14 @@ func (s *Service) registerRepresentativeCore(ctx context.Context, tx pgx.Tx, act
 	if err := s.checkRepresentativePractice(ctx, partyInfo, kind, practice); err != nil {
 		return RepresentativeAgent{}, err
 	}
+	if err := lockRepresentativePractice(ctx, tx, kind.Code, practice); err != nil {
+		return RepresentativeAgent{}, err
+	}
+	if inUse, err := representativePracticeInUse(ctx, tx, kind.Code, practice); err != nil {
+		return RepresentativeAgent{}, err
+	} else if inUse {
+		return RepresentativeAgent{}, refuse(partyInfo.Reference, partyInfo.Office, practiceInUseError())
+	}
 	if found, err := representativeAgentExists(ctx, tx, taxpayer.Reference, kind.Code); err != nil {
 		return RepresentativeAgent{}, err
 	} else if found {
@@ -96,6 +104,11 @@ func (s *Service) registerRepresentativeCore(ctx context.Context, tx pgx.Tx, act
 		return RepresentativeAgent{}, err
 	}
 	return agent, nil
+}
+
+func practiceInUseError() error {
+	return validationError(issueList{{Pointer: practiceNumberPointer, Reason: reasonPracticeInUse,
+		Detail: "practice_number is already held by an active role of this kind"}})
 }
 
 func (s *Service) validateRepresentativeRole(actor auth.Principal,
