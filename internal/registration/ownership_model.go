@@ -51,11 +51,15 @@ type OwnershipRequest struct {
 type OwnershipParty struct {
 	Role             string `json:"role"`
 	FullName         string `json:"full_name"`
+	Identifier       string `json:"identifier,omitempty"`
 	OwnershipPercent string `json:"ownership_percent,omitempty"`
 	VotingPercent    string `json:"voting_percent,omitempty"`
 	EffectiveControl bool   `json:"effective_control,omitempty"`
 	PEP              bool   `json:"pep,omitempty"`
+	EffectiveStart   string `json:"effective_start,omitempty"`
+	EffectiveEnd     string `json:"effective_end,omitempty"`
 }
+
 
 // OwnershipDeclaration is the metadata of one submitted declaration. Its party
 // declarations are stored protected and only readable through the scoped export.
@@ -162,7 +166,27 @@ func validateOwnershipParty(p *OwnershipParty, index int, entityKind string, see
 	ownership := validatedHundredths(p.OwnershipPercent)
 	validateOwnershipPercentPointer(p.OwnershipPercent, base+"/ownership_percent", issues)
 	validateOwnershipPercentPointer(p.VotingPercent, base+"/voting_percent", issues)
+	validateOwnershipStakeDates(p, base, issues)
 	return ownership
+}
+
+func validateOwnershipStakeDates(p *OwnershipParty, base string, issues *issueList) {
+	p.EffectiveStart = strings.TrimSpace(p.EffectiveStart)
+	p.EffectiveEnd = strings.TrimSpace(p.EffectiveEnd)
+	p.Identifier = strings.TrimSpace(p.Identifier)
+	if p.Identifier != "" && (len(p.Identifier) > 40 || strings.ContainsAny(p.Identifier, "\t\r\n")) {
+		issues.add(base+"/identifier", "invalid_format", "identifier must be at most 40 characters")
+	}
+	if p.EffectiveStart != "" && !validDay(p.EffectiveStart) {
+		issues.add(base+"/effective_start", "invalid_date", "must be a valid date in YYYY-MM-DD format")
+	}
+	if p.EffectiveEnd != "" && !validDay(p.EffectiveEnd) {
+		issues.add(base+"/effective_end", "invalid_date", "must be a valid date in YYYY-MM-DD format")
+		return
+	}
+	if p.EffectiveEnd != "" && p.EffectiveStart != "" && p.EffectiveEnd <= p.EffectiveStart {
+		issues.add(base+"/effective_end", "invalid_date", "must be after effective_start")
+	}
 }
 
 func validateOwnershipRole(p *OwnershipParty, base, entityKind string, issues *issueList) {
