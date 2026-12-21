@@ -108,6 +108,15 @@ func TestE7dEffectiveOwnershipFlagsCycleAndKeepsTotals(t *testing.T) {
 		map[string]any{"kind": "parent", "country": "HOME", "tin": parentTIN,
 			"ownership_percent": "50", "effective_start": "2026-01-01"},
 	})
+	back := mustJSON(t, []any{
+		map[string]any{"kind": "parent", "country": "HOME", "tin": subsidiary.Taxpayer.TIN,
+			"ownership_percent": "100", "effective_start": "2026-01-01"},
+	})
+	if _, err := s.store.Exec(t.Context(),
+		`UPDATE party_profile_version SET profile = jsonb_set(profile, '{relationships}', $2::jsonb)
+		 WHERE party = $1 AND revision = 1`, parent.Party, back); err != nil {
+		t.Fatalf("add cycle link on parent: %v", err)
+	}
 	out, err := s.svc.EffectiveOwnershipAsOf(t.Context(), testPrincipal(t, tokenCheckerA),
 		"req-cycle", subsidiary.Taxpayer.TIN, "2026-04-30")
 	if err != nil {
