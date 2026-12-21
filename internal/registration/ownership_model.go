@@ -60,7 +60,6 @@ type OwnershipParty struct {
 	EffectiveEnd     string `json:"effective_end,omitempty"`
 }
 
-
 // OwnershipDeclaration is the metadata of one submitted declaration. Its party
 // declarations are stored protected and only readable through the scoped export.
 type OwnershipDeclaration struct {

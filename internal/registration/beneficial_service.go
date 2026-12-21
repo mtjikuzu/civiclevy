@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	beneficialReadReason = "effective_ownership"
+	beneficialReadReason   = "effective_ownership"
 	parentRelationshipKind = "parent"
 )
 
@@ -57,7 +57,7 @@ func (s *Service) effectiveOwnershipTx(ctx context.Context, tx pgx.Tx, actor aut
 		}
 		return EffectiveOwnership{}, domain.ErrNotFound
 	}
-	walker := newOwnershipWalker(s, ctx, tx, day)
+	walker := newOwnershipWalker(ctx, s, tx, day)
 	if err := walker.walkRoot(tin); err != nil {
 		return EffectiveOwnership{}, err
 	}
@@ -88,7 +88,7 @@ type ownershipWalker struct {
 	visited map[string]bool
 }
 
-func newOwnershipWalker(svc *Service, ctx context.Context, tx pgx.Tx, day string) *ownershipWalker {
+func newOwnershipWalker(ctx context.Context, svc *Service, tx pgx.Tx, day string) *ownershipWalker {
 	return &ownershipWalker{
 		svc: svc, ctx: ctx, tx: tx, day: day,
 		cache: map[string]*graphNode{}, owners: newOwnerAggregation(),
@@ -244,8 +244,8 @@ type ownerAggregation struct {
 }
 
 type ownerRecord struct {
-	EO       EffectiveOwner
-	total    *big.Rat
+	EO    EffectiveOwner
+	total *big.Rat
 }
 
 func newOwnerAggregation() *ownerAggregation {
@@ -256,7 +256,7 @@ func (a *ownerAggregation) add(fullName, identifier, key string, path OwnershipP
 	record, ok := a.byKey[key]
 	if !ok {
 		record = &ownerRecord{
-			EO: EffectiveOwner{Key: key, FullName: fullName, Identifier: identifier},
+			EO:    EffectiveOwner{Key: key, FullName: fullName, Identifier: identifier},
 			total: new(big.Rat),
 		}
 		a.byKey[key] = record

@@ -6,11 +6,11 @@ func TestE7dRelationshipOwnershipPercentValidation(t *testing.T) {
 	t.Parallel()
 	pack := e7aPack(t)
 	cases := []struct {
-		name     string
-		kind     string
-		percent  string
-		pointer  string
-		reason   string
+		name    string
+		kind    string
+		percent string
+		pointer string
+		reason  string
 	}{
 		{name: "parent with percent", kind: "parent", percent: "50"},
 		{name: "parent full percent", kind: "parent", percent: "100"},

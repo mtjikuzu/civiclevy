@@ -4,11 +4,11 @@ package registration
 // of a requested day. Owners are natural persons reached through direct stakes
 // and approved parent links; cycles stop traversal without double counting.
 type EffectiveOwnership struct {
-	Taxpayer string        `json:"taxpayer"`
-	TIN      string        `json:"tin"`
-	AsOf     string        `json:"as_of"`
+	Taxpayer string           `json:"taxpayer"`
+	TIN      string           `json:"tin"`
+	AsOf     string           `json:"as_of"`
 	Owners   []EffectiveOwner `json:"owners"`
-	Cycles   []CycleFlag   `json:"cycles"`
+	Cycles   []CycleFlag      `json:"cycles"`
 }
 
 // EffectiveOwner is one natural person with the distinct ownership paths that
