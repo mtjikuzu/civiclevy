@@ -125,22 +125,6 @@ func Release(ctx context.Context, db store.DBTX, taxpayer, holderID string) erro
 	return nil
 }
 
-// rekeyReservationHolder moves an active reservation to a new holder id inside
-// the caller's transaction without changing its scope.
-func rekeyReservationHolder(ctx context.Context, db store.DBTX, oldHolderID, newHolderID string) error {
-	if oldHolderID == "" || newHolderID == "" || oldHolderID == newHolderID {
-		return nil
-	}
-	_, err := db.Exec(ctx,
-		`UPDATE registration_reservation SET holder_id = $2 WHERE holder_id = $1`,
-		oldHolderID, newHolderID,
-	)
-	if err != nil {
-		return fmt.Errorf("rekey taxpayer reservation: %w", err)
-	}
-	return nil
-}
-
 // ReserveScoped acquires a reservation and maps any conflict to the active
 // holder's refusal with its ID, keeping the existing transaction.
 func reserveConflict(cause error) error {
