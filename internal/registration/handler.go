@@ -301,6 +301,8 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/taxpayers/{tin}", h.handleLookup, httproute.GET(partyStaffAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/tax-types", h.handleTaxTypes, httproute.GET(partyOwnerOrStaffAccess), httproute.POST(partyOwnerOrMakerAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/tax-types/evaluate", h.handleEvaluateTaxChoices, httproute.POST(partyOwnerOrStaffAccess))
+	mux.Handle("/api/v1/taxpayers/{tin}/successions", h.handleSuccession, httproute.POST(partyMakerAccess))
+	mux.Handle("/api/v1/taxpayers/{tin}/successions/{reference}/approve", h.handleSuccessionApproval, httproute.POST(partyCheckerAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/customs-codes", h.handleCustomsCodeLink, httproute.POST(partyOwnerOrMakerAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/representative-agents", h.handleRepresentativeRegistration, httproute.POST(partyOwnerOrMakerAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/relationships", h.handleRelationships, httproute.GET(partyOwnerOrStaffAccess))
