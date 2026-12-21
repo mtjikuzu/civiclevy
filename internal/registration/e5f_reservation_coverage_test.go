@@ -229,8 +229,7 @@ func TestE5fReservationConflictThroughHTTPPaths(t *testing.T) {
 			CreatedAt: fixedInstant, UpdatedAt: fixedInstant,
 		}
 		err := s.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
-			return s.svc.insertTypeStatusProposal(ctx, tx, e4bMaker, "req-e5f-dup", data, dup,
-				TypeStatusProposalSuspended, TaxpayerStatusRequest{}, nil, fixedInstant, today)
+			return s.svc.insertTypeStatusProposal(ctx, tx, typeStatusProposalInsert{actor: e4bMaker, requestID: "req-e5f-dup", data: data, statusReq: dup, proposed: TypeStatusProposalSuspended, closingCase: TaxpayerStatusRequest{}, closingPlan: nil, now: fixedInstant, today: today})
 		})
 		if !errors.Is(err, domain.ErrConflict) {
 			t.Fatalf("insertTypeStatusProposal duplicate = %v, want conflict", err)
@@ -241,8 +240,7 @@ func TestE5fReservationConflictThroughHTTPPaths(t *testing.T) {
 			if _, err := tx.Exec(ctx, `ALTER TABLE type_registration_status_request RENAME TO trsr_e5f_gone`); err != nil {
 				return err
 			}
-			return s.svc.insertTypeStatusProposal(ctx, tx, e4bMaker, "req-e5f-missing", data, missing,
-				TypeStatusProposalSuspended, TaxpayerStatusRequest{}, nil, fixedInstant, today)
+			return s.svc.insertTypeStatusProposal(ctx, tx, typeStatusProposalInsert{actor: e4bMaker, requestID: "req-e5f-missing", data: data, statusReq: missing, proposed: TypeStatusProposalSuspended, closingCase: TaxpayerStatusRequest{}, closingPlan: nil, now: fixedInstant, today: today})
 		})
 		if err == nil || errors.Is(err, domain.ErrConflict) {
 			t.Fatalf("insertTypeStatusProposal missing table = %v, want storage error", err)

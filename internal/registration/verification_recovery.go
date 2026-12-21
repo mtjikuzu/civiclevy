@@ -594,12 +594,10 @@ func (s *Service) clearHeldApplication(ctx context.Context, tx pgx.Tx, app *Appl
 	if !updated {
 		return ErrStateConflict
 	}
-	if err := s.writeHistory(ctx, tx, app.Reference, app.Revision, event.Action, rc.Actor, app.Office,
-		event.PreviousState, event.NextState, event.ChangedFields, "all current causes cleared",
-		purposeDecision, rc.Channel, rc.RequestID); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: app.Reference, revision: app.Revision, action: event.Action, actor: rc.Actor, office: app.Office, previous: event.PreviousState, next: event.NextState, changed: event.ChangedFields, reason: allCurrentCausesClearedReason, purpose: purposeDecision, channel: rc.Channel, requestID: rc.RequestID}); err != nil {
 		return err
 	}
-	if err := s.recordDecision(ctx, tx, *app, DecisionSubmitted, rc.Actor, "all current causes cleared", app.PackVersion, rc.Now); err != nil {
+	if err := s.recordDecision(ctx, tx, decisionInput{app: *app, action: DecisionSubmitted, actor: rc.Actor, reason: allCurrentCausesClearedReason, packVersion: app.PackVersion, now: rc.Now}); err != nil {
 		return err
 	}
 	app.State = StateSubmitted
@@ -625,12 +623,10 @@ func (s *Service) reconcileSubmittedApplication(ctx context.Context, tx pgx.Tx, 
 		return ErrStateConflict
 	}
 	reason := strings.Join(holds, ",")
-	if err := s.writeHistory(ctx, tx, app.Reference, app.Revision, event.Action, rc.Actor, app.Office,
-		event.PreviousState, event.NextState, event.ChangedFields, reason,
-		purposeDecision, rc.Channel, rc.RequestID); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: app.Reference, revision: app.Revision, action: event.Action, actor: rc.Actor, office: app.Office, previous: event.PreviousState, next: event.NextState, changed: event.ChangedFields, reason: reason, purpose: purposeDecision, channel: rc.Channel, requestID: rc.RequestID}); err != nil {
 		return err
 	}
-	if err := s.recordDecision(ctx, tx, *app, DecisionHeld, rc.Actor, reason, app.PackVersion, rc.Now); err != nil {
+	if err := s.recordDecision(ctx, tx, decisionInput{app: *app, action: DecisionHeld, actor: rc.Actor, reason: reason, packVersion: app.PackVersion, now: rc.Now}); err != nil {
 		return err
 	}
 	app.State = StateHeld

@@ -53,7 +53,7 @@ func TestStoreHelperErrorAndScanPaths(t *testing.T) {
 		t.Fatal("ReviewQueue with malformed row = nil, want error")
 	}
 	if err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		return s.svc.writeHistory(ctx, tx, "target", 1, "test_action", "actor", "", "", "", nil, "", "purpose", "service", "req")
+		return s.svc.writeHistory(ctx, tx, historyInput{target: "target", revision: 1, action: "test_action", actor: "actor", office: "", previous: "", next: "", changed: nil, reason: "", purpose: "purpose", channel: "service", requestID: "req"})
 	}); err != nil {
 		t.Fatalf("writeHistory with nil changed fields: %v", err)
 	}

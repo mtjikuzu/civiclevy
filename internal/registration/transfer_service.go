@@ -99,8 +99,7 @@ func (s *Service) recordTransferRefusal(ctx context.Context, tx pgx.Tx, actor au
 		if office == "" {
 			office = refusalOffice(actor)
 		}
-		if auditErr := s.recordActionFailed(ctx, tx, actor, office, requestID,
-			purpose, ref.target, refusalReason(ref.cause)); auditErr != nil {
+		if auditErr := s.recordActionFailed(ctx, tx, actor, actionFailedInput{office: office, requestID: requestID, purpose: purpose, target: ref.target, reason: refusalReason(ref.cause)}); auditErr != nil {
 			return auditErr
 		}
 	}
@@ -393,8 +392,7 @@ func (s *Service) openTransferCaseTx(ctx context.Context, tx pgx.Tx, actor auth.
 	if strings.TrimSpace(reason) == "" {
 		reason = open.trigger
 	}
-	if err := s.writeHistory(ctx, tx, c.Reference, c.Revision, action, actor.ID, c.FromOffice,
-		"", c.State, changed, reason, purposeTransfer, channelForActor(actor), requestID); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: c.Reference, revision: c.Revision, action: action, actor: actor.ID, office: c.FromOffice, previous: "", next: c.State, changed: changed, reason: reason, purpose: purposeTransfer, channel: channelForActor(actor), requestID: requestID}); err != nil {
 		return TransferCase{}, err
 	}
 	return c, nil

@@ -177,8 +177,7 @@ func (s *Service) SupervisorTransferQueue(ctx context.Context, actor auth.Princi
 	}
 	if actor.ID == "" || !actor.HasRole(auth.RoleSupervisor) || !s.validStaffOffice(actor) {
 		err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-			return s.recordReadDenied(ctx, tx, actor, refusalOffice(actor), requestID,
-				audit.PurposeReadSearch, refusalTargetSupervisor, "forbidden")
+			return s.recordReadDenied(ctx, tx, actor, auditReadInput{office: refusalOffice(actor), requestID: requestID, purpose: audit.PurposeReadSearch, targetKind: refusalTargetSupervisor, reason: refusalReasonForbidden})
 		})
 		if err != nil {
 			return nil, err
@@ -191,9 +190,7 @@ func (s *Service) SupervisorTransferQueue(ctx context.Context, actor auth.Princi
 		if listErr != nil {
 			return listErr
 		}
-		if err := s.recordRead(ctx, tx, actor, string(actor.Office), requestID,
-			audit.PurposeReadSearch, refusalTargetSupervisor, refusalTargetSupervisor,
-			"supervisor_transfer_queue_read"); err != nil {
+		if err := s.recordRead(ctx, tx, actor, auditReadInput{office: string(actor.Office), requestID: requestID, purpose: audit.PurposeReadSearch, targetKind: refusalTargetSupervisor, target: refusalTargetSupervisor, reason: "supervisor_transfer_queue_read"}); err != nil {
 			return err
 		}
 		out = cases

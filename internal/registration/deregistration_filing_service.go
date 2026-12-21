@@ -380,9 +380,7 @@ func (s *Service) cancelPendingParentStatusRequest(ctx context.Context, tx pgx.T
 	if !updated {
 		return refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
 	}
-	if err := s.writeHistory(ctx, tx, data.taxpayer.Reference, data.revision, ActionTaxpayerStatusWithdrawn,
-		actor.ID, data.partyInfo.Office, data.taxpayer.Status, data.taxpayer.Status, []string{},
-		reason, purposeTaxpayerStatus, channelStaff, requestID); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: data.taxpayer.Reference, revision: data.revision, action: ActionTaxpayerStatusWithdrawn, actor: actor.ID, office: data.partyInfo.Office, previous: data.taxpayer.Status, next: data.taxpayer.Status, changed: []string{}, reason: reason, purpose: purposeTaxpayerStatus, channel: channelStaff, requestID: requestID}); err != nil {
 		return err
 	}
 	if err := s.recordTaxpayerStatusDecision(ctx, tx, taxpayerStatusDecisionRecord{

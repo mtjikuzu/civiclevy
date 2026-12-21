@@ -161,9 +161,7 @@ func TestE1aTransitionRollsBackOutboxWithForcedFailure(t *testing.T) {
 	before := readE1aOutbox(t, s.store, reference)
 
 	err := s.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
-		if err := s.svc.writeHistory(ctx, tx, reference, 1, ActionApproved,
-			"principal-checker-a", "A", StateSubmitted, StateApproved, []string{"state"},
-			"", purposeDecision, channelStaff, "req-forced"); err != nil {
+		if err := s.svc.writeHistory(ctx, tx, historyInput{target: reference, revision: 1, action: ActionApproved, actor: "principal-checker-a", office: "A", previous: StateSubmitted, next: StateApproved, changed: []string{"state"}, reason: "", purpose: purposeDecision, channel: channelStaff, requestID: "req-forced"}); err != nil {
 			return err
 		}
 		return context.Canceled

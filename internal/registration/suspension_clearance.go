@@ -88,9 +88,7 @@ func (s *Service) openOrAdvanceSuspensionCaseTx(ctx context.Context, tx pgx.Tx, 
 		return SuspensionCase{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
 	}
 	if created {
-		if err := s.writeHistory(ctx, tx, data.reg.Reference, data.reg.Revision, ActionSuspensionCaseOpened,
-			actor.ID, data.partyInfo.Office, data.reg.State, data.reg.State, []string{fieldSuspensionCase},
-			c.Reason, taxTypeRegistrationPurpose, channelStaff, requestID); err != nil {
+		if err := s.writeHistory(ctx, tx, historyInput{target: data.reg.Reference, revision: data.reg.Revision, action: ActionSuspensionCaseOpened, actor: actor.ID, office: data.partyInfo.Office, previous: data.reg.State, next: data.reg.State, changed: []string{fieldSuspensionCase}, reason: c.Reason, purpose: taxTypeRegistrationPurpose, channel: channelStaff, requestID: requestID}); err != nil {
 			return SuspensionCase{}, err
 		}
 	}

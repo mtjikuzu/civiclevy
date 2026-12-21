@@ -88,10 +88,7 @@ func (s *Service) monitorAccreditationExpiryRecordTx(ctx context.Context, tx pgx
 	if err := restoreFilingSignalsForExemption(ctx, tx, a.Party, a.Reference, now); err != nil {
 		return err
 	}
-	if err := s.writeHistory(ctx, tx, a.Party, a.PartyRevision, ActionAccreditationSuspension,
-		domain.PrincipalID(actor), fallbackOffice, accreditationStateActive,
-		accreditationStateSuspend, []string{"state", "accreditation_exemption"},
-		accreditationReason, purposeAccreditation, channelService, requestID); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: a.Party, revision: a.PartyRevision, action: ActionAccreditationSuspension, actor: domain.PrincipalID(actor), office: fallbackOffice, previous: accreditationStateActive, next: accreditationStateSuspend, changed: []string{"state", "accreditation_exemption"}, reason: accreditationReason, purpose: purposeAccreditation, channel: channelService, requestID: requestID}); err != nil {
 		return err
 	}
 	deadline := now.Add(time.Duration(s.suspensionTaskSLADays()) * 24 * time.Hour)

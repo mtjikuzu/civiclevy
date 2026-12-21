@@ -53,12 +53,12 @@ type CRSExtract struct {
 // residencies covering the current UTC day.
 func (s *Service) CRSExtract(ctx context.Context, actor auth.Principal, requestID, recipient, purpose, tin string) (CRSExtract, error) {
 	if actor.ID == "" || s.pack == nil {
-		return CRSExtract{}, s.denyExtract(ctx, actor, requestID, "forbidden", domain.ErrForbidden)
+		return CRSExtract{}, s.denyExtract(ctx, actor, requestID, refusalReasonForbidden, domain.ErrForbidden)
 	}
 	recipient = strings.TrimSpace(recipient)
 	purpose = strings.TrimSpace(purpose)
 	if recipient == "" || purpose == "" {
-		return CRSExtract{}, s.denyExtract(ctx, actor, requestID, "validation_failed", validationError(issueList{{
+		return CRSExtract{}, s.denyExtract(ctx, actor, requestID, refusalReasonValidationFailed, validationError(issueList{{
 			Pointer: pointerRecipient, Reason: reasonMissing, Detail: "recipient and purpose are required",
 		}}))
 	}
@@ -111,16 +111,14 @@ func (s *Service) extractTx(ctx context.Context, tx pgx.Tx, actor auth.Principal
 	if err != nil {
 		return CRSExtract{}, nil, err
 	}
-	if err := s.recordRead(ctx, tx, actor, partyInfo.Office, requestID,
-		audit.PurposeReadRecipient, refusalTargetTraderEnquiry, refusalTargetTraderEnquiry, "crs_extract_read"); err != nil {
+	if err := s.recordRead(ctx, tx, actor, auditReadInput{office: partyInfo.Office, requestID: requestID, purpose: audit.PurposeReadRecipient, targetKind: refusalTargetTraderEnquiry, target: refusalTargetTraderEnquiry, reason: "crs_extract_read"}); err != nil {
 		return CRSExtract{}, nil, err
 	}
 	return answer, nil, nil
 }
 
 func (s *Service) refusedExtract(ctx context.Context, tx pgx.Tx, actor auth.Principal, office, requestID string, cause error) (CRSExtract, error, error) {
-	if auditErr := s.recordReadDenied(ctx, tx, actor, officeOr(office, refusalOffice(actor)), requestID,
-		audit.PurposeReadRecipient, refusalTargetTraderEnquiry, refusalReason(cause)); auditErr != nil {
+	if auditErr := s.recordReadDenied(ctx, tx, actor, auditReadInput{office: officeOr(office, refusalOffice(actor)), requestID: requestID, purpose: audit.PurposeReadRecipient, targetKind: refusalTargetTraderEnquiry, reason: refusalReason(cause)}); auditErr != nil {
 		return CRSExtract{}, nil, auditErr
 	}
 	return CRSExtract{}, cause, nil
@@ -129,8 +127,7 @@ func (s *Service) refusedExtract(ctx context.Context, tx pgx.Tx, actor auth.Prin
 func (s *Service) denyExtract(ctx context.Context, actor auth.Principal, requestID, reason string, cause error) error {
 	office := officeOr(string(actor.Office), refusalOffice(actor))
 	if err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		return s.recordReadDenied(ctx, tx, actor, office, requestID,
-			audit.PurposeReadRecipient, refusalTargetTraderEnquiry, reason)
+		return s.recordReadDenied(ctx, tx, actor, auditReadInput{office: office, requestID: requestID, purpose: audit.PurposeReadRecipient, targetKind: refusalTargetTraderEnquiry, reason: reason})
 	}); err != nil {
 		return err
 	}

@@ -183,8 +183,7 @@ func (s *Service) runDailyWork(ctx context.Context, actor auth.Principal, reques
 			if office == "" {
 				office = refusalOffice(actor)
 			}
-			if auditErr := s.recordActionFailed(ctx, tx, actor, office, requestID,
-				purposeTaxpayerStatus, ref.target, refusalReason(ref.cause)); auditErr != nil {
+			if auditErr := s.recordActionFailed(ctx, tx, actor, actionFailedInput{office: office, requestID: requestID, purpose: purposeTaxpayerStatus, target: ref.target, reason: refusalReason(ref.cause)}); auditErr != nil {
 				return auditErr
 			}
 		}
@@ -282,8 +281,7 @@ func (s *Service) activateDueWorkTx(ctx context.Context, tx pgx.Tx, actor auth.P
 		if found {
 			office = partyInfo.Office
 		}
-		activated, err := s.activateTypeRegistrationTx(ctx, tx, &reg, actor.ID, office,
-			channelService, day, now, requestID)
+		activated, err := s.activateTypeRegistrationTx(ctx, tx, typeActivationInput{reg: &reg, actor: actor.ID, office: office, channel: channelService, day: day, now: now, requestID: requestID})
 		if err != nil {
 			if errors.Is(err, ErrStateConflict) {
 				continue
@@ -438,9 +436,7 @@ func (s *Service) transitionDormancy(ctx context.Context, tx pgx.Tx, actor auth.
 		return dormancyDecision{outcome: dormancyStale}, nil
 	}
 	office := officeOr(candidate.Office, fallbackOffice)
-	if err := s.writeHistory(ctx, tx, candidate.Taxpayer, revision, event.Action,
-		actor.ID, office, event.PreviousState, event.NextState, event.ChangedFields,
-		dormancyReason, purposeTaxpayerStatus, channelService, requestID); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: candidate.Taxpayer, revision: revision, action: event.Action, actor: actor.ID, office: office, previous: event.PreviousState, next: event.NextState, changed: event.ChangedFields, reason: dormancyReason, purpose: purposeTaxpayerStatus, channel: channelService, requestID: requestID}); err != nil {
 		return dormancyDecision{}, err
 	}
 	if err := s.recordTaxpayerStatusDecision(ctx, tx, taxpayerStatusDecisionRecord{

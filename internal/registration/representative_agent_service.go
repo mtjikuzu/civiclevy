@@ -45,8 +45,7 @@ func (s *Service) RegisterRepresentative(ctx context.Context, actor auth.Princip
 			if office == "" {
 				office = refusalOffice(actor)
 			}
-			if auditErr := s.recordActionFailed(ctx, tx, actor, office, requestID,
-				representativePurpose, ref.target, refusalReason(ref.cause)); auditErr != nil {
+			if auditErr := s.recordActionFailed(ctx, tx, actor, actionFailedInput{office: office, requestID: requestID, purpose: representativePurpose, target: ref.target, reason: refusalReason(ref.cause)}); auditErr != nil {
 				return auditErr
 			}
 		}
@@ -93,10 +92,7 @@ func (s *Service) registerRepresentativeCore(ctx context.Context, tx pgx.Tx, act
 		}
 		return RepresentativeAgent{}, err
 	}
-	if err := s.writeHistory(ctx, tx, agent.Reference, agent.Revision, ActionRepresentativeRegistered,
-		actor.ID, partyInfo.Office, "", agent.State,
-		[]string{fieldTaxpayer, fieldKind, fieldState}, "", representativePurpose,
-		channelForActor(actor), requestID); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: agent.Reference, revision: agent.Revision, action: ActionRepresentativeRegistered, actor: actor.ID, office: partyInfo.Office, previous: "", next: agent.State, changed: []string{fieldTaxpayer, fieldKind, fieldState}, reason: "", purpose: representativePurpose, channel: channelForActor(actor), requestID: requestID}); err != nil {
 		return RepresentativeAgent{}, err
 	}
 	return agent, nil

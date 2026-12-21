@@ -165,19 +165,13 @@ func TestR7bCarryFallbackAndPersistBranches(t *testing.T) {
 	ctx := t.Context()
 
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		return s.svc.carryOnboardingTypeRequests(ctx, tx,
-			Application{Reference: app.Reference, Office: app.Office, Owner: app.Owner},
-			TINRecord{Reference: app.TaxpayerRef}, []countrypack.TaxChoice{{Type: "vat"}},
-			domain.PrincipalID("principal-owner"), fixedInstant, "req-carry-owner")
+		return s.svc.carryOnboardingTypeRequests(ctx, tx, onboardingTypesInput{app: Application{Reference: app.Reference, Office: app.Office, Owner: app.Owner}, taxpayer: TINRecord{Reference: app.TaxpayerRef}, requestedTypes: []countrypack.TaxChoice{{Type: "vat"}}, actor: domain.PrincipalID("principal-owner"), now: fixedInstant, requestID: "req-carry-owner"})
 	})
 	if err != nil {
 		t.Fatalf("carryOnboardingTypeRequests with owner fallback = %v", err)
 	}
 	err = s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		return s.svc.carryOnboardingTypeRequests(ctx, tx,
-			Application{Reference: app.Reference, Office: app.Office},
-			TINRecord{Reference: app.TaxpayerRef}, []countrypack.TaxChoice{{Type: "paye"}},
-			domain.PrincipalID("principal-actor"), fixedInstant, "req-carry-actor")
+		return s.svc.carryOnboardingTypeRequests(ctx, tx, onboardingTypesInput{app: Application{Reference: app.Reference, Office: app.Office}, taxpayer: TINRecord{Reference: app.TaxpayerRef}, requestedTypes: []countrypack.TaxChoice{{Type: "paye"}}, actor: domain.PrincipalID("principal-actor"), now: fixedInstant, requestID: "req-carry-actor"})
 	})
 	if err != nil {
 		t.Fatalf("carryOnboardingTypeRequests with actor fallback = %v", err)

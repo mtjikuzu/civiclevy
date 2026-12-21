@@ -223,8 +223,7 @@ func (s *Service) buildChangeReviewTx(ctx context.Context, tx pgx.Tx, actor auth
 		return ChangeSetReview{}, nil, err
 	}
 	if !found {
-		return ChangeSetReview{}, &changeReviewOutcome{cause: domain.ErrNotFound}, s.recordReadDenied(ctx, tx, actor, app.Office, requestID,
-			audit.PurposeReadChanges, refusalTargetChanges, "not_found")
+		return ChangeSetReview{}, &changeReviewOutcome{cause: domain.ErrNotFound}, s.recordReadDenied(ctx, tx, actor, auditReadInput{office: app.Office, requestID: requestID, purpose: audit.PurposeReadChanges, targetKind: refusalTargetChanges, reason: refusalReasonNotFound})
 	}
 	rows, err := loadStoredFieldChanges(ctx, tx, changeSetRef)
 	if err != nil {
@@ -234,8 +233,7 @@ func (s *Service) buildChangeReviewTx(ctx context.Context, tx pgx.Tx, actor auth
 	if err != nil {
 		return ChangeSetReview{}, nil, err
 	}
-	if err := s.recordRead(ctx, tx, actor, app.Office, requestID,
-		audit.PurposeReadChanges, refusalTargetChanges, app.Reference, "profile_changes_read"); err != nil {
+	if err := s.recordRead(ctx, tx, actor, auditReadInput{office: app.Office, requestID: requestID, purpose: audit.PurposeReadChanges, targetKind: refusalTargetChanges, target: app.Reference, reason: "profile_changes_read"}); err != nil {
 		return ChangeSetReview{}, nil, err
 	}
 	return ChangeSetReview{
@@ -255,12 +253,10 @@ func (s *Service) loadChangeReviewApp(ctx context.Context, tx pgx.Tx, actor auth
 		return Application{}, nil, err
 	}
 	if !found {
-		return Application{}, &changeReviewOutcome{cause: domain.ErrNotFound}, s.recordReadDenied(ctx, tx, actor, refusalOffice(actor), requestID,
-			audit.PurposeReadChanges, refusalTargetChanges, "not_found")
+		return Application{}, &changeReviewOutcome{cause: domain.ErrNotFound}, s.recordReadDenied(ctx, tx, actor, auditReadInput{office: refusalOffice(actor), requestID: requestID, purpose: audit.PurposeReadChanges, targetKind: refusalTargetChanges, reason: refusalReasonNotFound})
 	}
 	if err := s.authorizeChangeReview(actor, app); err != nil {
-		return Application{}, &changeReviewOutcome{cause: domain.ErrNotFound}, s.recordReadDenied(ctx, tx, actor, officeOr(app.Office, refusalOffice(actor)), requestID,
-			audit.PurposeReadChanges, refusalTargetChanges, "not_found")
+		return Application{}, &changeReviewOutcome{cause: domain.ErrNotFound}, s.recordReadDenied(ctx, tx, actor, auditReadInput{office: officeOr(app.Office, refusalOffice(actor)), requestID: requestID, purpose: audit.PurposeReadChanges, targetKind: refusalTargetChanges, reason: refusalReasonNotFound})
 	}
 	return app, nil, nil
 }
