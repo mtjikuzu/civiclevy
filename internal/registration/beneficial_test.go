@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/mtjikuzu/civiclevy/internal/domain"
@@ -153,6 +154,14 @@ func TestE7dOwnershipStakeValidationAndActorRefusal(t *testing.T) {
 		{"entity_kind": "entity", "declarations": []any{
 			map[string]any{"role": "shareholder", "full_name": "Ada", "ownership_percent": "50",
 				"effective_start": "2026-02-30"},
+		}},
+		{"entity_kind": "entity", "declarations": []any{
+			map[string]any{"role": "shareholder", "full_name": "Ada", "ownership_percent": "50",
+				"identifier": strings.Repeat("X", 41)},
+		}},
+		{"entity_kind": "entity", "declarations": []any{
+			map[string]any{"role": "shareholder", "full_name": "Ada", "ownership_percent": "50",
+				"effective_start": "2026-01-01", "effective_end": "2026-02-30"},
 		}},
 	}
 	for _, body := range cases {
