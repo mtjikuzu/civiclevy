@@ -198,6 +198,12 @@ type Scheduling struct {
 	SuspensionReminderDays      int    `json:"suspensionReminderDays"`
 	SuspensionCancelDays        int    `json:"suspensionCancelDays"`
 	SuspensionExpiryWarningDays int    `json:"suspensionExpiryWarningDays"`
+	// UnpostedReturnEscalationDays is the number of business days an unposted
+	// return may wait before it escalates to the processing manager.
+	UnpostedReturnEscalationDays int `json:"unpostedReturnEscalationDays"`
+	// DebitBalanceEnforcementDays is the number of calendar days after the
+	// payment notice before an unpaid debit requires an enforcement task.
+	DebitBalanceEnforcementDays int `json:"debitBalanceEnforcementDays"`
 }
 
 // SuspensionReason is one reason-coded suspension with its maximum duration

@@ -414,8 +414,11 @@ func (s *Service) recordDeregistrationReturnTx(ctx context.Context, tx pgx.Tx,
 	}, in.now); err != nil {
 		return deregistrationReturnOutcome{}, err
 	}
-	if outcome.Filed && ExceedsBusinessDays(item.UnpostedAt, in.now,
-		suspensionUnpostedEscalationBusinessDays, s.holidays) {
+	escalationDays, err := s.unpostedReturnEscalationDays()
+	if err != nil {
+		return deregistrationReturnOutcome{}, err
+	}
+	if outcome.Filed && ExceedsBusinessDays(item.UnpostedAt, in.now, escalationDays, s.holidays) {
 		if err := s.appendDeregistrationReturnEscalationTx(ctx, tx, in, taxType, obligation); err != nil {
 			return deregistrationReturnOutcome{}, err
 		}
@@ -538,7 +541,11 @@ func propagateEntryRouteFields(detail map[string]any, entries []map[string]any) 
 }
 
 func (s *Service) evaluateDeregistrationBalanceTx(ctx context.Context, tx pgx.Tx, in deregistrationBalanceInput) (map[string]any, string, string, error) {
-	decision, err := DecideBalanceRoute(in.balance, in.clearance.now.Format(isoDateLayout))
+	enforcementDays, err := s.debitEnforcementDays()
+	if err != nil {
+		return nil, "", "", err
+	}
+	decision, err := DecideBalanceRoute(in.balance, in.clearance.now.Format(isoDateLayout), enforcementDays)
 	if err != nil {
 		return nil, "", "", err
 	}

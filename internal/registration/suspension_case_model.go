@@ -86,9 +86,7 @@ const (
 
 // Suspension case business rules.
 const (
-	suspensionUnpostedEscalationBusinessDays = 2
-	suspensionUnpaidDebitDays                = 30
-	defaultSuspensionCheckMaxAge             = 24 * time.Hour
+	defaultSuspensionCheckMaxAge = 24 * time.Hour
 )
 
 // SuspensionBlockingStates are the states in which a case still locks its
@@ -488,8 +486,9 @@ type BalanceRouteDecision struct {
 // DecideBalanceRoute classifies a balance and selects its routing target.
 // Credit balances route to a refund instruction and debit balances route to a
 // collection instruction. Escalated is set for an unpaid debit whose payment
-// notice is at least 30 calendar days old, which also requires enforcement.
-func DecideBalanceRoute(balance TaxTypeBalance, today string) (BalanceRouteDecision, error) {
+// notice is at least enforcementDays calendar days old, which also requires
+// enforcement. The threshold comes from the country pack.
+func DecideBalanceRoute(balance TaxTypeBalance, today string, enforcementDays int) (BalanceRouteDecision, error) {
 	switch balance.Kind {
 	case BalanceKindNone, "":
 		if balance.Amount != "" && !isZeroDecimalText(balance.Amount) {
@@ -503,7 +502,7 @@ func DecideBalanceRoute(balance TaxTypeBalance, today string) (BalanceRouteDecis
 			Action:      SuspensionTaskActionRefund,
 		}, nil
 	case BalanceKindDebit:
-		escalate, err := SuspensionDebitEscalated(balance, today)
+		escalate, err := SuspensionDebitEscalated(balance, today, enforcementDays)
 		if err != nil {
 			return BalanceRouteDecision{}, err
 		}
@@ -518,13 +517,14 @@ func DecideBalanceRoute(balance TaxTypeBalance, today string) (BalanceRouteDecis
 	}
 }
 
-// SuspensionDebitEscalated reports whether debt is unpaid and at least 30
-// calendar days have elapsed since its payment notice date, inclusive.
-func SuspensionDebitEscalated(balance TaxTypeBalance, today string) (bool, error) {
+// SuspensionDebitEscalated reports whether debt is unpaid and at least
+// enforcementDays calendar days have elapsed since its payment notice date,
+// inclusive.
+func SuspensionDebitEscalated(balance TaxTypeBalance, today string, enforcementDays int) (bool, error) {
 	if balance.Kind != BalanceKindDebit || !balance.Unpaid || balance.PaymentNoticeDate == "" {
 		return false, nil
 	}
-	due, err := addCalendarDays(balance.PaymentNoticeDate, suspensionUnpaidDebitDays)
+	due, err := addCalendarDays(balance.PaymentNoticeDate, enforcementDays)
 	if err != nil {
 		return false, fmt.Errorf("invalid payment notice date %q: %w", balance.PaymentNoticeDate, err)
 	}

@@ -244,7 +244,9 @@
     "taskNoticeSlaDays": 2,
     "suspensionReminderDays": 7,
     "suspensionCancelDays": 15,
-    "suspensionExpiryWarningDays": 30
+    "suspensionExpiryWarningDays": 30,
+    "unpostedReturnEscalationDays": 2,
+    "debitBalanceEnforcementDays": 30
   },
   "suspension": {
     "reasons": [

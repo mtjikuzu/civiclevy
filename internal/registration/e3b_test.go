@@ -1165,11 +1165,11 @@ func e3bAssertBalanceRoutingAndStateHelpers(t *testing.T) {
 		{TaxTypeBalance{Kind: BalanceKindDebit, Unpaid: true, PaymentNoticeDate: "bad-day"}, "2026-12-15"},
 		{TaxTypeBalance{Kind: BalanceKindDebit, Unpaid: true, PaymentNoticeDate: "2026-11-15"}, "bad-day"},
 	} {
-		if _, err := DecideBalanceRoute(tc.balance, tc.today); err == nil {
+		if _, err := DecideBalanceRoute(tc.balance, tc.today, 30); err == nil {
 			t.Fatalf("DecideBalanceRoute(%+v, %q) = nil error, want error", tc.balance, tc.today)
 		}
 	}
-	if decision, err := DecideBalanceRoute(TaxTypeBalance{Kind: BalanceKindNone, Amount: "0.00"}, "2026-12-15"); err != nil || decision.Route != "" {
+	if decision, err := DecideBalanceRoute(TaxTypeBalance{Kind: BalanceKindNone, Amount: "0.00"}, "2026-12-15", 30); err != nil || decision.Route != "" {
 		t.Fatalf("zero balance route = %+v, %v", decision, err)
 	}
 	if !IsPendingSuspensionCaseState(SuspensionCaseStateOpened) || IsPendingSuspensionCaseState(SuspensionCaseStateExecuted) {
