@@ -271,7 +271,18 @@
       "voluntaryFrom": "100000.00",
       "directFrom": "500000.00",
       "dueDay": 20,
-      "frequency": "monthly"
+      "frequency": "monthly",
+      "frequencyGuard": {
+        "inputs": [
+          { "name": "current", "type": "string" },
+          { "name": "requested", "type": "string" }
+        ],
+        "approver": "commissioner",
+        "guard": {
+          "name": "vat-frequency-exception",
+          "expression": "(current == 'quarterly' && requested == 'monthly') || (current == 'monthly' && requested == 'quarterly')"
+        }
+      }
     }
   },
   "sizes": {

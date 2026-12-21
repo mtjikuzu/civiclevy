@@ -42,6 +42,8 @@ These are the synthetic tokens and identities the local demo resolver exposes
 | applicant-2 | principal-applicant-2 | applicant | - | - |
 | maker-a | principal-maker-a | maker | A | A |
 | maker-b | principal-maker-b | maker | B | B |
+| supervisor-a | principal-supervisor-a | supervisor | A | A |
+| commissioner-a | principal-commissioner-a | commissioner | A | A |
 | checker-a | principal-checker-a | checker | A | A |
 | auditor-a | principal-auditor-a | auditor | A | A |
 | service | principal-service | service | A | A |
@@ -307,6 +309,10 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/profile` | `get_api_v1_profile` |
 | GET | `/api/v1/transfers/acceptance-tasks` | `get_api_v1_transfers_acceptance_tasks` |
 | POST | `/api/v1/transfers/{reference}/accept` | `post_api_v1_transfers_reference_accept` |
+| GET | `/api/v1/frequency-changes` | `listFrequencyChanges` |
+| POST | `/api/v1/frequency-changes` | `proposeFrequencyChange` |
+| GET | `/api/v1/frequency-changes/{reference}` | `getFrequencyChange` |
+| POST | `/api/v1/frequency-changes/{reference}/actions` | `actOnFrequencyChange` |
 | POST | `/api/v1/transfers/{reference}/archive-receipt` | `post_api_v1_transfers_reference_archive_receipt` |
 | POST | `/api/v1/migrations/preview` | `post_api_v1_migrations_preview` |
 

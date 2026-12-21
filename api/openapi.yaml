@@ -106,6 +106,129 @@ tags:
 security:
   - SyntheticPrincipal: []
 paths:
+  /api/v1/frequency-changes:
+    get:
+      operationId: listFrequencyChanges
+      tags: [Registration]
+      summary: List VAT frequency cases for review
+      description: Returns open cases in creation order. Commissioners see the statutory queue.
+      x-access-policy:
+        roles: [supervisor, commissioner]
+        ownership: staff_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: Supervisors see pending cases and commissioners see recommended cases in their office.
+      responses:
+        '200':
+          description: VAT frequency request data
+          content:
+            application/json:
+              schema: {type: array, items: { $ref: '#/components/schemas/FrequencyChange' }}
+              example: [{reference: frequency-example, registration: typereg-example, previous_frequency: quarterly, frequency: monthly, start: '2026-07-01', revision: 1, state: pending}]
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+    post:
+      operationId: proposeFrequencyChange
+      tags: [Registration]
+      summary: Propose a VAT frequency change
+      description: Supply the active registration revision and a calendar month start. Returned cases retain the account reservation.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant, maker]
+        ownership: owner_or_maker_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: The taxpayer owner or a maker in the serving office may propose a change.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FrequencyProposal' }
+            example: {registration: typereg-example, expected_revision: 1, frequency: monthly, start: '2026-07-01'}
+      responses:
+        '200':
+          description: VAT frequency request data
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FrequencyChange' }
+              example: {reference: frequency-example, registration: typereg-example, previous_frequency: quarterly, frequency: monthly, start: '2026-07-01', revision: 1, state: pending}
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/frequency-changes/{reference}:
+    parameters:
+      - {name: reference, in: path, required: true, schema: {type: string}, example: frequency-example}
+    get:
+      operationId: getFrequencyChange
+      tags: [Registration]
+      summary: View a VAT frequency request
+      description: Returns the proposed and effective starts separately.
+      x-access-policy:
+        roles: [applicant, maker]
+        ownership: owner_or_maker_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: Only the original proposer may view the request.
+      responses:
+        '200':
+          description: VAT frequency request data
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FrequencyChange' }
+              example: {reference: frequency-example, registration: typereg-example, previous_frequency: quarterly, frequency: monthly, start: '2026-07-01', revision: 1, state: pending}
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/frequency-changes/{reference}/actions:
+    parameters:
+      - {name: reference, in: path, required: true, schema: {type: string}, example: frequency-example}
+    post:
+      operationId: actOnFrequencyChange
+      tags: [Registration]
+      summary: Advance or withdraw a VAT frequency request
+      description: Supply the case revision. Revise a returned start or approve with an optional start override. Filing advances to the first shared unopened boundary.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant, maker, supervisor, commissioner]
+        ownership: owner_or_maker_same_office
+        office: party_same_office
+        separation_of_duties: true
+        requires_principal: true
+        description: The proposer may revise or withdraw. Independent supervisors recommend or return. A separate commissioner decides in the serving office.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FrequencyAction' }
+            example: {action: recommend, expected_revision: 1}
+      responses:
+        '200':
+          description: VAT frequency request data
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FrequencyChange' }
+              example: {reference: frequency-example, registration: typereg-example, previous_frequency: quarterly, frequency: monthly, start: '2026-07-01', revision: 2, state: commissioner_escalation}
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/pack:
     parameters: []
     get:
@@ -5018,6 +5141,35 @@ components:
           examples:
             example: { $ref: '#/components/examples/UnavailableProblemExample' }
   schemas:
+    FrequencyProposal:
+      type: object
+      additionalProperties: false
+      required: [registration, expected_revision, frequency, start]
+      properties:
+        registration: {type: string}
+        expected_revision: {type: integer, minimum: 1}
+        frequency: {type: string}
+        start: {type: string, format: date}
+    FrequencyAction:
+      type: object
+      additionalProperties: false
+      required: [action, expected_revision]
+      properties:
+        action: {type: string, enum: [recommend, return, revise, approve, reject, withdraw]}
+        expected_revision: {type: integer, minimum: 1}
+        start: {type: string, format: date, description: Required for revision and optional for approval.}
+    FrequencyChange:
+      type: object
+      required: [reference, registration, previous_frequency, frequency, start, revision, state]
+      properties:
+        reference: {type: string}
+        registration: {type: string}
+        previous_frequency: {type: string}
+        frequency: {type: string}
+        start: {type: string, format: date}
+        effective_start: {type: string, format: date}
+        revision: {type: integer}
+        state: {type: string, enum: [pending, returned, commissioner_escalation, approved, rejected, withdrawn]}
     # --- SCHEMAS ---
     MigrationPreviewRequest:
       type: object
