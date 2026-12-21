@@ -373,6 +373,7 @@ func TestConcurrentReservationExactlyOneWinnerAndDatabaseConstraint(t *testing.T
 }
 
 func runConcurrentReservations(t *testing.T, svc *Service, workers int) []concurrentReservationResult {
+	t.Helper()
 	type result = concurrentReservationResult
 	start := make(chan struct{})
 	results := make(chan result, workers)

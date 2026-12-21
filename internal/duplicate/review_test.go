@@ -96,7 +96,7 @@ func TestScreenNameRuleCandidatesReasonsAndPersistence(t *testing.T) {
 	}
 
 	assertScreenEquality(t, svc)
-	assertScreenShortNames(t, svc, st)
+	assertScreenShortNames(t, svc)
 	assertScreenBadCases(t, svc)
 	assertScreenTxPersists(t, svc, st)
 }
@@ -117,7 +117,7 @@ func assertScreenEquality(t *testing.T, svc *Service) {
 	}
 }
 
-func assertScreenShortNames(t *testing.T, svc *Service, st *store.Store) {
+func assertScreenShortNames(t *testing.T, svc *Service) {
 	t.Helper()
 	short, err := svc.Reserve(t.Context(), reservationCommand("application-short", 1,
 		individualSubject("000000005", "Ada")))
@@ -348,7 +348,7 @@ func assertIndependentResolution(t *testing.T, svc *Service, st *store.Store, fi
 	assertIndependentValidation(t, svc, st, firstRef)
 	assertIndependentFirstResolve(t, svc, st, firstRef, secondRef)
 	assertIndependentRefusals(t, svc, st, firstRef)
-	assertIndependentSecondResolve(t, svc, st, secondRef)
+	assertIndependentSecondResolve(t, svc, secondRef)
 }
 
 func assertIndependentValidation(t *testing.T, svc *Service, st *store.Store, firstRef string) {
@@ -433,7 +433,7 @@ func assertIndependentRefusals(t *testing.T, svc *Service, st *store.Store, firs
 	}
 }
 
-func assertIndependentSecondResolve(t *testing.T, svc *Service, st *store.Store, secondRef string) {
+func assertIndependentSecondResolve(t *testing.T, svc *Service, secondRef string) {
 	t.Helper()
 	if _, err := svc.Resolve(t.Context(), ResolveCommand{
 		Application: "application-review", Revision: 1, CandidateReference: secondRef,
@@ -630,12 +630,12 @@ func TestCorrectionInvalidatesClearancesAndApprovalFindsNewCandidates(t *testing
 		t.Fatalf("Reserve existing error = %v", err)
 	}
 	subject := individualSubject("000000002", "Katharine Johnson")
-	ref := assertCorrectionRev1Cleared(t, svc, st, subject)
+	ref := assertCorrectionRev1Cleared(t, svc, subject)
 	assertCorrectionRev2(t, svc, st, subject, ref)
 	assertCorrectionNewTarget(t, svc, st)
 }
 
-func assertCorrectionRev1Cleared(t *testing.T, svc *Service, st *store.Store, subject Subject) string {
+func assertCorrectionRev1Cleared(t *testing.T, svc *Service, subject Subject) string {
 	t.Helper()
 	screen, err := svc.Screen(t.Context(), screeningCommand("application-review", 1, subject))
 	if err != nil {

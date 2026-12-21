@@ -48,19 +48,12 @@ func TestE11cCase1PreviewByRowNoWrites(t *testing.T) {
 	for _, tc := range formats {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			assertE11cCase1Format(t, tc.name, tc.contentType, tc.rows, tc.format)
+			assertE11cCase1Format(t, tc.contentType, tc.rows, tc.format)
 		})
 	}
 }
 
-type e11cCase1Format struct {
-	name        string
-	contentType string
-	rows        func(t *testing.T, env *testEnv) string
-	format      string
-}
-
-func assertE11cCase1Format(t *testing.T, name, contentType string, rows func(t *testing.T, env *testEnv) string, format string) {
+func assertE11cCase1Format(t *testing.T, contentType string, rows func(t *testing.T, env *testEnv) string, format string) {
 	t.Helper()
 	env := newTestEnv(t)
 	before := businessCounts(t, env.store)

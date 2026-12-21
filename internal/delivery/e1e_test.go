@@ -703,7 +703,7 @@ func TestE1eFailingDestinationDoesNotDelayOrReorderHealthyDestination(t *testing
 		t.Fatalf("failing sender calls = %d, want 1", calls)
 	}
 	assertFailingDeliveryRecords(t, dispatcher, first.ID, second.ID, third.ID)
-	assertFailingRetry(t, ctx, dispatcher, c, healthy, committed, first.ID)
+	assertFailingRetry(ctx, t, dispatcher, c, healthy, committed, first.ID)
 }
 
 type blockingFailingSender struct {
@@ -824,7 +824,7 @@ func assertFailingDeliveryRecords(t *testing.T, dispatcher *Dispatcher, firstID,
 	}
 }
 
-func assertFailingRetry(t *testing.T, ctx context.Context, dispatcher *Dispatcher, c *testClock, healthy *delayRecorder, committed []string, firstID string) {
+func assertFailingRetry(ctx context.Context, t *testing.T, dispatcher *Dispatcher, c *testClock, healthy *delayRecorder, committed []string, firstID string) {
 	t.Helper()
 	c.Advance(30 * time.Second)
 	result, err := dispatcher.DispatchDue(ctx)
@@ -837,7 +837,7 @@ func assertFailingRetry(t *testing.T, ctx context.Context, dispatcher *Dispatche
 	if got := eventIDs(healthy.snapshot()); !reflect.DeepEqual(got, committed) {
 		t.Fatalf("healthy stream after retry = %v, want %v", got, committed)
 	}
-	failingHead, found, err := dispatcher.Delivery(t.Context(), "aaa-failing", firstID)
+	failingHead, found, err := dispatcher.Delivery(ctx, "aaa-failing", firstID)
 	if err != nil || !found || failingHead.State != StatePending || failingHead.Attempts != 2 {
 		t.Fatalf("failing head after retry = %+v found=%v err=%v", failingHead, found, err)
 	}
