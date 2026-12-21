@@ -5385,6 +5385,7 @@ components:
         bank_reference: { type: string, description: 12-character alphanumeric bank token. }
         lei: { type: string, description: Optional 20-character ISO 17442 Legal Entity Identifier with valid Mod 97-10 check digits. }
         financial_year_end: { type: string, description: Recurring financial year end as MM-DD; a YYYY-MM-DD value is accepted and normalised to MM-DD. }
+        arrival_date: { type: string, format: date, description: Arrival date for non-nationals on or after birth. }
         subtype: { type: string, description: Pack-configured taxpayer subtype code for the party kind. }
         accreditation_number: { type: string, maxLength: 64, description: Dated accreditation reference for a subtype carrying a pack exemption. }
         accreditation_valid_from: { type: string, format: date, description: Inclusive first day of the accreditation validity window. }
@@ -5444,6 +5445,7 @@ components:
         bank_reference: { type: string }
         lei: { type: string }
         financial_year_end: { type: string, description: Recurring financial year end as MM-DD; a YYYY-MM-DD value is accepted and normalised to MM-DD. }
+        arrival_date: { type: string, format: date, description: Arrival date for non-nationals on or after birth. }
         subtype: { type: string, description: Pack-configured taxpayer subtype code for the party kind. }
         accreditation_number: { type: string, maxLength: 64, description: Dated accreditation reference for a subtype carrying a pack exemption. }
         accreditation_valid_from: { type: string, format: date, description: Inclusive first day of the accreditation validity window. }
@@ -6996,10 +6998,25 @@ components:
         as_of: { type: string, format: date }
         on: { type: string, format: date }
         effective_date: { type: string, format: date }
+    OpeningSchema:
+      type: object
+      required: [required_fields, subtype_required, arrival_required_for_non_nationals]
+      properties:
+        required_fields:
+          description: Applicable submission requirements as JSON Pointers, including supplied values.
+          type: array
+          items: { type: string }
+        subtype_required: { type: boolean }
+        arrival_required_for_non_nationals: { type: boolean }
+        document_kinds_by_nationality:
+          type: object
+          additionalProperties: { type: array, items: { type: string } }
+        exemption_scopes: { type: array, items: { type: string } }
     Draft:
       type: object
-      required: [reference, kind, purpose, state, revision, source, maker, office, pack_version, profile, selections, created_at, updated_at]
+      required: [reference, kind, purpose, state, revision, source, maker, office, pack_version, profile, schema, selections, created_at, updated_at]
       properties:
+        schema: { $ref: '#/components/schemas/OpeningSchema' }
         reference: { type: string }
         kind: { type: string, enum: [individual, organisation] }
         purpose: { type: string, enum: [full, light, profile_amendment] }

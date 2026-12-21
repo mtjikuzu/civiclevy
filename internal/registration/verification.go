@@ -51,7 +51,7 @@ type verification struct {
 	fields             map[string]string
 }
 
-func checksFor(app Application) []verification {
+func (s *Service) checksFor(app Application) []verification {
 	p := app.Profile
 	personProfile, companyProfile := p, p
 	if app.priorProfile != nil {
@@ -70,7 +70,7 @@ func checksFor(app Application) []verification {
 			"document_number": stringValue(id.DocumentNumber), "official_name": joinName(personProfile.GivenNames, personProfile.FamilyName), "birth_date": stringValue(personProfile.BirthDate),
 		}
 	}
-	org := verification{recipient: company, purpose: "verify organisation", required: app.Kind == duplicate.KindOrganisation, fields: map[string]string{
+	org := verification{recipient: company, purpose: "verify organisation", required: app.Kind == duplicate.KindOrganisation && (p.CompanyNumber != nil || party.RequiresCompanyNumber(p, s.pack)), fields: map[string]string{
 		"incorporation_country": stringValue(companyProfile.IncorporationCountry), "company_number": stringValue(companyProfile.CompanyNumber),
 		"registered_name": stringValue(companyProfile.RegisteredName), "incorporation_date": stringValue(companyProfile.IncorporationDate),
 	}}

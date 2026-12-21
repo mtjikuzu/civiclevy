@@ -36,6 +36,7 @@ type Pack struct {
 	Identity             Identity              `json:"identity"`
 	LegalForms           []LegalForm           `json:"legalForms"`
 	LegalFormTransitions []LegalFormTransition `json:"legalFormTransitions,omitempty"`
+	RequireSubtype       map[string]bool       `json:"requireSubtype,omitempty"`
 	Subtypes             []Subtype             `json:"subtypes,omitempty"`
 	Accreditations       []AccreditationPolicy `json:"accreditations,omitempty"`
 	Sectors              []Sector              `json:"sectors"`

@@ -95,12 +95,15 @@ type LegalForm struct {
 // LegalForm links an organisation subtype to its incorporation form, and
 // RequiredFields lists the profile pointers checked for submission.
 type Subtype struct {
-	Code            string   `json:"code"`
-	Label           string   `json:"label"`
-	Kind            string   `json:"kind"`
-	LegalForm       string   `json:"legalForm,omitempty"`
-	ResidenceStatus string   `json:"residenceStatus,omitempty"`
-	RequiredFields  []string `json:"requiredFields,omitempty"`
+	Immutable       bool                `json:"immutable,omitempty"`
+	DocumentKinds   map[string][]string `json:"documentKinds,omitempty"`
+	RequireArrival  bool                `json:"requireArrival,omitempty"`
+	Code            string              `json:"code"`
+	Label           string              `json:"label"`
+	Kind            string              `json:"kind"`
+	LegalForm       string              `json:"legalForm,omitempty"`
+	ResidenceStatus string              `json:"residenceStatus,omitempty"`
+	RequiredFields  []string            `json:"requiredFields,omitempty"`
 }
 
 // Sector is an enabled ISIC Rev.4 class or local equivalent.

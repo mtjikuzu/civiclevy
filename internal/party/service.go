@@ -31,6 +31,7 @@ const draftReferencePrefix = "draft-"
 
 // Draft is a stored party application draft with its current snapshot.
 type Draft struct {
+	Schema             OpeningSchema             `json:"schema"`
 	Reference          string                    `json:"reference"`
 	Kind               string                    `json:"kind"`
 	Purpose            string                    `json:"purpose"`
@@ -340,6 +341,7 @@ func (s *Service) createDraft(ctx context.Context, actor auth.Principal, request
 	if outcomeErr != nil {
 		return Draft{}, outcomeErr
 	}
+	draft.Schema, _ = requirements(draft.Kind, draft.Purpose, draft.Profile, s.pack)
 	return draft, nil
 }
 
@@ -459,7 +461,7 @@ func (s *Service) prepareAmendmentDraft(ctx context.Context, tx pgx.Tx, actor au
 	}
 	if target.Kind != draft.Kind {
 		return &ValidationError{Issues: []FieldIssue{{
-			Pointer: "/kind", Reason: "not_allowed", Detail: "party kind cannot be changed by a profile amendment",
+			Pointer: "/kind", Reason: "not_allowed", Detail: "party kind changes require closure and fresh registration",
 		}}}
 	}
 	if err := checkAmendmentTaxpayerActive(ctx, tx, target.Reference); err != nil {
@@ -475,7 +477,7 @@ func (s *Service) prepareAmendmentDraft(ctx context.Context, tx pgx.Tx, actor au
 	if !found {
 		return fmt.Errorf("party profile missing for %s revision %d", target.Reference, target.Revision)
 	}
-	if issues := ValidateAmendmentProfile(base, draft.Profile); len(issues) > 0 {
+	if issues := s.amendmentIssues(base, draft.Profile); len(issues) > 0 {
 		return &ValidationError{Issues: issues}
 	}
 	if err := s.recheckAmendmentSelections(ctx, tx, target.Reference, draft.Profile, now); err != nil {
@@ -516,6 +518,7 @@ func (s *Service) Get(ctx context.Context, actor auth.Principal, requestID, refe
 	if outcomeErr != nil {
 		return Draft{}, outcomeErr
 	}
+	out.Schema, _ = requirements(out.Kind, out.Purpose, out.Profile, s.pack)
 	return out, nil
 }
 
@@ -648,7 +651,7 @@ func (s *Service) checkAmendmentRevision(ctx context.Context, tx pgx.Tx, d Draft
 	if !found {
 		return fmt.Errorf("party profile missing for %s revision %d", d.SubjectParty, d.PriorPartyRevision)
 	}
-	if issues := ValidateAmendmentProfile(base, profile); len(issues) > 0 {
+	if issues := s.amendmentIssues(base, profile); len(issues) > 0 {
 		return &ValidationError{Issues: issues}
 	}
 	selections, err := loadPartySelectionsForAmendment(ctx, tx, d.SubjectParty)
@@ -737,6 +740,7 @@ func (s *Service) Revise(ctx context.Context, actor auth.Principal, requestID, r
 	if outcomeErr != nil {
 		return Draft{}, outcomeErr
 	}
+	updated.Schema, _ = requirements(updated.Kind, updated.Purpose, updated.Profile, s.pack)
 	return updated, nil
 }
 

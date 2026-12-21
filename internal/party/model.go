@@ -147,6 +147,7 @@ type Profile struct {
 	FamilyName               *string         `json:"family_name,omitempty"`
 	BirthDate                *string         `json:"birth_date,omitempty"`
 	Nationality              *string         `json:"nationality,omitempty"`
+	ArrivalDate              *string         `json:"arrival_date,omitempty"`
 	RegisteredName           *string         `json:"registered_name,omitempty"`
 	TradingName              *string         `json:"trading_name,omitempty"`
 	TradingNames             []string        `json:"trading_names,omitempty"`
@@ -195,6 +196,7 @@ type profileInput struct {
 	FamilyName               *string        `json:"family_name"`
 	BirthDate                *string        `json:"birth_date"`
 	Nationality              *string        `json:"nationality"`
+	ArrivalDate              *string        `json:"arrival_date"`
 	RegisteredName           *string        `json:"registered_name"`
 	TradingName              *string        `json:"trading_name"`
 	TradingNames             []string       `json:"trading_names"`
@@ -241,6 +243,7 @@ func (in *profileInput) toProfile(pack *countrypack.Pack, out *issueList) Profil
 		FamilyName:               in.FamilyName,
 		BirthDate:                in.BirthDate,
 		Nationality:              in.Nationality,
+		ArrivalDate:              in.ArrivalDate,
 		RegisteredName:           in.RegisteredName,
 		TradingName:              in.TradingName,
 		TradingNames:             in.TradingNames,
@@ -365,6 +368,7 @@ func rejectIndividualFields(p *Profile, out *issueList) {
 	rejectField(p.GivenNames, "/profile/given_names", "organisation", out)
 	rejectField(p.FamilyName, "/profile/family_name", "organisation", out)
 	rejectField(p.BirthDate, "/profile/birth_date", "organisation", out)
+	rejectField(p.ArrivalDate, pointerArrivalDate, "organisation", out)
 	rejectField(p.Nationality, "/profile/nationality", "organisation", out)
 	if p.Identity != nil {
 		out.add("/profile/identity", "not_allowed", "identity document is not valid for an organisation")

@@ -45,7 +45,7 @@ type ProhibitedLegalFormTransitionError struct {
 
 // Error implements the error interface.
 func (e *ProhibitedLegalFormTransitionError) Error() string {
-	return fmt.Sprintf("%v: %s -> %s blocked by pack %s rule %s",
+	return fmt.Sprintf("%v: %s -> %s blocked by pack %s rule %s, requires closure and fresh registration",
 		ErrProhibitedLegalFormTransition, e.From, e.To, e.PackVersion, e.Rule)
 }
 
@@ -87,6 +87,9 @@ func profileLegalForm(profile party.Profile) string {
 // submitted is rechecked before it is applied.
 func (s *Service) validateLegalFormChange(ctx context.Context, tx pgx.Tx, partyRef string,
 	base, proposed party.Profile) error {
+	if d := party.SubtypeTransition(base, proposed, s.pack); !d.Allowed {
+		return &ProhibitedLegalFormTransitionError{From: d.From, To: d.To, Rule: d.Rule, PackVersion: d.PackVersion}
+	}
 	from := profileLegalForm(base)
 	to := profileLegalForm(proposed)
 	if from == to || to == "" {
