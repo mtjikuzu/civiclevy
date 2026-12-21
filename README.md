@@ -30,6 +30,25 @@ Standards references describe intended mappings; they do not establish certifica
 
 No OpenTax code, fixtures or migrations are part of this repository.
 
+## AI tools used
+
+The product code and tests in this repository were written by AI coding agents, with a person directing the work, reviewing results and deciding what merges.
+
+- **Tirion** writes all product code and tests: Go services, SQL migrations, OpenAPI, the guide and the acceptance suites.
+  Each backlog item is one Tirion run on its own `night/<item>` branch.
+  - Build, plan, ask and utility roles run on **DeepSeek V4.1 Flash through Command Code** (`deepseek/deepseek-v4.1-flash`) since 20 December 2026.
+  - Earlier runs used DeepSeek Flash through the DeepSeek API (from 17 December) and through Openference (19 to 20 December).
+  - A five-item trial on 17 December ran Tirion on OpenAI `gpt-6.3-astra`.
+  - Tirion's orchestrate role is configured for DeepSeek V4 Pro through the DeepSeek API.
+  - Tirion reads SonarQube Cloud findings through a read-only MCP connection.
+- **Omega** (`@future-agi/omega-core`) runs the unattended night crew in [civiclevy-nightshift](https://github.com/mtjikuzu/civiclevy-nightshift): it picks the next item, plans it with a DeepSeek Flash agent, supervises the Tirion run, verifies the result, opens the pull request and writes the morning report.
+  Each night is a crash-recoverable Omega workflow.
+- **Firstmate**, an agent orchestrator running on Claude Code (Anthropic Claude), drives the daytime builds.
+  It writes the Tirion task prompts, launches and watches runs, runs the checks, opens and merges pull requests, and wrote this section.
+- **Codex** workers (OpenAI `gpt-6.3-astra`), dispatched and reviewed by Firstmate, wrote planning and specification changes in this repository (for example the roadmap split into E items) and later changes to the night crew in civiclevy-nightshift, including its crash-recoverable Omega workflow, parallel-build tooling, and Command Code and SonarQube wiring.
+
+Every change passes gofmt, go vet, golangci-lint, the full PostgreSQL test suite and the SonarQube Cloud quality gate before it merges.
+
 ## Development
 
 Build the service:
