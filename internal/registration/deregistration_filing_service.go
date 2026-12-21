@@ -307,7 +307,7 @@ func (s *Service) withdrawTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, act
 	if statusReq, found, err := loadTypeStatusRequest(ctx, tx, statusReference, false); err != nil {
 		return TaxpayerStatusView{}, err
 	} else if found && statusReq.ProposedState == TypeStatusProposalClose {
-		return s.withdrawTypeClosureAsTaxpayerCore(ctx, tx, actor, requestID, tin, statusReference, req, now, today)
+		return s.withdrawTypeClosureAsTaxpayerCore(ctx, tx, typeClosureTaxpayerWithdrawalInput{actor: actor, requestID: requestID, tin: tin, statusReference: statusReference, req: req, now: now, today: today})
 	}
 	data, statusReq, err := s.loadWithdrawableParentStatus(ctx, tx, tin, statusReference)
 	if err != nil {

@@ -172,19 +172,80 @@ func (s *Service) prepareTypeClosureProposal(ctx context.Context, data typeActio
 	return closing, plan, nil
 }
 
-func (s *Service) openTypeClosureCaseTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID string, data typeActionContext, closing TaxpayerStatusRequest,
-	plan *groundVerificationPlan, now time.Time, today string) error {
-	if err := insertTypeClosureBackingCase(ctx, tx, closing); err != nil {
+// typeClosureActionInput carries the values shared by type status actions on
+// a single registration.
+type typeClosureActionInput struct {
+	actor     auth.Principal
+	requestID string
+	data      typeActionContext
+	statusReq TypeStatusRequest
+	now       time.Time
+}
+
+type typeClosureOpenInput struct {
+	action  typeClosureActionInput
+	closing TaxpayerStatusRequest
+	plan    *groundVerificationPlan
+	today   string
+}
+
+type typeClosureApprovalInput struct {
+	action typeClosureActionInput
+	reason string
+	today  string
+}
+
+type typeClosureWithdrawalInput struct {
+	actor           auth.Principal
+	requestID       string
+	tin             string
+	reference       string
+	statusReference string
+	req             TypeStatusDecisionRequest
+	now             time.Time
+}
+
+type typeStatusWithdrawalInput struct {
+	action typeClosureActionInput
+	reason string
+}
+
+type typeClosureTaxpayerWithdrawalInput struct {
+	actor           auth.Principal
+	requestID       string
+	tin             string
+	statusReference string
+	req             TypeStatusDecisionRequest
+	now             time.Time
+	today           string
+}
+
+type typeClosureStateWithdrawalInput struct {
+	action typeClosureActionInput
+	req    TypeStatusDecisionRequest
+}
+
+type typeClosureCancelInput struct {
+	data          typeActionContext
+	statusReq     TypeStatusRequest
+	decisionState string
+	actor         string
+	reason        string
+	now           time.Time
+}
+
+func (s *Service) openTypeClosureCaseTx(ctx context.Context, tx pgx.Tx, in typeClosureOpenInput) error {
+	action := in.action
+	if err := insertTypeClosureBackingCase(ctx, tx, in.closing); err != nil {
 		return err
 	}
-	if err := s.persistTypeClosureGroundPlan(ctx, tx, data, closing, plan, now, today); err != nil {
+	if err := s.persistTypeClosureGroundPlan(ctx, tx, action.data, in.closing, in.plan, action.now, in.today); err != nil {
 		return err
 	}
-	if err := s.queueDeregistrationFinalPeriodTx(ctx, tx, closing, now); err != nil {
+	if err := s.queueDeregistrationFinalPeriodTx(ctx, tx, in.closing, action.now); err != nil {
 		return err
 	}
-	return s.evaluateProposedDeregistrationClearanceTx(ctx, tx, actor, requestID, closing, now)
+	return s.evaluateProposedDeregistrationClearanceTx(ctx, tx, action.actor, action.requestID, in.closing, action.now)
 }
 
 func (s *Service) persistTypeClosureGroundPlan(ctx context.Context, tx pgx.Tx,
@@ -236,8 +297,8 @@ func (s *Service) decideDecidedTypeClosure(ctx context.Context, tx pgx.Tx, actor
 	data typeActionContext, statusReq TypeStatusRequest, approve bool, now time.Time) (TypeRegistration, error) {
 	switch {
 	case !approve && statusReq.DecisionState == TypeStatusRequestRejected:
-		if err := s.cancelTypeClosureCaseTx(ctx, tx, data, statusReq, TypeStatusRequestRejected,
-			string(actor.ID), statusReq.DecisionReason, now); err != nil {
+		if err := s.cancelTypeClosureCaseTx(ctx, tx, typeClosureCancelInput{data: data, statusReq: statusReq, decisionState: TypeStatusRequestRejected,
+			actor: string(actor.ID), reason: statusReq.DecisionReason, now: now}); err != nil {
 			return TypeRegistration{}, err
 		}
 		return data.reg, nil
@@ -248,9 +309,9 @@ func (s *Service) decideDecidedTypeClosure(ctx context.Context, tx pgx.Tx, actor
 	}
 }
 
-func (s *Service) approveTypeClosure(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID string, data typeActionContext, statusReq TypeStatusRequest, reason string,
-	now time.Time, today string) (TypeRegistration, error) {
+func (s *Service) approveTypeClosure(ctx context.Context, tx pgx.Tx, in typeClosureApprovalInput) (TypeRegistration, error) {
+	action := in.action
+	actor, requestID, data, statusReq, reason, now, today := action.actor, action.requestID, action.data, action.statusReq, in.reason, action.now, in.today
 	event, ok := TypeRegistrationTransition(data.reg.State, statusReq.ProposedState)
 	if !ok {
 		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
@@ -310,13 +371,12 @@ func (s *Service) WithdrawTypeStatus(ctx context.Context, actor auth.Principal, 
 	tin, reference, statusReference string, req TypeStatusDecisionRequest) (TypeRegistration, error) {
 	now := s.clock.Now().UTC()
 	return s.executeTypeRegistrationAction(ctx, actor, requestID, func(ctx context.Context, tx pgx.Tx) (TypeRegistration, error) {
-		return s.withdrawTypeStatusCore(ctx, tx, actor, requestID, tin, reference, statusReference, req, now)
+		return s.withdrawTypeStatusCore(ctx, tx, typeClosureWithdrawalInput{actor: actor, requestID: requestID, tin: tin, reference: reference, statusReference: statusReference, req: req, now: now})
 	})
 }
 
-func (s *Service) withdrawTypeStatusCore(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID, tin, reference, statusReference string, req TypeStatusDecisionRequest,
-	now time.Time) (TypeRegistration, error) {
+func (s *Service) withdrawTypeStatusCore(ctx context.Context, tx pgx.Tx, in typeClosureWithdrawalInput) (TypeRegistration, error) {
+	actor, requestID, tin, reference, statusReference, req, now := in.actor, in.requestID, in.tin, in.reference, in.statusReference, in.req, in.now
 	reference, err := resolveTypeStatusReference(ctx, tx, reference, statusReference)
 	if err != nil {
 		return TypeRegistration{}, err
@@ -336,8 +396,8 @@ func (s *Service) withdrawTypeStatusCore(ctx context.Context, tx pgx.Tx, actor a
 		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
 	}
 	if statusReq.DecisionState == TypeStatusRequestCancelled {
-		if err := s.cancelTypeClosureCaseTx(ctx, tx, data, statusReq, TypeStatusRequestCancelled,
-			string(actor.ID), statusReq.DecisionReason, now); err != nil {
+		if err := s.cancelTypeClosureCaseTx(ctx, tx, typeClosureCancelInput{data: data, statusReq: statusReq,
+			decisionState: TypeStatusRequestCancelled, actor: string(actor.ID), reason: statusReq.DecisionReason, now: now}); err != nil {
 			return TypeRegistration{}, err
 		}
 		return data.reg, nil
@@ -349,15 +409,16 @@ func (s *Service) withdrawTypeStatusCore(ctx context.Context, tx pgx.Tx, actor a
 	if err != nil {
 		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
 	}
-	if err := s.applyTypeStatusWithdrawalTx(ctx, tx, actor, requestID, data, statusReq, reason, now); err != nil {
+	if err := s.applyTypeStatusWithdrawalTx(ctx, tx, typeStatusWithdrawalInput{action: typeClosureActionInput{actor: actor, requestID: requestID, data: data, statusReq: statusReq, now: now}, reason: reason}); err != nil {
 		return TypeRegistration{}, err
 	}
 	data.reg.UpdatedAt = now
 	return data.reg, nil
 }
 
-func (s *Service) applyTypeStatusWithdrawalTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID string, data typeActionContext, statusReq TypeStatusRequest, reason string, now time.Time) error {
+func (s *Service) applyTypeStatusWithdrawalTx(ctx context.Context, tx pgx.Tx, in typeStatusWithdrawalInput) error {
+	action := in.action
+	actor, requestID, data, statusReq, reason, now := action.actor, action.requestID, action.data, action.statusReq, in.reason, action.now
 	updated, err := updateTypeStatusRequestDecision(ctx, tx, statusReq.Reference,
 		TypeStatusRequestCancelled, string(actor.ID), reason, now)
 	if err != nil {
@@ -372,13 +433,13 @@ func (s *Service) applyTypeStatusWithdrawalTx(ctx context.Context, tx pgx.Tx, ac
 	if err := s.recordTypeDecision(ctx, tx, typeDecisionInput{reg: data.reg, office: data.partyInfo.Office, action: DecisionStatusCancelled, actor: actor.ID, reason: reason, now: now}); err != nil {
 		return err
 	}
-	return s.cancelTypeClosureCaseTx(ctx, tx, data, statusReq, TypeStatusRequestCancelled,
-		string(actor.ID), reason, now)
+	return s.cancelTypeClosureCaseTx(ctx, tx, typeClosureCancelInput{data: data, statusReq: statusReq,
+		decisionState: TypeStatusRequestCancelled, actor: string(actor.ID), reason: reason, now: now})
 }
 
 func (s *Service) withdrawTypeClosureAsTaxpayerCore(ctx context.Context, tx pgx.Tx,
-	actor auth.Principal, requestID, tin, statusReference string, req TypeStatusDecisionRequest,
-	now time.Time, today string) (TaxpayerStatusView, error) {
+	in typeClosureTaxpayerWithdrawalInput) (TaxpayerStatusView, error) {
+	actor, requestID, tin, statusReference, req, now, today := in.actor, in.requestID, in.tin, in.statusReference, in.req, in.now, in.today
 	statusReq, found, err := loadTypeStatusRequest(ctx, tx, statusReference, true)
 	if err != nil {
 		return TaxpayerStatusView{}, err
@@ -396,18 +457,19 @@ func (s *Service) withdrawTypeClosureAsTaxpayerCore(ctx context.Context, tx pgx.
 	if err := authorizeTypeClosureWithdrawer(actor, data, statusReq); err != nil {
 		return TaxpayerStatusView{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
 	}
-	if err := s.withdrawTypeClosureAsTaxpayerStateTx(ctx, tx, actor, requestID, data, statusReq, req, now); err != nil {
+	if err := s.withdrawTypeClosureAsTaxpayerStateTx(ctx, tx, typeClosureStateWithdrawalInput{action: typeClosureActionInput{actor: actor, requestID: requestID, data: data, statusReq: statusReq, now: now}, req: req}); err != nil {
 		return TaxpayerStatusView{}, err
 	}
 	return s.typeClosureWithdrawalView(ctx, tx, data, statusReference, today)
 }
 
 func (s *Service) withdrawTypeClosureAsTaxpayerStateTx(ctx context.Context, tx pgx.Tx,
-	actor auth.Principal, requestID string, data typeActionContext, statusReq TypeStatusRequest,
-	req TypeStatusDecisionRequest, now time.Time) error {
+	in typeClosureStateWithdrawalInput) error {
+	action := in.action
+	actor, data, statusReq, req, now := action.actor, action.data, action.statusReq, in.req, action.now
 	if statusReq.DecisionState == TypeStatusRequestCancelled {
-		return s.cancelTypeClosureCaseTx(ctx, tx, data, statusReq, TypeStatusRequestCancelled,
-			string(actor.ID), statusReq.DecisionReason, now)
+		return s.cancelTypeClosureCaseTx(ctx, tx, typeClosureCancelInput{data: data, statusReq: statusReq,
+			decisionState: TypeStatusRequestCancelled, actor: string(actor.ID), reason: statusReq.DecisionReason, now: now})
 	}
 	if statusReq.DecisionState != TypeStatusRequestPending {
 		return refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
@@ -416,7 +478,7 @@ func (s *Service) withdrawTypeClosureAsTaxpayerStateTx(ctx context.Context, tx p
 	if err != nil {
 		return refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
 	}
-	return s.applyTypeStatusWithdrawalTx(ctx, tx, actor, requestID, data, statusReq, reason, now)
+	return s.applyTypeStatusWithdrawalTx(ctx, tx, typeStatusWithdrawalInput{action: action, reason: reason})
 }
 
 func (s *Service) typeClosureWithdrawalView(ctx context.Context, tx pgx.Tx, data typeActionContext,
@@ -444,9 +506,8 @@ func (s *Service) typeClosureWithdrawalView(ctx context.Context, tx pgx.Tx, data
 	return s.taxpayerStatusViewCore(ctx, tx, pdata, today, requestPtr)
 }
 
-func (s *Service) cancelTypeClosureCaseTx(ctx context.Context, tx pgx.Tx,
-	data typeActionContext, statusReq TypeStatusRequest, decisionState, actor, reason string,
-	now time.Time) error {
+func (s *Service) cancelTypeClosureCaseTx(ctx context.Context, tx pgx.Tx, in typeClosureCancelInput) error {
+	data, statusReq, decisionState, actor, reason, now := in.data, in.statusReq, in.decisionState, in.actor, in.reason, in.now
 	if statusReq.ProposedState != TypeStatusProposalClose {
 		return nil
 	}
