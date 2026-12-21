@@ -7,19 +7,17 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
-	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/outbound"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
-	"github.com/mtjikuzu/civiclevy/internal/party"
 )
 
 // queueApprovedFollowUps writes every follow-up request implied by the
 // approved amendment into the approval transaction. Replays converge because
 // each request has a deterministic key and the table is unique on amendment
 // and kind.
-func (s *Service) queueApprovedFollowUps(ctx context.Context, tx pgx.Tx, app Application,
-	target partyRecord, taxpayer TaxpayerSummary, priorProfile party.Profile,
-	actor domain.PrincipalID, requestID string, now time.Time) error {
+func (s *Service) queueApprovedFollowUps(ctx context.Context, tx pgx.Tx, in amendmentActivityInput) error {
+	app, target, taxpayer := in.app, in.target, in.taxpayer
+	priorProfile, actor, requestID, now := in.priorProfile, in.actor, in.requestID, in.now
 	changes, err := diffProfileValues(priorProfile, app.Profile)
 	if err != nil {
 		return err

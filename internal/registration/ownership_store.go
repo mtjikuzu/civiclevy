@@ -12,8 +12,18 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
-func insertOwnershipDeclaration(ctx context.Context, db store.DBTX, decl OwnershipDeclaration,
-	partyRef, submittedBy, office string, payloadCipher []byte, submittedAt time.Time) error {
+type ownershipDeclarationInput struct {
+	decl          OwnershipDeclaration
+	partyRef      string
+	submittedBy   string
+	office        string
+	payloadCipher []byte
+	submittedAt   time.Time
+}
+
+func insertOwnershipDeclaration(ctx context.Context, db store.DBTX, in ownershipDeclarationInput) error {
+	decl, partyRef, submittedBy := in.decl, in.partyRef, in.submittedBy
+	office, payloadCipher, submittedAt := in.office, in.payloadCipher, in.submittedAt
 	_, err := db.Exec(ctx,
 		`INSERT INTO ownership_declaration
 		 (reference, taxpayer, party, entity_kind, state, version, pack_version,
@@ -82,8 +92,18 @@ func approveOwnershipDeclaration(ctx context.Context, db store.DBTX, reference, 
 	return tag.RowsAffected() == 1, nil
 }
 
-func insertOwnershipVersion(ctx context.Context, db store.DBTX, version OwnershipVersion,
-	declaration, partyRef, approvedBy string, payloadCipher []byte, approvedAt time.Time) error {
+type ownershipVersionInput struct {
+	version       OwnershipVersion
+	declaration   string
+	partyRef      string
+	approvedBy    string
+	payloadCipher []byte
+	approvedAt    time.Time
+}
+
+func insertOwnershipVersion(ctx context.Context, db store.DBTX, in ownershipVersionInput) error {
+	version, declaration, partyRef := in.version, in.declaration, in.partyRef
+	approvedBy, payloadCipher, approvedAt := in.approvedBy, in.payloadCipher, in.approvedAt
 	_, err := db.Exec(ctx,
 		`INSERT INTO ownership_version
 		 (taxpayer, version, declaration, party, entity_kind, pack_version,

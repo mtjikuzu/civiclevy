@@ -208,7 +208,9 @@ func TestE7cOwnershipHandlerAndStoreHelperPaths(t *testing.T) {
 		Office: "A", Offices: []auth.Office{"A"}}, "req", "000000000"); err == nil {
 		t.Fatal("ExportOwnership on closed store = nil, want error")
 	}
-	if err := insertOwnershipDeclaration(ctx, s.store, OwnershipDeclaration{Reference: "ownership-x"}, "party", "actor", "A", nil, fixedInstant); err == nil {
+	if err := insertOwnershipDeclaration(ctx, s.store, ownershipDeclarationInput{
+		decl: OwnershipDeclaration{Reference: "ownership-x"}, partyRef: "party", submittedBy: "actor", office: "A", submittedAt: fixedInstant,
+	}); err == nil {
 		t.Fatal("insertOwnershipDeclaration closed = nil, want error")
 	}
 	if _, _, err := loadOwnershipDeclaration(ctx, s.store, "ownership-x", false); err == nil {
@@ -220,7 +222,9 @@ func TestE7cOwnershipHandlerAndStoreHelperPaths(t *testing.T) {
 	if _, err := approveOwnershipDeclaration(ctx, s.store, "ownership-x", "actor", fixedInstant); err == nil {
 		t.Fatal("approveOwnershipDeclaration closed = nil, want error")
 	}
-	if err := insertOwnershipVersion(ctx, s.store, OwnershipVersion{Taxpayer: "t", Version: 1}, "d", "p", "a", nil, fixedInstant); err == nil {
+	if err := insertOwnershipVersion(ctx, s.store, ownershipVersionInput{
+		version: OwnershipVersion{Taxpayer: "t", Version: 1}, declaration: "d", partyRef: "p", approvedBy: "a", approvedAt: fixedInstant,
+	}); err == nil {
 		t.Fatal("insertOwnershipVersion closed = nil, want error")
 	}
 	if _, _, _, err := loadLatestOwnershipVersion(ctx, s.store, "t"); err == nil {

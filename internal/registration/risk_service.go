@@ -64,8 +64,18 @@ func (s *Service) previewFirstImportIntentOn(ctx context.Context, app Applicatio
 	return "", nil
 }
 
-func (s *Service) persistFinalRisk(ctx context.Context, tx pgx.Tx, app Application,
-	partyRef string, profileRevision int, actor domain.PrincipalID, now time.Time, requestID string) (*RiskAssessment, error) {
+type riskPersistInput struct {
+	app             Application
+	partyRef        string
+	profileRevision int
+	actor           domain.PrincipalID
+	now             time.Time
+	requestID       string
+}
+
+func (s *Service) persistFinalRisk(ctx context.Context, tx pgx.Tx, in riskPersistInput) (*RiskAssessment, error) {
+	app, partyRef, profileRevision := in.app, in.partyRef, in.profileRevision
+	actor, now, requestID := in.actor, in.now, in.requestID
 	today := now.UTC().Format(time.DateOnly)
 	first, err := recordFirstImportIntent(ctx, tx, partyRef, party.ImportIntentDeclared(app.Profile), today)
 	if err != nil {
