@@ -93,7 +93,7 @@ func (s *Service) attemptBinding(ctx context.Context, tx pgx.Tx, event audit.Eve
 	if err != nil || b.party == "" {
 		return false, err
 	}
-	subject := s.ownershipKey.BlindIndex("national-eid", c.Subject)
+	subject := s.ownershipKey.EIDIndex(c.Subject)
 	if b.profile.VerifiedEID() && b.profile.eidHash != subject {
 		return false, nil
 	}
