@@ -116,6 +116,20 @@ var (
 		RequiresPrincipal: true,
 		Description:       "A legal officer with an assigned active office in scope; the queue lists open legal referrals in the officer's own office with holds and the processing clock.",
 	}
+	transferWithdrawAccess = httproute.Access{
+		Roles:             []string{accessRoleApplicant, accessRoleMaker, accessRoleChecker},
+		Ownership:         accessOwnerOrMaker,
+		Office:            accessOfficeParty,
+		RequiresPrincipal: true,
+		Description:       "The requester or a maker in the sending office may withdraw a pending transfer.",
+	}
+	transferRejectAccess = httproute.Access{
+		Roles:             []string{accessRoleSupervisor},
+		Ownership:         accessOwnershipStaffScoped,
+		Office:            accessOfficeParty,
+		RequiresPrincipal: true,
+		Description:       "A sending office supervisor may reject a pending transfer. After handover only a receiving office supervisor may reject it.",
+	}
 	transferArchiveAccess = httproute.Access{
 		Roles:             []string{accessRoleSupervisor},
 		Ownership:         accessOwnershipStaffScoped,
@@ -451,6 +465,8 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/profile/certificate", h.handleCertificate, httproute.GET(selfProfileAccess))
 	mux.Handle("/api/v1/transfers/acceptance-tasks", h.handleTransferAcceptanceTasks, httproute.GET(transferAcceptanceAccess))
 	mux.Handle("/api/v1/transfers/{reference}/accept", h.handleAcceptTransfer, httproute.POST(transferAcceptanceAccess))
+	mux.Handle("/api/v1/transfers/{reference}/withdraw", h.handleTransferClosure(ActionTransferWithdrawn), httproute.POST(transferWithdrawAccess))
+	mux.Handle("/api/v1/transfers/{reference}/reject", h.handleTransferClosure(ActionTransferRejected), httproute.POST(transferRejectAccess))
 	mux.Handle("/api/v1/transfers/{reference}/archive-receipt", h.handleRecordArchiveReceipt, httproute.POST(transferArchiveAccess))
 	mux.HandleUnattended("/", h.handleNotFound)
 	wrapped := idempotency.New(svc.store).WithReplayRefresh(h.refreshReceipt).Handler(mux)

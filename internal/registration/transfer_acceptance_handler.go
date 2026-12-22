@@ -35,3 +35,18 @@ func (h handler) handleAcceptTransfer(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, c)
 }
+
+func (h handler) handleTransferClosure(action string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		principal, req, ok := decodeAction[ReasonRequest](w, r)
+		if !ok {
+			return
+		}
+		c, err := h.svc.closeTransfer(r.Context(), principal, api.RequestID(r.Context()), r.PathValue("reference"), action, req)
+		if err != nil {
+			writeError(w, r, err)
+			return
+		}
+		writeJSON(w, c)
+	}
+}
