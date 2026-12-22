@@ -3166,6 +3166,14 @@ func (s *Service) requestAuthorizedTypes(ctx context.Context, tx pgx.Tx, in taxT
 	if err != nil {
 		return TypeRegistrationBatch{}, err
 	}
+	// Capture the pre-request state before a new pending VAT row masks the review.
+	var readiness *CustomsReadiness
+	if slices.ContainsFunc(normalized, func(choice countrypack.TaxChoice) bool { return choice.Type == countrypack.TaxTypeVAT }) {
+		readiness, err = s.customsReadiness(ctx, tx, taxpayer.Reference, today)
+		if err != nil {
+			return TypeRegistrationBatch{}, err
+		}
+	}
 	regs, err := s.persistTypeRegistrations(ctx, tx, typePersistInput{
 		taxpayer: taxpayer.Reference, requester: string(actor.ID), office: partyInfo.Office,
 		packVersion: s.pack.Edition, choices: normalized, contributors: []domain.PrincipalID{actor.ID},
@@ -3178,7 +3186,7 @@ func (s *Service) requestAuthorizedTypes(ctx context.Context, tx pgx.Tx, in taxT
 	if err := s.reserveAndHydrateTypeEdits(ctx, tx, taxpayer.Reference, partyInfo, regs, now); err != nil {
 		return TypeRegistrationBatch{}, err
 	}
-	return TypeRegistrationBatch{Taxpayer: taxpayer.Reference, TIN: taxpayer.TIN, Registrations: regs}, nil
+	return TypeRegistrationBatch{Taxpayer: taxpayer.Reference, TIN: taxpayer.TIN, Registrations: regs, CustomsReadiness: readiness}, nil
 }
 
 func (s *Service) reserveAndHydrateTypeEdits(ctx context.Context, tx pgx.Tx, taxpayer string,
@@ -3440,10 +3448,14 @@ func (s *Service) evaluateTaxChoicesTx(ctx context.Context, tx pgx.Tx, actor aut
 	opts := append(s.evalOptions(), countrypack.WithAvailableTypes(available))
 	opts = append(opts, countrypack.WithCataloguePreview(req.Selections == nil))
 	decisions := party.EvaluateTaxChoices(profile, normalized, s.pack, today, false, opts...)
+	readiness, err := s.customsReadiness(ctx, tx, taxpayer.Reference, today)
+	if err != nil {
+		return TaxChoiceEvaluation{}, nil, err
+	}
 	if err := s.recordRead(ctx, tx, actor, auditReadInput{office: partyInfo.Office, requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetSelection, target: partyInfo.Reference, reason: "tax_choice_evaluation"}); err != nil {
 		return TaxChoiceEvaluation{}, nil, err
 	}
-	return TaxChoiceEvaluation{PackVersion: s.pack.Edition, Context: contextLater, Eligibility: decisions}, nil, nil
+	return TaxChoiceEvaluation{PackVersion: s.pack.Edition, Context: contextLater, Eligibility: decisions, CustomsReadiness: readiness}, nil, nil
 }
 
 func laterTaxChoices(req EvaluateSelectionsRequest, pack *countrypack.Pack) []countrypack.TaxChoice {

@@ -428,6 +428,8 @@
   },
   "taxes": {
     "startHorizonDays": 90,
+    "customsLookbackMonths": 6,
+    "importType": "customs_excise",
     "refundTypes": ["vat"],
     "types": [
       { "code": "income_tax", "label": "Income tax",
