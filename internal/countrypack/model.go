@@ -134,10 +134,20 @@ type PhoneSpec struct {
 	MaxDigits int    `json:"maxDigits"`
 }
 
+// Contact requirement choices in a country pack.
+const (
+	ContactEmail  = "email"
+	ContactPhone  = "phone"
+	ContactBoth   = "both"
+	ContactEither = "either"
+)
+
 // Contact holds the contact-channel rules.
 type Contact struct {
-	RequireEmailOrPhone bool      `json:"requireEmailOrPhone"`
-	Phone               PhoneSpec `json:"phone"`
+	Required        string    `json:"required"`
+	EmailUniqueness string    `json:"emailUniqueness"`
+	PhoneUniqueness string    `json:"phoneUniqueness"`
+	Phone           PhoneSpec `json:"phone"`
 }
 
 // EmergencyContactChanges is the pack permission for verified emergency phone

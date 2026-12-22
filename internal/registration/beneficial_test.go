@@ -19,6 +19,7 @@ func e7dApproveCompany(t *testing.T, s *testServer, number, name string, relatio
 	token := "BANKU" + number[len(number)-7:]
 	allowBankTokenForProof(t, s, token, "COMPANY12345")
 	profile := withAddress(e12bOrgProfile(number, name), "1 Main St")
+	profile["contact"] = map[string]any{"email": "company" + number + "@example.test"}
 	profile["trading_name"] = e7dTradingNames[int(number[len(number)-1]-'0')]
 	profile["bank_reference"] = token
 	if relationships != nil {

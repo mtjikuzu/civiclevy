@@ -240,12 +240,15 @@ func buildReadiness(ctx context.Context, getenv func(string) string, logger *slo
 		return nil, ready, noop, nil
 	}
 
-	st, err := store.New(ctx, dbURL)
+	st, err := store.New(ctx, dbURL, store.WithProfileKey(protected.ProfileKey([]byte(envOr(getenv, "CIVICLEVY_PROTECTED_KEY", "")))))
 	if err != nil {
 		return nil, nil, noop, fmt.Errorf("configure database: %w", err)
 	}
 	if err := st.Init(ctx); err != nil {
 		logger.ErrorContext(ctx, "database initialisation failed; readiness will stay unavailable", slog.Any("error", err))
+	} else if err := party.BackfillContacts(ctx, st); err != nil {
+		st.Close()
+		return nil, nil, noop, fmt.Errorf("protect existing contacts: %w", err)
 	}
 	return st, st, st.Close, nil
 }

@@ -134,7 +134,7 @@ func TestE10cOwnerEmailStillCommitsAtTierOne(t *testing.T) {
 	if app.State != StateCompleted || app.TierRouting == nil || app.TierRouting.Tier != countrypack.ChangeTierLow {
 		t.Fatalf("unexpected state %s route %+v", app.State, app.TierRouting)
 	}
-	if got := scalarString(t, f.store, `SELECT profile->'contact'->>'email' FROM party_profile_version WHERE party=$1 AND revision=2`, f.old.Party); got != "new@example.test" {
+	if got := effectiveEmail(t, f.testServer, f.old.Party, 2); got != "new@example.test" {
 		t.Fatal(got)
 	}
 }

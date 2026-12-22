@@ -202,6 +202,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/registrations/{id}` | `get_api_v1_registrations_id` |
 | GET | `/api/v1/registrations/{id}/changes` | `get_api_v1_registrations_id_changes` |
 | GET | `/api/v1/registrations/review-queue` | `get_api_v1_registrations_review_queue` |
+| GET | `/api/v1/registrations/shared-contacts` | `get_api_v1_registrations_shared_contacts` |
 | POST | `/api/v1/registrations/{id}/submit` | `post_api_v1_registrations_id_submit` |
 | POST | `/api/v1/registrations/{id}/withdraw` | `post_api_v1_registrations_id_withdraw` |
 | POST | `/api/v1/registrations/{id}/return` | `post_api_v1_registrations_id_return` |
@@ -359,6 +360,7 @@ Operation families:
   deciding. Owners or same-office makers withdraw (`/withdraw`) and revise
   (`/revise`). `GET /api/v1/registrations/{id}` is owner-or-scoped-staff;
   `GET /api/v1/registrations/review-queue` lists the checker's own office.
+  `GET /api/v1/registrations/shared-contacts` groups current primary email and phone values shared by multiple parties in the checker’s office and field scope.
   `GET /api/v1/registrations/{id}/changes` returns a profile amendment's
   immutable before/after field changes for the requested `from_revision` and
   `to_revision` (or its captured pair by default), ordered by field path, with

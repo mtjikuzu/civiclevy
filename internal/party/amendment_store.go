@@ -111,7 +111,7 @@ func loadAmendmentProfile(ctx context.Context, db store.DBTX, reference string, 
 		return Profile{}, false, fmt.Errorf("load party profile for amendment: %w", err)
 	}
 	var profile Profile
-	if err := json.Unmarshal(encoded, &profile); err != nil {
+	if err := DecodeProfile(db, encoded, &profile); err != nil {
 		return Profile{}, false, fmt.Errorf("decode party profile for amendment: %w", err)
 	}
 	return profile, true, nil

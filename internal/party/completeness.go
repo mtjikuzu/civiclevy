@@ -204,11 +204,11 @@ func (r *fieldRequirements) shared(p *Profile, purpose string, pack *countrypack
 			r.checkAddressFields(i, &p.Addresses[i], pack)
 		}
 		r.digitalVAT(p, pack)
-		r.contact(p.Contact)
+		r.contact(p.Contact, pack.Contact.Required)
 		return
 	}
 	r.addresses(p.Addresses, pack)
-	r.contact(p.Contact)
+	r.contact(p.Contact, pack.Contact.Required)
 	r.activity(p, purpose)
 }
 
@@ -257,11 +257,19 @@ func addressRules(pack *countrypack.Pack, country string) (countrypack.AddressFo
 	return format, j.Subdivisions, true
 }
 
-func (r *fieldRequirements) contact(c *Contact) {
+func (r *fieldRequirements) contact(c *Contact, required string) {
 	if c == nil {
 		c = &Contact{}
 	}
-	r.require("/profile/contact", "contact email or phone is required", missingText(c.Email) && missingText(c.Phone))
+	if required == countrypack.ContactEmail || required == countrypack.ContactBoth {
+		r.require("/profile/contact/email", "email is required", missingText(c.Email))
+	}
+	if required == countrypack.ContactPhone || required == countrypack.ContactBoth {
+		r.require("/profile/contact/phone", "phone is required", missingText(c.Phone))
+	}
+	if required == countrypack.ContactEither {
+		r.require("/profile/contact", "contact email or phone is required", missingText(c.Email) && missingText(c.Phone))
+	}
 	r.require("/profile/contact/language", "contact language is required", missingText(c.Language))
 }
 

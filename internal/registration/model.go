@@ -782,6 +782,11 @@ func candidateCounts(candidates []duplicate.Candidate) (open, confirmed int) {
 
 func holdsFromCandidates(candidates []duplicate.Candidate, gate CheckResult) []string {
 	open, confirmed := candidateCounts(candidates)
+	for _, c := range candidates {
+		if c.ContactSignal() {
+			open++
+		}
+	}
 	return holdList(open, confirmed, gate)
 }
 

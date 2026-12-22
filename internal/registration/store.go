@@ -33,7 +33,7 @@ type rowScanner interface {
 	Scan(dest ...any) error
 }
 
-func scanApplication(scanner rowScanner) (Application, error) {
+func scanApplication(db store.DBTX, scanner rowScanner) (Application, error) {
 	var a Application
 	var profileJSON []byte
 	var selectionsJSON []byte
@@ -57,7 +57,7 @@ func scanApplication(scanner rowScanner) (Application, error) {
 			Source: compulsorySource, EvidenceReference: compulsoryEvidence, StatutoryStart: statutoryStart,
 		}
 	}
-	if err := json.Unmarshal(profileJSON, &a.Profile); err != nil {
+	if err := party.DecodeProfile(db, profileJSON, &a.Profile); err != nil {
 		return Application{}, fmt.Errorf("decode registration profile: %w", err)
 	}
 	if err := json.Unmarshal(selectionsJSON, &a.Selections); err != nil {
@@ -74,7 +74,7 @@ func loadApplication(ctx context.Context, db store.DBTX, reference string, forUp
 	if forUpdate {
 		query += " FOR UPDATE OF a"
 	}
-	a, err := scanApplication(db.QueryRow(ctx, query, reference))
+	a, err := scanApplication(db, db.QueryRow(ctx, query, reference))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Application{}, false, nil
 	}
@@ -109,7 +109,7 @@ func loadPartyProfileAt(ctx context.Context, db store.DBTX, partyRef string, rev
 		return party.Profile{}, false, fmt.Errorf("load prior party profile: %w", err)
 	}
 	var profile party.Profile
-	if err := json.Unmarshal(encoded, &profile); err != nil {
+	if err := party.DecodeProfile(db, encoded, &profile); err != nil {
 		return party.Profile{}, false, fmt.Errorf("decode prior party profile: %w", err)
 	}
 	return profile, true, nil
@@ -126,7 +126,7 @@ func listQueue(ctx context.Context, db store.DBTX, office string) ([]Application
 	defer rows.Close()
 	out := make([]Application, 0)
 	for rows.Next() {
-		a, scanErr := scanApplication(rows)
+		a, scanErr := scanApplication(db, rows)
 		if scanErr != nil {
 			return nil, fmt.Errorf("scan review queue application: %w", scanErr)
 		}
@@ -177,7 +177,7 @@ func addContributor(ctx context.Context, db store.DBTX, application, principal s
 }
 
 func insertApplicationVersion(ctx context.Context, db store.DBTX, reference string, revision int, profile party.Profile, at time.Time) error {
-	encoded, err := profile.StoredJSON()
+	encoded, err := profile.DatabaseJSON(db)
 	if err != nil {
 		return fmt.Errorf("encode application profile: %w", err)
 	}
@@ -436,7 +436,7 @@ func insertParty(ctx context.Context, db store.DBTX, p partyRecord) error {
 }
 
 func insertPartyProfile(ctx context.Context, db store.DBTX, partyRef string, revision int, profile party.Profile, at time.Time) error {
-	encoded, err := profile.StoredJSON()
+	encoded, err := profile.DatabaseJSON(db)
 	if err != nil {
 		return fmt.Errorf("encode party profile: %w", err)
 	}
@@ -777,7 +777,7 @@ func loadPartyProfile(ctx context.Context, db store.DBTX, partyRef string, revis
 		return party.Profile{}, false, fmt.Errorf("load party profile: %w", err)
 	}
 	var profile party.Profile
-	if err := json.Unmarshal(encoded, &profile); err != nil {
+	if err := party.DecodeProfile(db, encoded, &profile); err != nil {
 		return party.Profile{}, false, fmt.Errorf("decode party profile: %w", err)
 	}
 	return profile, true, nil

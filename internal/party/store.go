@@ -56,7 +56,7 @@ func compulsoryColumns(c *CompulsoryRegistration) (bool, string, string, any, er
 }
 
 func insertVersion(ctx context.Context, db store.DBTX, reference string, revision int, profile Profile, at time.Time) error {
-	encoded, err := profile.StoredJSON()
+	encoded, err := profile.DatabaseJSON(db)
 	if err != nil {
 		return fmt.Errorf("encode party profile: %w", err)
 	}
@@ -114,7 +114,7 @@ func loadDraft(ctx context.Context, db store.DBTX, reference string, forUpdate b
 	if err != nil {
 		return Draft{}, false, fmt.Errorf("load party application: %w", err)
 	}
-	if err := json.Unmarshal(profileJSON, &d.Profile); err != nil {
+	if err := DecodeProfile(db, profileJSON, &d.Profile); err != nil {
 		return Draft{}, false, fmt.Errorf("decode party profile: %w", err)
 	}
 	if err := json.Unmarshal(selectionsJSON, &d.Selections); err != nil {

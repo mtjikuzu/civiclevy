@@ -604,8 +604,19 @@ func (p *Pack) checkRanges() error {
 }
 
 func (p *Pack) checkContactRange() error {
-	if !p.Contact.RequireEmailOrPhone {
-		return nil
+	switch p.Contact.Required {
+	case ContactEmail, ContactPhone, ContactEither, ContactBoth:
+	default:
+		return invalid("contact.required", "expected email, phone, either or both")
+	}
+	for _, mode := range []*string{&p.Contact.EmailUniqueness, &p.Contact.PhoneUniqueness} {
+		switch *mode {
+		case "":
+			*mode = "advisory"
+		case "off", "advisory", "blocking":
+		default:
+			return invalid("contact", "unknown uniqueness mode")
+		}
 	}
 	if p.Contact.Phone.Prefix == "" {
 		return invalid("contact.phone", "missing prefix")

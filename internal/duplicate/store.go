@@ -310,8 +310,13 @@ func insertCandidate(ctx context.Context, db store.DBTX, c Candidate) (bool, err
 		 SET criterion = excluded.criterion, reason = excluded.reason, score = excluded.score,
 		     candidate_kind = excluded.candidate_kind, match_band = excluded.match_band,
 		     resolution = 'open', reviewer = '', resolution_reason = '', resolved_at = NULL
-		 WHERE excluded.criterion = 'exact_identity'
-		   AND (review_candidate.criterion <> excluded.criterion OR review_candidate.resolution = 'distinct')`,
+		 WHERE (excluded.criterion = 'exact_identity'
+		   AND (review_candidate.criterion <> excluded.criterion OR review_candidate.resolution = 'distinct'))
+		    OR (review_candidate.match_band = 'advisory' AND (
+		        excluded.match_band = 'blocking' OR
+		        (review_candidate.criterion NOT IN ('email_equal', 'phone_equal')
+		         AND excluded.criterion IN ('email_equal', 'phone_equal'))
+		    ))`,
 		c.Application, c.Revision, c.CandidateReference, c.CandidateKind,
 		c.CandidateApplication, c.Criterion, c.Reason, c.Corroboration,
 		c.Score, c.MatchBand, fieldScores, c.Office, c.PackVersion, c.CreatedAt,

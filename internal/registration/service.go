@@ -2043,8 +2043,8 @@ func (s *Service) authorizeTierTwoApproval(ctx context.Context, tx pgx.Tx, actor
 	}
 	tierTwoReview := found && route.Tier == countrypack.ChangeTierMedium &&
 		route.RegistryCheckOutcome != CheckOutcomePassed && route.ClearanceSource == ""
-	if app.State != StateSubmitted && (app.State != StateHeld || !tierTwoReview) {
-		return false, nil, refuse(app.Reference, app.Office, ErrStateConflict)
+	if err := checkReviewState(ctx, tx, app, tierTwoReview); err != nil {
+		return false, nil, err
 	}
 	if !tierTwoReview {
 		return false, nil, nil
@@ -2095,7 +2095,11 @@ func (s *Service) approveCore(ctx context.Context, tx pgx.Tx, actor auth.Princip
 	if err != nil {
 		return result{}, err
 	}
-	holds := holdsFromCandidates(check.Candidates, gate)
+	open, confirmed := candidateCounts(check.Candidates)
+	holds := holdList(open, confirmed, gate)
+	if check.NewCandidates > 0 && slices.ContainsFunc(check.Candidates, duplicate.Candidate.ContactSignal) {
+		holds = addHold(holds, HoldPossibleMatch)
+	}
 	if len(holds) > 0 {
 		return s.holdApproval(ctx, tx, app, holds, actor.ID, now, requestID)
 	}
@@ -2148,7 +2152,7 @@ func (s *Service) validateApprovalPurpose(ctx context.Context, tx pgx.Tx, app Ap
 }
 
 func (s *Service) holdApproval(ctx context.Context, tx pgx.Tx, app Application, holds []string, actor domain.PrincipalID, now time.Time, requestID string) (result, error) {
-	updated, err := updateApplicationState(ctx, tx, applicationStateInput{reference: app.Reference, revision: app.Revision, fromState: StateSubmitted, toState: StateHeld, holds: holds, now: now})
+	updated, err := updateApplicationState(ctx, tx, applicationStateInput{reference: app.Reference, revision: app.Revision, fromState: app.State, toState: StateHeld, holds: holds, now: now})
 	if err != nil {
 		return result{}, err
 	}
@@ -2156,7 +2160,7 @@ func (s *Service) holdApproval(ctx context.Context, tx pgx.Tx, app Application, 
 		return result{}, refuse(app.Reference, app.Office, ErrStateConflict)
 	}
 	reason := strings.Join(holds, ",")
-	if err := s.writeHistory(ctx, tx, historyInput{target: app.Reference, revision: app.Revision, action: ActionHeld, actor: actor, office: app.Office, previous: StateSubmitted, next: StateHeld, changed: []string{fieldState, fieldHolds}, reason: reason, purpose: purposeDecision, channel: channelService, requestID: requestID}); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: app.Reference, revision: app.Revision, action: ActionHeld, actor: actor, office: app.Office, previous: app.State, next: StateHeld, changed: []string{fieldState, fieldHolds}, reason: reason, purpose: purposeDecision, channel: channelService, requestID: requestID}); err != nil {
 		return result{}, err
 	}
 	if err := s.recordDecision(ctx, tx, decisionInput{app: app, action: DecisionHeld, actor: actor, reason: reason, packVersion: app.PackVersion, now: now}); err != nil {
@@ -2343,7 +2347,7 @@ func (s *Service) completeApprovalWithConfirmation(ctx context.Context, tx pgx.T
 	if err := s.applyApprovalAccreditation(ctx, tx, app, taxpayer, now); err != nil {
 		return result{}, err
 	}
-	if err := s.finishApproval(ctx, tx, approvalFinishInput{app: &app, actor: actor, reason: reason, now: now, requestID: requestID, storedState: StateSubmitted, metadata: nil}); err != nil {
+	if err := s.finishApproval(ctx, tx, approvalFinishInput{app: &app, actor: actor, reason: reason, now: now, requestID: requestID, storedState: completion.storedState, metadata: nil}); err != nil {
 		return result{}, err
 	}
 	risk, err := s.persistFinalRisk(ctx, tx, riskPersistInput{app: app, partyRef: app.Party, profileRevision: app.PriorPartyRevision + 1, actor: actor, now: now, requestID: requestID})

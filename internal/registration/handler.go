@@ -138,6 +138,14 @@ var (
 		RequiresPrincipal: true,
 		Description:       "A legal officer whose active office is in scope and matches the referral's office records a written opinion and evidence references.",
 	}
+	sharedContactAccess = httproute.Access{
+		Roles:             []string{accessRoleChecker},
+		Ownership:         accessOfficeOwn,
+		Office:            accessOfficeOwn,
+		RequiresPrincipal: true,
+		Description:       "A checker with an assigned active office in scope; only shared contacts within the checker’s field and office scope are listed.",
+	}
+
 	applicationCheckerQueueAccess = httproute.Access{
 		Roles:             []string{accessRoleChecker},
 		Ownership:         accessOfficeOwn,
@@ -283,6 +291,7 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/registrations/{id}/pass/use", h.handlePassAction(actionPassUsed), httproute.POST(applicationOwnerAccess))
 	mux.Handle("/api/v1/registrations/{id}/pass/revocation", h.handlePassAction(actionPassRequested), httproute.POST(applicationMakerAccess))
 	mux.Handle("/api/v1/registrations/{id}/pass/revocation/approve", h.handlePassAction(actionPassRevoked), httproute.POST(applicationCheckerAccess))
+	mux.Handle("/api/v1/registrations/shared-contacts", h.handleSharedContacts, httproute.GET(sharedContactAccess))
 	mux.Handle("/api/v1/registrations/review-queue", h.handleQueue, httproute.GET(applicationCheckerQueueAccess))
 	mux.Handle("/api/v1/registrations/{id}", h.handleApplication, httproute.GET(applicationOwnerOrStaffAccess))
 	mux.Handle("/api/v1/registrations/{id}/changes", h.handleChanges, httproute.GET(applicationChangesAccess))
@@ -479,6 +488,23 @@ func (h handler) handlePassAction(action string) http.HandlerFunc {
 		}
 		writeJSON(w, app)
 	}
+}
+
+func (h handler) handleSharedContacts(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeMethodNotAllowed(w, r, http.MethodGet)
+		return
+	}
+	principal, ok := principalFrom(w, r)
+	if !ok {
+		return
+	}
+	items, err := h.svc.SharedContacts(r.Context(), principal, api.RequestID(r.Context()))
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, items)
 }
 
 func (h handler) handleQueue(w http.ResponseWriter, r *http.Request) {

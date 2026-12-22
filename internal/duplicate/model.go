@@ -47,6 +47,8 @@ const (
 
 // Review candidate criteria.
 const (
+	CriterionEmail            = "email_equal"
+	CriterionPhone            = "phone_equal"
 	CriterionExactIdentity    = "exact_identity"
 	CriterionNameEqual        = "name_equal"
 	CriterionNameSimilar      = "name_similar"
