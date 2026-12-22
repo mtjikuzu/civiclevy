@@ -51,7 +51,7 @@ func checkAge(kind string, profile Profile, pack *countrypack.Pack, today string
 		age--
 	}
 	if age > pack.MaximumPlausibleAge {
-		issues.warnings.add("/profile/birth_date", "above_plausible_age", "age exceeds the maximum plausible age")
+		issues.warnings.add(pointerBirthDate, "above_plausible_age", "age exceeds the maximum plausible age")
 	}
 	if age < pack.MinimumAge {
 		if profile.Subtype != nil {
@@ -60,7 +60,7 @@ func checkAge(kind string, profile Profile, pack *countrypack.Pack, today string
 				return issues
 			}
 		}
-		issues.invalid.add("/profile/birth_date", "below_minimum_age", "applicant is below the minimum age for submission")
+		issues.invalid.add(pointerBirthDate, "below_minimum_age", "applicant is below the minimum age for submission")
 	}
 	return issues
 }
@@ -123,7 +123,7 @@ func requirements(kind, purpose string, p Profile, pack *countrypack.Pack) (Open
 func defaultFields(kind string) []string {
 	switch kind {
 	case kindIndividual:
-		return []string{"/profile/given_names", "/profile/family_name", "/profile/birth_date"}
+		return []string{"/profile/given_names", "/profile/family_name", pointerBirthDate}
 	case kindOrganisation:
 		return []string{"/profile/registered_name", pointerLegalForm, "/profile/incorporation_country", pointerCompanyNumber, "/profile/incorporation_date"}
 	}
@@ -148,7 +148,7 @@ func profileRequirements(p Profile) map[string]requirement {
 	return map[string]requirement{
 		"/profile/given_names":               {p.GivenNames, "given names are required"},
 		"/profile/family_name":               {p.FamilyName, "family name is required"},
-		"/profile/birth_date":                {p.BirthDate, "birth date is required"},
+		pointerBirthDate:                     {p.BirthDate, "birth date is required"},
 		"/profile/nationality":               {p.Nationality, "nationality is required"},
 		"/profile/registered_name":           {p.RegisteredName, "official registered name is required"},
 		"/profile/trading_name":              {p.TradingName, "trading name is required"},

@@ -14,6 +14,7 @@ import (
 )
 
 const (
+	pointerBirthDate        = "/profile/birth_date"
 	pointerArrivalDate      = "/profile/arrival_date"
 	pointerSelections       = "/selections"
 	pointerResidenceStatus  = "/profile/residence_status"
@@ -198,7 +199,7 @@ func validatePersonalName(name *string, pointer string, out *issueList) {
 func validateIndividual(p *Profile, pack *countrypack.Pack, today string, out *issueList) {
 	validatePersonalName(p.GivenNames, "/profile/given_names", out)
 	validatePersonalName(p.FamilyName, "/profile/family_name", out)
-	validatePastDate(p.BirthDate, "/profile/birth_date", today, out)
+	validatePastDate(p.BirthDate, pointerBirthDate, today, out)
 	if p.ArrivalDate != nil {
 		validatePastDate(p.ArrivalDate, pointerArrivalDate, today, out)
 		if p.Nationality != nil && *p.Nationality == countryHome {
