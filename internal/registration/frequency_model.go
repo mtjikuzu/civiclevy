@@ -3,6 +3,8 @@ package registration
 import (
 	"time"
 
+	"github.com/mtjikuzu/civiclevy/internal/approval"
+	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
@@ -122,4 +124,29 @@ func (last frequencyApproval) issues(requested string, now time.Time, days int32
 		issues.add(frequencyPointer, frequencyReversion, "cannot revert to the previous frequency")
 	}
 	return issues
+}
+
+// Replay the participants recorded by the transition against the submitted guard.
+func (c frequencyChange) evaluateFrequencyVotes(action string) error {
+	final := action == approveCadence || action == rejectCadence
+	if action != recommendCadence && !final {
+		return nil
+	}
+	supervisor, commissioner := string(auth.RoleSupervisor), string(auth.RoleCommissioner)
+	review := approval.Review{
+		Schedule: approval.Schedule{Chain: c.guard.Chain},
+		Roles:    []string{supervisor, commissioner},
+		Maker:    domain.PrincipalID(c.proposer),
+	}
+	votes := []approval.Vote{{Signer: domain.PrincipalID(c.recommender), Role: supervisor}}
+	want := approval.Progress{NextRole: commissioner, Remaining: 1}
+	if final {
+		want = approval.Progress{Complete: true}
+		votes = append(votes, approval.Vote{Signer: domain.PrincipalID(c.decider), Role: commissioner})
+	}
+	progress, err := review.Evaluate(votes)
+	if err != nil || progress != want {
+		return domain.ErrForbidden
+	}
+	return nil
 }

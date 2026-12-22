@@ -8,6 +8,7 @@ const DefaultGuardCostLimit uint64 = 10
 type EvalOption func(*evalConfig)
 
 type evalConfig struct {
+	records            *VATRecords
 	evaluationDay      string
 	evidenceChannel    string
 	backdateAuthorized bool
