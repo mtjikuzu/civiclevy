@@ -58,6 +58,7 @@ const (
 // OfferMandateRequest is the client owner's offer of a scoped mandate to a
 // verified representative agent.
 type OfferMandateRequest struct {
+	StepUpProof    string   `json:"step_up_proof,omitempty"`
 	Representative string   `json:"representative"`
 	Actions        []string `json:"actions"`
 	TaxTypes       []string `json:"tax_types,omitempty"`
@@ -76,6 +77,7 @@ type MandateActionRequest struct {
 // representative taxpayer. State reports the effective state, including expiry
 // derived at read time before the daily run records it.
 type RepresentativeMandate struct {
+	bankSignature           string
 	Reference               string     `json:"reference"`
 	Client                  string     `json:"client"`
 	ClientTIN               string     `json:"client_tin"`

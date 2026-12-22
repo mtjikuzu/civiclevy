@@ -72,16 +72,12 @@ func normalizeWalkInAuthority(input *WalkInRepresentative, pack *countrypack.Pac
 		return WalkInRepresentative{}, []party.FieldIssue(issues)
 	}
 	identity := normalizeProofReferences(input.IdentityEvidenceReferences, pack,
-		walkInIdentityPointer, WalkInIdentityProofThreshold, "representative identity", &issues)
+		walkInIdentityPointer, pack.Mandates.WalkInIdentityProofs, "representative identity", &issues)
 	poa := normalizeProofReferences(input.PowerOfAttorneyReferences, pack,
-		walkInPOAPointer, 1, "power of attorney", &issues)
+		walkInPOAPointer, pack.Mandates.WalkInAttorneyProofs, "power of attorney", &issues)
 	reference := strings.TrimSpace(input.DigitalBankAuthorityReference)
-	if reference != "" && !validEvidenceReference(reference, pack) {
+	if reference != "" && !strings.HasPrefix(reference, "mandate-") && !validEvidenceReference(reference, pack) {
 		issues.add(walkInDigitalPointer, reasonInvalidFormat, evidenceReferenceFormatDetail)
-	}
-	digital := input.DigitalBankAuthority || reference != ""
-	if digital && reference == "" {
-		reference = defaultDigitalAuthorityReference
 	}
 	if len(issues) > 0 {
 		return WalkInRepresentative{}, []party.FieldIssue(issues)
@@ -89,7 +85,6 @@ func normalizeWalkInAuthority(input *WalkInRepresentative, pack *countrypack.Pac
 	return WalkInRepresentative{
 		IdentityEvidenceReferences:    identity,
 		PowerOfAttorneyReferences:     poa,
-		DigitalBankAuthority:          digital,
 		DigitalBankAuthorityReference: reference,
 	}, nil
 }
@@ -106,12 +101,36 @@ func (s *Service) validateWalkInProofs(app Application, req SubmitRequest) (Walk
 	return normalized, true, nil
 }
 
-func (s *Service) enforceWalkInSubmission(app Application, walkIn WalkInRepresentative,
-	walkInRequired bool, plan tierRoutePlan) error {
-	if !walkInRequired || walkIn.DigitalBankAuthority || !plan.bankDetailsChanged {
+func (s *Service) requireBankMandate(ctx context.Context, tx pgx.Tx, app Application) (party.WalkInBank, error) {
+	w, err := party.CapturedBank(ctx, tx, app.Reference)
+	if err != nil {
+		return w, err
+	}
+	authorized, err := w.Authorized(ctx, tx, s.pack, app.Party, s.clock.Now())
+	if err != nil {
+		return w, err
+	}
+	if app.Source != sourceAssisted || !authorized {
+		return w, refuse(app.Reference, app.Office, ErrWalkInBankAuthority)
+	}
+	return w, nil
+}
+
+func (s *Service) enforceWalkInSubmission(ctx context.Context, tx pgx.Tx, app Application, walkIn *WalkInRepresentative, changed bool) error {
+	if !changed {
+		walkIn.DigitalBankAuthorityReference = ""
 		return nil
 	}
-	return refuse(app.Reference, app.Office, ErrWalkInBankAuthority)
+	w, err := s.requireBankMandate(ctx, tx, app)
+	if err != nil {
+		return err
+	}
+	if w.Mandate != walkIn.DigitalBankAuthorityReference {
+		return refuse(app.Reference, app.Office, ErrWalkInBankAuthority)
+	}
+	walkIn.DigitalBankAuthority = true
+	walkIn.agent = w.Representative
+	return nil
 }
 
 func (s *Service) finishAmendmentAuthority(ctx context.Context, tx pgx.Tx, app Application,
@@ -147,6 +166,9 @@ func (s *Service) insertWalkInAuthority(ctx context.Context, tx pgx.Tx, app Appl
 		DigitalBankAuthority:          walkIn.DigitalBankAuthority,
 		DigitalBankAuthorityReference: walkIn.DigitalBankAuthorityReference,
 		CreatedAt:                     now,
+	}
+	if walkIn.agent != "" {
+		record.Representative = walkIn.agent
 	}
 	_, err := tx.Exec(ctx,
 		`INSERT INTO walk_in_authority
@@ -200,12 +222,19 @@ func (s *Service) enforceWalkInApproval(ctx context.Context, tx pgx.Tx, app Appl
 		}
 		return nil
 	}
-	if len(record.IdentityEvidenceReferences) < WalkInIdentityProofThreshold ||
-		len(record.PowerOfAttorneyReferences) == 0 {
+	if len(record.IdentityEvidenceReferences) < s.pack.Mandates.WalkInIdentityProofs ||
+		len(record.PowerOfAttorneyReferences) < s.pack.Mandates.WalkInAttorneyProofs {
 		return refuse(app.Reference, app.Office,
 			domain.NewError(domain.CodeConflict, "walk-in representative authority is incomplete"))
 	}
-	if route.BankDetailsChanged && !record.DigitalBankAuthority {
+	if !route.BankDetailsChanged {
+		return nil
+	}
+	w, err := s.requireBankMandate(ctx, tx, app)
+	if err != nil {
+		return err
+	}
+	if w.Representative != record.Representative || w.Mandate != record.DigitalBankAuthorityReference {
 		return refuse(app.Reference, app.Office, ErrWalkInBankAuthority)
 	}
 	return nil
@@ -225,21 +254,9 @@ func (s *Service) precheckAmendmentAuthority(ctx context.Context, tx pgx.Tx, app
 	if app.Source != sourceAssisted {
 		return nil
 	}
-	record, found, err := loadWalkInAuthority(ctx, tx, app.Reference, app.Revision)
+	route, _, err := loadTierRoute(ctx, tx, app.Reference, app.Revision)
 	if err != nil {
 		return err
 	}
-	if !found || len(record.IdentityEvidenceReferences) < WalkInIdentityProofThreshold ||
-		len(record.PowerOfAttorneyReferences) == 0 {
-		return refuse(app.Reference, app.Office,
-			domain.NewError(domain.CodeConflict, "walk-in representative authority is missing"))
-	}
-	route, routeFound, err := loadTierRoute(ctx, tx, app.Reference, app.Revision)
-	if err != nil {
-		return err
-	}
-	if routeFound && route.BankDetailsChanged && !record.DigitalBankAuthority {
-		return refuse(app.Reference, app.Office, ErrWalkInBankAuthority)
-	}
-	return nil
+	return s.enforceWalkInApproval(ctx, tx, app, route)
 }

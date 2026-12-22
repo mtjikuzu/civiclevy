@@ -56,13 +56,13 @@ func insertMandate(ctx context.Context, db store.DBTX, m RepresentativeMandate) 
 		 (reference, client, representative, representative_agent, kind, licence_reference,
 		  actions, tax_types, valid_from, valid_until, state, granted_by, granted_at,
 		  accepted_by, accepted_at, ended_by, ended_at, end_reason,
-		  pack_version, revision, created_at, updated_at)
+		  pack_version, revision, created_at, updated_at, bank_signature_reference)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,
-		         $14, $15, $16, $17, $18, $19, $20, $21, $21)`,
+		         $14, $15, $16, $17, $18, $19, $20, $21, $21, $22)`,
 		m.Reference, m.Client, m.Representative, m.RepresentativeAgent, m.Kind, m.LicenceReference,
 		m.Actions, m.TaxTypes, validFrom, validUntil, m.State, m.GrantedBy, m.GrantedAt,
 		m.AcceptedBy, m.AcceptedAt, m.EndedBy, m.EndedAt, m.EndReason,
-		m.PackVersion, m.Revision, m.CreatedAt,
+		m.PackVersion, m.Revision, m.CreatedAt, m.bankSignature,
 	)
 	if err != nil {
 		return fmt.Errorf("insert representative mandate: %w", err)

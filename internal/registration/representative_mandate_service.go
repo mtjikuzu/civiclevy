@@ -12,6 +12,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/party"
 )
 
 // OfferMandate lets the client's owner offer a dated, action- and tax-type-scoped
@@ -61,7 +62,7 @@ func (s *Service) offerMandateCore(ctx context.Context, tx pgx.Tx, actor auth.Pr
 	if err != nil {
 		return RepresentativeMandate{}, err
 	}
-	m, err := s.newMandate(ctx, tx, mandateOfferInput{clientParty: clientParty, clientRef: client.Reference, actor: actor, agent: agent, actions: actions, taxTypes: taxTypes, dates: dates, now: now})
+	m, err := s.newMandate(ctx, tx, mandateOfferInput{stepUpProof: req.StepUpProof, clientParty: clientParty, clientRef: client.Reference, actor: actor, agent: agent, actions: actions, taxTypes: taxTypes, dates: dates, now: now})
 	if err != nil {
 		return RepresentativeMandate{}, err
 	}
@@ -253,6 +254,7 @@ func (s *Service) validateMandateDates(from, until string, issues *issueList) [2
 }
 
 type mandateOfferInput struct {
+	stepUpProof string
 	clientParty partyRecord
 	clientRef   string
 	actor       auth.Principal
@@ -311,6 +313,13 @@ func (s *Service) newMandate(ctx context.Context, tx pgx.Tx, in mandateOfferInpu
 		Actions: in.actions, TaxTypes: in.taxTypes, ValidFrom: in.dates[0], ValidUntil: in.dates[1],
 		State: MandateStateOffered, GrantedBy: string(actor.ID), GrantedAt: in.now,
 		PackVersion: s.pack.Edition, Revision: 1, CreatedAt: in.now,
+	}
+	if slices.Contains(m.Actions, party.WalkInBankAction) {
+		signature, err := s.stepUp.VerifyStepUp(ctx, actor.ID, strings.TrimSpace(in.stepUpProof))
+		if err != nil || strings.TrimSpace(signature) == "" {
+			return RepresentativeMandate{}, refuse(clientParty.Reference, clientParty.Office, domain.ErrForbidden)
+		}
+		m.bankSignature = strings.TrimSpace(signature)
 	}
 	if err := insertMandate(ctx, tx, m); err != nil {
 		if isUniqueViolation(err) {
