@@ -23,6 +23,11 @@ func acceptNewCompany(t *testing.T, s *testServer, number, name, incorporationDa
 			fields["incorporation_date"] == incorporationDate
 	}
 	s.svc.simulations[company] = simulation
+	ownership := s.svc.simulations[ownershipProvider]
+	ownership.match = func(fields map[string]string) bool {
+		return fields[fieldCompanyNumber] == number && fields[fieldIncorporationCountry] == "HOME" && matchesExampleOfficers(fields[fieldOwnershipDigest])
+	}
+	s.svc.simulations[ownershipProvider] = ownership
 }
 
 func hasRiskReason(reasons []string, want string) bool {
