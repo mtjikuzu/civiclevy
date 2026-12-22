@@ -9,18 +9,32 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/audit"
+	"github.com/mtjikuzu/civiclevy/internal/jobs"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 )
 
-// RunDaily is the entry point used by the daily scheduler. It escalates every
+// RunDaily performs an immediate pass. It escalates every
 // due, unacknowledged, not-yet-escalated notice using the service clock.
 func (s *Service) RunDaily(ctx context.Context, requestID string) (EscalationResult, error) {
 	return s.EscalateDue(ctx, s.clock.Now().UTC(), requestID)
 }
 
-// RunScheduledDaily is an alias for RunDaily used by scheduler adapters.
+// RunScheduledDaily groups startup and timer triggers by the latest UTC
+// schedule boundary, even if an earlier daily job delayed the trigger.
 func (s *Service) RunScheduledDaily(ctx context.Context, requestID string) (EscalationResult, error) {
-	return s.RunDaily(ctx, requestID)
+	if s.pack == nil {
+		return EscalationResult{}, fmt.Errorf("missing escalation schedule")
+	}
+	at, err := time.Parse("15:04", s.pack.Scheduling.DailyRunAt)
+	if err != nil {
+		return EscalationResult{}, err
+	}
+	now := s.clock.Now().UTC()
+	window := time.Date(now.Year(), now.Month(), now.Day(), at.Hour(), at.Minute(), 0, 0, time.UTC)
+	if now.Before(window) {
+		window = window.AddDate(0, 0, -1)
+	}
+	return s.runEscalation(ctx, window, now, requestID)
 }
 
 // EscalateDue escalates every notice whose deadline is at or before now and
@@ -28,38 +42,50 @@ func (s *Service) RunScheduledDaily(ctx context.Context, requestID string) (Esca
 // the same or a later instant is safe: only one escalation event per notice is
 // ever emitted.
 func (s *Service) EscalateDue(ctx context.Context, now time.Time, requestID string) (EscalationResult, error) {
+	return s.runEscalation(ctx, now.UTC(), now.UTC(), requestID)
+}
+
+func escalationKey(window time.Time) jobs.Key {
+	return jobs.Key{Job: "task_notice_escalation", Scope: "registry", Window: window}
+}
+
+func (s *Service) runEscalation(ctx context.Context, window, cutoff time.Time, requestID string) (EscalationResult, error) {
+	var result EscalationResult
 	if s.store == nil {
-		return EscalationResult{}, fmt.Errorf("escalate task notices: store unavailable")
+		return result, fmt.Errorf("escalate task notices: store unavailable")
 	}
-	instant := now.UTC()
-	result := EscalationResult{}
-	for {
-		progressed, err := s.escalateBatch(ctx, instant, requestID, &result)
-		if err != nil {
-			return result, err
-		}
-		if progressed == 0 {
-			break
-		}
+	lease, err := jobs.Claim(ctx, s.store, s.clock, escalationKey(window), cutoff)
+	if err != nil || lease == nil {
+		return result, err
 	}
-	s.logEscalationRun(ctx, requestID, result)
-	return result, nil
+	err = lease.Run(ctx, func(ctx context.Context) error {
+		for {
+			progressed, err := s.escalateBatch(ctx, lease, requestID, &result)
+			if err != nil || progressed == 0 {
+				return err
+			}
+		}
+	})
+	if err == nil {
+		s.logEscalationRun(ctx, requestID, result)
+	}
+	return result, err
 }
 
 // escalateBatch escalates one batch of due notices, accumulating counts into
 // result, and returns how many notices escalated in the batch.
-func (s *Service) escalateBatch(ctx context.Context, instant time.Time, requestID string, result *EscalationResult) (int, error) {
+func (s *Service) escalateBatch(ctx context.Context, lease *jobs.Lease, requestID string, result *EscalationResult) (int, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
-	due, err := DueForEscalation(ctx, s.store, instant, escalationBatchSize)
+	due, err := DueForEscalation(ctx, s.store, lease.Cutoff(), escalationBatchSize)
 	if err != nil {
 		return 0, err
 	}
 	result.Due += len(due)
 	progressed := 0
 	for i := range due {
-		escalated, err := s.escalateNotice(ctx, due[i].ID, instant, requestID)
+		escalated, err := s.escalateNotice(ctx, due[i].ID, lease, requestID)
 		if err != nil {
 			return progressed, err
 		}
@@ -81,7 +107,8 @@ func (s *Service) logEscalationRun(ctx context.Context, requestID string, result
 		slog.Int("skipped", result.Skipped))
 }
 
-func (s *Service) escalateNotice(ctx context.Context, noticeID int64, now time.Time, requestID string) (bool, error) {
+func (s *Service) escalateNotice(ctx context.Context, noticeID int64, lease *jobs.Lease, requestID string) (bool, error) {
+	now := lease.Cutoff()
 	var notice TaskNotice
 	escalated := false
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
@@ -110,7 +137,10 @@ func (s *Service) escalateNotice(ctx context.Context, noticeID int64, now time.T
 			return err
 		}
 		escalated = true
-		return audit.WriteState(audit.WithOrigin(ctx, "clearance_scheduler"), tx, audit.StateChange{Target: fmt.Sprint(noticeID), Kind: "task_notice", Action: "task_escalated", Before: notice.EscalationState, After: "escalated", Reason: "acknowledgement_overdue", Correlation: requestID, At: now})
+		if err := audit.WriteState(audit.WithOrigin(ctx, "clearance_scheduler"), tx, audit.StateChange{Target: fmt.Sprint(noticeID), Kind: "task_notice", Action: "task_escalated", Before: notice.EscalationState, After: "escalated", Reason: "acknowledgement_overdue", Correlation: requestID, At: now}); err != nil {
+			return err
+		}
+		return lease.Advance(ctx, tx)
 	})
 	if err != nil {
 		return false, fmt.Errorf("escalate task notice %d: %w", noticeID, err)
