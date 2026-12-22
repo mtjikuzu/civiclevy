@@ -442,7 +442,7 @@ func refusalReason(err error) string {
 	if errors.As(err, &validation) {
 		if len(validation.Issues) > 0 {
 			switch reason := validation.Issues[0].Reason; reason {
-			case domesticSelection, tradeIntentRequired, knownFullParty:
+			case domesticSelection, tradeIntentRequired, knownFullParty, sameFrequency, frequencyInterval, frequencyReversion, frequencyTurnover:
 				return reason
 			}
 		}
