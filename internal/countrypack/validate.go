@@ -837,6 +837,9 @@ func (p *Pack) checkChecksRange() error {
 }
 
 func (p *Pack) checkRiskRange() error {
+	if err := p.checkRiskScoring(); err != nil {
+		return err
+	}
 	if p.Risk.NewImporterWindowDays <= 0 || p.Risk.ShellAgeDays <= 0 {
 		return invalid("risk", reasonImpossibleRange)
 	}
@@ -1126,8 +1129,11 @@ func (p *Pack) checkProfileChangeTiers() error {
 		}
 		seen[entry.path] = true
 	}
-	if p.ChangeTierForField("/profile/ownership") != ChangeTierHigh || p.ChangeTierForField("/profile/directors") != ChangeTierMedium {
-		return invalid("profileChangeTiers", "invalid ownership or director tier")
+	if p.ChangeTierForField("/profile/ownership") != ChangeTierHigh ||
+		p.ChangeTierForField("/profile/tax_types") != ChangeTierHigh ||
+		p.ChangeTierForField("/profile/branches") != ChangeTierMedium ||
+		p.ChangeTierForField("/profile/directors") != ChangeTierMedium {
+		return invalid("profileChangeTiers", "invalid branch, director, ownership or tax type tier")
 	}
 	return nil
 }

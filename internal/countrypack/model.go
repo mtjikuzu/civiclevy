@@ -360,9 +360,10 @@ type Checks struct {
 
 // Risk holds the risk-rule windows and thresholds.
 type Risk struct {
-	NewImporterWindowDays int    `json:"newImporterWindowDays"`
-	RefundFlagThreshold   string `json:"refundFlagThreshold"`
-	ShellAgeDays          int    `json:"shellAgeDays"`
+	Scoring               RiskScoring `json:"scoring"`
+	NewImporterWindowDays int         `json:"newImporterWindowDays"`
+	RefundFlagThreshold   string      `json:"refundFlagThreshold"`
+	ShellAgeDays          int         `json:"shellAgeDays"`
 }
 
 // CredentialPolicy configures W3C Verifiable Credential 2.0 issuance and the

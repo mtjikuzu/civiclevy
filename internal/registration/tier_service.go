@@ -92,6 +92,9 @@ func (s *Service) amendmentPaths(ctx context.Context, tx pgx.Tx, base party.Prof
 		}
 		paths = append(paths, path)
 	}
+	if len(app.Selections) > 0 {
+		paths = append(paths, "/profile/tax_types")
+	}
 	return paths, nil
 }
 

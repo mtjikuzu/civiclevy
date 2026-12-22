@@ -22,7 +22,7 @@ func (s *Service) evaluateRisk(kind string, profile party.Profile, firstImportIn
 
 func (s *Service) previewRisk(ctx context.Context, app Application, now time.Time) (*RiskAssessment, error) {
 	today := now.UTC().Format(time.DateOnly)
-	first, err := s.previewFirstImportIntentOn(ctx, app, today)
+	first, err := previewFirstImportIntentOn(ctx, s.store, app, today)
 	if err != nil {
 		return nil, err
 	}
@@ -48,9 +48,9 @@ func (s *Service) previewRisk(ctx context.Context, app Application, now time.Tim
 	}, nil
 }
 
-func (s *Service) previewFirstImportIntentOn(ctx context.Context, app Application, today string) (string, error) {
+func previewFirstImportIntentOn(ctx context.Context, db store.DBTX, app Application, today string) (string, error) {
 	if app.Party != "" {
-		existing, err := loadFirstImportIntentOn(ctx, s.store, app.Party)
+		existing, err := loadFirstImportIntentOn(ctx, db, app.Party)
 		if err != nil {
 			return "", err
 		}
@@ -82,6 +82,9 @@ func (s *Service) persistFinalRisk(ctx context.Context, tx pgx.Tx, in riskPersis
 		return nil, err
 	}
 	decision := s.evaluateRisk(app.Kind, app.Profile, first, today)
+	if err := s.recordEntryScore(ctx, tx, app, now, "approval"); err != nil {
+		return nil, err
+	}
 	assessment := RiskAssessment{
 		Subject:             partyRef,
 		Revision:            profileRevision,

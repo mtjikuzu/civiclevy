@@ -433,6 +433,7 @@
       "/profile/declared_net_assets",
       "/profile/informal_activity",
       "/profile/legal_form",
+      "/profile/branches",
       "/profile/directors"
     ],
     "tier3": [
@@ -446,8 +447,8 @@
       "/profile/registered_name",
       "/profile/financial_year_end",
       "/profile/trading_names",
-      "/profile/branches",
       "/profile/relationships",
+      "/profile/tax_types",
       "/profile/ownership"
     ]
   },
@@ -634,6 +635,16 @@
   "risk": {
     "newImporterWindowDays": 90,
     "refundFlagThreshold": "50000.00",
+    "scoring": {
+      "medium": 30, "high": 70, "repeatDebtors": 2, "youngUnder": 21,
+      "entryDays": 90, "refundSectors": ["4690"],
+      "weights": {
+        "shared_bank_reference": 30, "shared_physical_address": 10,
+        "repeat_debtor_director": 40, "disqualified_director": 70,
+        "young_owner": 30, "high_risk_owner": 40, "rapid_vat_entry": 30,
+        "new_importer_expected_refund": 30, "possible_shell_company": 30
+      }
+    },
     "shellAgeDays": 30
   },
   "delivery": {

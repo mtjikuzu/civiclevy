@@ -16,6 +16,7 @@ import (
 )
 
 const ownershipPath = "/profile/ownership"
+const directorRole = "director"
 
 func (s *Service) applicationPeople(p party.Profile) ([]OwnershipParty, error) {
 	if len(p.OwnershipCipher) == 0 {
@@ -148,7 +149,7 @@ func (s *Service) ownershipChangePath(ctx context.Context, tx pgx.Tx, app Applic
 }
 
 func plainDirector(p OwnershipParty) bool {
-	return p.Role == "director" && !p.EffectiveControl && p.OwnershipPercent == "" && p.ProfitPercent == "" && p.VotingPercent == ""
+	return p.Role == directorRole && !p.EffectiveControl && p.OwnershipPercent == "" && p.ProfitPercent == "" && p.VotingPercent == ""
 }
 
 func (s *Service) publishOwnership(ctx context.Context, tx pgx.Tx, app Application, previous party.Profile, c completionContext) error {
