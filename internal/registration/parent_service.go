@@ -107,7 +107,7 @@ const taxpayerStatusRequestSelect = `SELECT reference, taxpayer, target_revision
 	       COALESCE(to_char(event_date, 'YYYY-MM-DD'), ''), maker, decision_state,
 	       decided_by, decided_at, decision_reason,
 	       COALESCE(to_char(effective_date, 'YYYY-MM-DD'), ''), created_at, updated_at,
-	       verification_state, missing_proofs, terminal_outcome
+	       verification_state, missing_proofs, terminal_outcome, review_state, review_revision, review_reason
 	FROM taxpayer_status_request`
 
 func scanTaxpayerStatusRequest(scanner rowScanner) (TaxpayerStatusRequest, error) {
@@ -117,9 +117,12 @@ func scanTaxpayerStatusRequest(scanner rowScanner) (TaxpayerStatusRequest, error
 		&r.ProposedState, &r.Reason, &r.SupportingReference, &r.EventDate,
 		&r.Maker, &r.DecisionState, &r.DecidedBy, &r.DecidedAt,
 		&r.DecisionReason, &r.EffectiveDate, &r.CreatedAt, &r.UpdatedAt,
-		&r.VerificationState, &r.MissingProofs, &r.TerminalOutcome,
+		&r.VerificationState, &r.MissingProofs, &r.TerminalOutcome, &r.ReviewState, &r.ReviewRevision, &r.ReviewReason,
 	); err != nil {
 		return TaxpayerStatusRequest{}, err
+	}
+	if !isTerminalTaxpayerStatus(r.ProposedState) && r.VerificationState == "" {
+		r.ClosureReview = ClosureReview{}
 	}
 	r.MissingProofs = normalizeVerificationSlice(r.MissingProofs)
 	return r, nil
@@ -401,7 +404,7 @@ func (s *Service) proposeTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, in t
 		Maker: string(in.actor.ID), DecisionState: TypeStatusRequestPending,
 		CreatedAt: in.now, UpdatedAt: in.now,
 	}
-	verification, planErr := s.planProposedVerification(ctx, data, &statusReq, in.req.Verification,
+	verification, planErr := s.planProposedVerification(ctx, tx, data, &statusReq, in.req.Verification,
 		in.actor.ID, in.now, in.today)
 	if planErr != nil {
 		return TaxpayerStatusRequest{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, planErr)
@@ -463,12 +466,13 @@ func (s *Service) reserveParentClosure(ctx context.Context, tx pgx.Tx, data pare
 	return nil
 }
 
-func (s *Service) planProposedVerification(ctx context.Context, data parentActionContext,
+func (s *Service) planProposedVerification(ctx context.Context, tx pgx.Tx, data parentActionContext,
 	statusReq *TaxpayerStatusRequest, req *DeregistrationVerificationRequest, actor domain.PrincipalID,
 	now time.Time, today string) (*groundVerificationPlan, error) {
 	if !isTerminalTaxpayerStatus(statusReq.ProposedState) {
 		return nil, nil
 	}
+	statusReq.ClosureReview = newClosureReview()
 	verificationReq := DeregistrationVerificationRequest{}
 	if req != nil {
 		verificationReq = *req
@@ -476,7 +480,7 @@ func (s *Service) planProposedVerification(ctx context.Context, data parentActio
 	eval := groundContext{
 		Data: data, StatusReq: *statusReq, Actor: actor, Now: now, Today: today,
 	}
-	planned, err := s.planGroundVerification(ctx, eval, verificationReq, nil)
+	planned, err := s.planGroundVerification(ctx, tx, eval, verificationReq, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -953,6 +957,9 @@ func (s *Service) decideTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, in ta
 		if handled {
 			return view, replayErr
 		}
+	}
+	if dec.statusReq.paused() {
+		return TaxpayerStatusView{}, refuse(dec.statusReq.Reference, dec.data.partyInfo.Office, ErrStateConflict)
 	}
 	reason, err := parseParentStatusDecision(req, dec.revision, dec.data)
 	if err != nil {

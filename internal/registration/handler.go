@@ -369,6 +369,9 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/taxpayers/{tin}/status-requests", h.handleTaxpayerStatusRequests, httproute.GET(partyOwnerOrStaffAccess), httproute.POST(partyMakerAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/status-requests/{request}/approve", h.handleTaxpayerStatusApprove, httproute.POST(partyCheckerAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/status-requests/{request}/reject", h.handleTaxpayerStatusReject, httproute.POST(partyCheckerAccess))
+	mux.Handle("/api/v1/taxpayers/{tin}/status-requests/{request}/send-back", h.handleClosureReview(sendBackClosure), httproute.POST(partyCheckerAccess))
+	mux.Handle("/api/v1/taxpayers/{tin}/status-requests/{request}/hold", h.handleClosureReview(holdClosure), httproute.POST(partyMakerAccess))
+	mux.Handle("/api/v1/taxpayers/{tin}/status-requests/{request}/resubmit", h.handleClosureReview(resubmitClosure), httproute.POST(partyMakerAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/status-requests/{request}/verification", h.handleDeregistrationVerification, httproute.GET(partyOwnerOrStaffAccess), httproute.POST(partyMakerAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/document-replacements", h.handleDocumentReplacements, httproute.GET(partyOwnerOrStaffAccess), httproute.POST(partyMakerAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/document-replacements/{request}/approve", h.handleDocumentReplacementApprove, httproute.POST(partyCheckerAccess))
@@ -402,6 +405,9 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/type-status-requests/{request}/reject", h.handleTypeStatusReject, httproute.POST(partyCheckerAccess))
 	mux.Handle("/api/v1/type-status-requests/{request}/withdraw", h.handleTypeStatusWithdraw, httproute.POST(partyOwnerOrMakerAccess))
 	mux.Handle("/api/v1/type-status-requests/{request}/cancel", h.handleTypeStatusWithdraw, httproute.POST(partyOwnerOrMakerAccess))
+	mux.Handle("/api/v1/taxpayers/{tin}/tax-types/{reference}/status-requests/{request}/send-back", h.handleClosureReview(sendBackClosure), httproute.POST(partyCheckerAccess))
+	mux.Handle("/api/v1/taxpayers/{tin}/tax-types/{reference}/status-requests/{request}/hold", h.handleClosureReview(holdClosure), httproute.POST(partyMakerAccess))
+	mux.Handle("/api/v1/taxpayers/{tin}/tax-types/{reference}/status-requests/{request}/resubmit", h.handleClosureReview(resubmitClosure), httproute.POST(partyMakerAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/tax-types/{reference}/status-requests/{request}/verification", h.handleDeregistrationVerification, httproute.GET(partyOwnerOrStaffAccess), httproute.POST(partyMakerAccess))
 	mux.Handle("/api/v1/suspension-cases/{reference}", h.handleSuspensionCaseCheck, httproute.GET(suspensionCaseCheckAccess))
 	for _, gate := range []struct {
@@ -1719,4 +1725,20 @@ func (h handler) handleCertificate(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/pdf")
 	w.Header().Set("Content-Disposition", `attachment; filename="registration-certificate.pdf"`)
 	_, _ = w.Write(pdf)
+}
+
+func (h handler) handleClosureReview(action string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		actor, req, ok := decodeAction[ReasonRequest](w, r)
+		if !ok {
+			return
+		}
+		out, err := h.svc.reviewClosure(r.Context(), closureReviewCommand{actor: actor, requestID: api.RequestID(r.Context()),
+			tin: r.PathValue("tin"), registration: r.PathValue("reference"), reference: r.PathValue("request"), action: action, request: req})
+		if err != nil {
+			writeError(w, r, err)
+			return
+		}
+		writeJSON(w, out)
+	}
 }
