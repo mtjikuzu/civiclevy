@@ -131,7 +131,7 @@ func updateTypeClosureCaseDecision(ctx context.Context, db store.DBTX, reference
 
 func (s *Service) planTypeClosureVerification(ctx context.Context, tx pgx.Tx, data typeActionContext,
 	backing *TaxpayerStatusRequest, req *DeregistrationVerificationRequest,
-	actor domain.PrincipalID, now time.Time, today string) (*groundVerificationPlan, error) {
+	actor domain.PrincipalID, now time.Time) (*groundVerificationPlan, error) {
 	verificationReq := DeregistrationVerificationRequest{}
 	if req != nil {
 		verificationReq = *req
@@ -145,7 +145,7 @@ func (s *Service) planTypeClosureVerification(ctx context.Context, tx pgx.Tx, da
 		StatusReq:   *backing,
 		Actor:       actor,
 		Now:         now,
-		Today:       today,
+		Today:       now.UTC().Format(isoDateLayout),
 		TypeClosure: true,
 	}
 	planned, err := s.planGroundVerification(ctx, tx, eval, verificationReq, nil)
@@ -161,9 +161,9 @@ func (s *Service) planTypeClosureVerification(ctx context.Context, tx pgx.Tx, da
 
 func (s *Service) prepareTypeClosureProposal(ctx context.Context, tx pgx.Tx, data typeActionContext,
 	req *DeregistrationVerificationRequest, statusReq *TypeStatusRequest,
-	actor domain.PrincipalID, now time.Time, today string) (TaxpayerStatusRequest, *groundVerificationPlan, error) {
+	actor domain.PrincipalID, now time.Time) (TaxpayerStatusRequest, *groundVerificationPlan, error) {
 	closing := typeClosureBackingCase(data, *statusReq, now)
-	plan, err := s.planTypeClosureVerification(ctx, tx, data, &closing, req, actor, now, today)
+	plan, err := s.planTypeClosureVerification(ctx, tx, data, &closing, req, actor, now)
 	if err != nil {
 		return TaxpayerStatusRequest{}, nil, err
 	}
@@ -337,7 +337,7 @@ func (s *Service) approveTypeClosure(ctx context.Context, tx pgx.Tx, in typeClos
 	if _, found, err := loadGroundVerificationByCase(ctx, tx, statusReq.Reference); err != nil {
 		return TypeRegistration{}, err
 	} else if !found {
-		plan, planErr := s.planTypeClosureVerification(ctx, tx, data, &backing, nil, actor.ID, now, today)
+		plan, planErr := s.planTypeClosureVerification(ctx, tx, data, &backing, nil, actor.ID, now)
 		if planErr != nil {
 			return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, planErr)
 		}

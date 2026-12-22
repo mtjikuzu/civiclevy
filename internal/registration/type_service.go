@@ -1127,7 +1127,7 @@ func (s *Service) proposeTypeStatusCore(ctx context.Context, tx pgx.Tx, in typeS
 	if proposed == TypeStatusProposalClose {
 		var planErr error
 		closingCase, closingPlan, planErr = s.prepareTypeClosureProposal(ctx, tx, data,
-			req.Verification, &statusReq, actor.ID, now, today)
+			req.Verification, &statusReq, actor.ID, now)
 		if planErr != nil {
 			return TypeStatusRequest{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, planErr)
 		}
