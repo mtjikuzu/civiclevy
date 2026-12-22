@@ -3,6 +3,7 @@ package party
 import (
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 )
@@ -10,13 +11,58 @@ import (
 // CheckCompleteness validates the stored snapshot and lists every required
 // field that is still missing. It never issues an identity.
 func CheckCompleteness(kind, purpose string, profile Profile, pack *countrypack.Pack, today string) ([]FieldIssue, []FieldIssue) {
+	missing, invalid, _ := checkCompleteness(kind, purpose, profile, pack, today)
+	return missing, invalid
+}
+
+func checkCompleteness(kind, purpose string, profile Profile, pack *countrypack.Pack, today string) ([]FieldIssue, []FieldIssue, []FieldIssue) {
 	invalid := issueList{}
 	normalized := profile
 	validationPurpose := ValidationPurpose(purpose)
 	validateProfile(kind, validationPurpose, &normalized, pack, today, &invalid)
 
 	_, missing := requirements(kind, purpose, normalized, pack)
-	return issueSlice(missing), issueSlice(invalid)
+	age := checkAge(kind, normalized, pack, today)
+	invalid = append(invalid, age.invalid...)
+	return issueSlice(missing), issueSlice(invalid), age.warnings
+}
+
+type ageIssues struct {
+	invalid, warnings issueList
+}
+
+// Age is measured in completed calendar years. Invalid and future dates
+// already have their own field errors from profile validation.
+func checkAge(kind string, profile Profile, pack *countrypack.Pack, today string) ageIssues {
+	var issues ageIssues
+	if kind != kindIndividual || profile.BirthDate == nil {
+		return issues
+	}
+	birth, err := time.Parse(time.DateOnly, *profile.BirthDate)
+	if err != nil {
+		return issues
+	}
+	asOf, err := time.Parse(time.DateOnly, today)
+	if err != nil || birth.After(asOf) {
+		return issues
+	}
+	age := asOf.Year() - birth.Year()
+	if birth.AddDate(age, 0, 0).After(asOf) {
+		age--
+	}
+	if age > pack.MaximumPlausibleAge {
+		issues.warnings.add(pointerBirthDate, "above_plausible_age", "age exceeds the maximum plausible age")
+	}
+	if age < pack.MinimumAge {
+		if profile.Subtype != nil {
+			sub, found := pack.FindSubtype(*profile.Subtype)
+			if found && sub.Kind == kind && sub.AllowsMinors {
+				return issues
+			}
+		}
+		issues.invalid.add(pointerBirthDate, "below_minimum_age", "applicant is below the minimum age for submission")
+	}
+	return issues
 }
 
 // OpeningSchema describes the current profile, including fields already supplied.
@@ -77,7 +123,7 @@ func requirements(kind, purpose string, p Profile, pack *countrypack.Pack) (Open
 func defaultFields(kind string) []string {
 	switch kind {
 	case kindIndividual:
-		return []string{"/profile/given_names", "/profile/family_name", "/profile/birth_date"}
+		return []string{"/profile/given_names", "/profile/family_name", pointerBirthDate}
 	case kindOrganisation:
 		return []string{"/profile/registered_name", pointerLegalForm, "/profile/incorporation_country", pointerCompanyNumber, "/profile/incorporation_date"}
 	}
@@ -102,7 +148,7 @@ func profileRequirements(p Profile) map[string]requirement {
 	return map[string]requirement{
 		"/profile/given_names":               {p.GivenNames, "given names are required"},
 		"/profile/family_name":               {p.FamilyName, "family name is required"},
-		"/profile/birth_date":                {p.BirthDate, "birth date is required"},
+		pointerBirthDate:                     {p.BirthDate, "birth date is required"},
 		"/profile/nationality":               {p.Nationality, "nationality is required"},
 		"/profile/registered_name":           {p.RegisteredName, "official registered name is required"},
 		"/profile/trading_name":              {p.TradingName, "trading name is required"},

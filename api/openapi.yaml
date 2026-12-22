@@ -7550,6 +7550,10 @@ components:
       type: object
       required: [reference, kind, purpose, state, revision, source, maker, office, pack_version, profile, schema, selections, created_at, updated_at]
       properties:
+        warnings:
+          description: Non-blocking field warnings, including an age above the pack's maximum plausible age.
+          type: array
+          items: { $ref: '#/components/schemas/FieldIssue' }
         schema: { $ref: '#/components/schemas/OpeningSchema' }
         reference: { type: string }
         kind: { type: string, enum: [individual, organisation] }
@@ -7619,6 +7623,10 @@ components:
       type: object
       required: [reference, revision, complete, missing, invalid, identity_issued]
       properties:
+        warnings:
+          description: Non-blocking field warnings, including an age above the pack's maximum plausible age.
+          type: array
+          items: { $ref: '#/components/schemas/FieldIssue' }
         reference: { type: string }
         revision: { type: integer }
         complete: { type: boolean }
