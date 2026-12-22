@@ -133,6 +133,9 @@ func (s *Service) applyAccreditationChange(ctx context.Context, tx pgx.Tx, a acc
 		return err
 	}
 	if change.State != accreditationStateActive {
+		if err := revokeRefund(ctx, tx, a.Reference, change.EffectiveDate, now); err != nil {
+			return err
+		}
 		return restoreFilingSignalsForExemption(ctx, tx, a.party, a.Reference, now)
 	}
 	policy, ok := s.pack.FindAccreditation(a.Subtype)

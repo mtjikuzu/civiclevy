@@ -353,6 +353,8 @@ type Risk struct {
 type CredentialPolicy struct {
 	Validity                 map[string]CredentialValidity `json:"validity,omitempty"`
 	IdentityReminderDays     []int                         `json:"identityReminderDays,omitempty"`
+	RefundTypes              []string                      `json:"refundTypes"`
+	RefundSerialPrefix       string                        `json:"refundSerialPrefix"`
 	NoticeTypes              []string                      `json:"noticeTypes"`
 	NoticeSerialPrefix       string                        `json:"noticeSerialPrefix"`
 	StatusListURL            string                        `json:"statusListURL"`

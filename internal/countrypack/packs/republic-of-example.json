@@ -297,10 +297,10 @@
     { "code": "corporate_group", "label": "Corporate Group", "iso20275": "9999", "issuers": [ "HOME", "AWAY" ] }
   ],
   "accreditations": [
-    { "subtype": "diplomat", "exemptionScopes": [ "income_tax", "customs_duty", "vat_refund" ], "exemptTaxTypes": [ "income_tax" ] },
+    { "subtype": "diplomat", "refundCeiling": "10000.00", "exemptionScopes": [ "income_tax", "customs_duty", "vat_refund" ], "exemptTaxTypes": [ "income_tax" ] },
     { "subtype": "embassy", "exemptionScopes": [ "income_tax", "customs_duty", "vat_refund" ], "exemptTaxTypes": [ "income_tax" ] },
-    { "subtype": "mission", "exemptionScopes": [ "income_tax", "customs_duty", "vat_refund" ], "exemptTaxTypes": [ "income_tax" ] },
-    { "subtype": "international_organisation", "exemptionScopes": [ "income_tax", "customs_duty", "vat_refund" ], "exemptTaxTypes": [ "income_tax" ] },
+    { "subtype": "mission", "refundCeiling": "50000.00", "exemptionScopes": [ "income_tax", "customs_duty", "vat_refund" ], "exemptTaxTypes": [ "income_tax" ] },
+    { "subtype": "international_organisation", "refundCeiling": "50000.00", "exemptionScopes": [ "income_tax", "customs_duty", "vat_refund" ], "exemptTaxTypes": [ "income_tax" ] },
     { "subtype": "statutory_charity", "exemptionScopes": [ "income_tax" ], "exemptTaxTypes": [ "income_tax" ] },
     { "subtype": "non_profit", "exemptionScopes": [ "income_tax" ], "exemptTaxTypes": [ "income_tax" ] },
     { "subtype": "exempt_body", "exemptionScopes": [ "income_tax" ], "exemptTaxTypes": [ "income_tax" ] }
@@ -601,6 +601,8 @@
     },
     "identityReminderDays": [30, 14, 7],
     "statusListURL": "https://registry.example/credentials/status",
+    "refundTypes": ["VerifiableCredential", "VATRefundCertificate"],
+    "refundSerialPrefix": "CLVAT",
     "noticeTypes": ["VerifiableCredential", "DeregistrationNotice"],
     "noticeSerialPrefix": "CLNOTICE",
     "issuer": "did:example:republic-of-example-registry",
