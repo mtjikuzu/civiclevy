@@ -254,7 +254,7 @@ func (s *suiteSession) journeyR4(ctx context.Context) error {
 		return err
 	}
 	if err := require(view.Taxpayer.TIN == s.state.orgTIN && view.Party == s.state.orgParty &&
-		view.DisplayName == "Example Holdings Ltd", "taxpayer lookup view = %+v", view); err != nil {
+		view.DisplayName == "Example H. L.", "taxpayer lookup view = %+v", view); err != nil {
 		return err
 	}
 	profile, err := s.do(ctx, http.MethodGet, "/api/v1/profile", testTokenApplicant1, "", "")

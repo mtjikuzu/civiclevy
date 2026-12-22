@@ -40,8 +40,8 @@ func TestE7dEffectiveOwnershipHTTPTraversesParentShare(t *testing.T) {
 		t.Fatalf("effective ownership = %+v, want 1 owner on 2026-04-30", out)
 	}
 	owner := out.Owners[0]
-	if owner.FullName != "Ada Lovelace" || owner.EffectivePercent != "30" || len(owner.Paths) != 1 {
-		t.Fatalf("owner = %+v, want Ada Lovelace at 30 with 1 path", owner)
+	if owner.FullName != "Ada L." || owner.EffectivePercent != "30" || len(owner.Paths) != 1 {
+		t.Fatalf("owner = %+v, want Ada L. at 30 with 1 path", owner)
 	}
 	links := owner.Paths[0].Links
 	if len(links) != 2 || links[0].From != subsidiary.Taxpayer.TIN || links[0].To != parentTIN ||

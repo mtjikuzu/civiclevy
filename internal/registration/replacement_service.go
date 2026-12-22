@@ -16,6 +16,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/duplicate"
 	"github.com/mtjikuzu/civiclevy/internal/party"
+	"github.com/mtjikuzu/civiclevy/internal/protected"
 )
 
 type replacementMeta struct {
@@ -586,7 +587,7 @@ func (s *Service) loadReplacementDecisionContext(ctx context.Context, tx pgx.Tx,
 		return partyRecord{}, DocumentReplacementRequest{},
 			refuse(refusalTargetDocumentReplacement, partyInfo.Office, domain.ErrNotFound)
 	}
-	if err := s.authorizeChecker(actor, Application{Office: partyInfo.Office},
+	if err := s.authorizeChecker(actor, Application{Office: partyInfo.Office, segment: partyInfo.segment},
 		[]domain.PrincipalID{domain.PrincipalID(req.Requester)}); err != nil {
 		return partyRecord{}, DocumentReplacementRequest{},
 			refuse(partyInfo.Reference, partyInfo.Office, err)
@@ -991,7 +992,7 @@ func (s *Service) authorizeReplacementRead(actor auth.Principal, partyInfo party
 	if !actor.HasAnyRole(auth.RoleMaker, auth.RoleChecker, auth.RoleAuditor) || !s.validStaffOffice(actor) {
 		return domain.ErrForbidden
 	}
-	if string(actor.Office) != partyInfo.Office {
+	if !s.assignmentMatches(actor, partyInfo.Office, partyInfo.segment) {
 		return domain.ErrNotFound
 	}
 	return nil
@@ -1026,6 +1027,7 @@ func (s *Service) ListDocumentReplacements(ctx context.Context, actor auth.Princ
 		if err := s.recordRead(ctx, tx, actor, auditReadInput{office: partyInfo.Office, requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetDocumentReplacement, target: partyInfo.Reference, reason: "document_replacement_read"}); err != nil {
 			return err
 		}
+		maskReplacements(list, partyInfo.Owner, actor)
 		out = list
 		return nil
 	})
@@ -1036,4 +1038,15 @@ func (s *Service) ListDocumentReplacements(ctx context.Context, actor auth.Princ
 		return nil, outcomeErr
 	}
 	return out, nil
+}
+
+func maskReplacements(list []DocumentReplacementRequest, owner string, actor auth.Principal) {
+	if owner != string(actor.ID) {
+		for i := range list {
+			item := &list[i]
+			item.OfficialName = protected.Name(item.OfficialName)
+			item.PreviousDocument.Number = protected.LastFour(item.PreviousDocument.Number)
+			item.CandidateDocument.Number = protected.LastFour(item.CandidateDocument.Number)
+		}
+	}
 }

@@ -142,7 +142,7 @@ func (s *Service) authorizeClosureReview(ctx context.Context, tx pgx.Tx, party p
 	if err != nil {
 		return err
 	}
-	return s.authorizeChecker(cmd.actor, Application{Office: party.Office}, contributors)
+	return s.authorizeChecker(cmd.actor, Application{Office: party.Office, segment: party.segment}, contributors)
 }
 
 func (s *Service) applyClosureReview(ctx context.Context, tx pgx.Tx, cmd closureReviewCommand, office string, req TaxpayerStatusRequest, next ClosureReview) error {

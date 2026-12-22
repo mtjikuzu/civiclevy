@@ -86,7 +86,7 @@ func TestE13zConcurrentSectorAndAnnualPromotionRequiresBothOffices(t *testing.T)
 	if scalarInt(t, s.store, `SELECT count(*) FROM party WHERE reference=$1 AND office=$2 AND service_group=''`, a.Party, a.Office) != 1 {
 		t.Fatal("assignment changed before acceptance")
 	}
-	assertStatus(t, s.request(t, tokenSupervisorB, http.MethodPost, e5cAcceptPath(c.Reference), "", "accept-segment"), http.StatusOK)
+	assertStatus(t, s.request(t, "large-supervisor-b", http.MethodPost, e5cAcceptPath(c.Reference), "", "accept-segment"), http.StatusOK)
 	if scalarInt(t, s.store, `SELECT count(*) FROM party WHERE reference=$1 AND office=$2 AND service_group=$3`, a.Party, c.ToOffice, c.ToSegment) != 1 {
 		t.Fatal("missing accepted assignment")
 	}

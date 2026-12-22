@@ -17,13 +17,13 @@ import (
 )
 
 const applicationSelect = `SELECT a.reference, a.kind, a.purpose, a.state,
-		   a.owner, a.source, a.maker, a.office, a.pack_version, a.revision,
+		   a.owner, a.source, a.maker, ` + store.ApplicationAssignmentSQL + `, a.pack_version, a.revision,
 		   a.lineage, a.holds, a.party_ref, a.taxpayer_ref, a.submitted_at,
 		   a.completed_at, a.prior_party_revision, a.selections, v.profile, a.created_at, a.updated_at, a.pass_reason,
 		   a.compulsory, a.compulsory_source, a.compulsory_evidence_reference,
 		   COALESCE(to_char(a.statutory_start, 'YYYY-MM-DD'), ''),
 		   a.compulsory_approved_by, a.compulsory_approved_at, a.claimant, COALESCE(to_char(a.capture_due_date, 'YYYY-MM-DD'), '')
-	FROM party_application a
+	FROM party_application a LEFT JOIN party p ON p.reference=a.party_ref
 	JOIN party_application_version v
 	  ON v.application = a.reference AND v.revision = a.revision`
 
@@ -41,7 +41,7 @@ func scanApplication(db store.DBTX, scanner rowScanner) (Application, error) {
 	var compulsorySource, compulsoryEvidence, statutoryStart string
 	if err := scanner.Scan(
 		&a.Reference, &a.Kind, &a.Purpose, &a.State, &a.Owner, &a.Source,
-		&a.Maker, &a.Office, &a.PackVersion, &a.Revision, &a.Lineage,
+		&a.Maker, &a.Office, &a.segment, &a.PackVersion, &a.Revision, &a.Lineage,
 		&a.Holds, &a.Party, &a.TaxpayerRef, &a.SubmittedAt, &a.CompletedAt,
 		&a.PriorPartyRevision, &selectionsJSON, &profileJSON, &a.CreatedAt, &a.UpdatedAt, &a.PassReason,
 		&compulsory, &compulsorySource, &compulsoryEvidence, &statutoryStart,
@@ -134,7 +134,7 @@ func listControllerQueue(ctx context.Context, db store.DBTX, office, principal s
 
 func listApplicationQueue(ctx context.Context, db store.DBTX, office, filter string, args ...any) ([]Application, error) {
 	rows, err := db.Query(ctx,
-		applicationSelect+` WHERE a.state IN ('submitted', 'held') AND a.office = $1`+filter+`
+		applicationSelect+` WHERE a.state IN ('submitted', 'held') AND COALESCE(p.office,a.office) = $1`+filter+`
 		 ORDER BY a.updated_at, a.reference`, append([]any{office}, args...)...,
 	)
 	if err != nil {
@@ -428,6 +428,7 @@ func candidateCountsTx(ctx context.Context, db store.DBTX, application string, r
 }
 
 type partyRecord struct {
+	segment     string
 	Reference   string
 	Application string
 	Kind        string
@@ -474,10 +475,10 @@ func insertPartyProfile(ctx context.Context, db store.DBTX, partyRef string, rev
 func loadPartyByOwner(ctx context.Context, db store.DBTX, owner string) (partyRecord, bool, error) {
 	var p partyRecord
 	err := db.QueryRow(ctx,
-		`SELECT reference, application, kind, owner, office, pack_version,
+		`SELECT reference, application, kind, owner, office, `+store.AssignmentSegmentSQL+`, pack_version,
 		        revision, display_name, created_at, updated_at
-		 FROM party WHERE owner = $1 ORDER BY created_at DESC, reference DESC LIMIT 1`, owner,
-	).Scan(&p.Reference, &p.Application, &p.Kind, &p.Owner, &p.Office,
+		 FROM party p WHERE owner = $1 ORDER BY created_at DESC, reference DESC LIMIT 1`, owner,
+	).Scan(&p.Reference, &p.Application, &p.Kind, &p.Owner, &p.Office, &p.segment,
 		&p.PackVersion, &p.Revision, &p.DisplayName, &p.CreatedAt, &p.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return partyRecord{}, false, nil
@@ -496,7 +497,7 @@ func queryPartyByTIN(ctx context.Context, db store.DBTX, tin string, lock bool) 
 	var p partyRecord
 	var t TaxpayerSummary
 	query :=
-		`SELECT p.reference, p.application, p.kind, p.owner, p.office,
+		`SELECT p.reference, p.application, p.kind, p.owner, p.office, ` + store.AssignmentSegmentSQL + `,
 		        p.pack_version, p.revision, p.display_name, p.created_at, p.updated_at,
 		        t.reference, t.party, t.tin, to_char(t.registered_on, 'YYYY-MM-DD'), t.status
 		 FROM taxpayer t JOIN party p ON p.reference = t.party WHERE t.tin = $1`
@@ -504,7 +505,7 @@ func queryPartyByTIN(ctx context.Context, db store.DBTX, tin string, lock bool) 
 	if lock {
 		query += forUpdateClause
 	}
-	err := db.QueryRow(ctx, query, tin).Scan(&p.Reference, &p.Application, &p.Kind, &p.Owner, &p.Office,
+	err := db.QueryRow(ctx, query, tin).Scan(&p.Reference, &p.Application, &p.Kind, &p.Owner, &p.Office, &p.segment,
 		&p.PackVersion, &p.Revision, &p.DisplayName, &p.CreatedAt, &p.UpdatedAt,
 		&t.Reference, &t.Party, &t.TIN, &t.RegisteredOn, &t.Status)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -547,15 +548,15 @@ func loadTaxpayerByReference(ctx context.Context, db store.DBTX, reference strin
 }
 
 func loadPartyByReference(ctx context.Context, db store.DBTX, reference string, forUpdate bool) (partyRecord, bool, error) {
-	query := `SELECT reference, application, kind, owner, office, pack_version,
+	query := `SELECT reference, application, kind, owner, office, ` + store.AssignmentSegmentSQL + `, pack_version,
 	                 revision, display_name, created_at, updated_at
-	          FROM party WHERE reference = $1`
+	          FROM party p WHERE reference = $1`
 	if forUpdate {
 		query += forUpdateClause
 	}
 	var p partyRecord
 	err := db.QueryRow(ctx, query, reference).Scan(&p.Reference, &p.Application, &p.Kind,
-		&p.Owner, &p.Office, &p.PackVersion, &p.Revision, &p.DisplayName, &p.CreatedAt, &p.UpdatedAt)
+		&p.Owner, &p.Office, &p.segment, &p.PackVersion, &p.Revision, &p.DisplayName, &p.CreatedAt, &p.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return partyRecord{}, false, nil
 	}

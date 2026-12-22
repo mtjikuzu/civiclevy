@@ -13,11 +13,11 @@ import (
 
 func lockAccreditation(ctx context.Context, db store.DBTX, ref string) (accreditationSnapshot, error) {
 	var a accreditationSnapshot
-	err := db.QueryRow(ctx, `SELECT a.reference, a.party, p.office, a.subtype, a.exemption_scope, a.state, a.revision,
+	err := db.QueryRow(ctx, `SELECT a.reference, a.party, p.office, `+store.AssignmentSegmentSQL+`, a.subtype, a.exemption_scope, a.state, a.revision,
 		to_char(a.valid_start,'YYYY-MM-DD'),to_char(a.valid_end,'YYYY-MM-DD')
 		FROM accreditation_exemption a JOIN party p ON p.reference=a.party
 		WHERE a.reference=$1 FOR UPDATE OF a FOR SHARE OF p`, ref).Scan(
-		&a.Reference, &a.party, &a.office, &a.Subtype, &a.ExemptionScope,
+		&a.Reference, &a.party, &a.office, &a.segment, &a.Subtype, &a.ExemptionScope,
 		&a.State, &a.Revision, &a.ValidStart, &a.ValidEnd)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return a, domain.ErrNotFound
@@ -83,13 +83,13 @@ func accreditationEndOn(ctx context.Context, db store.DBTX, a accreditationSnaps
 	return end, err
 }
 
-func listExpiringAccreditations(ctx context.Context, db store.DBTX, office, today string, days int) ([]expiringAccreditation, error) {
+func listExpiringAccreditations(ctx context.Context, db store.DBTX, office, today string, days int, segments []string) ([]expiringAccreditation, error) {
 	// Compare the day difference so a large window cannot overflow date addition.
 	rows, err := db.Query(ctx, `SELECT a.reference,a.party,p.display_name,a.subtype,a.exemption_scope,
  to_char(a.valid_end,'YYYY-MM-DD'),a.state
  FROM accreditation_exemption a JOIN party p ON p.reference=a.party
- WHERE p.office=$1 AND a.valid_end > $2::date AND a.valid_end - $2::date <= $3::bigint
- ORDER BY a.valid_end,p.display_name,a.reference`, office, today, days)
+ WHERE p.office=$1 AND `+store.AssignmentSegmentSQL+` = ANY($4) AND a.valid_end > $2::date AND a.valid_end - $2::date <= $3::bigint
+ ORDER BY a.valid_end,p.display_name,a.reference`, office, today, days, segments)
 	if err != nil {
 		return nil, err
 	}

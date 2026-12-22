@@ -52,7 +52,7 @@ func (s *Service) changeSecondaryTx(ctx context.Context, tx pgx.Tx, cmd secondar
 	if err != nil {
 		return c, err
 	}
-	if !found || party.Office != string(actor.Office) {
+	if !found || !s.assignmentMatches(actor, party.Office, party.segment) {
 		return c, refuse(secondaryPurpose, "", domain.ErrNotFound)
 	}
 	if taxpayer.Status != TaxpayerStatusActive {
@@ -214,7 +214,7 @@ func (s *Service) secondaryDetails(ctx context.Context, tx pgx.Tx, actor auth.Pr
 	if err != nil {
 		return out, err
 	}
-	if !found || party.Office != string(actor.Office) {
+	if !found || !s.assignmentMatches(actor, party.Office, party.segment) {
 		return out, domain.ErrNotFound
 	}
 	out = secondaryResult{Party: t.Party, TIN: t.TIN, DisplayTIN: s.pack.TINRule().Display(t.TIN)}

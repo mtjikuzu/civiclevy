@@ -735,7 +735,7 @@ func (s *Service) authorizeParentStatusDecider(ctx context.Context, tx pgx.Tx, a
 			contributors = append(contributors, domain.PrincipalID(suspension.Maker))
 		}
 	}
-	if err := s.authorizeChecker(actor, Application{Office: data.partyInfo.Office}, contributors); err != nil {
+	if err := s.authorizeChecker(actor, Application{Office: data.partyInfo.Office, segment: data.partyInfo.segment}, contributors); err != nil {
 		return refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
 	}
 	if statusReq.Channel == ownerClosureChannel && len(statusReq.ConfirmingOfficers) == 0 {

@@ -346,6 +346,10 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/legal-referrals/{reference}/withdraw", h.handleLegalWithdrawal, httproute.POST(legalWithdrawalAccess))
 	mux.Handle("/api/v1/legal-referrals/{reference}/opinion", h.handleLegalOpinion, httproute.POST(legalOpinionAccess))
 	mux.Handle("/api/v1/registrations/{id}/selections/evaluate", h.handleEvaluateApplication, httproute.POST(applicationOwnerOrStaffAccess))
+	mux.Handle("/api/v1/taxpayers/{tin}/reveal", h.handleReveal, httproute.POST(httproute.Access{
+		Roles: []string{accessRoleMaker, accessRoleChecker, accessRoleAuditor, accessRoleSupervisor}, Ownership: accessOwnershipStaffScoped, Office: accessOfficeParty, RequiresPrincipal: true,
+		Description: "Staff with current district, office, segment and pack permission for the requested field must supply a purpose.",
+	}))
 	mux.Handle("/api/v1/taxpayers/{tin}", h.handleLookup, httproute.GET(partyStaffAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/tax-types", h.handleTaxTypes, httproute.GET(partyOwnerOrStaffAccess), httproute.POST(partyOwnerOrMakerAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/tax-types/evaluate", h.handleEvaluateTaxChoices, httproute.POST(partyOwnerOrStaffAccess))
@@ -1814,4 +1818,23 @@ func (h handler) handleCivilDeath(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]bool{"processed": true})
+}
+
+func (h handler) handleReveal(w http.ResponseWriter, r *http.Request) {
+	actor, req, ok := decodeAction[revealRequest](w, r)
+	if !ok {
+		return
+	}
+	// Never allow an idempotency replay to store or disclose a protected value.
+	if r.Header.Get(idempotency.HeaderKey) != "" {
+		writeError(w, r, domain.ErrConflict)
+		return
+	}
+	value, err := h.svc.revealField(r.Context(), actor, api.RequestID(r.Context()), r.PathValue("tin"), req)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, map[string]any{"value": value})
 }

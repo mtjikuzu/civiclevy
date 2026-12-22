@@ -10,7 +10,7 @@ import (
 
 type comparisonRecord struct {
 	duplicate.Subject
-	taxpayer, status string
+	taxpayer, status, office, segment string
 }
 
 // Fetch only the matched identities. A pending reservation may have no taxpayer yet.
@@ -23,11 +23,11 @@ func loadComparisonRecords(ctx context.Context, db store.DBTX, candidates []dupl
         CASE WHEN v.party IS NULL THEN i.trading_names
              ELSE ARRAY(SELECT jsonb_array_elements_text(v.profile->'trading_names')) END,
         i.birth_date, i.gender, i.issuer, i.document_kind, i.number, i.trade_number,
-        i.locality, coalesce(t.reference, ''), coalesce(t.status, '')
+        i.locality, coalesce(t.reference, ''), coalesce(t.status, ''),coalesce(p.office,i.office),`+store.AssignmentSegmentSQL+`
      FROM identity_record i
      LEFT JOIN taxpayer t ON t.party = i.party
-     LEFT JOIN party p ON p.reference = i.party AND i.state = 'active'
-     LEFT JOIN party_profile_version v ON v.party = p.reference AND v.revision = p.revision
+     LEFT JOIN party p ON p.reference = i.party
+     LEFT JOIN party_profile_version v ON i.state='active' AND v.party = p.reference AND v.revision = p.revision
      WHERE i.reference = ANY($1)`, refs)
 	if err != nil {
 		return nil, fmt.Errorf("load comparison identities: %w", err)
@@ -38,7 +38,7 @@ func loadComparisonRecords(ctx context.Context, db store.DBTX, candidates []dupl
 		var ref string
 		var r comparisonRecord
 		if err := rows.Scan(&ref, &r.OfficialName, &r.TradingName, &r.TradingNames, &r.BirthDate, &r.Gender,
-			&r.Issuer, &r.DocumentKind, &r.Number, &r.TradeNumber, &r.Locality, &r.taxpayer, &r.status); err != nil {
+			&r.Issuer, &r.DocumentKind, &r.Number, &r.TradeNumber, &r.Locality, &r.taxpayer, &r.status, &r.office, &r.segment); err != nil {
 			return nil, err
 		}
 		out[ref] = r

@@ -66,7 +66,7 @@ func TestE13dSupervisorAdvisoryComparisonDoesNotBlock(t *testing.T) {
 		t.Fatalf("advisory = %+v", cs)
 	}
 	f := cs[0].FieldScores
-	if len(f) < 2 || f[len(f)-2].Score != 80 || f[len(f)-1].Score != 10 || f[len(f)-2].Highlight != "different" || f[len(f)-1].Highlight != "equal" || f[len(f)-2].ApplicationValue != "fox island" || f[len(f)-2].CandidateValue != "red island" {
+	if len(f) < 2 || f[len(f)-2].Score != 80 || f[len(f)-1].Score != 10 || f[len(f)-2].Highlight != "different" || f[len(f)-1].Highlight != "equal" || f[len(f)-2].ApplicationValue != "fox i." || f[len(f)-2].CandidateValue != "red i." {
 		t.Fatalf("scores = %+v", f)
 	}
 }

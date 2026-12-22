@@ -227,7 +227,7 @@ func TestE5bDossierAccessFailureBranches(t *testing.T) {
 	}
 	// A staff office with no valid staff assignment is not granted access.
 	if ok, err := fx.s.svc.receivingDossierAccess(t.Context(), fx.s.store,
-		testPrincipal(t, tokenMakerBadOffice), fx.taxpayer); err != nil || ok {
+		testPrincipal(t, tokenMakerBadOffice), fx.taxpayer, ""); err != nil || ok {
 		t.Fatalf("unscoped receiving access = %v, %v, want false/nil", ok, err)
 	}
 	// The dossier access query surfaces table errors.

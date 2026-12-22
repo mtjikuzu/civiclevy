@@ -72,7 +72,7 @@ func TestE13cScreenApprovedAliasAmendment(t *testing.T) {
 	draft := createDraft(t, s, tokenOther, "organisation", "full", next)
 	assertStatus(t, submitDraft(t, s, tokenOther, draft.Reference, 1, ""), http.StatusOK)
 	c := reviewedMatch(t, s, draft.Reference)
-	if c.Score != 100 || !c.Blocks() || !slices.ContainsFunc(c.Comparison, func(f duplicate.ComparisonField) bool { return f.CandidateValue == "Sun Market" }) {
+	if c.Score != 100 || !c.Blocks() || !slices.ContainsFunc(c.Comparison, func(f duplicate.ComparisonField) bool { return f.CandidateValue == "Sun M." }) {
 		t.Fatalf("approved alias match = %+v", c)
 	}
 }

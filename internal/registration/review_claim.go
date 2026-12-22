@@ -70,7 +70,7 @@ func (s *Service) changeClaim(ctx context.Context, actor auth.Principal, request
 		if err != nil {
 			return result{}, err
 		}
-		if !found || !s.officeMatches(actor, app.Office) {
+		if !found || !s.assignmentMatches(actor, app.Office, app.segment) {
 			return result{}, refuse(refusalTargetApplication, "", domain.ErrNotFound)
 		}
 		if !canManageClaim(actor, action) {

@@ -63,7 +63,7 @@ func e12dAssertClosedStoreQueryErrors(t *testing.T, s *testServer) {
 	if _, _, err := loadLegalReferral(ctx, s.store, "r", false); err == nil {
 		t.Fatal("loadLegalReferral on closed store = nil, want error")
 	}
-	if _, err := listOpenLegalReferrals(ctx, s.store, "A"); err == nil {
+	if _, err := listOpenLegalReferrals(ctx, s.store, "A", []string{""}); err == nil {
 		t.Fatal("listOpenLegalReferrals on closed store = nil, want error")
 	}
 	if _, err := listLegalReferralsByApplication(ctx, s.store, "a"); err == nil {

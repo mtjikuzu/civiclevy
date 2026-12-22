@@ -188,6 +188,10 @@ func TestE5cAcceptTransferBranchesWithoutCertificateReplacement(t *testing.T) {
 		Office:  auth.Office("A"),
 		Offices: []auth.Office{"A"},
 	}
+	if _, err := s.svc.AcceptTransfer(t.Context(), acceptor, "req-e14l-unassigned", c.Reference); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("unassigned destination segment: %v", err)
+	}
+	acceptor.Segments = []string{c.ToSegment}
 	accepted, err := s.svc.AcceptTransfer(t.Context(), acceptor, "req-e5c-seg-accept", c.Reference)
 	if err != nil || accepted.State != TransferStateAccepted {
 		t.Fatalf("segment acceptance = %+v, %v", accepted, err)

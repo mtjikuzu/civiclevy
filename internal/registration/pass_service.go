@@ -56,7 +56,7 @@ func (s *Service) authorizePassAction(actor auth.Principal, app Application, act
 			return nil
 		}
 	case actionPassRequested:
-		if actor.HasRole(auth.RoleMaker) && s.officeMatches(actor, app.Office) {
+		if actor.HasRole(auth.RoleMaker) && s.assignmentMatches(actor, app.Office, app.segment) {
 			return nil
 		}
 	case actionPassRevoked:

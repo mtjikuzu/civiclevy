@@ -86,12 +86,12 @@ func addContributor(ctx context.Context, db store.DBTX, reference, principal str
 
 func loadDraft(ctx context.Context, db store.DBTX, reference string, forUpdate bool) (Draft, bool, error) {
 	query := `SELECT a.reference, a.kind, a.purpose, a.state, a.owner, a.source,
-	                 a.maker, a.office, a.pack_version, a.revision, v.profile,
+	                 a.maker, ` + store.ApplicationAssignmentSQL + `, a.pack_version, a.revision, v.profile,
 	                 a.party_ref, a.prior_party_revision, a.selections, a.created_at, a.updated_at,
 	                 a.compulsory, a.compulsory_source, a.compulsory_evidence_reference,
 	                 COALESCE(to_char(a.statutory_start, 'YYYY-MM-DD'), ''),
 	                 COALESCE(to_char(a.capture_due_date, 'YYYY-MM-DD'), ''), a.submitted_at
-	          FROM party_application a
+	          FROM party_application a LEFT JOIN party p ON p.reference=a.party_ref
 	          JOIN party_application_version v
 	            ON v.application = a.reference AND v.revision = a.revision
 	          WHERE a.reference = $1`
@@ -105,7 +105,7 @@ func loadDraft(ctx context.Context, db store.DBTX, reference string, forUpdate b
 	var compulsorySource, compulsoryEvidence, statutoryStart string
 	err := db.QueryRow(ctx, query, reference).Scan(
 		&d.Reference, &d.Kind, &d.Purpose, &d.State, &d.Owner, &d.Source,
-		&d.Maker, &d.Office, &d.PackVersion, &d.Revision, &profileJSON,
+		&d.Maker, &d.Office, &d.segment, &d.PackVersion, &d.Revision, &profileJSON,
 		&d.SubjectParty, &d.PriorPartyRevision, &selectionsJSON, &d.CreatedAt, &d.UpdatedAt,
 		&compulsory, &compulsorySource, &compulsoryEvidence, &statutoryStart, &d.CaptureDueDate, &d.SubmittedAt,
 	)

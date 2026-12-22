@@ -65,7 +65,7 @@ func TestE10kPackLeadOfficeAndPartyOrder(t *testing.T) {
 	e5aExec(t, s, `UPDATE accreditation_exemption SET valid_end='2026-08-01',state='suspended',suspended_at=now() WHERE reference='later'`)
 	e5aExec(t, s, `UPDATE party SET display_name='A Example' WHERE reference=(SELECT party FROM accreditation_exemption WHERE reference='later')`)
 	rows := expiringRows(t, s, tokenAuditorA, "")
-	if len(rows) != 2 || rows[0]["party_name"] != "A Example" || rows[0]["state"] != "suspended" {
+	if len(rows) != 2 || rows[0]["party_name"] != "A E." || rows[0]["state"] != "suspended" {
 		t.Fatalf("name order and state = %v", rows)
 	}
 	if other := expiringRows(t, s, tokenCheckerB, ""); len(other) != 0 {

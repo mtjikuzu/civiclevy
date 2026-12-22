@@ -118,8 +118,8 @@ func (s *Service) segmentationReadTarget(ctx context.Context, tx pgx.Tx, actor a
 		return partyRecord{}, TaxpayerSummary{}, domain.ErrNotFound, true,
 			s.recordReadDenied(ctx, tx, actor, auditReadInput{office: string(actor.Office), requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetSegmentation, reason: refusalReasonNotFound})
 	}
-	if string(actor.Office) != partyInfo.Office {
-		allowed, accessErr := s.receivingDossierAccess(ctx, tx, actor, taxpayer.Reference)
+	if !s.assignmentMatches(actor, partyInfo.Office, partyInfo.segment) {
+		allowed, accessErr := s.receivingDossierAccess(ctx, tx, actor, taxpayer.Reference, partyInfo.segment)
 		if accessErr != nil {
 			return partyRecord{}, TaxpayerSummary{}, nil, false, accessErr
 		}

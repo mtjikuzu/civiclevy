@@ -179,7 +179,7 @@ func assertE2bReviewValues(t *testing.T, review ChangeSetReview) {
 		path, before, after string
 	}{
 		{"/profile/addresses/0/first_line", `"1 Main St"`, `"2 Changed Road"`},
-		{"/profile/contact/email", `"ada@example.test"`, `"changed@example.test"`},
+		{"/profile/contact/email", `"a***@example.test"`, `"c***@example.test"`},
 		{"/profile/primary_sector", `"6201"`, `"4690"`},
 	}
 	for _, check := range checks {
@@ -544,7 +544,7 @@ func assertE2bPartialScope(t *testing.T, s *testServer, reference, bankBasis str
 	if len(partial.Changes) != 1 || partial.Changes[0].FieldPath != "/profile/contact/email" {
 		t.Fatalf("partial-scope changes = %+v, want only contact email", partial.Changes)
 	}
-	if got := changeJSON(t, partial.Changes[0].After); got != `"scoped@example.test"` {
+	if got := changeJSON(t, partial.Changes[0].After); got != `"s***@example.test"` {
 		t.Fatalf("partial-scope after = %s", got)
 	}
 	if len(partial.Changes[0].EvidenceReferences) == 0 {

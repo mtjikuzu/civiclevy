@@ -63,7 +63,7 @@ func TestE12cCase1BlockingScoreHoldsUntilClearance(t *testing.T) {
 		t.Fatalf("blocking candidate = %+v", candidate)
 	}
 	field := candidate.FieldScores[0]
-	if field.ApplicationValue != "katharine johnson" || field.CandidateValue != "katherine johnson" ||
+	if field.ApplicationValue != "katharine j." || field.CandidateValue != "katherine j." ||
 		field.Score != 95 || field.Field != "official_name:official_name" {
 		t.Fatalf("blocking field score = %+v", field)
 	}
@@ -122,8 +122,8 @@ func TestE12cCase2OnlyAdvisoryScoreShowsAndNeitherBlocks(t *testing.T) {
 	}
 	candidate := candidates[0]
 	if candidate.MatchBand != duplicate.MatchBandAdvisory || candidate.Score != 90 ||
-		len(candidate.FieldScores) != 1 || candidate.FieldScores[0].ApplicationValue != "kathoxine johnson" ||
-		candidate.FieldScores[0].CandidateValue != "katherine johnson" || candidate.FieldScores[0].Score != 90 {
+		len(candidate.FieldScores) != 1 || candidate.FieldScores[0].ApplicationValue != "kathoxine j." ||
+		candidate.FieldScores[0].CandidateValue != "katherine j." || candidate.FieldScores[0].Score != 90 {
 		t.Fatalf("advisory comparison = %+v", candidate)
 	}
 	if got := scalarInt(t, s.store,
@@ -224,7 +224,7 @@ func TestE12cOnlyScopedReviewersSeeSideBySideFields(t *testing.T) {
 		t.Fatalf("scoped auditor candidates = %+v, want one blocking comparison with field scores", auditorView.Candidates)
 	}
 	if field := auditorView.Candidates[0].FieldScores[0]; field.Field != "official_name:official_name" ||
-		field.ApplicationValue != "katharine johnson" || field.CandidateValue != "katherine johnson" || field.Score != 95 {
+		field.ApplicationValue != "katharine j." || field.CandidateValue != "katherine j." || field.Score != 95 {
 		t.Fatalf("auditor field score = %+v", field)
 	}
 

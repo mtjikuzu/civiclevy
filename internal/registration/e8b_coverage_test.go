@@ -88,7 +88,7 @@ func e8bActiveRepRow() e12eRow {
 
 func e8bRepPartyRow() e12eRow {
 	return func(dest ...any) error {
-		return e12eAssign(dest, "party-rep-1", "app-2", "individual", "principal-other", "A", "EXAMPLE-1", 1,
+		return e12eAssign(dest, "party-rep-1", "app-2", "individual", "principal-other", "A", "small", "EXAMPLE-1", 1,
 			"Grace", fixedInstant, fixedInstant)
 	}
 }
@@ -395,7 +395,7 @@ func e8bAssertOfferRepAndCapBranches(t *testing.T, s *testServer,
 		t.Fatalf("validate missing rep party = %v", err)
 	}
 	repPartyRow := func(dest ...any) error {
-		return e12eAssign(dest, "party-rep-1", "app-2", "individual", "principal-other", "A", "EXAMPLE-1", 1,
+		return e12eAssign(dest, "party-rep-1", "app-2", "individual", "principal-other", "A", "small", "EXAMPLE-1", 1,
 			"Grace", fixedInstant, fixedInstant)
 	}
 	if _, err := s.svc.validateMandateOfferParties(ctx, &e12eScriptedTx{rows: []e12eRow{e12eStringRow(purposeFull), e8bAgentRow(RepresentativeStateVerified), activeRepRow, repPartyRow, rowErr}}, party, client, req); err == nil {
