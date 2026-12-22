@@ -12,18 +12,18 @@ import (
 )
 
 type deadlineApplication struct {
-	Reference, Office, State string
-	Revision                 int
-	Submitted                time.Time
-	Returned                 *time.Time
-	ReturnRevision           *int
+	Reference, Office, State, Purpose string
+	Revision                          int
+	Submitted                         time.Time
+	Returned                          *time.Time
+	ReturnRevision                    *int
 }
 
 // Lock applications before reading their referrals. A correction continues
 // through draft edits until resubmission replaces submitted_at.
 func deadlineApplications(ctx context.Context, tx pgx.Tx) ([]deadlineApplication, error) {
 	rows, err := tx.Query(ctx, `
-		SELECT a.reference, a.office, a.state, a.revision, a.submitted_at,
+		SELECT a.reference, a.office, a.state, a.purpose, a.revision, a.submitted_at,
 		       h.recorded_at, h.target_revision
 		FROM party_application a
 		LEFT JOIN LATERAL (

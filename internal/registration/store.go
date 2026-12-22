@@ -85,7 +85,7 @@ func loadApplication(ctx context.Context, db store.DBTX, reference string, forUp
 		a.Lineage = a.Reference
 	}
 	if a.Purpose == PurposeProfileAmendment && a.Party != "" && a.PriorPartyRevision >= 1 {
-		prior, found, err := loadPartyProfileAt(ctx, db, a.Party, a.PriorPartyRevision)
+		prior, found, err := loadPartyProfile(ctx, db, a.Party, a.PriorPartyRevision)
 		if err != nil {
 			return Application{}, false, err
 		}
@@ -96,22 +96,26 @@ func loadApplication(ctx context.Context, db store.DBTX, reference string, forUp
 	return a, true, nil
 }
 
-func loadPartyProfileAt(ctx context.Context, db store.DBTX, partyRef string, revision int) (party.Profile, bool, error) {
+func loadPartyProfile(ctx context.Context, db store.DBTX, partyRef string, revision int) (party.Profile, bool, error) {
 	var encoded []byte
+	var purpose string
 	err := db.QueryRow(ctx,
-		`SELECT profile FROM party_profile_version WHERE party = $1 AND revision = $2`,
+		`SELECT v.profile,a.purpose FROM party_profile_version v
+         JOIN party p ON p.reference = v.party JOIN party_application a ON a.reference = p.application
+         WHERE v.party = $1 AND v.revision = $2`,
 		partyRef, revision,
-	).Scan(&encoded)
+	).Scan(&encoded, &purpose)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return party.Profile{}, false, nil
 	}
 	if err != nil {
-		return party.Profile{}, false, fmt.Errorf("load prior party profile: %w", err)
+		return party.Profile{}, false, fmt.Errorf("load party profile: %w", err)
 	}
 	var profile party.Profile
 	if err := party.DecodeProfile(db, encoded, &profile); err != nil {
-		return party.Profile{}, false, fmt.Errorf("decode prior party profile: %w", err)
+		return party.Profile{}, false, fmt.Errorf("decode party profile: %w", err)
 	}
+	profile.SimplifiedVATOnly = purpose == party.PurposeDigitalVAT
 	return profile, true, nil
 }
 
@@ -769,25 +773,6 @@ func findOpenMaintenanceRequest(ctx context.Context, db store.DBTX, partyRef str
 		return "", false, fmt.Errorf("find open maintenance request: %w", err)
 	}
 	return reference, true, nil
-}
-
-func loadPartyProfile(ctx context.Context, db store.DBTX, partyRef string, revision int) (party.Profile, bool, error) {
-	var encoded []byte
-	err := db.QueryRow(ctx,
-		`SELECT profile FROM party_profile_version WHERE party = $1 AND revision = $2`,
-		partyRef, revision,
-	).Scan(&encoded)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return party.Profile{}, false, nil
-	}
-	if err != nil {
-		return party.Profile{}, false, fmt.Errorf("load party profile: %w", err)
-	}
-	var profile party.Profile
-	if err := party.DecodeProfile(db, encoded, &profile); err != nil {
-		return party.Profile{}, false, fmt.Errorf("decode party profile: %w", err)
-	}
-	return profile, true, nil
 }
 
 // Claim changes do not create a new version of the submitted profile.

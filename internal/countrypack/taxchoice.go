@@ -78,15 +78,16 @@ type TaxChoice struct {
 // TaxChoiceFacts are the profile facts section 4 evaluates. It carries no
 // party identity, so decisions can never disclose candidate records.
 type TaxChoiceFacts struct {
-	Resident         bool
-	EconomicActivity bool
-	AnnualTurnover   string
-	EmployeeCount    int
-	ImportIntent     bool
-	ExportIntent     bool
-	Initial          bool
-	Today            string
-	SkipStart        bool
+	SimplifiedVATOnly bool
+	Resident          bool
+	EconomicActivity  bool
+	AnnualTurnover    string
+	EmployeeCount     int
+	ImportIntent      bool
+	ExportIntent      bool
+	Initial           bool
+	Today             string
+	SkipStart         bool
 }
 
 // TaxDecision is the explainable result for one tax choice. It records the
@@ -166,10 +167,17 @@ func (p *Pack) EvaluateTaxChoice(choice TaxChoice, facts TaxChoiceFacts, opts ..
 		decision.Reasons = append(decision.Reasons, ReasonTypeNotEnabled)
 		return decision
 	}
-	decision.RuleID = taxRuleID(choice.Type)
-	outcome, reasons := p.taxTypeEligibility(choice.Type, facts, opts...)
-	decision.Outcome = outcome
-	decision.Reasons = append(decision.Reasons, reasons...)
+	if facts.SimplifiedVATOnly {
+		decision.RuleID = "tax.digital_vat"
+		decision.Outcome = TaxOutcomeRefused
+		if choice.Type == TaxTypeVAT {
+			decision.Outcome = TaxOutcomeDirectlyEligible
+		}
+		decision.Reasons = []string{"simplified_vat_only"}
+	} else {
+		decision.RuleID = taxRuleID(choice.Type)
+		decision.Outcome, decision.Reasons = p.taxTypeEligibility(choice.Type, facts, opts...)
+	}
 	if !facts.SkipStart {
 		if startReasons := p.taxStartReasons(start, facts); len(startReasons) > 0 {
 			decision.Outcome = TaxOutcomeRefused
