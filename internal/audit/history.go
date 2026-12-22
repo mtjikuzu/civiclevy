@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/domain"
@@ -54,6 +55,16 @@ type HistoryEntry struct {
 	Metadata             map[string]any `json:"metadata,omitempty"`
 }
 
+type delegationKey struct{}
+
+// WithDelegation attaches verified attribution to all history written during
+// one command. It conveys no permission to perform the command.
+func WithDelegation(ctx context.Context, client, party, mandate string) context.Context {
+	return context.WithValue(ctx, delegationKey{}, map[string]any{
+		"client": client, "on_behalf_party": party, "mandate": mandate,
+	})
+}
+
 // WriteHistory appends r to history_record using the writer's clock. It never
 // updates an existing row; db may be a pool or a transaction so the history
 // write commits or rolls back with the change it records. A lifecycle state
@@ -65,6 +76,14 @@ func (w *Writer) WriteHistory(ctx context.Context, db store.DBTX, r HistoryRecor
 		fields = []string{}
 	}
 	now := w.clock.Now()
+	if delegation, ok := ctx.Value(delegationKey{}).(map[string]any); ok {
+		metadata := maps.Clone(r.Metadata)
+		if metadata == nil {
+			metadata = make(map[string]any)
+		}
+		maps.Copy(metadata, delegation)
+		r.Metadata = metadata
+	}
 	metadata, err := encodeHistoryMetadata(r.Metadata)
 	if err != nil {
 		return err
