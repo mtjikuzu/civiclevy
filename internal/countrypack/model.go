@@ -39,10 +39,11 @@ type Role struct {
 	Label string `json:"label"`
 }
 
-// Routing decides the serving office before the first address is supplied.
+// Routing assigns applications. HomeSouth remains for post-registration transfers.
 type Routing struct {
-	Default   string `json:"default"`
-	HomeSouth string `json:"homeSouth"`
+	Default   string        `json:"default"`
+	HomeSouth string        `json:"homeSouth"`
+	Rules     []RoutingRule `json:"rules"`
 }
 
 // Segment is one fixed identifier segment: a run of letters, digits, mixed

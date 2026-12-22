@@ -193,6 +193,7 @@ func insertApplicationVersion(ctx context.Context, db store.DBTX, reference stri
 }
 
 type submissionPinInput struct {
+	office      string
 	reference   string
 	revision    int
 	fromState   string
@@ -247,9 +248,9 @@ func pinSubmission(ctx context.Context, db store.DBTX, in submissionPinInput) (b
 	}
 	tag, err := db.Exec(ctx,
 		`UPDATE party_application
-		 SET state = $3, pack_version = $4, submitted_at = $5, holds = $6, updated_at = $5, pass_reason = $7
+		 SET state = $3, pack_version = $4, submitted_at = $5, holds = $6, updated_at = $5, pass_reason = $7, office = $9
 		 WHERE reference = $1 AND revision = $2 AND state = $8`,
-		in.reference, in.revision, in.toState, in.packVersion, in.now, holds, in.passReason, in.fromState,
+		in.reference, in.revision, in.toState, in.packVersion, in.now, holds, in.passReason, in.fromState, in.office,
 	)
 	if err != nil {
 		return false, fmt.Errorf("pin submission state: %w", err)

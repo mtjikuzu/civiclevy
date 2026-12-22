@@ -5960,6 +5960,7 @@ components:
         first_line: { type: string, maxLength: 160 }
         second_line: { type: string, maxLength: 160 }
         locality: { type: string, maxLength: 160 }
+        district_code: { type: string, description: Pack district code for routing the first physical address. }
         region: { type: string, description: Pack subdivision code; required for HOME addresses. }
         postal_code: { type: string, description: Country-specific postcode; HOME requires 5 digits. }
         country: { type: string, description: Pack jurisdiction code. }
@@ -6077,6 +6078,7 @@ components:
         import_intent: { type: boolean }
         export_intent: { type: boolean }
         expected_refund: { type: string, pattern: '^[0-9]{1,14}(\.[0-9]{1,2})?$' }
+        declared_size: { type: string, enum: [individual, micro, small, medium, large], description: Applicant declaration for office routing only. }
         declared_net_assets: { type: string, pattern: '^[0-9]{1,14}(\.[0-9]{1,2})?$' }
         informal_activity: { type: boolean }
         digital_vat: { $ref: "#/components/schemas/DigitalVAT" }
@@ -6151,6 +6153,7 @@ components:
         import_intent: { type: boolean }
         export_intent: { type: boolean }
         expected_refund: { type: string }
+        declared_size: { type: string, enum: [individual, micro, small, medium, large], description: Applicant declaration for office routing only. }
         declared_net_assets: { type: string }
         informal_activity: { type: boolean }
         digital_vat: { $ref: "#/components/schemas/DigitalVAT" }
@@ -7341,6 +7344,7 @@ components:
       required: [revision]
       additionalProperties: false
       properties:
+        office: { type: string, description: Optional pack office for assisted new registrations. A declared large taxpayer always routes to the large-taxpayer office. }
         pass_reason: { type: string, enum: [non_resident, occasional_trade], description: Only allowed for a light application. }
         revision: { type: integer, minimum: 1 }
         one_time_code: { type: string, description: One-time code verified by the owner for a Tier 1 profile amendment. }
