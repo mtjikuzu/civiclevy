@@ -771,7 +771,7 @@ func (s *Service) hydrateBindings(ctx context.Context, actor auth.Principal, app
 	now := s.clock.Now().UTC()
 	today := now.Format(isoDateLayout)
 	if len(app.Selections) > 0 {
-		app.Eligibility = party.EvaluateTaxChoices(app.Profile, app.Selections, s.pack, today, true, append(s.evalOptions(), countrypack.WithEvidenceChannel(app.Source))...)
+		app.Eligibility = party.EvaluateTaxChoices(app.Profile, app.Selections, s.pack, today, app.Purpose != PurposeProfileAmendment, append(s.evalOptions(), countrypack.WithEvidenceChannel(app.Source))...)
 	} else {
 		app.Eligibility = []countrypack.TaxDecision{}
 	}
@@ -952,9 +952,9 @@ func (s *Service) validateSubmitRequest(app Application, req SubmitRequest, now 
 
 func (s *Service) validateSubmissionSelections(app Application, today string) error {
 	if len(app.Selections) > 0 {
-		if !app.acceptsSelections() {
+		if !party.AllowsSelections(app.Purpose, app.Selections) {
 			return refuse(app.Reference, app.Office, validationError(issueList{{
-				Pointer: selectionPointer, Reason: reasonNotAllowed, Detail: "type selections are only allowed on full registration",
+				Pointer: selectionPointer, Reason: reasonNotAllowed, Detail: party.SelectionPurposeDetail,
 			}}))
 		}
 		_, _, selectionIssues := s.validateOnboardingSelections(app, today)
@@ -986,7 +986,7 @@ func (s *Service) validateOnboardingSelections(app Application, today string) ([
 	if app.Compulsory != nil {
 		return party.ValidateCompulsoryTaxChoices(app.Profile, app.Selections, s.pack, app.Compulsory.StatutoryStart, today, s.evalOptions()...)
 	}
-	return party.ValidateTaxChoices(app.Profile, app.Selections, s.pack, today, true, append(s.evalOptions(), countrypack.WithEvidenceChannel(app.Source))...)
+	return party.ValidateTaxChoices(app.Profile, app.Selections, s.pack, today, app.Purpose != PurposeProfileAmendment, append(s.evalOptions(), countrypack.WithEvidenceChannel(app.Source))...)
 }
 
 func (s *Service) reserveAndScreen(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, app Application, subject duplicate.Subject) (string, []string, error) {
@@ -2014,9 +2014,9 @@ func (s *Service) validateReviseSelections(app Application, raw *[]countrypack.T
 		choices = *raw
 	}
 	if len(choices) > 0 {
-		if !app.acceptsSelections() {
+		if !party.AllowsSelections(app.Purpose, choices) {
 			return nil, refuse(app.Reference, app.Office, validationError(issueList{{
-				Pointer: selectionPointer, Reason: reasonNotAllowed, Detail: "type selections are only allowed on full registration",
+				Pointer: selectionPointer, Reason: reasonNotAllowed, Detail: party.SelectionPurposeDetail,
 			}}))
 		}
 		var normalized []countrypack.TaxChoice
@@ -2024,7 +2024,7 @@ func (s *Service) validateReviseSelections(app Application, raw *[]countrypack.T
 		if app.Compulsory != nil {
 			normalized, _, selectionIssues = party.ValidateCompulsoryTaxChoices(profile, choices, s.pack, app.Compulsory.StatutoryStart, today, s.evalOptions()...)
 		} else {
-			normalized, _, selectionIssues = party.ValidateTaxChoices(profile, choices, s.pack, today, true, s.evalOptions()...)
+			normalized, _, selectionIssues = party.ValidateTaxChoices(profile, choices, s.pack, today, app.Purpose != PurposeProfileAmendment, s.evalOptions()...)
 		}
 		if len(selectionIssues) > 0 {
 			return nil, refuse(app.Reference, app.Office, validationError(issueList(selectionIssues)))
@@ -2841,7 +2841,7 @@ func (s *Service) completeAmendmentWithConfirmation(ctx context.Context, tx pgx.
 	if err := s.recordAmendmentActivity(ctx, tx, amendmentActivityInput{priorProfile: priorProfile, app: app, taxpayer: taxpayer, actor: actor, now: now, requestID: requestID}); err != nil {
 		return result{}, err
 	}
-	completed, err := s.finishAmendmentCommit(ctx, tx, app, commit.shared, taxpayer, now, deliveries)
+	completed, err := s.finishAmendmentCommit(ctx, tx, app, commit, completion, deliveries)
 	if err != nil || !party.SegmentationInputsChanged(priorProfile, app.Profile) {
 		return completed, err
 	}
@@ -2854,17 +2854,24 @@ func (s *Service) completeAmendmentWithConfirmation(ctx context.Context, tx pgx.
 }
 
 func (s *Service) finishAmendmentCommit(ctx context.Context, tx pgx.Tx, app Application,
-	shared *sharedBankRequest, taxpayer TaxpayerSummary, now time.Time, deliveries []string) (result, error) {
+	commit amendmentCommit, completion completionContext, deliveries []string) (result, error) {
+	now := completion.now
 	if err := stopProcessingClock(ctx, tx, app.Reference, now); err != nil {
 		return result{}, err
 	}
-	if err := finalizeLinkedSignals(ctx, tx, app, shared, now); err != nil {
+	if err := finalizeLinkedSignals(ctx, tx, app, commit.shared, now); err != nil {
 		return result{}, err
 	}
 	if err := s.releaseMaintenanceReservation(ctx, tx, app); err != nil {
 		return result{}, err
 	}
-	app.Taxpayer = &taxpayer
+	// Only reserve the new types after releasing the amendment reservation.
+	if len(app.Selections) > 0 {
+		if err := s.requestAmendmentTypes(ctx, tx, app, commit, completion); err != nil {
+			return result{}, err
+		}
+	}
+	app.Taxpayer = &commit.taxpayer
 	return result{app: app, riskDeliveries: deliveries}, nil
 }
 
@@ -3244,13 +3251,36 @@ func (s *Service) validateLaterTypeRequest(ctx context.Context, tx pgx.Tx, party
 	return normalized, decisions, nil
 }
 
+// Recheck against the newly written profile inside the approval transaction.
+// Type decisions retain the original contributors and their own review chain.
+func (s *Service) requestAmendmentTypes(ctx context.Context, tx pgx.Tx, app Application, commit amendmentCommit, c completionContext) error {
+	contributors, err := loadContributors(ctx, tx, app.Reference)
+	if err != nil {
+		return err
+	}
+	requester := app.Maker
+	if requester == "" {
+		requester = app.Owner
+	}
+	actor := auth.Principal{ID: domain.PrincipalID(requester)}
+	info := commit.target
+	info.Revision++
+	_, err = s.requestAuthorizedTypes(ctx, tx, taxTypesRequestInput{
+		actor: actor, requestID: c.requestID, now: c.now, today: c.now.Format(isoDateLayout),
+		req: RequestTaxTypesRequest{Selections: &app.Selections}, sourceApplication: app.Reference, contributors: contributors,
+	}, info, commit.taxpayer, typeRequestChannel(actor, info))
+	return err
+}
+
 type taxTypesRequestInput struct {
-	actor     auth.Principal
-	requestID string
-	tin       string
-	req       RequestTaxTypesRequest
-	now       time.Time
-	today     string
+	sourceApplication string
+	contributors      []domain.PrincipalID
+	actor             auth.Principal
+	requestID         string
+	tin               string
+	req               RequestTaxTypesRequest
+	now               time.Time
+	today             string
 }
 
 func (s *Service) requestTaxTypesCore(ctx context.Context, tx pgx.Tx, in taxTypesRequestInput) (TypeRegistrationBatch, error) {
@@ -3314,7 +3344,7 @@ func (s *Service) requestAuthorizedTypes(ctx context.Context, tx pgx.Tx, in taxT
 	}
 	regs, err := s.persistTypeRegistrations(ctx, tx, typePersistInput{
 		taxpayer: taxpayer.Reference, requester: string(actor.ID), office: partyInfo.Office,
-		packVersion: s.pack.Edition, choices: normalized, contributors: []domain.PrincipalID{actor.ID},
+		packVersion: s.pack.Edition, choices: normalized, contributors: in.contributors, sourceApplication: in.sourceApplication,
 		actor: actor.ID, channel: channel, now: now, requestID: requestID,
 		compulsory: compulsory,
 	})

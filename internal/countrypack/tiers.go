@@ -42,6 +42,7 @@ func DefaultProfileChangeTiers() ProfileChangeTiers {
 			"/profile/declared_net_assets",
 			"/profile/informal_activity",
 			"/profile/legal_form",
+			"/profile/branches",
 			"/profile/directors",
 		},
 		Tier3: []string{
@@ -55,8 +56,8 @@ func DefaultProfileChangeTiers() ProfileChangeTiers {
 			"/profile/registered_name",
 			"/profile/financial_year_end",
 			"/profile/trading_names",
-			"/profile/branches",
 			"/profile/relationships",
+			"/profile/tax_types",
 			"/profile/ownership",
 		},
 	}

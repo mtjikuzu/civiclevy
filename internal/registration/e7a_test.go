@@ -122,6 +122,8 @@ func TestE7aCase1CompanyWith25OutletsReadableUnderOneTIN(t *testing.T) {
 
 func e7aApproveAmendment(t *testing.T, s *testServer, proposed map[string]any, partyRef string) {
 	t.Helper()
+	// Exercise the independent review path for branch amendments.
+	e2mForceReview(s)
 	draft := createDraft(t, s, tokenOwner, "organisation", PurposeProfileAmendment, proposed)
 	rec := s.request(t, tokenOwner, http.MethodPost, submitPath(draft.Reference), mustJSON(t, map[string]any{
 		"revision": 1, "step_up_proof": "step-up-proof-123",
