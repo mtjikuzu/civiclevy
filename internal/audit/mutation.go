@@ -212,7 +212,7 @@ func ReadMutationAudit(ctx context.Context, db store.DBTX, target string) ([]Mut
 		        outcome, purpose, actor, role, channel, ip_address, device_fingerprint,
 		        recorded_at, reason, correlation_reference, sequence, field_path,
 		        before_ciphertext, after_ciphertext, version_reference,
- previous_version_reference, previous_state, next_state, origin
+		        previous_version_reference, previous_state, next_state, origin
 		 FROM mutation_audit
 		 WHERE target = $1
 		 ORDER BY id`,

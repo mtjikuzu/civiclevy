@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
@@ -171,7 +172,7 @@ func newDueWorkResult(day string) DueWorkResult {
 
 func (s *Service) runDailyWork(ctx context.Context, actor auth.Principal, requestID string,
 	req DueWorkRequest, now time.Time) (DueWorkResult, error) {
-	ctx = auth.WithPrincipal(ctx, actor)
+	ctx = api.WithRequestID(auth.WithPrincipal(ctx, actor), requestID)
 	day := dueWorkDay(req, now)
 	if !s.dailyMu.TryLock() {
 		result := newDueWorkResult(day)

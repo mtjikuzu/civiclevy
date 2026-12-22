@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
@@ -27,11 +28,15 @@ func (c Credential) record(ctx context.Context, tx pgx.Tx, action, next string, 
 		ctx = auth.WithPrincipal(ctx, actor)
 	}
 	mc := audit.MutationContextFor(ctx, actor.ID, "", action)
+	correlation := api.RequestID(ctx)
+	if correlation == "" {
+		correlation = c.Reference
+	}
 	return audit.NewWriter(clock.NewFixedClock(now.UTC())).WriteHistory(ctx, tx, audit.HistoryRecord{
 		Target: "credentials:" + c.Taxpayer, TargetKind: "credential", TargetRevision: revision,
 		Action: action, Actor: actor.ID, Office: string(actor.Office), Outcome: "success", Channel: mc.Channel, Reason: action,
 		PreviousState: c.Status, NextState: next, ChangedFields: []string{"status"},
-		BasisReference: c.Reference, CorrelationReference: c.Reference, Purpose: "credential",
+		BasisReference: c.Reference, CorrelationReference: correlation, Purpose: "credential",
 	})
 }
 

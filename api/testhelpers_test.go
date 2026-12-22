@@ -28,6 +28,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 	"github.com/mtjikuzu/civiclevy/internal/server"
 	"github.com/mtjikuzu/civiclevy/internal/statistics"
+	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 	"github.com/mtjikuzu/civiclevy/internal/taxpayer"
 )
@@ -50,6 +51,7 @@ func (a testAllocator) ReserveTx(ctx context.Context, tx pgx.Tx, cmd registratio
 }
 
 type testEnv struct {
+	db     *store.Store
 	server *server.Server
 	pack   *countrypack.Pack
 	clock  clock.Clock
@@ -96,7 +98,7 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		server.WithRoute("/api/v1/profile", regHandler),
 		server.WithRoute("/api/v1/", regHandler),
 	)
-	return &testEnv{server: srv, pack: pack, clock: c}
+	return &testEnv{db: st, server: srv, pack: pack, clock: c}
 }
 
 func asMap(t *testing.T, value any) map[string]any {

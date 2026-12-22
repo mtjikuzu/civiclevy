@@ -337,7 +337,7 @@ func (s *Service) GetMandate(ctx context.Context, actor auth.Principal, requestI
 	now := s.clock.Now().UTC()
 	var out RepresentativeMandate
 	var outcomeErr error
-	err := s.store.WithTx(auth.WithPrincipal(ctx, actor), func(ctx context.Context, tx pgx.Tx) error {
+	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		m, err := s.getMandateCore(ctx, tx, actor, requestID, tin, reference)
 		if err != nil {
 			var ref refusal
@@ -417,7 +417,7 @@ func (s *Service) ListMandates(ctx context.Context, actor auth.Principal, reques
 	now := s.clock.Now().UTC()
 	var out []RepresentativeMandate
 	var outcomeErr error
-	err := s.store.WithTx(auth.WithPrincipal(ctx, actor), func(ctx context.Context, tx pgx.Tx) error {
+	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		list, err := s.listMandatesCore(ctx, tx, actor, requestID, tin)
 		if err != nil {
 			var ref refusal
@@ -675,7 +675,7 @@ func (s *Service) applyMandateTransition(ctx context.Context, tx pgx.Tx, in mand
 	if target == MandateStateAccepted {
 		reasonText = "mandate accepted"
 	}
-	if err := s.writeHistory(ctx, tx, historyInput{target: m.Reference, revision: m.Revision, action: event.Action, actor: actor.ID, office: clientParty.Office, previous: previous, next: target, changed: event.ChangedFields, reason: reasonText, purpose: mandatePurpose, channel: channelForActor(actor), requestID: requestID}); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: m.Reference, previousRevision: m.Revision, revision: m.Revision + 1, action: event.Action, actor: actor.ID, office: clientParty.Office, previous: previous, next: target, changed: event.ChangedFields, reason: reasonText, purpose: mandatePurpose, channel: channelForActor(actor), requestID: requestID}); err != nil {
 		return RepresentativeMandate{}, err
 	}
 	return updated, nil
@@ -744,7 +744,7 @@ func (s *Service) expireMandatesTx(ctx context.Context, tx pgx.Tx, actor auth.Pr
 		if !updated {
 			continue
 		}
-		if err := s.writeHistory(ctx, tx, historyInput{target: m.Reference, revision: m.Revision, action: event.Action, actor: actor.ID, office: fallbackOffice, previous: previous, next: MandateStateExpired, changed: event.ChangedFields, reason: mandateExpiredReason, purpose: mandatePurpose, channel: channelService, requestID: requestID}); err != nil {
+		if err := s.writeHistory(ctx, tx, historyInput{target: m.Reference, previousRevision: m.Revision, revision: m.Revision + 1, action: event.Action, actor: actor.ID, office: fallbackOffice, previous: previous, next: MandateStateExpired, changed: event.ChangedFields, reason: mandateExpiredReason, purpose: mandatePurpose, channel: channelService, requestID: requestID}); err != nil {
 			return err
 		}
 		result.Order = append(result.Order, DailyWorkStep{

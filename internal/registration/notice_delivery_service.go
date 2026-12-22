@@ -36,7 +36,7 @@ func (s *Service) DispatchNotices(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			return s.recordNoticeChange(ctx, tx, n, next, noticeChange{"notice_dispatcher", "dispatch", s.pack.Edition, now})
+			return recordNoticeChange(ctx, tx, n, next, noticeChange{"notice_dispatcher", "dispatch", s.pack.Edition, now})
 		})
 		if err != nil || !found {
 			return err
@@ -81,7 +81,7 @@ func (s *Service) changeNotice(ctx context.Context, c noticeCommand) (noticeStat
 		if next.Revision == n.Revision {
 			return nil
 		}
-		return s.recordNoticeChange(ctx, tx, n, next, noticeChange{string(c.actor.ID), c.source, s.pack.Edition, now})
+		return recordNoticeChange(ctx, tx, n, next, noticeChange{string(c.actor.ID), c.source, s.pack.Edition, now})
 	})
 	if err != nil {
 		return noticeStatus{}, err
@@ -89,7 +89,7 @@ func (s *Service) changeNotice(ctx context.Context, c noticeCommand) (noticeStat
 	return out, denied
 }
 
-func (s *Service) recordNoticeChange(ctx context.Context, tx pgx.Tx, before, after noticeDelivery, c noticeChange) error {
+func recordNoticeChange(ctx context.Context, tx pgx.Tx, before, after noticeDelivery, c noticeChange) error {
 	if err := saveDelivery(ctx, tx, after, c); err != nil {
 		return err
 	}

@@ -28,3 +28,23 @@ func TestE14pClearanceTaskInventory(t *testing.T) {
 		}
 	}
 }
+
+func TestE14pAcknowledgementRollsBackOnAuditFailure(t *testing.T) {
+	t.Parallel()
+	svc, db, _ := newTestService(t, newStepClock(testInstant))
+	c, err := svc.CommitCase(t.Context(), refundCase("atomic", "retry"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(t.Context(), `ALTER TABLE mutation_audit ADD CHECK(action<>'task_acknowledged')`); err != nil {
+		t.Fatal(err)
+	}
+	id := c.Tasks[0].ID
+	if _, err := svc.AcknowledgeNotice(t.Context(), id); err == nil {
+		t.Fatal("acknowledgement succeeded without evidence")
+	}
+	n, err := svc.GetNotice(t.Context(), id)
+	if err != nil || n.AcknowledgedAt != nil {
+		t.Fatalf("notice after rollback = %+v, %v", n, err)
+	}
+}

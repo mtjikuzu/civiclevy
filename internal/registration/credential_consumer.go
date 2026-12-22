@@ -90,7 +90,7 @@ func credentialEventAction(event outbox.Event) (string, string, error) {
 }
 
 func (c *CredentialConsumer) apply(ctx context.Context, tx pgx.Tx, _ string, event outbox.Event) error {
-	ctx = auth.WithPrincipal(ctx, ScheduledServicePrincipal())
+	ctx = auth.WithPrincipal(ctx, auth.Principal{ID: "credential-service", Roles: []auth.Role{auth.RoleService}})
 	ctx = audit.WithOrigin(ctx, "credential_consumer")
 	ctx = api.WithRequestID(ctx, event.ID)
 	kind, target, err := credentialEventAction(event)

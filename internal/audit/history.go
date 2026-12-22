@@ -224,15 +224,18 @@ func (w *Writer) writeHistoryMutation(ctx context.Context, db store.DBTX, r Hist
 	mc := MutationContextFor(ctx, r.Actor, r.Channel, reason)
 	mc.Timestamp = now
 	if err := w.WriteMutation(ctx, db, MutationRecord{
-		Target:               r.Target,
-		TargetKind:           r.TargetKind,
-		TargetRevision:       r.TargetRevision,
-		Action:               r.Action,
-		Outcome:              r.Outcome,
-		Purpose:              r.Purpose,
-		CorrelationReference: r.CorrelationReference,
-		VersionReference:     versionReference,
-		Context:              mc, PreviousVersionReference: previous, PreviousState: r.PreviousState, NextState: r.NextState,
+		Target:                   r.Target,
+		TargetKind:               r.TargetKind,
+		TargetRevision:           r.TargetRevision,
+		Action:                   r.Action,
+		Outcome:                  r.Outcome,
+		Purpose:                  r.Purpose,
+		CorrelationReference:     r.CorrelationReference,
+		VersionReference:         versionReference,
+		Context:                  mc,
+		PreviousVersionReference: previous,
+		PreviousState:            r.PreviousState,
+		NextState:                r.NextState,
 	}); err != nil {
 		return fmt.Errorf("write history mutation context: %w", err)
 	}

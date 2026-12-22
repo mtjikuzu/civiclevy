@@ -57,6 +57,7 @@ func RecordTaskCreation(ctx context.Context, db store.DBTX, id int64, state, cor
 	return WriteState(ctx, db, StateChange{Target: fmt.Sprint(id), Kind: "task_notice", Action: "task_enqueued", After: state, Correlation: correlation, At: at})
 }
 
+// RecordClearanceCreation records the first insert, excluding case replays.
 func RecordClearanceCreation(ctx context.Context, db store.DBTX, ref string, at time.Time) error {
 	return WriteState(ctx, db, StateChange{Target: ref, Kind: "clearance_case", Action: "clearance_opened", After: "open", At: at})
 }

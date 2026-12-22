@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
@@ -189,6 +190,7 @@ func (s *Service) applySuspensionCaseEvaluationTx(ctx context.Context, tx pgx.Tx
 
 func (s *Service) evaluateSuspensionChecksTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
 	requestID string, c *SuspensionCase, data typeActionContext, now time.Time) ([]SuspensionCheck, error) {
+	ctx = api.WithRequestID(auth.WithPrincipal(ctx, actor), requestID)
 	openCheck, err := s.evaluateOpenCasesCheck(ctx, c, data)
 	if err != nil {
 		return nil, err

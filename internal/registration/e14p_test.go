@@ -69,6 +69,9 @@ func TestE14pMandateRelationshipEvidence(t *testing.T) {
 		t.Fatalf("mandate evidence = %+v, %v", entries, err)
 	}
 	offered, accepted := entries[0], entries[1]
+	if accepted.PreviousVersionReference != offered.VersionReference || accepted.TargetRevision != f.mandate.Revision {
+		t.Fatal(accepted)
+	}
 	if offered.NextState != MandateStateOffered || accepted.PreviousState != offered.NextState || accepted.NextState != MandateStateAccepted || accepted.Reason == "" || accepted.Actor == offered.Actor || accepted.Role == "" || accepted.IPAddress == "" {
 		t.Fatal(entries)
 	}
