@@ -394,6 +394,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/taxpayers/{tin}/enquiries/{recipient}` | `get_api_v1_taxpayers_tin_enquiries_recipient` |
 | GET | `/api/v1/taxpayers/{tin}/enquiry/{recipient}` | `get_api_v1_taxpayers_tin_enquiry_recipient` |
 | GET | `/api/v1/profile` | `get_api_v1_profile` |
+| GET | `/api/v1/profile/closures/{request}/notice` | `get_api_v1_profile_closures_request_notice` |
+| GET | `/api/v1/profile/closures/{request}/certificate` | `get_api_v1_profile_closures_request_certificate` |
 | GET | `/api/v1/profile/certificate` | `get_api_v1_profile_certificate` |
 | GET | `/api/v1/transfers/acceptance-tasks` | `get_api_v1_transfers_acceptance_tasks` |
 | POST | `/api/v1/transfers/{reference}/accept` | `post_api_v1_transfers_reference_accept` |
@@ -595,6 +597,11 @@ Operation families:
   registration certificate as a tagged PDF. Each download records the requester
   and keeps the issued serial. The QR and text link contain only the public
   verification URL and serial. A missing or revoked certificate returns 404.
+  After closure, the owner can download the signed deregistration certificate
+  and notice at `GET /api/v1/profile/closures/{request}/certificate` and
+  `GET /api/v1/profile/closures/{request}/notice`. Use the approved taxpayer or
+  tax type status request reference. Each tagged PDF shows the closure scope
+  and effective date. Downloads return 404 until issuance.
 - **Migration preview**: `POST /api/v1/migrations/preview` dry-runs a migration
   batch supplied as `application/json` (`rows` of row objects) or `text/csv`
   with columns `row,tin,kind,issuer,document_kind,document_number,official_name`.

@@ -20,13 +20,14 @@ const (
 	StatusValid   = "valid"
 	StatusInvalid = "invalid"
 
-	KindNotice       = "deregistration_notice"
-	KindRegistration = "registration"
-	KindTaxType      = "tax_type"
+	KindDeregistration = "deregistration_certificate"
+	KindNotice         = "deregistration_notice"
+	KindRegistration   = "registration"
+	KindTaxType        = "tax_type"
 )
 
 // Credential is one issued registry credential. Terminal deregistration marks
-// every valid credential invalid with the closure effective date.
+// every valid registration credential invalid with the closure effective date.
 type Credential struct {
 	Reference                 string     `json:"reference"`
 	Taxpayer                  string     `json:"taxpayer"`
@@ -172,7 +173,7 @@ func InvalidateForTaxpayerTx(ctx context.Context, tx pgx.Tx, taxpayer, effective
 		`UPDATE issued_credential
 		 SET status = 'invalid', invalidated_at = $2,
 		     invalidation_effective_date = $3::date, updated_at = $2
-		 WHERE taxpayer = $1 AND status = 'valid' AND kind <> 'deregistration_notice'
+		 WHERE taxpayer = $1 AND status = 'valid' AND kind NOT IN ('deregistration_notice','deregistration_certificate')
 		 RETURNING `+`reference, taxpayer, tax_type, kind, serial, status,
 		     issued_at, invalidated_at,
 		     COALESCE(to_char(invalidation_effective_date, 'YYYY-MM-DD'), ''),
@@ -218,7 +219,7 @@ func InvalidateForTaxTypeTx(ctx context.Context, tx pgx.Tx, taxpayer, taxType, e
 		`UPDATE issued_credential
 		 SET status = 'invalid', invalidated_at = $3,
 		     invalidation_effective_date = $4::date, updated_at = $3
-		 WHERE taxpayer = $1 AND tax_type = $2 AND status = 'valid' AND kind <> 'deregistration_notice'
+		 WHERE taxpayer = $1 AND tax_type = $2 AND status = 'valid' AND kind NOT IN ('deregistration_notice','deregistration_certificate')
 		 RETURNING `+`reference, taxpayer, tax_type, kind, serial, status,
 		     issued_at, invalidated_at,
 		     COALESCE(to_char(invalidation_effective_date, 'YYYY-MM-DD'), ''),

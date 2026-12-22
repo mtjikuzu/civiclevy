@@ -946,9 +946,15 @@ func checkCredentialLinksAndTypes(c CredentialPolicy) error {
 	if !editionPattern.MatchString(c.NoticeSerialPrefix) {
 		return invalid("credential.noticeSerialPrefix", reasonSerialPrefix)
 	}
+	if !editionPattern.MatchString(c.DeregistrationSerialPrefix) {
+		return invalid("credential.deregistrationSerialPrefix", reasonSerialPrefix)
+	}
+	if err := checkCredentialTypes(c.DeregistrationTypes, "credential.deregistrationTypes"); err != nil {
+		return err
+	}
 	// Version 4-M fits 62 bytes in byte mode. Allow for the serial separator
 	// and the 16 hexadecimal digits appended to each configured prefix.
-	longest := max(len(c.RegistrationSerialPrefix), len(c.TaxTypeSerialPrefix), len(c.NoticeSerialPrefix), len(c.RefundSerialPrefix))
+	longest := max(len(c.RegistrationSerialPrefix), len(c.TaxTypeSerialPrefix), len(c.NoticeSerialPrefix), len(c.RefundSerialPrefix), len(c.DeregistrationSerialPrefix))
 	if len(c.VerificationBaseURL())+longest+17 > 62 {
 		return invalid("credential.statusListURL", "verification link exceeds QR capacity")
 	}
