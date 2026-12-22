@@ -258,6 +258,7 @@ func newTestServerAt(t *testing.T, pack *countrypack.Pack, c clock.Clock, opts .
 		server.ReadinessFunc(func(context.Context) error { return nil }),
 		slog.New(slog.DiscardHandler),
 		testResolver(),
+		server.WithPublicRoute(taxpayer.ValidityPath, taxpayer.NewValidityHandler(tinSvc)),
 		server.WithRoute("/api/v1/audit/", timelineHandler),
 		server.WithRoute("/api/v1/parties/", party.NewHandler(partySvc)),
 		server.WithRoute("/api/v1/registrations/", regHandler),
