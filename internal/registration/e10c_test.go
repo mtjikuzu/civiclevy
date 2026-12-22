@@ -63,7 +63,7 @@ func (f *successionFixture) approve(t *testing.T, actor string, want int) {
 func TestE10cPurchaseMayFirstAlertsComplianceOnceForUnpaidDebt(t *testing.T) {
 	t.Parallel()
 	f := newSuccessionFixture(t, "acquisition")
-	balances := NewLocalBalanceAdapter()
+	balances := newTestBalances()
 	balances.SeedBalance(TaxTypeBalance{TaxType: "vat", Kind: BalanceKindDebit, Unpaid: true, Amount: "50.00"})
 	f.svc.balances = balances
 	f.record(t)

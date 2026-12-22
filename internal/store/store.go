@@ -277,3 +277,17 @@ func (s *Store) expectedVersion() (int64, error) {
 	}
 	return latest, nil
 }
+
+// WorkerPool isolates background transactions from request and delivery
+// connections. The parent owns migrations. Cancellation closes this pool.
+func (s *Store) WorkerPool(ctx context.Context, limit int32) (*Store, error) {
+	cfg := s.pool.Config()
+	cfg.MinConns, cfg.MinIdleConns, cfg.MaxConns = 0, 0, limit
+	cfg.ConnConfig.RuntimeParams["statement_timeout"] = "10000"
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	context.AfterFunc(ctx, pool.Close)
+	return &Store{pool: pool, key: s.key}, nil
+}

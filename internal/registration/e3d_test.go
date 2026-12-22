@@ -77,7 +77,7 @@ func newE3dFixtureAt(t *testing.T, at time.Time, number, given, family string, t
 		types = []string{"vat"}
 	}
 	open := NewLocalOpenCasesAdapter()
-	balances := NewLocalBalanceAdapter()
+	balances := newTestBalances()
 	filing := NewLocalSuspensionFilingAdapter()
 	s := newE3dServerAt(t, at, WithOpenCasesPort(open), WithBalancePort(balances),
 		WithSuspensionFilingPort(filing))

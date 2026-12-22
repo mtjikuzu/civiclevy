@@ -519,9 +519,6 @@ func (s *Service) appendDeregistrationReturnEscalationTx(ctx context.Context, tx
 func (s *Service) evaluateDeregistrationBalancesTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
 	requestID string, statusReq TaxpayerStatusRequest, cctx deregistrationClearanceContext,
 	now time.Time) (DeregistrationGate, error) {
-	if s.balances == nil {
-		return DeregistrationGate{}, fmt.Errorf("balances adapter unavailable")
-	}
 	toleranceText, tolerance, err := s.clearanceTolerance()
 	if err != nil {
 		return DeregistrationGate{}, err
@@ -532,11 +529,14 @@ func (s *Service) evaluateDeregistrationBalancesTx(ctx context.Context, tx pgx.T
 	reasons := make(map[string]bool)
 	outcome := SuspensionCheckPassed
 	for _, taxType := range cctx.types {
-		balance, err := s.balances.Balance(ctx, BalanceQuery{
-			Taxpayer: statusReq.Taxpayer, TIN: cctx.taxpayer.TIN, TaxType: taxType,
-		})
+		q := s.balanceQuery(cctx.registrationByType[taxType], taxType, now)
+		balance, err := s.readBalance(ctx, q)
 		if err != nil {
-			return DeregistrationGate{}, err
+			detail, reason := q.failure(err)
+			entries = append(entries, detail)
+			reasons[reason] = true
+			outcome = mergeDeregistrationGateOutcome(outcome, SuspensionCheckFailed)
+			continue
 		}
 		entry, entryOutcome, entryReason, err := s.evaluateDeregistrationBalanceTx(ctx, tx, deregistrationBalanceInput{
 			clearance: clearance, taxType: taxType, balance: balance, toleranceText: toleranceText, tolerance: tolerance,
@@ -614,6 +614,11 @@ func (s *Service) evaluateDeregistrationCreditTx(ctx context.Context, tx pgx.Tx,
 	statusReq TaxpayerStatusRequest, taxType string, balance TaxTypeBalance,
 	now time.Time) (map[string]any, string, string, error) {
 	detail := BalanceSummary(balance)
+	if !isZeroDecimalText(balance.ReservedCredit) {
+		const reason = "credit_reserved"
+		detail["reason"] = reason
+		return detail, SuspensionCheckFailed, reason, nil
+	}
 	verified, err := hasVerifiedPayoutAccount(ctx, tx, statusReq.Taxpayer)
 	if err != nil {
 		return nil, "", "", err

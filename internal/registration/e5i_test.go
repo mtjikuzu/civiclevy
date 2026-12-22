@@ -8,10 +8,10 @@ import (
 	"testing"
 )
 
-func newVATTransfer(t *testing.T) (*e5bFixture, *LocalFilingSimulation, *LocalBalanceAdapter) {
+func newVATTransfer(t *testing.T) (*e5bFixture, *LocalFilingSimulation, *testBalances) {
 	t.Helper()
 	filing := NewLocalFilingSimulation()
-	balances := NewLocalBalanceAdapter()
+	balances := newTestBalances()
 	s := newTestServerWith(t, WithFilingSimulation(filing), WithBalancePort(balances))
 	app := approveBusiness(t, s, "000000912", "Nora", "New", "500000.00", []any{})
 	activateTypes(t, s, app.Taxpayer.TIN, fixedInstant.Format(isoDateLayout), "vat")
@@ -95,10 +95,10 @@ func TestE5iSourceFailuresAndUnpreparedObligations(t *testing.T) {
 
 func TestE5iBalanceWarnings(t *testing.T) {
 	t.Parallel()
-	balances := NewLocalBalanceAdapter()
+	balances := newTestBalances()
 	svc := &Service{balances: balances}
-	q := BalanceQuery{TaxType: "vat"}
-	balances.SeedBalance(TaxTypeBalance{TaxType: q.TaxType, Kind: BalanceKindDebit, Amount: "0.00"})
+	q := BalanceQuery{TaxType: "vat", Registration: "vat-1", Currency: "ABC", FractionalDigits: 2, Cutoff: fixedInstant}
+	balances.SeedBalance(TaxTypeBalance{TaxType: q.TaxType, Kind: BalanceKindNone, Amount: "0.00"})
 	if _, ok := svc.balanceWarning(t.Context(), q); ok {
 		t.Fatal("warning for zero")
 	}

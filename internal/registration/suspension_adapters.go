@@ -32,24 +32,6 @@ type OpenCasesPort interface {
 	OpenCases(ctx context.Context, query OpenCasesQuery) ([]OpenCase, error)
 }
 
-// BalanceQuery asks the balances port for the outstanding balance of one tax
-// type.
-type BalanceQuery struct {
-	Taxpayer string
-	TIN      string
-	TaxType  string
-}
-
-// TaxTypeBalance is the outstanding balance reported by the balances adapter.
-type TaxTypeBalance struct {
-	Currency          string `json:"currency,omitempty"` // Omitted by adapters that report only pack currency.
-	TaxType           string `json:"tax_type"`
-	Amount            string `json:"amount,omitempty"`
-	Kind              string `json:"kind"`
-	Unpaid            bool   `json:"unpaid,omitempty"`
-	PaymentNoticeDate string `json:"payment_notice_date,omitempty"`
-}
-
 // BalancePort is the read-only port that answers a tax type's balance.
 type BalancePort interface {
 	Balance(ctx context.Context, query BalanceQuery) (TaxTypeBalance, error)
@@ -230,48 +212,6 @@ func (a *LocalOpenCasesAdapter) OpenCases(_ context.Context, query OpenCasesQuer
 		out = append(out, entry)
 	}
 	return out, nil
-}
-
-// LocalBalanceAdapter is the in-process local adapter for the balances port.
-type LocalBalanceAdapter struct {
-	mu       sync.RWMutex
-	balances map[string]TaxTypeBalance
-}
-
-// NewLocalBalanceAdapter returns an empty local balances adapter.
-func NewLocalBalanceAdapter() *LocalBalanceAdapter {
-	return &LocalBalanceAdapter{balances: make(map[string]TaxTypeBalance)}
-}
-
-// SeedBalance stores the balance fixture for its tax type.
-func (a *LocalBalanceAdapter) SeedBalance(balance TaxTypeBalance) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.balances == nil {
-		a.balances = make(map[string]TaxTypeBalance)
-	}
-	a.balances[balance.TaxType] = balance
-}
-
-// ClearBalance removes the fixture for one tax type.
-func (a *LocalBalanceAdapter) ClearBalance(taxType string) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	delete(a.balances, taxType)
-}
-
-// Balance returns the fixture balance for the queried tax type, or a zero
-// balance when no fixture exists.
-func (a *LocalBalanceAdapter) Balance(_ context.Context, query BalanceQuery) (TaxTypeBalance, error) {
-	if strings.TrimSpace(query.TaxType) == "" {
-		return TaxTypeBalance{}, fmt.Errorf("balance query requires a tax type")
-	}
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-	if balance, ok := a.balances[query.TaxType]; ok {
-		return balance, nil
-	}
-	return TaxTypeBalance{TaxType: query.TaxType, Kind: BalanceKindNone}, nil
 }
 
 // LocalSuspensionFilingAdapter is the in-process local Filing adapter for

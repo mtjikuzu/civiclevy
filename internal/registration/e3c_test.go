@@ -49,7 +49,7 @@ func e3cPackWithLeadDays(t *testing.T, days int) *countrypack.Pack {
 func newE3cFixtureWithPack(t *testing.T, pack *countrypack.Pack, number, given, family string) *e3bFixture {
 	t.Helper()
 	open := NewLocalOpenCasesAdapter()
-	balances := NewLocalBalanceAdapter()
+	balances := newTestBalances()
 	filing := NewLocalSuspensionFilingAdapter()
 	s := newTestServerWithPack(t, pack,
 		WithOpenCasesPort(open), WithBalancePort(balances), WithSuspensionFilingPort(filing))

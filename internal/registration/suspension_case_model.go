@@ -603,10 +603,16 @@ func stringOr(fallback, value string) string {
 
 // BalanceSummary describes a balance for the recorded check detail.
 func BalanceSummary(balance TaxTypeBalance) map[string]any {
-	return map[string]any{
-		fieldKind:             balance.Kind,
-		"amount":              balance.Amount,
-		"unpaid":              balance.Unpaid,
-		"payment_notice_date": balance.PaymentNoticeDate,
-	}
+	detail := balanceIdentity(balance.Registration, balance.TaxType, balance.Currency, balance.Cutoff)
+	detail["source_revision"] = balance.SourceRevision
+	detail["active_plan"] = balance.ActivePlan
+	detail["debit"] = balance.Debit
+	detail["credit"] = balance.Credit
+	detail["reserved_credit"] = balance.ReservedCredit
+	detail["available_credit"] = balance.AvailableCredit
+	detail[fieldKind] = balance.Kind
+	detail["amount"] = balance.Amount
+	detail["unpaid"] = balance.Unpaid
+	detail["payment_notice_date"] = balance.PaymentNoticeDate
+	return detail
 }
