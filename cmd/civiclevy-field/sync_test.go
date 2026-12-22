@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -207,6 +208,52 @@ func TestFieldReceiptRequiresPacketAndDraftReference(t *testing.T) {
 		ref, err := acknowledgedReference([]byte(tc.data), "one")
 		if ref != tc.want || (err == nil) != (tc.want != "") {
 			t.Fatal(tc.data, ref, err)
+		}
+	}
+}
+
+func TestFieldSyncRejectsInvalidSettingsBeforeReadingQueue(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		args   []string
+		reason string
+	}{
+		{[]string{"sync"}, "expected -server"},
+		{[]string{"sync", "-server"}, "flag needs an argument"},
+		{[]string{"sync", "-server", "http://registry.example.test", "-principal", fieldToken}, "HTTPS"},
+		{[]string{"sync", "-server", "https://name@registry.example.test", "-principal", fieldToken}, "HTTPS"},
+	} {
+		if _, err := invoke("", "", tc.args...); err == nil || !strings.Contains(err.Error(), tc.reason) {
+			t.Fatal(tc.args, err)
+		}
+	}
+}
+
+func TestFieldSyncRetainsPacketOnRedirectAndCancellation(t *testing.T) {
+	t.Parallel()
+	dir := kit(t)
+	if _, err := invoke(dir, answers, "capture"); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/elsewhere" {
+			t.Error("followed redirect")
+		}
+		http.Redirect(w, r, "/elsewhere", http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+	for _, cancel := range []bool{false, true} {
+		ctx, stop := context.WithCancel(t.Context())
+		if cancel {
+			stop()
+		}
+		err := synchronize(ctx, dir, []string{"-server", srv.URL, "-principal", fieldToken}, io.Discard)
+		stop()
+		if err == nil || cancel != errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+		if status, err := invoke(dir, "", "status"); err != nil || status != "1 pending\n" {
+			t.Fatal(status, err)
 		}
 	}
 }
