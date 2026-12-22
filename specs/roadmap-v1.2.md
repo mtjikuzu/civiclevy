@@ -2,7 +2,7 @@
 
 The product reference is [PRD v1.2](prd/prd-v1.2.md) ([PDF](prd/prd-v1.2.pdf)), which defines REG-001 to REG-050.
 The build contract is [the registry build pack](registry-build-pack.md) (R1 to R14) plus [ARCHITECTURE.md](../ARCHITECTURE.md).
-This file maps one onto the other and defines the extended backlog (E0 to E15) that follows R14b.
+This file maps one onto the other and defines the extended backlog (E0 to E16) that follows R14b.
 
 ## Precedence
 
@@ -1609,6 +1609,36 @@ Let a checker or supervisor who did not contribute to an application escalate it
 - Given an application the supervisor captured, when that supervisor escalates it, then it is refused as a contributor action.
 - Given a dual sign-off type, when one senior approver approves twice, then the second call is refused and the application stays held with one partial approval.
 - Given two distinct senior approvers, when both approve, then exactly one taxpayer and one TIN exist.
+
+### Epic E16 · Publish the registry's cross-module contract
+
+### E16a · Track filing resumptions by registration | REG-041 | Depends on E3i
+
+Key the Filing schedule projection and replay lookup by registration and month. Compare dates only with the latest resumption for that registration. Outside scope are cadence truncation and rollback safety (E14s) and dispatcher wiring (E14u).
+
+- Given VAT registrations 101 and 102 resuming in June 2026, when Filing applies both instructions twice, then June has 2 entries, 1 per registration.
+- Given VAT registration 101 resumed in July 2026 and 102 has no entries, when June resumptions arrive for 102 then 101, then Filing accepts 102 and rejects only 101 as stale.
+
+### E16b · Standardise identifiers and duplicate rules | REG-014, REG-049, REG-044 | Depends on E1c, E4i
+
+Define one canonical field per identifier and map every legacy field by operation. Cover `taxpayer`, `taxpayer_reference` and `target`, `registration` and `registration_reference`, `case_ref` and `case_reference`, `amendment` and `request_reference`, and `task_action` and `task_payload.action`. Specify stable business keys and duplicate rules for each operation. Include debit type in deregistration debit keys. Outside scope are dispatcher wiring (E14u) and rollback safety (E14s).
+
+- Given 2 copies of the same task for case 301, when one uses `case_ref` and `task_action` and the other uses `case_reference` and `task_payload.action`, then both resolve to 1 business key and create 1 task.
+- Given 2 debits of different types for deregistration case 302 with otherwise identical fields, when each is submitted twice, then the outbox records 2 debit events, 1 per type.
+
+### E16c · Publish the outbound event contract | REG-014, REG-049 | Depends on E16b, E1e, E1f
+
+Publish a versioned `api/asyncapi.yaml` beside `api/openapi.yaml`, with JSON Schemas and a short catalogue of outbox events, outbound instructions by destination and task messages. Describe logical channels without assuming a deployed broker. Check coverage in CI against subscribed types, producer actions and pack templates. Dispatcher wiring stays with E14u and rollback safety with E14s.
+
+- Given 1 event that produces instructions for 2 destinations and 1 task message, when a contributor looks up the event, then the catalogue links all 4 messages to their schemas and channels.
+- Given 1 undocumented subscribed type, 1 undocumented producer action and 1 pack template referencing an undeclared field, when CI checks the contract, then it reports all 3 gaps and fails.
+
+### E16d · Version outbound payloads and handle legacy messages | REG-014, REG-049 | Depends on E16c
+
+Give each new payload an explicit schema identifier and version. Define compatible changes and when a new version is required. Document each current unversioned shape as a legacy variant. Test synthetic fixtures against the real builders and receivers. Outside scope are rewriting stored messages, dispatcher wiring (E14u) and rollback safety (E14s).
+
+- Given 1 legacy fixture and 1 version 1 payload from the builder for the same operation, when the receiver processes both, then it recognises both shapes and applies the operation once.
+- Given a receiver supporting version 1, when it receives 1 version 99 payload and 1 malformed version 1 payload, then it rejects both, records distinct unknown-version and malformed-payload errors and applies 0 changes.
 
 ## Not in this backlog
 
