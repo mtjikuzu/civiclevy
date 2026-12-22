@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/auth"
@@ -33,8 +34,8 @@ func run(ctx context.Context, args []string, input io.Reader, output io.Writer) 
 		return err
 	}
 	op := flags.Arg(0)
-	if flags.NArg() != 1 || (op != "preview" && op != "import" && op != "resolve") || (op != "preview" && (*csv || *source != "")) {
-		return errors.New("expected [flags] preview | resolve | import with request body on stdin")
+	if flags.NArg() != 1 || !slices.Contains([]string{"preview", "import", "resolve", "reconcile"}, op) || (op != "preview" && (*csv || *source != "")) {
+		return errors.New("expected [flags] preview | resolve | import | reconcile with request body on stdin")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, *endpoint+"/api/v1/migrations/"+op, input)
 	if err != nil {
