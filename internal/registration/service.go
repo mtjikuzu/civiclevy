@@ -3152,7 +3152,7 @@ func (s *Service) completeInitialTypeInsert(ctx context.Context, tx pgx.Tx, in i
 			return err
 		}
 	}
-	_, err = s.activateTypeRegistrationTx(ctx, tx, typeActivationInput{reg: in.reg, actor: in.actor, office: in.office, channel: channelService, day: in.start, now: in.now, requestID: in.requestID})
+	_, err = s.activateTypeRegistrationTx(ctx, tx, typeActivationInput{reg: in.reg, actor: in.actor, office: in.office, channel: channelService, day: in.start, evaluationDay: in.now.UTC().Format(isoDateLayout), now: in.now, requestID: in.requestID})
 	return err
 }
 

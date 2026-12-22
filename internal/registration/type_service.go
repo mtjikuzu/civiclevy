@@ -220,7 +220,7 @@ func (s *Service) authorizeTypeOperator(ctx context.Context, tx pgx.Tx, actor au
 	return s.typeCheckerError(ctx, tx, actor, partyInfo, regRef)
 }
 
-func (s *Service) typeEligibilityIssues(ctx context.Context, tx pgx.Tx, reg TypeRegistration, day string) ([]party.FieldIssue, error) {
+func (s *Service) typeEligibilityIssues(ctx context.Context, tx pgx.Tx, reg TypeRegistration, day string, opts ...countrypack.EvalOption) ([]party.FieldIssue, error) {
 	taxpayer, found, err := loadTaxpayerByReference(ctx, tx, reg.Taxpayer)
 	if err != nil {
 		return nil, err
@@ -238,10 +238,10 @@ func (s *Service) typeEligibilityIssues(ctx context.Context, tx pgx.Tx, reg Type
 	if parentStateAsOf(history, day, taxpayer.Status) != TaxpayerStatusActive {
 		return []party.FieldIssue{{Pointer: pointerTaxpayer, Reason: "inactive", Detail: "parent restriction is in force"}}, nil
 	}
-	return s.typeChoiceEligibilityIssues(ctx, tx, reg, day)
+	return s.typeChoiceEligibilityIssues(ctx, tx, reg, day, opts...)
 }
 
-func (s *Service) typeChoiceEligibilityIssues(ctx context.Context, tx pgx.Tx, reg TypeRegistration, day string) ([]party.FieldIssue, error) {
+func (s *Service) typeChoiceEligibilityIssues(ctx context.Context, tx pgx.Tx, reg TypeRegistration, day string, extra ...countrypack.EvalOption) ([]party.FieldIssue, error) {
 	taxpayer, found, err := loadTaxpayerByReference(ctx, tx, reg.Taxpayer)
 	if err != nil {
 		return nil, err
@@ -266,7 +266,7 @@ func (s *Service) typeChoiceEligibilityIssues(ctx context.Context, tx pgx.Tx, re
 	choices := []countrypack.TaxChoice{{
 		Type: reg.Type, BranchReference: reg.BranchReference, RequestedStart: reg.RequestedStart, Voluntary: reg.Voluntary, Details: reg.Details,
 	}}
-	opts := s.evalOptions()
+	opts := append(s.evalOptions(), extra...)
 	if tax, _ := s.pack.TaxDefinition(reg.Type); len(tax.Prerequisites) > 0 {
 		batch := ""
 		if reg.State == TypeRegistrationStatePending || reg.State == TypeRegistrationStateApproved {
@@ -439,7 +439,7 @@ func (s *Service) activateApprovedType(ctx context.Context, tx pgx.Tx, review ty
 	if review.effectiveStart > review.today {
 		return nil
 	}
-	_, err := s.activateTypeRegistrationTx(ctx, tx, typeActivationInput{reg: &review.data.reg, actor: review.actor.ID, office: review.data.partyInfo.Office, channel: channelService, day: review.effectiveStart, now: review.now, requestID: review.requestID})
+	_, err := s.activateTypeRegistrationTx(ctx, tx, typeActivationInput{reg: &review.data.reg, actor: review.actor.ID, office: review.data.partyInfo.Office, channel: channelService, day: review.effectiveStart, evaluationDay: review.today, now: review.now, requestID: review.requestID})
 	return err
 }
 
@@ -651,13 +651,14 @@ func (s *Service) validateTypeActivation(data typeActionContext, today string) e
 }
 
 type typeActivationInput struct {
-	reg       *TypeRegistration
-	actor     domain.PrincipalID
-	office    string
-	channel   string
-	day       string
-	now       time.Time
-	requestID string
+	evaluationDay string
+	reg           *TypeRegistration
+	actor         domain.PrincipalID
+	office        string
+	channel       string
+	day           string
+	now           time.Time
+	requestID     string
 }
 
 func (s *Service) activateTypeRegistrationTx(ctx context.Context, tx pgx.Tx, in typeActivationInput) (bool, error) {
@@ -667,7 +668,7 @@ func (s *Service) activateTypeRegistrationTx(ctx context.Context, tx pgx.Tx, in 
 	if !ok {
 		return false, ErrStateConflict
 	}
-	eligibility, err := s.typeEligibilityIssues(ctx, tx, *reg, day)
+	eligibility, err := s.typeEligibilityIssues(ctx, tx, *reg, day, countrypack.WithEvaluationDay(in.evaluationDay))
 	if err != nil {
 		if !errors.Is(err, domain.ErrConflict) {
 			return false, err

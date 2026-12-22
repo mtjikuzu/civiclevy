@@ -33,7 +33,7 @@ func TestE13qCompanyAndIndividualIncomePolicies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	company := TaxChoiceFacts{Resident: true, LegalForm: "company", SkipStart: true}
+	company := TaxChoiceFacts{Today: pack.ValidFrom, Resident: true, LegalForm: "company", SkipStart: true}
 	individual := TaxChoiceFacts{Resident: true, Individual: true, SkipStart: true}
 	for _, tc := range []struct {
 		code        string

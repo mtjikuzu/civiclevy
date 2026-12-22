@@ -20,13 +20,44 @@ func (p *Pack) Money(input string) (domain.Money, error) {
 	return domain.NewMoney(p.Currency, p.FractionalDigits, minor)
 }
 
-// vatThresholds validates the pair both at load time and before evaluation.
-func (p *Pack) vatThresholds() (domain.Money, domain.Money, error) {
-	voluntary, err := p.Money(p.Taxes.VAT.VoluntaryFrom)
+// VATThresholds holds the two eligibility boundaries in pack currency.
+type VATThresholds struct {
+	VoluntaryFrom string `json:"voluntaryFrom"`
+	DirectFrom    string `json:"directFrom"`
+}
+
+func (p *Pack) vatRows() DatedTable[VATThresholds] {
+	vat := p.Taxes.VAT
+	if vat.Thresholds != nil {
+		return vat.Thresholds
+	}
+	// Preserve the legacy JSON and checksum by projecting the pair only on read.
+	return DatedTable[VATThresholds]{{ID: vat.Edition, From: p.ValidFrom, Value: VATThresholds{VoluntaryFrom: vat.VoluntaryFrom, DirectFrom: vat.DirectFrom}}}
+}
+
+func (p *Pack) checkVATRows() error {
+	vat := p.Taxes.VAT
+	if vat.Thresholds != nil && (vat.VoluntaryFrom != "" || vat.DirectFrom != "") {
+		return invalid("taxes.vat", "cannot combine dated and undated thresholds")
+	}
+	rows := p.vatRows()
+	if err := rows.validate(p, "taxes.vat.thresholds"); err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if _, _, err := p.vatThresholds(row.Value); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p *Pack) vatThresholds(pair VATThresholds) (domain.Money, domain.Money, error) {
+	voluntary, err := p.Money(pair.VoluntaryFrom)
 	if err != nil {
 		return domain.Money{}, domain.Money{}, invalid("taxes.vat.voluntaryFrom", reasonInvalidThreshold)
 	}
-	direct, err := p.Money(p.Taxes.VAT.DirectFrom)
+	direct, err := p.Money(pair.DirectFrom)
 	if err != nil {
 		return domain.Money{}, domain.Money{}, invalid("taxes.vat.directFrom", reasonInvalidThreshold)
 	}
