@@ -18,6 +18,7 @@ type ReviewSignal struct {
 	RelatedParties []RelatedParty `json:"related_parties,omitempty"`
 }
 
+// RelatedParty groups all shared roles held at one other party.
 type RelatedParty struct {
 	Party string   `json:"party"`
 	Roles []string `json:"roles"`
