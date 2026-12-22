@@ -17,6 +17,9 @@ func WithBackdateAuthority() EvalOption {
 }
 
 func (t TaxType) checkStartPolicy() error {
+	if months := t.VATStartMonths; months != nil && (t.Eligibility != TaxTypeVAT || *months < 1 || *months > 2) {
+		return invalid(settingTaxTypes, "VAT start must be the first or second month after approval")
+	}
 	if t.IncomeStart != "" && (t.Eligibility != TaxTypeIncome || (t.IncomeStart != IncomeCommencement && t.IncomeStart != IncomeApproval)) {
 		return invalid(settingTaxTypes, "invalid income start rule")
 	}
@@ -31,11 +34,17 @@ func (t TaxType) checkStartPolicy() error {
 
 // AlignedStart returns the earliest permitted calendar day on or after day.
 func (t TaxType) AlignedStart(day string) string {
-	if t.StartAlignment != firstOfMonth {
+	if t.VATStartMonths == nil && t.StartAlignment != firstOfMonth {
 		return day
 	}
 	d, err := time.Parse(time.DateOnly, day)
-	if err != nil || d.Day() == 1 {
+	if err != nil {
+		return day
+	}
+	if t.VATStartMonths != nil {
+		return t.earliestStart(d).Format(time.DateOnly)
+	}
+	if d.Day() == 1 {
 		return day
 	}
 	return d.AddDate(0, 1, 1-d.Day()).Format(time.DateOnly)
@@ -48,4 +57,11 @@ func (t TaxType) ApprovalStart(start, requested, approved string) string {
 		return start
 	}
 	return max(start, t.AlignedStart(approved))
+}
+
+func (t TaxType) earliestStart(today time.Time) time.Time {
+	if t.VATStartMonths != nil {
+		return today.AddDate(0, *t.VATStartMonths, 1-today.Day())
+	}
+	return today.AddDate(0, 0, -t.BackdateDays)
 }

@@ -2470,7 +2470,7 @@ func (s *Service) carryOnboardingTypeRequests(ctx context.Context, tx pgx.Tx, in
 	if err != nil {
 		return err
 	}
-	if app.Purpose == party.PurposeDigitalVAT && regs[0].State != TypeRegistrationStateActive {
+	if app.Purpose == party.PurposeDigitalVAT && regs[0].State != TypeRegistrationStateActive && regs[0].EffectiveStart <= now.Format(isoDateLayout) {
 		return ErrStateConflict
 	}
 	if app.Compulsory != nil {
@@ -3049,7 +3049,7 @@ func (s *Service) persistTypeRegistrations(ctx context.Context, tx pgx.Tx, in ty
 			reg := &out[i]
 			if err := s.completeInitialTypeInsert(ctx, tx, initialTypeComplete{
 				reg: reg, actor: in.actor, office: in.office, channel: in.channel,
-				approvedBy: in.approvedBy, approvedAt: in.approvedAt, start: reg.RequestedStart,
+				approvedBy: in.approvedBy, approvedAt: in.approvedAt, start: s.typeApprovalEffectiveStart(*reg, registrationDay),
 				now: in.now, requestID: in.requestID,
 			}); err != nil {
 				return nil, err
@@ -3142,6 +3142,11 @@ func (s *Service) completeInitialTypeInsert(ctx context.Context, tx pgx.Tx, in i
 	}
 	if !approved {
 		return ErrStateConflict
+	}
+	if in.start > in.now.Format(isoDateLayout) {
+		in.reg.State = TypeRegistrationStateApproved
+		in.reg.EffectiveStart = in.start
+		return nil
 	}
 	if in.reg.Compulsory != nil {
 		if err := setTypeRegistrationApproval(ctx, tx, in.reg.Reference, in.approvedBy, in.approvedAt); err != nil {

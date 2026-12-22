@@ -12,6 +12,7 @@ func TestStartPoliciesValidatedAtLoad(t *testing.T) {
 		value any
 		index int
 	}{
+		{"vatStartMonths", 0, 1}, {"vatStartMonths", 3, 1}, {"vatStartMonths", 1, 0},
 		{"incomeStart", "unknown", 0}, {"incomeStart", "commencement", 1}, {"startAlignment", "weekday", 0}, {"startHorizonDays", 0, 0}, {"backdateDays", -1, 0},
 	} {
 		_, err := loadMutated(t, func(m map[string]any) {
@@ -56,5 +57,32 @@ func TestStartBoundariesAndBackdateAuthority(t *testing.T) {
 	}
 	if got := tax.ApprovalStart("2026-11-01", facts.Today, "2026-12-02"); got != "2026-11-01" {
 		t.Fatal(got)
+	}
+}
+
+func TestE13tGSTUsesVATCalendarAtApproval(t *testing.T) {
+	t.Parallel()
+	pack, err := loadMutated(t, func(m map[string]any) {
+		taxes := obj(m, "taxes")
+		taxes["types"] = append(arr(taxes, "types"), map[string]any{
+			"code": "gst", "label": "GST", "eligibility": "vat", "vatStartMonths": 2,
+			"prerequisites": []string{}, "companions": []string{}, "independentMoves": []string{},
+		})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tax, ok := pack.TaxDefinition("gst")
+	if !ok {
+		t.Fatal("missing GST")
+	}
+	for _, tc := range []struct{ start, approved, want string }{
+		{"2027-01-01", "2026-12-31", "2027-02-01"},
+		{"2027-01-01", "2026-12-01", "2027-02-01"},
+		{"2027-03-01", "2026-12-31", "2027-03-01"},
+	} {
+		if got := tax.ApprovalStart(tc.start, "2026-11-30", tc.approved); got != tc.want {
+			t.Error(tc, got)
+		}
 	}
 }
