@@ -12,20 +12,24 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
+// Service profiles the register under the active country pack.
 type Service struct {
 	db     *store.Store
 	pack   *countrypack.Pack
 	writer *audit.Writer
 }
 
+// NewService binds the pack and protected read audit writer to the register.
 func NewService(db *store.Store, pack *countrypack.Pack, writer *audit.Writer) *Service {
 	return &Service{db, pack, writer}
 }
 
+// Export returns identifier-free counts across all offices.
 func (s *Service) Export(ctx context.Context) (Report, error) {
 	return scan(ctx, s.db, s.pack, "")
 }
 
+// Details audits access and restricts findings to the assigned active office.
 func (s *Service) Details(ctx context.Context, p auth.Principal, requestID string) (Report, error) {
 	const target = "register_quality"
 	office := string(p.Office)

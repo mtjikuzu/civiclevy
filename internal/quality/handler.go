@@ -11,8 +11,10 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/httproute"
 )
 
+// Path serves the authenticated register quality report.
 const Path = "/api/v1/register/quality"
 
+// NewHandler mounts the aggregate and detailed views behind shared authentication.
 func NewHandler(s *Service) http.Handler {
 	mux := httproute.NewMux()
 	mux.Handle(Path, s.handle, httproute.GET(httproute.Access{Ownership: "none", Office: "active for details", RequiresPrincipal: true, Description: "Authenticated aggregates. Only scoped staff can request active-office findings."}))

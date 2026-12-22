@@ -7,6 +7,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 )
 
+// Finding identifies affected taxpayers without exposing the matching value.
 type Finding struct {
 	Dimension  string   `json:"dimension"`
 	Field      string   `json:"field"`
@@ -14,6 +15,7 @@ type Finding struct {
 	References []string `json:"references"`
 }
 
+// Report counts findings by dimension and field within the examined sample.
 type Report struct {
 	Examined  int                       `json:"examined"`
 	Truncated bool                      `json:"truncated"`
