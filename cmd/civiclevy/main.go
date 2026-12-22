@@ -23,6 +23,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/credential"
+	"github.com/mtjikuzu/civiclevy/internal/delivery"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/duplicate"
 	"github.com/mtjikuzu/civiclevy/internal/external"
@@ -174,6 +175,8 @@ func wireStoreServices(ctx context.Context, st *store.Store, pack *countrypack.P
 	if err != nil {
 		return nil, err
 	}
+	deliveryHandler := delivery.NewHandler(dispatcher)
+	opts = append(opts, server.WithRoute(delivery.Path, deliveryHandler), server.WithRoute(delivery.Path+"/", deliveryHandler))
 	startEventDelivery(ctx, dispatcher, regSvc.DispatchNotices)
 	return opts, nil
 }

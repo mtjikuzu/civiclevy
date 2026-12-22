@@ -542,6 +542,76 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/deliveries:
+    get:
+      operationId: get_api_v1_deliveries
+      tags: [Audit]
+      summary: Inspect delivery status, attempts and unresolved dead letters
+      description: Supply a subject, a destination or both. For an application use its reference as the subject. The subject status includes all subscribers even when filtering details by destination. Pending or claimed work gives in_progress. Once every destination acknowledges the status is complete. A dead letter blocking every destination gives failed and a mix of blocked and acknowledged destinations gives partial.
+      parameters:
+        - { name: subject, in: query, schema: { type: string }, example: draft-one }
+        - { name: destination, in: query, schema: { type: string }, example: local }
+      x-access-policy:
+        roles: [auditor, supervisor]
+        ownership: own_office
+        office: own_office
+        separation_of_duties: false
+        requires_principal: true
+        description: Auditors and supervisors may inspect deliveries in their assigned active office.
+      responses:
+        '200':
+          description: Office-scoped delivery details in subject order
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeliveryStatus' }
+              example:
+                status: failed
+                deliveries:
+                  - subject: draft-one
+                    event_id: event-example
+                    destination: local
+                    revision: 1
+                    sequence: 1
+                    state: dead_lettered
+                    attempts: [{ attempt: 1, outcome: failed, attempted_at: '2026-12-15T12:00:00Z' }]
+                    dead_letter: { id: 7, dead_lettered_at: '2026-12-15T12:00:00Z' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/deliveries/dead-letters/{id}/requeue:
+    post:
+      operationId: post_api_v1_deliveries_dead_letters_id_requeue
+      tags: [Audit]
+      summary: Requeue an unresolved dead letter
+      description: Returns the original delivery to pending without changing event identity, subject order, destination or previous attempts. Records the operator in history. Resolved and out-of-office letters return 404.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 }, example: 7 }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [supervisor]
+        ownership: own_office
+        office: own_office
+        separation_of_duties: false
+        requires_principal: true
+        description: Supervisors may requeue unresolved dead letters in their assigned active office.
+      responses:
+        '200':
+          description: Requeued delivery
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [dead_letter_id, state]
+                properties:
+                  dead_letter_id: { type: integer, format: int64 }
+                  state: { type: string, enum: [pending] }
+              example: { dead_letter_id: 7, state: pending }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/audit/timeline:
     get:
       operationId: get_api_v1_audit_timeline
@@ -5984,6 +6054,41 @@ components:
           examples:
             example: { $ref: '#/components/examples/UnavailableProblemExample' }
   schemas:
+    DeliveryStatus:
+      type: object
+      required: [deliveries]
+      properties:
+        status: { type: string, enum: [complete, in_progress, partial, failed] }
+        deliveries:
+          type: array
+          items:
+            type: object
+            required: [subject, event_id, destination, revision, sequence, state, attempts]
+            properties:
+              subject: { type: string }
+              event_id: { type: string }
+              destination: { type: string }
+              revision: { type: integer }
+              sequence: { type: integer }
+              state: { type: string, enum: [pending, claimed, acknowledged, dead_lettered] }
+              next_attempt_at: { type: string, format: date-time }
+              acknowledged_at: { type: string, format: date-time }
+              attempts:
+                type: array
+                items:
+                  type: object
+                  required: [attempt, outcome, attempted_at]
+                  properties:
+                    attempt: { type: integer }
+                    outcome: { type: string, enum: [acknowledged, failed, abandoned] }
+                    attempted_at: { type: string, format: date-time }
+                    next_attempt_at: { type: string, format: date-time }
+              dead_letter:
+                type: object
+                required: [id, dead_lettered_at]
+                properties:
+                  id: { type: integer, format: int64 }
+                  dead_lettered_at: { type: string, format: date-time }
     FrequencyProposal:
       type: object
       additionalProperties: false
