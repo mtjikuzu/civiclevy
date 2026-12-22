@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
@@ -96,4 +98,26 @@ func loadFirstImportIntentOn(ctx context.Context, db store.DBTX, partyRef string
 		return "", fmt.Errorf("load first import intent: %w", err)
 	}
 	return first, nil
+}
+
+// Take the maximum per director so links from unrelated people never add up.
+func loadEntryFacts(ctx context.Context, db store.DBTX, app Application, directors, owners []string, f *countrypack.EntryFacts) error {
+	return db.QueryRow(ctx, `SELECT
+ EXISTS(SELECT FROM risk_signal WHERE application=$1 AND application_revision=$2 AND signal_type='shared_bank_reference'),
+ EXISTS(SELECT FROM risk_signal WHERE application=$1 AND application_revision=$2 AND signal_type='shared_physical_address'),
+ COALESCE(bool_or(disqualified) FILTER (WHERE person_key=ANY($3)),false),
+ COALESCE(max(liquidated_debtors) FILTER (WHERE person_key=ANY($3)),0),
+ COALESCE(bool_or(high_risk) FILTER (WHERE person_key=ANY($4)),false),
+ COALESCE(to_char(max(birth_date) FILTER (WHERE person_key=ANY($4) AND birth_date <= $5::date),'YYYY-MM-DD'),'')
+ FROM risk_person_fact WHERE person_key=ANY($3) OR person_key=ANY($4)`, app.Reference, app.Revision, directors, owners, f.AssessedOn).Scan(
+		&f.SharedBank, &f.SharedAddress, &f.Disqualified, &f.MaxLiquidatedDebtors, &f.HighRiskOwner, &f.YoungestBirthDate)
+}
+
+func insertEntryScore(ctx context.Context, db store.DBTX, app Application, now time.Time, stage, edition string, score countrypack.RiskScore) error {
+	_, err := db.Exec(ctx, `INSERT INTO application_risk_score
+ (application,application_revision,stage,assessed_at,pack_version,rule_id,tier,total,contributions)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+ ON CONFLICT (application,application_revision,stage) DO NOTHING`,
+		app.Reference, app.Revision, stage, now, edition, countrypack.RuleRisk, score.Tier, score.Total, score.Contributions)
+	return err
 }

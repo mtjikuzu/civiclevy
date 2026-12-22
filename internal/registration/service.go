@@ -1124,6 +1124,9 @@ func (s *Service) finishSubmission(ctx context.Context, tx pgx.Tx, actor auth.Pr
 	if err := s.screenLinkedSignals(ctx, tx, d.app, d.now); err != nil {
 		return result{}, err
 	}
+	if err := s.recordEntryScore(ctx, tx, d.app, d.now, "submission"); err != nil {
+		return result{}, err
+	}
 	if err := s.captureSubmissionChanges(ctx, tx, d.app, d.now); err != nil {
 		return result{}, err
 	}
