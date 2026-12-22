@@ -1088,7 +1088,7 @@ func (p *Pack) checkProfileFollowUp() error {
 	if !p.hasOfficeCode(rules.LargeTaxpayerOffice) {
 		return invalid("profileFollowUp.largeTaxpayerOffice", unknownOfficeReason)
 	}
-	if len(rules.LargeTaxpayerSegment) > 40 || strings.ContainsAny(rules.LargeTaxpayerSegment, " \t\n") {
+	if strings.TrimSpace(rules.LargeTaxpayerSegment) == "" || len(rules.LargeTaxpayerSegment) > 40 || strings.ContainsAny(rules.LargeTaxpayerSegment, " \t\n") {
 		return invalid("profileFollowUp.largeTaxpayerSegment", "invalid segment")
 	}
 	return checkFollowUpSectors(p, rules.LargeTaxpayerSectors)

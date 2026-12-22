@@ -22,25 +22,35 @@ func (s *Service) reviewAnnualSegments(ctx context.Context, tx pgx.Tx, actor aut
 		return fmt.Errorf("load annual segmentation candidates: %w", err)
 	}
 	for _, c := range candidates {
-		previous := countrypack.AnnualReview{Boundary: c.PreviousBoundary, YearsBelow: c.PreviousYears, HysteresisYears: c.PreviousPeriod}
-		for year := c.FirstYear; year <= date.Year(); year++ {
-			record, err := s.annualClassification(ctx, tx, c, year, date.Year())
-			if err != nil {
-				return err
-			}
-			review := s.pack.ReviewSegmentation(c.Boundary, record.SegmentationDecision, previous)
-			if err := insertAnnualReview(ctx, tx, c.Taxpayer, year, record, review, now); err != nil {
-				return fmt.Errorf("record annual segmentation: %w", err)
-			}
-			if err := s.writeHistory(ctx, tx, historyInput{
-				target: c.Party, revision: record.ProfileRevision, action: "annual_segmentation", actor: actor.ID, office: c.Office,
-				changed: []string{"annual_segmentation"}, reason: record.RuleID, purpose: purposeSegmentation, channel: channelService, requestID: requestID,
-				metadata: map[string]any{"review_year": year, "years_below": review.YearsBelow, "recommend_demotion": review.RecommendDemotion},
-			}); err != nil {
-				return err
-			}
-			previous = review
+		if err := s.reviewAnnualCandidate(ctx, tx, actor, requestID, c, date.Year(), now); err != nil {
+			return err
 		}
+	}
+	return s.deliverSegmentTransfers(ctx, tx, actor, requestID, now)
+}
+
+func (s *Service) reviewAnnualCandidate(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, c annualCandidate, currentYear int, now time.Time) error {
+	previous := countrypack.AnnualReview{Boundary: c.PreviousBoundary, YearsBelow: c.PreviousYears, HysteresisYears: c.PreviousPeriod}
+	for year := c.FirstYear; year <= currentYear; year++ {
+		record, err := s.annualClassification(ctx, tx, c, year, currentYear)
+		if err != nil {
+			return err
+		}
+		review := s.pack.ReviewSegmentation(c.Boundary, record.SegmentationDecision, previous)
+		if err := insertAnnualReview(ctx, tx, c.Taxpayer, year, record, review, now); err != nil {
+			return fmt.Errorf("record annual segmentation: %w", err)
+		}
+		if err := s.writeHistory(ctx, tx, historyInput{
+			target: c.Party, revision: record.ProfileRevision, action: "annual_segmentation", actor: actor.ID, office: c.Office,
+			changed: []string{"annual_segmentation"}, reason: record.RuleID, purpose: purposeSegmentation, channel: channelService, requestID: requestID,
+			metadata: map[string]any{"review_year": year, "years_below": review.YearsBelow, "recommend_demotion": review.RecommendDemotion},
+		}); err != nil {
+			return err
+		}
+		if year == currentYear {
+			return s.annualSegmentTransfer(ctx, tx, c, record, review, year)
+		}
+		previous = review
 	}
 	return nil
 }

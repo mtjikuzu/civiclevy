@@ -432,6 +432,11 @@ func (s *Service) consumePromotionRequest(ctx context.Context, actor auth.Princi
 	opened := false
 	var out TransferCase
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if req.Taxpayer != "" {
+			if _, err := lockTaxpayer(ctx, tx, req.Taxpayer); err != nil {
+				return err
+			}
+		}
 		existing, found, err := loadTransferCaseBySourceKey(ctx, tx, req.Key)
 		if err != nil {
 			return err
@@ -465,22 +470,16 @@ func (s *Service) openPromotionTransferTx(ctx context.Context, tx pgx.Tx, actor 
 	if err != nil {
 		return TransferCase{}, err
 	}
-	profile, profileFound, err := loadPartyProfile(ctx, tx, info.Reference, info.Revision)
+	boundary, err := assignedBoundary(ctx, tx, info.Reference)
 	if err != nil {
 		return TransferCase{}, err
 	}
-	if !profileFound {
-		return TransferCase{}, fmt.Errorf("party profile missing for %s revision %d", info.Reference, info.Revision)
-	}
-	if err := s.verifyPromotionDestination(ctx, actor, requestID, info, profile, toOffice); err != nil {
-		return TransferCase{}, err
-	}
-	return s.openTransferCaseTx(ctx, tx, actor, requestID, transferOpen{
+	return s.openVerifiedSegmentTransfer(ctx, tx, actor, requestID, transferOpen{
 		taxpayer: taxpayer, party: info, fromOffice: info.Office, toOffice: toOffice,
-		fromSegment: currentSegment(ctx, tx, info.Reference), toSegment: toSegment,
+		fromSegment: boundary, toSegment: toSegment,
 		trigger: TransferTriggerStrategicSectorPromotion, state: TransferStatePending,
-		districtChecked: true, sourceKey: req.Key, reason: "strategic_sector_promotion",
-	}, now)
+		sourceKey: req.Key, reason: TransferTriggerStrategicSectorPromotion,
+	}, "", now)
 }
 
 func loadPromotionTarget(ctx context.Context, tx pgx.Tx, req outbound.Request) (TaxpayerSummary, partyRecord, error) {

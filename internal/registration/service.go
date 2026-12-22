@@ -2724,15 +2724,16 @@ func (s *Service) completeAmendmentWithConfirmation(ctx context.Context, tx pgx.
 	if err := s.recordAmendmentActivity(ctx, tx, amendmentActivityInput{priorProfile: priorProfile, app: app, taxpayer: taxpayer, actor: actor, now: now, requestID: requestID}); err != nil {
 		return result{}, err
 	}
-	if party.SegmentationInputsChanged(priorProfile, app.Profile) {
-		if err := s.persistSegmentation(ctx, tx, segmentationPersistInput{
-			application: app.Reference, office: app.Office, partyRef: target.Reference, kind: target.Kind,
-			profile: app.Profile, revision: nextRevision, actor: actor, now: now, requestID: requestID,
-		}); err != nil {
-			return result{}, err
-		}
+	completed, err := s.finishAmendmentCommit(ctx, tx, app, commit.shared, taxpayer, now, deliveries)
+	if err != nil || !party.SegmentationInputsChanged(priorProfile, app.Profile) {
+		return completed, err
 	}
-	return s.finishAmendmentCommit(ctx, tx, app, commit.shared, taxpayer, now, deliveries)
+	// Hand the released maintenance reservation to any resulting transfer
+	// within this same approval transaction.
+	return completed, s.persistSegmentation(ctx, tx, segmentationPersistInput{
+		application: app.Reference, office: app.Office, partyRef: target.Reference, kind: target.Kind,
+		taxpayer: taxpayer.Reference, profile: app.Profile, revision: nextRevision, actor: actor, now: now, requestID: requestID,
+	})
 }
 
 func (s *Service) finishAmendmentCommit(ctx context.Context, tx pgx.Tx, app Application,

@@ -38,3 +38,28 @@ func TestAnnualReviewUsesAssignedBoundaryAndConfiguredPeriod(t *testing.T) {
 		t.Fatal(r)
 	}
 }
+
+func TestSegmentTransferTargetsRespectCoolingAndPackCodes(t *testing.T) {
+	t.Parallel()
+	p := segmentationPack(t)
+	p.ProfileFollowUp.LargeTaxpayerSegment = "ltu"
+	d := SegmentationDecision{Outcome: SegmentationOutcomeClassified, Size: SizeMedium}
+	if p.TransferTarget("ltu", d, false) != "" || p.TransferTarget("ltu", d, true) != SizeMedium {
+		t.Fatal("incorrect demotion")
+	}
+	d.ServiceGroup = ServiceGroupHNWI
+	if p.TransferTarget(SizeMedium, d, false) != ServiceGroupHNWI {
+		t.Fatal("missing high wealth route")
+	}
+	d.Size = SizeLarge
+	d.ServiceGroup = ServiceGroupLarge
+	if p.TransferTarget(SizeMedium, d, false) != "ltu" || p.TransferTarget("ltu", d, false) != "" {
+		t.Fatal("incorrect large assignment")
+	}
+	if p.TransferTarget(SizeSmall, SegmentationDecision{}, false) != "" {
+		t.Fatal("unclassified transfer")
+	}
+	if _, err := loadMutated(t, func(m map[string]any) { delete(obj(m, "profileFollowUp"), "largeTaxpayerSegment") }); err == nil {
+		t.Fatal("accepted missing target")
+	}
+}
