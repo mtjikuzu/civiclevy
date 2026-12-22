@@ -36,6 +36,7 @@ const (
 	accessOfficeOwn                   = "own_office"
 	accessOwnershipStaffScoped        = "staff_same_office_scoped"
 	accessOwnershipStaffSameOffice    = "staff_same_office"
+	accessOwner                       = ownerClosureChannel
 	accessOwnerOrMaker                = "owner_or_maker_same_office"
 )
 
@@ -53,9 +54,13 @@ var (
 		RequiresPrincipal: true,
 		Description:       "An applicant creates and submits a self-service application owned by its principal ID, or a maker creates and submits an assisted application in its active pack office. Other roles are refused with 403.",
 	}
+	ownerClosureAccess = httproute.Access{
+		Roles: []string{accessRoleApplicant}, Ownership: accessOwner, Office: accessNone,
+		RequiresPrincipal: true, Description: "Only the signed-in applicant who owns this taxpayer record.",
+	}
 	applicationOwnerAccess = httproute.Access{
 		Roles:             []string{accessRoleApplicant},
-		Ownership:         "owner",
+		Ownership:         accessOwner,
 		Office:            accessNone,
 		RequiresPrincipal: true,
 		Description:       "The application owner (principal ID equals owner) only.",
@@ -235,7 +240,7 @@ var (
 		Description:       "A service principal with an assigned active office in scope, or a maker or checker whose active office is valid and in scope.",
 	}
 	selfProfileAccess = httproute.Access{
-		Ownership:         "owner",
+		Ownership:         accessOwner,
 		Office:            accessNone,
 		RequiresPrincipal: true,
 		Description:       "Any authenticated principal reading the party whose owner is its own principal ID; it cannot address another party.",
@@ -363,6 +368,8 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/taxpayers/{tin}/segmentation", h.handleSegmentation, httproute.GET(partyStaffAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/segmentation/{revision}", h.handleSegmentationRevision, httproute.GET(partyStaffAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/status", h.handleTaxpayerStatus, httproute.GET(partyOwnerOrStaffAccess))
+	mux.Handle("/api/v1/taxpayers/{tin}/closure-requests", h.handleOwnerClosures, httproute.GET(ownerClosureAccess), httproute.POST(ownerClosureAccess))
+	mux.Handle("/api/v1/taxpayers/{tin}/closure-requests/{request}/withdraw", h.handleOwnerClosureWithdrawal, httproute.POST(ownerClosureAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/status-requests", h.handleTaxpayerStatusRequests, httproute.GET(partyOwnerOrStaffAccess), httproute.POST(partyMakerAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/status-requests/{request}/approve", h.handleTaxpayerStatusApprove, httproute.POST(partyCheckerAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/status-requests/{request}/reject", h.handleTaxpayerStatusReject, httproute.POST(partyCheckerAccess))

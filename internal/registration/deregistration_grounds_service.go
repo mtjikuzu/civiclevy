@@ -14,6 +14,7 @@ import (
 const deregistrationVerificationReadReason = "deregistration_verification_read"
 
 type groundVerificationCall struct {
+	RequestID       string
 	Actor           auth.Principal
 	TIN             string
 	StatusReference string
@@ -45,13 +46,13 @@ func (s *Service) loadVerificationCase(ctx context.Context, tx pgx.Tx, data pare
 // VerifyDeregistrationGrounds captures the confirming source and evidence for
 // a pending terminal deregistration or death case, returning the persisted
 // verification result and any missing-proof checklist entries.
-func (s *Service) VerifyDeregistrationGrounds(ctx context.Context, actor auth.Principal, _, tin, statusReference string,
+func (s *Service) VerifyDeregistrationGrounds(ctx context.Context, actor auth.Principal, requestID, tin, statusReference string,
 	req DeregistrationVerificationRequest) (DeregistrationGroundVerification, error) {
 	now := s.clock.Now().UTC()
 	today := now.Format("2006-01-02")
 	var out DeregistrationGroundVerification
 	call := groundVerificationCall{
-		Actor: actor, TIN: tin, StatusReference: statusReference,
+		Actor: actor, RequestID: requestID, TIN: tin, StatusReference: statusReference,
 		Request: req, Now: now, Today: today,
 	}
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
@@ -74,6 +75,9 @@ func (s *Service) verifyGroundsCore(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return DeregistrationGroundVerification{}, err
 	}
+	if state.StatusReq.Channel == ownerClosureChannel && state.StatusReq.Maker == string(call.Actor.ID) {
+		return DeregistrationGroundVerification{}, refuse(state.Data.partyInfo.Reference, state.Data.partyInfo.Office, domain.ErrForbidden)
+	}
 	eval := groundContext{
 		Data: state.Data, StatusReq: state.StatusReq, ExistingEvidence: state.Evidence,
 		Actor: call.Actor.ID, Now: call.Now, Today: call.Today,
@@ -87,6 +91,11 @@ func (s *Service) verifyGroundsCore(ctx context.Context, tx pgx.Tx,
 	saved, err := s.persistGroundPlan(ctx, tx, eval, plan, state.Existing)
 	if err != nil {
 		return DeregistrationGroundVerification{}, err
+	}
+	if state.StatusReq.Channel == ownerClosureChannel {
+		if err := s.confirmOwnerClosure(ctx, tx, state, call); err != nil {
+			return DeregistrationGroundVerification{}, err
+		}
 	}
 	if err := s.hydrateVerificationArtifacts(ctx, tx, &saved); err != nil {
 		return DeregistrationGroundVerification{}, err
