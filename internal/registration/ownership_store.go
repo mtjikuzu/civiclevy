@@ -93,6 +93,7 @@ func approveOwnershipDeclaration(ctx context.Context, db store.DBTX, reference, 
 }
 
 type ownershipVersionInput struct {
+	personKeys    []string
 	version       OwnershipVersion
 	declaration   string
 	partyRef      string
@@ -107,10 +108,10 @@ func insertOwnershipVersion(ctx context.Context, db store.DBTX, in ownershipVers
 	_, err := db.Exec(ctx,
 		`INSERT INTO ownership_version
 		 (taxpayer, version, declaration, party, entity_kind, pack_version,
-		  threshold_percent, payload_ciphertext, approved_by, approved_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+		  threshold_percent, payload_ciphertext, approved_by, approved_at, person_keys)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
 		version.Taxpayer, version.Version, declaration, partyRef, version.EntityKind,
-		version.PackVersion, version.ThresholdPercent, payloadCipher, approvedBy, approvedAt,
+		version.PackVersion, version.ThresholdPercent, payloadCipher, approvedBy, approvedAt, in.personKeys,
 	)
 	if err != nil {
 		return fmt.Errorf("insert ownership version: %w", err)

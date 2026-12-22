@@ -267,7 +267,8 @@ func (s *Service) commitOwnership(ctx context.Context, tx pgx.Tx, subject owners
 		Parties: parties,
 	}
 	if err := insertOwnershipVersion(ctx, tx, ownershipVersionInput{
-		version: version, declaration: version.Declaration, partyRef: subject.partyInfo.Reference,
+		personKeys: s.personKeys(parties),
+		version:    version, declaration: version.Declaration, partyRef: subject.partyInfo.Reference,
 		approvedBy: string(approval.actor.ID), payloadCipher: row.Payload, approvedAt: approval.now,
 	}); err != nil {
 		return OwnershipVersion{}, err

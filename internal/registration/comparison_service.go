@@ -21,6 +21,10 @@ func (s *Service) hydrateComparisons(ctx context.Context, actor auth.Principal, 
 	if err != nil {
 		return err
 	}
+	app.ReviewSignals, err = loadReviewSignals(ctx, s.store, *app)
+	if err != nil {
+		return err
+	}
 	if !reviewer {
 		candidates = slices.DeleteFunc(candidates, func(c duplicate.Candidate) bool { return c.MatchBand != duplicate.MatchBandAdvisory })
 	}
@@ -28,6 +32,11 @@ func (s *Service) hydrateComparisons(ctx context.Context, actor auth.Principal, 
 	if len(candidates) == 0 || !actor.HasAnyRole(auth.RoleChecker, auth.RoleSupervisor) {
 		return nil
 	}
+	return s.addCandidateComparisons(ctx, actor, app)
+}
+
+func (s *Service) addCandidateComparisons(ctx context.Context, actor auth.Principal, app *Application) error {
+	candidates := app.Candidates
 	subject, err := subjectFromProfile(app.Kind, app.Profile)
 	if err != nil {
 		return err

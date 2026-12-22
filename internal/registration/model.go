@@ -311,6 +311,7 @@ type Application struct {
 	Contributors         []string                  `json:"contributors,omitempty"`
 	History              []audit.HistoryEntry      `json:"history,omitempty"`
 	Decisions            []Decision                `json:"decisions,omitempty"`
+	ReviewSignals        []ReviewSignal            `json:"review_signals,omitempty"`
 	Candidates           []duplicate.Candidate     `json:"candidates,omitempty"`
 	TypeRegistrations    []TypeRegistration        `json:"type_registrations,omitempty"`
 	TierRouting          *TierRouting              `json:"tier_routing,omitempty"`
