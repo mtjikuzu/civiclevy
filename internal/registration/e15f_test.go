@@ -63,3 +63,24 @@ func TestE15fPersonalActivationRefinesProfile(t *testing.T) {
 		t.Fatalf("subtype %v, found %v: %v", profile.Subtype, found, err)
 	}
 }
+
+func TestE15fCorporateFlagsSurviveRead(t *testing.T) {
+	t.Parallel()
+	for _, category := range []string{"dormant", "non_profit"} {
+		t.Run(category, func(t *testing.T) {
+			t.Parallel()
+			s := newTestServer(t)
+			tin := e7bApproveOrganisation(t, s, withAddress(validOrganisation(), "9 Market Road")).Taxpayer.TIN
+			details := map[string]any{"category": category}
+			if category == "non_profit" {
+				details["exemption_evidence"] = "EX-123"
+			}
+			choice := map[string]any{"type": "income_tax", "details": details}
+			batch := createLaterTypeBatch(t, s, tokenOwner, tin, choice)
+			reg := loadTypeRegistrationByRef(t, s, tin, batch.Registrations[0].Reference)
+			if reg.Details == nil || reg.Details.Category != category || reg.Exempt != (category == "non_profit") || reg.Dormant != (category == "dormant") {
+				t.Fatal(reg)
+			}
+		})
+	}
+}

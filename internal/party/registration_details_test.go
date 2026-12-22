@@ -1,6 +1,7 @@
 package party
 
 import (
+	"path"
 	"testing"
 
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
@@ -44,7 +45,7 @@ func TestE15fCategoryRequirements(t *testing.T) {
 			if len(issues) > 0 {
 				t.Errorf("%+v: %v", tc.declaration, issues)
 			}
-		} else if len(issues) == 0 || issues[0].Pointer != "/selections/0/details/"+tc.field && !(tc.field == "." && issues[0].Pointer == "/selections/0/details") {
+		} else if len(issues) == 0 || issues[0].Pointer != path.Join("/selections/0/details", tc.field) {
 			t.Errorf("%+v: wanted %s, got %v", tc.declaration, tc.field, issues)
 		}
 	}
