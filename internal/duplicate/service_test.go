@@ -418,12 +418,16 @@ func assertConcurrentWinner(t *testing.T, st *store.Store, results []concurrentR
 		if !errors.Is(res.err, ErrDuplicateIdentity) {
 			t.Fatalf("loser %s error = %v, want ErrDuplicateIdentity", res.application, res.err)
 		}
-		if strings.Contains(res.err.Error(), winnerApp) {
-			t.Fatalf("loser error disclosed holder: %q", res.err.Error())
-		}
 	}
 	if winners != 1 {
 		t.Fatalf("concurrent winners = %d, want 1", winners)
+	}
+	// Results arrive in completion order. Identify the winner before checking
+	// any losing response for disclosure of its application reference.
+	for _, res := range results {
+		if res.err != nil && strings.Contains(res.err.Error(), winnerApp) {
+			t.Fatalf("loser error disclosed holder: %q", res.err.Error())
+		}
 	}
 	if got := scalarInt(t, st, `SELECT count(*) FROM identity_record`); got != 1 {
 		t.Fatalf("concurrent identity rows = %d, want 1", got)
