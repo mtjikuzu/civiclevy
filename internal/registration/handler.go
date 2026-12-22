@@ -781,11 +781,11 @@ func (h handler) handleLegalOpinion(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h handler) handleReject(w http.ResponseWriter, r *http.Request) {
-	principal, req, ok := decodeAction[ReasonRequest](w, r)
+	principal, req, ok := decodeAction[rejectRequest](w, r)
 	if !ok {
 		return
 	}
-	app, err := h.svc.Reject(r.Context(), principal, api.RequestID(r.Context()), r.PathValue("id"), req)
+	app, err := h.svc.reject(r.Context(), principal, api.RequestID(r.Context()), r.PathValue("id"), req)
 	if err != nil {
 		writeError(w, r, err)
 		return

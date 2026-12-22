@@ -32,7 +32,7 @@ const screeningColumns = reservationBaseColumns + `,
 const candidateColumns = `application, revision, candidate_reference,
 	candidate_kind, candidate_application, criterion, reason, corroboration,
 	score, match_band, field_scores,
-	office, resolution, reviewer, resolution_reason, resolved_at, pack_version,
+	office, resolution, reviewer, resolution_reason, resolution_signature, resolved_at, pack_version,
 	created_at`
 
 type rowScanner interface {
@@ -325,7 +325,7 @@ func insertCandidate(ctx context.Context, db store.DBTX, c Candidate) (bool, err
 		     candidate_kind = excluded.candidate_kind, match_band = excluded.match_band,
 		     corroboration = excluded.corroboration, field_scores = excluded.field_scores,
 		     pack_version = excluded.pack_version,
-		     resolution = 'open', reviewer = '', resolution_reason = '', resolved_at = NULL
+		     resolution = 'open', reviewer = '', resolution_reason = '', resolution_signature = '', resolved_at = NULL
 		 WHERE (excluded.criterion = 'exact_identity'
 		   AND (review_candidate.criterion <> excluded.criterion OR review_candidate.resolution = 'distinct'))
 		    OR (excluded.criterion IN ('name_equal', 'name_similar')
@@ -354,7 +354,7 @@ func scanCandidate(scanner rowScanner) (Candidate, error) {
 		&c.Application, &c.Revision, &c.CandidateReference, &c.CandidateKind,
 		&c.CandidateApplication, &c.Criterion, &c.Reason, &c.Corroboration,
 		&c.Score, &c.MatchBand, &fieldScoresJSON,
-		&c.Office, &c.Resolution, &c.Reviewer, &c.ResolutionReason,
+		&c.Office, &c.Resolution, &c.Reviewer, &c.ResolutionReason, &c.ResolutionSignature,
 		&resolvedAt, &c.PackVersion, &c.CreatedAt,
 	); err != nil {
 		return Candidate{}, err
@@ -418,6 +418,7 @@ type candidateResolution struct {
 	reference   string
 	resolution  string
 	reviewer    string
+	signature   string
 	reason      string
 	now         time.Time
 }
@@ -425,10 +426,10 @@ type candidateResolution struct {
 func resolveCandidateUpdate(ctx context.Context, db store.DBTX, p candidateResolution) (bool, error) {
 	tag, err := db.Exec(ctx,
 		`UPDATE review_candidate
-		 SET resolution = $4, reviewer = $5, resolution_reason = $6, resolved_at = $7
+		 SET resolution = $4, reviewer = $5, resolution_reason = $6, resolved_at = $7, resolution_signature = $8
 		 WHERE application = $1 AND revision = $2 AND candidate_reference = $3
 		   AND resolution = 'open'`,
-		p.application, p.revision, p.reference, p.resolution, p.reviewer, p.reason, p.now,
+		p.application, p.revision, p.reference, p.resolution, p.reviewer, p.reason, p.now, p.signature,
 	)
 	if err != nil {
 		return false, fmt.Errorf("resolve review candidate: %w", err)

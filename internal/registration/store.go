@@ -815,3 +815,27 @@ func availableTaxTypes(ctx context.Context, db store.DBTX, taxpayer, batch strin
 	}
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
+
+type duplicateLink struct {
+	candidate, taxpayer, controller string
+}
+
+// Resolve the target from the signed match, never from a client-supplied TIN.
+func loadDuplicateLink(ctx context.Context, tx pgx.Tx, app Application, candidate string) (duplicateLink, error) {
+	var link duplicateLink
+	err := tx.QueryRow(ctx, `SELECT c.candidate_reference,t.reference,c.reviewer
+ FROM review_candidate c
+ JOIN identity_record i ON i.reference=c.candidate_reference
+ JOIN taxpayer t ON t.party=i.party
+ WHERE c.application=$1 AND c.revision=$2 AND c.candidate_reference=$3
+ AND c.resolution='confirmed' AND i.state='active' AND i.kind=$4
+ FOR SHARE OF c,i,t`, app.Reference, app.Revision, candidate, app.Kind).Scan(&link.candidate, &link.taxpayer, &link.controller)
+	return link, err
+}
+
+func insertDuplicateLink(ctx context.Context, tx pgx.Tx, app Application, link duplicateLink, actor domain.PrincipalID, reason string, now time.Time) error {
+	_, err := tx.Exec(ctx, `INSERT INTO duplicate_application_link
+ (application,revision,candidate_reference,taxpayer,controller,approved_by,reason,approved_at)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, app.Reference, app.Revision, link.candidate, link.taxpayer, link.controller, actor, reason, now)
+	return err
+}

@@ -172,7 +172,7 @@ func freshCandidate(t *testing.T, st *store.Store, application string, revision 
 		&c.Application, &c.Revision, &c.CandidateReference, &c.CandidateKind,
 		&c.CandidateApplication, &c.Criterion, &c.Reason, &c.Corroboration,
 		&c.Score, &c.MatchBand, &fieldScoresJSON,
-		&c.Office, &c.Resolution, &c.Reviewer, &c.ResolutionReason,
+		&c.Office, &c.Resolution, &c.Reviewer, &c.ResolutionReason, &c.ResolutionSignature,
 		&resolvedAt, &c.PackVersion, &c.CreatedAt,
 	)
 	if err != nil {

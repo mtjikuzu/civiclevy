@@ -1440,7 +1440,7 @@ paths:
       operationId: post_api_v1_registrations_id_return
       tags: [Registration]
       summary: Return an application for correction
-      description: Sends a submitted or held application back to the applicant with a required reason. Moves the state to `returned`. Independent checker action. Supports Idempotency-Key.
+      description: Sends a submitted or held application back to the applicant with a required reason. Moves the state to `returned`. Duplicate evidence requests retain an Ed25519 evidence_signature in history metadata over the compact Go JSON array ["civiclevy/duplicate-evidence/v1", application, revision, actor, reason]. Independent checker action. Supports Idempotency-Key.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -1480,7 +1480,7 @@ paths:
       operationId: post_api_v1_registrations_id_reject
       tags: [Registration]
       summary: Reject an application
-      description: Records a reasoned rejection, moves the state to `rejected` and releases the pending identity reservation while keeping a rejected identity searchable. Independent checker action. Supports Idempotency-Key.
+      description: Records a reasoned rejection, moves the state to `rejected` and releases the pending identity reservation while keeping a rejected identity searchable. A confirmed duplicate requires a different checker from the confirming controller. Supply link_candidate to also approve an application link to that confirmed existing taxpayer without issuing a TIN or changing the taxpayer. Supports Idempotency-Key.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -1494,7 +1494,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/ReasonRequest' }
+            schema: { $ref: '#/components/schemas/RejectApplicationRequest' }
             examples:
               example: { $ref: '#/components/examples/ReasonRequestExample' }
       responses:
@@ -1601,7 +1601,7 @@ paths:
       operationId: post_api_v1_registrations_id_candidates_candidate_resolve
       tags: [Registration]
       summary: Resolve a possible-match candidate
-      description: Records an independent checker resolution of one candidate. A `distinct` resolution can clear a `possible_match` hold; `confirmed` keeps `possible_match_confirmed`. Repeated decisions answer `409`. Supports Idempotency-Key.
+      description: Signs the authenticated controller resolution and reason for this application revision and candidate. Supervisors receive the signed clearances once every blocking match is distinct. A `distinct` resolution can clear a `possible_match` hold; `confirmed` keeps `possible_match_confirmed`. Repeated decisions answer `409`. Supports Idempotency-Key.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -7993,6 +7993,10 @@ components:
         resolution: { type: string, enum: [open, distinct, confirmed] }
         reviewer: { type: string }
         resolution_reason: { type: string }
+        resolution_signature:
+          type: string
+          description: Hex Ed25519 signature using the pack credential key over the compact Go JSON array ["civiclevy/duplicate/v1", application, revision, candidate_reference, criterion, office, pack_version, resolution, reviewer, resolution_reason, resolved_at in Unix microseconds].
+          pattern: '^[0-9a-f]{128}$'
         resolved_at: { type: string, format: date-time }
         pack_version: { type: string }
         created_at: { type: string, format: date-time }
@@ -9033,6 +9037,14 @@ components:
       properties:
         revision: { type: integer, minimum: 1 }
         reason: { type: string, maxLength: 500 }
+    RejectApplicationRequest:
+      type: object
+      required: [revision, reason]
+      additionalProperties: false
+      properties:
+        revision: { type: integer, minimum: 1 }
+        reason: { type: string, maxLength: 500, description: Non-blank reason of at most 500 characters. }
+        link_candidate: { type: string, description: Confirmed candidate reference for a separately approved link to an existing taxpayer. }
     ReasonRequest:
       type: object
       required: [revision, reason]

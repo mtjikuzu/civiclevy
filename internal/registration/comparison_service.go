@@ -26,7 +26,7 @@ func (s *Service) hydrateComparisons(ctx context.Context, actor auth.Principal, 
 		return err
 	}
 	if !reviewer {
-		candidates = slices.DeleteFunc(candidates, func(c duplicate.Candidate) bool { return c.MatchBand != duplicate.MatchBandAdvisory })
+		candidates = s.supervisorCandidates(candidates)
 	}
 	app.Candidates = candidates
 	if len(candidates) == 0 || !actor.HasAnyRole(auth.RoleChecker, auth.RoleSupervisor) {
@@ -49,4 +49,14 @@ func (s *Service) addCandidateComparisons(ctx context.Context, actor auth.Princi
 		addComparison(&candidates[i], subject, records[c.CandidateReference], actor.HasRole(auth.RoleChecker))
 	}
 	return nil
+}
+
+func (s *Service) supervisorCandidates(candidates []duplicate.Candidate) []duplicate.Candidate {
+	open, confirmed := candidateCounts(candidates)
+	return slices.DeleteFunc(candidates, func(c duplicate.Candidate) bool {
+		if c.MatchBand == duplicate.MatchBandAdvisory {
+			return false
+		}
+		return open != 0 || confirmed != 0 || c.Resolution != duplicate.ResolutionDistinct || !s.duplicate.VerifyDisposition(c)
+	})
 }
