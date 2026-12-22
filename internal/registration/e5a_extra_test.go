@@ -571,7 +571,7 @@ func TestE5aScannerAndIterationErrorBranches(t *testing.T) {
 		false AS district_verified, false AS company_verified, ''::text AS source_key,
 		''::text AS destination_country, ''::text AS destination_region, ''::text AS reason,
 		''::text AS requested_by, ''::text AS approved_by, NULL::timestamptz AS approved_at,
-		'{}'::text[] AS evidence_references,
+		'{}'::text[] AS evidence_references, '[]'::jsonb AS handover_warnings,
 		1 AS revision, now() AS created_at, now() AS updated_at, NULL::jsonb AS destination_address`)
 	if _, err := listTransferCases(t.Context(), s.store, ""); err == nil {
 		t.Fatal("listTransferCases with bad column type = nil, want scan error")

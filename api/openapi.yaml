@@ -8417,10 +8417,23 @@ components:
         order:
           type: array
           items: { $ref: '#/components/schemas/DailyWorkStep' }
+    CustomsReadiness:
+      type: object
+      description: Advisory checks against recent accepted declarations. Warnings are null when the simulated source is unavailable.
+      required: [status, warnings]
+      properties:
+        status: { type: string, enum: [available, unavailable] }
+        warnings:
+          type: [array, 'null']
+          uniqueItems: true
+          items: { type: string, enum: [missing_import_registration, vat_review] }
     TypeRegistrationBatch:
       type: object
       required: [taxpayer, tin, registrations]
       properties:
+        customs_readiness:
+          description: Present for VAT requests, evaluated before the batch is registered.
+          $ref: '#/components/schemas/CustomsReadiness'
         taxpayer: { type: string }
         tin: { type: string }
         registrations:
@@ -8430,6 +8443,9 @@ components:
       type: object
       required: [pack_version, context, eligibility]
       properties:
+        customs_readiness:
+          description: Present for existing taxpayer evaluations.
+          $ref: '#/components/schemas/CustomsReadiness'
         pack_version: { type: string }
         context: { type: string, enum: [onboarding, later] }
         eligibility:

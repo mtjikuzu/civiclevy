@@ -303,10 +303,12 @@ type VAT struct {
 
 // Taxes holds the tax catalogue and its shared horizon.
 type Taxes struct {
-	RefundTypes      []string  `json:"refundTypes"`
-	StartHorizonDays int       `json:"startHorizonDays"`
-	Types            []TaxType `json:"types"`
-	VAT              VAT       `json:"vat"`
+	CustomsLookbackMonths int       `json:"customsLookbackMonths"`
+	ImportType            string    `json:"importType"`
+	RefundTypes           []string  `json:"refundTypes"`
+	StartHorizonDays      int       `json:"startHorizonDays"`
+	Types                 []TaxType `json:"types"`
+	VAT                   VAT       `json:"vat"`
 }
 
 // TurnoverBand is one size-band lower boundary. Money values are decimal
