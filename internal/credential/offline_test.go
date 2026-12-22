@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 )
 
@@ -14,31 +15,8 @@ func TestBundleRejectsSubstitutionAndUntrustedProofs(t *testing.T) {
 	st := storetest.New(t)
 	signer, pack := e9aSigner(t)
 	pin := pack.Credential
-	const taxpayer = "offline-owner"
-	seedTaxpayer(t, st, taxpayer)
-	if _, _, err := signer.RegistrationBundle(t.Context(), st, taxpayer, testNow); err == nil {
-		t.Fatal("export before issuance")
-	}
-	req := e9aSignedIssueRequest(t, signer, "offline", taxpayer)
-	index := int64(19)
-	req.Signed.Document.CredentialStatus = signer.entry(index)
-	compact, err := signer.signDocument(req.Signed.Document)
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Signed.Compact = compact
-	if _, err := IssueSigned(t.Context(), st, req, testNow); err != nil {
-		t.Fatal(err)
-	}
-	serial, data, err := signer.RegistrationBundle(t.Context(), st, taxpayer, testNow)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var b Bundle
-	if err := json.Unmarshal(data, &b); err != nil {
-		t.Fatal(err)
-	}
-	link := signer.verificationBase + serial
+	b, link := exportTestBundle(t, st, signer)
+	compact := b.Credentials[link]
 	if _, err := b.Verify(link, pin, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -88,4 +66,34 @@ func TestInvalidStatusBindingsAndEncodings(t *testing.T) {
 			t.Fatal("invalid list encoding")
 		}
 	}
+}
+
+func exportTestBundle(t *testing.T, st *store.Store, signer *Signer) (Bundle, string) {
+	t.Helper()
+	const taxpayer = "offline-owner"
+	seedTaxpayer(t, st, taxpayer)
+	if _, _, err := signer.RegistrationBundle(t.Context(), st, taxpayer, testNow); err == nil {
+		t.Fatal("export before issuance")
+	}
+	req := e9aSignedIssueRequest(t, signer, "offline", taxpayer)
+	index := int64(19)
+	req.Signed.Document.CredentialStatus = signer.entry(index)
+	compact, err := signer.signDocument(req.Signed.Document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Signed.Compact = compact
+	if _, err := IssueSigned(t.Context(), st, req, testNow); err != nil {
+		t.Fatal(err)
+	}
+	serial, data, err := signer.RegistrationBundle(t.Context(), st, taxpayer, testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b Bundle
+	if err := json.Unmarshal(data, &b); err != nil {
+		t.Fatal(err)
+	}
+	link := signer.verificationBase + serial
+	return b, link
 }

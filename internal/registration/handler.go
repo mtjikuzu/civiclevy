@@ -21,6 +21,8 @@ type handler struct {
 }
 
 const (
+	headerContentType                 = "Content-Type"
+	mediaTypeJSON                     = "application/json"
 	accessNone                        = "none"
 	accessRoleApplicant               = string(auth.RoleApplicant)
 	accessRoleMaker                   = string(auth.RoleMaker)
@@ -1542,7 +1544,7 @@ func writeMethodNotAllowed(w http.ResponseWriter, r *http.Request, allow string)
 }
 
 func writeJSON(w http.ResponseWriter, body any) {
-	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set(headerContentType, mediaTypeJSON)
 	w.WriteHeader(http.StatusOK)
 	_ = json.NewEncoder(w).Encode(body)
 }
@@ -1740,7 +1742,7 @@ func (h handler) handleCertificate(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	bundle := r.Header.Get("Accept") == "application/json"
+	bundle := r.Header.Get("Accept") == mediaTypeJSON
 	data, err := h.svc.OwnCertificate(r.Context(), principal, api.RequestID(r.Context()), bundle)
 	if err != nil {
 		writeError(w, r, err)
@@ -1748,10 +1750,10 @@ func (h handler) handleCertificate(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Vary", "Accept")
 	if bundle {
-		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set(headerContentType, mediaTypeJSON)
 		w.Header().Set("Content-Disposition", `attachment; filename="registration-bundle.json"`)
 	} else {
-		w.Header().Set("Content-Type", "application/pdf")
+		w.Header().Set(headerContentType, "application/pdf")
 		w.Header().Set("Content-Disposition", `attachment; filename="registration-certificate.pdf"`)
 	}
 	_, _ = w.Write(data)
