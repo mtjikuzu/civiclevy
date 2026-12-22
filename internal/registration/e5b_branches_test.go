@@ -3,11 +3,13 @@ package registration
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
@@ -71,6 +73,12 @@ func TestE5bTaxTypesAndEvidenceBranches(t *testing.T) {
 	sBase := newTestServer(t)
 	emptyPack := *sBase.pack
 	emptyPack.Taxes.Types = nil
+	emptyPack.Evidence.Catalogues = slices.Clone(emptyPack.Evidence.Catalogues)
+	for i, cat := range emptyPack.Evidence.Catalogues {
+		emptyPack.Evidence.Catalogues[i].Entries = slices.DeleteFunc(slices.Clone(cat.Entries), func(rule countrypack.EvidenceRule) bool {
+			return rule.TaxType != ""
+		})
+	}
 	s3 := newTestServerWithPack(t, &emptyPack)
 	app3 := approveIndividual(t, s3)
 	t3, err := s3.svc.RequestRelocation(t.Context(), testPrincipal(t, tokenOwner), "req-e5b-empty-open",

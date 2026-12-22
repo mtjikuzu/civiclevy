@@ -464,6 +464,9 @@ func (s *Service) insertParentProposal(ctx context.Context, tx pgx.Tx, in parent
 		return nil
 	}
 	eval := groundContext{Data: data, StatusReq: statusReq, Actor: in.actor, Now: in.now, Today: in.today}
+	if err := freezeRequirements(ctx, tx, statusReq.Reference, statusReq.TargetRevision, verification.catalogue); err != nil {
+		return err
+	}
 	_, err := s.persistGroundPlan(ctx, tx, eval, *verification, nil)
 	return err
 }
@@ -499,6 +502,10 @@ func (s *Service) planProposedVerification(ctx context.Context, tx pgx.Tx, data 
 		civilConfirmation: in.civilConfirmation,
 	}
 	planned, err := s.planGroundVerification(ctx, tx, eval, verificationReq, nil)
+	if err != nil {
+		return nil, err
+	}
+	planned.catalogue, err = s.closureRequirements(ctx, tx, data.partyInfo, planned, in)
 	if err != nil {
 		return nil, err
 	}

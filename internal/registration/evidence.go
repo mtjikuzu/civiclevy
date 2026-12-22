@@ -39,5 +39,9 @@ func (s *Service) verifiedAttachments(ctx context.Context, tx pgx.Tx, app Applic
 }
 
 func unverifiedAttachment() error {
-	return validationError(issueList{{Pointer: "/evidence", Reason: "unverified_evidence", Detail: "Provide a current, clean attachment matching each evidence reference."}})
+	return validationError(issueList{unverifiedIssue()})
+}
+
+func unverifiedIssue() party.FieldIssue {
+	return party.FieldIssue{Pointer: "/evidence", Reason: "unverified_evidence", Detail: "Provide a current, clean attachment matching each evidence reference."}
 }
