@@ -11,6 +11,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/httproute"
 	"github.com/mtjikuzu/civiclevy/internal/idempotency"
+	"github.com/mtjikuzu/civiclevy/internal/micro"
 )
 
 type handler struct {
@@ -55,12 +56,16 @@ var (
 	}
 )
 
-// NewHandler returns the HTTP handler for party draft routes. Mutating
-// requests pass through the shared idempotency middleware so retry receipts
-// are stored and replayed by the existing package.
+// NewHandler returns the HTTP handler for party draft routes. Field packets
+// retain their own signed replay key. Other writes use shared idempotency.
 func NewHandler(svc *Service) http.Handler {
 	h := handler{svc: svc}
 	mux := httproute.NewMux()
+	mux.Handle(fieldPath, h.handleField, httproute.POST(httproute.Access{
+		Roles: []string{accessRoleMaker}, Ownership: accessNone, Office: "maker_active_office",
+		RequiresPrincipal: true,
+		Description:       "Only the signing maker in the captured active office may synchronise a field packet.",
+	}))
 	mux.Handle("/api/v1/parties/account-binding", h.handleBinding, httproute.POST(bindingAccess))
 	mux.Handle("/api/v1/parties/drafts", h.handleCollection, httproute.POST(createDraftAccess))
 	mux.Handle("/api/v1/parties/drafts/{id}", h.handleDraft,
@@ -74,6 +79,11 @@ func NewHandler(svc *Service) http.Handler {
 	mux.HandleUnattended("/", h.handleNotFound)
 	wrapped := idempotency.New(svc.store).Handler(mux)
 	return httproute.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Field replay is atomic with capture and must recheck scope on every delivery.
+		if r.URL.Path == fieldPath {
+			mux.ServeHTTP(w, r)
+			return
+		}
 		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/evidence") {
 			// Bound the base64 envelope separately from the decoded pack limit.
 			r = api.WithRequestLimit(r, int64(svc.pack.Evidence.MaxMB)<<21+api.MaxRequestBytes)
@@ -356,4 +366,30 @@ func (h handler) handleEvidenceItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
+}
+
+const fieldPath = "/api/v1/parties/field-packets"
+
+func (h handler) handleField(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeMethodNotAllowed(w, r, http.MethodPost)
+		return
+	}
+	actor, ok := auth.PrincipalFrom(r.Context())
+	if !ok {
+		writeUnauthorized(w, r)
+		return
+	}
+	var req micro.Envelope
+	if err := api.DecodeJSON(r, &req); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	key := r.Header.Get(idempotency.HeaderKey)
+	ref, err := h.svc.syncPacket(r.Context(), actor, api.RequestID(r.Context()), key, req.Signed)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, micro.Receipt{ID: key, Reference: ref})
 }

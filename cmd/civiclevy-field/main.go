@@ -3,6 +3,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,7 +28,7 @@ func main() {
 }
 
 func run(args []string, in io.Reader, out io.Writer, c clock.Clock) error {
-	usage := errors.New("usage: civiclevy-field DIRECTORY {init OFFICER OFFICE | capture | status}")
+	usage := errors.New("usage: civiclevy-field DIRECTORY {init OFFICER OFFICE | capture | status | public-key | sync -server URL -principal TOKEN}")
 	if len(args) < 2 {
 		return usage
 	}
@@ -35,15 +36,19 @@ func run(args []string, in io.Reader, out io.Writer, c clock.Clock) error {
 	if len(args) == 2 && args[1] == "status" {
 		return status(dir, out)
 	}
+
+	if args[1] == "sync" {
+		return synchronize(context.Background(), dir, args[2:], out)
+	}
+	if len(args) == 2 && args[1] == "public-key" {
+		return publicKey(dir, out)
+	}
 	pack, err := countrypack.Default(c)
 	if err != nil {
 		return err
 	}
 	if len(args) == 4 && args[1] == "init" {
-		if strings.TrimSpace(args[2]) == "" || !slices.ContainsFunc(pack.Offices, func(o countrypack.Office) bool { return o.Code == args[3] }) {
-			return errors.New("provide an officer and a valid office code")
-		}
-		return initialize(dir, args[2], args[3])
+		return setupKit(dir, args[2], args[3], pack)
 	}
 	if len(args) != 2 || args[1] != "capture" {
 		return usage
@@ -125,4 +130,11 @@ func validate(profile map[string]any, pack *countrypack.Pack, now time.Time) err
 		return fmt.Errorf("%s: %s", issue.Pointer, issue.Detail)
 	}
 	return nil
+}
+
+func setupKit(dir, officer, office string, pack *countrypack.Pack) error {
+	if strings.TrimSpace(officer) == "" || !slices.ContainsFunc(pack.Offices, func(o countrypack.Office) bool { return o.Code == office }) {
+		return errors.New("provide an officer and a valid office code")
+	}
+	return initialize(dir, officer, office)
 }
