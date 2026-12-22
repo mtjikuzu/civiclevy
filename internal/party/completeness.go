@@ -254,13 +254,13 @@ func (r *fieldRequirements) contact(c *Contact, required string) {
 	if c == nil {
 		c = &Contact{}
 	}
-	if required == "email" || required == "both" {
+	if required == countrypack.ContactEmail || required == countrypack.ContactBoth {
 		r.require("/profile/contact/email", "email is required", missingText(c.Email))
 	}
-	if required == "phone" || required == "both" {
+	if required == countrypack.ContactPhone || required == countrypack.ContactBoth {
 		r.require("/profile/contact/phone", "phone is required", missingText(c.Phone))
 	}
-	if required == "either" {
+	if required == countrypack.ContactEither {
 		r.require("/profile/contact", "contact email or phone is required", missingText(c.Email) && missingText(c.Phone))
 	}
 	r.require("/profile/contact/language", "contact language is required", missingText(c.Language))

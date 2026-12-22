@@ -604,7 +604,7 @@ func (p *Pack) checkRanges() error {
 
 func (p *Pack) checkContactRange() error {
 	switch p.Contact.Required {
-	case "email", "phone", "either", "both":
+	case ContactEmail, ContactPhone, ContactEither, ContactBoth:
 	default:
 		return invalid("contact.required", "expected email, phone, either or both")
 	}

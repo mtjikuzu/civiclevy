@@ -5,6 +5,7 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
+	"github.com/mtjikuzu/civiclevy/internal/party"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
@@ -12,23 +13,28 @@ import (
 // can represent more than one taxpayer. Rejections can precede party creation.
 func loadNoticeOwner(ctx context.Context, db store.DBTX, d outbox.TransitionData) (noticeOwner, error) {
 	var o noticeOwner
+	var raw []byte
+	var err error
 	if d.Action == ActionCompleted || d.Action == ActionRejected {
-		err := db.QueryRow(ctx, `SELECT a.owner, COALESCE(t.tin,''), COALESCE(pv.profile,v.profile)
+		err = db.QueryRow(ctx, `SELECT a.owner, COALESCE(t.tin,''), COALESCE(pv.profile,v.profile)
         FROM party_application a
         JOIN party_application_version v ON v.application=a.reference AND v.revision=$2
         LEFT JOIN taxpayer t ON t.reference=a.taxpayer_ref
         LEFT JOIN party p ON p.reference=a.party_ref
         LEFT JOIN party_profile_version pv ON pv.party=p.reference AND pv.revision=p.revision
-        WHERE a.reference=$1`, d.Target, d.Revision).Scan(&o.owner, &o.tin, &o.profile)
-		return o, err
-	}
-	err := db.QueryRow(ctx, `SELECT p.owner,t.tin,v.profile
+        WHERE a.reference=$1`, d.Target, d.Revision).Scan(&o.owner, &o.tin, &raw)
+	} else {
+		err = db.QueryRow(ctx, `SELECT p.owner,t.tin,v.profile
         FROM taxpayer t JOIN party p ON p.reference=t.party
         JOIN party_profile_version v ON v.party=p.reference AND v.revision=p.revision
         WHERE t.reference=CASE WHEN $1::text<>'' THEN
             (SELECT taxpayer FROM type_registration WHERE reference=$1)
             ELSE (SELECT taxpayer FROM taxpayer_status_request WHERE reference=$2) END`,
-		d.RegistrationReference, d.Target).Scan(&o.owner, &o.tin, &o.profile)
+			d.RegistrationReference, d.Target).Scan(&o.owner, &o.tin, &raw)
+	}
+	if err == nil {
+		err = party.DecodeProfile(db, raw, &o.profile)
+	}
 	return o, err
 }
 

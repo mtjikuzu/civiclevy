@@ -134,6 +134,14 @@ type PhoneSpec struct {
 	MaxDigits int    `json:"maxDigits"`
 }
 
+// Contact requirement choices in a country pack.
+const (
+	ContactEmail  = "email"
+	ContactPhone  = "phone"
+	ContactBoth   = "both"
+	ContactEither = "either"
+)
+
 // Contact holds the contact-channel rules.
 type Contact struct {
 	Required        string    `json:"required"`

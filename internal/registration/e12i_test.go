@@ -65,6 +65,7 @@ func TestE12iThreeSharedPhonesScopedToOffice(t *testing.T) {
 	}
 	slices.Sort(want)
 	assertStatus(t, s.request(t, tokenOwner, http.MethodGet, sharedPath, "", ""), http.StatusForbidden)
+	assertStatus(t, s.request(t, tokenCheckerIdentity, http.MethodGet, sharedPath, "", ""), http.StatusForbidden)
 	rec := s.request(t, tokenCheckerContact, http.MethodGet, sharedPath, "", "")
 	assertStatus(t, rec, http.StatusOK)
 	var rows []struct {
