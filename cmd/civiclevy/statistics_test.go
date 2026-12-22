@@ -18,7 +18,7 @@ INSERT INTO party_application(reference,kind,purpose,state,source,maker,office,p
 VALUES ('private-app','individual','full','draft','assisted','private-maker','A','v',1,now(),now(),'private-lineage');
 `
 
-func TestStatisticsVerifiedShareAndAnonymousBreakdowns(t *testing.T) {
+func TestE11fBothExportsReconcileAnonymousBandsAndExcludeQuarantineFromActiveShare(t *testing.T) {
 	t.Parallel()
 	assertExports(t, applicationSeed+`
  INSERT INTO taxpayer(reference,party,tin,registered_on,status,created_at)
@@ -29,7 +29,9 @@ func TestStatisticsVerifiedShareAndAnonymousBreakdowns(t *testing.T) {
  INSERT INTO party(reference,application,kind,office,pack_version,revision,display_name,created_at,updated_at)
  VALUES ('private-party1','private-app','individual','A','v',1,'private-name',now(),now());
  INSERT INTO party_profile_version(party,revision,profile,recorded_at)
- VALUES ('private-party1',1,'{"birth_date":"1980-02-03","primary_sector":"4690","residence_status":"resident"}',now());
+ VALUES ('private-party1',1,jsonb_build_object(
+ 'birth_date', (current_date - interval '40 years')::date, 'gender','female',
+ 'primary_sector','4690','residence_status','resident'),now());
  INSERT INTO segmentation_decision(party,profile_revision,pack_version,outcome,size,rule_id,recorded_at)
  VALUES ('private-party1',1,'v','classified','medium','rule',now());
  INSERT INTO type_registration(revision,reference,taxpayer,type,state,requested_start,requester,requested_at,pack_version,created_at,updated_at)
@@ -40,6 +42,8 @@ func TestStatisticsVerifiedShareAndAnonymousBreakdowns(t *testing.T) {
  "by_activity":{"4690":{"active":1},"unknown":{"active":7,"dormant":1,"deregistered":1}},
  "by_tax_type":{"income_tax":{"active":1},"vat":{"active":1},"unknown":{"active":7,"dormant":1,"deregistered":1}},
  "by_residence":{"resident":{"active":1},"unknown":{"active":7,"dormant":1,"deregistered":1}},
+ "by_gender":{"female":{"active":1},"unknown":{"active":7,"dormant":1,"deregistered":1}},
+ "by_age_band":{"35-44":{"active":1},"unknown":{"active":7,"dormant":1,"deregistered":1}},
  "tadat_poa_1":{"active_share":{"count":8,"total":10,"percent":80},
  "duplicates_cleared":{"count":0,"total":0,"percent":null},"duplicates_confirmed":0,"duplicates_open":0,
  "third_party_matched":{"count":0,"total":0,"percent":null}}}`)
@@ -59,7 +63,7 @@ func TestStatisticsDuplicateClearanceAndThirdPartyMatchRates(t *testing.T) {
  SELECT 'private-app',n,'provider',1,1,
  CASE n WHEN 10 THEN 'failed' WHEN 11 THEN 'pending' WHEN 12 THEN 'timeout' ELSE 'passed' END,now(),now()
  FROM generate_series(1,12) n;`, `{
- "status":{},"quarantined":0,"by_segment":{},"by_activity":{},"by_tax_type":{},"by_residence":{},
+ "status":{},"quarantined":0,"by_segment":{},"by_activity":{},"by_tax_type":{},"by_residence":{},"by_gender":{},"by_age_band":{},
  "tadat_poa_1":{"active_share":{"count":0,"total":0,"percent":null},
  "duplicates_cleared":{"count":3,"total":4,"percent":75},"duplicates_confirmed":1,"duplicates_open":1,
  "third_party_matched":{"count":9,"total":10,"percent":90}}}`)

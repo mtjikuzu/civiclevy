@@ -18,7 +18,8 @@ func exportStatistics(ctx context.Context, getenv func(string) string, out io.Wr
 	if url == "" {
 		return errors.New("DATABASE_URL is required")
 	}
-	pack, err := countrypack.Default(clock.RealClock{})
+	c := clock.RealClock{}
+	pack, err := countrypack.Default(c)
 	if err != nil {
 		return err
 	}
@@ -27,7 +28,7 @@ func exportStatistics(ctx context.Context, getenv func(string) string, out io.Wr
 		return err
 	}
 	defer st.Close()
-	report, err := statistics.NewService(st, pack).Export(ctx)
+	report, err := statistics.NewService(st, pack, c).Export(ctx)
 	if err != nil {
 		return err
 	}

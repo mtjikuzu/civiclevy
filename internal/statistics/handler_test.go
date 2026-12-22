@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
@@ -19,7 +20,7 @@ func TestOnlyKnownCodesReachBreakdowns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := NewHandler(NewService(st, pack))
+	h := NewHandler(NewService(st, pack, clock.RealClock{}))
 	_, err = st.Exec(t.Context(), `
  INSERT INTO party_application(reference,kind,purpose,state,source,maker,office,pack_version,revision,created_at,updated_at,lineage)
  VALUES ('app','individual','full','draft','assisted','maker','A','v',1,now(),now(),'lineage');
@@ -28,7 +29,7 @@ func TestOnlyKnownCodesReachBreakdowns(t *testing.T) {
  INSERT INTO party(reference,application,kind,office,pack_version,revision,display_name,created_at,updated_at)
  VALUES ('party','app','individual','A','v',1,'private-name',now(),now());
  INSERT INTO party_profile_version(party,revision,profile,recorded_at)
- VALUES ('party',1,'{"primary_sector":"private-sector","residence_status":"private-residence"}',now());
+ VALUES ('party',1,'{"primary_sector":"private-sector","residence_status":"private-residence","gender":"private-gender","birth_date":"2001-02-29"}',now());
  INSERT INTO segmentation_decision(party,profile_revision,pack_version,outcome,size,rule_id,recorded_at)
  VALUES ('party',1,'v','classified','private-size','rule',now());
  INSERT INTO type_registration(revision,reference,taxpayer,type,state,requested_start,requester,requested_at,pack_version,created_at,updated_at)
@@ -47,7 +48,7 @@ func TestOnlyKnownCodesReachBreakdowns(t *testing.T) {
 	if err = json.Unmarshal(w.Body.Bytes(), &r); err != nil {
 		t.Fatal(err)
 	}
-	for _, group := range []Breakdown{r.Segment, r.Activity, r.Residence, r.TaxType} {
+	for _, group := range []Breakdown{r.Segment, r.Activity, r.Residence, r.TaxType, r.Gender, r.AgeBand} {
 		if group["unknown"]["active"] != 1 {
 			t.Errorf("unexpected breakdown %v", group)
 		}
@@ -62,12 +63,48 @@ func TestStatisticsProblems(t *testing.T) {
 	t.Parallel()
 	st := storetest.New(t)
 	st.Close()
-	h := NewHandler(NewService(st, &countrypack.Pack{}))
+	h := NewHandler(NewService(st, &countrypack.Pack{}, clock.RealClock{}))
 	for method, status := range map[string]int{http.MethodGet: http.StatusInternalServerError, http.MethodPost: http.StatusMethodNotAllowed} {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), method, Path, nil))
 		if w.Code != status || w.Header().Get("Content-Type") != "application/problem+json" || strings.Contains(w.Body.String(), "closed") {
 			t.Errorf("%s: %d %s", method, w.Code, w.Body.String())
 		}
+	}
+}
+
+func TestE11fAgeBandsUseCompletedYearsAndPackStarts(t *testing.T) {
+	t.Parallel()
+	st := storetest.New(t)
+	c := clock.NewFixedClock(time.Date(2026, 6, 15, 0, 0, 0, 0, time.UTC))
+	pack, err := countrypack.Default(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pack.AgeBandStarts = []int{0, 30}
+	_, err = st.Exec(t.Context(), `
+ INSERT INTO party_application(reference,kind,purpose,state,source,maker,office,pack_version,revision,created_at,updated_at,lineage)
+ SELECT 'a'||n, CASE WHEN n=5 THEN 'organisation' ELSE 'individual' END,
+ 'full','draft','assisted','maker','A','v',1,now(),now(),'l'||n FROM generate_series(1,5) n;
+ INSERT INTO party(reference,application,kind,office,pack_version,revision,display_name,created_at,updated_at)
+ SELECT reference,reference,kind,'A','v',1,'name',now(),now() FROM party_application;
+ INSERT INTO taxpayer(reference,party,tin,registered_on,status,created_at)
+ SELECT reference,reference,'tin'||reference,current_date,'active',now() FROM party;
+ INSERT INTO party_profile_version(party,revision,profile,recorded_at)
+ SELECT 'a'||n,1,jsonb_build_object('gender','male','birth_date',dob),now()
+ FROM unnest(array['1996-06-15','1996-06-16','2026-06-16','1905-06-15','1990-01-01'])
+ WITH ORDINALITY AS dates(dob,n);`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := NewService(st, pack, c).Export(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.AgeBand["0-29"]["active"] != 1 || r.AgeBand["30+"]["active"] != 1 || r.AgeBand["unknown"]["active"] != 3 {
+		t.Errorf("age bands: %v", r.AgeBand)
+	}
+	if r.Gender["male"]["active"] != 4 || r.Gender["unknown"]["active"] != 1 {
+		t.Errorf("gender: %v", r.Gender)
 	}
 }
