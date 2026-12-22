@@ -506,3 +506,10 @@ func typeNoticeDetails(ctx context.Context, db store.DBTX, reference string) (ow
  JOIN party p ON p.reference=t.party WHERE r.reference=$1`, reference).Scan(&owner, &taxType, &start)
 	return
 }
+
+func firstCadenceBlockDay(ctx context.Context, db store.DBTX, registration, day string) (string, error) {
+	var start string
+	err := db.QueryRow(ctx, `SELECT COALESCE(to_char(min(day),'YYYY-MM-DD'),$3)
+ FROM type_registration_activation_block WHERE registration=$1 AND reason=$2`, registration, missingFilingCadence, day).Scan(&start)
+	return start, err
+}

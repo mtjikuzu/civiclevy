@@ -55,7 +55,7 @@ func (s *Service) prepareCadence(ctx context.Context, tx pgx.Tx, reg *TypeRegist
 		return nil, err
 	}
 	if !configured {
-		return []party.FieldIssue{{Reason: "missing_filing_cadence"}}, nil
+		return []party.FieldIssue{{Reason: missingFilingCadence}}, nil
 	}
 	reg.Frequency = frequency
 	return nil, nil
@@ -99,4 +99,18 @@ func (s *Service) firstFilingPeriod(ctx context.Context, tx pgx.Tx, reg *TypeReg
 	reg.FirstPeriodStart = day
 	reg.FirstPeriodEnd, err = addCalendarDays(next, -1)
 	return err
+}
+
+const missingFilingCadence = "missing_filing_cadence"
+
+// A missed daily run starts on catch-up. A policy repair resumes the
+// activation that already ran and recorded a block on an earlier day.
+func cadenceActivationDay(ctx context.Context, tx pgx.Tx, reg TypeRegistration, day string) (string, error) {
+	if reg.Compulsory != nil {
+		return reg.Compulsory.StatutoryStart, nil
+	}
+	if reg.EffectiveStart == "" || reg.EffectiveStart == day {
+		return day, nil
+	}
+	return firstCadenceBlockDay(ctx, tx, reg.Reference, day)
 }

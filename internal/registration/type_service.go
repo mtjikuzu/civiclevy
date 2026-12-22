@@ -1,7 +1,6 @@
 package registration
 
 import (
-	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -676,9 +675,10 @@ func (s *Service) activateTypeRegistrationTx(ctx context.Context, tx pgx.Tx, in 
 		eligibility = []party.FieldIssue{{Pointer: pointerTaxpayer, Reason: reasonMissing, Detail: "taxpayer or party is missing"}}
 	}
 	if len(eligibility) == 0 {
-		// A delayed retry must retain the approved start and deduplicate
-		// missing-policy decisions for that start across daily runs.
-		day = cmp.Or(reg.EffectiveStart, day)
+		day, err = cadenceActivationDay(ctx, tx, *reg, day)
+		if err != nil {
+			return false, err
+		}
 		eligibility, err = s.prepareCadence(ctx, tx, reg, day)
 		if err != nil {
 			return false, err
@@ -706,9 +706,6 @@ func (s *Service) recordActivationBlockTx(ctx context.Context, tx pgx.Tx, in typ
 func (s *Service) commitTypeActivationTx(ctx context.Context, tx pgx.Tx, in typeActivationCommitInput) (bool, error) {
 	reg, actor, office, channel, day, event, now, requestID :=
 		in.reg, in.actor, in.office, in.channel, in.day, in.event, in.now, in.requestID
-	if reg.Compulsory != nil {
-		day = reg.Compulsory.StatutoryStart
-	}
 	if err := s.firstFilingPeriod(ctx, tx, reg, day); err != nil {
 		return false, err
 	}
