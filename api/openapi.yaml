@@ -7305,6 +7305,18 @@ components:
       type: object
       required: [reference, kind, purpose, state, revision, source, maker, office, pack_version, lineage, holds, profile, selections, capture_due_date, created_at, updated_at]
       properties:
+        transitional_period:
+          type: object
+          description: Inclusive transition from the day after the last old year end through the first new year end. Submission uses the current day and approval uses the effective date. Changes above the pack maximum are refused.
+          required: [start, end, months]
+          properties:
+            start: { type: string, format: date }
+            end: { type: string, format: date }
+            months: { type: integer, minimum: 1, description: Calendar month difference between year ends with a minimum of one month. }
+        warnings:
+          type: array
+          description: Non-blocking year end warnings at submission and approval.
+          items: { type: string, enum: [short_period, long_period, no_active_income_tax, open_income_periods_replaced] }
         claimant: { type: string, description: Principal ID of the current checker while claimed. }
         capture_due_date:
           type: string
