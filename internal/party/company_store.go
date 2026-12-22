@@ -11,10 +11,10 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
-func insertCompanyAttempt(ctx context.Context, db store.DBTX, d *Draft, a companyAttempt, edition string, sealed []byte, now time.Time, retry *time.Time) error {
+func insertCompanyAttempt(ctx context.Context, db store.DBTX, d *Draft, a companyAttempt, edition string, sealed []byte) error {
 	_, err := db.Exec(ctx, `INSERT INTO company_entry_attempt
  (application,revision,attempt,correlation,actor,pack_version,outcome,sealed_facts,recorded_at,retry_at)
- VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, d.Reference, d.Revision, a.attempt, a.correlation, a.actor, edition, d.CompanyCheck.Outcome, sealed, now, retry)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, d.Reference, d.Revision, a.attempt, a.correlation, a.actor, edition, d.CompanyCheck.Outcome, sealed, a.recordedAt, a.retryAt)
 	return err
 }
 

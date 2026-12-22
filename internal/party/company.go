@@ -31,6 +31,8 @@ type companyAttempt struct {
 	actor       domain.PrincipalID
 	correlation string
 	attempt     int
+	recordedAt  time.Time
+	retryAt     *time.Time
 }
 
 // SetCompanyRegistry enables local company checks before the service starts.
@@ -43,7 +45,7 @@ func (s *Service) refreshDraft(ctx context.Context, tx pgx.Tx, d *Draft, actor d
 	if s.companyRegistry == nil || d.Kind != kindOrganisation || d.Profile.CompanyNumber == nil || d.Purpose == PurposeProfileAmendment {
 		return nil
 	}
-	return s.checkCompany(ctx, tx, d, companyAttempt{actor, rand.Text(), 1})
+	return s.checkCompany(ctx, tx, d, companyAttempt{actor: actor, correlation: rand.Text(), attempt: 1})
 }
 
 func (s *Service) lookupCompany(ctx context.Context, d *Draft, a companyAttempt) (*external.CompanyFacts, error) {
@@ -79,10 +81,9 @@ func (s *Service) checkCompany(ctx context.Context, tx pgx.Tx, d *Draft, a compa
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	now := s.clock.Now().UTC()
+	a.recordedAt = s.clock.Now().UTC()
 	check := &CompanyCheck{Correlation: a.correlation}
 	var sealed []byte
-	var retry *time.Time
 	switch {
 	case errors.As(err, new(*external.Denied)):
 		check.Outcome = "blocked"
@@ -90,8 +91,8 @@ func (s *Service) checkCompany(ctx context.Context, tx pgx.Tx, d *Draft, a compa
 		check.Outcome = "unavailable"
 		if a.attempt <= len(s.pack.Checks.RetryDelaySeconds) {
 			check.Outcome = "pending"
-			due := now.Add(time.Duration(s.pack.Checks.RetryDelaySeconds[a.attempt-1]) * time.Second)
-			retry = &due
+			due := a.recordedAt.Add(time.Duration(s.pack.Checks.RetryDelaySeconds[a.attempt-1]) * time.Second)
+			a.retryAt = &due
 		}
 	case !matchesCompany(d.Profile, facts):
 		check.Outcome = "unverified"
@@ -108,7 +109,7 @@ func (s *Service) checkCompany(ctx context.Context, tx pgx.Tx, d *Draft, a compa
 		}
 	}
 	d.CompanyCheck = check
-	return insertCompanyAttempt(ctx, tx, d, a, s.pack.Edition, sealed, now, retry)
+	return insertCompanyAttempt(ctx, tx, d, a, s.pack.Edition, sealed)
 }
 
 // RetryCompanyEntry processes one due attempt per poll. The original revision
