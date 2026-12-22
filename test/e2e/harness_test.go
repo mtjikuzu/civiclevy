@@ -507,7 +507,7 @@ func validOrganisationProfile() map[string]any {
 		"contact":            map[string]any{"email": "office@example.test", "phone": "+12345678"},
 		"economic_activity":  true,
 		"primary_sector":     "4690",
-		"annual_turnover":    "100000.00",
+		"annual_turnover":    "500000.00",
 		"employee_count":     0,
 		"import_intent":      true,
 		"export_intent":      false,
