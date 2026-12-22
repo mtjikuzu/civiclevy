@@ -169,11 +169,12 @@ type ProfileChangeTiers struct {
 
 // TIN describes the permanent identifier format and check algorithm.
 type TIN struct {
-	SerialDigits int    `json:"serialDigits"`
-	MinSerial    int64  `json:"minSerial"`
-	MaxSerial    int64  `json:"maxSerial"`
-	Algorithm    string `json:"algorithm"`
-	Weights      []int  `json:"weights"`
+	DisplayPattern string `json:"displayPattern,omitempty"`
+	SerialDigits   int    `json:"serialDigits"`
+	MinSerial      int64  `json:"minSerial"`
+	MaxSerial      int64  `json:"maxSerial"`
+	Algorithm      string `json:"algorithm"`
+	Weights        []int  `json:"weights"`
 }
 
 // SimilarityRules configures optional profile fields and percentage-point weights.

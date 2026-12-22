@@ -304,6 +304,11 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/accreditations/{reference}/status-requests/{request}/approve` | `post_api_v1_accreditations_reference_status_requests_request_approve` |
 | POST | `/api/v1/taxpayers/{tin}/successions` | `post_api_v1_taxpayers_tin_successions` |
 | POST | `/api/v1/taxpayers/{tin}/successions/{reference}/approve` | `post_api_v1_taxpayers_tin_successions_reference_approve` |
+| GET | `/api/v1/taxpayers/{tin}/secondary-identifiers` | `get_api_v1_taxpayers_tin_secondary_identifiers` |
+| POST | `/api/v1/taxpayers/{tin}/secondary-identifiers` | `post_api_v1_taxpayers_tin_secondary_identifiers` |
+| POST | `/api/v1/taxpayers/{tin}/secondary-identifiers/{request}/approve` | `post_api_v1_taxpayers_tin_secondary_identifiers_request_approve` |
+| POST | `/api/v1/taxpayers/{tin}/secondary-identifiers/{request}/reject` | `post_api_v1_taxpayers_tin_secondary_identifiers_request_reject` |
+| POST | `/api/v1/taxpayers/secondary-lookup` | `post_api_v1_taxpayers_secondary_lookup` |
 | POST | `/api/v1/taxpayers/{tin}/customs-codes` | `post_api_v1_taxpayers_tin_customs_codes` |
 | POST | `/api/v1/taxpayers/{tin}/representative-agents` | `post_api_v1_taxpayers_tin_representative_agents` |
 | POST | `/api/v1/taxpayers/{tin}/representative-agents/{agent}/status-requests` | `post_api_v1_taxpayers_tin_representative_agents_agent_status_requests` |
@@ -542,10 +547,18 @@ Operation families:
   `missing_customs_membership`. When the pack enables separate customs codes a
   linked active customs trader code is returned as `customs_trader_id` beside
   the TIN `trader_id`.
+- **Secondary identifiers** use the country pack's `secondaryIdentifiers` formats.
+  A maker proposes a value, state and reason. A different checker approves
+  or rejects that revision. Retire an active value as historical or revoked
+  before linking its replacement. Retired values stay reserved permanently.
+  Use the protected lookup with kind and value in the request body.
+  A kind with `activationType` receives its own sequence when that tax type activates.
+  Profile lookup accepts either the canonical TIN or the exact grouping from
+  `tin.displayPattern`. Use `display_tin` for screens and `taxpayer.tin` for storage.
 - **Customs trader codes**: `POST /api/v1/taxpayers/{tin}/customs-codes` links
-  one separate customs trader code to an active taxpayer when the pack enables
-  separate customs codes. The active link is one-to-one in both directions;
-  the permanent TIN remains the default Trader ID otherwise.
+  the first separate customs trader code to an active taxpayer when the pack enables
+  separate customs codes. Replacements require independent review. The active link is one-to-one in both directions.
+  The permanent TIN remains the default Trader ID otherwise.
 - **Delivery status**. Auditors and supervisors can use
   `GET /api/v1/deliveries?subject=draft-one` with an application reference
   to see the status across subscribers in their active office. Use

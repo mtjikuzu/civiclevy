@@ -76,6 +76,7 @@ type SignedCredential struct {
 // Signer signs registry credentials with Ed25519 JOSE using pack-configured
 // issuer, contexts, credential types, serial prefixes and local keys.
 type Signer struct {
+	tinRule          countrypack.TINRule
 	validity         map[string]countrypack.CredentialValidity
 	verificationBase string
 	statusURL        string
@@ -119,6 +120,7 @@ func NewSigner(pack *countrypack.Pack) (*Signer, error) {
 		return nil, fmt.Errorf("credential signer: public key does not match signing seed")
 	}
 	return &Signer{
+		tinRule:          pack.TINRule(),
 		validity:         policy.Validity,
 		verificationBase: policy.VerificationBaseURL(),
 		statusURL:        policy.StatusListURL, noticeTypes: append([]string(nil), policy.NoticeTypes...), noticePrefix: policy.NoticeSerialPrefix,
