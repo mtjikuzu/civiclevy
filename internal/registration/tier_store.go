@@ -146,6 +146,18 @@ func insertContactAlert(ctx context.Context, db store.DBTX, alert ContactAlert) 
 	return nil
 }
 
+func hasActiveRefundType(ctx context.Context, db store.DBTX, partyRef string, codes []string) (bool, error) {
+	var active bool
+	err := db.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM taxpayer t JOIN type_registration r ON r.taxpayer = t.reference
+		WHERE t.party = $1 AND r.state = 'active' AND r.type = ANY($2)
+	)`, partyRef, codes).Scan(&active)
+	if err != nil {
+		return false, fmt.Errorf("check active refund types: %w", err)
+	}
+	return active, nil
+}
+
 func flagPendingRefundsForHold(ctx context.Context, db store.DBTX, taxpayer string, now time.Time) (int, error) {
 	tag, err := db.Exec(ctx,
 		`UPDATE refund_payout
