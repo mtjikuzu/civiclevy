@@ -19,6 +19,7 @@ legend { padding:0 .4rem; max-width:100% }
 label { display:block; min-width:0; font-weight:600 }
 input,select,button,.action { font:inherit; border:2px solid #496574; border-radius:.3rem; min-height:3rem; padding:.5rem .65rem; color:inherit; background:white; max-width:100% }
 input,select { margin-top:.3rem; display:block; width:100%; min-width:0; font-weight:400 }
+input[type=checkbox] { display:inline-block; width:1.25rem; height:1.25rem; min-height:0; margin:.5rem .6rem .5rem 0; vertical-align:middle }
 input[readonly] { background:#edf2f4 }
 button,.action { display:inline-block; cursor:pointer; margin:.8rem .3rem 0 0; padding:.6rem 1rem; font-weight:700; background:#075949; color:white; border-color:#075949 }
 button:hover,.action:hover { background:#123448 }
@@ -59,10 +60,13 @@ td:nth-child(3) mark { background:#cff5ea; color:#06483c }
 </fieldset>
 <fieldset><legend>Start a new application</legend>
 <div class="grid">
-<label>Register as<select id="kind"><option value="individual">Individual</option><option value="organisation">Organisation</option></select></label>
+<label>Register as<select id="kind"><option value="individual">Individual</option><option value="organisation">Organisation</option><option value="digital_vat">Non-resident supplier or marketplace (simplified digital VAT)</option></select></label>
 <label id="eid">Verified eID handle (optional)<input id="eid_assertion" autocomplete="off"></label>
 </div>
 <button id="create" type="submit">Start registration</button>
+</fieldset>
+<fieldset><legend>Representative access</legend>
+<button id="manage" type="submit">Manage my mandates</button>
 </fieldset>
 </form>
 <section id="comparison" hidden>
@@ -76,6 +80,39 @@ td:nth-child(3) mark { background:#cff5ea; color:#06483c }
 </div>
 <output id="downloaded"></output>
 <button type="button" id="closeReview">Close review</button>
+</section>
+<section id="access" hidden>
+<h2>Representative mandates</h2>
+<form id="lookup" autocomplete="off">
+<label>Your taxpayer identification number (TIN)<input id="tin" required></label>
+<button id="refresh">View mandates</button>
+</form>
+<h3 id="notice" tabindex="-1">Your mandates</h3>
+<div id="mandates"></div>
+<form id="endMandate" hidden autocomplete="off">
+<fieldset><legend id="endTitle"></legend>
+<p id="endWarning"></p>
+<label>Reason<input id="reason" required></label>
+<button id="confirmEnd">Confirm revocation</button>
+<button type="button" id="cancelEnd">Cancel</button>
+</fieldset>
+</form>
+<form id="offer" hidden autocomplete="off">
+<fieldset><legend id="offerTitle">Offer a mandate</legend>
+<p>The representative must accept before access begins. The end date is excluded.</p>
+<label>Verified representative agent reference<input id="representative" required></label>
+<div class="grid">
+<label>Valid from<input id="valid_from" type="date" required></label>
+<label>Valid until (exclusive)<input id="valid_until" type="date" required></label>
+</div>
+<fieldset id="actions" tabindex="-1"><legend>Permitted actions</legend></fieldset>
+<fieldset id="tax_types" tabindex="-1"><legend>Tax types</legend>
+<label><input type="checkbox" id="unrestricted">All tax types, including future types</label></fieldset>
+<label>Step-up proof (if required)<input id="step_up_proof" type="password"></label>
+<button id="grant">Send offer</button>
+</fieldset>
+</form>
+<button id="back" type="button">Back to registration</button>
 </section>
 <form id="editor" hidden autocomplete="off" novalidate>
 <h2 id="ready" tabindex="-1">Registration draft</h2>
@@ -109,6 +146,7 @@ const roles = {{.Roles}};
 const subtypes = [
 {{range .Pack.Subtypes}}{kind:{{.Kind}},code:{{.Code}},label:{{.Label}},form:{{.LegalForm}},fields:{{.RequiredFields}}},{{end}}
 ];
+const domestic = {{.Pack.DigitalVATDomesticRequirements}};
 const drafts = "/api/v1/parties/drafts";
 const editor = get("editor");
 const summary = get("errors");
@@ -159,7 +197,7 @@ function showErrors(issues, message) {
         if (input) {
             const link = document.createElement("a");
             link.href = "#"+input.id;
-            link.textContent = (input.dataset.title ?? input.labels?.[0]?.innerText ?? input.textContent)+" · "+detail;
+            link.textContent = (input.dataset.title ?? input.labels?.[0]?.innerText ?? input.querySelector("legend")?.textContent ?? input.textContent)+" · "+detail;
             link.onclick = event => { event.preventDefault(); input.focus(); };
             item.append(link);
             const note = document.createElement("small");
@@ -180,7 +218,7 @@ async function perform(action) {
     busy = true;
     editor.querySelectorAll("fieldset").forEach(set => set.disabled = true);
     clearErrors();
-    get("status").textContent = "Checking application…";
+    get("status").textContent = "Checking details…";
     try {
         await action();
     } catch (error) {
@@ -311,13 +349,31 @@ function render() {
     get("submit").hidden = true;
 }
 
+function digitalFields() {
+    const grid = group("Simplified digital VAT");
+    const guidance = document.createElement("p");
+    guidance.textContent = "The active processing limit is {{.Pack.Processing.DigitalVatDeadlineHours}} hours from submission. The clock pauses while we wait for applicant evidence or legal advice and resumes when all requested material arrives.";
+    grid.before(guidance);
+    field(grid,"digital_vat/role","Your role",[{code:"supplier",label:"Supplier"},{code:"deemed_marketplace",label:"Deemed marketplace"}]);
+    field(grid,"digital_vat/service","Cross-border consumer service",[{code:"digital",label:"Digital"},{code:"remote",label:"Remote"}]);
+    field(grid,"lei","Legal entity identifier (LEI) or enter a home TIN");
+    field(grid,"digital_vat/home_tin","Home TIN or enter an LEI");
+    field(grid,"digital_vat/settlement_country","Foreign settlement country",countries.filter(c=>c.code!=="HOME"));
+    field(grid,"digital_vat/settlement_bank_reference","Foreign settlement bank reference");
+    if (domestic.includes("fiscal_representative")) {
+        field(grid,"digital_vat/fiscal_representative_reference","Local fiscal representative evidence reference");
+    }
+}
+
 function sharedFields() {
+    const digital = draft.purpose==="digital_vat";
+    if (digital) digitalFields();
     const residence = group("Residence and evidence");
-    field(residence,"residence_status","Residence status",choices.residenceStatuses);
+    if (!digital) field(residence,"residence_status","Residence status",choices.residenceStatuses);
     field(residence,"residence_country","Country of residence",countries);
     field(residence,"evidence/reference","Evidence reference");
     const addresses = [...(draft.profile.addresses ?? [])];
-    if (!addresses.some(a => a.use==="physical")) addresses.push({use:"physical"});
+    if ((!digital || domestic.includes("address")) && !addresses.some(a => a.use==="physical")) addresses.push({use:"physical"});
     addresses.forEach(addressFields);
     contactFields();
 }
@@ -348,11 +404,12 @@ function contactFields() {
     field(activity,"annual_turnover","Annual turnover").inputMode="decimal";
     field(activity,"employee_count","Employee count","number");
     field(activity,"expected_refund","Expected refund").inputMode="decimal";
-    field(activity,"bank_reference","Bank reference");
+    if (draft.purpose!=="digital_vat" || domestic.includes("bank")) field(activity,"bank_reference","Bank reference");
 }
 
 function profileInput() {
     const profile = structuredClone(draft.profile);
+    if (draft.purpose==="digital_vat") profile.residence_status = "non_resident";
     for (const input of controls.values()) {
         const parts = input.id.split("/");
         const key = parts.pop();
@@ -500,11 +557,19 @@ get("start").onsubmit = event => {
             showComparison(await request("/api/v1/registrations/"+encodeURIComponent(reference)+"/changes"));
             return;
         }
-        const data = {kind,purpose:"full",profile:{}};
+        if (event.submitter===get("manage")) {
+            get("start").hidden = true;
+            get("access").hidden = false;
+            get("tin").focus();
+            return;
+        }
+        const data = kind==="digital_vat"
+            ? {kind:"organisation",purpose:kind,profile:{residence_status:"non_resident"}}
+            : {kind,purpose:"full",profile:{}};
         if (handle && kind==="individual") data.eid_assertion = handle;
         draft = resume ? await request(drafts+"/"+encodeURIComponent(reference)) : await request(drafts,"POST",data);
         if (resume && draft.state==="draft" && assisted()) return renderAssisted();
-        if (draft.purpose!=="full" || draft.state!=="draft" || draft.source!=="self_service") {
+        if (!["full","digital_vat"].includes(draft.purpose) || draft.state!=="draft" || draft.source!=="self_service") {
             throw {detail:"Open a self-service registration draft or an assisted amendment draft."};
         }
         render();
@@ -558,6 +623,161 @@ get("submit").onclick = () => perform(async () => {
     get("result").hidden = false;
     get("ack").focus();
 });
+const offer = get("offer");
+const endForm = get("endMandate");
+const notice = get("notice");
+let mandatePath;
+
+function scopeOptions(id, items) {
+    for (const {code,label} of items) {
+        const wrapper = document.createElement("label");
+        const input = document.createElement("input");
+        input.type = "checkbox";
+        input.name = id;
+        input.value = code;
+        wrapper.append(input,label);
+        get(id).append(wrapper);
+    }
+}
+scopeOptions("actions",{{.Pack.Mandates.Actions}}.map(code=>({code,label:code.replaceAll("_"," ")})));
+scopeOptions("tax_types",choices.taxTypes);
+get("unrestricted").onchange = () => {
+    for (const input of offer.querySelectorAll("[name=tax_types]")) {
+        input.disabled = get("unrestricted").checked;
+    }
+};
+
+function announce(text) {
+    notice.textContent = text;
+    notice.focus();
+}
+
+function resetOffer() {
+    offer.reset();
+    get("unrestricted").onchange();
+    get("representative").readOnly = false;
+    get("offerTitle").textContent = "Offer a mandate";
+}
+
+function prepareReplacement(m) {
+    resetOffer();
+    get("offerTitle").textContent = "Offer replacement access";
+    get("representative").value = m.representative_agent;
+    get("representative").readOnly = true;
+    get("valid_from").value = m.valid_from;
+    get("valid_until").value = m.valid_until;
+    get("unrestricted").checked = !m.tax_types?.length;
+    get("unrestricted").onchange();
+    for (const input of offer.querySelectorAll("input[name]")) {
+        input.checked = m[input.name]?.includes(input.value) ?? false;
+    }
+}
+
+function endAccess(m, card, replace) {
+    if (busy) return;
+    clearErrors();
+    const withdraw = m.state==="offered";
+    const action = withdraw ? "withdraw" : "revoke";
+    const title = withdraw ? "Withdraw offer" : "Revoke access";
+    get("endTitle").textContent = title+" for "+m.representative_tin;
+    get("endWarning").textContent = replace
+        ? "This ends the current mandate immediately. Next, edit the scope and send a new offer. Access resumes only after acceptance."
+        : "This ends the mandate immediately.";
+    get("confirmEnd").textContent = replace ? title+" and edit scope" : title;
+    endForm.hidden = false;
+    endForm.reset();
+    get("reason").focus();
+    endForm.onsubmit = event => {
+        event.preventDefault();
+        perform(async () => {
+            const updated = await request(mandatePath+"/"+encodeURIComponent(m.reference)+"/"+action,"POST",{
+                revision:m.revision,reason:get("reason").value.trim()
+            });
+            card.replaceWith(mandateCard(updated));
+            endForm.hidden = true;
+            if (replace) prepareReplacement(m);
+            announce((withdraw ? "Offer withdrawn." : "Access revoked.")+(replace ? " Review and send the replacement offer below." : ""));
+        });
+    };
+}
+
+function mandateCard(m) {
+    const card = document.createElement("section");
+    card.dataset.state = m.state;
+    card.dataset.reference = m.reference;
+    const heading = document.createElement("h3");
+    heading.textContent = "Representative "+m.representative_tin+" · "+m.effective_state;
+    const details = document.createElement("p");
+    details.textContent = [m.reference,m.representative_agent,m.valid_from+" until "+m.valid_until+" (exclusive)",
+        m.actions.join(", ").replaceAll("_"," "),m.tax_types?.join(", ") || "All tax types",m.ineffective_reason,m.end_reason].filter(Boolean).join(" · ");
+    card.append(heading,details);
+    if (["accepted","offered"].includes(m.state)) {
+        const end = document.createElement("button");
+        end.textContent = m.state==="accepted" ? "Revoke access" : "Withdraw offer";
+        end.onclick = () => endAccess(m,card,false);
+        const replace = document.createElement("button");
+        replace.textContent = "Replace scope";
+        replace.onclick = () => endAccess(m,card,true);
+        card.append(end,replace);
+    }
+    return card;
+}
+
+get("cancelEnd").onclick = () => {
+    if (busy) return;
+    clearErrors();
+    endForm.hidden = true;
+    notice.focus();
+};
+
+get("back").onclick = () => {
+    if (busy) return;
+    clearErrors();
+    get("access").hidden = true;
+    get("start").hidden = false;
+    get("lookup").reset();
+    get("tin").readOnly = false;
+    get("refresh").textContent = "View mandates";
+    get("mandates").replaceChildren();
+    notice.textContent = "Your mandates";
+    offer.hidden = true;
+    endForm.hidden = true;
+    endForm.reset();
+    resetOffer();
+    get("manage").focus();
+};
+
+get("lookup").onsubmit = event => {
+    event.preventDefault();
+    perform(async () => {
+        mandatePath = "/api/v1/taxpayers/"+encodeURIComponent(get("tin").value.trim())+"/mandates";
+        const list = await request(mandatePath) ?? [];
+        get("tin").readOnly = true;
+        get("refresh").textContent = "Refresh mandates";
+        get("mandates").replaceChildren(...list.map(mandateCard));
+        endForm.hidden = true;
+        offer.hidden = false;
+        announce(list.length ? "Your mandates" : "No mandates yet");
+    });
+};
+
+offer.onsubmit = event => {
+    event.preventDefault();
+    perform(async () => {
+        const data = new FormData(offer);
+        if (!get("unrestricted").checked && !data.has("tax_types")) {
+            showErrors([{pointer:"/tax_types",detail:"Select tax types or explicitly allow all types."}],"Choose the scope");
+            return;
+        }
+        const mandate = await request(mandatePath,"POST",{
+            representative:get("representative").value.trim(),actions:data.getAll("actions"),tax_types:data.getAll("tax_types"),
+            valid_from:get("valid_from").value,valid_until:get("valid_until").value,step_up_proof:get("step_up_proof").value
+        });
+        get("mandates").prepend(mandateCard(mandate));
+        resetOffer();
+        announce("Offer sent. Waiting for representative acceptance.");
+    });
+};
 </script>
 </body>
 </html>

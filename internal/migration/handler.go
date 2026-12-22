@@ -42,6 +42,9 @@ func NewHandler(svc *Service) http.Handler {
 	resolveAccess.Roles = []string{string(auth.RoleMaker), string(auth.RoleChecker)}
 	resolveAccess.SeparationOfDuty = true
 	resolveAccess.Description = "A maker or checker in the batch office who did not upload it resolves an open cluster."
+	reconcileAccess := previewAccess
+	reconcileAccess.Description = "A service, maker or checker reconciles a staged batch in their active office."
+	mux.Handle("/api/v1/migrations/reconcile", batchHandler(svc.Reconcile), httproute.POST(reconcileAccess))
 	mux.Handle("/api/v1/migrations/import", batchHandler(svc.Import), httproute.POST(importAccess))
 	mux.Handle("/api/v1/migrations/resolve", batchHandler(svc.Resolve), httproute.POST(resolveAccess))
 	mux.HandleUnattended("/", h.handleNotFound)

@@ -92,14 +92,15 @@ type PreviewRequest struct {
 
 // PreviewResult is the dry-run report for a batch.
 type PreviewResult struct {
-	Clusters  []Cluster      `json:"clusters,omitempty"`
-	Format    string         `json:"format"`
-	CheckedAt time.Time      `json:"checked_at"`
-	Total     int            `json:"total"`
-	Passed    int            `json:"passed"`
-	Failed    int            `json:"failed"`
-	Rows      []PreviewRow   `json:"rows"`
-	Issues    []PreviewIssue `json:"issues"`
+	Manifest  *SourceManifest `json:"manifest,omitempty"`
+	Clusters  []Cluster       `json:"clusters,omitempty"`
+	Format    string          `json:"format"`
+	CheckedAt time.Time       `json:"checked_at"`
+	Total     int             `json:"total"`
+	Passed    int             `json:"passed"`
+	Failed    int             `json:"failed"`
+	Rows      []PreviewRow    `json:"rows"`
+	Issues    []PreviewIssue  `json:"issues"`
 }
 
 // PreviewRow is one row outcome in the report.

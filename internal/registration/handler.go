@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
@@ -22,6 +23,7 @@ type handler struct {
 }
 
 const (
+	recordedAtQuery                   = "recorded_at"
 	headerContentType                 = "Content-Type"
 	mediaTypeJSON                     = "application/json"
 	accessNone                        = "none"
@@ -943,17 +945,12 @@ func (h handler) handleSegmentationRevision(w http.ResponseWriter, r *http.Reque
 func (h handler) handleTaxTypes(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		principal, ok := principalFrom(w, r)
-		if !ok {
+		if membershipDate(r) != "" || r.URL.Query().Has(recordedAtQuery) {
+			h.handleMembership(w, r)
 			return
 		}
-		if day := membershipDate(r); day != "" {
-			registrations, err := h.svc.MembershipAsOf(r.Context(), principal, api.RequestID(r.Context()), r.PathValue("tin"), day)
-			if err != nil {
-				writeError(w, r, err)
-				return
-			}
-			writeJSON(w, registrations)
+		principal, ok := principalFrom(w, r)
+		if !ok {
 			return
 		}
 		registrations, err := h.svc.ListTypeRegistrations(r.Context(), principal, api.RequestID(r.Context()), r.PathValue("tin"))
@@ -1234,7 +1231,7 @@ func (h handler) handleTaxpayerHistory(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	view, err := h.svc.TaxpayerHistoryAsOf(r.Context(), actor, api.RequestID(r.Context()), r.PathValue("tin"), membershipDate(r), r.URL.Query().Get("recorded_at"))
+	view, err := h.svc.TaxpayerHistoryAsOf(r.Context(), actor, api.RequestID(r.Context()), r.PathValue("tin"), membershipDate(r), r.URL.Query().Get(recordedAtQuery))
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -1420,8 +1417,8 @@ func (h handler) handleEffectivePermissions(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	day := membershipDate(r)
-	view, err := h.svc.EffectivePermissionsAsOf(r.Context(), principal, api.RequestID(r.Context()),
-		r.PathValue("tin"), day)
+	view, err := h.svc.permissionsAt(r.Context(), principal, api.RequestID(r.Context()),
+		r.PathValue("tin"), day, r.URL.Query().Get(recordedAtQuery))
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -1442,12 +1439,14 @@ func (h handler) handleMembership(w http.ResponseWriter, r *http.Request) {
 	if day == "" {
 		day = r.PathValue("date")
 	}
-	registrations, err := h.svc.MembershipAsOf(r.Context(), principal, api.RequestID(r.Context()), r.PathValue("tin"), day)
+	view, err := h.svc.membershipAt(r.Context(), principal, api.RequestID(r.Context()), r.PathValue("tin"), day, r.URL.Query().Get(recordedAtQuery))
 	if err != nil {
 		writeError(w, r, err)
 		return
 	}
-	writeJSON(w, registrations)
+	w.Header().Set("Registry-Date", view.Date)
+	w.Header().Set("Registry-Cutoff", view.Cutoff.Format(time.RFC3339Nano))
+	writeJSON(w, view.members)
 }
 
 func (h handler) handleRelationships(w http.ResponseWriter, r *http.Request) {
