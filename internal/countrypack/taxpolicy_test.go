@@ -100,3 +100,20 @@ func TestE13qCataloguePreviewDoesNotRequestPrerequisites(t *testing.T) {
 		t.Fatal(d)
 	}
 }
+
+func TestE13rRejectInvalidAccountPolicies(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		prefix   string
+		branches bool
+	}{{"bad prefix", false}, {"", true}, {"IT", true}} {
+		_, err := loadMutated(t, func(m map[string]any) {
+			income := arr(obj(m, "taxes"), "types")[0].(map[string]any)
+			income["finPrefix"] = tc.prefix
+			income["branchAccounts"] = tc.branches
+		})
+		if err == nil {
+			t.Fatalf("accepted invalid policy %+v", tc)
+		}
+	}
+}

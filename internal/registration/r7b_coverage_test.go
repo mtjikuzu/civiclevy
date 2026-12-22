@@ -88,7 +88,7 @@ func TestR7bStoreHelperErrorPaths(t *testing.T) {
 	if _, err := loadTypeRegistrationsByTaxpayer(ctx, s.store, "taxpayer"); err == nil {
 		t.Fatal("loadTypeRegistrationsByTaxpayer on closed store = nil, want error")
 	}
-	if _, err := reservedTypesForTaxpayer(ctx, s.store, "taxpayer", []string{"vat"}); err == nil {
+	if _, err := reservedTypesForTaxpayer(ctx, s.store, "taxpayer", nil); err == nil {
 		t.Fatal("reservedTypesForTaxpayer on closed store = nil, want error")
 	}
 	if _, err := lockTaxpayer(ctx, s.store, "taxpayer"); err == nil {

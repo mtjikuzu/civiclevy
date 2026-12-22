@@ -497,12 +497,12 @@
         "eligibility": "income_tax", "provisional": false,
         "prerequisites": [], "companions": [], "independentMoves": ["suspended", "active", "closed"] },
       { "code": "vat", "label": "VAT",
-        "eligibility": "vat", "provisional": false,
+        "eligibility": "vat", "finPrefix": "VAT", "branchAccounts": true, "provisional": false,
         "prerequisites": [], "companions": [], "independentMoves": ["suspended", "active", "closed"] },
       {
         "code": "paye",
         "label": "PAYE",
-        "eligibility": "paye", "provisional": false,
+        "eligibility": "paye", "finPrefix": "PAYE", "branchAccounts": true, "provisional": false,
         "prerequisites": [], "companions": [], "independentMoves": ["suspended", "active", "closed"],
         "frequencyGuard": {
           "standard": "monthly",

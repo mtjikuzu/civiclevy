@@ -593,7 +593,7 @@ const typeRegistrationSelect = `SELECT r.reference, r.taxpayer, r.type, r.state,
 	       COALESCE(to_char(r.retention_until, 'YYYY-MM-DD'), ''),
 	       r.compulsory, r.compulsory_source, r.compulsory_evidence_reference,
 	       COALESCE(to_char(r.statutory_start, 'YYYY-MM-DD'), ''),
-	       r.approved_by, r.approved_at
+	       r.approved_by, r.approved_at, r.branch_reference, COALESCE(r.fin,'')
 	FROM type_registration r`
 
 func scanTypeRegistration(scanner rowScanner) (TypeRegistration, error) {
@@ -605,7 +605,7 @@ func scanTypeRegistration(scanner rowScanner) (TypeRegistration, error) {
 		&r.Frequency, &r.FirstPeriodStart, &r.CreatedAt, &r.UpdatedAt,
 		&r.ArchivedAt, &r.TerminalEventDate, &r.RetentionYears, &r.RetentionUntil,
 		&r.compulsory, &r.compulsorySource, &r.compulsoryEvidence, &r.statutoryStart,
-		&r.approvedBy, &r.approvedAt,
+		&r.approvedBy, &r.approvedAt, &r.BranchReference, &r.FIN,
 	); err != nil {
 		return TypeRegistration{}, err
 	}
@@ -641,11 +641,11 @@ func insertTypeRegistration(ctx context.Context, db store.DBTX, r TypeRegistrati
 		`INSERT INTO type_registration
 		 (reference, taxpayer, type, state, requested_start, requester, requested_at,
 		  voluntary, pack_version, source_application, revision, created_at, updated_at,
-		  compulsory, compulsory_source, compulsory_evidence_reference, statutory_start, provisional, request_batch)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
+		  compulsory, compulsory_source, compulsory_evidence_reference, statutory_start, provisional, request_batch, branch_reference)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)`,
 		r.Reference, r.Taxpayer, r.Type, r.State, requested, r.Requester, r.RequestedAt,
 		r.Voluntary, r.PackVersion, r.SourceApplication, r.Revision, r.CreatedAt, r.UpdatedAt,
-		compulsory, compulsorySource, compulsoryEvidence, statutoryStart, r.Provisional, r.requestBatch,
+		compulsory, compulsorySource, compulsoryEvidence, statutoryStart, r.Provisional, r.requestBatch, r.BranchReference,
 	)
 	if err != nil {
 		return fmt.Errorf("insert type registration: %w", err)
@@ -677,29 +677,17 @@ func loadScopedRegistrations(ctx context.Context, db store.DBTX, taxpayer, code 
 	return out, nil
 }
 
-func reservedTypesForTaxpayer(ctx context.Context, db store.DBTX, taxpayer string, types []string) ([]string, error) {
-	rows, err := db.Query(ctx,
-		`SELECT type FROM type_registration
-		 WHERE taxpayer = $1 AND type = ANY($2)
-		   AND state IN ('pending', 'approved', 'active', 'suspended')
-		 ORDER BY type`, taxpayer, types,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("load reserved tax types: %w", err)
+func reservedTypesForTaxpayer(ctx context.Context, db store.DBTX, taxpayer string, choices []countrypack.TaxChoice) (bool, error) {
+	types, branches := make([]string, len(choices)), make([]string, len(choices))
+	for i, choice := range choices {
+		types[i], branches[i] = choice.Type, choice.BranchReference
 	}
-	defer rows.Close()
-	out := make([]string, 0)
-	for rows.Next() {
-		var code string
-		if err := rows.Scan(&code); err != nil {
-			return nil, fmt.Errorf("scan reserved tax type: %w", err)
-		}
-		out = append(out, code)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate reserved tax types: %w", err)
-	}
-	return out, nil
+	var reserved bool
+	err := db.QueryRow(ctx, `SELECT EXISTS (
+ SELECT FROM type_registration r
+ JOIN unnest($2::text[], $3::text[]) AS requested(type, branch_reference) USING (type, branch_reference)
+ WHERE r.taxpayer=$1 AND r.state IN ('pending','approved','active','suspended'))`, taxpayer, types, branches).Scan(&reserved)
+	return reserved, err
 }
 
 func lockTaxpayer(ctx context.Context, db store.DBTX, reference string) (bool, error) {
