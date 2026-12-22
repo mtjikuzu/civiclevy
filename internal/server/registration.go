@@ -20,7 +20,7 @@ func RegistrationPage(pack *countrypack.Pack) Option {
 	for form, rule := range pack.OwnershipByForm {
 		roles[form] = append(append([]string{}, rule.Roles...), rule.Officers...)
 	}
-	return WithPublicRoute("GET /register", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	registration := WithPublicRoute("GET /register", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		nonce := rand.Text()
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
@@ -32,4 +32,12 @@ func RegistrationPage(pack *countrypack.Pack) Option {
 			Roles   map[string][]string
 		}{nonce, pack.Public(), pack, roles})
 	}))
+	return func(s *Server) {
+		registration(s)
+		micro := microAdapter{backend: s, fields: microFields(pack)}
+		for _, path := range []string{"/register/micro", ussdPath} {
+			WithPublicRoute("GET "+path, micro)(s)
+			WithPublicRoute("POST "+path, micro)(s)
+		}
+	}
 }

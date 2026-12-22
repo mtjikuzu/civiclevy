@@ -65,6 +65,16 @@ curl localhost:8080/readyz
 
 Open [the registration form](http://localhost:8080/register) with JavaScript enabled. In the local demo, enter `applicant-1` or `applicant-2`. Start an individual or organisation application, or enter a saved draft reference for the same applicant. Save to check the draft, then submit and download the signed JSON receipt. Attach evidence to the final revision because changing answers creates a new revision.
 
+### Register a micro trader
+
+Open [the mobile form](http://localhost:8080/register/micro) with or without JavaScript. The short form is for a resident informal trader with a local identity card and physical address, no imports or exports, and no expected refund. For other circumstances use the full form. Keep the draft reference to continue with the same applicant on either channel. Each answer saves a revision through the authenticated individual registration API. Both channels use the same country pack checks.
+
+For a local USSD session, GET `/register/ussd` and use the displayed session key. POST form-encoded fields to the same path. Keep the demo token in the request body.
+
+1. Send `token` and `key` to start, or `token` and `reference` to resume.
+2. Read `CON <reference> <revision>` and the question. Send `token`, `reference`, `revision` and `answer` for each turn. Use the displayed codes for choices. A rejected answer keeps the same question and revision.
+3. At the confirmation prompt send `action=submit` and `answer=1` with the token, reference and revision. Retrying this request returns the same `END Submitted <reference>`.
+
 ### Local national eID assertions
 
 Set `CIVICLEVY_EID_DIR` to a trusted directory populated by the local verifier. Applicants must have no write access. A synthetic `resident.json` could contain
