@@ -13,6 +13,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/micro"
 )
 
 const (
@@ -67,7 +68,7 @@ func TestMicroScreensUseDraftRevisionAndIdempotentConfirmation(t *testing.T) {
 		}
 		_ = json.NewEncoder(w).Encode(draft)
 	})
-	m := microAdapter{backend: backend, fields: microFields(pack)}
+	m := microAdapter{backend: backend, fields: micro.Fields(pack)}
 	form := url.Values{"token": {"test"}, "key": {"example"}}
 	serveMicro(t, m, microPath, form, "Given names")
 	form.Set("reference", testReference)
@@ -77,16 +78,16 @@ func TestMicroScreensUseDraftRevisionAndIdempotentConfirmation(t *testing.T) {
 	serveMicro(t, m, microPath, form, "Family name")
 	serveMicro(t, m, ussdPath, form, "Draft changed")
 	for _, f := range m.fields {
-		f.target(draft.Profile)[f.key] = "value"
+		f.Target(draft.Profile)[f.Key] = "value"
 	}
 	delete(draft.Profile, "primary_sector")
 	form.Del("revision")
 	serveMicro(t, m, ussdPath, form, pack.Sectors[0].Label)
 	draft.Profile["primary_sector"] = pack.Sectors[0].Code
-	delete(draft.Profile, employeeCount)
+	delete(draft.Profile, micro.EmployeeCount)
 	form.Set("revision", "2")
 	serveMicro(t, m, ussdPath, form, "Enter a whole number")
-	draft.Profile[employeeCount] = 0
+	draft.Profile[micro.EmployeeCount] = 0
 	form.Del("revision")
 	serveMicro(t, m, ussdPath, form, "Enter 1 to submit")
 	form.Set("action", "submit")

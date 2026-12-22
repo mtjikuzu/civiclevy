@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/micro"
 )
 
 //go:embed registration.html
@@ -34,7 +35,7 @@ func RegistrationPage(pack *countrypack.Pack) Option {
 	}))
 	return func(s *Server) {
 		registration(s)
-		micro := microAdapter{backend: s, fields: microFields(pack)}
+		micro := microAdapter{backend: s, fields: micro.Fields(pack)}
 		for _, path := range []string{"/register/micro", ussdPath} {
 			WithPublicRoute("GET "+path, micro)(s)
 			WithPublicRoute("POST "+path, micro)(s)
