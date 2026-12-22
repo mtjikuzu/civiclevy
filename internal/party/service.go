@@ -489,6 +489,44 @@ func (s *Service) prepareAmendmentDraft(ctx context.Context, tx pgx.Tx, actor au
 	if err != nil {
 		return err
 	}
+	return s.prepareTargetDraft(ctx, tx, target, req, draft, now, false)
+}
+
+// DelegatedAmendment only accepts a proposed profile and its base revision.
+type DelegatedAmendment struct {
+	Profile            *profileInput `json:"profile"`
+	PriorPartyRevision int           `json:"prior_party_revision"`
+}
+
+// CreateDelegatedAmendmentTx stages an already authorized proposal in the
+// caller's transaction. Keep ownership with the client and record the agent
+// as maker and contributor, so it grants no future access to the agent.
+func (s *Service) CreateDelegatedAmendmentTx(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID, partyRef string, in DelegatedAmendment, now time.Time) (Draft, error) {
+	if in.Profile != nil && in.Profile.BankReference != nil {
+		return Draft{}, domain.ErrForbidden
+	}
+	target, found, err := loadAmendmentTargetByReference(ctx, tx, partyRef)
+	if err != nil {
+		return Draft{}, err
+	}
+	if !found {
+		return Draft{}, domain.ErrForbidden
+	}
+	purpose := PurposeProfileAmendment
+	req := createRequest{Kind: &target.Kind, Purpose: &purpose, Profile: in.Profile, PriorPartyRevision: &in.PriorPartyRevision}
+	draft, err := s.newDraft(actor, req, now)
+	if err != nil {
+		return Draft{}, err
+	}
+	draft.Owner = target.Owner
+	if err := s.prepareTargetDraft(ctx, tx, target, req, &draft, now, true); err != nil {
+		return Draft{}, err
+	}
+	err = s.saveDraft(ctx, tx, actor, requestID, &draft)
+	return draft, err
+}
+
+func (s *Service) prepareTargetDraft(ctx context.Context, tx pgx.Tx, target amendmentTarget, req createRequest, draft *Draft, now time.Time, preserveBank bool) error {
 	if target.Kind != draft.Kind {
 		return &ValidationError{Issues: []FieldIssue{{
 			Pointer: "/kind", Reason: "not_allowed", Detail: "party kind changes require closure and fresh registration",
@@ -506,6 +544,9 @@ func (s *Service) prepareAmendmentDraft(ctx context.Context, tx pgx.Tx, actor au
 	}
 	if !found {
 		return fmt.Errorf("party profile missing for %s revision %d", target.Reference, target.Revision)
+	}
+	if preserveBank {
+		draft.Profile.BankReference = base.BankReference
 	}
 	if err := CheckTakeover(ctx, tx, target.Reference, base, draft.Profile); err != nil {
 		return err

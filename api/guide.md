@@ -261,6 +261,11 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/taxpayers/{tin}/mandates` | `get_api_v1_taxpayers_tin_mandates` |
 | POST | `/api/v1/taxpayers/{tin}/mandates` | `post_api_v1_taxpayers_tin_mandates` |
 | GET | `/api/v1/taxpayers/{tin}/mandates/{mandate}` | `get_api_v1_taxpayers_tin_mandates_mandate` |
+| GET | `/api/v1/taxpayers/{tin}/mandates/{mandate}/tax-types/{type}` | `readDelegatedType` |
+| GET | `/api/v1/taxpayers/{tin}/mandates/{mandate}/tax-types/{type}/history` | `readDelegatedHistory` |
+| POST | `/api/v1/taxpayers/{tin}/mandates/{mandate}/tax-types` | `requestDelegatedTypes` |
+| POST | `/api/v1/taxpayers/{tin}/mandates/{mandate}/tax-types/{reference}/withdraw` | `withdrawDelegatedType` |
+| POST | `/api/v1/taxpayers/{tin}/mandates/{mandate}/profile-amendments` | `proposeDelegatedAmendment` |
 | POST | `/api/v1/taxpayers/{tin}/mandates/{mandate}/accept` | `post_api_v1_taxpayers_tin_mandates_mandate_accept` |
 | POST | `/api/v1/taxpayers/{tin}/mandates/{mandate}/decline` | `post_api_v1_taxpayers_tin_mandates_mandate_decline` |
 | POST | `/api/v1/taxpayers/{tin}/mandates/{mandate}/withdraw` | `post_api_v1_taxpayers_tin_mandates_mandate_withdraw` |

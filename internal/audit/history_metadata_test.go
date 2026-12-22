@@ -43,3 +43,32 @@ func TestWriteHistoryPersistsMetadata(t *testing.T) {
 		t.Fatalf("persisted history metadata = %q", got)
 	}
 }
+
+func TestDelegationOverridesOnlyAttributionAndDoesNotMutateCallerMetadata(t *testing.T) {
+	t.Parallel()
+	st := storetest.New(t)
+	writer := NewWriter(clock.NewFixedClock(fixedTime()))
+	rec := historyRecord()
+	ctx := WithDelegation(t.Context(), "client", "party", "verified")
+	original := map[string]any{"mandate": "untrusted", "type": "vat"}
+	rec.Metadata = original
+	if err := writer.WriteHistory(ctx, st, rec); err != nil {
+		t.Fatal(err)
+	}
+	rec.Metadata = nil
+	if err := writer.WriteHistory(ctx, st, rec); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := ReadHistory(t.Context(), st, rec.Target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 2 || entries[0].Metadata["type"] != "vat" || original["mandate"] != "untrusted" {
+		t.Fatal("lost or mutated original metadata")
+	}
+	for _, e := range entries {
+		if e.Metadata["mandate"] != "verified" || e.Metadata["on_behalf_party"] != "party" || e.Metadata["client"] != "client" {
+			t.Errorf("attribution: %v", e.Metadata)
+		}
+	}
+}

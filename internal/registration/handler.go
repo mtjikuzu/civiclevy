@@ -313,6 +313,13 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/taxpayers/{tin}/ownership-declarations/{reference}/approve", h.handleOwnershipApprove, httproute.POST(partyOwnershipCheckerAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/ownership-export", h.handleOwnershipExport, httproute.GET(partyOwnershipExportAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/effective-ownership", h.handleEffectiveOwnership, httproute.GET(partyEffectiveOwnershipAccess))
+	const delegatedPath = "/api/v1/taxpayers/{tin}/mandates/{mandate}"
+	access := httproute.Access{Roles: []string{accessRoleApplicant}, Ownership: "representative_owner", Office: accessNone, RequiresPrincipal: true, Description: "The verified representative's owner with an active mandate covering the client, action and tax type."}
+	mux.Handle(delegatedPath+"/tax-types/{type}", h.handleDelegated(delegatedView), httproute.GET(access))
+	mux.Handle(delegatedPath+"/tax-types/{type}/history", h.handleDelegated(delegatedHistory), httproute.GET(access))
+	mux.Handle(delegatedPath+"/tax-types", h.handleDelegated(delegatedRequest), httproute.POST(access))
+	mux.Handle(delegatedPath+"/tax-types/{reference}/withdraw", h.handleDelegated(delegatedWithdrawal), httproute.POST(access))
+	mux.Handle(delegatedPath+"/profile-amendments", h.handleDelegated(delegatedAmendment), httproute.POST(access))
 	mux.Handle("/api/v1/taxpayers/{tin}/mandates", h.handleMandates, httproute.GET(partyOwnerOrStaffAccess), httproute.POST(partyOwnerOrMakerAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/mandates/{mandate}", h.handleMandateGet, httproute.GET(partyOwnerOrStaffAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/mandates/{mandate}/accept", h.handleMandateAction("accept"), httproute.POST(partyOwnerOrMakerAccess))
@@ -397,12 +404,13 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/transfers/{reference}/accept", h.handleAcceptTransfer, httproute.POST(transferAcceptanceAccess))
 	mux.Handle("/api/v1/transfers/{reference}/archive-receipt", h.handleRecordArchiveReceipt, httproute.POST(transferArchiveAccess))
 	mux.HandleUnattended("/", h.handleNotFound)
-	wrapped := idempotency.New(svc.store).WithReplayRefresh(h.refreshPass).Handler(mux)
+	wrapped := idempotency.New(svc.store).WithReplayRefresh(h.refreshReceipt).Handler(mux)
 	return httproute.Wrap(wrapped, mux.Routes())
 }
 
-func (h handler) refreshPass(ctx context.Context, body []byte) ([]byte, error) {
+func (h handler) refreshReceipt(ctx context.Context, body []byte) ([]byte, error) {
 	var snapshot struct {
+		Scope     *delegation  `json:"delegation"`
 		Reference string       `json:"reference"`
 		Pass      *TradingPass `json:"pass"`
 	}
@@ -411,6 +419,12 @@ func (h handler) refreshPass(ctx context.Context, body []byte) ([]byte, error) {
 	}
 	if err := json.Unmarshal(body, &snapshot); err != nil {
 		return nil, err
+	}
+	if snapshot.Scope != nil {
+		snapshot.Scope.actor, _ = auth.PrincipalFrom(ctx)
+		snapshot.Scope.requestID = api.RequestID(ctx)
+		_, err := h.svc.delegatedAction(ctx, delegatedCommand{delegation: *snapshot.Scope, replay: true})
+		return body, err
 	}
 	if snapshot.Pass == nil {
 		return body, nil

@@ -22,6 +22,7 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
@@ -222,6 +223,10 @@ func (m *Middleware) replay(w http.ResponseWriter, r *http.Request, stored store
 		}
 		if m.refresh != nil && stored.status == http.StatusOK {
 			body, err := m.refresh(r.Context(), stored.body)
+			if errors.Is(err, domain.ErrForbidden) {
+				api.WriteProblem(w, r, api.Problem{Type: api.TypeBlank, Title: http.StatusText(http.StatusForbidden), Status: http.StatusForbidden, Detail: "access denied", Instance: api.RequestID(r.Context())})
+				return
+			}
 			if err != nil {
 				internalError(w, r)
 				return

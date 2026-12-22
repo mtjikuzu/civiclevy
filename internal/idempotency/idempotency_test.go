@@ -459,3 +459,19 @@ func TestHashRequestStableAndDistinct(t *testing.T) {
 		t.Fatal("different query strings produced the same hash")
 	}
 }
+
+func TestForbiddenReplayDoesNotReturnStoredReceipt(t *testing.T) {
+	t.Parallel()
+	m := New(storetest.New(t)).WithReplayRefresh(func(context.Context, []byte) ([]byte, error) { return nil, domain.ErrForbidden })
+	h := m.Handler(okHandler(http.StatusOK, "private receipt"))
+	for _, want := range []int{http.StatusOK, http.StatusForbidden} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, newRequest(t, http.MethodPost, "{}", "same-key", principal()))
+		if rec.Code != want {
+			t.Fatalf("status %d, want %d", rec.Code, want)
+		}
+		if want == http.StatusForbidden && strings.Contains(rec.Body.String(), "private receipt") {
+			t.Fatal("leaked cached receipt")
+		}
+	}
+}
