@@ -17,6 +17,7 @@ type EffectiveOwner struct {
 	Key              string          `json:"key"`
 	FullName         string          `json:"full_name"`
 	Identifier       string          `json:"identifier,omitempty"`
+	Qualified        bool            `json:"qualified"`
 	EffectivePercent string          `json:"effective_percent"`
 	Paths            []OwnershipPath `json:"paths"`
 }

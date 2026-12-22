@@ -49,9 +49,9 @@ func TestE7dOwnershipWalkerPureHelpers(t *testing.T) {
 	}
 
 	aggregation := newOwnerAggregation()
-	aggregation.add("", "", "key-1", OwnershipPath{}, big.NewRat(1, 1))
-	aggregation.add("Ada Lovelace", "", "key-1", OwnershipPath{}, big.NewRat(1, 1))
-	owners := aggregation.sorted()
+	aggregation.add("", "", ownerKey{value: "key-1"}, OwnershipPath{}, big.NewRat(1, 1))
+	aggregation.add("Ada Lovelace", "", ownerKey{value: "key-1"}, OwnershipPath{}, big.NewRat(1, 1))
+	owners := aggregation.sorted(2)
 	if len(owners) != 1 || owners[0].FullName != "Ada Lovelace" || owners[0].EffectivePercent != "2" {
 		t.Fatalf("aggregated owners = %+v", owners)
 	}
