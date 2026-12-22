@@ -17,7 +17,7 @@ func (h handler) handleEffectiveOwnership(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	if !principal.HasAnyRole(auth.RoleChecker, auth.RoleAuditor) {
+	if !principal.HasAnyRole(auth.RoleChecker, auth.RoleAuditor, auth.RoleFinancialIntelligence) {
 		writeError(w, r, domain.ErrForbidden)
 		return
 	}

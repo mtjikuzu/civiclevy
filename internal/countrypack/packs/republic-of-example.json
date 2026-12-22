@@ -181,6 +181,7 @@
     { "code": "auditor", "label": "Auditor" },
     { "code": "service", "label": "Service" },
     { "code": "supervisor", "label": "Supervisor" },
+    { "code": "financial_intelligence", "label": "Financial intelligence investigator" },
     { "code": "legal_officer", "label": "Legal officer" }
   ],
   "identity": {

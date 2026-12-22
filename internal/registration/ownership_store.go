@@ -143,3 +143,14 @@ func decodeOwnershipParties(payload []byte) ([]OwnershipParty, error) {
 	}
 	return parties, nil
 }
+
+func hasOwnershipAuthority(ctx context.Context, db store.DBTX, actor, taxpayer string, now time.Time) (bool, error) {
+	var allowed bool
+	err := db.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM ownership_authority WHERE actor = $1 AND taxpayer = $2
+		AND valid_from <= $3 AND $3 < valid_until)`, actor, taxpayer, now).Scan(&allowed)
+	if err != nil {
+		return false, fmt.Errorf("check ownership authority: %w", err)
+	}
+	return allowed, nil
+}

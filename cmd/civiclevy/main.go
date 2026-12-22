@@ -321,6 +321,7 @@ func demoPrincipals() map[string]auth.Principal {
 			Offices: []auth.Office{"A"},
 			Fields:  []string{profileScope},
 		},
+		"fiu": {ID: "investigator", Roles: []auth.Role{auth.RoleFinancialIntelligence}},
 		"auditor-a": {
 			ID:      domain.PrincipalID("principal-auditor-a"),
 			Roles:   []auth.Role{auth.RoleAuditor},

@@ -2521,14 +2521,14 @@ paths:
       operationId: get_api_v1_taxpayers_tin_ownership_export
       tags: [Taxpayer]
       summary: Export scoped BODS 0.4 ownership statements
-      description: Returns the scoped BODS 0.4 entity, person and relationship statements for the latest approved ownership version, flagging only natural persons that meet the pack threshold or effective control. Records a protected read.
+      description: Returns the scoped BODS 0.4 entity, person and relationship statements for the latest approved ownership version, flagging only natural persons that meet the pack threshold or effective control. Access and refusals are logged.
       x-access-policy:
-        roles: [checker, auditor]
-        ownership: staff_same_office
-        office: party_same_office
+        roles: [checker, auditor, financial_intelligence]
+        ownership: staff_or_scoped_investigator
+        office: party_same_office_for_staff
         separation_of_duties: false
         requires_principal: true
-        description: A checker or auditor whose active office is in scope and matches the party's serving office.
+        description: A same-office checker or auditor, or a financial intelligence investigator with a current warrant or agreement covering this taxpayer.
       responses:
         '200':
           description: BODS 0.4 ownership export
@@ -2548,16 +2548,16 @@ paths:
       operationId: get_api_v1_taxpayers_tin_effective_ownership
       tags: [Taxpayer]
       summary: Trace effective beneficial ownership
-      description: Traverses the approved direct ownership and parent-link graph as of the selected date-only day for scoped staff in the party's serving office. Multiplies shares along each path, aggregates distinct paths per natural person, stops cycles without counting a stake twice and records a protected read.
+      description: Traverses the approved direct ownership and parent-link graph as of the selected date-only day for one authorised taxpayer. Multiplies shares along each path, aggregates distinct paths per natural person, stops cycles without counting a stake twice and flags natural persons whose aggregate meets the pack threshold. Investigator authority is checked at request time regardless of the graph date. Access and refusals are logged.
       parameters:
         - $ref: '#/components/parameters/DateQuery'
       x-access-policy:
-        roles: [checker, auditor]
-        ownership: staff_same_office
-        office: party_same_office
+        roles: [checker, auditor, financial_intelligence]
+        ownership: staff_or_scoped_investigator
+        office: party_same_office_for_staff
         separation_of_duties: false
         requires_principal: true
-        description: A checker or auditor whose active office is in scope and matches the party's serving office.
+        description: A same-office checker or auditor, or a financial intelligence investigator with a current warrant or agreement covering this taxpayer.
       responses:
         '200':
           description: Effective beneficial ownership as of the requested day
@@ -8494,13 +8494,14 @@ components:
           items: { $ref: '#/components/schemas/CycleFlag' }
     EffectiveOwner:
       type: object
-      required: [key, full_name, effective_percent, paths]
+      required: [key, full_name, effective_percent, qualified, paths]
       additionalProperties: false
       properties:
         key: { type: string }
         full_name: { type: string }
         identifier: { type: string }
         effective_percent: { type: string }
+        qualified: { type: boolean }
         paths:
           type: array
           items: { $ref: '#/components/schemas/OwnershipPath' }
@@ -9335,6 +9336,7 @@ components:
             full_name: Ada Lovelace
             identifier: ADA-ID
             effective_percent: '30'
+            qualified: true
             paths:
               - links:
                   - from: '000000012'

@@ -65,6 +65,7 @@ These are the synthetic tokens and identities the local demo resolver exposes
 | commissioner-a | principal-commissioner-a | commissioner | A | A |
 | checker-a | principal-checker-a | checker | A | A |
 | auditor-a | principal-auditor-a | auditor | A | A |
+| fiu | investigator | financial_intelligence | - | - |
 | service | principal-service | service | A | A |
 | maker-unassigned | principal-maker-unassigned | maker | C | A |
 
@@ -480,7 +481,16 @@ Operation families:
   ownership as of the selected date-only day. Shares multiply along each
   ownership path, distinct paths are aggregated per natural person and cycles
   are flagged without counting a stake twice. The day defaults to the clock's
-  current UTC day.
+  current UTC day. The `qualified` flag compares each person's exact total
+  with the country pack threshold.
+  Financial intelligence investigators can read this graph and the latest
+  approved direct BODS 0.4 statements at `GET /api/v1/taxpayers/{tin}/ownership-export`
+  with a current warrant or agreement. Trusted provisioning records the actor,
+  taxpayer, instrument reference and validity interval in `ownership_authority`.
+  Authority covers the graph rooted at that taxpayer. Querying a parent as a
+  separate root requires its own grant. The service checks the request instant
+  (inclusive start, exclusive end), even for historical graphs, and audits
+  successful reads and refusals. An out-of-scope query returns 404.
 - **Taxpayer status**: a maker proposes a reasoned parent status change at
   `POST /api/v1/taxpayers/{tin}/status-requests`; an independent checker
   approves or rejects it. Parent states are `active`, `dormant`, `suspended`,
