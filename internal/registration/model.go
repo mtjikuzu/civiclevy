@@ -472,6 +472,8 @@ type TypeRegistration struct {
 	Dormant bool                             `json:"dormant"`
 	Exempt  bool                             `json:"exempt"`
 
+	FIN                string                   `json:"fin,omitempty"`
+	BranchReference    string                   `json:"branch_reference,omitempty"`
 	Provisional        bool                     `json:"provisional"`
 	requestBatch       string                   `json:"-"`
 	Reference          string                   `json:"reference"`

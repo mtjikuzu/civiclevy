@@ -278,6 +278,8 @@ func (p *Pack) HasCompulsorySource(code string) bool {
 type TaxType struct {
 	Income           *IncomeRules    `json:"income,omitempty"`
 	Payroll          *PayrollRules   `json:"payroll,omitempty"`
+	FINPrefix        string          `json:"finPrefix,omitempty"`
+	BranchAccounts   bool            `json:"branchAccounts,omitempty"`
 	Eligibility      string          `json:"eligibility"`
 	IndividualOnly   bool            `json:"individualOnly,omitempty"`
 	Provisional      bool            `json:"provisional"`

@@ -264,7 +264,7 @@ func (s *Service) typeChoiceEligibilityIssues(ctx context.Context, tx pgx.Tx, re
 		return nil, domain.ErrConflict
 	}
 	choices := []countrypack.TaxChoice{{
-		Type: reg.Type, RequestedStart: reg.RequestedStart, Voluntary: reg.Voluntary, Details: reg.Details,
+		Type: reg.Type, BranchReference: reg.BranchReference, RequestedStart: reg.RequestedStart, Voluntary: reg.Voluntary, Details: reg.Details,
 	}}
 	opts := s.evalOptions()
 	if tax, _ := s.pack.TaxDefinition(reg.Type); len(tax.Prerequisites) > 0 {
@@ -417,9 +417,10 @@ type typeApprovalReview struct {
 }
 
 func (s *Service) recordTypeApproval(ctx context.Context, tx pgx.Tx, review typeApprovalReview) error {
+	changed := s.assignFIN(&review.data.reg)
 	data := *review.data
 	approved, err := approveTypeRegistration(ctx, tx, data.reg.Reference, data.reg.Revision,
-		review.effectiveStart, review.now)
+		review.effectiveStart, review.now, data.reg.FIN)
 	if err != nil {
 		return err
 	}
@@ -431,7 +432,7 @@ func (s *Service) recordTypeApproval(ctx context.Context, tx pgx.Tx, review type
 			return refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
 		}
 	}
-	if err := s.writeTypeRequestHistory(ctx, tx, "", historyInput{target: data.reg.Reference, revision: data.reg.Revision, action: ActionTypeRegistrationApproved, actor: review.actor.ID, office: data.partyInfo.Office, previous: TypeRegistrationStatePending, next: TypeRegistrationStateApproved, changed: []string{fieldState, fieldEffectiveStart}, reason: review.reason, purpose: taxTypeRegistrationPurpose, channel: channelStaff, requestID: review.requestID}); err != nil {
+	if err := s.writeTypeRequestHistory(ctx, tx, "", historyInput{target: data.reg.Reference, revision: data.reg.Revision, action: ActionTypeRegistrationApproved, actor: review.actor.ID, office: data.partyInfo.Office, previous: TypeRegistrationStatePending, next: TypeRegistrationStateApproved, changed: changed, reason: review.reason, purpose: taxTypeRegistrationPurpose, channel: channelStaff, requestID: review.requestID}); err != nil {
 		return err
 	}
 	return s.recordTypeDecision(ctx, tx, typeDecisionInput{reg: data.reg, office: data.partyInfo.Office, action: DecisionApproved, actor: review.actor.ID, reason: review.reason, now: review.now})

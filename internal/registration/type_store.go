@@ -51,16 +51,16 @@ func loadTypeRegistrationForTaxpayer(ctx context.Context, db store.DBTX, taxpaye
 	return reg, true, nil
 }
 
-func approveTypeRegistration(ctx context.Context, db store.DBTX, reference string, revision int, effectiveStart string, now time.Time) (bool, error) {
+func approveTypeRegistration(ctx context.Context, db store.DBTX, reference string, revision int, effectiveStart string, now time.Time, fin string) (bool, error) {
 	day, err := parseDay(effectiveStart)
 	if err != nil {
 		return false, err
 	}
 	tag, err := db.Exec(ctx,
 		`UPDATE type_registration
-		 SET state = 'approved', effective_start = $3, updated_at = $4
+		 SET state = 'approved', effective_start = $3, updated_at = $4, fin = NULLIF($5,'')
 		 WHERE reference = $1 AND revision = $2 AND state = 'pending'`,
-		reference, revision, day, now,
+		reference, revision, day, now, fin,
 	)
 	if err != nil {
 		return false, fmt.Errorf("approve type registration: %w", err)
