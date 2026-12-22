@@ -237,6 +237,14 @@ func TestValidationRules(t *testing.T) {
 		{name: "capture days", setting: "processing.captureDays", mutate: func(m map[string]any) {
 			set(obj(m, "processing"), "captureDays", 0)
 		}},
+		{name: "digital deadline overflow", setting: "processing.digitalVatDeadlineHours", mutate: func(m map[string]any) {
+			set(obj(m, "processing"), "digitalVatDeadlineHours", 3000000)
+		}},
+		{name: "VAT missing from digital catalogue", setting: "taxes.types", mutate: func(m map[string]any) {
+			taxes := obj(m, "taxes")
+			types := arr(taxes, "types")
+			set(taxes, "types", append(types[:1], types[2:]...))
+		}},
 		{name: "processing deadline", setting: "processing.digitalVatDeadlineHours", mutate: func(m map[string]any) {
 			set(obj(m, "processing"), "digitalVatDeadlineHours", 0)
 		}},

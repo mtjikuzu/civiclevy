@@ -393,7 +393,7 @@ func (s *Service) applyLegalOpinion(ctx context.Context, tx pgx.Tx, in legalOpin
 	if err := s.notifySupervisor(ctx, tx, referral, app, in.actor, in.requestID, in.now); err != nil {
 		return LegalReferral{}, err
 	}
-	return referral, nil
+	return referral, s.checkDigitalDeadline(ctx, tx, app, string(in.actor.ID), in.requestID, in.now)
 }
 
 func markAnsweredReferral(referral LegalReferral, answeredBy, opinion string,
