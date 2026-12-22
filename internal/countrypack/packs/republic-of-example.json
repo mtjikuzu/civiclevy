@@ -174,6 +174,8 @@
   ],
   "digitalVatDomesticRequirements": [],
   "requireSubtype": { "individual": false, "organisation": false },
+  "minimumAge": 16,
+  "maximumPlausibleAge": 120,
   "subtypes": [
     { "code": "resident_individual", "label": "Resident individual", "kind": "individual", "residenceStatus": "resident", "documentKinds": { "HOME": [ "card" ], "AWAY": [ "passport" ], "FAR": [ "passport" ] }, "requireArrival": true, "requiredFields": [ "/profile/given_names", "/profile/family_name", "/profile/birth_date", "/profile/nationality" ] },
     { "code": "non_resident_individual", "label": "Non-resident individual", "kind": "individual", "residenceStatus": "non_resident", "documentKinds": { "HOME": [ "passport" ], "AWAY": [ "passport" ], "FAR": [ "passport" ] }, "requiredFields": [ "/profile/given_names", "/profile/family_name", "/profile/birth_date", "/profile/nationality" ] },

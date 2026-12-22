@@ -2967,8 +2967,7 @@ type taxTypesRequestInput struct {
 }
 
 func (s *Service) requestTaxTypesCore(ctx context.Context, tx pgx.Tx, in taxTypesRequestInput) (TypeRegistrationBatch, error) {
-	actor, requestID, tin, req, now, today :=
-		in.actor, in.requestID, in.tin, in.req, in.now, in.today
+	actor, tin := in.actor, in.tin
 	if actor.ID == "" {
 		return TypeRegistrationBatch{}, refuse(refusalTargetTypeRegistration, "", domain.ErrForbidden)
 	}
@@ -2986,6 +2985,11 @@ func (s *Service) requestTaxTypesCore(ctx context.Context, tx pgx.Tx, in taxType
 	if err := s.authorizeTypeRequest(actor, partyInfo); err != nil {
 		return TypeRegistrationBatch{}, refuse(partyInfo.Reference, partyInfo.Office, err)
 	}
+	return s.requestAuthorizedTypes(ctx, tx, in, partyInfo, taxpayer, typeRequestChannel(actor, partyInfo))
+}
+
+func (s *Service) requestAuthorizedTypes(ctx context.Context, tx pgx.Tx, in taxTypesRequestInput, partyInfo partyRecord, taxpayer TaxpayerSummary, channel string) (TypeRegistrationBatch, error) {
+	actor, requestID, req, now, today := in.actor, in.requestID, in.req, in.now, in.today
 	locked, err := lockTaxpayer(ctx, tx, taxpayer.Reference)
 	if err != nil {
 		return TypeRegistrationBatch{}, err
@@ -3008,7 +3012,7 @@ func (s *Service) requestTaxTypesCore(ctx context.Context, tx pgx.Tx, in taxType
 	regs, err := s.persistTypeRegistrations(ctx, tx, typePersistInput{
 		taxpayer: taxpayer.Reference, requester: string(actor.ID), office: partyInfo.Office,
 		packVersion: s.pack.Edition, choices: normalized, contributors: []domain.PrincipalID{actor.ID},
-		actor: actor.ID, channel: typeRequestChannel(actor, partyInfo), now: now, requestID: requestID,
+		actor: actor.ID, channel: channel, now: now, requestID: requestID,
 		compulsory: compulsory,
 	})
 	if err != nil {

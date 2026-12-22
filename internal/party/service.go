@@ -33,6 +33,7 @@ const draftReferencePrefix = "draft-"
 
 // Draft is a stored party application draft with its current snapshot.
 type Draft struct {
+	Warnings           []FieldIssue              `json:"warnings,omitempty"`
 	Schema             OpeningSchema             `json:"schema"`
 	Reference          string                    `json:"reference"`
 	Kind               string                    `json:"kind"`
@@ -57,6 +58,7 @@ type Draft struct {
 
 // CompletenessResult names missing and invalid fields for a draft.
 type CompletenessResult struct {
+	Warnings       []FieldIssue `json:"warnings,omitempty"`
 	Reference      string       `json:"reference"`
 	Revision       int          `json:"revision"`
 	Complete       bool         `json:"complete"`
@@ -369,7 +371,7 @@ func (s *Service) createDraft(ctx context.Context, actor auth.Principal, request
 	if outcomeErr != nil {
 		return Draft{}, outcomeErr
 	}
-	draft.Schema, _ = requirements(draft.Kind, draft.Purpose, draft.Profile, s.pack)
+	s.describeDraft(&draft, now.Format(time.DateOnly))
 	return draft, nil
 }
 
@@ -492,6 +494,44 @@ func (s *Service) prepareAmendmentDraft(ctx context.Context, tx pgx.Tx, actor au
 	if err != nil {
 		return err
 	}
+	return s.prepareTargetDraft(ctx, tx, target, req, draft, now, false)
+}
+
+// DelegatedAmendment only accepts a proposed profile and its base revision.
+type DelegatedAmendment struct {
+	Profile            *profileInput `json:"profile"`
+	PriorPartyRevision int           `json:"prior_party_revision"`
+}
+
+// CreateDelegatedAmendmentTx stages an already authorized proposal in the
+// caller's transaction. Keep ownership with the client and record the agent
+// as maker and contributor, so it grants no future access to the agent.
+func (s *Service) CreateDelegatedAmendmentTx(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID, partyRef string, in DelegatedAmendment, now time.Time) (Draft, error) {
+	if in.Profile != nil && in.Profile.BankReference != nil {
+		return Draft{}, domain.ErrForbidden
+	}
+	target, found, err := loadAmendmentTargetByReference(ctx, tx, partyRef)
+	if err != nil {
+		return Draft{}, err
+	}
+	if !found {
+		return Draft{}, domain.ErrForbidden
+	}
+	purpose := PurposeProfileAmendment
+	req := createRequest{Kind: &target.Kind, Purpose: &purpose, Profile: in.Profile, PriorPartyRevision: &in.PriorPartyRevision}
+	draft, err := s.newDraft(actor, req, now)
+	if err != nil {
+		return Draft{}, err
+	}
+	draft.Owner = target.Owner
+	if err := s.prepareTargetDraft(ctx, tx, target, req, &draft, now, true); err != nil {
+		return Draft{}, err
+	}
+	err = s.saveDraft(ctx, tx, actor, requestID, &draft)
+	return draft, err
+}
+
+func (s *Service) prepareTargetDraft(ctx context.Context, tx pgx.Tx, target amendmentTarget, req createRequest, draft *Draft, now time.Time, preserveBank bool) error {
 	if target.Kind != draft.Kind {
 		return &ValidationError{Issues: []FieldIssue{{
 			Pointer: "/kind", Reason: "not_allowed", Detail: "party kind changes require closure and fresh registration",
@@ -509,6 +549,9 @@ func (s *Service) prepareAmendmentDraft(ctx context.Context, tx pgx.Tx, actor au
 	}
 	if !found {
 		return fmt.Errorf("party profile missing for %s revision %d", target.Reference, target.Revision)
+	}
+	if preserveBank {
+		draft.Profile.BankReference = base.BankReference
 	}
 	if err := CheckTakeover(ctx, tx, target.Reference, base, draft.Profile); err != nil {
 		return err
@@ -555,7 +598,7 @@ func (s *Service) Get(ctx context.Context, actor auth.Principal, requestID, refe
 	if outcomeErr != nil {
 		return Draft{}, outcomeErr
 	}
-	out.Schema, _ = requirements(out.Kind, out.Purpose, out.Profile, s.pack)
+	s.describeDraft(&out, s.clock.Now().UTC().Format(time.DateOnly))
 	return out, nil
 }
 
@@ -783,7 +826,7 @@ func (s *Service) Revise(ctx context.Context, actor auth.Principal, requestID, r
 	if outcomeErr != nil {
 		return Draft{}, outcomeErr
 	}
-	updated.Schema, _ = requirements(updated.Kind, updated.Purpose, updated.Profile, s.pack)
+	s.describeDraft(&updated, today)
 	return updated, nil
 }
 
@@ -869,6 +912,11 @@ func (s *Service) writeRevision(ctx context.Context, tx pgx.Tx, actor auth.Princ
 	return d, nil
 }
 
+func (s *Service) describeDraft(d *Draft, today string) {
+	d.Schema, _ = requirements(d.Kind, d.Purpose, d.Profile, s.pack)
+	d.Warnings = checkAge(d.Kind, d.Profile, s.pack, today).warnings
+}
+
 // Completeness reports missing and invalid fields for the stored snapshot.
 func (s *Service) Completeness(ctx context.Context, actor auth.Principal, requestID, reference string) (CompletenessResult, error) {
 	var out CompletenessResult
@@ -882,8 +930,9 @@ func (s *Service) Completeness(ctx context.Context, actor auth.Principal, reques
 			outcomeErr = refused.cause
 			return nil
 		}
-		missing, invalid := CheckCompleteness(d.Kind, d.Purpose, d.Profile, s.pack, s.clock.Now().UTC().Format(time.DateOnly))
+		missing, invalid, warnings := checkCompleteness(d.Kind, d.Purpose, d.Profile, s.pack, s.clock.Now().UTC().Format(time.DateOnly))
 		out = CompletenessResult{
+			Warnings:       warnings,
 			Reference:      d.Reference,
 			Revision:       d.Revision,
 			Complete:       len(missing) == 0 && len(invalid) == 0,

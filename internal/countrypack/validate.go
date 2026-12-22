@@ -51,6 +51,7 @@ func (p *Pack) validate(now time.Time) error {
 		p.checkCrossReferences,
 		p.checkLegalFormRules,
 		p.checkOwnershipRules,
+		p.checkAgeBounds,
 		p.checkSubtypes,
 		p.checkDigitalVAT,
 		p.checkAccreditations,
@@ -1121,6 +1122,16 @@ func overlap(aFrom, aUntil, bFrom, bUntil time.Time) bool {
 
 func parsePackDate(s string) (time.Time, error) {
 	return time.Parse(isoDateLayout, strings.TrimSpace(s))
+}
+
+func (p *Pack) checkAgeBounds() error {
+	if p.MinimumAge <= 0 {
+		return invalid("minimumAge", reasonImpossibleRange)
+	}
+	if p.MaximumPlausibleAge < p.MinimumAge {
+		return invalid("maximumPlausibleAge", reasonImpossibleRange)
+	}
+	return nil
 }
 
 func (p *Pack) checkDigitalVAT() error {

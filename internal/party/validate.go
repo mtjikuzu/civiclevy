@@ -14,6 +14,7 @@ import (
 )
 
 const (
+	pointerBirthDate        = "/profile/birth_date"
 	pointerArrivalDate      = "/profile/arrival_date"
 	pointerSelections       = "/selections"
 	pointerResidenceStatus  = "/profile/residence_status"
@@ -189,10 +190,16 @@ func validateResidence(p *Profile, pack *countrypack.Pack, out *issueList) {
 	}
 }
 
+func validatePersonalName(name *string, pointer string, out *issueList) {
+	if checkText(name, pointer, 160, true, out) && strings.ContainsFunc(*name, unicode.IsDigit) {
+		out.add(pointer, "invalid_characters", "must not contain digits")
+	}
+}
+
 func validateIndividual(p *Profile, pack *countrypack.Pack, today string, out *issueList) {
-	checkText(p.GivenNames, "/profile/given_names", 160, true, out)
-	checkText(p.FamilyName, "/profile/family_name", 160, true, out)
-	validatePastDate(p.BirthDate, "/profile/birth_date", today, out)
+	validatePersonalName(p.GivenNames, "/profile/given_names", out)
+	validatePersonalName(p.FamilyName, "/profile/family_name", out)
+	validatePastDate(p.BirthDate, pointerBirthDate, today, out)
 	if p.ArrivalDate != nil {
 		validatePastDate(p.ArrivalDate, pointerArrivalDate, today, out)
 		if p.Nationality != nil && *p.Nationality == countryHome {
