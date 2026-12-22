@@ -86,9 +86,10 @@ type EnqueueRequest struct {
 
 // EscalationResult counts one escalation job pass.
 type EscalationResult struct {
-	Due       int `json:"due"`
-	Escalated int `json:"escalated"`
-	Skipped   int `json:"skipped"`
+	Due        int `json:"due"`
+	Escalated  int `json:"escalated"`
+	Skipped    int `json:"skipped"`
+	Unresolved int `json:"unresolved"`
 }
 
 // TaskIdempotencyKey derives the unique notice key from the case, the caller's
