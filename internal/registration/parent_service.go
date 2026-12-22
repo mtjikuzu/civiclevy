@@ -455,6 +455,9 @@ func (s *Service) reserveParentClosure(ctx context.Context, tx pgx.Tx, data pare
 	if !isTerminalTaxpayerStatus(proposed) {
 		return nil
 	}
+	if err := s.checkParentPayoutAccount(ctx, tx, data); err != nil {
+		return err
+	}
 	if err := Reserve(ctx, tx, Reservation{
 		Taxpayer: data.taxpayer.Reference, HolderKind: ReservationHolderClosure, HolderID: reference,
 	}, now); err != nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -236,6 +237,11 @@ type typeClosureCancelInput struct {
 
 func (s *Service) openTypeClosureCaseTx(ctx context.Context, tx pgx.Tx, in typeClosureOpenInput) error {
 	action := in.action
+	if slices.Contains(s.pack.Taxes.RefundTypes, action.data.reg.Type) {
+		if err := requireVerifiedPayoutAccount(ctx, tx, action.data.reg.Taxpayer, action.data.partyInfo); err != nil {
+			return err
+		}
+	}
 	if err := insertTypeClosureBackingCase(ctx, tx, in.closing); err != nil {
 		return err
 	}
