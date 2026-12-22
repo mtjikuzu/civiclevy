@@ -159,6 +159,7 @@ func (s *Service) evalOptions() []countrypack.EvalOption {
 
 // Service orchestrates registration decisions inside store transactions.
 type Service struct {
+	reviewers            map[string]auth.Principal
 	store                *store.Store
 	pack                 *countrypack.Pack
 	duplicate            *duplicate.Service
@@ -724,13 +725,13 @@ func (s *Service) hydrate(ctx context.Context, actor auth.Principal, app *Applic
 	if err != nil {
 		return err
 	}
-	app.History = history
+	app.setReviewHistory(actor, history)
 	decisions, err := loadDecisions(ctx, s.store, app.Reference)
 	if err != nil {
 		return err
 	}
 	app.Decisions = decisions
-	app.Clarifications = clarificationsFromHistory(history, app.State)
+	app.Clarifications = clarificationsFromHistory(app.History, app.State)
 	if err := s.hydrateLegalState(ctx, actor, app); err != nil {
 		return err
 	}
@@ -885,6 +886,9 @@ func (s *Service) loadForChecker(ctx context.Context, tx pgx.Tx, actor auth.Prin
 		}
 	} else if err := s.authorizeChecker(actor, app, contributors); err != nil {
 		return Application{}, nil, refuse(refusalTargetApplication, app.Office, err)
+	}
+	if app.Claimant != "" && app.Claimant != string(actor.ID) {
+		return Application{}, nil, refuse(app.Reference, app.Office, domain.ErrForbidden)
 	}
 	return app, contributors, nil
 }

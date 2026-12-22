@@ -22,7 +22,7 @@ const applicationSelect = `SELECT a.reference, a.kind, a.purpose, a.state,
 		   a.completed_at, a.prior_party_revision, a.selections, v.profile, a.created_at, a.updated_at, a.pass_reason,
 		   a.compulsory, a.compulsory_source, a.compulsory_evidence_reference,
 		   COALESCE(to_char(a.statutory_start, 'YYYY-MM-DD'), ''),
-		   a.compulsory_approved_by, a.compulsory_approved_at, COALESCE(to_char(a.capture_due_date, 'YYYY-MM-DD'), '')
+		   a.compulsory_approved_by, a.compulsory_approved_at, a.claimant, COALESCE(to_char(a.capture_due_date, 'YYYY-MM-DD'), '')
 	FROM party_application a
 	JOIN party_application_version v
 	  ON v.application = a.reference AND v.revision = a.revision`
@@ -45,7 +45,7 @@ func scanApplication(db store.DBTX, scanner rowScanner) (Application, error) {
 		&a.Holds, &a.Party, &a.TaxpayerRef, &a.SubmittedAt, &a.CompletedAt,
 		&a.PriorPartyRevision, &selectionsJSON, &profileJSON, &a.CreatedAt, &a.UpdatedAt, &a.PassReason,
 		&compulsory, &compulsorySource, &compulsoryEvidence, &statutoryStart,
-		&a.compulsoryApprovedBy, &a.compulsoryApprovedAt, &a.CaptureDueDate,
+		&a.compulsoryApprovedBy, &a.compulsoryApprovedAt, &a.Claimant, &a.CaptureDueDate,
 	); err != nil {
 		return Application{}, err
 	}
@@ -282,7 +282,8 @@ func updateApplicationState(ctx context.Context, db store.DBTX, in applicationSt
 	}
 	tag, err := db.Exec(ctx,
 		`UPDATE party_application
-		 SET state = $3, holds = $4, updated_at = $5
+		 SET state = $3, holds = $4, updated_at = $5,
+             claimant = CASE WHEN $3 IN ('submitted','held') THEN claimant ELSE '' END
 		 WHERE reference = $1 AND revision = $2 AND state = $6`,
 		in.reference, in.revision, in.toState, holds, in.now, in.fromState,
 	)
@@ -336,7 +337,7 @@ func loadApplicationSelections(ctx context.Context, db store.DBTX, reference str
 func completeApplication(ctx context.Context, db store.DBTX, in applicationCompletionInput) (bool, error) {
 	tag, err := db.Exec(ctx,
 		`UPDATE party_application
-		 SET state = 'completed', holds = '{}', party_ref = $4, taxpayer_ref = $5,
+		 SET state = 'completed', claimant = '', holds = '{}', party_ref = $4, taxpayer_ref = $5,
 		     completed_at = $6, updated_at = $6
 		 WHERE reference = $1 AND revision = $2 AND state = $3`,
 		in.reference, in.revision, in.fromState, in.partyRef, in.taxpayerRef, in.completedAt,
@@ -783,4 +784,18 @@ func loadPartyProfile(ctx context.Context, db store.DBTX, partyRef string, revis
 		return party.Profile{}, false, fmt.Errorf("decode party profile: %w", err)
 	}
 	return profile, true, nil
+}
+
+// Claim changes do not create a new version of the submitted profile.
+func updateClaim(ctx context.Context, db store.DBTX, app Application, next string) error {
+	tag, err := db.Exec(ctx, `UPDATE party_application SET claimant = $1
+ WHERE reference = $2 AND revision = $3 AND state = $4 AND claimant = $5`,
+		next, app.Reference, app.Revision, app.State, app.Claimant)
+	if err != nil {
+		return fmt.Errorf("update review claim: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return refuse(app.Reference, app.Office, ErrStateConflict)
+	}
+	return nil
 }

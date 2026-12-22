@@ -208,6 +208,9 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/registrations/{id}/return` | `post_api_v1_registrations_id_return` |
 | POST | `/api/v1/registrations/{id}/reject` | `post_api_v1_registrations_id_reject` |
 | POST | `/api/v1/registrations/{id}/revise` | `post_api_v1_registrations_id_revise` |
+| POST | `/api/v1/registrations/{id}/claim` | `post_api_v1_registrations_id_claim` |
+| POST | `/api/v1/registrations/{id}/release` | `post_api_v1_registrations_id_release` |
+| POST | `/api/v1/registrations/{id}/reassign` | `post_api_v1_registrations_id_reassign` |
 | POST | `/api/v1/registrations/{id}/approve` | `post_api_v1_registrations_id_approve` |
 | POST | `/api/v1/registrations/{id}/candidates/{candidate}/resolve` | `post_api_v1_registrations_id_candidates_candidate_resolve` |
 | POST | `/api/v1/registrations/{id}/legal-referrals` | `post_api_v1_registrations_id_legal_referrals` |
@@ -365,6 +368,14 @@ Operation families:
   deciding. Owners or same-office makers withdraw (`/withdraw`) and revise
   (`/revise`). `GET /api/v1/registrations/{id}` is owner-or-scoped-staff;
   `GET /api/v1/registrations/review-queue` lists the checker's own office.
+  Each claimed application shows its `claimant`. The `X-Submitted-Count` and
+  `X-Held-Count` headers count the two states in that response.
+  An independent checker posts the current `revision` to
+  `/api/v1/registrations/{id}/claim`. A second claim returns `409`.
+  Only the claimant may decide while the claim stands. A same-office supervisor
+  can post the revision to `.../release` or include a `checker` principal ID
+  and a nonblank `reason` at `.../reassign`. The new checker must be independent
+  and in the same office. Leaving the queue ends the claim.
   `GET /api/v1/registrations/shared-contacts` groups current primary email and phone values shared by multiple parties in the checker’s office and field scope.
   `GET /api/v1/registrations/{id}/changes` returns a profile amendment's
   immutable before/after field changes for the requested `from_revision` and
