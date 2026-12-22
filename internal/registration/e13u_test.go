@@ -75,30 +75,36 @@ func TestE13uJulyVATAndFiscalYearCadences(t *testing.T) {
 		t.Run(frequency, func(t *testing.T) {
 			t.Parallel()
 			start := time.Date(2026, time.July, 1, 0, 0, 0, 0, time.UTC)
-			day := start
-			periods := 0
-			for day.Before(start.AddDate(1, 0, 0)) {
-				first, next, err := filingPeriodBounds(day.Format(time.DateOnly), frequency, "06-30")
-				if err != nil {
-					t.Fatal(err)
-				}
-				if next == "" {
-					break
-				}
-				if first != day.Format(time.DateOnly) || next <= first {
-					t.Fatal(first, next)
-				}
-				day, err = parseDay(next)
-				if err != nil {
-					t.Fatal(err)
-				}
-				periods++
-			}
+			periods, day := countFiscalPeriods(t, start, frequency)
 			if periods != count || count > 0 && !day.Equal(start.AddDate(1, 0, 0)) {
 				t.Fatal(periods, day)
 			}
 		})
 	}
+}
+
+func countFiscalPeriods(t *testing.T, start time.Time, frequency string) (int, time.Time) {
+	t.Helper()
+	day := start
+	periods := 0
+	for day.Before(start.AddDate(1, 0, 0)) {
+		first, next, err := filingPeriodBounds(day.Format(time.DateOnly), frequency, "06-30")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if next == "" {
+			break
+		}
+		if first != day.Format(time.DateOnly) || next <= first {
+			t.Fatal(first, next)
+		}
+		day, err = parseDay(next)
+		if err != nil {
+			t.Fatal(err)
+		}
+		periods++
+	}
+	return periods, day
 }
 
 func TestE13uMonthlyVATStartsFirstJuly(t *testing.T) {
