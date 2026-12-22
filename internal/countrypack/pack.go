@@ -13,9 +13,10 @@ import (
 // Pack is one validated, immutable country pack. It carries every setting from
 // section 4 so later decisions can record the edition and evaluate rules.
 type Pack struct {
-	Evidence       EvidenceRules  `json:"evidence"`
-	RegistryAccess RegistryAccess `json:"registryAccess"`
-	AccountBinding struct {
+	ApprovalSchedules map[string]ApprovalSchedule `json:"approvalSchedules,omitempty"`
+	Evidence          EvidenceRules               `json:"evidence"`
+	RegistryAccess    RegistryAccess              `json:"registryAccess"`
+	AccountBinding    struct {
 		Maximum       int `json:"maximum"`
 		WindowMinutes int `json:"windowMinutes"`
 		CodeMinutes   int `json:"codeMinutes"`

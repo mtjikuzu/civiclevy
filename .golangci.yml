@@ -104,6 +104,13 @@ linters:
               desc: standard net/http only
             - pkg: github.com/gorilla/mux
               desc: standard net/http only
+        approval_isolation:
+          list-mode: strict
+          files:
+            - "**/internal/approval/**"
+          allow:
+            - $gostd
+            - github.com/mtjikuzu/civiclevy/internal/domain$
         jobs_isolation:
           list-mode: strict
           files:
