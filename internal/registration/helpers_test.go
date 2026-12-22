@@ -200,6 +200,7 @@ func testPrincipals() map[string]auth.Principal {
 		},
 		"commissioner": {ID: "principal-commissioner", Roles: []auth.Role{auth.RoleCommissioner}, Office: "A", Offices: []auth.Office{"A"}},
 		"dual":         {ID: "principal-supervisor-a", Roles: []auth.Role{auth.RoleSupervisor, auth.RoleCommissioner}, Office: "A", Offices: []auth.Office{"A"}},
+		dualReviewer:   {ID: "principal-dual-reviewer", Roles: []auth.Role{auth.RoleChecker, auth.RoleSupervisor}, Office: "A", Offices: []auth.Office{"A"}},
 		"maker-dual":   {ID: "principal-maker-a", Roles: []auth.Role{auth.RoleMaker, auth.RoleCommissioner}, Office: "A", Offices: []auth.Office{"A"}},
 		tokenSupervisor: {
 			ID:      domain.PrincipalID("principal-supervisor-a"),

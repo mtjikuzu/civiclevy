@@ -5151,6 +5151,47 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/tax-types/{reference}/legal-referrals:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+      - $ref: '#/components/parameters/ReferencePath'
+    post:
+      operationId: post_api_v1_taxpayers_tin_tax_types_reference_legal_referrals
+      tags: [Tax types]
+      summary: Refer a pending tax type request for legal advice
+      description: Blocks tier decisions until the legal officer records a verified opinion through the legal referrals queue. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [supervisor]
+        ownership: staff_same_office_scoped
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A supervisor in the serving office routes a pending type request to the legal queue.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LegalReferralRequest' }
+            examples:
+              example: { $ref: '#/components/examples/LegalReferralRequestExample' }
+      responses:
+        '200':
+          description: Pending type request on legal hold
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TypeRegistration' }
+              examples:
+                example: { $ref: '#/components/examples/TypeRegistrationExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/taxpayers/{tin}/tax-types/{reference}/approve:
     parameters:
       - $ref: '#/components/parameters/TinPath'
@@ -5159,16 +5200,16 @@ paths:
       operationId: post_api_v1_taxpayers_tin_tax_types_reference_approve
       tags: [Tax types]
       summary: Approve a pending tax type registration
-      description: Independent checker approves a pending type request and activates it immediately when its effective start has arrived. Empty body is allowed. Supports Idempotency-Key.
+      description: Records the next independent approval in the pinned chain. The request stays pending until the final tier, then activates when due. An open legal referral blocks decisions. Empty body is allowed. Supports Idempotency-Key.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
-        roles: [checker]
+        roles: [checker, supervisor]
         ownership: checker_same_office_independent
         office: party_same_office
         separation_of_duties: true
         requires_principal: true
-        description: A checker whose active office is in scope and matches the party's serving office, and who is not a contributor to the registration or the maker of the status proposal.
+        description: An independent reviewer in the serving office with the role required by the pinned tier.
       requestBody:
         required: false
         content:
@@ -5200,16 +5241,16 @@ paths:
       operationId: post_api_v1_taxpayers_tin_tax_types_reference_reject
       tags: [Tax types]
       summary: Reject a pending tax type registration
-      description: Independent checker rejects a pending type request with a required reason. Supports Idempotency-Key.
+      description: The current independent reviewer rejects a pending type request with a required reason. Supports Idempotency-Key.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
-        roles: [checker]
+        roles: [checker, supervisor]
         ownership: checker_same_office_independent
         office: party_same_office
         separation_of_duties: true
         requires_principal: true
-        description: A checker whose active office is in scope and matches the party's serving office, and who is not a contributor to the registration or the maker of the status proposal.
+        description: An independent reviewer in the serving office with the role required by the pinned tier.
       requestBody:
         required: true
         content:
@@ -5769,12 +5810,12 @@ paths:
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
-        roles: [checker]
+        roles: [checker, supervisor]
         ownership: checker_same_office_independent
         office: party_same_office
         separation_of_duties: true
         requires_principal: true
-        description: A checker whose active office is in scope and matches the party's serving office, and who is not a contributor to the registration or the maker of the status proposal.
+        description: An independent reviewer in the serving office with the role required by the pinned tier.
       requestBody:
         required: false
         content:
@@ -5809,12 +5850,12 @@ paths:
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
-        roles: [checker]
+        roles: [checker, supervisor]
         ownership: checker_same_office_independent
         office: party_same_office
         separation_of_duties: true
         requires_principal: true
-        description: A checker whose active office is in scope and matches the party's serving office, and who is not a contributor to the registration or the maker of the status proposal.
+        description: An independent reviewer in the serving office with the role required by the pinned tier.
       requestBody:
         required: true
         content:
@@ -8968,6 +9009,7 @@ components:
       properties:
         reference: { type: string }
         application: { type: string }
+        registration: { type: string, description: Type request reference for a type-specific hold. }
         application_revision: { type: integer }
         question: { type: string }
         state: { type: string, enum: [open, answered, withdrawn] }

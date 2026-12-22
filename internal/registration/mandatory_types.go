@@ -68,7 +68,7 @@ func (s *Service) activateMandatoryTypes(ctx context.Context, tx pgx.Tx, input t
 	if err != nil {
 		return err
 	}
-	if digital && regs[0].State != TypeRegistrationStateActive && regs[0].EffectiveStart <= input.now.Format(isoDateLayout) {
+	if digital && regs[0].State == TypeRegistrationStateApproved && regs[0].EffectiveStart <= input.now.Format(isoDateLayout) {
 		return ErrStateConflict
 	}
 	return nil

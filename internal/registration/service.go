@@ -2482,7 +2482,7 @@ func (s *Service) carryOnboardingTypeRequests(ctx context.Context, tx pgx.Tx, in
 	if err != nil {
 		return err
 	}
-	if app.Compulsory == nil {
+	if regs[0].State == TypeRegistrationStatePending {
 		return freezeOnboardingTypeEvidence(ctx, tx, app, regs)
 	}
 	return s.applyCompulsoryApprovalEffects(ctx, tx, compulsoryApprovalEffect{
@@ -3025,7 +3025,7 @@ func (s *Service) persistTypeRegistrations(ctx context.Context, tx pgx.Tx, in ty
 		start := typeChoiceStart(choice, in.compulsory, registrationDay)
 		category := tax.Category(choice.Details)
 		reg := TypeRegistration{
-			mandatory: in.mandatory, requestBatch: batch, Provisional: tax.Provisional || category.Provisional,
+			reviewChain: s.pack.ReviewChain(tax), mandatory: in.mandatory, requestBatch: batch, Provisional: tax.Provisional || category.Provisional,
 			Details: choice.Details, Dormant: category.Dormant, Exempt: category.Exempt,
 			BranchReference: choice.BranchReference,
 			Reference:       typeRegistrationReference(), Taxpayer: in.taxpayer, Type: choice.Type,
@@ -3128,6 +3128,14 @@ func (s *Service) assignFIN(reg *TypeRegistration) []string {
 }
 
 func (s *Service) completeInitialTypeInsert(ctx context.Context, tx pgx.Tx, in initialTypeComplete) error {
+	// Automatic application approval only covers the original single checker policy.
+	if !in.reg.singleChecker() {
+		return nil
+	}
+	tier := typeReviewTier{number: 1, role: in.reg.reviewChain[0], final: true}
+	if err := tier.record(ctx, tx, in.reg.Reference, in.actor, DecisionApproved, "", in.now); err != nil {
+		return err
+	}
 	changed := s.assignFIN(in.reg)
 	if err := s.writeTypeRequestHistory(ctx, tx, "", historyInput{target: in.reg.Reference, revision: in.reg.Revision, action: ActionTypeRegistrationApproved, actor: in.actor, office: in.office, previous: TypeRegistrationStatePending, next: TypeRegistrationStateApproved, changed: changed, reason: "", purpose: taxTypeRegistrationPurpose, channel: in.channel, requestID: in.requestID}); err != nil {
 		return err

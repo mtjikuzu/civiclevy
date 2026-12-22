@@ -451,12 +451,19 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/taxpayers/{tin}/membership", h.handleMembership, httproute.GET(partyOwnerOrStaffAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/memberships", h.handleMembership, httproute.GET(partyOwnerOrStaffAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/memberships/{date}", h.handleMembership, httproute.GET(partyOwnerOrStaffAccess))
+	reviewAccess := partyCheckerAccess
+	reviewAccess.Roles = []string{accessRoleChecker, accessRoleSupervisor}
+	reviewAccess.Description = "An independent reviewer in the serving office with the role required by the pinned tier."
+	holdAccess := applicationSupervisorAccess
+	holdAccess.Office = accessOfficeParty
+	holdAccess.Description = "A supervisor in the serving office routes a pending type request to the legal queue."
+	mux.Handle("/api/v1/taxpayers/{tin}/tax-types/{reference}/legal-referrals", h.handleTypeReferral, httproute.POST(holdAccess))
 	for _, path := range []string{
 		"/api/v1/taxpayers/{tin}/tax-types/{reference}",
 		"/api/v1/type-registrations/{reference}",
 	} {
-		mux.Handle(path+"/approve", h.handleTypeApprove, httproute.POST(partyCheckerAccess))
-		mux.Handle(path+"/reject", h.handleTypeReject, httproute.POST(partyCheckerAccess))
+		mux.Handle(path+"/approve", h.handleTypeApprove, httproute.POST(reviewAccess))
+		mux.Handle(path+"/reject", h.handleTypeReject, httproute.POST(reviewAccess))
 		mux.Handle(path+"/withdraw", h.handleTypeWithdraw, httproute.POST(partyOwnerOrMakerAccess))
 		mux.Handle(path+"/cancel", h.handleTypeWithdraw, httproute.POST(partyOwnerOrMakerAccess))
 		mux.Handle(path+"/activate", h.handleTypeActivate, httproute.POST(typeActivateAccess))
@@ -985,6 +992,20 @@ func (h handler) handleTypeApprove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reg, err := h.svc.ApproveTypeRegistration(r.Context(), principal, api.RequestID(r.Context()),
+		r.PathValue("tin"), r.PathValue("reference"), req)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, reg)
+}
+
+func (h handler) handleTypeReferral(w http.ResponseWriter, r *http.Request) {
+	principal, req, ok := decodeAction[LegalReferralRequest](w, r)
+	if !ok {
+		return
+	}
+	reg, err := h.svc.ReferTypeForAdvice(r.Context(), principal, api.RequestID(r.Context()),
 		r.PathValue("tin"), r.PathValue("reference"), req)
 	if err != nil {
 		writeError(w, r, err)

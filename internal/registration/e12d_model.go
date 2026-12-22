@@ -53,6 +53,7 @@ type Clarification struct {
 // view fields carry the application state, holds and processing clock when a
 // referral is read from the legal queue.
 type LegalReferral struct {
+	Registration        string            `json:"registration,omitempty"`
 	AttachmentDigests   map[string]string `json:"attachment_digests,omitempty"`
 	WithdrawalReason    string            `json:"withdrawal_reason,omitempty"`
 	Reference           string            `json:"reference"`

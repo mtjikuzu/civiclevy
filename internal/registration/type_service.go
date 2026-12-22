@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/approval"
 	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
@@ -52,6 +53,7 @@ type typeActivationCommitInput struct {
 }
 
 type typeActionContext struct {
+	tier      typeReviewTier
 	partyInfo partyRecord
 	taxpayer  TaxpayerSummary
 	reg       TypeRegistration
@@ -303,8 +305,12 @@ func (s *Service) recordTypeDecision(ctx context.Context, tx pgx.Tx, in typeDeci
 	})
 }
 
-// ApproveTypeRegistration records an independent checker approval of a pending
-// type request, immediately activating it when its effective start has arrived.
+func (reg TypeRegistration) singleChecker() bool {
+	return len(reg.reviewChain) == 1 && reg.reviewChain[0] == string(auth.RoleChecker)
+}
+
+// ApproveTypeRegistration advances one pinned tier. Only final approval can
+// assign the FIN and activate a registration whose start has arrived.
 func (s *Service) ApproveTypeRegistration(ctx context.Context, actor auth.Principal, requestID, tin, reference string,
 	req ApproveRequest) (TypeRegistration, error) {
 	now := s.clock.Now().UTC()
@@ -327,13 +333,26 @@ type typeApprovalInput struct {
 func (s *Service) approveTypeRegistrationCore(ctx context.Context, tx pgx.Tx, in typeApprovalInput) (TypeRegistration, error) {
 	actor, requestID, tin, reference, req, now, today :=
 		in.actor, in.requestID, in.tin, in.reference, in.req, in.now, in.today
-	data, err := s.authorizedTypeCheckerAction(ctx, tx, actor, tin, reference)
+	data, err := s.authorizedTypeReviewer(ctx, tx, actor, tin, reference)
 	if err != nil {
 		return TypeRegistration{}, err
 	}
-	reason, err := s.validateTypeApproval(ctx, tx, actor, data, req, today)
+	reason, err := s.validateTypeApproval(ctx, tx, data, req, today)
 	if err != nil {
 		return TypeRegistration{}, err
+	}
+	if err := data.tier.record(ctx, tx, reference, actor.ID, DecisionApproved, reason, now); err != nil {
+		return TypeRegistration{}, err
+	}
+	if !data.tier.final {
+		err := s.writeHistory(ctx, tx, historyInput{
+			target: reference, revision: data.reg.Revision, action: "type_tier_approved",
+			actor: actor.ID, office: data.partyInfo.Office, previous: data.reg.State, next: data.reg.State,
+			changed: []string{"review_tier"}, reason: reason, purpose: taxTypeRegistrationPurpose,
+			channel: channelStaff, requestID: requestID,
+			metadata: map[string]any{"tier": data.tier.number, "role": data.tier.role},
+		})
+		return data.reg, err
 	}
 	effectiveStart := s.typeApprovalEffectiveStart(data.reg, today)
 	review := typeApprovalReview{
@@ -358,22 +377,14 @@ func (s *Service) approveTypeRegistrationCore(ctx context.Context, tx pgx.Tx, in
 	return data.reg, nil
 }
 
-func (s *Service) validateTypeApproval(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+func (s *Service) validateTypeApproval(ctx context.Context, tx pgx.Tx,
 	data typeActionContext, req ApproveRequest, today string) (string, error) {
-	if err := s.authorizeTypeApprovalReviewer(ctx, tx, actor, data); err != nil {
-		return "", err
-	}
 	if err := s.assertNoPendingSuspensionCaseTx(ctx, tx, data.reg.Reference, data.reg.Type); err != nil {
 		return "", refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
 	}
 	reason, err := parseTypeActionRequest(req.Revision, req.Reason, false, data.reg)
 	if err != nil {
 		return "", refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
-	}
-	if data.reg.State != TypeRegistrationStatePending ||
-		(data.reg.PackVersion != "" && data.reg.PackVersion != s.pack.Edition) {
-		return "", refuse(data.partyInfo.Reference, data.partyInfo.Office,
-			domain.NewError(domain.CodeConflict, "type registration cannot be approved"))
 	}
 	if err := s.requireReviewedEvidence(ctx, tx, data.reg.Reference, data.reg.Revision, data.partyInfo.Application); err != nil {
 		return "", refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
@@ -384,15 +395,58 @@ func (s *Service) validateTypeApproval(ctx context.Context, tx pgx.Tx, actor aut
 	return reason, nil
 }
 
-func (s *Service) authorizeTypeApprovalReviewer(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	data typeActionContext) error {
-	if data.reg.Compulsory == nil {
-		return nil
+func (s *Service) authorizedTypeReviewer(ctx context.Context, tx pgx.Tx, actor auth.Principal, tin, reference string) (typeActionContext, error) {
+	if actor.ID == "" || !actor.HasAnyRole(auth.RoleChecker, auth.RoleSupervisor) {
+		return typeActionContext{}, refuse(refusalTargetTypeRegistration, "", domain.ErrForbidden)
 	}
-	if err := s.authorizeCompulsoryTypeChecker(ctx, tx, actor, data.partyInfo, data.reg); err != nil {
-		return refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
+	data, err := s.loadTypeActionContext(ctx, tx, tin, reference)
+	if err != nil {
+		return typeActionContext{}, err
 	}
-	return nil
+	info := data.partyInfo
+	contributors, err := loadTypeRegistrationContributors(ctx, tx, reference)
+	if err != nil {
+		return typeActionContext{}, err
+	}
+	app := Application{Maker: data.reg.Requester, Office: info.Office, segment: info.segment}
+	if err := s.authorizeCompulsoryReviewer(actor, app, contributors); err != nil {
+		return typeActionContext{}, refuse(info.Reference, info.Office, err)
+	}
+	votes, err := typeReviewVotes(ctx, tx, reference)
+	if err != nil {
+		return typeActionContext{}, refuse(info.Reference, info.Office, err)
+	}
+	data.tier, err = data.reg.nextReview(votes, contributors, actor.ID)
+	if err != nil {
+		return typeActionContext{}, refuse(info.Reference, info.Office, err)
+	}
+	// Existing single-checker compulsory requests also allow a supervisor.
+	compulsory := data.reg.Compulsory != nil && data.reg.singleChecker()
+	if !compulsory && !actor.HasRole(auth.Role(data.tier.role)) {
+		return typeActionContext{}, refuse(info.Reference, info.Office, domain.ErrForbidden)
+	}
+	return data, nil
+}
+
+// Each pinned tier requires exactly one decision. Replay the recorded votes
+// and the proposed signer through the shared separation and ordering rules.
+func (reg TypeRegistration) nextReview(votes []approval.Vote, contributors []domain.PrincipalID, actor domain.PrincipalID) (typeReviewTier, error) {
+	if reg.State != TypeRegistrationStatePending || len(votes) >= len(reg.reviewChain) {
+		return typeReviewTier{}, ErrStateConflict
+	}
+	review := approval.Review{
+		Maker: domain.PrincipalID(reg.Requester), Contributors: contributors,
+		Roles: []string{string(auth.RoleChecker), string(auth.RoleSupervisor)},
+	}
+	for _, role := range reg.reviewChain {
+		review.Schedule.Chain = append(review.Schedule.Chain, approval.Level{Role: role, Minimum: 1})
+	}
+	role := reg.reviewChain[len(votes)]
+	progress, err := review.Evaluate(append(votes, approval.Vote{Signer: actor, Role: role}))
+	if err != nil {
+		return typeReviewTier{}, domain.ErrForbidden
+	}
+	return typeReviewTier{number: len(votes) + 1, role: role, final: progress.Complete}, nil
 }
 
 func (s *Service) typeApprovalEffectiveStart(reg TypeRegistration, today string) string {
@@ -464,6 +518,9 @@ func (s *Service) RejectTypeRegistration(ctx context.Context, actor auth.Princip
 		if err != nil {
 			return TypeRegistration{}, err
 		}
+		if err := data.tier.record(ctx, tx, reference, actor.ID, DecisionRejected, reason, now); err != nil {
+			return TypeRegistration{}, err
+		}
 		return s.applyTypeTransitionTx(ctx, tx, typeTransitionInput{actor: actor, requestID: requestID, data: data, toState: TypeRegistrationStateRejected, decision: DecisionRejected, reason: reason, office: data.partyInfo.Office, channel: channelStaff, now: now})
 	})
 }
@@ -471,15 +528,9 @@ func (s *Service) RejectTypeRegistration(ctx context.Context, actor auth.Princip
 func (s *Service) validateRejectTypeRegistrationTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
 	tin, reference string, req ReasonRequest,
 ) (typeActionContext, string, error) {
-	if actor.ID == "" {
-		return typeActionContext{}, "", refuse(refusalTargetTypeRegistration, "", domain.ErrForbidden)
-	}
-	data, err := s.loadTypeActionContext(ctx, tx, tin, reference)
+	data, err := s.authorizedTypeReviewer(ctx, tx, actor, tin, reference)
 	if err != nil {
 		return typeActionContext{}, "", err
-	}
-	if err := s.typeCheckerError(ctx, tx, actor, data.partyInfo, data.reg.Reference); err != nil {
-		return typeActionContext{}, "", refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
 	}
 	issues := issueList{}
 	revision := parseOptionalTypeRevision(req.Revision, &issues)

@@ -54,6 +54,12 @@ func (s *Service) recordLegalQueueDenied(ctx context.Context, actor auth.Princip
 }
 
 func (s *Service) hydrateLegalReferral(ctx context.Context, referral *LegalReferral, now time.Time) error {
+	if referral.Registration != "" {
+		if referral.State == LegalReferralOpen {
+			referral.Holds = []string{HoldLegalAdvice}
+		}
+		return nil
+	}
 	clockView, err := loadProcessingView(ctx, s.store, referral.Application, now, s.pack.Processing.DigitalVatDeadlineHours)
 	if err != nil {
 		return err
@@ -340,6 +346,10 @@ func (s *Service) loadOpenReferralTarget(ctx context.Context, tx pgx.Tx, actor a
 	if referral.State != LegalReferralOpen {
 		return LegalReferral{}, Application{}, ErrStateConflict
 	}
+	if referral.Registration != "" {
+		target, err := s.typeOpinionTarget(ctx, tx, actor, referral)
+		return referral, target, err
+	}
 	app, found, err := loadApplication(ctx, tx, referral.Application, true)
 	if err != nil {
 		return LegalReferral{}, Application{}, err
@@ -367,7 +377,11 @@ func (s *Service) applyLegalOpinion(ctx context.Context, tx pgx.Tx, in legalOpin
 	if err != nil {
 		return LegalReferral{}, err
 	}
-	if err := s.checkAttachments(ctx, tx, app, evidence, req.AttachmentDigests); err != nil {
+	evidenceApp := app
+	if referral.Registration != "" {
+		evidenceApp = Application{Reference: referral.Application, Revision: referral.ApplicationRevision}
+	}
+	if err := s.checkAttachments(ctx, tx, evidenceApp, evidence, req.AttachmentDigests); err != nil {
 		return LegalReferral{}, err
 	}
 	answered, err := answerLegalReferral(ctx, tx, referral.Reference, legalAnswer{
@@ -381,7 +395,18 @@ func (s *Service) applyLegalOpinion(ctx context.Context, tx pgx.Tx, in legalOpin
 	}
 	referral = markAnsweredReferral(referral, string(in.actor.ID), opinion, evidence, in.now)
 	referral.AttachmentDigests = req.AttachmentDigests
-	if err := s.recordOpinionHistory(ctx, tx, legalOpinionRecordInput{actor: in.actor, requestID: in.requestID, app: app, referral: referral, opinion: opinion, evidence: evidence}); err != nil {
+	if referral.Registration != "" {
+		if err := s.typeReferralHistory(ctx, tx, app, in.actor, in.requestID, referral.Reference, ActionLegalOpinionRecorded); err != nil {
+			return LegalReferral{}, err
+		}
+		return referral, s.notifySupervisor(ctx, tx, referral, app, in.actor, in.requestID, in.now)
+	}
+	return s.finishApplicationOpinion(ctx, tx, in, referral)
+}
+
+func (s *Service) finishApplicationOpinion(ctx context.Context, tx pgx.Tx, in legalOpinionInput, referral LegalReferral) (LegalReferral, error) {
+	app := in.app
+	if err := s.recordOpinionHistory(ctx, tx, legalOpinionRecordInput{actor: in.actor, requestID: in.requestID, app: app, referral: referral, opinion: referral.Opinion, evidence: referral.EvidenceReferences}); err != nil {
 		return LegalReferral{}, err
 	}
 	if referral.ApplicationRevision == app.Revision {

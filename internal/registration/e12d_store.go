@@ -15,7 +15,7 @@ import (
 
 const legalReferralColumns = `reference, application, application_revision,
 	question, state, referred_by, office, answered_by, opinion,
-	evidence_references, answered_at, pack_version, created_at, updated_at, attachment_digests, withdrawal_reason`
+	evidence_references, answered_at, pack_version, created_at, updated_at, attachment_digests, withdrawal_reason, COALESCE(registration,'')`
 
 type legalRowScanner interface {
 	Scan(dest ...any) error
@@ -27,7 +27,7 @@ func scanLegalReferral(scanner legalRowScanner) (LegalReferral, error) {
 	if err := scanner.Scan(
 		&r.Reference, &r.Application, &r.ApplicationRevision, &r.Question,
 		&r.State, &r.ReferredBy, &r.Office, &r.AnsweredBy, &r.Opinion,
-		&r.EvidenceReferences, &answeredAt, &r.PackVersion, &r.CreatedAt, &r.UpdatedAt, &r.AttachmentDigests, &r.WithdrawalReason,
+		&r.EvidenceReferences, &answeredAt, &r.PackVersion, &r.CreatedAt, &r.UpdatedAt, &r.AttachmentDigests, &r.WithdrawalReason, &r.Registration,
 	); err != nil {
 		return LegalReferral{}, err
 	}
@@ -39,19 +39,19 @@ func scanLegalReferral(scanner legalRowScanner) (LegalReferral, error) {
 }
 
 func insertLegalReferral(ctx context.Context, db store.DBTX, r LegalReferral) error {
-	_, err := db.Exec(ctx,
+	tag, err := db.Exec(ctx,
 		`INSERT INTO legal_referral
 		 (reference, application, application_revision, question, state,
-		  referred_by, office, pack_version, created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+		  referred_by, office, pack_version, created_at, updated_at,registration)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,NULLIF($11,'')) ON CONFLICT DO NOTHING`,
 		r.Reference, r.Application, r.ApplicationRevision, r.Question,
-		r.State, r.ReferredBy, r.Office, r.PackVersion, r.CreatedAt, r.UpdatedAt,
+		r.State, r.ReferredBy, r.Office, r.PackVersion, r.CreatedAt, r.UpdatedAt, r.Registration,
 	)
 	if err != nil {
-		if isUniqueViolation(err) {
-			return ErrStateConflict
-		}
 		return fmt.Errorf("insert legal referral: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrStateConflict
 	}
 	return nil
 }
@@ -76,6 +76,7 @@ func listOpenLegalReferrals(ctx context.Context, db store.DBTX, office string, s
 		`SELECT `+legalReferralColumns+`
 		 FROM legal_referral
 		 WHERE state = 'open' AND office = $1
+         AND (registration IS NULL OR EXISTS (SELECT FROM type_registration tr WHERE tr.reference=legal_referral.registration AND tr.state='pending'))
          AND EXISTS (SELECT 1 FROM party_application a LEFT JOIN party p ON p.reference=a.party_ref
              WHERE a.reference=legal_referral.application AND COALESCE(p.office,a.office)=$1
              AND `+store.AssignmentSegmentSQL+` = ANY($2))
@@ -103,7 +104,7 @@ func listLegalReferralsByApplication(ctx context.Context, db store.DBTX, applica
 	rows, err := db.Query(ctx,
 		`SELECT `+legalReferralColumns+`
 		 FROM legal_referral
-		 WHERE application = $1
+		 WHERE application = $1 AND registration IS NULL
 		 ORDER BY created_at, reference`, application,
 	)
 	if err != nil {
@@ -127,7 +128,7 @@ func listLegalReferralsByApplication(ctx context.Context, db store.DBTX, applica
 func hasOpenLegalReferral(ctx context.Context, db store.DBTX, application string) (bool, error) {
 	var found bool
 	err := db.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM legal_referral WHERE application = $1 AND state = 'open')`,
+		`SELECT EXISTS (SELECT 1 FROM legal_referral WHERE application = $1 AND registration IS NULL AND state = 'open')`,
 		application,
 	).Scan(&found)
 	if err != nil {
@@ -395,7 +396,7 @@ func withdrawReferral(ctx context.Context, tx pgx.Tx, reference, reason string, 
 
 func hasRevisionOpinion(ctx context.Context, tx pgx.Tx, app Application) (bool, error) {
 	var answered bool
-	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM legal_referral WHERE application=$1
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM legal_referral WHERE application=$1 AND registration IS NULL
  AND application_revision=$2 AND state='answered')`, app.Reference, app.Revision).Scan(&answered)
 	return answered, err
 }
