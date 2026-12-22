@@ -24,6 +24,9 @@ func TestAnnualReviewUsesAssignedBoundaryAndConfiguredPeriod(t *testing.T) {
 	if second.RecommendDemotion || !third.RecommendDemotion {
 		t.Fatal(second, third)
 	}
+	if fourth := p.ReviewSegmentation(SizeLarge, d, third); fourth.RecommendDemotion || fourth.YearsBelow != 4 {
+		t.Fatal(fourth)
+	}
 	if r := p.ReviewSegmentation(SizeMedium, d, second); r.YearsBelow != 1 {
 		t.Fatal(r)
 	}

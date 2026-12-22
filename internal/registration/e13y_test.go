@@ -86,3 +86,21 @@ func TestE13yAnnualReviewRollsBackWithHistory(t *testing.T) {
 	e5aExec(t, s, `DROP TRIGGER block_annual_history ON history_record`)
 	checkAnnualRun(t, s, a, 0, 1, 0)
 }
+
+func TestE13yFailedAnnualWorkRemainsDue(t *testing.T) {
+	t.Parallel()
+	s, a := annualLargeTaxpayer(t)
+	for _, table := range []string{"annual_segmentation", "segmentation_assessment", "party_profile_version"} {
+		renameTable(t, s, table, "unavailable")
+		if _, err := s.svc.RunScheduledDaily(t.Context(), "annual-retry"); err == nil {
+			t.Fatalf("missing %s did not fail daily work", table)
+		}
+		renameTable(t, s, "unavailable", table)
+	}
+	e5aBlockInsert(t, s, "annual_segmentation", "block_review")
+	if _, err := s.svc.RunScheduledDaily(t.Context(), "annual-insert"); err == nil {
+		t.Fatal("ignored failed review insert")
+	}
+	e5aExec(t, s, `DROP TRIGGER block_review ON annual_segmentation`)
+	checkAnnualRun(t, s, a, 0, 1, 0)
+}
