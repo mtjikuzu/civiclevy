@@ -494,6 +494,19 @@
     "refundTypes": ["vat"],
     "types": [
       { "code": "income_tax", "label": "Income tax",
+        "income": {
+          "sources": ["employment", "business", "rental", "investment", "pension"],
+          "categories": {
+            "employee": {"subtype": "resident_individual"},
+            "business": {"subtype": "sole_proprietor", "provisional": true},
+            "ordinary": {"provisional": true},
+            "extractive": {"requireLicence": true, "provisional": true},
+            "foreign_branch": {"requireHeadOffice": true, "provisional": true},
+            "non_profit": {"exempt": true},
+            "partnership": {"legalForm": "partnership", "minimumPartners": 2},
+            "dormant": {"dormant": true}
+          }
+        },
         "eligibility": "income_tax", "provisional": false,
         "prerequisites": [], "companions": [], "independentMoves": ["suspended", "active", "closed"] },
       { "code": "vat", "label": "VAT",
@@ -502,6 +515,7 @@
       {
         "code": "paye",
         "label": "PAYE",
+        "payroll": {"firstPayDay": 1, "lastPayDay": 31},
         "eligibility": "paye", "finPrefix": "PAYE", "branchAccounts": true, "provisional": false,
         "prerequisites": [], "companions": [], "independentMoves": ["suspended", "active", "closed"],
         "frequencyGuard": {

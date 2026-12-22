@@ -593,7 +593,8 @@ const typeRegistrationSelect = `SELECT r.reference, r.taxpayer, r.type, r.state,
 	       COALESCE(to_char(r.retention_until, 'YYYY-MM-DD'), ''),
 	       r.compulsory, r.compulsory_source, r.compulsory_evidence_reference,
 	       COALESCE(to_char(r.statutory_start, 'YYYY-MM-DD'), ''),
-	       r.approved_by, r.approved_at, r.branch_reference, COALESCE(r.fin,'')
+	       r.approved_by, r.approved_at, r.branch_reference, COALESCE(r.fin,''), r.dormant, r.exempt,
+           (SELECT details FROM type_registration_details WHERE registration=r.reference)
 	FROM type_registration r`
 
 func scanTypeRegistration(scanner rowScanner) (TypeRegistration, error) {
@@ -605,7 +606,7 @@ func scanTypeRegistration(scanner rowScanner) (TypeRegistration, error) {
 		&r.Frequency, &r.FirstPeriodStart, &r.CreatedAt, &r.UpdatedAt,
 		&r.ArchivedAt, &r.TerminalEventDate, &r.RetentionYears, &r.RetentionUntil,
 		&r.compulsory, &r.compulsorySource, &r.compulsoryEvidence, &r.statutoryStart,
-		&r.approvedBy, &r.approvedAt, &r.BranchReference, &r.FIN,
+		&r.approvedBy, &r.approvedAt, &r.BranchReference, &r.FIN, &r.Dormant, &r.Exempt, &r.Details,
 	); err != nil {
 		return TypeRegistration{}, err
 	}
@@ -641,14 +642,17 @@ func insertTypeRegistration(ctx context.Context, db store.DBTX, r TypeRegistrati
 		`INSERT INTO type_registration
 		 (reference, taxpayer, type, state, requested_start, requester, requested_at,
 		  voluntary, pack_version, source_application, revision, created_at, updated_at,
-		  compulsory, compulsory_source, compulsory_evidence_reference, statutory_start, provisional, request_batch, branch_reference)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)`,
+		  compulsory, compulsory_source, compulsory_evidence_reference, statutory_start, provisional, request_batch, branch_reference, dormant, exempt)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)`,
 		r.Reference, r.Taxpayer, r.Type, r.State, requested, r.Requester, r.RequestedAt,
 		r.Voluntary, r.PackVersion, r.SourceApplication, r.Revision, r.CreatedAt, r.UpdatedAt,
-		compulsory, compulsorySource, compulsoryEvidence, statutoryStart, r.Provisional, r.requestBatch, r.BranchReference,
+		compulsory, compulsorySource, compulsoryEvidence, statutoryStart, r.Provisional, r.requestBatch, r.BranchReference, r.Dormant, r.Exempt,
 	)
 	if err != nil {
 		return fmt.Errorf("insert type registration: %w", err)
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO type_registration_details (registration,details) VALUES ($1,$2)`, r.Reference, r.Details); err != nil {
+		return fmt.Errorf("insert type details: %w", err)
 	}
 	return nil
 }

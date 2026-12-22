@@ -57,6 +57,7 @@ func (p *Pack) validate(now time.Time) error {
 		p.checkAgeBounds,
 		p.checkMaritalStatuses,
 		p.checkSubtypes,
+		p.checkTaxPolicies,
 		p.checkDigitalVAT,
 		p.checkRefundTypes,
 		p.checkAccreditations,
@@ -193,9 +194,6 @@ func (p *Pack) checkCatalogues() error {
 	}
 	if len(p.Taxes.Types) == 0 {
 		return invalid(settingTaxTypes, "missing tax types")
-	}
-	if err := p.checkTaxPolicies(); err != nil {
-		return err
 	}
 	if len(p.Compulsory.Sources) == 0 {
 		return invalid("compulsory.sources", "missing authority sources")

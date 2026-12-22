@@ -48,6 +48,9 @@ func (p *Pack) checkTaxPolicies() error {
 		default:
 			return invalid(settingTaxTypes, "unknown eligibility rule")
 		}
+		if err := t.checkDetails(p); err != nil {
+			return err
+		}
 		if err := t.checkAccountPolicy(); err != nil {
 			return err
 		}

@@ -264,7 +264,7 @@ func (s *Service) typeChoiceEligibilityIssues(ctx context.Context, tx pgx.Tx, re
 		return nil, domain.ErrConflict
 	}
 	choices := []countrypack.TaxChoice{{
-		Type: reg.Type, BranchReference: reg.BranchReference, RequestedStart: reg.RequestedStart, Voluntary: reg.Voluntary,
+		Type: reg.Type, BranchReference: reg.BranchReference, RequestedStart: reg.RequestedStart, Voluntary: reg.Voluntary, Details: reg.Details,
 	}}
 	opts := s.evalOptions()
 	if tax, _ := s.pack.TaxDefinition(reg.Type); len(tax.Prerequisites) > 0 {
@@ -721,6 +721,9 @@ func (s *Service) commitTypeActivationTx(ctx context.Context, tx pgx.Tx, in type
 		taxpayerRef: reg.Taxpayer, kind: ActivityTypeActivation, day: day,
 		source: reg.Reference, actor: actor, office: office, now: now, requestID: requestID,
 	}); err != nil {
+		return false, err
+	}
+	if err := s.refineIncomeSubtype(ctx, tx, in); err != nil {
 		return false, err
 	}
 	if err := s.issueAccountReference(ctx, tx, in); err != nil {
@@ -1631,4 +1634,45 @@ func (s *Service) checkTypeMove(data typeActionContext, proposed string) error {
 		return refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.ErrForbidden)
 	}
 	return nil
+}
+
+// Refine the approved profile only when the income account becomes effective.
+// A pending, rejected or future request must not change the taxpayer.
+func (s *Service) refineIncomeSubtype(ctx context.Context, tx pgx.Tx, in typeActivationCommitInput) error {
+	tax, _ := s.pack.TaxDefinition(in.reg.Type)
+	subtype := tax.Category(in.reg.Details).Subtype
+	if subtype == "" {
+		return nil
+	}
+	owner, found, err := s.partyForTypeRegistration(ctx, tx, *in.reg)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return domain.ErrConflict
+	}
+	profile, found, err := loadPartyProfile(ctx, tx, owner.Reference, owner.Revision)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return domain.ErrConflict
+	}
+	previous := stringValue(profile.Subtype)
+	if previous == subtype {
+		return nil
+	}
+	profile.Subtype = &subtype
+	next := owner.Revision + 1
+	updated, err := updatePartyProfileRevision(ctx, tx, partyProfileRevisionInput{reference: owner.Reference, expectedRevision: owner.Revision, nextRevision: next, display: owner.DisplayName, now: in.now})
+	if err != nil {
+		return err
+	}
+	if !updated {
+		return ErrProfileSuperseded
+	}
+	if err := insertPartyProfile(ctx, tx, owner.Reference, next, profile, in.now); err != nil {
+		return err
+	}
+	return s.writeHistory(ctx, tx, historyInput{target: owner.Reference, revision: next, action: "income_subtype_refined", actor: in.actor, office: in.office, previous: previous, next: subtype, changed: []string{"subtype"}, purpose: taxTypeRegistrationPurpose, channel: in.channel, requestID: in.requestID, reason: in.reg.Reference})
 }
