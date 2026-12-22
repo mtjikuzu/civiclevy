@@ -837,6 +837,9 @@ func (p *Pack) checkChecksRange() error {
 }
 
 func (p *Pack) checkRiskRange() error {
+	if err := p.checkRiskScoring(); err != nil {
+		return err
+	}
 	if p.Risk.NewImporterWindowDays <= 0 || p.Risk.ShellAgeDays <= 0 {
 		return invalid("risk", reasonImpossibleRange)
 	}
