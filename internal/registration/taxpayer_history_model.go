@@ -29,7 +29,20 @@ type HistoricalOwnership struct {
 
 // HistoricalRegistration excludes current permissions and later decisions.
 type HistoricalRegistration struct {
-	Reference       string                           `json:"reference"`
+	Reference   string `json:"reference"`
+	Eligibility string `json:"eligibility"`
+	DatedFacts
+}
+
+// DatedFacts are shared by protected history and the scoped v1 query.
+type DatedFacts struct {
+	ParentState     string                           `json:"parent_state"`
+	ParentRevision  int                              `json:"parent_revision"`
+	EffectiveEnd    string                           `json:"effective_end,omitempty"`
+	DetailsVersion  int                              `json:"details_version,omitempty"`
+	DetailsStart    string                           `json:"details_start,omitempty"`
+	DetailsEnd      string                           `json:"details_end,omitempty"`
+	Provisional     bool                             `json:"provisional"`
 	Type            string                           `json:"type"`
 	Revision        int                              `json:"revision"`
 	State           string                           `json:"state"`
