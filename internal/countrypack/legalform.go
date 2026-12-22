@@ -185,6 +185,9 @@ func (p *Pack) checkSubtypes() error {
 	kinds := map[string]bool{}
 	for _, subtype := range p.Subtypes {
 		kinds[subtype.Kind] = true
+		if err := p.checkMandatoryTypes(subtype); err != nil {
+			return err
+		}
 		if err := p.checkNationalityRules(subtype); err != nil {
 			return err
 		}

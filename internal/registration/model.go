@@ -483,6 +483,7 @@ type TypeRegistration struct {
 	FIN                string                   `json:"fin,omitempty"`
 	BranchReference    string                   `json:"branch_reference,omitempty"`
 	Provisional        bool                     `json:"provisional"`
+	mandatory          bool                     `json:"-"`
 	requestBatch       string                   `json:"-"`
 	Reference          string                   `json:"reference"`
 	Taxpayer           string                   `json:"taxpayer"`

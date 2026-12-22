@@ -15,6 +15,10 @@ func e2cPackBytes(t *testing.T) *Pack {
 			map[string]any{"from": "*", "to": "trust", "allowed": false, "rule": "legal_form.into_trust_blocked"},
 			map[string]any{"from": "company", "to": "cooperative", "allowed": true, "rule": "legal_form.cooperative_conversion"},
 		})
+		// This fixture restricts income and PAYE to other legal forms.
+		for _, raw := range arr(m, "subtypes") {
+			delete(raw.(map[string]any), "mandatoryTaxTypes")
+		}
 		taxes := obj(m, "taxes")
 		types := arr(taxes, "types")
 		for _, raw := range types {
