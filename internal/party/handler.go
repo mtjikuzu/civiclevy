@@ -18,6 +18,7 @@ type handler struct {
 }
 
 const (
+	draftServingOffice  = "draft_serving_office"
 	accessNone          = "none"
 	accessRoleApplicant = string(auth.RoleApplicant)
 	accessRoleMaker     = string(auth.RoleMaker)
@@ -41,14 +42,14 @@ var (
 	readDraftAccess = httproute.Access{
 		Roles:             []string{accessRoleApplicant, accessRoleMaker, accessRoleChecker, accessRoleAuditor},
 		Ownership:         "owner_or_staff_same_office",
-		Office:            "draft_serving_office",
+		Office:            draftServingOffice,
 		RequiresPrincipal: true,
 		Description:       "The draft owner, or a maker, checker or auditor whose active office is in scope and matches the draft's serving office. Another applicant receives 404; other roles receive 403.",
 	}
 	writeDraftAccess = httproute.Access{
 		Roles:             []string{accessRoleApplicant, accessRoleMaker},
 		Ownership:         "owner_or_maker_same_office",
-		Office:            "draft_serving_office",
+		Office:            draftServingOffice,
 		RequiresPrincipal: true,
 		Description:       "The draft owner, or a maker whose active office is in scope and matches the draft's serving office. A conversion draft is owner-only. Another applicant receives 404; other roles receive 403.",
 	}
@@ -66,6 +67,10 @@ func NewHandler(svc *Service) http.Handler {
 		httproute.GET(readDraftAccess), httproute.PUT(writeDraftAccess))
 	mux.Handle("/api/v1/parties/drafts/{id}/completeness", h.handleCompleteness, httproute.GET(readDraftAccess))
 	mux.Handle("/api/v1/parties/drafts/{id}/evidence", h.handleEvidence, httproute.POST(writeDraftAccess))
+	officer := httproute.Access{Roles: []string{accessRoleMaker, accessRoleChecker}, Ownership: accessNone, Office: draftServingOffice, RequiresPrincipal: true, Description: "Scoped officers may obtain and use personal download links. Only independent checkers may review evidence or record a paper receipt."}
+	review := officer
+	review.SeparationOfDuty = true
+	mux.Handle("/api/v1/parties/drafts/{id}/evidence/{reference}", h.handleEvidenceItem, httproute.GET(officer), httproute.POST(review))
 	mux.HandleUnattended("/", h.handleNotFound)
 	wrapped := idempotency.New(svc.store).Handler(mux)
 	return httproute.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -315,4 +320,40 @@ func (h handler) handleEvidence(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, item)
+}
+
+func (h handler) handleEvidenceItem(w http.ResponseWriter, r *http.Request) {
+	actor, ok := auth.PrincipalFrom(r.Context())
+	if !ok {
+		writeUnauthorized(w, r)
+		return
+	}
+	var q evidenceRequest
+	switch r.Method {
+	case http.MethodGet:
+		q.Action = actionDownload
+		q.token = r.URL.Query().Get("link")
+	case http.MethodPost:
+		if err := api.DecodeJSON(r, &q); err != nil {
+			writeError(w, r, err)
+			return
+		}
+	default:
+		writeMethodNotAllowed(w, r, "GET, POST")
+		return
+	}
+	q.id, q.ref, q.requestID = r.PathValue("id"), r.PathValue("reference"), api.RequestID(r.Context())
+	result, err := h.svc.evidenceItem(r.Context(), actor, q)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method == http.MethodGet {
+		w.Header().Set("Content-Type", result.MediaType)
+		w.Header().Set("Content-Disposition", "attachment")
+		_, _ = w.Write(result.content)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
 }

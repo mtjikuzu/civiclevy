@@ -8,6 +8,8 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/party"
 )
 
+const evidencePointer = "/evidence"
+
 // Require a clean attachment from this application revision for every proof.
 // An invalid slot also blocks submission even if the caller omits the reference.
 func (s *Service) checkAttachments(ctx context.Context, tx pgx.Tx, app Application, refs []string, digests map[string]string) error {
@@ -43,5 +45,5 @@ func unverifiedAttachment() error {
 }
 
 func unverifiedIssue() party.FieldIssue {
-	return party.FieldIssue{Pointer: "/evidence", Reason: "unverified_evidence", Detail: "Provide a current, clean attachment matching each evidence reference."}
+	return party.FieldIssue{Pointer: evidencePointer, Reason: "unverified_evidence", Detail: "Provide a current, clean attachment matching each evidence reference."}
 }

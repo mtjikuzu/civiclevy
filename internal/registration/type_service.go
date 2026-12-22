@@ -375,6 +375,9 @@ func (s *Service) validateTypeApproval(ctx context.Context, tx pgx.Tx, actor aut
 		return "", refuse(data.partyInfo.Reference, data.partyInfo.Office,
 			domain.NewError(domain.CodeConflict, "type registration cannot be approved"))
 	}
+	if err := s.requireReviewedEvidence(ctx, tx, data.reg.Reference, data.reg.Revision, data.partyInfo.Application); err != nil {
+		return "", refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
+	}
 	if err := s.recheckTypeApprovalEligibility(ctx, tx, data, today); err != nil {
 		return "", err
 	}

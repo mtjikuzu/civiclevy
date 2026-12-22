@@ -1,6 +1,6 @@
 {
   "evidence": {
-    "types": ["application/pdf", "image/png", "image/jpeg"], "maxMB": 5, "maxAgeDays": 365, "expiryDays": 180,
+    "types": ["application/pdf", "image/png", "image/jpeg"], "maxMB": 5, "maxAgeDays": 365, "expiryDays": 180, "linkMinutes": 10,
     "catalogues": [{ "version": "1.9", "entries": [
       { "action": "registration", "legalForm": "company", "channel": "self_service", "kinds": ["INCORPORATION"], "mandatory": false },
       { "action": "registration", "legalForm": "company", "channel": "self_service", "kinds": ["CLEARANCELETTER"], "mandatory": false },

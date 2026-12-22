@@ -185,8 +185,21 @@ After saving the profile, POST to `/api/v1/parties/drafts/{id}/evidence` with
 `revision`, an alphanumeric `reference`, `media_type` and base64 `content`.
 Include `issued_on` and `expires_on` for dated proof. The example pack accepts
 PDF, PNG and JPEG up to 5 MiB. GET the draft to see verified SHA-256 digests.
-An accepted reference is immutable within the revision. Upload proof again
-for a new revision. Replace any unverified scan before submission.
+To replace a clean file on a draft, include its current file version as
+`replaces`. The old version remains available to authorised officers. Upload
+proof again for a new application revision.
+
+A clean scan sets `verified` for integrity and starts officer review at
+`review_state: attached`. POST the application `revision`, file `version` and
+`action` to `/api/v1/parties/drafts/{id}/evidence/{reference}`. An independent
+checker can `verify`, `reject` with a `reason`, or record a paper `receipt`.
+Approval requires verified proof for every mandatory catalogue entry. A paper
+receipt never changes the decision. The registration checklist reports
+rejections first, then missing mandatory evidence, pending review and completion.
+
+A scoped maker or checker can use the `link` action and GET the returned
+`url` as the same officer before `expires_at`. The service audits downloads
+and refusals.
 
 ## Closure review
 
@@ -289,6 +302,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | PUT | `/api/v1/parties/drafts/{id}` | `put_api_v1_parties_drafts_id` |
 | GET | `/api/v1/parties/drafts/{id}/completeness` | `get_api_v1_parties_drafts_id_completeness` |
 | POST | `/api/v1/parties/drafts/{id}/evidence` | `post_api_v1_parties_drafts_id_evidence` |
+| POST | `/api/v1/parties/drafts/{id}/evidence/{reference}` | `reviewEvidence` |
+| GET | `/api/v1/parties/drafts/{id}/evidence/{reference}` | `downloadEvidence` |
 | GET | `/api/v1/deliveries` | `get_api_v1_deliveries` |
 | POST | `/api/v1/deliveries/dead-letters/{id}/requeue` | `post_api_v1_deliveries_dead_letters_id_requeue` |
 | GET | `/api/v1/audit/timeline` | `get_api_v1_audit_timeline` |
