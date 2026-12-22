@@ -345,6 +345,7 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/taxpayers/{tin}", h.handleLookup, httproute.GET(partyStaffAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/tax-types", h.handleTaxTypes, httproute.GET(partyOwnerOrStaffAccess), httproute.POST(partyOwnerOrMakerAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/tax-types/evaluate", h.handleEvaluateTaxChoices, httproute.POST(partyOwnerOrStaffAccess))
+	mux.Handle("/api/v1/accreditations/expiring", h.handleExpiringAccreditations, httproute.GET(partyStaffAccess))
 	mux.Handle("/api/v1/accreditations/{reference}/status-requests", h.handleAccreditationProposal, httproute.POST(partyMakerAccess))
 	mux.Handle("/api/v1/accreditations/{reference}/status-requests/{request}/approve", h.handleAccreditationApproval, httproute.POST(partyCheckerAccess))
 	mux.Handle("/api/v1/accreditations/{reference}/status", h.handleAccreditationStatus, httproute.GET(partyStaffAccess))

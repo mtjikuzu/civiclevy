@@ -2015,6 +2015,38 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/accreditations/expiring:
+    get:
+      operationId: get_api_v1_accreditations_expiring
+      tags: [Taxpayer]
+      summary: List accreditations, exemptions and programmes nearing expiry
+      description: Lists records in the officer's office ending after today through the last requested day (UTC), ordered by end date and party name. Omit days to use the country pack's suspension expiry warning lead.
+      parameters:
+        - name: days
+          in: query
+          schema: { type: integer, minimum: 1, format: int64 }
+          example: 30
+      x-access-policy:
+        roles: [maker, checker, auditor]
+        ownership: staff_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A maker, checker or auditor whose active office is in scope and matches the party's serving office.
+      responses:
+        '200':
+          description: Upcoming expiries
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ExpiringAccreditation' }
+              examples:
+                example: { $ref: '#/components/examples/ExpiringAccreditationsExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/accreditations/{reference}/status:
     parameters:
       - $ref: '#/components/parameters/AccreditationPath'
@@ -8174,6 +8206,17 @@ components:
         evidence_references:
           type: array
           items: { type: string }
+    ExpiringAccreditation:
+      type: object
+      required: [reference, party, party_name, subtype, exemption_scope, valid_end, state]
+      properties:
+        reference: { type: string }
+        party: { type: string }
+        party_name: { type: string }
+        subtype: { type: string }
+        exemption_scope: { type: string }
+        valid_end: { type: string, format: date }
+        state: { type: string }
     AccreditationStatus:
       type: object
       required: [state, revision]
@@ -9909,6 +9952,15 @@ components:
         selections:
           - type: vat
             voluntary: true
+    ExpiringAccreditationsExample:
+      value:
+        - reference: acc-example
+          party: party-example
+          party_name: Example Mission
+          subtype: mission
+          exemption_scope: income_tax
+          valid_end: '2026-08-01'
+          state: active
     AccreditationStatusExample:
       value: { state: active, revision: 1 }
     AccreditationProposalExample:
