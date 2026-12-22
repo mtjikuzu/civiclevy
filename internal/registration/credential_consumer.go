@@ -55,6 +55,11 @@ func (c *CredentialConsumer) Receive(ctx context.Context, destination string, ev
 	if _, _, err := credentialEventAction(event); err != nil {
 		return err
 	}
+	data, err := event.CanonicalData()
+	if err != nil {
+		return err
+	}
+	event.Data = data
 	return c.receiver.Receive(ctx, outbox.DestinationCredentials, event)
 }
 
