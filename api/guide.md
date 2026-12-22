@@ -224,6 +224,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 
 | Method | Path | operationId |
 | --- | --- | --- |
+| GET | `/api/v1/register/quality` | `get_api_v1_register_quality` |
 | GET | `/api/v1/register/statistics` | `get_api_v1_register_statistics` |
 | GET | `/api/v1/pack` | `get_api_v1_pack` |
 | HEAD | `/api/v1/pack` | `head_api_v1_pack` |
@@ -784,6 +785,24 @@ Idempotency-Key: walkthrough-approve
 }
 ```
 
+
+## Register data quality
+
+Any authenticated principal can export anonymous counts with
+`GET /api/v1/register/quality`. Run `civiclevy register-quality` with the service's
+`DATABASE_URL` and `CIVICLEVY_PROTECTED_KEY` for the same JSON on a migrated database.
+The report covers active, dormant and suspended taxpayers in reference order.
+The pack sets `qualityRecordCap` (500 in the example). When `truncated` is true,
+counts and duplicate groups cover only the `examined` records.
+
+Counts group findings by dimension and field. Missing names, contact channels
+and addresses have medium severity. Missing active TINs, invalid TINs and
+duplicate groups have high severity. Each repeated TIN, normalised identity
+number, case-folded email or shared company number counts once per group.
+
+Makers, checkers, supervisors and auditors can append `?details=true` to see
+taxpayer references. This audited request restricts the scan to the assigned
+active office before applying the cap. The report omits empty findings.
 
 ## Anonymous register statistics
 

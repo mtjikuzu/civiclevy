@@ -71,7 +71,11 @@ func TestStatisticsDuplicateClearanceAndThirdPartyMatchRates(t *testing.T) {
 
 func assertExports(t *testing.T, seed, expected string) {
 	t.Helper()
-	url := migratedDatabaseURL(t, seed)
+	assertRegisterReport(t, migratedDatabaseURL(t, seed), "statistics", "maker-a", "register-statistics", expected)
+}
+
+func assertRegisterReport(t *testing.T, url, path, token, command, expected string) {
+	t.Helper()
 	getenv := func(k string) string {
 		return map[string]string{"DATABASE_URL": url, "CIVICLEVY_SYNTHETIC_PRINCIPALS": "enabled"}[k]
 	}
@@ -85,12 +89,12 @@ func assertExports(t *testing.T, seed, expected string) {
 			t.Error(err)
 		}
 	}()
-	endpoint := "http://" + l.Addr().String() + "/api/v1/register/statistics"
+	endpoint := "http://" + l.Addr().String() + "/api/v1/register/" + path
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, http.NoBody)
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.Header.Set("X-Synthetic-Principal", "maker-a")
+	req.Header.Set("X-Synthetic-Principal", token)
 	client := &http.Client{Timeout: 15 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -102,7 +106,7 @@ func assertExports(t *testing.T, seed, expected string) {
 		t.Fatalf("API %d %s %v", resp.StatusCode, data, err)
 	}
 	var out bytes.Buffer
-	if start(ctx, getenv, &out, "register-statistics") != 0 || !bytes.Equal(out.Bytes(), data) {
+	if command != "" && (start(ctx, getenv, &out, command) != 0 || !bytes.Equal(out.Bytes(), data)) {
 		t.Fatalf("CLI %s API %s", out.String(), data)
 	}
 	var got, want any
