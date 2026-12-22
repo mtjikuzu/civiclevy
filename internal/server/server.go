@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sort"
 	"time"
 
@@ -37,6 +38,7 @@ type Server struct {
 	ready        ReadinessChecker
 	logger       *slog.Logger
 	routes       []route
+	publicRoutes []route
 	root         http.Handler
 	statusList   http.Handler
 	verification http.Handler
@@ -59,6 +61,11 @@ func WithStatusList(handler http.Handler) Option {
 // WithVerification exposes the public certificate check by serial.
 func WithVerification(handler http.Handler) Option {
 	return func(s *Server) { s.verification = handler }
+}
+
+// WithPublicRoute mounts a catalogued operation without principal resolution.
+func WithPublicRoute(pattern string, handler http.Handler) Option {
+	return func(s *Server) { s.publicRoutes = append(s.publicRoutes, route{pattern: pattern, handler: handler}) }
 }
 
 // WithRoute mounts handler at pattern on the authenticated business mux.
@@ -108,6 +115,9 @@ func New(c clock.Clock, ready ReadinessChecker, logger *slog.Logger, resolver au
 	if s.verification != nil {
 		root.Handle("/v/{serial}", s.verification)
 	}
+	for _, r := range s.publicRoutes {
+		root.Handle(r.pattern, requestID(logger)(r.handler))
+	}
 	root.Handle("/", protected)
 
 	s.root = recoverer(logger)(root)
@@ -124,7 +134,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (s *Server) Inventory() []httproute.Route {
 	seen := make(map[string]struct{})
 	out := make([]httproute.Route, 0)
-	for _, mounted := range s.routes {
+	for _, mounted := range slices.Concat(s.routes, s.publicRoutes) {
 		for _, route := range httproute.CatalogFrom(mounted.handler) {
 			key := route.Method + " " + route.Path
 			if _, exists := seen[key]; exists {

@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -426,19 +427,26 @@ func (p *Pack) checkPublicLookupBasis() error {
 	if !p.PublicLookup.Enabled {
 		return nil
 	}
-	if !grantByInstrument(p.Grants, p.PublicLookup.Basis) {
-		return invalid("publicLookup.basis", "reference to an unknown grant")
+	if _, ok := p.ValidityGrant(); !ok {
+		return invalid("publicLookup.basis", "expected a public TIN validity grant covering status, names and dates")
 	}
 	return nil
 }
 
-func grantByInstrument(grants []Grant, instrument string) bool {
-	for _, g := range grants {
-		if g.Instrument == instrument {
-			return true
+// ValidityGrant requires explicit permission for the full public projection.
+func (p *Pack) ValidityGrant() (Grant, bool) {
+	for _, g := range p.Grants {
+		if g.Instrument != p.PublicLookup.Basis || g.Recipient != "public" || g.Purpose != "TIN validity" {
+			continue
 		}
+		for _, field := range []string{"active_indication", "vat_registration_indication", "public_display_name", "status", "effective_date", "cessation_date"} {
+			if !slices.Contains(g.Fields, field) {
+				return Grant{}, false
+			}
+		}
+		return g, true
 	}
-	return false
+	return Grant{}, false
 }
 
 // checkFormats validates identifier formats and rejects overlapping
@@ -1090,6 +1098,9 @@ var knownExchangeFields = map[string]bool{
 	"tin":                         true,
 	"active_indication":           true,
 	"vat_registration_indication": true,
+	"status":                      true,
+	"effective_date":              true,
+	"cessation_date":              true,
 	"public_display_name":         true,
 	"answer_time":                 true,
 	"consultation_reference":      true,

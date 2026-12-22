@@ -708,7 +708,7 @@
       "purpose": "TIN validity",
       "validFrom": "2026-01-01",
       "validUntil": "2036-01-01",
-      "fields": [ "tin", "active_indication", "vat_registration_indication", "public_display_name", "answer_time", "consultation_reference" ],
+      "fields": [ "tin", "active_indication", "vat_registration_indication", "public_display_name", "status", "effective_date", "cessation_date", "answer_time", "consultation_reference" ],
       "enabled": true
     },
     {

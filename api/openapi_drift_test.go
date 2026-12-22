@@ -216,7 +216,14 @@ func documentedStatuses(t *testing.T, item specOperation) map[string]bool {
 
 func assertCommonErrorStatuses(t *testing.T, item specOperation, statuses map[string]bool) {
 	t.Helper()
-	for _, required := range []string{"401", "403", "500"} {
+	requiredCodes := []string{"401", "403", "500"}
+	if item.OpID == "getPublicValidity" {
+		requiredCodes = []string{"422", "429", "500", "503"}
+		if security, ok := item.Op["security"]; !ok || len(asSlice(t, security)) != 0 || statuses["401"] || statuses["403"] {
+			t.Error("public validity must allow anonymous access")
+		}
+	}
+	for _, required := range requiredCodes {
 		if !statuses[required] {
 			t.Errorf("%s is missing common error status %s", item.OpID, required)
 		}
@@ -264,7 +271,8 @@ func assertRequestBodyStatuses(t *testing.T, item specOperation, statuses map[st
 
 func assertUnavailableStatus(t *testing.T, item specOperation, statuses map[string]bool) {
 	t.Helper()
-	want := item.OpID == "post_api_v1_registrations_light" || item.OpID == "post_api_v1_parties_drafts_id_evidence"
+	want := item.OpID == "post_api_v1_registrations_light" || item.OpID == "post_api_v1_parties_drafts_id_evidence" ||
+		item.OpID == "getPublicValidity"
 	if statuses["503"] != want {
 		t.Errorf("%s documents 503 = %t, want %t", item.OpID, statuses["503"], want)
 	}
