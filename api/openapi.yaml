@@ -8992,10 +8992,40 @@ components:
         sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
         watermark: { type: string, enum: [DUPLICATE COPY] }
         signature: { type: string, format: byte }
+    EvidenceChecklist:
+      type: object
+      description: Drafts use the latest catalogue. Submitted revisions retain the version and requirements selected at submission. Missing lists blocking findings in submission order.
+      required: [version, items, missing]
+      properties:
+        version: { type: string }
+        missing:
+          type: array
+          items: { $ref: '#/components/schemas/FieldIssue' }
+        items:
+          type: array
+          items:
+            type: object
+            required: [action, channel, kinds, mandatory, satisfied]
+            properties:
+              action: { type: string, enum: [registration, profile_change, bank_change, closure, type_application] }
+              channel: { type: string, enum: [self_service, assisted] }
+              fieldPath: { type: string }
+              account: { type: string, enum: [removed_account, new_account] }
+              ground: { type: string }
+              partyKind: { type: string }
+              legalForm: { type: string }
+              taxType: { type: string }
+              kinds:
+                type: array
+                description: Any one listed reference with a current clean attachment on this revision satisfies the item.
+                items: { type: string }
+              mandatory: { type: boolean }
+              satisfied: { type: boolean }
     Application:
       type: object
       required: [reference, kind, purpose, state, revision, source, maker, office, pack_version, lineage, holds, profile, selections, capture_due_date, created_at, updated_at]
       properties:
+        evidence_checklist: { $ref: '#/components/schemas/EvidenceChecklist' }
         receipt: { $ref: '#/components/schemas/Acknowledgement' }
         transitional_period:
           type: object
