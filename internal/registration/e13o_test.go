@@ -95,29 +95,30 @@ func TestE13oChangedAttorneyProofBlocksWalkIn(t *testing.T) {
 	}
 }
 
-func TestE13oInfectedOrPendingIsMissingAndScannerOutageLeavesNoRow(t *testing.T) {
+func TestE13oScannerOutageLeavesNoRow(t *testing.T) {
 	t.Parallel()
-	for _, status := range []string{"outage", "pending", "infected"} {
+	s := newTestServer(t)
+	d := createDraft(t, s, tokenOwner, "individual", "full", map[string]any{})
+	s.partySvc.SetEvidenceScanner(func(context.Context, []byte) (string, error) {
+		return "", errors.New("private diagnostic")
+	})
+	rec := s.request(t, tokenOwner, http.MethodPost, draftBase+d.Reference+"/evidence", evidenceBody(t, 1, "FILE12345", samplePDF), "")
+	assertStatus(t, rec, 503)
+	if scalarInt(t, s.store, "SELECT count(*) FROM application_evidence") != 0 || strings.Contains(rec.Body.String(), "private") {
+		t.Fatal(rec.Body)
+	}
+}
+
+func TestE13oInfectedOrPendingIsMissing(t *testing.T) {
+	t.Parallel()
+	for _, status := range []string{"pending", "infected"} {
 		t.Run(status, func(t *testing.T) {
 			t.Parallel()
 			s := newTestServer(t)
 			d := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000001", "Ada", "Lovelace"))
 			path := draftBase + d.Reference
-
-			s.partySvc.SetEvidenceScanner(func(context.Context, []byte) (string, error) {
-				if status == "outage" {
-					return "", errors.New("private diagnostic")
-				}
-				return status, nil
-			})
+			s.partySvc.SetEvidenceScanner(func(context.Context, []byte) (string, error) { return status, nil })
 			rec := s.request(t, tokenOwner, http.MethodPost, path+"/evidence", evidenceBody(t, 1, "FILE12345", samplePDF), "")
-			if status == "outage" {
-				assertStatus(t, rec, 503)
-				if scalarInt(t, s.store, "SELECT count(*) FROM application_evidence") != 0 || strings.Contains(rec.Body.String(), "private") {
-					t.Fatal(rec.Body)
-				}
-				return
-			}
 			assertStatus(t, rec, 422)
 			check := s.request(t, tokenOwner, http.MethodGet, path+"/completeness", "", "")
 			assertStatus(t, check, 200)

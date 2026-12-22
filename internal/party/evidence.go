@@ -19,6 +19,7 @@ import (
 )
 
 const cleanScan = "clean"
+const attachmentContentPointer = "/content"
 
 // Attachment describes one attachment without disclosing its contents.
 type Attachment struct {
@@ -79,11 +80,11 @@ func (u uploadRequest) validate(d Draft, p *countrypack.Pack, now time.Time) (At
 	case !slices.Contains(p.Evidence.Types, u.MediaType):
 		issues.add("/media_type", "unsupported", "file type is not permitted")
 	case len(u.Content) == 0:
-		issues.add("/content", "empty", "file is empty")
+		issues.add(attachmentContentPointer, "empty", "file is empty")
 	case len(u.Content) > p.Evidence.MaxMB<<20:
-		issues.add("/content", "too_large", fmt.Sprintf("file exceeds the %d MB limit", p.Evidence.MaxMB))
+		issues.add(attachmentContentPointer, "too_large", fmt.Sprintf("file exceeds the %d MB limit", p.Evidence.MaxMB))
 	case !u.matchesSignature():
-		issues.add("/content", "signature", "file signature does not match its declared type")
+		issues.add(attachmentContentPointer, "signature", "file signature does not match its declared type")
 	case !e.current(p.Evidence, now):
 		issues.add("/issued_on", "invalid_date", "provide current evidence with valid dates")
 	default:

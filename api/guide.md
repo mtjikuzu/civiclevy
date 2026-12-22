@@ -17,7 +17,7 @@ behind one authentication middleware, one request-id middleware and one panic
 recoverer. The public `/healthz` and `/readyz` probes are operational endpoints,
 not business operations, and are deliberately excluded from the API reference.
 
-Evidence uploads require local ClamAV with `clamscan` on the service PATH and
+Evidence uploads require local ClamAV with `/usr/bin/clamscan` and
 current signatures. The service sends file bytes on standard input. If the
 scanner or evidence store is unavailable, the upload returns 503.
 

@@ -12,7 +12,7 @@ import (
 func ScanEvidence(ctx context.Context, data []byte) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "clamscan", "--no-summary", "--alert-exceeds-max=yes", "-")
+	cmd := exec.CommandContext(ctx, "/usr/bin/clamscan", "--no-summary", "--alert-exceeds-max=yes", "-")
 	cmd.Stdin = bytes.NewReader(data)
 	return scanResult(cmd.Run())
 }
