@@ -67,9 +67,16 @@ func projectDetailsAt(ctx context.Context, db store.DBTX, reg *TypeRegistration,
  )
  SELECT version,details,COALESCE(to_char(effective_start,'YYYY-MM-DD'),$3),
  COALESCE(to_char(known_end,'YYYY-MM-DD'),''),COALESCE(provisional,$4),COALESCE(dormant,$5),COALESCE(exempt,$6)
- FROM known WHERE effective_start IS NULL OR effective_start<=$2 ORDER BY version DESC LIMIT 1`,
+ FROM known WHERE (effective_start IS NULL OR effective_start<=$2)
+ -- Never substitute an older declaration for a known but unavailable approval.
+ AND ($7::timestamptz IS NULL OR version=COALESCE((
+ SELECT (metadata->>'details_version')::int FROM history_record
+ WHERE target=$1 AND action='details_approved' AND recorded_at <= $7
+ AND (metadata->>'effective_start')::date <= $2 ORDER BY id DESC LIMIT 1),1))
+ ORDER BY version DESC LIMIT 1`,
 		reg.Reference, day, reg.EffectiveStart, reg.Provisional, reg.Dormant, reg.Exempt, cutoff).Scan(&reg.DetailsVersion, &reg.Details, &reg.DetailsStart, &reg.DetailsEnd, &reg.Provisional, &reg.Dormant, &reg.Exempt)
 	if errors.Is(err, pgx.ErrNoRows) {
+		reg.Details, reg.DetailsVersion = nil, 0
 		return nil
 	}
 	return err
