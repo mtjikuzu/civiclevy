@@ -2,9 +2,14 @@ package credential
 
 import (
 	"bytes"
+	"context"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 )
 
@@ -84,5 +89,63 @@ func TestE15aPDFGroupsOnlyThePrintedTIN(t *testing.T) {
 	_, pdf, err := signer.RegistrationPDF(t.Context(), st, taxpayer, testNow)
 	if err != nil || !bytes.Contains(pdf, []byte("0000-0001-2")) || req.Signed.Document.CredentialSubject.TIN != "000000012" {
 		t.Fatalf("grouped certificate: %v", err)
+	}
+}
+
+func TestClosurePDFSurvivesLaterTaxpayerRevocation(t *testing.T) {
+	t.Parallel()
+	st := storetest.New(t)
+	const taxpayer = "closed-owner"
+	seedTaxpayer(t, st, taxpayer)
+	signer, pack := e9aSigner(t)
+	cases := []struct{ kind, title, prefix string }{
+		{KindNotice, "Deregistration notice", pack.Credential.NoticeSerialPrefix},
+		{KindDeregistration, "Deregistration certificate", pack.Credential.DeregistrationSerialPrefix},
+	}
+	for _, tc := range cases {
+		input := IssueInput{Kind: tc.kind, IssuanceKey: tc.kind + ":vat", Taxpayer: taxpayer, TIN: "synthetic", TaxType: "vat", RegistrationReference: "vat-close", EffectiveDate: "2026-06-18", IssuedAt: testNow}
+		signed, err := signer.Sign(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = IssueSigned(t.Context(), st, SignedIssueRequest{Kind: input.Kind, IssuanceKey: input.IssuanceKey, Taxpayer: taxpayer, TaxType: input.TaxType, RegistrationReference: input.RegistrationReference, EffectiveDate: input.EffectiveDate, IssuedAt: testNow, KeyID: signer.KeyID(), Signed: signed}, testNow)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := InvalidateForTaxTypeTx(ctx, tx, taxpayer, "vat", "2026-06-18", testNow); err != nil {
+			return err
+		}
+		_, err := InvalidateForTaxpayerTx(ctx, tx, taxpayer, "2026-06-19", testNow.Add(24*time.Hour))
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range cases {
+		serial, pdf, err := signer.ClosurePDF(t.Context(), st, taxpayer, "vat-close", tc.kind, testNow.Add(24*time.Hour))
+		if err != nil || !strings.HasPrefix(serial, tc.prefix+"-") {
+			t.Fatalf("closure serial %q: %v", serial, err)
+		}
+		for _, field := range []string{tc.title, "Tax type vat", "18 June 2026", signer.verificationBase + serial} {
+			if !bytes.Contains(pdf, []byte(field)) {
+				t.Fatalf("missing %q", field)
+			}
+		}
+	}
+	assertClosureRefusals(t, st, signer, taxpayer)
+}
+
+func assertClosureRefusals(t *testing.T, st *store.Store, signer *Signer, taxpayer string) {
+	t.Helper()
+	signer.issuer = "other-issuer"
+	for _, kind := range []string{KindRegistration, KindNotice, KindDeregistration} {
+		if _, pdf, err := signer.ClosurePDF(t.Context(), st, taxpayer, "vat-close", kind, testNow); err == nil || pdf != nil {
+			t.Fatalf("rendered untrusted %s", kind)
+		}
+	}
+	if _, pdf, err := signer.ClosurePDF(t.Context(), st, taxpayer, "unknown", KindNotice, testNow); err == nil || pdf != nil {
+		t.Fatal("rendered absent notice")
 	}
 }
