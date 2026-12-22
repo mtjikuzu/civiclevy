@@ -80,7 +80,7 @@ func TestE13yAnnualReviewRollsBackWithHistory(t *testing.T) {
 	if _, err := s.svc.RunScheduledDaily(t.Context(), "annual-rollback"); err == nil {
 		t.Fatal("expected history failure")
 	}
-	if got := scalarInt(t, s.store, `SELECT count(*) FROM annual_segmentation`); got != 0 {
+	if scalarInt(t, s.store, `SELECT count(*) FROM annual_segmentation`) != 0 {
 		t.Fatal("review survived history failure")
 	}
 	e5aExec(t, s, `DROP TRIGGER block_annual_history ON history_record`)
