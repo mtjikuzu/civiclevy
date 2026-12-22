@@ -9,7 +9,7 @@ info:
     Readable guide: [guide.md](./guide.md) (embedded beside this document as `guide.md`).
 
     ## Authentication and access
-    Every documented operation is mounted behind the same authentication
+    Except for public validity, operations use the same authentication
     middleware. The middleware resolves the principal from the
     `X-Synthetic-Principal` header. Synthetic principals are enabled only when
     `CIVICLEVY_SYNTHETIC_PRINCIPALS=enabled`; otherwise every business route
@@ -119,6 +119,54 @@ tags:
 security:
   - SyntheticPrincipal: []
 paths:
+  /api/v1/public/validity:
+    get:
+      operationId: getPublicValidity
+      tags: [Taxpayer]
+      summary: Check one TIN or VAT number
+      description: Anonymous, rate-limited check. Individual TINs return only valid and status. Business TINs and VAT accounts include the registered business or trade name when available, start date and any cessation date. Unknown numbers and unpublished states return inactive.
+      security: []
+      x-access-policy:
+        roles: []
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: false
+        description: Public validity lookup under the current disclosure grant.
+      parameters:
+        - name: number
+          in: query
+          required: true
+          schema: { type: string }
+          description: A single TIN or VAT FIN.
+      responses:
+        '200':
+          description: Current validity under the public disclosure grant.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [valid, status]
+                properties:
+                  valid: { type: boolean }
+                  status: { type: string, enum: [active, suspended, deregistered, inactive] }
+                  name: { type: string }
+                  effective_date: { type: string, format: date }
+                  cessation_date: { type: string, format: date }
+              example: { valid: false, status: deregistered }
+        '422': { $ref: '#/components/responses/Validation' }
+        '429':
+          description: Client or overall limit reached.
+          headers:
+            Retry-After:
+              description: Seconds until another lookup may be attempted.
+              schema: { type: integer }
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/print-queue:
     get:
       operationId: listPrintQueue

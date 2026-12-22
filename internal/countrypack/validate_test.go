@@ -338,3 +338,18 @@ func TestValidationRules(t *testing.T) {
 		})
 	}
 }
+
+func TestValidityRequiresPublicDisclosureFields(t *testing.T) {
+	t.Parallel()
+	_, err := loadMutated(t, func(m map[string]any) {
+		for _, raw := range arr(m, "grants") {
+			g, _ := raw.(map[string]any)
+			if g["recipient"] == "public" {
+				g["fields"] = []string{"active_indication"}
+			}
+		}
+	})
+	if err == nil {
+		t.Fatal("incomplete public grant accepted")
+	}
+}
