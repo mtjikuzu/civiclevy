@@ -10,7 +10,7 @@ import (
 const amendmentDrafts = "/api/v1/parties/drafts"
 const registrationBase = "/api/v1/registrations/"
 
-func amendmentRequest(t *testing.T, a *app, token, method, path string, data any, status int, result any) {
+func (a *app) amendmentRequest(t *testing.T, token, method, path string, data any, status int, result any) {
 	t.Helper()
 	var body string
 	if data != nil {
@@ -34,12 +34,12 @@ func amendmentRequest(t *testing.T, a *app, token, method, path string, data any
 func approvedCompany(t *testing.T, a *app, p map[string]any) string {
 	t.Helper()
 	var draft draftResponse
-	amendmentRequest(t, a, testTokenApplicant1, "POST", amendmentDrafts, map[string]any{"kind": "organisation", "purpose": "full", "profile": p}, 201, &draft)
+	a.amendmentRequest(t, testTokenApplicant1, "POST", amendmentDrafts, map[string]any{"kind": "organisation", "purpose": "full", "profile": p}, 201, &draft)
 	path := registrationBase + draft.Reference
 	revision := map[string]int{"revision": 1}
-	amendmentRequest(t, a, testTokenApplicant1, "POST", path+"/submit", revision, 200, nil)
+	a.amendmentRequest(t, testTokenApplicant1, "POST", path+"/submit", revision, 200, nil)
 	var approved applicationResponse
-	amendmentRequest(t, a, testTokenCheckerA, "POST", path+"/approve", revision, 200, &approved)
+	a.amendmentRequest(t, testTokenCheckerA, "POST", path+"/approve", revision, 200, &approved)
 	return approved.Party
 }
 
@@ -63,11 +63,11 @@ func TestE14rSupervisorSeesThreeOfSixtyFieldsWithAttachments(t *testing.T) {
 	p["addresses"].([]any)[0].(map[string]any)["first_line"] = "2 Main St"
 	p["financial_year_end"] = "12-31"
 	var draft draftResponse
-	amendmentRequest(t, a, testTokenApplicant1, "POST", amendmentDrafts, map[string]any{"kind": "organisation", "purpose": "profile_amendment", "profile": p}, 201, &draft)
-	amendmentRequest(t, a, testTokenApplicant1, "POST", amendmentDrafts+"/"+draft.Reference+"/evidence", map[string]any{
+	a.amendmentRequest(t, testTokenApplicant1, "POST", amendmentDrafts, map[string]any{"kind": "organisation", "purpose": "profile_amendment", "profile": p}, 201, &draft)
+	a.amendmentRequest(t, testTokenApplicant1, "POST", amendmentDrafts+"/"+draft.Reference+"/evidence", map[string]any{
 		"revision": 1, "reference": "COMPANY12345", "media_type": "application/pdf", "content": []byte("%PDF-1.7\nscan\n%%EOF")}, 201, nil)
 	path := registrationBase + draft.Reference
-	amendmentRequest(t, a, testTokenApplicant1, "POST", path+"/submit", map[string]any{"revision": 1, "step_up_proof": "step-up-proof-123", "evidence_references": []string{"COMPANY12345"}}, 200, nil)
+	a.amendmentRequest(t, testTokenApplicant1, "POST", path+"/submit", map[string]any{"revision": 1, "step_up_proof": "step-up-proof-123", "evidence_references": []string{"COMPANY12345"}}, 200, nil)
 	var review struct {
 		Changes []struct {
 			Path          string `json:"field_path"`
@@ -78,7 +78,7 @@ func TestE14rSupervisorSeesThreeOfSixtyFieldsWithAttachments(t *testing.T) {
 			}
 		}
 	}
-	amendmentRequest(t, a, testTokenCheckerA, http.MethodGet, path+"/changes", nil, 200, &review)
+	a.amendmentRequest(t, testTokenCheckerA, http.MethodGet, path+"/changes", nil, 200, &review)
 	want := [][3]string{{"/profile/addresses/0/first_line", "1 Main St", "2 Main St"}, {"/profile/contact/email", "o***@example.test", "a***@example.test"}, {"/profile/financial_year_end", "02-28", "12-31"}}
 	if len(review.Changes) != len(want) {
 		t.Fatalf("changes = %+v", review)
@@ -107,8 +107,13 @@ check(JSON.stringify(rows)===JSON.stringify(expected),"protected rows "+JSON.str
 check(await page.eval(()=>document.querySelector("caption") && document.querySelectorAll("thead th[scope=col]").length===4 &&
  [...document.querySelectorAll("tbody tr")].every(row=>row.querySelector("button")?.textContent.includes("COMPANY12345")) &&
  document.documentElement.scrollWidth<=innerWidth),"accessible attachments")
+await page.wait("#scrollControls:not([hidden])")
 await page.press("Tab")
-check(await page.eval(()=>document.activeElement.classList.contains("table-scroll")),"keyboard table scrolling")
+check(await active()==="scrollLeft","scroll left control")
+await page.press("Tab")
+check(await active()==="scrollRight","scroll right control")
+await page.press("Enter")
+check(await page.eval(()=>document.getElementById("reviewTable").scrollLeft>0),"keyboard table scrolling")
 await page.press("Tab")
 await page.press("Enter")
 await page.wait("#downloaded:not(:empty)")
@@ -123,10 +128,10 @@ func TestE14rWalkInBankReadOnlyAndForgedEditRefused(t *testing.T) {
 	party := approvedCompany(t, a, p)
 	p["contact"].(map[string]any)["email"] = "amended@example.test"
 	var draft draftResponse
-	amendmentRequest(t, a, testTokenMakerA, "POST", amendmentDrafts, map[string]any{"kind": "organisation", "purpose": "profile_amendment", "subject_party": party, "profile": p}, 201, &draft)
+	a.amendmentRequest(t, testTokenMakerA, "POST", amendmentDrafts, map[string]any{"kind": "organisation", "purpose": "profile_amendment", "subject_party": party, "profile": p}, 201, &draft)
 	p["bank_reference"] = "BANK00000004"
-	amendmentRequest(t, a, testTokenMakerA, "PUT", amendmentDrafts+"/"+draft.Reference, map[string]any{"revision": 1, "profile": p}, 403, nil)
-	amendmentRequest(t, a, testTokenMakerA, "PUT", amendmentDrafts+"/"+draft.Reference, map[string]any{"revision": 1, "assisted_edit": map[string]string{"bank_reference": "BANK00000004"}}, 403, nil)
+	a.amendmentRequest(t, testTokenMakerA, "PUT", amendmentDrafts+"/"+draft.Reference, map[string]any{"revision": 1, "profile": p}, 403, nil)
+	a.amendmentRequest(t, testTokenMakerA, "PUT", amendmentDrafts+"/"+draft.Reference, map[string]any{"revision": 1, "assisted_edit": map[string]string{"bank_reference": "BANK00000004"}}, 403, nil)
 	runBrowserJourney(t, db, fmt.Sprintf("const url=%q, token=%q, reference=%q;\n", a.baseURL+"/register", testTokenMakerA, draft.Reference)+resumeDraft+`
 check(await page.eval(()=>document.getElementById("bank_reference").readOnly && !document.getElementById("contact/email").readOnly),"bank permission")
 await page.eval(()=>{document.getElementById("contact/email").value="updated@example.test"; document.getElementById("save").click()})

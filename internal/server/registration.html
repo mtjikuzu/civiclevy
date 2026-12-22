@@ -69,9 +69,13 @@ td:nth-child(3) mark { background:#cff5ea; color:#06483c }
 <button id="manage" type="submit">Manage my mandates</button>
 </fieldset>
 </form>
-<section id="comparison" hidden>
+<section id="comparison" aria-labelledby="reviewTitle" hidden>
 <h2 id="reviewTitle" tabindex="-1">Amendment review</h2>
-<div class="table-scroll" tabindex="0" role="region" aria-labelledby="reviewTitle">
+<div id="scrollControls" hidden>
+<button id="scrollLeft" type="button" aria-controls="reviewTable">Scroll left</button>
+<button id="scrollRight" type="button" aria-controls="reviewTable">Scroll right</button>
+</div>
+<div class="table-scroll" id="reviewTable">
 <table>
 <caption id="pair"></caption>
 <thead><tr><th scope="col">Field path</th><th scope="col">Before</th><th scope="col">After</th><th scope="col">Evidence</th></tr></thead>
@@ -500,6 +504,12 @@ function showComparison(review) {
     get("reviewTitle").focus();
 }
 
+const reviewTable = get("reviewTable");
+new ResizeObserver(() => {
+    get("scrollControls").hidden = reviewTable.scrollWidth <= reviewTable.clientWidth;
+}).observe(reviewTable);
+get("scrollLeft").onclick = () => reviewTable.scrollBy(-reviewTable.clientWidth * 0.8,0);
+get("scrollRight").onclick = () => reviewTable.scrollBy(reviewTable.clientWidth * 0.8,0);
 get("closeReview").onclick = () => location.reload();
 
 function assisted() {
