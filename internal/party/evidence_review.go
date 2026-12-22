@@ -178,7 +178,7 @@ func (e *Attachment) transition(d Draft, q evidenceRequest, now time.Time) error
 		return domain.ErrConflict
 	}
 	switch d.State {
-	case string(StateDraft), "submitted", "held", "completed", string(StateProgramme):
+	case string(StateDraft), "submitted", "held", stateCompleted, string(StateProgramme):
 	default:
 		return domain.ErrConflict
 	}

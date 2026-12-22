@@ -22,6 +22,8 @@ type State string
 // revised but are not submitted or decided.
 const StateDraft State = "draft"
 
+const stateCompleted = "completed"
+
 // PurposeProgramme is an evidence draft for a taxpayer programme.
 const PurposeProgramme = "programme"
 

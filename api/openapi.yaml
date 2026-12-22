@@ -755,7 +755,7 @@ paths:
       operationId: post_api_v1_parties_drafts_id_evidence
       tags: [Party drafts]
       summary: Attach a scanned or digital file to a draft revision
-      description: Upload after saving the profile. Each revision requires its own attachments. Only clean files return a SHA-256 digest. Retry a missing slot with a clean file and a new idempotency key.
+      description: Upload after saving the profile. For later tax requests, attach configured tax application documents to the completed original application revision. Each revision requires its own attachments. Only clean files return a SHA-256 digest. Retry a missing slot with a clean file and a new idempotency key.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -8575,7 +8575,7 @@ components:
         details: { $ref: '#/components/schemas/RegistrationDetails' }
     TaxDecision:
       type: object
-      required: [type, outcome, rule_id, pack_version, reasons, provisional]
+      required: [type, outcome, rule_id, pack_version, reasons, provisional, required_evidence]
       properties:
         type: { type: string, maxLength: 40, description: Country pack tax type code }
         branch_reference: { type: string, maxLength: 64, description: Open establishment under the master TIN for pack-enabled payroll or VAT accounts. Omit for a taxpayer-wide account. }
@@ -8585,6 +8585,10 @@ components:
         reasons: { type: array, items: { type: string } }
         provisional: { type: boolean }
         companions: { type: array, items: { type: string }, description: Advisory companion types only. }
+        required_evidence:
+          type: array
+          description: Provide one document from each group of alternative evidence references. Each must be current and verified before approval.
+          items: { type: array, items: { type: string } }
         voluntary_required: { type: boolean }
         requested_start: { type: string }
     FieldIssue:
@@ -9250,6 +9254,7 @@ components:
               partyKind: { type: string }
               legalForm: { type: string }
               taxType: { type: string }
+              outcome: { type: string, enum: [refused, voluntary_only, directly_eligible] }
               kinds:
                 type: array
                 description: Any one listed reference with a current clean attachment on this revision satisfies the item.

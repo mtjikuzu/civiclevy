@@ -771,7 +771,7 @@ func (s *Service) hydrateBindings(ctx context.Context, actor auth.Principal, app
 	now := s.clock.Now().UTC()
 	today := now.Format(isoDateLayout)
 	if len(app.Selections) > 0 {
-		app.Eligibility = party.EvaluateTaxChoices(app.Profile, app.Selections, s.pack, today, true, s.evalOptions()...)
+		app.Eligibility = party.EvaluateTaxChoices(app.Profile, app.Selections, s.pack, today, true, append(s.evalOptions(), countrypack.WithEvidenceChannel(app.Source))...)
 	} else {
 		app.Eligibility = []countrypack.TaxDecision{}
 	}
@@ -986,7 +986,7 @@ func (s *Service) validateOnboardingSelections(app Application, today string) ([
 	if app.Compulsory != nil {
 		return party.ValidateCompulsoryTaxChoices(app.Profile, app.Selections, s.pack, app.Compulsory.StatutoryStart, today, s.evalOptions()...)
 	}
-	return party.ValidateTaxChoices(app.Profile, app.Selections, s.pack, today, true, s.evalOptions()...)
+	return party.ValidateTaxChoices(app.Profile, app.Selections, s.pack, today, true, append(s.evalOptions(), countrypack.WithEvidenceChannel(app.Source))...)
 }
 
 func (s *Service) reserveAndScreen(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, app Application, subject duplicate.Subject) (string, []string, error) {
@@ -2470,6 +2470,9 @@ func (s *Service) carryOnboardingTypeRequests(ctx context.Context, tx pgx.Tx, in
 	if err != nil {
 		return err
 	}
+	if !runApproval {
+		return freezeOnboardingTypeEvidence(ctx, tx, app, regs)
+	}
 	if app.Purpose == party.PurposeDigitalVAT && regs[0].State != TypeRegistrationStateActive && regs[0].EffectiveStart <= now.Format(isoDateLayout) {
 		return ErrStateConflict
 	}
@@ -3194,46 +3197,47 @@ func typeRequestChannel(actor auth.Principal, partyInfo partyRecord) string {
 }
 
 func (s *Service) validateLaterTypeRequest(ctx context.Context, tx pgx.Tx, partyInfo partyRecord,
-	taxpayer TaxpayerSummary, req RequestTaxTypesRequest, compulsory *CompulsoryRegistration, today string) ([]countrypack.TaxChoice, error) {
+	taxpayer TaxpayerSummary, req RequestTaxTypesRequest, compulsory *CompulsoryRegistration, today string) ([]countrypack.TaxChoice, []countrypack.TaxDecision, error) {
 	if req.Selections == nil || len(*req.Selections) == 0 {
-		return nil, refuse(partyInfo.Reference, partyInfo.Office, validationError(issueList{{
+		return nil, nil, refuse(partyInfo.Reference, partyInfo.Office, validationError(issueList{{
 			Pointer: selectionPointer, Reason: reasonMissing, Detail: "at least one tax type selection is required",
 		}}))
 	}
 	profile, found, err := loadPartyProfile(ctx, tx, partyInfo.Reference, partyInfo.Revision)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if !found {
-		return nil, fmt.Errorf("party profile missing for %s", partyInfo.Reference)
+		return nil, nil, fmt.Errorf("party profile missing for %s", partyInfo.Reference)
 	}
 	available, err := availableTaxTypes(ctx, tx, taxpayer.Reference, "")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	opts := append(s.evalOptions(), countrypack.WithAvailableTypes(available))
 	if req.BackdateEvidence != "" {
 		opts = append(opts, countrypack.WithBackdateAuthority())
 	}
+	var decisions []countrypack.TaxDecision
 	var normalized []countrypack.TaxChoice
 	var selectionIssues []party.FieldIssue
 	if compulsory != nil {
 		normalized, _, selectionIssues = party.ValidateCompulsoryTaxChoices(profile, *req.Selections, s.pack, compulsory.StatutoryStart, today, opts...)
 	} else {
-		normalized, _, selectionIssues = party.ValidateTaxChoices(profile, *req.Selections, s.pack, today, false, opts...)
+		normalized, decisions, selectionIssues = party.ValidateTaxChoices(profile, *req.Selections, s.pack, today, false, opts...)
 	}
 	if len(selectionIssues) > 0 {
-		return nil, refuse(partyInfo.Reference, partyInfo.Office, validationError(issueList(selectionIssues)))
+		return nil, nil, refuse(partyInfo.Reference, partyInfo.Office, validationError(issueList(selectionIssues)))
 	}
 	reserved, err := reservedTypesForTaxpayer(ctx, tx, taxpayer.Reference, normalized)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if reserved {
-		return nil, refuse(partyInfo.Reference, partyInfo.Office,
+		return nil, nil, refuse(partyInfo.Reference, partyInfo.Office,
 			domain.NewError(domain.CodeConflict, "tax type is already reserved for this taxpayer"))
 	}
-	return normalized, nil
+	return normalized, decisions, nil
 }
 
 type taxTypesRequestInput struct {
@@ -3288,11 +3292,11 @@ func (s *Service) requestAuthorizedTypes(ctx context.Context, tx pgx.Tx, in taxT
 	if err != nil {
 		return TypeRegistrationBatch{}, refuse(partyInfo.Reference, partyInfo.Office, err)
 	}
-	normalized, err := s.validateLaterTypeRequest(ctx, tx, partyInfo, taxpayer, req, compulsory, today)
+	normalized, decisions, err := s.validateLaterTypeRequest(ctx, tx, partyInfo, taxpayer, req, compulsory, today)
 	if err != nil {
 		return TypeRegistrationBatch{}, err
 	}
-	cat, err := s.laterTypeRequirements(ctx, tx, partyInfo, channel, normalized)
+	cat, err := s.laterTypeRequirements(ctx, tx, partyInfo, channel, normalized, decisions)
 	if err != nil {
 		return TypeRegistrationBatch{}, refuse(partyInfo.Reference, partyInfo.Office, err)
 	}
@@ -3502,7 +3506,7 @@ func (s *Service) evaluateOnboardingChoices(app Application, req EvaluateSelecti
 		return nil, validationError(issueList(issues))
 	}
 	preview := req.Selections == nil && len(app.Selections) == 0
-	opts := append(s.evalOptions(), countrypack.WithCataloguePreview(preview))
+	opts := append(s.evalOptions(), countrypack.WithCataloguePreview(preview), countrypack.WithEvidenceChannel(app.Source))
 	return party.EvaluateTaxChoices(app.Profile, normalized, s.pack, today, true, opts...), nil
 }
 
@@ -3579,7 +3583,11 @@ func (s *Service) evaluateTaxChoicesTx(ctx context.Context, tx pgx.Tx, actor aut
 		return TaxChoiceEvaluation{}, nil, err
 	}
 	opts := append(s.evalOptions(), countrypack.WithAvailableTypes(available))
-	opts = append(opts, countrypack.WithCataloguePreview(req.Selections == nil))
+	channel := typeRequestChannel(actor, partyInfo)
+	if channel == channelStaff {
+		channel = sourceAssisted
+	}
+	opts = append(opts, countrypack.WithCataloguePreview(req.Selections == nil), countrypack.WithEvidenceChannel(channel))
 	decisions := party.EvaluateTaxChoices(profile, normalized, s.pack, today, false, opts...)
 	readiness, err := s.customsReadiness(ctx, tx, taxpayer.Reference, today)
 	if err != nil {

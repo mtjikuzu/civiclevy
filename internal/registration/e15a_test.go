@@ -48,7 +48,9 @@ func TestE15aRevokedPassportCannotBeReissued(t *testing.T) {
 func TestE15aVATActivationRetryIssuesOneReference(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
-	tin := e12eApprove(t, s, tokenOwner, e12eProfile("000000002", "Ada", "Lovelace")).Taxpayer.TIN
+	app := e12eApprove(t, s, tokenOwner, e12eProfile("000000002", "Ada", "Lovelace"))
+	verifiedProof(t, s, app.Reference, turnoverProof)
+	tin := app.Taxpayer.TIN
 	vat := activateTypes(t, s, tin, fixedInstant.Format(isoDateLayout), "vat")["vat"]
 	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, typeActionPath(tin, vat.Reference, "activate"), "", ""), http.StatusOK)
 	rec := s.request(t, tokenCheckerA, http.MethodGet, secondaryPath(tin), "", "")

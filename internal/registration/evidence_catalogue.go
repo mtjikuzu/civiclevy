@@ -32,6 +32,7 @@ type evidenceContext struct {
 	registration, removed, added bool
 	fields                       []fieldDifference
 	choices                      []countrypack.TaxChoice
+	decisions                    []countrypack.TaxDecision
 	openTypes                    []string
 }
 
@@ -55,8 +56,11 @@ func applicationEvidenceContext(app Application) (evidenceContext, error) {
 }
 
 func (c evidenceContext) matches(r countrypack.EvidenceRule) bool {
-	if r.Channel != c.channel || r.PartyKind != "" && r.PartyKind != c.kind || r.LegalForm != "" && r.LegalForm != c.form {
+	if !r.MatchesApplicant(c.kind, c.form, c.channel) {
 		return false
+	}
+	if r.Outcome != "" {
+		return slices.ContainsFunc(c.decisions, r.MatchesTaxDecision)
 	}
 	if r.TaxType != "" && !c.matchesTaxType(r) {
 		return false
@@ -65,7 +69,7 @@ func (c evidenceContext) matches(r countrypack.EvidenceRule) bool {
 }
 
 func (c evidenceContext) matchesTaxType(r countrypack.EvidenceRule) bool {
-	if r.Action != "type_application" && !c.registration {
+	if r.Action != countrypack.TypeApplicationAction && !c.registration {
 		return slices.Contains(c.openTypes, r.TaxType)
 	}
 	return slices.ContainsFunc(c.choices, func(t countrypack.TaxChoice) bool { return t.Type == r.TaxType })
@@ -81,7 +85,7 @@ func (c evidenceContext) matchesAction(r countrypack.EvidenceRule) bool {
 		})
 	case "bank_change":
 		return r.Account == "removed_account" && c.removed || r.Account == "new_account" && c.added
-	case "type_application":
+	case countrypack.TypeApplicationAction:
 		return len(c.choices) > 0
 	case "closure":
 		return c.ground == r.Ground
@@ -127,6 +131,9 @@ func (s *Service) applicationRequirements(ctx context.Context, tx pgx.Tx, app Ap
 	c, err := applicationEvidenceContext(app)
 	if err != nil {
 		return countrypack.EvidenceCatalogue{}, err
+	}
+	if c.registration && app.Compulsory == nil && len(c.choices) > 0 {
+		c.decisions = party.EvaluateTaxChoices(app.Profile, c.choices, s.pack, s.clock.Now().UTC().Format(isoDateLayout), true, s.evalOptions()...)
 	}
 	if !c.registration {
 		c.openTypes, err = loadOpenTaxTypesForParty(ctx, tx, app.Party)
@@ -191,11 +198,11 @@ func (s *Service) partyRequirements(ctx context.Context, tx pgx.Tx, info partyRe
 	return s.evidenceRequirements(c)
 }
 
-func (s *Service) laterTypeRequirements(ctx context.Context, tx pgx.Tx, info partyRecord, channel string, choices []countrypack.TaxChoice) (countrypack.EvidenceCatalogue, error) {
+func (s *Service) laterTypeRequirements(ctx context.Context, tx pgx.Tx, info partyRecord, channel string, choices []countrypack.TaxChoice, decisions []countrypack.TaxDecision) (countrypack.EvidenceCatalogue, error) {
 	if channel == channelStaff {
 		channel = sourceAssisted
 	}
-	cat, err := s.partyRequirements(ctx, tx, info, evidenceContext{channel: channel, choices: choices})
+	cat, err := s.partyRequirements(ctx, tx, info, evidenceContext{channel: channel, choices: choices, decisions: decisions})
 	if err != nil || len(cat.Entries) == 0 {
 		return cat, err
 	}

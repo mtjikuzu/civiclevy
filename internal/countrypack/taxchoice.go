@@ -100,16 +100,17 @@ type TaxChoiceFacts struct {
 // outcome, rule id, pack edition and safe reasons, and is never stored by
 // R7a.
 type TaxDecision struct {
-	BranchReference   string   `json:"branch_reference,omitempty"`
-	Provisional       bool     `json:"provisional"`
-	Companions        []string `json:"companions,omitempty"`
-	Type              string   `json:"type"`
-	Outcome           string   `json:"outcome"`
-	RuleID            string   `json:"rule_id"`
-	PackVersion       string   `json:"pack_version"`
-	Reasons           []string `json:"reasons"`
-	VoluntaryRequired bool     `json:"voluntary_required,omitempty"`
-	RequestedStart    string   `json:"requested_start,omitempty"`
+	RequiredEvidence  [][]string `json:"required_evidence"`
+	BranchReference   string     `json:"branch_reference,omitempty"`
+	Provisional       bool       `json:"provisional"`
+	Companions        []string   `json:"companions,omitempty"`
+	Type              string     `json:"type"`
+	Outcome           string     `json:"outcome"`
+	RuleID            string     `json:"rule_id"`
+	PackVersion       string     `json:"pack_version"`
+	Reasons           []string   `json:"reasons"`
+	VoluntaryRequired bool       `json:"voluntary_required,omitempty"`
+	RequestedStart    string     `json:"requested_start,omitempty"`
 }
 
 // FrequencyMonthly is the fallback filing frequency when the pack does not
@@ -158,7 +159,7 @@ func (p *Pack) EvaluateTaxChoice(choice TaxChoice, facts TaxChoiceFacts, opts ..
 func (p *Pack) evaluateChoice(choice TaxChoice, facts TaxChoiceFacts, batch []TaxChoice, cfg evalConfig) TaxDecision {
 	tax, ok := p.TaxDefinition(choice.Type)
 	start := choice.StartDay(tax, facts.Initial, facts.Today)
-	decision := TaxDecision{Type: choice.Type, BranchReference: choice.BranchReference, RuleID: TaxRuleCatalogue, PackVersion: p.Edition, RequestedStart: start}
+	decision := TaxDecision{RequiredEvidence: [][]string{}, Type: choice.Type, BranchReference: choice.BranchReference, RuleID: TaxRuleCatalogue, PackVersion: p.Edition, RequestedStart: start}
 	if !ok {
 		decision.Outcome = TaxOutcomeRefused
 		decision.Reasons = []string{ReasonTypeNotEnabled}
@@ -175,6 +176,7 @@ func (p *Pack) evaluateChoice(choice TaxChoice, facts TaxChoiceFacts, batch []Ta
 		}
 	}
 	decision.VoluntaryRequired = decision.Outcome == TaxOutcomeVoluntaryOnly
+	p.addTaxEvidence(&decision, facts, cfg.evidenceChannel)
 	return decision
 }
 
@@ -424,4 +426,20 @@ func (p *Pack) taxStartReasons(tax TaxType, start string, facts TaxChoiceFacts, 
 
 func (p *Pack) dateWithinValidity(date string) bool {
 	return date >= p.ValidFrom && date <= p.ValidUntil
+}
+
+func (p *Pack) addTaxEvidence(d *TaxDecision, facts TaxChoiceFacts, channel string) {
+	cat, err := p.CurrentEvidenceCatalogue()
+	if err != nil {
+		return
+	}
+	kind := PartyKindOrganisation
+	if facts.Individual {
+		kind = PartyKindIndividual
+	}
+	for _, rule := range cat.Entries {
+		if rule.Action == TypeApplicationAction && *rule.Mandatory && rule.MatchesTaxDecision(*d) && rule.MatchesApplicant(kind, facts.LegalForm, channel) {
+			d.RequiredEvidence = append(d.RequiredEvidence, rule.Kinds)
+		}
+	}
 }

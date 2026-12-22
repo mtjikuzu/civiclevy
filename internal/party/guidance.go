@@ -31,7 +31,7 @@ func OwnerGuidance(state, owner, reader string) *Guidance {
 		step = "Review the rejection reason before starting a revision."
 	case "approved":
 		step = "Wait for registration to finish."
-	case "completed":
+	case stateCompleted:
 		step = "Review your registration details and keep your reference."
 	case "cancelled":
 		step = "Start a new application if you still need to register."

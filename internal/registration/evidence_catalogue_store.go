@@ -2,6 +2,8 @@ package registration
 
 import (
 	"context"
+	"errors"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 
@@ -30,4 +32,21 @@ func recordTypeEvidence(ctx context.Context, tx pgx.Tx, regs []TypeRegistration,
 		return recordBackdate(ctx, tx, regs[0], application, revision, backdate)
 	}
 	return nil
+}
+
+// Pending onboarding accounts can be checked long after the application
+// completed. Preserve the submitted type requirements for that second check.
+func freezeOnboardingTypeEvidence(ctx context.Context, tx pgx.Tx, app Application, regs []TypeRegistration) error {
+	cat, err := loadRequirements(ctx, tx, app.Reference, app.Revision)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	cat.Entries = slices.DeleteFunc(cat.Entries, func(rule countrypack.EvidenceRule) bool { return rule.Action != countrypack.TypeApplicationAction })
+	if len(cat.Entries) == 0 {
+		return nil
+	}
+	return recordTypeEvidence(ctx, tx, regs, cat, app.Reference, 0, "")
 }

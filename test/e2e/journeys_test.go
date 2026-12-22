@@ -456,6 +456,9 @@ func (s *suiteSession) journeyR6(ctx context.Context) error {
 }
 
 func (s *suiteSession) journeyR7(ctx context.Context) error {
+	if err := s.verifyTurnover(ctx); err != nil {
+		return err
+	}
 	today := testInstant.Format(time.DateOnly)
 	batch, err := s.requestJourneyTaxTypes(ctx, today)
 	if err != nil {
@@ -971,4 +974,28 @@ func (s *suiteSession) journeyR14(ctx context.Context) error {
 	}
 	return require(status.Status == "suspended" && status.TIN == s.state.orgTIN,
 		"summary status = %+v", status)
+}
+
+func (s *suiteSession) verifyTurnover(ctx context.Context) error {
+	path := "/api/v1/parties/drafts/" + s.state.orgReference + "/evidence"
+	body, err := encodeBody(map[string]any{"revision": 1, "reference": "TURNOVERPROOF", "media_type": "application/pdf", "content": []byte("%PDF-1.7\nscan\n%%EOF")})
+	if err != nil {
+		return err
+	}
+	uploaded, err := s.do(ctx, http.MethodPost, path, testTokenApplicant1, body, "")
+	if err != nil {
+		return err
+	}
+	if err := expectStatus("attach turnover proof", uploaded, http.StatusCreated); err != nil {
+		return err
+	}
+	review, err := encodeBody(map[string]any{"revision": 1, "version": 1, "action": "verify"})
+	if err != nil {
+		return err
+	}
+	verified, err := s.do(ctx, http.MethodPost, path+"/TURNOVERPROOF", testTokenCheckerA, review, "")
+	if err != nil {
+		return err
+	}
+	return expectStatus("verify turnover proof", verified, http.StatusOK)
 }
