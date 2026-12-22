@@ -271,8 +271,12 @@ func assertRequestBodyStatuses(t *testing.T, item specOperation, statuses map[st
 
 func assertUnavailableStatus(t *testing.T, item specOperation, statuses map[string]bool) {
 	t.Helper()
-	want := item.OpID == "post_api_v1_registrations_light" || item.OpID == "post_api_v1_parties_drafts_id_evidence" ||
-		item.OpID == "getPublicValidity" || item.OpID == "reviewEvidence" || item.OpID == "downloadEvidence"
+	want := false
+	switch item.OpID {
+	case "post_api_v1_registrations_light", "post_api_v1_parties_drafts_id_evidence",
+		"getPublicValidity", "reviewEvidence", "downloadEvidence", "get_api_v1_register_statistics":
+		want = true
+	}
 	if statuses["503"] != want {
 		t.Errorf("%s documents 503 = %t, want %t", item.OpID, statuses["503"], want)
 	}

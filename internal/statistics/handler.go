@@ -2,6 +2,7 @@ package statistics
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 
 	"github.com/mtjikuzu/civiclevy/internal/api"
@@ -22,7 +23,11 @@ func NewHandler(s *Service) http.Handler {
 		}
 		report, err := s.Export(r.Context())
 		if err != nil {
-			api.WriteProblem(w, r, api.Problem{Status: http.StatusInternalServerError, Instance: api.RequestID(r.Context())})
+			status := http.StatusInternalServerError
+			if errors.Is(err, ErrUnavailable) {
+				status = http.StatusServiceUnavailable
+			}
+			api.WriteProblem(w, r, api.Problem{Status: status, Instance: api.RequestID(r.Context())})
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")

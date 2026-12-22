@@ -952,12 +952,18 @@ active office before applying the cap. The report omits empty findings.
 
 Any authenticated principal can use `GET /api/v1/register/statistics`. With
 `DATABASE_URL` pointing at a migrated database, run `civiclevy register-statistics`
-for the same JSON on standard output. Both read a single register-wide snapshot.
+for the same JSON on standard output. Both read the latest complete register-wide snapshot.
+The UTC `cutoff` dates every total. The server refreshes on startup and every
+quarter of `scheduling.statisticsMaxAgeMinutes` (15 minutes in the reference
+pack) on a separate pool with two connections. A failed refresh leaves the
+previous version available until its age reaches the configured limit
+(60 minutes). Without a fresh snapshot the API returns 503 and the command
+exits with status 1 and empty standard output. Neither runs a live scan.
 
 Each taxpayer counts once in the totals and in each breakdown by latest size
 segment, primary ISIC activity, residence status, gender and age band.
 `by_gender` uses the pack's gender codes. `by_age_band` groups completed years
-on the UTC export date using the pack's inclusive `ageBandStarts`. For example,
+on the UTC cutoff date using the pack's inclusive `ageBandStarts`. For example,
 `35-44` includes the 35th birthday and `65+` is the final reference band.
 Organisations count as `unknown` in both demographic breakdowns. Invalid,
 future or implausibly old birth dates also count as `unknown` for age.

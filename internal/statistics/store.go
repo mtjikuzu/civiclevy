@@ -47,3 +47,11 @@ SELECT 'duplicate','',resolution,count(*) FROM review_candidate GROUP BY resolut
 UNION ALL
 SELECT 'check','',outcome,count(*) FROM verification_check
 WHERE outcome IN ('passed','failed') GROUP BY outcome`
+
+const snapshotSQL = `SELECT cutoff, totals FROM register_statistics WHERE singleton`
+
+// A slower, earlier window must never overwrite a newer report.
+const publishSQL = `
+ INSERT INTO register_statistics (cutoff, totals) VALUES ($1, $2)
+ ON CONFLICT (singleton) DO UPDATE SET cutoff = excluded.cutoff, totals = excluded.totals
+ WHERE register_statistics.cutoff < excluded.cutoff`

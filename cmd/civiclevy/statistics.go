@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
+	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
@@ -41,4 +43,24 @@ func exportRegister(ctx context.Context, getenv func(string) string, out io.Writ
 		return err
 	}
 	return json.NewEncoder(out).Encode(report)
+}
+
+// Refresh asynchronously so a queued report cannot delay serving requests.
+func refreshStatistics(ctx context.Context, svc *statistics.Service, logger *slog.Logger) {
+	interval := svc.RefreshInterval()
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		attempt, cancel := context.WithTimeout(ctx, interval)
+		err := svc.Refresh(attempt)
+		cancel()
+		if err != nil && ctx.Err() == nil {
+			logger.ErrorContext(ctx, "register statistics refresh failed", slog.Any("error", err))
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
 }

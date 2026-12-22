@@ -20,7 +20,8 @@ func TestOnlyKnownCodesReachBreakdowns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := NewHandler(NewService(st, pack, clock.RealClock{}))
+	svc := NewService(st, pack, clock.RealClock{})
+	h := NewHandler(svc)
 	_, err = st.Exec(t.Context(), `
  INSERT INTO party_application(reference,kind,purpose,state,source,maker,office,pack_version,revision,created_at,updated_at,lineage)
  VALUES ('app','individual','full','draft','assisted','maker','A','v',1,now(),now(),'lineage');
@@ -37,6 +38,9 @@ func TestOnlyKnownCodesReachBreakdowns(t *testing.T) {
  INSERT INTO verification_check(application,revision,provider,cycle,attempt,outcome,attempted_at,updated_at)
  VALUES ('app',1,'provider',1,1,'failed',now(),now());`)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err = svc.Refresh(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	w := httptest.NewRecorder()
@@ -97,7 +101,11 @@ func TestE11fAgeBandsUseCompletedYearsAndPackStarts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := NewService(st, pack, c).Export(t.Context())
+	svc := NewService(st, pack, c)
+	if err = svc.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	r, err := svc.Export(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,5 +114,20 @@ func TestE11fAgeBandsUseCompletedYearsAndPackStarts(t *testing.T) {
 	}
 	if r.Gender["male"]["active"] != 4 || r.Gender["unknown"]["active"] != 1 {
 		t.Errorf("gender: %v", r.Gender)
+	}
+}
+
+func TestE11iMissingSnapshotUnavailable(t *testing.T) {
+	t.Parallel()
+	c := clock.RealClock{}
+	pack, err := countrypack.Default(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := NewHandler(NewService(storetest.New(t), pack, c))
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, Path, nil))
+	if w.Code != http.StatusServiceUnavailable || w.Header().Get("Content-Type") != "application/problem+json" {
+		t.Fatalf("missing snapshot: %d %s", w.Code, w.Body.String())
 	}
 }

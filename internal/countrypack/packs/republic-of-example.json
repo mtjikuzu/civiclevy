@@ -505,6 +505,7 @@
   },
   "scheduling": {
     "dailyRunAt": "01:00",
+    "statisticsMaxAgeMinutes": 60,
     "dormancyDays": 365,
     "catchUpOnStartup": true,
     "taskNoticeSlaDays": 2,

@@ -1,6 +1,8 @@
 // Package statistics exports anonymous register totals and POA 1 diagnostics.
 package statistics
 
+import "time"
+
 // Counts maps each observed taxpayer status to its population.
 type Counts map[string]int64
 
@@ -9,6 +11,12 @@ type Breakdown map[string]Counts
 
 // Report is the shared HTTP and command-line export.
 type Report struct {
+	Cutoff time.Time `json:"cutoff"`
+	Totals
+}
+
+// Totals holds all anonymous dimensions from one aggregate statement.
+type Totals struct {
 	Status      Counts      `json:"status"`
 	Quarantined int64       `json:"quarantined"`
 	Segment     Breakdown   `json:"by_segment"`
