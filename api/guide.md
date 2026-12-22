@@ -430,6 +430,15 @@ Operation families:
   an unknown proposal.
   Application states are `draft`, `submitted`, `held`, `returned`, `rejected`,
   `approved`, `completed` and `cancelled`.
+- **Suspension start dates**. Owners and makers can set `event_date` to today
+  or later when proposing `suspended` for one tax type. It defaults to today.
+  The case exposes this date as `start_date`. After all three gates pass, an
+  independent checker can approve through
+  `POST /api/v1/suspension-cases/{reference}/approve` on or before that date.
+  Same-day approval suspends immediately. For a future start, the case stays
+  `cleared` with a final checker and the type stays active. The daily run
+  rechecks the gates before suspending and sending Filing one pause. A failed
+  gate blocks the case and leaves the type active.
 - **Suspension expiry review**: `GET /api/v1/suspension-cases/review-queue` lists approved
   suspensions in the checker's office that are inside the pack warning lead window
   or flagged for review, exposing both reactivation and closure referral options.

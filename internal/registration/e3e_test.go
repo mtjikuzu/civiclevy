@@ -293,7 +293,7 @@ func TestE3eRepeatedOwnerSubmissionPreparesOnceAndRejectsPendingDuplicate(t *tes
 
 	clk.Set(fixedInstant.AddDate(0, 0, 15))
 	e3aRunDaily(t, s.svc, "req-e3e-cancel-for-resubmit")
-	fresh := e3eSubmitOwnerSuspension(t, s, app.Taxpayer.TIN, vat.Reference, today)
+	fresh := e3eSubmitOwnerSuspension(t, s, app.Taxpayer.TIN, vat.Reference, suspensionToday(clk.Now()))
 	if fresh.Reference == first.Reference || len(fresh.OutstandingReturns) != 2 {
 		t.Fatalf("fresh submission = %+v, want new request with both prerequisites", fresh)
 	}
