@@ -63,6 +63,7 @@ func (p *Pack) validate(now time.Time) error {
 		p.checkPhysicalArchive,
 		p.checkTIN,
 		p.checkNameComparison,
+		p.checkSimilarity,
 		p.checkRanges,
 		p.checkThresholds,
 		p.checkSizeRules,
@@ -560,6 +561,31 @@ func validateTINConfig(cfg TIN) error {
 		return invalid("tin.algorithm", "unknown check algorithm")
 	}
 	return nil
+}
+
+func (p *Pack) checkSimilarity() error {
+	r := p.Similarity
+	const codes = "similarity.genderCodes"
+	if len(r.GenderCodes) == 0 {
+		return invalid(codes, reasonMissingCode)
+	}
+	if err := unique(codes, r.GenderCodes, strings.TrimSpace); err != nil {
+		return err
+	}
+	for _, code := range r.GenderCodes {
+		if strings.TrimSpace(code) != code {
+			return invalid(codes, "unexpected whitespace")
+		}
+	}
+	for _, weight := range []int{r.SimilarityWeight, r.PhoneticWeight, r.BirthDateWeight, r.GenderWeight, r.NumberWeight} {
+		if weight < 0 || weight > 100 {
+			return invalid("similarity", reasonImpossibleRange)
+		}
+	}
+	if r.SimilarityWeight+r.PhoneticWeight == 0 || max(r.BirthDateWeight+r.GenderWeight, r.NumberWeight) >= p.NameComparison.AdvisoryThreshold {
+		return invalid("similarity", reasonImpossibleRange)
+	}
+	return checkLengthSpec("similarity.tradeNumber", r.TradeNumber)
 }
 
 func (p *Pack) checkNameComparison() error {

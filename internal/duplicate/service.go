@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -269,6 +270,9 @@ func newReservation(cmd ReservationCommand, key Key, now time.Time, packVersion 
 		Key:          key,
 		OfficialName: cmd.Subject.OfficialName,
 		TradingName:  cmd.Subject.TradingName,
+		TradingNames: cmd.Subject.TradingNames,
+		Gender:       cmd.Subject.Gender,
+		TradeNumber:  cmd.Subject.TradeNumber,
 		BirthDate:    cmd.Subject.BirthDate,
 		Locality:     cmd.Subject.Locality,
 		Application:  cmd.Application,
@@ -292,6 +296,9 @@ func (s *Service) updateExistingReservation(ctx context.Context, tx pgx.Tx, cmd 
 	updated.Key = key
 	updated.OfficialName = cmd.Subject.OfficialName
 	updated.TradingName = cmd.Subject.TradingName
+	updated.TradingNames = cmd.Subject.TradingNames
+	updated.Gender = cmd.Subject.Gender
+	updated.TradeNumber = cmd.Subject.TradeNumber
 	updated.BirthDate = cmd.Subject.BirthDate
 	updated.Locality = cmd.Subject.Locality
 	updated.Revision = cmd.Revision
@@ -350,6 +357,15 @@ func reservationChangedFields(old, updated Reservation) []string {
 	}
 	if old.TradingName != updated.TradingName {
 		changed = append(changed, "trading_name")
+	}
+	if !slices.Equal(old.TradingNames, updated.TradingNames) {
+		changed = append(changed, "trading_names")
+	}
+	if old.Gender != updated.Gender {
+		changed = append(changed, "gender")
+	}
+	if old.TradeNumber != updated.TradeNumber {
+		changed = append(changed, "trade_number")
 	}
 	if old.BirthDate != updated.BirthDate {
 		changed = append(changed, "birth_date")
@@ -581,6 +597,12 @@ func (s *Service) buildCandidates(cmd ScreeningCommand, key Key, records []Reser
 }
 
 func (s *Service) reviewCandidate(cmd ScreeningCommand, rec Reservation, match NameMatchResult, office string, now time.Time) Candidate {
+	evidence := corroboration(cmd.Subject, rec)
+	for _, field := range match.FieldScores {
+		if field.Score > 0 && (field.Field == "gender" || field.Field == "trade_number" || field.Field == CompanyDocumentKind) {
+			evidence = append(evidence, field.Field)
+		}
+	}
 	return Candidate{
 		Application:          cmd.Application,
 		Revision:             cmd.Revision,
@@ -589,7 +611,7 @@ func (s *Service) reviewCandidate(cmd ScreeningCommand, rec Reservation, match N
 		CandidateApplication: rec.Application,
 		Criterion:            match.Criterion,
 		Reason:               match.Reason,
-		Corroboration:        corroboration(cmd.Subject, rec),
+		Corroboration:        evidence,
 		Score:                match.Score,
 		MatchBand:            match.Band,
 		FieldScores:          match.FieldScores,
@@ -661,9 +683,9 @@ func (s *Service) candidateFor(key Key, subject Subject, rec Reservation) NameMa
 			Matched:     true,
 		}
 	}
-	left := Names{OfficialName: subject.OfficialName, TradingName: subject.TradingName}
-	right := Names{OfficialName: rec.OfficialName, TradingName: rec.TradingName}
-	return ScoreNames(s.pack, left, right)
+	left := Names{OfficialName: subject.OfficialName, TradingName: subject.TradingName, TradingNames: subject.TradingNames}
+	right := Names{OfficialName: rec.OfficialName, TradingName: rec.TradingName, TradingNames: rec.TradingNames}
+	return scoreNames(s.pack, left, right, corroboratingFields(s.pack.Similarity, subject, rec))
 }
 
 // Candidates returns the persisted candidates for an application revision.

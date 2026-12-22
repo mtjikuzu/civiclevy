@@ -6195,6 +6195,8 @@ components:
         nationality: { type: string }
         registered_name: { type: string, maxLength: 160 }
         trading_name: { type: string, maxLength: 160 }
+        gender: { type: string, description: Individual gender code from the country pack. }
+        trade_number: { type: string, description: Organisation trade number under the country pack format. }
         trading_names:
           type: array
           items: { type: string, maxLength: 160 }
@@ -6270,6 +6272,8 @@ components:
         nationality: { type: string }
         registered_name: { type: string, maxLength: 160 }
         trading_name: { type: string, maxLength: 160 }
+        gender: { type: string, description: Individual gender code from the country pack. }
+        trade_number: { type: string, description: Organisation trade number under the country pack format. }
         trading_names:
           type: array
           items: { type: string, maxLength: 160 }
@@ -6621,6 +6625,7 @@ components:
           additionalProperties: { type: string, pattern: '^[a-f0-9]{64}$' }
         evidence_references: { type: array, items: { type: string } }
     NameFieldScore:
+      description: Normalized name pair similarity or corroborating points. Only the highest name score counts toward the total, capped at 100.
       type: object
       required: [field, application_value, candidate_value, score]
       properties:

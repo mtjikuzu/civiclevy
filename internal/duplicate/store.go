@@ -13,9 +13,21 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
-const reservationColumns = `reference, kind, issuer, document_kind, number,
+const reservationBaseColumns = `reference, kind, issuer, document_kind, number,
 	official_name, alias, birth_date, locality, application, revision, lineage,
-	party, office, state, pack_version, created_at, updated_at`
+	party, office, state, pack_version, created_at, updated_at, gender, trade_number`
+
+const reservationColumns = reservationBaseColumns + `, trading_names`
+
+// Approved alias amendments advance the party profile without replacing its
+// identity. Pending and historical records retain their application snapshot.
+const screeningColumns = reservationBaseColumns + `,
+ CASE WHEN i.state = 'active' THEN coalesce((
+     SELECT ARRAY(SELECT jsonb_array_elements_text(v.profile->'trading_names'))
+     FROM party p JOIN party_profile_version v
+       ON v.party = p.reference AND v.revision = p.revision
+     WHERE p.reference = i.party
+ ), i.trading_names) ELSE i.trading_names END`
 
 const candidateColumns = `application, revision, candidate_reference,
 	candidate_kind, candidate_application, criterion, reason, corroboration,
@@ -33,7 +45,7 @@ func scanReservation(scanner rowScanner) (Reservation, error) {
 		&r.Reference, &r.Key.Kind, &r.Key.Issuer, &r.Key.DocumentKind,
 		&r.Key.Number, &r.OfficialName, &r.TradingName, &r.BirthDate, &r.Locality,
 		&r.Application, &r.Revision, &r.Lineage, &r.Party, &r.Office, &r.State,
-		&r.PackVersion, &r.CreatedAt, &r.UpdatedAt,
+		&r.PackVersion, &r.CreatedAt, &r.UpdatedAt, &r.Gender, &r.TradeNumber, &r.TradingNames,
 	); err != nil {
 		return Reservation{}, err
 	}
@@ -100,13 +112,13 @@ func insertReservation(ctx context.Context, db store.DBTX, r Reservation) (bool,
 		`INSERT INTO identity_record
 		 (reference, kind, issuer, document_kind, number, official_name, alias,
 		  birth_date, locality, application, revision, lineage, party, office,
-		  state, pack_version, created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+		  state, pack_version, created_at, updated_at, gender, trade_number, trading_names)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
 		 ON CONFLICT DO NOTHING`,
 		r.Reference, r.Key.Kind, r.Key.Issuer, r.Key.DocumentKind, r.Key.Number,
 		r.OfficialName, r.TradingName, r.BirthDate, r.Locality, r.Application,
 		r.Revision, r.Lineage, r.Party, r.Office, r.State, r.PackVersion,
-		r.CreatedAt, r.UpdatedAt,
+		r.CreatedAt, r.UpdatedAt, r.Gender, r.TradeNumber, r.TradingNames,
 	)
 	if err != nil {
 		return false, fmt.Errorf("insert identity reservation: %w", err)
@@ -118,10 +130,11 @@ func updateReservationSameKey(ctx context.Context, db store.DBTX, r Reservation)
 	tag, err := db.Exec(ctx,
 		`UPDATE identity_record
 		 SET revision = $2, official_name = $3, alias = $4, birth_date = $5,
-		     locality = $6, party = $7, office = $8, lineage = $9, updated_at = $10
+		     locality = $6, party = $7, office = $8, lineage = $9, updated_at = $10,
+		     gender = $11, trade_number = $12, trading_names = $13
 		 WHERE reference = $1`,
 		r.Reference, r.Revision, r.OfficialName, r.TradingName, r.BirthDate,
-		r.Locality, r.Party, r.Office, r.Lineage, r.UpdatedAt,
+		r.Locality, r.Party, r.Office, r.Lineage, r.UpdatedAt, r.Gender, r.TradeNumber, r.TradingNames,
 	)
 	if err != nil {
 		return fmt.Errorf("update identity reservation: %w", err)
@@ -140,11 +153,12 @@ func swapReservationKey(ctx context.Context, tx pgx.Tx, r Reservation) error {
 		`UPDATE identity_record
 		 SET kind = $2, issuer = $3, document_kind = $4, number = $5,
 		     official_name = $6, alias = $7, birth_date = $8, locality = $9,
-		     revision = $10, lineage = $11, party = $12, office = $13, updated_at = $14
+		     revision = $10, lineage = $11, party = $12, office = $13, updated_at = $14,
+		     gender = $15, trade_number = $16, trading_names = $17
 		 WHERE reference = $1`,
 		r.Reference, r.Key.Kind, r.Key.Issuer, r.Key.DocumentKind, r.Key.Number,
 		r.OfficialName, r.TradingName, r.BirthDate, r.Locality, r.Revision,
-		r.Lineage, r.Party, r.Office, r.UpdatedAt,
+		r.Lineage, r.Party, r.Office, r.UpdatedAt, r.Gender, r.TradeNumber, r.TradingNames,
 	)
 	if err != nil {
 		if rollbackErr := rollbackReservationSavepoint(ctx, tx); rollbackErr != nil {
@@ -213,8 +227,8 @@ func loadBlockingByPartyKey(ctx context.Context, db store.DBTX, key Key, party s
 
 func listScreeningRecords(ctx context.Context, db store.DBTX, kind, excludeApplication, excludeLineage, excludeParty string) ([]Reservation, error) {
 	rows, err := db.Query(ctx,
-		`SELECT `+reservationColumns+`
-		 FROM identity_record
+		`SELECT `+screeningColumns+`
+		 FROM identity_record i
 		 WHERE kind = $1
 		   AND state IN ('pending', 'active', 'archived', 'rejected')
 		   AND application <> $2
@@ -309,9 +323,14 @@ func insertCandidate(ctx context.Context, db store.DBTX, c Candidate) (bool, err
 		 ON CONFLICT (application, revision, candidate_reference) DO UPDATE
 		 SET criterion = excluded.criterion, reason = excluded.reason, score = excluded.score,
 		     candidate_kind = excluded.candidate_kind, match_band = excluded.match_band,
+		     corroboration = excluded.corroboration, field_scores = excluded.field_scores,
+		     pack_version = excluded.pack_version,
 		     resolution = 'open', reviewer = '', resolution_reason = '', resolved_at = NULL
 		 WHERE (excluded.criterion = 'exact_identity'
 		   AND (review_candidate.criterion <> excluded.criterion OR review_candidate.resolution = 'distinct'))
+		    OR (excluded.criterion IN ('name_equal', 'name_similar')
+		        AND review_candidate.criterion IN ('name_equal', 'name_similar')
+		        AND review_candidate.field_scores IS DISTINCT FROM excluded.field_scores)
 		    OR (review_candidate.match_band = 'advisory' AND (
 		        excluded.match_band = 'blocking' OR
 		        (review_candidate.criterion NOT IN ('email_equal', 'phone_equal')

@@ -64,7 +64,8 @@ type Pack struct {
 
 	TIN TIN `json:"tin"`
 
-	NameComparison NameComparison `json:"nameComparison"`
+	Similarity     SimilarityRules `json:"similarity"`
+	NameComparison NameComparison  `json:"nameComparison"`
 
 	Pass Pass `json:"pass"`
 
