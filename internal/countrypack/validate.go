@@ -15,6 +15,7 @@ import (
 )
 
 const (
+	fieldTIN                  = "tin"
 	reasonSerialPrefix        = "unrecognised serial prefix"
 	unknownOfficeReason       = "reference to an unknown office"
 	reasonMissingCode         = "missing code"
@@ -428,7 +429,7 @@ func (p *Pack) checkPublicLookupBasis() error {
 		return nil
 	}
 	if _, ok := p.ValidityGrant(); !ok {
-		return invalid("publicLookup.basis", "expected a public TIN validity grant covering status, names and dates")
+		return invalid("publicLookup.basis", "expected a public TIN validity grant covering the number, status, names, dates and consultation proof")
 	}
 	return nil
 }
@@ -439,7 +440,7 @@ func (p *Pack) ValidityGrant() (Grant, bool) {
 		if g.Instrument != p.PublicLookup.Basis || g.Recipient != "public" || g.Purpose != "TIN validity" {
 			continue
 		}
-		for _, field := range []string{"active_indication", "vat_registration_indication", "public_display_name", "status", "effective_date", "cessation_date"} {
+		for _, field := range []string{"active_indication", "vat_registration_indication", "public_display_name", "status", "effective_date", "cessation_date", fieldTIN, "answer_time", "consultation_reference"} {
 			if !slices.Contains(g.Fields, field) {
 				return Grant{}, false
 			}
@@ -1098,7 +1099,7 @@ var knownExchangeFields = map[string]bool{
 	"review_reasons":              true,
 	"assessment_time":             true,
 	"revision":                    true,
-	"tin":                         true,
+	fieldTIN:                      true,
 	"active_indication":           true,
 	"vat_registration_indication": true,
 	"status":                      true,
