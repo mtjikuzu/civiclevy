@@ -49,7 +49,7 @@ func deadlineReferrals(ctx context.Context, tx pgx.Tx, apps []deadlineApplicatio
 	}
 	rows, err := tx.Query(ctx, `
 		SELECT application, reference, state, created_at, updated_at
-		FROM legal_referral WHERE application = ANY($1)
+		FROM legal_referral WHERE registration IS NULL AND application = ANY($1)
 		ORDER BY application, created_at, updated_at, reference`, refs)
 	if err != nil {
 		return nil, err

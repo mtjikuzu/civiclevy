@@ -119,3 +119,35 @@ func (t TaxType) prerequisitesMet(cfg evalConfig, batch []TaxChoice) bool {
 // ForProfileAmendment leaves legal form checks to the transition guard,
 // which considers open accounts instead of the original application history.
 func ForProfileAmendment(c *evalConfig) { c.amendment = true }
+
+// ReviewChain resolves an override before the request is submitted.
+func (p *Pack) ReviewChain(t TaxType) []string {
+	if t.ReviewChain != nil {
+		return t.ReviewChain
+	}
+	return p.Taxes.DefaultReviewChain
+}
+
+func (p *Pack) checkReviewChain(chain []string) error {
+	if len(chain) == 0 {
+		return invalid(settingTaxTypes, "empty review chain")
+	}
+	for _, role := range chain {
+		if (role != "checker" && role != "supervisor") || !slices.ContainsFunc(p.Roles, func(r Role) bool { return r.Code == role }) {
+			return invalid(settingTaxTypes, "invalid review role")
+		}
+	}
+	return nil
+}
+
+func (p *Pack) checkReviewChains() error {
+	if err := p.checkReviewChain(p.Taxes.DefaultReviewChain); err != nil {
+		return err
+	}
+	for _, tax := range p.Taxes.Types {
+		if err := p.checkReviewChain(p.ReviewChain(tax)); err != nil {
+			return err
+		}
+	}
+	return nil
+}

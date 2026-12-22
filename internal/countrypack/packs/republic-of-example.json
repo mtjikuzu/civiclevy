@@ -524,6 +524,7 @@
     "balanceTolerance": "0.00"
   },
   "taxes": {
+    "defaultReviewChain": ["checker"],
     "startHorizonDays": 90,
     "fiscalYearEnd": "12-31",
     "customsLookbackMonths": 6,

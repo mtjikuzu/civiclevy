@@ -172,6 +172,14 @@ OpenAPI `x-access-policy` extension:
   activated (plus VAT filing frequency and first period start). Dated
   membership and effective-permission reads derive the state as of the
   requested date from append-only history.
+  Each pending request follows the ordered `reviewChain` pinned from its tax
+  type at submission. The reference pack uses `taxes.defaultReviewChain`
+  with one checker. For `["checker", "supervisor"]`, the first approval
+  keeps the request pending. A different supervisor completes approval.
+  Only the current tier can reject. A same-office supervisor can POST a
+  question and revision to the request's `legal-referrals` route. The legal
+  queue identifies the request by `registration`. A verified opinion clears
+  that hold and notifies the referring supervisor.
 - A **TaxpayerStatusView** shows the parent status, revision, dated effective
   permissions, reasoned status requests, history, activity dates, inactive
   days and outstanding local requests that block deregistration. A
@@ -417,6 +425,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/taxpayers/{tin}/mandates/{mandate}/renounce` | `post_api_v1_taxpayers_tin_mandates_mandate_renounce` |
 | POST | `/api/v1/taxpayers/{tin}/tax-types/{reference}/details` | `proposeDetailVersion` |
 | POST | `/api/v1/taxpayers/{tin}/tax-types/{reference}/details/approve` | `approveDetailVersion` |
+| POST | `/api/v1/taxpayers/{tin}/tax-types/{reference}/legal-referrals` | `post_api_v1_taxpayers_tin_tax_types_reference_legal_referrals` |
 | POST | `/api/v1/taxpayers/{tin}/tax-types/{reference}/approve` | `post_api_v1_taxpayers_tin_tax_types_reference_approve` |
 | POST | `/api/v1/taxpayers/{tin}/tax-types/{reference}/reject` | `post_api_v1_taxpayers_tin_tax_types_reference_reject` |
 | POST | `/api/v1/taxpayers/{tin}/tax-types/{reference}/withdraw` | `post_api_v1_taxpayers_tin_tax_types_reference_withdraw` |

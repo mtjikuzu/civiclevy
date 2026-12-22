@@ -57,6 +57,9 @@ func (s *Service) loadWithdrawalTarget(ctx context.Context, tx pgx.Tx, actor aut
 		}
 		return Application{}, err
 	}
+	if r.Registration != "" {
+		return Application{}, refuse(reference, r.Office, ErrStateConflict)
+	}
 	if r.ReferredBy != string(actor.ID) {
 		return Application{}, refuse(app.Reference, app.Office, domain.ErrForbidden)
 	}
