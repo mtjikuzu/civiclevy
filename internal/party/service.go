@@ -33,6 +33,9 @@ const draftReferencePrefix = "draft-"
 
 // Draft is a stored party application draft with its current snapshot.
 type Draft struct {
+	CaptureDueDate     string                    `json:"capture_due_date"`
+	Guidance           *Guidance                 `json:"guidance,omitempty"`
+	SubmittedAt        *time.Time                `json:"-"`
 	Warnings           []FieldIssue              `json:"warnings,omitempty"`
 	Schema             OpeningSchema             `json:"schema"`
 	Reference          string                    `json:"reference"`
@@ -464,6 +467,7 @@ func (s *Service) saveDraft(ctx context.Context, tx pgx.Tx, actor auth.Principal
 	if err := draft.Profile.ProtectOwnership(s.ownershipKey, draft.Profile.OwnershipCipher); err != nil {
 		return err
 	}
+	draft.CaptureDueDate = CaptureDueDate("", draft.CreatedAt, s.pack)
 	if err := insertDraft(ctx, tx, *draft); err != nil {
 		return err
 	}
@@ -598,6 +602,7 @@ func (s *Service) Get(ctx context.Context, actor auth.Principal, requestID, refe
 	if outcomeErr != nil {
 		return Draft{}, outcomeErr
 	}
+	out.Guidance = OwnerGuidance(out.State, out.Owner, string(actor.ID))
 	s.describeDraft(&out, s.clock.Now().UTC().Format(time.DateOnly))
 	return out, nil
 }
@@ -874,8 +879,9 @@ func (s *Service) writeRevision(ctx context.Context, tx pgx.Tx, actor auth.Princ
 			changed = append(changed, "selections")
 		}
 	}
+	d.Office, changed = d.RevisedOffice(s.pack, profile, changed)
 	next := d.Revision + 1
-	affected, err := updateDraftRevision(ctx, tx, d.Reference, d.Revision, next, selections, now)
+	affected, err := updateDraftRevision(ctx, tx, d, selections, now)
 	if err != nil {
 		return Draft{}, err
 	}
@@ -913,6 +919,7 @@ func (s *Service) writeRevision(ctx context.Context, tx pgx.Tx, actor auth.Princ
 }
 
 func (s *Service) describeDraft(d *Draft, today string) {
+	d.CaptureDueDate = CaptureDueDate(d.CaptureDueDate, d.CreatedAt, s.pack)
 	d.Schema, _ = requirements(d.Kind, d.Purpose, d.Profile, s.pack)
 	d.Warnings = checkAge(d.Kind, d.Profile, s.pack, today).warnings
 }

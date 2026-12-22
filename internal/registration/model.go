@@ -269,6 +269,8 @@ type CompulsoryRegistration = party.CompulsoryRegistration
 
 // Application is the stored registration application as exposed over HTTP.
 type Application struct {
+	CaptureDueDate       string                    `json:"capture_due_date"`
+	Guidance             *party.Guidance           `json:"guidance,omitempty"`
 	PassHistory          []audit.HistoryEntry      `json:"pass_history,omitempty"`
 	PassReason           string                    `json:"pass_reason,omitempty"`
 	Pass                 *TradingPass              `json:"pass,omitempty"`
@@ -312,6 +314,17 @@ type Application struct {
 	Clarifications       []Clarification           `json:"clarifications,omitempty"`
 	LegalReferrals       []LegalReferral           `json:"legal_referrals,omitempty"`
 	ProcessingClock      *ProcessingClock          `json:"processing_clock,omitempty"`
+}
+
+func (a *Application) applyOwnerView(reader string) {
+	a.Guidance = party.OwnerGuidance(a.State, a.Owner, reader)
+	if a.Owner == "" || reader != a.Owner {
+		return
+	}
+	a.RiskPreview = nil
+	a.Risk = nil
+	a.RiskDelivery = nil
+	a.LegalReferrals = nil
 }
 
 // Decision is one immutable registration decision record.

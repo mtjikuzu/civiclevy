@@ -31,12 +31,12 @@ func insertDraft(ctx context.Context, db store.DBTX, d Draft) error {
 		 (reference, kind, purpose, state, owner, source, maker, office,
 		  pack_version, revision, lineage, party_ref, prior_party_revision,
 		  selections, created_at, updated_at,
-		  compulsory, compulsory_source, compulsory_evidence_reference, statutory_start)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)`,
+		  compulsory, compulsory_source, compulsory_evidence_reference, statutory_start, capture_due_date)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, NULLIF($21, '')::date)`,
 		d.Reference, d.Kind, d.Purpose, d.State, d.Owner, d.Source, d.Maker,
 		d.Office, d.PackVersion, d.Revision, d.Reference, d.SubjectParty,
 		d.PriorPartyRevision, selections, d.CreatedAt, d.UpdatedAt,
-		compulsory, source, evidence, statutoryStart,
+		compulsory, source, evidence, statutoryStart, d.CaptureDueDate,
 	)
 	if err != nil {
 		return fmt.Errorf("insert party application: %w", err)
@@ -89,7 +89,8 @@ func loadDraft(ctx context.Context, db store.DBTX, reference string, forUpdate b
 	                 a.maker, a.office, a.pack_version, a.revision, v.profile,
 	                 a.party_ref, a.prior_party_revision, a.selections, a.created_at, a.updated_at,
 	                 a.compulsory, a.compulsory_source, a.compulsory_evidence_reference,
-	                 COALESCE(to_char(a.statutory_start, 'YYYY-MM-DD'), '')
+	                 COALESCE(to_char(a.statutory_start, 'YYYY-MM-DD'), ''),
+	                 COALESCE(to_char(a.capture_due_date, 'YYYY-MM-DD'), ''), a.submitted_at
 	          FROM party_application a
 	          JOIN party_application_version v
 	            ON v.application = a.reference AND v.revision = a.revision
@@ -106,7 +107,7 @@ func loadDraft(ctx context.Context, db store.DBTX, reference string, forUpdate b
 		&d.Reference, &d.Kind, &d.Purpose, &d.State, &d.Owner, &d.Source,
 		&d.Maker, &d.Office, &d.PackVersion, &d.Revision, &profileJSON,
 		&d.SubjectParty, &d.PriorPartyRevision, &selectionsJSON, &d.CreatedAt, &d.UpdatedAt,
-		&compulsory, &compulsorySource, &compulsoryEvidence, &statutoryStart,
+		&compulsory, &compulsorySource, &compulsoryEvidence, &statutoryStart, &d.CaptureDueDate, &d.SubmittedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Draft{}, false, nil
@@ -131,7 +132,7 @@ func loadDraft(ctx context.Context, db store.DBTX, reference string, forUpdate b
 	return d, true, nil
 }
 
-func updateDraftRevision(ctx context.Context, db store.DBTX, reference string, expected, next int, selections []countrypack.TaxChoice, at time.Time) (bool, error) {
+func updateDraftRevision(ctx context.Context, db store.DBTX, draft Draft, selections []countrypack.TaxChoice, at time.Time) (bool, error) {
 	encoded, err := json.Marshal(selections)
 	if err != nil {
 		return false, fmt.Errorf("encode party selections: %w", err)
@@ -141,9 +142,9 @@ func updateDraftRevision(ctx context.Context, db store.DBTX, reference string, e
 	}
 	tag, err := db.Exec(ctx,
 		`UPDATE party_application
-		 SET revision = $3, selections = $4, updated_at = $5
+		 SET revision = $3, selections = $4, updated_at = $5, office = $6
 		 WHERE reference = $1 AND revision = $2`,
-		reference, expected, next, encoded, at,
+		draft.Reference, draft.Revision, draft.Revision+1, encoded, at, draft.Office,
 	)
 	if err != nil {
 		return false, fmt.Errorf("update party application revision: %w", err)

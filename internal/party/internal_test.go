@@ -186,7 +186,9 @@ func TestStoreHelpersAndAuthorityErrors(t *testing.T) {
 	if err := addContributor(t.Context(), s.store, draft.Reference, draft.Maker); err != nil {
 		t.Fatalf("addContributor = %v", err)
 	}
-	affected, err := updateDraftRevision(t.Context(), s.store, draft.Reference, 2, 3, nil, fixedInstant)
+	stale := draft
+	stale.Revision = 2
+	affected, err := updateDraftRevision(t.Context(), s.store, stale, nil, fixedInstant)
 	if err != nil || affected {
 		t.Fatalf("update with stale revision = affected %v err %v, want false nil", affected, err)
 	}
@@ -209,7 +211,7 @@ func TestStoreHelpersAndAuthorityErrors(t *testing.T) {
 	if err := addContributor(t.Context(), s.store, draft.Reference, "principal-2"); err == nil {
 		t.Fatal("addContributor on closed store = nil, want error")
 	}
-	if _, err := updateDraftRevision(t.Context(), s.store, draft.Reference, 1, 2, nil, fixedInstant); err == nil {
+	if _, err := updateDraftRevision(t.Context(), s.store, draft, nil, fixedInstant); err == nil {
 		t.Fatal("updateDraftRevision on closed store = nil, want error")
 	}
 }

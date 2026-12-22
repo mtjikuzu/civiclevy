@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"sort"
 	"strings"
 
@@ -426,6 +427,37 @@ func profileFieldMap(p Profile) map[string]json.RawMessage {
 	var fields map[string]json.RawMessage
 	_ = json.Unmarshal(data, &fields)
 	return fields
+}
+
+// RevisedOffice keeps existing party bindings and previously submitted
+// applications in their assigned office, including reopened corrections.
+func (d Draft) RevisedOffice(pack *countrypack.Pack, profile Profile, changed []string) (string, []string) {
+	if d.Source != sourceSelfService || d.State != string(StateDraft) || d.SubmittedAt != nil || d.SubjectParty != "" {
+		return d.Office, changed
+	}
+	address := physicalAddress(profile)
+	if reflect.DeepEqual(physicalAddress(d.Profile), address) {
+		return d.Office, changed
+	}
+	office := routeOffice(pack, profile, d.Source, "")
+	if address != nil && address.GeoPoint != nil {
+		if district, found := pack.DistrictForPoint(countrypack.Point(*address.GeoPoint)); found {
+			office = district.Office
+		}
+	}
+	if office != d.Office {
+		changed = append(changed, "office")
+	}
+	return office, changed
+}
+
+func physicalAddress(profile Profile) *Address {
+	for i, a := range profile.Addresses {
+		if a.Use != nil && *a.Use == addressPhysical {
+			return &profile.Addresses[i]
+		}
+	}
+	return nil
 }
 
 func routeOffice(pack *countrypack.Pack, profile Profile, source, makerOffice string) string {

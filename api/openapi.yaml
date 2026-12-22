@@ -6660,10 +6660,25 @@ components:
         referral_options:
           type: array
           items: { type: string, enum: [reactivation, closure] }
+    ApplicantGuidance:
+      type: object
+      description: Next steps shown only to the owner on a detail read.
+      additionalProperties: false
+      required: [next_step, channels]
+      properties:
+        next_step: { type: string, example: 'Correct the requested details, save the revision and resubmit.' }
+        channels:
+          type: array
+          items: { type: string, enum: [self_service, assisted] }
     Application:
       type: object
-      required: [reference, kind, purpose, state, revision, source, maker, office, pack_version, lineage, holds, profile, selections, created_at, updated_at]
+      required: [reference, kind, purpose, state, revision, source, maker, office, pack_version, lineage, holds, profile, selections, capture_due_date, created_at, updated_at]
       properties:
+        capture_due_date:
+          type: string
+          format: date
+          description: Opening date in UTC plus the country pack's capture days.
+        guidance: { $ref: '#/components/schemas/ApplicantGuidance' }
         pass_history: { type: array, items: { $ref: '#/components/schemas/HistoryEntry' } }
         pass_reason: { type: string, enum: [non_resident, occasional_trade] }
         pass: { $ref: '#/components/schemas/TradingPass' }
@@ -7798,8 +7813,13 @@ components:
         exemption_scopes: { type: array, items: { type: string } }
     Draft:
       type: object
-      required: [reference, kind, purpose, state, revision, source, maker, office, pack_version, profile, schema, selections, created_at, updated_at]
+      required: [reference, kind, purpose, state, revision, source, maker, office, pack_version, profile, schema, selections, capture_due_date, created_at, updated_at]
       properties:
+        capture_due_date:
+          type: string
+          format: date
+          description: Opening date in UTC plus the country pack's capture days.
+        guidance: { $ref: '#/components/schemas/ApplicantGuidance' }
         warnings:
           description: Non-blocking field warnings, including an age above the pack's maximum plausible age.
           type: array
@@ -8136,6 +8156,7 @@ components:
           expected_refund: '0.00'
           bank_reference: BANKREF12345
         selections: []
+        capture_due_date: '2026-12-18'
         created_at: '2026-12-15T12:00:00Z'
         updated_at: '2026-12-15T12:00:00Z'
     CompletenessResultExample:
@@ -8562,6 +8583,7 @@ components:
           export_intent: true
         selections: []
         submitted_at: '2026-12-15T12:00:00Z'
+        capture_due_date: '2026-12-18'
         created_at: '2026-12-15T12:00:00Z'
         updated_at: '2026-12-15T12:00:00Z'
     ChangeSetReviewExample:
@@ -8615,6 +8637,7 @@ components:
           export_intent: true
         selections: []
         submitted_at: '2026-12-15T12:00:00Z'
+        capture_due_date: '2026-12-18'
         created_at: '2026-12-15T12:00:00Z'
         updated_at: '2026-12-15T12:00:00Z'
     CancelledApplicationExample:
@@ -8633,6 +8656,7 @@ components:
         holds: []
         profile: {}
         selections: []
+        capture_due_date: '2026-12-18'
         created_at: '2026-12-15T12:00:00Z'
         updated_at: '2026-12-15T12:00:00Z'
     CompletedApplicationExample:
@@ -8680,6 +8704,7 @@ components:
         selections: []
         submitted_at: '2026-12-15T12:00:00Z'
         completed_at: '2026-12-15T12:00:00Z'
+        capture_due_date: '2026-12-18'
         created_at: '2026-12-15T12:00:00Z'
         updated_at: '2026-12-15T12:00:00Z'
     LightRequestExample:
@@ -8731,6 +8756,7 @@ components:
         profile: {}
         selections: []
         submitted_at: '2026-12-15T12:00:00Z'
+        capture_due_date: '2026-12-18'
         created_at: '2026-12-15T12:00:00Z'
         updated_at: '2026-12-15T12:00:00Z'
     ConversionRequestExample:
