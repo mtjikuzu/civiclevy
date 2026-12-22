@@ -1211,6 +1211,7 @@ func (h handler) handleTypeStatusWithdraw(w http.ResponseWriter, r *http.Request
 }
 
 func (h handler) handleTaxpayerHistory(w http.ResponseWriter, r *http.Request) {
+	preventResponseStorage(w)
 	if r.Method != http.MethodGet {
 		writeMethodNotAllowed(w, r, http.MethodGet)
 		return

@@ -109,6 +109,9 @@ func TestE14oCurrentScopeAndAudit(t *testing.T) {
 			t.Parallel()
 			id := "history-" + tc.id
 			rec := r13aRequest(t, s, tc.token, http.MethodGet, tc.path, "", id)
+			if rec.Header().Get("Cache-Control") != "no-store" {
+				t.Fatal("history response permits caching")
+			}
 			assertStatus(t, rec, tc.status)
 			event := r13aEvent(t, s, id)
 			want := "refusal"
