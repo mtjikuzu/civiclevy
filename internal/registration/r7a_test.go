@@ -47,6 +47,12 @@ func approveBusiness(t *testing.T, s *testServer, number, given, family, turnove
 	profile := individualWith(number, given, family)
 	profile["annual_turnover"] = turnover
 	draft := createDraftWithSelections(t, s, profile, selections)
+	verifiedTurnoverProof(t, s, draft.Reference)
+	return approveBusinessDraft(t, s, draft)
+}
+
+func approveBusinessDraft(t *testing.T, s *testServer, draft party.Draft) Application {
+	t.Helper()
 	assertStatus(t, submitDraft(t, s, tokenOwner, draft.Reference, 1, ""), http.StatusOK)
 	approveRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), reviewApproveBody(t, 1), "")
 	assertStatus(t, approveRec, http.StatusOK)
@@ -132,6 +138,7 @@ func r7aRunOnboardingVATCase(t *testing.T, s *testServer, tc r7aOnboardingVATCas
 		t.Fatalf("evaluation = %+v", eval)
 	}
 	decision := eval.Eligibility[0]
+	assertVATProofList(t, decision.Outcome, decision.RequiredEvidence)
 	if decision.Type != "vat" || decision.Outcome != tc.outcome || decision.RuleID != "tax.vat" ||
 		decision.PackVersion != "EXAMPLE-1" || !evalHasReason(decision.Reasons, tc.reason) ||
 		decision.VoluntaryRequired != tc.voluntary || decision.RequestedStart != "on_completion" {
@@ -172,6 +179,7 @@ func r7aRunLaterVATCase(t *testing.T, s *testServer, tc r7aLaterVATCase) {
 		t.Fatalf("later evaluation = %+v", eval)
 	}
 	decision := eval.Eligibility[0]
+	assertVATProofList(t, decision.Outcome, decision.RequiredEvidence)
 	if decision.Outcome != tc.outcome || decision.RuleID != "tax.vat" ||
 		!evalHasReason(decision.Reasons, tc.reason) || decision.RequestedStart != "2026-12-15" {
 		t.Fatalf("later decision = %+v", decision)
@@ -618,4 +626,17 @@ func TestR7aEvaluationAccessValidationAndDefaultChoices(t *testing.T) {
 	r7aAssertLightProfileEvaluation(t, s)
 	tin := r7aAssertLaterEvaluation(t, newTestServer(t))
 	r7aAssertUnauthenticatedAndEmptyActor(t, s, draft.Reference, tin)
+}
+
+func assertVATProofList(t *testing.T, outcome string, groups [][]string) {
+	t.Helper()
+	if outcome == "refused" {
+		if groups == nil || len(groups) != 0 {
+			t.Fatal(groups)
+		}
+		return
+	}
+	if len(groups) != 1 || len(groups[0]) != 1 || groups[0][0] != turnoverProof {
+		t.Fatal(groups)
+	}
 }

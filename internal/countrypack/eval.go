@@ -8,6 +8,7 @@ const DefaultGuardCostLimit uint64 = 10
 type EvalOption func(*evalConfig)
 
 type evalConfig struct {
+	evidenceChannel    string
 	backdateAuthorized bool
 	amendment          bool
 	availableTypes     []string
@@ -24,11 +25,16 @@ func WithGuardCostLimit(limit uint64) EvalOption {
 }
 
 func newEvalConfig(opts []EvalOption) evalConfig {
-	cfg := evalConfig{guardCostLimit: DefaultGuardCostLimit}
+	cfg := evalConfig{evidenceChannel: "self_service", guardCostLimit: DefaultGuardCostLimit}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(&cfg)
 		}
 	}
 	return cfg
+}
+
+// WithEvidenceChannel selects the documentary rules for the request channel.
+func WithEvidenceChannel(channel string) EvalOption {
+	return func(c *evalConfig) { c.evidenceChannel = channel }
 }

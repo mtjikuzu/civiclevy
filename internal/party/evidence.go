@@ -79,7 +79,7 @@ func (u uploadRequest) validate(d Draft, p *countrypack.Pack, now time.Time) (At
 	e := Attachment{Version: u.Replaces + 1, ReviewState: ReviewAttached, Reference: u.Reference, Revision: u.Revision, MediaType: u.MediaType, IssuedOn: u.IssuedOn, ExpiresOn: u.ExpiresOn}
 	var issues issueList
 	switch {
-	case u.Replaces < 0 || d.State != string(StateDraft) || d.Revision != u.Revision:
+	case u.Replaces < 0 || !u.canAttach(d, p) || d.Revision != u.Revision:
 		return e, domain.ErrConflict
 	case !validEvidenceToken(u.Reference, p.Identity.EvidenceToken):
 		issues.add("/reference", "invalid", "invalid attachment reference")
@@ -248,4 +248,8 @@ func (e Attachment) content(key protected.Key, id string, sealed []byte) []byte 
 
 func (s *Service) draftEvidence(ctx context.Context, tx pgx.Tx, d Draft) ([]Attachment, error) {
 	return ReadEvidence(ctx, tx, d.Reference, d.Revision, s.ownershipKey, s.pack.Evidence, s.clock.Now())
+}
+
+func (u uploadRequest) canAttach(d Draft, p *countrypack.Pack) bool {
+	return d.State == string(StateDraft) || (d.State == stateCompleted && p.TaxEvidenceKind(u.Reference))
 }

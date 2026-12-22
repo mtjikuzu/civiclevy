@@ -3,6 +3,7 @@ package countrypack
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -15,6 +16,7 @@ type EvidenceCatalogue struct {
 
 // EvidenceRule describes one slot. Any one of its kinds satisfies the slot.
 type EvidenceRule struct {
+	Outcome   string   `json:"outcome,omitempty"`
 	Action    string   `json:"action"`
 	FieldPath string   `json:"fieldPath,omitempty"`
 	Account   string   `json:"account,omitempty"`
@@ -78,20 +80,28 @@ func (r EvidenceRule) validFor(p *Pack) bool {
 		if _, ok := p.LegalFormISOCode(r.LegalForm); !ok || r.PartyKind != "" {
 			return false
 		}
-	} else if r.PartyKind != "individual" && r.PartyKind != "organisation" {
+	} else if !isKnownPartyKind(r.PartyKind) {
 		return false
 	}
 	return r.validKinds(p.Identity.EvidenceToken)
 }
 
+// TypeApplicationAction identifies documentary requirements for tax choices.
+const TypeApplicationAction = "type_application"
+
 const closureAction = "closure"
 
 func (r EvidenceRule) validAction() bool {
+	if r.Outcome != "" {
+		if r.Action != TypeApplicationAction || !slices.Contains([]string{TaxOutcomeDirectlyEligible, TaxOutcomeVoluntaryOnly, TaxOutcomeRefused}, r.Outcome) {
+			return false
+		}
+	}
 	if (r.Action == "profile_change") != (r.FieldPath != "") || (r.Action == "bank_change") != (r.Account != "") || (r.Action == closureAction) != (r.Ground != "") {
 		return false
 	}
 	switch r.Action {
-	case "registration", "type_application":
+	case "registration", TypeApplicationAction:
 		return true
 	case "profile_change":
 		return validProfilePointer(r.FieldPath) && !strings.Contains(r.FieldPath, "//") && !strings.HasSuffix(r.FieldPath, "/")
@@ -125,4 +135,22 @@ func (r EvidenceRule) validKinds(spec LengthSpec) bool {
 		}
 	}
 	return len(seen) > 0
+}
+
+// MatchesTaxDecision applies the type and outcome selectors to the same choice.
+func (r EvidenceRule) MatchesTaxDecision(d TaxDecision) bool {
+	return (r.TaxType == "" || r.TaxType == d.Type) && (r.Outcome == "" || r.Outcome == d.Outcome)
+}
+
+// TaxEvidenceKind limits later uploads to configured tax application documents.
+func (p *Pack) TaxEvidenceKind(kind string) bool {
+	cat, err := p.CurrentEvidenceCatalogue()
+	return err == nil && slices.ContainsFunc(cat.Entries, func(r EvidenceRule) bool {
+		return r.Action == TypeApplicationAction && slices.Contains(r.Kinds, kind)
+	})
+}
+
+// MatchesApplicant checks the common evidence catalogue selectors.
+func (r EvidenceRule) MatchesApplicant(kind, form, channel string) bool {
+	return r.Channel == channel && (r.PartyKind == "" || r.PartyKind == kind) && (r.LegalForm == "" || r.LegalForm == form)
 }

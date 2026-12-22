@@ -114,6 +114,7 @@ func TestR7bFullCompletionPersistsFourPendingRequests(t *testing.T) {
 		map[string]any{"type": "customs_excise", "requested_start": day90},
 	}
 	draft := createDraftWithSelections(t, s, validIndividual(), selections)
+	verifiedTurnoverProof(t, s, draft.Reference)
 	assertStatus(t, submitDraft(t, s, tokenOwner, draft.Reference, 1, ""), http.StatusOK)
 	approveRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), approveBody(t, 1), "")
 	assertStatus(t, approveRec, http.StatusOK)
@@ -142,6 +143,7 @@ func TestR7bInvalidSelectionBlocksEntireOnboardingBatch(t *testing.T) {
 		map[string]any{"type": "customs_excise"},
 	}
 	draft := createDraftWithSelections(t, s, validIndividual(), selections)
+	verifiedTurnoverProof(t, s, draft.Reference)
 	assertStatus(t, submitDraft(t, s, tokenOwner, draft.Reference, 1, ""), http.StatusOK)
 	tampered := mustJSON(t, []any{
 		map[string]any{"type": "income_tax", "requested_start": "on_completion"},
