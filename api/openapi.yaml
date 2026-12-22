@@ -531,6 +531,62 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/parties/account-binding:
+    post:
+      operationId: post_api_v1_parties_account_binding
+      tags: [Party drafts]
+      summary: Link a self-service account to an existing individual
+      description: Omit code to send a one-time code to the phone on file. Repeat with the code and verified assertion to bind. A birth date alone confers no authority. Failed checks return a uniform 403. Organisations require the representative mandate flow.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: An applicant proves identity and control of the phone on file for an unbound active individual.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [tin, eid_assertion]
+              properties:
+                tin: { type: string }
+                eid_assertion: { type: string }
+                birth_date: { type: string, format: date }
+                code: { type: string, writeOnly: true }
+            example: { tin: '000000001', eid_assertion: verified }
+      responses:
+        '200':
+          description: Code sent (bound is false) or account linked (bound is true).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [bound]
+                properties:
+                  bound: { type: boolean }
+              example: { bound: false }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '429':
+          description: The applicant reached the pack limit for failed binding attempts.
+          headers:
+            Retry-After:
+              description: Earliest retry time in HTTP-date format.
+              schema: { type: string }
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/parties/drafts:
     post:
       operationId: post_api_v1_parties_drafts
@@ -7145,6 +7201,7 @@ components:
       type: object
       properties:
         row_key: { type: string }
+        phone: { type: string, description: Existing phone for the imported profile. }
         birth_date: { type: string, format: date }
         company_number: { type: string }
         address: { type: string }

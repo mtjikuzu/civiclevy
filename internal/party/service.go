@@ -98,6 +98,7 @@ type reviseRequest struct {
 
 // Service orchestrates party draft use cases inside store transactions.
 type Service struct {
+	sms             external.LocalSMS
 	companyRegistry fs.FS
 	eid             external.LocalEID
 	directory       external.LocalGLEIF
@@ -186,7 +187,7 @@ func refusalReason(err error) string {
 		return "not_found"
 	case errors.As(err, new(*openApplicationError)):
 		return "application_already_open"
-	case errors.As(err, new(*createLimitError)):
+	case errors.As(err, new(*rateLimitError)):
 		return "application_create_limit"
 	case errors.Is(err, domain.ErrConflict):
 		return "stale_revision"
@@ -200,7 +201,7 @@ func isRefusal(err error) bool {
 	if errors.As(err, &validation) {
 		return true
 	}
-	return errors.As(err, new(*createLimitError)) || errors.Is(err, domain.ErrForbidden) || errors.Is(err, domain.ErrNotFound) ||
+	return errors.As(err, new(*rateLimitError)) || errors.Is(err, domain.ErrForbidden) || errors.Is(err, domain.ErrNotFound) ||
 		errors.Is(err, domain.ErrConflict) || errors.Is(err, domain.ErrInvalid)
 }
 

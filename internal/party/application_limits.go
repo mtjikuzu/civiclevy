@@ -17,9 +17,12 @@ func (e *openApplicationError) Error() string {
 }
 func (e *openApplicationError) Unwrap() error { return domain.ErrConflict }
 
-type createLimitError struct{ retryAt time.Time }
+type rateLimitError struct {
+	retryAt time.Time
+	detail  string
+}
 
-func (*createLimitError) Error() string { return "full application create limit reached" }
+func (e *rateLimitError) Error() string { return e.detail }
 
 // CheckFullOpeningTx serializes creation and reopening of rejected applications.
 // Read in a separate statement after locking so a waiter sees the previous commit.
@@ -59,5 +62,5 @@ ORDER BY created_at DESC LIMIT 1 OFFSET $3`, d.Owner, d.CreatedAt.Add(-window), 
 	if err != nil {
 		return err
 	}
-	return &createLimitError{retryAt: created.Add(window)}
+	return &rateLimitError{retryAt: created.Add(window), detail: "full application create limit reached"}
 }

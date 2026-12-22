@@ -41,11 +41,31 @@ func loadBatch(ctx context.Context, db store.DBTX, source string) (storedBatch, 
 	return b, err
 }
 
+type stagedInput struct {
+	RowInput
+	SealedPhone []byte `json:"sealed_phone,omitempty"`
+}
+
+func stageInput(db store.DBTX, row RowInput) (stagedInput, error) {
+	input := stagedInput{RowInput: row}
+	if row.Phone == nil {
+		return input, nil
+	}
+	input.Phone = nil
+	sealed, err := store.ProfileKey(db).Seal([]byte(*row.Phone))
+	input.SealedPhone = sealed
+	return input, err
+}
+
 func insertMembers(ctx context.Context, db store.DBTX, c batchCommand, rows []batchRow, out PreviewResult) error {
 	repeated := repeatedIssues(out.Issues)
 	for _, row := range rows {
-		_, err := db.Exec(ctx, `INSERT INTO migration_row(source,row_key,row_no,input,repeated) VALUES($1,$2,$3,$4,COALESCE($5::jsonb,'[]'))`,
-			c.source, row.key(), row.Row, row.RowInput, repeated[row.Row])
+		input, err := stageInput(db, row.RowInput)
+		if err != nil {
+			return err
+		}
+		_, err = db.Exec(ctx, `INSERT INTO migration_row(source,row_key,row_no,input,repeated) VALUES($1,$2,$3,$4,COALESCE($5::jsonb,'[]'))`,
+			c.source, row.key(), row.Row, input, repeated[row.Row])
 		if err != nil {
 			return err
 		}
@@ -116,10 +136,20 @@ func importRows(ctx context.Context, db store.DBTX, source string) ([]ImportRow,
 
 func loadAttempt(ctx context.Context, db store.DBTX, source string, item ImportRow) (batchRow, []PreviewIssue, bool, error) {
 	row := batchRow{Row: item.Row}
+	var input stagedInput
 	var repeated []PreviewIssue
-	err := db.QueryRow(ctx, `SELECT input,repeated FROM migration_row WHERE source=$1 AND row_key=$2 AND status=$3 AND attempts=$4 FOR UPDATE`, source, item.Key, item.Status, item.Attempts).Scan(&row.RowInput, &repeated)
+	err := db.QueryRow(ctx, `SELECT input,repeated FROM migration_row WHERE source=$1 AND row_key=$2 AND status=$3 AND attempts=$4 FOR UPDATE`, source, item.Key, item.Status, item.Attempts).Scan(&input, &repeated)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return row, nil, false, nil
+	}
+	row.RowInput = input.RowInput
+	if err == nil && len(input.SealedPhone) > 0 {
+		raw, openErr := store.ProfileKey(db).Open(input.SealedPhone)
+		if openErr != nil {
+			return row, nil, false, openErr
+		}
+		phone := string(raw)
+		row.Phone = &phone
 	}
 	return row, repeated, err == nil, err
 }

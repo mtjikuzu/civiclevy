@@ -228,6 +228,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/register/statistics` | `get_api_v1_register_statistics` |
 | GET | `/api/v1/pack` | `get_api_v1_pack` |
 | HEAD | `/api/v1/pack` | `head_api_v1_pack` |
+| POST | `/api/v1/parties/account-binding` | `post_api_v1_parties_account_binding` |
 | POST | `/api/v1/parties/drafts` | `post_api_v1_parties_drafts` |
 | GET | `/api/v1/parties/drafts/{id}` | `get_api_v1_parties_drafts_id` |
 | PUT | `/api/v1/parties/drafts/{id}` | `put_api_v1_parties_drafts_id` |
@@ -415,6 +416,14 @@ Operation families:
   country pack (edition, validity days, languages, party kinds, residence
   statuses, legal forms, sectors, document kinds and enabled tax types). It is
   still mounted behind authentication, despite being public self-service data.
+- **Account binding**. POST the TIN and principal-bound `eid_assertion` handle
+  to `/api/v1/parties/account-binding`. When `bound` is false, repeat with the
+  delivered `code` and a new idempotency key. Only the latest code works.
+  Configure `CIVICLEVY_EID_DIR` for trusted assertions and `CIVICLEVY_SMS_DIR`
+  for a separate private SMS pickup directory. The local delivery agent must
+  send each JSON file's `code` to its `phone` and remove the file promptly.
+  Without a configured spool, binding fails closed. Migration rows may supply
+  an existing `phone`. Binding never accepts a replacement contact.
 - **Party drafts**: `POST /api/v1/parties/drafts` captures a draft owned by an
   applicant or assisted by a maker in its active office. `GET` and `PUT` read or
   revise a draft with optimistic revision matching; `GET .../completeness`
