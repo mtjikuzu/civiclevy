@@ -978,7 +978,7 @@ func parseTypeStatusProposedState(value *string, issues *issueList) string {
 	return proposed
 }
 
-func parseTypeStatusEvidence(req TypeStatusProposalRequest, proposed, today string, issues *issueList) (supporting, eventDate string) {
+func parseTypeStatusEvidence(req TypeStatusProposalRequest, proposed, today string, suspensionStart bool, issues *issueList) (supporting, eventDate string) {
 	if req.SupportingReference != nil {
 		supporting = *req.SupportingReference
 		if utf8.RuneCountInString(supporting) > 160 {
@@ -993,17 +993,23 @@ func parseTypeStatusEvidence(req TypeStatusProposalRequest, proposed, today stri
 	if required && strings.TrimSpace(supporting) == "" {
 		issues.add(supportingReferencePointer, reasonMissing, "supporting reference is required")
 	}
-	if required && eventDate == "" {
-		issues.add(eventDatePointer, reasonMissing, "event date is required")
-	}
-	if eventDate != "" {
-		if !validDay(eventDate) {
-			issues.add(eventDatePointer, reasonInvalidFormat, detailInvalidDate)
-		} else if eventDate > today {
-			issues.add(eventDatePointer, "future_date", "event date cannot be in the future")
-		}
-	}
+	validateStatusEventDate(eventDate, today, required, suspensionStart, issues)
 	return supporting, eventDate
+}
+
+func validateStatusEventDate(eventDate, today string, required, suspensionStart bool, issues *issueList) {
+	switch {
+	case eventDate == "":
+		if required {
+			issues.add(eventDatePointer, reasonMissing, "event date is required")
+		}
+	case !validDay(eventDate):
+		issues.add(eventDatePointer, reasonInvalidFormat, detailInvalidDate)
+	case suspensionStart && eventDate < today:
+		issues.add(eventDatePointer, "past_date", "suspension start cannot be in the past")
+	case !suspensionStart && eventDate > today:
+		issues.add(eventDatePointer, "future_date", "event date cannot be in the future")
+	}
 }
 
 func parseTypeStatusProposal(req TypeStatusProposalRequest, reg TypeRegistration, today string) (proposed, reason, supporting, eventDate string, err error) {
@@ -1011,7 +1017,7 @@ func parseTypeStatusProposal(req TypeStatusProposalRequest, reg TypeRegistration
 	revision := parseOptionalTypeRevision(req.Revision, &issues)
 	reason = parseRequiredReason(req.Reason, &issues)
 	proposed = parseTypeStatusProposedState(req.ProposedState, &issues)
-	supporting, eventDate = parseTypeStatusEvidence(req, proposed, today, &issues)
+	supporting, eventDate = parseTypeStatusEvidence(req, proposed, today, proposed == TypeStatusProposalSuspended, &issues)
 	if len(issues) > 0 {
 		return "", "", "", "", validationError(issues)
 	}

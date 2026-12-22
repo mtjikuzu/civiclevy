@@ -54,6 +54,7 @@ func (s *Service) initiateSuspensionClearance(ctx context.Context, tx pgx.Tx, in
 	proposedDate := statusReq.EventDate
 	if !validDay(proposedDate) {
 		proposedDate = today
+		in.statusReq.EventDate = today
 	}
 	current, err := s.loadOutstandingReturns(ctx, data.taxpayer.Reference, data.taxpayer.TIN,
 		data.reg.Type, proposedDate)
@@ -68,6 +69,9 @@ func (s *Service) initiateSuspensionClearance(ctx context.Context, tx pgx.Tx, in
 			OutstandingPrerequisites: remaining,
 		}
 		return data.reg, nil
+	}
+	if proposedDate < today {
+		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
 	}
 	c, err := s.openOrAdvanceSuspensionCaseTx(ctx, tx, in)
 	if err != nil {
@@ -106,7 +110,7 @@ func (s *Service) openOrAdvanceSuspensionCaseTx(ctx context.Context, tx pgx.Tx, 
 
 func (s *Service) resolveOrCreateSuspensionCaseTx(ctx context.Context, tx pgx.Tx, in suspensionClearanceInput) (SuspensionCase, bool, error) {
 	actor, data, statusReq := in.actor, in.data, in.statusReq
-	reason, now, today := in.reason, in.now, in.today
+	reason, now := in.reason, in.now
 	pendingRef, err := pendingSuspensionCaseForRegistration(ctx, tx, data.reg.Reference)
 	if err != nil {
 		return SuspensionCase{}, false, err
@@ -136,7 +140,7 @@ func (s *Service) resolveOrCreateSuspensionCaseTx(ctx context.Context, tx pgx.Tx
 		Reference: reference, Registration: data.reg.Reference,
 		Taxpayer: data.taxpayer.Reference, TaxType: data.reg.Type,
 		State: SuspensionCaseStateOpened, Revision: 1,
-		Supervisor: string(actor.ID), Reason: caseReason, StartDate: today,
+		Supervisor: string(actor.ID), Reason: caseReason, StartDate: statusReq.EventDate,
 		CreatedAt: now, UpdatedAt: now, Checks: []SuspensionCheck{},
 	}
 	if err := insertSuspensionCase(ctx, tx, c); err != nil {
@@ -199,7 +203,7 @@ func (s *Service) suspensionClearanceView(ctx context.Context, db store.DBTX, c 
 
 func (s *Service) suspensionPermittedFor(ctx context.Context, db store.DBTX, actor auth.Principal,
 	c SuspensionCase, data typeActionContext, gatesPassed bool) bool {
-	if !gatesPassed || c.State != SuspensionCaseStateCleared || IsTerminalSuspensionCaseState(c.State) {
+	if !gatesPassed || c.State != SuspensionCaseStateCleared || c.FinalChecker != "" || c.StartDate < suspensionToday(s.clock.Now()) {
 		return false
 	}
 	if string(actor.ID) == c.Supervisor || !actor.HasRole(auth.RoleChecker) {
@@ -428,6 +432,7 @@ func (s *Service) GetSuspensionCaseCheck(ctx context.Context, actor auth.Princip
 		TaxType:             c.TaxType,
 		State:               c.State,
 		Revision:            c.Revision,
+		StartDate:           c.StartDate,
 		Gates:               gates,
 		GatesPassed:         passed,
 		GatesOutstanding:    outstanding,

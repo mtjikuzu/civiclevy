@@ -306,7 +306,7 @@ func parseTaxpayerStatusProposal(req TypeStatusProposalRequest, state string, re
 			return "", "", "", "", ErrStateConflict
 		}
 	}
-	supporting, eventDate = parseTypeStatusEvidence(req, proposed, today, &issues)
+	supporting, eventDate = parseTypeStatusEvidence(req, proposed, today, false, &issues)
 	if len(issues) > 0 {
 		return "", "", "", "", validationError(issues)
 	}

@@ -133,6 +133,20 @@ func transitionSuspensionCaseState(ctx context.Context, db store.DBTX, reference
 	return tag.RowsAffected() == 1, nil
 }
 
+func saveSuspensionApproval(ctx context.Context, db store.DBTX, c SuspensionCase, now time.Time) error {
+	tag, err := db.Exec(ctx, `UPDATE suspension_case
+ SET revision = revision + 1, final_checker = $3, reason = $4, updated_at = $5
+ WHERE reference = $1 AND revision = $2 AND state = 'cleared' AND final_checker = ''`,
+		c.Reference, c.Revision, c.FinalChecker, c.Reason, now)
+	if err != nil {
+		return fmt.Errorf("schedule suspension: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return ErrStaleRevision
+	}
+	return nil
+}
+
 func markSuspensionCaseExecuted(ctx context.Context, db store.DBTX, reference string, revision int,
 	finalChecker, reason string, now time.Time) (bool, error) {
 	tag, err := db.Exec(ctx,
