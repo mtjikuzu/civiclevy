@@ -9,15 +9,26 @@ import (
 func TestE15fPartnershipCannotRequestIncomeWithOnePartner(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
-	profile := withAddress(validOrganisation(), "8 Partner Road")
+	profile := validOrganisation()
 	profile["legal_form"] = "partnership"
-	profile["ownership"] = []map[string]any{{"role": "partner", "full_name": "One", "identifier": "ONE", "ownership_percent": "50"}, {"role": "partner", "full_name": "Two", "identifier": "TWO", "ownership_percent": "50"}}
+	partners := []OwnershipParty{
+		{Role: "partner", FullName: "One", Identifier: "ONE", OwnershipPercent: "50"},
+		{Role: "partner", FullName: "Two", Identifier: "TWO", OwnershipPercent: "50"},
+	}
+	profile["ownership"] = partners
+	s.svc.simulations[ownershipProvider] = simulation{match: func(fields map[string]string) bool {
+		return fields[fieldCompanyNumber] == profile["company_number"] && matchesDeclaration(fields[fieldOwnershipDigest], partners)
+	}}
 	choice := map[string]any{"type": "income_tax", "details": map[string]any{"category": "partnership", "partner_count": 1}}
 	rec := s.request(t, tokenOwner, http.MethodPost, "/api/v1/parties/drafts", selectionDraftBody(t, "organisation", "full", profile, []any{choice}), "")
 	assertStatus(t, rec, http.StatusUnprocessableEntity)
 	if !strings.Contains(rec.Body.String(), "/selections/0/details/partner_count") || scalarInt(t, s.store, "SELECT count(*) FROM type_registration") != 0 {
 		t.Fatal(rec.Body)
 	}
+	tin := e7bApproveOrganisation(t, s, profile).Taxpayer.TIN
+	rejectDetails(t, s, tin, choice, "partner_count")
+	choice["details"] = map[string]any{"category": "partnership", "partner_count": 2}
+	createLaterTypeBatch(t, s, tokenOwner, tin, choice)
 }
 
 func rejectDetails(t *testing.T, s *testServer, tin string, choice map[string]any, field string) {
@@ -70,7 +81,7 @@ func TestE15fCorporateFlagsSurviveRead(t *testing.T) {
 		t.Run(category, func(t *testing.T) {
 			t.Parallel()
 			s := newTestServer(t)
-			tin := e7bApproveOrganisation(t, s, withAddress(validOrganisation(), "9 Market Road")).Taxpayer.TIN
+			tin := e7bApproveOrganisation(t, s, validOrganisation()).Taxpayer.TIN
 			details := map[string]any{"category": category}
 			if category == "non_profit" {
 				details["exemption_evidence"] = "EX-123"
