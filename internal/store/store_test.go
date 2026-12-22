@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -417,5 +418,35 @@ func TestStoreSatisfiesDBTX(t *testing.T) {
 	}
 	if err := rows.Err(); err != nil {
 		t.Fatalf("DBTX.Query rows: %v", err)
+	}
+}
+
+func TestSaturatedWorkerPoolLeavesRequestConnectionsAvailable(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	st := storetest.New(t)
+	workers, err := st.WorkerPool(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = workers.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		var timeout string
+		if err := tx.QueryRow(ctx, "SHOW statement_timeout").Scan(&timeout); err != nil {
+			return err
+		}
+		if timeout != "10s" {
+			t.Errorf("worker statement timeout = %q", timeout)
+		}
+		// The only worker connection is checked out by this transaction.
+		wait, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+		defer cancel()
+		if _, err := workers.Exec(wait, "SELECT 1"); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("second worker = %v", err)
+		}
+		_, err := st.Exec(ctx, "SELECT 1")
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }

@@ -103,3 +103,20 @@ func TestE1kReclaimSkipsExhaustedPageAndRetainsCutoff(t *testing.T) {
 	requireEqual(t, "fixed cutoff", result.Due, escalationBatchSize+2)
 	requireTrue(t, "old owner cannot record failures", errors.Is(lease.RecordFailure(ctx, notices[0].ID), jobs.ErrLost))
 }
+
+func TestE1kLeaseLossAbortsPageWithoutSpendingRetries(t *testing.T) {
+	t.Parallel()
+	c := newStepClock(testInstant)
+	svc, st, _ := newTestService(t, c)
+	threeDue(t, svc, c)
+	ctx := t.Context()
+	lease, err := jobs.Claim(ctx, st, c, escalationKey(c.Now()), c.Now())
+	requireNoError(t, "claim", err)
+	c.Advance(time.Hour)
+	run := escalationRun{svc: svc, lease: lease, requestID: "expired", scheduled: true}
+	var result EscalationResult
+	err = run.process(ctx, &result)
+	requireTrue(t, "lost lease", errors.Is(err, jobs.ErrLost))
+	requireEqual(t, "attempts", scalarCount(t, st, "SELECT count(*) FROM job_item_failure"), int64(0))
+	requireEqual(t, "events", len(escalationEvents(t, st)), 0)
+}

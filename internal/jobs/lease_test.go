@@ -101,3 +101,44 @@ func TestWindowRetryAndCompletion(t *testing.T) {
 		t.Fatal("empty key accepted")
 	}
 }
+
+func TestFailureCountSurvivesReclaimWithoutAdvancingProgress(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	st := storetest.New(t)
+	now := time.Date(2026, 12, 17, 1, 0, 0, 0, time.UTC)
+	key := Key{"escalate", "office", now}
+	claim := func(at time.Time) *Lease {
+		t.Helper()
+		l, err := Claim(ctx, st, clock.NewFixedClock(at), key, at)
+		if err != nil || l == nil {
+			t.Fatalf("claim = %v, %v", l, err)
+		}
+		if l.Key() != key {
+			t.Fatalf("window = %v", l.Key())
+		}
+		return l
+	}
+	old := claim(now)
+	if err := old.RecordFailure(ctx, 7); err != nil {
+		t.Fatal(err)
+	}
+	current := claim(now.Add(leaseDuration))
+	if err := old.RecordFailure(ctx, 7); !errors.Is(err, ErrLost) {
+		t.Fatalf("stale failure = %v", err)
+	}
+	if err := current.RecordFailure(ctx, 7); err != nil {
+		t.Fatal(err)
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := current.RecordFailure(canceled, 7); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled failure = %v", err)
+	}
+	var attempts, progress int
+	err := st.QueryRow(ctx, `SELECT attempts, progress FROM job_item_failure
+ JOIN job_run USING (job,scope,due_window) WHERE item_id=7`).Scan(&attempts, &progress)
+	if err != nil || attempts != 2 || progress != 0 {
+		t.Fatalf("attempts=%d progress=%d err=%v", attempts, progress, err)
+	}
+}
