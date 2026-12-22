@@ -17,8 +17,12 @@ type successionFixture struct {
 
 func newSuccessionFixture(t *testing.T, kind string) *successionFixture {
 	t.Helper()
+	return successionFixtureWithProfile(t, kind, validOrganisation())
+}
+
+func successionFixtureWithProfile(t *testing.T, kind string, profile map[string]any) *successionFixture {
+	t.Helper()
 	s := newTestServer(t)
-	profile := validOrganisation()
 	profile["annual_turnover"] = "1000000.00"
 	old := e7bApproveOrganisation(t, s, profile)
 	reg := activateTypes(t, s, old.Taxpayer.TIN, "2026-12-15", "vat")["vat"]

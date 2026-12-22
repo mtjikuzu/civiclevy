@@ -1721,7 +1721,7 @@ paths:
       operationId: post_api_v1_taxpayers_tin_successions
       tags: [Taxpayer]
       summary: Record business succession
-      description: The path identifies the predecessor. The registry snapshots its name and links the specified type registration to the purchase. An unpaid debit generates one Compliance alert.
+      description: The path identifies the predecessor. The registry snapshots the legal and trading names and any FIN issued for the specified type registration. Merger and demerger require two organisations, incorporation a sole proprietor and an organisation, and inheritance two individuals. An unpaid debit generates one Compliance alert.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -7674,7 +7674,8 @@ components:
       type: object
       required: [kind, successor_tin, type_reference, transaction_date, value, supporting_reference]
       properties:
-        kind: { type: string, enum: [acquisition, merger] }
+        kind: { type: string, enum: [acquisition, merger, demerger, incorporation, inheritance] }
+        going_concern: { type: boolean, description: Going-concern declaration for VAT and risk review. Omitted when unknown. }
         successor_tin: { type: string }
         type_reference: { type: string, description: A tax type registration of the predecessor. }
         transaction_date: { type: string, format: date }
@@ -7686,10 +7687,14 @@ components:
       properties:
         reference: { type: string }
         predecessor_tin: { type: string }
-        predecessor_name: { type: string }
+        predecessor_name: { type: string, description: Legal name at recording. }
+        predecessor_trading_name: { type: string, description: Primary trading name at recording. }
+        predecessor_trading_names: { type: array, items: { type: string }, description: Trading aliases at recording. }
+        predecessor_fin: { type: string, description: FIN issued for the selected predecessor tax-type registration at recording. }
         revision: { type: integer }
         state: { type: string, enum: [pending, approved] }
-        kind: { type: string, enum: [acquisition, merger] }
+        kind: { type: string, enum: [acquisition, merger, demerger, incorporation, inheritance] }
+        going_concern: { type: boolean, description: Going-concern declaration for VAT and risk review. Omitted when unknown. }
         successor_tin: { type: string }
         type_reference: { type: string, description: A tax type registration of the predecessor. }
         transaction_date: { type: string, format: date }
@@ -8498,6 +8503,7 @@ components:
     SuccessionRequestExample:
       value:
         kind: acquisition
+        going_concern: true
         successor_tin: '000000013'
         type_reference: type-example
         transaction_date: '2026-05-01'
@@ -8508,9 +8514,12 @@ components:
         reference: succession-example
         predecessor_tin: '000000012'
         predecessor_name: Example Holdings Ltd
+        predecessor_trading_name: Exco
+        predecessor_fin: VAT-123
         revision: 1
         state: pending
         kind: acquisition
+        going_concern: true
         successor_tin: '000000013'
         type_reference: type-example
         transaction_date: '2026-05-01'
@@ -8521,9 +8530,12 @@ components:
         reference: succession-example
         predecessor_tin: '000000012'
         predecessor_name: Example Holdings Ltd
+        predecessor_trading_name: Exco
+        predecessor_fin: VAT-123
         revision: 2
         state: approved
         kind: acquisition
+        going_concern: true
         successor_tin: '000000013'
         type_reference: type-example
         transaction_date: '2026-05-01'
