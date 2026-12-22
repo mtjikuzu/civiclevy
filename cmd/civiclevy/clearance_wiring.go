@@ -28,6 +28,6 @@ func (j clearanceDailyJob) RunDaily(ctx context.Context, requestID string) error
 	if j.svc == nil {
 		return nil
 	}
-	_, err := j.svc.RunDaily(ctx, requestID)
+	_, err := j.svc.RunScheduledDaily(ctx, requestID)
 	return err
 }

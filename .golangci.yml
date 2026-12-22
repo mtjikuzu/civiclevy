@@ -104,6 +104,16 @@ linters:
               desc: standard net/http only
             - pkg: github.com/gorilla/mux
               desc: standard net/http only
+        jobs_isolation:
+          list-mode: strict
+          files:
+            - "**/internal/jobs/**"
+            - "!$test"
+          allow:
+            - $gostd
+            - github.com/jackc/pgx/v5
+            - github.com/mtjikuzu/civiclevy/internal/clock$
+            - github.com/mtjikuzu/civiclevy/internal/store$
         domain_leaf:
           list-mode: strict
           files:

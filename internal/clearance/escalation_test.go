@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/jobs"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
@@ -301,14 +302,16 @@ func TestE1cEscalationHelpersSkipAlreadyHandledNoticesAndReportErrors(t *testing
 	if _, err := svc.AcknowledgeNotice(t.Context(), notice.ID); err != nil {
 		t.Fatalf("AcknowledgeNotice: %v", err)
 	}
-	escalated, err := svc.escalateNotice(t.Context(), notice.ID, deadline, "req-skip")
+	lease, err := jobs.Claim(t.Context(), st, c, escalationKey(deadline), deadline)
+	requireNoError(t, "claim", err)
+	escalated, err := svc.escalateNotice(t.Context(), notice.ID, lease, "req-skip")
 	if err != nil {
 		t.Fatalf("escalateNotice acknowledged: %v", err)
 	}
 	if escalated {
 		t.Fatal("escalateNotice acknowledged = true, want false")
 	}
-	if escalated, err := svc.escalateNotice(t.Context(), 999999, deadline, "req-missing"); err != nil || escalated {
+	if escalated, err := svc.escalateNotice(t.Context(), 999999, lease, "req-missing"); err != nil || escalated {
 		t.Fatalf("escalateNotice missing = %v, %v; want false, nil", escalated, err)
 	}
 	err = st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
