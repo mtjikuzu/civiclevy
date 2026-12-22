@@ -90,6 +90,7 @@ const taxTypeRegistrationPurpose = "tax_type_registration"
 
 const (
 	fieldState            = "state"
+	fieldPackVersion      = "pack_version"
 	fieldKind             = "kind"
 	fieldTaxpayer         = "taxpayer"
 	fieldSuspensionCase   = "suspension_case"
@@ -224,7 +225,7 @@ func TypeRegistrationTransition(from, to string) (Event, bool) {
 
 var transitionTable = map[string]map[string]Event{
 	StateDraft: {
-		StateSubmitted: {PreviousState: StateDraft, NextState: StateSubmitted, Action: ActionSubmitted, ChangedFields: []string{fieldState, "pack_version"}},
+		StateSubmitted: {PreviousState: StateDraft, NextState: StateSubmitted, Action: ActionSubmitted, ChangedFields: []string{fieldState, fieldPackVersion}},
 		StateCancelled: {PreviousState: StateDraft, NextState: StateCancelled, Action: ActionWithdrawn, ChangedFields: []string{fieldState}},
 	},
 	StateSubmitted: {

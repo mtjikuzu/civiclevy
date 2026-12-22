@@ -1036,12 +1036,8 @@ func (s *Service) submitCore(ctx context.Context, tx pgx.Tx, actor auth.Principa
 	if len(holds) > 0 {
 		nextState = StateHeld
 	}
-	ok, err := pinSubmission(ctx, tx, submissionPinInput{office: app.Office, reference: app.Reference, revision: app.Revision, fromState: StateDraft, toState: nextState, packVersion: s.pack.Edition, now: now, holds: holds, passReason: app.PassReason})
-	if err != nil {
+	if _, err := s.pinSubmissionState(ctx, tx, app, holds, nextState, now, false); err != nil {
 		return result{}, err
-	}
-	if !ok {
-		return result{}, refuse(app.Reference, app.Office, ErrStateConflict)
 	}
 	return s.finishSubmission(ctx, tx, actor, requestID, submissionDetails{
 		app: app, lineage: lineage, holds: holds, nextState: nextState, now: now, metadata: metadata,
@@ -1058,7 +1054,11 @@ func (s *Service) routeSubmission(app *Application, req SubmitRequest) map[strin
 		named = *req.Office
 	}
 	route := s.pack.RouteApplication(app.Profile.RoutingFacts(s.pack, app.Kind), named)
-	metadata := map[string]any{"routing_rule_id": route.RuleID, "submission_office": route.Office, "pack_version": s.pack.Edition}
+	metadata := map[string]any{
+		"routing_rule_id":   route.RuleID,
+		"submission_office": route.Office,
+		fieldPackVersion:    s.pack.Edition,
+	}
 	if app.Source == sourceAssisted {
 		metadata["submission_office"] = app.Office
 	}
@@ -1080,7 +1080,12 @@ func (s *Service) finishSubmission(ctx context.Context, tx pgx.Tx, actor auth.Pr
 	if err := s.captureSubmissionChanges(ctx, tx, d.app, d.now); err != nil {
 		return result{}, err
 	}
-	if err := s.writeHistory(ctx, tx, historyInput{target: d.app.Reference, revision: d.app.Revision, action: ActionSubmitted, metadata: d.metadata, actor: actor.ID, office: d.app.Office, previous: StateDraft, next: StateSubmitted, changed: []string{fieldState, "pack_version"}, reason: "", purpose: purposeDecision, channel: d.app.Source, requestID: requestID}); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{
+		target: d.app.Reference, revision: d.app.Revision, action: ActionSubmitted,
+		metadata: d.metadata, actor: actor.ID, office: d.app.Office,
+		previous: StateDraft, next: StateSubmitted, changed: []string{fieldState, fieldPackVersion},
+		purpose: purposeDecision, channel: d.app.Source, requestID: requestID,
+	}); err != nil {
 		return result{}, err
 	}
 	if err := s.recordDecision(ctx, tx, decisionInput{app: d.app, action: DecisionSubmitted, actor: actor.ID, reason: "", packVersion: s.pack.Edition, now: d.now}); err != nil {

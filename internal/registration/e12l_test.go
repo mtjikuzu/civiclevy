@@ -111,3 +111,20 @@ func TestE12lInvalidRoutingInputs(t *testing.T) {
 		}
 	}
 }
+
+func TestE12lResubmissionKeepsFirstOffice(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	profile := validIndividual()
+	d := createDraft(t, s, tokenOwner, "individual", "full", profile)
+	assertStatus(t, submitDraft(t, s, tokenOwner, d.Reference, 1, ""), http.StatusOK)
+	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, returnPath(d.Reference), actionBody(t, 1, "correct address"), ""), http.StatusOK)
+	profile["addresses"].([]any)[0].(map[string]any)["district_code"] = "DIST-B"
+	body := mustJSON(t, map[string]any{"revision": 1, "profile": profile})
+	assertStatus(t, s.request(t, tokenOwner, http.MethodPost, revisePath(d.Reference), body, ""), http.StatusOK)
+	rec := submitDraft(t, s, tokenOwner, d.Reference, 2, "")
+	assertStatus(t, rec, http.StatusOK)
+	if got := decodeApp(t, rec).Office; got != "A" {
+		t.Fatalf("resubmission office = %q", got)
+	}
+}
