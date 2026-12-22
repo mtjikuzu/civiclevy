@@ -151,7 +151,7 @@ func freshReservation(t *testing.T, st *store.Store, application string) Reserva
 		&r.Reference, &r.Key.Kind, &r.Key.Issuer, &r.Key.DocumentKind, &r.Key.Number,
 		&r.OfficialName, &r.TradingName, &r.BirthDate, &r.Locality, &r.Application,
 		&r.Revision, &r.Lineage, &r.Party, &r.Office, &r.State, &r.PackVersion,
-		&r.CreatedAt, &r.UpdatedAt,
+		&r.CreatedAt, &r.UpdatedAt, &r.Gender, &r.TradeNumber, &r.TradingNames,
 	)
 	if err != nil {
 		t.Fatalf("fresh read identity record %q: %v", application, err)

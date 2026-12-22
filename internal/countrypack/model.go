@@ -176,6 +176,17 @@ type TIN struct {
 	Weights      []int  `json:"weights"`
 }
 
+// SimilarityRules configures optional profile fields and percentage-point weights.
+type SimilarityRules struct {
+	GenderCodes      []string   `json:"genderCodes"`
+	TradeNumber      LengthSpec `json:"tradeNumber"`
+	SimilarityWeight int        `json:"similarityWeight"`
+	PhoneticWeight   int        `json:"phoneticWeight"`
+	BirthDateWeight  int        `json:"birthDateWeight"`
+	GenderWeight     int        `json:"genderWeight"`
+	NumberWeight     int        `json:"numberWeight"`
+}
+
 // NameComparison holds the name normalisation and similarity thresholds. The
 // advisory threshold admits a comparison for review and the blocking threshold
 // holds the application until cleared. The advisory threshold must be lower.

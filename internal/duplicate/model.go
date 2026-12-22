@@ -89,22 +89,26 @@ var ErrIncompleteIdentity = domain.NewError(domain.CodeInvalid, "identity key is
 // document kind and number (or kind, issuer and company number for an
 // organisation).
 type Subject struct {
-	Kind          string `json:"kind,omitempty"`
-	Issuer        string `json:"issuer,omitempty"`
-	DocumentKind  string `json:"document_kind,omitempty"`
-	Number        string `json:"number,omitempty"`
-	OfficialName  string `json:"official_name,omitempty"`
-	TradingName   string `json:"trading_name,omitempty"`
-	BirthDate     string `json:"birth_date,omitempty"`
-	Locality      string `json:"locality,omitempty"`
-	BankReference string `json:"bank_reference,omitempty"`
-	LEI           string `json:"lei,omitempty"`
+	Kind          string   `json:"kind,omitempty"`
+	Issuer        string   `json:"issuer,omitempty"`
+	DocumentKind  string   `json:"document_kind,omitempty"`
+	Number        string   `json:"number,omitempty"`
+	OfficialName  string   `json:"official_name,omitempty"`
+	TradingName   string   `json:"trading_name,omitempty"`
+	BirthDate     string   `json:"birth_date,omitempty"`
+	Gender        string   `json:"gender,omitempty"`
+	TradeNumber   string   `json:"trade_number,omitempty"`
+	TradingNames  []string `json:"trading_names,omitempty"`
+	Locality      string   `json:"locality,omitempty"`
+	BankReference string   `json:"bank_reference,omitempty"`
+	LEI           string   `json:"lei,omitempty"`
 }
 
 // Names carries the official name and optional alias used by the name rule.
 type Names struct {
 	OfficialName string
 	TradingName  string
+	TradingNames []string
 }
 
 // Key is a normalised full identity key. The key includes kind so a person's
@@ -131,6 +135,9 @@ type Reservation struct {
 	OfficialName string    `json:"official_name,omitempty"`
 	TradingName  string    `json:"trading_name,omitempty"`
 	BirthDate    string    `json:"birth_date,omitempty"`
+	Gender       string    `json:"gender,omitempty"`
+	TradeNumber  string    `json:"trade_number,omitempty"`
+	TradingNames []string  `json:"trading_names,omitempty"`
 	Locality     string    `json:"locality,omitempty"`
 	Application  string    `json:"application"`
 	Revision     int       `json:"revision"`
@@ -406,17 +413,27 @@ type namePair struct {
 	field      string
 }
 
-func namePairs(left, right Names) []namePair {
-	lo := NormalizeName(left.OfficialName)
-	la := NormalizeName(left.TradingName)
-	ro := NormalizeName(right.OfficialName)
-	ra := NormalizeName(right.TradingName)
-	return []namePair{
-		{left: lo, right: ro, leftLabel: "official name", rightLabel: "candidate official name", field: "official_name:official_name"},
-		{left: lo, right: ra, leftLabel: "official name", rightLabel: "candidate alias", field: "official_name:trading_name"},
-		{left: la, right: ro, leftLabel: "alias", rightLabel: "candidate official name", field: "trading_name:official_name"},
-		{left: la, right: ra, leftLabel: "alias", rightLabel: "candidate alias", field: "trading_name:trading_name"},
+type nameValue struct{ field, label, value string }
+
+func (n Names) values() []nameValue {
+	values := []nameValue{{"official_name", "official name", NormalizeName(n.OfficialName)}, {"trading_name", "alias", NormalizeName(n.TradingName)}}
+	for i, name := range n.TradingNames {
+		values = append(values, nameValue{fmt.Sprintf("trading_names/%d", i), "alias", NormalizeName(name)})
 	}
+	return values
+}
+
+func namePairs(left, right Names) []namePair {
+	a, b := left.values(), right.values()
+	var pairs []namePair
+	for _, l := range a {
+		for _, r := range b {
+			if l.value != "" && r.value != "" {
+				pairs = append(pairs, namePair{l.value, r.value, l.label, "candidate " + r.label, l.field + ":" + r.field})
+			}
+		}
+	}
+	return pairs
 }
 
 func bothLongEnough(left, right string, minLength int) bool {
@@ -446,55 +463,52 @@ func CompareNames(pack *countrypack.Pack, left, right Names) (string, string, bo
 // registered and trading names. Exact equality always matches; otherwise the
 // highest field similarity must reach the pack's advisory threshold.
 func ScoreNames(pack *countrypack.Pack, left, right Names) NameMatchResult {
-	minLength := 0
-	if pack != nil {
-		minLength = pack.NameComparison.MinLengthForEdit
-	}
+	return scoreNames(pack, left, right, nil)
+}
+
+// Only the strongest name pair contributes, regardless of how many aliases match.
+func scoreNames(pack *countrypack.Pack, left, right Names, extra []NameFieldScore) NameMatchResult {
 	advisory, blocking := nameThresholds(pack)
-	pairs := namePairs(left, right)
-	fields := make([]NameFieldScore, 0, len(pairs))
-	best := -1
-	bestPair := namePair{}
-	lastEqual := namePair{}
-	equal := false
-	for _, pair := range pairs {
-		if pair.left == "" || pair.right == "" {
-			continue
-		}
-		score := 0
-		switch {
-		case pair.left == pair.right:
-			score = 100
-			equal = true
-			lastEqual = pair
-		case bothLongEnough(pair.left, pair.right, minLength):
-			score = jaroWinklerScore(pair.left, pair.right)
-		}
-		fields = append(fields, NameFieldScore{
-			Field: pair.field, ApplicationValue: pair.left, CandidateValue: pair.right, Score: score,
-		})
-		if score > best {
-			best = score
-			bestPair = pair
+	var best namePair
+	score := 0
+	var fields []NameFieldScore
+	for _, pair := range namePairs(left, right) {
+		points := pair.points(pack)
+		fields = append(fields, NameFieldScore{Field: pair.field, ApplicationValue: pair.left, CandidateValue: pair.right, Score: points})
+		if points > score || pair.left == pair.right {
+			score, best = points, pair
 		}
 	}
-	if equal {
-		return NameMatchResult{
-			Criterion: CriterionNameEqual, Reason: lastEqual.leftLabel + " equals " + lastEqual.rightLabel,
-			Score: 100, Band: bandForScore(100, advisory, blocking), FieldScores: fields, Matched: true,
-		}
+	for _, field := range extra {
+		score = min(100, score+field.Score)
 	}
-	if best < advisory {
-		return NameMatchResult{Score: max(best, 0), Band: MatchBandBelowAdvisory, FieldScores: fields}
+	result := NameMatchResult{Score: score, Band: bandForScore(score, advisory, blocking), FieldScores: append(fields, extra...)}
+	if score < advisory {
+		return result
 	}
-	return NameMatchResult{
-		Criterion:   CriterionNameSimilar,
-		Reason:      fmt.Sprintf("%s resembles %s with similarity score %d", bestPair.leftLabel, bestPair.rightLabel, best),
-		Score:       best,
-		Band:        bandForScore(best, advisory, blocking),
-		FieldScores: fields,
-		Matched:     true,
+	result.Matched = true
+	result.Criterion = CriterionNameSimilar
+	result.Reason = fmt.Sprintf("%s resembles %s with similarity score %d", best.leftLabel, best.rightLabel, score)
+	if best.left == best.right {
+		result.Criterion = CriterionNameEqual
+		result.Reason = best.leftLabel + " equals " + best.rightLabel
 	}
+	return result
+}
+
+func (p namePair) points(pack *countrypack.Pack) int {
+	if p.left == p.right {
+		return 100
+	}
+	if pack == nil || !bothLongEnough(p.left, p.right, pack.NameComparison.MinLengthForEdit) {
+		return 0
+	}
+	rules := pack.Similarity
+	score := (jaroWinklerScore(p.left, p.right)*rules.SimilarityWeight + 50) / 100
+	if score < rules.PhoneticWeight && sameSound(p.left, p.right) {
+		return rules.PhoneticWeight
+	}
+	return score
 }
 
 func nameThresholds(pack *countrypack.Pack) (advisory, blocking int) {

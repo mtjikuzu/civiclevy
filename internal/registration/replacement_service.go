@@ -164,6 +164,8 @@ func replacementSubject(profile party.Profile, key duplicate.Key) duplicate.Subj
 		Number:       key.Number,
 		OfficialName: joinName(profile.GivenNames, profile.FamilyName),
 		BirthDate:    stringValue(profile.BirthDate),
+		Gender:       stringValue(profile.Gender),
+		TradingNames: profile.TradingNames,
 		Locality:     physicalLocality(profile),
 	}
 }

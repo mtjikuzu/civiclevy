@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -159,6 +160,7 @@ type Profile struct {
 	SpouseName               *string         `json:"spouse_name,omitempty"`
 	SpouseTIN                *string         `json:"spouse_tin,omitempty"`
 	FamilyName               *string         `json:"family_name,omitempty"`
+	TradeNumber              *string         `json:"trade_number,omitempty"`
 	BirthDate                *string         `json:"birth_date,omitempty"`
 	Nationality              *string         `json:"nationality,omitempty"`
 	ArrivalDate              *string         `json:"arrival_date,omitempty"`
@@ -218,6 +220,7 @@ type profileInput struct {
 	SpouseName               *string        `json:"spouse_name"`
 	SpouseTIN                *string        `json:"spouse_tin"`
 	FamilyName               *string        `json:"family_name"`
+	TradeNumber              *string        `json:"trade_number,omitempty"`
 	BirthDate                *string        `json:"birth_date"`
 	Nationality              *string        `json:"nationality"`
 	ArrivalDate              *string        `json:"arrival_date"`
@@ -272,6 +275,7 @@ func (in *profileInput) toProfile(pack *countrypack.Pack, out *issueList) Profil
 		SpouseName:               in.SpouseName,
 		SpouseTIN:                in.SpouseTIN,
 		FamilyName:               in.FamilyName,
+		TradeNumber:              in.TradeNumber,
 		BirthDate:                in.BirthDate,
 		Gender:                   in.Gender,
 		VitalStatus:              in.VitalStatus,
@@ -367,7 +371,6 @@ func validateProfile(kind, purpose string, p *Profile, pack *countrypack.Pack, n
 		rejectIndividualFields(p, out)
 	}
 	if !p.VerifiedEID() {
-		rejectField(p.Gender, pointerGender, "unverified profile", out)
 		rejectField(p.VitalStatus, pointerVitalStatus, "unverified profile", out)
 	} else {
 		checkText(p.Gender, pointerGender, 40, true, out)
@@ -377,9 +380,13 @@ func validateProfile(kind, purpose string, p *Profile, pack *countrypack.Pack, n
 	switch kind {
 	case kindIndividual:
 		validateIndividual(p, pack, now, out)
+		if !p.VerifiedEID() && p.Gender != nil && !slices.Contains(pack.Similarity.GenderCodes, *p.Gender) {
+			out.add(pointerGender, "unknown_code", "unknown gender code")
+		}
 		validateIdentity(p, pack, now, out)
 	case kindOrganisation:
 		validateOrganisation(p, pack, now, out)
+		validateTradeNumber(p, pack.Similarity, out)
 	}
 	validateEvidence(p, pack, out)
 	validateAddresses(p, pack, out)
@@ -402,6 +409,7 @@ func validateProfile(kind, purpose string, p *Profile, pack *countrypack.Pack, n
 }
 
 func rejectOrganisationFields(p *Profile, out *issueList) {
+	rejectField(p.TradeNumber, pointerTradeNumber, "individual", out)
 	rejectField(p.RegisteredName, "/profile/registered_name", "individual", out)
 	rejectField(p.TradingName, "/profile/trading_name", "individual", out)
 	rejectField(p.LegalForm, "/profile/legal_form", "individual", out)
@@ -414,6 +422,7 @@ func rejectOrganisationFields(p *Profile, out *issueList) {
 }
 
 func rejectIndividualFields(p *Profile, out *issueList) {
+	rejectField(p.Gender, pointerGender, "organisation", out)
 	rejectField(p.MaritalStatus, pointerMaritalStatus, "organisation", out)
 	rejectField(p.SpouseName, pointerSpouseName, "organisation", out)
 	rejectField(p.SpouseTIN, pointerSpouseTIN, "organisation", out)

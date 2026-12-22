@@ -6186,7 +6186,7 @@ components:
       type: object
       description: Stored proposed party profile snapshot. Money fields are exact nonnegative decimal strings with pack fractional precision (2 digits in the reference pack), never JSON numbers.
       properties:
-        gender: { type: string, maxLength: 40, description: Verified eID value. Only an unchanged echo is accepted. }
+        gender: { type: string, description: Optional individual gender code from the country pack. For verified eID profiles only an unchanged echo of the verified value is accepted. }
         vital_status: { type: string, maxLength: 40, description: Verified eID value. Only an unchanged echo is accepted. }
         given_names: { type: string, maxLength: 160 }
         family_name: { type: string, maxLength: 160 }
@@ -6197,6 +6197,7 @@ components:
         nationality: { type: string }
         registered_name: { type: string, maxLength: 160 }
         trading_name: { type: string, maxLength: 160 }
+        trade_number: { type: string, description: Organisation trade number under the country pack format. }
         trading_names:
           type: array
           items: { type: string, maxLength: 160 }
@@ -6263,7 +6264,7 @@ components:
           writeOnly: true
           description: Complete replacement of an organisation's protected declarations. Omit to retain the previous revision. Use the legal form's roles and statutory officer kinds. Each person needs an identifier or identifier_absence_reason. Shareholders and partners must declare equity or profit. The reference pack requires a shareholder or senior_managing_official and a public_officer for companies, two partners for partnerships, and a trustee and beneficiary for trusts.
           items: { $ref: '#/components/schemas/OwnershipParty' }
-        gender: { type: string, maxLength: 40, description: Verified eID value. Only an unchanged echo is accepted. }
+        gender: { type: string, description: Optional individual gender code from the country pack. For verified eID profiles only an unchanged echo of the verified value is accepted. }
         vital_status: { type: string, maxLength: 40, description: Verified eID value. Only an unchanged echo is accepted. }
         given_names: { type: string, maxLength: 160 }
         family_name: { type: string, maxLength: 160 }
@@ -6274,6 +6275,7 @@ components:
         nationality: { type: string }
         registered_name: { type: string, maxLength: 160 }
         trading_name: { type: string, maxLength: 160 }
+        trade_number: { type: string, description: Organisation trade number under the country pack format. }
         trading_names:
           type: array
           items: { type: string, maxLength: 160 }
@@ -6626,6 +6628,7 @@ components:
           additionalProperties: { type: string, pattern: '^[a-f0-9]{64}$' }
         evidence_references: { type: array, items: { type: string } }
     NameFieldScore:
+      description: Normalized name pair similarity or corroborating points. Only the highest name score counts toward the total, capped at 100.
       type: object
       required: [field, application_value, candidate_value, score]
       properties:

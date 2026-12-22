@@ -17,6 +17,7 @@ const (
 	pointerGivenNames        = "/profile/given_names"
 	pointerFamilyName        = "/profile/family_name"
 	pointerGender            = "/profile/gender"
+	pointerTradeNumber       = "/profile/trade_number"
 	pointerVitalStatus       = "/profile/vital_status"
 	pointerNationality       = "/profile/nationality"
 	pointerEvidenceReference = "/profile/evidence/reference"
@@ -309,6 +310,18 @@ func validateTrustRoles(p *Profile, kind string, out *issueList) {
 	}
 	validateOptionalText(p.Trustee, "/profile/trustee", 160, out)
 	validateOptionalText(p.Beneficiary, "/profile/beneficiary", 160, out)
+}
+
+func validateTradeNumber(p *Profile, rules countrypack.SimilarityRules, out *issueList) {
+	if p.TradeNumber == nil {
+		return
+	}
+	number, err := normalizeIdentifier(*p.TradeNumber)
+	if err != nil || len(number) < rules.TradeNumber.MinLength || len(number) > rules.TradeNumber.MaxLength {
+		out.add(pointerTradeNumber, "invalid_format", "trade number does not match the country pack")
+		return
+	}
+	p.TradeNumber = &number
 }
 
 func validateTradingNames(p *Profile, out *issueList) {

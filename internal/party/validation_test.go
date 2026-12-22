@@ -82,6 +82,10 @@ func individualValidationCases() []validationCase {
 	tooLong := strings.Repeat("a", 161)
 	evidenceTooLong := strings.Repeat("A", 161)
 	return []validationCase{
+		{name: "unknown gender", mutate: func(p map[string]any) { p["gender"] = "unlisted" }, pointer: pointerGender, reason: "unknown_code"},
+		{name: "trade number on individual", mutate: func(p map[string]any) { p["trade_number"] = "XYZ" }, pointer: pointerTradeNumber, reason: "not_allowed"},
+		{name: "gender on organisation", kind: "organisation", mutate: func(p map[string]any) { p["gender"] = "female" }, pointer: pointerGender, reason: "not_allowed"},
+		{name: "invalid trade number", kind: "organisation", mutate: func(p map[string]any) { p["trade_number"] = "A#B" }, pointer: pointerTradeNumber, reason: "invalid_format"},
 		{name: "given names blank", mutate: func(p map[string]any) { p["given_names"] = "   " }, pointer: "/profile/given_names", reason: "blank"},
 		{name: "given names control", mutate: func(p map[string]any) { p["given_names"] = "Ada\n" }, pointer: "/profile/given_names", reason: "invalid_characters"},
 		{name: "given names too long", mutate: func(p map[string]any) { p["given_names"] = tooLong }, pointer: "/profile/given_names", reason: "too_long"},

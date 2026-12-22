@@ -376,6 +376,15 @@
     "algorithm": "mod11",
     "weights": [ 9, 8, 7, 6, 5, 4, 3, 2 ]
   },
+  "similarity": {
+    "genderCodes": ["female", "male", "non_binary"],
+    "tradeNumber": {"minLength": 1, "maxLength": 40},
+    "similarityWeight": 100,
+    "phoneticWeight": 70,
+    "birthDateWeight": 3,
+    "genderWeight": 2,
+    "numberWeight": 10
+  },
   "nameComparison": {
     "minLengthForEdit": 5,
     "advisoryThreshold": 80,
