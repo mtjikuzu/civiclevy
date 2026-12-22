@@ -157,3 +157,20 @@ func TestE13sCompulsoryIncomeRetainsStatutoryStart(t *testing.T) {
 		t.Fatal(event)
 	}
 }
+
+func TestE13sAuthorityCannotCoverFutureOrMultipleSelections(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	tin := e7bApproveOrganisation(t, s, validOrganisation()).Taxpayer.TIN
+	for _, choices := range [][]map[string]string{
+		{{"type": "income_tax", "requested_start": "2027-01-01"}},
+		{{"type": "income_tax", "requested_start": "2026-11-01"}, {"type": "vat", "requested_start": "2026-10-01"}},
+	} {
+		body := mustJSON(t, map[string]any{"backdate_evidence": "ORDER12345", "selections": choices})
+		rec := s.request(t, tokenSupervisor, http.MethodPost, laterTaxTypesPath(tin), body, "")
+		assertStatus(t, rec, http.StatusForbidden)
+	}
+	if scalarInt(t, s.store, "SELECT count(*) FROM type_registration") != 0 {
+		t.Fatal("refused override created a registration")
+	}
+}

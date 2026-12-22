@@ -1,7 +1,7 @@
 -- +goose Up
 CREATE TABLE type_backdate_authority (
     registration text PRIMARY KEY REFERENCES type_registration(reference),
-    approver text NOT NULL CHECK (approver <> ''),
+    approver text NOT NULL CHECK (length(approver) > 0),
     approved_at timestamptz NOT NULL,
     application text NOT NULL,
     revision integer NOT NULL,
