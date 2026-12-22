@@ -27,12 +27,16 @@ type registryTime struct {
 }
 
 func (s *Service) registryQuery(tin, day, recorded string) (registryTime, error) {
-	now := s.clock.Now().UTC()
-	h := registryTime{Date: resolveEffectiveDate(day, now), Cutoff: now}
 	var issues issueList
 	if !s.pack.TINRule().ValidTIN(tin) {
 		issues.add(tinPointer, reasonInvalidFormat, detailInvalidTIN)
 	}
+	return s.resolveRegistryTime(day, recorded, issues)
+}
+
+func (s *Service) resolveRegistryTime(day, recorded string, issues issueList) (registryTime, error) {
+	now := s.clock.Now().UTC()
+	h := registryTime{Date: resolveEffectiveDate(day, now), Cutoff: now}
 	if !validDay(h.Date) {
 		issues.add(datePointer, reasonInvalidDate, detailInvalidDate)
 	}
@@ -126,16 +130,16 @@ func (s *Service) readHistorySnapshot(ctx context.Context, tx pgx.Tx, actor auth
 	if !found {
 		return domain.ErrNotFound, nil
 	}
-	return nil, s.loadHistoryDetails(ctx, tx, taxpayer.Reference, h)
+	return nil, s.loadHistoryDetails(ctx, tx, taxpayer, h)
 }
 
-func (s *Service) loadHistoryDetails(ctx context.Context, tx pgx.Tx, taxpayer string, h *TaxpayerHistory) error {
+func (s *Service) loadHistoryDetails(ctx context.Context, tx pgx.Tx, taxpayer TaxpayerSummary, h *TaxpayerHistory) error {
 	var err error
 	h.BankRevision, h.Profile.BankReference, err = bankRevisionAt(ctx, tx, h.Party, h.Date, h.Cutoff)
 	if err != nil {
 		return err
 	}
-	owner, payload, err := ownershipAt(ctx, tx, taxpayer, h.Date, h.Cutoff)
+	owner, payload, err := ownershipAt(ctx, tx, taxpayer.Reference, h.Date, h.Cutoff)
 	if err != nil {
 		return err
 	}
@@ -146,9 +150,13 @@ func (s *Service) loadHistoryDetails(ctx context.Context, tx pgx.Tx, taxpayer st
 		}
 		h.Ownership = owner
 	}
-	h.Registrations, err = registrationsAt(ctx, tx, taxpayer, h.Date, h.Cutoff)
+	view, err := s.datedRegistrations(ctx, tx, taxpayer, registryTime{Date: h.Date, Cutoff: h.Cutoff}, "")
 	if err != nil {
 		return err
+	}
+	h.Registrations = make([]HistoricalRegistration, len(view.members))
+	for i, reg := range view.members {
+		h.Registrations[i] = HistoricalRegistration{Reference: reg.Reference, DatedFacts: view.facts(i), Eligibility: view.eligibility(i)}
 	}
 	h.projectForStaff()
 	return nil

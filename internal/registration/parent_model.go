@@ -227,7 +227,15 @@ var taxpayerStatusProposals = map[string]map[string]bool{
 // parentStateAsOf derives the parent's status on day from its append-only
 // history. When no history entry has taken effect by day, fallback is used.
 func parentStateAsOf(entries []audit.HistoryEntry, day, fallback string) string {
-	state := ""
+	parent := parentTransitionAsOf(entries, day)
+	if parent.NextState == "" {
+		return fallback
+	}
+	return parent.NextState
+}
+
+func parentTransitionAsOf(entries []audit.HistoryEntry, day string) audit.HistoryEntry {
+	var parent audit.HistoryEntry
 	for _, entry := range entries {
 		eventDay := entry.RecordedAt.UTC().Format(isoDateLayout)
 		switch entry.Action {
@@ -240,13 +248,10 @@ func parentStateAsOf(entries []audit.HistoryEntry, day, fallback string) string 
 			continue
 		}
 		if entry.NextState != "" {
-			state = entry.NextState
+			parent = entry
 		}
 	}
-	if state == "" {
-		return fallback
-	}
-	return state
+	return parent
 }
 
 // DeriveEffectivePermission combines the parent and type states. Only an
