@@ -325,9 +325,10 @@ type ServiceGroups struct {
 
 // Checks holds the required-check timeout and retry policy.
 type Checks struct {
-	TimeoutSeconds    int   `json:"timeoutSeconds"`
-	AttemptsPerCycle  int   `json:"attemptsPerCycle"`
-	RetryDelaySeconds []int `json:"retryDelaySeconds"`
+	CompanyEntrySeconds int   `json:"companyEntrySeconds"`
+	TimeoutSeconds      int   `json:"timeoutSeconds"`
+	AttemptsPerCycle    int   `json:"attemptsPerCycle"`
+	RetryDelaySeconds   []int `json:"retryDelaySeconds"`
 }
 
 // Risk holds the risk-rule windows and thresholds.

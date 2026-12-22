@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"strings"
 	"time"
 
@@ -33,6 +34,7 @@ const draftReferencePrefix = "draft-"
 
 // Draft is a stored party application draft with its current snapshot.
 type Draft struct {
+	CompanyCheck       *CompanyCheck             `json:"company_check,omitempty"`
 	CaptureDueDate     string                    `json:"capture_due_date"`
 	Guidance           *Guidance                 `json:"guidance,omitempty"`
 	SubmittedAt        *time.Time                `json:"-"`
@@ -94,13 +96,14 @@ type reviseRequest struct {
 
 // Service orchestrates party draft use cases inside store transactions.
 type Service struct {
-	eid          external.LocalEID
-	directory    external.LocalGLEIF
-	ownershipKey protected.Key
-	store        *store.Store
-	pack         *countrypack.Pack
-	audit        *audit.Writer
-	clock        clock.Clock
+	companyRegistry fs.FS
+	eid             external.LocalEID
+	directory       external.LocalGLEIF
+	ownershipKey    protected.Key
+	store           *store.Store
+	pack            *countrypack.Pack
+	audit           *audit.Writer
+	clock           clock.Clock
 }
 
 // NewService builds a party service.
@@ -377,7 +380,7 @@ func (s *Service) createDraft(ctx context.Context, actor auth.Principal, request
 			return s.recordActionFailed(ctx, tx, actor, refusalOffice(actor), requestID,
 				targetKindNewDraft, refusalReason(outcomeErr))
 		}
-		return s.refreshEntity(ctx, tx, draft, req.RefreshGLEIF)
+		return s.refreshDraft(ctx, tx, &draft, actor.ID, req.RefreshGLEIF)
 	})
 	if err != nil {
 		return Draft{}, err
@@ -606,6 +609,9 @@ func (s *Service) Get(ctx context.Context, actor auth.Principal, requestID, refe
 			return err
 		}
 		d.History = history
+		if err := s.readCompanyCheck(ctx, tx, &d); err != nil {
+			return err
+		}
 		d.Eligibility = s.draftEligibility(d)
 		out = d
 		return nil
@@ -832,7 +838,7 @@ func (s *Service) Revise(ctx context.Context, actor auth.Principal, requestID, r
 		var reviseErr error
 		updated, reviseErr = s.reviseLoaded(ctx, tx, actor, revisionWrite{requestID: requestID, draft: d, today: today, now: now}, req)
 		if reviseErr == nil {
-			return s.refreshEntity(ctx, tx, updated, req.RefreshGLEIF)
+			return s.refreshDraft(ctx, tx, &updated, actor.ID, req.RefreshGLEIF)
 		}
 		if !isRefusal(reviseErr) {
 			return reviseErr

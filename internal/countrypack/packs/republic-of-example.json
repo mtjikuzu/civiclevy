@@ -495,6 +495,7 @@
     "hnwiAssetThreshold": "5000000.00"
   },
   "checks": {
+    "companyEntrySeconds": 3,
     "timeoutSeconds": 2,
     "attemptsPerCycle": 3,
     "retryDelaySeconds": [ 60, 300 ]

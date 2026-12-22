@@ -8377,10 +8377,29 @@ components:
           type: object
           additionalProperties: { type: array, items: { type: string } }
         exemption_scopes: { type: array, items: { type: string } }
+    CompanyCheck:
+      type: object
+      description: Registry lookup for this draft revision. A pending lookup is retried in the background. Only verified replies include facts. The submitted profile is unchanged.
+      required: [correlation, outcome]
+      properties:
+        correlation: { type: string }
+        outcome: { type: string, enum: [verified, pending, unverified, blocked, unavailable] }
+        facts:
+          type: object
+          required: [legal_name, incorporation_date, status, directors]
+          properties:
+            legal_name: { type: string }
+            incorporation_date: { type: string, format: date }
+            status: { type: string }
+            directors:
+              type: array
+              minItems: 1
+              items: { type: string }
     Draft:
       type: object
       required: [reference, kind, purpose, state, revision, source, maker, office, pack_version, profile, schema, selections, capture_due_date, created_at, updated_at]
       properties:
+        company_check: { $ref: '#/components/schemas/CompanyCheck' }
         capture_due_date:
           type: string
           format: date
