@@ -43,22 +43,29 @@ func (p *Pack) validateFrequencyGuards() error {
 	return nil
 }
 
+// FrequencyDecision records the direction warning with the statutory route.
+type FrequencyDecision struct {
+	TaxDecision
+	Warning string `json:"warning,omitempty"`
+}
+
 // VATFrequencyDecision fails closed if the pack has no exception route or
 // the expression cannot be evaluated within its budget.
-func (p *Pack) VATFrequencyDecision(from, to string, opts ...EvalOption) (TaxDecision, bool) {
+func (p *Pack) VATFrequencyDecision(from, to string, opts ...EvalOption) (FrequencyDecision, bool) {
 	g := p.Taxes.VAT.FrequencyGuard
 	if g == nil || from == to {
-		return TaxDecision{}, false
+		return FrequencyDecision{}, false
 	}
 	result, err := g.Guard.Evaluate(map[string]any{"current": from, "requested": to}, newEvalConfig(opts).guardCostLimit)
 	if err != nil || !result.Passed {
-		return TaxDecision{}, false
+		return FrequencyDecision{}, false
 	}
 	warning := "less_frequent"
 	if to == FrequencyMonthly {
 		warning = "more_frequent"
 	}
-	return TaxDecision{Warning: warning, Type: TaxTypeVAT, Outcome: g.Approver, RuleID: result.Name, PackVersion: p.Edition, Reasons: []string{from + " to " + to}}, true
+	decision := TaxDecision{Type: TaxTypeVAT, Outcome: g.Approver, RuleID: result.Name, PackVersion: p.Edition, Reasons: []string{from + " to " + to}}
+	return FrequencyDecision{TaxDecision: decision, Warning: warning}, true
 }
 
 // FrequencyBand includes From and excludes Until. An omitted upper bound is open.

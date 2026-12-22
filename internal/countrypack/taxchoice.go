@@ -94,7 +94,6 @@ type TaxChoiceFacts struct {
 // outcome, rule id, pack edition and safe reasons, and is never stored by
 // R7a.
 type TaxDecision struct {
-	Warning           string   `json:"warning,omitempty"`
 	Type              string   `json:"type"`
 	Outcome           string   `json:"outcome"`
 	RuleID            string   `json:"rule_id"`

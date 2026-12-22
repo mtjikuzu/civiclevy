@@ -52,7 +52,7 @@ type frequencyChange struct {
 	State                          string `json:"state"`
 	Revision                       int    `json:"revision"`
 	proposer, recommender, decider string
-	guard                          countrypack.TaxDecision
+	guard                          countrypack.FrequencyDecision
 }
 
 var frequencyTransitions = map[string]map[string]string{
