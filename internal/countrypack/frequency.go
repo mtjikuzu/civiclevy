@@ -2,13 +2,16 @@ package countrypack
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
+	"github.com/mtjikuzu/civiclevy/internal/approval"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack/celguard"
 )
 
 // FrequencyGuard defines a statutory exception route for one tax type.
 type FrequencyGuard struct {
+	Chain               []approval.Level         `json:"chain"`
 	MinimumIntervalDays int32                    `json:"minimumIntervalDays"`
 	TurnoverBands       map[string]FrequencyBand `json:"turnoverBands"`
 	// Standard supplies the current cadence for registrations without an activation schedule.
@@ -56,6 +59,15 @@ func (p *Pack) compileFrequencyGuard(g *FrequencyGuard, path string, targets ...
 	if len(g.Inputs) != 2 || types["current"] != "string" || types["requested"] != "string" || g.Approver != "commissioner" {
 		return invalid(path, "unsupported frequency inputs or approver")
 	}
+	// Registry stores exactly one recommendation and one final decision.
+	expected := []approval.Level{{Role: supervisorRole, Minimum: 1}, {Role: g.Approver, Minimum: 1}}
+	if !slices.Equal(g.Chain, expected) {
+		return invalid(path+".chain", "expected one supervisor and one statutory approver")
+	}
+	schedule := approval.Schedule{Chain: g.Chain}
+	if err := schedule.Validate(p.approvalRoles()); err != nil {
+		return invalid(path+".chain", err.Error())
+	}
 	compiled, err := celguard.Compile(g.Inputs, []celguard.Guard{g.Guard})
 	if err != nil {
 		return fmt.Errorf("%s: %w", path, err)
@@ -96,7 +108,8 @@ func (p *Pack) FrequencyIntervalDays(code string) int32 {
 // FrequencyDecision records the direction warning with the statutory route.
 type FrequencyDecision struct {
 	TaxDecision
-	Warning string `json:"warning,omitempty"`
+	Chain   []approval.Level `json:"chain"`
+	Warning string           `json:"warning,omitempty"`
 }
 
 // VATFrequencyDecision evaluates the VAT exception route.
@@ -119,7 +132,7 @@ func (p *Pack) FrequencyDecision(code, from, to string, opts ...EvalOption) (Fre
 		warning = "more_frequent"
 	}
 	decision := TaxDecision{Type: code, Outcome: g.Approver, RuleID: result.Name, PackVersion: p.Edition, Reasons: []string{from + " to " + to}}
-	return FrequencyDecision{TaxDecision: decision, Warning: warning}, true
+	return FrequencyDecision{TaxDecision: decision, Chain: slices.Clone(g.Chain), Warning: warning}, true
 }
 
 // FrequencyBand includes From and excludes Until. An omitted upper bound is open.

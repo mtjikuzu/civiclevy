@@ -31,7 +31,7 @@ func (p *Pack) checkRegistryAccess() error {
 	}
 	for _, field := range fields {
 		role := settings.Unmask[field]
-		if !slices.Contains([]string{"maker", "checker", "auditor", "supervisor"}, role) || !slices.ContainsFunc(p.Roles, func(r Role) bool { return r.Code == role }) {
+		if !slices.Contains([]string{"maker", "checker", "auditor", supervisorRole}, role) || !slices.ContainsFunc(p.Roles, func(r Role) bool { return r.Code == role }) {
 			return invalid(setting, "unknown staff role")
 		}
 	}
