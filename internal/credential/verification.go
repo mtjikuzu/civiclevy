@@ -68,17 +68,9 @@ func (s *Signer) verifiedDocument(serial, compact string) (Document, bool) {
 // RegistrationPDF holds a shared lock through the caller's reprint history
 // commit so a concurrent replacement cannot revoke the selected row midway.
 func (s *Signer) RegistrationPDF(ctx context.Context, tx store.DBTX, taxpayer string, now time.Time) (string, []byte, error) {
-	var serial, compact string
-	err := tx.QueryRow(ctx, `SELECT serial, credential FROM issued_credential
- WHERE taxpayer=$1 AND kind=$2 AND status='valid' AND credential <> ''
- AND (valid_until IS NULL OR valid_until >= $3::date)
- ORDER BY issued_at DESC, status_index DESC LIMIT 1 FOR SHARE`, taxpayer, KindRegistration, now.UTC().Format(time.DateOnly)).Scan(&serial, &compact)
+	serial, _, doc, err := s.registrationDocument(ctx, tx, taxpayer, now)
 	if err != nil {
 		return "", nil, err
-	}
-	doc, valid := s.verifiedDocument(serial, compact)
-	if !valid || doc.CredentialSubject.ID != taxpayer {
-		return "", nil, errors.New("invalid registration credential")
 	}
 	link, symbol, err := s.VerificationQR(serial)
 	if err != nil {
@@ -86,4 +78,20 @@ func (s *Signer) RegistrationPDF(ctx context.Context, tx store.DBTX, taxpayer st
 	}
 	doc.CredentialSubject.TIN = s.tinRule.Display(doc.CredentialSubject.TIN)
 	return serial, registrationPDF(doc, serial, link, symbol), nil
+}
+
+func (s *Signer) registrationDocument(ctx context.Context, tx store.DBTX, taxpayer string, now time.Time) (string, string, Document, error) {
+	var serial, compact string
+	err := tx.QueryRow(ctx, `SELECT serial, credential FROM issued_credential
+ WHERE taxpayer=$1 AND kind=$2 AND status='valid' AND credential <> ''
+ AND (valid_until IS NULL OR valid_until >= $3::date)
+ ORDER BY issued_at DESC, status_index DESC LIMIT 1 FOR SHARE`, taxpayer, KindRegistration, now.UTC().Format(time.DateOnly)).Scan(&serial, &compact)
+	if err != nil {
+		return "", "", Document{}, err
+	}
+	doc, valid := s.verifiedDocument(serial, compact)
+	if !valid || doc.CredentialSubject.ID != taxpayer {
+		return "", "", Document{}, errors.New("invalid registration credential")
+	}
+	return serial, compact, doc, nil
 }
