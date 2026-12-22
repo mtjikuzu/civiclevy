@@ -66,7 +66,7 @@ func (s *Service) programmeTx(ctx context.Context, tx pgx.Tx, c programmeCommand
 		return a, err
 	}
 	return a, s.writeHistory(ctx, tx, historyInput{
-		target: a.Reference, revision: a.Revision, action: "programme_" + a.State, actor: c.actor.ID, office: a.office,
+		target: a.Reference, previousRevision: a.Revision - 1, revision: a.Revision, action: "programme_" + a.State, actor: c.actor.ID, office: a.office,
 		previous: previous, next: a.State, changed: []string{fieldState}, reason: a.Reason, purpose: programmePurpose,
 		channel: channelForActor(c.actor), requestID: c.requestID,
 		metadata: map[string]any{

@@ -289,15 +289,17 @@ func (s *Service) recordRefusal(ctx context.Context, actor auth.Principal, reque
 	})
 }
 
+const purposePointer = "/purpose"
+
 func validateDraftChannel(purpose, source string, issues *issueList) {
 	if source == sourceSelfService {
 		return
 	}
 	switch purpose {
 	case PurposeProgramme:
-		issues.add("/purpose", "not_allowed", "programme evidence requires the taxpayer owner")
+		issues.add(purposePointer, "not_allowed", "programme evidence requires the taxpayer owner")
 	case PurposeDigitalVAT:
-		issues.add("/purpose", "not_allowed", "digital VAT requires online self-service")
+		issues.add(purposePointer, "not_allowed", "digital VAT requires online self-service")
 	}
 }
 
@@ -309,7 +311,7 @@ func (s *Service) newDraft(actor auth.Principal, req createRequest, now time.Tim
 	today := now.Format(time.DateOnly)
 	issues := issueList{}
 	kind := choiceValue(req.Kind, "/kind", []string{kindIndividual, kindOrganisation}, &issues)
-	purpose := choiceValue(req.Purpose, "/purpose", []string{purposeFull, purposeLight, PurposeProfileAmendment, PurposeDigitalVAT, PurposeProgramme}, &issues)
+	purpose := choiceValue(req.Purpose, purposePointer, []string{purposeFull, purposeLight, PurposeProfileAmendment, PurposeDigitalVAT, PurposeProgramme}, &issues)
 	profile := Profile{}
 	if req.Profile == nil {
 		issues.add("/profile", "missing", "profile is required")
