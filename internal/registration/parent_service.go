@@ -1122,7 +1122,7 @@ func (s *Service) effectivePermissionsCore(ctx context.Context, tx pgx.Tx, taxpa
 func (s *Service) effectivePermissionForRegistration(ctx context.Context, tx pgx.Tx,
 	reg TypeRegistration, parentState, day string,
 ) (EffectivePermission, error) {
-	if err := hydrateTypeRegistration(ctx, tx, &reg); err != nil {
+	if err := hydrateDatedRegistration(ctx, tx, &reg, day); err != nil {
 		return EffectivePermission{}, err
 	}
 	typeState := membershipStateAsOf(reg, day)

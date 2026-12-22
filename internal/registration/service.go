@@ -831,7 +831,7 @@ func (s *Service) hydrateTaxpayer(ctx context.Context, app *Application) error {
 		return err
 	}
 	for i := range registrations {
-		if err := hydrateTypeRegistration(ctx, s.store, &registrations[i]); err != nil {
+		if err := hydrateDatedRegistration(ctx, s.store, &registrations[i], s.clock.Now().UTC().Format(isoDateLayout)); err != nil {
 			return err
 		}
 	}
@@ -3396,7 +3396,7 @@ func (s *Service) hydrateTypeRegistrationsTx(ctx context.Context, tx pgx.Tx, tax
 		if err := projectFrequency(ctx, tx, &registrations[i], s.clock.Now().UTC().Format(isoDateLayout)); err != nil {
 			return nil, err
 		}
-		if err := hydrateTypeRegistration(ctx, tx, &registrations[i]); err != nil {
+		if err := hydrateDatedRegistration(ctx, tx, &registrations[i], s.clock.Now().UTC().Format(isoDateLayout)); err != nil {
 			return nil, err
 		}
 	}
