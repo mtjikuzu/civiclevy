@@ -406,7 +406,7 @@ func (p *Pack) taxStartReasons(tax TaxType, start string, facts TaxChoiceFacts, 
 	if tax.StartAlignment == firstOfMonth && requested.Day() != 1 {
 		return []string{ReasonStartNotAligned}
 	}
-	if !authorized && requested.Before(today.AddDate(0, 0, -tax.BackdateDays)) {
+	if !authorized && requested.Before(tax.earliestStart(today)) {
 		return []string{ReasonBackdatedStart}
 	}
 	horizon := p.Taxes.StartHorizonDays
