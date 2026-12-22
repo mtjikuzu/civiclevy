@@ -359,7 +359,9 @@ func (c *claimedEvent) decodeEnvelope(raw []byte) error {
 	}
 	if err := json.Unmarshal(envelope.Data, &c.event.Data); err != nil || string(envelope.Data) == "null" {
 		c.payloadError = domain.ErrMalformedPayload
+		return nil
 	}
+	c.payloadError = c.event.ValidatePayload()
 	return nil
 }
 

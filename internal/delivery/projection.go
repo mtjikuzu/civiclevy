@@ -14,9 +14,6 @@ import (
 // the event; only Event.Data is filtered. A grant with no field scopes permits
 // nothing and yields an empty payload projection.
 func filterEvent(grant auth.Principal, event outbox.Event) (outbox.Event, error) {
-	if err := event.ValidatePayload(); err != nil {
-		return outbox.Event{}, err
-	}
 	if grantPermitsAll(grant) {
 		return event, nil
 	}
