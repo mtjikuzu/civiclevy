@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -50,7 +49,8 @@ func loadNoticeOwner(ctx context.Context, db store.DBTX, d outbox.TransitionData
 	return o, err
 }
 
-func saveOwnerNotice(ctx context.Context, db store.DBTX, event outbox.Event, pack *countrypack.Pack, language, office string, n renderedNotice, now time.Time) error {
+func saveOwnerNotice(ctx context.Context, db store.DBTX, event outbox.Event, pack *countrypack.Pack, batch noticeBatch, n renderedNotice) error {
+	language, office := batch.language, batch.office
 	var state string
 	var id int64
 	err := db.QueryRow(ctx, `INSERT INTO owner_notice
@@ -65,7 +65,7 @@ func saveOwnerNotice(ctx context.Context, db store.DBTX, event outbox.Event, pac
 	if err != nil {
 		return err
 	}
-	err = audit.WriteState(ctx, db, audit.StateChange{Target: fmt.Sprint(id), Kind: noticeTarget, Action: "notice_created", After: state, Correlation: event.ID, At: now})
+	err = audit.WriteState(ctx, db, audit.StateChange{Target: fmt.Sprint(id), Kind: noticeTarget, Action: "notice_created", After: state, Correlation: event.ID, At: batch.recordedAt})
 	if err != nil || n.channel != letterChannel {
 		return err
 	}

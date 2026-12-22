@@ -31,6 +31,11 @@ type noticeOwner struct {
 	profile            party.Profile
 }
 
+type noticeBatch struct {
+	language, office string
+	recordedAt       time.Time
+}
+
 type renderedNotice struct {
 	channel, recipient, body, reason string
 	version                          int
@@ -53,8 +58,9 @@ func NewNoticeReceiver(st *store.Store, c clock.Clock, pack *countrypack.Pack) d
 			return fmt.Errorf("resolve notice owner: %w", err)
 		}
 		language, notices := owner.render(event, family, pack.DefaultLanguage)
+		batch := noticeBatch{language: language, office: owner.office, recordedAt: c.Now()}
 		for _, n := range notices {
-			if err := saveOwnerNotice(ctx, tx, event, pack, language, owner.office, n, c.Now()); err != nil {
+			if err := saveOwnerNotice(ctx, tx, event, pack, batch, n); err != nil {
 				return err
 			}
 		}
