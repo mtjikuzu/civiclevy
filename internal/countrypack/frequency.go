@@ -84,11 +84,19 @@ func (p *Pack) StandardFrequency(code string) string {
 	return ""
 }
 
+// FrequencyIntervalDays returns the wait between approvals for a tax type.
+// A type without a route is refused by FrequencyDecision.
+func (p *Pack) FrequencyIntervalDays(code string) int32 {
+	if g := p.frequencyGuard(code); g != nil {
+		return g.MinimumIntervalDays
+	}
+	return 0
+}
+
 // FrequencyDecision records the direction warning with the statutory route.
 type FrequencyDecision struct {
 	TaxDecision
-	MinimumIntervalDays int32  `json:"minimum_interval_days"`
-	Warning             string `json:"warning,omitempty"`
+	Warning string `json:"warning,omitempty"`
 }
 
 // VATFrequencyDecision evaluates the VAT exception route.
@@ -111,7 +119,7 @@ func (p *Pack) FrequencyDecision(code, from, to string, opts ...EvalOption) (Fre
 		warning = "more_frequent"
 	}
 	decision := TaxDecision{Type: code, Outcome: g.Approver, RuleID: result.Name, PackVersion: p.Edition, Reasons: []string{from + " to " + to}}
-	return FrequencyDecision{TaxDecision: decision, MinimumIntervalDays: g.MinimumIntervalDays, Warning: warning}, true
+	return FrequencyDecision{TaxDecision: decision, Warning: warning}, true
 }
 
 // FrequencyBand includes From and excludes Until. An omitted upper bound is open.

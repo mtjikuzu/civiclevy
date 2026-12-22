@@ -73,3 +73,14 @@ func TestE10hRequestedTurnoverBandAndDirection(t *testing.T) {
 		t.Fatal(rec.Body)
 	}
 }
+
+func TestE10hSeasonalReversionHasSpecificReasonEvenWithoutReverseRoute(t *testing.T) {
+	t.Parallel()
+	f := proposeException(t, tokenOwner, "paye", "non_regular", "2026-07-01")
+	f.act(t, tokenSupervisor, "recommend", 1, 200)
+	f.act(t, commissionerToken, "approve", 2, 200)
+	clk := f.svc.clock.(*mutableClock)
+	clk.Set(clk.Now().AddDate(1, 0, 0))
+	f.proposal = strings.Replace(f.proposal, "non_regular", "monthly", 1)
+	f.refusedProposal(t, "frequency_reversion")
+}
