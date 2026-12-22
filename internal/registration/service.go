@@ -862,6 +862,9 @@ func (s *Service) loadForWrite(ctx context.Context, tx pgx.Tx, actor auth.Princi
 	if err := s.authorizeWrite(actor, app); err != nil {
 		return Application{}, refuse(refusalTargetApplication, app.Office, err)
 	}
+	if app.Purpose == party.PurposeProgramme {
+		return Application{}, refuse(app.Reference, app.Office, ErrStateConflict)
+	}
 	return app, nil
 }
 

@@ -360,6 +360,10 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/taxpayer-status-requests/{request}/reject` | `post_api_v1_taxpayer_status_requests_request_reject` |
 | POST | `/api/v1/parent-status-requests/{request}/approve` | `post_api_v1_parent_status_requests_request_approve` |
 | POST | `/api/v1/parent-status-requests/{request}/reject` | `post_api_v1_parent_status_requests_request_reject` |
+| GET | `/api/v1/programme-applications` | `get_api_v1_programme_applications` |
+| POST | `/api/v1/programme-applications/{reference}/submit` | `post_api_v1_programme_applications_reference_submit` |
+| POST | `/api/v1/programme-applications/{reference}/review` | `post_api_v1_programme_applications_reference_review` |
+| POST | `/api/v1/programme-applications/{reference}/approve` | `post_api_v1_programme_applications_reference_approve` |
 | GET | `/api/v1/accreditations/expiring` | `get_api_v1_accreditations_expiring` |
 | GET | `/api/v1/accreditations/{reference}/status` | `get_api_v1_accreditations_reference_status` |
 | POST | `/api/v1/accreditations/{reference}/refund-certificates` | `post_api_v1_accreditations_reference_refund_certificates` |

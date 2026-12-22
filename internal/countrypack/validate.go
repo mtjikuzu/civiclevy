@@ -65,6 +65,7 @@ func (p *Pack) validate(now time.Time) error {
 		p.checkRefundTypes,
 		p.checkAccreditations,
 		p.checkFormats,
+		p.checkProgrammes,
 		p.checkEvidence,
 		p.checkCustomsTraderCodes,
 		p.checkSecondaryIdentifiers,

@@ -289,6 +289,20 @@ func (s *Service) recordRefusal(ctx context.Context, actor auth.Principal, reque
 	})
 }
 
+const purposePointer = "/purpose"
+
+func validateDraftChannel(purpose, source string, issues *issueList) {
+	if source == sourceSelfService {
+		return
+	}
+	switch purpose {
+	case PurposeProgramme:
+		issues.add(purposePointer, "not_allowed", "programme evidence requires the taxpayer owner")
+	case PurposeDigitalVAT:
+		issues.add(purposePointer, "not_allowed", "digital VAT requires online self-service")
+	}
+}
+
 func (s *Service) newDraft(actor auth.Principal, req createRequest, now time.Time) (Draft, error) {
 	source, owner, err := s.createAuthority(actor)
 	if err != nil {
@@ -297,7 +311,7 @@ func (s *Service) newDraft(actor auth.Principal, req createRequest, now time.Tim
 	today := now.Format(time.DateOnly)
 	issues := issueList{}
 	kind := choiceValue(req.Kind, "/kind", []string{kindIndividual, kindOrganisation}, &issues)
-	purpose := choiceValue(req.Purpose, "/purpose", []string{purposeFull, purposeLight, PurposeProfileAmendment, PurposeDigitalVAT}, &issues)
+	purpose := choiceValue(req.Purpose, purposePointer, []string{purposeFull, purposeLight, PurposeProfileAmendment, PurposeDigitalVAT, PurposeProgramme}, &issues)
 	profile := Profile{}
 	if req.Profile == nil {
 		issues.add("/profile", "missing", "profile is required")
@@ -307,9 +321,7 @@ func (s *Service) newDraft(actor auth.Principal, req createRequest, now time.Tim
 			s.bindEID(&profile, *req.EIDAssertion, owner, kind, purpose, &issues)
 		}
 		validateProfile(kind, purpose, &profile, s.pack, today, &issues)
-		if purpose == PurposeDigitalVAT && source != sourceSelfService {
-			issues.add("/purpose", "not_allowed", "digital VAT requires online self-service")
-		}
+		validateDraftChannel(purpose, source, &issues)
 	}
 	if purpose == PurposeProfileAmendment && req.Owner != nil {
 		issues.add("/owner", "not_allowed", "ownership transfer is not allowed")
@@ -700,8 +712,11 @@ func (s *Service) authorizeRead(actor auth.Principal, d Draft) error {
 }
 
 func (s *Service) authorizeWrite(actor auth.Principal, d Draft) error {
-	if (d.Purpose == PurposeConversion || d.Purpose == PurposeDigitalVAT) && d.Owner != string(actor.ID) {
+	if (d.Purpose == PurposeConversion || d.Purpose == PurposeDigitalVAT || d.Purpose == PurposeProgramme) && d.Owner != string(actor.ID) {
 		return domain.ErrNotFound
+	}
+	if d.State == string(StateProgramme) {
+		return domain.ErrConflict
 	}
 	if d.Owner != "" && actor.ID == domain.PrincipalID(d.Owner) {
 		return nil

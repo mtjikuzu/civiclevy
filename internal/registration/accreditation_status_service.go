@@ -139,6 +139,13 @@ func (s *Service) applyAccreditationChange(ctx context.Context, tx pgx.Tx, a acc
 		}
 		return restoreFilingSignalsForExemption(ctx, tx, a.party, a.Reference, now)
 	}
+	if code, programme := strings.CutPrefix(a.Subtype, programmePrefix); programme {
+		policy, ok := s.pack.Programmes[code]
+		if !ok {
+			return ErrStateConflict
+		}
+		return checkProgrammeConflict(ctx, tx, a.party, code, a.Reference, now.Format(time.DateOnly), policy.Conflicts)
+	}
 	policy, ok := s.pack.FindAccreditation(a.Subtype)
 	if !ok || !policy.ScopeAllowed(a.ExemptionScope) {
 		return ErrStateConflict

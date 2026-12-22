@@ -80,6 +80,7 @@ func loadDueAccreditationExpiries(ctx context.Context, db store.DBTX, day string
 		   AND NOT EXISTS (
 		       SELECT 1 FROM accreditation_exemption r
 		       WHERE r.party = a.party AND r.state = $2
+                 AND (r.subtype = a.subtype OR (a.subtype NOT LIKE 'programme:%' AND r.subtype NOT LIKE 'programme:%'))
 		         AND r.reference <> a.reference AND r.valid_end > a.valid_end)
 		 ORDER BY a.valid_end, a.reference
 		 FOR UPDATE OF a`,
@@ -112,7 +113,7 @@ func loadCurrentAccreditation(ctx context.Context, db store.DBTX, partyRef strin
 		        to_char(valid_start, 'YYYY-MM-DD'), to_char(valid_end, 'YYYY-MM-DD'),
 		        state, suspended_at, revision
 		 FROM accreditation_exemption
-		 WHERE party = $1
+		 WHERE party = $1 AND subtype NOT LIKE 'programme:%'
 		 ORDER BY valid_end DESC, created_at DESC, reference DESC
 		 LIMIT 1`, partyRef,
 	).Scan(&out.Reference, &out.Subtype, &out.AccreditationNo, &out.ExemptionScope,

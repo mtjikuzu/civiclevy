@@ -317,6 +317,10 @@
     { "code": "vat_group", "label": "VAT Group", "iso20275": "9999", "issuers": [ "HOME", "AWAY" ] },
     { "code": "corporate_group", "label": "Corporate Group", "iso20275": "9999", "issuers": [ "HOME", "AWAY" ] }
   ],
+  "programmes": {
+    "savings_fund": {"checklist": ["eligible", "registered"], "evidence": ["TRUSTDEED", "FUNDLICENSE"], "conflicts": ["incentive"], "validityYears": 10},
+    "incentive": {"checklist": ["eligible"], "evidence": ["INCENTIVE"], "conflicts": ["savings_fund"], "validityYears": 2}
+  },
   "accreditations": [
     { "subtype": "diplomat", "refundCeilings": { "quarterly": "10000.00", "annual": "40000.00" }, "exemptionScopes": [ "income_tax", "customs_duty", "vat_refund" ], "exemptTaxTypes": [ "income_tax" ] },
     { "subtype": "embassy", "exemptionScopes": [ "income_tax", "customs_duty", "vat_refund" ], "exemptTaxTypes": [ "income_tax" ] },
