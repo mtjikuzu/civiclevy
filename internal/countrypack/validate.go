@@ -1077,6 +1077,12 @@ func (p *Pack) checkProfileChangeTiers() error {
 // large-taxpayer sectors without naming any value in the failure.
 func (p *Pack) checkProfileFollowUp() error {
 	rules := p.ProfileFollowUp
+	if rules.StandardYearMonths < 1 {
+		return invalid("profileFollowUp.standardYearMonths", "must be positive")
+	}
+	if rules.MaxTransitionalMonths < 1 {
+		return invalid("profileFollowUp.maxTransitionalMonths", "must be positive")
+	}
 	if rules.FinancialYearEndField != "" && !validProfilePointer(rules.FinancialYearEndField) {
 		return invalid("profileFollowUp.financialYearEndField", reasonInvalidFieldPath)
 	}

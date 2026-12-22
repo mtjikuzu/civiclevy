@@ -254,7 +254,7 @@ func (s *Service) planTierThree(ctx context.Context, actor auth.Principal, app A
 
 // checkAmendmentChanges refuses empty submissions before reserving the taxpayer
 // and reports whether only Tier 1 emergency contact fields changed.
-func (s *Service) checkAmendmentChanges(ctx context.Context, tx pgx.Tx, app Application) (bool, error) {
+func (s *Service) checkAmendmentChanges(ctx context.Context, tx pgx.Tx, app *Application, now time.Time) (bool, error) {
 	if app.Purpose != PurposeProfileAmendment {
 		return false, nil
 	}
@@ -265,13 +265,16 @@ func (s *Service) checkAmendmentChanges(ctx context.Context, tx pgx.Tx, app Appl
 	if !found {
 		return false, nil
 	}
+	if err := s.checkYearEnd(ctx, tx, app, base, resolveEffectiveDate("", now)); err != nil {
+		return false, err
+	}
 	changes, err := diffProfileValues(base, app.Profile)
 	if err != nil {
 		return false, err
 	}
 	if len(changes) == 0 {
 		// A returned request can still hold its earlier reservation.
-		if err := s.releaseMaintenanceReservation(ctx, tx, app); err != nil {
+		if err := s.releaseMaintenanceReservation(ctx, tx, *app); err != nil {
 			return false, err
 		}
 		return false, refuse(app.Reference, app.Office, validationError(issueList{{
