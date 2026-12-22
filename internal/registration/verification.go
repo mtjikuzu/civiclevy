@@ -2,6 +2,8 @@ package registration
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"strings"
 
@@ -14,21 +16,27 @@ import (
 )
 
 const (
-	civil              = "civil"
-	company            = "company"
-	bank               = "bank"
-	verificationAction = "registration_verification"
-	passed             = CheckOutcomePassed
-	failed             = CheckOutcomeFailed
-	missingEvidence    = CheckOutcomeMissingEvidence
-	blocked            = CheckOutcomeBlocked
-	inapplicable       = CheckOutcomeInapplicable
-	pendingCheck       = CheckOutcomePending
-	reasonMalformed    = "malformed_reply"
-	reasonMismatch     = "mismatch"
-	reasonTimeout      = CheckOutcomeTimeout
-	fieldCycle         = "cycle"
-	fieldAttempt       = "attempt"
+	fieldCompanyNumber        = "company_number"
+	fieldIncorporationCountry = "incorporation_country"
+	fieldOwnershipDigest      = "ownership_digest"
+	ownershipProvider         = "ownership"
+	telecomProvider           = "telecom"
+	utilityProvider           = "utility"
+	civil                     = "civil"
+	company                   = "company"
+	bank                      = "bank"
+	verificationAction        = "registration_verification"
+	passed                    = CheckOutcomePassed
+	failed                    = CheckOutcomeFailed
+	missingEvidence           = CheckOutcomeMissingEvidence
+	blocked                   = CheckOutcomeBlocked
+	inapplicable              = CheckOutcomeInapplicable
+	pendingCheck              = CheckOutcomePending
+	reasonMalformed           = "malformed_reply"
+	reasonMismatch            = "mismatch"
+	reasonTimeout             = CheckOutcomeTimeout
+	fieldCycle                = "cycle"
+	fieldAttempt              = "attempt"
 )
 
 // Missing verification inputs are holds, not malformed draft errors. Other
@@ -71,7 +79,7 @@ func (s *Service) checksFor(app Application) []verification {
 		}
 	}
 	org := verification{recipient: company, purpose: "verify organisation", required: app.Kind == duplicate.KindOrganisation && (p.CompanyNumber != nil || party.RequiresCompanyNumber(p, s.pack)), fields: map[string]string{
-		"incorporation_country": stringValue(companyProfile.IncorporationCountry), "company_number": stringValue(companyProfile.CompanyNumber),
+		fieldIncorporationCountry: stringValue(companyProfile.IncorporationCountry), fieldCompanyNumber: stringValue(companyProfile.CompanyNumber),
 		"registered_name": stringValue(companyProfile.RegisteredName), "incorporation_date": stringValue(companyProfile.IncorporationDate),
 	}}
 	account := verification{recipient: bank, purpose: "validate ownership", required: (app.Purpose != purposeLight && app.Purpose != party.PurposeDigitalVAT) || p.BankReference != nil,
@@ -81,7 +89,43 @@ func (s *Service) checksFor(app Application) []verification {
 	if proof == "" {
 		person.fields, org.fields = nil, nil
 	}
-	return []verification{person, org, account}
+	checks := []verification{person, org, account}
+	// Only full registrations and conversions collect the extended checks.
+	if app.Purpose != purposeFull && app.Purpose != party.PurposeConversion {
+		return checks
+	}
+	return append(checks, s.extendedChecks(p)...)
+}
+
+// The register compares a digest of the submitted declaration. Names,
+// identifiers and the locally encrypted snapshot stay inside the service.
+func declarationDigest(raw []byte) string {
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+func (s *Service) extendedChecks(p party.Profile) []verification {
+	var checks []verification
+	if len(p.OwnershipCipher) > 0 && p.CompanyNumber != nil {
+		check := verification{recipient: ownershipProvider, purpose: "verify ownership", required: true}
+		if raw, err := s.protectedKey.Open(p.OwnershipCipher); err == nil {
+			check.fields = map[string]string{
+				fieldCompanyNumber:        stringValue(p.CompanyNumber),
+				fieldIncorporationCountry: stringValue(p.IncorporationCountry),
+				fieldOwnershipDigest:      declarationDigest(raw),
+			}
+		}
+		checks = append(checks, check)
+	}
+	if p.Contact != nil && p.Contact.Phone != nil {
+		checks = append(checks, verification{recipient: telecomProvider, purpose: "verify phone", required: true,
+			fields: map[string]string{channelPhone: *p.Contact.Phone}})
+	}
+	if a, ok := physicalAddress(p); ok {
+		checks = append(checks, verification{recipient: utilityProvider, purpose: "verify physical address", required: true,
+			fields: map[string]string{"country": stringValue(a.Country), "locality": stringValue(a.Locality), "first_line": stringValue(a.FirstLine)}})
+	}
+	return checks
 }
 
 type checkReply struct {

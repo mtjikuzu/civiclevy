@@ -585,6 +585,33 @@
       "validUntil": "2036-01-01",
       "fields": [ "tax_residency_country", "foreign_tin", "crs_classification", "ultimate_parent_lei" ],
       "enabled": true
+    },
+    {
+      "instrument": "Example 10",
+      "recipient": "ownership",
+      "purpose": "verify ownership",
+      "validFrom": "2026-01-01",
+      "validUntil": "2036-01-01",
+      "fields": [ "incorporation_country", "company_number", "ownership_digest" ],
+      "enabled": true
+    },
+    {
+      "instrument": "Example 11",
+      "recipient": "telecom",
+      "purpose": "verify phone",
+      "validFrom": "2026-01-01",
+      "validUntil": "2036-01-01",
+      "fields": [ "phone" ],
+      "enabled": true
+    },
+    {
+      "instrument": "Example 12",
+      "recipient": "utility",
+      "purpose": "verify physical address",
+      "validFrom": "2026-01-01",
+      "validUntil": "2036-01-01",
+      "fields": [ "country", "locality", "first_line" ],
+      "enabled": true
     }
   ],
   "mandates": {
