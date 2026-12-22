@@ -37,6 +37,7 @@ var (
 
 // TaskNotice is one queued cross-module task linked to its owning case.
 type TaskNotice struct {
+	domain.PayloadSchema
 	ID                   int64      `json:"id"`
 	CaseRef              string     `json:"case_ref"`
 	Destination          string     `json:"destination"`

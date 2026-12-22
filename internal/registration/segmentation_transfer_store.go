@@ -42,7 +42,7 @@ func pendingSegmentRecommendations(ctx context.Context, db store.DBTX) ([]segmen
 }
 
 func pendingSectorPromotions(ctx context.Context, db store.DBTX) ([]outbound.Request, error) {
-	rows, err := db.Query(ctx, `SELECT o.taxpayer,o.request_key FROM outbound_request o
+	rows, err := db.Query(ctx, `SELECT o.taxpayer,o.request_key,o.payload FROM outbound_request o
  WHERE o.kind=$1 AND o.taxpayer<>''
  AND NOT EXISTS (SELECT 1 FROM transfer_case c WHERE c.source_key=o.request_key)
  ORDER BY o.taxpayer,o.id DESC`, outbound.KindSectorTransfer)
@@ -51,7 +51,9 @@ func pendingSectorPromotions(ctx context.Context, db store.DBTX) ([]outbound.Req
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (outbound.Request, error) {
 		var req outbound.Request
-		err := row.Scan(&req.Taxpayer, &req.Key)
-		return req, err
+		if err := row.Scan(&req.Taxpayer, &req.Key, &req.PayloadSchema); err != nil {
+			return outbound.Request{}, err
+		}
+		return req, req.ValidateSchema()
 	})
 }

@@ -8,7 +8,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"time"
+
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
+
+const requestSchema = "Request"
 
 // Request kinds stored in the outbound queue.
 const (
@@ -31,6 +35,7 @@ const (
 // Request is one queued outbound request. Key is derived deterministically
 // from the amendment or transfer and the kind so replaying an approval converges.
 type Request struct {
+	domain.PayloadSchema
 	ID              int64           `json:"id"`
 	Key             string          `json:"request_key"`
 	Amendment       string          `json:"amendment"`
@@ -61,6 +66,7 @@ func RequestKey(amendment, kind string) string {
 // move, carrying both the previous and the new year end.
 func YearEndChangeRequest(amendment, partyRef, taxpayerRef, previous, next string, createdAt time.Time) Request {
 	return Request{
+		PayloadSchema:   domain.VersionOne(requestSchema),
 		Key:             RequestKey(amendment, KindYearEndChange),
 		Amendment:       amendment,
 		Party:           partyRef,
@@ -78,6 +84,7 @@ func YearEndChangeRequest(amendment, partyRef, taxpayerRef, previous, next strin
 // designated large-taxpayer sector.
 func SectorTransferRequest(amendment, partyRef, taxpayerRef, previous, next string, createdAt time.Time) Request {
 	return Request{
+		PayloadSchema:  domain.VersionOne(requestSchema),
 		Key:            RequestKey(amendment, KindSectorTransfer),
 		Amendment:      amendment,
 		Party:          partyRef,
@@ -96,6 +103,7 @@ func SectorTransferRequest(amendment, partyRef, taxpayerRef, previous, next stri
 func CertificateReplacementRequest(amendment, partyRef, taxpayerRef string, changedFields []string, createdAt time.Time) Request {
 	fields := append([]string(nil), changedFields...)
 	return Request{
+		PayloadSchema: domain.VersionOne(requestSchema),
 		Key:           RequestKey(amendment, KindCertificateReplacement),
 		Amendment:     amendment,
 		Party:         partyRef,
@@ -131,7 +139,13 @@ func (r Request) payload() ([]byte, error) {
 	return data, nil
 }
 
+// ValidateSchema checks the contract before consuming a queued request.
+func (r Request) ValidateSchema() error { return r.CheckSchema(requestSchema) }
+
 func (r Request) valid() error {
+	if err := r.ValidateSchema(); err != nil {
+		return err
+	}
 	if r.Key == "" || r.Amendment == "" || r.Party == "" || r.Kind == "" ||
 		r.Destination == "" || r.Action == "" || r.CreatedAt.IsZero() {
 		return fmt.Errorf("invalid outbound request for amendment %q kind %q", r.Amendment, r.Kind)

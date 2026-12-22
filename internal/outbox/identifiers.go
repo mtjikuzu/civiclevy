@@ -54,6 +54,9 @@ func (d TransitionData) canonicalTask() (TaskPayload, error) {
 // without a target kind use target alone to identify the taxpayer. Typed
 // events still require the explicit identifier and must agree with its mirror.
 func (e Event) CanonicalData() (TransitionData, error) {
+	if err := e.ValidatePayload(); err != nil {
+		return TransitionData{}, err
+	}
 	d := e.Data
 	var err error
 	d.RegistrationReference, err = identifier("registration_reference", d.RegistrationReference, d.Registration)

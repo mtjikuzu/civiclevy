@@ -107,6 +107,7 @@ type RefundSettlement struct {
 // DeregistrationRefundRequest is one Accounting refund request created for a
 // credit balance that blocks deregistration clearance.
 type DeregistrationRefundRequest struct {
+	domain.PayloadSchema
 	Registration  string     `json:"registration_reference"`
 	Reference     string     `json:"reference"`
 	CaseReference string     `json:"case_reference"`

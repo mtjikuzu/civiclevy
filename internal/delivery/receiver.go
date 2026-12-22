@@ -96,6 +96,9 @@ func NewLocalReceiver(st *store.Store, c clock.Clock, opts ...ReceiverOption) *L
 // Receive applies event once per (receiver, event id). A redelivery of an
 // already applied id acknowledges again without applying anything.
 func (r *LocalReceiver) Receive(ctx context.Context, destination string, event outbox.Event) error {
+	if err := event.ValidatePayload(); err != nil {
+		return err
+	}
 	receiver := destination
 	if receiver == "" {
 		receiver = r.name
@@ -122,10 +125,7 @@ func (r *LocalReceiver) Receive(ctx context.Context, destination string, event o
 			return nil
 		}
 		if r.apply != nil {
-			if err := r.apply(ctx, tx, receiver, event); err != nil {
-				return err
-			}
-			return nil
+			return r.apply(ctx, tx, receiver, event)
 		}
 		if _, err := tx.Exec(ctx,
 			`INSERT INTO receiver_applied_change

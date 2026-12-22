@@ -1,7 +1,7 @@
 asyncapi: 3.1.0
 info:
   title: CivicLevy Registry outbound catalogue
-  version: 1.1.0
+  version: 1.2.0
   description: |
     Addresses name logical streams in the monolith. No broker is required.
     Look up a business action in x-catalogue for related work on the same
@@ -10,7 +10,10 @@ info:
     They do not promise a dispatch order or a delivery for every destination.
     On the outbox, prepend io.civiclevy.registry. to each x-actions entry
     for the CloudEvents type. Routed tasks use the explicit x-event-type.
-    The version above identifies this document. Stored payloads are unchanged.
+    The document version is independent of payload versions. New producers
+    supply schema_id and schema_version 1 on CloudEvents data or the root
+    of a standalone message. See docs/registry-identifiers.md for legacy
+    shapes, compatible changes and rejection rules.
     Delivery is at least once. Use the committed event ID across retries,
     sequence within a subject revision and the request key for queued requests.
     See docs/registry-identifiers.md for aliases and operation-specific keys.
@@ -208,6 +211,8 @@ components:
       type: object
       required: [target, revision, action, previous_state, next_state, changed_fields]
       properties:
+        schema_id: {type: string, const: TransitionData}
+        schema_version: {type: integer, const: 1}
         target: {type: string}
         target_kind: {type: string}
         revision: {type: integer}
@@ -237,7 +242,6 @@ components:
         filing_cadence: {type: string}
         fiscal_year_start: {type: string}
         effective_date: {type: string}
-        schema_version: {type: integer}
         task_id: {type: integer}
         ordering_key: {type: string}
         task_payload: {$ref: '#/components/schemas/TaskPayload'}
@@ -265,6 +269,8 @@ components:
       type: object
       required: [id, case_ref, destination, action, idempotency_key, deadline, acknowledgement_state, escalation_state, created_at, updated_at]
       properties:
+        schema_id: {type: string, const: TaskNotice}
+        schema_version: {type: integer, const: 1}
         id: {type: integer}
         case_ref: {type: string}
         destination: {type: string}
@@ -364,6 +370,8 @@ components:
       type: object
       required: [id, request_key, amendment, party, taxpayer, kind, destination, action, created_at]
       properties:
+        schema_id: {type: string, const: Request}
+        schema_version: {type: integer, const: 1}
         id: {type: integer}
         request_key: {type: string}
         amendment: {type: string}
@@ -419,10 +427,30 @@ components:
         start: {type: string, format: date}
         end: {type: string, format: date}
         months: {type: integer}
+    FilingRegistrationInstruction:
+      description: Local Filing receipt of a RegistrationStart event.
+      type: object
+      required: [reference, event_id, registration, taxpayer, tax_type, effective_date, applied_at]
+      properties:
+        schema_id: {type: string, const: FilingRegistrationInstruction}
+        schema_version: {type: integer, const: 1}
+        reference: {type: string}
+        event_id: {type: string}
+        registration: {type: string}
+        taxpayer: {type: string}
+        tax_type: {type: string}
+        effective_date: {type: string, format: date}
+        applied_at: {type: string, format: date-time}
+        application: {type: string}
+        filing_cadence: {type: string}
+        fiscal_year_start: {type: string, format: date}
+        tin: {type: string}
     StubPeriod:
       type: object
       required: [reference, event_id, amendment, taxpayer, previous_year_end, new_year_end, taxpayer_revision, instruction, created_at]
       properties:
+        schema_id: {type: string, const: StubPeriod}
+        schema_version: {type: integer, const: 1}
         reference: {type: string}
         event_id: {type: string}
         amendment: {type: string}
@@ -437,6 +465,8 @@ components:
       type: object
       required: [reference, case_reference, registration, taxpayer, tax_type, instruction, created_at]
       properties:
+        schema_id: {type: string, const: Pause}
+        schema_version: {type: integer, const: 1}
         reference: {type: string}
         case_reference: {type: string}
         registration: {type: string}
@@ -448,6 +478,8 @@ components:
       type: object
       required: [reference, case_reference, taxpayer, effective_date, due_interval_days, instruction, targets, created_at]
       properties:
+        schema_id: {type: string, const: FinalPeriod}
+        schema_version: {type: integer, const: 1}
         reference: {type: string}
         case_reference: {type: string}
         taxpayer: {type: string}
@@ -482,6 +514,8 @@ components:
       type: object
       required: [reference, case_reference, taxpayer, effective_date, instruction, targets, created_at]
       properties:
+        schema_id: {type: string, const: Restore}
+        schema_version: {type: integer, const: 1}
         reference: {type: string}
         case_reference: {type: string}
         taxpayer: {type: string}
@@ -504,6 +538,8 @@ components:
       type: object
       required: [registration_reference, reference, case_reference, taxpayer, tax_type, amount, currency, state, created_at, updated_at]
       properties:
+        schema_id: {type: string, const: RefundRequest}
+        schema_version: {type: integer, const: 1}
         registration_reference: {type: string}
         reference: {type: string}
         case_reference: {type: string}

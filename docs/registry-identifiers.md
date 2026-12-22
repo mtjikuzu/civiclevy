@@ -43,3 +43,45 @@ request key and source plus kind. An ordered stream can contain many keys.
 
 Receiver acknowledgements for an already applied event do not repeat the
 effect. Stored historical envelopes retain their original IDs and fields.
+
+## Payload compatibility
+
+New producers write `schema_id` and integer `schema_version` together. The
+identifier names the [AsyncAPI component](../api/asyncapi.yaml) at the root
+of the message or inside CloudEvents `data`. Version 1 keeps existing
+business keys, ordering, field names and meanings. CloudEvents `specversion`
+and the catalogue release number evolve independently.
+
+Readers ignore additional optional fields. Adding one is compatible only if
+an old reader can ignore it and a new reader can process its absence with
+identical effects. Require a new version for removals, renames, type, format,
+unit or meaning changes, new required fields, changed defaults, wider closed
+enums or changed identity and ordering rules. Deploy readers before writers
+and keep the old reader for retained messages and retries. Never change a
+stored message to upgrade it.
+
+Validate the original before grant projection and before acknowledging a
+duplicate. A projection can omit fields outside the grant. Report an
+unsupported version as `unknown-version` and a wrong component, incomplete
+marker or invalid version 1 body as `malformed-payload`. Delivery records
+failed attempts without committing the effect or consuming its dedup key.
+
+### Legacy variants
+
+The following unmarked messages retain their original fields. Resolve the
+aliases above for the operation. Nested records inherit the containing
+schema. An older routed task is the sole version-only exception.
+
+| Schema ID | Historical shape and discriminator |
+| --- | --- |
+| `TransitionData` | Registry CloudEvents use target, revision, action, previous and next states and changed fields. The catalogue groups registration, identity, owner, profile, routing, review, representation, status, suspension, closure, escalation and credential events by type. Notice template fields are a local rendering context derived from the event. |
+| `TransitionData` for Filing | Registration starts carry registration, taxpayer, type and start day. Resumptions carry registration, type and effective day. Year-end changes carry amendment, taxpayer, both year ends and taxpayer revision, optionally the transitional period. |
+| `TransitionData` for tasks | Both clearance and refund events already carried version 1, task ID, destination, idempotency and ordering keys. Read the flat case/action/deadline aliases or nested task payload. New copies include the schema ID and nested payload. |
+| `TaskNotice` | Local task row with case_ref, destination, action, key, deadline and acknowledgement and escalation states. |
+| `Request` | Amendment or transfer plus kind, destination and request key. Year-end and sector changes carry the old and new values. Certificate replacement carries changed fields. Queue JSON stores the markers with those values. The request exposes them on its root. |
+| `Pause` | Filing pause by case, registration, taxpayer and tax type. |
+| `FinalPeriod` | Truncate by case, taxpayer and effective day with due interval and period targets. Older monthly targets supply cancelled_from instead of original_period_end. |
+| `Restore` | Restore by case, taxpayer and effective day with captured schedule targets and optional reason. |
+| `StubPeriod` | Year-end event ID, amendment, taxpayer, revision, old and new year ends and optional transitional period. |
+| `FilingRegistrationInstruction` | Local start receipt with event ID, registration, taxpayer, tax type and effective day, optionally application, cadence, fiscal start and TIN. |
+| `RefundRequest` | Accounting reference, case, registration, taxpayer, tax type, amount, currency and state with optional confirmation time. |

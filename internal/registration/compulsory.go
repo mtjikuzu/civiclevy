@@ -93,6 +93,7 @@ func (s *Service) applyCompulsoryTypeApprovalEffects(ctx context.Context, tx pgx
 // FilingRegistrationInstruction is one approved statutory start recorded by
 // the local Filing consumer.
 type FilingRegistrationInstruction struct {
+	domain.PayloadSchema
 	FilingCadence   string    `json:"filing_cadence,omitempty"`
 	FiscalYearStart string    `json:"fiscal_year_start,omitempty"`
 	Reference       string    `json:"reference"`
@@ -154,6 +155,7 @@ func registrationInstructionFromEvent(event outbox.Event) (FilingRegistrationIns
 		return FilingRegistrationInstruction{}, err
 	}
 	return FilingRegistrationInstruction{
+		PayloadSchema:   domain.VersionOne("FilingRegistrationInstruction"),
 		Reference:       registrationFilingReference(start.Registration),
 		EventID:         start.EventID,
 		Application:     start.Application,
@@ -318,7 +320,7 @@ func (c *FilingRegistrationConsumer) Instructions(ctx context.Context) ([]Filing
 	}
 	rows, err := c.store.Query(ctx,
 		`SELECT reference, event_id, application, registration, taxpayer, tax_type,
-		        to_char(effective_date, 'YYYY-MM-DD'), tin, applied_at, COALESCE(payload->>'fiscal_year_start',''), COALESCE(payload->>'filing_cadence','')
+		        to_char(effective_date, 'YYYY-MM-DD'), tin, applied_at, COALESCE(payload->>'fiscal_year_start',''), COALESCE(payload->>'filing_cadence',''), payload
 		 FROM filing_registration_start
 		 ORDER BY applied_at, reference`,
 	)
@@ -331,7 +333,7 @@ func (c *FilingRegistrationConsumer) Instructions(ctx context.Context) ([]Filing
 		var instruction FilingRegistrationInstruction
 		if err := rows.Scan(&instruction.Reference, &instruction.EventID,
 			&instruction.Application, &instruction.Registration, &instruction.Taxpayer,
-			&instruction.TaxType, &instruction.EffectiveDate, &instruction.TIN, &instruction.AppliedAt, &instruction.FiscalYearStart, &instruction.FilingCadence); err != nil {
+			&instruction.TaxType, &instruction.EffectiveDate, &instruction.TIN, &instruction.AppliedAt, &instruction.FiscalYearStart, &instruction.FilingCadence, &instruction.PayloadSchema); err != nil {
 			return nil, fmt.Errorf("scan filing registration instruction: %w", err)
 		}
 		instruction.AppliedAt = instruction.AppliedAt.UTC()

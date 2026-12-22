@@ -6,10 +6,15 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
 // Filing instruction kinds queued for a deregistration clearance case.
 const (
+	finalPeriodSchema = "FinalPeriod"
+	restoreSchema     = "Restore"
+
 	FilingInstructionTruncate = "truncate"
 	FilingInstructionRestore  = "restore"
 )
@@ -41,6 +46,7 @@ type FilingPeriodTarget struct {
 // FilingFinalPeriodInstruction is the atomic Filing instruction queued when a
 // deregistration clearance case opens or commits.
 type FilingFinalPeriodInstruction struct {
+	domain.PayloadSchema
 	Reference       string               `json:"reference"`
 	CaseReference   string               `json:"case_reference"`
 	Taxpayer        string               `json:"taxpayer"`
@@ -65,6 +71,7 @@ type FilingRestoreTarget struct {
 // FilingRestoreInstruction is the Filing instruction queued when a
 // deregistration clearance case is rejected or withdrawn.
 type FilingRestoreInstruction struct {
+	domain.PayloadSchema
 	Reference     string                `json:"reference"`
 	CaseReference string                `json:"case_reference"`
 	Taxpayer      string                `json:"taxpayer"`

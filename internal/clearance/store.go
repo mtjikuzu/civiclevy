@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/jobs"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
@@ -21,7 +22,7 @@ type rowScanner interface {
 }
 
 func scanTaskNotice(scanner rowScanner) (TaskNotice, error) {
-	var n TaskNotice
+	n := TaskNotice{PayloadSchema: domain.VersionOne("TaskNotice")}
 	err := scanner.Scan(
 		&n.ID, &n.CaseRef, &n.Destination, &n.Action, &n.IdempotencyKey,
 		&n.Deadline, &n.AcknowledgementState, &n.AcknowledgedAt,

@@ -13,7 +13,9 @@ func AppendSuccessionDebt(ctx context.Context, db store.DBTX, reference, taxpaye
 	const action = "succession_debt"
 	event := Event{SpecVersion: SpecVersion, Source: Source, Type: EventType(action),
 		ID: "debt-" + reference, Subject: "compliance:" + reference, Sequence: 1, Time: now.UTC(),
-		Data: TransitionData{Target: reference, TargetKind: "business_succession", Revision: 1,
+		Data: TransitionData{
+			SchemaID: transitionSchema, SchemaVersion: 1,
+			Target: reference, TargetKind: "business_succession", Revision: 1,
 			Action: action, CaseReference: reference, TaxpayerReference: taxpayer, Destination: "compliance",
 			CorrelationReference: requestID, ChangedFields: []string{}},
 	}

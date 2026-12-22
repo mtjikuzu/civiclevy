@@ -670,6 +670,7 @@ func (s *Service) ensureDeregistrationRefund(ctx context.Context, tx pgx.Tx,
 		return request, err
 	}
 	request = DeregistrationRefundRequest{
+		PayloadSchema: domain.VersionOne("RefundRequest"),
 		Registration:  registration,
 		Reference:     deregistrationRefundReference(statusReq.Reference, taxType),
 		CaseReference: statusReq.Reference,

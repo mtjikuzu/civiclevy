@@ -705,6 +705,7 @@ func (s *Service) executeSuspensionTx(ctx context.Context, tx pgx.Tx, in suspens
 		return SuspensionCase{}, fmt.Errorf("filing instruction adapter unavailable")
 	}
 	if err := s.filingInstructions.PauseTaxType(ctx, tx, FilingPauseInstruction{
+		PayloadSchema: domain.VersionOne(pauseSchema),
 		Reference:     c.Reference + "-filing-pause",
 		CaseReference: c.Reference,
 		Registration:  data.reg.Reference,

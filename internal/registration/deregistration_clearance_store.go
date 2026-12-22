@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/audit"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
@@ -161,7 +162,7 @@ func loadDeregistrationGates(ctx context.Context, db store.DBTX,
 }
 
 func scanDeregistrationRefund(scanner rowScanner) (DeregistrationRefundRequest, error) {
-	var r DeregistrationRefundRequest
+	r := DeregistrationRefundRequest{PayloadSchema: domain.VersionOne("RefundRequest")}
 	err := scanner.Scan(
 		&r.Reference, &r.CaseReference, &r.Taxpayer, &r.TaxType, &r.Registration,
 		&r.Amount, &r.Currency, &r.State, &r.ConfirmedAt, &r.CreatedAt, &r.UpdatedAt,

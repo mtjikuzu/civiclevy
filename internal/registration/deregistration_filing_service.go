@@ -50,6 +50,7 @@ func (s *Service) queueDeregistrationFinalPeriodTx(ctx context.Context, tx pgx.T
 		return fmt.Errorf("deregistration filing instruction adapter unavailable")
 	}
 	return s.deregistrationFiling.QueueFinalPeriodInstruction(ctx, tx, FilingFinalPeriodInstruction{
+		PayloadSchema:   domain.VersionOne(finalPeriodSchema),
 		Reference:       filingFinalPeriodReference(statusReq.Reference),
 		CaseReference:   statusReq.Reference,
 		Taxpayer:        statusReq.Taxpayer,
@@ -240,6 +241,9 @@ func (s *Service) queueDeregistrationRestoreTx(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return err
 	}
+	if err := original.CheckSchema(finalPeriodSchema); err != nil {
+		return err
+	}
 	targets := make([]FilingRestoreTarget, 0, len(original.Targets))
 	for _, target := range original.Targets {
 		end := target.OriginalPeriodEnd
@@ -256,6 +260,7 @@ func (s *Service) queueDeregistrationRestoreTx(ctx context.Context, tx pgx.Tx,
 		return fmt.Errorf("deregistration filing instruction adapter unavailable")
 	}
 	return s.deregistrationFiling.QueueRestoreInstruction(ctx, tx, FilingRestoreInstruction{
+		PayloadSchema: domain.VersionOne(restoreSchema),
 		Reference:     filingRestoreReference(statusReq.Reference),
 		CaseReference: statusReq.Reference,
 		Taxpayer:      statusReq.Taxpayer,

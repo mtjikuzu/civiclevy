@@ -6,6 +6,8 @@ import (
 	"errors"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
 // DispatchDeregistrationFiling drains committed cases. Lock the oldest pending
@@ -42,6 +44,20 @@ func (s *Service) DispatchDeregistrationFiling(ctx context.Context) error {
 }
 
 func (s *Service) receiveFiling(ctx context.Context, a *LocalSuspensionFilingAdapter, ref, kind string, payload []byte) error {
+	var restore FilingRestoreInstruction
+	var final FilingFinalPeriodInstruction
+	switch kind {
+	case FilingInstructionRestore:
+		if err := restore.decode(ref, payload); err != nil {
+			return err
+		}
+	case FilingInstructionTruncate:
+		if err := final.decode(ref, payload); err != nil {
+			return err
+		}
+	default:
+		return domain.ErrMalformedPayload
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.received[ref] != 0 {
@@ -51,20 +67,12 @@ func (s *Service) receiveFiling(ctx context.Context, a *LocalSuspensionFilingAda
 		a.received = make(map[string]int)
 	}
 	if kind == FilingInstructionRestore {
-		var in FilingRestoreInstruction
-		if err := json.Unmarshal(payload, &in); err != nil {
-			return err
-		}
-		a.restores = append(a.restores, in)
+		a.restores = append(a.restores, restore)
 	} else {
-		var in FilingFinalPeriodInstruction
-		if err := json.Unmarshal(payload, &in); err != nil {
+		if err := s.prepareFinalPeriods(ctx, final); err != nil {
 			return err
 		}
-		if err := s.prepareFinalPeriods(ctx, in); err != nil {
-			return err
-		}
-		a.finalPeriods = append(a.finalPeriods, in)
+		a.finalPeriods = append(a.finalPeriods, final)
 	}
 	a.received[ref] = len(a.received) + 1
 	return nil
@@ -78,6 +86,32 @@ func (s *Service) prepareFinalPeriods(ctx context.Context, in FilingFinalPeriodI
 		if err := s.prepareDeregistrationReturns(ctx, in.Taxpayer, "", target.TaxType, target.DueDate, target.DueDate, in.EffectiveDate); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func (in *FilingRestoreInstruction) decode(ref string, raw []byte) error {
+	if err := json.Unmarshal(raw, in); err != nil {
+		return domain.ErrMalformedPayload
+	}
+	if err := in.CheckSchema(restoreSchema); err != nil {
+		return err
+	}
+	if in.Reference != ref || in.Instruction != FilingInstructionRestore || in.CaseReference == "" || in.Taxpayer == "" || in.Targets == nil {
+		return domain.ErrMalformedPayload
+	}
+	return nil
+}
+
+func (in *FilingFinalPeriodInstruction) decode(ref string, raw []byte) error {
+	if err := json.Unmarshal(raw, in); err != nil {
+		return domain.ErrMalformedPayload
+	}
+	if err := in.CheckSchema(finalPeriodSchema); err != nil {
+		return err
+	}
+	if in.Reference != ref || in.Instruction != FilingInstructionTruncate || in.CaseReference == "" || in.Taxpayer == "" || in.EffectiveDate == "" || in.Targets == nil {
+		return domain.ErrMalformedPayload
 	}
 	return nil
 }

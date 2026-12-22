@@ -6,6 +6,8 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
 // QueueFinalPeriodInstruction records the truncate/final-return instruction
@@ -13,6 +15,10 @@ import (
 // and the case/instruction unique key make replays idempotent.
 func (a *LocalSuspensionFilingAdapter) QueueFinalPeriodInstruction(ctx context.Context, tx pgx.Tx,
 	instruction FilingFinalPeriodInstruction) error {
+	if err := instruction.CheckSchema(finalPeriodSchema); err != nil {
+		return err
+	}
+	instruction.PayloadSchema = domain.VersionOne(finalPeriodSchema)
 	if tx == nil {
 		return fmt.Errorf("record filing final-period instruction: transaction unavailable")
 	}
@@ -49,6 +55,10 @@ func (a *LocalSuspensionFilingAdapter) QueueFinalPeriodInstruction(ctx context.C
 // QueueRestoreInstruction records the restoration instruction inside tx.
 func (a *LocalSuspensionFilingAdapter) QueueRestoreInstruction(ctx context.Context, tx pgx.Tx,
 	instruction FilingRestoreInstruction) error {
+	if err := instruction.CheckSchema(restoreSchema); err != nil {
+		return err
+	}
+	instruction.PayloadSchema = domain.VersionOne(restoreSchema)
 	if tx == nil {
 		return fmt.Errorf("record filing restore instruction: transaction unavailable")
 	}
