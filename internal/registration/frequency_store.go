@@ -96,8 +96,12 @@ func applyFrequency(ctx context.Context, tx pgx.Tx, c *frequencyChange, start st
 }
 
 func projectFrequency(ctx context.Context, db store.DBTX, reg *TypeRegistration, day string) error {
+	return projectFrequencyAt(ctx, db, reg, day, nil)
+}
+
+func projectFrequencyAt(ctx context.Context, db store.DBTX, reg *TypeRegistration, day string, cutoff *time.Time) error {
 	err := db.QueryRow(ctx, `SELECT frequency FROM filing_frequency_instruction
- WHERE registration=$1 AND effective_start <= $2 ORDER BY effective_start DESC LIMIT 1`, reg.Reference, day).Scan(&reg.Frequency)
+ WHERE registration=$1 AND effective_start <= $2 AND ($3::timestamptz IS NULL OR applied_at <= $3) ORDER BY effective_start DESC LIMIT 1`, reg.Reference, day, cutoff).Scan(&reg.Frequency)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
