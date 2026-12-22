@@ -4,7 +4,7 @@ CREATE INDEX party_verified_eid ON party_profile_version ((profile->>'eid_hash')
 
 -- The estate flag is separate from the taxpayer's terminal status.
 CREATE TABLE civil_estate (
-    event_reference text PRIMARY KEY CHECK (btrim(event_reference) <> ''),
+    event_reference text PRIMARY KEY CHECK (length(btrim(event_reference)) > 0),
     case_reference text NOT NULL UNIQUE REFERENCES taxpayer_status_request(reference),
     confirmation jsonb NOT NULL,
     received_at timestamptz NOT NULL
