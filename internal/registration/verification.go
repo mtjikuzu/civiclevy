@@ -63,7 +63,7 @@ func (s *Service) checksFor(app Application) []verification {
 	if p.Evidence != nil {
 		proof = stringValue(p.Evidence.Reference)
 	}
-	person := verification{recipient: civil, purpose: "verify individual", required: app.Kind == duplicate.KindIndividual}
+	person := verification{recipient: civil, purpose: "verify individual", required: app.Kind == duplicate.KindIndividual && !p.VerifiedEID()}
 	if id := personProfile.Identity; id != nil && personProfile.GivenNames != nil && personProfile.FamilyName != nil {
 		person.fields = map[string]string{
 			"issuer": stringValue(id.IssuingCountry), "document_kind": stringValue(id.DocumentKind),
