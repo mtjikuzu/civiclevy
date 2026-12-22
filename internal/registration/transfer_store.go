@@ -151,7 +151,7 @@ func loadTransferAcceptanceTasks(ctx context.Context, db store.DBTX, office stri
 		`SELECT t.reference, t.transfer, t.taxpayer, t.office, t.state, t.evidence_references,
                 c.handover_warnings, t.created_at, t.updated_at
          FROM transfer_acceptance_task t JOIN transfer_case c ON c.reference = t.transfer
-         WHERE t.office = $1
+         WHERE t.office = $1 AND t.state <> 'rejected'
          ORDER BY t.created_at, t.reference`, office,
 	)
 	if err != nil {
@@ -256,6 +256,26 @@ func reserveTaxpayer(ctx context.Context, db store.DBTX, taxpayer, holder string
 	return Reserve(ctx, db, Reservation{
 		Taxpayer: taxpayer, HolderKind: ReservationHolderTransfer, HolderID: holder,
 	}, now)
+}
+
+func persistTransferClosure(ctx context.Context, tx pgx.Tx, c TransferCase, next string, now time.Time) error {
+	tag, err := tx.Exec(ctx, `UPDATE transfer_case SET state=$4, revision=revision+1, updated_at=$5
+ WHERE reference=$1 AND revision=$2 AND state=$3`, c.Reference, c.Revision, c.State, next, now)
+	if err != nil {
+		return fmt.Errorf("close transfer: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return refuse(transferTarget, c.FromOffice, ErrStaleRevision)
+	}
+	if c.State == TransferStateTransferred {
+		if err := finishTransferTask(ctx, tx, c.Reference, TransferAcceptanceStateRejected, now); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM transfer_dossier_grant WHERE transfer=$1`, c.Reference); err != nil {
+		return fmt.Errorf("revoke transfer grant: %w", err)
+	}
+	return releaseTaxpayerReservation(ctx, tx, c.Taxpayer, c.Reference)
 }
 
 // Use the address verified for this replacement even if delivery is delayed
