@@ -139,3 +139,15 @@ func TestSentinelErrorsAreDistinct(t *testing.T) {
 		seen[c] = true
 	}
 }
+
+func TestTerminalTaxpayerStatus(t *testing.T) {
+	t.Parallel()
+	for status, want := range map[string]bool{
+		"deceased": true, "deregistered": true, "merged": true,
+		"active": false, "suspended": false, "dormant": false, "": false,
+	} {
+		if got := TerminalTaxpayerStatus(status); got != want {
+			t.Errorf("TerminalTaxpayerStatus(%q) = %t, want %t", status, got, want)
+		}
+	}
+}
