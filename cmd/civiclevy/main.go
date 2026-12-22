@@ -30,6 +30,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/migration"
 	"github.com/mtjikuzu/civiclevy/internal/party"
 	"github.com/mtjikuzu/civiclevy/internal/protected"
+	"github.com/mtjikuzu/civiclevy/internal/quality"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 	"github.com/mtjikuzu/civiclevy/internal/server"
 	"github.com/mtjikuzu/civiclevy/internal/statistics"
@@ -53,12 +54,12 @@ func start(parent context.Context, getenv func(string) string, stdout io.Writer,
 	defer stop()
 
 	if len(args) > 0 {
-		if len(args) != 1 || args[0] != "register-statistics" {
-			_, _ = io.WriteString(os.Stderr, "usage: civiclevy [register-statistics]\n")
+		if len(args) != 1 || (args[0] != "register-statistics" && args[0] != "register-quality") {
+			_, _ = io.WriteString(os.Stderr, "usage: civiclevy [register-statistics|register-quality]\n")
 			return 1
 		}
-		if err := exportStatistics(ctx, getenv, stdout); err != nil {
-			_, _ = io.WriteString(os.Stderr, "register statistics unavailable, check DATABASE_URL and the migrated schema\n")
+		if err := exportRegister(ctx, getenv, stdout, args[0]); err != nil {
+			_, _ = io.WriteString(os.Stderr, "register report unavailable, check DATABASE_URL and the migrated schema\n")
 			return 1
 		}
 		return 0
@@ -153,6 +154,7 @@ func wireStoreServices(ctx context.Context, st *store.Store, pack *countrypack.P
 		server.WithVerification(signer.VerificationHandler(st)),
 		server.WithRoute("/api/v1/parties/", party.NewHandler(svc)),
 		server.WithRoute(statistics.Path, statistics.NewHandler(statistics.NewService(st, pack))),
+		server.WithRoute(quality.Path, quality.NewHandler(quality.NewService(st, pack, writer))),
 		server.WithRoute("/api/v1/migrations/", migration.NewHandler(migrationSvc)),
 	}
 	dupSvc := duplicate.NewService(st, pack, writer, c)

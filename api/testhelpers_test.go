@@ -24,6 +24,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/duplicate"
 	"github.com/mtjikuzu/civiclevy/internal/migration"
 	"github.com/mtjikuzu/civiclevy/internal/party"
+	"github.com/mtjikuzu/civiclevy/internal/quality"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 	"github.com/mtjikuzu/civiclevy/internal/server"
 	"github.com/mtjikuzu/civiclevy/internal/statistics"
@@ -87,6 +88,7 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		server.WithRoute("/api/v1/audit/", audit.NewTimelineHandler(timelineSvc)),
 		server.WithRoute("/api/v1/parties/", party.NewHandler(partySvc)),
 		server.WithRoute(statistics.Path, statistics.NewHandler(statistics.NewService(st, pack))),
+		server.WithRoute(quality.Path, quality.NewHandler(quality.NewService(st, pack, writer))),
 		server.WithRoute("/api/v1/migrations/", migration.NewHandler(migrationSvc)),
 		server.WithRoute("/api/v1/registrations/", regHandler),
 		server.WithRoute("/api/v1/taxpayers/", regHandler),

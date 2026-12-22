@@ -432,6 +432,33 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/register/quality:
+    parameters: []
+    get:
+      operationId: get_api_v1_register_quality
+      tags: [Taxpayer]
+      summary: Export anonymous register quality
+      description: Profiles active, dormant and suspended taxpayers in reference order up to the pack cap. Detailed requests filter by active office before applying the cap.
+      parameters:
+        - { name: details, in: query, schema: { type: boolean, default: false }, example: false }
+      x-access-policy:
+        ownership: none
+        office: active for details
+        separation_of_duties: false
+        requires_principal: true
+        description: Authenticated aggregates. Only scoped staff can request active-office findings.
+      responses:
+        '200':
+          description: Quality counts with optional findings for makers, checkers, supervisors and auditors
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RegisterQuality' }
+              examples:
+                example: { $ref: '#/components/examples/RegisterQualityExample' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/register/statistics:
     parameters: []
     get:
@@ -6989,6 +7016,29 @@ components:
           type: array
           items: { type: string }
         requiresExpiry: { type: boolean }
+    RegisterQuality:
+      type: object
+      additionalProperties: false
+      required: [examined, truncated, counts]
+      properties:
+        examined: { type: integer, minimum: 0 }
+        truncated: { type: boolean }
+        counts:
+          type: object
+          additionalProperties:
+            type: object
+            additionalProperties: { type: integer, minimum: 1 }
+        findings:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [dimension, field, severity, references]
+            properties:
+              dimension: { type: string, enum: [completeness, validity, uniqueness] }
+              field: { type: string, enum: [name, contact, address, tin, identity, email, company_number] }
+              severity: { type: string, enum: [medium, high] }
+              references: { type: array, minItems: 1, items: { type: string } }
     RegisterStatistics:
       type: object
       additionalProperties: false
@@ -9348,6 +9398,11 @@ components:
             field: tin
             reason: malformed_tin
             detail: does not match the configured TIN format and checksum
+    RegisterQualityExample:
+      value:
+        examined: 2
+        truncated: false
+        counts: { uniqueness: { company_number: 1 } }
     RegisterStatisticsExample:
       value:
         status: { active: 8, dormant: 1, deregistered: 1 }
