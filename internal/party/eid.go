@@ -13,7 +13,7 @@ func (s *Service) bindEID(p *Profile, handle, owner, kind, purpose string, out *
 	}
 	status, country := residenceResident, countryHome
 	verified := Profile{
-		eidHash:    s.ownershipKey.BlindIndex("national-eid", c.Subject),
+		eidHash:    s.ownershipKey.EIDIndex(c.Subject),
 		GivenNames: &c.GivenNames, FamilyName: &c.FamilyName, BirthDate: &c.BirthDate,
 		Gender: &c.Gender, Nationality: &c.Citizenship, VitalStatus: &c.VitalStatus,
 		ResidenceStatus: &status, ResidenceCountry: &country,
