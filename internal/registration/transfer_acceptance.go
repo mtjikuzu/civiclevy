@@ -11,6 +11,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/outbound"
+	"github.com/mtjikuzu/civiclevy/internal/party"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
@@ -64,6 +65,9 @@ func (s *Service) loadAcceptableTransferTx(ctx context.Context, tx pgx.Tx, actor
 		return TransferCase{}, refuse(transferTarget, c.FromOffice,
 			&TransferStateError{Reference: c.Reference, State: c.State})
 	}
+	if c.TriggerSource == TransferTriggerRelocation && c.destinationAddress == nil {
+		return TransferCase{}, refuse(transferTarget, c.FromOffice, domain.NewError(domain.CodeConflict, "verified relocation address is missing"))
+	}
 	return c, nil
 }
 
@@ -97,12 +101,57 @@ func (s *Service) applyTransferAcceptanceTx(ctx context.Context, tx pgx.Tx, acto
 		return err
 	}
 	if !found {
-		return refuse(transferTarget, c.FromOffice, domain.ErrNotFound)
+		return domain.ErrNotFound
+	}
+	if c.TriggerSource == TransferTriggerRelocation {
+		if err := s.applyRelocation(ctx, tx, partyInfo, c, profileIntervalRecordInput{
+			Party: c.Party, Revision: partyInfo.Revision + 1, Application: c.Reference, RecordedAt: now,
+			Actor: actor.ID, Office: c.ToOffice, RequestID: requestID, Reason: c.Reason,
+		}); err != nil {
+			return err
+		}
 	}
 	if err := s.queueAcceptanceCertificate(ctx, tx, partyInfo.Application, c, now); err != nil {
 		return err
 	}
 	return s.writeAcceptanceHistory(ctx, tx, actor, requestID, c, priorSegment)
+}
+
+func (s *Service) applyRelocation(ctx context.Context, tx pgx.Tx, info partyRecord, c TransferCase, in profileIntervalRecordInput) error {
+	profile, found, err := loadPartyProfile(ctx, tx, info.Reference, info.Revision)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return fmt.Errorf("relocation: missing party profile at revision %d", info.Revision)
+	}
+	setPhysicalAddress(&profile, *c.destinationAddress)
+	if err := insertPartyProfile(ctx, tx, in.Party, in.Revision, profile, in.RecordedAt); err != nil {
+		return err
+	}
+	if err := s.recordProfileEffectiveRevision(ctx, tx, in); err != nil {
+		return err
+	}
+	updated, err := updatePartyProfileRevision(ctx, tx, partyProfileRevisionInput{
+		reference: in.Party, expectedRevision: info.Revision, nextRevision: in.Revision, display: info.DisplayName, now: in.RecordedAt,
+	})
+	if err != nil {
+		return err
+	}
+	if !updated {
+		return ErrProfileSuperseded
+	}
+	return nil
+}
+
+func setPhysicalAddress(profile *party.Profile, address party.Address) {
+	for i, a := range profile.Addresses {
+		if stringValue(a.Use) == addressPhysicalUse {
+			profile.Addresses[i] = address
+			return
+		}
+	}
+	profile.Addresses = append(profile.Addresses, address)
 }
 
 func (s *Service) queueAcceptanceCertificate(ctx context.Context, tx pgx.Tx,
@@ -118,6 +167,8 @@ func (s *Service) queueAcceptanceCertificate(ctx context.Context, tx pgx.Tx,
 	}
 	req := outbound.CertificateReplacementRequest(amendment, c.Party, c.Taxpayer,
 		decision.CertificateFields, now)
+	req.Transfer = c.Reference
+	req.Key = outbound.RequestKey(c.Reference, req.Kind)
 	return enqueueFollowUp(ctx, tx, req)
 }
 

@@ -15,7 +15,7 @@ const transferCaseSelect = `SELECT reference, taxpayer, party, from_office, to_o
        from_segment, to_segment, trigger_source, state, district_verified,
        company_verified, source_key, destination_country, destination_region,
        reason, requested_by, approved_by, approved_at, evidence_references,
-       revision, created_at, updated_at
+       revision, created_at, updated_at, destination_address
 FROM transfer_case`
 
 func scanTransferCase(scanner rowScanner) (TransferCase, error) {
@@ -24,7 +24,7 @@ func scanTransferCase(scanner rowScanner) (TransferCase, error) {
 		&c.FromSegment, &c.ToSegment, &c.TriggerSource, &c.State, &c.DistrictVerified,
 		&c.CompanyVerified, &c.SourceKey, &c.DestinationCountry, &c.DestinationRegion,
 		&c.Reason, &c.RequestedBy, &c.ApprovedBy, &c.ApprovedAt, &c.EvidenceReferences,
-		&c.Revision, &c.CreatedAt, &c.UpdatedAt)
+		&c.Revision, &c.CreatedAt, &c.UpdatedAt, &c.destinationAddress)
 	if err != nil {
 		return TransferCase{}, err
 	}
@@ -49,13 +49,13 @@ func insertTransferCase(ctx context.Context, db store.DBTX, c TransferCase) erro
 		 (reference, taxpayer, party, from_office, to_office, from_segment, to_segment,
 		  trigger_source, state, district_verified, company_verified, source_key,
 		  destination_country, destination_region, reason, requested_by, approved_by,
-		  approved_at, evidence_references, revision, created_at, updated_at)
+		  approved_at, evidence_references, revision, created_at, updated_at, destination_address)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
-		         $17, $18, $19, $20, $21, $22)`,
+		         $17, $18, $19, $20, $21, $22, $23)`,
 		c.Reference, c.Taxpayer, c.Party, c.FromOffice, c.ToOffice, c.FromSegment,
 		c.ToSegment, c.TriggerSource, c.State, c.DistrictVerified, c.CompanyVerified,
 		c.SourceKey, c.DestinationCountry, c.DestinationRegion, c.Reason, c.RequestedBy,
-		c.ApprovedBy, c.ApprovedAt, c.EvidenceReferences, c.Revision, c.CreatedAt, c.UpdatedAt,
+		c.ApprovedBy, c.ApprovedAt, c.EvidenceReferences, c.Revision, c.CreatedAt, c.UpdatedAt, c.destinationAddress,
 	)
 	if err != nil {
 		return fmt.Errorf("insert transfer case: %w", err)
@@ -272,4 +272,22 @@ func persistTransferClosure(ctx context.Context, tx pgx.Tx, c TransferCase, next
 		return fmt.Errorf("revoke transfer grant: %w", err)
 	}
 	return releaseTaxpayerReservation(ctx, tx, c.Taxpayer, c.Reference)
+}
+
+// Use the address verified for this replacement even if delivery is delayed
+// until after another move. Coordinates stay off the credential.
+func replacementAddress(ctx context.Context, db store.DBTX, key, taxpayer string) (string, error) {
+	var address string
+	err := db.QueryRow(ctx, `SELECT concat_ws(', ', destination_address->>'first_line',
+ destination_address->>'second_line', destination_address->>'locality',
+ destination_address->>'region', destination_address->>'postal_code', destination_address->>'country')
+ FROM outbound_request r JOIN transfer_case c ON c.reference=r.transfer
+ WHERE r.request_key=$1 AND c.taxpayer=$2 AND c.destination_address IS NOT NULL`, key, taxpayer).Scan(&address)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("load replacement address: %w", err)
+	}
+	return address, nil
 }

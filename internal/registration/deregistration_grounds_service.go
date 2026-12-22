@@ -83,7 +83,7 @@ func (s *Service) verifyGroundsCore(ctx context.Context, tx pgx.Tx,
 		Actor: call.Actor.ID, Now: call.Now, Today: call.Today,
 		TypeClosure: state.TypeClosure,
 	}
-	plan, err := s.planGroundVerification(ctx, eval, call.Request, state.Existing)
+	plan, err := s.planGroundVerification(ctx, tx, eval, call.Request, state.Existing)
 	if err != nil {
 		return DeregistrationGroundVerification{}, refuse(state.Data.partyInfo.Reference,
 			state.Data.partyInfo.Office, err)
@@ -357,7 +357,7 @@ func (s *Service) enforceTerminalGroundVerification(ctx context.Context, tx pgx.
 		Data: d, StatusReq: dec.statusReq, ExistingEvidence: evidence,
 		Actor: actor.ID, Now: now, Today: today, TypeClosure: typeClosure,
 	}
-	decision, err := s.evaluateGroundForApproval(ctx, eval, existingPtr)
+	decision, err := s.evaluateGroundForApproval(ctx, tx, eval, existingPtr)
 	if err != nil {
 		return err
 	}
@@ -392,4 +392,30 @@ func (s *Service) applyApprovalGroundDecision(ctx context.Context, tx pgx.Tx, de
 		}
 	}
 	return nil
+}
+
+func validateLocalGround(ctx context.Context, tx pgx.Tx, v *DeregistrationGroundVerification, req DeregistrationVerificationRequest) error {
+	issues := issueList{}
+	v.parseLocalReferences(req, &issues)
+	if v.Ground == GroundDuplicateRecord {
+		ok, err := hasSurvivor(ctx, tx, *v)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			issues.add("/surviving_tin", reasonNotAllowed, "a different surviving taxpayer is required")
+		}
+	}
+	if len(issues) > 0 {
+		return validationError(issues)
+	}
+	return nil
+}
+
+func hasSurvivor(ctx context.Context, tx pgx.Tx, v DeregistrationGroundVerification) (bool, error) {
+	_, survivor, found, err := loadPartyByTIN(ctx, tx, v.SurvivingTIN)
+	if err != nil {
+		return false, err
+	}
+	return found && survivor.TIN != v.TIN && !isTerminalTaxpayerStatus(survivor.Status), nil
 }

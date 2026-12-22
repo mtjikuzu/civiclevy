@@ -129,9 +129,9 @@ func updateTypeClosureCaseDecision(ctx context.Context, db store.DBTX, reference
 	return nil
 }
 
-func (s *Service) planTypeClosureVerification(ctx context.Context, data typeActionContext,
+func (s *Service) planTypeClosureVerification(ctx context.Context, tx pgx.Tx, data typeActionContext,
 	backing *TaxpayerStatusRequest, req *DeregistrationVerificationRequest,
-	actor domain.PrincipalID, now time.Time, today string) (*groundVerificationPlan, error) {
+	actor domain.PrincipalID, now time.Time) (*groundVerificationPlan, error) {
 	verificationReq := DeregistrationVerificationRequest{}
 	if req != nil {
 		verificationReq = *req
@@ -145,10 +145,10 @@ func (s *Service) planTypeClosureVerification(ctx context.Context, data typeActi
 		StatusReq:   *backing,
 		Actor:       actor,
 		Now:         now,
-		Today:       today,
+		Today:       now.UTC().Format(isoDateLayout),
 		TypeClosure: true,
 	}
-	planned, err := s.planGroundVerification(ctx, eval, verificationReq, nil)
+	planned, err := s.planGroundVerification(ctx, tx, eval, verificationReq, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -159,14 +159,15 @@ func (s *Service) planTypeClosureVerification(ctx context.Context, data typeActi
 	return &planned, nil
 }
 
-func (s *Service) prepareTypeClosureProposal(ctx context.Context, data typeActionContext,
+func (s *Service) prepareTypeClosureProposal(ctx context.Context, tx pgx.Tx, data typeActionContext,
 	req *DeregistrationVerificationRequest, statusReq *TypeStatusRequest,
-	actor domain.PrincipalID, now time.Time, today string) (TaxpayerStatusRequest, *groundVerificationPlan, error) {
+	actor domain.PrincipalID, now time.Time) (TaxpayerStatusRequest, *groundVerificationPlan, error) {
 	closing := typeClosureBackingCase(data, *statusReq, now)
-	plan, err := s.planTypeClosureVerification(ctx, data, &closing, req, actor, now, today)
+	plan, err := s.planTypeClosureVerification(ctx, tx, data, &closing, req, actor, now)
 	if err != nil {
 		return TaxpayerStatusRequest{}, nil, err
 	}
+	statusReq.ClosureReview = newClosureReview()
 	statusReq.VerificationState = closing.VerificationState
 	statusReq.MissingProofs = append([]string(nil), closing.MissingProofs...)
 	statusReq.TerminalOutcome = closing.TerminalOutcome
@@ -281,9 +282,9 @@ func hydrateTypeStatusClosureFields(ctx context.Context, db store.DBTX,
 	var state, outcome string
 	var proofs []string
 	err := db.QueryRow(ctx,
-		`SELECT verification_state, missing_proofs, terminal_outcome
+		`SELECT verification_state, missing_proofs, terminal_outcome, review_state, review_revision, review_reason
 		 FROM taxpayer_status_request WHERE reference = $1`, r.Reference,
-	).Scan(&state, &proofs, &outcome)
+	).Scan(&state, &proofs, &outcome, &r.ReviewState, &r.ReviewRevision, &r.ReviewReason)
 	if errors.Is(err, pgx.ErrNoRows) {
 		r.VerificationState = ""
 		r.MissingProofs = []string{}
@@ -336,7 +337,7 @@ func (s *Service) approveTypeClosure(ctx context.Context, tx pgx.Tx, in typeClos
 	if _, found, err := loadGroundVerificationByCase(ctx, tx, statusReq.Reference); err != nil {
 		return TypeRegistration{}, err
 	} else if !found {
-		plan, planErr := s.planTypeClosureVerification(ctx, data, &backing, nil, actor.ID, now, today)
+		plan, planErr := s.planTypeClosureVerification(ctx, tx, data, &backing, nil, actor.ID, now)
 		if planErr != nil {
 			return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, planErr)
 		}
@@ -557,7 +558,7 @@ func authorizeTypeClosureWithdrawer(actor auth.Principal, data typeActionContext
 func loadPendingTypeClosureCases(ctx context.Context, db store.DBTX) ([]TaxpayerStatusRequest, error) {
 	rows, err := db.Query(ctx,
 		taxpayerStatusRequestSelect+`
-		 WHERE EXISTS (
+		 WHERE review_state = 'pending' AND EXISTS (
 		   SELECT 1 FROM type_registration_status_request ts
 		   WHERE ts.reference = taxpayer_status_request.reference
 		     AND ts.proposed_state = 'closed'

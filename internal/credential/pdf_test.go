@@ -2,6 +2,7 @@ package credential
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
@@ -42,5 +43,21 @@ func TestPDFLiteralEscapesDelimiters(t *testing.T) {
 	t.Parallel()
 	if got := pdfEscape("a(b)\\c\r\n"); got != `a\(b\)\\c\r\n` {
 		t.Fatalf("escaped %q", got)
+	}
+}
+
+func TestLongPhysicalAddressFitsAboveVerificationRule(t *testing.T) {
+	t.Parallel()
+	address := strings.Repeat("Example Road, ", 43)
+	lines := certificateLines(Document{CredentialSubject: Subject{PhysicalAddress: address}}, "serial", "link")
+	var printed strings.Builder
+	for _, line := range lines[7 : len(lines)-3] {
+		if line.y <= 423 {
+			t.Fatal("address extends into verification section")
+		}
+		printed.WriteString(line.text)
+	}
+	if printed.String() != address {
+		t.Fatal("address truncated")
 	}
 }
