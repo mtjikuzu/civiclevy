@@ -85,14 +85,6 @@ OpenAPI `x-access-policy` extension:
   matching serving office and only when not a contributor to the work
   (separation of duties enforced in the service and in the database). The
   review queue lists the checker's own office.
-  Each claimed application shows its `claimant`. The `X-Submitted-Count` and
-  `X-Held-Count` headers count the two states in that response.
-  An independent checker posts the current `revision` to
-  `/api/v1/registrations/{id}/claim`. A second claim returns `409`.
-  Only the claimant may decide while the claim stands. A same-office supervisor
-  can post the revision to `.../release` or include a `checker` principal ID
-  and a nonblank `reason` at `.../reassign`. The new checker must be independent
-  and in the same office. Leaving the queue ends the claim.
 - **Auditor** (`auditor`): reads the timeline scoped to its active office;
   target filters must match that office.
 - **Service** (`service`): runs daily due work and completes due type
