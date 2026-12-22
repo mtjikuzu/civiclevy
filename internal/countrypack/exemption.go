@@ -5,6 +5,7 @@ package countrypack
 // tax types whose ordinary filing signal is suppressed while the accreditation
 // is valid.
 type AccreditationPolicy struct {
+	RefundCeiling   string   `json:"refundCeiling,omitempty"`
 	Subtype         string   `json:"subtype"`
 	ExemptionScopes []string `json:"exemptionScopes"`
 	ExemptTaxTypes  []string `json:"exemptTaxTypes"`
@@ -48,6 +49,17 @@ func (p *Pack) checkAccreditations() error {
 		return err
 	}
 	for _, policy := range p.Accreditations {
+		switch policy.Subtype {
+		case "diplomat", "mission", "international_organisation":
+			amount, err := p.MoneyMinor(policy.RefundCeiling)
+			if err != nil || amount <= 0 || !policy.ScopeAllowed("vat_refund") {
+				return invalid("accreditations.refundCeiling", "expected a positive ceiling and VAT refund scope")
+			}
+		default:
+			if policy.RefundCeiling != "" {
+				return invalid("accreditations.refundCeiling", "ineligible subtype")
+			}
+		}
 		if len(policy.ExemptionScopes) == 0 {
 			return invalid("accreditations", "missing exemption scopes")
 		}

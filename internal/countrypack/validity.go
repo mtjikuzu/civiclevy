@@ -17,7 +17,7 @@ const (
 func (p *Pack) checkCredentialValidity() error {
 	for kind, rule := range p.Credential.Validity {
 		switch kind {
-		case "registration", "tax_type", "deregistration_notice":
+		case "registration", "tax_type", "deregistration_notice", "deregistration_certificate":
 		default:
 			return invalid("credential.validity", "unknown credential family")
 		}

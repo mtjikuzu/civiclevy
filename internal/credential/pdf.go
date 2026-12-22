@@ -10,10 +10,10 @@ import (
 
 // A single tagged page with a fixed object layout. Content order, MCIDs and
 // structure children follow the same sequence, including the link annotation.
-func registrationPDF(doc Document, serial, link string, symbol image.Image) []byte {
+func credentialPDF(doc Document, serial, link, title string, symbol image.Image) []byte {
 	var content strings.Builder
 	content.WriteString("/Artifact BMC 0.02 0.36 0.34 rg 54 784 487 5 re f 54 423 487 1 re f EMC\n")
-	lines := certificateLines(doc, serial, link)
+	lines := certificateLines(doc, serial, link, title)
 	var children strings.Builder
 	var elements []string
 	add := func(tag, extra, attributes string) {
@@ -43,8 +43,8 @@ func registrationPDF(doc Document, serial, link string, symbol image.Image) []by
 		"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
 		pdfStream(fmt.Sprintf("/Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceGray /BitsPerComponent 8", gray.Rect.Dx(), gray.Rect.Dy()), string(gray.Pix)),
 		pdfStream("", content.String()),
-		"<< /Title (Registration certificate) >>",
-		"<< /Type /Annot /Subtype /Link /StructParent 1 /Rect [54 311 541 330] /Border [0 0 0] /Contents (Verify this certificate) /A << /S /URI /URI (" + pdfEscape(link) + ") >> >>",
+		"<< /Title (" + title + ") >>",
+		"<< /Type /Annot /Subtype /Link /StructParent 1 /Rect [54 311 541 330] /Border [0 0 0] /Contents (Verify this document) /A << /S /URI /URI (" + pdfEscape(link) + ") >> >>",
 		fmt.Sprintf("<< /Type /StructTreeRoot /K [10 0 R] /ParentTree << /Nums [0 [%s] 1 %d 0 R] >> >>", children.String(), 10+len(lines)),
 		"<< /Type /StructElem /S /Document /P 9 0 R /K [" + children.String() + "] >>",
 	}
@@ -56,7 +56,7 @@ type certificateLine struct {
 	size, y   int
 }
 
-func certificateLines(doc Document, serial, link string) []certificateLine {
+func certificateLines(doc Document, serial, link, title string) []certificateLine {
 	subject := doc.CredentialSubject
 	// Make space for longer destinations above the verification rule.
 	address := []rune(subject.PhysicalAddress)
@@ -65,12 +65,19 @@ func certificateLines(doc Document, serial, link string) []certificateLine {
 		first, step, size, width = 650, 30, 8, 60
 	}
 	lines := []certificateLine{
-		{"H1", "Registration certificate", 28, 731},
+		{"H1", title, 28, 731},
 		{"P", "Issuer: " + doc.Issuer, 12, 694},
 		{"P", "Taxpayer identification number: " + subject.TIN, 14, first},
 		{"P", "Serial: " + serial, 14, first - step},
 		{"P", "Effective date: " + subject.EffectiveDate, 14, first - 2*step},
 		{"P", "Issued: " + doc.ValidFrom, 14, first - 3*step},
+	}
+	if subject.Status == subjectDeregistered {
+		scope := "Taxpayer"
+		if subject.TaxType != "" {
+			scope = "Tax type " + subject.TaxType
+		}
+		lines = append(lines, certificateLine{"P", "Closure scope: " + scope, 14, first - 4*step})
 	}
 	if len(address) > 0 {
 		y := first - 3*step - 22
@@ -83,7 +90,7 @@ func certificateLines(doc Document, serial, link string) []certificateLine {
 		}
 	}
 	return append(lines,
-		certificateLine{"H2", "Verify this certificate", 19, 381},
+		certificateLine{"H2", "Verify this document", 19, 381},
 		certificateLine{"P", "Scan the QR code or open the link to check the signature and current status.", 12, 352},
 		certificateLine{"Link", link, 12, 316})
 }

@@ -71,14 +71,16 @@ const (
 // An empty RequestedStart means on completion for an initial selection and the
 // request day for a later request.
 type TaxChoice struct {
-	Type           string `json:"type"`
-	RequestedStart string `json:"requested_start,omitempty"`
-	Voluntary      bool   `json:"voluntary,omitempty"`
+	BranchReference string `json:"branch_reference,omitempty"`
+	Type            string `json:"type"`
+	RequestedStart  string `json:"requested_start,omitempty"`
+	Voluntary       bool   `json:"voluntary,omitempty"`
 }
 
 // TaxChoiceFacts are the profile facts section 4 evaluates. It carries no
 // party identity, so decisions can never disclose candidate records.
 type TaxChoiceFacts struct {
+	OpenBranches      map[string]bool
 	Individual        bool
 	LegalForm         string
 	SimplifiedVATOnly bool
@@ -97,6 +99,7 @@ type TaxChoiceFacts struct {
 // outcome, rule id, pack edition and safe reasons, and is never stored by
 // R7a.
 type TaxDecision struct {
+	BranchReference   string   `json:"branch_reference,omitempty"`
 	Provisional       bool     `json:"provisional"`
 	Companions        []string `json:"companions,omitempty"`
 	Type              string   `json:"type"`
@@ -153,7 +156,7 @@ func (p *Pack) EvaluateTaxChoice(choice TaxChoice, facts TaxChoiceFacts, opts ..
 
 func (p *Pack) evaluateChoice(choice TaxChoice, facts TaxChoiceFacts, batch []TaxChoice, cfg evalConfig) TaxDecision {
 	start := choice.startDay(facts)
-	decision := TaxDecision{Type: choice.Type, RuleID: TaxRuleCatalogue, PackVersion: p.Edition, RequestedStart: start}
+	decision := TaxDecision{Type: choice.Type, BranchReference: choice.BranchReference, RuleID: TaxRuleCatalogue, PackVersion: p.Edition, RequestedStart: start}
 	tax, ok := p.TaxDefinition(choice.Type)
 	if !ok {
 		decision.Outcome = TaxOutcomeRefused
@@ -188,6 +191,8 @@ func (choice TaxChoice) startDay(facts TaxChoiceFacts) string {
 
 func (p *Pack) applyTaxPolicy(decision *TaxDecision, tax TaxType, facts TaxChoiceFacts, batch []TaxChoice, cfg evalConfig) {
 	switch {
+	case decision.BranchReference != "" && (!tax.BranchAccounts || !facts.OpenBranches[decision.BranchReference]):
+		decision.Outcome, decision.Reasons = TaxOutcomeRefused, []string{"branch_unavailable"}
 	case !tax.prerequisitesMet(cfg, batch):
 		decision.Outcome, decision.Reasons = TaxOutcomeRefused, []string{ReasonPrerequisiteMissing}
 	case (tax.IndividualOnly && !facts.Individual) || (!cfg.amendment && !p.TaxTypeAllowedForLegalForm(tax.Code, facts.LegalForm)):

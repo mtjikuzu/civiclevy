@@ -87,7 +87,7 @@ func TestR7cTypeStoreHelperErrors(t *testing.T) {
 	if _, found, err := loadTypeRegistrationForTaxpayer(ctx, s.store, "taxpayer", "missing", false); err != nil || found {
 		t.Fatalf("loadTypeRegistrationForTaxpayer missing = %v, %v", found, err)
 	}
-	if _, err := approveTypeRegistration(ctx, s.store, "missing", 1, "bad-day", fixedInstant); err == nil {
+	if _, err := approveTypeRegistration(ctx, s.store, "missing", 1, "bad-day", fixedInstant, ""); err == nil {
 		t.Fatal("approveTypeRegistration with bad day = nil, want error")
 	}
 	if _, err := transitionTypeRegistrationState(ctx, s.store, "missing", 1, "pending", "approved", fixedInstant); err != nil {
@@ -108,7 +108,7 @@ func TestR7cTypeStoreHelperErrors(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("activateTypeRegistrationRow missing = %v, want nil error", err)
 	}
-	if _, err := approveTypeRegistration(ctx, s.store, "missing", 1, "2026-12-15", fixedInstant); err != nil {
+	if _, err := approveTypeRegistration(ctx, s.store, "missing", 1, "2026-12-15", fixedInstant, ""); err != nil {
 		t.Fatalf("approveTypeRegistration missing = %v, want nil error", err)
 	}
 	if _, err := loadDueApprovedRegistrations(ctx, s.store, "bad-day"); err == nil {
@@ -140,7 +140,7 @@ func TestR7cTypeStoreHelperErrors(t *testing.T) {
 	if _, _, err := loadTypeRegistrationForTaxpayer(ctx, s.store, "t", "x", false); err == nil {
 		t.Fatal("loadTypeRegistrationForTaxpayer on closed store = nil, want error")
 	}
-	if _, err := approveTypeRegistration(ctx, s.store, "x", 1, "2026-12-15", fixedInstant); err == nil {
+	if _, err := approveTypeRegistration(ctx, s.store, "x", 1, "2026-12-15", fixedInstant, ""); err == nil {
 		t.Fatal("approveTypeRegistration on closed store = nil, want error")
 	}
 	if _, err := transitionTypeRegistrationState(ctx, s.store, "x", 1, "pending", "approved", fixedInstant); err == nil {

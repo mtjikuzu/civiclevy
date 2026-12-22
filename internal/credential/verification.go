@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"image"
+	"slices"
 	"strings"
 	"time"
 
@@ -37,7 +38,7 @@ func (s *Signer) validSerial(serial string) bool {
 		return false
 	}
 	prefix := serial[:i]
-	return (prefix == s.regPrefix || prefix == s.taxPrefix || prefix == s.noticePrefix) && strings.Trim(serial[i+1:], "0123456789ABCDEF") == ""
+	return (prefix == s.regPrefix || prefix == s.taxPrefix || prefix == s.noticePrefix || prefix == s.refundPrefix || prefix == s.closurePrefix) && strings.Trim(serial[i+1:], "0123456789ABCDEF") == ""
 }
 
 type verificationResult struct {
@@ -50,7 +51,7 @@ type verificationResult struct {
 func (s *Signer) verifySerial(ctx context.Context, db store.DBTX, serial string, now time.Time) (verificationResult, error) {
 	var compact string
 	var result verificationResult
-	err := db.QueryRow(ctx, `SELECT credential, status = 'valid', COALESCE(valid_until < $2::date,false) FROM issued_credential
+	err := db.QueryRow(ctx, `SELECT credential, status = 'valid' AND (kind <> 'vat_refund' OR effective_date <= $2::date), COALESCE(valid_until < $2::date,false) FROM issued_credential
  WHERE serial = $1 AND credential <> ''`, serial, now.UTC().Format(time.DateOnly)).Scan(&compact, &result.Current, &result.Lapsed)
 	if err != nil {
 		return verificationResult{}, err
@@ -72,12 +73,44 @@ func (s *Signer) RegistrationPDF(ctx context.Context, tx store.DBTX, taxpayer st
 	if err != nil {
 		return "", nil, err
 	}
+	return s.renderPDF(doc, serial, "Registration certificate")
+}
+
+// ClosurePDF renders only the owner's signed document for this closure case.
+func (s *Signer) ClosurePDF(ctx context.Context, tx store.DBTX, taxpayer, request, kind string, now time.Time) (string, []byte, error) {
+	title, types := "Deregistration certificate", s.closureTypes
+	if kind == KindNotice {
+		title, types = "Deregistration notice", s.noticeTypes
+	} else if kind != KindDeregistration {
+		return "", nil, errors.New("invalid closure kind")
+	}
+	var serial, compact string
+	err := tx.QueryRow(ctx, `SELECT serial,credential FROM issued_credential
+ WHERE taxpayer=$1 AND registration_reference=$2 AND kind=$3 AND status='valid'
+ AND credential<>'' AND (valid_until IS NULL OR valid_until >= $4::date) FOR SHARE`, taxpayer, request, kind, now.UTC().Format(time.DateOnly)).Scan(&serial, &compact)
+	if err != nil {
+		return "", nil, err
+	}
+	doc, valid := s.verifiedDocument(serial, compact)
+	subject := doc.CredentialSubject
+	if !valid || subject.ID != taxpayer || subject.RegistrationReference != request || subject.Status != subjectDeregistered || !slices.Equal(doc.Type, types) {
+		return "", nil, errors.New("invalid closure credential")
+	}
+	date, err := time.Parse(time.DateOnly, subject.EffectiveDate)
+	if err != nil {
+		return "", nil, err
+	}
+	doc.CredentialSubject.EffectiveDate = date.Format("2 January 2006")
+	return s.renderPDF(doc, serial, title)
+}
+
+func (s *Signer) renderPDF(doc Document, serial, title string) (string, []byte, error) {
 	link, symbol, err := s.VerificationQR(serial)
 	if err != nil {
 		return "", nil, err
 	}
 	doc.CredentialSubject.TIN = s.tinRule.Display(doc.CredentialSubject.TIN)
-	return serial, registrationPDF(doc, serial, link, symbol), nil
+	return serial, credentialPDF(doc, serial, link, title, symbol), nil
 }
 
 func (s *Signer) registrationDocument(ctx context.Context, tx store.DBTX, taxpayer string, now time.Time) (string, string, Document, error) {

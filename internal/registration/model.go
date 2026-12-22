@@ -469,6 +469,8 @@ type TaxChoiceEvaluation struct {
 // carries the requested start day, requester, contributor history and pack
 // edition. Effective dates and filing fields are populated at activation.
 type TypeRegistration struct {
+	FIN                string                   `json:"fin,omitempty"`
+	BranchReference    string                   `json:"branch_reference,omitempty"`
 	Provisional        bool                     `json:"provisional"`
 	requestBatch       string                   `json:"-"`
 	Reference          string                   `json:"reference"`

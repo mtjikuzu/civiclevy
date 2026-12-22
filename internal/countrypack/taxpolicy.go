@@ -1,6 +1,7 @@
 package countrypack
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -32,6 +33,8 @@ func (p *Pack) checkRefundTypes() error {
 	return nil
 }
 
+var finPrefixPattern = regexp.MustCompile("^[A-Z][A-Z0-9]*$")
+
 func (p *Pack) checkTaxPolicies() error {
 	for _, t := range p.Taxes.Types {
 		if strings.TrimSpace(t.Label) == "" || len(t.Code) > 40 || strings.TrimSpace(t.Code) != t.Code {
@@ -45,9 +48,22 @@ func (p *Pack) checkTaxPolicies() error {
 		default:
 			return invalid(settingTaxTypes, "unknown eligibility rule")
 		}
+		if err := t.checkAccountPolicy(); err != nil {
+			return err
+		}
 		if err := t.checkRelations(p); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func (t TaxType) checkAccountPolicy() error {
+	if t.FINPrefix != "" && !finPrefixPattern.MatchString(t.FINPrefix) {
+		return invalid(settingTaxTypes, "invalid FIN prefix")
+	}
+	if t.BranchAccounts && (t.FINPrefix == "" || (t.Eligibility != TaxTypeVAT && t.Eligibility != TaxTypePAYE)) {
+		return invalid(settingTaxTypes, "branch accounts require VAT or payroll eligibility and a FIN prefix")
 	}
 	return nil
 }

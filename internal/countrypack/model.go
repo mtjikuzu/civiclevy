@@ -276,6 +276,8 @@ func (p *Pack) HasCompulsorySource(code string) bool {
 
 // TaxType is one enabled tax type in the pack catalogue.
 type TaxType struct {
+	FINPrefix        string          `json:"finPrefix,omitempty"`
+	BranchAccounts   bool            `json:"branchAccounts,omitempty"`
 	Eligibility      string          `json:"eligibility"`
 	IndividualOnly   bool            `json:"individualOnly,omitempty"`
 	Provisional      bool            `json:"provisional"`
@@ -351,20 +353,24 @@ type Risk struct {
 // CredentialPolicy configures W3C Verifiable Credential 2.0 issuance and the
 // public offline verification key. Key material is synthetic and local.
 type CredentialPolicy struct {
-	Validity                 map[string]CredentialValidity `json:"validity,omitempty"`
-	IdentityReminderDays     []int                         `json:"identityReminderDays,omitempty"`
-	NoticeTypes              []string                      `json:"noticeTypes"`
-	NoticeSerialPrefix       string                        `json:"noticeSerialPrefix"`
-	StatusListURL            string                        `json:"statusListURL"`
-	Issuer                   string                        `json:"issuer"`
-	Contexts                 []string                      `json:"contexts"`
-	RegistrationTypes        []string                      `json:"registrationTypes"`
-	TaxTypeTypes             []string                      `json:"taxTypeTypes"`
-	RegistrationSerialPrefix string                        `json:"registrationSerialPrefix"`
-	TaxTypeSerialPrefix      string                        `json:"taxTypeSerialPrefix"`
-	KeyID                    string                        `json:"keyId"`
-	PublicKey                string                        `json:"publicKey"`
-	SigningSeed              string                        `json:"signingSeed"`
+	Validity                   map[string]CredentialValidity `json:"validity,omitempty"`
+	IdentityReminderDays       []int                         `json:"identityReminderDays,omitempty"`
+	DeregistrationTypes        []string                      `json:"deregistrationTypes"`
+	DeregistrationSerialPrefix string                        `json:"deregistrationSerialPrefix"`
+	NoticeTypes                []string                      `json:"noticeTypes"`
+	NoticeSerialPrefix         string                        `json:"noticeSerialPrefix"`
+	StatusListURL              string                        `json:"statusListURL"`
+	Issuer                     string                        `json:"issuer"`
+	Contexts                   []string                      `json:"contexts"`
+	RegistrationTypes          []string                      `json:"registrationTypes"`
+	TaxTypeTypes               []string                      `json:"taxTypeTypes"`
+	RegistrationSerialPrefix   string                        `json:"registrationSerialPrefix"`
+	TaxTypeSerialPrefix        string                        `json:"taxTypeSerialPrefix"`
+	KeyID                      string                        `json:"keyId"`
+	PublicKey                  string                        `json:"publicKey"`
+	SigningSeed                string                        `json:"signingSeed"`
+	RefundTypes                []string                      `json:"refundTypes"`
+	RefundSerialPrefix         string                        `json:"refundSerialPrefix"`
 }
 
 // Delivery holds the joint delivery retry policy.
