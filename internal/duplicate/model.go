@@ -188,6 +188,7 @@ type Candidate struct {
 	Office               string            `json:"office"`
 	Resolution           string            `json:"resolution"`
 	Reviewer             string            `json:"reviewer,omitempty"`
+	ResolutionSignature  string            `json:"resolution_signature,omitempty"`
 	ResolutionReason     string            `json:"resolution_reason,omitempty"`
 	ResolvedAt           *time.Time        `json:"resolved_at,omitempty"`
 	PackVersion          string            `json:"pack_version"`
