@@ -81,7 +81,8 @@ func loadDueAccreditationExpiries(ctx context.Context, db store.DBTX, day string
 		       SELECT 1 FROM accreditation_exemption r
 		       WHERE r.party = a.party AND r.state = $2
 		         AND r.reference <> a.reference AND r.valid_end > a.valid_end)
-		 ORDER BY a.valid_end, a.reference`,
+		 ORDER BY a.valid_end, a.reference
+		 FOR UPDATE OF a`,
 		day, accreditationStateActive,
 	)
 	if err != nil {
