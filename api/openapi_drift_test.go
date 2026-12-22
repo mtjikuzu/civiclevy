@@ -572,7 +572,7 @@ func assertEnumsAndErrorsMatchConstants(t *testing.T, spec map[string]any) {
 		registration.TypeRegistrationStateCancelled,
 	}
 	assertEnum(t, spec, "TypeRegistration", "state", typeStates)
-	assertEnum(t, spec, "TypeRegistration", "type", taxTypeCodes())
+	assertPackTaxTypes(t, spec)
 	assertEnum(t, spec, "TypeRegistration", "effective_state", []string{"active", "restricted"})
 	assertEnum(t, spec, "TypeRegistration", "parent_state", taxpayerStates())
 	assertEnum(t, spec, "TypeRegistration", "effective_reason", restrictionReasons())
@@ -603,8 +603,6 @@ func assertEnumsAndErrorsMatchConstants(t *testing.T, spec map[string]any) {
 	})
 	assertEnum(t, spec, "TradingPass", "reason", []string{"non_resident", "occasional_trade"})
 	assertEnum(t, spec, "TradingPass", "state", []string{"live", "expired", "revoked", "converted", "not_started"})
-	assertEnum(t, spec, "TaxChoice", "type", taxTypeCodes())
-	assertEnum(t, spec, "TaxDecision", "type", taxTypeCodes())
 	assertEnum(t, spec, "TaxDecision", "outcome", []string{
 		countrypack.TaxOutcomeRefused, countrypack.TaxOutcomeVoluntaryOnly, countrypack.TaxOutcomeDirectlyEligible,
 	})
@@ -662,10 +660,16 @@ func assertEnumsAndErrorsMatchConstants(t *testing.T, spec map[string]any) {
 	assertEnum(t, spec, "Draft", "state", []string{string(party.StateDraft)})
 }
 
-func taxTypeCodes() []string {
-	return []string{
-		countrypack.TaxTypeIncome, countrypack.TaxTypeVAT,
-		countrypack.TaxTypePAYE, countrypack.TaxTypeCustomsExcise,
+// The catalogue varies by country. Keep all tax type fields open to pack codes
+// while checking the same length boundary used by the registration service.
+func assertPackTaxTypes(t *testing.T, spec map[string]any) {
+	t.Helper()
+	for _, name := range []string{"TaxChoice", "TaxDecision", "TypeRegistration", "EffectivePermission"} {
+		schema := schemaMap(t, spec, name)
+		prop := asMap(t, asMap(t, schema["properties"])["type"])
+		if prop["type"] != "string" || prop["maxLength"] != 40 || prop["enum"] != nil {
+			t.Errorf("%s.type must allow country pack codes up to 40 characters, got %v", name, prop)
+		}
 	}
 }
 

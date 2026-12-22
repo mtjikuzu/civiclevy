@@ -68,6 +68,9 @@ func (s *Service) validateSuspensionCaseRequestTx(ctx context.Context, tx pgx.Tx
 	if err := s.authorizeSuspensionChecker(ctx, tx, actor, data); err != nil {
 		return typeActionContext{}, parsedSuspensionRequest{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
 	}
+	if err := s.checkTypeMove(data, TypeStatusProposalSuspended); err != nil {
+		return typeActionContext{}, parsedSuspensionRequest{}, err
+	}
 	parsed, err := parseSuspensionCaseRequest(req, startDate, s.pack)
 	if err != nil {
 		return typeActionContext{}, parsedSuspensionRequest{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
@@ -639,6 +642,9 @@ type suspensionExecuteInput struct {
 func (s *Service) executeSuspensionTx(ctx context.Context, tx pgx.Tx, in suspensionExecuteInput) (SuspensionCase, error) {
 	actor, requestID, c := in.actor, in.requestID, in.c
 	data, checks, reason, now := in.data, in.checks, in.reason, in.now
+	if err := s.checkTypeMove(data, TypeStatusProposalSuspended); err != nil {
+		return SuspensionCase{}, err
+	}
 	event, ok := TypeRegistrationTransition(data.reg.State, TypeRegistrationStateSuspended)
 	if !ok {
 		return SuspensionCase{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)

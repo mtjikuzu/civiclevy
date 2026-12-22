@@ -1,0 +1,82 @@
+package countrypack
+
+import (
+	"slices"
+	"strings"
+)
+
+// TaxDefinition returns an enabled account policy by its pack code.
+func (p *Pack) TaxDefinition(code string) (TaxType, bool) {
+	for _, t := range p.Taxes.Types {
+		if t.Code == code {
+			return t, true
+		}
+	}
+	return TaxType{}, false
+}
+
+func (p *Pack) checkTaxPolicies() error {
+	for _, t := range p.Taxes.Types {
+		if strings.TrimSpace(t.Label) == "" || len(t.Code) > 40 || strings.TrimSpace(t.Code) != t.Code {
+			return invalid(settingTaxTypes, "invalid tax code or label")
+		}
+		if t.IndividualOnly && len(t.LegalForms) > 0 {
+			return invalid(settingTaxTypes, "individual account cannot require a legal form")
+		}
+		switch t.Eligibility {
+		case TaxTypeIncome, TaxTypeVAT, TaxTypePAYE, TaxTypeCustomsExcise, GuardEconomicActivity:
+		default:
+			return invalid(settingTaxTypes, "unknown eligibility rule")
+		}
+		if err := t.checkRelations(p); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (t TaxType) checkRelations(p *Pack) error {
+	if t.Prerequisites == nil || t.Companions == nil || t.IndependentMoves == nil {
+		return invalid(settingTaxTypes, "missing tax policy list")
+	}
+	seen := map[string]bool{t.Code: true}
+	for _, code := range slices.Concat(t.Prerequisites, t.Companions) {
+		if seen[code] || !p.HasTaxType(code) {
+			return invalid(settingTaxTypes, "invalid related tax type")
+		}
+		seen[code] = true
+	}
+	for i, move := range t.IndependentMoves {
+		if !slices.Contains([]string{"suspended", "active", "closed"}, move) || slices.Contains(t.IndependentMoves[:i], move) {
+			return invalid(settingTaxTypes, "invalid independent status move")
+		}
+	}
+	return nil
+}
+
+// WithAvailableTypes includes active accounts and any live requests from
+// the original batch when rechecking an individual registration.
+func WithAvailableTypes(codes []string) EvalOption {
+	return func(c *evalConfig) { c.availableTypes = codes }
+}
+
+// WithCataloguePreview evaluates offered types in isolation when no batch was requested.
+func WithCataloguePreview(preview bool) EvalOption {
+	return func(c *evalConfig) { c.preview = preview }
+}
+
+func (t TaxType) prerequisitesMet(cfg evalConfig, batch []TaxChoice) bool {
+	for _, code := range t.Prerequisites {
+		if slices.Contains(cfg.availableTypes, code) {
+			continue
+		}
+		if cfg.preview || !slices.ContainsFunc(batch, func(choice TaxChoice) bool { return choice.Type == code }) {
+			return false
+		}
+	}
+	return true
+}
+
+// ForProfileAmendment leaves legal form checks to the transition guard,
+// which considers open accounts instead of the original application history.
+func ForProfileAmendment(c *evalConfig) { c.amendment = true }

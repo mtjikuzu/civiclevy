@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -265,7 +266,19 @@ func (s *Service) typeChoiceEligibilityIssues(ctx context.Context, tx pgx.Tx, re
 	choices := []countrypack.TaxChoice{{
 		Type: reg.Type, RequestedStart: reg.RequestedStart, Voluntary: reg.Voluntary,
 	}}
-	return party.RecheckTaxChoices(profile, choices, s.pack, day, s.evalOptions()...), nil
+	opts := s.evalOptions()
+	if tax, _ := s.pack.TaxDefinition(reg.Type); len(tax.Prerequisites) > 0 {
+		batch := ""
+		if reg.State == TypeRegistrationStatePending || reg.State == TypeRegistrationStateApproved {
+			batch = reg.requestBatch
+		}
+		available, err := availableTaxTypes(ctx, tx, reg.Taxpayer, batch)
+		if err != nil {
+			return nil, err
+		}
+		opts = append(opts, countrypack.WithAvailableTypes(available))
+	}
+	return party.RecheckTaxChoices(profile, choices, s.pack, day, opts...), nil
 }
 
 func effectiveStartForApproval(requestedStart, today string) string {
@@ -1063,6 +1076,9 @@ func (s *Service) validateTypeStatusProposal(ctx context.Context, tx pgx.Tx, act
 		return typeActionContext{}, "", "", "", "",
 			refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
 	}
+	if err := s.checkTypeMove(data, proposed); err != nil {
+		return typeActionContext{}, "", "", "", "", err
+	}
 	pending, err := pendingTypeStatusRequest(ctx, tx, data.reg.Reference)
 	if err != nil {
 		return typeActionContext{}, "", "", "", "", err
@@ -1546,6 +1562,9 @@ func (s *Service) approvePendingTypeStatus(ctx context.Context, tx pgx.Tx, in ty
 	if statusReq.TargetRevision != data.reg.Revision || statusReq.PreviousState != data.reg.State {
 		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
 	}
+	if err := s.checkTypeMove(data, statusReq.ProposedState); err != nil {
+		return TypeRegistration{}, err
+	}
 	if statusReq.ProposedState == TypeStatusProposalSuspended {
 		return s.initiateSuspensionClearance(ctx, tx, suspensionClearanceInput{actor: actor, requestID: requestID, data: data, statusReq: statusReq, reason: reason, now: now, today: today})
 	}
@@ -1588,4 +1607,12 @@ func (s *Service) RejectTypeStatus(ctx context.Context, actor auth.Principal, re
 	return s.executeTypeRegistrationAction(ctx, actor, requestID, func(ctx context.Context, tx pgx.Tx) (TypeRegistration, error) {
 		return s.decideTypeStatusCore(ctx, tx, typeStatusDecisionInput{actor: actor, requestID: requestID, tin: tin, reference: reference, statusReference: statusReference, req: req, approve: false, now: now, today: today})
 	})
+}
+
+func (s *Service) checkTypeMove(data typeActionContext, proposed string) error {
+	tax, ok := s.pack.TaxDefinition(data.reg.Type)
+	if !ok || (proposed != TypeStatusProposalCancel && !slices.Contains(tax.IndependentMoves, proposed)) {
+		return refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.ErrForbidden)
+	}
+	return nil
 }
