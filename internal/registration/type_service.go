@@ -431,7 +431,7 @@ func (s *Service) recordTypeApproval(ctx context.Context, tx pgx.Tx, review type
 			return refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
 		}
 	}
-	if err := s.writeHistory(ctx, tx, historyInput{target: data.reg.Reference, revision: data.reg.Revision, action: ActionTypeRegistrationApproved, actor: review.actor.ID, office: data.partyInfo.Office, previous: TypeRegistrationStatePending, next: TypeRegistrationStateApproved, changed: []string{fieldState, fieldEffectiveStart}, reason: review.reason, purpose: taxTypeRegistrationPurpose, channel: channelStaff, requestID: review.requestID}); err != nil {
+	if err := s.writeTypeRequestHistory(ctx, tx, "", historyInput{target: data.reg.Reference, revision: data.reg.Revision, action: ActionTypeRegistrationApproved, actor: review.actor.ID, office: data.partyInfo.Office, previous: TypeRegistrationStatePending, next: TypeRegistrationStateApproved, changed: []string{fieldState, fieldEffectiveStart}, reason: review.reason, purpose: taxTypeRegistrationPurpose, channel: channelStaff, requestID: review.requestID}); err != nil {
 		return err
 	}
 	return s.recordTypeDecision(ctx, tx, typeDecisionInput{reg: data.reg, office: data.partyInfo.Office, action: DecisionApproved, actor: review.actor.ID, reason: review.reason, now: review.now})
@@ -528,7 +528,7 @@ func (s *Service) applyTypeTransitionTx(ctx context.Context, tx pgx.Tx, in typeT
 	if !updated {
 		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
 	}
-	if err := s.writeHistory(ctx, tx, historyInput{target: data.reg.Reference, revision: data.reg.Revision, action: event.Action, actor: actor.ID, office: office, previous: event.PreviousState, next: event.NextState, changed: event.ChangedFields, reason: reason, purpose: taxTypeRegistrationPurpose, channel: channel, requestID: requestID}); err != nil {
+	if err := s.writeTypeRequestHistory(ctx, tx, "", historyInput{target: data.reg.Reference, revision: data.reg.Revision, action: event.Action, actor: actor.ID, office: office, previous: event.PreviousState, next: event.NextState, changed: event.ChangedFields, reason: reason, purpose: taxTypeRegistrationPurpose, channel: channel, requestID: requestID}); err != nil {
 		return TypeRegistration{}, err
 	}
 	if err := s.recordTypeDecision(ctx, tx, typeDecisionInput{reg: data.reg, office: office, action: decision, actor: actor.ID, reason: reason, now: now}); err != nil {
@@ -690,7 +690,7 @@ func (s *Service) recordActivationBlockTx(ctx context.Context, tx pgx.Tx, in typ
 	if err != nil || !inserted {
 		return err
 	}
-	if err := s.writeHistory(ctx, tx, historyInput{target: reg.Reference, revision: reg.Revision, action: ActionTypeRegistrationActivationBlocked, actor: actor, office: office, previous: TypeRegistrationStateApproved, next: TypeRegistrationStateApproved, changed: nil, reason: blockReason, purpose: taxTypeRegistrationPurpose, channel: channel, requestID: requestID}); err != nil {
+	if err := s.writeTypeRequestHistory(ctx, tx, day, historyInput{target: reg.Reference, revision: reg.Revision, action: ActionTypeRegistrationActivationBlocked, actor: actor, office: office, previous: TypeRegistrationStateApproved, next: TypeRegistrationStateApproved, changed: nil, reason: blockReason, purpose: taxTypeRegistrationPurpose, channel: channel, requestID: requestID}); err != nil {
 		return err
 	}
 	return s.recordTypeDecision(ctx, tx, typeDecisionInput{reg: reg, office: office, action: DecisionBlocked, actor: actor, reason: blockReason, now: now})
@@ -710,7 +710,7 @@ func (s *Service) commitTypeActivationTx(ctx context.Context, tx pgx.Tx, in type
 	if !updated {
 		return false, ErrStateConflict
 	}
-	if err := s.writeHistory(ctx, tx, historyInput{target: reg.Reference, revision: reg.Revision, action: event.Action, actor: actor, office: office, previous: event.PreviousState, next: event.NextState, changed: event.ChangedFields, reason: "", purpose: taxTypeRegistrationPurpose, channel: channel, requestID: requestID}); err != nil {
+	if err := s.writeTypeRequestHistory(ctx, tx, "", historyInput{target: reg.Reference, revision: reg.Revision, action: event.Action, actor: actor, office: office, previous: event.PreviousState, next: event.NextState, changed: event.ChangedFields, reason: "", purpose: taxTypeRegistrationPurpose, channel: channel, requestID: requestID}); err != nil {
 		return false, err
 	}
 	if err := s.recordTaxpayerActivity(ctx, tx, taxpayerActivityInput{
