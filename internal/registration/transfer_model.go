@@ -14,6 +14,8 @@ const (
 	TransferStatePending     = "pending"
 	TransferStateTransferred = "transferred"
 	TransferStateAccepted    = "accepted"
+	TransferStateWithdrawn   = "withdrawn"
+	TransferStateRejected    = "rejected"
 )
 
 // Transfer trigger sources recorded on each opened case.
@@ -35,6 +37,7 @@ const (
 	addressPhysicalUse      = "physical"
 	fieldToOffice           = "to_office"
 	fieldAcceptedBy         = "accepted_by"
+	fieldReservation        = "reservation"
 	metadataFromOffice      = "from_office"
 )
 
@@ -44,6 +47,8 @@ const (
 	ActionTransferSegmentChanged = "transfer_segment_changed"
 	ActionTransferHandedOver     = "transfer_handed_over"
 	ActionTransferAccepted       = "transfer_accepted"
+	ActionTransferWithdrawn      = "transfer_withdrawn"
+	ActionTransferRejected       = "transfer_rejected"
 	ActionOfficeAssigned         = "office_assigned"
 )
 
@@ -51,6 +56,7 @@ const (
 const (
 	TransferAcceptanceStatePending  = "pending"
 	TransferAcceptanceStateAccepted = "accepted"
+	TransferAcceptanceStateRejected = "rejected"
 )
 
 // TransferCase is one pending transfer opened in the taxpayer's current home
@@ -186,3 +192,25 @@ var ErrTransferSelfApproval = domain.NewError(domain.CodeForbidden,
 // ErrTaxpayerReserved reports that another pending workflow already holds the
 // taxpayer reservation.
 var ErrTaxpayerReserved = ErrReservationConflict
+
+func (c TransferCase) closureEvent(action string, req ReasonRequest) (historyInput, error) {
+	transitions := map[string]map[string]string{
+		TransferStatePending:     {ActionTransferWithdrawn: TransferStateWithdrawn, ActionTransferRejected: TransferStateRejected},
+		TransferStateTransferred: {ActionTransferRejected: TransferStateRejected},
+	}
+	next, ok := transitions[c.State][action]
+	if !ok {
+		return historyInput{}, &TransferStateError{Reference: c.Reference, State: c.State}
+	}
+	reason, err := parseReasonAtRevision(req, c.Revision)
+	if err != nil {
+		return historyInput{}, err
+	}
+	office := c.FromOffice
+	changed := []string{fieldState, fieldReservation}
+	if c.State == TransferStateTransferred {
+		office = c.ToOffice
+		changed = append(changed, "acceptance_task", "dossier_grant")
+	}
+	return historyInput{target: c.Reference, revision: c.Revision + 1, action: action, office: office, previous: c.State, next: next, changed: changed, reason: strings.TrimSpace(reason), purpose: purposeTransfer}, nil
+}
