@@ -7345,6 +7345,39 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/migrations/reconcile:
+    post:
+      operationId: post_api_v1_migrations_reconcile
+      tags: [Migration preview]
+      summary: Reconcile a staged register import against its source manifest
+      description: A service, maker or checker reconciles a staged batch in their active office. An incomplete report blocks cutover. Use aggregate_only to omit row details.
+      x-access-policy:
+        roles: [service, maker, checker]
+        ownership: none
+        office: actor_active_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A service, maker or checker reconciles a staged batch in their active office.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MigrationReconcileRequest' }
+            example: { source: legacy, fingerprint: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", count: 2, row_keys: ["1", "2"] }
+      responses:
+        '200':
+          description: Reconcile a staged register import against its source manifest
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MigrationReconciliation' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/migrations/resolve:
     post:
       operationId: post_api_v1_migrations_resolve
@@ -8169,10 +8202,48 @@ components:
               issues:
                 type: array
                 items: { $ref: '#/components/schemas/MigrationPreviewIssue' }
+    MigrationManifest:
+      type: object
+      required: [source, fingerprint, count, row_keys]
+      properties:
+        source: { type: string }
+        fingerprint: { type: string, description: SHA-256 of the parsed source in lowercase hexadecimal }
+        count: { type: integer, minimum: 0 }
+        row_keys:
+          type: array
+          items: { type: string }
+    MigrationReconcileRequest:
+      allOf:
+        - { $ref: '#/components/schemas/MigrationManifest' }
+        - type: object
+          properties:
+            aggregate_only: { type: boolean, default: false }
+    MigrationReconciliation:
+      type: object
+      required: [cutoff, complete, total, admitted, quarantined, skipped, pending, failed, discrepancy_count]
+      properties:
+        cutoff: { type: string, format: date-time }
+        complete: { type: boolean }
+        total: { type: integer, description: Number of staged outcomes }
+        admitted: { type: integer }
+        quarantined: { type: integer }
+        skipped: { type: integer }
+        pending: { type: integer }
+        failed: { type: integer }
+        discrepancy_count: { type: integer }
+        discrepancies:
+          type: array
+          items:
+            type: object
+            required: [reason]
+            properties:
+              row_key: { type: string }
+              reason: { type: string }
     MigrationPreviewResult:
       type: object
       required: [format, checked_at, total, passed, failed, rows, issues]
       properties:
+        manifest: { $ref: '#/components/schemas/MigrationManifest' }
         clusters:
           type: array
           items: { $ref: '#/components/schemas/MigrationCluster' }

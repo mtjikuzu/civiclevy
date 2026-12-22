@@ -50,7 +50,7 @@ func (s *Service) refuseBatch(ctx context.Context, tx pgx.Tx, c batchCommand, er
 	return s.recordRefusalFor(ctx, tx, c.actor, c.requestID, batchKind, importPurpose, reason)
 }
 
-func (s *Service) batchTx(ctx context.Context, c batchCommand, fn func(pgx.Tx, string) error) error {
+func (s *Service) batchTx(ctx context.Context, c batchCommand, fn func(pgx.Tx, storedBatch) error) error {
 	var refused error
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if s.authorize(c.actor) != nil || !s.validStaffOffice(c.actor) {
@@ -64,7 +64,7 @@ func (s *Service) batchTx(ctx context.Context, c batchCommand, fn func(pgx.Tx, s
 			err = b.check(c, s.pack.Edition)
 		}
 		if err == nil {
-			err = fn(tx, b.uploader)
+			err = fn(tx, b)
 		}
 		if err != nil {
 			return s.refuseBatch(ctx, tx, c, err, &refused)
@@ -102,6 +102,7 @@ func (s *Service) stage(ctx context.Context, tx pgx.Tx, c batchCommand, rows []b
 		return err
 	}
 	digest := sha256.Sum256(data)
+	out.Manifest = newManifest(c.source, digest[:], rows)
 	created, err := insertBatch(ctx, tx, c, digest[:], s.pack.Edition)
 	if err != nil {
 		return err
@@ -130,8 +131,8 @@ func (s *Service) stage(ctx context.Context, tx pgx.Tx, c batchCommand, rows []b
 func (s *Service) Resolve(ctx context.Context, actor auth.Principal, id string, r Resolution) (Cluster, error) {
 	c := batchCommand{actor, id, r.Source}
 	var out Cluster
-	err := s.batchTx(ctx, c, func(tx pgx.Tx, uploader string) error {
-		if !actor.HasAnyRole(auth.RoleMaker, auth.RoleChecker) || string(actor.ID) == uploader {
+	err := s.batchTx(ctx, c, func(tx pgx.Tx, b storedBatch) error {
+		if !actor.HasAnyRole(auth.RoleMaker, auth.RoleChecker) || string(actor.ID) == b.uploader {
 			return domain.ErrForbidden
 		}
 		cluster, err := openForDecision(ctx, tx, r)
