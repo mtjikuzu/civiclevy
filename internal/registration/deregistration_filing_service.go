@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -75,35 +76,90 @@ func (s *Service) deregistrationFinalPeriodTargets(ctx context.Context, tx pgx.T
 	}
 	dueIntervalDays := s.deregistrationDueIntervalDays()
 	targets := make([]FilingPeriodTarget, 0, len(registrations))
-	// Final-return processing currently supports monthly schedules only.
 	for _, reg := range registrations {
-		if (reg.State != TypeRegistrationStateActive && reg.State != TypeRegistrationStateSuspended) ||
-			reg.Frequency != countrypack.FrequencyMonthly {
+		if (reg.State != TypeRegistrationStateActive && reg.State != TypeRegistrationStateSuspended) || reg.Dormant || reg.Exempt || reg.EffectiveStart > effectiveDate {
 			continue
 		}
-		target, err := s.buildDeregistrationFilingTarget(ctx, statusReq, tin, reg,
-			effectiveDate, openingDay, dueIntervalDays)
+		if err := closureFrequency(ctx, tx, &reg, effectiveDate); err != nil {
+			return nil, err
+		}
+		periods, err := s.closurePeriods(ctx, tx, reg, tin, effectiveDate, openingDay, dueIntervalDays)
 		if err != nil {
 			return nil, err
 		}
-		targets = append(targets, target)
+		targets = append(targets, periods...)
 	}
 	return targets, nil
 }
 
-func (s *Service) buildDeregistrationFilingTarget(ctx context.Context, statusReq TaxpayerStatusRequest,
-	tin string, reg TypeRegistration, effectiveDate, openingDay string, dueIntervalDays int,
-) (FilingPeriodTarget, error) {
-	target, err := buildFilingPeriodTarget(reg, effectiveDate, reg.Frequency, dueIntervalDays, openingDay)
-	if err != nil {
-		return FilingPeriodTarget{}, err
+func closureFrequency(ctx context.Context, tx pgx.Tx, reg *TypeRegistration, day string) error {
+	var frequency, start string
+	err := tx.QueryRow(ctx, `SELECT frequency,effective_start::text FROM filing_frequency_instruction
+ WHERE registration=$1 AND effective_start <= $2 ORDER BY effective_start DESC LIMIT 1`, reg.Reference, day).Scan(&frequency, &start)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
 	}
-	missing, err := s.missingDeregistrationReturns(ctx, statusReq, tin, reg, effectiveDate, openingDay, dueIntervalDays)
 	if err != nil {
-		return FilingPeriodTarget{}, err
+		return err
 	}
-	target.MissingReturns = missing
-	return target, nil
+	reg.Frequency = frequency
+	reg.FirstPeriodStart = max(reg.EffectiveStart, reg.FirstPeriodStart, start)
+	return nil
+}
+
+func (s *Service) closurePeriods(ctx context.Context, tx pgx.Tx, reg TypeRegistration, tin, day, opening string, days int) ([]FilingPeriodTarget, error) {
+	months, known := countrypack.CadenceMonths(reg.Frequency)
+	if reg.Frequency == "" || known && months == 0 {
+		return s.occasionalPeriods(ctx, reg, tin, day, opening, days)
+	}
+	yearEnd, err := s.registrationYearEnd(ctx, tx, reg)
+	if err != nil {
+		return nil, err
+	}
+	target, err := buildFilingPeriodTarget(reg, day, yearEnd, days, opening)
+	if err != nil {
+		return nil, err
+	}
+	existing, err := s.deregistrationFilingSnapshot(ctx, reg.Taxpayer, tin, reg.Type, target.DueDate)
+	if err != nil {
+		return nil, err
+	}
+	target.MissingReturns = slices.DeleteFunc(target.MissingReturns, func(item FilingReturn) bool { return deregistrationReturnExists(item, existing) })
+	return []FilingPeriodTarget{target}, nil
+}
+
+// Occasional registrations have no recurring schedule. Only actual Filing
+// obligations spanning cessation can be truncated, even if due much later.
+func (s *Service) occasionalPeriods(ctx context.Context, reg TypeRegistration, tin, day, opening string, days int) ([]FilingPeriodTarget, error) {
+	if s.filing == nil {
+		return nil, nil
+	}
+	due, err := addCalendarDays(opening, days)
+	if err != nil {
+		return nil, err
+	}
+	query := FilingQuery{Taxpayer: reg.Taxpayer, TIN: tin, TaxType: reg.Type, Through: "9999-12-31", IncludeMissing: true}
+	items, err := s.filing.OutstandingReturns(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	existing, err := s.deregistrationFilingSnapshot(ctx, reg.Taxpayer, tin, reg.Type, query.Through)
+	if err != nil {
+		return nil, err
+	}
+	var targets []FilingPeriodTarget
+	for _, item := range items {
+		if !validDay(item.PeriodStart) || !validDay(item.PeriodEnd) || item.PeriodStart > day || item.PeriodEnd < day {
+			continue
+		}
+		start := max(reg.EffectiveStart, item.PeriodStart)
+		target := FilingPeriodTarget{Registration: reg.Reference, TaxType: reg.Type, Frequency: countrypack.FrequencyNonRegular, Obligation: item.Obligation, FinalPeriodStart: start, FinalPeriodEnd: day, OriginalPeriodEnd: item.PeriodEnd, DueDate: due, MissingReturns: []FilingReturn{}}
+		if !deregistrationReturnExists(FilingReturn(item), existing) {
+			target.MissingReturns = append(target.MissingReturns, FilingReturn{item.Obligation, start, day, due})
+		}
+		targets = append(targets, target)
+	}
+	return targets, nil
 }
 
 // deregistrationFilingTaxpayerTIN resolves the TIN used by Filing queries for
@@ -122,39 +178,6 @@ func (s *Service) deregistrationFilingTaxpayerTIN(ctx context.Context, tx pgx.Tx
 		return "", nil
 	}
 	return taxpayer.TIN, nil
-}
-
-// missingDeregistrationReturns compares the Filing snapshot of existing
-// returns with every monthly period through cessation and requests each
-// missing return once using the shared deregistration due deadline.
-func (s *Service) missingDeregistrationReturns(ctx context.Context,
-	statusReq TaxpayerStatusRequest, tin string, reg TypeRegistration,
-	effectiveDate, openingDay string, dueIntervalDays int) ([]FilingReturn, error) {
-	expected, err := monthlyFilingReturns(reg, effectiveDate, reg.Frequency, dueIntervalDays, openingDay)
-	if err != nil {
-		return nil, err
-	}
-	if len(expected) == 0 {
-		return []FilingReturn{}, nil
-	}
-	through := expected[0].DueDate
-	snapshot, err := s.deregistrationFilingSnapshot(ctx, statusReq.Taxpayer, tin, reg.Type, through)
-	if err != nil {
-		return nil, err
-	}
-	missing := make([]FilingReturn, 0, len(expected))
-	for _, item := range expected {
-		if !deregistrationReturnExists(item, snapshot) {
-			missing = append(missing, item)
-		}
-	}
-	if len(missing) > 0 {
-		if err := s.prepareDeregistrationReturns(ctx, statusReq.Taxpayer, tin, reg.Type,
-			through, through, effectiveDate); err != nil {
-			return nil, err
-		}
-	}
-	return missing, nil
 }
 
 // deregistrationFilingSnapshot reads the current unfiled returns through the
@@ -208,33 +231,27 @@ func (s *Service) deregistrationFilingRegistrations(ctx context.Context, tx pgx.
 // exactly one row.
 func (s *Service) queueDeregistrationRestoreTx(ctx context.Context, tx pgx.Tx,
 	statusReq TaxpayerStatusRequest, reason string, now time.Time) error {
-	scope, scoped, err := s.typeClosureScopeTx(ctx, tx, statusReq.Reference)
-	if err != nil {
-		return err
-	}
-	if !scoped && !isTerminalTaxpayerStatus(statusReq.ProposedState) {
+	// Restore the exact schedule captured at opening, even after a policy change.
+	var original FilingFinalPeriodInstruction
+	err := tx.QueryRow(ctx, `SELECT payload FROM deregistration_filing_instruction WHERE case_ref=$1 AND instruction='truncate'`, statusReq.Reference).Scan(&original)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
-	effectiveDate := statusReq.EventDate
-	if !validDay(effectiveDate) {
-		effectiveDate = now.UTC().Format(isoDateLayout)
-	}
-	registrations, err := s.deregistrationFilingRegistrations(ctx, tx, statusReq, scoped, scope)
 	if err != nil {
 		return err
 	}
-	targets := make([]FilingRestoreTarget, 0, len(registrations))
-	// Final-return processing currently supports monthly schedules only.
-	for _, reg := range registrations {
-		if reg.State != TypeRegistrationStateActive || reg.Frequency != countrypack.FrequencyMonthly {
-			continue
+	targets := make([]FilingRestoreTarget, 0, len(original.Targets))
+	for _, target := range original.Targets {
+		end := target.OriginalPeriodEnd
+		if end == "" { // Legacy monthly payloads only recorded the next start.
+			end, err = addCalendarDays(target.CancelledFrom, -1)
+			if err != nil {
+				return err
+			}
 		}
-		targets = append(targets, FilingRestoreTarget{
-			Registration: reg.Reference,
-			TaxType:      reg.Type,
-			Frequency:    reg.Frequency,
-		})
+		targets = append(targets, FilingRestoreTarget{Registration: target.Registration, TaxType: target.TaxType, Frequency: target.Frequency, PeriodStart: target.FinalPeriodStart, PeriodEnd: end, Obligation: target.Obligation})
 	}
+	effectiveDate := original.EffectiveDate
 	if s.deregistrationFiling == nil {
 		return fmt.Errorf("deregistration filing instruction adapter unavailable")
 	}

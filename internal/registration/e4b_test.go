@@ -108,42 +108,7 @@ func TestE4bCase1CommitRequestsFinalPeriodAndLocksTarget(t *testing.T) {
 		t.Fatalf("approved deregistration view = %+v", approvedView)
 	}
 
-	instructions := fx.filing.FinalPeriodInstructions()
-	if len(instructions) != 1 {
-		t.Fatalf("final-period instructions = %+v, want 1", instructions)
-	}
-	instruction := instructions[0]
-	if instruction.CaseReference != statusReq.Reference ||
-		instruction.Reference != statusReq.Reference+"-filing-truncate" ||
-		instruction.Instruction != FilingInstructionTruncate ||
-		instruction.EffectiveDate != "2026-06-18" ||
-		instruction.DueIntervalDays != 10 {
-		t.Fatalf("final-period instruction = %+v", instruction)
-	}
-	if len(instruction.Targets) != 1 {
-		t.Fatalf("final-period targets = %+v, want one VAT target", instruction.Targets)
-	}
-	target := instruction.Targets[0]
-	if target.Registration != fx.vat.Reference || target.TaxType != "vat" ||
-		target.Frequency != "monthly" ||
-		target.FinalPeriodStart != "2026-06-01" ||
-		target.FinalPeriodEnd != "2026-06-18" ||
-		target.DueDate != "2026-06-28" ||
-		target.CancelledFrom != "2026-07-01" {
-		t.Fatalf("final-period target = %+v", target)
-	}
-	if len(target.MissingReturns) != 1 ||
-		target.MissingReturns[0].PeriodStart != "2026-06-01" ||
-		target.MissingReturns[0].PeriodEnd != "2026-06-18" ||
-		target.MissingReturns[0].DueDate != "2026-06-28" {
-		t.Fatalf("missing final returns = %+v", target.MissingReturns)
-	}
-	if got := scalarInt(t, fx.s.store,
-		`SELECT count(*) FROM deregistration_filing_instruction
-		 WHERE case_ref = $1 AND instruction = 'truncate'`, statusReq.Reference); got != 1 {
-		t.Fatalf("persisted truncate instructions = %d, want 1", got)
-	}
-
+	assertCommittedVAT(t, fx, statusReq)
 	// Replaying the commit must not queue a second final-period instruction.
 	replayed, err := fx.s.svc.ApproveTaxpayerStatus(t.Context(), e4bChecker,
 		"req-e4b-replay-commit", fx.app.Taxpayer.TIN, statusReq.Reference,
@@ -154,6 +119,7 @@ func TestE4bCase1CommitRequestsFinalPeriodAndLocksTarget(t *testing.T) {
 	if replayed.Status != TaxpayerStatusDeregistered {
 		t.Fatalf("replayed approval view = %+v", replayed)
 	}
+	dispatchClosure(t, fx.s)
 	if got := len(fx.filing.FinalPeriodInstructions()); got != 1 {
 		t.Fatalf("final-period instructions after replay = %d, want 1", got)
 	}
@@ -180,6 +146,7 @@ func TestE4bCase2WithdrawalRestoresTargetIdempotently(t *testing.T) {
 		view.Status != TaxpayerStatusActive {
 		t.Fatalf("withdrawn view = %+v", view)
 	}
+	dispatchClosure(t, fx.s)
 	restores := fx.filing.RestoreInstructions()
 	if len(restores) != 1 {
 		t.Fatalf("restore instructions = %+v, want 1", restores)
@@ -207,6 +174,7 @@ func TestE4bCase2WithdrawalRestoresTargetIdempotently(t *testing.T) {
 	if replayed.Request == nil || replayed.Request.DecisionState != TypeStatusRequestCancelled {
 		t.Fatalf("replayed withdrawn view = %+v", replayed)
 	}
+	dispatchClosure(t, fx.s)
 	if got := len(fx.filing.RestoreInstructions()); got != 1 {
 		t.Fatalf("restore instructions after replay = %d, want 1", got)
 	}
@@ -233,6 +201,7 @@ func TestE4bRejectionRestoresTargetAndReleasesLock(t *testing.T) {
 	if rejected.Request == nil || rejected.Request.DecisionState != TypeStatusRequestRejected {
 		t.Fatalf("rejected view = %+v", rejected)
 	}
+	dispatchClosure(t, fx.s)
 	if got := len(fx.filing.RestoreInstructions()); got != 1 {
 		t.Fatalf("restore instructions after rejection = %d, want 1", got)
 	}
@@ -246,6 +215,7 @@ func TestE4bRejectionRestoresTargetAndReleasesLock(t *testing.T) {
 	if replay.Request == nil || replay.Request.DecisionState != TypeStatusRequestRejected {
 		t.Fatalf("replayed rejected view = %+v", replay)
 	}
+	dispatchClosure(t, fx.s)
 	if got := len(fx.filing.RestoreInstructions()); got != 1 {
 		t.Fatalf("restore instructions after rejection replay = %d, want 1", got)
 	}
@@ -263,7 +233,7 @@ func TestE4bFinalPeriodDueDateAndEdges(t *testing.T) {
 		Reference: "typereg-e4b", Type: "vat", State: TypeRegistrationStateActive,
 		Frequency: "monthly", FirstPeriodStart: "2026-06-01",
 	}
-	target, err := buildFilingPeriodTarget(base, "2026-06-30", "monthly", 10)
+	target, err := buildFilingPeriodTarget(base, "2026-06-30", "12-31", 10)
 	if err != nil {
 		t.Fatalf("month-end final period: %v", err)
 	}
@@ -273,7 +243,7 @@ func TestE4bFinalPeriodDueDateAndEdges(t *testing.T) {
 	}
 	midMonth := base
 	midMonth.FirstPeriodStart = "2026-06-10"
-	target, err = buildFilingPeriodTarget(midMonth, "2026-06-18", "monthly", 14)
+	target, err = buildFilingPeriodTarget(midMonth, "2026-06-18", "12-31", 14)
 	if err != nil {
 		t.Fatalf("mid-month final period: %v", err)
 	}
@@ -281,18 +251,20 @@ func TestE4bFinalPeriodDueDateAndEdges(t *testing.T) {
 		target.DueDate != "2026-07-02" {
 		t.Fatalf("mid-month target = %+v", target)
 	}
-	if _, err := buildFilingPeriodTarget(base, "2026-06-18", "quarterly", 10); err == nil {
+	invalid := base
+	invalid.Frequency = "unknown"
+	if _, err := buildFilingPeriodTarget(invalid, "2026-06-18", "12-31", 10); err == nil {
 		t.Fatal("unsupported frequency = nil error, want error")
 	}
-	if _, err := buildFilingPeriodTarget(base, "bad-day", "monthly", 10); err == nil {
+	if _, err := buildFilingPeriodTarget(base, "bad-day", "12-31", 10); err == nil {
 		t.Fatal("invalid effective date = nil error, want error")
 	}
-	if _, err := buildFilingPeriodTarget(base, "2026-06-18", "monthly", 0); err == nil {
+	if _, err := buildFilingPeriodTarget(base, "2026-06-18", "12-31", 0); err == nil {
 		t.Fatal("invalid due interval = nil error, want error")
 	}
 	badFirst := base
 	badFirst.FirstPeriodStart = "bad-day"
-	if _, err := buildFilingPeriodTarget(badFirst, "2026-06-18", "monthly", 10); err == nil {
+	if _, err := buildFilingPeriodTarget(badFirst, "2026-06-18", "12-31", 10); err == nil {
 		t.Fatal("invalid first period start = nil error, want error")
 	}
 
@@ -414,4 +386,45 @@ func TestE4bWithdrawRejectedCaseConflict(t *testing.T) {
 		TypeStatusDecisionRequest{Reason: stringPtr("withdraw rejected")}); !errors.Is(err, ErrStateConflict) {
 		t.Fatalf("withdrawal of rejected case = %v, want state conflict", err)
 	}
+}
+
+func assertCommittedVAT(t *testing.T, fx *e4bFixture, statusReq TaxpayerStatusRequest) {
+	t.Helper()
+	dispatchClosure(t, fx.s)
+	instructions := fx.filing.FinalPeriodInstructions()
+	if len(instructions) != 1 {
+		t.Fatalf("final-period instructions = %+v, want 1", instructions)
+	}
+	instruction := instructions[0]
+	if instruction.CaseReference != statusReq.Reference ||
+		instruction.Reference != statusReq.Reference+"-filing-truncate" ||
+		instruction.Instruction != FilingInstructionTruncate ||
+		instruction.EffectiveDate != "2026-06-18" ||
+		instruction.DueIntervalDays != 10 {
+		t.Fatalf("final-period instruction = %+v", instruction)
+	}
+	if len(instruction.Targets) != 1 {
+		t.Fatalf("final-period targets = %+v, want one VAT target", instruction.Targets)
+	}
+	target := instruction.Targets[0]
+	if target.Registration != fx.vat.Reference || target.TaxType != "vat" ||
+		target.Frequency != "monthly" ||
+		target.FinalPeriodStart != "2026-06-01" ||
+		target.FinalPeriodEnd != "2026-06-18" ||
+		target.DueDate != "2026-06-28" ||
+		target.CancelledFrom != "2026-07-01" {
+		t.Fatalf("final-period target = %+v", target)
+	}
+	if len(target.MissingReturns) != 1 ||
+		target.MissingReturns[0].PeriodStart != "2026-06-01" ||
+		target.MissingReturns[0].PeriodEnd != "2026-06-18" ||
+		target.MissingReturns[0].DueDate != "2026-06-28" {
+		t.Fatalf("missing final returns = %+v", target.MissingReturns)
+	}
+	if got := scalarInt(t, fx.s.store,
+		`SELECT count(*) FROM deregistration_filing_instruction
+		 WHERE case_ref = $1 AND instruction = 'truncate'`, statusReq.Reference); got != 1 {
+		t.Fatalf("persisted truncate instructions = %d, want 1", got)
+	}
+
 }

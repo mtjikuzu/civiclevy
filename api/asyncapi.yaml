@@ -1,7 +1,7 @@
 asyncapi: 3.1.0
 info:
   title: CivicLevy Registry outbound catalogue
-  version: 1.0.0
+  version: 1.1.0
   description: |
     Addresses name logical streams in the monolith. No broker is required.
     Look up a business action in x-catalogue for related work on the same
@@ -458,15 +458,17 @@ components:
         created_at: {type: string, format: date-time}
     PeriodTarget:
       type: object
-      required: [registration, tax_type, frequency, final_period_start, final_period_end, due_date, cancelled_from, missing_returns]
+      required: [registration, tax_type, frequency, obligation, final_period_start, original_period_end, final_period_end, due_date, missing_returns]
       properties:
         registration: {type: string}
         tax_type: {type: string}
         frequency: {type: string}
+        obligation: {type: string}
+        original_period_end: {type: string, format: date}
         final_period_start: {type: string, format: date}
         final_period_end: {type: string, format: date}
         due_date: {type: string, format: date}
-        cancelled_from: {type: string, format: date}
+        cancelled_from: {type: string, format: date, description: First cancelled recurring period. Omitted for occasional obligations.}
         missing_returns: {type: [array, 'null'], items: {$ref: '#/components/schemas/Return'}}
     Return:
       type: object
@@ -490,11 +492,14 @@ components:
         created_at: {type: string, format: date-time}
     RestoreTarget:
       type: object
-      required: [registration, tax_type, frequency]
+      required: [registration, tax_type, frequency, obligation, period_start, period_end]
       properties:
         registration: {type: string}
         tax_type: {type: string}
         frequency: {type: string}
+        obligation: {type: string}
+        period_start: {type: string, format: date}
+        period_end: {type: string, format: date}
     RefundRequest:
       type: object
       required: [reference, case_reference, taxpayer, tax_type, amount, currency, state, created_at, updated_at]

@@ -84,13 +84,9 @@ func (s *Service) firstFilingPeriod(ctx context.Context, tx pgx.Tx, reg *TypeReg
 	if reg.Frequency == "" {
 		return nil
 	}
-	yearEnd := s.pack.Taxes.FiscalYearEnd
-	if tax, _ := s.pack.TaxDefinition(reg.Type); tax.Eligibility == countrypack.TaxTypeIncome {
-		end, err := s.filingYearEnd(ctx, tx, reg.Taxpayer)
-		if err != nil {
-			return err
-		}
-		yearEnd = end
+	yearEnd, err := s.registrationYearEnd(ctx, tx, *reg)
+	if err != nil {
+		return err
 	}
 	_, next, err := filingPeriodBounds(day, reg.Frequency, yearEnd)
 	if err != nil {
@@ -113,4 +109,11 @@ func cadenceActivationDay(ctx context.Context, tx pgx.Tx, reg TypeRegistration, 
 		return day, nil
 	}
 	return firstCadenceBlockDay(ctx, tx, reg.Reference, day)
+}
+
+func (s *Service) registrationYearEnd(ctx context.Context, tx pgx.Tx, reg TypeRegistration) (string, error) {
+	if tax, _ := s.pack.TaxDefinition(reg.Type); tax.Eligibility == countrypack.TaxTypeIncome {
+		return s.filingYearEnd(ctx, tx, reg.Taxpayer)
+	}
+	return s.pack.Taxes.FiscalYearEnd, nil
 }

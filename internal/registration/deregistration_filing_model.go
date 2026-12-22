@@ -6,8 +6,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-
-	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 )
 
 // Filing instruction kinds queued for a deregistration clearance case.
@@ -28,14 +26,16 @@ type FilingReturn struct {
 
 // FilingPeriodTarget describes the final period of one scheduled tax type.
 type FilingPeriodTarget struct {
-	Registration     string         `json:"registration"`
-	TaxType          string         `json:"tax_type"`
-	Frequency        string         `json:"frequency"`
-	FinalPeriodStart string         `json:"final_period_start"`
-	FinalPeriodEnd   string         `json:"final_period_end"`
-	DueDate          string         `json:"due_date"`
-	CancelledFrom    string         `json:"cancelled_from"`
-	MissingReturns   []FilingReturn `json:"missing_returns"`
+	Registration      string         `json:"registration"`
+	TaxType           string         `json:"tax_type"`
+	Frequency         string         `json:"frequency"`
+	FinalPeriodStart  string         `json:"final_period_start"`
+	OriginalPeriodEnd string         `json:"original_period_end"`
+	Obligation        string         `json:"obligation"`
+	FinalPeriodEnd    string         `json:"final_period_end"`
+	DueDate           string         `json:"due_date"`
+	CancelledFrom     string         `json:"cancelled_from,omitempty"`
+	MissingReturns    []FilingReturn `json:"missing_returns"`
 }
 
 // FilingFinalPeriodInstruction is the atomic Filing instruction queued when a
@@ -54,6 +54,9 @@ type FilingFinalPeriodInstruction struct {
 // FilingRestoreTarget identifies one target whose standard period schedule
 // must be reinstated after a rejection or withdrawal.
 type FilingRestoreTarget struct {
+	PeriodStart  string `json:"period_start"`
+	PeriodEnd    string `json:"period_end"`
+	Obligation   string `json:"obligation"`
 	Registration string `json:"registration"`
 	TaxType      string `json:"tax_type"`
 	Frequency    string `json:"frequency"`
@@ -114,105 +117,56 @@ func deregistrationCaseOpeningDay(statusReq TaxpayerStatusRequest, now time.Time
 	return effectiveDate
 }
 
-// buildFilingPeriodTarget truncates the active monthly period at cessation and
-// computes the due date from the case opening day plus the pack due interval.
-// When no opening day is supplied the effective date is the legacy fallback.
-func buildFilingPeriodTarget(reg TypeRegistration, effectiveDate, frequency string,
+// buildFilingPeriodTarget enumerates scheduled returns from the approved
+// start. The original end survives clipping for a later restoration.
+func buildFilingPeriodTarget(reg TypeRegistration, effectiveDate, yearEnd string,
 	dueIntervalDays int, openingDay ...string) (FilingPeriodTarget, error) {
-	if frequency != countrypack.FrequencyMonthly {
-		return FilingPeriodTarget{}, fmt.Errorf("unsupported filing frequency %q", frequency)
-	}
-	if !validDay(effectiveDate) {
-		return FilingPeriodTarget{}, fmt.Errorf("invalid effective date %q", effectiveDate)
-	}
-	if dueIntervalDays <= 0 {
-		return FilingPeriodTarget{}, fmt.Errorf("invalid due interval %d", dueIntervalDays)
+	if !validDay(effectiveDate) || dueIntervalDays <= 0 {
+		return FilingPeriodTarget{}, fmt.Errorf("invalid cessation date or due interval")
 	}
 	dueBase := effectiveDate
 	if len(openingDay) > 0 && openingDay[0] != "" {
-		if !validDay(openingDay[0]) {
-			return FilingPeriodTarget{}, fmt.Errorf("invalid case opening date %q", openingDay[0])
-		}
 		dueBase = openingDay[0]
 	}
-	periodStart, cancelledFrom, err := monthlyPeriodBounds(effectiveDate)
+	due, err := addCalendarDays(dueBase, dueIntervalDays)
 	if err != nil {
 		return FilingPeriodTarget{}, err
 	}
-	if reg.FirstPeriodStart != "" {
-		if !validDay(reg.FirstPeriodStart) {
-			return FilingPeriodTarget{}, fmt.Errorf("invalid first period start %q", reg.FirstPeriodStart)
-		}
-		if reg.FirstPeriodStart > periodStart && reg.FirstPeriodStart <= effectiveDate {
-			periodStart = reg.FirstPeriodStart
-		}
-	}
-	dueDate, err := addCalendarDays(dueBase, dueIntervalDays)
+	start, err := closureStart(reg, effectiveDate, yearEnd)
 	if err != nil {
 		return FilingPeriodTarget{}, err
 	}
-	parsed, _ := parseDay(effectiveDate)
-	obligation := reg.Type + "-" + parsed.Format("2006-01")
-	return FilingPeriodTarget{
-		Registration:     reg.Reference,
-		TaxType:          reg.Type,
-		Frequency:        frequency,
-		FinalPeriodStart: periodStart,
-		FinalPeriodEnd:   effectiveDate,
-		DueDate:          dueDate,
-		CancelledFrom:    cancelledFrom,
-		MissingReturns: []FilingReturn{{
-			Obligation:  obligation,
-			PeriodStart: periodStart,
-			PeriodEnd:   effectiveDate,
-			DueDate:     dueDate,
-		}},
-	}, nil
+	target := FilingPeriodTarget{Registration: reg.Reference, TaxType: reg.Type, Frequency: reg.Frequency, FinalPeriodEnd: effectiveDate, DueDate: due}
+	for start <= effectiveDate {
+		_, next, err := filingPeriodBounds(start, reg.Frequency, yearEnd)
+		if err != nil {
+			return FilingPeriodTarget{}, err
+		}
+		if next <= start {
+			return FilingPeriodTarget{}, fmt.Errorf("invalid filing period at %s", start)
+		}
+		end, err := addCalendarDays(next, -1)
+		if err != nil {
+			return FilingPeriodTarget{}, err
+		}
+		target.FinalPeriodStart = start
+		target.OriginalPeriodEnd = end
+		target.CancelledFrom = next
+		target.Obligation = reg.Type + "-" + start[:len("2006-01")]
+		target.MissingReturns = append(target.MissingReturns, FilingReturn{target.Obligation, start, min(end, effectiveDate), due})
+		start = next
+	}
+	return target, nil
 }
 
-// monthlyFilingReturns enumerates every monthly return period from the
-// registration's first period through cessation, clipping the final period at
-// effectiveDate. Every request shares the final return due date based on the
-// case opening day plus the configured calendar interval.
-func monthlyFilingReturns(reg TypeRegistration, effectiveDate, frequency string,
-	dueIntervalDays int, openingDay string) ([]FilingReturn, error) {
-	target, err := buildFilingPeriodTarget(reg, effectiveDate, frequency, dueIntervalDays, openingDay)
-	if err != nil {
-		return nil, err
+func closureStart(reg TypeRegistration, day, yearEnd string) (string, error) {
+	start := max(reg.FirstPeriodStart, reg.EffectiveStart)
+	if start == "" {
+		first, _, err := filingPeriodBounds(day, reg.Frequency, yearEnd)
+		return first, err
 	}
-	anchor := target.FinalPeriodStart
-	if reg.FirstPeriodStart != "" && reg.FirstPeriodStart < anchor {
-		anchor = reg.FirstPeriodStart
+	if !validDay(start) || start > day {
+		return "", fmt.Errorf("invalid filing start %q", start)
 	}
-	startParsed, err := parseDay(anchor)
-	if err != nil {
-		return nil, err
-	}
-	endParsed, err := parseDay(effectiveDate)
-	if err != nil {
-		return nil, err
-	}
-	firstMonth := time.Date(startParsed.Year(), startParsed.Month(), 1, 0, 0, 0, 0, time.UTC)
-	endMonth := time.Date(endParsed.Year(), endParsed.Month(), 1, 0, 0, 0, 0, time.UTC)
-	returns := make([]FilingReturn, 0)
-	for month := firstMonth; !month.After(endMonth); month = month.AddDate(0, 1, 0) {
-		periodStart := month
-		if month.Equal(firstMonth) && startParsed.After(periodStart) {
-			periodStart = startParsed
-		}
-		periodEnd := month.AddDate(0, 1, -1)
-		if month.Equal(endMonth) {
-			periodEnd = endParsed
-		}
-		if periodStart.After(periodEnd) {
-			continue
-		}
-		returns = append(returns, FilingReturn{
-			Obligation:  reg.Type + "-" + month.Format("2006-01"),
-			PeriodStart: periodStart.Format(isoDateLayout),
-			PeriodEnd:   periodEnd.Format(isoDateLayout),
-			DueDate:     target.DueDate,
-		})
-	}
-	return returns, nil
+	return start, nil
 }

@@ -75,6 +75,7 @@ func TestE4hCase1GivenVATEnding18JuneAndCaseOpened20JuneThenDue30JuneAndJulyCanc
 	if statusReq.CreatedAt.UTC().Format("2006-01-02") != "2026-06-20" {
 		t.Fatalf("case opening day = %s, want 2026-06-20", statusReq.CreatedAt.UTC().Format("2006-01-02"))
 	}
+	dispatchClosure(t, fx.s)
 	instructions := fx.filing.FinalPeriodInstructions()
 	if len(instructions) != 1 || len(instructions[0].Targets) != 1 {
 		t.Fatalf("final-period instructions = %+v, want one VAT target", instructions)
@@ -119,6 +120,7 @@ func TestE4hCase2GivenMissingMayAndExistingFinalJuneWhenClearanceOpensThenOnlyMa
 	if clearance.CaseReference != statusReq.Reference {
 		t.Fatalf("clearance case = %+v, want %s", clearance, statusReq.Reference)
 	}
+	dispatchClosure(t, fx.s)
 	instructions := fx.filing.FinalPeriodInstructions()
 	if len(instructions) != 1 || len(instructions[0].Targets) != 1 {
 		t.Fatalf("final-period instructions = %+v, want one VAT target", instructions)
@@ -184,6 +186,7 @@ func TestE4hSuspendedTypeOutstandingObligationsIncludedInMissingInterveningPerio
 	})
 
 	statusReq := e4hProposeClose(t, fx, "CESS-E4H-3", "2026-06-18")
+	dispatchClosure(t, fx.s)
 	instructions := fx.filing.FinalPeriodInstructions()
 	if len(instructions) != 1 || len(instructions[0].Targets) != 1 {
 		t.Fatalf("suspended type instructions = %+v, want one VAT target", instructions)
@@ -211,13 +214,14 @@ func TestE4hPeriodEnumerationAndDueDateEdges(t *testing.T) {
 		Reference: "typereg-e4h", Type: "vat", State: TypeRegistrationStateSuspended,
 		Frequency: "monthly", FirstPeriodStart: "2026-05-15",
 	}
-	if _, err := buildFilingPeriodTarget(base, "2026-06-18", "monthly", 10, "bad-day"); err == nil {
+	if _, err := buildFilingPeriodTarget(base, "2026-06-18", "12-31", 10, "bad-day"); err == nil {
 		t.Fatal("invalid case opening day = nil error, want error")
 	}
-	periods, err := monthlyFilingReturns(base, "2026-06-18", "monthly", 10, "2026-06-20")
+	target, err := buildFilingPeriodTarget(base, "2026-06-18", "12-31", 10, "2026-06-20")
 	if err != nil {
 		t.Fatalf("monthly filing returns: %v", err)
 	}
+	periods := target.MissingReturns
 	if len(periods) != 2 ||
 		periods[0].Obligation != "vat-2026-05" || periods[0].PeriodStart != "2026-05-15" ||
 		periods[0].PeriodEnd != "2026-05-31" || periods[0].DueDate != "2026-06-30" ||
@@ -225,7 +229,9 @@ func TestE4hPeriodEnumerationAndDueDateEdges(t *testing.T) {
 		periods[1].PeriodEnd != "2026-06-18" || periods[1].DueDate != "2026-06-30" {
 		t.Fatalf("monthly filing periods = %+v", periods)
 	}
-	if _, err := monthlyFilingReturns(base, "2026-06-18", "quarterly", 10, "2026-06-20"); err == nil {
+	invalid := base
+	invalid.Frequency = "unknown"
+	if _, err := buildFilingPeriodTarget(invalid, "2026-06-18", "12-31", 10, "2026-06-20"); err == nil {
 		t.Fatal("unsupported filing frequency = nil error, want error")
 	}
 	if !deregistrationReturnExists(FilingReturn{Obligation: "vat-2026-05"},
