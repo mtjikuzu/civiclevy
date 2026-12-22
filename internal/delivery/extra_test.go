@@ -319,7 +319,10 @@ func TestDispatchAndLogRecordsPassErrors(t *testing.T) {
 	dispatcher := NewDispatcher(nil, c, testConfig(), testRegistry(t, map[string]Sender{"local": SenderFunc(
 		func(context.Context, string, outbox.Event) error { return nil })}),
 		WithLogger(slog.New(slog.NewTextHandler(&logs, nil))))
-	dispatcher.dispatchAndLog(t.Context())
+	dispatcher.dispatchAndLog(t.Context(), func(context.Context) error { return errors.New("failed hook") })
+	if !strings.Contains(logs.String(), "post-delivery pass failed") {
+		t.Fatalf("missing post-delivery error: %q", logs.String())
+	}
 	if !strings.Contains(logs.String(), "event delivery pass failed") {
 		t.Fatalf("error log = %q", logs.String())
 	}

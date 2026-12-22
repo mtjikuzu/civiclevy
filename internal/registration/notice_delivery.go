@@ -1,6 +1,7 @@
 package registration
 
 import (
+	"slices"
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
@@ -8,6 +9,8 @@ import (
 )
 
 const (
+	channelSMS      = "sms"
+	noticePending   = "pending"
 	noticeSent      = "sent"
 	noticeFailed    = "failed"
 	noticeDelivered = "delivered"
@@ -32,39 +35,40 @@ type noticeDelivery struct {
 }
 
 func simulateNotice(channel, recipient, body string) bool {
-	return (channel == "sms" || channel == "email") && recipient != "" && body != ""
+	return (channel == channelSMS || channel == channelEmail) && recipient != "" && body != ""
 }
 
 func (n noticeDelivery) status(now time.Time, p countrypack.NoticeDeliveryPolicy) noticeStatus {
 	status := n.noticeStatus
-	status.Retryable = n.State == noticeFailed && n.Next != nil && n.Attempts < p.MaxAttempts && now.Before(*n.expires)
-	if !status.Retryable {
+	if n.State != noticeFailed || n.Next == nil || n.Attempts >= p.MaxAttempts || !now.Before(*n.expires) {
 		status.Next = nil
 	}
+	status.Retryable = status.Next != nil && !now.Before(*status.Next)
 	return status
 }
 
-func (n noticeDelivery) due(now time.Time, p countrypack.NoticeDeliveryPolicy) bool {
-	return n.status(now, p).Retryable && !now.Before(*n.Next)
+func (n noticeDelivery) canTransition(state string, now time.Time, p countrypack.NoticeDeliveryPolicy) bool {
+	transitions := map[string][]string{
+		noticePending: {noticeSent, noticeFailed},
+		noticeFailed:  {noticeSent, noticeFailed},
+		noticeSent:    {noticeDelivered, noticeFailed},
+	}
+	if !slices.Contains(transitions[n.State], state) || (n.Channel != channelEmail && n.Channel != channelSMS) {
+		return false
+	}
+	return n.State != noticeFailed || n.status(now, p).Retryable
 }
 
 func (n noticeDelivery) transition(state string, now time.Time, p countrypack.NoticeDeliveryPolicy) (noticeDelivery, error) {
-	switch n.State {
-	case "pending", noticeFailed:
-		if (n.Channel != "email" && n.Channel != "sms") || (n.State == noticeFailed && !n.due(now, p)) || (state != noticeSent && state != noticeFailed) {
-			return n, ErrStateConflict
-		}
+	if !n.canTransition(state, now, p) {
+		return n, ErrStateConflict
+	}
+	if n.State != noticeSent {
 		if n.Attempts == 0 {
 			expiry := now.Add(time.Duration(p.WindowHours) * time.Hour)
 			n.expires = &expiry
 		}
 		n.Attempts++
-	case noticeSent:
-		if state != noticeDelivered && state != noticeFailed {
-			return n, ErrStateConflict
-		}
-	default:
-		return n, ErrStateConflict
 	}
 	n.State = state
 	n.Revision++

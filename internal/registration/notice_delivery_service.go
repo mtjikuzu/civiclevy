@@ -104,7 +104,7 @@ func (s *Service) authorizedNotice(ctx context.Context, tx pgx.Tx, c noticeComma
 
 func (s *Service) applyNotice(ctx context.Context, tx pgx.Tx, n noticeDelivery, c noticeCommand, now time.Time) (noticeDelivery, error) {
 	if c.source == noticeRetry {
-		if c.revision != n.Revision || !n.due(now, s.pack.NoticeDelivery) {
+		if c.revision != n.Revision || !n.status(now, s.pack.NoticeDelivery).Retryable {
 			return n, ErrStateConflict
 		}
 		return s.attemptNotice(n, now)

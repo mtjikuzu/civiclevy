@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 )
 
@@ -169,5 +170,41 @@ func TestE1gPortalDeliveredOnCommitOnlySMSDispatched(t *testing.T) {
 	}
 	if err := s.store.QueryRow(t.Context(), "SELECT count(*) FROM owner_notice WHERE channel='sms' AND state='sent' AND attempts=1").Scan(&count); err != nil || count != 1 {
 		t.Fatalf("SMS rows %d: %v", count, err)
+	}
+}
+
+func TestE1gTransitionGuards(t *testing.T) {
+	t.Parallel()
+	policy := countrypack.NoticeDeliveryPolicy{MaxAttempts: 3, WindowHours: 1, BackoffMinutes: 20}
+	n := noticeDelivery{noticeStatus: noticeStatus{State: noticePending, Channel: channelSMS}}
+	first, err := n.transition(noticeFailed, fixedInstant, policy)
+	if err != nil || first.Next == nil || !first.Next.Equal(fixedInstant.Add(20*time.Minute)) {
+		t.Fatalf("first failure %+v: %v", first, err)
+	}
+	if _, err := first.transition(noticeSent, fixedInstant, policy); err == nil {
+		t.Fatal("retry before backoff")
+	}
+	second, err := first.transition(noticeFailed, *first.Next, policy)
+	if err != nil || second.Next != nil {
+		t.Fatalf("retry scheduled on window boundary: %+v %v", second, err)
+	}
+	if _, err := second.transition(noticeSent, fixedInstant.Add(time.Hour), policy); err == nil {
+		t.Fatal("expired failure retried")
+	}
+	if _, err := n.transition(noticeDelivered, fixedInstant, policy); err == nil {
+		t.Fatal("delivery without send")
+	}
+}
+
+func TestE1gHistoryFailureRollsBackAttempt(t *testing.T) {
+	t.Parallel()
+	s, id := noticeFixture(t)
+	e5aExec(t, s, "ALTER TABLE owner_notice_history ADD CONSTRAINT reject_send CHECK (state <> 'sent')")
+	if err := s.svc.DispatchNotices(t.Context()); err == nil {
+		t.Fatal("expected history write failure")
+	}
+	var pending bool
+	if err := s.store.QueryRow(t.Context(), "SELECT state='pending' AND attempts=0 AND revision=1 FROM owner_notice WHERE id=$1", id).Scan(&pending); err != nil || !pending {
+		t.Fatalf("attempt survived rollback: %v", err)
 	}
 }
