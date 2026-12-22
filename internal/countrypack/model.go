@@ -95,6 +95,7 @@ type LegalForm struct {
 // LegalForm links an organisation subtype to its incorporation form, and
 // RequiredFields lists the profile pointers checked for submission.
 type Subtype struct {
+	AllowsMinors    bool                `json:"allowsMinors,omitempty"`
 	Immutable       bool                `json:"immutable,omitempty"`
 	DocumentKinds   map[string][]string `json:"documentKinds,omitempty"`
 	RequireArrival  bool                `json:"requireArrival,omitempty"`

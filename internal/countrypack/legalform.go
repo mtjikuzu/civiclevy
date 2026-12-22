@@ -245,6 +245,9 @@ func checkSubtypeDefinition(subtype Subtype, forms map[string]bool) error {
 }
 
 func checkSubtypeBasics(subtype Subtype) error {
+	if subtype.AllowsMinors && subtype.Kind != PartyKindIndividual {
+		return invalid("subtypes.allowsMinors", "only individual subtypes can allow minors")
+	}
 	if subtype.Label == "" {
 		return invalid("subtypes", "missing label")
 	}
