@@ -496,6 +496,34 @@ func (s *Service) screenInTx(ctx context.Context, tx pgx.Tx, cmd ScreeningComman
 		}
 		candidates = append(candidates, keyCandidates...)
 	}
+	return s.persistScreening(ctx, tx, cmd, office, candidates)
+}
+
+// ScreenExactTx links a failed reservation or final recheck to the winning
+// record independently of name similarity and lineage.
+func (s *Service) ScreenExactTx(ctx context.Context, tx pgx.Tx, cmd ScreeningCommand) (Screening, error) {
+	key, err := s.fullKey(cmd.Subject)
+	if err != nil {
+		return Screening{}, err
+	}
+	winner, found, err := loadBlockingRecord(ctx, tx, key, cmd.Application, cmd.ExcludeParty)
+	if err != nil {
+		return Screening{}, err
+	}
+	if !found {
+		// The key was released concurrently. Roll back so the caller can retry.
+		return Screening{}, domain.ErrConflict
+	}
+	office := officeOr(cmd.Office, fallbackOffice)
+	match := NameMatchResult{
+		Criterion: CriterionExactIdentity, Reason: "identity key matches a reserved identity",
+		Score: 100, Band: MatchBandBlocking, Matched: true,
+	}
+	candidate := s.reviewCandidate(cmd, winner, match, office, s.clock.Now().UTC())
+	return s.persistScreening(ctx, tx, cmd, office, []Candidate{candidate})
+}
+
+func (s *Service) persistScreening(ctx context.Context, tx pgx.Tx, cmd ScreeningCommand, office string, candidates []Candidate) (Screening, error) {
 	inserted := 0
 	for _, candidate := range candidates {
 		added, insertErr := insertCandidate(ctx, tx, candidate)
@@ -542,25 +570,29 @@ func (s *Service) buildCandidates(cmd ScreeningCommand, key Key, records []Reser
 		if !match.Matched {
 			continue
 		}
-		candidates = append(candidates, Candidate{
-			Application:          cmd.Application,
-			Revision:             cmd.Revision,
-			CandidateReference:   rec.Reference,
-			CandidateKind:        rec.State,
-			CandidateApplication: rec.Application,
-			Criterion:            match.Criterion,
-			Reason:               match.Reason,
-			Corroboration:        corroboration(cmd.Subject, rec),
-			Score:                match.Score,
-			MatchBand:            match.Band,
-			FieldScores:          match.FieldScores,
-			Office:               office,
-			Resolution:           ResolutionOpen,
-			PackVersion:          s.pack.Edition,
-			CreatedAt:            now,
-		})
+		candidates = append(candidates, s.reviewCandidate(cmd, rec, match, office, now))
 	}
 	return candidates
+}
+
+func (s *Service) reviewCandidate(cmd ScreeningCommand, rec Reservation, match NameMatchResult, office string, now time.Time) Candidate {
+	return Candidate{
+		Application:          cmd.Application,
+		Revision:             cmd.Revision,
+		CandidateReference:   rec.Reference,
+		CandidateKind:        rec.State,
+		CandidateApplication: rec.Application,
+		Criterion:            match.Criterion,
+		Reason:               match.Reason,
+		Corroboration:        corroboration(cmd.Subject, rec),
+		Score:                match.Score,
+		MatchBand:            match.Band,
+		FieldScores:          match.FieldScores,
+		Office:               office,
+		Resolution:           ResolutionOpen,
+		PackVersion:          s.pack.Edition,
+		CreatedAt:            now,
+	}
 }
 
 func (s *Service) buildKeyCandidates(ctx context.Context, db store.DBTX, cmd ScreeningCommand,
@@ -736,6 +768,16 @@ func (s *Service) resolveCoreInTx(ctx context.Context, tx pgx.Tx, cmd ResolveCom
 	}
 	if candidate.Resolution != ResolutionOpen {
 		return Candidate{}, domain.ErrConflict
+	}
+	if candidate.Criterion == CriterionExactIdentity && cmd.Resolution == ResolutionDistinct {
+		// Claim the released key before clearing the hold. A concurrent winner
+		// leaves this case open and the application in review.
+		if _, err := s.reserveInTx(ctx, tx, ReservationCommand{
+			Application: cmd.Application, Revision: cmd.Revision, Lineage: cmd.Lineage, Subject: cmd.Subject,
+			ExcludeParty: cmd.ExcludeParty, Actor: cmd.Actor.ID, Office: candidate.Office, RequestID: cmd.RequestID,
+		}); err != nil {
+			return Candidate{}, err
+		}
 	}
 	now := s.clock.Now().UTC()
 	resolved, err := resolveCandidateUpdate(ctx, tx, candidateResolution{

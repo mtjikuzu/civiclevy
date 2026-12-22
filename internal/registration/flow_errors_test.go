@@ -20,7 +20,7 @@ func TestSubmitWithdrawReturnRejectErrorAndValidationPaths(t *testing.T) {
 	draft := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000001", "Ada", "Lovelace"))
 
 	assertSubmitValidationAndScopeErrors(t, s, draft.Reference)
-	assertDuplicateSubmissionRefused(t, s)
+	assertDuplicateSubmissionHeld(t, s)
 	assertTamperedSubmissionRejected(t, s)
 	assertWithdrawDraftPaths(t, s)
 	assertUnsubmittedDecisionConflicts(t, s)
@@ -48,18 +48,18 @@ func assertSubmitValidationAndScopeErrors(t *testing.T, s *testServer, reference
 	assertStatus(t, submitDraft(t, s, tokenAuditorA, reference, 1, ""), http.StatusForbidden)
 }
 
-func assertDuplicateSubmissionRefused(t *testing.T, s *testServer) {
+func assertDuplicateSubmissionHeld(t *testing.T, s *testServer) {
 	t.Helper()
 	first := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000011", "Katherine", "Johnson"))
 	assertStatus(t, submitDraft(t, s, tokenOwner, first.Reference, 1, ""), http.StatusOK)
 	second := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000011", "Different", "Name"))
 	duplicateRec := submitDraft(t, s, tokenOwner, second.Reference, 1, "")
-	assertStatus(t, duplicateRec, http.StatusConflict)
+	assertStatus(t, duplicateRec, http.StatusOK)
 	if strings.Contains(duplicateRec.Body.String(), first.Reference) || strings.Contains(duplicateRec.Body.String(), "Katherine") {
 		t.Fatalf("duplicate submission disclosed holder: %s", duplicateRec.Body.String())
 	}
-	if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, second.Reference); got != StateDraft {
-		t.Fatalf("duplicate draft state = %q, want draft", got)
+	if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, second.Reference); got != StateHeld {
+		t.Fatalf("duplicate state = %q, want held", got)
 	}
 	if got := scalarInt(t, s.store, `SELECT count(*) FROM identity_record WHERE application = $1`, second.Reference); got != 0 {
 		t.Fatalf("duplicate identity rows = %d, want 0", got)
@@ -409,8 +409,9 @@ func assertApproveMissingIdentityRaceAndNilAllocator(t *testing.T, s *testServer
 	raceRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(raceDraft.Reference),
 		approveBody(t, 1), "")
 	assertStatus(t, raceRec, http.StatusConflict)
-	if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, raceDraft.Reference); got != StateSubmitted {
-		t.Fatalf("state after racing approval = %q, want submitted", got)
+	assertExactHold(t, s, raceDraft.Reference, "other-application")
+	if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, raceDraft.Reference); got != StateHeld {
+		t.Fatalf("state after racing approval = %q, want held", got)
 	}
 	if got := scalarInt(t, s.store,
 		`SELECT count(*) FROM audit_record WHERE action = 'refusal' AND target = 'identity-recheck' AND reason = 'duplicate_identity'`); got != 1 {

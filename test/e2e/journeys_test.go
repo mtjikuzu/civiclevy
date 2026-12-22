@@ -297,22 +297,23 @@ func (s *suiteSession) journeyR5(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := checkProblem("duplicate submission", submit, http.StatusConflict); err != nil {
+	if err := expectStatus("duplicate submission", submit, http.StatusOK); err != nil {
 		return err
 	}
 	read, err := s.do(ctx, http.MethodGet, "/api/v1/registrations/"+draft.Reference, testTokenApplicant1, "", "")
 	if err != nil {
 		return err
 	}
-	if err := expectStatus("duplicate draft after refusal", read, http.StatusOK); err != nil {
+	if err := expectStatus("held duplicate application", read, http.StatusOK); err != nil {
 		return err
 	}
 	var after applicationResponse
-	if err := decodeBody("duplicate draft after refusal", read, &after); err != nil {
+	if err := decodeBody("held duplicate application", read, &after); err != nil {
 		return err
 	}
-	return require(after.State == "draft" && after.Revision == 1,
-		"duplicate refusal changed state: %+v", after)
+	return require(after.State == "held" && after.Revision == 1 && after.Taxpayer == nil &&
+		!strings.Contains(string(read.Body), s.state.orgReference) && !strings.Contains(string(submit.Body), s.state.orgTIN),
+		"expected a private duplicate hold, got %+v", after)
 }
 
 func (s *suiteSession) journeyR6(ctx context.Context) error {
