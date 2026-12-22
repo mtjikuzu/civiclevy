@@ -517,7 +517,7 @@ paths:
       operationId: get_api_v1_register_statistics
       tags: [Taxpayer]
       summary: Export anonymous register statistics
-      description: Returns register-wide status counts and TADAT POA 1 diagnostics. Tax types may overlap. Quarantine is separate from the verified register.
+      description: Returns the latest complete snapshot of register-wide status counts and TADAT POA 1 diagnostics. Tax types may overlap. Quarantine is separate from the verified register. Missing or expired snapshots return 503.
       x-access-policy:
         ownership: none
         office: none
@@ -535,6 +535,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/pack:
     parameters: []
     get:
@@ -8367,8 +8368,9 @@ components:
     RegisterStatistics:
       type: object
       additionalProperties: false
-      required: [status, quarantined, by_segment, by_activity, by_tax_type, by_residence, by_gender, by_age_band, tadat_poa_1]
+      required: [cutoff, status, quarantined, by_segment, by_activity, by_tax_type, by_residence, by_gender, by_age_band, tadat_poa_1]
       properties:
+        cutoff: { type: string, format: date-time, description: UTC snapshot cutoff. }
         status: { $ref: '#/components/schemas/StatusCounts' }
         quarantined: { type: integer, minimum: 0 }
         by_segment: { $ref: '#/components/schemas/StatusBreakdown' }
@@ -8376,7 +8378,7 @@ components:
         by_tax_type: { $ref: '#/components/schemas/StatusBreakdown' }
         by_residence: { $ref: '#/components/schemas/StatusBreakdown' }
         by_gender: { $ref: '#/components/schemas/StatusBreakdown', description: Individual gender codes from the pack or unknown. }
-        by_age_band: { $ref: '#/components/schemas/StatusBreakdown', description: Completed years on the UTC export date grouped by pack thresholds or unknown. }
+        by_age_band: { $ref: '#/components/schemas/StatusBreakdown', description: Completed years on the UTC cutoff date grouped by pack thresholds or unknown. }
         tadat_poa_1:
           type: object
           additionalProperties: false
@@ -11165,6 +11167,7 @@ components:
         counts: { uniqueness: { company_number: 1 } }
     RegisterStatisticsExample:
       value:
+        cutoff: '2026-06-15T12:00:00Z'
         status: { active: 8, dormant: 1, deregistered: 1 }
         quarantined: 2
         by_segment: { small: { active: 8, dormant: 1, deregistered: 1 } }

@@ -719,6 +719,9 @@ func (p *Pack) checkPassRange() error {
 }
 
 func (p *Pack) checkSchedulingRange() error {
+	if minutes := p.Scheduling.StatisticsMaxAgeMinutes; minutes <= 0 || int64(minutes) > math.MaxInt64/int64(time.Minute) {
+		return invalid("scheduling.statisticsMaxAgeMinutes", reasonImpossibleRange)
+	}
 	if p.Scheduling.DormancyDays <= 0 {
 		return invalid("scheduling.dormancyDays", reasonImpossibleRange)
 	}

@@ -222,6 +222,7 @@ type PhysicalArchive struct {
 // Scheduling holds the daily job and dormancy policy.
 type Scheduling struct {
 	DailyRunAt                  string `json:"dailyRunAt"`
+	StatisticsMaxAgeMinutes     int    `json:"statisticsMaxAgeMinutes"`
 	DormancyDays                int    `json:"dormancyDays"`
 	CatchUpOnStartup            bool   `json:"catchUpOnStartup"`
 	TaskNoticeSLADays           int    `json:"taskNoticeSlaDays"`

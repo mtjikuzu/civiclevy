@@ -120,6 +120,14 @@ func runWithListener(ctx context.Context, getenv func(string) string, stdout io.
 			return err
 		}
 		opts = append(opts, storeOpts...)
+		reporting, err := store.New(ctx, envOr(getenv, "DATABASE_URL", ""), store.ReportingPool())
+		if err != nil {
+			return err
+		}
+		defer reporting.Close()
+		workerCtx, stop := context.WithCancel(ctx)
+		defer stop()
+		go refreshStatistics(workerCtx, statistics.NewService(reporting, pack, c), logger)
 	}
 
 	resolver := resolverFor(ctx, getenv, logger)

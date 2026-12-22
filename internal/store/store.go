@@ -82,7 +82,13 @@ type DBTX interface {
 // Option configures a Store.
 type Option func(*storeConfig)
 
+// ReportingPool limits the scan and its independent job heartbeat to two connections.
+func ReportingPool() Option {
+	return func(c *storeConfig) { c.reporting = true }
+}
+
 type storeConfig struct {
+	reporting  bool
 	key        protected.Key
 	migrations fs.FS
 }
@@ -104,6 +110,11 @@ func New(ctx context.Context, url string, opts ...Option) (*Store, error) {
 	poolCfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		return nil, fmt.Errorf("parse database url: %w", err)
+	}
+	if cfg.reporting {
+		poolCfg.MaxConns = 2
+		poolCfg.MinConns = 0
+		poolCfg.MinIdleConns = 0
 	}
 	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
 	if err != nil {
