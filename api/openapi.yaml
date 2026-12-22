@@ -2082,8 +2082,8 @@ paths:
     post:
       operationId: post_api_v1_accreditations_reference_status_requests
       tags: [Taxpayer]
-      summary: Propose an accreditation status change
-      description: Request suspension, revocation or restoration for an accreditation, exemption or approved programme. Supply the current revision and a reason. The effective date must fall between the start and today and cannot precede the last decision.
+      summary: Propose a change to accreditation status or validity
+      description: Supply state for suspension, revocation or restoration. For dated changes supply action and new_end_date instead. Renewal requires an end after today and can restore an exemption suspended at expiry. Extension requires an active exemption and an end after its current end. Supply the current revision and a reason. The effective date must fall between the start and today and cannot precede the last decision.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -2123,8 +2123,8 @@ paths:
     post:
       operationId: post_api_v1_accreditations_reference_status_requests_request_approve
       tags: [Taxpayer]
-      summary: Approve an accreditation status change
-      description: An independent checker confirms the original accreditation revision. The registry applies the status and filing signals together. Expired records need renewal and revoked or withdrawn records cannot be restored.
+      summary: Approve a change to accreditation status or validity
+      description: An independent checker confirms the original accreditation revision. The registry checks the dates again and applies validity, status and filing signals together. Expired records need renewal and revoked or withdrawn records cannot be restored.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -7044,7 +7044,7 @@ components:
     RegisterStatistics:
       type: object
       additionalProperties: false
-      required: [status, quarantined, by_segment, by_activity, by_tax_type, by_residence, tadat_poa_1]
+      required: [status, quarantined, by_segment, by_activity, by_tax_type, by_residence, by_gender, by_age_band, tadat_poa_1]
       properties:
         status: { $ref: '#/components/schemas/StatusCounts' }
         quarantined: { type: integer, minimum: 0 }
@@ -7052,6 +7052,8 @@ components:
         by_activity: { $ref: '#/components/schemas/StatusBreakdown' }
         by_tax_type: { $ref: '#/components/schemas/StatusBreakdown' }
         by_residence: { $ref: '#/components/schemas/StatusBreakdown' }
+        by_gender: { $ref: '#/components/schemas/StatusBreakdown', description: Individual gender codes from the pack or unknown. }
+        by_age_band: { $ref: '#/components/schemas/StatusBreakdown', description: Completed years on the UTC export date grouped by pack thresholds or unknown. }
         tadat_poa_1:
           type: object
           additionalProperties: false
@@ -8046,9 +8048,20 @@ components:
         revision: { type: integer, minimum: 1 }
     AccreditationProposal:
       type: object
-      required: [state, revision, reason, effective_date]
+      additionalProperties: false
+      required: [revision, reason, effective_date]
+      oneOf:
+        - required: [state]
+          not:
+            anyOf:
+              - required: [action]
+              - required: [new_end_date]
+        - required: [action, new_end_date]
+          not: { required: [state] }
       properties:
         state: { type: string, enum: [active, suspended, revoked] }
+        action: { type: string, enum: [renewal, extension] }
+        new_end_date: { type: string, format: date, description: Exclusive end of validity. }
         revision: { type: integer, minimum: 1 }
         reason: { type: string, minLength: 1 }
         effective_date: { type: string, format: date }
@@ -8065,6 +8078,8 @@ components:
         reference: { type: string }
         approved: { type: boolean }
         state: { type: string, enum: [active, suspended, revoked] }
+        action: { type: string, enum: [renewal, extension] }
+        new_end_date: { type: string, format: date, description: Exclusive end of validity. }
         revision: { type: integer, minimum: 1 }
         reason: { type: string }
         effective_date: { type: string, format: date }
@@ -9412,6 +9427,8 @@ components:
         by_segment: { small: { active: 8, dormant: 1, deregistered: 1 } }
         by_activity: { '4690': { active: 8, dormant: 1, deregistered: 1 } }
         by_tax_type: { income_tax: { active: 8, dormant: 1, deregistered: 1 } }
+        by_gender: { female: { active: 4 }, male: { active: 3, dormant: 1 }, unknown: { active: 1, deregistered: 1 } }
+        by_age_band: { '25-34': { active: 5 }, '65+': { active: 2, dormant: 1 }, unknown: { active: 1, deregistered: 1 } }
         by_residence: { resident: { active: 8, dormant: 1, deregistered: 1 } }
         tadat_poa_1:
           active_share: { count: 8, total: 10, percent: 80 }

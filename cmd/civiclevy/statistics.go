@@ -21,7 +21,8 @@ func exportRegister(ctx context.Context, getenv func(string) string, out io.Writ
 	if url == "" {
 		return errors.New("DATABASE_URL is required")
 	}
-	pack, err := countrypack.Default(clock.RealClock{})
+	c := clock.RealClock{}
+	pack, err := countrypack.Default(c)
 	if err != nil {
 		return err
 	}
@@ -32,9 +33,9 @@ func exportRegister(ctx context.Context, getenv func(string) string, out io.Writ
 	defer st.Close()
 	var report any
 	if command == "register-quality" {
-		report, err = quality.NewService(st, pack, audit.NewWriter(clock.RealClock{})).Export(ctx)
+		report, err = quality.NewService(st, pack, audit.NewWriter(c)).Export(ctx)
 	} else {
-		report, err = statistics.NewService(st, pack).Export(ctx)
+		report, err = statistics.NewService(st, pack, c).Export(ctx)
 	}
 	if err != nil {
 		return err

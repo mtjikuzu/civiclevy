@@ -810,7 +810,13 @@ Any authenticated principal can use `GET /api/v1/register/statistics`. With
 for the same JSON on standard output. Both read a single register-wide snapshot.
 
 Each taxpayer counts once in the totals and in each breakdown by latest size
-segment, primary ISIC activity and residence status. Each distinct active,
+segment, primary ISIC activity, residence status, gender and age band.
+`by_gender` uses the pack's gender codes. `by_age_band` groups completed years
+on the UTC export date using the pack's inclusive `ageBandStarts`. For example,
+`35-44` includes the 35th birthday and `65+` is the final reference band.
+Organisations count as `unknown` in both demographic breakdowns. Invalid,
+future or implausibly old birth dates also count as `unknown` for age.
+Each distinct active,
 suspended or closed tax type counts once per taxpayer, so type totals may
 overlap. Missing or unrecognised categories appear under `unknown`. Omitted
 statuses have count zero.

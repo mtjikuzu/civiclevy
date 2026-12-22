@@ -284,6 +284,7 @@
     { "code": "widowed" }
   ],
   "minimumAge": 16,
+  "ageBandStarts": [0, 18, 25, 35, 45, 55, 65],
   "maximumPlausibleAge": 120,
   "subtypes": [
     { "code": "resident_individual", "sizeBounds": { "maximum": "medium" }, "label": "Resident individual", "kind": "individual", "residenceStatus": "resident", "documentKinds": { "HOME": [ "card" ], "AWAY": [ "passport" ], "FAR": [ "passport" ] }, "requireArrival": true, "requiredFields": [ "/profile/given_names", "/profile/family_name", "/profile/birth_date", "/profile/nationality" ] },

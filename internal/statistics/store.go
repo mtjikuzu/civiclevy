@@ -9,7 +9,15 @@ WITH verified AS (
         CASE WHEN s.size = ANY($1) THEN s.size END AS segment,
         CASE WHEN v.profile->>'primary_sector' = ANY($2) THEN v.profile->>'primary_sector' END AS activity,
         CASE WHEN v.profile->>'residence_status' IN ('resident','non_resident')
-             THEN v.profile->>'residence_status' END AS residence
+             THEN v.profile->>'residence_status' END AS residence,
+        CASE WHEN p.kind = 'individual' AND v.profile->>'gender' = ANY($4)
+             THEN v.profile->>'gender' END AS gender,
+        CASE WHEN p.kind = 'individual'
+                  AND v.profile->>'birth_date' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+                  AND v.profile->>'birth_date' <= $5::text
+                  AND pg_input_is_valid(v.profile->>'birth_date', 'date')
+             THEN extract(year FROM age($5::text::date::timestamp, (v.profile->>'birth_date')::date::timestamp))::int
+        END AS years
  FROM taxpayer t
  LEFT JOIN party p ON p.reference = t.party
  LEFT JOIN party_profile_version v ON v.party = p.reference AND v.revision = p.revision
@@ -23,7 +31,9 @@ WITH verified AS (
 )
 SELECT dimension, coalesce(label,'unknown'), status, count(*)
 FROM verified CROSS JOIN LATERAL (VALUES
- ('status',NULL), ('segment',segment), ('activity',activity), ('residence',residence)
+ ('status',NULL), ('segment',segment), ('activity',activity), ('residence',residence),
+ ('gender',gender), ('age_band',CASE WHEN years BETWEEN 0 AND $6
+     THEN ($8::text[])[width_bucket(years, $7::int[])] END)
 ) AS bands(dimension,label)
 GROUP BY dimension,label,status
 UNION ALL

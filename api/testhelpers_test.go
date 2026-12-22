@@ -87,7 +87,7 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		server.WithRoute("/api/v1/pack", countrypack.NewHandler(pack)),
 		server.WithRoute("/api/v1/audit/", audit.NewTimelineHandler(timelineSvc)),
 		server.WithRoute("/api/v1/parties/", party.NewHandler(partySvc)),
-		server.WithRoute(statistics.Path, statistics.NewHandler(statistics.NewService(st, pack))),
+		server.WithRoute(statistics.Path, statistics.NewHandler(statistics.NewService(st, pack, c))),
 		server.WithRoute(quality.Path, quality.NewHandler(quality.NewService(st, pack, writer))),
 		server.WithRoute("/api/v1/migrations/", migration.NewHandler(migrationSvc)),
 		server.WithRoute("/api/v1/registrations/", regHandler),

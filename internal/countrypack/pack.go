@@ -48,6 +48,7 @@ type Pack struct {
 	DigitalVATDomesticRequirements []string                 `json:"digitalVatDomesticRequirements"`
 	MaritalStatuses                []MaritalStatus          `json:"maritalStatuses"`
 	MinimumAge                     int                      `json:"minimumAge"`
+	AgeBandStarts                  []int                    `json:"ageBandStarts"`
 	MaximumPlausibleAge            int                      `json:"maximumPlausibleAge"`
 	RequireSubtype                 map[string]bool          `json:"requireSubtype,omitempty"`
 	Subtypes                       []Subtype                `json:"subtypes,omitempty"`
