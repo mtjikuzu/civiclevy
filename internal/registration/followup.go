@@ -45,6 +45,7 @@ func (s *Service) queueApprovedFollowUps(ctx context.Context, tx pgx.Tx, in amen
 			Taxpayer:         taxpayer.Reference,
 			PreviousYearEnd:  decision.PreviousYearEnd,
 			NewYearEnd:       decision.NewYearEnd,
+			YearEndPeriod:    app.YearEndPeriod,
 			TaxpayerRevision: target.Revision + 1,
 			Actor:            string(actor),
 			Office:           officeOr(app.Office, fallbackOffice),

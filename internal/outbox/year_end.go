@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
@@ -28,6 +29,7 @@ type YearEndChangeNotice struct {
 	Taxpayer         string
 	PreviousYearEnd  string
 	NewYearEnd       string
+	YearEndPeriod    *domain.YearEndPeriod
 	TaxpayerRevision int
 	Actor            string
 	Office           string
@@ -43,6 +45,7 @@ type YearEndChange struct {
 	Taxpayer         string
 	PreviousYearEnd  string
 	NewYearEnd       string
+	YearEndPeriod    *domain.YearEndPeriod
 	TaxpayerRevision int
 	Time             time.Time
 }
@@ -116,6 +119,7 @@ func AppendYearEndChange(ctx context.Context, db store.DBTX, n YearEndChangeNoti
 			TaxpayerReference:    n.Taxpayer,
 			PreviousYearEnd:      n.PreviousYearEnd,
 			NewYearEnd:           n.NewYearEnd,
+			YearEndPeriod:        n.YearEndPeriod,
 			TaxpayerRevision:     n.TaxpayerRevision,
 			Destination:          DestinationFiling,
 		},
@@ -151,6 +155,7 @@ func ReadYearEndChange(event Event) (YearEndChange, error) {
 		Taxpayer:         data.TaxpayerReference,
 		PreviousYearEnd:  data.PreviousYearEnd,
 		NewYearEnd:       data.NewYearEnd,
+		YearEndPeriod:    data.YearEndPeriod,
 		TaxpayerRevision: data.TaxpayerRevision,
 		Time:             event.Time.UTC(),
 	}, nil

@@ -210,6 +210,12 @@ func TestE2gProfileFollowUpValidation(t *testing.T) {
 		{name: "duplicate certificate path", set: func(m map[string]any) {
 			set(obj(m, "profileFollowUp"), "certificateFields", []any{"/profile/addresses", "/profile/addresses"})
 		}, want: "profileFollowUp.certificateFields"},
+		{name: "invalid standard year", set: func(m map[string]any) {
+			set(obj(m, "profileFollowUp"), "standardYearMonths", 0)
+		}, want: "profileFollowUp.standardYearMonths"},
+		{name: "invalid transition limit", set: func(m map[string]any) {
+			set(obj(m, "profileFollowUp"), "maxTransitionalMonths", 0)
+		}, want: "profileFollowUp.maxTransitionalMonths"},
 		{name: "invalid year end path", set: func(m map[string]any) {
 			set(obj(m, "profileFollowUp"), "financialYearEndField", "/profile/ ")
 		}, want: "profileFollowUp.financialYearEndField"},
