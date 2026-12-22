@@ -62,6 +62,7 @@ func (p *Pack) validate(now time.Time) error {
 		p.checkAccreditations,
 		p.checkFormats,
 		p.checkCustomsTraderCodes,
+		p.checkSecondaryIdentifiers,
 		p.checkPhysicalArchive,
 		p.checkTIN,
 		p.checkNameComparison,
@@ -543,6 +544,9 @@ func (p *Pack) checkTIN() error {
 }
 
 func validateTINConfig(cfg TIN) error {
+	if err := checkDisplayPattern(cfg); err != nil {
+		return err
+	}
 	if cfg.SerialDigits <= 0 {
 		return invalid("tin.serialDigits", reasonImpossibleRange)
 	}

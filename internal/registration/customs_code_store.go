@@ -19,9 +19,9 @@ func loadActiveCustomsTraderCodeByTaxpayer(ctx context.Context, db store.DBTX, t
 	))
 }
 
-func loadActiveCustomsTraderCodeByCode(ctx context.Context, db store.DBTX, code string) (CustomsCodeLink, bool, error) {
+func loadReservedCustomsTraderCodeByCode(ctx context.Context, db store.DBTX, code string) (CustomsCodeLink, bool, error) {
 	return scanActiveCustomsTraderCode(db.QueryRow(ctx,
-		customsTraderCodeSelect+` WHERE customs_code = $1 AND state = 'active'`, code,
+		customsTraderCodeSelect+` WHERE customs_code = $1`, code,
 	))
 }
 

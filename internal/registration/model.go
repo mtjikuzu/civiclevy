@@ -355,6 +355,7 @@ type TaxpayerSummary struct {
 
 // ProfileView is the scoped lookup result by TIN and the owner's own profile.
 type ProfileView struct {
+	DisplayTIN          string               `json:"display_tin,omitempty"`
 	LegalReferrals      []LegalReferral      `json:"legal_referrals,omitempty"`
 	Party               string               `json:"party"`
 	Application         string               `json:"application"`

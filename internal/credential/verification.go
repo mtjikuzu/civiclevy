@@ -84,5 +84,6 @@ func (s *Signer) RegistrationPDF(ctx context.Context, tx store.DBTX, taxpayer st
 	if err != nil {
 		return "", nil, err
 	}
+	doc.CredentialSubject.TIN = s.tinRule.Display(doc.CredentialSubject.TIN)
 	return serial, registrationPDF(doc, serial, link, symbol), nil
 }

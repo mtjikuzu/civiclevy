@@ -351,6 +351,11 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/taxpayers/{tin}/successions", h.handleSuccession, httproute.POST(partyMakerAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/successions/{reference}/approve", h.handleSuccessionApproval, httproute.POST(partyCheckerAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/customs-codes", h.handleCustomsCodeLink, httproute.POST(partyOwnerOrMakerAccess))
+	const secondaryPathPrefix = "/api/v1/taxpayers/{tin}/secondary-identifiers"
+	mux.Handle(secondaryPathPrefix, h.handleSecondary, httproute.GET(partyStaffAccess), httproute.POST(partyMakerAccess))
+	mux.Handle(secondaryPathPrefix+"/{request}/approve", h.secondaryDecision(secondaryApproved), httproute.POST(partyCheckerAccess))
+	mux.Handle(secondaryPathPrefix+"/{request}/reject", h.secondaryDecision(secondaryRejected), httproute.POST(partyCheckerAccess))
+	mux.Handle("/api/v1/taxpayers/secondary-lookup", h.handleSecondaryLookup, httproute.POST(partyStaffAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/representative-agents", h.handleRepresentativeRegistration, httproute.POST(partyOwnerOrMakerAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/representative-agents/{agent}/status-requests", h.handleRoleChangePropose, httproute.POST(partyMakerAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/representative-agents/{agent}/status-requests/{request}/approve", h.handleRoleChangeApprove, httproute.POST(partyCheckerAccess))
