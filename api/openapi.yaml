@@ -6795,7 +6795,10 @@ paths:
       operationId: get_api_v1_profile_certificate
       tags: [Profile]
       summary: Download the current registration certificate
-      description: Returns a tagged PDF attachment and records each reprint for the authenticated owner. Returns 404 if no signed registration credential is current.
+      description: |
+        Returns a tagged PDF by default. With Accept: application/json, returns a private
+        offline verification bundle for the same credential. Each owner download
+        records a reprint or bundle export. Returns 404 without a current credential.
       x-access-policy:
         ownership: owner
         office: none
@@ -6809,6 +6812,22 @@ paths:
             application/pdf:
               schema: { type: string, format: binary }
               example: '%PDF-1.7'
+            application/json:
+              schema:
+                type: object
+                required: [credentials, status_list]
+                properties:
+                  credentials:
+                    type: object
+                    description: Signed private credentials indexed by exact QR link.
+                    additionalProperties: { type: string }
+                  status_list:
+                    type: string
+                    description: Signed Bitstring Status List snapshot.
+              example:
+                credentials:
+                  https://registry.example/v/CLREG-0123456789ABCDEF: header.payload.signature
+                status_list: header.list.signature
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }

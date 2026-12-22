@@ -126,6 +126,26 @@ Set `CIVICLEVY_GLEIF_DIR` to a trusted directory of local JSON records, one per 
 
 Include `"refresh_gleif": true` alongside `profile` when creating or revising an organisation draft with a valid LEI. The service stores the legal name and available parent identifiers against that revision. Missing or invalid records leave the draft save unaffected. Directory data never changes reviewed relationships or CRS exports.
 
+### Verify a registration QR offline
+
+Before going offline, the owner can download the PDF from `GET /api/v1/profile/certificate`
+and request the same endpoint with `Accept: application/json` to save `bundle.json`.
+Protect this file like the certificate. It contains the signed taxpayer details and a signed revocation list.
+Build the verifier in advance and provision the issuer identifier, hex Ed25519 public key
+and HTTPS status list URL from a trusted copy of the issuer's public configuration.
+Keep these pins separate from the bundle.
+
+```sh
+go build -o civiclevy-verify ./cmd/civiclevy-verify
+./civiclevy-verify -issuer "$ISSUER" -key "$PUBLIC_KEY" -status-url "$STATUS_URL" "$SCANNED_LINK" < bundle.json
+```
+
+Use the exact URL decoded from the PDF as `SCANNED_LINK`. The command checks the signature
+and reports `last_known.revoked` at `last_known.as_of`. Add `-live` before the link on
+reconnection to fetch the shared list and report `live.revoked` separately.
+A failed check exits nonzero. A successful check can still report revocation.
+For current validity including expiry, use the online verification link.
+
 ## Development
 
 ```sh
