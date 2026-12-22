@@ -545,16 +545,25 @@ func (s *Service) WithdrawTypeRegistration(ctx context.Context, actor auth.Princ
 		if err := s.authorizeTypeRequest(actor, data.partyInfo); err != nil {
 			return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
 		}
-		reason, err := validateTypeActionReason(data, req)
-		if err != nil {
-			return TypeRegistration{}, err
-		}
-		if data.reg.State != TypeRegistrationStatePending {
-			return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
-		}
-		channel := typeRequestChannel(actor, data.partyInfo)
-		return s.applyTypeTransitionTx(ctx, tx, typeTransitionInput{actor: actor, requestID: requestID, data: data, toState: TypeRegistrationStateCancelled, decision: DecisionWithdrawn, reason: reason, office: data.partyInfo.Office, channel: channel, now: now})
+		return s.withdrawAuthorizedType(ctx, tx, typeTransitionInput{actor: actor, requestID: requestID, data: data, channel: typeRequestChannel(actor, data.partyInfo), now: now}, req)
 	})
+}
+
+func (s *Service) withdrawAuthorizedType(ctx context.Context, tx pgx.Tx, in typeTransitionInput, req ReasonRequest) (TypeRegistration, error) {
+	data := in.data
+	reason, err := validateTypeActionReason(data, req)
+	if err != nil {
+		return TypeRegistration{}, err
+	}
+	if data.reg.State != TypeRegistrationStatePending {
+		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
+	}
+
+	in.toState = TypeRegistrationStateCancelled
+	in.decision = DecisionWithdrawn
+	in.reason = reason
+	in.office = data.partyInfo.Office
+	return s.applyTypeTransitionTx(ctx, tx, in)
 }
 
 func validateTypeActionReason(data typeActionContext, req ReasonRequest) (string, error) {

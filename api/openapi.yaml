@@ -2078,6 +2078,186 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/mandates/{mandate}/tax-types/{type}:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+      - $ref: '#/components/parameters/MandatePath'
+      - $ref: '#/components/parameters/DelegatedTypePath'
+    get:
+      operationId: readDelegatedType
+      tags: [Taxpayer]
+      summary: View client registrations for one tax type
+      description: Requires read_profile. Only registrations for the named enabled tax type are returned.
+      x-access-policy:
+        roles: [applicant]
+        ownership: representative_owner
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: The verified representative's owner with an active mandate covering the client, action and tax type.
+      responses:
+        '200':
+          description: Authorized result under the current mandate
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/TypeRegistration' } }
+              example: []
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/mandates/{mandate}/tax-types/{type}/history:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+      - $ref: '#/components/parameters/MandatePath'
+      - $ref: '#/components/parameters/DelegatedTypePath'
+    get:
+      operationId: readDelegatedHistory
+      tags: [Taxpayer]
+      summary: Read client history for one tax type
+      description: Requires read_history. Only history for registrations of the named enabled tax type is returned.
+      x-access-policy:
+        roles: [applicant]
+        ownership: representative_owner
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: The verified representative's owner with an active mandate covering the client, action and tax type.
+      responses:
+        '200':
+          description: Authorized result under the current mandate
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/HistoryEntry' } }
+              example: []
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/mandates/{mandate}/tax-types:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+      - $ref: '#/components/parameters/MandatePath'
+    post:
+      operationId: requestDelegatedTypes
+      tags: [Taxpayer]
+      summary: Request tax types for a client
+      description: Requires request_tax_type for every selection. Compulsory requests are forbidden.
+      x-access-policy:
+        roles: [applicant]
+        ownership: representative_owner
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: The verified representative's owner with an active mandate covering the client, action and tax type.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RequestTaxTypesRequest' }
+            examples:
+              example: { $ref: '#/components/examples/RequestTaxTypesRequestExample' }
+      responses:
+        '200':
+          description: Authorized result under the current mandate
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DelegatedReceipt' }
+              examples:
+                example: { $ref: '#/components/examples/DelegatedReceiptExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/mandates/{mandate}/tax-types/{reference}/withdraw:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+      - $ref: '#/components/parameters/MandatePath'
+      - $ref: '#/components/parameters/ReferencePath'
+    post:
+      operationId: withdrawDelegatedType
+      tags: [Taxpayer]
+      summary: Withdraw a pending request made by this representative
+      description: Requires withdraw_pending_request for the registered type. The current actor must be the original requester.
+      x-access-policy:
+        roles: [applicant]
+        ownership: representative_owner
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: The verified representative's owner with an active mandate covering the client, action and tax type.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TypeReasonRequest' }
+            examples:
+              example: { $ref: '#/components/examples/TypeReasonRequestExample' }
+      responses:
+        '200':
+          description: Authorized result under the current mandate
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DelegatedReceipt' }
+              examples:
+                example: { $ref: '#/components/examples/DelegatedReceiptExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/mandates/{mandate}/profile-amendments:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+      - $ref: '#/components/parameters/MandatePath'
+    post:
+      operationId: proposeDelegatedAmendment
+      tags: [Taxpayer]
+      summary: Propose a client profile amendment
+      description: Requires propose_profile_amendment. Send the full profile without bank_reference. The existing bank reference is preserved.
+      x-access-policy:
+        roles: [applicant]
+        ownership: representative_owner
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: The verified representative's owner with an active mandate covering the client, action and tax type.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DelegatedAmendment' }
+      responses:
+        '200':
+          description: Authorized result under the current mandate
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DelegatedReceipt' }
+              examples:
+                example: { $ref: '#/components/examples/DelegatedReceiptExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/taxpayers/{tin}/mandates/{mandate}/accept:
     parameters:
       - $ref: '#/components/parameters/TinPath'
@@ -5287,6 +5467,13 @@ components:
       description: "Role change request reference returned by the proposal (synthetic example: rolerequest-example1234)."
       schema: { type: string }
       example: rolerequest-example1234
+    DelegatedTypePath:
+      name: type
+      in: path
+      required: true
+      description: Tax type enabled by the current country pack.
+      schema: { type: string }
+      example: vat
     MandatePath:
       name: mandate
       in: path
@@ -5931,6 +6118,26 @@ components:
         pointer: { type: string }
         reason: { type: string }
         detail: { type: string }
+    DelegatedAmendment:
+      type: object
+      additionalProperties: false
+      required: [prior_party_revision, profile]
+      properties:
+        prior_party_revision: { type: integer, minimum: 1 }
+        profile: { $ref: '#/components/schemas/ProfileInput' }
+    DelegatedReceipt:
+      type: object
+      required: [delegation, references]
+      properties:
+        references: { type: array, items: { type: string } }
+        delegation:
+          type: object
+          required: [mandate, tin, action]
+          properties:
+            mandate: { type: string }
+            tin: { type: string }
+            action: { type: string }
+            tax_types: { type: array, items: { type: string } }
     HistoryEntry:
       type: object
       required: [action, actor, office, recorded_at, outcome, changed_fields, channel, correlation_reference]
@@ -8578,6 +8785,10 @@ components:
         revision: 1
         created_at: '2026-12-15T12:00:00Z'
         updated_at: '2026-12-15T12:00:00Z'
+    DelegatedReceiptExample:
+      value:
+        delegation: { mandate: mandate-example1234, tin: '000000012', action: request_tax_type, tax_types: [vat] }
+        references: [typereg-example1234]
     TypeRegistrationListExample:
       value:
         - reference: typereg-example1234
