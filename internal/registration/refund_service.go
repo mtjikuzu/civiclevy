@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/credential"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
@@ -16,6 +17,7 @@ import (
 const refundPurpose = "refund_certificate"
 
 type refundProposal struct {
+	Period      string   `json:"period"`
 	Revision    *int     `json:"revision"`
 	From        string   `json:"valid_from"`
 	Until       string   `json:"valid_until"`
@@ -113,6 +115,26 @@ func (s *Service) prepareRefund(ctx context.Context, tx pgx.Tx, c refundCommand,
 	return r, nil
 }
 
+func (s *Service) refundCeiling(a accreditationSnapshot, r *refundCertificate, today string) (string, error) {
+	policy, ok := s.pack.FindAccreditation(a.Subtype)
+	if !ok || len(policy.RefundCeilings) == 0 || a.State != accreditationStateActive || today < a.ValidStart || today >= a.ValidEnd {
+		return "", ErrStateConflict
+	}
+	if r.Period == "" {
+		r.Period = countrypack.RefundQuarterly
+	}
+	ceiling, ok := policy.RefundCeilings[r.Period]
+	if !ok {
+		issues := issueList{}
+		issues.add("/period", reasonInvalidValue, "Choose a quarterly or annual ceiling.")
+		return "", validationError(issues)
+	}
+	if err := r.validate(a, today); err != nil {
+		return "", err
+	}
+	return ceiling, nil
+}
+
 func (s *Service) changeRefundTx(ctx context.Context, tx pgx.Tx, c refundCommand) (refundCertificate, error) {
 	a, err := lockAccreditation(ctx, tx, c.ref)
 	if err != nil {
@@ -124,11 +146,8 @@ func (s *Service) changeRefundTx(ctx context.Context, tx pgx.Tx, c refundCommand
 	}
 	now := s.clock.Now().UTC()
 	today := now.Format(time.DateOnly)
-	policy, ok := s.pack.FindAccreditation(a.Subtype)
-	if !ok || policy.RefundCeiling == "" || a.State != accreditationStateActive || today < a.ValidStart || today >= a.ValidEnd {
-		return r, ErrStateConflict
-	}
-	if err = r.validate(a, today); err != nil {
+	ceiling, err := s.refundCeiling(a, &r, today)
+	if err != nil {
 		return r, err
 	}
 	// The accreditation lock serializes approvals. A pending renewal must
@@ -145,7 +164,7 @@ func (s *Service) changeRefundTx(ctx context.Context, tx pgx.Tx, c refundCommand
 		err = insertRefund(ctx, tx, a.Reference, r, now)
 	} else {
 		action = "refund_certificate_approved"
-		err = s.issueRefundTx(ctx, tx, a, &r, c.actor.ID, policy.RefundCeiling, now)
+		err = s.issueRefundTx(ctx, tx, a, &r, c.actor.ID, ceiling, now)
 	}
 	if err != nil {
 		return r, err
@@ -156,7 +175,7 @@ func (s *Service) changeRefundTx(ctx context.Context, tx pgx.Tx, c refundCommand
 		metadata: map[string]any{
 			"accreditation": a.Reference, "request": r.Reference, "serial": r.Serial,
 			"previous_serial": r.Previous, "maker": r.maker, fieldPackVersion: s.pack.Edition,
-			"ceiling": policy.RefundCeiling,
+			"period": r.Period, "ceiling": ceiling,
 		},
 	})
 }
@@ -185,7 +204,7 @@ func (s *Service) issueRefundTx(ctx context.Context, tx pgx.Tx, a accreditationS
 	record, err := signAndStore(ctx, tx, signer, credential.IssueInput{
 		Kind: credential.KindRefund, IssuanceKey: r.Reference, Taxpayer: t.Reference, TIN: t.TIN,
 		TaxType: "vat", RegistrationReference: a.Reference, EffectiveDate: r.From, ValidUntil: &end,
-		IssuedAt: now, Refund: &credential.RefundTerms{Signatories: r.Signatories, Ceiling: ceiling},
+		IssuedAt: now, Refund: &credential.RefundTerms{Period: r.Period, Signatories: r.Signatories, Ceiling: ceiling},
 	}, now)
 	if err != nil {
 		return err

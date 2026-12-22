@@ -304,10 +304,10 @@
     { "code": "corporate_group", "label": "Corporate Group", "iso20275": "9999", "issuers": [ "HOME", "AWAY" ] }
   ],
   "accreditations": [
-    { "subtype": "diplomat", "refundCeiling": "10000.00", "exemptionScopes": [ "income_tax", "customs_duty", "vat_refund" ], "exemptTaxTypes": [ "income_tax" ] },
+    { "subtype": "diplomat", "refundCeilings": { "quarterly": "10000.00", "annual": "40000.00" }, "exemptionScopes": [ "income_tax", "customs_duty", "vat_refund" ], "exemptTaxTypes": [ "income_tax" ] },
     { "subtype": "embassy", "exemptionScopes": [ "income_tax", "customs_duty", "vat_refund" ], "exemptTaxTypes": [ "income_tax" ] },
-    { "subtype": "mission", "refundCeiling": "50000.00", "exemptionScopes": [ "income_tax", "customs_duty", "vat_refund" ], "exemptTaxTypes": [ "income_tax" ] },
-    { "subtype": "international_organisation", "refundCeiling": "50000.00", "exemptionScopes": [ "income_tax", "customs_duty", "vat_refund" ], "exemptTaxTypes": [ "income_tax" ] },
+    { "subtype": "mission", "refundCeilings": { "quarterly": "50000.00", "annual": "200000.00" }, "exemptionScopes": [ "income_tax", "customs_duty", "vat_refund" ], "exemptTaxTypes": [ "income_tax" ] },
+    { "subtype": "international_organisation", "refundCeilings": { "quarterly": "50000.00", "annual": "200000.00" }, "exemptionScopes": [ "income_tax", "customs_duty", "vat_refund" ], "exemptTaxTypes": [ "income_tax" ] },
     { "subtype": "statutory_charity", "exemptionScopes": [ "income_tax" ], "exemptTaxTypes": [ "income_tax" ] },
     { "subtype": "non_profit", "exemptionScopes": [ "income_tax" ], "exemptTaxTypes": [ "income_tax" ] },
     { "subtype": "exempt_body", "exemptionScopes": [ "income_tax" ], "exemptTaxTypes": [ "income_tax" ] }

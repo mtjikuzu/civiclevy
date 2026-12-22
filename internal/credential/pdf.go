@@ -70,7 +70,17 @@ func certificateLines(doc Document, serial, link, title string) []certificateLin
 		{"P", "Taxpayer identification number: " + subject.TIN, 14, first},
 		{"P", "Serial: " + serial, 14, first - step},
 		{"P", "Effective date: " + subject.EffectiveDate, 14, first - 2*step},
-		{"P", "Issued: " + doc.ValidFrom, 14, first - 3*step},
+	}
+	if terms := subject.Refund; terms != nil {
+		until, _, _ := strings.Cut(doc.ValidUntil, "T")
+		lines = append(lines, certificateLine{"P", "Valid until: " + until, 14, first - 3*step})
+		// Credentials predating period selection signed only the amount.
+		if terms.Period != "" {
+			lines = append(lines, certificateLine{"P", "Ceiling period: " + terms.Period, 14, first - 4*step})
+		}
+		lines = append(lines, certificateLine{"P", "Refund ceiling: " + terms.Ceiling, 14, first - 4*step - 24})
+	} else {
+		lines = append(lines, certificateLine{"P", "Issued: " + doc.ValidFrom, 14, first - 3*step})
 	}
 	if subject.Status == subjectDeregistered {
 		scope := "Taxpayer"
