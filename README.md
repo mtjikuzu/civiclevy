@@ -61,6 +61,10 @@ curl localhost:8080/readyz
 
 `CIVICLEVY_SYNTHETIC_PRINCIPALS=enabled` turns on fictional demo identities selected by the `X-Synthetic-Principal` header, for local evaluation only. Without it every business route answers `401`. The tokens and example requests are in [`api/guide.md`](api/guide.md).
 
+### Check a TIN or VAT number
+
+Open [the public lookup](http://localhost:8080/lookup) with JavaScript enabled. No login is required. The form shares the public API’s rate limit. Individual TINs return only validity and status. Business and VAT results can include dates and a signed consultation reference.
+
 ### Register through the browser
 
 Open [the registration form](http://localhost:8080/register) with JavaScript enabled. In the local demo, enter `applicant-1` or `applicant-2`. Start an individual or organisation application, or enter a saved draft reference for the same applicant. Save to check the draft, then submit and download the signed JSON receipt. Attach evidence to the final revision because changing answers creates a new revision.
