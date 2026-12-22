@@ -9,7 +9,7 @@ import (
 )
 
 // QueueFinalPeriodInstruction records the truncate/final-return instruction
-// inside tx and remembers it for local inspection. The deterministic reference
+// inside tx. The deterministic reference
 // and the case/instruction unique key make replays idempotent.
 func (a *LocalSuspensionFilingAdapter) QueueFinalPeriodInstruction(ctx context.Context, tx pgx.Tx,
 	instruction FilingFinalPeriodInstruction) error {
@@ -43,19 +43,10 @@ func (a *LocalSuspensionFilingAdapter) QueueFinalPeriodInstruction(ctx context.C
 	); err != nil {
 		return fmt.Errorf("record filing final-period instruction: %w", err)
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	for _, existing := range a.finalPeriods {
-		if existing.Reference == instruction.Reference {
-			return nil
-		}
-	}
-	a.finalPeriods = append(a.finalPeriods, instruction)
 	return nil
 }
 
-// QueueRestoreInstruction records the restoration instruction inside tx and
-// remembers it for local inspection, deduplicating replays by reference.
+// QueueRestoreInstruction records the restoration instruction inside tx.
 func (a *LocalSuspensionFilingAdapter) QueueRestoreInstruction(ctx context.Context, tx pgx.Tx,
 	instruction FilingRestoreInstruction) error {
 	if tx == nil {
@@ -87,14 +78,6 @@ func (a *LocalSuspensionFilingAdapter) QueueRestoreInstruction(ctx context.Conte
 	); err != nil {
 		return fmt.Errorf("record filing restore instruction: %w", err)
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	for _, existing := range a.restores {
-		if existing.Reference == instruction.Reference {
-			return nil
-		}
-	}
-	a.restores = append(a.restores, instruction)
 	return nil
 }
 

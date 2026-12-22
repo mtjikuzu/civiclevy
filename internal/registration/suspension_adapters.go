@@ -281,6 +281,7 @@ type LocalSuspensionFilingAdapter struct {
 	mu           sync.RWMutex
 	returns      map[string][]UnpostedReturn
 	pauses       []FilingPauseInstruction
+	received     map[string]int // instruction reference to local delivery order
 	finalPeriods []FilingFinalPeriodInstruction
 	restores     []FilingRestoreInstruction
 }

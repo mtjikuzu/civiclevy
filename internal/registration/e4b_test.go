@@ -108,6 +108,7 @@ func TestE4bCase1CommitRequestsFinalPeriodAndLocksTarget(t *testing.T) {
 		t.Fatalf("approved deregistration view = %+v", approvedView)
 	}
 
+	dispatchClosure(t, fx.s)
 	instructions := fx.filing.FinalPeriodInstructions()
 	if len(instructions) != 1 {
 		t.Fatalf("final-period instructions = %+v, want 1", instructions)
@@ -154,6 +155,7 @@ func TestE4bCase1CommitRequestsFinalPeriodAndLocksTarget(t *testing.T) {
 	if replayed.Status != TaxpayerStatusDeregistered {
 		t.Fatalf("replayed approval view = %+v", replayed)
 	}
+	dispatchClosure(t, fx.s)
 	if got := len(fx.filing.FinalPeriodInstructions()); got != 1 {
 		t.Fatalf("final-period instructions after replay = %d, want 1", got)
 	}
@@ -180,6 +182,7 @@ func TestE4bCase2WithdrawalRestoresTargetIdempotently(t *testing.T) {
 		view.Status != TaxpayerStatusActive {
 		t.Fatalf("withdrawn view = %+v", view)
 	}
+	dispatchClosure(t, fx.s)
 	restores := fx.filing.RestoreInstructions()
 	if len(restores) != 1 {
 		t.Fatalf("restore instructions = %+v, want 1", restores)
@@ -207,6 +210,7 @@ func TestE4bCase2WithdrawalRestoresTargetIdempotently(t *testing.T) {
 	if replayed.Request == nil || replayed.Request.DecisionState != TypeStatusRequestCancelled {
 		t.Fatalf("replayed withdrawn view = %+v", replayed)
 	}
+	dispatchClosure(t, fx.s)
 	if got := len(fx.filing.RestoreInstructions()); got != 1 {
 		t.Fatalf("restore instructions after replay = %d, want 1", got)
 	}
@@ -233,6 +237,7 @@ func TestE4bRejectionRestoresTargetAndReleasesLock(t *testing.T) {
 	if rejected.Request == nil || rejected.Request.DecisionState != TypeStatusRequestRejected {
 		t.Fatalf("rejected view = %+v", rejected)
 	}
+	dispatchClosure(t, fx.s)
 	if got := len(fx.filing.RestoreInstructions()); got != 1 {
 		t.Fatalf("restore instructions after rejection = %d, want 1", got)
 	}
@@ -246,6 +251,7 @@ func TestE4bRejectionRestoresTargetAndReleasesLock(t *testing.T) {
 	if replay.Request == nil || replay.Request.DecisionState != TypeStatusRequestRejected {
 		t.Fatalf("replayed rejected view = %+v", replay)
 	}
+	dispatchClosure(t, fx.s)
 	if got := len(fx.filing.RestoreInstructions()); got != 1 {
 		t.Fatalf("restore instructions after rejection replay = %d, want 1", got)
 	}
@@ -263,7 +269,7 @@ func TestE4bFinalPeriodDueDateAndEdges(t *testing.T) {
 		Reference: "typereg-e4b", Type: "vat", State: TypeRegistrationStateActive,
 		Frequency: "monthly", FirstPeriodStart: "2026-06-01",
 	}
-	target, err := buildFilingPeriodTarget(base, "2026-06-30", "monthly", 10)
+	target, err := buildFilingPeriodTarget(base, "2026-06-30", "12-31", 10)
 	if err != nil {
 		t.Fatalf("month-end final period: %v", err)
 	}
@@ -273,7 +279,7 @@ func TestE4bFinalPeriodDueDateAndEdges(t *testing.T) {
 	}
 	midMonth := base
 	midMonth.FirstPeriodStart = "2026-06-10"
-	target, err = buildFilingPeriodTarget(midMonth, "2026-06-18", "monthly", 14)
+	target, err = buildFilingPeriodTarget(midMonth, "2026-06-18", "12-31", 14)
 	if err != nil {
 		t.Fatalf("mid-month final period: %v", err)
 	}
@@ -281,18 +287,20 @@ func TestE4bFinalPeriodDueDateAndEdges(t *testing.T) {
 		target.DueDate != "2026-07-02" {
 		t.Fatalf("mid-month target = %+v", target)
 	}
-	if _, err := buildFilingPeriodTarget(base, "2026-06-18", "quarterly", 10); err == nil {
+	invalid := base
+	invalid.Frequency = "unknown"
+	if _, err := buildFilingPeriodTarget(invalid, "2026-06-18", "12-31", 10); err == nil {
 		t.Fatal("unsupported frequency = nil error, want error")
 	}
-	if _, err := buildFilingPeriodTarget(base, "bad-day", "monthly", 10); err == nil {
+	if _, err := buildFilingPeriodTarget(base, "bad-day", "12-31", 10); err == nil {
 		t.Fatal("invalid effective date = nil error, want error")
 	}
-	if _, err := buildFilingPeriodTarget(base, "2026-06-18", "monthly", 0); err == nil {
+	if _, err := buildFilingPeriodTarget(base, "2026-06-18", "12-31", 0); err == nil {
 		t.Fatal("invalid due interval = nil error, want error")
 	}
 	badFirst := base
 	badFirst.FirstPeriodStart = "bad-day"
-	if _, err := buildFilingPeriodTarget(badFirst, "2026-06-18", "monthly", 10); err == nil {
+	if _, err := buildFilingPeriodTarget(badFirst, "2026-06-18", "12-31", 10); err == nil {
 		t.Fatal("invalid first period start = nil error, want error")
 	}
 

@@ -189,6 +189,7 @@ func e4fAssertVATTruncation(t *testing.T, fx *tirionE4fFixture, statusReq TypeSt
 	if statusReq.VerificationState != VerificationOutcomeConfirmed {
 		t.Fatalf("verified VAT closure case = %+v", statusReq)
 	}
+	dispatchClosure(t, fx.s)
 	truncations := fx.filing.FinalPeriodInstructions()
 	if len(truncations) != 1 {
 		t.Fatalf("truncation instructions = %+v, want 1", truncations)
@@ -238,6 +239,7 @@ func e4fAssertScopedClearanceCleared(t *testing.T, fx *tirionE4fFixture, caseRef
 func e4fAssertVATRestore(t *testing.T, fx *tirionE4fFixture, statusReq TypeStatusRequest,
 	vat, sibling TypeRegistration) {
 	t.Helper()
+	dispatchClosure(t, fx.s)
 	restores := fx.filing.RestoreInstructions()
 	if len(restores) != 1 {
 		t.Fatalf("restore instructions = %+v, want 1", restores)
@@ -267,6 +269,7 @@ func e4fAssertVATRestore(t *testing.T, fx *tirionE4fFixture, statusReq TypeStatu
 func e4fAssertWithdrawalReplayEffects(t *testing.T, fx *tirionE4fFixture, statusReq TypeStatusRequest,
 	vat, sibling TypeRegistration) {
 	t.Helper()
+	dispatchClosure(t, fx.s)
 	if got := len(fx.filing.RestoreInstructions()); got != 1 {
 		t.Fatalf("restore instructions after replay = %d, want 1", got)
 	}
@@ -525,6 +528,7 @@ func TestE4fRejectionRestoresOnlyScopeAndNeverApprovesClosure(t *testing.T) {
 	if rejected.State != TypeRegistrationStateActive {
 		t.Fatalf("rejected closure registration = %+v, want active", rejected)
 	}
+	dispatchClosure(t, fx.s)
 	if got := len(fx.filing.RestoreInstructions()); got != 1 {
 		t.Fatalf("restore instructions after rejection = %d, want 1", got)
 	}
@@ -539,6 +543,7 @@ func TestE4fRejectionRestoresOnlyScopeAndNeverApprovesClosure(t *testing.T) {
 		typeStatusDecisionPath(fx.app.Taxpayer.TIN, vat.Reference, statusReq.Reference, "reject"),
 		actionBody(t, 1, "grounds insufficient"), "")
 	assertStatus(t, replay, http.StatusOK)
+	dispatchClosure(t, fx.s)
 	if got := len(fx.filing.RestoreInstructions()); got != 1 {
 		t.Fatalf("restore instructions after rejection replay = %d, want 1", got)
 	}
@@ -591,6 +596,7 @@ func TestE4fVerificationEndpointAndParentWithdrawalUseScopedCase(t *testing.T) {
 		view.Request.DecisionState != TypeStatusRequestCancelled {
 		t.Fatalf("parent withdrawal view = %+v", view)
 	}
+	dispatchClosure(t, fx.s)
 	if got := len(fx.filing.RestoreInstructions()); got != 1 {
 		t.Fatalf("restore instructions after parent withdrawal = %d, want 1", got)
 	}
@@ -604,6 +610,7 @@ func TestE4fVerificationEndpointAndParentWithdrawalUseScopedCase(t *testing.T) {
 	if err != nil || replayed.Request == nil || replayed.Request.DecisionState != TypeStatusRequestCancelled {
 		t.Fatalf("parent withdrawal replay = %+v/%v", replayed, err)
 	}
+	dispatchClosure(t, fx.s)
 	if got := len(fx.filing.RestoreInstructions()); got != 1 {
 		t.Fatalf("restore instructions after parent replay = %d, want 1", got)
 	}

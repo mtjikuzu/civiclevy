@@ -78,6 +78,7 @@ func TestE4jOwnerWithdrawsTwiceReleasesReservationAndRestoresFilingOnce(t *testi
 	t.Parallel()
 	fx := newE4bFixture(t, "000000923", "Lee", "Hill")
 	ref := proposeOwnerClosure(t, fx)
+	dispatchClosure(t, fx.s)
 	if len(fx.filing.FinalPeriodInstructions()) != 1 {
 		t.Fatal("missing final period")
 	}
@@ -86,6 +87,7 @@ func TestE4jOwnerWithdrawsTwiceReleasesReservationAndRestoresFilingOnce(t *testi
 		assertStatus(t, rec, http.StatusOK)
 	}
 	e4bAssertUnlocked(t, fx)
+	dispatchClosure(t, fx.s)
 	if len(fx.filing.RestoreInstructions()) != 1 {
 		t.Fatal("expected one restoration")
 	}
