@@ -8,6 +8,8 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 )
 
+const incomeCategoryPointer = "/category"
+
 func taxDetailIssues(profile Profile, choices []countrypack.TaxChoice, pack *countrypack.Pack) issueList {
 	var issues issueList
 	for i, choice := range choices {
@@ -53,7 +55,7 @@ func (issues *issueList) checkIncome(base string, profile Profile, d *countrypac
 	form := profileString(profile.LegalForm)
 	for code, rule := range r.Categories {
 		if rule.LegalForm != "" && rule.LegalForm == form && (d == nil || code != d.Category) {
-			issues.add(base+"/category", "required_category", "income category must match the legal form")
+			issues.add(base+incomeCategoryPointer, "required_category", "income category must match the legal form")
 			return
 		}
 	}
@@ -65,7 +67,7 @@ func (issues *issueList) checkIncome(base string, profile Profile, d *countrypac
 	}
 	c, ok := r.Categories[d.Category]
 	if !ok || (c.Subtype != "") != (profile.GivenNames != nil && profile.LegalForm == nil) || (c.LegalForm != "" && c.LegalForm != form) {
-		issues.add(base+"/category", "invalid_category", "choose an income category for this taxpayer")
+		issues.add(base+incomeCategoryPointer, "invalid_category", "choose an income category for this taxpayer")
 		return
 	}
 	if c.Subtype != "" {
@@ -80,7 +82,7 @@ func (issues *issueList) checkPersonal(base string, d *countrypack.RegistrationD
 	proposed.Subtype = &subtype
 	sub, _ := p.FindSubtype(subtype)
 	if !SubtypeTransition(profile, proposed, p).Allowed || sub.ResidenceStatus != "" && sub.ResidenceStatus != profileString(profile.ResidenceStatus) {
-		issues.add(base+"/category", "invalid_subtype", "category is incompatible with this profile")
+		issues.add(base+incomeCategoryPointer, "invalid_subtype", "category is incompatible with this profile")
 	}
 	if corporateFields(d) {
 		issues.add(base, "not_allowed", "corporate fields do not apply to personal income")
