@@ -63,6 +63,7 @@ func (p *Pack) validate(now time.Time) error {
 		p.checkNameComparison,
 		p.checkRanges,
 		p.checkThresholds,
+		p.checkSizeRules,
 		p.checkProfileChangeTiers,
 		p.checkLegalReferralFields,
 		p.checkProfileFollowUp,

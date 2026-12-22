@@ -19,6 +19,7 @@ func SegmentationFacts(kind string, profile Profile, temporary bool) countrypack
 	return countrypack.SegmentationFacts{
 		TaxChoiceFacts:    TaxChoiceFacts(profile, "", false, false),
 		Kind:              kind,
+		Subtype:           profileString(profile.Subtype),
 		PrimarySector:     sector,
 		DeclaredNetAssets: assets,
 		InformalActivity:  profileFlag(profile.InformalActivity),
@@ -36,6 +37,7 @@ func EvaluateSegmentation(kind string, profile Profile, pack *countrypack.Pack, 
 // service-group rules. Address and contact changes do not trigger a new
 // segmentation decision.
 var segmentationProfileFields = []string{
+	"subtype",
 	"economic_activity",
 	"primary_sector",
 	"annual_turnover",

@@ -19,6 +19,7 @@ func TestProfileSegmentationBridge(t *testing.T) {
 	turnover := mustDecimal(t, "50000.00")
 	zero := mustDecimal(t, "0.00")
 	assets := mustDecimal(t, "5000000.00")
+	publicBody := "public_body"
 	exportIntent := true
 	exportIntentFalse := false
 	economic := true
@@ -32,6 +33,12 @@ func TestProfileSegmentationBridge(t *testing.T) {
 		wantSize  string
 		wantGroup string
 	}{
+		{
+			name:     "public body subtype sets minimum size",
+			kind:     countrypack.PartyKindOrganisation,
+			profile:  Profile{EconomicActivity: &economic, AnnualTurnover: &turnover, Subtype: &publicBody},
+			wantSize: countrypack.SizeLarge, wantGroup: countrypack.ServiceGroupLarge,
+		},
 		{
 			name: "4690 exporter uses mapped tax choice inputs",
 			kind: countrypack.PartyKindOrganisation,
@@ -125,6 +132,7 @@ func TestSegmentationInputsChanged(t *testing.T) {
 	otherTurnover := mustDecimal(t, "10000000.00")
 	otherSector := countrypack.Sector4690
 	otherEmployees := 2
+	otherSubtype := "resident_individual"
 	higherAssets := mustDecimal(t, "5000000.00")
 	falseFlag := false
 	trueFlag := true
@@ -132,6 +140,7 @@ func TestSegmentationInputsChanged(t *testing.T) {
 		name  string
 		apply func(*Profile)
 	}{
+		{name: "subtype", apply: func(p *Profile) { p.Subtype = &otherSubtype }},
 		{name: "economic activity", apply: func(p *Profile) { p.EconomicActivity = &falseFlag }},
 		{name: "primary sector", apply: func(p *Profile) { p.PrimarySector = &otherSector }},
 		{name: "annual turnover", apply: func(p *Profile) { p.AnnualTurnover = &otherTurnover }},

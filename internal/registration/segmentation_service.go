@@ -34,7 +34,13 @@ func (s *Service) persistSegmentation(ctx context.Context, tx pgx.Tx, in segment
 	application, office, partyRef := in.application, in.office, in.partyRef
 	kind, profile, revision := in.kind, in.profile, in.revision
 	temporary, actor, now, requestID := in.temporary, in.actor, in.now, in.requestID
-	decision := party.EvaluateSegmentation(kind, profile, s.pack, temporary)
+	facts := party.SegmentationFacts(kind, profile, temporary)
+	if !temporary {
+		if err := loadSegmentationAssessment(ctx, tx, partyRef, &facts); err != nil {
+			return err
+		}
+	}
+	decision := s.pack.EvaluateSegmentation(facts)
 	record := SegmentationRecord{
 		Party:                partyRef,
 		ProfileRevision:      revision,

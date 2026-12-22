@@ -88,6 +88,9 @@ const (
 // no identity or candidate data.
 type SegmentationFacts struct {
 	TaxChoiceFacts
+	Subtype           string
+	AssessedTurnover  string
+	TaxPaid           string
 	Kind              string
 	PrimarySector     string
 	DeclaredNetAssets string
@@ -119,6 +122,7 @@ type ServiceGroupDecision struct {
 // every applied reason. Temporary parties have no domestic size and route to
 // customs_only pending conversion.
 type SegmentationDecision struct {
+	Comparisons          []SegmentComparison  `json:"comparisons,omitempty"`
 	Outcome              string               `json:"outcome"`
 	Size                 string               `json:"size"`
 	ServiceGroup         string               `json:"service_group"`
@@ -138,11 +142,11 @@ func (p *Pack) EvaluateSegmentation(facts SegmentationFacts) SegmentationDecisio
 	if !isKnownPartyKind(facts.Kind) {
 		return p.refuseSegmentation([]string{ReasonPartyKindInvalid})
 	}
-	turnover, turnoverReasons := p.segmentationTurnover(facts)
-	if len(turnoverReasons) > 0 {
-		return p.refuseSegmentation(turnoverReasons)
+	amounts, refusal := p.segmentAmounts(facts)
+	if refusal != "" {
+		return p.refuseSegmentation([]string{refusal})
 	}
-	if !facts.EconomicActivity && hasTradingIndicators(facts, turnover) {
+	if !facts.EconomicActivity && hasTradingIndicators(facts, amounts.turnover) {
 		return p.refuseSegmentation([]string{ReasonNoEconomicActivity, ReasonEconomicActivityRequired})
 	}
 	if !facts.EconomicActivity && facts.Kind != PartyKindIndividual {
@@ -152,30 +156,25 @@ func (p *Pack) EvaluateSegmentation(facts SegmentationFacts) SegmentationDecisio
 	if len(assetRefusal) > 0 {
 		return p.refuseSegmentation(assetRefusal)
 	}
-	sizeDecision, sizeRefusal := p.evaluateSize(facts, turnover)
+	sizeDecision, sizeRefusal := p.evaluateSize(facts, amounts.turnover)
 	if len(sizeRefusal) > 0 {
 		return p.refuseSegmentation(sizeRefusal)
 	}
+	comparisons := p.compareSizeFacts(&sizeDecision, facts, amounts)
 	groupDecision, groupRefusal := p.evaluateServiceGroup(facts, sizeDecision.Size, assets, assetsKnown)
 	if len(groupRefusal) > 0 {
 		return p.refuseSegmentation(groupRefusal)
 	}
-	return p.classifiedSegmentation(sizeDecision, groupDecision)
+	decision := p.classifiedSegmentation(sizeDecision, groupDecision)
+	if assetsKnown {
+		comparisons = append(comparisons, SegmentComparison{ServiceGroupRuleHNWI, "declared_net_assets", facts.DeclaredNetAssets, p.ServiceGroups.HNWIAssetThreshold, groupDecision.ServiceGroup == ServiceGroupHNWI})
+	}
+	decision.Comparisons = comparisons
+	return decision
 }
 
 func isKnownPartyKind(kind string) bool {
 	return kind == PartyKindIndividual || kind == PartyKindOrganisation
-}
-
-func (p *Pack) segmentationTurnover(facts SegmentationFacts) (int64, []string) {
-	if strings.TrimSpace(facts.AnnualTurnover) == "" {
-		return 0, []string{ReasonAnnualTurnoverMissing}
-	}
-	minor, err := parseMoneyMinor(facts.AnnualTurnover, p.FractionalDigits)
-	if err != nil {
-		return 0, []string{ReasonAnnualTurnoverInvalid}
-	}
-	return minor, nil
 }
 
 func hasTradingIndicators(facts SegmentationFacts, turnoverMinor int64) bool {
@@ -205,13 +204,16 @@ func (p *Pack) evaluateSize(facts SegmentationFacts, turnoverMinor int64) (SizeD
 	if err != nil {
 		return SizeDecision{}, []string{ReasonRuleUnavailable}
 	}
+	return decision, nil
+}
+
+func (p *Pack) applyTradeFloors(decision *SizeDecision, facts SegmentationFacts) {
 	if facts.ImportIntent || facts.ExportIntent {
-		p.applySizeFloor(&decision, p.Sizes.ImporterMinimum, SizeRuleImporterFloor, ReasonImporterFloorApplied)
+		p.applySizeFloor(decision, p.Sizes.ImporterMinimum, SizeRuleImporterFloor, ReasonImporterFloorApplied)
 	}
 	if facts.PrimarySector == Sector4690 && (facts.ImportIntent || facts.ExportIntent) {
-		p.applySizeFloor(&decision, p.Sizes.Sector4690Minimum, SizeRuleSector4690Floor, ReasonSector4690FloorApplied)
+		p.applySizeFloor(decision, p.Sizes.Sector4690Minimum, SizeRuleSector4690Floor, ReasonSector4690FloorApplied)
 	}
-	return decision, nil
 }
 
 func (p *Pack) turnoverSize(turnoverMinor int64) (SizeDecision, error) {
