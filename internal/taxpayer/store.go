@@ -40,16 +40,6 @@ func lockNextSerial(ctx context.Context, db store.DBTX) (int64, error) {
 	return next, nil
 }
 
-func tinUsed(ctx context.Context, db store.DBTX, tin string) (bool, error) {
-	var exists bool
-	if err := db.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM taxpayer WHERE tin = $1)`, tin,
-	).Scan(&exists); err != nil {
-		return false, fmt.Errorf("check tin used: %w", err)
-	}
-	return exists, nil
-}
-
 func insertTaxpayer(ctx context.Context, db store.DBTX, r Record) error {
 	day, err := time.Parse("2006-01-02", r.RegisteredOn)
 	if err != nil {

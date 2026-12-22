@@ -456,13 +456,8 @@ func (s *Service) releaseIssues(ctx context.Context, tx pgx.Tx, row RowInput) ([
 	tin, tinOK := validateRowTIN(row, s.pack, &issues)
 	key, keyOK := validateRowKey(row, s.pack, &issues)
 	if tinOK {
-		registered, err := tinRegistered(ctx, tx, tin)
-		if err != nil {
+		if err := checkTINReservation(ctx, tx, tin, &issues); err != nil {
 			return nil, err
-		}
-		if registered {
-			issues = append(issues, PreviewIssue{Field: FieldTIN, Reason: ReasonAlreadyRegistered,
-				Detail: "TIN is already assigned in the register"})
 		}
 	}
 	if keyOK {

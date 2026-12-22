@@ -10,6 +10,7 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/httproute"
 	"github.com/mtjikuzu/civiclevy/internal/idempotency"
 	"github.com/mtjikuzu/civiclevy/internal/party"
@@ -1629,6 +1630,17 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 			Errors: []api.FieldError{{
 				Pointer: pointerActiveReservation, Reason: reasonReservationConflict,
 				Detail: conflict.Error(),
+			}},
+		})
+		return
+	}
+	if errors.Is(err, domain.ErrTINReuseForbidden) {
+		api.WriteProblem(w, r, api.Problem{
+			Status: http.StatusConflict, Detail: safeDetail(http.StatusConflict),
+			Instance: api.RequestID(r.Context()),
+			Errors: []api.FieldError{{
+				Pointer: tinPointer, Reason: domain.ReasonTINReuseForbidden,
+				Detail: domain.ErrTINReuseForbidden.Error(),
 			}},
 		})
 		return
