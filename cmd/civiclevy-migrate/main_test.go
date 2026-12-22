@@ -21,6 +21,7 @@ func TestMigrationCommands(t *testing.T) {
 		{[]string{"-source", "test file", "-csv", "preview"}, "preview?source=test+file", "text/csv", 200},
 		{[]string{"resolve"}, "resolve", "application/json", 403},
 		{[]string{"import"}, "import", "application/json", 200},
+		{[]string{"reconcile"}, "reconcile", "application/json", 200},
 	} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			b, err := io.ReadAll(r.Body)

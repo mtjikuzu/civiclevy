@@ -183,3 +183,34 @@ func completeParty(ctx context.Context, db store.DBTX, draft party.Draft, ref, t
 	}
 	return err
 }
+
+// Read all outcomes and evidence in one statement snapshot under the batch lock.
+// The cluster stores the decision, but only history identifies the selected subset.
+func reconciliationRows(ctx context.Context, db store.DBTX, source string) ([]reconciliationRow, error) {
+	rows, err := db.Query(ctx, `
+ WITH skips AS (
+ SELECT DISTINCT n.row_no
+ FROM migration_cluster c
+ JOIN history_record h ON h.target='migration-' || c.source
+ AND h.action='migration_cluster_resolved' AND h.actor=c.decided_by
+ AND h.metadata->>'cluster'=c.cluster::text AND h.metadata->>'decision'=c.decision
+ CROSS JOIN LATERAL unnest(c.members) n(row_no)
+ WHERE c.source=$1 AND c.decision IN ('exclude','keep_one')
+ AND h.metadata->'skipped' @> jsonb_build_array(n.row_no)
+ )
+ SELECT r.row_key,r.status,r.reference,
+ r.reference<>'' AND count(*) OVER (PARTITION BY r.reference)>1,
+ COALESCE(r.input->>'tin',''),COALESCE(t.tin,''),
+ q.reference IS NOT NULL, s.row_no IS NOT NULL
+ FROM migration_row r
+ JOIN migration_batch b USING(source)
+ LEFT JOIN taxpayer t ON t.reference=r.reference
+ LEFT JOIN quarantine_record q ON q.reference=r.reference AND q.source=r.source
+ AND q.source_row=r.row_no AND q.office=b.office
+ LEFT JOIN skips s ON s.row_no=r.row_no
+ WHERE r.source=$1 ORDER BY r.row_no`, source)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[reconciliationRow])
+}
