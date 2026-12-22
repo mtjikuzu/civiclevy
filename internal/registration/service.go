@@ -3004,7 +3004,7 @@ func (s *Service) insertTypeRegistrationRequest(ctx context.Context, tx pgx.Tx, 
 			return err
 		}
 	}
-	return s.writeHistory(ctx, tx, historyInput{target: write.reg.Reference, revision: write.reg.Revision, action: ActionTypeRegistrationRequested, actor: write.actor, office: write.office, previous: "", next: TypeRegistrationStatePending, changed: []string{fieldState, "type", "requested_start", "voluntary"}, reason: "", purpose: taxTypeRegistrationPurpose, channel: write.channel, requestID: write.requestID})
+	return s.writeTypeRequestHistory(ctx, tx, "", historyInput{target: write.reg.Reference, revision: write.reg.Revision, action: ActionTypeRegistrationRequested, actor: write.actor, office: write.office, previous: "", next: TypeRegistrationStatePending, changed: []string{fieldState, "type", "requested_start", "voluntary"}, reason: "", purpose: taxTypeRegistrationPurpose, channel: write.channel, requestID: write.requestID})
 }
 
 type initialTypeComplete struct {
@@ -3020,7 +3020,7 @@ type initialTypeComplete struct {
 }
 
 func (s *Service) completeInitialTypeInsert(ctx context.Context, tx pgx.Tx, in initialTypeComplete) error {
-	if err := s.writeHistory(ctx, tx, historyInput{target: in.reg.Reference, revision: in.reg.Revision, action: ActionTypeRegistrationApproved, actor: in.actor, office: in.office, previous: TypeRegistrationStatePending, next: TypeRegistrationStateApproved, changed: []string{fieldState, fieldEffectiveStart}, reason: "", purpose: taxTypeRegistrationPurpose, channel: in.channel, requestID: in.requestID}); err != nil {
+	if err := s.writeTypeRequestHistory(ctx, tx, "", historyInput{target: in.reg.Reference, revision: in.reg.Revision, action: ActionTypeRegistrationApproved, actor: in.actor, office: in.office, previous: TypeRegistrationStatePending, next: TypeRegistrationStateApproved, changed: []string{fieldState, fieldEffectiveStart}, reason: "", purpose: taxTypeRegistrationPurpose, channel: in.channel, requestID: in.requestID}); err != nil {
 		return err
 	}
 	if err := s.recordTypeDecision(ctx, tx, typeDecisionInput{reg: *in.reg, office: in.office, action: DecisionApproved, actor: in.actor, reason: "", now: in.now}); err != nil {

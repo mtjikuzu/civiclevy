@@ -481,3 +481,13 @@ func loadCustomsFacts(ctx context.Context, db store.DBTX, taxpayer, today string
 		Scan(&f.available, &f.declarations, &f.imports, &f.registeredImport, &f.registeredVAT)
 	return f, err
 }
+
+// A walk-in party can have contact details without a linked portal principal.
+// Its party reference identifies the owner, never a delivery channel.
+func typeNoticeDetails(ctx context.Context, db store.DBTX, reference string) (owner, taxType, start string, err error) {
+	err = db.QueryRow(ctx, `SELECT COALESCE(NULLIF(p.owner,''), p.reference), r.type,
+ to_char(COALESCE(r.effective_start,r.requested_start),'YYYY-MM-DD')
+ FROM type_registration r JOIN taxpayer t ON t.reference=r.taxpayer
+ JOIN party p ON p.reference=t.party WHERE r.reference=$1`, reference).Scan(&owner, &taxType, &start)
+	return
+}

@@ -17,6 +17,42 @@
   ],
   "noticeDelivery": {"maxAttempts": 3, "windowHours": 72, "backoffMinutes": 1},
   "notices": {
+    "type_registration_requested_notice": {
+      "templates": [
+        {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "{tax_type} request {reference}: requested. Start: {effective_date}."},
+        {"channel": "sms", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "{tax_type} request {reference}: requested. Start: {effective_date}."}
+      ]
+    },
+    "type_registration_approved_notice": {
+      "templates": [
+        {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "{tax_type} request {reference}: approved. Start: {effective_date}."},
+        {"channel": "sms", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "{tax_type} request {reference}: approved. Start: {effective_date}."}
+      ]
+    },
+    "type_registration_activated_notice": {
+      "templates": [
+        {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "{tax_type} request {reference}: activated. Start: {effective_date}."},
+        {"channel": "sms", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "{tax_type} request {reference}: activated. Start: {effective_date}."}
+      ]
+    },
+    "type_registration_activation_blocked_notice": {
+      "templates": [
+        {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "{tax_type} request {reference}: activation blocked. Start: {effective_date}."},
+        {"channel": "sms", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "{tax_type} request {reference}: activation blocked. Start: {effective_date}."}
+      ]
+    },
+    "type_registration_rejected_notice": {
+      "templates": [
+        {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "{tax_type} request {reference}: rejected. Start: {effective_date}."},
+        {"channel": "sms", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "{tax_type} request {reference}: rejected. Start: {effective_date}."}
+      ]
+    },
+    "type_registration_withdrawn_notice": {
+      "templates": [
+        {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "{tax_type} request {reference}: withdrawn. Start: {effective_date}."},
+        {"channel": "sms", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "{tax_type} request {reference}: withdrawn. Start: {effective_date}."}
+      ]
+    },
     "credential_expiry": {
       "templates": [
         {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Your credential {reference} is valid through {effective_date}."},
