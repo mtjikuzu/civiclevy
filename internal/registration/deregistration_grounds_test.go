@@ -269,7 +269,7 @@ func TestE4aCase2ConfirmedDeath(t *testing.T) {
 	}
 
 	verification, verifyBody := e4aConfirmDeathVerification(t, s, tin, ref, deathDate, statusReq)
-	e4aAssertRepeatedDeathVerificationRetained(t, s, tin, ref, deathDate, statusReq, verification, verifyBody)
+	e4aAssertRepeatedDeathVerificationRetained(t, s, app, deathDate, statusReq, verification, verifyBody)
 	e4aAssertDeathApprovalAndRows(t, s, app, tin, ref, deathDate, statusReq)
 }
 
@@ -313,9 +313,10 @@ func e4aConfirmDeathVerification(t *testing.T, s *testServer, tin, ref, deathDat
 // e4aAssertRepeatedDeathVerificationRetained verifies that repeating the same
 // verification updates the retained record and never creates a duplicate for
 // the case.
-func e4aAssertRepeatedDeathVerificationRetained(t *testing.T, s *testServer, tin, ref, deathDate string,
+func e4aAssertRepeatedDeathVerificationRetained(t *testing.T, s *testServer, app Application, deathDate string,
 	statusReq TaxpayerStatusRequest, verification DeregistrationGroundVerification, verifyBody string) {
 	t.Helper()
+	tin := app.Taxpayer.TIN
 	repeatRec := s.request(t, tokenMakerA, http.MethodPost,
 		deregistrationVerificationPath(tin, statusReq.Reference), verifyBody, "")
 	assertStatus(t, repeatRec, http.StatusOK)
@@ -332,7 +333,7 @@ func e4aAssertRepeatedDeathVerificationRetained(t *testing.T, s *testServer, tin
 		deregistrationVerificationPath(tin, statusReq.Reference), "", ""))
 	if reloaded.Outcome != VerificationOutcomeConfirmed ||
 		reloaded.EventDate != deathDate || reloaded.ExecutorReference != "EXEC-REF-601" ||
-		reloaded.TIN != tin || reloaded.Taxpayer != ref ||
+		reloaded.TIN != tin || reloaded.Taxpayer != app.TaxpayerRef ||
 		reloaded.CaseReference != statusReq.Reference || len(reloaded.LinkedParties) != 1 {
 		t.Fatalf("reloaded death verification = %+v", reloaded)
 	}

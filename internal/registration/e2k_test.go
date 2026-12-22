@@ -264,8 +264,14 @@ func TestE2kCase4RecordingCutoffBoundary(t *testing.T) {
 	e2kAssertAddress(t, beforeCutoff.Profile, "1 Main St")
 }
 
+type e2kFact struct {
+	effective     string
+	recorded      time.Time
+	before, after []byte
+}
+
 func e2kStoredFact(t *testing.T, s *testServer, partyRef string, revision int,
-	fieldPath string) (string, time.Time, []byte, []byte) {
+	fieldPath string) e2kFact {
 	t.Helper()
 	var effective string
 	var recorded time.Time
@@ -278,7 +284,7 @@ func e2kStoredFact(t *testing.T, s *testServer, partyRef string, revision int,
 	if err != nil {
 		t.Fatalf("load stored fact %d %s: %v", revision, fieldPath, err)
 	}
-	return effective, recorded.UTC(), before, after
+	return e2kFact{effective: effective, recorded: recorded.UTC(), before: before, after: after}
 }
 
 func TestE2kCase5AppendOnlyCorrections(t *testing.T) {
@@ -290,7 +296,7 @@ func TestE2kCase5AppendOnlyCorrections(t *testing.T) {
 	approved := e2kApproveInitial(t, s, "organisation",
 		e2gCompanyProfile("6201", "02-28", "1 Main St"), "2020-01-10")
 	fieldPath := "/profile/financial_year_end"
-	origEffective, origRecorded, origBefore, origAfter := e2kStoredFact(
+	original := e2kStoredFact(
 		t, s, approved.Party, 1, fieldPath)
 	origIntervalCount := scalarInt(t, s.store,
 		`SELECT count(*) FROM profile_effective_change WHERE party = $1`, approved.Party)
@@ -301,20 +307,19 @@ func TestE2kCase5AppendOnlyCorrections(t *testing.T) {
 	clk.Set(correctionRecorded)
 	e2kApproveAmendment(t, s, amendment, "2019-06-01")
 
-	e2kAssertOriginalFactUnchanged(t, s, approved.Party, fieldPath, origEffective, origRecorded, origBefore, origAfter)
+	e2kAssertOriginalFactUnchanged(t, s, approved.Party, fieldPath, original)
 	e2kAssertCorrectionRowsGrew(t, s, approved.Party, fieldPath, origIntervalCount)
 	e2kAssertCorrectionSupersedes(t, s, approved.Party, correctionRecorded)
 	e2kAssertFactsImmutable(t, s, approved.Party)
 }
 
-func e2kAssertOriginalFactUnchanged(t *testing.T, s *testServer, partyRef, fieldPath,
-	origEffective string, origRecorded time.Time, origBefore, origAfter []byte) {
+func e2kAssertOriginalFactUnchanged(t *testing.T, s *testServer, partyRef, fieldPath string, original e2kFact) {
 	t.Helper()
-	effective, recorded, before, after := e2kStoredFact(t, s, partyRef, 1, fieldPath)
-	if effective != origEffective || !recorded.Equal(origRecorded) ||
-		!bytes.Equal(before, origBefore) || !bytes.Equal(after, origAfter) {
+	got := e2kStoredFact(t, s, partyRef, 1, fieldPath)
+	if got.effective != original.effective || !got.recorded.Equal(original.recorded) ||
+		!bytes.Equal(got.before, original.before) || !bytes.Equal(got.after, original.after) {
 		t.Fatalf("earlier fact was rewritten: effective %s/%s recorded %v/%v",
-			effective, origEffective, recorded, origRecorded)
+			got.effective, original.effective, got.recorded, original.recorded)
 	}
 }
 
@@ -515,9 +520,9 @@ func e2kAssertProfileIntervalAudit(t *testing.T, s *testServer, partyRef, applic
 
 func e2kAssertChangeCiphertext(t *testing.T, s *testServer, partyRef string) {
 	t.Helper()
-	_, _, beforeCipher, afterCipher := e2kStoredFact(t, s, partyRef, 2, "/profile/bank_reference")
-	if bytes.Contains(beforeCipher, []byte("BANKREF12345")) ||
-		bytes.Contains(afterCipher, []byte("BANKNEW00009")) {
+	fact := e2kStoredFact(t, s, partyRef, 2, "/profile/bank_reference")
+	if bytes.Contains(fact.before, []byte("BANKREF12345")) ||
+		bytes.Contains(fact.after, []byte("BANKNEW00009")) {
 		t.Fatal("stored profile change ciphertext contains plaintext bank values")
 	}
 }

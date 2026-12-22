@@ -666,15 +666,15 @@ func TestR9cTerminalServiceAndRollbackEdges(t *testing.T) {
 	r9cAssertTerminalFailureRollback(t, s, app, tin, active["vat"].Reference, statusReq.Reference)
 }
 
-func r9cAssertRollbackState(t *testing.T, s *testServer, failureAction, tin, vatRef, amendmentRef, statusRef, party string) {
+func r9cAssertRollbackState(t *testing.T, s *testServer, failureAction string, app Application, vatRef, amendmentRef, statusRef string) {
 	t.Helper()
-	r9cAssertString(t, s, `SELECT status FROM taxpayer WHERE tin = $1`, tin, TaxpayerStatusActive,
+	r9cAssertString(t, s, `SELECT status FROM taxpayer WHERE tin = $1`, app.Taxpayer.TIN, TaxpayerStatusActive,
 		"status after failed "+failureAction+" effect")
 	r9cAssertString(t, s, `SELECT state FROM type_registration WHERE reference = $1`, vatRef, TypeRegistrationStateActive,
 		"type after failed "+failureAction+" effect")
 	r9cAssertString(t, s, `SELECT state FROM party_application WHERE reference = $1`, amendmentRef, StateDraft,
 		"amendment after failed "+failureAction+" effect")
-	r9cAssertString(t, s, `SELECT state FROM identity_record WHERE party = $1`, party, "active",
+	r9cAssertString(t, s, `SELECT state FROM identity_record WHERE party = $1`, app.Party, "active",
 		"identity after failed "+failureAction+" effect")
 	r9cAssertString(t, s, `SELECT decision_state FROM taxpayer_status_request WHERE reference = $1`, statusRef, TypeStatusRequestPending,
 		"request after failed "+failureAction+" effect")
@@ -708,8 +708,8 @@ func TestR9cRollbackClosure(t *testing.T) {
 				taxpayerStatusDecisionPath(tin, statusReq.Reference, "approve"),
 				actionBody(t, 1, "closure review"), "")
 			assertStatus(t, failed, http.StatusInternalServerError)
-			r9cAssertRollbackState(t, s, failureAction, tin, active["vat"].Reference,
-				amendment.Reference, statusReq.Reference, app.Party)
+			r9cAssertRollbackState(t, s, failureAction, app, active["vat"].Reference,
+				amendment.Reference, statusReq.Reference)
 		})
 	}
 }

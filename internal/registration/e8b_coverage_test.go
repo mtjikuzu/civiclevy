@@ -268,7 +268,9 @@ func TestE8bOfferAndActionScriptedEdges(t *testing.T) {
 	e8bAssertOfferPartyValidationBranches(t, s, rowErr, noRows, party, client, req)
 
 	// requireFullTaxpayer and requireActiveFullRepresentative direct errors.
-	e8bAssertRequireActiveFullRepresentativeErrors(t, s, rowErr, noRows, activeRepRow, repPartyRow, party, agent)
+	e8bAssertRequireActiveFullRepresentativeErrors(t, s, party, agent, e8bRepresentativeRows{
+		rowErr: rowErr, noRows: noRows, active: activeRepRow, party: repPartyRow,
+	})
 
 	// Scope validation branches.
 	e8bAssertMandateScopeValidationErrors(t, s, party, agent, req)
@@ -425,26 +427,30 @@ func e8bAssertOfferRepAndCapBranches(t *testing.T, s *testServer,
 	_ = atCap
 }
 
+type e8bRepresentativeRows struct {
+	rowErr, noRows, active, party e12eRow
+}
+
 func e8bAssertRequireActiveFullRepresentativeErrors(t *testing.T, s *testServer,
-	rowErr, noRows, activeRepRow, repPartyRow e12eRow, party partyRecord, agent RepresentativeAgent) {
+	party partyRecord, agent RepresentativeAgent, rows e8bRepresentativeRows) {
 	t.Helper()
 	ctx := t.Context()
-	if err := s.svc.requireFullTaxpayer(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, party); err == nil {
+	if err := s.svc.requireFullTaxpayer(ctx, &e12eScriptedTx{rows: []e12eRow{rows.rowErr}}, party); err == nil {
 		t.Fatal("requireFullTaxpayer error = nil")
 	}
-	if _, err := s.svc.requireActiveFullRepresentative(ctx, &e12eScriptedTx{rows: []e12eRow{rowErr}}, party, agent); err == nil {
+	if _, err := s.svc.requireActiveFullRepresentative(ctx, &e12eScriptedTx{rows: []e12eRow{rows.rowErr}}, party, agent); err == nil {
 		t.Fatal("requireActiveFullRepresentative error = nil")
 	}
-	if _, err := s.svc.requireActiveFullRepresentative(ctx, &e12eScriptedTx{rows: []e12eRow{noRows}}, party, agent); err == nil {
+	if _, err := s.svc.requireActiveFullRepresentative(ctx, &e12eScriptedTx{rows: []e12eRow{rows.noRows}}, party, agent); err == nil {
 		t.Fatal("requireActive missing representative taxpayer = nil")
 	}
-	if _, err := s.svc.requireActiveFullRepresentative(ctx, &e12eScriptedTx{rows: []e12eRow{activeRepRow, rowErr}}, party, agent); err == nil {
+	if _, err := s.svc.requireActiveFullRepresentative(ctx, &e12eScriptedTx{rows: []e12eRow{rows.active, rows.rowErr}}, party, agent); err == nil {
 		t.Fatal("requireActive party error = nil")
 	}
-	if _, err := s.svc.requireActiveFullRepresentative(ctx, &e12eScriptedTx{rows: []e12eRow{activeRepRow, noRows}}, party, agent); !errors.Is(err, domain.ErrNotFound) {
+	if _, err := s.svc.requireActiveFullRepresentative(ctx, &e12eScriptedTx{rows: []e12eRow{rows.active, rows.noRows}}, party, agent); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("requireActive missing party = %v", err)
 	}
-	if _, err := s.svc.requireActiveFullRepresentative(ctx, &e12eScriptedTx{rows: []e12eRow{activeRepRow, repPartyRow, rowErr}}, party, agent); err == nil {
+	if _, err := s.svc.requireActiveFullRepresentative(ctx, &e12eScriptedTx{rows: []e12eRow{rows.active, rows.party, rows.rowErr}}, party, agent); err == nil {
 		t.Fatal("requireActive full error = nil")
 	}
 }

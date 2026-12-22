@@ -18,6 +18,13 @@ type roleChangeScope struct {
 	taxpayer  TaxpayerSummary
 }
 
+type roleProposalInput struct {
+	actor                 auth.Principal
+	requestID, tin, agent string
+	req                   RepresentativeRoleChangeRequest
+	now                   time.Time
+}
+
 type roleDecisionInput struct {
 	actor     auth.Principal
 	requestID string
@@ -36,7 +43,9 @@ func (s *Service) ProposeRepresentativeRoleChange(ctx context.Context, actor aut
 	req RepresentativeRoleChangeRequest) (RepresentativeRoleChange, error) {
 	now := s.clock.Now().UTC()
 	return s.runRoleRequest(ctx, actor, requestID, func(ctx context.Context, tx pgx.Tx) (RepresentativeRoleChange, error) {
-		return s.proposeRoleChangeCore(ctx, tx, actor, requestID, tin, agent, req, now)
+		return s.proposeRoleChangeCore(ctx, tx, roleProposalInput{
+			actor: actor, requestID: requestID, tin: tin, agent: agent, req: req, now: now,
+		})
 	})
 }
 
@@ -144,21 +153,20 @@ func parseRoleChangeRequest(req RepresentativeRoleChangeRequest) (string, string
 	return proposed, reason, nil
 }
 
-func (s *Service) proposeRoleChangeCore(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID, tin, agentRef string,
-	req RepresentativeRoleChangeRequest, now time.Time) (RepresentativeRoleChange, error) {
-	scope, err := s.loadRoleChangeScope(ctx, tx, actor, tin)
+func (s *Service) proposeRoleChangeCore(ctx context.Context, tx pgx.Tx, in roleProposalInput) (RepresentativeRoleChange, error) {
+	scope, err := s.loadRoleChangeScope(ctx, tx, in.actor, in.tin)
 	if err != nil {
 		return RepresentativeRoleChange{}, err
 	}
 	partyInfo := scope.partyInfo
-	if err := s.authorizeTypeStatusMaker(actor, partyInfo); err != nil {
+	if err := s.authorizeTypeStatusMaker(in.actor, partyInfo); err != nil {
 		return RepresentativeRoleChange{}, refuse(partyInfo.Reference, partyInfo.Office, err)
 	}
-	agent, err := lockRoleOfTaxpayer(ctx, tx, scope, strings.TrimSpace(agentRef))
+	agent, err := lockRoleOfTaxpayer(ctx, tx, scope, strings.TrimSpace(in.agent))
 	if err != nil {
 		return RepresentativeRoleChange{}, err
 	}
-	proposed, reason, err := parseRoleChangeRequest(req)
+	proposed, reason, err := parseRoleChangeRequest(in.req)
 	if err != nil {
 		return RepresentativeRoleChange{}, refuse(partyInfo.Reference, partyInfo.Office, err)
 	}
@@ -174,20 +182,20 @@ func (s *Service) proposeRoleChangeCore(ctx context.Context, tx pgx.Tx, actor au
 	change := RepresentativeRoleChange{
 		Reference: roleRequestReference(), Agent: agent.Reference, Taxpayer: scope.taxpayer.Reference,
 		TIN: scope.taxpayer.TIN, Kind: agent.Kind, PreviousState: agent.State, ProposedState: proposed,
-		AgentState: agent.State, Reason: reason, ProposedBy: string(actor.ID), ProposedAt: now,
-		DecisionState: RoleRequestPending, Revision: 1, CreatedAt: now,
+		AgentState: agent.State, Reason: reason, ProposedBy: string(in.actor.ID), ProposedAt: in.now,
+		DecisionState: RoleRequestPending, Revision: 1, CreatedAt: in.now,
 	}
 	if err := insertRoleRequest(ctx, tx, change); err != nil {
 		return RepresentativeRoleChange{}, err
 	}
-	if err := s.writeHistory(ctx, tx, historyInput{target: agent.Reference, revision: agent.Revision, action: ActionRoleChangeProposed, actor: actor.ID, office: partyInfo.Office, previous: agent.State, next: agent.State, changed: []string{}, reason: reason, purpose: roleRequestPurpose, channel: channelForActor(actor), requestID: requestID}); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: agent.Reference, revision: agent.Revision, action: ActionRoleChangeProposed, actor: in.actor.ID, office: partyInfo.Office, previous: agent.State, next: agent.State, changed: []string{}, reason: reason, purpose: roleRequestPurpose, channel: channelForActor(in.actor), requestID: in.requestID}); err != nil {
 		return RepresentativeRoleChange{}, err
 	}
 	return change, nil
 }
 
 func (s *Service) decideRoleChangeCore(ctx context.Context, tx pgx.Tx, in roleDecisionInput) (RepresentativeRoleChange, error) {
-	actor, now := in.actor, in.now
+	actor := in.actor
 	scope, err := s.loadRoleChangeScope(ctx, tx, actor, in.tin)
 	if err != nil {
 		return RepresentativeRoleChange{}, err
@@ -224,7 +232,7 @@ func (s *Service) decideRoleChangeCore(ctx context.Context, tx pgx.Tx, in roleDe
 	if !in.approve {
 		return s.rejectRoleChange(ctx, tx, in, change, agent, reason)
 	}
-	return s.approveRoleChange(ctx, tx, in, change, agent, scope, now, reason)
+	return s.approveRoleChange(ctx, tx, in, change, agent, scope, reason)
 }
 
 func (s *Service) rejectRoleChange(ctx context.Context, tx pgx.Tx, in roleDecisionInput,
@@ -248,7 +256,7 @@ func (s *Service) rejectRoleChange(ctx context.Context, tx pgx.Tx, in roleDecisi
 }
 
 func (s *Service) approveRoleChange(ctx context.Context, tx pgx.Tx, in roleDecisionInput,
-	change RepresentativeRoleChange, agent RepresentativeAgent, scope roleChangeScope, now time.Time, reason string) (RepresentativeRoleChange, error) {
+	change RepresentativeRoleChange, agent RepresentativeAgent, scope roleChangeScope, reason string) (RepresentativeRoleChange, error) {
 	partyInfo := scope.partyInfo
 	action, ok := RoleTransition(agent.State, change.ProposedState)
 	if !ok || agent.State != change.PreviousState {
@@ -273,7 +281,7 @@ func (s *Service) approveRoleChange(ctx context.Context, tx pgx.Tx, in roleDecis
 		}
 	}
 	decided, err := decideRoleRequest(ctx, tx, roleRequestDecision{reference: change.Reference, revision: change.Revision,
-		decisionState: RoleRequestApproved, decidedBy: string(in.actor.ID), reason: reason, endedMandates: ended, now: now})
+		decisionState: RoleRequestApproved, decidedBy: string(in.actor.ID), reason: reason, endedMandates: ended, now: in.now})
 	if err != nil {
 		return RepresentativeRoleChange{}, err
 	}

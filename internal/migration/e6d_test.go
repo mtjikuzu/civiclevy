@@ -102,11 +102,7 @@ func TestE6dCase2RepeatedOperatorAcrossSourcesYieldsOnePrioritisedLead(t *testin
 	env := newTestEnv(t)
 	tin := testTIN(t, env.pack, 811)
 	number := e6bNumber(811)
-	files := []struct {
-		batch  string
-		source string
-		worth  string
-	}{
+	files := []e6dFile{
 		{"file-mobile-money", "mobile_money", "12000"},
 		{"file-payment-gateway", "payment_gateway", "18000"},
 		{"file-land", "land", "30000"},
@@ -114,7 +110,7 @@ func TestE6dCase2RepeatedOperatorAcrossSourcesYieldsOnePrioritisedLead(t *testin
 	}
 	var firstReference string
 	for _, file := range files {
-		firstReference = assertE6dRepeatedFileLead(t, env, file.batch, file.source, file.worth, tin, number, firstReference)
+		firstReference = assertE6dRepeatedFileLead(t, env, file, tin, number, firstReference)
 	}
 	if got := e6dLeadHistoryCount(t, env, firstReference); got != 1 {
 		t.Fatalf("lead history rows across files and replays = %d, want 1", got)
@@ -153,20 +149,24 @@ func TestE6dCase2RepeatedOperatorAcrossSourcesYieldsOnePrioritisedLead(t *testin
 	}
 }
 
-func assertE6dRepeatedFileLead(t *testing.T, env *testEnv, batch, source, worth, tin, number, firstReference string) string {
+type e6dFile struct {
+	batch, source, worth string
+}
+
+func assertE6dRepeatedFileLead(t *testing.T, env *testEnv, file e6dFile, tin, number, firstReference string) string {
 	t.Helper()
-	row := e6cRow(tin, number, "Repeated Operator", source, worth)
-	result := e6cScreen(t, env, batch, "10000", []RowInput{row})
+	row := e6cRow(tin, number, "Repeated Operator", file.source, file.worth)
+	result := e6cScreen(t, env, file.batch, "10000", []RowInput{row})
 	if len(result.Leads) != 1 {
-		t.Fatalf("%s leads = %+v, want 1", batch, result.Leads)
+		t.Fatalf("%s leads = %+v, want 1", file.batch, result.Leads)
 	}
 	if firstReference == "" {
 		firstReference = result.Leads[0].Reference
 	} else if result.Leads[0].Reference != firstReference {
-		t.Fatalf("%s lead reference = %q, want shared %q", batch, result.Leads[0].Reference, firstReference)
+		t.Fatalf("%s lead reference = %q, want shared %q", file.batch, result.Leads[0].Reference, firstReference)
 	}
-	if result.Leads[0].Source != source {
-		t.Fatalf("%s lead source = %q, want %q", batch, result.Leads[0].Source, source)
+	if result.Leads[0].Source != file.source {
+		t.Fatalf("%s lead source = %q, want %q", file.batch, result.Leads[0].Source, file.source)
 	}
 	return firstReference
 }

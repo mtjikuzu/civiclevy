@@ -31,9 +31,9 @@ func e8efRename(t *testing.T, s *testServer, table string) {
 	}
 }
 
-func e8fDecide(t *testing.T, s *testServer, tin string, agent RepresentativeAgent, request, action, body string, want int) {
+func e8fDecide(t *testing.T, sc *e8fScene, request, action, body string, want int) {
 	t.Helper()
-	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, e8fDecisionPath(tin, agent.Reference, request, action), body, ""), want)
+	assertStatus(t, sc.s.request(t, tokenCheckerA, http.MethodPost, e8fDecisionPath(sc.rep.Taxpayer.TIN, sc.agent.Reference, request, action), body, ""), want)
 }
 
 // TestE8fProposalFailuresLeaveNoRequest proves each write of a proposal is
@@ -127,7 +127,7 @@ func TestE8fDecisionFailuresRollBack(t *testing.T) {
 			sc := e8fNewScene(t, 1)
 			change := e8fPropose(t, sc.s, sc.rep.Taxpayer.TIN, sc.agent, tc.state, "licence under review")
 			tc.prepare(t, sc)
-			e8fDecide(t, sc.s, sc.rep.Taxpayer.TIN, sc.agent, change.Reference, tc.action, tc.body, http.StatusInternalServerError)
+			e8fDecide(t, sc, change.Reference, tc.action, tc.body, http.StatusInternalServerError)
 			if got := e8fAgentState(t, sc.s, sc.agent); got != RepresentativeStateVerified {
 				t.Fatalf("role after failed decision = %q", got)
 			}
@@ -289,6 +289,14 @@ func TestE8fRoleStoreErrorPaths(t *testing.T) {
 	if ok, err := loadRolePendingRequest(ctx, &e12eScriptedTx{rows: []e12eRow{found}}, "agent"); err != nil || !ok {
 		t.Fatalf("pending lookup found = %v %v", ok, err)
 	}
+	e8fAssertAgentStoreErrors(t, errDB, noRows)
+	e8fAssertPracticeStoreErrors(t, errDB, noRows, found)
+	e8fAssertRoleRowErrors(t, boom)
+}
+
+func e8fAssertAgentStoreErrors(t *testing.T, errDB errDBTX, noRows e12eRow) {
+	t.Helper()
+	ctx := t.Context()
 	if _, ok, err := loadAgentForUpdate(ctx, errDB, "agent"); err == nil || ok {
 		t.Fatalf("lock agent error = %v ok=%v", err, ok)
 	}
@@ -301,6 +309,11 @@ func TestE8fRoleStoreErrorPaths(t *testing.T) {
 	if ok, err := updateAgentState(ctx, &e12eScriptedTx{}, RepresentativeAgent{}, RepresentativeStateSuspended); err != nil || ok {
 		t.Fatalf("update agent zero rows = %v %v", ok, err)
 	}
+}
+
+func e8fAssertPracticeStoreErrors(t *testing.T, errDB errDBTX, noRows, found e12eRow) {
+	t.Helper()
+	ctx := t.Context()
 	if err := lockRepresentativePractice(ctx, errDB, "tax_practitioner", "PR-000001"); err == nil {
 		t.Fatal("practice lock error = nil")
 	}
@@ -319,7 +332,6 @@ func TestE8fRoleStoreErrorPaths(t *testing.T) {
 	if used, err := representativePracticeInUse(ctx, &e12eScriptedTx{rows: []e12eRow{found}}, "tax_practitioner", "PR-000001"); err != nil || !used {
 		t.Fatalf("practice lookup found = %v %v", used, err)
 	}
-	e8fAssertRoleRowErrors(t, boom)
 }
 
 func e8fAssertRoleRowErrors(t *testing.T, boom error) {

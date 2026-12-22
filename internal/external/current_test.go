@@ -32,20 +32,19 @@ func TestEveryRecipientRechecksCurrentAuthority(t *testing.T) {
 
 			// The same queued request must not retain its earlier authority,
 			// even when a replacement covers the same purpose and fields.
-			setCurrent := func(next *countrypack.Pack) { current = next }
-			assertReplacementAuthority(t, s, d, r, g, i, fake, setCurrent)
+			updated := example(t)
+			updated.Grants[i].ValidUntil = "2027-01-01"
+			replacement := g
+			replacement.ValidFrom, replacement.Instrument = "2027-01-01", "replacement"
+			updated.Grants = append(updated.Grants, replacement)
+			current = updated
+			assertReplacementAuthority(t, s, d, r, replacement, fake, updated.Edition)
 		})
 	}
 }
 
-func assertReplacementAuthority(t *testing.T, s *store.Store, d *external.Dispatcher, r external.Request, g countrypack.Grant, i int, fake *receiver, setCurrent func(*countrypack.Pack)) {
+func assertReplacementAuthority(t *testing.T, s *store.Store, d *external.Dispatcher, r external.Request, replacement countrypack.Grant, fake *receiver, edition string) {
 	t.Helper()
-	updated := example(t)
-	updated.Grants[i].ValidUntil = "2027-01-01"
-	replacement := g
-	replacement.ValidFrom, replacement.Instrument = "2027-01-01", "replacement"
-	updated.Grants = append(updated.Grants, replacement)
-	setCurrent(updated)
 	assertWithheld(t, d, r, "expired")
 	r.Instrument = replacement.Instrument
 	r.Fields["private_notes"] = "secret"
@@ -57,8 +56,8 @@ func assertReplacementAuthority(t *testing.T, s *store.Store, d *external.Dispat
 	if err := d.Dispatch(t.Context(), r); err != nil || fake.calls != 2 {
 		t.Fatalf("replacement grant: %v, calls %d", err, fake.calls)
 	}
-	h, err := audit.ReadHistory(t.Context(), s, "exchange:"+g.Recipient)
-	if err != nil || len(h) != 4 || h[1].Reason != "expired" || h[2].Reason != "field_not_permitted" || h[3].BasisReference != updated.Edition+"/replacement" {
+	h, err := audit.ReadHistory(t.Context(), s, "exchange:"+replacement.Recipient)
+	if err != nil || len(h) != 4 || h[1].Reason != "expired" || h[2].Reason != "field_not_permitted" || h[3].BasisReference != edition+"/replacement" {
 		t.Fatalf("attempt history: %+v, %v", h, err)
 	}
 }

@@ -174,6 +174,8 @@ func (s *Service) publishOwnership(ctx context.Context, tx pgx.Tx, app Applicati
 		return err
 	}
 	subject := ownershipSubject{partyInfo: partyRecord{Reference: app.Party, Office: app.Office}, taxpayer: taxpayer}
-	_, err = s.commitOwnership(ctx, tx, subject, ownershipDeclarationRow{Decl: decl, Payload: payload}, people, c.now, c.requestID, auth.Principal{ID: c.actor})
+	_, err = s.commitOwnership(ctx, tx, subject, ownershipDeclarationRow{Decl: decl, Payload: payload}, people, ownershipApproval{
+		actor: auth.Principal{ID: c.actor}, requestID: c.requestID, now: c.now,
+	})
 	return err
 }

@@ -133,14 +133,20 @@ func hasOpenLegalReferral(ctx context.Context, db store.DBTX, application string
 	return found, nil
 }
 
-func answerLegalReferral(ctx context.Context, db store.DBTX, reference, answeredBy, opinion string,
-	evidence []string, digests map[string]string, now time.Time) (bool, error) {
+type legalAnswer struct {
+	answeredBy, opinion string
+	evidence            []string
+	digests             map[string]string
+	now                 time.Time
+}
+
+func answerLegalReferral(ctx context.Context, db store.DBTX, reference string, answer legalAnswer) (bool, error) {
 	tag, err := db.Exec(ctx,
 		`UPDATE legal_referral
 		 SET state = 'answered', answered_by = $2, opinion = $3,
 		     evidence_references = $4, answered_at = $5, updated_at = $5, attachment_digests = $6
 		 WHERE reference = $1 AND state = 'open'`,
-		reference, answeredBy, opinion, evidence, now, digests,
+		reference, answer.answeredBy, answer.opinion, answer.evidence, answer.now, answer.digests,
 	)
 	if err != nil {
 		return false, fmt.Errorf("answer legal referral: %w", err)

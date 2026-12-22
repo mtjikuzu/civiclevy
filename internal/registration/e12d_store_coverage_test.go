@@ -72,7 +72,9 @@ func e12dAssertClosedStoreQueryErrors(t *testing.T, s *testServer) {
 	if _, err := hasOpenLegalReferral(ctx, s.store, "a"); err == nil {
 		t.Fatal("hasOpenLegalReferral on closed store = nil, want error")
 	}
-	if _, err := answerLegalReferral(ctx, s.store, "r", "a", "o", []string{"e"}, map[string]string{"PROOF12345": legalDigest}, fixedInstant); err == nil {
+	if _, err := answerLegalReferral(ctx, s.store, "r", legalAnswer{
+		answeredBy: "a", opinion: "o", evidence: []string{"e"}, digests: map[string]string{"PROOF12345": legalDigest}, now: fixedInstant,
+	}); err == nil {
 		t.Fatal("answerLegalReferral on closed store = nil, want error")
 	}
 	if _, _, err := loadProcessingRow(ctx, s.store, "a", false); err == nil {
@@ -202,10 +204,14 @@ func e12dAssertLegalReferralEdgeRows(t *testing.T, s *testServer, reference stri
 		 VALUES ('legal-edge', $1, 1, 'q', 'open', 'sup', 'A', 'EXAMPLE-1', $2, $2)`, reference, fixedInstant); err != nil {
 		t.Fatalf("insert legal referral: %v", err)
 	}
-	if answered, err := answerLegalReferral(ctx, s.store, "legal-edge", "officer", "opinion", []string{"PROOF12345"}, map[string]string{"PROOF12345": legalDigest}, fixedInstant); err != nil || !answered {
+	answer := legalAnswer{
+		answeredBy: "officer", opinion: "opinion", evidence: []string{"PROOF12345"},
+		digests: map[string]string{"PROOF12345": legalDigest}, now: fixedInstant,
+	}
+	if answered, err := answerLegalReferral(ctx, s.store, "legal-edge", answer); err != nil || !answered {
 		t.Fatalf("answerLegalReferral = %v, %v", answered, err)
 	}
-	if answered, err := answerLegalReferral(ctx, s.store, "legal-edge", "officer", "opinion", []string{"PROOF12345"}, map[string]string{"PROOF12345": legalDigest}, fixedInstant); err != nil || answered {
+	if answered, err := answerLegalReferral(ctx, s.store, "legal-edge", answer); err != nil || answered {
 		t.Fatalf("answerLegalReferral already answered = %v, %v want false,nil", answered, err)
 	}
 	// Duplicate insert translates unique violation to ErrStateConflict.
