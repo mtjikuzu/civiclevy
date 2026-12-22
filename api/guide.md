@@ -203,6 +203,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/parties/drafts/{id}` | `get_api_v1_parties_drafts_id` |
 | PUT | `/api/v1/parties/drafts/{id}` | `put_api_v1_parties_drafts_id` |
 | GET | `/api/v1/parties/drafts/{id}/completeness` | `get_api_v1_parties_drafts_id_completeness` |
+| GET | `/api/v1/deliveries` | `get_api_v1_deliveries` |
+| POST | `/api/v1/deliveries/dead-letters/{id}/requeue` | `post_api_v1_deliveries_dead_letters_id_requeue` |
 | GET | `/api/v1/audit/timeline` | `get_api_v1_audit_timeline` |
 | GET | `/api/v1/audit/progress` | `get_api_v1_audit_progress` |
 | POST | `/api/v1/registrations/light` | `post_api_v1_registrations_light` |
@@ -466,6 +468,13 @@ Operation families:
   one separate customs trader code to an active taxpayer when the pack enables
   separate customs codes. The active link is one-to-one in both directions;
   the permanent TIN remains the default Trader ID otherwise.
+- **Delivery status**. Auditors and supervisors can use
+  `GET /api/v1/deliveries?subject=draft-one` with an application reference
+  to see the status across subscribers in their active office. Use
+  `destination=local` alone or alongside the subject to narrow the list.
+  A supervisor can send `POST /api/v1/deliveries/dead-letters/7/requeue`
+  with the unresolved letter ID and an optional `Idempotency-Key`. This
+  puts the same event back at the head of its destination and subject queue.
 - **Audit**: `GET /api/v1/audit/timeline` is auditor-only, scoped to the
   auditor's active office, keyset-paginated (`limit` default 50, capped 200) and
   excludes access/refusal evidence. `GET /api/v1/audit/progress` is the
