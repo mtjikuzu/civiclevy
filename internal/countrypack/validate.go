@@ -19,6 +19,7 @@ const (
 	reasonMissingCode         = "missing code"
 	reasonDuplicateCode       = "duplicate code"
 	settingDiscoverySources   = "discovery.sources"
+	settingTaxTypes           = "taxes.types"
 	settingMandatesKinds      = "mandates.kinds"
 	reasonUnorderedThresholds = "unordered thresholds"
 	reasonInvalidThreshold    = "invalid threshold"
@@ -187,7 +188,7 @@ func (p *Pack) checkCatalogues() error {
 		return invalid(settingDocumentKinds, "missing document kinds")
 	}
 	if len(p.Taxes.Types) == 0 {
-		return invalid("taxes.types", "missing tax types")
+		return invalid(settingTaxTypes, "missing tax types")
 	}
 	if len(p.Compulsory.Sources) == 0 {
 		return invalid("compulsory.sources", "missing authority sources")
@@ -217,7 +218,7 @@ func (p *Pack) checkCatalogueUniqueness() error {
 	if err := unique(settingDocumentKinds, p.Identity.DocumentKinds, func(d DocumentKind) string { return d.Code }); err != nil {
 		return err
 	}
-	if err := unique("taxes.types", p.Taxes.Types, func(t TaxType) string { return t.Code }); err != nil {
+	if err := unique(settingTaxTypes, p.Taxes.Types, func(t TaxType) string { return t.Code }); err != nil {
 		return err
 	}
 	if err := unique(settingMandatesKinds, p.Mandates.Kinds, func(k MandateKind) string { return k.Code }); err != nil {
@@ -801,7 +802,7 @@ func (p *Pack) checkProcessing() error {
 	if p.Processing.CaptureDays <= 0 {
 		return invalid("processing.captureDays", reasonImpossibleRange)
 	}
-	if p.Processing.DigitalVatDeadlineHours <= 0 {
+	if hours := p.Processing.DigitalVatDeadlineHours; hours <= 0 || int64(hours) > math.MaxInt64/int64(time.Hour) {
 		return invalid("processing.digitalVatDeadlineHours", reasonImpossibleRange)
 	}
 	return p.Processing.Deadlines.validate()
@@ -1163,6 +1164,9 @@ func (p *Pack) checkAgeBounds() error {
 }
 
 func (p *Pack) checkDigitalVAT() error {
+	if !p.HasTaxType(TaxTypeVAT) {
+		return invalid(settingTaxTypes, "digital VAT requires VAT")
+	}
 	const setting = "digitalVatDomesticRequirements"
 	if p.DigitalVATDomesticRequirements == nil {
 		return invalid(setting, "explicit list required")
