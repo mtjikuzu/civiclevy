@@ -7829,6 +7829,30 @@ components:
         beneficiary: { type: string, maxLength: 160, description: Beneficiary name for a trust subtype. }
         correspondence_preference: { type: string, maxLength: 40, description: Optional correspondence delivery preference. }
         postal_preference: { type: string, maxLength: 40, description: Optional postal delivery preference. }
+    RegistrationDetails:
+      type: object
+      additionalProperties: false
+      description: |
+        Declare only fields applicable to this selection. Personal income requires
+        a category and distinct income sources. Corporate categories can require
+        a licence, head office country, exemption evidence or partner count.
+        Payroll requires total, permanent, temporary and pay_day. The sum of
+        permanent and temporary employees cannot exceed the total. Category
+        codes, sources, partner minimums and pay days follow the country pack.
+      properties:
+        category: { type: string }
+        income_sources:
+          type: array
+          uniqueItems: true
+          items: { type: string }
+        licence: { type: string }
+        head_office_country: { type: string }
+        exemption_evidence: { type: string }
+        partner_count: { type: integer, minimum: 0 }
+        total: { type: integer, minimum: 0 }
+        permanent: { type: integer, minimum: 0 }
+        temporary: { type: integer, minimum: 0 }
+        pay_day: { type: integer }
     TaxChoice:
       type: object
       required: [type]
@@ -7836,6 +7860,7 @@ components:
         type: { type: string, maxLength: 40, description: Country pack tax type code }
         requested_start: { type: string, description: Date-only YYYY-MM-DD requested start day; omitted means on completion for an initial choice or the request day for a later request. The literal on_completion is returned in decisions for an initial empty start. }
         voluntary: { type: boolean, default: false }
+        details: { $ref: '#/components/schemas/RegistrationDetails' }
     TaxDecision:
       type: object
       required: [type, outcome, rule_id, pack_version, reasons, provisional]
@@ -8230,7 +8255,7 @@ components:
         updated_at: { type: string, format: date-time }
     TypeRegistration:
       type: object
-      required: [reference, taxpayer, type, state, requested_start, requester, requested_at, voluntary, provisional, pack_version, revision, created_at, updated_at]
+      required: [reference, taxpayer, type, state, requested_start, requester, requested_at, voluntary, provisional, dormant, exempt, pack_version, revision, created_at, updated_at]
       properties:
         reference: { type: string }
         taxpayer: { type: string }
@@ -8241,6 +8266,9 @@ components:
         requested_at: { type: string, format: date-time }
         voluntary: { type: boolean }
         provisional: { type: boolean }
+        dormant: { type: boolean }
+        exempt: { type: boolean }
+        details: { $ref: '#/components/schemas/RegistrationDetails' }
         pack_version: { type: string }
         source_application: { type: string }
         compulsory: { $ref: '#/components/schemas/CompulsoryRegistration' }

@@ -2997,8 +2997,10 @@ func (s *Service) persistTypeRegistrations(ctx context.Context, tx pgx.Tx, in ty
 			return nil, domain.ErrConflict
 		}
 		start := typeChoiceStart(choice, in.compulsory, registrationDay)
+		category := tax.Category(choice.Details)
 		reg := TypeRegistration{
-			requestBatch: batch, Provisional: tax.Provisional,
+			requestBatch: batch, Provisional: tax.Provisional || category.Provisional,
+			Details: choice.Details, Dormant: category.Dormant, Exempt: category.Exempt,
 			Reference: typeRegistrationReference(), Taxpayer: in.taxpayer, Type: choice.Type,
 			State: TypeRegistrationStatePending, RequestedStart: start, Requester: in.requester,
 			RequestedAt: in.now, Voluntary: choice.Voluntary, PackVersion: in.packVersion,

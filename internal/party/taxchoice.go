@@ -121,6 +121,7 @@ func EvaluateTaxChoices(profile Profile, choices []countrypack.TaxChoice, pack *
 // the whole batch through the returned issues.
 func ValidateTaxChoices(profile Profile, choices []countrypack.TaxChoice, pack *countrypack.Pack, today string, initial bool, opts ...countrypack.EvalOption) ([]countrypack.TaxChoice, []countrypack.TaxDecision, []FieldIssue) {
 	normalized, bad, issues := prepareTaxChoices(choices, pack, initial, today)
+	issues = append(issues, taxDetailIssues(profile, normalized, pack)...)
 	facts := TaxChoiceFacts(profile, today, initial, false)
 	decisions := pack.EvaluateTaxChoices(normalized, facts, opts...)
 	for i, choice := range normalized {
@@ -153,6 +154,7 @@ func ValidateTaxChoices(profile Profile, choices []countrypack.TaxChoice, pack *
 func ValidateCompulsoryTaxChoices(profile Profile, choices []countrypack.TaxChoice, pack *countrypack.Pack,
 	statutoryStart, today string, opts ...countrypack.EvalOption) ([]countrypack.TaxChoice, []countrypack.TaxDecision, []FieldIssue) {
 	normalized, bad, issues := prepareTaxChoices(choices, pack, false, today)
+	issues = append(issues, taxDetailIssues(profile, normalized, pack)...)
 	facts := TaxChoiceFacts(profile, today, false, true)
 	decisions := pack.EvaluateTaxChoices(normalized, facts, opts...)
 	for i := range normalized {
@@ -189,7 +191,7 @@ func RecheckTaxChoices(profile Profile, choices []countrypack.TaxChoice, pack *c
 		return []FieldIssue{}
 	}
 	facts := TaxChoiceFacts(profile, today, true, true)
-	issues := issueList{}
+	issues := taxDetailIssues(profile, choices, pack)
 	for i, decision := range pack.EvaluateTaxChoices(choices, facts, opts...) {
 		choice := choices[i]
 		if decision.Outcome == countrypack.TaxOutcomeRefused {
