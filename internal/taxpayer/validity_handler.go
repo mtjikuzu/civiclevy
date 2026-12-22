@@ -17,7 +17,7 @@ import (
 const ValidityPath = "/api/v1/public/validity"
 
 // NewValidityHandler exposes only the anonymous projection.
-func NewValidityHandler(s *Service) http.Handler {
+func NewValidityHandler(s *Service, signer ConsultationSigner) http.Handler {
 	mux := httproute.NewMux()
 	mux.Handle(ValidityPath, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -36,7 +36,7 @@ func NewValidityHandler(s *Service) http.Handler {
 			input = q.Get("number")
 		}
 		id := api.RequestID(r.Context())
-		out, retry, err := s.lookup(r.Context(), client, input, id)
+		out, retry, err := s.lookup(r.Context(), client, input, id, signer)
 		switch {
 		case retry > 0:
 			w.Header().Set("Retry-After", strconv.Itoa(int((retry+time.Second-1)/time.Second)))

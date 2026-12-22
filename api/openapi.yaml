@@ -124,7 +124,7 @@ paths:
       operationId: getPublicValidity
       tags: [Taxpayer]
       summary: Check one TIN or VAT number
-      description: Anonymous, rate-limited check. Individual TINs return only valid and status. Business TINs and VAT accounts include the registered business or trade name when available, start date and any cessation date. Unknown numbers and unpublished states return inactive.
+      description: Anonymous, rate-limited check. Individual TINs return only valid and status. Business TINs and VAT accounts include the registered business or trade name when available, start date, any cessation date, answer time and signed consultation reference. Unknown numbers and unpublished states return inactive without proof.
       security: []
       x-access-policy:
         roles: []
@@ -154,6 +154,8 @@ paths:
                   name: { type: string }
                   effective_date: { type: string, format: date }
                   cessation_date: { type: string, format: date }
+                  answer_time: { type: string, format: date-time, description: UTC instant of the published business or VAT answer. }
+                  consultation_reference: { type: string, description: Compact Ed25519 JWS binding the canonical number and answer time to the disclosed validity fields. }
               example: { valid: false, status: deregistered }
         '422': { $ref: '#/components/responses/Validation' }
         '429':

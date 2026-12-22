@@ -37,6 +37,15 @@ statuses are `suspended`, `deregistered` and `inactive`. Unknown numbers return
 apply. On 429 wait the number of seconds in `Retry-After`. An unavailable
 disclosure grant returns 503.
 
+Published business and VAT answers include a UTC `answer_time` and a fresh
+`consultation_reference`. Verify the compact JWS with the trusted pack credential
+public key for `kid`, requiring Ed25519 (`alg` of `EdDSA`) and `typ` of
+`civiclevy-consultation+jws`. Check the signed `number` against the canonical
+TIN or VAT FIN and `answer_time` against the response. The signed `result` must
+match all remaining response fields after removing the time and reference.
+A random `nonce` distinguishes simultaneous checks. The proof records the
+answer at that instant. Individual TINs and inactive replies carry no proof.
+
 The public issuer resource at `/credentials/status` returns a signed Bitstring
 Status List 1.0 as `application/vc+jwt`. Fetch the shared list without a principal
 or serial. Verify the list signature and issuer before reading the bit at the

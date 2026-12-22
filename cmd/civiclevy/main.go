@@ -173,7 +173,7 @@ func wireStoreServices(ctx context.Context, st *store.Store, pack *countrypack.P
 	timelineSvc := audit.NewTimelineService(st, writer, c)
 	taskSvc := buildClearance(st, pack, c, logger)
 	opts = append(opts,
-		server.WithPublicRoute(taxpayer.ValidityPath, taxpayer.NewValidityHandler(tinSvc)),
+		server.WithPublicRoute(taxpayer.ValidityPath, taxpayer.NewValidityHandler(tinSvc, signer)),
 		server.WithRoute("/api/v1/audit/", audit.NewTimelineHandler(timelineSvc)),
 		server.WithRoute("/api/v1/task-notices/", clearance.NewHandler(taskSvc)),
 		server.WithRoute("/api/v1/registrations/", regHandler),

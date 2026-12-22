@@ -8,6 +8,7 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/credential"
 )
 
 func TestValidityWindowUsesBothRollingLimits(t *testing.T) {
@@ -57,7 +58,11 @@ func TestValidityAnonymousAuditAndWithholding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := NewValidityHandler(svc)
+	signer, err := credential.NewSigner(svc.pack)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewValidityHandler(svc, signer)
 	check := func(method, number string, want int) {
 		t.Helper()
 		r := httptest.NewRequestWithContext(api.WithRequestID(t.Context(), "lookup-test"), method, ValidityPath+"?number="+number, nil)
