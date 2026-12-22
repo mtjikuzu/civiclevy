@@ -43,13 +43,15 @@ code { font-size:.9rem; user-select:all }
 </div>
 <p id="error" role="alert"></p>
 </form>
-<div role="status" aria-atomic="true" id="result"></div>
+<output id="progress" for="number"></output>
+<div aria-live="polite" aria-atomic="true" id="result"></div>
 </main>
 <script nonce="{{.}}">
 "use strict";
 const form = document.querySelector("form");
 const number = document.getElementById("number");
 const error = document.getElementById("error");
+const progress = document.getElementById("progress");
 const result = document.getElementById("result");
 const date = new Intl.DateTimeFormat("en-GB", { dateStyle:"long", timeZone:"UTC" });
 
@@ -93,7 +95,7 @@ form.addEventListener("submit", async event => {
   const button = form.querySelector("button");
   button.disabled = true;
   number.readOnly = true;
-  result.textContent = "Checking…";
+  progress.value = "Checking…";
   try {
     const query = new URLSearchParams({number:number.value.trim()});
     const response = await fetch("/api/v1/public/validity?" + query, {credentials:"omit", cache:"no-store"});
@@ -113,7 +115,7 @@ form.addEventListener("submit", async event => {
   } catch {
     error.textContent = "Could not check the number. Try again later.";
   } finally {
-    if (error.textContent) result.replaceChildren();
+    progress.value = "";
     button.disabled = false;
     number.readOnly = false;
   }

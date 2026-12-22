@@ -2,11 +2,8 @@ package registration
 
 import (
 	"fmt"
-	"net/http/httptest"
 	"testing"
 	"time"
-
-	"github.com/mtjikuzu/civiclevy/internal/browsertest"
 )
 
 func TestE14kDeregisteredBusinessAndIndividualDisclosure(t *testing.T) {
@@ -19,15 +16,12 @@ func TestE14kDeregisteredBusinessAndIndividualDisclosure(t *testing.T) {
 	req := e4eProposeLiquidationBlocked(t, s, company.TIN, "2027-06-18")
 	e4eAttachLiquidatorCertificate(t, s, company.TIN, req.Reference, "2027-06-18")
 	e4eAssertLiquidationApprovedAndDistinct(t, s, company.TIN, req.Reference)
-	srv := httptest.NewServer(s.handler)
-	defer srv.Close()
-	script := fmt.Sprintf("const url=%q, business=%q, individual=%q, name=%q;\n", srv.URL+"/lookup", company.TIN, individual, profile["registered_name"])
-	browsertest.Run(t, script+lookupJourney)
+	script := fmt.Sprintf("const business=%q, individual=%q, name=%q;\n", company.TIN, individual, profile["registered_name"])
+	browserJourney(t, s, "/lookup", script+lookupJourney)
 }
 
 const lookupJourney = `
 function check(ok, message) { if (!ok) throw new Error(message) }
-await page.open(url)
 await page.eval(() => {
  const request = window.fetch
  window.fetch = async (...args) => {
@@ -56,5 +50,22 @@ check(await page.eval(() => Object.keys(window.reply).sort().join() === "status,
 check(await page.eval(() => [...document.querySelectorAll("dt,dd")].map(el=>el.textContent).join() ===
  "Validity,Valid,Status,Active"), "individual page")
 check(!(await page.eval(() => document.body.textContent)).includes(proof), "stale reference")
-console.log("journey passed")
 `
+
+func TestE14kLookupAnnouncesInvalidNumberAndSharedLimit(t *testing.T) {
+	t.Parallel()
+	s, _ := validityServer(t)
+	s.pack.PublicLookup.PerClientPerMinute = 1
+	browserJourney(t, s, "/lookup", `
+await page.press("Tab")
+await page.type("invalid")
+await page.press("Enter")
+await page.wait("input[aria-invalid=true]")
+if (!await page.eval(() => document.activeElement.id === "number" &&
+ document.querySelector("[role=alert]").textContent.includes("TIN"))) throw new Error("invalid number")
+await page.press("Enter")
+await page.wait("#error:not(:empty)")
+if (!await page.eval(() => document.querySelector("#error").textContent.includes("60 seconds") &&
+ !document.querySelector("#result").textContent)) throw new Error("retry delay")
+`)
+}
