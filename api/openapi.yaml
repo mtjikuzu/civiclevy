@@ -7898,6 +7898,13 @@ components:
       required: [kind, purpose, profile]
       additionalProperties: false
       properties:
+        walk_in:
+          type: object
+          additionalProperties: false
+          description: Assisted amendment only. Present the agent and mandate at capture to enable bank changes. Revisions reuse this binding.
+          properties:
+            representative: { type: string, description: Verified representative agent reference. }
+            digital_bank_authority_reference: { type: string, description: Accepted taxpayer-signed walk_in_bank_change mandate reference. }
         kind: { type: string, enum: [individual, organisation] }
         purpose: { type: string, enum: [full, light, digital_vat, profile_amendment] }
         subject_party: { type: string }
@@ -7952,14 +7959,14 @@ components:
           properties:
             identity_evidence_references:
               type: array
-              description: Distinct valid representative identity proof references; at least 2 are required.
+              description: Distinct valid representative identity proofs meeting the country pack minimum.
               items: { type: string, maxLength: 32 }
             power_of_attorney_references:
               type: array
-              description: Valid power-of-attorney evidence references; at least 1 is required.
+              description: Distinct valid power-of-attorney proofs meeting the country pack minimum.
               items: { type: string, maxLength: 32 }
-            digital_bank_authority: { type: boolean, description: Explicit digital authority to change bank fields. }
-            digital_bank_authority_reference: { type: string, maxLength: 32, description: Signed digital bank authority reference token. }
+            digital_bank_authority: { type: boolean, deprecated: true, description: Ignored. This flag grants no authority. }
+            digital_bank_authority_reference: { type: string, description: Same mandate reference as capture. Rechecked at submission and approval. }
     ReasonRequest:
       type: object
       required: [revision, reason]
@@ -8352,6 +8359,7 @@ components:
       required: [representative, actions, valid_from, valid_until]
       additionalProperties: false
       properties:
+        step_up_proof: { type: string, writeOnly: true, description: Taxpayer step-up required to sign an offer containing walk_in_bank_change. This action grants no delegated bank access. }
         representative: { type: string, description: Verified representative agent reference. }
         actions: { type: array, items: { type: string }, description: Pack and kind configured action codes. }
         tax_types: { type: array, items: { type: string }, description: Enabled tax types; empty means every enabled type the actions apply to. }
@@ -8486,6 +8494,13 @@ components:
       type: object
       required: [reference, kind, purpose, state, revision, source, maker, office, pack_version, profile, schema, selections, capture_due_date, created_at, updated_at]
       properties:
+        field_permissions:
+          type: object
+          readOnly: true
+          description: Current permissions for assisted profile amendments.
+          required: [bank_reference_read_only]
+          properties:
+            bank_reference_read_only: { type: boolean }
         company_check: { $ref: '#/components/schemas/CompanyCheck' }
         capture_due_date:
           type: string

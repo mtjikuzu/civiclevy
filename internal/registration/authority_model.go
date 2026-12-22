@@ -7,10 +7,6 @@ import (
 )
 
 const (
-	// WalkInIdentityProofThreshold is the number of distinct valid
-	// representative identity proofs required for a walk-in submission.
-	WalkInIdentityProofThreshold = 2
-
 	sourceAssisted = "assisted"
 
 	walkInIdentityPointer = "/walk_in/identity_evidence_references"
@@ -26,11 +22,10 @@ const (
 	riskSignalQueued         = "queued"
 	riskSignalCleared        = "cleared"
 
-	reasonInsufficientProofs         = "insufficient_proofs"
-	reasonDigitalBankAuthority       = "digital_bank_authority_required"
-	reasonBankConfirmationRequired   = "bank_confirmation_required"
-	evidenceReferenceFormatDetail    = "evidence references must be 8 to 32 letters or digits"
-	defaultDigitalAuthorityReference = "digital-bank-authority"
+	reasonInsufficientProofs       = "insufficient_proofs"
+	reasonDigitalBankAuthority     = "digital_bank_authority_required"
+	reasonBankConfirmationRequired = "bank_confirmation_required"
+	evidenceReferenceFormatDetail  = "evidence references must be 8 to 32 letters or digits"
 
 	sharedBankReferencePrefix = "sharedbank-"
 	riskSignalReferencePrefix = "risksig-"
@@ -38,9 +33,10 @@ const (
 )
 
 // WalkInRepresentative carries the representative authority evidence supplied
-// with a walk-in profile-amendment submission. The digital bank authority is an
-// explicit signed mandate, either a reference token or an explicit grant.
+// with a walk-in profile-amendment submission. The legacy boolean is ignored. Only
+// the captured and revalidated mandate can authorize a bank change.
 type WalkInRepresentative struct {
+	agent                         string
 	IdentityEvidenceReferences    []string `json:"identity_evidence_references,omitempty"`
 	PowerOfAttorneyReferences     []string `json:"power_of_attorney_references,omitempty"`
 	DigitalBankAuthority          bool     `json:"digital_bank_authority,omitempty"`
