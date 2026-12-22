@@ -138,25 +138,14 @@ func (s *Service) enforceWalkInSubmission(ctx context.Context, tx pgx.Tx, app Ap
 	return nil
 }
 
-func (s *Service) finishAmendmentAuthority(ctx context.Context, tx pgx.Tx, app Application,
-	plan tierRoutePlan, walkIn WalkInRepresentative, walkInRequired bool, now time.Time) error {
-	if walkInRequired {
-		if err := s.insertWalkInAuthority(ctx, tx, app, walkIn, now); err != nil {
-			return err
-		}
-	}
-	if !plan.bankDetailsChanged || app.Profile.BankReference == nil {
+func (s *Service) captureWalkInAuthority(ctx context.Context, tx pgx.Tx, app Application, walkIn WalkInRepresentative, required, bankChanged bool, now time.Time) error {
+	if !required {
 		return nil
 	}
-	taxpayer, found, err := loadTaxpayerByParty(ctx, tx, app.Party)
-	if err != nil {
+	if err := s.enforceWalkInSubmission(ctx, tx, app, &walkIn, bankChanged); err != nil {
 		return err
 	}
-	if !found {
-		return fmt.Errorf("taxpayer missing for party %s", app.Party)
-	}
-	return s.evaluateSharedBankProposal(ctx, tx, app, taxpayer.Reference,
-		*app.Profile.BankReference, now)
+	return s.insertWalkInAuthority(ctx, tx, app, walkIn, now)
 }
 
 func (s *Service) insertWalkInAuthority(ctx context.Context, tx pgx.Tx, app Application,

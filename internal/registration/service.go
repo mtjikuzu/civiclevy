@@ -704,7 +704,7 @@ func (s *Service) showCandidates(actor auth.Principal, app Application) bool {
 
 func (s *Service) hydrate(ctx context.Context, actor auth.Principal, app *Application) error {
 	app.CaptureDueDate = party.CaptureDueDate(app.CaptureDueDate, app.CreatedAt, s.pack)
-	if err := s.hydrateAmendment(ctx, app); err != nil {
+	if err := s.hydrateProposal(ctx, app); err != nil {
 		return err
 	}
 	contributors, err := loadContributors(ctx, s.store, app.Reference)
@@ -1082,7 +1082,7 @@ type submissionDetails struct {
 
 func (s *Service) finishSubmission(ctx context.Context, tx pgx.Tx, actor auth.Principal,
 	requestID string, d submissionDetails) (result, error) {
-	if err := s.screenSharedControl(ctx, tx, d.app, d.now); err != nil {
+	if err := s.screenLinkedSignals(ctx, tx, d.app, d.now); err != nil {
 		return result{}, err
 	}
 	if err := s.captureSubmissionChanges(ctx, tx, d.app, d.now); err != nil {
@@ -1374,10 +1374,8 @@ func (s *Service) amendmentSubmissionGate(ctx context.Context, tx pgx.Tx, actor 
 	if err != nil {
 		return "", nil, err
 	}
-	if walkInRequired {
-		if err := s.enforceWalkInSubmission(ctx, tx, app, &walkIn, plan.bankDetailsChanged); err != nil {
-			return "", nil, err
-		}
+	if err := s.captureWalkInAuthority(ctx, tx, app, walkIn, walkInRequired, plan.bankDetailsChanged, now); err != nil {
+		return "", nil, err
 	}
 	lineage, holds, err := s.screenExistingParty(ctx, tx, actor, requestID, app, subject)
 	if err != nil {
@@ -1385,9 +1383,6 @@ func (s *Service) amendmentSubmissionGate(ctx context.Context, tx pgx.Tx, actor 
 	}
 	holds = s.amendmentReviewHolds(holds, plan)
 	if _, err := s.recordAmendmentTier(ctx, tx, app, plan, now); err != nil {
-		return "", nil, err
-	}
-	if err := s.finishAmendmentAuthority(ctx, tx, app, plan, walkIn, walkInRequired, now); err != nil {
 		return "", nil, err
 	}
 	return lineage, holds, nil
@@ -2231,7 +2226,7 @@ func (s *Service) approveCore(ctx context.Context, tx pgx.Tx, actor auth.Princip
 	if app.Purpose == PurposeProfileAmendment {
 		approval.SkipProfileKeys = true
 	}
-	if err := s.screenSharedControl(ctx, tx, app, now); err != nil {
+	if err := s.screenLinkedSignals(ctx, tx, app, now); err != nil {
 		return result{}, err
 	}
 	check, err := s.duplicate.CheckApprovalTx(ctx, tx, approval)
@@ -2487,6 +2482,10 @@ func (s *Service) completeApprovalWithConfirmation(ctx context.Context, tx pgx.T
 	if app.Purpose == PurposeProfileAmendment {
 		return s.completeAmendmentWithConfirmation(ctx, tx, app, completion)
 	}
+	shared, err := s.prepareSharedBankCommit(ctx, tx, app, completion.confirmation)
+	if err != nil {
+		return result{}, err
+	}
 	requestedTypes, err := s.onboardingTypeChoices(app, now)
 	if err != nil {
 		return result{}, err
@@ -2502,6 +2501,9 @@ func (s *Service) completeApprovalWithConfirmation(ctx context.Context, tx pgx.T
 		return result{}, err
 	}
 	app.TaxpayerRef = taxpayer.Reference
+	if err := finalizeLinkedSignals(ctx, tx, app, shared, now); err != nil {
+		return result{}, err
+	}
 	if err := s.publishOwnership(ctx, tx, app, party.Profile{}, completion); err != nil {
 		return result{}, err
 	}
@@ -2695,7 +2697,7 @@ type amendmentCommit struct {
 	taxpayer     TaxpayerSummary
 	priorProfile party.Profile
 	route        TierRouting
-	shared       *sharedBankCommit
+	shared       *sharedBankRequest
 }
 
 func (s *Service) prepareAmendmentCommit(ctx context.Context, tx pgx.Tx, app *Application,
@@ -2721,7 +2723,7 @@ func (s *Service) prepareAmendmentCommit(ctx context.Context, tx pgx.Tx, app *Ap
 	if err := s.checkYearEnd(ctx, tx, app, priorProfile, resolveEffectiveDate(completion.effectiveDate, completion.now)); err != nil {
 		return amendmentCommit{}, err
 	}
-	shared, err := s.prepareSharedBankCommit(ctx, tx, *app, route.BankDetailsChanged, completion.confirmation, completion.now)
+	shared, err := s.prepareSharedBankCommit(ctx, tx, *app, completion.confirmation)
 	if err != nil {
 		return amendmentCommit{}, err
 	}
@@ -2819,11 +2821,11 @@ func (s *Service) completeAmendmentWithConfirmation(ctx context.Context, tx pgx.
 }
 
 func (s *Service) finishAmendmentCommit(ctx context.Context, tx pgx.Tx, app Application,
-	shared *sharedBankCommit, taxpayer TaxpayerSummary, now time.Time, deliveries []string) (result, error) {
+	shared *sharedBankRequest, taxpayer TaxpayerSummary, now time.Time, deliveries []string) (result, error) {
 	if err := stopProcessingClock(ctx, tx, app.Reference, now); err != nil {
 		return result{}, err
 	}
-	if err := s.applySharedBankCommit(ctx, tx, app, shared, now); err != nil {
+	if err := finalizeLinkedSignals(ctx, tx, app, shared, now); err != nil {
 		return result{}, err
 	}
 	if err := s.releaseMaintenanceReservation(ctx, tx, app); err != nil {
@@ -3749,7 +3751,7 @@ func (s *Service) profileViewFromTx(ctx context.Context, tx pgx.Tx, partyInfo pa
 	return view, nil
 }
 
-func (s *Service) hydrateAmendment(ctx context.Context, app *Application) error {
+func (s *Service) hydrateProposal(ctx context.Context, app *Application) error {
 	if app.Purpose == PurposeProfileAmendment {
 		route, found, err := loadTierRoute(ctx, s.store, app.Reference, app.Revision)
 		if err != nil {
@@ -3758,16 +3760,16 @@ func (s *Service) hydrateAmendment(ctx context.Context, app *Application) error 
 		if found {
 			app.TierRouting = &route
 		}
-		shared, sharedFound, err := loadSharedBankRequest(ctx, s.store, app.Reference, app.Revision)
-		if err != nil {
-			return err
-		}
-		if sharedFound && shared.Shared {
-			app.SharedBank = &SharedBankStatus{
-				Shared:                   true,
-				Cleared:                  shared.Cleared,
-				RequiresBankConfirmation: !shared.Cleared,
-			}
+	}
+	shared, sharedFound, err := loadSharedBankRequest(ctx, s.store, app.Reference, app.Revision)
+	if err != nil {
+		return err
+	}
+	if sharedFound && shared.Shared {
+		app.SharedBank = &SharedBankStatus{
+			Shared:                   true,
+			Cleared:                  shared.Cleared,
+			RequiresBankConfirmation: !shared.Cleared,
 		}
 	}
 	return nil
