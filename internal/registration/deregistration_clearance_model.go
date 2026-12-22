@@ -51,6 +51,7 @@ const (
 	DeregistrationReasonZeroBalance             = "zero_balance"
 	DeregistrationReasonDebitWithinTolerance    = "debit_within_tolerance"
 	DeregistrationReasonDebitAboveTolerance     = "debit_above_tolerance"
+	DeregistrationReasonPayoutAccount           = "verified_payout_account_required"
 	DeregistrationReasonCreditRefundPending     = "credit_refund_pending"
 	DeregistrationReasonCreditRefundConfirmed   = "credit_refund_confirmed"
 	DeregistrationReasonCreditRefundRejected    = "credit_refund_rejected"
