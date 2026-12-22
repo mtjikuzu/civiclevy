@@ -155,6 +155,13 @@ func TestReservePersistsNormalisedKeyAndIsIdempotent(t *testing.T) {
 		t.Fatalf("history rows after retry = %d, want 1", got)
 	}
 
+	assertRevisedReservation(t, svc, st, rec)
+	assertReservationValidation(t, svc, st)
+	assertReservationTxChecks(t, svc, st)
+}
+
+func assertRevisedReservation(t *testing.T, svc *Service, st *store.Store, rec Reservation) {
+	t.Helper()
 	reviseCmd := reservationCommand("application-1", 2, individualSubject("000000001", "Ada Byron"))
 	reviseCmd.Subject.Locality = "City"
 	revised, err := svc.Reserve(t.Context(), reviseCmd)
@@ -176,9 +183,6 @@ func TestReservePersistsNormalisedKeyAndIsIdempotent(t *testing.T) {
 	if got := scalarInt(t, st, `SELECT count(*) FROM identity_record`); got != 1 {
 		t.Fatalf("reservation rows after revision = %d, want 1", got)
 	}
-
-	assertReservationValidation(t, svc, st)
-	assertReservationTxChecks(t, svc, st)
 }
 
 func assertReservationValidation(t *testing.T, svc *Service, st *store.Store) {
@@ -404,6 +408,28 @@ func runConcurrentReservations(t *testing.T, svc *Service, workers int) []concur
 
 func assertConcurrentWinner(t *testing.T, st *store.Store, results []concurrentReservationResult, workers int) string {
 	t.Helper()
+	winnerApp := singleReservationWinner(t, results)
+	// Results arrive in completion order. Identify the winner before checking
+	// any losing response for disclosure of its application reference.
+	for _, res := range results {
+		if res.err != nil && strings.Contains(res.err.Error(), winnerApp) {
+			t.Fatalf("loser error disclosed holder: %q", res.err.Error())
+		}
+	}
+	if got := scalarInt(t, st, `SELECT count(*) FROM identity_record`); got != 1 {
+		t.Fatalf("concurrent identity rows = %d, want 1", got)
+	}
+	if got := scalarString(t, st, `SELECT application FROM identity_record WHERE number = '000000001'`); got != winnerApp {
+		t.Fatalf("persisted winner application = %q, want %q", got, winnerApp)
+	}
+	if got := scalarInt(t, st, `SELECT count(*) FROM audit_record WHERE action = 'refusal' AND target = 'identity-reservation' AND reason = 'duplicate_identity'`); got != int64(workers-1) {
+		t.Fatalf("concurrent refusal audit rows = %d, want %d", got, workers-1)
+	}
+	return winnerApp
+}
+
+func singleReservationWinner(t *testing.T, results []concurrentReservationResult) string {
+	t.Helper()
 	winners := 0
 	winnerApp := ""
 	for _, res := range results {
@@ -418,21 +444,9 @@ func assertConcurrentWinner(t *testing.T, st *store.Store, results []concurrentR
 		if !errors.Is(res.err, ErrDuplicateIdentity) {
 			t.Fatalf("loser %s error = %v, want ErrDuplicateIdentity", res.application, res.err)
 		}
-		if strings.Contains(res.err.Error(), winnerApp) {
-			t.Fatalf("loser error disclosed holder: %q", res.err.Error())
-		}
 	}
 	if winners != 1 {
 		t.Fatalf("concurrent winners = %d, want 1", winners)
-	}
-	if got := scalarInt(t, st, `SELECT count(*) FROM identity_record`); got != 1 {
-		t.Fatalf("concurrent identity rows = %d, want 1", got)
-	}
-	if got := scalarString(t, st, `SELECT application FROM identity_record WHERE number = '000000001'`); got != winnerApp {
-		t.Fatalf("persisted winner application = %q, want %q", got, winnerApp)
-	}
-	if got := scalarInt(t, st, `SELECT count(*) FROM audit_record WHERE action = 'refusal' AND target = 'identity-reservation' AND reason = 'duplicate_identity'`); got != int64(workers-1) {
-		t.Fatalf("concurrent refusal audit rows = %d, want %d", got, workers-1)
 	}
 	return winnerApp
 }

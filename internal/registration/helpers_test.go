@@ -78,7 +78,7 @@ type testServer struct {
 	dupSvc       *duplicate.Service
 	tinSvc       *taxpayer.Service
 	handler      http.Handler
-	clock        clock.FixedClock
+	clock        clock.Clock
 	pack         *countrypack.Pack
 	writer       *audit.Writer
 	civilMu      sync.RWMutex
@@ -236,7 +236,11 @@ func newTestServerWith(t *testing.T, opts ...Option) *testServer {
 
 func newTestServerWithPack(t *testing.T, pack *countrypack.Pack, opts ...Option) *testServer {
 	t.Helper()
-	c := clock.NewFixedClock(fixedInstant)
+	return newTestServerAt(t, pack, clock.NewFixedClock(fixedInstant), opts...)
+}
+
+func newTestServerAt(t *testing.T, pack *countrypack.Pack, c clock.Clock, opts ...Option) *testServer {
+	t.Helper()
 	st := storetest.New(t)
 	writer := audit.NewWriter(c)
 	partySvc := party.NewService(st, pack, writer, c)
