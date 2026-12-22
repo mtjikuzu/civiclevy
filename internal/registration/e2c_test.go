@@ -77,10 +77,10 @@ func e2cCheckerPrincipal() auth.Principal {
 	}
 }
 
-func e2cDraft(t *testing.T, s *testServer, kind, purpose string, profile map[string]any, selections []any) party.Draft {
+func e2cDraft(t *testing.T, s *testServer, purpose string, profile map[string]any, selections []any) party.Draft {
 	t.Helper()
 	body := mustJSON(t, map[string]any{
-		"kind": kind, "purpose": purpose, "profile": profile, "selections": selections,
+		"kind": "organisation", "purpose": purpose, "profile": profile, "selections": selections,
 	})
 	rec := s.request(t, tokenOwner, http.MethodPost, "/api/v1/parties/drafts", body, "")
 	assertStatus(t, rec, http.StatusCreated)
@@ -93,7 +93,7 @@ func e2cDraft(t *testing.T, s *testServer, kind, purpose string, profile map[str
 
 func e2cApproveOrg(t *testing.T, s *testServer, profile map[string]any, selections []any) Application {
 	t.Helper()
-	draft := e2cDraft(t, s, "organisation", "full", profile, selections)
+	draft := e2cDraft(t, s, "full", profile, selections)
 	if len(selections) > 0 {
 		verifiedTurnoverProof(t, s, draft.Reference)
 	}
@@ -109,7 +109,7 @@ func e2cApproveOrg(t *testing.T, s *testServer, profile map[string]any, selectio
 
 func e2cAmendment(t *testing.T, s *testServer, profile map[string]any) party.Draft {
 	t.Helper()
-	return e2cDraft(t, s, "organisation", PurposeProfileAmendment, profile, nil)
+	return e2cDraft(t, s, PurposeProfileAmendment, profile, nil)
 }
 
 func e2cChangeLegalForm(profile map[string]any, target string) map[string]any {

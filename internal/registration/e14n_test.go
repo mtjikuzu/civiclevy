@@ -149,7 +149,7 @@ func TestE14nMatchCannotClearTaxTypeOrBeneficialOwner(t *testing.T) {
 			} else {
 				p["ownership"] = append(p["ownership"].([]map[string]any), map[string]any{"role": "director", "full_name": "Synthetic Owner", "identifier": "BO1", "voting_percent": "30"})
 			}
-			ref := e2cDraft(t, s, "organisation", PurposeProfileAmendment, p, choices).Reference
+			ref := e2cDraft(t, s, PurposeProfileAmendment, p, choices).Reference
 			e14nAddContributor(t, s, ref)
 			body := map[string]any{"revision": 1}
 			if tc.proof {
