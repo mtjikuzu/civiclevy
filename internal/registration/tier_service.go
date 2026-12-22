@@ -66,6 +66,17 @@ func (s *Service) planAmendmentTier(ctx context.Context, tx pgx.Tx, actor auth.P
 }
 
 func (s *Service) amendmentPaths(ctx context.Context, tx pgx.Tx, base party.Profile, app Application) ([]string, error) {
+	// Recheck at approval because registrations can change after submission.
+	if base.BankReference != nil && strings.TrimSpace(stringValue(app.Profile.BankReference)) == "" {
+		active, err := hasActiveRefundType(ctx, tx, app.Party, s.pack.Taxes.RefundTypes)
+		if err != nil {
+			return nil, err
+		}
+		if active {
+			return nil, refuse(app.Reference, app.Office,
+				domain.NewError(domain.CodeConflict, "an active tax registration requires a verified replacement bank reference"))
+		}
+	}
 	changes, err := diffProfileValues(base, app.Profile)
 	if err != nil {
 		return nil, err
