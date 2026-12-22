@@ -3,6 +3,7 @@ package countrypack
 import (
 	"encoding/hex"
 	"fmt"
+	"math"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -583,6 +584,7 @@ func (p *Pack) checkRanges() error {
 	checks := []func() error{
 		p.checkContactRange,
 		p.checkPassRange,
+		p.checkApplicationCreates,
 		p.checkSchedulingRange,
 		p.checkSuspensionRange,
 		p.checkDeregistrationRange,
@@ -611,6 +613,16 @@ func (p *Pack) checkContactRange() error {
 	}
 	if p.Contact.Phone.MinDigits <= 0 || p.Contact.Phone.MaxDigits < p.Contact.Phone.MinDigits {
 		return invalid("contact.phone", reasonImpossibleRange)
+	}
+	return nil
+}
+
+func (p *Pack) checkApplicationCreates() error {
+	if p.ApplicationCreates.Maximum <= 0 {
+		return invalid("applicationCreates.maximum", reasonInvalidThreshold)
+	}
+	if minutes := p.ApplicationCreates.WindowMinutes; minutes <= 0 || int64(minutes) > int64(math.MaxInt64/time.Minute) {
+		return invalid("applicationCreates.windowMinutes", reasonImpossibleRange)
 	}
 	return nil
 }

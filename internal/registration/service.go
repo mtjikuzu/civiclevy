@@ -1908,6 +1908,20 @@ type reviseInput struct {
 	today     string
 }
 
+func (s *Service) validateRevisionTx(ctx context.Context, tx pgx.Tx, app Application, profile party.Profile, today string) error {
+	if app.Purpose == PurposeProfileAmendment {
+		return s.validateAmendmentRevise(ctx, tx, app, profile, today)
+	}
+	if app.State != StateRejected || app.Purpose != purposeFull || app.Owner == "" {
+		return nil
+	}
+	err := party.CheckFullOpeningTx(ctx, tx, app.Owner)
+	if errors.Is(err, domain.ErrConflict) {
+		return refuse(app.Reference, app.Office, err)
+	}
+	return err
+}
+
 func (s *Service) reviseCore(ctx context.Context, tx pgx.Tx, in reviseInput) (result, error) {
 	actor, requestID, reference, req, now, today :=
 		in.actor, in.requestID, in.reference, in.req, in.now, in.today
@@ -1919,10 +1933,8 @@ func (s *Service) reviseCore(ctx context.Context, tx pgx.Tx, in reviseInput) (re
 	if err != nil {
 		return result{}, err
 	}
-	if app.Purpose == PurposeProfileAmendment {
-		if err := s.validateAmendmentRevise(ctx, tx, app, profile, today); err != nil {
-			return result{}, err
-		}
+	if err := s.validateRevisionTx(ctx, tx, app, profile, today); err != nil {
+		return result{}, err
 	}
 	if err := profile.ProtectOwnership(s.protectedKey, app.Profile.OwnershipCipher); err != nil {
 		return result{}, err

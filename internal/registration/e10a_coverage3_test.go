@@ -18,7 +18,7 @@ func TestE10aCoverageApprovalAndAmendmentErrorBranches(t *testing.T) {
 	app := approveBusiness(t, s, "000000911", "Nia", "Nolan", "500000.00", []any{})
 
 	e10aAssertClosedStoreLoadFails(t)
-	e10aAssertApprovalTableRenameErrors(t, s)
+	e10aAssertApprovalTableRenameErrors(t, newTestServer(t))
 	e10aAssertOperationTableRenameErrors(t, s, app)
 	e10aAssertMissingApplicationLoadsFail(t, s, app)
 }
@@ -36,16 +36,14 @@ func e10aAssertClosedStoreLoadFails(t *testing.T) {
 func e10aAssertApprovalTableRenameErrors(t *testing.T, s *testServer) {
 	t.Helper()
 	// Approve flow failure branches via renamed tables and decision triggers.
+	draft := createDraft(t, s, tokenOwner, "individual", "full", validIndividual())
+	assertStatus(t, submitDraft(t, s, tokenOwner, draft.Reference, 1, ""), http.StatusOK)
 	for _, tc := range []struct {
 		table string
 	}{
 		{"type_registration"}, {"type_registration_contributor"},
 		{"registration_decision"}, {"history_record"},
 	} {
-		draft := createDraft(t, s, tokenOwner, "individual", "full", validIndividual())
-		if rec := submitDraft(t, s, tokenOwner, draft.Reference, 1, ""); rec.Code != http.StatusOK {
-			continue
-		}
 		renameTable(t, s, tc.table, tc.table+"_e10a_moved")
 		rec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), reviewApproveBody(t, 1), "")
 		renameTable(t, s, tc.table+"_e10a_moved", tc.table)
@@ -57,6 +55,7 @@ func e10aAssertApprovalTableRenameErrors(t *testing.T, s *testServer) {
 
 func e10aAssertOperationTableRenameErrors(t *testing.T, s *testServer, app Application) {
 	t.Helper()
+	ref := mustDraft(t, s).Reference
 	// Revise/Withdraw/Return failure branches on table renames.
 	for _, tc := range []struct {
 		table   string
@@ -64,7 +63,6 @@ func e10aAssertOperationTableRenameErrors(t *testing.T, s *testServer, app Appli
 		revised bool
 	}{
 		{"party_application", func() error {
-			ref := mustDraft(t, s).Reference
 			renameTable(t, s, "party_application", "party_application_e10a_moved")
 			_, err := s.svc.Revise(t.Context(), authOwner(), "req-revise-app", ref,
 				ReviseRequest{Revision: ptrInt(1), Profile: json.RawMessage(mustJSON(t, validIndividual())), Reason: ptrString("fix")})
@@ -72,7 +70,6 @@ func e10aAssertOperationTableRenameErrors(t *testing.T, s *testServer, app Appli
 			return err
 		}, true},
 		{"party_application_version", func() error {
-			ref := mustDraft(t, s).Reference
 			renameTable(t, s, "party_application_version", "party_application_version_e10a_moved")
 			_, err := s.svc.Revise(t.Context(), authOwner(), "req-revise-ver", ref,
 				ReviseRequest{Revision: ptrInt(1), Profile: json.RawMessage(mustJSON(t, validIndividual())), Reason: ptrString("fix")})

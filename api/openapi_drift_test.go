@@ -187,7 +187,7 @@ func assertPathParams(t *testing.T, item specOperation) {
 
 var allowedStatusCodes = map[string]bool{
 	"200": true, "201": true, "400": true, "401": true, "403": true,
-	"404": true, "409": true, "413": true, "422": true, "500": true, "503": true,
+	"404": true, "409": true, "413": true, "422": true, "429": true, "500": true, "503": true,
 }
 
 func assertResponsesDocumented(t *testing.T, item specOperation) {

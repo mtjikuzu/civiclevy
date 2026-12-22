@@ -28,8 +28,8 @@ func TestE10aCoverageApprovalAccreditationAndRiskFailures(t *testing.T) {
 	}
 
 	// Approval fails when the final risk assessment cannot be persisted.
-	draft2 := createDraft(t, s, tokenOwner, "individual", "full", validIndividual())
-	assertStatus(t, submitDraft(t, s, tokenOwner, draft2.Reference, 1, ""), http.StatusOK)
+	draft2 := createDraft(t, s, tokenOther, "individual", "full", validIndividual())
+	assertStatus(t, submitDraft(t, s, tokenOther, draft2.Reference, 1, ""), http.StatusOK)
 	renameTable(t, s, "risk_assessment", "risk_assessment_e10a_moved")
 	rec = s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft2.Reference), reviewApproveBody(t, 1), "")
 	renameTable(t, s, "risk_assessment_e10a_moved", "risk_assessment")

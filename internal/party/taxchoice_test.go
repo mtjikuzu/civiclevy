@@ -20,10 +20,10 @@ func TestDraftTaxSelectionsThresholdsAndSafeReasons(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
 	assertVATThresholdSelections(t, s)
-	assertVATDirectSelection(t, s)
-	assertPAYESelections(t, s)
-	assertCustomsSelections(t, s)
-	assertIncomeSelection(t, s)
+	assertVATDirectSelection(t, newTestServer(t))
+	assertPAYESelections(t, newTestServer(t))
+	assertCustomsSelections(t, newTestServer(t))
+	assertIncomeSelection(t, newTestServer(t))
 }
 
 func assertVATThresholdSelections(t *testing.T, s *testServer) {
@@ -170,7 +170,7 @@ func TestDraftSelectionShapeReviseAndProtectedPurposeRules(t *testing.T) {
 	assertSelectionShapeCases(t, s)
 	assertSelectionPurposeRules(t, s)
 	assertSelectionRevisionRules(t, s)
-	assertSelectionGuardedRevision(t, s)
+	assertSelectionGuardedRevision(t, newTestServer(t))
 }
 
 func assertSelectionShapeCases(t *testing.T, s *testServer) {
