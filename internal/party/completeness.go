@@ -18,8 +18,7 @@ func CheckCompleteness(kind, purpose string, profile Profile, pack *countrypack.
 func checkCompleteness(kind, purpose string, profile Profile, pack *countrypack.Pack, today string) ([]FieldIssue, []FieldIssue, []FieldIssue) {
 	invalid := issueList{}
 	normalized := profile
-	validationPurpose := ValidationPurpose(purpose)
-	validateProfile(kind, validationPurpose, &normalized, pack, today, &invalid)
+	validateProfile(kind, purpose, &normalized, pack, today, &invalid)
 
 	_, missing := requirements(kind, purpose, normalized, pack)
 	age := checkAge(kind, normalized, pack, today)
