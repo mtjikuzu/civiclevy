@@ -977,16 +977,21 @@ func (s *Service) reserveAndScreen(ctx context.Context, tx pgx.Tx, actor auth.Pr
 	if lineage == "" {
 		lineage = app.Reference
 	}
-	if _, err := s.duplicate.ReserveTx(ctx, tx, duplicate.ReservationCommand{
+	cmd := duplicate.ScreeningCommand{
 		Application: app.Reference, Revision: app.Revision, Lineage: lineage,
 		Subject: subject, Actor: actor.ID, Office: app.Office, RequestID: requestID,
-	}); err != nil {
-		return "", nil, s.reserveFailure(app, err)
 	}
-	screening, err := s.duplicate.ScreenTx(ctx, tx, duplicate.ScreeningCommand{
+	_, err := s.duplicate.ReserveTx(ctx, tx, duplicate.ReservationCommand{
 		Application: app.Reference, Revision: app.Revision, Lineage: lineage,
 		Subject: subject, Actor: actor.ID, Office: app.Office, RequestID: requestID,
 	})
+	var screening duplicate.Screening
+	switch {
+	case errors.Is(err, duplicate.ErrDuplicateIdentity):
+		screening, err = s.duplicate.ScreenExactTx(ctx, tx, cmd)
+	case err == nil:
+		screening, err = s.duplicate.ScreenTx(ctx, tx, cmd)
+	}
 	if err != nil {
 		return "", nil, err
 	}
@@ -1385,13 +1390,6 @@ func (s *Service) validateAmendmentIdentity(ctx context.Context, tx pgx.Tx, app 
 	return nil
 }
 
-func (s *Service) reserveFailure(app Application, err error) error {
-	if errors.Is(err, duplicate.ErrDuplicateIdentity) {
-		return refuseSilent(app.Reference, app.Office, err)
-	}
-	return err
-}
-
 type holdSubmissionInput struct {
 	app         Application
 	holds       []string
@@ -1540,7 +1538,12 @@ func (s *Service) resolveCore(ctx context.Context, tx pgx.Tx, in resolveInput) (
 	if app.State != StateHeld {
 		return result{}, refuse(app.Reference, app.Office, ErrStateConflict)
 	}
+	subject, err := subjectFromProfile(app.Kind, app.Profile)
+	if err != nil {
+		return result{}, refuse(app.Reference, app.Office, err)
+	}
 	if _, err := s.duplicate.ResolveTx(ctx, tx, duplicate.ResolveCommand{
+		Subject: subject, Lineage: app.Lineage, ExcludeParty: app.Party,
 		Application: app.Reference, Revision: app.Revision, CandidateReference: candidateRef,
 		Resolution: resolution, Reason: reason, Actor: actor, Contributors: contributors, RequestID: requestID,
 	}); err != nil {
@@ -1741,10 +1744,26 @@ func (s *Service) reviewCore(ctx context.Context, tx pgx.Tx, in reviewInput) (re
 func (s *Service) rejectExistingPartyTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
 	requestID string, app Application, reason string,
 ) error {
-	if _, err := s.duplicate.RejectApplicationTx(ctx, tx, duplicate.TransitionCommand{
+	exact, err := hasExactHold(ctx, tx, app)
+	if err != nil {
+		return err
+	}
+	cmd := duplicate.TransitionCommand{
 		Application: app.Reference, Revision: app.Revision, Reason: reason,
 		Actor: actor.ID, Office: app.Office, RequestID: requestID,
-	}); err != nil {
+	}
+	if exact {
+		// The losing key has no reservation. Release only a retained key
+		// from an earlier revision of this application, if any.
+		cmd.Revision = 0
+		_, err = s.duplicate.ReleaseApplicationTx(ctx, tx, cmd)
+		if errors.Is(err, domain.ErrNotFound) {
+			return nil
+		}
+	} else {
+		_, err = s.duplicate.RejectApplicationTx(ctx, tx, cmd)
+	}
+	if err != nil {
 		if isRefusal(err) {
 			return refuse(app.Reference, app.Office, err)
 		}
@@ -2064,10 +2083,12 @@ func (s *Service) approveCore(ctx context.Context, tx pgx.Tx, actor auth.Princip
 		approval.SkipProfileKeys = true
 	}
 	check, err := s.duplicate.CheckApprovalTx(ctx, tx, approval)
+	if errors.Is(err, duplicate.ErrDuplicateIdentity) {
+		var screening duplicate.Screening
+		screening, err = s.duplicate.ScreenExactTx(ctx, tx, duplicate.ScreeningCommand(approval))
+		check.Candidates = screening.Candidates
+	}
 	if err != nil {
-		if errors.Is(err, duplicate.ErrDuplicateIdentity) {
-			return result{}, refuseSilent(app.Reference, app.Office, err)
-		}
 		return result{}, err
 	}
 	gate, err := s.evaluateChecks(ctx, tx, app, actor.ID, requestID)

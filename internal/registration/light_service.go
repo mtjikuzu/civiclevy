@@ -62,12 +62,16 @@ func (s *Service) checkLightIdentity(ctx context.Context, tx pgx.Tx, app Applica
 	if err != nil {
 		return err
 	}
-	full, err := fullIdentityExists(ctx, tx, key)
+	full, issued, err := lightIdentityStatus(ctx, tx, key)
 	if err != nil {
 		return err
 	}
 	if full {
 		return refuse(app.Reference, app.Office, validationError(issueList{{Pointer: profilePointer, Reason: knownFullParty, Detail: "use regular customs registration"}}))
+	}
+	// A new light entry cannot renew or restore an issued pass.
+	if issued {
+		return refuse(app.Reference, app.Office, duplicate.ErrDuplicateIdentity)
 	}
 	return nil
 }

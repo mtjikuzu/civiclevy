@@ -73,21 +73,26 @@ func loadActiveByParty(ctx context.Context, db store.DBTX, party string, forUpda
 }
 
 func findBlockingRecord(ctx context.Context, db store.DBTX, key Key, excludeApplication, excludeParty string) (bool, error) {
-	var found bool
-	err := db.QueryRow(ctx,
-		`SELECT EXISTS (
-			SELECT 1 FROM identity_record
-			WHERE kind = $1 AND issuer = $2 AND document_kind = $3 AND number = $4
-			  AND state IN ('pending', 'active', 'archived')
-			  AND ($5 = '' OR application <> $5)
-			  AND ($6 = '' OR party <> $6)
-		)`,
+	_, found, err := loadBlockingRecord(ctx, db, key, excludeApplication, excludeParty)
+	return found, err
+}
+
+func loadBlockingRecord(ctx context.Context, db store.DBTX, key Key, excludeApplication, excludeParty string) (Reservation, bool, error) {
+	r, err := scanReservation(db.QueryRow(ctx,
+		`SELECT `+reservationColumns+` FROM identity_record
+		 WHERE kind = $1 AND issuer = $2 AND document_kind = $3 AND number = $4
+		   AND state IN ('pending', 'active', 'archived')
+		   AND ($5 = '' OR application <> $5)
+		   AND ($6 = '' OR party <> $6)`,
 		key.Kind, key.Issuer, key.DocumentKind, key.Number, excludeApplication, excludeParty,
-	).Scan(&found)
-	if err != nil {
-		return false, fmt.Errorf("check identity collision: %w", err)
+	))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Reservation{}, false, nil
 	}
-	return found, nil
+	if err != nil {
+		return Reservation{}, false, fmt.Errorf("check identity collision: %w", err)
+	}
+	return r, true, nil
 }
 
 func insertReservation(ctx context.Context, db store.DBTX, r Reservation) (bool, error) {
@@ -301,7 +306,12 @@ func insertCandidate(ctx context.Context, db store.DBTX, c Candidate) (bool, err
 		  candidate_application, criterion, reason, corroboration, score,
 		  match_band, field_scores, office, pack_version, created_at)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-		 ON CONFLICT (application, revision, candidate_reference) DO NOTHING`,
+		 ON CONFLICT (application, revision, candidate_reference) DO UPDATE
+		 SET criterion = excluded.criterion, reason = excluded.reason, score = excluded.score,
+		     candidate_kind = excluded.candidate_kind, match_band = excluded.match_band,
+		     resolution = 'open', reviewer = '', resolution_reason = '', resolved_at = NULL
+		 WHERE excluded.criterion = 'exact_identity'
+		   AND (review_candidate.criterion <> excluded.criterion OR review_candidate.resolution = 'distinct')`,
 		c.Application, c.Revision, c.CandidateReference, c.CandidateKind,
 		c.CandidateApplication, c.Criterion, c.Reason, c.Corroboration,
 		c.Score, c.MatchBand, fieldScores, c.Office, c.PackVersion, c.CreatedAt,

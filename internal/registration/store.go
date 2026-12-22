@@ -381,6 +381,18 @@ func loadDecisions(ctx context.Context, db store.DBTX, target string) ([]Decisio
 	return out, nil
 }
 
+func hasExactHold(ctx context.Context, db store.DBTX, app Application) (bool, error) {
+	var held bool
+	err := db.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM review_candidate WHERE application = $1 AND revision = $2
+		  AND criterion = 'exact_identity' AND resolution IN ('open', 'confirmed')
+	)`, app.Reference, app.Revision).Scan(&held)
+	if err != nil {
+		return false, fmt.Errorf("check exact identity hold: %w", err)
+	}
+	return held, nil
+}
+
 func candidateCountsTx(ctx context.Context, db store.DBTX, application string, revision int) (open, confirmed int, err error) {
 	if err = db.QueryRow(ctx,
 		`SELECT COALESCE(SUM(CASE WHEN resolution = 'open' THEN 1 ELSE 0 END), 0),
