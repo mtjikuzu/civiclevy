@@ -369,7 +369,7 @@ func (p *Pack) checkRoutingReferences() error {
 	if !offices[p.Routing.HomeSouth] {
 		return invalid("routing.homeSouth", unknownOfficeReason)
 	}
-	return nil
+	return p.checkRoutingRules()
 }
 
 func (p *Pack) checkMandateActions() error {
@@ -1029,17 +1029,8 @@ func (p *Pack) checkProfileFollowUp() error {
 	if err := checkFollowUpPaths(rules.CertificateFields); err != nil {
 		return err
 	}
-	if rules.LargeTaxpayerOffice != "" {
-		known := false
-		for _, office := range p.Offices {
-			if office.Code == rules.LargeTaxpayerOffice {
-				known = true
-				break
-			}
-		}
-		if !known {
-			return invalid("profileFollowUp.largeTaxpayerOffice", unknownOfficeReason)
-		}
+	if !p.hasOfficeCode(rules.LargeTaxpayerOffice) {
+		return invalid("profileFollowUp.largeTaxpayerOffice", unknownOfficeReason)
 	}
 	if len(rules.LargeTaxpayerSegment) > 40 || strings.ContainsAny(rules.LargeTaxpayerSegment, " \t\n") {
 		return invalid("profileFollowUp.largeTaxpayerSegment", "invalid segment")

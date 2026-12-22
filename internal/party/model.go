@@ -83,14 +83,15 @@ type GeoPoint struct {
 
 // Address is one physical or postal address in a snapshot.
 type Address struct {
-	Use        *string   `json:"use,omitempty"`
-	FirstLine  *string   `json:"first_line,omitempty"`
-	SecondLine *string   `json:"second_line,omitempty"`
-	Locality   *string   `json:"locality,omitempty"`
-	Region     *string   `json:"region,omitempty"`
-	PostalCode *string   `json:"postal_code,omitempty"`
-	Country    *string   `json:"country,omitempty"`
-	GeoPoint   *GeoPoint `json:"geo_point,omitempty"`
+	DistrictCode *string   `json:"district_code,omitempty"`
+	Use          *string   `json:"use,omitempty"`
+	FirstLine    *string   `json:"first_line,omitempty"`
+	SecondLine   *string   `json:"second_line,omitempty"`
+	Locality     *string   `json:"locality,omitempty"`
+	Region       *string   `json:"region,omitempty"`
+	PostalCode   *string   `json:"postal_code,omitempty"`
+	Country      *string   `json:"country,omitempty"`
+	GeoPoint     *GeoPoint `json:"geo_point,omitempty"`
 }
 
 // Branch is one physical operating outlet recorded under the party's single
@@ -143,6 +144,7 @@ type Contact struct {
 // Profile is the stored proposed party snapshot. Money fields use the exact
 // decimal type so values survive storage and JSON without floating point.
 type Profile struct {
+	DeclaredSize    *string          `json:"declared_size,omitempty"`
 	ownership       []OwnershipParty `json:"-"`
 	OwnershipCipher []byte           `json:"-"`
 
@@ -197,7 +199,8 @@ type Profile struct {
 // exact decimals, so an invalid amount becomes a field issue rather than a
 // malformed-body rejection.
 type profileInput struct {
-	Ownership []OwnershipParty `json:"ownership"`
+	DeclaredSize *string          `json:"declared_size"`
+	Ownership    []OwnershipParty `json:"ownership"`
 
 	GivenNames               *string        `json:"given_names"`
 	FamilyName               *string        `json:"family_name"`
@@ -249,6 +252,7 @@ type profileInput struct {
 func (in *profileInput) toProfile(pack *countrypack.Pack, out *issueList) Profile {
 	p := Profile{
 		ownership:                in.Ownership,
+		DeclaredSize:             in.DeclaredSize,
 		GivenNames:               in.GivenNames,
 		FamilyName:               in.FamilyName,
 		BirthDate:                in.BirthDate,
@@ -353,6 +357,9 @@ func validateProfile(kind, purpose string, p *Profile, pack *countrypack.Pack, n
 	}
 	validateEvidence(p, pack, out)
 	validateAddresses(p, pack, out)
+	if p.DeclaredSize != nil && !countrypack.ValidDeclaredSize(*p.DeclaredSize) {
+		out.add("/profile/declared_size", "unknown_code", "unknown declared size")
+	}
 	validateContact(p, pack, out)
 	validatePreferenceFields(p, out)
 	validateFinancialYearEnd(p, out)
@@ -428,20 +435,25 @@ func profileFieldMap(p Profile) map[string]json.RawMessage {
 	return fields
 }
 
-func routeOffice(pack *countrypack.Pack, profile Profile, source, makerOffice string) string {
-	for _, a := range profile.Addresses {
-		if a.Use == nil || *a.Use != addressPhysical {
-			continue
+// RoutingFacts uses the first physical address, ignoring postal and branch addresses.
+func (p Profile) RoutingFacts(kind string) countrypack.RoutingFacts {
+	f := countrypack.RoutingFacts{PartyKind: kind, DeclaredSize: profileString(p.DeclaredSize)}
+	for _, a := range p.Addresses {
+		if profileString(a.Use) == addressPhysical {
+			f.Region = profileString(a.Region)
+			f.DistrictCode = profileString(a.DistrictCode)
+			break
 		}
-		if a.Country != nil && *a.Country == countryHome && a.Region != nil && *a.Region == "SOUTH" {
-			return pack.Routing.HomeSouth
-		}
-		return pack.Routing.Default
 	}
-	if source == sourceAssisted && makerOffice != "" {
+	return f
+}
+
+func draftOffice(pack *countrypack.Pack, profile Profile, kind, source, makerOffice string) string {
+	// The maker must be able to finish capture before routing at submission.
+	if source == sourceAssisted {
 		return makerOffice
 	}
-	return pack.Routing.Default
+	return pack.RouteApplication(profile.RoutingFacts(kind), "").Office
 }
 
 func hasJurisdiction(pack *countrypack.Pack, code string) bool {

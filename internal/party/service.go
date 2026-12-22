@@ -309,7 +309,7 @@ func (s *Service) newDraft(actor auth.Principal, req createRequest, now time.Tim
 		Reference: draftReferencePrefix + strings.ToLower(rand.Text()),
 		Kind:      kind, Purpose: purpose, State: string(StateDraft), Revision: 1,
 		Owner: owner, Source: source, Maker: string(actor.ID),
-		Office:      routeOffice(s.pack, profile, source, string(actor.Office)),
+		Office:      draftOffice(s.pack, profile, kind, source, string(actor.Office)),
 		PackVersion: s.pack.Edition, Profile: profile, Selections: selections, Eligibility: eligibility,
 		Compulsory: compulsory,
 		CreatedAt:  now, UpdatedAt: now,

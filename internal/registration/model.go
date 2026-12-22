@@ -406,6 +406,7 @@ type SegmentationView struct {
 // SubmitRequest carries the expected revision of a submission and the
 // verification material required by a profile amendment's effective tier.
 type SubmitRequest struct {
+	Office             *string               `json:"office,omitempty"`
 	PassReason         string                `json:"pass_reason,omitempty"`
 	Revision           *int                  `json:"revision"`
 	OneTimeCode        string                `json:"one_time_code,omitempty"`

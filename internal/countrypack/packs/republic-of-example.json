@@ -142,7 +142,12 @@
   ],
   "routing": {
     "default": "A",
-    "homeSouth": "B"
+    "homeSouth": "B",
+    "rules": [
+      { "id": "10", "priority": 10, "districtCode": "DIST-B", "office": "B" },
+      { "id": "south", "priority": 100, "region": "SOUTH", "office": "B" },
+      { "id": "1000", "priority": 1000, "office": "A" }
+    ]
   },
   "districts": [
     {

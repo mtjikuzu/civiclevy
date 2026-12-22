@@ -354,7 +354,7 @@ func validateBranchAddress(b *Branch, base string, pack *countrypack.Pack, out *
 }
 
 func validateBranchFields(b *Branch, base string, pack *countrypack.Pack, out *issueList) {
-	validateBranchDistrict(b.District, base+"/district", pack, out)
+	validateDistrictCode(b.District, base+"/district", pack, out)
 	checkText(b.Location, base+"/location", 160, true, out)
 	checkText(b.Activity, base+"/activity", 160, true, out)
 	validateBranchContact(b.Contact, base+"/contact", pack, out)
@@ -382,7 +382,7 @@ func validateBranchContact(c *Contact, base string, pack *countrypack.Pack, out 
 	validateOptionalText(c.PostalPreference, base+"/postal_preference", 40, out)
 }
 
-func validateBranchDistrict(district *string, pointer string, pack *countrypack.Pack, out *issueList) {
+func validateDistrictCode(district *string, pointer string, pack *countrypack.Pack, out *issueList) {
 	if !checkText(district, pointer, 40, true, out) {
 		return
 	}
@@ -714,6 +714,9 @@ func validateAddress(a *Address, index int, pack *countrypack.Pack, seenUse map[
 }
 
 func validateAddressAt(a *Address, base string, pack *countrypack.Pack, seenUse map[string]bool, out *issueList) {
+	if a.DistrictCode != nil {
+		validateDistrictCode(a.DistrictCode, base+"/district_code", pack, out)
+	}
 	validateAddressUse(a.Use, base+"/use", seenUse, out)
 	checkText(a.FirstLine, base+"/first_line", 160, true, out)
 	validateOptionalText(a.SecondLine, base+"/second_line", 160, out)
