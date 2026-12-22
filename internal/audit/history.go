@@ -109,6 +109,13 @@ func (w *Writer) WriteHistory(ctx context.Context, db store.DBTX, r HistoryRecor
 	if !isLifecycleTransition(r) {
 		return nil
 	}
+	// Use the same reference classification as the timeline for writers
+	// without an explicit kind. Preserve unclassified legacy subjects.
+	if r.TargetKind == "" {
+		if kind := classifyTarget(r.Target); kind != TargetKindOther {
+			r.TargetKind = kind
+		}
+	}
 	if _, err := outbox.AppendTransition(ctx, db, outbox.Transition{
 		Subject:              r.Target,
 		TargetKind:           r.TargetKind,
