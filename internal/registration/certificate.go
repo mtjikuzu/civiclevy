@@ -62,5 +62,5 @@ func (s *Service) registrationPDF(ctx context.Context, tx pgx.Tx, party string) 
 	if err != nil {
 		return "", nil, err
 	}
-	return signer.RegistrationPDF(ctx, tx, taxpayer.Reference)
+	return signer.RegistrationPDF(ctx, tx, taxpayer.Reference, s.clock.Now())
 }

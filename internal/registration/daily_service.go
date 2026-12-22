@@ -224,6 +224,9 @@ func (s *Service) monitorDueWorkTx(ctx context.Context, tx pgx.Tx, actor auth.Pr
 	if err := s.monitorAccreditationExpiryTx(ctx, tx, string(actor.ID), requestID, day, now, result); err != nil {
 		return err
 	}
+	if err := s.queueExpiryReminders(ctx, tx, day, now); err != nil {
+		return err
+	}
 	return s.recheckSuspensionClearanceTx(ctx, tx, actor, requestID, now, result)
 }
 

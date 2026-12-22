@@ -188,6 +188,7 @@ type TaskEscalation struct {
 // OwnerNotice is one owner-facing notice emitted for a request.
 // Reference distinguishes separate decisions or obligations on the same request.
 type OwnerNotice struct {
+	EffectiveDate      string
 	TargetKind         string
 	Outcome            string
 	Request            string
@@ -433,6 +434,7 @@ func AppendOwnerNotice(ctx context.Context, db store.DBTX, n OwnerNotice) (Event
 		Sequence:    sequence,
 		Data: TransitionData{
 			Target:                n.Request,
+			EffectiveDate:         n.EffectiveDate,
 			TargetKind:            targetKind,
 			Outcome:               n.Outcome,
 			Revision:              revision,
