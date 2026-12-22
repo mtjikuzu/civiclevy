@@ -3793,6 +3793,48 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/history:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+    get:
+      operationId: getTaxpayerHistory
+      tags: [Taxpayer status]
+      summary: Reconstruct one taxpayer's effective history
+      description: Returns the approved staff-masked profile, direct interests and activated memberships in force on the requested day. Uses current assignment for access. Returns 404 when no approved profile is visible or the taxpayer is outside scope.
+      parameters:
+        - $ref: '#/components/parameters/DateQuery'
+        - name: recorded_at
+          in: query
+          description: Inclusive recording cutoff. Defaults to the current instant.
+          schema: { type: string, format: date-time }
+          example: '2026-12-15T12:00:00Z'
+      x-access-policy:
+        roles: [checker, auditor]
+        ownership: staff_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A checker or auditor assigned to the serving office and taxpayer segment.
+      responses:
+        '200':
+          description: Effective taxpayer snapshot
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TaxpayerHistory' }
+              example:
+                party: party-example1234
+                revision: 2
+                date: '2024-06-30'
+                cutoff: '2026-12-15T12:00:00Z'
+                effective_date: '2024-03-01'
+                recorded_at: '2026-12-15T11:00:00Z'
+                profile: { registered_name: 'Juniper H.', financial_year_end: '12-31' }
+                registrations: []
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/taxpayers/{tin}/status:
     parameters:
       - $ref: '#/components/parameters/TinPath'
@@ -8537,6 +8579,43 @@ components:
         monitor_closed_at: { type: string, format: date-time }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    TaxpayerHistory:
+      type: object
+      required: [party, revision, date, cutoff, effective_date, recorded_at, profile, registrations]
+      properties:
+        party: { type: string }
+        revision: { type: integer }
+        date: { type: string, format: date }
+        cutoff: { type: string, format: date-time }
+        effective_date: { type: string, format: date }
+        recorded_at: { type: string, format: date-time }
+        profile: { $ref: '#/components/schemas/Profile' }
+        bank_revision: { type: integer, description: Profile revision that last changed the bank reference. }
+        ownership:
+          type: object
+          required: [version, recorded_at, parties]
+          properties:
+            version: { type: integer }
+            recorded_at: { type: string, format: date-time }
+            parties: { type: array, items: { $ref: '#/components/schemas/OwnershipParty' } }
+        registrations:
+          type: array
+          items:
+            type: object
+            required: [reference, type, revision, state, recorded_at, effective_start, dormant, exempt]
+            properties:
+              reference: { type: string }
+              type: { type: string }
+              revision: { type: integer }
+              state: { type: string, enum: [active, suspended] }
+              recorded_at: { type: string, format: date-time }
+              effective_start: { type: string, format: date }
+              fin: { type: string }
+              branch_reference: { type: string }
+              frequency: { type: string }
+              details: { $ref: '#/components/schemas/RegistrationDetails' }
+              dormant: { type: boolean }
+              exempt: { type: boolean }
     TypeRegistration:
       type: object
       required: [reference, taxpayer, type, state, requested_start, requester, requested_at, voluntary, provisional, dormant, exempt, pack_version, revision, created_at, updated_at]

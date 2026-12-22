@@ -183,6 +183,13 @@ var (
 		RequiresPrincipal: true,
 		Description:       "A checker with an assigned active office in scope; the queue lists submitted and held applications in the checker's own office.",
 	}
+	taxpayerHistoryAccess = httproute.Access{
+		Roles:             []string{accessRoleChecker, accessRoleAuditor},
+		Ownership:         accessOwnershipStaffSameOffice,
+		Office:            accessOfficeParty,
+		RequiresPrincipal: true,
+		Description:       "A checker or auditor assigned to the serving office and taxpayer segment.",
+	}
 	partyStaffAccess = httproute.Access{
 		Roles:             []string{accessRoleMaker, accessRoleChecker, accessRoleAuditor},
 		Ownership:         accessOwnershipStaffSameOffice,
@@ -401,6 +408,7 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/taxpayers/{tin}/segmentation", h.handleSegmentation, httproute.GET(partyStaffAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/segmentation/{revision}", h.handleSegmentationRevision, httproute.GET(partyStaffAccess))
 	mux.Handle("/api/v1/civil-death-notifications", h.handleCivilDeath, httproute.POST(partyMakerAccess))
+	mux.Handle("/api/v1/taxpayers/{tin}/history", h.handleTaxpayerHistory, httproute.GET(taxpayerHistoryAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/status", h.handleTaxpayerStatus, httproute.GET(partyOwnerOrStaffAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/closure-requests", h.handleOwnerClosures, httproute.GET(ownerClosureAccess), httproute.POST(ownerClosureAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/closure-requests/{request}/withdraw", h.handleOwnerClosureWithdrawal, httproute.POST(ownerClosureAccess))
@@ -1200,6 +1208,24 @@ func (h handler) handleTypeStatusWithdraw(w http.ResponseWriter, r *http.Request
 		return
 	}
 	writeJSON(w, reg)
+}
+
+func (h handler) handleTaxpayerHistory(w http.ResponseWriter, r *http.Request) {
+	preventResponseStorage(w)
+	if r.Method != http.MethodGet {
+		writeMethodNotAllowed(w, r, http.MethodGet)
+		return
+	}
+	actor, ok := principalFrom(w, r)
+	if !ok {
+		return
+	}
+	view, err := h.svc.TaxpayerHistoryAsOf(r.Context(), actor, api.RequestID(r.Context()), r.PathValue("tin"), membershipDate(r), r.URL.Query().Get("recorded_at"))
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, view)
 }
 
 func (h handler) handleTaxpayerStatus(w http.ResponseWriter, r *http.Request) {
