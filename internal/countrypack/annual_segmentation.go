@@ -13,7 +13,7 @@ type AnnualReview struct {
 // period produces a recommendation, even if the assignment stays unchanged.
 func (p *Pack) ReviewSegmentation(boundary string, d SegmentationDecision, previous AnnualReview) AnnualReview {
 	r := AnnualReview{Boundary: boundary, HysteresisYears: p.Sizes.HysteresisYears}
-	if !d.belowBoundary(boundary) {
+	if !d.belowBoundary(p.sizeBoundary(boundary)) {
 		return r
 	}
 	r.YearsBelow = 1
@@ -41,9 +41,7 @@ func (p *Pack) TransferTarget(boundary string, d SegmentationDecision, cooled bo
 	if d.Outcome != SegmentationOutcomeClassified || d.Size == "" {
 		return ""
 	}
-	if boundary == p.LargeTaxpayerSegmentCode() {
-		boundary = SizeLarge
-	}
+	boundary = p.sizeBoundary(boundary)
 	if d.belowBoundary(boundary) && !cooled {
 		return ""
 	}
@@ -58,4 +56,11 @@ func (p *Pack) TransferTarget(boundary string, d SegmentationDecision, cooled bo
 		return p.LargeTaxpayerSegmentCode()
 	}
 	return target
+}
+
+func (p *Pack) sizeBoundary(boundary string) string {
+	if boundary == p.LargeTaxpayerSegmentCode() {
+		return SizeLarge
+	}
+	return boundary
 }
