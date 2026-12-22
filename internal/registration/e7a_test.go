@@ -70,7 +70,9 @@ func TestE7aCase1CompanyWith25OutletsReadableUnderOneTIN(t *testing.T) {
 	}
 	tin := approved.Taxpayer.TIN
 
-	e7aApproveAmendment(t, s, e7aCompanyProfile(), approved.Party)
+	proposed := e7aCompanyProfile()
+	proposed["branches"].([]any)[0].(map[string]any)["activity"] = "Wholesale"
+	e7aApproveAmendment(t, s, proposed, approved.Party)
 
 	rec := s.request(t, tokenCheckerA, http.MethodGet, "/api/v1/taxpayers/"+tin, "", "")
 	assertStatus(t, rec, http.StatusOK)
@@ -90,6 +92,9 @@ func TestE7aCase1CompanyWith25OutletsReadableUnderOneTIN(t *testing.T) {
 		}
 		addresses[*branch.Address.FirstLine] = true
 		activities[*branch.Activity] = true
+	}
+	if !activities["Wholesale"] {
+		t.Fatal("amended branch activity missing")
 	}
 	if len(addresses) != 25 || len(activities) != 25 {
 		t.Fatalf("distinct branch addresses/activities = %d/%d, want 25/25", len(addresses), len(activities))

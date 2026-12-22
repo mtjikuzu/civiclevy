@@ -3,6 +3,7 @@
 package outbox
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -19,6 +20,9 @@ const (
 	Source      = "urn:civiclevy:registry"
 	// ActionTaskEscalated is the event action emitted for an overdue task notice.
 	ActionTaskEscalated = "task_escalated"
+
+	// ActionAmendmentDecision notifies the owner of a profile amendment decision.
+	ActionAmendmentDecision = "amendment_decision"
 
 	// ActionSuspensionReminder notifies the owner that prerequisite filing
 	// periods remain outstanding before a requested suspension.
@@ -178,10 +182,11 @@ type TaskEscalation struct {
 	Time           time.Time
 }
 
-// OwnerNotice is one owner-facing notice emitted for a type suspension
-// request. EventID is derived from the notice kind and request reference so a
-// repeated or concurrent daily run can never emit a second notice.
+// OwnerNotice is one owner-facing notice emitted for a request.
+// Reference distinguishes separate decisions or obligations on the same request.
 type OwnerNotice struct {
+	TargetKind         string
+	Outcome            string
 	Request            string
 	Registration       string
 	Owner              string
@@ -409,11 +414,9 @@ func AppendOwnerNotice(ctx context.Context, db store.DBTX, n OwnerNotice) (Event
 	case ActionDeregistrationReturnNotice:
 		sequence = 5
 	}
-	purpose := n.Purpose
-	if purpose == "" {
-		purpose = "suspension_monitor"
-	}
-	subject := "type-status-request:" + n.Request
+	purpose := cmp.Or(n.Purpose, "suspension_monitor")
+	targetKind := cmp.Or(n.TargetKind, "type-status-request")
+	subject := targetKind + ":" + n.Request
 	if n.Reference != "" {
 		subject += ":" + n.Reference
 	}
@@ -427,7 +430,8 @@ func AppendOwnerNotice(ctx context.Context, db store.DBTX, n OwnerNotice) (Event
 		Sequence:    sequence,
 		Data: TransitionData{
 			Target:                n.Request,
-			TargetKind:            "type-status-request",
+			TargetKind:            targetKind,
+			Outcome:               n.Outcome,
 			Revision:              revision,
 			Action:                n.Kind,
 			PreviousState:         n.PreviousState,

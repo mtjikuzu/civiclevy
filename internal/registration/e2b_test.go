@@ -358,13 +358,23 @@ func TestE2bRoundTripEmptyTransitionsAndCiphertext(t *testing.T) {
 
 }
 
-func TestE2bZeroChangeProposalReturnsEmptyList(t *testing.T) {
+func TestE2bHistoricalZeroChangeProposalReturnsEmptyList(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
 	approveIndividual(t, s)
 	unchanged := withAddress(individualWith("000000001", "Ada", "Lovelace"), "1 Main St")
 	zero := createAmendment(t, s, unchanged)
-	assertStatus(t, submitDraft(t, s, tokenOwner, zero.Reference, 1, ""), http.StatusOK)
+	// Recreate a change set stored before empty submissions were refused.
+	if err := s.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		app, _, err := loadApplication(ctx, tx, zero.Reference, false)
+		if err != nil {
+			return err
+		}
+		_, err = s.svc.captureProfileChangeSet(ctx, tx, app, fixedInstant)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 	zeroRec := s.request(t, tokenCheckerFields, http.MethodGet, changesPath(zero.Reference), "", "")
 	assertStatus(t, zeroRec, http.StatusOK)
 	zeroReview := decodeChangeReview(t, zeroRec)

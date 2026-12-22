@@ -13,8 +13,8 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/party"
-	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
 type tierRoutePlan struct {
@@ -241,15 +241,13 @@ func (s *Service) planTierThree(ctx context.Context, actor auth.Principal, app A
 	return plan, nil
 }
 
-// isEmergencyContactChange reports whether app proposes only a Tier 1 phone
-// or email change. It does not check the pack option or verify the one-time
-// code; the normal Tier 1 route still performs OTP verification before any
-// commit.
-func (s *Service) isEmergencyContactChange(ctx context.Context, db store.DBTX, app Application) (bool, error) {
+// checkAmendmentChanges refuses empty submissions before reserving the taxpayer
+// and reports whether only Tier 1 emergency contact fields changed.
+func (s *Service) checkAmendmentChanges(ctx context.Context, tx pgx.Tx, app Application) (bool, error) {
 	if app.Purpose != PurposeProfileAmendment {
 		return false, nil
 	}
-	base, found, err := loadPartyProfile(ctx, db, app.Party, app.PriorPartyRevision)
+	base, found, err := loadPartyProfile(ctx, tx, app.Party, app.PriorPartyRevision)
 	if err != nil {
 		return false, err
 	}
@@ -261,7 +259,13 @@ func (s *Service) isEmergencyContactChange(ctx context.Context, db store.DBTX, a
 		return false, err
 	}
 	if len(changes) == 0 {
-		return false, nil
+		// A returned request can still hold its earlier reservation.
+		if err := s.releaseMaintenanceReservation(ctx, tx, app); err != nil {
+			return false, err
+		}
+		return false, refuse(app.Reference, app.Office, validationError(issueList{{
+			Pointer: "/profile", Reason: "unchanged", Detail: "profile unchanged for amendment " + app.Reference,
+		}}))
 	}
 	paths := make([]string, 0, len(changes))
 	for _, change := range changes {
@@ -670,4 +674,36 @@ func (s *Service) amendmentReviewHolds(holds []string, plan tierRoutePlan) []str
 		holds = append(holds, holdRegistryInconclusive)
 	}
 	return holds
+}
+
+// queueAmendmentDecision deliberately omits free-text reasons and profile fields.
+func queueAmendmentDecision(ctx context.Context, tx pgx.Tx, in decisionInput) error {
+	switch in.action {
+	case DecisionApproved, DecisionReturned, DecisionRejected:
+	default:
+		return nil
+	}
+	app := in.app
+	route, found, err := loadApprovalTierRoute(ctx, tx, app)
+	if err != nil || !found {
+		return err
+	}
+	if route.Tier != countrypack.ChangeTierMedium && route.Tier != countrypack.ChangeTierHigh {
+		return nil
+	}
+	// Assisted drafts belong to the walk-in workflow and can lack an owner.
+	target, found, err := loadPartyByReference(ctx, tx, app.Party, false)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return fmt.Errorf("missing party for amendment %s", app.Reference)
+	}
+	_, err = outbox.AppendOwnerNotice(ctx, tx, outbox.OwnerNotice{
+		Request: app.Reference, Owner: target.Owner, Revision: app.Revision,
+		TargetKind: PurposeProfileAmendment, Purpose: app.Purpose,
+		Kind: outbox.ActionAmendmentDecision, Outcome: in.action, NextState: in.action,
+		Reference: strconv.Itoa(app.Revision), Time: in.now,
+	})
+	return err
 }

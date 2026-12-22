@@ -123,6 +123,9 @@ func TestE2eCase1Tier1PhoneChangeCommitsWithoutReviewQueueAndAlertsBothContacts(
 	if got := scalarInt(t, s.store, `SELECT count(*) FROM party_profile_version WHERE party = $1`, approved.Party); got != 2 {
 		t.Fatalf("party profile versions = %d, want 2", got)
 	}
+	if got := scalarInt(t, s.store, `SELECT count(*) FROM domain_events_outbox WHERE data->>'request_reference'=$1 AND data->>'action'='amendment_decision'`, amendment.Reference); got != 0 {
+		t.Fatalf("Tier 1 decision notices = %d", got)
+	}
 	if got := effectivePhone(t, s, approved.Party, 2); got != newPhone {
 		t.Fatalf("effective phone = %q, want %q", got, newPhone)
 	}

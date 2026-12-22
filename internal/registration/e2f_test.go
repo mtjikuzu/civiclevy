@@ -291,6 +291,7 @@ func runE2fWalkInBankSuccess(t *testing.T) {
 	assertE2fWalkInAuthorityStored(t, s, amendment.Reference)
 	approveRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), reviewApproveBody(t, 1), "")
 	assertStatus(t, approveRec, http.StatusOK)
+	assertAmendmentNotice(t, s, amendment.Reference, DecisionApproved)
 	if got := effectiveBank(t, s, approved.Party, 2); got != e2fWalkInBankToken {
 		t.Fatalf("walk-in approved bank = %q, want %q", got, e2fWalkInBankToken)
 	}
