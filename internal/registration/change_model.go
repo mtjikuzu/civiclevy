@@ -28,12 +28,20 @@ const (
 	reasonInvalidValue    = "invalid"
 )
 
+// ChangeAttachment identifies a specific upload for the existing officer link API.
+type ChangeAttachment struct {
+	Reference string `json:"reference"`
+	Revision  int    `json:"revision"`
+	Version   int    `json:"version"`
+}
+
 // FieldChange is one protected before/after field difference for a proposal.
 type FieldChange struct {
-	FieldPath          string          `json:"field_path"`
-	Before             protected.Value `json:"before"`
-	After              protected.Value `json:"after"`
-	EvidenceReferences []string        `json:"evidence_references"`
+	FieldPath          string             `json:"field_path"`
+	Before             protected.Value    `json:"before"`
+	After              protected.Value    `json:"after"`
+	EvidenceReferences []string           `json:"evidence_references"`
+	Attachments        []ChangeAttachment `json:"attachments,omitempty"`
 }
 
 // ChangeSetReview is the scoped, revision-paired view of a proposal's changes.
@@ -102,6 +110,7 @@ type storedFieldChange struct {
 	BeforeCiphertext   []byte
 	AfterCiphertext    []byte
 	EvidenceReferences []string
+	Attachments        []ChangeAttachment
 }
 
 type fieldDifference struct {

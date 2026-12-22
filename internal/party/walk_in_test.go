@@ -106,3 +106,40 @@ func TestE8dCaptureLookupErrorsPropagate(t *testing.T) {
 		t.Fatalf("save capture: %v", err)
 	}
 }
+
+func TestE14rAssistedReplacementsPreserveMaskedFieldsAndRecheckAuthority(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	seedWalkInMandate(t, s)
+	if _, err := s.store.Exec(t.Context(), `UPDATE representative_mandate SET bank_signature_reference='stepup-proof' WHERE reference='mandate-bank'`); err != nil {
+		t.Fatal(err)
+	}
+	payload := amendmentPayload(t, nil)
+	payload["subject_party"] = "client"
+	payload["walk_in"] = WalkInBank{Representative: "rep", Mandate: "mandate-bank"}
+	const drafts = "/api/v1/parties/drafts"
+	rec := s.request(t, tokenMakerA, "POST", drafts, mustJSON(t, payload), "")
+	assertStatus(t, rec, 201)
+	draft := decodeDraft(t, rec)
+	path := drafts + "/" + draft.Reference
+	put := func(body string, status int) {
+		t.Helper()
+		assertStatus(t, s.request(t, tokenMakerA, "PUT", path, body, ""), status)
+	}
+	put(`{"revision":1,"assisted_edit":{}}`, 422)
+	put(`{"revision":1,"profile":{},"assisted_edit":{"email":"test@example.test"}}`, 422)
+	put(`{"revision":1,"assisted_edit":{"bank_reference":"BANKWALK0001","phone":"+12345679"}}`, 200)
+	put(`{"revision":2,"assisted_edit":{"email":"new@example.test"}}`, 200)
+	if _, err := s.store.Exec(t.Context(), `UPDATE representative_mandate SET bank_signature_reference='' WHERE reference='mandate-bank'`); err != nil {
+		t.Fatal(err)
+	}
+	put(`{"revision":3,"assisted_edit":{"bank_reference":"BANKWALK0002"}}`, 403)
+	stored, found, err := loadDraft(t.Context(), s.store, draft.Reference, false)
+	if err != nil || !found || stored.Revision != 3 {
+		t.Fatalf("expected saved revision 3: %v", err)
+	}
+	p := stored.Profile
+	if *p.BankReference != "BANKWALK0001" || *p.Contact.Email != "new@example.test" || *p.Contact.Phone != "+12345679" || *p.GivenNames != "Ada" {
+		t.Fatal("assisted edit lost protected values")
+	}
+}

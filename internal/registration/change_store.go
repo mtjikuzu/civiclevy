@@ -98,9 +98,16 @@ func loadLatestChangeSetForReview(ctx context.Context, db store.DBTX, applicatio
 
 func loadStoredFieldChanges(ctx context.Context, db store.DBTX, changeSet string) ([]storedFieldChange, error) {
 	rows, err := db.Query(ctx,
-		`SELECT field_path, before_ciphertext, after_ciphertext, evidence_references
-		 FROM profile_field_change
-		 WHERE change_set = $1
+		`SELECT f.field_path, f.before_ciphertext, f.after_ciphertext, f.evidence_references,
+		        (SELECT jsonb_agg(jsonb_build_object('reference', e.reference, 'revision', e.revision,
+		                                             'version', e.version) ORDER BY e.reference)
+		           FROM application_evidence e
+		          WHERE e.application = c.application AND e.revision = c.application_revision
+		            AND e.reference = ANY(f.evidence_references)
+		            AND e.scan = 'clean' AND e.review_state <> 'superseded')
+		 FROM profile_field_change f
+		 JOIN profile_change_set c ON c.reference = f.change_set
+		 WHERE f.change_set = $1
 		 ORDER BY field_path`,
 		changeSet,
 	)
@@ -111,7 +118,7 @@ func loadStoredFieldChanges(ctx context.Context, db store.DBTX, changeSet string
 	out := make([]storedFieldChange, 0)
 	for rows.Next() {
 		var row storedFieldChange
-		if err := rows.Scan(&row.FieldPath, &row.BeforeCiphertext, &row.AfterCiphertext, &row.EvidenceReferences); err != nil {
+		if err := rows.Scan(&row.FieldPath, &row.BeforeCiphertext, &row.AfterCiphertext, &row.EvidenceReferences, &row.Attachments); err != nil {
 			return nil, fmt.Errorf("scan profile field change: %w", err)
 		}
 		if row.EvidenceReferences == nil {

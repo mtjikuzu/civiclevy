@@ -291,7 +291,12 @@ func (s *Service) scopedFieldChanges(actor auth.Principal, rows []storedFieldCha
 		}
 		evidence := make([]string, len(row.EvidenceReferences))
 		copy(evidence, row.EvidenceReferences)
+		// Auditors can read proof references but cannot request officer download links.
+		if !actor.HasAnyRole(auth.RoleChecker, auth.RoleMaker) {
+			row.Attachments = nil
+		}
 		changes = append(changes, FieldChange{
+			Attachments:        row.Attachments,
 			FieldPath:          row.FieldPath,
 			Before:             prior,
 			After:              next,

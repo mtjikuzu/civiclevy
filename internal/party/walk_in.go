@@ -115,3 +115,40 @@ func saveBankCapture(ctx context.Context, tx pgx.Tx, d Draft, w WalkInBank) erro
 	}
 	return nil
 }
+
+// Assisted reads are masked. Apply only explicit replacements to the locked
+// snapshot so neither placeholders nor hidden values round-trip through the form.
+type assistedEdit struct {
+	Email         *string `json:"email"`
+	Phone         *string `json:"phone"`
+	BankReference *string `json:"bank_reference"`
+}
+
+func (e assistedEdit) apply(d Draft, full *profileInput, out *issueList) Profile {
+	p := d.Profile
+	if d.Source != sourceAssisted || d.Purpose != PurposeProfileAmendment || full != nil {
+		out.add("/assisted_edit", "not_allowed", "use only for assisted amendments without a full profile")
+		return p
+	}
+	if e.Email == nil && e.Phone == nil && e.BankReference == nil {
+		out.add("/assisted_edit", "missing", "provide a replacement value")
+		return p
+	}
+	if e.BankReference != nil {
+		p.BankReference = e.BankReference
+	}
+	if e.Email != nil || e.Phone != nil {
+		var contact Contact
+		if p.Contact != nil {
+			contact = *p.Contact
+		}
+		if e.Email != nil {
+			contact.Email = e.Email
+		}
+		if e.Phone != nil {
+			contact.Phone = e.Phone
+		}
+		p.Contact = &contact
+	}
+	return p
+}

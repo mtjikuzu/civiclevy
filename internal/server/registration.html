@@ -29,6 +29,18 @@ li { margin:.6rem 0 }
 [aria-invalid=true],#errors:not(:empty) { border:3px solid #9c271c }
 small,#errors { color:#881a12 }
 small { display:block; font-size:1rem }
+body:has(#comparison:not([hidden])) :is(header div, main) { max-width:72rem }
+.table-scroll { overflow:auto }
+table { border-collapse:collapse; width:100%; min-width:54rem; text-align:left }
+caption { text-align:left; padding:.6rem 0 1rem }
+th,td { padding:.7rem; vertical-align:top; border-bottom:1px solid #b7c9d0 }
+thead { background:#123448; color:white }
+tbody th { width:30%; font-weight:600 }
+td { width:21% }
+td:last-child { width:28%; font-size:.93rem }
+td button { margin:0 0 .5rem; padding:.4rem; width:100% }
+mark { background:#ffedbd; color:#45300b; white-space:pre-wrap }
+td:nth-child(3) mark { background:#cff5ea; color:#06483c }
 [hidden] { display:none }
 </style>
 </head>
@@ -40,10 +52,11 @@ small { display:block; font-size:1rem }
 <div id="errors" role="alert" tabindex="-1"></div>
 <output id="status"></output>
 <form id="start" autocomplete="off">
-<label>Applicant token<input id="token" type="password" required autocomplete="off"></label>
-<fieldset><legend>Continue a saved application</legend>
-<label>Draft reference<input id="referenceInput"></label>
+<label>Applicant or staff token<input id="token" type="password" required autocomplete="off"></label>
+<fieldset><legend>Open an application</legend>
+<label>Draft or amendment reference<input id="referenceInput"></label>
 <button id="resume" type="submit">Resume draft</button>
+<button id="compare" type="submit">Review changes</button>
 </fieldset>
 <fieldset><legend>Start a new application</legend>
 <div class="grid">
@@ -56,6 +69,22 @@ small { display:block; font-size:1rem }
 <button id="manage" type="submit">Manage my mandates</button>
 </fieldset>
 </form>
+<section id="comparison" aria-labelledby="reviewTitle" hidden>
+<h2 id="reviewTitle" tabindex="-1">Amendment review</h2>
+<div id="scrollControls" hidden>
+<button id="scrollLeft" type="button" aria-controls="reviewTable">Scroll left</button>
+<button id="scrollRight" type="button" aria-controls="reviewTable">Scroll right</button>
+</div>
+<div class="table-scroll" id="reviewTable">
+<table>
+<caption id="pair"></caption>
+<thead><tr><th scope="col">Field path</th><th scope="col">Before</th><th scope="col">After</th><th scope="col">Evidence</th></tr></thead>
+<tbody id="changes"></tbody>
+</table>
+</div>
+<output id="downloaded"></output>
+<button type="button" id="closeReview">Close review</button>
+</section>
 <p><a href="/register/micro">Micro trader registration</a> · Low data, no scripts required</p>
 <section id="access" hidden>
 <h2>Representative mandates</h2>
@@ -93,9 +122,9 @@ small { display:block; font-size:1rem }
 <form id="editor" hidden autocomplete="off" novalidate>
 <h2 id="ready" tabindex="-1">Registration draft</h2>
 <button id="submit" type="button" hidden>Submit application</button>
-<p>Keep your draft reference to return later. Fields marked * are required. Save to check your answers before submitting.</p>
+<p id="instructions">Keep your draft reference to return later. Fields marked * are required. Save to check your answers before submitting.</p>
 <div id="fields"></div>
-<fieldset><legend>Supporting document</legend>
+<fieldset id="documents"><legend>Supporting document</legend>
 <p id="attached"></p>
 <p>Attach a file for this revision using your evidence reference. Attach it again if you change the draft.</p>
 <label>File ({{range .Pack.Evidence.Types}}{{.}} {{end}}up to {{.Pack.Evidence.MaxMB}} MB)<input type="file" id="content"></label>
@@ -105,6 +134,7 @@ small { display:block; font-size:1rem }
 </div>
 </fieldset>
 <button type="submit" id="save">Save and check draft</button>
+<output id="saved"></output>
 </form>
 <section hidden id="result">
 <h2 id="ack" tabindex="-1">Application received</h2>
@@ -234,6 +264,7 @@ function field(grid, path, title, type="text") {
         input.readOnly = Boolean(locked);
     }
     input.value = path.split("/").reduce((value,key)=>value?.[key],draft.profile) ?? "";
+    if (assisted()) input.defaultValue = input.value;
     controls.set(pointer,input);
     label.append(input);
     grid.append(label);
@@ -414,6 +445,113 @@ async function checkDraft() {
     get("ready").focus();
 }
 
+async function downloadEvidence(reference, file) {
+    get("downloaded").textContent = "";
+    const path = drafts+"/"+encodeURIComponent(reference)+"/evidence/"+encodeURIComponent(file.reference);
+    const grant = await request(path,"POST",{revision:file.revision,version:file.version,action:"link"});
+    const response = await fetch(grant.url,{
+        headers:{"X-Synthetic-Principal":get("token").value.trim()},
+        mode:"same-origin",cache:"no-store",redirect:"error"
+    });
+    if (!response.ok) throw await response.json();
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(await response.blob());
+    link.download = file.reference;
+    link.click();
+    setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+    get("downloaded").textContent = "Download started for "+file.reference;
+}
+
+function showEvidence(cell, reference, change) {
+    for (const ref of change.evidence_references) {
+        const file = change.attachments?.find(item=>item.reference===ref);
+        const item = document.createElement(file ? "button" : "div");
+        item.textContent = ref;
+        if (file) {
+            item.textContent = "Download "+ref;
+            item.onclick = () => perform(()=>downloadEvidence(reference,file));
+        }
+        cell.append(item);
+    }
+    if (!cell.childElementCount) cell.textContent = "None";
+}
+
+function displayValue(value) {
+    if (value === null) return "Not set";
+    return typeof value === "string" ? value : JSON.stringify(value);
+}
+
+function showComparison(review) {
+    get("pair").textContent = review.request+" · Revision "+review.from_revision+" to "+review.to_revision+
+        (review.changes.length ? "" : " · No visible changes");
+    const rows = get("changes");
+    rows.replaceChildren();
+    for (const change of review.changes) {
+        const row = rows.insertRow();
+        const path = document.createElement("th");
+        path.scope = "row";
+        path.textContent = change.field_path;
+        row.append(path);
+        for (const value of [change.before,change.after]) {
+            const mark = document.createElement("mark");
+            mark.textContent = displayValue(value);
+            row.insertCell().append(mark);
+        }
+        showEvidence(row.insertCell(),review.request,change);
+    }
+    get("start").hidden = true;
+    get("comparison").hidden = false;
+    get("reviewTitle").focus();
+}
+
+const reviewTable = get("reviewTable");
+new ResizeObserver(() => {
+    get("scrollControls").hidden = reviewTable.scrollWidth <= reviewTable.clientWidth;
+}).observe(reviewTable);
+get("scrollLeft").onclick = () => reviewTable.scrollBy(-reviewTable.clientWidth * 0.8,0);
+get("scrollRight").onclick = () => reviewTable.scrollBy(reviewTable.clientWidth * 0.8,0);
+get("closeReview").onclick = () => location.reload();
+
+function assisted() {
+    return draft.source==="assisted" && draft.purpose==="profile_amendment";
+}
+
+function renderAssisted() {
+    controls.clear();
+    get("fields").replaceChildren();
+    get("ready").textContent = "Assisted amendment · "+draft.reference+" · revision "+draft.revision;
+    get("instructions").textContent = "Replace only the details that changed. Saved values are masked.";
+    const grid = group("Contact details");
+    field(grid,"contact/email","Email");
+    field(grid,"contact/phone","Phone","tel");
+    const locked = draft.field_permissions?.bank_reference_read_only !== false;
+    const bank = field(group("Refund account"),"bank_reference",locked ? "Bank reference (read-only)" : "Bank reference");
+    if (locked) {
+        bank.readOnly = true;
+        bank.after("Signed bank authority is required to change this reference.");
+    }
+    get("start").hidden = true;
+    get("documents").hidden = true;
+    get("save").textContent = "Save amendment";
+    editor.hidden = false;
+    get("ready").focus();
+}
+
+async function saveAssisted() {
+    const edit = {};
+    for (const input of controls.values()) {
+        const value = input.value.trim();
+        if (!input.readOnly && value !== input.defaultValue) edit[input.id.split("/").at(-1)] = value;
+    }
+    if (!Object.keys(edit).length) {
+        get("saved").textContent = "No changes to save.";
+        return;
+    }
+    draft = await request(drafts+"/"+draft.reference,"PUT",{revision:draft.revision,assisted_edit:edit});
+    renderAssisted();
+    get("saved").textContent = "Amendment saved.";
+}
+
 get("start").onsubmit = event => {
     event.preventDefault();
     perform(async () => {
@@ -421,8 +559,13 @@ get("start").onsubmit = event => {
         const kind = get("kind").value;
         const handle = get("eid_assertion").value.trim();
         const resume = event.submitter === get("resume");
-        if (resume && !reference) {
-            showErrors([{pointer:"/referenceInput", detail:"Enter the saved draft reference."}],"Draft reference required");
+        const compare = event.submitter === get("compare");
+        if ((resume || compare) && !reference) {
+            showErrors([{pointer:"/referenceInput", detail:"Enter the application reference."}],"Application reference required");
+            return;
+        }
+        if (compare) {
+            showComparison(await request("/api/v1/registrations/"+encodeURIComponent(reference)+"/changes"));
             return;
         }
         if (event.submitter===get("manage")) {
@@ -436,8 +579,9 @@ get("start").onsubmit = event => {
             : {kind,purpose:"full",profile:{}};
         if (handle && kind==="individual") data.eid_assertion = handle;
         draft = resume ? await request(drafts+"/"+encodeURIComponent(reference)) : await request(drafts,"POST",data);
+        if (resume && draft.state==="draft" && assisted()) return renderAssisted();
         if (!["full","digital_vat"].includes(draft.purpose) || draft.state!=="draft" || draft.source!=="self_service") {
-            throw {detail:"Only open self-service registration drafts can be edited here."};
+            throw {detail:"Open a self-service registration draft or an assisted amendment draft."};
         }
         render();
         if (resume) await checkDraft();
@@ -461,10 +605,11 @@ async function attach(file) {
     get("content").value = "";
 }
 
-editor.oninput = () => { get("submit").hidden = true; };
+editor.oninput = () => { get("saved").textContent = ""; get("submit").hidden = true; };
 editor.onsubmit = event => {
     event.preventDefault();
     perform(async () => {
+        if (assisted()) return saveAssisted();
         const profile = profileInput();
         if (JSON.stringify(profile)!==JSON.stringify(draft.profile)) {
             draft = await request(drafts+"/"+draft.reference,"PUT",{revision:draft.revision,profile});

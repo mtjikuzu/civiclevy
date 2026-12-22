@@ -27,6 +27,24 @@ func registrationJourney(t *testing.T, kind, token string, profile map[string]an
 	if err != nil || page.Status != http.StatusOK || !strings.Contains(string(page.Body), "Taxpayer registration") {
 		t.Fatalf("registration page: %d %v", page.Status, err)
 	}
+	body, err := draftBody(kind, "full", profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := a.do(t.Context(), http.MethodPost, "/api/v1/parties/drafts", token, body, "")
+	if err != nil || created.Status != http.StatusCreated {
+		t.Fatalf("create: %s %v", created.Body, err)
+	}
+	var draft draftResponse
+	if err := decodeBody("create", created, &draft); err != nil {
+		t.Fatal(err)
+	}
+	script := fmt.Sprintf("const url=%q, token=%q, reference=%q;\n", a.baseURL+"/register", token, draft.Reference) + resumeDraft + checks
+	runBrowserJourney(t, db, script)
+}
+
+func runBrowserJourney(t *testing.T, db *testDatabase, script string) {
+	t.Helper()
 	if _, err := exec.LookPath("chrome-devtools-axi"); err != nil {
 		if os.Getenv("CI") == "true" {
 			t.Fatal(err)
@@ -50,25 +68,12 @@ func registrationJourney(t *testing.T, kind, token string, profile map[string]an
 	defer browser(t, "", "stop")
 	browser(t, "", "selectpage", "1")
 	browser(t, "", "resize", "320", "720")
-	body, err := draftBody(kind, "full", profile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	created, err := a.do(t.Context(), http.MethodPost, "/api/v1/parties/drafts", token, body, "")
-	if err != nil || created.Status != http.StatusCreated {
-		t.Fatalf("create: %s %v", created.Body, err)
-	}
-	var draft draftResponse
-	if err := decodeBody("create", created, &draft); err != nil {
-		t.Fatal(err)
-	}
-	script := fmt.Sprintf("const url=%q, token=%q, reference=%q;\n", a.baseURL+"/register", token, draft.Reference) + resumeDraft + checks
 	if out := browser(t, script, "run"); !strings.Contains(out, "journey passed") {
 		t.Fatal(out)
 	}
 }
 
-const resumeDraft = `
+const enterReference = `
 function check(ok, message) { if (!ok) throw new Error(message) }
 const active = () => page.eval(() => document.activeElement.id)
 await page.open(url)
@@ -77,6 +82,9 @@ await page.type(token)
 await page.press("Tab")
 await page.type(reference)
 await page.press("Tab")
+`
+
+const resumeDraft = enterReference + `
 await page.press("Enter")
 await page.wait("#editor:not([hidden])")
 check(await page.eval(() => innerWidth === 320 && document.documentElement.scrollWidth <= innerWidth), "horizontal overflow")
