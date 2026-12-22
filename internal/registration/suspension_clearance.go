@@ -283,28 +283,28 @@ func parseSuspensionGateDecision(kind string, req SuspensionGateDecisionRequest)
 }
 
 func (s *Service) authorizeGateRecording(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	reference string, revision *int) (SuspensionCase, error) {
+	reference string, revision *int) (suspensionExecuteInput, error) {
 	c, found, err := loadSuspensionCase(ctx, tx, reference, true)
 	if err != nil {
-		return SuspensionCase{}, err
+		return suspensionExecuteInput{}, err
 	}
 	if !found {
-		return SuspensionCase{}, &SuspensionCaseNotFoundError{Reference: reference}
+		return suspensionExecuteInput{}, &SuspensionCaseNotFoundError{Reference: reference}
 	}
 	if IsTerminalSuspensionCaseState(c.State) {
-		return SuspensionCase{}, &SuspensionCaseClosedError{Reference: c.Reference, State: c.State}
+		return suspensionExecuteInput{}, &SuspensionCaseClosedError{Reference: c.Reference, State: c.State}
 	}
 	data, err := loadSuspensionContext(ctx, tx, c, false)
 	if err != nil {
-		return SuspensionCase{}, err
+		return suspensionExecuteInput{}, err
 	}
 	if err := s.authorizeSuspensionEvaluator(actor, data.partyInfo); err != nil {
-		return SuspensionCase{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
+		return suspensionExecuteInput{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
 	}
 	if revision != nil && *revision != c.Revision {
-		return SuspensionCase{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStaleRevision)
+		return suspensionExecuteInput{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStaleRevision)
 	}
-	return c, nil
+	return suspensionExecuteInput{actor: actor, c: c, data: data}, nil
 }
 
 func recordGateCheckTx(ctx context.Context, tx pgx.Tx, c *SuspensionCase, kind, outcome string,
@@ -336,6 +336,17 @@ func recordGateCheckTx(ctx context.Context, tx pgx.Tx, c *SuspensionCase, kind, 
 	return nil
 }
 
+func (s *Service) recordRequestedGate(ctx context.Context, tx pgx.Tx, in *suspensionExecuteInput, kind, outcome string, detail map[string]any) error {
+	if kind == SuspensionCheckBalances && outcome == SuspensionCheckPassed {
+		check, err := s.evaluateBalancesCheckFor(ctx, tx, in.actor, in.requestID, &in.c, in.data, in.now)
+		if err != nil {
+			return err
+		}
+		outcome, detail = check.Outcome, check.Detail
+	}
+	return recordGateCheckTx(ctx, tx, &in.c, kind, outcome, detail, in.now)
+}
+
 // RecordSuspensionGate records exactly one independent clearance gate outcome.
 // Repeating the same outcome for the same gate is idempotent and never records
 // or implies either of the other gates.
@@ -352,17 +363,18 @@ func (s *Service) RecordSuspensionGate(ctx context.Context, actor auth.Principal
 	var out SuspensionCase
 	ctx = api.WithRequestID(auth.WithPrincipal(ctx, actor), requestID)
 	err = s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		c, err := s.authorizeGateRecording(ctx, tx, actor, reference, req.Revision)
+		in, err := s.authorizeGateRecording(ctx, tx, actor, reference, req.Revision)
 		if err != nil {
 			return err
 		}
-		if err := recordGateCheckTx(ctx, tx, &c, kind, outcome, req.Detail, now); err != nil {
+		in.requestID, in.now = requestID, now
+		if err := s.recordRequestedGate(ctx, tx, &in, kind, outcome, req.Detail); err != nil {
 			return err
 		}
-		if err := s.advanceChecks(ctx, tx, actor, requestID, &c, now); err != nil {
+		if err := s.advanceChecks(ctx, tx, actor, requestID, &in.c, now); err != nil {
 			return err
 		}
-		out = c
+		out = in.c
 		return nil
 	})
 	if err != nil {

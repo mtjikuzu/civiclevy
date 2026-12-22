@@ -380,14 +380,11 @@ func (s *Service) evaluateBalancesCheck(ctx context.Context, tx pgx.Tx, c *Suspe
 
 func (s *Service) evaluateBalancesCheckFor(ctx context.Context, tx pgx.Tx, actor auth.Principal,
 	requestID string, c *SuspensionCase, data typeActionContext, now time.Time) (SuspensionCheck, error) {
-	if s.balances == nil {
-		return SuspensionCheck{}, fmt.Errorf("balances adapter unavailable")
-	}
-	balance, err := s.balances.Balance(ctx, BalanceQuery{
-		Taxpayer: data.taxpayer.Reference, TIN: data.taxpayer.TIN, TaxType: c.TaxType,
-	})
+	q := s.balanceQuery(c.Registration, c.TaxType, now)
+	balance, err := s.readBalance(ctx, q)
 	if err != nil {
-		return SuspensionCheck{}, err
+		detail, _ := q.failure(err)
+		return SuspensionCheck{Kind: SuspensionCheckBalances, Outcome: SuspensionCheckFailed, Detail: detail}, nil
 	}
 	decision, enforcementDays, err := s.decideSuspensionBalanceRoute(balance, now)
 	if err != nil {
@@ -545,17 +542,43 @@ func (s *Service) ApproveSuspensionCase(ctx context.Context, actor auth.Principa
 			return s.recordActionFailed(ctx, tx, actor, actionFailedInput{office: data.partyInfo.Office, requestID: requestID, purpose: taxTypeRegistrationPurpose, target: data.reg.Reference, reason: refusalReason(denied)})
 		}
 		in := suspensionExecuteInput{actor: actor, requestID: requestID, c: c, data: data, checks: checks, reason: reason, now: now}
-		if c.StartDate > today {
-			out, err = s.scheduleSuspensionTx(ctx, tx, in)
-		} else {
-			out, err = s.executeSuspensionTx(ctx, tx, in)
-		}
+		out, err = s.finalizeSuspensionTx(ctx, tx, in)
 		return err
 	})
 	if err != nil {
 		return SuspensionCase{}, unwrapRefusal(err)
 	}
 	return out, denied
+}
+
+func (s *Service) finalizeSuspensionTx(ctx context.Context, tx pgx.Tx, in suspensionExecuteInput) (SuspensionCase, error) {
+	if err := s.refreshSuspensionBalance(ctx, tx, in); err != nil {
+		return SuspensionCase{}, err
+	}
+	if in.c.StartDate > suspensionToday(in.now) {
+		return s.scheduleSuspensionTx(ctx, tx, in)
+	}
+	return s.executeSuspensionTx(ctx, tx, in)
+}
+
+func (s *Service) refreshSuspensionBalance(ctx context.Context, tx pgx.Tx, in suspensionExecuteInput) error {
+	fresh, err := s.evaluateBalancesCheckFor(ctx, tx, in.actor, in.requestID, &in.c, in.data, in.now)
+	if err != nil {
+		return err
+	}
+	if fresh.Outcome != SuspensionCheckPassed {
+		return &SuspensionBlockedError{Blocking: blockingCheckNames([]SuspensionCheck{fresh})}
+	}
+	fresh.EvaluatedAt = &in.now
+	if err := upsertSuspensionCheck(ctx, tx, in.c.Reference, fresh, in.now); err != nil {
+		return err
+	}
+	for i := range in.checks {
+		if in.checks[i].Kind == SuspensionCheckBalances {
+			in.checks[i] = fresh
+		}
+	}
+	return nil
 }
 
 func (s *Service) scheduleSuspensionTx(ctx context.Context, tx pgx.Tx, in suspensionExecuteInput) (SuspensionCase, error) {

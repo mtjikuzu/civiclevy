@@ -43,10 +43,11 @@ func (s *Service) evaluateTransferClearanceTx(ctx context.Context, db store.DBTX
 	if s.filing == nil {
 		return nil, fmt.Errorf("filing adapter unavailable")
 	}
-	types, err := s.dossierTaxTypes(ctx, db, taxpayer.Reference)
+	regs, err := loadTypeRegistrationsByTaxpayer(ctx, db, taxpayer.Reference)
 	if err != nil {
 		return nil, err
 	}
+	types := s.dossierTaxTypes(regs)
 	cases, returns := map[string]struct{}{}, map[string]struct{}{}
 	periods := map[string]struct{}{}
 	// Filing's through date is inclusive. A return due today is still on time.
@@ -63,15 +64,24 @@ func (s *Service) evaluateTransferClearanceTx(ctx context.Context, db store.DBTX
 	if len(cases)+len(returns)+len(periods) > 0 {
 		return nil, &TransferBlockedError{OpenCases: sortedKeys(cases), UnpostedReturns: sortedKeys(returns), OverduePeriods: sortedKeys(periods)}
 	}
-	return s.transferWarnings(ctx, taxpayer, types), nil
+	return s.transferWarnings(ctx, taxpayer, types, regs, now), nil
 }
 
-func (s *Service) transferWarnings(ctx context.Context, taxpayer TaxpayerSummary, types []string) []TransferWarning {
+func (s *Service) transferWarnings(ctx context.Context, taxpayer TaxpayerSummary, types []string, regs []TypeRegistration, now time.Time) []TransferWarning {
+	registrations := map[string]string{}
+	for _, reg := range regs {
+		if reg.State == TypeRegistrationStateActive || reg.State == TypeRegistrationStateSuspended {
+			registrations[reg.Type] = reg.Reference
+		}
+	}
 	warnings := make([]TransferWarning, 0)
 	for _, taxType := range types {
 		q := FilingQuery{Taxpayer: taxpayer.Reference, TIN: taxpayer.TIN, TaxType: taxType}
 		warnings = append(warnings, s.draftWarnings(ctx, q)...)
-		if warning, ok := s.balanceWarning(ctx, BalanceQuery{Taxpayer: q.Taxpayer, TIN: q.TIN, TaxType: q.TaxType}); ok {
+		if registrations[taxType] == "" {
+			continue
+		}
+		if warning, ok := s.balanceWarning(ctx, s.balanceQuery(registrations[taxType], taxType, now)); ok {
 			warnings = append(warnings, warning)
 		}
 	}
@@ -122,26 +132,15 @@ func (s *Service) draftWarnings(ctx context.Context, q FilingQuery) []TransferWa
 
 func (s *Service) balanceWarning(ctx context.Context, q BalanceQuery) (TransferWarning, bool) {
 	w := TransferWarning{Source: "balance", TaxType: q.TaxType, Unavailable: true}
-	if s.balances == nil {
-		return w, true
-	}
-	balance, err := s.balances.Balance(ctx, q)
+	balance, err := s.readBalance(ctx, q)
 	if err != nil {
 		return w, true
 	}
-	amount := strings.TrimSpace(balance.Amount)
-	if amount == "" && balance.Kind == BalanceKindNone {
-		return TransferWarning{}, false
-	}
-	minor, err := s.pack.MoneyMinor(strings.TrimPrefix(amount, "-"))
-	if err != nil {
-		return w, true
-	}
-	if minor == 0 {
+	if balance.Kind == BalanceKindNone {
 		return TransferWarning{}, false
 	}
 	w.Unavailable = false
-	w.Amount = amount
+	w.Amount = balance.Amount
 	w.BalanceKind = balance.Kind
 	return w, true
 }

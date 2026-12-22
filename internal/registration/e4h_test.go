@@ -13,7 +13,7 @@ type e4hFixture struct {
 	filing   *LocalSuspensionFilingAdapter
 	sim      *LocalFilingSimulation
 	open     *LocalOpenCasesAdapter
-	balances *LocalBalanceAdapter
+	balances *testBalances
 	clock    *mutableClock
 }
 
@@ -24,7 +24,7 @@ func newE4hFixture(t *testing.T, number, given, family, activationDay string) *e
 		t.Fatalf("parse activation day %q: %v", activationDay, err)
 	}
 	open := NewLocalOpenCasesAdapter()
-	balances := NewLocalBalanceAdapter()
+	balances := newTestBalances()
 	filing := NewLocalSuspensionFilingAdapter()
 	sim := NewLocalFilingSimulation()
 	s := newTestServerWith(t,
@@ -136,16 +136,7 @@ func TestE4hCase2GivenMissingMayAndExistingFinalJuneWhenClearanceOpensThenOnlyMa
 		missing.PeriodEnd != "2026-05-31" || missing.DueDate != "2026-06-28" {
 		t.Fatalf("missing intervening return = %+v, want May requested due 28 June", missing)
 	}
-	prepared := fx.sim.PreparedReturns()
-	if len(prepared) != 1 || prepared[0].Obligation != "vat-2026-05" ||
-		prepared[0].PeriodEnd != "2026-05-31" || prepared[0].DueDate != "2026-06-28" {
-		t.Fatalf("prepared returns = %+v, want only the missing May return once due 28 June", prepared)
-	}
-	for _, item := range prepared {
-		if item.Obligation == "vat-2026-06" {
-			t.Fatalf("existing final June return was regenerated: %+v", item)
-		}
-	}
+	assertOnlyMayPrepared(t, fx)
 
 	approve := fx.s.request(t, tokenCheckerA, http.MethodPost,
 		typeStatusDecisionPath(fx.app.Taxpayer.TIN, fx.vat.Reference, statusReq.Reference, "approve"),
@@ -158,6 +149,20 @@ func TestE4hCase2GivenMissingMayAndExistingFinalJuneWhenClearanceOpensThenOnlyMa
 		`SELECT count(*) FROM deregistration_filing_instruction
 		 WHERE case_ref = $1 AND instruction = 'truncate'`, statusReq.Reference); got != 1 {
 		t.Fatalf("persisted truncate instructions = %d, want 1", got)
+	}
+}
+
+func assertOnlyMayPrepared(t *testing.T, fx *e4hFixture) {
+	t.Helper()
+	prepared := fx.sim.PreparedReturns()
+	if len(prepared) != 1 || prepared[0].Obligation != "vat-2026-05" ||
+		prepared[0].PeriodEnd != "2026-05-31" || prepared[0].DueDate != "2026-06-28" {
+		t.Fatalf("prepared returns = %+v, want only the missing May return once due 28 June", prepared)
+	}
+	for _, item := range prepared {
+		if item.Obligation == "vat-2026-06" {
+			t.Fatalf("existing final June return was regenerated: %+v", item)
+		}
 	}
 }
 
