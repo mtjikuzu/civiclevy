@@ -421,6 +421,10 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/taxpayers/{tin}/segmentation", h.handleSegmentation, httproute.GET(partyStaffAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/segmentation/{revision}", h.handleSegmentationRevision, httproute.GET(partyStaffAccess))
 	mux.Handle("/api/v1/civil-death-notifications", h.handleCivilDeath, httproute.POST(partyMakerAccess))
+	mux.Handle("/api/v1/registrations/{registration_reference}/snapshot", h.handleRegistrationSnapshot, httproute.GET(httproute.Access{
+		Roles: []string{accessRoleService}, Ownership: accessOwnershipStaffSameOffice, Office: accessOfficeParty,
+		RequiresPrincipal: true, Description: "A service assigned to the serving office and taxpayer segment.",
+	}))
 	mux.Handle("/api/v1/taxpayers/{tin}/history", h.handleTaxpayerHistory, httproute.GET(taxpayerHistoryAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/status", h.handleTaxpayerStatus, httproute.GET(partyOwnerOrStaffAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/closure-requests", h.handleOwnerClosures, httproute.GET(ownerClosureAccess), httproute.POST(ownerClosureAccess))
@@ -1240,6 +1244,24 @@ func (h handler) handleTypeStatusWithdraw(w http.ResponseWriter, r *http.Request
 		return
 	}
 	writeJSON(w, reg)
+}
+
+func (h handler) handleRegistrationSnapshot(w http.ResponseWriter, r *http.Request) {
+	preventResponseStorage(w)
+	if r.Method != http.MethodGet {
+		writeMethodNotAllowed(w, r, http.MethodGet)
+		return
+	}
+	actor, ok := principalFrom(w, r)
+	if !ok {
+		return
+	}
+	view, err := h.svc.RegistrationSnapshotV1(r.Context(), actor, api.RequestID(r.Context()), r.PathValue("registration_reference"), membershipDate(r), r.URL.Query().Get(recordedAtQuery))
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, view)
 }
 
 func (h handler) handleTaxpayerHistory(w http.ResponseWriter, r *http.Request) {
