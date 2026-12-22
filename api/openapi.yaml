@@ -66,6 +66,12 @@ info:
     the signed Bitstring Status List 1.0 as `application/vc+jwt` with no-store
     caching. It takes no identifier and returns 503 if status is unavailable.
 
+    GET `/v/{serial}` is also public. It returns 200 application/json with
+    only two booleans, `signature_valid` for the signed issuer and serial
+    and `current` for the registry state. Both must be true for acceptance.
+    Unknown or unsigned serials return 404 and unavailable checks return 503.
+    GET and HEAD are allowed. Other methods return 405. Responses use no-store.
+
     ## Excluded endpoints
     `/healthz` and `/readyz` are public operational probes, not business
     operations, and are intentionally excluded from this document. Catch-all

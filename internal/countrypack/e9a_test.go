@@ -9,6 +9,9 @@ func TestCredentialPolicyValidationRules(t *testing.T) {
 	t.Parallel()
 	_ = t.Context()
 	cases := []validationCase{
+		{name: "oversized verification link", setting: "credential.statusListURL", mutate: func(m map[string]any) {
+			set(obj(m, "credential"), "statusListURL", "https://long-registry-subdomain.example/credentials/status")
+		}},
 		{name: "invalid status endpoint", setting: "credential.statusListURL", mutate: func(m map[string]any) {
 			set(obj(m, "credential"), "statusListURL", "http://registry.example/credentials/status")
 		}},
