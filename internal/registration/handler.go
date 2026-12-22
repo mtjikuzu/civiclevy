@@ -425,6 +425,7 @@ func NewHandler(svc *Service) http.Handler {
 		mux.Handle(path, h.handleTraderEnquiry, httproute.GET(anyPrincipalAccess))
 	}
 	mux.Handle("/api/v1/profile", h.handleProfile, httproute.GET(selfProfileAccess))
+	mux.Handle("/api/v1/profile/certificate", h.handleCertificate, httproute.GET(selfProfileAccess))
 	mux.Handle("/api/v1/transfers/acceptance-tasks", h.handleTransferAcceptanceTasks, httproute.GET(transferAcceptanceAccess))
 	mux.Handle("/api/v1/transfers/{reference}/accept", h.handleAcceptTransfer, httproute.POST(transferAcceptanceAccess))
 	mux.Handle("/api/v1/transfers/{reference}/archive-receipt", h.handleRecordArchiveReceipt, httproute.POST(transferArchiveAccess))
@@ -1688,4 +1689,24 @@ func safeDetail(status int) string {
 	default:
 		return "internal server error"
 	}
+}
+
+func (h handler) handleCertificate(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodGet {
+		writeMethodNotAllowed(w, r, http.MethodGet)
+		return
+	}
+	principal, ok := principalFrom(w, r)
+	if !ok {
+		return
+	}
+	pdf, err := h.svc.OwnCertificate(r.Context(), principal, api.RequestID(r.Context()))
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/pdf")
+	w.Header().Set("Content-Disposition", `attachment; filename="registration-certificate.pdf"`)
+	_, _ = w.Write(pdf)
 }

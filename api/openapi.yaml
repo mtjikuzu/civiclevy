@@ -5880,6 +5880,29 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/profile/certificate:
+    get:
+      operationId: get_api_v1_profile_certificate
+      tags: [Profile]
+      summary: Download the current registration certificate
+      description: Returns a tagged PDF attachment and records each reprint for the authenticated owner. Returns 404 if no signed registration credential is current.
+      x-access-policy:
+        ownership: owner
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Any authenticated principal reading the party whose owner is its own principal ID; it cannot address another party.
+      responses:
+        '200':
+          description: Registration certificate attachment
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+              example: '%PDF-1.7'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
 components:
   securitySchemes:
     SyntheticPrincipal:
