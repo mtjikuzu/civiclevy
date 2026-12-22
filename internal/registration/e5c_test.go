@@ -204,7 +204,7 @@ func TestE5cAcceptTransferBranchesWithoutCertificateReplacement(t *testing.T) {
 	s2 := newTestServerWithPack(t, &pack)
 	app2 := approveIndividual(t, s2)
 	transfer, err := s2.svc.RequestRelocation(t.Context(), testPrincipal(t, tokenOwner), "req-e5c-nocert-open",
-		app2.Taxpayer.TIN, RelocationRequest{Address: relocationAddress("HOME")})
+		app2.Taxpayer.TIN, RelocationRequest{Address: relocationAddress("HOME"), Reason: "move"})
 	if err != nil {
 		t.Fatalf("RequestRelocation: %v", err)
 	}
