@@ -15,17 +15,13 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
-	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/micro"
 )
 
 const (
 	contentTypeHeader = "Content-Type"
 	ussdPath          = "/register/ussd"
 	draftPath         = "/api/v1/parties/drafts"
-	declaration       = "Resident informal trader with a local identity card and physical address, no imports, exports or expected refund."
-	employeeCount     = "employee_count"
-	addressKey        = "addresses"
-	home              = "HOME"
 )
 
 //go:embed micro.html
@@ -36,46 +32,7 @@ var draftID = regexp.MustCompile(`^draft-[a-z2-7]+$`)
 
 type microAdapter struct {
 	backend http.Handler
-	fields  []microField
-}
-
-type microField struct {
-	group, key  string
-	Label, Type string
-	Choices     []countrypack.Choice
-}
-
-func microFields(pack *countrypack.Pack) []microField {
-	fields := []microField{
-		{key: "given_names", Label: "Given names"},
-		{key: "family_name", Label: "Family name"},
-		{key: "birth_date", Label: "Birth date (YYYY-MM-DD)", Type: "date"},
-		{group: "identity", key: "document_number", Label: "Identity card number"},
-		{group: "evidence", key: "reference", Label: "Evidence reference"},
-		{group: addressKey, key: "first_line", Label: "Street address"},
-		{group: addressKey, key: "locality", Label: "Town or locality"},
-	}
-	format := pack.AddressFormats[home]
-	for _, j := range pack.Jurisdictions {
-		if j.Code == home && format.RequireRegion && len(j.Subdivisions) > 0 {
-			region := microField{group: addressKey, key: "region", Label: "Region"}
-			for _, sub := range j.Subdivisions {
-				region.Choices = append(region.Choices, countrypack.Choice{Code: sub.Code, Label: sub.Name})
-			}
-			fields = append(fields, region)
-		}
-	}
-	if format.Postcode.Length > 0 {
-		fields = append(fields, microField{group: addressKey, key: "postal_code", Label: "Postal code"})
-	}
-	if pack.Contact.Required != countrypack.ContactEmail {
-		fields = append(fields, microField{group: "contact", key: "phone", Label: "Phone with country code", Type: "tel"})
-	}
-	if pack.Contact.Required == countrypack.ContactBoth || pack.Contact.Required == countrypack.ContactEmail {
-		fields = append(fields, microField{group: "contact", key: "email", Label: "Email address", Type: "email"})
-	}
-	return append(fields, microField{key: "primary_sector", Label: "Business sector", Choices: pack.Public().Sectors},
-		microField{key: "annual_turnover", Label: "Annual turnover"}, microField{key: employeeCount, Label: "Number of employees", Type: "number"})
+	fields  []micro.Field
 }
 
 type microDraft struct {
@@ -84,40 +41,10 @@ type microDraft struct {
 	Profile                                 map[string]any
 }
 
-func newMicroDraft() map[string]any {
-	return map[string]any{"kind": "individual", "purpose": "full", "profile": map[string]any{
-		"economic_activity": true, "informal_activity": true, "import_intent": false, "export_intent": false, "expected_refund": "0",
-		"residence_status": "resident", "residence_country": home,
-		"identity": map[string]string{"document_kind": "card", "issuing_country": home},
-		addressKey: []map[string]string{{"use": "physical", "country": home}},
-	}}
-}
-
-// Only server-defined fields can be changed. Keep every other saved answer.
-func (f microField) target(p map[string]any) map[string]any {
-	switch f.group {
-	case "":
-		return p
-	case addressKey:
-		addresses, _ := p[addressKey].([]any)
-		if len(addresses) != 1 {
-			return nil
-		}
-		address, _ := addresses[0].(map[string]any)
-		return address
-	default:
-		if p[f.group] == nil {
-			p[f.group] = map[string]any{}
-		}
-		group, _ := p[f.group].(map[string]any)
-		return group
-	}
-}
-
 type microScreen struct {
 	Token, Key, Reference, Error, Nonce string
 	Revision, Step, Total               int
-	Field                               microField
+	Field                               micro.Field
 	Submitted                           bool
 }
 
@@ -142,20 +69,20 @@ func (m microAdapter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = microPage.Execute(w, screen)
 }
 
-func (s microScreen) Declaration() string { return declaration }
+func (s microScreen) Declaration() string { return micro.Declaration }
 
 func (s microScreen) prompt() string {
 	if s.Submitted {
 		return "END Submitted " + s.Reference
 	}
 	if s.Reference == "" {
-		return "CON Micro trader\n" + declaration + "\nSession " + s.Key + "\n" + s.Error
+		return "CON Micro trader\n" + micro.Declaration + "\nSession " + s.Key + "\n" + s.Error
 	}
 	text := "CON " + s.Reference + " " + strconv.Itoa(s.Revision) + "\n"
 	if s.Error != "" {
 		text += s.Error + "\n"
 	}
-	if s.Field.key == "" {
+	if s.Field.Key == "" {
 		return text + "Enter 1 to submit"
 	}
 	text += s.Field.Label
@@ -179,7 +106,7 @@ func (m microAdapter) open(r *http.Request, s *microScreen, d *microDraft) bool 
 		s.Error = "Resume with your draft reference."
 		return false
 	}
-	return m.call(r, s, http.MethodPost, draftPath, "micro-create-"+key, newMicroDraft(), d)
+	return m.call(r, s, http.MethodPost, draftPath, "micro-create-"+key, micro.NewDraft(), d)
 }
 
 func (m microAdapter) advance(r *http.Request, s *microScreen) {
@@ -207,9 +134,9 @@ func (m microAdapter) advance(r *http.Request, s *microScreen) {
 
 func (m microAdapter) next(s *microScreen, d microDraft) {
 	s.Reference, s.Revision = d.Reference, d.Revision
-	s.Field = microField{}
+	s.Field = micro.Field{}
 	for i, f := range m.fields {
-		if f.target(d.Profile)[f.key] == nil {
+		if f.Target(d.Profile)[f.Key] == nil {
 			s.Field, s.Step = f, i+1
 			return
 		}
@@ -221,20 +148,20 @@ func (m microAdapter) save(r *http.Request, s *microScreen, d microDraft) {
 		s.Error = "Draft changed. Check the current question."
 		return
 	}
-	target := s.Field.target(d.Profile)
+	target := s.Field.Target(d.Profile)
 	answer := strings.TrimSpace(r.PostForm.Get("answer"))
-	if target == nil || answer == "" || s.Field.key == "" {
+	if target == nil || answer == "" || s.Field.Key == "" {
 		s.Error = "Check your answer."
 		return
 	}
-	target[s.Field.key] = answer
-	if s.Field.key == employeeCount {
+	target[s.Field.Key] = answer
+	if s.Field.Key == micro.EmployeeCount {
 		n, err := strconv.Atoi(answer)
 		if err != nil {
 			s.Error = "Enter a whole number."
 			return
 		}
-		target[s.Field.key] = n
+		target[s.Field.Key] = n
 	}
 	body := map[string]any{"revision": d.Revision, "profile": d.Profile}
 	var saved microDraft
@@ -246,7 +173,7 @@ func (m microAdapter) save(r *http.Request, s *microScreen, d microDraft) {
 func (m microAdapter) submit(r *http.Request, s *microScreen, d microDraft) {
 	m.next(s, d)
 	revision, err := strconv.Atoi(r.PostForm.Get("revision"))
-	if err != nil || s.Field.key != "" || r.PostForm.Get("answer") != "1" {
+	if err != nil || s.Field.Key != "" || r.PostForm.Get("answer") != "1" {
 		s.Error = "Confirm your answers before submitting."
 		return
 	}
