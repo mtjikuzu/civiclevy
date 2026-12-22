@@ -1971,6 +1971,59 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/emergency-grants:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+    post:
+      operationId: post_api_v1_taxpayers_tin_emergency_grants
+      tags: [Taxpayer]
+      summary: Authorize temporary masked dossier access
+      description: Issue a justified read grant until the exclusive expiry within the country pack limit. Issuance and each successful use alert security.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [supervisor]
+        ownership: staff_same_office_scoped
+        office: party_same_office
+        separation_of_duties: true
+        requires_principal: true
+        description: A supervisor in the dossier's office, district and segment may authorize a different officer.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [officer, action, purpose, justification, expires_at]
+              properties:
+                officer: { type: string, minLength: 1 }
+                action: { type: string, enum: [read] }
+                purpose: { type: string, minLength: 1 }
+                justification: { type: string, minLength: 1 }
+                expires_at: { type: string, format: date-time }
+            example: { officer: principal-maker-b, action: read, purpose: incident_review, justification: Urgent case review, expires_at: '2026-05-01T10:30:00Z' }
+      responses:
+        '200':
+          description: Issued grant and validity window
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [reference, issued_at, expires_at]
+                properties:
+                  reference: { type: string }
+                  issued_at: { type: string, format: date-time }
+                  expires_at: { type: string, format: date-time }
+              example: { reference: eg_example, issued_at: '2026-05-01T10:00:00Z', expires_at: '2026-05-01T10:30:00Z' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/taxpayers/{tin}/reveal:
     parameters:
       - $ref: '#/components/parameters/TinPath'
@@ -2024,14 +2077,17 @@ paths:
       operationId: get_api_v1_taxpayers_tin
       tags: [Taxpayer]
       summary: Look up a taxpayer profile by TIN
-      description: Returns the party profile and active taxpayer binding to scoped staff in the party's serving office. TIN is validated against the pack; invalid format is 422.
+      description: Returns the masked dossier to scoped staff or the named officer presenting a valid read grant and matching purpose. Invalid TIN format returns 422.
+      parameters:
+        - { name: Emergency-Grant, in: header, schema: { type: string }, description: Grant reference for this dossier only }
+        - { name: Emergency-Purpose, in: header, schema: { type: string }, description: Required with Emergency-Grant }
       x-access-policy:
         roles: [maker, checker, auditor]
         ownership: staff_same_office
         office: party_same_office
         separation_of_duties: false
         requires_principal: true
-        description: A maker, checker or auditor whose active office is in scope and matches the party's serving office.
+        description: A maker, checker or auditor with ordinary dossier access or a valid emergency read grant for this taxpayer and purpose.
       responses:
         '200':
           description: Profile view

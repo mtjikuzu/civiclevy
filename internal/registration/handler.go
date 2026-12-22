@@ -346,11 +346,17 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/legal-referrals/{reference}/withdraw", h.handleLegalWithdrawal, httproute.POST(legalWithdrawalAccess))
 	mux.Handle("/api/v1/legal-referrals/{reference}/opinion", h.handleLegalOpinion, httproute.POST(legalOpinionAccess))
 	mux.Handle("/api/v1/registrations/{id}/selections/evaluate", h.handleEvaluateApplication, httproute.POST(applicationOwnerOrStaffAccess))
+	mux.Handle("/api/v1/taxpayers/{tin}/emergency-grants", h.handleEmergencyGrant, httproute.POST(httproute.Access{
+		Roles: []string{accessRoleSupervisor}, Ownership: accessOwnershipStaffScoped, Office: accessOfficeParty, SeparationOfDuty: true, RequiresPrincipal: true,
+		Description: "A supervisor in the dossier's office, district and segment may authorize a different officer.",
+	}))
 	mux.Handle("/api/v1/taxpayers/{tin}/reveal", h.handleReveal, httproute.POST(httproute.Access{
 		Roles: []string{accessRoleMaker, accessRoleChecker, accessRoleAuditor, accessRoleSupervisor}, Ownership: accessOwnershipStaffScoped, Office: accessOfficeParty, RequiresPrincipal: true,
 		Description: "Staff with current district, office, segment and pack permission for the requested field must supply a purpose.",
 	}))
-	mux.Handle("/api/v1/taxpayers/{tin}", h.handleLookup, httproute.GET(partyStaffAccess))
+	lookupAccess := partyStaffAccess
+	lookupAccess.Description = "A maker, checker or auditor with ordinary dossier access or a valid emergency read grant for this taxpayer and purpose."
+	mux.Handle("/api/v1/taxpayers/{tin}", h.handleLookup, httproute.GET(lookupAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/tax-types", h.handleTaxTypes, httproute.GET(partyOwnerOrStaffAccess), httproute.POST(partyOwnerOrMakerAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/tax-types/evaluate", h.handleEvaluateTaxChoices, httproute.POST(partyOwnerOrStaffAccess))
 	mux.Handle("/api/v1/accreditations/{reference}/refund-certificates", h.handleRefundProposal, httproute.POST(partyMakerAccess))
@@ -1490,7 +1496,9 @@ func (h handler) handleLookup(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	view, err := h.svc.LookupByTIN(r.Context(), principal, api.RequestID(r.Context()), r.PathValue("tin"))
+	use := emergencyUse{reference: r.Header.Get("Emergency-Grant"), purpose: r.Header.Get("Emergency-Purpose")}
+	preventResponseStorage(w)
+	view, err := h.svc.lookupDossier(r.Context(), principal, api.RequestID(r.Context()), r.PathValue("tin"), use)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -1759,7 +1767,7 @@ func safeDetail(status int) string {
 
 func (h handler) handleCertificate(kind string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
+		preventResponseStorage(w)
 		if r.Method != http.MethodGet {
 			writeMethodNotAllowed(w, r, http.MethodGet)
 			return
@@ -1836,6 +1844,23 @@ func (h handler) handleReveal(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
+	preventResponseStorage(w)
 	writeJSON(w, map[string]any{"value": value})
+}
+
+func (h handler) handleEmergencyGrant(w http.ResponseWriter, r *http.Request) {
+	actor, req, ok := decodeAction[emergencyRequestBody](w, r)
+	if !ok {
+		return
+	}
+	grant, err := h.svc.issueEmergencyGrant(r.Context(), actor, api.RequestID(r.Context()), r.PathValue("tin"), req)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, grant)
+}
+
+func preventResponseStorage(w http.ResponseWriter) {
+	w.Header().Set("Cache-Control", "no-store")
 }
