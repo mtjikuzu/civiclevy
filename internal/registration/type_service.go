@@ -1126,8 +1126,8 @@ func (s *Service) proposeTypeStatusCore(ctx context.Context, tx pgx.Tx, in typeS
 	var closingPlan *groundVerificationPlan
 	if proposed == TypeStatusProposalClose {
 		var planErr error
-		closingCase, closingPlan, planErr = s.prepareTypeClosureProposal(ctx, data,
-			req.Verification, &statusReq, actor.ID, now, today)
+		closingCase, closingPlan, planErr = s.prepareTypeClosureProposal(ctx, tx, data,
+			req.Verification, &statusReq, actor.ID, now)
 		if planErr != nil {
 			return TypeStatusRequest{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, planErr)
 		}
@@ -1500,6 +1500,9 @@ func (s *Service) decideTypeStatusCore(ctx context.Context, tx pgx.Tx, in typeSt
 	}
 	if statusReq.DecisionState != TypeStatusRequestPending {
 		return s.decideDecidedTypeStatus(ctx, tx, typeStatusDecisionRun{actor: actor, data: data, statusReq: statusReq, req: req, approve: approve, now: now})
+	}
+	if statusReq.paused() {
+		return TypeRegistration{}, refuse(statusReq.Reference, data.partyInfo.Office, ErrStateConflict)
 	}
 	reason, err := parseTypeActionRequest(req.Revision, req.Reason, true, data.reg)
 	if err != nil {

@@ -11,23 +11,9 @@ import (
 // A single tagged page with a fixed object layout. Content order, MCIDs and
 // structure children follow the same sequence, including the link annotation.
 func registrationPDF(doc Document, serial, link string, symbol image.Image) []byte {
-	subject := doc.CredentialSubject
 	var content strings.Builder
 	content.WriteString("/Artifact BMC 0.02 0.36 0.34 rg 54 784 487 5 re f 54 423 487 1 re f EMC\n")
-	lines := []struct {
-		tag, text string
-		size, y   int
-	}{
-		{"H1", "Registration certificate", 28, 731},
-		{"P", "Issuer: " + doc.Issuer, 12, 694},
-		{"P", "Taxpayer identification number: " + subject.TIN, 14, 623},
-		{"P", "Serial: " + serial, 14, 581},
-		{"P", "Effective date: " + subject.EffectiveDate, 14, 539},
-		{"P", "Issued: " + doc.ValidFrom, 14, 497},
-		{"H2", "Verify this certificate", 19, 381},
-		{"P", "Scan the QR code or open the link to check the signature and current status.", 12, 352},
-		{"Link", link, 12, 316},
-	}
+	lines := certificateLines(doc, serial, link)
 	var children strings.Builder
 	var elements []string
 	add := func(tag, extra, attributes string) {
@@ -63,6 +49,43 @@ func registrationPDF(doc Document, serial, link string, symbol image.Image) []by
 		"<< /Type /StructElem /S /Document /P 9 0 R /K [" + children.String() + "] >>",
 	}
 	return pdfFile(append(objects, elements...))
+}
+
+type certificateLine struct {
+	tag, text string
+	size, y   int
+}
+
+func certificateLines(doc Document, serial, link string) []certificateLine {
+	subject := doc.CredentialSubject
+	// Make space for longer destinations above the verification rule.
+	address := []rune(subject.PhysicalAddress)
+	first, step, size, width := 623, 42, 11, 44
+	if len(address) > 88 {
+		first, step, size, width = 650, 30, 8, 60
+	}
+	lines := []certificateLine{
+		{"H1", "Registration certificate", 28, 731},
+		{"P", "Issuer: " + doc.Issuer, 12, 694},
+		{"P", "Taxpayer identification number: " + subject.TIN, 14, first},
+		{"P", "Serial: " + serial, 14, first - step},
+		{"P", "Effective date: " + subject.EffectiveDate, 14, first - 2*step},
+		{"P", "Issued: " + doc.ValidFrom, 14, first - 3*step},
+	}
+	if len(address) > 0 {
+		y := first - 3*step - 22
+		lines = append(lines, certificateLine{"P", "Physical address", 11, y})
+		for len(address) > 0 {
+			y -= size + 2
+			n := min(width, len(address))
+			lines = append(lines, certificateLine{"P", string(address[:n]), size, y})
+			address = address[n:]
+		}
+	}
+	return append(lines,
+		certificateLine{"H2", "Verify this certificate", 19, 381},
+		certificateLine{"P", "Scan the QR code or open the link to check the signature and current status.", 12, 352},
+		certificateLine{"Link", link, 12, 316})
 }
 
 func pdfEscape(text string) string {

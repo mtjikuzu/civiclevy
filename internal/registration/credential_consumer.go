@@ -254,10 +254,21 @@ func (c *CredentialConsumer) replace(ctx context.Context, tx pgx.Tx, event outbo
 	if err != nil {
 		return err
 	}
+	return c.issueReplacements(ctx, tx, event, inputs, date)
+}
+
+func (c *CredentialConsumer) issueReplacements(ctx context.Context, tx pgx.Tx, event outbox.Event, inputs []credential.IssueInput, date string) error {
 	for _, input := range inputs {
+		if input.Kind == credential.KindRegistration {
+			address, err := replacementAddress(ctx, tx, event.Data.Target, input.Taxpayer)
+			if err != nil {
+				return err
+			}
+			input.PhysicalAddress = address
+		}
 		input.IssuanceKey = event.ID + ":" + input.RegistrationReference
 		input.IssuedAt = event.Time.UTC()
-		if registration != "" {
+		if event.Data.RegistrationReference != "" {
 			input.EffectiveDate = date
 		}
 		if err := c.issue(ctx, tx, input); err != nil {

@@ -15,7 +15,7 @@ func newVATTransfer(t *testing.T) (*e5bFixture, *LocalFilingSimulation, *LocalBa
 	s := newTestServerWith(t, WithFilingSimulation(filing), WithBalancePort(balances))
 	app := approveBusiness(t, s, "000000912", "Nora", "New", "500000.00", []any{})
 	activateTypes(t, s, app.Taxpayer.TIN, fixedInstant.Format(isoDateLayout), "vat")
-	c, err := s.svc.RequestRelocation(t.Context(), testPrincipal(t, tokenOwner), "open-e5i", app.Taxpayer.TIN, RelocationRequest{Address: relocationAddress("HOME")})
+	c, err := s.svc.RequestRelocation(t.Context(), testPrincipal(t, tokenOwner), "open-e5i", app.Taxpayer.TIN, RelocationRequest{Address: relocationAddress("HOME"), Reason: "move"})
 	if err != nil {
 		t.Fatal(err)
 	}

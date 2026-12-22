@@ -11,10 +11,10 @@ import (
 
 const requestColumns = `id, request_key, amendment, party, taxpayer, kind, destination,
 	action, previous_year_end, new_year_end, previous_sector, new_sector,
-	changed_fields, payload, created_at`
+	changed_fields, payload, created_at, coalesce(transfer, '')`
 
 // EnqueueTx inserts req inside tx. A replay with the same deterministic key
-// (or the same amendment and kind) leaves the existing row untouched and
+// (or the same source and kind) leaves the existing row untouched and
 // reports created=false. The row commits or rolls back with tx.
 func EnqueueTx(ctx context.Context, tx pgx.Tx, req Request) (bool, error) {
 	if tx == nil {
@@ -35,12 +35,12 @@ func EnqueueTx(ctx context.Context, tx pgx.Tx, req Request) (bool, error) {
 		`INSERT INTO outbound_request
 		 (request_key, amendment, party, taxpayer, kind, destination, action,
 		  previous_year_end, new_year_end, previous_sector, new_sector,
-		  changed_fields, payload, created_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+		  changed_fields, payload, created_at, transfer)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, nullif($15, ''))
 		 ON CONFLICT DO NOTHING`,
 		req.Key, req.Amendment, req.Party, req.Taxpayer, req.Kind, req.Destination,
 		req.Action, req.PreviousYearEnd, req.NewYearEnd, req.PreviousSector,
-		req.NewSector, fields, payload, req.CreatedAt.UTC(),
+		req.NewSector, fields, payload, req.CreatedAt.UTC(), req.Transfer,
 	)
 	if err != nil {
 		return false, fmt.Errorf("insert outbound request: %w", err)
@@ -101,7 +101,7 @@ func scanRequest(scanner rowScanner) (Request, error) {
 		&req.ID, &req.Key, &req.Amendment, &req.Party, &req.Taxpayer, &req.Kind,
 		&req.Destination, &req.Action, &req.PreviousYearEnd, &req.NewYearEnd,
 		&req.PreviousSector, &req.NewSector, &req.ChangedFields, &payload,
-		&req.CreatedAt,
+		&req.CreatedAt, &req.Transfer,
 	)
 	if err != nil {
 		return Request{}, err

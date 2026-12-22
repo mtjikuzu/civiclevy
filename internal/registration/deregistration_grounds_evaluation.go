@@ -8,6 +8,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
@@ -283,6 +285,11 @@ func (s *Service) applyPlannedGroundOutcome(ctx context.Context, eval groundCont
 		plan.Verification = *verification
 		return nil
 	}
+	if localClosureGround(parsed.ground) {
+		verification.Outcome = VerificationOutcomeConfirmed
+		plan.Verification = *verification
+		return nil
+	}
 	result, err := s.groundVerification.VerifyGround(ctx,
 		groundAdapterQuery(eval.Data, eval.StatusReq, parsed.ground))
 	if err != nil {
@@ -311,7 +318,7 @@ func (s *Service) applyPlannedGroundOutcome(ctx context.Context, eval groundCont
 	return nil
 }
 
-func (s *Service) planGroundVerification(ctx context.Context, eval groundContext,
+func (s *Service) planGroundVerification(ctx context.Context, tx pgx.Tx, eval groundContext,
 	req DeregistrationVerificationRequest,
 	existing *DeregistrationGroundVerification) (groundVerificationPlan, error) {
 	parsed, err := parseGroundVerificationInput(eval, req, existing)
@@ -330,6 +337,9 @@ func (s *Service) planGroundVerification(ctx context.Context, eval groundContext
 	if existing != nil {
 		verification.Reference = existing.Reference
 		verification.CreatedAt = existing.CreatedAt
+	}
+	if err := validateLocalGround(ctx, tx, &verification, req); err != nil {
+		return groundVerificationPlan{}, err
 	}
 	plan := groundVerificationPlan{EvidenceInputs: parsed.inputs}
 	if err := s.applyPlannedGroundOutcome(ctx, eval, req, parsed, &verification, &plan); err != nil {
@@ -453,9 +463,24 @@ func approvalDocumentaryDecision(eval groundContext, existing *DeregistrationGro
 	return decision
 }
 
-func (s *Service) evaluateGroundForApproval(ctx context.Context, eval groundContext,
+func (s *Service) evaluateGroundForApproval(ctx context.Context, tx pgx.Tx, eval groundContext,
 	existing *DeregistrationGroundVerification) (approvalGroundDecision, error) {
 	ground := approvalGround(eval, existing)
+	if localClosureGround(ground) {
+		if existing == nil || existing.Outcome != VerificationOutcomeConfirmed {
+			return approvalGroundDecision{Ground: ground, Rejected: true}, nil
+		}
+		if ground == GroundDuplicateRecord {
+			ok, err := hasSurvivor(ctx, tx, *existing)
+			if err != nil {
+				return approvalGroundDecision{}, err
+			}
+			if !ok {
+				return approvalGroundDecision{Ground: ground, Rejected: true}, nil
+			}
+		}
+		return approvalGroundDecision{Ground: ground, Outcome: existing.Outcome}, nil
+	}
 	result, err := s.groundVerification.VerifyGround(ctx,
 		groundAdapterQuery(eval.Data, eval.StatusReq, ground))
 	if err != nil {

@@ -44,7 +44,7 @@ func newE5bFixture(t *testing.T) *e5bFixture {
 	s := newTestServerWith(t, WithOpenCasesPort(open), WithSuspensionFilingPort(filing))
 	app := approveIndividual(t, s)
 	transfer, err := s.svc.RequestRelocation(t.Context(), testPrincipal(t, tokenOwner),
-		"req-e5b-open", app.Taxpayer.TIN, RelocationRequest{Address: relocationAddress("HOME")})
+		"req-e5b-open", app.Taxpayer.TIN, RelocationRequest{Address: relocationAddress("HOME"), Reason: "move"})
 	if err != nil {
 		t.Fatalf("RequestRelocation: %v", err)
 	}
@@ -281,7 +281,7 @@ func TestE5bCase5RequesterCannotApproveOwnTransfer(t *testing.T) {
 	s := newTestServer(t)
 	app := approveIndividual(t, s)
 	selfTransfer, err := s.svc.RequestRelocation(t.Context(), requester, "req-e5b-self-open",
-		app.Taxpayer.TIN, RelocationRequest{Address: relocationAddress("HOME")})
+		app.Taxpayer.TIN, RelocationRequest{Address: relocationAddress("HOME"), Reason: "move"})
 	if err != nil {
 		t.Fatalf("request relocation by requester: %v", err)
 	}

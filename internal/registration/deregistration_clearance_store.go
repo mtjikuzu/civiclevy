@@ -262,7 +262,7 @@ func confirmDeregistrationRefundScoped(ctx context.Context, tx pgx.Tx, caseRefer
 func loadPendingDeregistrationCases(ctx context.Context, db store.DBTX) ([]TaxpayerStatusRequest, error) {
 	rows, err := db.Query(ctx,
 		taxpayerStatusRequestSelect+`
-		 WHERE decision_state = 'pending' AND proposed_state = 'deregistered'
+		 WHERE decision_state = 'pending' AND proposed_state = 'deregistered' AND review_state = 'pending'
 		 ORDER BY created_at, reference
 		 FOR UPDATE SKIP LOCKED`)
 	if err != nil {

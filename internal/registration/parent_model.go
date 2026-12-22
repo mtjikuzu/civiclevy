@@ -56,6 +56,7 @@ type ParentStatusDecisionRequest = TypeStatusDecisionRequest
 // TaxpayerStatusRequest is one reasoned proposal to change a taxpayer's
 // (parent) lifecycle status, decided independently by a checker.
 type TaxpayerStatusRequest struct {
+	ClosureReview
 	Channel             string     `json:"channel"`
 	ConfirmingOfficers  []string   `json:"-"`
 	Reference           string     `json:"reference"`

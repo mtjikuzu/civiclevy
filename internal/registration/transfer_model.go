@@ -90,19 +90,22 @@ type TransferCase struct {
 	Revision           int               `json:"revision"`
 	CreatedAt          time.Time         `json:"created_at"`
 	UpdatedAt          time.Time         `json:"updated_at"`
+
+	// Keep the verified street address out of queue and acceptance responses.
+	destinationAddress *party.Address
 }
 
 // RelocationRequest asks to move a taxpayer to a destination physical address.
 type RelocationRequest struct {
 	Address party.Address `json:"address"`
-	Reason  string        `json:"reason,omitempty"`
+	Reason  string        `json:"reason"`
 }
 
 // SegmentChangeRequest applies an officer-initiated segment change.
 type SegmentChangeRequest struct {
 	Segment string `json:"segment"`
 	Office  string `json:"office,omitempty"`
-	Reason  string `json:"reason,omitempty"`
+	Reason  string `json:"reason"`
 }
 
 // transferVerificationError reports a relocation whose destination district or
