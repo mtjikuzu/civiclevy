@@ -1027,11 +1027,22 @@ func (s *Service) submitCore(ctx context.Context, tx pgx.Tx, actor auth.Principa
 	if err != nil {
 		return result{}, refuse(app.Reference, app.Office, err)
 	}
+	cat, err := s.applicationRequirements(app)
+	if err != nil {
+		return result{}, refuse(app.Reference, app.Office, err)
+	}
+	app.EvidenceChecklist = checklist(cat, func(kind string) bool { return attachments[kind] != "" })
+	if err := app.EvidenceChecklist.check(); err != nil {
+		return result{}, refuse(app.Reference, app.Office, err)
+	}
 	if err := party.CheckSpouseLink(ctx, tx, app.Profile, app.Party); err != nil {
 		return result{}, refuse(app.Reference, app.Office, err)
 	}
 	res, err := s.commitSubmission(ctx, tx, actor, requestID, app, req, now)
 	if err != nil {
+		return result{}, err
+	}
+	if err := freezeRequirements(ctx, tx, app.Reference, app.Revision, cat); err != nil {
 		return result{}, err
 	}
 	res.app.Receipt, err = s.issueReceipt(ctx, tx, app, attachments, now)
@@ -1497,6 +1508,9 @@ func (s *Service) Get(ctx context.Context, actor auth.Principal, requestID, refe
 			return s.recordReadDenied(ctx, tx, actor, auditReadInput{office: officeOr(app.Office, refusalOffice(actor)), requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetApplication, reason: refusalReason(err)})
 		}
 		if err := s.recordRead(ctx, tx, actor, auditReadInput{office: app.Office, requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetApplication, target: app.Reference, reason: "registration_read"}); err != nil {
+			return err
+		}
+		if err := s.readEvidenceChecklist(ctx, tx, &app); err != nil {
 			return err
 		}
 		out = app

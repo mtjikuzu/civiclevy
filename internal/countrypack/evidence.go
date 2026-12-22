@@ -4,10 +4,11 @@ import "fmt"
 
 // EvidenceRules governs dated attachments and the permitted file signatures.
 type EvidenceRules struct {
-	Types      []string `json:"types"`
-	MaxMB      int      `json:"maxMB"`
-	MaxAgeDays int      `json:"maxAgeDays"`
-	ExpiryDays int      `json:"expiryDays"`
+	Catalogues []EvidenceCatalogue `json:"catalogues"`
+	Types      []string            `json:"types"`
+	MaxMB      int                 `json:"maxMB"`
+	MaxAgeDays int                 `json:"maxAgeDays"`
+	ExpiryDays int                 `json:"expiryDays"`
 }
 
 func (p *Pack) checkEvidence() error {
@@ -22,5 +23,6 @@ func (p *Pack) checkEvidence() error {
 		}
 		seen[v] = true
 	}
-	return nil
+	_, err := p.CurrentEvidenceCatalogue()
+	return err
 }

@@ -1,5 +1,16 @@
 {
-  "evidence": {"types": ["application/pdf", "image/png", "image/jpeg"], "maxMB": 5, "maxAgeDays": 365, "expiryDays": 180},
+  "evidence": {
+    "types": ["application/pdf", "image/png", "image/jpeg"], "maxMB": 5, "maxAgeDays": 365, "expiryDays": 180,
+    "catalogues": [{ "version": "1.9", "entries": [
+      { "action": "registration", "legalForm": "company", "channel": "self_service", "kinds": ["INCORPORATION"], "mandatory": false },
+      { "action": "registration", "legalForm": "company", "channel": "self_service", "kinds": ["CLEARANCELETTER"], "mandatory": false },
+      { "action": "profile_change", "fieldPath": "/profile/registered_name", "legalForm": "company", "channel": "assisted", "kinds": ["RESOLUTION"], "mandatory": false },
+      { "action": "bank_change", "account": "removed_account", "partyKind": "individual", "channel": "self_service", "kinds": ["OLDBANKLETTER"], "mandatory": false },
+      { "action": "bank_change", "account": "new_account", "partyKind": "individual", "channel": "self_service", "kinds": ["NEWBANKLETTER"], "mandatory": false },
+      { "action": "closure", "ground": "liquidation", "partyKind": "organisation", "channel": "assisted", "kinds": ["liquidator_certificate"], "mandatory": false },
+      { "action": "type_application", "taxType": "vat", "partyKind": "organisation", "channel": "self_service", "kinds": ["TURNOVERPROOF"], "mandatory": false }
+    ]}]
+  },
   "name": "Republic of Example",
   "registryAccess": {
     "emergencyMinutes": 60,
