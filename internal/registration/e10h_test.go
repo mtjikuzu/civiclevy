@@ -6,6 +6,11 @@ import (
 	"testing"
 )
 
+func newFrequencyFixture(t *testing.T, current, requested, turnover string) frequencyFixture {
+	t.Helper()
+	return exceptionFixture(t, "vat", current, requested, turnover, "2026-07-01")
+}
+
 func (f frequencyFixture) refusedProposal(t *testing.T, reason string) string {
 	t.Helper()
 	before := scalarInt(t, f.store, "SELECT count(*) FROM vat_frequency_change")
@@ -37,9 +42,13 @@ func approvedMonthly(t *testing.T, days int) frequencyFixture {
 func TestE10hAfter200DaysReturnsNextPermittedApprovalAnniversary(t *testing.T) {
 	t.Parallel()
 	f := approvedMonthly(t, 200)
+	f.proposal = strings.Replace(f.proposal, "quarterly", "non_regular", 1)
 	if detail := f.refusedProposal(t, "frequency_interval"); !strings.Contains(detail, "2027-06-18") {
 		t.Fatal(detail)
 	}
+	clk := f.svc.clock.(*mutableClock)
+	clk.Set(clk.Now().AddDate(0, 0, 165))
+	assertStatus(t, f.request(t, tokenOwner, http.MethodPost, frequencyPath, f.proposal, ""), 200)
 }
 
 func TestE10hMonthlyCannotRevertToQuarterlyEvenAfterInterval(t *testing.T) {

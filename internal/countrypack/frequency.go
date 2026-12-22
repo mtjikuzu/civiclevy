@@ -2,30 +2,51 @@ package countrypack
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/mtjikuzu/civiclevy/internal/countrypack/celguard"
 )
 
-// FrequencyGuard keeps VAT transition inputs separate from customs eligibility.
+// FrequencyGuard defines a statutory exception route for one tax type.
 type FrequencyGuard struct {
 	MinimumIntervalDays int32                    `json:"minimumIntervalDays"`
 	TurnoverBands       map[string]FrequencyBand `json:"turnoverBands"`
-	Inputs              []celguard.Input         `json:"inputs"`
-	Approver            string                   `json:"approver"`
-	Guard               celguard.Guard           `json:"guard"`
+	// Standard supplies the current cadence for registrations without an activation schedule.
+	Standard string           `json:"standard,omitempty"`
+	Inputs   []celguard.Input `json:"inputs"`
+	Approver string           `json:"approver"`
+	Guard    celguard.Guard   `json:"guard"`
 }
 
 func (p *Pack) validateFrequencyGuards() error {
-	g := p.Taxes.VAT.FrequencyGuard
-	if g == nil {
-		return nil
+	if g := p.Taxes.VAT.FrequencyGuard; g != nil {
+		if err := p.compileFrequencyGuard(g, "taxes.vat.frequencyGuard", FrequencyMonthly, "quarterly", "non_regular"); err != nil {
+			return err
+		}
 	}
-	if g.MinimumIntervalDays <= 0 || len(g.TurnoverBands) != 2 {
-		return invalid("taxes.vat.frequencyGuard", "positive minimum interval and both turnover bands required")
+	for _, tax := range p.Taxes.Types {
+		g := tax.FrequencyGuard
+		if g == nil {
+			continue
+		}
+		path := "taxes.types." + tax.Code + ".frequencyGuard"
+		if tax.Code == TaxTypeVAT || strings.TrimSpace(g.Standard) == "" {
+			return invalid(path, "expected a non-VAT type with a standard frequency")
+		}
+		if err := p.compileFrequencyGuard(g, path, "non_regular"); err != nil {
+			return err
+		}
 	}
-	for _, name := range []string{FrequencyMonthly, "quarterly"} {
+	return nil
+}
+
+func (p *Pack) compileFrequencyGuard(g *FrequencyGuard, path string, targets ...string) error {
+	if g.MinimumIntervalDays <= 0 || len(g.TurnoverBands) != len(targets) {
+		return invalid(path, "positive minimum interval and turnover bands required")
+	}
+	for _, name := range targets {
 		if !p.validFrequencyBand(g.TurnoverBands[name]) {
-			return invalid("taxes.vat.frequencyGuard.turnoverBands", "invalid "+name+" turnover band")
+			return invalid(path+".turnoverBands", "invalid "+name+" turnover band")
 		}
 	}
 	types := map[string]string{}
@@ -33,27 +54,52 @@ func (p *Pack) validateFrequencyGuards() error {
 		types[input.Name] = input.Type
 	}
 	if len(g.Inputs) != 2 || types["current"] != "string" || types["requested"] != "string" || g.Approver != "commissioner" {
-		return invalid("taxes.vat.frequencyGuard", "unsupported VAT frequency inputs or approver")
+		return invalid(path, "unsupported frequency inputs or approver")
 	}
 	compiled, err := celguard.Compile(g.Inputs, []celguard.Guard{g.Guard})
 	if err != nil {
-		return fmt.Errorf("taxes.vat.frequencyGuard: %w", err)
+		return fmt.Errorf("%s: %w", path, err)
 	}
 	g.Guard = compiled[0]
 	return nil
 }
 
+func (p *Pack) frequencyGuard(code string) *FrequencyGuard {
+	if code == TaxTypeVAT {
+		return p.Taxes.VAT.FrequencyGuard
+	}
+	for _, tax := range p.Taxes.Types {
+		if tax.Code == code {
+			return tax.FrequencyGuard
+		}
+	}
+	return nil
+}
+
+// StandardFrequency returns the baseline for an unscheduled account.
+func (p *Pack) StandardFrequency(code string) string {
+	if g := p.frequencyGuard(code); g != nil {
+		return g.Standard
+	}
+	return ""
+}
+
 // FrequencyDecision records the direction warning with the statutory route.
 type FrequencyDecision struct {
 	TaxDecision
-	Warning string `json:"warning,omitempty"`
+	MinimumIntervalDays int32  `json:"minimum_interval_days"`
+	Warning             string `json:"warning,omitempty"`
 }
 
-// VATFrequencyDecision fails closed if the pack has no exception route or
-// the expression cannot be evaluated within its budget.
+// VATFrequencyDecision evaluates the VAT exception route.
 func (p *Pack) VATFrequencyDecision(from, to string, opts ...EvalOption) (FrequencyDecision, bool) {
-	g := p.Taxes.VAT.FrequencyGuard
-	if g == nil || from == to {
+	return p.FrequencyDecision(TaxTypeVAT, from, to, opts...)
+}
+
+// FrequencyDecision fails closed on missing routes and evaluation errors.
+func (p *Pack) FrequencyDecision(code, from, to string, opts ...EvalOption) (FrequencyDecision, bool) {
+	g := p.frequencyGuard(code)
+	if g == nil || to == "" || from == to {
 		return FrequencyDecision{}, false
 	}
 	result, err := g.Guard.Evaluate(map[string]any{"current": from, "requested": to}, newEvalConfig(opts).guardCostLimit)
@@ -64,8 +110,8 @@ func (p *Pack) VATFrequencyDecision(from, to string, opts ...EvalOption) (Freque
 	if to == FrequencyMonthly {
 		warning = "more_frequent"
 	}
-	decision := TaxDecision{Type: TaxTypeVAT, Outcome: g.Approver, RuleID: result.Name, PackVersion: p.Edition, Reasons: []string{from + " to " + to}}
-	return FrequencyDecision{TaxDecision: decision, Warning: warning}, true
+	decision := TaxDecision{Type: code, Outcome: g.Approver, RuleID: result.Name, PackVersion: p.Edition, Reasons: []string{from + " to " + to}}
+	return FrequencyDecision{TaxDecision: decision, MinimumIntervalDays: g.MinimumIntervalDays, Warning: warning}, true
 }
 
 // FrequencyBand includes From and excludes Until. An omitted upper bound is open.
@@ -83,9 +129,9 @@ func (p *Pack) validFrequencyBand(b FrequencyBand) bool {
 	return err == nil && until > from
 }
 
-// AllowsVATTurnover checks the requested schedule against declared annual turnover.
-func (p *Pack) AllowsVATTurnover(requested, turnover string) bool {
-	g := p.Taxes.VAT.FrequencyGuard
+// AllowsFrequencyTurnover checks the requested schedule against declared annual turnover.
+func (p *Pack) AllowsFrequencyTurnover(code, requested, turnover string) bool {
+	g := p.frequencyGuard(code)
 	if g == nil {
 		return false
 	}

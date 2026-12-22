@@ -19,7 +19,12 @@ type frequencyFixture struct {
 
 func proposeFrequency(t *testing.T, token string) frequencyFixture {
 	t.Helper()
-	f := newFrequencyFixture(t, "quarterly", "monthly", "500000.00")
+	return proposeException(t, token, "vat", "monthly", "2026-07-01")
+}
+
+func proposeException(t *testing.T, token, taxType, frequency, start string) frequencyFixture {
+	t.Helper()
+	f := exceptionFixture(t, taxType, "quarterly", frequency, "500000.00", start)
 	rec := f.request(t, token, http.MethodPost, frequencyPath, f.proposal, "")
 	assertStatus(t, rec, http.StatusOK)
 	var c struct{ Reference string }
@@ -30,16 +35,16 @@ func proposeFrequency(t *testing.T, token string) frequencyFixture {
 	return f
 }
 
-func newFrequencyFixture(t *testing.T, current, requested, turnover string) frequencyFixture {
+func exceptionFixture(t *testing.T, taxType, current, requested, turnover, start string) frequencyFixture {
 	t.Helper()
 	s := newTestServer(t)
 	clk := useMutableClock(t, s)
 	clk.Set(time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC))
 	s.pack.Taxes.VAT.Frequency = current
 	app := approveBusiness(t, s, "000000918", "June", "Lake", turnover, []any{})
-	reg := activateTypes(t, s, app.Taxpayer.TIN, "2026-06-01", "vat")["vat"]
+	reg := activateTypes(t, s, app.Taxpayer.TIN, "2026-06-01", taxType)[taxType]
 	clk.Set(time.Date(2026, 6, 18, 0, 0, 0, 0, time.UTC))
-	proposal := mustJSON(t, map[string]any{"registration": reg.Reference, "expected_revision": reg.Revision, "frequency": requested, "start": "2026-07-01"})
+	proposal := mustJSON(t, map[string]any{"registration": reg.Reference, "expected_revision": reg.Revision, "frequency": requested, "start": start})
 	return frequencyFixture{s, reg, proposal, "", app.Taxpayer.TIN}
 }
 
@@ -161,7 +166,7 @@ func (f frequencyFixture) openPeriod(t *testing.T, month string) {
 	t.Helper()
 	_, err := f.store.Exec(t.Context(), `INSERT INTO filing_schedule_projection
  (tax_type,period,period_start,effective_date,registration,event_id,payload,applied_at)
- VALUES ('vat',$2,$3,$3,$1,'early-open','{}','2026-06-18')`, f.reg.Reference, month, month+"-01")
+ VALUES ($4,$2,$3,$3,$1,'early-open','{}','2026-06-18')`, f.reg.Reference, month, month+"-01", f.reg.Type)
 	if err != nil {
 		t.Fatal(err)
 	}
