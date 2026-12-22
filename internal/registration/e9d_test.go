@@ -78,6 +78,14 @@ func TestE9dReadableSerialAndScannedQRIdentifySameCredential(t *testing.T) {
 	if !bytes.Contains(pdf, []byte("/StructTreeRoot")) || !bytes.Contains(pdf, []byte("/Alt ")) || !bytes.Contains(pdf, []byte("/URI ("+link+")")) {
 		t.Fatal("missing document structure or link")
 	}
+	if scanned := scanCertificateQR(t, pdf); scanned != link {
+		t.Fatalf("QR %q does not match %q", scanned, link)
+	}
+	e9dCheckLink(t, s, link, true)
+}
+
+func scanCertificateQR(t *testing.T, pdf []byte) string {
+	t.Helper()
 	// Decode the actual grayscale image stream from the downloaded document.
 	_, img, ok := bytes.Cut(pdf, []byte("/Subtype /Image"))
 	_, pixels, stream := bytes.Cut(img, []byte("stream\n"))
@@ -90,10 +98,10 @@ func TestE9dReadableSerialAndScannedQRIdentifySameCredential(t *testing.T) {
 		t.Fatal(err)
 	}
 	decoded, err := qrcode.NewQRCodeReader().Decode(bitmap, map[gozxing.DecodeHintType]any{gozxing.DecodeHintType_PURE_BARCODE: true})
-	if err != nil || decoded.GetText() != link {
-		t.Fatalf("QR %v: %v", decoded, err)
+	if err != nil {
+		t.Fatal(err)
 	}
-	e9dCheckLink(t, s, link, true)
+	return decoded.GetText()
 }
 
 func TestE9dEarlierPDFLinkRevokedAfterReplacement(t *testing.T) {

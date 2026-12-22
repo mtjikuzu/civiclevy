@@ -1740,14 +1740,21 @@ func (h handler) handleCertificate(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	pdf, err := h.svc.OwnCertificate(r.Context(), principal, api.RequestID(r.Context()))
+	bundle := r.Header.Get("Accept") == "application/json"
+	data, err := h.svc.OwnCertificate(r.Context(), principal, api.RequestID(r.Context()), bundle)
 	if err != nil {
 		writeError(w, r, err)
 		return
 	}
-	w.Header().Set("Content-Type", "application/pdf")
-	w.Header().Set("Content-Disposition", `attachment; filename="registration-certificate.pdf"`)
-	_, _ = w.Write(pdf)
+	w.Header().Set("Vary", "Accept")
+	if bundle {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Disposition", `attachment; filename="registration-bundle.json"`)
+	} else {
+		w.Header().Set("Content-Type", "application/pdf")
+		w.Header().Set("Content-Disposition", `attachment; filename="registration-certificate.pdf"`)
+	}
+	_, _ = w.Write(data)
 }
 
 func (h handler) handleClosureReview(action string) http.HandlerFunc {
