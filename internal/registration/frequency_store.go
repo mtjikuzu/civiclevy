@@ -19,6 +19,7 @@ const frequencySelect = `SELECT c.reference,c.registration,c.previous_frequency,
 func scanFrequency(row pgx.Row) (frequencyChange, error) {
 	var c frequencyChange
 	err := row.Scan(&c.Reference, &c.Registration, &c.Previous, &c.Frequency, &c.Start, &c.State, &c.Revision, &c.proposer, &c.recommender, &c.decider, &c.guard, &c.Effective)
+	c.Warning = c.guard.Warning
 	return c, err
 }
 
@@ -104,4 +105,17 @@ func projectFrequency(ctx context.Context, db store.DBTX, reg *TypeRegistration,
 		return nil
 	}
 	return err
+}
+
+// Filing instructions are committed only on approval, even when the
+// schedule starts later. The interval runs from that approval.
+func lastFrequencyApproval(ctx context.Context, tx pgx.Tx, registration string) (frequencyApproval, error) {
+	var last frequencyApproval
+	err := tx.QueryRow(ctx, `SELECT c.previous_frequency,i.applied_at
+ FROM filing_frequency_instruction i JOIN vat_frequency_change c ON c.reference=i.change_ref
+ WHERE i.registration=$1 ORDER BY i.applied_at DESC,i.effective_start DESC LIMIT 1`, registration).Scan(&last.previous, &last.at)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return last, nil
+	}
+	return last, err
 }

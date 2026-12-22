@@ -35,3 +35,48 @@ func TestVATFrequencyGuards(t *testing.T) {
 		}
 	}
 }
+
+func TestFrequencyBandsAndInterval(t *testing.T) {
+	t.Parallel()
+	p, err := Default(testClock())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		frequency, amount string
+		allowed           bool
+	}{
+		{"monthly", "499999.99", false}, {"monthly", "500000.00", true}, {"monthly", "", false},
+		{"quarterly", "100000.00", true}, {"quarterly", "999999.99", true}, {"quarterly", "1000000.00", false},
+		{"seasonal", "500000.00", false},
+	} {
+		if p.AllowsVATTurnover(tc.frequency, tc.amount) != tc.allowed {
+			t.Errorf("unexpected eligibility for %+v", tc)
+		}
+	}
+	for _, bad := range []string{"interval", "missing", "unknown", "from", "until", "empty"} {
+		_, err := loadMutated(t, func(m map[string]any) {
+			g := obj(obj(obj(m, "taxes"), "vat"), "frequencyGuard")
+			bands := obj(g, "turnoverBands")
+			q := obj(bands, "quarterly")
+			switch bad {
+			case "interval":
+				g["minimumIntervalDays"] = 0
+			case "missing":
+				delete(bands, "monthly")
+			case "unknown":
+				bands["weekly"] = bands["monthly"]
+				delete(bands, "monthly")
+			case "from":
+				q["from"] = "-1"
+			case "until":
+				q["until"] = "bad"
+			case "empty":
+				q["until"] = q["from"]
+			}
+		})
+		if err == nil {
+			t.Errorf("accepted invalid %s", bad)
+		}
+	}
+}

@@ -19,21 +19,28 @@ type frequencyFixture struct {
 
 func proposeFrequency(t *testing.T, token string) frequencyFixture {
 	t.Helper()
-	s := newTestServer(t)
-	clk := useMutableClock(t, s)
-	clk.Set(time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC))
-	s.pack.Taxes.VAT.Frequency = "quarterly"
-	app := approveBusiness(t, s, "000000918", "June", "Lake", "500000.00", []any{})
-	reg := activateTypes(t, s, app.Taxpayer.TIN, "2026-06-01", "vat")["vat"]
-	clk.Set(time.Date(2026, 6, 18, 0, 0, 0, 0, time.UTC))
-	proposal := mustJSON(t, map[string]any{"registration": reg.Reference, "expected_revision": reg.Revision, "frequency": "monthly", "start": "2026-07-01"})
-	rec := s.request(t, token, http.MethodPost, frequencyPath, proposal, "")
+	f := newFrequencyFixture(t, "quarterly", "monthly", "500000.00")
+	rec := f.request(t, token, http.MethodPost, frequencyPath, f.proposal, "")
 	assertStatus(t, rec, http.StatusOK)
 	var c struct{ Reference string }
 	if err := json.Unmarshal(rec.Body.Bytes(), &c); err != nil || c.Reference == "" {
 		t.Fatalf("proposal %s", rec.Body)
 	}
-	return frequencyFixture{s, reg, proposal, frequencyPath + "/" + c.Reference, app.Taxpayer.TIN}
+	f.path = frequencyPath + "/" + c.Reference
+	return f
+}
+
+func newFrequencyFixture(t *testing.T, current, requested, turnover string) frequencyFixture {
+	t.Helper()
+	s := newTestServer(t)
+	clk := useMutableClock(t, s)
+	clk.Set(time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC))
+	s.pack.Taxes.VAT.Frequency = current
+	app := approveBusiness(t, s, "000000918", "June", "Lake", turnover, []any{})
+	reg := activateTypes(t, s, app.Taxpayer.TIN, "2026-06-01", "vat")["vat"]
+	clk.Set(time.Date(2026, 6, 18, 0, 0, 0, 0, time.UTC))
+	proposal := mustJSON(t, map[string]any{"registration": reg.Reference, "expected_revision": reg.Revision, "frequency": requested, "start": "2026-07-01"})
+	return frequencyFixture{s, reg, proposal, "", app.Taxpayer.TIN}
 }
 
 func (f frequencyFixture) act(t *testing.T, token, action string, revision, status int) {

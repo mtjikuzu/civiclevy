@@ -439,6 +439,11 @@
       "dueDay": 20,
       "frequency": "monthly",
       "frequencyGuard": {
+        "minimumIntervalDays": 365,
+        "turnoverBands": {
+          "monthly": { "from": "500000.00" },
+          "quarterly": { "from": "100000.00", "until": "1000000.00" }
+        },
         "inputs": [
           { "name": "current", "type": "string" },
           { "name": "requested", "type": "string" }
