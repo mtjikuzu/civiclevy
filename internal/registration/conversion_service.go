@@ -117,6 +117,10 @@ func (s *Service) convertIdentity(ctx context.Context, tx pgx.Tx, in identityCre
 	if err != nil {
 		return TINRecord{}, err
 	}
+	taxpayer, err := s.reservePermanentTIN(ctx, tx, app, actor, requestID)
+	if err != nil {
+		return TINRecord{}, err
+	}
 	if err := advancePartyProfile(ctx, tx, app, now); err != nil {
 		return TINRecord{}, err
 	}
@@ -125,10 +129,6 @@ func (s *Service) convertIdentity(ctx context.Context, tx pgx.Tx, in identityCre
 		EffectiveDate: effectiveDate, RecordedAt: now,
 		Actor: actor, Office: app.Office, RequestID: requestID, Reason: reason,
 	}); err != nil {
-		return TINRecord{}, err
-	}
-	taxpayer, err := s.issueIdentity(ctx, tx, app, actor, now, requestID)
-	if err != nil {
 		return TINRecord{}, err
 	}
 	p.Successor = taxpayer.Reference

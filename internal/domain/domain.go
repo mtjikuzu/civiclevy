@@ -4,6 +4,7 @@
 package domain
 
 import (
+	"errors"
 	"log/slog"
 )
 
@@ -11,6 +12,17 @@ import (
 // supplied by the country pack, so TIN never validates itself: callers build
 // one through NewTIN with the pack's validator.
 type TIN string
+
+// ReasonTINReuseForbidden is shared by registration problems and import rows.
+const ReasonTINReuseForbidden = "ERR_TIN_REUSE_FORBIDDEN"
+
+// ErrTINReuseForbidden rejects a claim without identifying the prior holder.
+var ErrTINReuseForbidden = errors.New("TIN is permanently reserved")
+
+// TerminalTaxpayerStatus includes dissolution, recorded as deregistration.
+func TerminalTaxpayerStatus(status string) bool {
+	return status == "deceased" || status == "deregistered" || status == "merged"
+}
 
 // TINValidator reports whether a candidate TIN satisfies the pack's format
 // and check algorithm.
