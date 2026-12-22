@@ -2461,6 +2461,13 @@ func (s *Service) createIdentity(ctx context.Context, tx pgx.Tx, in identityCrea
 	app, actor, reason, effectiveDate, now, requestID :=
 		in.app, in.actor, in.reason, in.effectiveDate, in.now, in.requestID
 	partyRef := "party-" + strings.ToLower(rand.Text())
+	app.Party = partyRef
+	// A terminal claim commits only the allocator refusal and cursor advance.
+	// Reserve before creating any party or profile records.
+	taxpayer, err := s.reservePermanentTIN(ctx, tx, *app, actor, requestID)
+	if err != nil {
+		return TINRecord{}, err
+	}
 	record := partyRecord{
 		Reference: partyRef, Application: app.Reference, Kind: app.Kind, Owner: app.Owner,
 		Office: app.Office, PackVersion: app.PackVersion, Revision: 1,
@@ -2479,10 +2486,10 @@ func (s *Service) createIdentity(ctx context.Context, tx pgx.Tx, in identityCrea
 	}); err != nil {
 		return TINRecord{}, err
 	}
-	app.Party = partyRef
-	taxpayer, err := s.issueIdentity(ctx, tx, *app, actor, now, requestID)
-	if err != nil {
-		return TINRecord{}, err
+	if app.Purpose == purposeLight {
+		if err := s.issuePass(ctx, tx, *app, actor, now, requestID); err != nil {
+			return TINRecord{}, err
+		}
 	}
 	_, err = s.duplicate.ConfirmPartyTx(ctx, tx, duplicate.PartyCommand{Application: app.Reference, Revision: app.Revision, Party: partyRef, Actor: actor, Office: app.Office, RequestID: requestID})
 	return taxpayer, err
@@ -2549,14 +2556,18 @@ func (s *Service) finishApproval(ctx context.Context, tx pgx.Tx, in approvalFini
 	return nil
 }
 
-func (s *Service) issueIdentity(ctx context.Context, tx pgx.Tx, app Application, actor domain.PrincipalID, now time.Time, requestID string) (TINRecord, error) {
+func (s *Service) reservePermanentTIN(ctx context.Context, tx pgx.Tx, app Application, actor domain.PrincipalID, requestID string) (TINRecord, error) {
 	if app.Purpose == purposeLight {
-		return TINRecord{}, s.issuePass(ctx, tx, app, actor, now, requestID)
+		return TINRecord{}, nil
 	}
 	if s.tins == nil {
 		return TINRecord{}, domain.ErrUnavailable
 	}
-	return s.tins.ReserveTx(ctx, tx, TINAllocation{Party: app.Party, Actor: actor, Office: app.Office, RequestID: requestID})
+	record, err := s.tins.ReserveTx(ctx, tx, TINAllocation{Party: app.Party, Actor: actor, Office: app.Office, RequestID: requestID})
+	if errors.Is(err, domain.ErrTINReuseForbidden) {
+		return TINRecord{}, refuseSilent(app.Reference, app.Office, err)
+	}
+	return record, err
 }
 
 func (s *Service) lockAmendmentTarget(ctx context.Context, tx pgx.Tx, app Application) (partyRecord, TaxpayerSummary, error) {

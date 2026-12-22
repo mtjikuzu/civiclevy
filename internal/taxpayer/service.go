@@ -44,12 +44,9 @@ func (s *Service) Reserve(ctx context.Context, cmd Command) (Record, error) {
 	var out Record
 	var outcomeErr error
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		rec, err := s.reserveInTx(ctx, tx, cmd)
-		if errors.Is(err, ErrExhausted) {
-			if auditErr := s.recordFailure(ctx, tx, cmd); auditErr != nil {
-				return auditErr
-			}
-			outcomeErr = ErrExhausted
+		rec, err := s.ReserveTx(ctx, tx, cmd)
+		if errors.Is(err, ErrExhausted) || errors.Is(err, domain.ErrTINReuseForbidden) {
+			outcomeErr = err
 			return nil
 		}
 		if err != nil {
@@ -74,15 +71,22 @@ func (s *Service) ReserveTx(ctx context.Context, tx pgx.Tx, cmd Command) (Record
 		return Record{}, err
 	}
 	rec, err := s.reserveInTx(ctx, tx, cmd)
-	if errors.Is(err, ErrExhausted) {
-		if auditErr := s.recordFailure(ctx, tx, cmd); auditErr != nil {
-			return Record{}, auditErr
-		}
+	var reason string
+	switch {
+	case errors.Is(err, ErrExhausted):
+		reason = refusalReasonRangeExhausted
+	case errors.Is(err, domain.ErrTINReuseForbidden):
+		reason = domain.ReasonTINReuseForbidden
+	default:
+		return rec, err
 	}
-	return rec, err
+	if auditErr := s.recordFailure(ctx, tx, cmd, reason); auditErr != nil {
+		return Record{}, auditErr
+	}
+	return Record{}, err
 }
 
-func (s *Service) recordFailure(ctx context.Context, tx pgx.Tx, cmd Command) error {
+func (s *Service) recordFailure(ctx context.Context, tx pgx.Tx, cmd Command, reason string) error {
 	return s.audit.RecordActionFailed(ctx, tx, audit.Event{
 		Actor:       cmd.Actor,
 		Office:      cmd.Office,
@@ -91,7 +95,7 @@ func (s *Service) recordFailure(ctx context.Context, tx pgx.Tx, cmd Command) err
 		Correlation: cmd.RequestID,
 		Target:      refusalTarget,
 		TargetKind:  refusalTarget,
-		Reason:      refusalReasonRangeExhausted,
+		Reason:      reason,
 	})
 }
 
@@ -152,9 +156,19 @@ func (s *Service) issueNextTIN(ctx context.Context, tx pgx.Tx, cmd Command, next
 // tryInsertTIN persists issued when it is not already used in the register.
 // stored reports whether the record was persisted.
 func (s *Service) tryInsertTIN(ctx context.Context, tx pgx.Tx, cmd Command, issued string, serial int64) (Record, bool, error) {
-	used, err := tinUsed(ctx, tx, issued)
-	if err != nil || used {
+	status, err := store.TINStatus(ctx, tx, issued)
+	if err != nil {
 		return Record{}, false, err
+	}
+	if domain.TerminalTaxpayerStatus(status) {
+		// A later command must not get stuck on this permanently unavailable serial.
+		if err := advanceSequence(ctx, tx, serial+1); err != nil {
+			return Record{}, false, err
+		}
+		return Record{}, false, domain.ErrTINReuseForbidden
+	}
+	if status != "" {
+		return Record{}, false, nil
 	}
 	record, err := s.persist(ctx, tx, cmd, issued, serial)
 	if err != nil {
