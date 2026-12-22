@@ -182,7 +182,7 @@ func TestE3iCase2ExistingJulyEntrySurvivesRestartWithoutDuplicate(t *testing.T) 
 		t.Fatalf("July entry = %+v, want unchanged %+v", entries[0], first)
 	}
 	other := outbox.FilingResumption{
-		EventID: "reinst-other-july", Subject: first.EventID, Registration: "typereg-e3i-other",
+		EventID: "reinst-other-july", Subject: first.EventID, Registration: first.Registration,
 		TaxType: "vat", EffectiveDate: "2026-07-20", RequestReference: "request-other", Time: fixedInstant,
 	}
 	outcome, err := applyFilingResumptionInTx(t, s.store, other)
@@ -204,9 +204,10 @@ func applyFilingResumptionInTx(t *testing.T, st *store.Store, resumption outbox.
 
 func TestE3iStaleInstructionRejectedWithoutAlteringProjection(t *testing.T) {
 	t.Parallel()
+	const registration = "typereg-e3i-stale"
 	s := newTestServer(t)
 	consumer := NewFilingResumptionConsumer(s.store, s.clock)
-	july := e3iAppendResumption(t, s.store, "typereg-e3i-stale", "vat", "2026-07-01")
+	july := e3iAppendResumption(t, s.store, registration, "vat", "2026-07-01")
 	if err := consumer.Receive(t.Context(), outbound.DestinationFiling, july); err != nil {
 		t.Fatalf("deliver July: %v", err)
 	}
@@ -215,7 +216,7 @@ func TestE3iStaleInstructionRejectedWithoutAlteringProjection(t *testing.T) {
 		t.Fatalf("entries before stale delivery = %+v, %v", before, err)
 	}
 
-	june := e3iAppendResumption(t, s.store, "typereg-e3i-stale-june", "vat", "2026-06-01")
+	june := e3iAppendResumptionRevision(t, s.store, registration, "vat", "2026-06-01", 2)
 	err = consumer.Receive(t.Context(), outbound.DestinationFiling, june)
 	if !errors.Is(err, ErrStaleFilingResumption) {
 		t.Fatalf("June after July error = %v, want ErrStaleFilingResumption", err)
@@ -230,11 +231,11 @@ func TestE3iStaleInstructionRejectedWithoutAlteringProjection(t *testing.T) {
 		t.Fatalf("entries after stale delivery = %+v, %v, want unchanged %+v", after, err, before)
 	}
 
-	august := e3iAppendResumption(t, s.store, "typereg-e3i-stale-august", "vat", "2026-08-01")
+	august := e3iAppendResumptionRevision(t, s.store, registration, "vat", "2026-08-01", 3)
 	if err := consumer.Receive(t.Context(), outbound.DestinationFiling, august); err != nil {
 		t.Fatalf("deliver August: %v", err)
 	}
-	may := e3iAppendResumption(t, s.store, "typereg-e3i-stale-may", "vat", "2026-05-01")
+	may := e3iAppendResumptionRevision(t, s.store, registration, "vat", "2026-05-01", 4)
 	if err := consumer.Receive(t.Context(), outbound.DestinationFiling, may); !errors.Is(err, ErrStaleFilingResumption) {
 		t.Fatalf("May after August error = %v, want ErrStaleFilingResumption", err)
 	}
@@ -325,7 +326,7 @@ func TestE3iConcurrentAndRepeatedDeliveriesStayIdempotent(t *testing.T) {
 	}
 
 	first := e3iAppendResumption(t, s.store, "typereg-e3i-race-a", "paye", "2026-07-01")
-	second := e3iAppendResumption(t, s.store, "typereg-e3i-race-b", "paye", "2026-07-15")
+	second := e3iAppendResumptionRevision(t, s.store, "typereg-e3i-race-a", "paye", "2026-07-15", 2)
 	start = make(chan struct{})
 	raceErrs := make(chan error, 2)
 	for _, item := range []outbox.Event{first, second} {

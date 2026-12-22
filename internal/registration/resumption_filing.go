@@ -17,7 +17,7 @@ import (
 )
 
 // ErrStaleFilingResumption rejects a resumption instruction whose effective
-// period is earlier than the newest applied period for the same tax type and
+// period is earlier than the newest applied period for the same registration and
 // was not already applied. Exact replays of an applied period are ignored.
 var ErrStaleFilingResumption = errors.New("stale filing resumption")
 
@@ -33,7 +33,7 @@ const (
 )
 
 // FilingScheduleEntry is one local Filing schedule projection entry keyed by
-// resumption type (tax type) and monthly period.
+// registration and monthly period.
 type FilingScheduleEntry struct {
 	TaxType       string    `json:"tax_type"`
 	Period        string    `json:"period"`
@@ -58,17 +58,17 @@ func filingSchedulePeriod(effectiveDate string) (string, time.Time, error) {
 	return start.Format("2006-01"), start, nil
 }
 
-// filingScheduleState serializes projection changes for one tax type and
+// filingScheduleState serializes projection changes for one registration and
 // reports whether the period already exists and the latest projected period.
-func filingScheduleState(ctx context.Context, tx pgx.Tx, taxType, period string) (bool, string, error) {
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, taxType); err != nil {
+func filingScheduleState(ctx context.Context, tx pgx.Tx, registration, period string) (bool, string, error) {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, registration); err != nil {
 		return false, "", fmt.Errorf("lock filing schedule projection: %w", err)
 	}
 	var existing bool
 	if err := tx.QueryRow(ctx,
 		`SELECT EXISTS (
-		   SELECT 1 FROM filing_schedule_projection WHERE tax_type = $1 AND period = $2
-		 )`, taxType, period,
+		   SELECT 1 FROM filing_schedule_projection WHERE registration = $1 AND period = $2
+		 )`, registration, period,
 	).Scan(&existing); err != nil {
 		return false, "", fmt.Errorf("check existing filing schedule period: %w", err)
 	}
@@ -78,8 +78,8 @@ func filingScheduleState(ctx context.Context, tx pgx.Tx, taxType, period string)
 	var latest string
 	err := tx.QueryRow(ctx,
 		`SELECT period FROM filing_schedule_projection
-		 WHERE tax_type = $1
-		 ORDER BY period DESC LIMIT 1`, taxType,
+		 WHERE registration = $1
+		 ORDER BY period DESC LIMIT 1`, registration,
 	).Scan(&latest)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return false, "", fmt.Errorf("read latest filing schedule period: %w", err)
@@ -97,7 +97,7 @@ func recordFilingScheduleEntry(ctx context.Context, tx pgx.Tx, entry FilingSched
 		`INSERT INTO filing_schedule_projection
 		 (tax_type, period, period_start, effective_date, registration, event_id, payload, applied_at)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-		 ON CONFLICT (tax_type, period) DO NOTHING`,
+		 ON CONFLICT (registration, period) DO NOTHING`,
 		entry.TaxType, entry.Period, periodStart, entry.EffectiveDate,
 		entry.Registration, entry.EventID, payload, entry.AppliedAt,
 	)
@@ -126,7 +126,7 @@ func applyFilingResumption(ctx context.Context, tx pgx.Tx, resumption outbox.Fil
 	if err != nil {
 		return "", fmt.Errorf("apply filing resumption: %w", err)
 	}
-	existing, latest, err := filingScheduleState(ctx, tx, resumption.TaxType, period)
+	existing, latest, err := filingScheduleState(ctx, tx, resumption.Registration, period)
 	if err != nil {
 		return "", fmt.Errorf("apply filing resumption: %w", err)
 	}
@@ -151,7 +151,7 @@ func applyFilingResumption(ctx context.Context, tx pgx.Tx, resumption outbox.Fil
 
 // FilingResumptionConsumer is the local Filing consumer for approved filing
 // resumption events. It deduplicates deliveries through the durable receiver
-// and projects one schedule entry per (tax type, period).
+// and projects one schedule entry per (registration, period).
 type FilingResumptionConsumer struct {
 	store    *store.Store
 	clock    clock.Clock
@@ -207,7 +207,7 @@ func (c *FilingResumptionConsumer) Entries(ctx context.Context, taxType string) 
 		query += ` WHERE tax_type = $1`
 		args = append(args, taxType)
 	}
-	query += ` ORDER BY tax_type, period`
+	query += ` ORDER BY tax_type, period, registration`
 	rows, err := c.store.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list filing schedule entries: %w", err)
