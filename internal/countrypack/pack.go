@@ -20,11 +20,12 @@ type Pack struct {
 	Timezone   string `json:"timezone"`
 	Calendar   string `json:"calendar"`
 
-	Currency         string     `json:"currency"`
-	FractionalDigits int        `json:"fractionalDigits"`
-	Rounding         string     `json:"rounding"`
-	DefaultLanguage  string     `json:"defaultLanguage"`
-	Languages        []Language `json:"languages"`
+	Currency         string                  `json:"currency"`
+	FractionalDigits int                     `json:"fractionalDigits"`
+	Rounding         string                  `json:"rounding"`
+	DefaultLanguage  string                  `json:"defaultLanguage"`
+	Languages        []Language              `json:"languages"`
+	Notices          map[string]NoticeFamily `json:"notices"`
 
 	Jurisdictions     []Jurisdiction `json:"jurisdictions"`
 	Offices           []Office       `json:"offices"`

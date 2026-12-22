@@ -24,7 +24,7 @@ const LocalDeliveryDestination = "local"
 // environment and registers every local destination with its explicit
 // subscriptions and grant.
 func buildEventDelivery(st *store.Store, c clock.Clock, getenv func(string) string,
-	logger *slog.Logger) (*delivery.Dispatcher, error) {
+	logger *slog.Logger, loaders ...packLoader) (*delivery.Dispatcher, error) {
 	cfg, err := delivery.ConfigFromEnv(getenv)
 	if err != nil {
 		return nil, fmt.Errorf("configure event delivery: %w", err)
@@ -44,9 +44,12 @@ func buildEventDelivery(st *store.Store, c clock.Clock, getenv func(string) stri
 	}); err != nil {
 		return nil, fmt.Errorf("configure event delivery: %w", err)
 	}
-	signer, err := credentialSigner(c)
+	pack, signer, err := deliveryDependencies(c, loaders...)
 	if err != nil {
 		return nil, fmt.Errorf("configure event delivery: %w", err)
+	}
+	if err := registry.Register(ownerNoticeDestination(st, c, pack)); err != nil {
+		return nil, fmt.Errorf("configure owner notices: %w", err)
 	}
 	credentialConsumer := registration.NewCredentialConsumer(st, c, signer)
 	if err := registry.Register(delivery.Destination{
@@ -123,17 +126,30 @@ func (s filingDestinationSender) Send(ctx context.Context, destination string, e
 	}
 }
 
-// startEventDelivery runs the dispatcher until ctx is cancelled.
-func credentialSigner(c clock.Clock, loaders ...packLoader) (*credential.Signer, error) {
+func ownerNoticeDestination(st *store.Store, c clock.Clock, pack *countrypack.Pack) delivery.Destination {
+	subscriptions := make([]delivery.Subscription, 0, len(pack.Notices))
+	for action := range pack.Notices {
+		subscriptions = append(subscriptions, delivery.Subscription{EventType: outbox.EventType(action), Action: action})
+	}
+	return delivery.Destination{
+		ID:            registration.NoticeDestination,
+		Subscriptions: subscriptions,
+		Grant:         auth.Principal{Fields: []string{"/action", "/target", "/revision", "/registration_reference", "/tax_type", "/effective_date"}},
+		Sender:        delivery.NewReceiverSender(registration.NewNoticeReceiver(st, c, pack)),
+	}
+}
+
+func deliveryDependencies(c clock.Clock, loaders ...packLoader) (*countrypack.Pack, *credential.Signer, error) {
 	loadPack := countrypack.Default
 	if len(loaders) > 0 && loaders[0] != nil {
 		loadPack = loaders[0]
 	}
 	pack, err := loadPack(c)
 	if err != nil {
-		return nil, fmt.Errorf("load country pack: %w", err)
+		return nil, nil, fmt.Errorf("load country pack: %w", err)
 	}
-	return credential.NewSigner(pack)
+	signer, err := credential.NewSigner(pack)
+	return pack, signer, err
 }
 
 func startEventDelivery(ctx context.Context, dispatcher *delivery.Dispatcher) {
