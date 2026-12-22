@@ -44,6 +44,7 @@ type Pack struct {
 	OwnershipByForm                map[string]OwnershipRule `json:"ownershipByForm"`
 	LegalFormTransitions           []LegalFormTransition    `json:"legalFormTransitions,omitempty"`
 	DigitalVATDomesticRequirements []string                 `json:"digitalVatDomesticRequirements"`
+	MaritalStatuses                []MaritalStatus          `json:"maritalStatuses"`
 	MinimumAge                     int                      `json:"minimumAge"`
 	MaximumPlausibleAge            int                      `json:"maximumPlausibleAge"`
 	RequireSubtype                 map[string]bool          `json:"requireSubtype,omitempty"`

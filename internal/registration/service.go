@@ -1012,6 +1012,9 @@ func (s *Service) submitCore(ctx context.Context, tx pgx.Tx, actor auth.Principa
 	if err := s.validateSubmitRequest(app, req, now); err != nil {
 		return result{}, err
 	}
+	if err := party.CheckSpouseLink(ctx, tx, app.Profile, app.Party); err != nil {
+		return result{}, refuse(app.Reference, app.Office, err)
+	}
 	if app.Purpose == PurposeProfileAmendment {
 		return s.submitWithReservation(ctx, tx, actor, requestID, app, req, now)
 	}
@@ -1911,6 +1914,9 @@ type reviseInput struct {
 }
 
 func (s *Service) validateRevisionTx(ctx context.Context, tx pgx.Tx, app Application, profile party.Profile, today string) error {
+	if err := party.CheckSpouseLink(ctx, tx, profile, app.Party); err != nil {
+		return refuse(app.Reference, app.Office, err)
+	}
 	if app.Purpose == PurposeProfileAmendment {
 		return s.validateAmendmentRevise(ctx, tx, app, profile, today)
 	}

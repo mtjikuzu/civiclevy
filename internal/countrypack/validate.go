@@ -54,6 +54,7 @@ func (p *Pack) validate(now time.Time) error {
 		p.checkLegalFormRules,
 		p.checkOwnershipRules,
 		p.checkAgeBounds,
+		p.checkMaritalStatuses,
 		p.checkSubtypes,
 		p.checkDigitalVAT,
 		p.checkAccreditations,

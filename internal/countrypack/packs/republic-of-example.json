@@ -251,6 +251,12 @@
   ],
   "digitalVatDomesticRequirements": [],
   "requireSubtype": { "individual": false, "organisation": false },
+  "maritalStatuses": [
+    { "code": "single" },
+    { "code": "married", "requiresSpouse": true },
+    { "code": "divorced" },
+    { "code": "widowed" }
+  ],
   "minimumAge": 16,
   "maximumPlausibleAge": 120,
   "subtypes": [
@@ -332,6 +338,9 @@
       "/profile/lei",
       "/profile/given_names",
       "/profile/family_name",
+      "/profile/marital_status",
+      "/profile/spouse_name",
+      "/profile/spouse_tin",
       "/profile/registered_name",
       "/profile/financial_year_end",
       "/profile/trading_names",
