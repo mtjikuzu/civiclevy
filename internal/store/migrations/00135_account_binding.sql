@@ -1,9 +1,9 @@
 -- +goose Up
 CREATE TABLE account_binding_challenge (
-    actor text PRIMARY KEY CHECK (actor <> ''),
+    actor text PRIMARY KEY CHECK (length(actor) > 0),
     party text NOT NULL REFERENCES party(reference),
     revision integer NOT NULL CHECK (revision > 0),
-    proof text NOT NULL CHECK (proof <> ''),
+    proof text NOT NULL CHECK (length(proof) > 0),
     expires_at timestamptz NOT NULL
 );
 
