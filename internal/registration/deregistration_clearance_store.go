@@ -56,10 +56,14 @@ func upsertDeregistrationClearance(ctx context.Context, db store.DBTX,
 		     last_evaluated_at = EXCLUDED.last_evaluated_at,
 		     cleared_at = EXCLUDED.cleared_at,
 		     updated_at = EXCLUDED.updated_at
+		 WHERE deregistration_clearance.revision = $9
 		 RETURNING revision, created_at, updated_at`,
 		c.CaseReference, c.Taxpayer, c.State, c.ClosureBlocked, reasons,
-		c.LastEvaluatedAt.UTC(), clearedAtValue(c.ClearedAt), c.UpdatedAt.UTC(),
+		c.LastEvaluatedAt.UTC(), clearedAtValue(c.ClearedAt), c.UpdatedAt.UTC(), c.Revision,
 	).Scan(&c.Revision, &c.CreatedAt, &c.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return DeregistrationClearance{}, ErrStaleRevision
+	}
 	if err != nil {
 		return DeregistrationClearance{}, fmt.Errorf("upsert deregistration clearance: %w", err)
 	}

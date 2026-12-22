@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/credential"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 )
 
@@ -37,6 +38,9 @@ type expiryReminder struct {
 }
 
 func (s *Service) queueExpiryReminders(ctx context.Context, tx pgx.Tx, day string, now time.Time) error {
+	if err := credential.RecordExpiryTx(ctx, tx, day, now); err != nil {
+		return err
+	}
 	for kind, policy := range s.pack.Credential.Validity {
 		if len(policy.ReminderDays) == 0 {
 			continue
