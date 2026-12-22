@@ -33,13 +33,9 @@ make build
 
 ## Running the tests
 
-Without a database, `go test ./...` runs the unit tests and skips the integration tests:
+Both `make test` and `go test ./...` run the full suite. Set `CIVICLEVY_TEST_DATABASE_URL` to a PostgreSQL server where tests may create and drop disposable databases named `civiclevy_test_*`.
 
-```sh
-make test
-```
-
-The integration tests need `CIVICLEVY_TEST_DATABASE_URL`, a connection string to a server where the tests may create and drop disposable databases (named `civiclevy_test_*`). Set `CIVICLEVY_REQUIRE_DB=1` to make a missing database a failure instead of a skip, as CI does:
+Without that URL, store-level database tests skip by default. CI sets `CIVICLEVY_REQUIRE_DB=1` to make them fail instead. The `test/e2e` journeys deliberately fail without the URL regardless of that setting.
 
 ```sh
 export CIVICLEVY_TEST_DATABASE_URL="postgres://postgres@localhost:5432/postgres?sslmode=disable"

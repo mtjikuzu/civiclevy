@@ -177,6 +177,61 @@ func TestR7cApproveTodayAndFutureStartsAndDueWorkIdempotent(t *testing.T) {
 	}
 }
 
+func TestR7cPilotTableDrivenDueWork(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	app := approveBusiness(t, s, "000000081", "Kira", "Kilo", "500000.00", []any{})
+	tin := app.Taxpayer.TIN
+	today := fixedInstant.Format(isoDateLayout)
+	early := fixedInstant.AddDate(0, 0, 29).Format(isoDateLayout)
+	due := fixedInstant.AddDate(0, 0, 30).Format(isoDateLayout)
+	batch := createLaterTypeBatch(t, s, tokenOwner, tin,
+		map[string]any{"type": "vat", "requested_start": today},
+		map[string]any{"type": "paye", "requested_start": due},
+	)
+	requireEqual(t, "batch size", len(batch.Registrations), 2)
+	refs := map[string]string{}
+	for _, reg := range batch.Registrations {
+		refs[reg.Type] = reg.Reference
+	}
+	vat, paye := refs["vat"], refs["paye"]
+	requireTrue(t, "expected distinct VAT and PAYE references", vat != "" && paye != "" && vat != paye)
+	r7cApproveTodayVAT(t, s, tin, vat, today)
+	r7cApproveFuturePAYE(t, s, tin, paye, due)
+	members := r7dMembershipAt(t, s, tin, today)
+	requireEqual(t, "today's membership count", len(members), 1)
+	requireEqual(t, "today's type", members[0].Type, "vat")
+	requireEqual(t, "today's reference", members[0].Reference, vat)
+
+	steps := []struct {
+		name, day, state string
+		activated        int
+		history          int64
+	}{
+		{"early", early, TypeRegistrationStateApproved, 0, 0},
+		{"due", due, TypeRegistrationStateActive, 1, 1},
+		{"replay", due, TypeRegistrationStateActive, 0, 1},
+	}
+	for _, step := range steps {
+		t.Logf("%s due work on %s", step.name, step.day)
+		result := r7cRunDueWork(t, s, step.day)
+		requireEqual(t, "activation count", result.ActivatedCount, step.activated)
+		requireEqual(t, "activation list length", len(result.Activated), step.activated)
+		for _, reg := range result.Activated {
+			requireEqual(t, "activated reference", reg.Reference, paye)
+			requireEqual(t, "activated state", reg.State, TypeRegistrationStateActive)
+		}
+		requireEqual(t, "stored PAYE state and start", scalarString(t, s.store,
+			`SELECT state || ':' || to_char(effective_start, 'YYYY-MM-DD') FROM type_registration WHERE reference = $1`,
+			paye), step.state+":"+due)
+		requireEqual(t, "PAYE activation history", scalarInt(t, s.store,
+			`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2`,
+			paye, ActionTypeRegistrationActivated), step.history)
+	}
+	requireEqual(t, "registration rows", scalarInt(t, s.store, `SELECT count(*) FROM type_registration`), 2)
+	requireEqual(t, "due day membership count", len(r7dMembershipAt(t, s, tin, due)), 2)
+}
+
 func TestR7cPendingActivationRejectedAndFreshRequestAfterRejection(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)

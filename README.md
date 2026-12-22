@@ -183,12 +183,12 @@ For current validity including expiry, use the online verification link.
 ## Development
 
 ```sh
-make test        # go test ./... ; database tests are skipped without a database
+make test        # go test ./...
 make lint        # golangci-lint run
 make cover       # coverage profile in coverage.out
 ```
 
-To run the full suite including the PostgreSQL integration tests, point `CIVICLEVY_TEST_DATABASE_URL` at a server where the tests may create disposable databases. See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the complete workflow.
+The full suite needs `CIVICLEVY_TEST_DATABASE_URL` pointing to a PostgreSQL server where tests may create and drop disposable databases. Without it, store-level database tests skip unless `CIVICLEVY_REQUIRE_DB=1` makes them fail. The `test/e2e` journeys deliberately fail whenever the URL is missing. See [`CONTRIBUTING.md`](CONTRIBUTING.md) for setup.
 
 ## Roadmap
 
