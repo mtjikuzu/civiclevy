@@ -16,6 +16,7 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/credential"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/duplicate"
 	"github.com/mtjikuzu/civiclevy/internal/party"
@@ -270,6 +271,8 @@ type CompulsoryRegistration = party.CompulsoryRegistration
 
 // Application is the stored registration application as exposed over HTTP.
 type Application struct {
+	Receipt *credential.Acknowledgement `json:"receipt,omitempty"`
+
 	segment              string                    `json:"-"`
 	YearEndPeriod        *domain.YearEndPeriod     `json:"transitional_period,omitempty"`
 	Warnings             []string                  `json:"warnings,omitempty"`

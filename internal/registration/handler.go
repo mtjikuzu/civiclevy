@@ -342,6 +342,7 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/registrations/{id}", h.handleApplication, httproute.GET(detail))
 	mux.Handle("/api/v1/registrations/{id}/changes", h.handleChanges, httproute.GET(applicationChangesAccess))
 	mux.Handle("/api/v1/registrations/{id}/submit", h.handleSubmit, httproute.POST(applicationOwnerOrMakerAccess))
+	mux.Handle("/api/v1/registrations/{id}/receipt/reprint", h.handleReprintReceipt, httproute.POST(applicationOwnerOrMakerAccess))
 	mux.Handle("/api/v1/registrations/{id}/withdraw", h.handleWithdraw, httproute.POST(applicationOwnerOrMakerAccess))
 	mux.Handle("/api/v1/registrations/{id}/documentary-review", h.handleDocumentaryReview, httproute.POST(applicationCheckerAccess))
 	mux.Handle("/api/v1/registrations/{id}/return", h.handleReturn, httproute.POST(applicationCheckerAccess))
@@ -1897,4 +1898,19 @@ func (h handler) handleEmergencyGrant(w http.ResponseWriter, r *http.Request) {
 
 func preventResponseStorage(w http.ResponseWriter) {
 	w.Header().Set("Cache-Control", "no-store")
+}
+
+func (h handler) handleReprintReceipt(w http.ResponseWriter, r *http.Request) {
+	actor, req, ok := decodeAction[struct {
+		Revision *int `json:"revision"`
+	}](w, r)
+	if !ok {
+		return
+	}
+	receipt, err := h.svc.ReprintReceipt(r.Context(), actor, api.RequestID(r.Context()), r.PathValue("id"), req.Revision)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, receipt)
 }

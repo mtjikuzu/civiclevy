@@ -292,6 +292,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/registrations/review-queue` | `get_api_v1_registrations_review_queue` |
 | GET | `/api/v1/registrations/shared-contacts` | `get_api_v1_registrations_shared_contacts` |
 | POST | `/api/v1/registrations/{id}/submit` | `post_api_v1_registrations_id_submit` |
+| POST | `/api/v1/registrations/{id}/receipt/reprint` | `post_api_v1_registrations_id_receipt_reprint` |
 | POST | `/api/v1/registrations/{id}/withdraw` | `post_api_v1_registrations_id_withdraw` |
 | POST | `/api/v1/registrations/{id}/documentary-review` | `post_api_v1_registrations_id_documentary_review` |
 | POST | `/api/v1/registrations/{id}/return` | `post_api_v1_registrations_id_return` |
@@ -498,7 +499,13 @@ Operation families:
   reservation, possible-match screening and verification checks run in one
   transaction. The submitted state is `submitted`, or `held` with `holds` such
   as `possible_match`, `possible_match_confirmed`, `checks_pending` or a
-  provider hold. An independent checker resolves candidates at
+  provider hold. The first committed submission includes a signed `receipt`,
+  even when held. Retry with the same `Idempotency-Key` to recover that original.
+  For an explicit reprint, the owner or authorised maker posts the current
+  `revision` to `/api/v1/registrations/{id}/receipt/reprint` with a new key.
+  History records the requester. The signed `DUPLICATE COPY` watermark
+  identifies a copy of the first submission even after a correction.
+  An independent checker resolves candidates at
   `.../candidates/{candidate}/resolve`, returns (`/return`), rejects (`/reject`)
   or approves (`/approve`); separation of duties forbids any contributor from
   deciding. Owners or same-office makers withdraw (`/withdraw`) and revise

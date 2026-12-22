@@ -1457,7 +1457,7 @@ paths:
       operationId: post_api_v1_registrations_id_submit
       tags: [Registration]
       summary: Submit a draft application
-      description: Validates completeness, pins the pack edition, reserves the identity key, screens possible matches and applies verification checks. The state becomes `submitted`, or `held` with `holds`. Supports Idempotency-Key.
+      description: Validates completeness, pins the pack edition, reserves the identity key, screens possible matches and applies verification checks. The state becomes `submitted`, or `held` with `holds`. The first submission includes a signed receipt, also returned on Idempotency-Key replay. Corrected submissions do not issue another original.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -1482,6 +1482,56 @@ paths:
               schema: { $ref: '#/components/schemas/Application' }
               examples:
                 example: { $ref: '#/components/examples/HeldApplicationExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/registrations/{id}/receipt/reprint:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    post:
+      operationId: post_api_v1_registrations_id_receipt_reprint
+      tags: [Registration]
+      summary: Reprint a submission acknowledgement
+      description: Supply the current application revision. Each explicit request records the requester and returns a signed DUPLICATE COPY of the first submission. Transport retries with the same Idempotency-Key reuse the copy.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant, maker]
+        ownership: owner_or_maker_same_office
+        office: application_serving_office
+        separation_of_duties: false
+        requires_principal: true
+        description: The application owner, or a maker whose active office is in scope and matches the application's serving office. Conversion applications are owner-only. Another applicant receives 404; other roles receive 403.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision]
+              properties:
+                revision: { type: integer, minimum: 1 }
+            example: { revision: 1 }
+      responses:
+        '200':
+          description: Signed duplicate acknowledgement
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Acknowledgement' }
+              example:
+                issuer: 'https://example.invalid'
+                key_id: example-key
+                reference: APP-EXAMPLE
+                revision: 1
+                submitted_at: '2026-01-10T12:00:00Z'
+                sha256: '0000000000000000000000000000000000000000000000000000000000000000'
+                watermark: DUPLICATE COPY
+                signature: ZXhhbXBsZQ==
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -8923,10 +8973,28 @@ components:
         channels:
           type: array
           items: { type: string, enum: [self_service, assisted] }
+    Acknowledgement:
+      type: object
+      description: |
+        The SHA-256 digest covers the profile, selections, verified evidence digests by reference,
+        kind, purpose, pass reason and compulsory registration details. Verify Ed25519 with the
+        trusted issuer key over "CivicLevy acknowledgement v1" followed by LF and compact Go
+        JSON in the property order below, omitting the signature and any absent watermark.
+      required: [issuer, key_id, reference, revision, submitted_at, sha256, signature]
+      properties:
+        issuer: { type: string }
+        key_id: { type: string }
+        reference: { type: string }
+        revision: { type: integer, minimum: 1 }
+        submitted_at: { type: string, format: date-time }
+        sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        watermark: { type: string, enum: [DUPLICATE COPY] }
+        signature: { type: string, format: byte }
     Application:
       type: object
       required: [reference, kind, purpose, state, revision, source, maker, office, pack_version, lineage, holds, profile, selections, capture_due_date, created_at, updated_at]
       properties:
+        receipt: { $ref: '#/components/schemas/Acknowledgement' }
         transitional_period:
           type: object
           description: Inclusive transition from the day after the last old year end through the first new year end. Submission uses the current day and approval uses the effective date. Changes above the pack maximum are refused.
