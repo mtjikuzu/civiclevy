@@ -72,7 +72,8 @@ type Pack struct {
 
 	Pass Pass `json:"pass"`
 
-	CustomsTraderCodes CustomsTraderCodes `json:"customsTraderCodes,omitempty"`
+	SecondaryIdentifiers map[string]SecondaryKind `json:"secondaryIdentifiers,omitempty"`
+	CustomsTraderCodes   CustomsTraderCodes       `json:"customsTraderCodes,omitempty"`
 
 	PhysicalArchive PhysicalArchive `json:"physicalArchive,omitempty"`
 

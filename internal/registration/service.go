@@ -3483,6 +3483,7 @@ func (s *Service) authorizeTaxChoiceRead(actor auth.Principal, partyInfo partyRe
 // LookupByTIN returns a party profile and active taxpayer binding to scoped
 // staff in the party's serving office.
 func (s *Service) LookupByTIN(ctx context.Context, actor auth.Principal, requestID, tin string) (ProfileView, error) {
+	tin = s.pack.TINRule().SearchTIN(tin)
 	var out ProfileView
 	var outcomeErr error
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
@@ -3613,7 +3614,8 @@ func (s *Service) profileViewFromTx(ctx context.Context, tx pgx.Tx, partyInfo pa
 		return ProfileView{}, err
 	}
 	view := ProfileView{
-		Party: partyInfo.Reference, Application: partyInfo.Application, Kind: partyInfo.Kind,
+		DisplayTIN: s.pack.TINRule().Display(taxpayer.TIN),
+		Party:      partyInfo.Reference, Application: partyInfo.Application, Kind: partyInfo.Kind,
 		DisplayName: partyInfo.DisplayName, Office: partyInfo.Office,
 		PackVersion: partyInfo.PackVersion, Revision: partyInfo.Revision,
 		Profile: profile, Taxpayer: taxpayer, FirstImportIntentOn: firstImport,

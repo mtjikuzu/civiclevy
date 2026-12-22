@@ -608,6 +608,9 @@ func (s *Service) ActivateTypeRegistration(ctx context.Context, actor auth.Princ
 		if err := s.authorizeTypeActivation(ctx, tx, actor, data, req); err != nil {
 			return TypeRegistration{}, err
 		}
+		if data.reg.State == TypeRegistrationStateActive {
+			return data.reg, nil
+		}
 		if err := s.validateTypeActivation(data, today); err != nil {
 			return TypeRegistration{}, err
 		}
@@ -717,6 +720,9 @@ func (s *Service) commitTypeActivationTx(ctx context.Context, tx pgx.Tx, in type
 		taxpayerRef: reg.Taxpayer, kind: ActivityTypeActivation, day: day,
 		source: reg.Reference, actor: actor, office: office, now: now, requestID: requestID,
 	}); err != nil {
+		return false, err
+	}
+	if err := s.issueAccountReference(ctx, tx, in); err != nil {
 		return false, err
 	}
 	reg.State = TypeRegistrationStateActive

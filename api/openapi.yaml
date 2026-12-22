@@ -2270,6 +2270,176 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/secondary-identifiers:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+    get:
+      operationId: get_api_v1_taxpayers_tin_secondary_identifiers
+      tags: [Taxpayer]
+      summary: List active and retired identifiers for this taxpayer
+      description: Protected staff read with office scope and audit.
+      x-access-policy:
+        roles: [maker, checker, auditor]
+        ownership: staff_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A maker, checker or auditor whose active office is in scope and matches the party's serving office.
+      responses:
+        '200':
+          description: Scoped taxpayer details
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecondaryResult' }
+              example: { party: party-example, tin: '000000012', display_tin: '000000012' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+    post:
+      operationId: post_api_v1_taxpayers_tin_secondary_identifiers
+      tags: [Taxpayer]
+      summary: Propose a reasoned identifier link or retirement
+      description: The identifier remains unchanged until independent approval. Automatic references are issued during activation.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [maker]
+        ownership: maker_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A maker whose active office is in scope and matches the party's serving office.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SecondaryProposal' }
+            example: { kind: passport, value: AB123456, state: active, reason: Document inspected }
+      responses:
+        '200':
+          description: Identifier change and decision
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecondaryChange' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/secondary-identifiers/{request}/approve:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+      - $ref: '#/components/parameters/RequestPath'
+    post:
+      operationId: post_api_v1_taxpayers_tin_secondary_identifiers_request_approve
+      tags: [Taxpayer]
+      summary: Approve and apply an identifier change
+      description: The request revision must still be pending and the checker must be independent.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [checker]
+        ownership: checker_same_office_independent
+        office: party_same_office
+        separation_of_duties: true
+        requires_principal: true
+        description: A checker whose active office is in scope and matches the party's serving office, and who is not a contributor to the registration or the maker of the status proposal.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SecondaryReview' }
+            example: { revision: 1 }
+      responses:
+        '200':
+          description: Identifier change and decision
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecondaryChange' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/secondary-identifiers/{request}/reject:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+      - $ref: '#/components/parameters/RequestPath'
+    post:
+      operationId: post_api_v1_taxpayers_tin_secondary_identifiers_request_reject
+      tags: [Taxpayer]
+      summary: Reject an identifier change
+      description: The request revision must still be pending and the checker must be independent.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [checker]
+        ownership: checker_same_office_independent
+        office: party_same_office
+        separation_of_duties: true
+        requires_principal: true
+        description: A checker whose active office is in scope and matches the party's serving office, and who is not a contributor to the registration or the maker of the status proposal.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SecondaryReview' }
+            example: { revision: 1 }
+      responses:
+        '200':
+          description: Identifier change and decision
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecondaryChange' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/secondary-lookup:
+    post:
+      operationId: post_api_v1_taxpayers_secondary_lookup
+      tags: [Taxpayer]
+      summary: Find the holder of an active identifier in the serving office
+      description: Protected staff read with office scope and audit.
+      x-access-policy:
+        roles: [maker, checker, auditor]
+        ownership: staff_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A maker, checker or auditor whose active office is in scope and matches the party's serving office.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SecondaryKey' }
+            example: { kind: passport, value: AB123456 }
+      responses:
+        '200':
+          description: Scoped taxpayer details
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecondaryResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/taxpayers/{tin}/customs-codes:
     parameters:
       - $ref: '#/components/parameters/TinPath'
@@ -2277,7 +2447,7 @@ paths:
       operationId: post_api_v1_taxpayers_tin_customs_codes
       tags: [Taxpayer]
       summary: Link a separate customs trader code to a taxpayer
-      description: Links one separate empty customs trader code to an active taxpayer when the country pack enables separate customs codes. The active link is one-to-one in both directions. Supports Idempotency-Key.
+      description: Links the first separate customs trader code to an active taxpayer when the country pack enables separate customs codes. The active link is one-to-one in both directions. Replacements require a reviewed secondary change. Supports Idempotency-Key.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -8211,6 +8381,7 @@ components:
       type: object
       required: [party, application, kind, display_name, office, pack_version, revision, profile, taxpayer]
       properties:
+        display_tin: { type: string, description: TIN grouped for display under the active country pack. }
         legal_referrals: { type: array, description: Staff lookup only. Includes completed applications and their final clocks., items: { $ref: '#/components/schemas/LegalReferral' } }
         party: { type: string }
         application: { type: string }
@@ -8946,6 +9117,60 @@ components:
         transaction_date: { type: string, format: date }
         value: { type: string, description: Non-negative amount in the country pack currency. }
         supporting_reference: { type: string }
+    SecondaryKey:
+      type: object
+      required: [kind, value]
+      properties:
+        kind: { type: string }
+        value: { type: string }
+    SecondaryProposal:
+      allOf:
+        - $ref: '#/components/schemas/SecondaryKey'
+        - type: object
+          required: [state, reason]
+          properties:
+            state: { type: string, enum: [active, revoked, historical] }
+            reason: { type: string }
+    SecondaryReview:
+      type: object
+      required: [revision]
+      properties:
+        revision: { type: integer, minimum: 1 }
+    SecondaryChange:
+      allOf:
+        - $ref: '#/components/schemas/SecondaryProposal'
+        - type: object
+          required: [reference, revision, decision, maker, pack_version]
+          properties:
+            reference: { type: string }
+            revision: { type: integer }
+            decision: { type: string, enum: [pending, approved, rejected] }
+            maker: { type: string }
+            pack_version: { type: string }
+    SecondaryResult:
+      type: object
+      required: [party, tin, display_tin]
+      properties:
+        party: { type: string }
+        tin: { type: string }
+        display_tin: { type: string }
+        pending:
+          type: array
+          description: Pending proposals available to the serving office for review.
+          items: { $ref: '#/components/schemas/SecondaryChange' }
+        identifiers:
+          type: array
+          items:
+            type: object
+            required: [kind, value, reference, state, revision, pack_version, created_at]
+            properties:
+              kind: { type: string }
+              value: { type: string }
+              reference: { type: string }
+              state: { type: string, enum: [active, revoked, historical] }
+              revision: { type: integer }
+              pack_version: { type: string }
+              created_at: { type: string, format: date-time }
     CustomsCodeLinkRequest:
       type: object
       required: [customs_code]

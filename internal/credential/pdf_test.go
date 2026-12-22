@@ -61,3 +61,28 @@ func TestLongPhysicalAddressFitsAboveVerificationRule(t *testing.T) {
 		t.Fatal("address truncated")
 	}
 }
+
+func TestE15aPDFGroupsOnlyThePrintedTIN(t *testing.T) {
+	t.Parallel()
+	st := storetest.New(t)
+	const taxpayer = "grouped-pdf"
+	seedTaxpayer(t, st, taxpayer)
+	pack := e9aPack(t)
+	pack.TIN.DisplayPattern = "####-####-#"
+	signer, err := NewSigner(pack)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := e9aSignedIssueRequest(t, signer, "registration:grouped", taxpayer)
+	req.Signed, err = signer.Sign(IssueInput{IssuanceKey: req.IssuanceKey, Kind: req.Kind, Taxpayer: taxpayer, TIN: "000000012", RegistrationReference: req.RegistrationReference, EffectiveDate: req.EffectiveDate, IssuedAt: testNow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = IssueSigned(t.Context(), st, req, testNow); err != nil {
+		t.Fatal(err)
+	}
+	_, pdf, err := signer.RegistrationPDF(t.Context(), st, taxpayer, testNow)
+	if err != nil || !bytes.Contains(pdf, []byte("0000-0001-2")) || req.Signed.Document.CredentialSubject.TIN != "000000012" {
+		t.Fatalf("grouped certificate: %v", err)
+	}
+}
