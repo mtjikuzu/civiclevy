@@ -281,6 +281,9 @@ func profileFromRow(kind string, row RowInput) party.Profile {
 			profile.FamilyName = &family
 		}
 	}
+	if phone := optionalTrim(row.Phone); phone != nil {
+		profile.Contact = &party.Contact{Phone: phone}
+	}
 	profile.BirthDate = optionalTrim(row.BirthDate)
 	profile.CompanyNumber = optionalTrim(row.CompanyNumber)
 	if line := optionalTrim(row.Address); line != nil {

@@ -25,6 +25,11 @@ const (
 )
 
 var (
+	bindingAccess = httproute.Access{
+		Roles: []string{accessRoleApplicant}, Ownership: accessNone, Office: accessNone,
+		RequiresPrincipal: true,
+		Description:       "An applicant proves identity and control of the phone on file for an unbound active individual.",
+	}
 	createDraftAccess = httproute.Access{
 		Roles:             []string{accessRoleApplicant, accessRoleMaker},
 		Ownership:         accessNone,
@@ -54,6 +59,7 @@ var (
 func NewHandler(svc *Service) http.Handler {
 	h := handler{svc: svc}
 	mux := httproute.NewMux()
+	mux.Handle("/api/v1/parties/account-binding", h.handleBinding, httproute.POST(bindingAccess))
 	mux.Handle("/api/v1/parties/drafts", h.handleCollection, httproute.POST(createDraftAccess))
 	mux.Handle("/api/v1/parties/drafts/{id}", h.handleDraft,
 		httproute.GET(readDraftAccess), httproute.PUT(writeDraftAccess))
@@ -202,7 +208,7 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	status := api.Status(err)
 	detail := safeDetail(status)
 	var open *openApplicationError
-	var limited *createLimitError
+	var limited *rateLimitError
 	switch {
 	case errors.As(err, &open):
 		detail = open.Error()
@@ -253,4 +259,27 @@ func safeDetail(status int) string {
 	default:
 		return "internal server error"
 	}
+}
+
+func (h handler) handleBinding(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeMethodNotAllowed(w, r, http.MethodPost)
+		return
+	}
+	actor, ok := auth.PrincipalFrom(r.Context())
+	if !ok {
+		writeUnauthorized(w, r)
+		return
+	}
+	var req bindingRequest
+	if err := api.DecodeJSON(r, &req); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	result, err := h.svc.bindAccount(r.Context(), actor, api.RequestID(r.Context()), req)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
 }

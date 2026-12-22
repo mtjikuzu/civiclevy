@@ -62,6 +62,7 @@ func (p *Pack) validate(now time.Time) error {
 		p.checkAccreditations,
 		p.checkFormats,
 		p.checkCustomsTraderCodes,
+		p.checkSecondaryIdentifiers,
 		p.checkPhysicalArchive,
 		p.checkTIN,
 		p.checkNameComparison,
@@ -551,6 +552,9 @@ func (p *Pack) checkTIN() error {
 }
 
 func validateTINConfig(cfg TIN) error {
+	if err := checkDisplayPattern(cfg); err != nil {
+		return err
+	}
 	if cfg.SerialDigits <= 0 {
 		return invalid("tin.serialDigits", reasonImpossibleRange)
 	}
@@ -630,6 +634,7 @@ func (p *Pack) checkRanges() error {
 		p.checkPassRange,
 		p.checkQualityCap,
 		p.checkApplicationCreates,
+		p.checkAccountBinding,
 		p.checkSchedulingRange,
 		p.checkSuspensionRange,
 		p.checkDeregistrationRange,
@@ -1270,6 +1275,19 @@ func (p *Pack) checkDigitalVAT() error {
 			return invalid(setting, reasonDuplicateCode)
 		}
 		seen[field] = true
+	}
+	return nil
+}
+
+func (p *Pack) checkAccountBinding() error {
+	b := p.AccountBinding
+	if b.Maximum <= 0 {
+		return invalid("accountBinding.maximum", reasonInvalidThreshold)
+	}
+	for field, n := range map[string]int{"windowMinutes": b.WindowMinutes, "codeMinutes": b.CodeMinutes} {
+		if n <= 0 || int64(n) > int64(math.MaxInt64/time.Minute) {
+			return invalid("accountBinding."+field, reasonImpossibleRange)
+		}
 	}
 	return nil
 }

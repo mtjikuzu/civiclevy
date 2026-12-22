@@ -225,7 +225,7 @@ func TestE12eLinkAuditHistoryAndInsertFailures(t *testing.T) {
 		t.Parallel()
 		s := newTestServerWithPack(t, e12eSeparatePack(t))
 		app := e12eApprove(t, s, tokenOwner, e12eProfile("000000002", "Ada", "Lovelace"))
-		cleanup := failRelation(t, s, "e12e_fail_customs_insert", "customs_trader_code", "INSERT")
+		cleanup := failRelation(t, s, "e12e_fail_customs_insert", "secondary_identifier", "INSERT")
 		defer cleanup()
 		if _, err := s.svc.LinkCustomsCode(t.Context(), ownerPrincipal, "req-insert", app.Taxpayer.TIN,
 			e12eLinkRequest("CC000001")); err == nil {
