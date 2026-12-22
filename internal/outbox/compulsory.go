@@ -101,6 +101,7 @@ func AppendCompulsoryRegistrationNotice(ctx context.Context, db store.DBTX,
 // FilingRegistrationStartNotice is the approved statutory start date queued
 // to Filing for one registration.
 type FilingRegistrationStartNotice struct {
+	Mandatory       bool
 	OrdinaryIncome  bool
 	Application     string
 	Registration    string
@@ -148,7 +149,9 @@ func AppendFilingRegistrationStart(ctx context.Context, db store.DBTX,
 		return Event{}, fmt.Errorf("invalid filing registration start for registration %q", n.Registration)
 	}
 	purpose := "compulsory_registration"
-	if n.OrdinaryIncome {
+	if n.Mandatory {
+		purpose = "mandatory_registration"
+	} else if n.OrdinaryIncome {
 		purpose = "income_registration"
 	}
 	event := Event{
