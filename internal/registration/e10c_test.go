@@ -25,7 +25,7 @@ func successionFixtureWithProfile(t *testing.T, kind string, profile map[string]
 	s := newTestServer(t)
 	profile["annual_turnover"] = "1000000.00"
 	old := e7bApproveOrganisation(t, s, profile)
-	verifiedProof(t, s, old.Reference, turnoverProof)
+	verifiedTurnoverProof(t, s, old.Reference)
 	reg := activateTypes(t, s, old.Taxpayer.TIN, "2026-12-15", "vat")["vat"]
 	original := s.svc.simulations[company]
 	buyer := e7dApproveCompany(t, s, "00009001", "Amber Ventures Ltd", nil)

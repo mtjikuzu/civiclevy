@@ -43,18 +43,16 @@ func evalHasReason(reasons []string, want string) bool {
 
 func approveBusiness(t *testing.T, s *testServer, number, given, family, turnover string, selections any) Application {
 	t.Helper()
-	return approveBusinessWithEvidence(t, s, number, given, family, turnover, selections, turnoverProof)
-}
-
-func approveBusinessWithEvidence(t *testing.T, s *testServer, number, given, family, turnover string, selections any, proofs ...string) Application {
-	t.Helper()
 	s.addCivilRecord(number, given+" "+family)
 	profile := individualWith(number, given, family)
 	profile["annual_turnover"] = turnover
 	draft := createDraftWithSelections(t, s, profile, selections)
-	for _, proof := range proofs {
-		verifiedProof(t, s, draft.Reference, proof)
-	}
+	verifiedTurnoverProof(t, s, draft.Reference)
+	return approveBusinessDraft(t, s, draft)
+}
+
+func approveBusinessDraft(t *testing.T, s *testServer, draft party.Draft) Application {
+	t.Helper()
 	assertStatus(t, submitDraft(t, s, tokenOwner, draft.Reference, 1, ""), http.StatusOK)
 	approveRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), reviewApproveBody(t, 1), "")
 	assertStatus(t, approveRec, http.StatusOK)

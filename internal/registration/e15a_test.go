@@ -49,7 +49,7 @@ func TestE15aVATActivationRetryIssuesOneReference(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
 	app := e12eApprove(t, s, tokenOwner, e12eProfile("000000002", "Ada", "Lovelace"))
-	verifiedProof(t, s, app.Reference, turnoverProof)
+	verifiedTurnoverProof(t, s, app.Reference)
 	tin := app.Taxpayer.TIN
 	vat := activateTypes(t, s, tin, fixedInstant.Format(isoDateLayout), "vat")["vat"]
 	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, typeActionPath(tin, vat.Reference, "activate"), "", ""), http.StatusOK)

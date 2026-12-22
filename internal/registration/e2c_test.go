@@ -95,7 +95,7 @@ func e2cApproveOrg(t *testing.T, s *testServer, profile map[string]any, selectio
 	t.Helper()
 	draft := e2cDraft(t, s, "organisation", "full", profile, selections)
 	if len(selections) > 0 {
-		verifiedProof(t, s, draft.Reference, turnoverProof)
+		verifiedTurnoverProof(t, s, draft.Reference)
 	}
 	assertStatus(t, submitDraft(t, s, tokenOwner, draft.Reference, 1, ""), http.StatusOK)
 	rec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), reviewApproveBody(t, 1), "")

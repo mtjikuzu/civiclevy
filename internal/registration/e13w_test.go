@@ -14,7 +14,9 @@ const turnoverProof = "TURNOVERPROOF"
 func TestE13wDirectVATMissingProofRefusesEntireBatch(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
-	app := approveBusinessWithEvidence(t, s, "000000980", "Jo", "West", "500000.00", []any{})
+	profile := validIndividual()
+	profile["annual_turnover"] = "500000.00"
+	app := approveBusinessDraft(t, s, createDraftWithSelections(t, s, profile, []any{}))
 	body := requestTaxTypesBody(t, []any{map[string]any{"type": "income_tax"}, map[string]any{"type": "vat"}})
 	rec := s.request(t, tokenOwner, http.MethodPost, laterTaxTypesPath(app.Taxpayer.TIN), body, "")
 	assertStatus(t, rec, 422)
@@ -43,7 +45,9 @@ func TestE13wVoluntaryVATRequiresVerificationBeforeJulyStart(t *testing.T) {
 	s := newTestServer(t)
 	useMutableClock(t, s).Set(time.Date(2026, 6, 18, 12, 0, 0, 0, time.UTC))
 	startPolicy(t, s, countrypack.TaxTypeVAT).VATStartMonths = new(1)
-	app := approveBusinessWithEvidence(t, s, "000000981", "Jo", "West", "100000.00", []any{})
+	profile := validIndividual()
+	profile["annual_turnover"] = "100000.00"
+	app := approveBusinessDraft(t, s, createDraftWithSelections(t, s, profile, []any{}))
 	tin := app.Taxpayer.TIN
 	uploadProof(t, s, tokenOwner, app.Reference, 1, turnoverProof, samplePDF)
 	reg := createLaterTypeBatch(t, s, tokenOwner, tin, map[string]any{"type": "vat", "voluntary": true}).Registrations[0]
@@ -60,10 +64,10 @@ func TestE13wVoluntaryVATRequiresVerificationBeforeJulyStart(t *testing.T) {
 	}
 }
 
-func verifiedProof(t *testing.T, s *testServer, id, proof string) {
+func verifiedTurnoverProof(t *testing.T, s *testServer, id string) {
 	t.Helper()
-	uploadProof(t, s, tokenOwner, id, 1, proof, samplePDF)
-	evidenceAction(t, s, id, proof, "verify", "", 200)
+	uploadProof(t, s, tokenOwner, id, 1, turnoverProof, samplePDF)
+	evidenceAction(t, s, id, turnoverProof, "verify", "", 200)
 }
 
 func TestE13wOnboardingRequiresEveryDocumentReviewed(t *testing.T) {
@@ -75,7 +79,7 @@ func TestE13wOnboardingRequiresEveryDocumentReviewed(t *testing.T) {
 	if len(d.Eligibility) != 2 || len(d.Eligibility[1].RequiredEvidence) != 1 || d.Eligibility[1].RequiredEvidence[0][0] != "PAYROLLPROOF" {
 		t.Fatal(d.Eligibility)
 	}
-	verifiedProof(t, s, d.Reference, turnoverProof)
+	verifiedTurnoverProof(t, s, d.Reference)
 	uploadProof(t, s, tokenOwner, d.Reference, 1, "PAYROLLPROOF", samplePDF)
 	assertStatus(t, submitDraft(t, s, tokenOwner, d.Reference, 1, ""), http.StatusOK)
 	approve := func(status int) {
