@@ -258,6 +258,9 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/taxpayers/{tin}/segmentation` | `get_api_v1_taxpayers_tin_segmentation` |
 | GET | `/api/v1/taxpayers/{tin}/segmentation/{revision}` | `get_api_v1_taxpayers_tin_segmentation_revision` |
 | GET | `/api/v1/taxpayers/{tin}/status` | `get_api_v1_taxpayers_tin_status` |
+| GET | `/api/v1/taxpayers/{tin}/closure-requests` | `get_api_v1_taxpayers_tin_closure_requests` |
+| POST | `/api/v1/taxpayers/{tin}/closure-requests` | `post_api_v1_taxpayers_tin_closure_requests` |
+| POST | `/api/v1/taxpayers/{tin}/closure-requests/{request}/withdraw` | `post_api_v1_taxpayers_tin_closure_requests_request_withdraw` |
 | GET | `/api/v1/taxpayers/{tin}/status-requests` | `get_api_v1_taxpayers_tin_status_requests` |
 | POST | `/api/v1/taxpayers/{tin}/status-requests` | `post_api_v1_taxpayers_tin_status_requests` |
 | POST | `/api/v1/taxpayers/{tin}/status-requests/{request}/approve` | `post_api_v1_taxpayers_tin_status_requests_request_approve` |

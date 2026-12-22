@@ -3189,6 +3189,109 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/closure-requests:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+    get:
+      operationId: get_api_v1_taxpayers_tin_closure_requests
+      tags: [Taxpayer status]
+      summary: List my closure requests
+      description: Returns only your own declarations and plain-language blocking actions, including outstanding periods.
+      x-access-policy:
+        roles: [applicant]
+        ownership: owner
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Only the signed-in applicant who owns this taxpayer record.
+      responses:
+        '200':
+          description: Owner closure information
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/OwnerClosure' } }
+              example: [{ reference: taxpayerstat-example, channel: owner, ground: closure, event_date: '2026-06-18', decision_state: pending, blockers: [] }]
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+    post:
+      operationId: post_api_v1_taxpayers_tin_closure_requests
+      tags: [Taxpayer status]
+      summary: Request closure of my taxpayer record
+      description: Reserves the taxpayer and opens clearance. A maker confirms the request through ground verification before an independent checker decides. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant]
+        ownership: owner
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Only the signed-in applicant who owns this taxpayer record.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OwnerClosureProposal' }
+            examples:
+              example: { $ref: '#/components/examples/OwnerClosureProposalExample' }
+      responses:
+        '200':
+          description: Owner closure information
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OwnerClosure' }
+              example: { reference: taxpayerstat-example, channel: owner, ground: closure, event_date: '2026-06-18', decision_state: pending, blockers: [] }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/closure-requests/{request}/withdraw:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+      - $ref: '#/components/parameters/RequestPath'
+    post:
+      operationId: post_api_v1_taxpayers_tin_closure_requests_request_withdraw
+      tags: [Taxpayer status]
+      summary: Withdraw my pending closure request
+      description: Releases the reservation and restores affected filing periods once. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant]
+        ownership: owner
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Only the signed-in applicant who owns this taxpayer record.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TaxpayerStatusDecisionRequest' }
+            examples:
+              example: { $ref: '#/components/examples/TaxpayerStatusDecisionRequestExample' }
+      responses:
+        '200':
+          description: Owner closure information
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OwnerClosure' }
+              example: { reference: taxpayerstat-example, channel: owner, ground: closure, event_date: '2026-06-18', decision_state: cancelled, blockers: [] }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/taxpayers/{tin}/status-requests:
     parameters:
       - $ref: '#/components/parameters/TinPath'
@@ -7713,10 +7816,30 @@ components:
         retention_until: { type: string, format: date }
         read_only: { type: boolean }
         history: { type: array, items: { $ref: '#/components/schemas/HistoryEntry' } }
+    OwnerClosureProposal:
+      type: object
+      additionalProperties: false
+      required: [ground, event_date]
+      properties:
+        revision: { type: integer, minimum: 1 }
+        ground: { type: string, enum: [closure, liquidation, dissolution, permanent_emigration] }
+        event_date: { type: string, format: date }
+    OwnerClosure:
+      type: object
+      additionalProperties: false
+      required: [reference, channel, ground, event_date, decision_state, blockers]
+      properties:
+        reference: { type: string }
+        channel: { type: string, const: owner }
+        ground: { type: string }
+        event_date: { type: string, format: date }
+        decision_state: { type: string, enum: [pending, approved, rejected, cancelled] }
+        blockers: { type: array, items: { type: string } }
     TaxpayerStatusRequest:
       type: object
-      required: [reference, taxpayer, target_revision, previous_state, proposed_state, reason, maker, decision_state, created_at, updated_at]
+      required: [channel, reference, taxpayer, target_revision, previous_state, proposed_state, reason, maker, decision_state, created_at, updated_at]
       properties:
+        channel: { type: string, enum: [staff, owner] }
         reference: { type: string }
         taxpayer: { type: string }
         target_revision: { type: integer }
@@ -8850,6 +8973,8 @@ components:
           items: { $ref: '#/components/schemas/FieldIssue' }
         identity_issued: { type: boolean }
   examples:
+    OwnerClosureProposalExample:
+      value: { ground: closure, event_date: '2026-06-18' }
     TransferAcceptanceTasksExample:
       value:
         - reference: acceptance-transfer-example1234
