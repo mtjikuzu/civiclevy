@@ -130,7 +130,8 @@ func testPrincipals() map[string]auth.Principal {
 			Office:  auth.Office("B"),
 			Offices: []auth.Office{"B"},
 		},
-		"fiu": {ID: "investigator", Roles: []auth.Role{auth.RoleFinancialIntelligence}},
+		"fiu":          {ID: "investigator", Roles: []auth.Role{auth.RoleFinancialIntelligence}},
+		"hnwi-auditor": {ID: "principal-hnwi-auditor", Roles: []auth.Role{auth.RoleAuditor}, Office: "A", Offices: []auth.Office{"A"}, Segments: []string{countrypack.ServiceGroupHNWI}},
 		tokenAuditorA: {
 			ID:      domain.PrincipalID("principal-auditor-a"),
 			Roles:   []auth.Role{auth.RoleAuditor},
@@ -205,6 +206,7 @@ func testPrincipals() map[string]auth.Principal {
 			Office:  auth.Office("A"),
 			Offices: []auth.Office{"A"},
 		},
+		"large-supervisor-b": {ID: "principal-large-supervisor-b", Roles: []auth.Role{auth.RoleSupervisor}, Office: "B", Offices: []auth.Office{"B"}, Segments: []string{countrypack.SizeLarge}},
 		tokenSupervisorB: {
 			ID:      domain.PrincipalID("principal-supervisor-b"),
 			Roles:   []auth.Role{auth.RoleSupervisor},

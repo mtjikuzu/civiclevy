@@ -30,3 +30,28 @@ func TestRegistryAccessPackValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestRegistryScopeDefaultsAndExplicitAssignments(t *testing.T) {
+	t.Parallel()
+	pack, err := Load(validPackBytes(t), testClock())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		office, segment     string
+		districts, segments []string
+		want                bool
+	}{
+		{"A", SizeSmall, nil, nil, true},
+		{"A", SizeLarge, nil, nil, false},
+		{"A", SizeLarge, []string{"DIST-A"}, []string{SizeLarge}, true},
+		{"A", SizeLarge, []string{"DIST-B"}, []string{SizeLarge}, false},
+		{"B", "", nil, []string{}, false},
+		{"B", "", []string{}, nil, false},
+		{"unconfigured", "", nil, nil, false},
+	} {
+		if got := pack.CoversAssignment(tc.office, tc.segment, tc.districts, tc.segments); got != tc.want {
+			t.Errorf("scope %+v got %v", tc, got)
+		}
+	}
+}

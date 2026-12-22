@@ -17,7 +17,7 @@ import (
 // LegalReferralQueue lists open legal referrals for the legal officer's own
 // office with the application state, holds and processing clock.
 func (s *Service) LegalReferralQueue(ctx context.Context, actor auth.Principal, requestID string) ([]LegalReferral, error) {
-	if actor.ID == "" || !actor.HasRole(auth.RoleLegalOfficer) || !s.validStaffOffice(actor) {
+	if actor.ID == "" || !actor.HasRole(auth.RoleLegalOfficer) || !s.assignmentMatches(actor, string(actor.Office), "") {
 		if err := s.recordLegalQueueDenied(ctx, actor, requestID); err != nil {
 			return nil, err
 		}
@@ -26,7 +26,7 @@ func (s *Service) LegalReferralQueue(ctx context.Context, actor auth.Principal, 
 	now := s.clock.Now().UTC()
 	var out []LegalReferral
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		items, err := listOpenLegalReferrals(ctx, tx, string(actor.Office))
+		items, err := listOpenLegalReferrals(ctx, tx, string(actor.Office), s.visibleSegments(actor))
 		if err != nil {
 			return err
 		}
@@ -114,7 +114,7 @@ func (s *Service) ReferForLegalAdvice(ctx context.Context, actor auth.Principal,
 }
 
 func (s *Service) requireReferralRole(actor auth.Principal) error {
-	if actor.ID == "" || !actor.HasRole(auth.RoleSupervisor) || !s.validStaffOffice(actor) {
+	if actor.ID == "" || !actor.HasRole(auth.RoleSupervisor) || !s.assignmentMatches(actor, string(actor.Office), "") {
 		return domain.ErrForbidden
 	}
 	return nil
@@ -322,7 +322,7 @@ func (s *Service) RecordLegalOpinion(ctx context.Context, actor auth.Principal, 
 }
 
 func (s *Service) requireLegalOfficerRole(actor auth.Principal) error {
-	if actor.ID == "" || !actor.HasRole(auth.RoleLegalOfficer) || !s.validStaffOffice(actor) {
+	if actor.ID == "" || !actor.HasRole(auth.RoleLegalOfficer) || !s.assignmentMatches(actor, string(actor.Office), "") {
 		return domain.ErrForbidden
 	}
 	return nil
@@ -346,6 +346,9 @@ func (s *Service) loadOpenReferralTarget(ctx context.Context, tx pgx.Tx, actor a
 	}
 	if !found {
 		return LegalReferral{}, Application{}, ErrStateConflict
+	}
+	if !s.assignmentMatches(actor, app.Office, app.segment) {
+		return LegalReferral{}, Application{}, ErrLegalReferralNotFound
 	}
 	if app.State != StateSubmitted && app.State != StateHeld && app.State != StateReturned {
 		return LegalReferral{}, Application{}, ErrStateConflict

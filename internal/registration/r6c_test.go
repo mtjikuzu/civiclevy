@@ -326,7 +326,7 @@ func TestOrganisationFullCompletionDisplayNameAndSubmitRetry(t *testing.T) {
 	lookupRec := s.request(t, tokenCheckerA, http.MethodGet, "/api/v1/taxpayers/"+app.Taxpayer.TIN, "", "")
 	assertStatus(t, lookupRec, http.StatusOK)
 	view := decodeView(t, lookupRec)
-	if view.DisplayName != "Example Holdings Ltd" || view.Kind != "organisation" || view.Profile.CompanyNumber == nil {
+	if view.DisplayName != "Example H. L." || view.Kind != "organisation" || view.Profile.CompanyNumber == nil {
 		t.Fatalf("organisation lookup view = %+v", view)
 	}
 }

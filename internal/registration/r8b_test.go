@@ -391,7 +391,7 @@ func TestR8bPersistsBothOutputDimensions(t *testing.T) {
 	profile := microInformalProfile()
 	profile["declared_net_assets"] = "5000000.00"
 	approved := completeIndividualProfile(t, s, profile)
-	view := readSegmentationView(t, s, tokenAuditorA, approved.Taxpayer.TIN)
+	view := readSegmentationView(t, s, "hnwi-auditor", approved.Taxpayer.TIN)
 	if view.Current.Size != countrypack.SizeMicro || view.Current.ServiceGroup != countrypack.ServiceGroupHNWI {
 		t.Fatalf("high-asset segmentation = %+v", view.Current)
 	}

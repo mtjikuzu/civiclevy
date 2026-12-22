@@ -71,12 +71,15 @@ func loadLegalReferral(ctx context.Context, db store.DBTX, reference string, for
 	return r, true, nil
 }
 
-func listOpenLegalReferrals(ctx context.Context, db store.DBTX, office string) ([]LegalReferral, error) {
+func listOpenLegalReferrals(ctx context.Context, db store.DBTX, office string, segments []string) ([]LegalReferral, error) {
 	rows, err := db.Query(ctx,
 		`SELECT `+legalReferralColumns+`
 		 FROM legal_referral
 		 WHERE state = 'open' AND office = $1
-		 ORDER BY created_at, reference`, office,
+         AND EXISTS (SELECT 1 FROM party_application a LEFT JOIN party p ON p.reference=a.party_ref
+             WHERE a.reference=legal_referral.application AND COALESCE(p.office,a.office)=$1
+             AND `+store.AssignmentSegmentSQL+` = ANY($2))
+		 ORDER BY created_at, reference`, office, segments,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("list legal referrals: %w", err)

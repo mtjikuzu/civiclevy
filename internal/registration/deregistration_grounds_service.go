@@ -9,6 +9,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/protected"
 )
 
 const deregistrationVerificationReadReason = "deregistration_verification_read"
@@ -202,6 +203,10 @@ func (s *Service) hydrateVerificationArtifacts(ctx context.Context, tx pgx.Tx,
 		return err
 	}
 	verification.Evidence = evidence
+	for i := range linked {
+		linked[i].Name = protected.Name(linked[i].Name)
+		linked[i].Identifier = protected.LastFour(linked[i].Identifier)
+	}
 	verification.LinkedParties = linked
 	return nil
 }

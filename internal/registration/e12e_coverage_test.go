@@ -67,7 +67,7 @@ func e12ePartyRow(tin string) e12eRow {
 	const owner, office, taxpayer, status = "principal-owner", "A", "tax-1", TaxpayerStatusActive
 	return func(dest ...any) error {
 		return e12eAssign(dest,
-			"party-1", "app-1", "individual", owner, office, "EXAMPLE-1", 1,
+			"party-1", "app-1", "individual", owner, office, "small", "EXAMPLE-1", 1,
 			"Ada Lovelace", fixedInstant, fixedInstant,
 			taxpayer, "party-1", tin, "2026-01-01", status)
 	}
