@@ -43,9 +43,7 @@ func TestE13yCatchUpRecommendsOnceAfterTwoConsecutiveYears(t *testing.T) {
 	checkAnnualRun(t, s, a, 1, 2, 1)
 	checkAnnualRun(t, s, a, 1, 2, 1)
 	checkAnnualRun(t, s, a, 2, 3, 1)
-	if transferCaseCount(t, s, a.Taxpayer.Reference) != 0 {
-		t.Fatal("unexpected transfer")
-	}
+	assertSegmentTransfer(t, s, a, "micro", s.pack.Routing.Default)
 }
 
 func TestE13yInterveningAssessmentRecoveryResetsCount(t *testing.T) {

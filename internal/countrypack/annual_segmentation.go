@@ -34,3 +34,28 @@ func (d SegmentationDecision) belowBoundary(boundary string) bool {
 	}
 	return boundary == ServiceGroupHNWI || sizeRank(d.Size) < sizeRank(boundary)
 }
+
+// TransferTarget compares a classification to the accepted assignment.
+// A profile edit cannot shorten the annual cooling period.
+func (p *Pack) TransferTarget(boundary string, d SegmentationDecision, cooled bool) string {
+	if d.Outcome != SegmentationOutcomeClassified || d.Size == "" {
+		return ""
+	}
+	if boundary == p.LargeTaxpayerSegmentCode() {
+		boundary = SizeLarge
+	}
+	if d.belowBoundary(boundary) && !cooled {
+		return ""
+	}
+	target := d.Size
+	if d.ServiceGroup == ServiceGroupHNWI {
+		target = ServiceGroupHNWI
+	}
+	if target == boundary {
+		return ""
+	}
+	if target == SizeLarge {
+		return p.LargeTaxpayerSegmentCode()
+	}
+	return target
+}
