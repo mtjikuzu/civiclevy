@@ -649,8 +649,9 @@ type DailyWorkStep struct {
 // RequestTaxTypesRequest carries a later batch of tax type choices for an
 // active taxpayer.
 type RequestTaxTypesRequest struct {
-	Selections *[]countrypack.TaxChoice `json:"selections"`
-	Compulsory *CompulsoryRegistration  `json:"compulsory"`
+	BackdateEvidence string                   `json:"backdate_evidence,omitempty"`
+	Selections       *[]countrypack.TaxChoice `json:"selections"`
+	Compulsory       *CompulsoryRegistration  `json:"compulsory"`
 }
 
 // TypeRegistrationBatch is the result of persisting a validated selection

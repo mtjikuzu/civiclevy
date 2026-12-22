@@ -8,10 +8,11 @@ const DefaultGuardCostLimit uint64 = 10
 type EvalOption func(*evalConfig)
 
 type evalConfig struct {
-	amendment      bool
-	availableTypes []string
-	preview        bool
-	guardCostLimit uint64
+	backdateAuthorized bool
+	amendment          bool
+	availableTypes     []string
+	preview            bool
+	guardCostLimit     uint64
 }
 
 // WithGuardCostLimit sets the per-evaluation guard cost limit in abstract cost

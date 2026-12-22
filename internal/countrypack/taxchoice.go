@@ -69,7 +69,7 @@ const (
 // TaxChoice is one requested tax type, with the requested start day and the
 // voluntary election flag used only where the pack allows a voluntary choice.
 // An empty RequestedStart means on completion for an initial selection and the
-// request day for a later request.
+// first aligned day on or after a later request.
 type TaxChoice struct {
 	Details         *RegistrationDetails `json:"details,omitempty"`
 	BranchReference string               `json:"branch_reference,omitempty"`
@@ -156,9 +156,9 @@ func (p *Pack) EvaluateTaxChoice(choice TaxChoice, facts TaxChoiceFacts, opts ..
 }
 
 func (p *Pack) evaluateChoice(choice TaxChoice, facts TaxChoiceFacts, batch []TaxChoice, cfg evalConfig) TaxDecision {
-	start := choice.startDay(facts)
-	decision := TaxDecision{Type: choice.Type, BranchReference: choice.BranchReference, RuleID: TaxRuleCatalogue, PackVersion: p.Edition, RequestedStart: start}
 	tax, ok := p.TaxDefinition(choice.Type)
+	start := choice.StartDay(tax, facts.Initial, facts.Today)
+	decision := TaxDecision{Type: choice.Type, BranchReference: choice.BranchReference, RuleID: TaxRuleCatalogue, PackVersion: p.Edition, RequestedStart: start}
 	if !ok {
 		decision.Outcome = TaxOutcomeRefused
 		decision.Reasons = []string{ReasonTypeNotEnabled}
@@ -169,7 +169,7 @@ func (p *Pack) evaluateChoice(choice TaxChoice, facts TaxChoiceFacts, batch []Ta
 	decision.Companions = tax.Companions
 	p.applyTaxPolicy(&decision, tax, facts, batch, cfg)
 	if !facts.SkipStart {
-		if reasons := p.taxStartReasons(start, facts); len(reasons) > 0 {
+		if reasons := p.taxStartReasons(tax, start, facts, cfg.backdateAuthorized); len(reasons) > 0 {
 			decision.Outcome = TaxOutcomeRefused
 			decision.Reasons = append(decision.Reasons, reasons...)
 		}
@@ -178,13 +178,14 @@ func (p *Pack) evaluateChoice(choice TaxChoice, facts TaxChoiceFacts, batch []Ta
 	return decision
 }
 
-func (choice TaxChoice) startDay(facts TaxChoiceFacts) string {
+// StartDay resolves omitted starts consistently for preview and persistence.
+func (choice TaxChoice) StartDay(tax TaxType, initial bool, today string) string {
 	start := choice.RequestedStart
 	if start == "" {
-		if facts.Initial {
+		if initial {
 			start = ReasonRequestedStartCompletion
 		} else {
-			start = facts.Today
+			start = tax.AlignedStart(today)
 		}
 	}
 	return start
@@ -384,7 +385,7 @@ func (p *Pack) customsEligibility(facts TaxChoiceFacts, cfg evalConfig) (string,
 	return TaxOutcomeDirectlyEligible, reasons
 }
 
-func (p *Pack) taxStartReasons(start string, facts TaxChoiceFacts) []string {
+func (p *Pack) taxStartReasons(tax TaxType, start string, facts TaxChoiceFacts, authorized bool) []string {
 	if start == ReasonRequestedStartCompletion {
 		if !facts.Initial {
 			return []string{ReasonOnCompletionNotAllowed}
@@ -402,10 +403,17 @@ func (p *Pack) taxStartReasons(start string, facts TaxChoiceFacts) []string {
 	if err != nil {
 		return []string{ReasonInvalidStartDate}
 	}
-	if requested.Before(today) {
+	if tax.StartAlignment == firstOfMonth && requested.Day() != 1 {
+		return []string{ReasonStartNotAligned}
+	}
+	if !authorized && requested.Before(today.AddDate(0, 0, -tax.BackdateDays)) {
 		return []string{ReasonBackdatedStart}
 	}
-	if requested.After(today.AddDate(0, 0, p.Taxes.StartHorizonDays)) {
+	horizon := p.Taxes.StartHorizonDays
+	if tax.StartHorizonDays != nil {
+		horizon = *tax.StartHorizonDays
+	}
+	if requested.After(today.AddDate(0, 0, horizon)) {
 		return []string{ReasonBeyondStartHorizon}
 	}
 	if !p.dateWithinValidity(start) {

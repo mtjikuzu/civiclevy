@@ -276,6 +276,10 @@ func (p *Pack) HasCompulsorySource(code string) bool {
 
 // TaxType is one enabled tax type in the pack catalogue.
 type TaxType struct {
+	IncomeStart      string          `json:"incomeStart,omitempty"`
+	StartAlignment   string          `json:"startAlignment,omitempty"`
+	BackdateDays     int             `json:"backdateDays,omitempty"`
+	StartHorizonDays *int            `json:"startHorizonDays,omitempty"`
 	Income           *IncomeRules    `json:"income,omitempty"`
 	Payroll          *PayrollRules   `json:"payroll,omitempty"`
 	FINPrefix        string          `json:"finPrefix,omitempty"`
@@ -308,6 +312,7 @@ type VAT struct {
 
 // Taxes holds the tax catalogue and its shared horizon.
 type Taxes struct {
+	FiscalYearEnd         string    `json:"fiscalYearEnd"`
 	CustomsLookbackMonths int       `json:"customsLookbackMonths"`
 	ImportType            string    `json:"importType"`
 	RefundTypes           []string  `json:"refundTypes"`

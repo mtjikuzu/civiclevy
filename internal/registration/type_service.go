@@ -281,13 +281,6 @@ func (s *Service) typeChoiceEligibilityIssues(ctx context.Context, tx pgx.Tx, re
 	return party.RecheckTaxChoices(profile, choices, s.pack, day, opts...), nil
 }
 
-func effectiveStartForApproval(requestedStart, today string) string {
-	if requestedStart > today {
-		return requestedStart
-	}
-	return today
-}
-
 type typeDecisionInput struct {
 	reg    TypeRegistration
 	office string
@@ -403,7 +396,8 @@ func (s *Service) typeApprovalEffectiveStart(reg TypeRegistration, today string)
 	if reg.Compulsory != nil {
 		return reg.Compulsory.StatutoryStart
 	}
-	return effectiveStartForApproval(reg.RequestedStart, today)
+	tax, _ := s.pack.TaxDefinition(reg.Type)
+	return tax.ApprovalStart(reg.RequestedStart, reg.RequestedAt.UTC().Format(isoDateLayout), today)
 }
 
 type typeApprovalReview struct {
@@ -442,11 +436,7 @@ func (s *Service) activateApprovedType(ctx context.Context, tx pgx.Tx, review ty
 	if review.effectiveStart > review.today {
 		return nil
 	}
-	activationDay := review.today
-	if review.data.reg.Compulsory != nil {
-		activationDay = review.effectiveStart
-	}
-	_, err := s.activateTypeRegistrationTx(ctx, tx, typeActivationInput{reg: &review.data.reg, actor: review.actor.ID, office: review.data.partyInfo.Office, channel: channelService, day: activationDay, now: review.now, requestID: review.requestID})
+	_, err := s.activateTypeRegistrationTx(ctx, tx, typeActivationInput{reg: &review.data.reg, actor: review.actor.ID, office: review.data.partyInfo.Office, channel: channelService, day: review.effectiveStart, now: review.now, requestID: review.requestID})
 	return err
 }
 
@@ -703,6 +693,9 @@ func (s *Service) recordActivationBlockTx(ctx context.Context, tx pgx.Tx, in typ
 func (s *Service) commitTypeActivationTx(ctx context.Context, tx pgx.Tx, in typeActivationCommitInput) (bool, error) {
 	reg, actor, office, channel, day, event, now, requestID :=
 		in.reg, in.actor, in.office, in.channel, in.day, in.event, in.now, in.requestID
+	if reg.Compulsory != nil {
+		day = reg.Compulsory.StatutoryStart
+	}
 	frequency, firstPeriod := s.pack.ActivationSchedule(reg.Type, day)
 	updated, err := activateTypeRegistrationRow(ctx, tx, typeActivationRowInput{
 		reference: reg.Reference, revision: reg.Revision, effectiveStart: day,
@@ -727,6 +720,9 @@ func (s *Service) commitTypeActivationTx(ctx context.Context, tx pgx.Tx, in type
 		return false, err
 	}
 	if err := s.issueAccountReference(ctx, tx, in); err != nil {
+		return false, err
+	}
+	if err := s.sendIncomeStart(ctx, tx, in); err != nil {
 		return false, err
 	}
 	reg.State = TypeRegistrationStateActive

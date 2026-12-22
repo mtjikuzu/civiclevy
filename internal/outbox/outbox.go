@@ -120,6 +120,7 @@ type TransitionData struct {
 	RegistrationReference string       `json:"registration_reference,omitempty"`
 	TaxType               string       `json:"tax_type,omitempty"`
 	OutstandingPeriods    []string     `json:"outstanding_periods,omitempty"`
+	FiscalYearStart       string       `json:"fiscal_year_start,omitempty"`
 	EffectiveDate         string       `json:"effective_date,omitempty"`
 	SchemaVersion         int          `json:"schema_version,omitempty"`
 	TaskID                int64        `json:"task_id,omitempty"`

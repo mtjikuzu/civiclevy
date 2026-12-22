@@ -499,11 +499,13 @@
   },
   "taxes": {
     "startHorizonDays": 90,
+    "fiscalYearEnd": "12-31",
     "customsLookbackMonths": 6,
     "importType": "customs_excise",
     "refundTypes": ["vat"],
     "types": [
       { "code": "income_tax", "label": "Income tax",
+        "incomeStart": "approval", "startAlignment": "any_day", "backdateDays": 0,
         "income": {
           "sources": ["employment", "business", "rental", "investment", "pension"],
           "categories": {

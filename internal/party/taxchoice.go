@@ -1,6 +1,7 @@
 package party
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -103,13 +104,8 @@ func prepareTaxChoices(choices []countrypack.TaxChoice, pack *countrypack.Pack, 
 			issues.add(base+"/requested_start", "too_long", "requested start must be at most 40 characters")
 			bad[i] = true
 		}
-		if choice.RequestedStart == "" {
-			if initial {
-				choice.RequestedStart = countrypack.ReasonRequestedStartCompletion
-			} else {
-				choice.RequestedStart = today
-			}
-		}
+		tax, _ := pack.TaxDefinition(code)
+		choice.RequestedStart = choice.StartDay(tax, initial, today)
 		choice.Type = code
 		normalized = append(normalized, choice)
 	}
@@ -140,7 +136,7 @@ func ValidateTaxChoices(profile Profile, choices []countrypack.TaxChoice, pack *
 		case decision.Outcome == countrypack.TaxOutcomeRefused:
 			issues = append(issues, FieldIssue{
 				Pointer: base,
-				Reason:  selectionReason(decision),
+				Reason:  selectionReason(decision, pack),
 				Detail:  "selection is refused: " + strings.Join(decision.Reasons, ", "),
 			})
 		case decision.Outcome == countrypack.TaxOutcomeVoluntaryOnly && !choice.Voluntary:
@@ -174,7 +170,7 @@ func ValidateCompulsoryTaxChoices(profile Profile, choices []countrypack.TaxChoi
 		if decision.Outcome == countrypack.TaxOutcomeRefused {
 			issues = append(issues, FieldIssue{
 				Pointer: selectionPointerPrefix + strconv.Itoa(i),
-				Reason:  selectionReason(decision),
+				Reason:  selectionReason(decision, pack),
 				Detail:  "selection is refused: " + strings.Join(decision.Reasons, ", "),
 			})
 		}
@@ -218,7 +214,14 @@ func RecheckTaxChoices(profile Profile, choices []countrypack.TaxChoice, pack *c
 	return issueSlice(issues)
 }
 
-func selectionReason(d countrypack.TaxDecision) string {
+func selectionReason(d countrypack.TaxDecision, pack *countrypack.Pack) string {
+	if slices.Contains(d.Reasons, countrypack.ReasonStartNotAligned) {
+		return countrypack.ReasonStartNotAligned
+	}
+	// Preserve the existing generic refusal for the shared horizon.
+	if tax, _ := pack.TaxDefinition(d.Type); tax.StartHorizonDays != nil && slices.Contains(d.Reasons, countrypack.ReasonBeyondStartHorizon) {
+		return countrypack.ReasonBeyondStartHorizon
+	}
 	if len(d.Reasons) > 0 && d.Reasons[0] == countrypack.ReasonPrerequisiteMissing {
 		return countrypack.ReasonPrerequisiteMissing
 	}

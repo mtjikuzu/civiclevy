@@ -787,6 +787,9 @@ func (p *Pack) checkTaxesRange() error {
 	if !p.HasTaxType(p.Taxes.ImportType) || p.Taxes.ImportType == TaxTypeVAT {
 		return invalid("taxes.importType", "expected a registered non-VAT type")
 	}
+	if _, err := time.Parse("01-02", p.Taxes.FiscalYearEnd); err != nil {
+		return invalid("taxes.fiscalYearEnd", reasonImpossibleRange)
+	}
 	if p.Taxes.StartHorizonDays <= 0 {
 		return invalid("taxes.startHorizonDays", reasonImpossibleRange)
 	}
