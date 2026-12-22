@@ -68,7 +68,7 @@ func TestE8cRevocationOneSecondBeforeSameSessionPreservesAttribution(t *testing.
 	f.clock.Set(f.clock.Now().Add(time.Second))
 	assertStatus(t, f.request(t, tokenOther, "GET", f.path+"/tax-types/vat", "", ""), 403)
 	request(403)
-	if n := scalarInt(t, f.store, `SELECT count(*) FROM history_record WHERE target=$1 AND actor='principal-other' AND metadata->>'mandate'=$2 AND metadata->>'on_behalf_party'=$3`, regs[0].Reference, f.mandate.Reference, f.client.Party); n < 1 {
+	if scalarInt(t, f.store, `SELECT count(*) FROM history_record WHERE target=$1 AND actor='principal-other' AND metadata->>'mandate'=$2 AND metadata->>'on_behalf_party'=$3`, regs[0].Reference, f.mandate.Reference, f.client.Party) < 1 {
 		t.Fatal("lost delegated attribution")
 	}
 }
@@ -94,10 +94,10 @@ func TestE8cProposalKeepsClientOwnershipAndAgentContributor(t *testing.T) {
 	propose(403)
 	delete(profile, "bank_reference")
 	ref := propose(200).References[0]
-	if n := scalarInt(t, f.store, `SELECT count(*) FROM party_application a JOIN party_application_contributor c ON a.reference=c.application JOIN party p ON p.reference=a.party_ref WHERE a.reference=$1 AND a.owner=p.owner AND c.principal='principal-other' AND a.maker=c.principal`, ref); n != 1 {
+	if scalarInt(t, f.store, `SELECT count(*) FROM party_application a JOIN party_application_contributor c ON a.reference=c.application JOIN party p ON p.reference=a.party_ref WHERE a.reference=$1 AND a.owner=p.owner AND c.principal='principal-other' AND a.maker=c.principal`, ref) != 1 {
 		t.Fatal("expected client ownership and agent contribution")
 	}
-	if n := scalarInt(t, f.store, `SELECT count(*) FROM history_record WHERE target=$1 AND actor='principal-other' AND metadata->>'mandate'=$2`, ref, f.mandate.Reference); n < 2 {
+	if scalarInt(t, f.store, `SELECT count(*) FROM history_record WHERE target=$1 AND actor='principal-other' AND metadata->>'mandate'=$2`, ref, f.mandate.Reference) < 2 {
 		t.Fatal("missing attribution on creation or submission")
 	}
 }
@@ -115,7 +115,7 @@ func TestE8cScopeCoversWholeBatchAndOnlyOwnWithdrawal(t *testing.T) {
 		t.Fatal(err)
 	}
 	ref := receipt.References[0]
-	if n := scalarInt(t, f.store, `SELECT count(*) FROM type_registration_contributor WHERE registration=$1 AND principal='principal-other'`, ref); n != 1 {
+	if scalarInt(t, f.store, `SELECT count(*) FROM type_registration_contributor WHERE registration=$1 AND principal='principal-other'`, ref) != 1 {
 		t.Fatal("missing type contributor")
 	}
 	const reason = `{"reason":"no longer needed","revision":1}`
@@ -142,7 +142,7 @@ func TestE8cRechecksCurrentAgentAndClientOnEveryRead(t *testing.T) {
 	assertStatus(t, f.request(t, tokenOther, "GET", path, "", ""), 403)
 	e8fChange(t, f.testServer, f.mandate.RepresentativeTIN, agent, RepresentativeStateVerified, "practice restored")
 	assertStatus(t, f.request(t, tokenOther, "GET", path, "", ""), 200)
-	if n := scalarInt(t, f.store, `SELECT count(*) FROM history_record WHERE target=$1 AND actor='principal-other' AND action='read_profile' AND metadata->>'client'=$2 AND metadata->>'mandate'=$1`, f.mandate.Reference, f.client.TaxpayerRef); n != 1 {
+	if scalarInt(t, f.store, `SELECT count(*) FROM history_record WHERE target=$1 AND actor='principal-other' AND action='read_profile' AND metadata->>'client'=$2 AND metadata->>'mandate'=$1`, f.mandate.Reference, f.client.TaxpayerRef) != 1 {
 		t.Fatal("expected one attributed protected read")
 	}
 }
@@ -159,7 +159,7 @@ func TestE8cRefusedCommandsLeaveNoWorkAndSuspendedClientLosesAccess(t *testing.T
 	delete(profile, "bank_reference")
 	stale := mustJSON(t, map[string]any{"profile": profile, "prior_party_revision": 2})
 	assertStatus(t, f.request(t, tokenOther, "POST", f.path+"/profile-amendments", stale, ""), 409)
-	if n := scalarInt(t, f.store, `SELECT count(*) FROM party_application WHERE party_ref=$1 AND purpose='profile_amendment'`, f.client.Party); n != 0 {
+	if scalarInt(t, f.store, `SELECT count(*) FROM party_application WHERE party_ref=$1 AND purpose='profile_amendment'`, f.client.Party) != 0 {
 		t.Fatal("refused proposal left a draft")
 	}
 	suspendParent(t, f.testServer, f.client.Taxpayer.TIN, "client suspended")
