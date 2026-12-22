@@ -2,8 +2,8 @@
 ALTER TABLE review_candidate ADD COLUMN resolution_signature text NOT NULL DEFAULT '';
 -- Retain historical decisions without manufacturing signatures for them.
 ALTER TABLE review_candidate ADD CONSTRAINT signed_resolution CHECK (
-    (resolution = 'open' AND resolution_signature = '') OR
-    (resolution <> 'open' AND length(resolution_signature) = 128 AND btrim(resolution_reason) <> '')
+    (resolution = 'open' AND length(resolution_signature) = 0) OR
+    (resolution <> 'open' AND length(resolution_signature) = 128 AND length(btrim(resolution_reason)) > 0)
 ) NOT VALID;
 
 -- +goose StatementBegin
@@ -29,7 +29,7 @@ CREATE TABLE duplicate_application_link (
     taxpayer text NOT NULL REFERENCES taxpayer(reference),
     controller text NOT NULL,
     approved_by text NOT NULL CHECK (approved_by <> controller),
-    reason text NOT NULL CHECK (btrim(reason) <> ''),
+    reason text NOT NULL CHECK (length(btrim(reason)) > 0),
     approved_at timestamptz NOT NULL,
     PRIMARY KEY (application, revision),
     FOREIGN KEY (application, revision, candidate_reference)

@@ -67,20 +67,26 @@ func TestE13eSignedDistinctClearanceOpensSupervisorReview(t *testing.T) {
 	}
 }
 
+func confirmDuplicate(t *testing.T, s *testServer) (string, string) {
+	t.Helper()
+	ref, candidate := dispositionCase(t, s, true)
+	path := "/api/v1/registrations/" + ref + "/candidates/" + candidate + "/resolve"
+	rec := s.request(t, tokenCheckerA, http.MethodPost, path, mustJSON(t, map[string]any{"revision": 1, "resolution": "confirmed", "reason": "Same document verified"}), "")
+	assertStatus(t, rec, http.StatusOK)
+	if !s.svc.duplicate.VerifyDisposition(decodeApp(t, rec).Candidates[0]) {
+		t.Fatal("unsigned confirmation")
+	}
+	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(ref), approveBody(t, 1), ""), http.StatusForbidden)
+	return ref, candidate
+}
+
 func TestE13eConfirmedDuplicateRequiresIndependentDecision(t *testing.T) {
 	t.Parallel()
 	for _, link := range []bool{false, true} {
 		t.Run(map[bool]string{false: "reject", true: "link"}[link], func(t *testing.T) {
 			t.Parallel()
 			s := newTestServer(t)
-			ref, candidate := dispositionCase(t, s, true)
-			path := "/api/v1/registrations/" + ref + "/candidates/" + candidate + "/resolve"
-			rec := s.request(t, tokenCheckerA, http.MethodPost, path, mustJSON(t, map[string]any{"revision": 1, "resolution": "confirmed", "reason": "Same document verified"}), "")
-			assertStatus(t, rec, http.StatusOK)
-			if !s.svc.duplicate.VerifyDisposition(decodeApp(t, rec).Candidates[0]) {
-				t.Fatal("unsigned confirmation")
-			}
-			assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(ref), approveBody(t, 1), ""), http.StatusForbidden)
+			ref, candidate := confirmDuplicate(t, s)
 			const reason = "Verified prior registration"
 			req := map[string]any{"revision": 1, "reason": reason}
 			if link {
@@ -125,8 +131,8 @@ func TestE13eDuplicateEvidenceRequestRemainsSignedAfterResubmission(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stored := scalarString(t, s.store, `SELECT metadata->>'evidence_signature' FROM history_record
- WHERE target=$1 AND target_revision=1 AND action='application_returned'`, ref); stored != signature {
+	if scalarString(t, s.store, `SELECT metadata->>'evidence_signature' FROM history_record
+ WHERE target=$1 AND target_revision=1 AND action='application_returned'`, ref) != signature {
 		t.Fatal("missing signed evidence request")
 	}
 }
