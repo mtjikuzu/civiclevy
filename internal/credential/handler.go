@@ -37,10 +37,10 @@ func (s *Signer) StatusHandler(db store.DBTX, c clock.Clock) http.Handler {
 	})
 }
 
-// VerificationHandler returns only the two independent verification results.
-func (s *Signer) VerificationHandler(db store.DBTX) http.Handler {
+// VerificationHandler returns signature validity, currency and any lapse.
+func (s *Signer) VerificationHandler(db store.DBTX, c clock.Clock) http.Handler {
 	return publicRead(func(w http.ResponseWriter, r *http.Request) {
-		result, err := s.verifySerial(r.Context(), db, r.PathValue("serial"))
+		result, err := s.verifySerial(r.Context(), db, r.PathValue("serial"), c.Now())
 		if errors.Is(err, pgx.ErrNoRows) {
 			api.WriteProblem(w, r, api.Problem{Status: http.StatusNotFound})
 			return
