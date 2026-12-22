@@ -1,6 +1,7 @@
 package countrypack
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -127,6 +128,14 @@ func TestValidationRules(t *testing.T) {
 			mandates := obj(m, "mandates")
 			kind := arr(mandates, "kinds")[0].(map[string]any)
 			set(kind, "actions", append(arr(kind, "actions"), "decide"))
+		}},
+		{name: "public lookup without consultation permission", setting: "publicLookup.basis", mutate: func(m map[string]any) {
+			for _, item := range arr(m, "grants") {
+				g := item.(map[string]any)
+				if g["purpose"] == "TIN validity" {
+					set(g, "fields", slices.DeleteFunc(arr(g, "fields"), func(field any) bool { return field == "consultation_reference" }))
+				}
+			}
 		}},
 		{name: "public lookup unknown basis", setting: "publicLookup.basis", mutate: func(m map[string]any) {
 			set(obj(m, "publicLookup"), "basis", "Example 99")

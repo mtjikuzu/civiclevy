@@ -18,6 +18,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/credential"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/duplicate"
 	"github.com/mtjikuzu/civiclevy/internal/idempotency"
@@ -250,6 +251,10 @@ func newTestServerAt(t *testing.T, pack *countrypack.Pack, c clock.Clock, opts .
 	partySvc := party.NewService(st, pack, writer, c)
 	partySvc.SetEvidenceScanner(func(context.Context, []byte) (string, error) { return "clean", nil })
 	dupSvc := duplicate.NewService(st, pack, writer, c)
+	signer, err := credential.NewSigner(pack)
+	if err != nil {
+		t.Fatal(err)
+	}
 	tinSvc := taxpayer.NewService(st, pack, writer, c)
 	opts = append(opts, WithReviewers(testPrincipals()))
 	svc := NewService(st, pack, dupSvc, testAllocator{svc: tinSvc}, writer, c, opts...)
@@ -260,7 +265,7 @@ func newTestServerAt(t *testing.T, pack *countrypack.Pack, c clock.Clock, opts .
 		server.ReadinessFunc(func(context.Context) error { return nil }),
 		slog.New(slog.DiscardHandler),
 		testResolver(),
-		server.WithPublicRoute(taxpayer.ValidityPath, taxpayer.NewValidityHandler(tinSvc)),
+		server.WithPublicRoute(taxpayer.ValidityPath, taxpayer.NewValidityHandler(tinSvc, signer)),
 		server.WithRoute("/api/v1/audit/", timelineHandler),
 		server.WithRoute("/api/v1/parties/", party.NewHandler(partySvc)),
 		server.WithRoute("/api/v1/registrations/", regHandler),
