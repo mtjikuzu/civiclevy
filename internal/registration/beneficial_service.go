@@ -12,6 +12,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/party"
+	"github.com/mtjikuzu/civiclevy/internal/protected"
 )
 
 const (
@@ -30,14 +31,36 @@ func (s *Service) EffectiveOwnershipAsOf(ctx context.Context, actor auth.Princip
 	}
 	return readOwnership(ctx, s, actor, requestID, tin, beneficialReadReason, func(tx pgx.Tx, taxpayer TaxpayerSummary) (EffectiveOwnership, error) {
 		walker := newOwnershipWalker(s, tx, day)
+		walker.actor = actor
 		if err := walker.walkRoot(ctx, tin); err != nil {
 			return EffectiveOwnership{}, err
 		}
+		owners := walker.owners.sorted(s.pack.ControllingPersons.ThresholdPercent)
+		for i := range owners {
+			maskOwner(&owners[i])
+		}
 		return EffectiveOwnership{
 			Taxpayer: taxpayer.Reference, TIN: tin, AsOf: day,
-			Owners: walker.owners.sorted(s.pack.ControllingPersons.ThresholdPercent), Cycles: walker.cycles,
+			Owners: owners, Cycles: walker.cycles,
 		}, nil
 	})
+}
+
+func maskOwner(owner *EffectiveOwner) {
+	owner.FullName = protected.Name(owner.FullName)
+	owner.Identifier = protected.LastFour(owner.Identifier)
+	previous := owner.Key
+	owner.Key = owner.FullName
+	if owner.Identifier != "" {
+		owner.Key = owner.Identifier
+	}
+	for _, path := range owner.Paths {
+		for j := range path.Links {
+			if path.Links[j].To == previous {
+				path.Links[j].To = owner.Key
+			}
+		}
+	}
 }
 
 type graphNode struct {
@@ -47,6 +70,7 @@ type graphNode struct {
 }
 
 type ownershipWalker struct {
+	actor   auth.Principal
 	svc     *Service
 	tx      pgx.Tx
 	day     string
@@ -72,7 +96,7 @@ func (w *ownershipWalker) loadNode(ctx context.Context, tin string) (*graphNode,
 	if err != nil {
 		return nil, err
 	}
-	if !found {
+	if !found || !w.canTraverse(partyInfo) {
 		w.cache[tin] = nil
 		return nil, nil
 	}
@@ -82,6 +106,10 @@ func (w *ownershipWalker) loadNode(ctx context.Context, tin string) (*graphNode,
 	}
 	w.cache[tin] = node
 	return node, nil
+}
+
+func (w *ownershipWalker) canTraverse(p partyRecord) bool {
+	return w.actor.HasRole(auth.RoleFinancialIntelligence) || w.svc.assignmentMatches(w.actor, p.Office, p.segment)
 }
 
 func (w *ownershipWalker) buildNode(ctx context.Context, partyInfo partyRecord, taxpayer TaxpayerSummary) (*graphNode, error) {

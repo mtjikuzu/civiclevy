@@ -26,13 +26,14 @@ func (s *Service) SharedContacts(ctx context.Context, actor auth.Principal, requ
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		const target = "shared-contacts"
 		in := auditReadInput{office: string(actor.Office), requestID: requestID, purpose: audit.PurposeReadSearch, targetKind: target, target: target, reason: "shared_contacts_read"}
-		if actor.ID == "" || !actor.HasRole(auth.RoleChecker) || !s.validStaffOffice(actor) || (!email && !phone) {
+		if actor.ID == "" || !actor.HasRole(auth.RoleChecker) || !s.assignmentMatches(actor, in.office, "") || (!email && !phone) {
 			denied = domain.ErrForbidden
 			in.office = refusalOffice(actor)
 			in.reason = refusalReasonForbidden
 			return s.recordReadDenied(ctx, tx, actor, in)
 		}
-		items, err := listSharedContacts(ctx, tx, in.office, email, phone)
+		segments := s.visibleSegments(actor)
+		items, err := listSharedContacts(ctx, tx, in.office, email, phone, segments)
 		if err != nil {
 			return err
 		}

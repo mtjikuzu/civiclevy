@@ -141,7 +141,7 @@ func (s *Service) authorizeRelocation(actor auth.Principal, info partyRecord) er
 		return nil
 	}
 	if actor.HasRole(auth.RoleMaker) {
-		if s.officeMatches(actor, info.Office) {
+		if s.assignmentMatches(actor, info.Office, info.segment) {
 			return nil
 		}
 		return domain.ErrNotFound
@@ -156,7 +156,7 @@ func (s *Service) authorizeSegmentOfficer(actor auth.Principal, info partyRecord
 	if actor.ID == "" || !actor.HasAnyRole(auth.RoleMaker, auth.RoleChecker) || !s.validStaffOffice(actor) {
 		return domain.ErrForbidden
 	}
-	if !s.officeMatches(actor, info.Office) {
+	if !s.assignmentMatches(actor, info.Office, info.segment) {
 		return domain.ErrNotFound
 	}
 	return nil
@@ -561,7 +561,7 @@ func (s *Service) authorizeTransferRead(ctx context.Context, db store.DBTX, acto
 	if !actor.HasAnyRole(auth.RoleMaker, auth.RoleChecker, auth.RoleAuditor) {
 		return domain.ErrForbidden
 	}
-	if s.officeMatches(actor, info.Office) {
+	if s.assignmentMatches(actor, info.Office, info.segment) {
 		return nil
 	}
 	return s.authorizeTransferredTransferRead(ctx, db, actor, info)
@@ -569,7 +569,7 @@ func (s *Service) authorizeTransferRead(ctx context.Context, db store.DBTX, acto
 
 func (s *Service) authorizeTransferredTransferRead(ctx context.Context, db store.DBTX, actor auth.Principal,
 	info partyRecord) error {
-	if s.validStaffOffice(actor) {
+	if s.assignmentMatches(actor, string(actor.Office), info.segment) {
 		taxpayer, found, err := loadTaxpayerByParty(ctx, db, info.Reference)
 		if err != nil {
 			return err

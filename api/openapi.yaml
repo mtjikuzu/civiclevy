@@ -1874,6 +1874,52 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/reveal:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+    post:
+      operationId: post_api_v1_taxpayers_tin_reveal
+      tags: [Taxpayer]
+      summary: Reveal one protected profile value
+      description: Records a separate protected read for a nonblank purpose. Missing fields, missing purpose and unauthorized reads return 404. Idempotency keys are rejected with 409 to prevent replay.
+      x-access-policy:
+        roles: [maker, checker, auditor, supervisor]
+        ownership: staff_same_office_scoped
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: Staff with current district, office, segment and pack permission for the requested field must supply a purpose.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [field, purpose]
+              properties:
+                field: { type: string, enum: [identity, name, email, phone, bank_reference] }
+                purpose: { type: string, minLength: 1 }
+            example: { field: bank_reference, purpose: verify_refund }
+      responses:
+        '200':
+          description: One protected value for this read only
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [value]
+                properties:
+                  value: { type: string }
+              example: { value: BANKREF12345 }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/taxpayers/{tin}:
     parameters:
       - $ref: '#/components/parameters/TinPath'

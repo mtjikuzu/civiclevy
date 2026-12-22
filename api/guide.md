@@ -180,7 +180,15 @@ In the proposal's `verification` object, `ground: duplicate_record` requires
   operations carry an integer `revision`. The caller sends the current expected
   revision; a mismatch answers `409` with the problem envelope. A new draft or
   application revision increments the revision as documented on each operation.
-- **Retries**: POST and PUT operations on the party and registration surfaces
+- Staff reads use the current office, district and assigned segment. A principal
+  without explicit grants inherits the active office district and the pack's
+  regional segments. A transfer changes the assignment on acceptance.
+  Identity numbers, phones and bank references show at most four trailing
+  characters. Names show the first name and initials. Emails show one character
+  and the domain. To see one full field, POST a field and purpose to
+  `/api/v1/taxpayers/{tin}/reveal`. This audited read requires the field's
+  configured role, rejects idempotency keys and returns only the requested value.
+- **Retries**: Mutating POST and PUT operations on the party and registration surfaces
   accept an optional `Idempotency-Key` header. The key is scoped to the
   authenticated principal and to the request's method, path, query and body.
   Repeating the same key and content returns the stored response without
@@ -264,6 +272,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/registrations/{id}/pass/use` | `post_api_v1_registrations_id_pass_use` |
 | POST | `/api/v1/registrations/{id}/pass/revocation` | `post_api_v1_registrations_id_pass_revocation` |
 | POST | `/api/v1/registrations/{id}/pass/revocation/approve` | `post_api_v1_registrations_id_pass_revocation_approve` |
+| POST | `/api/v1/taxpayers/{tin}/reveal` | `post_api_v1_taxpayers_tin_reveal` |
 | GET | `/api/v1/taxpayers/{tin}` | `get_api_v1_taxpayers_tin` |
 | GET | `/api/v1/taxpayers/{tin}/tax-types` | `get_api_v1_taxpayers_tin_tax_types` |
 | POST | `/api/v1/taxpayers/{tin}/tax-types` | `post_api_v1_taxpayers_tin_tax_types` |

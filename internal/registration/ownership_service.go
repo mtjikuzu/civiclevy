@@ -298,7 +298,7 @@ func (s *Service) authorizeOwnershipApproval(ctx context.Context, tx pgx.Tx, act
 			partyInfo.Office, domain.ErrNotFound)
 	}
 	contributors := []domain.PrincipalID{domain.PrincipalID(row.SubmittedBy)}
-	if err := s.authorizeChecker(actor, Application{Office: partyInfo.Office}, contributors); err != nil {
+	if err := s.authorizeChecker(actor, Application{Office: partyInfo.Office, segment: partyInfo.segment}, contributors); err != nil {
 		return ownershipSubject{}, ownershipDeclarationRow{}, refuse(partyInfo.Reference,
 			partyInfo.Office, err)
 	}

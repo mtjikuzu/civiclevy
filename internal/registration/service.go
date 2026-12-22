@@ -320,7 +320,7 @@ func channelForActor(actor auth.Principal) string {
 		return audit.ChannelNone
 	case actor.HasRole(auth.RoleService):
 		return channelService
-	case actor.HasAnyRole(auth.RoleMaker, auth.RoleChecker, auth.RoleAuditor):
+	case actor.HasAnyRole(auth.RoleMaker, auth.RoleChecker, auth.RoleAuditor, auth.RoleSupervisor):
 		return channelStaff
 	case actor.HasRole(auth.RoleApplicant):
 		return audit.ChannelSelfService
@@ -493,6 +493,10 @@ func (s *Service) validStaffOffice(actor auth.Principal) bool {
 	return actor.Office != "" && actor.OfficeScoped(actor.Office) && s.hasOffice(string(actor.Office))
 }
 
+func (s *Service) assignmentMatches(actor auth.Principal, office, segment string) bool {
+	return s.officeMatches(actor, office) && s.pack.CoversAssignment(office, segment, actor.Districts, actor.Segments)
+}
+
 func (s *Service) officeMatches(actor auth.Principal, office string) bool {
 	return string(actor.Office) == office && s.validStaffOffice(actor)
 }
@@ -502,7 +506,7 @@ func (s *Service) authorizeRead(actor auth.Principal, app Application) error {
 		return nil
 	}
 	if actor.HasAnyRole(auth.RoleMaker, auth.RoleChecker, auth.RoleAuditor, auth.RoleSupervisor, auth.RoleLegalOfficer) {
-		if s.officeMatches(actor, app.Office) {
+		if s.assignmentMatches(actor, app.Office, app.segment) {
 			return nil
 		}
 		return domain.ErrNotFound
@@ -521,7 +525,7 @@ func (s *Service) authorizeWrite(actor auth.Principal, app Application) error {
 		return nil
 	}
 	if actor.HasRole(auth.RoleMaker) {
-		if s.officeMatches(actor, app.Office) {
+		if s.assignmentMatches(actor, app.Office, app.segment) {
 			return nil
 		}
 		return domain.ErrNotFound
@@ -542,7 +546,7 @@ func (s *Service) authorizeChecker(actor auth.Principal, app Application, contri
 	if err := auth.CheckSeparation(actor.ID, contributors); err != nil {
 		return err
 	}
-	if string(actor.Office) != app.Office {
+	if !s.assignmentMatches(actor, app.Office, app.segment) {
 		return domain.ErrNotFound
 	}
 	return nil
@@ -563,7 +567,7 @@ func (s *Service) authorizeCompulsoryReviewer(actor auth.Principal, app Applicat
 	if err := auth.CheckSeparation(actor.ID, contributors); err != nil {
 		return err
 	}
-	if string(actor.Office) != app.Office {
+	if !s.assignmentMatches(actor, app.Office, app.segment) {
 		return domain.ErrNotFound
 	}
 	return nil
@@ -695,30 +699,13 @@ func (s *Service) showCandidates(actor auth.Principal, app Application) bool {
 	if !actor.HasAnyRole(auth.RoleChecker, auth.RoleAuditor) {
 		return false
 	}
-	return s.officeMatches(actor, app.Office)
+	return s.assignmentMatches(actor, app.Office, app.segment)
 }
 
 func (s *Service) hydrate(ctx context.Context, actor auth.Principal, app *Application) error {
 	app.CaptureDueDate = party.CaptureDueDate(app.CaptureDueDate, app.CreatedAt, s.pack)
-	if app.Purpose == PurposeProfileAmendment {
-		route, found, err := loadTierRoute(ctx, s.store, app.Reference, app.Revision)
-		if err != nil {
-			return err
-		}
-		if found {
-			app.TierRouting = &route
-		}
-		shared, sharedFound, err := loadSharedBankRequest(ctx, s.store, app.Reference, app.Revision)
-		if err != nil {
-			return err
-		}
-		if sharedFound && shared.Shared {
-			app.SharedBank = &SharedBankStatus{
-				Shared:                   true,
-				Cleared:                  shared.Cleared,
-				RequiresBankConfirmation: !shared.Cleared,
-			}
-		}
+	if err := s.hydrateAmendment(ctx, app); err != nil {
+		return err
 	}
 	contributors, err := loadContributors(ctx, s.store, app.Reference)
 	if err != nil {
@@ -742,7 +729,11 @@ func (s *Service) hydrate(ctx context.Context, actor auth.Principal, app *Applic
 	if err := s.hydrateLegalState(ctx, actor, app); err != nil {
 		return err
 	}
-	return s.hydrateBindings(ctx, actor, app)
+	if err := s.hydrateBindings(ctx, actor, app); err != nil {
+		return err
+	}
+	app.maskStaffRead(actor)
+	return nil
 }
 
 func (s *Service) hydrateLegalState(ctx context.Context, actor auth.Principal, app *Application) error {
@@ -1556,7 +1547,9 @@ func (s *Service) applicationQueue(ctx context.Context, actor auth.Principal, re
 		if err := s.recordRead(ctx, tx, actor, auditReadInput{office: string(actor.Office), requestID: requestID, purpose: audit.PurposeReadSearch, targetKind: target, target: target, reason: "review_queue_read"}); err != nil {
 			return err
 		}
-		out = apps
+		out = slices.DeleteFunc(apps, func(app Application) bool {
+			return !s.assignmentMatches(actor, app.Office, app.segment)
+		})
 		return nil
 	})
 	if err != nil {
@@ -3128,7 +3121,7 @@ func (s *Service) authorizeTypeRequest(actor auth.Principal, partyInfo partyReco
 		if !s.validStaffOffice(actor) {
 			return domain.ErrForbidden
 		}
-		if string(actor.Office) != partyInfo.Office {
+		if !s.assignmentMatches(actor, partyInfo.Office, partyInfo.segment) {
 			return domain.ErrNotFound
 		}
 		return nil
@@ -3545,7 +3538,7 @@ func (s *Service) authorizeTaxChoiceRead(actor auth.Principal, partyInfo partyRe
 	if !actor.HasAnyRole(auth.RoleMaker, auth.RoleChecker, auth.RoleAuditor) || !s.validStaffOffice(actor) {
 		return domain.ErrForbidden
 	}
-	if string(actor.Office) != partyInfo.Office {
+	if !s.assignmentMatches(actor, partyInfo.Office, partyInfo.segment) {
 		return domain.ErrNotFound
 	}
 	return nil
@@ -3590,8 +3583,8 @@ func (s *Service) lookupByTINTx(ctx context.Context, tx pgx.Tx, actor auth.Princ
 	if !found {
 		return ProfileView{}, domain.ErrNotFound, s.recordReadDenied(ctx, tx, actor, auditReadInput{office: string(actor.Office), requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetLookup, reason: refusalReasonNotFound})
 	}
-	if string(actor.Office) != partyInfo.Office {
-		allowed, accessErr := s.receivingDossierAccess(ctx, tx, actor, taxpayer.Reference)
+	if !s.assignmentMatches(actor, partyInfo.Office, partyInfo.segment) {
+		allowed, accessErr := s.receivingDossierAccess(ctx, tx, actor, taxpayer.Reference, partyInfo.segment)
 		if accessErr != nil {
 			return ProfileView{}, nil, accessErr
 		}
@@ -3613,6 +3606,8 @@ func (s *Service) lookupByTINTx(ctx context.Context, tx pgx.Tx, actor auth.Princ
 	if err != nil {
 		return ProfileView{}, nil, err
 	}
+	view.Profile.MaskForStaff()
+	view.DisplayName = protected.Name(view.DisplayName)
 	view.LegalReferrals, err = s.dossierReferrals(ctx, tx, partyInfo.Reference)
 	return view, nil, err
 }
@@ -3721,4 +3716,28 @@ func (s *Service) profileViewFromTx(ctx context.Context, tx pgx.Tx, partyInfo pa
 		view.Segmentation = segmentation
 	}
 	return view, nil
+}
+
+func (s *Service) hydrateAmendment(ctx context.Context, app *Application) error {
+	if app.Purpose == PurposeProfileAmendment {
+		route, found, err := loadTierRoute(ctx, s.store, app.Reference, app.Revision)
+		if err != nil {
+			return err
+		}
+		if found {
+			app.TierRouting = &route
+		}
+		shared, sharedFound, err := loadSharedBankRequest(ctx, s.store, app.Reference, app.Revision)
+		if err != nil {
+			return err
+		}
+		if sharedFound && shared.Shared {
+			app.SharedBank = &SharedBankStatus{
+				Shared:                   true,
+				Cleared:                  shared.Cleared,
+				RequiresBankConfirmation: !shared.Cleared,
+			}
+		}
+	}
+	return nil
 }

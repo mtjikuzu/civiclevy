@@ -161,7 +161,7 @@ func (s *Service) authorizeChangeReview(actor auth.Principal, app Application) e
 	if app.Purpose != PurposeProfileAmendment {
 		return domain.ErrNotFound
 	}
-	if !s.officeMatches(actor, app.Office) {
+	if !s.assignmentMatches(actor, app.Office, app.segment) {
 		return domain.ErrNotFound
 	}
 	if !actor.HasFieldScope() {
@@ -281,12 +281,20 @@ func (s *Service) scopedFieldChanges(actor auth.Principal, rows []storedFieldCha
 		if err != nil {
 			return nil, fmt.Errorf("open after value for %s: %w", row.FieldPath, err)
 		}
+		prior, err := protected.MaskChange(row.FieldPath, before)
+		if err != nil {
+			return nil, err
+		}
+		next, err := protected.MaskChange(row.FieldPath, after)
+		if err != nil {
+			return nil, err
+		}
 		evidence := make([]string, len(row.EvidenceReferences))
 		copy(evidence, row.EvidenceReferences)
 		changes = append(changes, FieldChange{
 			FieldPath:          row.FieldPath,
-			Before:             protected.NewValue(before),
-			After:              protected.NewValue(after),
+			Before:             prior,
+			After:              next,
 			EvidenceReferences: evidence,
 		})
 	}

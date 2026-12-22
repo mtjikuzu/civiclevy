@@ -294,7 +294,7 @@ func (s *Service) authorizeGateRecording(ctx context.Context, tx pgx.Tx, actor a
 	if err != nil {
 		return SuspensionCase{}, err
 	}
-	if err := authorizeSuspensionEvaluator(actor, data.partyInfo); err != nil {
+	if err := s.authorizeSuspensionEvaluator(actor, data.partyInfo); err != nil {
 		return SuspensionCase{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
 	}
 	if revision != nil && *revision != c.Revision {
@@ -376,7 +376,7 @@ func (s *Service) RecordSuspensionGate(ctx context.Context, actor auth.Principal
 	return out, nil
 }
 
-func authorizeSuspensionCaseRead(actor auth.Principal, partyInfo partyRecord) error {
+func (s *Service) authorizeSuspensionCaseRead(actor auth.Principal, partyInfo partyRecord) error {
 	if actor.ID == "" {
 		return domain.ErrForbidden
 	}
@@ -395,7 +395,7 @@ func authorizeSuspensionCaseRead(actor auth.Principal, partyInfo partyRecord) er
 	if actor.Office == "" || !actor.OfficeScoped(actor.Office) {
 		return domain.ErrForbidden
 	}
-	if string(actor.Office) != partyInfo.Office {
+	if !s.assignmentMatches(actor, partyInfo.Office, partyInfo.segment) {
 		return domain.ErrNotFound
 	}
 	return nil
@@ -418,7 +418,7 @@ func (s *Service) GetSuspensionCaseCheck(ctx context.Context, actor auth.Princip
 	if err != nil {
 		return SuspensionCaseCheck{}, unwrapRefusal(err)
 	}
-	if err := authorizeSuspensionCaseRead(actor, data.partyInfo); err != nil {
+	if err := s.authorizeSuspensionCaseRead(actor, data.partyInfo); err != nil {
 		return SuspensionCaseCheck{}, err
 	}
 	checks, err := loadSuspensionChecks(ctx, s.store, reference)

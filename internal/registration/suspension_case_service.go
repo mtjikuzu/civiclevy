@@ -154,7 +154,7 @@ func (s *Service) EvaluateSuspensionCaseChecks(ctx context.Context, actor auth.P
 		if err != nil {
 			return err
 		}
-		if err := authorizeSuspensionEvaluator(actor, data.partyInfo); err != nil {
+		if err := s.authorizeSuspensionEvaluator(actor, data.partyInfo); err != nil {
 			return refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
 		}
 		evaluated, err := s.applySuspensionCaseEvaluationTx(ctx, tx, actor, requestID, c, data, now)
@@ -933,7 +933,7 @@ func loadSuspensionContext(ctx context.Context, db store.DBTX, c SuspensionCase,
 	return typeActionContext{partyInfo: partyInfo, taxpayer: taxpayer, reg: reg}, nil
 }
 
-func authorizeSuspensionEvaluator(actor auth.Principal, partyInfo partyRecord) error {
+func (s *Service) authorizeSuspensionEvaluator(actor auth.Principal, partyInfo partyRecord) error {
 	if actor.ID == "" {
 		return domain.ErrForbidden
 	}
@@ -949,7 +949,7 @@ func authorizeSuspensionEvaluator(actor auth.Principal, partyInfo partyRecord) e
 	if actor.Office == "" || !actor.OfficeScoped(actor.Office) {
 		return domain.ErrForbidden
 	}
-	if string(actor.Office) != partyInfo.Office {
+	if !s.assignmentMatches(actor, partyInfo.Office, partyInfo.segment) {
 		return domain.ErrNotFound
 	}
 	return nil
@@ -963,14 +963,14 @@ func (s *Service) authorizeSuspensionChecker(ctx context.Context, db store.DBTX,
 	if !s.validStaffOffice(actor) {
 		return domain.ErrForbidden
 	}
-	if string(actor.Office) != data.partyInfo.Office {
+	if !s.assignmentMatches(actor, data.partyInfo.Office, data.partyInfo.segment) {
 		return domain.ErrNotFound
 	}
 	contributors, err := loadTypeRegistrationContributors(ctx, db, data.reg.Reference)
 	if err != nil {
 		return err
 	}
-	return s.authorizeChecker(actor, Application{Office: data.partyInfo.Office}, contributors)
+	return s.authorizeChecker(actor, Application{Office: data.partyInfo.Office, segment: data.partyInfo.segment}, contributors)
 }
 
 func parseSuspensionReason(value *string, required bool) (string, error) {

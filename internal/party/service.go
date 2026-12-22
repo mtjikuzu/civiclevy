@@ -34,6 +34,7 @@ const draftReferencePrefix = "draft-"
 
 // Draft is a stored party application draft with its current snapshot.
 type Draft struct {
+	segment            string                    `json:"-"`
 	FieldPermissions   *FieldPermissions         `json:"field_permissions,omitempty"`
 	CompanyCheck       *CompanyCheck             `json:"company_check,omitempty"`
 	CaptureDueDate     string                    `json:"capture_due_date"`
@@ -159,6 +160,10 @@ func (s *Service) createAuthority(actor auth.Principal) (source, owner string, e
 		return sourceAssisted, "", nil
 	}
 	return "", "", domain.ErrForbidden
+}
+
+func (s *Service) assignmentMatches(actor auth.Principal, office, segment string) bool {
+	return s.officeMatches(actor, office) && s.pack.CoversAssignment(office, segment, actor.Districts, actor.Segments)
 }
 
 func (s *Service) officeMatches(actor auth.Principal, office string) bool {
@@ -395,6 +400,7 @@ func (s *Service) createDraft(ctx context.Context, actor auth.Principal, request
 		return Draft{}, outcomeErr
 	}
 	s.describeDraft(&draft, now.Format(time.DateOnly))
+	draft.maskStaffRead(string(actor.ID))
 	return draft, nil
 }
 
@@ -636,6 +642,7 @@ func (s *Service) Get(ctx context.Context, actor auth.Principal, requestID, refe
 	}
 	out.Guidance = OwnerGuidance(out.State, out.Owner, string(actor.ID))
 	s.describeDraft(&out, s.clock.Now().UTC().Format(time.DateOnly))
+	out.maskStaffRead(string(actor.ID))
 	return out, nil
 }
 
@@ -689,7 +696,7 @@ func (s *Service) authorizeRead(actor auth.Principal, d Draft) error {
 		return nil
 	}
 	if actor.HasAnyRole(auth.RoleMaker, auth.RoleChecker, auth.RoleAuditor) {
-		if s.officeMatches(actor, d.Office) {
+		if s.assignmentMatches(actor, d.Office, d.segment) {
 			return nil
 		}
 		return domain.ErrNotFound
@@ -708,7 +715,7 @@ func (s *Service) authorizeWrite(actor auth.Principal, d Draft) error {
 		return nil
 	}
 	if actor.HasRole(auth.RoleMaker) {
-		if s.officeMatches(actor, d.Office) {
+		if s.assignmentMatches(actor, d.Office, d.segment) {
 			return nil
 		}
 		return domain.ErrNotFound
@@ -871,6 +878,7 @@ func (s *Service) Revise(ctx context.Context, actor auth.Principal, requestID, r
 		return Draft{}, outcomeErr
 	}
 	s.describeDraft(&updated, today)
+	updated.maskStaffRead(string(actor.ID))
 	return updated, nil
 }
 

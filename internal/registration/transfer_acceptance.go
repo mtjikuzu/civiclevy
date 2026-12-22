@@ -75,7 +75,7 @@ func (s *Service) authorizeTransferAcceptor(actor auth.Principal, c TransferCase
 	if actor.ID == "" || !actor.HasRole(auth.RoleSupervisor) || !s.validStaffOffice(actor) {
 		return domain.ErrForbidden
 	}
-	if string(actor.Office) != c.ToOffice {
+	if !s.assignmentMatches(actor, c.ToOffice, c.ToSegment) {
 		return domain.ErrNotFound
 	}
 	if string(actor.ID) == c.ApprovedBy {

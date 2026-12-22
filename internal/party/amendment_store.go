@@ -16,6 +16,7 @@ import (
 )
 
 type amendmentTarget struct {
+	segment   string
 	Reference string
 	Kind      string
 	Owner     string
@@ -26,8 +27,8 @@ type amendmentTarget struct {
 func loadAmendmentTargetByReference(ctx context.Context, db store.DBTX, reference string) (amendmentTarget, bool, error) {
 	var target amendmentTarget
 	err := db.QueryRow(ctx,
-		`SELECT reference, kind, owner, office, revision FROM party WHERE reference = $1`, reference,
-	).Scan(&target.Reference, &target.Kind, &target.Owner, &target.Office, &target.Revision)
+		`SELECT reference, kind, owner, office, revision, `+store.AssignmentSegmentSQL+` FROM party p WHERE reference = $1 FOR SHARE`, reference,
+	).Scan(&target.Reference, &target.Kind, &target.Owner, &target.Office, &target.Revision, &target.segment)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return amendmentTarget{}, false, nil
 	}
@@ -155,7 +156,7 @@ func (s *Service) resolveAmendmentTarget(ctx context.Context, db store.DBTX, act
 		}
 		return target, nil
 	}
-	if !s.officeMatches(actor, target.Office) {
+	if !s.assignmentMatches(actor, target.Office, target.segment) {
 		return amendmentTarget{}, domain.ErrNotFound
 	}
 	return target, nil

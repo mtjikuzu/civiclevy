@@ -11,6 +11,7 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/protected"
 )
 
 type accreditationCommand struct {
@@ -41,7 +42,7 @@ func (s *Service) changeAccreditation(ctx context.Context, c accreditationComman
 
 func (s *Service) prepareAccreditationChange(ctx context.Context, tx pgx.Tx, c accreditationCommand, a accreditationSnapshot) (accreditationChange, error) {
 	if c.request == "" {
-		if err := s.authorizeTypeStatusMaker(c.actor, partyRecord{Office: a.office}); err != nil {
+		if err := s.authorizeTypeStatusMaker(c.actor, partyRecord{Office: a.office, segment: a.segment}); err != nil {
 			return accreditationChange{}, err
 		}
 		c.proposal.Reason = strings.TrimSpace(c.proposal.Reason)
@@ -51,7 +52,7 @@ func (s *Service) prepareAccreditationChange(ctx context.Context, tx pgx.Tx, c a
 	if err != nil {
 		return change, err
 	}
-	if err := s.authorizeChecker(c.actor, Application{Office: a.office}, []domain.PrincipalID{change.maker}); err != nil {
+	if err := s.authorizeChecker(c.actor, Application{Office: a.office, segment: a.segment}, []domain.PrincipalID{change.maker}); err != nil {
 		return change, err
 	}
 	issues := issueList{}
@@ -156,7 +157,7 @@ func (s *Service) accreditationOn(ctx context.Context, actor auth.Principal, req
 				return err
 			}
 			outcome = err
-		case a.office != string(actor.Office):
+		case !s.assignmentMatches(actor, a.office, a.segment):
 			outcome = domain.ErrNotFound
 		case !validDay(day):
 			outcome = validationError(issueList{{Pointer: "/date", Reason: reasonInvalidFormat, Detail: "expected YYYY-MM-DD"}})
@@ -182,7 +183,7 @@ func (s *Service) accreditationOn(ctx context.Context, actor auth.Principal, req
 }
 
 func (s *Service) canReadAccreditations(actor auth.Principal) bool {
-	return actor.ID != "" && actor.HasAnyRole(auth.RoleMaker, auth.RoleChecker, auth.RoleAuditor) && s.validStaffOffice(actor)
+	return actor.ID != "" && actor.HasAnyRole(auth.RoleMaker, auth.RoleChecker, auth.RoleAuditor) && s.assignmentMatches(actor, string(actor.Office), "")
 }
 
 func (s *Service) expiryWindow(actor auth.Principal, values []string) (int, error) {
@@ -209,9 +210,12 @@ func (s *Service) expiringAccreditations(ctx context.Context, actor auth.Princip
 			return s.recordReadDenied(ctx, tx, actor, in)
 		}
 		today := s.clock.Now().UTC().Format(time.DateOnly)
-		rows, err := listExpiringAccreditations(ctx, tx, in.office, today, days)
+		rows, err := listExpiringAccreditations(ctx, tx, in.office, today, days, s.visibleSegments(actor))
 		if err != nil {
 			return err
+		}
+		for i := range rows {
+			rows[i].PartyName = protected.Name(rows[i].PartyName)
 		}
 		out = rows
 		in.reason = "expiry_window_days=" + strconv.Itoa(days)

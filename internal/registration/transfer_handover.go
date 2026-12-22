@@ -20,8 +20,8 @@ import (
 // dossier because the receiving office holds a transferred-state grant. It
 // returns false for any non-staff or out-of-scope principal.
 func (s *Service) receivingDossierAccess(ctx context.Context, db store.DBTX, actor auth.Principal,
-	taxpayerRef string) (bool, error) {
-	if !s.validStaffOffice(actor) || !actor.HasAnyRole(auth.RoleMaker, auth.RoleChecker, auth.RoleAuditor) {
+	taxpayerRef, segment string) (bool, error) {
+	if !s.assignmentMatches(actor, string(actor.Office), segment) || !actor.HasAnyRole(auth.RoleMaker, auth.RoleChecker, auth.RoleAuditor) {
 		return false, nil
 	}
 	return hasTransferredDossierAccess(ctx, db, taxpayerRef, string(actor.Office))
@@ -34,7 +34,7 @@ func (s *Service) receivingDossierAccess(ctx context.Context, db store.DBTX, act
 func (s *Service) authorizeDossierRead(ctx context.Context, db store.DBTX, actor auth.Principal,
 	partyInfo partyRecord) error {
 	err := s.authorizeTaxChoiceRead(actor, partyInfo)
-	if !errors.Is(err, domain.ErrNotFound) {
+	if !errors.Is(err, domain.ErrNotFound) || !s.assignmentMatches(actor, string(actor.Office), partyInfo.segment) {
 		return err
 	}
 	allowed, accessErr := s.transferredOfficeAccess(ctx, db, actor, partyInfo.Reference)
@@ -319,7 +319,7 @@ func (s *Service) authorizeTransferApprover(actor auth.Principal, c TransferCase
 	if actor.ID == "" || !actor.HasRole(auth.RoleSupervisor) || !s.validStaffOffice(actor) {
 		return domain.ErrForbidden
 	}
-	if string(actor.Office) != c.FromOffice {
+	if !s.assignmentMatches(actor, c.FromOffice, c.FromSegment) {
 		return domain.ErrNotFound
 	}
 	if string(actor.ID) == c.RequestedBy {

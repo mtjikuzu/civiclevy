@@ -37,11 +37,13 @@ type Office string
 // active office, the offices within its scope and the profile field paths
 // (JSON Pointer prefixes) its reviewer scope covers.
 type Principal struct {
-	ID      domain.PrincipalID
-	Roles   []Role
-	Office  Office
-	Offices []Office
-	Fields  []string
+	ID        domain.PrincipalID
+	Roles     []Role
+	Office    Office
+	Offices   []Office
+	Fields    []string
+	Districts []string
+	Segments  []string
 }
 
 // HasRole reports whether p carries role.

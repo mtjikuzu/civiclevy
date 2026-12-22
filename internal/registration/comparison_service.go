@@ -10,7 +10,7 @@ import (
 
 func (s *Service) hydrateComparisons(ctx context.Context, actor auth.Principal, app *Application) error {
 	id := string(actor.ID)
-	if id == "" || id == app.Owner || id == app.Maker || slices.Contains(app.Contributors, id) || !s.officeMatches(actor, app.Office) {
+	if id == "" || id == app.Owner || id == app.Maker || slices.Contains(app.Contributors, id) || !s.assignmentMatches(actor, app.Office, app.segment) {
 		return nil
 	}
 	reviewer := s.showCandidates(actor, *app)
@@ -29,7 +29,7 @@ func (s *Service) hydrateComparisons(ctx context.Context, actor auth.Principal, 
 		candidates = s.supervisorCandidates(candidates)
 	}
 	app.Candidates = candidates
-	if len(candidates) == 0 || !actor.HasAnyRole(auth.RoleChecker, auth.RoleSupervisor) {
+	if len(candidates) == 0 {
 		return nil
 	}
 	return s.addCandidateComparisons(ctx, actor, app)
@@ -45,8 +45,15 @@ func (s *Service) addCandidateComparisons(ctx context.Context, actor auth.Princi
 	if err != nil {
 		return err
 	}
-	for i, c := range candidates {
-		addComparison(&candidates[i], subject, records[c.CandidateReference], actor.HasRole(auth.RoleChecker))
+	app.Candidates = slices.DeleteFunc(candidates, func(c duplicate.Candidate) bool {
+		record, ok := records[c.CandidateReference]
+		return !ok || !s.assignmentMatches(actor, record.office, record.segment)
+	})
+	if !actor.HasAnyRole(auth.RoleChecker, auth.RoleSupervisor) {
+		return nil
+	}
+	for i, c := range app.Candidates {
+		addComparison(&app.Candidates[i], subject, records[c.CandidateReference], actor.HasRole(auth.RoleChecker))
 	}
 	return nil
 }

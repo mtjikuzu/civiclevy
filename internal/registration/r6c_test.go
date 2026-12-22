@@ -148,7 +148,7 @@ func r6cAssertProfileAndTaxpayerViews(t *testing.T, s *testServer, approved Appl
 	assertStatus(t, lookup, http.StatusOK)
 	looked := decodeView(t, lookup)
 	if looked.Taxpayer.TIN != tin || looked.Party != approved.Party || looked.Profile.FamilyName == nil ||
-		*looked.Profile.FamilyName != "Lovelace" {
+		*looked.Profile.FamilyName != "L." {
 		t.Fatalf("TIN lookup view = %+v", looked)
 	}
 	if got := scalarInt(t, s.store,

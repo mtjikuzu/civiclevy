@@ -137,7 +137,7 @@ func (s *Service) authorizeFrequencyProposer(actor auth.Principal, p partyRecord
 	if actor.HasRole(auth.RoleApplicant) && p.Owner == c.proposer {
 		return nil
 	}
-	if actor.HasRole(auth.RoleMaker) && s.officeMatches(actor, p.Office) {
+	if actor.HasRole(auth.RoleMaker) && s.assignmentMatches(actor, p.Office, p.segment) {
 		return nil
 	}
 	if actor.HasAnyRole(auth.RoleApplicant, auth.RoleMaker) {
@@ -165,7 +165,7 @@ func (s *Service) authorizeFrequency(actor auth.Principal, action string, p part
 	default:
 		return validationError(issueList{{Pointer: "/action", Reason: reasonInvalidFormat, Detail: "unknown frequency action"}})
 	}
-	if !s.officeMatches(actor, p.Office) {
+	if !s.assignmentMatches(actor, p.Office, p.segment) {
 		return domain.ErrNotFound
 	}
 	return nil

@@ -95,7 +95,7 @@ func (s *Service) prepareSuccession(ctx context.Context, tx pgx.Tx, c succession
 	if err != nil {
 		return succession{}, err
 	}
-	if err := s.authorizeChecker(c.actor, Application{Office: old.partyInfo.Office}, []domain.PrincipalID{r.maker}); err != nil {
+	if err := s.authorizeChecker(c.actor, Application{Office: old.partyInfo.Office, segment: old.partyInfo.segment}, []domain.PrincipalID{r.maker}); err != nil {
 		return succession{}, err
 	}
 	issues := issueList{}

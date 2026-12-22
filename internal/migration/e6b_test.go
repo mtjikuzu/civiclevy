@@ -230,7 +230,7 @@ func TestE6bResumeQuarantinedCorrectionByReference(t *testing.T) {
 		t.Fatalf("resumed draft = %q rev %d, want %q rev 1", readDraft.Reference, readDraft.Revision, q.DraftReference)
 	}
 	if readDraft.Profile.GivenNames == nil || *readDraft.Profile.GivenNames != "Grace" ||
-		readDraft.Profile.FamilyName == nil || *readDraft.Profile.FamilyName != "Hopper" ||
+		readDraft.Profile.FamilyName == nil || *readDraft.Profile.FamilyName != "H." ||
 		readDraft.Profile.Identity == nil || readDraft.Profile.Identity.DocumentNumber != nil ||
 		readDraft.Profile.Identity.DocumentKind == nil || *readDraft.Profile.Identity.DocumentKind != "card" {
 		t.Fatalf("resumed partial profile = %+v", readDraft.Profile)
@@ -256,7 +256,7 @@ func TestE6bResumeQuarantinedCorrectionByReference(t *testing.T) {
 	revised := e6bDecodeDraft(t, reviseRec)
 	if revised.Reference != q.DraftReference || revised.Revision != 2 ||
 		revised.Profile.Identity == nil || revised.Profile.Identity.DocumentNumber == nil ||
-		*revised.Profile.Identity.DocumentNumber != e6bNumber(22) {
+		*revised.Profile.Identity.DocumentNumber != "*****0022" {
 		t.Fatalf("revised draft = %+v", revised)
 	}
 	againRec := e6bDraftRequest(t, env, tokenCheckerA, http.MethodGet,
@@ -265,7 +265,7 @@ func TestE6bResumeQuarantinedCorrectionByReference(t *testing.T) {
 	again := e6bDecodeDraft(t, againRec)
 	if again.Reference != q.DraftReference || again.Revision != 2 ||
 		again.Profile.Identity == nil || again.Profile.Identity.DocumentNumber == nil ||
-		*again.Profile.Identity.DocumentNumber != e6bNumber(22) {
+		*again.Profile.Identity.DocumentNumber != "*****0022" {
 		t.Fatalf("second resume draft = %+v", again)
 	}
 

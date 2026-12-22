@@ -270,6 +270,7 @@ type CompulsoryRegistration = party.CompulsoryRegistration
 
 // Application is the stored registration application as exposed over HTTP.
 type Application struct {
+	segment              string                    `json:"-"`
 	YearEndPeriod        *domain.YearEndPeriod     `json:"transitional_period,omitempty"`
 	Warnings             []string                  `json:"warnings,omitempty"`
 	Claimant             string                    `json:"claimant,omitempty"`

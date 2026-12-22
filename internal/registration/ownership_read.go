@@ -7,6 +7,7 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/protected"
 )
 
 // ExportOwnership returns the latest approved direct BODS 0.4 statements.
@@ -23,6 +24,9 @@ func (s *Service) ExportOwnership(ctx context.Context, actor auth.Principal, req
 		if err != nil {
 			return BODSExport{}, err
 		}
+		for i := range parties {
+			parties[i].FullName = protected.Name(parties[i].FullName)
+		}
 		return buildBODSExport(taxpayer, version, parties), nil
 	})
 }
@@ -37,7 +41,7 @@ func readOwnership[T any](ctx context.Context, s *Service, actor auth.Principal,
 		if err != nil {
 			return err
 		}
-		allowed, err := s.canReadOwnership(ctx, tx, actor, info.Office, taxpayer, found)
+		allowed, err := s.canReadOwnership(ctx, tx, actor, info, taxpayer, found)
 		if err != nil {
 			return err
 		}
@@ -66,12 +70,12 @@ func readOwnership[T any](ctx context.Context, s *Service, actor auth.Principal,
 	return result, nil
 }
 
-func (s *Service) canReadOwnership(ctx context.Context, tx pgx.Tx, actor auth.Principal, office string, taxpayer TaxpayerSummary, found bool) (bool, error) {
+func (s *Service) canReadOwnership(ctx context.Context, tx pgx.Tx, actor auth.Principal, info partyRecord, taxpayer TaxpayerSummary, found bool) (bool, error) {
 	if !found {
 		return false, nil
 	}
 	if actor.HasRole(auth.RoleFinancialIntelligence) {
 		return hasOwnershipAuthority(ctx, tx, string(actor.ID), taxpayer.Reference, s.clock.Now())
 	}
-	return actor.HasAnyRole(auth.RoleChecker, auth.RoleAuditor) && s.officeMatches(actor, office), nil
+	return actor.HasAnyRole(auth.RoleChecker, auth.RoleAuditor) && s.assignmentMatches(actor, info.Office, info.segment), nil
 }

@@ -104,7 +104,7 @@ func (s *Service) extractTx(ctx context.Context, tx pgx.Tx, actor auth.Principal
 	if !found {
 		return CRSExtract{}, refuse(partyInfo.Reference, refusalOffice(actor), domain.ErrNotFound), nil
 	}
-	if !s.officeMatches(actor, partyInfo.Office) {
+	if !s.assignmentMatches(actor, partyInfo.Office, partyInfo.segment) {
 		return s.refusedExtract(ctx, tx, actor, partyInfo.Office, requestID, domain.ErrForbidden)
 	}
 	answer, err := s.extractAnswer(ctx, tx, partyInfo, grant)

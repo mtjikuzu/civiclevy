@@ -125,7 +125,7 @@ func (s *Service) prepareReferral(ctx context.Context, tx pgx.Tx, actor auth.Pri
 	if !found {
 		return "", LegalReferral{}, refuse(refusalTargetApplication, "", domain.ErrNotFound)
 	}
-	if !s.officeMatches(actor, app.Office) {
+	if !s.assignmentMatches(actor, app.Office, app.segment) {
 		return "", LegalReferral{}, refuse(refusalTargetApplication, app.Office, domain.ErrNotFound)
 	}
 	revision, question, parseErr := parseLegalReferralRequest(app, req)

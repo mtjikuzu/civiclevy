@@ -204,7 +204,7 @@ func (s *Service) typeCheckerError(ctx context.Context, tx pgx.Tx, actor auth.Pr
 	if err != nil {
 		return err
 	}
-	return s.authorizeChecker(actor, Application{Office: partyInfo.Office}, contributors)
+	return s.authorizeChecker(actor, Application{Office: partyInfo.Office, segment: partyInfo.segment}, contributors)
 }
 
 func (s *Service) authorizeTypeOperator(ctx context.Context, tx pgx.Tx, actor auth.Principal, partyInfo partyRecord, regRef string) error {
@@ -1043,7 +1043,7 @@ func (s *Service) authorizeTypeStatusMaker(actor auth.Principal, partyInfo party
 	if !s.validStaffOffice(actor) {
 		return domain.ErrForbidden
 	}
-	if string(actor.Office) != partyInfo.Office {
+	if !s.assignmentMatches(actor, partyInfo.Office, partyInfo.segment) {
 		return domain.ErrNotFound
 	}
 	return nil

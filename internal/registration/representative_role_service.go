@@ -208,7 +208,7 @@ func (s *Service) decideRoleChangeCore(ctx context.Context, tx pgx.Tx, in roleDe
 	if !found || change.Taxpayer != scope.taxpayer.Reference || change.Agent != strings.TrimSpace(in.agent) {
 		return RepresentativeRoleChange{}, refuse(partyInfo.Reference, partyInfo.Office, domain.ErrNotFound)
 	}
-	if err := s.authorizeChecker(actor, Application{Office: partyInfo.Office},
+	if err := s.authorizeChecker(actor, Application{Office: partyInfo.Office, segment: partyInfo.segment},
 		[]domain.PrincipalID{domain.PrincipalID(change.ProposedBy)}); err != nil {
 		return RepresentativeRoleChange{}, refuse(partyInfo.Reference, partyInfo.Office, err)
 	}

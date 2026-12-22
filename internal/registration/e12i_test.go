@@ -72,7 +72,7 @@ func TestE12iThreeSharedPhonesScopedToOffice(t *testing.T) {
 		Kind, Value string
 		Parties     []string
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &rows); err != nil || len(rows) != 1 || rows[0].Kind != "phone" || rows[0].Value != "+12345678" || !slices.Equal(rows[0].Parties, want) {
+	if err := json.Unmarshal(rec.Body.Bytes(), &rows); err != nil || len(rows) != 1 || rows[0].Kind != "phone" || rows[0].Value != "*****5678" || !slices.Equal(rows[0].Parties, want) {
 		t.Fatalf("report %s", rec.Body.String())
 	}
 }
