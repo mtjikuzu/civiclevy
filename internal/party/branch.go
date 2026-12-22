@@ -9,10 +9,11 @@ import (
 )
 
 const (
-	branchesPath = "/profile/branches"
-	closingPath  = "/closing_date"
-	reopenPath   = "/reopening_reason"
-	openingPath  = "/opening_date"
+	branchReferencePath = "/reference"
+	branchesPath        = "/profile/branches"
+	closingPath         = "/closing_date"
+	reopenPath          = "/reopening_reason"
+	openingPath         = "/opening_date"
 )
 
 func branchPath(i int) string { return fmt.Sprintf("%s/%d", branchesPath, i) }
@@ -26,7 +27,7 @@ func validateEstablishments(branches []Branch, purpose string, pack *countrypack
 			mains++
 		}
 		if seen[b.Reference] {
-			out.add(path+"/reference", "duplicate", "branch reference already used")
+			out.add(path+branchReferencePath, "duplicate", "branch reference already used")
 		}
 		seen[b.Reference] = true
 		validateEstablishment(b, path, pack, out)
@@ -40,8 +41,8 @@ func validateEstablishments(branches []Branch, purpose string, pack *countrypack
 }
 
 func validateEstablishment(b Branch, path string, pack *countrypack.Pack, out *issueList) {
-	if checkText(&b.Reference, path+"/reference", 64, true, out) && strings.TrimSpace(b.Reference) != b.Reference {
-		out.add(path+"/reference", "invalid_format", "reference cannot start or end with whitespace")
+	if checkText(&b.Reference, path+branchReferencePath, 64, true, out) && strings.TrimSpace(b.Reference) != b.Reference {
+		out.add(path+branchReferencePath, "invalid_format", "reference cannot start or end with whitespace")
 	}
 	checkText(&b.Name, path+"/name", 160, true, out)
 	if b.EstablishmentCategory != nil && !slices.Contains(pack.EstablishmentCategories, *b.EstablishmentCategory) {
