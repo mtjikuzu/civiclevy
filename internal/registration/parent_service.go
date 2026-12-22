@@ -347,6 +347,11 @@ func (s *Service) loadLockedParentForProposal(ctx context.Context, tx pgx.Tx, in
 	if actor.ID == "" {
 		return parentActionContext{}, "", 0, refuse(refusalTargetTaxpayerStatus, "", domain.ErrForbidden)
 	}
+	// An application cannot be deregistered. Reject the reference without
+	// disclosing whether a particular draft exists.
+	if in.req.ProposedState != nil && *in.req.ProposedState == TaxpayerStatusDeregistered && strings.HasPrefix(tin, "draft-") {
+		return parentActionContext{}, "", 0, refuse(refusalTargetApplication, "", ErrStateConflict)
+	}
 	data, err := s.loadParentActionContext(ctx, tx, tin)
 	if err != nil {
 		return parentActionContext{}, "", 0, err
