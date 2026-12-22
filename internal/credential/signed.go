@@ -305,11 +305,15 @@ func (s *Signer) Sign(input IssueInput) (SignedCredential, error) {
 }
 
 func (s *Signer) signDocument(document any) (string, error) {
+	return s.signCompact("vc+jwt", document)
+}
+
+func (s *Signer) signCompact(typ string, document any) (string, error) {
 	headerJSON, err := s.marshal(struct {
 		Alg string `json:"alg"`
 		Typ string `json:"typ"`
 		Kid string `json:"kid"`
-	}{Alg: "EdDSA", Typ: "vc+jwt", Kid: s.keyID})
+	}{Alg: "EdDSA", Typ: typ, Kid: s.keyID})
 	if err != nil {
 		return "", fmt.Errorf("credential issuance: encode header: %w", err)
 	}
@@ -348,6 +352,10 @@ func VerifyCredential(compact string, pub ed25519.PublicKey) (Document, error) {
 }
 
 func verifyCompactParts(parts []string, pub ed25519.PublicKey) ([]byte, error) {
+	return verifyCompactType(parts, pub, "vc+jwt")
+}
+
+func verifyCompactType(parts []string, pub ed25519.PublicKey, typ string) ([]byte, error) {
 	headerBytes, err := base64.RawURLEncoding.DecodeString(parts[0])
 	if err != nil {
 		return nil, fmt.Errorf("credential verification: malformed header")
@@ -368,7 +376,7 @@ func verifyCompactParts(parts []string, pub ed25519.PublicKey) ([]byte, error) {
 	if err := json.Unmarshal(headerBytes, &header); err != nil {
 		return nil, fmt.Errorf("credential verification: invalid header")
 	}
-	if header.Alg != "EdDSA" || header.Typ != "vc+jwt" || strings.TrimSpace(header.Kid) == "" {
+	if header.Alg != "EdDSA" || header.Typ != typ || strings.TrimSpace(header.Kid) == "" {
 		return nil, fmt.Errorf("credential verification: unsupported proof header")
 	}
 	if !ed25519.Verify(pub, []byte(parts[0]+"."+parts[1]), signature) {

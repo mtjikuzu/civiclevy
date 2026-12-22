@@ -19,6 +19,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/credential"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/duplicate"
@@ -71,6 +72,10 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 	partySvc := party.NewService(st, pack, writer, c)
 	dupSvc := duplicate.NewService(st, pack, writer, c)
 	migrationSvc := migration.NewService(st, pack, writer, c)
+	signer, err := credential.NewSigner(pack)
+	if err != nil {
+		t.Fatal(err)
+	}
 	tinSvc := taxpayer.NewService(st, pack, writer, c)
 	regSvc := registration.NewService(st, pack, dupSvc, testAllocator{svc: tinSvc}, writer, c)
 	regHandler := registration.NewHandler(regSvc)
@@ -85,7 +90,7 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		server.WithRoute(delivery.Path, deliveryHandler),
 		server.WithRoute(delivery.Path+"/", deliveryHandler),
 		server.WithRoute("/api/v1/pack", countrypack.NewHandler(pack)),
-		server.WithPublicRoute(taxpayer.ValidityPath, taxpayer.NewValidityHandler(tinSvc)),
+		server.WithPublicRoute(taxpayer.ValidityPath, taxpayer.NewValidityHandler(tinSvc, signer)),
 		server.WithRoute("/api/v1/audit/", audit.NewTimelineHandler(timelineSvc)),
 		server.WithRoute("/api/v1/parties/", party.NewHandler(partySvc)),
 		server.WithRoute(statistics.Path, statistics.NewHandler(statistics.NewService(st, pack, c))),

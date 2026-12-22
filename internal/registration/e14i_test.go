@@ -28,7 +28,15 @@ func checkValidity(t *testing.T, s *testServer, number string, want map[string]a
 	rec := s.request(t, "", http.MethodGet, validityPath+number, "", "")
 	assertStatus(t, rec, http.StatusOK)
 	var got map[string]any
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || !reflect.DeepEqual(got, want) {
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if want["effective_date"] != nil {
+		checkConsultation(t, s, number, rec.Body.Bytes())
+		delete(got, "answer_time")
+		delete(got, "consultation_reference")
+	}
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("public reply %s, want %v", rec.Body, want)
 	}
 }

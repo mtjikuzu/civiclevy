@@ -11,14 +11,18 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
+// ConsultationSigner signs only the public response and its lookup context.
+type ConsultationSigner interface {
+	SignConsultation(domain.Consultation) (string, error)
+}
+
 type validity struct {
-	Valid     bool   `json:"valid"`
-	Status    string `json:"status"`
-	Name      string `json:"name,omitempty"`
-	Effective string `json:"effective_date,omitempty"`
-	Cessation string `json:"cessation_date,omitempty"`
+	domain.PublicValidity
+	AnswerTime string `json:"answer_time,omitempty"`
+	Reference  string `json:"consultation_reference,omitempty"`
 }
 
 type lookupRow struct {
@@ -32,7 +36,7 @@ const (
 	inactive     = "inactive"
 )
 
-func (r lookupRow) project(vat bool, day string) validity {
+func (r lookupRow) project(vat bool, day string) domain.PublicValidity {
 	status := r.parent
 	if vat {
 		status = r.vatStatus(day)
@@ -42,9 +46,9 @@ func (r lookupRow) project(vat bool, day string) validity {
 		}
 	}
 	if status != StatusActive && status != suspended && status != deregistered {
-		return validity{Status: inactive}
+		return domain.PublicValidity{Status: inactive}
 	}
-	out := validity{Status: status, Valid: status == StatusActive}
+	out := domain.PublicValidity{Status: status, Valid: status == StatusActive}
 	if r.business || vat {
 		out.Name = r.name
 		out.Effective = r.start
@@ -125,7 +129,7 @@ func (s *Service) number(input string) (string, bool) {
 	return "", false
 }
 
-func (s *Service) lookup(ctx context.Context, client, input, id string) (validity, time.Duration, error) {
+func (s *Service) lookup(ctx context.Context, client, input, id string, signer ConsultationSigner) (validity, time.Duration, error) {
 	now := s.clock.Now().UTC()
 	day := now.Format(time.DateOnly)
 	event := audit.Event{
@@ -151,7 +155,14 @@ func (s *Service) lookup(ctx context.Context, client, input, id string) (validit
 		if err != nil {
 			return err
 		}
-		out = row.project(vat, day)
+		out.PublicValidity = row.project(vat, day)
+		if (row.business || vat) && out.Status != inactive {
+			out.AnswerTime = now.Format(time.RFC3339Nano)
+			out.Reference, err = signer.SignConsultation(domain.Consultation{Number: number, AnswerTime: out.AnswerTime, Result: out.PublicValidity})
+			if err != nil {
+				return err
+			}
+		}
 		event.Reason = out.Status
 		return s.audit.RecordRead(ctx, tx, event)
 	})
