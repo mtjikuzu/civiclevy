@@ -159,6 +159,7 @@ func (s *Service) evalOptions() []countrypack.EvalOption {
 
 // Service orchestrates registration decisions inside store transactions.
 type Service struct {
+	reviewers            map[string]auth.Principal
 	store                *store.Store
 	pack                 *countrypack.Pack
 	duplicate            *duplicate.Service
@@ -724,13 +725,13 @@ func (s *Service) hydrate(ctx context.Context, actor auth.Principal, app *Applic
 	if err != nil {
 		return err
 	}
-	app.History = history
+	app.setReviewHistory(actor, history)
 	decisions, err := loadDecisions(ctx, s.store, app.Reference)
 	if err != nil {
 		return err
 	}
 	app.Decisions = decisions
-	app.Clarifications = clarificationsFromHistory(history, app.State)
+	app.Clarifications = clarificationsFromHistory(app.History, app.State)
 	if err := s.hydrateLegalState(ctx, actor, app); err != nil {
 		return err
 	}
@@ -886,6 +887,9 @@ func (s *Service) loadForChecker(ctx context.Context, tx pgx.Tx, actor auth.Prin
 	} else if err := s.authorizeChecker(actor, app, contributors); err != nil {
 		return Application{}, nil, refuse(refusalTargetApplication, app.Office, err)
 	}
+	if app.Claimant != "" && app.Claimant != string(actor.ID) {
+		return Application{}, nil, refuse(app.Reference, app.Office, domain.ErrForbidden)
+	}
 	return app, contributors, nil
 }
 
@@ -905,6 +909,17 @@ func (s *Service) validateEntryProfile(app Application, now time.Time) error {
 	return nil
 }
 
+func (s *Service) validateSubmissionOffice(app Application, office *string, issues *issueList) {
+	if office == nil {
+		return
+	}
+	if app.Source != sourceAssisted || app.Party != "" || app.SubmittedAt != nil {
+		issues.add("/office", reasonNotAllowed, "only assisted new registrations may specify an office")
+	} else if !s.hasOffice(*office) {
+		issues.add("/office", reasonUnknownCode, "unknown submission office")
+	}
+}
+
 func (s *Service) validateSubmitRequest(app Application, req SubmitRequest, now time.Time) error {
 	issues := issueList{}
 	revision := parseRevisionValue(req.Revision, &issues)
@@ -915,6 +930,7 @@ func (s *Service) validateSubmitRequest(app Application, req SubmitRequest, now 
 	if app.Purpose == party.PurposeDigitalVAT && s.isWalkInSubmission(app, req) {
 		issues.add("/walk_in", reasonNotAllowed, "digital VAT requires online self-service")
 	}
+	s.validateSubmissionOffice(app, req.Office, &issues)
 	issues = append(issues, s.compulsorySubmitIssues(app, today)...)
 	if len(issues) > 0 {
 		return refuse(app.Reference, app.Office, validationError(issues))
@@ -1012,9 +1028,13 @@ func (s *Service) submitCore(ctx context.Context, tx pgx.Tx, actor auth.Principa
 	if err := s.validateSubmitRequest(app, req, now); err != nil {
 		return result{}, err
 	}
+	if err := party.CheckSpouseLink(ctx, tx, app.Profile, app.Party); err != nil {
+		return result{}, refuse(app.Reference, app.Office, err)
+	}
 	if app.Purpose == PurposeProfileAmendment {
 		return s.submitWithReservation(ctx, tx, actor, requestID, app, req, now)
 	}
+	metadata := s.routeSubmission(&app, req)
 	lineage, holds, err := s.submissionGate(ctx, tx, actor, requestID, app, req)
 	if err != nil {
 		return result{}, err
@@ -1023,19 +1043,38 @@ func (s *Service) submitCore(ctx context.Context, tx pgx.Tx, actor auth.Principa
 	if len(holds) > 0 {
 		nextState = StateHeld
 	}
-	ok, err := pinSubmission(ctx, tx, submissionPinInput{reference: app.Reference, revision: app.Revision, fromState: StateDraft, toState: nextState, packVersion: s.pack.Edition, now: now, holds: holds, passReason: app.PassReason})
-	if err != nil {
+	if _, err := s.pinSubmissionState(ctx, tx, app, holds, nextState, now, false); err != nil {
 		return result{}, err
 	}
-	if !ok {
-		return result{}, refuse(app.Reference, app.Office, ErrStateConflict)
-	}
 	return s.finishSubmission(ctx, tx, actor, requestID, submissionDetails{
-		app: app, lineage: lineage, holds: holds, nextState: nextState, now: now,
+		app: app, lineage: lineage, holds: holds, nextState: nextState, now: now, metadata: metadata,
 	})
 }
 
+func (s *Service) routeSubmission(app *Application, req SubmitRequest) map[string]any {
+	// Existing parties retain their serving office, including light conversions.
+	if app.Party != "" || app.SubmittedAt != nil {
+		return nil
+	}
+	named := ""
+	if req.Office != nil {
+		named = *req.Office
+	}
+	route := s.pack.RouteApplication(app.Profile.RoutingFacts(s.pack, app.Kind), named)
+	metadata := map[string]any{
+		"routing_rule_id":   route.RuleID,
+		"submission_office": route.Office,
+		fieldPackVersion:    s.pack.Edition,
+	}
+	if app.Source == sourceAssisted {
+		metadata["submission_office"] = app.Office
+	}
+	app.Office = route.Office
+	return metadata
+}
+
 type submissionDetails struct {
+	metadata  map[string]any
 	app       Application
 	lineage   string
 	holds     []string
@@ -1048,7 +1087,12 @@ func (s *Service) finishSubmission(ctx context.Context, tx pgx.Tx, actor auth.Pr
 	if err := s.captureSubmissionChanges(ctx, tx, d.app, d.now); err != nil {
 		return result{}, err
 	}
-	if err := s.writeHistory(ctx, tx, historyInput{target: d.app.Reference, revision: d.app.Revision, action: ActionSubmitted, actor: actor.ID, office: d.app.Office, previous: StateDraft, next: StateSubmitted, changed: []string{fieldState, "pack_version"}, reason: "", purpose: purposeDecision, channel: d.app.Source, requestID: requestID}); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{
+		target: d.app.Reference, revision: d.app.Revision, action: ActionSubmitted,
+		metadata: d.metadata, actor: actor.ID, office: d.app.Office,
+		previous: StateDraft, next: StateSubmitted, changed: []string{fieldState, fieldPackVersion},
+		purpose: purposeDecision, channel: d.app.Source, requestID: requestID,
+	}); err != nil {
 		return result{}, err
 	}
 	if err := s.recordDecision(ctx, tx, decisionInput{app: d.app, action: DecisionSubmitted, actor: actor.ID, reason: "", packVersion: s.pack.Edition, now: d.now}); err != nil {
@@ -1230,7 +1274,7 @@ func (s *Service) pinSubmissionState(ctx context.Context, tx pgx.Tx, app Applica
 		}
 		return StateDraft, nil
 	}
-	ok, err := pinSubmission(ctx, tx, submissionPinInput{reference: app.Reference, revision: app.Revision, fromState: StateDraft, toState: nextState, packVersion: s.pack.Edition, now: now, holds: holds, passReason: app.PassReason})
+	ok, err := pinSubmission(ctx, tx, submissionPinInput{office: app.Office, reference: app.Reference, revision: app.Revision, fromState: StateDraft, toState: nextState, packVersion: s.pack.Edition, now: now, holds: holds, passReason: app.PassReason})
 	if err != nil {
 		return "", err
 	}
@@ -1921,6 +1965,9 @@ type reviseInput struct {
 }
 
 func (s *Service) validateRevisionTx(ctx context.Context, tx pgx.Tx, app Application, profile party.Profile, today string) error {
+	if err := party.CheckSpouseLink(ctx, tx, profile, app.Party); err != nil {
+		return refuse(app.Reference, app.Office, err)
+	}
 	if app.Purpose == PurposeProfileAmendment {
 		return s.validateAmendmentRevise(ctx, tx, app, profile, today)
 	}
@@ -1954,7 +2001,7 @@ func (s *Service) reviseCore(ctx context.Context, tx pgx.Tx, in reviseInput) (re
 	nextRevision := app.Revision + 1
 	changed := changedProfileFields(app.Profile, profile)
 	draft := party.Draft{
-		State: app.State, Source: app.Source, SubjectParty: app.Party, Office: app.Office,
+		Kind: app.Kind, State: app.State, Source: app.Source, SubjectParty: app.Party, Office: app.Office,
 		Profile: app.Profile, SubmittedAt: app.SubmittedAt,
 	}
 	app.Office, changed = draft.RevisedOffice(s.pack, profile, changed)

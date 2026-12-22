@@ -308,6 +308,11 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/registrations/{id}/return", h.handleReturn, httproute.POST(applicationCheckerAccess))
 	mux.Handle("/api/v1/registrations/{id}/reject", h.handleReject, httproute.POST(applicationCheckerAccess))
 	mux.Handle("/api/v1/registrations/{id}/revise", h.handleRevise, httproute.POST(applicationOwnerOrMakerAccess))
+	supervisor := applicationSupervisorAccess
+	supervisor.Description = "A supervisor in the application's serving office manages an existing review claim."
+	mux.Handle("/api/v1/registrations/{id}/claim", h.handleClaim(actionClaim), httproute.POST(applicationCheckerAccess))
+	mux.Handle("/api/v1/registrations/{id}/release", h.handleClaim(actionRelease), httproute.POST(supervisor))
+	mux.Handle("/api/v1/registrations/{id}/reassign", h.handleClaim(actionReassign), httproute.POST(supervisor))
 	mux.Handle("/api/v1/registrations/{id}/approve", h.handleApprove, httproute.POST(applicationCheckerAccess))
 	mux.Handle("/api/v1/registrations/{id}/candidates/{candidate}/resolve", h.handleResolve, httproute.POST(applicationCheckerAccess))
 	mux.Handle("/api/v1/registrations/{id}/legal-referrals", h.handleLegalReferral, httproute.POST(applicationSupervisorAccess))
@@ -530,7 +535,28 @@ func (h handler) handleQueue(list func(context.Context, auth.Principal, string) 
 			writeError(w, r, err)
 			return
 		}
+		counts := make(map[string]int)
+		for _, app := range apps {
+			counts[app.State]++
+		}
+		w.Header().Set("X-Submitted-Count", strconv.Itoa(counts[StateSubmitted]))
+		w.Header().Set("X-Held-Count", strconv.Itoa(counts[StateHeld]))
 		writeJSON(w, apps)
+	}
+}
+
+func (h handler) handleClaim(action string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		principal, req, ok := decodeAction[claimRequest](w, r)
+		if !ok {
+			return
+		}
+		app, err := h.svc.changeClaim(r.Context(), principal, api.RequestID(r.Context()), r.PathValue("id"), action, req)
+		if err != nil {
+			writeError(w, r, err)
+			return
+		}
+		writeJSON(w, app)
 	}
 }
 

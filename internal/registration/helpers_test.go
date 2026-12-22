@@ -86,7 +86,11 @@ type testServer struct {
 }
 
 func testResolver() auth.Resolver {
-	return auth.NewSyntheticResolver(map[string]auth.Principal{
+	return auth.NewSyntheticResolver(testPrincipals())
+}
+
+func testPrincipals() map[string]auth.Principal {
+	return map[string]auth.Principal{
 		tokenOwner: {
 			ID:    domain.PrincipalID("principal-owner"),
 			Roles: []auth.Role{auth.RoleApplicant},
@@ -212,7 +216,7 @@ func testResolver() auth.Resolver {
 			Office:  auth.Office("A"),
 			Offices: []auth.Office{"A"},
 		},
-	})
+	}
 }
 
 func newTestServer(t *testing.T) *testServer {
@@ -238,6 +242,7 @@ func newTestServerWithPack(t *testing.T, pack *countrypack.Pack, opts ...Option)
 	partySvc := party.NewService(st, pack, writer, c)
 	dupSvc := duplicate.NewService(st, pack, writer, c)
 	tinSvc := taxpayer.NewService(st, pack, writer, c)
+	opts = append(opts, WithReviewers(testPrincipals()))
 	svc := NewService(st, pack, dupSvc, testAllocator{svc: tinSvc}, writer, c, opts...)
 	regHandler := NewHandler(svc)
 	timelineHandler := audit.NewTimelineHandler(audit.NewTimelineService(st, writer, c))

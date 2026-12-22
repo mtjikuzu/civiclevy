@@ -142,7 +142,13 @@
   ],
   "routing": {
     "default": "A",
-    "homeSouth": "B"
+    "homeSouth": "B",
+    "rules": [
+      { "id": "10", "priority": 10, "districtCode": "DIST-B", "office": "B" },
+      { "id": "11", "priority": 11, "districtCode": "DIST-A", "office": "A" },
+      { "id": "south", "priority": 100, "region": "SOUTH", "office": "B" },
+      { "id": "1000", "priority": 1000, "office": "A" }
+    ]
   },
   "districts": [
     {
@@ -251,6 +257,12 @@
   ],
   "digitalVatDomesticRequirements": [],
   "requireSubtype": { "individual": false, "organisation": false },
+  "maritalStatuses": [
+    { "code": "single" },
+    { "code": "married", "requiresSpouse": true },
+    { "code": "divorced" },
+    { "code": "widowed" }
+  ],
   "minimumAge": 16,
   "maximumPlausibleAge": 120,
   "subtypes": [
@@ -332,6 +344,9 @@
       "/profile/lei",
       "/profile/given_names",
       "/profile/family_name",
+      "/profile/marital_status",
+      "/profile/spouse_name",
+      "/profile/spouse_tin",
       "/profile/registered_name",
       "/profile/financial_year_end",
       "/profile/trading_names",

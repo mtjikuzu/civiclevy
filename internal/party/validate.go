@@ -197,6 +197,7 @@ func validatePersonalName(name *string, pointer string, out *issueList) {
 }
 
 func validateIndividual(p *Profile, pack *countrypack.Pack, today string, out *issueList) {
+	validateMaritalDetails(p, pack, out)
 	validatePersonalName(p.GivenNames, "/profile/given_names", out)
 	validatePersonalName(p.FamilyName, "/profile/family_name", out)
 	validatePastDate(p.BirthDate, pointerBirthDate, today, out)
@@ -354,7 +355,7 @@ func validateBranchAddress(b *Branch, base string, pack *countrypack.Pack, out *
 }
 
 func validateBranchFields(b *Branch, base string, pack *countrypack.Pack, out *issueList) {
-	validateBranchDistrict(b.District, base+"/district", pack, out)
+	validateDistrictCode(b.District, base+"/district", pack, out)
 	checkText(b.Location, base+"/location", 160, true, out)
 	checkText(b.Activity, base+"/activity", 160, true, out)
 	validateBranchContact(b.Contact, base+"/contact", pack, out)
@@ -382,7 +383,7 @@ func validateBranchContact(c *Contact, base string, pack *countrypack.Pack, out 
 	validateOptionalText(c.PostalPreference, base+"/postal_preference", 40, out)
 }
 
-func validateBranchDistrict(district *string, pointer string, pack *countrypack.Pack, out *issueList) {
+func validateDistrictCode(district *string, pointer string, pack *countrypack.Pack, out *issueList) {
 	if !checkText(district, pointer, 40, true, out) {
 		return
 	}
@@ -714,6 +715,9 @@ func validateAddress(a *Address, index int, pack *countrypack.Pack, seenUse map[
 }
 
 func validateAddressAt(a *Address, base string, pack *countrypack.Pack, seenUse map[string]bool, out *issueList) {
+	if a.DistrictCode != nil {
+		validateDistrictCode(a.DistrictCode, base+"/district_code", pack, out)
+	}
 	validateAddressUse(a.Use, base+"/use", seenUse, out)
 	checkText(a.FirstLine, base+"/first_line", 160, true, out)
 	validateOptionalText(a.SecondLine, base+"/second_line", 160, out)
@@ -1011,4 +1015,24 @@ func validateNationalityDocument(p *Profile, pack *countrypack.Pack, kind countr
 		}
 	}
 	return true
+}
+
+const (
+	pointerMaritalStatus = "/profile/marital_status"
+	pointerSpouseName    = "/profile/spouse_name"
+	pointerSpouseTIN     = "/profile/spouse_tin"
+)
+
+func invalidSpouseTIN() FieldIssue {
+	return FieldIssue{Pointer: pointerSpouseTIN, Reason: "invalid_tin", Detail: "provide a valid individual TIN"}
+}
+
+func validateMaritalDetails(p *Profile, pack *countrypack.Pack, out *issueList) {
+	if _, ok := pack.FindMaritalStatus(p.MaritalStatus); p.MaritalStatus != nil && !ok {
+		out.add(pointerMaritalStatus, "unknown_code", "unsupported marital status")
+	}
+	checkText(p.SpouseName, pointerSpouseName, 160, true, out)
+	if p.SpouseTIN != nil && !pack.TINRule().ValidTIN(*p.SpouseTIN) {
+		*out = append(*out, invalidSpouseTIN())
+	}
 }

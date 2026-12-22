@@ -90,6 +90,7 @@ const taxTypeRegistrationPurpose = "tax_type_registration"
 
 const (
 	fieldState            = "state"
+	fieldPackVersion      = "pack_version"
 	fieldKind             = "kind"
 	fieldTaxpayer         = "taxpayer"
 	fieldSuspensionCase   = "suspension_case"
@@ -224,7 +225,7 @@ func TypeRegistrationTransition(from, to string) (Event, bool) {
 
 var transitionTable = map[string]map[string]Event{
 	StateDraft: {
-		StateSubmitted: {PreviousState: StateDraft, NextState: StateSubmitted, Action: ActionSubmitted, ChangedFields: []string{fieldState, "pack_version"}},
+		StateSubmitted: {PreviousState: StateDraft, NextState: StateSubmitted, Action: ActionSubmitted, ChangedFields: []string{fieldState, fieldPackVersion}},
 		StateCancelled: {PreviousState: StateDraft, NextState: StateCancelled, Action: ActionWithdrawn, ChangedFields: []string{fieldState}},
 	},
 	StateSubmitted: {
@@ -269,6 +270,7 @@ type CompulsoryRegistration = party.CompulsoryRegistration
 
 // Application is the stored registration application as exposed over HTTP.
 type Application struct {
+	Claimant             string                    `json:"claimant,omitempty"`
 	CaptureDueDate       string                    `json:"capture_due_date"`
 	Guidance             *party.Guidance           `json:"guidance,omitempty"`
 	PassHistory          []audit.HistoryEntry      `json:"pass_history,omitempty"`
@@ -419,6 +421,7 @@ type SegmentationView struct {
 // SubmitRequest carries the expected revision of a submission and the
 // verification material required by a profile amendment's effective tier.
 type SubmitRequest struct {
+	Office             *string               `json:"office,omitempty"`
 	PassReason         string                `json:"pass_reason,omitempty"`
 	Revision           *int                  `json:"revision"`
 	OneTimeCode        string                `json:"one_time_code,omitempty"`

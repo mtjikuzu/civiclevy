@@ -36,11 +36,12 @@ func TestE12nDailyRetriesEscalateOnceAndScopeOverdueReviews(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
 	mc := useMutableClock(t, s)
-	ref := submitForDeadline(t, s)
+	ref := claimedReview(t, s)
 	for _, days := range []int{10, 11} {
 		runDeadlineJob(t, s, mc, fixedInstant.AddDate(0, 0, days))
 	}
 	checkEscalations(t, s, ref, "registration_review", 1)
+	assertReviewClaim(t, s, "principal-checker-a")
 	rec := s.request(t, tokenSupervisor, http.MethodGet, overduePath, "", "")
 	assertStatus(t, rec, http.StatusOK)
 	if apps := decodeQueue(t, rec); len(apps) != 1 || apps[0].Reference != ref || apps[0].State != StateSubmitted {
@@ -98,4 +99,27 @@ func TestE12nThreeDaysOfLegalAdvicePauseReviewOnly(t *testing.T) {
 	checkEscalations(t, s, ref, "registration_review", 0)
 	runDeadlineJob(t, s, mc, due.Add(time.Second))
 	checkEscalations(t, s, ref, "registration_review", 1)
+}
+
+func TestE12nEscalatesToDistrictSupervisor(t *testing.T) {
+	t.Parallel()
+	s := districtServer(t)
+	mc := useMutableClock(t, s)
+	profile := validIndividual()
+	profile["addresses"].([]any)[0].(map[string]any)["district_code"] = "D2"
+	draft := createDraft(t, s, tokenOwner, "individual", "full", profile)
+	assertStatus(t, submitDraft(t, s, tokenOwner, draft.Reference, 1, ""), http.StatusOK)
+	runDeadlineJob(t, s, mc, fixedInstant.AddDate(0, 0, 10))
+	assertNoOverdue(t, s, tokenSupervisor)
+	rec := s.request(t, tokenSupervisorB, http.MethodGet, overduePath, "", "")
+	assertStatus(t, rec, http.StatusOK)
+	if rec.Header().Get("X-Submitted-Count") != "1" || rec.Header().Get("X-Held-Count") != "0" {
+		t.Fatalf("district overdue counts %v", rec.Header())
+	}
+	if apps := decodeQueue(t, rec); len(apps) != 1 || apps[0].Reference != draft.Reference {
+		t.Fatalf("district overdue reviews = %+v", apps)
+	}
+	if office := scalarString(t, s.store, `SELECT data->>'office' FROM domain_events_outbox WHERE data->>'case_reference'=$1 AND data->>'task_action'='registration_review'`, draft.Reference); office != "B" {
+		t.Fatalf("escalation office = %q", office)
+	}
 }

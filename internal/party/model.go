@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"reflect"
 	"sort"
 	"strings"
 
@@ -84,14 +83,15 @@ type GeoPoint struct {
 
 // Address is one physical or postal address in a snapshot.
 type Address struct {
-	Use        *string   `json:"use,omitempty"`
-	FirstLine  *string   `json:"first_line,omitempty"`
-	SecondLine *string   `json:"second_line,omitempty"`
-	Locality   *string   `json:"locality,omitempty"`
-	Region     *string   `json:"region,omitempty"`
-	PostalCode *string   `json:"postal_code,omitempty"`
-	Country    *string   `json:"country,omitempty"`
-	GeoPoint   *GeoPoint `json:"geo_point,omitempty"`
+	DistrictCode *string   `json:"district_code,omitempty"`
+	Use          *string   `json:"use,omitempty"`
+	FirstLine    *string   `json:"first_line,omitempty"`
+	SecondLine   *string   `json:"second_line,omitempty"`
+	Locality     *string   `json:"locality,omitempty"`
+	Region       *string   `json:"region,omitempty"`
+	PostalCode   *string   `json:"postal_code,omitempty"`
+	Country      *string   `json:"country,omitempty"`
+	GeoPoint     *GeoPoint `json:"geo_point,omitempty"`
 }
 
 // Branch is one physical operating outlet recorded under the party's single
@@ -144,10 +144,14 @@ type Contact struct {
 // Profile is the stored proposed party snapshot. Money fields use the exact
 // decimal type so values survive storage and JSON without floating point.
 type Profile struct {
+	DeclaredSize    *string          `json:"declared_size,omitempty"`
 	ownership       []OwnershipParty `json:"-"`
 	OwnershipCipher []byte           `json:"-"`
 
 	GivenNames               *string         `json:"given_names,omitempty"`
+	MaritalStatus            *string         `json:"marital_status,omitempty"`
+	SpouseName               *string         `json:"spouse_name,omitempty"`
+	SpouseTIN                *string         `json:"spouse_tin,omitempty"`
 	FamilyName               *string         `json:"family_name,omitempty"`
 	BirthDate                *string         `json:"birth_date,omitempty"`
 	Nationality              *string         `json:"nationality,omitempty"`
@@ -198,9 +202,13 @@ type Profile struct {
 // exact decimals, so an invalid amount becomes a field issue rather than a
 // malformed-body rejection.
 type profileInput struct {
-	Ownership []OwnershipParty `json:"ownership"`
+	DeclaredSize *string          `json:"declared_size"`
+	Ownership    []OwnershipParty `json:"ownership"`
 
 	GivenNames               *string        `json:"given_names"`
+	MaritalStatus            *string        `json:"marital_status"`
+	SpouseName               *string        `json:"spouse_name"`
+	SpouseTIN                *string        `json:"spouse_tin"`
 	FamilyName               *string        `json:"family_name"`
 	BirthDate                *string        `json:"birth_date"`
 	Nationality              *string        `json:"nationality"`
@@ -250,7 +258,11 @@ type profileInput struct {
 func (in *profileInput) toProfile(pack *countrypack.Pack, out *issueList) Profile {
 	p := Profile{
 		ownership:                in.Ownership,
+		DeclaredSize:             in.DeclaredSize,
 		GivenNames:               in.GivenNames,
+		MaritalStatus:            in.MaritalStatus,
+		SpouseName:               in.SpouseName,
+		SpouseTIN:                in.SpouseTIN,
 		FamilyName:               in.FamilyName,
 		BirthDate:                in.BirthDate,
 		Nationality:              in.Nationality,
@@ -354,6 +366,9 @@ func validateProfile(kind, purpose string, p *Profile, pack *countrypack.Pack, n
 	}
 	validateEvidence(p, pack, out)
 	validateAddresses(p, pack, out)
+	if p.DeclaredSize != nil && !countrypack.ValidDeclaredSize(*p.DeclaredSize) {
+		out.add("/profile/declared_size", "unknown_code", "unknown declared size")
+	}
 	validateContact(p, pack, out)
 	validatePreferenceFields(p, out)
 	validateFinancialYearEnd(p, out)
@@ -382,6 +397,9 @@ func rejectOrganisationFields(p *Profile, out *issueList) {
 }
 
 func rejectIndividualFields(p *Profile, out *issueList) {
+	rejectField(p.MaritalStatus, pointerMaritalStatus, "organisation", out)
+	rejectField(p.SpouseName, pointerSpouseName, "organisation", out)
+	rejectField(p.SpouseTIN, pointerSpouseTIN, "organisation", out)
 	rejectField(p.GivenNames, "/profile/given_names", "organisation", out)
 	rejectField(p.FamilyName, "/profile/family_name", "organisation", out)
 	rejectField(p.BirthDate, pointerBirthDate, "organisation", out)
@@ -435,16 +453,11 @@ func (d Draft) RevisedOffice(pack *countrypack.Pack, profile Profile, changed []
 	if d.Source != sourceSelfService || d.State != string(StateDraft) || d.SubmittedAt != nil || d.SubjectParty != "" {
 		return d.Office, changed
 	}
-	address := physicalAddress(profile)
-	if reflect.DeepEqual(physicalAddress(d.Profile), address) {
+	facts := profile.RoutingFacts(pack, d.Kind)
+	if d.Profile.RoutingFacts(pack, d.Kind) == facts {
 		return d.Office, changed
 	}
-	office := routeOffice(pack, profile, d.Source, "")
-	if address != nil && address.GeoPoint != nil {
-		if district, found := pack.DistrictForPoint(countrypack.Point(*address.GeoPoint)); found {
-			office = district.Office
-		}
-	}
+	office := pack.RouteApplication(facts, "").Office
 	if office != d.Office {
 		changed = append(changed, "office")
 	}
@@ -460,20 +473,30 @@ func physicalAddress(profile Profile) *Address {
 	return nil
 }
 
-func routeOffice(pack *countrypack.Pack, profile Profile, source, makerOffice string) string {
-	for _, a := range profile.Addresses {
-		if a.Use == nil || *a.Use != addressPhysical {
-			continue
-		}
-		if a.Country != nil && *a.Country == countryHome && a.Region != nil && *a.Region == "SOUTH" {
-			return pack.Routing.HomeSouth
-		}
-		return pack.Routing.Default
+// RoutingFacts uses the first physical address. Explicit codes take precedence
+// over polygon lookup when an address also carries coordinates.
+func (p Profile) RoutingFacts(pack *countrypack.Pack, kind string) countrypack.RoutingFacts {
+	f := countrypack.RoutingFacts{PartyKind: kind, DeclaredSize: profileString(p.DeclaredSize)}
+	address := physicalAddress(p)
+	if address == nil {
+		return f
 	}
-	if source == sourceAssisted && makerOffice != "" {
+	f.Region = profileString(address.Region)
+	f.DistrictCode = profileString(address.DistrictCode)
+	if f.DistrictCode == "" && address.GeoPoint != nil {
+		if district, found := pack.DistrictForPoint(countrypack.Point(*address.GeoPoint)); found {
+			f.DistrictCode = district.Code
+		}
+	}
+	return f
+}
+
+func draftOffice(pack *countrypack.Pack, profile Profile, kind, source, makerOffice string) string {
+	// The maker must be able to finish capture before routing at submission.
+	if source == sourceAssisted {
 		return makerOffice
 	}
-	return pack.Routing.Default
+	return pack.RouteApplication(profile.RoutingFacts(pack, kind), "").Office
 }
 
 func hasJurisdiction(pack *countrypack.Pack, code string) bool {
