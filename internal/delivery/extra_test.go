@@ -194,7 +194,7 @@ func TestLocalReceiverApplyRollbackAndDuplicate(t *testing.T) {
 	}
 }
 
-func TestQueriesAndDispatcherWithoutStore(t *testing.T) {
+func TestQueriesOnEmptyStore(t *testing.T) {
 	t.Parallel()
 	st := storetest.New(t)
 	c := newTestClock(testInstant)
@@ -221,7 +221,11 @@ func TestQueriesAndDispatcherWithoutStore(t *testing.T) {
 	if err != nil || len(result.Deliveries) != 0 {
 		t.Fatalf("no-destination DispatchDue = %+v err=%v", result, err)
 	}
+}
 
+func TestQueriesAndDispatcherWithoutStore(t *testing.T) {
+	t.Parallel()
+	c := newTestClock(testInstant)
 	broken := NewDispatcher(nil, c, testConfig(), testRegistry(t, map[string]Sender{"local": SenderFunc(
 		func(context.Context, string, outbox.Event) error { return nil })}))
 	if _, err := broken.DispatchDue(t.Context()); err == nil {
@@ -319,7 +323,10 @@ func TestDispatchAndLogRecordsPassErrors(t *testing.T) {
 	dispatcher := NewDispatcher(nil, c, testConfig(), testRegistry(t, map[string]Sender{"local": SenderFunc(
 		func(context.Context, string, outbox.Event) error { return nil })}),
 		WithLogger(slog.New(slog.NewTextHandler(&logs, nil))))
-	dispatcher.dispatchAndLog(t.Context())
+	dispatcher.dispatchAndLog(t.Context(), func(context.Context) error { return errors.New("failed hook") })
+	if !strings.Contains(logs.String(), "post-delivery pass failed") {
+		t.Fatalf("missing post-delivery error: %q", logs.String())
+	}
 	if !strings.Contains(logs.String(), "event delivery pass failed") {
 		t.Fatalf("error log = %q", logs.String())
 	}

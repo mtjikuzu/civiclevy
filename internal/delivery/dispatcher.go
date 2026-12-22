@@ -207,8 +207,8 @@ func (d *Dispatcher) deliver(ctx context.Context, c claimedEvent, result *Result
 
 // Run dispatches due events immediately and then at the configured poll
 // interval until ctx is cancelled.
-func (d *Dispatcher) Run(ctx context.Context) {
-	d.dispatchAndLog(ctx)
+func (d *Dispatcher) Run(ctx context.Context, afterPoll ...func(context.Context) error) {
+	d.dispatchAndLog(ctx, afterPoll...)
 	timer := time.NewTimer(d.cfg.PollInterval)
 	defer timer.Stop()
 	for {
@@ -216,15 +216,20 @@ func (d *Dispatcher) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-timer.C:
-			d.dispatchAndLog(ctx)
+			d.dispatchAndLog(ctx, afterPoll...)
 			timer.Reset(d.cfg.PollInterval)
 		}
 	}
 }
 
-func (d *Dispatcher) dispatchAndLog(ctx context.Context) {
+func (d *Dispatcher) dispatchAndLog(ctx context.Context, afterPoll ...func(context.Context) error) {
 	if _, err := d.DispatchDue(ctx); err != nil && ctx.Err() == nil {
 		d.logger.ErrorContext(ctx, "event delivery pass failed", slog.Any("error", err))
+	}
+	for _, run := range afterPoll {
+		if err := run(ctx); err != nil && ctx.Err() == nil {
+			d.logger.ErrorContext(ctx, "post-delivery pass failed", slog.Any("error", err))
+		}
 	}
 }
 

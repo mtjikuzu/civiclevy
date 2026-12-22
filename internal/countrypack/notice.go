@@ -34,6 +34,9 @@ func noticeIdentifier(name string) bool {
 }
 
 func (p *Pack) checkNotices() error {
+	if !p.NoticeDelivery.valid() {
+		return invalid("noticeDelivery", "invalid attempt limit, retry window or backoff")
+	}
 	if len(p.Notices) == 0 {
 		return invalid(noticeSetting, "missing notice families")
 	}
@@ -117,4 +120,16 @@ func (f NoticeFamily) Render(t NoticeTemplate, fields map[string]string) string 
 		}
 		return value
 	})
+}
+
+// NoticeDeliveryPolicy bounds all attempts, including the initial send.
+type NoticeDeliveryPolicy struct {
+	MaxAttempts    int32 `json:"maxAttempts"`
+	WindowHours    int32 `json:"windowHours"`
+	BackoffMinutes int32 `json:"backoffMinutes"`
+}
+
+func (p NoticeDeliveryPolicy) valid() bool {
+	return p.MaxAttempts > 0 && p.WindowHours > 0 && int64(p.WindowHours) <= int64((1<<63-1)/time.Hour) &&
+		p.BackoffMinutes > 0 && int64(p.BackoffMinutes) < int64(p.WindowHours)*60
 }

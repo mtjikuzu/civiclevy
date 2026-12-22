@@ -30,6 +30,7 @@ type Pack struct {
 	Rounding         string                  `json:"rounding"`
 	DefaultLanguage  string                  `json:"defaultLanguage"`
 	Languages        []Language              `json:"languages"`
+	NoticeDelivery   NoticeDeliveryPolicy    `json:"noticeDelivery"`
 	Notices          map[string]NoticeFamily `json:"notices"`
 
 	Jurisdictions     []Jurisdiction `json:"jurisdictions"`
