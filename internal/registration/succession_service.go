@@ -64,7 +64,7 @@ func (s *Service) successionTx(ctx context.Context, tx pgx.Tx, c successionComma
 	if err != nil {
 		return succession{}, err
 	}
-	if err := validateSuccessionParties(ctx, tx, old, &r); err != nil {
+	if err := validateSuccessionParties(ctx, tx, old, &r, c.reference == ""); err != nil {
 		return succession{}, err
 	}
 	if c.reference == "" {
@@ -109,7 +109,7 @@ func (s *Service) prepareSuccession(ctx context.Context, tx pgx.Tx, c succession
 	return r, nil
 }
 
-func validateSuccessionParties(ctx context.Context, tx pgx.Tx, old parentActionContext, r *succession) error {
+func validateSuccessionParties(ctx context.Context, tx pgx.Tx, old parentActionContext, r *succession, recording bool) error {
 	buyer, taxpayer, found, err := loadPartyByTIN(ctx, tx, r.SuccessorTIN)
 	if err != nil {
 		return err
@@ -117,19 +117,26 @@ func validateSuccessionParties(ctx context.Context, tx pgx.Tx, old parentActionC
 	if !found || (r.successor != "" && r.successor != taxpayer.Reference) {
 		return domain.ErrNotFound
 	}
-	if r.Kind == successionMerger && (old.partyInfo.Kind != organisationKind || buyer.Kind != organisationKind) {
+	profile, err := loadEnquiryProfile(ctx, tx, old.partyInfo)
+	if err != nil {
+		return err
+	}
+	if !r.allowsParties(old.partyInfo.Kind, stringValue(profile.Subtype), buyer.Kind) {
 		return ErrStateConflict
 	}
 	r.successor = taxpayer.Reference
 	if err := lockSuccessionParties(ctx, tx, old.taxpayer.Reference, r.successor); err != nil {
 		return err
 	}
-	reg, found, err := loadTypeRegistrationForTaxpayer(ctx, tx, old.taxpayer.Reference, r.TypeReference, true)
+	fin, err := lockSuccessionAccount(ctx, tx, old.taxpayer.Reference, r.TypeReference)
 	if err != nil {
 		return err
 	}
-	if !found || (reg.State != TypeRegistrationStateActive && reg.State != TypeRegistrationStateSuspended) {
-		return ErrStateConflict
+	// Approval revalidates eligibility but must never refresh recorded names or FIN.
+	if recording {
+		r.PredecessorTradingName = profile.TradingName
+		r.PredecessorTradingNames = profile.TradingNames
+		r.PredecessorFIN = fin
 	}
 	return nil
 }
@@ -144,7 +151,11 @@ func (s *Service) recordSuccession(ctx context.Context, tx pgx.Tx, c successionC
 	return s.writeHistory(ctx, tx, historyInput{
 		target: r.Reference, revision: r.Revision, action: "succession_recorded",
 		actor: c.actor.ID, office: old.partyInfo.Office, next: r.State,
-		changed: []string{"predecessor", "successor", "kind", "transaction_date", "value", "type_reference"}, reason: r.SupportingReference,
+		changed: []string{
+			"predecessor", "successor", "kind", "transaction_date", "value", "type_reference",
+			"predecessor_name", "predecessor_trading_name", "predecessor_trading_names", "predecessor_fin", "going_concern",
+		},
+		reason:  r.SupportingReference,
 		purpose: successionPurpose, channel: channelStaff, requestID: c.requestID,
 	})
 }
