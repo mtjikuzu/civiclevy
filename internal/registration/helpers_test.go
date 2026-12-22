@@ -256,6 +256,7 @@ func newTestServerAt(t *testing.T, pack *countrypack.Pack, c clock.Clock, opts .
 		t.Fatal(err)
 	}
 	tinSvc := taxpayer.NewService(st, pack, writer, c)
+	opts = append([]Option{WithBalancePort(newTestBalances())}, opts...)
 	opts = append(opts, WithReviewers(testPrincipals()))
 	svc := NewService(st, pack, dupSvc, testAllocator{svc: tinSvc}, writer, c, opts...)
 	regHandler := NewHandler(svc)

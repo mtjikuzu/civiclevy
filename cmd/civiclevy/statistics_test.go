@@ -14,6 +14,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/duplicate"
+	"github.com/mtjikuzu/civiclevy/internal/statistics"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 )
@@ -123,7 +124,7 @@ func assertRegisterReport(t *testing.T, url, path, token, command, expected stri
 	}
 	req.Header.Set("X-Synthetic-Principal", token)
 	client := &http.Client{Timeout: 15 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := readRegisterReport(client, req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,12 +137,19 @@ func assertRegisterReport(t *testing.T, url, path, token, command, expected stri
 	if command != "" && (start(ctx, getenv, &out, command) != 0 || !bytes.Equal(out.Bytes(), data)) {
 		t.Fatalf("CLI %s API %s", out.String(), data)
 	}
-	var got, want any
+	var got, want map[string]any
 	if err = json.Unmarshal(data, &got); err != nil {
 		t.Fatal(err)
 	}
 	if err = json.Unmarshal([]byte(expected), &want); err != nil {
 		t.Fatal(err)
+	}
+	if path == "statistics" {
+		cutoff, _ := got["cutoff"].(string)
+		if _, err := time.Parse(time.RFC3339Nano, cutoff); err != nil {
+			t.Fatal(err)
+		}
+		delete(got, "cutoff")
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("unexpected export %s", data)
@@ -154,6 +162,24 @@ func TestStatisticsCommandRequiresMigratedDatabase(t *testing.T) {
 		var out bytes.Buffer
 		if start(t.Context(), func(string) string { return url }, &out, "register-statistics") != 1 || out.Len() != 0 {
 			t.Fatalf("unexpected success or partial report %q", out.String())
+		}
+	}
+}
+
+// The first publication happens asynchronously after startup.
+func readRegisterReport(client *http.Client, req *http.Request) (*http.Response, error) {
+	deadline := time.NewTimer(client.Timeout)
+	defer deadline.Stop()
+	for {
+		resp, err := client.Do(req)
+		if err != nil || resp.StatusCode != http.StatusServiceUnavailable || req.URL.Path != statistics.Path {
+			return resp, err
+		}
+		select {
+		case <-deadline.C:
+			return resp, nil
+		case <-time.After(20 * time.Millisecond):
+			resp.Body.Close()
 		}
 	}
 }

@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/jobs"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
@@ -185,4 +186,27 @@ func acknowledgeRow(ctx context.Context, tx pgx.Tx, id int64, now time.Time) (Ta
 		return TaskNotice{}, false, fmt.Errorf("acknowledge task notice: %w", err)
 	}
 	return notice, true, nil
+}
+
+type escalationItem struct {
+	ID       int64
+	Deadline time.Time
+	Attempts int
+}
+
+// Pending state is the durable cursor on restart. Within a pass, seek past
+// exhausted items as well, even if they fill an entire page.
+func escalationPage(ctx context.Context, db store.DBTX, lease *jobs.Lease, after escalationItem) ([]escalationItem, error) {
+	key := lease.Key()
+	rows, err := db.Query(ctx, `
+ SELECT n.id,n.deadline,coalesce(f.attempts,0)
+ FROM task_notice n LEFT JOIN job_item_failure f
+ ON f.job=$1 AND f.scope=$2 AND f.due_window=$3 AND f.item_id=n.id
+ WHERE n.deadline <= $4 AND (n.deadline,n.id)>($5,$6)
+ AND n.acknowledgement_state='pending' AND n.escalation_state='pending'
+ ORDER BY n.deadline,n.id LIMIT $7`, key.Job, key.Scope, key.Window, lease.Cutoff(), after.Deadline, after.ID, escalationBatchSize)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[escalationItem])
 }

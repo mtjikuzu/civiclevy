@@ -120,6 +120,14 @@ func runWithListener(ctx context.Context, getenv func(string) string, stdout io.
 			return err
 		}
 		opts = append(opts, storeOpts...)
+		reporting, err := store.New(ctx, envOr(getenv, "DATABASE_URL", ""), store.ReportingPool())
+		if err != nil {
+			return err
+		}
+		defer reporting.Close()
+		workerCtx, stop := context.WithCancel(ctx)
+		defer stop()
+		go refreshStatistics(workerCtx, statistics.NewService(reporting, pack, c), logger)
 	}
 
 	resolver := resolverFor(ctx, getenv, logger)
@@ -183,7 +191,12 @@ func wireStoreServices(ctx context.Context, st *store.Store, pack *countrypack.P
 		server.WithRoute("/api/v1/profile", regHandler),
 		server.WithRoute("/api/v1/", regHandler),
 	)
-	startDailyScheduler(ctx, regSvc, pack, c, logger, clearanceDailyJob{svc: taskSvc})
+	// Two item workers plus an independent lease heartbeat.
+	workers, err := st.WorkerPool(ctx, clearance.EscalationWorkers+1)
+	if err != nil {
+		return nil, err
+	}
+	startDailyScheduler(ctx, regSvc, pack, c, logger, clearanceDailyJob{svc: buildClearance(workers, pack, c, logger)})
 	dispatcher, err := buildEventDelivery(st, c, getenv, logger, func(clock.Clock) (*countrypack.Pack, error) { return pack, nil })
 	if err != nil {
 		return nil, err

@@ -222,6 +222,7 @@ type PhysicalArchive struct {
 // Scheduling holds the daily job and dormancy policy.
 type Scheduling struct {
 	DailyRunAt                  string `json:"dailyRunAt"`
+	StatisticsMaxAgeMinutes     int    `json:"statisticsMaxAgeMinutes"`
 	DormancyDays                int    `json:"dormancyDays"`
 	CatchUpOnStartup            bool   `json:"catchUpOnStartup"`
 	TaskNoticeSLADays           int    `json:"taskNoticeSlaDays"`
@@ -304,14 +305,15 @@ type TaxType struct {
 
 // VAT holds the stretch VAT filing settings.
 type VAT struct {
-	Edition            string          `json:"edition"`
-	Rate               int             `json:"rate"`
-	VoluntaryFrom      string          `json:"voluntaryFrom"`
-	DirectFrom         string          `json:"directFrom"`
-	DueDay             int             `json:"dueDay"`
-	Frequency          string          `json:"frequency,omitempty"`
-	FrequencyGuard     *FrequencyGuard `json:"frequencyGuard,omitempty"`
-	FinalReturnDueDays int             `json:"finalReturnDueDays,omitempty"`
+	Thresholds         DatedTable[VATThresholds] `json:"thresholds,omitempty"`
+	Edition            string                    `json:"edition"`
+	Rate               int                       `json:"rate"`
+	VoluntaryFrom      string                    `json:"voluntaryFrom"`
+	DirectFrom         string                    `json:"directFrom"`
+	DueDay             int                       `json:"dueDay"`
+	Frequency          string                    `json:"frequency,omitempty"`
+	FrequencyGuard     *FrequencyGuard           `json:"frequencyGuard,omitempty"`
+	FinalReturnDueDays int                       `json:"finalReturnDueDays,omitempty"`
 }
 
 // Taxes holds the tax catalogue and its shared horizon.

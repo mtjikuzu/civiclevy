@@ -20,7 +20,7 @@ type tirionE4fFixture struct {
 	active   map[string]TypeRegistration
 	filing   *LocalSuspensionFilingAdapter
 	open     *LocalOpenCasesAdapter
-	balances *LocalBalanceAdapter
+	balances *testBalances
 	clock    *mutableClock
 }
 
@@ -28,7 +28,7 @@ func tirionE4fNewFixture(t *testing.T, number, given, family, turnover string,
 	selections ...map[string]any) *tirionE4fFixture {
 	t.Helper()
 	open := NewLocalOpenCasesAdapter()
-	balances := NewLocalBalanceAdapter()
+	balances := newTestBalances()
 	filing := NewLocalSuspensionFilingAdapter()
 	s := newTestServerWith(t,
 		WithOpenCasesPort(open), WithBalancePort(balances), WithSuspensionFilingPort(filing))

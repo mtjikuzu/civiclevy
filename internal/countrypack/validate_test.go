@@ -234,6 +234,9 @@ func TestValidationRules(t *testing.T) {
 		{name: "pass impossible range", setting: "pass", mutate: func(m map[string]any) {
 			set(obj(m, "pass"), "validDays", 0)
 		}},
+		{name: "statistics freshness", setting: "scheduling.statisticsMaxAgeMinutes", mutate: func(m map[string]any) {
+			set(obj(m, "scheduling"), "statisticsMaxAgeMinutes", 0)
+		}},
 		{name: "scheduling dormancy", setting: "scheduling.dormancyDays", mutate: func(m map[string]any) {
 			set(obj(m, "scheduling"), "dormancyDays", 0)
 		}},

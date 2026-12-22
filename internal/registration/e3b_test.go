@@ -50,7 +50,7 @@ type e3bFixture struct {
 	active   map[string]TypeRegistration
 	vat      TypeRegistration
 	open     *LocalOpenCasesAdapter
-	balances *LocalBalanceAdapter
+	balances *testBalances
 	filing   *LocalSuspensionFilingAdapter
 }
 
@@ -63,7 +63,7 @@ func newE3bFixture(t *testing.T, number, given, family string, types ...string) 
 		types = []string{"vat"}
 	}
 	open := NewLocalOpenCasesAdapter()
-	balances := NewLocalBalanceAdapter()
+	balances := newTestBalances()
 	filing := NewLocalSuspensionFilingAdapter()
 	s := newTestServerWith(t,
 		WithOpenCasesPort(open), WithBalancePort(balances), WithSuspensionFilingPort(filing))
@@ -1128,17 +1128,16 @@ func e3bAssertBalanceAdapterEdges(t *testing.T) {
 	ctx := t.Context()
 	balanceAdapter := NewLocalBalanceAdapter()
 	if _, err := balanceAdapter.Balance(ctx, BalanceQuery{}); err == nil {
-		t.Fatal("balance with empty tax type = nil error, want error")
+		t.Fatal("empty query passed")
 	}
-	zero, err := balanceAdapter.Balance(ctx, BalanceQuery{TaxType: "vat"})
-	if err != nil || zero.Kind != BalanceKindNone {
-		t.Fatalf("default balance = %+v, %v", zero, err)
+	q := BalanceQuery{Registration: "vat-1", TaxType: "vat", Currency: "ABC", Cutoff: fixedInstant, FractionalDigits: 2}
+	if _, err := balanceAdapter.Balance(ctx, q); !errors.Is(err, errMissingBalance) {
+		t.Fatalf("missing balance = %v", err)
 	}
-	balanceAdapter.SeedBalance(TaxTypeBalance{TaxType: "vat", Amount: "1.00", Kind: BalanceKindCredit})
-	balanceAdapter.ClearBalance("vat")
-	zero, err = balanceAdapter.Balance(ctx, BalanceQuery{TaxType: "vat"})
-	if err != nil || zero.Kind != BalanceKindNone {
-		t.Fatalf("cleared balance = %+v, %v", zero, err)
+	balanceAdapter.SeedBalance(zeroEvidence(q))
+	balanceAdapter.ClearBalance(q.Registration, q.Currency)
+	if _, err := balanceAdapter.Balance(ctx, q); !errors.Is(err, errMissingBalance) {
+		t.Fatalf("cleared balance = %v", err)
 	}
 }
 
@@ -1215,8 +1214,8 @@ func e3bAssertCheckValidationAndNilAdapters(t *testing.T) {
 	if _, err := svc.evaluateUnpostedReturnsCheck(ctx, nil, e3bFinalChecker, "req", &SuspensionCase{}, typeActionContext{}, fixedInstant); err == nil {
 		t.Fatal("nil filing adapter = nil error, want error")
 	}
-	if _, err := svc.evaluateBalancesCheck(ctx, nil, &SuspensionCase{}, typeActionContext{}, fixedInstant); err == nil {
-		t.Fatal("nil balance adapter = nil error, want error")
+	if check, err := svc.evaluateBalancesCheck(ctx, nil, &SuspensionCase{}, typeActionContext{}, fixedInstant); err != nil || check.Outcome != SuspensionCheckFailed || check.Detail["reason"] != balanceUnavailable {
+		t.Fatalf("nil balance adapter = %+v, %v", check, err)
 	}
 }
 
@@ -1234,9 +1233,9 @@ func TestE3bSuspensionAdapterErrorsPropagate(t *testing.T) {
 		ctx, nil, e3bFinalChecker, "req", &SuspensionCase{TaxType: "vat"}, data, fixedInstant); !errors.Is(err, boom) {
 		t.Fatalf("failing filing adapter = %v, want upstream error", err)
 	}
-	if _, err := (&Service{balances: e3bFailingBalance{err: boom}}).evaluateBalancesCheck(
-		ctx, nil, &SuspensionCase{TaxType: "vat"}, data, fixedInstant); !errors.Is(err, boom) {
-		t.Fatalf("failing balance adapter = %v, want upstream error", err)
+	if check, err := (&Service{balances: e3bFailingBalance{err: boom}}).evaluateBalancesCheck(
+		ctx, nil, &SuspensionCase{TaxType: "vat"}, data, fixedInstant); err != nil || check.Outcome != SuspensionCheckFailed || check.Detail["reason"] != balanceUnavailable {
+		t.Fatalf("failing balance adapter = %+v, %v", check, err)
 	}
 }
 

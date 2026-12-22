@@ -131,3 +131,27 @@ func (l *Lease) heartbeat(ctx context.Context, cancel context.CancelCauseFunc, i
 		}
 	}
 }
+
+// Key identifies the claimed window for item queries.
+func (l *Lease) Key() Key { return l.key }
+
+// RecordFailure counts a rolled-back attempt without advancing progress.
+// Lock the current generation through the insert, just as Advance does for
+// successful items. Only the item key and count persist, never error details.
+func (l *Lease) RecordFailure(ctx context.Context, itemID int64) error {
+	tag, err := l.db.Exec(ctx, `
+ INSERT INTO job_item_failure (job,scope,due_window,item_id,attempts)
+ SELECT job,scope,due_window,$6,1 FROM job_run
+ WHERE job=$1 AND scope=$2 AND due_window=$3 AND token=$4
+ AND completed_at IS NULL AND expires_at > $5
+ FOR UPDATE
+ ON CONFLICT (job,scope,due_window,item_id) DO UPDATE
+ SET attempts=job_item_failure.attempts+1`, l.key.Job, l.key.Scope, l.key.Window, l.token, l.clock.Now(), itemID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return ErrLost
+	}
+	return nil
+}
