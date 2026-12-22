@@ -9,11 +9,28 @@ import (
 )
 
 const (
+	// SelectionPurposeDetail explains which requests can include tax choices.
+	SelectionPurposeDetail        = "use onboarding selections on full registration or dated additions on profile amendments"
 	selectionRefusedReason        = "refused"
 	selectionInvalidatesReason    = "invalidates_registration"
 	selectionVoluntaryPointerPart = "/voluntary"
 	selectionPointerPrefix        = "/selections/"
 )
+
+// AllowsSelections distinguishes dated additions to an existing registration
+// from onboarding selections that start on completion.
+func AllowsSelections(purpose string, choices []countrypack.TaxChoice) bool {
+	switch purpose {
+	case purposeFull, PurposeConversion:
+		return true
+	case PurposeProfileAmendment:
+		return !slices.ContainsFunc(choices, func(c countrypack.TaxChoice) bool {
+			return c.RequestedStart == "" || c.RequestedStart == countrypack.ReasonRequestedStartCompletion
+		})
+	default:
+		return false
+	}
+}
 
 // TaxChoiceFacts maps a profile snapshot onto the section 4 rule inputs. It
 // never carries identity or candidate data.

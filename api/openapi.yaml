@@ -10299,6 +10299,7 @@ components:
         refresh_gleif: { type: boolean, default: false, description: Request a local Level 1 and 2 snapshot for the supplied LEI. Unavailable records leave the save and reviewed relationships unchanged. }
         profile: { $ref: '#/components/schemas/ProfileInput' }
         selections:
+          description: Profile amendments accept tax type additions with an explicit requested_start date. The whole amendment requires Tier 3 proof and independent approval. Each addition then enters tax type review.
           type: array
           items: { $ref: '#/components/schemas/TaxChoice' }
         compulsory: { $ref: '#/components/schemas/CompulsoryRegistration' }
@@ -10326,6 +10327,7 @@ components:
             phone: { type: string }
             bank_reference: { type: string }
         selections:
+          description: Profile amendments accept tax type additions with an explicit requested_start date. The whole amendment requires Tier 3 proof and independent approval. Each addition then enters tax type review.
           type: array
           items: { $ref: '#/components/schemas/TaxChoice' }
     LightRequest:
@@ -10424,6 +10426,7 @@ components:
         reason: { type: string, maxLength: 500, description: Required when the application is rejected; optional otherwise. }
         profile: { $ref: '#/components/schemas/ProfileInput' }
         selections:
+          description: Profile amendments accept tax type additions with an explicit requested_start date. The whole amendment requires Tier 3 proof and independent approval. Each addition then enters tax type review.
           type: array
           items: { $ref: '#/components/schemas/TaxChoice' }
     RegistrationApproveRequest:
