@@ -15,6 +15,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
+
+	"github.com/mtjikuzu/civiclevy/internal/protected"
 )
 
 //go:embed migrations/*.sql
@@ -62,6 +64,7 @@ func digestMigrations(fsys fs.FS) (string, error) {
 
 // Store wraps a PostgreSQL connection pool and its migrated schema.
 type Store struct {
+	key      protected.Key
 	pool     *pgxpool.Pool
 	provider *goose.Provider
 	expected int64
@@ -80,6 +83,7 @@ type DBTX interface {
 type Option func(*storeConfig)
 
 type storeConfig struct {
+	key        protected.Key
 	migrations fs.FS
 }
 
@@ -92,7 +96,7 @@ func WithMigrations(fsys fs.FS) Option {
 // New parses url and prepares a connection pool. It does not require the
 // database to be reachable yet; connectivity is checked by Ready and Init.
 func New(ctx context.Context, url string, opts ...Option) (*Store, error) {
-	cfg := storeConfig{migrations: defaultMigrations}
+	cfg := storeConfig{key: protected.ProfileKey(nil), migrations: defaultMigrations}
 	for _, opt := range opts {
 		opt(&cfg)
 	}
@@ -114,7 +118,7 @@ func New(ctx context.Context, url string, opts ...Option) (*Store, error) {
 		return nil, fmt.Errorf("create migration provider: %w", err)
 	}
 
-	s := &Store{pool: pool, provider: provider}
+	s := &Store{key: cfg.key, pool: pool, provider: provider}
 	expected, err := s.expectedVersion()
 	if err != nil {
 		s.Close()
@@ -247,7 +251,7 @@ func (s *Store) WithTx(ctx context.Context, fn func(ctx context.Context, tx pgx.
 		}
 		err = tx.Commit(ctx)
 	}()
-	err = fn(ctx, tx)
+	err = fn(ctx, profileTx{tx, s.key})
 	return err
 }
 

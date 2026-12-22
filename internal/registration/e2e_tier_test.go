@@ -52,9 +52,11 @@ func effectiveFirstLine(t *testing.T, s *testServer, partyRef string) string {
 
 func effectivePhone(t *testing.T, s *testServer, partyRef string, revision int) string {
 	t.Helper()
-	return scalarString(t, s.store,
-		`SELECT profile->'contact'->>'phone'
-		 FROM party_profile_version WHERE party = $1 AND revision = $2`, partyRef, revision)
+	p, found, err := loadPartyProfile(t.Context(), s.store, partyRef, revision)
+	if err != nil || !found {
+		t.Fatalf("load contact: %v", err)
+	}
+	return stringValue(p.Contact.Phone)
 }
 
 func effectiveBank(t *testing.T, s *testServer, partyRef string, revision int) string {

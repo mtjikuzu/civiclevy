@@ -601,6 +601,37 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/registrations/shared-contacts:
+    get:
+      operationId: get_api_v1_registrations_shared_contacts
+      tags: [Registration]
+      summary: List shared primary contacts
+      description: Returns one row per normalized value shared by multiple current party profiles in scope.
+      x-access-policy:
+        roles: [checker]
+        ownership: own_office
+        office: own_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A checker with an assigned active office in scope; only shared contacts within the checker’s field and office scope are listed.
+      responses:
+        '200':
+          description: Shared contacts
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [kind, value, parties]
+                  properties:
+                    kind: { type: string, enum: [email, phone] }
+                    value: { type: string }
+                    parties: { type: array, items: { type: string }, minItems: 2 }
+              example: [{kind: email, value: shared@example.test, parties: [party-example-a, party-example-b]}]
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/registrations/review-queue:
     get:
       operationId: get_api_v1_registrations_review_queue

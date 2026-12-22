@@ -437,6 +437,7 @@ func individualWith(number, given, family string) map[string]any {
 	}
 	if number != "000000001" {
 		profile["bank_reference"] = e12bBankForNumber(number)
+		profile["contact"] = map[string]any{"email": number + "@example.test", "phone": "+1" + number}
 	}
 	return profile
 }
