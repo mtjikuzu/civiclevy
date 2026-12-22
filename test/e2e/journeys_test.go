@@ -28,8 +28,9 @@ func registryJourneys(s *suiteSession) []Journey {
 		{Capability: R3, Name: "party drafts and completeness", Run: s.journeyR3},
 		{Capability: R4, Name: "permanent TIN allocation and taxpayer lookup", Run: s.journeyR4},
 		{Capability: R5, Name: "duplicate identity prevention", Run: s.journeyR5},
-		{Capability: R6, Name: "return, correction and amendment decision", Run: s.journeyR6},
+		// Activate tax types before the turnover amendment reserves the taxpayer for transfer.
 		{Capability: R7, Name: "tax type request and activation", Run: s.journeyR7},
+		{Capability: R6, Name: "return, correction and amendment decision", Run: s.journeyR6},
 		{Capability: R8, Name: "segmentation and preserved decision history", Run: s.journeyR8},
 		{Capability: R9, Name: "parent suspension with independent checker", Run: s.journeyR9},
 		{Capability: R10, Name: "limited pass issue, use and revocation", Run: s.journeyR10},

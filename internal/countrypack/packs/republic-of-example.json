@@ -358,6 +358,8 @@
     ]
   },
   "profileFollowUp": {
+    "standardYearMonths": 12,
+    "maxTransitionalMonths": 18,
     "financialYearEndField": "/profile/financial_year_end",
     "primarySectorField": "/profile/primary_sector",
     "largeTaxpayerSectors": [ "4690" ],

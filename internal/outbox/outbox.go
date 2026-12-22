@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
@@ -129,6 +130,8 @@ type TransitionData struct {
 	TaxpayerReference     string       `json:"taxpayer_reference,omitempty"`
 	TIN                   string       `json:"tin,omitempty"`
 	TaxpayerRevision      int          `json:"taxpayer_revision,omitempty"`
+
+	YearEndPeriod *domain.YearEndPeriod `json:"transitional_period,omitempty"`
 }
 
 // TaskPayload carries the clearance task details delivered to a destination

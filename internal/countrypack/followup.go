@@ -16,6 +16,8 @@ const (
 // edits. Empty designation lists mean the pack designates no large-taxpayer
 // sectors and no certificate-printed fields.
 type ProfileFollowUpRules struct {
+	StandardYearMonths    int      `json:"standardYearMonths"`
+	MaxTransitionalMonths int      `json:"maxTransitionalMonths"`
 	FinancialYearEndField string   `json:"financialYearEndField,omitempty"`
 	PrimarySectorField    string   `json:"primarySectorField,omitempty"`
 	LargeTaxpayerSectors  []string `json:"largeTaxpayerSectors,omitempty"`

@@ -202,22 +202,12 @@ func (s *Service) SupervisorTransferQueue(ctx context.Context, actor auth.Princi
 	return out, nil
 }
 
-// verifyPromotionDestination verifies the configured large-taxpayer office for
-// an automatic sector transfer using the polygon when a coordinate exists, or
-// the business register (company record) otherwise.
+// verifyPromotionDestination checks an automatic transfer against the same
+// district and business register evidence used for officer requests.
 func (s *Service) verifyPromotionDestination(ctx context.Context, actor auth.Principal, requestID string,
-	info partyRecord, profile party.Profile, toOffice string) error {
-	address, ok := physicalAddress(profile)
-	if !ok {
-		if info.Kind == organisationKind {
-			if err := s.verifyCompanyRecord(ctx, actor, requestID, info, profile); err != nil {
-				return districtVerificationError(addressPointer, "business register did not confirm the organisation")
-			}
-		}
-		return nil
-	}
-	_, err := s.verifyDistrictDestination(ctx, actor, requestID, info, profile, address, toOffice)
-	return err
+	info partyRecord, profile party.Profile, toOffice string) (bool, error) {
+	address, _ := physicalAddress(profile)
+	return s.verifyDistrictDestination(ctx, actor, requestID, info, profile, address, toOffice)
 }
 
 func physicalAddress(profile party.Profile) (party.Address, bool) {

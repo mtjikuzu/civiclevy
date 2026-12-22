@@ -10,6 +10,7 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/outbound"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/store"
@@ -31,6 +32,8 @@ type FilingYearEndInstruction struct {
 	TaxpayerRevision int       `json:"taxpayer_revision"`
 	Instruction      string    `json:"instruction"`
 	CreatedAt        time.Time `json:"created_at"`
+
+	YearEndPeriod *domain.YearEndPeriod `json:"transitional_period,omitempty"`
 }
 
 func yearEndFilingReference(amendment string) string {
@@ -49,6 +52,7 @@ func yearEndInstructionFromEvent(event outbox.Event) (FilingYearEndInstruction, 
 		Taxpayer:         change.Taxpayer,
 		PreviousYearEnd:  change.PreviousYearEnd,
 		NewYearEnd:       change.NewYearEnd,
+		YearEndPeriod:    change.YearEndPeriod,
 		TaxpayerRevision: change.TaxpayerRevision,
 		Instruction:      FilingInstructionYearEndStub,
 		CreatedAt:        change.Time,
@@ -132,7 +136,7 @@ func (c *YearEndFilingConsumer) Instructions(ctx context.Context) ([]FilingYearE
 	}
 	rows, err := c.store.Query(ctx,
 		`SELECT reference, event_id, amendment, taxpayer, previous_year_end, new_year_end,
-		        taxpayer_revision, instruction, created_at
+		        taxpayer_revision, instruction, created_at, payload->'transitional_period'
 		 FROM year_end_filing_instruction
 		 ORDER BY created_at, reference`,
 	)
@@ -146,7 +150,7 @@ func (c *YearEndFilingConsumer) Instructions(ctx context.Context) ([]FilingYearE
 		if err := rows.Scan(
 			&instruction.Reference, &instruction.EventID, &instruction.Amendment, &instruction.Taxpayer,
 			&instruction.PreviousYearEnd, &instruction.NewYearEnd, &instruction.TaxpayerRevision,
-			&instruction.Instruction, &instruction.CreatedAt,
+			&instruction.Instruction, &instruction.CreatedAt, &instruction.YearEndPeriod,
 		); err != nil {
 			return nil, fmt.Errorf("scan filing year end instruction: %w", err)
 		}
