@@ -174,3 +174,32 @@ func CheckTakeover(ctx context.Context, db store.DBTX, partyRef string, base, pr
 	}
 	return validateTakeover(ref, base, proposed)
 }
+
+// CheckAmendmentHistory protects takeover locks and retired branch references
+// at draft creation, revision, submission and final review.
+func CheckAmendmentHistory(ctx context.Context, db store.DBTX, partyRef string, base, proposed Profile) error {
+	if err := CheckTakeover(ctx, db, partyRef, base, proposed); err != nil {
+		return err
+	}
+	current := branchesByReference(base.Branches)
+	var added []string
+	for _, b := range proposed.Branches {
+		if _, ok := current[b.Reference]; !ok {
+			added = append(added, b.Reference)
+		}
+	}
+	if len(added) == 0 {
+		return nil
+	}
+	var reused bool
+	err := db.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM party_profile_version v, jsonb_array_elements(v.profile->'branches') b
+		WHERE v.party=$1 AND b->>'reference'=ANY($2::text[]))`, partyRef, added).Scan(&reused)
+	if err != nil {
+		return fmt.Errorf("check branch history: %w", err)
+	}
+	if reused {
+		return &ValidationError{Issues: []FieldIssue{{Pointer: branchesPath, Reason: "duplicate", Detail: "removed branch references cannot be reused"}}}
+	}
+	return nil
+}
