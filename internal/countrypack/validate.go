@@ -53,6 +53,7 @@ func (p *Pack) validate(now time.Time) error {
 		p.checkOwnershipRules,
 		p.checkAgeBounds,
 		p.checkSubtypes,
+		p.checkDigitalVAT,
 		p.checkAccreditations,
 		p.checkFormats,
 		p.checkCustomsTraderCodes,
@@ -1129,6 +1130,26 @@ func (p *Pack) checkAgeBounds() error {
 	}
 	if p.MaximumPlausibleAge < p.MinimumAge {
 		return invalid("maximumPlausibleAge", reasonImpossibleRange)
+	}
+	return nil
+}
+
+func (p *Pack) checkDigitalVAT() error {
+	const setting = "digitalVatDomesticRequirements"
+	if p.DigitalVATDomesticRequirements == nil {
+		return invalid(setting, "explicit list required")
+	}
+	seen := map[string]bool{}
+	for _, field := range p.DigitalVATDomesticRequirements {
+		switch field {
+		case "address", "bank", "fiscal_representative":
+		default:
+			return invalid(setting, "unknown domestic requirement")
+		}
+		if seen[field] {
+			return invalid(setting, reasonDuplicateCode)
+		}
+		seen[field] = true
 	}
 	return nil
 }

@@ -177,6 +177,7 @@ type Profile struct {
 	ExpectedRefund           *domain.Decimal `json:"expected_refund,omitempty"`
 	DeclaredNetAssets        *domain.Decimal `json:"declared_net_assets,omitempty"`
 	InformalActivity         *bool           `json:"informal_activity,omitempty"`
+	DigitalVAT               *DigitalVAT     `json:"digital_vat,omitempty"`
 	BankReference            *string         `json:"bank_reference,omitempty"`
 	LEI                      *string         `json:"lei,omitempty"`
 	FinancialYearEnd         *string         `json:"financial_year_end,omitempty"`
@@ -228,6 +229,7 @@ type profileInput struct {
 	ExpectedRefund           *string        `json:"expected_refund"`
 	DeclaredNetAssets        *string        `json:"declared_net_assets"`
 	InformalActivity         *bool          `json:"informal_activity"`
+	DigitalVAT               *DigitalVAT    `json:"digital_vat"`
 	BankReference            *string        `json:"bank_reference"`
 	LEI                      *string        `json:"lei"`
 	FinancialYearEnd         *string        `json:"financial_year_end"`
@@ -273,6 +275,7 @@ func (in *profileInput) toProfile(pack *countrypack.Pack, out *issueList) Profil
 		ImportIntent:             in.ImportIntent,
 		ExportIntent:             in.ExportIntent,
 		InformalActivity:         in.InformalActivity,
+		DigitalVAT:               in.DigitalVAT,
 		BankReference:            in.BankReference,
 		LEI:                      in.LEI,
 		FinancialYearEnd:         in.FinancialYearEnd,
@@ -359,6 +362,7 @@ func validateProfile(kind, purpose string, p *Profile, pack *countrypack.Pack, n
 	validateTaxResidencies(p, pack, out)
 	validateCRSClassification(p, kind, pack, out)
 	validateEconomic(p, kind, purpose, pack, out)
+	validateDigitalVAT(p, kind, purpose, pack, out)
 }
 
 func rejectOrganisationFields(p *Profile, out *issueList) {

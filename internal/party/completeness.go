@@ -192,6 +192,14 @@ func (r *fieldRequirements) shared(p *Profile, purpose string, pack *countrypack
 	r.require("/profile/residence_status", "residence status is required", missingText(p.ResidenceStatus))
 	r.require("/profile/residence_country", "residence country is required", missingText(p.ResidenceCountry))
 	r.require("/profile/evidence/reference", "evidence reference is required", p.Evidence == nil || missingText(p.Evidence.Reference))
+	if purpose == PurposeDigitalVAT {
+		for i := range p.Addresses {
+			r.checkAddressFields(i, &p.Addresses[i], pack)
+		}
+		r.digitalVAT(p, pack)
+		r.contact(p.Contact)
+		return
+	}
 	r.addresses(p.Addresses, pack)
 	r.contact(p.Contact)
 	r.activity(p, purpose)

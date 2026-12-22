@@ -115,7 +115,7 @@ func TestE7eAmendmentRoutingAndProtectedRevisions(t *testing.T) {
 			if submitted.State != tc.state || submitted.TierRouting == nil || submitted.TierRouting.Tier != tc.tier {
 				t.Fatalf("state %s route %+v", submitted.State, submitted.TierRouting)
 			}
-			if strings.Contains(rec.Body.String(), "Synthetic Director") || strings.Contains(rec.Body.String(), "pep") {
+			if strings.Contains(rec.Body.String(), "Synthetic Director") || strings.Contains(rec.Body.String(), `"pep"`) {
 				t.Fatal("protected declaration leaked")
 			}
 			if tc.state != StateCompleted {

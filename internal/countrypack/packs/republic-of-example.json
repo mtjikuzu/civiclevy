@@ -172,6 +172,7 @@
     { "from": "public_body", "to": "*", "allowed": false, "rule": "legal_form.public_body_immutable" },
     { "from": "international_organisation", "to": "*", "allowed": false, "rule": "legal_form.international_organisation_immutable" }
   ],
+  "digitalVatDomesticRequirements": [],
   "requireSubtype": { "individual": false, "organisation": false },
   "minimumAge": 16,
   "maximumPlausibleAge": 120,
