@@ -1496,7 +1496,7 @@ func (h handler) handleLookup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	use := emergencyUse{reference: r.Header.Get("Emergency-Grant"), purpose: r.Header.Get("Emergency-Purpose")}
-	w.Header().Set("Cache-Control", "no-store")
+	preventResponseStorage(w)
 	view, err := h.svc.lookupDossier(r.Context(), principal, api.RequestID(r.Context()), r.PathValue("tin"), use)
 	if err != nil {
 		writeError(w, r, err)
@@ -1766,7 +1766,7 @@ func safeDetail(status int) string {
 
 func (h handler) handleCertificate(kind string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
+		preventResponseStorage(w)
 		if r.Method != http.MethodGet {
 			writeMethodNotAllowed(w, r, http.MethodGet)
 			return
@@ -1843,7 +1843,7 @@ func (h handler) handleReveal(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
+	preventResponseStorage(w)
 	writeJSON(w, map[string]any{"value": value})
 }
 
@@ -1858,4 +1858,8 @@ func (h handler) handleEmergencyGrant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, grant)
+}
+
+func preventResponseStorage(w http.ResponseWriter) {
+	w.Header().Set("Cache-Control", "no-store")
 }
