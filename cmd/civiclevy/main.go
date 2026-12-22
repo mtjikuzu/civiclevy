@@ -140,6 +140,9 @@ func wireStoreServices(ctx context.Context, st *store.Store, pack *countrypack.P
 	if dir := getenv("CIVICLEVY_EID_DIR"); dir != "" {
 		svc.SetEID(external.LocalEID{Files: os.DirFS(dir)})
 	}
+	if dir := getenv("CIVICLEVY_COMPANY_DIR"); dir != "" {
+		svc.SetCompanyRegistry(os.DirFS(dir))
+	}
 	if dir := getenv("CIVICLEVY_GLEIF_DIR"); dir != "" {
 		svc.SetDirectory(external.LocalGLEIF{Files: os.DirFS(dir)})
 	}
@@ -178,7 +181,7 @@ func wireStoreServices(ctx context.Context, st *store.Store, pack *countrypack.P
 	}
 	deliveryHandler := delivery.NewHandler(dispatcher)
 	opts = append(opts, server.WithRoute(delivery.Path, deliveryHandler), server.WithRoute(delivery.Path+"/", deliveryHandler))
-	startEventDelivery(ctx, dispatcher, regSvc.DispatchNotices)
+	startEventDelivery(ctx, dispatcher, regSvc.DispatchNotices, svc.RetryCompanyEntry)
 	return opts, nil
 }
 

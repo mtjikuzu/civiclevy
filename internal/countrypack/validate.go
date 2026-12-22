@@ -766,6 +766,9 @@ func (p *Pack) checkTaxesRange() error {
 }
 
 func (p *Pack) checkChecksRange() error {
+	if p.Checks.CompanyEntrySeconds <= 0 || p.Checks.CompanyEntrySeconds > 3 || p.Checks.AttemptsPerCycle < 2 {
+		return invalid("checks", reasonImpossibleRange)
+	}
 	if p.Checks.TimeoutSeconds <= 0 || p.Checks.AttemptsPerCycle <= 0 {
 		return invalid("checks", reasonImpossibleRange)
 	}

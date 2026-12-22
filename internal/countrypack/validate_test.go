@@ -248,6 +248,9 @@ func TestValidationRules(t *testing.T) {
 		{name: "processing deadline", setting: "processing.digitalVatDeadlineHours", mutate: func(m map[string]any) {
 			set(obj(m, "processing"), "digitalVatDeadlineHours", 0)
 		}},
+		{name: "company entry deadline", setting: "checks", mutate: func(m map[string]any) {
+			set(obj(m, "checks"), "companyEntrySeconds", 4)
+		}},
 		{name: "checks range", setting: "checks", mutate: func(m map[string]any) {
 			set(obj(m, "checks"), "timeoutSeconds", 0)
 		}},

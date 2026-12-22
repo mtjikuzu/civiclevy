@@ -77,6 +77,23 @@ Set `CIVICLEVY_EID_DIR` to a trusted directory populated by the local verifier. 
 
 The matching applicant can POST `{"kind":"individual","purpose":"full","eid_assertion":"resident","profile":{}}` to `/api/v1/parties/drafts`. The opening schema lists locked fields. The document key still participates in duplicate screening and the separate evidence token supports bank verification. The pack's `identity.eidReference` selects `hmac-sha256` with the protected profile key or `disabled`. The assertion handle and raw subject stay out of the profile.
 
+### Company verification during capture
+
+Set `CIVICLEVY_COMPANY_DIR` to a trusted directory of local registry records keyed by normalized company number. For example, `00001234.json` can contain this synthetic record.
+
+```json
+{
+  "company_number": "00001234",
+  "verified": true,
+  "legal_name": "Example Holdings Ltd",
+  "incorporation_date": "2020-01-01",
+  "status": "active",
+  "directors": ["Ada Example"]
+}
+```
+
+Creating or revising an organisation registration draft with a company number returns `company_check`. Only the number goes to the registry under the company grant. Verified facts stay separate from the profile. A supplied name or date must match. The example pack allows three seconds for the lookup. On timeout the draft stays editable and the background poller retries using the pack's retry delays. GET the draft to see the latest result for its current revision.
+
 ### Optional local GLEIF refresh
 
 Set `CIVICLEVY_GLEIF_DIR` to a trusted directory of local JSON records, one per uppercase LEI. For example, `TEST00SYNTHETICAAA22.json` can contain the following synthetic record.
