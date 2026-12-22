@@ -691,8 +691,16 @@ func queueAmendmentDecision(ctx context.Context, tx pgx.Tx, in decisionInput) er
 	if route.Tier != countrypack.ChangeTierMedium && route.Tier != countrypack.ChangeTierHigh {
 		return nil
 	}
+	// Assisted drafts belong to the walk-in workflow and can lack an owner.
+	target, found, err := loadPartyByReference(ctx, tx, app.Party, false)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return fmt.Errorf("missing party for amendment %s", app.Reference)
+	}
 	_, err = outbox.AppendOwnerNotice(ctx, tx, outbox.OwnerNotice{
-		Request: app.Reference, Owner: app.Owner, Revision: app.Revision,
+		Request: app.Reference, Owner: target.Owner, Revision: app.Revision,
 		TargetKind: PurposeProfileAmendment, Purpose: app.Purpose,
 		Kind: outbox.ActionAmendmentDecision, Outcome: in.action, NextState: in.action,
 		Reference: strconv.Itoa(app.Revision), Time: in.now,
