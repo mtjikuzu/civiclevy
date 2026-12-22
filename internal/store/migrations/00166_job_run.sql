@@ -1,7 +1,7 @@
 -- +goose Up
 CREATE TABLE job_run (
-    job text NOT NULL CHECK (job <> ''),
-    scope text NOT NULL CHECK (scope <> ''),
+    job text NOT NULL CHECK (char_length(job) > 0),
+    scope text NOT NULL CHECK (char_length(scope) > 0),
     due_window timestamptz NOT NULL,
     cutoff timestamptz NOT NULL,
     token bigint NOT NULL DEFAULT 1 CHECK (token > 0),
