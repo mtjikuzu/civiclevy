@@ -343,11 +343,12 @@ type Decision struct {
 
 // TaxpayerSummary is the active taxpayer binding for a completed application.
 type TaxpayerSummary struct {
-	Reference    string `json:"reference"`
-	Party        string `json:"party"`
-	TIN          string `json:"tin"`
-	RegisteredOn string `json:"registered_on"`
-	Status       string `json:"status"`
+	SimplifiedVATOnly bool   `json:"simplified_vat_only,omitempty"`
+	Reference         string `json:"reference"`
+	Party             string `json:"party"`
+	TIN               string `json:"tin"`
+	RegisteredOn      string `json:"registered_on"`
+	Status            string `json:"status"`
 }
 
 // ProfileView is the scoped lookup result by TIN and the owner's own profile.

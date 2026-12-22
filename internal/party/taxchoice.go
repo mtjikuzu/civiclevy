@@ -26,15 +26,16 @@ func TaxChoiceFacts(profile Profile, today string, initial, skipStart bool) coun
 		employees = *profile.EmployeeCount
 	}
 	return countrypack.TaxChoiceFacts{
-		Resident:         profileString(profile.ResidenceStatus) == residenceResident,
-		EconomicActivity: profileFlag(profile.EconomicActivity),
-		AnnualTurnover:   turnover,
-		EmployeeCount:    employees,
-		ImportIntent:     profileFlag(profile.ImportIntent),
-		ExportIntent:     profileFlag(profile.ExportIntent),
-		Initial:          initial,
-		Today:            today,
-		SkipStart:        skipStart,
+		SimplifiedVATOnly: profile.SimplifiedVATOnly || profile.DigitalVAT != nil,
+		Resident:          profileString(profile.ResidenceStatus) == residenceResident,
+		EconomicActivity:  profileFlag(profile.EconomicActivity),
+		AnnualTurnover:    turnover,
+		EmployeeCount:     employees,
+		ImportIntent:      profileFlag(profile.ImportIntent),
+		ExportIntent:      profileFlag(profile.ExportIntent),
+		Initial:           initial,
+		Today:             today,
+		SkipStart:         skipStart,
 	}
 }
 

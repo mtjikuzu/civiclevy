@@ -2,6 +2,7 @@ package registration
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 )
 
@@ -62,7 +63,7 @@ func exampleSimulations() map[string]simulation {
 		company: {proof: "COMPANY12345", match: func(f map[string]string) bool {
 			// The second company is registered but inactive.
 			active := map[string]bool{"00001234": true, "00001235": false}
-			return active[f["company_number"]] && (f["incorporation_country"] == "HOME" || f["incorporation_country"] == "AWAY") &&
+			return active[f[fieldCompanyNumber]] && exampleCountry(f[fieldIncorporationCountry]) &&
 				f["registered_name"] == "Example Holdings Ltd" && f["incorporation_date"] == "2020-01-01"
 		}},
 		bank: {match: func(f map[string]string) bool {
@@ -72,6 +73,66 @@ func exampleSimulations() map[string]simulation {
 			}
 			return strings.HasPrefix(f["bank_token"], "BANKU") && f["subject_evidence_token"] == exampleCivilProof
 		}},
+		ownershipProvider: {match: exampleOwnershipMatch},
+		telecomProvider: {match: func(f map[string]string) bool {
+			switch f[channelPhone] {
+			case "+12345678", "+12345679", "+19876543":
+				return true
+			}
+			return false
+		}},
+		utilityProvider:  {match: exampleUtilityMatch},
 		registryProvider: {match: func(map[string]string) bool { return true }},
 	}
+}
+
+func exampleCountry(country string) bool {
+	return country == "HOME" || country == "AWAY"
+}
+
+func exampleUtilityMatch(f map[string]string) bool {
+	if !exampleCountry(f["country"]) || f["locality"] != "Town" {
+		return false
+	}
+	switch f["first_line"] {
+	case "1 Main St", "2 Corrected St", "3 North Road", "1 Subsidiary Road", "1 Group Road", "1 Default Date Road",
+		"1 Company Road", "1 Exchange Road", "2 Shared Road", "2 Other Road", "2 Holder Road":
+		return true
+	}
+	return false
+}
+
+func exampleOwnershipMatch(f map[string]string) bool {
+	if !exampleCountry(f[fieldIncorporationCountry]) {
+		return false
+	}
+	switch f[fieldCompanyNumber] {
+	case "00001234", "00001239", "00004321", "00005555", "00009999":
+		if matchesExampleOfficers(f[fieldOwnershipDigest]) {
+			return true
+		}
+		if f[fieldCompanyNumber] != "00001234" {
+			return false
+		}
+		trust := []OwnershipParty{
+			{Role: "settlor", FullName: "Synthetic Settlor", Identifier: "SET", ProfitPercent: "25", PEP: true},
+			{Role: "protector", FullName: "Synthetic Protector", Identifier: "PRO", EffectiveControl: true},
+			{Role: "beneficiary", FullName: "Synthetic Beneficiary", Identifier: "BEN", OwnershipPercent: "24.99"},
+			{Role: "trustee", FullName: "Synthetic Trustee", IdentifierAbsenceReason: "Pending issue"},
+		}
+		return matchesDeclaration(f[fieldOwnershipDigest], trust)
+	}
+	return false
+}
+
+func matchesExampleOfficers(digest string) bool {
+	return matchesDeclaration(digest, []OwnershipParty{
+		{Role: "senior_managing_official", FullName: "Example Manager", Identifier: "M01"},
+		{Role: "public_officer", FullName: "Example Officer", Identifier: "P01"},
+	})
+}
+
+func matchesDeclaration(digest string, people []OwnershipParty) bool {
+	raw, err := json.Marshal(people)
+	return err == nil && digest == declarationDigest(raw)
 }

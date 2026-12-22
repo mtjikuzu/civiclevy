@@ -29,6 +29,9 @@ func (s *Service) WithdrawLegalReferral(ctx context.Context, actor auth.Principa
 		if err := releaseReferralHold(ctx, tx, &app, now); err != nil {
 			return result{}, err
 		}
+		if err := s.checkDigitalDeadline(ctx, tx, app, string(actor.ID), requestID, now); err != nil {
+			return result{}, err
+		}
 		changed := []string{fieldLegalReferral, fieldHolds}
 		if previous != app.State {
 			changed = append(changed, fieldState)

@@ -44,7 +44,7 @@ func TestE13cBirthDateAndGenderRaiseSimilarNamesToBlockingHold(t *testing.T) {
 func TestE13cBusinessAliasAndTradeNumberScore90AndAllowApproval(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
-	first := e8efOrganisation("00001236", "Acorn Ltd")
+	first := e8efOrganisation("00004321", "Acorn Ltd")
 	first["trading_names"] = []string{"Tree Shop", "Red Island"}
 	first["trade_number"] = "TR-123"
 	first["contact"] = map[string]any{"email": "acorn@example.test"}
@@ -75,7 +75,7 @@ func TestE13cScreenApprovedAliasAmendment(t *testing.T) {
 	profile["trading_names"] = []string{"Sun Market"}
 	amendment := e2gCompanyAmendment(t, s, profile)
 	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment), reviewApproveBody(t, 1), ""), http.StatusOK)
-	next := e8efOrganisation("00001236", "Acorn Ltd")
+	next := e8efOrganisation("00004321", "Acorn Ltd")
 	next["contact"] = map[string]any{"email": "acorn@example.test"}
 	next["trading_name"] = "Sun Market"
 	draft := createDraft(t, s, tokenOther, "organisation", "full", next)

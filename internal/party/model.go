@@ -145,6 +145,9 @@ type Contact struct {
 // Profile is the stored proposed party snapshot. Money fields use the exact
 // decimal type so values survive storage and JSON without floating point.
 type Profile struct {
+	// SimplifiedVATOnly comes from the original registration, never from editable fields.
+	SimplifiedVATOnly bool `json:"-"`
+
 	eidHash         string           `json:"-"`
 	Gender          *string          `json:"gender,omitempty"`
 	VitalStatus     *string          `json:"vital_status,omitempty"`
