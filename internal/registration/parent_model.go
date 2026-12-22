@@ -113,6 +113,7 @@ type TaxpayerStatusView struct {
 // Each permission combines the parent status history, the type status history
 // and current eligibility, so either history alone can never grant access.
 type EffectivePermissionsView struct {
+	Cutoff      time.Time             `json:"cutoff"`
 	Taxpayer    string                `json:"taxpayer"`
 	TIN         string                `json:"tin"`
 	Date        string                `json:"date"`
