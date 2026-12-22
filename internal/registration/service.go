@@ -3561,11 +3561,15 @@ func (s *Service) authorizeTaxChoiceRead(actor auth.Principal, partyInfo partyRe
 // LookupByTIN returns a party profile and active taxpayer binding to scoped
 // staff in the party's serving office.
 func (s *Service) LookupByTIN(ctx context.Context, actor auth.Principal, requestID, tin string) (ProfileView, error) {
+	return s.lookupDossier(ctx, actor, requestID, tin, emergencyUse{})
+}
+
+func (s *Service) lookupDossier(ctx context.Context, actor auth.Principal, requestID, tin string, use emergencyUse) (ProfileView, error) {
 	tin = s.pack.TINRule().SearchTIN(tin)
 	var out ProfileView
 	var outcomeErr error
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		view, resultErr, txErr := s.lookupByTINTx(ctx, tx, actor, requestID, tin)
+		view, resultErr, txErr := s.lookupByTINTx(ctx, tx, actor, requestID, tin, use)
 		if txErr != nil {
 			return txErr
 		}
@@ -3582,7 +3586,7 @@ func (s *Service) LookupByTIN(ctx context.Context, actor auth.Principal, request
 	return out, nil
 }
 
-func (s *Service) lookupByTINTx(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID, tin string) (ProfileView, error, error) {
+func (s *Service) lookupByTINTx(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID, tin string, use emergencyUse) (ProfileView, error, error) {
 	if actor.ID == "" || !actor.HasAnyRole(auth.RoleMaker, auth.RoleChecker, auth.RoleAuditor) || !s.validStaffOffice(actor) {
 		return ProfileView{}, domain.ErrForbidden, s.recordReadDenied(ctx, tx, actor, auditReadInput{office: refusalOffice(actor), requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetLookup, reason: refusalReasonForbidden})
 	}
@@ -3597,14 +3601,8 @@ func (s *Service) lookupByTINTx(ctx context.Context, tx pgx.Tx, actor auth.Princ
 	if !found {
 		return ProfileView{}, domain.ErrNotFound, s.recordReadDenied(ctx, tx, actor, auditReadInput{office: string(actor.Office), requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetLookup, reason: refusalReasonNotFound})
 	}
-	if !s.assignmentMatches(actor, partyInfo.Office, partyInfo.segment) {
-		allowed, accessErr := s.receivingDossierAccess(ctx, tx, actor, taxpayer.Reference, partyInfo.segment)
-		if accessErr != nil {
-			return ProfileView{}, nil, accessErr
-		}
-		if !allowed {
-			return ProfileView{}, domain.ErrNotFound, s.recordReadDenied(ctx, tx, actor, auditReadInput{office: string(actor.Office), requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetLookup, reason: refusalReasonNotFound})
-		}
+	if denied, err := s.authorizeLookup(ctx, tx, actor, requestID, partyInfo, taxpayer, use); err != nil || denied != nil {
+		return ProfileView{}, denied, err
 	}
 	profile, found, err := loadPartyProfile(ctx, tx, partyInfo.Reference, partyInfo.Revision)
 	if err != nil {
@@ -3612,9 +3610,6 @@ func (s *Service) lookupByTINTx(ctx context.Context, tx pgx.Tx, actor auth.Princ
 	}
 	if !found {
 		return ProfileView{}, nil, fmt.Errorf("party profile missing for %s", partyInfo.Reference)
-	}
-	if err := s.recordRead(ctx, tx, actor, auditReadInput{office: partyInfo.Office, requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetLookup, target: partyInfo.Reference, reason: "taxpayer_lookup"}); err != nil {
-		return ProfileView{}, nil, err
 	}
 	view, err := s.profileViewFromTx(ctx, tx, partyInfo, taxpayer, profile, true)
 	if err != nil {
@@ -3624,6 +3619,22 @@ func (s *Service) lookupByTINTx(ctx context.Context, tx pgx.Tx, actor auth.Princ
 	view.DisplayName = protected.Name(view.DisplayName)
 	view.LegalReferrals, err = s.dossierReferrals(ctx, tx, partyInfo.Reference)
 	return view, nil, err
+}
+
+func (s *Service) authorizeLookup(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, partyInfo partyRecord, taxpayer TaxpayerSummary, use emergencyUse) (error, error) {
+	if use != (emergencyUse{}) {
+		return s.useEmergencyGrant(ctx, tx, actor, requestID, partyInfo.Reference, taxpayer.Reference, use)
+	}
+	if !s.assignmentMatches(actor, partyInfo.Office, partyInfo.segment) {
+		allowed, accessErr := s.receivingDossierAccess(ctx, tx, actor, taxpayer.Reference, partyInfo.segment)
+		if accessErr != nil {
+			return nil, accessErr
+		}
+		if !allowed {
+			return domain.ErrNotFound, s.recordReadDenied(ctx, tx, actor, auditReadInput{office: string(actor.Office), requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetLookup, reason: refusalReasonNotFound})
+		}
+	}
+	return nil, s.recordRead(ctx, tx, actor, auditReadInput{office: partyInfo.Office, requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetLookup, target: partyInfo.Reference, reason: "taxpayer_lookup"})
 }
 
 // OwnProfile returns the profile bound to the signed-in owner.

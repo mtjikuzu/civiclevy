@@ -1,6 +1,8 @@
 {
   "name": "Republic of Example",
   "registryAccess": {
+    "emergencyMinutes": 60,
+    "securityRecipient": "security@example.test",
     "regionalSegments": ["individual", "micro", "small", "medium", "sme", "informal", "customs_only"],
     "unmask": {
       "identity": "supervisor", "phone": "supervisor", "email": "supervisor",
