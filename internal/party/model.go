@@ -144,6 +144,9 @@ type Contact struct {
 // Profile is the stored proposed party snapshot. Money fields use the exact
 // decimal type so values survive storage and JSON without floating point.
 type Profile struct {
+	eidHash         string           `json:"-"`
+	Gender          *string          `json:"gender,omitempty"`
+	VitalStatus     *string          `json:"vital_status,omitempty"`
 	DeclaredSize    *string          `json:"declared_size,omitempty"`
 	ownership       []OwnershipParty `json:"-"`
 	OwnershipCipher []byte           `json:"-"`
@@ -202,6 +205,8 @@ type Profile struct {
 // exact decimals, so an invalid amount becomes a field issue rather than a
 // malformed-body rejection.
 type profileInput struct {
+	Gender       *string          `json:"gender"`
+	VitalStatus  *string          `json:"vital_status"`
 	DeclaredSize *string          `json:"declared_size"`
 	Ownership    []OwnershipParty `json:"ownership"`
 
@@ -265,6 +270,8 @@ func (in *profileInput) toProfile(pack *countrypack.Pack, out *issueList) Profil
 		SpouseTIN:                in.SpouseTIN,
 		FamilyName:               in.FamilyName,
 		BirthDate:                in.BirthDate,
+		Gender:                   in.Gender,
+		VitalStatus:              in.VitalStatus,
 		Nationality:              in.Nationality,
 		ArrivalDate:              in.ArrivalDate,
 		RegisteredName:           in.RegisteredName,
@@ -356,6 +363,13 @@ func validateProfile(kind, purpose string, p *Profile, pack *countrypack.Pack, n
 	case kindOrganisation:
 		rejectIndividualFields(p, out)
 	}
+	if !p.VerifiedEID() {
+		rejectField(p.Gender, pointerGender, "unverified profile", out)
+		rejectField(p.VitalStatus, pointerVitalStatus, "unverified profile", out)
+	} else {
+		checkText(p.Gender, pointerGender, 40, true, out)
+		checkText(p.VitalStatus, pointerVitalStatus, 40, true, out)
+	}
 	validateResidence(p, pack, out)
 	switch kind {
 	case kindIndividual:
@@ -400,11 +414,11 @@ func rejectIndividualFields(p *Profile, out *issueList) {
 	rejectField(p.MaritalStatus, pointerMaritalStatus, "organisation", out)
 	rejectField(p.SpouseName, pointerSpouseName, "organisation", out)
 	rejectField(p.SpouseTIN, pointerSpouseTIN, "organisation", out)
-	rejectField(p.GivenNames, "/profile/given_names", "organisation", out)
-	rejectField(p.FamilyName, "/profile/family_name", "organisation", out)
+	rejectField(p.GivenNames, pointerGivenNames, "organisation", out)
+	rejectField(p.FamilyName, pointerFamilyName, "organisation", out)
 	rejectField(p.BirthDate, pointerBirthDate, "organisation", out)
 	rejectField(p.ArrivalDate, pointerArrivalDate, "organisation", out)
-	rejectField(p.Nationality, "/profile/nationality", "organisation", out)
+	rejectField(p.Nationality, pointerNationality, "organisation", out)
 	if p.Identity != nil {
 		out.add("/profile/identity", "not_allowed", "identity document is not valid for an organisation")
 	}

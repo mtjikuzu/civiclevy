@@ -60,13 +60,14 @@ func (p *Profile) ProtectOwnership(key protected.Key, prior []byte) error {
 
 type storedProfile Profile
 type profileSnapshot struct {
+	EIDHash string `json:"eid_hash,omitempty"`
 	storedProfile
 	Ownership []byte `json:"ownership,omitempty"`
 }
 
 // StoredJSON includes the encrypted declaration only for storage and change capture.
 func (p Profile) StoredJSON() ([]byte, error) {
-	return json.Marshal(profileSnapshot{storedProfile(p), p.OwnershipCipher})
+	return json.Marshal(profileSnapshot{p.eidHash, storedProfile(p), p.OwnershipCipher})
 }
 
 // UnmarshalJSON restores a stored snapshot. Public requests use profileInput.
@@ -76,6 +77,7 @@ func (p *Profile) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*p = Profile(snapshot.storedProfile)
+	p.eidHash = snapshot.EIDHash
 	p.OwnershipCipher = snapshot.Ownership
 	return nil
 }
