@@ -158,3 +158,11 @@ func insertEntitySnapshot(ctx context.Context, db store.DBTX, d Draft, m externa
 		d.Reference, d.Revision, m.LEI, m.LegalName, m.DirectParentLEI, m.UltimateParentLEI, d.UpdatedAt)
 	return err
 }
+
+func individualTINExists(ctx context.Context, db store.DBTX, tin, subject string) (bool, error) {
+	var found bool
+	err := db.QueryRow(ctx, `SELECT EXISTS (
+ SELECT 1 FROM taxpayer t JOIN party p ON p.reference=t.party
+ WHERE t.tin=$1 AND p.kind='individual' AND p.reference<>$2)`, tin, subject).Scan(&found)
+	return found, err
+}

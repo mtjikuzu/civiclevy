@@ -1006,6 +1006,9 @@ func (s *Service) submitCore(ctx context.Context, tx pgx.Tx, actor auth.Principa
 	if err := s.validateSubmitRequest(app, req, now); err != nil {
 		return result{}, err
 	}
+	if err := party.CheckSpouseLink(ctx, tx, app.Profile, app.Party); err != nil {
+		return result{}, refuse(app.Reference, app.Office, err)
+	}
 	if app.Purpose == PurposeProfileAmendment {
 		return s.submitWithReservation(ctx, tx, actor, requestID, app, req, now)
 	}
@@ -1899,6 +1902,9 @@ func (s *Service) reviseCore(ctx context.Context, tx pgx.Tx, in reviseInput) (re
 	reason, profile, selections, err := s.validateReviseRequest(app, req, today)
 	if err != nil {
 		return result{}, err
+	}
+	if err := party.CheckSpouseLink(ctx, tx, profile, app.Party); err != nil {
+		return result{}, refuse(app.Reference, app.Office, err)
 	}
 	if app.Purpose == PurposeProfileAmendment {
 		if err := s.validateAmendmentRevise(ctx, tx, app, profile, today); err != nil {

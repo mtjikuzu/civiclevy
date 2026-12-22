@@ -5991,6 +5991,9 @@ components:
       properties:
         given_names: { type: string, maxLength: 160 }
         family_name: { type: string, maxLength: 160 }
+        marital_status: { type: string, description: Individual marital status code from the country pack. }
+        spouse_name: { type: string, maxLength: 160, description: Required at submission for individual statuses marked requiresSpouse. }
+        spouse_tin: { type: string, description: Optional issued individual TIN checked against the pack and registry. }
         birth_date: { type: string, format: date }
         nationality: { type: string }
         registered_name: { type: string, maxLength: 160 }
@@ -6057,6 +6060,9 @@ components:
           items: { $ref: '#/components/schemas/OwnershipParty' }
         given_names: { type: string, maxLength: 160 }
         family_name: { type: string, maxLength: 160 }
+        marital_status: { type: string, description: Individual marital status code from the country pack. }
+        spouse_name: { type: string, maxLength: 160, description: Required at submission for individual statuses marked requiresSpouse. }
+        spouse_tin: { type: string, description: Optional issued individual TIN checked against the pack and registry. }
         birth_date: { type: string, format: date }
         nationality: { type: string }
         registered_name: { type: string, maxLength: 160 }

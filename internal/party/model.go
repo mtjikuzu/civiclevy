@@ -147,6 +147,9 @@ type Profile struct {
 	OwnershipCipher []byte           `json:"-"`
 
 	GivenNames               *string         `json:"given_names,omitempty"`
+	MaritalStatus            *string         `json:"marital_status,omitempty"`
+	SpouseName               *string         `json:"spouse_name,omitempty"`
+	SpouseTIN                *string         `json:"spouse_tin,omitempty"`
 	FamilyName               *string         `json:"family_name,omitempty"`
 	BirthDate                *string         `json:"birth_date,omitempty"`
 	Nationality              *string         `json:"nationality,omitempty"`
@@ -199,6 +202,9 @@ type profileInput struct {
 	Ownership []OwnershipParty `json:"ownership"`
 
 	GivenNames               *string        `json:"given_names"`
+	MaritalStatus            *string        `json:"marital_status"`
+	SpouseName               *string        `json:"spouse_name"`
+	SpouseTIN                *string        `json:"spouse_tin"`
 	FamilyName               *string        `json:"family_name"`
 	BirthDate                *string        `json:"birth_date"`
 	Nationality              *string        `json:"nationality"`
@@ -248,6 +254,9 @@ func (in *profileInput) toProfile(pack *countrypack.Pack, out *issueList) Profil
 	p := Profile{
 		ownership:                in.Ownership,
 		GivenNames:               in.GivenNames,
+		MaritalStatus:            in.MaritalStatus,
+		SpouseName:               in.SpouseName,
+		SpouseTIN:                in.SpouseTIN,
 		FamilyName:               in.FamilyName,
 		BirthDate:                in.BirthDate,
 		Nationality:              in.Nationality,
@@ -378,6 +387,9 @@ func rejectOrganisationFields(p *Profile, out *issueList) {
 }
 
 func rejectIndividualFields(p *Profile, out *issueList) {
+	rejectField(p.MaritalStatus, pointerMaritalStatus, "organisation", out)
+	rejectField(p.SpouseName, pointerSpouseName, "organisation", out)
+	rejectField(p.SpouseTIN, pointerSpouseTIN, "organisation", out)
 	rejectField(p.GivenNames, "/profile/given_names", "organisation", out)
 	rejectField(p.FamilyName, "/profile/family_name", "organisation", out)
 	rejectField(p.BirthDate, pointerBirthDate, "organisation", out)

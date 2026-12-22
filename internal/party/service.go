@@ -353,15 +353,15 @@ func (s *Service) createDraft(ctx context.Context, actor auth.Principal, request
 		if draft.Purpose == PurposeProfileAmendment {
 			outcomeErr = s.prepareAmendmentDraft(ctx, tx, actor, draft.Source, req, &draft, now)
 		}
+		if outcomeErr == nil {
+			outcomeErr = s.saveDraft(ctx, tx, actor, requestID, &draft)
+		}
 		if outcomeErr != nil {
 			if !isRefusal(outcomeErr) {
 				return outcomeErr
 			}
 			return s.recordActionFailed(ctx, tx, actor, refusalOffice(actor), requestID,
 				targetKindNewDraft, refusalReason(outcomeErr))
-		}
-		if err := s.saveDraft(ctx, tx, actor, requestID, &draft); err != nil {
-			return err
 		}
 		return s.refreshEntity(ctx, tx, draft, req.RefreshGLEIF)
 	})
@@ -461,6 +461,9 @@ func (s *Service) CreateLightTx(ctx context.Context, tx pgx.Tx, actor auth.Princ
 }
 
 func (s *Service) saveDraft(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, draft *Draft) error {
+	if err := CheckSpouseLink(ctx, tx, draft.Profile, draft.SubjectParty); err != nil {
+		return err
+	}
 	if err := draft.Profile.ProtectOwnership(s.ownershipKey, draft.Profile.OwnershipCipher); err != nil {
 		return err
 	}
@@ -777,6 +780,9 @@ func (s *Service) reviseLoaded(ctx context.Context, tx pgx.Tx, actor auth.Princi
 	if revision != w.draft.Revision {
 		return Draft{}, domain.ErrConflict
 	}
+	if err := CheckSpouseLink(ctx, tx, profile, w.draft.SubjectParty); err != nil {
+		return Draft{}, err
+	}
 	if w.draft.Purpose == PurposeProfileAmendment {
 		if err := s.checkAmendmentRevision(ctx, tx, w.draft, profile, w.today); err != nil {
 			return Draft{}, err
@@ -949,4 +955,19 @@ func (s *Service) Completeness(ctx context.Context, actor auth.Principal, reques
 		return CompletenessResult{}, outcomeErr
 	}
 	return out, nil
+}
+
+// CheckSpouseLink checks only existence and never returns another party's data.
+func CheckSpouseLink(ctx context.Context, tx pgx.Tx, profile Profile, subject string) error {
+	if profile.SpouseTIN == nil {
+		return nil
+	}
+	found, err := individualTINExists(ctx, tx, *profile.SpouseTIN, subject)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return &ValidationError{Issues: []FieldIssue{invalidSpouseTIN()}}
+	}
+	return nil
 }

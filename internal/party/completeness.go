@@ -112,6 +112,9 @@ func requirements(kind, purpose string, p Profile, pack *countrypack.Pack) (Open
 	}
 	if kind == kindIndividual {
 		r.identity(p.Identity, pack)
+		if status, _ := pack.FindMaritalStatus(p.MaritalStatus); status.RequiresSpouse {
+			r.require(pointerSpouseName, "spouse name is required", missingText(p.SpouseName))
+		}
 		if r.RequireArrival && !missingText(p.Nationality) && *p.Nationality != countryHome {
 			r.require(pointerArrivalDate, "arrival date is required for non-nationals", missingText(p.ArrivalDate))
 		}
