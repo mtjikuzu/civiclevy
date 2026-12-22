@@ -266,6 +266,7 @@ func newTestServerAt(t *testing.T, pack *countrypack.Pack, c clock.Clock, opts .
 		slog.New(slog.DiscardHandler),
 		testResolver(),
 		server.LookupPage(),
+		server.RegistrationPage(pack),
 		server.WithPublicRoute(taxpayer.ValidityPath, taxpayer.NewValidityHandler(tinSvc, signer)),
 		server.WithRoute("/api/v1/audit/", timelineHandler),
 		server.WithRoute("/api/v1/parties/", party.NewHandler(partySvc)),
