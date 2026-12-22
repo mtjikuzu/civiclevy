@@ -14,14 +14,13 @@ const controllerPath = "/api/v1/registrations/controller-queue"
 func TestE13dIndependentControllerSeesBothMatchingTaxpayers(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
-	for number, name := range map[string]string{"00004321": "Acme Trading Ltd", "00005555": "Beta Services Ltd"} {
-		p := e8efOrganisation(number, name)
-		p["contact"] = map[string]any{"email": number + "@example.test"}
-		token := tokenOther
-		if name == "Beta Services Ltd" {
-			token = tokenOwner
-		}
-		e8efApproveOrganisation(t, s, token, p)
+	for _, company := range []struct{ number, name, token string }{
+		{"00004321", "Acme Trading Ltd", tokenOther},
+		{"00005555", "Beta Services Ltd", tokenOwner},
+	} {
+		p := e8efOrganisation(company.number, company.name)
+		p["contact"] = map[string]any{"email": company.number + "@example.test"}
+		e8efApproveOrganisation(t, s, company.token, p)
 	}
 	p := validOrganisation()
 	p["trading_names"] = []string{"Acme Trading Ltd", "Beta Services Ltd"}
@@ -36,16 +35,7 @@ func TestE13dIndependentControllerSeesBothMatchingTaxpayers(t *testing.T) {
 	if len(queue) != 1 || queue[0].Reference != draft.Reference || len(queue[0].Candidates) != 2 {
 		t.Fatalf("queue = %+v", queue)
 	}
-	for _, c := range queue[0].Candidates {
-		if c.RegistrationStatus != TaxpayerStatusActive || !strings.Contains(c.NextStep, "already registered") || !slices.ContainsFunc(c.FieldScores, func(f duplicate.NameFieldScore) bool {
-			return f.Highlight == "equal" && f.ApplicationValue == f.CandidateValue
-		}) {
-			t.Fatalf("missing active match or alias highlight: %+v", c)
-		}
-		if !c.Blocks() || c.Criterion != "name_equal" {
-			t.Fatalf("candidate = %+v", c)
-		}
-	}
+	assertActiveMatches(t, queue[0].Candidates)
 	if len(get(tokenCheckerB)) != 0 {
 		t.Fatal("other office saw case")
 	}
@@ -119,13 +109,7 @@ func TestE13dSuspendedExactMatchStaysBlockedAndPrivate(t *testing.T) {
 	if len(cs) != 1 || cs[0].RegistrationStatus != TaxpayerStatusSuspended || !strings.Contains(cs[0].NextStep, "reactivation") || cs[0].TaxpayerReference != winner.TaxpayerRef {
 		t.Fatalf("missing suspended registration: %+v", cs)
 	}
-	for field, mark := range map[string]string{"document_number": "exact_conflict", "issuer": "exact_conflict", "document_kind": "exact_conflict", "birth_date": "equal", "official_name": "equal"} {
-		if !slices.ContainsFunc(cs[0].Comparison, func(f duplicate.ComparisonField) bool {
-			return f.Field == field && f.Highlight == mark && f.ApplicationValue != "" && f.ApplicationValue == f.CandidateValue
-		}) {
-			t.Fatalf("missing %s in %+v", field, cs[0].Comparison)
-		}
-	}
+	assertExactComparison(t, cs[0].Comparison)
 	supervisor := s.request(t, tokenSupervisor, http.MethodGet, path, "", "")
 	assertStatus(t, supervisor, http.StatusOK)
 	if len(decodeApp(t, supervisor).Candidates) != 0 {
@@ -139,6 +123,31 @@ func TestE13dTerminalMatchesPointToHistory(t *testing.T) {
 	for _, status := range []string{TaxpayerStatusDeregistered, TaxpayerStatusDeceased, TaxpayerStatusMerged} {
 		if !strings.Contains(registrationGuidance(status), "record and its history") {
 			t.Errorf("missing history for %s", status)
+		}
+	}
+}
+
+func assertActiveMatches(t *testing.T, candidates []duplicate.Candidate) {
+	t.Helper()
+	for _, c := range candidates {
+		if c.RegistrationStatus != TaxpayerStatusActive || !strings.Contains(c.NextStep, "already registered") || !slices.ContainsFunc(c.FieldScores, func(f duplicate.NameFieldScore) bool {
+			return f.Highlight == "equal" && f.ApplicationValue == f.CandidateValue
+		}) {
+			t.Fatalf("missing active match or alias highlight: %+v", c)
+		}
+		if !c.Blocks() || c.Criterion != "name_equal" {
+			t.Fatalf("candidate = %+v", c)
+		}
+	}
+}
+
+func assertExactComparison(t *testing.T, comparison []duplicate.ComparisonField) {
+	t.Helper()
+	for field, mark := range map[string]string{"document_number": "exact_conflict", "issuer": "exact_conflict", "document_kind": "exact_conflict", "birth_date": "equal", "official_name": "equal"} {
+		if !slices.ContainsFunc(comparison, func(f duplicate.ComparisonField) bool {
+			return f.Field == field && f.Highlight == mark && f.ApplicationValue != "" && f.ApplicationValue == f.CandidateValue
+		}) {
+			t.Fatalf("missing %s in %+v", field, comparison)
 		}
 	}
 }
