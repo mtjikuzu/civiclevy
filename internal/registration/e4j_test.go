@@ -39,7 +39,7 @@ func TestE4jOwnerClosureReservesUntilOfficerConfirmsAndIndependentCheckerApprove
 	assertStatus(t, confirm, http.StatusOK)
 	assertStatus(t, fx.s.request(t, tokenMakerCheckerA, http.MethodPost, path, body, ""), http.StatusForbidden)
 	assertStatus(t, fx.s.request(t, tokenOwner, http.MethodPost, path, body, ""), http.StatusForbidden)
-	if n := scalarInt(t, fx.s.store, `SELECT count(*) FROM taxpayer WHERE reference=$1 AND status='active'`, fx.app.TaxpayerRef); n != 1 {
+	if scalarInt(t, fx.s.store, `SELECT count(*) FROM taxpayer WHERE reference=$1 AND status='active'`, fx.app.TaxpayerRef) != 1 {
 		t.Fatal("status changed before approval")
 	}
 	rec := fx.s.request(t, tokenCheckerA, http.MethodPost, path, body, "")
