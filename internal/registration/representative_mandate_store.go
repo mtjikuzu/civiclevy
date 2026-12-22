@@ -36,7 +36,7 @@ func scanMandate(scanner rowScanner) (RepresentativeMandate, error) {
 	return m, err
 }
 
-func insertMandate(ctx context.Context, db store.DBTX, m RepresentativeMandate) error {
+func insertMandate(ctx context.Context, db store.DBTX, m RepresentativeMandate, signature string) error {
 	validFrom, err := parseDay(m.ValidFrom)
 	if err != nil {
 		return err
@@ -62,7 +62,7 @@ func insertMandate(ctx context.Context, db store.DBTX, m RepresentativeMandate) 
 		m.Reference, m.Client, m.Representative, m.RepresentativeAgent, m.Kind, m.LicenceReference,
 		m.Actions, m.TaxTypes, validFrom, validUntil, m.State, m.GrantedBy, m.GrantedAt,
 		m.AcceptedBy, m.AcceptedAt, m.EndedBy, m.EndedAt, m.EndReason,
-		m.PackVersion, m.Revision, m.CreatedAt, m.bankSignature,
+		m.PackVersion, m.Revision, m.CreatedAt, signature,
 	)
 	if err != nil {
 		return fmt.Errorf("insert representative mandate: %w", err)

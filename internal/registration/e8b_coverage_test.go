@@ -686,13 +686,13 @@ func TestE8bStoreMandateCoverage(t *testing.T) {
 func e8bAssertStoreMandateInsertAndLoadErrors(t *testing.T, errDB errDBTX) {
 	t.Helper()
 	ctx := t.Context()
-	if err := insertMandate(ctx, errDB, RepresentativeMandate{ValidFrom: "bad", ValidUntil: "2026-07-01"}); err == nil {
+	if err := insertMandate(ctx, errDB, RepresentativeMandate{ValidFrom: "bad", ValidUntil: "2026-07-01"}, ""); err == nil {
 		t.Fatal("insert bad from = nil")
 	}
-	if err := insertMandate(ctx, errDB, RepresentativeMandate{ValidFrom: "2026-05-01", ValidUntil: "bad"}); err == nil {
+	if err := insertMandate(ctx, errDB, RepresentativeMandate{ValidFrom: "2026-05-01", ValidUntil: "bad"}, ""); err == nil {
 		t.Fatal("insert bad until = nil")
 	}
-	if err := insertMandate(ctx, errDB, RepresentativeMandate{ValidFrom: "2026-05-01", ValidUntil: "2026-07-01"}); err == nil {
+	if err := insertMandate(ctx, errDB, RepresentativeMandate{ValidFrom: "2026-05-01", ValidUntil: "2026-07-01"}, ""); err == nil {
 		t.Fatal("insert exec error = nil")
 	}
 	if _, found, err := loadMandateByReference(ctx, errDB, "mandate-1", false); err == nil || found {

@@ -77,7 +77,6 @@ type MandateActionRequest struct {
 // representative taxpayer. State reports the effective state, including expiry
 // derived at read time before the daily run records it.
 type RepresentativeMandate struct {
-	bankSignature           string
 	Reference               string     `json:"reference"`
 	Client                  string     `json:"client"`
 	ClientTIN               string     `json:"client_tin"`

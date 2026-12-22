@@ -314,14 +314,15 @@ func (s *Service) newMandate(ctx context.Context, tx pgx.Tx, in mandateOfferInpu
 		State: MandateStateOffered, GrantedBy: string(actor.ID), GrantedAt: in.now,
 		PackVersion: s.pack.Edition, Revision: 1, CreatedAt: in.now,
 	}
+	var bankSignature string
 	if slices.Contains(m.Actions, party.WalkInBankAction) {
 		signature, err := s.stepUp.VerifyStepUp(ctx, actor.ID, strings.TrimSpace(in.stepUpProof))
 		if err != nil || strings.TrimSpace(signature) == "" {
 			return RepresentativeMandate{}, refuse(clientParty.Reference, clientParty.Office, domain.ErrForbidden)
 		}
-		m.bankSignature = strings.TrimSpace(signature)
+		bankSignature = strings.TrimSpace(signature)
 	}
-	if err := insertMandate(ctx, tx, m); err != nil {
+	if err := insertMandate(ctx, tx, m, bankSignature); err != nil {
 		if isUniqueViolation(err) {
 			return RepresentativeMandate{}, refuse(clientParty.Reference, clientParty.Office,
 				domain.NewError(domain.CodeConflict, "an offered or accepted mandate already exists for the pair"))

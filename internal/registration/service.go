@@ -130,7 +130,7 @@ func WithOneTimeCodeVerifier(verifier OneTimeCodeVerifier) Option {
 }
 
 // WithStepUpVerifier replaces the local step-up authentication stub used for
-// Tier 3 amendments.
+// Tier 3 amendments and walk-in bank mandate offers.
 func WithStepUpVerifier(verifier StepUpVerifier) Option {
 	return func(s *Service) {
 		if verifier != nil {

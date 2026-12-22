@@ -6,7 +6,10 @@ import (
 	"time"
 )
 
-const bankAction = "walk_in_bank_change"
+const (
+	bankAction    = "walk_in_bank_change"
+	bankDraftPath = "/api/v1/parties/drafts"
+)
 
 func bankClient(t *testing.T, signed bool) delegationFixture {
 	t.Helper()
@@ -36,10 +39,12 @@ func (f delegationFixture) captureBank(t *testing.T, change bool, status int) st
 	profile := withAddress(individualWith("000000001", "Ada", "Lovelace"), "1 Main St")
 	if change {
 		profile["bank_reference"] = e2fWalkInBankToken
+	} else {
+		profile = withAddress(profile, "2 Walk Address Road")
 	}
 	body := mustJSON(t, map[string]any{"kind": "individual", "purpose": PurposeProfileAmendment, "subject_party": f.client.Party, "profile": profile,
 		"walk_in": map[string]any{"representative": f.mandate.RepresentativeAgent, "digital_bank_authority_reference": f.mandate.Reference}})
-	rec := f.request(t, tokenMakerA, "POST", "/api/v1/parties/drafts", body, "")
+	rec := f.request(t, tokenMakerA, "POST", bankDraftPath, body, "")
 	assertStatus(t, rec, status)
 	if status != 201 {
 		return ""
@@ -53,7 +58,7 @@ func (f delegationFixture) captureBank(t *testing.T, change bool, status int) st
 
 func (f delegationFixture) checkReadOnly(t *testing.T, ref string, want bool) {
 	t.Helper()
-	rec := f.request(t, tokenMakerA, "GET", "/api/v1/parties/drafts/"+ref, "", "")
+	rec := f.request(t, tokenMakerA, "GET", bankDraftPath+"/"+ref, "", "")
 	assertStatus(t, rec, 200)
 	var d struct {
 		Permissions struct {
@@ -77,6 +82,13 @@ func TestE8dViewingAndFilingOnlyLocksBankAndDeniesCIT(t *testing.T) {
 	f.captureBank(t, true, 403)
 	ref := f.captureBank(t, false, 201)
 	f.checkReadOnly(t, ref, true)
+	// Identity and attorney evidence permit the address amendment only.
+	e2mForceReview(f.testServer)
+	body := walkInSubmitBody(t, walkInPayload([]string{"REPIDENT001", "REPIDENT002"}, []string{"POA12345678"}, true, f.mandate.Reference), nil)
+	assertStatus(t, f.request(t, tokenMakerA, "POST", submitPath(ref), body, ""), 200)
+	if scalarInt(t, f.store, `SELECT count(*) FROM walk_in_authority WHERE application=$1 AND NOT digital_bank_authority AND cardinality(identity_evidence_references)=2 AND cardinality(power_of_attorney_references)=1`, ref) != 1 {
+		t.Fatal("identity proofs or viewing mandate granted bank authority")
+	}
 	assertStatus(t, f.request(t, tokenOther, "POST", f.path+"/profile-amendments", `{"profile":{"bank_reference":"BANK0001"}}`, ""), 403)
 	assertStatus(t, f.request(t, tokenOther, "POST", f.path+"/tax-types", `{"selections":[{"type":"cit"}]}`, ""), 403)
 }
@@ -108,7 +120,7 @@ func TestE8dBankCaptureWithoutAuthority(t *testing.T) {
 	profile := withAddress(individualWith("000000001", "Ada", "Lovelace"), "1 Main St")
 	profile["bank_reference"] = e2fWalkInBankToken
 	body := mustJSON(t, map[string]any{"kind": "individual", "purpose": PurposeProfileAmendment, "subject_party": client.Party, "profile": profile})
-	assertStatus(t, s.request(t, tokenMakerA, "POST", "/api/v1/parties/drafts", body, ""), 403)
+	assertStatus(t, s.request(t, tokenMakerA, "POST", bankDraftPath, body, ""), 403)
 }
 
 func TestE8dRechecksAtSubmissionAndOnDraftReload(t *testing.T) {
@@ -144,7 +156,7 @@ func TestE8dRevisionsCheckBankRemoval(t *testing.T) {
 	delete(profile, "bank_reference")
 	body := mustJSON(t, map[string]any{"revision": 1, "profile": profile})
 	f.revokeBank(t)
-	assertStatus(t, f.request(t, tokenMakerA, "PUT", "/api/v1/parties/drafts/"+ref, body, ""), 403)
+	assertStatus(t, f.request(t, tokenMakerA, "PUT", bankDraftPath+"/"+ref, body, ""), 403)
 	assertStatus(t, f.request(t, tokenMakerA, "POST", revisePath(ref), body, ""), 403)
 	assertE2fDraftUnchanged(t, f.testServer, ref, f.client.Party)
 }
