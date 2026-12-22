@@ -12,6 +12,82 @@
   "languages": [
     { "code": "en", "label": "English" }
   ],
+  "notices": {
+    "registration_completed": {
+      "unmasked": ["tin"],
+      "templates": [
+        {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Registration {reference} complete. TIN {tin}. Phone {phone}."},
+        {"channel": "letter", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Registration {reference} complete. TIN {tin}. Phone {phone}."},
+        {"channel": "email", "language": "en", "version": 2, "effectiveFrom": "2026-07-01", "body": "Your registration {reference} is complete. TIN {tin}. Phone {phone}."}
+      ]
+    },
+    "application_rejected": {
+      "templates": [
+        {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Application {reference} was rejected."},
+        {"channel": "letter", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Application {reference} was rejected."}
+      ]
+    },
+    "compulsory_registration_notice": {
+      "templates": [
+        {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Compulsory registration decision for {tax_type}, reference {reference}."},
+        {"channel": "letter", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Compulsory registration decision for {tax_type}, reference {reference}."}
+      ]
+    },
+    "suspension_reminder": {
+      "templates": [
+        {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Returns are outstanding for suspension request {reference}."},
+        {"channel": "letter", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Returns are outstanding for suspension request {reference}."}
+      ]
+    },
+    "suspension_request_cancelled": {
+      "templates": [
+        {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Suspension request {reference} was cancelled."},
+        {"channel": "letter", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Suspension request {reference} was cancelled."}
+      ]
+    },
+    "suspension_payment_notice": {
+      "templates": [
+        {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Payment is due for suspension case {reference}."},
+        {"channel": "letter", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Payment is due for suspension case {reference}."}
+      ]
+    },
+    "suspension_executed": {
+      "templates": [
+        {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Suspension confirmed for {tax_type}, case {reference}."},
+        {"channel": "letter", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Suspension confirmed for {tax_type}, case {reference}."}
+      ]
+    },
+    "suspension_expiry_warning": {
+      "templates": [
+        {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Suspension for {tax_type} is ending, case {reference}."},
+        {"channel": "letter", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Suspension for {tax_type} is ending, case {reference}."}
+      ]
+    },
+    "deregistration_statement": {
+      "templates": [
+        {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "A statement is available for deregistration case {reference}."},
+        {"channel": "letter", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "A statement is available for deregistration case {reference}."}
+      ]
+    },
+    "deregistration_payment_notice": {
+      "templates": [
+        {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Payment is due for deregistration case {reference}."},
+        {"channel": "letter", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Payment is due for deregistration case {reference}."}
+      ]
+    },
+    "deregistration_return_notice": {
+      "templates": [
+        {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "A return is due for deregistration case {reference}."},
+        {"channel": "letter", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "A return is due for deregistration case {reference}."}
+      ]
+    },
+    "deregistration_notice": {
+      "templates": [
+        {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Deregistration confirmed from {effective_date}, case {reference}."},
+        {"channel": "letter", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Deregistration confirmed from {effective_date}, case {reference}."}
+      ]
+    }
+  },
   "jurisdictions": [
     {
       "code": "HOME",
