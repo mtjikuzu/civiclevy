@@ -131,3 +131,92 @@ func TestE14sClosureUsesApprovedJulyFrequency(t *testing.T) {
 		t.Fatal(target)
 	}
 }
+
+func TestE14sLegacyMonthlyRestoreAndMalformedDelivery(t *testing.T) {
+	t.Parallel()
+	fx := newE4bFixture(t, "000000979", "Erin", "Lake")
+	req := e4bProposeDeregistration(t, fx, "CESS-LEGACY")
+	ctx := t.Context()
+	if _, err := fx.s.store.Exec(ctx, `UPDATE deregistration_filing_instruction SET payload=payload #- '{targets,0,original_period_end}' WHERE case_ref=$1`, req.Reference); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fx.s.svc.WithdrawTaxpayerStatus(ctx, e4bMaker, "legacy", fx.app.Taxpayer.TIN, req.Reference, TypeStatusDecisionRequest{Revision: stringInt(1), Reason: stringPtr("continued trading")}); err != nil {
+		t.Fatal(err)
+	}
+	dispatchClosure(t, fx.s)
+	if got := fx.filing.RestoreInstructions()[0].Targets[0].PeriodEnd; got != "2026-06-30" {
+		t.Fatal(got)
+	}
+	if _, err := fx.s.store.Exec(ctx, `UPDATE deregistration_filing_instruction SET delivered_at=NULL,payload='{"targets":false}' WHERE case_ref=$1`, req.Reference); err != nil {
+		t.Fatal(err)
+	}
+	fx.s.svc.deregistrationFiling = NewLocalSuspensionFilingAdapter()
+	if err := fx.s.svc.DispatchDeregistrationFiling(ctx); err == nil {
+		t.Fatal("accepted invalid truncate")
+	}
+	if scalarInt(t, fx.s.store, "SELECT count(*) FROM deregistration_filing_instruction WHERE delivered_at IS NOT NULL") != 0 {
+		t.Fatal("restore overtook failed truncate")
+	}
+}
+
+func TestE14sFilingFailureLeavesInstructionRetryable(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	receiver := NewLocalSuspensionFilingAdapter()
+	svc := &Service{filing: NewLocalFilingSimulation()}
+	for _, kind := range []string{FilingInstructionRestore, FilingInstructionTruncate} {
+		if err := svc.receiveFiling(ctx, receiver, "case", kind, []byte("{")); err == nil {
+			t.Fatal("accepted malformed instruction", kind)
+		}
+	}
+	if err := svc.receiveFiling(ctx, receiver, "case", FilingInstructionTruncate, []byte(`{"targets":[{"due_date":"bad","missing_returns":[{}]}]}`)); err == nil {
+		t.Fatal("accepted invalid deadline")
+	}
+	if len(receiver.received) != 0 {
+		t.Fatal("failed instructions acknowledged")
+	}
+	if err := svc.DispatchDeregistrationFiling(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestE14sOccasionalObligationsOnlyWhenSpanningCessation(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	reg := TypeRegistration{Reference: "reg", Taxpayer: "party", Type: "vat", EffectiveStart: "2026-06-04", Frequency: "occasional"}
+	svc := &Service{}
+	const day = "2026-06-18"
+	if got, err := svc.occasionalPeriods(ctx, reg, "", day, day, 10); err != nil || len(got) != 0 {
+		t.Fatal(got, err)
+	}
+	sim := NewLocalFilingSimulation()
+	svc.filing = sim
+	sim.SeedMissingReturn("party", "vat", OutstandingReturn{"one", "2026-06-01", "2026-06-30", "2026-08-01"})
+	sim.SeedReturn("party", "vat", OutstandingReturn{"two", "2026-06-19", "2026-06-30", "2026-08-01"})
+	got, err := svc.occasionalPeriods(ctx, reg, "", day, day, 10)
+	if err != nil || len(got) != 1 || len(got[0].MissingReturns) != 1 || got[0].FinalPeriodStart != reg.EffectiveStart || got[0].Obligation != "one" {
+		t.Fatal(got, err)
+	}
+	if _, err := svc.occasionalPeriods(ctx, reg, "", day, "invalid", 10); err == nil {
+		t.Fatal("accepted invalid opening day")
+	}
+	sim.SeedReturn("party", "vat", OutstandingReturn{DueDate: "invalid"})
+	if _, err := svc.occasionalPeriods(ctx, reg, "", day, day, 10); err == nil {
+		t.Fatal("ignored invalid Filing snapshot")
+	}
+}
+
+func TestE14sLegacyScheduleAndInvalidCadence(t *testing.T) {
+	t.Parallel()
+	reg := TypeRegistration{Frequency: "monthly"}
+	const day = "2026-06-18"
+	got, err := buildFilingPeriodTarget(reg, day, "12-31", 10)
+	if err != nil || got.FinalPeriodStart != "2026-06-01" {
+		t.Fatal(got, err)
+	}
+	reg.Frequency = "non_regular"
+	reg.EffectiveStart = day
+	if _, err := buildFilingPeriodTarget(reg, day, "12-31", 10); err == nil {
+		t.Fatal("invented recurring periods")
+	}
+}

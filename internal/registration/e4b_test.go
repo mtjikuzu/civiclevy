@@ -108,43 +108,7 @@ func TestE4bCase1CommitRequestsFinalPeriodAndLocksTarget(t *testing.T) {
 		t.Fatalf("approved deregistration view = %+v", approvedView)
 	}
 
-	dispatchClosure(t, fx.s)
-	instructions := fx.filing.FinalPeriodInstructions()
-	if len(instructions) != 1 {
-		t.Fatalf("final-period instructions = %+v, want 1", instructions)
-	}
-	instruction := instructions[0]
-	if instruction.CaseReference != statusReq.Reference ||
-		instruction.Reference != statusReq.Reference+"-filing-truncate" ||
-		instruction.Instruction != FilingInstructionTruncate ||
-		instruction.EffectiveDate != "2026-06-18" ||
-		instruction.DueIntervalDays != 10 {
-		t.Fatalf("final-period instruction = %+v", instruction)
-	}
-	if len(instruction.Targets) != 1 {
-		t.Fatalf("final-period targets = %+v, want one VAT target", instruction.Targets)
-	}
-	target := instruction.Targets[0]
-	if target.Registration != fx.vat.Reference || target.TaxType != "vat" ||
-		target.Frequency != "monthly" ||
-		target.FinalPeriodStart != "2026-06-01" ||
-		target.FinalPeriodEnd != "2026-06-18" ||
-		target.DueDate != "2026-06-28" ||
-		target.CancelledFrom != "2026-07-01" {
-		t.Fatalf("final-period target = %+v", target)
-	}
-	if len(target.MissingReturns) != 1 ||
-		target.MissingReturns[0].PeriodStart != "2026-06-01" ||
-		target.MissingReturns[0].PeriodEnd != "2026-06-18" ||
-		target.MissingReturns[0].DueDate != "2026-06-28" {
-		t.Fatalf("missing final returns = %+v", target.MissingReturns)
-	}
-	if got := scalarInt(t, fx.s.store,
-		`SELECT count(*) FROM deregistration_filing_instruction
-		 WHERE case_ref = $1 AND instruction = 'truncate'`, statusReq.Reference); got != 1 {
-		t.Fatalf("persisted truncate instructions = %d, want 1", got)
-	}
-
+	assertCommittedVAT(t, fx, statusReq)
 	// Replaying the commit must not queue a second final-period instruction.
 	replayed, err := fx.s.svc.ApproveTaxpayerStatus(t.Context(), e4bChecker,
 		"req-e4b-replay-commit", fx.app.Taxpayer.TIN, statusReq.Reference,
@@ -422,4 +386,45 @@ func TestE4bWithdrawRejectedCaseConflict(t *testing.T) {
 		TypeStatusDecisionRequest{Reason: stringPtr("withdraw rejected")}); !errors.Is(err, ErrStateConflict) {
 		t.Fatalf("withdrawal of rejected case = %v, want state conflict", err)
 	}
+}
+
+func assertCommittedVAT(t *testing.T, fx *e4bFixture, statusReq TaxpayerStatusRequest) {
+	t.Helper()
+	dispatchClosure(t, fx.s)
+	instructions := fx.filing.FinalPeriodInstructions()
+	if len(instructions) != 1 {
+		t.Fatalf("final-period instructions = %+v, want 1", instructions)
+	}
+	instruction := instructions[0]
+	if instruction.CaseReference != statusReq.Reference ||
+		instruction.Reference != statusReq.Reference+"-filing-truncate" ||
+		instruction.Instruction != FilingInstructionTruncate ||
+		instruction.EffectiveDate != "2026-06-18" ||
+		instruction.DueIntervalDays != 10 {
+		t.Fatalf("final-period instruction = %+v", instruction)
+	}
+	if len(instruction.Targets) != 1 {
+		t.Fatalf("final-period targets = %+v, want one VAT target", instruction.Targets)
+	}
+	target := instruction.Targets[0]
+	if target.Registration != fx.vat.Reference || target.TaxType != "vat" ||
+		target.Frequency != "monthly" ||
+		target.FinalPeriodStart != "2026-06-01" ||
+		target.FinalPeriodEnd != "2026-06-18" ||
+		target.DueDate != "2026-06-28" ||
+		target.CancelledFrom != "2026-07-01" {
+		t.Fatalf("final-period target = %+v", target)
+	}
+	if len(target.MissingReturns) != 1 ||
+		target.MissingReturns[0].PeriodStart != "2026-06-01" ||
+		target.MissingReturns[0].PeriodEnd != "2026-06-18" ||
+		target.MissingReturns[0].DueDate != "2026-06-28" {
+		t.Fatalf("missing final returns = %+v", target.MissingReturns)
+	}
+	if got := scalarInt(t, fx.s.store,
+		`SELECT count(*) FROM deregistration_filing_instruction
+		 WHERE case_ref = $1 AND instruction = 'truncate'`, statusReq.Reference); got != 1 {
+		t.Fatalf("persisted truncate instructions = %d, want 1", got)
+	}
+
 }
