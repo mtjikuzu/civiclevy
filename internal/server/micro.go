@@ -19,12 +19,13 @@ import (
 )
 
 const (
-	ussdPath      = "/register/ussd"
-	draftPath     = "/api/v1/parties/drafts"
-	declaration   = "Resident informal trader with a local identity card and physical address, no imports, exports or expected refund."
-	employeeCount = "employee_count"
-	addressKey    = "addresses"
-	home          = "HOME"
+	contentTypeHeader = "Content-Type"
+	ussdPath          = "/register/ussd"
+	draftPath         = "/api/v1/parties/drafts"
+	declaration       = "Resident informal trader with a local identity card and physical address, no imports, exports or expected refund."
+	employeeCount     = "employee_count"
+	addressKey        = "addresses"
+	home              = "HOME"
 )
 
 //go:embed micro.html
@@ -132,11 +133,11 @@ func (m microAdapter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		m.advance(r, &screen)
 	}
 	if r.URL.Path == ussdPath {
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set(contentTypeHeader, "text/plain; charset=utf-8")
 		_, _ = io.WriteString(w, screen.prompt())
 		return
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set(contentTypeHeader, "text/html; charset=utf-8")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; style-src 'nonce-"+screen.Nonce+"'")
 	_ = microPage.Execute(w, screen)
 }
@@ -264,7 +265,7 @@ func (m microAdapter) call(r *http.Request, s *microScreen, method, path, key st
 	req := httptest.NewRequestWithContext(r.Context(), method, path, bytes.NewReader(data))
 	req.Header.Set(auth.SyntheticPrincipalHeader, s.Token)
 	req.Header.Set(requestIDHeader, api.RequestID(r.Context()))
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(contentTypeHeader, "application/json")
 	req.Header.Set("Idempotency-Key", key)
 	rec := httptest.NewRecorder()
 	m.backend.ServeHTTP(rec, req)
