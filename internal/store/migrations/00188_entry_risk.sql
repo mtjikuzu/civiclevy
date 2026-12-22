@@ -2,7 +2,7 @@
 -- Explicit screening inputs indexed by the ownership-person blind index.
 -- liquidated_debtors counts distinct confirmed debtor companies for one person.
 CREATE TABLE risk_person_fact (
-    person_key text PRIMARY KEY CHECK (person_key <> ''),
+    person_key text PRIMARY KEY CHECK (length(person_key) > 0),
     birth_date date,
     disqualified boolean NOT NULL DEFAULT false,
     liquidated_debtors integer NOT NULL DEFAULT 0 CHECK (liquidated_debtors >= 0),
