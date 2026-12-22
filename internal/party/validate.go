@@ -14,8 +14,14 @@ import (
 )
 
 const (
-	pointerGender           = "/profile/gender"
-	pointerTradeNumber      = "/profile/trade_number"
+	pointerGivenNames        = "/profile/given_names"
+	pointerFamilyName        = "/profile/family_name"
+	pointerGender            = "/profile/gender"
+	pointerTradeNumber       = "/profile/trade_number"
+	pointerVitalStatus       = "/profile/vital_status"
+	pointerNationality       = "/profile/nationality"
+	pointerEvidenceReference = "/profile/evidence/reference"
+
 	pointerBirthDate        = "/profile/birth_date"
 	pointerArrivalDate      = "/profile/arrival_date"
 	pointerSelections       = "/selections"
@@ -200,8 +206,8 @@ func validatePersonalName(name *string, pointer string, out *issueList) {
 
 func validateIndividual(p *Profile, pack *countrypack.Pack, today string, out *issueList) {
 	validateMaritalDetails(p, pack, out)
-	validatePersonalName(p.GivenNames, "/profile/given_names", out)
-	validatePersonalName(p.FamilyName, "/profile/family_name", out)
+	validatePersonalName(p.GivenNames, pointerGivenNames, out)
+	validatePersonalName(p.FamilyName, pointerFamilyName, out)
 	validatePastDate(p.BirthDate, pointerBirthDate, today, out)
 	if p.ArrivalDate != nil {
 		validatePastDate(p.ArrivalDate, pointerArrivalDate, today, out)
@@ -213,9 +219,9 @@ func validateIndividual(p *Profile, pack *countrypack.Pack, today string, out *i
 		}
 	}
 	if p.Nationality != nil {
-		if checkText(p.Nationality, "/profile/nationality", 40, true, out) &&
+		if checkText(p.Nationality, pointerNationality, 40, true, out) &&
 			!hasJurisdiction(pack, *p.Nationality) {
-			out.add("/profile/nationality", "unknown_code", reasonCountryCode)
+			out.add(pointerNationality, "unknown_code", reasonCountryCode)
 		}
 	}
 }
@@ -670,11 +676,11 @@ func validateEvidence(p *Profile, pack *countrypack.Pack, out *issueList) {
 	if p.Evidence == nil || p.Evidence.Reference == nil {
 		return
 	}
-	if !checkText(p.Evidence.Reference, "/profile/evidence/reference", 160, true, out) {
+	if !checkText(p.Evidence.Reference, pointerEvidenceReference, 160, true, out) {
 		return
 	}
 	if !validEvidenceToken(*p.Evidence.Reference, pack.Identity.EvidenceToken) {
-		out.add("/profile/evidence/reference", "invalid_format", "must be 8 to 32 letters or digits")
+		out.add(pointerEvidenceReference, "invalid_format", "must be 8 to 32 letters or digits")
 	}
 }
 

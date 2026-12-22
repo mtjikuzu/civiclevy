@@ -436,6 +436,9 @@ func (p *Pack) checkFormats() error {
 }
 
 func (p *Pack) checkIdentityFormats() error {
+	if p.Identity.EIDReference != "hmac-sha256" && p.Identity.EIDReference != "disabled" {
+		return invalid("identity.eidReference", "must be disabled or hmac-sha256")
+	}
 	if err := checkLengthSpec("identity.evidenceToken", p.Identity.EvidenceToken); err != nil {
 		return err
 	}

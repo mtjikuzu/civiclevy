@@ -136,6 +136,9 @@ func wireStoreServices(ctx context.Context, st *store.Store, pack *countrypack.P
 	}
 	writer := audit.NewWriter(c)
 	svc := party.NewService(st, pack, writer, c)
+	if dir := getenv("CIVICLEVY_EID_DIR"); dir != "" {
+		svc.SetEID(external.LocalEID{Files: os.DirFS(dir)})
+	}
 	if dir := getenv("CIVICLEVY_GLEIF_DIR"); dir != "" {
 		svc.SetDirectory(external.LocalGLEIF{Files: os.DirFS(dir)})
 	}

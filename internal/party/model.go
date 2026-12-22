@@ -145,6 +145,9 @@ type Contact struct {
 // Profile is the stored proposed party snapshot. Money fields use the exact
 // decimal type so values survive storage and JSON without floating point.
 type Profile struct {
+	eidHash         string           `json:"-"`
+	Gender          *string          `json:"gender,omitempty"`
+	VitalStatus     *string          `json:"vital_status,omitempty"`
 	DeclaredSize    *string          `json:"declared_size,omitempty"`
 	ownership       []OwnershipParty `json:"-"`
 	OwnershipCipher []byte           `json:"-"`
@@ -154,7 +157,6 @@ type Profile struct {
 	SpouseName               *string         `json:"spouse_name,omitempty"`
 	SpouseTIN                *string         `json:"spouse_tin,omitempty"`
 	FamilyName               *string         `json:"family_name,omitempty"`
-	Gender                   *string         `json:"gender,omitempty"`
 	TradeNumber              *string         `json:"trade_number,omitempty"`
 	BirthDate                *string         `json:"birth_date,omitempty"`
 	Nationality              *string         `json:"nationality,omitempty"`
@@ -205,6 +207,8 @@ type Profile struct {
 // exact decimals, so an invalid amount becomes a field issue rather than a
 // malformed-body rejection.
 type profileInput struct {
+	Gender       *string          `json:"gender"`
+	VitalStatus  *string          `json:"vital_status"`
 	DeclaredSize *string          `json:"declared_size"`
 	Ownership    []OwnershipParty `json:"ownership"`
 
@@ -213,7 +217,6 @@ type profileInput struct {
 	SpouseName               *string        `json:"spouse_name"`
 	SpouseTIN                *string        `json:"spouse_tin"`
 	FamilyName               *string        `json:"family_name"`
-	Gender                   *string        `json:"gender,omitempty"`
 	TradeNumber              *string        `json:"trade_number,omitempty"`
 	BirthDate                *string        `json:"birth_date"`
 	Nationality              *string        `json:"nationality"`
@@ -269,9 +272,10 @@ func (in *profileInput) toProfile(pack *countrypack.Pack, out *issueList) Profil
 		SpouseName:               in.SpouseName,
 		SpouseTIN:                in.SpouseTIN,
 		FamilyName:               in.FamilyName,
-		Gender:                   in.Gender,
 		TradeNumber:              in.TradeNumber,
 		BirthDate:                in.BirthDate,
+		Gender:                   in.Gender,
+		VitalStatus:              in.VitalStatus,
 		Nationality:              in.Nationality,
 		ArrivalDate:              in.ArrivalDate,
 		RegisteredName:           in.RegisteredName,
@@ -363,11 +367,17 @@ func validateProfile(kind, purpose string, p *Profile, pack *countrypack.Pack, n
 	case kindOrganisation:
 		rejectIndividualFields(p, out)
 	}
+	if !p.VerifiedEID() {
+		rejectField(p.VitalStatus, pointerVitalStatus, "unverified profile", out)
+	} else {
+		checkText(p.Gender, pointerGender, 40, true, out)
+		checkText(p.VitalStatus, pointerVitalStatus, 40, true, out)
+	}
 	validateResidence(p, pack, out)
 	switch kind {
 	case kindIndividual:
 		validateIndividual(p, pack, now, out)
-		if p.Gender != nil && !slices.Contains(pack.Similarity.GenderCodes, *p.Gender) {
+		if !p.VerifiedEID() && p.Gender != nil && !slices.Contains(pack.Similarity.GenderCodes, *p.Gender) {
 			out.add(pointerGender, "unknown_code", "unknown gender code")
 		}
 		validateIdentity(p, pack, now, out)
@@ -413,11 +423,11 @@ func rejectIndividualFields(p *Profile, out *issueList) {
 	rejectField(p.MaritalStatus, pointerMaritalStatus, "organisation", out)
 	rejectField(p.SpouseName, pointerSpouseName, "organisation", out)
 	rejectField(p.SpouseTIN, pointerSpouseTIN, "organisation", out)
-	rejectField(p.GivenNames, "/profile/given_names", "organisation", out)
-	rejectField(p.FamilyName, "/profile/family_name", "organisation", out)
+	rejectField(p.GivenNames, pointerGivenNames, "organisation", out)
+	rejectField(p.FamilyName, pointerFamilyName, "organisation", out)
 	rejectField(p.BirthDate, pointerBirthDate, "organisation", out)
 	rejectField(p.ArrivalDate, pointerArrivalDate, "organisation", out)
-	rejectField(p.Nationality, "/profile/nationality", "organisation", out)
+	rejectField(p.Nationality, pointerNationality, "organisation", out)
 	if p.Identity != nil {
 		out.add("/profile/identity", "not_allowed", "identity document is not valid for an organisation")
 	}

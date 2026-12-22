@@ -183,6 +183,7 @@
     { "code": "legal_officer", "label": "Legal officer" }
   ],
   "identity": {
+    "eidReference": "hmac-sha256",
     "documentKinds": [
       {
         "code": "card",

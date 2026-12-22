@@ -71,6 +71,7 @@ type CompletenessResult struct {
 }
 
 type createRequest struct {
+	EIDAssertion       *string                 `json:"eid_assertion"`
 	RefreshGLEIF       bool                    `json:"refresh_gleif"`
 	Kind               *string                 `json:"kind"`
 	Purpose            *string                 `json:"purpose"`
@@ -93,6 +94,7 @@ type reviseRequest struct {
 
 // Service orchestrates party draft use cases inside store transactions.
 type Service struct {
+	eid          external.LocalEID
 	directory    external.LocalGLEIF
 	ownershipKey protected.Key
 	store        *store.Store
@@ -287,6 +289,9 @@ func (s *Service) newDraft(actor auth.Principal, req createRequest, now time.Tim
 		issues.add("/profile", "missing", "profile is required")
 	} else {
 		profile = req.Profile.toProfile(s.pack, &issues)
+		if req.EIDAssertion != nil {
+			s.bindEID(&profile, *req.EIDAssertion, owner, kind, purpose, &issues)
+		}
 		validateProfile(kind, ValidationPurpose(purpose), &profile, s.pack, today, &issues)
 		if purpose == PurposeDigitalVAT && source != sourceSelfService {
 			issues.add("/purpose", "not_allowed", "digital VAT requires online self-service")
@@ -711,6 +716,7 @@ func validateReviseRequest(req reviseRequest, d Draft, pack *countrypack.Pack, t
 		out.add("/profile", "missing", "profile is required")
 	} else {
 		profile = req.Profile.toProfile(pack, out)
+		*out = append(*out, profile.PreserveEID(d.Profile)...)
 		validateProfile(d.Kind, ValidationPurpose(d.Purpose), &profile, pack, today, out)
 	}
 	selections := d.Selections

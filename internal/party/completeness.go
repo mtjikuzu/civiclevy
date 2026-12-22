@@ -67,11 +67,13 @@ func checkAge(kind string, profile Profile, pack *countrypack.Pack, today string
 
 // OpeningSchema describes the current profile, including fields already supplied.
 type OpeningSchema struct {
-	RequiredFields  []string            `json:"required_fields"`
-	SubtypeRequired bool                `json:"subtype_required"`
-	DocumentKinds   map[string][]string `json:"document_kinds_by_nationality,omitempty"`
-	RequireArrival  bool                `json:"arrival_required_for_non_nationals"`
-	ExemptionScopes []string            `json:"exemption_scopes,omitempty"`
+	ReadOnlyFields       []string            `json:"read_only_fields,omitempty"`
+	IdentityReviewWaived bool                `json:"identity_review_waived,omitempty"`
+	RequiredFields       []string            `json:"required_fields"`
+	SubtypeRequired      bool                `json:"subtype_required"`
+	DocumentKinds        map[string][]string `json:"document_kinds_by_nationality,omitempty"`
+	RequireArrival       bool                `json:"arrival_required_for_non_nationals"`
+	ExemptionScopes      []string            `json:"exemption_scopes,omitempty"`
 }
 
 type fieldRequirements struct {
@@ -130,7 +132,7 @@ func (r *fieldRequirements) individual(p Profile, pack *countrypack.Pack) {
 func defaultFields(kind string) []string {
 	switch kind {
 	case kindIndividual:
-		return []string{"/profile/given_names", "/profile/family_name", pointerBirthDate}
+		return []string{pointerGivenNames, pointerFamilyName, pointerBirthDate}
 	case kindOrganisation:
 		return []string{"/profile/registered_name", pointerLegalForm, "/profile/incorporation_country", pointerCompanyNumber, "/profile/incorporation_date"}
 	}
@@ -153,10 +155,10 @@ type requirement struct {
 
 func profileRequirements(p Profile) map[string]requirement {
 	return map[string]requirement{
-		"/profile/given_names":               {p.GivenNames, "given names are required"},
-		"/profile/family_name":               {p.FamilyName, "family name is required"},
+		pointerGivenNames:                    {p.GivenNames, "given names are required"},
+		pointerFamilyName:                    {p.FamilyName, "family name is required"},
 		pointerBirthDate:                     {p.BirthDate, "birth date is required"},
-		"/profile/nationality":               {p.Nationality, "nationality is required"},
+		pointerNationality:                   {p.Nationality, "nationality is required"},
 		"/profile/registered_name":           {p.RegisteredName, "official registered name is required"},
 		"/profile/trading_name":              {p.TradingName, "trading name is required"},
 		pointerLegalForm:                     {p.LegalForm, "legal form is required"},
@@ -198,7 +200,14 @@ func (r *fieldRequirements) identity(id *Identity, pack *countrypack.Pack) {
 func (r *fieldRequirements) shared(p *Profile, purpose string, pack *countrypack.Pack) {
 	r.require("/profile/residence_status", "residence status is required", missingText(p.ResidenceStatus))
 	r.require("/profile/residence_country", "residence country is required", missingText(p.ResidenceCountry))
-	r.require("/profile/evidence/reference", "evidence reference is required", p.Evidence == nil || missingText(p.Evidence.Reference))
+	if p.VerifiedEID() {
+		r.IdentityReviewWaived = true
+		for _, field := range p.lockedClaims(*p) {
+			r.ReadOnlyFields = append(r.ReadOnlyFields, field.pointer)
+		}
+	} else {
+		r.require(pointerEvidenceReference, "evidence reference is required", p.Evidence == nil || missingText(p.Evidence.Reference))
+	}
 	if purpose == PurposeDigitalVAT {
 		for i := range p.Addresses {
 			r.checkAddressFields(i, &p.Addresses[i], pack)

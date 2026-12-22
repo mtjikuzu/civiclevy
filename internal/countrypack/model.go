@@ -76,6 +76,7 @@ type DocumentKind struct {
 
 // Identity holds the party evidence catalogue and token formats.
 type Identity struct {
+	EIDReference  string         `json:"eidReference"`
 	DocumentKinds []DocumentKind `json:"documentKinds"`
 	EvidenceToken LengthSpec     `json:"evidenceToken"`
 	CompanyNumber FormatSpec     `json:"companyNumber"`
