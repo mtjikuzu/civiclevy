@@ -71,10 +71,11 @@ const (
 // An empty RequestedStart means on completion for an initial selection and the
 // request day for a later request.
 type TaxChoice struct {
-	BranchReference string `json:"branch_reference,omitempty"`
-	Type            string `json:"type"`
-	RequestedStart  string `json:"requested_start,omitempty"`
-	Voluntary       bool   `json:"voluntary,omitempty"`
+	Details         *RegistrationDetails `json:"details,omitempty"`
+	BranchReference string               `json:"branch_reference,omitempty"`
+	Type            string               `json:"type"`
+	RequestedStart  string               `json:"requested_start,omitempty"`
+	Voluntary       bool                 `json:"voluntary,omitempty"`
 }
 
 // TaxChoiceFacts are the profile facts section 4 evaluates. It carries no
@@ -164,7 +165,7 @@ func (p *Pack) evaluateChoice(choice TaxChoice, facts TaxChoiceFacts, batch []Ta
 		return decision
 	}
 	decision.RuleID = "tax." + tax.Code
-	decision.Provisional = tax.Provisional
+	decision.Provisional = tax.Provisional || tax.Category(choice.Details).Provisional
 	decision.Companions = tax.Companions
 	p.applyTaxPolicy(&decision, tax, facts, batch, cfg)
 	if !facts.SkipStart {

@@ -28,7 +28,7 @@ func TestE12aSubtypeLookup(t *testing.T) {
 	t.Parallel()
 	_ = t.Context()
 	pack, err := loadMutated(t, func(m map[string]any) {
-		set(m, "subtypes", []any{e12aIndividualSubtype("resident_individual"), e12aValidTrustSubtype()})
+		set(m, "subtypes", []any{e12aIndividualSubtype("resident_individual"), e12aIndividualSubtype("sole_proprietor"), e12aValidTrustSubtype()})
 	})
 	if err != nil {
 		t.Fatalf("load pack with subtypes = %v, want nil", err)
@@ -215,7 +215,7 @@ func TestE12aValidSubtypesLoad(t *testing.T) {
 		set(resident, "residenceStatus", "resident")
 		nonResident := e12aIndividualSubtype("non_resident_individual")
 		set(nonResident, "residenceStatus", "non_resident")
-		set(m, "subtypes", []any{resident, nonResident, e12aValidTrustSubtype()})
+		set(m, "subtypes", []any{resident, nonResident, e12aIndividualSubtype("sole_proprietor"), e12aValidTrustSubtype()})
 	})
 	if err != nil {
 		t.Fatalf("load valid subtypes = %v, want nil", err)
