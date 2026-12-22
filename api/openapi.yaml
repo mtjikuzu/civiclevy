@@ -6992,7 +6992,7 @@ components:
     RegisterStatistics:
       type: object
       additionalProperties: false
-      required: [status, quarantined, by_segment, by_activity, by_tax_type, by_residence, tadat_poa_1]
+      required: [status, quarantined, by_segment, by_activity, by_tax_type, by_residence, by_gender, by_age_band, tadat_poa_1]
       properties:
         status: { $ref: '#/components/schemas/StatusCounts' }
         quarantined: { type: integer, minimum: 0 }
@@ -7000,6 +7000,8 @@ components:
         by_activity: { $ref: '#/components/schemas/StatusBreakdown' }
         by_tax_type: { $ref: '#/components/schemas/StatusBreakdown' }
         by_residence: { $ref: '#/components/schemas/StatusBreakdown' }
+        by_gender: { $ref: '#/components/schemas/StatusBreakdown', description: Individual gender codes from the pack or unknown. }
+        by_age_band: { $ref: '#/components/schemas/StatusBreakdown', description: Completed years on the UTC export date grouped by pack thresholds or unknown. }
         tadat_poa_1:
           type: object
           additionalProperties: false
@@ -9355,6 +9357,8 @@ components:
         by_segment: { small: { active: 8, dormant: 1, deregistered: 1 } }
         by_activity: { '4690': { active: 8, dormant: 1, deregistered: 1 } }
         by_tax_type: { income_tax: { active: 8, dormant: 1, deregistered: 1 } }
+        by_gender: { female: { active: 4 }, male: { active: 3, dormant: 1 }, unknown: { active: 1, deregistered: 1 } }
+        by_age_band: { '25-34': { active: 5 }, '65+': { active: 2, dormant: 1 }, unknown: { active: 1, deregistered: 1 } }
         by_residence: { resident: { active: 8, dormant: 1, deregistered: 1 } }
         tadat_poa_1:
           active_share: { count: 8, total: 10, percent: 80 }

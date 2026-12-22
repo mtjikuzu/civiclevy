@@ -1222,6 +1222,15 @@ func (p *Pack) checkAgeBounds() error {
 	if p.MaximumPlausibleAge < p.MinimumAge {
 		return invalid("maximumPlausibleAge", reasonImpossibleRange)
 	}
+	const setting = "ageBandStarts"
+	if len(p.AgeBandStarts) == 0 || p.AgeBandStarts[0] != 0 {
+		return invalid(setting, reasonInvalidThreshold)
+	}
+	for i, start := range p.AgeBandStarts {
+		if start > p.MaximumPlausibleAge || (i > 0 && start <= p.AgeBandStarts[i-1]) {
+			return invalid(setting, reasonUnorderedThresholds)
+		}
+	}
 	return nil
 }
 
