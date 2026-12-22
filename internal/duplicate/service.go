@@ -524,6 +524,11 @@ func (s *Service) ScreenExactTx(ctx context.Context, tx pgx.Tx, cmd ScreeningCom
 }
 
 func (s *Service) persistScreening(ctx context.Context, tx pgx.Tx, cmd ScreeningCommand, office string, candidates []Candidate) (Screening, error) {
+	contacts, err := s.contactCandidates(ctx, tx, cmd, office, s.clock.Now().UTC())
+	if err != nil {
+		return Screening{}, err
+	}
+	candidates = append(candidates, contacts...)
 	inserted := 0
 	for _, candidate := range candidates {
 		added, insertErr := insertCandidate(ctx, tx, candidate)

@@ -43,7 +43,7 @@ func TestStoreHelperErrorAndScanPaths(t *testing.T) {
 	if _, err := listQueue(ctx, s.store, "A"); err == nil {
 		t.Fatal("listQueue with malformed profile = nil, want error")
 	}
-	if _, err := scanApplication(failingScanner{err: errors.New("scan failed")}); err == nil {
+	if _, err := scanApplication(nil, failingScanner{err: errors.New("scan failed")}); err == nil {
 		t.Fatal("scanApplication with failing scanner = nil, want error")
 	}
 	if _, err := s.svc.ReviewQueue(ctx, auth.Principal{

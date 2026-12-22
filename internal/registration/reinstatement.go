@@ -2,7 +2,6 @@ package registration
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -92,7 +91,7 @@ func loadReinstatementProfile(ctx context.Context, db store.DBTX, taxpayerRef st
 		return party.Profile{}, time.Time{}, false, err
 	}
 	var profile party.Profile
-	if err := json.Unmarshal(encoded, &profile); err != nil {
+	if err := party.DecodeProfile(db, encoded, &profile); err != nil {
 		return party.Profile{}, time.Time{}, false, err
 	}
 	return profile, recordedAt, true, nil

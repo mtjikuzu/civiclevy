@@ -69,9 +69,11 @@ func e2hAssertAlert(t *testing.T, s *testServer, reference, fieldPath, channel, 
 
 func effectiveEmail(t *testing.T, s *testServer, partyRef string, revision int) string {
 	t.Helper()
-	return scalarString(t, s.store,
-		`SELECT profile->'contact'->>'email'
-		 FROM party_profile_version WHERE party = $1 AND revision = $2`, partyRef, revision)
+	p, found, err := loadPartyProfile(t.Context(), s.store, partyRef, revision)
+	if err != nil || !found {
+		t.Fatalf("load contact: %v", err)
+	}
+	return stringValue(p.Contact.Email)
 }
 
 func e2hAssertPendingLock(t *testing.T, s *testServer, partyRef, pendingRef string) {

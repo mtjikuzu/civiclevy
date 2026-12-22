@@ -5,8 +5,10 @@ package protected
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,7 +20,8 @@ const redacted = "[REDACTED]"
 
 // Key is a symmetric key used to seal and open protected values.
 type Key struct {
-	aead cipher.AEAD
+	aead     cipher.AEAD
+	indexKey []byte
 }
 
 // NewKey derives a 256-bit key from material. The material is hashed so any
@@ -28,7 +31,9 @@ func NewKey(material []byte) Key {
 	// AES-256 and GCM accept this fixed key and block size, so setup cannot fail.
 	block, _ := aes.NewCipher(sum[:])
 	aead, _ := cipher.NewGCM(block)
-	return Key{aead: aead}
+	derive := hmac.New(sha256.New, material)
+	derive.Write([]byte("civiclevy/contact-index/v1"))
+	return Key{aead: aead, indexKey: derive.Sum(nil)}
 }
 
 // Seal encrypts plaintext with AES-256-GCM and a fresh random nonce. The
@@ -139,4 +144,11 @@ func ProfileKey(material []byte) Key {
 		material = []byte("civiclevy-local-protected-profile-change")
 	}
 	return NewKey(material)
+}
+
+// BlindIndex supports equality comparisons without exposing low-entropy contacts.
+func (k Key) BlindIndex(kind, value string) string {
+	mac := hmac.New(sha256.New, k.indexKey)
+	mac.Write([]byte(kind + "\x00" + value))
+	return hex.EncodeToString(mac.Sum(nil))
 }

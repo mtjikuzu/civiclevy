@@ -290,7 +290,9 @@
     }
   },
   "contact": {
-    "requireEmailOrPhone": true,
+    "required": "either",
+    "emailUniqueness": "advisory",
+    "phoneUniqueness": "advisory",
     "phone": { "prefix": "+", "minDigits": 8, "maxDigits": 15 }
   },
   "emergencyContactChanges": {

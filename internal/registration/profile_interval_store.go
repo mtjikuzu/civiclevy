@@ -122,7 +122,7 @@ func loadEffectiveProfileAsOf(ctx context.Context, db store.DBTX, partyRef, effe
 		return EffectiveProfile{}, false, fmt.Errorf("load effective profile: %w", err)
 	}
 	out.RecordedAt = out.RecordedAt.UTC()
-	if err := json.Unmarshal(profileJSON, &out.Profile); err != nil {
+	if err := party.DecodeProfile(db, profileJSON, &out.Profile); err != nil {
 		return EffectiveProfile{}, false, fmt.Errorf("decode effective profile: %w", err)
 	}
 	return out, true, nil

@@ -823,6 +823,7 @@ func validateContact(p *Profile, pack *countrypack.Pack, out *issueList) {
 		return
 	}
 	c := p.Contact
+	normalizeContact(c)
 	if c.Email != nil && checkText(c.Email, "/profile/contact/email", 160, true, out) && !validEmail(*c.Email) {
 		out.add("/profile/contact/email", "invalid_format", "must be one email address with no spaces")
 	}

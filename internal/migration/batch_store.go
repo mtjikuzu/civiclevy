@@ -139,7 +139,11 @@ func completeParty(ctx context.Context, db store.DBTX, draft party.Draft, ref, t
 	if err != nil {
 		return err
 	}
-	_, err = db.Exec(ctx, `INSERT INTO party_profile_version(party,revision,profile,recorded_at) VALUES($1,1,$2,$3)`, ref, draft.Profile, draft.CreatedAt)
+	encoded, err := draft.Profile.DatabaseJSON(db)
+	if err != nil {
+		return err
+	}
+	_, err = db.Exec(ctx, `INSERT INTO party_profile_version(party,revision,profile,recorded_at) VALUES($1,1,$2,$3)`, ref, encoded, draft.CreatedAt)
 	if err != nil {
 		return err
 	}
