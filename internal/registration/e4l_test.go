@@ -158,3 +158,17 @@ func TestE4lReviewTransitions(t *testing.T) {
 		}
 	}
 }
+
+func TestE4lOwnerCaseReturnsToConfirmingOfficer(t *testing.T) {
+	t.Parallel()
+	fx := newE4bFixture(t, "000000938", "Lana", "Wood")
+	ref := proposeOwnerClosure(t, fx)
+	path := taxpayerStatusDecisionPath(fx.app.Taxpayer.TIN, ref, "")
+	body := actionBody(t, 1, "confirm proof")
+	assertStatus(t, fx.s.request(t, tokenCheckerA, http.MethodPost, path+"send-back", body, ""), http.StatusConflict)
+	assertStatus(t, fx.s.request(t, tokenMakerCheckerA, http.MethodPost, path+"verification", mustJSON(t, documentaryClosureVerification("DOC-1", e4gVATClosureDate)), ""), http.StatusOK)
+	assertStatus(t, fx.s.request(t, tokenMakerCheckerA, http.MethodPost, path+"send-back", body, ""), http.StatusForbidden)
+	assertStatus(t, fx.s.request(t, tokenCheckerA, http.MethodPost, path+"send-back", body, ""), http.StatusOK)
+	assertStatus(t, fx.s.request(t, tokenMakerCheckerA, http.MethodPost, path+"hold", actionBody(t, 2, "awaiting owner"), ""), http.StatusOK)
+	assertStatus(t, fx.s.request(t, tokenMakerCheckerA, http.MethodPost, path+"resubmit", `{"revision":3}`, ""), http.StatusOK)
+}

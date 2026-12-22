@@ -272,3 +272,27 @@ func loadPendingDeregistrationCases(ctx context.Context, db store.DBTX) ([]Taxpa
 	return collectRows(rows, scanTaxpayerStatusRequest,
 		"scan pending deregistration case", "iterate pending deregistration cases")
 }
+
+// Match ownership evidence to the current account, including replacements
+// approved by amendment. A passed check on a different token cannot qualify.
+func hasVerifiedPayoutAccount(ctx context.Context, tx pgx.Tx, taxpayer string) (bool, error) {
+	var verified bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (
+  SELECT 1
+  FROM taxpayer t
+  JOIN party p ON p.reference = t.party
+  JOIN party_profile_version v ON v.party = p.reference AND v.revision = p.revision
+  JOIN party_application a ON a.party_ref = p.reference AND a.state = 'completed'
+  JOIN party_application_version av ON av.application = a.reference AND av.revision = a.revision
+  WHERE t.reference = $1 AND btrim(v.profile->>'bank_reference') <> ''
+    AND av.profile->>'bank_reference' = v.profile->>'bank_reference'
+    AND (SELECT c.outcome FROM verification_check c
+         WHERE c.application = a.reference AND c.revision = a.revision AND c.provider = $2
+         ORDER BY c.cycle DESC, c.attempt DESC, c.id DESC LIMIT 1) = $3
+  FOR SHARE OF p
+ )`, taxpayer, bank, CheckOutcomePassed).Scan(&verified)
+	if err != nil {
+		return false, fmt.Errorf("check verified payout account: %w", err)
+	}
+	return verified, nil
+}

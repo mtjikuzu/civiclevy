@@ -50,6 +50,7 @@ type taxpayerStatusDecisionRecord struct {
 }
 
 type taxpayerStatusProposalInput struct {
+	owner     bool
 	actor     auth.Principal
 	requestID string
 	tin       string
@@ -107,7 +108,8 @@ const taxpayerStatusRequestSelect = `SELECT reference, taxpayer, target_revision
 	       COALESCE(to_char(event_date, 'YYYY-MM-DD'), ''), maker, decision_state,
 	       decided_by, decided_at, decision_reason,
 	       COALESCE(to_char(effective_date, 'YYYY-MM-DD'), ''), created_at, updated_at,
-	       verification_state, missing_proofs, terminal_outcome, review_state, review_revision, review_reason
+	       verification_state, missing_proofs, terminal_outcome, review_state, review_revision, review_reason,
+	       channel, confirming_officers
 	FROM taxpayer_status_request`
 
 func scanTaxpayerStatusRequest(scanner rowScanner) (TaxpayerStatusRequest, error) {
@@ -118,6 +120,7 @@ func scanTaxpayerStatusRequest(scanner rowScanner) (TaxpayerStatusRequest, error
 		&r.Maker, &r.DecisionState, &r.DecidedBy, &r.DecidedAt,
 		&r.DecisionReason, &r.EffectiveDate, &r.CreatedAt, &r.UpdatedAt,
 		&r.VerificationState, &r.MissingProofs, &r.TerminalOutcome, &r.ReviewState, &r.ReviewRevision, &r.ReviewReason,
+		&r.Channel, &r.ConfirmingOfficers,
 	); err != nil {
 		return TaxpayerStatusRequest{}, err
 	}
@@ -142,12 +145,12 @@ func insertTaxpayerStatusRequest(ctx context.Context, db store.DBTX, r TaxpayerS
 		 (reference, taxpayer, target_revision, previous_state, proposed_state,
 		  reason, supporting_reference, event_date, maker, decision_state,
 		  decided_by, decided_at, decision_reason, created_at, updated_at,
-		  verification_state, missing_proofs, terminal_outcome)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
+		  verification_state, missing_proofs, terminal_outcome, channel)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, COALESCE(NULLIF($19, ''), 'staff'))`,
 		r.Reference, r.Taxpayer, r.TargetRevision, r.PreviousState, r.ProposedState,
 		r.Reason, r.SupportingReference, eventDate, r.Maker, r.DecisionState,
 		r.DecidedBy, r.DecidedAt, r.DecisionReason, r.CreatedAt, r.UpdatedAt,
-		r.VerificationState, normalizeVerificationSlice(r.MissingProofs), r.TerminalOutcome,
+		r.VerificationState, normalizeVerificationSlice(r.MissingProofs), r.TerminalOutcome, r.Channel,
 	)
 	if err != nil {
 		return fmt.Errorf("insert taxpayer status request: %w", err)
@@ -338,8 +341,8 @@ func (s *Service) loadParentActionContext(ctx context.Context, tx pgx.Tx, tin st
 	return parentActionContext{partyInfo: partyInfo, taxpayer: taxpayer, revision: revision}, nil
 }
 
-func (s *Service) loadLockedParentForProposal(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	tin string) (parentActionContext, string, int, error) {
+func (s *Service) loadLockedParentForProposal(ctx context.Context, tx pgx.Tx, in taxpayerStatusProposalInput) (parentActionContext, string, int, error) {
+	actor, tin := in.actor, in.tin
 	if actor.ID == "" {
 		return parentActionContext{}, "", 0, refuse(refusalTargetTaxpayerStatus, "", domain.ErrForbidden)
 	}
@@ -347,7 +350,12 @@ func (s *Service) loadLockedParentForProposal(ctx context.Context, tx pgx.Tx, ac
 	if err != nil {
 		return parentActionContext{}, "", 0, err
 	}
-	if err := s.authorizeTypeStatusMaker(actor, data.partyInfo); err != nil {
+	if in.owner {
+		err = authorizeClosureOwner(actor, data.partyInfo)
+	} else {
+		err = s.authorizeTypeStatusMaker(actor, data.partyInfo)
+	}
+	if err != nil {
 		return parentActionContext{}, "", 0, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
 	}
 	if _, err := lockTaxpayer(ctx, tx, data.taxpayer.Reference); err != nil {
@@ -383,9 +391,16 @@ func (s *Service) checkProposalAvailability(ctx context.Context, tx pgx.Tx, acto
 }
 
 func (s *Service) proposeTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, in taxpayerStatusProposalInput) (TaxpayerStatusRequest, error) {
-	data, state, revision, err := s.loadLockedParentForProposal(ctx, tx, in.actor, in.tin)
+	data, state, revision, err := s.loadLockedParentForProposal(ctx, tx, in)
 	if err != nil {
 		return TaxpayerStatusRequest{}, err
+	}
+	reference := taxpayerStatusRequestReference()
+	channel := channelStaff
+	if in.owner {
+		channel = ownerClosureChannel
+		// The signed-in declaration is the supporting record. Proof is verified separately.
+		in.req.SupportingReference = &reference
 	}
 	proposed, reason, supporting, eventDate, err := parseTaxpayerStatusProposal(in.req, state, revision, in.today)
 	if err != nil {
@@ -398,7 +413,7 @@ func (s *Service) proposeTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, in t
 		return TaxpayerStatusRequest{}, err
 	}
 	statusReq := TaxpayerStatusRequest{
-		Reference: taxpayerStatusRequestReference(), Taxpayer: data.taxpayer.Reference,
+		Reference: reference, Channel: channel, Taxpayer: data.taxpayer.Reference,
 		TargetRevision: revision, PreviousState: state, ProposedState: proposed,
 		Reason: reason, SupportingReference: supporting, EventDate: eventDate,
 		Maker: string(in.actor.ID), DecisionState: TypeStatusRequestPending,
@@ -415,7 +430,7 @@ func (s *Service) proposeTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, in t
 	}); err != nil {
 		return TaxpayerStatusRequest{}, err
 	}
-	if err := s.writeHistory(ctx, tx, historyInput{target: data.taxpayer.Reference, revision: revision, action: ActionTaxpayerStatusProposed, actor: in.actor.ID, office: data.partyInfo.Office, previous: state, next: state, changed: []string{}, reason: reason, purpose: purposeTaxpayerStatus, channel: channelStaff, requestID: in.requestID}); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: data.taxpayer.Reference, revision: revision, action: ActionTaxpayerStatusProposed, actor: in.actor.ID, office: data.partyInfo.Office, previous: state, next: state, changed: []string{}, reason: reason, purpose: purposeTaxpayerStatus, channel: channelForActor(in.actor), requestID: in.requestID}); err != nil {
 		return TaxpayerStatusRequest{}, err
 	}
 	if err := s.recordTaxpayerStatusDecision(ctx, tx, taxpayerStatusDecisionRecord{
@@ -457,6 +472,9 @@ func (s *Service) reserveParentClosure(ctx context.Context, tx pgx.Tx, data pare
 	proposed, reference string, now time.Time) error {
 	if !isTerminalTaxpayerStatus(proposed) {
 		return nil
+	}
+	if err := s.checkParentPayoutAccount(ctx, tx, data); err != nil {
+		return err
 	}
 	if err := Reserve(ctx, tx, Reservation{
 		Taxpayer: data.taxpayer.Reference, HolderKind: ReservationHolderClosure, HolderID: reference,
@@ -705,6 +723,9 @@ func (s *Service) loadParentDecisionContext(ctx context.Context, tx pgx.Tx, acto
 func (s *Service) authorizeParentStatusDecider(ctx context.Context, tx pgx.Tx, actor auth.Principal,
 	data parentActionContext, statusReq TaxpayerStatusRequest) error {
 	contributors := []domain.PrincipalID{domain.PrincipalID(statusReq.Maker)}
+	for _, officer := range statusReq.ConfirmingOfficers {
+		contributors = append(contributors, domain.PrincipalID(officer))
+	}
 	if statusReq.ProposedState == TaxpayerStatusActive {
 		suspension, ok, err := loadLatestApprovedTaxpayerStatusRequest(ctx, tx, data.taxpayer.Reference, TaxpayerStatusSuspended)
 		if err != nil {
@@ -716,6 +737,9 @@ func (s *Service) authorizeParentStatusDecider(ctx context.Context, tx pgx.Tx, a
 	}
 	if err := s.authorizeChecker(actor, Application{Office: data.partyInfo.Office}, contributors); err != nil {
 		return refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
+	}
+	if statusReq.Channel == ownerClosureChannel && len(statusReq.ConfirmingOfficers) == 0 {
+		return refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewError(domain.CodeConflict, "an officer must confirm this closure request first"))
 	}
 	return nil
 }

@@ -10,8 +10,11 @@ ALTER TABLE taxpayer_status_request
     ADD CONSTRAINT closure_review_check CHECK (
         review_state = 'pending' OR
         (btrim(review_reason) <> '' AND reviewed_by <> '' AND
-         ((review_state = 'returned' AND reviewed_by <> maker) OR
-          (review_state = 'held' AND reviewed_by = maker)))
+         ((review_state = 'returned' AND reviewed_by <> maker
+           AND NOT reviewed_by = ANY(confirming_officers)) OR
+          (review_state = 'held' AND
+           ((channel = 'staff' AND reviewed_by = maker) OR
+            (channel = 'owner' AND reviewed_by = ANY(confirming_officers))))))
     );
 
 ALTER DOMAIN terminal_ground_code DROP CONSTRAINT terminal_ground_code_check;

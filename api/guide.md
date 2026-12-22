@@ -156,7 +156,9 @@ For a taxpayer or a single tax type, pass the current `review_revision` as
 `send-back` a pending case with a reason. Its maker can `hold` a pending or
 returned case with a reason while waiting for the applicant. Both states
 keep the reservation and gates. The maker uses `resubmit` to resume daily
-processing and recheck clearance immediately.
+processing and recheck clearance immediately. For an owner declaration,
+the latest confirming officer handles maker actions. All confirming officers
+are excluded from checker actions.
 
 In the proposal's `verification` object, `ground: duplicate_record` requires
 `surviving_tin` and `ground: administrative_closure` requires
@@ -271,6 +273,9 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/taxpayers/{tin}/segmentation` | `get_api_v1_taxpayers_tin_segmentation` |
 | GET | `/api/v1/taxpayers/{tin}/segmentation/{revision}` | `get_api_v1_taxpayers_tin_segmentation_revision` |
 | GET | `/api/v1/taxpayers/{tin}/status` | `get_api_v1_taxpayers_tin_status` |
+| GET | `/api/v1/taxpayers/{tin}/closure-requests` | `get_api_v1_taxpayers_tin_closure_requests` |
+| POST | `/api/v1/taxpayers/{tin}/closure-requests` | `post_api_v1_taxpayers_tin_closure_requests` |
+| POST | `/api/v1/taxpayers/{tin}/closure-requests/{request}/withdraw` | `post_api_v1_taxpayers_tin_closure_requests_request_withdraw` |
 | GET | `/api/v1/taxpayers/{tin}/status-requests` | `get_api_v1_taxpayers_tin_status_requests` |
 | POST | `/api/v1/taxpayers/{tin}/status-requests` | `post_api_v1_taxpayers_tin_status_requests` |
 | POST | `/api/v1/taxpayers/{tin}/status-requests/{request}/approve` | `post_api_v1_taxpayers_tin_status_requests_request_approve` |

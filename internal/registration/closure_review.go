@@ -2,6 +2,7 @@ package registration
 
 import (
 	"context"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 
@@ -118,13 +119,20 @@ func (s *Service) lockReviewCase(ctx context.Context, tx pgx.Tx, data parentActi
 }
 
 func (s *Service) authorizeClosureReview(ctx context.Context, tx pgx.Tx, party partyRecord, cmd closureReviewCommand, req TaxpayerStatusRequest) error {
+	maker := req.Maker
+	if req.Channel == ownerClosureChannel {
+		if len(req.ConfirmingOfficers) == 0 {
+			return ErrStateConflict
+		}
+		maker = req.ConfirmingOfficers[len(req.ConfirmingOfficers)-1]
+	}
 	if cmd.action != sendBackClosure {
-		if string(cmd.actor.ID) != req.Maker {
+		if string(cmd.actor.ID) != maker {
 			return domain.ErrForbidden
 		}
 		return s.authorizeTypeStatusMaker(cmd.actor, party)
 	}
-	if string(cmd.actor.ID) == req.Maker {
+	if string(cmd.actor.ID) == req.Maker || slices.Contains(req.ConfirmingOfficers, string(cmd.actor.ID)) {
 		return domain.ErrForbidden
 	}
 	if cmd.registration != "" {

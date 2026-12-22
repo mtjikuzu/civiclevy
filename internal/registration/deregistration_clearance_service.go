@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -36,6 +37,29 @@ type deregistrationBalanceInput struct {
 	balance       TaxTypeBalance
 	toleranceText string
 	tolerance     int64
+}
+
+func (s *Service) checkParentPayoutAccount(ctx context.Context, tx pgx.Tx, data parentActionContext) error {
+	regs, err := s.loadTypeRegistrationsForTerminal(ctx, tx, data.taxpayer.Reference)
+	if err != nil {
+		return err
+	}
+	for _, reg := range regs {
+		if (reg.State == TypeRegistrationStateActive || reg.State == TypeRegistrationStateSuspended) && slices.Contains(s.pack.Taxes.RefundTypes, reg.Type) {
+			return requireVerifiedPayoutAccount(ctx, tx, data.taxpayer.Reference, data.partyInfo)
+		}
+	}
+	return nil
+}
+
+func requireVerifiedPayoutAccount(ctx context.Context, tx pgx.Tx, taxpayer string, info partyRecord) error {
+	verified, err := hasVerifiedPayoutAccount(ctx, tx, taxpayer)
+	if err != nil || verified {
+		return err
+	}
+	var issues issueList
+	issues.add(bankReferencePointer, DeregistrationReasonPayoutAccount, "A current bank account with verified ownership is required for refunds.")
+	return refuse(info.Reference, info.Office, validationError(issues))
 }
 
 func (s *Service) loadDeregistrationClearanceContext(ctx context.Context, tx pgx.Tx,
@@ -568,6 +592,14 @@ func (s *Service) evaluateDeregistrationCreditTx(ctx context.Context, tx pgx.Tx,
 	statusReq TaxpayerStatusRequest, taxType string, balance TaxTypeBalance,
 	now time.Time) (map[string]any, string, string, error) {
 	detail := BalanceSummary(balance)
+	verified, err := hasVerifiedPayoutAccount(ctx, tx, statusReq.Taxpayer)
+	if err != nil {
+		return nil, "", "", err
+	}
+	if !verified {
+		detail["reason"] = DeregistrationReasonPayoutAccount
+		return detail, SuspensionCheckFailed, DeregistrationReasonPayoutAccount, nil
+	}
 	detail["route"] = SuspensionRouteRefund
 	detail["destination"] = DeregistrationTaskDestinationAccounting
 	detail["action"] = DeregistrationTaskActionRefund

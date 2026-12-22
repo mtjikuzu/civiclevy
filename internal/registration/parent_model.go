@@ -57,6 +57,8 @@ type ParentStatusDecisionRequest = TypeStatusDecisionRequest
 // (parent) lifecycle status, decided independently by a checker.
 type TaxpayerStatusRequest struct {
 	ClosureReview
+	Channel             string     `json:"channel"`
+	ConfirmingOfficers  []string   `json:"-"`
 	Reference           string     `json:"reference"`
 	Taxpayer            string     `json:"taxpayer"`
 	TargetRevision      int        `json:"target_revision"`
