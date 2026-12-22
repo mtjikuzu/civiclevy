@@ -51,10 +51,12 @@ var editionPattern = regexp.MustCompile(`^[A-Z][A-Z0-9-]*$`)
 func (p *Pack) validate(now time.Time) error {
 	checks := []func() error{
 		p.checkIdentity,
+		func() error { return p.checkEditionActive(now) },
 		p.checkCalendarAndUnits,
 		p.checkLanguages,
 		p.checkNotices,
 		p.checkCatalogues,
+		p.checkApprovalSchedules,
 		p.checkRegistryAccess,
 		p.checkCrossReferences,
 		p.checkLegalFormRules,
@@ -94,9 +96,6 @@ func (p *Pack) validate(now time.Time) error {
 		}
 	}
 	if err := checkChecksum(p.TIN); err != nil {
-		return err
-	}
-	if err := p.checkEditionActive(now); err != nil {
 		return err
 	}
 	return nil
@@ -1054,8 +1053,7 @@ func (p *Pack) checkThresholds() error {
 		return invalid("serviceGroups.hnwiAssetThreshold", reasonInvalidThreshold)
 	}
 
-	_, _, err := p.vatThresholds()
-	return err
+	return p.checkVATRows()
 }
 
 func isSizeLevel(level string) bool {

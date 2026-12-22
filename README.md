@@ -21,7 +21,8 @@ The only country pack shipped is the fictional Republic of Example, so nothing h
 - **Migration screening.** Preview and quarantine of legacy records before they enter the register.
 - **Integrity and audit.** Maker-checker separation of duties, office scoping, idempotent writes, RFC 9457 problem responses, and an append-only history. Nothing is silently deleted.
 
-The full surface is documented in [`api/openapi.yaml`](api/openapi.yaml) and the readable [`api/guide.md`](api/guide.md).
+The [OpenAPI contract](api/openapi.yaml) and [guide](api/guide.md) describe the HTTP API.
+The [Registry event catalogue](api/asyncapi.yaml) links outbox events, destination instructions and tasks to their logical channels and JSON Schemas. See [message identifiers and duplicate rules](docs/registry-identifiers.md) for replay behavior.
 
 ## Design
 
@@ -78,6 +79,21 @@ For a local USSD session, GET `/register/ussd` and use the displayed session key
 1. Send `token` and `key` to start, or `token` and `reference` to resume.
 2. Read `CON <reference> <revision>` and the question. Send `token`, `reference`, `revision` and `answer` for each turn. Use the displayed codes for choices. A rejected answer keeps the same question and revision.
 3. At the confirmation prompt send `action=submit` and `answer=1` with the token, reference and revision. Retrying this request returns the same `END Submitted <reference>`.
+
+### Capture an assisted micro registration offline
+
+Build the field client before disconnecting. The binary includes the mobile form fields, the versioned reference pack and the registry validators. Use a private OS account and a new directory for each officer. The example uses synthetic officer and office codes.
+
+```sh
+go build -o civiclevy-field ./cmd/civiclevy-field
+./civiclevy-field "$HOME/field-kit" init officer-1 A
+./civiclevy-field "$HOME/field-kit" capture
+./civiclevy-field "$HOME/field-kit" status
+```
+
+Run `init` once. Enter each answer at the prompt and type `yes` to confirm the declaration. An incomplete or invalid capture saves nothing. After restarting, `status` verifies the pending packets and prints their count without displaying applicant data. Capture does not submit an application.
+
+Protect the entire directory. The owner-only `officer.key` holds the Ed25519 signing seed and AES-256-GCM key separately from the encrypted files in `queue/`. Losing the key makes the packets unreadable. Anyone with access to the key can read packets and sign as that officer.
 
 ### Local national eID assertions
 

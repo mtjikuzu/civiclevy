@@ -1,6 +1,7 @@
 package countrypack
 
 import (
+	"cmp"
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/countrypack/celguard"
@@ -40,6 +41,7 @@ const (
 	ReasonNoEconomicActivity       = "no_economic_activity"
 	ReasonAnnualTurnoverMissing    = "annual_turnover_missing"
 	ReasonAnnualTurnoverInvalid    = "annual_turnover_invalid"
+	ReasonMissingPolicy            = "missing_policy"
 	ReasonTurnoverBelowVoluntary   = "turnover_below_voluntary_threshold"
 	ReasonTurnoverVoluntaryBand    = "turnover_in_voluntary_band"
 	ReasonTurnoverDirect           = "turnover_at_or_above_direct_threshold"
@@ -219,7 +221,7 @@ func (p *Pack) taxTypeEligibility(code string, facts TaxChoiceFacts, cfg evalCon
 	case TaxTypeIncome:
 		return p.incomeTaxEligibility(facts)
 	case TaxTypeVAT:
-		return p.vatEligibility(facts)
+		return p.vatEligibility(facts, cmp.Or(cfg.evaluationDay, facts.Today))
 	case TaxTypePAYE:
 		return p.payeEligibility(facts)
 	case TaxTypeCustomsExcise:
@@ -236,7 +238,7 @@ func (p *Pack) incomeTaxEligibility(facts TaxChoiceFacts) (string, []string) {
 	return TaxOutcomeDirectlyEligible, []string{ReasonResident}
 }
 
-func (p *Pack) vatEligibility(facts TaxChoiceFacts) (string, []string) {
+func (p *Pack) vatEligibility(facts TaxChoiceFacts, day string) (string, []string) {
 	reasons := make([]string, 0, 3)
 	failed := false
 	if facts.Resident {
@@ -251,8 +253,10 @@ func (p *Pack) vatEligibility(facts TaxChoiceFacts) (string, []string) {
 		reasons = append(reasons, ReasonNoEconomicActivity)
 		failed = true
 	}
-	voluntary, band := p.vatBand(facts.AnnualTurnover)
+	voluntary, band := p.vatBand(facts.AnnualTurnover, day)
 	switch band {
+	case vatBandMissingPolicy:
+		return TaxOutcomeRefused, append(reasons, ReasonMissingPolicy)
 	case vatBandMissing:
 		reasons = append(reasons, ReasonAnnualTurnoverMissing)
 		failed = true
@@ -277,14 +281,15 @@ func (p *Pack) vatEligibility(facts TaxChoiceFacts) (string, []string) {
 }
 
 const (
-	vatBandMissing = iota
+	vatBandMissingPolicy = iota
+	vatBandMissing
 	vatBandInvalid
 	vatBandBelow
 	vatBandVoluntary
 	vatBandDirect
 )
 
-func (p *Pack) vatBand(turnover string) (bool, int) {
+func (p *Pack) vatBand(turnover, day string) (bool, int) {
 	if turnover == "" {
 		return false, vatBandMissing
 	}
@@ -292,7 +297,11 @@ func (p *Pack) vatBand(turnover string) (bool, int) {
 	if err != nil {
 		return false, vatBandInvalid
 	}
-	voluntary, direct, err := p.vatThresholds()
+	row, err := p.vatRows().Lookup(p, day)
+	if err != nil {
+		return false, vatBandMissingPolicy
+	}
+	voluntary, direct, err := p.vatThresholds(row.Value)
 	if err != nil {
 		return false, vatBandInvalid
 	}

@@ -54,12 +54,12 @@ func TestVATRejectsInvalidMoneyBeforeChoosingBand(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, turnover := range []string{"-1", "1.001", "184467440737095516.16"} {
-		if voluntary, band := p.vatBand(turnover); voluntary || band != vatBandInvalid {
+		if voluntary, band := p.vatBand(turnover, p.ValidFrom); voluntary || band != vatBandInvalid {
 			t.Errorf("turnover %q selected band %d", turnover, band)
 		}
 	}
 	p.Taxes.VAT.DirectFrom = "bad"
-	if _, band := p.vatBand("10"); band != vatBandInvalid {
+	if _, band := p.vatBand("10", p.ValidFrom); band != vatBandInvalid {
 		t.Errorf("invalid threshold selected band %d", band)
 	}
 }

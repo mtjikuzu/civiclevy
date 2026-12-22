@@ -191,7 +191,12 @@ func wireStoreServices(ctx context.Context, st *store.Store, pack *countrypack.P
 		server.WithRoute("/api/v1/profile", regHandler),
 		server.WithRoute("/api/v1/", regHandler),
 	)
-	startDailyScheduler(ctx, regSvc, pack, c, logger, clearanceDailyJob{svc: taskSvc})
+	// Two item workers plus an independent lease heartbeat.
+	workers, err := st.WorkerPool(ctx, clearance.EscalationWorkers+1)
+	if err != nil {
+		return nil, err
+	}
+	startDailyScheduler(ctx, regSvc, pack, c, logger, clearanceDailyJob{svc: buildClearance(workers, pack, c, logger)})
 	dispatcher, err := buildEventDelivery(st, c, getenv, logger, func(clock.Clock) (*countrypack.Pack, error) { return pack, nil })
 	if err != nil {
 		return nil, err

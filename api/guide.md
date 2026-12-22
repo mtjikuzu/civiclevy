@@ -24,6 +24,15 @@ known before and after a correction. The response masks protected values and
 identifies the profile, bank, direct ownership and tax registration versions.
 Both successful and refused reads are audited.
 
+A service assigned to the current office and segment can request
+`GET /api/v1/registrations/{registration_reference}/snapshot` with the same
+`date` and `recorded_at` parameters. Use the canonical type registration
+reference. The reply gives the parent and type revisions, declaration version,
+frequency and historical eligibility for that registration. The registration
+ends on the exclusive `effective_end`. The declaration includes `details_end`.
+Treat `missing_evidence` as an undecided result. Only `eligible` confirms
+eligibility on the requested day.
+
 Evidence uploads require local ClamAV with `/usr/bin/clamscan` and
 current signatures. The service sends file bytes on standard input. If the
 scanner or evidence store is unavailable, the upload returns 503.
@@ -350,6 +359,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/taxpayers/{tin}/relationships` | `get_api_v1_taxpayers_tin_relationships` |
 | GET | `/api/v1/taxpayers/{tin}/segmentation` | `get_api_v1_taxpayers_tin_segmentation` |
 | GET | `/api/v1/taxpayers/{tin}/segmentation/{revision}` | `get_api_v1_taxpayers_tin_segmentation_revision` |
+| GET | `/api/v1/registrations/{registration_reference}/snapshot` | `getRegistrationSnapshotV1` |
 | GET | `/api/v1/taxpayers/{tin}/history` | `getTaxpayerHistory` |
 | GET | `/api/v1/taxpayers/{tin}/status` | `get_api_v1_taxpayers_tin_status` |
 | POST | `/api/v1/civil-death-notifications` | `post_api_v1_civil_death_notifications` |
