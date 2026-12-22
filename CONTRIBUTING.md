@@ -86,6 +86,14 @@ Use only synthetic data. Do not add real personal data, real credentials or real
 
 Maintainers review for correctness, consistency with ARCHITECTURE.md and test quality. Expect requests for changes; they are about the code, not about you.
 
+## Tax rule review
+
+For a country-pack rule or a specification that determines obligations, eligibility, dates, amounts or approvals, identify the affected requirement and rule IDs in the pull request. Include the effective window, rationale and worked examples on both sides of a boundary. Include a correction or missing-policy case where applicable.
+
+Require an independent human tax expert to check the interpretation and expected outcomes before accepting the specification as authoritative or enabling the pack. Record the reviewer, date, decision, specification revision and pack edition and checksum where applicable. A change to the reviewed rule, examples or edition requires renewed approval. Unresolved disagreements block adoption. Passing tests, pack validation and agent reviews cannot supply this sign-off.
+
+Keep the Republic of Example illustrative and label any pending review explicitly. Use synthetic examples here. Adopting teams retain legal sources and jurisdiction-specific approvals in their own release records.
+
 ## Licence
 
 By contributing you agree that your contribution is licensed under the Apache License 2.0, as in [LICENSE](LICENSE).

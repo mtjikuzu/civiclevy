@@ -69,6 +69,41 @@ Run guards without I/O under a per-evaluation cost limit. Move the customs requi
 - Given an economically active applicant with neither intent, when eligibility is checked before and after setting export intent, then the first check refuses customs and the second allows a request.
 - Given a guard costing more than a test budget of 10 units, when a type request runs it, then evaluation stops, the refusal is recorded and no request is saved.
 
+### E0c · Share exact money arithmetic | REG-012, REG-044 | Depends on R7a, E4c
+
+Use the [shared money type](../docs/adr/0003-shared-core.md) for VAT threshold and clearance tolerance comparisons. Support checked signed addition, subtraction and exact multiplication with one final rounding step. Keep unsigned inputs unsigned. Outside scope are currency conversion and posting.
+
+- Given a two-place pack, when 0.30 minus 0.10 is compared with 0.20, then they are equal, and rounding calculated values of 1.005 and -1.005 gives 1.01 and -1.01.
+- Given excess input precision, a negative turnover, mixed currencies or an out-of-range result, when evaluated, then each fails without a decision.
+
+### E0d · Resolve dated pack thresholds | REG-012 | Depends on E0c, E13q
+
+Add a shared dated table lookup to the checksummed pack. Use it for the VAT voluntary and direct thresholds on the eligibility evaluation day. Treat an existing undated pair as one row covering its edition. Outside scope are tax rates and changing the thresholds.
+
+- Given adjacent rows meeting on 1 July, when evaluating 30 June and 1 July, then each selects only its own row, even during a later replay.
+- Given duplicate row IDs, overlapping rows or a gap in required coverage, when loading the pack, then validation fails. A lookup outside coverage returns missing policy.
+
+### E0e · Preserve the basis of a type decision | REG-012, REG-020 | Depends on E0d, R7c
+
+Retain immutable pack editions and link each VAT eligibility decision to its input revision, evaluation day, rule, row and edition checksum. Keep approval rechecks separate from replay. Outside scope is live policy editing.
+
+- Given a submitted choice and a later threshold change, when approval rechecks eligibility, then the new decision records its own basis and the submission still replays under its original row.
+- Given a missing archived edition or a mismatched checksum, when replay is requested, then the result is unavailable and no current rule is substituted.
+
+### E0f · Share approval schedules and quorum checks | REG-017 | Depends on R3a, E0c
+
+Build one pure [approval evaluator](../docs/adr/0003-shared-core.md) for ordered reviews. Support an explicit chain without an amount and pack schedules with amount bands, a role and minimum distinct approvers per level. Exercise bands with synthetic fixtures only. Outside scope are new approval powers.
+
+- Given a band starting at 100 requiring 1 supervisor then 2 checkers, when the amount is exactly 100, then a checker cannot go first, the supervisor cannot sign twice and only the second distinct checker completes review.
+- Given an unknown role, absent maker, contributor vote or ambiguous band, when evaluated, then approval is refused.
+
+### E0g · Use the shared evaluator for frequency exceptions | REG-017, REG-028 | Depends on E0f, E10d
+
+Pin the non-monetary chain to the submitted revision. Use the shared evaluator for recommendation and decision. Keep the frequency state machine, scope checks and storage constraints in Registry. Outside scope are cadence changes.
+
+- Given a proposer or recommending supervisor with the final role, when either tries to decide, then the change stays pending a distinct approver.
+- Given a changed pack after submission, when 2 authorised final approvers race, then the pinned chain governs and exactly 1 decision commits.
+
 ### Epic E12 · Bring the early build up to v1.2
 
 ### E12a · Validate taxpayer subtypes | REG-003 | Depends on R14b
@@ -260,6 +295,20 @@ Add a separately permissioned requeue that keeps the event id, destination and s
 - Given 1 dead-lettered event and 1 later event for the same subject, when an operator requeues the first, then it is delivered before the second and both keep their ids.
 - Given two subscribers where one acknowledged and one is dead-lettered, when the application view is read, then the status is partial and both destinations are listed.
 - Given a reader without the recovery permission, when they request a requeue, then access is refused and the dead letter stays unresolved.
+
+### E1j · Claim scheduled escalation work | REG-049 | Depends on E1c, R9b
+
+Give scheduled task escalation a shared [job claim](../docs/adr/0005-peak-load-and-reporting.md) keyed by job, scope and due window. Commit the lease before processing, renew separately and check the current token in each write. Outside scope is replacing the delivery queue.
+
+- Given startup and timer workers racing for one window, when both claim it, then only 1 worker starts and a heartbeat prevents early takeover.
+- Given an expired lease, when a new worker claims the run, then the previous worker can neither commit an escalation nor advance progress.
+
+### E1k · Resume bounded escalation batches | REG-049 | Depends on E1j
+
+Page due notices at a fixed cutoff on a capped worker pool. Checkpoint each notice with its escalation event. Isolate failed items, bound retries and expose remaining work. Preserve capacity for requests and urgent delivery.
+
+- Given 3 due notices and a restart after the first commit, when the run resumes, then each notice has exactly 1 escalation event.
+- Given the second notice repeatedly fails, when retries run out, then the third still completes and the run reports 1 unresolved item.
 
 ### Epic E2 · Profile maintenance
 
@@ -1040,6 +1089,20 @@ Each finding carries a dimension, a severity and a record reference visible only
 - Given 2 active records sharing 1 company number, when the profile runs, then 1 high-severity uniqueness finding references both and the aggregate export shows a count only.
 - Given a cap of 500 on a register of 800, when profiled, then 500 records are examined and the result says it was truncated.
 
+### E11h · Reconcile a register import to its source | REG-022 | Depends on E11d
+
+Compare a source manifest (fingerprint, count and row keys) with [staged outcomes](../internal/migration/batch_store.go) and target references at one cutoff. Verify admitted TIN assignments, quarantine links and skip decisions. Flag pending, failed or unexplained rows before cutover. Expose a scoped, audited report through the API and migration CLI. Keep identifiers out of aggregate exports. Outside scope are live corrections and financial opening balances.
+
+- Given 5 source rows with 2 admitted, 1 quarantined, 1 skipped and 1 failed, when reconciled, then all 5 are accounted for and the batch remains incomplete. Retrying the failed row successfully raises admissions to 3 without duplicating a target.
+- Given matching totals but a missing source key, duplicate target or wrong TIN assignment, when checked, then reconciliation fails with a scoped row discrepancy and changes no taxpayer.
+
+### E11i · Serve register statistics from a complete snapshot | REG-022 | Depends on E11f, E1j
+
+Refresh anonymous aggregates under a job claim on a bounded reporting pool. Publish the cutoff and complete snapshot atomically. Serve both exports from that version. Outside scope are cross-module data and changes to anonymity rules.
+
+- Given a complete snapshot and a failed refresh, when staff request statistics, then the API and CLI retain the same totals and cutoff while within the freshness limit. Beyond it both report unavailable.
+- Given reporting connections are exhausted, when a refresh queues and a taxpayer lookup runs, then the lookup completes on reserved capacity and no export runs a live scan.
+
 ### Epic E13 · Complete registration and obligation rules
 
 ### E13a · Expose the subtype schema at opening | REG-003, REG-007, REG-034 | Depends on E12a, E2c, E10a
@@ -1639,6 +1702,41 @@ Give each new payload an explicit schema identifier and version. Define compatib
 
 - Given 1 legacy fixture and 1 version 1 payload from the builder for the same operation, when the receiver processes both, then it recognises both shapes and applies the operation once.
 - Given a receiver supporting version 1, when it receives 1 version 99 payload and 1 malformed version 1 payload, then it rejects both, records distinct unknown-version and malformed-payload errors and applies 0 changes.
+
+### E16e · Apply one recording cutoff to Registry reads | REG-020, REG-027 | Depends on E14o, E13s, R9a
+
+Apply [ADR 0002](../docs/adr/0002-effective-dates-and-as-of-reads.md) to dated membership and effective permissions. Accept the history read's optional inclusive `recorded_at` cutoff. Resolve parent and type transitions in one snapshot and retain current access checks. Outside scope are new backdating rights.
+
+- Given an authorised activation effective 1 March recorded at 12:00 UTC on 16 April, when reading 1 March with cutoffs on 15 April and exactly at recording, then only the second view includes the membership.
+- Given activation and closure effective on the same day, when both are known, then neither membership nor permission is active that day. A caller who lost access cannot bypass it with an earlier cutoff.
+
+### E16f · Publish a scoped registration snapshot | REG-020, REG-012, REG-027 | Depends on E16e, E16b, E13u, E15g
+
+Publish a versioned query for authorised consumers by canonical registration ID. Return both times, parent and type revisions, effective bounds, type details, cadence and eligibility. Use the same dated facts for staff history. Exclude unrelated profile data and period generation.
+
+- Given a detail or frequency change recorded after the cutoff, when a consumer requests that snapshot, then the previous values and revisions agree with the protected history read.
+- Given an unavailable required version, when queried, then the reply distinguishes missing evidence from known inactivity. An unentitled consumer gets no facts and the refusal is audited.
+
+### E16g · Reconcile a simulated subscriber after a correction | REG-014, REG-020, REG-049 | Depends on E16f, E16d
+
+Carry effective dates, recording instants, source revisions and correction links on registration facts. Test snapshot recovery against the versioned contract with a local subscriber. Outside scope are real Filing periods and a broker.
+
+- Given a change delivered during initial snapshot loading, when the subscriber applies buffered events and a retry, then it agrees with Registry and applies the change once.
+- Given a missing revision followed by a backdated correction, when the subscriber detects the gap, then it withholds eligibility until a fresh scoped snapshot restores agreement.
+
+### E16h · Require dated balance evidence for clearance | REG-039, REG-044 | Depends on E3f, E4g, E16b, E0c
+
+Apply the [balance contract](../docs/adr/0004-ledger.md) to the local adapter and mandatory clearance checks. Bind explicit amounts and their cutoff to the registration and currency. Outside scope are postings and deciding payment-plan policy.
+
+- Given 2 registrations of the same type, when only one has a confirmed zero at the required cutoff, then only its balance gate passes. Missing, stale or unreadable evidence blocks the other.
+- Given credit of 100 with 30 reserved, when the balance is read, then the available credit is 70 and the reservation remains visible.
+
+### E16i · Separate refund receipt from settlement | REG-044, REG-049 | Depends on E4i, E16b
+
+Keep delivery acknowledgement separate from the simulated Accounting confirmation. Correlate settlement to the case, registration and refund request. Outside scope are paying or posting a refund.
+
+- Given a case requiring settlement, when delivery succeeds or confirmation names another request, then the balance gate remains blocked.
+- Given matching settlement evidence delivered twice, when clearance reruns, then it records 1 confirmation and sends no second refund task.
 
 ## Not in this backlog
 
