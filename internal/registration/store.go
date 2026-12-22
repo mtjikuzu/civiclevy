@@ -489,14 +489,22 @@ func loadPartyByOwner(ctx context.Context, db store.DBTX, owner string) (partyRe
 }
 
 func loadPartyByTIN(ctx context.Context, db store.DBTX, tin string) (partyRecord, TaxpayerSummary, bool, error) {
+	return queryPartyByTIN(ctx, db, tin, false)
+}
+
+func queryPartyByTIN(ctx context.Context, db store.DBTX, tin string, lock bool) (partyRecord, TaxpayerSummary, bool, error) {
 	var p partyRecord
 	var t TaxpayerSummary
-	err := db.QueryRow(ctx,
+	query :=
 		`SELECT p.reference, p.application, p.kind, p.owner, p.office,
 		        p.pack_version, p.revision, p.display_name, p.created_at, p.updated_at,
 		        t.reference, t.party, t.tin, to_char(t.registered_on, 'YYYY-MM-DD'), t.status
-		 FROM taxpayer t JOIN party p ON p.reference = t.party WHERE t.tin = $1`, tin,
-	).Scan(&p.Reference, &p.Application, &p.Kind, &p.Owner, &p.Office,
+		 FROM taxpayer t JOIN party p ON p.reference = t.party WHERE t.tin = $1`
+
+	if lock {
+		query += forUpdateClause
+	}
+	err := db.QueryRow(ctx, query, tin).Scan(&p.Reference, &p.Application, &p.Kind, &p.Owner, &p.Office,
 		&p.PackVersion, &p.Revision, &p.DisplayName, &p.CreatedAt, &p.UpdatedAt,
 		&t.Reference, &t.Party, &t.TIN, &t.RegisteredOn, &t.Status)
 	if errors.Is(err, pgx.ErrNoRows) {

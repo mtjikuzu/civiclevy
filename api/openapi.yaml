@@ -9016,6 +9016,10 @@ components:
         party: { type: string }
         tin: { type: string }
         display_tin: { type: string }
+        pending:
+          type: array
+          description: Pending proposals available to the serving office for review.
+          items: { $ref: '#/components/schemas/SecondaryChange' }
         identifiers:
           type: array
           items:

@@ -111,6 +111,11 @@ func TestE15aIndependentReviewAndOfficeScope(t *testing.T) {
 	assertStatus(t, s.request(t, tokenOwner, http.MethodPost, path, passportLink, ""), http.StatusForbidden)
 	assertStatus(t, s.request(t, tokenMakerB, http.MethodPost, path, passportLink, ""), http.StatusNotFound)
 	proposal := proposeIdentifier(t, s, tin, tokenMakerCheckerA)
+	queue := s.request(t, tokenCheckerA, http.MethodGet, path, "", "")
+	assertStatus(t, queue, http.StatusOK)
+	if !strings.Contains(queue.Body.String(), "document inspected") {
+		t.Fatal("checker cannot inspect pending reason")
+	}
 	approve := proposal + "/approve"
 	assertStatus(t, s.request(t, tokenMakerCheckerA, http.MethodPost, approve, secondaryRevision, ""), http.StatusForbidden)
 	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approve, `{"revision":2}`, ""), http.StatusConflict)

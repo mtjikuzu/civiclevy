@@ -36,6 +36,7 @@ CREATE TABLE secondary_change (
     CHECK ((decision = 'pending' AND decided_by IS NULL AND revision = 1)
         OR (decision IN ('approved','rejected') AND decided_by IS NOT NULL AND revision = 2))
 );
+CREATE INDEX secondary_pending_by_taxpayer ON secondary_change(taxpayer) WHERE decision = 'pending';
 
 -- +goose Down
 DROP TABLE secondary_change;

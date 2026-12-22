@@ -19,6 +19,14 @@ const (
 	secondaryRejected   = "rejected"
 )
 
+// Each target has exactly one permitted predecessor. A missing value is
+// the only starting point and neither terminal state can be reactivated.
+var secondaryTransitions = map[string]string{
+	secondaryActive:     "",
+	secondaryRevoked:    secondaryActive,
+	secondaryHistorical: secondaryActive,
+}
+
 type secondaryKey struct {
 	Kind  string `json:"kind"`
 	Value string `json:"value"`
@@ -83,10 +91,8 @@ func (p *secondaryProposal) validate(pack *countrypack.Pack) error {
 	if rule.ActivationType != "" && p.State == secondaryActive {
 		return secondaryInvalid("/kind", "account references are issued on activation")
 	}
-	switch p.State {
-	case secondaryActive, secondaryHistorical, secondaryRevoked:
-		return nil
-	default:
+	if _, ok := secondaryTransitions[p.State]; !ok {
 		return secondaryInvalid("/state", "invalid identifier state")
 	}
+	return nil
 }

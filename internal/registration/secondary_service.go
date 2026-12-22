@@ -48,16 +48,14 @@ func (s *Service) changeSecondaryTx(ctx context.Context, tx pgx.Tx, cmd secondar
 	if actor.ID == "" || !actor.HasRole(role) || !s.validStaffOffice(actor) {
 		return c, refuse(secondaryPurpose, "", domain.ErrForbidden)
 	}
-	party, taxpayer, found, err := loadPartyByTIN(ctx, tx, s.pack.TINRule().SearchTIN(cmd.tin))
+	party, taxpayer, found, err := queryPartyByTIN(ctx, tx, s.pack.TINRule().SearchTIN(cmd.tin), true)
 	if err != nil {
 		return c, err
 	}
 	if !found || party.Office != string(actor.Office) {
 		return c, refuse(secondaryPurpose, "", domain.ErrNotFound)
 	}
-	if locked, err := lockTaxpayer(ctx, tx, taxpayer.Reference); err != nil {
-		return c, err
-	} else if !locked || taxpayer.Status != TaxpayerStatusActive {
+	if taxpayer.Status != TaxpayerStatusActive {
 		return c, refuse(party.Reference, party.Office, ErrStateConflict)
 	}
 	event := historyInput{actor: actor.ID, office: party.Office, purpose: secondaryPurpose, channel: channelForActor(actor), requestID: cmd.requestID}
@@ -126,9 +124,7 @@ func (s *Service) applySecondary(ctx context.Context, tx pgx.Tx, t TaxpayerSumma
 	if c.PackVersion != s.pack.Edition || c.validate(s.pack) != nil {
 		return refuse(t.Party, event.office, ErrStateConflict)
 	}
-	if c.State != secondaryActive {
-		event.previous = secondaryActive
-	}
+
 	err := s.persistSecondary(ctx, tx, t.Reference, c.secondaryKey, c.State, event)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return refuse(t.Party, event.office, ErrStateConflict)
@@ -142,6 +138,7 @@ func (s *Service) persistSecondary(ctx context.Context, tx pgx.Tx, taxpayer stri
 		return err
 	}
 	event.target, event.revision, event.next = e.Reference, e.Revision, state
+	event.previous = secondaryTransitions[state]
 	event.action, event.changed = "identifier_"+state, []string{fieldState}
 	event.metadata = map[string]any{"kind": key.Kind, "pack_version": e.PackVersion}
 	return s.writeHistory(ctx, tx, event)
@@ -167,10 +164,11 @@ func (s *Service) issueAccountReference(ctx context.Context, tx pgx.Tx, in typeA
 }
 
 type secondaryResult struct {
-	Party       string           `json:"party"`
-	TIN         string           `json:"tin"`
-	DisplayTIN  string           `json:"display_tin"`
-	Identifiers []secondaryEntry `json:"identifiers,omitempty"`
+	Party       string                  `json:"party"`
+	TIN         string                  `json:"tin"`
+	DisplayTIN  string                  `json:"display_tin"`
+	Pending     []secondaryChangeRecord `json:"pending,omitempty"`
+	Identifiers []secondaryEntry        `json:"identifiers,omitempty"`
 }
 
 func (s *Service) readSecondary(ctx context.Context, actor auth.Principal, requestID, tin string, key *secondaryKey) (secondaryResult, error) {
@@ -222,6 +220,9 @@ func (s *Service) secondaryDetails(ctx context.Context, tx pgx.Tx, actor auth.Pr
 	out = secondaryResult{Party: t.Party, TIN: t.TIN, DisplayTIN: s.pack.TINRule().Display(t.TIN)}
 	if key == nil {
 		out.Identifiers, err = secondaryHistory(ctx, tx, t.Reference)
+		if err == nil {
+			out.Pending, err = listPendingSecondary(ctx, tx, t.Reference)
+		}
 	}
 	return out, err
 }

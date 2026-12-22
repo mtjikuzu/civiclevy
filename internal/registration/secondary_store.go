@@ -86,3 +86,16 @@ func nextSecondarySerial(ctx context.Context, db store.DBTX, taxpayer, kind stri
 	}
 	return serial, err
 }
+
+func listPendingSecondary(ctx context.Context, db store.DBTX, taxpayer string) ([]secondaryChangeRecord, error) {
+	rows, err := db.Query(ctx, `SELECT reference,kind,value,proposed,reason,pack_version,maker,revision
+ FROM secondary_change WHERE taxpayer=$1 AND decision='pending' ORDER BY reference`, taxpayer)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (secondaryChangeRecord, error) {
+		c := secondaryChangeRecord{Decision: secondaryPending}
+		err := row.Scan(&c.Reference, &c.Kind, &c.Value, &c.State, &c.Reason, &c.PackVersion, &c.Maker, &c.Revision)
+		return c, err
+	})
+}
