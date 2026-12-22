@@ -2,6 +2,7 @@ package registration
 
 import (
 	"net/http"
+	"slices"
 	"testing"
 
 	"github.com/mtjikuzu/civiclevy/internal/duplicate"
@@ -44,17 +45,7 @@ func TestE13cBirthDateAndGenderRaiseSimilarNamesToBlockingHold(t *testing.T) {
 func TestE13cBusinessAliasAndTradeNumberScore90AndAllowApproval(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
-	first := e8efOrganisation("00004321", "Acorn Ltd")
-	first["trading_names"] = []string{"Tree Shop", "Red Island"}
-	first["trade_number"] = "TR-123"
-	first["contact"] = map[string]any{"email": "acorn@example.test"}
-	e8efApproveOrganisation(t, s, tokenOther, first)
-	second := validOrganisation()
-	second["trading_names"] = []string{"North", "Fox Island"}
-	second["trade_number"] = "tr123"
-	draft := createDraft(t, s, tokenOwner, "organisation", "full", second)
-	rec := submitDraft(t, s, tokenOwner, draft.Reference, 1, "")
-	assertStatus(t, rec, http.StatusOK)
+	draft := submitAdvisoryBusiness(t, s)
 	c := reviewedMatch(t, s, draft.Reference)
 	f := c.FieldScores
 	if c.Score != 90 || c.MatchBand != duplicate.MatchBandAdvisory || len(f) < 2 || f[len(f)-2].Field != "trading_names/1:trading_names/1" || f[len(f)-2].Score != 80 || f[len(f)-1].Field != "trade_number" || f[len(f)-1].Score != 10 {
@@ -80,7 +71,24 @@ func TestE13cScreenApprovedAliasAmendment(t *testing.T) {
 	next["trading_name"] = "Sun Market"
 	draft := createDraft(t, s, tokenOther, "organisation", "full", next)
 	assertStatus(t, submitDraft(t, s, tokenOther, draft.Reference, 1, ""), http.StatusOK)
-	if c := reviewedMatch(t, s, draft.Reference); c.Score != 100 || !c.Blocks() {
+	c := reviewedMatch(t, s, draft.Reference)
+	if c.Score != 100 || !c.Blocks() || !slices.ContainsFunc(c.Comparison, func(f duplicate.ComparisonField) bool { return f.CandidateValue == "Sun Market" }) {
 		t.Fatalf("approved alias match = %+v", c)
 	}
+}
+
+func submitAdvisoryBusiness(t *testing.T, s *testServer) Application {
+	t.Helper()
+	first := e8efOrganisation("00004321", "Acorn Ltd")
+	first["trading_names"] = []string{"Tree Shop", "Red Island"}
+	first["trade_number"] = "TR-123"
+	first["contact"] = map[string]any{"email": "acorn@example.test"}
+	e8efApproveOrganisation(t, s, tokenOther, first)
+	second := validOrganisation()
+	second["trading_names"] = []string{"North", "Fox Island"}
+	second["trade_number"] = "tr123"
+	draft := createDraft(t, s, tokenOwner, "organisation", "full", second)
+	rec := submitDraft(t, s, tokenOwner, draft.Reference, 1, "")
+	assertStatus(t, rec, http.StatusOK)
+	return decodeApp(t, rec)
 }

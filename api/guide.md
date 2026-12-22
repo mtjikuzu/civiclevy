@@ -223,6 +223,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/registrations/{id}` | `get_api_v1_registrations_id` |
 | GET | `/api/v1/registrations/{id}/changes` | `get_api_v1_registrations_id_changes` |
 | GET | `/api/v1/registrations/overdue-reviews` | `get_api_v1_registrations_overdue_reviews` |
+| GET | `/api/v1/registrations/controller-queue` | `get_api_v1_registrations_controller_queue` |
 | GET | `/api/v1/registrations/review-queue` | `get_api_v1_registrations_review_queue` |
 | GET | `/api/v1/registrations/shared-contacts` | `get_api_v1_registrations_shared_contacts` |
 | POST | `/api/v1/registrations/{id}/submit` | `post_api_v1_registrations_id_submit` |
@@ -352,6 +353,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/taxpayers/{tin}/enquiries/{recipient}` | `get_api_v1_taxpayers_tin_enquiries_recipient` |
 | GET | `/api/v1/taxpayers/{tin}/enquiry/{recipient}` | `get_api_v1_taxpayers_tin_enquiry_recipient` |
 | GET | `/api/v1/profile` | `get_api_v1_profile` |
+| GET | `/api/v1/profile/certificate` | `get_api_v1_profile_certificate` |
 | GET | `/api/v1/transfers/acceptance-tasks` | `get_api_v1_transfers_acceptance_tasks` |
 | POST | `/api/v1/transfers/{reference}/accept` | `post_api_v1_transfers_reference_accept` |
 | GET | `/api/v1/print-queue` | `listPrintQueue` |
@@ -396,6 +398,13 @@ Operation families:
   deciding. Owners or same-office makers withdraw (`/withdraw`) and revise
   (`/revise`). `GET /api/v1/registrations/{id}` is owner-or-scoped-staff;
   `GET /api/v1/registrations/review-queue` lists the checker's own office.
+  Independent checkers use `GET /api/v1/registrations/controller-queue` for
+  open blocking matches in that office. Each candidate pairs applicant and
+  candidate values in `comparison` and retains scored pairs in `field_scores`.
+  Read the `highlight` label for equality, differences, missing values or
+  exact conflicts. Check `registration_status` and `next_step` before acting.
+  Supervisors see advisory comparisons on application detail. Applicants see
+  only the generic hold.
   Each claimed application shows its `claimant`. The `X-Submitted-Count` and
   `X-Held-Count` headers count the two states in that response.
   An independent checker posts the current `revision` to
@@ -499,7 +508,10 @@ Operation families:
   applicant-safe projection for one target, available to its owner or
   same-office staff.
 - **Profile**: `GET /api/v1/profile` reads the completed party owned by the
-  signed-in principal ID.
+  signed-in principal ID. `GET /api/v1/profile/certificate` downloads the current
+  registration certificate as a tagged PDF. Each download records the requester
+  and keeps the issued serial. The QR and text link contain only the public
+  verification URL and serial. A missing or revoked certificate returns 404.
 - **Migration preview**: `POST /api/v1/migrations/preview` dry-runs a migration
   batch supplied as `application/json` (`rows` of row objects) or `text/csv`
   with columns `row,tin,kind,issuer,document_kind,document_number,official_name`.

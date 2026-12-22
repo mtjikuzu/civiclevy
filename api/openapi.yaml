@@ -819,12 +819,12 @@ paths:
       summary: Read a registration application
       description: Returns the application with history, decisions and, for scoped staff, candidates and pass history. Records a protected read.
       x-access-policy:
-        roles: [applicant, maker, checker, auditor]
+        roles: [applicant, maker, checker, auditor, supervisor, legal_officer]
         ownership: owner_or_staff_same_office
         office: application_serving_office
         separation_of_duties: false
         requires_principal: true
-        description: The application owner, or a maker, checker or auditor whose active office is in scope and matches the application's serving office. Another applicant receives 404; other roles receive 403.
+        description: The owner or staff in the serving office. Independent checkers see full comparisons and supervisors see advisory matches.
       responses:
         '200':
           description: Application
@@ -956,6 +956,37 @@ paths:
       responses:
         '200':
           description: Review queue with current claimants and counts for this office
+          headers:
+            X-Submitted-Count:
+              schema: { type: integer, minimum: 0 }
+            X-Held-Count:
+              schema: { type: integer, minimum: 0 }
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Application' }
+              examples:
+                example: { $ref: '#/components/examples/ReviewQueueExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/registrations/controller-queue:
+    get:
+      operationId: get_api_v1_registrations_controller_queue
+      tags: [Registration]
+      summary: List unresolved duplicate holds
+      description: Returns held applications with open blocking matches on the current revision. Each comparison includes text labels for field differences and current registration guidance.
+      x-access-policy:
+        roles: [checker]
+        ownership: own_office
+        office: own_office
+        separation_of_duties: true
+        requires_principal: true
+        description: Independent checkers see open blocking cases in their active office, excluding their own work.
+      responses:
+        '200':
+          description: Independent controller queue
           headers:
             X-Submitted-Count:
               schema: { type: integer, minimum: 0 }
@@ -5880,6 +5911,29 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/profile/certificate:
+    get:
+      operationId: get_api_v1_profile_certificate
+      tags: [Profile]
+      summary: Download the current registration certificate
+      description: Returns a tagged PDF attachment and records each reprint for the authenticated owner. Returns 404 if no signed registration credential is current.
+      x-access-policy:
+        ownership: owner
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Any authenticated principal reading the party whose owner is its own principal ID; it cannot address another party.
+      responses:
+        '200':
+          description: Registration certificate attachment
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+              example: '%PDF-1.7'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
 components:
   securitySchemes:
     SyntheticPrincipal:
@@ -6956,6 +7010,14 @@ components:
           description: One lowercase SHA-256 digest keyed by each evidence reference.
           additionalProperties: { type: string, pattern: '^[a-f0-9]{64}$' }
         evidence_references: { type: array, items: { type: string } }
+    ComparisonField:
+      type: object
+      required: [field, application_value, candidate_value, highlight]
+      properties:
+        field: { type: string }
+        application_value: { type: string }
+        candidate_value: { type: string }
+        highlight: { type: string, enum: [equal, different, missing, exact_conflict] }
     NameFieldScore:
       description: Normalized name pair similarity or corroborating points. Only the highest name score counts toward the total, capped at 100.
       type: object
@@ -6965,16 +7027,26 @@ components:
         application_value: { type: string }
         candidate_value: { type: string }
         score: { type: integer, minimum: 0, maximum: 100 }
+        highlight: { type: string, enum: [equal, different, missing] }
     Candidate:
       type: object
       required: [application, revision, candidate_reference, candidate_kind, candidate_application, criterion, reason, corroboration, score, match_band, field_scores, office, resolution, pack_version, created_at]
       properties:
         application: { type: string }
         revision: { type: integer }
+        comparison:
+          type: array
+          description: Side-by-side identity values. Field scores retain the normalized pairs used at screening.
+          items: { $ref: '#/components/schemas/ComparisonField' }
+        registration_status:
+          description: Current taxpayer status for independent controllers. Absent for unregistered candidates.
+          type: string
+        taxpayer_reference: { type: string }
+        next_step: { type: string }
         candidate_reference: { type: string }
         candidate_kind: { type: string }
         candidate_application: { type: string }
-        criterion: { type: string, enum: [name_equal, name_similar, prior_rejection, exact_identity] }
+        criterion: { type: string, enum: [name_equal, name_similar, prior_rejection, exact_identity, email_equal, phone_equal, lei_equal, bank_reference_equal] }
         reason: { type: string }
         corroboration: { type: array, items: { type: string } }
         score: { type: integer, minimum: 0, maximum: 100 }
@@ -9405,6 +9477,29 @@ components:
           pack_version: EXAMPLE-1
           lineage: draft-example5678
           holds: [possible_match]
+          candidates:
+            - application: draft-example5678
+              revision: 1
+              candidate_reference: identity-example
+              candidate_application: draft-example1234
+              candidate_kind: active
+              registration_status: suspended
+              taxpayer_reference: taxpayer-example
+              next_step: Review the existing registration for reactivation.
+              criterion: exact_identity
+              reason: identity key matches a reserved identity
+              corroboration: []
+              score: 100
+              match_band: blocking
+              field_scores: []
+              comparison:
+                - { field: issuer, application_value: HOME, candidate_value: HOME, highlight: exact_conflict }
+                - { field: document_kind, application_value: card, candidate_value: card, highlight: exact_conflict }
+                - { field: document_number, application_value: '000000001', candidate_value: '000000001', highlight: exact_conflict }
+              office: A
+              resolution: open
+              pack_version: EXAMPLE-1
+              created_at: '2026-12-15T12:00:00Z'
           profile: {}
           selections: []
           created_at: '2026-12-15T12:00:00Z'

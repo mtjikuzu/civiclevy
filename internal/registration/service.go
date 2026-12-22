@@ -770,12 +770,8 @@ func (s *Service) hydrateBindings(ctx context.Context, actor auth.Principal, app
 	if err := s.hydratePass(ctx, app); err != nil {
 		return err
 	}
-	if s.showCandidates(actor, *app) {
-		candidates, err := s.duplicate.Candidates(ctx, app.Reference, app.Revision)
-		if err != nil {
-			return err
-		}
-		app.Candidates = candidates
+	if err := s.hydrateComparisons(ctx, actor, app); err != nil {
+		return err
 	}
 	now := s.clock.Now().UTC()
 	today := now.Format(isoDateLayout)
@@ -1517,6 +1513,13 @@ func (s *Service) Get(ctx context.Context, actor auth.Principal, requestID, refe
 // ReviewQueue lists submitted and held applications for the checker's office.
 func (s *Service) ReviewQueue(ctx context.Context, actor auth.Principal, requestID string) ([]Application, error) {
 	return s.applicationQueue(ctx, actor, requestID, auth.RoleChecker, refusalTargetQueue, listQueue)
+}
+
+// ControllerQueue lists unresolved duplicate holds for an independent checker.
+func (s *Service) ControllerQueue(ctx context.Context, actor auth.Principal, requestID string) ([]Application, error) {
+	return s.applicationQueue(ctx, actor, requestID, auth.RoleChecker, "controller-queue", func(ctx context.Context, db store.DBTX, office string) ([]Application, error) {
+		return listControllerQueue(ctx, db, office, string(actor.ID))
+	})
 }
 
 // OverdueReviews lists current review breaches in the supervisor's office.
