@@ -1,0 +1,35 @@
+package registration
+
+import (
+	"context"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/party"
+)
+
+// Require a clean attachment from this application revision for every proof.
+// An invalid slot also blocks submission even if the caller omits the reference.
+func (s *Service) checkAttachments(ctx context.Context, tx pgx.Tx, app Application, refs []string, digests map[string]string) error {
+	items, err := party.ReadEvidence(ctx, tx, app.Reference, app.Revision, s.protectedKey, s.pack.Evidence, s.clock.Now())
+	if err != nil {
+		return err
+	}
+	verified := make(map[string]string, len(items))
+	for _, item := range items {
+		if !item.Verified {
+			return unverifiedAttachment()
+		}
+		verified[item.Reference] = item.SHA256
+	}
+	for _, ref := range refs {
+		if verified[ref] == "" || digests != nil && verified[ref] != digests[ref] {
+			return unverifiedAttachment()
+		}
+	}
+	return nil
+}
+
+func unverifiedAttachment() error {
+	return validationError(issueList{{Pointer: "/evidence", Reason: "unverified_evidence", Detail: "Provide a current, clean attachment matching each evidence reference."}})
+}

@@ -367,6 +367,9 @@ func (s *Service) applyLegalOpinion(ctx context.Context, tx pgx.Tx, in legalOpin
 	if err != nil {
 		return LegalReferral{}, err
 	}
+	if err := s.checkAttachments(ctx, tx, app, evidence, req.AttachmentDigests); err != nil {
+		return LegalReferral{}, err
+	}
 	answered, err := answerLegalReferral(ctx, tx, referral.Reference, legalAnswer{
 		answeredBy: string(in.actor.ID), opinion: opinion, evidence: evidence, digests: req.AttachmentDigests, now: in.now,
 	})

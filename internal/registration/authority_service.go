@@ -3,6 +3,7 @@ package registration
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -117,6 +118,10 @@ func (s *Service) requireBankMandate(ctx context.Context, tx pgx.Tx, app Applica
 }
 
 func (s *Service) enforceWalkInSubmission(ctx context.Context, tx pgx.Tx, app Application, walkIn *WalkInRepresentative, changed bool) error {
+	refs := slices.Concat(walkIn.IdentityEvidenceReferences, walkIn.PowerOfAttorneyReferences)
+	if err := s.checkAttachments(ctx, tx, app, refs, nil); err != nil {
+		return refuse(app.Reference, app.Office, err)
+	}
 	if !changed {
 		walkIn.DigitalBankAuthorityReference = ""
 		return nil
@@ -227,6 +232,10 @@ func (s *Service) enforceWalkInApproval(ctx context.Context, tx pgx.Tx, app Appl
 		return refuse(app.Reference, app.Office,
 			domain.NewError(domain.CodeConflict, "walk-in representative authority is incomplete"))
 	}
+	refs := slices.Concat(record.IdentityEvidenceReferences, record.PowerOfAttorneyReferences)
+	if err := s.checkAttachments(ctx, tx, app, refs, nil); err != nil {
+		return refuse(app.Reference, app.Office, err)
+	}
 	if !route.BankDetailsChanged {
 		return nil
 	}
@@ -247,7 +256,7 @@ func (s *Service) precheckAmendmentAuthority(ctx context.Context, tx pgx.Tx, app
 		return err
 	}
 	if found && shared.Shared && !shared.Cleared {
-		if _, err := s.validateBankConfirmation(app, confirmation); err != nil {
+		if _, err := s.validateBankConfirmation(ctx, tx, app, confirmation); err != nil {
 			return err
 		}
 	}

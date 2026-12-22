@@ -214,6 +214,7 @@ func TestE2mCase2Contributor(t *testing.T) {
 			if err := json.Unmarshal(rec.Body.Bytes(), &draft); err != nil {
 				t.Fatalf("decode contributor draft: %v", err)
 			}
+			uploadContributorProofs(t, s, draft.Reference)
 			submit := s.request(t, tokenMakerCheckerA, http.MethodPost, submitPath(draft.Reference),
 				walkInSubmitBody(t, walkInPayload([]string{"IDPROOF01", "IDPROOF02"}, []string{"POA0000001"}, false, ""), nil), "")
 			assertStatus(t, submit, http.StatusOK)

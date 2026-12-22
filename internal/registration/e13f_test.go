@@ -3,13 +3,14 @@ package registration
 import (
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
-const legalDigest = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+const legalDigest = "18e80bb016308c597d52a37c1173fc4a3c1393aeac9c33ea7f0cdada5221c3c8"
 
 func withdrawalURL(r LegalReferral) string {
 	return "/api/v1/legal-referrals/" + r.Reference + "/withdraw"
@@ -66,10 +67,12 @@ func TestE13fCompletedDossierRetainsOpinionClockAndRejectsWithdrawal(t *testing.
 	t.Parallel()
 	s := newTestServer(t)
 	mc := useMutableClock(t, s)
-	ref := completeSubmittedIndividual(t, s)
+	ref := submitForDeadline(t, s)
 	mc.Set(fixedInstant.Add(2 * time.Hour))
 	r := openReferralFor(t, s, ref, "Residency?")
 	mc.Set(fixedInstant.Add(5 * time.Hour))
+	mismatch := mustJSON(t, map[string]any{"opinion": "yes", "evidence_references": []string{"PROOF12345"}, "attachment_digests": map[string]string{"PROOF12345": strings.Repeat("0", 64)}})
+	assertStatus(t, s.request(t, tokenLegalOfficer, http.MethodPost, legalOpinionPath(r.Reference), mismatch, ""), 422)
 	answered := e12dRecordLegalOpinion(t, s, r.Reference)
 	assertStatus(t, s.request(t, tokenSupervisor, http.MethodPost, withdrawalURL(r), actionBody(t, 1, "obsolete"), ""), 409)
 	e12dAssertOpinionAuditAndSupervisorNotification(t, s, ref, answered)
@@ -102,6 +105,7 @@ func TestE13fListedAmendmentStaysHeldUntilRevisionHasOpinion(t *testing.T) {
 	e2mForceReview(s)
 	s.svc.pack.LegalReferralFields = []string{"/profile/addresses"}
 	ref := createAmendment(t, s, withAddress(individualWith("000000001", "Ada", "Lovelace"), "2 New Road")).Reference
+	uploadProof(t, s, tokenOwner, ref, 1, "PROOF12345", samplePDF)
 	assertStatus(t, submitDraft(t, s, tokenOwner, ref, 1, ""), 200)
 	checkBlocked := func() {
 		t.Helper()
@@ -150,6 +154,7 @@ func TestE13fEarlierOpinionDoesNotAuthorizeResubmittedAmendment(t *testing.T) {
 	s.svc.pack.LegalReferralFields = []string{"/profile/addresses"}
 	proposal := withAddress(individualWith("000000001", "Ada", "Lovelace"), "2 New Road")
 	ref := createAmendment(t, s, proposal).Reference
+	uploadProof(t, s, tokenOwner, ref, 1, "PROOF12345", samplePDF)
 	assertStatus(t, submitDraft(t, s, tokenOwner, ref, 1, ""), 200)
 	r := openReferralFor(t, s, ref, "Which district?")
 	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, returnPath(ref), actionBody(t, 1, "provide proof"), ""), 200)

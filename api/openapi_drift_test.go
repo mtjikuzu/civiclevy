@@ -224,7 +224,7 @@ func assertCommonErrorStatuses(t *testing.T, item specOperation, statuses map[st
 }
 
 func expectedSuccessStatus(item specOperation) string {
-	if item.Method == "POST" && item.Path == "/api/v1/parties/drafts" {
+	if item.Method == "POST" && (item.Path == "/api/v1/parties/drafts" || item.Path == "/api/v1/parties/drafts/{id}/evidence") {
 		return "201"
 	}
 	return "200"
@@ -264,11 +264,9 @@ func assertRequestBodyStatuses(t *testing.T, item specOperation, statuses map[st
 
 func assertUnavailableStatus(t *testing.T, item specOperation, statuses map[string]bool) {
 	t.Helper()
-	if statuses["503"] && item.OpID != "post_api_v1_registrations_light" {
-		t.Errorf("%s documents 503 but cannot produce unavailable", item.OpID)
-	}
-	if item.OpID == "post_api_v1_registrations_light" && !statuses["503"] {
-		t.Error("post_api_v1_registrations_light must document 503")
+	want := item.OpID == "post_api_v1_registrations_light" || item.OpID == "post_api_v1_parties_drafts_id_evidence"
+	if statuses["503"] != want {
+		t.Errorf("%s documents 503 = %t, want %t", item.OpID, statuses["503"], want)
 	}
 }
 

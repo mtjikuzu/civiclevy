@@ -187,7 +187,7 @@ func (s *Service) evaluateSharedBankProposal(ctx context.Context, tx pgx.Tx, app
 	return ensureSharedBankRiskSignal(ctx, tx, app, taxpayer, bankReference, now)
 }
 
-func (s *Service) validateBankConfirmation(app Application, raw string) (string, error) {
+func (s *Service) validateBankConfirmation(ctx context.Context, tx pgx.Tx, app Application, raw string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return "", refuse(app.Reference, app.Office, ErrBankConfirmationRequired)
@@ -197,6 +197,9 @@ func (s *Service) validateBankConfirmation(app Application, raw string) (string,
 			Pointer: bankConfirmationPtr, Reason: reasonInvalidFormat,
 			Detail: "bank confirmation reference must be 8 to 32 letters or digits",
 		}}))
+	}
+	if err := s.checkAttachments(ctx, tx, app, []string{trimmed}, nil); err != nil {
+		return "", refuse(app.Reference, app.Office, err)
 	}
 	return trimmed, nil
 }
@@ -216,7 +219,7 @@ func (s *Service) prepareSharedBankCommit(ctx context.Context, tx pgx.Tx, app Ap
 		return nil, err
 	}
 	if found && record.Shared && !record.Cleared {
-		validated, err := s.validateBankConfirmation(app, confirmation)
+		validated, err := s.validateBankConfirmation(ctx, tx, app, confirmation)
 		if err != nil {
 			return nil, err
 		}
@@ -233,7 +236,7 @@ func (s *Service) prepareSharedBankCommit(ctx context.Context, tx pgx.Tx, app Ap
 	if err != nil || !shared {
 		return nil, err
 	}
-	validated, err := s.validateBankConfirmation(app, confirmation)
+	validated, err := s.validateBankConfirmation(ctx, tx, app, confirmation)
 	if err != nil {
 		return nil, err
 	}

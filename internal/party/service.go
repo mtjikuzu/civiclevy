@@ -34,6 +34,7 @@ const draftReferencePrefix = "draft-"
 
 // Draft is a stored party application draft with its current snapshot.
 type Draft struct {
+	Evidence           []Attachment              `json:"evidence,omitempty"`
 	segment            string                    `json:"-"`
 	FieldPermissions   *FieldPermissions         `json:"field_permissions,omitempty"`
 	CompanyCheck       *CompanyCheck             `json:"company_check,omitempty"`
@@ -99,6 +100,7 @@ type reviseRequest struct {
 
 // Service orchestrates party draft use cases inside store transactions.
 type Service struct {
+	scan            func(context.Context, []byte) (string, error)
 	sms             external.LocalSMS
 	companyRegistry fs.FS
 	eid             external.LocalEID
@@ -112,7 +114,7 @@ type Service struct {
 
 // NewService builds a party service.
 func NewService(st *store.Store, pack *countrypack.Pack, writer *audit.Writer, c clock.Clock) *Service {
-	return &Service{ownershipKey: protected.ProfileKey(nil), store: st, pack: pack, audit: writer, clock: c}
+	return &Service{scan: external.ScanEvidence, ownershipKey: protected.ProfileKey(nil), store: st, pack: pack, audit: writer, clock: c}
 }
 
 // SetDirectory configures the optional local directory before serving requests.
@@ -213,6 +215,7 @@ func isRefusal(err error) bool {
 const (
 	targetKindNewDraft = "new-party-draft"
 	targetKindDraft    = "party-draft"
+	draftSuccess       = "success"
 	purposePartyDraft  = "party_draft"
 )
 
@@ -512,11 +515,11 @@ func (s *Service) saveDraft(ctx context.Context, tx pgx.Tx, actor auth.Principal
 		Action:               "draft_created",
 		Actor:                actor.ID,
 		Office:               draft.Office,
-		Outcome:              "success",
+		Outcome:              draftSuccess,
 		PreviousState:        "",
 		NextState:            draft.State,
 		ChangedFields:        []string{"kind", "purpose", "profile"},
-		Purpose:              "party_draft",
+		Purpose:              purposePartyDraft,
 		Channel:              draft.Source,
 		CorrelationReference: requestID,
 	})
@@ -616,18 +619,7 @@ func (s *Service) Get(ctx context.Context, actor auth.Principal, requestID, refe
 			outcomeErr = refused.cause
 			return nil
 		}
-		history, err := audit.ReadHistory(ctx, tx, d.Reference)
-		if err != nil {
-			return err
-		}
-		if d.Owner == string(actor.ID) || !actor.HasAnyRole(auth.RoleChecker, auth.RoleAuditor) {
-			history = audit.WithoutDuplicateReview(history)
-		}
-		d.History = history
-		if err := s.refreshBankPermissions(ctx, tx, &d, false); err != nil {
-			return err
-		}
-		if err := s.readCompanyCheck(ctx, tx, &d); err != nil {
+		if err := s.hydrateDraft(ctx, tx, actor, &d); err != nil {
 			return err
 		}
 		d.Eligibility = s.draftEligibility(d)
@@ -947,11 +939,11 @@ func (s *Service) writeRevision(ctx context.Context, tx pgx.Tx, actor auth.Princ
 		Action:               "draft_revised",
 		Actor:                actor.ID,
 		Office:               d.Office,
-		Outcome:              "success",
+		Outcome:              draftSuccess,
 		PreviousState:        d.State,
 		NextState:            d.State,
 		ChangedFields:        changed,
-		Purpose:              "party_draft",
+		Purpose:              purposePartyDraft,
 		Channel:              d.Source,
 		CorrelationReference: requestID,
 	}); err != nil {
@@ -985,6 +977,15 @@ func (s *Service) Completeness(ctx context.Context, actor auth.Principal, reques
 			return nil
 		}
 		missing, invalid, warnings := checkCompleteness(d.Kind, d.Purpose, d.Profile, s.pack, s.clock.Now().UTC().Format(time.DateOnly))
+		evidence, err := s.draftEvidence(ctx, tx, d)
+		if err != nil {
+			return err
+		}
+		for _, e := range evidence {
+			if !e.Verified {
+				missing = append(missing, missingProof(e.Reference))
+			}
+		}
 		out = CompletenessResult{
 			Warnings:       warnings,
 			Reference:      d.Reference,
@@ -1016,6 +1017,28 @@ func CheckSpouseLink(ctx context.Context, tx pgx.Tx, profile Profile, subject st
 	}
 	if !found {
 		return &ValidationError{Issues: []FieldIssue{invalidSpouseTIN()}}
+	}
+	return nil
+}
+
+func (s *Service) hydrateDraft(ctx context.Context, tx pgx.Tx, actor auth.Principal, d *Draft) error {
+	history, err := audit.ReadHistory(ctx, tx, d.Reference)
+	if err != nil {
+		return err
+	}
+	if d.Owner == string(actor.ID) || !actor.HasAnyRole(auth.RoleChecker, auth.RoleAuditor) {
+		history = audit.WithoutDuplicateReview(history)
+	}
+	d.History = history
+	d.Evidence, err = s.draftEvidence(ctx, tx, *d)
+	if err != nil {
+		return err
+	}
+	if err := s.refreshBankPermissions(ctx, tx, d, false); err != nil {
+		return err
+	}
+	if err := s.readCompanyCheck(ctx, tx, d); err != nil {
+		return err
 	}
 	return nil
 }
