@@ -102,6 +102,7 @@ History and audit tables are never updated or deleted; a trigger rejects it.
 Formats, thresholds, tax types, offices and routing live in the country pack, never in Go.
 Every rule evaluation returns a decision with outcome, rule id, pack version and reasons, and that decision is stored with the record it affected.
 The service refuses to start with an invalid pack.
+Follow [tax rule review](CONTRIBUTING.md#tax-rule-review) for pack and specification changes.
 
 ### Idempotent writes
 
@@ -112,6 +113,19 @@ A replay with the same content returns the stored result; the same key with diff
 
 Code asks a `clock.Clock` for the time; tests use `clock.FixedClock`.
 Day boundaries and expiry use the instants the specification defines (inclusive start, exclusive end).
+For correctable facts, preserve both the effective day and the recording instant. Apply one cutoff across the whole read and check access today ([ADR 0002](docs/adr/0002-effective-dates-and-as-of-reads.md)).
+
+### Shared mechanisms have one implementation
+
+Reuse exact money arithmetic, dated pack lookup, approval checks and job claims. Keep business transitions and data with the owning module ([ADR 0003](docs/adr/0003-shared-core.md)).
+
+### Accounting owns postings
+
+Give each movement kind one writer. Append balanced entries and reverse errors by reference. Never infer settlement from delivery or zero from a failed read ([ADR 0004](docs/adr/0004-ledger.md)).
+
+### Bound background work
+
+Publish committed facts, claim resumable batches and serve dated reports outside the live write path. Reserve connection and worker capacity for interactive traffic ([ADR 0005](docs/adr/0005-peak-load-and-reporting.md)).
 
 ### Logging
 
