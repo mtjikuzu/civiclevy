@@ -76,7 +76,7 @@ func TestE9cTwoSignaturesVerifyOnlyOneIsCurrent(t *testing.T) {
 		t.Fatal(err)
 	}
 	current := issue("second")
-	srv := server.New(clock.NewFixedClock(testNow), nil, nil, auth.NewSyntheticResolver(nil), server.WithVerification(signer.VerificationHandler(st)))
+	srv := server.New(clock.NewFixedClock(testNow), nil, nil, auth.NewSyntheticResolver(nil), server.WithVerification(signer.VerificationHandler(st, clock.NewFixedClock(testNow))))
 	check := func(link string, valid, current bool) {
 		t.Helper()
 		w := httptest.NewRecorder()
@@ -98,7 +98,7 @@ func TestE9cVerificationProblems(t *testing.T) {
 	t.Parallel()
 	st := storetest.New(t)
 	signer, _ := e9aSigner(t)
-	srv := server.New(clock.NewFixedClock(testNow), nil, nil, auth.NewSyntheticResolver(nil), server.WithVerification(signer.VerificationHandler(st)))
+	srv := server.New(clock.NewFixedClock(testNow), nil, nil, auth.NewSyntheticResolver(nil), server.WithVerification(signer.VerificationHandler(st, clock.NewFixedClock(testNow))))
 	for _, tc := range []struct {
 		method, path string
 		status       int

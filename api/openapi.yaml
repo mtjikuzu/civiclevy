@@ -67,8 +67,10 @@ info:
     caching. It takes no identifier and returns 503 if status is unavailable.
 
     GET `/v/{serial}` is also public. It returns 200 application/json with
-    only two booleans, `signature_valid` for the signed issuer and serial
+    `signature_valid` for the signed issuer and serial
     and `current` for the registry state. Both must be true for acceptance.
+    After the last valid UTC day, `lapsed` is true and `current` is false.
+    The response omits `lapsed` otherwise.
     Unknown or unsigned serials return 404 and unavailable checks return 503.
     GET and HEAD are allowed. Other methods return 405. Responses use no-store.
 

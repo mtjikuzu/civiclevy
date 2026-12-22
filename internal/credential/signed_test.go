@@ -286,6 +286,7 @@ func TestSignedVerifyCredentialDocumentRules(t *testing.T) {
 		{name: "missing registration reference", mutate: func(d *Document) { d.CredentialSubject.RegistrationReference = "" }},
 		{name: "missing effective date", mutate: func(d *Document) { d.CredentialSubject.EffectiveDate = "" }},
 		{name: "invalid validFrom", mutate: func(d *Document) { d.ValidFrom = "not-a-time" }},
+		{name: "invalid validUntil", mutate: func(d *Document) { d.ValidUntil = "invalid" }},
 		{name: "invalid effective date", mutate: func(d *Document) { d.CredentialSubject.EffectiveDate = "not-a-date" }},
 	}
 	for _, tc := range cases {
@@ -541,5 +542,30 @@ func TestSignedListSignedQueryAndScanErrorPaths(t *testing.T) {
 	}
 	if _, err := ListSignedByTaxpayer(t.Context(), st, "taxpayer-signed-3"); err == nil {
 		t.Fatal("ListSignedByTaxpayer with scan failure = nil, want error")
+	}
+}
+
+func TestE9gOptionalValidityByFamily(t *testing.T) {
+	t.Parallel()
+	signer, _ := e9aSigner(t)
+	input := IssueInput{IssuanceKey: "optional", Taxpayer: "payer", TIN: "TIN-1", TaxType: "vat", RegistrationReference: "registration", EffectiveDate: "2026-01-01", IssuedAt: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)}
+	for _, tc := range []struct {
+		kind        string
+		replacement bool
+		until       string
+	}{
+		{KindTaxType, false, "2026-12-31T23:59:59Z"},
+		{KindNotice, false, ""},
+		{KindRegistration, true, ""},
+	} {
+		input.Kind, input.Replacement = tc.kind, tc.replacement
+		signed, err := signer.Sign(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc, err := VerifyCredential(signed.Compact, signer.PublicKey())
+		if err != nil || doc.ValidUntil != tc.until {
+			t.Errorf("%s validUntil %q: %v", tc.kind, doc.ValidUntil, err)
+		}
 	}
 }
