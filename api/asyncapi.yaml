@@ -63,7 +63,7 @@ channels:
       and programme_*. Notices can be appended independently of transitions.
     messages:
       registration:
-        x-actions: [draft_created, draft_revised, application_submitted, application_approved, application_held, application_rejected, application_returned, application_revision_started, application_withdrawn, registration_completed, type_registration_requested, type_registration_approved, type_registration_activated, type_registration_activation_blocked, type_registration_rejected, type_registration_withdrawn, compulsory_registration_notice]
+        x-actions: [draft_created, draft_revised, application_submitted, application_approved, application_held, application_rejected, application_returned, application_revision_started, application_withdrawn, registration_completed, type_registration_requested, type_tier_approved, type_registration_approved, type_registration_activated, type_registration_activation_blocked, type_registration_rejected, type_registration_withdrawn, compulsory_registration_notice]
         payload: {$ref: '#/components/schemas/Event'}
       owner:
         x-actions: [type_registration_requested_notice, type_registration_approved_notice, type_registration_activated_notice, type_registration_activation_blocked_notice, type_registration_rejected_notice, type_registration_withdrawn_notice, credential_expiry, identity_expiry, amendment_decision]
