@@ -61,7 +61,7 @@ func (s *Service) executeTypeRegistrationAction(ctx context.Context, actor auth.
 	fn func(context.Context, pgx.Tx) (TypeRegistration, error)) (TypeRegistration, error) {
 	var out TypeRegistration
 	var outcomeErr error
-	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+	err := s.store.WithTx(auth.WithPrincipal(ctx, actor), func(ctx context.Context, tx pgx.Tx) error {
 		reg, err := fn(ctx, tx)
 		if err == nil {
 			out = reg

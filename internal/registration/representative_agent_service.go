@@ -30,7 +30,7 @@ func (s *Service) RegisterRepresentative(ctx context.Context, actor auth.Princip
 	now := s.clock.Now().UTC()
 	var out RepresentativeAgent
 	var outcomeErr error
-	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+	err := s.store.WithTx(auth.WithPrincipal(ctx, actor), func(ctx context.Context, tx pgx.Tx) error {
 		agent, err := s.registerRepresentativeCore(ctx, tx, actor, requestID, tin, req, now)
 		if err == nil {
 			out = agent

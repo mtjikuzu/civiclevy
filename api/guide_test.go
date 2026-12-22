@@ -107,6 +107,9 @@ func executeGuideStep(t *testing.T, env *testEnv, spec map[string]any, ops map[s
 	op := ops[step.Method+" "+normalizePath(step.Path)]
 	expectedStatus := expectedGuideStatus(t, op)
 	assertGuideStatus(t, step, path, rec, expectedStatus)
+	if step.Method != http.MethodGet {
+		assertMutationEvidence(t, env, op, rec.Header().Get("X-Request-Id"))
+	}
 	assertGuideContentType(t, step, rec)
 	decoded := decodeGuideResponse(t, step.Number, rec)
 	responses[step.Number] = decoded
@@ -297,5 +300,20 @@ func assertStepCompleted(t *testing.T, response map[string]any) {
 	}
 	if asString(t, response["party"]) == "" {
 		t.Fatal("step 7 completed application has no party reference")
+	}
+}
+
+// Match each successful command in the documented journey to the audit
+// committed by the running router, using the server's correlation ID.
+func assertMutationEvidence(t *testing.T, env *testEnv, op specOperation, requestID string) {
+	t.Helper()
+	var found bool
+	err := env.db.QueryRow(t.Context(), `SELECT EXISTS(
+ SELECT FROM mutation_audit WHERE correlation_reference=$1
+ AND actor<>'' AND role<>'' AND channel<>'' AND reason<>'' AND ip_address<>''
+ AND (version_reference<>'' OR field_path<>'')
+ )`, requestID).Scan(&found)
+	if err != nil || !found || requestID == "" {
+		t.Fatalf("%s missing mutation evidence for request %q: %v", op.OpID, requestID, err)
 	}
 }

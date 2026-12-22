@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
@@ -66,10 +67,15 @@ func deadlineReferrals(ctx context.Context, tx pgx.Tx, apps []deadlineApplicatio
 }
 
 func insertDeadlineNotice(ctx context.Context, db store.DBTX, e outbox.TaskEscalation) (int64, error) {
-	_, err := db.Exec(ctx, `INSERT INTO clearance_case (reference,retry_key,state,revision,created_at,updated_at)
+	tag, err := db.Exec(ctx, `INSERT INTO clearance_case (reference,retry_key,state,revision,created_at,updated_at)
 		 VALUES ($1,$2,'open',1,$3,$3) ON CONFLICT (reference) DO NOTHING`, e.CaseReference, e.IdempotencyKey, e.Time)
 	if err != nil {
 		return 0, err
+	}
+	if tag.RowsAffected() == 1 {
+		if err := audit.RecordClearanceCreation(ctx, db, e.CaseReference, e.Time); err != nil {
+			return 0, err
+		}
 	}
 	var id int64
 	err = db.QueryRow(ctx, `INSERT INTO task_notice
@@ -81,7 +87,10 @@ func insertDeadlineNotice(ctx context.Context, db store.DBTX, e outbox.TaskEscal
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, nil
 	}
-	return id, err
+	if err != nil {
+		return 0, err
+	}
+	return id, audit.RecordTaskCreation(ctx, db, id, "escalated", e.RequestID, e.Time)
 }
 
 func listOverdueReviews(ctx context.Context, db store.DBTX, office string) ([]Application, error) {

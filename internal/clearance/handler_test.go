@@ -38,7 +38,7 @@ func handlerTestServer(t *testing.T, svc *Service, c clock.Clock) http.Handler {
 func TestE1cTaskNoticeHandlerReadsAndAcknowledgesIdempotently(t *testing.T) {
 	t.Parallel()
 	c := newStepClock(testInstant)
-	svc, _, _ := newTestService(t, c)
+	svc, db, _ := newTestService(t, c)
 	committed, err := svc.CommitCase(t.Context(), refundCase("case-http", "retry-http"))
 	if err != nil {
 		t.Fatalf("CommitCase: %v", err)
@@ -78,6 +78,11 @@ func TestE1cTaskNoticeHandlerReadsAndAcknowledgesIdempotently(t *testing.T) {
 	var second TaskNotice
 	if err := json.Unmarshal(secondRec.Body.Bytes(), &second); err != nil {
 		t.Fatalf("decode second acknowledge body: %v", err)
+	}
+	if got := scalarCount(t, db, `SELECT count(*) FROM mutation_audit WHERE target_kind='task_notice' AND target=$1
+ AND action='task_acknowledged' AND previous_state='pending' AND next_state='acknowledged'
+ AND actor='principal-service' AND ip_address<>'' AND correlation_reference=$2`, strconv.FormatInt(notice.ID, 10), firstRec.Header().Get("X-Request-Id")); got != 1 {
+		t.Fatalf("acknowledgement evidence count = %d", got)
 	}
 	if second.AcknowledgedAt == nil || !second.AcknowledgedAt.Equal(*first.AcknowledgedAt) {
 		t.Fatalf("second acknowledgement timestamp = %v, want %v", second.AcknowledgedAt, first.AcknowledgedAt)

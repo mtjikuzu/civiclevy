@@ -459,23 +459,7 @@ func IssueSigned(ctx context.Context, db store.DBTX, req SignedIssueRequest, now
 	if db == nil {
 		return SignedRecord{}, fmt.Errorf("issue signed credential: database unavailable")
 	}
-	if st, ok := db.(*store.Store); ok {
-		var result SignedRecord
-		err := st.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-			var err error
-			result, err = issueSignedTx(ctx, tx, req, now)
-			return err
-		})
-		if err != nil {
-			return SignedRecord{}, err
-		}
-		return result, nil
-	}
-	tx, ok := db.(pgx.Tx)
-	if !ok {
-		return SignedRecord{}, fmt.Errorf("issue signed credential: transaction required")
-	}
-	return issueSignedTx(ctx, tx, req, now)
+	return issueAtomic(ctx, db, func(tx pgx.Tx) (SignedRecord, error) { return issueSignedTx(ctx, tx, req, now) })
 }
 
 func issueSignedTx(ctx context.Context, db pgx.Tx, req SignedIssueRequest, now time.Time) (SignedRecord, error) {

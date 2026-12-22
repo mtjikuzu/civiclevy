@@ -49,6 +49,7 @@ func (s *Service) closeTransfer(ctx context.Context, actor auth.Principal, reque
 		if err := persistTransferClosure(ctx, tx, c, event.next, now); err != nil {
 			return TransferCase{}, err
 		}
+		event.previousRevision = c.Revision
 		event.actor = actor.ID
 		event.requestID = requestID
 		event.channel = channelForActor(actor)

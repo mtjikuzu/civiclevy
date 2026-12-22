@@ -7,6 +7,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/api"
+	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/credential"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/store"
@@ -120,6 +122,7 @@ func (s *Service) applyTypeClosureApproval(ctx context.Context, tx pgx.Tx, actio
 func (s *Service) applyTypeClosureTerminalEffects(ctx context.Context, tx pgx.Tx, action typeClosureActionInput,
 	reason, effectiveDate string) error {
 	actor, requestID, data, statusReq, now := action.actor, action.requestID, action.data, action.statusReq, action.now
+	ctx = api.WithRequestID(auth.WithPrincipal(ctx, actor), requestID)
 	if _, err := credential.InvalidateForTaxTypeTx(ctx, tx, data.taxpayer.Reference,
 		data.reg.Type, effectiveDate, now); err != nil {
 		return err
