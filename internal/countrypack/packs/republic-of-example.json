@@ -434,6 +434,10 @@
         "label": "PAYE",
         "frequencyGuard": {
           "standard": "monthly",
+          "minimumIntervalDays": 365,
+          "turnoverBands": {
+            "non_regular": { "from": "0.00" }
+          },
           "inputs": [
             { "name": "current", "type": "string" },
             { "name": "requested", "type": "string" }
@@ -455,6 +459,12 @@
       "dueDay": 20,
       "frequency": "monthly",
       "frequencyGuard": {
+        "minimumIntervalDays": 365,
+        "turnoverBands": {
+          "monthly": { "from": "500000.00" },
+          "non_regular": { "from": "0.00" },
+          "quarterly": { "from": "100000.00", "until": "1000000.00" }
+        },
         "inputs": [
           { "name": "current", "type": "string" },
           { "name": "requested", "type": "string" }

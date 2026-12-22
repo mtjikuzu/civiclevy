@@ -230,7 +230,7 @@ paths:
           content:
             application/json:
               schema: {type: array, items: { $ref: '#/components/schemas/FrequencyChange' }}
-              example: [{reference: frequency-example, registration: typereg-example, previous_frequency: quarterly, frequency: monthly, start: '2026-07-01', revision: 1, state: pending}]
+              example: [{reference: frequency-example, registration: typereg-example, previous_frequency: quarterly, frequency: monthly, warning: more_frequent, start: '2026-07-01', revision: 1, state: pending}]
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -239,7 +239,7 @@ paths:
       operationId: proposeFrequencyChange
       tags: [Registration]
       summary: Propose a filing frequency change
-      description: Supply the active registration revision and a calendar month start. The tax type guard determines eligibility, including seasonal non_regular requests. Returned cases retain the account reservation.
+      description: Supply the active registration revision and a calendar month start. The tax type guard determines eligibility, including seasonal non_regular requests. Returned cases retain the account reservation. Validation reasons include same_frequency, frequency_reversion, frequency_interval (with the next permitted date in detail) and frequency_turnover.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -261,7 +261,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/FrequencyChange' }
-              example: {reference: frequency-example, registration: typereg-example, previous_frequency: quarterly, frequency: monthly, start: '2026-07-01', revision: 1, state: pending}
+              example: {reference: frequency-example, registration: typereg-example, previous_frequency: quarterly, frequency: monthly, warning: more_frequent, start: '2026-07-01', revision: 1, state: pending}
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -291,7 +291,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/FrequencyChange' }
-              example: {reference: frequency-example, registration: typereg-example, previous_frequency: quarterly, frequency: monthly, start: '2026-07-01', revision: 1, state: pending}
+              example: {reference: frequency-example, registration: typereg-example, previous_frequency: quarterly, frequency: monthly, warning: more_frequent, start: '2026-07-01', revision: 1, state: pending}
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -325,7 +325,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/FrequencyChange' }
-              example: {reference: frequency-example, registration: typereg-example, previous_frequency: quarterly, frequency: monthly, start: '2026-07-01', revision: 2, state: commissioner_escalation}
+              example: {reference: frequency-example, registration: typereg-example, previous_frequency: quarterly, frequency: monthly, warning: more_frequent, start: '2026-07-01', revision: 2, state: commissioner_escalation}
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -6019,6 +6019,7 @@ components:
         reference: {type: string}
         registration: {type: string}
         previous_frequency: {type: string}
+        warning: {type: string, enum: [more_frequent, less_frequent]}
         frequency: {type: string}
         start: {type: string, format: date}
         effective_start: {type: string, format: date}

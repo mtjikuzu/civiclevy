@@ -70,14 +70,8 @@ func (s *Service) changeFrequencyTx(ctx context.Context, tx pgx.Tx, cmd frequenc
 	if err := s.prepareFrequency(cmd, data, &c); err != nil {
 		return c, refuse(c.Registration, data.partyInfo.Office, err)
 	}
-	if creating {
-		err = Reserve(ctx, tx, Reservation{Taxpayer: data.reg.Taxpayer, Registration: c.Registration, HolderKind: ReservationHolderTypeEdit, HolderID: c.Reference}, now)
-		if errors.Is(err, ErrReservationConflict) {
-			return c, refuse(c.Registration, data.partyInfo.Office, err)
-		}
-		if err != nil {
-			return c, err
-		}
+	if err := s.checkAndReserveFrequency(ctx, tx, data, &c, now); err != nil {
+		return c, err
 	}
 	if err := persistFrequency(ctx, tx, &c, cmd.Start, data.reg.Taxpayer, now); err != nil {
 		return c, err
@@ -127,11 +121,9 @@ func (s *Service) prepareFrequency(cmd frequencyCommand, data typeActionContext,
 		data.taxpayer.Status != TaxpayerStatusActive || data.reg.Frequency != c.Previous {
 		return domain.ErrConflict
 	}
-	guard, ok := s.pack.FrequencyDecision(data.reg.Type, c.Previous, c.Frequency)
-	if !ok {
-		return validationError(issueList{{Pointer: "/frequency", Reason: reasonInvalidFormat, Detail: "no frequency guard permits this change"}})
+	if c.Previous == c.Frequency {
+		return validationError(issueList{{Pointer: frequencyPointer, Reason: sameFrequency, Detail: "frequency is already in effect"}})
 	}
-	c.guard = guard
 	if cmd.Action == approveCadence && cmd.Start != "" {
 		return validateFrequencyStart(cmd.Start)
 	}
@@ -229,4 +221,40 @@ func (s *Service) readFrequencyTx(ctx context.Context, tx pgx.Tx, actor auth.Pri
 		return nil, refuse(c.Registration, data.partyInfo.Office, err)
 	}
 	return []frequencyChange{c}, nil
+}
+
+func (s *Service) checkAndReserveFrequency(ctx context.Context, tx pgx.Tx, data typeActionContext, c *frequencyChange, now time.Time) error {
+	if c.State == frequencyWithdrawn || c.State == frequencyRejected {
+		return nil
+	}
+	p := data.partyInfo
+	last, err := lastFrequencyApproval(ctx, tx, c.Registration)
+	if err != nil {
+		return err
+	}
+	issues := last.issues(c.Frequency, now, s.pack.FrequencyIntervalDays(data.reg.Type))
+	if len(issues) > 0 {
+		return refuse(c.Registration, p.Office, validationError(issues))
+	}
+	guard, ok := s.pack.FrequencyDecision(data.reg.Type, c.Previous, c.Frequency)
+	if !ok {
+		return refuse(c.Registration, p.Office, validationError(issueList{{Pointer: frequencyPointer, Reason: reasonInvalidFormat, Detail: "no frequency guard permits this change"}}))
+	}
+	c.guard = guard
+	c.Warning = guard.Warning
+	profile, _, err := loadPartyProfile(ctx, tx, p.Reference, p.Revision)
+	if err != nil {
+		return err
+	}
+	if profile.AnnualTurnover == nil || !s.pack.AllowsFrequencyTurnover(c.guard.Type, c.Frequency, profile.AnnualTurnover.String()) {
+		return refuse(c.Registration, p.Office, validationError(issueList{{Pointer: frequencyPointer, Reason: frequencyTurnover, Detail: "declared turnover does not qualify for this frequency"}}))
+	}
+	if c.Revision != 1 {
+		return nil
+	}
+	err = Reserve(ctx, tx, Reservation{Taxpayer: data.reg.Taxpayer, Registration: c.Registration, HolderKind: ReservationHolderTypeEdit, HolderID: c.Reference}, now)
+	if errors.Is(err, ErrReservationConflict) {
+		return refuse(c.Registration, p.Office, err)
+	}
+	return err
 }
