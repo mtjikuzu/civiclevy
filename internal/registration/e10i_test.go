@@ -7,9 +7,9 @@ import (
 	"time"
 )
 
-func proposeValidity(t *testing.T, s *testServer, path, action, end, effective string, rev, want int) string {
+func proposeValidity(t *testing.T, s *testServer, path, action, end string, rev, want int) string {
 	t.Helper()
-	body := mustJSON(t, map[string]any{"revision": rev, "action": action, "new_end_date": end, "reason": "Evidence verified", "effective_date": effective})
+	body := mustJSON(t, map[string]any{"revision": rev, "action": action, "new_end_date": end, "reason": "Evidence verified", "effective_date": s.svc.clock.Now().UTC().Format(time.DateOnly)})
 	rec := s.request(t, tokenMakerCheckerA, http.MethodPost, path+statusRequestsPath, body, "")
 	assertStatus(t, rec, want)
 	if want != http.StatusOK {
@@ -33,7 +33,7 @@ func TestE10iRenewExpiredMissionSuppressesFilingAndRecordsDates(t *testing.T) {
 	before := exemptionView(t, s)
 	path := "/api/v1/accreditations/" + before.Accreditation.Reference
 	clk.Set(time.Date(2026, 8, 3, 9, 0, 0, 0, time.UTC))
-	approve := proposeValidity(t, s, path, "renewal", "2027-08-01", "2026-08-03", 2, http.StatusOK)
+	approve := proposeValidity(t, s, path, "renewal", "2027-08-01", 2, http.StatusOK)
 	pending := exemptionView(t, s)
 	if pending.Accreditation.State != accreditationStateSuspend || pending.FilingSignals[0].State != FilingSignalActive {
 		t.Fatal("proposal changed expired mission")
@@ -63,7 +63,7 @@ func TestE10iRenewExpiredMissionSuppressesFilingAndRecordsDates(t *testing.T) {
 func TestE10iRefuseExtensionFromAugustToJuly(t *testing.T) {
 	t.Parallel()
 	s, path := exemptBody(t)
-	proposeValidity(t, s, path, "extension", "2026-07-15", "2026-05-01", 1, http.StatusUnprocessableEntity)
+	proposeValidity(t, s, path, "extension", "2026-07-15", 1, http.StatusUnprocessableEntity)
 	if scalarInt(t, s.store, "SELECT count(*) FROM accreditation_status_request") != 0 {
 		t.Fatal("invalid extension saved")
 	}
@@ -72,9 +72,8 @@ func TestE10iRefuseExtensionFromAugustToJuly(t *testing.T) {
 func TestE10iExtensionRequiresCurrentRevision(t *testing.T) {
 	t.Parallel()
 	s, path := exemptBody(t)
-	const effective = "2026-05-01"
-	approve := proposeValidity(t, s, path, accreditationExtension, "2026-09-01", effective, 1, http.StatusOK)
-	stale := proposeValidity(t, s, path, accreditationRenewal, "2026-10-01", effective, 1, http.StatusOK)
+	approve := proposeValidity(t, s, path, accreditationExtension, "2026-09-01", 1, http.StatusOK)
+	stale := proposeValidity(t, s, path, accreditationRenewal, "2026-10-01", 1, http.StatusOK)
 	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approve, `{"revision":1}`, ""), http.StatusOK)
 	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, stale, `{"revision":2}`, ""), http.StatusConflict)
 	v := exemptionView(t, s)
