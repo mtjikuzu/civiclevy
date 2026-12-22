@@ -15,7 +15,7 @@ const transferCaseSelect = `SELECT reference, taxpayer, party, from_office, to_o
        from_segment, to_segment, trigger_source, state, district_verified,
        company_verified, source_key, destination_country, destination_region,
        reason, requested_by, approved_by, approved_at, evidence_references,
-       revision, created_at, updated_at
+       handover_warnings, revision, created_at, updated_at
 FROM transfer_case`
 
 func scanTransferCase(scanner rowScanner) (TransferCase, error) {
@@ -24,7 +24,7 @@ func scanTransferCase(scanner rowScanner) (TransferCase, error) {
 		&c.FromSegment, &c.ToSegment, &c.TriggerSource, &c.State, &c.DistrictVerified,
 		&c.CompanyVerified, &c.SourceKey, &c.DestinationCountry, &c.DestinationRegion,
 		&c.Reason, &c.RequestedBy, &c.ApprovedBy, &c.ApprovedAt, &c.EvidenceReferences,
-		&c.Revision, &c.CreatedAt, &c.UpdatedAt)
+		&c.Warnings, &c.Revision, &c.CreatedAt, &c.UpdatedAt)
 	if err != nil {
 		return TransferCase{}, err
 	}
@@ -78,17 +78,20 @@ func loadTransferCase(ctx context.Context, db store.DBTX, reference string, forU
 	return c, true, nil
 }
 
-func updateTransferCaseHandedOver(ctx context.Context, db store.DBTX, reference, approver string,
-	evidence []string, now time.Time, revision int) (bool, error) {
+func updateTransferCaseHandedOver(ctx context.Context, db store.DBTX, c TransferCase, approver string,
+	evidence []string, now time.Time) (bool, error) {
+	if c.Warnings == nil {
+		c.Warnings = []TransferWarning{}
+	}
 	if evidence == nil {
 		evidence = []string{}
 	}
 	tag, err := db.Exec(ctx,
 		`UPDATE transfer_case
 		 SET state = 'transferred', approved_by = $3, approved_at = $4,
-		     evidence_references = $5, revision = revision + 1, updated_at = $4
+		     evidence_references = $5, handover_warnings = $6, revision = revision + 1, updated_at = $4
 		 WHERE reference = $1 AND revision = $2 AND state = 'pending'`,
-		reference, revision, approver, now.UTC(), evidence,
+		c.Reference, c.Revision, approver, now.UTC(), evidence, c.Warnings,
 	)
 	if err != nil {
 		return false, fmt.Errorf("hand over transfer case: %w", err)
@@ -145,10 +148,11 @@ func insertTransferAcceptanceTask(ctx context.Context, db store.DBTX, task Trans
 
 func loadTransferAcceptanceTasks(ctx context.Context, db store.DBTX, office string) ([]TransferAcceptanceTask, error) {
 	rows, err := db.Query(ctx,
-		`SELECT reference, transfer, taxpayer, office, state, evidence_references, created_at, updated_at
-		 FROM transfer_acceptance_task
-		 WHERE office = $1
-		 ORDER BY created_at, reference`, office,
+		`SELECT t.reference, t.transfer, t.taxpayer, t.office, t.state, t.evidence_references,
+                c.handover_warnings, t.created_at, t.updated_at
+         FROM transfer_acceptance_task t JOIN transfer_case c ON c.reference = t.transfer
+         WHERE t.office = $1
+         ORDER BY t.created_at, t.reference`, office,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("list transfer acceptance tasks: %w", err)
@@ -158,7 +162,7 @@ func loadTransferAcceptanceTasks(ctx context.Context, db store.DBTX, office stri
 	for rows.Next() {
 		var t TransferAcceptanceTask
 		if scanErr := rows.Scan(&t.Reference, &t.Transfer, &t.Taxpayer, &t.Office, &t.State,
-			&t.EvidenceReferences, &t.CreatedAt, &t.UpdatedAt); scanErr != nil {
+			&t.EvidenceReferences, &t.Warnings, &t.CreatedAt, &t.UpdatedAt); scanErr != nil {
 			return nil, fmt.Errorf("scan transfer acceptance task: %w", scanErr)
 		}
 		if t.EvidenceReferences == nil {
