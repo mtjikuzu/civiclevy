@@ -3,6 +3,7 @@ package countrypack
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 )
 
@@ -51,5 +52,32 @@ func TestVATReplayUnavailableWithoutMatchingEdition(t *testing.T) {
 				t.Fatalf("unexpected fallback %+v, %v", got, err)
 			}
 		})
+	}
+}
+
+func TestVATBasisCapturesOnlyCoveredBatchChoices(t *testing.T) {
+	t.Parallel()
+	p, err := loadDatedVAT(t, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	choices := []TaxChoice{{Type: TaxTypeIncome}, {Type: TaxTypeVAT}}
+	for _, step := range []struct{ day, row string }{
+		{"0001-01-01", ""},
+		{"2026-06-30", "early"},
+		{"2026-07-01", "late"},
+	} {
+		var records VATRecords
+		facts := TaxChoiceFacts{Today: step.day, Resident: true, EconomicActivity: true, AnnualTurnover: "20", SkipStart: true}
+		decisions := p.EvaluateTaxChoices(choices, facts, records.Capture)
+		if step.row == "" {
+			if len(records) != 0 || !slices.Contains(decisions[1].Reasons, ReasonMissingPolicy) {
+				t.Fatalf("outside coverage: %+v", decisions)
+			}
+			continue
+		}
+		if len(records) != 1 || records[0].RowID != step.row || !slices.Contains(records[0].AvailableTypes, TaxTypeIncome) {
+			t.Fatalf("%s basis: %+v", step.day, records)
+		}
 	}
 }

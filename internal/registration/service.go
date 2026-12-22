@@ -3214,7 +3214,8 @@ func typeRequestChannel(actor auth.Principal, partyInfo partyRecord) string {
 }
 
 func (s *Service) validateLaterTypeRequest(ctx context.Context, tx pgx.Tx, partyInfo partyRecord,
-	taxpayer TaxpayerSummary, req RequestTaxTypesRequest, compulsory *CompulsoryRegistration, today string, records *countrypack.VATRecords) ([]countrypack.TaxChoice, []countrypack.TaxDecision, error) {
+	taxpayer TaxpayerSummary, in taxTypesRequestInput, compulsory *CompulsoryRegistration, records *countrypack.VATRecords) ([]countrypack.TaxChoice, []countrypack.TaxDecision, error) {
+	req, today := in.req, in.today
 	if req.Selections == nil || len(*req.Selections) == 0 {
 		return nil, nil, refuse(partyInfo.Reference, partyInfo.Office, validationError(issueList{{
 			Pointer: selectionPointer, Reason: reasonMissing, Detail: "at least one tax type selection is required",
@@ -3310,7 +3311,7 @@ func (s *Service) requestAuthorizedTypes(ctx context.Context, tx pgx.Tx, in taxT
 		return TypeRegistrationBatch{}, refuse(partyInfo.Reference, partyInfo.Office, err)
 	}
 	var records countrypack.VATRecords
-	normalized, decisions, err := s.validateLaterTypeRequest(ctx, tx, partyInfo, taxpayer, req, compulsory, today, &records)
+	normalized, decisions, err := s.validateLaterTypeRequest(ctx, tx, partyInfo, taxpayer, in, compulsory, &records)
 	if err != nil {
 		return TypeRegistrationBatch{}, err
 	}

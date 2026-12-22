@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 )
 
@@ -82,5 +84,33 @@ func TestOnboardingVATRefusalRetainsSubmittedBasis(t *testing.T) {
 			t.Fatal(err)
 		}
 		requireEqual(t, step.phase, got.Outcome, step.outcome)
+	}
+}
+
+func TestVATRequestRollsBackWhenBasisCannotBeSaved(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	app := approveBusiness(t, s, "000000081", "Kira", "Kilo", "500000.00", []any{})
+	choices := []countrypack.TaxChoice{{Type: countrypack.TaxTypeVAT}}
+	req := RequestTaxTypesRequest{Selections: &choices}
+	for _, step := range []struct{ name, block, restore string }{
+		{"edition", "ALTER TABLE pack_archive ADD CONSTRAINT block_write CHECK (false)", "ALTER TABLE pack_archive DROP CONSTRAINT block_write"},
+		{"decision", "ALTER TABLE vat_decision ADD CONSTRAINT block_write CHECK (false)", "ALTER TABLE vat_decision DROP CONSTRAINT block_write"},
+	} {
+		t.Log(step.name)
+		if _, err := s.store.Exec(t.Context(), step.block); err != nil {
+			t.Fatal(err)
+		}
+		_, err := s.svc.RequestTaxTypes(t.Context(), testPrincipals()[tokenOwner], step.name, app.Taxpayer.TIN, req)
+		var dbErr *pgconn.PgError
+		if !errors.As(err, &dbErr) || dbErr.ConstraintName != "block_write" {
+			t.Fatalf("expected write refusal, got %v", err)
+		}
+		requireEqual(t, "no pending account", scalarInt(t, s.store, "SELECT count(*) FROM type_registration"), 0)
+		requireEqual(t, "no decision", scalarInt(t, s.store, "SELECT count(*) FROM vat_decision"), 0)
+		requireEqual(t, "no orphan edition", scalarInt(t, s.store, "SELECT count(*) FROM pack_archive"), 0)
+		if _, err := s.store.Exec(t.Context(), step.restore); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
