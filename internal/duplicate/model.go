@@ -153,32 +153,45 @@ type Reservation struct {
 // NameFieldScore is one field-level comparison shown side by side to a
 // scoped reviewer for a possible name match.
 type NameFieldScore struct {
+	Highlight        string `json:"highlight,omitempty"`
 	Field            string `json:"field"`
 	ApplicationValue string `json:"application_value"`
 	CandidateValue   string `json:"candidate_value"`
 	Score            int    `json:"score"`
 }
 
+// ComparisonField describes an unscored identity field in the protected review.
+type ComparisonField struct {
+	Field            string `json:"field"`
+	ApplicationValue string `json:"application_value"`
+	CandidateValue   string `json:"candidate_value"`
+	Highlight        string `json:"highlight"`
+}
+
 // Candidate is one persisted possible match for an application revision.
 type Candidate struct {
-	Application          string           `json:"application"`
-	Revision             int              `json:"revision"`
-	CandidateReference   string           `json:"candidate_reference"`
-	CandidateKind        string           `json:"candidate_kind"`
-	CandidateApplication string           `json:"candidate_application"`
-	Criterion            string           `json:"criterion"`
-	Reason               string           `json:"reason"`
-	Corroboration        []string         `json:"corroboration"`
-	Score                int              `json:"score"`
-	MatchBand            string           `json:"match_band"`
-	FieldScores          []NameFieldScore `json:"field_scores"`
-	Office               string           `json:"office"`
-	Resolution           string           `json:"resolution"`
-	Reviewer             string           `json:"reviewer,omitempty"`
-	ResolutionReason     string           `json:"resolution_reason,omitempty"`
-	ResolvedAt           *time.Time       `json:"resolved_at,omitempty"`
-	PackVersion          string           `json:"pack_version"`
-	CreatedAt            time.Time        `json:"created_at"`
+	Comparison           []ComparisonField `json:"comparison,omitempty"`
+	RegistrationStatus   string            `json:"registration_status,omitempty"`
+	TaxpayerReference    string            `json:"taxpayer_reference,omitempty"`
+	NextStep             string            `json:"next_step,omitempty"`
+	Application          string            `json:"application"`
+	Revision             int               `json:"revision"`
+	CandidateReference   string            `json:"candidate_reference"`
+	CandidateKind        string            `json:"candidate_kind"`
+	CandidateApplication string            `json:"candidate_application"`
+	Criterion            string            `json:"criterion"`
+	Reason               string            `json:"reason"`
+	Corroboration        []string          `json:"corroboration"`
+	Score                int               `json:"score"`
+	MatchBand            string            `json:"match_band"`
+	FieldScores          []NameFieldScore  `json:"field_scores"`
+	Office               string            `json:"office"`
+	Resolution           string            `json:"resolution"`
+	Reviewer             string            `json:"reviewer,omitempty"`
+	ResolutionReason     string            `json:"resolution_reason,omitempty"`
+	ResolvedAt           *time.Time        `json:"resolved_at,omitempty"`
+	PackVersion          string            `json:"pack_version"`
+	CreatedAt            time.Time         `json:"created_at"`
 }
 
 // Blocks reports whether an open or confirmed candidate prevents approval.

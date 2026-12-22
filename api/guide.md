@@ -223,6 +223,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/registrations/{id}` | `get_api_v1_registrations_id` |
 | GET | `/api/v1/registrations/{id}/changes` | `get_api_v1_registrations_id_changes` |
 | GET | `/api/v1/registrations/overdue-reviews` | `get_api_v1_registrations_overdue_reviews` |
+| GET | `/api/v1/registrations/controller-queue` | `get_api_v1_registrations_controller_queue` |
 | GET | `/api/v1/registrations/review-queue` | `get_api_v1_registrations_review_queue` |
 | GET | `/api/v1/registrations/shared-contacts` | `get_api_v1_registrations_shared_contacts` |
 | POST | `/api/v1/registrations/{id}/submit` | `post_api_v1_registrations_id_submit` |
@@ -396,6 +397,13 @@ Operation families:
   deciding. Owners or same-office makers withdraw (`/withdraw`) and revise
   (`/revise`). `GET /api/v1/registrations/{id}` is owner-or-scoped-staff;
   `GET /api/v1/registrations/review-queue` lists the checker's own office.
+  Independent checkers use `GET /api/v1/registrations/controller-queue` for
+  open blocking matches in that office. Each candidate pairs applicant and
+  candidate values in `comparison` and retains scored pairs in `field_scores`.
+  Read the `highlight` label for equality, differences, missing values or
+  exact conflicts. Check `registration_status` and `next_step` before acting.
+  Supervisors see advisory comparisons on application detail. Applicants see
+  only the generic hold.
   Each claimed application shows its `claimant`. The `X-Submitted-Count` and
   `X-Held-Count` headers count the two states in that response.
   An independent checker posts the current `revision` to

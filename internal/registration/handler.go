@@ -304,7 +304,14 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/registrations/shared-contacts", h.handleSharedContacts, httproute.GET(sharedContactAccess))
 	mux.Handle("/api/v1/registrations/overdue-reviews", h.handleQueue(h.svc.OverdueReviews), httproute.GET(overdueReviewsAccess))
 	mux.Handle("/api/v1/registrations/review-queue", h.handleQueue(h.svc.ReviewQueue), httproute.GET(applicationCheckerQueueAccess))
-	mux.Handle("/api/v1/registrations/{id}", h.handleApplication, httproute.GET(applicationOwnerOrStaffAccess))
+	controller := applicationCheckerQueueAccess
+	controller.SeparationOfDuty = true
+	controller.Description = "Independent checkers see open blocking cases in their active office, excluding their own work."
+	mux.Handle("/api/v1/registrations/controller-queue", h.handleQueue(h.svc.ControllerQueue), httproute.GET(controller))
+	detail := applicationOwnerOrStaffAccess
+	detail.Roles = []string{accessRoleApplicant, accessRoleMaker, accessRoleChecker, accessRoleAuditor, accessRoleSupervisor, accessRoleLegalOfficer}
+	detail.Description = "The owner or staff in the serving office. Independent checkers see full comparisons and supervisors see advisory matches."
+	mux.Handle("/api/v1/registrations/{id}", h.handleApplication, httproute.GET(detail))
 	mux.Handle("/api/v1/registrations/{id}/changes", h.handleChanges, httproute.GET(applicationChangesAccess))
 	mux.Handle("/api/v1/registrations/{id}/submit", h.handleSubmit, httproute.POST(applicationOwnerOrMakerAccess))
 	mux.Handle("/api/v1/registrations/{id}/withdraw", h.handleWithdraw, httproute.POST(applicationOwnerOrMakerAccess))

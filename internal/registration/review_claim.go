@@ -144,5 +144,8 @@ func (app *Application) setReviewHistory(actor auth.Principal, history []audit.H
 			return entry.Action == actionClaim || entry.Action == actionRelease || entry.Action == actionReassign
 		})
 	}
+	if !staff || app.Owner == string(actor.ID) {
+		history = audit.WithoutDuplicateReview(history)
+	}
 	app.History = history
 }

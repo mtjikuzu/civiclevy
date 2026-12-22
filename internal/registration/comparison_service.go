@@ -1,0 +1,43 @@
+package registration
+
+import (
+	"context"
+	"slices"
+
+	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/duplicate"
+)
+
+func (s *Service) hydrateComparisons(ctx context.Context, actor auth.Principal, app *Application) error {
+	id := string(actor.ID)
+	if id == "" || id == app.Owner || id == app.Maker || slices.Contains(app.Contributors, id) || !s.officeMatches(actor, app.Office) {
+		return nil
+	}
+	reviewer := s.showCandidates(actor, *app)
+	if !reviewer && !actor.HasRole(auth.RoleSupervisor) {
+		return nil
+	}
+	candidates, err := s.duplicate.Candidates(ctx, app.Reference, app.Revision)
+	if err != nil {
+		return err
+	}
+	if !reviewer {
+		candidates = slices.DeleteFunc(candidates, func(c duplicate.Candidate) bool { return c.MatchBand != duplicate.MatchBandAdvisory })
+	}
+	app.Candidates = candidates
+	if len(candidates) == 0 || !actor.HasAnyRole(auth.RoleChecker, auth.RoleSupervisor) {
+		return nil
+	}
+	subject, err := subjectFromProfile(app.Kind, app.Profile)
+	if err != nil {
+		return err
+	}
+	records, err := loadComparisonRecords(ctx, s.store, candidates)
+	if err != nil {
+		return err
+	}
+	for i, c := range candidates {
+		addComparison(&candidates[i], subject, records[c.CandidateReference], actor.HasRole(auth.RoleChecker))
+	}
+	return nil
+}

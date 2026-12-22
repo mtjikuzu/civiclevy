@@ -605,6 +605,9 @@ func (s *Service) Get(ctx context.Context, actor auth.Principal, requestID, refe
 		if err != nil {
 			return err
 		}
+		if d.Owner == string(actor.ID) || !actor.HasAnyRole(auth.RoleChecker, auth.RoleAuditor) {
+			history = audit.WithoutDuplicateReview(history)
+		}
 		d.History = history
 		d.Eligibility = s.draftEligibility(d)
 		out = d

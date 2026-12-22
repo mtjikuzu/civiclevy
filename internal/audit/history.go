@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"slices"
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/domain"
@@ -209,4 +210,13 @@ func ReadHistory(ctx context.Context, db store.DBTX, target string) ([]HistoryEn
 		return nil, fmt.Errorf("iterate history records: %w", err)
 	}
 	return entries, nil
+}
+
+// PurposeDuplicateReview identifies protected screening and disposition history.
+const PurposeDuplicateReview = "duplicate_review"
+
+// WithoutDuplicateReview removes candidate counts and reviewer reasons from a
+// freshly read history slice before it is returned to an applicant.
+func WithoutDuplicateReview(history []HistoryEntry) []HistoryEntry {
+	return slices.DeleteFunc(history, func(entry HistoryEntry) bool { return entry.Purpose == PurposeDuplicateReview })
 }
