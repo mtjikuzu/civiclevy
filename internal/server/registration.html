@@ -62,7 +62,7 @@ small { display:block; font-size:1rem }
 <label>Your taxpayer identification number (TIN)<input id="tin" required></label>
 <button id="refresh">View mandates</button>
 </form>
-<h3 id="notice" tabindex="-1"></h3>
+<h3 id="notice" tabindex="-1">Your mandates</h3>
 <div id="mandates"></div>
 <form id="endMandate" hidden autocomplete="off">
 <fieldset><legend id="endTitle"></legend>
@@ -604,7 +604,7 @@ get("back").onclick = () => {
     get("tin").readOnly = false;
     get("refresh").textContent = "View mandates";
     get("mandates").replaceChildren();
-    notice.textContent = "";
+    notice.textContent = "Your mandates";
     offer.hidden = true;
     endForm.hidden = true;
     endForm.reset();
