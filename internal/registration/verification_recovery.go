@@ -249,7 +249,10 @@ func loadLatestCheckForProvider(ctx context.Context, db store.DBTX, application 
 
 func loadLatestChecks(ctx context.Context, db store.DBTX, application string, revision int) (map[string]CheckAttempt, error) {
 	rows, err := db.Query(ctx,
-		`SELECT DISTINCT ON (provider) `+checkAttemptColumns+` FROM verification_check
+		`SELECT DISTINCT ON (provider) id, application, revision, provider, cycle, attempt,
+         COALESCE(r.outcome,c.outcome), c.reason, attempted_at, deadline, next_retry, resolved_at,
+         evidence_token, basis_reference, c.exhausted AND r.outcome IS NULL, updated_at
+         FROM verification_check c LEFT JOIN verification_review r USING(application,revision,provider,cycle,attempt)
 		 WHERE application = $1 AND revision = $2
 		 ORDER BY provider, cycle DESC, attempt DESC, id DESC`,
 		application, revision,
@@ -865,6 +868,15 @@ func (s *Service) deliverCheckResultTx(ctx context.Context, tx pgx.Tx, action de
 		return CheckAttempt{}, false, deliveryNotFound(err)
 	}
 	action.App = app
+	reviewed, err := reviewedDelivery(ctx, tx, d)
+	if err != nil {
+		return CheckAttempt{}, false, err
+	}
+	if reviewed {
+		outcome, _ := normalizeDeliveredOutcome(d.Outcome, "")
+		meta := checkAuditMeta{Revision: d.Revision, Delivery: d, Outcome: outcome, Reason: "documentary_review_stands", Actor: action.Actor.ID, RequestID: action.RequestID}
+		return s.ignoreDelivery(ctx, tx, action, meta, ErrStaleCheckResult)
+	}
 	if !deliveryMatchesCurrentRevision(app, d) {
 		meta := checkAuditMeta{Revision: d.Revision, Delivery: d, Outcome: checkAuditStale, Reason: "superseded_revision", Actor: action.Actor.ID, RequestID: action.RequestID}
 		return s.ignoreDelivery(ctx, tx, action, meta, ErrStaleCheckResult)
