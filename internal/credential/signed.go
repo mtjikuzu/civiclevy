@@ -69,19 +69,20 @@ type SignedCredential struct {
 // Signer signs registry credentials with Ed25519 JOSE using pack-configured
 // issuer, contexts, credential types, serial prefixes and local keys.
 type Signer struct {
-	statusURL    string
-	noticeTypes  []string
-	noticePrefix string
-	issuer       string
-	contexts     []string
-	regTypes     []string
-	taxTypes     []string
-	regPrefix    string
-	taxPrefix    string
-	keyID        string
-	privateKey   ed25519.PrivateKey
-	publicKey    ed25519.PublicKey
-	marshal      func(any) ([]byte, error)
+	verificationBase string
+	statusURL        string
+	noticeTypes      []string
+	noticePrefix     string
+	issuer           string
+	contexts         []string
+	regTypes         []string
+	taxTypes         []string
+	regPrefix        string
+	taxPrefix        string
+	keyID            string
+	privateKey       ed25519.PrivateKey
+	publicKey        ed25519.PublicKey
+	marshal          func(any) ([]byte, error)
 }
 
 // NewSigner builds a signer from the validated country pack credential policy.
@@ -110,7 +111,8 @@ func NewSigner(pack *countrypack.Pack) (*Signer, error) {
 		return nil, fmt.Errorf("credential signer: public key does not match signing seed")
 	}
 	return &Signer{
-		statusURL: policy.StatusListURL, noticeTypes: append([]string(nil), policy.NoticeTypes...), noticePrefix: policy.NoticeSerialPrefix,
+		verificationBase: policy.VerificationBaseURL(),
+		statusURL:        policy.StatusListURL, noticeTypes: append([]string(nil), policy.NoticeTypes...), noticePrefix: policy.NoticeSerialPrefix,
 		issuer: policy.Issuer, contexts: append([]string(nil), policy.Contexts...),
 		regTypes:  append([]string(nil), policy.RegistrationTypes...),
 		taxTypes:  append([]string(nil), policy.TaxTypeTypes...),

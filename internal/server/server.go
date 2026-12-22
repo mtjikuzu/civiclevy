@@ -33,12 +33,13 @@ func (f ReadinessFunc) Ready(ctx context.Context) error {
 
 // Server handles HTTP requests.
 type Server struct {
-	clock      clock.Clock
-	ready      ReadinessChecker
-	logger     *slog.Logger
-	routes     []route
-	root       http.Handler
-	statusList http.Handler
+	clock        clock.Clock
+	ready        ReadinessChecker
+	logger       *slog.Logger
+	routes       []route
+	root         http.Handler
+	statusList   http.Handler
+	verification http.Handler
 }
 
 // route is an additional business route mounted behind authentication.
@@ -53,6 +54,11 @@ type Option func(*Server)
 // WithStatusList exposes the signed public credential revocation list.
 func WithStatusList(handler http.Handler) Option {
 	return func(s *Server) { s.statusList = handler }
+}
+
+// WithVerification exposes the public certificate check by serial.
+func WithVerification(handler http.Handler) Option {
+	return func(s *Server) { s.verification = handler }
 }
 
 // WithRoute mounts handler at pattern on the authenticated business mux.
@@ -71,7 +77,7 @@ const (
 // service.
 const requestIDHeader = "X-Request-Id"
 
-// New builds the HTTP handler. Public probes and the signed status list stay
+// New builds the HTTP handler. Public probes and issuer resources stay
 // unauthenticated; every other route resolves a principal through resolver
 // and carries a request id in its context and logs.
 func New(c clock.Clock, ready ReadinessChecker, logger *slog.Logger, resolver auth.Resolver, opts ...Option) *Server {
@@ -98,6 +104,9 @@ func New(c clock.Clock, ready ReadinessChecker, logger *slog.Logger, resolver au
 	root.HandleFunc("/readyz", s.handleReadyz)
 	if s.statusList != nil {
 		root.Handle("/credentials/status", s.statusList)
+	}
+	if s.verification != nil {
+		root.Handle("/v/{serial}", s.verification)
 	}
 	root.Handle("/", protected)
 

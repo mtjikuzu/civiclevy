@@ -894,13 +894,24 @@ func (p *Pack) checkCredential() error {
 	return checkNoticePolicy(c)
 }
 
+// VerificationBaseURL shares the public issuer origin with the status list.
+func (c CredentialPolicy) VerificationBaseURL() string {
+	return strings.TrimSuffix(c.StatusListURL, "/credentials/status") + "/v/"
+}
+
 func checkNoticePolicy(c CredentialPolicy) error {
 	u, err := url.Parse(c.StatusListURL)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Path != "/credentials/status" || u.RawQuery != "" || u.Fragment != "" {
+	if err != nil || u.Hostname() == "" || c.StatusListURL != "https://"+u.Host+"/credentials/status" {
 		return invalid("credential.statusListURL", "expected HTTPS status list endpoint")
 	}
 	if !editionPattern.MatchString(c.NoticeSerialPrefix) {
 		return invalid("credential.noticeSerialPrefix", reasonSerialPrefix)
+	}
+	// Version 4-M fits 62 bytes in byte mode. Allow for the serial separator
+	// and the 16 hexadecimal digits appended to each configured prefix.
+	longest := max(len(c.RegistrationSerialPrefix), len(c.TaxTypeSerialPrefix), len(c.NoticeSerialPrefix))
+	if len(c.VerificationBaseURL())+longest+17 > 62 {
+		return invalid("credential.statusListURL", "verification link exceeds QR capacity")
 	}
 	return checkCredentialTypes(c.NoticeTypes, "credential.noticeTypes")
 }
