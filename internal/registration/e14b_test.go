@@ -12,7 +12,7 @@ func TestE14bVATSharedAccountAndRepeatDebtorDirectorScoreHigh(t *testing.T) {
 	p := controlCompany(t, s, "00004321", "Quartz Mining", true)
 	p["bank_reference"] = "BANK00001234"
 	p["annual_turnover"] = "500000.00"
-	d := e2cDraft(t, s, "organisation", "full", p, []any{map[string]any{"type": "vat"}})
+	d := e2cDraft(t, s, "full", p, []any{map[string]any{"type": "vat"}})
 	verifiedTurnoverProof(t, s, d.Reference)
 	key := s.svc.protectedKey.BlindIndex("ownership-person", "SHARED01")
 	if _, err := s.store.Exec(t.Context(), "INSERT INTO risk_person_fact(person_key, liquidated_debtors) VALUES ($1,2)", key); err != nil {

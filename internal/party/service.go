@@ -368,15 +368,15 @@ func (s *Service) validateRequestSelectionsFor(source, purpose string, profile P
 		}
 		return []countrypack.TaxChoice{}, []countrypack.TaxDecision{}, []FieldIssue{}
 	}
-	if purpose != purposeFull {
+	if !AllowsSelections(purpose, choices) {
 		return nil, nil, []FieldIssue{{
-			Pointer: pointerSelections, Reason: "not_allowed", Detail: "type selections are only allowed on full registration",
+			Pointer: pointerSelections, Reason: "not_allowed", Detail: SelectionPurposeDetail,
 		}}
 	}
 	if compulsory != nil {
 		return ValidateCompulsoryTaxChoices(profile, choices, s.pack, compulsory.StatutoryStart, today)
 	}
-	return ValidateTaxChoices(profile, choices, s.pack, today, true, countrypack.WithEvidenceChannel(source))
+	return ValidateTaxChoices(profile, choices, s.pack, today, purpose != PurposeProfileAmendment, countrypack.WithEvidenceChannel(source))
 }
 
 // Create saves a new draft at revision one. A profile amendment draft also
@@ -700,7 +700,7 @@ func (s *Service) draftEligibility(d Draft) []countrypack.TaxDecision {
 	if len(d.Selections) == 0 {
 		return []countrypack.TaxDecision{}
 	}
-	return EvaluateTaxChoices(d.Profile, d.Selections, s.pack, s.clock.Now().UTC().Format(time.DateOnly), true, countrypack.WithEvidenceChannel(d.Source))
+	return EvaluateTaxChoices(d.Profile, d.Selections, s.pack, s.clock.Now().UTC().Format(time.DateOnly), d.Purpose != PurposeProfileAmendment, countrypack.WithEvidenceChannel(d.Source))
 }
 
 func (s *Service) authorizeRead(actor auth.Principal, d Draft) error {
@@ -770,8 +770,8 @@ func validateReviseRequest(req reviseRequest, d Draft, pack *countrypack.Pack, t
 	if len(selections) == 0 {
 		return profile, revision, []countrypack.TaxChoice{}, []countrypack.TaxDecision{}
 	}
-	if d.Purpose != purposeFull && d.Purpose != PurposeConversion {
-		out.add(pointerSelections, "not_allowed", "type selections are only allowed on full registration")
+	if !AllowsSelections(d.Purpose, selections) {
+		out.add(pointerSelections, "not_allowed", SelectionPurposeDetail)
 		return profile, revision, nil, nil
 	}
 	if d.Compulsory != nil {
@@ -779,7 +779,7 @@ func validateReviseRequest(req reviseRequest, d Draft, pack *countrypack.Pack, t
 		*out = append(*out, selectionIssues...)
 		return profile, revision, normalized, decisions
 	}
-	normalized, decisions, selectionIssues := ValidateTaxChoices(profile, selections, pack, today, true, countrypack.WithEvidenceChannel(d.Source))
+	normalized, decisions, selectionIssues := ValidateTaxChoices(profile, selections, pack, today, d.Purpose != PurposeProfileAmendment, countrypack.WithEvidenceChannel(d.Source))
 	*out = append(*out, selectionIssues...)
 	return profile, revision, normalized, decisions
 }
