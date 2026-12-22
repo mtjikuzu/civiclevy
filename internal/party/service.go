@@ -34,6 +34,7 @@ const draftReferencePrefix = "draft-"
 
 // Draft is a stored party application draft with its current snapshot.
 type Draft struct {
+	FieldPermissions   *FieldPermissions         `json:"field_permissions,omitempty"`
 	CompanyCheck       *CompanyCheck             `json:"company_check,omitempty"`
 	CaptureDueDate     string                    `json:"capture_due_date"`
 	Guidance           *Guidance                 `json:"guidance,omitempty"`
@@ -73,6 +74,7 @@ type CompletenessResult struct {
 }
 
 type createRequest struct {
+	WalkIn             WalkInBank              `json:"walk_in"`
 	EIDAssertion       *string                 `json:"eid_assertion"`
 	RefreshGLEIF       bool                    `json:"refresh_gleif"`
 	Kind               *string                 `json:"kind"`
@@ -380,6 +382,9 @@ func (s *Service) createDraft(ctx context.Context, actor auth.Principal, request
 			return s.recordActionFailed(ctx, tx, actor, refusalOffice(actor), requestID,
 				targetKindNewDraft, refusalReason(outcomeErr))
 		}
+		if err := saveBankCapture(ctx, tx, draft, req.WalkIn); err != nil {
+			return err
+		}
 		return s.refreshDraft(ctx, tx, &draft, actor.ID, req.RefreshGLEIF)
 	})
 	if err != nil {
@@ -588,7 +593,7 @@ func (s *Service) prepareTargetDraft(ctx context.Context, tx pgx.Tx, target amen
 	draft.SubjectParty = target.Reference
 	draft.PriorPartyRevision = target.Revision
 	draft.UpdatedAt = now
-	return nil
+	return draft.checkWalkInBank(ctx, tx, s.pack, req.WalkIn, BankChanged(base, draft.Profile), now)
 }
 
 // Get reads a draft and its history, recording the protected read.
@@ -612,6 +617,9 @@ func (s *Service) Get(ctx context.Context, actor auth.Principal, requestID, refe
 			history = audit.WithoutDuplicateReview(history)
 		}
 		d.History = history
+		if err := s.refreshBankPermissions(ctx, tx, &d, false); err != nil {
+			return err
+		}
 		if err := s.readCompanyCheck(ctx, tx, &d); err != nil {
 			return err
 		}
@@ -749,7 +757,7 @@ func validateReviseRequest(req reviseRequest, d Draft, pack *countrypack.Pack, t
 	return profile, revision, normalized, decisions
 }
 
-func (s *Service) checkAmendmentRevision(ctx context.Context, tx pgx.Tx, d Draft, profile Profile, today string) error {
+func (s *Service) checkAmendmentRevision(ctx context.Context, tx pgx.Tx, d *Draft, profile Profile, today string) error {
 	if err := checkAmendmentTaxpayerActive(ctx, tx, d.SubjectParty); err != nil {
 		return err
 	}
@@ -759,6 +767,9 @@ func (s *Service) checkAmendmentRevision(ctx context.Context, tx pgx.Tx, d Draft
 	}
 	if !found {
 		return fmt.Errorf("party profile missing for %s revision %d", d.SubjectParty, d.PriorPartyRevision)
+	}
+	if err := s.refreshBankPermissions(ctx, tx, d, BankChanged(base, profile)); err != nil {
+		return err
 	}
 	if err := CheckTakeover(ctx, tx, d.SubjectParty, base, profile); err != nil {
 		return err
@@ -810,7 +821,7 @@ func (s *Service) reviseLoaded(ctx context.Context, tx pgx.Tx, actor auth.Princi
 		return Draft{}, err
 	}
 	if w.draft.Purpose == PurposeProfileAmendment {
-		if err := s.checkAmendmentRevision(ctx, tx, w.draft, profile, w.today); err != nil {
+		if err := s.checkAmendmentRevision(ctx, tx, &w.draft, profile, w.today); err != nil {
 			return Draft{}, err
 		}
 	}

@@ -810,6 +810,12 @@ func (p *Pack) checkDeliveryRange() error {
 }
 
 func (p *Pack) checkMandatesRange() error {
+	if p.Mandates.WalkInIdentityProofs <= 0 {
+		return invalid("mandates.walkInIdentityProofs", reasonImpossibleRange)
+	}
+	if p.Mandates.WalkInAttorneyProofs <= 0 {
+		return invalid("mandates.walkInAttorneyProofs", reasonImpossibleRange)
+	}
 	if p.Mandates.MaxAcceptedPerRepresentative <= 0 {
 		return invalid("mandates.maxAcceptedPerRepresentative", "nonpositive client cap")
 	}

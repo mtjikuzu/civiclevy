@@ -19,7 +19,6 @@ const (
 	e2fWalkInBankToken  = "BANKWALK0001"
 	e2fSharedBankToken  = "BANKSHARED01"
 	e2fBankConfirmToken = "BANKCONFIRM01"
-	e2fDigitalMandate   = "MANDATE00001"
 )
 
 func allowBankTokenForProof(t *testing.T, s *testServer, token, proof string) {
@@ -140,24 +139,23 @@ func assertE2fRefusalProblem(t *testing.T, body []byte, status int, pointer, rea
 
 func TestE2fCase1WalkInRepresentativeWithoutDigitalBankAuthorityRefused(t *testing.T) {
 	t.Parallel()
-	s := newTestServer(t)
-	approved := approveIndividual(t, s)
-	proposed := withAddress(individualWith("000000001", "Ada", "Lovelace"), "1 Main St")
-	proposed["bank_reference"] = e2fWalkInBankToken
-	amendment := createAssistedAmendment(t, s, approved.Party, proposed)
+	f := bankClient(t, true)
+	s, approved := f.testServer, f.client
+	amendment := f.captureBank(t, true, 201)
+	second := f.captureBank(t, true, 201)
+	f.revokeBank(t)
 
 	body := walkInSubmitBody(t, walkInPayload(
 		[]string{"REPIDENT001", "REPIDENT002"}, []string{"POA12345678"}, false, ""),
 		map[string]any{"step_up_proof": "step-up-proof-123", "evidence_references": []string{"BANKPROOF12345"}})
-	rec := s.request(t, tokenMakerA, http.MethodPost, submitPath(amendment.Reference), body, "")
+	rec := s.request(t, tokenMakerA, http.MethodPost, submitPath(amendment), body, "")
 	assertStatus(t, rec, http.StatusForbidden)
 	assertE2fRefusalProblem(t, rec.Body.Bytes(), http.StatusForbidden,
 		"/profile/bank_reference", reasonDigitalBankAuthority)
-	assertE2fDraftUnchanged(t, s, amendment.Reference, approved.Party)
-	assertE2fNoAuthorityRows(t, s, amendment.Reference)
+	assertE2fDraftUnchanged(t, s, amendment, approved.Party)
+	assertE2fNoAuthorityRows(t, s, amendment)
 
-	second := createAssistedAmendment(t, s, approved.Party, proposed)
-	_, err := s.svc.Submit(t.Context(), makerPrincipal(), "req-e2f-domain", second.Reference, SubmitRequest{
+	_, err := s.svc.Submit(t.Context(), makerPrincipal(), "req-e2f-domain", second, SubmitRequest{
 		Revision: intPointer(1),
 		WalkIn: &WalkInRepresentative{
 			IdentityEvidenceReferences: []string{"REPIDENT001", "REPIDENT002"},
@@ -167,8 +165,8 @@ func TestE2fCase1WalkInRepresentativeWithoutDigitalBankAuthorityRefused(t *testi
 	if !errors.Is(err, ErrWalkInBankAuthority) || !errors.Is(err, domain.ErrForbidden) {
 		t.Fatalf("walk-in bank edit error = %v, want ErrWalkInBankAuthority/forbidden", err)
 	}
-	assertE2fDraftUnchanged(t, s, second.Reference, approved.Party)
-	assertE2fNoAuthorityRows(t, s, second.Reference)
+	assertE2fDraftUnchanged(t, s, second, approved.Party)
+	assertE2fNoAuthorityRows(t, s, second)
 }
 
 func assertE2fNoAuthorityRows(t *testing.T, s *testServer, reference string) {
@@ -274,37 +272,33 @@ func runE2fPOAValidation(t *testing.T) {
 
 func runE2fWalkInBankSuccess(t *testing.T) {
 	t.Parallel()
-	s := newTestServer(t)
-	approved := approveIndividual(t, s)
+	f := bankClient(t, true)
+	s, approved := f.testServer, f.client
 	allowBankTokenForProof(t, s, e2fWalkInBankToken, "PROOF12345")
-	proposed := withAddress(individualWith("000000001", "Ada", "Lovelace"), "1 Main St")
-	proposed["bank_reference"] = e2fWalkInBankToken
-	amendment := createAssistedAmendment(t, s, approved.Party, proposed)
-	body := walkInSubmitBody(t, walkInPayload(
-		[]string{"REPIDENT001", "REPIDENT002"}, []string{"POA12345678"}, true, e2fDigitalMandate),
-		map[string]any{"step_up_proof": "step-up-proof-123", "evidence_references": []string{"BANKPROOF12345"}})
-	rec := s.request(t, tokenMakerA, http.MethodPost, submitPath(amendment.Reference), body, "")
+	amendment := f.captureBank(t, true, 201)
+	body := bankSubmitBody(t, f.mandate.Reference)
+	rec := s.request(t, tokenMakerA, http.MethodPost, submitPath(amendment), body, "")
 	assertStatus(t, rec, http.StatusOK)
 	if got := decodeApp(t, rec).State; got != StateSubmitted {
 		t.Fatalf("walk-in submitted state = %q, want submitted", got)
 	}
-	assertE2fWalkInAuthorityStored(t, s, amendment.Reference)
-	approveRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), reviewApproveBody(t, 1), "")
+	assertE2fWalkInAuthorityStored(t, s, amendment, f.mandate.Reference)
+	approveRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment), reviewApproveBody(t, 1), "")
 	assertStatus(t, approveRec, http.StatusOK)
-	assertAmendmentNotice(t, s, amendment.Reference, DecisionApproved)
+	assertAmendmentNotice(t, s, amendment, DecisionApproved)
 	if got := effectiveBank(t, s, approved.Party, 2); got != e2fWalkInBankToken {
 		t.Fatalf("walk-in approved bank = %q, want %q", got, e2fWalkInBankToken)
 	}
 }
 
-func assertE2fWalkInAuthorityStored(t *testing.T, s *testServer, reference string) {
+func assertE2fWalkInAuthorityStored(t *testing.T, s *testServer, reference, mandate string) {
 	t.Helper()
 	if got := scalarInt(t, s.store,
 		`SELECT count(*) FROM walk_in_authority WHERE application = $1 AND application_revision = 1
 		   AND cardinality(identity_evidence_references) = 2
 		   AND cardinality(power_of_attorney_references) = 1
 		   AND digital_bank_authority = true AND digital_bank_authority_reference = $2`,
-		reference, e2fDigitalMandate); got != 1 {
+		reference, mandate); got != 1 {
 		t.Fatalf("stored walk-in authority rows = %d, want 1", got)
 	}
 }

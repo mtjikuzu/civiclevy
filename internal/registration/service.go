@@ -130,7 +130,7 @@ func WithOneTimeCodeVerifier(verifier OneTimeCodeVerifier) Option {
 }
 
 // WithStepUpVerifier replaces the local step-up authentication stub used for
-// Tier 3 amendments.
+// Tier 3 amendments and walk-in bank mandate offers.
 func WithStepUpVerifier(verifier StepUpVerifier) Option {
 	return func(s *Service) {
 		if verifier != nil {
@@ -1375,8 +1375,10 @@ func (s *Service) amendmentSubmissionGate(ctx context.Context, tx pgx.Tx, actor 
 	if err != nil {
 		return "", nil, err
 	}
-	if err := s.enforceWalkInSubmission(app, walkIn, walkInRequired, plan); err != nil {
-		return "", nil, err
+	if walkInRequired {
+		if err := s.enforceWalkInSubmission(ctx, tx, app, &walkIn, plan.bankDetailsChanged); err != nil {
+			return "", nil, err
+		}
 	}
 	lineage, holds, err := s.screenExistingParty(ctx, tx, actor, requestID, app, subject)
 	if err != nil {
@@ -2275,6 +2277,11 @@ func (s *Service) validateAmendmentApproval(ctx context.Context, tx pgx.Tx, app 
 func (s *Service) validateAmendmentRevise(ctx context.Context, tx pgx.Tx, app Application, profile party.Profile, today string) error {
 	if err := s.validateAmendmentIdentity(ctx, tx, app, profile); err != nil {
 		return err
+	}
+	if app.Source == sourceAssisted && party.BankChanged(app.Profile, profile) {
+		if _, err := s.requireBankMandate(ctx, tx, app); err != nil {
+			return err
+		}
 	}
 	target, found, err := loadPartyByReference(ctx, tx, app.Party, false)
 	if err != nil {
