@@ -29,7 +29,7 @@ func e5eFixture(t *testing.T, archiveEnabled bool) (*e5bFixture, TransferCase) {
 	s := newTestServerWithPack(t, &pack, WithOpenCasesPort(open), WithSuspensionFilingPort(filing))
 	app := approveIndividual(t, s)
 	transfer, err := s.svc.RequestRelocation(t.Context(), testPrincipal(t, tokenOwner),
-		"req-e5e-open", app.Taxpayer.TIN, RelocationRequest{Address: relocationAddress("HOME")})
+		"req-e5e-open", app.Taxpayer.TIN, RelocationRequest{Address: relocationAddress("HOME"), Reason: "move"})
 	if err != nil {
 		t.Fatalf("RequestRelocation: %v", err)
 	}

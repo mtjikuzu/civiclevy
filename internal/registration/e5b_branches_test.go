@@ -20,7 +20,7 @@ func TestE5bTaxTypesAndEvidenceBranches(t *testing.T) {
 	today := fixedInstant.Format("2006-01-02")
 	active := activateTypes(t, s, app.Taxpayer.TIN, today, "vat")
 	if _, err := s.svc.RequestRelocation(t.Context(), testPrincipal(t, tokenOwner), "req-e5b-types-open",
-		app.Taxpayer.TIN, RelocationRequest{Address: relocationAddress("HOME")}); err != nil {
+		app.Taxpayer.TIN, RelocationRequest{Address: relocationAddress("HOME"), Reason: "move"}); err != nil {
 		t.Fatalf("open transfer: %v", err)
 	}
 	transfer, err := s.svc.ListTransferCases(t.Context(), testPrincipal(t, tokenOwner), app.Taxpayer.TIN)
@@ -58,7 +58,7 @@ func TestE5bTaxTypesAndEvidenceBranches(t *testing.T) {
 	app2 := approveIndividual(t, s2)
 	open2.SeedOpenCase(OpenCase{Reference: "pack-case", TaxType: "income_tax", Kind: "audit", State: "open"})
 	t2, err := s2.svc.RequestRelocation(t.Context(), testPrincipal(t, tokenOwner), "req-e5b-pack-open",
-		app2.Taxpayer.TIN, RelocationRequest{Address: relocationAddress("HOME")})
+		app2.Taxpayer.TIN, RelocationRequest{Address: relocationAddress("HOME"), Reason: "move"})
 	if err != nil {
 		t.Fatalf("open transfer without types: %v", err)
 	}
@@ -74,7 +74,7 @@ func TestE5bTaxTypesAndEvidenceBranches(t *testing.T) {
 	s3 := newTestServerWithPack(t, &emptyPack)
 	app3 := approveIndividual(t, s3)
 	t3, err := s3.svc.RequestRelocation(t.Context(), testPrincipal(t, tokenOwner), "req-e5b-empty-open",
-		app3.Taxpayer.TIN, RelocationRequest{Address: relocationAddress("HOME")})
+		app3.Taxpayer.TIN, RelocationRequest{Address: relocationAddress("HOME"), Reason: "move"})
 	if err != nil {
 		t.Fatalf("open transfer for empty types: %v", err)
 	}
@@ -90,7 +90,7 @@ func TestE5bApprovalErrorPathsAndAdapterFailures(t *testing.T) {
 	s := newTestServer(t)
 	app := approveIndividual(t, s)
 	transfer, err := s.svc.RequestRelocation(t.Context(), testPrincipal(t, tokenOwner), "req-e5b-adapter-open",
-		app.Taxpayer.TIN, RelocationRequest{Address: relocationAddress("HOME")})
+		app.Taxpayer.TIN, RelocationRequest{Address: relocationAddress("HOME"), Reason: "move"})
 	if err != nil {
 		t.Fatalf("open transfer: %v", err)
 	}
@@ -120,7 +120,7 @@ func e5bAssertAdapterErrorsPropagate(t *testing.T) {
 	s2 := newTestServerWith(t, WithOpenCasesPort(failingOpenCases{err: errors.New("open cases down")}))
 	app2 := approveIndividual(t, s2)
 	t2, err := s2.svc.RequestRelocation(t.Context(), testPrincipal(t, tokenOwner), "req-e5b-openfail-open",
-		app2.Taxpayer.TIN, RelocationRequest{Address: relocationAddress("HOME")})
+		app2.Taxpayer.TIN, RelocationRequest{Address: relocationAddress("HOME"), Reason: "move"})
 	if err != nil {
 		t.Fatalf("open transfer for open adapter failure: %v", err)
 	}
@@ -131,7 +131,7 @@ func e5bAssertAdapterErrorsPropagate(t *testing.T) {
 	s3 := newTestServerWith(t, WithUnpostedReturnsPort(failingUnpostedReturns{err: errors.New("returns down")}))
 	app3 := approveIndividual(t, s3)
 	t3, err := s3.svc.RequestRelocation(t.Context(), testPrincipal(t, tokenOwner), "req-e5b-retfail-open",
-		app3.Taxpayer.TIN, RelocationRequest{Address: relocationAddress("HOME")})
+		app3.Taxpayer.TIN, RelocationRequest{Address: relocationAddress("HOME"), Reason: "move"})
 	if err != nil {
 		t.Fatalf("open transfer for returns adapter failure: %v", err)
 	}
@@ -146,7 +146,7 @@ func e5bAssertMissingRecordsAndRace(t *testing.T) {
 	s4 := newTestServer(t)
 	app4 := approveIndividual(t, s4)
 	t4, err := s4.svc.RequestRelocation(t.Context(), testPrincipal(t, tokenOwner), "req-e5b-missing-open",
-		app4.Taxpayer.TIN, RelocationRequest{Address: relocationAddress("HOME")})
+		app4.Taxpayer.TIN, RelocationRequest{Address: relocationAddress("HOME"), Reason: "move"})
 	if err != nil {
 		t.Fatalf("open transfer: %v", err)
 	}
@@ -160,7 +160,7 @@ func e5bAssertMissingRecordsAndRace(t *testing.T) {
 	s5 := newTestServer(t)
 	app5 := approveIndividual(t, s5)
 	t5, err := s5.svc.RequestRelocation(t.Context(), testPrincipal(t, tokenOwner), "req-e5b-missing-party-open",
-		app5.Taxpayer.TIN, RelocationRequest{Address: relocationAddress("HOME")})
+		app5.Taxpayer.TIN, RelocationRequest{Address: relocationAddress("HOME"), Reason: "move"})
 	if err != nil {
 		t.Fatalf("open transfer: %v", err)
 	}
@@ -175,7 +175,7 @@ func e5bAssertMissingRecordsAndRace(t *testing.T) {
 	s6 := newTestServer(t)
 	app6 := approveIndividual(t, s6)
 	t6, err := s6.svc.RequestRelocation(t.Context(), testPrincipal(t, tokenOwner), "req-e5b-race-open",
-		app6.Taxpayer.TIN, RelocationRequest{Address: relocationAddress("HOME")})
+		app6.Taxpayer.TIN, RelocationRequest{Address: relocationAddress("HOME"), Reason: "move"})
 	if err != nil {
 		t.Fatalf("open transfer: %v", err)
 	}

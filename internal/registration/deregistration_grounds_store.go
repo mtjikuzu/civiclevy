@@ -17,7 +17,7 @@ const groundVerificationSelect = `SELECT reference, case_reference, taxpayer, ti
 	       COALESCE(to_char(event_date, 'YYYY-MM-DD'), ''),
 	       executor_reference, adapter_status, confirmation_issuer, confirmation_reference,
 	       COALESCE(to_char(confirmation_date, 'YYYY-MM-DD'), ''), terminal_outcome,
-	       reason, verified_by, created_at, updated_at
+	       reason, verified_by, created_at, updated_at, COALESCE(surviving_tin, ''), decision_reference
 	FROM deregistration_ground_verification`
 
 func normalizeVerificationSlice(values []string) []string {
@@ -35,7 +35,7 @@ func scanGroundVerification(scanner rowScanner) (DeregistrationGroundVerificatio
 		&v.MissingProofs, &v.RegisterReference, &v.RegisterConfirmed, &v.EventDate,
 		&v.ExecutorReference, &v.AdapterStatus, &v.ConfirmationIssuer,
 		&v.ConfirmationReference, &v.ConfirmationDate, &v.TerminalOutcome,
-		&v.Reason, &v.VerifiedBy, &v.CreatedAt, &v.UpdatedAt,
+		&v.Reason, &v.VerifiedBy, &v.CreatedAt, &v.UpdatedAt, &v.SurvivingTIN, &v.DecisionReference,
 	); err != nil {
 		return DeregistrationGroundVerification{}, err
 	}
@@ -75,15 +75,15 @@ func insertGroundVerification(ctx context.Context, db store.DBTX, v Deregistrati
 		  evidence_items, evidence_references, missing_proofs, register_reference,
 		  register_confirmed, event_date, executor_reference, adapter_status,
 		  confirmation_issuer, confirmation_reference, confirmation_date,
-		  terminal_outcome, reason, verified_by, created_at, updated_at)
+		  terminal_outcome, reason, verified_by, created_at, updated_at, surviving_tin, decision_reference)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
-		         $16, $17, $18, $19, $20, $21, $22, $23)`,
+		         $16, $17, $18, $19, $20, $21, $22, $23, NULLIF($24, ''), $25)`,
 		v.Reference, v.CaseReference, v.Taxpayer, v.TIN, v.Ground, v.Source, v.Outcome,
 		normalizeVerificationSlice(v.EvidenceItems), normalizeVerificationSlice(v.EvidenceReferences),
 		normalizeVerificationSlice(v.MissingProofs), v.RegisterReference, v.RegisterConfirmed,
 		eventDate, v.ExecutorReference, v.AdapterStatus, v.ConfirmationIssuer,
 		v.ConfirmationReference, confirmationDate, v.TerminalOutcome, v.Reason,
-		v.VerifiedBy, v.CreatedAt, v.UpdatedAt,
+		v.VerifiedBy, v.CreatedAt, v.UpdatedAt, v.SurvivingTIN, v.DecisionReference,
 	)
 	if err != nil {
 		return fmt.Errorf("insert deregistration ground verification: %w", err)
@@ -103,13 +103,14 @@ func updateGroundVerification(ctx context.Context, db store.DBTX, v Deregistrati
 		     register_confirmed = $9, event_date = $10, executor_reference = $11,
 		     adapter_status = $12, confirmation_issuer = $13,
 		     confirmation_reference = $14, confirmation_date = $15,
-		     terminal_outcome = $16, reason = $17, verified_by = $18, updated_at = $19
+		     terminal_outcome = $16, reason = $17, verified_by = $18, updated_at = $19,
+		     surviving_tin = NULLIF($20, ''), decision_reference = $21
 		 WHERE reference = $1`,
 		v.Reference, v.Ground, v.Source, v.Outcome, normalizeVerificationSlice(v.EvidenceItems),
 		normalizeVerificationSlice(v.EvidenceReferences), normalizeVerificationSlice(v.MissingProofs),
 		v.RegisterReference, v.RegisterConfirmed, eventDate, v.ExecutorReference,
 		v.AdapterStatus, v.ConfirmationIssuer, v.ConfirmationReference, confirmationDate,
-		v.TerminalOutcome, v.Reason, v.VerifiedBy, v.UpdatedAt,
+		v.TerminalOutcome, v.Reason, v.VerifiedBy, v.UpdatedAt, v.SurvivingTIN, v.DecisionReference,
 	)
 	if err != nil {
 		return fmt.Errorf("update deregistration ground verification: %w", err)
@@ -192,4 +193,18 @@ func saveGroundVerification(ctx context.Context, db store.DBTX, v Deregistration
 		return DeregistrationGroundVerification{}, err
 	}
 	return v, nil
+}
+
+func updateClosureReview(ctx context.Context, tx pgx.Tx, req TaxpayerStatusRequest, next ClosureReview, actor string, now time.Time) error {
+	tag, err := tx.Exec(ctx, `UPDATE taxpayer_status_request
+		 SET review_state = $3, review_reason = $4, reviewed_by = $5,
+		     review_revision = review_revision + 1, updated_at = $6
+		 WHERE reference = $1 AND review_revision = $2`, req.Reference, req.ReviewRevision, next.ReviewState, next.ReviewReason, actor, now)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return ErrStaleRevision
+	}
+	return nil
 }

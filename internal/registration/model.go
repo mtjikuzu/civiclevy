@@ -512,6 +512,7 @@ type TypeRegistration struct {
 // TypeStatusRequest is one reasoned proposal to change a type registration
 // state, decided independently by a checker.
 type TypeStatusRequest struct {
+	ClosureReview
 	Reference           string              `json:"reference"`
 	Registration        string              `json:"registration"`
 	TargetRevision      int                 `json:"target_revision"`

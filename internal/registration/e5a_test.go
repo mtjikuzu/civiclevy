@@ -86,7 +86,7 @@ func TestE5aUnverifiedAddressOpensNoCaseAndLeavesTaxpayerUnlocked(t *testing.T) 
 	approved := approveIndividual(t, s)
 	_, err := s.svc.RequestRelocation(t.Context(), testPrincipal(t, tokenOwner), "req-e5a-unverified",
 		approved.Taxpayer.TIN, RelocationRequest{
-			Address: relocationAddress("ZZ"),
+			Address: relocationAddress("ZZ"), Reason: "move",
 		})
 	if err == nil {
 		t.Fatal("RequestRelocation with unverified country = nil, want error")
@@ -108,7 +108,7 @@ func TestE5aSimulatedCompanyRecordVerificationPassesAndFails(t *testing.T) {
 	approved := e2gApproveCompany(t, s, e2gCompanyProfile("6201", "02-28", "1 Main St"))
 	// Passing record opens a verified case with both checks recorded.
 	c, err := s.svc.RequestRelocation(t.Context(), testPrincipal(t, tokenOwner), "req-e5a-company-ok",
-		approved.Taxpayer.TIN, RelocationRequest{Address: relocationAddress("HOME")})
+		approved.Taxpayer.TIN, RelocationRequest{Address: relocationAddress("HOME"), Reason: "move"})
 	if err != nil {
 		t.Fatalf("RequestRelocation with valid company record error = %v", err)
 	}
@@ -122,7 +122,7 @@ func TestE5aSimulatedCompanyRecordVerificationPassesAndFails(t *testing.T) {
 	sim.match = func(map[string]string) bool { return false }
 	s2.svc.simulations[company] = sim
 	_, err = s2.svc.RequestRelocation(t.Context(), testPrincipal(t, tokenOwner), "req-e5a-company-bad",
-		other.Taxpayer.TIN, RelocationRequest{Address: relocationAddress("HOME")})
+		other.Taxpayer.TIN, RelocationRequest{Address: relocationAddress("HOME"), Reason: "move"})
 	if err == nil {
 		t.Fatal("RequestRelocation with unverified company record = nil, want error")
 	}
@@ -214,7 +214,7 @@ func TestE5aOfficerSegmentChangeIsAcceptedAndRecorded(t *testing.T) {
 	}
 	// Same segment again conflicts and leaves the original case and lock intact.
 	_, err = s.svc.ChangeSegment(t.Context(), testPrincipal(t, tokenMakerA), "req-e5a-segment-again",
-		approved.Taxpayer.TIN, SegmentChangeRequest{Segment: "large"})
+		approved.Taxpayer.TIN, SegmentChangeRequest{Segment: "large", Reason: "review"})
 	if err == nil {
 		t.Fatal("unchanged segment change = nil, want conflict")
 	}
@@ -232,7 +232,7 @@ func TestE5aRoutedToCurrentOfficeForReviewWithoutChangingHomeOffice(t *testing.T
 	s := newTestServer(t)
 	approved := approveIndividual(t, s)
 	c, err := s.svc.RequestRelocation(t.Context(), testPrincipal(t, tokenOwner), "req-e5a-review",
-		approved.Taxpayer.TIN, RelocationRequest{Address: relocationAddress("HOME")})
+		approved.Taxpayer.TIN, RelocationRequest{Address: relocationAddress("HOME"), Reason: "move"})
 	if err != nil {
 		t.Fatalf("RequestRelocation error = %v", err)
 	}

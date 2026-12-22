@@ -88,6 +88,11 @@ func TestE9bTransferReplacement(t *testing.T) {
 	}
 	deliverCredential(t, fx.s, outbox.ActionCertificateReplacement, requests[0].Key)
 	assertReplacement(t, fx.s, fx.taxpayer)
+	pdf := e9dDownload(t, fx.s)
+	if !bytes.Contains(pdf, []byte("9 South Road, Town, SOUTH, 54321, HOME")) {
+		t.Fatal("replacement PDF is missing the verified physical address")
+	}
+	e9dCheckLink(t, fx.s, e9dTextLink(t, pdf), true)
 }
 
 func TestE9bReactivationReplacement(t *testing.T) {

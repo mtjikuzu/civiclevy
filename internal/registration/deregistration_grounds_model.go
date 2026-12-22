@@ -14,9 +14,11 @@ import (
 
 // Deregistration and death grounds verified before a terminal closure.
 const (
-	GroundDeath       = "death"
-	GroundLiquidation = "liquidation"
-	GroundClosure     = "closure"
+	GroundDuplicateRecord       = "duplicate_record"
+	GroundAdministrativeClosure = "administrative_closure"
+	GroundDeath                 = "death"
+	GroundLiquidation           = "liquidation"
+	GroundClosure               = "closure"
 )
 
 // Confirmation sources for a deregistration ground.
@@ -117,6 +119,8 @@ func (e *VerificationOutcomeError) Unwrap() []error {
 // DeregistrationGroundVerification is one recorded verification of the grounds
 // for a terminal deregistration or death case.
 type DeregistrationGroundVerification struct {
+	SurvivingTIN          string             `json:"surviving_tin,omitempty"`
+	DecisionReference     string             `json:"decision_reference,omitempty"`
 	Reference             string             `json:"reference"`
 	CaseReference         string             `json:"case_reference"`
 	Taxpayer              string             `json:"taxpayer"`
@@ -148,6 +152,8 @@ type DeregistrationGroundVerification struct {
 // DeregistrationVerificationRequest carries the confirmation source, evidence
 // and terminal event metadata to verify against a deregistration case.
 type DeregistrationVerificationRequest struct {
+	SurvivingTIN       *string               `json:"surviving_tin,omitempty"`
+	DecisionReference  *string               `json:"decision_reference,omitempty"`
 	Revision           *int                  `json:"revision,omitempty"`
 	Ground             *string               `json:"ground,omitempty"`
 	Source             *string               `json:"source,omitempty"`
@@ -243,7 +249,7 @@ func terminalOutcomeForGround(ground string) string {
 		return TerminalOutcomeDeath
 	case GroundLiquidation:
 		return TerminalOutcomeLiquidated
-	case GroundClosure, GroundDissolution, GroundPermanentEmigration:
+	case GroundClosure, GroundDissolution, GroundPermanentEmigration, GroundDuplicateRecord, GroundAdministrativeClosure:
 		return TerminalOutcomeClosure
 	default:
 		return ""
@@ -259,7 +265,7 @@ func groundProposalDisallowed(ground, partyKind, proposedState string) (string, 
 			proposedState != TaxpayerStatusDeceased || !individual
 	case GroundLiquidation:
 		return "liquidation applies only to an entity deregistration", !deregistered || individual
-	case GroundClosure:
+	case GroundClosure, GroundDuplicateRecord, GroundAdministrativeClosure:
 		return "closure applies only to a deregistration", !deregistered
 	case GroundDissolution:
 		return "dissolution applies only to a company deregistration", !deregistered || individual
@@ -267,7 +273,7 @@ func groundProposalDisallowed(ground, partyKind, proposedState string) (string, 
 		return "permanent emigration applies only to an individual deregistration",
 			!deregistered || !individual
 	default:
-		return "ground must be death, liquidation, closure, dissolution or permanent_emigration", true
+		return "unknown closure ground", true
 	}
 }
 
@@ -278,7 +284,7 @@ func validateGroundForProposal(ground, partyKind, proposedState string, issues *
 	}
 	reason := reasonNotAllowed
 	if ground != GroundDeath && ground != GroundLiquidation && ground != GroundClosure &&
-		ground != GroundDissolution && ground != GroundPermanentEmigration {
+		ground != GroundDissolution && ground != GroundPermanentEmigration && !localClosureGround(ground) {
 		reason = reasonUnknownCode
 	}
 	issues.add("/ground", reason, detail)
@@ -301,14 +307,14 @@ func resolveVerificationGroundForContext(eval groundContext, raw string, issues 
 	if ground == "" {
 		ground = GroundClosure
 	}
-	if ground != GroundClosure {
+	if ground != GroundClosure && !localClosureGround(ground) {
 		reason := reasonNotAllowed
 		switch ground {
 		case GroundDeath, GroundLiquidation, GroundDissolution, GroundPermanentEmigration:
 		default:
 			reason = reasonUnknownCode
 		}
-		issues.add("/ground", reason, "ground must be closure for a single tax type closure")
+		issues.add("/ground", reason, "unsupported ground for a single tax type closure")
 	}
 	return ground
 }
@@ -410,4 +416,22 @@ func (r TaxpayerStatusRequest) GroundsCanProceed() bool {
 		return true
 	}
 	return r.VerificationState == VerificationOutcomeConfirmed
+}
+
+func localClosureGround(ground string) bool {
+	return ground == GroundDuplicateRecord || ground == GroundAdministrativeClosure
+}
+
+func (v *DeregistrationGroundVerification) parseLocalReferences(req DeregistrationVerificationRequest, issues *issueList) {
+	const decisionPointer = "/decision_reference"
+	v.DecisionReference = parseOptionalVerificationText(req.DecisionReference, verificationTokenLimit, decisionPointer, "decision reference", issues)
+	v.SurvivingTIN = strings.TrimSpace(pointerValue(req.SurvivingTIN))
+	if v.Ground != GroundDuplicateRecord && v.SurvivingTIN != "" {
+		issues.add("/surviving_tin", reasonNotAllowed, "only a duplicate record names a survivor")
+	}
+	if v.Ground == GroundAdministrativeClosure && v.DecisionReference == "" {
+		issues.add(decisionPointer, reasonMissing, "decision reference is required")
+	} else if v.Ground != GroundAdministrativeClosure && v.DecisionReference != "" {
+		issues.add(decisionPointer, reasonNotAllowed, "only administrative closure takes a decision reference")
+	}
 }
