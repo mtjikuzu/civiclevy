@@ -179,6 +179,10 @@ func (s *Service) evaluateDeregistrationClearanceTx(ctx context.Context, tx pgx.
 	}
 	gates = append(gates, balanceGate)
 
+	return s.saveClearanceEvaluation(ctx, tx, actor, requestID, statusReq, gates, now)
+}
+
+func (s *Service) saveClearanceEvaluation(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, statusReq TaxpayerStatusRequest, gates []DeregistrationGate, now time.Time) (DeregistrationClearance, error) {
 	evaluatedAt := now.UTC()
 	blocking := deregistrationBlockingReasons(gates)
 	state := DeregistrationClearanceStateCleared
@@ -201,6 +205,19 @@ func (s *Service) evaluateDeregistrationClearanceTx(ctx context.Context, tx pgx.
 		ClearedAt:       clearedAt,
 		CreatedAt:       evaluatedAt,
 		UpdatedAt:       evaluatedAt,
+	}
+	if !previousFound {
+		previous.State, previous.CaseReference = clearancePending, statusReq.Reference
+	}
+	clearance.Revision = previous.Revision
+	if previous.State != state {
+		event, err := previous.transition(state)
+		if err != nil {
+			return DeregistrationClearance{}, err
+		}
+		if err := s.writeClearance(ctx, tx, actor, requestID, event); err != nil {
+			return DeregistrationClearance{}, err
+		}
 	}
 	saved, err := upsertDeregistrationClearance(ctx, tx, clearance)
 	if err != nil {
@@ -875,23 +892,31 @@ func (s *Service) enforceDeregistrationClearance(ctx context.Context, tx pgx.Tx,
 	}
 	if !scoped {
 		if reason := deregistrationStoredBlockReason(stored, found, today); reason != nil {
-			return "", s.blockDeregistrationClosure(ctx, tx, actor, requestID, dec, reason, now)
+			return "", s.blockDeregistrationClosure(ctx, tx, actor, requestID, dec, reason)
 		}
 	}
-	clearance, err := s.evaluateDeregistrationClearanceTx(ctx, tx, actor, requestID,
-		dec.statusReq, now)
+	// A single-type recheck must route newly discovered blockers even
+	// when finalisation is refused. For master deregistration a failed
+	// approval must leave the previous daily snapshot and tasks intact.
+	var clearance DeregistrationClearance
+	err = pgx.BeginFunc(ctx, tx, func(inner pgx.Tx) error {
+		var evalErr error
+		clearance, evalErr = s.evaluateDeregistrationClearanceTx(ctx, inner, actor, requestID, dec.statusReq, now)
+		if evalErr != nil {
+			return evalErr
+		}
+		if !scoped && clearance.ClosureBlocked {
+			return ErrDeregistrationClearanceBlocked
+		}
+		return nil
+	})
+	if errors.Is(err, ErrDeregistrationClearanceBlocked) || (err == nil && clearance.ClosureBlocked) {
+		return "", s.blockDeregistrationClosure(ctx, tx, actor, requestID, dec, clearance.BlockingReasons)
+	}
 	if err != nil {
-		var ref refusal
-		if errors.As(err, &ref) {
-			return "", err
-		}
-		return "", refuse(dec.data.partyInfo.Reference, dec.data.partyInfo.Office, err)
+		return "", err
 	}
-	if !clearance.ClosureBlocked {
-		return deregistrationClosureDate(clearance, now), nil
-	}
-	return "", s.blockDeregistrationClosure(ctx, tx, actor, requestID, dec,
-		clearance.BlockingReasons, now)
+	return deregistrationClosureDate(clearance, now), nil
 }
 
 // deregistrationStoredBlockReason returns the blocking reasons for a non-scoped

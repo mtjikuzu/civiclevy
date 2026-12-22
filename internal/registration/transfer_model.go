@@ -209,14 +209,25 @@ var ErrTransferSelfApproval = domain.NewError(domain.CodeForbidden,
 // taxpayer reservation.
 var ErrTaxpayerReserved = ErrReservationConflict
 
-func (c TransferCase) closureEvent(action string, req ReasonRequest) (historyInput, error) {
+func (c TransferCase) transition(action string) (string, error) {
 	transitions := map[string]map[string]string{
-		TransferStatePending:     {ActionTransferWithdrawn: TransferStateWithdrawn, ActionTransferRejected: TransferStateRejected},
-		TransferStateTransferred: {ActionTransferRejected: TransferStateRejected},
+		TransferStatePending:     {ActionTransferHandedOver: TransferStateTransferred, ActionTransferWithdrawn: TransferStateWithdrawn, ActionTransferRejected: TransferStateRejected},
+		TransferStateTransferred: {ActionTransferAccepted: TransferStateAccepted, ActionTransferRejected: TransferStateRejected},
 	}
 	next, ok := transitions[c.State][action]
 	if !ok {
+		return "", &TransferStateError{Reference: c.Reference, State: c.State}
+	}
+	return next, nil
+}
+
+func (c TransferCase) closureEvent(action string, req ReasonRequest) (historyInput, error) {
+	if action != ActionTransferWithdrawn && action != ActionTransferRejected {
 		return historyInput{}, &TransferStateError{Reference: c.Reference, State: c.State}
+	}
+	next, err := c.transition(action)
+	if err != nil {
+		return historyInput{}, err
 	}
 	reason, err := parseReasonAtRevision(req, c.Revision)
 	if err != nil {

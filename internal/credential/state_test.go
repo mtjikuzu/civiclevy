@@ -1,0 +1,128 @@
+package credential
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
+)
+
+func TestE14tRevokedCredentialCannotBecomeValid(t *testing.T) {
+	t.Parallel()
+	st := storetest.New(t)
+	const taxpayer = "taxpayer-revoked"
+	seedTaxpayer(t, st, taxpayer)
+	signer, _ := e9aSigner(t)
+	req := e9aSignedIssueRequest(t, signer, "issue", taxpayer)
+	if _, err := IssueSigned(t.Context(), st, req, testNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		_, err := InvalidateForTaxpayerTx(ctx, tx, taxpayer, "2026-06-18", testNow)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := func() [2]int {
+		var counts [2]int
+		if err := st.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM history_record),(SELECT count(*) FROM domain_events_outbox)`).Scan(&counts[0], &counts[1]); err != nil {
+			t.Fatal(err)
+		}
+		return counts
+	}
+	before := snapshot()
+	if _, err := IssueSigned(t.Context(), st, req, testNow); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("revoked to valid: %v", err)
+	}
+	if _, err := st.Exec(t.Context(), `UPDATE issued_credential SET status='valid', invalidated_at=NULL, invalidation_effective_date=NULL WHERE taxpayer=$1`, taxpayer); err == nil {
+		t.Fatal("database allowed revoked serial to become valid")
+	}
+	if snapshot() != before {
+		t.Fatal("invalid move changed history or outbox")
+	}
+}
+
+func TestCredentialTransitionTable(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ from, to, action string }{
+		{statusPending, StatusValid, "credential_issued"},
+		{StatusValid, statusExpired, "credential_expired"},
+		{StatusValid, StatusInvalid, "credential_revoked"},
+		{statusExpired, StatusInvalid, "credential_revoked"},
+		{StatusInvalid, StatusValid, ""},
+		{statusExpired, StatusValid, ""},
+		{StatusInvalid, statusExpired, ""},
+		{StatusValid, StatusValid, ""},
+	} {
+		action, err := (Credential{Status: tc.from}).transition(tc.to)
+		if action != tc.action || (tc.action == "") != errors.Is(err, domain.ErrConflict) {
+			t.Fatalf("%s to %s: %s %v", tc.from, tc.to, action, err)
+		}
+	}
+}
+
+func TestRefundLapseThenRevocationKeepsSeparateHistory(t *testing.T) {
+	t.Parallel()
+	st := storetest.New(t)
+	const taxpayer = "refund-lifecycle"
+	seedTaxpayer(t, st, taxpayer)
+	signer, _ := e9aSigner(t)
+	end := testNow.AddDate(0, 0, 1)
+	after := end.AddDate(0, 0, 1)
+	in := IssueInput{Kind: KindRefund, IssuanceKey: "refund-annual", Taxpayer: taxpayer, TIN: "synthetic", TaxType: "vat", RegistrationReference: "mission", EffectiveDate: testNow.Format(time.DateOnly), IssuedAt: testNow, ValidUntil: &end, Refund: &RefundTerms{Period: "annual", Signatories: []string{"A"}, Ceiling: "123.45"}}
+	signed, err := signer.Sign(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := SignedIssueRequest{Kind: in.Kind, IssuanceKey: in.IssuanceKey, Taxpayer: taxpayer, TaxType: in.TaxType, RegistrationReference: in.RegistrationReference, EffectiveDate: in.EffectiveDate, IssuedAt: testNow, KeyID: signer.KeyID(), Signed: signed}
+	if _, err := IssueSigned(t.Context(), st, req, testNow); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		err := st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+			day := after.Format(time.DateOnly)
+			if err := RecordExpiryTx(ctx, tx, day, after); err != nil {
+				return err
+			}
+			return RevokeRefundTx(ctx, tx, in.RegistrationReference, day, after)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	var states []string
+	if err := st.QueryRow(t.Context(), `SELECT array_agg(previous_state||'/'||next_state ORDER BY id) FROM history_record WHERE basis_reference=$1`, signedReference(signed.Serial)).Scan(&states); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(states, []string{"pending/valid", "valid/expired", "expired/invalid"}) {
+		t.Fatal(states)
+	}
+}
+
+func TestSignedIssueRollsBackWhenHistoryFails(t *testing.T) {
+	t.Parallel()
+	st := storetest.New(t)
+	seedTaxpayer(t, st, "issuer")
+	signer, _ := e9aSigner(t)
+	req := e9aSignedIssueRequest(t, signer, "issue", "issuer")
+	if _, err := st.Exec(t.Context(), `ALTER TABLE history_record ADD CHECK (action <> 'credential_issued')`); err != nil {
+		t.Fatal(err)
+	}
+	err := st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		_, err := IssueSigned(ctx, tx, req, testNow)
+		return err
+	})
+	if err == nil {
+		t.Fatal("history write should have failed")
+	}
+	var count int
+	if err := st.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM credential_stream)+(SELECT count(*) FROM issued_credential)+(SELECT count(*) FROM domain_events_outbox)`).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("rows after rollback: %d, %v", count, err)
+	}
+}

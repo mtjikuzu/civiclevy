@@ -101,6 +101,9 @@ func (s *Service) openOrAdvanceSuspensionCaseTx(ctx context.Context, tx pgx.Tx, 
 		return SuspensionCase{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
 	}
 	if created {
+		if err := s.recordOpenedCase(ctx, tx, actor, requestID, c); err != nil {
+			return SuspensionCase{}, err
+		}
 		if err := s.writeHistory(ctx, tx, historyInput{target: data.reg.Reference, revision: data.reg.Revision, action: ActionSuspensionCaseOpened, actor: actor.ID, office: data.partyInfo.Office, previous: data.reg.State, next: data.reg.State, changed: []string{fieldSuspensionCase}, reason: c.Reason, purpose: taxTypeRegistrationPurpose, channel: channelStaff, requestID: requestID}); err != nil {
 			return SuspensionCase{}, err
 		}
@@ -328,19 +331,6 @@ func recordGateCheckTx(ctx context.Context, tx pgx.Tx, c *SuspensionCase, kind, 
 	if err != nil {
 		return err
 	}
-	nextState := nextSuspensionCaseState(checks)
-	if nextState != c.State {
-		updated, err := transitionSuspensionCaseState(ctx, tx, c.Reference, c.Revision, c.State, nextState, now)
-		if err != nil {
-			return err
-		}
-		if !updated {
-			return &SuspensionCaseClosedError{Reference: c.Reference, State: c.State}
-		}
-		c.Revision++
-		c.State = nextState
-		c.UpdatedAt = now
-	}
 	c.Checks = checks
 	return nil
 }
@@ -348,7 +338,7 @@ func recordGateCheckTx(ctx context.Context, tx pgx.Tx, c *SuspensionCase, kind, 
 // RecordSuspensionGate records exactly one independent clearance gate outcome.
 // Repeating the same outcome for the same gate is idempotent and never records
 // or implies either of the other gates.
-func (s *Service) RecordSuspensionGate(ctx context.Context, actor auth.Principal, _, reference, kind string,
+func (s *Service) RecordSuspensionGate(ctx context.Context, actor auth.Principal, requestID, reference, kind string,
 	req SuspensionGateDecisionRequest) (SuspensionCase, error) {
 	if s.store == nil {
 		return SuspensionCase{}, errors.New("record suspension gate: store unavailable")
@@ -365,6 +355,9 @@ func (s *Service) RecordSuspensionGate(ctx context.Context, actor auth.Principal
 			return err
 		}
 		if err := recordGateCheckTx(ctx, tx, &c, kind, outcome, req.Detail, now); err != nil {
+			return err
+		}
+		if err := s.advanceChecks(ctx, tx, actor, requestID, &c, now); err != nil {
 			return err
 		}
 		out = c

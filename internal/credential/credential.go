@@ -169,33 +169,7 @@ func InvalidateForTaxpayerTx(ctx context.Context, tx pgx.Tx, taxpayer, effective
 	if _, err := time.Parse("2006-01-02", effectiveDate); err != nil {
 		return nil, fmt.Errorf("invalidate credentials: invalid effective date %q", effectiveDate)
 	}
-	rows, err := tx.Query(ctx,
-		`UPDATE issued_credential
-		 SET status = 'invalid', invalidated_at = $2,
-		     invalidation_effective_date = $3::date, updated_at = $2
-		 WHERE taxpayer = $1 AND status = 'valid' AND kind NOT IN ('deregistration_notice','deregistration_certificate')
-		 RETURNING `+`reference, taxpayer, tax_type, kind, serial, status,
-		     issued_at, invalidated_at,
-		     COALESCE(to_char(invalidation_effective_date, 'YYYY-MM-DD'), ''),
-		     created_at, updated_at`,
-		taxpayer, now.UTC(), effectiveDate,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("invalidate issued credentials: %w", err)
-	}
-	defer rows.Close()
-	updated := make([]Credential, 0)
-	for rows.Next() {
-		credential, scanErr := scanCredential(rows)
-		if scanErr != nil {
-			return nil, fmt.Errorf("scan invalidated credential: %w", scanErr)
-		}
-		updated = append(updated, credential)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate invalidated credentials: %w", err)
-	}
-	return updated, nil
+	return invalidate(ctx, tx, taxpayer, "", effectiveDate, now)
 }
 
 // InvalidateForTaxTypeTx marks every valid credential for one taxpayer tax
@@ -215,33 +189,7 @@ func InvalidateForTaxTypeTx(ctx context.Context, tx pgx.Tx, taxpayer, taxType, e
 	if _, err := time.Parse("2006-01-02", effectiveDate); err != nil {
 		return nil, fmt.Errorf("invalidate tax type credentials: invalid effective date %q", effectiveDate)
 	}
-	rows, err := tx.Query(ctx,
-		`UPDATE issued_credential
-		 SET status = 'invalid', invalidated_at = $3,
-		     invalidation_effective_date = $4::date, updated_at = $3
-		 WHERE taxpayer = $1 AND tax_type = $2 AND status = 'valid' AND kind NOT IN ('deregistration_notice','deregistration_certificate')
-		 RETURNING `+`reference, taxpayer, tax_type, kind, serial, status,
-		     issued_at, invalidated_at,
-		     COALESCE(to_char(invalidation_effective_date, 'YYYY-MM-DD'), ''),
-		     created_at, updated_at`,
-		taxpayer, taxType, now.UTC(), effectiveDate,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("invalidate tax type issued credentials: %w", err)
-	}
-	defer rows.Close()
-	updated := make([]Credential, 0)
-	for rows.Next() {
-		credential, scanErr := scanCredential(rows)
-		if scanErr != nil {
-			return nil, fmt.Errorf("scan invalidated tax type credential: %w", scanErr)
-		}
-		updated = append(updated, credential)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate invalidated tax type credentials: %w", err)
-	}
-	return updated, nil
+	return invalidate(ctx, tx, taxpayer, taxType, effectiveDate, now)
 }
 
 func isDuplicate(err error) bool {
