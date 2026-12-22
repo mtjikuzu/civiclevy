@@ -73,6 +73,33 @@ func checkFieldCapture(t *testing.T, st *store.Store, ref string, want int) {
 	}
 }
 
+func reconnectFieldKit(t *testing.T, dir string, h http.Handler, lose bool) (string, string) {
+	t.Helper()
+	var response bytes.Buffer
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		response.Write(rec.Body.Bytes())
+		if lose {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(rec.Code)
+		_, _ = w.Write(rec.Body.Bytes())
+	}))
+	var out bytes.Buffer
+	err := syncOnce(t.Context(), dir, srv.URL, fieldToken, &out)
+	srv.Close()
+	if (err != nil) != lose {
+		t.Fatal(err, response.String())
+	}
+	var receipt micro.Receipt
+	if json.Unmarshal(response.Bytes(), &receipt) != nil || receipt.Reference == "" {
+		t.Fatal(response.String())
+	}
+	return receipt.Reference, out.String()
+}
+
 func TestE14hLostReplyReconnectReturnsSameReferenceAndClearsQueue(t *testing.T) {
 	t.Parallel()
 	dir, st, h := fieldJourney(t)
@@ -81,31 +108,10 @@ func TestE14hLostReplyReconnectReturnsSameReferenceAndClearsQueue(t *testing.T) 
 		lose    bool
 		pending string
 	}{{true, "1 pending\n"}, {false, "0 pending\n"}} {
-		var response bytes.Buffer
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			rec := httptest.NewRecorder()
-			h.ServeHTTP(rec, r)
-			response.Write(rec.Body.Bytes())
-			if step.lose {
-				w.WriteHeader(http.StatusServiceUnavailable)
-				return
-			}
-			w.WriteHeader(rec.Code)
-			_, _ = w.Write(rec.Body.Bytes())
-		}))
-		var out bytes.Buffer
-		err := syncOnce(t.Context(), dir, srv.URL, fieldToken, &out)
-		srv.Close()
-		if (err != nil) != step.lose {
-			t.Fatal(err, response.String())
-		}
-		var receipt struct{ Reference string }
-		if json.Unmarshal(response.Bytes(), &receipt) != nil || receipt.Reference == "" {
-			t.Fatal(response.String())
-		}
+		received, output := reconnectFieldKit(t, dir, h, step.lose)
 		if step.lose {
-			ref = receipt.Reference
-		} else if ref != receipt.Reference || !strings.Contains(out.String(), ref) {
+			ref = received
+		} else if ref != received || !strings.Contains(output, ref) {
 			t.Fatal("reference changed or missing")
 		}
 		checkFieldCapture(t, st, ref, 1)
