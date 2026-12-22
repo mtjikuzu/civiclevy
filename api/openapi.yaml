@@ -111,6 +111,98 @@ tags:
 security:
   - SyntheticPrincipal: []
 paths:
+  /api/v1/print-queue:
+    get:
+      operationId: listPrintQueue
+      tags: [Registration]
+      summary: List letters waiting for printing
+      description: Returns pending references and notice families in queue order. Addresses and notice bodies appear only in the PDF.
+      x-access-policy:
+        roles: [maker, checker, supervisor]
+        ownership: own_office
+        office: own_office
+        separation_of_duties: false
+        requires_principal: true
+        description: Makers, checkers and supervisors may handle letters only in their assigned active office.
+      responses:
+        '200':
+          description: Pending office letters
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/PrintItem' } }
+              example: [{reference: '12', family: registration_completed}]
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/print-queue/{reference}:
+    parameters:
+      - $ref: '#/components/parameters/LetterPath'
+    get:
+      operationId: downloadLetter
+      tags: [Registration]
+      summary: Download a tagged letter PDF
+      description: Downloads the stored document without changing print status. Letters from another office return 404.
+      x-access-policy:
+        roles: [maker, checker, supervisor]
+        ownership: own_office
+        office: own_office
+        separation_of_duties: false
+        requires_principal: true
+        description: Makers, checkers and supervisors may handle letters only in their assigned active office.
+      responses:
+        '200':
+          description: Postal letter with the issuer footer
+          content:
+            application/pdf:
+              schema: {type: string, format: binary}
+              example: '%PDF-1.7'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/print-queue/{reference}/printed:
+    parameters:
+      - $ref: '#/components/parameters/LetterPath'
+    post:
+      operationId: markLetterPrinted
+      tags: [Registration]
+      summary: Record the first print batch
+      description: Removes the letter from the pending list. Subsequent marks return the original batch reference. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [maker, checker, supervisor]
+        ownership: own_office
+        office: own_office
+        separation_of_duties: false
+        requires_principal: true
+        description: Makers, checkers and supervisors may handle letters only in their assigned active office.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [batch_reference]
+              properties:
+                batch_reference: {type: string, pattern: '\S'}
+            example: {batch_reference: run-a}
+      responses:
+        '200':
+          description: Recorded print batch
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PrintItem' }
+              example: {reference: '12', family: registration_completed, batch_reference: run-a}
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/frequency-changes:
     get:
       operationId: listFrequencyChanges
@@ -5684,6 +5776,13 @@ components:
       description: "Transfer case reference returned by an earlier call (synthetic example: transfer-example1234)."
       schema: { type: string }
       example: transfer-example1234
+    LetterPath:
+      name: reference
+      in: path
+      required: true
+      description: Letter reference from the office print queue.
+      schema: { type: string, pattern: '^[1-9][0-9]*$' }
+      example: '12'
     ReferencePath:
       name: reference
       in: path
@@ -5884,6 +5983,13 @@ components:
           examples:
             example: { $ref: '#/components/examples/UnavailableProblemExample' }
   schemas:
+    PrintItem:
+      type: object
+      required: [reference, family]
+      properties:
+        reference: {type: string}
+        family: {type: string}
+        batch_reference: {type: string, description: Present after printing.}
     FrequencyProposal:
       type: object
       additionalProperties: false

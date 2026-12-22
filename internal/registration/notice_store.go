@@ -2,6 +2,9 @@ package registration
 
 import (
 	"context"
+	"errors"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
@@ -16,21 +19,21 @@ func loadNoticeOwner(ctx context.Context, db store.DBTX, d outbox.TransitionData
 	var raw []byte
 	var err error
 	if d.Action == ActionCompleted || d.Action == ActionRejected {
-		err = db.QueryRow(ctx, `SELECT a.owner, COALESCE(t.tin,''), COALESCE(pv.profile,v.profile)
+		err = db.QueryRow(ctx, `SELECT a.owner, COALESCE(p.office,a.office), COALESCE(t.tin,''), COALESCE(pv.profile,v.profile)
         FROM party_application a
         JOIN party_application_version v ON v.application=a.reference AND v.revision=$2
         LEFT JOIN taxpayer t ON t.reference=a.taxpayer_ref
         LEFT JOIN party p ON p.reference=a.party_ref
         LEFT JOIN party_profile_version pv ON pv.party=p.reference AND pv.revision=p.revision
-        WHERE a.reference=$1`, d.Target, d.Revision).Scan(&o.owner, &o.tin, &raw)
+        WHERE a.reference=$1`, d.Target, d.Revision).Scan(&o.owner, &o.office, &o.tin, &raw)
 	} else {
-		err = db.QueryRow(ctx, `SELECT p.owner,t.tin,v.profile
+		err = db.QueryRow(ctx, `SELECT p.owner,p.office,t.tin,v.profile
         FROM taxpayer t JOIN party p ON p.reference=t.party
         JOIN party_profile_version v ON v.party=p.reference AND v.revision=p.revision
         WHERE t.reference=CASE WHEN $1::text<>'' THEN
             (SELECT taxpayer FROM type_registration WHERE reference=$1)
             ELSE (SELECT taxpayer FROM taxpayer_status_request WHERE reference=$2) END`,
-			d.RegistrationReference, d.Target).Scan(&o.owner, &o.tin, &raw)
+			d.RegistrationReference, d.Target).Scan(&o.owner, &o.office, &o.tin, &raw)
 	}
 	if err == nil {
 		err = party.DecodeProfile(db, raw, &o.profile)
@@ -38,12 +41,28 @@ func loadNoticeOwner(ctx context.Context, db store.DBTX, d outbox.TransitionData
 	return o, err
 }
 
-func saveOwnerNotice(ctx context.Context, db store.DBTX, event outbox.Event, pack *countrypack.Pack, language string, n renderedNotice) error {
-	_, err := db.Exec(ctx, `INSERT INTO owner_notice
+func saveOwnerNotice(ctx context.Context, db store.DBTX, event outbox.Event, pack *countrypack.Pack, language, office string, n renderedNotice) error {
+	var id int64
+	err := db.QueryRow(ctx, `INSERT INTO owner_notice
         (event_id,family,pack_version,language,channel,recipient,template_version,body,state,reason)
         VALUES ($1,$2,$3,$4,NULLIF($5,''),NULLIF($6,''),NULLIF($7,0),NULLIF($8,''),
             CASE WHEN $9::text='' THEN 'pending' ELSE 'unsendable' END,NULLIF($9,''))
-        ON CONFLICT (event_id,family,channel) DO NOTHING`,
-		event.ID, event.Data.Action, pack.Edition, language, n.channel, n.recipient, n.version, n.body, n.reason)
+        ON CONFLICT (event_id,family,channel) DO NOTHING RETURNING id`,
+		event.ID, event.Data.Action, pack.Edition, language, n.channel, n.recipient, n.version, n.body, n.reason).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil || n.channel != letterChannel {
+		return err
+	}
+	pdf, err := letterPDF(language, n.recipient, n.body, pack.Credential.Issuer)
+	if err != nil {
+		return err
+	}
+	sealed, err := store.ProfileKey(db).Seal(pdf)
+	if err != nil {
+		return err
+	}
+	_, err = db.Exec(ctx, `INSERT INTO letter_print_queue (notice_id,office,sealed_pdf) VALUES ($1,$2,$3)`, id, office, sealed)
 	return err
 }
