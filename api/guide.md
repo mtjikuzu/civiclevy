@@ -17,6 +17,10 @@ behind one authentication middleware, one request-id middleware and one panic
 recoverer. The public `/healthz` and `/readyz` probes are operational endpoints,
 not business operations, and are deliberately excluded from the API reference.
 
+Evidence uploads require local ClamAV with `/usr/bin/clamscan` and
+current signatures. The service sends file bytes on standard input. If the
+scanner or evidence store is unavailable, the upload returns 503.
+
 Use `GET /api/v1/public/validity?number=...` without signing in. Supply one
 TIN or VAT FIN. Individual TINs return only `valid` and `status`. Business TINs
 and VAT numbers also show the registered business or trade `name` where available,
@@ -159,6 +163,15 @@ OpenAPI `x-access-policy` extension:
   **ProgressView** is the applicant-safe projection omitting actor, office and
   internal detail. Every error is the RFC 9457 problem shape above.
 
+## Application evidence
+
+After saving the profile, POST to `/api/v1/parties/drafts/{id}/evidence` with
+`revision`, an alphanumeric `reference`, `media_type` and base64 `content`.
+Include `issued_on` and `expires_on` for dated proof. The example pack accepts
+PDF, PNG and JPEG up to 5 MiB. GET the draft to see verified SHA-256 digests.
+An accepted reference is immutable within the revision. Upload proof again
+for a new revision. Replace any unverified scan before submission.
+
 ## Closure review
 
 For a taxpayer or a single tax type, pass the current `review_revision` as
@@ -212,7 +225,8 @@ In the proposal's `verification` object, `ground: duplicate_record` requires
   `pointer`, stable machine `reason` and safe `detail`. Domain codes map to
   `bad_request` 400, `unauthorized` 401, `forbidden` 403, `not_found` 404,
   `conflict` 409, `invalid` 422 and `unavailable` 503. Malformed JSON, unknown
-  fields or multiple JSON values are 400; a body over 1 MiB is 413; panics
+  fields or multiple JSON values are 400. A body over 1 MiB is 413 except for
+  evidence uploads, which allow a larger base64 envelope. Panics
   become a safe 500. Example validation problem:
 
 ```json
@@ -251,6 +265,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/parties/drafts/{id}` | `get_api_v1_parties_drafts_id` |
 | PUT | `/api/v1/parties/drafts/{id}` | `put_api_v1_parties_drafts_id` |
 | GET | `/api/v1/parties/drafts/{id}/completeness` | `get_api_v1_parties_drafts_id_completeness` |
+| POST | `/api/v1/parties/drafts/{id}/evidence` | `post_api_v1_parties_drafts_id_evidence` |
 | GET | `/api/v1/deliveries` | `get_api_v1_deliveries` |
 | POST | `/api/v1/deliveries/dead-letters/{id}/requeue` | `post_api_v1_deliveries_dead_letters_id_requeue` |
 | GET | `/api/v1/audit/timeline` | `get_api_v1_audit_timeline` |

@@ -1023,6 +1023,9 @@ func (s *Service) submitCore(ctx context.Context, tx pgx.Tx, actor auth.Principa
 	if err := s.validateSubmitRequest(app, req, now); err != nil {
 		return result{}, err
 	}
+	if err := s.checkAttachments(ctx, tx, app, nil, nil); err != nil {
+		return result{}, refuse(app.Reference, app.Office, err)
+	}
 	if err := party.CheckSpouseLink(ctx, tx, app.Profile, app.Party); err != nil {
 		return result{}, refuse(app.Reference, app.Office, err)
 	}
@@ -2140,6 +2143,9 @@ func (s *Service) prepareApproval(ctx context.Context, tx pgx.Tx, actor auth.Pri
 	}
 	if revision != app.Revision {
 		return approvalPreparation{}, refuse(app.Reference, app.Office, ErrStaleRevision)
+	}
+	if err := s.checkAttachments(ctx, tx, app, nil, nil); err != nil {
+		return approvalPreparation{}, refuse(app.Reference, app.Office, err)
 	}
 	tierTwoReview, reviewEvidence, err := s.authorizeTierTwoApproval(ctx, tx, actor, app, req)
 	if err != nil {

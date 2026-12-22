@@ -310,6 +310,7 @@ func runE2fWalkInAddressSuccess(t *testing.T) {
 	approved := approveIndividual(t, s)
 	proposed := withAddress(individualWith("000000001", "Ada", "Lovelace"), "2 Walk Address Road")
 	amendment := createAssistedAmendment(t, s, approved.Party, proposed)
+	uploadWalkProofs(t, s, amendment.Reference)
 	rec := s.request(t, tokenMakerA, http.MethodPost, submitPath(amendment.Reference),
 		walkInSubmitBody(t, walkInPayload([]string{"REPIDENT001", "REPIDENT002"},
 			[]string{"POA12345678"}, false, ""), nil), "")
@@ -365,6 +366,7 @@ func e2fSubmitSharedBankProposal(t *testing.T, s *testServer, partyRef string) e
 	proposed := withAddress(individualWith("000000001", "Ada", "Lovelace"), "1 Main St")
 	proposed["bank_reference"] = e2fSharedBankToken
 	amendment := createAmendment(t, s, proposed)
+	uploadProof(t, s, tokenOwner, amendment.Reference, 1, e2fBankConfirmToken, samplePDF)
 	rec := s.request(t, tokenOwner, http.MethodPost, submitPath(amendment.Reference), mustJSON(t, map[string]any{
 		"revision": 1, "step_up_proof": "step-up-proof-123",
 		"evidence_references": []string{"BANKPROOF12345"},
@@ -449,6 +451,8 @@ func e2fAssertSharedClearanceRequiresConfirmation(t *testing.T, s *testServer, p
 		bankConfirmationPtr, reasonBankConfirmationRequired)
 	e2fAssertSharedStillUncleared(t, s, partyRef, reference)
 
+	absent := mustJSON(t, map[string]any{"revision": 1, "bank_confirmation_reference": "MISSING12345"})
+	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(reference), absent, ""), 422)
 	bad := mustJSON(t, map[string]any{"revision": 1, "bank_confirmation_reference": "BAD"})
 	badRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(reference), bad, "")
 	assertStatus(t, badRec, http.StatusUnprocessableEntity)

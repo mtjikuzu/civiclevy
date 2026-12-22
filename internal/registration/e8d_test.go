@@ -53,6 +53,7 @@ func (f delegationFixture) captureBank(t *testing.T, change bool, status int) st
 	if err := json.Unmarshal(rec.Body.Bytes(), &d); err != nil {
 		t.Fatal(err)
 	}
+	uploadWalkProofs(t, f.testServer, d.Reference)
 	return d.Reference
 }
 

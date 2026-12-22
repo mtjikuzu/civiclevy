@@ -274,6 +274,7 @@ func e12dCreateDuplicateHoldCandidates(t *testing.T, s *testServer) string {
 	second := createDraft(t, s, tokenThird, "individual", "full", individualWith("000000012", "Katharine", "Johnson"))
 	assertStatus(t, submitDraft(t, s, tokenThird, second.Reference, 1, ""), http.StatusOK)
 	draft := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000013", "Katherine", "Johnson"))
+	uploadProof(t, s, tokenOwner, draft.Reference, 1, "PROOF12345", samplePDF)
 	assertStatus(t, submitDraft(t, s, tokenOwner, draft.Reference, 1, ""), http.StatusOK)
 	return draft.Reference
 }

@@ -115,7 +115,7 @@ func DecodeJSON(r *http.Request, dst any) error {
 	if r == nil || r.Body == nil {
 		return ErrBadJSON
 	}
-	r.Body = http.MaxBytesReader(nil, r.Body, MaxRequestBytes)
+	r.Body = http.MaxBytesReader(nil, r.Body, RequestLimit(r))
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 
@@ -160,4 +160,19 @@ func LoggerFrom(ctx context.Context) *slog.Logger {
 		return l
 	}
 	return slog.Default()
+}
+
+type limitKey struct{}
+
+// WithRequestLimit gives the idempotency reader and JSON decoder the same bound.
+func WithRequestLimit(r *http.Request, n int64) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), limitKey{}, n))
+}
+
+// RequestLimit defaults to the ordinary JSON limit.
+func RequestLimit(r *http.Request) int64 {
+	if n, ok := r.Context().Value(limitKey{}).(int64); ok {
+		return n
+	}
+	return MaxRequestBytes
 }

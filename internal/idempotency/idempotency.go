@@ -257,7 +257,7 @@ func isMutating(method string) bool {
 }
 
 func readBody(r *http.Request) ([]byte, error) {
-	r.Body = http.MaxBytesReader(nil, r.Body, api.MaxRequestBytes)
+	r.Body = http.MaxBytesReader(nil, r.Body, api.RequestLimit(r))
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		var maxErr *http.MaxBytesError

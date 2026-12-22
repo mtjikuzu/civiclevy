@@ -11,6 +11,7 @@ import (
 func submitDigital(t *testing.T, s *testServer, role string) string {
 	t.Helper()
 	draft := createDraft(t, s, tokenOwner, "organisation", digitalPurpose, digitalProfile(role))
+	uploadProof(t, s, tokenOwner, draft.Reference, 1, "PROOF12345", samplePDF)
 	assertStatus(t, submitDraft(t, s, tokenOwner, draft.Reference, 1, ""), http.StatusOK)
 	return draft.Reference
 }
@@ -100,6 +101,7 @@ func TestE13kEvidenceThenAdvicePreserve46HoursAndEscalateOnce(t *testing.T) {
 	mc.Set(fixedInstant.Add(50 * time.Hour))
 	body := mustJSON(t, map[string]any{"revision": 1, "profile": digitalProfile("supplier")})
 	assertStatus(t, s.request(t, tokenOwner, http.MethodPost, revisePath(ref), body, ""), http.StatusOK)
+	uploadProof(t, s, tokenOwner, ref, 2, "PROOF12345", samplePDF)
 	assertStatus(t, submitDraft(t, s, tokenOwner, ref, 2, ""), http.StatusOK)
 	referral := openReferralFor(t, s, ref, "Which jurisdiction?")
 	mc.Set(fixedInstant.Add(53 * time.Hour))
@@ -154,6 +156,7 @@ func TestE13kOverlappingHoldsResumeOnlyAfterLastResponse(t *testing.T) {
 	checkEscalations(t, s, ref, "digital_vat_review", 0)
 	body := mustJSON(t, map[string]any{"revision": 1, "profile": digitalProfile("supplier")})
 	assertStatus(t, s.request(t, tokenOwner, http.MethodPost, revisePath(ref), body, ""), http.StatusOK)
+	uploadProof(t, s, tokenOwner, ref, 2, "PROOF12345", samplePDF)
 	assertStatus(t, submitDraft(t, s, tokenOwner, ref, 2, ""), http.StatusOK)
 	mc.Set(fixedInstant.Add(51 * time.Hour))
 	if c := digitalClock(t, s, ref); c.State != ProcessingStateActive || c.ActiveHours != 47 || c.OnHoldHours != 4 {
