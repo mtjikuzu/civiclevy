@@ -154,14 +154,18 @@ func updateTransferCaseAccepted(ctx context.Context, db store.DBTX, reference, a
 }
 
 func acceptTransferTask(ctx context.Context, db store.DBTX, transfer string, now time.Time) error {
+	return finishTransferTask(ctx, db, transfer, TransferAcceptanceStateAccepted, now)
+}
+
+func finishTransferTask(ctx context.Context, db store.DBTX, transfer, state string, now time.Time) error {
 	tag, err := db.Exec(ctx,
-		`UPDATE transfer_acceptance_task SET state = 'accepted', updated_at = $2
-		 WHERE transfer = $1 AND state = 'pending'`, transfer, now.UTC())
+		`UPDATE transfer_acceptance_task SET state = $3, updated_at = $2
+		 WHERE transfer = $1 AND state = 'pending'`, transfer, now.UTC(), state)
 	if err != nil {
-		return fmt.Errorf("accept transfer task: %w", err)
+		return fmt.Errorf("finish transfer task: %w", err)
 	}
 	if tag.RowsAffected() != 1 {
-		return fmt.Errorf("accept transfer task: acceptance task missing for %s", transfer)
+		return fmt.Errorf("finish transfer task: acceptance task missing for %s", transfer)
 	}
 	return nil
 }

@@ -5962,6 +5962,86 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/transfers/{reference}/withdraw:
+    parameters:
+      - $ref: '#/components/parameters/TransferReferencePath'
+    post:
+      operationId: post_api_v1_transfers_reference_withdraw
+      tags: [Transfer]
+      summary: Withdraw a pending transfer
+      description: Closes the case with a reason, releases the reservation and revokes dossier access without changing the home office.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant, maker, checker]
+        ownership: owner_or_maker_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: The requester or a maker in the sending office may withdraw a pending transfer.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReasonRequest' }
+            examples:
+              example: { $ref: '#/components/examples/ReasonRequestExample' }
+      responses:
+        '200':
+          description: Closed transfer case
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TransferCase' }
+              examples:
+                example: { $ref: '#/components/examples/TransferWithdrawnExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/transfers/{reference}/reject:
+    parameters:
+      - $ref: '#/components/parameters/TransferReferencePath'
+    post:
+      operationId: post_api_v1_transfers_reference_reject
+      tags: [Transfer]
+      summary: Reject a transfer
+      description: Closes the case with a reason, releases the reservation and revokes dossier access without changing the home office.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [supervisor]
+        ownership: staff_same_office_scoped
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A sending office supervisor may reject a pending transfer. After handover only a receiving office supervisor may reject it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReasonRequest' }
+            examples:
+              example: { $ref: '#/components/examples/ReasonRequestExample' }
+      responses:
+        '200':
+          description: Closed transfer case
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TransferCase' }
+              examples:
+                example: { $ref: '#/components/examples/TransferRejectedExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/transfers/{reference}/archive-receipt:
     parameters:
       - $ref: '#/components/parameters/TransferReferencePath'
@@ -8718,6 +8798,20 @@ components:
         trigger_source: { type: string }
         state: { type: string }
         revision: { type: integer }
+        from_segment: { type: string }
+        to_segment: { type: string }
+        district_verified: { type: boolean }
+        company_verified: { type: boolean }
+        source_key: { type: string }
+        destination_country: { type: string }
+        destination_region: { type: string }
+        reason: { type: string, description: Original request reason. Closure reasons are recorded in history. }
+        requested_by: { type: string }
+        approved_by: { type: string }
+        approved_at: { type: string, format: date-time }
+        evidence_references: { type: array, items: { type: string } }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
     PhysicalArchiveReceiptRequest:
       type: object
       required: [barcode]
@@ -8776,6 +8870,26 @@ components:
         trigger_source: relocation
         state: accepted
         revision: 3
+    TransferWithdrawnExample:
+      value:
+        reference: transfer-example1234
+        taxpayer: taxpayer-example1234
+        party: party-example1234
+        from_office: A
+        to_office: B
+        trigger_source: relocation
+        state: withdrawn
+        revision: 2
+    TransferRejectedExample:
+      value:
+        reference: transfer-example1234
+        taxpayer: taxpayer-example1234
+        party: party-example1234
+        from_office: A
+        to_office: B
+        trigger_source: relocation
+        state: rejected
+        revision: 2
     PhysicalArchiveReceiptRequestExample:
       value:
         barcode: AR12345678

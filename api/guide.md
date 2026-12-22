@@ -369,6 +369,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/frequency-changes` | `proposeFrequencyChange` |
 | GET | `/api/v1/frequency-changes/{reference}` | `getFrequencyChange` |
 | POST | `/api/v1/frequency-changes/{reference}/actions` | `actOnFrequencyChange` |
+| POST | `/api/v1/transfers/{reference}/withdraw` | `post_api_v1_transfers_reference_withdraw` |
+| POST | `/api/v1/transfers/{reference}/reject` | `post_api_v1_transfers_reference_reject` |
 | POST | `/api/v1/transfers/{reference}/archive-receipt` | `post_api_v1_transfers_reference_archive_receipt` |
 | POST | `/api/v1/migrations/import` | `post_api_v1_migrations_import` |
 | POST | `/api/v1/migrations/resolve` | `post_api_v1_migrations_resolve` |
