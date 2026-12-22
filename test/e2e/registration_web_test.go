@@ -3,10 +3,10 @@ package e2e
 import (
 	"fmt"
 	"net/http"
-	"os"
-	"os/exec"
 	"strings"
 	"testing"
+
+	"github.com/mtjikuzu/civiclevy/internal/browsertest"
 )
 
 func TestRegistrationKeyboardResumeIncompleteBusinessInErrorOrder(t *testing.T) {
@@ -27,29 +27,6 @@ func registrationJourney(t *testing.T, kind, token string, profile map[string]an
 	if err != nil || page.Status != http.StatusOK || !strings.Contains(string(page.Body), "Taxpayer registration") {
 		t.Fatalf("registration page: %d %v", page.Status, err)
 	}
-	if _, err := exec.LookPath("chrome-devtools-axi"); err != nil {
-		if os.Getenv("CI") == "true" {
-			t.Fatal(err)
-		}
-		t.Log("Install chrome-devtools-axi to run the browser journeys locally")
-		return
-	}
-	session := "CHROME_DEVTOOLS_AXI_SESSION=" + db.name
-	browser := func(t *testing.T, script string, args ...string) string {
-		t.Helper()
-		cmd := exec.CommandContext(t.Context(), "chrome-devtools-axi", args...)
-		cmd.Env = append(os.Environ(), session, "CHROME_DEVTOOLS_AXI_IDLE_TIMEOUT_MS=60000")
-		cmd.Stdin = strings.NewReader(script)
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("browser %v: %v %s", args, err, out)
-		}
-		return string(out)
-	}
-	browser(t, "", "pages")
-	defer browser(t, "", "stop")
-	browser(t, "", "selectpage", "1")
-	browser(t, "", "resize", "320", "720")
 	body, err := draftBody(kind, "full", profile)
 	if err != nil {
 		t.Fatal(err)
@@ -63,9 +40,7 @@ func registrationJourney(t *testing.T, kind, token string, profile map[string]an
 		t.Fatal(err)
 	}
 	script := fmt.Sprintf("const url=%q, token=%q, reference=%q;\n", a.baseURL+"/register", token, draft.Reference) + resumeDraft + checks
-	if out := browser(t, script, "run"); !strings.Contains(out, "journey passed") {
-		t.Fatal(out)
-	}
+	browsertest.Run(t, script)
 }
 
 const resumeDraft = `
