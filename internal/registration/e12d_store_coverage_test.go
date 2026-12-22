@@ -283,6 +283,7 @@ func TestE12dSubmissionAndApprovalClockErrors(t *testing.T) {
 	// Fail return clock update in reviewCore.
 	s.addCivilRecord("000000094", "Marie Curie")
 	draft3 := createDraft(t, s, tokenThird, "individual", "full", individualWith("000000094", "Marie", "Curie"))
+	uploadProof(t, s, tokenThird, draft3.Reference, 1, "PROOF12345", samplePDF)
 	assertStatus(t, submitDraft(t, s, tokenThird, draft3.Reference, 1, ""), http.StatusOK)
 	cleanup3 := failRelation(t, s, "e12d_fail_clock_return", "application_processing_clock", "UPDATE")
 	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, returnPath(draft3.Reference),

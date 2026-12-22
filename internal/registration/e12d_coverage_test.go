@@ -127,7 +127,7 @@ func ptrInt(value int) *int          { return &value }
 func TestE12dLegalQueueAndOpinionValidationAndRefusals(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
-	reference := completeSubmittedIndividual(t, s)
+	reference := submitForDeadline(t, s)
 
 	assertStatus(t, s.request(t, tokenSupervisor, http.MethodPost, "/api/v1/legal-referrals/review-queue", "", ""), http.StatusMethodNotAllowed)
 	assertStatus(t, s.request(t, "", http.MethodGet, "/api/v1/legal-referrals/review-queue", "", ""), http.StatusUnauthorized)
@@ -207,6 +207,7 @@ func TestE12dCase4DigitalVatBothRequestsPauseUntilAllArrive(t *testing.T) {
 	revise := s.request(t, tokenOwner, http.MethodPost, revisePath(draft.Reference),
 		mustJSON(t, map[string]any{"revision": 1, "profile": individualWith("000000001", "Ada", "Lovelace")}), "")
 	assertStatus(t, revise, http.StatusOK)
+	uploadProof(t, s, tokenOwner, draft.Reference, 2, "PROOF12345", samplePDF)
 	assertStatus(t, submitDraft(t, s, tokenOwner, draft.Reference, 2, ""), http.StatusOK)
 	if got := scalarString(t, s.store,
 		`SELECT state FROM party_application WHERE reference = $1`, draft.Reference); got != StateHeld {

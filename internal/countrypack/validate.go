@@ -53,6 +53,7 @@ func (p *Pack) validate(now time.Time) error {
 		p.checkNotices,
 		p.checkCatalogues,
 		p.checkRegistryAccess,
+		p.checkEvidence,
 		p.checkCrossReferences,
 		p.checkLegalFormRules,
 		p.checkOwnershipRules,

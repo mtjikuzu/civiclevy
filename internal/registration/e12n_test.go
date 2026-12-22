@@ -11,6 +11,7 @@ const overduePath = "/api/v1/registrations/overdue-reviews"
 func submitForDeadline(t *testing.T, s *testServer) string {
 	t.Helper()
 	draft := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000001", "Ada", "Lovelace"))
+	uploadProof(t, s, tokenOwner, draft.Reference, 1, "PROOF12345", samplePDF)
 	assertStatus(t, submitDraft(t, s, tokenOwner, draft.Reference, 1, ""), http.StatusOK)
 	return draft.Reference
 }

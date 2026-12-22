@@ -59,7 +59,7 @@ info:
     `bad_request` (400), `unauthorized` (401), `forbidden` (403), `not_found`
     (404), `conflict` (409), `invalid` (422) and `unavailable` (503). Request
     decoding adds 400 for malformed/unknown JSON fields and 413 for bodies over
-    1 MiB. Panics become a safe 500 problem.
+    1 MiB except for the larger evidence upload envelope. Panics become a safe 500 problem.
 
     ## Public issuer resource
     Outside the authenticated business API, GET `/credentials/status` returns
@@ -746,6 +746,55 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/parties/drafts/{id}/evidence:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    post:
+      operationId: post_api_v1_parties_drafts_id_evidence
+      tags: [Party drafts]
+      summary: Attach a scanned or digital file to a draft revision
+      description: Upload after saving the profile. Each revision requires its own attachments. Only clean files return a SHA-256 digest. Retry a missing slot with a clean file and a new idempotency key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant, maker]
+        ownership: owner_or_maker_same_office
+        office: draft_serving_office
+        separation_of_duties: false
+        requires_principal: true
+        description: The draft owner, or a maker whose active office is in scope and matches the draft's serving office. A conversion draft is owner-only. Another applicant receives 404; other roles receive 403.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision, reference, media_type, content]
+              properties:
+                revision: { type: integer, minimum: 1 }
+                reference: { type: string }
+                media_type: { type: string }
+                content: { type: string, description: Base64 encoded file bytes }
+                issued_on: { type: string, format: date }
+                expires_on: { type: string, format: date }
+            examples:
+              example:
+                value: { revision: 1, reference: PROOF12345, media_type: application/pdf, content: JVBERi0xLjcKc2NhbgolJUVPRg== }
+      responses:
+        '201':
+          description: Verified attachment
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Attachment' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/parties/drafts/{id}/completeness:
     parameters:
       - $ref: '#/components/parameters/IdPath'
@@ -7460,7 +7509,7 @@ components:
           examples:
             example: { $ref: '#/components/examples/ValidationProblemExample' }
     TooLarge:
-      description: Request body exceeds 1 MiB (application/problem+json)
+      description: Request body exceeds the endpoint limit (application/problem+json)
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
@@ -10107,10 +10156,24 @@ components:
               type: array
               minItems: 1
               items: { type: string }
+    Attachment:
+      type: object
+      required: [revision, reference, media_type, verified]
+      properties:
+        revision: { type: integer }
+        reference: { type: string }
+        media_type: { type: string }
+        verified: { type: boolean }
+        sha256: { type: string }
+        issued_on: { type: string, format: date }
+        expires_on: { type: string, format: date }
     Draft:
       type: object
       required: [reference, kind, purpose, state, revision, source, maker, office, pack_version, profile, schema, selections, capture_due_date, created_at, updated_at]
       properties:
+        evidence:
+          type: array
+          items: { $ref: '#/components/schemas/Attachment' }
         field_permissions:
           type: object
           readOnly: true

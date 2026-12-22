@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/api"
@@ -64,9 +65,16 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/parties/drafts/{id}", h.handleDraft,
 		httproute.GET(readDraftAccess), httproute.PUT(writeDraftAccess))
 	mux.Handle("/api/v1/parties/drafts/{id}/completeness", h.handleCompleteness, httproute.GET(readDraftAccess))
+	mux.Handle("/api/v1/parties/drafts/{id}/evidence", h.handleEvidence, httproute.POST(writeDraftAccess))
 	mux.HandleUnattended("/", h.handleNotFound)
 	wrapped := idempotency.New(svc.store).Handler(mux)
-	return httproute.Wrap(wrapped, mux.Routes())
+	return httproute.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/evidence") {
+			// Bound the base64 envelope separately from the decoded pack limit.
+			r = api.WithRequestLimit(r, int64(svc.pack.Evidence.MaxMB)<<21+api.MaxRequestBytes)
+		}
+		wrapped.ServeHTTP(w, r)
+	}), mux.Routes())
 }
 
 func (h handler) handleCollection(w http.ResponseWriter, r *http.Request) {
@@ -252,6 +260,8 @@ func safeDetail(status int) string {
 		return "not found"
 	case http.StatusConflict:
 		return "conflict"
+	case http.StatusServiceUnavailable:
+		return "service unavailable"
 	case http.StatusRequestEntityTooLarge:
 		return "request body too large"
 	case http.StatusUnprocessableEntity:
@@ -282,4 +292,27 @@ func (h handler) handleBinding(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
+}
+
+func (h handler) handleEvidence(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeMethodNotAllowed(w, r, http.MethodPost)
+		return
+	}
+	actor, ok := auth.PrincipalFrom(r.Context())
+	if !ok {
+		writeUnauthorized(w, r)
+		return
+	}
+	var u uploadRequest
+	if err := api.DecodeJSON(r, &u); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	item, err := h.svc.upload(r.Context(), actor, api.RequestID(r.Context()), r.PathValue("id"), u)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, item)
 }
