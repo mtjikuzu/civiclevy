@@ -34,7 +34,7 @@ type FilingPeriodTarget struct {
 	Obligation        string         `json:"obligation"`
 	FinalPeriodEnd    string         `json:"final_period_end"`
 	DueDate           string         `json:"due_date"`
-	CancelledFrom     string         `json:"cancelled_from"`
+	CancelledFrom     string         `json:"cancelled_from,omitempty"`
 	MissingReturns    []FilingReturn `json:"missing_returns"`
 }
 
