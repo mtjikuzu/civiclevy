@@ -24,6 +24,18 @@ certificate's signed `credentialStatus.statusListIndex`. A set bit means revoked
 An unavailable list leaves current status unknown. The endpoint exposes no
 taxpayer records.
 
+A certificate carries a public HTTPS link such as
+`https://registry.example/v/CLREG-0123456789ABCDEF`. The QR uses version 4,
+error correction M, mask 4 and a four-module quiet zone. The registry uses the
+status list origin and rejects packs whose links exceed 62 bytes.
+
+GET the link without a principal. The response contains only
+`{"signature_valid":true,"current":false}` for an authentic revoked certificate.
+Require both flags to be true to accept a certificate. The signature check binds
+the issuer and serial to the signed payload. Current status comes directly from
+the registry. An unknown or unsigned serial returns 404. A 503 means the check
+is unavailable. Responses use `Cache-Control: no-store`.
+
 For local evaluation, synthetic authentication can be enabled:
 
 ```sh
@@ -342,6 +354,9 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/profile` | `get_api_v1_profile` |
 | GET | `/api/v1/transfers/acceptance-tasks` | `get_api_v1_transfers_acceptance_tasks` |
 | POST | `/api/v1/transfers/{reference}/accept` | `post_api_v1_transfers_reference_accept` |
+| GET | `/api/v1/print-queue` | `listPrintQueue` |
+| GET | `/api/v1/print-queue/{reference}` | `downloadLetter` |
+| POST | `/api/v1/print-queue/{reference}/printed` | `markLetterPrinted` |
 | GET | `/api/v1/owner-notices` | `listOwnerNotices` |
 | POST | `/api/v1/owner-notices/{id}/retry` | `retryOwnerNotice` |
 | POST | `/api/v1/owner-notices/{id}/callback` | `reportOwnerNotice` |
@@ -727,3 +742,12 @@ resolved as distinct over all distinct and confirmed decisions. Open candidates
 are separate. Third-party matches count passed checks over passed and failed
 checks. Each rate includes the numerator, denominator and percentage. A zero
 denominator gives a null percentage.
+
+## Office printing
+
+Makers, checkers and supervisors list pending letters in their active office with
+`GET /api/v1/print-queue`. Download each tagged PDF by appending its `reference`
+to that path. Downloads leave the queue unchanged. After printing, POST
+`{"batch_reference":"run-a"}` to `/api/v1/print-queue/{reference}/printed`.
+The letter leaves the pending list and the first batch stays on record even
+if another officer repeats the command. An out-of-office reference returns 404.

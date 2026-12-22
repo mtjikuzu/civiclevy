@@ -20,6 +20,8 @@ import (
 // NoticeDestination identifies the durable owner notice receiver.
 const NoticeDestination = "owner_notices"
 
+const letterChannel = "letter"
+
 const addressPostalUse = "postal"
 
 type noticeOwner struct {
@@ -75,7 +77,7 @@ func (o noticeOwner) render(event outbox.Event, family countrypack.NoticeFamily,
 	}
 	recipients := map[string]string{
 		channelEmail: email, channelSMS: phone, "portal": o.owner,
-		"letter": noticeAddress(o.profile.Addresses),
+		letterChannel: noticeAddress(o.profile.Addresses),
 	}
 	var notices []renderedNotice
 	for channel, t := range templates {
@@ -96,7 +98,7 @@ func prefersChannel(preference, channel string) bool {
 	case "", "both", "all":
 		return true
 	case addressPostalUse, "post":
-		return channel == "letter"
+		return channel == letterChannel
 	default:
 		return strings.EqualFold(strings.TrimSpace(preference), channel)
 	}
