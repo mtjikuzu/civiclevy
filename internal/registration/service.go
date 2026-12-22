@@ -640,7 +640,7 @@ type decisionInput struct {
 }
 
 func (s *Service) recordDecision(ctx context.Context, tx pgx.Tx, in decisionInput) error {
-	return insertDecision(ctx, tx, Decision{
+	if err := insertDecision(ctx, tx, Decision{
 		Target:      in.app.Reference,
 		Revision:    in.app.Revision,
 		Action:      in.action,
@@ -649,7 +649,10 @@ func (s *Service) recordDecision(ctx context.Context, tx pgx.Tx, in decisionInpu
 		Reason:      in.reason,
 		RecordedAt:  in.now,
 		PackVersion: officeOr(in.packVersion, s.pack.Edition),
-	})
+	}); err != nil {
+		return err
+	}
+	return queueAmendmentDecision(ctx, tx, in)
 }
 
 func (s *Service) evaluateChecks(ctx context.Context, tx pgx.Tx, app Application, actor domain.PrincipalID, requestID string) (CheckResult, error) {
@@ -1149,7 +1152,7 @@ func rollbackMaintenanceRequestSavepoint(ctx context.Context, tx pgx.Tx) error {
 // translates the database reservation guard into a conflict identifying the
 // open request already holding the taxpayer reservation.
 func (s *Service) submitWithReservation(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, app Application, req SubmitRequest, now time.Time) (result, error) {
-	contactChange, err := s.isEmergencyContactChange(ctx, tx, app)
+	contactChange, err := s.checkAmendmentChanges(ctx, tx, app)
 	if err != nil {
 		return result{}, err
 	}
