@@ -43,7 +43,7 @@ func TestE5dGwtCase1HeadquartersMoveInsideDistrictBShowsOneVerifiedRequestToLosi
 	s := newTestServer(t)
 	app := approveIndividual(t, s)
 	c, err := s.svc.RequestRelocation(t.Context(), testPrincipal(t, tokenOwner), "req-e5d-inside",
-		app.Taxpayer.TIN, RelocationRequest{Address: districtAddress(s, 5)})
+		app.Taxpayer.TIN, RelocationRequest{Address: districtAddress(s, 5), Reason: "move"})
 	if err != nil {
 		t.Fatalf("RequestRelocation inside district B: %v", err)
 	}
@@ -81,7 +81,7 @@ func TestE5dGwtCase2PointOutsideBWithoutRegisterConfirmationRejectsSubmission(t 
 	outside.GeoPoint = districtPoint(50, 50)
 
 	_, err := s.svc.RequestRelocation(t.Context(), testPrincipal(t, tokenOwner), "req-e5d-outside",
-		app.Taxpayer.TIN, RelocationRequest{Address: outside})
+		app.Taxpayer.TIN, RelocationRequest{Address: outside, Reason: "move"})
 	if err == nil {
 		t.Fatal("relocation outside district polygon without register confirmation = nil, want validation error")
 	}
@@ -104,7 +104,7 @@ func TestE5dGwtCase2PointOutsideBWithoutRegisterConfirmationRejectsSubmission(t 
 	org := e2gApproveCompany(t, s, e2gCompanyProfile("6201", "02-28", "1 Main St"))
 	s.svc.simulations[company] = simulation{match: func(map[string]string) bool { return false }}
 	_, err = s.svc.RequestRelocation(t.Context(), testPrincipal(t, tokenOwner), "req-e5d-org-outside",
-		org.Taxpayer.TIN, RelocationRequest{Address: outside})
+		org.Taxpayer.TIN, RelocationRequest{Address: outside, Reason: "move"})
 	if err == nil || !errors.As(err, &validation) {
 		t.Fatalf("organisation outside polygon without register = %v, want validation error", err)
 	}
@@ -123,7 +123,7 @@ func TestE5dCase3PointOutsidePolygonWithRegisterEntryMatchesPolygonVerifiedState
 	outside := relocationAddress("HOME")
 	outside.GeoPoint = districtPoint(50, 50)
 	registerConfirmed, err := s.svc.RequestRelocation(t.Context(), testPrincipal(t, tokenOwner),
-		"req-e5d-register", org.Taxpayer.TIN, RelocationRequest{Address: outside})
+		"req-e5d-register", org.Taxpayer.TIN, RelocationRequest{Address: outside, Reason: "move"})
 	if err != nil {
 		t.Fatalf("register-confirmed relocation outside polygon: %v", err)
 	}
@@ -134,7 +134,7 @@ func TestE5dCase3PointOutsidePolygonWithRegisterEntryMatchesPolygonVerifiedState
 	s2 := newTestServer(t)
 	org2 := e2gApproveCompany(t, s2, e2gCompanyProfile("6201", "02-28", "1 Main St"))
 	polygonConfirmed, err := s2.svc.RequestRelocation(t.Context(), testPrincipal(t, tokenOwner),
-		"req-e5d-polygon", org2.Taxpayer.TIN, RelocationRequest{Address: districtAddress(s2, 5)})
+		"req-e5d-polygon", org2.Taxpayer.TIN, RelocationRequest{Address: districtAddress(s2, 5), Reason: "move"})
 	if err != nil {
 		t.Fatalf("polygon-confirmed relocation: %v", err)
 	}
@@ -203,7 +203,7 @@ func TestE5dAuthorityTransferToUnverifiedDestinationRejected(t *testing.T) {
 			_, err := s.svc.RequestAuthorityTransfer(t.Context(), testPrincipal(t, tokenMakerA),
 				"req-e5d-authority-bad-"+tc.name, AuthorityTransferRequest{
 					Tin: app.Taxpayer.TIN, ToOffice: "B", ToSegment: "large",
-					Promote: tc.promote, Address: outside,
+					Promote: tc.promote, Address: outside, Reason: "review",
 				})
 			var validation *party.ValidationError
 			if err == nil || !errors.As(err, &validation) {
@@ -228,7 +228,7 @@ func TestE5dBoundaryEdgeAndUnknownDistrictValidation(t *testing.T) {
 	// A point on the polygon edge belongs to district B per the E5a API.
 	edge := districtAddress(s, 0)
 	c, err := s.svc.RequestRelocation(t.Context(), testPrincipal(t, tokenOwner), "req-e5d-edge",
-		app.Taxpayer.TIN, RelocationRequest{Address: edge})
+		app.Taxpayer.TIN, RelocationRequest{Address: edge, Reason: "move"})
 	if err != nil {
 		t.Fatalf("edge relocation error = %v", err)
 	}
@@ -244,7 +244,7 @@ func TestE5dBoundaryEdgeAndUnknownDistrictValidation(t *testing.T) {
 	sBad := newTestServerWithPack(t, &badPack)
 	appBad := approveIndividual(t, sBad)
 	_, err = sBad.svc.RequestRelocation(t.Context(), testPrincipal(t, tokenOwner), "req-e5d-unknown-district",
-		appBad.Taxpayer.TIN, RelocationRequest{Address: relocationAddress("HOME")})
+		appBad.Taxpayer.TIN, RelocationRequest{Address: relocationAddress("HOME"), Reason: "move"})
 	var validation *party.ValidationError
 	if err == nil || !errors.As(err, &validation) {
 		t.Fatalf("unknown district relocation = %v, want validation error", err)
@@ -266,7 +266,7 @@ func TestE5dBoundaryEdgeAndUnknownDistrictValidation(t *testing.T) {
 	if _, err := s.svc.RequestAuthorityTransfer(t.Context(), testPrincipal(t, tokenMakerA),
 		"req-e5d-authority-postal", AuthorityTransferRequest{
 			Tin: app.Taxpayer.TIN, ToOffice: "B", ToSegment: "large",
-			Address: postAddress(),
+			Address: postAddress(), Reason: "review",
 		}); !errors.As(err, &authority) {
 		t.Fatalf("postal authority address = %v, want validation error", err)
 	}

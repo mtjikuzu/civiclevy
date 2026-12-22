@@ -156,8 +156,8 @@ func (s *Service) validateAuthorityTransfer(req AuthorityTransferRequest) error 
 			Pointer: "/office", Reason: reasonUnknownCode, Detail: "office is not configured in the pack",
 		}})
 	}
-	if len(req.Reason) > transferReasonMaxLength {
-		return validationError(issueList{{Pointer: reasonPointer, Reason: reasonTooLong, Detail: reasonTooLongDetail}})
+	if err := validateTransferReason(req.Reason); err != nil {
+		return err
 	}
 	if req.Address.Use == nil || strings.TrimSpace(*req.Address.Use) != addressPhysicalUse {
 		return validationError(issueList{{

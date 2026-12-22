@@ -53,6 +53,7 @@ type transferOpen struct {
 	sourceKey       string
 	country         string
 	region          string
+	address         *party.Address
 	reason          string
 }
 
@@ -184,8 +185,8 @@ func (s *Service) RequestRelocation(ctx context.Context, actor auth.Principal, r
 			taxpayer: taxpayer, party: info, fromOffice: info.Office, toOffice: toOffice,
 			fromSegment: currentSegment(ctx, tx, info.Reference), trigger: TransferTriggerRelocation,
 			state: TransferStatePending, districtChecked: true,
-			companyChecked: companyChecked,
-			country:        stringValue(req.Address.Country), region: stringValue(req.Address.Region),
+			companyChecked: companyChecked, address: &req.Address,
+			country: stringValue(req.Address.Country), region: stringValue(req.Address.Region),
 			reason: req.Reason,
 		}, now)
 	})
@@ -208,6 +209,11 @@ func (s *Service) verifyRelocation(ctx context.Context, actor auth.Principal, re
 	if err != nil {
 		return "", false, refuse(refusalTargetLookup, info.Office, err)
 	}
+	if toOffice == info.Office {
+		return "", false, refuse(refusalTargetLookup, info.Office, validationError(issueList{{
+			Pointer: addressPointer, Reason: reasonNotAllowed, Detail: "The destination is in the current office. Submit an ordinary address amendment.",
+		}}))
+	}
 	return toOffice, companyChecked, nil
 }
 
@@ -220,7 +226,14 @@ func validateRelocationRequest(req RelocationRequest) error {
 		issues := issueList{{Pointer: addressUsePointer, Reason: reasonNotAllowed, Detail: "relocation requires a physical address"}}
 		return validationError(issues)
 	}
-	if len(req.Reason) > transferReasonMaxLength {
+	return validateTransferReason(req.Reason)
+}
+
+func validateTransferReason(reason string) error {
+	if strings.TrimSpace(reason) == "" {
+		return validationError(issueList{{Pointer: reasonPointer, Reason: reasonMissing, Detail: "A transfer reason is required."}})
+	}
+	if len(reason) > transferReasonMaxLength {
 		issues := issueList{{Pointer: reasonPointer, Reason: reasonTooLong, Detail: reasonTooLongDetail}}
 		return validationError(issues)
 	}
@@ -298,9 +311,8 @@ func (s *Service) ChangeSegment(ctx context.Context, actor auth.Principal, reque
 			issues := issueList{{Pointer: "/segment", Reason: reasonInvalidFormat, Detail: "segment must be a nonempty code"}}
 			return TransferCase{}, refuse(refusalTargetLookup, info.Office, validationError(issues))
 		}
-		if len(req.Reason) > transferReasonMaxLength {
-			issues := issueList{{Pointer: "/reason", Reason: reasonTooLong, Detail: "reason is too long"}}
-			return TransferCase{}, refuse(refusalTargetLookup, info.Office, validationError(issues))
+		if err := validateTransferReason(req.Reason); err != nil {
+			return TransferCase{}, refuse(refusalTargetLookup, info.Office, err)
 		}
 		toOffice, err := s.segmentOffice(info, segment, req.Office)
 		if err != nil {
@@ -367,7 +379,7 @@ func (s *Service) openTransferCaseTx(ctx context.Context, tx pgx.Tx, actor auth.
 		ToSegment: open.toSegment, TriggerSource: open.trigger, State: open.state,
 		DistrictVerified: open.districtChecked, CompanyVerified: open.companyChecked,
 		SourceKey: open.sourceKey, DestinationCountry: open.country,
-		DestinationRegion: open.region, Reason: open.reason,
+		DestinationRegion: open.region, destinationAddress: open.address, Reason: open.reason,
 		RequestedBy: string(actor.ID), EvidenceReferences: []string{}, Revision: 1,
 		CreatedAt: now, UpdatedAt: now,
 	}
@@ -388,11 +400,7 @@ func (s *Service) openTransferCaseTx(ctx context.Context, tx pgx.Tx, actor auth.
 		action = ActionTransferSegmentChanged
 		changed = append(changed, "from_segment", "to_segment")
 	}
-	reason := open.reason
-	if strings.TrimSpace(reason) == "" {
-		reason = open.trigger
-	}
-	if err := s.writeHistory(ctx, tx, historyInput{target: c.Reference, revision: c.Revision, action: action, actor: actor.ID, office: c.FromOffice, previous: "", next: c.State, changed: changed, reason: reason, purpose: purposeTransfer, channel: channelForActor(actor), requestID: requestID}); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: c.Reference, revision: c.Revision, action: action, actor: actor.ID, office: c.FromOffice, previous: "", next: c.State, changed: changed, reason: open.reason, purpose: purposeTransfer, channel: channelForActor(actor), requestID: requestID}); err != nil {
 		return TransferCase{}, err
 	}
 	return c, nil

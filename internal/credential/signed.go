@@ -34,6 +34,7 @@ type Document struct {
 // asserts. EffectiveDate is inside the signed payload so changing it fails
 // offline verification.
 type Subject struct {
+	PhysicalAddress       string `json:"physical_address,omitempty"`
 	Reason                string `json:"reason,omitempty"`
 	ID                    string `json:"id"`
 	TIN                   string `json:"tin"`
@@ -46,6 +47,7 @@ type Subject struct {
 // IssueInput describes one credential issuance. IssuanceKey selects the stable
 // serial and makes repeated deliveries converge.
 type IssueInput struct {
+	PhysicalAddress       string
 	StatusIndex           *int64
 	Reason                string
 	IssuanceKey           string
@@ -208,6 +210,7 @@ func (s *Signer) Sign(input IssueInput) (SignedCredential, error) {
 		ValidFrom: normalized.IssuedAt.UTC().Format(time.RFC3339),
 		CredentialSubject: Subject{
 			ID:                    normalized.Taxpayer,
+			PhysicalAddress:       normalized.PhysicalAddress,
 			TIN:                   normalized.TIN,
 			TaxType:               normalized.TaxType,
 			RegistrationReference: normalized.RegistrationReference,

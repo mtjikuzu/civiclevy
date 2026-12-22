@@ -29,11 +29,12 @@ const (
 )
 
 // Request is one queued outbound request. Key is derived deterministically
-// from the amendment and the kind so replaying an approval converges.
+// from the amendment or transfer and the kind so replaying an approval converges.
 type Request struct {
 	ID              int64           `json:"id"`
 	Key             string          `json:"request_key"`
 	Amendment       string          `json:"amendment"`
+	Transfer        string          `json:"transfer,omitempty"`
 	Party           string          `json:"party"`
 	Taxpayer        string          `json:"taxpayer"`
 	Kind            string          `json:"kind"`
