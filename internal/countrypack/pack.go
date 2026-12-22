@@ -13,6 +13,11 @@ import (
 // Pack is one validated, immutable country pack. It carries every setting from
 // section 4 so later decisions can record the edition and evaluate rules.
 type Pack struct {
+	AccountBinding struct {
+		Maximum       int `json:"maximum"`
+		WindowMinutes int `json:"windowMinutes"`
+		CodeMinutes   int `json:"codeMinutes"`
+	} `json:"accountBinding"`
 	ApplicationCreates struct {
 		Maximum       int `json:"maximum"`
 		WindowMinutes int `json:"windowMinutes"`

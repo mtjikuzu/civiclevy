@@ -621,6 +621,7 @@ func (p *Pack) checkRanges() error {
 		p.checkContactRange,
 		p.checkPassRange,
 		p.checkApplicationCreates,
+		p.checkAccountBinding,
 		p.checkSchedulingRange,
 		p.checkSuspensionRange,
 		p.checkDeregistrationRange,
@@ -1254,6 +1255,19 @@ func (p *Pack) checkDigitalVAT() error {
 			return invalid(setting, reasonDuplicateCode)
 		}
 		seen[field] = true
+	}
+	return nil
+}
+
+func (p *Pack) checkAccountBinding() error {
+	b := p.AccountBinding
+	if b.Maximum <= 0 {
+		return invalid("accountBinding.maximum", reasonInvalidThreshold)
+	}
+	for field, n := range map[string]int{"windowMinutes": b.WindowMinutes, "codeMinutes": b.CodeMinutes} {
+		if n <= 0 || int64(n) > int64(math.MaxInt64/time.Minute) {
+			return invalid("accountBinding."+field, reasonImpossibleRange)
+		}
 	}
 	return nil
 }
