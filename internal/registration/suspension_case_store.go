@@ -2,8 +2,6 @@ package registration
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -282,11 +280,7 @@ type suspensionTaskRoute struct {
 // SuspensionTaskIdempotencyKey derives the stable task-notice key for one
 // suspension case task, matching the clearance task key convention.
 func SuspensionTaskIdempotencyKey(caseRef, retryKey, destination, action string) string {
-	name := fmt.Sprintf("%d:%s|%d:%s|%d:%s|%d:%s",
-		len(caseRef), caseRef, len(retryKey), retryKey,
-		len(destination), destination, len(action), action)
-	sum := sha256.Sum256([]byte(name))
-	return "task-" + hex.EncodeToString(sum[:])
+	return outbox.TaskIdempotencyKey(caseRef, retryKey, destination, action)
 }
 
 func recordSuspensionTask(ctx context.Context, db store.DBTX, route suspensionTaskRoute) error {

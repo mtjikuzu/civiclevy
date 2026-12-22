@@ -126,26 +126,27 @@ func AppendTaskEvent(ctx context.Context, db store.DBTX, e TaskEvent) (Event, er
 		Time:        e.Time.UTC(),
 		Sequence:    sequence,
 		Data: TransitionData{
-			Target:               payload.CaseReference,
-			TargetKind:           "clearance-task",
-			Revision:             1,
-			Action:               ActionTaskRouted,
-			PreviousState:        pendingState,
-			NextState:            "routed",
-			ChangedFields:        []string{"task_routed"},
-			Purpose:              "clearance_task",
-			BasisReference:       e.BasisReference,
-			CorrelationReference: e.CorrelationReference,
-			SchemaVersion:        e.SchemaVersion,
-			TaskID:               e.TaskID,
-			IdempotencyKey:       e.IdempotencyKey,
-			OrderingKey:          e.OrderingKey,
-			CaseReference:        payload.CaseReference,
-			Destination:          e.Destination,
-			TaskAction:           payload.Action,
-			TaskNoticeID:         e.TaskID,
-			TaskDeadline:         &deadline,
-			TaskPayload:          &payload,
+			Target:                payload.CaseReference,
+			TargetKind:            "clearance-task",
+			Revision:              1,
+			Action:                ActionTaskRouted,
+			PreviousState:         pendingState,
+			NextState:             "routed",
+			ChangedFields:         []string{"task_routed"},
+			Purpose:               "clearance_task",
+			BasisReference:        e.BasisReference,
+			CorrelationReference:  e.CorrelationReference,
+			SchemaVersion:         e.SchemaVersion,
+			TaskID:                e.TaskID,
+			IdempotencyKey:        e.IdempotencyKey,
+			OrderingKey:           e.OrderingKey,
+			CaseReference:         payload.CaseReference,
+			Destination:           e.Destination,
+			TaskAction:            payload.Action,
+			TaskNoticeID:          e.TaskID,
+			TaskDeadline:          &deadline,
+			TaskPayload:           &payload,
+			RegistrationReference: payload.Registration,
 		},
 	}
 	if err := writeEvent(ctx, db, event, 1, true); err != nil {
@@ -175,37 +176,16 @@ func ReadTaskEvent(event Event) (TaskEvent, error) {
 	if event.ID == "" {
 		return TaskEvent{}, fmt.Errorf("invalid task event: missing event id")
 	}
-	if err := validateTaskEventVersion(event.Data.SchemaVersion); err != nil {
-		return TaskEvent{}, err
-	}
-	if event.Data.TaskID <= 0 {
-		return TaskEvent{}, fmt.Errorf("invalid task event %s: task id %d", event.ID, event.Data.TaskID)
-	}
-	if event.Data.IdempotencyKey == "" || event.Data.OrderingKey == "" {
-		return TaskEvent{}, fmt.Errorf("invalid task event %s: missing identifier", event.ID)
-	}
-	if event.Data.TaskPayload == nil {
-		return TaskEvent{}, fmt.Errorf("invalid task event %s: missing task payload", event.ID)
-	}
-	payload, err := validateTaskDestinationAndPayload(event.Data.Destination, *event.Data.TaskPayload)
+	task, err := readTaskData(event.Data)
 	if err != nil {
-		return TaskEvent{}, err
+		return TaskEvent{}, fmt.Errorf("read task event %s: %w", event.ID, err)
 	}
-	return TaskEvent{
-		EventID:              event.ID,
-		EventType:            event.Type,
-		Subject:              event.Subject,
-		Sequence:             event.Sequence,
-		SchemaVersion:        event.Data.SchemaVersion,
-		TaskID:               event.Data.TaskID,
-		Destination:          event.Data.Destination,
-		IdempotencyKey:       event.Data.IdempotencyKey,
-		OrderingKey:          event.Data.OrderingKey,
-		Payload:              payload,
-		CorrelationReference: event.Data.CorrelationReference,
-		BasisReference:       event.Data.BasisReference,
-		Time:                 event.Time,
-	}, nil
+	task.EventID = event.ID
+	task.EventType = event.Type
+	task.Subject = event.Subject
+	task.Sequence = event.Sequence
+	task.Time = event.Time
+	return task, nil
 }
 
 // DecodeTaskEventPayload decodes and validates one raw task event data payload.
@@ -214,6 +194,10 @@ func DecodeTaskEventPayload(data []byte) (TaskEvent, error) {
 	if err := json.Unmarshal(data, &payload); err != nil {
 		return TaskEvent{}, fmt.Errorf("decode task event payload: %w", err)
 	}
+	return readTaskData(payload)
+}
+
+func readTaskData(payload TransitionData) (TaskEvent, error) {
 	if err := validateTaskEventVersion(payload.SchemaVersion); err != nil {
 		return TaskEvent{}, err
 	}
@@ -223,10 +207,7 @@ func DecodeTaskEventPayload(data []byte) (TaskEvent, error) {
 	if payload.IdempotencyKey == "" || payload.OrderingKey == "" {
 		return TaskEvent{}, fmt.Errorf("invalid task event payload: missing identifier")
 	}
-	if payload.TaskPayload == nil {
-		return TaskEvent{}, fmt.Errorf("invalid task event payload: missing task payload")
-	}
-	taskPayload, err := validateTaskDestinationAndPayload(payload.Destination, *payload.TaskPayload)
+	taskPayload, err := payload.canonicalTask()
 	if err != nil {
 		return TaskEvent{}, err
 	}
@@ -272,4 +253,13 @@ func validateTaskDestinationAndPayload(destination string, payload TaskPayload) 
 	}
 	payload.Deadline = payload.Deadline.UTC()
 	return payload, nil
+}
+
+// TaskIdempotencyKey identifies one routed task across clearance producers.
+func TaskIdempotencyKey(caseRef, retryKey, destination, action string) string {
+	name := fmt.Sprintf("%d:%s|%d:%s|%d:%s|%d:%s",
+		len(caseRef), caseRef, len(retryKey), retryKey,
+		len(destination), destination, len(action), action)
+	sum := sha256.Sum256([]byte(name))
+	return "task-" + hex.EncodeToString(sum[:])
 }

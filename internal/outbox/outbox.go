@@ -94,6 +94,12 @@ type Event struct {
 
 // TransitionData is the data payload of a lifecycle transition event.
 type TransitionData struct {
+	// Legacy wire names are resolved only by readers that own the identifier.
+	Taxpayer     string `json:"taxpayer,omitempty"`
+	Registration string `json:"registration,omitempty"`
+	CaseRef      string `json:"case_ref,omitempty"`
+	Amendment    string `json:"amendment,omitempty"`
+
 	Target                string       `json:"target"`
 	TargetKind            string       `json:"target_kind,omitempty"`
 	Revision              int          `json:"revision"`
@@ -389,9 +395,19 @@ func OwnerNoticeEventIDFor(request, kind, reference string) string {
 	return "notice-" + hex.EncodeToString(sum[:])
 }
 
-// AppendOwnerNotice appends one owner notification event idempotently through
-// db, which may be a pool or a transaction. Repeating the same kind for the
-// same request leaves the existing event untouched.
+// subjectReference distinguishes debit types without altering the original
+// evidence reference. Length framing keeps the type and reference unambiguous.
+func (n OwnerNotice) subjectReference() (string, error) {
+	if n.Kind != ActionDeregistrationStatement && n.Kind != ActionDeregistrationPaymentNotice {
+		return n.Reference, nil
+	}
+	if n.TaxType == "" {
+		return "", fmt.Errorf("missing tax type for deregistration debit")
+	}
+	return fmt.Sprintf("%d:%s|%s", len(n.TaxType), n.TaxType, n.Reference), nil
+}
+
+// AppendOwnerNotice stores one notice per request, kind and subject reference.
 func AppendOwnerNotice(ctx context.Context, db store.DBTX, n OwnerNotice) (Event, error) {
 	if n.Request == "" || n.Kind == "" || n.Owner == "" || n.Time.IsZero() {
 		return Event{}, fmt.Errorf("invalid owner notice for request %q kind %q", n.Request, n.Kind)
@@ -408,6 +424,10 @@ func AppendOwnerNotice(ctx context.Context, db store.DBTX, n OwnerNotice) (Event
 	if revision < 1 {
 		revision = 1
 	}
+	reference, err := n.subjectReference()
+	if err != nil {
+		return Event{}, err
+	}
 	sequence := 1
 	switch n.Kind {
 	case ActionSuspensionCancelled:
@@ -422,12 +442,12 @@ func AppendOwnerNotice(ctx context.Context, db store.DBTX, n OwnerNotice) (Event
 	purpose := cmp.Or(n.Purpose, "suspension_monitor")
 	targetKind := cmp.Or(n.TargetKind, "type-status-request")
 	subject := targetKind + ":" + n.Request
-	if n.Reference != "" {
-		subject += ":" + n.Reference
+	if reference != "" {
+		subject += ":" + reference
 	}
 	event := Event{
 		SpecVersion: SpecVersion,
-		ID:          OwnerNoticeEventIDFor(n.Request, n.Kind, n.Reference),
+		ID:          OwnerNoticeEventIDFor(n.Request, n.Kind, reference),
 		Source:      Source,
 		Type:        EventType(n.Kind),
 		Subject:     subject,
@@ -449,7 +469,7 @@ func AppendOwnerNotice(ctx context.Context, db store.DBTX, n OwnerNotice) (Event
 			Purpose:               purpose,
 			BasisReference:        n.Reference,
 			CorrelationReference:  n.RequestID,
-			IdempotencyKey:        n.Reference,
+			IdempotencyKey:        reference,
 			Recipient:             n.Owner,
 			CaseReference:         n.Request,
 			RequestReference:      n.Request,

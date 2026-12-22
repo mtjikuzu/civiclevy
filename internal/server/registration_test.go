@@ -41,3 +41,23 @@ func TestRegistrationPageUsesPublicChoicesAndProtectsDrafts(t *testing.T) {
 		t.Fatalf("draft status = %d", drafts.Code)
 	}
 }
+
+func TestRegistrationPageUsesConfiguredDigitalVATDeadlineAndDomesticRequirements(t *testing.T) {
+	t.Parallel()
+	c := clock.NewFixedClock(time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC))
+	pack, err := countrypack.Default(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pack.Processing.DigitalVatDeadlineHours = 72
+	pack.DigitalVATDomesticRequirements = []string{"address", "bank", "fiscal_representative"}
+	page := httptest.NewRecorder()
+	handler := New(c, nil, nil, auth.NewSyntheticResolver(nil), RegistrationPage(pack))
+	handler.ServeHTTP(page, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/register", nil))
+	body := page.Body.String()
+	for _, text := range []string{"72 hours", `["address","bank","fiscal_representative"]`, "applicant evidence", "legal advice"} {
+		if !strings.Contains(body, text) {
+			t.Errorf("missing %q in rendered portal", text)
+		}
+	}
+}

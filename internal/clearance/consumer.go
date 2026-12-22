@@ -91,6 +91,8 @@ func (c *TaskConsumer) Receive(ctx context.Context, destination string, event ou
 		return fmt.Errorf("task consumer %q rejected task destination %q",
 			c.destination, task.Destination)
 	}
+	// A legacy copy may have a different transport ID for the same task.
+	event.ID = outbox.TaskEventID(task.IdempotencyKey)
 	return c.receiver.Receive(ctx, c.destination, event)
 }
 
