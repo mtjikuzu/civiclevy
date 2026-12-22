@@ -91,7 +91,7 @@ func runE2aConcurrentRound(t *testing.T, s *testServer, partyRef string, round i
 			round, first.PriorPartyRevision, second.PriorPartyRevision)
 	}
 	refs := []string{first.Reference, second.Reference}
-	results := e2aRaceSubmissions(t, s, refs)
+	results := e2aRaceSubmissions(t, s, refs, []string{tokenOwner, tokenOwner})
 	winner, loser, winnerRef, loserRef := selectE2aWinner(t, round, refs, results)
 	if app := decodeApp(t, winner); app.Reference != winnerRef || app.State != StateSubmitted {
 		t.Fatalf("round %d winning application = %+v", round, app)
@@ -105,7 +105,7 @@ func runE2aConcurrentRound(t *testing.T, s *testServer, partyRef string, round i
 	assertE2aOpenCount(t, s, partyRef, 0, round, "after release")
 }
 
-func e2aRaceSubmissions(t *testing.T, s *testServer, refs []string) []*httptest.ResponseRecorder {
+func e2aRaceSubmissions(t *testing.T, s *testServer, refs, tokens []string) []*httptest.ResponseRecorder {
 	t.Helper()
 	ctx := t.Context()
 	results := make([]*httptest.ResponseRecorder, len(refs))
@@ -116,7 +116,7 @@ func e2aRaceSubmissions(t *testing.T, s *testServer, refs []string) []*httptest.
 		go func(i int) {
 			defer wg.Done()
 			<-start
-			results[i] = e2aSend(ctx, s.handler, tokenOwner, http.MethodPost,
+			results[i] = e2aSend(ctx, s.handler, tokens[i], http.MethodPost,
 				submitPath(refs[i]), `{"revision":1}`)
 		}(index)
 	}

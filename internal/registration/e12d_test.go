@@ -43,10 +43,10 @@ func TestE12dCase1DuplicateReviewerSendsBackAndResubmissionRerunsBothComparisons
 
 	// Seed two existing reservations that the third application will match by
 	// name on screening.
-	first := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000011", "Katherine", "Johnson"))
-	assertStatus(t, submitDraft(t, s, tokenOwner, first.Reference, 1, ""), http.StatusOK)
-	second := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000012", "Katharine", "Johnson"))
-	assertStatus(t, submitDraft(t, s, tokenOwner, second.Reference, 1, ""), http.StatusOK)
+	first := createDraft(t, s, tokenOther, "individual", "full", individualWith("000000011", "Katherine", "Johnson"))
+	assertStatus(t, submitDraft(t, s, tokenOther, first.Reference, 1, ""), http.StatusOK)
+	second := createDraft(t, s, tokenThird, "individual", "full", individualWith("000000012", "Katharine", "Johnson"))
+	assertStatus(t, submitDraft(t, s, tokenThird, second.Reference, 1, ""), http.StatusOK)
 
 	draft := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000013", "Katherine", "Johnson"))
 	assertStatus(t, submitDraft(t, s, tokenOwner, draft.Reference, 1, ""), http.StatusOK)
@@ -269,10 +269,10 @@ func TestE12dCase3OpinionNotifiesSupervisorRetainsAuditAndClearsOnlyLegalHold(t 
 // candidates and a new application that matches both names on revision 1.
 func e12dCreateDuplicateHoldCandidates(t *testing.T, s *testServer) string {
 	t.Helper()
-	first := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000011", "Katherine", "Johnson"))
-	assertStatus(t, submitDraft(t, s, tokenOwner, first.Reference, 1, ""), http.StatusOK)
-	second := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000012", "Katharine", "Johnson"))
-	assertStatus(t, submitDraft(t, s, tokenOwner, second.Reference, 1, ""), http.StatusOK)
+	first := createDraft(t, s, tokenOther, "individual", "full", individualWith("000000011", "Katherine", "Johnson"))
+	assertStatus(t, submitDraft(t, s, tokenOther, first.Reference, 1, ""), http.StatusOK)
+	second := createDraft(t, s, tokenThird, "individual", "full", individualWith("000000012", "Katharine", "Johnson"))
+	assertStatus(t, submitDraft(t, s, tokenThird, second.Reference, 1, ""), http.StatusOK)
 	draft := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000013", "Katherine", "Johnson"))
 	assertStatus(t, submitDraft(t, s, tokenOwner, draft.Reference, 1, ""), http.StatusOK)
 	return draft.Reference

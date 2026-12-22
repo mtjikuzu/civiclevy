@@ -172,8 +172,15 @@ func (s *suiteSession) journeyR3(ctx context.Context) error {
 	if err := decodeBody("draft completeness", complete, &completeness); err != nil {
 		return err
 	}
-	return require(completeness.Reference == draft.Reference && completeness.Revision == 2,
-		"completeness = %+v, want reference %s revision 2", completeness, draft.Reference)
+	if err := require(completeness.Reference == draft.Reference && completeness.Revision == 2,
+		"completeness = %+v, want reference %s revision 2", completeness, draft.Reference); err != nil {
+		return err
+	}
+	withdrawn, err := s.do(ctx, http.MethodPost, "/api/v1/registrations/"+draft.Reference+"/withdraw", testTokenApplicant2, `{"revision":2,"reason":"discard practice draft"}`, "")
+	if err != nil {
+		return err
+	}
+	return expectStatus("withdraw practice draft", withdrawn, http.StatusOK)
 }
 
 func (s *suiteSession) journeyR4(ctx context.Context) error {

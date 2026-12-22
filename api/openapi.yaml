@@ -309,7 +309,7 @@ paths:
       operationId: post_api_v1_parties_drafts
       tags: [Party drafts]
       summary: Create a party draft
-      description: Captures a new party draft at revision 1. An applicant creates a self-service draft owned by its principal ID; a maker creates an assisted draft in its active office. Supports Idempotency-Key.
+      description: Captures a new party draft at revision 1. An applicant creates a self-service draft owned by its principal ID; a maker creates an assisted draft in its active office. A self-service owner can have one open full application. A conflict names the open reference. Assisted drafts are exempt from both opening and creation limits. Supports Idempotency-Key.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -341,6 +341,15 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
+        '429':
+          description: The owner reached the pack limit for self-service full applications. No draft was created.
+          headers:
+            Retry-After:
+              description: Earliest retry time in HTTP-date format.
+              schema: { type: string }
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
         '500': { $ref: '#/components/responses/Internal' }
   /api/v1/parties/drafts/{id}:
     parameters:
@@ -6697,10 +6706,25 @@ components:
         referral_options:
           type: array
           items: { type: string, enum: [reactivation, closure] }
+    ApplicantGuidance:
+      type: object
+      description: Next steps shown only to the owner on a detail read.
+      additionalProperties: false
+      required: [next_step, channels]
+      properties:
+        next_step: { type: string, example: 'Correct the requested details, save the revision and resubmit.' }
+        channels:
+          type: array
+          items: { type: string, enum: [self_service, assisted] }
     Application:
       type: object
-      required: [reference, kind, purpose, state, revision, source, maker, office, pack_version, lineage, holds, profile, selections, created_at, updated_at]
+      required: [reference, kind, purpose, state, revision, source, maker, office, pack_version, lineage, holds, profile, selections, capture_due_date, created_at, updated_at]
       properties:
+        capture_due_date:
+          type: string
+          format: date
+          description: Opening date in UTC plus the country pack's capture days.
+        guidance: { $ref: '#/components/schemas/ApplicantGuidance' }
         pass_history: { type: array, items: { $ref: '#/components/schemas/HistoryEntry' } }
         pass_reason: { type: string, enum: [non_resident, occasional_trade] }
         pass: { $ref: '#/components/schemas/TradingPass' }
@@ -7835,8 +7859,13 @@ components:
         exemption_scopes: { type: array, items: { type: string } }
     Draft:
       type: object
-      required: [reference, kind, purpose, state, revision, source, maker, office, pack_version, profile, schema, selections, created_at, updated_at]
+      required: [reference, kind, purpose, state, revision, source, maker, office, pack_version, profile, schema, selections, capture_due_date, created_at, updated_at]
       properties:
+        capture_due_date:
+          type: string
+          format: date
+          description: Opening date in UTC plus the country pack's capture days.
+        guidance: { $ref: '#/components/schemas/ApplicantGuidance' }
         warnings:
           description: Non-blocking field warnings, including an age above the pack's maximum plausible age.
           type: array
@@ -8173,6 +8202,7 @@ components:
           expected_refund: '0.00'
           bank_reference: BANKREF12345
         selections: []
+        capture_due_date: '2026-12-18'
         created_at: '2026-12-15T12:00:00Z'
         updated_at: '2026-12-15T12:00:00Z'
     CompletenessResultExample:
@@ -8599,6 +8629,7 @@ components:
           export_intent: true
         selections: []
         submitted_at: '2026-12-15T12:00:00Z'
+        capture_due_date: '2026-12-18'
         created_at: '2026-12-15T12:00:00Z'
         updated_at: '2026-12-15T12:00:00Z'
     ChangeSetReviewExample:
@@ -8652,6 +8683,7 @@ components:
           export_intent: true
         selections: []
         submitted_at: '2026-12-15T12:00:00Z'
+        capture_due_date: '2026-12-18'
         created_at: '2026-12-15T12:00:00Z'
         updated_at: '2026-12-15T12:00:00Z'
     CancelledApplicationExample:
@@ -8670,6 +8702,7 @@ components:
         holds: []
         profile: {}
         selections: []
+        capture_due_date: '2026-12-18'
         created_at: '2026-12-15T12:00:00Z'
         updated_at: '2026-12-15T12:00:00Z'
     CompletedApplicationExample:
@@ -8717,6 +8750,7 @@ components:
         selections: []
         submitted_at: '2026-12-15T12:00:00Z'
         completed_at: '2026-12-15T12:00:00Z'
+        capture_due_date: '2026-12-18'
         created_at: '2026-12-15T12:00:00Z'
         updated_at: '2026-12-15T12:00:00Z'
     LightRequestExample:
@@ -8768,6 +8802,7 @@ components:
         profile: {}
         selections: []
         submitted_at: '2026-12-15T12:00:00Z'
+        capture_due_date: '2026-12-18'
         created_at: '2026-12-15T12:00:00Z'
         updated_at: '2026-12-15T12:00:00Z'
     ConversionRequestExample:

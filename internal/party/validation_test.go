@@ -260,13 +260,12 @@ func TestRequestShapeAndRevisionValidation(t *testing.T) {
 
 func TestCompletenessNamesMissingFields(t *testing.T) {
 	t.Parallel()
-	s := newTestServer(t)
-	assertSparseCompleteness(t, s)
-	assertPartialCompleteness(t, s)
-	assertNoChannelCompleteness(t, s)
-	assertInvalidCompleteness(t, s)
-	if got := scalarInt(t, s.store, `SELECT count(*) FROM taxpayer`); got != 0 {
-		t.Fatalf("identity rows exist with count %d, want 0", got)
+	for _, check := range []func(*testing.T, *testServer){assertSparseCompleteness, assertPartialCompleteness, assertNoChannelCompleteness, assertInvalidCompleteness} {
+		s := newTestServer(t)
+		check(t, s)
+		if got := scalarInt(t, s.store, `SELECT count(*) FROM taxpayer`); got != 0 {
+			t.Fatalf("identity rows exist with count %d, want 0", got)
+		}
 	}
 }
 
@@ -293,8 +292,8 @@ func assertSparseCompleteness(t *testing.T, s *testServer) {
 		t.Fatalf("individual sparse completeness = %+v", result)
 	}
 
-	organisation := createDraft(t, s, tokenOwner, "organisation", "full", map[string]any{})
-	orgRec := s.request(t, tokenOwner, http.MethodGet,
+	organisation := createDraft(t, s, tokenOther, "organisation", "full", map[string]any{})
+	orgRec := s.request(t, tokenOther, http.MethodGet,
 		"/api/v1/parties/drafts/"+organisation.Reference+"/completeness", "", "")
 	assertStatus(t, orgRec, http.StatusOK)
 	orgResult := decodeCompleteness(t, orgRec)

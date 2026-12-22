@@ -691,6 +691,7 @@ func (s *Service) showCandidates(actor auth.Principal, app Application) bool {
 }
 
 func (s *Service) hydrate(ctx context.Context, actor auth.Principal, app *Application) error {
+	app.CaptureDueDate = party.CaptureDueDate(app.CaptureDueDate, app.CreatedAt, s.pack)
 	if app.Purpose == PurposeProfileAmendment {
 		route, found, err := loadTierRoute(ctx, s.store, app.Reference, app.Revision)
 		if err != nil {
@@ -1456,6 +1457,7 @@ func (s *Service) Get(ctx context.Context, actor auth.Principal, requestID, refe
 	if err := s.hydrate(ctx, actor, &out); err != nil {
 		return Application{}, err
 	}
+	out.applyOwnerView(string(actor.ID))
 	if out.Pass != nil && actor.HasAnyRole(auth.RoleMaker, auth.RoleChecker, auth.RoleAuditor) && s.officeMatches(actor, out.Office) {
 		out.PassHistory, err = audit.ReadHistory(ctx, s.store, out.Pass.Identifier)
 		if err != nil {
@@ -1911,14 +1913,21 @@ type reviseInput struct {
 	today     string
 }
 
-func (s *Service) checkRevisionReferences(ctx context.Context, tx pgx.Tx, app Application, profile party.Profile, today string) error {
+func (s *Service) validateRevisionTx(ctx context.Context, tx pgx.Tx, app Application, profile party.Profile, today string) error {
 	if err := party.CheckSpouseLink(ctx, tx, profile, app.Party); err != nil {
 		return refuse(app.Reference, app.Office, err)
 	}
 	if app.Purpose == PurposeProfileAmendment {
 		return s.validateAmendmentRevise(ctx, tx, app, profile, today)
 	}
-	return nil
+	if app.State != StateRejected || app.Purpose != purposeFull || app.Owner == "" {
+		return nil
+	}
+	err := party.CheckFullOpeningTx(ctx, tx, app.Owner)
+	if errors.Is(err, domain.ErrConflict) {
+		return refuse(app.Reference, app.Office, err)
+	}
+	return err
 }
 
 func (s *Service) reviseCore(ctx context.Context, tx pgx.Tx, in reviseInput) (result, error) {
@@ -1932,14 +1941,23 @@ func (s *Service) reviseCore(ctx context.Context, tx pgx.Tx, in reviseInput) (re
 	if err != nil {
 		return result{}, err
 	}
-	if err := s.checkRevisionReferences(ctx, tx, app, profile, today); err != nil {
+	if err := s.validateRevisionTx(ctx, tx, app, profile, today); err != nil {
 		return result{}, err
 	}
 	if err := profile.ProtectOwnership(s.protectedKey, app.Profile.OwnershipCipher); err != nil {
 		return result{}, err
 	}
 	nextRevision := app.Revision + 1
-	updated, err := reviseApplication(ctx, tx, applicationRevisionInput{reference: app.Reference, expectedRevision: app.Revision, nextRevision: nextRevision, selections: selections, fromState: app.State, now: now})
+	changed := changedProfileFields(app.Profile, profile)
+	draft := party.Draft{
+		State: app.State, Source: app.Source, SubjectParty: app.Party, Office: app.Office,
+		Profile: app.Profile, SubmittedAt: app.SubmittedAt,
+	}
+	app.Office, changed = draft.RevisedOffice(s.pack, profile, changed)
+	updated, err := reviseApplication(ctx, tx, applicationRevisionInput{
+		office: app.Office, reference: app.Reference, expectedRevision: app.Revision, nextRevision: nextRevision,
+		selections: selections, fromState: app.State, now: now,
+	})
 	if err != nil {
 		return result{}, err
 	}
@@ -1952,7 +1970,6 @@ func (s *Service) reviseCore(ctx context.Context, tx pgx.Tx, in reviseInput) (re
 	if err := addContributor(ctx, tx, app.Reference, string(actor.ID)); err != nil {
 		return result{}, err
 	}
-	changed := changedProfileFields(app.Profile, profile)
 	action := ActionRevised
 	previous := app.State
 	if app.State != StateDraft {

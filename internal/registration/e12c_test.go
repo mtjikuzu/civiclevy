@@ -22,9 +22,9 @@ func e12cResolve(t *testing.T, s *testServer, application, candidate, reason str
 func TestE12cCase1BlockingScoreHoldsUntilClearance(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
-	first := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000011", "Katherine", "Johnson"))
-	assertStatus(t, submitDraft(t, s, tokenOwner, first.Reference, 1, ""), http.StatusOK)
-	firstApp := s.request(t, tokenOwner, http.MethodGet, "/api/v1/registrations/"+first.Reference, "", "")
+	first := createDraft(t, s, tokenOther, "individual", "full", individualWith("000000011", "Katherine", "Johnson"))
+	assertStatus(t, submitDraft(t, s, tokenOther, first.Reference, 1, ""), http.StatusOK)
+	firstApp := s.request(t, tokenOther, http.MethodGet, "/api/v1/registrations/"+first.Reference, "", "")
 	assertStatus(t, firstApp, http.StatusOK)
 	if decodeApp(t, firstApp).State != StateSubmitted {
 		t.Fatalf("first application = %s, want submitted", decodeApp(t, firstApp).State)
@@ -91,11 +91,11 @@ func TestE12cCase2OnlyAdvisoryScoreShowsAndNeitherBlocks(t *testing.T) {
 	s := newTestServer(t)
 	s.addCivilRecord("000000021", "eatherine Jehnson")
 	s.addCivilRecord("000000022", "Kathoxine Johnson")
-	existing := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000011", "Katherine", "Johnson"))
-	assertStatus(t, submitDraft(t, s, tokenOwner, existing.Reference, 1, ""), http.StatusOK)
+	existing := createDraft(t, s, tokenOther, "individual", "full", individualWith("000000011", "Katherine", "Johnson"))
+	assertStatus(t, submitDraft(t, s, tokenOther, existing.Reference, 1, ""), http.StatusOK)
 
-	below := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000021", "eatherine", "Jehnson"))
-	belowSubmit := submitDraft(t, s, tokenOwner, below.Reference, 1, "")
+	below := createDraft(t, s, tokenThird, "individual", "full", individualWith("000000021", "eatherine", "Jehnson"))
+	belowSubmit := submitDraft(t, s, tokenThird, below.Reference, 1, "")
 	assertStatus(t, belowSubmit, http.StatusOK)
 	belowApp := decodeApp(t, belowSubmit)
 	if belowApp.State != StateSubmitted || len(belowApp.Holds) != 0 || len(belowApp.Candidates) != 0 {
@@ -162,8 +162,8 @@ func TestE12cCase2OnlyAdvisoryScoreShowsAndNeitherBlocks(t *testing.T) {
 func TestE12cCase3ReviewerClearsRemainingMatchReturnsToSubmitted(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
-	first := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000011", "Katherine", "Johnson"))
-	assertStatus(t, submitDraft(t, s, tokenOwner, first.Reference, 1, ""), http.StatusOK)
+	first := createDraft(t, s, tokenOther, "individual", "full", individualWith("000000011", "Katherine", "Johnson"))
+	assertStatus(t, submitDraft(t, s, tokenOther, first.Reference, 1, ""), http.StatusOK)
 	heldDraft := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000012", "Katharine", "Johnson"))
 	heldSubmit := submitDraft(t, s, tokenOwner, heldDraft.Reference, 1, "")
 	assertStatus(t, heldSubmit, http.StatusOK)
@@ -210,8 +210,8 @@ func TestE12cCase3ReviewerClearsRemainingMatchReturnsToSubmitted(t *testing.T) {
 func TestE12cOnlyScopedReviewersSeeSideBySideFields(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
-	first := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000011", "Katherine", "Johnson"))
-	assertStatus(t, submitDraft(t, s, tokenOwner, first.Reference, 1, ""), http.StatusOK)
+	first := createDraft(t, s, tokenOther, "individual", "full", individualWith("000000011", "Katherine", "Johnson"))
+	assertStatus(t, submitDraft(t, s, tokenOther, first.Reference, 1, ""), http.StatusOK)
 	blocking := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000012", "Katharine", "Johnson"))
 	assertStatus(t, submitDraft(t, s, tokenOwner, blocking.Reference, 1, ""), http.StatusOK)
 	path := "/api/v1/registrations/" + blocking.Reference

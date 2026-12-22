@@ -1,5 +1,6 @@
 {
   "name": "Republic of Example",
+  "applicationCreates": { "maximum": 5, "windowMinutes": 60 },
   "edition": "EXAMPLE-1",
   "validFrom": "2026-01-01",
   "validUntil": "2035-12-31",
@@ -465,6 +466,7 @@
     "repeatDelaySeconds": 1800
   },
   "processing": {
+    "captureDays": 3,
     "digitalVatDeadlineHours": 48
   },
   "credential": {

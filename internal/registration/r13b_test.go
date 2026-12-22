@@ -515,7 +515,7 @@ func r13bAssertOutOfScopeAuditorDenied(t *testing.T, s *testServer) {
 		"use": "physical", "first_line": "1 South St", "locality": "Town",
 		"region": "SOUTH", "postal_code": "54321", "country": "HOME",
 	}}
-	officeB := createDraft(t, s, tokenOwner, "individual", "full", south)
+	officeB := createDraft(t, s, tokenOther, "individual", "full", south)
 	if officeB.Office != "B" {
 		t.Fatalf("south draft office = %q, want B", officeB.Office)
 	}

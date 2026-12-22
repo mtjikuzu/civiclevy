@@ -192,7 +192,7 @@ func TestR7aVATEligibilityThresholdsOnboardingAndLaterRequests(t *testing.T) {
 	for _, tc := range cases {
 		t.Run("onboarding/"+tc.name, func(t *testing.T) {
 			t.Parallel()
-			r7aRunOnboardingVATCase(t, s, tc)
+			r7aRunOnboardingVATCase(t, newTestServer(t), tc)
 		})
 	}
 
@@ -206,7 +206,7 @@ func TestR7aVATEligibilityThresholdsOnboardingAndLaterRequests(t *testing.T) {
 	for _, tc := range laterCases {
 		t.Run("later/"+tc.name, func(t *testing.T) {
 			t.Parallel()
-			r7aRunLaterVATCase(t, s, tc)
+			r7aRunLaterVATCase(t, newTestServer(t), tc)
 		})
 	}
 }
@@ -237,6 +237,7 @@ func r7aAssertPayeSelections(t *testing.T, s *testServer) {
 		r7aEvaluateSelection(t, s, draft.Reference, "paye"), "refused", "no_employees")
 	r7aAssertRejectedSelection(t, s, "PAYE", noEmployees, "paye", "no_employees")
 
+	s = newTestServer(t)
 	withEmployees := validIndividual()
 	withEmployees["employee_count"] = 1
 	payeDraft := createDraft(t, s, tokenOwner, "individual", "full", withEmployees)
@@ -254,6 +255,7 @@ func r7aAssertCustomsSelections(t *testing.T, s *testServer) {
 		r7aEvaluateSelection(t, s, customsDraft.Reference, "customs_excise"), "refused", "no_trade_intent")
 	r7aAssertRejectedSelection(t, s, "customs", noTrade, "customs_excise", "no_trade_intent")
 
+	s = newTestServer(t)
 	withTrade := validIndividual()
 	withTrade["import_intent"] = false
 	withTrade["export_intent"] = true
@@ -304,8 +306,8 @@ func r7aAssertResidentWithoutBusiness(t *testing.T, s *testServer) {
 func TestR7aPayeCustomsAndResidentWithoutBusiness(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
-	r7aAssertPayeSelections(t, s)
-	r7aAssertCustomsSelections(t, s)
+	r7aAssertPayeSelections(t, newTestServer(t))
+	r7aAssertCustomsSelections(t, newTestServer(t))
 	r7aAssertResidentWithoutBusiness(t, s)
 }
 
@@ -614,6 +616,6 @@ func TestR7aEvaluationAccessValidationAndDefaultChoices(t *testing.T) {
 	r7aAssertOnboardingAccess(t, s, draft.Reference)
 	r7aAssertSelectionShapeErrors(t, s, draft.Reference)
 	r7aAssertLightProfileEvaluation(t, s)
-	tin := r7aAssertLaterEvaluation(t, s)
+	tin := r7aAssertLaterEvaluation(t, newTestServer(t))
 	r7aAssertUnauthenticatedAndEmptyActor(t, s, draft.Reference, tin)
 }

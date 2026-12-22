@@ -13,7 +13,6 @@ import (
 
 func TestE13aOpeningAndResumingSubtypeRequirements(t *testing.T) {
 	t.Parallel()
-	s := newTestServer(t)
 	for _, tc := range []struct {
 		code           string
 		fields, scopes []string
@@ -24,6 +23,7 @@ func TestE13aOpeningAndResumingSubtypeRequirements(t *testing.T) {
 		{"statutory_charity", nil, []string{"income_tax"}},
 		{"non_profit", nil, []string{"income_tax"}},
 	} {
+		s := newTestServer(t)
 		rec := s.request(t, tokenOwner, http.MethodPost, "/api/v1/parties/drafts", createBody(t, "organisation", "full", map[string]any{"subtype": tc.code}), "")
 		assertStatus(t, rec, http.StatusCreated)
 		var response struct {

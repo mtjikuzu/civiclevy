@@ -29,12 +29,13 @@ func TestE12gDraftCompletenessAndRefusedSpouseRevision(t *testing.T) {
 	if _, ok := findFieldIssue(result.Missing, pointerSpouseName); !ok || result.Revision != 1 || result.Complete {
 		t.Fatal(check.Body.String())
 	}
-	rec = s.request(t, tokenOwner, http.MethodPost, "/api/v1/parties/drafts", createBody(t, kindIndividual, purposeFull, p), "")
+	rec = s.request(t, tokenOther, http.MethodPost, "/api/v1/parties/drafts", createBody(t, kindIndividual, purposeFull, p), "")
 	assertStatus(t, rec, http.StatusUnprocessableEntity)
 	if _, ok := findIssue(decodeProblem(t, rec).Errors, pointerSpouseTIN); !ok {
 		t.Fatal(rec.Body.String())
 	}
 }
+
 func TestE12gRefusesUnknownStatusAndOrganisationFields(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)

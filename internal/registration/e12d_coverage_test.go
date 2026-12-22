@@ -100,7 +100,7 @@ func TestE12dReferralRequestValidationAndRefusals(t *testing.T) {
 	}
 
 	// A draft application cannot be referred.
-	draft := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000001", "Ada", "Lovelace"))
+	draft := createDraft(t, s, tokenOther, "individual", "full", individualWith("000000001", "Ada", "Lovelace"))
 	assertStatus(t, s.request(t, tokenSupervisor, http.MethodPost, legalReferralPath(draft.Reference),
 		mustJSON(t, map[string]any{"question": "draft question"}), ""), http.StatusConflict)
 	if _, err := s.svc.ReferForLegalAdvice(t.Context(), supervisorA(), "req-stale", reference,

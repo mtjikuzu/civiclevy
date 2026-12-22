@@ -21,15 +21,16 @@ func TestE12bCase1ConcurrentCompanyNumberReservesOneKey(t *testing.T) {
 	s := newTestServer(t)
 	first := createDraft(t, s, tokenOwner, "organisation", "full",
 		e12bOrgProfile("00001234", "First Name Holdings Ltd"))
-	second := createDraft(t, s, tokenOwner, "organisation", "full",
+	second := createDraft(t, s, tokenOther, "organisation", "full",
 		e12bOrgProfile("00001234", "Second Name Trading Ltd"))
 	refs := []string{first.Reference, second.Reference}
-	results := e2aRaceSubmissions(t, s, refs)
+	tokens := []string{tokenOwner, tokenOther}
+	results := e2aRaceSubmissions(t, s, refs, tokens)
 	winnerRef := scalarString(t, s.store, `SELECT application FROM identity_record WHERE number = '00001234'`)
 	for i, rec := range results {
 		assertStatus(t, rec, http.StatusOK)
 		if refs[i] != winnerRef {
-			assertExactHold(t, s, refs[i], winnerRef)
+			assertExactHold(t, s, tokens[i], refs[i], winnerRef)
 			if got := scalarInt(t, s.store, `SELECT count(*) FROM review_candidate WHERE application = $1`, refs[i]); got != 1 {
 				t.Fatalf("losing controller cases = %d, want 1", got)
 			}

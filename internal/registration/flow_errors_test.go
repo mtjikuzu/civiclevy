@@ -20,12 +20,12 @@ func TestSubmitWithdrawReturnRejectErrorAndValidationPaths(t *testing.T) {
 	draft := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000001", "Ada", "Lovelace"))
 
 	assertSubmitValidationAndScopeErrors(t, s, draft.Reference)
-	assertDuplicateSubmissionHeld(t, s)
-	assertTamperedSubmissionRejected(t, s)
-	assertWithdrawDraftPaths(t, s)
-	assertUnsubmittedDecisionConflicts(t, s)
-	assertReturnWorkflowAndReturnedWithdrawal(t, s)
-	assertRejectWithoutReservationNotFound(t, s)
+	assertDuplicateSubmissionHeld(t, newTestServer(t))
+	assertTamperedSubmissionRejected(t, newTestServer(t))
+	assertWithdrawDraftPaths(t, newTestServer(t))
+	assertUnsubmittedDecisionConflicts(t, newTestServer(t))
+	assertReturnWorkflowAndReturnedWithdrawal(t, newTestServer(t))
+	assertRejectWithoutReservationNotFound(t, newTestServer(t))
 }
 
 func assertSubmitValidationAndScopeErrors(t *testing.T, s *testServer, reference string) {
@@ -52,8 +52,8 @@ func assertDuplicateSubmissionHeld(t *testing.T, s *testServer) {
 	t.Helper()
 	first := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000011", "Katherine", "Johnson"))
 	assertStatus(t, submitDraft(t, s, tokenOwner, first.Reference, 1, ""), http.StatusOK)
-	second := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000011", "Different", "Name"))
-	duplicateRec := submitDraft(t, s, tokenOwner, second.Reference, 1, "")
+	second := createDraft(t, s, tokenOther, "individual", "full", individualWith("000000011", "Different", "Name"))
+	duplicateRec := submitDraft(t, s, tokenOther, second.Reference, 1, "")
 	assertStatus(t, duplicateRec, http.StatusOK)
 	if strings.Contains(duplicateRec.Body.String(), first.Reference) || strings.Contains(duplicateRec.Body.String(), "Katherine") {
 		t.Fatalf("duplicate submission disclosed holder: %s", duplicateRec.Body.String())
@@ -212,10 +212,10 @@ func TestReviseResolveApproveErrorAndHoldPaths(t *testing.T) {
 
 	assertReviseErrorPaths(t, s, draft.Reference, profileBody)
 	assertReviseSuccessPaths(t, s, draft.Reference, profile, profileBody)
-	assertSubmittedDraftReviseConflict(t, s)
+	assertSubmittedDraftReviseConflict(t, newTestServer(t))
 	assertCandidateResolutionPaths(t, s, draft.Reference)
-	assertApproveValidationAndEditionErrors(t, s)
-	assertApproveMissingIdentityRaceAndNilAllocator(t, s)
+	assertApproveValidationAndEditionErrors(t, newTestServer(t))
+	assertApproveMissingIdentityRaceAndNilAllocator(t, newTestServer(t))
 }
 
 func assertReviseErrorPaths(t *testing.T, s *testServer, reference, profileBody string) {
@@ -292,10 +292,10 @@ func assertSubmittedDraftReviseConflict(t *testing.T, s *testServer) {
 
 func assertCandidateResolutionPaths(t *testing.T, s *testServer, draftReference string) {
 	t.Helper()
-	first := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000011", "Katherine", "Johnson"))
-	assertStatus(t, submitDraft(t, s, tokenOwner, first.Reference, 1, ""), http.StatusOK)
-	heldDraft := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000012", "Katherine", "Johnson"))
-	assertStatus(t, submitDraft(t, s, tokenOwner, heldDraft.Reference, 1, ""), http.StatusOK)
+	first := createDraft(t, s, tokenOther, "individual", "full", individualWith("000000011", "Katherine", "Johnson"))
+	assertStatus(t, submitDraft(t, s, tokenOther, first.Reference, 1, ""), http.StatusOK)
+	heldDraft := createDraft(t, s, tokenThird, "individual", "full", individualWith("000000012", "Katherine", "Johnson"))
+	assertStatus(t, submitDraft(t, s, tokenThird, heldDraft.Reference, 1, ""), http.StatusOK)
 	staffRec := s.request(t, tokenCheckerA, http.MethodGet, "/api/v1/registrations/"+heldDraft.Reference, "", "")
 	assertStatus(t, staffRec, http.StatusOK)
 	candidateRef := decodeApp(t, staffRec).Candidates[0].CandidateReference
@@ -335,9 +335,6 @@ func assertCandidateResolutionPaths(t *testing.T, s *testServer, draftReference 
 func assertApproveValidationAndEditionErrors(t *testing.T, s *testServer) {
 	t.Helper()
 	s.addCivilRecord("000000031", "Approve Errors")
-	s.addCivilRecord("000000041", "Missing Identity")
-	s.addCivilRecord("000000051", "Approval Race")
-	s.addCivilRecord("000000061", "Nil Allocator")
 	appDraft := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000031", "Approve", "Errors"))
 	assertStatus(t, submitDraft(t, s, tokenOwner, appDraft.Reference, 1, ""), http.StatusOK)
 	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath("draft-absent"),
@@ -376,6 +373,9 @@ func assertApproveValidationAndEditionErrors(t *testing.T, s *testServer) {
 
 func assertApproveMissingIdentityRaceAndNilAllocator(t *testing.T, s *testServer) {
 	t.Helper()
+	s.addCivilRecord("000000041", "Missing Identity")
+	s.addCivilRecord("000000051", "Approval Race")
+	s.addCivilRecord("000000061", "Nil Allocator")
 	subjectDraft := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000041", "Missing", "Identity"))
 	assertStatus(t, submitDraft(t, s, tokenOwner, subjectDraft.Reference, 1, ""), http.StatusOK)
 	if _, err := s.store.Exec(t.Context(),
@@ -390,8 +390,8 @@ func assertApproveMissingIdentityRaceAndNilAllocator(t *testing.T, s *testServer
 		t.Fatalf("approve missing identity errors = %+v", decodeProblem(t, subjectRec).Errors)
 	}
 
-	raceDraft := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000051", "Approval", "Race"))
-	assertStatus(t, submitDraft(t, s, tokenOwner, raceDraft.Reference, 1, ""), http.StatusOK)
+	raceDraft := createDraft(t, s, tokenOther, "individual", "full", individualWith("000000051", "Approval", "Race"))
+	assertStatus(t, submitDraft(t, s, tokenOther, raceDraft.Reference, 1, ""), http.StatusOK)
 	if _, err := s.store.Exec(t.Context(),
 		`UPDATE identity_record SET state = 'released' WHERE application = $1`, raceDraft.Reference); err != nil {
 		t.Fatalf("release race reservation: %v", err)
@@ -409,7 +409,7 @@ func assertApproveMissingIdentityRaceAndNilAllocator(t *testing.T, s *testServer
 	raceRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(raceDraft.Reference),
 		approveBody(t, 1), "")
 	assertStatus(t, raceRec, http.StatusConflict)
-	assertExactHold(t, s, raceDraft.Reference, "other-application")
+	assertExactHold(t, s, tokenOther, raceDraft.Reference, "other-application")
 	if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, raceDraft.Reference); got != StateHeld {
 		t.Fatalf("state after racing approval = %q, want held", got)
 	}
@@ -418,8 +418,8 @@ func assertApproveMissingIdentityRaceAndNilAllocator(t *testing.T, s *testServer
 		t.Fatalf("racing approval refusal audit rows = %d, want 1", got)
 	}
 
-	nilDraft := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000061", "Nil", "Allocator"))
-	assertStatus(t, submitDraft(t, s, tokenOwner, nilDraft.Reference, 1, ""), http.StatusOK)
+	nilDraft := createDraft(t, s, tokenThird, "individual", "full", individualWith("000000061", "Nil", "Allocator"))
+	assertStatus(t, submitDraft(t, s, tokenThird, nilDraft.Reference, 1, ""), http.StatusOK)
 	s.svc.tins = nil
 	nilRec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(nilDraft.Reference),
 		approveBody(t, 1), "")

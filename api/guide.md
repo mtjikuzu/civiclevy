@@ -349,6 +349,11 @@ Operation families:
   revise a draft with optimistic revision matching; `GET .../completeness`
   lists missing/invalid fields without issuing an identity. Money fields in
   profiles are exact decimal strings, never floats.
+  Each applicant may have one open full application (draft, submitted, held or
+  returned). A `409` response names the open reference. The example pack permits
+  five creates per rolling hour, including applications later closed. A `429`
+  response gives the retry time in the `Retry-After` header. Assisted and
+  amendment drafts are exempt.
 - **Registration**: a draft application is submitted at
   `POST /api/v1/registrations/{id}/submit`. Completeness, pack edition, identity
   reservation, possible-match screening and verification checks run in one
@@ -556,14 +561,14 @@ Idempotency-Key: walkthrough-submit-first
 }
 ```
 
-Step 3 registers the second application with the same official name but a
+Step 3 uses a second applicant to register an application with the same official name but a
 different identity document (passport `AB123456` issued by `AWAY`, expiry
 date-only `2031-12-31`). The response is `201`; its `reference` is
 `{step3_reference}`:
 
 ```http
 POST /api/v1/parties/drafts
-X-Synthetic-Principal: applicant-1
+X-Synthetic-Principal: applicant-2
 Content-Type: application/json
 Idempotency-Key: walkthrough-draft-second
 
@@ -612,7 +617,7 @@ name matches the first application's identity while the document differs:
 
 ```http
 POST /api/v1/registrations/{step3_reference}/submit
-X-Synthetic-Principal: applicant-1
+X-Synthetic-Principal: applicant-2
 Content-Type: application/json
 Idempotency-Key: walkthrough-submit-second
 
