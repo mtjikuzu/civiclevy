@@ -124,3 +124,16 @@ func TestDatedVATChecksumAndAmbiguousInput(t *testing.T) {
 		t.Fatal("accepted dated and legacy thresholds together")
 	}
 }
+
+func TestVATBackdatedActivationUsesDecisionDay(t *testing.T) {
+	t.Parallel()
+	p, err := loadDatedVAT(t, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts := TaxChoiceFacts{Today: "2026-06-30", Resident: true, EconomicActivity: true, AnnualTurnover: "20", SkipStart: true}
+	d := p.EvaluateTaxChoice(TaxChoice{Type: TaxTypeVAT, RequestedStart: facts.Today}, facts, WithEvaluationDay("2026-07-01"))
+	if d.Outcome != TaxOutcomeRefused || !containsReason(d.Reasons, ReasonTurnoverBelowVoluntary) || d.RequestedStart != facts.Today {
+		t.Fatalf("backdated VAT decision = %+v", d)
+	}
+}

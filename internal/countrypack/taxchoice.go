@@ -1,6 +1,7 @@
 package countrypack
 
 import (
+	"cmp"
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/countrypack/celguard"
@@ -220,7 +221,7 @@ func (p *Pack) taxTypeEligibility(code string, facts TaxChoiceFacts, cfg evalCon
 	case TaxTypeIncome:
 		return p.incomeTaxEligibility(facts)
 	case TaxTypeVAT:
-		return p.vatEligibility(facts)
+		return p.vatEligibility(facts, cmp.Or(cfg.evaluationDay, facts.Today))
 	case TaxTypePAYE:
 		return p.payeEligibility(facts)
 	case TaxTypeCustomsExcise:
@@ -237,7 +238,7 @@ func (p *Pack) incomeTaxEligibility(facts TaxChoiceFacts) (string, []string) {
 	return TaxOutcomeDirectlyEligible, []string{ReasonResident}
 }
 
-func (p *Pack) vatEligibility(facts TaxChoiceFacts) (string, []string) {
+func (p *Pack) vatEligibility(facts TaxChoiceFacts, day string) (string, []string) {
 	reasons := make([]string, 0, 3)
 	failed := false
 	if facts.Resident {
@@ -252,7 +253,7 @@ func (p *Pack) vatEligibility(facts TaxChoiceFacts) (string, []string) {
 		reasons = append(reasons, ReasonNoEconomicActivity)
 		failed = true
 	}
-	voluntary, band := p.vatBand(facts.AnnualTurnover, facts.Today)
+	voluntary, band := p.vatBand(facts.AnnualTurnover, day)
 	switch band {
 	case vatBandMissingPolicy:
 		return TaxOutcomeRefused, append(reasons, ReasonMissingPolicy)

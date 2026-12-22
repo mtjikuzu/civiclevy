@@ -8,6 +8,7 @@ const DefaultGuardCostLimit uint64 = 10
 type EvalOption func(*evalConfig)
 
 type evalConfig struct {
+	evaluationDay      string
 	evidenceChannel    string
 	backdateAuthorized bool
 	amendment          bool
@@ -37,4 +38,10 @@ func newEvalConfig(opts []EvalOption) evalConfig {
 // WithEvidenceChannel selects the documentary rules for the request channel.
 func WithEvidenceChannel(channel string) EvalOption {
 	return func(c *evalConfig) { c.evidenceChannel = channel }
+}
+
+// WithEvaluationDay separates the eligibility decision from the effective
+// day used to check membership and branch status for a backdated activation.
+func WithEvaluationDay(day string) EvalOption {
+	return func(c *evalConfig) { c.evaluationDay = day }
 }
