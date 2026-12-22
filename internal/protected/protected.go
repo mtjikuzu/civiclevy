@@ -152,3 +152,8 @@ func (k Key) BlindIndex(kind, value string) string {
 	mac.Write([]byte(kind + "\x00" + value))
 	return hex.EncodeToString(mac.Sum(nil))
 }
+
+// EIDIndex binds registration and civil notifications to the same protected subject.
+func (k Key) EIDIndex(subject string) string {
+	return k.BlindIndex("national-eid", subject)
+}

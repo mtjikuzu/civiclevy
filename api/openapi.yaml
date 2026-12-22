@@ -3250,6 +3250,51 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/civil-death-notifications:
+    post:
+      operationId: post_api_v1_civil_death_notifications
+      tags: [Taxpayer status]
+      summary: Process an authenticated civil death notification
+      description: A maker supplies a trusted local inbox handle. A unique verified eID match in the serving office opens a pending closure, links supplied executors and stops automatic non-filer penalties. The response does not disclose a match. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [maker]
+        ownership: maker_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A maker whose active office is in scope and matches the party's serving office.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [notification]
+              properties:
+                notification: { type: string, pattern: '^[A-Za-z0-9_-]{1,128}$' }
+            example: { notification: death701 }
+      responses:
+        '200':
+          description: Notification processed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [processed]
+                properties:
+                  processed: { type: boolean }
+              example: { processed: true }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/taxpayers/{tin}/closure-requests:
     parameters:
       - $ref: '#/components/parameters/TinPath'
