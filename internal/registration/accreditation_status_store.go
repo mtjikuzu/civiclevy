@@ -67,3 +67,16 @@ func approveAccreditationChange(ctx context.Context, db store.DBTX, ref string, 
 	_, err = db.Exec(ctx, `UPDATE accreditation_status_request SET approved_by=$2,approved_at=$3 WHERE reference=$1`, c.Reference, checker, now)
 	return err
 }
+
+func listExpiringAccreditations(ctx context.Context, db store.DBTX, office, today string, days int) ([]expiringAccreditation, error) {
+	// Compare the day difference so a large window cannot overflow date addition.
+	rows, err := db.Query(ctx, `SELECT a.reference,a.party,p.display_name,a.subtype,a.exemption_scope,
+ to_char(a.valid_end,'YYYY-MM-DD'),a.state
+ FROM accreditation_exemption a JOIN party p ON p.reference=a.party
+ WHERE p.office=$1 AND a.valid_end > $2::date AND a.valid_end - $2::date <= $3::bigint
+ ORDER BY a.valid_end,p.display_name,a.reference`, office, today, days)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[expiringAccreditation])
+}

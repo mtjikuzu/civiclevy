@@ -92,3 +92,13 @@ func (a accreditationSnapshot) effectiveState(day, approved string) string {
 	}
 	return accreditationStateActive
 }
+
+type expiringAccreditation struct {
+	Reference      string `json:"reference"`
+	Party          string `json:"party"`
+	PartyName      string `json:"party_name"`
+	Subtype        string `json:"subtype"`
+	ExemptionScope string `json:"exemption_scope"`
+	ValidEnd       string `json:"valid_end"`
+	State          string `json:"state"`
+}

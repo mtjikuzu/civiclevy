@@ -3,6 +3,7 @@ package registration
 import (
 	"context"
 	"crypto/rand"
+	"strconv"
 	"strings"
 	"time"
 
@@ -128,7 +129,7 @@ func (s *Service) accreditationOn(ctx context.Context, actor auth.Principal, req
 		in := auditReadInput{office: refusalOffice(actor), requestID: requestID, purpose: purposeAccreditation, targetKind: purposeAccreditation, target: ref, reason: day}
 		a, err := lockAccreditation(ctx, tx, ref)
 		switch {
-		case actor.ID == "" || !actor.HasAnyRole(auth.RoleMaker, auth.RoleChecker, auth.RoleAuditor) || !s.validStaffOffice(actor):
+		case !s.canReadAccreditations(actor):
 			outcome = domain.ErrForbidden
 		case err != nil:
 			if !isRefusal(err) {
@@ -152,6 +153,48 @@ func (s *Service) accreditationOn(ctx context.Context, actor auth.Principal, req
 	})
 	if err != nil {
 		return accreditationStatus{}, err
+	}
+	return out, outcome
+}
+
+func (s *Service) canReadAccreditations(actor auth.Principal) bool {
+	return actor.ID != "" && actor.HasAnyRole(auth.RoleMaker, auth.RoleChecker, auth.RoleAuditor) && s.validStaffOffice(actor)
+}
+
+func (s *Service) expiryWindow(actor auth.Principal, values []string) (int, error) {
+	if !s.canReadAccreditations(actor) {
+		return 0, domain.ErrForbidden
+	}
+	if len(values) == 0 {
+		return s.pack.Scheduling.SuspensionExpiryWarningDays, nil
+	}
+	days, err := strconv.Atoi(values[0])
+	if len(values) != 1 || err != nil || days <= 0 {
+		return 0, validationError(issueList{{Pointer: "/days", Reason: reasonInvalidValue, Detail: "expected one positive number of days"}})
+	}
+	return days, nil
+}
+
+func (s *Service) expiringAccreditations(ctx context.Context, actor auth.Principal, requestID string, values []string) ([]expiringAccreditation, error) {
+	var out []expiringAccreditation
+	days, outcome := s.expiryWindow(actor, values)
+	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		in := auditReadInput{office: refusalOffice(actor), requestID: requestID, purpose: purposeAccreditation, targetKind: "accreditation_expiry_list", target: string(actor.Office)}
+		if outcome != nil {
+			in.reason = refusalReason(outcome)
+			return s.recordReadDenied(ctx, tx, actor, in)
+		}
+		today := s.clock.Now().UTC().Format(time.DateOnly)
+		rows, err := listExpiringAccreditations(ctx, tx, in.office, today, days)
+		if err != nil {
+			return err
+		}
+		out = rows
+		in.reason = "expiry_window_days=" + strconv.Itoa(days)
+		return s.recordRead(ctx, tx, actor, in)
+	})
+	if err != nil {
+		return nil, err
 	}
 	return out, outcome
 }
