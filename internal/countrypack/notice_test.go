@@ -65,3 +65,18 @@ func TestNoticeHighestActiveVersionAndMaskedIdentifiers(t *testing.T) {
 		t.Errorf("masked body %q", body)
 	}
 }
+
+func TestE1gInvalidDeliveryPolicyRefusedAtLoad(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		key   string
+		value int
+	}{
+		{"maxAttempts", 0}, {"windowHours", -1}, {"windowHours", 3000000}, {"backoffMinutes", 0}, {"backoffMinutes", 72 * 60},
+	} {
+		_, err := loadMutated(t, func(m map[string]any) { obj(m, "noticeDelivery")[tc.key] = tc.value })
+		if err == nil || !strings.Contains(err.Error(), "noticeDelivery") {
+			t.Errorf("%s=%d: %v", tc.key, tc.value, err)
+		}
+	}
+}

@@ -13,6 +13,7 @@
   "languages": [
     { "code": "en", "label": "English" }
   ],
+  "noticeDelivery": {"maxAttempts": 3, "windowHours": 72, "backoffMinutes": 1},
   "notices": {
     "registration_completed": {
       "unmasked": ["tin"],
