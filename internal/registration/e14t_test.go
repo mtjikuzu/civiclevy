@@ -180,3 +180,49 @@ func TestE14tClearanceRejectsSkippedAndTerminalTransitions(t *testing.T) {
 		t.Fatal("pending clearance completed directly")
 	}
 }
+
+func TestE14tFailedClearanceHistoryRollsBackGatesAndExecution(t *testing.T) {
+	t.Parallel()
+	fx := newE3bFixture(t, "000000605", "Rami", "River")
+	s := fx.s
+	c := e3bOpenCase(t, fx, "clearance history")
+	before := lifecycleCounts(t, s)
+	withTriggerFailure(t, s, "deny_gate", "history_record", "clearance_blocked", func() {
+		_, err := s.svc.RecordSuspensionGate(t.Context(), e3bFinalChecker, "gate", c.Reference, SuspensionCheckBalances, SuspensionGateDecisionRequest{Outcome: e3bStringPtr(SuspensionCheckFailed)})
+		if err == nil {
+			t.Fatal("gate committed without history")
+		}
+	})
+	withTriggerFailure(t, s, "deny_clearance", "history_record", "clearance_cleared", func() {
+		_, err := s.svc.EvaluateSuspensionCaseChecks(t.Context(), e3bFinalChecker, "recheck", c.Reference)
+		if err == nil {
+			t.Fatal("recheck committed without history")
+		}
+	})
+	if lifecycleCounts(t, s) != before || e3bCaseState(t, fx, c.Reference) != SuspensionCaseStateOpened || scalarInt(t, s.store, "SELECT count(*) FROM suspension_check WHERE case_ref=$1", c.Reference) != 0 {
+		t.Fatal("failed evaluation retained gate or event")
+	}
+	e3bEvaluate(t, fx, c.Reference)
+	e5cRaiseTrigger(t, s, "suspension_case", "UPDATE", "deny_execution")
+	e3bAssertApprovalFails(t, fx, c, "execution", "execution should fail")
+	e3bAssertExecutionRolledBack(t, fx, c, 0)
+}
+
+func TestE14tFailedExpiryEventCanBeRetried(t *testing.T) {
+	t.Parallel()
+	s, c, _, _ := expiringRegistration(t)
+	c.Set(december(32))
+	before := lifecycleCounts(t, s)
+	withTriggerFailure(t, s, "deny_expiry", "history_record", "credential_expired", func() {
+		if _, err := s.svc.RunDailyWork(t.Context(), ScheduledServicePrincipal(), "failed-expiry"); err == nil {
+			t.Fatal("expiry committed without history")
+		}
+	})
+	if scalarInt(t, s.store, "SELECT count(*) FROM issued_credential WHERE expiry_recorded_at IS NOT NULL") != 0 || lifecycleCounts(t, s)[1] != before[1] {
+		t.Fatal("failure left expiry or outbox rows")
+	}
+	e3aRunDaily(t, s.svc, "retry-expiry")
+	if scalarInt(t, s.store, "SELECT count(*) FROM issued_credential WHERE expiry_recorded_at IS NOT NULL") != 1 {
+		t.Fatal("retry did not record expiry")
+	}
+}

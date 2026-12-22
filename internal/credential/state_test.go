@@ -126,3 +126,77 @@ func TestSignedIssueRollsBackWhenHistoryFails(t *testing.T) {
 		t.Fatalf("rows after rollback: %d, %v", count, err)
 	}
 }
+
+func TestSupersessionRefusesStaleRevisionAndRollsBackWriteFailures(t *testing.T) {
+	t.Parallel()
+	st := storetest.New(t)
+	const taxpayer = "supersession"
+	seedTaxpayer(t, st, taxpayer)
+	signer, _ := e9aSigner(t)
+	req := e9aSignedIssueRequest(t, signer, "original", taxpayer)
+	first, err := IssueSigned(t.Context(), st, req, testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		for _, tc := range []struct {
+			status   string
+			revision int
+		}{{StatusValid, 2}, {StatusInvalid, 1}} {
+			item := currentCredential{Credential: Credential{Reference: first.Reference, Taxpayer: taxpayer, Status: tc.status}, revision: tc.revision}
+			if _, err := revoke(ctx, tx, []currentCredential{item}, req.EffectiveDate, testNow); !errors.Is(err, errTransition) {
+				t.Fatalf("expected conflict with %s revision %d: %v", tc.status, tc.revision, err)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, failure := range []string{
+		`ALTER TABLE issued_credential ADD CHECK (status='valid')`,
+		`ALTER TABLE credential_stream ADD CHECK (revision=1)`,
+		`ALTER TABLE domain_events_outbox ADD CHECK (data->>'action'<>'credential_revoked')`,
+	} {
+		err = st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, failure); err != nil {
+				t.Fatal(err)
+			}
+			_, err := SupersedeTx(ctx, tx, taxpayer, "", req.EffectiveDate, testNow)
+			return err
+		})
+		if err == nil {
+			t.Fatalf("superseded despite %s", failure)
+		}
+		records, err := ListByTaxpayer(t.Context(), st, taxpayer)
+		if err != nil || len(records) != 1 || records[0].Status != StatusValid {
+			t.Fatalf("original after rollback: %v %v", records, err)
+		}
+	}
+}
+
+func TestCredentialChangesRequireUsableTransaction(t *testing.T) {
+	t.Parallel()
+	st := storetest.New(t)
+	if _, err := IssueSigned(t.Context(), signedRowsDB{}, SignedIssueRequest{}, testNow); err == nil {
+		t.Fatal("accepted a nontransactional handle")
+	}
+	err := st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		cancelled, cancel := context.WithCancel(ctx)
+		cancel()
+		day := testNow.Format(time.DateOnly)
+		if err := RevokeRefundTx(cancelled, tx, "mission", day, testNow); err == nil {
+			t.Fatal("revocation ignored cancellation")
+		}
+		if err := RecordExpiryTx(cancelled, tx, day, testNow); err == nil {
+			t.Fatal("expiry ignored cancellation")
+		}
+		if _, err := SupersedeTx(cancelled, tx, "owner", "", day, testNow); err == nil {
+			t.Fatal("replacement ignored cancellation")
+		}
+		return context.Canceled
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+}
