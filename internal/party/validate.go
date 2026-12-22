@@ -963,8 +963,8 @@ func validateMoneyValue(decimal *domain.Decimal, pointer string, fracDigits int,
 	if decimal == nil {
 		return
 	}
-	if err := decimal.CheckPrecision(fracDigits); err != nil {
-		out.add(pointer, "invalid_money", "has excess precision for the pack")
+	if _, _, err := domain.ParseMoneyInput(decimal.String(), fracDigits); err != nil {
+		out.add(pointer, "invalid_money", "has excess precision or is out of range for the pack")
 	}
 }
 
