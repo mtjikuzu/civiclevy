@@ -2013,6 +2013,121 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/accreditations/{reference}/status:
+    parameters:
+      - $ref: '#/components/parameters/AccreditationPath'
+    get:
+      operationId: get_api_v1_accreditations_reference_status
+      tags: [Taxpayer]
+      summary: Read effective accreditation status
+      description: Returns the state on the requested day and the current revision. The start date is inclusive and the end date exclusive.
+      parameters:
+        - name: date
+          in: query
+          required: true
+          schema: { type: string, format: date }
+          example: '2026-05-01'
+      x-access-policy:
+        roles: [maker, checker, auditor]
+        ownership: staff_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A maker, checker or auditor whose active office is in scope and matches the party's serving office.
+      responses:
+        '200':
+          description: Effective state and current revision
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccreditationStatus' }
+              examples:
+                example: { $ref: '#/components/examples/AccreditationStatusExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/accreditations/{reference}/status-requests:
+    parameters:
+      - $ref: '#/components/parameters/AccreditationPath'
+    post:
+      operationId: post_api_v1_accreditations_reference_status_requests
+      tags: [Taxpayer]
+      summary: Propose an accreditation status change
+      description: Request suspension, revocation or restoration for an accreditation, exemption or approved programme. Supply the current revision and a reason. The effective date must fall between the start and today and cannot precede the last decision.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [maker]
+        ownership: maker_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A maker whose active office is in scope and matches the party's serving office.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AccreditationProposal' }
+            examples:
+              example: { $ref: '#/components/examples/AccreditationProposalExample' }
+      responses:
+        '200':
+          description: Accreditation change and original revision
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccreditationChange' }
+              examples:
+                example: { $ref: '#/components/examples/PendingAccreditationExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/accreditations/{reference}/status-requests/{request}/approve:
+    parameters:
+      - $ref: '#/components/parameters/AccreditationPath'
+      - $ref: '#/components/parameters/AccreditationRequestPath'
+    post:
+      operationId: post_api_v1_accreditations_reference_status_requests_request_approve
+      tags: [Taxpayer]
+      summary: Approve an accreditation status change
+      description: An independent checker confirms the original accreditation revision. The registry applies the status and filing signals together. Expired records need renewal and revoked or withdrawn records cannot be restored.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [checker]
+        ownership: checker_same_office_independent
+        office: party_same_office
+        separation_of_duties: true
+        requires_principal: true
+        description: A checker whose active office is in scope and matches the party's serving office, and who is not a contributor to the registration or the maker of the status proposal.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AccreditationApproval' }
+            examples:
+              example: { $ref: '#/components/examples/AccreditationApprovalExample' }
+      responses:
+        '200':
+          description: Accreditation change and original revision
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccreditationChange' }
+              examples:
+                example: { $ref: '#/components/examples/ApprovedAccreditationExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/taxpayers/{tin}/successions:
     parameters:
       - $ref: '#/components/parameters/TinPath'
@@ -6013,6 +6128,20 @@ components:
       description: Letter reference from the office print queue.
       schema: { type: string, pattern: '^[1-9][0-9]*$' }
       example: '12'
+    AccreditationPath:
+      name: reference
+      in: path
+      required: true
+      description: Accreditation reference from the taxpayer profile.
+      schema: { type: string }
+      example: accred-example1234
+    AccreditationRequestPath:
+      name: request
+      in: path
+      required: true
+      description: Reference of the proposed status change.
+      schema: { type: string }
+      example: acc-change-example1234
     ReferencePath:
       name: reference
       in: path
@@ -7406,17 +7535,48 @@ components:
         evidence_references:
           type: array
           items: { type: string }
+    AccreditationStatus:
+      type: object
+      required: [state, revision]
+      properties:
+        state: { type: string, enum: [not_started, active, suspended, expired, revoked, withdrawn] }
+        revision: { type: integer, minimum: 1 }
+    AccreditationProposal:
+      type: object
+      required: [state, revision, reason, effective_date]
+      properties:
+        state: { type: string, enum: [active, suspended, revoked] }
+        revision: { type: integer, minimum: 1 }
+        reason: { type: string, minLength: 1 }
+        effective_date: { type: string, format: date }
+    AccreditationApproval:
+      type: object
+      additionalProperties: false
+      required: [revision]
+      properties:
+        revision: { type: integer, minimum: 1 }
+    AccreditationChange:
+      type: object
+      required: [reference, approved, state, revision, reason, effective_date]
+      properties:
+        reference: { type: string }
+        approved: { type: boolean }
+        state: { type: string, enum: [active, suspended, revoked] }
+        revision: { type: integer, minimum: 1 }
+        reason: { type: string }
+        effective_date: { type: string, format: date }
     AccreditationView:
       type: object
-      required: [reference, subtype, accreditation_number, exemption_scope, valid_start, valid_end, state]
+      required: [reference, subtype, accreditation_number, exemption_scope, valid_start, valid_end, state, revision]
       properties:
+        revision: { type: integer, minimum: 1 }
         reference: { type: string }
         subtype: { type: string }
         accreditation_number: { type: string }
         exemption_scope: { type: string }
         valid_start: { type: string, format: date }
         valid_end: { type: string, format: date }
-        state: { type: string, enum: [active, suspended] }
+        state: { type: string, enum: [active, suspended, expired, revoked, withdrawn] }
         suspended_at: { type: string, format: date-time }
     FilingSignal:
       type: object
@@ -8921,6 +9081,16 @@ components:
         selections:
           - type: vat
             voluntary: true
+    AccreditationStatusExample:
+      value: { state: active, revision: 1 }
+    AccreditationProposalExample:
+      value: { state: suspended, revision: 1, reason: Eligibility under review, effective_date: '2026-05-01' }
+    AccreditationApprovalExample:
+      value: { revision: 1 }
+    PendingAccreditationExample:
+      value: { reference: acc-change-example1234, approved: false, state: suspended, revision: 1, reason: Eligibility under review, effective_date: '2026-05-01' }
+    ApprovedAccreditationExample:
+      value: { reference: acc-change-example1234, approved: true, state: suspended, revision: 1, reason: Eligibility under review, effective_date: '2026-05-01' }
     SuccessionApprovalExample:
       value: { revision: 1 }
     SuccessionRequestExample:
