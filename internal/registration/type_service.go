@@ -89,7 +89,7 @@ func (s *Service) executeTypeRegistrationAction(ctx context.Context, actor auth.
 	if outcomeErr != nil {
 		return TypeRegistration{}, outcomeErr
 	}
-	if err := hydrateTypeRegistration(ctx, s.store, &out); err != nil {
+	if err := hydrateDatedRegistration(ctx, s.store, &out, s.clock.Now().UTC().Format(isoDateLayout)); err != nil {
 		return TypeRegistration{}, err
 	}
 	return out, nil
@@ -842,7 +842,7 @@ func (s *Service) enrichDatedMemberships(ctx context.Context, tx pgx.Tx, registr
 		if err := projectFrequency(ctx, tx, &registrations[i], day); err != nil {
 			return err
 		}
-		if err := hydrateTypeRegistration(ctx, tx, &registrations[i]); err != nil {
+		if err := hydrateDatedRegistration(ctx, tx, &registrations[i], day); err != nil {
 			return err
 		}
 		registrations[i].State = membershipStateAsOf(registrations[i], day)

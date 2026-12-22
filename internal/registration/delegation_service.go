@@ -176,6 +176,11 @@ func (s *Service) delegatedRead(ctx context.Context, tx pgx.Tx, in delegatedComm
 	}
 
 	if in.Action == delegatedView {
+		for i := range regs {
+			if err := projectDetails(ctx, tx, &regs[i], scope.now.Format(time.DateOnly)); err != nil {
+				return nil, err
+			}
+		}
 		return regs, nil
 	}
 	history := []audit.HistoryEntry{}

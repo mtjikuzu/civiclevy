@@ -595,7 +595,7 @@ const typeRegistrationSelect = `SELECT r.reference, r.taxpayer, r.type, r.state,
 	       r.compulsory, r.compulsory_source, r.compulsory_evidence_reference,
 	       COALESCE(to_char(r.statutory_start, 'YYYY-MM-DD'), ''),
 	       r.approved_by, r.approved_at, r.branch_reference, COALESCE(r.fin,''), r.dormant, r.exempt,
-           (SELECT details FROM type_registration_details WHERE registration=r.reference)
+           (SELECT details FROM type_registration_details WHERE registration=r.reference AND version=1)
 	FROM type_registration r`
 
 func scanTypeRegistration(scanner rowScanner) (TypeRegistration, error) {

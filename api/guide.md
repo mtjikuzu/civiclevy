@@ -386,6 +386,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/taxpayers/{tin}/mandates/{mandate}/withdraw` | `post_api_v1_taxpayers_tin_mandates_mandate_withdraw` |
 | POST | `/api/v1/taxpayers/{tin}/mandates/{mandate}/revoke` | `post_api_v1_taxpayers_tin_mandates_mandate_revoke` |
 | POST | `/api/v1/taxpayers/{tin}/mandates/{mandate}/renounce` | `post_api_v1_taxpayers_tin_mandates_mandate_renounce` |
+| POST | `/api/v1/taxpayers/{tin}/tax-types/{reference}/details` | `proposeDetailVersion` |
+| POST | `/api/v1/taxpayers/{tin}/tax-types/{reference}/details/approve` | `approveDetailVersion` |
 | POST | `/api/v1/taxpayers/{tin}/tax-types/{reference}/approve` | `post_api_v1_taxpayers_tin_tax_types_reference_approve` |
 | POST | `/api/v1/taxpayers/{tin}/tax-types/{reference}/reject` | `post_api_v1_taxpayers_tin_tax_types_reference_reject` |
 | POST | `/api/v1/taxpayers/{tin}/tax-types/{reference}/withdraw` | `post_api_v1_taxpayers_tin_tax_types_reference_withdraw` |

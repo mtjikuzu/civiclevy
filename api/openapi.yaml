@@ -4720,6 +4720,88 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/tax-types/{reference}/details:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+      - $ref: '#/components/parameters/ReferencePath'
+    post:
+      operationId: proposeDetailVersion
+      tags: [Tax types]
+      summary: Propose new registration details
+      description: Supply the current details_version as version and a complete replacement declaration with a later start. Pending details do not affect membership. Filing frequency changes require separate approval through /api/v1/frequency-changes. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant, maker]
+        ownership: owner_or_maker_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: The party owner, or a maker whose active office is in scope and matches the party's serving office. Other roles receive 403.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DetailProposal' }
+            examples:
+              example: { $ref: '#/components/examples/DetailProposalExample' }
+      responses:
+        '200':
+          description: Pending details version
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DetailVersion' }
+              examples:
+                example: { $ref: '#/components/examples/DetailProposalResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/tax-types/{reference}/details/approve:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+      - $ref: '#/components/parameters/ReferencePath'
+    post:
+      operationId: approveDetailVersion
+      tags: [Tax types]
+      summary: Approve the pending registration details
+      description: An independent checker approves the specified pending version. The previous version ends the day before the approved start. Read tax type membership by date to see the version in force. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [checker]
+        ownership: checker_same_office_independent
+        office: party_same_office
+        separation_of_duties: true
+        requires_principal: true
+        description: A checker whose active office is in scope and matches the party's serving office, and who is not a contributor to the registration or the maker of the status proposal.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DetailApproval' }
+            examples:
+              example: { $ref: '#/components/examples/DetailApprovalExample' }
+      responses:
+        '200':
+          description: Approved details version
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DetailVersion' }
+              examples:
+                example: { $ref: '#/components/examples/DetailApprovalResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/taxpayers/{tin}/tax-types/{reference}/approve:
     parameters:
       - $ref: '#/components/parameters/TinPath'
@@ -8153,6 +8235,28 @@ components:
         beneficiary: { type: string, maxLength: 160, description: Beneficiary name for a trust subtype. }
         correspondence_preference: { type: string, maxLength: 40, description: Optional correspondence delivery preference. }
         postal_preference: { type: string, maxLength: 40, description: Optional postal delivery preference. }
+    DetailApproval:
+      type: object
+      additionalProperties: false
+      required: [version]
+      properties:
+        version: { type: integer, minimum: 2 }
+    DetailProposal:
+      type: object
+      additionalProperties: false
+      required: [version, effective_start, details]
+      properties:
+        version: { type: integer, minimum: 1 }
+        effective_start: { type: string, format: date }
+        details: { $ref: '#/components/schemas/RegistrationDetails' }
+    DetailVersion:
+      type: object
+      required: [version, effective_start, details, pending]
+      properties:
+        version: { type: integer, minimum: 2 }
+        effective_start: { type: string, format: date }
+        details: { $ref: '#/components/schemas/RegistrationDetails' }
+        pending: { type: boolean }
     RegistrationDetails:
       type: object
       additionalProperties: false
@@ -8633,6 +8737,9 @@ components:
         provisional: { type: boolean }
         dormant: { type: boolean }
         exempt: { type: boolean }
+        details_version: { type: integer, minimum: 1 }
+        details_start: { type: string, format: date, description: First day of this declaration. }
+        details_end: { type: string, format: date, description: Last inclusive day of this declaration. }
         details: { $ref: '#/components/schemas/RegistrationDetails' }
         pack_version: { type: string }
         source_application: { type: string }
@@ -10752,6 +10859,14 @@ components:
     ApproveRequestExample:
       value:
         revision: 1
+    DetailProposalExample:
+      value: { version: 1, effective_start: '2027-06-01', details: { permanent: 10, temporary: 7, total: 17, pay_day: 31 } }
+    DetailApprovalExample:
+      value: { version: 2 }
+    DetailProposalResult:
+      value: { version: 2, effective_start: '2027-06-01', details: { permanent: 10, temporary: 7, total: 17, pay_day: 31 }, pending: true }
+    DetailApprovalResult:
+      value: { version: 2, effective_start: '2027-06-01', details: { permanent: 10, temporary: 7, total: 17, pay_day: 31 }, pending: false }
     TypeApproveRequestExample:
       value:
         revision: 1
