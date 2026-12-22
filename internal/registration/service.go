@@ -594,19 +594,20 @@ func (s *Service) authorizeCompulsoryTypeChecker(ctx context.Context, tx pgx.Tx,
 }
 
 type historyInput struct {
-	target    string
-	revision  int
-	action    string
-	actor     domain.PrincipalID
-	office    string
-	previous  string
-	next      string
-	changed   []string
-	reason    string
-	purpose   string
-	channel   string
-	requestID string
-	metadata  map[string]any
+	previousRevision int
+	target           string
+	revision         int
+	action           string
+	actor            domain.PrincipalID
+	office           string
+	previous         string
+	next             string
+	changed          []string
+	reason           string
+	purpose          string
+	channel          string
+	requestID        string
+	metadata         map[string]any
 }
 
 func (s *Service) writeHistory(ctx context.Context, tx pgx.Tx, in historyInput) error {
@@ -621,6 +622,7 @@ func (s *Service) writeHistoryMetadata(ctx context.Context, tx pgx.Tx, in histor
 	return s.audit.WriteHistory(ctx, tx, audit.HistoryRecord{
 		Target:               in.target,
 		TargetRevision:       in.revision,
+		PreviousRevision:     in.previousRevision,
 		Action:               in.action,
 		Actor:                in.actor,
 		Office:               officeOr(in.office, fallbackOffice),

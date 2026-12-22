@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
@@ -57,7 +58,9 @@ func insertRoleRequest(ctx context.Context, db store.DBTX, c RepresentativeRoleC
 	if err != nil {
 		return fmt.Errorf("insert representative role request: %w", err)
 	}
-	return nil
+	return audit.WriteState(ctx, db, audit.StateChange{
+		Target: c.Reference, Kind: "representative_role_request", Action: ActionRoleChangeProposed, After: c.DecisionState, Reason: c.Reason, At: c.CreatedAt,
+	})
 }
 
 type roleRequestDecision struct {
@@ -81,7 +84,12 @@ func decideRoleRequest(ctx context.Context, db store.DBTX, d roleRequestDecision
 	if err != nil {
 		return false, fmt.Errorf("decide representative role request: %w", err)
 	}
-	return tag.RowsAffected() == 1, nil
+	if tag.RowsAffected() != 1 {
+		return false, nil
+	}
+	return true, audit.WriteState(ctx, db, audit.StateChange{
+		Target: d.reference, Kind: "representative_role_request", Action: "role_request_" + d.decisionState, Before: RoleRequestPending, After: d.decisionState, Reason: d.reason, At: d.now,
+	})
 }
 
 func loadRolePendingRequest(ctx context.Context, db store.DBTX, agent string) (bool, error) {

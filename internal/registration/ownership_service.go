@@ -39,7 +39,7 @@ func (s *Service) SubmitOwnershipDeclaration(ctx context.Context, actor auth.Pri
 	now := s.clock.Now().UTC()
 	var out OwnershipDeclaration
 	var outcomeErr error
-	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+	err := s.store.WithTx(auth.WithPrincipal(ctx, actor), func(ctx context.Context, tx pgx.Tx) error {
 		decl, err := s.submitOwnershipCore(ctx, tx, actor, requestID, tin, req, now)
 		if err == nil {
 			out = decl
@@ -194,7 +194,7 @@ func (s *Service) ApproveOwnershipDeclaration(ctx context.Context, actor auth.Pr
 	now := s.clock.Now().UTC()
 	var out OwnershipVersion
 	var outcomeErr error
-	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+	err := s.store.WithTx(auth.WithPrincipal(ctx, actor), func(ctx context.Context, tx pgx.Tx) error {
 		version, err := s.approveOwnershipCore(ctx, tx, actor, requestID, tin, reference, now)
 		if err == nil {
 			out = version

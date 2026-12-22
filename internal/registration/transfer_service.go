@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/outbound"
@@ -441,6 +442,7 @@ func (s *Service) ProcessPromotionRequests(ctx context.Context, actor auth.Princ
 func (s *Service) consumePromotionRequest(ctx context.Context, actor auth.Principal, requestID string,
 	req outbound.Request) (TransferCase, bool, error) {
 	now := s.clock.Now().UTC()
+	ctx = audit.WithOrigin(auth.WithPrincipal(ctx, actor), "promotion_requests")
 	opened := false
 	var out TransferCase
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {

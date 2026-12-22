@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/store"
@@ -349,6 +350,7 @@ func (s *Service) RecordSuspensionGate(ctx context.Context, actor auth.Principal
 	}
 	now := s.clock.Now().UTC()
 	var out SuspensionCase
+	ctx = api.WithRequestID(auth.WithPrincipal(ctx, actor), requestID)
 	err = s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		c, err := s.authorizeGateRecording(ctx, tx, actor, reference, req.Revision)
 		if err != nil {

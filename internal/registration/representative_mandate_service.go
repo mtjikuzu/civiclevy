@@ -22,7 +22,7 @@ func (s *Service) OfferMandate(ctx context.Context, actor auth.Principal, reques
 	now := s.clock.Now().UTC()
 	var out RepresentativeMandate
 	var outcomeErr error
-	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+	err := s.store.WithTx(auth.WithPrincipal(ctx, actor), func(ctx context.Context, tx pgx.Tx) error {
 		m, err := s.offerMandateCore(ctx, tx, actor, requestID, tin, req, now)
 		if err == nil {
 			out = m
@@ -529,7 +529,7 @@ func (s *Service) MandateAction(ctx context.Context, actor auth.Principal, reque
 	now := s.clock.Now().UTC()
 	var out RepresentativeMandate
 	var outcomeErr error
-	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+	err := s.store.WithTx(auth.WithPrincipal(ctx, actor), func(ctx context.Context, tx pgx.Tx) error {
 		m, err := s.mandateActionCore(ctx, tx, mandateActionInput{actor: actor, requestID: requestID, tin: tin, reference: reference, action: action, req: req, now: now})
 		if err == nil {
 			out = m
@@ -675,7 +675,7 @@ func (s *Service) applyMandateTransition(ctx context.Context, tx pgx.Tx, in mand
 	if target == MandateStateAccepted {
 		reasonText = "mandate accepted"
 	}
-	if err := s.writeHistory(ctx, tx, historyInput{target: m.Reference, revision: m.Revision, action: event.Action, actor: actor.ID, office: clientParty.Office, previous: previous, next: target, changed: event.ChangedFields, reason: reasonText, purpose: mandatePurpose, channel: channelForActor(actor), requestID: requestID}); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: m.Reference, previousRevision: m.Revision, revision: m.Revision + 1, action: event.Action, actor: actor.ID, office: clientParty.Office, previous: previous, next: target, changed: event.ChangedFields, reason: reasonText, purpose: mandatePurpose, channel: channelForActor(actor), requestID: requestID}); err != nil {
 		return RepresentativeMandate{}, err
 	}
 	return updated, nil
@@ -744,7 +744,7 @@ func (s *Service) expireMandatesTx(ctx context.Context, tx pgx.Tx, actor auth.Pr
 		if !updated {
 			continue
 		}
-		if err := s.writeHistory(ctx, tx, historyInput{target: m.Reference, revision: m.Revision, action: event.Action, actor: actor.ID, office: fallbackOffice, previous: previous, next: MandateStateExpired, changed: event.ChangedFields, reason: mandateExpiredReason, purpose: mandatePurpose, channel: channelService, requestID: requestID}); err != nil {
+		if err := s.writeHistory(ctx, tx, historyInput{target: m.Reference, previousRevision: m.Revision, revision: m.Revision + 1, action: event.Action, actor: actor.ID, office: fallbackOffice, previous: previous, next: MandateStateExpired, changed: event.ChangedFields, reason: mandateExpiredReason, purpose: mandatePurpose, channel: channelService, requestID: requestID}); err != nil {
 			return err
 		}
 		result.Order = append(result.Order, DailyWorkStep{

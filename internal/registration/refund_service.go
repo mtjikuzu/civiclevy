@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/credential"
@@ -74,6 +75,7 @@ func uniqueSignatories(names []string) bool {
 }
 
 func (s *Service) changeRefund(ctx context.Context, c refundCommand) (refundCertificate, error) {
+	ctx = api.WithRequestID(auth.WithPrincipal(ctx, c.actor), c.requestID)
 	var out refundCertificate
 	var outcome error
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {

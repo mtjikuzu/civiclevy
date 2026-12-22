@@ -302,7 +302,7 @@ func (s *Service) commitTransferHandoverTx(ctx context.Context, tx pgx.Tx, actor
 	}); err != nil {
 		return TransferCase{}, err
 	}
-	if err := s.writeHistory(ctx, tx, historyInput{target: c.Reference, revision: c.Revision + 1, action: ActionTransferHandedOver, actor: actor.ID, office: c.FromOffice, previous: TransferStatePending, next: TransferStateTransferred, changed: []string{fieldState, "approved_by", "evidence_references", "handover_warnings"}, reason: "transfer_handover", purpose: purposeTransfer, channel: channelForActor(actor), requestID: requestID}); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: c.Reference, previousRevision: c.Revision, revision: c.Revision + 1, action: ActionTransferHandedOver, actor: actor.ID, office: c.FromOffice, previous: TransferStatePending, next: TransferStateTransferred, changed: []string{fieldState, "approved_by", "evidence_references", "handover_warnings"}, reason: "transfer_handover", purpose: purposeTransfer, channel: channelForActor(actor), requestID: requestID}); err != nil {
 		return TransferCase{}, err
 	}
 	c.State = TransferStateTransferred

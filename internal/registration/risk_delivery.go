@@ -12,6 +12,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/api"
+	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
@@ -260,6 +262,7 @@ func (s *Service) ProcessDueRiskDeliveries(ctx context.Context, actor auth.Princ
 		return RiskDeliveryProcessingResult{}, s.recordDueWorkFailed(ctx, actor, requestID, "risk_delivery", err)
 	}
 	now := s.clock.Now().UTC()
+	ctx = audit.WithOrigin(api.WithRequestID(auth.WithPrincipal(ctx, actor), requestID), "risk_delivery")
 	refs, err := loadDueRiskDeliveryRefs(ctx, s.store, now)
 	if err != nil {
 		return RiskDeliveryProcessingResult{}, err
@@ -308,7 +311,7 @@ func (s *Service) attemptRiskDelivery(ctx context.Context, eventReference string
 			return fmt.Errorf("review delivery %s missing after attempt", eventReference)
 		}
 		processed = true
-		return nil
+		return audit.WriteState(ctx, tx, audit.StateChange{Target: eventReference, Kind: "risk_delivery", Action: "risk_delivery_attempted", Before: delivery.State, After: updated.State, Reason: result.reason, At: now})
 	})
 	return updated, processed, err
 }
