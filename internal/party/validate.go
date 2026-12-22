@@ -884,7 +884,7 @@ func validateEconomic(p *Profile, kind, purpose string, pack *countrypack.Pack, 
 	validateMoneyFields(p, pack, out)
 	validateEmployeeCount(p, out)
 	if p.BankReference != nil {
-		validateBankReference(p, pack, out)
+		validateBankReference(p.BankReference, pointerBankReference, pack, out)
 	}
 }
 
@@ -924,18 +924,18 @@ func validateEmployeeCount(p *Profile, out *issueList) {
 	}
 }
 
-func validateBankReference(p *Profile, pack *countrypack.Pack, out *issueList) {
-	if !checkText(p.BankReference, pointerBankReference, 40, true, out) {
+func validateBankReference(token *string, pointer string, pack *countrypack.Pack, out *issueList) {
+	if !checkText(token, pointer, 40, true, out) {
 		return
 	}
-	normalized, err := normalizeIdentifier(*p.BankReference)
+	normalized, err := normalizeIdentifier(*token)
 	if err != nil {
-		out.add(pointerBankReference, "invalid_format", reasonIdentifierFormat)
+		out.add(pointer, "invalid_format", reasonIdentifierFormat)
 		return
 	}
-	*p.BankReference = normalized
+	*token = normalized
 	if !matchesFormat(pack.Identity.BankToken, normalized) {
-		out.add(pointerBankReference, "invalid_format", "does not match the bank token format")
+		out.add(pointer, "invalid_format", "does not match the bank token format")
 	}
 }
 

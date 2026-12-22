@@ -5782,6 +5782,22 @@ components:
         postal: { type: string, maxLength: 40, description: Optional postal delivery preference. }
         correspondence_preference: { type: string, maxLength: 40, description: Optional correspondence delivery preference. }
         postal_preference: { type: string, maxLength: 40, description: Optional postal delivery preference. }
+    DigitalVAT:
+      type: object
+      additionalProperties: false
+      description: |
+        Only for self-service digital_vat applications by non-resident organisations supplying
+        cross-border digital or remote services to consumers. Submit corporate facts, role,
+        service, foreign settlement jurisdiction and bank token, plus home_tin or profile.lei.
+        The pack may additionally require a domestic physical address, profile.bank_reference
+        or local fiscal representative evidence. Drafts may be incomplete.
+      properties:
+        role: { type: string, enum: [supplier, deemed_marketplace] }
+        service: { type: string, enum: [digital, remote] }
+        home_tin: { type: string, description: Tax identifier in the country of residence. }
+        settlement_country: { type: string, description: Foreign jurisdiction code from the pack. }
+        settlement_bank_reference: { type: string, description: Foreign settlement bank token. }
+        fiscal_representative_reference: { type: string, description: Evidence token for a local fiscal representative. }
     Profile:
       type: object
       description: Stored proposed party profile snapshot. Money fields are exact nonnegative decimal strings with pack fractional precision (2 digits in the reference pack), never JSON numbers.
@@ -5828,6 +5844,7 @@ components:
         expected_refund: { type: string, pattern: '^[0-9]{1,14}(\.[0-9]{1,2})?$' }
         declared_net_assets: { type: string, pattern: '^[0-9]{1,14}(\.[0-9]{1,2})?$' }
         informal_activity: { type: boolean }
+        digital_vat: { $ref: "#/components/schemas/DigitalVAT" }
         bank_reference: { type: string, description: 12-character alphanumeric bank token. }
         lei: { type: string, description: Optional 20-character ISO 17442 Legal Entity Identifier with valid Mod 97-10 check digits. }
         financial_year_end: { type: string, description: Recurring financial year end as MM-DD; a YYYY-MM-DD value is accepted and normalised to MM-DD. }
@@ -5893,6 +5910,7 @@ components:
         expected_refund: { type: string }
         declared_net_assets: { type: string }
         informal_activity: { type: boolean }
+        digital_vat: { $ref: "#/components/schemas/DigitalVAT" }
         bank_reference: { type: string }
         lei: { type: string }
         financial_year_end: { type: string, description: Recurring financial year end as MM-DD; a YYYY-MM-DD value is accepted and normalised to MM-DD. }
@@ -6419,7 +6437,7 @@ components:
         pass: { $ref: '#/components/schemas/TradingPass' }
         reference: { type: string }
         kind: { type: string, enum: [individual, organisation] }
-        purpose: { type: string, enum: [full, light, profile_amendment, conversion] }
+        purpose: { type: string, enum: [full, light, digital_vat, profile_amendment, conversion] }
         state:
           type: string
           enum: [draft, submitted, held, returned, rejected, approved, completed, cancelled]
@@ -6990,7 +7008,7 @@ components:
       additionalProperties: false
       properties:
         kind: { type: string, enum: [individual, organisation] }
-        purpose: { type: string, enum: [full, light, profile_amendment] }
+        purpose: { type: string, enum: [full, light, digital_vat, profile_amendment] }
         subject_party: { type: string }
         party: { type: string }
         party_ref: { type: string }
@@ -7553,7 +7571,7 @@ components:
         schema: { $ref: '#/components/schemas/OpeningSchema' }
         reference: { type: string }
         kind: { type: string, enum: [individual, organisation] }
-        purpose: { type: string, enum: [full, light, profile_amendment] }
+        purpose: { type: string, enum: [full, light, digital_vat, profile_amendment] }
         state: { type: string, enum: [draft] }
         revision: { type: integer, minimum: 1 }
         owner: { type: string }

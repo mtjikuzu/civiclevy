@@ -509,7 +509,7 @@ func (s *Service) authorizeRead(actor auth.Principal, app Application) error {
 }
 
 func (s *Service) authorizeWrite(actor auth.Principal, app Application) error {
-	if app.Purpose == party.PurposeConversion && app.Owner != string(actor.ID) {
+	if (app.Purpose == party.PurposeConversion || app.Purpose == party.PurposeDigitalVAT) && app.Owner != string(actor.ID) {
 		return domain.ErrNotFound
 	}
 	if app.Owner != "" && actor.ID == domain.PrincipalID(app.Owner) {
@@ -911,6 +911,9 @@ func (s *Service) validateSubmitRequest(app Application, req SubmitRequest, now 
 		return refuse(app.Reference, app.Office, validationError(issues))
 	}
 	today := now.Format(time.DateOnly)
+	if app.Purpose == party.PurposeDigitalVAT && s.isWalkInSubmission(app, req) {
+		issues.add("/walk_in", reasonNotAllowed, "digital VAT requires online self-service")
+	}
 	issues = append(issues, s.compulsorySubmitIssues(app, today)...)
 	if len(issues) > 0 {
 		return refuse(app.Reference, app.Office, validationError(issues))
@@ -927,6 +930,10 @@ func (s *Service) validateSubmitRequest(app Application, req SubmitRequest, now 
 	if err := s.validateEntryProfile(app, now); err != nil {
 		return err
 	}
+	return s.validateSubmissionSelections(app, today)
+}
+
+func (s *Service) validateSubmissionSelections(app Application, today string) error {
 	if len(app.Selections) > 0 {
 		if !app.acceptsSelections() {
 			return refuse(app.Reference, app.Office, validationError(issueList{{
@@ -1403,7 +1410,7 @@ func (s *Service) holdSubmission(ctx context.Context, tx pgx.Tx, in holdSubmissi
 func submissionComplete(app Application, pack *countrypack.Pack, today string, ownership issueList) (bool, error) {
 	missing, invalid := party.CheckCompleteness(app.Kind, app.Purpose, app.Profile, pack, today)
 	invalid = append(invalid, ownership...)
-	if app.State == StateDraft {
+	if app.State == StateDraft && app.Purpose != party.PurposeDigitalVAT {
 		missing = slices.DeleteFunc(missing, verificationInput)
 	}
 	if len(missing) == 0 && len(invalid) == 0 {
@@ -2090,6 +2097,9 @@ func (s *Service) validateApprovalPurpose(ctx context.Context, tx pgx.Tx, app Ap
 		}
 	}
 	switch app.Purpose {
+	case party.PurposeDigitalVAT:
+		// Ordinary completion would issue an unrestricted registration.
+		return refuse(app.Reference, app.Office, ErrStateConflict)
 	case party.PurposeConversion:
 		if err := s.validateEntryProfile(app, now); err != nil {
 			return err

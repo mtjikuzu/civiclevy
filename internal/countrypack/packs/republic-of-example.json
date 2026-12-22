@@ -172,6 +172,7 @@
     { "from": "public_body", "to": "*", "allowed": false, "rule": "legal_form.public_body_immutable" },
     { "from": "international_organisation", "to": "*", "allowed": false, "rule": "legal_form.international_organisation_immutable" }
   ],
+  "digitalVatDomesticRequirements": [],
   "requireSubtype": { "individual": false, "organisation": false },
   "subtypes": [
     { "code": "resident_individual", "label": "Resident individual", "kind": "individual", "residenceStatus": "resident", "documentKinds": { "HOME": [ "card" ], "AWAY": [ "passport" ], "FAR": [ "passport" ] }, "requireArrival": true, "requiredFields": [ "/profile/given_names", "/profile/family_name", "/profile/birth_date", "/profile/nationality" ] },

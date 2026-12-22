@@ -23,7 +23,7 @@ func validateTaxResidency(r *TaxResidency, index int, pack *countrypack.Pack, se
 	base := fmt.Sprintf("/profile/tax_residencies/%d", index)
 	r.Country = strings.TrimSpace(r.Country)
 	validateResidencyCountry(r, base+"/country", pack, out)
-	validateResidencyTIN(r, base+"/tin", out)
+	validateResidencyTIN(&r.TIN, base+"/tin", out)
 	validateResidencyInterval(r, base, out)
 	key := r.Country + "|" + r.TIN + "|" + r.EffectiveStart
 	if seen[key] {
@@ -48,16 +48,16 @@ func validateResidencyCountry(r *TaxResidency, pointer string, pack *countrypack
 	}
 }
 
-func validateResidencyTIN(r *TaxResidency, pointer string, out *issueList) {
-	if !checkText(&r.TIN, pointer, 40, true, out) {
+func validateResidencyTIN(tin *string, pointer string, out *issueList) {
+	if !checkText(tin, pointer, 40, true, out) {
 		return
 	}
-	normalized, err := normalizeIdentifier(r.TIN)
+	normalized, err := normalizeIdentifier(*tin)
 	if err != nil {
 		out.add(pointer, "invalid_format", "must contain letters, digits, spaces or hyphens only")
 		return
 	}
-	r.TIN = normalized
+	*tin = normalized
 }
 
 func validateResidencyInterval(r *TaxResidency, base string, out *issueList) {

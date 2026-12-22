@@ -74,7 +74,7 @@ func (s *Service) checksFor(app Application) []verification {
 		"incorporation_country": stringValue(companyProfile.IncorporationCountry), "company_number": stringValue(companyProfile.CompanyNumber),
 		"registered_name": stringValue(companyProfile.RegisteredName), "incorporation_date": stringValue(companyProfile.IncorporationDate),
 	}}
-	account := verification{recipient: bank, purpose: "validate ownership", required: app.Purpose != purposeLight || p.BankReference != nil,
+	account := verification{recipient: bank, purpose: "validate ownership", required: (app.Purpose != purposeLight && app.Purpose != party.PurposeDigitalVAT) || p.BankReference != nil,
 		fields: map[string]string{"bank_token": stringValue(p.BankReference), "subject_evidence_token": proof}}
 	// Proof is required locally but is not authorised for civil/company dispatch.
 	person.proof, org.proof = proof, proof

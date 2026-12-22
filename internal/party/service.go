@@ -272,13 +272,16 @@ func (s *Service) newDraft(actor auth.Principal, req createRequest, now time.Tim
 	today := now.Format(time.DateOnly)
 	issues := issueList{}
 	kind := choiceValue(req.Kind, "/kind", []string{kindIndividual, kindOrganisation}, &issues)
-	purpose := choiceValue(req.Purpose, "/purpose", []string{purposeFull, purposeLight, PurposeProfileAmendment}, &issues)
+	purpose := choiceValue(req.Purpose, "/purpose", []string{purposeFull, purposeLight, PurposeProfileAmendment, PurposeDigitalVAT}, &issues)
 	profile := Profile{}
 	if req.Profile == nil {
 		issues.add("/profile", "missing", "profile is required")
 	} else {
 		profile = req.Profile.toProfile(s.pack, &issues)
 		validateProfile(kind, ValidationPurpose(purpose), &profile, s.pack, today, &issues)
+		if purpose == PurposeDigitalVAT && source != sourceSelfService {
+			issues.add("/purpose", "not_allowed", "digital VAT requires online self-service")
+		}
 	}
 	if purpose == PurposeProfileAmendment && req.Owner != nil {
 		issues.add("/owner", "not_allowed", "ownership transfer is not allowed")
@@ -618,7 +621,7 @@ func (s *Service) authorizeRead(actor auth.Principal, d Draft) error {
 }
 
 func (s *Service) authorizeWrite(actor auth.Principal, d Draft) error {
-	if d.Purpose == PurposeConversion && d.Owner != string(actor.ID) {
+	if (d.Purpose == PurposeConversion || d.Purpose == PurposeDigitalVAT) && d.Owner != string(actor.ID) {
 		return domain.ErrNotFound
 	}
 	if d.Owner != "" && actor.ID == domain.PrincipalID(d.Owner) {

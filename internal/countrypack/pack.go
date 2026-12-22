@@ -33,14 +33,15 @@ type Pack struct {
 	Roles             []Role         `json:"roles"`
 	RelationshipKinds []string       `json:"relationshipKinds,omitempty"`
 
-	Identity             Identity                 `json:"identity"`
-	LegalForms           []LegalForm              `json:"legalForms"`
-	OwnershipByForm      map[string]OwnershipRule `json:"ownershipByForm"`
-	LegalFormTransitions []LegalFormTransition    `json:"legalFormTransitions,omitempty"`
-	RequireSubtype       map[string]bool          `json:"requireSubtype,omitempty"`
-	Subtypes             []Subtype                `json:"subtypes,omitempty"`
-	Accreditations       []AccreditationPolicy    `json:"accreditations,omitempty"`
-	Sectors              []Sector                 `json:"sectors"`
+	Identity                       Identity                 `json:"identity"`
+	LegalForms                     []LegalForm              `json:"legalForms"`
+	OwnershipByForm                map[string]OwnershipRule `json:"ownershipByForm"`
+	LegalFormTransitions           []LegalFormTransition    `json:"legalFormTransitions,omitempty"`
+	DigitalVATDomesticRequirements []string                 `json:"digitalVatDomesticRequirements"`
+	RequireSubtype                 map[string]bool          `json:"requireSubtype,omitempty"`
+	Subtypes                       []Subtype                `json:"subtypes,omitempty"`
+	Accreditations                 []AccreditationPolicy    `json:"accreditations,omitempty"`
+	Sectors                        []Sector                 `json:"sectors"`
 
 	AddressFormats map[string]AddressFormat `json:"addressFormats"`
 

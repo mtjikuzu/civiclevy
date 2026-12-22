@@ -553,7 +553,7 @@ func assertEnumsAndErrorsMatchConstants(t *testing.T, spec map[string]any) {
 		registration.StateCompleted, registration.StateCancelled,
 	})
 	assertEnum(t, spec, "Application", "kind", []string{duplicate.KindIndividual, duplicate.KindOrganisation})
-	assertEnum(t, spec, "Application", "purpose", []string{"full", "light", party.PurposeProfileAmendment, party.PurposeConversion})
+	assertEnum(t, spec, "Application", "purpose", []string{"full", "light", party.PurposeDigitalVAT, party.PurposeProfileAmendment, party.PurposeConversion})
 	assertEnum(t, spec, "Application", "source", []string{"self_service", "assisted"})
 	assertEnum(t, spec, "Decision", "action", []string{
 		registration.DecisionSubmitted, registration.DecisionHeld, registration.DecisionReturned,
@@ -656,7 +656,7 @@ func assertEnumsAndErrorsMatchConstants(t *testing.T, spec map[string]any) {
 	assertEnum(t, spec, "TimelineEntry", "channel", channels)
 	assertEnum(t, spec, "DailyWorkStep", "stage", []string{"expire_passes", "expire_mandates", "activate_due_types", "check_dormancy", "recheck_suspension_clearance", "recheck_deregistration_clearance"})
 	assertEnum(t, spec, "Draft", "kind", []string{duplicate.KindIndividual, duplicate.KindOrganisation})
-	assertEnum(t, spec, "Draft", "purpose", []string{"full", "light", party.PurposeProfileAmendment})
+	assertEnum(t, spec, "Draft", "purpose", []string{"full", "light", party.PurposeDigitalVAT, party.PurposeProfileAmendment})
 	assertEnum(t, spec, "Draft", "state", []string{string(party.StateDraft)})
 }
 

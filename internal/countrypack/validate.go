@@ -52,6 +52,7 @@ func (p *Pack) validate(now time.Time) error {
 		p.checkLegalFormRules,
 		p.checkOwnershipRules,
 		p.checkSubtypes,
+		p.checkDigitalVAT,
 		p.checkAccreditations,
 		p.checkFormats,
 		p.checkCustomsTraderCodes,
@@ -1120,4 +1121,24 @@ func overlap(aFrom, aUntil, bFrom, bUntil time.Time) bool {
 
 func parsePackDate(s string) (time.Time, error) {
 	return time.Parse(isoDateLayout, strings.TrimSpace(s))
+}
+
+func (p *Pack) checkDigitalVAT() error {
+	const setting = "digitalVatDomesticRequirements"
+	if p.DigitalVATDomesticRequirements == nil {
+		return invalid(setting, "explicit list required")
+	}
+	seen := map[string]bool{}
+	for _, field := range p.DigitalVATDomesticRequirements {
+		switch field {
+		case "address", "bank", "fiscal_representative":
+		default:
+			return invalid(setting, "unknown domestic requirement")
+		}
+		if seen[field] {
+			return invalid(setting, reasonDuplicateCode)
+		}
+		seen[field] = true
+	}
+	return nil
 }
