@@ -504,12 +504,7 @@ func TestE3fDirectSuspensionShortcutsAreBlocked(t *testing.T) {
 	req := e3fProposeSuspension(t, s2, tokenMakerA, app2.Taxpayer.TIN, vat2.Reference)
 	first, typeRegAlias, topAlias := e3fDecisionPaths(app2.Taxpayer.TIN, vat2.Reference, req.Reference)
 	body := actionBody(t, 1, "attempt")
-	cases := []struct {
-		name   string
-		method string
-		path   string
-		body   string
-	}{
+	cases := []e3fShortcut{
 		{"first route GET", http.MethodGet, first, ""},
 		{"first route PUT", http.MethodPut, first, body},
 		{"first route PATCH", http.MethodPatch, first, body},
@@ -533,30 +528,34 @@ func TestE3fDirectSuspensionShortcutsAreBlocked(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			e3fAssertShortcutBlocked(t, s2, vat2.Reference, req.Reference, tc.name, tc.method, tc.path, tc.body)
+			e3fAssertShortcutBlocked(t, s2, vat2.Reference, req.Reference, tc)
 		})
 	}
 }
 
-func e3fAssertShortcutBlocked(t *testing.T, s *testServer, vatRef, requestRef, name, method, path, body string) {
+type e3fShortcut struct {
+	name, method, path, body string
+}
+
+func e3fAssertShortcutBlocked(t *testing.T, s *testServer, vatRef, requestRef string, tc e3fShortcut) {
 	t.Helper()
-	rec := s.request(t, tokenCheckerA, method, path, body, "")
+	rec := s.request(t, tokenCheckerA, tc.method, tc.path, tc.body, "")
 	if rec.Code < 400 || rec.Code >= 500 {
-		t.Fatalf("%s status = %d (%s), want 4xx rejection", name, rec.Code, rec.Body.String())
+		t.Fatalf("%s status = %d (%s), want 4xx rejection", tc.name, rec.Code, rec.Body.String())
 	}
 	if got := scalarString(t, s.store, `SELECT state FROM type_registration WHERE reference = $1`, vatRef); got != TypeRegistrationStateActive {
-		t.Fatalf("%s changed account state to %q", name, got)
+		t.Fatalf("%s changed account state to %q", tc.name, got)
 	}
 	if got := scalarInt(t, s.store, `SELECT count(*) FROM suspension_case`); got != 0 {
-		t.Fatalf("%s created %d suspension cases", name, got)
+		t.Fatalf("%s created %d suspension cases", tc.name, got)
 	}
 	if got := scalarString(t, s.store,
 		`SELECT decision_state FROM type_registration_status_request WHERE reference = $1`,
 		requestRef); got != TypeStatusRequestPending {
-		t.Fatalf("%s altered status request state to %q", name, got)
+		t.Fatalf("%s altered status request state to %q", tc.name, got)
 	}
 	if got := e3fSuspendedHistoryCount(t, s, vatRef); got != 0 {
-		t.Fatalf("%s recorded %d suspension history rows", name, got)
+		t.Fatalf("%s recorded %d suspension history rows", tc.name, got)
 	}
 }
 

@@ -11,46 +11,53 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/party"
 )
 
+type e13aSubtype struct {
+	code           string
+	fields, scopes []string
+}
+
 func TestE13aOpeningAndResumingSubtypeRequirements(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		code           string
-		fields, scopes []string
-	}{
+	for _, tc := range []e13aSubtype{
 		{"trust", []string{"trustee", "beneficiary"}, nil},
 		{"private_company", []string{"company_number", "financial_year_end"}, nil},
 		{"embassy", []string{"accreditation_number"}, []string{"income_tax", "customs_duty", "vat_refund"}},
 		{"statutory_charity", nil, []string{"income_tax"}},
 		{"non_profit", nil, []string{"income_tax"}},
 	} {
-		s := newTestServer(t)
-		rec := s.request(t, tokenOwner, http.MethodPost, "/api/v1/parties/drafts", createBody(t, "organisation", "full", map[string]any{"subtype": tc.code}), "")
-		assertStatus(t, rec, http.StatusCreated)
-		var response struct {
-			Reference string
-			Schema    struct {
-				Required []string `json:"required_fields"`
-				Scopes   []string `json:"exemption_scopes"`
+		e13aAssertDraftRequirements(t, tc)
+	}
+}
+
+func e13aAssertDraftRequirements(t *testing.T, tc e13aSubtype) {
+	t.Helper()
+	s := newTestServer(t)
+	rec := s.request(t, tokenOwner, http.MethodPost, "/api/v1/parties/drafts", createBody(t, "organisation", "full", map[string]any{"subtype": tc.code}), "")
+	assertStatus(t, rec, http.StatusCreated)
+	var response struct {
+		Reference string
+		Schema    struct {
+			Required []string `json:"required_fields"`
+			Scopes   []string `json:"exemption_scopes"`
+		}
+	}
+	for i := range 2 {
+		if i == 1 {
+			rec = s.request(t, tokenOwner, http.MethodGet, "/api/v1/parties/drafts/"+response.Reference, "", "")
+			assertStatus(t, rec, http.StatusOK)
+			response.Schema.Required = nil
+			response.Schema.Scopes = nil
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+			t.Fatal(err)
+		}
+		for _, field := range []string{"trustee", "beneficiary", "company_number", "financial_year_end", "accreditation_number"} {
+			if slices.Contains(response.Schema.Required, "/profile/"+field) != slices.Contains(tc.fields, field) {
+				t.Errorf("%s: wrong requirement for %s in %+v", tc.code, field, response.Schema)
 			}
 		}
-		for i := range 2 {
-			if i == 1 {
-				rec = s.request(t, tokenOwner, http.MethodGet, "/api/v1/parties/drafts/"+response.Reference, "", "")
-				assertStatus(t, rec, http.StatusOK)
-				response.Schema.Required = nil
-				response.Schema.Scopes = nil
-			}
-			if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
-				t.Fatal(err)
-			}
-			for _, field := range []string{"trustee", "beneficiary", "company_number", "financial_year_end", "accreditation_number"} {
-				if slices.Contains(response.Schema.Required, "/profile/"+field) != slices.Contains(tc.fields, field) {
-					t.Errorf("%s: wrong requirement for %s in %+v", tc.code, field, response.Schema)
-				}
-			}
-			if !slices.Equal(response.Schema.Scopes, tc.scopes) {
-				t.Errorf("%s scopes = %v", tc.code, response.Schema.Scopes)
-			}
+		if !slices.Equal(response.Schema.Scopes, tc.scopes) {
+			t.Errorf("%s scopes = %v", tc.code, response.Schema.Scopes)
 		}
 	}
 }

@@ -238,15 +238,22 @@ func (s *Service) approveOwnershipCore(ctx context.Context, tx pgx.Tx, actor aut
 	if err := s.checkDeclarationForm(ctx, tx, subject, OwnershipRequest{EntityKind: row.Decl.EntityKind, Declarations: parties}, now); err != nil {
 		return OwnershipVersion{}, err
 	}
-	return s.commitOwnership(ctx, tx, subject, row, parties, now, requestID, actor)
+	return s.commitOwnership(ctx, tx, subject, row, parties, ownershipApproval{actor: actor, requestID: requestID, now: now})
 }
 
-func (s *Service) commitOwnership(ctx context.Context, tx pgx.Tx, subject ownershipSubject, row ownershipDeclarationRow, parties []OwnershipParty, now time.Time, requestID string, actor auth.Principal) (OwnershipVersion, error) {
+type ownershipApproval struct {
+	actor     auth.Principal
+	requestID string
+	now       time.Time
+}
+
+func (s *Service) commitOwnership(ctx context.Context, tx pgx.Tx, subject ownershipSubject, row ownershipDeclarationRow,
+	parties []OwnershipParty, approval ownershipApproval) (OwnershipVersion, error) {
 	next, err := currentOwnershipVersion(ctx, tx, subject.taxpayer.Reference)
 	if err != nil {
 		return OwnershipVersion{}, err
 	}
-	updated, err := approveOwnershipDeclaration(ctx, tx, row.Decl.Reference, string(actor.ID), now)
+	updated, err := approveOwnershipDeclaration(ctx, tx, row.Decl.Reference, string(approval.actor.ID), approval.now)
 	if err != nil {
 		return OwnershipVersion{}, err
 	}
@@ -261,11 +268,11 @@ func (s *Service) commitOwnership(ctx context.Context, tx pgx.Tx, subject owners
 	}
 	if err := insertOwnershipVersion(ctx, tx, ownershipVersionInput{
 		version: version, declaration: version.Declaration, partyRef: subject.partyInfo.Reference,
-		approvedBy: string(actor.ID), payloadCipher: row.Payload, approvedAt: now,
+		approvedBy: string(approval.actor.ID), payloadCipher: row.Payload, approvedAt: approval.now,
 	}); err != nil {
 		return OwnershipVersion{}, err
 	}
-	if err := s.writeHistory(ctx, tx, historyInput{target: version.Declaration, revision: version.Version, action: ownershipActionApproved, actor: actor.ID, office: subject.partyInfo.Office, previous: ownershipStateSubmitted, next: ownershipStateApproved, changed: []string{fieldState, "version"}, reason: "", purpose: ownershipPurposeRequired, channel: channelForActor(actor), requestID: requestID}); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: version.Declaration, revision: version.Version, action: ownershipActionApproved, actor: approval.actor.ID, office: subject.partyInfo.Office, previous: ownershipStateSubmitted, next: ownershipStateApproved, changed: []string{fieldState, "version"}, reason: "", purpose: ownershipPurposeRequired, channel: channelForActor(approval.actor), requestID: approval.requestID}); err != nil {
 		return OwnershipVersion{}, err
 	}
 	return version, nil

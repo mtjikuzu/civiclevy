@@ -637,8 +637,10 @@ func TestE3bBalanceRouting(t *testing.T) {
 		if evaluated.State != SuspensionCaseStateCleared {
 			t.Fatalf("credit case state = %q, want cleared", evaluated.State)
 		}
-		e3bAssertBalanceRoute(t, fx, evaluated, SuspensionRouteRefund,
-			SuspensionTaskDestinationAccounting, SuspensionTaskActionRefund, 1, 1)
+		e3bAssertBalanceRoute(t, fx, evaluated, e3bBalanceExpectation{
+			route: SuspensionRouteRefund, destination: SuspensionTaskDestinationAccounting,
+			action: SuspensionTaskActionRefund, notices: 1, accounting: 1,
+		})
 	})
 	t.Run("debit below 30 days routes collection", func(t *testing.T) {
 		t.Parallel()
@@ -653,25 +655,31 @@ func TestE3bBalanceRouting(t *testing.T) {
 		if evaluated.State != SuspensionCaseStateCleared {
 			t.Fatalf("debit case state = %q, want cleared", evaluated.State)
 		}
-		e3bAssertBalanceRoute(t, fx, evaluated, SuspensionRouteCollection,
-			SuspensionTaskDestinationCollection, SuspensionTaskActionCollection, 1, 0)
+		e3bAssertBalanceRoute(t, fx, evaluated, e3bBalanceExpectation{
+			route: SuspensionRouteCollection, destination: SuspensionTaskDestinationCollection,
+			action: SuspensionTaskActionCollection, notices: 1, accounting: 0,
+		})
 	})
 }
 
-func e3bAssertBalanceRoute(t *testing.T, fx *e3bFixture, evaluated SuspensionCase,
-	route, destination, action string, wantNotices, wantAccounting int64) {
+type e3bBalanceExpectation struct {
+	route, destination, action string
+	notices, accounting        int64
+}
+
+func e3bAssertBalanceRoute(t *testing.T, fx *e3bFixture, evaluated SuspensionCase, want e3bBalanceExpectation) {
 	t.Helper()
 	check := e3bFindCheck(t, evaluated.Checks, SuspensionCheckBalances)
-	if check.Detail["route"] != route || check.Detail["destination"] != destination {
-		t.Fatalf("balance detail = %+v, want route %s destination %s", check.Detail, route, destination)
+	if check.Detail["route"] != want.route || check.Detail["destination"] != want.destination {
+		t.Fatalf("balance detail = %+v, want route %s destination %s", check.Detail, want.route, want.destination)
 	}
 	if got := scalarInt(t, fx.s.store,
 		`SELECT count(*) FROM task_notice WHERE destination = $1 AND action = $2`,
-		destination, action); got != wantNotices {
-		t.Fatalf("%s instructions = %d, want %d", action, got, wantNotices)
+		want.destination, want.action); got != want.notices {
+		t.Fatalf("%s instructions = %d, want %d", want.action, got, want.notices)
 	}
-	if got := e3bTaskCount(t, fx, SuspensionTaskDestinationAccounting); got != wantAccounting {
-		t.Fatalf("refund instructions = %d, want %d", got, wantAccounting)
+	if got := e3bTaskCount(t, fx, SuspensionTaskDestinationAccounting); got != want.accounting {
+		t.Fatalf("refund instructions = %d, want %d", got, want.accounting)
 	}
 	if got := scalarInt(t, fx.s.store, `SELECT count(*) FROM refund_payout`); got != 0 {
 		t.Fatalf("refund payout rows = %d, want 0", got)

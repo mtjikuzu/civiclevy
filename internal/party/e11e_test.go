@@ -27,9 +27,9 @@ func TestE11eSaveLinksBothLevelsToChecksumValidLEI(t *testing.T) {
 	d := decodeDraft(t, rec)
 	path := "/api/v1/parties/drafts/" + d.Reference
 	for revision := 1; revision <= 2; revision++ {
-		if got := scalarInt(t, s.store, `SELECT count(*) FROM entity_metadata_snapshot
+		if scalarInt(t, s.store, `SELECT count(*) FROM entity_metadata_snapshot
  WHERE application=$1 AND revision=$2 AND lei=$3 AND legal_name='Synthetic Co'
- AND direct_parent_lei='TEST00SYNTHETICBBB80' AND ultimate_parent_lei='TEST00SYNTHETICBBB80'`, d.Reference, revision, entityLEI); got != 1 {
+ AND direct_parent_lei='TEST00SYNTHETICBBB80' AND ultimate_parent_lei='TEST00SYNTHETICBBB80'`, d.Reference, revision, entityLEI) != 1 {
 			t.Fatalf("missing snapshot at revision %d", revision)
 		}
 		if revision == 2 {
