@@ -79,6 +79,15 @@ func TestValidationRules(t *testing.T) {
 				"issuers": []any{"HOME"}, "requiresExpiry": false,
 			}))
 		}},
+		{name: "missing refund policy", setting: "taxes.refundTypes", mutate: func(m map[string]any) {
+			delete(obj(m, "taxes"), "refundTypes")
+		}},
+		{name: "unknown refund type", setting: "taxes.refundTypes", mutate: func(m map[string]any) {
+			set(obj(m, "taxes"), "refundTypes", []string{"unknown"})
+		}},
+		{name: "duplicate refund type", setting: "taxes.refundTypes", mutate: func(m map[string]any) {
+			set(obj(m, "taxes"), "refundTypes", []string{"vat", "vat"})
+		}},
 		{name: "duplicate tax type", setting: "taxes.types", mutate: func(m map[string]any) {
 			taxes := obj(m, "taxes")
 			set(taxes, "types", append(arr(taxes, "types"), map[string]any{"code": "vat", "label": "Dup"}))
