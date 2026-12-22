@@ -582,7 +582,7 @@ func assertEnumsAndErrorsMatchConstants(t *testing.T, spec map[string]any) {
 	assertEnum(t, spec, "TypeRegistration", "state", typeStates)
 	assertPackTaxTypes(t, spec)
 	assertEnum(t, spec, "TypeRegistration", "effective_state", []string{"active", "restricted"})
-	assertEnum(t, spec, "TypeRegistration", "parent_state", taxpayerStates())
+	assertEnum(t, spec, "TypeRegistration", "parent_state", historicalParentStates())
 	assertEnum(t, spec, "TypeRegistration", "effective_reason", restrictionReasons())
 	assertEnum(t, spec, "TypeStatusRequest", "previous_state", typeStates)
 	assertEnum(t, spec, "TypeStatusRequest", "proposed_state", []string{
@@ -600,11 +600,11 @@ func assertEnumsAndErrorsMatchConstants(t *testing.T, spec map[string]any) {
 	})
 	assertEnum(t, spec, "TaxpayerStatusView", "status", taxpayerStates())
 	assertEnum(t, spec, "TaxpayerSummary", "status", taxpayerStates())
-	assertEnum(t, spec, "EffectivePermission", "parent_state", taxpayerStates())
+	assertEnum(t, spec, "EffectivePermission", "parent_state", historicalParentStates())
 	assertEnum(t, spec, "EffectivePermission", "type_state", typeStates)
 	assertEnum(t, spec, "EffectivePermission", "effective_state", []string{"active", "restricted"})
 	assertEnum(t, spec, "EffectivePermission", "reason", restrictionReasons())
-	assertEnum(t, spec, "EffectivePermissionsView", "parent_state", taxpayerStates())
+	assertEnum(t, spec, "EffectivePermissionsView", "parent_state", historicalParentStates())
 	assertEnum(t, spec, "EffectivePermissionsView", "parent_restriction", []string{
 		registration.RestrictionParentSuspended, registration.RestrictionParentDormant,
 		registration.RestrictionParentInactive,
@@ -679,6 +679,10 @@ func assertPackTaxTypes(t *testing.T, spec map[string]any) {
 			t.Errorf("%s.type must allow country pack codes up to 40 characters, got %v", name, prop)
 		}
 	}
+}
+
+func historicalParentStates() []string {
+	return append(taxpayerStates(), registration.ParentStateUnknown)
 }
 
 func taxpayerStates() []string {

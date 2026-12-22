@@ -495,6 +495,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/transfers/{reference}/reject` | `post_api_v1_transfers_reference_reject` |
 | POST | `/api/v1/transfers/{reference}/archive-receipt` | `post_api_v1_transfers_reference_archive_receipt` |
 | POST | `/api/v1/migrations/import` | `post_api_v1_migrations_import` |
+| POST | `/api/v1/migrations/reconcile` | `post_api_v1_migrations_reconcile` |
 | POST | `/api/v1/migrations/resolve` | `post_api_v1_migrations_resolve` |
 | POST | `/api/v1/migrations/preview` | `post_api_v1_migrations_preview` |
 
@@ -725,10 +726,21 @@ The CLI sends the same requests to the local demo server and reads stdin.
 Use `-url` to change the server. Omit `-csv` for JSON input.
 
 ```sh
-go run ./cmd/civiclevy-migrate -principal maker-a -source legacy -csv preview < legacy.csv
+go run ./cmd/civiclevy-migrate -principal maker-a -source legacy -csv preview < legacy.csv > preview.json
 echo '{"source":"legacy","cluster":1,"decision":"distinct","reason":"Verified separately"}' | go run ./cmd/civiclevy-migrate -principal checker-a resolve
 echo '{"source":"legacy"}' | go run ./cmd/civiclevy-migrate -principal maker-a import
+jq '.manifest' preview.json | go run ./cmd/civiclevy-migrate -principal checker-a reconcile
 ```
+
+Keep the staged preview securely. Its `manifest` contains the source name,
+fingerprint, count and row keys. POST that object to
+`/api/v1/migrations/reconcile` from the batch office. The audited report
+counts each staged outcome at one cutoff. Check `complete` before cutover.
+HTTP 200 can include discrepancies such as missing keys, pending or failed
+rows, duplicate targets, wrong TIN assignments, broken quarantine links or
+unverified skips. Retry eligible failures and reconcile again with the same
+manifest. For an export without identifiers, add `"aggregate_only":true`
+to the manifest. The report retains counts and omits discrepancy details.
 
 ## Walkthrough
 
