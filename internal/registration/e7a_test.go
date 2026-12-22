@@ -11,6 +11,10 @@ func e7aBranch(index int) map[string]any {
 		district = "DIST-B"
 	}
 	return map[string]any{
+		"reference":    "BR" + branchOrdinal(index),
+		"name":         "Outlet " + branchOrdinal(index),
+		"opening_date": "2025-03-01",
+		"main":         index == 0,
 		"address": map[string]any{
 			"use":         "physical",
 			"first_line":  branchFirstLine(index),
@@ -54,7 +58,12 @@ func e7aCompanyProfile() map[string]any {
 
 func e7aApproveCompany(t *testing.T, s *testServer) Application {
 	t.Helper()
-	draft := createDraft(t, s, tokenOwner, "organisation", "full", e7aCompanyProfile())
+	return approveBranchCompany(t, s, e7aCompanyProfile())
+}
+
+func approveBranchCompany(t *testing.T, s *testServer, profile map[string]any) Application {
+	t.Helper()
+	draft := createDraft(t, s, tokenOwner, "organisation", "full", profile)
 	assertStatus(t, submitDraft(t, s, tokenOwner, draft.Reference, 1, ""), http.StatusOK)
 	rec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), reviewApproveBody(t, 1), "")
 	assertStatus(t, rec, http.StatusOK)
@@ -110,7 +119,7 @@ func TestE7aCase1CompanyWith25OutletsReadableUnderOneTIN(t *testing.T) {
 	}
 }
 
-func e7aApproveAmendment(t *testing.T, s *testServer, proposed map[string]any, partyRef string) Application {
+func e7aApproveAmendment(t *testing.T, s *testServer, proposed map[string]any, partyRef string) {
 	t.Helper()
 	draft := createDraft(t, s, tokenOwner, "organisation", PurposeProfileAmendment, proposed)
 	rec := s.request(t, tokenOwner, http.MethodPost, submitPath(draft.Reference), mustJSON(t, map[string]any{
@@ -126,7 +135,6 @@ func e7aApproveAmendment(t *testing.T, s *testServer, proposed map[string]any, p
 		t.Fatalf("approved amendment = state %q party %q, want completed/%q",
 			approved.State, approved.Party, partyRef)
 	}
-	return approved
 }
 
 func e7aSoleTraderProfile(names []any) map[string]any {

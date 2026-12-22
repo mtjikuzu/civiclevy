@@ -59,6 +59,7 @@ func ValidationPurpose(purpose string) string {
 // workflow.
 func ValidateAmendmentProfile(base, proposed Profile) []FieldIssue {
 	issues := issueList{}
+	validateBranchChanges(base.Branches, proposed.Branches, &issues)
 	for _, field := range changedProfileFields(base, proposed) {
 		if _, allowed := amendmentEditableFields[field]; allowed {
 			continue

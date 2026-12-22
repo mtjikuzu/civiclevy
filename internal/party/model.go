@@ -99,12 +99,20 @@ type Address struct {
 // TIN. The branch keeps its own address, pack district, location, activity,
 // contact and optional tax type reference.
 type Branch struct {
-	Address       *Address `json:"address,omitempty"`
-	District      *string  `json:"district,omitempty"`
-	Location      *string  `json:"location,omitempty"`
-	Activity      *string  `json:"activity,omitempty"`
-	Contact       *Contact `json:"contact,omitempty"`
-	TypeReference *string  `json:"type_reference,omitempty"`
+	Reference             string   `json:"reference,omitempty"`
+	Name                  string   `json:"name,omitempty"`
+	EstablishmentCategory *string  `json:"establishment_category,omitempty"`
+	Main                  bool     `json:"main"`
+	OpeningDate           string   `json:"opening_date,omitempty"`
+	ClosingDate           string   `json:"closing_date,omitempty"`
+	ClosingReason         string   `json:"closing_reason,omitempty"`
+	ReopeningReason       string   `json:"reopening_reason,omitempty"`
+	Address               *Address `json:"address,omitempty"`
+	District              *string  `json:"district,omitempty"`
+	Location              *string  `json:"location,omitempty"`
+	Activity              *string  `json:"activity,omitempty"`
+	Contact               *Contact `json:"contact,omitempty"`
+	TypeReference         *string  `json:"type_reference,omitempty"`
 }
 
 // TaxResidency is one dated foreign tax residency with its TIN. EffectiveStart
@@ -401,11 +409,12 @@ func validateProfile(kind, purpose string, p *Profile, pack *countrypack.Pack, n
 	validateTrustRoles(p, kind, out)
 	validateTradingNames(p, out)
 	validateBranches(p, pack, out)
+	validateEstablishments(p.Branches, purpose, pack, out)
 	validateRelationships(p, pack, out)
 	validateTaxResidencies(p, pack, out)
 	validateCRSClassification(p, kind, pack, out)
-	validateEconomic(p, kind, purpose, pack, out)
-	validateDigitalVAT(p, kind, purpose, pack, out)
+	validateEconomic(p, kind, ValidationPurpose(purpose), pack, out)
+	validateDigitalVAT(p, kind, ValidationPurpose(purpose), pack, out)
 }
 
 func rejectOrganisationFields(p *Profile, out *issueList) {

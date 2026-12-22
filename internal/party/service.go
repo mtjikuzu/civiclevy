@@ -297,7 +297,7 @@ func (s *Service) newDraft(actor auth.Principal, req createRequest, now time.Tim
 		if req.EIDAssertion != nil {
 			s.bindEID(&profile, *req.EIDAssertion, owner, kind, purpose, &issues)
 		}
-		validateProfile(kind, ValidationPurpose(purpose), &profile, s.pack, today, &issues)
+		validateProfile(kind, purpose, &profile, s.pack, today, &issues)
 		if purpose == PurposeDigitalVAT && source != sourceSelfService {
 			issues.add("/purpose", "not_allowed", "digital VAT requires online self-service")
 		}
@@ -579,7 +579,7 @@ func (s *Service) prepareTargetDraft(ctx context.Context, tx pgx.Tx, target amen
 	if preserveBank {
 		draft.Profile.BankReference = base.BankReference
 	}
-	if err := CheckTakeover(ctx, tx, target.Reference, base, draft.Profile); err != nil {
+	if err := CheckAmendmentHistory(ctx, tx, target.Reference, base, draft.Profile); err != nil {
 		return err
 	}
 	draft.Profile.OwnershipCipher = base.OwnershipCipher
@@ -734,7 +734,7 @@ func validateReviseRequest(req reviseRequest, d Draft, pack *countrypack.Pack, t
 	} else {
 		profile = req.Profile.toProfile(pack, out)
 		*out = append(*out, profile.PreserveEID(d.Profile)...)
-		validateProfile(d.Kind, ValidationPurpose(d.Purpose), &profile, pack, today, out)
+		validateProfile(d.Kind, d.Purpose, &profile, pack, today, out)
 	}
 	selections := d.Selections
 	if req.Selections != nil {
@@ -771,7 +771,7 @@ func (s *Service) checkAmendmentRevision(ctx context.Context, tx pgx.Tx, d *Draf
 	if err := s.refreshBankPermissions(ctx, tx, d, BankChanged(base, profile)); err != nil {
 		return err
 	}
-	if err := CheckTakeover(ctx, tx, d.SubjectParty, base, profile); err != nil {
+	if err := CheckAmendmentHistory(ctx, tx, d.SubjectParty, base, profile); err != nil {
 		return err
 	}
 	if issues := s.amendmentIssues(base, profile); len(issues) > 0 {

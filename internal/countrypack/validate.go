@@ -290,7 +290,15 @@ func (p *Pack) checkCrossReferences() error {
 	if err := p.checkResidencyCountries(); err != nil {
 		return err
 	}
-	return p.checkCRSClassifications()
+	if err := p.checkCRSClassifications(); err != nil {
+		return err
+	}
+	return unique("establishmentCategories", p.EstablishmentCategories, func(code string) string {
+		if !lowerCodePattern.MatchString(code) {
+			return ""
+		}
+		return code
+	})
 }
 
 func (p *Pack) checkResidencyCountries() error {
@@ -713,13 +721,13 @@ func (p *Pack) checkSchedulingRange() error {
 	return nil
 }
 
-var suspensionReasonCodePattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+var lowerCodePattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
 // checkSuspensionRange validates the reason-coded suspension catalogue.
 func (p *Pack) checkSuspensionRange() error {
 	seen := map[string]bool{}
 	for _, reason := range p.Suspension.Reasons {
-		if !suspensionReasonCodePattern.MatchString(reason.Code) {
+		if !lowerCodePattern.MatchString(reason.Code) {
 			return invalid(settingSuspensionReasons, "invalid reason code")
 		}
 		if reason.Label == "" {
