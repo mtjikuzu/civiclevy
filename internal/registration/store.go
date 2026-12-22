@@ -626,9 +626,11 @@ func insertTypeRegistration(ctx context.Context, db store.DBTX, r TypeRegistrati
 }
 
 func loadTypeRegistrationsByTaxpayer(ctx context.Context, db store.DBTX, taxpayer string) ([]TypeRegistration, error) {
-	rows, err := db.Query(ctx,
-		typeRegistrationSelect+` WHERE r.taxpayer = $1 ORDER BY r.requested_at, r.reference`, taxpayer,
-	)
+	return loadScopedRegistrations(ctx, db, taxpayer, "")
+}
+
+func loadScopedRegistrations(ctx context.Context, db store.DBTX, taxpayer, code string) ([]TypeRegistration, error) {
+	rows, err := db.Query(ctx, typeRegistrationSelect+` WHERE r.taxpayer=$1 AND ($2::text='' OR r.type=$2) ORDER BY r.requested_at,r.reference`, taxpayer, code)
 	if err != nil {
 		return nil, fmt.Errorf("list type registrations: %w", err)
 	}
