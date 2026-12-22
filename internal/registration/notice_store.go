@@ -18,7 +18,8 @@ func loadNoticeOwner(ctx context.Context, db store.DBTX, d outbox.TransitionData
 	var o noticeOwner
 	var raw []byte
 	var err error
-	if d.Action == ActionCompleted || d.Action == ActionRejected {
+	switch d.Action {
+	case ActionCompleted, ActionRejected:
 		err = db.QueryRow(ctx, `SELECT a.owner, COALESCE(p.office,a.office), COALESCE(t.tin,''), COALESCE(pv.profile,v.profile)
         FROM party_application a
         JOIN party_application_version v ON v.application=a.reference AND v.revision=$2
@@ -26,7 +27,12 @@ func loadNoticeOwner(ctx context.Context, db store.DBTX, d outbox.TransitionData
         LEFT JOIN party p ON p.reference=a.party_ref
         LEFT JOIN party_profile_version pv ON pv.party=p.reference AND pv.revision=p.revision
         WHERE a.reference=$1`, d.Target, d.Revision).Scan(&o.owner, &o.office, &o.tin, &raw)
-	} else {
+	case countrypack.CertificateExpiry, countrypack.IdentityExpiry:
+		err = db.QueryRow(ctx, `SELECT p.owner,p.office,v.profile
+ FROM party p JOIN party_profile_version v ON v.party=p.reference AND v.revision=p.revision
+ WHERE p.reference=CASE WHEN $2 THEN (SELECT t.party FROM taxpayer t JOIN issued_credential c
+ ON c.taxpayer=t.reference WHERE c.serial=$1 AND c.credential<>'') ELSE $1 END`, d.Target, d.Action == countrypack.CertificateExpiry).Scan(&o.owner, &o.office, &raw)
+	default:
 		err = db.QueryRow(ctx, `SELECT p.owner,p.office,t.tin,v.profile
         FROM taxpayer t JOIN party p ON p.reference=t.party
         JOIN party_profile_version v ON v.party=p.reference AND v.revision=p.revision

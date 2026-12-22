@@ -53,7 +53,7 @@ func e9dCheckLink(t *testing.T, s *testServer, link string, current bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := server.New(s.clock, nil, nil, testResolver(), server.WithVerification(signer.VerificationHandler(s.store)))
+	srv := server.New(s.clock, nil, nil, testResolver(), server.WithVerification(signer.VerificationHandler(s.store, s.clock)))
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, link, nil))
 	assertStatus(t, rec, http.StatusOK)

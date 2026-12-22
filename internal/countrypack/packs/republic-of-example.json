@@ -15,6 +15,22 @@
   ],
   "noticeDelivery": {"maxAttempts": 3, "windowHours": 72, "backoffMinutes": 1},
   "notices": {
+    "credential_expiry": {
+      "templates": [
+        {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Your credential {reference} is valid through {effective_date}."},
+        {"channel": "sms", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Your credential {reference} is valid through {effective_date}."},
+        {"channel": "portal", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Your credential {reference} is valid through {effective_date}."},
+        {"channel": "letter", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Your credential {reference} is valid through {effective_date}."}
+      ]
+    },
+    "identity_expiry": {
+      "templates": [
+        {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Your identity document expires on {effective_date}."},
+        {"channel": "sms", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Your identity document expires on {effective_date}."},
+        {"channel": "portal", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Your identity document expires on {effective_date}."},
+        {"channel": "letter", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Your identity document expires on {effective_date}."}
+      ]
+    },
     "registration_completed": {
       "unmasked": ["tin"],
       "templates": [
@@ -536,6 +552,11 @@
     "digitalVatDeadlineHours": 48
   },
   "credential": {
+    "validity": {
+      "registration": {"days": 365, "reminderDays": [30, 14, 7]},
+      "tax_type": {"days": 365, "reminderDays": [30, 14, 7]}
+    },
+    "identityReminderDays": [30, 14, 7],
     "statusListURL": "https://registry.example/credentials/status",
     "noticeTypes": ["VerifiableCredential", "DeregistrationNotice"],
     "noticeSerialPrefix": "CLNOTICE",
