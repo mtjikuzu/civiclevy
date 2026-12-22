@@ -6719,18 +6719,20 @@ components:
       type: object
       required: [type]
       properties:
-        type: { type: string, enum: [income_tax, vat, paye, customs_excise] }
+        type: { type: string, maxLength: 40, description: Country pack tax type code }
         requested_start: { type: string, description: Date-only YYYY-MM-DD requested start day; omitted means on completion for an initial choice or the request day for a later request. The literal on_completion is returned in decisions for an initial empty start. }
         voluntary: { type: boolean, default: false }
     TaxDecision:
       type: object
-      required: [type, outcome, rule_id, pack_version, reasons]
+      required: [type, outcome, rule_id, pack_version, reasons, provisional]
       properties:
-        type: { type: string, enum: [income_tax, vat, paye, customs_excise] }
+        type: { type: string, maxLength: 40, description: Country pack tax type code }
         outcome: { type: string, enum: [refused, voluntary_only, directly_eligible] }
         rule_id: { type: string }
         pack_version: { type: string }
         reasons: { type: array, items: { type: string } }
+        provisional: { type: boolean }
+        companions: { type: array, items: { type: string }, description: Advisory companion types only. }
         voluntary_required: { type: boolean }
         requested_start: { type: string }
     FieldIssue:
@@ -7107,16 +7109,17 @@ components:
         updated_at: { type: string, format: date-time }
     TypeRegistration:
       type: object
-      required: [reference, taxpayer, type, state, requested_start, requester, requested_at, voluntary, pack_version, revision, created_at, updated_at]
+      required: [reference, taxpayer, type, state, requested_start, requester, requested_at, voluntary, provisional, pack_version, revision, created_at, updated_at]
       properties:
         reference: { type: string }
         taxpayer: { type: string }
-        type: { type: string, enum: [income_tax, vat, paye, customs_excise] }
+        type: { type: string, maxLength: 40, description: Country pack tax type code }
         state: { type: string, enum: [pending, approved, rejected, active, suspended, closed, cancelled] }
         requested_start: { type: string, format: date }
         requester: { type: string }
         requested_at: { type: string, format: date-time }
         voluntary: { type: boolean }
+        provisional: { type: boolean }
         pack_version: { type: string }
         source_application: { type: string }
         compulsory: { $ref: '#/components/schemas/CompulsoryRegistration' }
@@ -7572,7 +7575,7 @@ components:
       type: object
       required: [type, registration, date, parent_state, type_state, effective_state, allowed]
       properties:
-        type: { type: string, enum: [income_tax, vat, paye, customs_excise] }
+        type: { type: string, maxLength: 40, description: Country pack tax type code }
         registration: { type: string }
         date: { type: string, format: date }
         parent_state: { type: string, enum: [active, dormant, suspended, deregistered, deceased, merged] }

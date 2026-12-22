@@ -2308,7 +2308,8 @@ func (s *Service) recheckAmendmentSelections(ctx context.Context, tx pgx.Tx, app
 	if err != nil {
 		return err
 	}
-	issues := party.RecheckTaxChoices(app.Profile, selections, s.pack, today, s.evalOptions()...)
+	opts := append(s.evalOptions(), countrypack.ForProfileAmendment)
+	issues := party.RecheckTaxChoices(app.Profile, selections, s.pack, today, opts...)
 	if len(issues) > 0 {
 		return refuse(app.Reference, app.Office, validationError(issueList(issues)))
 	}
@@ -2910,11 +2911,17 @@ func (s *Service) persistTypeRegistrations(ctx context.Context, tx pgx.Tx, in ty
 	if len(contributors) == 0 && in.requester != "" {
 		contributors = []domain.PrincipalID{domain.PrincipalID(in.requester)}
 	}
+	batch := rand.Text()
 	registrationDay := in.now.Format(isoDateLayout)
 	out := make([]TypeRegistration, 0, len(in.choices))
 	for _, choice := range in.choices {
+		tax, ok := s.pack.TaxDefinition(choice.Type)
+		if !ok {
+			return nil, domain.ErrConflict
+		}
 		start := typeChoiceStart(choice, in.compulsory, registrationDay)
 		reg := TypeRegistration{
+			requestBatch: batch, Provisional: tax.Provisional,
 			Reference: typeRegistrationReference(), Taxpayer: in.taxpayer, Type: choice.Type,
 			State: TypeRegistrationStatePending, RequestedStart: start, Requester: in.requester,
 			RequestedAt: in.now, Voluntary: choice.Voluntary, PackVersion: in.packVersion,
@@ -2927,16 +2934,20 @@ func (s *Service) persistTypeRegistrations(ctx context.Context, tx pgx.Tx, in ty
 		}); err != nil {
 			return nil, err
 		}
-		if in.runApproval {
+		out = append(out, reg)
+	}
+	// Make the whole batch visible to activation rechecks, regardless of order.
+	if in.runApproval {
+		for i := range out {
+			reg := &out[i]
 			if err := s.completeInitialTypeInsert(ctx, tx, initialTypeComplete{
-				reg: &reg, actor: in.actor, office: in.office, channel: in.channel,
-				approvedBy: in.approvedBy, approvedAt: in.approvedAt, start: start,
+				reg: reg, actor: in.actor, office: in.office, channel: in.channel,
+				approvedBy: in.approvedBy, approvedAt: in.approvedAt, start: reg.RequestedStart,
 				now: in.now, requestID: in.requestID,
 			}); err != nil {
 				return nil, err
 			}
 		}
-		out = append(out, reg)
 	}
 	return out, nil
 }
@@ -3069,12 +3080,17 @@ func (s *Service) validateLaterTypeRequest(ctx context.Context, tx pgx.Tx, party
 	if !found {
 		return nil, fmt.Errorf("party profile missing for %s", partyInfo.Reference)
 	}
+	available, err := availableTaxTypes(ctx, tx, taxpayer.Reference, "")
+	if err != nil {
+		return nil, err
+	}
+	opts := append(s.evalOptions(), countrypack.WithAvailableTypes(available))
 	var normalized []countrypack.TaxChoice
 	var selectionIssues []party.FieldIssue
 	if compulsory != nil {
-		normalized, _, selectionIssues = party.ValidateCompulsoryTaxChoices(profile, *req.Selections, s.pack, compulsory.StatutoryStart, today, s.evalOptions()...)
+		normalized, _, selectionIssues = party.ValidateCompulsoryTaxChoices(profile, *req.Selections, s.pack, compulsory.StatutoryStart, today, opts...)
 	} else {
-		normalized, _, selectionIssues = party.ValidateTaxChoices(profile, *req.Selections, s.pack, today, false, s.evalOptions()...)
+		normalized, _, selectionIssues = party.ValidateTaxChoices(profile, *req.Selections, s.pack, today, false, opts...)
 	}
 	if len(selectionIssues) > 0 {
 		return nil, refuse(partyInfo.Reference, partyInfo.Office, validationError(issueList(selectionIssues)))
@@ -3309,19 +3325,11 @@ func (s *Service) EvaluateApplicationSelections(ctx context.Context, actor auth.
 			outcomeErr = err
 			return s.recordReadDenied(ctx, tx, actor, auditReadInput{office: officeOr(app.Office, refusalOffice(actor)), requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetSelection, reason: refusalReason(err)})
 		}
-		if app.Purpose == purposeLight && req.Selections != nil && len(*req.Selections) > 0 {
-			outcomeErr = validationError(issueList{{
-				Pointer: selectionPointer, Reason: reasonNotAllowed, Detail: "type selections are not allowed on the light path",
-			}})
+		decisions, err := s.evaluateOnboardingChoices(app, req, today)
+		if err != nil {
+			outcomeErr = err
 			return s.recordReadDenied(ctx, tx, actor, auditReadInput{office: app.Office, requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetSelection, reason: refusalReasonValidationFailed})
 		}
-		choices := onboardingChoices(app, req, s.pack)
-		normalized, syntaxIssues := party.PrepareTaxChoices(choices, s.pack, true, today)
-		if len(syntaxIssues) > 0 {
-			outcomeErr = validationError(issueList(syntaxIssues))
-			return s.recordReadDenied(ctx, tx, actor, auditReadInput{office: app.Office, requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetSelection, reason: refusalReasonValidationFailed})
-		}
-		decisions := party.EvaluateTaxChoices(app.Profile, normalized, s.pack, today, true, s.evalOptions()...)
 		if err := s.recordRead(ctx, tx, actor, auditReadInput{office: app.Office, requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetSelection, target: app.Reference, reason: "tax_choice_evaluation"}); err != nil {
 			return err
 		}
@@ -3335,6 +3343,22 @@ func (s *Service) EvaluateApplicationSelections(ctx context.Context, actor auth.
 		return TaxChoiceEvaluation{}, outcomeErr
 	}
 	return out, nil
+}
+
+func (s *Service) evaluateOnboardingChoices(app Application, req EvaluateSelectionsRequest, today string) ([]countrypack.TaxDecision, error) {
+	if app.Purpose == purposeLight && req.Selections != nil && len(*req.Selections) > 0 {
+		return nil, validationError(issueList{{
+			Pointer: selectionPointer, Reason: reasonNotAllowed, Detail: "type selections are not allowed on the light path",
+		}})
+	}
+	choices := onboardingChoices(app, req, s.pack)
+	normalized, issues := party.PrepareTaxChoices(choices, s.pack, true, today)
+	if len(issues) > 0 {
+		return nil, validationError(issueList(issues))
+	}
+	preview := req.Selections == nil && len(app.Selections) == 0
+	opts := append(s.evalOptions(), countrypack.WithCataloguePreview(preview))
+	return party.EvaluateTaxChoices(app.Profile, normalized, s.pack, today, true, opts...), nil
 }
 
 func onboardingChoices(app Application, req EvaluateSelectionsRequest, pack *countrypack.Pack) []countrypack.TaxChoice {
@@ -3383,7 +3407,7 @@ func (s *Service) evaluateTaxChoicesTx(ctx context.Context, tx pgx.Tx, actor aut
 		return TaxChoiceEvaluation{}, validationError(issueList{{Pointer: tinPointer, Reason: reasonInvalidFormat, Detail: detailInvalidTIN}}),
 			s.recordReadDenied(ctx, tx, actor, auditReadInput{office: string(actor.Office), requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetSelection, reason: refusalReasonValidationFailed})
 	}
-	partyInfo, _, found, err := loadPartyByTIN(ctx, tx, tin)
+	partyInfo, taxpayer, found, err := loadPartyByTIN(ctx, tx, tin)
 	if err != nil {
 		return TaxChoiceEvaluation{}, nil, err
 	}
@@ -3405,7 +3429,13 @@ func (s *Service) evaluateTaxChoicesTx(ctx context.Context, tx pgx.Tx, actor aut
 		return TaxChoiceEvaluation{}, validationError(issueList(syntaxIssues)),
 			s.recordReadDenied(ctx, tx, actor, auditReadInput{office: partyInfo.Office, requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetSelection, reason: refusalReasonValidationFailed})
 	}
-	decisions := party.EvaluateTaxChoices(profile, normalized, s.pack, today, false, s.evalOptions()...)
+	available, err := availableTaxTypes(ctx, tx, taxpayer.Reference, "")
+	if err != nil {
+		return TaxChoiceEvaluation{}, nil, err
+	}
+	opts := append(s.evalOptions(), countrypack.WithAvailableTypes(available))
+	opts = append(opts, countrypack.WithCataloguePreview(req.Selections == nil))
+	decisions := party.EvaluateTaxChoices(profile, normalized, s.pack, today, false, opts...)
 	if err := s.recordRead(ctx, tx, actor, auditReadInput{office: partyInfo.Office, requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetSelection, target: partyInfo.Reference, reason: "tax_choice_evaluation"}); err != nil {
 		return TaxChoiceEvaluation{}, nil, err
 	}
