@@ -145,6 +145,7 @@
     "homeSouth": "B",
     "rules": [
       { "id": "10", "priority": 10, "districtCode": "DIST-B", "office": "B" },
+      { "id": "11", "priority": 11, "districtCode": "DIST-A", "office": "A" },
       { "id": "south", "priority": 100, "region": "SOUTH", "office": "B" },
       { "id": "1000", "priority": 1000, "office": "A" }
     ]
@@ -462,6 +463,7 @@
     "repeatDelaySeconds": 1800
   },
   "processing": {
+    "captureDays": 3,
     "digitalVatDeadlineHours": 48
   },
   "credential": {

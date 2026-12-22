@@ -691,6 +691,7 @@ func (s *Service) showCandidates(actor auth.Principal, app Application) bool {
 }
 
 func (s *Service) hydrate(ctx context.Context, actor auth.Principal, app *Application) error {
+	app.CaptureDueDate = party.CaptureDueDate(app.CaptureDueDate, app.CreatedAt, s.pack)
 	if app.Purpose == PurposeProfileAmendment {
 		route, found, err := loadTierRoute(ctx, s.store, app.Reference, app.Revision)
 		if err != nil {
@@ -908,7 +909,7 @@ func (s *Service) validateSubmissionOffice(app Application, office *string, issu
 	if office == nil {
 		return
 	}
-	if app.Source != sourceAssisted || app.Party != "" {
+	if app.Source != sourceAssisted || app.Party != "" || app.SubmittedAt != nil {
 		issues.add("/office", reasonNotAllowed, "only assisted new registrations may specify an office")
 	} else if !s.hasOffice(*office) {
 		issues.add("/office", reasonUnknownCode, "unknown submission office")
@@ -1049,14 +1050,14 @@ func (s *Service) submitCore(ctx context.Context, tx pgx.Tx, actor auth.Principa
 
 func (s *Service) routeSubmission(app *Application, req SubmitRequest) map[string]any {
 	// Existing parties retain their serving office, including light conversions.
-	if app.Party != "" {
+	if app.Party != "" || app.SubmittedAt != nil {
 		return nil
 	}
 	named := ""
 	if req.Office != nil {
 		named = *req.Office
 	}
-	route := s.pack.RouteApplication(app.Profile.RoutingFacts(app.Kind), named)
+	route := s.pack.RouteApplication(app.Profile.RoutingFacts(s.pack, app.Kind), named)
 	metadata := map[string]any{"routing_rule_id": route.RuleID, "submission_office": route.Office, "pack_version": s.pack.Edition}
 	if app.Source == sourceAssisted {
 		metadata["submission_office"] = app.Office
@@ -1485,6 +1486,7 @@ func (s *Service) Get(ctx context.Context, actor auth.Principal, requestID, refe
 	if err := s.hydrate(ctx, actor, &out); err != nil {
 		return Application{}, err
 	}
+	out.applyOwnerView(string(actor.ID))
 	if out.Pass != nil && actor.HasAnyRole(auth.RoleMaker, auth.RoleChecker, auth.RoleAuditor) && s.officeMatches(actor, out.Office) {
 		out.PassHistory, err = audit.ReadHistory(ctx, s.store, out.Pass.Identifier)
 		if err != nil {
@@ -1972,7 +1974,16 @@ func (s *Service) reviseCore(ctx context.Context, tx pgx.Tx, in reviseInput) (re
 		return result{}, err
 	}
 	nextRevision := app.Revision + 1
-	updated, err := reviseApplication(ctx, tx, applicationRevisionInput{reference: app.Reference, expectedRevision: app.Revision, nextRevision: nextRevision, selections: selections, fromState: app.State, now: now})
+	changed := changedProfileFields(app.Profile, profile)
+	draft := party.Draft{
+		Kind: app.Kind, State: app.State, Source: app.Source, SubjectParty: app.Party, Office: app.Office,
+		Profile: app.Profile, SubmittedAt: app.SubmittedAt,
+	}
+	app.Office, changed = draft.RevisedOffice(s.pack, profile, changed)
+	updated, err := reviseApplication(ctx, tx, applicationRevisionInput{
+		office: app.Office, reference: app.Reference, expectedRevision: app.Revision, nextRevision: nextRevision,
+		selections: selections, fromState: app.State, now: now,
+	})
 	if err != nil {
 		return result{}, err
 	}
@@ -1985,7 +1996,6 @@ func (s *Service) reviseCore(ctx context.Context, tx pgx.Tx, in reviseInput) (re
 	if err := addContributor(ctx, tx, app.Reference, string(actor.ID)); err != nil {
 		return result{}, err
 	}
-	changed := changedProfileFields(app.Profile, profile)
 	action := ActionRevised
 	previous := app.State
 	if app.State != StateDraft {

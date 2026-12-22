@@ -435,14 +435,45 @@ func profileFieldMap(p Profile) map[string]json.RawMessage {
 	return fields
 }
 
-// RoutingFacts uses the first physical address, ignoring postal and branch addresses.
-func (p Profile) RoutingFacts(kind string) countrypack.RoutingFacts {
+// RevisedOffice keeps existing party bindings and previously submitted
+// applications in their assigned office, including reopened corrections.
+func (d Draft) RevisedOffice(pack *countrypack.Pack, profile Profile, changed []string) (string, []string) {
+	if d.Source != sourceSelfService || d.State != string(StateDraft) || d.SubmittedAt != nil || d.SubjectParty != "" {
+		return d.Office, changed
+	}
+	facts := profile.RoutingFacts(pack, d.Kind)
+	if d.Profile.RoutingFacts(pack, d.Kind) == facts {
+		return d.Office, changed
+	}
+	office := pack.RouteApplication(facts, "").Office
+	if office != d.Office {
+		changed = append(changed, "office")
+	}
+	return office, changed
+}
+
+func physicalAddress(profile Profile) *Address {
+	for i, a := range profile.Addresses {
+		if a.Use != nil && *a.Use == addressPhysical {
+			return &profile.Addresses[i]
+		}
+	}
+	return nil
+}
+
+// RoutingFacts uses the first physical address. Explicit codes take precedence
+// over polygon lookup when an address also carries coordinates.
+func (p Profile) RoutingFacts(pack *countrypack.Pack, kind string) countrypack.RoutingFacts {
 	f := countrypack.RoutingFacts{PartyKind: kind, DeclaredSize: profileString(p.DeclaredSize)}
-	for _, a := range p.Addresses {
-		if profileString(a.Use) == addressPhysical {
-			f.Region = profileString(a.Region)
-			f.DistrictCode = profileString(a.DistrictCode)
-			break
+	address := physicalAddress(p)
+	if address == nil {
+		return f
+	}
+	f.Region = profileString(address.Region)
+	f.DistrictCode = profileString(address.DistrictCode)
+	if f.DistrictCode == "" && address.GeoPoint != nil {
+		if district, found := pack.DistrictForPoint(countrypack.Point(*address.GeoPoint)); found {
+			f.DistrictCode = district.Code
 		}
 	}
 	return f
@@ -453,7 +484,7 @@ func draftOffice(pack *countrypack.Pack, profile Profile, kind, source, makerOff
 	if source == sourceAssisted {
 		return makerOffice
 	}
-	return pack.RouteApplication(profile.RoutingFacts(kind), "").Office
+	return pack.RouteApplication(profile.RoutingFacts(pack, kind), "").Office
 }
 
 func hasJurisdiction(pack *countrypack.Pack, code string) bool {

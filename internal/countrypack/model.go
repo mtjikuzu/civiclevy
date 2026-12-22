@@ -400,6 +400,7 @@ type Lifecycle struct {
 
 // Processing holds application processing clock policy.
 type Processing struct {
+	CaptureDays             int `json:"captureDays"`
 	DigitalVatDeadlineHours int `json:"digitalVatDeadlineHours"`
 }
 

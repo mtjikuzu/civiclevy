@@ -22,7 +22,7 @@ const applicationSelect = `SELECT a.reference, a.kind, a.purpose, a.state,
 		   a.completed_at, a.prior_party_revision, a.selections, v.profile, a.created_at, a.updated_at, a.pass_reason,
 		   a.compulsory, a.compulsory_source, a.compulsory_evidence_reference,
 		   COALESCE(to_char(a.statutory_start, 'YYYY-MM-DD'), ''),
-		   a.compulsory_approved_by, a.compulsory_approved_at
+		   a.compulsory_approved_by, a.compulsory_approved_at, COALESCE(to_char(a.capture_due_date, 'YYYY-MM-DD'), '')
 	FROM party_application a
 	JOIN party_application_version v
 	  ON v.application = a.reference AND v.revision = a.revision`
@@ -45,7 +45,7 @@ func scanApplication(db store.DBTX, scanner rowScanner) (Application, error) {
 		&a.Holds, &a.Party, &a.TaxpayerRef, &a.SubmittedAt, &a.CompletedAt,
 		&a.PriorPartyRevision, &selectionsJSON, &profileJSON, &a.CreatedAt, &a.UpdatedAt, &a.PassReason,
 		&compulsory, &compulsorySource, &compulsoryEvidence, &statutoryStart,
-		&a.compulsoryApprovedBy, &a.compulsoryApprovedAt,
+		&a.compulsoryApprovedBy, &a.compulsoryApprovedAt, &a.CaptureDueDate,
 	); err != nil {
 		return Application{}, err
 	}
@@ -214,6 +214,7 @@ type applicationStateInput struct {
 }
 
 type applicationRevisionInput struct {
+	office           string
 	reference        string
 	expectedRevision int
 	nextRevision     int
@@ -301,9 +302,9 @@ func reviseApplication(ctx context.Context, db store.DBTX, in applicationRevisio
 	}
 	tag, err := db.Exec(ctx,
 		`UPDATE party_application
-		 SET revision = $3, state = 'draft', holds = '{}', selections = $4, updated_at = $5
+		 SET revision = $3, state = 'draft', holds = '{}', selections = $4, updated_at = $5, office = $7
 		 WHERE reference = $1 AND revision = $2 AND state = $6`,
-		in.reference, in.expectedRevision, in.nextRevision, encoded, in.now, in.fromState,
+		in.reference, in.expectedRevision, in.nextRevision, encoded, in.now, in.fromState, in.office,
 	)
 	if err != nil {
 		return false, fmt.Errorf("revise application: %w", err)
