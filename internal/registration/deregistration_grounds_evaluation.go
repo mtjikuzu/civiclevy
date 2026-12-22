@@ -10,10 +10,12 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
 type groundVerificationPlan struct {
+	catalogue      countrypack.EvidenceCatalogue
 	Verification   DeregistrationGroundVerification
 	EvidenceInputs []GroundEvidenceInput
 	Officials      []GroundOfficial

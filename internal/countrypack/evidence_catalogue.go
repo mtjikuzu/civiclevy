@@ -84,8 +84,10 @@ func (r EvidenceRule) validFor(p *Pack) bool {
 	return r.validKinds(p.Identity.EvidenceToken)
 }
 
+const closureAction = "closure"
+
 func (r EvidenceRule) validAction() bool {
-	if (r.Action == "profile_change") != (r.FieldPath != "") || (r.Action == "bank_change") != (r.Account != "") || (r.Action == "closure") != (r.Ground != "") {
+	if (r.Action == "profile_change") != (r.FieldPath != "") || (r.Action == "bank_change") != (r.Account != "") || (r.Action == closureAction) != (r.Ground != "") {
 		return false
 	}
 	switch r.Action {
@@ -95,7 +97,7 @@ func (r EvidenceRule) validAction() bool {
 		return validProfilePointer(r.FieldPath) && !strings.Contains(r.FieldPath, "//") && !strings.HasSuffix(r.FieldPath, "/")
 	case "bank_change":
 		return r.Account == "removed_account" || r.Account == "new_account"
-	case "closure":
+	case closureAction:
 		switch r.Ground {
 		case "death", "closure", "liquidation", "dissolution", "permanent_emigration", "duplicate_record", "administrative_closure":
 			return true
@@ -114,7 +116,7 @@ func (r EvidenceRule) validKinds(spec LengthSpec) bool {
 			return false
 		}
 		seen[kind] = true
-		if r.Action == "closure" {
+		if r.Action == closureAction {
 			if !closureKind.MatchString(kind) {
 				return false
 			}

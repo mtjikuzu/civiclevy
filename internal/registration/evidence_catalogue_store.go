@@ -3,6 +3,8 @@ package registration
 import (
 	"context"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
@@ -16,4 +18,16 @@ func loadRequirements(ctx context.Context, db store.DBTX, target string, revisio
 	var cat countrypack.EvidenceCatalogue
 	err := db.QueryRow(ctx, `SELECT version, requirements FROM submission_evidence_catalogue WHERE target=$1 AND revision=$2`, target, revision).Scan(&cat.Version, &cat.Entries)
 	return cat, err
+}
+
+func recordTypeEvidence(ctx context.Context, tx pgx.Tx, regs []TypeRegistration, cat countrypack.EvidenceCatalogue, application string, revision int, backdate string) error {
+	for _, reg := range regs {
+		if err := freezeRequirements(ctx, tx, reg.Reference, reg.Revision, cat); err != nil {
+			return err
+		}
+	}
+	if revision != 0 {
+		return recordBackdate(ctx, tx, regs[0], application, revision, backdate)
+	}
+	return nil
 }

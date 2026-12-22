@@ -1023,16 +1023,16 @@ func (s *Service) submitCore(ctx context.Context, tx pgx.Tx, actor auth.Principa
 	if err := s.validateSubmitRequest(app, req, now); err != nil {
 		return result{}, err
 	}
-	attachments, err := s.verifiedAttachments(ctx, tx, app)
+	cat, err := s.applicationRequirements(ctx, tx, app)
 	if err != nil {
 		return result{}, refuse(app.Reference, app.Office, err)
 	}
-	cat, err := s.applicationRequirements(app)
+	list, attachments, err := s.attachmentChecklist(ctx, tx, app, cat)
 	if err != nil {
 		return result{}, refuse(app.Reference, app.Office, err)
 	}
-	app.EvidenceChecklist = checklist(cat, func(kind string) bool { return attachments[kind] != "" })
-	if err := app.EvidenceChecklist.check(); err != nil {
+	app.EvidenceChecklist = list
+	if err := list.check(); err != nil {
 		return result{}, refuse(app.Reference, app.Office, err)
 	}
 	if err := party.CheckSpouseLink(ctx, tx, app.Profile, app.Party); err != nil {
@@ -1505,11 +1505,8 @@ func (s *Service) Get(ctx context.Context, actor auth.Principal, requestID, refe
 		if err := s.recordRead(ctx, tx, actor, auditReadInput{office: app.Office, requestID: requestID, purpose: audit.PurposeReadDetail, targetKind: refusalTargetApplication, target: app.Reference, reason: "registration_read"}); err != nil {
 			return err
 		}
-		if err := s.readEvidenceChecklist(ctx, tx, &app); err != nil {
-			return err
-		}
 		out = app
-		return nil
+		return s.readEvidenceChecklist(ctx, tx, &out)
 	})
 	if err != nil {
 		return Application{}, err
@@ -3285,6 +3282,10 @@ func (s *Service) requestAuthorizedTypes(ctx context.Context, tx pgx.Tx, in taxT
 	if err != nil {
 		return TypeRegistrationBatch{}, err
 	}
+	cat, err := s.laterTypeRequirements(ctx, tx, partyInfo, channel, normalized)
+	if err != nil {
+		return TypeRegistrationBatch{}, refuse(partyInfo.Reference, partyInfo.Office, err)
+	}
 	// Capture the pre-request state before a new pending VAT row masks the review.
 	var readiness *CustomsReadiness
 	if slices.ContainsFunc(normalized, func(choice countrypack.TaxChoice) bool { return choice.Type == countrypack.TaxTypeVAT }) {
@@ -3302,10 +3303,8 @@ func (s *Service) requestAuthorizedTypes(ctx context.Context, tx pgx.Tx, in taxT
 	if err != nil {
 		return TypeRegistrationBatch{}, err
 	}
-	if revision != 0 {
-		if err := recordBackdate(ctx, tx, regs[0], partyInfo.Application, revision, req.BackdateEvidence); err != nil {
-			return TypeRegistrationBatch{}, err
-		}
+	if err := recordTypeEvidence(ctx, tx, regs, cat, partyInfo.Application, revision, req.BackdateEvidence); err != nil {
+		return TypeRegistrationBatch{}, err
 	}
 	if err := s.reserveAndHydrateTypeEdits(ctx, tx, taxpayer.Reference, partyInfo, regs, now); err != nil {
 		return TypeRegistrationBatch{}, err

@@ -30,6 +30,7 @@ type evidenceContext struct {
 	registration, removed, added bool
 	fields                       []fieldDifference
 	choices                      []countrypack.TaxChoice
+	openTypes                    []string
 }
 
 func applicationEvidenceContext(app Application) (evidenceContext, error) {
@@ -55,9 +56,20 @@ func (c evidenceContext) matches(r countrypack.EvidenceRule) bool {
 	if r.Channel != c.channel || r.PartyKind != "" && r.PartyKind != c.kind || r.LegalForm != "" && r.LegalForm != c.form {
 		return false
 	}
-	if r.TaxType != "" && !slices.ContainsFunc(c.choices, func(t countrypack.TaxChoice) bool { return t.Type == r.TaxType }) {
+	if r.TaxType != "" && !c.matchesTaxType(r) {
 		return false
 	}
+	return c.matchesAction(r)
+}
+
+func (c evidenceContext) matchesTaxType(r countrypack.EvidenceRule) bool {
+	if r.Action != "type_application" && !c.registration {
+		return slices.Contains(c.openTypes, r.TaxType)
+	}
+	return slices.ContainsFunc(c.choices, func(t countrypack.TaxChoice) bool { return t.Type == r.TaxType })
+}
+
+func (c evidenceContext) matchesAction(r countrypack.EvidenceRule) bool {
 	switch r.Action {
 	case "registration":
 		return c.registration
@@ -109,10 +121,16 @@ func (c *EvidenceChecklist) check() error {
 	return nil
 }
 
-func (s *Service) applicationRequirements(app Application) (countrypack.EvidenceCatalogue, error) {
+func (s *Service) applicationRequirements(ctx context.Context, tx pgx.Tx, app Application) (countrypack.EvidenceCatalogue, error) {
 	c, err := applicationEvidenceContext(app)
 	if err != nil {
 		return countrypack.EvidenceCatalogue{}, err
+	}
+	if !c.registration {
+		c.openTypes, err = loadOpenTaxTypesForParty(ctx, tx, app.Party)
+		if err != nil {
+			return countrypack.EvidenceCatalogue{}, err
+		}
 	}
 	return s.evidenceRequirements(c)
 }
@@ -123,7 +141,7 @@ func (s *Service) readEvidenceChecklist(ctx context.Context, tx pgx.Tx, app *App
 	var cat countrypack.EvidenceCatalogue
 	var err error
 	if app.State == StateDraft {
-		cat, err = s.applicationRequirements(*app)
+		cat, err = s.applicationRequirements(ctx, tx, *app)
 	} else {
 		cat, err = loadRequirements(ctx, tx, app.Reference, app.Revision)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -133,12 +151,78 @@ func (s *Service) readEvidenceChecklist(ctx context.Context, tx pgx.Tx, app *App
 	if err != nil {
 		return err
 	}
+	app.EvidenceChecklist, _, err = s.attachmentChecklist(ctx, tx, *app, cat)
+	return err
+}
+
+func (s *Service) attachmentChecklist(ctx context.Context, tx pgx.Tx, app Application, cat countrypack.EvidenceCatalogue) (*EvidenceChecklist, map[string]string, error) {
 	items, err := party.ReadEvidence(ctx, tx, app.Reference, app.Revision, s.protectedKey, s.pack.Evidence, s.clock.Now())
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
-	app.EvidenceChecklist = checklist(cat, func(kind string) bool {
-		return slices.ContainsFunc(items, func(item party.Attachment) bool { return item.Verified && item.Reference == kind })
-	})
-	return nil
+	verified := make(map[string]string, len(items))
+	for _, item := range items {
+		if item.Verified {
+			verified[item.Reference] = item.SHA256
+		}
+	}
+	list := checklist(cat, func(kind string) bool { return verified[kind] != "" })
+	if len(verified) != len(items) {
+		list.Missing = append(list.Missing, unverifiedIssue())
+	}
+	return list, verified, nil
+}
+
+// Later requests use the current approved profile for applicability and
+// the original application revision for stored attachments, as for backdating.
+func (s *Service) partyRequirements(ctx context.Context, tx pgx.Tx, info partyRecord, c evidenceContext) (countrypack.EvidenceCatalogue, error) {
+	profile, found, err := loadPartyProfile(ctx, tx, info.Reference, info.Revision)
+	if err != nil {
+		return countrypack.EvidenceCatalogue{}, err
+	}
+	if !found {
+		return countrypack.EvidenceCatalogue{}, ErrStateConflict
+	}
+	c.kind, c.form = info.Kind, pointerValue(profile.LegalForm)
+	return s.evidenceRequirements(c)
+}
+
+func (s *Service) laterTypeRequirements(ctx context.Context, tx pgx.Tx, info partyRecord, channel string, choices []countrypack.TaxChoice) (countrypack.EvidenceCatalogue, error) {
+	if channel == channelStaff {
+		channel = sourceAssisted
+	}
+	cat, err := s.partyRequirements(ctx, tx, info, evidenceContext{channel: channel, choices: choices})
+	if err != nil || len(cat.Entries) == 0 {
+		return cat, err
+	}
+	app, found, err := loadApplication(ctx, tx, info.Application, false)
+	if err != nil {
+		return cat, err
+	}
+	if !found {
+		return cat, ErrStateConflict
+	}
+	list, _, err := s.attachmentChecklist(ctx, tx, app, cat)
+	if err != nil {
+		return cat, err
+	}
+	return cat, list.check()
+}
+
+func (s *Service) closureRequirements(ctx context.Context, tx pgx.Tx, info partyRecord, plan groundVerificationPlan, in taxpayerStatusProposalInput) (countrypack.EvidenceCatalogue, error) {
+	c := evidenceContext{ground: plan.Verification.Ground, channel: sourceAssisted}
+	if in.owner {
+		c.channel = channelSelfService
+	}
+	types, err := loadOpenTaxTypesForParty(ctx, tx, info.Reference)
+	if err != nil {
+		return countrypack.EvidenceCatalogue{}, err
+	}
+	c.openTypes = types
+	cat, err := s.partyRequirements(ctx, tx, info, c)
+	if err != nil {
+		return cat, err
+	}
+	kinds := verifiedEvidenceKinds(c.ground, nil, plan.EvidenceInputs, in.today)
+	return cat, checklist(cat, func(kind string) bool { return kinds[kind] }).check()
 }

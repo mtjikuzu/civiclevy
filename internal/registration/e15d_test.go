@@ -1,12 +1,14 @@
 package registration
 
 import (
+	"encoding/json"
 	"net/http"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/party"
 )
 
 func companyRule(kinds ...string) countrypack.EvidenceRule {
@@ -79,9 +81,83 @@ func TestE15dChecklistMatchesSubmission(t *testing.T) {
 	checklist := readChecklist(t, s, draft.Reference)
 	rec := submitDraft(t, s, tokenOwner, draft.Reference, 1, "")
 	assertStatus(t, rec, 422)
-	if len(checklist.Missing) != 1 || !strings.Contains(rec.Body.String(), checklist.Missing[0].Detail) || strings.Contains(rec.Body.String(), "CLEARANCELETTER") {
+	var problem struct{ Errors issueList }
+	if err := json.Unmarshal(rec.Body.Bytes(), &problem); err != nil {
+		t.Fatal(err)
+	}
+	if len(checklist.Missing) != 1 || !reflect.DeepEqual(checklist.Missing, problem.Errors) || strings.Contains(rec.Body.String(), "CLEARANCELETTER") {
 		t.Fatalf("%+v vs %s", checklist, rec.Body)
 	}
 	s.pack.Evidence.Catalogues = nil
 	assertStatus(t, submitDraft(t, s, tokenOwner, draft.Reference, 1, ""), 422)
+}
+
+func TestE15dBankReplacementAndAlternatives(t *testing.T) {
+	t.Parallel()
+	app := Application{Purpose: PurposeProfileAmendment, Kind: "individual", Source: "self_service", priorProfile: &party.Profile{BankReference: new("OLD")}, Profile: party.Profile{BankReference: new("NEW")}}
+	c, err := applicationEvidenceContext(app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := countrypack.EvidenceRule{Action: "bank_change", Account: "removed_account", PartyKind: "individual", Channel: "self_service", Kinds: []string{"OLDBANKLETTER", "CLOSUREPROOF"}, Mandatory: new(true)}
+	if !c.matches(r) {
+		t.Fatal("missing removal")
+	}
+	n := r
+	n.Account = "new_account"
+	n.Kinds = []string{"NEWBANKLETTER"}
+	if !c.matches(n) {
+		t.Fatal("missing addition")
+	}
+	cat := countrypack.EvidenceCatalogue{Version: "1.0", Entries: []countrypack.EvidenceRule{r, n}}
+	got := checklist(cat, func(k string) bool { return k == "CLOSUREPROOF" })
+	if !got.Items[0].Satisfied || len(got.Missing) != 1 {
+		t.Fatal(got)
+	}
+	app.Profile.BankReference = nil
+	c, err = applicationEvidenceContext(app)
+	if err != nil || !c.matches(r) || c.matches(n) {
+		t.Fatal(c, err)
+	}
+	app.priorProfile = nil
+	if _, err := applicationEvidenceContext(app); err == nil {
+		t.Fatal("missing approved profile")
+	}
+}
+
+func TestE15dClosureRequiresMatchingEvidence(t *testing.T) {
+	t.Parallel()
+	fx := newE4bFixture(t, "000000927", "Lea", "Lake")
+	s := fx.s
+	rule := countrypack.EvidenceRule{PartyKind: "individual", Channel: "self_service", Action: "closure", Ground: "closure", TaxType: "vat", Kinds: []string{"closure_evidence"}, Mandatory: new(true)}
+	s.pack.Evidence.Catalogues = []countrypack.EvidenceCatalogue{{Version: "1.9", Entries: []countrypack.EvidenceRule{rule}}}
+	rec := s.request(t, tokenOwner, http.MethodPost, ownerClosurePath(fx), ownerProposalBody, "")
+	assertStatus(t, rec, 422)
+	if !strings.Contains(rec.Body.String(), "closure_evidence") {
+		t.Fatal(rec.Body)
+	}
+	rule.Mandatory = new(false)
+	s.pack.Evidence.Catalogues[0].Entries[0] = rule
+	ref := proposeOwnerClosure(t, fx)
+	if scalarInt(t, s.store, `SELECT count(*) FROM submission_evidence_catalogue WHERE target=$1 AND version='1.9'`, ref) != 1 {
+		t.Fatal("missing closure snapshot")
+	}
+}
+
+func TestE15dLaterTaxApplication(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	tin := e7bApproveOrganisation(t, s, validOrganisation()).Taxpayer.TIN
+	rule := companyRule("INCOMEPROOF")
+	rule.Action = "type_application"
+	rule.TaxType = "income_tax"
+	s.pack.Evidence.Catalogues = []countrypack.EvidenceCatalogue{{Version: "1.9", Entries: []countrypack.EvidenceRule{rule}}}
+	body := requestTaxTypesBody(t, []any{map[string]any{"type": "income_tax"}})
+	rec := s.request(t, tokenOwner, http.MethodPost, laterTaxTypesPath(tin), body, "")
+	assertStatus(t, rec, 422)
+	if !strings.Contains(rec.Body.String(), "INCOMEPROOF") {
+		t.Fatal(rec.Body)
+	}
+	s.pack.Evidence.Catalogues[0].Entries[0].TaxType = "vat"
+	assertStatus(t, s.request(t, tokenOwner, http.MethodPost, laterTaxTypesPath(tin), body, ""), 200)
 }
