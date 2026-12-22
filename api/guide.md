@@ -246,6 +246,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/registrations/shared-contacts` | `get_api_v1_registrations_shared_contacts` |
 | POST | `/api/v1/registrations/{id}/submit` | `post_api_v1_registrations_id_submit` |
 | POST | `/api/v1/registrations/{id}/withdraw` | `post_api_v1_registrations_id_withdraw` |
+| POST | `/api/v1/registrations/{id}/documentary-review` | `post_api_v1_registrations_id_documentary_review` |
 | POST | `/api/v1/registrations/{id}/return` | `post_api_v1_registrations_id_return` |
 | POST | `/api/v1/registrations/{id}/reject` | `post_api_v1_registrations_id_reject` |
 | POST | `/api/v1/registrations/{id}/revise` | `post_api_v1_registrations_id_revise` |
@@ -447,6 +448,12 @@ Operation families:
   deciding. Owners or same-office makers withdraw (`/withdraw`) and revise
   (`/revise`). `GET /api/v1/registrations/{id}` is owner-or-scoped-staff;
   `GET /api/v1/registrations/review-queue` lists the checker's own office.
+  During a provider outage, an independent checker can use
+  `POST /api/v1/registrations/{id}/documentary-review` with the submitted
+  `revision`, `provider`, `reason`, a protected documentary reference in
+  `evidence` and an `outcome` of `passed` or `failed`. A pass clears only
+  that provider hold. A failure keeps approval blocked. The decision stops
+  retries for that check and late replies remain in history.
   Independent checkers use `GET /api/v1/registrations/controller-queue` for
   open blocking matches in that office. Each candidate pairs applicant and
   candidate values in `comparison` and retains scored pairs in `field_scores`.
