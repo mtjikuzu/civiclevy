@@ -280,7 +280,9 @@ func (s *Service) typeChoiceEligibilityIssues(ctx context.Context, tx pgx.Tx, re
 		}
 		opts = append(opts, countrypack.WithAvailableTypes(available))
 	}
-	return party.RecheckTaxChoices(profile, choices, s.pack, day, opts...), nil
+	var records countrypack.VATRecords
+	issues := party.RecheckTaxChoices(profile, choices, s.pack, day, append(opts, records.Capture)...)
+	return issues, s.recordVAT(ctx, tx, reg.Reference, vatRecheckPhase(reg.State), vatInput{partyInfo.Reference, partyInfo.Revision}, records)
 }
 
 type typeDecisionInput struct {

@@ -928,7 +928,7 @@ func (s *Service) validateSubmissionOffice(app Application, office *string, issu
 	}
 }
 
-func (s *Service) validateSubmitRequest(app Application, req SubmitRequest, now time.Time) error {
+func (s *Service) validateSubmitRequest(app Application, req SubmitRequest, now time.Time, opts ...countrypack.EvalOption) error {
 	issues := issueList{}
 	revision := parseRevisionValue(req.Revision, &issues)
 	if len(issues) > 0 {
@@ -955,17 +955,17 @@ func (s *Service) validateSubmitRequest(app Application, req SubmitRequest, now 
 	if err := s.validateEntryProfile(app, now); err != nil {
 		return err
 	}
-	return s.validateSubmissionSelections(app, today)
+	return s.validateSubmissionSelections(app, today, opts...)
 }
 
-func (s *Service) validateSubmissionSelections(app Application, today string) error {
+func (s *Service) validateSubmissionSelections(app Application, today string, opts ...countrypack.EvalOption) error {
 	if len(app.Selections) > 0 {
 		if !app.acceptsSelections() {
 			return refuse(app.Reference, app.Office, validationError(issueList{{
 				Pointer: selectionPointer, Reason: reasonNotAllowed, Detail: "type selections are only allowed on full registration",
 			}}))
 		}
-		_, _, selectionIssues := s.validateOnboardingSelections(app, today)
+		_, _, selectionIssues := s.validateOnboardingSelections(app, today, opts...)
 		if len(selectionIssues) > 0 {
 			return refuse(app.Reference, app.Office, validationError(issueList(selectionIssues)))
 		}
@@ -990,11 +990,12 @@ func (s *Service) compulsorySubmitIssues(app Application, today string) issueLis
 	return append(issues, compulsoryIssues...)
 }
 
-func (s *Service) validateOnboardingSelections(app Application, today string) ([]countrypack.TaxChoice, []countrypack.TaxDecision, []party.FieldIssue) {
+func (s *Service) validateOnboardingSelections(app Application, today string, extra ...countrypack.EvalOption) ([]countrypack.TaxChoice, []countrypack.TaxDecision, []party.FieldIssue) {
+	opts := append(s.evalOptions(), extra...)
 	if app.Compulsory != nil {
-		return party.ValidateCompulsoryTaxChoices(app.Profile, app.Selections, s.pack, app.Compulsory.StatutoryStart, today, s.evalOptions()...)
+		return party.ValidateCompulsoryTaxChoices(app.Profile, app.Selections, s.pack, app.Compulsory.StatutoryStart, today, opts...)
 	}
-	return party.ValidateTaxChoices(app.Profile, app.Selections, s.pack, today, true, append(s.evalOptions(), countrypack.WithEvidenceChannel(app.Source))...)
+	return party.ValidateTaxChoices(app.Profile, app.Selections, s.pack, today, true, append(opts, countrypack.WithEvidenceChannel(app.Source))...)
 }
 
 func (s *Service) reserveAndScreen(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, app Application, subject duplicate.Subject) (string, []string, error) {
@@ -1033,7 +1034,8 @@ func (s *Service) submitCore(ctx context.Context, tx pgx.Tx, actor auth.Principa
 		return result{}, err
 	}
 	app.PassReason = req.PassReason
-	if err := s.validateSubmitRequest(app, req, now); err != nil {
+	var records countrypack.VATRecords
+	if err := s.validateSubmitRequest(app, req, now, records.Capture); err != nil {
 		return result{}, err
 	}
 	cat, err := s.applicationRequirements(ctx, tx, app)
@@ -1053,6 +1055,9 @@ func (s *Service) submitCore(ctx context.Context, tx pgx.Tx, actor auth.Principa
 	}
 	res, err := s.commitSubmission(ctx, tx, actor, requestID, app, req, now)
 	if err != nil {
+		return result{}, err
+	}
+	if err := s.recordVAT(ctx, tx, app.Reference, vatSubmission, vatInput{app.Reference, app.Revision}, records); err != nil {
 		return result{}, err
 	}
 	if err := freezeRequirements(ctx, tx, app.Reference, app.Revision, cat); err != nil {
@@ -2324,7 +2329,11 @@ func (s *Service) validateApprovalPurpose(ctx context.Context, tx pgx.Tx, app Ap
 	case purposeLight:
 		return s.validateEntryProfile(app, now)
 	default:
-		_, err := s.onboardingTypeChoices(app, now)
+		var records countrypack.VATRecords
+		_, err := s.onboardingTypeChoices(app, now, records.Capture)
+		if writeErr := s.recordVAT(ctx, tx, app.Reference, vatApproval, vatInput{app.Reference, app.Revision}, records); writeErr != nil {
+			return writeErr
+		}
 		return err
 	}
 }
@@ -2410,21 +2419,25 @@ func (s *Service) recheckAmendmentSelections(ctx context.Context, tx pgx.Tx, app
 		return err
 	}
 	opts := append(s.evalOptions(), countrypack.ForProfileAmendment)
-	issues := party.RecheckTaxChoices(app.Profile, selections, s.pack, today, opts...)
+	var records countrypack.VATRecords
+	issues := party.RecheckTaxChoices(app.Profile, selections, s.pack, today, append(opts, records.Capture)...)
+	if err := s.recordVAT(ctx, tx, app.Reference, "amendment", vatInput{app.Reference, app.Revision}, records); err != nil {
+		return err
+	}
 	if len(issues) > 0 {
 		return refuse(app.Reference, app.Office, validationError(issueList(issues)))
 	}
 	return nil
 }
 
-func (s *Service) onboardingTypeChoices(app Application, now time.Time) ([]countrypack.TaxChoice, error) {
+func (s *Service) onboardingTypeChoices(app Application, now time.Time, opts ...countrypack.EvalOption) ([]countrypack.TaxChoice, error) {
 	if app.Purpose == party.PurposeDigitalVAT {
 		return []countrypack.TaxChoice{{Type: countrypack.TaxTypeVAT}}, nil
 	}
 	if !app.acceptsSelections() || len(app.Selections) == 0 {
 		return nil, nil
 	}
-	normalized, _, issues := s.validateOnboardingSelections(app, now.Format(isoDateLayout))
+	normalized, _, issues := s.validateOnboardingSelections(app, now.Format(isoDateLayout), opts...)
 	if len(issues) > 0 {
 		return nil, refuse(app.Reference, app.Office, validationError(issueList(issues)))
 	}
@@ -3209,7 +3222,8 @@ func typeRequestChannel(actor auth.Principal, partyInfo partyRecord) string {
 }
 
 func (s *Service) validateLaterTypeRequest(ctx context.Context, tx pgx.Tx, partyInfo partyRecord,
-	taxpayer TaxpayerSummary, req RequestTaxTypesRequest, compulsory *CompulsoryRegistration, today string) ([]countrypack.TaxChoice, []countrypack.TaxDecision, error) {
+	taxpayer TaxpayerSummary, in taxTypesRequestInput, compulsory *CompulsoryRegistration, records *countrypack.VATRecords) ([]countrypack.TaxChoice, []countrypack.TaxDecision, error) {
+	req, today := in.req, in.today
 	if req.Selections == nil || len(*req.Selections) == 0 {
 		return nil, nil, refuse(partyInfo.Reference, partyInfo.Office, validationError(issueList{{
 			Pointer: selectionPointer, Reason: reasonMissing, Detail: "at least one tax type selection is required",
@@ -3226,7 +3240,7 @@ func (s *Service) validateLaterTypeRequest(ctx context.Context, tx pgx.Tx, party
 	if err != nil {
 		return nil, nil, err
 	}
-	opts := append(s.evalOptions(), countrypack.WithAvailableTypes(available))
+	opts := append(s.evalOptions(), countrypack.WithAvailableTypes(available), records.Capture)
 	if req.BackdateEvidence != "" {
 		opts = append(opts, countrypack.WithBackdateAuthority())
 	}
@@ -3304,7 +3318,8 @@ func (s *Service) requestAuthorizedTypes(ctx context.Context, tx pgx.Tx, in taxT
 	if err != nil {
 		return TypeRegistrationBatch{}, refuse(partyInfo.Reference, partyInfo.Office, err)
 	}
-	normalized, decisions, err := s.validateLaterTypeRequest(ctx, tx, partyInfo, taxpayer, req, compulsory, today)
+	var records countrypack.VATRecords
+	normalized, decisions, err := s.validateLaterTypeRequest(ctx, tx, partyInfo, taxpayer, in, compulsory, &records)
 	if err != nil {
 		return TypeRegistrationBatch{}, err
 	}
@@ -3327,6 +3342,9 @@ func (s *Service) requestAuthorizedTypes(ctx context.Context, tx pgx.Tx, in taxT
 		compulsory: compulsory,
 	})
 	if err != nil {
+		return TypeRegistrationBatch{}, err
+	}
+	if err := s.recordLaterVAT(ctx, tx, partyInfo, regs, records); err != nil {
 		return TypeRegistrationBatch{}, err
 	}
 	if err := recordTypeEvidence(ctx, tx, regs, cat, partyInfo.Application, revision, req.BackdateEvidence); err != nil {

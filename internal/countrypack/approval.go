@@ -21,7 +21,10 @@ type ApprovalBand struct {
 	Chain []approval.Level `json:"chain"`
 }
 
-const approvalSetting = "approvalSchedules"
+const (
+	approvalSetting = "approvalSchedules"
+	supervisorRole  = "supervisor"
+)
 
 func (p *Pack) checkApprovalSchedules() error {
 	for name := range p.ApprovalSchedules {
@@ -40,9 +43,7 @@ func (p *Pack) ApprovalReview(name string) (approval.Review, error) {
 		return approval.Review{}, invalid(approvalSetting, reasonMissingCode)
 	}
 	var r approval.Review
-	for _, role := range p.Roles {
-		r.Roles = append(r.Roles, role.Code)
-	}
+	r.Roles = p.approvalRoles()
 	r.Schedule.Chain = slices.Clone(raw.Chain)
 	if raw.Bands != nil {
 		r.Schedule.Bands = make([]approval.Band, len(raw.Bands))
@@ -74,4 +75,12 @@ func (p *Pack) approvalBand(b ApprovalBand) (approval.Band, error) {
 		band.Until = &until
 	}
 	return band, nil
+}
+
+func (p *Pack) approvalRoles() []string {
+	roles := make([]string, len(p.Roles))
+	for i, role := range p.Roles {
+		roles[i] = role.Code
+	}
+	return roles
 }
