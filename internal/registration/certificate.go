@@ -13,11 +13,14 @@ import (
 )
 
 type documentRequest struct {
-	kind, closure string
-	bundle        bool
+	kind, closure, serial string
+	bundle                bool
 }
 
 func (req documentRequest) auditFields() (string, string) {
+	if req.kind == credential.KindRefund {
+		return req.kind, "refund_certificate_downloaded"
+	}
 	if req.kind != "" {
 		return req.kind, "closure_document_downloaded"
 	}
@@ -76,12 +79,15 @@ func (s *Service) documentDownload(ctx context.Context, tx pgx.Tx, party string,
 	if err != nil {
 		return "", nil, err
 	}
-	if !found || (req.kind == "" && isTerminalTaxpayerStatus(taxpayer.Status)) {
+	if !found || ((req.kind == "" || req.kind == credential.KindRefund) && isTerminalTaxpayerStatus(taxpayer.Status)) {
 		return "", nil, pgx.ErrNoRows
 	}
 	signer, err := credential.NewSigner(s.pack)
 	if err != nil {
 		return "", nil, err
+	}
+	if req.kind == credential.KindRefund {
+		return signer.RefundPDF(ctx, tx, taxpayer.Reference, req.serial, s.clock.Now())
 	}
 	if req.kind != "" {
 		return signer.ClosurePDF(ctx, tx, taxpayer.Reference, req.closure, req.kind, s.clock.Now())

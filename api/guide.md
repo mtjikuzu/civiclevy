@@ -210,6 +210,13 @@ In the proposal's `verification` object, `ground: duplicate_record` requires
   and the domain. To see one full field, POST a field and purpose to
   `/api/v1/taxpayers/{tin}/reveal`. This audited read requires the field's
   configured role, rejects idempotency keys and returns only the requested value.
+- A supervisor with current dossier access can POST to
+  `/api/v1/taxpayers/{tin}/emergency-grants` with another officer's principal ID,
+  action `read`, a purpose, justification and an `expires_at` within the pack limit.
+  On GET of that dossier, send the reference in `Emergency-Grant` and the
+  matching purpose in `Emergency-Purpose`. Each request checks the exclusive
+  expiry. Security receives an alert at issuance and on each successful use.
+  Masking, field reveals and write permissions remain unchanged.
 - **Retries**: Mutating POST and PUT operations on the party and registration surfaces
   accept an optional `Idempotency-Key` header. The key is scoped to the
   authenticated principal and to the request's method, path, query and body.
@@ -297,6 +304,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/registrations/{id}/pass/use` | `post_api_v1_registrations_id_pass_use` |
 | POST | `/api/v1/registrations/{id}/pass/revocation` | `post_api_v1_registrations_id_pass_revocation` |
 | POST | `/api/v1/registrations/{id}/pass/revocation/approve` | `post_api_v1_registrations_id_pass_revocation_approve` |
+| POST | `/api/v1/taxpayers/{tin}/emergency-grants` | `post_api_v1_taxpayers_tin_emergency_grants` |
 | POST | `/api/v1/taxpayers/{tin}/reveal` | `post_api_v1_taxpayers_tin_reveal` |
 | GET | `/api/v1/taxpayers/{tin}` | `get_api_v1_taxpayers_tin` |
 | GET | `/api/v1/taxpayers/{tin}/tax-types` | `get_api_v1_taxpayers_tin_tax_types` |
@@ -431,6 +439,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/taxpayers/{tin}/enquiry/{recipient}` | `get_api_v1_taxpayers_tin_enquiry_recipient` |
 | GET | `/api/v1/profile` | `get_api_v1_profile` |
 | GET | `/api/v1/profile/closures/{request}/notice` | `get_api_v1_profile_closures_request_notice` |
+| GET | `/api/v1/profile/refund-certificates/{serial}` | `get_api_v1_profile_refund_certificates_serial` |
 | GET | `/api/v1/profile/closures/{request}/certificate` | `get_api_v1_profile_closures_request_certificate` |
 | GET | `/api/v1/profile/certificate` | `get_api_v1_profile_certificate` |
 | GET | `/api/v1/transfers/acceptance-tasks` | `get_api_v1_transfers_acceptance_tasks` |
@@ -633,6 +642,10 @@ Operation families:
   registration certificate as a tagged PDF. Each download records the requester
   and keeps the issued serial. The QR and text link contain only the public
   verification URL and serial. A missing or revoked certificate returns 404.
+  For a VAT refund certificate, the maker chooses `quarterly` (default) or
+  `annual` as the ceiling `period` on issue or renewal. The owner can download
+  the tagged PDF at `GET /api/v1/profile/refund-certificates/{serial}` to see
+  the signed validity dates, ceiling and period and scan for live status.
   After closure, the owner can download the signed deregistration certificate
   and notice at `GET /api/v1/profile/closures/{request}/certificate` and
   `GET /api/v1/profile/closures/{request}/notice`. Use the approved taxpayer or

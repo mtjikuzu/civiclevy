@@ -149,3 +149,43 @@ func assertClosureRefusals(t *testing.T, st *store.Store, signer *Signer, taxpay
 		t.Fatal("rendered absent notice")
 	}
 }
+
+func TestRefundPDFRequiresVerifiedUnexpiredOwnerClaims(t *testing.T) {
+	t.Parallel()
+	st := storetest.New(t)
+	const taxpayer = "refund-owner"
+	seedTaxpayer(t, st, taxpayer)
+	signer, _ := e9aSigner(t)
+	end := testNow.AddDate(0, 0, 1)
+	input := IssueInput{Kind: KindRefund, IssuanceKey: "mission-refund", Taxpayer: taxpayer, TIN: "synthetic", TaxType: "vat", RegistrationReference: "mission", EffectiveDate: testNow.Format(time.DateOnly), IssuedAt: testNow, ValidUntil: &end, Refund: &RefundTerms{Signatories: []string{"A"}, Ceiling: "123.45"}}
+	if _, err := signer.Sign(input); err == nil {
+		t.Fatal("signed a ceiling without a period")
+	}
+	input.Refund.Period = "annual"
+	signed, err := signer.Sign(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = IssueSigned(t.Context(), st, SignedIssueRequest{Kind: input.Kind, IssuanceKey: input.IssuanceKey, Taxpayer: taxpayer, TaxType: input.TaxType, RegistrationReference: input.RegistrationReference, EffectiveDate: input.EffectiveDate, IssuedAt: testNow, KeyID: signer.KeyID(), Signed: signed}, testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	download := func(owner string, day time.Time) ([]byte, error) {
+		_, pdf, err := signer.RefundPDF(t.Context(), st, owner, signed.Serial, day)
+		return pdf, err
+	}
+	pdf, err := download(taxpayer, end)
+	if err != nil || !bytes.Contains(pdf, []byte("Ceiling period: annual")) || !bytes.Contains(pdf, []byte("Refund ceiling: 123.45")) {
+		t.Fatalf("missing signed terms: %v", err)
+	}
+	if _, err = download("other", end); err == nil {
+		t.Fatal("rendered another owner's certificate")
+	}
+	if _, err = download(taxpayer, end.AddDate(0, 0, 1)); err == nil {
+		t.Fatal("rendered expired certificate")
+	}
+	signer.issuer = "other-issuer"
+	if _, err = download(taxpayer, end); err == nil {
+		t.Fatal("rendered untrusted certificate")
+	}
+}
