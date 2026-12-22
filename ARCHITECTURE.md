@@ -5,6 +5,8 @@ The server embeds the self-service registration form at `/register`. It uses the
 The product specification is [specs/registry-build-pack.md](specs/registry-build-pack.md); this file says how code is shaped so that every change, human or agent, looks the same.
 When this file and the specification disagree on behaviour, the specification wins; raise the conflict in the pull request.
 
+See [ADR 0001](docs/adr/0001-module-boundaries-and-event-contracts.md) for module ownership and event contracts.
+
 ## 1. Before you open a pull request
 
 Run these from the repository root and make them all pass:
