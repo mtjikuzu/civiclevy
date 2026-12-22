@@ -62,6 +62,9 @@ func (p *Pack) checkTaxPolicies() error {
 }
 
 func (t TaxType) checkAccountPolicy() error {
+	if err := t.checkStartPolicy(); err != nil {
+		return err
+	}
 	if t.FINPrefix != "" && !finPrefixPattern.MatchString(t.FINPrefix) {
 		return invalid(settingTaxTypes, "invalid FIN prefix")
 	}

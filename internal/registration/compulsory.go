@@ -86,7 +86,7 @@ func (s *Service) applyCompulsoryTypeApprovalEffects(ctx context.Context, tx pgx
 	}); err != nil {
 		return err
 	}
-	if _, err := outbox.AppendFilingRegistrationStart(ctx, tx, outbox.FilingRegistrationStartNotice{
+	if err := s.sendFilingStart(ctx, tx, outbox.FilingRegistrationStartNotice{
 		Application: data.reg.SourceApplication, Registration: data.reg.Reference,
 		Taxpayer: data.taxpayer.Reference, TaxType: data.reg.Type,
 		EffectiveDate: effectiveStart, Source: data.reg.Compulsory.Source,
@@ -101,15 +101,16 @@ func (s *Service) applyCompulsoryTypeApprovalEffects(ctx context.Context, tx pgx
 // FilingRegistrationInstruction is one approved statutory start recorded by
 // the local Filing consumer.
 type FilingRegistrationInstruction struct {
-	Reference     string    `json:"reference"`
-	EventID       string    `json:"event_id"`
-	Application   string    `json:"application,omitempty"`
-	Registration  string    `json:"registration"`
-	Taxpayer      string    `json:"taxpayer"`
-	TaxType       string    `json:"tax_type"`
-	EffectiveDate string    `json:"effective_date"`
-	TIN           string    `json:"tin,omitempty"`
-	AppliedAt     time.Time `json:"applied_at"`
+	FiscalYearStart string    `json:"fiscal_year_start,omitempty"`
+	Reference       string    `json:"reference"`
+	EventID         string    `json:"event_id"`
+	Application     string    `json:"application,omitempty"`
+	Registration    string    `json:"registration"`
+	Taxpayer        string    `json:"taxpayer"`
+	TaxType         string    `json:"tax_type"`
+	EffectiveDate   string    `json:"effective_date"`
+	TIN             string    `json:"tin,omitempty"`
+	AppliedAt       time.Time `json:"applied_at"`
 }
 
 // FilingBackPeriod is one monthly period projected by the simulated Filing
@@ -160,15 +161,16 @@ func registrationInstructionFromEvent(event outbox.Event) (FilingRegistrationIns
 		return FilingRegistrationInstruction{}, err
 	}
 	return FilingRegistrationInstruction{
-		Reference:     registrationFilingReference(start.Registration),
-		EventID:       start.EventID,
-		Application:   start.Application,
-		Registration:  start.Registration,
-		Taxpayer:      start.Taxpayer,
-		TaxType:       start.TaxType,
-		EffectiveDate: start.EffectiveDate,
-		TIN:           start.TIN,
-		AppliedAt:     start.Time,
+		Reference:       registrationFilingReference(start.Registration),
+		EventID:         start.EventID,
+		Application:     start.Application,
+		Registration:    start.Registration,
+		Taxpayer:        start.Taxpayer,
+		TaxType:         start.TaxType,
+		EffectiveDate:   start.EffectiveDate,
+		FiscalYearStart: start.FiscalYearStart,
+		TIN:             start.TIN,
+		AppliedAt:       start.Time,
 	}, nil
 }
 
@@ -205,6 +207,14 @@ func recordFilingRegistrationInstruction(ctx context.Context, tx pgx.Tx,
 	); err != nil {
 		return fmt.Errorf("record filing registration instruction: %w", err)
 	}
+	// An income start identifies a fiscal year, not a monthly cadence.
+	if instruction.FiscalYearStart != "" {
+		return nil
+	}
+	return recordBackPeriods(ctx, tx, instruction, day)
+}
+
+func recordBackPeriods(ctx context.Context, tx pgx.Tx, instruction FilingRegistrationInstruction, day time.Time) error {
 	periods, err := backPeriodsForStart(instruction, day)
 	if err != nil {
 		return err
@@ -314,7 +324,7 @@ func (c *FilingRegistrationConsumer) Instructions(ctx context.Context) ([]Filing
 	}
 	rows, err := c.store.Query(ctx,
 		`SELECT reference, event_id, application, registration, taxpayer, tax_type,
-		        to_char(effective_date, 'YYYY-MM-DD'), tin, applied_at
+		        to_char(effective_date, 'YYYY-MM-DD'), tin, applied_at, COALESCE(payload->>'fiscal_year_start','')
 		 FROM filing_registration_start
 		 ORDER BY applied_at, reference`,
 	)
@@ -327,7 +337,7 @@ func (c *FilingRegistrationConsumer) Instructions(ctx context.Context) ([]Filing
 		var instruction FilingRegistrationInstruction
 		if err := rows.Scan(&instruction.Reference, &instruction.EventID,
 			&instruction.Application, &instruction.Registration, &instruction.Taxpayer,
-			&instruction.TaxType, &instruction.EffectiveDate, &instruction.TIN, &instruction.AppliedAt); err != nil {
+			&instruction.TaxType, &instruction.EffectiveDate, &instruction.TIN, &instruction.AppliedAt, &instruction.FiscalYearStart); err != nil {
 			return nil, fmt.Errorf("scan filing registration instruction: %w", err)
 		}
 		instruction.AppliedAt = instruction.AppliedAt.UTC()

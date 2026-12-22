@@ -101,30 +101,33 @@ func AppendCompulsoryRegistrationNotice(ctx context.Context, db store.DBTX,
 // FilingRegistrationStartNotice is the approved statutory start date queued
 // to Filing for one registration.
 type FilingRegistrationStartNotice struct {
-	Application   string
-	Registration  string
-	Taxpayer      string
-	TaxType       string
-	EffectiveDate string
-	Source        string
-	TIN           string
-	Actor         string
-	Office        string
-	RequestID     string
-	Time          time.Time
+	OrdinaryIncome  bool
+	Application     string
+	Registration    string
+	Taxpayer        string
+	TaxType         string
+	FiscalYearStart string
+	EffectiveDate   string
+	Source          string
+	TIN             string
+	Actor           string
+	Office          string
+	RequestID       string
+	Time            time.Time
 }
 
 // FilingRegistrationStart is the parsed start date consumed by Filing.
 type FilingRegistrationStart struct {
-	EventID       string
-	Subject       string
-	Application   string
-	Registration  string
-	Taxpayer      string
-	TaxType       string
-	EffectiveDate string
-	TIN           string
-	Time          time.Time
+	EventID         string
+	Subject         string
+	Application     string
+	Registration    string
+	Taxpayer        string
+	TaxType         string
+	FiscalYearStart string
+	EffectiveDate   string
+	TIN             string
+	Time            time.Time
 }
 
 // FilingRegistrationStartEventID derives the stable event id for one approved
@@ -139,8 +142,12 @@ func FilingRegistrationStartEventID(registration, effectiveDate string) string {
 func AppendFilingRegistrationStart(ctx context.Context, db store.DBTX,
 	n FilingRegistrationStartNotice) (Event, error) {
 	if n.Registration == "" || n.Taxpayer == "" || n.TaxType == "" ||
-		!validOutboxDay(n.EffectiveDate) || n.Time.IsZero() {
+		!validFilingStart(n.EffectiveDate, n.FiscalYearStart) || n.Time.IsZero() {
 		return Event{}, fmt.Errorf("invalid filing registration start for registration %q", n.Registration)
+	}
+	purpose := "compulsory_registration"
+	if n.OrdinaryIncome {
+		purpose = "income_registration"
 	}
 	event := Event{
 		SpecVersion: SpecVersion,
@@ -161,7 +168,7 @@ func AppendFilingRegistrationStart(ctx context.Context, db store.DBTX,
 			Actor:                 n.Actor,
 			Office:                n.Office,
 			Reason:                n.Source,
-			Purpose:               "compulsory_registration",
+			Purpose:               purpose,
 			Destination:           DestinationFiling,
 			CorrelationReference:  n.RequestID,
 			RequestReference:      n.Application,
@@ -170,12 +177,17 @@ func AppendFilingRegistrationStart(ctx context.Context, db store.DBTX,
 			TIN:                   n.TIN,
 			TaxType:               n.TaxType,
 			EffectiveDate:         n.EffectiveDate,
+			FiscalYearStart:       n.FiscalYearStart,
 		},
 	}
 	if err := writeEvent(ctx, db, event, 1, true); err != nil {
 		return Event{}, err
 	}
 	return event, nil
+}
+
+func validFilingStart(day, fiscal string) bool {
+	return validOutboxDay(day) && (fiscal == "" || (validOutboxDay(fiscal) && fiscal <= day))
 }
 
 // ReadFilingRegistrationStart validates and decodes one stored filing
@@ -189,19 +201,20 @@ func ReadFilingRegistrationStart(event Event) (FilingRegistrationStart, error) {
 		data.TaxpayerReference == "" || data.TaxType == "" || data.EffectiveDate == "" {
 		return FilingRegistrationStart{}, fmt.Errorf("invalid filing registration start event %s: missing fields", event.ID)
 	}
-	if !validOutboxDay(data.EffectiveDate) {
+	if !validFilingStart(data.EffectiveDate, data.FiscalYearStart) {
 		return FilingRegistrationStart{}, fmt.Errorf("invalid filing registration start event %s: invalid date %q",
 			event.ID, data.EffectiveDate)
 	}
 	return FilingRegistrationStart{
-		EventID:       event.ID,
-		Subject:       event.Subject,
-		Application:   data.RequestReference,
-		Registration:  data.RegistrationReference,
-		Taxpayer:      data.TaxpayerReference,
-		TaxType:       data.TaxType,
-		EffectiveDate: data.EffectiveDate,
-		TIN:           data.TIN,
-		Time:          event.Time.UTC(),
+		EventID:         event.ID,
+		Subject:         event.Subject,
+		Application:     data.RequestReference,
+		Registration:    data.RegistrationReference,
+		Taxpayer:        data.TaxpayerReference,
+		TaxType:         data.TaxType,
+		EffectiveDate:   data.EffectiveDate,
+		FiscalYearStart: data.FiscalYearStart,
+		TIN:             data.TIN,
+		Time:            event.Time.UTC(),
 	}, nil
 }

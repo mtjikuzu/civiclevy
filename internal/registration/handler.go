@@ -40,6 +40,7 @@ const (
 	accessOwnershipStaffScoped        = "staff_same_office_scoped"
 	accessOwnershipStaffSameOffice    = "staff_same_office"
 	accessOwner                       = ownerClosureChannel
+	accessOwnerOrStaff                = "owner_or_staff_same_office"
 	accessOwnerOrMaker                = "owner_or_maker_same_office"
 )
 
@@ -70,7 +71,7 @@ var (
 	}
 	applicationOwnerOrStaffAccess = httproute.Access{
 		Roles:             []string{accessRoleApplicant, accessRoleMaker, accessRoleChecker, accessRoleAuditor},
-		Ownership:         "owner_or_staff_same_office",
+		Ownership:         accessOwnerOrStaff,
 		Office:            accessOfficeApplication,
 		RequiresPrincipal: true,
 		Description:       "The application owner, or a maker, checker or auditor whose active office is in scope and matches the application's serving office. Another applicant receives 404; other roles receive 403.",
@@ -199,10 +200,15 @@ var (
 	}
 	partyOwnerOrStaffAccess = httproute.Access{
 		Roles:             []string{accessRoleApplicant, accessRoleMaker, accessRoleChecker, accessRoleAuditor},
-		Ownership:         "owner_or_staff_same_office",
+		Ownership:         accessOwnerOrStaff,
 		Office:            accessOfficeParty,
 		RequiresPrincipal: true,
 		Description:       "The party owner, or a maker, checker or auditor whose active office is in scope and matches the party's serving office. Another applicant receives 404; other roles receive 403.",
+	}
+	taxRequestAccess = httproute.Access{
+		Roles:     []string{accessRoleApplicant, accessRoleMaker, accessRoleSupervisor, string(auth.RoleCommissioner)},
+		Ownership: accessOwnerOrStaff, Office: accessOfficeParty, RequiresPrincipal: true,
+		Description: "The owner or a scoped maker may request types. Only a scoped supervisor or commissioner may authorise an evidenced backdate for another party.",
 	}
 	partyOwnerOrMakerAccess = httproute.Access{
 		Roles:             []string{accessRoleApplicant, accessRoleMaker},
@@ -364,7 +370,7 @@ func NewHandler(svc *Service) http.Handler {
 	lookupAccess := partyStaffAccess
 	lookupAccess.Description = "A maker, checker or auditor with ordinary dossier access or a valid emergency read grant for this taxpayer and purpose."
 	mux.Handle("/api/v1/taxpayers/{tin}", h.handleLookup, httproute.GET(lookupAccess))
-	mux.Handle("/api/v1/taxpayers/{tin}/tax-types", h.handleTaxTypes, httproute.GET(partyOwnerOrStaffAccess), httproute.POST(partyOwnerOrMakerAccess))
+	mux.Handle("/api/v1/taxpayers/{tin}/tax-types", h.handleTaxTypes, httproute.GET(partyOwnerOrStaffAccess), httproute.POST(taxRequestAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/tax-types/evaluate", h.handleEvaluateTaxChoices, httproute.POST(partyOwnerOrStaffAccess))
 	mux.Handle("/api/v1/accreditations/{reference}/refund-certificates", h.handleRefundProposal, httproute.POST(partyMakerAccess))
 	mux.Handle("/api/v1/accreditations/{reference}/refund-certificates/{request}/approve", h.handleRefundApproval, httproute.POST(partyCheckerAccess))

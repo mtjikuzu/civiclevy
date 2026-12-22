@@ -313,8 +313,11 @@ func TestE6aCase2InitiatingOfficerCannotApproveSecondType(t *testing.T) {
 	if got := e6aOutboxCount(t, s, outbox.ActionCompulsoryRegistrationNotice); got != 0 {
 		t.Fatalf("compulsory notices after self approval = %d, want 0", got)
 	}
-	if got := e6aOutboxCount(t, s, outbox.ActionFilingRegistrationStart); got != 0 {
-		t.Fatalf("filing start events after self approval = %d, want 0", got)
+	if got := e6aOutboxCount(t, s, outbox.ActionFilingRegistrationStart); got != 1 {
+		t.Fatalf("filing start events after self approval = %d, want only the existing income start", got)
+	}
+	if got := e6aLoadEvent(t, s, outbox.ActionFilingRegistrationStart); got.Data.RegistrationReference != initialRef {
+		t.Fatalf("unexpected Filing start: %+v", got)
 	}
 }
 

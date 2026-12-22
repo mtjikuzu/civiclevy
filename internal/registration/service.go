@@ -2952,7 +2952,7 @@ func (s *Service) applyCompulsoryApprovalEffects(ctx context.Context, tx pgx.Tx,
 		return err
 	}
 	for _, reg := range effect.regs {
-		if _, err := outbox.AppendFilingRegistrationStart(ctx, tx, outbox.FilingRegistrationStartNotice{
+		if err := s.sendFilingStart(ctx, tx, outbox.FilingRegistrationStartNotice{
 			Application: effect.app.Reference, Registration: reg.Reference, Taxpayer: effect.taxpayer.Reference,
 			TaxType: reg.Type, EffectiveDate: effect.app.Compulsory.StatutoryStart,
 			Source: effect.app.Compulsory.Source, TIN: effect.taxpayer.TIN, Actor: string(effect.actor),
@@ -3179,6 +3179,9 @@ func (s *Service) validateLaterTypeRequest(ctx context.Context, tx pgx.Tx, party
 		return nil, err
 	}
 	opts := append(s.evalOptions(), countrypack.WithAvailableTypes(available))
+	if req.BackdateEvidence != "" {
+		opts = append(opts, countrypack.WithBackdateAuthority())
+	}
 	var normalized []countrypack.TaxChoice
 	var selectionIssues []party.FieldIssue
 	if compulsory != nil {
@@ -3225,7 +3228,7 @@ func (s *Service) requestTaxTypesCore(ctx context.Context, tx pgx.Tx, in taxType
 	if !found {
 		return TypeRegistrationBatch{}, refuse(refusalTargetTypeRegistration, refusalOffice(actor), domain.ErrNotFound)
 	}
-	if err := s.authorizeTypeRequest(actor, partyInfo); err != nil {
+	if err := s.authorizeLaterRequest(in, partyInfo); err != nil {
 		return TypeRegistrationBatch{}, refuse(partyInfo.Reference, partyInfo.Office, err)
 	}
 	return s.requestAuthorizedTypes(ctx, tx, in, partyInfo, taxpayer, typeRequestChannel(actor, partyInfo))
@@ -3248,6 +3251,10 @@ func (s *Service) requestAuthorizedTypes(ctx context.Context, tx pgx.Tx, in taxT
 	if err != nil {
 		return TypeRegistrationBatch{}, err
 	}
+	revision, err := s.verifyBackdate(ctx, tx, in, partyInfo, channel)
+	if err != nil {
+		return TypeRegistrationBatch{}, refuse(partyInfo.Reference, partyInfo.Office, err)
+	}
 	normalized, err := s.validateLaterTypeRequest(ctx, tx, partyInfo, taxpayer, req, compulsory, today)
 	if err != nil {
 		return TypeRegistrationBatch{}, err
@@ -3268,6 +3275,11 @@ func (s *Service) requestAuthorizedTypes(ctx context.Context, tx pgx.Tx, in taxT
 	})
 	if err != nil {
 		return TypeRegistrationBatch{}, err
+	}
+	if revision != 0 {
+		if err := recordBackdate(ctx, tx, regs[0], partyInfo.Application, revision, req.BackdateEvidence); err != nil {
+			return TypeRegistrationBatch{}, err
+		}
 	}
 	if err := s.reserveAndHydrateTypeEdits(ctx, tx, taxpayer.Reference, partyInfo, regs, now); err != nil {
 		return TypeRegistrationBatch{}, err
