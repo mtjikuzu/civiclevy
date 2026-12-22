@@ -177,7 +177,7 @@
   "minimumAge": 16,
   "maximumPlausibleAge": 120,
   "subtypes": [
-    { "code": "resident_individual", "label": "Resident individual", "kind": "individual", "residenceStatus": "resident", "documentKinds": { "HOME": [ "card" ], "AWAY": [ "passport" ], "FAR": [ "passport" ] }, "requireArrival": true, "requiredFields": [ "/profile/given_names", "/profile/family_name", "/profile/birth_date", "/profile/nationality" ] },
+    { "code": "resident_individual", "sizeBounds": { "maximum": "medium" }, "label": "Resident individual", "kind": "individual", "residenceStatus": "resident", "documentKinds": { "HOME": [ "card" ], "AWAY": [ "passport" ], "FAR": [ "passport" ] }, "requireArrival": true, "requiredFields": [ "/profile/given_names", "/profile/family_name", "/profile/birth_date", "/profile/nationality" ] },
     { "code": "non_resident_individual", "label": "Non-resident individual", "kind": "individual", "residenceStatus": "non_resident", "documentKinds": { "HOME": [ "passport" ], "AWAY": [ "passport" ], "FAR": [ "passport" ] }, "requiredFields": [ "/profile/given_names", "/profile/family_name", "/profile/birth_date", "/profile/nationality" ] },
     { "code": "sole_proprietor", "label": "Sole proprietor", "kind": "individual", "requiredFields": [ "/profile/given_names", "/profile/family_name", "/profile/birth_date" ] },
     { "code": "diplomat", "label": "Diplomat", "kind": "individual", "immutable": true, "documentKinds": { "HOME": [ "passport" ], "AWAY": [ "passport" ], "FAR": [ "passport" ] }, "requiredFields": [ "/profile/accreditation_number", "/profile/accreditation_valid_from", "/profile/accreditation_valid_until", "/profile/exemption_scope", "/profile/given_names", "/profile/family_name", "/profile/birth_date", "/profile/nationality" ] },
@@ -189,7 +189,7 @@
     { "code": "partnership", "label": "Partnership", "kind": "organisation", "legalForm": "partnership", "requiredFields": [ "/profile/registered_name", "/profile/legal_form", "/profile/incorporation_country", "/profile/company_number", "/profile/incorporation_date" ] },
     { "code": "trust", "label": "Trust", "kind": "organisation", "legalForm": "trust", "immutable": true, "requiredFields": [ "/profile/registered_name", "/profile/legal_form", "/profile/incorporation_country", "/profile/incorporation_date", "/profile/trustee", "/profile/beneficiary" ] },
     { "code": "estate", "label": "Estate", "kind": "organisation", "legalForm": "estate", "requiredFields": [ "/profile/registered_name", "/profile/legal_form", "/profile/incorporation_country", "/profile/incorporation_date" ] },
-    { "code": "public_body", "label": "Public body", "kind": "organisation", "legalForm": "public_body", "immutable": true, "requiredFields": [ "/profile/registered_name", "/profile/legal_form", "/profile/incorporation_country", "/profile/incorporation_date" ] },
+    { "code": "public_body", "sizeBounds": { "minimum": "large" }, "label": "Public body", "kind": "organisation", "legalForm": "public_body", "immutable": true, "requiredFields": [ "/profile/registered_name", "/profile/legal_form", "/profile/incorporation_country", "/profile/incorporation_date" ] },
     { "code": "exempt_body", "label": "Exempt body", "kind": "organisation", "legalForm": "exempt_body", "requiredFields": [ "/profile/registered_name", "/profile/legal_form", "/profile/incorporation_country", "/profile/incorporation_date" ] },
     { "code": "non_profit", "label": "Non-profit", "kind": "organisation", "legalForm": "exempt_body", "requiredFields": [ "/profile/registered_name", "/profile/legal_form", "/profile/incorporation_country", "/profile/incorporation_date" ] },
     { "code": "statutory_charity", "label": "Statutory charity", "kind": "organisation", "legalForm": "exempt_body", "requiredFields": [ "/profile/registered_name", "/profile/legal_form", "/profile/incorporation_country", "/profile/incorporation_date" ] },
@@ -353,7 +353,11 @@
       { "level": "large", "from": "10000000.00" }
     ],
     "importerMinimum": "small",
-    "sector4690Minimum": "medium"
+    "sector4690Minimum": "medium",
+    "factFloors": [
+      { "rule": "size.employment_and_payment", "minimum": "medium", "employees": 50, "taxPaid": "100000.00" },
+      { "rule": "size.strategic_employer", "minimum": "large", "sector": "4690", "employees": 100 }
+    ]
   },
   "serviceGroups": {
     "hnwiAssetThreshold": "5000000.00"
