@@ -200,7 +200,7 @@ var typeRegistrationTransitions = map[string]map[string]Event{
 		TypeRegistrationStateCancelled: {PreviousState: TypeRegistrationStatePending, NextState: TypeRegistrationStateCancelled, Action: ActionTypeRegistrationWithdrawn, ChangedFields: []string{fieldState}},
 	},
 	TypeRegistrationStateApproved: {
-		TypeRegistrationStateActive:    {PreviousState: TypeRegistrationStateApproved, NextState: TypeRegistrationStateActive, Action: ActionTypeRegistrationActivated, ChangedFields: []string{fieldState, fieldEffectiveStart, fieldFrequency, fieldFirstPeriodStart}},
+		TypeRegistrationStateActive:    {PreviousState: TypeRegistrationStateApproved, NextState: TypeRegistrationStateActive, Action: ActionTypeRegistrationActivated, ChangedFields: []string{fieldState, fieldEffectiveStart, fieldFrequency, fieldFirstPeriodStart, "first_period_end"}},
 		TypeRegistrationStateCancelled: {PreviousState: TypeRegistrationStateApproved, NextState: TypeRegistrationStateCancelled, Action: ActionTypeRegistrationWithdrawn, ChangedFields: []string{fieldState}},
 	},
 	TypeRegistrationStateActive: {
@@ -506,6 +506,7 @@ type TypeRegistration struct {
 	RetentionUntil     string                   `json:"retention_until,omitempty"`
 	ReadOnly           bool                     `json:"read_only,omitempty"`
 	Frequency          string                   `json:"frequency,omitempty"`
+	FirstPeriodEnd     string                   `json:"first_period_end,omitempty"`
 	FirstPeriodStart   string                   `json:"first_period_start,omitempty"`
 	CreatedAt          time.Time                `json:"created_at"`
 	UpdatedAt          time.Time                `json:"updated_at"`

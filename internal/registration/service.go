@@ -2979,16 +2979,7 @@ func (s *Service) applyCompulsoryApprovalEffects(ctx context.Context, tx pgx.Tx,
 	}); err != nil {
 		return err
 	}
-	for _, reg := range effect.regs {
-		if err := s.sendFilingStart(ctx, tx, outbox.FilingRegistrationStartNotice{
-			Application: effect.app.Reference, Registration: reg.Reference, Taxpayer: effect.taxpayer.Reference,
-			TaxType: reg.Type, EffectiveDate: effect.app.Compulsory.StatutoryStart,
-			Source: effect.app.Compulsory.Source, TIN: effect.taxpayer.TIN, Actor: string(effect.actor),
-			Office: officeOr(effect.app.Office, fallbackOffice), RequestID: effect.requestID, Time: effect.now,
-		}); err != nil {
-			return err
-		}
-	}
+
 	return nil
 }
 

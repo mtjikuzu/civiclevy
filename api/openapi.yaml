@@ -9039,6 +9039,7 @@ components:
         read_only: { type: boolean }
         frequency: { type: string, description: Filing cadence including approved exceptions. }
         first_period_start: { type: string, format: date }
+        first_period_end: { type: string, format: date, description: Inclusive end of the first recurring period. }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         parent_state: { type: string, enum: [active, dormant, suspended, deregistered, deceased, merged] }

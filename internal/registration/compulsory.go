@@ -86,21 +86,14 @@ func (s *Service) applyCompulsoryTypeApprovalEffects(ctx context.Context, tx pgx
 	}); err != nil {
 		return err
 	}
-	if err := s.sendFilingStart(ctx, tx, outbox.FilingRegistrationStartNotice{
-		Application: data.reg.SourceApplication, Registration: data.reg.Reference,
-		Taxpayer: data.taxpayer.Reference, TaxType: data.reg.Type,
-		EffectiveDate: effectiveStart, Source: data.reg.Compulsory.Source,
-		TIN: data.taxpayer.TIN, Actor: string(actor), Office: officeOr(data.partyInfo.Office, fallbackOffice),
-		RequestID: requestID, Time: now,
-	}); err != nil {
-		return err
-	}
+
 	return nil
 }
 
 // FilingRegistrationInstruction is one approved statutory start recorded by
 // the local Filing consumer.
 type FilingRegistrationInstruction struct {
+	FilingCadence   string    `json:"filing_cadence,omitempty"`
 	FiscalYearStart string    `json:"fiscal_year_start,omitempty"`
 	Reference       string    `json:"reference"`
 	EventID         string    `json:"event_id"`
@@ -168,6 +161,7 @@ func registrationInstructionFromEvent(event outbox.Event) (FilingRegistrationIns
 		Taxpayer:        start.Taxpayer,
 		TaxType:         start.TaxType,
 		EffectiveDate:   start.EffectiveDate,
+		FilingCadence:   start.FilingCadence,
 		FiscalYearStart: start.FiscalYearStart,
 		TIN:             start.TIN,
 		AppliedAt:       start.Time,
@@ -324,7 +318,7 @@ func (c *FilingRegistrationConsumer) Instructions(ctx context.Context) ([]Filing
 	}
 	rows, err := c.store.Query(ctx,
 		`SELECT reference, event_id, application, registration, taxpayer, tax_type,
-		        to_char(effective_date, 'YYYY-MM-DD'), tin, applied_at, COALESCE(payload->>'fiscal_year_start','')
+		        to_char(effective_date, 'YYYY-MM-DD'), tin, applied_at, COALESCE(payload->>'fiscal_year_start',''), COALESCE(payload->>'filing_cadence','')
 		 FROM filing_registration_start
 		 ORDER BY applied_at, reference`,
 	)
@@ -337,7 +331,7 @@ func (c *FilingRegistrationConsumer) Instructions(ctx context.Context) ([]Filing
 		var instruction FilingRegistrationInstruction
 		if err := rows.Scan(&instruction.Reference, &instruction.EventID,
 			&instruction.Application, &instruction.Registration, &instruction.Taxpayer,
-			&instruction.TaxType, &instruction.EffectiveDate, &instruction.TIN, &instruction.AppliedAt, &instruction.FiscalYearStart); err != nil {
+			&instruction.TaxType, &instruction.EffectiveDate, &instruction.TIN, &instruction.AppliedAt, &instruction.FiscalYearStart, &instruction.FilingCadence); err != nil {
 			return nil, fmt.Errorf("scan filing registration instruction: %w", err)
 		}
 		instruction.AppliedAt = instruction.AppliedAt.UTC()

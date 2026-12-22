@@ -119,6 +119,7 @@ type typeActivationRowInput struct {
 	effectiveStart   string
 	frequency        string
 	firstPeriodStart string
+	firstPeriodEnd   string
 	now              time.Time
 }
 
@@ -140,9 +141,9 @@ func activateTypeRegistrationRow(ctx context.Context, db store.DBTX, in typeActi
 	tag, err := db.Exec(ctx,
 		`UPDATE type_registration
 		 SET state = 'active', effective_start = $3, frequency = NULLIF($4, ''),
-		     first_period_start = $5, updated_at = $6
+		     first_period_start = $5, updated_at = $6, first_period_end = NULLIF($7, '')::date
 		 WHERE reference = $1 AND revision = $2 AND state = 'approved'`,
-		reference, revision, day, frequency, firstPeriod, now,
+		reference, revision, day, frequency, firstPeriod, now, in.firstPeriodEnd,
 	)
 	if err != nil {
 		return false, fmt.Errorf("activate type registration: %w", err)

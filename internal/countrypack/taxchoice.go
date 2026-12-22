@@ -112,8 +112,7 @@ type TaxDecision struct {
 	RequestedStart    string   `json:"requested_start,omitempty"`
 }
 
-// FrequencyMonthly is the fallback filing frequency when the pack does not
-// configure one for the scheduled type.
+// FrequencyMonthly denotes calendar months.
 const FrequencyMonthly = "monthly"
 
 // DefaultFinalReturnDueDays is the fallback calendar-day due interval for
@@ -128,19 +127,6 @@ func (p *Pack) DeregistrationDueInterval() int {
 		return p.Taxes.VAT.FinalReturnDueDays
 	}
 	return DefaultFinalReturnDueDays
-}
-
-// ActivationSchedule returns the schedule facts stored with one type
-// activation. Only VAT carries a filing schedule in the reference pack.
-func (p *Pack) ActivationSchedule(taxType, effectiveStart string) (frequency, firstPeriodStart string) {
-	if taxType != TaxTypeVAT {
-		return "", ""
-	}
-	frequency = p.Taxes.VAT.Frequency
-	if frequency == "" {
-		frequency = FrequencyMonthly
-	}
-	return frequency, effectiveStart
 }
 
 // HasTaxType reports whether code is in the pack's enabled tax catalogue.

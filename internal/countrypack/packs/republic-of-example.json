@@ -519,7 +519,7 @@
     "importType": "customs_excise",
     "refundTypes": ["vat"],
     "types": [
-      { "code": "income_tax", "label": "Income tax",
+      { "code": "income_tax", "scheduled": true, "frequency": "annual", "label": "Income tax",
         "incomeStart": "approval", "startAlignment": "any_day", "backdateDays": 0,
         "income": {
           "sources": ["employment", "business", "rental", "investment", "pension"],
@@ -536,12 +536,12 @@
         },
         "eligibility": "income_tax", "provisional": false,
         "prerequisites": [], "companions": [], "independentMoves": ["suspended", "active", "closed"] },
-      { "code": "vat", "label": "VAT",
+      { "code": "vat", "scheduled": true, "label": "VAT",
         "eligibility": "vat", "finPrefix": "VAT", "branchAccounts": true, "provisional": false,
         "prerequisites": [], "companions": [], "independentMoves": ["suspended", "active", "closed"] },
       {
         "code": "paye",
-        "label": "PAYE",
+        "scheduled": true, "label": "PAYE",
         "payroll": {"firstPayDay": 1, "lastPayDay": 31},
         "eligibility": "paye", "finPrefix": "PAYE", "branchAccounts": true, "provisional": false,
         "prerequisites": [], "companions": [], "independentMoves": ["suspended", "active", "closed"],
@@ -562,7 +562,7 @@
           }
         }
       },
-      { "code": "customs_excise", "label": "Customs/excise",
+      { "code": "customs_excise", "frequency": "occasional", "label": "Customs/excise",
         "eligibility": "customs_excise", "provisional": false,
         "prerequisites": [], "companions": [], "independentMoves": ["suspended", "active", "closed"] }
     ],

@@ -75,9 +75,10 @@ func (s *Service) deregistrationFinalPeriodTargets(ctx context.Context, tx pgx.T
 	}
 	dueIntervalDays := s.deregistrationDueIntervalDays()
 	targets := make([]FilingPeriodTarget, 0, len(registrations))
+	// Final-return processing currently supports monthly schedules only.
 	for _, reg := range registrations {
 		if (reg.State != TypeRegistrationStateActive && reg.State != TypeRegistrationStateSuspended) ||
-			reg.Frequency == "" {
+			reg.Frequency != countrypack.FrequencyMonthly {
 			continue
 		}
 		target, err := s.buildDeregistrationFilingTarget(ctx, statusReq, tin, reg,
@@ -223,8 +224,9 @@ func (s *Service) queueDeregistrationRestoreTx(ctx context.Context, tx pgx.Tx,
 		return err
 	}
 	targets := make([]FilingRestoreTarget, 0, len(registrations))
+	// Final-return processing currently supports monthly schedules only.
 	for _, reg := range registrations {
-		if reg.State != TypeRegistrationStateActive || reg.Frequency == "" {
+		if reg.State != TypeRegistrationStateActive || reg.Frequency != countrypack.FrequencyMonthly {
 			continue
 		}
 		targets = append(targets, FilingRestoreTarget{

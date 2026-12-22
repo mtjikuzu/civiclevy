@@ -2,13 +2,28 @@ package countrypack
 
 import "testing"
 
-func TestR7cActivationScheduleCoverage(t *testing.T) {
+func TestScheduledVATNeverDefaultsToMonthly(t *testing.T) {
 	t.Parallel()
-	pack := &Pack{}
-	if frequency, start := pack.ActivationSchedule("paye", "2026-12-15"); frequency != "" || start != "" {
-		t.Fatalf("non-VAT activation schedule = %q, %q; want empty", frequency, start)
+	pack, err := loadMutated(t, func(m map[string]any) { delete(obj(obj(m, "taxes"), "vat"), "frequency") })
+	if err != nil {
+		t.Fatal(err)
 	}
-	if frequency, start := pack.ActivationSchedule(TaxTypeVAT, "2026-12-15"); frequency != FrequencyMonthly || start != "2026-12-15" {
-		t.Fatalf("VAT fallback activation schedule = %q, %q", frequency, start)
+	if frequency, ok := pack.ActivationCadence(TaxTypeVAT); ok || frequency != "" {
+		t.Fatal(frequency, ok)
+	}
+	if frequency, ok := pack.ActivationCadence("customs_excise"); !ok || frequency != "" {
+		t.Fatal(frequency, ok)
+	}
+	if frequency, ok := pack.ActivationCadence("paye"); !ok || frequency != FrequencyMonthly {
+		t.Fatal(frequency, ok)
+	}
+}
+
+func TestInvalidFilingCadencesRejectedAtLoad(t *testing.T) {
+	t.Parallel()
+	for _, f := range []string{"weekly", "non_regular"} {
+		if _, err := loadMutated(t, func(m map[string]any) { set(obj(obj(m, "taxes"), "vat"), "frequency", f) }); err == nil {
+			t.Fatal(f)
+		}
 	}
 }
