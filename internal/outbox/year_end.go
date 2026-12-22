@@ -105,7 +105,7 @@ func AppendYearEndChange(ctx context.Context, db store.DBTX, n YearEndChangeNoti
 		Sequence:    sequence,
 		Data: TransitionData{
 			Target:               n.Taxpayer,
-			TargetKind:           "taxpayer",
+			TargetKind:           targetKindTaxpayer,
 			Revision:             n.TaxpayerRevision,
 			Action:               ActionYearEndChange,
 			PreviousState:        stateActive,
@@ -138,7 +138,10 @@ func ReadYearEndChange(event Event) (YearEndChange, error) {
 	if event.Type != EventType(ActionYearEndChange) {
 		return YearEndChange{}, fmt.Errorf("invalid year end event %s: unexpected type %q", event.ID, event.Type)
 	}
-	data := event.Data
+	data, err := event.CanonicalData()
+	if err != nil {
+		return YearEndChange{}, err
+	}
 	if data.RequestReference == "" || data.TaxpayerReference == "" ||
 		data.PreviousYearEnd == "" || data.NewYearEnd == "" ||
 		data.TaxpayerRevision < 1 || data.Revision != data.TaxpayerRevision {

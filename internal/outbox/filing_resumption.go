@@ -32,7 +32,10 @@ func ReadFilingResumption(event Event) (FilingResumption, error) {
 		return FilingResumption{}, fmt.Errorf("invalid filing resumption event %s: unexpected type %q",
 			event.ID, event.Type)
 	}
-	data := event.Data
+	data, err := event.CanonicalData()
+	if err != nil {
+		return FilingResumption{}, err
+	}
 	if data.Action != ActionFilingResumption || data.RegistrationReference == "" ||
 		data.TaxType == "" || data.EffectiveDate == "" || data.Revision < 1 {
 		return FilingResumption{}, fmt.Errorf("invalid filing resumption event %s: missing resumption fields",

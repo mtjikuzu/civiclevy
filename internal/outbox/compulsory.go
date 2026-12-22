@@ -161,7 +161,7 @@ func AppendFilingRegistrationStart(ctx context.Context, db store.DBTX,
 		Sequence:    1,
 		Data: TransitionData{
 			Target:                n.Taxpayer,
-			TargetKind:            "taxpayer",
+			TargetKind:            targetKindTaxpayer,
 			Revision:              1,
 			Action:                ActionFilingRegistrationStart,
 			PreviousState:         "pending",
@@ -196,7 +196,10 @@ func validFilingStart(day, fiscal string) bool {
 // ReadFilingRegistrationStart validates and decodes one stored filing
 // registration start event.
 func ReadFilingRegistrationStart(event Event) (FilingRegistrationStart, error) {
-	data := event.Data
+	data, err := event.CanonicalData()
+	if err != nil {
+		return FilingRegistrationStart{}, err
+	}
 	if event.ID == "" || event.Type != EventType(ActionFilingRegistrationStart) {
 		return FilingRegistrationStart{}, fmt.Errorf("invalid filing registration start event %q", event.ID)
 	}
