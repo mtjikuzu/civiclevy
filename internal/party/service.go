@@ -33,6 +33,7 @@ const draftReferencePrefix = "draft-"
 
 // Draft is a stored party application draft with its current snapshot.
 type Draft struct {
+	Warnings           []FieldIssue              `json:"warnings,omitempty"`
 	Schema             OpeningSchema             `json:"schema"`
 	Reference          string                    `json:"reference"`
 	Kind               string                    `json:"kind"`
@@ -57,6 +58,7 @@ type Draft struct {
 
 // CompletenessResult names missing and invalid fields for a draft.
 type CompletenessResult struct {
+	Warnings       []FieldIssue `json:"warnings,omitempty"`
 	Reference      string       `json:"reference"`
 	Revision       int          `json:"revision"`
 	Complete       bool         `json:"complete"`
@@ -366,7 +368,7 @@ func (s *Service) createDraft(ctx context.Context, actor auth.Principal, request
 	if outcomeErr != nil {
 		return Draft{}, outcomeErr
 	}
-	draft.Schema, _ = requirements(draft.Kind, draft.Purpose, draft.Profile, s.pack)
+	s.describeDraft(&draft, now.Format(time.DateOnly))
 	return draft, nil
 }
 
@@ -593,7 +595,7 @@ func (s *Service) Get(ctx context.Context, actor auth.Principal, requestID, refe
 	if outcomeErr != nil {
 		return Draft{}, outcomeErr
 	}
-	out.Schema, _ = requirements(out.Kind, out.Purpose, out.Profile, s.pack)
+	s.describeDraft(&out, s.clock.Now().UTC().Format(time.DateOnly))
 	return out, nil
 }
 
@@ -821,7 +823,7 @@ func (s *Service) Revise(ctx context.Context, actor auth.Principal, requestID, r
 	if outcomeErr != nil {
 		return Draft{}, outcomeErr
 	}
-	updated.Schema, _ = requirements(updated.Kind, updated.Purpose, updated.Profile, s.pack)
+	s.describeDraft(&updated, today)
 	return updated, nil
 }
 
@@ -907,6 +909,11 @@ func (s *Service) writeRevision(ctx context.Context, tx pgx.Tx, actor auth.Princ
 	return d, nil
 }
 
+func (s *Service) describeDraft(d *Draft, today string) {
+	d.Schema, _ = requirements(d.Kind, d.Purpose, d.Profile, s.pack)
+	d.Warnings = checkAge(d.Kind, d.Profile, s.pack, today).warnings
+}
+
 // Completeness reports missing and invalid fields for the stored snapshot.
 func (s *Service) Completeness(ctx context.Context, actor auth.Principal, requestID, reference string) (CompletenessResult, error) {
 	var out CompletenessResult
@@ -920,8 +927,9 @@ func (s *Service) Completeness(ctx context.Context, actor auth.Principal, reques
 			outcomeErr = refused.cause
 			return nil
 		}
-		missing, invalid := CheckCompleteness(d.Kind, d.Purpose, d.Profile, s.pack, s.clock.Now().UTC().Format(time.DateOnly))
+		missing, invalid, warnings := checkCompleteness(d.Kind, d.Purpose, d.Profile, s.pack, s.clock.Now().UTC().Format(time.DateOnly))
 		out = CompletenessResult{
+			Warnings:       warnings,
 			Reference:      d.Reference,
 			Revision:       d.Revision,
 			Complete:       len(missing) == 0 && len(invalid) == 0,
