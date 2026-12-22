@@ -10,7 +10,7 @@ import (
 func controlCompany(t *testing.T, s *testServer, number, name string, director bool) map[string]any {
 	t.Helper()
 	acceptNewCompany(t, s, number, name, "2020-01-01")
-	p := e12bOrgProfile(number, name)
+	p := withAddress(e12bOrgProfile(number, name), map[string]string{"00001234": "1 Main St", "00004321": "2 Other Road", "00001239": "3 North Road"}[number])
 	p["trading_name"] = name
 	phone := map[string]string{"00001234": "+12345678", "00004321": "+12345679", "00001239": "+19876543"}[number]
 	p["contact"] = map[string]any{"email": "office" + number + "@example.test", "phone": phone}
@@ -133,7 +133,7 @@ func TestE15cWalkInRepresentativeAndBankSignals(t *testing.T) {
 	t.Parallel()
 	f := bankClient(t, true)
 	s := f.testServer
-	p := controlCompany(t, s, "00004321", "Quartz Mining", true)
+	p := withAddress(controlCompany(t, s, "00004321", "Quartz Mining", true), "1 Main St")
 	people := p["ownership"].([]OwnershipParty)
 	people[2].Identifier = "000000009"
 	p["bank_reference"] = e2fWalkInBankToken
@@ -145,7 +145,7 @@ func TestE15cWalkInRepresentativeAndBankSignals(t *testing.T) {
 	read := s.request(t, tokenCheckerA, http.MethodGet, "/api/v1/registrations/"+ref, "", "")
 	assertStatus(t, read, http.StatusOK)
 	signals := decodeApp(t, read).ReviewSignals
-	if len(signals) != 2 || signals[0].SignalType != riskSignalSharedBankType || signals[1].SignalType != "shared_control" || len(signals[1].RelatedParties) != 1 || signals[1].RelatedParties[0].Party != company.Party {
+	if len(signals) != 3 || signals[2].SignalType != addressSignal || signals[0].SignalType != riskSignalSharedBankType || signals[1].SignalType != "shared_control" || len(signals[1].RelatedParties) != 1 || signals[1].RelatedParties[0].Party != company.Party {
 		t.Fatalf("signals %+v", signals)
 	}
 }

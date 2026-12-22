@@ -9062,7 +9062,7 @@ components:
             type: object
             required: [signal_type, severity]
             properties:
-              signal_type: { type: string, enum: [shared_bank_reference, shared_control] }
+              signal_type: { type: string, enum: [shared_bank_reference, shared_control, shared_physical_address] }
               severity: { type: string, enum: [elevated, advisory] }
               related_parties:
                 type: array
