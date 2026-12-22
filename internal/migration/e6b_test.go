@@ -472,19 +472,7 @@ func TestE6bReleaseAuthorizationConflictAndErrors(t *testing.T) {
 
 	t.Run("screening authorization", func(t *testing.T) {
 		t.Parallel()
-		for name, actor := range map[string]auth.Principal{
-			"zero actor":          {},
-			"applicant forbidden": {ID: domain.PrincipalID("principal-owner"), Roles: []auth.Role{auth.RoleApplicant}},
-			"service outside scope": {ID: domain.PrincipalID("svc"), Roles: []auth.Role{auth.RoleService},
-				Office: auth.Office("B"), Offices: []auth.Office{"A"}},
-		} {
-			t.Run(name, func(t *testing.T) {
-				t.Parallel()
-				if _, err := env.svc.Screen(t.Context(), actor, "req", FormatJSON, body); !errors.Is(err, domain.ErrForbidden) {
-					t.Fatalf("Screen forbidden error = %v", err)
-				}
-			})
-		}
+		checkScreenAuthorization(t, env, body)
 	})
 
 	t.Run("malformed screen batch", func(t *testing.T) {
@@ -525,20 +513,42 @@ func TestE6bReleaseAuthorizationConflictAndErrors(t *testing.T) {
 
 	t.Run("closed store errors propagate", func(t *testing.T) {
 		t.Parallel()
-		closedEnv := newTestEnv(t)
-		closedEnv.store.Close()
-		if _, err := closedEnv.svc.Screen(t.Context(), e6bActor(tokenMakerA), "req", FormatJSON, body); err == nil {
-			t.Fatal("Screen on closed store = nil, want error")
-		}
-		if _, err := closedEnv.svc.Release(t.Context(), e6bActor(tokenMakerA), "req", "ref"); err == nil {
-			t.Fatal("Release on closed store = nil, want error")
-		}
-		if _, err := closedEnv.svc.ActiveRegisterCount(t.Context()); err == nil {
-			t.Fatal("ActiveRegisterCount on closed store = nil, want error")
-		}
+		checkClosedStoreErrors(t, body)
 	})
 }
 
 func e6bNumber(i int) string {
 	return fmt.Sprintf("%09d", i)
+}
+
+func checkScreenAuthorization(t *testing.T, env *testEnv, body []byte) {
+	t.Helper()
+	for name, actor := range map[string]auth.Principal{
+		"zero actor":          {},
+		"applicant forbidden": {ID: domain.PrincipalID("principal-owner"), Roles: []auth.Role{auth.RoleApplicant}},
+		"service outside scope": {ID: domain.PrincipalID("svc"), Roles: []auth.Role{auth.RoleService},
+			Office: auth.Office("B"), Offices: []auth.Office{"A"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := env.svc.Screen(t.Context(), actor, "req", FormatJSON, body); !errors.Is(err, domain.ErrForbidden) {
+				t.Fatalf("Screen forbidden error = %v", err)
+			}
+		})
+	}
+}
+
+func checkClosedStoreErrors(t *testing.T, body []byte) {
+	t.Helper()
+	closedEnv := newTestEnv(t)
+	closedEnv.store.Close()
+	if _, err := closedEnv.svc.Screen(t.Context(), e6bActor(tokenMakerA), "req", FormatJSON, body); err == nil {
+		t.Fatal("Screen on closed store = nil, want error")
+	}
+	if _, err := closedEnv.svc.Release(t.Context(), e6bActor(tokenMakerA), "req", "ref"); err == nil {
+		t.Fatal("Release on closed store = nil, want error")
+	}
+	if _, err := closedEnv.svc.ActiveRegisterCount(t.Context()); err == nil {
+		t.Fatal("ActiveRegisterCount on closed store = nil, want error")
+	}
 }
