@@ -1099,66 +1099,6 @@ func latestTerminalOutcome(request *TaxpayerStatusRequest, requests []TaxpayerSt
 	return ""
 }
 
-func (s *Service) effectivePermissionsCore(ctx context.Context, tx pgx.Tx, taxpayer TaxpayerSummary, day string) (EffectivePermissionsView, error) {
-	history, err := audit.ReadHistory(ctx, tx, taxpayer.Reference)
-	if err != nil {
-		return EffectivePermissionsView{}, err
-	}
-	parentState := parentStateAsOf(history, day, taxpayer.Status)
-	view := EffectivePermissionsView{
-		Taxpayer: taxpayer.Reference, TIN: taxpayer.TIN, Date: day,
-		ParentState: parentState, Permissions: []EffectivePermission{},
-	}
-	if parentState != TaxpayerStatusActive {
-		_, view.ParentRestriction = DeriveEffectivePermission(parentState, TypeRegistrationStateActive)
-	}
-	registrations, err := loadDatedMemberships(ctx, tx, taxpayer.Reference, day)
-	if err != nil {
-		return EffectivePermissionsView{}, err
-	}
-	for i := range registrations {
-		permission, entryErr := s.effectivePermissionForRegistration(ctx, tx, registrations[i], parentState, day)
-		if entryErr != nil {
-			return EffectivePermissionsView{}, entryErr
-		}
-		view.Permissions = append(view.Permissions, permission)
-	}
-	return view, nil
-}
-
-func (s *Service) effectivePermissionForRegistration(ctx context.Context, tx pgx.Tx,
-	reg TypeRegistration, parentState, day string,
-) (EffectivePermission, error) {
-	if err := hydrateDatedRegistration(ctx, tx, &reg, day); err != nil {
-		return EffectivePermission{}, err
-	}
-	typeState := membershipStateAsOf(reg, day)
-	allowed, reason := DeriveEffectivePermission(parentState, typeState)
-	permission := EffectivePermission{
-		Type: reg.Type, Registration: reg.Reference, Date: day,
-		ParentState: parentState, TypeState: typeState,
-		EffectiveStart: reg.EffectiveStart, EffectiveEnd: reg.EffectiveEnd,
-	}
-	if allowed {
-		issues, err := s.typeChoiceEligibilityIssues(ctx, tx, reg, day)
-		if err != nil {
-			return EffectivePermission{}, err
-		}
-		if len(issues) > 0 {
-			allowed = false
-			reason = RestrictionIneligible
-			permission.EligibilityReasons = issueReasons(issues)
-		}
-	}
-	permission.Allowed = allowed
-	permission.Reason = reason
-	permission.EffectiveState = "restricted"
-	if allowed {
-		permission.EffectiveState = TypeRegistrationStateActive
-	}
-	return permission, nil
-}
-
 func issueReasons(issues []party.FieldIssue) []string {
 	reasons := make([]string, 0, len(issues))
 	for _, issue := range issues {
@@ -1187,7 +1127,7 @@ func (s *Service) taxpayerStatusViewCore(ctx context.Context, tx pgx.Tx, data pa
 		return TaxpayerStatusView{}, err
 	}
 	data.taxpayer.Status = state
-	permissions, err := s.effectivePermissionsCore(ctx, tx, data.taxpayer, day)
+	permissions, err := s.registryProjection(ctx, tx, data.taxpayer, registryTime{Date: day, Cutoff: s.clock.Now().UTC().Truncate(time.Microsecond)})
 	if err != nil {
 		return TaxpayerStatusView{}, err
 	}
@@ -1248,78 +1188,17 @@ func latestStatusEffectiveDate(requests []TaxpayerStatusRequest) string {
 // EffectivePermissionsAsOf derives effective permissions for a taxpayer on day
 // from both the parent status history and each type's status history.
 func (s *Service) EffectivePermissionsAsOf(ctx context.Context, actor auth.Principal, requestID, tin, day string) (EffectivePermissionsView, error) {
-	if day == "" {
-		day = s.clock.Now().UTC().Format(isoDateLayout)
-	}
-	var out EffectivePermissionsView
-	var outcomeErr error
-	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		view, err := s.effectivePermissionsForActor(ctx, tx, actor, requestID, tin, day)
-		if err == nil {
-			out = view
-			return nil
-		}
-		var ref refusal
-		if !errors.As(err, &ref) {
-			return err
-		}
-		if !ref.skipAudit {
-			office := ref.office
-			if office == "" {
-				office = refusalOffice(actor)
-			}
-			if auditErr := s.recordReadDenied(ctx, tx, actor, auditReadInput{office: office, requestID: requestID, purpose: audit.PurposeReadHistory, targetKind: refusalTargetEffectivePermissions, reason: refusalReason(ref.cause)}); auditErr != nil {
-				return auditErr
-			}
-		}
-		outcomeErr = ref.cause
-		return nil
-	})
-	if err != nil {
-		return EffectivePermissionsView{}, err
-	}
-	if outcomeErr != nil {
-		return EffectivePermissionsView{}, outcomeErr
-	}
-	return out, nil
+	return s.permissionsAt(ctx, actor, requestID, tin, day, "")
+}
+
+func (s *Service) permissionsAt(ctx context.Context, actor auth.Principal, requestID, tin, day, recorded string) (EffectivePermissionsView, error) {
+	view, err := s.registryRead(ctx, actor, tin, day, recorded, auditReadInput{requestID: requestID, purpose: audit.PurposeReadHistory, targetKind: refusalTargetEffectivePermissions, reason: effectivePermissionReason})
+	return view.EffectivePermissionsView, err
 }
 
 // EffectivePermissions returns effective permissions for today.
 func (s *Service) EffectivePermissions(ctx context.Context, actor auth.Principal, requestID, tin string) (EffectivePermissionsView, error) {
-	return s.EffectivePermissionsAsOf(ctx, actor, requestID, tin, s.clock.Now().UTC().Format(isoDateLayout))
-}
-
-func (s *Service) effectivePermissionsForActor(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID, tin, day string) (EffectivePermissionsView, error) {
-	if actor.ID == "" {
-		return EffectivePermissionsView{}, refuse(refusalTargetTaxpayerStatus, "", domain.ErrForbidden)
-	}
-	if !validDay(day) {
-		return EffectivePermissionsView{}, refuse(refusalTargetTaxpayerStatus, string(actor.Office),
-			validationError(issueList{{Pointer: datePointer, Reason: reasonInvalidDate, Detail: detailInvalidDate}}))
-	}
-	if !s.pack.TINRule().ValidTIN(tin) {
-		return EffectivePermissionsView{}, refuse(refusalTargetTaxpayerStatus, string(actor.Office),
-			validationError(issueList{{Pointer: tinPointer, Reason: reasonInvalidFormat, Detail: detailInvalidTIN}}))
-	}
-	partyInfo, taxpayer, found, err := loadPartyByTIN(ctx, tx, tin)
-	if err != nil {
-		return EffectivePermissionsView{}, err
-	}
-	if !found {
-		return EffectivePermissionsView{}, refuse(refusalTargetTaxpayerStatus, refusalOffice(actor), domain.ErrNotFound)
-	}
-	if err := s.authorizeDossierRead(ctx, tx, actor, partyInfo); err != nil {
-		return EffectivePermissionsView{}, refuse(partyInfo.Reference, officeOr(string(actor.Office), refusalOffice(actor)), err)
-	}
-	view, err := s.effectivePermissionsCore(ctx, tx, taxpayer, day)
-	if err != nil {
-		return EffectivePermissionsView{}, err
-	}
-	if err := s.recordRead(ctx, tx, actor, auditReadInput{office: partyInfo.Office, requestID: requestID, purpose: audit.PurposeReadHistory, targetKind: refusalTargetEffectivePermissions, target: partyInfo.Reference, reason: effectivePermissionReason}); err != nil {
-		return EffectivePermissionsView{}, err
-	}
-	return view, nil
+	return s.EffectivePermissionsAsOf(ctx, actor, requestID, tin, "")
 }
 
 // TaxpayerStatusAsOf returns the parent status and effective permissions for a
