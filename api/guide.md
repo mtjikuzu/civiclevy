@@ -17,6 +17,13 @@ behind one authentication middleware, one request-id middleware and one panic
 recoverer. The public `/healthz` and `/readyz` probes are operational endpoints,
 not business operations, and are deliberately excluded from the API reference.
 
+A checker or auditor assigned to the taxpayer can request
+`GET /api/v1/taxpayers/{tin}/history?date=2024-06-30&recorded_at=2026-12-15T12:00:00Z`.
+Keep `date` fixed and move the inclusive `recorded_at` cutoff to compare what was
+known before and after a correction. The response masks protected values and
+identifies the profile, bank, direct ownership and tax registration versions.
+Both successful and refused reads are audited.
+
 Use `GET /api/v1/public/validity?number=...` without signing in. Supply one
 TIN or VAT FIN. Individual TINs return only `valid` and `status`. Business TINs
 and VAT numbers also show the registered business or trade `name` where available,
@@ -295,6 +302,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/taxpayers/{tin}/relationships` | `get_api_v1_taxpayers_tin_relationships` |
 | GET | `/api/v1/taxpayers/{tin}/segmentation` | `get_api_v1_taxpayers_tin_segmentation` |
 | GET | `/api/v1/taxpayers/{tin}/segmentation/{revision}` | `get_api_v1_taxpayers_tin_segmentation_revision` |
+| GET | `/api/v1/taxpayers/{tin}/history` | `getTaxpayerHistory` |
 | GET | `/api/v1/taxpayers/{tin}/status` | `get_api_v1_taxpayers_tin_status` |
 | POST | `/api/v1/civil-death-notifications` | `post_api_v1_civil_death_notifications` |
 | GET | `/api/v1/taxpayers/{tin}/closure-requests` | `get_api_v1_taxpayers_tin_closure_requests` |
