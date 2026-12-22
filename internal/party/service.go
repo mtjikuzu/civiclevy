@@ -761,7 +761,7 @@ func (s *Service) checkAmendmentRevision(ctx context.Context, tx pgx.Tx, d Draft
 	if err != nil {
 		return err
 	}
-	if issues := RecheckTaxChoices(profile, selections, s.pack, today); len(issues) > 0 {
+	if issues := RecheckTaxChoices(profile, selections, s.pack, today, countrypack.ForProfileAmendment); len(issues) > 0 {
 		return &ValidationError{Issues: issues}
 	}
 	return nil
@@ -772,7 +772,7 @@ func (s *Service) recheckAmendmentSelections(ctx context.Context, tx pgx.Tx, par
 	if err != nil {
 		return err
 	}
-	if issues := RecheckTaxChoices(profile, selections, s.pack, now.Format(time.DateOnly)); len(issues) > 0 {
+	if issues := RecheckTaxChoices(profile, selections, s.pack, now.Format(time.DateOnly), countrypack.ForProfileAmendment); len(issues) > 0 {
 		return &ValidationError{Issues: issues}
 	}
 	return nil

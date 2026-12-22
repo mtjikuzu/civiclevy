@@ -8,6 +8,9 @@ const DefaultGuardCostLimit uint64 = 10
 type EvalOption func(*evalConfig)
 
 type evalConfig struct {
+	amendment      bool
+	availableTypes []string
+	preview        bool
 	guardCostLimit uint64
 }
 

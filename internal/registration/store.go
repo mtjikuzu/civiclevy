@@ -564,7 +564,7 @@ func updatePartyProfileRevision(ctx context.Context, db store.DBTX, in partyProf
 
 const typeRegistrationSelect = `SELECT r.reference, r.taxpayer, r.type, r.state,
 	       to_char(r.requested_start, 'YYYY-MM-DD'), r.requester, r.requested_at,
-	       r.voluntary, r.pack_version, r.source_application, r.revision,
+	       r.voluntary,r.provisional,r.request_batch, r.pack_version, r.source_application, r.revision,
 	       COALESCE(to_char(r.effective_start, 'YYYY-MM-DD'), ''),
 	       COALESCE(to_char(r.effective_end, 'YYYY-MM-DD'), ''),
 	       COALESCE(r.frequency, ''),
@@ -583,7 +583,7 @@ func scanTypeRegistration(scanner rowScanner) (TypeRegistration, error) {
 	var r TypeRegistration
 	if err := scanner.Scan(
 		&r.Reference, &r.Taxpayer, &r.Type, &r.State, &r.RequestedStart,
-		&r.Requester, &r.RequestedAt, &r.Voluntary, &r.PackVersion,
+		&r.Requester, &r.RequestedAt, &r.Voluntary, &r.Provisional, &r.requestBatch, &r.PackVersion,
 		&r.SourceApplication, &r.Revision, &r.EffectiveStart, &r.EffectiveEnd,
 		&r.Frequency, &r.FirstPeriodStart, &r.CreatedAt, &r.UpdatedAt,
 		&r.ArchivedAt, &r.TerminalEventDate, &r.RetentionYears, &r.RetentionUntil,
@@ -624,11 +624,11 @@ func insertTypeRegistration(ctx context.Context, db store.DBTX, r TypeRegistrati
 		`INSERT INTO type_registration
 		 (reference, taxpayer, type, state, requested_start, requester, requested_at,
 		  voluntary, pack_version, source_application, revision, created_at, updated_at,
-		  compulsory, compulsory_source, compulsory_evidence_reference, statutory_start)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
+		  compulsory, compulsory_source, compulsory_evidence_reference, statutory_start, provisional, request_batch)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
 		r.Reference, r.Taxpayer, r.Type, r.State, requested, r.Requester, r.RequestedAt,
 		r.Voluntary, r.PackVersion, r.SourceApplication, r.Revision, r.CreatedAt, r.UpdatedAt,
-		compulsory, compulsorySource, compulsoryEvidence, statutoryStart,
+		compulsory, compulsorySource, compulsoryEvidence, statutoryStart, r.Provisional, r.requestBatch,
 	)
 	if err != nil {
 		return fmt.Errorf("insert type registration: %w", err)
@@ -787,4 +787,14 @@ func updateClaim(ctx context.Context, db store.DBTX, app Application, next strin
 		return refuse(app.Reference, app.Office, ErrStateConflict)
 	}
 	return nil
+}
+
+// Empty batch identifiers on legacy rows must never link unrelated requests.
+func availableTaxTypes(ctx context.Context, db store.DBTX, taxpayer, batch string) ([]string, error) {
+	rows, err := db.Query(ctx, `SELECT type FROM type_registration WHERE taxpayer=$1
+ AND (state='active' OR ($2<>'' AND request_batch=$2 AND state IN ('pending','approved')))`, taxpayer, batch)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }

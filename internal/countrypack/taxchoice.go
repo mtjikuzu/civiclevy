@@ -33,6 +33,7 @@ const (
 
 // Safe reason codes explaining an eligibility decision.
 const (
+	ReasonPrerequisiteMissing      = "prerequisite_missing"
 	ReasonResident                 = "resident"
 	ReasonNotResident              = "not_resident"
 	ReasonEconomicActivity         = "economic_activity"
@@ -78,6 +79,8 @@ type TaxChoice struct {
 // TaxChoiceFacts are the profile facts section 4 evaluates. It carries no
 // party identity, so decisions can never disclose candidate records.
 type TaxChoiceFacts struct {
+	Individual        bool
+	LegalForm         string
 	SimplifiedVATOnly bool
 	Resident          bool
 	EconomicActivity  bool
@@ -94,6 +97,8 @@ type TaxChoiceFacts struct {
 // outcome, rule id, pack edition and safe reasons, and is never stored by
 // R7a.
 type TaxDecision struct {
+	Provisional       bool     `json:"provisional"`
+	Companions        []string `json:"companions,omitempty"`
 	Type              string   `json:"type"`
 	Outcome           string   `json:"outcome"`
 	RuleID            string   `json:"rule_id"`
@@ -136,17 +141,40 @@ func (p *Pack) ActivationSchedule(taxType, effectiveStart string) (frequency, fi
 
 // HasTaxType reports whether code is in the pack's enabled tax catalogue.
 func (p *Pack) HasTaxType(code string) bool {
-	for _, t := range p.Taxes.Types {
-		if t.Code == code {
-			return true
-		}
-	}
-	return false
+	_, ok := p.TaxDefinition(code)
+	return ok
 }
 
 // EvaluateTaxChoice applies section 4 to one choice using the pack's
 // configured thresholds, horizon and validity window.
 func (p *Pack) EvaluateTaxChoice(choice TaxChoice, facts TaxChoiceFacts, opts ...EvalOption) TaxDecision {
+	return p.evaluateChoice(choice, facts, nil, newEvalConfig(opts))
+}
+
+func (p *Pack) evaluateChoice(choice TaxChoice, facts TaxChoiceFacts, batch []TaxChoice, cfg evalConfig) TaxDecision {
+	start := choice.startDay(facts)
+	decision := TaxDecision{Type: choice.Type, RuleID: TaxRuleCatalogue, PackVersion: p.Edition, RequestedStart: start}
+	tax, ok := p.TaxDefinition(choice.Type)
+	if !ok {
+		decision.Outcome = TaxOutcomeRefused
+		decision.Reasons = []string{ReasonTypeNotEnabled}
+		return decision
+	}
+	decision.RuleID = "tax." + tax.Code
+	decision.Provisional = tax.Provisional
+	decision.Companions = tax.Companions
+	p.applyTaxPolicy(&decision, tax, facts, batch, cfg)
+	if !facts.SkipStart {
+		if reasons := p.taxStartReasons(start, facts); len(reasons) > 0 {
+			decision.Outcome = TaxOutcomeRefused
+			decision.Reasons = append(decision.Reasons, reasons...)
+		}
+	}
+	decision.VoluntaryRequired = decision.Outcome == TaxOutcomeVoluntaryOnly
+	return decision
+}
+
+func (choice TaxChoice) startDay(facts TaxChoiceFacts) string {
 	start := choice.RequestedStart
 	if start == "" {
 		if facts.Initial {
@@ -155,65 +183,44 @@ func (p *Pack) EvaluateTaxChoice(choice TaxChoice, facts TaxChoiceFacts, opts ..
 			start = facts.Today
 		}
 	}
-	decision := TaxDecision{
-		Type:           choice.Type,
-		RuleID:         TaxRuleCatalogue,
-		PackVersion:    p.Edition,
-		Reasons:        []string{},
-		RequestedStart: start,
-	}
-	if !p.HasTaxType(choice.Type) {
-		decision.Outcome = TaxOutcomeRefused
-		decision.Reasons = append(decision.Reasons, ReasonTypeNotEnabled)
-		return decision
-	}
-	if facts.SimplifiedVATOnly {
+	return start
+}
+
+func (p *Pack) applyTaxPolicy(decision *TaxDecision, tax TaxType, facts TaxChoiceFacts, batch []TaxChoice, cfg evalConfig) {
+	switch {
+	case !tax.prerequisitesMet(cfg, batch):
+		decision.Outcome, decision.Reasons = TaxOutcomeRefused, []string{ReasonPrerequisiteMissing}
+	case (tax.IndividualOnly && !facts.Individual) || (!cfg.amendment && !p.TaxTypeAllowedForLegalForm(tax.Code, facts.LegalForm)):
+		decision.Outcome, decision.Reasons = TaxOutcomeRefused, []string{"party_kind_ineligible"}
+	case facts.SimplifiedVATOnly:
 		decision.RuleID = "tax.digital_vat"
 		decision.Outcome = TaxOutcomeRefused
-		if choice.Type == TaxTypeVAT {
+		if tax.Code == TaxTypeVAT {
 			decision.Outcome = TaxOutcomeDirectlyEligible
 		}
 		decision.Reasons = []string{"simplified_vat_only"}
-	} else {
-		decision.RuleID = taxRuleID(choice.Type)
-		decision.Outcome, decision.Reasons = p.taxTypeEligibility(choice.Type, facts, opts...)
+	default:
+		decision.Outcome, decision.Reasons = p.taxTypeEligibility(tax.Eligibility, facts, cfg)
 	}
-	if !facts.SkipStart {
-		if startReasons := p.taxStartReasons(start, facts); len(startReasons) > 0 {
-			decision.Outcome = TaxOutcomeRefused
-			decision.Reasons = append(decision.Reasons, startReasons...)
-		}
-	}
-	decision.VoluntaryRequired = decision.Outcome == TaxOutcomeVoluntaryOnly
-	return decision
 }
 
 // EvaluateTaxChoices evaluates every supplied choice against the same facts.
 func (p *Pack) EvaluateTaxChoices(choices []TaxChoice, facts TaxChoiceFacts, opts ...EvalOption) []TaxDecision {
+	cfg := newEvalConfig(opts)
 	decisions := make([]TaxDecision, 0, len(choices))
 	for _, choice := range choices {
-		decisions = append(decisions, p.EvaluateTaxChoice(choice, facts, opts...))
+		decisions = append(decisions, p.evaluateChoice(choice, facts, choices, cfg))
 	}
 	return decisions
 }
 
-func taxRuleID(code string) string {
+func (p *Pack) taxTypeEligibility(code string, facts TaxChoiceFacts, cfg evalConfig) (string, []string) {
 	switch code {
-	case TaxTypeIncome:
-		return TaxRuleIncome
-	case TaxTypeVAT:
-		return TaxRuleVAT
-	case TaxTypePAYE:
-		return TaxRulePAYE
-	case TaxTypeCustomsExcise:
-		return TaxRuleCustomsExcise
-	default:
-		return TaxRuleCatalogue
-	}
-}
-
-func (p *Pack) taxTypeEligibility(code string, facts TaxChoiceFacts, opts ...EvalOption) (string, []string) {
-	switch code {
+	case GuardEconomicActivity:
+		if !facts.EconomicActivity {
+			return TaxOutcomeRefused, []string{ReasonNoEconomicActivity}
+		}
+		return TaxOutcomeDirectlyEligible, []string{ReasonEconomicActivity}
 	case TaxTypeIncome:
 		return p.incomeTaxEligibility(facts)
 	case TaxTypeVAT:
@@ -221,7 +228,7 @@ func (p *Pack) taxTypeEligibility(code string, facts TaxChoiceFacts, opts ...Eva
 	case TaxTypePAYE:
 		return p.payeEligibility(facts)
 	case TaxTypeCustomsExcise:
-		return p.customsEligibility(facts, opts...)
+		return p.customsEligibility(facts, cfg)
 	default:
 		return TaxOutcomeRefused, []string{ReasonRuleUnavailable}
 	}
@@ -326,11 +333,10 @@ func (p *Pack) payeEligibility(facts TaxChoiceFacts) (string, []string) {
 // CustomsEligibility evaluates the customs requirements declared by the pack
 // guards under the supplied per-evaluation cost limit.
 func (p *Pack) CustomsEligibility(facts TaxChoiceFacts, opts ...EvalOption) (string, []string) {
-	return p.customsEligibility(facts, opts...)
+	return p.customsEligibility(facts, newEvalConfig(opts))
 }
 
-func (p *Pack) customsEligibility(facts TaxChoiceFacts, opts ...EvalOption) (string, []string) {
-	cfg := newEvalConfig(opts)
+func (p *Pack) customsEligibility(facts TaxChoiceFacts, cfg evalConfig) (string, []string) {
 	vars := map[string]any{
 		"economic_activity": facts.EconomicActivity,
 		"import_intent":     facts.ImportIntent,

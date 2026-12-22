@@ -427,11 +427,17 @@
   "taxes": {
     "startHorizonDays": 90,
     "types": [
-      { "code": "income_tax", "label": "Income tax" },
-      { "code": "vat", "label": "VAT" },
+      { "code": "income_tax", "label": "Income tax",
+        "eligibility": "income_tax", "provisional": false,
+        "prerequisites": [], "companions": [], "independentMoves": ["suspended", "active", "closed"] },
+      { "code": "vat", "label": "VAT",
+        "eligibility": "vat", "provisional": false,
+        "prerequisites": [], "companions": [], "independentMoves": ["suspended", "active", "closed"] },
       {
         "code": "paye",
         "label": "PAYE",
+        "eligibility": "paye", "provisional": false,
+        "prerequisites": [], "companions": [], "independentMoves": ["suspended", "active", "closed"],
         "frequencyGuard": {
           "standard": "monthly",
           "minimumIntervalDays": 365,
@@ -449,7 +455,9 @@
           }
         }
       },
-      { "code": "customs_excise", "label": "Customs/excise" }
+      { "code": "customs_excise", "label": "Customs/excise",
+        "eligibility": "customs_excise", "provisional": false,
+        "prerequisites": [], "companions": [], "independentMoves": ["suspended", "active", "closed"] }
     ],
     "vat": {
       "edition": "Simple VAT 1",
