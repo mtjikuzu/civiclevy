@@ -40,6 +40,7 @@ const (
 	ReasonNoEconomicActivity       = "no_economic_activity"
 	ReasonAnnualTurnoverMissing    = "annual_turnover_missing"
 	ReasonAnnualTurnoverInvalid    = "annual_turnover_invalid"
+	ReasonMissingPolicy            = "missing_policy"
 	ReasonTurnoverBelowVoluntary   = "turnover_below_voluntary_threshold"
 	ReasonTurnoverVoluntaryBand    = "turnover_in_voluntary_band"
 	ReasonTurnoverDirect           = "turnover_at_or_above_direct_threshold"
@@ -251,8 +252,10 @@ func (p *Pack) vatEligibility(facts TaxChoiceFacts) (string, []string) {
 		reasons = append(reasons, ReasonNoEconomicActivity)
 		failed = true
 	}
-	voluntary, band := p.vatBand(facts.AnnualTurnover)
+	voluntary, band := p.vatBand(facts.AnnualTurnover, facts.Today)
 	switch band {
+	case vatBandMissingPolicy:
+		return TaxOutcomeRefused, append(reasons, ReasonMissingPolicy)
 	case vatBandMissing:
 		reasons = append(reasons, ReasonAnnualTurnoverMissing)
 		failed = true
@@ -277,14 +280,15 @@ func (p *Pack) vatEligibility(facts TaxChoiceFacts) (string, []string) {
 }
 
 const (
-	vatBandMissing = iota
+	vatBandMissingPolicy = iota
+	vatBandMissing
 	vatBandInvalid
 	vatBandBelow
 	vatBandVoluntary
 	vatBandDirect
 )
 
-func (p *Pack) vatBand(turnover string) (bool, int) {
+func (p *Pack) vatBand(turnover, day string) (bool, int) {
 	if turnover == "" {
 		return false, vatBandMissing
 	}
@@ -292,7 +296,11 @@ func (p *Pack) vatBand(turnover string) (bool, int) {
 	if err != nil {
 		return false, vatBandInvalid
 	}
-	voluntary, direct, err := p.vatThresholds()
+	row, err := p.vatRows().Lookup(p, day)
+	if err != nil {
+		return false, vatBandMissingPolicy
+	}
+	voluntary, direct, err := p.vatThresholds(row.Value)
 	if err != nil {
 		return false, vatBandInvalid
 	}

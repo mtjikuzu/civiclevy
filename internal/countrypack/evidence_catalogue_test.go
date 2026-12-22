@@ -91,7 +91,7 @@ func TestE13wTaxEvidenceByFormOutcomeAndChannel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	facts := TaxChoiceFacts{LegalForm: "exempt_body", Resident: true, EconomicActivity: true, AnnualTurnover: "500000.00", SkipStart: true}
+	facts := TaxChoiceFacts{Today: p.ValidFrom, LegalForm: "exempt_body", Resident: true, EconomicActivity: true, AnnualTurnover: "500000.00", SkipStart: true}
 	vat := TaxChoice{Type: TaxTypeVAT}
 	decision := p.EvaluateTaxChoice(vat, facts)
 	if len(decision.RequiredEvidence) != 2 || decision.RequiredEvidence[0][0] != "TURNOVERPROOF" || decision.RequiredEvidence[1][0] != "ACCREDITATION" {
