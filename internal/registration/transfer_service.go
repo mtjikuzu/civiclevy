@@ -383,7 +383,7 @@ func (s *Service) openTransferCaseTx(ctx context.Context, tx pgx.Tx, actor auth.
 		return TransferCase{}, err
 	}
 	action := ActionTransferCaseOpened
-	changed := []string{fieldState, fieldToOffice, "trigger_source", "reservation"}
+	changed := []string{fieldState, fieldToOffice, "trigger_source", fieldReservation}
 	if open.trigger == TransferTriggerOfficerSegmentChange {
 		action = ActionTransferSegmentChanged
 		changed = append(changed, "from_segment", "to_segment")

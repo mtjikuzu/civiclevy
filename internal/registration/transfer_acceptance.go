@@ -128,7 +128,7 @@ func transferAddressChanged(c TransferCase) bool {
 
 func (s *Service) writeAcceptanceHistory(ctx context.Context, tx pgx.Tx, actor auth.Principal,
 	requestID string, c TransferCase, priorSegment string) error {
-	if err := s.writeHistoryMetadata(ctx, tx, historyInput{target: c.Reference, revision: c.Revision, action: ActionTransferAccepted, actor: actor.ID, office: c.ToOffice, previous: TransferStateTransferred, next: TransferStateAccepted, changed: []string{"state", fieldAcceptedBy, "office", "service_group", "reservation"}, reason: "transfer_accepted", purpose: purposeTransfer, channel: channelForActor(actor), requestID: requestID, metadata: map[string]any{
+	if err := s.writeHistoryMetadata(ctx, tx, historyInput{target: c.Reference, revision: c.Revision, action: ActionTransferAccepted, actor: actor.ID, office: c.ToOffice, previous: TransferStateTransferred, next: TransferStateAccepted, changed: []string{fieldState, fieldAcceptedBy, "office", "service_group", fieldReservation}, reason: "transfer_accepted", purpose: purposeTransfer, channel: channelForActor(actor), requestID: requestID, metadata: map[string]any{
 		"approved_by": c.ApprovedBy, "approved_office": c.FromOffice,
 		fieldAcceptedBy: string(actor.ID), metadataFromOffice: c.FromOffice,
 		fieldToOffice: c.ToOffice, "from_segment": priorSegment, "to_segment": c.ToSegment,

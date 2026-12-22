@@ -37,6 +37,7 @@ const (
 	addressPhysicalUse      = "physical"
 	fieldToOffice           = "to_office"
 	fieldAcceptedBy         = "accepted_by"
+	fieldReservation        = "reservation"
 	metadataFromOffice      = "from_office"
 )
 
@@ -203,7 +204,7 @@ func (c TransferCase) closureEvent(action string, req ReasonRequest) (historyInp
 		return historyInput{}, err
 	}
 	office := c.FromOffice
-	changed := []string{"state", "reservation"}
+	changed := []string{fieldState, fieldReservation}
 	if c.State == TransferStateTransferred {
 		office = c.ToOffice
 		changed = append(changed, "acceptance_task", "dossier_grant")
