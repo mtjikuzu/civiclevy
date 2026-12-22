@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-func portalJourney(t *testing.T, s *testServer, script string) {
+func browserJourney(t *testing.T, s *testServer, path, script string) {
 	t.Helper()
 	if _, err := exec.LookPath("chrome-devtools-axi"); err != nil {
 		if os.Getenv("CI") == "true" {
@@ -36,7 +36,12 @@ func portalJourney(t *testing.T, s *testServer, script string) {
 	defer run("", "stop")
 	run("", "selectpage", "1")
 	run("", "resize", "320", "720")
-	run(fmt.Sprintf("await page.open(%q)\nawait page.press('Tab')\nawait page.type(%q)\n", site.URL+"/register", tokenOwner)+`
+	run(fmt.Sprintf("await page.open(%q)\n", site.URL+path)+script+"\nconsole.log('journey passed')", "run")
+}
+
+func portalJourney(t *testing.T, s *testServer, script string) {
+	t.Helper()
+	browserJourney(t, s, "/register", fmt.Sprintf("await page.press('Tab')\nawait page.type(%q)\n", tokenOwner)+`
 function check(ok, message) { if (!ok) throw new Error(message) }
 async function ready(selector) {
  await page.wait(selector + ", #errors:not(:empty)")
@@ -44,7 +49,7 @@ async function ready(selector) {
  check(!error,error)
  check(await page.eval(() => document.documentElement.scrollWidth <= innerWidth),"horizontal overflow")
 }
-`+script+"\nconsole.log('journey passed')", "run")
+`+script)
 }
 
 func TestE14zMarketplaceForeignSettlementWithoutLocalAddress(t *testing.T) {

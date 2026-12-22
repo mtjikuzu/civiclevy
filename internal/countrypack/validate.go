@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"golang.org/x/text/language"
+
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
 const (
@@ -139,13 +141,13 @@ func (p *Pack) checkCalendarAndUnits() error {
 	if p.Timezone != "UTC" {
 		return invalid("timezone", "unsupported timezone")
 	}
-	if p.Currency == "" {
+	if strings.TrimSpace(p.Currency) == "" {
 		return invalid("currency", "missing currency")
 	}
 	if p.FractionalDigits < 0 || p.FractionalDigits > 8 {
 		return invalid("fractionalDigits", "unsupported fractional digits")
 	}
-	if p.Rounding != "half_up" {
+	if p.Rounding != domain.HalfUp {
 		return invalid("rounding", "unsupported rounding rule")
 	}
 	return nil
@@ -776,7 +778,7 @@ func (p *Pack) checkDeregistrationRange() error {
 	if strings.TrimSpace(p.Deregistration.BalanceTolerance) == "" {
 		return nil
 	}
-	if _, err := parseMoneyMinor(p.Deregistration.BalanceTolerance, p.FractionalDigits); err != nil {
+	if _, err := p.Money(p.Deregistration.BalanceTolerance); err != nil {
 		return invalid("deregistration.balanceTolerance", reasonInvalidThreshold)
 	}
 	return nil
@@ -1049,18 +1051,8 @@ func (p *Pack) checkThresholds() error {
 		return invalid("serviceGroups.hnwiAssetThreshold", reasonInvalidThreshold)
 	}
 
-	voluntary, err := parseMoneyMinor(p.Taxes.VAT.VoluntaryFrom, p.FractionalDigits)
-	if err != nil {
-		return invalid("taxes.vat.voluntaryFrom", reasonInvalidThreshold)
-	}
-	direct, err := parseMoneyMinor(p.Taxes.VAT.DirectFrom, p.FractionalDigits)
-	if err != nil {
-		return invalid("taxes.vat.directFrom", reasonInvalidThreshold)
-	}
-	if voluntary >= direct {
-		return invalid("taxes.vat", reasonUnorderedThresholds)
-	}
-	return nil
+	_, _, err := p.vatThresholds()
+	return err
 }
 
 func isSizeLevel(level string) bool {

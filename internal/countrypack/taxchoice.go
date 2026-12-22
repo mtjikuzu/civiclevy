@@ -286,16 +286,22 @@ func (p *Pack) vatBand(turnover string) (bool, int) {
 	if turnover == "" {
 		return false, vatBandMissing
 	}
-	minor, err := parseMoneyMinor(turnover, p.FractionalDigits)
+	amount, err := p.Money(turnover)
 	if err != nil {
 		return false, vatBandInvalid
 	}
-	voluntaryFrom, _ := parseMoneyMinor(p.Taxes.VAT.VoluntaryFrom, p.FractionalDigits)
-	directFrom, _ := parseMoneyMinor(p.Taxes.VAT.DirectFrom, p.FractionalDigits)
+	voluntary, direct, err := p.vatThresholds()
+	if err != nil {
+		return false, vatBandInvalid
+	}
+	directOrder, directErr := amount.Compare(direct)
+	voluntaryOrder, voluntaryErr := amount.Compare(voluntary)
 	switch {
-	case minor >= directFrom:
+	case directErr != nil || voluntaryErr != nil:
+		return false, vatBandInvalid
+	case directOrder >= 0:
 		return false, vatBandDirect
-	case minor >= voluntaryFrom:
+	case voluntaryOrder >= 0:
 		return true, vatBandVoluntary
 	default:
 		return false, vatBandBelow

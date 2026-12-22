@@ -215,3 +215,16 @@ func TestStoreHelpersAndAuthorityErrors(t *testing.T) {
 		t.Fatal("updateDraftRevision on closed store = nil, want error")
 	}
 }
+
+func TestTurnoverMustFitMinorUnitsBeforeEligibility(t *testing.T) {
+	t.Parallel()
+	pack, err := countrypack.Default(clock.NewFixedClock(fixedInstant))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pack.FractionalDigits = 8
+	profile, issues := ParseProfile(json.RawMessage(`{"annual_turnover":"99999999999999"}`), pack)
+	if profile.AnnualTurnover != nil || len(issues) != 1 || issues[0].Reason != "invalid_money" {
+		t.Fatalf("overflowing turnover accepted: %v, %v", profile.AnnualTurnover, issues)
+	}
+}

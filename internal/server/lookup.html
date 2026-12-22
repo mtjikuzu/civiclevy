@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Check a TIN or VAT number | CivicLevy</title>
+<style nonce="{{.}}">
+* { box-sizing:border-box }
+body { margin:0; color:#142f3e; background:#f3f6f7; font:1.06rem/1.55 system-ui,sans-serif; overflow-wrap:anywhere }
+header { background:#123448; color:white; border-bottom:5px solid #53c9b2 }
+header div, main { margin:auto; max-width:46rem; padding:1rem clamp(1rem,4vw,2.5rem) }
+header div { font-size:1.3rem; font-weight:750 }
+h1 { font-size:clamp(1.9rem,5vw,2.6rem); line-height:1.15; letter-spacing:-.02em; margin-bottom:.5rem }
+form, section { margin:1.5rem 0; padding:1.25rem; border:1px solid #b7c9d0; background:white; border-radius:.5rem }
+label, dt { font-weight:650 }
+form div { display:flex; flex-wrap:wrap; gap:.75rem; margin-top:.5rem }
+input, button { font:inherit; border:2px solid #496574; border-radius:.3rem; min-height:3rem; padding:.5rem .75rem; color:inherit; max-width:100% }
+input { flex:1 1 15rem; min-width:0 }
+button { flex:auto; cursor:pointer; font-weight:700; background:#075949; color:white; border-color:#075949 }
+button:hover { background:#123448 }
+:focus { outline:3px solid #173451; outline-offset:3px; box-shadow:0 0 0 3px #ffcf47 }
+#error:empty { margin:0 }
+[role=alert] { color:#881a12; font-weight:600 }
+[aria-invalid=true] { border-color:#881a12 }
+section { border-top:5px solid #075949 }
+h2, dl { margin:0 }
+dt { margin-top:.75rem }
+dd { margin:0 }
+code { font-size:.9rem; user-select:all }
+</style>
+</head>
+<body>
+<header><div>CivicLevy</div></header>
+<main>
+<h1>Check a TIN or VAT number</h1>
+<p>Enter one taxpayer identification number (TIN) or VAT number. For individuals, you’ll see only validity and status.</p>
+<noscript>Enable JavaScript to check a number.</noscript>
+<form autocomplete="off">
+<label for="number">TIN or VAT number</label>
+<div>
+<input id="number" required spellcheck="false" aria-describedby="error">
+<button type="submit">Check number</button>
+</div>
+<p id="error" role="alert"></p>
+</form>
+<output id="progress" for="number"></output>
+<div aria-live="polite" aria-atomic="true" id="result"></div>
+</main>
+<script nonce="{{.}}">
+"use strict";
+const form = document.querySelector("form");
+const number = document.getElementById("number");
+const error = document.getElementById("error");
+const progress = document.getElementById("progress");
+const result = document.getElementById("result");
+const date = new Intl.DateTimeFormat("en-GB", { dateStyle:"long", timeZone:"UTC" });
+
+function element(tag, text) {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  return node;
+}
+
+function show(data) {
+  const section = document.createElement("section");
+  const list = document.createElement("dl");
+  function row(label, value) {
+    list.append(element("dt", label), element("dd", value));
+  }
+  row("Validity", data.valid ? "Valid" : "Invalid");
+  row("Status", data.status[0].toUpperCase() + data.status.slice(1));
+  if (data.consultation_reference) {
+    if (data.name) row("Registered name", data.name);
+    row("Effective date", date.format(new Date(data.effective_date)));
+    if (data.cessation_date) row("Cessation date", date.format(new Date(data.cessation_date)));
+    row("Checked at", data.answer_time);
+    const proof = document.createElement("dd");
+    proof.append(element("code", data.consultation_reference));
+    list.append(element("dt", "Signed consultation reference"), proof);
+  }
+  section.append(element("h2", "Lookup result"), list);
+  result.replaceChildren(section);
+}
+
+function clearResult() {
+  number.removeAttribute("aria-invalid");
+  error.textContent = "";
+  result.replaceChildren();
+}
+
+number.addEventListener("input", clearResult);
+form.addEventListener("submit", async event => {
+  event.preventDefault();
+  clearResult();
+  const button = form.querySelector("button");
+  button.disabled = true;
+  number.readOnly = true;
+  progress.value = "Checking…";
+  try {
+    const query = new URLSearchParams({number:number.value.trim()});
+    const response = await fetch("/api/v1/public/validity?" + query, {credentials:"omit", cache:"no-store"});
+    if (response.ok) {
+      show(await response.json());
+      return;
+    }
+    if (response.status === 422) {
+      number.setAttribute("aria-invalid", "true");
+      error.textContent = "Enter one valid TIN or VAT number.";
+      number.focus();
+    } else if (response.status === 429) {
+      error.textContent = "Too many checks. Try again in " + response.headers.get("Retry-After") + " seconds.";
+    } else {
+      error.textContent = "The lookup is unavailable. Try again later.";
+    }
+  } catch {
+    error.textContent = "Could not check the number. Try again later.";
+  } finally {
+    progress.value = "";
+    button.disabled = false;
+    number.readOnly = false;
+  }
+});
+</script>
+</body>
+</html>

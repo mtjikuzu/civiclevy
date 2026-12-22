@@ -37,7 +37,7 @@ type deregistrationBalanceInput struct {
 	taxType       string
 	balance       TaxTypeBalance
 	toleranceText string
-	tolerance     int64
+	tolerance     domain.Money
 }
 
 func (s *Service) checkParentPayoutAccount(ctx context.Context, tx pgx.Tx, data parentActionContext) error {
@@ -522,7 +522,7 @@ func (s *Service) evaluateDeregistrationBalancesTx(ctx context.Context, tx pgx.T
 	if s.balances == nil {
 		return DeregistrationGate{}, fmt.Errorf("balances adapter unavailable")
 	}
-	toleranceText, tolerance, err := s.deregistrationBalanceToleranceMinor()
+	toleranceText, tolerance, err := s.clearanceTolerance()
 	if err != nil {
 		return DeregistrationGate{}, err
 	}
@@ -563,11 +563,11 @@ func (s *Service) evaluateDeregistrationBalancesTx(ctx context.Context, tx pgx.T
 	}, nil
 }
 
-func (s *Service) deregistrationBalanceToleranceMinor() (string, int64, error) {
+func (s *Service) clearanceTolerance() (string, domain.Money, error) {
 	toleranceText := s.deregistrationBalanceTolerance()
-	tolerance, err := s.deregistrationMoneyMinor(toleranceText)
+	tolerance, err := s.clearanceMoney(toleranceText)
 	if err != nil {
-		return "", 0, fmt.Errorf("parse deregistration balance tolerance %q: %w", toleranceText, err)
+		return "", domain.Money{}, fmt.Errorf("parse deregistration balance tolerance %q: %w", toleranceText, err)
 	}
 	return toleranceText, tolerance, nil
 }
@@ -584,6 +584,9 @@ func propagateEntryRouteFields(detail map[string]any, entries []map[string]any) 
 }
 
 func (s *Service) evaluateDeregistrationBalanceTx(ctx context.Context, tx pgx.Tx, in deregistrationBalanceInput) (map[string]any, string, string, error) {
+	if in.balance.Currency != "" && in.balance.Currency != s.packCurrency() {
+		return nil, "", "", errors.New("balance currency differs from country pack")
+	}
 	enforcementDays, err := s.debitEnforcementDays()
 	if err != nil {
 		return nil, "", "", err
@@ -734,11 +737,15 @@ func (s *Service) evaluateDeregistrationDebitTx(ctx context.Context, tx pgx.Tx,
 	if amount == "" {
 		return nil, "", "", fmt.Errorf("debit balance for tax type %s requires an amount", taxType)
 	}
-	amountMinor, err := s.deregistrationMoneyMinor(amount)
+	debit, err := s.clearanceMoney(amount)
 	if err != nil {
 		return nil, "", "", fmt.Errorf("parse debit balance %q: %w", amount, err)
 	}
-	if amountMinor <= in.tolerance {
+	order, err := debit.Compare(in.tolerance)
+	if err != nil {
+		return nil, "", "", err
+	}
+	if order <= 0 {
 		detail["within_tolerance"] = true
 		detail["write_off"] = true
 		return detail, SuspensionCheckPassed, DeregistrationReasonDebitWithinTolerance, nil
@@ -994,11 +1001,11 @@ func (s *Service) deregistrationBalanceTolerance() string {
 	return s.pack.DeregistrationBalanceTolerance()
 }
 
-func (s *Service) deregistrationMoneyMinor(amount string) (int64, error) {
+func (s *Service) clearanceMoney(amount string) (domain.Money, error) {
 	if s.pack == nil {
-		return 0, fmt.Errorf("country pack unavailable")
+		return domain.Money{}, fmt.Errorf("country pack unavailable")
 	}
-	return s.pack.MoneyMinor(amount)
+	return s.pack.Money(amount)
 }
 
 func (s *Service) packCurrency() string {
