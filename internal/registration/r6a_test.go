@@ -15,7 +15,7 @@ func TestSubmitCompleteUniqueAndUncertainDraftsAndScopedResolution(t *testing.T)
 	first := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000001", "Ada", "Lovelace"))
 	r6aAssertUniqueSubmission(t, s, first.Reference)
 
-	uncertain := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000002", "Ada", "Lovelace"))
+	uncertain := createDraft(t, s, tokenOther, "individual", "full", individualWith("000000002", "Ada", "Lovelace"))
 	r6aAssertUncertainSubmission(t, s, uncertain.Reference)
 	r6aAssertReviewQueueAndAccess(t, s, first.Reference, uncertain.Reference)
 	r6aAssertScopedResolution(t, s, uncertain.Reference)
@@ -52,7 +52,7 @@ func r6aAssertUniqueSubmission(t *testing.T, s *testServer, reference string) {
 
 func r6aAssertUncertainSubmission(t *testing.T, s *testServer, reference string) {
 	t.Helper()
-	uncertainSubmit := submitDraft(t, s, tokenOwner, reference, 1, "")
+	uncertainSubmit := submitDraft(t, s, tokenOther, reference, 1, "")
 	assertStatus(t, uncertainSubmit, http.StatusOK)
 	heldApp := decodeApp(t, uncertainSubmit)
 	if heldApp.State != StateHeld || len(heldApp.Holds) != 1 || heldApp.Holds[0] != HoldPossibleMatch {
@@ -153,7 +153,7 @@ const duplicateStatePending = "pending"
 func TestWithdrawHeldReleasesReservationAndMissingContactNeverEntersQueue(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
-	r6aAssertMissingContactNeverQueued(t, s)
+	r6aAssertMissingContactNeverQueued(t, newTestServer(t))
 	r6aAssertHeldWithdrawalReleases(t, s)
 }
 
@@ -183,8 +183,8 @@ func r6aAssertMissingContactNeverQueued(t *testing.T, s *testServer) {
 
 func r6aAssertHeldWithdrawalReleases(t *testing.T, s *testServer) {
 	t.Helper()
-	first := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000001", "Ada", "Lovelace"))
-	assertStatus(t, submitDraft(t, s, tokenOwner, first.Reference, 1, ""), http.StatusOK)
+	first := createDraft(t, s, tokenOther, "individual", "full", individualWith("000000001", "Ada", "Lovelace"))
+	assertStatus(t, submitDraft(t, s, tokenOther, first.Reference, 1, ""), http.StatusOK)
 	heldDraft := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000002", "Ada", "Lovelace"))
 	heldRec := submitDraft(t, s, tokenOwner, heldDraft.Reference, 1, "")
 	assertStatus(t, heldRec, http.StatusOK)
@@ -245,10 +245,10 @@ func TestResolutionKeepsHeldUntilEveryCandidateIsResolved(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
 
-	first := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000011", "Katherine", "Johnson"))
-	assertStatus(t, submitDraft(t, s, tokenOwner, first.Reference, 1, ""), http.StatusOK)
-	second := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000012", "Katharine", "Johnson"))
-	secondRec := submitDraft(t, s, tokenOwner, second.Reference, 1, "")
+	first := createDraft(t, s, tokenThird, "individual", "full", individualWith("000000011", "Katherine", "Johnson"))
+	assertStatus(t, submitDraft(t, s, tokenThird, first.Reference, 1, ""), http.StatusOK)
+	second := createDraft(t, s, tokenOther, "individual", "full", individualWith("000000012", "Katharine", "Johnson"))
+	secondRec := submitDraft(t, s, tokenOther, second.Reference, 1, "")
 	assertStatus(t, secondRec, http.StatusOK)
 	if decodeApp(t, secondRec).State != StateHeld {
 		t.Fatalf("second state = %q, want held", decodeApp(t, secondRec).State)

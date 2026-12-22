@@ -175,7 +175,7 @@ func e12dStartPausedProcessingAfterDelete(t *testing.T, s *testServer) string {
 func e12dAssertProcessingRowDefaultEdges(t *testing.T, s *testServer) {
 	t.Helper()
 	ctx := t.Context()
-	clockDraft := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000010", "Marie", "Curie"))
+	clockDraft := createDraft(t, s, tokenOther, "individual", "full", individualWith("000000010", "Marie", "Curie"))
 	if err := insertProcessingRow(ctx, s.store, processingRow{
 		Application: clockDraft.Reference, State: ProcessingStateActive, LastChangedAt: fixedInstant, CreatedAt: fixedInstant, UpdatedAt: fixedInstant,
 	}); err != nil {
@@ -235,8 +235,8 @@ func TestE12dEligibilityAndSubmissionErrors(t *testing.T) {
 	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, returnPath(reference),
 		actionBody(t, 1, "more evidence"), ""), http.StatusOK)
 	mc.Set(fixedInstant.Add(2 * time.Hour))
-	draft := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000009", "Grace", "Hopper"))
-	assertStatus(t, submitDraft(t, s, tokenOwner, draft.Reference, 1, ""), http.StatusOK)
+	draft := createDraft(t, s, tokenOther, "individual", "full", individualWith("000000009", "Grace", "Hopper"))
+	assertStatus(t, submitDraft(t, s, tokenOther, draft.Reference, 1, ""), http.StatusOK)
 	mc.Set(fixedInstant.Add(3 * time.Hour))
 	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, rejectPath(draft.Reference),
 		actionBody(t, 1, "reject it"), ""), http.StatusOK)
@@ -245,9 +245,9 @@ func TestE12dEligibilityAndSubmissionErrors(t *testing.T) {
 		t.Fatalf("clock after rejection = %q, want stopped", got)
 	}
 	// Withdraw stops the clock too.
-	other := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000010", "Marie", "Curie"))
-	assertStatus(t, submitDraft(t, s, tokenOwner, other.Reference, 1, ""), http.StatusOK)
-	assertStatus(t, s.request(t, tokenOwner, http.MethodPost, withdrawPath(other.Reference),
+	other := createDraft(t, s, tokenThird, "individual", "full", individualWith("000000010", "Marie", "Curie"))
+	assertStatus(t, submitDraft(t, s, tokenThird, other.Reference, 1, ""), http.StatusOK)
+	assertStatus(t, s.request(t, tokenThird, http.MethodPost, withdrawPath(other.Reference),
 		actionBody(t, 1, "withdraw"), ""), http.StatusOK)
 	if got := scalarString(t, s.store,
 		`SELECT state FROM application_processing_clock WHERE application = $1`, other.Reference); got != ProcessingStateStopped {
@@ -268,16 +268,16 @@ func TestE12dSubmissionAndApprovalClockErrors(t *testing.T) {
 
 	// Fail clock stop at approval.
 	s.addCivilRecord("000000095", "Alan Turing")
-	draft2 := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000095", "Alan", "Turing"))
-	assertStatus(t, submitDraft(t, s, tokenOwner, draft2.Reference, 1, ""), http.StatusOK)
+	draft2 := createDraft(t, s, tokenOther, "individual", "full", individualWith("000000095", "Alan", "Turing"))
+	assertStatus(t, submitDraft(t, s, tokenOther, draft2.Reference, 1, ""), http.StatusOK)
 	cleanup2 := failRelation(t, s, "e12d_fail_clock_update", "application_processing_clock", "UPDATE")
 	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft2.Reference), approveBody(t, 1), ""), http.StatusInternalServerError)
 	cleanup2()
 
 	// Fail return clock update in reviewCore.
 	s.addCivilRecord("000000094", "Marie Curie")
-	draft3 := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000094", "Marie", "Curie"))
-	assertStatus(t, submitDraft(t, s, tokenOwner, draft3.Reference, 1, ""), http.StatusOK)
+	draft3 := createDraft(t, s, tokenThird, "individual", "full", individualWith("000000094", "Marie", "Curie"))
+	assertStatus(t, submitDraft(t, s, tokenThird, draft3.Reference, 1, ""), http.StatusOK)
 	cleanup3 := failRelation(t, s, "e12d_fail_clock_return", "application_processing_clock", "UPDATE")
 	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, returnPath(draft3.Reference),
 		actionBody(t, 1, "needs evidence"), ""), http.StatusInternalServerError)
@@ -302,7 +302,7 @@ func TestE12dSubmissionAndApprovalClockErrors(t *testing.T) {
 
 	// Hide the legal referral table to force the open-referral check error in submission.
 	s.addCivilRecord("000000093", "Niels Bohr")
-	draft4 := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000093", "Niels", "Bohr"))
+	draft4 := createDraft(t, s, tokenMakerA, "individual", "full", individualWith("000000093", "Niels", "Bohr"))
 	s.store.Close()
 	if _, err := s.svc.ReferForLegalAdvice(ctx, supervisorA(), "req-closed", draft4.Reference, LegalReferralRequest{Question: ptrString("q")}); err == nil {
 		t.Fatal("refer closed store = nil, want error")

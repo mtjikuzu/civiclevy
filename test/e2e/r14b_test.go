@@ -457,7 +457,7 @@ func TestR14bRecoveryLeavesNoPartialState(t *testing.T) {
 	}
 
 	a.resolver.SetFailure(nil)
-	recovered, err := a.do(t.Context(), http.MethodPost, "/api/v1/parties/drafts", testTokenApplicant1, body, "")
+	recovered, err := a.do(t.Context(), http.MethodPost, "/api/v1/parties/drafts", testTokenApplicant2, body, "")
 	if err != nil {
 		t.Fatalf("create after recovery: %v", err)
 	}
@@ -479,7 +479,7 @@ func TestR14bRecoveryLeavesNoPartialState(t *testing.T) {
 		t.Fatalf("encode submit: %v", err)
 	}
 	submitted, err := a.do(t.Context(), http.MethodPost, "/api/v1/registrations/"+second.Reference+"/submit",
-		testTokenApplicant1, submitBody, "")
+		testTokenApplicant2, submitBody, "")
 	if err != nil {
 		t.Fatalf("submit after recovery: %v", err)
 	}

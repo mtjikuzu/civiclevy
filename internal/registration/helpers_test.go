@@ -29,6 +29,7 @@ import (
 )
 
 const (
+	tokenThird           = "third"
 	tokenOwner           = "owner"
 	tokenOther           = "other"
 	tokenMakerA          = "maker-a"
@@ -90,6 +91,7 @@ func testResolver() auth.Resolver {
 			ID:    domain.PrincipalID("principal-owner"),
 			Roles: []auth.Role{auth.RoleApplicant},
 		},
+		tokenThird: {ID: domain.PrincipalID("principal-third"), Roles: []auth.Role{auth.RoleApplicant}},
 		tokenOther: {
 			ID:    domain.PrincipalID("principal-other"),
 			Roles: []auth.Role{auth.RoleApplicant},

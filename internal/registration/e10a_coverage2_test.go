@@ -147,9 +147,8 @@ func TestE10aCoverageWithdrawAndReviseAuditFailures(t *testing.T) {
 		}
 	})
 
-	draft2 := createDraft(t, s, tokenOwner, "individual", "full", validIndividual())
 	withTriggerFailure(t, s, "e10a_decision_revise", "registration_decision", DecisionRevised, func() {
-		_, err := s.svc.Revise(ctx, owner, "req-revise-dec", draft2.Reference, ReviseRequest{Revision: ptrInt(1), Profile: json.RawMessage(mustJSON(t, validIndividual())), Reason: ptrString("fix")})
+		_, err := s.svc.Revise(ctx, owner, "req-revise-dec", draft.Reference, ReviseRequest{Revision: ptrInt(1), Profile: json.RawMessage(mustJSON(t, validIndividual())), Reason: ptrString("fix")})
 		if err == nil {
 			t.Error("Revise with failing decision = nil, want error")
 		}
@@ -159,8 +158,8 @@ func TestE10aCoverageWithdrawAndReviseAuditFailures(t *testing.T) {
 	})
 
 	// Return/reject checker paths through constant tables.
-	draft3 := createDraft(t, s, tokenOwner, "individual", "full", validIndividual())
-	submitDraft(t, s, tokenOwner, draft3.Reference, 1, "")
+	draft3 := createDraft(t, s, tokenOther, "individual", "full", validIndividual())
+	submitDraft(t, s, tokenOther, draft3.Reference, 1, "")
 	renameTable(t, s, "registration_decision", "registration_decision_e10a_moved")
 	_, err := s.svc.Return(ctx, checker, "req-return-dec", draft3.Reference, ReasonRequest{Revision: ptrInt(1), Reason: ptrString("fix")})
 	renameTable(t, s, "registration_decision_e10a_moved", "registration_decision")

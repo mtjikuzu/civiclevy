@@ -194,8 +194,8 @@ func r6cAssertDifferentKeyConflict(t *testing.T, s *testServer, reference string
 func TestApproveOnHeldLeavesNoTaxpayerOrParty(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
-	first := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000001", "Ada", "Lovelace"))
-	assertStatus(t, submitDraft(t, s, tokenOwner, first.Reference, 1, ""), http.StatusOK)
+	first := createDraft(t, s, tokenOther, "individual", "full", individualWith("000000001", "Ada", "Lovelace"))
+	assertStatus(t, submitDraft(t, s, tokenOther, first.Reference, 1, ""), http.StatusOK)
 	heldDraft := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000002", "Ada", "Lovelace"))
 	heldRec := submitDraft(t, s, tokenOwner, heldDraft.Reference, 1, "")
 	assertStatus(t, heldRec, http.StatusOK)

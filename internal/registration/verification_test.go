@@ -40,8 +40,8 @@ func TestResolutionCannotClearBlockedVerification(t *testing.T) {
 	s := newTestServer(t)
 	completeSubmittedIndividual(t, s)
 	s.pack.Grants[2].Enabled = false
-	draft := createDraft(t, s, tokenOwner, "individual", purposeFull, individualWith("000000002", "Ada", "Lovelace"))
-	rec := submitDraft(t, s, tokenOwner, draft.Reference, 1, "")
+	draft := createDraft(t, s, tokenOther, "individual", purposeFull, individualWith("000000002", "Ada", "Lovelace"))
+	rec := submitDraft(t, s, tokenOther, draft.Reference, 1, "")
 	assertStatus(t, rec, http.StatusOK)
 	assertVerification(t, s, decodeApp(t, rec), StateHeld, passed, inapplicable, blocked)
 	s.pack.Grants[2].Enabled = true

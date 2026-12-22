@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
@@ -199,11 +200,24 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		return
 	}
 	status := api.Status(err)
+	detail := safeDetail(status)
+	var open *openApplicationError
+	var limited *createLimitError
+	switch {
+	case errors.As(err, &open):
+		detail = open.Error()
+	case errors.As(err, &limited):
+		status = http.StatusTooManyRequests
+		detail = limited.Error()
+		// Round up to HTTP-date precision so the retry cannot arrive early.
+		retry := limited.retryAt.UTC().Add(time.Second - time.Nanosecond).Truncate(time.Second)
+		w.Header().Set("Retry-After", retry.Format(http.TimeFormat))
+	}
 	api.WriteProblem(w, r, api.Problem{
 		Type:     api.TypeBlank,
 		Title:    http.StatusText(status),
 		Status:   status,
-		Detail:   safeDetail(status),
+		Detail:   detail,
 		Instance: api.RequestID(r.Context()),
 	})
 }

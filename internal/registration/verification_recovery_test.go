@@ -330,9 +330,9 @@ func TestR11cStaleResultDoesNotClearNewerCheckOrDuplicateHold(t *testing.T) {
 
 func submitExistingCandidate(t *testing.T, s *testServer) {
 	t.Helper()
-	existingDraft := createDraft(t, s, tokenOwner, "individual", purposeFull, individualWith("000000001", "Ada", "Lovelace"))
-	assertStatus(t, submitDraft(t, s, tokenOwner, existingDraft.Reference, 1, ""), http.StatusOK)
-	if existing := decodeApp(t, s.request(t, tokenOwner, http.MethodGet, "/api/v1/registrations/"+existingDraft.Reference, "", "")); existing.State != StateSubmitted {
+	existingDraft := createDraft(t, s, tokenOther, "individual", purposeFull, individualWith("000000001", "Ada", "Lovelace"))
+	assertStatus(t, submitDraft(t, s, tokenOther, existingDraft.Reference, 1, ""), http.StatusOK)
+	if existing := decodeApp(t, s.request(t, tokenOther, http.MethodGet, "/api/v1/registrations/"+existingDraft.Reference, "", "")); existing.State != StateSubmitted {
 		t.Fatalf("existing application state = %s", existing.State)
 	}
 }
@@ -712,8 +712,8 @@ func TestR11cAuthorisedNewCyclePreservesUnrelatedDuplicateHold(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
 	mc := useMutableClock(t, s)
-	existingDraft := createDraft(t, s, tokenOwner, "individual", purposeFull, individualWith("000000001", "Ada", "Lovelace"))
-	assertStatus(t, submitDraft(t, s, tokenOwner, existingDraft.Reference, 1, ""), http.StatusOK)
+	existingDraft := createDraft(t, s, tokenOther, "individual", purposeFull, individualWith("000000001", "Ada", "Lovelace"))
+	assertStatus(t, submitDraft(t, s, tokenOther, existingDraft.Reference, 1, ""), http.StatusOK)
 	originalCivil := s.svc.simulations[civil]
 	s.svc.simulations[civil] = simulation{fault: "unavailable"}
 	draft := createDraft(t, s, tokenOwner, "individual", purposeFull, individualWith("000000002", "Ada", "Lovelace"))

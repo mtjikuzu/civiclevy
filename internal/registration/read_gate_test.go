@@ -56,9 +56,9 @@ func TestCheckGateErrorsPropagateWithoutPartialWrites(t *testing.T) {
 	submitDraftApp := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000001", "Gate", "Submit"))
 	assertStatus(t, submitDraft(t, s, tokenOwner, submitDraftApp.Reference, 1, ""), http.StatusOK)
 
-	gateFailDraft := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000002", "Gate", "Failure"))
+	gateFailDraft := createDraft(t, s, tokenOther, "individual", "full", individualWith("000000002", "Gate", "Failure"))
 	failGate = true
-	failedSubmit := submitDraft(t, s, tokenOwner, gateFailDraft.Reference, 1, "")
+	failedSubmit := submitDraft(t, s, tokenOther, gateFailDraft.Reference, 1, "")
 	assertStatus(t, failedSubmit, http.StatusInternalServerError)
 	if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, gateFailDraft.Reference); got != StateDraft {
 		t.Fatalf("state after gate failure on submit = %q, want draft", got)
