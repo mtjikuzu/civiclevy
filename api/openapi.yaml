@@ -2387,6 +2387,150 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/programme-applications:
+    get:
+      operationId: get_api_v1_programme_applications
+      tags: [Taxpayer]
+      summary: List programme applications
+      description: Applicants can track referrals and approvals. Checkers receive submitted and reviewed tasks.
+      x-access-policy:
+        roles: [applicant, checker]
+        ownership: owner_or_staff_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: Applicants see their own applications. Checkers see pending applications in their assigned office and segments.
+      responses:
+        '200':
+          description: Applications visible to the caller
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/ProgrammeApplication' } }
+              examples:
+                example: { $ref: '#/components/examples/ProgrammeQueueExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/programme-applications/{reference}/submit:
+    parameters:
+      - $ref: '#/components/parameters/ProgrammePath'
+    post:
+      operationId: post_api_v1_programme_applications_reference_submit
+      tags: [Taxpayer]
+      summary: Submit a programme application
+      description: Use a programme draft owned by an existing taxpayer of the same kind. Upload the named evidence slots to its current revision. Supply that draft revision and the completed checklist on submission or after referral.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant]
+        ownership: owner
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Only the signed-in applicant who owns this taxpayer record.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProgrammeSubmission' }
+            examples:
+              example: { $ref: '#/components/examples/ProgrammeSubmissionExample' }
+      responses:
+        '200':
+          description: Programme application at its new revision
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProgrammeApplication' }
+              examples:
+                example: { $ref: '#/components/examples/ProgrammeSubmittedExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/programme-applications/{reference}/review:
+    parameters:
+      - $ref: '#/components/parameters/ProgrammePath'
+    post:
+      operationId: post_api_v1_programme_applications_reference_review
+      tags: [Taxpayer]
+      summary: Review a programme application
+      description: Use the programme revision. Pass a complete application or refer it back with a reason to allow corrections.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [checker]
+        ownership: checker_same_office_independent
+        office: party_same_office
+        separation_of_duties: true
+        requires_principal: true
+        description: A checker whose active office is in scope and matches the party's serving office, and who is not a contributor to the registration or the maker of the status proposal.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProgrammeReview' }
+            examples:
+              example: { $ref: '#/components/examples/ProgrammeReviewExample' }
+      responses:
+        '200':
+          description: Programme application at its new revision
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProgrammeApplication' }
+              examples:
+                example: { $ref: '#/components/examples/ProgrammeReviewedExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/programme-applications/{reference}/approve:
+    parameters:
+      - $ref: '#/components/parameters/ProgrammePath'
+    post:
+      operationId: post_api_v1_programme_applications_reference_approve
+      tags: [Taxpayer]
+      summary: Approve a reviewed programme application
+      description: An independent second checker confirms the programme revision. The registry rechecks conflicts and evidence. Valid through is inclusive. Use the accreditation reference for subsequent status changes.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [checker]
+        ownership: checker_same_office_independent
+        office: party_same_office
+        separation_of_duties: true
+        requires_principal: true
+        description: A checker whose active office is in scope and matches the party's serving office, and who is not a contributor to the registration or the maker of the status proposal.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProgrammeApproval' }
+            examples:
+              example: { $ref: '#/components/examples/ProgrammeApprovalExample' }
+      responses:
+        '200':
+          description: Programme application at its new revision
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProgrammeApplication' }
+              examples:
+                example: { $ref: '#/components/examples/ProgrammeApprovedExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/accreditations/expiring:
     get:
       operationId: get_api_v1_accreditations_expiring
@@ -7515,6 +7659,13 @@ components:
       description: Letter reference from the office print queue.
       schema: { type: string, pattern: '^[1-9][0-9]*$' }
       example: '12'
+    ProgrammePath:
+      name: reference
+      in: path
+      required: true
+      description: Reference of the application draft holding the evidence.
+      schema: { type: string }
+      example: draft-example1234
     AccreditationPath:
       name: reference
       in: path
@@ -9018,10 +9169,10 @@ components:
         pass: { $ref: '#/components/schemas/TradingPass' }
         reference: { type: string }
         kind: { type: string, enum: [individual, organisation] }
-        purpose: { type: string, enum: [full, light, digital_vat, profile_amendment, conversion] }
+        purpose: { type: string, enum: [full, light, digital_vat, programme, profile_amendment, conversion] }
         state:
           type: string
-          enum: [draft, submitted, held, returned, rejected, approved, completed, cancelled]
+          enum: [draft, submitted, held, returned, rejected, approved, completed, cancelled, programme]
         revision: { type: integer, minimum: 1 }
         prior_party_revision: { type: integer }
         owner: { type: string }
@@ -9195,6 +9346,43 @@ components:
         revision: { type: integer, minimum: 1 }
         reason: { type: string, minLength: 1 }
         effective_date: { type: string, format: date }
+    ProgrammeSubmission:
+      type: object
+      additionalProperties: false
+      required: [revision, programme, checklist]
+      properties:
+        revision: { type: integer, minimum: 1 }
+        programme: { type: string }
+        checklist: { type: array, uniqueItems: true, items: { type: string } }
+    ProgrammeReview:
+      type: object
+      additionalProperties: false
+      required: [revision, decision]
+      properties:
+        revision: { type: integer, minimum: 1 }
+        decision: { type: string, enum: [pass, refer] }
+        reason: { type: string, description: Required for referral. }
+    ProgrammeApproval:
+      type: object
+      additionalProperties: false
+      required: [revision]
+      properties:
+        revision: { type: integer, minimum: 1 }
+    ProgrammeApplication:
+      type: object
+      additionalProperties: false
+      required: [reference, programme, checklist, evidence, revision, state]
+      properties:
+        reference: { type: string }
+        programme: { type: string }
+        checklist: { type: array, items: { type: string } }
+        evidence: { type: object, additionalProperties: { type: string, pattern: '^[a-f0-9]{64}$' } }
+        revision: { type: integer, minimum: 1 }
+        state: { type: string, enum: [submitted, returned, reviewed, approved] }
+        reason: { type: string }
+        accreditation: { type: string }
+        approved_on: { type: string, format: date }
+        valid_through: { type: string, format: date }
     AccreditationApproval:
       type: object
       additionalProperties: false
@@ -9741,7 +9929,7 @@ components:
             representative: { type: string, description: Verified representative agent reference. }
             digital_bank_authority_reference: { type: string, description: Accepted taxpayer-signed walk_in_bank_change mandate reference. }
         kind: { type: string, enum: [individual, organisation] }
-        purpose: { type: string, enum: [full, light, digital_vat, profile_amendment] }
+        purpose: { type: string, enum: [full, light, digital_vat, programme, profile_amendment] }
         subject_party: { type: string }
         party: { type: string }
         party_ref: { type: string }
@@ -10455,8 +10643,8 @@ components:
         schema: { $ref: '#/components/schemas/OpeningSchema' }
         reference: { type: string }
         kind: { type: string, enum: [individual, organisation] }
-        purpose: { type: string, enum: [full, light, digital_vat, profile_amendment] }
-        state: { type: string, enum: [draft] }
+        purpose: { type: string, enum: [full, light, digital_vat, programme, profile_amendment] }
+        state: { type: string, enum: [draft, programme] }
         revision: { type: integer, minimum: 1 }
         owner: { type: string }
         subject_party: { type: string }
@@ -10981,6 +11169,20 @@ components:
       value: { reference: refund-example1234, revision: 1, valid_from: '2026-04-01', valid_until: '2026-06-30', signatories: [Officer A, Officer B], serial: CLVAT-0123456789ABCDEF, credential: header.payload.signature }
     AccreditationProposalExample:
       value: { state: suspended, revision: 1, reason: Eligibility under review, effective_date: '2026-05-01' }
+    ProgrammeSubmissionExample:
+      value: { revision: 1, programme: savings_fund, checklist: [eligible, registered] }
+    ProgrammeReviewExample:
+      value: { revision: 1, decision: pass }
+    ProgrammeApprovalExample:
+      value: { revision: 2 }
+    ProgrammeQueueExample:
+      value: [{ reference: draft-example1234, programme: savings_fund, checklist: [eligible, registered], evidence: { TRUSTDEED: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', FUNDLICENSE: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' }, revision: 1, state: submitted }]
+    ProgrammeSubmittedExample:
+      value: { reference: draft-example1234, programme: savings_fund, checklist: [eligible, registered], evidence: { TRUSTDEED: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', FUNDLICENSE: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' }, revision: 1, state: submitted }
+    ProgrammeReviewedExample:
+      value: { reference: draft-example1234, programme: savings_fund, checklist: [eligible, registered], evidence: { TRUSTDEED: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', FUNDLICENSE: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' }, revision: 2, state: reviewed }
+    ProgrammeApprovedExample:
+      value: { reference: draft-example1234, programme: savings_fund, checklist: [eligible, registered], evidence: { TRUSTDEED: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', FUNDLICENSE: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' }, revision: 3, state: approved, accreditation: accred-example1234, approved_on: '2026-05-01', valid_through: '2036-04-30' }
     AccreditationApprovalExample:
       value: { revision: 1 }
     PendingAccreditationExample:

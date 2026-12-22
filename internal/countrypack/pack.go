@@ -62,6 +62,8 @@ type Pack struct {
 	Accreditations                 []AccreditationPolicy    `json:"accreditations,omitempty"`
 	Sectors                        []Sector                 `json:"sectors"`
 
+	Programmes map[string]ProgrammePolicy `json:"programmes,omitempty"`
+
 	AddressFormats map[string]AddressFormat `json:"addressFormats"`
 
 	Contact Contact `json:"contact"`

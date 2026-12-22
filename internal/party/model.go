@@ -22,6 +22,12 @@ type State string
 // revised but are not submitted or decided.
 const StateDraft State = "draft"
 
+// PurposeProgramme is an evidence draft for a taxpayer programme.
+const PurposeProgramme = "programme"
+
+// StateProgramme locks an evidence draft during review and after approval.
+const StateProgramme State = "programme"
+
 const (
 	kindIndividual       = "individual"
 	kindOrganisation     = "organisation"
