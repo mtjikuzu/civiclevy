@@ -15,6 +15,7 @@ You need:
 
 - Go, at the version in [`go.mod`](go.mod)
 - PostgreSQL 18 (the version CI uses)
+- For the registration browser journeys, install Chrome and `chrome-devtools-axi@0.1.39` on PATH. CI installs the driver and pins its Chrome DevTools MCP companion. Run `go test -count=1 ./test/e2e -run TestRegistrationKeyboard` with the test database configured.
 - [golangci-lint](https://golangci-lint.run/) v2
 
 A disposable database with Docker. The raised connection limit matters because Go runs test packages in parallel and each opens its own connections:

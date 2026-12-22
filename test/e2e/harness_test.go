@@ -288,6 +288,7 @@ func startApp(t *testing.T, dbURL string) *app {
 		slog.New(slog.DiscardHandler),
 		resolver,
 		server.WithRoute("/api/v1/pack", countrypack.NewHandler(pack)),
+		server.RegistrationPage(pack),
 		server.WithRoute("/api/v1/parties/", party.NewHandler(partySvc)),
 		server.WithRoute("/api/v1/migrations/", migration.NewHandler(migrationSvc)),
 		server.WithRoute("/api/v1/audit/", timelineHandler),

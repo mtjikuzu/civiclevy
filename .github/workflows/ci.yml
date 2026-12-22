@@ -77,6 +77,12 @@ jobs:
           -c "ALTER SYSTEM SET full_page_writes = off"
           -c "SELECT pg_reload_conf()"
 
+      - name: Install keyboard journey driver
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browser" chrome-devtools-axi@0.1.39 chrome-devtools-mcp@1.17.0
+          echo "$RUNNER_TEMP/browser/node_modules/.bin" >> "$GITHUB_PATH"
+          echo "CHROME_DEVTOOLS_AXI_MCP_PATH=$RUNNER_TEMP/browser/node_modules/.bin/chrome-devtools-mcp" >> "$GITHUB_ENV"
+
       - name: go test
         run: go test -count=1 -coverprofile=coverage.out -covermode=atomic ./...
 

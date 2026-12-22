@@ -1,7 +1,7 @@
 # CivicLevy architecture and contributor rules
 
 CivicLevy is one Go service with a PostgreSQL 18 database and a documented HTTP interface.
-There is no web frontend: the only page is the OpenAPI reference.
+The server embeds the self-service registration form at `/register`. It uses the documented JSON API for all applicant data.
 The product specification is [specs/registry-build-pack.md](specs/registry-build-pack.md); this file says how code is shaped so that every change, human or agent, looks the same.
 When this file and the specification disagree on behaviour, the specification wins; raise the conflict in the pull request.
 
