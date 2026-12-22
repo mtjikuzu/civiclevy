@@ -114,6 +114,9 @@ func (s *Service) prepareFrequency(cmd frequencyCommand, data typeActionContext,
 	if err := c.transition(cmd.frequencyAction, string(cmd.actor.ID)); err != nil {
 		return err
 	}
+	if err := c.evaluateFrequencyVotes(cmd.Action); err != nil {
+		return err
+	}
 	if cmd.Action == withdrawCadence || cmd.Action == rejectCadence {
 		return nil
 	}
@@ -155,11 +158,11 @@ func (s *Service) authorizeFrequency(actor auth.Principal, action string, p part
 	case proposeCadence, reviseCadence, withdrawCadence:
 		return s.authorizeFrequencyProposer(actor, p, c)
 	case returnCadence, recommendCadence:
-		if !actor.HasRole(auth.RoleSupervisor) || id == c.proposer {
+		if !actor.HasRole(auth.RoleSupervisor) || (action == returnCadence && id == c.proposer) {
 			return domain.ErrForbidden
 		}
 	case approveCadence, rejectCadence:
-		if !actor.HasRole(auth.RoleCommissioner) || id == c.proposer || id == c.recommender {
+		if !actor.HasRole(auth.RoleCommissioner) {
 			return domain.ErrForbidden
 		}
 	default:
@@ -240,8 +243,11 @@ func (s *Service) checkAndReserveFrequency(ctx context.Context, tx pgx.Tx, data 
 	if !ok {
 		return refuse(c.Registration, p.Office, validationError(issueList{{Pointer: frequencyPointer, Reason: reasonInvalidFormat, Detail: "no frequency guard permits this change"}}))
 	}
-	c.guard = guard
-	c.Warning = guard.Warning
+	// Recheck live eligibility, but only a submission or correction pins a route.
+	if c.State == frequencyPending {
+		c.guard = guard
+		c.Warning = guard.Warning
+	}
 	profile, _, err := loadPartyProfile(ctx, tx, p.Reference, p.Revision)
 	if err != nil {
 		return err

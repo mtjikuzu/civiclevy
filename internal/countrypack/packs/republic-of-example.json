@@ -268,6 +268,7 @@
     { "code": "auditor", "label": "Auditor" },
     { "code": "service", "label": "Service" },
     { "code": "supervisor", "label": "Supervisor" },
+    { "code": "commissioner", "label": "Commissioner" },
     { "code": "financial_intelligence", "label": "Financial intelligence investigator" },
     { "code": "legal_officer", "label": "Legal officer" }
   ],
@@ -569,6 +570,7 @@
             { "name": "requested", "type": "string" }
           ],
           "approver": "commissioner",
+          "chain": [{ "role": "supervisor", "minimum": 1 }, { "role": "commissioner", "minimum": 1 }],
           "guard": {
             "name": "paye-seasonal-exception",
             "expression": "current == 'monthly' && requested == 'non_regular'"
@@ -598,6 +600,7 @@
           { "name": "requested", "type": "string" }
         ],
         "approver": "commissioner",
+        "chain": [{ "role": "supervisor", "minimum": 1 }, { "role": "commissioner", "minimum": 1 }],
         "guard": {
           "name": "vat-frequency-exception",
           "expression": "(current == 'monthly' || current == 'quarterly') && (requested == 'monthly' || requested == 'quarterly' || requested == 'non_regular')"
@@ -631,6 +634,16 @@
   "risk": {
     "newImporterWindowDays": 90,
     "refundFlagThreshold": "50000.00",
+    "scoring": {
+      "medium": 30, "high": 70, "repeatDebtors": 2, "youngUnder": 21,
+      "entryDays": 90, "refundSectors": ["4690"],
+      "weights": {
+        "shared_bank_reference": 30, "shared_physical_address": 10,
+        "repeat_debtor_director": 40, "disqualified_director": 70,
+        "young_owner": 30, "high_risk_owner": 40, "rapid_vat_entry": 30,
+        "new_importer_expected_refund": 30, "possible_shell_company": 30
+      }
+    },
     "shellAgeDays": 30
   },
   "delivery": {

@@ -133,7 +133,7 @@ func (p *Pack) checkReviewChain(chain []string) error {
 		return invalid(settingTaxTypes, "empty review chain")
 	}
 	for _, role := range chain {
-		if (role != "checker" && role != "supervisor") || !slices.ContainsFunc(p.Roles, func(r Role) bool { return r.Code == role }) {
+		if (role != "checker" && role != supervisorRole) || !slices.ContainsFunc(p.Roles, func(r Role) bool { return r.Code == role }) {
 			return invalid(settingTaxTypes, "invalid review role")
 		}
 	}

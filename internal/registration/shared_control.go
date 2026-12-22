@@ -52,7 +52,7 @@ func controlRole(p OwnershipParty, threshold int, day string) bool {
 		return false
 	}
 	switch p.Role {
-	case "director", "trustee", "representative", "senior_managing_official", "public_officer":
+	case directorRole, "trustee", "representative", "senior_managing_official", "public_officer":
 		return true
 	default:
 		return partyQualifies(p, threshold)
