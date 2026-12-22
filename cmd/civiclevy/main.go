@@ -158,6 +158,9 @@ func wireStoreServices(ctx context.Context, st *store.Store, pack *countrypack.P
 	dupSvc := duplicate.NewService(st, pack, writer, c)
 	tinSvc := taxpayer.NewService(st, pack, writer, c)
 	regOpts := protectedRegistrationOptions(getenv)
+	if dir := getenv("CIVICLEVY_CIVIL_DEATH_DIR"); dir != "" {
+		regOpts = append(regOpts, registration.WithCivilDeaths(os.DirFS(dir)))
+	}
 	if envOr(getenv, "CIVICLEVY_SYNTHETIC_PRINCIPALS", "") == "enabled" {
 		regOpts = append(regOpts, registration.WithReviewers(demoPrincipals()))
 	}

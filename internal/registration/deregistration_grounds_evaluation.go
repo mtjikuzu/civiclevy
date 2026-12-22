@@ -31,13 +31,14 @@ type approvalGroundDecision struct {
 }
 
 type groundContext struct {
-	Data             parentActionContext
-	StatusReq        TaxpayerStatusRequest
-	ExistingEvidence []GroundEvidence
-	Actor            domain.PrincipalID
-	Now              time.Time
-	Today            string
-	TypeClosure      bool
+	civilConfirmation *GroundConfirmation
+	Data              parentActionContext
+	StatusReq         TaxpayerStatusRequest
+	ExistingEvidence  []GroundEvidence
+	Actor             domain.PrincipalID
+	Now               time.Time
+	Today             string
+	TypeClosure       bool
 }
 
 const groundEvidenceItemsPointer = "/evidence_items"
@@ -274,7 +275,7 @@ func parseOptionalVerificationText(value *string, limit int, pointer, label stri
 	return parsed
 }
 
-func (s *Service) applyPlannedGroundOutcome(ctx context.Context, eval groundContext,
+func (s *Service) applyPlannedGroundOutcome(ctx context.Context, tx pgx.Tx, eval groundContext,
 	req DeregistrationVerificationRequest, parsed groundVerificationInput,
 	verification *DeregistrationGroundVerification, plan *groundVerificationPlan) error {
 	if req.Rejected != nil && *req.Rejected {
@@ -290,8 +291,7 @@ func (s *Service) applyPlannedGroundOutcome(ctx context.Context, eval groundCont
 		plan.Verification = *verification
 		return nil
 	}
-	result, err := s.groundVerification.VerifyGround(ctx,
-		groundAdapterQuery(eval.Data, eval.StatusReq, parsed.ground))
+	result, err := s.verifyCaseGround(ctx, tx, eval, parsed.ground)
 	if err != nil {
 		return fmt.Errorf("verify %s ground: %w", parsed.ground, err)
 	}
@@ -342,7 +342,7 @@ func (s *Service) planGroundVerification(ctx context.Context, tx pgx.Tx, eval gr
 		return groundVerificationPlan{}, err
 	}
 	plan := groundVerificationPlan{EvidenceInputs: parsed.inputs}
-	if err := s.applyPlannedGroundOutcome(ctx, eval, req, parsed, &verification, &plan); err != nil {
+	if err := s.applyPlannedGroundOutcome(ctx, tx, eval, req, parsed, &verification, &plan); err != nil {
 		return groundVerificationPlan{}, err
 	}
 	return plan, nil
@@ -481,8 +481,7 @@ func (s *Service) evaluateGroundForApproval(ctx context.Context, tx pgx.Tx, eval
 		}
 		return approvalGroundDecision{Ground: ground, Outcome: existing.Outcome}, nil
 	}
-	result, err := s.groundVerification.VerifyGround(ctx,
-		groundAdapterQuery(eval.Data, eval.StatusReq, ground))
+	result, err := s.verifyCaseGround(ctx, tx, eval, ground)
 	if err != nil {
 		return approvalGroundDecision{}, fmt.Errorf("verify %s ground: %w", ground, err)
 	}

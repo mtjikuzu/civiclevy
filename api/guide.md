@@ -274,6 +274,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/taxpayers/{tin}/segmentation` | `get_api_v1_taxpayers_tin_segmentation` |
 | GET | `/api/v1/taxpayers/{tin}/segmentation/{revision}` | `get_api_v1_taxpayers_tin_segmentation_revision` |
 | GET | `/api/v1/taxpayers/{tin}/status` | `get_api_v1_taxpayers_tin_status` |
+| POST | `/api/v1/civil-death-notifications` | `post_api_v1_civil_death_notifications` |
 | GET | `/api/v1/taxpayers/{tin}/closure-requests` | `get_api_v1_taxpayers_tin_closure_requests` |
 | POST | `/api/v1/taxpayers/{tin}/closure-requests` | `post_api_v1_taxpayers_tin_closure_requests` |
 | POST | `/api/v1/taxpayers/{tin}/closure-requests/{request}/withdraw` | `post_api_v1_taxpayers_tin_closure_requests_request_withdraw` |
