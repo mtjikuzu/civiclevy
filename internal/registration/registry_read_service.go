@@ -16,7 +16,9 @@ import (
 
 type registryView struct {
 	EffectivePermissionsView
-	members []TypeRegistration
+	members        []TypeRegistration
+	parentRevision int
+	profileKnown   bool
 }
 
 func (s *Service) registryRead(ctx context.Context, actor auth.Principal, tin, day, recorded string, event auditReadInput) (registryView, error) {
@@ -42,16 +44,33 @@ func (s *Service) registryRead(ctx context.Context, actor auth.Principal, tin, d
 }
 
 func (s *Service) registryProjection(ctx context.Context, tx pgx.Tx, taxpayer TaxpayerSummary, at registryTime) (registryView, error) {
+	view, err := s.datedRegistrations(ctx, tx, taxpayer, at, "")
+	if err != nil {
+		return registryView{}, err
+	}
+	for i := range view.members {
+		if err := hydrateMembershipAt(ctx, tx, &view.members[i], at); err != nil {
+			return registryView{}, err
+		}
+	}
+	return view, nil
+}
+
+func (s *Service) datedRegistrations(ctx context.Context, tx pgx.Tx, taxpayer TaxpayerSummary, at registryTime, includeClosed string) (registryView, error) {
 	history, err := audit.ReadHistory(ctx, tx, taxpayer.Reference)
 	if err != nil {
 		return registryView{}, err
 	}
-	parent := parentStateAsOf(knownHistory(history, at.Cutoff), at.Date, ParentStateUnknown)
-	members, err := membershipsAt(ctx, tx, taxpayer.Reference, at)
+	transition := parentTransitionAsOf(knownHistory(history, at.Cutoff), at.Date)
+	parent := transition.NextState
+	if parent == "" {
+		parent = ParentStateUnknown
+	}
+	members, err := membershipsAt(ctx, tx, taxpayer.Reference, at, includeClosed)
 	if err != nil {
 		return registryView{}, err
 	}
-	view := registryView{members: members, EffectivePermissionsView: EffectivePermissionsView{
+	view := registryView{members: members, parentRevision: transition.TargetRevision, EffectivePermissionsView: EffectivePermissionsView{
 		Taxpayer: taxpayer.Reference, TIN: taxpayer.TIN, Date: at.Date, Cutoff: at.Cutoff, ParentState: parent, Permissions: []EffectivePermission{},
 	}}
 	_, view.ParentRestriction = DeriveEffectivePermission(parent, TypeRegistrationStateActive)
@@ -62,6 +81,7 @@ func (s *Service) registryProjection(ctx context.Context, tx pgx.Tx, taxpayer Ta
 	if err != nil {
 		return registryView{}, err
 	}
+	view.profileKnown = found
 	var available []string
 	for _, reg := range members {
 		if reg.State == TypeRegistrationStateActive {
@@ -71,7 +91,7 @@ func (s *Service) registryProjection(ctx context.Context, tx pgx.Tx, taxpayer Ta
 	opts := append(s.evalOptions(), countrypack.WithAvailableTypes(available))
 	for i := range members {
 		reg := &members[i]
-		if err := hydrateMembershipAt(ctx, tx, reg, at); err != nil {
+		if err := projectMembershipAt(ctx, tx, reg, at); err != nil {
 			return registryView{}, err
 		}
 		reg.ParentState = parent
@@ -108,13 +128,14 @@ func knownHistory(history []audit.HistoryEntry, cutoff time.Time) []audit.Histor
 	return slices.DeleteFunc(history, func(e audit.HistoryEntry) bool { return e.RecordedAt.After(cutoff) })
 }
 
-func hydrateMembershipAt(ctx context.Context, tx pgx.Tx, reg *TypeRegistration, at registryTime) error {
+func projectMembershipAt(ctx context.Context, tx pgx.Tx, reg *TypeRegistration, at registryTime) error {
 	if err := projectFrequencyAt(ctx, tx, reg, at.Date, &at.Cutoff); err != nil {
 		return err
 	}
-	if err := projectDetailsAt(ctx, tx, reg, at.Date, &at.Cutoff); err != nil {
-		return err
-	}
+	return projectDetailsAt(ctx, tx, reg, at.Date, &at.Cutoff)
+}
+
+func hydrateMembershipAt(ctx context.Context, tx pgx.Tx, reg *TypeRegistration, at registryTime) error {
 	if err := hydrateTypeRegistration(ctx, tx, reg); err != nil {
 		return err
 	}
