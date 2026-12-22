@@ -60,3 +60,16 @@ func TestE14pDay15CancellationEvidenceSurvivesRestart(t *testing.T) {
 		t.Fatalf("cancellation = %+v", e)
 	}
 }
+
+func TestE14pMandateRelationshipEvidence(t *testing.T) {
+	t.Parallel()
+	f := delegatedClient(t, "read_profile")
+	entries, err := audit.ReadMutationAudit(t.Context(), f.store, f.mandate.Reference)
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("mandate evidence = %+v, %v", entries, err)
+	}
+	offered, accepted := entries[0], entries[1]
+	if offered.NextState != MandateStateOffered || accepted.PreviousState != offered.NextState || accepted.NextState != MandateStateAccepted || accepted.Reason == "" || accepted.Actor == offered.Actor || accepted.Role == "" || accepted.IPAddress == "" {
+		t.Fatal(entries)
+	}
+}

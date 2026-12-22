@@ -102,38 +102,13 @@ func (s *Service) applyDeregistrationTerminalEffects(ctx context.Context, tx pgx
 	return nil
 }
 
-// deregistrationBlockedError is the conflict returned when the persisted
-// clearance is missing, blocked, stale or no longer currently cleared.
-func (s *Service) blockDeregistrationClosure(ctx context.Context, tx pgx.Tx,
-	actor auth.Principal, requestID string, dec parentDecisionContext,
-	blocking []string, now time.Time) error {
-	d := dec.data
-	scoped, err := s.isTypeClosureCaseTx(ctx, tx, dec.statusReq.Reference)
-	if err != nil {
+// Record the refusal only in the audit log, without appending business history.
+func (s *Service) blockDeregistrationClosure(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, dec parentDecisionContext, blocking []string) error {
+	info := dec.data.partyInfo
+	if err := s.audit.Refusal(ctx, tx, actor.ID, info.Office, requestID, info.Reference, "deregistration clearance blocked"); err != nil {
 		return err
 	}
-	if scoped {
-		return refuse(d.partyInfo.Reference, d.partyInfo.Office,
-			&DeregistrationClearanceBlockedError{
-				CaseReference: dec.statusReq.Reference,
-				Blocking:      blocking,
-			})
-	}
-	blockedReason := "deregistration clearance blocked: " + strings.Join(blocking, ", ")
-	if err := s.writeHistory(ctx, tx, historyInput{target: d.taxpayer.Reference, revision: dec.revision, action: ActionTaxpayerClosureBlocked, actor: actor.ID, office: d.partyInfo.Office, previous: dec.state, next: dec.state, changed: []string{}, reason: blockedReason, purpose: purposeTaxpayerStatus, channel: channelStaff, requestID: requestID}); err != nil {
-		return err
-	}
-	if err := s.recordTaxpayerStatusDecision(ctx, tx, taxpayerStatusDecisionRecord{
-		target: d.taxpayer.Reference, revision: dec.revision, action: DecisionClosureBlocked,
-		actor: actor.ID, office: d.partyInfo.Office, reason: blockedReason, now: now,
-	}); err != nil {
-		return err
-	}
-	return refuse(d.partyInfo.Reference, d.partyInfo.Office,
-		&DeregistrationClearanceBlockedError{
-			CaseReference: dec.statusReq.Reference,
-			Blocking:      blocking,
-		})
+	return refuseSilent(info.Reference, info.Office, &DeregistrationClearanceBlockedError{CaseReference: dec.statusReq.Reference, Blocking: blocking})
 }
 
 // profileTerminalArchive populates terminal archive details on a TIN lookup:

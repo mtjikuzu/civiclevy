@@ -14,10 +14,19 @@ func TestE14pCredentialOperations(t *testing.T) {
 	seedTaxpayer(t, st, "taxpayer-2")
 	seedCredentials(t, st)
 	invalidateTaxpayerCredentials(t, st)
-	for _, ref := range []string{"cred-1", "cred-2"} {
-		entries, err := audit.ReadMutationAudit(t.Context(), st, ref)
-		if err != nil || len(entries) != 2 || entries[0].Action != "credential_issued" || entries[1].Action != "credential_invalidated" {
-			t.Fatalf("credential evidence = %+v, %v", entries, err)
+	entries, err := audit.ReadMutationAudit(t.Context(), st, "credentials:taxpayer-1")
+	if err != nil || len(entries) != 4 {
+		t.Fatalf("credential evidence = %+v, %v", entries, err)
+	}
+	for i, e := range entries {
+		if e.Actor != "credential-service" || e.Channel != audit.ChannelService || e.Role != "service" || e.VersionReference != entries[i%2].VersionReference {
+			t.Fatal(e)
+		}
+		if i < 2 && (e.Action != "credential_issued" || e.PreviousState != statusPending || e.NextState != StatusValid) {
+			t.Fatal(e)
+		}
+		if i >= 2 && (e.Action != "credential_revoked" || e.PreviousState != StatusValid || e.NextState != StatusInvalid) {
+			t.Fatal(e)
 		}
 	}
 }

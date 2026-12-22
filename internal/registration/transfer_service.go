@@ -96,6 +96,10 @@ func (s *Service) recordTransferRefusal(ctx context.Context, tx pgx.Tx, actor au
 	if !errors.As(err, &ref) {
 		return err
 	}
+	if errors.Is(ref.cause, ErrTransferState) || errors.Is(ref.cause, ErrTransferBlocked) {
+		*outcomeErr = ref.cause
+		return s.audit.Refusal(ctx, tx, actor.ID, ref.office, requestID, ref.target, refusalReason(ref.cause))
+	}
 	if !ref.skipAudit {
 		office := ref.office
 		if office == "" {
@@ -401,7 +405,7 @@ func (s *Service) openTransferCaseTx(ctx context.Context, tx pgx.Tx, actor auth.
 		action = ActionTransferSegmentChanged
 		changed = append(changed, "from_segment", "to_segment")
 	}
-	if err := s.writeHistory(ctx, tx, historyInput{target: c.Reference, revision: c.Revision, action: action, actor: actor.ID, office: c.FromOffice, previous: "", next: c.State, changed: changed, reason: open.reason, purpose: purposeTransfer, channel: channelForActor(actor), requestID: requestID}); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: c.Reference, revision: c.Revision, action: action, actor: actor.ID, office: c.FromOffice, previous: "unassigned", next: c.State, changed: changed, reason: open.reason, purpose: purposeTransfer, channel: channelForActor(actor), requestID: requestID}); err != nil {
 		return TransferCase{}, err
 	}
 	return c, nil

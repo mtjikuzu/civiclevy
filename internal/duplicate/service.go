@@ -793,7 +793,7 @@ func (s *Service) resolveCoreInTx(ctx context.Context, tx pgx.Tx, cmd ResolveCom
 	if err := s.authorizeChecker(cmd.Actor, candidate.Office, cmd.Contributors); err != nil {
 		return Candidate{}, err
 	}
-	if candidate.Resolution != ResolutionOpen {
+	if !candidate.permitsResolution(cmd.Resolution) {
 		return Candidate{}, domain.ErrConflict
 	}
 	if candidate.Criterion == CriterionExactIdentity && cmd.Resolution == ResolutionDistinct {

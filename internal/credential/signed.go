@@ -451,6 +451,10 @@ func IssueSigned(ctx context.Context, db store.DBTX, req SignedIssueRequest, now
 	if db == nil {
 		return SignedRecord{}, fmt.Errorf("issue signed credential: database unavailable")
 	}
+	return issueAtomic(ctx, db, func(tx pgx.Tx) (SignedRecord, error) { return issueSignedTx(ctx, tx, req, now) })
+}
+
+func issueSignedTx(ctx context.Context, db pgx.Tx, req SignedIssueRequest, now time.Time) (SignedRecord, error) {
 	req.IssuanceKey = strings.TrimSpace(req.IssuanceKey)
 	req.Taxpayer = strings.TrimSpace(req.Taxpayer)
 	req.Kind = strings.TrimSpace(req.Kind)
@@ -462,36 +466,46 @@ func IssueSigned(ctx context.Context, db store.DBTX, req SignedIssueRequest, now
 		return SignedRecord{}, fmt.Errorf("issue signed credential: key id missing")
 	}
 	reference := signedReference(req.Signed.Serial)
+	c := Credential{Reference: reference, Taxpayer: req.Taxpayer, Status: statusPending}
+	action, err := c.transition(StatusValid)
+	if err != nil {
+		return SignedRecord{}, err
+	}
 	var index *string
 	if entry := req.Signed.Document.CredentialStatus; entry != nil {
 		index = &entry.StatusListIndex
 	}
-	return issueAtomic(ctx, db, func(tx pgx.Tx) (SignedRecord, error) {
-		record, err := scanSignedRecord(tx.QueryRow(ctx,
-			`INSERT INTO issued_credential
+	record, err := scanSignedRecord(db.QueryRow(ctx,
+		`INSERT INTO issued_credential
 		 (reference, taxpayer, tax_type, kind, serial, status, issued_at, created_at, updated_at,
 		  issuance_key, registration_reference, effective_date, key_id, credential, status_index, valid_until)
 		 VALUES ($1, $2, $3, $4, $5, 'valid', $6, $7, $7, $8, $9, $10::date, $11, $12, $13::text::bigint, NULLIF($14, '')::date)
 		 ON CONFLICT DO NOTHING
 		 RETURNING `+signedCredentialColumns,
-			reference, req.Taxpayer, req.TaxType, req.Kind, req.Signed.Serial,
-			req.IssuedAt.UTC(), now.UTC(), req.IssuanceKey, req.RegistrationReference,
-			req.EffectiveDate, req.KeyID, req.Signed.Compact, index, req.Signed.Document.ValidUntil,
-		))
-		if err == nil {
-			return record, recordIssue(ctx, tx, reference, now)
-		}
-		if !errors.Is(err, pgx.ErrNoRows) {
-			return SignedRecord{}, fmt.Errorf("insert signed credential: %w", err)
-		}
-		record, err = scanSignedRecord(tx.QueryRow(ctx,
-			`SELECT `+signedCredentialColumns+` FROM issued_credential WHERE issuance_key = $1`,
-			req.IssuanceKey))
-		if err != nil {
-			return SignedRecord{}, fmt.Errorf("reload signed credential: %w", err)
+		reference, req.Taxpayer, req.TaxType, req.Kind, req.Signed.Serial,
+		req.IssuedAt.UTC(), now.UTC(), req.IssuanceKey, req.RegistrationReference,
+		req.EffectiveDate, req.KeyID, req.Signed.Compact, index, req.Signed.Document.ValidUntil,
+	))
+	if err == nil {
+		if err := c.record(ctx, db, action, StatusValid, now); err != nil {
+			return SignedRecord{}, err
 		}
 		return record, nil
-	})
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return SignedRecord{}, fmt.Errorf("insert signed credential: %w", err)
+	}
+	record, err = scanSignedRecord(db.QueryRow(ctx,
+		`SELECT `+signedCredentialColumns+` FROM issued_credential WHERE issuance_key = $1
+		 AND reference = $2 AND taxpayer = $3 AND status = 'valid' FOR SHARE`,
+		req.IssuanceKey, reference, req.Taxpayer))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return SignedRecord{}, errTransition
+	}
+	if err != nil {
+		return SignedRecord{}, fmt.Errorf("reload signed credential: %w", err)
+	}
+	return record, nil
 }
 
 // ListSignedByTaxpayer returns signed credentials for taxpayer ordered by serial.
@@ -524,37 +538,32 @@ func ListSignedByTaxpayer(ctx context.Context, db store.DBTX, taxpayer string) (
 // SupersedeTx retires the current signed certificates and returns the claims
 // to reissue in the same transaction. Reinstatement targets one account.
 func SupersedeTx(ctx context.Context, tx pgx.Tx, taxpayer, registration, date string, now time.Time) ([]IssueInput, error) {
-	rows, err := tx.Query(ctx, `UPDATE issued_credential c
-        SET status = 'invalid', invalidated_at = $4, updated_at = $4,
-            invalidation_effective_date = $3::date
-        FROM taxpayer t
-        WHERE c.taxpayer = $1 AND t.reference = c.taxpayer
-          AND c.kind IN ('registration', 'tax_type') AND c.status = 'valid' AND c.credential <> ''
-          AND ($2 = '' OR (c.kind = 'tax_type' AND c.registration_reference = $2))
-        RETURNING c.reference,c.kind, c.taxpayer, t.tin, c.tax_type, c.registration_reference,
-                  to_char(c.effective_date, 'YYYY-MM-DD'), c.valid_until`, taxpayer, registration, date, now.UTC())
+	items, err := lockCredentials(ctx, tx, `taxpayer=$1 AND kind IN ('registration','tax_type') AND credential<>''
+ AND ($2='' OR (kind='tax_type' AND registration_reference=$2))`, taxpayer, registration)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := revoke(ctx, tx, items, date, now); err != nil {
+		return nil, err
+	}
+	refs := make([]string, len(items))
+	for i, c := range items {
+		refs[i] = c.Reference
+	}
+	rows, err := tx.Query(ctx, `SELECT c.kind,c.taxpayer,t.tin,c.tax_type,c.registration_reference,
+ to_char(c.effective_date,'YYYY-MM-DD'),c.valid_until FROM issued_credential c
+ JOIN taxpayer t ON t.reference=c.taxpayer WHERE c.reference=ANY($1) ORDER BY c.reference`, refs)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var refs []string
 	var inputs []IssueInput
 	for rows.Next() {
 		in := IssueInput{Replacement: true}
-		var ref string
-		if err := rows.Scan(&ref, &in.Kind, &in.Taxpayer, &in.TIN, &in.TaxType, &in.RegistrationReference, &in.EffectiveDate, &in.ValidUntil); err != nil {
+		if err := rows.Scan(&in.Kind, &in.Taxpayer, &in.TIN, &in.TaxType, &in.RegistrationReference, &in.EffectiveDate, &in.ValidUntil); err != nil {
 			return nil, err
 		}
-		refs = append(refs, ref)
 		inputs = append(inputs, in)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	for _, ref := range refs {
-		if err := recordInvalidation(ctx, tx, ref, "certificate_replacement", now); err != nil {
-			return nil, err
-		}
-	}
-	return inputs, nil
+	return inputs, rows.Err()
 }

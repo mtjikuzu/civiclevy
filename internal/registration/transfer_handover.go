@@ -254,9 +254,8 @@ func (s *Service) loadApprovableTransferTx(ctx context.Context, tx pgx.Tx, actor
 	if err := s.authorizeTransferApprover(actor, c); err != nil {
 		return TransferCase{}, refuse(transferTarget, c.FromOffice, err)
 	}
-	if c.State != TransferStatePending {
-		return TransferCase{}, refuse(transferTarget, c.FromOffice,
-			&TransferStateError{Reference: c.Reference, State: c.State})
+	if _, err := c.transition(ActionTransferHandedOver); err != nil {
+		return TransferCase{}, refuse(transferTarget, c.FromOffice, err)
 	}
 	return c, nil
 }

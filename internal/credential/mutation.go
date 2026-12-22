@@ -3,11 +3,9 @@ package credential
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
@@ -38,12 +36,4 @@ func issueAtomic[T any](ctx context.Context, db store.DBTX, issue func(pgx.Tx) (
 		return zero, err
 	}
 	return result, nil
-}
-
-func recordIssue(ctx context.Context, tx pgx.Tx, ref string, now time.Time) error {
-	return audit.WriteState(ctx, tx, audit.StateChange{Target: ref, Kind: "issued_credential", Action: "credential_issued", After: StatusValid, At: now})
-}
-
-func recordInvalidation(ctx context.Context, tx pgx.Tx, ref, reason string, now time.Time) error {
-	return audit.WriteState(ctx, tx, audit.StateChange{Target: ref, Kind: "issued_credential", Action: "credential_invalidated", Before: StatusValid, After: StatusInvalid, Reason: reason, At: now})
 }

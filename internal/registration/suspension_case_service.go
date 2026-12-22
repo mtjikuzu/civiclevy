@@ -126,6 +126,9 @@ func (s *Service) insertSuspensionCaseWithHistoryTx(ctx context.Context, tx pgx.
 		}
 		return err
 	}
+	if err := s.recordOpenedCase(ctx, tx, actor, requestID, c); err != nil {
+		return err
+	}
 	return s.writeHistory(ctx, tx, historyInput{target: data.reg.Reference, revision: data.reg.Revision, action: ActionSuspensionCaseOpened, actor: actor.ID, office: data.partyInfo.Office, previous: data.reg.State, next: data.reg.State, changed: []string{fieldSuspensionCase}, reason: parsed.Reason, purpose: taxTypeRegistrationPurpose, channel: channelStaff, requestID: requestID})
 }
 
@@ -177,23 +180,10 @@ func (s *Service) applySuspensionCaseEvaluationTx(ctx context.Context, tx pgx.Tx
 	if err != nil {
 		return SuspensionCase{}, err
 	}
-	nextState := SuspensionCaseStateCleared
-	if len(blockingCheckNames(checks)) > 0 {
-		nextState = SuspensionCaseStateBlocked
-	}
-	if nextState != c.State {
-		updated, err := transitionSuspensionCaseState(ctx, tx, c.Reference, c.Revision, c.State, nextState, now)
-		if err != nil {
-			return SuspensionCase{}, err
-		}
-		if !updated {
-			return SuspensionCase{}, &SuspensionCaseClosedError{Reference: c.Reference, State: c.State}
-		}
-		c.State = nextState
-		c.Revision++
-		c.UpdatedAt = now
-	}
 	c.Checks = checks
+	if err := s.advanceChecks(ctx, tx, actor, requestID, &c, now); err != nil {
+		return SuspensionCase{}, err
+	}
 	return c, nil
 }
 
@@ -650,12 +640,9 @@ func (s *Service) executeSuspensionTx(ctx context.Context, tx pgx.Tx, in suspens
 	} else {
 		channel = channelService
 	}
-	executed, err := markSuspensionCaseExecuted(ctx, tx, c.Reference, c.Revision, c.FinalChecker, reason, now)
-	if err != nil {
+	c.Checks = checks
+	if err := s.commitSuspensionClearance(ctx, tx, c, in); err != nil {
 		return SuspensionCase{}, err
-	}
-	if !executed {
-		return SuspensionCase{}, &SuspensionCaseClosedError{Reference: c.Reference, State: c.State}
 	}
 	moved, err := transitionTypeRegistrationToSuspended(ctx, tx, data.reg.Reference, data.reg.Revision,
 		data.reg.State, now)
@@ -803,6 +790,10 @@ type suspensionCaseClosureInput struct {
 func (s *Service) applySuspensionCaseClosureTx(ctx context.Context, tx pgx.Tx, in suspensionCaseClosureInput) (SuspensionCase, error) {
 	actor, requestID, data := in.actor, in.requestID, in.data
 	c, toState, historyAction, reason, now := in.c, in.toState, in.historyAction, in.reason, in.now
+	clearance, err := c.transition(toState)
+	if err != nil {
+		return SuspensionCase{}, err
+	}
 	fromState := c.State
 	updated, err := closeSuspensionCase(ctx, tx, suspensionCaseCloseInput{
 		reference: c.Reference, revision: c.Revision, fromState: fromState, toState: toState,
@@ -813,6 +804,9 @@ func (s *Service) applySuspensionCaseClosureTx(ctx context.Context, tx pgx.Tx, i
 	}
 	if !updated {
 		return SuspensionCase{}, &SuspensionCaseClosedError{Reference: c.Reference, State: fromState}
+	}
+	if err := s.writeClearance(ctx, tx, actor, requestID, clearance); err != nil {
+		return SuspensionCase{}, err
 	}
 	if err := s.writeHistory(ctx, tx, historyInput{target: data.reg.Reference, revision: data.reg.Revision, action: historyAction, actor: actor.ID, office: data.partyInfo.Office, previous: data.reg.State, next: data.reg.State, changed: []string{fieldSuspensionCase}, reason: reason, purpose: taxTypeRegistrationPurpose, channel: channelStaff, requestID: requestID}); err != nil {
 		return SuspensionCase{}, err
@@ -1020,4 +1014,19 @@ func unwrapRefusal(err error) error {
 		return ref.cause
 	}
 	return err
+}
+
+func (s *Service) commitSuspensionClearance(ctx context.Context, tx pgx.Tx, c SuspensionCase, in suspensionExecuteInput) error {
+	event, err := c.transition(SuspensionCaseStateExecuted)
+	if err != nil {
+		return err
+	}
+	executed, err := markSuspensionCaseExecuted(ctx, tx, c.Reference, c.Revision, c.FinalChecker, in.reason, in.now)
+	if err != nil {
+		return err
+	}
+	if !executed {
+		return &SuspensionCaseClosedError{Reference: c.Reference, State: c.State}
+	}
+	return s.writeClearance(ctx, tx, in.actor, in.requestID, event)
 }

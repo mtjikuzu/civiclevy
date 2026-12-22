@@ -61,9 +61,8 @@ func (s *Service) loadAcceptableTransferTx(ctx context.Context, tx pgx.Tx, actor
 	if err := s.authorizeTransferAcceptor(actor, c); err != nil {
 		return TransferCase{}, refuse(transferTarget, c.FromOffice, err)
 	}
-	if c.State != TransferStateTransferred {
-		return TransferCase{}, refuse(transferTarget, c.FromOffice,
-			&TransferStateError{Reference: c.Reference, State: c.State})
+	if _, err := c.transition(ActionTransferAccepted); err != nil {
+		return TransferCase{}, refuse(transferTarget, c.FromOffice, err)
 	}
 	if c.TriggerSource == TransferTriggerRelocation && c.destinationAddress == nil {
 		return TransferCase{}, refuse(transferTarget, c.FromOffice, domain.NewError(domain.CodeConflict, "verified relocation address is missing"))
