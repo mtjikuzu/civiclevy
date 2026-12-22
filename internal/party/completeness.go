@@ -111,16 +111,20 @@ func requirements(kind, purpose string, p Profile, pack *countrypack.Pack) (Open
 		r.require(field, item.detail, missingText(item.value))
 	}
 	if kind == kindIndividual {
-		r.identity(p.Identity, pack)
-		if status, _ := pack.FindMaritalStatus(p.MaritalStatus); status.RequiresSpouse {
-			r.require(pointerSpouseName, "spouse name is required", missingText(p.SpouseName))
-		}
-		if r.RequireArrival && !missingText(p.Nationality) && *p.Nationality != countryHome {
-			r.require(pointerArrivalDate, "arrival date is required for non-nationals", missingText(p.ArrivalDate))
-		}
+		r.individual(p, pack)
 	}
 	r.shared(&p, ValidationPurpose(purpose), pack)
 	return r.OpeningSchema, r.missing
+}
+
+func (r *fieldRequirements) individual(p Profile, pack *countrypack.Pack) {
+	r.identity(p.Identity, pack)
+	if status, _ := pack.FindMaritalStatus(p.MaritalStatus); status.RequiresSpouse {
+		r.require(pointerSpouseName, "spouse name is required", missingText(p.SpouseName))
+	}
+	if r.RequireArrival && !missingText(p.Nationality) && *p.Nationality != countryHome {
+		r.require(pointerArrivalDate, "arrival date is required for non-nationals", missingText(p.ArrivalDate))
+	}
 }
 
 func defaultFields(kind string) []string {
