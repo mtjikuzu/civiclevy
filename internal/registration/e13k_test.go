@@ -136,3 +136,28 @@ func TestE13kPackDeadlineWarnsBeforeBreachWithoutBypassingReview(t *testing.T) {
 		t.Fatal("expected outstanding review")
 	}
 }
+
+func TestE13kOverlappingHoldsResumeOnlyAfterLastResponse(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	mc := useMutableClock(t, s)
+	ref := submitDigital(t, s, "supplier")
+	mc.Set(fixedInstant.Add(46 * time.Hour))
+	referral := openReferralFor(t, s, ref, "Which jurisdiction?")
+	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, returnPath(ref), actionBody(t, 1, "confirm settlement"), ""), http.StatusOK)
+	mc.Set(fixedInstant.Add(49 * time.Hour))
+	e12dRecordLegalOpinion(t, s, referral.Reference)
+	runDeadlineJob(t, s, mc, fixedInstant.Add(50*time.Hour))
+	if c := digitalClock(t, s, ref); c.State != ProcessingStatePaused || c.OnHoldHours != 4 || c.ActiveHours != 46 {
+		t.Fatal(c)
+	}
+	checkEscalations(t, s, ref, "digital_vat_review", 0)
+	body := mustJSON(t, map[string]any{"revision": 1, "profile": digitalProfile("supplier")})
+	assertStatus(t, s.request(t, tokenOwner, http.MethodPost, revisePath(ref), body, ""), http.StatusOK)
+	assertStatus(t, submitDraft(t, s, tokenOwner, ref, 2, ""), http.StatusOK)
+	mc.Set(fixedInstant.Add(51 * time.Hour))
+	if c := digitalClock(t, s, ref); c.State != ProcessingStateActive || c.ActiveHours != 47 || c.OnHoldHours != 4 {
+		t.Fatal(c)
+	}
+	checkEscalations(t, s, ref, "digital_vat_review", 1)
+}

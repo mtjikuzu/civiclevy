@@ -226,3 +226,23 @@ func TestTaxChoiceStartWindowAndPackValidity(t *testing.T) {
 		t.Fatalf("batch decisions = %+v", all)
 	}
 }
+
+func TestE13kSimplifiedScopeOverridesOrdinaryEligibility(t *testing.T) {
+	t.Parallel()
+	pack, err := Default(testClock())
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts := TaxChoiceFacts{SimplifiedVATOnly: true, Resident: true, EmployeeCount: 10, EconomicActivity: true, ImportIntent: true, SkipStart: true}
+	for code, want := range map[string]string{
+		TaxTypeVAT:           TaxOutcomeDirectlyEligible,
+		TaxTypeIncome:        TaxOutcomeRefused,
+		TaxTypePAYE:          TaxOutcomeRefused,
+		TaxTypeCustomsExcise: TaxOutcomeRefused,
+	} {
+		decision := pack.EvaluateTaxChoice(TaxChoice{Type: code}, facts)
+		if decision.Outcome != want || decision.RuleID != "tax.digital_vat" || decision.PackVersion != pack.Edition || !containsReason(decision.Reasons, "simplified_vat_only") {
+			t.Errorf("%s: %+v", code, decision)
+		}
+	}
+}
