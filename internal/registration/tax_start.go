@@ -53,8 +53,9 @@ func (s *Service) verifyBackdate(ctx context.Context, tx pgx.Tx, in taxTypesRequ
 
 func recordBackdate(ctx context.Context, tx pgx.Tx, reg TypeRegistration, application string, revision int, evidence string) error {
 	_, err := tx.Exec(ctx, `INSERT INTO type_backdate_authority
- (registration,approver,approved_at,application,revision,evidence)
- VALUES ($1,$2,$3,$4,$5,$6)`, reg.Reference, reg.Requester, reg.RequestedAt, application, revision, evidence)
+ (registration,approver,approved_at,application,revision,evidence,evidence_version)
+ VALUES ($1,$2,$3,$4,$5,$6,(SELECT version FROM application_evidence
+ WHERE application=$4 AND revision=$5 AND reference=$6 AND review_state<>'superseded'))`, reg.Reference, reg.Requester, reg.RequestedAt, application, revision, evidence)
 	return err
 }
 

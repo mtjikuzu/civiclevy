@@ -373,6 +373,9 @@ func (s *Service) enforceTerminalGroundVerification(ctx context.Context, tx pgx.
 		return err
 	}
 	if decision.Outcome == VerificationOutcomeConfirmed {
+		if err := checkClosureEvidence(ctx, tx, dec.statusReq, decision.Ground, evidence); err != nil {
+			return refuse(d.partyInfo.Reference, d.partyInfo.Office, err)
+		}
 		return s.applyApprovalGroundDecision(ctx, tx, dec, decision, existingPtr, now)
 	}
 	if decision.Rejected {

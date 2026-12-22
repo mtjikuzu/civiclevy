@@ -14,9 +14,11 @@ import (
 
 // EvidenceChecklist reports all applicable slots and only blocking omissions.
 type EvidenceChecklist struct {
-	Version string         `json:"version"`
-	Items   []EvidenceItem `json:"items"`
-	Missing issueList      `json:"missing"`
+	Completeness string             `json:"completeness"`
+	Attachments  []party.Attachment `json:"attachments,omitempty"`
+	Version      string             `json:"version"`
+	Items        []EvidenceItem     `json:"items"`
+	Missing      issueList          `json:"missing"`
 }
 
 // EvidenceItem keeps alternatives together as one requirement.
@@ -90,7 +92,7 @@ func (c evidenceContext) matchesAction(r countrypack.EvidenceRule) bool {
 func (s *Service) evidenceRequirements(c evidenceContext) (countrypack.EvidenceCatalogue, error) {
 	cat, err := s.pack.CurrentEvidenceCatalogue()
 	if err != nil {
-		return cat, validationError(issueList{{Pointer: "/evidence", Reason: "catalogue_unavailable", Detail: "Evidence requirements are unavailable."}})
+		return cat, validationError(issueList{{Pointer: evidencePointer, Reason: "catalogue_unavailable", Detail: "Evidence requirements are unavailable."}})
 	}
 	rules := []countrypack.EvidenceRule{}
 	for _, r := range cat.Entries {
@@ -108,7 +110,7 @@ func checklist(cat countrypack.EvidenceCatalogue, present func(string) bool) *Ev
 		ok := slices.ContainsFunc(r.Kinds, present)
 		result.Items = append(result.Items, EvidenceItem{EvidenceRule: r, Satisfied: ok})
 		if !ok && *r.Mandatory {
-			result.Missing.add("/evidence", "missing_evidence", "Provide "+strings.Join(r.Kinds, " or ")+".")
+			result.Missing.add(evidencePointer, "missing_evidence", "Provide "+strings.Join(r.Kinds, " or ")+".")
 		}
 	}
 	return result
@@ -170,6 +172,8 @@ func (s *Service) attachmentChecklist(ctx context.Context, tx pgx.Tx, app Applic
 	if len(verified) != len(items) {
 		list.Missing = append(list.Missing, unverifiedIssue())
 	}
+	list.Attachments = items
+	list.Completeness = reviewCompleteness(items, len(list.Missing) > 0)
 	return list, verified, nil
 }
 
@@ -225,4 +229,76 @@ func (s *Service) closureRequirements(ctx context.Context, tx pgx.Tx, info party
 	}
 	kinds := verifiedEvidenceKinds(c.ground, nil, plan.EvidenceInputs, in.today)
 	return cat, checklist(cat, func(kind string) bool { return kinds[kind] }).check()
+}
+
+func reviewCompleteness(items []party.Attachment, missing bool) string {
+	pending := false
+	for _, item := range items {
+		switch item.ReviewState {
+		case party.ReviewRejected:
+			return "rejected"
+		case party.ReviewAttached:
+			pending = true
+		}
+	}
+	if missing {
+		return "missing_mandatory"
+	}
+	if pending {
+		return "pending_review"
+	}
+	return "complete"
+}
+
+// A catalogue row is one requirement even when it accepts several alternatives.
+func (s *Service) requireReviewedEvidence(ctx context.Context, tx pgx.Tx, target string, revision int, application string) error {
+	cat, err := loadRequirements(ctx, tx, target, revision)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if target != application {
+		if len(cat.Entries) == 0 {
+			return nil
+		}
+		app, found, err := loadApplication(ctx, tx, application, true)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return ErrStateConflict
+		}
+		revision = app.Revision
+	}
+	items, err := party.ReadEvidence(ctx, tx, application, revision, s.protectedKey, s.pack.Evidence, s.clock.Now())
+	if err != nil {
+		return err
+	}
+	reviewed := map[string]bool{}
+	for _, item := range items {
+		if !item.Verified {
+			return unverifiedAttachment()
+		}
+		reviewed[item.Reference] = item.ReviewState == party.ReviewVerified
+	}
+	return checkReviewedKinds(cat, reviewed)
+}
+
+func checkReviewedKinds(cat countrypack.EvidenceCatalogue, reviewed map[string]bool) error {
+	for _, rule := range cat.Entries {
+		if *rule.Mandatory && !slices.ContainsFunc(rule.Kinds, func(k string) bool { return reviewed[k] }) {
+			return validationError(issueList{{Pointer: evidencePointer, Reason: "review_required", Detail: "Verify " + strings.Join(rule.Kinds, " or ") + " before approval."}})
+		}
+	}
+	return nil
+}
+
+func checkClosureEvidence(ctx context.Context, tx pgx.Tx, request TaxpayerStatusRequest, ground string, evidence []GroundEvidence) error {
+	cat, err := loadRequirements(ctx, tx, request.Reference, request.TargetRevision)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return checkReviewedKinds(cat, verifiedEvidenceKinds(ground, evidence, nil, ""))
 }

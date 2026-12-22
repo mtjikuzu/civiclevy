@@ -2165,7 +2165,7 @@ func (s *Service) prepareApproval(ctx context.Context, tx pgx.Tx, actor auth.Pri
 	if revision != app.Revision {
 		return approvalPreparation{}, refuse(app.Reference, app.Office, ErrStaleRevision)
 	}
-	if err := s.checkAttachments(ctx, tx, app, nil, nil); err != nil {
+	if err := s.requireReviewedEvidence(ctx, tx, app.Reference, app.Revision, app.Reference); err != nil {
 		return approvalPreparation{}, refuse(app.Reference, app.Office, err)
 	}
 	tierTwoReview, reviewEvidence, err := s.authorizeTierTwoApproval(ctx, tx, actor, app, req)

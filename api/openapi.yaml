@@ -774,6 +774,7 @@ paths:
               required: [revision, reference, media_type, content]
               properties:
                 revision: { type: integer, minimum: 1 }
+                replaces: { type: integer, minimum: 1, description: Current attachment version to supersede on successful upload. }
                 reference: { type: string }
                 media_type: { type: string }
                 content: { type: string, description: Base64 encoded file bytes }
@@ -784,7 +785,7 @@ paths:
                 value: { revision: 1, reference: PROOF12345, media_type: application/pdf, content: JVBERi0xLjcKc2NhbgolJUVPRg== }
       responses:
         '201':
-          description: Verified attachment
+          description: Clean attachment pending officer review
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Attachment' }
@@ -795,6 +796,85 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/parties/drafts/{id}/evidence/{reference}:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+      - { name: reference, in: path, required: true, schema: { type: string }, example: BANKLETTER }
+    post:
+      operationId: reviewEvidence
+      tags: [Party drafts]
+      summary: Verify or reject a file, record a paper receipt or issue a download link
+      description: Specify the application revision and file version. Rejection requires a reason. Receipts are optional and do not change the review decision. Links are personal and expire after the configured minutes.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [maker, checker]
+        ownership: none
+        office: draft_serving_office
+        separation_of_duties: true
+        requires_principal: true
+        description: Scoped officers may obtain and use personal download links. Only independent checkers may review evidence or record a paper receipt.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision, version, action]
+              properties:
+                revision: { type: integer, minimum: 1 }
+                version: { type: integer, minimum: 1 }
+                action: { type: string, enum: [verify, reject, receipt, link] }
+                reason: { type: string }
+            example: { revision: 1, version: 1, action: verify }
+      responses:
+        '200':
+          description: Updated attachment or personal download link
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/Attachment'
+                  - type: object
+                    required: [url, expires_at]
+                    properties:
+                      url: { type: string }
+                      expires_at: { type: string, format: date-time }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+    get:
+      operationId: downloadEvidence
+      tags: [Party drafts]
+      summary: Read the exact version named by an unexpired officer link
+      description: The issuing officer must still be in scope. Access attempts are audited. Deletion is never supported.
+      parameters:
+        - { name: link, in: query, required: true, schema: { type: string }, example: synthetic-grant }
+      x-access-policy:
+        roles: [maker, checker]
+        ownership: none
+        office: draft_serving_office
+        separation_of_duties: false
+        requires_principal: true
+        description: Scoped officers may obtain and use personal download links. Only independent checkers may review evidence or record a paper receipt.
+      responses:
+        '200':
+          description: Authenticated attachment bytes
+          content:
+            application/pdf: { schema: { type: string, format: binary } }
+            image/png: { schema: { type: string, format: binary } }
+            image/jpeg: { schema: { type: string, format: binary } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/parties/drafts/{id}/completeness:
@@ -9146,8 +9226,12 @@ components:
     EvidenceChecklist:
       type: object
       description: Drafts use the latest catalogue. Submitted revisions retain the version and requirements selected at submission. Missing lists blocking findings in submission order.
-      required: [version, items, missing]
+      required: [version, items, missing, completeness]
       properties:
+        completeness: { type: string, enum: [rejected, missing_mandatory, pending_review, complete] }
+        attachments:
+          type: array
+          items: { $ref: '#/components/schemas/Attachment' }
         version: { type: string }
         missing:
           type: array
@@ -10639,12 +10723,16 @@ components:
               items: { type: string }
     Attachment:
       type: object
-      required: [revision, reference, media_type, verified]
+      required: [revision, reference, media_type, verified, version, review_state]
       properties:
+        version: { type: integer, minimum: 1 }
+        review_state: { type: string, enum: [attached, verified, rejected, superseded] }
+        rejection_reason: { type: string }
+        paper_received_at: { type: string, format: date-time }
         revision: { type: integer }
         reference: { type: string }
         media_type: { type: string }
-        verified: { type: boolean }
+        verified: { type: boolean, description: Current clean scan with matching digest. Officer decisions use review_state. }
         sha256: { type: string }
         issued_on: { type: string, format: date }
         expires_on: { type: string, format: date }
