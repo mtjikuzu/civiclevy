@@ -2388,7 +2388,7 @@ paths:
       operationId: post_api_v1_taxpayers_tin_customs_codes
       tags: [Taxpayer]
       summary: Link a separate customs trader code to a taxpayer
-      description: Links one separate empty customs trader code to an active taxpayer when the country pack enables separate customs codes. The active link is one-to-one in both directions. Supports Idempotency-Key.
+      description: Links the first separate customs trader code to an active taxpayer when the country pack enables separate customs codes. The active link is one-to-one in both directions. Replacements require a reviewed secondary change. Supports Idempotency-Key.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:

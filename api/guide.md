@@ -553,9 +553,9 @@ Operation families:
   Profile lookup accepts either the canonical TIN or the exact grouping from
   `tin.displayPattern`. Use `display_tin` for screens and `taxpayer.tin` for storage.
 - **Customs trader codes**: `POST /api/v1/taxpayers/{tin}/customs-codes` links
-  one separate customs trader code to an active taxpayer when the pack enables
-  separate customs codes. The active link is one-to-one in both directions;
-  the permanent TIN remains the default Trader ID otherwise.
+  the first separate customs trader code to an active taxpayer when the pack enables
+  separate customs codes. Replacements require independent review. The active link is one-to-one in both directions.
+  The permanent TIN remains the default Trader ID otherwise.
 - **Delivery status**. Auditors and supervisors can use
   `GET /api/v1/deliveries?subject=draft-one` with an application reference
   to see the status across subscribers in their active office. Use

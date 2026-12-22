@@ -19,9 +19,11 @@ func loadActiveCustomsTraderCodeByTaxpayer(ctx context.Context, db store.DBTX, t
 	))
 }
 
-func loadReservedCustomsTraderCodeByCode(ctx context.Context, db store.DBTX, code string) (CustomsCodeLink, bool, error) {
+// The original customs route can only establish the first link. Later
+// replacements require an independently reviewed secondary change.
+func loadCustomsLinkConflict(ctx context.Context, db store.DBTX, taxpayer, code string) (CustomsCodeLink, bool, error) {
 	return scanActiveCustomsTraderCode(db.QueryRow(ctx,
-		customsTraderCodeSelect+` WHERE customs_code = $1`, code,
+		customsTraderCodeSelect+` WHERE customs_code = $1 OR taxpayer = $2 LIMIT 1`, code, taxpayer,
 	))
 }
 

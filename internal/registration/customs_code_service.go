@@ -149,7 +149,7 @@ func ensureCustomsCodeAvailable(ctx context.Context, tx pgx.Tx, partyInfo partyR
 		return refuse(partyInfo.Reference, partyInfo.Office,
 			domain.NewError(domain.CodeConflict, reasonTaxpayerCodeLinked))
 	}
-	if _, found, err := loadReservedCustomsTraderCodeByCode(ctx, tx, code); err != nil {
+	if _, found, err := loadCustomsLinkConflict(ctx, tx, taxpayer.Reference, code); err != nil {
 		return err
 	} else if found {
 		return refuse(partyInfo.Reference, partyInfo.Office,

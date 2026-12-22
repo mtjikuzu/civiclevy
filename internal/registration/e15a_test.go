@@ -179,5 +179,28 @@ func TestE15aCustomsHistorySharesPermanentReservation(t *testing.T) {
 	secondaryChange(t, s, tin, passportLink)
 	secondaryChange(t, s, tin, `{"kind":"customs","value":"AB123456","state":"revoked","reason":"withdrawn"}`)
 	assertStatus(t, s.request(t, tokenMakerA, http.MethodPost, e12eLinkPath(tin), body, ""), http.StatusConflict)
+	assertStatus(t, s.request(t, tokenMakerA, http.MethodPost, e12eLinkPath(tin), `{"customs_code":"CC123456"}`, ""), http.StatusConflict)
+	secondaryChange(t, s, tin, `{"kind":"customs","value":"CC123456","state":"active","reason":"replacement"}`)
 	assertStatus(t, s.request(t, tokenMakerA, http.MethodPost, secondaryLookup, passportSearch, ""), http.StatusOK)
+}
+
+func TestE15aDecisionFailureRollsBackIdentifierAndHistory(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	tin := e12eApprove(t, s, tokenOwner, e12eProfile("000000002", "Ada", "Lovelace")).Taxpayer.TIN
+	path := secondaryPath(tin)
+	failInsert := failRelation(t, s, "fail_secondary_insert", "secondary_change", "INSERT")
+	assertStatus(t, s.request(t, tokenMakerA, http.MethodPost, path, passportLink, ""), http.StatusInternalServerError)
+	failInsert()
+	proposal := proposeIdentifier(t, s, tin, tokenMakerA)
+	failDecision := failRelation(t, s, "fail_secondary_decision", "secondary_change", "UPDATE")
+	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, proposal+"/approve", secondaryRevision, ""), http.StatusInternalServerError)
+	failDecision()
+	if scalarInt(t, s.store, `SELECT count(*) FROM secondary_identifier`) != 0 || scalarInt(t, s.store, `SELECT count(*) FROM history_record WHERE action='identifier_active'`) != 0 {
+		t.Fatal("identifier or history survived a failed decision")
+	}
+	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, proposal+"/approve", secondaryRevision, ""), http.StatusOK)
+	failAudit := failRelation(t, s, "fail_secondary_read", "audit_record", "INSERT")
+	defer failAudit()
+	assertStatus(t, s.request(t, tokenCheckerA, http.MethodGet, path, "", ""), http.StatusInternalServerError)
 }
