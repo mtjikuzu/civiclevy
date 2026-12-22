@@ -69,6 +69,7 @@ var ErrMalformedBatch = domain.NewError(domain.CodeBadRequest, "invalid batch")
 
 // RowInput is one migration row supplied in a JSON batch.
 type RowInput struct {
+	Phone          *string `json:"phone,omitempty"`
 	RowKey         string  `json:"row_key,omitempty"`
 	BirthDate      *string `json:"birth_date,omitempty"`
 	CompanyNumber  *string `json:"company_number,omitempty"`
@@ -257,7 +258,7 @@ func csvHeaderIndex(header []string) (map[string]int, error) {
 			return nil, ErrMalformedBatch
 		}
 		switch clean {
-		case "row_key", "birth_date", "company_number", "address":
+		case "phone", "row_key", "birth_date", "company_number", "address":
 		default:
 			if !slices.Contains(csvColumns, clean) {
 				return nil, ErrMalformedBatch
@@ -295,7 +296,7 @@ func csvRecord(record []string, index map[string]int, position int) (batchRow, e
 	return batchRow{
 		Row: rowNumber,
 		RowInput: RowInput{
-			RowKey: derefTrim(value("row_key")), BirthDate: value("birth_date"), CompanyNumber: value("company_number"), Address: value("address"),
+			Phone: value("phone"), RowKey: derefTrim(value("row_key")), BirthDate: value("birth_date"), CompanyNumber: value("company_number"), Address: value("address"),
 			TIN:            value("tin"),
 			Kind:           value("kind"),
 			Issuer:         value("issuer"),
