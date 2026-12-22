@@ -34,7 +34,7 @@ func (c SuspensionCase) transition(next string) (historyInput, error) {
 }
 
 func clearanceEvent(target string, revision int, from, next string) historyInput {
-	return historyInput{target: target, revision: revision, action: "clearance_" + next, previous: from, next: next, changed: []string{fieldState}, purpose: "clearance"}
+	return historyInput{target: target, previousRevision: revision - 1, revision: revision, action: "clearance_" + next, previous: from, next: next, changed: []string{fieldState}, purpose: "clearance"}
 }
 
 func (s *Service) writeClearance(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, event historyInput) error {

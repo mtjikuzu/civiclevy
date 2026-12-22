@@ -3,9 +3,11 @@ package registration
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/party"
@@ -47,17 +49,23 @@ func loadNoticeOwner(ctx context.Context, db store.DBTX, d outbox.TransitionData
 	return o, err
 }
 
-func saveOwnerNotice(ctx context.Context, db store.DBTX, event outbox.Event, pack *countrypack.Pack, language, office string, n renderedNotice) error {
+func saveOwnerNotice(ctx context.Context, db store.DBTX, event outbox.Event, pack *countrypack.Pack, batch noticeBatch, n renderedNotice) error {
+	language, office := batch.language, batch.office
+	var state string
 	var id int64
 	err := db.QueryRow(ctx, `INSERT INTO owner_notice
         (event_id,family,pack_version,language,channel,recipient,template_version,body,state,reason,office)
         VALUES ($1,$2,$3,$4,NULLIF($5,''),NULLIF($6,''),NULLIF($7,0),NULLIF($8,''),
             CASE WHEN $5='portal' THEN 'delivered' WHEN $9::text='' THEN 'pending' ELSE 'unsendable' END,NULLIF($9,''),$10)
-        ON CONFLICT (event_id,family,channel) DO NOTHING RETURNING id`,
-		event.ID, event.Data.Action, pack.Edition, language, n.channel, n.recipient, n.version, n.body, n.reason, office).Scan(&id)
+        ON CONFLICT (event_id,family,channel) DO NOTHING RETURNING id,state`,
+		event.ID, event.Data.Action, pack.Edition, language, n.channel, n.recipient, n.version, n.body, n.reason, office).Scan(&id, &state)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
+	if err != nil {
+		return err
+	}
+	err = audit.WriteState(ctx, db, audit.StateChange{Target: fmt.Sprint(id), Kind: noticeTarget, Action: "notice_created", After: state, Correlation: event.ID, At: batch.recordedAt})
 	if err != nil || n.channel != letterChannel {
 		return err
 	}

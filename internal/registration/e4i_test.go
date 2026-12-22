@@ -413,6 +413,10 @@ func TestE4iScopedRefundAcknowledgementCannotConfirmAnotherSubject(t *testing.T)
 		again.ConfirmedAt == nil || !again.ConfirmedAt.Equal(*explicit.ConfirmedAt) {
 		t.Fatalf("idempotent scoped acknowledgement = %+v/%v", again, err)
 	}
+	if count := scalarInt(t, fx.s.store, `SELECT count(*) FROM mutation_audit WHERE target=$1 AND action='refund_confirmed'
+ AND previous_state='requested' AND next_state='confirmed' AND correlation_reference='req-e4i-3-ack'`, explicit.Reference); count != 1 {
+		t.Fatalf("refund confirmation evidence count = %d", count)
+	}
 	e4cRunDaily(t, fx, "req-e4i-3-daily")
 	clearance := e4cClearance(t, fx, statusReq.Reference)
 	if clearance.ClosureBlocked || clearance.State != DeregistrationClearanceStateCleared {

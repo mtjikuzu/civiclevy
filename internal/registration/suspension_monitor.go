@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
@@ -243,7 +244,10 @@ func (s *Service) monitorSuspensionRequestTx(ctx context.Context, tx pgx.Tx, in 
 	captured := trimOutstandingReturns(append([]OutstandingReturn(nil), statusReq.OutstandingReturns...))
 	remaining := unfiledPrerequisites(captured, current)
 	if len(remaining) == 0 {
-		return closeStatusRequestMonitorSatisfied(ctx, tx, statusReq.Reference, now)
+		if err := closeStatusRequestMonitorSatisfied(ctx, tx, statusReq.Reference, now); err != nil {
+			return err
+		}
+		return audit.WriteState(ctx, tx, audit.StateChange{Target: statusReq.Reference, Kind: "suspension_monitor", Action: "returns_satisfied", Before: statusReq.MonitorState, After: MonitorStateSatisfied, Correlation: requestID, At: now})
 	}
 	reminderDue := statusReq.ReminderDueDate != "" && statusReq.ReminderDueDate <= day && statusReq.ReminderSentAt == nil
 	cancelDue := statusReq.CancelDueDate != "" && statusReq.CancelDueDate <= day && statusReq.CancellationSentAt == nil
@@ -340,6 +344,9 @@ func (s *Service) remindSuspensionRequestTx(ctx context.Context, tx pgx.Tx, in s
 		return err
 	}
 	statusReq.ReminderSentAt = &now
+	if err := audit.WriteState(ctx, tx, audit.StateChange{Target: statusReq.Reference, Kind: "suspension_monitor", Action: ActionTypeStatusReminderSent, Before: statusReq.MonitorState, After: MonitorStateReminded, Reason: suspensionReminderReason, Correlation: requestID, At: now}); err != nil {
+		return err
+	}
 	result.SuspensionRemindersSent++
 	return nil
 }
@@ -368,6 +375,9 @@ func (s *Service) cancelSuspensionRequestTx(ctx context.Context, tx pgx.Tx, in s
 		return err
 	}
 	if err := s.recordTypeDecision(ctx, tx, typeDecisionInput{reg: reg, office: partyInfo.Office, action: DecisionStatusCancelled, actor: actor.ID, reason: suspensionCancellationReason, now: now}); err != nil {
+		return err
+	}
+	if err := audit.WriteState(ctx, tx, audit.StateChange{Target: statusReq.Reference, Kind: "type_registration_status_request", Action: ActionTypeStatusCancelled, Before: TypeStatusRequestPending, After: TypeStatusRequestCancelled, Reason: suspensionCancellationReason, Correlation: requestID, At: now}); err != nil {
 		return err
 	}
 	statusReq.CancellationSentAt = &now

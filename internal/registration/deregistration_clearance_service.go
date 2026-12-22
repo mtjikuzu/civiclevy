@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
@@ -155,6 +156,7 @@ func (s *Service) evaluateProposedDeregistrationClearanceTx(ctx context.Context,
 // any gate still blocks closure.
 func (s *Service) evaluateDeregistrationClearanceTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
 	requestID string, statusReq TaxpayerStatusRequest, now time.Time) (DeregistrationClearance, error) {
+	ctx = api.WithRequestID(auth.WithPrincipal(ctx, actor), requestID)
 	cctx, err := s.loadDeregistrationClearanceContext(ctx, tx, statusReq)
 	if err != nil {
 		return DeregistrationClearance{}, err
@@ -1019,7 +1021,7 @@ func authorizeDeregistrationRefundConfirmer(actor auth.Principal) error {
 // ConfirmDeregistrationRefund records Accounting confirmation that the
 // requested refund for a credit balance was completed. Confirmation is
 // idempotent and later daily rechecks pass the balance gate.
-func (s *Service) ConfirmDeregistrationRefund(ctx context.Context, actor auth.Principal, _, reference string) (DeregistrationRefundRequest, error) {
+func (s *Service) ConfirmDeregistrationRefund(ctx context.Context, actor auth.Principal, requestID, reference string) (DeregistrationRefundRequest, error) {
 	if s.store == nil {
 		return DeregistrationRefundRequest{}, fmt.Errorf("confirm deregistration refund: store unavailable")
 	}
@@ -1031,6 +1033,7 @@ func (s *Service) ConfirmDeregistrationRefund(ctx context.Context, actor auth.Pr
 		return DeregistrationRefundRequest{}, ErrDeregistrationRefundNotFound
 	}
 	now := s.clock.Now().UTC()
+	ctx = api.WithRequestID(auth.WithPrincipal(ctx, actor), requestID)
 	var out DeregistrationRefundRequest
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		confirmed, err := confirmDeregistrationRefund(ctx, tx, reference, now)
@@ -1050,7 +1053,7 @@ func (s *Service) ConfirmDeregistrationRefund(ctx context.Context, actor auth.Pr
 // exactly one refund/clearance subject addressed by its case reference and tax
 // type. An acknowledgement for another case or tax type cannot confirm this
 // subject. Repeating the acknowledgement is idempotent.
-func (s *Service) AcknowledgeRefundClearance(ctx context.Context, actor auth.Principal, _, caseReference, taxType string) (DeregistrationRefundRequest, error) {
+func (s *Service) AcknowledgeRefundClearance(ctx context.Context, actor auth.Principal, requestID, caseReference, taxType string) (DeregistrationRefundRequest, error) {
 	if s.store == nil {
 		return DeregistrationRefundRequest{}, fmt.Errorf("acknowledge refund clearance: store unavailable")
 	}
@@ -1063,6 +1066,7 @@ func (s *Service) AcknowledgeRefundClearance(ctx context.Context, actor auth.Pri
 		return DeregistrationRefundRequest{}, ErrDeregistrationRefundNotFound
 	}
 	now := s.clock.Now().UTC()
+	ctx = api.WithRequestID(auth.WithPrincipal(ctx, actor), requestID)
 	var out DeregistrationRefundRequest
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		existing, found, err := loadDeregistrationRefundByType(ctx, tx, caseReference, taxType)
@@ -1091,7 +1095,7 @@ func (s *Service) AcknowledgeRefundClearance(ctx context.Context, actor auth.Pri
 // Accounting. The event payload scopes the acknowledgement to its exact case,
 // tax type and refund reference, so an event for another subject cannot
 // confirm this one.
-func (s *Service) AcknowledgeRefundClearanceEvent(ctx context.Context, actor auth.Principal, _ string,
+func (s *Service) AcknowledgeRefundClearanceEvent(ctx context.Context, actor auth.Principal, requestID string,
 	event outbox.Event) (DeregistrationRefundRequest, error) {
 	if s.store == nil {
 		return DeregistrationRefundRequest{}, fmt.Errorf("acknowledge refund clearance event: store unavailable")
@@ -1118,6 +1122,7 @@ func (s *Service) AcknowledgeRefundClearanceEvent(ctx context.Context, actor aut
 		return DeregistrationRefundRequest{}, ErrDeregistrationRefundNotFound
 	}
 	now := s.clock.Now().UTC()
+	ctx = api.WithRequestID(auth.WithPrincipal(ctx, actor), requestID)
 	var out DeregistrationRefundRequest
 	err = s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		confirmed, confirmErr := confirmRefundClearanceEventTx(ctx, tx, caseReference,

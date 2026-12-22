@@ -108,8 +108,9 @@ func Issue(ctx context.Context, db store.DBTX, req IssueRequest, now time.Time) 
 	if err != nil {
 		return Credential{}, err
 	}
-	credential, err := scanCredential(db.QueryRow(ctx,
-		`INSERT INTO issued_credential
+	return issueAtomic(ctx, db, func(tx pgx.Tx) (Credential, error) {
+		credential, err := scanCredential(tx.QueryRow(ctx,
+			`INSERT INTO issued_credential
 		 (reference, taxpayer, tax_type, kind, serial, status, issued_at,
 		  created_at, updated_at)
 		 VALUES ($1, $2, $3, $4, $5, 'valid', $6, $7, $7)
@@ -117,16 +118,22 @@ func Issue(ctx context.Context, db store.DBTX, req IssueRequest, now time.Time) 
 		     issued_at, invalidated_at,
 		     COALESCE(to_char(invalidation_effective_date, 'YYYY-MM-DD'), ''),
 		     created_at, updated_at`,
-		normalized.Reference, normalized.Taxpayer, normalized.TaxType,
-		normalized.Kind, normalized.Serial, normalized.IssuedAt.UTC(), now.UTC(),
-	))
-	if err != nil {
-		if isDuplicate(err) {
-			return Credential{}, ErrDuplicateCredential
+			normalized.Reference, normalized.Taxpayer, normalized.TaxType,
+			normalized.Kind, normalized.Serial, normalized.IssuedAt.UTC(), now.UTC(),
+		))
+		if err != nil {
+			if isDuplicate(err) {
+				return Credential{}, ErrDuplicateCredential
+			}
+			return Credential{}, fmt.Errorf("insert issued credential: %w", err)
 		}
-		return Credential{}, fmt.Errorf("insert issued credential: %w", err)
-	}
-	return credential, nil
+		pending := Credential{Reference: credential.Reference, Taxpayer: credential.Taxpayer, Status: statusPending}
+		action, err := pending.transition(StatusValid)
+		if err != nil {
+			return Credential{}, err
+		}
+		return credential, pending.record(ctx, tx, action, StatusValid, now)
+	})
 }
 
 // ListByTaxpayer returns every credential for a taxpayer in reference order.

@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 )
 
@@ -109,7 +110,7 @@ func (s *Service) escalateNotice(ctx context.Context, noticeID int64, now time.T
 			return err
 		}
 		escalated = true
-		return nil
+		return audit.WriteState(audit.WithOrigin(ctx, "clearance_scheduler"), tx, audit.StateChange{Target: fmt.Sprint(noticeID), Kind: "task_notice", Action: "task_escalated", Before: notice.EscalationState, After: "escalated", Reason: "acknowledgement_overdue", Correlation: requestID, At: now})
 	})
 	if err != nil {
 		return false, fmt.Errorf("escalate task notice %d: %w", noticeID, err)

@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/credential"
@@ -68,6 +69,7 @@ func (s *Service) applyDeregistrationTerminalEffects(ctx context.Context, tx pgx
 	actor, requestID, dec := in.actor, in.requestID, in.dec
 	reason, now, effectiveDate := in.reason, in.now, in.effectiveDate
 	d := dec.data
+	ctx = api.WithRequestID(auth.WithPrincipal(ctx, actor), requestID)
 	if _, err := credential.InvalidateForTaxpayerTx(ctx, tx, d.taxpayer.Reference,
 		effectiveDate, now); err != nil {
 		return err

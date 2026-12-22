@@ -563,7 +563,7 @@ func (s *Service) ProposeTaxpayerStatus(ctx context.Context, actor auth.Principa
 	today := now.Format(isoDateLayout)
 	var out TaxpayerStatusRequest
 	var outcomeErr error
-	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+	err := s.store.WithTx(auth.WithPrincipal(ctx, actor), func(ctx context.Context, tx pgx.Tx) error {
 		statusReq, err := s.proposeTaxpayerStatusCore(ctx, tx, taxpayerStatusProposalInput{
 			actor: actor, requestID: requestID, tin: tin, req: req, now: now, today: today,
 		})
@@ -1056,7 +1056,7 @@ func (s *Service) executeTaxpayerStatusDecision(ctx context.Context, actor auth.
 	fn func(context.Context, pgx.Tx) (TaxpayerStatusView, error)) (TaxpayerStatusView, error) {
 	var out TaxpayerStatusView
 	var outcomeErr error
-	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+	err := s.store.WithTx(auth.WithPrincipal(ctx, actor), func(ctx context.Context, tx pgx.Tx) error {
 		view, err := fn(ctx, tx)
 		if err == nil {
 			out = view

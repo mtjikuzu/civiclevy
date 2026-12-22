@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
@@ -103,18 +104,20 @@ func upsertDeregistrationGate(ctx context.Context, db store.DBTX, caseReference 
 	if err != nil {
 		return fmt.Errorf("encode deregistration gate detail: %w", err)
 	}
-	if _, err := db.Exec(ctx,
+	var before string
+	if err := db.QueryRow(ctx,
 		`INSERT INTO deregistration_clearance_gate
 		 (case_ref, gate_kind, outcome, reason, detail, evaluated_at)
 		 VALUES ($1, $2, $3, $4, $5, $6)
 		 ON CONFLICT (case_ref, gate_kind) DO UPDATE
 		 SET outcome = EXCLUDED.outcome, reason = EXCLUDED.reason,
-		     detail = EXCLUDED.detail, evaluated_at = EXCLUDED.evaluated_at`,
+		     detail = EXCLUDED.detail, evaluated_at = EXCLUDED.evaluated_at
+		 RETURNING COALESCE(old.outcome, '')`,
 		caseReference, gate.Kind, gate.Outcome, gate.Reason, encoded, evaluatedAt.UTC(),
-	); err != nil {
+	).Scan(&before); err != nil {
 		return fmt.Errorf("upsert deregistration gate: %w", err)
 	}
-	return nil
+	return audit.WriteState(ctx, db, audit.StateChange{Target: caseReference, Kind: "deregistration_gate", Action: "gate_" + gate.Kind, Before: before, After: gate.Outcome, Reason: gate.Reason, At: evaluatedAt})
 }
 
 func loadDeregistrationGates(ctx context.Context, db store.DBTX,
@@ -210,7 +213,9 @@ func insertDeregistrationRefund(ctx context.Context, tx pgx.Tx,
 		request.UpdatedAt.UTC(),
 	))
 	if err == nil {
-		return inserted, true, nil
+		return inserted, true, audit.WriteState(ctx, tx, audit.StateChange{
+			Target: inserted.Reference, Kind: "deregistration_refund", Action: "refund_requested", After: inserted.State, At: inserted.CreatedAt,
+		})
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return DeregistrationRefundRequest{}, false, fmt.Errorf("insert deregistration refund request: %w", err)
@@ -257,7 +262,9 @@ func confirmDeregistrationRefundScoped(ctx context.Context, tx pgx.Tx, caseRefer
 		if err != nil {
 			return DeregistrationRefundRequest{}, fmt.Errorf("confirm deregistration refund request: %w", err)
 		}
-		return confirmed, nil
+		return confirmed, audit.WriteState(ctx, tx, audit.StateChange{
+			Target: reference, Kind: "deregistration_refund", Action: "refund_confirmed", Before: existing.State, After: confirmed.State, At: now,
+		})
 	default:
 		return DeregistrationRefundRequest{}, ErrDeregistrationRefundRejected
 	}
