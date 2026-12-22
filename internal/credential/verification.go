@@ -37,7 +37,7 @@ func (s *Signer) validSerial(serial string) bool {
 		return false
 	}
 	prefix := serial[:i]
-	return (prefix == s.regPrefix || prefix == s.taxPrefix || prefix == s.noticePrefix) && strings.Trim(serial[i+1:], "0123456789ABCDEF") == ""
+	return (prefix == s.regPrefix || prefix == s.taxPrefix || prefix == s.noticePrefix || prefix == s.refundPrefix) && strings.Trim(serial[i+1:], "0123456789ABCDEF") == ""
 }
 
 type verificationResult struct {
@@ -50,7 +50,7 @@ type verificationResult struct {
 func (s *Signer) verifySerial(ctx context.Context, db store.DBTX, serial string, now time.Time) (verificationResult, error) {
 	var compact string
 	var result verificationResult
-	err := db.QueryRow(ctx, `SELECT credential, status = 'valid', COALESCE(valid_until < $2::date,false) FROM issued_credential
+	err := db.QueryRow(ctx, `SELECT credential, status = 'valid' AND (kind <> 'vat_refund' OR effective_date <= $2::date), COALESCE(valid_until < $2::date,false) FROM issued_credential
  WHERE serial = $1 AND credential <> ''`, serial, now.UTC().Format(time.DateOnly)).Scan(&compact, &result.Current, &result.Lapsed)
 	if err != nil {
 		return verificationResult{}, err

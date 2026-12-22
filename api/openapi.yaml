@@ -2164,6 +2164,114 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/accreditations/{reference}/refund-certificates:
+    parameters:
+      - $ref: '#/components/parameters/AccreditationPath'
+    post:
+      operationId: post_api_v1_accreditations_reference_refund_certificates
+      tags: [Taxpayer]
+      summary: Propose a VAT refund certificate or renewal
+      description: Give the accreditation revision, inclusive dates within its validity and authorised signatories. For renewal include the last serial. Eligible diplomats, missions and international organisations receive the ceiling configured for their subtype.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [maker]
+        ownership: maker_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A maker whose active office is in scope and matches the party's serving office.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefundProposal' }
+            examples:
+              example: { $ref: '#/components/examples/RefundProposalExample' }
+      responses:
+        '200':
+          description: Certificate request and original revision
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RefundCertificate' }
+              examples:
+                example: { $ref: '#/components/examples/PendingRefundExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/accreditations/{reference}/refund-certificates/{request}/approve:
+    parameters:
+      - $ref: '#/components/parameters/AccreditationPath'
+      - $ref: '#/components/parameters/RefundRequestPath'
+    post:
+      operationId: post_api_v1_accreditations_reference_refund_certificates_request_approve
+      tags: [Taxpayer]
+      summary: Approve a VAT refund certificate or renewal
+      description: An independent checker approves the original request against the current accreditation. Approval signs the terms and immediately retires the previous serial.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [checker]
+        ownership: checker_same_office_independent
+        office: party_same_office
+        separation_of_duties: true
+        requires_principal: true
+        description: A checker whose active office is in scope and matches the party's serving office, and who is not a contributor to the registration or the maker of the status proposal.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AccreditationApproval' }
+            examples:
+              example: { $ref: '#/components/examples/AccreditationApprovalExample' }
+      responses:
+        '200':
+          description: Certificate request and original revision
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RefundCertificate' }
+              examples:
+                example: { $ref: '#/components/examples/ApprovedRefundExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/refunds/certificates/{serial}:
+    parameters:
+      - $ref: '#/components/parameters/RefundSerialPath'
+    get:
+      operationId: get_api_v1_refunds_certificates_serial
+      tags: [Taxpayer]
+      summary: Check VAT refund certificate validity
+      description: Returns the live state on the current UTC day without taxpayer or signatory information.
+      x-access-policy:
+        roles: [service]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: The simulated Refunds service checks certificate validity by serial.
+      responses:
+        '200':
+          description: Current certificate state
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RefundStatus' }
+              examples:
+                example: { $ref: '#/components/examples/RefundStatusExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/accreditations/{reference}/status-requests:
     parameters:
       - $ref: '#/components/parameters/AccreditationPath'
@@ -6899,6 +7007,20 @@ components:
       description: Accreditation reference from the taxpayer profile.
       schema: { type: string }
       example: accred-example1234
+    RefundRequestPath:
+      name: request
+      in: path
+      required: true
+      description: Reference of the proposed certificate.
+      schema: { type: string }
+      example: refund-example1234
+    RefundSerialPath:
+      name: serial
+      in: path
+      required: true
+      description: Signed VAT refund certificate serial.
+      schema: { type: string }
+      example: CLVAT-0123456789ABCDEF
     AccreditationRequestPath:
       name: request
       in: path
@@ -8393,6 +8515,34 @@ components:
       properties:
         state: { type: string, enum: [not_started, active, suspended, expired, revoked, withdrawn] }
         revision: { type: integer, minimum: 1 }
+    RefundStatus:
+      type: object
+      required: [serial, state]
+      properties:
+        serial: { type: string }
+        state: { type: string, enum: [not_started, active, expired, revoked] }
+    RefundProposal:
+      type: object
+      additionalProperties: false
+      required: [revision, valid_from, valid_until, signatories]
+      properties:
+        revision: { type: integer, minimum: 1 }
+        valid_from: { type: string, format: date }
+        valid_until: { type: string, format: date }
+        signatories: { type: array, minItems: 1, uniqueItems: true, items: { type: string, minLength: 1 } }
+        previous_serial: { type: string }
+    RefundCertificate:
+      type: object
+      required: [reference, revision, valid_from, valid_until, signatories]
+      properties:
+        reference: { type: string }
+        serial: { type: string }
+        credential: { type: string, description: Compact signed credential returned on approval. }
+        revision: { type: integer, minimum: 1 }
+        valid_from: { type: string, format: date }
+        valid_until: { type: string, format: date }
+        signatories: { type: array, minItems: 1, uniqueItems: true, items: { type: string, minLength: 1 } }
+        previous_serial: { type: string }
     AccreditationProposal:
       type: object
       additionalProperties: false
@@ -10138,6 +10288,14 @@ components:
           state: active
     AccreditationStatusExample:
       value: { state: active, revision: 1 }
+    RefundStatusExample:
+      value: { serial: CLVAT-0123456789ABCDEF, state: active }
+    RefundProposalExample:
+      value: { revision: 1, valid_from: '2026-04-01', valid_until: '2026-06-30', signatories: [Officer A, Officer B] }
+    PendingRefundExample:
+      value: { reference: refund-example1234, revision: 1, valid_from: '2026-04-01', valid_until: '2026-06-30', signatories: [Officer A, Officer B] }
+    ApprovedRefundExample:
+      value: { reference: refund-example1234, revision: 1, valid_from: '2026-04-01', valid_until: '2026-06-30', signatories: [Officer A, Officer B], serial: CLVAT-0123456789ABCDEF, credential: header.payload.signature }
     AccreditationProposalExample:
       value: { state: suspended, revision: 1, reason: Eligibility under review, effective_date: '2026-05-01' }
     AccreditationApprovalExample:
