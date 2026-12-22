@@ -62,7 +62,7 @@ func recordBackdate(ctx context.Context, tx pgx.Tx, reg TypeRegistration, applic
 func (s *Service) sendActivationStart(ctx context.Context, tx pgx.Tx, in typeActivationCommitInput) error {
 	reg := in.reg
 	tax, _ := s.pack.TaxDefinition(reg.Type)
-	if tax.Eligibility != countrypack.TaxTypeIncome && reg.Compulsory == nil {
+	if !reg.mandatory && tax.Eligibility != countrypack.TaxTypeIncome && reg.Compulsory == nil {
 		return nil
 	}
 	taxpayer, found, err := loadTaxpayerByReference(ctx, tx, reg.Taxpayer)
@@ -73,6 +73,9 @@ func (s *Service) sendActivationStart(ctx context.Context, tx pgx.Tx, in typeAct
 		return domain.ErrConflict
 	}
 	source := tax.IncomeStart
+	if reg.mandatory {
+		source = "mandatory_onboarding"
+	}
 	if reg.Compulsory != nil {
 		source = reg.Compulsory.Source
 	}
@@ -81,8 +84,8 @@ func (s *Service) sendActivationStart(ctx context.Context, tx pgx.Tx, in typeAct
 		cadence = countrypack.FrequencyNonRegular
 	}
 	return s.sendFilingStart(ctx, tx, outbox.FilingRegistrationStartNotice{
-		FilingCadence:  cadence,
-		OrdinaryIncome: reg.Compulsory == nil, Application: reg.SourceApplication, Registration: reg.Reference, Taxpayer: reg.Taxpayer, TaxType: reg.Type,
+		FilingCadence: cadence,
+		Mandatory:     reg.mandatory, OrdinaryIncome: reg.Compulsory == nil && !reg.mandatory, Application: reg.SourceApplication, Registration: reg.Reference, Taxpayer: reg.Taxpayer, TaxType: reg.Type,
 		EffectiveDate: in.day, Source: source, TIN: taxpayer.TIN, Actor: string(in.actor), Office: officeOr(in.office, fallbackOffice),
 		RequestID: in.requestID, Time: in.now,
 	})
