@@ -20,6 +20,7 @@ func delegatedClient(t *testing.T, actions ...string) delegationFixture {
 	s := newTestServerWithPack(t, e8aTestPack(t))
 	mc := useMutableClock(t, s)
 	client := e8aApprove(t, s, e12eProfile("000000002", "Ada", "Lovelace"))
+	verifiedTurnoverProof(t, s, client.Reference)
 	rep := e8bApproveAs(t, s, tokenOther, e12eProfile("000000009", "Grace", "Hopper"))
 	agent := e8bRegisterAgent(t, s, tokenOther, rep.Taxpayer.TIN, "PR-000001")
 	mc.Set(time.Date(2026, 5, 1, 9, 0, 0, 0, time.UTC))

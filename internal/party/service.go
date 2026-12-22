@@ -335,7 +335,7 @@ func (s *Service) newDraft(actor auth.Principal, req createRequest, now time.Tim
 	if compulsory != nil && purpose != purposeFull {
 		issues.add("/compulsory", "not_allowed", "compulsory registration is only allowed on full registration")
 	}
-	selections, eligibility, selectionIssues := s.validateRequestSelectionsFor(purpose, profile, req.Selections, compulsory, today)
+	selections, eligibility, selectionIssues := s.validateRequestSelectionsFor(source, purpose, profile, req.Selections, compulsory, today)
 	issues = append(issues, selectionIssues...)
 	if len(issues) > 0 {
 		return Draft{}, &ValidationError{Issues: []FieldIssue(issues)}
@@ -351,7 +351,7 @@ func (s *Service) newDraft(actor auth.Principal, req createRequest, now time.Tim
 	}, nil
 }
 
-func (s *Service) validateRequestSelectionsFor(purpose string, profile Profile, choices []countrypack.TaxChoice,
+func (s *Service) validateRequestSelectionsFor(source, purpose string, profile Profile, choices []countrypack.TaxChoice,
 	compulsory *CompulsoryRegistration, today string) ([]countrypack.TaxChoice, []countrypack.TaxDecision, []FieldIssue) {
 	if len(choices) == 0 {
 		if compulsory != nil {
@@ -369,7 +369,7 @@ func (s *Service) validateRequestSelectionsFor(purpose string, profile Profile, 
 	if compulsory != nil {
 		return ValidateCompulsoryTaxChoices(profile, choices, s.pack, compulsory.StatutoryStart, today)
 	}
-	return ValidateTaxChoices(profile, choices, s.pack, today, true)
+	return ValidateTaxChoices(profile, choices, s.pack, today, true, countrypack.WithEvidenceChannel(source))
 }
 
 // Create saves a new draft at revision one. A profile amendment draft also
@@ -693,7 +693,7 @@ func (s *Service) draftEligibility(d Draft) []countrypack.TaxDecision {
 	if len(d.Selections) == 0 {
 		return []countrypack.TaxDecision{}
 	}
-	return EvaluateTaxChoices(d.Profile, d.Selections, s.pack, s.clock.Now().UTC().Format(time.DateOnly), true)
+	return EvaluateTaxChoices(d.Profile, d.Selections, s.pack, s.clock.Now().UTC().Format(time.DateOnly), true, countrypack.WithEvidenceChannel(d.Source))
 }
 
 func (s *Service) authorizeRead(actor auth.Principal, d Draft) error {
@@ -772,7 +772,7 @@ func validateReviseRequest(req reviseRequest, d Draft, pack *countrypack.Pack, t
 		*out = append(*out, selectionIssues...)
 		return profile, revision, normalized, decisions
 	}
-	normalized, decisions, selectionIssues := ValidateTaxChoices(profile, selections, pack, today, true)
+	normalized, decisions, selectionIssues := ValidateTaxChoices(profile, selections, pack, today, true, countrypack.WithEvidenceChannel(d.Source))
 	*out = append(*out, selectionIssues...)
 	return profile, revision, normalized, decisions
 }

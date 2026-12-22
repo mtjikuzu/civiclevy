@@ -8,7 +8,18 @@
       { "action": "bank_change", "account": "removed_account", "partyKind": "individual", "channel": "self_service", "kinds": ["OLDBANKLETTER"], "mandatory": false },
       { "action": "bank_change", "account": "new_account", "partyKind": "individual", "channel": "self_service", "kinds": ["NEWBANKLETTER"], "mandatory": false },
       { "action": "closure", "ground": "liquidation", "partyKind": "organisation", "channel": "assisted", "kinds": ["liquidator_certificate"], "mandatory": false },
-      { "action": "type_application", "taxType": "vat", "partyKind": "organisation", "channel": "self_service", "kinds": ["TURNOVERPROOF"], "mandatory": false }
+      { "action": "type_application", "taxType": "vat", "outcome": "voluntary_only", "partyKind": "individual", "channel": "self_service", "kinds": ["TURNOVERPROOF"], "mandatory": true },
+      { "action": "type_application", "taxType": "vat", "outcome": "voluntary_only", "partyKind": "organisation", "channel": "self_service", "kinds": ["TURNOVERPROOF"], "mandatory": true },
+      { "action": "type_application", "legalForm": "exempt_body", "outcome": "voluntary_only", "channel": "self_service", "kinds": ["ACCREDITATION"], "mandatory": true },
+      { "action": "type_application", "taxType": "vat", "outcome": "voluntary_only", "partyKind": "individual", "channel": "assisted", "kinds": ["TURNOVERPROOF"], "mandatory": true },
+      { "action": "type_application", "taxType": "vat", "outcome": "voluntary_only", "partyKind": "organisation", "channel": "assisted", "kinds": ["TURNOVERPROOF"], "mandatory": true },
+      { "action": "type_application", "legalForm": "exempt_body", "outcome": "voluntary_only", "channel": "assisted", "kinds": ["ACCREDITATION"], "mandatory": true },
+      { "action": "type_application", "taxType": "vat", "outcome": "directly_eligible", "partyKind": "individual", "channel": "self_service", "kinds": ["TURNOVERPROOF"], "mandatory": true },
+      { "action": "type_application", "taxType": "vat", "outcome": "directly_eligible", "partyKind": "organisation", "channel": "self_service", "kinds": ["TURNOVERPROOF"], "mandatory": true },
+      { "action": "type_application", "legalForm": "exempt_body", "outcome": "directly_eligible", "channel": "self_service", "kinds": ["ACCREDITATION"], "mandatory": true },
+      { "action": "type_application", "taxType": "vat", "outcome": "directly_eligible", "partyKind": "individual", "channel": "assisted", "kinds": ["TURNOVERPROOF"], "mandatory": true },
+      { "action": "type_application", "taxType": "vat", "outcome": "directly_eligible", "partyKind": "organisation", "channel": "assisted", "kinds": ["TURNOVERPROOF"], "mandatory": true },
+      { "action": "type_application", "legalForm": "exempt_body", "outcome": "directly_eligible", "channel": "assisted", "kinds": ["ACCREDITATION"], "mandatory": true }
     ]}]
   },
   "name": "Republic of Example",

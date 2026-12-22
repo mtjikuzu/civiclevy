@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{if .Submitted}}Submitted{{else if .Field.Label}}{{.Field.Label}}{{else}}Micro trader registration{{end}} | CivicLevy</title>
+<style nonce="{{.Nonce}}">
+*{box-sizing:border-box}
+body{margin:0;background:#f3f6f7;color:#142f3e;font:1.06rem/1.5 system-ui,sans-serif;overflow-wrap:anywhere}
+header{background:#123448;color:white;border-bottom:5px solid #53c9b2}
+header div,main{max-width:30rem;margin:auto;padding:1rem}
+header div{font-size:1.25rem;font-weight:750}
+h1{font-size:1.7rem;line-height:1.2}
+form{background:white;padding:1rem;border:1px solid #b7c9d0;border-radius:.5rem}
+label,button{font-weight:650}
+input,select,button{display:block;width:100%;min-width:0;min-height:3rem;margin:.3rem 0 1rem;padding:.5rem;border:2px solid #496574;border-radius:.3rem;background:white;color:inherit;font:inherit}
+button{background:#075949;color:white;border:none;margin-bottom:0;font-weight:700}
+:focus{outline:3px solid #173451;outline-offset:3px;box-shadow:0 0 0 3px #ffcf47}
+[role=alert]{color:#881a12}
+</style>
+</head>
+<body>
+<header><div>CivicLevy</div></header>
+<main>
+<h1>Micro trader registration</h1>
+{{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
+{{if .Submitted}}
+<h2>Submitted</h2><p>Keep your reference <strong>{{.Reference}}</strong>.</p>
+{{else}}
+{{if .Reference}}<p>Resume with <strong>{{.Reference}}</strong></p>{{else}}<p>{{.Declaration}}</p>{{end}}
+<form method="post" autocomplete="off">
+{{if .Reference}}
+<input type="hidden" name="reference" value="{{.Reference}}">
+<input type="hidden" name="revision" value="{{.Revision}}">
+<input type="hidden" name="token" value="{{.Token}}">
+{{if .Field.Label}}
+<p>Question {{.Step}} of {{.Total}}</p>
+<label>{{.Field.Label}}
+{{if .Field.Choices}}<select name="answer" required><option value="">Choose one</option>{{range .Field.Choices}}<option value="{{.Code}}">{{.Label}}</option>{{end}}</select>
+{{else}}<input name="answer" type="{{if .Field.Type}}{{.Field.Type}}{{else}}text{{end}}" required>{{end}}</label>
+<button>Save and continue</button>
+{{else}}
+<p>{{.Declaration}}</p>
+<input type="hidden" name="action" value="submit">
+<button name="answer" value="1">Confirm and submit</button>
+{{end}}
+{{else}}
+<input type="hidden" name="key" value="{{.Key}}">
+<label>Applicant token<input type="password" name="token" required></label>
+<label>Draft reference (optional)<input name="reference"></label>
+<button>Start or resume</button>
+{{end}}
+</form>
+{{end}}
+</main>
+</body>
+</html>

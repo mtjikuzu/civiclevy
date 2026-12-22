@@ -64,6 +64,7 @@ func e7aApproveCompany(t *testing.T, s *testServer) Application {
 func approveBranchCompany(t *testing.T, s *testServer, profile map[string]any) Application {
 	t.Helper()
 	draft := createDraft(t, s, tokenOwner, "organisation", "full", profile)
+	verifiedTurnoverProof(t, s, draft.Reference)
 	assertStatus(t, submitDraft(t, s, tokenOwner, draft.Reference, 1, ""), http.StatusOK)
 	rec := s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), reviewApproveBody(t, 1), "")
 	assertStatus(t, rec, http.StatusOK)

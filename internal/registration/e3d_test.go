@@ -31,6 +31,7 @@ func newE3dServerAt(t *testing.T, at time.Time, opts ...Option) *testServer {
 	st := storetest.New(t)
 	writer := audit.NewWriter(c)
 	partySvc := party.NewService(st, pack, writer, c)
+	partySvc.SetEvidenceScanner(func(context.Context, []byte) (string, error) { return "clean", nil })
 	dupSvc := duplicate.NewService(st, pack, writer, c)
 	tinSvc := taxpayer.NewService(st, pack, writer, c)
 	svc := NewService(st, pack, dupSvc, testAllocator{svc: tinSvc}, writer, c, opts...)
