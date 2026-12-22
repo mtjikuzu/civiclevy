@@ -274,6 +274,7 @@ func startApp(t *testing.T, dbURL string) *app {
 
 	writer := audit.NewWriter(c)
 	partySvc := party.NewService(st, pack, writer, c)
+	partySvc.SetEvidenceScanner(func(context.Context, []byte) (string, error) { return "clean", nil })
 	dupSvc := duplicate.NewService(st, pack, writer, c)
 	migrationSvc := migration.NewService(st, pack, writer, c)
 	tinSvc := taxpayer.NewService(st, pack, writer, c)

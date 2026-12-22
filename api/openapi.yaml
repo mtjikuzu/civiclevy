@@ -1108,7 +1108,7 @@ paths:
       operationId: get_api_v1_registrations_id_changes
       tags: [Registration]
       summary: Read proposed field changes for a revision pair
-      description: Returns the immutable, field-scoped before/after differences captured for a profile amendment proposal, ordered by field path, with the evidence references recorded for each visible change. Out-of-scope fields and their evidence are omitted. Records a protected read.
+      description: Returns the immutable, field-scoped before/after differences captured for a profile amendment proposal, ordered by field path, with the evidence references recorded for each visible change. For officers with evidence access, matching uploads include the revision and version for the personal evidence link operation. Out-of-scope fields and their evidence are omitted. Records a protected read.
       parameters:
         - name: from_revision
           in: query
@@ -9396,6 +9396,15 @@ components:
         evidence_references:
           type: array
           items: { type: string }
+        attachments:
+          type: array
+          items:
+            type: object
+            required: [reference, revision, version]
+            properties:
+              reference: { type: string }
+              revision: { type: integer, minimum: 1 }
+              version: { type: integer, minimum: 1 }
     ExpiringAccreditation:
       type: object
       required: [reference, party, party_name, subtype, exemption_scope, valid_end, state]
@@ -10060,12 +10069,27 @@ components:
         compulsory: { $ref: '#/components/schemas/CompulsoryRegistration' }
     ReviseDraftRequest:
       type: object
-      required: [revision, profile]
+      required: [revision]
+      oneOf:
+        - required: [profile]
+        - required: [assisted_edit]
       additionalProperties: false
       properties:
         revision: { type: integer, minimum: 1 }
         refresh_gleif: { type: boolean, default: false, description: Request a local Level 1 and 2 snapshot for the supplied LEI. Unavailable records leave the save and reviewed relationships unchanged. }
         profile: { $ref: '#/components/schemas/ProfileInput' }
+        assisted_edit:
+          description: Replacement values for an assisted profile amendment. Omit unchanged masked fields. Bank changes require current signed authority.
+          type: object
+          anyOf:
+            - required: [email]
+            - required: [phone]
+            - required: [bank_reference]
+          additionalProperties: false
+          properties:
+            email: { type: string }
+            phone: { type: string }
+            bank_reference: { type: string }
         selections:
           type: array
           items: { $ref: '#/components/schemas/TaxChoice' }
@@ -11654,9 +11678,10 @@ components:
             before: 4 Advance Road
             after: 5 Approval Road
             evidence_references: [PROOF12345]
+            attachments: [{ reference: PROOF12345, revision: 1, version: 1 }]
           - field_path: /profile/contact/email
-            before: ada@example.com
-            after: ada.amended@example.com
+            before: a***@example.com
+            after: b***@example.com
             evidence_references: [PROOF12345]
     HeldApplicationExample:
       value:

@@ -438,12 +438,25 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		assertSchema(t, spec, name, typ, nil, true)
 	}
 
+	variants := asSlice(t, schemaMap(t, spec, "ReviseDraftRequest")["oneOf"])
+	var alternatives []string
+	for _, variant := range variants {
+		fields := schemaRequired(t, asMap(t, variant))
+		if len(fields) != 1 {
+			t.Fatalf("each draft revision variant must require one input, got %v", fields)
+		}
+		alternatives = append(alternatives, fields[0])
+	}
+	if !sameStrings(sortedCopy(alternatives), []string{"assisted_edit", "profile"}) {
+		t.Fatalf("draft revision must require either profile or assisted_edit, got %v", alternatives)
+	}
+
 	requests := map[string]struct {
 		typ      reflect.Type
 		required []string
 	}{
 		"CreateDraftRequest":                    {createReqType, []string{"kind", "purpose", "profile"}},
-		"ReviseDraftRequest":                    {reviseReqType, []string{"revision", "profile"}},
+		"ReviseDraftRequest":                    {reviseReqType, []string{"revision"}},
 		"LightRequest":                          {reflect.TypeOf(registration.LightRequest{}), []string{"kind", "profile", "pass_reason"}},
 		"SubmitRequest":                         {reflect.TypeOf(registration.SubmitRequest{}), []string{"revision"}},
 		"ReasonRequest":                         {reflect.TypeOf(registration.ReasonRequest{}), []string{"revision", "reason"}},

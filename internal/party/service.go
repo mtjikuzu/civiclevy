@@ -92,6 +92,7 @@ type createRequest struct {
 }
 
 type reviseRequest struct {
+	AssistedEdit *assistedEdit            `json:"assisted_edit"`
 	RefreshGLEIF bool                     `json:"refresh_gleif"`
 	Revision     *int                     `json:"revision"`
 	Profile      *profileInput            `json:"profile"`
@@ -744,9 +745,13 @@ func validateReviseRequest(req reviseRequest, d Draft, pack *countrypack.Pack, t
 		revision = *req.Revision
 	}
 	profile := Profile{}
-	if req.Profile == nil {
+	switch {
+	case req.AssistedEdit != nil:
+		profile = req.AssistedEdit.apply(d, req.Profile, out)
+		validateProfile(d.Kind, d.Purpose, &profile, pack, today, out)
+	case req.Profile == nil:
 		out.add("/profile", "missing", "profile is required")
-	} else {
+	default:
 		profile = req.Profile.toProfile(pack, out)
 		*out = append(*out, profile.PreserveEID(d.Profile)...)
 		validateProfile(d.Kind, d.Purpose, &profile, pack, today, out)
