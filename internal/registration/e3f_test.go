@@ -91,7 +91,7 @@ func e3fReasonBody(t *testing.T, reason string) string {
 func e3fOpenPendingCase(t *testing.T, number, given, family string) (*e3bFixture, TypeRegistration, string) {
 	t.Helper()
 	open := NewLocalOpenCasesAdapter()
-	balances := NewLocalBalanceAdapter()
+	balances := newTestBalances()
 	filing := NewLocalSuspensionFilingAdapter()
 	s2 := newTestServerWith(t,
 		WithOpenCasesPort(open), WithBalancePort(balances), WithSuspensionFilingPort(filing))
@@ -562,7 +562,7 @@ func e3fAssertShortcutBlocked(t *testing.T, s *testServer, vatRef, requestRef st
 func TestE3fDirectServiceAndRepositorySuspensionGuards(t *testing.T) {
 	t.Parallel()
 	open := NewLocalOpenCasesAdapter()
-	balances := NewLocalBalanceAdapter()
+	balances := newTestBalances()
 	filing := NewLocalSuspensionFilingAdapter()
 	s := newTestServerWith(t, WithOpenCasesPort(open), WithBalancePort(balances), WithSuspensionFilingPort(filing))
 	app := approveBusiness(t, s, "000000912", "Yara", "Yankee", "500000.00", []any{})

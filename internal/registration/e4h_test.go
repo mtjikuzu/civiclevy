@@ -13,7 +13,7 @@ type e4hFixture struct {
 	filing   *LocalSuspensionFilingAdapter
 	sim      *LocalFilingSimulation
 	open     *LocalOpenCasesAdapter
-	balances *LocalBalanceAdapter
+	balances *testBalances
 	clock    *mutableClock
 }
 
@@ -24,7 +24,7 @@ func newE4hFixture(t *testing.T, number, given, family, activationDay string) *e
 		t.Fatalf("parse activation day %q: %v", activationDay, err)
 	}
 	open := NewLocalOpenCasesAdapter()
-	balances := NewLocalBalanceAdapter()
+	balances := newTestBalances()
 	filing := NewLocalSuspensionFilingAdapter()
 	sim := NewLocalFilingSimulation()
 	s := newTestServerWith(t,

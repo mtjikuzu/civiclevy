@@ -17,14 +17,14 @@ type e4cFixture struct {
 	vat      TypeRegistration
 	filing   *LocalSuspensionFilingAdapter
 	open     *LocalOpenCasesAdapter
-	balances *LocalBalanceAdapter
+	balances *testBalances
 	clock    *mutableClock
 }
 
 func newE4cFixture(t *testing.T, number, given, family string) *e4cFixture {
 	t.Helper()
 	open := NewLocalOpenCasesAdapter()
-	balances := NewLocalBalanceAdapter()
+	balances := newTestBalances()
 	filing := NewLocalSuspensionFilingAdapter()
 	s := newTestServerWith(t,
 		WithOpenCasesPort(open), WithBalancePort(balances), WithSuspensionFilingPort(filing))

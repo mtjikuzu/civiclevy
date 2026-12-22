@@ -106,11 +106,7 @@ func (s *Service) dossierEvidenceReferences(ctx context.Context, db store.DBTX,
 // dossierTaxTypes returns the tax types the dossier holds in an active or
 // suspended state. When no such registration exists the pack's configured tax
 // types are checked so conflicts recorded against any type still block.
-func (s *Service) dossierTaxTypes(ctx context.Context, db store.DBTX, taxpayer string) ([]string, error) {
-	registrations, err := loadTypeRegistrationsByTaxpayer(ctx, db, taxpayer)
-	if err != nil {
-		return nil, err
-	}
+func (s *Service) dossierTaxTypes(registrations []TypeRegistration) []string {
 	seen := map[string]struct{}{}
 	out := make([]string, 0, len(registrations))
 	for _, reg := range registrations {
@@ -120,7 +116,7 @@ func (s *Service) dossierTaxTypes(ctx context.Context, db store.DBTX, taxpayer s
 		s.addConfiguredTaxTypes(seen, &out)
 	}
 	sort.Strings(out)
-	return out, nil
+	return out
 }
 
 func addDossierTaxType(seen map[string]struct{}, out *[]string, reg TypeRegistration) {
