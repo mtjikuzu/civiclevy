@@ -457,6 +457,7 @@
     "repeatDelaySeconds": 1800
   },
   "processing": {
+    "captureDays": 3,
     "digitalVatDeadlineHours": 48
   },
   "credential": {

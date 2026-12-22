@@ -794,6 +794,9 @@ func (p *Pack) checkControllingRange() error {
 }
 
 func (p *Pack) checkProcessing() error {
+	if p.Processing.CaptureDays <= 0 {
+		return invalid("processing.captureDays", reasonImpossibleRange)
+	}
 	if p.Processing.DigitalVatDeadlineHours <= 0 {
 		return invalid("processing.digitalVatDeadlineHours", reasonImpossibleRange)
 	}
