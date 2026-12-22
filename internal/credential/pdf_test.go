@@ -14,14 +14,14 @@ func TestRegistrationPDFUsesVerifiedClaimsInReadingOrder(t *testing.T) {
 	const taxpayer = "pdf-owner"
 	seedTaxpayer(t, st, taxpayer)
 	signer, _ := e9aSigner(t)
-	if _, pdf, err := signer.RegistrationPDF(t.Context(), st, taxpayer); err == nil || pdf != nil {
+	if _, pdf, err := signer.RegistrationPDF(t.Context(), st, taxpayer, testNow); err == nil || pdf != nil {
 		t.Fatal("rendered before issuance")
 	}
 	req := e9aSignedIssueRequest(t, signer, "registration:pdf", taxpayer)
 	if _, err := IssueSigned(t.Context(), st, req, testNow); err != nil {
 		t.Fatal(err)
 	}
-	serial, pdf, err := signer.RegistrationPDF(t.Context(), st, taxpayer)
+	serial, pdf, err := signer.RegistrationPDF(t.Context(), st, taxpayer, testNow)
 	if err != nil || serial != req.Signed.Serial {
 		t.Fatalf("download %s: %v", serial, err)
 	}
@@ -34,7 +34,7 @@ func TestRegistrationPDFUsesVerifiedClaimsInReadingOrder(t *testing.T) {
 		}
 	}
 	signer.issuer = "different-issuer"
-	if _, pdf, err := signer.RegistrationPDF(t.Context(), st, taxpayer); err == nil || pdf != nil {
+	if _, pdf, err := signer.RegistrationPDF(t.Context(), st, taxpayer, testNow); err == nil || pdf != nil {
 		t.Fatal("rendered untrusted credential")
 	}
 }

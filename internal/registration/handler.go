@@ -208,19 +208,12 @@ var (
 		RequiresPrincipal: true,
 		Description:       "A maker whose active office is in scope and matches the party's serving office.",
 	}
-	partyOwnershipExportAccess = httproute.Access{
-		Roles:             []string{accessRoleChecker, accessRoleAuditor},
-		Ownership:         accessOwnershipStaffSameOffice,
-		Office:            accessOfficeParty,
+	ownershipReadAccess = httproute.Access{
+		Roles:             []string{accessRoleChecker, accessRoleAuditor, string(auth.RoleFinancialIntelligence)},
+		Ownership:         "staff_or_scoped_investigator",
+		Office:            "party_same_office_for_staff",
 		RequiresPrincipal: true,
-		Description:       "A checker or auditor whose active office is in scope and matches the party's serving office.",
-	}
-	partyEffectiveOwnershipAccess = httproute.Access{
-		Roles:             []string{accessRoleChecker, accessRoleAuditor},
-		Ownership:         accessOwnershipStaffSameOffice,
-		Office:            accessOfficeParty,
-		RequiresPrincipal: true,
-		Description:       "A checker or auditor whose active office is in scope and matches the party's serving office.",
+		Description:       "A same-office checker or auditor, or a financial intelligence investigator with a current warrant or agreement covering this taxpayer.",
 	}
 	partyOwnershipCheckerAccess = httproute.Access{
 		Roles:             []string{accessRoleChecker},
@@ -365,8 +358,8 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/taxpayers/{tin}/relationships", h.handleRelationships, httproute.GET(partyOwnerOrStaffAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/ownership-declarations", h.handleOwnershipSubmit, httproute.POST(partyOwnerOrMakerAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/ownership-declarations/{reference}/approve", h.handleOwnershipApprove, httproute.POST(partyOwnershipCheckerAccess))
-	mux.Handle("/api/v1/taxpayers/{tin}/ownership-export", h.handleOwnershipExport, httproute.GET(partyOwnershipExportAccess))
-	mux.Handle("/api/v1/taxpayers/{tin}/effective-ownership", h.handleEffectiveOwnership, httproute.GET(partyEffectiveOwnershipAccess))
+	mux.Handle("/api/v1/taxpayers/{tin}/ownership-export", h.handleOwnershipExport, httproute.GET(ownershipReadAccess))
+	mux.Handle("/api/v1/taxpayers/{tin}/effective-ownership", h.handleEffectiveOwnership, httproute.GET(ownershipReadAccess))
 	const delegatedPath = "/api/v1/taxpayers/{tin}/mandates/{mandate}"
 	access := httproute.Access{Roles: []string{accessRoleApplicant}, Ownership: "representative_owner", Office: accessNone, RequiresPrincipal: true, Description: "The verified representative's owner with an active mandate covering the client, action and tax type."}
 	mux.Handle(delegatedPath+"/tax-types/{type}", h.handleDelegated(delegatedView), httproute.GET(access))
