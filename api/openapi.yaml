@@ -3441,6 +3441,129 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/status-requests/{request}/send-back:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+      - $ref: '#/components/parameters/RequestPath'
+    post:
+      operationId: post_api_v1_taxpayers_tin_status_requests_request_send_back
+      tags: [Taxpayer status]
+      summary: Return a closure to its maker
+      description: An independent checker must give a reason. Reservations and gates stay in place. Supply the current review_revision as revision. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [checker]
+        ownership: checker_same_office_independent
+        office: party_same_office
+        separation_of_duties: true
+        requires_principal: true
+        description: A checker whose active office is in scope and matches the party's serving office, and who is not a contributor to the registration or the maker of the status proposal.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReasonRequest' }
+            examples:
+              example: { $ref: '#/components/examples/ClosureReasonExample' }
+      responses:
+        '200':
+          description: Updated closure review
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClosureReview' }
+              examples:
+                example: { $ref: '#/components/examples/ClosureReturnedExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/status-requests/{request}/hold:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+      - $ref: '#/components/parameters/RequestPath'
+    post:
+      operationId: post_api_v1_taxpayers_tin_status_requests_request_hold
+      tags: [Taxpayer status]
+      summary: Hold a closure for the applicant
+      description: The original maker must give a reason. Daily gate processing pauses. Supply the current review_revision as revision. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [maker]
+        ownership: maker_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A maker whose active office is in scope and matches the party's serving office.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReasonRequest' }
+            examples:
+              example: { $ref: '#/components/examples/ClosureReasonExample' }
+      responses:
+        '200':
+          description: Updated closure review
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClosureReview' }
+              examples:
+                example: { $ref: '#/components/examples/ClosureHeldExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/status-requests/{request}/resubmit:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+      - $ref: '#/components/parameters/RequestPath'
+    post:
+      operationId: post_api_v1_taxpayers_tin_status_requests_request_resubmit
+      tags: [Taxpayer status]
+      summary: Resubmit a returned or held closure
+      description: The original maker lifts the hold or completes corrections. Clearance runs again immediately. Supply the current review_revision as revision. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [maker]
+        ownership: maker_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A maker whose active office is in scope and matches the party's serving office.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ClosureResubmission' }
+            examples:
+              example: { $ref: '#/components/examples/ClosureResubmissionExample' }
+      responses:
+        '200':
+          description: Updated closure review
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClosureReview' }
+              examples:
+                example: { $ref: '#/components/examples/ClosurePendingExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/taxpayers/{tin}/status-requests/{request}/verification:
     parameters:
       - $ref: '#/components/parameters/TinPath'
@@ -4198,6 +4321,132 @@ paths:
               schema: { $ref: '#/components/schemas/TypeRegistration' }
               examples:
                 example: { $ref: '#/components/examples/TypeRegistrationExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/tax-types/{reference}/status-requests/{request}/send-back:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+      - $ref: '#/components/parameters/ReferencePath'
+      - $ref: '#/components/parameters/RequestPath'
+    post:
+      operationId: post_api_v1_taxpayers_tin_tax_types_reference_status_requests_request_send_back
+      tags: [Tax types]
+      summary: Return a closure to its maker
+      description: An independent checker must give a reason. Reservations and gates stay in place. Supply the current review_revision as revision. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [checker]
+        ownership: checker_same_office_independent
+        office: party_same_office
+        separation_of_duties: true
+        requires_principal: true
+        description: A checker whose active office is in scope and matches the party's serving office, and who is not a contributor to the registration or the maker of the status proposal.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReasonRequest' }
+            examples:
+              example: { $ref: '#/components/examples/ClosureReasonExample' }
+      responses:
+        '200':
+          description: Updated closure review
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClosureReview' }
+              examples:
+                example: { $ref: '#/components/examples/ClosureReturnedExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/tax-types/{reference}/status-requests/{request}/hold:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+      - $ref: '#/components/parameters/ReferencePath'
+      - $ref: '#/components/parameters/RequestPath'
+    post:
+      operationId: post_api_v1_taxpayers_tin_tax_types_reference_status_requests_request_hold
+      tags: [Tax types]
+      summary: Hold a closure for the applicant
+      description: The original maker must give a reason. Daily gate processing pauses. Supply the current review_revision as revision. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [maker]
+        ownership: maker_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A maker whose active office is in scope and matches the party's serving office.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReasonRequest' }
+            examples:
+              example: { $ref: '#/components/examples/ClosureReasonExample' }
+      responses:
+        '200':
+          description: Updated closure review
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClosureReview' }
+              examples:
+                example: { $ref: '#/components/examples/ClosureHeldExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/tax-types/{reference}/status-requests/{request}/resubmit:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+      - $ref: '#/components/parameters/ReferencePath'
+      - $ref: '#/components/parameters/RequestPath'
+    post:
+      operationId: post_api_v1_taxpayers_tin_tax_types_reference_status_requests_request_resubmit
+      tags: [Tax types]
+      summary: Resubmit a returned or held closure
+      description: The original maker lifts the hold or completes corrections. Clearance runs again immediately. Supply the current review_revision as revision. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [maker]
+        ownership: maker_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A maker whose active office is in scope and matches the party's serving office.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ClosureResubmission' }
+            examples:
+              example: { $ref: '#/components/examples/ClosureResubmissionExample' }
+      responses:
+        '200':
+          description: Updated closure review
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClosureReview' }
+              examples:
+                example: { $ref: '#/components/examples/ClosurePendingExample' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -7307,6 +7556,9 @@ components:
       type: object
       required: [reference, registration, target_revision, previous_state, proposed_state, reason, maker, decision_state, created_at, updated_at]
       properties:
+        review_state: { type: string, enum: [pending, returned, held] }
+        review_revision: { type: integer, minimum: 1 }
+        review_reason: { type: string, maxLength: 500 }
         reference: { type: string }
         registration: { type: string }
         target_revision: { type: integer }
@@ -7759,6 +8011,9 @@ components:
       type: object
       required: [channel, reference, taxpayer, target_revision, previous_state, proposed_state, reason, maker, decision_state, created_at, updated_at]
       properties:
+        review_state: { type: string, enum: [pending, returned, held] }
+        review_revision: { type: integer, minimum: 1 }
+        review_reason: { type: string, maxLength: 500 }
         channel: { type: string, enum: [staff, owner] }
         reference: { type: string }
         taxpayer: { type: string }
@@ -7833,7 +8088,9 @@ components:
         case_reference: { type: string }
         taxpayer: { type: string }
         tin: { type: string }
-        ground: { type: string, enum: [death, liquidation, closure, dissolution, permanent_emigration] }
+        ground: { type: string, enum: [death, liquidation, closure, dissolution, permanent_emigration, duplicate_record, administrative_closure] }
+        surviving_tin: { type: string, description: Required for duplicate_record. Must identify another surviving taxpayer. }
+        decision_reference: { type: string, maxLength: 160, description: Required for administrative_closure. }
         source: { type: string, enum: [local_register_check, documentary_evidence] }
         outcome: { type: string, enum: [confirmed, pending, rejected, blocked_missing_proof] }
         evidence_items:
@@ -8251,6 +8508,20 @@ components:
               items: { type: string, maxLength: 32 }
             digital_bank_authority: { type: boolean, deprecated: true, description: Ignored. This flag grants no authority. }
             digital_bank_authority_reference: { type: string, description: Same mandate reference as capture. Rechecked at submission and approval. }
+    ClosureReview:
+      type: object
+      required: [review_state, review_revision]
+      properties:
+        review_state: { type: string, enum: [pending, returned, held] }
+        review_revision: { type: integer, minimum: 1 }
+        review_reason: { type: string, maxLength: 500 }
+    ClosureResubmission:
+      type: object
+      required: [revision]
+      additionalProperties: false
+      properties:
+        revision: { type: integer, minimum: 1 }
+        reason: { type: string, maxLength: 500 }
     ReasonRequest:
       type: object
       required: [revision, reason]
@@ -8715,7 +8986,9 @@ components:
       additionalProperties: false
       properties:
         revision: { type: integer, minimum: 1, description: Optional expected taxpayer revision. }
-        ground: { type: string, enum: [death, liquidation, closure, dissolution, permanent_emigration] }
+        ground: { type: string, enum: [death, liquidation, closure, dissolution, permanent_emigration, duplicate_record, administrative_closure] }
+        surviving_tin: { type: string, description: Required for duplicate_record. Must identify another surviving taxpayer. }
+        decision_reference: { type: string, maxLength: 160, description: Required for administrative_closure. }
         source: { type: string, enum: [local_register_check, documentary_evidence] }
         evidence_items:
           type: array
@@ -9209,6 +9482,16 @@ components:
         opinion: The trust meets the statutory residency test on the supplied facts.
         attachment_digests: { PROOF12345: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa }
         evidence_references: [PROOF12345]
+    ClosureReasonExample:
+      value: { revision: 1, reason: Awaiting supporting documents }
+    ClosureResubmissionExample:
+      value: { revision: 2 }
+    ClosureHeldExample:
+      value: { review_state: held, review_revision: 2, review_reason: Awaiting supporting documents }
+    ClosureReturnedExample:
+      value: { review_state: returned, review_revision: 2, review_reason: Awaiting supporting documents }
+    ClosurePendingExample:
+      value: { review_state: pending, review_revision: 3 }
     ReasonRequestExample:
       value:
         revision: 1

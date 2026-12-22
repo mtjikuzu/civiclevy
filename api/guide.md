@@ -150,6 +150,21 @@ OpenAPI `x-access-policy` extension:
   **ProgressView** is the applicant-safe projection omitting actor, office and
   internal detail. Every error is the RFC 9457 problem shape above.
 
+## Closure review
+
+For a taxpayer or a single tax type, pass the current `review_revision` as
+`revision` to the review action. It starts at 1. An independent checker can
+`send-back` a pending case with a reason. Its maker can `hold` a pending or
+returned case with a reason while waiting for the applicant. Both states
+keep the reservation and gates. The maker uses `resubmit` to resume daily
+processing and recheck clearance immediately. For an owner declaration,
+the latest confirming officer handles maker actions. All confirming officers
+are excluded from checker actions.
+
+In the proposal's `verification` object, `ground: duplicate_record` requires
+`surviving_tin` and `ground: administrative_closure` requires
+`decision_reference`. Neither ground calls the external register.
+
 ## Dates, timestamps, revisions and retries
 
 - **Date-only fields** are documented with `format: date` and use
@@ -266,6 +281,9 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/taxpayers/{tin}/status-requests` | `post_api_v1_taxpayers_tin_status_requests` |
 | POST | `/api/v1/taxpayers/{tin}/status-requests/{request}/approve` | `post_api_v1_taxpayers_tin_status_requests_request_approve` |
 | POST | `/api/v1/taxpayers/{tin}/status-requests/{request}/reject` | `post_api_v1_taxpayers_tin_status_requests_request_reject` |
+| POST | `/api/v1/taxpayers/{tin}/status-requests/{request}/send-back` | `post_api_v1_taxpayers_tin_status_requests_request_send_back` |
+| POST | `/api/v1/taxpayers/{tin}/status-requests/{request}/hold` | `post_api_v1_taxpayers_tin_status_requests_request_hold` |
+| POST | `/api/v1/taxpayers/{tin}/status-requests/{request}/resubmit` | `post_api_v1_taxpayers_tin_status_requests_request_resubmit` |
 | GET | `/api/v1/taxpayers/{tin}/status-requests/{request}/verification` | `get_api_v1_taxpayers_tin_status_requests_request_verification` |
 | POST | `/api/v1/taxpayers/{tin}/status-requests/{request}/verification` | `post_api_v1_taxpayers_tin_status_requests_request_verification` |
 | GET | `/api/v1/taxpayers/{tin}/document-replacements` | `get_api_v1_taxpayers_tin_document_replacements` |
@@ -315,6 +333,9 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/taxpayers/{tin}/tax-types/{reference}/status-requests/{request}/reject` | `post_api_v1_taxpayers_tin_tax_types_reference_status_requests_request_reject` |
 | POST | `/api/v1/taxpayers/{tin}/tax-types/{reference}/status-requests/{request}/withdraw` | `post_api_v1_taxpayers_tin_tax_types_reference_status_requests_request_withdraw` |
 | POST | `/api/v1/taxpayers/{tin}/tax-types/{reference}/status-requests/{request}/cancel` | `post_api_v1_taxpayers_tin_tax_types_reference_status_requests_request_cancel` |
+| POST | `/api/v1/taxpayers/{tin}/tax-types/{reference}/status-requests/{request}/send-back` | `post_api_v1_taxpayers_tin_tax_types_reference_status_requests_request_send_back` |
+| POST | `/api/v1/taxpayers/{tin}/tax-types/{reference}/status-requests/{request}/hold` | `post_api_v1_taxpayers_tin_tax_types_reference_status_requests_request_hold` |
+| POST | `/api/v1/taxpayers/{tin}/tax-types/{reference}/status-requests/{request}/resubmit` | `post_api_v1_taxpayers_tin_tax_types_reference_status_requests_request_resubmit` |
 | GET | `/api/v1/taxpayers/{tin}/tax-types/{reference}/status-requests/{request}/verification` | `get_api_v1_taxpayers_tin_tax_types_reference_status_requests_request_verification` |
 | POST | `/api/v1/taxpayers/{tin}/tax-types/{reference}/status-requests/{request}/verification` | `post_api_v1_taxpayers_tin_tax_types_reference_status_requests_request_verification` |
 | POST | `/api/v1/type-registrations/{reference}/approve` | `post_api_v1_type_registrations_reference_approve` |
