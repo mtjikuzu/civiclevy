@@ -144,9 +144,11 @@ type Contact struct {
 // Profile is the stored proposed party snapshot. Money fields use the exact
 // decimal type so values survive storage and JSON without floating point.
 type Profile struct {
-	DeclaredSize    *string          `json:"declared_size,omitempty"`
-	ownership       []OwnershipParty `json:"-"`
-	OwnershipCipher []byte           `json:"-"`
+	// SimplifiedVATOnly comes from the original registration, never from editable fields.
+	SimplifiedVATOnly bool             `json:"-"`
+	DeclaredSize      *string          `json:"declared_size,omitempty"`
+	ownership         []OwnershipParty `json:"-"`
+	OwnershipCipher   []byte           `json:"-"`
 
 	GivenNames               *string         `json:"given_names,omitempty"`
 	MaritalStatus            *string         `json:"marital_status,omitempty"`

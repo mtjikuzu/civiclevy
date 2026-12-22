@@ -798,7 +798,7 @@ func (p *Pack) checkProcessing() error {
 	if p.Processing.CaptureDays <= 0 {
 		return invalid("processing.captureDays", reasonImpossibleRange)
 	}
-	if p.Processing.DigitalVatDeadlineHours <= 0 {
+	if hours := p.Processing.DigitalVatDeadlineHours; hours <= 0 || int64(hours) > math.MaxInt64/int64(time.Hour) {
 		return invalid("processing.digitalVatDeadlineHours", reasonImpossibleRange)
 	}
 	return p.Processing.Deadlines.validate()
@@ -1155,6 +1155,9 @@ func (p *Pack) checkAgeBounds() error {
 }
 
 func (p *Pack) checkDigitalVAT() error {
+	if !p.HasTaxType(TaxTypeVAT) {
+		return invalid("taxes.types", "digital VAT requires VAT")
+	}
 	const setting = "digitalVatDomesticRequirements"
 	if p.DigitalVATDomesticRequirements == nil {
 		return invalid(setting, "explicit list required")

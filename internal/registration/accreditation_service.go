@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
@@ -107,4 +108,17 @@ func (s *Service) monitorAccreditationExpiryRecordTx(ctx context.Context, tx pgx
 	result.AccreditationExemptionsSuspended++
 	result.AccreditationReviewTasksCreated++
 	return nil
+}
+
+// Digital registration is the authority for these signals across profile revisions.
+func (s *Service) digitalFilingSignals(p partyRecord) []FilingSignal {
+	signals := make([]FilingSignal, 0, len(s.pack.Taxes.Types))
+	for _, tax := range s.pack.Taxes.Types {
+		state := FilingSignalSuppressed
+		if tax.Code == countrypack.TaxTypeVAT {
+			state = FilingSignalActive
+		}
+		signals = append(signals, FilingSignal{Party: p.Reference, TaxType: tax.Code, State: state, UpdatedAt: p.CreatedAt})
+	}
+	return signals
 }
