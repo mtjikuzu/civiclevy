@@ -1,0 +1,77 @@
+package countrypack
+
+import (
+	"slices"
+	"strings"
+
+	"github.com/mtjikuzu/civiclevy/internal/approval"
+)
+
+// ApprovalSchedule declares one named review route in the pack.
+type ApprovalSchedule struct {
+	Chain []approval.Level `json:"chain,omitempty"`
+	Bands []ApprovalBand   `json:"bands,omitempty"`
+}
+
+// ApprovalBand uses decimal amounts in the pack currency. Omit Until for
+// an open upper end.
+type ApprovalBand struct {
+	From  string           `json:"from"`
+	Until *string          `json:"until,omitempty"`
+	Chain []approval.Level `json:"chain"`
+}
+
+const approvalSetting = "approvalSchedules"
+
+func (p *Pack) checkApprovalSchedules() error {
+	for name := range p.ApprovalSchedules {
+		if _, err := p.ApprovalReview(name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ApprovalReview returns a detached schedule and role catalogue to pin at
+// submission. The owner supplies the maker, contributors and any amount.
+func (p *Pack) ApprovalReview(name string) (approval.Review, error) {
+	raw, ok := p.ApprovalSchedules[name]
+	if !ok || strings.TrimSpace(name) == "" {
+		return approval.Review{}, invalid(approvalSetting, reasonMissingCode)
+	}
+	var r approval.Review
+	for _, role := range p.Roles {
+		r.Roles = append(r.Roles, role.Code)
+	}
+	r.Schedule.Chain = slices.Clone(raw.Chain)
+	if raw.Bands != nil {
+		r.Schedule.Bands = make([]approval.Band, len(raw.Bands))
+	}
+	for i, b := range raw.Bands {
+		band, err := p.approvalBand(b)
+		if err != nil {
+			return approval.Review{}, err
+		}
+		r.Schedule.Bands[i] = band
+	}
+	if err := r.Schedule.Validate(r.Roles); err != nil {
+		return approval.Review{}, invalid(approvalSetting, err.Error())
+	}
+	return r, nil
+}
+
+func (p *Pack) approvalBand(b ApprovalBand) (approval.Band, error) {
+	from, err := p.Money(b.From)
+	if err != nil {
+		return approval.Band{}, invalid(approvalSetting, reasonInvalidThreshold)
+	}
+	band := approval.Band{From: from, Chain: slices.Clone(b.Chain)}
+	if b.Until != nil {
+		until, err := p.Money(*b.Until)
+		if err != nil {
+			return approval.Band{}, invalid(approvalSetting, reasonInvalidThreshold)
+		}
+		band.Until = &until
+	}
+	return band, nil
+}
