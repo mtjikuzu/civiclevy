@@ -130,6 +130,7 @@ func testPrincipals() map[string]auth.Principal {
 			Office:  auth.Office("B"),
 			Offices: []auth.Office{"B"},
 		},
+		"fiu": {ID: "investigator", Roles: []auth.Role{auth.RoleFinancialIntelligence}},
 		tokenAuditorA: {
 			ID:      domain.PrincipalID("principal-auditor-a"),
 			Roles:   []auth.Role{auth.RoleAuditor},

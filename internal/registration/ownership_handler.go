@@ -1,63 +1,11 @@
 package registration
 
 import (
-	"context"
 	"fmt"
 	"net/http"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/mtjikuzu/civiclevy/internal/api"
-	"github.com/mtjikuzu/civiclevy/internal/auth"
-	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
-
-// ExportOwnership returns the scoped BODS 0.4 bundle for the latest approved
-// ownership version of one active taxpayer. Only qualified persons are flagged.
-func (s *Service) ExportOwnership(ctx context.Context, actor auth.Principal, requestID, tin string) (BODSExport, error) {
-	var out BODSExport
-	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		export, err := s.exportOwnershipTx(ctx, tx, actor, requestID, tin)
-		if err != nil {
-			return err
-		}
-		out = export
-		return nil
-	})
-	if err != nil {
-		return BODSExport{}, err
-	}
-	return out, nil
-}
-
-func (s *Service) exportOwnershipTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID, tin string) (BODSExport, error) {
-	partyInfo, taxpayer, found, err := loadPartyByTIN(ctx, tx, tin)
-	if err != nil {
-		return BODSExport{}, err
-	}
-	if !found || !actor.HasAnyRole(auth.RoleChecker, auth.RoleAuditor) || !s.officeMatches(actor, partyInfo.Office) {
-		if err := s.recordReadDenied(ctx, tx, actor, auditReadInput{office: refusalOffice(actor), requestID: requestID, purpose: purposeOwnershipRead, targetKind: refusalTargetOwnership, reason: refusalReasonNotFound}); err != nil {
-			return BODSExport{}, err
-		}
-		return BODSExport{}, domain.ErrNotFound
-	}
-	version, payload, ok, err := loadLatestOwnershipVersion(ctx, tx, taxpayer.Reference)
-	if err != nil {
-		return BODSExport{}, err
-	}
-	if !ok {
-		return BODSExport{}, domain.ErrNotFound
-	}
-	parties, err := s.openOwnershipPayload(payload)
-	if err != nil {
-		return BODSExport{}, err
-	}
-	if err := s.recordRead(ctx, tx, actor, auditReadInput{office: partyInfo.Office, requestID: requestID, purpose: purposeOwnershipRead, targetKind: refusalTargetOwnership, target: partyInfo.Reference, reason: "ownership_export"}); err != nil {
-		return BODSExport{}, err
-	}
-	return buildBODSExport(taxpayer, version, parties), nil
-}
 
 func buildBODSExport(taxpayer TaxpayerSummary, version OwnershipVersion, parties []OwnershipParty) BODSExport {
 	export := BODSExport{

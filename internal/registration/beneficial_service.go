@@ -20,8 +20,7 @@ const (
 )
 
 // EffectiveOwnershipAsOf walks the approved ownership graph as of day for the
-// queried taxpayer and aggregates distinct paths per natural person for scoped
-// staff (checker or auditor in the party's serving office).
+// queried taxpayer and aggregates distinct paths per natural person for authorised readers.
 func (s *Service) EffectiveOwnershipAsOf(ctx context.Context, actor auth.Principal, requestID, tin, day string) (EffectiveOwnership, error) {
 	if day == "" {
 		day = s.clock.Now().UTC().Format("2006-01-02")
@@ -29,44 +28,16 @@ func (s *Service) EffectiveOwnershipAsOf(ctx context.Context, actor auth.Princip
 	if !validDay(day) {
 		return EffectiveOwnership{}, validationError(issueList{{Pointer: datePointer, Reason: reasonInvalidDate, Detail: detailInvalidDate}})
 	}
-	var out EffectiveOwnership
-	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		result, err := s.effectiveOwnershipTx(ctx, tx, actor, requestID, tin, day)
-		if err != nil {
-			return err
-		}
-		out = result
-		return nil
-	})
-	if err != nil {
-		return EffectiveOwnership{}, err
-	}
-	return out, nil
-}
-
-func (s *Service) effectiveOwnershipTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID, tin, day string) (EffectiveOwnership, error) {
-	partyInfo, taxpayer, found, err := loadPartyByTIN(ctx, tx, tin)
-	if err != nil {
-		return EffectiveOwnership{}, err
-	}
-	if !found || !actor.HasAnyRole(auth.RoleChecker, auth.RoleAuditor) || !s.officeMatches(actor, partyInfo.Office) {
-		if err := s.recordReadDenied(ctx, tx, actor, auditReadInput{office: refusalOffice(actor), requestID: requestID, purpose: purposeOwnershipRead, targetKind: refusalTargetOwnership, reason: refusalReasonNotFound}); err != nil {
+	return readOwnership(ctx, s, actor, requestID, tin, beneficialReadReason, func(tx pgx.Tx, taxpayer TaxpayerSummary) (EffectiveOwnership, error) {
+		walker := newOwnershipWalker(s, tx, day)
+		if err := walker.walkRoot(ctx, tin); err != nil {
 			return EffectiveOwnership{}, err
 		}
-		return EffectiveOwnership{}, domain.ErrNotFound
-	}
-	walker := newOwnershipWalker(s, tx, day)
-	if err := walker.walkRoot(ctx, tin); err != nil {
-		return EffectiveOwnership{}, err
-	}
-	if err := s.recordRead(ctx, tx, actor, auditReadInput{office: partyInfo.Office, requestID: requestID, purpose: purposeOwnershipRead, targetKind: refusalTargetOwnership, target: partyInfo.Reference, reason: beneficialReadReason}); err != nil {
-		return EffectiveOwnership{}, err
-	}
-	return EffectiveOwnership{
-		Taxpayer: taxpayer.Reference, TIN: tin, AsOf: day,
-		Owners: walker.owners.sorted(), Cycles: walker.cycles,
-	}, nil
+		return EffectiveOwnership{
+			Taxpayer: taxpayer.Reference, TIN: tin, AsOf: day,
+			Owners: walker.owners.sorted(s.pack.ControllingPersons.ThresholdPercent), Cycles: walker.cycles,
+		}, nil
+	})
 }
 
 type graphNode struct {
@@ -188,7 +159,7 @@ func (w *ownershipWalker) recordDirect(tin string, owner OwnershipParty, prefix 
 	links := appendLink(prefix, PathLink{From: tin, To: key, Percent: owner.OwnershipPercent})
 	total := new(big.Rat).Mul(percent, ownerPercent)
 	total.Quo(total, big.NewRat(100, 1))
-	w.owners.add(owner.FullName, owner.Identifier, key, OwnershipPath{Links: links, Percent: formatPercent(total)}, total)
+	w.owners.add(owner.FullName, owner.Identifier, ownerKey{value: key}, OwnershipPath{Links: links, Percent: formatPercent(total)}, total)
 }
 
 func (w *ownershipWalker) followParent(ctx context.Context, from string, link party.Relationship, prefix []PathLink, percent *big.Rat, path []string) error {
@@ -208,7 +179,7 @@ func (w *ownershipWalker) followParent(ctx context.Context, from string, link pa
 		return err
 	}
 	if parent == nil {
-		w.owners.add(link.TIN, "", link.TIN, OwnershipPath{Links: links, Percent: formatPercent(total)}, total)
+		w.owners.add(link.TIN, "", ownerKey{value: link.TIN, unresolved: true}, OwnershipPath{Links: links, Percent: formatPercent(total)}, total)
 		return nil
 	}
 	w.visited[link.TIN] = true
@@ -237,7 +208,12 @@ func appendStrings(path []string, value string) []string {
 }
 
 type ownerAggregation struct {
-	byKey map[string]*ownerRecord
+	byKey map[ownerKey]*ownerRecord
+}
+
+type ownerKey struct {
+	value      string
+	unresolved bool
 }
 
 type ownerRecord struct {
@@ -246,14 +222,14 @@ type ownerRecord struct {
 }
 
 func newOwnerAggregation() *ownerAggregation {
-	return &ownerAggregation{byKey: map[string]*ownerRecord{}}
+	return &ownerAggregation{byKey: map[ownerKey]*ownerRecord{}}
 }
 
-func (a *ownerAggregation) add(fullName, identifier, key string, path OwnershipPath, percent *big.Rat) {
+func (a *ownerAggregation) add(fullName, identifier string, key ownerKey, path OwnershipPath, percent *big.Rat) {
 	record, ok := a.byKey[key]
 	if !ok {
 		record = &ownerRecord{
-			EO:    EffectiveOwner{Key: key, FullName: fullName, Identifier: identifier},
+			EO:    EffectiveOwner{Key: key.value, FullName: fullName, Identifier: identifier},
 			total: new(big.Rat),
 		}
 		a.byKey[key] = record
@@ -265,15 +241,22 @@ func (a *ownerAggregation) add(fullName, identifier, key string, path OwnershipP
 	record.total.Add(record.total, percent)
 }
 
-func (a *ownerAggregation) sorted() []EffectiveOwner {
-	keys := make([]string, 0, len(a.byKey))
+func (a *ownerAggregation) sorted(thresholdPercent int) []EffectiveOwner {
+	threshold := big.NewRat(int64(thresholdPercent), 1)
+	keys := make([]ownerKey, 0, len(a.byKey))
 	for key := range a.byKey {
 		keys = append(keys, key)
 	}
-	sort.Strings(keys)
+	sort.Slice(keys, func(i, j int) bool {
+		if keys[i].value == keys[j].value {
+			return !keys[i].unresolved && keys[j].unresolved
+		}
+		return keys[i].value < keys[j].value
+	})
 	out := make([]EffectiveOwner, 0, len(keys))
 	for _, key := range keys {
 		record := a.byKey[key]
+		record.EO.Qualified = !key.unresolved && record.total.Cmp(threshold) >= 0
 		record.EO.EffectivePercent = formatPercent(record.total)
 		out = append(out, record.EO)
 	}

@@ -303,10 +303,12 @@ type VAT struct {
 
 // Taxes holds the tax catalogue and its shared horizon.
 type Taxes struct {
-	RefundTypes      []string  `json:"refundTypes"`
-	StartHorizonDays int       `json:"startHorizonDays"`
-	Types            []TaxType `json:"types"`
-	VAT              VAT       `json:"vat"`
+	CustomsLookbackMonths int       `json:"customsLookbackMonths"`
+	ImportType            string    `json:"importType"`
+	RefundTypes           []string  `json:"refundTypes"`
+	StartHorizonDays      int       `json:"startHorizonDays"`
+	Types                 []TaxType `json:"types"`
+	VAT                   VAT       `json:"vat"`
 }
 
 // TurnoverBand is one size-band lower boundary. Money values are decimal
@@ -348,18 +350,20 @@ type Risk struct {
 // CredentialPolicy configures W3C Verifiable Credential 2.0 issuance and the
 // public offline verification key. Key material is synthetic and local.
 type CredentialPolicy struct {
-	NoticeTypes              []string `json:"noticeTypes"`
-	NoticeSerialPrefix       string   `json:"noticeSerialPrefix"`
-	StatusListURL            string   `json:"statusListURL"`
-	Issuer                   string   `json:"issuer"`
-	Contexts                 []string `json:"contexts"`
-	RegistrationTypes        []string `json:"registrationTypes"`
-	TaxTypeTypes             []string `json:"taxTypeTypes"`
-	RegistrationSerialPrefix string   `json:"registrationSerialPrefix"`
-	TaxTypeSerialPrefix      string   `json:"taxTypeSerialPrefix"`
-	KeyID                    string   `json:"keyId"`
-	PublicKey                string   `json:"publicKey"`
-	SigningSeed              string   `json:"signingSeed"`
+	Validity                 map[string]CredentialValidity `json:"validity,omitempty"`
+	IdentityReminderDays     []int                         `json:"identityReminderDays,omitempty"`
+	NoticeTypes              []string                      `json:"noticeTypes"`
+	NoticeSerialPrefix       string                        `json:"noticeSerialPrefix"`
+	StatusListURL            string                        `json:"statusListURL"`
+	Issuer                   string                        `json:"issuer"`
+	Contexts                 []string                      `json:"contexts"`
+	RegistrationTypes        []string                      `json:"registrationTypes"`
+	TaxTypeTypes             []string                      `json:"taxTypeTypes"`
+	RegistrationSerialPrefix string                        `json:"registrationSerialPrefix"`
+	TaxTypeSerialPrefix      string                        `json:"taxTypeSerialPrefix"`
+	KeyID                    string                        `json:"keyId"`
+	PublicKey                string                        `json:"publicKey"`
+	SigningSeed              string                        `json:"signingSeed"`
 }
 
 // Delivery holds the joint delivery retry policy.

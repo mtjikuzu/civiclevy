@@ -77,6 +77,7 @@ func (p *Pack) validate(now time.Time) error {
 		p.checkProcessing,
 		p.checkDiscovery,
 		p.checkCredential,
+		p.checkCredentialValidity,
 	}
 	for _, check := range checks {
 		if err := check(); err != nil {
@@ -759,6 +760,12 @@ func (p *Pack) checkDeregistrationRange() error {
 }
 
 func (p *Pack) checkTaxesRange() error {
+	if p.Taxes.CustomsLookbackMonths <= 0 {
+		return invalid("taxes.customsLookbackMonths", reasonImpossibleRange)
+	}
+	if !p.HasTaxType(p.Taxes.ImportType) || p.Taxes.ImportType == TaxTypeVAT {
+		return invalid("taxes.importType", "expected a registered non-VAT type")
+	}
 	if p.Taxes.StartHorizonDays <= 0 {
 		return invalid("taxes.startHorizonDays", reasonImpossibleRange)
 	}

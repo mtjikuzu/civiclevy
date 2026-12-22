@@ -23,12 +23,13 @@ type OutstandingReturn struct {
 // returns onto a case deadline and PeriodThrough excludes later periods from
 // preparation.
 type FilingQuery struct {
-	Taxpayer      string
-	TIN           string
-	TaxType       string
-	Through       string
-	DueDate       string
-	PeriodThrough string
+	Taxpayer       string
+	TIN            string
+	TaxType        string
+	Through        string
+	DueDate        string
+	PeriodThrough  string
+	IncludeMissing bool // Include obligations without a prepared return in read-only checks.
 }
 
 // FilingSimulation is the Filing port used by suspension requests. Preparing
@@ -55,6 +56,7 @@ type LocalFilingSimulation struct {
 	mu       sync.RWMutex
 	returns  map[string][]simulatedReturn
 	missing  map[string][]OutstandingReturn
+	drafts   map[string][]string
 	prepared []OutstandingReturn
 }
 
@@ -227,6 +229,13 @@ func (f *LocalFilingSimulation) OutstandingReturns(_ context.Context, query Fili
 	for _, entry := range entries {
 		if !entry.fulfilled {
 			items = append(items, entry.OutstandingReturn)
+		}
+	}
+	if query.IncludeMissing {
+		for _, item := range f.missing[filingKey(query.Taxpayer, query.TaxType)] {
+			if !simulatedReturnExists(entries, item) {
+				items = append(items, trimOutstandingReturn(item))
+			}
 		}
 	}
 	return outstandingThrough(items, query.Through)

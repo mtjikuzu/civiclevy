@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,6 +27,7 @@ type Document struct {
 	ID                string       `json:"id"`
 	Type              []string     `json:"type"`
 	Issuer            string       `json:"issuer"`
+	ValidUntil        string       `json:"validUntil,omitempty"`
 	ValidFrom         string       `json:"validFrom"`
 	CredentialSubject Subject      `json:"credentialSubject"`
 }
@@ -47,6 +49,9 @@ type Subject struct {
 // IssueInput describes one credential issuance. IssuanceKey selects the stable
 // serial and makes repeated deliveries converge.
 type IssueInput struct {
+	// A replacement inherits the original validity, including an open end.
+	Replacement           bool
+	ValidUntil            *time.Time
 	PhysicalAddress       string
 	StatusIndex           *int64
 	Reason                string
@@ -71,6 +76,7 @@ type SignedCredential struct {
 // Signer signs registry credentials with Ed25519 JOSE using pack-configured
 // issuer, contexts, credential types, serial prefixes and local keys.
 type Signer struct {
+	validity         map[string]countrypack.CredentialValidity
 	verificationBase string
 	statusURL        string
 	noticeTypes      []string
@@ -113,6 +119,7 @@ func NewSigner(pack *countrypack.Pack) (*Signer, error) {
 		return nil, fmt.Errorf("credential signer: public key does not match signing seed")
 	}
 	return &Signer{
+		validity:         policy.Validity,
 		verificationBase: policy.VerificationBaseURL(),
 		statusURL:        policy.StatusListURL, noticeTypes: append([]string(nil), policy.NoticeTypes...), noticePrefix: policy.NoticeSerialPrefix,
 		issuer: policy.Issuer, contexts: append([]string(nil), policy.Contexts...),
@@ -187,6 +194,22 @@ func (s *Signer) validateInput(input IssueInput) (IssueInput, error) {
 	return input, nil
 }
 
+func (s *Signer) validUntil(in IssueInput) string {
+	end := in.ValidUntil
+	if !in.Replacement {
+		days := s.validity[in.Kind].Days
+		if days == 0 {
+			return ""
+		}
+		day := in.IssuedAt.UTC().AddDate(0, 0, days-1)
+		end = &day
+	}
+	if end == nil {
+		return ""
+	}
+	return end.UTC().Format(time.DateOnly) + "T23:59:59Z"
+}
+
 // Sign builds and signs one W3C Verifiable Credential 2.0 with an Ed25519 JOSE
 // proof. The serial is stable for the issuance key.
 func (s *Signer) Sign(input IssueInput) (SignedCredential, error) {
@@ -203,11 +226,12 @@ func (s *Signer) Sign(input IssueInput) (SignedCredential, error) {
 		types = s.noticeTypes
 	}
 	document := Document{
-		Context:   append([]string(nil), s.contexts...),
-		ID:        "urn:civiclevy:credential:" + serial,
-		Type:      append([]string(nil), types...),
-		Issuer:    s.issuer,
-		ValidFrom: normalized.IssuedAt.UTC().Format(time.RFC3339),
+		Context:    append([]string(nil), s.contexts...),
+		ID:         "urn:civiclevy:credential:" + serial,
+		Type:       append([]string(nil), types...),
+		Issuer:     s.issuer,
+		ValidUntil: s.validUntil(normalized),
+		ValidFrom:  normalized.IssuedAt.UTC().Format(time.RFC3339),
 		CredentialSubject: Subject{
 			ID:                    normalized.Taxpayer,
 			PhysicalAddress:       normalized.PhysicalAddress,
@@ -311,17 +335,16 @@ func validateDocument(document Document) error {
 		document.CredentialSubject.TIN == "" || document.CredentialSubject.RegistrationReference == "" || document.CredentialSubject.EffectiveDate == "" {
 		return errors.New("credential verification: incomplete credential")
 	}
-	hasType := false
-	for _, t := range document.Type {
-		if t == "VerifiableCredential" {
-			hasType = true
-		}
-	}
-	if !hasType {
+	if !slices.Contains(document.Type, "VerifiableCredential") {
 		return errors.New("credential verification: missing VerifiableCredential type")
 	}
 	if _, err := time.Parse(time.RFC3339, document.ValidFrom); err != nil {
 		return errors.New("credential verification: invalid validFrom")
+	}
+	if document.ValidUntil != "" {
+		if _, err := time.Parse(time.RFC3339, document.ValidUntil); err != nil {
+			return errors.New("credential verification: invalid validUntil")
+		}
 	}
 	if _, err := time.Parse("2006-01-02", document.CredentialSubject.EffectiveDate); err != nil {
 		return errors.New("credential verification: invalid effective date")
@@ -398,13 +421,13 @@ func IssueSigned(ctx context.Context, db store.DBTX, req SignedIssueRequest, now
 	record, err := scanSignedRecord(db.QueryRow(ctx,
 		`INSERT INTO issued_credential
 		 (reference, taxpayer, tax_type, kind, serial, status, issued_at, created_at, updated_at,
-		  issuance_key, registration_reference, effective_date, key_id, credential, status_index)
-		 VALUES ($1, $2, $3, $4, $5, 'valid', $6, $7, $7, $8, $9, $10::date, $11, $12, $13::text::bigint)
+		  issuance_key, registration_reference, effective_date, key_id, credential, status_index, valid_until)
+		 VALUES ($1, $2, $3, $4, $5, 'valid', $6, $7, $7, $8, $9, $10::date, $11, $12, $13::text::bigint, NULLIF($14, '')::date)
 		 ON CONFLICT DO NOTHING
 		 RETURNING `+signedCredentialColumns,
 		reference, req.Taxpayer, req.TaxType, req.Kind, req.Signed.Serial,
 		req.IssuedAt.UTC(), now.UTC(), req.IssuanceKey, req.RegistrationReference,
-		req.EffectiveDate, req.KeyID, req.Signed.Compact, index,
+		req.EffectiveDate, req.KeyID, req.Signed.Compact, index, req.Signed.Document.ValidUntil,
 	))
 	if err == nil {
 		return record, nil
@@ -459,15 +482,15 @@ func SupersedeTx(ctx context.Context, tx pgx.Tx, taxpayer, registration, date st
           AND c.kind IN ('registration', 'tax_type') AND c.status = 'valid' AND c.credential <> ''
           AND ($2 = '' OR (c.kind = 'tax_type' AND c.registration_reference = $2))
         RETURNING c.kind, c.taxpayer, t.tin, c.tax_type, c.registration_reference,
-                  to_char(c.effective_date, 'YYYY-MM-DD')`, taxpayer, registration, date, now.UTC())
+                  to_char(c.effective_date, 'YYYY-MM-DD'), c.valid_until`, taxpayer, registration, date, now.UTC())
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var inputs []IssueInput
 	for rows.Next() {
-		var in IssueInput
-		if err := rows.Scan(&in.Kind, &in.Taxpayer, &in.TIN, &in.TaxType, &in.RegistrationReference, &in.EffectiveDate); err != nil {
+		in := IssueInput{Replacement: true}
+		if err := rows.Scan(&in.Kind, &in.Taxpayer, &in.TIN, &in.TaxType, &in.RegistrationReference, &in.EffectiveDate, &in.ValidUntil); err != nil {
 			return nil, err
 		}
 		inputs = append(inputs, in)

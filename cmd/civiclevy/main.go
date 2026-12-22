@@ -150,7 +150,7 @@ func wireStoreServices(ctx context.Context, st *store.Store, pack *countrypack.P
 	migrationSvc := migration.NewService(st, pack, writer, c)
 	opts := []server.Option{
 		server.WithStatusList(signer.StatusHandler(st, c)),
-		server.WithVerification(signer.VerificationHandler(st)),
+		server.WithVerification(signer.VerificationHandler(st, c)),
 		server.WithRoute("/api/v1/parties/", party.NewHandler(svc)),
 		server.WithRoute(statistics.Path, statistics.NewHandler(statistics.NewService(st, pack))),
 		server.WithRoute("/api/v1/migrations/", migration.NewHandler(migrationSvc)),
@@ -321,6 +321,7 @@ func demoPrincipals() map[string]auth.Principal {
 			Offices: []auth.Office{"A"},
 			Fields:  []string{profileScope},
 		},
+		"fiu": {ID: "investigator", Roles: []auth.Role{auth.RoleFinancialIntelligence}},
 		"auditor-a": {
 			ID:      domain.PrincipalID("principal-auditor-a"),
 			Roles:   []auth.Role{auth.RoleAuditor},

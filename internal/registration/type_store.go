@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
@@ -457,4 +458,26 @@ func insertActivationBlockIfNew(ctx context.Context, db store.DBTX, registration
 		return false, fmt.Errorf("record type activation block: %w", err)
 	}
 	return tag.RowsAffected() == 1, nil
+}
+
+// PostgreSQL calendar subtraction clamps month ends to the last valid day.
+func loadCustomsFacts(ctx context.Context, db store.DBTX, taxpayer, today string, taxes countrypack.Taxes) (customsFacts, error) {
+	var f customsFacts
+	err := db.QueryRow(ctx, `
+ WITH recent AS (
+   SELECT direction FROM synthetic_customs_declaration
+   WHERE taxpayer=$1 AND status='accepted'
+     AND declared_on BETWEEN ($2::date - make_interval(months => $3))::date AND $2::date
+ ), registered AS (
+   SELECT type FROM type_registration
+   WHERE taxpayer=$1 AND state IN ('active','approved','pending')
+ )
+ SELECT EXISTS (SELECT FROM synthetic_customs_source WHERE available),
+        EXISTS (SELECT FROM recent),
+        EXISTS (SELECT FROM recent WHERE direction='import'),
+        EXISTS (SELECT FROM registered WHERE type=$4),
+        EXISTS (SELECT FROM registered WHERE type=$5)`,
+		taxpayer, today, taxes.CustomsLookbackMonths, taxes.ImportType, countrypack.TaxTypeVAT).
+		Scan(&f.available, &f.declarations, &f.imports, &f.registeredImport, &f.registeredVAT)
+	return f, err
 }

@@ -67,8 +67,10 @@ info:
     caching. It takes no identifier and returns 503 if status is unavailable.
 
     GET `/v/{serial}` is also public. It returns 200 application/json with
-    only two booleans, `signature_valid` for the signed issuer and serial
+    `signature_valid` for the signed issuer and serial
     and `current` for the registry state. Both must be true for acceptance.
+    After the last valid UTC day, `lapsed` is true and `current` is false.
+    The response omits `lapsed` otherwise.
     Unknown or unsigned serials return 404 and unavailable checks return 503.
     GET and HEAD are allowed. Other methods return 405. Responses use no-store.
 
@@ -2521,14 +2523,14 @@ paths:
       operationId: get_api_v1_taxpayers_tin_ownership_export
       tags: [Taxpayer]
       summary: Export scoped BODS 0.4 ownership statements
-      description: Returns the scoped BODS 0.4 entity, person and relationship statements for the latest approved ownership version, flagging only natural persons that meet the pack threshold or effective control. Records a protected read.
+      description: Returns the scoped BODS 0.4 entity, person and relationship statements for the latest approved ownership version, flagging only natural persons that meet the pack threshold or effective control. Access and refusals are logged.
       x-access-policy:
-        roles: [checker, auditor]
-        ownership: staff_same_office
-        office: party_same_office
+        roles: [checker, auditor, financial_intelligence]
+        ownership: staff_or_scoped_investigator
+        office: party_same_office_for_staff
         separation_of_duties: false
         requires_principal: true
-        description: A checker or auditor whose active office is in scope and matches the party's serving office.
+        description: A same-office checker or auditor, or a financial intelligence investigator with a current warrant or agreement covering this taxpayer.
       responses:
         '200':
           description: BODS 0.4 ownership export
@@ -2548,16 +2550,16 @@ paths:
       operationId: get_api_v1_taxpayers_tin_effective_ownership
       tags: [Taxpayer]
       summary: Trace effective beneficial ownership
-      description: Traverses the approved direct ownership and parent-link graph as of the selected date-only day for scoped staff in the party's serving office. Multiplies shares along each path, aggregates distinct paths per natural person, stops cycles without counting a stake twice and records a protected read.
+      description: Traverses the approved direct ownership and parent-link graph as of the selected date-only day for one authorised taxpayer. Multiplies shares along each path, aggregates distinct paths per natural person, stops cycles without counting a stake twice and flags natural persons whose aggregate meets the pack threshold. Investigator authority is checked at request time regardless of the graph date. Access and refusals are logged.
       parameters:
         - $ref: '#/components/parameters/DateQuery'
       x-access-policy:
-        roles: [checker, auditor]
-        ownership: staff_same_office
-        office: party_same_office
+        roles: [checker, auditor, financial_intelligence]
+        ownership: staff_or_scoped_investigator
+        office: party_same_office_for_staff
         separation_of_duties: false
         requires_principal: true
-        description: A checker or auditor whose active office is in scope and matches the party's serving office.
+        description: A same-office checker or auditor, or a financial intelligence investigator with a current warrant or agreement covering this taxpayer.
       responses:
         '200':
           description: Effective beneficial ownership as of the requested day
@@ -8418,10 +8420,23 @@ components:
         order:
           type: array
           items: { $ref: '#/components/schemas/DailyWorkStep' }
+    CustomsReadiness:
+      type: object
+      description: Advisory checks against recent accepted declarations. Warnings are null when the simulated source is unavailable.
+      required: [status, warnings]
+      properties:
+        status: { type: string, enum: [available, unavailable] }
+        warnings:
+          type: [array, 'null']
+          uniqueItems: true
+          items: { type: string, enum: [missing_import_registration, vat_review] }
     TypeRegistrationBatch:
       type: object
       required: [taxpayer, tin, registrations]
       properties:
+        customs_readiness:
+          description: Present for VAT requests, evaluated before the batch is registered.
+          $ref: '#/components/schemas/CustomsReadiness'
         taxpayer: { type: string }
         tin: { type: string }
         registrations:
@@ -8431,6 +8446,9 @@ components:
       type: object
       required: [pack_version, context, eligibility]
       properties:
+        customs_readiness:
+          description: Present for existing taxpayer evaluations.
+          $ref: '#/components/schemas/CustomsReadiness'
         pack_version: { type: string }
         context: { type: string, enum: [onboarding, later] }
         eligibility:
@@ -8859,13 +8877,14 @@ components:
           items: { $ref: '#/components/schemas/CycleFlag' }
     EffectiveOwner:
       type: object
-      required: [key, full_name, effective_percent, paths]
+      required: [key, full_name, effective_percent, qualified, paths]
       additionalProperties: false
       properties:
         key: { type: string }
         full_name: { type: string }
         identifier: { type: string }
         effective_percent: { type: string }
+        qualified: { type: boolean }
         paths:
           type: array
           items: { $ref: '#/components/schemas/OwnershipPath' }
@@ -9746,6 +9765,7 @@ components:
             full_name: Ada Lovelace
             identifier: ADA-ID
             effective_percent: '30'
+            qualified: true
             paths:
               - links:
                   - from: '000000012'
