@@ -37,7 +37,7 @@ small { display:block; font-size:1rem }
 <h1>Taxpayer registration</h1>
 <noscript>Enable JavaScript to complete this form.</noscript>
 <div id="errors" role="alert" tabindex="-1"></div>
-<p id="status" role="status"></p>
+<output id="status"></output>
 <form id="start" autocomplete="off">
 <label>Applicant token<input id="token" type="password" required autocomplete="off"></label>
 <fieldset><legend>Continue a saved application</legend>
@@ -53,7 +53,7 @@ small { display:block; font-size:1rem }
 </fieldset>
 </form>
 <form id="editor" hidden autocomplete="off" novalidate>
-<h2 id="ready" tabindex="-1"></h2>
+<h2 id="ready" tabindex="-1">Registration draft</h2>
 <button id="submit" type="button" hidden>Submit application</button>
 <p>Keep your draft reference to return later. Fields marked * are required. Save to check your answers before submitting.</p>
 <div id="fields"></div>
