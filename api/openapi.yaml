@@ -641,6 +641,32 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/registrations/overdue-reviews:
+    get:
+      operationId: get_api_v1_registrations_overdue_reviews
+      tags: [Registration]
+      summary: List overdue registration reviews
+      description: Returns current submitted or held revisions escalated by the daily job for exceeding the review deadline in the supervisor's office.
+      x-access-policy:
+        roles: [supervisor]
+        ownership: own_office
+        office: own_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A supervisor lists overdue reviews in their active office.
+      responses:
+        '200':
+          description: Overdue reviews
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Application' }
+              examples:
+                example: { $ref: '#/components/examples/ReviewQueueExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/registrations/review-queue:
     get:
       operationId: get_api_v1_registrations_review_queue

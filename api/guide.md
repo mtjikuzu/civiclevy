@@ -201,6 +201,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/registrations/light` | `post_api_v1_registrations_light` |
 | GET | `/api/v1/registrations/{id}` | `get_api_v1_registrations_id` |
 | GET | `/api/v1/registrations/{id}/changes` | `get_api_v1_registrations_id_changes` |
+| GET | `/api/v1/registrations/overdue-reviews` | `get_api_v1_registrations_overdue_reviews` |
 | GET | `/api/v1/registrations/review-queue` | `get_api_v1_registrations_review_queue` |
 | GET | `/api/v1/registrations/shared-contacts` | `get_api_v1_registrations_shared_contacts` |
 | POST | `/api/v1/registrations/{id}/submit` | `post_api_v1_registrations_id_submit` |
@@ -365,6 +366,7 @@ Operation families:
   deciding. Owners or same-office makers withdraw (`/withdraw`) and revise
   (`/revise`). `GET /api/v1/registrations/{id}` is owner-or-scoped-staff;
   `GET /api/v1/registrations/review-queue` lists the checker's own office.
+  Supervisors use `GET /api/v1/registrations/overdue-reviews` for their office’s current review breaches. The daily run escalates review, correction and legal opinion deadlines separately. Legal referrals pause the review clock until answered or withdrawn.
   `GET /api/v1/registrations/shared-contacts` groups current primary email and phone values shared by multiple parties in the checker’s office and field scope.
   `GET /api/v1/registrations/{id}/changes` returns a profile amendment's
   immutable before/after field changes for the requested `from_revision` and

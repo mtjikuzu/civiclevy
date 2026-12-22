@@ -215,6 +215,9 @@ func (s *Service) runDailyWork(ctx context.Context, actor auth.Principal, reques
 // clearance recheck stages in pack order.
 func (s *Service) monitorDueWorkTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
 	requestID, day string, now time.Time, result *DueWorkResult) error {
+	if err := s.escalateRegistrationDeadlines(ctx, tx, string(actor.ID), requestID, now); err != nil {
+		return err
+	}
 	if err := s.monitorSuspensionExpiryTx(ctx, tx, actor, requestID, day, now, result); err != nil {
 		return err
 	}

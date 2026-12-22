@@ -146,6 +146,13 @@ var (
 		Description:       "A checker with an assigned active office in scope; only shared contacts within the checker’s field and office scope are listed.",
 	}
 
+	overdueReviewsAccess = httproute.Access{
+		Roles:             []string{accessRoleSupervisor},
+		Ownership:         accessOfficeOwn,
+		Office:            accessOfficeOwn,
+		RequiresPrincipal: true,
+		Description:       "A supervisor lists overdue reviews in their active office.",
+	}
 	applicationCheckerQueueAccess = httproute.Access{
 		Roles:             []string{accessRoleChecker},
 		Ownership:         accessOfficeOwn,
@@ -292,7 +299,8 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/registrations/{id}/pass/revocation", h.handlePassAction(actionPassRequested), httproute.POST(applicationMakerAccess))
 	mux.Handle("/api/v1/registrations/{id}/pass/revocation/approve", h.handlePassAction(actionPassRevoked), httproute.POST(applicationCheckerAccess))
 	mux.Handle("/api/v1/registrations/shared-contacts", h.handleSharedContacts, httproute.GET(sharedContactAccess))
-	mux.Handle("/api/v1/registrations/review-queue", h.handleQueue, httproute.GET(applicationCheckerQueueAccess))
+	mux.Handle("/api/v1/registrations/overdue-reviews", h.handleQueue(h.svc.OverdueReviews), httproute.GET(overdueReviewsAccess))
+	mux.Handle("/api/v1/registrations/review-queue", h.handleQueue(h.svc.ReviewQueue), httproute.GET(applicationCheckerQueueAccess))
 	mux.Handle("/api/v1/registrations/{id}", h.handleApplication, httproute.GET(applicationOwnerOrStaffAccess))
 	mux.Handle("/api/v1/registrations/{id}/changes", h.handleChanges, httproute.GET(applicationChangesAccess))
 	mux.Handle("/api/v1/registrations/{id}/submit", h.handleSubmit, httproute.POST(applicationOwnerOrMakerAccess))
@@ -507,21 +515,23 @@ func (h handler) handleSharedContacts(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, items)
 }
 
-func (h handler) handleQueue(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeMethodNotAllowed(w, r, http.MethodGet)
-		return
+func (h handler) handleQueue(list func(context.Context, auth.Principal, string) ([]Application, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			writeMethodNotAllowed(w, r, http.MethodGet)
+			return
+		}
+		principal, ok := principalFrom(w, r)
+		if !ok {
+			return
+		}
+		apps, err := list(r.Context(), principal, api.RequestID(r.Context()))
+		if err != nil {
+			writeError(w, r, err)
+			return
+		}
+		writeJSON(w, apps)
 	}
-	principal, ok := principalFrom(w, r)
-	if !ok {
-		return
-	}
-	apps, err := h.svc.ReviewQueue(r.Context(), principal, api.RequestID(r.Context()))
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	writeJSON(w, apps)
 }
 
 func (h handler) handleApplication(w http.ResponseWriter, r *http.Request) {

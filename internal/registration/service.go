@@ -1466,11 +1466,21 @@ func (s *Service) Get(ctx context.Context, actor auth.Principal, requestID, refe
 
 // ReviewQueue lists submitted and held applications for the checker's office.
 func (s *Service) ReviewQueue(ctx context.Context, actor auth.Principal, requestID string) ([]Application, error) {
-	if actor.ID == "" || !actor.HasRole(auth.RoleChecker) || !s.validStaffOffice(actor) {
+	return s.applicationQueue(ctx, actor, requestID, auth.RoleChecker, refusalTargetQueue, listQueue)
+}
+
+// OverdueReviews lists current review breaches in the supervisor's office.
+func (s *Service) OverdueReviews(ctx context.Context, actor auth.Principal, requestID string) ([]Application, error) {
+	return s.applicationQueue(ctx, actor, requestID, auth.RoleSupervisor, "overdue-reviews", listOverdueReviews)
+}
+
+func (s *Service) applicationQueue(ctx context.Context, actor auth.Principal, requestID string, role auth.Role, target string,
+	list func(context.Context, store.DBTX, string) ([]Application, error)) ([]Application, error) {
+	if actor.ID == "" || !actor.HasRole(role) || !s.validStaffOffice(actor) {
 		var outcomeErr error
 		err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 			outcomeErr = domain.ErrForbidden
-			return s.recordReadDenied(ctx, tx, actor, auditReadInput{office: refusalOffice(actor), requestID: requestID, purpose: audit.PurposeReadSearch, targetKind: refusalTargetQueue, reason: refusalReasonForbidden})
+			return s.recordReadDenied(ctx, tx, actor, auditReadInput{office: refusalOffice(actor), requestID: requestID, purpose: audit.PurposeReadSearch, targetKind: target, reason: refusalReasonForbidden})
 		})
 		if err != nil {
 			return nil, err
@@ -1479,11 +1489,11 @@ func (s *Service) ReviewQueue(ctx context.Context, actor auth.Principal, request
 	}
 	var out []Application
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		apps, err := listQueue(ctx, tx, string(actor.Office))
+		apps, err := list(ctx, tx, string(actor.Office))
 		if err != nil {
 			return err
 		}
-		if err := s.recordRead(ctx, tx, actor, auditReadInput{office: string(actor.Office), requestID: requestID, purpose: audit.PurposeReadSearch, targetKind: refusalTargetQueue, target: refusalTargetQueue, reason: "review_queue_read"}); err != nil {
+		if err := s.recordRead(ctx, tx, actor, auditReadInput{office: string(actor.Office), requestID: requestID, purpose: audit.PurposeReadSearch, targetKind: target, target: target, reason: "review_queue_read"}); err != nil {
 			return err
 		}
 		out = apps

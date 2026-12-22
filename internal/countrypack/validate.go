@@ -800,7 +800,7 @@ func (p *Pack) checkProcessing() error {
 	if p.Processing.DigitalVatDeadlineHours <= 0 {
 		return invalid("processing.digitalVatDeadlineHours", reasonImpossibleRange)
 	}
-	return nil
+	return p.Processing.Deadlines.validate()
 }
 
 func (p *Pack) checkDiscovery() error {

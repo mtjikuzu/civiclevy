@@ -399,8 +399,9 @@ type Lifecycle struct {
 
 // Processing holds application processing clock policy.
 type Processing struct {
-	CaptureDays             int `json:"captureDays"`
-	DigitalVatDeadlineHours int `json:"digitalVatDeadlineHours"`
+	Deadlines               RegistrationDeadlines `json:"deadlines"`
+	CaptureDays             int                   `json:"captureDays"`
+	DigitalVatDeadlineHours int                   `json:"digitalVatDeadlineHours"`
 }
 
 // DiscoverySource is one configured third-party discovery source.
