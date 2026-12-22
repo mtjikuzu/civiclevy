@@ -26,6 +26,8 @@ func TaxChoiceFacts(profile Profile, today string, initial, skipStart bool) coun
 		employees = *profile.EmployeeCount
 	}
 	return countrypack.TaxChoiceFacts{
+		Individual:        profile.GivenNames != nil && profile.LegalForm == nil,
+		LegalForm:         profileString(profile.LegalForm),
 		SimplifiedVATOnly: profile.SimplifiedVATOnly || profile.DigitalVAT != nil,
 		Resident:          profileString(profile.ResidenceStatus) == residenceResident,
 		EconomicActivity:  profileFlag(profile.EconomicActivity),
@@ -120,10 +122,9 @@ func EvaluateTaxChoices(profile Profile, choices []countrypack.TaxChoice, pack *
 func ValidateTaxChoices(profile Profile, choices []countrypack.TaxChoice, pack *countrypack.Pack, today string, initial bool, opts ...countrypack.EvalOption) ([]countrypack.TaxChoice, []countrypack.TaxDecision, []FieldIssue) {
 	normalized, bad, issues := prepareTaxChoices(choices, pack, initial, today)
 	facts := TaxChoiceFacts(profile, today, initial, false)
-	decisions := make([]countrypack.TaxDecision, 0, len(normalized))
+	decisions := pack.EvaluateTaxChoices(normalized, facts, opts...)
 	for i, choice := range normalized {
-		decision := pack.EvaluateTaxChoice(choice, facts, opts...)
-		decisions = append(decisions, decision)
+		decision := decisions[i]
 		if bad[i] {
 			continue
 		}
@@ -132,7 +133,7 @@ func ValidateTaxChoices(profile Profile, choices []countrypack.TaxChoice, pack *
 		case decision.Outcome == countrypack.TaxOutcomeRefused:
 			issues = append(issues, FieldIssue{
 				Pointer: base,
-				Reason:  selectionRefusedReason,
+				Reason:  selectionReason(decision),
 				Detail:  "selection is refused: " + strings.Join(decision.Reasons, ", "),
 			})
 		case decision.Outcome == countrypack.TaxOutcomeVoluntaryOnly && !choice.Voluntary:
@@ -153,20 +154,19 @@ func ValidateCompulsoryTaxChoices(profile Profile, choices []countrypack.TaxChoi
 	statutoryStart, today string, opts ...countrypack.EvalOption) ([]countrypack.TaxChoice, []countrypack.TaxDecision, []FieldIssue) {
 	normalized, bad, issues := prepareTaxChoices(choices, pack, false, today)
 	facts := TaxChoiceFacts(profile, today, false, true)
-	decisions := make([]countrypack.TaxDecision, 0, len(normalized))
+	decisions := pack.EvaluateTaxChoices(normalized, facts, opts...)
 	for i := range normalized {
 		normalized[i].RequestedStart = statutoryStart
 		normalized[i].Voluntary = false
-		decision := pack.EvaluateTaxChoice(normalized[i], facts, opts...)
-		decision.RequestedStart = statutoryStart
-		decisions = append(decisions, decision)
+		decisions[i].RequestedStart = statutoryStart
+		decision := decisions[i]
 		if bad[i] {
 			continue
 		}
 		if decision.Outcome == countrypack.TaxOutcomeRefused {
 			issues = append(issues, FieldIssue{
 				Pointer: selectionPointerPrefix + strconv.Itoa(i),
-				Reason:  selectionRefusedReason,
+				Reason:  selectionReason(decision),
 				Detail:  "selection is refused: " + strings.Join(decision.Reasons, ", "),
 			})
 		}
@@ -190,8 +190,8 @@ func RecheckTaxChoices(profile Profile, choices []countrypack.TaxChoice, pack *c
 	}
 	facts := TaxChoiceFacts(profile, today, true, true)
 	issues := issueList{}
-	for _, choice := range choices {
-		decision := pack.EvaluateTaxChoice(choice, facts, opts...)
+	for i, decision := range pack.EvaluateTaxChoices(choices, facts, opts...) {
+		choice := choices[i]
 		if decision.Outcome == countrypack.TaxOutcomeRefused {
 			issues = append(issues, FieldIssue{
 				Pointer: "/profile",
@@ -208,4 +208,11 @@ func RecheckTaxChoices(profile Profile, choices []countrypack.TaxChoice, pack *c
 		}
 	}
 	return issueSlice(issues)
+}
+
+func selectionReason(d countrypack.TaxDecision) string {
+	if len(d.Reasons) > 0 && d.Reasons[0] == countrypack.ReasonPrerequisiteMissing {
+		return countrypack.ReasonPrerequisiteMissing
+	}
+	return selectionRefusedReason
 }
