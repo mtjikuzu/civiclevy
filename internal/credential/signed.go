@@ -189,7 +189,9 @@ func (s *Signer) validateInput(input IssueInput) (IssueInput, error) {
 		input.RegistrationReference == "" || input.EffectiveDate == "" || input.IssuedAt.IsZero() {
 		return IssueInput{}, fmt.Errorf("credential issuance: required field missing")
 	}
-	if input.Kind != KindRegistration && input.Kind != KindTaxType && input.Kind != KindNotice && input.Kind != KindDeregistration {
+	switch input.Kind {
+	case KindRegistration, KindTaxType, KindNotice, KindDeregistration:
+	default:
 		return IssueInput{}, fmt.Errorf("credential issuance: unsupported kind %q", input.Kind)
 	}
 	if input.Kind == KindTaxType && input.TaxType == "" {

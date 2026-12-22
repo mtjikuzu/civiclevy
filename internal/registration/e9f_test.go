@@ -17,7 +17,7 @@ func TestE9fVATClosureImmediatelyRevokesOnlyVATAndClosureScans(t *testing.T) {
 	deliverCredential(t, s, ActionTypeRegistrationActivated, vat.Reference)
 	deliverCredential(t, s, ActionTypeRegistrationActivated, fx.active["income_tax"].Reference)
 	req := tirionE4fProposeClose(t, fx, typeStatusRequestsPath(fx.app.Taxpayer.TIN, vat.Reference), "CESS-E9F", documentaryClosureVerification("CESS-E9F", e4gVATClosureDate))
-	if code := e4gApprove(t, fx, tokenCheckerA, vat.Reference, req.Reference, "independent VAT closure"); code != http.StatusOK {
+	if code := e4gApprove(t, fx, vat.Reference, req.Reference, "independent VAT closure"); code != http.StatusOK {
 		t.Fatalf("approval %d", code)
 	}
 	docs := assertStatusBits(t, s, fx.app.TaxpayerRef, true, false)
@@ -69,7 +69,11 @@ func checkClosurePDF(t *testing.T, s *testServer, ref, kind string, doc credenti
 	if rec.Header().Get("Content-Type") != "application/pdf" || rec.Header().Get("Cache-Control") != "no-store" {
 		t.Fatal(rec.Header())
 	}
-	for _, field := range []string{"/StructTreeRoot", "/Alt ", "(Deregistration " + kind + ")", "18 June 2026", taxType} {
+	scope := "Taxpayer"
+	if taxType != "" {
+		scope = "Tax type " + taxType
+	}
+	for _, field := range []string{"/StructTreeRoot", "/Alt ", "(Deregistration " + kind + ")", "18 June 2026", "Closure scope: " + scope} {
 		if !bytes.Contains(pdf, []byte(field)) {
 			t.Fatalf("missing %q", field)
 		}

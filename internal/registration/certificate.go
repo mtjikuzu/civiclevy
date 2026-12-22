@@ -17,19 +17,24 @@ type documentRequest struct {
 	bundle        bool
 }
 
+func (req documentRequest) auditFields() (string, string) {
+	if req.kind != "" {
+		return req.kind, "closure_document_downloaded"
+	}
+	reason := "certificate_reprinted"
+	if req.bundle {
+		reason = "certificate_bundle_downloaded"
+	}
+	return "registration_certificate", reason
+}
+
 // OwnCertificate records each protected download without initiating issuance.
 func (s *Service) OwnCertificate(ctx context.Context, actor auth.Principal, requestID string, bundle bool) ([]byte, error) {
 	return s.ownDocument(ctx, actor, requestID, documentRequest{bundle: bundle})
 }
 
 func (s *Service) ownDocument(ctx context.Context, actor auth.Principal, requestID string, req documentRequest) ([]byte, error) {
-	targetKind, reason := "registration_certificate", "certificate_reprinted"
-	if req.kind != "" {
-		targetKind, reason = req.kind, "closure_document_downloaded"
-	}
-	if req.bundle {
-		reason = "certificate_bundle_downloaded"
-	}
+	targetKind, reason := req.auditFields()
 	var data []byte
 	var refusal error
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
