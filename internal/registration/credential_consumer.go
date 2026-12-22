@@ -9,6 +9,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/api"
+	"github.com/mtjikuzu/civiclevy/internal/audit"
+	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/credential"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
@@ -87,6 +90,9 @@ func credentialEventAction(event outbox.Event) (string, string, error) {
 }
 
 func (c *CredentialConsumer) apply(ctx context.Context, tx pgx.Tx, _ string, event outbox.Event) error {
+	ctx = auth.WithPrincipal(ctx, ScheduledServicePrincipal())
+	ctx = audit.WithOrigin(ctx, "credential_consumer")
+	ctx = api.WithRequestID(ctx, event.ID)
 	kind, target, err := credentialEventAction(event)
 	if err != nil {
 		return err

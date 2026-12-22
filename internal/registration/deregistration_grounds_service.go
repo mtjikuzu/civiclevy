@@ -6,6 +6,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
@@ -89,6 +90,7 @@ func (s *Service) verifyGroundsCore(ctx context.Context, tx pgx.Tx,
 		return DeregistrationGroundVerification{}, refuse(state.Data.partyInfo.Reference,
 			state.Data.partyInfo.Office, err)
 	}
+	ctx = api.WithRequestID(auth.WithPrincipal(ctx, call.Actor), call.RequestID)
 	saved, err := s.persistGroundPlan(ctx, tx, eval, plan, state.Existing)
 	if err != nil {
 		return DeregistrationGroundVerification{}, err
@@ -189,7 +191,11 @@ func (s *Service) persistGroundPlan(ctx context.Context, tx pgx.Tx, eval groundC
 			return DeregistrationGroundVerification{}, err
 		}
 	}
-	return saved, nil
+	var before string
+	if existing != nil {
+		before = existing.Outcome
+	}
+	return saved, audit.WriteState(ctx, tx, audit.StateChange{Target: saved.Reference, Kind: "ground_verification", Action: "grounds_verified", Before: before, After: saved.Outcome, At: eval.Now})
 }
 
 func (s *Service) hydrateVerificationArtifacts(ctx context.Context, tx pgx.Tx,

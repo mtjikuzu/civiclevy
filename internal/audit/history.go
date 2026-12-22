@@ -19,6 +19,7 @@ type HistoryRecord struct {
 	Target               string
 	TargetKind           string
 	TargetRevision       int
+	PreviousRevision     int
 	Action               string
 	Actor                domain.PrincipalID
 	Office               string
@@ -102,25 +103,8 @@ func (w *Writer) WriteHistory(ctx context.Context, db store.DBTX, r HistoryRecor
 	if err != nil {
 		return fmt.Errorf("write history record: %w", err)
 	}
-	versionReference := r.BasisReference
-	if versionReference == "" && r.TargetRevision > 0 {
-		versionReference = fmt.Sprintf("%s@%d", r.Target, r.TargetRevision)
-	}
-	if versionReference == "" {
-		versionReference = r.Target
-	}
-	if err := w.WriteMutation(ctx, db, MutationRecord{
-		Target:               r.Target,
-		TargetKind:           r.TargetKind,
-		TargetRevision:       r.TargetRevision,
-		Action:               r.Action,
-		Outcome:              r.Outcome,
-		Purpose:              r.Purpose,
-		CorrelationReference: r.CorrelationReference,
-		VersionReference:     versionReference,
-		Context:              MutationContextFor(ctx, r.Actor, r.Channel, r.Reason),
-	}); err != nil {
-		return fmt.Errorf("write history mutation context: %w", err)
+	if err := w.writeHistoryMutation(ctx, db, r, now); err != nil {
+		return err
 	}
 	if !isLifecycleTransition(r) {
 		return nil
@@ -219,4 +203,38 @@ const PurposeDuplicateReview = "duplicate_review"
 // freshly read history slice before it is returned to an applicant.
 func WithoutDuplicateReview(history []HistoryEntry) []HistoryEntry {
 	return slices.DeleteFunc(history, func(entry HistoryEntry) bool { return entry.Purpose == PurposeDuplicateReview })
+}
+
+func (w *Writer) writeHistoryMutation(ctx context.Context, db store.DBTX, r HistoryRecord, now time.Time) error {
+	versionReference := r.BasisReference
+	if versionReference == "" && r.TargetRevision > 0 {
+		versionReference = fmt.Sprintf("%s@%d", r.Target, r.TargetRevision)
+	}
+	if versionReference == "" {
+		versionReference = r.Target
+	}
+	var previous string
+	if r.PreviousRevision > 0 {
+		previous = fmt.Sprintf("%s@%d", r.Target, r.PreviousRevision)
+	}
+	reason := r.Reason
+	if reason == "" {
+		reason = r.Action
+	}
+	mc := MutationContextFor(ctx, r.Actor, r.Channel, reason)
+	mc.Timestamp = now
+	if err := w.WriteMutation(ctx, db, MutationRecord{
+		Target:               r.Target,
+		TargetKind:           r.TargetKind,
+		TargetRevision:       r.TargetRevision,
+		Action:               r.Action,
+		Outcome:              r.Outcome,
+		Purpose:              r.Purpose,
+		CorrelationReference: r.CorrelationReference,
+		VersionReference:     versionReference,
+		Context:              mc, PreviousVersionReference: previous, PreviousState: r.PreviousState, NextState: r.NextState,
+	}); err != nil {
+		return fmt.Errorf("write history mutation context: %w", err)
+	}
+	return nil
 }

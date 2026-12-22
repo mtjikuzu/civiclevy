@@ -3,10 +3,12 @@ package registration
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
@@ -17,6 +19,7 @@ const noticeTarget = "owner_notice"
 // DispatchNotices holds a row lock across the local simulation and history write.
 // Real provider I/O would need a separate claim and an idempotent send key.
 func (s *Service) DispatchNotices(ctx context.Context) error {
+	ctx = audit.WithOrigin(auth.WithPrincipal(ctx, auth.Principal{ID: "notice_dispatcher", Roles: []auth.Role{auth.RoleService}}), "notice_dispatcher")
 	for {
 		found := false
 		err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
@@ -33,7 +36,7 @@ func (s *Service) DispatchNotices(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			return saveDelivery(ctx, tx, next, noticeChange{"notice_dispatcher", "dispatch", s.pack.Edition, now})
+			return s.recordNoticeChange(ctx, tx, n, next, noticeChange{"notice_dispatcher", "dispatch", s.pack.Edition, now})
 		})
 		if err != nil || !found {
 			return err
@@ -58,6 +61,7 @@ type noticeCommand struct {
 }
 
 func (s *Service) changeNotice(ctx context.Context, c noticeCommand) (noticeStatus, error) {
+	ctx = api.WithRequestID(auth.WithPrincipal(ctx, c.actor), c.requestID)
 	var out noticeStatus
 	var denied error
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
@@ -77,12 +81,19 @@ func (s *Service) changeNotice(ctx context.Context, c noticeCommand) (noticeStat
 		if next.Revision == n.Revision {
 			return nil
 		}
-		return saveDelivery(ctx, tx, next, noticeChange{string(c.actor.ID), c.source, s.pack.Edition, now})
+		return s.recordNoticeChange(ctx, tx, n, next, noticeChange{string(c.actor.ID), c.source, s.pack.Edition, now})
 	})
 	if err != nil {
 		return noticeStatus{}, err
 	}
 	return out, denied
+}
+
+func (s *Service) recordNoticeChange(ctx context.Context, tx pgx.Tx, before, after noticeDelivery, c noticeChange) error {
+	if err := saveDelivery(ctx, tx, after, c); err != nil {
+		return err
+	}
+	return audit.WriteState(ctx, tx, audit.StateChange{Target: fmt.Sprint(after.ID), Kind: noticeTarget, Action: "notice_" + c.source, Before: before.State, After: after.State, At: c.at})
 }
 
 func (s *Service) authorizedNotice(ctx context.Context, tx pgx.Tx, c noticeCommand) (noticeDelivery, error) {

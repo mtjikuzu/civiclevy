@@ -168,20 +168,21 @@ func markEscalated(ctx context.Context, tx pgx.Tx, id int64, at time.Time, event
 	return nil
 }
 
-func acknowledgeRow(ctx context.Context, tx pgx.Tx, id int64, now time.Time) (TaskNotice, error) {
+func acknowledgeRow(ctx context.Context, tx pgx.Tx, id int64, now time.Time) (TaskNotice, bool, error) {
 	notice, err := scanTaskNotice(tx.QueryRow(ctx,
 		`UPDATE task_notice
 		 SET acknowledgement_state = 'acknowledged',
-		     acknowledged_at = COALESCE(acknowledged_at, $2),
-		     updated_at = CASE WHEN acknowledged_at IS NULL THEN $2 ELSE updated_at END
-		 WHERE id = $1
+		     acknowledged_at = $2,
+		     updated_at = $2
+		 WHERE id = $1 AND acknowledged_at IS NULL
 		 RETURNING `+taskNoticeColumns, id, now,
 	))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return TaskNotice{}, ErrTaskNoticeNotFound
+		existing, err := selectTaskNotice(ctx, tx, id)
+		return existing, false, err
 	}
 	if err != nil {
-		return TaskNotice{}, fmt.Errorf("acknowledge task notice: %w", err)
+		return TaskNotice{}, false, fmt.Errorf("acknowledge task notice: %w", err)
 	}
-	return notice, nil
+	return notice, true, nil
 }

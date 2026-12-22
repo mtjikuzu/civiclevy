@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
@@ -155,6 +156,7 @@ func (s *Service) evaluateProposedDeregistrationClearanceTx(ctx context.Context,
 // any gate still blocks closure.
 func (s *Service) evaluateDeregistrationClearanceTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
 	requestID string, statusReq TaxpayerStatusRequest, now time.Time) (DeregistrationClearance, error) {
+	ctx = auth.WithPrincipal(ctx, actor)
 	cctx, err := s.loadDeregistrationClearanceContext(ctx, tx, statusReq)
 	if err != nil {
 		return DeregistrationClearance{}, err
@@ -211,6 +213,9 @@ func (s *Service) evaluateDeregistrationClearanceTx(ctx context.Context, tx pgx.
 		if err := upsertDeregistrationGate(ctx, tx, statusReq.Reference, gates[i], evaluatedAt); err != nil {
 			return DeregistrationClearance{}, err
 		}
+	}
+	if err := audit.WriteState(ctx, tx, audit.StateChange{Target: statusReq.Reference, Kind: "deregistration_clearance", Action: "clearance_evaluated", Before: previous.State, After: saved.State, Correlation: requestID, At: now}); err != nil {
+		return DeregistrationClearance{}, err
 	}
 	saved.Gates = gates
 	return saved, nil

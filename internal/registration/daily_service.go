@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/store"
@@ -170,6 +171,7 @@ func newDueWorkResult(day string) DueWorkResult {
 
 func (s *Service) runDailyWork(ctx context.Context, actor auth.Principal, requestID string,
 	req DueWorkRequest, now time.Time) (DueWorkResult, error) {
+	ctx = auth.WithPrincipal(ctx, actor)
 	day := dueWorkDay(req, now)
 	if !s.dailyMu.TryLock() {
 		result := newDueWorkResult(day)
@@ -555,5 +557,5 @@ func (s *Service) DailyWork(ctx context.Context, actor auth.Principal, requestID
 // RunScheduledDaily is the entry point used by the startup catch-up and daily
 // timer. It runs under the named service identity.
 func (s *Service) RunScheduledDaily(ctx context.Context, requestID string) (DueWorkResult, error) {
-	return s.RunDailyWork(ctx, ScheduledServicePrincipal(), requestID)
+	return s.RunDailyWork(audit.WithOrigin(ctx, "daily_scheduler"), ScheduledServicePrincipal(), requestID)
 }

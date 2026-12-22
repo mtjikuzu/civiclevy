@@ -9,6 +9,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/audit"
+	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
@@ -37,7 +39,11 @@ type renderedNotice struct {
 // NewNoticeReceiver records the entire channel set and the acknowledgement
 // atomically. A failed write leaves the event eligible for redelivery.
 func NewNoticeReceiver(st *store.Store, c clock.Clock, pack *countrypack.Pack) delivery.Receiver {
+	if c == nil {
+		c = clock.RealClock{}
+	}
 	apply := func(ctx context.Context, tx pgx.Tx, _ string, event outbox.Event) error {
+		ctx = audit.WithOrigin(auth.WithPrincipal(ctx, ScheduledServicePrincipal()), "notice_receiver")
 		family, ok := pack.Notices[event.Data.Action]
 		if !ok || event.Type != outbox.EventType(event.Data.Action) || event.Time.IsZero() {
 			return fmt.Errorf("invalid owner notice event")
@@ -48,7 +54,7 @@ func NewNoticeReceiver(st *store.Store, c clock.Clock, pack *countrypack.Pack) d
 		}
 		language, notices := owner.render(event, family, pack.DefaultLanguage)
 		for _, n := range notices {
-			if err := saveOwnerNotice(ctx, tx, event, pack, language, owner.office, n); err != nil {
+			if err := saveOwnerNotice(ctx, tx, event, pack, language, owner.office, n, c.Now()); err != nil {
 				return err
 			}
 		}

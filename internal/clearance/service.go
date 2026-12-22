@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
@@ -104,7 +105,7 @@ func validateCaseCommand(cmd CaseCommand) error {
 }
 
 func (s *Service) commitCaseTx(ctx context.Context, tx pgx.Tx, cmd CaseCommand, now time.Time) (Case, error) {
-	_, err := tx.Exec(ctx,
+	tag, err := tx.Exec(ctx,
 		`INSERT INTO clearance_case (reference, retry_key, state, revision, created_at, updated_at)
 		 VALUES ($1, $2, 'open', 1, $3, $3)
 		 ON CONFLICT (reference) DO NOTHING`,
@@ -112,6 +113,11 @@ func (s *Service) commitCaseTx(ctx context.Context, tx pgx.Tx, cmd CaseCommand, 
 	)
 	if err != nil {
 		return Case{}, fmt.Errorf("insert clearance case: %w", err)
+	}
+	if tag.RowsAffected() == 1 {
+		if err := audit.RecordClearanceCreation(ctx, tx, cmd.Reference, now); err != nil {
+			return Case{}, err
+		}
 	}
 	row, err := loadCase(ctx, tx, cmd.Reference)
 	if err != nil {
@@ -159,6 +165,11 @@ func (s *Service) enqueueTaskTx(ctx context.Context, tx pgx.Tx, req EnqueueReque
 	notice, created, err := insertTaskNotice(ctx, tx, req, key, now, deadline)
 	if err != nil {
 		return TaskNotice{}, false, err
+	}
+	if created {
+		if err := audit.RecordTaskCreation(ctx, tx, notice.ID, notice.AcknowledgementState, "", now); err != nil {
+			return TaskNotice{}, false, err
+		}
 	}
 	if _, err := outbox.AppendTaskEvent(ctx, tx, outbox.TaskEvent{
 		SchemaVersion:  outbox.TaskEventSchemaVersion,
@@ -210,8 +221,12 @@ func (s *Service) AcknowledgeNotice(ctx context.Context, noticeID int64) (TaskNo
 	var notice TaskNotice
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		var err error
-		notice, err = acknowledgeRow(ctx, tx, noticeID, now)
-		return err
+		var changed bool
+		notice, changed, err = acknowledgeRow(ctx, tx, noticeID, now)
+		if err != nil || !changed {
+			return err
+		}
+		return audit.WriteState(ctx, tx, audit.StateChange{Target: fmt.Sprint(noticeID), Kind: "task_notice", Action: "task_acknowledged", Before: "pending", After: notice.AcknowledgementState, At: now})
 	})
 	if err != nil {
 		return TaskNotice{}, err

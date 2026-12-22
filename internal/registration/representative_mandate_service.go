@@ -22,7 +22,7 @@ func (s *Service) OfferMandate(ctx context.Context, actor auth.Principal, reques
 	now := s.clock.Now().UTC()
 	var out RepresentativeMandate
 	var outcomeErr error
-	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+	err := s.store.WithTx(auth.WithPrincipal(ctx, actor), func(ctx context.Context, tx pgx.Tx) error {
 		m, err := s.offerMandateCore(ctx, tx, actor, requestID, tin, req, now)
 		if err == nil {
 			out = m
@@ -337,7 +337,7 @@ func (s *Service) GetMandate(ctx context.Context, actor auth.Principal, requestI
 	now := s.clock.Now().UTC()
 	var out RepresentativeMandate
 	var outcomeErr error
-	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+	err := s.store.WithTx(auth.WithPrincipal(ctx, actor), func(ctx context.Context, tx pgx.Tx) error {
 		m, err := s.getMandateCore(ctx, tx, actor, requestID, tin, reference)
 		if err != nil {
 			var ref refusal
@@ -417,7 +417,7 @@ func (s *Service) ListMandates(ctx context.Context, actor auth.Principal, reques
 	now := s.clock.Now().UTC()
 	var out []RepresentativeMandate
 	var outcomeErr error
-	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+	err := s.store.WithTx(auth.WithPrincipal(ctx, actor), func(ctx context.Context, tx pgx.Tx) error {
 		list, err := s.listMandatesCore(ctx, tx, actor, requestID, tin)
 		if err != nil {
 			var ref refusal
@@ -529,7 +529,7 @@ func (s *Service) MandateAction(ctx context.Context, actor auth.Principal, reque
 	now := s.clock.Now().UTC()
 	var out RepresentativeMandate
 	var outcomeErr error
-	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+	err := s.store.WithTx(auth.WithPrincipal(ctx, actor), func(ctx context.Context, tx pgx.Tx) error {
 		m, err := s.mandateActionCore(ctx, tx, mandateActionInput{actor: actor, requestID: requestID, tin: tin, reference: reference, action: action, req: req, now: now})
 		if err == nil {
 			out = m

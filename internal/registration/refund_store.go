@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
@@ -47,9 +48,16 @@ func currentRefund(ctx context.Context, tx pgx.Tx, ref string) (string, error) {
 }
 
 func revokeRefund(ctx context.Context, db store.DBTX, ref, day string, now time.Time) error {
-	_, err := db.Exec(ctx, `UPDATE issued_credential SET status='invalid',invalidated_at=$2,updated_at=$2,invalidation_effective_date=$3::date
- WHERE registration_reference=$1 AND kind='vat_refund' AND status='valid'`, ref, now, day)
-	return err
+	var credential string
+	err := db.QueryRow(ctx, `UPDATE issued_credential SET status='invalid',invalidated_at=$2,updated_at=$2,invalidation_effective_date=$3::date
+ WHERE registration_reference=$1 AND kind='vat_refund' AND status='valid' RETURNING reference`, ref, now, day).Scan(&credential)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return audit.WriteState(ctx, db, audit.StateChange{Target: credential, Kind: "issued_credential", Action: "credential_invalidated", Before: "valid", After: "invalid", Reason: "refund_revoked", At: now})
 }
 
 func refundState(ctx context.Context, tx pgx.Tx, serial, day string) (string, error) {

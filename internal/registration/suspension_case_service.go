@@ -38,7 +38,7 @@ func (s *Service) OpenSuspensionCase(ctx context.Context, actor auth.Principal, 
 	now := s.clock.Now().UTC()
 	startDate := suspensionToday(now)
 	var out SuspensionCase
-	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+	err := s.store.WithTx(auth.WithPrincipal(ctx, actor), func(ctx context.Context, tx pgx.Tx) error {
 		data, parsed, err := s.validateSuspensionCaseRequestTx(ctx, tx, actor, tin, reference, req, startDate)
 		if err != nil {
 			return err
@@ -139,7 +139,7 @@ func (s *Service) EvaluateSuspensionCaseChecks(ctx context.Context, actor auth.P
 	}
 	now := s.clock.Now().UTC()
 	var out SuspensionCase
-	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+	err := s.store.WithTx(auth.WithPrincipal(ctx, actor), func(ctx context.Context, tx pgx.Tx) error {
 		c, found, err := loadSuspensionCase(ctx, tx, reference, true)
 		if err != nil {
 			return err
@@ -535,7 +535,7 @@ func (s *Service) ApproveSuspensionCase(ctx context.Context, actor auth.Principa
 	now := s.clock.Now().UTC()
 	var out SuspensionCase
 	var denied error
-	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+	err := s.store.WithTx(auth.WithPrincipal(ctx, actor), func(ctx context.Context, tx pgx.Tx) error {
 		c, checks, data, err := s.lockSuspensionApproval(ctx, tx, actor, reference, now)
 		if err != nil {
 			return err
@@ -741,7 +741,7 @@ func (s *Service) closeSuspensionCase(ctx context.Context, actor auth.Principal,
 		return SuspensionCase{}, err
 	}
 	var out SuspensionCase
-	err = s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+	err = s.store.WithTx(auth.WithPrincipal(ctx, actor), func(ctx context.Context, tx pgx.Tx) error {
 		c, data, err := s.loadClosableSuspensionCaseTx(ctx, tx, actor, reference, req)
 		if err != nil {
 			return err

@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
@@ -288,13 +289,19 @@ func SuspensionTaskIdempotencyKey(caseRef, retryKey, destination, action string)
 }
 
 func recordSuspensionTask(ctx context.Context, db store.DBTX, route suspensionTaskRoute) error {
-	if _, err := db.Exec(ctx,
+	tag, err := db.Exec(ctx,
 		`INSERT INTO clearance_case (reference, retry_key, state, revision, created_at, updated_at)
 		 VALUES ($1, $2, 'open', 1, $3, $3)
 		 ON CONFLICT (reference) DO NOTHING`,
 		route.ClearanceReference, route.RetryKey, route.Now.UTC(),
-	); err != nil {
+	)
+	if err != nil {
 		return fmt.Errorf("insert suspension clearance case: %w", err)
+	}
+	if tag.RowsAffected() == 1 {
+		if err := audit.RecordClearanceCreation(ctx, db, route.ClearanceReference, route.Now); err != nil {
+			return err
+		}
 	}
 	key := SuspensionTaskIdempotencyKey(route.CaseReference, route.RetryKey, route.Destination, route.Action)
 	taskID, err := insertSuspensionTaskNotice(ctx, db, route, key)
@@ -349,7 +356,7 @@ func insertSuspensionTaskNotice(ctx context.Context, db store.DBTX, route suspen
 		route.Deadline.UTC(), route.Now.UTC(),
 	).Scan(&taskID)
 	if err == nil {
-		return taskID, nil
+		return taskID, audit.RecordTaskCreation(ctx, db, taskID, "pending", route.CorrelationReference, route.Now)
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return 0, fmt.Errorf("insert suspension task notice: %w", err)

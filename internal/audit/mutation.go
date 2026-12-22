@@ -17,6 +17,7 @@ import (
 // before/after pair or version reference emitted for that mutation. Actor is
 // stored unchanged, so service identities remain identifiable as themselves.
 type MutationContext struct {
+	Origin            string
 	Actor             domain.PrincipalID
 	Role              string
 	Channel           string
@@ -39,43 +40,50 @@ type ProtectedChange struct {
 // one. The writer emits exactly one audit row per changed field, or a single
 // row for a version reference when no field pairs are supplied.
 type MutationRecord struct {
-	MutationID           string
-	Target               string
-	TargetKind           string
-	TargetRevision       int
-	Action               string
-	Outcome              string
-	Purpose              string
-	CorrelationReference string
-	VersionReference     string
-	Context              MutationContext
-	Changes              []ProtectedChange
+	MutationID               string
+	Target                   string
+	TargetKind               string
+	TargetRevision           int
+	Action                   string
+	Outcome                  string
+	Purpose                  string
+	CorrelationReference     string
+	PreviousVersionReference string
+	PreviousState            string
+	NextState                string
+	VersionReference         string
+	Context                  MutationContext
+	Changes                  []ProtectedChange
 }
 
 // MutationEntry is one stored mutation audit row, including its resolved
 // context and either a protected field pair or a version reference.
 type MutationEntry struct {
-	ID                   int64
-	MutationID           string
-	Target               string
-	TargetKind           string
-	TargetRevision       int
-	Action               string
-	Outcome              string
-	Purpose              string
-	Actor                string
-	Role                 string
-	Channel              string
-	IPAddress            string
-	DeviceFingerprint    string
-	RecordedAt           time.Time
-	Reason               string
-	CorrelationReference string
-	Sequence             int
-	FieldPath            string
-	BeforeCiphertext     []byte
-	AfterCiphertext      []byte
-	VersionReference     string
+	ID                       int64
+	Origin                   string
+	MutationID               string
+	Target                   string
+	TargetKind               string
+	TargetRevision           int
+	Action                   string
+	Outcome                  string
+	Purpose                  string
+	Actor                    string
+	Role                     string
+	Channel                  string
+	IPAddress                string
+	DeviceFingerprint        string
+	RecordedAt               time.Time
+	Reason                   string
+	CorrelationReference     string
+	Sequence                 int
+	FieldPath                string
+	BeforeCiphertext         []byte
+	AfterCiphertext          []byte
+	PreviousVersionReference string
+	PreviousState            string
+	NextState                string
+	VersionReference         string
 }
 
 // WriteMutation binds one mutation context to every protected before/after
@@ -179,15 +187,16 @@ func insertMutationRow(ctx context.Context, db store.DBTX, row mutationRow) erro
 		 (mutation_id, target, target_kind, target_revision, action, outcome, purpose,
 		  actor, role, channel, ip_address, device_fingerprint, recorded_at, reason,
 		  correlation_reference, sequence, field_path, before_ciphertext, after_ciphertext,
-		  version_reference)
+		  version_reference, previous_version_reference, previous_state, next_state, origin)
 		 VALUES ($1, $2, $3, NULLIF($4, 0), $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
-		         $15, $16, $17, $18, $19, $20)`,
+		         $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)`,
 		row.mutationID, row.record.Target, row.record.TargetKind, row.record.TargetRevision,
 		row.record.Action, row.record.Outcome, row.record.Purpose,
 		string(row.context.Actor), row.context.Role, row.context.Channel,
 		row.context.IPAddress, row.context.DeviceFingerprint, row.recordedAt,
 		row.context.Reason, row.record.CorrelationReference, row.sequence,
 		row.fieldPath, before, after, row.versionReference,
+		row.record.PreviousVersionReference, row.record.PreviousState, row.record.NextState, row.context.Origin,
 	)
 	if err != nil {
 		return fmt.Errorf("write mutation audit: %w", err)
@@ -202,7 +211,8 @@ func ReadMutationAudit(ctx context.Context, db store.DBTX, target string) ([]Mut
 		`SELECT id, mutation_id, target, target_kind, COALESCE(target_revision, 0), action,
 		        outcome, purpose, actor, role, channel, ip_address, device_fingerprint,
 		        recorded_at, reason, correlation_reference, sequence, field_path,
-		        before_ciphertext, after_ciphertext, version_reference
+		        before_ciphertext, after_ciphertext, version_reference,
+ previous_version_reference, previous_state, next_state, origin
 		 FROM mutation_audit
 		 WHERE target = $1
 		 ORDER BY id`,
@@ -222,6 +232,7 @@ func ReadMutationAudit(ctx context.Context, db store.DBTX, target string) ([]Mut
 			&entry.Channel, &entry.IPAddress, &entry.DeviceFingerprint, &entry.RecordedAt,
 			&entry.Reason, &entry.CorrelationReference, &entry.Sequence, &entry.FieldPath,
 			&entry.BeforeCiphertext, &entry.AfterCiphertext, &entry.VersionReference,
+			&entry.PreviousVersionReference, &entry.PreviousState, &entry.NextState, &entry.Origin,
 		); err != nil {
 			return nil, fmt.Errorf("scan mutation audit: %w", err)
 		}
@@ -249,6 +260,7 @@ func MutationContextFor(ctx context.Context, actor domain.PrincipalID, channel, 
 	if resolved.Channel == "" {
 		resolved.Channel = ChannelNone
 	}
+	resolved.Origin, _ = ctx.Value(originKey{}).(string)
 	metadata := auth.RequestMetadataFrom(ctx)
 	resolved.IPAddress = metadata.IPAddress
 	resolved.DeviceFingerprint = metadata.DeviceFingerprint
@@ -275,7 +287,7 @@ func channelForPrincipal(p auth.Principal) string {
 		return ChannelNone
 	case p.HasRole(auth.RoleService):
 		return ChannelService
-	case p.HasAnyRole(auth.RoleMaker, auth.RoleChecker, auth.RoleAuditor):
+	case p.HasAnyRole(auth.RoleMaker, auth.RoleChecker, auth.RoleAuditor, auth.RoleSupervisor):
 		return ChannelStaff
 	case p.HasRole(auth.RoleApplicant):
 		return ChannelSelfService
