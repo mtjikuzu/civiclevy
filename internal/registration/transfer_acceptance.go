@@ -179,7 +179,7 @@ func transferAddressChanged(c TransferCase) bool {
 
 func (s *Service) writeAcceptanceHistory(ctx context.Context, tx pgx.Tx, actor auth.Principal,
 	requestID string, c TransferCase, priorSegment string) error {
-	if err := s.writeHistoryMetadata(ctx, tx, historyInput{target: c.Reference, revision: c.Revision, action: ActionTransferAccepted, actor: actor.ID, office: c.ToOffice, previous: TransferStateTransferred, next: TransferStateAccepted, changed: []string{"state", fieldAcceptedBy, "office", "service_group", "reservation"}, reason: "transfer_accepted", purpose: purposeTransfer, channel: channelForActor(actor), requestID: requestID, metadata: map[string]any{
+	if err := s.writeHistoryMetadata(ctx, tx, historyInput{target: c.Reference, revision: c.Revision, action: ActionTransferAccepted, actor: actor.ID, office: c.ToOffice, previous: TransferStateTransferred, next: TransferStateAccepted, changed: []string{fieldState, fieldAcceptedBy, "office", "service_group", fieldReservation}, reason: "transfer_accepted", purpose: purposeTransfer, channel: channelForActor(actor), requestID: requestID, metadata: map[string]any{
 		"approved_by": c.ApprovedBy, "approved_office": c.FromOffice,
 		fieldAcceptedBy: string(actor.ID), metadataFromOffice: c.FromOffice,
 		fieldToOffice: c.ToOffice, "from_segment": priorSegment, "to_segment": c.ToSegment,
@@ -205,14 +205,18 @@ func updateTransferCaseAccepted(ctx context.Context, db store.DBTX, reference, a
 }
 
 func acceptTransferTask(ctx context.Context, db store.DBTX, transfer string, now time.Time) error {
+	return finishTransferTask(ctx, db, transfer, TransferAcceptanceStateAccepted, now)
+}
+
+func finishTransferTask(ctx context.Context, db store.DBTX, transfer, state string, now time.Time) error {
 	tag, err := db.Exec(ctx,
-		`UPDATE transfer_acceptance_task SET state = 'accepted', updated_at = $2
-		 WHERE transfer = $1 AND state = 'pending'`, transfer, now.UTC())
+		`UPDATE transfer_acceptance_task SET state = $3, updated_at = $2
+		 WHERE transfer = $1 AND state = 'pending'`, transfer, now.UTC(), state)
 	if err != nil {
-		return fmt.Errorf("accept transfer task: %w", err)
+		return fmt.Errorf("finish transfer task: %w", err)
 	}
 	if tag.RowsAffected() != 1 {
-		return fmt.Errorf("accept transfer task: acceptance task missing for %s", transfer)
+		return fmt.Errorf("finish transfer task: acceptance task missing for %s", transfer)
 	}
 	return nil
 }

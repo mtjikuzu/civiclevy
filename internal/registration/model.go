@@ -938,3 +938,16 @@ func profileFieldMap(profile party.Profile) map[string]json.RawMessage {
 	_ = json.Unmarshal(data, &fields)
 	return fields
 }
+
+func parseReasonAtRevision(req ReasonRequest, expected int) (string, error) {
+	issues := issueList{}
+	revision := parseRevisionValue(req.Revision, &issues)
+	reason := parseRequiredReason(req.Reason, &issues)
+	if len(issues) > 0 {
+		return "", validationError(issues)
+	}
+	if revision != expected {
+		return "", ErrStaleRevision
+	}
+	return reason, nil
+}

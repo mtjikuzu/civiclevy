@@ -17,7 +17,7 @@ func (s *Service) WithdrawLegalReferral(ctx context.Context, actor auth.Principa
 		if err != nil {
 			return result{}, err
 		}
-		reason, err := parseReferralWithdrawal(req, app.Revision)
+		reason, err := parseReasonAtRevision(req, app.Revision)
 		if err != nil {
 			return result{}, refuse(app.Reference, app.Office, err)
 		}
