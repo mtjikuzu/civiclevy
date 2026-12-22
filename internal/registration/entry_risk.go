@@ -29,7 +29,7 @@ func (s *Service) recordEntryScore(ctx context.Context, tx pgx.Tx, app Applicati
 		Sector:    stringValue(app.Profile.PrimarySector),
 		VAT:       slices.ContainsFunc(app.Selections, func(c countrypack.TaxChoice) bool { return c.Type == countrypack.TaxTypeVAT }),
 	}
-	if !facts.VAT && app.Party != "" {
+	if !facts.VAT && app.Purpose == PurposeProfileAmendment {
 		facts.VAT, err = hasActiveRefundType(ctx, tx, app.Party, []string{countrypack.TaxTypeVAT})
 		if err != nil {
 			return err
