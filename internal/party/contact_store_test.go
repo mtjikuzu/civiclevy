@@ -69,3 +69,27 @@ func TestContactIndexesSeparateKindsAndKeys(t *testing.T) {
 		t.Fatal("index not bound to channel and key")
 	}
 }
+
+func TestBackfillLegacyDraftPreservesUnrelatedFieldsAndIsIdempotent(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	d := createDraft(t, s, tokenOwner, "individual", "full", validIndividual())
+	if _, err := s.store.Exec(t.Context(), `UPDATE party_application_version SET profile=(profile-'channels')||'{"contact":{"email":" User@Example.Test ","language":"en"},"extra":true}'::jsonb WHERE application=$1`, d.Reference); err != nil {
+		t.Fatal(err)
+	}
+	var before string
+	for range 2 {
+		if err := BackfillContacts(t.Context(), s.store); err != nil {
+			t.Fatal(err)
+		}
+		current := scalarString(t, s.store, `SELECT profile::text FROM party_application_version WHERE application=$1 AND profile->>'extra'='true' AND NOT(profile->'contact' ? 'email')`, d.Reference)
+		if before != "" && current != before {
+			t.Fatal("rewrote sealed draft")
+		}
+		var p Profile
+		if err := DecodeProfile(s.store, []byte(current), &p); err != nil || *p.Contact.Email != "user@example.test" || *p.Contact.Language != "en" {
+			t.Fatalf("backfill: %v", err)
+		}
+		before = current
+	}
+}
