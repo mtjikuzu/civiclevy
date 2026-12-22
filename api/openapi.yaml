@@ -115,7 +115,7 @@ paths:
     get:
       operationId: listFrequencyChanges
       tags: [Registration]
-      summary: List VAT frequency cases for review
+      summary: List filing frequency cases for review
       description: Returns open cases in creation order. Commissioners see the statutory queue.
       x-access-policy:
         roles: [supervisor, commissioner]
@@ -126,7 +126,7 @@ paths:
         description: Supervisors see pending cases and commissioners see recommended cases in their office.
       responses:
         '200':
-          description: VAT frequency request data
+          description: Filing frequency request data
           content:
             application/json:
               schema: {type: array, items: { $ref: '#/components/schemas/FrequencyChange' }}
@@ -138,8 +138,8 @@ paths:
     post:
       operationId: proposeFrequencyChange
       tags: [Registration]
-      summary: Propose a VAT frequency change
-      description: Supply the active registration revision and a calendar month start. Returned cases retain the account reservation.
+      summary: Propose a filing frequency change
+      description: Supply the active registration revision and a calendar month start. The tax type guard determines eligibility, including seasonal non_regular requests. Returned cases retain the account reservation.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -157,7 +157,7 @@ paths:
             example: {registration: typereg-example, expected_revision: 1, frequency: monthly, start: '2026-07-01'}
       responses:
         '200':
-          description: VAT frequency request data
+          description: Filing frequency request data
           content:
             application/json:
               schema: { $ref: '#/components/schemas/FrequencyChange' }
@@ -176,7 +176,7 @@ paths:
     get:
       operationId: getFrequencyChange
       tags: [Registration]
-      summary: View a VAT frequency request
+      summary: View a filing frequency request
       description: Returns the proposed and effective starts separately.
       x-access-policy:
         roles: [applicant, maker]
@@ -187,7 +187,7 @@ paths:
         description: Only the original proposer may view the request.
       responses:
         '200':
-          description: VAT frequency request data
+          description: Filing frequency request data
           content:
             application/json:
               schema: { $ref: '#/components/schemas/FrequencyChange' }
@@ -202,7 +202,7 @@ paths:
     post:
       operationId: actOnFrequencyChange
       tags: [Registration]
-      summary: Advance or withdraw a VAT frequency request
+      summary: Advance or withdraw a filing frequency request
       description: Supply the case revision. Revise a returned start or approve with an optional start override. Filing advances to the first shared unopened boundary.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -221,7 +221,7 @@ paths:
             example: {action: recommend, expected_revision: 1}
       responses:
         '200':
-          description: VAT frequency request data
+          description: Filing frequency request data
           content:
             application/json:
               schema: { $ref: '#/components/schemas/FrequencyChange' }
@@ -6729,7 +6729,7 @@ components:
         retention_years: { type: integer }
         retention_until: { type: string, format: date }
         read_only: { type: boolean }
-        frequency: { type: string, enum: [monthly] }
+        frequency: { type: string, description: Filing cadence including approved exceptions. }
         first_period_start: { type: string, format: date }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }

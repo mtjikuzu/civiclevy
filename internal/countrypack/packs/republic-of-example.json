@@ -428,7 +428,22 @@
     "types": [
       { "code": "income_tax", "label": "Income tax" },
       { "code": "vat", "label": "VAT" },
-      { "code": "paye", "label": "PAYE" },
+      {
+        "code": "paye",
+        "label": "PAYE",
+        "frequencyGuard": {
+          "standard": "monthly",
+          "inputs": [
+            { "name": "current", "type": "string" },
+            { "name": "requested", "type": "string" }
+          ],
+          "approver": "commissioner",
+          "guard": {
+            "name": "paye-seasonal-exception",
+            "expression": "current == 'monthly' && requested == 'non_regular'"
+          }
+        }
+      },
       { "code": "customs_excise", "label": "Customs/excise" }
     ],
     "vat": {
@@ -446,7 +461,7 @@
         "approver": "commissioner",
         "guard": {
           "name": "vat-frequency-exception",
-          "expression": "(current == 'quarterly' && requested == 'monthly') || (current == 'monthly' && requested == 'quarterly')"
+          "expression": "(current == 'monthly' || current == 'quarterly') && (requested == 'monthly' || requested == 'quarterly' || requested == 'non_regular')"
         }
       }
     }
