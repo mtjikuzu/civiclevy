@@ -376,7 +376,7 @@ func rejectOrganisationFields(p *Profile, out *issueList) {
 func rejectIndividualFields(p *Profile, out *issueList) {
 	rejectField(p.GivenNames, "/profile/given_names", "organisation", out)
 	rejectField(p.FamilyName, "/profile/family_name", "organisation", out)
-	rejectField(p.BirthDate, "/profile/birth_date", "organisation", out)
+	rejectField(p.BirthDate, pointerBirthDate, "organisation", out)
 	rejectField(p.ArrivalDate, pointerArrivalDate, "organisation", out)
 	rejectField(p.Nationality, "/profile/nationality", "organisation", out)
 	if p.Identity != nil {
