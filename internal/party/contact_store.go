@@ -67,7 +67,7 @@ func (p Profile) DatabaseJSON(db store.DBTX) ([]byte, error) {
 	}
 	c.Phone, c.Email = nil, nil
 	p.Contact = &c
-	return json.Marshal(databaseProfile{profileSnapshot{storedProfile(p), p.OwnershipCipher}, channels})
+	return json.Marshal(databaseProfile{profileSnapshot{p.eidHash, storedProfile(p), p.OwnershipCipher}, channels})
 }
 
 // DecodeProfile opens a persisted profile for the authorized service path.
@@ -77,6 +77,7 @@ func DecodeProfile(db store.DBTX, data []byte, p *Profile) error {
 		return err
 	}
 	*p = Profile(snapshot.storedProfile)
+	p.eidHash = snapshot.EIDHash
 	p.OwnershipCipher = snapshot.Ownership
 	if snapshot.Channels == nil {
 		return nil

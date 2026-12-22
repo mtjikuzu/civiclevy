@@ -1908,6 +1908,7 @@ func parseReviseReason(state string, raw *string, issues *issueList) string {
 
 func (s *Service) parseAndValidateReviseProfile(app Application, raw json.RawMessage, today string) (party.Profile, error) {
 	profile, parseIssues := party.ParseProfile(raw, s.pack)
+	parseIssues = append(parseIssues, profile.PreserveEID(app.Profile)...)
 	if len(parseIssues) > 0 {
 		return party.Profile{}, refuse(app.Reference, app.Office, &party.ValidationError{Issues: parseIssues})
 	}

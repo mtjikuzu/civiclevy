@@ -6186,6 +6186,8 @@ components:
       type: object
       description: Stored proposed party profile snapshot. Money fields are exact nonnegative decimal strings with pack fractional precision (2 digits in the reference pack), never JSON numbers.
       properties:
+        gender: { type: string, maxLength: 40, description: Verified eID value. Only an unchanged echo is accepted. }
+        vital_status: { type: string, maxLength: 40, description: Verified eID value. Only an unchanged echo is accepted. }
         given_names: { type: string, maxLength: 160 }
         family_name: { type: string, maxLength: 160 }
         marital_status: { type: string, description: Individual marital status code from the country pack. }
@@ -6261,6 +6263,8 @@ components:
           writeOnly: true
           description: Complete replacement of an organisation's protected declarations. Omit to retain the previous revision. Use the legal form's roles and statutory officer kinds. Each person needs an identifier or identifier_absence_reason. Shareholders and partners must declare equity or profit. The reference pack requires a shareholder or senior_managing_official and a public_officer for companies, two partners for partnerships, and a trustee and beneficiary for trusts.
           items: { $ref: '#/components/schemas/OwnershipParty' }
+        gender: { type: string, maxLength: 40, description: Verified eID value. Only an unchanged echo is accepted. }
+        vital_status: { type: string, maxLength: 40, description: Verified eID value. Only an unchanged echo is accepted. }
         given_names: { type: string, maxLength: 160 }
         family_name: { type: string, maxLength: 160 }
         marital_status: { type: string, description: Individual marital status code from the country pack. }
@@ -7482,6 +7486,7 @@ components:
         party_ref: { type: string }
         owner: { type: string }
         prior_party_revision: { type: integer, minimum: 1 }
+        eid_assertion: { type: string, writeOnly: true, description: Local assertion handle bound to the authenticated full individual applicant. }
         refresh_gleif: { type: boolean, default: false, description: Request a local Level 1 and 2 snapshot for the supplied LEI. Unavailable records leave the save and reviewed relationships unchanged. }
         profile: { $ref: '#/components/schemas/ProfileInput' }
         selections:
@@ -8027,6 +8032,8 @@ components:
           description: Applicable submission requirements as JSON Pointers, including supplied values.
           type: array
           items: { type: string }
+        read_only_fields: { type: array, items: { type: string }, description: Locked profile JSON Pointers. Citizenship uses nationality and legal name uses given_names and family_name. }
+        identity_review_waived: { type: boolean, default: false }
         subtype_required: { type: boolean }
         arrival_required_for_non_nationals: { type: boolean }
         document_kinds_by_nationality:

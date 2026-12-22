@@ -61,6 +61,22 @@ curl localhost:8080/readyz
 
 `CIVICLEVY_SYNTHETIC_PRINCIPALS=enabled` turns on fictional demo identities selected by the `X-Synthetic-Principal` header, for local evaluation only. Without it every business route answers `401`. The tokens and example requests are in [`api/guide.md`](api/guide.md).
 
+### Local national eID assertions
+
+Set `CIVICLEVY_EID_DIR` to a trusted directory populated by the local verifier. Applicants must have no write access. A synthetic `resident.json` could contain
+
+```json
+{
+  "verified": true, "principal": "principal-applicant-1", "subject": "synthetic-subject",
+  "given_names": "Ada", "family_name": "Lovelace", "birth_date": "1990-01-01",
+  "gender": "female", "citizenship": "HOME", "vital_status": "alive",
+  "document_kind": "card", "issuing_country": "HOME", "document_number": "000000001",
+  "evidence_token": "PROOF12345"
+}
+```
+
+The matching applicant can POST `{"kind":"individual","purpose":"full","eid_assertion":"resident","profile":{}}` to `/api/v1/parties/drafts`. The opening schema lists locked fields. The document key still participates in duplicate screening and the separate evidence token supports bank verification. The pack's `identity.eidReference` selects `hmac-sha256` with the protected profile key or `disabled`. The assertion handle and raw subject stay out of the profile.
+
 ### Optional local GLEIF refresh
 
 Set `CIVICLEVY_GLEIF_DIR` to a trusted directory of local JSON records, one per uppercase LEI. For example, `TEST00SYNTHETICAAA22.json` can contain the following synthetic record.
