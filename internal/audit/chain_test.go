@@ -113,25 +113,7 @@ func TestE14qRollbackLeavesNoGapAndCopyRevealsFirstBrokenLink(t *testing.T) {
 		{"DELETE FROM audit_link WHERE position=2", 2},
 		{"DELETE FROM audit_link WHERE position=3; DELETE FROM mutation_audit; UPDATE audit_head SET position=2,digest=(SELECT digest FROM audit_link WHERE position=2)", 3},
 	} {
-		err := db.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-			if _, err := tx.Exec(ctx, `ALTER TABLE audit_record DISABLE TRIGGER USER;
-				ALTER TABLE history_record DISABLE TRIGGER USER;
-				ALTER TABLE mutation_audit DISABLE TRIGGER USER;
-				ALTER TABLE audit_link DISABLE TRIGGER USER`); err != nil {
-				return err
-			}
-			if _, err := tx.Exec(ctx, tc.sql); err != nil {
-				return err
-			}
-			var broken *BrokenLink
-			if err := VerifyChain(ctx, tx, saved); !errors.As(err, &broken) || broken.Position != tc.position {
-				t.Errorf("%s: got %v, want break at %d", tc.sql, err, tc.position)
-			}
-			return rollback
-		})
-		if !errors.Is(err, rollback) {
-			t.Fatal(err)
-		}
+		assertDamagedCopy(t, db, saved, tc.sql, tc.position)
 	}
 	if _, err := db.Exec(ctx, "DELETE FROM audit_link"); err == nil {
 		t.Fatal("mutable links")
@@ -152,5 +134,29 @@ func TestChainReportsStorageFailures(t *testing.T) {
 	}
 	if err := VerifyChain(t.Context(), db, head); err == nil {
 		t.Fatal("verified closed database")
+	}
+}
+
+func assertDamagedCopy(t *testing.T, db *store.Store, saved ChainHead, damage string, want int64) {
+	t.Helper()
+	rollback := errors.New("discard damaged copy")
+	err := db.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `ALTER TABLE audit_record DISABLE TRIGGER USER;
+				ALTER TABLE history_record DISABLE TRIGGER USER;
+				ALTER TABLE mutation_audit DISABLE TRIGGER USER;
+				ALTER TABLE audit_link DISABLE TRIGGER USER`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, damage); err != nil {
+			return err
+		}
+		var broken *BrokenLink
+		if err := VerifyChain(ctx, tx, saved); !errors.As(err, &broken) || broken.Position != want {
+			t.Errorf("%s: got %v, want break at %d", damage, err, want)
+		}
+		return rollback
+	})
+	if !errors.Is(err, rollback) {
+		t.Fatal(err)
 	}
 }

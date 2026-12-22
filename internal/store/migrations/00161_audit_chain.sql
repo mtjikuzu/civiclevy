@@ -50,7 +50,7 @@ BEGIN
     UPDATE audit_head
        SET position = position + 1,
            digest = sha256(digest || int8send(position + 1) || payload)
-     WHERE singleton RETURNING * INTO STRICT tip;
+     WHERE singleton RETURNING singleton, position, digest INTO STRICT tip;
     INSERT INTO audit_link VALUES (tip.position, kind, entry_id, tip.digest);
 END;
 $$;
@@ -63,7 +63,7 @@ DO $$
 DECLARE
     item record;
 BEGIN
-    FOR item IN SELECT * FROM audit_source ORDER BY source COLLATE "C", source_id LOOP
+    FOR item IN SELECT source, source_id, payload FROM audit_source ORDER BY source COLLATE "C", source_id LOOP
         PERFORM append_audit_link(item.source, item.source_id, item.payload);
     END LOOP;
 END;
@@ -71,7 +71,7 @@ $$;
 -- +goose StatementEnd
 
 CREATE TABLE audit_checkpoint (LIKE audit_head INCLUDING ALL);
-INSERT INTO audit_checkpoint SELECT * FROM audit_head;
+INSERT INTO audit_checkpoint (position, digest) SELECT position, digest FROM audit_head;
 CREATE TRIGGER audit_checkpoint_immutable BEFORE UPDATE OR DELETE OR TRUNCATE ON audit_checkpoint
     FOR EACH STATEMENT EXECUTE FUNCTION reject_audit_record_mutation();
 
