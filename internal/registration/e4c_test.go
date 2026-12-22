@@ -229,8 +229,9 @@ func TestE4cCase2CreditRefundConfirmationClearsBalanceGateWithoutSecondTask(t *t
 	e4cRunDaily(t, fx, "req-e4c-daily-2-pending")
 	r4cAssertRefundTasksAndRequests(t, fx, " after pending rerun", statusReq.Reference, true)
 
+	evidence := RefundSettlement{statusReq.Reference, fx.vat.Reference, refundRef}
 	confirmed, err := fx.s.svc.ConfirmDeregistrationRefund(t.Context(),
-		ScheduledServicePrincipal(), "req-e4c-confirm", refundRef)
+		ScheduledServicePrincipal(), "req-e4c-confirm", evidence)
 	if err != nil {
 		t.Fatalf("confirm deregistration refund: %v", err)
 	}
@@ -238,7 +239,7 @@ func TestE4cCase2CreditRefundConfirmationClearsBalanceGateWithoutSecondTask(t *t
 		t.Fatalf("confirmed refund = %+v", confirmed)
 	}
 	again, err := fx.s.svc.ConfirmDeregistrationRefund(t.Context(),
-		ScheduledServicePrincipal(), "req-e4c-confirm-again", refundRef)
+		ScheduledServicePrincipal(), "req-e4c-confirm-again", evidence)
 	if err != nil || again.State != DeregistrationRefundStateConfirmed ||
 		again.ConfirmedAt == nil || !again.ConfirmedAt.Equal(*confirmed.ConfirmedAt) {
 		t.Fatalf("idempotent confirmation = %+v/%v", again, err)
@@ -405,19 +406,19 @@ func TestE4cRefundConfirmationAndClearanceReadEdgeCases(t *testing.T) {
 		t.Fatalf("missing clearance read = %v, want not found", err)
 	}
 	if _, err := fx.s.svc.ConfirmDeregistrationRefund(t.Context(), auth.Principal{}, "req",
-		"missing"); !errors.Is(err, domain.ErrForbidden) {
+		RefundSettlement{"missing", fx.vat.Reference, "missing"}); !errors.Is(err, domain.ErrForbidden) {
 		t.Fatalf("anonymous refund confirmation = %v, want forbidden", err)
 	}
 	if _, err := fx.s.svc.ConfirmDeregistrationRefund(t.Context(), e4bMaker, "req",
-		"missing"); !errors.Is(err, domain.ErrForbidden) {
+		RefundSettlement{"missing", fx.vat.Reference, "missing"}); !errors.Is(err, domain.ErrForbidden) {
 		t.Fatalf("maker refund confirmation = %v, want forbidden", err)
 	}
 	if _, err := fx.s.svc.ConfirmDeregistrationRefund(t.Context(), ScheduledServicePrincipal(), "req",
-		" "); !errors.Is(err, ErrDeregistrationRefundNotFound) {
+		RefundSettlement{}); !errors.Is(err, ErrDeregistrationRefundNotFound) {
 		t.Fatalf("blank refund confirmation = %v, want not found", err)
 	}
 	if _, err := fx.s.svc.ConfirmDeregistrationRefund(t.Context(), ScheduledServicePrincipal(), "req",
-		"missing"); !errors.Is(err, ErrDeregistrationRefundNotFound) {
+		RefundSettlement{"missing", fx.vat.Reference, "missing"}); !errors.Is(err, ErrDeregistrationRefundNotFound) {
 		t.Fatalf("missing refund confirmation = %v, want not found", err)
 	}
 }

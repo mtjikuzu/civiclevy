@@ -96,9 +96,18 @@ type DeregistrationClearance struct {
 	UpdatedAt       time.Time            `json:"updated_at"`
 }
 
+// RefundSettlement is the subject confirmed by simulated Accounting.
+// Delivery status is deliberately absent.
+type RefundSettlement struct {
+	CaseReference   string
+	Registration    string
+	RefundReference string
+}
+
 // DeregistrationRefundRequest is one Accounting refund request created for a
 // credit balance that blocks deregistration clearance.
 type DeregistrationRefundRequest struct {
+	Registration  string     `json:"registration_reference"`
 	Reference     string     `json:"reference"`
 	CaseReference string     `json:"case_reference"`
 	Taxpayer      string     `json:"taxpayer"`
@@ -109,6 +118,10 @@ type DeregistrationRefundRequest struct {
 	ConfirmedAt   *time.Time `json:"confirmed_at,omitempty"`
 	CreatedAt     time.Time  `json:"created_at"`
 	UpdatedAt     time.Time  `json:"updated_at"`
+}
+
+func (r DeregistrationRefundRequest) settledFor(registration string) bool {
+	return registration != "" && r.Registration == registration && r.State == DeregistrationRefundStateConfirmed
 }
 
 // DeregistrationClearanceBlockedError reports that one or more gates still

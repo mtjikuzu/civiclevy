@@ -17,9 +17,10 @@ const deregistrationClearanceSelect = `SELECT case_ref, taxpayer, state, closure
 	       blocking_reasons, revision, last_evaluated_at, cleared_at, created_at, updated_at
 	FROM deregistration_clearance`
 
-const deregistrationRefundSelect = `SELECT reference, case_ref, taxpayer, tax_type,
-	       amount, currency, state, confirmed_at, created_at, updated_at
-	FROM deregistration_refund_request`
+const refundColumns = `reference, case_ref, taxpayer, tax_type, COALESCE(registration, ''),
+ amount, currency, state, confirmed_at, created_at, updated_at`
+
+const deregistrationRefundSelect = `SELECT ` + refundColumns + ` FROM deregistration_refund_request`
 
 const deregistrationGateSelect = `SELECT gate_kind, outcome, reason, detail, evaluated_at
 	FROM deregistration_clearance_gate`
@@ -162,7 +163,7 @@ func loadDeregistrationGates(ctx context.Context, db store.DBTX,
 func scanDeregistrationRefund(scanner rowScanner) (DeregistrationRefundRequest, error) {
 	var r DeregistrationRefundRequest
 	err := scanner.Scan(
-		&r.Reference, &r.CaseReference, &r.Taxpayer, &r.TaxType,
+		&r.Reference, &r.CaseReference, &r.Taxpayer, &r.TaxType, &r.Registration,
 		&r.Amount, &r.Currency, &r.State, &r.ConfirmedAt, &r.CreatedAt, &r.UpdatedAt,
 	)
 	return r, err
@@ -182,35 +183,18 @@ func loadDeregistrationRefundByType(ctx context.Context, db store.DBTX,
 	return request, true, nil
 }
 
-func loadDeregistrationRefundByReference(ctx context.Context, db store.DBTX,
-	reference string, forUpdate bool) (DeregistrationRefundRequest, bool, error) {
-	query := deregistrationRefundSelect + ` WHERE reference = $1`
-	if forUpdate {
-		query += forUpdateClause
-	}
-	request, err := scanDeregistrationRefund(db.QueryRow(ctx, query, reference))
-	if errors.Is(err, pgx.ErrNoRows) {
-		return DeregistrationRefundRequest{}, false, nil
-	}
-	if err != nil {
-		return DeregistrationRefundRequest{}, false, fmt.Errorf("load deregistration refund request: %w", err)
-	}
-	return request, true, nil
-}
-
 func insertDeregistrationRefund(ctx context.Context, tx pgx.Tx,
 	request DeregistrationRefundRequest) (DeregistrationRefundRequest, bool, error) {
 	inserted, err := scanDeregistrationRefund(tx.QueryRow(ctx,
 		`INSERT INTO deregistration_refund_request
 		 (reference, case_ref, taxpayer, tax_type, amount, currency, state,
-		  created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)
+		  created_at, updated_at, registration)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8, $9)
 		 ON CONFLICT (case_ref, tax_type) DO NOTHING
-		 RETURNING `+`reference, case_ref, taxpayer, tax_type,
-		     amount, currency, state, confirmed_at, created_at, updated_at`,
+		 RETURNING `+refundColumns,
 		request.Reference, request.CaseReference, request.Taxpayer, request.TaxType,
 		request.Amount, request.Currency, request.State,
-		request.UpdatedAt.UTC(),
+		request.UpdatedAt.UTC(), request.Registration,
 	))
 	if err == nil {
 		return inserted, true, audit.WriteState(ctx, tx, audit.StateChange{
@@ -230,20 +214,18 @@ func insertDeregistrationRefund(ctx context.Context, tx pgx.Tx,
 	return existing, false, nil
 }
 
-func confirmDeregistrationRefund(ctx context.Context, tx pgx.Tx, reference string,
+func confirmDeregistrationRefund(ctx context.Context, tx pgx.Tx, evidence RefundSettlement,
 	now time.Time) (DeregistrationRefundRequest, error) {
-	return confirmDeregistrationRefundScoped(ctx, tx, "", reference, now)
-}
-
-func confirmDeregistrationRefundScoped(ctx context.Context, tx pgx.Tx, caseReference, reference string,
-	now time.Time) (DeregistrationRefundRequest, error) {
-	existing, found, err := loadDeregistrationRefundByReference(ctx, tx, reference, true)
-	if err != nil {
-		return DeregistrationRefundRequest{}, err
-	}
-	if !found || (caseReference != "" && existing.CaseReference != caseReference) {
+	existing, err := scanDeregistrationRefund(tx.QueryRow(ctx, deregistrationRefundSelect+
+		` WHERE reference=$1 AND case_ref=$2 AND registration=$3 FOR UPDATE`,
+		evidence.RefundReference, evidence.CaseReference, evidence.Registration))
+	if errors.Is(err, pgx.ErrNoRows) {
 		return DeregistrationRefundRequest{}, ErrDeregistrationRefundNotFound
 	}
+	if err != nil {
+		return DeregistrationRefundRequest{}, fmt.Errorf("lock refund for settlement: %w", err)
+	}
+	reference := existing.Reference
 	switch existing.State {
 	case DeregistrationRefundStateConfirmed:
 		return existing, nil
@@ -252,8 +234,7 @@ func confirmDeregistrationRefundScoped(ctx context.Context, tx pgx.Tx, caseRefer
 			`UPDATE deregistration_refund_request
 			 SET state = 'confirmed', confirmed_at = $2, updated_at = $2
 			 WHERE reference = $1 AND state = 'requested'
-			 RETURNING `+`reference, case_ref, taxpayer, tax_type,
-			     amount, currency, state, confirmed_at, created_at, updated_at`,
+			 RETURNING `+refundColumns,
 			reference, now.UTC(),
 		))
 		if errors.Is(err, pgx.ErrNoRows) {
