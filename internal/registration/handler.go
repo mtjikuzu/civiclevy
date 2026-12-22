@@ -10,6 +10,7 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/credential"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/httproute"
 	"github.com/mtjikuzu/civiclevy/internal/idempotency"
@@ -464,7 +465,9 @@ func NewHandler(svc *Service) http.Handler {
 		mux.Handle(path, h.handleTraderEnquiry, httproute.GET(anyPrincipalAccess))
 	}
 	mux.Handle("/api/v1/profile", h.handleProfile, httproute.GET(selfProfileAccess))
-	mux.Handle("/api/v1/profile/certificate", h.handleCertificate, httproute.GET(selfProfileAccess))
+	mux.Handle("/api/v1/profile/certificate", h.handleCertificate(""), httproute.GET(selfProfileAccess))
+	mux.Handle("/api/v1/profile/closures/{request}/certificate", h.handleCertificate(credential.KindDeregistration), httproute.GET(selfProfileAccess))
+	mux.Handle("/api/v1/profile/closures/{request}/notice", h.handleCertificate(credential.KindNotice), httproute.GET(selfProfileAccess))
 	mux.Handle("/api/v1/transfers/acceptance-tasks", h.handleTransferAcceptanceTasks, httproute.GET(transferAcceptanceAccess))
 	mux.Handle("/api/v1/transfers/{reference}/accept", h.handleAcceptTransfer, httproute.POST(transferAcceptanceAccess))
 	mux.Handle("/api/v1/transfers/{reference}/withdraw", h.handleTransferClosure(ActionTransferWithdrawn), httproute.POST(transferWithdrawAccess))
@@ -1732,31 +1735,38 @@ func safeDetail(status int) string {
 	}
 }
 
-func (h handler) handleCertificate(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
-	if r.Method != http.MethodGet {
-		writeMethodNotAllowed(w, r, http.MethodGet)
-		return
+func (h handler) handleCertificate(kind string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if r.Method != http.MethodGet {
+			writeMethodNotAllowed(w, r, http.MethodGet)
+			return
+		}
+		principal, ok := principalFrom(w, r)
+		if !ok {
+			return
+		}
+		bundle := kind == "" && r.Header.Get("Accept") == mediaTypeJSON
+		data, err := h.svc.ownDocument(r.Context(), principal, api.RequestID(r.Context()), documentRequest{kind: kind, closure: r.PathValue("request"), bundle: bundle})
+		if err != nil {
+			writeError(w, r, err)
+			return
+		}
+		w.Header().Set("Vary", "Accept")
+		if bundle {
+			w.Header().Set(headerContentType, mediaTypeJSON)
+			w.Header().Set("Content-Disposition", `attachment; filename="registration-bundle.json"`)
+		} else {
+			w.Header().Set(headerContentType, "application/pdf")
+			filename := "registration-certificate"
+			if kind != "" {
+				filename = strings.ReplaceAll(kind, "_", "-")
+			}
+			w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`.pdf"`)
+		}
+		_, _ = w.Write(data)
 	}
-	principal, ok := principalFrom(w, r)
-	if !ok {
-		return
-	}
-	bundle := r.Header.Get("Accept") == mediaTypeJSON
-	data, err := h.svc.OwnCertificate(r.Context(), principal, api.RequestID(r.Context()), bundle)
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	w.Header().Set("Vary", "Accept")
-	if bundle {
-		w.Header().Set(headerContentType, mediaTypeJSON)
-		w.Header().Set("Content-Disposition", `attachment; filename="registration-bundle.json"`)
-	} else {
-		w.Header().Set(headerContentType, "application/pdf")
-		w.Header().Set("Content-Disposition", `attachment; filename="registration-certificate.pdf"`)
-	}
-	_, _ = w.Write(data)
+
 }
 
 func (h handler) handleClosureReview(action string) http.HandlerFunc {

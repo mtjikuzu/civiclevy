@@ -6832,6 +6832,62 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/profile/closures/{request}/notice:
+    get:
+      operationId: get_api_v1_profile_closures_request_notice
+      tags: [Profile]
+      summary: Download the signed deregistration notice
+      parameters:
+        - name: request
+          in: path
+          required: true
+          description: Approved taxpayer or tax type closure request reference
+          schema: { type: string }
+      x-access-policy:
+        ownership: owner
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Any authenticated principal reading the party whose owner is its own principal ID; it cannot address another party.
+      responses:
+        '200':
+          description: Tagged deregistration notice PDF with verification link and QR code
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+              example: '%PDF-1.7'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/profile/closures/{request}/certificate:
+    get:
+      operationId: get_api_v1_profile_closures_request_certificate
+      tags: [Profile]
+      summary: Download the signed deregistration certificate
+      parameters:
+        - name: request
+          in: path
+          required: true
+          description: Approved taxpayer or tax type closure request reference
+          schema: { type: string }
+      x-access-policy:
+        ownership: owner
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Any authenticated principal reading the party whose owner is its own principal ID; it cannot address another party.
+      responses:
+        '200':
+          description: Tagged deregistration certificate PDF with verification link and QR code
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+              example: '%PDF-1.7'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
 components:
   securitySchemes:
     SyntheticPrincipal:

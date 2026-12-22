@@ -80,6 +80,8 @@ type Signer struct {
 	validity         map[string]countrypack.CredentialValidity
 	verificationBase string
 	statusURL        string
+	closureTypes     []string
+	closurePrefix    string
 	noticeTypes      []string
 	noticePrefix     string
 	issuer           string
@@ -120,7 +122,8 @@ func NewSigner(pack *countrypack.Pack) (*Signer, error) {
 		return nil, fmt.Errorf("credential signer: public key does not match signing seed")
 	}
 	return &Signer{
-		tinRule:          pack.TINRule(),
+		tinRule:      pack.TINRule(),
+		closureTypes: append([]string(nil), policy.DeregistrationTypes...), closurePrefix: policy.DeregistrationSerialPrefix,
 		validity:         policy.Validity,
 		verificationBase: policy.VerificationBaseURL(),
 		statusURL:        policy.StatusListURL, noticeTypes: append([]string(nil), policy.NoticeTypes...), noticePrefix: policy.NoticeSerialPrefix,
@@ -164,6 +167,8 @@ func (s *Signer) serialFor(kind, issuanceKey string) string {
 		prefix = s.taxPrefix
 	case KindNotice:
 		prefix = s.noticePrefix
+	case KindDeregistration:
+		prefix = s.closurePrefix
 	}
 	sum := sha256.Sum256([]byte("credential|" + kind + "|" + issuanceKey))
 	return prefix + "-" + strings.ToUpper(hex.EncodeToString(sum[:8]))
@@ -184,7 +189,7 @@ func (s *Signer) validateInput(input IssueInput) (IssueInput, error) {
 		input.RegistrationReference == "" || input.EffectiveDate == "" || input.IssuedAt.IsZero() {
 		return IssueInput{}, fmt.Errorf("credential issuance: required field missing")
 	}
-	if input.Kind != KindRegistration && input.Kind != KindTaxType && input.Kind != KindNotice {
+	if input.Kind != KindRegistration && input.Kind != KindTaxType && input.Kind != KindNotice && input.Kind != KindDeregistration {
 		return IssueInput{}, fmt.Errorf("credential issuance: unsupported kind %q", input.Kind)
 	}
 	if input.Kind == KindTaxType && input.TaxType == "" {
@@ -212,6 +217,8 @@ func (s *Signer) validUntil(in IssueInput) string {
 	return end.UTC().Format(time.DateOnly) + "T23:59:59Z"
 }
 
+const subjectDeregistered = "deregistered"
+
 // Sign builds and signs one W3C Verifiable Credential 2.0 with an Ed25519 JOSE
 // proof. The serial is stable for the issuance key.
 func (s *Signer) Sign(input IssueInput) (SignedCredential, error) {
@@ -226,6 +233,8 @@ func (s *Signer) Sign(input IssueInput) (SignedCredential, error) {
 		types = s.taxTypes
 	case KindNotice:
 		types = s.noticeTypes
+	case KindDeregistration:
+		types = s.closureTypes
 	}
 	document := Document{
 		Context:    append([]string(nil), s.contexts...),
@@ -244,8 +253,8 @@ func (s *Signer) Sign(input IssueInput) (SignedCredential, error) {
 			Status:                StatusValid,
 		},
 	}
-	if normalized.Kind == KindNotice {
-		document.CredentialSubject.Status = "deregistered"
+	if normalized.Kind == KindNotice || normalized.Kind == KindDeregistration {
+		document.CredentialSubject.Status = subjectDeregistered
 		document.CredentialSubject.Reason = normalized.Reason
 	}
 	if normalized.StatusIndex != nil {

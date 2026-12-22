@@ -49,7 +49,7 @@ func TestPDFLiteralEscapesDelimiters(t *testing.T) {
 func TestLongPhysicalAddressFitsAboveVerificationRule(t *testing.T) {
 	t.Parallel()
 	address := strings.Repeat("Example Road, ", 43)
-	lines := certificateLines(Document{CredentialSubject: Subject{PhysicalAddress: address}}, "serial", "link")
+	lines := certificateLines(Document{CredentialSubject: Subject{PhysicalAddress: address}}, "serial", "link", "Registration certificate")
 	var printed strings.Builder
 	for _, line := range lines[7 : len(lines)-3] {
 		if line.y <= 423 {

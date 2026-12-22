@@ -16,7 +16,7 @@ import (
 )
 
 // CredentialConsumer signs registration credentials, replacements and
-// formal notices from committed registry events.
+// closure documents from committed registry events.
 // Deliveries are deduplicated by the durable receiver and by the issuance key.
 type CredentialConsumer struct {
 	store    *store.Store
@@ -60,8 +60,8 @@ func credentialEventAction(event outbox.Event) (string, string, error) {
 	switch action {
 	case ActionCompleted:
 		kind = credential.KindRegistration
-	case outbox.ActionDeregistrationNotice:
-		kind = credential.KindNotice
+	case outbox.ActionDeregistrationNotice, outbox.ActionDeregistrationCertificate:
+		kind = action
 	case outbox.ActionCertificateReplacement:
 		kind = outbox.ActionCertificateReplacement
 	case ActionTypeRegistrationActivated:
@@ -96,8 +96,8 @@ func (c *CredentialConsumer) apply(ctx context.Context, tx pgx.Tx, _ string, eve
 	switch kind {
 	case outbox.ActionCertificateReplacement:
 		return c.replace(ctx, tx, event)
-	case credential.KindNotice:
-		return c.notice(ctx, tx, event)
+	case credential.KindNotice, credential.KindDeregistration:
+		return c.closure(ctx, tx, event)
 	}
 	source, ok, err := loadCredentialSource(ctx, tx, kind, target)
 	if err != nil {
@@ -208,7 +208,7 @@ func loadTaxTypeCredentialSource(ctx context.Context, tx pgx.Tx, registration st
 	return source, true, nil
 }
 
-func (c *CredentialConsumer) notice(ctx context.Context, tx pgx.Tx, event outbox.Event) error {
+func (c *CredentialConsumer) closure(ctx context.Context, tx pgx.Tx, event outbox.Event) error {
 	data := event.Data
 	// Resolve the subject from the case, including notices queued before
 	// status lists were enabled. Never use the delivery recipient as the subject.
@@ -225,7 +225,7 @@ func (c *CredentialConsumer) notice(ctx context.Context, tx pgx.Tx, event outbox
 		return err
 	}
 	return c.issue(ctx, tx, credential.IssueInput{
-		IssuanceKey: credential.KindNotice + ":" + event.ID, Kind: credential.KindNotice,
+		IssuanceKey: data.Action + ":" + event.ID, Kind: data.Action,
 		Taxpayer: taxpayer, TIN: tin, TaxType: data.TaxType, RegistrationReference: data.CaseReference,
 		Reason: data.Reason, EffectiveDate: data.EffectiveDate, IssuedAt: event.Time.UTC(),
 	})
