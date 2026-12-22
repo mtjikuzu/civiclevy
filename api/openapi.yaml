@@ -2240,9 +2240,10 @@ paths:
       operationId: get_api_v1_taxpayers_tin_tax_types
       tags: [Tax types]
       summary: List tax type registrations
-      description: Returns all persisted tax type registrations for the taxpayer. With a `date` query parameter, returns only activated memberships whose effective interval covers that date-only day.
+      description: Returns all persisted tax type registrations for the taxpayer. With `date` or `recorded_at`, returns only activated memberships whose effective interval covers that date-only day.
       parameters:
         - $ref: '#/components/parameters/DateQuery'
+        - $ref: '#/components/parameters/RecordedAtQuery'
       x-access-policy:
         roles: [applicant, maker, checker, auditor]
         ownership: owner_or_staff_same_office
@@ -2253,6 +2254,13 @@ paths:
       responses:
         '200':
           description: Tax type registrations
+          headers:
+            Registry-Date:
+              description: Resolved day for a dated membership read.
+              schema: { type: string, format: date }
+            Registry-Cutoff:
+              description: Inclusive UTC cutoff for a dated membership read.
+              schema: { type: string, format: date-time }
           content:
             application/json:
               schema:
@@ -2352,6 +2360,7 @@ paths:
       description: Alias of the dated membership read; see /api/v1/taxpayers/{tin}/memberships. A `date` query day defaults to the clock's current UTC day.
       parameters:
         - $ref: '#/components/parameters/DateQuery'
+        - $ref: '#/components/parameters/RecordedAtQuery'
       x-access-policy:
         roles: [applicant, maker, checker, auditor]
         ownership: owner_or_staff_same_office
@@ -2362,6 +2371,13 @@ paths:
       responses:
         '200':
           description: Dated memberships
+          headers:
+            Registry-Date:
+              description: Resolved day for a dated membership read.
+              schema: { type: string, format: date }
+            Registry-Cutoff:
+              description: Inclusive UTC cutoff for a dated membership read.
+              schema: { type: string, format: date-time }
           content:
             application/json:
               schema:
@@ -2384,6 +2400,7 @@ paths:
       description: Alias of the dated membership read. Uses the `date` query day or the current UTC day.
       parameters:
         - $ref: '#/components/parameters/DateQuery'
+        - $ref: '#/components/parameters/RecordedAtQuery'
       x-access-policy:
         roles: [applicant, maker, checker, auditor]
         ownership: owner_or_staff_same_office
@@ -2394,6 +2411,13 @@ paths:
       responses:
         '200':
           description: Dated memberships
+          headers:
+            Registry-Date:
+              description: Resolved day for a dated membership read.
+              schema: { type: string, format: date }
+            Registry-Cutoff:
+              description: Inclusive UTC cutoff for a dated membership read.
+              schema: { type: string, format: date-time }
           content:
             application/json:
               schema:
@@ -2416,6 +2440,7 @@ paths:
       description: Returns only activated tax type memberships whose effective interval covers the selected date-only day. The day defaults to the current UTC day.
       parameters:
         - $ref: '#/components/parameters/DateQuery'
+        - $ref: '#/components/parameters/RecordedAtQuery'
       x-access-policy:
         roles: [applicant, maker, checker, auditor]
         ownership: owner_or_staff_same_office
@@ -2426,6 +2451,13 @@ paths:
       responses:
         '200':
           description: Dated memberships
+          headers:
+            Registry-Date:
+              description: Resolved day for a dated membership read.
+              schema: { type: string, format: date }
+            Registry-Cutoff:
+              description: Inclusive UTC cutoff for a dated membership read.
+              schema: { type: string, format: date-time }
           content:
             application/json:
               schema:
@@ -2447,6 +2479,8 @@ paths:
       tags: [Tax types]
       summary: Read dated tax type memberships for a path day
       description: Returns only activated tax type memberships whose effective interval covers the path date-only day.
+      parameters:
+        - $ref: '#/components/parameters/RecordedAtQuery'
       x-access-policy:
         roles: [applicant, maker, checker, auditor]
         ownership: owner_or_staff_same_office
@@ -2457,6 +2491,13 @@ paths:
       responses:
         '200':
           description: Dated memberships
+          headers:
+            Registry-Date:
+              description: Resolved day for a dated membership read.
+              schema: { type: string, format: date }
+            Registry-Cutoff:
+              description: Inclusive UTC cutoff for a dated membership read.
+              schema: { type: string, format: date-time }
           content:
             application/json:
               schema:
@@ -4079,11 +4120,7 @@ paths:
       description: Returns the approved staff-masked profile, direct interests and activated memberships in force on the requested day. Uses current assignment for access. Returns 404 when no approved profile is visible or the taxpayer is outside scope.
       parameters:
         - $ref: '#/components/parameters/DateQuery'
-        - name: recorded_at
-          in: query
-          description: Inclusive recording cutoff. Defaults to the current instant.
-          schema: { type: string, format: date-time }
-          example: '2026-12-15T12:00:00Z'
+        - $ref: '#/components/parameters/RecordedAtQuery'
       x-access-policy:
         roles: [checker, auditor]
         ownership: staff_same_office
@@ -4786,6 +4823,7 @@ paths:
       description: Alias of /api/v1/taxpayers/{tin}/effective-permissions with the same dated derivation.
       parameters:
         - $ref: '#/components/parameters/DateQuery'
+        - $ref: '#/components/parameters/RecordedAtQuery'
       x-access-policy:
         roles: [applicant, maker, checker, auditor]
         ownership: owner_or_staff_same_office
@@ -4816,6 +4854,7 @@ paths:
       description: Derives each type's effective permission on the selected date-only day from both parent status history and type status history. Neither history can grant permission alone. Defaults to the current UTC day.
       parameters:
         - $ref: '#/components/parameters/DateQuery'
+        - $ref: '#/components/parameters/RecordedAtQuery'
       x-access-policy:
         roles: [applicant, maker, checker, auditor]
         ownership: owner_or_staff_same_office
@@ -7846,6 +7885,12 @@ components:
       description: "Trader identifier: a valid TIN or a live/expired pass identifier."
       schema: { type: string }
       example: '000000012'
+    RecordedAtQuery:
+      name: recorded_at
+      in: query
+      description: Inclusive RFC 3339 recording cutoff. Defaults to the current instant and resolves to UTC microseconds. Access is checked at request time.
+      schema: { type: string, format: date-time }
+      example: '2026-12-15T12:00:00Z'
     DateQuery:
       name: date
       in: query
@@ -9041,7 +9086,7 @@ components:
         first_period_start: { type: string, format: date }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
-        parent_state: { type: string, enum: [active, dormant, suspended, deregistered, deceased, merged] }
+        parent_state: { type: string, enum: [active, dormant, suspended, deregistered, deceased, merged, unknown] }
         effective_state: { type: string, enum: [active, restricted] }
         effective_reason: { type: string, enum: [parent_suspended, parent_dormant, parent_inactive, type_suspended, type_closed, type_inactive, ineligible] }
         contributors: { type: array, items: { type: string } }
@@ -9713,7 +9758,7 @@ components:
         type: { type: string, maxLength: 40, description: Country pack tax type code }
         registration: { type: string }
         date: { type: string, format: date }
-        parent_state: { type: string, enum: [active, dormant, suspended, deregistered, deceased, merged] }
+        parent_state: { type: string, enum: [active, dormant, suspended, deregistered, deceased, merged, unknown] }
         type_state: { type: string, enum: [pending, approved, rejected, active, suspended, closed, cancelled] }
         effective_state: { type: string, enum: [active, restricted] }
         allowed: { type: boolean }
@@ -9723,12 +9768,13 @@ components:
         effective_end: { type: string, format: date }
     EffectivePermissionsView:
       type: object
-      required: [taxpayer, tin, date, parent_state, permissions]
+      required: [taxpayer, tin, date, cutoff, parent_state, permissions]
       properties:
         taxpayer: { type: string }
         tin: { type: string }
         date: { type: string, format: date }
-        parent_state: { type: string, enum: [active, dormant, suspended, deregistered, deceased, merged] }
+        cutoff: { type: string, format: date-time }
+        parent_state: { type: string, enum: [active, dormant, suspended, deregistered, deceased, merged, unknown] }
         permissions:
           type: array
           items: { $ref: '#/components/schemas/EffectivePermission' }
@@ -12221,6 +12267,7 @@ components:
         taxpayer: taxpayer-example1234
         tin: '000000012'
         date: '2026-12-15'
+        cutoff: '2026-12-15T12:00:00Z'
         parent_state: active
         permissions:
           - type: customs_excise

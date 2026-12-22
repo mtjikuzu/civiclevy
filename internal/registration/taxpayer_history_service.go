@@ -17,8 +17,18 @@ func (s *Service) historyQuery(actor auth.Principal, tin, day, recorded string) 
 	if actor.ID == "" || !actor.HasAnyRole(auth.RoleAuditor, auth.RoleChecker) || !s.validStaffOffice(actor) {
 		return TaxpayerHistory{}, domain.ErrForbidden
 	}
+	at, err := s.registryQuery(tin, day, recorded)
+	return TaxpayerHistory{Date: at.Date, Cutoff: at.Cutoff}, err
+}
+
+type registryTime struct {
+	Date   string
+	Cutoff time.Time
+}
+
+func (s *Service) registryQuery(tin, day, recorded string) (registryTime, error) {
 	now := s.clock.Now().UTC()
-	h := TaxpayerHistory{Date: resolveEffectiveDate(day, now), Cutoff: now}
+	h := registryTime{Date: resolveEffectiveDate(day, now), Cutoff: now}
 	var issues issueList
 	if !s.pack.TINRule().ValidTIN(tin) {
 		issues.add(tinPointer, reasonInvalidFormat, detailInvalidTIN)
@@ -34,7 +44,7 @@ func (s *Service) historyQuery(actor auth.Principal, tin, day, recorded string) 
 		h.Cutoff = cutoff.UTC()
 	}
 	if len(issues) > 0 {
-		return TaxpayerHistory{}, validationError(issues)
+		return registryTime{}, validationError(issues)
 	}
 	h.Cutoff = h.Cutoff.Truncate(time.Microsecond)
 	return h, nil
@@ -44,12 +54,22 @@ func (s *Service) historyQuery(actor auth.Principal, tin, day, recorded string) 
 func (s *Service) TaxpayerHistoryAsOf(ctx context.Context, actor auth.Principal, requestID, tin, day, recorded string) (TaxpayerHistory, error) {
 	tin = s.pack.TINRule().SearchTIN(tin)
 	query, validation := s.historyQuery(actor, tin, day, recorded)
+	event := auditReadInput{requestID: requestID, purpose: audit.PurposeReadHistory, targetKind: targetKindProfile, reason: "taxpayer_history"}
+	return auditedSnapshot(ctx, s, actor, event, validation, func(ctx context.Context, tx pgx.Tx, event *auditReadInput) (TaxpayerHistory, error, error) {
+		h := query
+		denied, err := s.readHistorySnapshot(ctx, tx, actor, tin, &h)
+		event.target = h.Party
+		return h, denied, err
+	})
+}
+
+func auditedSnapshot[T any](ctx context.Context, s *Service, actor auth.Principal, event auditReadInput, validation error, read snapshotRead[T]) (T, error) {
 	// Another writer can advance the chain head after our repeatable-read
 	// snapshot. Only retry a serialization abort, which rolls back the audit
 	// too. Recheck scope and rebuild the projection from the original cutoff.
 	const maxAttempts = 10
 	for attempt := 1; ; attempt++ {
-		h, err := s.auditedHistory(ctx, actor, requestID, tin, query, validation)
+		h, err := snapshotAttempt(ctx, s, actor, event, validation, read)
 		var pgErr *pgconn.PgError
 		if attempt == maxAttempts || !errors.As(err, &pgErr) || pgErr.Code != "40001" {
 			return h, err
@@ -57,15 +77,21 @@ func (s *Service) TaxpayerHistoryAsOf(ctx context.Context, actor auth.Principal,
 	}
 }
 
-func (s *Service) auditedHistory(ctx context.Context, actor auth.Principal, requestID, tin string, h TaxpayerHistory, denied error) (TaxpayerHistory, error) {
+// A denial commits only the refusal audit. Any storage or audit failure
+// rolls the transaction back and withholds the projection.
+type snapshotRead[T any] func(context.Context, pgx.Tx, *auditReadInput) (view T, denied, err error)
+
+func snapshotAttempt[T any](ctx context.Context, s *Service, actor auth.Principal, event auditReadInput, validation error, read snapshotRead[T]) (T, error) {
+	var result, zero T
+	event.office = refusalOffice(actor)
+	denied := validation
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if err := historySnapshot(ctx, tx); err != nil {
 			return err
 		}
-		event := auditReadInput{office: refusalOffice(actor), requestID: requestID, purpose: audit.PurposeReadHistory, targetKind: targetKindProfile}
 		if denied == nil {
 			var err error
-			denied, err = s.readHistorySnapshot(ctx, tx, actor, tin, &h)
+			result, denied, err = read(ctx, tx, &event)
 			if err != nil {
 				return err
 			}
@@ -74,17 +100,15 @@ func (s *Service) auditedHistory(ctx context.Context, actor auth.Principal, requ
 			event.reason = refusalReason(denied)
 			return s.recordReadDenied(ctx, tx, actor, event)
 		}
-		event.target = h.Party
-		event.reason = "taxpayer_history"
 		return s.recordRead(ctx, tx, actor, event)
 	})
 	if err != nil {
-		return TaxpayerHistory{}, err
+		return zero, err
 	}
 	if denied != nil {
-		return TaxpayerHistory{}, denied
+		return zero, denied
 	}
-	return h, nil
+	return result, nil
 }
 
 func (s *Service) readHistorySnapshot(ctx context.Context, tx pgx.Tx, actor auth.Principal, tin string, h *TaxpayerHistory) (denied, err error) {

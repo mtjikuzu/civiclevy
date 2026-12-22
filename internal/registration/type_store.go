@@ -183,6 +183,20 @@ func loadDueApprovedRegistrations(ctx context.Context, db store.DBTX, day string
 	return collectRows(rows, scanTypeRegistration, "scan due type registration", "iterate due type registrations")
 }
 
+// A later closure must not remove a membership or reveal its end at an earlier cutoff.
+func membershipsAt(ctx context.Context, db store.DBTX, taxpayer string, at registryTime) ([]TypeRegistration, error) {
+	rows, err := db.Query(ctx, typeRegistrationIdentity+`h.next_state, h.target_revision, h.recorded_at,
+ CASE WHEN EXISTS (SELECT 1 FROM history_record WHERE target=r.reference AND action=$6 AND recorded_at <= $3)
+ THEN to_char(r.effective_end,'YYYY-MM-DD') ELSE '' END,`+typeRegistrationFields+membershipTransitionJoin+`
+ WHERE r.taxpayer=$1 AND r.effective_start <= $2::date ORDER BY r.requested_at,r.reference`,
+		taxpayer, at.Date, at.Cutoff, membershipActions(), ActionTypeRegistrationActivated, ActionTypeRegistrationClosed)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return collectRows(rows, scanTypeRegistration, "scan dated membership", "iterate dated memberships")
+}
+
 func loadDatedMemberships(ctx context.Context, db store.DBTX, taxpayer, day string) ([]TypeRegistration, error) {
 	parsed, err := parseDay(day)
 	if err != nil {
