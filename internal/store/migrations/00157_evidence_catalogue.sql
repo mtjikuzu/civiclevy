@@ -2,7 +2,7 @@
 CREATE TABLE submission_evidence_catalogue (
     target text NOT NULL,
     revision integer NOT NULL CHECK (revision > 0),
-    version text NOT NULL CHECK (version <> ''),
+    version text NOT NULL CHECK (length(version) > 0),
     requirements jsonb NOT NULL CHECK (jsonb_typeof(requirements) = 'array'),
     PRIMARY KEY (target, revision)
 );
