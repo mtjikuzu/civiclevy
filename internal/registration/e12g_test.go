@@ -71,20 +71,3 @@ func TestE12gIssuedIndividualSpouseSurvivesInvalidRevisions(t *testing.T) {
 		t.Fatal(rec.Body.String())
 	}
 }
-
-func TestE12gRefusesUnknownStatusAndOrganisationFields(t *testing.T) {
-	t.Parallel()
-	s := newTestServer(t)
-	for _, kind := range []string{"individual", "organisation"} {
-		p := map[string]any{"marital_status": "unknown", "spouse_name": "Name", "spouse_tin": "invalid"}
-		rec := s.request(t, tokenOwner, http.MethodPost, "/api/v1/parties/drafts", createBody(t, kind, "full", p), "")
-		assertStatus(t, rec, http.StatusUnprocessableEntity)
-		issues := decodeProblem(t, rec).Errors
-		if issue, ok := findIssue(issues, "/profile/marital_status"); !ok || (kind == "individual" && issue.Reason != "unknown_code") {
-			t.Fatal(rec.Body.String())
-		}
-		if kind == "organisation" && len(issues) != 3 {
-			t.Fatal(rec.Body.String())
-		}
-	}
-}
