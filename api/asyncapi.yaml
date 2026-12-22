@@ -502,8 +502,9 @@ components:
         period_end: {type: string, format: date}
     RefundRequest:
       type: object
-      required: [reference, case_reference, taxpayer, tax_type, amount, currency, state, created_at, updated_at]
+      required: [registration_reference, reference, case_reference, taxpayer, tax_type, amount, currency, state, created_at, updated_at]
       properties:
+        registration_reference: {type: string}
         reference: {type: string}
         case_reference: {type: string}
         taxpayer: {type: string}
