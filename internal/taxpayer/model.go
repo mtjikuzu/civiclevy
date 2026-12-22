@@ -1,6 +1,6 @@
 // Package taxpayer assigns permanent taxpayer identification numbers inside a
 // transaction, preserving prior assignments and appending history atomically.
-// It exposes a service other slices call; it deliberately has no HTTP handler.
+// It also exposes the public TIN and VAT validity check.
 package taxpayer
 
 import (

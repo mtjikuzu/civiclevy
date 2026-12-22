@@ -24,15 +24,17 @@ const (
 
 // Service allocates permanent TINs using the configured country pack rule.
 type Service struct {
-	store *store.Store
-	rule  countrypack.TINRule
-	audit *audit.Writer
-	clock clock.Clock
+	store  *store.Store
+	rule   countrypack.TINRule
+	pack   *countrypack.Pack
+	window lookupWindow
+	audit  *audit.Writer
+	clock  clock.Clock
 }
 
 // NewService builds the allocator from a validated country pack and store.
 func NewService(st *store.Store, pack *countrypack.Pack, writer *audit.Writer, c clock.Clock) *Service {
-	return &Service{store: st, rule: pack.TINRule(), audit: writer, clock: c}
+	return &Service{store: st, pack: pack, rule: pack.TINRule(), audit: writer, clock: c}
 }
 
 // Reserve assigns a permanent TIN to cmd.Party in its own completion

@@ -12,10 +12,19 @@ credential or production secret.
 
 ## Running the documented surface
 
-The service is one Go binary backed by PostgreSQL. Business routes are mounted
+The service is one Go binary backed by PostgreSQL. Protected routes are mounted
 behind one authentication middleware, one request-id middleware and one panic
 recoverer. The public `/healthz` and `/readyz` probes are operational endpoints,
 not business operations, and are deliberately excluded from the API reference.
+
+Use `GET /api/v1/public/validity?number=...` without signing in. Supply one
+TIN or VAT FIN. Individual TINs return only `valid` and `status`. Business TINs
+and VAT numbers also show the registered business or trade `name` where available,
+`effective_date` and any `cessation_date`. Only `active` is valid. Other public
+statuses are `suspended`, `deregistered` and `inactive`. Unknown numbers return
+`inactive`. Invalid input returns 422. Both client and overall rolling limits
+apply. On 429 wait the number of seconds in `Retry-After`. An unavailable
+disclosure grant returns 503.
 
 The public issuer resource at `/credentials/status` returns a signed Bitstring
 Status List 1.0 as `application/vc+jwt`. Fetch the shared list without a principal
@@ -82,7 +91,7 @@ bodies and as `correlation_reference` on history entries.
 
 ## Access model
 
-All business routes require a principal resolved by the shared authentication
+Protected routes require a principal resolved by the shared authentication
 middleware; a principal without an assigned active office in scope receives
 `403`. Above that, each operation enforces a domain policy recorded in the
 OpenAPI `x-access-policy` extension:
@@ -234,6 +243,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | --- | --- | --- |
 | GET | `/api/v1/register/quality` | `get_api_v1_register_quality` |
 | GET | `/api/v1/register/statistics` | `get_api_v1_register_statistics` |
+| GET | `/api/v1/public/validity` | `getPublicValidity` |
 | GET | `/api/v1/pack` | `get_api_v1_pack` |
 | HEAD | `/api/v1/pack` | `head_api_v1_pack` |
 | POST | `/api/v1/parties/account-binding` | `post_api_v1_parties_account_binding` |
