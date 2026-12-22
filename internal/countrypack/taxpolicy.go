@@ -15,6 +15,23 @@ func (p *Pack) TaxDefinition(code string) (TaxType, bool) {
 	return TaxType{}, false
 }
 
+func (p *Pack) checkRefundTypes() error {
+	const setting = "taxes.refundTypes"
+	codes := p.Taxes.RefundTypes
+	if codes == nil {
+		return invalid(setting, "explicit list required")
+	}
+	for i, code := range codes {
+		if !p.HasTaxType(code) {
+			return invalid(setting, "unknown refund tax type")
+		}
+		if slices.Contains(codes[:i], code) {
+			return invalid(setting, reasonDuplicateCode)
+		}
+	}
+	return nil
+}
+
 func (p *Pack) checkTaxPolicies() error {
 	for _, t := range p.Taxes.Types {
 		if strings.TrimSpace(t.Label) == "" || len(t.Code) > 40 || strings.TrimSpace(t.Code) != t.Code {

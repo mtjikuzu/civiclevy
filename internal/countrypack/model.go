@@ -303,6 +303,7 @@ type VAT struct {
 
 // Taxes holds the tax catalogue and its shared horizon.
 type Taxes struct {
+	RefundTypes      []string  `json:"refundTypes"`
 	StartHorizonDays int       `json:"startHorizonDays"`
 	Types            []TaxType `json:"types"`
 	VAT              VAT       `json:"vat"`
