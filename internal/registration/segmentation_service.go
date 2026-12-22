@@ -18,6 +18,7 @@ import (
 // for one party profile revision inside the caller's transaction, together with
 // its explanation history event.
 type segmentationPersistInput struct {
+	taxpayer    string
 	application string
 	office      string
 	partyRef    string
@@ -50,6 +51,11 @@ func (s *Service) persistSegmentation(ctx context.Context, tx pgx.Tx, in segment
 	}
 	if err := insertSegmentationDecision(ctx, tx, record); err != nil {
 		return err
+	}
+	if in.taxpayer != "" {
+		if err := s.profileSegmentTransfer(ctx, tx, in, decision); err != nil {
+			return err
+		}
 	}
 	return s.writeHistory(ctx, tx, historyInput{target: partyRef, revision: revision, action: ActionSegmentationRecorded, actor: actor, office: office, previous: "", next: decision.ServiceGroup, changed: []string{"segmentation"}, reason: strings.Join(decision.Reasons, ","), purpose: purposeSegmentation, channel: channelService, requestID: requestID})
 }

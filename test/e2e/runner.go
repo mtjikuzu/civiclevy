@@ -35,7 +35,7 @@ const (
 // requiredCapabilities is the explicit, ordered capability list. Nothing in
 // the runner depends on map iteration order.
 var requiredCapabilities = [...]Capability{
-	R1, R2, R3, R4, R5, R6, R7, R8, R9, R10, R11, R12, R13, R14,
+	R1, R2, R3, R4, R5, R7, R6, R8, R9, R10, R11, R12, R13, R14,
 }
 
 // RequiredCapabilities returns a copy of the required R1 through R14 list in
