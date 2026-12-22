@@ -628,6 +628,7 @@ func (p *Pack) checkRanges() error {
 	checks := []func() error{
 		p.checkContactRange,
 		p.checkPassRange,
+		p.checkQualityCap,
 		p.checkApplicationCreates,
 		p.checkAccountBinding,
 		p.checkSchedulingRange,
@@ -669,6 +670,13 @@ func (p *Pack) checkContactRange() error {
 	}
 	if p.Contact.Phone.MinDigits <= 0 || p.Contact.Phone.MaxDigits < p.Contact.Phone.MinDigits {
 		return invalid("contact.phone", reasonImpossibleRange)
+	}
+	return nil
+}
+
+func (p *Pack) checkQualityCap() error {
+	if p.QualityRecordCap <= 0 || p.QualityRecordCap == math.MaxInt {
+		return invalid("qualityRecordCap", reasonInvalidThreshold)
 	}
 	return nil
 }

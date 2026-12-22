@@ -18,6 +18,7 @@ type Pack struct {
 		WindowMinutes int `json:"windowMinutes"`
 		CodeMinutes   int `json:"codeMinutes"`
 	} `json:"accountBinding"`
+	QualityRecordCap   int `json:"qualityRecordCap"`
 	ApplicationCreates struct {
 		Maximum       int `json:"maximum"`
 		WindowMinutes int `json:"windowMinutes"`

@@ -2,6 +2,7 @@
   "name": "Republic of Example",
   "applicationCreates": { "maximum": 5, "windowMinutes": 60 },
   "accountBinding": { "maximum": 5, "windowMinutes": 60, "codeMinutes": 10 },
+  "qualityRecordCap": 500,
   "edition": "EXAMPLE-1",
   "validFrom": "2026-01-01",
   "validUntil": "2035-12-31",

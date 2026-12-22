@@ -345,6 +345,7 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/taxpayers/{tin}", h.handleLookup, httproute.GET(partyStaffAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/tax-types", h.handleTaxTypes, httproute.GET(partyOwnerOrStaffAccess), httproute.POST(partyOwnerOrMakerAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/tax-types/evaluate", h.handleEvaluateTaxChoices, httproute.POST(partyOwnerOrStaffAccess))
+	mux.Handle("/api/v1/accreditations/expiring", h.handleExpiringAccreditations, httproute.GET(partyStaffAccess))
 	mux.Handle("/api/v1/accreditations/{reference}/status-requests", h.handleAccreditationProposal, httproute.POST(partyMakerAccess))
 	mux.Handle("/api/v1/accreditations/{reference}/status-requests/{request}/approve", h.handleAccreditationApproval, httproute.POST(partyCheckerAccess))
 	mux.Handle("/api/v1/accreditations/{reference}/status", h.handleAccreditationStatus, httproute.GET(partyStaffAccess))
@@ -377,6 +378,7 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/taxpayers/{tin}/exchange-extracts/{recipient}", h.handleCRSExtract, httproute.GET(anyPrincipalAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/segmentation", h.handleSegmentation, httproute.GET(partyStaffAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/segmentation/{revision}", h.handleSegmentationRevision, httproute.GET(partyStaffAccess))
+	mux.Handle("/api/v1/civil-death-notifications", h.handleCivilDeath, httproute.POST(partyMakerAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/status", h.handleTaxpayerStatus, httproute.GET(partyOwnerOrStaffAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/closure-requests", h.handleOwnerClosures, httproute.GET(ownerClosureAccess), httproute.POST(ownerClosureAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/closure-requests/{request}/withdraw", h.handleOwnerClosureWithdrawal, httproute.POST(ownerClosureAccess))
@@ -1757,4 +1759,18 @@ func (h handler) handleClosureReview(action string) http.HandlerFunc {
 		}
 		writeJSON(w, out)
 	}
+}
+
+func (h handler) handleCivilDeath(w http.ResponseWriter, r *http.Request) {
+	actor, req, ok := decodeAction[struct {
+		Notification string `json:"notification"`
+	}](w, r)
+	if !ok {
+		return
+	}
+	if err := h.svc.processCivilDeath(r.Context(), actor, api.RequestID(r.Context()), req.Notification); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, map[string]bool{"processed": true})
 }

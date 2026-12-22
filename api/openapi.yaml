@@ -434,6 +434,33 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/register/quality:
+    parameters: []
+    get:
+      operationId: get_api_v1_register_quality
+      tags: [Taxpayer]
+      summary: Export anonymous register quality
+      description: Profiles active, dormant and suspended taxpayers in reference order up to the pack cap. Detailed requests filter by active office before applying the cap.
+      parameters:
+        - { name: details, in: query, schema: { type: boolean, default: false }, example: false }
+      x-access-policy:
+        ownership: none
+        office: active for details
+        separation_of_duties: false
+        requires_principal: true
+        description: Authenticated aggregates. Only scoped staff can request active-office findings.
+      responses:
+        '200':
+          description: Quality counts with optional findings for makers, checkers, supervisors and auditors
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RegisterQuality' }
+              examples:
+                example: { $ref: '#/components/examples/RegisterQualityExample' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/register/statistics:
     parameters: []
     get:
@@ -2071,6 +2098,38 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/accreditations/expiring:
+    get:
+      operationId: get_api_v1_accreditations_expiring
+      tags: [Taxpayer]
+      summary: List accreditations, exemptions and programmes nearing expiry
+      description: Lists records in the officer's office ending after today through the last requested day (UTC), ordered by end date and party name. Omit days to use the country pack's suspension expiry warning lead.
+      parameters:
+        - name: days
+          in: query
+          schema: { type: integer, minimum: 1, format: int64 }
+          example: 30
+      x-access-policy:
+        roles: [maker, checker, auditor]
+        ownership: staff_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A maker, checker or auditor whose active office is in scope and matches the party's serving office.
+      responses:
+        '200':
+          description: Upcoming expiries
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ExpiringAccreditation' }
+              examples:
+                example: { $ref: '#/components/examples/ExpiringAccreditationsExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/accreditations/{reference}/status:
     parameters:
       - $ref: '#/components/parameters/AccreditationPath'
@@ -3245,6 +3304,51 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/civil-death-notifications:
+    post:
+      operationId: post_api_v1_civil_death_notifications
+      tags: [Taxpayer status]
+      summary: Process an authenticated civil death notification
+      description: A maker supplies a trusted local inbox handle. A unique verified eID match in the serving office opens a pending closure, links supplied executors and stops automatic non-filer penalties. The response does not disclose a match. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [maker]
+        ownership: maker_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A maker whose active office is in scope and matches the party's serving office.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [notification]
+              properties:
+                notification: { type: string, pattern: '^[A-Za-z0-9_-]{1,128}$' }
+            example: { notification: death701 }
+      responses:
+        '200':
+          description: Notification processed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [processed]
+                properties:
+                  processed: { type: boolean }
+              example: { processed: true }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
   /api/v1/taxpayers/{tin}/closure-requests:
@@ -7048,6 +7152,29 @@ components:
           type: array
           items: { type: string }
         requiresExpiry: { type: boolean }
+    RegisterQuality:
+      type: object
+      additionalProperties: false
+      required: [examined, truncated, counts]
+      properties:
+        examined: { type: integer, minimum: 0 }
+        truncated: { type: boolean }
+        counts:
+          type: object
+          additionalProperties:
+            type: object
+            additionalProperties: { type: integer, minimum: 1 }
+        findings:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [dimension, field, severity, references]
+            properties:
+              dimension: { type: string, enum: [completeness, validity, uniqueness] }
+              field: { type: string, enum: [name, contact, address, tin, identity, email, company_number] }
+              severity: { type: string, enum: [medium, high] }
+              references: { type: array, minItems: 1, items: { type: string } }
     RegisterStatistics:
       type: object
       additionalProperties: false
@@ -8061,6 +8188,17 @@ components:
         evidence_references:
           type: array
           items: { type: string }
+    ExpiringAccreditation:
+      type: object
+      required: [reference, party, party_name, subtype, exemption_scope, valid_end, state]
+      properties:
+        reference: { type: string }
+        party: { type: string }
+        party_name: { type: string }
+        subtype: { type: string }
+        exemption_scope: { type: string }
+        valid_end: { type: string, format: date }
+        state: { type: string }
     AccreditationStatus:
       type: object
       required: [state, revision]
@@ -9436,6 +9574,11 @@ components:
             field: tin
             reason: malformed_tin
             detail: does not match the configured TIN format and checksum
+    RegisterQualityExample:
+      value:
+        examined: 2
+        truncated: false
+        counts: { uniqueness: { company_number: 1 } }
     RegisterStatisticsExample:
       value:
         status: { active: 8, dormant: 1, deregistered: 1 }
@@ -9741,6 +9884,15 @@ components:
         selections:
           - type: vat
             voluntary: true
+    ExpiringAccreditationsExample:
+      value:
+        - reference: acc-example
+          party: party-example
+          party_name: Example Mission
+          subtype: mission
+          exemption_scope: income_tax
+          valid_end: '2026-08-01'
+          state: active
     AccreditationStatusExample:
       value: { state: active, revision: 1 }
     AccreditationProposalExample:

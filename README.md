@@ -77,6 +77,23 @@ Set `CIVICLEVY_EID_DIR` to a trusted directory populated by the local verifier. 
 
 The matching applicant can POST `{"kind":"individual","purpose":"full","eid_assertion":"resident","profile":{}}` to `/api/v1/parties/drafts`. The opening schema lists locked fields. The document key still participates in duplicate screening and the separate evidence token supports bank verification. The pack's `identity.eidReference` selects `hmac-sha256` with the protected profile key or `disabled`. The assertion handle and raw subject stay out of the profile.
 
+### Civil death notifications
+
+Set `CIVICLEVY_CIVIL_DEATH_DIR` to a separate inbox writable only by the trusted local civil registry adapter. The adapter authenticates the source before placing a record such as `death701.json` in the inbox.
+
+```json
+{
+  "authenticated": true, "subject": "synthetic-subject",
+  "confirmation": {
+    "issuer": "Civil Registry", "external_reference": "CIVIL-DEATH-701",
+    "event_date": "2026-05-04", "confirmed_on": "2026-05-05",
+    "officials": [{"name": "Evelyn Executor", "identifier": "EXEC-701", "role": "executor"}]
+  }
+}
+```
+
+A maker can POST `{"notification":"death701"}` to `/api/v1/civil-death-notifications`. Use a stable, unique external reference across deliveries. The service matches the subject against the current verified eID in the maker's office. A unique match flags the estate, opens a pending death case and records a stop with the simulated non-filer penalty consumer. Closure still requires independent approval. The response omits match details.
+
 ### Company verification during capture
 
 Set `CIVICLEVY_COMPANY_DIR` to a trusted directory of local registry records keyed by normalized company number. For example, `00001234.json` can contain this synthetic record.

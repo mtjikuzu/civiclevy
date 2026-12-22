@@ -50,13 +50,14 @@ type taxpayerStatusDecisionRecord struct {
 }
 
 type taxpayerStatusProposalInput struct {
-	owner     bool
-	actor     auth.Principal
-	requestID string
-	tin       string
-	req       TypeStatusProposalRequest
-	now       time.Time
-	today     string
+	civilConfirmation *GroundConfirmation
+	owner             bool
+	actor             auth.Principal
+	requestID         string
+	tin               string
+	req               TypeStatusProposalRequest
+	now               time.Time
+	today             string
 }
 
 type parentProposalInsert struct {
@@ -419,8 +420,7 @@ func (s *Service) proposeTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, in t
 		Maker: string(in.actor.ID), DecisionState: TypeStatusRequestPending,
 		CreatedAt: in.now, UpdatedAt: in.now,
 	}
-	verification, planErr := s.planProposedVerification(ctx, tx, data, &statusReq, in.req.Verification,
-		in.actor.ID, in.now)
+	verification, planErr := s.planProposedVerification(ctx, tx, data, &statusReq, in)
 	if planErr != nil {
 		return TaxpayerStatusRequest{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, planErr)
 	}
@@ -485,18 +485,18 @@ func (s *Service) reserveParentClosure(ctx context.Context, tx pgx.Tx, data pare
 }
 
 func (s *Service) planProposedVerification(ctx context.Context, tx pgx.Tx, data parentActionContext,
-	statusReq *TaxpayerStatusRequest, req *DeregistrationVerificationRequest, actor domain.PrincipalID,
-	now time.Time) (*groundVerificationPlan, error) {
+	statusReq *TaxpayerStatusRequest, in taxpayerStatusProposalInput) (*groundVerificationPlan, error) {
 	if !isTerminalTaxpayerStatus(statusReq.ProposedState) {
 		return nil, nil
 	}
 	statusReq.ClosureReview = newClosureReview()
 	verificationReq := DeregistrationVerificationRequest{}
-	if req != nil {
-		verificationReq = *req
+	if in.req.Verification != nil {
+		verificationReq = *in.req.Verification
 	}
 	eval := groundContext{
-		Data: data, StatusReq: *statusReq, Actor: actor, Now: now, Today: now.UTC().Format(isoDateLayout),
+		Data: data, StatusReq: *statusReq, Actor: in.actor.ID, Now: in.now, Today: in.today,
+		civilConfirmation: in.civilConfirmation,
 	}
 	planned, err := s.planGroundVerification(ctx, tx, eval, verificationReq, nil)
 	if err != nil {
