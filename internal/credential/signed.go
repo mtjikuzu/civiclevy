@@ -37,6 +37,7 @@ const KindRefund = "vat_refund"
 
 // RefundTerms binds the authorised signatories and pack ceiling to the proof.
 type RefundTerms struct {
+	Period      string   `json:"period"`
 	Signatories []string `json:"signatories"`
 	Ceiling     string   `json:"ceiling"`
 }
@@ -218,7 +219,7 @@ func (input IssueInput) validateKind() error {
 	switch input.Kind {
 	case KindRegistration, KindNotice, KindDeregistration:
 	case KindRefund:
-		if input.Refund == nil || len(input.Refund.Signatories) == 0 || input.Refund.Ceiling == "" || input.ValidUntil == nil {
+		if input.Refund == nil || (input.Refund.Period != countrypack.RefundQuarterly && input.Refund.Period != countrypack.RefundAnnual) || len(input.Refund.Signatories) == 0 || input.Refund.Ceiling == "" || input.ValidUntil == nil {
 			return errors.New("missing refund terms")
 		}
 	case KindTaxType:

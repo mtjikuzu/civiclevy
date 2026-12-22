@@ -1,15 +1,29 @@
 package countrypack
 
-import "slices"
+import (
+	"math"
+	"net/mail"
+	"slices"
+	"time"
+)
 
 // RegistryAccess assigns ordinary office scope and a separate reveal role per field.
 type RegistryAccess struct {
-	RegionalSegments []string          `json:"regionalSegments"`
-	Unmask           map[string]string `json:"unmask"`
+	EmergencyMinutes  int64             `json:"emergencyMinutes"`
+	SecurityRecipient string            `json:"securityRecipient"`
+	RegionalSegments  []string          `json:"regionalSegments"`
+	Unmask            map[string]string `json:"unmask"`
 }
 
 func (p *Pack) checkRegistryAccess() error {
 	settings := p.RegistryAccess
+	if settings.EmergencyMinutes <= 0 || settings.EmergencyMinutes > math.MaxInt64/int64(time.Minute) {
+		return invalid("registryAccess.emergencyMinutes", "invalid grant lifetime")
+	}
+	recipient, err := mail.ParseAddress(settings.SecurityRecipient)
+	if err != nil || recipient.Address != settings.SecurityRecipient {
+		return invalid("registryAccess.securityRecipient", "expected a security email address")
+	}
 	fields := []string{"identity", ContactPhone, ContactEmail, "name", "bank_reference"}
 	const setting = "registryAccess.unmask"
 	if len(settings.Unmask) != len(fields) {

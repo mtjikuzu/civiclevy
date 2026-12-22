@@ -18,6 +18,7 @@ func refundMission(t *testing.T) (*testServer, *mutableClock, string) {
 	t.Helper()
 	s := newTestServer(t)
 	clk := useMutableClock(t, s)
+	s.clock = clk
 	clk.Set(time.Date(2026, 4, 1, 9, 0, 0, 0, time.UTC))
 	p := e10aMissionProfile()
 	p["accreditation_valid_from"] = "2026-04-01"
@@ -59,7 +60,7 @@ func issueRefund(t *testing.T, s *testServer, path, previous string) string {
 	}
 	terms := doc.CredentialSubject.Refund
 	policy, _ := s.svc.pack.FindAccreditation("mission")
-	if terms == nil || terms.Ceiling != policy.RefundCeiling || !slices.Equal(terms.Signatories, []string{"Officer A", "Officer B"}) || doc.ID != "urn:civiclevy:credential:"+result.Serial || doc.CredentialStatus == nil {
+	if terms == nil || terms.Ceiling != policy.RefundCeilings["quarterly"] || !slices.Equal(terms.Signatories, []string{"Officer A", "Officer B"}) || doc.ID != "urn:civiclevy:credential:"+result.Serial || doc.CredentialStatus == nil {
 		t.Fatalf("signed refund terms %+v", terms)
 	}
 	return result.Serial
@@ -92,6 +93,13 @@ func TestE10bRevocationImmediatelyInvalidatesRenewalAndKeepsPredecessorInvalid(t
 	second := issueRefund(t, s, path, first)
 	assertRefund(t, s, first, "revoked")
 	assertRefund(t, s, second, "active")
+	revokeMission(t, s, clk, path)
+	assertRefund(t, s, second, "revoked")
+	assertRefund(t, s, first, "revoked")
+}
+
+func revokeMission(t *testing.T, s *testServer, clk *mutableClock, path string) {
+	t.Helper()
 	clk.Set(time.Date(2026, 5, 15, 9, 0, 0, 0, time.UTC))
 	rec := s.request(t, tokenMakerCheckerA, http.MethodPost, path+statusRequestsPath, `{"revision":1,"state":"revoked","reason":"Accreditation lost","effective_date":"2026-05-15"}`, "")
 	assertStatus(t, rec, http.StatusOK)
@@ -100,14 +108,13 @@ func TestE10bRevocationImmediatelyInvalidatesRenewalAndKeepsPredecessorInvalid(t
 		t.Fatal(err)
 	}
 	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, path+statusRequestsPath+"/"+change.Reference+"/approve", refundDecision, ""), http.StatusOK)
-	assertRefund(t, s, second, "revoked")
-	assertRefund(t, s, first, "revoked")
 }
 
 func TestE10bRefusesInvalidTermsAndConcurrentReplacement(t *testing.T) {
 	t.Parallel()
 	s, _, path := refundMission(t)
 	for _, body := range []string{
+		`{"revision":1,"period":"monthly","valid_from":"2026-04-01","valid_until":"2026-06-30","signatories":["Officer A"]}`,
 		`{"revision":1,"valid_from":"2026-03-01","valid_until":"2026-08-01","signatories":["Officer A"]}`,
 		`{"revision":1,"valid_from":"2026-04-01","valid_until":"2026-06-30","signatories":["Officer A"," officer a "]}`,
 		refundDecision,

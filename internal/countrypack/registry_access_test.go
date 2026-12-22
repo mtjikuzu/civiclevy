@@ -9,6 +9,9 @@ import (
 func TestRegistryAccessPackValidation(t *testing.T) {
 	t.Parallel()
 	for _, change := range []func(*RegistryAccess){
+		func(a *RegistryAccess) { a.EmergencyMinutes = 0 },
+		func(a *RegistryAccess) { a.EmergencyMinutes = 1 << 60 },
+		func(a *RegistryAccess) { a.SecurityRecipient = "invalid" },
 		func(a *RegistryAccess) { delete(a.Unmask, "identity") },
 		func(a *RegistryAccess) { a.Unmask["name"] = "unknown" },
 		func(a *RegistryAccess) { a.Unmask["name"] = "applicant" },

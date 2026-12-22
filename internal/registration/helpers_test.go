@@ -206,6 +206,7 @@ func testPrincipals() map[string]auth.Principal {
 			Office:  auth.Office("A"),
 			Offices: []auth.Office{"A"},
 		},
+		"large-supervisor-a": {ID: "principal-large-supervisor-a", Roles: []auth.Role{auth.RoleSupervisor}, Office: "A", Offices: []auth.Office{"A"}, Segments: []string{countrypack.SizeLarge}},
 		"large-supervisor-b": {ID: "principal-large-supervisor-b", Roles: []auth.Role{auth.RoleSupervisor}, Office: "B", Offices: []auth.Office{"B"}, Segments: []string{countrypack.SizeLarge}},
 		tokenSupervisorB: {
 			ID:      domain.PrincipalID("principal-supervisor-b"),
