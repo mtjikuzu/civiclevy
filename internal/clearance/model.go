@@ -3,9 +3,6 @@
 package clearance
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"fmt"
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/domain"
@@ -98,11 +95,7 @@ type EscalationResult struct {
 // retry key, the destination and the action. Length prefixes keep the fields
 // unambiguous regardless of their content.
 func TaskIdempotencyKey(caseRef, retryKey, destination, action string) string {
-	name := fmt.Sprintf("%d:%s|%d:%s|%d:%s|%d:%s",
-		len(caseRef), caseRef, len(retryKey), retryKey,
-		len(destination), destination, len(action), action)
-	sum := sha256.Sum256([]byte(name))
-	return "task-" + hex.EncodeToString(sum[:])
+	return outbox.TaskIdempotencyKey(caseRef, retryKey, destination, action)
 }
 
 // TaskOrderingKey derives the ordering key shared by every task produced for
