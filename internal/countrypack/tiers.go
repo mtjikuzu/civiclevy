@@ -33,6 +33,7 @@ func DefaultProfileChangeTiers() ProfileChangeTiers {
 			"/profile/addresses",
 			"/profile/economic_activity",
 			"/profile/primary_sector",
+			"/profile/secondary_sectors",
 			"/profile/annual_turnover",
 			"/profile/employee_count",
 			"/profile/import_intent",

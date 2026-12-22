@@ -880,12 +880,7 @@ func validateEconomic(p *Profile, kind, purpose string, pack *countrypack.Pack, 
 	if kind == kindOrganisation && p.EconomicActivity != nil && !*p.EconomicActivity {
 		out.add("/profile/economic_activity", "must_be_true", "organisation must be economically active")
 	}
-	if p.PrimarySector != nil {
-		if checkText(p.PrimarySector, "/profile/primary_sector", 40, true, out) &&
-			!hasSector(pack, *p.PrimarySector) {
-			out.add("/profile/primary_sector", "unknown_code", "must be an enabled sector")
-		}
-	}
+	validateSectors(p, pack, out)
 	if purpose == purposeLight {
 		rejectLightFinancial(p, out)
 	}
@@ -893,6 +888,29 @@ func validateEconomic(p *Profile, kind, purpose string, pack *countrypack.Pack, 
 	validateEmployeeCount(p, out)
 	if p.BankReference != nil {
 		validateBankReference(p.BankReference, pointerBankReference, pack, out)
+	}
+}
+
+func validateSectors(p *Profile, pack *countrypack.Pack, out *issueList) {
+	seen := make(map[string]bool, len(p.SecondarySectors)+1)
+	check := func(code, pointer string) {
+		if !checkText(&code, pointer, 40, true, out) {
+			return
+		}
+		switch {
+		case seen[code]:
+			out.add(pointer, "duplicate", "sector is already listed as primary or secondary")
+		case !hasSector(pack, code):
+			out.add(pointer, "unknown_code", "must be an enabled sector")
+		default:
+			seen[code] = true
+		}
+	}
+	if p.PrimarySector != nil {
+		check(*p.PrimarySector, "/profile/primary_sector")
+	}
+	for i, code := range p.SecondarySectors {
+		check(code, fmt.Sprintf("/profile/secondary_sectors/%d", i))
 	}
 }
 

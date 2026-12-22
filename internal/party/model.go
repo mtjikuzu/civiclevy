@@ -173,6 +173,7 @@ type Profile struct {
 	Contact                  *Contact        `json:"contact,omitempty"`
 	EconomicActivity         *bool           `json:"economic_activity,omitempty"`
 	PrimarySector            *string         `json:"primary_sector,omitempty"`
+	SecondarySectors         []string        `json:"secondary_sectors,omitempty"`
 	AnnualTurnover           *domain.Decimal `json:"annual_turnover,omitempty"`
 	EmployeeCount            *int            `json:"employee_count,omitempty"`
 	ImportIntent             *bool           `json:"import_intent,omitempty"`
@@ -228,6 +229,7 @@ type profileInput struct {
 	Contact                  *Contact       `json:"contact"`
 	EconomicActivity         *bool          `json:"economic_activity"`
 	PrimarySector            *string        `json:"primary_sector"`
+	SecondarySectors         []string       `json:"secondary_sectors"`
 	AnnualTurnover           *string        `json:"annual_turnover"`
 	EmployeeCount            *int           `json:"employee_count"`
 	ImportIntent             *bool          `json:"import_intent"`
@@ -280,6 +282,7 @@ func (in *profileInput) toProfile(pack *countrypack.Pack, out *issueList) Profil
 		Contact:                  in.Contact,
 		EconomicActivity:         in.EconomicActivity,
 		PrimarySector:            in.PrimarySector,
+		SecondarySectors:         in.SecondarySectors,
 		EmployeeCount:            in.EmployeeCount,
 		ImportIntent:             in.ImportIntent,
 		ExportIntent:             in.ExportIntent,

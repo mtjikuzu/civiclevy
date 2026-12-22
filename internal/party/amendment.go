@@ -22,6 +22,7 @@ var amendmentEditableFields = map[string]struct{}{
 	"contact":                   {},
 	"economic_activity":         {},
 	"primary_sector":            {},
+	"secondary_sectors":         {},
 	"annual_turnover":           {},
 	"employee_count":            {},
 	"import_intent":             {},
