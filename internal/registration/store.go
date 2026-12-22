@@ -116,8 +116,12 @@ func loadPartyProfileAt(ctx context.Context, db store.DBTX, partyRef string, rev
 }
 
 func listQueue(ctx context.Context, db store.DBTX, office string) ([]Application, error) {
+	return listApplicationQueue(ctx, db, office, "")
+}
+
+func listApplicationQueue(ctx context.Context, db store.DBTX, office, filter string) ([]Application, error) {
 	rows, err := db.Query(ctx,
-		applicationSelect+` WHERE a.state IN ('submitted', 'held') AND a.office = $1
+		applicationSelect+` WHERE a.state IN ('submitted', 'held') AND a.office = $1`+filter+`
 		 ORDER BY a.updated_at, a.reference`, office,
 	)
 	if err != nil {

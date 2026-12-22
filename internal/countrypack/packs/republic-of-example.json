@@ -472,6 +472,13 @@
     "repeatDelaySeconds": 1800
   },
   "processing": {
+    "deadlines": {
+      "review": 5,
+      "correction": 10,
+      "legalOpinion": 5,
+      "weekdays": [1, 2, 3, 4, 5],
+      "holidays": ["2026-01-01"]
+    },
     "captureDays": 3,
     "digitalVatDeadlineHours": 48
   },
