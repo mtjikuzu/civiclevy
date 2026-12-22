@@ -129,6 +129,7 @@ type TransitionData struct {
 	FilingCadence         string       `json:"filing_cadence,omitempty"`
 	FiscalYearStart       string       `json:"fiscal_year_start,omitempty"`
 	EffectiveDate         string       `json:"effective_date,omitempty"`
+	SchemaID              string       `json:"schema_id,omitempty"`
 	SchemaVersion         int          `json:"schema_version,omitempty"`
 	TaskID                int64        `json:"task_id,omitempty"`
 	OrderingKey           string       `json:"ordering_key,omitempty"`
@@ -299,6 +300,8 @@ func appendDeregistrationEvent(ctx context.Context, db store.DBTX, n Deregistrat
 		Time:        n.Time.UTC(),
 		Sequence:    1,
 		Data: TransitionData{
+			SchemaID:              transitionSchema,
+			SchemaVersion:         1,
 			Target:                n.CaseReference,
 			TargetKind:            "taxpayer-status-request",
 			Revision:              1,
@@ -352,6 +355,8 @@ func AppendSuspensionNotice(ctx context.Context, db store.DBTX, n SuspensionNoti
 		Time:        n.Time.UTC(),
 		Sequence:    1,
 		Data: TransitionData{
+			SchemaID:              transitionSchema,
+			SchemaVersion:         1,
 			Target:                n.CaseReference,
 			TargetKind:            "suspension-case",
 			Revision:              1,
@@ -455,6 +460,8 @@ func AppendOwnerNotice(ctx context.Context, db store.DBTX, n OwnerNotice) (Event
 		Time:        n.Time.UTC(),
 		Sequence:    sequence,
 		Data: TransitionData{
+			SchemaID:              transitionSchema,
+			SchemaVersion:         1,
 			Target:                n.Request,
 			EffectiveDate:         n.EffectiveDate,
 			TargetKind:            targetKind,
@@ -532,6 +539,8 @@ func (n ReinstatementNotice) event(action string) Event {
 		Time:        n.Time.UTC(),
 		Sequence:    1,
 		Data: TransitionData{
+			SchemaID:              transitionSchema,
+			SchemaVersion:         1,
 			Target:                n.Registration,
 			TargetKind:            "type-registration",
 			Revision:              revision,
@@ -626,6 +635,8 @@ func NewEvent(t Transition, sequence int) Event {
 		Time:        t.Time.UTC(),
 		Sequence:    sequence,
 		Data: TransitionData{
+			SchemaID:             transitionSchema,
+			SchemaVersion:        1,
 			Target:               t.Subject,
 			TargetKind:           t.TargetKind,
 			Revision:             t.Revision,
@@ -693,6 +704,8 @@ func AppendTaskEscalation(ctx context.Context, db store.DBTX, e TaskEscalation) 
 		Time:        e.Time.UTC(),
 		Sequence:    1,
 		Data: TransitionData{
+			SchemaID:             transitionSchema,
+			SchemaVersion:        1,
 			Target:               e.CaseReference,
 			TargetKind:           "clearance-case",
 			Revision:             1,

@@ -104,6 +104,8 @@ func AppendYearEndChange(ctx context.Context, db store.DBTX, n YearEndChangeNoti
 		Time:        n.Time.UTC(),
 		Sequence:    sequence,
 		Data: TransitionData{
+			SchemaID:             transitionSchema,
+			SchemaVersion:        1,
 			Target:               n.Taxpayer,
 			TargetKind:           targetKindTaxpayer,
 			Revision:             n.TaxpayerRevision,

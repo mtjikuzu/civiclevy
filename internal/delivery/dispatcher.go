@@ -146,6 +146,8 @@ func (d *Dispatcher) deliver(ctx context.Context, c claimedEvent, result *Result
 	destination, registered := d.registry.Destination(c.destination)
 	var sendErr error
 	switch {
+	case c.payloadError != nil:
+		sendErr = c.payloadError
 	case !registered:
 		sendErr = fmt.Errorf("sender unavailable for destination %s", c.destination)
 	case !d.registry.Subscribed(c.destination, c.event):

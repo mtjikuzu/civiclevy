@@ -6,12 +6,15 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
+// Persist the schema in queue JSON. On read the markers belong on the
+// Request itself, leaving its operation-specific payload unchanged.
 const requestColumns = `id, request_key, amendment, party, taxpayer, kind, destination,
 	action, previous_year_end, new_year_end, previous_sector, new_sector,
-	changed_fields, payload, created_at, coalesce(transfer, '')`
+	changed_fields, payload - 'schema_id' - 'schema_version', created_at, coalesce(transfer, ''), payload`
 
 // EnqueueTx inserts req inside tx. A replay with the same deterministic key
 // (or the same source and kind) leaves the existing row untouched and
@@ -36,11 +39,11 @@ func EnqueueTx(ctx context.Context, tx pgx.Tx, req Request) (bool, error) {
 		 (request_key, amendment, party, taxpayer, kind, destination, action,
 		  previous_year_end, new_year_end, previous_sector, new_sector,
 		  changed_fields, payload, created_at, transfer)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, nullif($15, ''))
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb || $16::jsonb, $14, nullif($15, ''))
 		 ON CONFLICT DO NOTHING`,
 		req.Key, req.Amendment, req.Party, req.Taxpayer, req.Kind, req.Destination,
 		req.Action, req.PreviousYearEnd, req.NewYearEnd, req.PreviousSector,
-		req.NewSector, fields, payload, req.CreatedAt.UTC(), req.Transfer,
+		req.NewSector, fields, payload, req.CreatedAt.UTC(), req.Transfer, domain.VersionOne(requestSchema),
 	)
 	if err != nil {
 		return false, fmt.Errorf("insert outbound request: %w", err)
@@ -101,9 +104,12 @@ func scanRequest(scanner rowScanner) (Request, error) {
 		&req.ID, &req.Key, &req.Amendment, &req.Party, &req.Taxpayer, &req.Kind,
 		&req.Destination, &req.Action, &req.PreviousYearEnd, &req.NewYearEnd,
 		&req.PreviousSector, &req.NewSector, &req.ChangedFields, &payload,
-		&req.CreatedAt, &req.Transfer,
+		&req.CreatedAt, &req.Transfer, &req.PayloadSchema,
 	)
 	if err != nil {
+		return Request{}, err
+	}
+	if err := req.ValidateSchema(); err != nil {
 		return Request{}, err
 	}
 	req.CreatedAt = req.CreatedAt.UTC()

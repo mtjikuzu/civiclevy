@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
@@ -136,6 +137,7 @@ func AppendTaskEvent(ctx context.Context, db store.DBTX, e TaskEvent) (Event, er
 			Purpose:               "clearance_task",
 			BasisReference:        e.BasisReference,
 			CorrelationReference:  e.CorrelationReference,
+			SchemaID:              transitionSchema,
 			SchemaVersion:         e.SchemaVersion,
 			TaskID:                e.TaskID,
 			IdempotencyKey:        e.IdempotencyKey,
@@ -192,7 +194,7 @@ func ReadTaskEvent(event Event) (TaskEvent, error) {
 func DecodeTaskEventPayload(data []byte) (TaskEvent, error) {
 	var payload TransitionData
 	if err := json.Unmarshal(data, &payload); err != nil {
-		return TaskEvent{}, fmt.Errorf("decode task event payload: %w", err)
+		return TaskEvent{}, fmt.Errorf("%w: decode task event payload: %w", domain.ErrMalformedPayload, err)
 	}
 	return readTaskData(payload)
 }
@@ -200,6 +202,20 @@ func DecodeTaskEventPayload(data []byte) (TaskEvent, error) {
 func readTaskData(payload TransitionData) (TaskEvent, error) {
 	if err := validateTaskEventVersion(payload.SchemaVersion); err != nil {
 		return TaskEvent{}, err
+	}
+	task, err := parseTaskData(payload)
+	if err != nil {
+		return TaskEvent{}, fmt.Errorf("%w: %w", domain.ErrMalformedPayload, err)
+	}
+	return task, nil
+}
+
+func parseTaskData(payload TransitionData) (TaskEvent, error) {
+	if payload.SchemaID != "" && payload.SchemaID != transitionSchema {
+		return TaskEvent{}, fmt.Errorf("invalid task schema")
+	}
+	if payload.SchemaID != "" && payload.TaskPayload == nil {
+		return TaskEvent{}, fmt.Errorf("missing task payload")
 	}
 	if payload.TaskID <= 0 {
 		return TaskEvent{}, fmt.Errorf("invalid task event payload: task id %d", payload.TaskID)
@@ -225,7 +241,7 @@ func readTaskData(payload TransitionData) (TaskEvent, error) {
 
 func validateTaskEventVersion(version int) error {
 	if version != TaskEventSchemaVersion {
-		return fmt.Errorf("unsupported task event schema version %d: want %d", version, TaskEventSchemaVersion)
+		return fmt.Errorf("%w: unsupported task event schema version %d: want %d", domain.ErrUnknownVersion, version, TaskEventSchemaVersion)
 	}
 	return nil
 }

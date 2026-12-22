@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 )
 
@@ -121,15 +122,16 @@ func scanDeadLetter(scanner rowScanner) (DeadLetter, error) {
 }
 
 type claimedEvent struct {
-	deliveryID  int64
-	destination string
-	eventID     string
-	subject     string
-	revision    int
-	sequence    int
-	attempt     int
-	token       string
-	event       outbox.Event
+	deliveryID   int64
+	destination  string
+	eventID      string
+	subject      string
+	revision     int
+	sequence     int
+	attempt      int
+	token        string
+	event        outbox.Event
+	payloadError error
 }
 
 func (d *Dispatcher) materialize(ctx context.Context, now time.Time) error {
@@ -333,7 +335,7 @@ func selectCandidates(ctx context.Context, tx pgx.Tx, destinations []string, now
 			&c.revision, &c.sequence, &c.state, &c.attempt, &envelope); err != nil {
 			return nil, fmt.Errorf("scan due event delivery: %w", err)
 		}
-		if err := json.Unmarshal(envelope, &c.event); err != nil {
+		if err := c.decodeEnvelope(envelope); err != nil {
 			return nil, fmt.Errorf("decode event envelope %s: %w", c.eventID, err)
 		}
 		out = append(out, c)
@@ -342,6 +344,23 @@ func selectCandidates(ctx context.Context, tx pgx.Tx, destinations []string, now
 		return nil, fmt.Errorf("iterate due event deliveries: %w", err)
 	}
 	return out, nil
+}
+
+// Keep a bad data field on its own delivery attempt. Corrupt transport
+// envelopes still fail the claim because there is no decodable event.
+func (c *claimedEvent) decodeEnvelope(raw []byte) error {
+	var envelope struct {
+		*outbox.Event
+		Data json.RawMessage `json:"data"`
+	}
+	envelope.Event = &c.event
+	if err := json.Unmarshal(raw, &envelope); err != nil {
+		return err
+	}
+	if err := json.Unmarshal(envelope.Data, &c.event.Data); err != nil || string(envelope.Data) == "null" {
+		c.payloadError = domain.ErrMalformedPayload
+	}
+	return nil
 }
 
 type deliveryAttempt struct {

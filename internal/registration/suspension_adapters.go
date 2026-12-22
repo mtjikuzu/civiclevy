@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
 // OpenCasesQuery asks the open-cases port for conflicting cases on one tax
@@ -54,9 +56,12 @@ type UnpostedReturn struct {
 	Processed  bool      `json:"processed"`
 }
 
+const pauseSchema = "Pause"
+
 // FilingPauseInstruction is the pause instruction queued to Filing when a
 // suspension executes.
 type FilingPauseInstruction struct {
+	domain.PayloadSchema
 	Reference     string    `json:"reference"`
 	CaseReference string    `json:"case_reference"`
 	Registration  string    `json:"registration"`
@@ -285,6 +290,10 @@ func (a *LocalSuspensionFilingAdapter) UnpostedReturns(_ context.Context, query 
 // PauseTaxType records the pause instruction inside tx and remembers it for
 // local inspection.
 func (a *LocalSuspensionFilingAdapter) PauseTaxType(ctx context.Context, tx pgx.Tx, instruction FilingPauseInstruction) error {
+	if err := instruction.CheckSchema(pauseSchema); err != nil {
+		return err
+	}
+	instruction.PayloadSchema = domain.VersionOne(pauseSchema)
 	if tx == nil {
 		return fmt.Errorf("record filing pause instruction: transaction unavailable")
 	}

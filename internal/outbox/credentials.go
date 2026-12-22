@@ -16,7 +16,9 @@ const DestinationCredentials = "credentials"
 func AppendProfileReplacement(ctx context.Context, db store.DBTX, key, taxpayer string, at time.Time) error {
 	event := Event{SpecVersion: SpecVersion, ID: key, Source: Source, Type: EventType(ActionCertificateReplacement),
 		Subject: "certificate:" + key, Sequence: 1, Time: at.UTC(),
-		Data: TransitionData{Action: ActionCertificateReplacement, Target: key, TargetKind: "outbound-request",
+		Data: TransitionData{
+			SchemaID: transitionSchema, SchemaVersion: 1,
+			Action: ActionCertificateReplacement, Target: key, TargetKind: "outbound-request",
 			TaxpayerReference: taxpayer, Revision: 1, PreviousState: pendingState, NextState: "queued", ChangedFields: []string{}}}
 	return writeEvent(ctx, db, event, 1, true)
 }

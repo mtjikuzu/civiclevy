@@ -23,6 +23,7 @@ const FilingInstructionYearEndStub = "stub_period"
 // FilingYearEndInstruction is the transitional period instruction produced for
 // Filing from one approved year end change event.
 type FilingYearEndInstruction struct {
+	domain.PayloadSchema
 	Reference        string    `json:"reference"`
 	EventID          string    `json:"event_id"`
 	Amendment        string    `json:"amendment"`
@@ -46,6 +47,7 @@ func yearEndInstructionFromEvent(event outbox.Event) (FilingYearEndInstruction, 
 		return FilingYearEndInstruction{}, err
 	}
 	return FilingYearEndInstruction{
+		PayloadSchema:    domain.VersionOne("StubPeriod"),
 		Reference:        yearEndFilingReference(change.Amendment),
 		EventID:          change.EventID,
 		Amendment:        change.Amendment,
@@ -136,7 +138,7 @@ func (c *YearEndFilingConsumer) Instructions(ctx context.Context) ([]FilingYearE
 	}
 	rows, err := c.store.Query(ctx,
 		`SELECT reference, event_id, amendment, taxpayer, previous_year_end, new_year_end,
-		        taxpayer_revision, instruction, created_at, payload->'transitional_period'
+		        taxpayer_revision, instruction, created_at, payload->'transitional_period', payload
 		 FROM year_end_filing_instruction
 		 ORDER BY created_at, reference`,
 	)
@@ -150,7 +152,7 @@ func (c *YearEndFilingConsumer) Instructions(ctx context.Context) ([]FilingYearE
 		if err := rows.Scan(
 			&instruction.Reference, &instruction.EventID, &instruction.Amendment, &instruction.Taxpayer,
 			&instruction.PreviousYearEnd, &instruction.NewYearEnd, &instruction.TaxpayerRevision,
-			&instruction.Instruction, &instruction.CreatedAt, &instruction.YearEndPeriod,
+			&instruction.Instruction, &instruction.CreatedAt, &instruction.YearEndPeriod, &instruction.PayloadSchema,
 		); err != nil {
 			return nil, fmt.Errorf("scan filing year end instruction: %w", err)
 		}
