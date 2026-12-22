@@ -2,6 +2,7 @@ package registration
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -12,11 +13,16 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
-func fullIdentityExists(ctx context.Context, db store.DBTX, key duplicate.Key) (bool, error) {
-	var found bool
-	err := db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM identity_record i JOIN taxpayer t ON t.party=i.party
- WHERE i.kind=$1 AND i.issuer=$2 AND i.document_kind=$3 AND i.number=$4 AND i.state IN ('active','archived'))`, key.Kind, key.Issuer, key.DocumentKind, key.Number).Scan(&found)
-	return found, err
+func lightIdentityStatus(ctx context.Context, db store.DBTX, key duplicate.Key) (full, issued bool, err error) {
+	err = db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM taxpayer WHERE party = i.party),
+		EXISTS (SELECT 1 FROM trading_pass WHERE party = i.party)
+		FROM identity_record i
+		WHERE i.kind=$1 AND i.issuer=$2 AND i.document_kind=$3 AND i.number=$4
+		  AND i.state IN ('active','archived')`, key.Kind, key.Issuer, key.DocumentKind, key.Number).Scan(&full, &issued)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, false, nil
+	}
+	return full, issued, err
 }
 
 func nextPassSerial(ctx context.Context, db store.DBTX) (int64, error) {

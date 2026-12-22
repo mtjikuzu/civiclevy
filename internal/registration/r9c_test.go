@@ -158,7 +158,18 @@ func TestR9cDeregistrationBlocksOnOutstandingLocalRequestThenArchivesAndReserves
 	r9cAssertCount(t, s, `SELECT count(*) FROM taxpayer WHERE tin = $1 AND status = $2`,
 		1, "reserved TIN rows", tin, TaxpayerStatusDeregistered)
 	draft := createDraft(t, s, tokenOther, "individual", "full", individualWith("000000301", "Dana", "Dune"))
-	assertStatus(t, submitDraft(t, s, tokenOther, draft.Reference, 1, ""), http.StatusConflict)
+	submitted := submitDraft(t, s, tokenOther, draft.Reference, 1, "")
+	assertStatus(t, submitted, http.StatusOK)
+	held := decodeApp(t, submitted)
+	if held.State != StateHeld || !hasHold(held, HoldPossibleMatch) || len(held.Candidates) != 0 || held.Taxpayer != nil {
+		t.Fatalf("expected private hold on archived identity, got %+v", held)
+	}
+	for _, protected := range []string{app.Reference, app.Party, app.TaxpayerRef, tin} {
+		if strings.Contains(submitted.Body.String(), protected) {
+			t.Fatal("archived taxpayer disclosed to applicant")
+		}
+	}
+	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), approveBody(t, 1), ""), http.StatusConflict)
 	other := approveBusiness(t, s, "000000302", "Eli", "Edge", "100000.00", []any{})
 	if other.Taxpayer.TIN == tin {
 		t.Fatalf("new taxpayer reused terminal TIN %q", tin)

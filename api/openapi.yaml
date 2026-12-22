@@ -6408,7 +6408,7 @@ components:
         candidate_reference: { type: string }
         candidate_kind: { type: string }
         candidate_application: { type: string }
-        criterion: { type: string, enum: [name_equal, name_similar, prior_rejection] }
+        criterion: { type: string, enum: [name_equal, name_similar, prior_rejection, exact_identity] }
         reason: { type: string }
         corroboration: { type: array, items: { type: string } }
         score: { type: integer, minimum: 0, maximum: 100 }

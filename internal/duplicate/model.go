@@ -47,6 +47,7 @@ const (
 
 // Review candidate criteria.
 const (
+	CriterionExactIdentity    = "exact_identity"
 	CriterionNameEqual        = "name_equal"
 	CriterionNameSimilar      = "name_similar"
 	CriterionPriorRejection   = "prior_rejection"
@@ -235,6 +236,9 @@ type Screening struct {
 
 // ResolveCommand records an independent checker resolution for one candidate.
 type ResolveCommand struct {
+	Subject            Subject
+	Lineage            string
+	ExcludeParty       string
 	Application        string
 	Revision           int
 	CandidateReference string

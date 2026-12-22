@@ -25,16 +25,22 @@ func TestE12bCase1ConcurrentCompanyNumberReservesOneKey(t *testing.T) {
 		e12bOrgProfile("00001234", "Second Name Trading Ltd"))
 	refs := []string{first.Reference, second.Reference}
 	results := e2aRaceSubmissions(t, s, refs)
-	_, _, winnerRef, loserRef := selectE2aWinner(t, 0, refs, results)
+	winnerRef := scalarString(t, s.store, `SELECT application FROM identity_record WHERE number = '00001234'`)
+	for i, rec := range results {
+		assertStatus(t, rec, http.StatusOK)
+		if refs[i] != winnerRef {
+			assertExactHold(t, s, refs[i], winnerRef)
+			if got := scalarInt(t, s.store, `SELECT count(*) FROM review_candidate WHERE application = $1`, refs[i]); got != 1 {
+				t.Fatalf("losing controller cases = %d, want 1", got)
+			}
+		}
+	}
 
 	if got := scalarInt(t, s.store, `SELECT count(*) FROM identity_record WHERE kind = 'organisation' AND issuer = 'HOME' AND document_kind = 'company_number' AND number = '00001234'`); got != 1 {
 		t.Fatalf("reserved company keys = %d, want 1", got)
 	}
-	if got := scalarString(t, s.store, `SELECT application FROM identity_record WHERE number = '00001234'`); got != winnerRef {
-		t.Fatalf("winning reservation application = %q, want %q", got, winnerRef)
-	}
-	if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, loserRef); got != StateDraft {
-		t.Fatalf("losing application state = %q, want draft", got)
+	if winnerRef != first.Reference && winnerRef != second.Reference {
+		t.Fatalf("unexpected winner %q", winnerRef)
 	}
 }
 
