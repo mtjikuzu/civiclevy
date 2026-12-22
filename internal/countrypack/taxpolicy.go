@@ -119,3 +119,22 @@ func (t TaxType) prerequisitesMet(cfg evalConfig, batch []TaxChoice) bool {
 // ForProfileAmendment leaves legal form checks to the transition guard,
 // which considers open accounts instead of the original application history.
 func ForProfileAmendment(c *evalConfig) { c.amendment = true }
+
+func (p *Pack) checkMandatoryTypes(subtype Subtype) error {
+	const setting = "subtypes.mandatoryTaxTypes"
+	for i, code := range subtype.MandatoryTaxTypes {
+		tax, ok := p.TaxDefinition(code)
+		if !ok || slices.Contains(subtype.MandatoryTaxTypes[:i], code) {
+			return invalid(setting, "unknown or duplicate mandatory tax type")
+		}
+		if tax.IndividualOnly && subtype.Kind != PartyKindIndividual || !p.TaxTypeAllowedForLegalForm(code, subtype.LegalForm) {
+			return invalid(setting, "mandatory type incompatible with subtype")
+		}
+		for _, required := range tax.Prerequisites {
+			if !slices.Contains(subtype.MandatoryTaxTypes, required) {
+				return invalid(setting, "mandatory type missing prerequisite")
+			}
+		}
+	}
+	return nil
+}
