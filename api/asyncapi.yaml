@@ -1,0 +1,511 @@
+asyncapi: 3.1.0
+info:
+  title: CivicLevy Registry outbound catalogue
+  version: 1.0.0
+  description: |
+    Addresses name logical streams in the monolith. No broker is required.
+    Look up a business action in x-catalogue for related work on the same
+    record. Each pointer leads to a channel message and its payload schema.
+    Links describe possible work across a case, including prerequisites.
+    They do not promise a dispatch order or a delivery for every destination.
+    On the outbox, prepend io.civiclevy.registry. to each x-actions entry
+    for the CloudEvents type. Routed tasks use the explicit x-event-type.
+    The version above identifies this document. Stored payloads are unchanged.
+    Delivery is at least once. Use the committed event ID across retries,
+    sequence within a subject revision and the request key for queued requests.
+    See docs/registry-identifiers.md for aliases and operation-specific keys.
+defaultContentType: application/json
+x-catalogue:
+  deregistration_notice:
+    - '#/channels/outbox/messages/closure'
+    - '#/channels/filing/messages/truncate'
+    - '#/channels/accounting/messages/refund'
+    - '#/channels/tasks/messages/refund'
+  taxpayer_status_rejected:
+    - '#/channels/outbox/messages/status'
+    - '#/channels/filing/messages/restore'
+  taxpayer_status_withdrawn:
+    - '#/channels/outbox/messages/status'
+    - '#/channels/filing/messages/restore'
+  profile_amended:
+    - '#/channels/outbox/messages/profile'
+    - '#/channels/filing/messages/yearEnd'
+    - '#/channels/sector_transfer/messages/transfer'
+    - '#/channels/certificate/messages/replacement'
+  year_end_change:
+    - '#/channels/outbox/messages/yearEnd'
+    - '#/channels/filing/messages/stub'
+  type_registration_reactivated:
+    - '#/channels/outbox/messages/status'
+    - '#/channels/filing/messages/resume'
+    - '#/channels/credentials/messages/replacement'
+  suspension_executed:
+    - '#/channels/outbox/messages/suspension'
+    - '#/channels/filing/messages/pause'
+    - '#/channels/tasks/messages/routed'
+  type_registration_activated:
+    - '#/channels/outbox/messages/registration'
+    - '#/channels/filing/messages/start'
+    - '#/channels/credentials/messages/issue'
+  registration_completed:
+    - '#/channels/outbox/messages/registration'
+    - '#/channels/credentials/messages/issue'
+    - '#/channels/owner_notices/messages/render'
+channels:
+  outbox:
+    address: registry.outbox
+    x-subscription: io.civiclevy.registry.*
+    description: |
+      Committed CloudEvents before grant-based projection. Local delivery
+      subscribes to io.civiclevy.registry.*. Lifecycle actions only emit a
+      transition when both states are present and differ. Derived action
+      families include accreditation_*, clearance_*, evidence_*, frequency_*
+      and programme_*. Notices can be appended independently of transitions.
+    messages:
+      registration:
+        x-actions: [draft_created, draft_revised, application_submitted, application_approved, application_held, application_rejected, application_returned, application_revision_started, application_withdrawn, registration_completed, type_registration_requested, type_registration_approved, type_registration_activated, type_registration_activation_blocked, type_registration_rejected, type_registration_withdrawn, compulsory_registration_notice]
+        payload: {$ref: '#/components/schemas/Event'}
+      owner:
+        x-actions: [type_registration_requested_notice, type_registration_approved_notice, type_registration_activated_notice, type_registration_activation_blocked_notice, type_registration_rejected_notice, type_registration_withdrawn_notice, credential_expiry, identity_expiry, amendment_decision]
+        payload: {$ref: '#/components/schemas/Event'}
+      identity:
+        x-actions: [account_bound, evidence_uploaded, identity_reservation_exchanged, identity_reservation_rejected, identity_reservation_released, identity_reserved, party_identity_archived, party_identity_confirmed, review_candidate_resolved, review_candidates_screened, tin_assigned, replacement_document_approved, replacement_document_identity_checked, replacement_document_key_swapped, replacement_document_rejected, replacement_document_requested, replacement_document_screened, replacement_document_validation_failed]
+        payload: {$ref: '#/components/schemas/Event'}
+      profile:
+        x-actions: [profile_amended, details_proposed, details_approved, profile_interval_recorded, amendment_tier_cleared, income_subtype_refined, ownership_declaration_approved, ownership_declaration_submitted, refund_certificate_proposed, refund_certificate_approved, accreditation_exemption_suspended, customs_code_linked, succession_approved, succession_recorded, succession_debt, pass_issued]
+        payload: {$ref: '#/components/schemas/Event'}
+      routing:
+        x-actions: [office_assigned, segmentation_recorded, annual_segmentation, transfer_accepted, transfer_case_opened, transfer_handed_over, transfer_rejected, transfer_segment_changed, transfer_withdrawn]
+        payload: {$ref: '#/components/schemas/Event'}
+      review:
+        x-actions: [archive_receipt_recorded, legal_advice_referred, legal_advice_returned, legal_opinion_recorded, legal_referral_opened, legal_referral_withdrawn, risk_assessed, verification_cycle_authorised, verification_result_ignored, verification_documentary_review, migration_completed]
+        payload: {$ref: '#/components/schemas/Event'}
+      representation:
+        x-actions: [mandate_accepted, mandate_declined, mandate_ended, mandate_expired, mandate_offered, mandate_renounced, mandate_revoked, mandate_withdrawn, representative_registered, representative_role_change_proposed, representative_role_change_rejected, representative_role_closed, representative_role_reinstated, representative_role_suspended, representative_role_withdrawn]
+        payload: {$ref: '#/components/schemas/Event'}
+      status:
+        x-actions: [taxpayer_closure_blocked, taxpayer_deceased, taxpayer_deregistered, taxpayer_dormant, taxpayer_reactivated, taxpayer_status_proposed, taxpayer_status_rejected, taxpayer_status_withdrawn, taxpayer_suspended, type_registration_closed, type_registration_reactivated, type_registration_suspended, type_status_cancelled, type_status_proposed, type_status_rejected, type_status_reminder_sent, owner_closure_confirmed]
+        payload: {$ref: '#/components/schemas/Event'}
+      suspension:
+        x-actions: [suspension_executed, suspension_expiry_warning, suspension_payment_notice, suspension_reminder, suspension_request_cancelled, suspension_return_escalated, suspension_return_officer, type_suspension_case_opened, type_suspension_case_rejected, type_suspension_case_withdrawn, type_suspension_extended, type_suspension_referred, type_suspension_review_flagged, type_suspension_scheduled]
+        payload: {$ref: '#/components/schemas/Event'}
+      closure:
+        description: Filing truncation applies to scheduled targets. Only a credit needing clearance produces refund work before closure.
+        x-actions: [deregistration_certificate, deregistration_notice, deregistration_payment_notice, deregistration_return_notice, deregistration_statement]
+        payload: {$ref: '#/components/schemas/Event'}
+      instructions:
+        x-actions: [filing_registration_start, filing_resumption, certificate_replacement]
+        payload: {$ref: '#/components/schemas/Event'}
+      yearEnd:
+        x-actions: [year_end_change]
+        payload: {$ref: '#/components/schemas/Event'}
+      escalation:
+        description: Overdue work goes to the escalation recipient. Supervisor deadlines use registration_review, registration_legal_opinion, registration_correction or digital_vat_review.
+        x-actions: [task_escalated]
+        payload: {$ref: '#/components/schemas/Escalation'}
+  filing:
+    address: filing.instructions
+    messages:
+      start:
+        x-actions: [filing_registration_start]
+        payload: {$ref: '#/components/schemas/RegistrationStart'}
+      pause:
+        x-actions: [pause]
+        payload: {$ref: '#/components/schemas/Pause'}
+      resume:
+        x-actions: [filing_resumption]
+        payload: {$ref: '#/components/schemas/Resumption'}
+      truncate:
+        x-actions: [truncate]
+        payload: {$ref: '#/components/schemas/FinalPeriod'}
+      restore:
+        x-actions: [restore]
+        payload: {$ref: '#/components/schemas/Restore'}
+      yearEnd:
+        x-actions: [year_end_change]
+        payload: {$ref: '#/components/schemas/YearEndRequest'}
+      stub:
+        x-actions: [stub_period]
+        payload: {$ref: '#/components/schemas/StubPeriod'}
+  accounting:
+    address: accounting.instructions
+    messages:
+      refund:
+        description: Registry refund request referenced by the Accounting task.
+        x-actions: [refund_requested]
+        payload: {$ref: '#/components/schemas/RefundRequest'}
+  sector_transfer:
+    address: sector_transfer.instructions
+    messages:
+      transfer:
+        x-actions: [sector_transfer]
+        payload: {$ref: '#/components/schemas/SectorRequest'}
+  certificate:
+    address: certificate.instructions
+    messages:
+      replacement:
+        x-actions: [certificate_replacement]
+        payload: {$ref: '#/components/schemas/ReplacementRequest'}
+  credentials:
+    address: credentials.instructions
+    messages:
+      issue:
+        x-actions: [registration_completed, type_registration_activated]
+        payload: {$ref: '#/components/schemas/Event'}
+      replacement:
+        x-actions: [certificate_replacement]
+        payload: {$ref: '#/components/schemas/Event'}
+      close:
+        x-actions: [deregistration_notice, deregistration_certificate]
+        payload: {$ref: '#/components/schemas/Event'}
+  compliance:
+    address: compliance.instructions
+    messages:
+      debt:
+        x-actions: [succession_debt]
+        payload: {$ref: '#/components/schemas/Event'}
+  owner_notices:
+    address: owner_notices.render
+    messages:
+      render:
+        description: Pack families select registry actions. The receiver enriches projected data with masked contact fields for template substitution.
+        x-actions: [render]
+        payload: {$ref: '#/components/schemas/NoticeFields'}
+  tasks:
+    address: clearance.tasks
+    description: |
+      The five routed destinations are filing, accounting, refunds, audit and
+      enforcement. Other task notices remain local rows. Task actions identify
+      the requested work separately from the outer task_routed action.
+    messages:
+      notice:
+        description: Local work item, including case officer, collection, objection, processing manager and return officer queues.
+        x-actions: [registration_review, registration_legal_opinion, registration_correction, digital_vat_review, open_case, post_return, refund, enforcement, collection, return_escalation, suspension_expiry_review, accreditation_expiry_review]
+        payload: {$ref: '#/components/schemas/TaskNotice'}
+      routed:
+        x-event-type: io.civiclevy.clearance.task
+        x-actions: [task_routed]
+        payload: {$ref: '#/components/schemas/Task'}
+      refund:
+        x-event-type: registry.tpn.refund_clearance
+        x-actions: [refund]
+        payload: {$ref: '#/components/schemas/RefundTask'}
+components:
+  schemas:
+    Event:
+      type: object
+      required: [specversion, id, source, type, subject, time, sequence, data]
+      properties:
+        specversion: {type: string, const: '1.0'}
+        id: {type: string, minLength: 1}
+        source: {type: string, const: 'urn:civiclevy:registry'}
+        type: {type: string}
+        subject: {type: string}
+        time: {type: string, format: date-time}
+        sequence: {type: integer, minimum: 1}
+        data: {$ref: '#/components/schemas/TransitionData'}
+    TransitionData:
+      type: object
+      required: [target, revision, action, previous_state, next_state, changed_fields]
+      properties:
+        target: {type: string}
+        target_kind: {type: string}
+        revision: {type: integer}
+        action: {type: string}
+        previous_state: {type: string}
+        next_state: {type: string}
+        changed_fields: {type: [array, 'null'], items: {type: string}}
+        actor: {type: string}
+        office: {type: string}
+        outcome: {type: string}
+        reason: {type: string}
+        purpose: {type: string}
+        basis_reference: {type: string}
+        channel: {type: string}
+        correlation_reference: {type: string}
+        idempotency_key: {type: string}
+        case_reference: {type: string}
+        destination: {type: string}
+        task_action: {type: string}
+        task_notice_id: {type: integer}
+        task_deadline: {type: string, format: date-time}
+        recipient: {type: string}
+        request_reference: {type: string}
+        registration_reference: {type: string}
+        tax_type: {type: string}
+        outstanding_periods: {type: array, items: {type: string}}
+        filing_cadence: {type: string}
+        fiscal_year_start: {type: string}
+        effective_date: {type: string}
+        schema_version: {type: integer}
+        task_id: {type: integer}
+        ordering_key: {type: string}
+        task_payload: {$ref: '#/components/schemas/TaskPayload'}
+        previous_year_end: {type: string}
+        new_year_end: {type: string}
+        taxpayer_reference: {type: string}
+        tin: {type: string}
+        taxpayer_revision: {type: integer}
+        transitional_period: {$ref: '#/components/schemas/YearEndPeriod'}
+        taxpayer: {type: string}
+        registration: {type: string}
+        case_ref: {type: string}
+        amendment: {type: string}
+    NoticeFields:
+      type: object
+      additionalProperties: false
+      properties:
+        reference: {type: string}
+        tin: {type: string}
+        phone: {type: string}
+        email: {type: string}
+        tax_type: {type: string}
+        effective_date: {type: string}
+    TaskNotice:
+      type: object
+      required: [id, case_ref, destination, action, idempotency_key, deadline, acknowledgement_state, escalation_state, created_at, updated_at]
+      properties:
+        id: {type: integer}
+        case_ref: {type: string}
+        destination: {type: string}
+        action: {type: string}
+        idempotency_key: {type: string}
+        deadline: {type: string, format: date-time}
+        acknowledgement_state: {type: string}
+        acknowledged_at: {type: string, format: date-time}
+        escalation_state: {type: string}
+        escalated_at: {type: string, format: date-time}
+        escalation_event_id: {type: string}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    TaskPayload:
+      type: object
+      required: [case_reference, action, deadline]
+      properties:
+        case_reference: {type: string}
+        action: {type: string}
+        deadline: {type: string, format: date-time}
+        tax_type: {type: string}
+        registration: {type: string}
+        return_reference: {type: string}
+        owner_notice_event_id: {type: string}
+        refund_reference: {type: string}
+    RoutedEvent:
+      allOf:
+        - $ref: '#/components/schemas/Event'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [schema_version, task_id, destination, idempotency_key, ordering_key, task_payload]
+              properties:
+                action: {const: task_routed}
+                schema_version: {const: 1}
+                task_id: {type: integer, minimum: 1}
+                destination: {enum: [filing, accounting, refunds, audit, enforcement]}
+                idempotency_key: {type: string, minLength: 1}
+                ordering_key: {type: string, minLength: 1}
+                task_payload: {$ref: '#/components/schemas/TaskPayload'}
+    Task:
+      allOf:
+        - $ref: '#/components/schemas/RoutedEvent'
+        - properties:
+            type: {const: io.civiclevy.clearance.task}
+    RefundTask:
+      allOf:
+        - $ref: '#/components/schemas/RoutedEvent'
+        - properties:
+            type: {const: registry.tpn.refund_clearance}
+            data:
+              properties:
+                destination: {const: accounting}
+                task_payload:
+                  properties:
+                    action: {const: refund}
+    Escalation:
+      allOf:
+        - $ref: '#/components/schemas/Event'
+        - properties:
+            type: {const: io.civiclevy.registry.task_escalated}
+            data:
+              required: [case_reference, task_action, task_deadline, destination]
+              properties:
+                action: {const: task_escalated}
+                case_reference: {type: string}
+                task_action: {type: string}
+                task_deadline: {type: string, format: date-time}
+                destination: {type: string}
+    RegistrationStart:
+      allOf:
+        - $ref: '#/components/schemas/Event'
+        - properties:
+            type: {const: io.civiclevy.registry.filing_registration_start}
+            data:
+              required: [registration_reference, taxpayer_reference, tax_type, effective_date]
+              properties:
+                action: {const: filing_registration_start}
+                registration_reference: {type: string}
+                taxpayer_reference: {type: string}
+                tax_type: {type: string}
+                effective_date: {type: string, format: date}
+    Resumption:
+      allOf:
+        - $ref: '#/components/schemas/Event'
+        - properties:
+            type: {const: io.civiclevy.registry.filing_resumption}
+            data:
+              required: [registration_reference, tax_type, effective_date]
+              properties:
+                action: {const: filing_resumption}
+                registration_reference: {type: string}
+                tax_type: {type: string}
+                effective_date: {type: string, format: date}
+    Request:
+      type: object
+      required: [id, request_key, amendment, party, taxpayer, kind, destination, action, created_at]
+      properties:
+        id: {type: integer}
+        request_key: {type: string}
+        amendment: {type: string}
+        transfer: {type: string}
+        party: {type: string}
+        taxpayer: {type: string}
+        kind: {type: string}
+        destination: {type: string}
+        action: {type: string}
+        previous_year_end: {type: string}
+        new_year_end: {type: string}
+        previous_sector: {type: string}
+        new_sector: {type: string}
+        changed_fields: {type: array, items: {type: string}}
+        payload: {type: object}
+        created_at: {type: string, format: date-time}
+    YearEndRequest:
+      allOf:
+        - $ref: '#/components/schemas/Request'
+        - properties:
+            destination: {const: filing}
+            action: {const: year_end_change}
+            payload:
+              required: [previous_year_end, new_year_end]
+              properties:
+                previous_year_end: {type: string}
+                new_year_end: {type: string}
+    SectorRequest:
+      allOf:
+        - $ref: '#/components/schemas/Request'
+        - properties:
+            destination: {const: sector_transfer}
+            action: {const: sector_transfer}
+            payload:
+              required: [previous_sector, new_sector]
+              properties:
+                previous_sector: {type: string}
+                new_sector: {type: string}
+    ReplacementRequest:
+      allOf:
+        - $ref: '#/components/schemas/Request'
+        - properties:
+            destination: {const: certificate}
+            action: {const: certificate_replacement}
+            payload:
+              required: [changed_fields]
+              properties:
+                changed_fields: {type: array, items: {type: string}}
+    YearEndPeriod:
+      type: object
+      required: [start, end, months]
+      properties:
+        start: {type: string, format: date}
+        end: {type: string, format: date}
+        months: {type: integer}
+    StubPeriod:
+      type: object
+      required: [reference, event_id, amendment, taxpayer, previous_year_end, new_year_end, taxpayer_revision, instruction, created_at]
+      properties:
+        reference: {type: string}
+        event_id: {type: string}
+        amendment: {type: string}
+        taxpayer: {type: string}
+        previous_year_end: {type: string}
+        new_year_end: {type: string}
+        taxpayer_revision: {type: integer}
+        instruction: {const: stub_period}
+        created_at: {type: string, format: date-time}
+        transitional_period: {$ref: '#/components/schemas/YearEndPeriod'}
+    Pause:
+      type: object
+      required: [reference, case_reference, registration, taxpayer, tax_type, instruction, created_at]
+      properties:
+        reference: {type: string}
+        case_reference: {type: string}
+        registration: {type: string}
+        taxpayer: {type: string}
+        tax_type: {type: string}
+        instruction: {const: pause}
+        created_at: {type: string, format: date-time}
+    FinalPeriod:
+      type: object
+      required: [reference, case_reference, taxpayer, effective_date, due_interval_days, instruction, targets, created_at]
+      properties:
+        reference: {type: string}
+        case_reference: {type: string}
+        taxpayer: {type: string}
+        effective_date: {type: string, format: date}
+        due_interval_days: {type: integer}
+        instruction: {const: truncate}
+        targets: {type: array, items: {$ref: '#/components/schemas/PeriodTarget'}}
+        created_at: {type: string, format: date-time}
+    PeriodTarget:
+      type: object
+      required: [registration, tax_type, frequency, final_period_start, final_period_end, due_date, cancelled_from, missing_returns]
+      properties:
+        registration: {type: string}
+        tax_type: {type: string}
+        frequency: {type: string}
+        final_period_start: {type: string, format: date}
+        final_period_end: {type: string, format: date}
+        due_date: {type: string, format: date}
+        cancelled_from: {type: string, format: date}
+        missing_returns: {type: [array, 'null'], items: {$ref: '#/components/schemas/Return'}}
+    Return:
+      type: object
+      required: [obligation, period_start, period_end, due_date]
+      properties:
+        obligation: {type: string}
+        period_start: {type: string, format: date}
+        period_end: {type: string, format: date}
+        due_date: {type: string, format: date}
+    Restore:
+      type: object
+      required: [reference, case_reference, taxpayer, effective_date, instruction, targets, created_at]
+      properties:
+        reference: {type: string}
+        case_reference: {type: string}
+        taxpayer: {type: string}
+        effective_date: {type: string, format: date}
+        reason: {type: string}
+        instruction: {const: restore}
+        targets: {type: array, items: {$ref: '#/components/schemas/RestoreTarget'}}
+        created_at: {type: string, format: date-time}
+    RestoreTarget:
+      type: object
+      required: [registration, tax_type, frequency]
+      properties:
+        registration: {type: string}
+        tax_type: {type: string}
+        frequency: {type: string}
+    RefundRequest:
+      type: object
+      required: [reference, case_reference, taxpayer, tax_type, amount, currency, state, created_at, updated_at]
+      properties:
+        reference: {type: string}
+        case_reference: {type: string}
+        taxpayer: {type: string}
+        tax_type: {type: string}
+        amount: {type: string}
+        currency: {type: string}
+        state: {type: string}
+        confirmed_at: {type: string, format: date-time}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}

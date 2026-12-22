@@ -21,7 +21,8 @@ The only country pack shipped is the fictional Republic of Example, so nothing h
 - **Migration screening.** Preview and quarantine of legacy records before they enter the register.
 - **Integrity and audit.** Maker-checker separation of duties, office scoping, idempotent writes, RFC 9457 problem responses, and an append-only history. Nothing is silently deleted.
 
-The full surface is documented in [`api/openapi.yaml`](api/openapi.yaml) and the readable [`api/guide.md`](api/guide.md).
+The [OpenAPI contract](api/openapi.yaml) and [guide](api/guide.md) describe the HTTP API.
+The [Registry event catalogue](api/asyncapi.yaml) links outbox events, destination instructions and tasks to their logical channels and JSON Schemas. See [message identifiers and duplicate rules](docs/registry-identifiers.md) for replay behavior.
 
 ## Design
 
