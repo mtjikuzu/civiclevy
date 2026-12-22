@@ -146,6 +146,9 @@ func wireStoreServices(ctx context.Context, st *store.Store, pack *countrypack.P
 	}
 	writer := audit.NewWriter(c)
 	svc := party.NewService(st, pack, writer, c)
+	if err := svc.SetFieldKeys(getenv("CIVICLEVY_FIELD_KEYS")); err != nil {
+		return nil, err
+	}
 	svc.SetBindingSMS(external.LocalSMS{Directory: getenv("CIVICLEVY_SMS_DIR")})
 	if dir := getenv("CIVICLEVY_EID_DIR"); dir != "" {
 		svc.SetEID(external.LocalEID{Files: os.DirFS(dir)})
