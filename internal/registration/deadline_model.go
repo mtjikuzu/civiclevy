@@ -5,7 +5,10 @@ import (
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/party"
 )
+
+const reviewAction = "registration_review"
 
 type registrationStage struct {
 	action, episode string
@@ -24,8 +27,8 @@ func (a deadlineApplication) stages(d countrypack.RegistrationDeadlines, referra
 	if a.Returned != nil && a.ReturnRevision != nil {
 		return append(stages, registrationStage{action: "registration_correction", episode: strconv.Itoa(*a.ReturnRevision), start: *a.Returned, days: d.Correction})
 	}
-	if a.State == StateHeld || a.State == StateSubmitted {
-		stages = append(stages, registrationStage{action: "registration_review", episode: strconv.Itoa(a.Revision), start: a.Submitted, days: d.Review, pauses: referrals})
+	if a.Purpose != party.PurposeDigitalVAT && (a.State == StateHeld || a.State == StateSubmitted) {
+		stages = append(stages, registrationStage{action: reviewAction, episode: strconv.Itoa(a.Revision), start: a.Submitted, days: d.Review, pauses: referrals})
 	}
 	return stages
 }

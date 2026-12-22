@@ -13,7 +13,7 @@ func assertVerification(t *testing.T, s *testServer, app Application, state, per
 	if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference=$1`, app.Reference); got != state {
 		t.Fatalf("stored state %s, want %s", got, state)
 	}
-	const records = ` FROM history_record WHERE target=$1 AND target_revision=$2 AND action='registration_verification'`
+	const records = ` FROM history_record WHERE target=$1 AND target_revision=$2 AND action='registration_verification' AND purpose IN ('civil', 'company', 'bank')`
 	if n := scalarInt(t, s.store, `SELECT count(*)`+records, app.Reference, app.Revision); n != 3 {
 		t.Fatalf("got %d check outcomes, want 3", n)
 	}

@@ -42,8 +42,8 @@ func TestE13jOnlineSupplierHomeTINAndMarketplaceLEIWithoutDomesticDetails(t *tes
 			if app.Purpose != digitalPurpose || app.State != StateSubmitted {
 				t.Fatalf("got %s %s", app.Purpose, app.State)
 			}
-			approval := s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), approveBody(t, 1), "")
-			assertStatus(t, approval, http.StatusConflict)
+			approval := s.request(t, tokenOwner, http.MethodPost, approvePath(draft.Reference), approveBody(t, 1), "")
+			assertStatus(t, approval, http.StatusForbidden)
 		})
 	}
 }

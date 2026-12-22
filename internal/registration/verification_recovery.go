@@ -881,7 +881,7 @@ func (s *Service) deliverCheckResultTx(ctx context.Context, tx pgx.Tx, action de
 	if attempt.Outcome != CheckOutcomePending {
 		return s.resolvedDelivery(ctx, tx, action, attempt, outcome)
 	}
-	reply := checkReply{outcome: outcome, reason: reason, evidence: d.EvidenceToken, basis: d.BasisReference}
+	reply := checkReply{outcome: outcome, reason: reason, evidence: d.EvidenceToken, basis: attempt.BasisReference}
 	updated, ok, err := s.finalizeCheckAttempt(ctx, tx, attempt, reply, action.Now)
 	if err != nil {
 		return CheckAttempt{}, false, err

@@ -829,6 +829,7 @@ func (s *Service) hydrateTaxpayer(ctx context.Context, app *Application) error {
 		return err
 	}
 	if found {
+		taxpayer.SimplifiedVATOnly = app.Purpose == party.PurposeDigitalVAT
 		app.Taxpayer = &taxpayer
 	}
 	registrations, err := loadTypeRegistrationsByTaxpayer(ctx, s.store, app.TaxpayerRef)
@@ -1117,7 +1118,7 @@ func (s *Service) finishSubmission(ctx context.Context, tx pgx.Tx, actor auth.Pr
 	if err := startOrResumeProcessing(ctx, tx, app.Reference, legalHold, d.now); err != nil {
 		return result{}, err
 	}
-	return result{app: app}, nil
+	return result{app: app}, s.checkDigitalDeadline(ctx, tx, app, string(actor.ID), requestID, d.now)
 }
 
 func createMaintenanceRequestSavepoint(ctx context.Context, tx pgx.Tx) error {
@@ -2090,7 +2091,7 @@ func (s *Service) prepareApproval(ctx context.Context, tx pgx.Tx, actor auth.Pri
 			return approvalPreparation{}, err
 		}
 	}
-	if app.Compulsory != nil {
+	if app.Compulsory != nil || app.Purpose == party.PurposeDigitalVAT {
 		if err := s.requireIndependentApproval(ctx, tx, app, actor.ID); err != nil {
 			return approvalPreparation{}, err
 		}
@@ -2202,9 +2203,6 @@ func (s *Service) validateApprovalPurpose(ctx context.Context, tx pgx.Tx, app Ap
 		}
 	}
 	switch app.Purpose {
-	case party.PurposeDigitalVAT:
-		// Ordinary completion would issue an unrestricted registration.
-		return refuse(app.Reference, app.Office, ErrStateConflict)
 	case party.PurposeConversion:
 		if err := s.validateEntryProfile(app, now); err != nil {
 			return err
@@ -2303,6 +2301,9 @@ func (s *Service) recheckAmendmentSelections(ctx context.Context, tx pgx.Tx, app
 }
 
 func (s *Service) onboardingTypeChoices(app Application, now time.Time) ([]countrypack.TaxChoice, error) {
+	if app.Purpose == party.PurposeDigitalVAT {
+		return []countrypack.TaxChoice{{Type: countrypack.TaxTypeVAT}}, nil
+	}
 	if !app.acceptsSelections() || len(app.Selections) == 0 {
 		return nil, nil
 	}
@@ -2349,7 +2350,7 @@ func (s *Service) carryOnboardingTypeRequests(ctx context.Context, tx pgx.Tx, in
 	if packVersion == "" {
 		packVersion = s.pack.Edition
 	}
-	runApproval := app.Compulsory != nil
+	runApproval := app.Compulsory != nil || app.Purpose == party.PurposeDigitalVAT
 	regs, err := s.persistTypeRegistrations(ctx, tx, typePersistInput{
 		taxpayer: taxpayer.Reference, requester: requester, office: app.Office,
 		sourceApplication: app.Reference, packVersion: packVersion, choices: requestedTypes,
@@ -2359,6 +2360,9 @@ func (s *Service) carryOnboardingTypeRequests(ctx context.Context, tx pgx.Tx, in
 	})
 	if err != nil {
 		return err
+	}
+	if app.Purpose == party.PurposeDigitalVAT && regs[0].State != TypeRegistrationStateActive {
+		return ErrStateConflict
 	}
 	if app.Compulsory != nil {
 		if err := s.applyCompulsoryApprovalEffects(ctx, tx, compulsoryApprovalEffect{
@@ -2440,7 +2444,7 @@ func (s *Service) completeApprovalWithConfirmation(ctx context.Context, tx pgx.T
 	}); err != nil {
 		return result{}, err
 	}
-	app.Taxpayer = &TaxpayerSummary{Reference: taxpayer.Reference, Party: taxpayer.Party, TIN: taxpayer.TIN, RegisteredOn: taxpayer.RegisteredOn, Status: taxpayer.Status}
+	app.Taxpayer = &TaxpayerSummary{SimplifiedVATOnly: app.Purpose == party.PurposeDigitalVAT, Reference: taxpayer.Reference, Party: taxpayer.Party, TIN: taxpayer.TIN, RegisteredOn: taxpayer.RegisteredOn, Status: taxpayer.Status}
 	return result{app: app, riskDeliveries: deliveries}, nil
 }
 
@@ -2909,7 +2913,7 @@ func (s *Service) persistTypeRegistrations(ctx context.Context, tx pgx.Tx, in ty
 			return nil, err
 		}
 		if in.runApproval {
-			if err := s.completeCompulsoryTypeInsert(ctx, tx, compulsoryTypeComplete{
+			if err := s.completeInitialTypeInsert(ctx, tx, initialTypeComplete{
 				reg: &reg, actor: in.actor, office: in.office, channel: in.channel,
 				approvedBy: in.approvedBy, approvedAt: in.approvedAt, start: start,
 				now: in.now, requestID: in.requestID,
@@ -2965,7 +2969,7 @@ func (s *Service) insertTypeRegistrationRequest(ctx context.Context, tx pgx.Tx, 
 	return s.writeHistory(ctx, tx, historyInput{target: write.reg.Reference, revision: write.reg.Revision, action: ActionTypeRegistrationRequested, actor: write.actor, office: write.office, previous: "", next: TypeRegistrationStatePending, changed: []string{fieldState, "type", "requested_start", "voluntary"}, reason: "", purpose: taxTypeRegistrationPurpose, channel: write.channel, requestID: write.requestID})
 }
 
-type compulsoryTypeComplete struct {
+type initialTypeComplete struct {
 	reg        *TypeRegistration
 	actor      domain.PrincipalID
 	office     string
@@ -2977,7 +2981,7 @@ type compulsoryTypeComplete struct {
 	requestID  string
 }
 
-func (s *Service) completeCompulsoryTypeInsert(ctx context.Context, tx pgx.Tx, in compulsoryTypeComplete) error {
+func (s *Service) completeInitialTypeInsert(ctx context.Context, tx pgx.Tx, in initialTypeComplete) error {
 	if err := s.writeHistory(ctx, tx, historyInput{target: in.reg.Reference, revision: in.reg.Revision, action: ActionTypeRegistrationApproved, actor: in.actor, office: in.office, previous: TypeRegistrationStatePending, next: TypeRegistrationStateApproved, changed: []string{fieldState, fieldEffectiveStart}, reason: "", purpose: taxTypeRegistrationPurpose, channel: in.channel, requestID: in.requestID}); err != nil {
 		return err
 	}
@@ -2991,8 +2995,10 @@ func (s *Service) completeCompulsoryTypeInsert(ctx context.Context, tx pgx.Tx, i
 	if !approved {
 		return ErrStateConflict
 	}
-	if err := setTypeRegistrationApproval(ctx, tx, in.reg.Reference, in.approvedBy, in.approvedAt); err != nil {
-		return err
+	if in.reg.Compulsory != nil {
+		if err := setTypeRegistrationApproval(ctx, tx, in.reg.Reference, in.approvedBy, in.approvedAt); err != nil {
+			return err
+		}
 	}
 	_, err = s.activateTypeRegistrationTx(ctx, tx, typeActivationInput{reg: in.reg, actor: in.actor, office: in.office, channel: channelService, day: in.start, now: in.now, requestID: in.requestID})
 	return err
@@ -3562,6 +3568,10 @@ func (s *Service) profileViewFromTx(ctx context.Context, tx pgx.Tx, partyInfo pa
 	view.FilingSignals, err = loadFilingSignals(ctx, tx, partyInfo.Reference)
 	if err != nil {
 		return ProfileView{}, err
+	}
+	if profile.SimplifiedVATOnly {
+		view.Taxpayer.SimplifiedVATOnly = true
+		view.FilingSignals = s.digitalFilingSignals(partyInfo)
 	}
 	view.EffectiveDate = terminal.EffectiveDate
 	view.Archived = terminal.Archived

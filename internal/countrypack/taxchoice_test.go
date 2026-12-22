@@ -203,6 +203,21 @@ func TestTaxChoiceStartWindowAndPackValidity(t *testing.T) {
 		})
 	}
 
+	assertTaxChoicePackValidity(t, pack, today)
+	skip := pack.EvaluateTaxChoice(TaxChoice{Type: TaxTypeVAT, RequestedStart: ReasonRequestedStartCompletion}, TaxChoiceFacts{
+		Resident: true, EconomicActivity: true, AnnualTurnover: "500000.00", Initial: false, Today: today, SkipStart: true,
+	})
+	if skip.Outcome != TaxOutcomeDirectlyEligible {
+		t.Fatalf("skip start evaluation = %+v", skip)
+	}
+	all := pack.EvaluateTaxChoices([]TaxChoice{{Type: TaxTypeIncome}, {Type: TaxTypePAYE}}, TaxChoiceFacts{Resident: true, EmployeeCount: 1, Initial: true, Today: today})
+	if len(all) != 2 || all[0].Outcome != TaxOutcomeDirectlyEligible || all[1].Outcome != TaxOutcomeDirectlyEligible {
+		t.Fatalf("batch decisions = %+v", all)
+	}
+}
+
+func assertTaxChoicePackValidity(t *testing.T, pack *Pack, today string) {
+	t.Helper()
 	shortPack := *pack
 	shortPack.ValidUntil = "2026-06-20"
 	extra := shortPack.EvaluateTaxChoice(TaxChoice{Type: TaxTypeVAT, RequestedStart: "2026-06-21"}, TaxChoiceFacts{Resident: true, EconomicActivity: true, Initial: false, Today: today})
@@ -215,14 +230,24 @@ func TestTaxChoiceStartWindowAndPackValidity(t *testing.T) {
 	if onCompletion.Outcome != TaxOutcomeRefused || !containsReason(onCompletion.Reasons, ReasonOutsidePackValidity) {
 		t.Fatalf("on completion outside validity = %+v", onCompletion)
 	}
-	skip := pack.EvaluateTaxChoice(TaxChoice{Type: TaxTypeVAT, RequestedStart: ReasonRequestedStartCompletion}, TaxChoiceFacts{
-		Resident: true, EconomicActivity: true, AnnualTurnover: "500000.00", Initial: false, Today: today, SkipStart: true,
-	})
-	if skip.Outcome != TaxOutcomeDirectlyEligible {
-		t.Fatalf("skip start evaluation = %+v", skip)
+}
+
+func TestE13kSimplifiedScopeOverridesOrdinaryEligibility(t *testing.T) {
+	t.Parallel()
+	pack, err := Default(testClock())
+	if err != nil {
+		t.Fatal(err)
 	}
-	all := pack.EvaluateTaxChoices([]TaxChoice{{Type: TaxTypeIncome}, {Type: TaxTypePAYE}}, TaxChoiceFacts{Resident: true, EmployeeCount: 1, Initial: true, Today: today})
-	if len(all) != 2 || all[0].Outcome != TaxOutcomeDirectlyEligible || all[1].Outcome != TaxOutcomeDirectlyEligible {
-		t.Fatalf("batch decisions = %+v", all)
+	facts := TaxChoiceFacts{SimplifiedVATOnly: true, Resident: true, EmployeeCount: 10, EconomicActivity: true, ImportIntent: true, SkipStart: true}
+	for code, want := range map[string]string{
+		TaxTypeVAT:           TaxOutcomeDirectlyEligible,
+		TaxTypeIncome:        TaxOutcomeRefused,
+		TaxTypePAYE:          TaxOutcomeRefused,
+		TaxTypeCustomsExcise: TaxOutcomeRefused,
+	} {
+		decision := pack.EvaluateTaxChoice(TaxChoice{Type: code}, facts)
+		if decision.Outcome != want || decision.RuleID != "tax.digital_vat" || decision.PackVersion != pack.Edition || !containsReason(decision.Reasons, "simplified_vat_only") {
+			t.Errorf("%s: %+v", code, decision)
+		}
 	}
 }

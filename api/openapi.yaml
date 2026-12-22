@@ -6414,6 +6414,7 @@ components:
       type: object
       required: [reference, party, tin, registered_on, status]
       properties:
+        simplified_vat_only: { type: boolean, description: When true only simplified VAT returns are permitted under this TIN. }
         reference: { type: string }
         party: { type: string }
         tin: { type: string }

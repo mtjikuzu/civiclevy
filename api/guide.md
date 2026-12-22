@@ -113,6 +113,13 @@ OpenAPI `x-access-policy` extension:
   `type_registrations` when those bindings exist. Hold reason codes include
   `possible_match`, `possible_match_confirmed`, `checks_pending` and provider
   verification pending/exhausted codes such as `civil_verification_pending`.
+- A **digital_vat** submission enters independent review immediately. The
+  reference pack allows 48 active hours. Applicant evidence and legal advice
+  pause the same clock until all outstanding material arrives. Supervisors
+  receive a warning if the deadline falls by the next scheduled daily run.
+  Approval returns a single TIN with `simplified_vat_only: true`. Its `vat`
+  registration permits simplified returns only. Filing signals suppress all
+  other types, and later requests for those types are refused.
 - A **Draft** carries the same reference, kind, purpose, revision, ownership,
   source, maker, office, pack version, profile, selections and history with
   state `draft`. A completeness result lists `missing` and `invalid` issues

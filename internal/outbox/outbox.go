@@ -649,6 +649,10 @@ func AppendTaskEscalation(ctx context.Context, db store.DBTX, e TaskEscalation) 
 	}
 	subject := "task-notice:" + e.IdempotencyKey
 	deadline := e.Deadline.UTC()
+	reason := "task_notice_deadline_elapsed"
+	if e.Time.Before(deadline) {
+		reason = "task_notice_deadline_at_risk"
+	}
 	event := Event{
 		SpecVersion: SpecVersion,
 		ID:          TaskEscalationEventID(e.IdempotencyKey),
@@ -667,7 +671,7 @@ func AppendTaskEscalation(ctx context.Context, db store.DBTX, e TaskEscalation) 
 			ChangedFields:        []string{"escalation_state"},
 			Actor:                e.Actor,
 			Office:               e.Office,
-			Reason:               "task_notice_deadline_elapsed",
+			Reason:               reason,
 			Purpose:              "task_escalation",
 			CorrelationReference: e.RequestID,
 			IdempotencyKey:       e.IdempotencyKey,
