@@ -133,3 +133,13 @@ func (a accreditationSnapshot) canChangeValidity(action, today string) error {
 	}
 	return a.transition(accreditationStateActive, true)
 }
+
+type expiringAccreditation struct {
+	Reference      string `json:"reference"`
+	Party          string `json:"party"`
+	PartyName      string `json:"party_name"`
+	Subtype        string `json:"subtype"`
+	ExemptionScope string `json:"exemption_scope"`
+	ValidEnd       string `json:"valid_end"`
+	State          string `json:"state"`
+}
