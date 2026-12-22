@@ -408,6 +408,8 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"PathLink":                          reflect.TypeOf(registration.PathLink{}),
 		"CycleFlag":                         reflect.TypeOf(registration.CycleFlag{}),
 		"RepresentativeMandate":             reflect.TypeOf(registration.RepresentativeMandate{}),
+		"OwnerClosure":                      reflect.TypeOf(registration.OwnerClosure{}),
+		"OwnerClosureProposal":              reflect.TypeOf(registration.OwnerClosureProposal{}),
 		"TaxpayerStatusRequest":             reflect.TypeOf(registration.TaxpayerStatusRequest{}),
 		"ProofRequirement":                  reflect.TypeOf(registration.ProofRequirement{}),
 		"DeregistrationGroundVerification":  reflect.TypeOf(registration.DeregistrationGroundVerification{}),
