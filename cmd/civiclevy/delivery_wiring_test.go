@@ -14,6 +14,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
+	"github.com/mtjikuzu/civiclevy/internal/registration"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 )
 
@@ -21,19 +22,19 @@ func TestCredentialSignerLoadsPackAndReportsFailure(t *testing.T) {
 	t.Parallel()
 	instant := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
 	c := clock.NewFixedClock(instant)
-	signer, err := credentialSigner(c)
+	_, signer, err := deliveryDependencies(c)
 	if err != nil || signer == nil || signer.KeyID() == "" {
-		t.Fatalf("credentialSigner default = %v/%v", signer, err)
+		t.Fatalf("deliveryDependencies default = %v/%v", signer, err)
 	}
-	signer, err = credentialSigner(c, nil)
+	_, signer, err = deliveryDependencies(c, nil)
 	if err != nil || signer == nil {
-		t.Fatalf("credentialSigner nil loader = %v/%v", signer, err)
+		t.Fatalf("deliveryDependencies nil loader = %v/%v", signer, err)
 	}
-	signer, err = credentialSigner(c, func(clock.Clock) (*countrypack.Pack, error) {
+	_, signer, err = deliveryDependencies(c, func(clock.Clock) (*countrypack.Pack, error) {
 		return nil, errors.New("pack unavailable")
 	})
 	if err == nil || signer != nil || !strings.Contains(err.Error(), "load country pack") {
-		t.Fatalf("credentialSigner failing loader = %v/%v", signer, err)
+		t.Fatalf("deliveryDependencies failing loader = %v/%v", signer, err)
 	}
 }
 
@@ -319,5 +320,39 @@ func TestBuildEventDeliveryRoutesYearEndChangeToFilingConsumer(t *testing.T) {
 	record, found, err = dispatcher.Delivery(t.Context(), outbox.TaskDestinationFiling, taskEvent.ID)
 	if err != nil || !found || record.State != delivery.StateAcknowledged {
 		t.Fatalf("Filing task delivery = %+v found=%v err=%v", record, found, err)
+	}
+}
+
+func TestDispatcherRoutesRejectionToOwnerNotices(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	st := storetest.New(t)
+	instant := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
+	dispatcher, err := buildEventDelivery(st, clock.NewFixedClock(instant), func(string) string { return "" }, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = st.Exec(ctx, `WITH app AS (
+ INSERT INTO party_application (reference,kind,purpose,state,source,maker,office,pack_version,revision,created_at,updated_at,lineage)
+ VALUES ('app-e1f','individual','full','rejected','assisted','maker','A','EXAMPLE-1',1,$1,$1,'app-e1f') RETURNING reference)
+ INSERT INTO party_application_version(application,revision,recorded_at,profile)
+ SELECT reference,1,$1,'{"contact":{"email":"owner@example.test"}}' FROM app`, instant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	event, err := outbox.AppendTransition(ctx, st, outbox.Transition{
+		Subject: "app-e1f", Revision: 1, Action: registration.ActionRejected, PreviousState: "submitted", NextState: "rejected", Time: instant,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dispatcher.DispatchDue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var recipient string
+	err = st.QueryRow(ctx, `SELECT n.recipient FROM owner_notice n JOIN event_delivery d USING(event_id)
+ WHERE d.destination=$1 AND d.state='acknowledged' AND n.event_id=$2`, registration.NoticeDestination, event.ID).Scan(&recipient)
+	if err != nil || recipient != "owner@example.test" {
+		t.Fatalf("delivered to %q: %v", recipient, err)
 	}
 }

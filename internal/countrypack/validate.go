@@ -47,6 +47,7 @@ func (p *Pack) validate(now time.Time) error {
 		p.checkIdentity,
 		p.checkCalendarAndUnits,
 		p.checkLanguages,
+		p.checkNotices,
 		p.checkCatalogues,
 		p.checkCrossReferences,
 		p.checkLegalFormRules,

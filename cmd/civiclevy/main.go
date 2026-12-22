@@ -163,7 +163,7 @@ func wireStoreServices(ctx context.Context, st *store.Store, pack *countrypack.P
 		server.WithRoute("/api/v1/", regHandler),
 	)
 	startDailyScheduler(ctx, regSvc, pack, c, logger, clearanceDailyJob{svc: taskSvc})
-	dispatcher, err := buildEventDelivery(st, c, getenv, logger)
+	dispatcher, err := buildEventDelivery(st, c, getenv, logger, func(clock.Clock) (*countrypack.Pack, error) { return pack, nil })
 	if err != nil {
 		return nil, err
 	}
