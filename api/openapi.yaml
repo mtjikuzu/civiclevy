@@ -6877,6 +6877,7 @@ paths:
       operationId: get_api_v1_profile_closures_request_notice
       tags: [Profile]
       summary: Download the signed deregistration notice
+      description: Returns the owner’s tagged notice with the signed closure date and scope. Returns 404 before issuance.
       parameters:
         - name: request
           in: path
@@ -6905,6 +6906,7 @@ paths:
       operationId: get_api_v1_profile_closures_request_certificate
       tags: [Profile]
       summary: Download the signed deregistration certificate
+      description: Returns the owner’s tagged closure certificate with its original serial and QR link. Returns 404 before issuance.
       parameters:
         - name: request
           in: path
