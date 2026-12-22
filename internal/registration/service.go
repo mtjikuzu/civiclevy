@@ -1761,19 +1761,29 @@ func (s *Service) Return(ctx context.Context, actor auth.Principal, requestID, r
 // Reject records a reasoned rejection and releases the pending reservation
 // while keeping the rejected identity searchable.
 func (s *Service) Reject(ctx context.Context, actor auth.Principal, requestID, reference string, req ReasonRequest) (Application, error) {
+	return s.reject(ctx, actor, requestID, reference, rejectRequest{ReasonRequest: req})
+}
+
+type rejectRequest struct {
+	ReasonRequest
+	LinkCandidate *string `json:"link_candidate"`
+}
+
+func (s *Service) reject(ctx context.Context, actor auth.Principal, requestID, reference string, req rejectRequest) (Application, error) {
 	now := s.clock.Now().UTC()
 	return s.execute(ctx, actor, requestID, purposeDecision, func(ctx context.Context, tx pgx.Tx) (result, error) {
-		return s.reviewCore(ctx, tx, reviewInput{actor: actor, requestID: requestID, reference: reference, req: req, toState: StateRejected, now: now})
+		return s.reviewCore(ctx, tx, reviewInput{actor: actor, requestID: requestID, reference: reference, req: req.ReasonRequest, linkCandidate: req.LinkCandidate, toState: StateRejected, now: now})
 	})
 }
 
 type reviewInput struct {
-	actor     auth.Principal
-	requestID string
-	reference string
-	req       ReasonRequest
-	toState   string
-	now       time.Time
+	linkCandidate *string
+	actor         auth.Principal
+	requestID     string
+	reference     string
+	req           ReasonRequest
+	toState       string
+	now           time.Time
 }
 
 func (s *Service) reviewCore(ctx context.Context, tx pgx.Tx, in reviewInput) (result, error) {
@@ -1796,8 +1806,8 @@ func (s *Service) reviewCore(ctx context.Context, tx pgx.Tx, in reviewInput) (re
 	if !ok {
 		return result{}, refuse(app.Reference, app.Office, ErrStateConflict)
 	}
-	if toState == StateRejected && !app.targetsExistingParty() {
-		if err := s.rejectExistingPartyTx(ctx, tx, actor, requestID, app, reason); err != nil {
+	if toState == StateRejected {
+		if err := s.prepareRejection(ctx, tx, app, in, reason); err != nil {
 			return result{}, err
 		}
 	}
@@ -1808,6 +1818,44 @@ func (s *Service) reviewCore(ctx context.Context, tx pgx.Tx, in reviewInput) (re
 	app.Holds = []string{}
 	app.UpdatedAt = now
 	return result{app: app}, nil
+}
+
+func (s *Service) checkDispositions(ctx context.Context, tx pgx.Tx, app Application, actor domain.PrincipalID) error {
+	err := s.duplicate.CheckDispositionsTx(ctx, tx, app.Reference, app.Revision, actor)
+	if isRefusal(err) {
+		return refuse(app.Reference, app.Office, err)
+	}
+	return err
+}
+
+func (s *Service) prepareRejection(ctx context.Context, tx pgx.Tx, app Application, in reviewInput, reason string) error {
+	if err := s.checkDispositions(ctx, tx, app, in.actor.ID); err != nil {
+		return err
+	}
+	if app.targetsExistingParty() {
+		if in.linkCandidate != nil {
+			return refuse(app.Reference, app.Office, ErrStateConflict)
+		}
+		return nil
+	}
+	var link duplicateLink
+	if in.linkCandidate != nil {
+		var err error
+		link, err = loadDuplicateLink(ctx, tx, app, *in.linkCandidate)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return refuse(app.Reference, app.Office, ErrStateConflict)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if err := s.rejectExistingPartyTx(ctx, tx, in.actor, in.requestID, app, reason); err != nil {
+		return err
+	}
+	if in.linkCandidate != nil {
+		return insertDuplicateLink(ctx, tx, app, link, in.actor.ID, reason, in.now)
+	}
+	return nil
 }
 
 func (s *Service) rejectExistingPartyTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
@@ -1861,7 +1909,16 @@ func (s *Service) commitReviewState(ctx context.Context, tx pgx.Tx, in reviewCom
 	if !updated {
 		return refuse(app.Reference, app.Office, ErrStateConflict)
 	}
-	if err := s.writeHistory(ctx, tx, historyInput{target: app.Reference, revision: app.Revision, action: event.Action, actor: actor.ID, office: app.Office, previous: event.PreviousState, next: event.NextState, changed: event.ChangedFields, reason: reason, purpose: purposeDecision, channel: channelStaff, requestID: requestID}); err != nil {
+	history := historyInput{target: app.Reference, revision: app.Revision, action: event.Action, actor: actor.ID, office: app.Office,
+		previous: event.PreviousState, next: event.NextState, changed: event.ChangedFields, reason: reason, purpose: purposeDecision, channel: channelStaff, requestID: requestID}
+	if toState == StateReturned && (slices.Contains(app.Holds, HoldPossibleMatch) || slices.Contains(app.Holds, HoldPossibleMatchConfirmed)) {
+		signature, signErr := s.duplicate.SignEvidenceRequest(app.Reference, app.Revision, actor.ID, reason)
+		if signErr != nil {
+			return signErr
+		}
+		history.metadata = map[string]any{"evidence_signature": signature}
+	}
+	if err := s.writeHistory(ctx, tx, history); err != nil {
 		return err
 	}
 	decisionAction := DecisionReturned
@@ -2144,8 +2201,16 @@ func (s *Service) authorizeTierTwoApproval(ctx context.Context, tx pgx.Tx, actor
 	return true, evidence, nil
 }
 
-func (s *Service) approveCore(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID, reference string, req ApproveRequest, now time.Time) (result, error) {
+func (s *Service) loadForApproval(ctx context.Context, tx pgx.Tx, actor auth.Principal, reference string) (Application, error) {
 	app, _, err := s.loadForChecker(ctx, tx, actor, reference)
+	if err != nil {
+		return Application{}, err
+	}
+	return app, s.checkDispositions(ctx, tx, app, actor.ID)
+}
+
+func (s *Service) approveCore(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID, reference string, req ApproveRequest, now time.Time) (result, error) {
+	app, err := s.loadForApproval(ctx, tx, actor, reference)
 	if err != nil {
 		return result{}, err
 	}

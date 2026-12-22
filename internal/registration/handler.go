@@ -349,6 +349,9 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/taxpayers/{tin}", h.handleLookup, httproute.GET(partyStaffAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/tax-types", h.handleTaxTypes, httproute.GET(partyOwnerOrStaffAccess), httproute.POST(partyOwnerOrMakerAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/tax-types/evaluate", h.handleEvaluateTaxChoices, httproute.POST(partyOwnerOrStaffAccess))
+	mux.Handle("/api/v1/accreditations/{reference}/refund-certificates", h.handleRefundProposal, httproute.POST(partyMakerAccess))
+	mux.Handle("/api/v1/accreditations/{reference}/refund-certificates/{request}/approve", h.handleRefundApproval, httproute.POST(partyCheckerAccess))
+	mux.Handle("/api/v1/refunds/certificates/{serial}", h.handleRefundStatus, httproute.GET(httproute.Access{Roles: []string{accessRoleService}, Ownership: accessNone, Office: accessNone, RequiresPrincipal: true, Description: "The simulated Refunds service checks certificate validity by serial."}))
 	mux.Handle("/api/v1/accreditations/expiring", h.handleExpiringAccreditations, httproute.GET(partyStaffAccess))
 	mux.Handle("/api/v1/accreditations/{reference}/status-requests", h.handleAccreditationProposal, httproute.POST(partyMakerAccess))
 	mux.Handle("/api/v1/accreditations/{reference}/status-requests/{request}/approve", h.handleAccreditationApproval, httproute.POST(partyCheckerAccess))
@@ -800,11 +803,11 @@ func (h handler) handleLegalOpinion(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h handler) handleReject(w http.ResponseWriter, r *http.Request) {
-	principal, req, ok := decodeAction[ReasonRequest](w, r)
+	principal, req, ok := decodeAction[rejectRequest](w, r)
 	if !ok {
 		return
 	}
-	app, err := h.svc.Reject(r.Context(), principal, api.RequestID(r.Context()), r.PathValue("id"), req)
+	app, err := h.svc.reject(r.Context(), principal, api.RequestID(r.Context()), r.PathValue("id"), req)
 	if err != nil {
 		writeError(w, r, err)
 		return

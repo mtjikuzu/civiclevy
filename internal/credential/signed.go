@@ -32,23 +32,34 @@ type Document struct {
 	CredentialSubject Subject      `json:"credentialSubject"`
 }
 
+// KindRefund identifies a VAT refund certificate.
+const KindRefund = "vat_refund"
+
+// RefundTerms binds the authorised signatories and pack ceiling to the proof.
+type RefundTerms struct {
+	Signatories []string `json:"signatories"`
+	Ceiling     string   `json:"ceiling"`
+}
+
 // Subject identifies the taxpayer and registration the credential
 // asserts. EffectiveDate is inside the signed payload so changing it fails
 // offline verification.
 type Subject struct {
-	PhysicalAddress       string `json:"physical_address,omitempty"`
-	Reason                string `json:"reason,omitempty"`
-	ID                    string `json:"id"`
-	TIN                   string `json:"tin"`
-	TaxType               string `json:"tax_type,omitempty"`
-	RegistrationReference string `json:"registration_reference"`
-	EffectiveDate         string `json:"effective_date"`
-	Status                string `json:"status"`
+	Refund                *RefundTerms `json:"refund,omitempty"`
+	PhysicalAddress       string       `json:"physical_address,omitempty"`
+	Reason                string       `json:"reason,omitempty"`
+	ID                    string       `json:"id"`
+	TIN                   string       `json:"tin"`
+	TaxType               string       `json:"tax_type,omitempty"`
+	RegistrationReference string       `json:"registration_reference"`
+	EffectiveDate         string       `json:"effective_date"`
+	Status                string       `json:"status"`
 }
 
 // IssueInput describes one credential issuance. IssuanceKey selects the stable
 // serial and makes repeated deliveries converge.
 type IssueInput struct {
+	Refund *RefundTerms
 	// A replacement inherits the original validity, including an open end.
 	Replacement           bool
 	ValidUntil            *time.Time
@@ -76,6 +87,8 @@ type SignedCredential struct {
 // Signer signs registry credentials with Ed25519 JOSE using pack-configured
 // issuer, contexts, credential types, serial prefixes and local keys.
 type Signer struct {
+	refundTypes      []string
+	refundPrefix     string
 	tinRule          countrypack.TINRule
 	validity         map[string]countrypack.CredentialValidity
 	verificationBase string
@@ -122,8 +135,9 @@ func NewSigner(pack *countrypack.Pack) (*Signer, error) {
 		return nil, fmt.Errorf("credential signer: public key does not match signing seed")
 	}
 	return &Signer{
+		refundTypes: slices.Clone(policy.RefundTypes), refundPrefix: policy.RefundSerialPrefix,
 		tinRule:      pack.TINRule(),
-		closureTypes: append([]string(nil), policy.DeregistrationTypes...), closurePrefix: policy.DeregistrationSerialPrefix,
+		closureTypes: slices.Clone(policy.DeregistrationTypes), closurePrefix: policy.DeregistrationSerialPrefix,
 		validity:         policy.Validity,
 		verificationBase: policy.VerificationBaseURL(),
 		statusURL:        policy.StatusListURL, noticeTypes: append([]string(nil), policy.NoticeTypes...), noticePrefix: policy.NoticeSerialPrefix,
@@ -169,6 +183,8 @@ func (s *Signer) serialFor(kind, issuanceKey string) string {
 		prefix = s.noticePrefix
 	case KindDeregistration:
 		prefix = s.closurePrefix
+	case KindRefund:
+		prefix = s.refundPrefix
 	}
 	sum := sha256.Sum256([]byte("credential|" + kind + "|" + issuanceKey))
 	return prefix + "-" + strings.ToUpper(hex.EncodeToString(sum[:8]))
@@ -189,13 +205,8 @@ func (s *Signer) validateInput(input IssueInput) (IssueInput, error) {
 		input.RegistrationReference == "" || input.EffectiveDate == "" || input.IssuedAt.IsZero() {
 		return IssueInput{}, fmt.Errorf("credential issuance: required field missing")
 	}
-	switch input.Kind {
-	case KindRegistration, KindTaxType, KindNotice, KindDeregistration:
-	default:
-		return IssueInput{}, fmt.Errorf("credential issuance: unsupported kind %q", input.Kind)
-	}
-	if input.Kind == KindTaxType && input.TaxType == "" {
-		return IssueInput{}, fmt.Errorf("credential issuance: tax type required")
+	if err := input.validateKind(); err != nil {
+		return IssueInput{}, err
 	}
 	if _, err := time.Parse("2006-01-02", input.EffectiveDate); err != nil {
 		return IssueInput{}, fmt.Errorf("credential issuance: invalid effective date %q", input.EffectiveDate)
@@ -203,9 +214,26 @@ func (s *Signer) validateInput(input IssueInput) (IssueInput, error) {
 	return input, nil
 }
 
+func (input IssueInput) validateKind() error {
+	switch input.Kind {
+	case KindRegistration, KindNotice, KindDeregistration:
+	case KindRefund:
+		if input.Refund == nil || len(input.Refund.Signatories) == 0 || input.Refund.Ceiling == "" || input.ValidUntil == nil {
+			return errors.New("missing refund terms")
+		}
+	case KindTaxType:
+		if input.TaxType == "" {
+			return errors.New("credential issuance: tax type required")
+		}
+	default:
+		return fmt.Errorf("credential issuance: unsupported kind %q", input.Kind)
+	}
+	return nil
+}
+
 func (s *Signer) validUntil(in IssueInput) string {
 	end := in.ValidUntil
-	if !in.Replacement {
+	if !in.Replacement && in.Kind != KindRefund {
 		days := s.validity[in.Kind].Days
 		if days == 0 {
 			return ""
@@ -237,6 +265,8 @@ func (s *Signer) Sign(input IssueInput) (SignedCredential, error) {
 		types = s.noticeTypes
 	case KindDeregistration:
 		types = s.closureTypes
+	case KindRefund:
+		types = s.refundTypes
 	}
 	document := Document{
 		Context:    append([]string(nil), s.contexts...),
@@ -254,6 +284,10 @@ func (s *Signer) Sign(input IssueInput) (SignedCredential, error) {
 			EffectiveDate:         normalized.EffectiveDate,
 			Status:                StatusValid,
 		},
+	}
+	if normalized.Kind == KindRefund {
+		document.ValidFrom = normalized.EffectiveDate + "T00:00:00Z"
+		document.CredentialSubject.Refund = normalized.Refund
 	}
 	if normalized.Kind == KindNotice || normalized.Kind == KindDeregistration {
 		document.CredentialSubject.Status = subjectDeregistered

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -123,27 +124,30 @@ func (c *CredentialConsumer) apply(ctx context.Context, tx pgx.Tx, _ string, eve
 }
 
 func (c *CredentialConsumer) issue(ctx context.Context, tx pgx.Tx, input credential.IssueInput) error {
+	_, err := signAndStore(ctx, tx, c.signer, input, c.clock.Now().UTC())
+	return err
+}
+func signAndStore(ctx context.Context, tx pgx.Tx, signer *credential.Signer, input credential.IssueInput, now time.Time) (credential.SignedRecord, error) {
 	var index int64
 	if err := tx.QueryRow(ctx, `SELECT nextval('credential_status_index')`).Scan(&index); err != nil {
-		return err
+		return credential.SignedRecord{}, err
 	}
 	input.StatusIndex = &index
-	signed, err := c.signer.Sign(input)
+	signed, err := signer.Sign(input)
 	if err != nil {
-		return err
+		return credential.SignedRecord{}, err
 	}
-	_, err = credential.IssueSigned(ctx, tx, credential.SignedIssueRequest{
+	return credential.IssueSigned(ctx, tx, credential.SignedIssueRequest{
 		IssuanceKey:           input.IssuanceKey,
 		Taxpayer:              input.Taxpayer,
 		TaxType:               input.TaxType,
 		Kind:                  input.Kind,
 		RegistrationReference: input.RegistrationReference,
 		EffectiveDate:         input.EffectiveDate,
-		KeyID:                 c.signer.KeyID(),
+		KeyID:                 signer.KeyID(),
 		Signed:                signed,
 		IssuedAt:              input.IssuedAt,
-	}, c.clock.Now().UTC())
-	return err
+	}, now)
 }
 
 type credentialSource struct {

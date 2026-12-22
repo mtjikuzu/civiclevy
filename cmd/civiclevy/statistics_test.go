@@ -10,6 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/duplicate"
+	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 )
 
@@ -51,22 +56,44 @@ func TestE11fBothExportsReconcileAnonymousBandsAndExcludeQuarantineFromActiveSha
 
 func TestStatisticsDuplicateClearanceAndThirdPartyMatchRates(t *testing.T) {
 	t.Parallel()
-	assertExports(t, applicationSeed+`
+	url := migratedDatabaseURL(t, applicationSeed+`
  INSERT INTO identity_record(reference,kind,issuer,document_kind,number,application,revision,lineage,office,state,pack_version,created_at,updated_at)
  VALUES ('private-id','individual','issuer','doc','private-number','private-other',1,'lineage','A','pending','v',now(),now());
- INSERT INTO review_candidate(application,revision,candidate_reference,candidate_kind,candidate_application,criterion,reason,office,resolution,reviewer,resolution_reason,resolved_at,pack_version,created_at)
- SELECT 'private-app',n,'private-id','pending','private-other','name','private-reason','A',
- CASE WHEN n<=3 THEN 'distinct' WHEN n=4 THEN 'confirmed' ELSE 'open' END,
- CASE WHEN n<=4 THEN 'private-reviewer' ELSE '' END,CASE WHEN n<=4 THEN 'reason' ELSE '' END,
- CASE WHEN n<=4 THEN now() END,'v',now() FROM generate_series(1,5) n;
+ INSERT INTO review_candidate(application,revision,candidate_reference,candidate_kind,candidate_application,criterion,reason,office,pack_version,created_at)
+ SELECT 'private-app',n,'private-id','pending','private-other','name','private-reason','A','v',now() FROM generate_series(1,5) n;
  INSERT INTO verification_check(application,revision,provider,cycle,attempt,outcome,attempted_at,updated_at)
  SELECT 'private-app',n,'provider',1,1,
  CASE n WHEN 10 THEN 'failed' WHEN 11 THEN 'pending' WHEN 12 THEN 'timeout' ELSE 'passed' END,now(),now()
- FROM generate_series(1,12) n;`, `{
+ FROM generate_series(1,12) n;`)
+	seedSignedResolutions(t, url)
+	assertRegisterReport(t, url, "statistics", "maker-a", "register-statistics", `{
  "status":{},"quarantined":0,"by_segment":{},"by_activity":{},"by_tax_type":{},"by_residence":{},"by_gender":{},"by_age_band":{},
  "tadat_poa_1":{"active_share":{"count":0,"total":0,"percent":null},
  "duplicates_cleared":{"count":3,"total":4,"percent":75},"duplicates_confirmed":1,"duplicates_open":1,
  "third_party_matched":{"count":9,"total":10,"percent":90}}}`)
+}
+
+func seedSignedResolutions(t *testing.T, url string) {
+	t.Helper()
+	st, err := store.New(t.Context(), url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	c := clock.RealClock{}
+	pack, err := countrypack.Default(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := duplicate.NewService(st, pack, nil, c)
+	actor := auth.Principal{ID: "private-reviewer", Office: "A", Offices: []auth.Office{"A"}, Roles: []auth.Role{auth.RoleChecker}}
+	for i, resolution := range []string{duplicate.ResolutionDistinct, duplicate.ResolutionDistinct, duplicate.ResolutionDistinct, duplicate.ResolutionConfirmed} {
+		_, err := svc.Resolve(t.Context(), duplicate.ResolveCommand{Application: "private-app", Revision: i + 1, CandidateReference: "private-id",
+			Actor: actor, Reason: "reason", Resolution: resolution, RequestID: "statistics-test"})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 func assertExports(t *testing.T, seed, expected string) {

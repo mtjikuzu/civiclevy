@@ -932,7 +932,7 @@ func (p *Pack) checkCredential() error {
 	if err := checkCredentialKey(c.SigningSeed); err != nil {
 		return invalid("credential.signingSeed", "invalid signing key")
 	}
-	return checkClosurePolicy(c)
+	return checkCredentialLinksAndTypes(c)
 }
 
 // VerificationBaseURL shares the public issuer origin with the status list.
@@ -940,7 +940,7 @@ func (c CredentialPolicy) VerificationBaseURL() string {
 	return strings.TrimSuffix(c.StatusListURL, "/credentials/status") + "/v/"
 }
 
-func checkClosurePolicy(c CredentialPolicy) error {
+func checkCredentialLinksAndTypes(c CredentialPolicy) error {
 	u, err := url.Parse(c.StatusListURL)
 	if err != nil || u.Hostname() == "" || c.StatusListURL != "https://"+u.Host+"/credentials/status" {
 		return invalid("credential.statusListURL", "expected HTTPS status list endpoint")
@@ -956,9 +956,15 @@ func checkClosurePolicy(c CredentialPolicy) error {
 	}
 	// Version 4-M fits 62 bytes in byte mode. Allow for the serial separator
 	// and the 16 hexadecimal digits appended to each configured prefix.
-	longest := max(len(c.RegistrationSerialPrefix), len(c.TaxTypeSerialPrefix), len(c.NoticeSerialPrefix), len(c.DeregistrationSerialPrefix))
+	longest := max(len(c.RegistrationSerialPrefix), len(c.TaxTypeSerialPrefix), len(c.NoticeSerialPrefix), len(c.RefundSerialPrefix), len(c.DeregistrationSerialPrefix))
 	if len(c.VerificationBaseURL())+longest+17 > 62 {
 		return invalid("credential.statusListURL", "verification link exceeds QR capacity")
+	}
+	if !editionPattern.MatchString(c.RefundSerialPrefix) {
+		return invalid("credential.refundSerialPrefix", reasonSerialPrefix)
+	}
+	if err := checkCredentialTypes(c.RefundTypes, "credential.refundTypes"); err != nil {
+		return err
 	}
 	return checkCredentialTypes(c.NoticeTypes, "credential.noticeTypes")
 }

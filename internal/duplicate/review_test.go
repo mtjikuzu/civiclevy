@@ -606,6 +606,14 @@ func TestConfirmedResolutionBlocksApproval(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Screen error = %v", err)
 	}
+	verify := func(actor domain.PrincipalID) error {
+		return withTx(t, st, func(ctx context.Context, tx pgx.Tx) error {
+			return svc.CheckDispositionsTx(ctx, tx, "application-confirm", 1, actor)
+		})
+	}
+	if svc.VerifyDisposition(screen.Candidates[0]) || verify("independent") != nil {
+		t.Fatal("open candidate treated as a disposition")
+	}
 	ref := screen.Candidates[0].CandidateReference
 	resolved, err := svc.Resolve(t.Context(), ResolveCommand{
 		Application: "application-confirm", Revision: 1, CandidateReference: ref,
@@ -628,6 +636,42 @@ func TestConfirmedResolutionBlocksApproval(t *testing.T) {
 	}
 	if check.Allowed || check.Held || check.Open != 0 || check.Confirmed != 1 {
 		t.Fatalf("approval with confirmed candidate = %+v, want blocked not held", check)
+	}
+	if err := verify("principal-checker-a"); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("self decision = %v", err)
+	}
+	if err := verify("independent"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Exec(t.Context(), `UPDATE review_candidate SET reviewer='someone-else' WHERE application=$1`, resolved.Application); err != nil {
+		t.Fatal(err)
+	}
+	if err := verify("independent"); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("tampered reviewer = %v", err)
+	}
+}
+
+func TestEvidenceSignatureBindsRevisionAndFailsClosedOnKeyMismatch(t *testing.T) {
+	t.Parallel()
+	svc, _, pack := newTestService(t)
+	sign := func(revision int) (string, error) {
+		return svc.SignEvidenceRequest("application", revision, "controller", "Provide proof")
+	}
+	first, err := sign(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := sign(2)
+	if err != nil || first == second {
+		t.Fatalf("revision binding failed: %v", err)
+	}
+	pack.Credential.PublicKey = ""
+	if _, err := sign(1); err == nil {
+		t.Fatal("missing verification key accepted")
+	}
+	pack.Credential.SigningSeed = ""
+	if _, err := sign(1); err == nil {
+		t.Fatal("missing signing seed accepted")
 	}
 }
 

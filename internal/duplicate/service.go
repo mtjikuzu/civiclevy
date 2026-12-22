@@ -807,9 +807,17 @@ func (s *Service) resolveCoreInTx(ctx context.Context, tx pgx.Tx, cmd ResolveCom
 		}
 	}
 	now := s.clock.Now().UTC()
+	candidate.Resolution = cmd.Resolution
+	candidate.Reviewer = string(cmd.Actor.ID)
+	candidate.ResolutionReason = cmd.Reason
+	candidate.ResolvedAt = &now
+	candidate.ResolutionSignature, err = s.signDisposition(dispositionPayload(candidate))
+	if err != nil {
+		return Candidate{}, err
+	}
 	resolved, err := resolveCandidateUpdate(ctx, tx, candidateResolution{
 		application: cmd.Application, revision: cmd.Revision, reference: cmd.CandidateReference,
-		resolution: cmd.Resolution, reviewer: string(cmd.Actor.ID), reason: cmd.Reason, now: now,
+		resolution: cmd.Resolution, reviewer: string(cmd.Actor.ID), reason: cmd.Reason, now: now, signature: candidate.ResolutionSignature,
 	})
 	if err != nil {
 		return Candidate{}, err
@@ -817,20 +825,18 @@ func (s *Service) resolveCoreInTx(ctx context.Context, tx pgx.Tx, cmd ResolveCom
 	if !resolved {
 		return Candidate{}, domain.ErrConflict
 	}
-	candidate.Resolution = cmd.Resolution
-	candidate.Reviewer = string(cmd.Actor.ID)
-	candidate.ResolutionReason = cmd.Reason
-	candidate.ResolvedAt = &now
 	if err := s.history(ctx, tx, audit.HistoryRecord{
-		Target:               cmd.Application,
-		TargetRevision:       cmd.Revision,
+		Target:         cmd.Application,
+		TargetRevision: cmd.Revision,
+		Metadata: map[string]any{"candidate_reference": candidate.CandidateReference, "resolution_signature": candidate.ResolutionSignature,
+			"criterion": candidate.Criterion, "pack_version": candidate.PackVersion, "resolved_at": now.UTC().Format(time.RFC3339Nano)},
 		Action:               HistoryActionCandidateResolved,
 		Actor:                cmd.Actor.ID,
 		Office:               candidate.Office,
 		Outcome:              outcomeSuccess,
 		PreviousState:        ResolutionOpen,
 		NextState:            cmd.Resolution,
-		ChangedFields:        []string{"resolution", "reviewer", "resolution_reason"},
+		ChangedFields:        []string{"resolution", "reviewer", "resolution_reason", "resolution_signature"},
 		Reason:               cmd.Reason,
 		Purpose:              purposeReview,
 		Channel:              channelStaff,

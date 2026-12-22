@@ -91,6 +91,9 @@ func (s *Service) monitorAccreditationExpiryRecordTx(ctx context.Context, tx pgx
 	if !updated {
 		return nil
 	}
+	if err := revokeRefund(ctx, tx, a.Reference, a.ValidEnd, now); err != nil {
+		return err
+	}
 	if err := restoreFilingSignalsForExemption(ctx, tx, a.Party, a.Reference, now); err != nil {
 		return err
 	}

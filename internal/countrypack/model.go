@@ -367,6 +367,8 @@ type CredentialPolicy struct {
 	KeyID                      string                        `json:"keyId"`
 	PublicKey                  string                        `json:"publicKey"`
 	SigningSeed                string                        `json:"signingSeed"`
+	RefundTypes                []string                      `json:"refundTypes"`
+	RefundSerialPrefix         string                        `json:"refundSerialPrefix"`
 }
 
 // Delivery holds the joint delivery retry policy.
