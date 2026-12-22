@@ -56,34 +56,19 @@ const membershipTransitionJoin = ` JOIN LATERAL (
 		         WHEN $6 THEN r.effective_end
 		         ELSE (recorded_at AT TIME ZONE 'UTC')::date END <= $2::date
 		   ORDER BY id DESC LIMIT 1
-		 ) h ON h.next_state IN ('active', 'suspended')`
+		 ) h ON (h.next_state IN ('active', 'suspended') OR (r.reference=$7 AND h.next_state='closed'))`
 
 func membershipActions() []string {
 	return []string{ActionTypeRegistrationActivated, ActionTypeRegistrationSuspended, ActionTypeRegistrationReactivated, ActionTypeRegistrationClosed}
 }
 
-// Use the transition known at the cutoff, never the current mutable state.
-// Activation and closure use membership boundaries. Other transitions apply
-// on their UTC recording day, just as in membershipStateAsOf.
-func registrationsAt(ctx context.Context, db store.DBTX, taxpayer, day string, cutoff time.Time) ([]HistoricalRegistration, error) {
-	rows, err := db.Query(ctx,
-		`SELECT r.reference, r.type, h.target_revision, h.next_state, h.recorded_at,
-		 to_char(r.effective_start, 'YYYY-MM-DD'), COALESCE(r.fin, ''), r.branch_reference,
-		 COALESCE(f.frequency, r.frequency, ''), d.details, r.dormant, r.exempt
-		 FROM type_registration r
-		`+membershipTransitionJoin+`
-		 LEFT JOIN type_registration_details d ON d.registration = r.reference
-		 LEFT JOIN LATERAL (
-		   SELECT frequency FROM filing_frequency_instruction
-		   WHERE registration = r.reference AND effective_start <= $2::date AND applied_at <= $3
-		   ORDER BY effective_start DESC LIMIT 1
-		 ) f ON true
-		 WHERE r.taxpayer = $1 AND r.effective_start <= $2::date
-		 ORDER BY r.requested_at, r.reference`, taxpayer, day, cutoff,
-		membershipActions(), ActionTypeRegistrationActivated, ActionTypeRegistrationClosed)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[HistoricalRegistration])
+// Only resolve identity and current assignment here. All returned facts come
+// from the dated projection in the same repeatable-read transaction.
+func snapshotScope(ctx context.Context, tx pgx.Tx, ref string) (TaxpayerSummary, string, string, error) {
+	var t TaxpayerSummary
+	var office, segment string
+	err := tx.QueryRow(ctx, `SELECT t.reference,t.party,p.office,`+store.AssignmentSegmentSQL+`
+ FROM type_registration r JOIN taxpayer t ON t.reference=r.taxpayer
+ JOIN party p ON p.reference=t.party WHERE r.reference=$1`, ref).Scan(&t.Reference, &t.Party, &office, &segment)
+	return t, office, segment, err
 }

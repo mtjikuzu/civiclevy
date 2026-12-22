@@ -185,12 +185,12 @@ func loadDueApprovedRegistrations(ctx context.Context, db store.DBTX, day string
 }
 
 // A later closure must not remove a membership or reveal its end at an earlier cutoff.
-func membershipsAt(ctx context.Context, db store.DBTX, taxpayer string, at registryTime) ([]TypeRegistration, error) {
-	rows, err := db.Query(ctx, typeRegistrationIdentity+`h.next_state, h.target_revision, h.recorded_at,
+func membershipsAt(ctx context.Context, db store.DBTX, taxpayer string, at registryTime, includeClosed string) ([]TypeRegistration, error) {
+	rows, err := db.Query(ctx, typeRegistrationIdentity+`h.next_state, COALESCE(h.target_revision,0), h.recorded_at,
  CASE WHEN EXISTS (SELECT 1 FROM history_record WHERE target=r.reference AND action=$6 AND recorded_at <= $3)
  THEN to_char(r.effective_end,'YYYY-MM-DD') ELSE '' END,`+typeRegistrationFields+membershipTransitionJoin+`
  WHERE r.taxpayer=$1 AND r.effective_start <= $2::date ORDER BY r.requested_at,r.reference`,
-		taxpayer, at.Date, at.Cutoff, membershipActions(), ActionTypeRegistrationActivated, ActionTypeRegistrationClosed)
+		taxpayer, at.Date, at.Cutoff, membershipActions(), ActionTypeRegistrationActivated, ActionTypeRegistrationClosed, includeClosed)
 	if err != nil {
 		return nil, err
 	}

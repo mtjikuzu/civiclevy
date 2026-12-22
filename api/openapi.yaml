@@ -4110,6 +4110,39 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/registrations/{registration_reference}/snapshot:
+    get:
+      operationId: getRegistrationSnapshotV1
+      tags: [Taxpayer status]
+      summary: Read one dated registration by canonical reference
+      description: Returns historical eligibility using one inclusive recording cutoff. Access uses the current assignment. Unknown and out-of-scope references return 404. Both reads and refusals are audited.
+      parameters:
+        - { name: registration_reference, in: path, required: true, schema: { type: string } }
+        - $ref: '#/components/parameters/DateQuery'
+        - $ref: '#/components/parameters/RecordedAtQuery'
+      x-access-policy:
+        roles: [service]
+        ownership: staff_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A service assigned to the serving office and taxpayer segment.
+      responses:
+        '200':
+          description: One registration as known at the cutoff
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RegistrationSnapshotV1' }
+              example:
+                registration_reference: typereg-example1234
+                date: '2026-12-15'
+                cutoff: '2026-12-15T12:00:00Z'
+                eligibility: missing_evidence
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/taxpayers/{tin}/history:
     parameters:
       - $ref: '#/components/parameters/TinPath'
@@ -9086,6 +9119,33 @@ components:
         monitor_closed_at: { type: string, format: date-time }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    RegistrationSnapshotV1:
+      type: object
+      description: Revision and recorded_at identify the type transition. Parent revision identifies the parent transition. Inactive indicates a known lifecycle restriction. Ineligible indicates a failed eligibility check or a dormant or exempt declaration. Missing evidence blocks a decision and may omit unavailable facts.
+      required: [registration_reference, date, cutoff, eligibility]
+      properties:
+        registration_reference: { type: string }
+        date: { type: string, format: date }
+        cutoff: { type: string, format: date-time }
+        type: { type: string }
+        revision: { type: integer }
+        state: { type: string, enum: [active, suspended, closed] }
+        recorded_at: { type: string, format: date-time }
+        effective_start: { type: string, format: date }
+        fin: { type: string }
+        branch_reference: { type: string }
+        frequency: { type: string }
+        details: { $ref: '#/components/schemas/RegistrationDetails' }
+        dormant: { type: boolean }
+        exempt: { type: boolean }
+        parent_state: { type: string }
+        parent_revision: { type: integer }
+        effective_end: { type: string, format: date, description: Exclusive end known at the cutoff. }
+        details_version: { type: integer }
+        details_start: { type: string, format: date }
+        details_end: { type: string, format: date, description: Last inclusive day of the declaration. }
+        provisional: { type: boolean }
+        eligibility: { type: string, enum: [eligible, inactive, ineligible, missing_evidence] }
     TaxpayerHistory:
       type: object
       required: [party, revision, date, cutoff, effective_date, recorded_at, profile, registrations]
@@ -9109,7 +9169,7 @@ components:
           type: array
           items:
             type: object
-            required: [reference, type, revision, state, recorded_at, effective_start, dormant, exempt]
+            required: [reference, type, revision, state, recorded_at, effective_start, dormant, exempt, provisional, parent_state, parent_revision, eligibility]
             properties:
               reference: { type: string }
               type: { type: string }
@@ -9123,6 +9183,14 @@ components:
               details: { $ref: '#/components/schemas/RegistrationDetails' }
               dormant: { type: boolean }
               exempt: { type: boolean }
+              parent_state: { type: string }
+              parent_revision: { type: integer }
+              effective_end: { type: string, format: date, description: Exclusive end known at the cutoff. }
+              details_version: { type: integer }
+              details_start: { type: string, format: date }
+              details_end: { type: string, format: date, description: Last inclusive day of the declaration. }
+              provisional: { type: boolean }
+              eligibility: { type: string, enum: [eligible, inactive, ineligible, missing_evidence] }
     TypeRegistration:
       type: object
       required: [reference, taxpayer, type, state, requested_start, requester, requested_at, voluntary, provisional, dormant, exempt, pack_version, revision, created_at, updated_at]
