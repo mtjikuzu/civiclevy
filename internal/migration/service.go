@@ -244,11 +244,17 @@ func (s *Service) checkRowTIN(ctx context.Context, tx pgx.Tx, row batchRow, tin 
 	} else {
 		seenTIN[tin] = row.Row
 	}
-	registered, err := tinRegistered(ctx, tx, tin)
+	return checkTINReservation(ctx, tx, tin, issues)
+}
+
+func checkTINReservation(ctx context.Context, tx pgx.Tx, tin string, issues *[]PreviewIssue) error {
+	status, err := store.TINStatus(ctx, tx, tin)
 	if err != nil {
 		return err
 	}
-	if registered {
+	if domain.TerminalTaxpayerStatus(status) {
+		*issues = append(*issues, PreviewIssue{Field: FieldTIN, Reason: domain.ReasonTINReuseForbidden, Detail: domain.ErrTINReuseForbidden.Error()})
+	} else if status != "" {
 		*issues = append(*issues, PreviewIssue{Field: FieldTIN, Reason: ReasonAlreadyRegistered,
 			Detail: "TIN is already assigned in the register"})
 	}

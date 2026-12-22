@@ -11,7 +11,6 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
-	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
@@ -60,6 +59,9 @@ func (s *Service) changeFrequencyTx(ctx context.Context, tx pgx.Tx, cmd frequenc
 	now := s.clock.Now().UTC()
 	if err := projectFrequency(ctx, tx, &data.reg, now.Format(isoDateLayout)); err != nil {
 		return c, err
+	}
+	if data.reg.Frequency == "" {
+		data.reg.Frequency = s.pack.StandardFrequency(data.reg.Type)
 	}
 	if creating {
 		c.Previous = data.reg.Frequency
@@ -121,13 +123,13 @@ func (s *Service) prepareFrequency(cmd frequencyCommand, data typeActionContext,
 	if cmd.Action == withdrawCadence || cmd.Action == rejectCadence {
 		return nil
 	}
-	if data.reg.Type != countrypack.TaxTypeVAT || data.reg.State != TypeRegistrationStateActive ||
+	if data.reg.State != TypeRegistrationStateActive ||
 		data.taxpayer.Status != TaxpayerStatusActive || data.reg.Frequency != c.Previous {
 		return domain.ErrConflict
 	}
-	guard, ok := s.pack.VATFrequencyDecision(c.Previous, c.Frequency)
+	guard, ok := s.pack.FrequencyDecision(data.reg.Type, c.Previous, c.Frequency)
 	if !ok {
-		return validationError(issueList{{Pointer: "/frequency", Reason: reasonInvalidFormat, Detail: "no VAT frequency guard permits this change"}})
+		return validationError(issueList{{Pointer: "/frequency", Reason: reasonInvalidFormat, Detail: "no frequency guard permits this change"}})
 	}
 	c.guard = guard
 	if cmd.Action == approveCadence && cmd.Start != "" {

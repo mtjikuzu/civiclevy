@@ -275,8 +275,9 @@ func (p *Pack) HasCompulsorySource(code string) bool {
 
 // TaxType is one enabled tax type in the pack catalogue.
 type TaxType struct {
-	Code  string `json:"code"`
-	Label string `json:"label"`
+	FrequencyGuard *FrequencyGuard `json:"frequencyGuard,omitempty"`
+	Code           string          `json:"code"`
+	Label          string          `json:"label"`
 	// LegalForms limits the type to the listed legal forms. Empty means every
 	// legal form in the pack may hold the type.
 	LegalForms []string `json:"legalForms,omitempty"`

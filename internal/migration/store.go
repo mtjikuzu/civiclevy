@@ -67,16 +67,6 @@ func markQuarantineReleased(ctx context.Context, db store.DBTX, reference, taxpa
 	return nil
 }
 
-func tinRegistered(ctx context.Context, db store.DBTX, tin string) (bool, error) {
-	var exists bool
-	if err := db.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM taxpayer WHERE tin = $1)`, tin,
-	).Scan(&exists); err != nil {
-		return false, fmt.Errorf("check registered tin: %w", err)
-	}
-	return exists, nil
-}
-
 func identityRegistered(ctx context.Context, db store.DBTX, key duplicate.Key) (bool, error) {
 	var exists bool
 	if err := db.QueryRow(ctx,

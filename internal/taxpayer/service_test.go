@@ -633,8 +633,8 @@ func TestStoreHelpersAndErrorPaths(t *testing.T) {
 	if _, err := lockNextSerial(t.Context(), st); err == nil {
 		t.Fatal("lockNextSerial closed = nil error, want error")
 	}
-	if _, err := tinUsed(t.Context(), st, "000000012"); err == nil {
-		t.Fatal("tinUsed closed = nil error, want error")
+	if _, err := store.TINStatus(t.Context(), st, "000000012"); err == nil {
+		t.Fatal("store.TINStatus closed = nil error, want error")
 	}
 	if err := insertTaxpayer(t.Context(), st, valid); err == nil {
 		t.Fatal("insertTaxpayer closed = nil error, want error")
@@ -651,5 +651,26 @@ func loadedTIN() countrypack.TIN {
 	return countrypack.TIN{
 		SerialDigits: 8, MinSerial: 1, MaxSerial: 99999999,
 		Algorithm: countrypack.AlgorithmMod11, Weights: []int{9, 8, 7, 6, 5, 4, 3, 2},
+	}
+}
+
+func TestE13gReservationRefusesDeceasedTINWithoutBlockingNextCommand(t *testing.T) {
+	t.Parallel()
+	svc, st, _ := newTestService(t)
+	holder, err := svc.Reserve(t.Context(), testCommand("original", "initial"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Exec(t.Context(), `UPDATE taxpayer SET status='deceased'; UPDATE tin_sequence SET next_serial=1`); err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc.Reserve(t.Context(), testCommand("new-party", "collision"))
+	assertErrorIs(t, err, domain.ErrTINReuseForbidden)
+	if got := scalarInt(t, st, "SELECT count(*) FROM taxpayer"); got != 1 {
+		t.Fatalf("assignments after refusal = %d", got)
+	}
+	next, err := svc.Reserve(t.Context(), testCommand("new-party", "retry"))
+	if err != nil || next.TIN == holder.TIN {
+		t.Fatalf("retry failed to allocate a fresh TIN: %v", err)
 	}
 }

@@ -317,9 +317,9 @@ func operatorIdentityIssues(input RowInput, pack *countrypack.Pack) []PreviewIss
 }
 
 func operatorRegistered(ctx context.Context, db store.DBTX, tin string, key duplicate.Key) (bool, error) {
-	registered, err := tinRegistered(ctx, db, tin)
-	if err != nil || registered {
-		return registered, err
+	status, err := store.TINStatus(ctx, db, tin)
+	if err != nil || status != "" {
+		return status != "", err
 	}
 	return identityRegistered(ctx, db, key)
 }

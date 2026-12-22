@@ -23,7 +23,7 @@ type OutstandingRequest struct {
 
 // isTerminalTaxpayerStatus reports whether status is a terminal parent state.
 func isTerminalTaxpayerStatus(status string) bool {
-	return status == TaxpayerStatusDeregistered || status == TaxpayerStatusDeceased || status == TaxpayerStatusMerged
+	return domain.TerminalTaxpayerStatus(status)
 }
 
 func outstandingRequestSummary(requests []OutstandingRequest) string {
