@@ -7,9 +7,10 @@ import (
 )
 
 const (
-	accreditationRevoked   = "revoked"
-	accreditationExpired   = "expired"
-	accreditationWithdrawn = "withdrawn"
+	accreditationNotStarted = "not_started"
+	accreditationRevoked    = "revoked"
+	accreditationExpired    = "expired"
+	accreditationWithdrawn  = "withdrawn"
 )
 
 type accreditationProposal struct {
@@ -78,7 +79,7 @@ func (a accreditationSnapshot) validateChange(p accreditationProposal, today str
 
 func (a accreditationSnapshot) effectiveState(day, approved string) string {
 	if day < a.ValidStart {
-		return "not_started"
+		return accreditationNotStarted
 	}
 	if approved == accreditationRevoked || a.State == accreditationWithdrawn {
 		return a.State

@@ -88,7 +88,7 @@ func (s *Service) changeAccreditationTx(ctx context.Context, tx pgx.Tx, c accred
 		actor: c.actor.ID, office: a.office,
 		previous: a.State, next: a.State, reason: change.Reason, purpose: purposeAccreditation, channel: channelForActor(c.actor), requestID: c.requestID,
 		metadata: map[string]any{
-			"accreditation": a.Reference, "request": change.Reference, "effective_date": change.EffectiveDate,
+			"accreditation": a.Reference, "request": change.Reference, fieldEffectiveDate: change.EffectiveDate,
 			"proposed_state": change.State, "maker": change.maker, "pack_version": s.pack.Edition,
 		},
 	}
