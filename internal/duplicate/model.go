@@ -7,6 +7,7 @@ package duplicate
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -193,6 +194,12 @@ type Candidate struct {
 	ResolvedAt           *time.Time        `json:"resolved_at,omitempty"`
 	PackVersion          string            `json:"pack_version"`
 	CreatedAt            time.Time         `json:"created_at"`
+}
+
+// permitsResolution restricts signed clearance to undecided candidates.
+func (c Candidate) permitsResolution(next string) bool {
+	transitions := map[string][]string{ResolutionOpen: {ResolutionDistinct, ResolutionConfirmed}}
+	return slices.Contains(transitions[c.Resolution], next)
 }
 
 // Blocks reports whether an open or confirmed candidate prevents approval.

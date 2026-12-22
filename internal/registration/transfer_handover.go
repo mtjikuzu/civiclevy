@@ -254,9 +254,8 @@ func (s *Service) loadApprovableTransferTx(ctx context.Context, tx pgx.Tx, actor
 	if err := s.authorizeTransferApprover(actor, c); err != nil {
 		return TransferCase{}, refuse(transferTarget, c.FromOffice, err)
 	}
-	if c.State != TransferStatePending {
-		return TransferCase{}, refuse(transferTarget, c.FromOffice,
-			&TransferStateError{Reference: c.Reference, State: c.State})
+	if _, err := c.transition(ActionTransferHandedOver); err != nil {
+		return TransferCase{}, refuse(transferTarget, c.FromOffice, err)
 	}
 	return c, nil
 }
@@ -303,7 +302,7 @@ func (s *Service) commitTransferHandoverTx(ctx context.Context, tx pgx.Tx, actor
 	}); err != nil {
 		return TransferCase{}, err
 	}
-	if err := s.writeHistory(ctx, tx, historyInput{target: c.Reference, revision: c.Revision, action: ActionTransferHandedOver, actor: actor.ID, office: c.FromOffice, previous: TransferStatePending, next: TransferStateTransferred, changed: []string{fieldState, "approved_by", "evidence_references", "handover_warnings"}, reason: "transfer_handover", purpose: purposeTransfer, channel: channelForActor(actor), requestID: requestID}); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: c.Reference, revision: c.Revision + 1, action: ActionTransferHandedOver, actor: actor.ID, office: c.FromOffice, previous: TransferStatePending, next: TransferStateTransferred, changed: []string{fieldState, "approved_by", "evidence_references", "handover_warnings"}, reason: "transfer_handover", purpose: purposeTransfer, channel: channelForActor(actor), requestID: requestID}); err != nil {
 		return TransferCase{}, err
 	}
 	c.State = TransferStateTransferred

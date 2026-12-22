@@ -7,8 +7,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/credential"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
-	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
 func pendingRefund(ctx context.Context, tx pgx.Tx, ref, request string) (refundCertificate, error) {
@@ -46,10 +46,8 @@ func currentRefund(ctx context.Context, tx pgx.Tx, ref string) (string, error) {
 	return serial, err
 }
 
-func revokeRefund(ctx context.Context, db store.DBTX, ref, day string, now time.Time) error {
-	_, err := db.Exec(ctx, `UPDATE issued_credential SET status='invalid',invalidated_at=$2,updated_at=$2,invalidation_effective_date=$3::date
- WHERE registration_reference=$1 AND kind='vat_refund' AND status='valid'`, ref, now, day)
-	return err
+func revokeRefund(ctx context.Context, tx pgx.Tx, ref, day string, now time.Time) error {
+	return credential.RevokeRefundTx(ctx, tx, ref, day, now)
 }
 
 func refundState(ctx context.Context, tx pgx.Tx, serial, day string) (string, error) {
