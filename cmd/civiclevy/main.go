@@ -174,7 +174,7 @@ func wireStoreServices(ctx context.Context, st *store.Store, pack *countrypack.P
 	if err != nil {
 		return nil, err
 	}
-	startEventDelivery(ctx, dispatcher)
+	startEventDelivery(ctx, dispatcher, regSvc.DispatchNotices)
 	return opts, nil
 }
 

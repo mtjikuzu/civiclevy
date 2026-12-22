@@ -73,10 +73,10 @@ func (o noticeOwner) render(event outbox.Event, family countrypack.NoticeFamily,
 	fields := map[string]string{
 		"reference": event.Data.Target, taxTypeField: event.Data.TaxType,
 		"effective_date": event.Data.EffectiveDate, "tin": o.tin,
-		"phone": phone, "email": email,
+		"phone": phone, channelEmail: email,
 	}
 	recipients := map[string]string{
-		"email": email, "sms": phone, "portal": o.owner,
+		channelEmail: email, channelSMS: phone, "portal": o.owner,
 		letterChannel: noticeAddress(o.profile.Addresses),
 	}
 	var notices []renderedNotice

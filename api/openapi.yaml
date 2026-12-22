@@ -203,6 +203,106 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/owner-notices:
+    get:
+      operationId: listOwnerNotices
+      tags: [Registration]
+      summary: List notice delivery status
+      description: Returns office notices without addresses or message contents. Failed rows remain visible after exhaustion. The next attempt time is the earliest permitted retry.
+      x-access-policy:
+        roles: [supervisor]
+        ownership: staff_same_office
+        office: own_office
+        separation_of_duties: false
+        requires_principal: true
+        description: Supervisors can inspect and retry notices in their active office.
+      responses:
+        '200':
+          description: Notice delivery status
+          content:
+            application/json:
+              schema: {type: array, items: { $ref: '#/components/schemas/OwnerNoticeStatus' }}
+              example: [{id: 1, channel: email, state: delivered, attempts: 1, revision: 3, retryable: false}]
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/owner-notices/{id}/retry:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: integer, format: int64}, example: 1}
+    post:
+      operationId: retryOwnerNotice
+      tags: [Registration]
+      summary: Retry a failed notice
+      description: Send a due failure using its current revision. The attempt limit, backoff and exclusive window from the initial send apply to manual and automatic retries.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [supervisor]
+        ownership: staff_same_office
+        office: own_office
+        separation_of_duties: false
+        requires_principal: true
+        description: Supervisors can inspect and retry notices in their active office.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [expected_revision], properties: {expected_revision: {type: integer, minimum: 1}}}
+            example: {expected_revision: 2}
+      responses:
+        '200':
+          description: Notice delivery status
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OwnerNoticeStatus' }
+              example: {id: 1, channel: email, state: sent, attempts: 2, revision: 3, retryable: false}
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/owner-notices/{id}/callback:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: integer, format: int64}, example: 1}
+    post:
+      operationId: reportOwnerNotice
+      tags: [Registration]
+      summary: Report a delivery outcome
+      description: The first outcome for a sent attempt wins. Repeating it returns current status. Conflicting or unknown outcomes return a conflict.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [service]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Only a service principal can report simulated delivery outcomes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [attempt, state], properties: {attempt: {type: integer, minimum: 1}, state: {type: string, enum: [delivered, failed]}}}
+            example: {attempt: 1, state: delivered}
+      responses:
+        '200':
+          description: Notice delivery status
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OwnerNoticeStatus' }
+              example: {id: 1, channel: email, state: delivered, attempts: 1, revision: 3, retryable: false}
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/frequency-changes:
     get:
       operationId: listFrequencyChanges
@@ -6007,6 +6107,17 @@ components:
         action: {type: string, enum: [recommend, return, revise, approve, reject, withdraw]}
         expected_revision: {type: integer, minimum: 1}
         start: {type: string, format: date, description: Required for revision and optional for approval.}
+    OwnerNoticeStatus:
+      type: object
+      required: [id, state, attempts, revision, retryable]
+      properties:
+        id: {type: integer, format: int64}
+        channel: {type: string, enum: [email, sms, letter, portal]}
+        state: {type: string, enum: [pending, sent, delivered, failed, unsendable]}
+        attempts: {type: integer, minimum: 0}
+        revision: {type: integer, minimum: 1}
+        retryable: {type: boolean}
+        next_attempt_at: {type: string, format: date-time}
     FrequencyChange:
       type: object
       required: [reference, registration, previous_frequency, frequency, start, revision, state]

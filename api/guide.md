@@ -343,6 +343,9 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/print-queue` | `listPrintQueue` |
 | GET | `/api/v1/print-queue/{reference}` | `downloadLetter` |
 | POST | `/api/v1/print-queue/{reference}/printed` | `markLetterPrinted` |
+| GET | `/api/v1/owner-notices` | `listOwnerNotices` |
+| POST | `/api/v1/owner-notices/{id}/retry` | `retryOwnerNotice` |
+| POST | `/api/v1/owner-notices/{id}/callback` | `reportOwnerNotice` |
 | GET | `/api/v1/frequency-changes` | `listFrequencyChanges` |
 | POST | `/api/v1/frequency-changes` | `proposeFrequencyChange` |
 | GET | `/api/v1/frequency-changes/{reference}` | `getFrequencyChange` |

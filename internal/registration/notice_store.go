@@ -44,11 +44,11 @@ func loadNoticeOwner(ctx context.Context, db store.DBTX, d outbox.TransitionData
 func saveOwnerNotice(ctx context.Context, db store.DBTX, event outbox.Event, pack *countrypack.Pack, language, office string, n renderedNotice) error {
 	var id int64
 	err := db.QueryRow(ctx, `INSERT INTO owner_notice
-        (event_id,family,pack_version,language,channel,recipient,template_version,body,state,reason)
+        (event_id,family,pack_version,language,channel,recipient,template_version,body,state,reason,office)
         VALUES ($1,$2,$3,$4,NULLIF($5,''),NULLIF($6,''),NULLIF($7,0),NULLIF($8,''),
-            CASE WHEN $9::text='' THEN 'pending' ELSE 'unsendable' END,NULLIF($9,''))
+            CASE WHEN $5='portal' THEN 'delivered' WHEN $9::text='' THEN 'pending' ELSE 'unsendable' END,NULLIF($9,''),$10)
         ON CONFLICT (event_id,family,channel) DO NOTHING RETURNING id`,
-		event.ID, event.Data.Action, pack.Edition, language, n.channel, n.recipient, n.version, n.body, n.reason).Scan(&id)
+		event.ID, event.Data.Action, pack.Edition, language, n.channel, n.recipient, n.version, n.body, n.reason, office).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
