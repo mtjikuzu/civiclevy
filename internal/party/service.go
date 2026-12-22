@@ -608,6 +608,9 @@ func (s *Service) Get(ctx context.Context, actor auth.Principal, requestID, refe
 		if err != nil {
 			return err
 		}
+		if d.Owner == string(actor.ID) || !actor.HasAnyRole(auth.RoleChecker, auth.RoleAuditor) {
+			history = audit.WithoutDuplicateReview(history)
+		}
 		d.History = history
 		if err := s.readCompanyCheck(ctx, tx, &d); err != nil {
 			return err

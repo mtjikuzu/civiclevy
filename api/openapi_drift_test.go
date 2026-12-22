@@ -626,6 +626,7 @@ func assertEnumsAndErrorsMatchConstants(t *testing.T, spec map[string]any) {
 	assertEnum(t, spec, "ServiceGroupDecision", "service_group", segmentationGroups)
 	assertEnum(t, spec, "Candidate", "criterion", []string{
 		duplicate.CriterionNameEqual, duplicate.CriterionNameSimilar, duplicate.CriterionPriorRejection, duplicate.CriterionExactIdentity,
+		duplicate.CriterionEmail, duplicate.CriterionPhone, duplicate.CriterionLEI, duplicate.CriterionBankReference,
 	})
 	assertEnum(t, spec, "Candidate", "match_band", []string{
 		duplicate.MatchBandBelowAdvisory, duplicate.MatchBandAdvisory, duplicate.MatchBandBlocking,

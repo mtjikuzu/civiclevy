@@ -35,7 +35,7 @@ const (
 	channelStaff     = "staff"
 	fallbackOffice   = "unassigned"
 	purposeDuplicate = "duplicate_prevention"
-	purposeReview    = "duplicate_review"
+	purposeReview    = audit.PurposeDuplicateReview
 	outcomeSuccess   = "success"
 )
 

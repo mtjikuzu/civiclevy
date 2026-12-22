@@ -123,10 +123,19 @@ func listQueue(ctx context.Context, db store.DBTX, office string) ([]Application
 	return listApplicationQueue(ctx, db, office, "")
 }
 
-func listApplicationQueue(ctx context.Context, db store.DBTX, office, filter string) ([]Application, error) {
+func listControllerQueue(ctx context.Context, db store.DBTX, office, principal string) ([]Application, error) {
+	return listApplicationQueue(ctx, db, office, ` AND a.state = 'held' AND a.owner <> $2 AND a.maker <> $2
+        AND NOT EXISTS (SELECT FROM party_application_contributor p
+                        WHERE p.application = a.reference AND p.principal = $2)
+        AND EXISTS (SELECT FROM review_candidate c
+                    WHERE c.application = a.reference AND c.revision = a.revision
+                      AND c.resolution = 'open' AND c.match_band IN ('', 'blocking'))`, principal)
+}
+
+func listApplicationQueue(ctx context.Context, db store.DBTX, office, filter string, args ...any) ([]Application, error) {
 	rows, err := db.Query(ctx,
 		applicationSelect+` WHERE a.state IN ('submitted', 'held') AND a.office = $1`+filter+`
-		 ORDER BY a.updated_at, a.reference`, office,
+		 ORDER BY a.updated_at, a.reference`, append([]any{office}, args...)...,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("list review queue: %w", err)
