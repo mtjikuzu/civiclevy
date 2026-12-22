@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -417,5 +418,33 @@ func TestStoreSatisfiesDBTX(t *testing.T) {
 	}
 	if err := rows.Err(); err != nil {
 		t.Fatalf("DBTX.Query rows: %v", err)
+	}
+}
+
+func TestE11iReportingPoolReservesHeartbeatAndCapsConnections(t *testing.T) {
+	t.Parallel()
+	db, err := store.New(t.Context(), integrationURL(t), store.ReportingPool())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	scan, err := db.Query(t.Context(), "SELECT 1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer scan.Close()
+	heartbeat, err := db.Query(t.Context(), "SELECT 1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer heartbeat.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if _, err = db.Exec(ctx, "SELECT 1"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("third connection should queue: %v", err)
+	}
+	scan.Close()
+	if _, err = db.Exec(t.Context(), "SELECT 1"); err != nil {
+		t.Fatal(err)
 	}
 }

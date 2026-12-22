@@ -2,6 +2,7 @@ package statistics
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -129,5 +130,50 @@ func TestE11iMissingSnapshotUnavailable(t *testing.T) {
 	h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, Path, nil))
 	if w.Code != http.StatusServiceUnavailable || w.Header().Get("Content-Type") != "application/problem+json" {
 		t.Fatalf("missing snapshot: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestE11iOlderWindowCannotReplaceNewerSnapshotAndExpiryIsExclusive(t *testing.T) {
+	t.Parallel()
+	st := storetest.New(t)
+	cutoff := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
+	pack, err := countrypack.Default(clock.NewFixedClock(cutoff))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pack.Scheduling.StatisticsMaxAgeMinutes = 20
+	at := func(delta time.Duration) *Service {
+		return NewService(st, pack, clock.NewFixedClock(cutoff.Add(delta)))
+	}
+	ctx := t.Context()
+	if err = at(0).Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = st.Exec(ctx, `INSERT INTO taxpayer(reference,party,tin,registered_on,status,created_at)
+ VALUES ('new','party','private-tin',current_date,'active',now())`); err != nil {
+		t.Fatal(err)
+	}
+	for _, delta := range []time.Duration{0, -10 * time.Minute} {
+		if err = at(delta).Refresh(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r, err := at(20*time.Minute - time.Nanosecond).Export(ctx)
+	if err != nil || !r.Cutoff.Equal(cutoff) || len(r.Status) != 0 {
+		t.Fatalf("snapshot changed: %+v %v", r, err)
+	}
+	for _, delta := range []time.Duration{-time.Nanosecond, 20 * time.Minute} {
+		if _, err = at(delta).Export(ctx); !errors.Is(err, ErrUnavailable) {
+			t.Errorf("age %s: %v", delta, err)
+		}
+	}
+	if _, err = st.Exec(ctx, `ALTER TABLE verification_check RENAME TO unavailable_checks`); err != nil {
+		t.Fatal(err)
+	}
+	if err = at(25 * time.Minute).Refresh(ctx); err == nil {
+		t.Fatal("missing source should fail refresh")
+	}
+	if _, err = at(25 * time.Minute).Export(ctx); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("failed refresh extended freshness: %v", err)
 	}
 }
