@@ -24,21 +24,28 @@ func proposeFrequency(t *testing.T, token string) frequencyFixture {
 
 func proposeException(t *testing.T, token, taxType, frequency, start string) frequencyFixture {
 	t.Helper()
-	s := newTestServer(t)
-	clk := useMutableClock(t, s)
-	clk.Set(time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC))
-	s.pack.Taxes.VAT.Frequency = "quarterly"
-	app := approveBusiness(t, s, "000000918", "June", "Lake", "500000.00", []any{})
-	reg := activateTypes(t, s, app.Taxpayer.TIN, "2026-06-01", taxType)[taxType]
-	clk.Set(time.Date(2026, 6, 18, 0, 0, 0, 0, time.UTC))
-	proposal := mustJSON(t, map[string]any{"registration": reg.Reference, "expected_revision": reg.Revision, "frequency": frequency, "start": start})
-	rec := s.request(t, token, http.MethodPost, frequencyPath, proposal, "")
+	f := exceptionFixture(t, taxType, "quarterly", frequency, "500000.00", start)
+	rec := f.request(t, token, http.MethodPost, frequencyPath, f.proposal, "")
 	assertStatus(t, rec, http.StatusOK)
 	var c struct{ Reference string }
 	if err := json.Unmarshal(rec.Body.Bytes(), &c); err != nil || c.Reference == "" {
 		t.Fatalf("proposal %s", rec.Body)
 	}
-	return frequencyFixture{s, reg, proposal, frequencyPath + "/" + c.Reference, app.Taxpayer.TIN}
+	f.path = frequencyPath + "/" + c.Reference
+	return f
+}
+
+func exceptionFixture(t *testing.T, taxType, current, requested, turnover, start string) frequencyFixture {
+	t.Helper()
+	s := newTestServer(t)
+	clk := useMutableClock(t, s)
+	clk.Set(time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC))
+	s.pack.Taxes.VAT.Frequency = current
+	app := approveBusiness(t, s, "000000918", "June", "Lake", turnover, []any{})
+	reg := activateTypes(t, s, app.Taxpayer.TIN, "2026-06-01", taxType)[taxType]
+	clk.Set(time.Date(2026, 6, 18, 0, 0, 0, 0, time.UTC))
+	proposal := mustJSON(t, map[string]any{"registration": reg.Reference, "expected_revision": reg.Revision, "frequency": requested, "start": start})
+	return frequencyFixture{s, reg, proposal, "", app.Taxpayer.TIN}
 }
 
 func (f frequencyFixture) act(t *testing.T, token, action string, revision, status int) {

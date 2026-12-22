@@ -19,6 +19,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/delivery"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/duplicate"
 	"github.com/mtjikuzu/civiclevy/internal/migration"
@@ -73,12 +74,15 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 	regSvc := registration.NewService(st, pack, dupSvc, testAllocator{svc: tinSvc}, writer, c)
 	regHandler := registration.NewHandler(regSvc)
 	timelineSvc := audit.NewTimelineService(st, writer, c)
+	deliveryHandler := delivery.NewHandler(delivery.NewDispatcher(st, c, delivery.DefaultConfig(), nil))
 	resolver := auth.NewSyntheticResolver(tokens)
 	srv := server.New(
 		c,
 		server.ReadinessFunc(func(context.Context) error { return nil }),
 		slog.New(slog.DiscardHandler),
 		resolver,
+		server.WithRoute(delivery.Path, deliveryHandler),
+		server.WithRoute(delivery.Path+"/", deliveryHandler),
 		server.WithRoute("/api/v1/pack", countrypack.NewHandler(pack)),
 		server.WithRoute("/api/v1/audit/", audit.NewTimelineHandler(timelineSvc)),
 		server.WithRoute("/api/v1/parties/", party.NewHandler(partySvc)),

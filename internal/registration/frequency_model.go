@@ -8,6 +8,11 @@ import (
 )
 
 const (
+	sameFrequency      = "same_frequency"
+	frequencyInterval  = "frequency_interval"
+	frequencyReversion = "frequency_reversion"
+	frequencyTurnover  = "frequency_turnover"
+	frequencyPointer   = "/frequency"
 	frequencyPending   = "pending"
 	frequencyReturned  = "returned"
 	frequencyEscalated = "commissioner_escalation"
@@ -37,6 +42,7 @@ type frequencyAction struct {
 }
 
 type frequencyChange struct {
+	Warning                        string `json:"warning,omitempty"`
 	Reference                      string `json:"reference"`
 	Registration                   string `json:"registration"`
 	Previous                       string `json:"previous_frequency"`
@@ -46,7 +52,7 @@ type frequencyChange struct {
 	State                          string `json:"state"`
 	Revision                       int    `json:"revision"`
 	proposer, recommender, decider string
-	guard                          countrypack.TaxDecision
+	guard                          countrypack.FrequencyDecision
 }
 
 var frequencyTransitions = map[string]map[string]string{
@@ -96,4 +102,24 @@ func firstUnopenedStart(requested, previous, next string, open time.Time) string
 		}
 	}
 	return start.Format(isoDateLayout)
+}
+
+type frequencyApproval struct {
+	previous string
+	at       time.Time
+}
+
+func (last frequencyApproval) issues(requested string, now time.Time, days int32) issueList {
+	var issues issueList
+	if last.at.IsZero() {
+		return nil
+	}
+	next := last.at.UTC().AddDate(0, 0, int(days)).Format(isoDateLayout)
+	if now.UTC().Format(isoDateLayout) < next {
+		issues.add(frequencyPointer, frequencyInterval, "minimum interval ends on "+next)
+	}
+	if requested == last.previous {
+		issues.add(frequencyPointer, frequencyReversion, "cannot revert to the previous frequency")
+	}
+	return issues
 }

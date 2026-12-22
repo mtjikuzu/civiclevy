@@ -591,52 +591,46 @@ func (d *Dispatcher) LookupDeadLetter(ctx context.Context, destination, eventID 
 	return row, true, nil
 }
 
-// RequeueDeadLetter resolves the unresolved dead-letter record and returns the
-// delivery to pending at the current clock instant, allowing its order key to
-// drain in order. Attempt history is retained.
-func (d *Dispatcher) RequeueDeadLetter(ctx context.Context, destination, eventID string) (bool, error) {
-	if d.store == nil {
-		return false, fmt.Errorf("delivery store unavailable")
+type recoveryKey struct {
+	id                   int64
+	destination, eventID string
+}
+
+func lockLetter(ctx context.Context, tx pgx.Tx, key recoveryKey, office string) (DeadLetter, error) {
+	var l DeadLetter
+	err := tx.QueryRow(ctx, `
+ SELECT l.id,l.delivery_id,l.destination,l.event_id,l.subject,l.revision,l.sequence
+ FROM event_dead_letter l JOIN domain_events_outbox o ON o.event_id=l.event_id
+ WHERE l.recovered_at IS NULL AND
+ (($1>0 AND l.id=$1 AND o.data->>'office'=$2) OR
+ ($1=0 AND l.destination=$3 AND l.event_id=$4))
+ FOR UPDATE OF l`, key.id, office, key.destination, key.eventID).Scan(&l.ID, &l.DeliveryID, &l.Destination, &l.EventID, &l.Subject, &l.Revision, &l.Sequence)
+	if err != nil {
+		return DeadLetter{}, fmt.Errorf("load unresolved dead letter: %w", err)
 	}
-	now := d.clock.Now().UTC()
-	requeued := false
-	err := d.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		var deadLetterID, deliveryID int64
-		err := tx.QueryRow(ctx,
-			`SELECT id, delivery_id FROM event_dead_letter
-			 WHERE destination = $1 AND event_id = $2 AND recovered_at IS NULL
-			 FOR UPDATE`, destination, eventID).Scan(&deadLetterID, &deliveryID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
-			return fmt.Errorf("load unresolved dead letter: %w", err)
-		}
-		if _, err := tx.Exec(ctx,
-			`UPDATE event_dead_letter
+	return l, nil
+}
+
+func resolveLetter(ctx context.Context, tx pgx.Tx, l DeadLetter, now time.Time) error {
+	if _, err := tx.Exec(ctx,
+		`UPDATE event_dead_letter
 			 SET recovered_at = $2, recovery_action = 'requeued'
-			 WHERE id = $1`, deadLetterID, now,
-		); err != nil {
-			return fmt.Errorf("resolve dead letter: %w", err)
-		}
-		tag, err := tx.Exec(ctx,
-			`UPDATE event_delivery
+			 WHERE id = $1`, l.ID, now,
+	); err != nil {
+		return fmt.Errorf("resolve dead letter: %w", err)
+	}
+	tag, err := tx.Exec(ctx,
+		`UPDATE event_delivery
 			 SET state = 'pending', next_attempt_at = $2,
 			     lease_owner = '', lease_token = '', lease_expires_at = NULL,
 			     last_error = '', dead_lettered_at = NULL, updated_at = $2
-			 WHERE id = $1 AND state = 'dead_lettered'`, deliveryID, now,
-		)
-		if err != nil {
-			return fmt.Errorf("requeue dead-lettered delivery: %w", err)
-		}
-		if tag.RowsAffected() != 1 {
-			return fmt.Errorf("requeue dead-lettered delivery: row not dead-lettered")
-		}
-		requeued = true
-		return nil
-	})
+			 WHERE id = $1 AND state = 'dead_lettered'`, l.DeliveryID, now,
+	)
 	if err != nil {
-		return false, err
+		return fmt.Errorf("requeue dead-lettered delivery: %w", err)
 	}
-	return requeued, nil
+	if tag.RowsAffected() != 1 {
+		return fmt.Errorf("requeue dead-lettered delivery: row not dead-lettered")
+	}
+	return nil
 }
