@@ -594,6 +594,7 @@ func (s *Service) authorizeCompulsoryTypeChecker(ctx context.Context, tx pgx.Tx,
 }
 
 type historyInput struct {
+	targetKind       string
 	previousRevision int
 	target           string
 	revision         int
@@ -615,12 +616,19 @@ func (s *Service) writeHistory(ctx context.Context, tx pgx.Tx, in historyInput) 
 }
 
 func (s *Service) writeHistoryMetadata(ctx context.Context, tx pgx.Tx, in historyInput) error {
+	switch {
+	case strings.HasPrefix(in.target, "transfer-"):
+		in.targetKind = transferTarget
+	case strings.HasPrefix(in.target, "succession-"):
+		in.targetKind = successionPurpose
+	}
 	changed := in.changed
 	if changed == nil {
 		changed = []string{}
 	}
 	return s.audit.WriteHistory(ctx, tx, audit.HistoryRecord{
 		Target:               in.target,
+		TargetKind:           in.targetKind,
 		TargetRevision:       in.revision,
 		PreviousRevision:     in.previousRevision,
 		Action:               in.action,
