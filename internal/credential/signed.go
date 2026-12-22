@@ -93,6 +93,8 @@ type Signer struct {
 	validity         map[string]countrypack.CredentialValidity
 	verificationBase string
 	statusURL        string
+	closureTypes     []string
+	closurePrefix    string
 	noticeTypes      []string
 	noticePrefix     string
 	issuer           string
@@ -134,7 +136,8 @@ func NewSigner(pack *countrypack.Pack) (*Signer, error) {
 	}
 	return &Signer{
 		refundTypes: slices.Clone(policy.RefundTypes), refundPrefix: policy.RefundSerialPrefix,
-		tinRule:          pack.TINRule(),
+		tinRule:      pack.TINRule(),
+		closureTypes: slices.Clone(policy.DeregistrationTypes), closurePrefix: policy.DeregistrationSerialPrefix,
 		validity:         policy.Validity,
 		verificationBase: policy.VerificationBaseURL(),
 		statusURL:        policy.StatusListURL, noticeTypes: append([]string(nil), policy.NoticeTypes...), noticePrefix: policy.NoticeSerialPrefix,
@@ -178,6 +181,8 @@ func (s *Signer) serialFor(kind, issuanceKey string) string {
 		prefix = s.taxPrefix
 	case KindNotice:
 		prefix = s.noticePrefix
+	case KindDeregistration:
+		prefix = s.closurePrefix
 	case KindRefund:
 		prefix = s.refundPrefix
 	}
@@ -211,7 +216,7 @@ func (s *Signer) validateInput(input IssueInput) (IssueInput, error) {
 
 func (input IssueInput) validateKind() error {
 	switch input.Kind {
-	case KindRegistration, KindNotice:
+	case KindRegistration, KindNotice, KindDeregistration:
 	case KindRefund:
 		if input.Refund == nil || len(input.Refund.Signatories) == 0 || input.Refund.Ceiling == "" || input.ValidUntil == nil {
 			return errors.New("missing refund terms")
@@ -242,6 +247,8 @@ func (s *Signer) validUntil(in IssueInput) string {
 	return end.UTC().Format(time.DateOnly) + "T23:59:59Z"
 }
 
+const subjectDeregistered = "deregistered"
+
 // Sign builds and signs one W3C Verifiable Credential 2.0 with an Ed25519 JOSE
 // proof. The serial is stable for the issuance key.
 func (s *Signer) Sign(input IssueInput) (SignedCredential, error) {
@@ -256,6 +263,8 @@ func (s *Signer) Sign(input IssueInput) (SignedCredential, error) {
 		types = s.taxTypes
 	case KindNotice:
 		types = s.noticeTypes
+	case KindDeregistration:
+		types = s.closureTypes
 	case KindRefund:
 		types = s.refundTypes
 	}
@@ -280,8 +289,8 @@ func (s *Signer) Sign(input IssueInput) (SignedCredential, error) {
 		document.ValidFrom = normalized.EffectiveDate + "T00:00:00Z"
 		document.CredentialSubject.Refund = normalized.Refund
 	}
-	if normalized.Kind == KindNotice {
-		document.CredentialSubject.Status = "deregistered"
+	if normalized.Kind == KindNotice || normalized.Kind == KindDeregistration {
+		document.CredentialSubject.Status = subjectDeregistered
 		document.CredentialSubject.Reason = normalized.Reason
 	}
 	if normalized.StatusIndex != nil {

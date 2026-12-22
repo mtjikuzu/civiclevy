@@ -59,6 +59,7 @@ func buildEventDelivery(st *store.Store, c clock.Clock, getenv func(string) stri
 			{EventType: outbox.EventType(registration.ActionTypeRegistrationActivated)},
 			{EventType: outbox.EventType(outbox.ActionCertificateReplacement)},
 			{EventType: outbox.EventType(outbox.ActionDeregistrationNotice)},
+			{EventType: outbox.EventType(outbox.ActionDeregistrationCertificate)},
 		},
 		Grant:  grant,
 		Sender: delivery.NewReceiverSender(credentialConsumer),

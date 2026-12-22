@@ -601,6 +601,8 @@
     },
     "identityReminderDays": [30, 14, 7],
     "statusListURL": "https://registry.example/credentials/status",
+    "deregistrationTypes": ["VerifiableCredential", "DeregistrationCertificate"],
+    "deregistrationSerialPrefix": "CLDEREG",
     "refundTypes": ["VerifiableCredential", "VATRefundCertificate"],
     "refundSerialPrefix": "CLVAT",
     "noticeTypes": ["VerifiableCredential", "DeregistrationNotice"],

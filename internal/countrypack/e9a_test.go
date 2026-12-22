@@ -15,6 +15,8 @@ func TestCredentialPolicyValidationRules(t *testing.T) {
 		{name: "invalid status endpoint", setting: "credential.statusListURL", mutate: func(m map[string]any) {
 			set(obj(m, "credential"), "statusListURL", "http://registry.example/credentials/status")
 		}},
+		{name: "invalid closure prefix", setting: "credential.deregistrationSerialPrefix", mutate: func(m map[string]any) { set(obj(m, "credential"), "deregistrationSerialPrefix", "!") }},
+		{name: "missing closure type", setting: "credential.deregistrationTypes", mutate: func(m map[string]any) { set(obj(m, "credential"), "deregistrationTypes", []any{}) }},
 		{name: "invalid notice prefix", setting: "credential.noticeSerialPrefix", mutate: func(m map[string]any) { set(obj(m, "credential"), "noticeSerialPrefix", "!") }},
 		{name: "missing notice type", setting: "credential.noticeTypes", mutate: func(m map[string]any) { set(obj(m, "credential"), "noticeTypes", []any{}) }},
 		{name: "credential missing issuer", setting: "credential.issuer", mutate: func(m map[string]any) {

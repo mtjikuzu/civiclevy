@@ -91,9 +91,9 @@ func e4gAssertNoFinalisationArtifacts(t *testing.T, fx *tirionE4fFixture, regist
 	}
 }
 
-func e4gApprove(t *testing.T, fx *tirionE4fFixture, token, registration, request, reason string) int {
+func e4gApprove(t *testing.T, fx *tirionE4fFixture, registration, request, reason string) int {
 	t.Helper()
-	rec := fx.s.request(t, token, http.MethodPost,
+	rec := fx.s.request(t, tokenCheckerA, http.MethodPost,
 		typeStatusDecisionPath(fx.app.Taxpayer.TIN, registration, request, "approve"),
 		actionBody(t, 1, reason), "")
 	return rec.Code
@@ -114,7 +114,7 @@ func TestE4gCase1OpenAuditAndVATDebitBlockVATClosure(t *testing.T) {
 	statusReq := tirionE4fProposeClose(t, fx,
 		typeStatusRequestsPath(fx.app.Taxpayer.TIN, vat.Reference),
 		"CESS-E4G-BLOCK", documentaryClosureVerification("CESS-E4G-BLOCK", e4gVATClosureDate))
-	if code := e4gApprove(t, fx, tokenCheckerA, vat.Reference, statusReq.Reference,
+	if code := e4gApprove(t, fx, vat.Reference, statusReq.Reference,
 		"supervisor attempts closure"); code != http.StatusConflict {
 		t.Fatalf("blocked VAT closure status = %d, want 409", code)
 	}
@@ -323,7 +323,7 @@ func TestE4gRecheckBlocksLateBlockers(t *testing.T) {
 		Kind: "audit", State: "open"})
 	fx.balances.SeedBalance(TaxTypeBalance{TaxType: "vat", Amount: "200.00",
 		Kind: BalanceKindDebit, Unpaid: true, PaymentNoticeDate: e4gVATClosureDate})
-	if code := e4gApprove(t, fx, tokenCheckerA, vat.Reference, statusReq.Reference,
+	if code := e4gApprove(t, fx, vat.Reference, statusReq.Reference,
 		"attempt after regression"); code != http.StatusConflict {
 		t.Fatalf("stale clearance approval status = %d, want 409", code)
 	}
@@ -356,7 +356,7 @@ func TestE4gRecheckBlocksChangedAccountState(t *testing.T) {
 		`UPDATE type_registration SET state = 'suspended' WHERE reference = $1`, vat.Reference); err != nil {
 		t.Fatalf("change account state before commit: %v", err)
 	}
-	if code := e4gApprove(t, fx, tokenCheckerA, vat.Reference, statusReq.Reference,
+	if code := e4gApprove(t, fx, vat.Reference, statusReq.Reference,
 		"attempt after state change"); code != http.StatusConflict {
 		t.Fatalf("changed-state approval status = %d, want 409", code)
 	}
