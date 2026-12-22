@@ -7152,6 +7152,31 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/profile/refund-certificates/{serial}:
+    get:
+      operationId: get_api_v1_profile_refund_certificates_serial
+      tags: [Profile]
+      summary: Download the signed VAT refund certificate
+      description: Returns the owner’s tagged VAT refund certificate with its original serial and QR link. Returns 404 before issuance.
+      parameters:
+        - { $ref: '#/components/parameters/RefundSerialPath' }
+      x-access-policy:
+        ownership: owner
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Any authenticated principal reading the party whose owner is its own principal ID; it cannot address another party.
+      responses:
+        '200':
+          description: Tagged VAT refund certificate PDF with verification link and QR code
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+              example: '%PDF-1.7'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/profile/closures/{request}/certificate:
     get:
       operationId: get_api_v1_profile_closures_request_certificate
@@ -8826,10 +8851,11 @@ components:
         valid_from: { type: string, format: date }
         valid_until: { type: string, format: date }
         signatories: { type: array, minItems: 1, uniqueItems: true, items: { type: string, minLength: 1 } }
+        period: { type: string, enum: [quarterly, annual], default: quarterly, description: Ceiling interval independent of certificate validity dates. }
         previous_serial: { type: string }
     RefundCertificate:
       type: object
-      required: [reference, revision, valid_from, valid_until, signatories]
+      required: [reference, revision, valid_from, valid_until, signatories, period]
       properties:
         reference: { type: string }
         serial: { type: string }
@@ -8838,6 +8864,7 @@ components:
         valid_from: { type: string, format: date }
         valid_until: { type: string, format: date }
         signatories: { type: array, minItems: 1, uniqueItems: true, items: { type: string, minLength: 1 } }
+        period: { type: string, enum: [quarterly, annual], default: quarterly, description: Ceiling interval independent of certificate validity dates. }
         previous_serial: { type: string }
     AccreditationProposal:
       type: object

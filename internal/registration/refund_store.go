@@ -13,8 +13,8 @@ import (
 
 func pendingRefund(ctx context.Context, tx pgx.Tx, ref, request string) (refundCertificate, error) {
 	r := refundCertificate{Reference: request}
-	err := tx.QueryRow(ctx, `SELECT revision,to_char(valid_from,'YYYY-MM-DD'),to_char(valid_until,'YYYY-MM-DD'),signatories,previous_serial,maker
- FROM refund_certificate_request WHERE accreditation=$1 AND reference=$2 AND credential IS NULL FOR UPDATE`, ref, request).Scan(&r.Revision, &r.From, &r.Until, &r.Signatories, &r.Previous, &r.maker)
+	err := tx.QueryRow(ctx, `SELECT revision,to_char(valid_from,'YYYY-MM-DD'),to_char(valid_until,'YYYY-MM-DD'),signatories,previous_serial,maker,ceiling_period
+ FROM refund_certificate_request WHERE accreditation=$1 AND reference=$2 AND credential IS NULL FOR UPDATE`, ref, request).Scan(&r.Revision, &r.From, &r.Until, &r.Signatories, &r.Previous, &r.maker, &r.Period)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r, domain.ErrNotFound
 	}
@@ -23,8 +23,8 @@ func pendingRefund(ctx context.Context, tx pgx.Tx, ref, request string) (refundC
 
 func insertRefund(ctx context.Context, tx pgx.Tx, ref string, r refundCertificate, now time.Time) error {
 	_, err := tx.Exec(ctx, `INSERT INTO refund_certificate_request
- (reference,accreditation,revision,valid_from,valid_until,signatories,previous_serial,maker,proposed_at)
- VALUES ($1,$2,$3,$4::date,$5::date,$6,$7,$8,$9)`, r.Reference, ref, r.Revision, r.From, r.Until, r.Signatories, r.Previous, r.maker, now)
+ (reference,accreditation,revision,valid_from,valid_until,signatories,previous_serial,maker,proposed_at,ceiling_period)
+ VALUES ($1,$2,$3,$4::date,$5::date,$6,$7,$8,$9,$10)`, r.Reference, ref, r.Revision, r.From, r.Until, r.Signatories, r.Previous, r.maker, now, r.Period)
 	return err
 }
 

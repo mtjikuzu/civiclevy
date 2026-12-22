@@ -61,16 +61,18 @@ func TestE10aAccreditationValidationRejectsBadConfiguration(t *testing.T) {
 
 func TestRefundPackRequiresPositiveCeilingsAndSigningPolicy(t *testing.T) {
 	t.Parallel()
-	for _, value := range []string{"", "0.00", "-1.00", "bad"} {
-		_, err := loadMutated(t, func(m map[string]any) {
-			policy, ok := arr(m, "accreditations")[0].(map[string]any)
-			if !ok {
-				t.Fatal("missing diplomat policy")
+	for _, period := range []string{"quarterly", "annual"} {
+		for _, value := range []string{"", "0.00", "-1.00", "bad"} {
+			_, err := loadMutated(t, func(m map[string]any) {
+				policy, ok := arr(m, "accreditations")[0].(map[string]any)
+				if !ok {
+					t.Fatal("missing diplomat policy")
+				}
+				obj(policy, "refundCeilings")[period] = value
+			})
+			if err == nil {
+				t.Errorf("accepted ceiling %q", value)
 			}
-			policy["refundCeiling"] = value
-		})
-		if err == nil {
-			t.Errorf("accepted ceiling %q", value)
 		}
 	}
 	for _, field := range []string{"refundTypes", "refundSerialPrefix"} {

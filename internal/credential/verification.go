@@ -128,3 +128,20 @@ func (s *Signer) registrationDocument(ctx context.Context, tx store.DBTX, taxpay
 	}
 	return serial, compact, doc, nil
 }
+
+// RefundPDF uses the original signed terms, even after a change of pack.
+func (s *Signer) RefundPDF(ctx context.Context, tx store.DBTX, taxpayer, serial string, now time.Time) (string, []byte, error) {
+	var compact string
+	err := tx.QueryRow(ctx, `SELECT credential FROM issued_credential
+ WHERE taxpayer=$1 AND serial=$2 AND kind=$3 AND status='valid'
+ AND valid_until >= $4::date FOR SHARE`, taxpayer, serial, KindRefund, now.UTC().Format(time.DateOnly)).Scan(&compact)
+	if err != nil {
+		return "", nil, err
+	}
+	doc, valid := s.verifiedDocument(serial, compact)
+	subject := doc.CredentialSubject
+	if !valid || subject.ID != taxpayer || subject.Refund == nil || doc.ValidUntil == "" || !slices.Equal(doc.Type, s.refundTypes) {
+		return "", nil, errors.New("invalid refund credential")
+	}
+	return s.renderPDF(doc, serial, "VAT refund certificate")
+}

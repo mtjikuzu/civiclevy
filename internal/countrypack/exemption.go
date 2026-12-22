@@ -1,14 +1,20 @@
 package countrypack
 
+// Refund ceiling period codes supported by the registry.
+const (
+	RefundQuarterly = "quarterly"
+	RefundAnnual    = "annual"
+)
+
 // AccreditationPolicy configures the pack exemptions for one accredited subtype.
 // ExemptionScopes lists the permitted scope codes and ExemptTaxTypes lists the
 // tax types whose ordinary filing signal is suppressed while the accreditation
 // is valid.
 type AccreditationPolicy struct {
-	RefundCeiling   string   `json:"refundCeiling,omitempty"`
-	Subtype         string   `json:"subtype"`
-	ExemptionScopes []string `json:"exemptionScopes"`
-	ExemptTaxTypes  []string `json:"exemptTaxTypes"`
+	RefundCeilings  map[string]string `json:"refundCeilings,omitempty"`
+	Subtype         string            `json:"subtype"`
+	ExemptionScopes []string          `json:"exemptionScopes"`
+	ExemptTaxTypes  []string          `json:"exemptTaxTypes"`
 }
 
 // FindAccreditation returns the pack exemption policy for a subtype.
@@ -51,13 +57,12 @@ func (p *Pack) checkAccreditations() error {
 	for _, policy := range p.Accreditations {
 		switch policy.Subtype {
 		case "diplomat", "mission", "international_organisation":
-			amount, err := p.MoneyMinor(policy.RefundCeiling)
-			if err != nil || amount <= 0 || !policy.ScopeAllowed("vat_refund") {
-				return invalid("accreditations.refundCeiling", "expected a positive ceiling and VAT refund scope")
+			if err := p.checkRefundCeilings(policy); err != nil {
+				return err
 			}
 		default:
-			if policy.RefundCeiling != "" {
-				return invalid("accreditations.refundCeiling", "ineligible subtype")
+			if policy.RefundCeilings != nil {
+				return invalid("accreditations.refundCeilings", "ineligible subtype")
 			}
 		}
 		if len(policy.ExemptionScopes) == 0 {
@@ -65,6 +70,19 @@ func (p *Pack) checkAccreditations() error {
 		}
 		if len(policy.ExemptTaxTypes) == 0 {
 			return invalid("accreditations", "missing exempt tax types")
+		}
+	}
+	return nil
+}
+
+func (p *Pack) checkRefundCeilings(policy AccreditationPolicy) error {
+	if len(policy.RefundCeilings) != 2 || !policy.ScopeAllowed("vat_refund") {
+		return invalid("accreditations.refundCeilings", "expected quarterly and annual ceilings and VAT refund scope")
+	}
+	for _, period := range []string{RefundQuarterly, RefundAnnual} {
+		amount, err := p.MoneyMinor(policy.RefundCeilings[period])
+		if err != nil || amount <= 0 {
+			return invalid("accreditations.refundCeilings."+period, "expected a positive ceiling")
 		}
 	}
 	return nil

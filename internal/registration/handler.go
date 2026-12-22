@@ -473,6 +473,7 @@ func NewHandler(svc *Service) http.Handler {
 		mux.Handle(path, h.handleTraderEnquiry, httproute.GET(anyPrincipalAccess))
 	}
 	mux.Handle("/api/v1/profile", h.handleProfile, httproute.GET(selfProfileAccess))
+	mux.Handle("/api/v1/profile/refund-certificates/{serial}", h.handleCertificate(credential.KindRefund), httproute.GET(selfProfileAccess))
 	mux.Handle("/api/v1/profile/certificate", h.handleCertificate(""), httproute.GET(selfProfileAccess))
 	mux.Handle("/api/v1/profile/closures/{request}/certificate", h.handleCertificate(credential.KindDeregistration), httproute.GET(selfProfileAccess))
 	mux.Handle("/api/v1/profile/closures/{request}/notice", h.handleCertificate(credential.KindNotice), httproute.GET(selfProfileAccess))
@@ -1768,7 +1769,7 @@ func (h handler) handleCertificate(kind string) http.HandlerFunc {
 			return
 		}
 		bundle := kind == "" && r.Header.Get("Accept") == mediaTypeJSON
-		data, err := h.svc.ownDocument(r.Context(), principal, api.RequestID(r.Context()), documentRequest{kind: kind, closure: r.PathValue("request"), bundle: bundle})
+		data, err := h.svc.ownDocument(r.Context(), principal, api.RequestID(r.Context()), documentRequest{kind: kind, closure: r.PathValue("request"), serial: r.PathValue("serial"), bundle: bundle})
 		if err != nil {
 			writeError(w, r, err)
 			return
