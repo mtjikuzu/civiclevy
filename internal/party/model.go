@@ -365,10 +365,10 @@ func parseMoneyInput(raw *string, pointer string, fracDigits int, out *issueList
 	if raw == nil {
 		return nil
 	}
-	parsed, err := domain.ParseDecimal(*raw, fracDigits)
+	parsed, _, err := domain.ParseMoneyInput(*raw, fracDigits)
 	if err != nil {
 		out.add(pointer, "invalid_money", fmt.Sprintf(
-			"must be a nonnegative decimal with at most 14 whole digits and %d fractional digits", fracDigits))
+			"must fit in minor units and have at most 14 whole digits and %d fractional digits without a sign", fracDigits))
 		return nil
 	}
 	return &parsed

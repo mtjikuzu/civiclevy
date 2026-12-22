@@ -42,6 +42,7 @@ type BalanceQuery struct {
 
 // TaxTypeBalance is the outstanding balance reported by the balances adapter.
 type TaxTypeBalance struct {
+	Currency          string `json:"currency,omitempty"` // Omitted by adapters that report only pack currency.
 	TaxType           string `json:"tax_type"`
 	Amount            string `json:"amount,omitempty"`
 	Kind              string `json:"kind"`
