@@ -2,7 +2,10 @@ package statistics
 
 import (
 	"context"
+	"fmt"
+	"time"
 
+	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
@@ -10,12 +13,22 @@ import (
 // Service reads aggregate data using the active pack catalogues.
 type Service struct {
 	db                       store.DBTX
+	clock                    clock.Clock
+	pack                     *countrypack.Pack
+	ageLabels                []string
 	sizes, activities, taxes []string
 }
 
 // NewService builds the allowlists of exportable register codes.
-func NewService(db store.DBTX, pack *countrypack.Pack) *Service {
-	s := &Service{db: db, sizes: []string{countrypack.SizeIndividual}}
+func NewService(db store.DBTX, pack *countrypack.Pack, c clock.Clock) *Service {
+	s := &Service{db: db, pack: pack, clock: c, sizes: []string{countrypack.SizeIndividual}}
+	for i, start := range pack.AgeBandStarts {
+		label := fmt.Sprintf("%d+", start)
+		if i+1 < len(pack.AgeBandStarts) {
+			label = fmt.Sprintf("%d-%d", start, pack.AgeBandStarts[i+1]-1)
+		}
+		s.ageLabels = append(s.ageLabels, label)
+	}
 	for _, band := range pack.Sizes.Turnover {
 		s.sizes = append(s.sizes, band.Level)
 	}
@@ -30,13 +43,17 @@ func NewService(db store.DBTX, pack *countrypack.Pack) *Service {
 
 // Export reads the verified register and independent review and check outcomes in one snapshot.
 func (s *Service) Export(ctx context.Context) (Report, error) {
-	rows, err := s.db.Query(ctx, aggregateSQL, s.sizes, s.activities, s.taxes)
+	rows, err := s.db.Query(ctx, aggregateSQL, s.sizes, s.activities, s.taxes,
+		s.pack.Similarity.GenderCodes, s.clock.Now().UTC().Format(time.DateOnly),
+		s.pack.MaximumPlausibleAge, s.pack.AgeBandStarts, s.ageLabels)
 	if err != nil {
 		return Report{}, err
 	}
 	defer rows.Close()
-	r := Report{Status: Counts{}, Segment: Breakdown{}, Activity: Breakdown{}, Residence: Breakdown{}, TaxType: Breakdown{}}
-	groups := map[string]Breakdown{"segment": r.Segment, "activity": r.Activity, "residence": r.Residence, "tax_type": r.TaxType}
+	r := Report{Status: Counts{}, Segment: Breakdown{}, Activity: Breakdown{}, Residence: Breakdown{}, TaxType: Breakdown{},
+		Gender: Breakdown{}, AgeBand: Breakdown{}}
+	groups := map[string]Breakdown{"segment": r.Segment, "activity": r.Activity, "residence": r.Residence, "tax_type": r.TaxType,
+		"gender": r.Gender, "age_band": r.AgeBand}
 	reviews, checks := Counts{}, Counts{}
 	var total int64
 	for rows.Next() {

@@ -7,6 +7,8 @@ import (
 )
 
 const (
+	accreditationRenewal    = "renewal"
+	accreditationExtension  = "extension"
 	accreditationNotStarted = "not_started"
 	accreditationRevoked    = "revoked"
 	accreditationExpired    = "expired"
@@ -15,7 +17,9 @@ const (
 
 type accreditationProposal struct {
 	Revision      *int   `json:"revision"`
-	State         string `json:"state"`
+	State         string `json:"state,omitempty"`
+	Action        string `json:"action,omitempty"`
+	NewEnd        string `json:"new_end_date,omitempty"`
 	EffectiveDate string `json:"effective_date"`
 	Reason        string `json:"reason"`
 }
@@ -38,7 +42,7 @@ type accreditationStatus struct {
 
 type accreditationSnapshot struct {
 	AccreditationView
-	party, office, lastDate string
+	party, office, lastDate, lastState string
 }
 
 // Expiry is a validity boundary even when due work has not yet run.
@@ -71,6 +75,9 @@ func (a accreditationSnapshot) validateChange(p accreditationProposal, today str
 	if revision != a.Revision || p.EffectiveDate < a.lastDate {
 		return ErrStateConflict
 	}
+	if p.Action != "" || p.NewEnd != "" {
+		return a.validateValidity(p, today)
+	}
 	if today >= a.ValidEnd {
 		a.State = accreditationExpired
 	}
@@ -91,6 +98,40 @@ func (a accreditationSnapshot) effectiveState(day, approved string) string {
 		return approved
 	}
 	return accreditationStateActive
+}
+
+func (a accreditationSnapshot) validateValidity(p accreditationProposal, today string) error {
+	issues := issueList{}
+	if p.Action != accreditationRenewal && p.Action != accreditationExtension {
+		issues.add("/action", reasonInvalidValue, "expected renewal or extension")
+	}
+	if p.State != "" {
+		issues.add("/state", reasonInvalidValue, "a dated change cannot specify a state")
+	}
+	if !validDay(p.NewEnd) || p.NewEnd <= today {
+		issues.add("/new_end_date", reasonInvalidValue, "expected a date after today")
+	} else if p.Action == accreditationExtension && p.NewEnd <= a.ValidEnd {
+		issues.add("/new_end_date", reasonInvalidValue, "extension must follow the current end date")
+	}
+	if len(issues) > 0 {
+		return validationError(issues)
+	}
+	return a.canChangeValidity(p.Action, today)
+}
+
+func (a accreditationSnapshot) canChangeValidity(action, today string) error {
+	if a.State == accreditationStateActive && today < a.ValidEnd {
+		return nil
+	}
+	// Only automatic expiry may be undone by renewal. An officer suspension
+	// remains binding even after the original end date passes.
+	if action != accreditationRenewal || today < a.ValidEnd || a.lastState == accreditationStateSuspend {
+		return ErrStateConflict
+	}
+	if a.State == accreditationStateActive || a.State == accreditationStateSuspend {
+		a.State = accreditationExpired
+	}
+	return a.transition(accreditationStateActive, true)
 }
 
 type expiringAccreditation struct {

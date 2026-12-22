@@ -15,6 +15,8 @@ type Report struct {
 	Activity    Breakdown   `json:"by_activity"`
 	TaxType     Breakdown   `json:"by_tax_type"`
 	Residence   Breakdown   `json:"by_residence"`
+	Gender      Breakdown   `json:"by_gender"`
+	AgeBand     Breakdown   `json:"by_age_band"`
 	Diagnostics Diagnostics `json:"tadat_poa_1"`
 }
 

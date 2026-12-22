@@ -77,15 +77,34 @@ func (s *Service) changeAccreditationTx(ctx context.Context, tx pgx.Tx, c accred
 	}
 	now := s.clock.Now().UTC()
 	today := now.Format(time.DateOnly)
-	_, a.lastDate, err = latestAccreditationChange(ctx, tx, a.Reference, today)
+	a.lastState, a.lastDate, err = latestAccreditationChange(ctx, tx, a.Reference, today)
 	if err != nil {
 		return accreditationChange{}, err
 	}
 	if err := a.validateChange(change.accreditationProposal, today); err != nil {
 		return accreditationChange{}, err
 	}
+	if change.Action != "" {
+		change.State = accreditationStateActive
+	}
+	if change.Approved {
+		err = s.applyAccreditationChange(ctx, tx, a, change, c.actor.ID, now)
+	} else {
+		err = insertAccreditationChange(ctx, tx, a, change, now)
+	}
+	if err != nil {
+		return accreditationChange{}, err
+	}
+	return change, s.writeHistory(ctx, tx, s.accreditationHistory(a, change, c))
+}
+
+func (s *Service) accreditationHistory(a accreditationSnapshot, change accreditationChange, c accreditationCommand) historyInput {
+	action := change.Action
+	if action == "" {
+		action = "status"
+	}
 	event := historyInput{
-		target: a.party, revision: a.Revision, action: "accreditation_status_proposed",
+		target: a.party, revision: a.Revision, action: "accreditation_" + action + "_proposed",
 		actor: c.actor.ID, office: a.office,
 		previous: a.State, next: a.State, reason: change.Reason, purpose: purposeAccreditation, channel: channelForActor(c.actor), requestID: c.requestID,
 		metadata: map[string]any{
@@ -94,18 +113,19 @@ func (s *Service) changeAccreditationTx(ctx context.Context, tx pgx.Tx, c accred
 		},
 	}
 	if change.Approved {
-		err = s.applyAccreditationChange(ctx, tx, a, change, c.actor.ID, now)
-		event.action = "accreditation_status_approved"
+		event.action = "accreditation_" + action + "_approved"
 		event.next = change.State
 		event.revision++
 		event.changed = []string{fieldState, "filing_signal"}
-	} else {
-		err = insertAccreditationChange(ctx, tx, a.Reference, change, now)
 	}
-	if err != nil {
-		return accreditationChange{}, err
+	if change.Action != "" {
+		event.metadata["old_end_date"] = a.ValidEnd
+		event.metadata["new_end_date"] = change.NewEnd
+		if change.Approved {
+			event.changed = append(event.changed, "valid_end")
+		}
 	}
-	return change, s.writeHistory(ctx, tx, event)
+	return event
 }
 
 func (s *Service) applyAccreditationChange(ctx context.Context, tx pgx.Tx, a accreditationSnapshot, change accreditationChange, checker domain.PrincipalID, now time.Time) error {
@@ -142,6 +162,10 @@ func (s *Service) accreditationOn(ctx context.Context, actor auth.Principal, req
 			outcome = validationError(issueList{{Pointer: "/date", Reason: reasonInvalidFormat, Detail: "expected YYYY-MM-DD"}})
 		default:
 			state, _, err := latestAccreditationChange(ctx, tx, ref, day)
+			if err != nil {
+				return err
+			}
+			a.ValidEnd, err = accreditationEndOn(ctx, tx, a, day)
 			if err != nil {
 				return err
 			}
