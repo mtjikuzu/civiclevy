@@ -340,6 +340,9 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/profile` | `get_api_v1_profile` |
 | GET | `/api/v1/transfers/acceptance-tasks` | `get_api_v1_transfers_acceptance_tasks` |
 | POST | `/api/v1/transfers/{reference}/accept` | `post_api_v1_transfers_reference_accept` |
+| GET | `/api/v1/owner-notices` | `listOwnerNotices` |
+| POST | `/api/v1/owner-notices/{id}/retry` | `retryOwnerNotice` |
+| POST | `/api/v1/owner-notices/{id}/callback` | `reportOwnerNotice` |
 | GET | `/api/v1/frequency-changes` | `listFrequencyChanges` |
 | POST | `/api/v1/frequency-changes` | `proposeFrequencyChange` |
 | GET | `/api/v1/frequency-changes/{reference}` | `getFrequencyChange` |

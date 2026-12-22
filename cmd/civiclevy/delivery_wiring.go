@@ -152,9 +152,9 @@ func deliveryDependencies(c clock.Clock, loaders ...packLoader) (*countrypack.Pa
 	return pack, signer, err
 }
 
-func startEventDelivery(ctx context.Context, dispatcher *delivery.Dispatcher) {
+func startEventDelivery(ctx context.Context, dispatcher *delivery.Dispatcher, afterPoll ...func(context.Context) error) {
 	if dispatcher == nil {
 		return
 	}
-	go dispatcher.Run(ctx)
+	go dispatcher.Run(ctx, afterPoll...)
 }

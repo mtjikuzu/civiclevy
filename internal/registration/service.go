@@ -159,6 +159,7 @@ func (s *Service) evalOptions() []countrypack.EvalOption {
 
 // Service orchestrates registration decisions inside store transactions.
 type Service struct {
+	sendNotice           func(channel, recipient, body string) bool
 	reviewers            map[string]auth.Principal
 	store                *store.Store
 	pack                 *countrypack.Pack
@@ -192,6 +193,7 @@ func NewService(st *store.Store, pack *countrypack.Pack, dup *duplicate.Service,
 		writer = audit.NewWriter(c)
 	}
 	s := &Service{
+		sendNotice:         simulateNotice,
 		store:              st,
 		pack:               pack,
 		duplicate:          dup,
