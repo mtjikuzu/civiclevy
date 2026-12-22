@@ -456,9 +456,10 @@ type EvaluateSelectionsRequest struct {
 // TaxChoiceEvaluation is the safe eligibility and reasons returned for a
 // selection batch at onboarding or for a later request.
 type TaxChoiceEvaluation struct {
-	PackVersion string                    `json:"pack_version"`
-	Context     string                    `json:"context"`
-	Eligibility []countrypack.TaxDecision `json:"eligibility"`
+	CustomsReadiness *CustomsReadiness         `json:"customs_readiness,omitempty"`
+	PackVersion      string                    `json:"pack_version"`
+	Context          string                    `json:"context"`
+	Eligibility      []countrypack.TaxDecision `json:"eligibility"`
 }
 
 // TypeRegistration is one persisted request for a taxpayer and tax type. It
@@ -642,9 +643,10 @@ type RequestTaxTypesRequest struct {
 // TypeRegistrationBatch is the result of persisting a validated selection
 // batch for one taxpayer.
 type TypeRegistrationBatch struct {
-	Taxpayer      string             `json:"taxpayer"`
-	TIN           string             `json:"tin"`
-	Registrations []TypeRegistration `json:"registrations"`
+	CustomsReadiness *CustomsReadiness  `json:"customs_readiness,omitempty"`
+	Taxpayer         string             `json:"taxpayer"`
+	TIN              string             `json:"tin"`
+	Registrations    []TypeRegistration `json:"registrations"`
 }
 
 // ResolveRequest asks a checker to resolve one possible match.
