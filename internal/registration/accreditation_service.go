@@ -14,6 +14,7 @@ import (
 
 // AccreditationView is the stored exemption state exposed on the profile view.
 type AccreditationView struct {
+	Revision        int        `json:"revision"`
 	Reference       string     `json:"reference"`
 	Subtype         string     `json:"subtype"`
 	AccreditationNo string     `json:"accreditation_number"`
@@ -52,8 +53,12 @@ func (s *Service) applyApprovalAccreditation(ctx context.Context, tx pgx.Tx, app
 	if err := insertAccreditationExemption(ctx, tx, record, now); err != nil {
 		return err
 	}
-	for _, taxType := range policy.ExemptTaxTypes {
-		if err := upsertSuppressedFilingSignal(ctx, tx, app.Party, taxType, record.Reference, now); err != nil {
+	return suppressAccreditationSignals(ctx, tx, app.Party, record.Reference, policy.ExemptTaxTypes, now)
+}
+
+func suppressAccreditationSignals(ctx context.Context, tx pgx.Tx, partyRef, ref string, taxTypes []string, now time.Time) error {
+	for _, taxType := range taxTypes {
+		if err := upsertSuppressedFilingSignal(ctx, tx, partyRef, taxType, ref, now); err != nil {
 			return err
 		}
 	}

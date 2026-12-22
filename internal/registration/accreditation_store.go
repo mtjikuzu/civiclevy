@@ -58,7 +58,7 @@ func restoreFilingSignalsForExemption(ctx context.Context, db store.DBTX, partyR
 func suspendAccreditationRow(ctx context.Context, db store.DBTX, reference string, now time.Time) (bool, error) {
 	tag, err := db.Exec(ctx,
 		`UPDATE accreditation_exemption
-		 SET state = $2, suspended_at = $3, updated_at = $3
+		 SET revision = revision + 1, state = $2, suspended_at = $3, updated_at = $3
 		 WHERE reference = $1 AND state = $4`,
 		reference, accreditationStateSuspend, now, accreditationStateActive,
 	)
@@ -109,13 +109,13 @@ func loadCurrentAccreditation(ctx context.Context, db store.DBTX, partyRef strin
 	err := db.QueryRow(ctx,
 		`SELECT reference, subtype, accreditation_no, exemption_scope,
 		        to_char(valid_start, 'YYYY-MM-DD'), to_char(valid_end, 'YYYY-MM-DD'),
-		        state, suspended_at
+		        state, suspended_at, revision
 		 FROM accreditation_exemption
 		 WHERE party = $1
 		 ORDER BY valid_end DESC, created_at DESC, reference DESC
 		 LIMIT 1`, partyRef,
 	).Scan(&out.Reference, &out.Subtype, &out.AccreditationNo, &out.ExemptionScope,
-		&out.ValidStart, &out.ValidEnd, &out.State, &out.SuspendedAt)
+		&out.ValidStart, &out.ValidEnd, &out.State, &out.SuspendedAt, &out.Revision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
