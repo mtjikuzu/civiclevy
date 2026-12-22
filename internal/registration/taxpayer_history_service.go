@@ -2,9 +2,11 @@ package registration
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
@@ -41,7 +43,21 @@ func (s *Service) historyQuery(actor auth.Principal, tin, day, recorded string) 
 // TaxpayerHistoryAsOf authorizes against today's assignment even for historical reads.
 func (s *Service) TaxpayerHistoryAsOf(ctx context.Context, actor auth.Principal, requestID, tin, day, recorded string) (TaxpayerHistory, error) {
 	tin = s.pack.TINRule().SearchTIN(tin)
-	h, denied := s.historyQuery(actor, tin, day, recorded)
+	query, validation := s.historyQuery(actor, tin, day, recorded)
+	// Another writer can advance the chain head after our repeatable-read
+	// snapshot. Only retry a serialization abort, which rolls back the audit
+	// too. Recheck scope and rebuild the projection from the original cutoff.
+	const maxAttempts = 10
+	for attempt := 1; ; attempt++ {
+		h, err := s.auditedHistory(ctx, actor, requestID, tin, query, validation)
+		var pgErr *pgconn.PgError
+		if attempt == maxAttempts || !errors.As(err, &pgErr) || pgErr.Code != "40001" {
+			return h, err
+		}
+	}
+}
+
+func (s *Service) auditedHistory(ctx context.Context, actor auth.Principal, requestID, tin string, h TaxpayerHistory, denied error) (TaxpayerHistory, error) {
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if err := historySnapshot(ctx, tx); err != nil {
 			return err
