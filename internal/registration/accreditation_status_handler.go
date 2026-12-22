@@ -40,3 +40,16 @@ func (h handler) handleAccreditationStatus(w http.ResponseWriter, r *http.Reques
 	}
 	writeJSON(w, out)
 }
+
+func (h handler) handleExpiringAccreditations(w http.ResponseWriter, r *http.Request) {
+	actor, ok := principalFrom(w, r)
+	if !ok {
+		return
+	}
+	out, err := h.svc.expiringAccreditations(r.Context(), actor, api.RequestID(r.Context()), r.URL.Query()["days"])
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, out)
+}

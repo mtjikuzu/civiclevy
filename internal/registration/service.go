@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"slices"
 	"strings"
 	"sync"
@@ -159,6 +160,7 @@ func (s *Service) evalOptions() []countrypack.EvalOption {
 
 // Service orchestrates registration decisions inside store transactions.
 type Service struct {
+	civilDeaths          fs.FS
 	sendNotice           func(channel, recipient, body string) bool
 	reviewers            map[string]auth.Principal
 	store                *store.Store
