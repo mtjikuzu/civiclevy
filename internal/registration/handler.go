@@ -327,6 +327,7 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/registrations/{id}/changes", h.handleChanges, httproute.GET(applicationChangesAccess))
 	mux.Handle("/api/v1/registrations/{id}/submit", h.handleSubmit, httproute.POST(applicationOwnerOrMakerAccess))
 	mux.Handle("/api/v1/registrations/{id}/withdraw", h.handleWithdraw, httproute.POST(applicationOwnerOrMakerAccess))
+	mux.Handle("/api/v1/registrations/{id}/documentary-review", h.handleDocumentaryReview, httproute.POST(applicationCheckerAccess))
 	mux.Handle("/api/v1/registrations/{id}/return", h.handleReturn, httproute.POST(applicationCheckerAccess))
 	mux.Handle("/api/v1/registrations/{id}/reject", h.handleReject, httproute.POST(applicationCheckerAccess))
 	mux.Handle("/api/v1/registrations/{id}/revise", h.handleRevise, httproute.POST(applicationOwnerOrMakerAccess))
@@ -704,6 +705,19 @@ func (h handler) handleWithdraw(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	app, err := h.svc.Withdraw(r.Context(), principal, api.RequestID(r.Context()), r.PathValue("id"), req)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, app)
+}
+
+func (h handler) handleDocumentaryReview(w http.ResponseWriter, r *http.Request) {
+	principal, req, ok := decodeAction[DocumentaryRequest](w, r)
+	if !ok {
+		return
+	}
+	app, err := h.svc.ReviewDocumentary(r.Context(), principal, api.RequestID(r.Context()), r.PathValue("id"), req)
 	if err != nil {
 		writeError(w, r, err)
 		return

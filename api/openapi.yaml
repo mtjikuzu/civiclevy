@@ -1433,6 +1433,46 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/registrations/{id}/documentary-review:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    post:
+      operationId: post_api_v1_registrations_id_documentary_review
+      tags: [Registration]
+      summary: Decide an offline check using documentary evidence
+      description: Records a protected documentary reference for one offline provider on a held revision. A pass removes only that verification hold. A failure keeps approval blocked. Late responses are audited. Independent checker action. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [checker]
+        ownership: checker_same_office_independent
+        office: application_serving_office
+        separation_of_duties: true
+        requires_principal: true
+        description: A checker whose active office is in scope and matches the application's serving office, and who is not any contributor to the work (separation of duties).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DocumentaryRequest' }
+            examples:
+              example: { $ref: '#/components/examples/DocumentaryRequestExample' }
+      responses:
+        '200':
+          description: Application after review
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Application' }
+              examples:
+                example: { $ref: '#/components/examples/ApplicationExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/registrations/{id}/return:
     parameters:
       - $ref: '#/components/parameters/IdPath'
@@ -9033,6 +9073,16 @@ components:
       properties:
         revision: { type: integer, minimum: 1 }
         reason: { type: string, maxLength: 500 }
+    DocumentaryRequest:
+      type: object
+      required: [revision, provider, reason, evidence, outcome]
+      additionalProperties: false
+      properties:
+        revision: { type: integer, minimum: 1 }
+        provider: { type: string, minLength: 1 }
+        reason: { type: string, minLength: 1, maxLength: 500 }
+        evidence: { type: string, minLength: 1, writeOnly: true, description: Protected documentary evidence reference. }
+        outcome: { type: string, enum: [passed, failed] }
     ReasonRequest:
       type: object
       required: [revision, reason]
@@ -10098,6 +10148,13 @@ components:
       value: { review_state: returned, review_revision: 2, review_reason: Awaiting supporting documents }
     ClosurePendingExample:
       value: { review_state: pending, review_revision: 3 }
+    DocumentaryRequestExample:
+      value:
+        revision: 1
+        provider: company
+        reason: Checked certified extract
+        evidence: certified-extract-001
+        outcome: passed
     ReasonRequestExample:
       value:
         revision: 1
