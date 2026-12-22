@@ -7,7 +7,7 @@ CREATE TABLE type_review_decision (
     registration text NOT NULL REFERENCES type_registration(reference),
     tier integer NOT NULL CHECK (tier > 0),
     reviewer_role text NOT NULL,
-    principal text NOT NULL CHECK (principal <> ''),
+    principal text NOT NULL CHECK (length(principal) > 0),
     decision text NOT NULL CHECK (decision IN ('approved','rejected')),
     reason text NOT NULL,
     recorded_at timestamptz NOT NULL,

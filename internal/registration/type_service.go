@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/approval"
 	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
@@ -411,7 +412,11 @@ func (s *Service) authorizedTypeReviewer(ctx context.Context, tx pgx.Tx, actor a
 	if err := s.authorizeCompulsoryReviewer(actor, app, contributors); err != nil {
 		return typeActionContext{}, refuse(info.Reference, info.Office, err)
 	}
-	data.tier, err = nextTypeReview(ctx, tx, data.reg, actor.ID)
+	votes, err := typeReviewVotes(ctx, tx, reference)
+	if err != nil {
+		return typeActionContext{}, refuse(info.Reference, info.Office, err)
+	}
+	data.tier, err = data.reg.nextReview(votes, contributors, actor.ID)
 	if err != nil {
 		return typeActionContext{}, refuse(info.Reference, info.Office, err)
 	}
@@ -421,6 +426,27 @@ func (s *Service) authorizedTypeReviewer(ctx context.Context, tx pgx.Tx, actor a
 		return typeActionContext{}, refuse(info.Reference, info.Office, domain.ErrForbidden)
 	}
 	return data, nil
+}
+
+// Each pinned tier requires exactly one decision. Replay the recorded votes
+// and the proposed signer through the shared separation and ordering rules.
+func (reg TypeRegistration) nextReview(votes []approval.Vote, contributors []domain.PrincipalID, actor domain.PrincipalID) (typeReviewTier, error) {
+	if reg.State != TypeRegistrationStatePending || len(votes) >= len(reg.reviewChain) {
+		return typeReviewTier{}, ErrStateConflict
+	}
+	review := approval.Review{
+		Maker: domain.PrincipalID(reg.Requester), Contributors: contributors,
+		Roles: []string{string(auth.RoleChecker), string(auth.RoleSupervisor)},
+	}
+	for _, role := range reg.reviewChain {
+		review.Schedule.Chain = append(review.Schedule.Chain, approval.Level{Role: role, Minimum: 1})
+	}
+	role := reg.reviewChain[len(votes)]
+	progress, err := review.Evaluate(append(votes, approval.Vote{Signer: actor, Role: role}))
+	if err != nil {
+		return typeReviewTier{}, domain.ErrForbidden
+	}
+	return typeReviewTier{number: len(votes) + 1, role: role, final: progress.Complete}, nil
 }
 
 func (s *Service) typeApprovalEffectiveStart(reg TypeRegistration, today string) string {

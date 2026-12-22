@@ -6,6 +6,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/approval"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
@@ -16,22 +17,19 @@ type typeReviewTier struct {
 }
 
 // The caller holds the registration row lock through the decision and transition.
-func nextTypeReview(ctx context.Context, tx pgx.Tx, reg TypeRegistration, actor domain.PrincipalID) (typeReviewTier, error) {
-	var completed int
-	var participated, held bool
-	err := tx.QueryRow(ctx, `SELECT count(*),coalesce(bool_or(principal=$2),false),
- EXISTS (SELECT FROM legal_referral WHERE registration=$1 AND state='open')
- FROM type_review_decision WHERE registration=$1`, reg.Reference, actor).Scan(&completed, &participated, &held)
+func typeReviewVotes(ctx context.Context, tx pgx.Tx, ref string) ([]approval.Vote, error) {
+	var held bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM legal_referral WHERE registration=$1 AND state='open')`, ref).Scan(&held); err != nil {
+		return nil, err
+	}
+	if held {
+		return nil, ErrStateConflict
+	}
+	rows, err := tx.Query(ctx, `SELECT principal,reviewer_role FROM type_review_decision WHERE registration=$1 ORDER BY tier`, ref)
 	if err != nil {
-		return typeReviewTier{}, err
+		return nil, err
 	}
-	if reg.State != TypeRegistrationStatePending || held || completed >= len(reg.reviewChain) {
-		return typeReviewTier{}, ErrStateConflict
-	}
-	if participated {
-		return typeReviewTier{}, domain.ErrForbidden
-	}
-	return typeReviewTier{number: completed + 1, role: reg.reviewChain[completed], final: completed+1 == len(reg.reviewChain)}, nil
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[approval.Vote])
 }
 
 func (tier typeReviewTier) record(ctx context.Context, tx pgx.Tx, ref string, principal domain.PrincipalID, decision, reason string, now time.Time) error {
