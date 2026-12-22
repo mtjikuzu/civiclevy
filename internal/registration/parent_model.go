@@ -109,6 +109,10 @@ type TaxpayerStatusView struct {
 	ReadOnly             bool                    `json:"read_only,omitempty"`
 }
 
+// ParentStateUnknown indicates that no parent transition was visible at
+// the requested day and cutoff. It is never a writable taxpayer status.
+const ParentStateUnknown = "unknown"
+
 // EffectivePermissionsView is the dated permission derivation for a taxpayer.
 // Each permission combines the parent status history, the type status history
 // and current eligibility, so either history alone can never grant access.

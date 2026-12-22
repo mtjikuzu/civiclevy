@@ -46,7 +46,7 @@ func (s *Service) registryProjection(ctx context.Context, tx pgx.Tx, taxpayer Ta
 	if err != nil {
 		return registryView{}, err
 	}
-	parent := parentStateAsOf(knownHistory(history, at.Cutoff), at.Date, "unknown")
+	parent := parentStateAsOf(knownHistory(history, at.Cutoff), at.Date, ParentStateUnknown)
 	members, err := membershipsAt(ctx, tx, taxpayer.Reference, at)
 	if err != nil {
 		return registryView{}, err
