@@ -5075,7 +5075,7 @@ paths:
       operationId: post_api_v1_suspension_cases_reference_approve
       tags: [Tax types]
       summary: Perform the final suspension decision
-      description: Executes the suspension only after all three gates are recorded as passed and only for a different authorised checker than the initiator. Missing, failed or stale gates and same-actor, unprivileged or out-of-scope callers are rejected without side effects.
+      description: Approves the suspension only after all three gates are recorded as passed and only for a different authorised checker than the initiator. A start before approval is refused. A future start stays cleared until the daily run rechecks all gates on the start date. Missing, failed or stale gates and same-actor, unprivileged or out-of-scope callers are rejected without side effects.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -5094,7 +5094,7 @@ paths:
               example: { $ref: '#/components/examples/SuspensionCaseDecisionRequestExample' }
       responses:
         '200':
-          description: Executed suspension case
+          description: Executed or scheduled suspension case
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SuspensionCase' }
@@ -7418,6 +7418,7 @@ components:
         tax_type: { type: string }
         state: { type: string, enum: [opened, checks_recorded, blocked, cleared, executed, rejected, withdrawn] }
         revision: { type: integer }
+        start_date: { type: string, format: date }
         gates:
           type: array
           items: { $ref: '#/components/schemas/SuspensionGateView' }
@@ -8706,7 +8707,7 @@ components:
         proposed_state: { type: string, enum: [suspended, active, closed, cancelled] }
         reason: { type: string, maxLength: 500 }
         supporting_reference: { type: string, maxLength: 160, description: Required for reactivation and closure proposals. }
-        event_date: { type: string, format: date, description: Required for reactivation and closure proposals; must not be in the future. }
+        event_date: { type: string, format: date, description: The requested suspension start must be today or later and defaults to today. Reactivation and closure require a date no later than today. }
         verification: { $ref: '#/components/schemas/DeregistrationVerificationRequest' }
     DeregistrationVerificationRequest:
       type: object

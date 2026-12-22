@@ -526,72 +526,67 @@ func (s *Service) suspensionTaskSLADays() int {
 	return defaultSuspensionTaskSLADays
 }
 
-// ApproveSuspensionCase re-evaluates all checks, refuses same-actor approval
-// and blocked or stale checks, and atomically executes the suspension of only
-// the target tax type with owner notification and filing pause instruction.
+// ApproveSuspensionCase schedules a future start or executes a same-day suspension.
 func (s *Service) ApproveSuspensionCase(ctx context.Context, actor auth.Principal, requestID, reference string,
 	req SuspensionCaseDecisionRequest) (SuspensionCase, error) {
 	if s.store == nil {
 		return SuspensionCase{}, fmt.Errorf("approve suspension case: store unavailable")
 	}
 	now := s.clock.Now().UTC()
-	reason, err := s.prepareSuspensionApproval(ctx, actor, reference, req, now)
-	if err != nil {
-		return SuspensionCase{}, unwrapRefusal(err)
-	}
-	out, err := s.executeApprovalTx(ctx, actor, requestID, reference, reason, now)
-	if err != nil {
-		return SuspensionCase{}, unwrapRefusal(err)
-	}
-	return out, nil
-}
-
-func (s *Service) prepareSuspensionApproval(ctx context.Context, actor auth.Principal, reference string,
-	req SuspensionCaseDecisionRequest, now time.Time) (string, error) {
-	current, err := s.loadCaseForApproval(ctx, actor, reference)
-	if err != nil {
-		return "", err
-	}
-	if err := s.authorizeSuspensionFinalChecker(ctx, actor, current); err != nil {
-		return "", err
-	}
-	if req.Revision != nil && *req.Revision != current.Revision {
-		return "", ErrStaleRevision
-	}
-	reason, err := parseSuspensionReason(req.Reason, false)
-	if err != nil {
-		return "", err
-	}
-	recorded, err := loadSuspensionChecks(ctx, s.store, reference)
-	if err != nil {
-		return "", err
-	}
-	if err := ValidateSuspensionChecks(recorded, now, defaultSuspensionCheckMaxAge); err != nil {
-		return "", err
-	}
-	if current.State != SuspensionCaseStateCleared {
-		return "", &SuspensionBlockedError{Blocking: blockingCheckNames(recorded)}
-	}
-	return reason, nil
-}
-
-func (s *Service) executeApprovalTx(ctx context.Context, actor auth.Principal, requestID, reference, reason string,
-	now time.Time) (SuspensionCase, error) {
 	var out SuspensionCase
+	var denied error
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		c, checks, data, err := s.lockSuspensionApproval(ctx, tx, actor, reference, now)
 		if err != nil {
 			return err
 		}
-		out, err = s.executeSuspensionTx(ctx, tx, suspensionExecuteInput{
-			actor: actor, requestID: requestID, c: c, data: data, checks: checks, reason: reason, now: now,
-		})
+		if req.Revision != nil && *req.Revision != c.Revision {
+			return ErrStaleRevision
+		}
+		reason, err := parseSuspensionReason(req.Reason, false)
+		if err != nil {
+			return err
+		}
+		today := suspensionToday(now)
+		if c.FinalChecker != "" || c.StartDate < today {
+			denied = ErrStateConflict
+			return s.recordActionFailed(ctx, tx, actor, actionFailedInput{office: data.partyInfo.Office, requestID: requestID, purpose: taxTypeRegistrationPurpose, target: data.reg.Reference, reason: refusalReason(denied)})
+		}
+		in := suspensionExecuteInput{actor: actor, requestID: requestID, c: c, data: data, checks: checks, reason: reason, now: now}
+		if c.StartDate > today {
+			out, err = s.scheduleSuspensionTx(ctx, tx, in)
+		} else {
+			out, err = s.executeSuspensionTx(ctx, tx, in)
+		}
 		return err
 	})
 	if err != nil {
+		return SuspensionCase{}, unwrapRefusal(err)
+	}
+	return out, denied
+}
+
+func (s *Service) scheduleSuspensionTx(ctx context.Context, tx pgx.Tx, in suspensionExecuteInput) (SuspensionCase, error) {
+	c, data := in.c, in.data
+	if err := s.checkTypeMove(data, TypeStatusProposalSuspended); err != nil {
 		return SuspensionCase{}, err
 	}
-	return out, nil
+	c.FinalChecker = string(in.actor.ID)
+	if in.reason != "" {
+		c.Reason = in.reason
+	}
+	if err := saveSuspensionApproval(ctx, tx, c, in.now); err != nil {
+		return SuspensionCase{}, err
+	}
+	if err := s.writeHistory(ctx, tx, historyInput{target: data.reg.Reference, revision: data.reg.Revision, action: ActionSuspensionScheduled,
+		actor: in.actor.ID, office: data.partyInfo.Office, previous: data.reg.State, next: data.reg.State, changed: []string{fieldSuspensionCase},
+		reason: c.Reason, purpose: taxTypeRegistrationPurpose, channel: channelStaff, requestID: in.requestID}); err != nil {
+		return SuspensionCase{}, err
+	}
+	c.Revision++
+	c.UpdatedAt = in.now
+	c.Checks = in.checks
+	return c, nil
 }
 
 func (s *Service) lockSuspensionApproval(ctx context.Context, tx pgx.Tx, actor auth.Principal,
@@ -609,6 +604,13 @@ func (s *Service) lockSuspensionApproval(ctx context.Context, tx pgx.Tx, actor a
 	if string(actor.ID) == c.Supervisor {
 		return SuspensionCase{}, nil, typeActionContext{}, &SuspensionSameActorError{Actor: string(actor.ID)}
 	}
+	data, err := loadSuspensionContext(ctx, tx, c, true)
+	if err != nil {
+		return SuspensionCase{}, nil, typeActionContext{}, err
+	}
+	if err := s.authorizeSuspensionChecker(ctx, tx, actor, data); err != nil {
+		return SuspensionCase{}, nil, typeActionContext{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
+	}
 	checks, err := loadSuspensionChecks(ctx, tx, c.Reference)
 	if err != nil {
 		return SuspensionCase{}, nil, typeActionContext{}, err
@@ -618,13 +620,6 @@ func (s *Service) lockSuspensionApproval(ctx context.Context, tx pgx.Tx, actor a
 	}
 	if c.State != SuspensionCaseStateCleared {
 		return SuspensionCase{}, nil, typeActionContext{}, &SuspensionBlockedError{Blocking: blockingCheckNames(checks)}
-	}
-	data, err := loadSuspensionContext(ctx, tx, c, true)
-	if err != nil {
-		return SuspensionCase{}, nil, typeActionContext{}, err
-	}
-	if err := s.authorizeSuspensionChecker(ctx, tx, actor, data); err != nil {
-		return SuspensionCase{}, nil, typeActionContext{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
 	}
 	return c, checks, data, nil
 }
@@ -649,7 +644,13 @@ func (s *Service) executeSuspensionTx(ctx context.Context, tx pgx.Tx, in suspens
 	if !ok {
 		return SuspensionCase{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
 	}
-	executed, err := markSuspensionCaseExecuted(ctx, tx, c.Reference, c.Revision, string(actor.ID), reason, now)
+	channel := channelStaff
+	if c.FinalChecker == "" {
+		c.FinalChecker = string(actor.ID)
+	} else {
+		channel = channelService
+	}
+	executed, err := markSuspensionCaseExecuted(ctx, tx, c.Reference, c.Revision, c.FinalChecker, reason, now)
 	if err != nil {
 		return SuspensionCase{}, err
 	}
@@ -668,7 +669,7 @@ func (s *Service) executeSuspensionTx(ctx context.Context, tx pgx.Tx, in suspens
 	if decisionReason == "" {
 		decisionReason = c.Reason
 	}
-	if err := s.writeHistory(ctx, tx, historyInput{target: data.reg.Reference, revision: data.reg.Revision, action: event.Action, actor: actor.ID, office: data.partyInfo.Office, previous: event.PreviousState, next: event.NextState, changed: event.ChangedFields, reason: decisionReason, purpose: taxTypeRegistrationPurpose, channel: channelStaff, requestID: requestID}); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: data.reg.Reference, revision: data.reg.Revision, action: event.Action, actor: actor.ID, office: data.partyInfo.Office, previous: event.PreviousState, next: event.NextState, changed: event.ChangedFields, reason: decisionReason, purpose: taxTypeRegistrationPurpose, channel: channel, requestID: requestID}); err != nil {
 		return SuspensionCase{}, err
 	}
 	if err := s.recordTypeDecision(ctx, tx, typeDecisionInput{reg: data.reg, office: data.partyInfo.Office, action: DecisionSuspended, actor: actor.ID, reason: decisionReason, now: now}); err != nil {
@@ -707,39 +708,10 @@ func (s *Service) executeSuspensionTx(ctx context.Context, tx pgx.Tx, in suspens
 	}
 	c.State = SuspensionCaseStateExecuted
 	c.Revision++
-	c.FinalChecker = string(actor.ID)
 	c.ExecutedAt = &now
 	c.UpdatedAt = now
 	c.Checks = checks
 	return c, nil
-}
-
-func (s *Service) loadCaseForApproval(ctx context.Context, actor auth.Principal, reference string) (SuspensionCase, error) {
-	c, found, err := loadSuspensionCase(ctx, s.store, reference, false)
-	if err != nil {
-		return SuspensionCase{}, err
-	}
-	if !found {
-		return SuspensionCase{}, &SuspensionCaseNotFoundError{Reference: reference}
-	}
-	if IsTerminalSuspensionCaseState(c.State) {
-		return SuspensionCase{}, &SuspensionCaseClosedError{Reference: c.Reference, State: c.State}
-	}
-	if string(actor.ID) == c.Supervisor {
-		return SuspensionCase{}, &SuspensionSameActorError{Actor: string(actor.ID)}
-	}
-	return c, nil
-}
-
-func (s *Service) authorizeSuspensionFinalChecker(ctx context.Context, actor auth.Principal, c SuspensionCase) error {
-	data, err := loadSuspensionContext(ctx, s.store, c, false)
-	if err != nil {
-		return err
-	}
-	if err := s.authorizeSuspensionChecker(ctx, s.store, actor, data); err != nil {
-		return refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
-	}
-	return nil
 }
 
 // RejectSuspensionCase closes a pending case without suspending the tax type

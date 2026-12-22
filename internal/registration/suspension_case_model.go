@@ -11,7 +11,7 @@ import (
 
 // Suspension case lifecycle states. A case is pending while it is opened,
 // has recorded checks, is blocked by a failing/escalated check, or is cleared
-// awaiting independent final approval.
+// awaiting independent final approval or its approved start date.
 const (
 	SuspensionCaseStateOpened         = "opened"
 	SuspensionCaseStateChecksRecorded = "checks_recorded"
@@ -79,6 +79,7 @@ const SuspensionRecipientProcessingManager = "processing_manager"
 
 // History actions recorded by the suspension case lifecycle.
 const (
+	ActionSuspensionScheduled     = "type_suspension_scheduled"
 	ActionSuspensionCaseOpened    = "type_suspension_case_opened"
 	ActionSuspensionCaseRejected  = "type_suspension_case_rejected"
 	ActionSuspensionCaseWithdrawn = "type_suspension_case_withdrawn"
@@ -416,6 +417,7 @@ type SuspensionCaseCheck struct {
 	TaxType             string               `json:"tax_type"`
 	State               string               `json:"state"`
 	Revision            int                  `json:"revision"`
+	StartDate           string               `json:"start_date,omitempty"`
 	Gates               []SuspensionGateView `json:"gates"`
 	GatesPassed         []string             `json:"gates_passed"`
 	GatesOutstanding    []string             `json:"gates_outstanding"`
