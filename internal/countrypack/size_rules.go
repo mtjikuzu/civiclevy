@@ -32,6 +32,9 @@ type SegmentComparison struct {
 }
 
 func (p *Pack) checkSizeRules() error {
+	if p.Sizes.HysteresisYears <= 0 {
+		return invalid("sizes.hysteresisYears", "expected positive years")
+	}
 	seen := map[string]bool{}
 	for _, floor := range p.Sizes.FactFloors {
 		if strings.TrimSpace(floor.Rule) == "" || seen[floor.Rule] || !isSizeLevel(floor.Minimum) || !p.validFloorConditions(floor) {

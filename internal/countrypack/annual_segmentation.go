@@ -1,0 +1,36 @@
+package countrypack
+
+// AnnualReview tracks a continuous spell below one assigned boundary.
+type AnnualReview struct {
+	Boundary          string
+	YearsBelow        int
+	HysteresisYears   int
+	RecommendDemotion bool
+}
+
+// ReviewSegmentation compares the classified result with the assignment that
+// remains in force until a transfer is accepted. Only crossing the cooling
+// period produces a recommendation, even if the assignment stays unchanged.
+func (p *Pack) ReviewSegmentation(boundary string, d SegmentationDecision, previous AnnualReview) AnnualReview {
+	r := AnnualReview{Boundary: boundary, HysteresisYears: p.Sizes.HysteresisYears}
+	if !d.belowBoundary(boundary) {
+		return r
+	}
+	r.YearsBelow = 1
+	if previous.Boundary == boundary {
+		r.YearsBelow += previous.YearsBelow
+		if previous.YearsBelow >= previous.HysteresisYears && previous.HysteresisYears > 0 {
+			r.HysteresisYears = previous.HysteresisYears
+			return r
+		}
+	}
+	r.RecommendDemotion = r.YearsBelow >= r.HysteresisYears
+	return r
+}
+
+func (d SegmentationDecision) belowBoundary(boundary string) bool {
+	if d.Outcome != SegmentationOutcomeClassified || d.Size == "" || d.ServiceGroup == ServiceGroupHNWI {
+		return false
+	}
+	return boundary == ServiceGroupHNWI || sizeRank(d.Size) < sizeRank(boundary)
+}

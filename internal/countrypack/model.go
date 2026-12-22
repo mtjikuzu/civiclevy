@@ -310,6 +310,7 @@ type TurnoverBand struct {
 
 // Sizes holds the size segmentation thresholds and floor boosts.
 type Sizes struct {
+	HysteresisYears   int            `json:"hysteresisYears"`
 	FactFloors        []FactFloor    `json:"factFloors,omitempty"`
 	Turnover          []TurnoverBand `json:"turnover"`
 	ImporterMinimum   string         `json:"importerMinimum"`

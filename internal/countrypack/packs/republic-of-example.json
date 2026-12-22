@@ -452,6 +452,7 @@
     }
   },
   "sizes": {
+    "hysteresisYears": 2,
     "turnover": [
       { "level": "small", "from": "100000.00" },
       { "level": "medium", "from": "1000000.00" },
