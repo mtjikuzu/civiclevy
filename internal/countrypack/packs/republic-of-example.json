@@ -268,6 +268,7 @@
     { "code": "auditor", "label": "Auditor" },
     { "code": "service", "label": "Service" },
     { "code": "supervisor", "label": "Supervisor" },
+    { "code": "commissioner", "label": "Commissioner" },
     { "code": "financial_intelligence", "label": "Financial intelligence investigator" },
     { "code": "legal_officer", "label": "Legal officer" }
   ],
@@ -569,6 +570,7 @@
             { "name": "requested", "type": "string" }
           ],
           "approver": "commissioner",
+          "chain": [{ "role": "supervisor", "minimum": 1 }, { "role": "commissioner", "minimum": 1 }],
           "guard": {
             "name": "paye-seasonal-exception",
             "expression": "current == 'monthly' && requested == 'non_regular'"
@@ -598,6 +600,7 @@
           { "name": "requested", "type": "string" }
         ],
         "approver": "commissioner",
+        "chain": [{ "role": "supervisor", "minimum": 1 }, { "role": "commissioner", "minimum": 1 }],
         "guard": {
           "name": "vat-frequency-exception",
           "expression": "(current == 'monthly' || current == 'quarterly') && (requested == 'monthly' || requested == 'quarterly' || requested == 'non_regular')"

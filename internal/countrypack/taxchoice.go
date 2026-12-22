@@ -165,6 +165,9 @@ func (p *Pack) evaluateChoice(choice TaxChoice, facts TaxChoiceFacts, batch []Ta
 	}
 	decision.VoluntaryRequired = decision.Outcome == TaxOutcomeVoluntaryOnly
 	p.addTaxEvidence(&decision, facts, cfg.evidenceChannel)
+	if cfg.records != nil && tax.Eligibility == TaxTypeVAT {
+		p.captureVAT(decision, choice, facts, batch, cfg)
+	}
 	return decision
 }
 
