@@ -180,7 +180,8 @@ func e5bAssertMissingRecordsAndRace(t *testing.T) {
 		t.Fatalf("open transfer: %v", err)
 	}
 	if err := s6.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
-		updated, err := updateTransferCaseHandedOver(ctx, tx, t6.Reference, "other", nil, fixedInstant, 99)
+		t6.Revision = 99
+		updated, err := updateTransferCaseHandedOver(ctx, tx, t6, "other", nil, fixedInstant)
 		if err != nil {
 			return err
 		}

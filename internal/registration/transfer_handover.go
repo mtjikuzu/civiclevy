@@ -151,30 +151,6 @@ func addUniqueString(seen map[string]struct{}, out *[]string, value string) {
 	*out = append(*out, value)
 }
 
-// evaluateTransferClearanceTx evaluates the two pre-handover blockers inside
-// the approval transaction: open cases and unposted returns on the dossier.
-func (s *Service) evaluateTransferClearanceTx(ctx context.Context, db store.DBTX,
-	taxpayer TaxpayerSummary) (openCases, unpostedReturns []string, err error) {
-	if s.openCases == nil {
-		return nil, nil, fmt.Errorf("open cases adapter unavailable")
-	}
-	if s.unpostedReturns == nil {
-		return nil, nil, fmt.Errorf("unposted returns adapter unavailable")
-	}
-	types, err := s.dossierTaxTypes(ctx, db, taxpayer.Reference)
-	if err != nil {
-		return nil, nil, err
-	}
-	caseSet := map[string]struct{}{}
-	returnSet := map[string]struct{}{}
-	for _, taxType := range types {
-		if err := s.collectTaxTypeBlockers(ctx, taxpayer, taxType, caseSet, returnSet); err != nil {
-			return nil, nil, err
-		}
-	}
-	return sortedKeys(caseSet), sortedKeys(returnSet), nil
-}
-
 func (s *Service) collectTaxTypeBlockers(ctx context.Context, taxpayer TaxpayerSummary, taxType string,
 	caseSet, returnSet map[string]struct{}) error {
 	query := OpenCasesQuery{Taxpayer: taxpayer.Reference, TIN: taxpayer.TIN, TaxType: taxType}
@@ -231,8 +207,8 @@ func sortedKeys(set map[string]struct{}) []string {
 
 // ApproveTransfer authorises handover of a pending transfer from the sending
 // office. Only an independent supervisor in the sending office may approve.
-// Open cases and unposted returns block approval without changing state. When
-// both checks clear, the transfer becomes transferred, the receiving office
+// Open cases, unposted returns and overdue unfiled periods block approval.
+// When clearance succeeds, the transfer becomes transferred, the receiving office
 // gains scoped dossier access and exactly one acceptance task is created with
 // the dossier's evidence references.
 func (s *Service) ApproveTransfer(ctx context.Context, actor auth.Principal, requestID,
@@ -254,14 +230,9 @@ func (s *Service) ApproveTransfer(ctx context.Context, actor auth.Principal, req
 		if err != nil {
 			return TransferCase{}, err
 		}
-		openCases, unpostedReturns, err := s.evaluateTransferClearanceTx(ctx, tx, taxpayer)
+		c.Warnings, err = s.evaluateTransferClearanceTx(ctx, tx, taxpayer, now)
 		if err != nil {
-			return TransferCase{}, err
-		}
-		if len(openCases) > 0 || len(unpostedReturns) > 0 {
-			return TransferCase{}, refuse(transferTarget, c.FromOffice, &TransferBlockedError{
-				OpenCases: openCases, UnpostedReturns: unpostedReturns,
-			})
+			return TransferCase{}, refuse(transferTarget, c.FromOffice, err)
 		}
 		evidence, err := s.dossierEvidenceReferences(ctx, tx, partyInfo)
 		if err != nil {
@@ -314,8 +285,7 @@ func (s *Service) loadTransferPartyTx(ctx context.Context, tx pgx.Tx, c Transfer
 
 func (s *Service) commitTransferHandoverTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
 	requestID string, c TransferCase, evidence []string, now time.Time) (TransferCase, error) {
-	updated, err := updateTransferCaseHandedOver(ctx, tx, c.Reference, string(actor.ID),
-		evidence, now, c.Revision)
+	updated, err := updateTransferCaseHandedOver(ctx, tx, c, string(actor.ID), evidence, now)
 	if err != nil {
 		return TransferCase{}, err
 	}
@@ -333,7 +303,7 @@ func (s *Service) commitTransferHandoverTx(ctx context.Context, tx pgx.Tx, actor
 	}); err != nil {
 		return TransferCase{}, err
 	}
-	if err := s.writeHistory(ctx, tx, historyInput{target: c.Reference, revision: c.Revision, action: ActionTransferHandedOver, actor: actor.ID, office: c.FromOffice, previous: TransferStatePending, next: TransferStateTransferred, changed: []string{fieldState, "approved_by", "evidence_references"}, reason: "transfer_handover", purpose: purposeTransfer, channel: channelForActor(actor), requestID: requestID}); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: c.Reference, revision: c.Revision, action: ActionTransferHandedOver, actor: actor.ID, office: c.FromOffice, previous: TransferStatePending, next: TransferStateTransferred, changed: []string{fieldState, "approved_by", "evidence_references", "handover_warnings"}, reason: "transfer_handover", purpose: purposeTransfer, channel: channelForActor(actor), requestID: requestID}); err != nil {
 		return TransferCase{}, err
 	}
 	c.State = TransferStateTransferred

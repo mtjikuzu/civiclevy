@@ -59,32 +59,43 @@ const (
 	TransferAcceptanceStateRejected = "rejected"
 )
 
+// TransferWarning records a non-blocking finding or an unavailable source at approval.
+type TransferWarning struct {
+	Source      string `json:"source"`
+	TaxType     string `json:"tax_type"`
+	Reference   string `json:"reference,omitempty"`
+	BalanceKind string `json:"balance_kind,omitempty"`
+	Amount      string `json:"amount,omitempty"`
+	Unavailable bool   `json:"unavailable,omitempty"`
+}
+
 // TransferCase is one pending transfer opened in the taxpayer's current home
 // office with the proposed destination attached for review. The home office is
 // never changed by opening a case.
 type TransferCase struct {
-	Reference          string     `json:"reference"`
-	Taxpayer           string     `json:"taxpayer"`
-	Party              string     `json:"party"`
-	FromOffice         string     `json:"from_office"`
-	ToOffice           string     `json:"to_office"`
-	FromSegment        string     `json:"from_segment,omitempty"`
-	ToSegment          string     `json:"to_segment,omitempty"`
-	TriggerSource      string     `json:"trigger_source"`
-	State              string     `json:"state"`
-	DistrictVerified   bool       `json:"district_verified"`
-	CompanyVerified    bool       `json:"company_verified"`
-	SourceKey          string     `json:"source_key,omitempty"`
-	DestinationCountry string     `json:"destination_country,omitempty"`
-	DestinationRegion  string     `json:"destination_region,omitempty"`
-	Reason             string     `json:"reason,omitempty"`
-	RequestedBy        string     `json:"requested_by,omitempty"`
-	ApprovedBy         string     `json:"approved_by,omitempty"`
-	ApprovedAt         *time.Time `json:"approved_at,omitempty"`
-	EvidenceReferences []string   `json:"evidence_references,omitempty"`
-	Revision           int        `json:"revision"`
-	CreatedAt          time.Time  `json:"created_at"`
-	UpdatedAt          time.Time  `json:"updated_at"`
+	Reference          string            `json:"reference"`
+	Taxpayer           string            `json:"taxpayer"`
+	Party              string            `json:"party"`
+	FromOffice         string            `json:"from_office"`
+	ToOffice           string            `json:"to_office"`
+	FromSegment        string            `json:"from_segment,omitempty"`
+	ToSegment          string            `json:"to_segment,omitempty"`
+	TriggerSource      string            `json:"trigger_source"`
+	State              string            `json:"state"`
+	DistrictVerified   bool              `json:"district_verified"`
+	CompanyVerified    bool              `json:"company_verified"`
+	SourceKey          string            `json:"source_key,omitempty"`
+	DestinationCountry string            `json:"destination_country,omitempty"`
+	DestinationRegion  string            `json:"destination_region,omitempty"`
+	Reason             string            `json:"reason,omitempty"`
+	RequestedBy        string            `json:"requested_by,omitempty"`
+	ApprovedBy         string            `json:"approved_by,omitempty"`
+	ApprovedAt         *time.Time        `json:"approved_at,omitempty"`
+	Warnings           []TransferWarning `json:"warnings,omitempty"`
+	EvidenceReferences []string          `json:"evidence_references,omitempty"`
+	Revision           int               `json:"revision"`
+	CreatedAt          time.Time         `json:"created_at"`
+	UpdatedAt          time.Time         `json:"updated_at"`
 
 	// Keep the verified street address out of queue and acceptance responses.
 	destinationAddress *party.Address
@@ -116,14 +127,15 @@ func (e *transferVerificationError) Error() string {
 // TransferAcceptanceTask is the one pending acceptance task handed to the
 // receiving office with the dossier's evidence references at handover time.
 type TransferAcceptanceTask struct {
-	Reference          string    `json:"reference"`
-	Transfer           string    `json:"transfer"`
-	Taxpayer           string    `json:"taxpayer"`
-	Office             string    `json:"office"`
-	State              string    `json:"state"`
-	EvidenceReferences []string  `json:"evidence_references"`
-	CreatedAt          time.Time `json:"created_at"`
-	UpdatedAt          time.Time `json:"updated_at"`
+	Reference          string            `json:"reference"`
+	Transfer           string            `json:"transfer"`
+	Taxpayer           string            `json:"taxpayer"`
+	Office             string            `json:"office"`
+	State              string            `json:"state"`
+	Warnings           []TransferWarning `json:"warnings,omitempty"`
+	EvidenceReferences []string          `json:"evidence_references"`
+	CreatedAt          time.Time         `json:"created_at"`
+	UpdatedAt          time.Time         `json:"updated_at"`
 }
 
 // TransferBlockedError reports that one or more pre-handover clearance checks
@@ -131,6 +143,7 @@ type TransferAcceptanceTask struct {
 type TransferBlockedError struct {
 	OpenCases       []string
 	UnpostedReturns []string
+	OverduePeriods  []string
 }
 
 func (e *TransferBlockedError) checks() []string {
@@ -140,6 +153,9 @@ func (e *TransferBlockedError) checks() []string {
 	}
 	if len(e.UnpostedReturns) > 0 {
 		blocking = append(blocking, SuspensionCheckUnpostedReturns)
+	}
+	if len(e.OverduePeriods) > 0 {
+		blocking = append(blocking, "overdue unfiled periods: "+strings.Join(e.OverduePeriods, ", "))
 	}
 	return blocking
 }
