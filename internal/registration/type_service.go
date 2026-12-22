@@ -762,118 +762,12 @@ func activationBlockReason(issues []party.FieldIssue) string {
 // MembershipAsOf returns only activated memberships whose effective interval
 // covers day. An empty day defaults to the clock's current day.
 func (s *Service) MembershipAsOf(ctx context.Context, actor auth.Principal, requestID, tin, day string) ([]TypeRegistration, error) {
-	if day == "" {
-		day = s.clock.Now().UTC().Format(isoDateLayout)
-	}
-	var out []TypeRegistration
-	var outcomeErr error
-	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		registrations, err := s.membershipAsOfCore(ctx, tx, actor, requestID, tin, day)
-		if err == nil {
-			out = registrations
-			return nil
-		}
-		var ref refusal
-		if !errors.As(err, &ref) {
-			return err
-		}
-		if !ref.skipAudit {
-			office := ref.office
-			if office == "" {
-				office = refusalOffice(actor)
-			}
-			if auditErr := s.recordReadDenied(ctx, tx, actor, auditReadInput{office: office, requestID: requestID, purpose: audit.PurposeReadSearch, targetKind: refusalTargetTypeRegistration, reason: refusalReason(ref.cause)}); auditErr != nil {
-				return auditErr
-			}
-		}
-		outcomeErr = ref.cause
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	if outcomeErr != nil {
-		return nil, outcomeErr
-	}
-	return out, nil
+	view, err := s.membershipAt(ctx, actor, requestID, tin, day, "")
+	return view.members, err
 }
 
-func (s *Service) membershipAsOfCore(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID, tin, day string) ([]TypeRegistration, error) {
-	if actor.ID == "" {
-		return nil, refuse(refusalTargetTypeRegistration, "", domain.ErrForbidden)
-	}
-	if !validDay(day) {
-		return nil, refuse(refusalTargetTypeRegistration, string(actor.Office),
-			validationError(issueList{{Pointer: datePointer, Reason: reasonInvalidDate, Detail: detailInvalidDate}}))
-	}
-	if !s.pack.TINRule().ValidTIN(tin) {
-		return nil, refuse(refusalTargetTypeRegistration, string(actor.Office),
-			validationError(issueList{{Pointer: tinPointer, Reason: reasonInvalidFormat, Detail: detailInvalidTIN}}))
-	}
-	partyInfo, _, found, err := loadPartyByTIN(ctx, tx, tin)
-	if err != nil {
-		return nil, err
-	}
-	if !found {
-		return nil, refuse(refusalTargetTypeRegistration, refusalOffice(actor), domain.ErrNotFound)
-	}
-	if err := s.authorizeDossierRead(ctx, tx, actor, partyInfo); err != nil {
-		return nil, refuse(partyInfo.Reference, officeOr(string(actor.Office), refusalOffice(actor)), err)
-	}
-	taxpayer, found, err := loadTaxpayerByParty(ctx, tx, partyInfo.Reference)
-	if err != nil {
-		return nil, err
-	}
-	if !found {
-		return nil, refuse(partyInfo.Reference, partyInfo.Office, domain.ErrNotFound)
-	}
-	registrations, err := loadDatedMemberships(ctx, tx, taxpayer.Reference, day)
-	if err != nil {
-		return nil, err
-	}
-	taxpayerHistory, err := audit.ReadHistory(ctx, tx, taxpayer.Reference)
-	if err != nil {
-		return nil, err
-	}
-	parentState := parentStateAsOf(taxpayerHistory, day, taxpayer.Status)
-	if err := s.enrichDatedMemberships(ctx, tx, registrations, parentState, day); err != nil {
-		return nil, err
-	}
-	if err := s.recordRead(ctx, tx, actor, auditReadInput{office: partyInfo.Office, requestID: requestID, purpose: audit.PurposeReadSearch, targetKind: refusalTargetTypeRegistration, target: partyInfo.Reference, reason: membershipReadAuditReason}); err != nil {
-		return nil, err
-	}
-	return registrations, nil
-}
-
-func (s *Service) enrichDatedMemberships(ctx context.Context, tx pgx.Tx, registrations []TypeRegistration,
-	parentState, day string) error {
-	for i := range registrations {
-		if err := projectFrequency(ctx, tx, &registrations[i], day); err != nil {
-			return err
-		}
-		if err := hydrateDatedRegistration(ctx, tx, &registrations[i], day); err != nil {
-			return err
-		}
-		registrations[i].State = membershipStateAsOf(registrations[i], day)
-		registrations[i].ParentState = parentState
-		allowed, reason := DeriveEffectivePermission(parentState, registrations[i].State)
-		if allowed {
-			issues, err := s.typeChoiceEligibilityIssues(ctx, tx, registrations[i], day)
-			if err != nil {
-				return err
-			}
-			if len(issues) > 0 {
-				allowed = false
-				reason = RestrictionIneligible
-			}
-		}
-		registrations[i].EffectiveReason = reason
-		registrations[i].EffectiveState = "restricted"
-		if allowed {
-			registrations[i].EffectiveState = TypeRegistrationStateActive
-		}
-	}
-	return nil
+func (s *Service) membershipAt(ctx context.Context, actor auth.Principal, requestID, tin, day, recorded string) (registryView, error) {
+	return s.registryRead(ctx, actor, tin, day, recorded, auditReadInput{requestID: requestID, purpose: audit.PurposeReadSearch, targetKind: refusalTargetTypeRegistration, reason: membershipReadAuditReason})
 }
 
 // ListDatedMemberships is an alias for MembershipAsOf.

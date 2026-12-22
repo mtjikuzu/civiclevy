@@ -580,14 +580,18 @@ func updatePartyProfileRevision(ctx context.Context, db store.DBTX, in partyProf
 	return tag.RowsAffected() == 1, nil
 }
 
-const typeRegistrationSelect = `SELECT r.reference, r.taxpayer, r.type, r.state,
-	       to_char(r.requested_start, 'YYYY-MM-DD'), r.requester, r.requested_at,
-	       r.voluntary,r.provisional,r.request_batch, r.pack_version, r.source_application, r.revision,
+const typeRegistrationSelect = typeRegistrationIdentity + `r.state, r.revision, r.updated_at,
+ COALESCE(to_char(r.effective_end, 'YYYY-MM-DD'), ''),` + typeRegistrationFields
+
+const typeRegistrationIdentity = `SELECT r.reference, r.taxpayer, r.type, `
+
+const typeRegistrationFields = `to_char(r.requested_start, 'YYYY-MM-DD'), r.requester, r.requested_at,
+	       r.voluntary,r.provisional,r.request_batch, r.pack_version, r.source_application,
 	       COALESCE(to_char(r.effective_start, 'YYYY-MM-DD'), ''),
-	       COALESCE(to_char(r.effective_end, 'YYYY-MM-DD'), ''),
 	       COALESCE(r.frequency, ''),
-	       COALESCE(to_char(r.first_period_start, 'YYYY-MM-DD'), ''), COALESCE(to_char(r.first_period_end, 'YYYY-MM-DD'), ''),
-	       r.created_at, r.updated_at,
+	       COALESCE(to_char(r.first_period_start, 'YYYY-MM-DD'), ''),
+	       COALESCE(to_char(r.first_period_end, 'YYYY-MM-DD'), ''),
+	       r.created_at,
 	       COALESCE(to_char(r.archived_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), ''),
 	       COALESCE(to_char(r.terminal_event_date, 'YYYY-MM-DD'), ''),
 	       r.retention_years,
@@ -601,10 +605,10 @@ const typeRegistrationSelect = `SELECT r.reference, r.taxpayer, r.type, r.state,
 func scanTypeRegistration(scanner rowScanner) (TypeRegistration, error) {
 	var r TypeRegistration
 	if err := scanner.Scan(
-		&r.Reference, &r.Taxpayer, &r.Type, &r.State, &r.RequestedStart,
+		&r.Reference, &r.Taxpayer, &r.Type, &r.State, &r.Revision, &r.UpdatedAt, &r.EffectiveEnd, &r.RequestedStart,
 		&r.Requester, &r.RequestedAt, &r.Voluntary, &r.Provisional, &r.requestBatch, &r.PackVersion,
-		&r.SourceApplication, &r.Revision, &r.EffectiveStart, &r.EffectiveEnd,
-		&r.Frequency, &r.FirstPeriodStart, &r.FirstPeriodEnd, &r.CreatedAt, &r.UpdatedAt,
+		&r.SourceApplication, &r.EffectiveStart,
+		&r.Frequency, &r.FirstPeriodStart, &r.FirstPeriodEnd, &r.CreatedAt,
 		&r.ArchivedAt, &r.TerminalEventDate, &r.RetentionYears, &r.RetentionUntil,
 		&r.compulsory, &r.compulsorySource, &r.compulsoryEvidence, &r.statutoryStart,
 		&r.approvedBy, &r.approvedAt, &r.BranchReference, &r.FIN, &r.Dormant, &r.Exempt, &r.Details,

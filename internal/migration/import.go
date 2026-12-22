@@ -45,7 +45,7 @@ type ImportResult struct {
 func (s *Service) Import(ctx context.Context, actor auth.Principal, id string, in ImportRequest) (ImportResult, error) {
 	c := batchCommand{actor, id, in.Source}
 	var work []ImportRow
-	err := s.batchTx(ctx, c, func(tx pgx.Tx, _ string) error {
+	err := s.batchTx(ctx, c, func(tx pgx.Tx, _ storedBatch) error {
 		if in.Limit < 0 {
 			return domain.ErrBadRequest
 		}
@@ -60,7 +60,7 @@ func (s *Service) Import(ctx context.Context, actor auth.Principal, id string, i
 		return ImportResult{}, err
 	}
 	for _, item := range work {
-		err = s.batchTx(ctx, c, func(tx pgx.Tx, _ string) error {
+		err = s.batchTx(ctx, c, func(tx pgx.Tx, _ storedBatch) error {
 			return s.importRow(ctx, tx, c, item)
 		})
 		if err != nil {
@@ -68,7 +68,7 @@ func (s *Service) Import(ctx context.Context, actor auth.Principal, id string, i
 		}
 	}
 	out := ImportResult{Source: in.Source}
-	err = s.batchTx(ctx, c, func(tx pgx.Tx, _ string) error {
+	err = s.batchTx(ctx, c, func(tx pgx.Tx, _ storedBatch) error {
 		rows, err := importRows(ctx, tx, c.source)
 		if err != nil {
 			return err

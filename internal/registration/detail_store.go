@@ -3,6 +3,7 @@ package registration
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -50,14 +51,24 @@ func approveDetails(ctx context.Context, tx pgx.Tx, reg TypeRegistration, v deta
 }
 
 func projectDetails(ctx context.Context, db store.DBTX, reg *TypeRegistration, day string) error {
+	return projectDetailsAt(ctx, db, reg, day, nil)
+}
+
+func projectDetailsAt(ctx context.Context, db store.DBTX, reg *TypeRegistration, day string, cutoff *time.Time) error {
 	if reg.EffectiveStart == "" {
 		return nil
 	}
-	err := db.QueryRow(ctx, `SELECT version,details,COALESCE(to_char(effective_start,'YYYY-MM-DD'),$3),
- COALESCE(to_char(effective_end,'YYYY-MM-DD'),''),COALESCE(provisional,$4),COALESCE(dormant,$5),COALESCE(exempt,$6)
- FROM type_registration_details WHERE registration=$1 AND (version=1 OR approved_by IS NOT NULL)
- AND (effective_start IS NULL OR effective_start<=$2) AND (effective_end IS NULL OR effective_end>=$2)`,
-		reg.Reference, day, reg.EffectiveStart, reg.Provisional, reg.Dormant, reg.Exempt).Scan(&reg.DetailsVersion, &reg.Details, &reg.DetailsStart, &reg.DetailsEnd, &reg.Provisional, &reg.Dormant, &reg.Exempt)
+	err := db.QueryRow(ctx, `WITH known AS (
+ SELECT *, lead(effective_start) OVER (ORDER BY version)-1 AS known_end
+ FROM type_registration_details d WHERE registration=$1 AND (version=1 OR
+ (approved_by IS NOT NULL AND ($7::timestamptz IS NULL OR EXISTS (
+ SELECT 1 FROM history_record h WHERE h.target=d.registration AND h.action='details_approved'
+ AND h.metadata->>'details_version'=d.version::text AND h.recorded_at <= $7))))
+ )
+ SELECT version,details,COALESCE(to_char(effective_start,'YYYY-MM-DD'),$3),
+ COALESCE(to_char(known_end,'YYYY-MM-DD'),''),COALESCE(provisional,$4),COALESCE(dormant,$5),COALESCE(exempt,$6)
+ FROM known WHERE effective_start IS NULL OR effective_start<=$2 ORDER BY version DESC LIMIT 1`,
+		reg.Reference, day, reg.EffectiveStart, reg.Provisional, reg.Dormant, reg.Exempt, cutoff).Scan(&reg.DetailsVersion, &reg.Details, &reg.DetailsStart, &reg.DetailsEnd, &reg.Provisional, &reg.Dormant, &reg.Exempt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}

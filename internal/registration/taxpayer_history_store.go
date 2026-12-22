@@ -47,6 +47,21 @@ func ownershipAt(ctx context.Context, db store.DBTX, taxpayer, day string, cutof
 	return &version, payload, err
 }
 
+const membershipTransitionJoin = ` JOIN LATERAL (
+		   SELECT target_revision, next_state, recorded_at FROM history_record
+		   WHERE target = r.reference AND purpose = 'tax_type_registration' AND recorded_at <= $3
+		     AND action = ANY($4)
+		     AND CASE action
+		         WHEN $5 THEN r.effective_start
+		         WHEN $6 THEN r.effective_end
+		         ELSE (recorded_at AT TIME ZONE 'UTC')::date END <= $2::date
+		   ORDER BY id DESC LIMIT 1
+		 ) h ON h.next_state IN ('active', 'suspended')`
+
+func membershipActions() []string {
+	return []string{ActionTypeRegistrationActivated, ActionTypeRegistrationSuspended, ActionTypeRegistrationReactivated, ActionTypeRegistrationClosed}
+}
+
 // Use the transition known at the cutoff, never the current mutable state.
 // Activation and closure use membership boundaries. Other transitions apply
 // on their UTC recording day, just as in membershipStateAsOf.
@@ -56,16 +71,7 @@ func registrationsAt(ctx context.Context, db store.DBTX, taxpayer, day string, c
 		 to_char(r.effective_start, 'YYYY-MM-DD'), COALESCE(r.fin, ''), r.branch_reference,
 		 COALESCE(f.frequency, r.frequency, ''), d.details, r.dormant, r.exempt
 		 FROM type_registration r
-		 JOIN LATERAL (
-		   SELECT target_revision, next_state, recorded_at FROM history_record
-		   WHERE target = r.reference AND purpose = 'tax_type_registration' AND recorded_at <= $3
-		     AND action = ANY($4)
-		     AND CASE action
-		         WHEN $5 THEN r.effective_start
-		         WHEN $6 THEN r.effective_end
-		         ELSE (recorded_at AT TIME ZONE 'UTC')::date END <= $2::date
-		   ORDER BY recorded_at DESC, id DESC LIMIT 1
-		 ) h ON h.next_state IN ('active', 'suspended')
+		`+membershipTransitionJoin+`
 		 LEFT JOIN type_registration_details d ON d.registration = r.reference
 		 LEFT JOIN LATERAL (
 		   SELECT frequency FROM filing_frequency_instruction
@@ -74,8 +80,7 @@ func registrationsAt(ctx context.Context, db store.DBTX, taxpayer, day string, c
 		 ) f ON true
 		 WHERE r.taxpayer = $1 AND r.effective_start <= $2::date
 		 ORDER BY r.requested_at, r.reference`, taxpayer, day, cutoff,
-		[]string{ActionTypeRegistrationActivated, ActionTypeRegistrationSuspended, ActionTypeRegistrationReactivated, ActionTypeRegistrationClosed},
-		ActionTypeRegistrationActivated, ActionTypeRegistrationClosed)
+		membershipActions(), ActionTypeRegistrationActivated, ActionTypeRegistrationClosed)
 	if err != nil {
 		return nil, err
 	}
