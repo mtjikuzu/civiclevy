@@ -2441,7 +2441,8 @@ func (s *Service) carryOnboardingTypeRequests(ctx context.Context, tx pgx.Tx, in
 	}); err != nil {
 		return err
 	}
-	if len(requestedTypes) == 0 {
+	mandatory, requestedTypes := s.splitMandatoryTypes(app, requestedTypes, now.Format(isoDateLayout))
+	if len(mandatory)+len(requestedTypes) == 0 {
 		return nil
 	}
 	contributors, err := loadContributors(ctx, tx, app.Reference)
@@ -2459,31 +2460,34 @@ func (s *Service) carryOnboardingTypeRequests(ctx context.Context, tx pgx.Tx, in
 	if packVersion == "" {
 		packVersion = s.pack.Edition
 	}
-	runApproval := app.Compulsory != nil || app.Purpose == party.PurposeDigitalVAT
-	regs, err := s.persistTypeRegistrations(ctx, tx, typePersistInput{
+	input := typePersistInput{
 		taxpayer: taxpayer.Reference, requester: requester, office: app.Office,
-		sourceApplication: app.Reference, packVersion: packVersion, choices: requestedTypes,
+		sourceApplication: app.Reference, packVersion: packVersion,
 		contributors: contributors, actor: actor, channel: channelService, now: now, requestID: requestID,
-		compulsory: app.Compulsory, approvedBy: app.compulsoryApprovedBy,
-		approvedAt: app.compulsoryApprovedAt, runApproval: runApproval,
-	})
-	if err != nil {
-		return err
 	}
-	if !runApproval {
-		return freezeOnboardingTypeEvidence(ctx, tx, app, regs)
-	}
-	if app.Purpose == party.PurposeDigitalVAT && regs[0].State != TypeRegistrationStateActive && regs[0].EffectiveStart <= now.Format(isoDateLayout) {
-		return ErrStateConflict
-	}
-	if app.Compulsory != nil {
-		if err := s.applyCompulsoryApprovalEffects(ctx, tx, compulsoryApprovalEffect{
-			app: app, taxpayer: taxpayer, regs: regs, actor: actor, requestID: requestID, now: now,
-		}); err != nil {
+	if len(mandatory) > 0 {
+		if err := s.activateMandatoryTypes(ctx, tx, input, mandatory, app.Purpose == party.PurposeDigitalVAT); err != nil {
 			return err
 		}
 	}
-	return nil
+	if len(requestedTypes) == 0 {
+		return nil
+	}
+	input.choices = requestedTypes
+	input.compulsory = app.Compulsory
+	input.approvedBy = app.compulsoryApprovedBy
+	input.approvedAt = app.compulsoryApprovedAt
+	input.runApproval = app.Compulsory != nil
+	regs, err := s.persistTypeRegistrations(ctx, tx, input)
+	if err != nil {
+		return err
+	}
+	if app.Compulsory == nil {
+		return freezeOnboardingTypeEvidence(ctx, tx, app, regs)
+	}
+	return s.applyCompulsoryApprovalEffects(ctx, tx, compulsoryApprovalEffect{
+		app: app, taxpayer: taxpayer, regs: regs, actor: actor, requestID: requestID, now: now,
+	})
 }
 
 type completionContext struct {
@@ -3002,6 +3006,7 @@ type typePersistInput struct {
 	approvedBy        string
 	approvedAt        *time.Time
 	runApproval       bool
+	mandatory         bool
 }
 
 func (s *Service) persistTypeRegistrations(ctx context.Context, tx pgx.Tx, in typePersistInput) ([]TypeRegistration, error) {
@@ -3020,7 +3025,7 @@ func (s *Service) persistTypeRegistrations(ctx context.Context, tx pgx.Tx, in ty
 		start := typeChoiceStart(choice, in.compulsory, registrationDay)
 		category := tax.Category(choice.Details)
 		reg := TypeRegistration{
-			requestBatch: batch, Provisional: tax.Provisional || category.Provisional,
+			mandatory: in.mandatory, requestBatch: batch, Provisional: tax.Provisional || category.Provisional,
 			Details: choice.Details, Dormant: category.Dormant, Exempt: category.Exempt,
 			BranchReference: choice.BranchReference,
 			Reference:       typeRegistrationReference(), Taxpayer: in.taxpayer, Type: choice.Type,
