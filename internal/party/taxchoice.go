@@ -25,7 +25,12 @@ func TaxChoiceFacts(profile Profile, today string, initial, skipStart bool) coun
 	if profile.EmployeeCount != nil {
 		employees = *profile.EmployeeCount
 	}
+	openBranches := make(map[string]bool, len(profile.Branches))
+	for _, branch := range profile.Branches {
+		openBranches[branch.Reference] = branch.OpeningDate <= today && (branch.ClosingDate == "" || today < branch.ClosingDate)
+	}
 	return countrypack.TaxChoiceFacts{
+		OpenBranches:      openBranches,
 		Individual:        profile.GivenNames != nil && profile.LegalForm == nil,
 		LegalForm:         profileString(profile.LegalForm),
 		SimplifiedVATOnly: profile.SimplifiedVATOnly || profile.DigitalVAT != nil,
@@ -73,10 +78,11 @@ func prepareTaxChoices(choices []countrypack.TaxChoice, pack *countrypack.Pack, 
 	issues := issueList{}
 	bad := map[int]bool{}
 	normalized := make([]countrypack.TaxChoice, 0, len(choices))
-	seen := map[string]bool{}
+	seen := map[[2]string]bool{}
 	for i, choice := range choices {
 		base := selectionPointerPrefix + strconv.Itoa(i)
 		code := strings.TrimSpace(choice.Type)
+		account := [2]string{code, choice.BranchReference}
 		switch {
 		case code == "":
 			issues.add(base+"/type", "missing", "tax type is required")
@@ -87,11 +93,11 @@ func prepareTaxChoices(choices []countrypack.TaxChoice, pack *countrypack.Pack, 
 		case !pack.HasTaxType(code):
 			issues.add(base+"/type", "unknown_code", "must be an enabled tax type")
 			bad[i] = true
-		case seen[code]:
-			issues.add(base+"/type", "duplicate", "tax type may appear only once")
+		case seen[account]:
+			issues.add(base+"/type", "duplicate", "tax type may appear only once per account")
 			bad[i] = true
 		default:
-			seen[code] = true
+			seen[account] = true
 		}
 		if len(choice.RequestedStart) > 40 {
 			issues.add(base+"/requested_start", "too_long", "requested start must be at most 40 characters")

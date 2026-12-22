@@ -7712,6 +7712,7 @@ components:
       required: [type]
       properties:
         type: { type: string, maxLength: 40, description: Country pack tax type code }
+        branch_reference: { type: string, maxLength: 64, description: Open establishment under the master TIN for pack-enabled payroll or VAT accounts. Omit for a taxpayer-wide account. }
         requested_start: { type: string, description: Date-only YYYY-MM-DD requested start day; omitted means on completion for an initial choice or the request day for a later request. The literal on_completion is returned in decisions for an initial empty start. }
         voluntary: { type: boolean, default: false }
     TaxDecision:
@@ -7719,6 +7720,7 @@ components:
       required: [type, outcome, rule_id, pack_version, reasons, provisional]
       properties:
         type: { type: string, maxLength: 40, description: Country pack tax type code }
+        branch_reference: { type: string, maxLength: 64, description: Open establishment under the master TIN for pack-enabled payroll or VAT accounts. Omit for a taxpayer-wide account. }
         outcome: { type: string, enum: [refused, voluntary_only, directly_eligible] }
         rule_id: { type: string }
         pack_version: { type: string }
@@ -8109,6 +8111,8 @@ components:
         reference: { type: string }
         taxpayer: { type: string }
         type: { type: string, maxLength: 40, description: Country pack tax type code }
+        branch_reference: { type: string, maxLength: 64, description: Open establishment under the master TIN for pack-enabled payroll or VAT accounts. Omit for a taxpayer-wide account. }
+        fin: { type: string, description: Unique sub-account number issued at approval when configured and retained after closure. }
         state: { type: string, enum: [pending, approved, rejected, active, suspended, closed, cancelled] }
         requested_start: { type: string, format: date }
         requester: { type: string }

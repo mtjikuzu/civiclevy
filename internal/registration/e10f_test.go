@@ -13,9 +13,9 @@ func TestE10fGoingConcernKeepsBothNamesAndAccountAfterRename(t *testing.T) {
 	profile := validOrganisation()
 	profile["trading_names"] = []any{"Exco Retail"}
 	f := successionFixtureWithProfile(t, "acquisition", profile)
-	// E13r owns issuance. Seed the selected VAT registration with an issued FIN.
-	if _, err := f.store.Exec(t.Context(), "UPDATE type_registration SET fin='VAT-123' WHERE reference=$1", f.registration); err != nil {
-		t.Fatal(err)
+	fin := loadTypeRegistrationByRef(t, f.testServer, f.old.Taxpayer.TIN, f.registration).FIN
+	if fin == "" {
+		t.Fatal("missing VAT FIN")
 	}
 	f.body = strings.Replace(f.body, "{", `{"going_concern":true,`, 1)
 	f.record(t)
@@ -39,7 +39,7 @@ func TestE10fGoingConcernKeepsBothNamesAndAccountAfterRename(t *testing.T) {
 	}
 	if !slices.Equal(got.PredecessorTradingNames, []string{"Exco Retail"}) ||
 		got.PredecessorName != "Example Holdings Ltd" || stringValue(got.PredecessorTradingName) != "Exco" ||
-		stringValue(got.PredecessorFIN) != "VAT-123" || got.GoingConcern == nil || !*got.GoingConcern || got.TypeReference != f.registration {
+		stringValue(got.PredecessorFIN) != fin || got.GoingConcern == nil || !*got.GoingConcern || got.TypeReference != f.registration {
 		t.Fatalf("snapshot = %v", got)
 	}
 }

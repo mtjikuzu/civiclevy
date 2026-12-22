@@ -2933,7 +2933,7 @@ func (s *Service) persistTypeRegistrations(ctx context.Context, tx pgx.Tx, in ty
 		}
 		start := typeChoiceStart(choice, in.compulsory, registrationDay)
 		reg := TypeRegistration{
-			requestBatch: batch, Provisional: tax.Provisional,
+			requestBatch: batch, Provisional: tax.Provisional, BranchReference: choice.BranchReference,
 			Reference: typeRegistrationReference(), Taxpayer: in.taxpayer, Type: choice.Type,
 			State: TypeRegistrationStatePending, RequestedStart: start, Requester: in.requester,
 			RequestedAt: in.now, Voluntary: choice.Voluntary, PackVersion: in.packVersion,
@@ -3004,7 +3004,11 @@ func (s *Service) insertTypeRegistrationRequest(ctx context.Context, tx pgx.Tx, 
 			return err
 		}
 	}
-	return s.writeTypeRequestHistory(ctx, tx, "", historyInput{target: write.reg.Reference, revision: write.reg.Revision, action: ActionTypeRegistrationRequested, actor: write.actor, office: write.office, previous: "", next: TypeRegistrationStatePending, changed: []string{fieldState, "type", "requested_start", "voluntary"}, reason: "", purpose: taxTypeRegistrationPurpose, channel: write.channel, requestID: write.requestID})
+	fields := []string{fieldState, "type", "requested_start", "voluntary"}
+	if write.reg.BranchReference != "" {
+		fields = append(fields, "branch_reference")
+	}
+	return s.writeTypeRequestHistory(ctx, tx, "", historyInput{target: write.reg.Reference, revision: write.reg.Revision, action: ActionTypeRegistrationRequested, actor: write.actor, office: write.office, previous: "", next: TypeRegistrationStatePending, changed: fields, reason: "", purpose: taxTypeRegistrationPurpose, channel: write.channel, requestID: write.requestID})
 }
 
 type initialTypeComplete struct {
@@ -3019,14 +3023,25 @@ type initialTypeComplete struct {
 	requestID  string
 }
 
+func (s *Service) assignFIN(reg *TypeRegistration) []string {
+	fields := []string{fieldState, fieldEffectiveStart}
+	tax, _ := s.pack.TaxDefinition(reg.Type)
+	if reg.FIN == "" && tax.FINPrefix != "" {
+		reg.FIN = tax.FINPrefix + "-" + rand.Text()
+		fields = append(fields, "fin")
+	}
+	return fields
+}
+
 func (s *Service) completeInitialTypeInsert(ctx context.Context, tx pgx.Tx, in initialTypeComplete) error {
-	if err := s.writeTypeRequestHistory(ctx, tx, "", historyInput{target: in.reg.Reference, revision: in.reg.Revision, action: ActionTypeRegistrationApproved, actor: in.actor, office: in.office, previous: TypeRegistrationStatePending, next: TypeRegistrationStateApproved, changed: []string{fieldState, fieldEffectiveStart}, reason: "", purpose: taxTypeRegistrationPurpose, channel: in.channel, requestID: in.requestID}); err != nil {
+	changed := s.assignFIN(in.reg)
+	if err := s.writeTypeRequestHistory(ctx, tx, "", historyInput{target: in.reg.Reference, revision: in.reg.Revision, action: ActionTypeRegistrationApproved, actor: in.actor, office: in.office, previous: TypeRegistrationStatePending, next: TypeRegistrationStateApproved, changed: changed, reason: "", purpose: taxTypeRegistrationPurpose, channel: in.channel, requestID: in.requestID}); err != nil {
 		return err
 	}
 	if err := s.recordTypeDecision(ctx, tx, typeDecisionInput{reg: *in.reg, office: in.office, action: DecisionApproved, actor: in.actor, reason: "", now: in.now}); err != nil {
 		return err
 	}
-	approved, err := approveTypeRegistration(ctx, tx, in.reg.Reference, in.reg.Revision, in.start, in.now)
+	approved, err := approveTypeRegistration(ctx, tx, in.reg.Reference, in.reg.Revision, in.start, in.now, in.reg.FIN)
 	if err != nil {
 		return err
 	}
@@ -3107,15 +3122,11 @@ func (s *Service) validateLaterTypeRequest(ctx context.Context, tx pgx.Tx, party
 	if len(selectionIssues) > 0 {
 		return nil, refuse(partyInfo.Reference, partyInfo.Office, validationError(issueList(selectionIssues)))
 	}
-	codes := make([]string, 0, len(normalized))
-	for _, choice := range normalized {
-		codes = append(codes, choice.Type)
-	}
-	reserved, err := reservedTypesForTaxpayer(ctx, tx, taxpayer.Reference, codes)
+	reserved, err := reservedTypesForTaxpayer(ctx, tx, taxpayer.Reference, normalized)
 	if err != nil {
 		return nil, err
 	}
-	if len(reserved) > 0 {
+	if reserved {
 		return nil, refuse(partyInfo.Reference, partyInfo.Office,
 			domain.NewError(domain.CodeConflict, "tax type is already reserved for this taxpayer"))
 	}
