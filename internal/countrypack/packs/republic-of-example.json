@@ -153,6 +153,7 @@
     "TZ", "UA", "UG", "UM", "US", "UY", "UZ", "VA", "VC", "VE", "VG", "VI",
     "VN", "VU", "WF", "WS", "YE", "YT", "ZA", "ZM", "ZW"
   ],
+  "establishmentCategories": [ "office", "outlet", "warehouse" ],
   "crsClassifications": [ "financial_institution", "active_nfe", "passive_nfe" ],
   "offices": [
     { "code": "A", "name": "Office A" },

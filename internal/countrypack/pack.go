@@ -100,8 +100,9 @@ type Pack struct {
 
 	Grants []Grant `json:"grants"`
 
-	ResidencyCountries []string `json:"residencyCountries"`
-	CRSClassifications []string `json:"crsClassifications,omitempty"`
+	ResidencyCountries      []string `json:"residencyCountries"`
+	EstablishmentCategories []string `json:"establishmentCategories,omitempty"`
+	CRSClassifications      []string `json:"crsClassifications,omitempty"`
 
 	Mandates Mandates `json:"mandates"`
 

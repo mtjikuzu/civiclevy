@@ -7133,8 +7133,22 @@ components:
             longitude: { type: number }
     Branch:
       type: object
-      description: One operating branch under the same party TIN, with its own address, district, location, activity and contact.
+      description: |
+        A branch belongs to the party TIN. Supply the same reference on later
+        revisions, including after a move. Removed references cannot be reused.
+        New branches start open. To close one, supply a closing date after
+        opening and a reason. To reopen it, clear both closing fields and
+        supply a reopening reason. Keep that reason until the next closure.
+      required: [reference, name, opening_date]
       properties:
+        reference: { type: string, minLength: 1, maxLength: 64 }
+        name: { type: string, minLength: 1, maxLength: 160 }
+        establishment_category: { type: string, description: Establishment category code from the country pack. }
+        main: { type: boolean, default: false, description: Exactly one branch must be main. Select another before closing or removing it. }
+        opening_date: { type: string, format: date, description: Original opening date retained across revisions. }
+        closing_date: { type: string, format: date }
+        closing_reason: { type: string, minLength: 1, maxLength: 500 }
+        reopening_reason: { type: string, minLength: 1, maxLength: 500 }
         address: { $ref: '#/components/schemas/Address' }
         district: { type: string, description: Pack district code. }
         location: { type: string, maxLength: 160 }
@@ -7210,7 +7224,7 @@ components:
         branches:
           type: array
           items: { $ref: '#/components/schemas/Branch' }
-          description: Operating branches under the same party TIN.
+          description: Open and closed branches under the same party TIN.
         relationships:
           type: array
           items: { $ref: '#/components/schemas/Relationship' }
@@ -7288,7 +7302,7 @@ components:
         branches:
           type: array
           items: { $ref: '#/components/schemas/Branch' }
-          description: Operating branches under the same party TIN.
+          description: Open and closed branches under the same party TIN.
         relationships:
           type: array
           items: { $ref: '#/components/schemas/Relationship' }
