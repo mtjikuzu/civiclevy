@@ -86,7 +86,7 @@ Build the field client before disconnecting. The binary includes the mobile form
 
 ```sh
 go build -o civiclevy-field ./cmd/civiclevy-field
-./civiclevy-field "$HOME/field-kit" init officer-1 A
+./civiclevy-field "$HOME/field-kit" init principal-maker-a A
 ./civiclevy-field "$HOME/field-kit" capture
 ./civiclevy-field "$HOME/field-kit" status
 ```
@@ -94,6 +94,22 @@ go build -o civiclevy-field ./cmd/civiclevy-field
 Run `init` once. Enter each answer at the prompt and type `yes` to confirm the declaration. An incomplete or invalid capture saves nothing. After restarting, `status` verifies the pending packets and prints their count without displaying applicant data. Capture does not submit an application.
 
 Protect the entire directory. The owner-only `officer.key` holds the Ed25519 signing seed and AES-256-GCM key separately from the encrypted files in `queue/`. Losing the key makes the packets unreadable. Anyone with access to the key can read packets and sign as that officer.
+
+### Synchronise the field queue
+
+For the local demo, export the officer's public key in the server shell before starting the service above. In a separate deployment, verify the officer and key through a trusted channel before adding the entry to the server's JSON map of principal IDs to base64 Ed25519 public keys. Never copy the key file to the server.
+
+```sh
+export CIVICLEVY_FIELD_KEYS="$(./civiclevy-field "$HOME/field-kit" public-key)"
+```
+
+Start the sync worker on the field device after capture, even if still offline. Use HTTPS outside the loopback demo.
+
+```sh
+./civiclevy-field "$HOME/field-kit" sync -server http://127.0.0.1:8080 -principal maker-a
+```
+
+Leave it running until it prints the assisted draft references and exits. The worker decrypts locally, verifies the signature and retries transport and server failures automatically. A matching acknowledgement clears that packet. Restarting after a lost response returns the same reference. An outdated form, altered packet or refused officer stays queued for review. Complete the normal assisted evidence and submission steps using the returned reference. Synchronisation alone never issues a TIN.
 
 ### Local national eID assertions
 

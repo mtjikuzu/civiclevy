@@ -101,6 +101,7 @@ type reviseRequest struct {
 
 // Service orchestrates party draft use cases inside store transactions.
 type Service struct {
+	fieldKeys       map[string][]byte
 	scan            func(context.Context, []byte) (string, error)
 	sms             external.LocalSMS
 	companyRegistry fs.FS
@@ -304,7 +305,13 @@ func validateDraftChannel(purpose, source string, issues *issueList) {
 	}
 }
 
+func newDraftReference() string { return draftReferencePrefix + strings.ToLower(rand.Text()) }
+
 func (s *Service) newDraft(actor auth.Principal, req createRequest, now time.Time) (Draft, error) {
+	return s.newDraftWithReference(actor, req, now, newDraftReference())
+}
+
+func (s *Service) newDraftWithReference(actor auth.Principal, req createRequest, now time.Time, ref string) (Draft, error) {
 	source, owner, err := s.createAuthority(actor)
 	if err != nil {
 		return Draft{}, err
@@ -341,7 +348,7 @@ func (s *Service) newDraft(actor auth.Principal, req createRequest, now time.Tim
 		return Draft{}, &ValidationError{Issues: []FieldIssue(issues)}
 	}
 	return Draft{
-		Reference: draftReferencePrefix + strings.ToLower(rand.Text()),
+		Reference: ref,
 		Kind:      kind, Purpose: purpose, State: string(StateDraft), Revision: 1,
 		Owner: owner, Source: source, Maker: string(actor.ID),
 		Office:      draftOffice(s.pack, profile, kind, source, string(actor.Office)),
@@ -436,7 +443,7 @@ type ImportedPartialInput struct {
 // identity and contribution history without applying full-profile validation.
 func (s *Service) CreateImportedPartialTx(ctx context.Context, tx pgx.Tx, input ImportedPartialInput) (Draft, error) {
 	draft := Draft{
-		Reference: draftReferencePrefix + strings.ToLower(rand.Text()),
+		Reference: newDraftReference(),
 		Kind:      input.Kind, Purpose: purposeFull, State: string(StateDraft), Revision: 1,
 		Source: sourceAssisted, Maker: string(input.Actor.ID), Office: input.Office,
 		PackVersion: s.pack.Edition, Profile: input.Profile, Selections: []countrypack.TaxChoice{},

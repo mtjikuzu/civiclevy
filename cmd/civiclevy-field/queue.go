@@ -13,7 +13,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
+
+	"github.com/mtjikuzu/civiclevy/internal/micro"
 )
 
 type keys struct {
@@ -21,14 +22,7 @@ type keys struct {
 	Seed, Encryption []byte
 }
 
-type packet struct {
-	ID       string         `json:"id"`
-	Officer  string         `json:"officer"`
-	Office   string         `json:"office"`
-	Edition  string         `json:"pack_version"`
-	Captured time.Time      `json:"captured_at"`
-	Draft    map[string]any `json:"draft"`
-}
+type packet = micro.Packet
 
 const keyFile = "officer.key"
 
@@ -129,6 +123,16 @@ func persist(dir, name string, data []byte) error {
 }
 
 func status(dir string, out io.Writer) error {
+	count := 0
+	err := visitQueue(dir, func(_ *os.Root, _ string, _ []byte) error { count++; return nil })
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(out, "%d pending\n", count)
+	return err
+}
+
+func visitQueue(dir string, visit func(*os.Root, string, []byte) error) error {
 	k, err := loadKeys(dir)
 	if err != nil {
 		return err
@@ -148,7 +152,7 @@ func status(dir string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	count := 0
+	var failures []error
 	for _, file := range files {
 		if strings.HasPrefix(file.Name(), ".writing-") {
 			continue
@@ -159,10 +163,12 @@ func status(dir string, out io.Writer) error {
 		}
 		signed, err := aead.Open(nil, nil, sealed, []byte(file.Name()))
 		if err != nil || len(signed) <= ed25519.SignatureSize || !ed25519.Verify(pub, signed[ed25519.SignatureSize:], signed[:ed25519.SignatureSize]) {
-			return errors.New("cannot verify queued packet")
+			failures = append(failures, errors.New("cannot verify queued packet"))
+			continue
 		}
-		count++
+		if err := visit(root, file.Name(), signed); err != nil {
+			failures = append(failures, err)
+		}
 	}
-	_, err = fmt.Fprintf(out, "%d pending\n", count)
-	return err
+	return errors.Join(failures...)
 }

@@ -638,6 +638,57 @@ paths:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/parties/field-packets:
+    post:
+      operationId: post_api_v1_parties_field_packets
+      tags: [Party drafts]
+      summary: Synchronise a signed field registration
+      description: Verify the officer signature and active pack form. Save one assisted draft per signed packet ID and return its original reference on replay. Changed content conflicts. Normal evidence, submission and duplicate checks still apply.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Must equal the signed packet ID.
+          schema: { type: string, minLength: 1 }
+      x-access-policy:
+        roles: [maker]
+        ownership: none
+        office: maker_active_office
+        separation_of_duties: false
+        requires_principal: true
+        description: Only the signing maker in the captured active office may synchronise a field packet.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [signed]
+              properties:
+                signed:
+                  type: string
+                  format: byte
+                  description: Base64 encoded Ed25519 signature followed by the exact UTF-8 JSON from civiclevy-field with id, officer, office, pack_version, captured_at and draft.
+      responses:
+        '200':
+          description: Assisted capture acknowledged
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, reference]
+                properties:
+                  id: { type: string }
+                  reference: { type: string }
+              example: { id: synthetic-packet, reference: draft-synthetic }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/parties/drafts:
     post:
       operationId: post_api_v1_parties_drafts
