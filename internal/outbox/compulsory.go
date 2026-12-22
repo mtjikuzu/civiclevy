@@ -106,6 +106,7 @@ type FilingRegistrationStartNotice struct {
 	Registration    string
 	Taxpayer        string
 	TaxType         string
+	FilingCadence   string
 	FiscalYearStart string
 	EffectiveDate   string
 	Source          string
@@ -124,6 +125,7 @@ type FilingRegistrationStart struct {
 	Registration    string
 	Taxpayer        string
 	TaxType         string
+	FilingCadence   string
 	FiscalYearStart string
 	EffectiveDate   string
 	TIN             string
@@ -177,6 +179,7 @@ func AppendFilingRegistrationStart(ctx context.Context, db store.DBTX,
 			TIN:                   n.TIN,
 			TaxType:               n.TaxType,
 			EffectiveDate:         n.EffectiveDate,
+			FilingCadence:         n.FilingCadence,
 			FiscalYearStart:       n.FiscalYearStart,
 		},
 	}
@@ -216,6 +219,7 @@ func ReadFilingRegistrationStart(event Event) (FilingRegistrationStart, error) {
 		Taxpayer:        data.TaxpayerReference,
 		TaxType:         data.TaxType,
 		EffectiveDate:   data.EffectiveDate,
+		FilingCadence:   data.FilingCadence,
 		FiscalYearStart: data.FiscalYearStart,
 		TIN:             data.TIN,
 		Time:            event.Time.UTC(),

@@ -674,6 +674,16 @@ func (s *Service) activateTypeRegistrationTx(ctx context.Context, tx pgx.Tx, in 
 		}
 		eligibility = []party.FieldIssue{{Pointer: pointerTaxpayer, Reason: reasonMissing, Detail: "taxpayer or party is missing"}}
 	}
+	if len(eligibility) == 0 {
+		day, err = cadenceActivationDay(ctx, tx, *reg, day)
+		if err != nil {
+			return false, err
+		}
+		eligibility, err = s.prepareCadence(ctx, tx, reg, day)
+		if err != nil {
+			return false, err
+		}
+	}
 	if len(eligibility) > 0 {
 		return false, s.recordActivationBlockTx(ctx, tx, typeActivationBlockInput{reg: *reg, actor: actor, office: office, channel: channel, day: day, blockReason: activationBlockReason(eligibility), now: now, requestID: requestID})
 	}
@@ -696,13 +706,12 @@ func (s *Service) recordActivationBlockTx(ctx context.Context, tx pgx.Tx, in typ
 func (s *Service) commitTypeActivationTx(ctx context.Context, tx pgx.Tx, in typeActivationCommitInput) (bool, error) {
 	reg, actor, office, channel, day, event, now, requestID :=
 		in.reg, in.actor, in.office, in.channel, in.day, in.event, in.now, in.requestID
-	if reg.Compulsory != nil {
-		day = reg.Compulsory.StatutoryStart
+	if err := s.firstFilingPeriod(ctx, tx, reg, day); err != nil {
+		return false, err
 	}
-	frequency, firstPeriod := s.pack.ActivationSchedule(reg.Type, day)
 	updated, err := activateTypeRegistrationRow(ctx, tx, typeActivationRowInput{
 		reference: reg.Reference, revision: reg.Revision, effectiveStart: day,
-		frequency: frequency, firstPeriodStart: firstPeriod, now: now,
+		frequency: reg.Frequency, firstPeriodStart: reg.FirstPeriodStart, firstPeriodEnd: reg.FirstPeriodEnd, now: now,
 	})
 	if err != nil {
 		return false, err
@@ -725,13 +734,11 @@ func (s *Service) commitTypeActivationTx(ctx context.Context, tx pgx.Tx, in type
 	if err := s.issueAccountReference(ctx, tx, in); err != nil {
 		return false, err
 	}
-	if err := s.sendIncomeStart(ctx, tx, in); err != nil {
+	if err := s.sendActivationStart(ctx, tx, in); err != nil {
 		return false, err
 	}
 	reg.State = TypeRegistrationStateActive
 	reg.EffectiveStart = day
-	reg.Frequency = frequency
-	reg.FirstPeriodStart = firstPeriod
 	reg.UpdatedAt = now
 	return true, nil
 }

@@ -276,6 +276,8 @@ func (p *Pack) HasCompulsorySource(code string) bool {
 
 // TaxType is one enabled tax type in the pack catalogue.
 type TaxType struct {
+	Scheduled        bool            `json:"scheduled,omitempty"`
+	Frequency        string          `json:"frequency,omitempty"`
 	IncomeStart      string          `json:"incomeStart,omitempty"`
 	VATStartMonths   *int            `json:"vatStartMonths,omitempty"`
 	StartAlignment   string          `json:"startAlignment,omitempty"`

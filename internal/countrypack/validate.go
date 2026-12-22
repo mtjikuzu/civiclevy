@@ -809,6 +809,9 @@ func (p *Pack) checkTaxesRange() error {
 	if p.Taxes.VAT.Edition == "" {
 		return invalid("taxes.vat.edition", "missing edition")
 	}
+	if err := p.validateCadences(); err != nil {
+		return err
+	}
 	return p.validateFrequencyGuards()
 }
 
