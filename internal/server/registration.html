@@ -1,0 +1,428 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Taxpayer registration | CivicLevy</title>
+<style nonce="{{.Nonce}}">
+* { box-sizing:border-box }
+body { margin:0; color:#142f3e; background:#f3f6f7; font:1.06rem/1.55 system-ui,sans-serif; overflow-wrap:anywhere }
+header { background:#123448; color:white; border-bottom:5px solid #53c9b2 }
+header div, main { margin:auto; max-width:52rem; padding:1rem clamp(1rem,4vw,2.5rem) }
+header div { font-size:1.3rem; font-weight:750 }
+h1,h2,legend { line-height:1.2; letter-spacing:-.02em }
+h1 { font-size:clamp(1.9rem,5vw,2.6rem); margin-bottom:.5rem }
+h2,legend { font-size:1.35rem; font-weight:700 }
+fieldset,section,#errors:not(:empty) { min-width:0; margin:1.6rem 0; padding:1.25rem; border:1px solid #b7c9d0; background:white; border-radius:.5rem }
+legend { padding:0 .4rem; max-width:100% }
+.grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr)); gap:1rem }
+label { display:block; min-width:0; font-weight:600 }
+input,select,button,.action { font:inherit; border:2px solid #496574; border-radius:.3rem; min-height:3rem; padding:.5rem .65rem; color:inherit; background:white; max-width:100% }
+input,select { margin-top:.3rem; display:block; width:100%; min-width:0; font-weight:400 }
+input[readonly] { background:#edf2f4 }
+button,.action { display:inline-block; cursor:pointer; margin:.8rem .3rem 0 0; padding:.6rem 1rem; font-weight:700; background:#075949; color:white; border-color:#075949 }
+button:hover,.action:hover { background:#123448 }
+a { color:#064e85; text-underline-offset:.2em }
+li { margin:.6rem 0 }
+:focus { outline:3px solid #173451; outline-offset:3px; box-shadow:0 0 0 3px #ffcf47 }
+[aria-invalid=true],#errors:not(:empty) { border:3px solid #9c271c }
+small,#errors { color:#881a12 }
+small { display:block; font-size:1rem }
+[hidden] { display:none }
+</style>
+</head>
+<body>
+<header><div>CivicLevy</div></header>
+<main>
+<h1>Taxpayer registration</h1>
+<noscript>Enable JavaScript to complete this form.</noscript>
+<div id="errors" role="alert" tabindex="-1"></div>
+<output id="status"></output>
+<form id="start" autocomplete="off">
+<label>Applicant token<input id="token" type="password" required autocomplete="off"></label>
+<fieldset><legend>Continue a saved application</legend>
+<label>Draft reference<input id="referenceInput"></label>
+<button id="resume" type="submit">Resume draft</button>
+</fieldset>
+<fieldset><legend>Start a new application</legend>
+<div class="grid">
+<label>Register as<select id="kind"><option value="individual">Individual</option><option value="organisation">Organisation</option></select></label>
+<label id="eid">Verified eID handle (optional)<input id="eid_assertion" autocomplete="off"></label>
+</div>
+<button id="create" type="submit">Start registration</button>
+</fieldset>
+</form>
+<form id="editor" hidden autocomplete="off" novalidate>
+<h2 id="ready" tabindex="-1">Registration draft</h2>
+<button id="submit" type="button" hidden>Submit application</button>
+<p>Keep your draft reference to return later. Fields marked * are required. Save to check your answers before submitting.</p>
+<div id="fields"></div>
+<fieldset><legend>Supporting document</legend>
+<p id="attached"></p>
+<p>Attach a file for this revision using your evidence reference. Attach it again if you change the draft.</p>
+<label>File ({{range .Pack.Evidence.Types}}{{.}} {{end}}up to {{.Pack.Evidence.MaxMB}} MB)<input type="file" id="content"></label>
+<div class="grid">
+<label>Issued on<input type="date" id="issued_on"></label>
+<label>Expires on<input type="date" id="expires_on"></label>
+</div>
+</fieldset>
+<button type="submit" id="save">Save and check draft</button>
+</form>
+<section hidden id="result">
+<h2 id="ack" tabindex="-1">Application received</h2>
+<p id="confirmation"></p>
+<a class="action" id="receipt" hidden>Download signed receipt (JSON)</a>
+</section>
+</main>
+<script nonce="{{.Nonce}}">
+"use strict";
+const get = id => document.getElementById(id);
+const choices = {{.Choices}};
+const countries = {{.Pack.Jurisdictions}}.map(c => ({code:c.code,label:c.name}));
+const roles = {{.Roles}};
+const subtypes = [
+{{range .Pack.Subtypes}}{kind:{{.Kind}},code:{{.Code}},label:{{.Label}},form:{{.LegalForm}},fields:{{.RequiredFields}}},{{end}}
+];
+const drafts = "/api/v1/parties/drafts";
+const editor = get("editor");
+const summary = get("errors");
+const controls = new Map();
+let draft, busy = false;
+let pending;
+get("content").accept = {{.Pack.Evidence.Types}}.join(",");
+get("kind").onchange = () => { get("eid").hidden = get("kind").value !== "individual"; };
+
+async function request(path, method="GET", data) {
+    const headers = {"X-Synthetic-Principal":get("token").value.trim()};
+    const body = JSON.stringify(data);
+    if (body) {
+        if (pending?.path !== path || pending.body !== body) {
+            pending = {path, body, key:crypto.randomUUID()};
+        }
+        headers["Idempotency-Key"] = pending.key;
+        headers["Content-Type"] = "application/json";
+    }
+    const response = await fetch(path,{method,headers,body,cache:"no-store",redirect:"error"});
+    const value = await response.json();
+    if (response.status < 500) pending = undefined;
+    if (!response.ok) throw value;
+    return value;
+}
+
+function clearErrors() {
+    summary.replaceChildren();
+    for (const input of document.querySelectorAll("[aria-invalid]")) {
+        input.removeAttribute("aria-invalid");
+        input.removeAttribute("aria-describedby");
+    }
+    document.querySelectorAll("small").forEach(node => node.remove());
+}
+
+function target(pointer) {
+    const aliases = {"/profile/addresses":get("fields").querySelector("[data-physical]")?.id,"/profile/contact":"contact/email",
+        "/reference":"evidence/reference","/media_type":"content","/profile/ownership":"ownership"};
+    if (pointer.startsWith("/evidence/")) return get("content");
+    return controls.get(pointer) ?? get(aliases[pointer] ?? pointer.slice(1));
+}
+
+function showErrors(issues, message) {
+    const list = document.createElement("ol");
+    for (const {pointer,detail} of issues) {
+        const item = document.createElement("li");
+        const input = target(pointer);
+        if (input) {
+            const link = document.createElement("a");
+            link.href = "#"+input.id;
+            link.textContent = (input.dataset.title ?? input.labels?.[0]?.innerText ?? input.textContent)+" · "+detail;
+            link.onclick = event => { event.preventDefault(); input.focus(); };
+            item.append(link);
+            const note = document.createElement("small");
+            note.id = "issue-"+list.childElementCount;
+            note.textContent = detail;
+            input.after(note);
+            input.setAttribute("aria-invalid","true");
+            input.setAttribute("aria-describedby", [input.getAttribute("aria-describedby"),note.id].filter(Boolean).join(" "));
+        } else item.textContent = detail;
+        list.append(item);
+    }
+    summary.replaceChildren(message, list);
+    summary.focus();
+}
+
+async function perform(action) {
+    if (busy) return;
+    busy = true;
+    editor.querySelectorAll("fieldset").forEach(set => set.disabled = true);
+    clearErrors();
+    get("status").textContent = "Checking application…";
+    try {
+        await action();
+    } catch (error) {
+        showErrors(error.errors ?? [], error.detail ?? "Unable to finish. Check your connection and try again.");
+    } finally {
+        editor.querySelectorAll("fieldset").forEach(set => set.disabled = false);
+        busy = false;
+        get("status").textContent = "";
+    }
+}
+
+function group(title) {
+    const set = document.createElement("fieldset");
+    const legend = document.createElement("legend");
+    legend.textContent = title;
+    const grid = document.createElement("div");
+    grid.className = "grid";
+    set.append(legend,grid);
+    get("fields").append(set);
+    return grid;
+}
+
+function field(grid, path, title, type="text") {
+    const pointer = "/profile/"+path;
+    const label = document.createElement("label");
+    const locked = draft.schema.read_only_fields?.includes(pointer);
+    const options = !locked && Array.isArray(type);
+    const input = document.createElement(options ? "select" : "input");
+    input.id = path;
+    input.dataset.title = title;
+    input.required = draft.schema.required_fields.includes(pointer);
+    label.textContent = title + (input.required ? " *" : "") + (locked ? " (verified, locked)" : "");
+    if (options) {
+        input.add(new Option("Choose…",""));
+        for (const opt of type) input.add(new Option(opt.label,opt.code));
+    } else {
+        input.type = locked ? "text" : type;
+        input.readOnly = Boolean(locked);
+    }
+    input.value = path.split("/").reduce((value,key)=>value?.[key],draft.profile) ?? "";
+    controls.set(pointer,input);
+    label.append(input);
+    grid.append(label);
+    return input;
+}
+
+function personFields(grid) {
+    field(grid,"given_names","Given names").autocomplete="given-name";
+    field(grid,"family_name","Family name").autocomplete="family-name";
+    field(grid,"birth_date","Date of birth","date").autocomplete="bday";
+    field(grid,"nationality","Nationality",countries);
+    field(grid,"arrival_date","Arrival date if applicable","date");
+    field(grid,"gender","Gender");
+    if (draft.profile.vital_status) field(grid,"vital_status","Vital status");
+    const identity = group("Identity document");
+    field(identity,"identity/document_kind","Document type",choices.documentKinds);
+    field(identity,"identity/issuing_country","Issuing country",countries);
+    field(identity,"identity/document_number","Document number");
+    field(identity,"identity/document_expiry","Expiry date","date");
+}
+
+function organisationFields(grid) {
+    field(grid,"company_number","Company number");
+    field(grid,"registered_name","Registered name").autocomplete="organization";
+    field(grid,"legal_form","Legal form",choices.legalForms);
+    field(grid,"incorporation_country","Incorporation country",countries);
+    field(grid,"incorporation_date","Incorporation date","date");
+    field(grid,"financial_year_end","Financial year end (MM-DD)");
+    const check = draft.company_check;
+    const info = document.createElement("p");
+    info.textContent = check ? ["Company lookup",check.outcome,check.facts?.legal_name,check.facts?.incorporation_date].filter(Boolean).join(" · ")
+        : "Save the company number to check the registry where available.";
+    grid.after(info);
+    const people = group("Owners and officers");
+    people.textContent = "Leave blank to keep protected declarations. Adding people replaces the entire list.";
+    const add = document.createElement("button");
+    add.type = "button";
+    add.id = "ownership";
+    add.textContent = "Add a person";
+    let count = 0;
+    add.onclick = () => {
+        const path = "ownership/"+count+"/";
+        count++;
+        const person = group("Person "+count);
+        people.parentElement.before(person.parentElement);
+        const options = (roles[get("legal_form").value] ?? []).map(code=>({code,label:code.replaceAll("_"," ")}));
+        field(person,path+"role","Role",options).focus();
+        field(person,path+"full_name","Full name");
+        field(person,path+"identifier","Identifier");
+        field(person,path+"identifier_absence_reason","Reason if no identifier");
+        field(person,path+"ownership_percent","Ownership (%)");
+        field(person,path+"profit_percent","Profit (%)");
+        field(person,path+"voting_percent","Voting rights (%)");
+        get("submit").hidden = true;
+    };
+    people.after(add);
+}
+
+function render() {
+    controls.clear();
+    get("fields").replaceChildren();
+    get("ready").textContent = "Reference "+draft.reference+" · revision "+draft.revision;
+    get("attached").textContent = (draft.evidence ?? []).map(e=>e.reference+" · "+(e.verified?"verified":"unverified")).join(", ");
+    const individual = draft.kind === "individual";
+    const grid = group(individual ? "Personal details" : "Organisation details");
+    const options = subtypes.filter(s=>s.kind===draft.kind);
+    const subtype = field(grid,"subtype","Registration subtype",options);
+    if (individual) personFields(grid);
+    else organisationFields(grid);
+    const extra = group("Subtype details");
+    for (const key of ["trustee","beneficiary","accreditation_number","accreditation_valid_from","accreditation_valid_until","exemption_scope"]) {
+        field(extra,key,key.replaceAll("_"," "),key.includes("valid_")?"date":"text");
+    }
+    subtype.onchange = () => {
+        const selected = options.find(s=>s.code===subtype.value);
+        if (selected?.form) get("legal_form").value = selected.form;
+        for (const input of extra.querySelectorAll("input")) {
+            input.disabled = !selected?.fields?.includes("/profile/"+input.id);
+            input.parentElement.hidden = input.disabled;
+        }
+        extra.parentElement.hidden = !extra.querySelector(":enabled");
+    };
+    subtype.onchange();
+    sharedFields();
+    get("start").hidden = true;
+    editor.hidden = false;
+    get("submit").hidden = true;
+}
+
+function sharedFields() {
+    const residence = group("Residence and evidence");
+    field(residence,"residence_status","Residence status",choices.residenceStatuses);
+    field(residence,"residence_country","Country of residence",countries);
+    field(residence,"evidence/reference","Evidence reference");
+    const addresses = [...(draft.profile.addresses ?? [])];
+    if (!addresses.some(a => a.use==="physical")) addresses.push({use:"physical"});
+    addresses.forEach(addressFields);
+    contactFields();
+}
+
+function addressFields(item, index) {
+    const address = group(item.use==="postal" ? "Postal address" : "Physical address");
+    const path = "addresses/"+index+"/";
+    const street = field(address,path+"first_line","Street address");
+    street.autocomplete = "address-line1";
+    if (item.use==="physical") street.dataset.physical="true";
+    field(address,path+"locality","Town or city").autocomplete="address-level2";
+    field(address,path+"country","Country",countries).autocomplete="country-name";
+    field(address,path+"region","Region code").autocomplete="address-level1";
+    field(address,path+"postal_code","Postal code").autocomplete="postal-code";
+}
+
+function contactFields() {
+    const contact = group("Contact details");
+    field(contact,"contact/email","Email","email").autocomplete="email";
+    field(contact,"contact/phone","Phone","tel").autocomplete="tel";
+    field(contact,"contact/language","Language",choices.languages);
+    const activity = group("Economic activity");
+    const yesNo = [{code:"true",label:"Yes"},{code:"false",label:"No"}];
+    field(activity,"economic_activity","Economically active?",yesNo);
+    field(activity,"primary_sector","Primary sector",choices.sectors);
+    field(activity,"import_intent","Plan to import?",yesNo);
+    field(activity,"export_intent","Plan to export?",yesNo);
+    field(activity,"annual_turnover","Annual turnover").inputMode="decimal";
+    field(activity,"employee_count","Employee count","number");
+    field(activity,"expected_refund","Expected refund").inputMode="decimal";
+    field(activity,"bank_reference","Bank reference");
+}
+
+function profileInput() {
+    const profile = structuredClone(draft.profile);
+    for (const input of controls.values()) {
+        const parts = input.id.split("/");
+        const key = parts.pop();
+        let node = profile;
+        const value = input.disabled ? "" : input.value.trim();
+        if (!value && !parts.reduce((p,k)=>p?.[k],profile)) continue;
+        for (const part of parts) {
+            node[part] ??= ["addresses","ownership"].includes(part) ? [] : {};
+            node = node[part];
+        }
+        if (!value) delete node[key];
+        else if (key==="employee_count") node[key] = Number(value);
+        else if (["economic_activity","import_intent","export_intent"].includes(key)) node[key] = value==="true";
+        else node[key] = value;
+    }
+    for (const address of profile.addresses ?? []) address.use ??= "physical";
+    return profile;
+}
+
+async function checkDraft() {
+    const report = await request(drafts+"/"+draft.reference+"/completeness");
+    if (report.revision !== draft.revision) throw {detail:"This draft changed. Resume the latest revision."};
+    if (!report.complete) {
+        showErrors([...report.missing,...report.invalid],"Check these fields in your saved draft");
+        return;
+    }
+    get("submit").hidden = false;
+    get("ready").focus();
+}
+
+get("start").onsubmit = event => {
+    event.preventDefault();
+    perform(async () => {
+        const reference = get("referenceInput").value.trim();
+        const kind = get("kind").value;
+        const handle = get("eid_assertion").value.trim();
+        const resume = event.submitter === get("resume");
+        if (resume && !reference) {
+            showErrors([{pointer:"/referenceInput", detail:"Enter the saved draft reference."}],"Draft reference required");
+            return;
+        }
+        const data = {kind,purpose:"full",profile:{}};
+        if (handle && kind==="individual") data.eid_assertion = handle;
+        draft = resume ? await request(drafts+"/"+encodeURIComponent(reference)) : await request(drafts,"POST",data);
+        if (draft.purpose!=="full" || draft.state!=="draft" || draft.source!=="self_service") {
+            throw {detail:"Only open self-service registration drafts can be edited here."};
+        }
+        render();
+        if (resume) await checkDraft();
+        else get("ready").focus();
+    });
+};
+
+async function attach(file) {
+    const content = await new Promise((resolve,reject)=>{
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result.split(",")[1]);
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+    });
+    const item = await request(drafts+"/"+draft.reference+"/evidence","POST",{
+        revision:draft.revision,reference:get("evidence/reference").value,
+        issued_on:get("issued_on").value,expires_on:get("expires_on").value,
+        media_type:file.type,content
+    });
+    get("attached").textContent = "Attached "+item.reference;
+    get("content").value = "";
+}
+
+editor.oninput = () => { get("submit").hidden = true; };
+editor.onsubmit = event => {
+    event.preventDefault();
+    perform(async () => {
+        const profile = profileInput();
+        if (JSON.stringify(profile)!==JSON.stringify(draft.profile)) {
+            draft = await request(drafts+"/"+draft.reference,"PUT",{revision:draft.revision,profile});
+            render();
+        }
+        const file = get("content").files[0];
+        if (file) await attach(file);
+        await checkDraft();
+    });
+};
+
+get("submit").onclick = () => perform(async () => {
+    const app = await request("/api/v1/registrations/"+draft.reference+"/submit","POST",{revision:draft.revision});
+    editor.hidden = true;
+    get("confirmation").textContent = "Reference "+app.reference+" · "+app.state;
+    if (app.receipt) {
+        const link = get("receipt");
+        link.href = URL.createObjectURL(new Blob([JSON.stringify(app.receipt)],{type:"application/json"}));
+        link.download = "receipt-"+app.reference+".json";
+        link.hidden = false;
+    }
+    get("result").hidden = false;
+    get("ack").focus();
+});
+</script>
+</body>
+</html>

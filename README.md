@@ -61,6 +61,10 @@ curl localhost:8080/readyz
 
 `CIVICLEVY_SYNTHETIC_PRINCIPALS=enabled` turns on fictional demo identities selected by the `X-Synthetic-Principal` header, for local evaluation only. Without it every business route answers `401`. The tokens and example requests are in [`api/guide.md`](api/guide.md).
 
+### Register through the browser
+
+Open [the registration form](http://localhost:8080/register) with JavaScript enabled. In the local demo, enter `applicant-1` or `applicant-2`. Start an individual or organisation application, or enter a saved draft reference for the same applicant. Save to check the draft, then submit and download the signed JSON receipt. Attach evidence to the final revision because changing answers creates a new revision.
+
 ### Local national eID assertions
 
 Set `CIVICLEVY_EID_DIR` to a trusted directory populated by the local verifier. Applicants must have no write access. A synthetic `resident.json` could contain

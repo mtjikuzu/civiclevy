@@ -153,6 +153,7 @@ func wireStoreServices(ctx context.Context, st *store.Store, pack *countrypack.P
 	opts := []server.Option{
 		server.WithStatusList(signer.StatusHandler(st, c)),
 		server.WithVerification(signer.VerificationHandler(st, c)),
+		server.RegistrationPage(pack),
 		server.WithRoute("/api/v1/parties/", party.NewHandler(svc)),
 		server.WithRoute(statistics.Path, statistics.NewHandler(statistics.NewService(st, pack, c))),
 		server.WithRoute(quality.Path, quality.NewHandler(quality.NewService(st, pack, writer))),
