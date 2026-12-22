@@ -1086,6 +1086,9 @@ type submissionDetails struct {
 
 func (s *Service) finishSubmission(ctx context.Context, tx pgx.Tx, actor auth.Principal,
 	requestID string, d submissionDetails) (result, error) {
+	if err := s.screenSharedControl(ctx, tx, d.app, d.now); err != nil {
+		return result{}, err
+	}
 	if err := s.captureSubmissionChanges(ctx, tx, d.app, d.now); err != nil {
 		return result{}, err
 	}
@@ -2161,6 +2164,9 @@ func (s *Service) approveCore(ctx context.Context, tx pgx.Tx, actor auth.Princip
 	}
 	if app.Purpose == PurposeProfileAmendment {
 		approval.SkipProfileKeys = true
+	}
+	if err := s.screenSharedControl(ctx, tx, app, now); err != nil {
+		return result{}, err
 	}
 	check, err := s.duplicate.CheckApprovalTx(ctx, tx, approval)
 	if errors.Is(err, duplicate.ErrDuplicateIdentity) {

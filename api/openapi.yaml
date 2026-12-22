@@ -7948,6 +7948,24 @@ components:
         candidates: { type: array, items: { $ref: '#/components/schemas/Candidate' } }
         type_registrations: { type: array, items: { $ref: '#/components/schemas/TypeRegistration' } }
         tier_routing: { $ref: '#/components/schemas/TierRouting' }
+        review_signals:
+          type: array
+          description: Current revision signals visible only to independent, office-scoped reviewers. Shared control is advisory and never adds a hold.
+          items:
+            type: object
+            required: [signal_type, severity]
+            properties:
+              signal_type: { type: string, enum: [shared_bank_reference, shared_control] }
+              severity: { type: string, enum: [elevated, advisory] }
+              related_parties:
+                type: array
+                description: Other party references and their shared roles, without personal identifiers.
+                items:
+                  type: object
+                  required: [party, roles]
+                  properties:
+                    party: { type: string }
+                    roles: { type: array, items: { type: string }, uniqueItems: true }
         shared_bank:
           type: object
           description: Safe owner-facing status of a shared bank reference; carries no other TIN or holder.
