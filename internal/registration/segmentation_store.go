@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
@@ -14,7 +15,7 @@ const segmentationSelect = `SELECT party, profile_revision, application, pack_ve
        outcome, size, service_group, rule_id, reasons,
        size_rule_id, size_threshold, size_reasons,
        service_group_rule_id, service_group_threshold, service_group_reasons,
-       recorded_at
+       comparisons, recorded_at
 FROM segmentation_decision`
 
 func scanSegmentationRecord(scanner rowScanner) (SegmentationRecord, error) {
@@ -24,8 +25,10 @@ func scanSegmentationRecord(scanner rowScanner) (SegmentationRecord, error) {
 		&record.Outcome, &record.Size, &record.ServiceGroup, &record.RuleID, &record.Reasons,
 		&record.SizeDecision.RuleID, &record.SizeDecision.Threshold, &record.SizeDecision.Reasons,
 		&record.ServiceGroupDecision.RuleID, &record.ServiceGroupDecision.Threshold,
-		&record.ServiceGroupDecision.Reasons, &record.RecordedAt,
+		&record.ServiceGroupDecision.Reasons, &record.Comparisons, &record.RecordedAt,
 	)
+	record.SizeDecision.Size = record.Size
+	record.ServiceGroupDecision.ServiceGroup = record.ServiceGroup
 	return record, err
 }
 
@@ -34,13 +37,13 @@ func insertSegmentationDecision(ctx context.Context, db store.DBTX, record Segme
 		`INSERT INTO segmentation_decision
 		 (party, profile_revision, application, pack_version, outcome, size, service_group,
 		  rule_id, reasons, size_rule_id, size_threshold, size_reasons,
-		  service_group_rule_id, service_group_threshold, service_group_reasons, recorded_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+		  service_group_rule_id, service_group_threshold, service_group_reasons, comparisons, recorded_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
 		record.Party, record.ProfileRevision, record.Application, record.PackVersion,
 		record.Outcome, record.Size, record.ServiceGroup, record.RuleID, record.Reasons,
 		record.SizeDecision.RuleID, record.SizeDecision.Threshold, record.SizeDecision.Reasons,
 		record.ServiceGroupDecision.RuleID, record.ServiceGroupDecision.Threshold,
-		record.ServiceGroupDecision.Reasons, record.RecordedAt,
+		record.ServiceGroupDecision.Reasons, record.Comparisons, record.RecordedAt,
 	)
 	if err != nil {
 		return fmt.Errorf("insert segmentation decision: %w", err)
@@ -92,4 +95,13 @@ func loadSegmentationHistory(ctx context.Context, db store.DBTX, partyRef string
 		return nil, fmt.Errorf("iterate segmentation history: %w", err)
 	}
 	return records, nil
+}
+
+func loadSegmentationAssessment(ctx context.Context, db store.DBTX, partyRef string, facts *countrypack.SegmentationFacts) error {
+	err := db.QueryRow(ctx, `SELECT COALESCE(assessed_turnover::text,''), COALESCE(tax_paid::text,'')
+        FROM segmentation_assessment WHERE party = $1`, partyRef).Scan(&facts.AssessedTurnover, &facts.TaxPaid)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	return err
 }

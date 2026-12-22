@@ -95,6 +95,7 @@ type LegalForm struct {
 // LegalForm links an organisation subtype to its incorporation form, and
 // RequiredFields lists the profile pointers checked for submission.
 type Subtype struct {
+	SizeBounds      *SizeBounds         `json:"sizeBounds,omitempty"`
 	AllowsMinors    bool                `json:"allowsMinors,omitempty"`
 	Immutable       bool                `json:"immutable,omitempty"`
 	DocumentKinds   map[string][]string `json:"documentKinds,omitempty"`
@@ -286,6 +287,7 @@ type TurnoverBand struct {
 
 // Sizes holds the size segmentation thresholds and floor boosts.
 type Sizes struct {
+	FactFloors        []FactFloor    `json:"factFloors,omitempty"`
 	Turnover          []TurnoverBand `json:"turnover"`
 	ImporterMinimum   string         `json:"importerMinimum"`
 	Sector4690Minimum string         `json:"sector4690Minimum"`

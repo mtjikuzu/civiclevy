@@ -6044,6 +6044,15 @@ components:
         rule_id: { type: string }
         threshold: { type: string }
         reasons: { type: array, items: { type: string } }
+    SegmentComparison:
+      type: object
+      required: [rule, fact, value, threshold, met]
+      properties:
+        rule: { type: string }
+        fact: { type: string }
+        value: { type: string, description: Empty when unavailable. }
+        threshold: { type: string, description: Inclusive lower bound or exact sector code. }
+        met: { type: boolean }
     SegmentationDecision:
       type: object
       required: [outcome, size, service_group, rule_id, pack_version, reasons, size_decision, service_group_decision]
@@ -6054,6 +6063,9 @@ components:
         rule_id: { type: string }
         pack_version: { type: string }
         reasons: { type: array, items: { type: string } }
+        comparisons:
+          type: array
+          items: { $ref: '#/components/schemas/SegmentComparison' }
         size_decision: { $ref: '#/components/schemas/SizeDecision' }
         service_group_decision: { $ref: '#/components/schemas/ServiceGroupDecision' }
     SegmentationRecord:
@@ -6070,6 +6082,9 @@ components:
         rule_id: { type: string }
         pack_version: { type: string }
         reasons: { type: array, items: { type: string } }
+        comparisons:
+          type: array
+          items: { $ref: '#/components/schemas/SegmentComparison' }
         size_decision: { $ref: '#/components/schemas/SizeDecision' }
         service_group_decision: { $ref: '#/components/schemas/ServiceGroupDecision' }
         recorded_at: { type: string, format: date-time }
