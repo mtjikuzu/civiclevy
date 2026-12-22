@@ -269,6 +269,7 @@ type CompulsoryRegistration = party.CompulsoryRegistration
 
 // Application is the stored registration application as exposed over HTTP.
 type Application struct {
+	Claimant             string                    `json:"claimant,omitempty"`
 	PassHistory          []audit.HistoryEntry      `json:"pass_history,omitempty"`
 	PassReason           string                    `json:"pass_reason,omitempty"`
 	Pass                 *TradingPass              `json:"pass,omitempty"`

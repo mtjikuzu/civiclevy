@@ -656,7 +656,12 @@ paths:
         description: A checker with an assigned active office in scope; the queue lists submitted and held applications in the checker's own office.
       responses:
         '200':
-          description: Review queue
+          description: Review queue with current claimants and counts for this office
+          headers:
+            X-Submitted-Count:
+              schema: { type: integer, minimum: 0 }
+            X-Held-Count:
+              schema: { type: integer, minimum: 0 }
           content:
             application/json:
               schema:
@@ -666,6 +671,126 @@ paths:
                 example: { $ref: '#/components/examples/ReviewQueueExample' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/registrations/{id}/claim:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    post:
+      operationId: post_api_v1_registrations_id_claim
+      tags: [Registration]
+      summary: Claim an application for review
+      description: An independent checker claims unclaimed work in their office. A second claim conflicts. Only the claimant can decide until release or reassignment. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [checker]
+        ownership: checker_same_office_independent
+        office: application_serving_office
+        separation_of_duties: true
+        requires_principal: true
+        description: A checker whose active office is in scope and matches the application's serving office, and who is not any contributor to the work (separation of duties).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReviewClaimRequest' }
+            examples:
+              example: { $ref: '#/components/examples/ReviewClaimRequestExample' }
+      responses:
+        '200':
+          description: Application with updated claim history
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Application' }
+              examples:
+                example: { $ref: '#/components/examples/ApplicationExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/registrations/{id}/release:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    post:
+      operationId: post_api_v1_registrations_id_release
+      tags: [Registration]
+      summary: Release a review claim
+      description: The serving office supervisor returns claimed work to the unclaimed queue. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [supervisor]
+        ownership: staff_same_office_scoped
+        office: application_serving_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A supervisor in the application's serving office manages an existing review claim.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReviewClaimRequest' }
+            examples:
+              example: { $ref: '#/components/examples/ReviewClaimRequestExample' }
+      responses:
+        '200':
+          description: Application with updated claim history
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Application' }
+              examples:
+                example: { $ref: '#/components/examples/ApplicationExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/registrations/{id}/reassign:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    post:
+      operationId: post_api_v1_registrations_id_reassign
+      tags: [Registration]
+      summary: Reassign a review claim
+      description: The serving office supervisor must name another independent checker in the same office and give a reason. The checker is identified by principal ID. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [supervisor]
+        ownership: staff_same_office_scoped
+        office: application_serving_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A supervisor in the application's serving office manages an existing review claim.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReviewReassignmentRequest' }
+            examples:
+              example: { $ref: '#/components/examples/ReviewReassignmentRequestExample' }
+      responses:
+        '200':
+          description: Application with updated claim history
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Application' }
+              examples:
+                example: { $ref: '#/components/examples/ApplicationExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
   /api/v1/registrations/{id}/legal-referrals:
     parameters:
@@ -6424,6 +6549,20 @@ components:
         processing_clock: { $ref: '#/components/schemas/ProcessingClock' }
         application_state: { type: string }
         holds: { type: array, items: { type: string } }
+    ReviewClaimRequest:
+      type: object
+      additionalProperties: false
+      required: [revision]
+      properties:
+        revision: { type: integer, minimum: 1 }
+    ReviewReassignmentRequest:
+      type: object
+      additionalProperties: false
+      required: [revision, checker, reason]
+      properties:
+        revision: { type: integer, minimum: 1 }
+        checker: { type: string, minLength: 1 }
+        reason: { type: string, minLength: 1, maxLength: 500 }
     LegalReferralRequest:
       type: object
       required: [question]
@@ -6704,6 +6843,7 @@ components:
       type: object
       required: [reference, kind, purpose, state, revision, source, maker, office, pack_version, lineage, holds, profile, selections, created_at, updated_at]
       properties:
+        claimant: { type: string, description: Principal ID of the current checker while claimed. }
         pass_history: { type: array, items: { $ref: '#/components/schemas/HistoryEntry' } }
         pass_reason: { type: string, enum: [non_resident, occasional_trade] }
         pass: { $ref: '#/components/schemas/TradingPass' }
@@ -8240,6 +8380,10 @@ components:
             active_hours: 2
             on_hold_hours: 3
             hold_reasons: [legal_advice]
+    ReviewClaimRequestExample:
+      value: { revision: 1 }
+    ReviewReassignmentRequestExample:
+      value: { revision: 1, checker: principal-checker-a2, reason: Leave cover }
     LegalReferralRequestExample:
       value:
         revision: 3

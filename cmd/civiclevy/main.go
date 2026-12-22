@@ -149,8 +149,12 @@ func wireStoreServices(ctx context.Context, st *store.Store, pack *countrypack.P
 	}
 	dupSvc := duplicate.NewService(st, pack, writer, c)
 	tinSvc := taxpayer.NewService(st, pack, writer, c)
+	regOpts := protectedRegistrationOptions(getenv)
+	if envOr(getenv, "CIVICLEVY_SYNTHETIC_PRINCIPALS", "") == "enabled" {
+		regOpts = append(regOpts, registration.WithReviewers(demoPrincipals()))
+	}
 	regSvc := registration.NewService(st, pack, dupSvc, taxpayerAllocator{svc: tinSvc}, writer, c,
-		protectedRegistrationOptions(getenv)...)
+		regOpts...)
 	regHandler := registration.NewHandler(regSvc)
 	timelineSvc := audit.NewTimelineService(st, writer, c)
 	taskSvc := buildClearance(st, pack, c, logger)
@@ -271,7 +275,12 @@ func unauthorizedResolver() auth.Resolver {
 // Callers supply only a token; roles, ownership identity and office scope come
 // from this table. Health and readiness stay public.
 func demoResolver() auth.Resolver {
-	return auth.NewSyntheticResolver(map[string]auth.Principal{
+	return auth.NewSyntheticResolver(demoPrincipals())
+}
+
+func demoPrincipals() map[string]auth.Principal {
+	const profileScope = "/profile"
+	return map[string]auth.Principal{
 		"applicant-1": {
 			ID:    domain.PrincipalID("principal-applicant-1"),
 			Roles: []auth.Role{auth.RoleApplicant},
@@ -294,19 +303,20 @@ func demoResolver() auth.Resolver {
 		},
 		"supervisor-a":   {ID: "principal-supervisor-a", Roles: []auth.Role{auth.RoleSupervisor}, Office: "A", Offices: []auth.Office{"A"}},
 		"commissioner-a": {ID: "principal-commissioner-a", Roles: []auth.Role{auth.RoleCommissioner}, Office: "A", Offices: []auth.Office{"A"}},
+		"checker-a2":     {ID: "principal-checker-a2", Roles: []auth.Role{auth.RoleChecker}, Office: "A", Offices: []auth.Office{"A"}, Fields: []string{profileScope}},
 		"checker-a": {
 			ID:      domain.PrincipalID("principal-checker-a"),
 			Roles:   []auth.Role{auth.RoleChecker},
 			Office:  auth.Office("A"),
 			Offices: []auth.Office{"A"},
-			Fields:  []string{"/profile"},
+			Fields:  []string{profileScope},
 		},
 		"auditor-a": {
 			ID:      domain.PrincipalID("principal-auditor-a"),
 			Roles:   []auth.Role{auth.RoleAuditor},
 			Office:  auth.Office("A"),
 			Offices: []auth.Office{"A"},
-			Fields:  []string{"/profile"},
+			Fields:  []string{profileScope},
 		},
 		"service": {
 			ID:      domain.PrincipalID("principal-service"),
@@ -320,7 +330,7 @@ func demoResolver() auth.Resolver {
 			Office:  auth.Office("C"),
 			Offices: []auth.Office{"A"},
 		},
-	})
+	}
 }
 
 type taxpayerAllocator struct {
