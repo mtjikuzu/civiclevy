@@ -187,6 +187,7 @@ func DemoPrincipals() map[string]auth.Principal {
 			Offices: []auth.Office{"B"},
 		},
 		"supervisor-a":   {ID: "principal-supervisor-a", Roles: []auth.Role{auth.RoleSupervisor}, Office: "A", Offices: []auth.Office{"A"}},
+		"supervisor-b":   {ID: "principal-supervisor-b", Roles: []auth.Role{auth.RoleSupervisor}, Office: "B", Offices: []auth.Office{"B"}},
 		"commissioner-a": {ID: "principal-commissioner-a", Roles: []auth.Role{auth.RoleCommissioner}, Office: "A", Offices: []auth.Office{"A"}},
 		"senior-a1":      {ID: "principal-senior-a1", Roles: []auth.Role{auth.RoleSeniorApprover}, Office: "A", Offices: []auth.Office{"A"}},
 		"senior-a2":      {ID: "principal-senior-a2", Roles: []auth.Role{auth.RoleSeniorApprover}, Office: "A", Offices: []auth.Office{"A"}},
@@ -197,6 +198,19 @@ func DemoPrincipals() map[string]auth.Principal {
 			Office:  auth.Office("A"),
 			Offices: []auth.Office{"A"},
 			Fields:  []string{profileScope},
+		},
+		"checker-b": {
+			ID:      domain.PrincipalID("principal-checker-b"),
+			Roles:   []auth.Role{auth.RoleChecker},
+			Office:  auth.Office("B"),
+			Offices: []auth.Office{"B"},
+			Fields:  []string{profileScope},
+		},
+		"legal-officer": {
+			ID:      domain.PrincipalID("principal-legal-officer"),
+			Roles:   []auth.Role{auth.RoleLegalOfficer},
+			Office:  auth.Office("A"),
+			Offices: []auth.Office{"A"},
 		},
 		"fiu": {ID: "investigator", Roles: []auth.Role{auth.RoleFinancialIntelligence}},
 		"auditor-a": {
