@@ -155,7 +155,10 @@ func TestDemoPrincipalsResolveTrustedRolesAndOffices(t *testing.T) {
 		{"maker-a", "principal-maker-a", auth.RoleMaker, "A"},
 		{"maker-b", "principal-maker-b", auth.RoleMaker, "B"},
 		{"checker-a", "principal-checker-a", auth.RoleChecker, "A"},
+		{"checker-b", "principal-checker-b", auth.RoleChecker, "B"},
 		{"supervisor-a", "principal-supervisor-a", auth.RoleSupervisor, "A"},
+		{"supervisor-b", "principal-supervisor-b", auth.RoleSupervisor, "B"},
+		{"legal-officer", "principal-legal-officer", auth.RoleLegalOfficer, "A"},
 		{"senior-a1", "principal-senior-a1", auth.RoleSeniorApprover, "A"},
 		{"service", "principal-service", auth.RoleService, "A"},
 	}
@@ -167,6 +170,9 @@ func TestDemoPrincipalsResolveTrustedRolesAndOffices(t *testing.T) {
 	}
 	if p := principals["maker-a"]; p.HasRole(auth.RoleChecker) {
 		t.Fatal("maker-a also holds the checker role; maker and checker must stay separate")
+	}
+	if !principals["checker-b"].FieldScoped("/profile/contact") {
+		t.Fatal("checker-b lacks the profile reviewer field scope")
 	}
 }
 
