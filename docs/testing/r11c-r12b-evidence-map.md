@@ -51,8 +51,15 @@ Each fault was a separate local Go build overlay. All tests above pass on the un
 | Let staff post a provider verdict | Corrected application pilot |
 | Allow a fourth attempt per cycle | Outage pilot, `TestR11cStaleScheduledAttemptIsCleared` |
 
-## Limits
+## Production wiring
+
+[TestProductionWiringRunsSchedulerAndDispatcherHooks](../../cmd/civiclevy/production_wiring_test.go)
+boots the service and waits for the dispatcher to retry a due verification
+and a due review alert. The alert check distinguishes the retry audit row
+from the initial attempt and verifies one receipt and one receiver event.
+
+## Limits of the registration tests
 
 - Providers and the joint risk receiver are in-process simulations; their faults are set on the service.
 - Time moves through an injected clock, not real waiting. The poll interval of the event-delivery loop is not exercised.
-- The tests call the two hooks directly. Whether `cmd/civiclevy` passes them to the loop is left to the production wiring test.
+- These tests call the two hooks directly; the production wiring test above exercises the loop.
