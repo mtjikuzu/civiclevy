@@ -728,7 +728,7 @@ func TestJ35BankChangeJourneyThroughHTTP(t *testing.T) {
 			tier: 3, drivers: maintenanceBankPath, bankChanged: true, refundsHeld: 0,
 			stepUp: "set", evidence: "BANKPROOF12345", vatActive: 1,
 		}},
-		{"removing the bank reference is refused while VAT is active and names the rule", func(t *testing.T) {
+		{"removing the bank reference is refused while VAT is active", func(t *testing.T) {
 			t.Helper()
 			profile := maintenanceProfile()
 			delete(profile, "bank_reference")
@@ -749,7 +749,7 @@ func TestJ35BankChangeJourneyThroughHTTP(t *testing.T) {
 			revision: 2, bank: maintenanceNewBank, versions: 2, appState: "draft",
 			vatActive: 1,
 		}},
-		{"an unverified replacement is held and approval names the bank verification rule", func(t *testing.T) {
+		{"an unverified replacement is held and approval is refused", func(t *testing.T) {
 			t.Helper()
 			profile := maintenanceProfile()
 			profile["bank_reference"] = maintenanceBadBank
