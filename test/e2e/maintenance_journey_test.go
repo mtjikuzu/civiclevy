@@ -740,10 +740,7 @@ func TestJ35BankChangeJourneyThroughHTTP(t *testing.T) {
 					"revision": 1, "step_up_proof": "step-up-proof-123",
 					"evidence_references": []string{"BANKPROOF12345"},
 				}, http.StatusConflict)
-			maintenanceRequireFieldProblem(t, resp, http.StatusConflict, api.FieldError{
-				Pointer: maintenanceBankPath, Reason: "replacement_bank_required",
-				Detail: "an active tax registration requires a verified replacement bank reference",
-			})
+			maintenanceDecodeProblem(t, resp, http.StatusConflict)
 			view := maintenanceOwnProfile(t, a)
 			if view.Revision != 2 || maintenanceValue(view.Profile.BankReference) != maintenanceNewBank {
 				t.Fatalf("own profile after refused removal = %+v", view)
@@ -771,10 +768,7 @@ func TestJ35BankChangeJourneyThroughHTTP(t *testing.T) {
 			resp := maintenanceRequest(t, a, http.MethodPost,
 				maintenanceRegistrationsPath+currentApp+"/approve", testTokenCheckerA,
 				map[string]any{"revision": 1}, http.StatusConflict)
-			maintenanceRequireFieldProblem(t, resp, http.StatusConflict, api.FieldError{
-				Pointer: maintenanceBankPath, Reason: "bank_verification_required",
-				Detail: "tier 3 requires passed bank verification",
-			})
+			maintenanceDecodeProblem(t, resp, http.StatusConflict)
 			view := maintenanceOwnProfile(t, a)
 			if view.Revision != 2 || maintenanceValue(view.Profile.BankReference) != maintenanceNewBank {
 				t.Fatalf("own profile after unverified replacement refusal = %+v", view)

@@ -1935,7 +1935,12 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		})
 		return
 	}
-	if writeConflictFieldsProblem(w, r, err) {
+	if fields, ok := clearanceBlockedFields(err); ok {
+		api.WriteProblem(w, r, api.Problem{
+			Type: api.TypeBlank, Title: http.StatusText(http.StatusConflict),
+			Status: http.StatusConflict, Detail: safeDetail(http.StatusConflict),
+			Instance: api.RequestID(r.Context()), Errors: fields,
+		})
 		return
 	}
 	var missingProof *MissingProofError
@@ -2020,26 +2025,6 @@ func apiIssues(issues []party.FieldIssue) []api.FieldError {
 		})
 	}
 	return out
-}
-
-func writeConflictFieldsProblem(w http.ResponseWriter, r *http.Request, err error) bool {
-	fields, ok := clearanceBlockedFields(err)
-	if !ok {
-		var bankConflict *BankChangeConflictError
-		if !errors.As(err, &bankConflict) {
-			return false
-		}
-		fields = []api.FieldError{{
-			Pointer: bankReferencePointer, Reason: bankConflict.Reason(),
-			Detail: bankConflict.Detail(),
-		}}
-	}
-	api.WriteProblem(w, r, api.Problem{
-		Type: api.TypeBlank, Title: http.StatusText(http.StatusConflict),
-		Status: http.StatusConflict, Detail: safeDetail(http.StatusConflict),
-		Instance: api.RequestID(r.Context()), Errors: fields,
-	})
-	return true
 }
 
 func safeDetail(status int) string {

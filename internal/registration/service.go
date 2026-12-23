@@ -443,10 +443,6 @@ func refusalOffice(actor auth.Principal) string {
 }
 
 func refusalReason(err error) string {
-	var bankConflict *BankChangeConflictError
-	if errors.As(err, &bankConflict) {
-		return bankConflict.Reason()
-	}
 	if errors.Is(err, errSupervisorRequired) {
 		return supervisorRequired
 	}
@@ -2407,15 +2403,6 @@ func (s *Service) holdApproval(ctx context.Context, tx pgx.Tx, app Application, 
 	app.Holds = holds
 	app.UpdatedAt = now
 	return result{}, refuse(app.Reference, app.Office, domain.NewError(domain.CodeConflict, "application is held for review"))
-}
-
-func hasBankVerificationHold(holds []string) bool {
-	for _, hold := range holds {
-		if strings.HasPrefix(hold, "bank_verification_") {
-			return true
-		}
-	}
-	return false
 }
 
 func (s *Service) validateAmendmentApproval(ctx context.Context, tx pgx.Tx, app Application, today string) error {

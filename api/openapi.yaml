@@ -1701,7 +1701,7 @@ paths:
       operationId: post_api_v1_registrations_id_submit
       tags: [Registration]
       summary: Submit a draft application
-      description: Validates completeness, pins the pack edition, reserves the identity key, screens possible matches and applies verification checks. The state becomes `submitted`, or `held` with `holds`. The first submission includes a signed receipt, also returned on Idempotency-Key replay. Corrected submissions do not issue another original. Removing the bank reference from a profile amendment while a configured refund tax type is active returns 409 with an error naming `/profile/bank_reference` and `replacement_bank_required`.
+      description: Validates completeness, pins the pack edition, reserves the identity key, screens possible matches and applies verification checks. The state becomes `submitted`, or `held` with `holds`. The first submission includes a signed receipt, also returned on Idempotency-Key replay. Corrected submissions do not issue another original.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -2142,7 +2142,7 @@ paths:
       operationId: post_api_v1_registrations_id_approve
       tags: [Registration]
       summary: Approve and complete a submitted application
-      description: Rechecks identity, screening and verification, then atomically approves and completes. HIGH entry risk requires a verified SITEVISIT report and an independent checker who also holds the supervisor role. A full application creates a party and permanent TIN; a conversion assigns the TIN to the existing party and retires the pass. If new holds exist the response is `409` and the state becomes `held`. For escalated work requiring dual sign-off, the first independent senior approval returns 200 with state held. A different senior approver completes the same revision. Approving a Tier 3 profile amendment whose bank verification has not passed returns 409 with an error naming `/profile/bank_reference` and `bank_verification_required`. Supports Idempotency-Key.
+      description: Rechecks identity, screening and verification, then atomically approves and completes. HIGH entry risk requires a verified SITEVISIT report and an independent checker who also holds the supervisor role. A full application creates a party and permanent TIN; a conversion assigns the TIN to the existing party and retires the pass. If new holds exist the response is `409` and the state becomes `held`. For escalated work requiring dual sign-off, the first independent senior approval returns 200 with state held. A different senior approver completes the same revision. Supports Idempotency-Key.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
