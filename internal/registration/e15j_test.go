@@ -1,14 +1,13 @@
 package registration
 
 import (
-	"errors"
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
-	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
-	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
 func TestE15jSupervisorCannotEscalateOwnCapture(t *testing.T) {
@@ -16,18 +15,18 @@ func TestE15jSupervisorCannotEscalateOwnCapture(t *testing.T) {
 	s := newTestServer(t)
 	draft := createDraft(t, s, tokenMakerA, "individual", "full", validIndividual())
 	assertStatus(t, submitDraft(t, s, tokenMakerA, draft.Reference, 1, ""), http.StatusOK)
-	reason, revision := "Review ownership", 1
-	for _, token := range []string{tokenMakerA, tokenCheckerA} {
-		actor := testPrincipals()[token]
-		actor.Roles = []auth.Role{auth.RoleSupervisor}
-		_, err := s.svc.Escalate(t.Context(), actor, token, draft.Reference, ReasonRequest{Revision: &revision, Reason: &reason})
-		own := token == tokenMakerA
-		requireTrue(t, "contributor refused", (own && errors.Is(err, domain.ErrForbidden)) || (!own && err == nil))
-		state, count := StateHeld, int64(1)
-		if own {
-			state, count = StateSubmitted, 0
-		}
-		assertSeniorState(t, s, draft.Reference, state, actionEscalated, count)
+	for _, tc := range []struct {
+		name, token string
+		status      int
+		state       string
+		escalations int64
+	}{
+		{"maker lacks escalation role", tokenMakerA, http.StatusForbidden, StateSubmitted, 0},
+		{"independent checker escalates", tokenCheckerA, http.StatusOK, StateHeld, 1},
+	} {
+		rec := s.request(t, tc.token, http.MethodPost, "/api/v1/registrations/"+draft.Reference+"/escalate", actionBody(t, 1, "Review ownership"), "")
+		assertStatus(t, rec, tc.status)
+		assertSeniorState(t, s, draft.Reference, tc.state, actionEscalated, tc.escalations)
 	}
 }
 
@@ -49,32 +48,43 @@ func escalateFull(t *testing.T, s *testServer) string {
 	return ref
 }
 
-func seniorActor(id string) auth.Principal {
-	actor := testPrincipals()[tokenCheckerA]
-	actor.ID = domain.PrincipalID(id)
-	actor.Roles = []auth.Role{auth.RoleSeniorApprover}
-	return actor
+func approveHTTP(t *testing.T, s *testServer, token, ref string) *httptest.ResponseRecorder {
+	t.Helper()
+	return s.request(t, token, http.MethodPost, "/api/v1/registrations/"+ref+"/approve", approveBody(t, 1), "")
+}
+
+func seniorQueueRefs(t *testing.T, s *testServer, token string) []string {
+	t.Helper()
+	rec := s.request(t, token, http.MethodGet, "/api/v1/registrations/senior-queue", "", "")
+	assertStatus(t, rec, http.StatusOK)
+	var apps []Application
+	if err := json.Unmarshal(rec.Body.Bytes(), &apps); err != nil {
+		t.Fatalf("decode senior queue %q: %v", rec.Body.String(), err)
+	}
+	refs := make([]string, 0, len(apps))
+	for _, app := range apps {
+		refs = append(refs, app.Reference)
+	}
+	return refs
 }
 
 func TestE15jRepeatedSeniorApprovalLeavesOnePartial(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
 	ref := escalateFull(t, s)
-	revision := 1
 	for _, step := range []struct {
-		actor   auth.Principal
-		partial int64
-		refused bool
+		name, token string
+		status      int
+		partial     int64
 	}{
-		{testPrincipals()[tokenCheckerA], 0, true},
-		{seniorActor("principal-checker-a"), 0, true},
-		{seniorActor("first"), 1, false},
-		{seniorActor("first"), 1, true},
+		{"plain checker is not a senior approver", tokenCheckerA, http.StatusForbidden, 0},
+		{"contributor cannot approve own escalation", tokenSeniorAsChecker, http.StatusForbidden, 0},
+		{"first senior approval is partial", tokenSeniorA1, http.StatusOK, 1},
+		{"same senior approving again is refused", tokenSeniorA1, http.StatusForbidden, 1},
 	} {
-		_, err := s.svc.Approve(t.Context(), step.actor, "approve", ref, ApproveRequest{Revision: &revision})
-		requireTrue(t, "approval outcome", (step.refused && errors.Is(err, domain.ErrForbidden)) || (!step.refused && err == nil))
+		assertStatus(t, approveHTTP(t, s, step.token, ref), step.status)
 		assertSeniorState(t, s, ref, StateHeld, actionPartial, step.partial)
-		requireEqual(t, "no issue", scalarInt(t, s.store, "SELECT count(*) FROM taxpayer"), int64(0))
+		requireEqual(t, step.name+": no issue", scalarInt(t, s.store, "SELECT count(*) FROM taxpayer"), int64(0))
 	}
 }
 
@@ -82,20 +92,14 @@ func TestE15jTwoSeniorApproversIssueOneTIN(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
 	ref := escalateFull(t, s)
-	revision := 1
 	for _, step := range []struct {
-		id, state string
-		issued    int64
+		token, state string
+		issued       int64
 	}{
-		{"first", StateHeld, 0}, {"second", StateCompleted, 1},
+		{tokenSeniorA1, StateHeld, 0}, {tokenSeniorA2, StateCompleted, 1},
 	} {
-		actor := seniorActor(step.id)
-		queue, err := s.svc.SeniorQueue(t.Context(), actor, "queue")
-		requireTrue(t, "senior queue", err == nil && len(queue) == 1 && queue[0].Reference == ref)
-		_, err = s.svc.Approve(t.Context(), actor, step.id, ref, ApproveRequest{Revision: &revision})
-		if err != nil {
-			t.Fatal(err)
-		}
+		requireEqual(t, "senior queue", strings.Join(seniorQueueRefs(t, s, step.token), ","), ref)
+		assertStatus(t, approveHTTP(t, s, step.token, ref), http.StatusOK)
 		assertSeniorState(t, s, ref, step.state, actionPartial, 1)
 		requireEqual(t, "taxpayers", scalarInt(t, s.store, "SELECT count(*) FROM taxpayer"), step.issued)
 		requireEqual(t, "TINs", scalarInt(t, s.store, "SELECT count(DISTINCT tin) FROM taxpayer"), step.issued)
@@ -125,24 +129,16 @@ func TestE15jSingleApprovalStaysInOffice(t *testing.T) {
 	s := newTestServer(t)
 	s.pack.SeniorReview.DualSignOff["full"] = false
 	ref := escalateFull(t, s)
-	revision := 1
 	for _, step := range []struct {
-		office auth.Office
-		size   int
+		token  string
+		queue  int
+		status int
 		state  string
 	}{
-		{"B", 0, StateHeld}, {"A", 1, StateCompleted},
+		{tokenSeniorB, 0, http.StatusNotFound, StateHeld}, {tokenSeniorA1, 1, http.StatusOK, StateCompleted},
 	} {
-		actor := seniorActor("reviewer")
-		actor.Office, actor.Offices = step.office, []auth.Office{step.office}
-		queue, err := s.svc.SeniorQueue(t.Context(), actor, "queue")
-		requireTrue(t, "office queue", err == nil && len(queue) == step.size)
-		_, err = s.svc.Approve(t.Context(), actor, "approve", ref, ApproveRequest{Revision: &revision})
-		if step.size == 0 {
-			requireTrue(t, "other office concealed", errors.Is(err, domain.ErrNotFound))
-		} else if err != nil {
-			t.Fatal(err)
-		}
+		requireEqual(t, "office queue", len(seniorQueueRefs(t, s, step.token)), step.queue)
+		assertStatus(t, approveHTTP(t, s, step.token, ref), step.status)
 		assertSeniorState(t, s, ref, step.state, actionPartial, 0)
 	}
 }
@@ -153,20 +149,16 @@ func TestE15jEscalatedMatchStillNeedsResolution(t *testing.T) {
 	completeSubmittedIndividual(t, s)
 	draft := createDraft(t, s, tokenOther, "individual", "full", individualWith("000000001", "Ada", "Lovelace"))
 	assertStatus(t, submitDraft(t, s, tokenOther, draft.Reference, 1, ""), http.StatusOK)
-	reason, revision := "Check identity", 1
-	app, err := s.svc.Escalate(t.Context(), testPrincipals()[tokenCheckerA], "escalate", draft.Reference, ReasonRequest{Revision: &revision, Reason: &reason})
-	if err != nil {
-		t.Fatal(err)
-	}
-	requireTrue(t, "duplicate remains", containsHold(app.Holds, HoldPossibleMatch))
+	rec := s.request(t, tokenCheckerA, http.MethodPost, "/api/v1/registrations/"+draft.Reference+"/escalate", actionBody(t, 1, "Check identity"), "")
+	assertStatus(t, rec, http.StatusOK)
+	requireTrue(t, "duplicate remains", containsHold(decodeApp(t, rec).Holds, HoldPossibleMatch))
 	for _, step := range []struct {
-		actor auth.Principal
-		want  error
+		token  string
+		status int
 	}{
-		{testPrincipals()[tokenCheckerA], domain.ErrForbidden}, {seniorActor("senior"), ErrStateConflict},
+		{tokenCheckerA, http.StatusForbidden}, {tokenSeniorA1, http.StatusConflict},
 	} {
-		_, err = s.svc.Approve(t.Context(), step.actor, "review", app.Reference, ApproveRequest{Revision: &revision})
-		requireTrue(t, "approval blocked", errors.Is(err, step.want))
-		assertSeniorState(t, s, app.Reference, StateHeld, actionPartial, 0)
+		assertStatus(t, approveHTTP(t, s, step.token, draft.Reference), step.status)
+		assertSeniorState(t, s, draft.Reference, StateHeld, actionPartial, 0)
 	}
 }
