@@ -12,7 +12,8 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/party"
 )
 
-func (s *Service) reviewAnnualSegments(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID, day string, now time.Time) error {
+func (s *Service) reviewAnnualSegments(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID, day string,
+	now time.Time, result *DueWorkResult) error {
 	date, err := parseDay(day)
 	if err != nil {
 		return err
@@ -26,7 +27,7 @@ func (s *Service) reviewAnnualSegments(ctx context.Context, tx pgx.Tx, actor aut
 			return err
 		}
 	}
-	return s.deliverSegmentTransfers(ctx, tx, actor, requestID, now)
+	return s.deliverSegmentTransfers(ctx, tx, actor, requestID, now, result)
 }
 
 func (s *Service) reviewAnnualCandidate(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, c annualCandidate, currentYear int, now time.Time) error {

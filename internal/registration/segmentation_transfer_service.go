@@ -54,18 +54,10 @@ func deferredTransfer(err error) bool {
 	return errors.Is(err, ErrReservationConflict) || errors.As(err, &check)
 }
 
-func (s *Service) deliverSegmentTransfers(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, now time.Time) error {
-	requests, err := pendingSectorPromotions(ctx, tx)
-	if err != nil {
+func (s *Service) deliverSegmentTransfers(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string,
+	now time.Time, result *DueWorkResult) error {
+	if err := s.processPromotionRequestsTx(ctx, tx, actor, requestID, now, result); err != nil {
 		return err
-	}
-	for _, req := range requests {
-		if _, err := s.openPromotionTransferTx(ctx, tx, actor, requestID, req, now); err != nil && !deferredTransfer(err) {
-			return err
-		}
-		if err := clearSegmentRecommendation(ctx, tx, req.Taxpayer); err != nil {
-			return err
-		}
 	}
 	pending, err := pendingSegmentRecommendations(ctx, tx)
 	if err != nil {
@@ -73,6 +65,39 @@ func (s *Service) deliverSegmentTransfers(ctx context.Context, tx pgx.Tx, actor 
 	}
 	for _, r := range pending {
 		if err := s.deliverSegmentTransfer(ctx, tx, actor, requestID, r, now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// processPromotionRequestsTx is the daily run's consumer of queued automatic
+// strategic-sector promotion requests. Each unconsumed request opens one
+// pending case in the current home office, routed to the configured
+// large-taxpayer office and segment; the home office is never changed. A
+// consumed request has a case carrying its source key and is not listed again,
+// so repeated runs and duplicate deliveries converge on one case. A
+// reservation conflict or an unconfirmed destination leaves the request queued
+// for a later run. The sector request takes precedence over a size
+// recommendation for the same taxpayer, which is cleared.
+func (s *Service) processPromotionRequestsTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	requestID string, now time.Time, result *DueWorkResult) error {
+	requests, err := pendingSectorPromotions(ctx, tx)
+	if err != nil {
+		return err
+	}
+	for _, req := range requests {
+		c, err := s.openPromotionTransferTx(ctx, tx, actor, requestID, req, now)
+		switch {
+		case err == nil:
+			result.Order = append(result.Order, DailyWorkStep{
+				Stage: stageOpenPromotionTransfers, Kind: c.TriggerSource,
+				Target: c.Taxpayer, Reference: c.Reference,
+			})
+		case !deferredTransfer(err):
+			return err
+		}
+		if err := clearSegmentRecommendation(ctx, tx, req.Taxpayer); err != nil {
 			return err
 		}
 	}
