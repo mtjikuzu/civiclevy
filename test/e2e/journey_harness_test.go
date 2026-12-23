@@ -3,8 +3,11 @@ package e2e
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/mtjikuzu/civiclevy/internal/api"
 )
 
 // approvedTaxpayer is the identity and live VAT registration a journey carries
@@ -34,6 +37,95 @@ func journeyCall(t *testing.T, a *app, step, method, path, token, body string) h
 		t.Fatalf("%s: %v", step, err)
 	}
 	return resp
+}
+
+func journeyStepRequest(t *testing.T, a *app, step, method, path, token string, body any) httpResult {
+	t.Helper()
+	raw := ""
+	if body != nil {
+		encoded, err := encodeBody(body)
+		if err != nil {
+			t.Fatalf("%s: encode body: %v", step, err)
+		}
+		raw = encoded
+	}
+	return journeyCall(t, a, step, method, path, token, raw)
+}
+
+func journeyDecodeResponse[T any](t *testing.T, step string, resp httpResult, want int) T {
+	t.Helper()
+	journeyStatus(t, step, resp, want)
+	var out T
+	journeyDecode(t, step, resp, &out)
+	return out
+}
+
+func journeyProblemResponse(t *testing.T, step string, resp httpResult, want int) api.Problem {
+	t.Helper()
+	journeyProblem(t, step, resp, want)
+	var problem api.Problem
+	journeyDecode(t, step, resp, &problem)
+	return problem
+}
+
+func journeyAssertIssue(t *testing.T, step string, resp httpResult, pointer, reason, detail string) {
+	t.Helper()
+	problem := journeyProblemResponse(t, step, resp, http.StatusUnprocessableEntity)
+	for _, issue := range problem.Errors {
+		if issue.Pointer == pointer && issue.Reason == reason && issue.Detail != "" &&
+			(detail == "" || strings.Contains(issue.Detail, detail)) {
+			return
+		}
+	}
+	t.Fatalf("%s: errors = %+v, want %s %s containing %q", step, problem.Errors, pointer, reason, detail)
+}
+
+func journeyScalar(t *testing.T, a *app, query string, args ...any) string {
+	t.Helper()
+	var value string
+	if err := a.store.QueryRow(t.Context(), query, args...).Scan(&value); err != nil {
+		t.Fatalf("query %q: %v", query, err)
+	}
+	return value
+}
+
+func journeyCount(t *testing.T, a *app, query string, args ...any) int64 {
+	t.Helper()
+	var value int64
+	if err := a.store.QueryRow(t.Context(), query, args...).Scan(&value); err != nil {
+		t.Fatalf("query %q: %v", query, err)
+	}
+	return value
+}
+
+func journeyWait(t *testing.T, what string, check func() (bool, error)) {
+	t.Helper()
+	for range 500 {
+		ok, err := check()
+		if err != nil {
+			t.Fatalf("wait for %s: %v", what, err)
+		}
+		if ok {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s", what)
+}
+
+type journeyDueWorkStep struct {
+	Stage     string `json:"stage"`
+	Kind      string `json:"kind"`
+	Target    string `json:"target"`
+	Reference string `json:"reference"`
+}
+
+type journeyDueWork struct {
+	Date             string               `json:"date"`
+	ExpiredPassCount int                  `json:"expired_pass_count"`
+	ActivatedCount   int                  `json:"activated_count"`
+	BlockedCount     int                  `json:"blocked_count"`
+	Order            []journeyDueWorkStep `json:"order"`
 }
 
 func journeyStatus(t *testing.T, step string, resp httpResult, want int) {

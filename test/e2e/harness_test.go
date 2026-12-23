@@ -28,17 +28,18 @@ import (
 )
 
 const (
-	testTokenApplicant1   = "applicant-1"
-	testTokenApplicant2   = "applicant-2"
-	testTokenMakerA       = "maker-a"
-	testTokenMakerB       = "maker-b"
-	testTokenCheckerA     = "checker-a"
-	testTokenCheckerA2    = "checker-a2"
-	testTokenCheckerB     = "checker-b"
-	testTokenSupervisorB  = "supervisor-b"
-	testTokenLegalOfficer = "legal-officer"
-	testTokenAuditorA     = "auditor-a"
-	testTokenService      = "service"
+	testTokenApplicant1         = "applicant-1"
+	testTokenApplicant2         = "applicant-2"
+	testTokenMakerA             = "maker-a"
+	testTokenMakerB             = "maker-b"
+	testTokenCheckerA           = "checker-a"
+	testTokenCheckerA2          = "checker-a2"
+	testTokenCheckerB           = "checker-b"
+	testTokenSupervisorB        = "supervisor-b"
+	testTokenCheckerSupervisorA = "checker-supervisor-a"
+	testTokenLegalOfficer       = "legal-officer"
+	testTokenAuditorA           = "auditor-a"
+	testTokenService            = "service"
 )
 
 var testInstant = time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
@@ -279,7 +280,7 @@ func startAppWithEnvironment(t *testing.T, dbURL string, adjust func(*countrypac
 		t.Fatalf("build production services: %v", err)
 	}
 	services.Party.SetEvidenceScanner(func(context.Context, []byte) (string, error) { return "clean", nil })
-	resolver := &toggleResolver{base: auth.NewSyntheticResolver(wiring.DemoPrincipals())}
+	resolver := &toggleResolver{base: auth.NewSyntheticResolver(journeyPrincipals())}
 	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		st.Close()
@@ -318,6 +319,21 @@ func startAppWithEnvironment(t *testing.T, dbURL string, adjust func(*countrypac
 	t.Cleanup(func() { a.stop(t) })
 	a.waitReady(t)
 	return a
+}
+
+// journeyPrincipals is the production synthetic principal table plus the
+// dual-role checker-supervisor that high-risk approval requires. The production
+// table has separate checker and supervisor principals; the package suite
+// likewise uses a dedicated dual-role principal for this decision.
+func journeyPrincipals() map[string]auth.Principal {
+	principals := wiring.DemoPrincipals()
+	principals[testTokenCheckerSupervisorA] = auth.Principal{
+		ID:      "principal-checker-supervisor-a",
+		Roles:   []auth.Role{auth.RoleChecker, auth.RoleSupervisor},
+		Office:  auth.Office("A"),
+		Offices: []auth.Office{"A"},
+	}
+	return principals
 }
 
 func (a *app) waitReady(t *testing.T) {
