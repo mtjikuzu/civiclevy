@@ -67,5 +67,9 @@ func checkReviewState(ctx context.Context, tx pgx.Tx, app Application, tierTwoRe
 			return nil
 		}
 	}
+	if app.State == StateHeld && app.Purpose == PurposeProfileAmendment && hasBankVerificationHold(app.Holds) {
+		return refuse(app.Reference, app.Office,
+			bankChangeConflict(reasonBankVerificationRequired, bankVerificationRequiredDetail))
+	}
 	return refuse(app.Reference, app.Office, ErrStateConflict)
 }

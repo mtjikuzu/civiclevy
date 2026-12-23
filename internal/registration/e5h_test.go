@@ -32,7 +32,7 @@ func TestE5hOwnerWithdrawalAllowsImmediateMaintenance(t *testing.T) {
 	f.closeCase(t, tokenOwner, "withdraw", 1, http.StatusOK)
 	f.assertClosed(t, "withdrawn")
 	allowNewBankToken(t, f.s)
-	submitBankAmendment(t, f.s, e2eNewBankToken, http.StatusOK)
+	submitBankAmendment(t, f.s, e2eNewBankToken)
 }
 
 func TestE5hReceivingRejectionRevokesDossierAndKeepsHomeOffice(t *testing.T) {

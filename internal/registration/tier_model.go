@@ -47,10 +47,37 @@ const (
 	missingReviewEvidenceDetail = "documentary evidence is required for independent review"
 	blankReviewEvidenceDetail   = "evidence references must not be blank"
 
+	reasonReplacementBankRequired  = "replacement_bank_required"
+	reasonBankVerificationRequired = "bank_verification_required"
+	bankVerificationRequiredDetail = "tier 3 requires passed bank verification"
+
 	// DefaultOneTimeCode is the fixed local stub code accepted for Tier 1
 	// self-service verification. Live authentication is out of scope.
 	DefaultOneTimeCode = "123456"
 )
+
+// BankChangeConflictError refuses a bank profile change with a stable rule and
+// the affected profile field. It maps to HTTP 409.
+type BankChangeConflictError struct {
+	reason string
+	detail string
+}
+
+// Error implements the error interface.
+func (e *BankChangeConflictError) Error() string { return e.detail }
+
+// Unwrap exposes the stable conflict domain code.
+func (e *BankChangeConflictError) Unwrap() error { return domain.ErrConflict }
+
+// Reason returns the stable machine reason for the refusal.
+func (e *BankChangeConflictError) Reason() string { return e.reason }
+
+// Detail returns the safe human-readable rule detail for the refusal.
+func (e *BankChangeConflictError) Detail() string { return e.detail }
+
+func bankChangeConflict(reason, detail string) error {
+	return &BankChangeConflictError{reason: reason, detail: detail}
+}
 
 // TierRouting is the immutable routing decision recorded for one amendment
 // revision: which verification tier applied and which changed fields drove it.

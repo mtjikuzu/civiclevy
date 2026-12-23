@@ -182,10 +182,21 @@ type app struct {
 
 func startApp(t *testing.T, dbURL string) *app {
 	t.Helper()
+	return startAppWithPack(t, dbURL, nil)
+}
+
+// startAppWithPack starts the production wiring with a test-only adjustment to
+// the loaded country pack. Existing journeys pass nil and run on the shipped
+// pack unchanged.
+func startAppWithPack(t *testing.T, dbURL string, adjust func(*countrypack.Pack)) *app {
+	t.Helper()
 	c := clock.NewFixedClock(testInstant)
 	pack, err := countrypack.Default(c)
 	if err != nil {
 		t.Fatalf("load country pack: %v", err)
+	}
+	if adjust != nil {
+		adjust(pack)
 	}
 	st, err := store.New(t.Context(), dbURL)
 	if err != nil {

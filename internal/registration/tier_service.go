@@ -74,7 +74,8 @@ func (s *Service) amendmentPaths(ctx context.Context, tx pgx.Tx, base party.Prof
 		}
 		if active {
 			return nil, refuse(app.Reference, app.Office,
-				domain.NewError(domain.CodeConflict, "an active tax registration requires a verified replacement bank reference"))
+				bankChangeConflict(reasonReplacementBankRequired,
+					"an active tax registration requires a verified replacement bank reference"))
 		}
 	}
 	changes, err := diffProfileValues(base, app.Profile)
@@ -479,7 +480,7 @@ func (s *Service) enforceTierThreeRequirements(ctx context.Context, tx pgx.Tx, a
 		}
 		if !found || outcome != CheckOutcomePassed {
 			return refuse(app.Reference, app.Office,
-				domain.NewError(domain.CodeConflict, "tier 3 requires passed bank verification"))
+				bankChangeConflict(reasonBankVerificationRequired, bankVerificationRequiredDetail))
 		}
 	}
 	return s.requireIndependentApproval(ctx, tx, app, actor)
