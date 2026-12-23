@@ -263,11 +263,25 @@ func assertRequestBodyStatuses(t *testing.T, item specOperation, statuses map[st
 		}
 		return
 	}
-	for _, forbidden := range []string{"400", "409", "413"} {
+	// A keyed write can conflict even without a request body.
+	if statuses["409"] {
+		assertIdempotencyHeader(t, item)
+	}
+	for _, forbidden := range []string{"400", "413"} {
 		if statuses[forbidden] {
 			t.Errorf("%s without request body documents status %s", item.OpID, forbidden)
 		}
 	}
+}
+
+func assertIdempotencyHeader(t *testing.T, item specOperation) {
+	t.Helper()
+	for _, param := range operationParameters(t, item.Spec, item) {
+		if param["in"] == "header" && param["name"] == "Idempotency-Key" {
+			return
+		}
+	}
+	t.Errorf("%s without request body documents 409 without Idempotency-Key", item.OpID)
 }
 
 func assertUnavailableStatus(t *testing.T, item specOperation, statuses map[string]bool) {

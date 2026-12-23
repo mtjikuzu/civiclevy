@@ -262,6 +262,9 @@ not the case reference. Check `deadline`, `acknowledgement_state` and
 
 POST to `/api/v1/task-notices/{id}/acknowledge` without a body to acknowledge
 receipt. Repeating the call keeps the original acknowledgement time.
+If you use `Idempotency-Key`, use a separate key for each notice. Reusing
+a key for another notice returns `409`. If the first call is still running,
+the `409` includes `Retry-After`; wait before retrying the same request.
 Acknowledgement does not confirm payment of a refund.
 
 ## Closure review

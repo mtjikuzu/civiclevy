@@ -309,7 +309,9 @@ paths:
       operationId: acknowledgeTaskNotice
       tags: [Clearance]
       summary: Acknowledge a clearance task notice
-      description: Send no body. Repeating the acknowledgement preserves the original acknowledgement time.
+      description: Send no body. Repeating the acknowledgement preserves the original acknowledgement time. A key still in progress or reused for a different request returns 409.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
         roles: [service, maker, checker]
         ownership: none
@@ -340,6 +342,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
   /api/v1/owner-notices:
