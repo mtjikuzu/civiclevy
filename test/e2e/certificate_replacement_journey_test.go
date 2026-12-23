@@ -177,7 +177,7 @@ func j44AssertScannedQR(t *testing.T, a *app, pdf []byte, newSerial string) {
 // earlier certificate, and a downloadable scanned QR that verifies as current.
 func TestJ44CertificateReplacementJourneyThroughHTTP(t *testing.T) {
 	t.Parallel()
-	a := startAppWithEventDelivery(t, newTestDatabase(t, "cert-replacement").url, true)
+	a := startAppWithEventDelivery(t, newTestDatabase(t, "cert-replacement").url)
 	fx := registerAndApproveTaxpayer(t, a, registrationSetup{})
 	taxpayer := fx.Application.Taxpayer.Reference
 	initialEvent := j44EventID(t, a, j44RegistrationCompleted, fx.Reference)
