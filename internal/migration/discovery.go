@@ -83,17 +83,29 @@ type OperatorLead struct {
 func (s *Service) ScreenOperators(ctx context.Context, actor auth.Principal, requestID, batchReference,
 	threshold string, rows []RowInput,
 ) (OperatorScreenResult, error) {
-	thresholdMinor, err := s.pack.MoneyMinor(strings.TrimSpace(threshold))
-	if err != nil {
-		return OperatorScreenResult{}, fmt.Errorf("parse operator materiality threshold: %w", err)
-	}
-	return s.ScreenOperatorsMinor(ctx, actor, requestID, batchReference, thresholdMinor, rows)
+	return s.screenOperators(ctx, actor, requestID, batchReference, rows, func() (int64, error) {
+		minor, err := s.pack.MoneyMinor(strings.TrimSpace(threshold))
+		if err != nil {
+			return 0, fmt.Errorf("%w: parse operator materiality threshold: %w", domain.ErrInvalid, err)
+		}
+		return minor, nil
+	})
 }
 
 // ScreenOperatorsMinor is ScreenOperators with the threshold supplied in minor
 // currency units.
 func (s *Service) ScreenOperatorsMinor(ctx context.Context, actor auth.Principal, requestID, batchReference string,
 	thresholdMinor int64, rows []RowInput,
+) (OperatorScreenResult, error) {
+	return s.screenOperators(ctx, actor, requestID, batchReference, rows, func() (int64, error) {
+		return thresholdMinor, nil
+	})
+}
+
+// screenOperators authorizes the actor before reading the threshold, so a
+// refused caller is audited and told forbidden whatever else it sent.
+func (s *Service) screenOperators(ctx context.Context, actor auth.Principal, requestID, batchReference string,
+	rows []RowInput, threshold func() (int64, error),
 ) (OperatorScreenResult, error) {
 	var out OperatorScreenResult
 	var outcomeErr error
@@ -103,6 +115,11 @@ func (s *Service) ScreenOperatorsMinor(ctx context.Context, actor auth.Principal
 				return auditErr
 			}
 			outcomeErr = authErr
+			return nil
+		}
+		thresholdMinor, thresholdErr := threshold()
+		if refused := refusedBy(thresholdErr); refused != nil {
+			outcomeErr = refused.cause
 			return nil
 		}
 		result, screenErr := s.screenOperatorsTx(ctx, tx, actor, requestID, batchReference, thresholdMinor, rows)
@@ -335,11 +352,11 @@ func (s *Service) parseOperatorWorth(input RowInput) (domain.Decimal, int64, err
 	}
 	decimal, err := domain.ParseDecimal(value, frac)
 	if err != nil {
-		return domain.Decimal{}, 0, err
+		return domain.Decimal{}, 0, fmt.Errorf("%w: %w", domain.ErrInvalid, err)
 	}
 	minor, err := s.pack.MoneyMinor(value)
 	if err != nil {
-		return domain.Decimal{}, 0, err
+		return domain.Decimal{}, 0, fmt.Errorf("%w: %w", domain.ErrInvalid, err)
 	}
 	return decimal, minor, nil
 }
@@ -482,4 +499,20 @@ func decimalPointer(value string) *domain.Decimal {
 		return nil
 	}
 	return &parsed
+}
+
+// screenOperatorBatch serves the operator screening route.
+func (s *Service) screenOperatorBatch(ctx context.Context, actor auth.Principal, requestID string,
+	in OperatorScreenRequest,
+) (OperatorScreenResult, error) {
+	return s.ScreenOperators(ctx, actor, requestID, in.Batch, in.Threshold, in.Rows)
+}
+
+// refusedBy reports a request error as an outcome returned after the
+// transaction commits, or nil when there is none.
+func refusedBy(err error) *txOutcome {
+	if err == nil {
+		return nil
+	}
+	return &txOutcome{cause: err}
 }

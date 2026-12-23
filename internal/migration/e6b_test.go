@@ -86,14 +86,60 @@ func scalarInt(t *testing.T, st *store.Store, query string, args ...any) int64 {
 	return n
 }
 
-func e6bScreen(t *testing.T, env *testEnv, token string, rows []RowInput) ScreenResult {
+// e6bPost sends a migration route request with a synthetic principal and a
+// fixed request ID, through the same server stack production mounts.
+func e6bPost(t *testing.T, env *testEnv, path, token, contentType, requestID, body string) *httptest.ResponseRecorder {
 	t.Helper()
-	result, err := env.svc.Screen(t.Context(), e6bActor(token), "req-screen-"+token, FormatJSON,
-		[]byte(jsonBatch(t, rows)))
-	if err != nil {
-		t.Fatalf("Screen error: %v", err)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, strings.NewReader(body))
+	if token != "" {
+		req.Header.Set(auth.SyntheticPrincipalHeader, token)
 	}
-	return result
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	if requestID != "" {
+		req.Header.Set("X-Request-Id", requestID)
+	}
+	rec := httptest.NewRecorder()
+	env.handler.ServeHTTP(rec, req)
+	return rec
+}
+
+func e6bDecode[T any](t *testing.T, rec *httptest.ResponseRecorder) T {
+	t.Helper()
+	var out T
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode %T from %q: %v", out, rec.Body.String(), err)
+	}
+	return out
+}
+
+// e6bScreen screens rows through the screen route as the service principal.
+func e6bScreen(t *testing.T, env *testEnv, rows []RowInput) ScreenResult {
+	t.Helper()
+	rec := e6bPost(t, env, pathScreen, tokenService, "application/json", "req-screen", jsonBatch(t, rows))
+	assertStatus(t, rec, http.StatusOK)
+	return e6bDecode[ScreenResult](t, rec)
+}
+
+func e6bRelease(t *testing.T, env *testEnv, token, reference string, status int) ReleaseResult {
+	t.Helper()
+	rec := e6bPost(t, env, pathRelease, token, "application/json", "req-release-"+token,
+		mustJSON(t, ReleaseRequest{Reference: reference}))
+	assertStatus(t, rec, status)
+	if status != http.StatusOK {
+		return ReleaseResult{}
+	}
+	return e6bDecode[ReleaseResult](t, rec)
+}
+
+func e6bCSV(rows []RowInput) string {
+	lines := make([]string, 0, len(rows))
+	for i, row := range rows {
+		lines = append(lines, csvLine(fmt.Sprint(i+1), derefTrim(row.TIN), derefTrim(row.Kind), derefTrim(row.Issuer),
+			derefTrim(row.DocumentKind), derefTrim(row.DocumentNumber), derefTrim(row.OfficialName)))
+	}
+	return csvBatch(lines...)
 }
 
 func e6bQuarantineRow(t *testing.T, result ScreenResult, row int) ScreenRow {
@@ -183,25 +229,49 @@ func assertE6bScreeningCounts(t *testing.T, env *testEnv) {
 	}
 }
 
+// TestE6bScreeningQuarantinesTwoOfTen drives E6b case 1 through the screen
+// route in both batch formats: 10 records with 2 lacking evidence leave 2
+// dormant, unverified quarantine records outside the active count.
 func TestE6bScreeningQuarantinesTwoOfTen(t *testing.T) {
 	t.Parallel()
-	env := newTestEnv(t)
-	rows, missingTin, incompleteNameTin := e6bTenRows(t, env)
-	result := e6bScreen(t, env, tokenMakerA, rows)
-	if result.Total != 10 || result.Admitted != 8 || result.Quarantined != 2 || result.ActiveCount != 8 {
-		t.Fatalf("screen result = total %d admitted %d quarantined %d active %d; want 10/8/2/8; issues=%+v rows=%+v",
-			result.Total, result.Admitted, result.Quarantined, result.ActiveCount, result.Issues, result.Rows)
+	for _, tc := range []struct {
+		name, contentType, format string
+		body                      func([]RowInput) string
+	}{
+		{"json", "application/json", FormatJSON, func(rows []RowInput) string { return jsonBatch(t, rows) }},
+		{"csv", "text/csv", FormatCSV, e6bCSV},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			env := newTestEnv(t)
+			rows, missingTin, incompleteNameTin := e6bTenRows(t, env)
+			rec := e6bPost(t, env, pathScreen, tokenMakerA, tc.contentType, "req-e6b-ten-"+tc.name, tc.body(rows))
+			assertStatus(t, rec, http.StatusOK)
+			result := e6bDecode[ScreenResult](t, rec)
+			requireE6b(t, "format", result.Format, tc.format)
+			requireE6b(t, "total/admitted/quarantined/active",
+				fmt.Sprint(result.Total, result.Admitted, result.Quarantined, result.ActiveCount), "10 8 2 8")
+			assertE6bRowStatuses(t, result.Rows)
+			assertE6bQuarantineStored(t, env, e6bQuarantineRow(t, result, 9))
+			assertE6bQuarantineStored(t, env, e6bQuarantineRow(t, result, 10))
+			assertIssue(t, result.Issues, 9, FieldDocumentNumber, ReasonMissing)
+			assertIssue(t, result.Issues, 10, FieldDocumentNumber, ReasonMissing)
+			assertE6bScreeningCounts(t, env)
+			requireE6b(t, "screening audit correlation", fmt.Sprint(scalarInt(t, env.store,
+				`SELECT count(*) FROM audit_record WHERE target = 'migration-screening' AND request_id = $1 AND actor = 'principal-maker-a'`,
+				"req-e6b-ten-"+tc.name)), "1")
+			requireE6b(t, "quarantined TINs in taxpayer", fmt.Sprint(scalarInt(t, env.store,
+				`SELECT count(*) FROM taxpayer WHERE tin IN ($1, $2)`, missingTin, incompleteNameTin)), "0")
+			count, err := env.svc.ActiveRegisterCount(t.Context())
+			requireE6b(t, "active register count", fmt.Sprint(count, err), "8 <nil>")
+		})
 	}
-	assertE6bRowStatuses(t, result.Rows)
-	assertE6bQuarantineStored(t, env, e6bQuarantineRow(t, result, 9))
-	assertE6bQuarantineStored(t, env, e6bQuarantineRow(t, result, 10))
-	assertIssue(t, result.Issues, 9, FieldDocumentNumber, ReasonMissing)
-	assertIssue(t, result.Issues, 10, FieldDocumentNumber, ReasonMissing)
-	assertE6bScreeningCounts(t, env)
-	if got := scalarInt(t, env.store,
-		`SELECT count(*) FROM taxpayer WHERE tin IN ($1, $2)`,
-		missingTin, incompleteNameTin); got != 0 {
-		t.Fatalf("quarantined TINs in taxpayer = %d, want 0", got)
+}
+
+func requireE6b(t *testing.T, what, got, want string) {
+	t.Helper()
+	if got != want {
+		t.Fatalf("%s = %q, want %q", what, got, want)
 	}
 }
 
@@ -214,7 +284,7 @@ func TestE6bResumeQuarantinedCorrectionByReference(t *testing.T) {
 		validInput(validTIN, e6bNumber(21), "Ada Lovelace"),
 		e6bPartialRow(quarantinedTIN, "Grace Hopper"),
 	}
-	result := e6bScreen(t, env, tokenService, rows)
+	result := e6bScreen(t, env, rows)
 	if result.Admitted != 1 || result.Quarantined != 1 || result.ActiveCount != 1 {
 		t.Fatalf("screen result = %+v", result)
 	}
@@ -291,54 +361,87 @@ func TestE6bResumeQuarantinedCorrectionByReference(t *testing.T) {
 	}
 }
 
-func TestE6bReleaseWithCompleteEvidenceAndNoDuplicate(t *testing.T) {
+// TestE6bReleaseThroughRoute drives release through its route: a corrected
+// record with complete evidence and no duplicate enters the active register;
+// missing evidence, a registered TIN or a registered identity keeps it
+// dormant and unverified, with a release_blocked refusal audited.
+func TestE6bReleaseThroughRoute(t *testing.T) {
 	t.Parallel()
-	env := newTestEnv(t)
-	tin := testTIN(t, env.pack, 401)
-	result := e6bScreen(t, env, tokenService, []RowInput{
-		e6bRowMissingDocument(e6bPartialRow(tin, "Grace Hopper")),
-	})
-	if result.Admitted != 0 || result.Quarantined != 1 || result.ActiveCount != 0 {
-		t.Fatalf("screen result = %+v", result)
-	}
-	q := e6bQuarantineRow(t, result, 1)
-	e6bCorrectDraft(t, env, q.DraftReference, e6bNumber(31))
+	for _, tc := range []struct {
+		name string
+		// admitted, when set, is screened first as an active record.
+		admitted                func(env *testEnv, tin string) *RowInput
+		correction              string
+		released                bool
+		issueField, issueReason string
+		active, tinTaxpayers    int64
+		identities              int64
+	}{
+		{name: "complete evidence and no duplicate", correction: e6bNumber(31), released: true, active: 1, tinTaxpayers: 1, identities: 1},
+		{name: "missing identity evidence", issueField: FieldDocumentNumber, issueReason: ReasonMissing},
+		{name: "duplicate TIN", correction: e6bNumber(42), issueField: FieldTIN, issueReason: ReasonAlreadyRegistered, active: 1, tinTaxpayers: 1,
+			admitted: func(_ *testEnv, tin string) *RowInput {
+				row := validInput(tin, e6bNumber(41), "Ada Lovelace")
+				return &row
+			}},
+		{name: "duplicate identity", correction: e6bNumber(51), issueField: FieldDocumentNumber, issueReason: ReasonAlreadyRegistered, active: 1, identities: 1,
+			admitted: func(env *testEnv, _ string) *RowInput {
+				row := validInput(testTIN(t, env.pack, 521), e6bNumber(51), "Ada Lovelace")
+				return &row
+			}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			env := newTestEnv(t)
+			tin := testTIN(t, env.pack, 401)
+			rows := []RowInput{}
+			if tc.admitted != nil {
+				rows = append(rows, *tc.admitted(env, tin))
+			}
+			rows = append(rows, e6bRowMissingDocument(e6bPartialRow(tin, "Grace Hopper")))
+			screened := e6bScreen(t, env, rows)
+			requireE6b(t, "screened quarantined", fmt.Sprint(screened.Quarantined), "1")
+			q := e6bQuarantineRow(t, screened, len(rows))
+			if tc.correction != "" {
+				e6bCorrectDraft(t, env, q.DraftReference, tc.correction)
+			}
 
-	released, err := env.svc.Release(t.Context(), e6bActor(tokenMakerA), "req-release", q.QuarantineReference)
-	if err != nil {
-		t.Fatalf("Release error: %v", err)
-	}
-	if !released.Released || released.State != StateReleased || !released.Verified ||
-		released.Dormant || released.ActiveCount != 1 || released.TIN != tin ||
-		released.TaxpayerReference == "" || len(released.Issues) != 0 {
-		t.Fatalf("release result = %+v", released)
-	}
-	state, verified, dormant, taxpayerRef := e6bQuarantineState(t, env, q.QuarantineReference)
-	if state != StateReleased || !verified || dormant || taxpayerRef != released.TaxpayerReference {
-		t.Fatalf("stored quarantine = state %q verified %v dormant %v taxpayer %q",
-			state, verified, dormant, taxpayerRef)
-	}
-	if got := scalarInt(t, env.store,
-		`SELECT count(*) FROM quarantine_record WHERE reference = $1 AND released_at IS NOT NULL`,
-		q.QuarantineReference); got != 1 {
-		t.Fatalf("released_at rows = %d, want 1", got)
-	}
-	if got := scalarInt(t, env.store,
-		`SELECT count(*) FROM taxpayer WHERE tin = $1 AND status = 'active'`, tin); got != 1 {
-		t.Fatalf("active taxpayer rows for released TIN = %d, want 1", got)
-	}
-	if got := scalarInt(t, env.store,
-		`SELECT count(*) FROM identity_record WHERE state = 'active' AND number = $1`, e6bNumber(31)); got != 1 {
-		t.Fatalf("active identity rows = %d, want 1", got)
-	}
-	if got := scalarInt(t, env.store,
-		`SELECT count(*) FROM history_record WHERE target = $1 AND action = 'migration_released' AND previous_state = 'quarantined' AND next_state = 'released'`,
-		q.QuarantineReference); got != 1 {
-		t.Fatalf("release history rows = %d, want 1", got)
-	}
-	count, err := env.svc.ActiveRegisterCount(t.Context())
-	if err != nil || count != 1 {
-		t.Fatalf("ActiveRegisterCount = %d, %v; want 1", count, err)
+			released := e6bRelease(t, env, tokenMakerA, q.QuarantineReference, http.StatusOK)
+			requireE6b(t, "released", fmt.Sprint(released.Released), fmt.Sprint(tc.released))
+			requireE6b(t, "result active count", fmt.Sprint(released.ActiveCount), fmt.Sprint(tc.active))
+			wantState := map[bool]string{true: StateReleased, false: StateQuarantined}[tc.released]
+			state, verified, dormant, taxpayerRef := e6bQuarantineState(t, env, q.QuarantineReference)
+			requireE6b(t, "stored quarantine state/verified/dormant",
+				fmt.Sprint(state, verified, dormant), fmt.Sprint(wantState, tc.released, !tc.released))
+			requireE6b(t, "stored taxpayer reference", taxpayerRef, released.TaxpayerReference)
+			requireE6b(t, "result state/verified/dormant",
+				fmt.Sprint(released.State, released.Verified, released.Dormant), fmt.Sprint(wantState, tc.released, !tc.released))
+			if tc.released {
+				requireE6b(t, "released TIN", released.TIN, tin)
+				requireE6b(t, "issues", fmt.Sprint(len(released.Issues)), "0")
+			} else {
+				assertIssue(t, released.Issues, 0, tc.issueField, tc.issueReason)
+			}
+			for _, check := range []struct {
+				what, query string
+				args        []any
+				want        int64
+			}{
+				{"active taxpayers for the TIN", `SELECT count(*) FROM taxpayer WHERE tin = $1 AND status = 'active'`,
+					[]any{tin}, tc.tinTaxpayers},
+				{"active register", `SELECT count(*) FROM taxpayer WHERE status = 'active'`, nil, tc.active},
+				{"active identities for the corrected number", `SELECT count(*) FROM identity_record WHERE state = 'active' AND number = $1`,
+					[]any{tc.correction}, tc.identities},
+				{"release history", `SELECT count(*) FROM history_record WHERE target = $1 AND action = 'migration_released' AND previous_state = 'quarantined' AND next_state = 'released' AND correlation_reference = $2`,
+					[]any{q.QuarantineReference, "req-release-" + tokenMakerA}, map[bool]int64{true: 1}[tc.released]},
+				{"released_at stamp", `SELECT count(*) FROM quarantine_record WHERE reference = $1 AND released_at IS NOT NULL`,
+					[]any{q.QuarantineReference}, map[bool]int64{true: 1}[tc.released]},
+				{"release_blocked refusal", `SELECT count(*) FROM audit_record WHERE action = 'refusal' AND target = 'migration-quarantine' AND reason = 'release_blocked' AND request_id = $1`,
+					[]any{"req-release-" + tokenMakerA}, map[bool]int64{false: 1}[tc.released]},
+			} {
+				requireE6b(t, check.what, fmt.Sprint(scalarInt(t, env.store, check.query, check.args...)), fmt.Sprint(check.want))
+			}
+		})
 	}
 }
 
@@ -361,110 +464,70 @@ func e6bCorrectDraft(t *testing.T, env *testEnv, draftReference, number string) 
 	assertStatus(t, rec, http.StatusOK)
 }
 
-func TestE6bReleaseBlockedByIdentityEvidenceOrDuplicateChecks(t *testing.T) {
-	t.Parallel()
-	t.Run("missing identity evidence remains quarantined", e6bReleaseMissingEvidence)
-	t.Run("duplicate TIN remains quarantined", e6bReleaseDuplicateTIN)
-	t.Run("duplicate identity remains quarantined", e6bReleaseDuplicateIdentity)
-}
-
-func e6bReleaseMissingEvidence(t *testing.T) {
-	t.Helper()
+// TestE6bRouteRefusals covers the refusal paths of the screen and release
+// routes and checks that a refused request leaves the register unchanged.
+func TestE6bRouteRefusals(t *testing.T) {
 	t.Parallel()
 	env := newTestEnv(t)
-	tin := testTIN(t, env.pack, 501)
-	result := e6bScreen(t, env, tokenService, []RowInput{
-		e6bRowMissingDocument(e6bPartialRow(tin, "Grace Hopper")),
-	})
-	q := e6bQuarantineRow(t, result, 1)
-	released, err := env.svc.Release(t.Context(), e6bActor(tokenMakerA), "req-rel-1", q.QuarantineReference)
-	if err != nil {
-		t.Fatalf("Release error: %v", err)
+	body := jsonBatch(t, []RowInput{e6bRowMissingDocument(
+		e6bPartialRow(testTIN(t, env.pack, 601), "Grace Hopper"))})
+	pending := e6bQuarantineRow(t, e6bScreen(t, env, []RowInput{e6bRowMissingDocument(
+		e6bPartialRow(testTIN(t, env.pack, 602), "Grace Hopper"))}), 1)
+	releasedTIN := testTIN(t, env.pack, 603)
+	done := e6bQuarantineRow(t, e6bScreen(t, env, []RowInput{e6bRowMissingDocument(
+		e6bPartialRow(releasedTIN, "Grace Hopper"))}), 1)
+	e6bCorrectDraft(t, env, done.DraftReference, e6bNumber(61))
+	e6bRelease(t, env, tokenMakerA, done.QuarantineReference, http.StatusOK)
+	release := func(reference string) string { return mustJSON(t, ReleaseRequest{Reference: reference}) }
+	before := businessCounts(t, env.store)
+
+	for _, tc := range []struct {
+		name, path, token, contentType, body string
+		status                               int
+		refusal                              string
+	}{
+		{"screen without principal", pathScreen, "", "application/json", body, http.StatusUnauthorized, ""},
+		{"screen by applicant", pathScreen, tokenOwner, "application/json", body, http.StatusForbidden, "migration-screening"},
+		{"screen by auditor", pathScreen, tokenAuditor, "application/json", body, http.StatusForbidden, "migration-screening"},
+		{"screen from unknown office", pathScreen, tokenMakerUnknownOffice, "application/json", body, http.StatusForbidden, "migration-screening"},
+		{"screen malformed batch", pathScreen, tokenMakerA, "application/json", "{", http.StatusBadRequest, "migration-screening"},
+		{"screen unsupported media", pathScreen, tokenMakerA, "text/plain", body, http.StatusBadRequest, ""},
+		{"release without principal", pathRelease, "", "application/json", release(pending.QuarantineReference), http.StatusUnauthorized, ""},
+		{"release by applicant", pathRelease, tokenOwner, "application/json", release(pending.QuarantineReference), http.StatusForbidden, "migration-quarantine"},
+		{"release from unknown office", pathRelease, tokenMakerUnknownOffice, "application/json", release(pending.QuarantineReference), http.StatusForbidden, "migration-quarantine"},
+		{"release unknown reference", pathRelease, tokenMakerA, "application/json", release("missing"), http.StatusNotFound, "migration-quarantine"},
+		{"release blank reference", pathRelease, tokenMakerA, "application/json", release(" "), http.StatusBadRequest, ""},
+		{"release unknown field", pathRelease, tokenMakerA, "application/json", `{"reference":"x","tin":"1"}`, http.StatusBadRequest, ""},
+		{"release twice", pathRelease, tokenMakerA, "application/json", release(done.QuarantineReference), http.StatusConflict, "migration-quarantine"},
+	} {
+		requestID := "req-refusal-" + strings.ReplaceAll(tc.name, " ", "-")
+		rec := e6bPost(t, env, tc.path, tc.token, tc.contentType, requestID, tc.body)
+		if rec.Code != tc.status {
+			t.Fatalf("%s: status = %d, want %d; body=%s", tc.name, rec.Code, tc.status, rec.Body.String())
+		}
+		if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/problem+json") {
+			t.Fatalf("%s: content type = %q, want problem JSON", tc.name, ct)
+		}
+		want := int64(0)
+		if tc.refusal != "" {
+			want = 1
+		}
+		requireE6b(t, tc.name+" refusal audit", fmt.Sprint(scalarInt(t, env.store,
+			`SELECT count(*) FROM audit_record WHERE action = 'refusal' AND request_id = $1 AND target = $2`,
+			requestID, tc.refusal)), fmt.Sprint(want))
 	}
-	if released.Released || released.State != StateQuarantined || released.Verified ||
-		!released.Dormant || released.ActiveCount != 0 {
-		t.Fatalf("blocked release = %+v", released)
+	if after := businessCounts(t, env.store); fmt.Sprint(after) != fmt.Sprint(before) {
+		t.Fatalf("refused requests changed business rows: before %v after %v", before, after)
 	}
-	assertIssue(t, released.Issues, 0, FieldDocumentNumber, ReasonMissing)
-	state, verified, dormant, taxpayerRef := e6bQuarantineState(t, env, q.QuarantineReference)
-	if state != StateQuarantined || verified || !dormant || taxpayerRef != "" {
-		t.Fatalf("stored quarantine after blocked release = state %q verified %v dormant %v taxpayer %q",
-			state, verified, dormant, taxpayerRef)
-	}
-	if got := scalarInt(t, env.store, `SELECT count(*) FROM taxpayer`); got != 0 {
-		t.Fatalf("taxpayer rows after blocked release = %d, want 0", got)
-	}
-	if got := scalarInt(t, env.store,
-		`SELECT count(*) FROM audit_record WHERE action = 'refusal' AND target = 'migration-quarantine' AND reason = 'release_blocked'`); got != 1 {
-		t.Fatalf("release refusal audit rows = %d, want 1", got)
-	}
+	state, verified, dormant, _ := e6bQuarantineState(t, env, pending.QuarantineReference)
+	requireE6b(t, "pending quarantine after refusals", fmt.Sprint(state, verified, dormant), fmt.Sprint(StateQuarantined, false, true))
+	requireE6b(t, "released TIN taxpayers", fmt.Sprint(scalarInt(t, env.store,
+		`SELECT count(*) FROM taxpayer WHERE tin = $1`, releasedTIN)), "1")
 }
 
-func e6bReleaseDuplicateTIN(t *testing.T) {
-	t.Helper()
-	t.Parallel()
-	env := newTestEnv(t)
-	tin := testTIN(t, env.pack, 511)
-	result := e6bScreen(t, env, tokenService, []RowInput{
-		validInput(tin, e6bNumber(41), "Ada Lovelace"),
-		e6bRowMissingDocument(e6bPartialRow(tin, "Ada Lovelace")),
-	})
-	if result.Admitted != 1 || result.Quarantined != 1 {
-		t.Fatalf("screen result = %+v", result)
-	}
-	q := e6bQuarantineRow(t, result, 2)
-	e6bCorrectDraft(t, env, q.DraftReference, e6bNumber(42))
-	released, err := env.svc.Release(t.Context(), e6bActor(tokenMakerA), "req-rel-2", q.QuarantineReference)
-	if err != nil {
-		t.Fatalf("Release error: %v", err)
-	}
-	if released.Released || released.ActiveCount != 1 {
-		t.Fatalf("duplicate TIN release = %+v", released)
-	}
-	assertIssue(t, released.Issues, 0, FieldTIN, ReasonAlreadyRegistered)
-	state, verified, dormant, _ := e6bQuarantineState(t, env, q.QuarantineReference)
-	if state != StateQuarantined || verified || !dormant {
-		t.Fatalf("quarantine after duplicate TIN release = %q/%v/%v", state, verified, dormant)
-	}
-	if got := scalarInt(t, env.store, `SELECT count(*) FROM taxpayer WHERE tin = $1`, tin); got != 1 {
-		t.Fatalf("taxpayer rows for duplicated TIN = %d, want 1", got)
-	}
-}
-
-func e6bReleaseDuplicateIdentity(t *testing.T) {
-	t.Helper()
-	t.Parallel()
-	env := newTestEnv(t)
-	tin1 := testTIN(t, env.pack, 521)
-	tin2 := testTIN(t, env.pack, 522)
-	result := e6bScreen(t, env, tokenService, []RowInput{
-		validInput(tin1, e6bNumber(51), "Ada Lovelace"),
-		e6bRowMissingDocument(e6bPartialRow(tin2, "Ada Lovelace")),
-	})
-	if result.Admitted != 1 || result.Quarantined != 1 {
-		t.Fatalf("screen result = %+v", result)
-	}
-	q := e6bQuarantineRow(t, result, 2)
-	e6bCorrectDraft(t, env, q.DraftReference, e6bNumber(51))
-	released, err := env.svc.Release(t.Context(), e6bActor(tokenMakerA), "req-rel-3", q.QuarantineReference)
-	if err != nil {
-		t.Fatalf("Release error: %v", err)
-	}
-	if released.Released || released.ActiveCount != 1 {
-		t.Fatalf("duplicate identity release = %+v", released)
-	}
-	assertIssue(t, released.Issues, 0, FieldDocumentNumber, ReasonAlreadyRegistered)
-	state, verified, dormant, _ := e6bQuarantineState(t, env, q.QuarantineReference)
-	if state != StateQuarantined || verified || !dormant {
-		t.Fatalf("quarantine after duplicate identity release = %q/%v/%v", state, verified, dormant)
-	}
-	if got := scalarInt(t, env.store,
-		`SELECT count(*) FROM identity_record WHERE number = $1 AND state = 'active'`, e6bNumber(51)); got != 1 {
-		t.Fatalf("active identity rows for duplicated number = %d, want 1", got)
-	}
-}
-
-func TestE6bReleaseAuthorizationConflictAndErrors(t *testing.T) {
+// TestE6bServiceRefusalsAndStoreErrors keeps the branches the routes cannot
+// reach: principals the synthetic resolver never issues and a closed store.
+func TestE6bServiceRefusalsAndStoreErrors(t *testing.T) {
 	t.Parallel()
 	env := newTestEnv(t)
 	body := []byte(jsonBatch(t, []RowInput{e6bRowMissingDocument(
@@ -475,39 +538,12 @@ func TestE6bReleaseAuthorizationConflictAndErrors(t *testing.T) {
 		checkScreenAuthorization(t, env, body)
 	})
 
-	t.Run("malformed screen batch", func(t *testing.T) {
+	t.Run("release by zero principal", func(t *testing.T) {
 		t.Parallel()
-		if _, err := env.svc.Screen(t.Context(), e6bActor(tokenMakerA), "req", FormatJSON, []byte("{")); !errors.Is(err, ErrMalformedBatch) {
-			t.Fatalf("malformed Screen error = %v", err)
-		}
-	})
-
-	t.Run("release not found and unauthorized", func(t *testing.T) {
-		t.Parallel()
-		if _, err := env.svc.Release(t.Context(), e6bActor(tokenMakerA), "req", "missing"); !errors.Is(err, domain.ErrNotFound) {
-			t.Fatalf("Release missing error = %v", err)
-		}
-		result := e6bScreen(t, env, tokenService, []RowInput{e6bRowMissingDocument(
-			e6bPartialRow(testTIN(t, env.pack, 602), "Grace Hopper"))})
-		q := e6bQuarantineRow(t, result, 1)
+		q := e6bQuarantineRow(t, e6bScreen(t, env, []RowInput{e6bRowMissingDocument(
+			e6bPartialRow(testTIN(t, env.pack, 604), "Grace Hopper"))}), 1)
 		if _, err := env.svc.Release(t.Context(), auth.Principal{}, "req", q.QuarantineReference); !errors.Is(err, domain.ErrForbidden) {
 			t.Fatalf("Release forbidden error = %v", err)
-		}
-	})
-
-	t.Run("release twice conflicts", func(t *testing.T) {
-		t.Parallel()
-		tin := testTIN(t, env.pack, 603)
-		result := e6bScreen(t, env, tokenService, []RowInput{
-			e6bRowMissingDocument(e6bPartialRow(tin, "Grace Hopper")),
-		})
-		q := e6bQuarantineRow(t, result, 1)
-		e6bCorrectDraft(t, env, q.DraftReference, e6bNumber(61))
-		if _, err := env.svc.Release(t.Context(), e6bActor(tokenMakerA), "req", q.QuarantineReference); err != nil {
-			t.Fatalf("first Release error = %v", err)
-		}
-		if _, err := env.svc.Release(t.Context(), e6bActor(tokenMakerA), "req2", q.QuarantineReference); !errors.Is(err, domain.ErrConflict) {
-			t.Fatalf("second Release error = %v, want conflict", err)
 		}
 	})
 
