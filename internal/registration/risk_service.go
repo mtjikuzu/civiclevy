@@ -82,9 +82,6 @@ func (s *Service) persistFinalRisk(ctx context.Context, tx pgx.Tx, in riskPersis
 		return nil, err
 	}
 	decision := s.evaluateRisk(app.Kind, app.Profile, first, today)
-	if err := s.recordEntryScore(ctx, tx, app, now, "approval"); err != nil {
-		return nil, err
-	}
 	assessment := RiskAssessment{
 		Subject:             partyRef,
 		Revision:            profileRevision,

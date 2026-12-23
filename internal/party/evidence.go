@@ -19,6 +19,9 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
+// SiteVisitProof identifies the revision-bound report verified by a checker.
+const SiteVisitProof = "SITEVISIT"
+
 const cleanScan = "clean"
 const attachmentContentPointer = "/content"
 
@@ -251,5 +254,8 @@ func (s *Service) draftEvidence(ctx context.Context, tx pgx.Tx, d Draft) ([]Atta
 }
 
 func (u uploadRequest) canAttach(d Draft, p *countrypack.Pack) bool {
+	if u.Reference == SiteVisitProof && (d.State == stateSubmitted || d.State == stateHeld) {
+		return true
+	}
 	return d.State == string(StateDraft) || (d.State == stateCompleted && p.TaxEvidenceKind(u.Reference))
 }

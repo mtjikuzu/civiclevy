@@ -356,6 +356,13 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/registrations/{id}/claim", h.handleClaim(actionClaim), httproute.POST(applicationCheckerAccess))
 	mux.Handle("/api/v1/registrations/{id}/release", h.handleClaim(actionRelease), httproute.POST(supervisor))
 	mux.Handle("/api/v1/registrations/{id}/reassign", h.handleClaim(actionReassign), httproute.POST(supervisor))
+	mux.Handle("/api/v1/registrations/{id}/approval-policy", h.handleApprovalPolicy, httproute.GET(httproute.Access{
+		Roles:             []string{accessRoleMaker, accessRoleChecker},
+		Ownership:         accessOwnershipStaffSameOffice,
+		Office:            accessOfficeApplication,
+		RequiresPrincipal: true,
+		Description:       "A maker or checker assigned to the application office and segment, including contributors.",
+	}))
 	mux.Handle("/api/v1/registrations/{id}/approve", h.handleApprove, httproute.POST(applicationCheckerAccess))
 	mux.Handle("/api/v1/registrations/{id}/candidates/{candidate}/resolve", h.handleResolve, httproute.POST(applicationCheckerAccess))
 	mux.Handle("/api/v1/registrations/{id}/legal-referrals", h.handleLegalReferral, httproute.POST(applicationSupervisorAccess))
@@ -873,6 +880,19 @@ func (h handler) handleRevise(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, app)
+}
+
+func (h handler) handleApprovalPolicy(w http.ResponseWriter, r *http.Request) {
+	actor, ok := principalFrom(w, r)
+	if !ok {
+		return
+	}
+	policy, err := h.svc.approvalPolicy(r.Context(), actor, api.RequestID(r.Context()), r.PathValue("id"))
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, policy)
 }
 
 func (h handler) handleApprove(w http.ResponseWriter, r *http.Request) {
@@ -1723,6 +1743,15 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 				Reason:  maintenanceRequestOpenReason,
 				Detail:  "request " + openRequest.reference + " is already open",
 			}},
+		})
+		return
+	}
+	if errors.Is(err, errSupervisorRequired) {
+		api.WriteProblem(w, r, api.Problem{
+			Type: api.TypeBlank, Title: http.StatusText(http.StatusForbidden),
+			Status: http.StatusForbidden, Detail: "Approval requires both checker and supervisor roles.",
+			Instance: api.RequestID(r.Context()),
+			Errors:   []api.FieldError{{Pointer: "/roles", Reason: supervisorRequired, Detail: "Supervisor role required."}},
 		})
 		return
 	}

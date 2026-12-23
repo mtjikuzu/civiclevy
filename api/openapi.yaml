@@ -807,7 +807,7 @@ paths:
       operationId: post_api_v1_parties_drafts_id_evidence
       tags: [Party drafts]
       summary: Attach a scanned or digital file to a draft revision
-      description: Upload after saving the profile. For later tax requests, attach configured tax application documents to the completed original application revision. Each revision requires its own attachments. Only clean files return a SHA-256 digest. Retry a missing slot with a clean file and a new idempotency key.
+      description: Upload after saving the profile. The SITEVISIT report can also be attached to a submitted or held revision. For later tax requests, attach configured tax application documents to the completed original application revision. Each revision requires its own attachments. Only clean files return a SHA-256 digest. Retry a missing slot with a clean file and a new idempotency key.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -1918,6 +1918,39 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/registrations/{id}/approval-policy:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    get:
+      operationId: get_api_v1_registrations_id_approval_policy
+      tags: [Registration]
+      summary: Read personal approval eligibility
+      description: Returns the current entry tier and review requirements for a submitted or held revision subject to entry scoring. The personal bar is independent of missing evidence. This read records an audit entry without issuing alerts.
+      x-access-policy:
+        roles: [maker, checker]
+        ownership: staff_same_office
+        office: application_serving_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A maker or checker assigned to the application office and segment, including contributors.
+      responses:
+        '200':
+          description: Risk requirements and personal eligibility
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [tier, requirements, barred]
+                properties:
+                  tier: { type: string, enum: [LOW, MEDIUM, HIGH] }
+                  requirements: { type: array, items: { type: string } }
+                  barred: { type: boolean }
+              example: { tier: MEDIUM, requirements: [independent checker], barred: true }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/registrations/{id}/approve:
     parameters:
       - $ref: '#/components/parameters/IdPath'
@@ -1925,7 +1958,7 @@ paths:
       operationId: post_api_v1_registrations_id_approve
       tags: [Registration]
       summary: Approve and complete a submitted application
-      description: Rechecks identity, screening and verification, then atomically approves and completes. A full application creates a party and permanent TIN; a conversion assigns the TIN to the existing party and retires the pass. If new holds exist the response is `409` and the state becomes `held`. Independent checker action. Supports Idempotency-Key.
+      description: Rechecks identity, screening and verification, then atomically approves and completes. HIGH entry risk requires a verified SITEVISIT report and an independent checker who also holds the supervisor role. A full application creates a party and permanent TIN; a conversion assigns the TIN to the existing party and retires the pass. If new holds exist the response is `409` and the state becomes `held`. Independent checker action. Supports Idempotency-Key.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
