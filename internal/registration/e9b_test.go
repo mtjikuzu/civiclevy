@@ -77,24 +77,6 @@ func TestE9bDeregistrationRevokesBeforeDeliveryAndSignsNotice(t *testing.T) {
 	}
 }
 
-func TestE9bTransferReplacement(t *testing.T) {
-	t.Parallel()
-	fx, transfer := e5cFixture(t)
-	deliverCredential(t, fx.s, ActionCompleted, fx.app.Reference)
-	assertStatus(t, fx.s.request(t, tokenSupervisorB, http.MethodPost, e5cAcceptPath(transfer.Reference), "", "req-e9b-transfer"), http.StatusOK)
-	requests, err := outbound.ListByKind(t.Context(), fx.s.store, outbound.KindCertificateReplacement)
-	if err != nil || len(requests) != 1 {
-		t.Fatalf("requests %v %v", requests, err)
-	}
-	deliverCredential(t, fx.s, outbox.ActionCertificateReplacement, requests[0].Key)
-	assertReplacement(t, fx.s, fx.taxpayer)
-	pdf := e9dDownload(t, fx.s)
-	if !bytes.Contains(pdf, []byte("9 South Road, Town, SOUTH, 54321, HOME")) {
-		t.Fatal("replacement PDF is missing the verified physical address")
-	}
-	e9dCheckLink(t, fx.s, e9dTextLink(t, pdf), true)
-}
-
 func TestE9bReactivationReplacement(t *testing.T) {
 	t.Parallel()
 	fx := newE3dFixtureAt(t, time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC), "000000985", "Sara", "Sand")

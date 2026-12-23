@@ -259,6 +259,29 @@ waits for a later run. The sending office's supervisor reads pending cases at
 `/api/v1/transfers/supervisor-queue`, and the owner or scoped staff read a
 taxpayer's cases and reservation holder at `/api/v1/taxpayers/{tin}/transfers`.
 
+## Handing over and accepting a transfer
+
+A supervisor in the sending office who did not request the transfer POSTs the
+case `revision` they reviewed to `/api/v1/transfers/{reference}/approve`. A
+stale revision answers `409`. An open case, an unposted return or an
+overdue unfiled period answers `409`, and each blocker is named in the
+problem's `errors` (`/open_cases`, `/unposted_returns`, `/overdue_periods`).
+The case stays pending and the destination office cannot read the dossier.
+Once nothing blocks, the case becomes `transferred`: the destination office
+can read the dossier and its evidence, and its supervisor sees one task at
+`/api/v1/transfers/acceptance-tasks`. Draft returns, non-zero balances and
+unavailable warning sources come back as `warnings` on the case and the task.
+
+The destination supervisor then POSTs to `/api/v1/transfers/{reference}/accept`.
+This moves the home office, releases the reservation, applies a verified
+relocation address as a new profile revision and queues one replacement
+certificate. The former office loses access to the dossier. When the pack
+tracks paper archives, the destination supervisor can record the archive
+barcode at `/api/v1/transfers/{reference}/archive-receipt`; acceptance never
+waits for it. Before acceptance, the requester or a scoped maker can withdraw a
+pending case, a sending supervisor can reject it, and after handover only a
+destination supervisor can reject it.
+
 ## Dates, timestamps, revisions and retries
 
 - **Date-only fields** are documented with `format: date` and use
@@ -539,6 +562,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/taxpayers/{tin}/transfers/segment-change` | `post_api_v1_taxpayers_tin_transfers_segment_change` |
 | GET | `/api/v1/transfers/supervisor-queue` | `get_api_v1_transfers_supervisor_queue` |
 | GET | `/api/v1/transfers/acceptance-tasks` | `get_api_v1_transfers_acceptance_tasks` |
+| POST | `/api/v1/transfers/{reference}/approve` | `post_api_v1_transfers_reference_approve` |
 | POST | `/api/v1/transfers/{reference}/accept` | `post_api_v1_transfers_reference_accept` |
 | GET | `/api/v1/print-queue` | `listPrintQueue` |
 | GET | `/api/v1/print-queue/{reference}` | `downloadLetter` |

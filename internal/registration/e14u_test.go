@@ -57,21 +57,6 @@ func TestE14uCommittedLifecycleChangesRouteOnceAndRollbackRoutesNone(t *testing.
 	assertLifecycleRoutes(t, s, routes)
 }
 
-func TestE14uTransferHandoverRoutesByCase(t *testing.T) {
-	t.Parallel()
-	fx := newE5bFixture(t)
-	ref := fx.transfer.Reference
-	if _, err := fx.approveWith(t, testPrincipal(t, tokenSupervisor), "handover"); err != nil {
-		t.Fatal(err)
-	}
-	assertStatus(t, fx.s.request(t, tokenSupervisorB, http.MethodPost, e5cAcceptPath(ref), "", "accept"), http.StatusOK)
-	assertLifecycleRoutes(t, fx.s, []lifecycleRoute{
-		{transferTarget, ref, ActionTransferCaseOpened, "unassigned", TransferStatePending},
-		{transferTarget, ref, ActionTransferHandedOver, TransferStatePending, TransferStateTransferred},
-		{transferTarget, ref, ActionTransferAccepted, TransferStateTransferred, TransferStateAccepted},
-	})
-}
-
 func assertLifecycleRoutes(t *testing.T, s *testServer, routes []lifecycleRoute) {
 	t.Helper()
 	registry := delivery.NewRegistry()

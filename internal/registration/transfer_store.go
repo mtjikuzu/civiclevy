@@ -252,12 +252,6 @@ func taxpayerReservationHolder(ctx context.Context, db store.DBTX, taxpayer stri
 	return active.HolderID, nil
 }
 
-func reserveTaxpayer(ctx context.Context, db store.DBTX, taxpayer, holder string, now time.Time) error {
-	return Reserve(ctx, db, Reservation{
-		Taxpayer: taxpayer, HolderKind: ReservationHolderTransfer, HolderID: holder,
-	}, now)
-}
-
 func persistTransferClosure(ctx context.Context, tx pgx.Tx, c TransferCase, next string, now time.Time) error {
 	tag, err := tx.Exec(ctx, `UPDATE transfer_case SET state=$4, revision=revision+1, updated_at=$5
  WHERE reference=$1 AND revision=$2 AND state=$3`, c.Reference, c.Revision, c.State, next, now)

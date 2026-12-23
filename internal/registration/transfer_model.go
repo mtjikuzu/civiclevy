@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/party"
 )
@@ -98,13 +99,19 @@ type TransferCase struct {
 	UpdatedAt          time.Time         `json:"updated_at"`
 
 	// Keep the verified street address out of queue and acceptance responses.
-	destinationAddress *party.Address
+	destinationAddress *party.Address `json:"-"`
 }
 
 // RelocationRequest asks to move a taxpayer to a destination physical address.
 type RelocationRequest struct {
 	Address party.Address `json:"address"`
 	Reason  string        `json:"reason"`
+}
+
+// TransferApprovalRequest carries the revision of the pending case the
+// sending supervisor reviewed. A case that has moved on is refused as stale.
+type TransferApprovalRequest struct {
+	Revision *int `json:"revision"`
 }
 
 // SegmentChangeRequest applies an officer-initiated segment change.
@@ -166,6 +173,36 @@ func (e *TransferBlockedError) Error() string {
 		return "transfer is blocked by clearance checks"
 	}
 	return "transfer blocked by checks: " + strings.Join(blocking, ", ")
+}
+
+// Problem field pointers and reasons that name each blocker in a refused
+// approval, so the sending office sees what to clear.
+const (
+	pointerTransferOpenCases       = "/open_cases"
+	pointerTransferUnpostedReturns = "/unposted_returns"
+	pointerTransferOverduePeriods  = "/overdue_periods"
+	reasonTransferOpenCase         = "open_case"
+	reasonTransferUnpostedReturn   = "unposted_return"
+	reasonTransferOverduePeriod    = "overdue_unfiled_period"
+)
+
+// fieldErrors lists one problem field error per blocker, in the order open
+// cases, unposted returns, then overdue unfiled periods.
+func (e *TransferBlockedError) fieldErrors() []api.FieldError {
+	out := make([]api.FieldError, 0, len(e.OpenCases)+len(e.UnpostedReturns)+len(e.OverduePeriods))
+	for _, group := range []struct {
+		pointer, reason string
+		values          []string
+	}{
+		{pointerTransferOpenCases, reasonTransferOpenCase, e.OpenCases},
+		{pointerTransferUnpostedReturns, reasonTransferUnpostedReturn, e.UnpostedReturns},
+		{pointerTransferOverduePeriods, reasonTransferOverduePeriod, e.OverduePeriods},
+	} {
+		for _, value := range group.values {
+			out = append(out, api.FieldError{Pointer: group.pointer, Reason: group.reason, Detail: value})
+		}
+	}
+	return out
 }
 
 func (e *TransferBlockedError) Unwrap() error { return domain.ErrConflict }

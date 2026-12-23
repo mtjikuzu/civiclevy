@@ -47,6 +47,19 @@ func (h handler) handleSegmentChange(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, c)
 }
 
+func (h handler) handleApproveTransfer(w http.ResponseWriter, r *http.Request) {
+	principal, req, ok := decodeAction[TransferApprovalRequest](w, r)
+	if !ok {
+		return
+	}
+	c, err := h.svc.ApproveTransfer(r.Context(), principal, api.RequestID(r.Context()), r.PathValue("reference"), req)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, c)
+}
+
 // decodeRead is the GET counterpart of decodeAction: it refuses other methods
 // and resolves the authenticated principal.
 func decodeRead(w http.ResponseWriter, r *http.Request) (auth.Principal, bool) {

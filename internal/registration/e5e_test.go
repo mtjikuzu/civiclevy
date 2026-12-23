@@ -2,7 +2,6 @@ package registration
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"testing"
@@ -10,6 +9,8 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
@@ -17,105 +18,26 @@ func e5eArchivePath(reference string) string {
 	return "/api/v1/transfers/" + reference + "/archive-receipt"
 }
 
-// e5eFixture opens a transfer from A to B, hands it over from A and accepts it
-// at B so the archive receipt tests start from one accepted transfer.
+// e5eFixture opens a transfer from A to B, hands it over from A and, when the
+// pack tracks paper archives, accepts it at B, all through the routes, so the
+// archive receipt tests start from one accepted transfer. The no-barcode and
+// duplicate-barcode stories are TestE5TransferJourneyThroughHTTP.
 func e5eFixture(t *testing.T, archiveEnabled bool) (*e5bFixture, TransferCase) {
 	t.Helper()
+	pack, err := countrypack.Default(clock.NewFixedClock(fixedInstant))
+	if err != nil {
+		t.Fatalf("load pack: %v", err)
+	}
+	pack.PhysicalArchive.Enabled = archiveEnabled
 	open := NewLocalOpenCasesAdapter()
 	filing := NewLocalSuspensionFilingAdapter()
-	base := newTestServer(t)
-	pack := *base.pack
-	pack.PhysicalArchive.Enabled = archiveEnabled
-	s := newTestServerWithPack(t, &pack, WithOpenCasesPort(open), WithSuspensionFilingPort(filing))
-	app := approveIndividual(t, s)
-	transfer, err := s.svc.RequestRelocation(t.Context(), testPrincipal(t, tokenOwner),
-		"req-e5e-open", app.Taxpayer.TIN, RelocationRequest{Address: relocationAddress("HOME"), Reason: "move"})
-	if err != nil {
-		t.Fatalf("RequestRelocation: %v", err)
-	}
-	if _, err := s.svc.ApproveTransfer(t.Context(), testPrincipal(t, tokenSupervisor),
-		"req-e5e-handover", transfer.Reference); err != nil {
-		t.Fatalf("ApproveTransfer: %v", err)
-	}
-	fx := &e5bFixture{
-		s: s, app: app, open: open, filing: filing, transfer: transfer,
-		taxpayer: app.TaxpayerRef, tin: app.Taxpayer.TIN, requestID: "req-e5e-open",
-	}
+	s := newTestServerWithPack(t, pack, WithOpenCasesPort(open), WithSuspensionFilingPort(filing))
+	fx := openE5bFixture(t, s, open, filing, approveIndividual(t, s))
+	fx.handOver(t)
 	if archiveEnabled {
-		rec := s.request(t, tokenSupervisorB, http.MethodPost, e5cAcceptPath(transfer.Reference), "", "req-e5e-accept")
-		assertStatus(t, rec, http.StatusOK)
+		assertStatus(t, e5Accept(t, s, tokenSupervisorB, fx.transfer.Reference, "req-e5e-accept"), http.StatusOK)
 	}
-	return fx, transfer
-}
-
-// E5e case 1: Given 1 transfer with no paper barcode, when A transmits the
-// dossier, then B can accept immediately and the taxpayer becomes Active.
-func TestE5eCase1NoPaperBarcodeAllowsImmediateAcceptanceAndActiveTaxpayer(t *testing.T) {
-	t.Parallel()
-	fx, transfer := e5eFixture(t, false)
-	rec := fx.s.request(t, tokenSupervisorB, http.MethodPost, e5cAcceptPath(transfer.Reference), "", "req-e5e-case1")
-	assertStatus(t, rec, http.StatusOK)
-	var accepted TransferCase
-	if err := json.NewDecoder(rec.Body).Decode(&accepted); err != nil {
-		t.Fatalf("decode acceptance: %v", err)
-	}
-	if accepted.State != TransferStateAccepted {
-		t.Fatalf("accepted state = %q, want accepted", accepted.State)
-	}
-	if got := scalarString(t, fx.s.store, `SELECT office FROM party WHERE reference = $1`, fx.app.Party); got != "B" {
-		t.Fatalf("home office = %q, want B", got)
-	}
-	if got := scalarString(t, fx.s.store, `SELECT status FROM taxpayer WHERE reference = $1`, fx.taxpayer); got != TaxpayerStatusActive {
-		t.Fatalf("taxpayer status = %q, want active", got)
-	}
-	if got := scalarInt(t, fx.s.store, `SELECT count(*) FROM physical_archive_receipt WHERE transfer = $1`, transfer.Reference); got != 0 {
-		t.Fatalf("archive receipts without barcode = %d, want 0", got)
-	}
-	if got := transferReservationCount(t, fx.s, fx.taxpayer); got != 0 {
-		t.Fatalf("reservations after acceptance = %d, want 0", got)
-	}
-}
-
-// E5e case 2: Given 1 accepted transfer, when B records the same archive
-// barcode twice, then history shows 1 receipt without changing the office.
-func TestE5eCase2DuplicateArchiveBarcodeYieldsOneReceiptAndKeepsOffice(t *testing.T) {
-	t.Parallel()
-	fx, transfer := e5eFixture(t, true)
-	body := mustJSON(t, map[string]any{"barcode": "ar-12345678"})
-	first := fx.s.request(t, tokenSupervisorB, http.MethodPost, e5eArchivePath(transfer.Reference), body, "")
-	assertStatus(t, first, http.StatusOK)
-	second := fx.s.request(t, tokenSupervisorB, http.MethodPost, e5eArchivePath(transfer.Reference), body, "")
-	assertStatus(t, second, http.StatusOK)
-	var firstReceipt, secondReceipt PhysicalArchiveReceipt
-	if err := json.Unmarshal(first.Body.Bytes(), &firstReceipt); err != nil {
-		t.Fatalf("decode first receipt: %v", err)
-	}
-	if err := json.Unmarshal(second.Body.Bytes(), &secondReceipt); err != nil {
-		t.Fatalf("decode second receipt: %v", err)
-	}
-	if firstReceipt.Reference == "" || firstReceipt.Reference != secondReceipt.Reference {
-		t.Fatalf("receipt references = %q / %q, want same nonempty reference", firstReceipt.Reference, secondReceipt.Reference)
-	}
-	if firstReceipt.Barcode != "AR12345678" || firstReceipt.Office != "B" ||
-		firstReceipt.Transfer != transfer.Reference || firstReceipt.ReceivedBy != "principal-supervisor-b" {
-		t.Fatalf("receipt = %+v", firstReceipt)
-	}
-	if got := scalarInt(t, fx.s.store,
-		`SELECT count(*) FROM physical_archive_receipt WHERE transfer = $1 AND barcode = $2`,
-		transfer.Reference, "AR12345678"); got != 1 {
-		t.Fatalf("stored receipts = %d, want 1", got)
-	}
-	if got := scalarInt(t, fx.s.store,
-		`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2`,
-		transfer.Reference, ActionArchiveReceiptRecorded); got != 1 {
-		t.Fatalf("archive receipt history rows = %d, want 1", got)
-	}
-	if got := scalarString(t, fx.s.store, `SELECT office FROM party WHERE reference = $1`, fx.app.Party); got != "B" {
-		t.Fatalf("home office after duplicate receipt = %q, want B", got)
-	}
-	if got := scalarString(t, fx.s.store, `SELECT state FROM transfer_case WHERE reference = $1`, transfer.Reference); got != TransferStateAccepted {
-		t.Fatalf("transfer state after duplicate receipt = %q, want accepted", got)
-	}
+	return fx, fx.transfer
 }
 
 func TestE5eArchiveReceiptValidationAuthorizationAndStateRefusals(t *testing.T) {
@@ -152,10 +74,7 @@ func TestE5eArchiveReceiptValidationAuthorizationAndStateRefusals(t *testing.T) 
 
 	// A pending or merely transferred case cannot record an archive receipt.
 	pending := newE5bFixture(t)
-	if _, err := pending.s.svc.ApproveTransfer(t.Context(), testPrincipal(t, tokenSupervisor),
-		"req-e5e-state-approve", pending.transfer.Reference); err != nil {
-		t.Fatalf("ApproveTransfer: %v", err)
-	}
+	pending.handOver(t)
 	enabledPack := *fx.s.pack
 	pending.s.svc.pack = &enabledPack
 	if _, err := pending.s.svc.RecordArchiveReceipt(t.Context(), testPrincipal(t, tokenSupervisorB),

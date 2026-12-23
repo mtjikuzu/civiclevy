@@ -59,15 +59,14 @@ func TestE14nContributorCannotApproveHighImpactDecisions(t *testing.T) {
 			t.Helper()
 			s := newTestServer(t)
 			app := approveIndividual(t, s)
-			actor := testPrincipal(t, tokenMakerCheckerA)
-			actor.Roles = []auth.Role{auth.RoleMaker, auth.RoleChecker, auth.RoleSupervisor}
-			c, err := s.svc.RequestRelocation(t.Context(), actor, "move", app.Taxpayer.TIN, RelocationRequest{Address: relocationAddress("HOME"), Reason: "move"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			_, err = s.svc.ApproveTransfer(t.Context(), actor, "self", c.Reference)
-			requireTrue(t, "requester barred", errors.Is(err, ErrTransferSelfApproval))
+			// The checker-and-supervisor opens an authority promotion, then may not approve it.
+			rec := s.request(t, dualReviewer, http.MethodPost, e5AuthorityPath(app.Taxpayer.TIN), mustJSON(t, AuthorityTransferRequest{
+				ToOffice: "B", ToSegment: "large", Promote: true, Address: districtAddress(s, 5), Reason: "authority decision"}), "")
+			assertStatus(t, rec, http.StatusOK)
+			c := decodeTransferCase(t, rec)
+			assertStatus(t, s.request(t, dualReviewer, http.MethodPost, e5ApprovePath(c.Reference), e5ApproveBody(t, 1), ""), http.StatusForbidden)
 			requireEqual(t, "transfer", scalarString(t, s.store, "SELECT state FROM transfer_case WHERE reference=$1", c.Reference), TransferStatePending)
+			e5HandOver(t, s, tokenSupervisor, c.Reference, 1)
 		}},
 		{"succession", func(t *testing.T) {
 			t.Helper()

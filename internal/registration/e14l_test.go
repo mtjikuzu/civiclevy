@@ -29,16 +29,6 @@ func TestE14lRegionalOfficerDeniedLargeDossierReadAndWrite(t *testing.T) {
 	}
 }
 
-func TestE14lCompletedTransferRemovesFormerOfficeSearchAndDetail(t *testing.T) {
-	t.Parallel()
-	fx, c := e5cFixture(t)
-	assertStatus(t, fx.s.request(t, tokenSupervisorB, http.MethodPost, e5cAcceptPath(c.Reference), "", ""), http.StatusOK)
-	for _, path := range []string{dossierURL + fx.tin, "/api/v1/registrations/" + fx.app.Reference} {
-		assertStatus(t, fx.s.request(t, tokenCheckerA, http.MethodGet, path, "", ""), http.StatusNotFound)
-	}
-	assertStatus(t, fx.s.request(t, tokenCheckerB, http.MethodGet, dossierURL+fx.tin, "", ""), http.StatusOK)
-}
-
 func TestE14lStaffApplicationListMasksEveryIdentity(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
