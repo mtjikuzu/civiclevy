@@ -9,6 +9,7 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/audit"
+	"github.com/mtjikuzu/civiclevy/internal/clearance"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
@@ -360,6 +361,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 	profileInputType := createFields["profile"].Type.Elem()
 
 	responses := map[string]reflect.Type{
+		"TaskNotice":                        reflect.TypeOf(clearance.TaskNotice{}),
 		"Profile":                           reflect.TypeOf(party.Profile{}),
 		"Identity":                          reflect.TypeOf(party.Identity{}),
 		"Evidence":                          reflect.TypeOf(party.Evidence{}),

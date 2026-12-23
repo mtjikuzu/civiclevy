@@ -35,9 +35,11 @@ eligibility on the requested day.
 
 The simulated Accounting module posts each registration's dated balance with
 `POST /api/v1/registrations/{registration_reference}/balance-snapshots`, as a
-service assigned to the same office and segment. Send the debit, credit and
-reserved credit components with their `cutoff` and a `source_revision`. The
-latest post supersedes earlier ones. A suspension or closure balance gate counts
+service assigned to the same office and segment. Send the pack `currency`,
+`debit`, `credit`, `reserved_credit`, an RFC 3339 `cutoff` and a `source_revision`.
+Replaying the same revision and content returns the stored snapshot. Changing
+the content under that revision returns `409`; use a new revision for a correction.
+The latest post supersedes earlier ones. A suspension or closure balance gate counts
 a snapshot only when its cutoff falls on the evaluation day and is not after the
 evaluation instant, so post a fresh snapshot each day a clearance is pending.
 
@@ -45,7 +47,8 @@ When a closure case finds a net credit, the registry asks Accounting for a
 refund with a `registry.tpn.refund_clearance` task. Delivering that task does
 not clear the balance gate. Once Accounting has paid the refund, it confirms
 with `POST /api/v1/registrations/{registration_reference}/refund-settlements`,
-sending the task's `case_reference` and `refund_reference`. The next daily
+sending the task's `case_reference` and `refund_reference`. Repeating a matching
+confirmation returns the confirmed refund unchanged. The next daily
 recheck then passes the balance gate. A settlement that does not match a task
 the registry sent returns 404.
 
@@ -213,6 +216,21 @@ OpenAPI `x-access-policy` extension:
   **ProgressView** is the applicant-safe projection omitting actor, office and
   internal detail. Every error is the RFC 9457 problem shape above.
 
+## Checking an identity before submission
+
+An applicant or maker can POST to `/api/v1/parties/identity-checks` while
+entering a document. For example:
+
+```json
+{"kind":"individual","issuing_country":"HOME","document_kind":"card","document_number":"000000001"}
+```
+
+For an organisation, use the incorporation country and omit `document_kind`.
+An incomplete key returns `complete: false`. A match against a pending, active
+or archived record in any office returns `409` without identifying the holder.
+This check neither creates a draft nor reserves the key. You can still save
+the draft. Submission checks again and routes exact matches to review.
+
 ## Application evidence
 
 After saving the profile, POST to `/api/v1/parties/drafts/{id}/evidence` with
@@ -235,6 +253,17 @@ A scoped maker or checker can use the `link` action and GET the returned
 `url` as the same officer before `expires_at`. The service audits downloads
 and refusals.
 
+## Clearance task notices
+
+A service, maker or checker with an assigned active office in scope can
+read `GET /api/v1/task-notices/{id}`. Use the positive numeric notice ID,
+not the case reference. Check `deadline`, `acknowledgement_state` and
+`escalation_state`. The daily job escalates overdue unacknowledged tasks.
+
+POST to `/api/v1/task-notices/{id}/acknowledge` without a body to acknowledge
+receipt. Repeating the call keeps the original acknowledgement time.
+Acknowledgement does not confirm payment of a refund.
+
 ## Closure review
 
 For a taxpayer or a single tax type, pass the current `review_revision` as
@@ -250,10 +279,16 @@ In the proposal's `verification` object, `ground: duplicate_record` requires
 `surviving_tin` and `ground: administrative_closure` requires
 `decision_reference`. Neither ground calls the external register.
 
+To withdraw a pending taxpayer status request, the owner or a scoped maker
+POSTs a `reason` to `/api/v1/taxpayers/{tin}/status-requests/{request}/withdraw`.
+If you send `revision`, use the taxpayer status revision, not `review_revision`.
+Withdrawal releases the lock. For terminal deregistration it also queues a
+restoration instruction to Filing. Replaying the withdrawal does not queue another.
+
 ## Opening a transfer
 
-A transfer case opens in the taxpayer's current office and never changes the
-home office. Three requests open one:
+Opening a transfer reserves the taxpayer without changing the home office.
+Choose one of three requests:
 
 - The owner, or a scoped maker, POSTs a physical `address` and a `reason` to
   `/api/v1/taxpayers/{tin}/transfers/relocation`. The destination must fall
@@ -276,6 +311,15 @@ waits for a later run. The sending office's supervisor reads pending cases at
 taxpayer's cases and reservation holder at `/api/v1/taxpayers/{tin}/transfers`.
 
 ## Handing over and accepting a transfer
+
+```text
+pending (sending office)
+  |-- withdraw or reject --> withdrawn or rejected
+  |-- approval blocked --> still pending
+  `-- approve --> transferred (destination can read the dossier)
+                    |-- reject --> rejected
+                    `-- accept --> accepted (home office changes)
+```
 
 A supervisor in the sending office who did not request the transfer POSTs the
 case `revision` they reviewed to `/api/v1/transfers/{reference}/approve`. A
@@ -589,6 +633,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/print-queue` | `listPrintQueue` |
 | GET | `/api/v1/print-queue/{reference}` | `downloadLetter` |
 | POST | `/api/v1/print-queue/{reference}/printed` | `markLetterPrinted` |
+| GET | `/api/v1/task-notices/{id}` | `getTaskNotice` |
+| POST | `/api/v1/task-notices/{id}/acknowledge` | `acknowledgeTaskNotice` |
 | GET | `/api/v1/owner-notices` | `listOwnerNotices` |
 | POST | `/api/v1/owner-notices/{id}/retry` | `retryOwnerNotice` |
 | POST | `/api/v1/owner-notices/{id}/callback` | `reportOwnerNotice` |
