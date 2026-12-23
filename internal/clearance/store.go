@@ -49,14 +49,22 @@ func scanCaseRow(scanner rowScanner) (caseRow, error) {
 
 func insertTaskNotice(ctx context.Context, tx pgx.Tx, req EnqueueRequest, key string,
 	now, deadline time.Time) (TaskNotice, bool, error) {
+	escalationState := EscalationPending
+	var escalatedAt *time.Time
+	if req.EscalatedEventID != "" {
+		escalationState = EscalationEscalated
+		escalatedAt = &now
+	}
 	notice, err := scanTaskNotice(tx.QueryRow(ctx,
 		`INSERT INTO task_notice
 		 (case_ref, destination, action, idempotency_key, deadline,
-		  acknowledgement_state, escalation_state, created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, 'pending', 'pending', $6, $6)
+		  acknowledgement_state, escalation_state, escalated_at, escalation_event_id,
+		  created_at, updated_at)
+		 VALUES ($1, $2, $3, $4, $5, 'pending', $6, $7, $8, $9, $9)
 		 ON CONFLICT (idempotency_key) DO NOTHING
 		 RETURNING `+taskNoticeColumns,
-		req.CaseRef, req.Destination, req.Action, key, deadline, now,
+		req.CaseRef, req.Destination, req.Action, key, deadline,
+		escalationState, escalatedAt, req.EscalatedEventID, now,
 	))
 	if err == nil {
 		return notice, true, nil

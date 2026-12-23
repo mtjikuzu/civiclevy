@@ -2,11 +2,14 @@ package clearance
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"log/slog"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
@@ -130,4 +133,28 @@ func escalationEvents(t *testing.T, db store.DBTX) []outbox.Event {
 func captureLogger() (*slog.Logger, *bytes.Buffer) {
 	var buf bytes.Buffer
 	return slog.New(slog.NewTextHandler(&buf, nil)), &buf
+}
+
+// commitCase commits a case in its own transaction. Production commits inside
+// the caller's transaction through CommitCaseTx, so tests drive that function.
+func (s *Service) commitCase(ctx context.Context, cmd CaseCommand) (Case, error) {
+	var out Case
+	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		var err error
+		out, err = s.CommitCaseTx(ctx, tx, cmd)
+		return err
+	})
+	return out, err
+}
+
+// enqueueTask enqueues a notice in its own transaction through EnqueueTaskTx.
+func (s *Service) enqueueTask(ctx context.Context, req EnqueueRequest) (TaskNotice, bool, error) {
+	var notice TaskNotice
+	var created bool
+	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		var err error
+		notice, created, err = s.EnqueueTaskTx(ctx, tx, req)
+		return err
+	})
+	return notice, created, err
 }

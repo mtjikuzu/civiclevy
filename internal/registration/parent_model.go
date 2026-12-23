@@ -44,14 +44,8 @@ const (
 // TaxpayerStatusProposalRequest asks a maker to propose a parent status change.
 type TaxpayerStatusProposalRequest = TypeStatusProposalRequest
 
-// ParentStatusProposalRequest is an alias for TaxpayerStatusProposalRequest.
-type ParentStatusProposalRequest = TypeStatusProposalRequest
-
 // TaxpayerStatusDecisionRequest carries an independent checker decision.
 type TaxpayerStatusDecisionRequest = TypeStatusDecisionRequest
-
-// ParentStatusDecisionRequest is an alias for TaxpayerStatusDecisionRequest.
-type ParentStatusDecisionRequest = TypeStatusDecisionRequest
 
 // TaxpayerStatusRequest is one reasoned proposal to change a taxpayer's
 // (parent) lifecycle status, decided independently by a checker.

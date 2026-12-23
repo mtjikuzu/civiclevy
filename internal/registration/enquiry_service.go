@@ -150,11 +150,6 @@ func (s *Service) enquiryAnswer(ctx context.Context, tx pgx.Tx, recipient string
 	return s.buildTraderEnquiry(recipient, target, grant.Fields, flagged, customsActive, now)
 }
 
-// EnquireTrader is an alias for TraderEnquiry.
-func (s *Service) EnquireTrader(ctx context.Context, actor auth.Principal, requestID, recipient, tin string) (TraderEnquiry, error) {
-	return s.TraderEnquiry(ctx, actor, requestID, recipient, tin)
-}
-
 func normalizeEnquiryRecipient(recipient string) string {
 	trimmed := strings.TrimSpace(recipient)
 	if trimmed == EnquiryRecipientSingleWindowAlias {

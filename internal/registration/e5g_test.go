@@ -17,8 +17,8 @@ func TestE5gAcceptanceAppliesVerifiedSouthAddressOnce(t *testing.T) {
 	s := newTestServer(t)
 	app := approveIndividual(t, s)
 	day := s.svc.clock.Now().UTC().Format(time.DateOnly)
-	before, err := s.svc.EffectiveProfileAsOf(t.Context(), app.Party, day, time.Time{})
-	if err != nil {
+	before, found, err := effectiveProfileFromStore(t.Context(), s.store, app.Party, day, time.Time{})
+	if err != nil || !found {
 		t.Fatal(err)
 	}
 	destination := districtAddress(s, 5)
@@ -29,7 +29,7 @@ func TestE5gAcceptanceAppliesVerifiedSouthAddressOnce(t *testing.T) {
 	if _, err = s.svc.ApproveTransfer(t.Context(), testPrincipal(t, tokenSupervisor), "handover-south", c.Reference); err != nil {
 		t.Fatal(err)
 	}
-	pending, err := s.svc.EffectiveProfileAsOf(t.Context(), app.Party, day, time.Time{})
+	pending, _, err := effectiveProfileFromStore(t.Context(), s.store, app.Party, day, time.Time{})
 	if err != nil || !reflect.DeepEqual(before, pending) {
 		t.Fatalf("profile changed before acceptance: %v", err)
 	}
@@ -37,7 +37,7 @@ func TestE5gAcceptanceAppliesVerifiedSouthAddressOnce(t *testing.T) {
 		rec := s.request(t, tokenSupervisorB, http.MethodPost, e5cAcceptPath(c.Reference), "", "accept-south")
 		assertStatus(t, rec, http.StatusOK)
 	}
-	after, err := s.svc.EffectiveProfileAsOf(t.Context(), app.Party, day, time.Time{})
+	after, _, err := effectiveProfileFromStore(t.Context(), s.store, app.Party, day, time.Time{})
 	if err != nil || after.Revision != before.Revision+1 {
 		t.Fatalf("effective revision = %d, want %d: %v", after.Revision, before.Revision+1, err)
 	}

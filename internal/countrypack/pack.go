@@ -277,12 +277,6 @@ func (p *Pack) MandateKind(code string) (MandateKind, bool) {
 	return MandateKind{}, false
 }
 
-// SeparateCustomsCodesEnabled reports whether separate customs trader codes
-// are enabled. It is an alias for CustomsTraderCodesEnabled.
-func (p *Pack) SeparateCustomsCodesEnabled() bool {
-	return p.CustomsTraderCodesEnabled()
-}
-
 // GrantEnabled reports whether the grant named by instrument is enabled. The
 // second result is false when no such grant exists.
 func (p *Pack) GrantEnabled(instrument string) (bool, bool) {

@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/mtjikuzu/civiclevy/internal/audit"
+	"github.com/mtjikuzu/civiclevy/internal/clearance"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
@@ -283,85 +284,33 @@ func SuspensionTaskIdempotencyKey(caseRef, retryKey, destination, action string)
 	return outbox.TaskIdempotencyKey(caseRef, retryKey, destination, action)
 }
 
-func recordSuspensionTask(ctx context.Context, db store.DBTX, route suspensionTaskRoute) error {
-	tag, err := db.Exec(ctx,
-		`INSERT INTO clearance_case (reference, retry_key, state, revision, created_at, updated_at)
-		 VALUES ($1, $2, 'open', 1, $3, $3)
-		 ON CONFLICT (reference) DO NOTHING`,
-		route.ClearanceReference, route.RetryKey, route.Now.UTC(),
-	)
-	if err != nil {
-		return fmt.Errorf("insert suspension clearance case: %w", err)
-	}
-	if tag.RowsAffected() == 1 {
-		if err := audit.RecordClearanceCreation(ctx, db, route.ClearanceReference, route.Now); err != nil {
-			return err
-		}
-	}
-	key := SuspensionTaskIdempotencyKey(route.CaseReference, route.RetryKey, route.Destination, route.Action)
-	taskID, err := insertSuspensionTaskNotice(ctx, db, route, key)
-	if err != nil {
-		return err
-	}
-	if !outbox.IsTaskDestination(route.Destination) {
-		return nil
-	}
-	deadline := route.Deadline.UTC()
-	correlation := route.CorrelationReference
-	if correlation == "" {
-		correlation = route.OwnerNoticeEventID
-	}
-	if _, err := outbox.AppendTaskEvent(ctx, db, outbox.TaskEvent{
-		SchemaVersion:        outbox.TaskEventSchemaVersion,
-		EventType:            route.EventType,
-		TaskID:               taskID,
-		Destination:          route.Destination,
-		IdempotencyKey:       key,
-		OrderingKey:          "case:" + route.CaseReference,
-		CorrelationReference: correlation,
-		BasisReference:       route.BasisReference,
-		Payload: outbox.TaskPayload{
-			CaseReference:      route.CaseReference,
-			Action:             route.Action,
-			Deadline:           deadline,
-			TaxType:            route.TaxType,
-			Registration:       route.Registration,
-			ReturnReference:    route.ReturnReference,
-			OwnerNoticeEventID: route.OwnerNoticeEventID,
-			RefundReference:    route.RefundReference,
-		},
-		Time: route.Now.UTC(),
-	}); err != nil {
-		return fmt.Errorf("append suspension task event: %w", err)
-	}
-	return nil
-}
-
-func insertSuspensionTaskNotice(ctx context.Context, db store.DBTX, route suspensionTaskRoute,
-	key string) (int64, error) {
-	var taskID int64
-	err := db.QueryRow(ctx,
-		`INSERT INTO task_notice
-		 (case_ref, destination, action, idempotency_key, deadline,
-		  acknowledgement_state, escalation_state, created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, 'pending', 'pending', $6, $6)
-		 ON CONFLICT (idempotency_key) DO NOTHING
-		 RETURNING id`,
-		route.ClearanceReference, route.Destination, route.Action, key,
-		route.Deadline.UTC(), route.Now.UTC(),
-	).Scan(&taskID)
-	if err == nil {
-		return taskID, audit.RecordTaskCreation(ctx, db, taskID, "pending", route.CorrelationReference, route.Now)
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return 0, fmt.Errorf("insert suspension task notice: %w", err)
-	}
-	if err := db.QueryRow(ctx,
-		`SELECT id FROM task_notice WHERE idempotency_key = $1`, key,
-	).Scan(&taskID); err != nil {
-		return 0, fmt.Errorf("load suspension task notice: %w", err)
-	}
-	return taskID, nil
+// recordSuspensionTask routes one suspension, accreditation or closure task
+// through the shared clearance service, so every producer of a task notice
+// writes the case, notice, audit row and task event the same way.
+func (s *Service) recordSuspensionTask(ctx context.Context, tx pgx.Tx, route suspensionTaskRoute) error {
+	_, err := s.tasks.CommitCaseTx(ctx, tx, clearance.CaseCommand{
+		Reference: route.ClearanceReference,
+		RetryKey:  route.RetryKey,
+		At:        route.Now,
+		Tasks: []clearance.TaskRequest{{
+			Destination: route.Destination,
+			Action:      route.Action,
+			TaskDetail: clearance.TaskDetail{
+				SubjectRef:           route.CaseReference,
+				Deadline:             route.Deadline,
+				EventType:            route.EventType,
+				CorrelationReference: route.CorrelationReference,
+				BasisReference:       route.BasisReference,
+				TaxType:              route.TaxType,
+				Registration:         route.Registration,
+				ReturnReference:      route.ReturnReference,
+				OwnerNoticeEventID:   route.OwnerNoticeEventID,
+				RefundReference:      route.RefundReference,
+				QueueOnly:            !outbox.IsTaskDestination(route.Destination),
+			},
+		}},
+	})
+	return err
 }
 
 func loadPendingSuspensionCases(ctx context.Context, db store.DBTX) ([]SuspensionCase, error) {

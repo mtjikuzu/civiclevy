@@ -736,6 +736,41 @@ paths:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/parties/identity-checks:
+    post:
+      operationId: post_api_v1_parties_identity_checks
+      tags: [Party drafts]
+      summary: Check an identity key at entry
+      description: Compares an entered identity key with every pending, active and archived record in any office. It is advisory feedback at entry, not enforcement. It saves nothing and reserves nothing, and a draft with the same key still saves. The binding check runs at submission, where an exact collision is reserved against and routed to review. A taken key is refused with 409 and no problem field names the holder. A key that is not yet complete returns 200 with a warning. A refusal is audited.
+      x-access-policy:
+        roles: [applicant, maker]
+        ownership: none
+        office: maker_active_office
+        separation_of_duties: false
+        requires_principal: true
+        description: An applicant creates a self-service draft owned by its principal ID. A maker creates an assisted draft with no owner in its active, pack-configured office. Other roles are refused with 403.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/IdentityCheckRequest' }
+            examples:
+              card: { $ref: '#/components/examples/IdentityCheckRequestExample' }
+      responses:
+        '200':
+          description: The key is free, or not yet complete
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IdentityCheckResult' }
+              examples:
+                free: { $ref: '#/components/examples/IdentityCheckResultExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/parties/drafts/{id}:
     parameters:
       - $ref: '#/components/parameters/IdPath'
@@ -10631,6 +10666,22 @@ components:
         source: { type: string, maxLength: 64 }
         evidence_reference: { type: string }
         statutory_start: { type: string, format: date }
+    IdentityCheckRequest:
+      type: object
+      required: [kind]
+      additionalProperties: false
+      properties:
+        kind: { type: string, enum: [individual, organisation] }
+        issuing_country: { type: string, description: Issuing country of the identity document or the incorporation country of an organisation }
+        document_kind: { type: string, description: Identity document kind. Leave empty for an organisation. }
+        document_number: { type: string, description: The number as entered. Spacing and case are normalised before comparing. }
+    IdentityCheckResult:
+      type: object
+      required: [complete]
+      additionalProperties: false
+      properties:
+        complete: { type: boolean, description: True when the key was complete and no record holds it. }
+        warning: { type: string, enum: [incomplete_identity], description: Present when the key is not yet complete and so was not compared. }
     CreateDraftRequest:
       type: object
       required: [kind, purpose, profile]
@@ -11615,6 +11666,15 @@ components:
           - { code: vat, label: VAT }
           - { code: paye, label: PAYE }
           - { code: customs_excise, label: Customs/excise }
+    IdentityCheckRequestExample:
+      value:
+        kind: individual
+        issuing_country: HOME
+        document_kind: card
+        document_number: '000000001'
+    IdentityCheckResultExample:
+      value:
+        complete: true
     CreateDraftRequestExample:
       value:
         kind: individual

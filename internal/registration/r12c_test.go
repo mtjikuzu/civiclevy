@@ -400,10 +400,8 @@ func TestR12cNotFoundTINLeaksNoFieldNames(t *testing.T) {
 			t.Fatalf("unknown identifier error = %v, want validation", err)
 		}
 	}
-	if _, err := s.svc.EnquireTrader(t.Context(), servicePrincipal, "req-notfound",
-		EnquiryRecipientCustoms, "000000024"); !errors.Is(err, domain.ErrNotFound) {
-		t.Fatalf("missing TIN error = %v, want not found", err)
-	}
+	assertStatus(t, s.request(t, tokenService, http.MethodGet,
+		"/api/v1/enquiries/"+EnquiryRecipientCustoms+"/000000024", "", ""), http.StatusNotFound)
 }
 
 func TestR12cRepeatedCallsIdenticalAndQueryAlias(t *testing.T) {
