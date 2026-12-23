@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
@@ -11,11 +12,21 @@ import (
 
 func TestE12hRepeatedSecondarySectorRefused(t *testing.T) {
 	t.Parallel()
-	assertValidationCase(t, newTestServer(t), validationCase{
+	s := newTestServer(t)
+	assertValidationCase(t, s, validationCase{
 		name: "repeated secondary", kind: kindOrganisation,
 		mutate:  func(p map[string]any) { p["secondary_sectors"] = []string{"6201", "6201"} },
 		pointer: "/profile/secondary_sectors/1", reason: "duplicate",
 	})
+	if got := scalarInt(t, s.store, `SELECT count(*) FROM party_application`); got != 0 {
+		t.Errorf("stored applications = %d, want 0", got)
+	}
+	if got := scalarInt(t, s.store, `SELECT count(*) FROM audit_record WHERE action='refusal' AND outcome='failed' AND actor='principal-owner' AND reason='validation_failed'`); got != 1 {
+		t.Errorf("refusal audit rows = %d, want 1", got)
+	}
+	if got := scalarInt(t, s.store, `SELECT count(*) FROM history_record WHERE action='refusal' AND actor='principal-owner' AND reason='validation_failed'`); got != 1 {
+		t.Errorf("refusal history rows = %d, want 1", got)
+	}
 }
 
 func TestE12hSecondaryMatchingPrimaryKeepsSavedRevision(t *testing.T) {
@@ -36,6 +47,25 @@ func TestE12hSecondaryMatchingPrimaryKeepsSavedRevision(t *testing.T) {
 	saved := decodeDraft(t, read)
 	if saved.Revision != draft.Revision || !reflect.DeepEqual(saved.Profile, draft.Profile) {
 		t.Fatal("rejected update changed the saved profile or revision")
+	}
+	// The stored revision count and history also show the earlier revision kept.
+	for what, c := range map[string]struct {
+		query string
+		want  int64
+	}{
+		"stored revision":      {`SELECT revision FROM party_application WHERE reference = $1`, 1},
+		"stored versions":      {`SELECT count(*) FROM party_application_version WHERE application = $1`, 1},
+		"revision history":     {`SELECT count(*) FROM history_record WHERE target = $1 AND action = 'draft_revised'`, 0},
+		"refusal audit rows":   {`SELECT count(*) FROM audit_record WHERE action='refusal' AND outcome='failed' AND target = $1 AND reason='validation_failed'`, 1},
+		"refusal history rows": {`SELECT count(*) FROM history_record WHERE action='refusal' AND reason='validation_failed' AND actor='principal-owner'`, 1},
+	} {
+		args := []any{}
+		if strings.Contains(c.query, "$1") {
+			args = append(args, draft.Reference)
+		}
+		if got := scalarInt(t, s.store, c.query, args...); got != c.want {
+			t.Errorf("%s = %d, want %d", what, got, c.want)
+		}
 	}
 }
 

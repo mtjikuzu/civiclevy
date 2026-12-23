@@ -164,6 +164,19 @@ func TestE5fReserveMaintenanceBranches(t *testing.T) {
 	}
 }
 
+// e5fRequireOnlyHeldLock checks that a refused competing request left the
+// existing reservation as the only lock on the taxpayer, took no second lock,
+// and wrote neither a proposal case nor its history or event rows.
+func e5fRequireOnlyHeldLock(t *testing.T, s *testServer, taxpayer string, extraCases ...string) {
+	t.Helper()
+	requireRows(t, s, "reservations on the taxpayer", 1, `SELECT count(*) FROM registration_reservation WHERE taxpayer=$1`, taxpayer)
+	requireRows(t, s, "reservation still held by the active holder", 1, `SELECT count(*) FROM registration_reservation WHERE taxpayer=$1 AND holder_id='app-e5f-open'`, taxpayer)
+	requireRows(t, s, "audited refusal", 1, `SELECT count(*) FROM history_record WHERE action='refusal' AND reason=$1`, "conflict")
+	for _, query := range extraCases {
+		requireRows(t, s, query, 0, query)
+	}
+}
+
 func TestE5fReservationConflictThroughHTTPPaths(t *testing.T) {
 	t.Parallel()
 	t.Run("type_closure_reserve_conflict", func(t *testing.T) {
@@ -182,6 +195,8 @@ func TestE5fReservationConflictThroughHTTPPaths(t *testing.T) {
 		if issue, ok := findIssue(problem.Errors, pointerActiveReservation); !ok || issue.Reason != reasonReservationConflict {
 			t.Fatalf("type closure reservation conflict problem = %+v", problem.Errors)
 		}
+		e5fRequireOnlyHeldLock(t, fx.s, fx.app.TaxpayerRef)
+		requireRows(t, fx.s, "VAT registration state", 1, `SELECT count(*) FROM type_registration WHERE reference=$1 AND state='active'`, vat.Reference)
 	})
 
 	t.Run("replacement_reserve_conflict", func(t *testing.T) {
@@ -193,6 +208,9 @@ func TestE5fReservationConflictThroughHTTPPaths(t *testing.T) {
 			documentCandidate("card", "HOME", "000000002"), "correction")
 		rec := s.request(t, tokenMakerA, http.MethodPost, documentReplacementsPath(approved.Taxpayer.TIN), body, "")
 		assertStatus(t, rec, http.StatusConflict)
+		e5fRequireOnlyHeldLock(t, s, approved.TaxpayerRef)
+		requireRows(t, s, "document replacement cases", 0, `SELECT count(*) FROM document_replacement_request`)
+		requireRows(t, s, "replacement history", 0, `SELECT count(*) FROM history_record WHERE action LIKE 'document_replacement%'`)
 	})
 
 	t.Run("request_tax_types_reserve_conflict", func(t *testing.T) {
@@ -204,6 +222,7 @@ func TestE5fReservationConflictThroughHTTPPaths(t *testing.T) {
 		rec := s.request(t, tokenOwner, http.MethodPost, laterTaxTypesPath(approved.Taxpayer.TIN),
 			requestTaxTypesBody(t, []any{map[string]any{"type": "vat", "requested_start": today}}), "")
 		assertStatus(t, rec, http.StatusConflict)
+		e5fRequireOnlyHeldLock(t, s, approved.TaxpayerRef)
 	})
 
 	t.Run("insert_type_status_unique_and_storage_failure", func(t *testing.T) {
