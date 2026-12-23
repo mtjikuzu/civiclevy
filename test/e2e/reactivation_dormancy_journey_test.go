@@ -134,6 +134,16 @@ type lifecycleStep struct {
 	want func() lifecycleJourneyState
 }
 
+type lifecyclePermissionExpectation struct {
+	parent      string
+	restriction string
+	typeName    string
+	typeState   string
+	effective   string
+	reason      string
+	allowed     bool
+}
+
 func lifecycleSnapshot(t *testing.T, a *app, taxpayerRef string) lifecycleJourneyState {
 	t.Helper()
 	return lifecycleJourneyState{
@@ -349,29 +359,29 @@ func lifecycleExecuteSuspension(t *testing.T, a *app, caseRef, checker string) {
 	}
 }
 
-func lifecycleSuspendVATTypeThroughGates(t *testing.T, a *app, tin, maker, checker, finalChecker, registration, day string) {
+func lifecycleSuspendVATTypeThroughGates(t *testing.T, a *app, tin, registration, day string) {
 	t.Helper()
-	proposal := lifecycleProposeTypeSuspension(t, a, tin, maker, registration, day)
-	approval := lifecycleApproveTypeSuspension(t, a, tin, checker, registration, proposal.Reference)
+	proposal := lifecycleProposeTypeSuspension(t, a, tin, testTokenMakerA, registration, day)
+	approval := lifecycleApproveTypeSuspension(t, a, tin, testTokenCheckerA, registration, proposal.Reference)
 	caseRef := approval.Suspension.CaseReference
 	lifecyclePostZeroBalance(t, a, registration, "suspension-zero-balance")
-	lifecycleRecordSuspensionGates(t, a, caseRef, checker)
-	lifecycleExecuteSuspension(t, a, caseRef, finalChecker)
+	lifecycleRecordSuspensionGates(t, a, caseRef, testTokenCheckerA)
+	lifecycleExecuteSuspension(t, a, caseRef, testTokenCheckerA2)
 }
 
-func lifecycleAssertPermission(t *testing.T, step string, resp httpResult, wantParent, wantRestriction, wantType, wantTypeState, wantEffective string, wantAllowed bool, wantReason string) {
+func lifecycleAssertPermission(t *testing.T, step string, resp httpResult, want lifecyclePermissionExpectation) {
 	t.Helper()
 	journeyStatus(t, step, resp, http.StatusOK)
 	var view lifecyclePermissionsView
 	journeyDecode(t, step, resp, &view)
-	if view.ParentState != wantParent || view.ParentRestriction != wantRestriction ||
+	if view.ParentState != want.parent || view.ParentRestriction != want.restriction ||
 		len(view.Permissions) != 1 {
 		t.Fatalf("%s = %+v", step, view)
 	}
 	permission := view.Permissions[0]
-	if permission.Type != wantType || permission.TypeState != wantTypeState ||
-		permission.EffectiveState != wantEffective || permission.Allowed != wantAllowed ||
-		permission.Reason != wantReason {
+	if permission.Type != want.typeName || permission.TypeState != want.typeState ||
+		permission.EffectiveState != want.effective || permission.Allowed != want.allowed ||
+		permission.Reason != want.reason {
 		t.Fatalf("%s permission = %+v", step, permission)
 	}
 }
@@ -867,8 +877,7 @@ func (j *dormancyJourney) activateVAT(t *testing.T) {
 func (j *dormancyJourney) suspendVAT(t *testing.T) {
 	t.Helper()
 	j.a.clock.Set(j.day0.AddDate(0, 0, 21))
-	lifecycleSuspendVATTypeThroughGates(t, j.a, j.fx.TIN, testTokenMakerA, testTokenCheckerA,
-		testTokenCheckerA2, j.vatRef, j.dayText(21))
+	lifecycleSuspendVATTypeThroughGates(t, j.a, j.fx.TIN, j.vatRef, j.dayText(21))
 }
 
 func (j *dormancyJourney) reactivateVAT(t *testing.T) {
@@ -959,8 +968,10 @@ func (j *dormancyJourney) assertDormantPermissions(t *testing.T) {
 	t.Helper()
 	resp := lifecycleRequest(t, j.a, "dormant permissions", http.MethodGet,
 		"/api/v1/taxpayers/"+j.fx.TIN+"/effective-permissions?date="+j.dayText(387), testTokenApplicant1, nil)
-	lifecycleAssertPermission(t, "dormant permissions", resp,
-		"dormant", "parent_dormant", "vat", "active", "restricted", false, "parent_dormant")
+	lifecycleAssertPermission(t, "dormant permissions", resp, lifecyclePermissionExpectation{
+		parent: "dormant", restriction: "parent_dormant", typeName: "vat",
+		typeState: "active", effective: "restricted", reason: "parent_dormant",
+	})
 	status := lifecycleDormancyStatus(t, j.a, j.fx.TIN, testTokenApplicant1)
 	if status.Status != "dormant" || status.InactiveDays != 365 ||
 		status.LastActivityDate != j.dayText(22) || len(status.Permissions) != 1 ||
@@ -1021,8 +1032,10 @@ func (j *dormancyJourney) assertReturnedPermissions(t *testing.T) {
 	t.Helper()
 	resp := lifecycleRequest(t, j.a, "returned permissions", http.MethodGet,
 		"/api/v1/taxpayers/"+j.fx.TIN+"/effective-permissions?date="+j.dayText(387), testTokenApplicant1, nil)
-	lifecycleAssertPermission(t, "returned permissions", resp,
-		"active", "", "vat", "active", "active", true, "")
+	lifecycleAssertPermission(t, "returned permissions", resp, lifecyclePermissionExpectation{
+		parent: "active", typeName: "vat", typeState: "active", effective: "active",
+		allowed: true,
+	})
 }
 
 func (j *dormancyJourney) assertFinalRows(t *testing.T) {
