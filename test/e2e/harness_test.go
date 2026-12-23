@@ -233,6 +233,13 @@ func startAppWithEventDelivery(t *testing.T, dbURL string, events bool) *app {
 
 func startAppWithOptions(t *testing.T, dbURL string, adjust func(*countrypack.Pack), events bool) *app {
 	t.Helper()
+	return startAppWithEnvironment(t, dbURL, adjust, events, nil)
+}
+
+// startAppWithEnvironment is the same production build with extra environment
+// values, such as a fixture directory the binary itself reads.
+func startAppWithEnvironment(t *testing.T, dbURL string, adjust func(*countrypack.Pack), events bool, environment map[string]string) *app {
+	t.Helper()
 	c := newMutableClock(testInstant)
 	pack, err := countrypack.Default(c)
 	if err != nil {
@@ -254,6 +261,9 @@ func startAppWithOptions(t *testing.T, dbURL string, adjust func(*countrypack.Pa
 	// principals enabled. Only the clock, the resolver wrapper and the
 	// evidence scanner differ (accepted limits L5 and L6).
 	getenv := func(key string) string {
+		if value, ok := environment[key]; ok {
+			return value
+		}
 		if key == wiring.SyntheticPrincipalsEnv {
 			return "enabled"
 		}
