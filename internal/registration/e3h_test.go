@@ -1,15 +1,13 @@
 package registration
 
 import (
-	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
-	"github.com/mtjikuzu/civiclevy/internal/party"
 )
 
 func e3hWarningCount(t *testing.T, fx *e3bFixture, caseRef string) int64 {
@@ -20,13 +18,22 @@ func e3hWarningCount(t *testing.T, fx *e3bFixture, caseRef string) int64 {
 		outbox.EventType(outbox.ActionSuspensionReactivationNotice), caseRef)
 }
 
+// e3hQueue reads the officer expiry review queue through its route.
 func e3hQueue(t *testing.T, fx *e3bFixture) []SuspensionCase {
 	t.Helper()
-	queue, err := fx.s.svc.SuspensionReviewQueue(t.Context(), e3bFinalChecker, "req-e3h-queue")
-	if err != nil {
-		t.Fatalf("suspension review queue: %v", err)
+	rec := fx.s.request(t, e3bFinalToken, http.MethodGet, "/api/v1/suspension-cases/review-queue", "", "")
+	assertStatus(t, rec, http.StatusOK)
+	var queue []SuspensionCase
+	if err := decodeJSONForTest(rec, &queue); err != nil {
+		t.Fatalf("decode suspension review queue: %v", err)
 	}
 	return queue
+}
+
+// e3hRefer posts an officer referral through the referral route.
+func e3hRefer(t *testing.T, fx *e3bFixture, token, reference string, body map[string]any) *httptest.ResponseRecorder {
+	t.Helper()
+	return e3bDecide(t, fx, token, reference, "referrals", mustJSON(t, body))
 }
 
 func e3hHasOptions(options []string) bool {
@@ -41,11 +48,7 @@ func e3hHasOptions(options []string) bool {
 
 func e3hCaseEndDate(t *testing.T, fx *e3bFixture, reference string) string {
 	t.Helper()
-	c, err := fx.s.svc.GetSuspensionCase(t.Context(), reference)
-	if err != nil {
-		t.Fatalf("get suspension case: %v", err)
-	}
-	return c.EndDate
+	return e3bStoredCase(t, fx, reference).EndDate
 }
 
 // Case 1 — 36-month study leave, 30-day lead.
@@ -145,12 +148,10 @@ func TestE3hCase2ExtensionCeilingAndEvidenceLeaveExpiryUnchanged(t *testing.T) {
 	c := e3cApprovedLeave(t, fx, SuspensionReasonSeasonalHalt, originalEnd)
 
 	monthSeven := fixedInstant.AddDate(0, 7, 0).Format("2006-01-02")
-	_, err := fx.s.svc.ExtendSuspensionCase(t.Context(), e3bFinalChecker, "req-e3h-month7",
-		c.Reference, SuspensionExtensionRequest{
-			EndDate: e3bStringPtr(monthSeven), EvidenceReferences: []string{"EVIDENCE-E3H-CEILING"},
-			Reason: e3bStringPtr("seasonal extension"),
-		})
-	e3cAssertIssue(t, err, "/end_date", SuspensionValidationDurationExceeded)
+	e3cAssertRouteIssue(t, e3cExtend(t, fx, c.Reference, map[string]any{
+		"end_date": monthSeven, "evidence_references": []string{"EVIDENCE-E3H-CEILING"},
+		"reason": "seasonal extension",
+	}), "/end_date", SuspensionValidationDurationExceeded)
 	if got := e3hCaseEndDate(t, fx, c.Reference); got != originalEnd {
 		t.Fatalf("expiry after ceiling refusal = %q, want %q", got, originalEnd)
 	}
@@ -159,14 +160,11 @@ func TestE3hCase2ExtensionCeilingAndEvidenceLeaveExpiryUnchanged(t *testing.T) {
 	}
 
 	withinCeiling := fixedInstant.AddDate(0, 5, 0).Format("2006-01-02")
-	_, err = fx.s.svc.ExtendSuspensionCase(t.Context(), e3bFinalChecker, "req-e3h-no-evidence",
-		c.Reference, SuspensionExtensionRequest{EndDate: e3bStringPtr(withinCeiling)})
-	e3cAssertIssue(t, err, "/evidence_references", SuspensionValidationEvidenceRequired)
-	_, err = fx.s.svc.ExtendSuspensionCase(t.Context(), e3bFinalChecker, "req-e3h-blank-evidence",
-		c.Reference, SuspensionExtensionRequest{
-			EndDate: e3bStringPtr(withinCeiling), EvidenceReferences: []string{"  ", ""},
-		})
-	e3cAssertIssue(t, err, "/evidence_references", SuspensionValidationEvidenceRequired)
+	e3cAssertRouteIssue(t, e3cExtend(t, fx, c.Reference, map[string]any{"end_date": withinCeiling}),
+		"/evidence_references", SuspensionValidationEvidenceRequired)
+	e3cAssertRouteIssue(t, e3cExtend(t, fx, c.Reference, map[string]any{
+		"end_date": withinCeiling, "evidence_references": []string{"  ", ""},
+	}), "/evidence_references", SuspensionValidationEvidenceRequired)
 	if got := e3hCaseEndDate(t, fx, c.Reference); got != originalEnd {
 		t.Fatalf("expiry after evidence refusal = %q, want %q", got, originalEnd)
 	}
@@ -187,21 +185,19 @@ func TestE3hEvidencedExtensionPersistsAndExposesReasonAndEndDate(t *testing.T) {
 	}
 
 	newEnd := e3cDay(25)
-	extended, err := fx.s.svc.ExtendSuspensionCase(t.Context(), e3bFinalChecker, "req-e3h-ext-valid",
-		c.Reference, SuspensionExtensionRequest{
-			Revision: e3bIntPtr(c.Revision), EndDate: e3bStringPtr(newEnd),
-			Reason: e3bStringPtr("medical grounds"), EvidenceReferences: []string{"EVIDENCE-E3H-1"},
-		})
-	if err != nil {
-		t.Fatalf("valid evidenced extension: %v", err)
-	}
+	rec := e3cExtend(t, fx, c.Reference, map[string]any{
+		"revision": c.Revision, "end_date": newEnd,
+		"reason": "medical grounds", "evidence_references": []string{"EVIDENCE-E3H-1"},
+	})
+	assertStatus(t, rec, http.StatusOK)
+	extended := decodeSuspensionCaseForTest(t, rec)
 	if extended.EndDate != newEnd || extended.ExtensionReason != "medical grounds" ||
 		extended.ExtensionEndDate != newEnd || extended.LatestExtension == nil ||
 		extended.LatestExtension.Reason != "medical grounds" || extended.LatestExtension.EndDate != newEnd {
 		t.Fatalf("extended case = %+v, want reason and end date exposed", extended)
 	}
 	if len(extended.Extensions) != 1 || extended.Extensions[0].Reason != "medical grounds" ||
-		extended.Extensions[0].EndDate != newEnd || extended.Extensions[0].RecordedBy != string(e3bFinalChecker.ID) {
+		extended.Extensions[0].EndDate != newEnd || extended.Extensions[0].RecordedBy != "principal-checker-fields" {
 		t.Fatalf("extensions = %+v, want persisted reason and end date", extended.Extensions)
 	}
 	stored := e3cCaseReviewFlag(t, fx, c.Reference)
@@ -221,12 +217,9 @@ func TestE3hEvidencedExtensionPersistsAndExposesReasonAndEndDate(t *testing.T) {
 
 	// Reusing the same evidence on a later extension is not fresh.
 	laterEnd := e3cDay(28)
-	_, err = fx.s.svc.ExtendSuspensionCase(t.Context(), e3bFinalChecker, "req-e3h-ext-stale-evidence",
-		c.Reference, SuspensionExtensionRequest{
-			EndDate: e3bStringPtr(laterEnd), Reason: e3bStringPtr("more time"),
-			EvidenceReferences: []string{"EVIDENCE-E3H-1"},
-		})
-	e3cAssertIssue(t, err, "/evidence_references", SuspensionValidationEvidenceRequired)
+	e3cAssertRouteIssue(t, e3cExtend(t, fx, c.Reference, map[string]any{
+		"end_date": laterEnd, "reason": "more time", "evidence_references": []string{"EVIDENCE-E3H-1"},
+	}), "/evidence_references", SuspensionValidationEvidenceRequired)
 	if got := e3hCaseEndDate(t, fx, c.Reference); got != newEnd {
 		t.Fatalf("expiry after stale evidence refusal = %q, want %q", got, newEnd)
 	}
@@ -252,23 +245,13 @@ func e3hAssertReferralRecorded(t *testing.T, number, target string) {
 	c := e3cApprovedLeave(t, fx, SuspensionReasonStudyLeave, e3cDay(20))
 	clk.Set(fixedInstant)
 	e3aRunDaily(t, fx.s.svc, "req-e3h-referral-window-"+target)
-	requestID := "req-e3h-referral-" + target
-	req := SuspensionReferralRequest{
-		Revision: e3bIntPtr(c.Revision), Referral: e3bStringPtr(target),
-		Reason: e3bStringPtr("officer " + target + " recommendation"),
-	}
-	var referred SuspensionCase
-	var err error
-	if target == SuspensionReferralClosure {
-		referred, err = fx.s.svc.RecordSuspensionReferral(t.Context(), e3bFinalChecker, requestID, c.Reference, req)
-	} else {
-		referred, err = fx.s.svc.ReferSuspensionCase(t.Context(), e3bFinalChecker, requestID, c.Reference, req)
-	}
-	if err != nil {
-		t.Fatalf("refer %s: %v", target, err)
-	}
+	rec := e3hRefer(t, fx, e3bFinalToken, c.Reference, map[string]any{
+		"revision": c.Revision, "referral": target, "reason": "officer " + target + " recommendation",
+	})
+	assertStatus(t, rec, http.StatusOK)
+	referred := decodeSuspensionCaseForTest(t, rec)
 	if referred.Referral != target || referred.ReferralReason != "officer "+target+" recommendation" ||
-		referred.ReferralRecordedBy != string(e3bFinalChecker.ID) || referred.ReferralRecordedAt == nil {
+		referred.ReferralRecordedBy != "principal-checker-fields" || referred.ReferralRecordedAt == nil {
 		t.Fatalf("referral result = %+v, want recorded %s", referred, target)
 	}
 	if len(referred.Referrals) != 1 || referred.Referrals[0].Target != target {
@@ -303,30 +286,23 @@ func TestE3hReferralValidationAndErrors(t *testing.T) {
 	clk.Set(fixedInstant)
 	e3aRunDaily(t, fx.s.svc, "req-e3h-referral-errors")
 
-	_, err := fx.s.svc.ReferSuspensionCase(t.Context(), e3bFinalChecker, "req-e3h-ref-missing",
-		c.Reference, SuspensionReferralRequest{})
-	var validation *party.ValidationError
-	if !errors.As(err, &validation) || len(validation.Issues) == 0 || validation.Issues[0].Pointer != "/referral" {
-		t.Fatalf("missing referral error = %v, want /referral validation error", err)
-	}
-	_, err = fx.s.svc.ReferSuspensionCase(t.Context(), e3bFinalChecker, "req-e3h-ref-invalid",
-		c.Reference, SuspensionReferralRequest{Target: e3bStringPtr("deregister")})
-	if !errors.As(err, &validation) || validation.Issues[0].Reason != reasonNotAllowed {
-		t.Fatalf("invalid referral error = %v, want not_allowed", err)
-	}
-	if _, err := fx.s.svc.ReferSuspensionCase(t.Context(), e3bFinalChecker, "req-e3h-ref-stale",
-		c.Reference, SuspensionReferralRequest{
-			Revision: e3bIntPtr(c.Revision + 3), Target: e3bStringPtr(SuspensionReferralClosure),
-		}); !errors.Is(err, ErrStaleRevision) {
-		t.Fatalf("stale referral error = %v, want ErrStaleRevision", err)
-	}
-	if _, err := fx.s.svc.ReferSuspensionCase(t.Context(), e3bFinalChecker, "req-e3h-ref-missing-case",
-		"suspcase-missing", SuspensionReferralRequest{Target: e3bStringPtr(SuspensionReferralClosure)}); err == nil {
-		t.Fatal("referral of missing case = nil error")
-	}
-	if _, err := fx.s.svc.ReferSuspensionCase(t.Context(), e3bMaker, "req-e3h-ref-forbidden",
-		c.Reference, SuspensionReferralRequest{Target: e3bStringPtr(SuspensionReferralClosure)}); !errors.Is(err, domain.ErrForbidden) {
-		t.Fatalf("maker referral error = %v, want forbidden", err)
+	e3cAssertRouteIssue(t, e3hRefer(t, fx, e3bFinalToken, c.Reference, map[string]any{}), "/referral", reasonMissing)
+	e3cAssertRouteIssue(t, e3hRefer(t, fx, e3bFinalToken, c.Reference, map[string]any{"target": "deregister"}),
+		"/referral", reasonNotAllowed)
+	for _, tc := range []struct {
+		name, token, reference string
+		body                   map[string]any
+		status                 int
+	}{
+		{"stale revision", e3bFinalToken, c.Reference,
+			map[string]any{"revision": c.Revision + 3, "target": SuspensionReferralClosure}, http.StatusConflict},
+		{"missing case", e3bFinalToken, "suspcase-missing",
+			map[string]any{"target": SuspensionReferralClosure}, http.StatusNotFound},
+		{"maker", tokenMakerA, c.Reference, map[string]any{"target": SuspensionReferralClosure}, http.StatusForbidden},
+	} {
+		if rec := e3hRefer(t, fx, tc.token, tc.reference, tc.body); rec.Code != tc.status {
+			t.Fatalf("%s referral status = %d (%s), want %d", tc.name, rec.Code, rec.Body.String(), tc.status)
+		}
 	}
 	if got := scalarInt(t, fx.s.store, `SELECT count(*) FROM suspension_referral`); got != 0 {
 		t.Fatalf("referral rows after rejected requests = %d, want 0", got)

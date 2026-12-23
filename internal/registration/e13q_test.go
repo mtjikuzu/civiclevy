@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 )
 
@@ -47,10 +46,8 @@ func TestE13qWithholdingCannotBeSuspended(t *testing.T) {
 	before := scalarInt(t, s.store, events)
 	rec := s.request(t, tokenOwner, http.MethodPost, typeStatusRequestsPath(tin, reg.Reference), proposeStatusBody(t, 1, TypeStatusProposalSuspended, "temporary suspension", nil), "")
 	assertStatus(t, rec, http.StatusForbidden)
-	_, err := s.svc.OpenSuspensionCase(t.Context(), e3bSupervisor, "direct-suspension", tin, reg.Reference, SuspensionCaseRequest{Reason: e3bStringPtr("temporary suspension")})
-	if api.Status(err) != http.StatusForbidden {
-		t.Fatalf("direct suspension: %v", err)
-	}
+	maker := s.request(t, tokenMakerA, http.MethodPost, typeStatusRequestsPath(tin, reg.Reference), proposeStatusBody(t, 1, TypeStatusProposalSuspended, "temporary suspension", nil), "")
+	assertStatus(t, maker, http.StatusForbidden)
 	if scalarInt(t, s.store, events) != before || scalarInt(t, s.store, "SELECT count(*) FROM suspension_case") != 0 || scalarInt(t, s.store, "SELECT count(*) FROM type_registration_status_request") != 0 || scalarInt(t, s.store, "SELECT count(*) FROM registration_reservation") != 0 {
 		t.Fatal("forbidden proposal created work")
 	}

@@ -542,6 +542,9 @@ type TypeStatusRequest struct {
 	Reason              string              `json:"reason"`
 	SupportingReference string              `json:"supporting_reference,omitempty"`
 	EventDate           string              `json:"event_date,omitempty"`
+	ReasonCode          string              `json:"reason_code,omitempty"`
+	EndDate             string              `json:"end_date,omitempty"`
+	EvidenceReferences  []string            `json:"evidence_references,omitempty"`
 	EffectiveDate       string              `json:"effective_date,omitempty"`
 	Owner               string              `json:"owner,omitempty"`
 	Maker               string              `json:"maker"`
@@ -572,6 +575,12 @@ type TypeStatusProposalRequest struct {
 	SupportingReference *string                            `json:"supporting_reference"`
 	EventDate           *string                            `json:"event_date"`
 	Verification        *DeregistrationVerificationRequest `json:"verification,omitempty"`
+	// ReasonCode, EndDate and EvidenceReferences bind a suspension proposal
+	// to a pack-configured reason and its expiry; they are refused on any
+	// other proposed state.
+	ReasonCode         *string  `json:"reason_code,omitempty"`
+	EndDate            *string  `json:"end_date,omitempty"`
+	EvidenceReferences []string `json:"evidence_references,omitempty"`
 }
 
 // TypeStatusDecisionRequest carries an independent checker decision.

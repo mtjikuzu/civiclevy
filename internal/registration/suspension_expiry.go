@@ -381,12 +381,6 @@ func (s *Service) referSuspensionCaseTx(ctx context.Context, tx pgx.Tx,
 	return c, nil
 }
 
-// RecordSuspensionReferral is an alias for ReferSuspensionCase.
-func (s *Service) RecordSuspensionReferral(ctx context.Context, actor auth.Principal, requestID, reference string,
-	req SuspensionReferralRequest) (SuspensionCase, error) {
-	return s.ReferSuspensionCase(ctx, actor, requestID, reference, req)
-}
-
 func parseSuspensionReferralRequest(req SuspensionReferralRequest) (string, string, error) {
 	issues := issueList{}
 	rawTarget := ""

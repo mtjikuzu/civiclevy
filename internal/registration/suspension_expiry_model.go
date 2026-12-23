@@ -32,6 +32,8 @@ const (
 	defaultSuspensionExpiryWarningDays = 30
 	suspensionExpiryWarningReason      = "suspension_expiry_warning"
 	suspensionExpiryReviewReason       = "suspension_expiry_review"
+	suspensionEvidencePointer          = "/evidence_references"
+	suspensionTermsOnlyDetail          = "applies only to a suspension proposal"
 )
 
 // suspensionToday returns the UTC calendar day for now. Every suspension expiry
@@ -160,7 +162,7 @@ func validateSuspensionExtension(pack *countrypack.Pack, reasonCode, startDay, c
 		}
 	}
 	if len(normalizeEvidenceReferences(evidence)) == 0 {
-		issues.add("/evidence_references", SuspensionValidationEvidenceRequired,
+		issues.add(suspensionEvidencePointer, SuspensionValidationEvidenceRequired,
 			"fresh evidence is required for an extension")
 	}
 }
@@ -178,25 +180,49 @@ func ValidateSuspensionExtension(pack *countrypack.Pack, reasonCode, startDay, c
 	return nil
 }
 
-type parsedSuspensionRequest struct {
-	Reason             string
+// suspensionTerms are the optional reason code, end date and evidence a
+// suspension proposal carries into its pending case.
+type suspensionTerms struct {
 	ReasonCode         string
 	EndDate            string
 	EvidenceReferences []string
 }
 
-func parseSuspensionCaseRequest(req SuspensionCaseRequest, startDay string, pack *countrypack.Pack) (parsedSuspensionRequest, error) {
+// parseSuspensionTerms validates the reason-coded terms of a status proposal.
+// They apply only to a suspension. A time-bound suspension needs a configured
+// reason code and an end date within that reason's ceiling from its start;
+// omitting both keeps the unbounded reason-only suspension.
+func parseSuspensionTerms(req TypeStatusProposalRequest, proposed, startDay string,
+	pack *countrypack.Pack) (suspensionTerms, error) {
 	issues := issueList{}
-	reasonCode := trimmedOptional(req.ReasonCode)
-	endDate := trimmedOptional(req.EndDate)
-	evidence := normalizeEvidenceReferences(req.EvidenceReferences)
-	reason := parseSuspensionCaseReason(req, reasonCode, endDate, startDay, pack, &issues)
-	if len(issues) > 0 {
-		return parsedSuspensionRequest{}, validationError(issues)
+	terms := suspensionTerms{
+		ReasonCode:         trimmedOptional(req.ReasonCode),
+		EndDate:            trimmedOptional(req.EndDate),
+		EvidenceReferences: normalizeEvidenceReferences(req.EvidenceReferences),
 	}
-	return parsedSuspensionRequest{
-		Reason: reason, ReasonCode: reasonCode, EndDate: endDate, EvidenceReferences: evidence,
-	}, nil
+	switch {
+	case proposed != TypeStatusProposalSuspended:
+		if req.ReasonCode != nil {
+			issues.add(suspensionReasonCodePointer, reasonNotAllowed, suspensionTermsOnlyDetail)
+		}
+		if req.EndDate != nil {
+			issues.add(suspensionEndDatePointer, reasonNotAllowed, suspensionTermsOnlyDetail)
+		}
+		if len(req.EvidenceReferences) > 0 {
+			issues.add(suspensionEvidencePointer, reasonNotAllowed, suspensionTermsOnlyDetail)
+		}
+	case terms.ReasonCode != "":
+		validateSuspensionEndDateReason(pack, terms.ReasonCode, startDay, terms.EndDate, &issues)
+	case terms.EndDate != "":
+		issues.add(suspensionReasonCodePointer, reasonMissing, "reason code is required for a time-bound suspension")
+	}
+	if len(issues) > 0 {
+		return suspensionTerms{}, validationError(issues)
+	}
+	if len(terms.EvidenceReferences) == 0 {
+		terms.EvidenceReferences = nil
+	}
+	return terms, nil
 }
 
 func trimmedOptional(value *string) string {
@@ -204,31 +230,6 @@ func trimmedOptional(value *string) string {
 		return ""
 	}
 	return strings.TrimSpace(*value)
-}
-
-func parseSuspensionCaseReason(req SuspensionCaseRequest, reasonCode, endDate, startDay string,
-	pack *countrypack.Pack, issues *issueList,
-) string {
-	if reasonCode == "" {
-		reason := parseRequiredReason(req.Reason, issues)
-		if endDate != "" {
-			issues.add(suspensionReasonCodePointer, reasonMissing, "reason code is required for a time-bound suspension")
-		}
-		return reason
-	}
-	configured, ok := pack.SuspensionReason(reasonCode)
-	if !ok {
-		issues.add(suspensionReasonCodePointer, SuspensionValidationReasonUnknown, suspensionReasonNotConfigured)
-	} else {
-		validateSuspensionDurationForReason(configured, startDay, endDate, issues)
-	}
-	if reason := strings.TrimSpace(parseOptionalReason(req.Reason, issues)); reason != "" {
-		return reason
-	}
-	if ok && configured.Label != "" {
-		return configured.Label
-	}
-	return reasonCode
 }
 
 func parseSuspensionExtensionRequest(req SuspensionExtensionRequest, c SuspensionCase,
@@ -245,7 +246,7 @@ func parseSuspensionExtensionRequest(req SuspensionExtensionRequest, c Suspensio
 	}
 	validateSuspensionExtension(pack, c.ReasonCode, startDay, c.EndDate, endDate, evidence, &issues)
 	if len(evidence) > 0 && !hasFreshEvidence(evidence, c.EvidenceReferences) {
-		issues.add("/evidence_references", SuspensionValidationEvidenceRequired,
+		issues.add(suspensionEvidencePointer, SuspensionValidationEvidenceRequired,
 			"extension evidence must include a fresh reference")
 	}
 	if len(issues) > 0 {

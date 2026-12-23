@@ -33,9 +33,9 @@ func approveSeptemberSuspension(t *testing.T, token string) (*e3bFixture, *mutab
 	path := "/api/v1/suspension-cases/" + ref + "/approve"
 	body := e3fReasonBody(t, "all gates passed")
 	assertStatus(t, fx.s.request(t, tokenCheckerFields, http.MethodPost, path, body, ""), http.StatusOK)
-	c, err := fx.s.svc.GetSuspensionCase(t.Context(), ref)
-	if err != nil || c.StartDate != septemberStart || c.State != SuspensionCaseStateCleared || c.FinalChecker == "" || c.ExecutedAt != nil {
-		t.Fatalf("scheduled case = %+v, err = %v", c, err)
+	c := e3bStoredCase(t, fx, ref)
+	if c.StartDate != septemberStart || c.State != SuspensionCaseStateCleared || c.FinalChecker == "" || c.ExecutedAt != nil {
+		t.Fatalf("scheduled case = %+v", c)
 	}
 	assertStatus(t, fx.s.request(t, tokenCheckerFields, http.MethodPost, path, body, ""), http.StatusConflict)
 	rec := fx.s.request(t, tokenCheckerFields, http.MethodGet, "/api/v1/suspension-cases/"+ref, "", "")
@@ -66,17 +66,14 @@ func assertSeptemberOutcome(t *testing.T, fx *e3bFixture, ref, state, registrati
 func TestE3jOwnerApprovalOnAugust20SuspendsOnceOnSeptember1(t *testing.T) {
 	t.Parallel()
 	fx, clk, ref := approveSeptemberSuspension(t, tokenOwner)
-	before, err := fx.s.svc.GetSuspensionCase(t.Context(), ref)
-	if err != nil {
-		t.Fatal(err)
-	}
+	before := e3bStoredCase(t, fx, ref)
 	clk.Set(clk.Now().AddDate(0, 0, 1))
 	e3gRunDaily(t, fx, "september-1")
 	e3gRunDaily(t, fx, "september-1-repeat")
 	assertSeptemberOutcome(t, fx, ref, SuspensionCaseStateExecuted, TypeRegistrationStateSuspended, 1)
-	after, err := fx.s.svc.GetSuspensionCase(t.Context(), ref)
-	if err != nil || after.FinalChecker != before.FinalChecker || after.ExecutedAt == nil || !after.ExecutedAt.Equal(clk.Now()) {
-		t.Fatalf("execution = %+v, err = %v", after, err)
+	after := e3bStoredCase(t, fx, ref)
+	if after.FinalChecker != before.FinalChecker || after.ExecutedAt == nil || !after.ExecutedAt.Equal(clk.Now()) {
+		t.Fatalf("execution = %+v", after)
 	}
 }
 

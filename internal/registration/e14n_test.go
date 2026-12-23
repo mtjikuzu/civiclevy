@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/mtjikuzu/civiclevy/internal/auth"
-	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
 func TestE14nContributorCannotApproveHighImpactDecisions(t *testing.T) {
@@ -35,11 +34,9 @@ func TestE14nContributorCannotApproveHighImpactDecisions(t *testing.T) {
 			f := newE3bFixture(t, "000000904", "Quin", "Quest")
 			c := e3bOpenCase(t, f, "pending review")
 			ready := e3bEvaluate(t, f, c.Reference)
-			e3bAssertClearedCase(t, ready)
-			actor := e3bSupervisor
-			actor.Roles = []auth.Role{auth.RoleSupervisor, auth.RoleChecker}
-			_, err := f.s.svc.ApproveSuspensionCase(t.Context(), actor, "self", c.Reference, SuspensionCaseDecisionRequest{Reason: stringPtr("self approval")})
-			requireTrue(t, "initiator barred", errors.Is(err, domain.ErrForbidden))
+			requireEqual(t, "cleared case", ready.State, SuspensionCaseStateCleared)
+			self := e3bDecide(t, f, tokenCheckerA, c.Reference, "approve", e3fReasonBody(t, "self approval"))
+			assertStatus(t, self, http.StatusForbidden)
 			requireEqual(t, "unchanged case", e3fCaseRevision(t, f.s, c.Reference), int64(ready.Revision))
 			requireEqual(t, "VAT", e3bRegistrationState(t, f, f.vat.Reference), TypeRegistrationStateActive)
 		}},

@@ -55,7 +55,7 @@ type taxpayerStatusProposalInput struct {
 	actor             auth.Principal
 	requestID         string
 	tin               string
-	req               TypeStatusProposalRequest
+	req               TaxpayerStatusProposalRequest
 	now               time.Time
 	today             string
 }
@@ -300,7 +300,7 @@ func (s *Service) recordTaxpayerStatusDecision(ctx context.Context, tx pgx.Tx, d
 	})
 }
 
-func parseTaxpayerStatusProposal(req TypeStatusProposalRequest, state string, revision int, today string) (proposed, reason, supporting, eventDate string, err error) {
+func parseTaxpayerStatusProposal(req TaxpayerStatusProposalRequest, state string, revision int, today string) (proposed, reason, supporting, eventDate string, err error) {
 	issues := issueList{}
 	parsedRevision := parseOptionalTypeRevision(req.Revision, &issues)
 	reason = parseRequiredReason(req.Reason, &issues)
@@ -313,7 +313,7 @@ func parseTaxpayerStatusProposal(req TypeStatusProposalRequest, state string, re
 			return "", "", "", "", ErrStateConflict
 		}
 	}
-	supporting, eventDate = parseTypeStatusEvidence(req, proposed, today, false, &issues)
+	supporting, eventDate = parseTypeStatusEvidence(req.SupportingReference, req.EventDate, proposed, today, false, &issues)
 	if len(issues) > 0 {
 		return "", "", "", "", validationError(issues)
 	}

@@ -194,7 +194,7 @@ func TestE14tFailedClearanceHistoryRollsBackGatesAndExecution(t *testing.T) {
 		}
 	})
 	withTriggerFailure(t, s, "deny_clearance", "history_record", "clearance_cleared", func() {
-		_, err := s.svc.EvaluateSuspensionCaseChecks(t.Context(), e3bFinalChecker, "recheck", c.Reference)
+		_, err := s.svc.RunDailyWork(t.Context(), ScheduledServicePrincipal(), "recheck")
 		if err == nil {
 			t.Fatal("recheck committed without history")
 		}

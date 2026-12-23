@@ -509,35 +509,29 @@ func TestE5fSubmissionReleaseAndEmergencyPinFailures(t *testing.T) {
 
 func TestE5fSuspensionReservationBranches(t *testing.T) {
 	t.Parallel()
-	t.Run("open_case_reserve_conflict_and_storage_failure", e5fTestOpenCaseReservationBranches)
+	t.Run("open_case_reserve_storage_failure", e5fTestOpenCaseReservationBranches)
 	t.Run("type_status_suspension_clearance_reserve_conflict", e5fTestTypeStatusSuspensionReservationConflict)
 	t.Run("authorize_unknown_registration_and_storage_failure", e5fTestAuthorizeRegistrationReservationBranches)
 	t.Run("execute_and_close_release_failure", e5fTestExecuteCloseReleaseFailures)
 	t.Run("expiry_flag_and_release_failure", e5fTestExpiryFlagAndReleaseFailures)
 }
 
+// e5fTestOpenCaseReservationBranches fails the reservation insert while the
+// supervisor's approval opens the case: the route answers 500 and no case
+// is left behind.
 func e5fTestOpenCaseReservationBranches(t *testing.T) {
 	t.Parallel()
-	t.Run("conflict", func(t *testing.T) {
-		t.Parallel()
-		fx := newE3bFixture(t, "000000975", "Xena", "Xenon")
-		e5fInsertReservation(t, fx.s, fx.app.TaxpayerRef, "", ReservationHolderMaintenance, "app-e5f-open")
-		_, err := fx.s.svc.OpenSuspensionCase(t.Context(), e3bSupervisor, "req-e5f-susp-conflict",
-			fx.app.Taxpayer.TIN, fx.vat.Reference, SuspensionCaseRequest{Reason: e3bStringPtr("conflict")})
-		if !errors.Is(err, ErrReservationConflict) {
-			t.Fatalf("OpenSuspensionCase with conflicting reservation = %v, want reservation conflict", err)
-		}
-	})
-	t.Run("storage_failure", func(t *testing.T) {
-		t.Parallel()
-		fx := newE3bFixture(t, "000000976", "Yuri", "Yale")
-		cleanup := failRelation(t, fx.s, "e5f_fail_reservation_insert", "registration_reservation", "INSERT")
-		defer cleanup()
-		if _, err := fx.s.svc.OpenSuspensionCase(t.Context(), e3bSupervisor, "req-e5f-susp-store",
-			fx.app.Taxpayer.TIN, fx.vat.Reference, SuspensionCaseRequest{Reason: e3bStringPtr("storage")}); err == nil {
-			t.Fatal("OpenSuspensionCase with failing reservation insert = nil, want error")
-		}
-	})
+	fx := newE3bFixture(t, "000000976", "Yuri", "Yale")
+	proposal := e3bProposeSuspension(t, fx, fx.vat, "storage", nil)
+	assertStatus(t, proposal, http.StatusOK)
+	statusReq := decodeTypeStatusRequest(t, proposal)
+	cleanup := failRelation(t, fx.s, "e5f_fail_reservation_insert", "registration_reservation", "INSERT")
+	defer cleanup()
+	rec := fx.s.request(t, tokenCheckerA, http.MethodPost,
+		typeStatusDecisionPath(fx.app.Taxpayer.TIN, fx.vat.Reference, statusReq.Reference, "approve"),
+		actionBody(t, statusReq.TargetRevision, "verified"), "")
+	assertStatus(t, rec, http.StatusInternalServerError)
+	requireEqual(t, "cases after failed open", scalarInt(t, fx.s.store, `SELECT count(*) FROM suspension_case`), int64(0))
 }
 
 func e5fTestTypeStatusSuspensionReservationConflict(t *testing.T) {
@@ -577,36 +571,23 @@ func e5fTestExecuteCloseReleaseFailures(t *testing.T) {
 func e5fTestExecuteReleaseFailure(t *testing.T) {
 	t.Parallel()
 	fx := newE3bFixture(t, "000000979", "Bryn", "Birch")
-	c, err := fx.s.svc.OpenSuspensionCase(t.Context(), e3bSupervisor, "req-e5f-susp-exec",
-		fx.app.Taxpayer.TIN, fx.vat.Reference, SuspensionCaseRequest{Reason: e3bStringPtr("execute")})
-	if err != nil {
-		t.Fatalf("open suspension case: %v", err)
-	}
-	if _, err := fx.s.svc.EvaluateSuspensionCaseChecks(t.Context(), e3bFinalChecker, "req-e5f-eval", c.Reference); err != nil {
-		t.Fatalf("evaluate suspension checks: %v", err)
-	}
+	c := e3bOpenCase(t, fx, "execute")
+	e3bRecordGates(t, fx, c.Reference)
 	cleanup := failRelation(t, fx.s, "e5f_fail_release_reservation", "registration_reservation", "DELETE")
 	defer cleanup()
-	if _, err := fx.s.svc.ApproveSuspensionCase(t.Context(), e3bFinalChecker, "req-e5f-approve",
-		c.Reference, SuspensionCaseDecisionRequest{}); err == nil {
-		t.Fatal("ApproveSuspensionCase with failing release = nil, want error")
-	}
+	assertStatus(t, e3bDecide(t, fx, e3bFinalToken, c.Reference, "approve", ""), http.StatusInternalServerError)
+	requireEqual(t, "case after failed release", e3bCaseState(t, fx, c.Reference), SuspensionCaseStateCleared)
 }
 
 func e5fTestCloseReleaseFailure(t *testing.T) {
 	t.Parallel()
 	fx := newE3bFixture(t, "000000980", "Cora", "Cypress")
-	c, err := fx.s.svc.OpenSuspensionCase(t.Context(), e3bSupervisor, "req-e5f-susp-close",
-		fx.app.Taxpayer.TIN, fx.vat.Reference, SuspensionCaseRequest{Reason: e3bStringPtr("close")})
-	if err != nil {
-		t.Fatalf("open suspension case: %v", err)
-	}
+	c := e3bOpenCase(t, fx, "close")
 	cleanup := failRelation(t, fx.s, "e5f_fail_release_reservation", "registration_reservation", "DELETE")
 	defer cleanup()
-	if _, err := fx.s.svc.RejectSuspensionCase(t.Context(), e3bFinalChecker, "req-e5f-reject",
-		c.Reference, SuspensionCaseDecisionRequest{Reason: e3bStringPtr("reject")}); err == nil {
-		t.Fatal("RejectSuspensionCase with failing release = nil, want error")
-	}
+	assertStatus(t, e3bDecide(t, fx, e3bFinalToken, c.Reference, "reject", e3fReasonBody(t, "reject")),
+		http.StatusInternalServerError)
+	requireEqual(t, "case after failed release", e3bCaseState(t, fx, c.Reference), SuspensionCaseStateOpened)
 }
 
 func e5fTestExpiryFlagAndReleaseFailures(t *testing.T) {
