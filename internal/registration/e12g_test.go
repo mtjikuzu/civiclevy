@@ -18,7 +18,7 @@ func TestE12gMarriedSubmissionMissingSpouseName(t *testing.T) {
 	if issue, ok := findIssue(decodeProblem(t, rec).Errors, "/profile/spouse_name"); !ok || issue.Reason != "missing" {
 		t.Fatal(rec.Body.String())
 	}
-	requireRefusalRecorded(t, s, "principal-owner", draft.Reference, "validation_failed", 1)
+	requireRefusalRecorded(t, s, "principal-owner", draft.Reference, 1)
 	requireRows(t, s, "application state", 1, `SELECT count(*) FROM party_application WHERE reference=$1 AND state='draft'`, draft.Reference)
 	requireRows(t, s, "submission history", 0, `SELECT count(*) FROM history_record WHERE target=$1 AND action='application_submitted'`, draft.Reference)
 }
@@ -80,7 +80,7 @@ func TestE12gIssuedIndividualSpouseSurvivesInvalidRevisions(t *testing.T) {
 	// The two refused revisions left no new stored revision, and the one
 	// submission is in history.
 	requireRows(t, s, "stored revisions", 1, `SELECT count(*) FROM party_application_version WHERE application=$1`, draft.Reference)
-	requireRefusalRecorded(t, s, "principal-other", draft.Reference, "validation_failed", 2)
+	requireRefusalRecorded(t, s, "principal-other", draft.Reference, 2)
 	requireRows(t, s, "submission history", 1, `SELECT count(*) FROM history_record WHERE target=$1 AND action='application_submitted'`, draft.Reference)
 	if *saved.MaritalStatus != "married" || *saved.SpouseName != "Declared Name" || *saved.SpouseTIN != spouse.Taxpayer.TIN || strings.Contains(rec.Body.String(), "Lovelace") {
 		t.Fatal(rec.Body.String())

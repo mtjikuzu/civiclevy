@@ -96,7 +96,7 @@ func TestE12iBothRequiredIdentifiesMissingPhone(t *testing.T) {
 	if issue, ok := findIssue(decodeProblem(t, rec).Errors, "/profile/contact/phone"); !ok || issue.Reason != "missing" {
 		t.Fatalf("missing phone not identified %s", rec.Body.String())
 	}
-	requireRefusalRecorded(t, s, "principal-owner", draft.Reference, "validation_failed", 1)
+	requireRefusalRecorded(t, s, "principal-owner", draft.Reference, 1)
 	requireRows(t, s, "application state", 1, `SELECT count(*) FROM party_application WHERE reference=$1 AND state='draft'`, draft.Reference)
 	requireRows(t, s, "held or submitted history", 0, `SELECT count(*) FROM history_record WHERE target=$1 AND action IN ('application_submitted','application_held')`, draft.Reference)
 }

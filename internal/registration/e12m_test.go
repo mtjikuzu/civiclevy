@@ -23,10 +23,10 @@ func claimedReview(t *testing.T, s *testServer) string {
 
 // requireClaimRows checks the stored claimant and the claim-related history
 // rows for one application.
-func requireClaimRows(t *testing.T, s *testServer, ref, claimant string, claims, reassigns, releases int64) {
+func requireClaimRows(t *testing.T, s *testServer, ref, claimant string, reassigns, releases int64) {
 	t.Helper()
 	requireRows(t, s, "stored claimant", 1, `SELECT count(*) FROM party_application WHERE reference=$1 AND claimant=$2`, ref, claimant)
-	for action, want := range map[string]int64{actionClaim: claims, actionReassign: reassigns, actionRelease: releases} {
+	for action, want := range map[string]int64{actionClaim: 1, actionReassign: reassigns, actionRelease: releases} {
 		requireRows(t, s, action+" history rows", want, `SELECT count(*) FROM history_record WHERE target=$1 AND action=$2`, ref, action)
 	}
 }
@@ -53,7 +53,7 @@ func TestE12mOtherCheckerCannotDecideAndClaimRemains(t *testing.T) {
 	assertReviewClaim(t, s, "principal-checker-a")
 	// The replayed first claim wrote one history row. The rival claim and the
 	// refused decision changed nothing and the claim still stands.
-	requireClaimRows(t, s, ref, "principal-checker-a", 1, 0, 0)
+	requireClaimRows(t, s, ref, "principal-checker-a", 0, 0)
 	requireRows(t, s, "history rows by the rival checker", 0, `SELECT count(*) FROM history_record WHERE target=$1 AND actor='principal-checker-fields' AND outcome='success'`, ref)
 	requireRows(t, s, "approval history", 0, `SELECT count(*) FROM history_record WHERE target=$1 AND action='application_approved'`, ref)
 	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(ref), approveBody(t, 1), ""), http.StatusOK)
@@ -67,7 +67,7 @@ func TestE12mSupervisorCannotReassignToContributingMaker(t *testing.T) {
 	rec := s.request(t, tokenSupervisor, http.MethodPost, "/api/v1/registrations/"+ref+"/reassign", `{"revision":1,"checker":"principal-maker-checker-a","reason":"cover"}`, "")
 	assertStatus(t, rec, http.StatusForbidden)
 	assertReviewClaim(t, s, "principal-checker-a")
-	requireClaimRows(t, s, ref, "principal-checker-a", 1, 0, 0)
+	requireClaimRows(t, s, ref, "principal-checker-a", 0, 0)
 }
 
 func TestE12mSupervisorReassignsAndReleases(t *testing.T) {
@@ -92,7 +92,7 @@ func TestE12mSupervisorReassignsAndReleases(t *testing.T) {
 		assertStatus(t, s.request(t, tc.actor, http.MethodPost, base+tc.path, tc.body, ""), tc.status)
 	}
 	assertReviewClaim(t, s, "principal-checker-a")
-	requireClaimRows(t, s, ref, "principal-checker-a", 1, 0, 0)
+	requireClaimRows(t, s, ref, "principal-checker-a", 0, 0)
 	rec := s.request(t, tokenSupervisor, http.MethodPost, base+"/reassign", assignment, "")
 	assertStatus(t, rec, http.StatusOK)
 	app := decodeApp(t, rec)
@@ -101,7 +101,7 @@ func TestE12mSupervisorReassignsAndReleases(t *testing.T) {
 		t.Fatalf("claim history %+v", app.History)
 	}
 	assertReviewClaim(t, s, "principal-checker-fields")
-	requireClaimRows(t, s, ref, "principal-checker-fields", 1, 1, 0)
+	requireClaimRows(t, s, ref, "principal-checker-fields", 1, 0)
 	requireRows(t, s, "reassignment history", 1, `SELECT count(*) FROM history_record WHERE target=$1 AND action=$2 AND actor='principal-supervisor-a' AND reason='Leave cover'`, ref, actionReassign)
 	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, returnPath(ref), actionBody(t, 1, "Clarify"), ""), http.StatusForbidden)
 	rec = s.request(t, tokenSupervisor, http.MethodPost, base+"/release", claimBody, "")
@@ -111,13 +111,13 @@ func TestE12mSupervisorReassignsAndReleases(t *testing.T) {
 		t.Fatal("missing release history")
 	}
 	assertReviewClaim(t, s, "")
-	requireClaimRows(t, s, ref, "", 1, 1, 1)
+	requireClaimRows(t, s, ref, "", 1, 1)
 	assertStatus(t, s.request(t, tokenSupervisor, http.MethodPost, base+"/release", claimBody, ""), http.StatusConflict)
-	requireClaimRows(t, s, ref, "", 1, 1, 1)
+	requireClaimRows(t, s, ref, "", 1, 1)
 	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, returnPath(ref), actionBody(t, 1, "Clarify"), ""), http.StatusOK)
 	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, base+"/claim", claimBody, ""), http.StatusConflict)
 	requireRows(t, s, "return history", 1, `SELECT count(*) FROM history_record WHERE target=$1 AND action='application_returned' AND reason='Clarify'`, ref)
-	requireClaimRows(t, s, ref, "", 1, 1, 1)
+	requireClaimRows(t, s, ref, "", 1, 1)
 }
 
 func TestE12mConcurrentClaimsOnHeldWork(t *testing.T) {
