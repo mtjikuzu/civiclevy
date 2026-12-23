@@ -111,7 +111,8 @@ func (m *messageInventory) inspect(file *ast.File) {
 				m.record(pkg, n.Names[0].Name, stringLiteral(n.Values[0]))
 			}
 		case *ast.KeyValueExpr:
-			if pkg == "main" && astName(n.Key) == "EventType" {
+			// The composition root registers the dispatcher's subscriptions.
+			if pkg == "wiring" && astName(n.Key) == "EventType" {
 				m.subscriptions = append(m.subscriptions, n.Value)
 			}
 		case *ast.AssignStmt:
