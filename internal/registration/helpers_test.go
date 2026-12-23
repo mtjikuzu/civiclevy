@@ -51,6 +51,10 @@ const (
 	tokenSupervisor      = "supervisor"
 	tokenSupervisorB     = "supervisor-b"
 	tokenLegalOfficer    = "legal-officer"
+	tokenSeniorA1        = "senior-a1"
+	tokenSeniorA2        = "senior-a2"
+	tokenSeniorB         = "senior-b"
+	tokenSeniorAsChecker = "senior-as-checker-a"
 )
 
 var fixedInstant = time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
@@ -222,6 +226,11 @@ func testPrincipals() map[string]auth.Principal {
 			Office:  auth.Office("A"),
 			Offices: []auth.Office{"A"},
 		},
+		tokenSeniorA1: {ID: domain.PrincipalID("principal-senior-a1"), Roles: []auth.Role{auth.RoleSeniorApprover}, Office: "A", Offices: []auth.Office{"A"}},
+		tokenSeniorA2: {ID: domain.PrincipalID("principal-senior-a2"), Roles: []auth.Role{auth.RoleSeniorApprover}, Office: "A", Offices: []auth.Office{"A"}},
+		tokenSeniorB:  {ID: domain.PrincipalID("principal-senior-b"), Roles: []auth.Role{auth.RoleSeniorApprover}, Office: "B", Offices: []auth.Office{"B"}},
+		// Same person as tokenCheckerA now holding the senior role: a contributor must still be refused.
+		tokenSeniorAsChecker: {ID: domain.PrincipalID("principal-checker-a"), Roles: []auth.Role{auth.RoleSeniorApprover}, Office: "A", Offices: []auth.Office{"A"}},
 	}
 }
 
