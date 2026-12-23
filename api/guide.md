@@ -340,6 +340,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/registrations/{id}/receipt/reprint` | `post_api_v1_registrations_id_receipt_reprint` |
 | POST | `/api/v1/registrations/{id}/withdraw` | `post_api_v1_registrations_id_withdraw` |
 | POST | `/api/v1/registrations/{id}/documentary-review` | `post_api_v1_registrations_id_documentary_review` |
+| POST | `/api/v1/registrations/{id}/verification-cycles` | `post_api_v1_registrations_id_verification_cycles` |
+| POST | `/api/v1/registrations/{id}/verification-results` | `post_api_v1_registrations_id_verification_results` |
 | POST | `/api/v1/registrations/{id}/escalate` | `post_api_v1_registrations_id_escalate` |
 | POST | `/api/v1/registrations/{id}/return` | `post_api_v1_registrations_id_return` |
 | POST | `/api/v1/registrations/{id}/reject` | `post_api_v1_registrations_id_reject` |
@@ -577,6 +579,18 @@ Operation families:
   `evidence` and an `outcome` of `passed` or `failed`. A pass clears only
   that provider hold. A failure keeps approval blocked. The decision stops
   retries for that check and late replies remain in history.
+  Without a documentary decision, the service retries a failed or timed-out
+  check on its own at the pack's retry delays. After the last attempt of a
+  cycle the hold changes from `<provider>_verification_pending` to
+  `<provider>_verification_exhausted`. An independent checker then posts
+  `revision`, a non-blank `reason` and optionally one `provider` to
+  `/api/v1/registrations/{id}/verification-cycles` to start a new cycle.
+  Unrelated holds, such as a possible duplicate, stay. The simulated provider
+  gateway, signed in as the `service` principal, posts late verdicts to
+  `/api/v1/registrations/{id}/verification-results` naming `revision`,
+  `provider`, `cycle` and `attempt`. Only the current attempt can clear a
+  hold; a result for an older revision or attempt is audited and refused
+  with 409.
   Independent checkers use `GET /api/v1/registrations/controller-queue` for
   open blocking matches in that office. Each candidate pairs applicant and
   candidate values in `comparison` and retains scored pairs in `field_scores`.

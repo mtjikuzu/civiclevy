@@ -88,6 +88,27 @@ type CheckResultDelivery struct {
 	BasisReference string `json:"basis_reference,omitempty"`
 }
 
+// CheckResultRequest is a provider's late verdict for one persisted attempt,
+// posted by the simulated provider gateway. The application comes from the
+// route; the attempt identity selects exactly one attempt. The basis is never
+// taken from the caller: the attempt keeps the grant it was dispatched under.
+type CheckResultRequest struct {
+	Revision      *int   `json:"revision"`
+	Provider      string `json:"provider"`
+	Cycle         *int   `json:"cycle"`
+	Attempt       *int   `json:"attempt"`
+	Outcome       string `json:"outcome"`
+	Reason        string `json:"reason,omitempty"`
+	EvidenceToken string `json:"evidence_token,omitempty"`
+}
+
+// CheckResultReceipt reports what a delivered provider result did. Applied is
+// false when the same verdict was already recorded for the attempt.
+type CheckResultReceipt struct {
+	Applied bool         `json:"applied"`
+	Attempt CheckAttempt `json:"attempt"`
+}
+
 // NewCheckCycleRequest authorises a fresh bounded cycle for exhausted
 // verification checks. Provider may be omitted to restart every exhausted
 // check on the revision; unrelated holds are never changed.
@@ -828,12 +849,65 @@ func (s *Service) checkForProvider(app Application, provider string) (verificati
 	return verification{}, false
 }
 
+// ReceiveCheckResult validates a provider result posted for one application
+// and applies it through DeliverCheckResult.
+func (s *Service) ReceiveCheckResult(ctx context.Context, actor auth.Principal, requestID, reference string,
+	req CheckResultRequest) (CheckResultReceipt, error) {
+	if err := authorizeProviderResult(actor); err != nil {
+		return CheckResultReceipt{}, s.recordDueWorkFailed(ctx, actor, requestID, "verification", err)
+	}
+	issues := issueList{}
+	revision := parseRevisionValue(req.Revision, &issues)
+	cycle := parsePositiveField(req.Cycle, "/cycle", "cycle", &issues)
+	attempt := parsePositiveField(req.Attempt, "/attempt", "attempt", &issues)
+	provider := strings.TrimSpace(req.Provider)
+	if provider == "" {
+		issues.add("/provider", reasonMissing, "provider is required")
+	}
+	if len(issues) > 0 {
+		return CheckResultReceipt{}, validationError(issues)
+	}
+	updated, applied, err := s.DeliverCheckResult(ctx, actor, requestID, CheckResultDelivery{
+		Application: reference, Revision: revision, Provider: provider, Cycle: cycle, Attempt: attempt,
+		Outcome: req.Outcome, Reason: req.Reason, EvidenceToken: req.EvidenceToken,
+	})
+	if err != nil {
+		return CheckResultReceipt{}, err
+	}
+	return CheckResultReceipt{Applied: applied, Attempt: updated}, nil
+}
+
+func parsePositiveField(value *int, pointer, name string, issues *issueList) int {
+	if value == nil {
+		issues.add(pointer, reasonMissing, name+" is required")
+		return 0
+	}
+	if *value < 1 {
+		issues.add(pointer, reasonInvalidValue, name+" must be a positive integer")
+		return 0
+	}
+	return *value
+}
+
+// authorizeProviderResult admits only the service principal that fronts the
+// verification providers. Staff may start a new cycle but never record a
+// provider verdict themselves.
+func authorizeProviderResult(actor auth.Principal) error {
+	if actor.ID == "" || !actor.HasRole(auth.RoleService) {
+		return domain.ErrForbidden
+	}
+	if actor.Office != "" && !actor.OfficeScoped(actor.Office) {
+		return domain.ErrForbidden
+	}
+	return nil
+}
+
 // DeliverCheckResult applies one provider result to the exact current attempt.
 // Repeated delivery of the same verdict is idempotent; stale or superseded
 // attempts are ignored with an audit trail and return ErrStaleCheckResult.
 func (s *Service) DeliverCheckResult(ctx context.Context, actor auth.Principal, requestID string,
 	d CheckResultDelivery) (CheckAttempt, bool, error) {
-	if err := s.authorizeDueWork(actor); err != nil {
+	if err := authorizeProviderResult(actor); err != nil {
 		return CheckAttempt{}, false, s.recordDueWorkFailed(ctx, actor, requestID, "verification", err)
 	}
 	action := deliveryAction{Delivery: d, Actor: actor, RequestID: requestID, Now: s.clock.Now().UTC()}

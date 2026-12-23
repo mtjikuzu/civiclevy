@@ -206,7 +206,8 @@ func wireStoreServices(ctx context.Context, st *store.Store, pack *countrypack.P
 	}
 	deliveryHandler := delivery.NewHandler(dispatcher)
 	opts = append(opts, server.WithRoute(delivery.Path, deliveryHandler), server.WithRoute(delivery.Path+"/", deliveryHandler))
-	startEventDelivery(ctx, dispatcher, regSvc.DispatchCustomsHolds, regSvc.DispatchNotices, svc.RetryCompanyEntry, regSvc.DispatchDeregistrationFiling)
+	startEventDelivery(ctx, dispatcher, regSvc.DispatchCustomsHolds, regSvc.DispatchNotices, svc.RetryCompanyEntry, regSvc.DispatchDeregistrationFiling,
+		regSvc.DispatchDueChecks, regSvc.DispatchDueRiskDeliveries)
 	return opts, nil
 }
 
