@@ -642,7 +642,7 @@ func (h handler) refreshReceipt(ctx context.Context, body []byte) ([]byte, error
 	}
 	p := current.Pass
 	if p == nil || p.Identifier != snapshot.Pass.Identifier {
-		return nil, domain.NewConflict(domain.ReasonPassStateRefused, "/pass", "replayed pass no longer matches")
+		return nil, domain.NewConflict(domain.ReasonTradingPermitStateRefused, "/pass", "replayed pass no longer matches")
 	}
 	if *p == *snapshot.Pass {
 		return body, nil

@@ -389,7 +389,7 @@ func TestDeregistrationJourneyThroughProductionRoutes(t *testing.T) {
 			body := journeyBody(t, "duplicate closure", map[string]any{"ground": "closure", "event_date": today})
 			resp := journeyCall(t, a, "duplicate closure", http.MethodPost,
 				"/api/v1/taxpayers/"+fx.TIN+"/closure-requests", testTokenApplicant1, body)
-			journeyProblem(t, "duplicate closure", resp, http.StatusConflict)
+			journeyConflict(t, "duplicate closure", resp, "/request", "closure_already_pending")
 		}, func() deregistrationJourneyState { return pending }},
 		{"the daily run rechecks clearance and skips the pending taxpayer for dormancy", func(t *testing.T) {
 			t.Helper()
@@ -451,7 +451,7 @@ func TestDeregistrationJourneyThroughProductionRoutes(t *testing.T) {
 		}},
 		{"approval is refused while the case is returned", func(t *testing.T) {
 			t.Helper()
-			journeyProblem(t, "approve returned", decision(t, testTokenCheckerA, "approve", "closure review"), http.StatusConflict)
+			journeyConflict(t, "approve returned", decision(t, testTokenCheckerA, "approve", "closure review"), "/review_state", "closure_paused")
 		}, func() deregistrationJourneyState {
 			state := cleared
 			state.BalanceSnapshots = 1
@@ -476,7 +476,7 @@ func TestDeregistrationJourneyThroughProductionRoutes(t *testing.T) {
 		}},
 		{"approval is refused while the case is held", func(t *testing.T) {
 			t.Helper()
-			journeyProblem(t, "approve held", decision(t, testTokenCheckerA, "approve", "closure review"), http.StatusConflict)
+			journeyConflict(t, "approve held", decision(t, testTokenCheckerA, "approve", "closure review"), "/review_state", "closure_paused")
 		}, func() deregistrationJourneyState {
 			state := cleared
 			state.BalanceSnapshots = 1
@@ -505,7 +505,7 @@ func TestDeregistrationJourneyThroughProductionRoutes(t *testing.T) {
 			stale := journeyCall(t, a, "stale approve", http.MethodPost,
 				"/api/v1/taxpayers/"+fx.TIN+"/status-requests/"+caseRef+"/approve", testTokenCheckerA,
 				journeyBody(t, "stale approve", map[string]any{"revision": 9, "reason": "closure review"}))
-			journeyProblem(t, "stale approve", stale, http.StatusConflict)
+			journeyConflict(t, "stale approve", stale, "/revision", "stale_revision")
 		}, func() deregistrationJourneyState {
 			state := cleared
 			state.BalanceSnapshots = 1
@@ -589,14 +589,14 @@ func TestDeregistrationJourneyThroughProductionRoutes(t *testing.T) {
 					"revision": 1, "proposed_state": "active", "reason": "reactivate",
 					"supporting_reference": "CURE-481", "event_date": today,
 				}))
-			journeyProblem(t, "reactivate terminal", propose, http.StatusConflict)
+			journeyConflict(t, "reactivate terminal", propose, "/proposed_state", "taxpayer_status_refused")
 			body, err := draftBody("individual", "profile_amendment", validIndividualProfile())
 			if err != nil {
 				t.Fatalf("encode reactivation draft: %v", err)
 			}
 			amendment := journeyCall(t, a, "amend terminal", http.MethodPost,
 				"/api/v1/parties/drafts", testTokenApplicant1, body)
-			journeyProblem(t, "amend terminal", amendment, http.StatusConflict)
+			journeyConflict(t, "amend terminal", amendment, "/taxpayer", "taxpayer_not_active")
 		}, func() deregistrationJourneyState {
 			state := cleared
 			state.BalanceSnapshots = 1
@@ -657,7 +657,7 @@ func TestDeregistrationJourneyThroughProductionRoutes(t *testing.T) {
 				`SELECT reference FROM party_application WHERE owner = 'principal-applicant-2' ORDER BY created_at DESC LIMIT 1`)
 			refused := journeyCall(t, a, "approve held duplicate", http.MethodPost,
 				"/api/v1/registrations/"+duplicateRef+"/approve", testTokenCheckerA, mustApprove(1))
-			journeyProblem(t, "approve held duplicate", refused, http.StatusConflict)
+			journeyConflict(t, "approve held duplicate", refused, "/holds", "duplicate_hold")
 			requireJourneyEqual(t, "duplicate still held", readJSONString(t, a.store,
 				`SELECT state FROM party_application WHERE reference = $1`, duplicateRef), "held")
 			requireJourneyEqual(t, "no taxpayer allocated to duplicate", readJSONCount(t, a.store,
@@ -822,7 +822,7 @@ func TestOwnerClosureJourneyThroughProductionRoutes(t *testing.T) {
 			resp := journeyCall(t, a, "approve unconfirmed owner closure", http.MethodPost,
 				"/api/v1/taxpayers/"+fx.TIN+"/status-requests/"+caseRef+"/approve", testTokenCheckerA,
 				journeyBody(t, "approve unconfirmed owner closure", map[string]any{"revision": 1, "reason": "closure review"}))
-			journeyProblem(t, "approve unconfirmed owner closure", resp, http.StatusConflict)
+			journeyConflict(t, "approve unconfirmed owner closure", resp, "/review_state", "confirmation_required")
 		}, func() deregistrationJourneyState { return blocked }},
 		{"Accounting posts dated zero balance evidence", func(t *testing.T) {
 			t.Helper()
@@ -852,7 +852,7 @@ func TestOwnerClosureJourneyThroughProductionRoutes(t *testing.T) {
 			resp := journeyCall(t, a, "stale owner withdrawal", http.MethodPost,
 				"/api/v1/taxpayers/"+fx.TIN+"/closure-requests/"+caseRef+"/withdraw", testTokenApplicant1,
 				journeyBody(t, "stale owner withdrawal", map[string]any{"revision": 2, "reason": "continuing"}))
-			journeyProblem(t, "stale owner withdrawal", resp, http.StatusConflict)
+			journeyConflict(t, "stale owner withdrawal", resp, "/revision", "stale_revision")
 		}, func() deregistrationJourneyState { return cleared }},
 		{"the owner withdraws before decision and filing restoration is queued once", func(t *testing.T) {
 			t.Helper()
@@ -932,7 +932,7 @@ func TestOwnerClosureJourneyThroughProductionRoutes(t *testing.T) {
 			resp := journeyCall(t, a, "late owner withdrawal", http.MethodPost,
 				"/api/v1/taxpayers/"+fx.TIN+"/closure-requests/"+caseRef+"/withdraw", testTokenApplicant1,
 				journeyBody(t, "late owner withdrawal", map[string]any{"revision": 1, "reason": "too late"}))
-			journeyProblem(t, "late owner withdrawal", resp, http.StatusConflict)
+			journeyConflict(t, "late owner withdrawal", resp, "/request", "closure_already_decided")
 		}, func() deregistrationJourneyState {
 			state := archived
 			state.Archive = "archived:" + caseRef + ":" + today

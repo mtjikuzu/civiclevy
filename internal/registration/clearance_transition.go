@@ -79,7 +79,7 @@ func (c DeregistrationClearance) transition(next string) (historyInput, error) {
 		DeregistrationClearanceStateCleared: {DeregistrationClearanceStateBlocked},
 	}
 	if !slices.Contains(permitted[c.State], next) {
-		return historyInput{}, domain.NewConflict(domain.ReasonClearanceBlocked, "/clearance", "deregistration clearance state does not allow this action")
+		return historyInput{}, domain.NewConflict(domain.ReasonClearanceBlocked, pointerClearance, "deregistration clearance state does not allow this action")
 	}
 	return clearanceEvent("clearance:"+c.CaseReference, c.Revision+1, c.State, next), nil
 }

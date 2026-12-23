@@ -822,7 +822,7 @@ func (s *suiteSession) journeyR11(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := checkProblem("approve held application", approve, http.StatusConflict); err != nil {
+	if err := checkConflictProblem("approve held application", approve, "/state", "application_state_refused"); err != nil {
 		return err
 	}
 	withdrawBody, err := actionBody("verification failed")

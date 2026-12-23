@@ -2,9 +2,13 @@ package e2e
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/mtjikuzu/civiclevy/internal/api"
 )
 
 // approvedTaxpayer is the identity and live VAT registration a journey carries
@@ -55,6 +59,31 @@ func journeyProblem(t *testing.T, step string, resp httpResult, want int) {
 	if err := checkProblem(step, resp, want); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func journeyConflict(t *testing.T, step string, resp httpResult, pointer, reason string) {
+	t.Helper()
+	if err := checkConflictProblem(step, resp, pointer, reason); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func checkConflictProblem(step string, resp httpResult, pointer, reason string) error {
+	if err := checkProblem(step, resp, http.StatusConflict); err != nil {
+		return err
+	}
+	var problem struct {
+		Errors []api.FieldError `json:"errors"`
+	}
+	if err := json.Unmarshal(resp.Body, &problem); err != nil {
+		return fmt.Errorf("%s: decode conflict problem: %w", step, err)
+	}
+	for _, issue := range problem.Errors {
+		if issue.Pointer == pointer && issue.Reason == reason && strings.TrimSpace(issue.Detail) != "" {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s: conflict errors = %+v, want %s %s with safe detail", step, problem.Errors, pointer, reason)
 }
 
 func journeyBody(t *testing.T, step string, value any) string {

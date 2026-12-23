@@ -67,8 +67,13 @@ func checkReviewState(ctx context.Context, tx pgx.Tx, app Application, tierTwoRe
 			return nil
 		}
 	}
+	pointer, reason, detail := reviewStateConflict(app)
+	return refuse(app.Reference, app.Office, domain.NewConflict(reason, pointer, detail))
+}
+
+func reviewStateConflict(app Application) (string, domain.Code, string) {
 	if app.State == StateHeld && (containsHold(app.Holds, HoldPossibleMatch) || containsHold(app.Holds, HoldPossibleMatchConfirmed)) {
-		return refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonDuplicateHold, "/holds", "application is held for duplicate review"))
+		return "/holds", domain.ReasonDuplicateHold, "application is held for duplicate review"
 	}
-	return refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonApplicationStateRefused, "/state", "application state does not allow approval"))
+	return "/state", domain.ReasonApplicationStateRefused, "application state does not allow approval"
 }

@@ -313,7 +313,7 @@ func clearanceBlockedFields(err error) ([]api.FieldError, bool) {
 	}
 	fields := make([]api.FieldError, 0, len(blocking))
 	for _, gate := range slices.Sorted(slices.Values(blocking)) {
-		fields = append(fields, api.FieldError{Pointer: "/clearance", Reason: reasonClearanceBlocked, Detail: gate})
+		fields = append(fields, api.FieldError{Pointer: pointerClearance, Reason: reasonClearanceBlocked, Detail: gate})
 	}
 	return fields, true
 }

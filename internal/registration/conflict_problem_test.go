@@ -64,6 +64,7 @@ func assertConflictProblem(t *testing.T, rec *httptest.ResponseRecorder, pointer
 }
 
 func conflictPartyDraftStale(t *testing.T) *httptest.ResponseRecorder {
+	t.Helper()
 	s := newTestServer(t)
 	draft := createDraft(t, s, tokenOwner, "individual", "full", validIndividual())
 	body := mustJSON(t, map[string]any{"revision": 2, "profile": validIndividual()})
@@ -71,6 +72,7 @@ func conflictPartyDraftStale(t *testing.T) *httptest.ResponseRecorder {
 }
 
 func conflictPartyApplicationOpen(t *testing.T) *httptest.ResponseRecorder {
+	t.Helper()
 	s := newTestServer(t)
 	createDraft(t, s, tokenOwner, "individual", "full", validIndividual())
 	body := createBody(t, "individual", "full", validIndividual())
@@ -78,12 +80,14 @@ func conflictPartyApplicationOpen(t *testing.T) *httptest.ResponseRecorder {
 }
 
 func conflictRegistrationSubmitStale(t *testing.T) *httptest.ResponseRecorder {
+	t.Helper()
 	s := newTestServer(t)
 	draft := createDraft(t, s, tokenOwner, "individual", "full", validIndividual())
 	return submitDraft(t, s, tokenOwner, draft.Reference, 2, "")
 }
 
 func conflictIdempotencyKeyReuse(t *testing.T) *httptest.ResponseRecorder {
+	t.Helper()
 	s := newTestServer(t)
 	first := createBody(t, "individual", "full", validIndividual())
 	assertStatus(t, s.request(t, tokenOwner, http.MethodPost, "/api/v1/parties/drafts", first, "conflict-key"), http.StatusCreated)
@@ -93,6 +97,7 @@ func conflictIdempotencyKeyReuse(t *testing.T) *httptest.ResponseRecorder {
 }
 
 func conflictMaintenanceRequestOpen(t *testing.T) *httptest.ResponseRecorder {
+	t.Helper()
 	s := newTestServer(t)
 	approveIndividual(t, s)
 	e2mForceReview(s)
@@ -103,6 +108,7 @@ func conflictMaintenanceRequestOpen(t *testing.T) *httptest.ResponseRecorder {
 }
 
 func conflictReservationHeld(t *testing.T) *httptest.ResponseRecorder {
+	t.Helper()
 	fx := newE4bFixture(t, "000000941", "Resa", "Hold")
 	e4bProposeDeregistration(t, fx, "CONF-RES-1")
 	body := mustJSON(t, map[string]any{"address": relocationAddress("HOME"), "reason": "move while closure pending"})
@@ -110,6 +116,7 @@ func conflictReservationHeld(t *testing.T) *httptest.ResponseRecorder {
 }
 
 func conflictDuplicateHold(t *testing.T) *httptest.ResponseRecorder {
+	t.Helper()
 	s := newTestServer(t)
 	first := createDraft(t, s, tokenOwner, "individual", "full", individualWith("000000011", "Katherine", "Johnson"))
 	assertStatus(t, submitDraft(t, s, tokenOwner, first.Reference, 1, ""), http.StatusOK)
@@ -121,6 +128,7 @@ func conflictDuplicateHold(t *testing.T) *httptest.ResponseRecorder {
 }
 
 func conflictBankAccountInUse(t *testing.T) *httptest.ResponseRecorder {
+	t.Helper()
 	s := newTestServer(t)
 	app, _ := e3aActiveVAT(t, s, "000000001", "Ada", "Lovelace")
 	insertRefundPayout(t, s, app.TaxpayerRef, "refund-before-removal", "pending")
@@ -135,6 +143,7 @@ func conflictBankAccountInUse(t *testing.T) *httptest.ResponseRecorder {
 }
 
 func conflictBankConfirmationRequired(t *testing.T) *httptest.ResponseRecorder {
+	t.Helper()
 	s := newTestServer(t)
 	approveIndividual(t, s)
 	shared := withAddress(individualWith("000000009", "Grace", "Hopper"), "2 Shared Road")
@@ -148,12 +157,14 @@ func conflictBankConfirmationRequired(t *testing.T) *httptest.ResponseRecorder {
 }
 
 func conflictClosureAlreadyPending(t *testing.T) *httptest.ResponseRecorder {
+	t.Helper()
 	fx := newE4bFixture(t, "000000942", "Clio", "Pend")
 	proposeOwnerClosure(t, fx)
 	return fx.s.request(t, tokenOwner, http.MethodPost, ownerClosurePath(fx), ownerProposalBody, "")
 }
 
 func conflictClosureConfirmationRequired(t *testing.T) *httptest.ResponseRecorder {
+	t.Helper()
 	fx := newE4bFixture(t, "000000943", "Cora", "Confirm")
 	ref := proposeOwnerClosure(t, fx)
 	path := taxpayerStatusDecisionPath(fx.app.Taxpayer.TIN, ref, "approve")
@@ -161,6 +172,7 @@ func conflictClosureConfirmationRequired(t *testing.T) *httptest.ResponseRecorde
 }
 
 func conflictClosurePaused(t *testing.T) *httptest.ResponseRecorder {
+	t.Helper()
 	fx := newE4cFixture(t, "000000944", "Pia", "Pause")
 	req := e4cProposeDeregistration(t, fx, "CONF-PAUSE-1")
 	path := taxpayerStatusDecisionPath(fx.app.Taxpayer.TIN, req.Reference, "")
@@ -170,6 +182,7 @@ func conflictClosurePaused(t *testing.T) *httptest.ResponseRecorder {
 }
 
 func conflictClosureReviewState(t *testing.T) *httptest.ResponseRecorder {
+	t.Helper()
 	fx := newE4cFixture(t, "000000945", "Rhea", "Review")
 	req := e4cProposeDeregistration(t, fx, "CONF-REVIEW-1")
 	path := taxpayerStatusDecisionPath(fx.app.Taxpayer.TIN, req.Reference, "")
@@ -180,6 +193,7 @@ func conflictClosureReviewState(t *testing.T) *httptest.ResponseRecorder {
 }
 
 func conflictTaxTypeReserved(t *testing.T) *httptest.ResponseRecorder {
+	t.Helper()
 	s := newTestServer(t)
 	app, _ := e3aActiveVAT(t, s, "000000001", "Ada", "Lovelace")
 	body := requestTaxTypesBody(t, []any{map[string]any{"type": "vat"}})
@@ -187,6 +201,7 @@ func conflictTaxTypeReserved(t *testing.T) *httptest.ResponseRecorder {
 }
 
 func conflictMandateAlreadyExists(t *testing.T) *httptest.ResponseRecorder {
+	t.Helper()
 	fx := e8bNewFixture(t, nil)
 	fx.offer(t)
 	body := mustJSON(t, map[string]any{
@@ -200,6 +215,7 @@ func conflictMandateAlreadyExists(t *testing.T) *httptest.ResponseRecorder {
 }
 
 func conflictSegmentUnchanged(t *testing.T) *httptest.ResponseRecorder {
+	t.Helper()
 	s := newTestServer(t)
 	app := approveIndividual(t, s)
 	return s.request(t, tokenMakerA, http.MethodPost, e5SegmentPath(app.Taxpayer.TIN),

@@ -132,13 +132,13 @@ const (
 	ReasonLegalAdviceRequired            Code = "legal_advice_required"
 	ReasonSecondaryIdentifierConflict    Code = "secondary_identifier_conflict"
 	ReasonRefundStateRefused             Code = "refund_state_refused"
-	ReasonPassStateRefused               Code = "pass_state_refused"
+	ReasonTradingPermitStateRefused      Code = "pass_state_refused"
 	ReasonCompulsoryStateRefused         Code = "compulsory_registration_state_refused"
 	ReasonSuccessionStateRefused         Code = "succession_state_refused"
 	ReasonSuccessionAlreadyApplied       Code = "succession_already_applied"
 	ReasonNoticeStateRefused             Code = "notice_delivery_state_refused"
-	ReasonCredentialDuplicate            Code = "credential_already_exists"
-	ReasonCredentialTransition           Code = "credential_state_transition_invalid"
+	ReasonIssuedDocumentDuplicate        Code = "credential_already_exists"
+	ReasonIssuedDocumentTransition       Code = "credential_state_transition_invalid"
 	ReasonTINRangeExhausted              Code = "tin_range_exhausted"
 	ReasonProtectedReadReplay            Code = "protected_read_replay_forbidden"
 	ReasonEvidenceConflict               Code = "evidence_conflict"
@@ -191,9 +191,9 @@ func AllConflictReasons() []Code {
 		ReasonFrequencyConflict, ReasonChangeSetConflict, ReasonProgrammeConflict, ReasonProgrammeStateRefused,
 		ReasonEvidenceCatalogueConflict, ReasonCustomsCodeConflict, ReasonCustomsCodeTaken, ReasonTaxpayerCodeLinked,
 		ReasonCustomsPartyStateRefused, ReasonAccreditationConflict, ReasonAccreditationProgrammeConflict, ReasonLegalReferralConflict,
-		ReasonLegalAdviceRequired, ReasonSecondaryIdentifierConflict, ReasonRefundStateRefused, ReasonPassStateRefused,
+		ReasonLegalAdviceRequired, ReasonSecondaryIdentifierConflict, ReasonRefundStateRefused, ReasonTradingPermitStateRefused,
 		ReasonCompulsoryStateRefused, ReasonSuccessionStateRefused, ReasonSuccessionAlreadyApplied, ReasonNoticeStateRefused,
-		ReasonCredentialDuplicate, ReasonCredentialTransition, ReasonTINRangeExhausted, ReasonProtectedReadReplay,
+		ReasonIssuedDocumentDuplicate, ReasonIssuedDocumentTransition, ReasonTINRangeExhausted, ReasonProtectedReadReplay,
 		ReasonEvidenceConflict, ReasonFieldPacketConflict, ReasonBankAccountInUse, ReasonDuplicateHold,
 	}
 }

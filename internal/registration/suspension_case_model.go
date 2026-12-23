@@ -271,7 +271,7 @@ func (e *SuspensionBlockedError) Unwrap() error { return domain.ErrConflict }
 
 // Conflict names the blocked suspension clearance rule.
 func (e *SuspensionBlockedError) Conflict() domain.ConflictInfo {
-	return domain.ConflictInfo{Pointer: "/clearance", Reason: domain.ReasonClearanceBlocked, Detail: "suspension case clearance checks are not clear"}
+	return domain.ConflictInfo{Pointer: pointerClearance, Reason: domain.ReasonClearanceBlocked, Detail: "suspension case clearance checks are not clear"}
 }
 
 // Is reports whether target is another SuspensionBlockedError.
@@ -300,7 +300,7 @@ func (e *SuspensionCheckStaleError) Unwrap() error { return domain.ErrConflict }
 
 // Conflict names the stale suspension checks rule.
 func (e *SuspensionCheckStaleError) Conflict() domain.ConflictInfo {
-	return domain.ConflictInfo{Pointer: "/clearance", Reason: domain.ReasonSuspensionChecksStale, Detail: "suspension case clearance checks are stale"}
+	return domain.ConflictInfo{Pointer: pointerClearance, Reason: domain.ReasonSuspensionChecksStale, Detail: "suspension case clearance checks are stale"}
 }
 
 // Is reports whether target is another SuspensionCheckStaleError.
@@ -381,7 +381,7 @@ var ErrSuspensionCaseNotFound = &SuspensionCaseNotFoundError{}
 
 // ErrSuspensionClearanceRequired reports an attempt to suspend a tax type
 // without a completed clearance case.
-var ErrSuspensionClearanceRequired = domain.NewConflict(domain.ReasonSuspensionClearanceRequired, "/clearance", "suspension requires a completed clearance case")
+var ErrSuspensionClearanceRequired = domain.NewConflict(domain.ReasonSuspensionClearanceRequired, pointerClearance, "suspension requires a completed clearance case")
 
 // Suspension clearance view states exposed on a status approval response.
 const (

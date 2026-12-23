@@ -117,6 +117,7 @@ const (
 	declarationsPointer           = "/declarations"
 	fullNamePointer               = "/full_name"
 	bankReferencePointer          = "/profile/bank_reference"
+	pointerClearance              = "/clearance"
 	suspensionEndDatePointer      = "/end_date"
 	suspensionReasonCodePointer   = "/reason_code"
 	suspensionReasonNotConfigured = "reason code is not configured"

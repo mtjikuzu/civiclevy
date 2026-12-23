@@ -45,6 +45,7 @@ func assertPartyConflictRouteCase(t *testing.T, tc partyConflictRouteCase) {
 }
 
 func partyConflictStaleRevision(t *testing.T) *httptest.ResponseRecorder {
+	t.Helper()
 	s := newTestServer(t)
 	draft := createDraft(t, s, tokenOwner, "individual", "full", validIndividual())
 	return s.request(t, tokenOwner, http.MethodPut, "/api/v1/parties/drafts/"+draft.Reference,
@@ -52,6 +53,7 @@ func partyConflictStaleRevision(t *testing.T) *httptest.ResponseRecorder {
 }
 
 func partyConflictApplicationOpen(t *testing.T) *httptest.ResponseRecorder {
+	t.Helper()
 	s := newTestServer(t)
 	createDraft(t, s, tokenOwner, "individual", "full", validIndividual())
 	return s.request(t, tokenOwner, http.MethodPost, "/api/v1/parties/drafts",

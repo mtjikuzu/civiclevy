@@ -147,7 +147,7 @@ func (e *DeregistrationClearanceBlockedError) Unwrap() error { return domain.Err
 
 // Conflict names the blocked deregistration clearance rule.
 func (e *DeregistrationClearanceBlockedError) Conflict() domain.ConflictInfo {
-	return domain.ConflictInfo{Pointer: "/clearance", Reason: domain.ReasonClearanceBlocked, Detail: "deregistration clearance gates are not clear"}
+	return domain.ConflictInfo{Pointer: pointerClearance, Reason: domain.ReasonClearanceBlocked, Detail: "deregistration clearance gates are not clear"}
 }
 
 // Is matches another DeregistrationClearanceBlockedError.

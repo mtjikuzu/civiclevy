@@ -69,7 +69,7 @@ func lockConvertiblePass(ctx context.Context, tx pgx.Tx, app Application, now ti
 	case passLive, passExpired:
 		return p, nil
 	default:
-		return TradingPass{}, refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonPassStateRefused, "/pass", "pass is not convertible in its current state"))
+		return TradingPass{}, refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonTradingPermitStateRefused, "/pass", "pass is not convertible in its current state"))
 	}
 }
 
