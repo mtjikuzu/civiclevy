@@ -14,28 +14,19 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	apidocs "github.com/mtjikuzu/civiclevy/api"
-	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clearance"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
-	"github.com/mtjikuzu/civiclevy/internal/credential"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
-	"github.com/mtjikuzu/civiclevy/internal/duplicate"
-	"github.com/mtjikuzu/civiclevy/internal/external"
-	"github.com/mtjikuzu/civiclevy/internal/migration"
 	"github.com/mtjikuzu/civiclevy/internal/party"
 	"github.com/mtjikuzu/civiclevy/internal/protected"
-	"github.com/mtjikuzu/civiclevy/internal/quality"
-	"github.com/mtjikuzu/civiclevy/internal/registration"
 	"github.com/mtjikuzu/civiclevy/internal/server"
 	"github.com/mtjikuzu/civiclevy/internal/statistics"
 	"github.com/mtjikuzu/civiclevy/internal/store"
-	"github.com/mtjikuzu/civiclevy/internal/taxpayer"
+	"github.com/mtjikuzu/civiclevy/internal/wiring"
 )
 
 // Keep the embedded OpenAPI description and readable guide linked into the
@@ -80,7 +71,7 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 
 // packLoader loads the country pack at startup. It is a parameter so tests
 // can inject a failing loader and prove a bad pack refuses to start.
-type packLoader func(clock.Clock) (*countrypack.Pack, error)
+type packLoader = wiring.PackLoader
 
 // runWithListener is run with an injectable listener so tests can bind an
 // ephemeral port. A nil listener makes runWithListener bind CIVICLEVY_ADDR.
@@ -111,9 +102,7 @@ func runWithListener(ctx context.Context, getenv func(string) string, stdout io.
 		return err
 	}
 
-	opts := []server.Option{
-		server.WithRoute("/api/v1/pack", countrypack.NewHandler(pack)),
-	}
+	opts := wiring.Routes(pack, nil)
 	if st != nil {
 		storeOpts, err := wireStoreServices(ctx, st, pack, c, getenv, logger)
 		if err != nil {
@@ -132,94 +121,38 @@ func runWithListener(ctx context.Context, getenv func(string) string, stdout io.
 
 	resolver := resolverFor(ctx, getenv, logger)
 
-	srv := newHTTPServer(c, ready, logger, resolver, opts)
+	srv := wiring.NewHTTPServer(c, ready, logger, resolver, opts)
 	return serveHTTP(ctx, logger, l, srv)
 }
 
-// wireStoreServices builds the database-backed slice services, registers their
-// routes and starts the background schedulers that depend on them.
-func wireStoreServices(ctx context.Context, st *store.Store, pack *countrypack.Pack, c clock.RealClock,
+// wireStoreServices builds the database-backed slice services, returns their
+// routes and starts the background work that depends on them: the daily
+// scheduler and the event dispatcher with its after-poll hooks.
+func wireStoreServices(ctx context.Context, st *store.Store, pack *countrypack.Pack, c clock.Clock,
 	getenv func(string) string, logger *slog.Logger) ([]server.Option, error) {
-	signer, err := credential.NewSigner(pack)
+	services, err := wiring.Build(st, pack, c, getenv, logger)
 	if err != nil {
 		return nil, err
 	}
-	writer := audit.NewWriter(c)
-	svc := party.NewService(st, pack, writer, c)
-	if err := svc.SetFieldKeys(getenv("CIVICLEVY_FIELD_KEYS")); err != nil {
-		return nil, err
-	}
-	svc.SetBindingSMS(external.LocalSMS{Directory: getenv("CIVICLEVY_SMS_DIR")})
-	if dir := getenv("CIVICLEVY_EID_DIR"); dir != "" {
-		svc.SetEID(external.LocalEID{Files: os.DirFS(dir)})
-	}
-	if dir := getenv("CIVICLEVY_COMPANY_DIR"); dir != "" {
-		svc.SetCompanyRegistry(os.DirFS(dir))
-	}
-	if dir := getenv("CIVICLEVY_GLEIF_DIR"); dir != "" {
-		svc.SetDirectory(external.LocalGLEIF{Files: os.DirFS(dir)})
-	}
-	svc.SetOwnershipKey(protected.ProfileKey([]byte(envOr(getenv, "CIVICLEVY_PROTECTED_KEY", ""))))
-	migrationSvc := migration.NewService(st, pack, writer, c)
-	opts := []server.Option{
-		server.WithStatusList(signer.StatusHandler(st, c)),
-		server.WithVerification(signer.VerificationHandler(st, c)),
-		server.RegistrationPage(pack),
-		server.WithRoute("/api/v1/parties/", party.NewHandler(svc)),
-		server.WithRoute(statistics.Path, statistics.NewHandler(statistics.NewService(st, pack, c))),
-		server.WithRoute(quality.Path, quality.NewHandler(quality.NewService(st, pack, writer))),
-		server.WithRoute("/api/v1/migrations/", migration.NewHandler(migrationSvc)),
-	}
-	dupSvc := duplicate.NewService(st, pack, writer, c)
-	tinSvc := taxpayer.NewService(st, pack, writer, c)
-	regOpts := protectedRegistrationOptions(getenv)
-	if dir := getenv("CIVICLEVY_CIVIL_DEATH_DIR"); dir != "" {
-		regOpts = append(regOpts, registration.WithCivilDeaths(os.DirFS(dir)))
-	}
-	if envOr(getenv, "CIVICLEVY_SYNTHETIC_PRINCIPALS", "") == "enabled" {
-		regOpts = append(regOpts, registration.WithReviewers(demoPrincipals()))
-	}
-	regSvc := registration.NewService(st, pack, dupSvc, taxpayerAllocator{svc: tinSvc}, writer, c,
-		regOpts...)
-	regHandler := registration.NewHandler(regSvc)
-	timelineSvc := audit.NewTimelineService(st, writer, c)
-	taskSvc := buildClearance(st, pack, c, logger)
-	opts = append(opts,
-		server.LookupPage(),
-		server.WithPublicRoute(taxpayer.ValidityPath, taxpayer.NewValidityHandler(tinSvc, signer)),
-		server.WithRoute("/api/v1/audit/", audit.NewTimelineHandler(timelineSvc)),
-		server.WithRoute("/api/v1/task-notices/", clearance.NewHandler(taskSvc)),
-		server.WithRoute("/api/v1/registrations/", regHandler),
-		server.WithRoute("/api/v1/taxpayers/", regHandler),
-		server.WithRoute("/api/v1/profile", regHandler),
-		server.WithRoute("/api/v1/", regHandler),
-	)
+	regSvc := services.Registration
 	// Two item workers plus an independent lease heartbeat.
 	workers, err := st.WorkerPool(ctx, clearance.EscalationWorkers+1)
 	if err != nil {
 		return nil, err
 	}
-	startDailyScheduler(ctx, regSvc, pack, c, logger, clearanceDailyJob{svc: buildClearance(workers, pack, c, logger)})
-	dispatcher, err := buildEventDelivery(st, c, getenv, logger, func(clock.Clock) (*countrypack.Pack, error) { return pack, nil })
-	if err != nil {
-		return nil, err
-	}
-	deliveryHandler := delivery.NewHandler(dispatcher)
-	opts = append(opts, server.WithRoute(delivery.Path, deliveryHandler), server.WithRoute(delivery.Path+"/", deliveryHandler))
-	startEventDelivery(ctx, dispatcher, regSvc.DispatchCustomsHolds, regSvc.DispatchNotices, svc.RetryCompanyEntry, regSvc.DispatchDeregistrationFiling,
+	startDailyScheduler(ctx, regSvc, pack, c, logger, clearanceDailyJob{svc: wiring.BuildClearance(workers, pack, c, logger)})
+	startEventDelivery(ctx, services.Dispatcher, regSvc.DispatchCustomsHolds, regSvc.DispatchNotices, services.Party.RetryCompanyEntry, regSvc.DispatchDeregistrationFiling,
 		regSvc.DispatchDueChecks, regSvc.DispatchDueRiskDeliveries)
-	return opts, nil
+	return services.Routes, nil
 }
 
-func newHTTPServer(c clock.RealClock, ready server.ReadinessChecker, logger *slog.Logger,
-	resolver auth.Resolver, opts []server.Option) *http.Server {
-	return &http.Server{
-		Handler:           server.New(c, ready, logger, resolver, opts...),
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      15 * time.Second,
-		IdleTimeout:       60 * time.Second,
+// startEventDelivery runs the dispatcher loop; afterPoll hooks run after each
+// poll.
+func startEventDelivery(ctx context.Context, dispatcher *delivery.Dispatcher, afterPoll ...func(context.Context) error) {
+	if dispatcher == nil {
+		return
 	}
+	go dispatcher.Run(ctx, afterPoll...)
 }
 
 func serveHTTP(ctx context.Context, logger *slog.Logger, l net.Listener, srv *http.Server) error {
@@ -294,7 +227,7 @@ func buildReadiness(ctx context.Context, getenv func(string) string, logger *slo
 }
 
 func resolverFor(ctx context.Context, getenv func(string) string, logger *slog.Logger) auth.Resolver {
-	if envOr(getenv, "CIVICLEVY_SYNTHETIC_PRINCIPALS", "") == "enabled" {
+	if wiring.SyntheticPrincipalsEnabled(getenv) {
 		logger.InfoContext(ctx, "synthetic principals enabled", slog.Bool("enabled", true))
 		return demoResolver()
 	}
@@ -307,94 +240,10 @@ func unauthorizedResolver() auth.Resolver {
 	})
 }
 
-// demoResolver maps opaque synthetic journey tokens to trusted principals.
-// Callers supply only a token; roles, ownership identity and office scope come
-// from this table. Health and readiness stay public.
+// demoResolver maps opaque synthetic journey tokens to the trusted principals
+// in the synthetic table. Health and readiness stay public.
 func demoResolver() auth.Resolver {
-	return auth.NewSyntheticResolver(demoPrincipals())
-}
-
-func demoPrincipals() map[string]auth.Principal {
-	const profileScope = "/profile"
-	return map[string]auth.Principal{
-		"applicant-1": {
-			ID:    domain.PrincipalID("principal-applicant-1"),
-			Roles: []auth.Role{auth.RoleApplicant},
-		},
-		"applicant-2": {
-			ID:    domain.PrincipalID("principal-applicant-2"),
-			Roles: []auth.Role{auth.RoleApplicant},
-		},
-		"maker-a": {
-			ID:      domain.PrincipalID("principal-maker-a"),
-			Roles:   []auth.Role{auth.RoleMaker},
-			Office:  auth.Office("A"),
-			Offices: []auth.Office{"A"},
-		},
-		"maker-b": {
-			ID:      domain.PrincipalID("principal-maker-b"),
-			Roles:   []auth.Role{auth.RoleMaker},
-			Office:  auth.Office("B"),
-			Offices: []auth.Office{"B"},
-		},
-		"supervisor-a":   {ID: "principal-supervisor-a", Roles: []auth.Role{auth.RoleSupervisor}, Office: "A", Offices: []auth.Office{"A"}},
-		"commissioner-a": {ID: "principal-commissioner-a", Roles: []auth.Role{auth.RoleCommissioner}, Office: "A", Offices: []auth.Office{"A"}},
-		"senior-a1":      {ID: "principal-senior-a1", Roles: []auth.Role{auth.RoleSeniorApprover}, Office: "A", Offices: []auth.Office{"A"}},
-		"senior-a2":      {ID: "principal-senior-a2", Roles: []auth.Role{auth.RoleSeniorApprover}, Office: "A", Offices: []auth.Office{"A"}},
-		"checker-a2":     {ID: "principal-checker-a2", Roles: []auth.Role{auth.RoleChecker}, Office: "A", Offices: []auth.Office{"A"}, Fields: []string{profileScope}},
-		"checker-a": {
-			ID:      domain.PrincipalID("principal-checker-a"),
-			Roles:   []auth.Role{auth.RoleChecker},
-			Office:  auth.Office("A"),
-			Offices: []auth.Office{"A"},
-			Fields:  []string{profileScope},
-		},
-		"fiu": {ID: "investigator", Roles: []auth.Role{auth.RoleFinancialIntelligence}},
-		"auditor-a": {
-			ID:      domain.PrincipalID("principal-auditor-a"),
-			Roles:   []auth.Role{auth.RoleAuditor},
-			Office:  auth.Office("A"),
-			Offices: []auth.Office{"A"},
-			Fields:  []string{profileScope},
-		},
-		"service": {
-			ID:      domain.PrincipalID("principal-service"),
-			Roles:   []auth.Role{auth.RoleService},
-			Office:  auth.Office("A"),
-			Offices: []auth.Office{"A"},
-		},
-		"maker-unassigned": {
-			ID:      domain.PrincipalID("principal-maker-unassigned"),
-			Roles:   []auth.Role{auth.RoleMaker},
-			Office:  auth.Office("C"),
-			Offices: []auth.Office{"A"},
-		},
-	}
-}
-
-type taxpayerAllocator struct {
-	svc *taxpayer.Service
-}
-
-func (a taxpayerAllocator) ReserveTx(ctx context.Context, tx pgx.Tx, cmd registration.TINAllocation) (registration.TINRecord, error) {
-	rec, err := a.svc.ReserveTx(ctx, tx, taxpayer.Command{
-		Party: cmd.Party, Actor: cmd.Actor, Office: cmd.Office, RequestID: cmd.RequestID,
-	})
-	if err != nil {
-		return registration.TINRecord{}, err
-	}
-	return registration.TINRecord{
-		Reference: rec.Reference, Party: rec.Party, TIN: rec.TIN.String(),
-		RegisteredOn: rec.RegisteredOn, Status: rec.Status, CreatedAt: rec.CreatedAt,
-	}, nil
-}
-
-func protectedRegistrationOptions(getenv func(string) string) []registration.Option {
-	material := envOr(getenv, "CIVICLEVY_PROTECTED_KEY", "")
-	if material == "" {
-		return nil
-	}
-	return []registration.Option{registration.WithProtectedKey([]byte(material))}
+	return auth.NewSyntheticResolver(wiring.DemoPrincipals())
 }
 
 func envOr(getenv func(string) string, key, fallback string) string {

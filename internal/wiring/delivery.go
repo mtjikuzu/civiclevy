@@ -1,4 +1,4 @@
-package main
+package wiring
 
 import (
 	"context"
@@ -24,7 +24,7 @@ const LocalDeliveryDestination = "local"
 // environment and registers every local destination with its explicit
 // subscriptions and grant.
 func buildEventDelivery(st *store.Store, c clock.Clock, getenv func(string) string,
-	logger *slog.Logger, loaders ...packLoader) (*delivery.Dispatcher, error) {
+	logger *slog.Logger, loaders ...PackLoader) (*delivery.Dispatcher, error) {
 	cfg, err := delivery.ConfigFromEnv(getenv)
 	if err != nil {
 		return nil, fmt.Errorf("configure event delivery: %w", err)
@@ -140,7 +140,7 @@ func ownerNoticeDestination(st *store.Store, c clock.Clock, pack *countrypack.Pa
 	}
 }
 
-func deliveryDependencies(c clock.Clock, loaders ...packLoader) (*countrypack.Pack, *credential.Signer, error) {
+func deliveryDependencies(c clock.Clock, loaders ...PackLoader) (*countrypack.Pack, *credential.Signer, error) {
 	loadPack := countrypack.Default
 	if len(loaders) > 0 && loaders[0] != nil {
 		loadPack = loaders[0]
@@ -151,11 +151,4 @@ func deliveryDependencies(c clock.Clock, loaders ...packLoader) (*countrypack.Pa
 	}
 	signer, err := credential.NewSigner(pack)
 	return pack, signer, err
-}
-
-func startEventDelivery(ctx context.Context, dispatcher *delivery.Dispatcher, afterPoll ...func(context.Context) error) {
-	if dispatcher == nil {
-		return
-	}
-	go dispatcher.Run(ctx, afterPoll...)
 }
