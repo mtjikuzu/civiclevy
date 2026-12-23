@@ -28,6 +28,18 @@ func TestE9fVATClosureImmediatelyRevokesOnlyVATAndClosureScans(t *testing.T) {
 	docs = assertStatusBits(t, s, fx.app.TaxpayerRef, true, false, false, false)
 	checkClosurePDF(t, s, req.Reference, "certificate", docs[2], "vat")
 	checkClosurePDF(t, s, req.Reference, "notice", docs[3], "vat")
+	// Replaying both closure requests through the dispatcher keeps one serial
+	// each. Only the VAT serial is invalid and only the VAT scope was revoked.
+	issueClosurePair(t, s, req.Reference)
+	tp := fx.app.TaxpayerRef
+	requireRows(t, s, "stored credentials", 4, `SELECT count(*) FROM issued_credential WHERE taxpayer=$1`, tp)
+	requireRows(t, s, "closure certificate serials", 1, `SELECT count(*) FROM issued_credential WHERE taxpayer=$1 AND kind='deregistration_certificate' AND tax_type='vat' AND status='valid'`, tp)
+	requireRows(t, s, "closure notice serials", 1, `SELECT count(*) FROM issued_credential WHERE taxpayer=$1 AND kind='deregistration_notice' AND tax_type='vat' AND status='valid'`, tp)
+	requireRows(t, s, "invalid VAT registration serials", 1, `SELECT count(*) FROM issued_credential WHERE taxpayer=$1 AND kind='tax_type' AND tax_type='vat' AND status='invalid' AND invalidation_effective_date='2026-06-18'`, tp)
+	requireRows(t, s, "valid income tax serials", 1, `SELECT count(*) FROM issued_credential WHERE taxpayer=$1 AND kind='tax_type' AND tax_type='income_tax' AND status='valid'`, tp)
+	requireRows(t, s, "invalid credentials of any other scope", 1, `SELECT count(*) FROM issued_credential WHERE taxpayer=$1 AND status='invalid'`, tp)
+	requireRows(t, s, "revocation history", 1, `SELECT count(*) FROM history_record WHERE target=$1 AND action='credential_revoked'`, "credentials:"+tp)
+	requireRows(t, s, "issue history", 4, `SELECT count(*) FROM history_record WHERE target=$1 AND action='credential_issued'`, "credentials:"+tp)
 }
 
 func TestE9fTaxpayerClosureReplayKeepsOneSerialPerAccessibleJune18Document(t *testing.T) {
@@ -47,6 +59,14 @@ func TestE9fTaxpayerClosureReplayKeepsOneSerialPerAccessibleJune18Document(t *te
 	checkClosurePDF(t, s, req.Reference, "certificate", docs[0], "")
 	checkClosurePDF(t, s, req.Reference, "notice", docs[1], "")
 	assertStatus(t, s.request(t, tokenOwner, http.MethodGet, certificatePath, "", ""), http.StatusNotFound)
+	// The replayed requests kept one serial per document, both dated 18 June,
+	// and no registration serial is still valid.
+	issueClosurePair(t, s, req.Reference)
+	tp := fx.app.TaxpayerRef
+	requireRows(t, s, "closure certificate serials", 1, `SELECT count(*) FROM issued_credential WHERE taxpayer=$1 AND kind='deregistration_certificate' AND tax_type='' AND status='valid'`, tp)
+	requireRows(t, s, "closure notice serials", 1, `SELECT count(*) FROM issued_credential WHERE taxpayer=$1 AND kind='deregistration_notice' AND tax_type='' AND status='valid'`, tp)
+	requireRows(t, s, "distinct closure serials", 2, `SELECT count(DISTINCT serial) FROM issued_credential WHERE taxpayer=$1 AND kind LIKE 'deregistration_%'`, tp)
+	requireRows(t, s, "valid registration credentials", 0, `SELECT count(*) FROM issued_credential WHERE taxpayer=$1 AND kind NOT LIKE 'deregistration_%' AND status='valid'`, tp)
 }
 
 func issueClosurePair(t *testing.T, s *testServer, ref string) {

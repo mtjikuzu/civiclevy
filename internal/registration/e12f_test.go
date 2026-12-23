@@ -22,6 +22,9 @@ func TestE12fDigitsRefusedInPersonalNames(t *testing.T) {
 			t.Errorf("expected digit refusal at %s, got %+v", pointer, problem.Errors)
 		}
 	}
+	requireRefusalRecorded(t, s, "principal-owner", "new-party-draft", 1)
+	requireRows(t, s, "stored applications", 0, `SELECT count(*) FROM party_application`)
+	requireRows(t, s, "draft history", 0, `SELECT count(*) FROM history_record WHERE action='draft_created'`)
 }
 
 func TestE12fResidentAged15CanSaveButCannotSubmit(t *testing.T) {
@@ -41,6 +44,8 @@ func TestE12fResidentAged15CanSaveButCannotSubmit(t *testing.T) {
 	if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, draft.Reference); got != StateDraft {
 		t.Fatalf("state after refusal = %s", got)
 	}
+	requireRefusalRecorded(t, s, "principal-owner", draft.Reference, 1)
+	requireRows(t, s, "submission history", 0, `SELECT count(*) FROM history_record WHERE target=$1 AND action='application_submitted'`, draft.Reference)
 }
 
 func TestE12fAge121WarnsWithoutBlockingDraft(t *testing.T) {
@@ -62,4 +67,6 @@ func TestE12fAge121WarnsWithoutBlockingDraft(t *testing.T) {
 		t.Errorf("completeness = %+v", result)
 	}
 	assertStatus(t, submitDraft(t, s, tokenOwner, draft.Reference, 1, ""), http.StatusOK)
+	requireRows(t, s, "submission history", 1, `SELECT count(*) FROM history_record WHERE target=$1 AND action='application_submitted'`, draft.Reference)
+	requireRows(t, s, "refusal audit rows", 0, `SELECT count(*) FROM audit_record WHERE action='refusal'`)
 }

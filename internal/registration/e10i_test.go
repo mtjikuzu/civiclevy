@@ -50,6 +50,13 @@ func TestE10iRenewExpiredMissionSuppressesFilingAndRecordsDates(t *testing.T) {
 	if scalarInt(t, s.store, `SELECT count(*) FROM history_record WHERE target=$1 AND action='accreditation_renewal_approved' AND reason='Evidence verified' AND metadata @> '{"old_end_date":"2026-08-01","new_end_date":"2027-08-01","effective_date":"2026-08-03"}'`, app.Party) != 1 {
 		t.Fatal("missing renewal history")
 	}
+	// Stored state: the exemption is active again at revision 3 with the new
+	// end date, the filing signal is suppressed against it, and the request
+	// records the renewal, both end dates and the independent approver.
+	requireRows(t, s, "stored exemption", 1, `SELECT count(*) FROM accreditation_exemption WHERE reference=$1 AND state='active' AND suspended_at IS NULL AND revision=3 AND valid_end='2027-08-01'`, a.Reference)
+	requireRows(t, s, "stored filing signal", 1, `SELECT count(*) FROM filing_signal WHERE party=$1 AND tax_type='income_tax' AND state='suppressed' AND exemption=$2`, app.Party, a.Reference)
+	requireRows(t, s, "approved renewal request", 1, `SELECT count(*) FROM accreditation_status_request WHERE accreditation=$1 AND validity_action='renewal' AND old_end_date='2026-08-01' AND new_end_date='2027-08-01' AND maker='principal-maker-checker-a' AND approved_by='principal-checker-a' AND reason='Evidence verified'`, a.Reference)
+	requireRows(t, s, "refused approvals", 2, `SELECT count(*) FROM history_record WHERE action='refusal' AND ((actor='principal-maker-checker-a' AND reason='forbidden') OR (actor='principal-checker-b' AND reason='not_found'))`)
 	for day, want := range map[string]string{"2026-08-02": "expired", "2026-08-03": "active", "2027-08-01": "expired"} {
 		rec := s.request(t, tokenAuditorA, http.MethodGet, path+"/status?date="+day, "", "")
 		assertStatus(t, rec, http.StatusOK)
@@ -67,6 +74,9 @@ func TestE10iRefuseExtensionFromAugustToJuly(t *testing.T) {
 	if scalarInt(t, s.store, "SELECT count(*) FROM accreditation_status_request") != 0 {
 		t.Fatal("invalid extension saved")
 	}
+	requireRows(t, s, "refusal history", 1, `SELECT count(*) FROM history_record WHERE action='refusal' AND actor='principal-maker-checker-a'`)
+	requireRows(t, s, "extension history", 0, `SELECT count(*) FROM history_record WHERE action LIKE 'accreditation_extension%'`)
+	requireRows(t, s, "stored end date", 1, `SELECT count(*) FROM accreditation_exemption WHERE valid_end='2026-08-01' AND revision=1`)
 }
 
 func TestE10iExtensionRequiresCurrentRevision(t *testing.T) {
@@ -80,6 +90,12 @@ func TestE10iExtensionRequiresCurrentRevision(t *testing.T) {
 	if v.Accreditation.ValidEnd != "2026-09-01" || v.Accreditation.Revision != 2 || v.FilingSignals[0].State != FilingSignalSuppressed {
 		t.Fatalf("extension %+v", v.Accreditation)
 	}
+	// The extension is stored and approved. The stale renewal stayed unapproved
+	// and the conflict is recorded.
+	requireRows(t, s, "approved extension", 1, `SELECT count(*) FROM accreditation_status_request WHERE validity_action='extension' AND new_end_date='2026-09-01' AND approved_by='principal-checker-a'`)
+	requireRows(t, s, "unapproved stale renewal", 1, `SELECT count(*) FROM accreditation_status_request WHERE validity_action='renewal' AND approved_by IS NULL`)
+	requireRows(t, s, "stored exemption", 1, `SELECT count(*) FROM accreditation_exemption WHERE valid_end='2026-09-01' AND revision=2 AND state='active'`)
+	requireRows(t, s, "conflict refusal", 1, `SELECT count(*) FROM history_record WHERE action='refusal' AND actor='principal-checker-a' AND reason='conflict'`)
 }
 
 func TestE10iValidityBoundaries(t *testing.T) {
