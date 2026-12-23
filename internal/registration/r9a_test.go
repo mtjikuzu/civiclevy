@@ -858,53 +858,9 @@ func TestR9aParentServiceVerificationAndHistoryFallback(t *testing.T) {
 		permissions.Permissions[0].Allowed {
 		t.Fatalf("EffectivePermissions = %+v/%v", permissions, err)
 	}
-	if _, err := s.svc.EffectivePermissionsAsOf(ctx, auth.Principal{}, "req-parent-empty-perms", tin, today); !errors.Is(err, domain.ErrForbidden) {
-		t.Fatalf("empty actor effective permissions error = %v, want forbidden", err)
-	}
-	if _, err := s.svc.TaxpayerStatusAsOf(ctx, auth.Principal{}, "req-parent-empty-status", tin, today); !errors.Is(err, domain.ErrForbidden) {
-		t.Fatalf("empty actor taxpayer status error = %v, want forbidden", err)
-	}
-	assertStatus(t, s.request(t, tokenOwner, http.MethodGet, taxpayerStatusPath("000000000"), "", ""),
-		http.StatusNotFound)
-	requests, err := s.svc.ListTaxpayerStatusRequests(ctx, owner, "req-parent-alias-list", tin)
-	if err != nil || len(requests) != 2 {
-		t.Fatalf("ListTaxpayerStatusRequests = %+v/%v", requests, err)
-	}
-	if _, err := s.svc.ListTaxpayerStatusRequests(ctx, owner, "req-parent-alias-bad-tin", "bad-tin"); err == nil {
-		t.Fatal("bad TIN status list unexpectedly succeeded")
-	}
+	r9aCheckParentReadEdges(t, s, owner, tin, today)
 
-	// Direct verification edge branches.
-	if err := s.svc.verifyParentReactivation(TaxpayerStatusRequest{}, today); err == nil {
-		t.Fatal("missing reactivation proof unexpectedly passed")
-	}
-	if err := s.svc.verifyParentReactivation(TaxpayerStatusRequest{
-		SupportingReference: "PROOF", EventDate: "not-a-day",
-	}, today); err == nil {
-		t.Fatal("invalid reactivation proof date unexpectedly passed")
-	}
-	future := fixedInstant.AddDate(0, 0, 1).Format("2006-01-02")
-	if err := s.svc.verifyParentReactivation(TaxpayerStatusRequest{
-		SupportingReference: "PROOF", EventDate: future,
-	}, today); err == nil {
-		t.Fatal("future reactivation proof date unexpectedly passed")
-	}
-	if err := s.svc.verifyParentReactivation(TaxpayerStatusRequest{
-		SupportingReference: "PROOF", EventDate: today,
-	}, today); err != nil {
-		t.Fatalf("valid reactivation proof error = %v", err)
-	}
-
-	// Decision parsing edges: missing reason and stale revision.
-	if _, err := parseParentStatusDecision(TaxpayerStatusDecisionRequest{Revision: stringInt(1)},
-		1, parentActionContext{partyInfo: partyRecord{Reference: "party", Office: "A"}}); err == nil {
-		t.Fatal("missing decision reason unexpectedly passed")
-	}
-	if _, err := parseParentStatusDecision(TaxpayerStatusDecisionRequest{
-		Revision: stringInt(99), Reason: stringPtr("reason"),
-	}, 1, parentActionContext{partyInfo: partyRecord{Reference: "party", Office: "A"}}); !errors.Is(err, ErrStaleRevision) {
-		t.Fatalf("stale decision revision error = %v, want stale revision", err)
-	}
+	r9aCheckParentDirectEdges(t, s.svc, today)
 
 	// Remove the persisted suspension request so reactivation independence must
 	// fall back to the parent history actor.
@@ -920,6 +876,73 @@ func TestR9aParentServiceVerificationAndHistoryFallback(t *testing.T) {
 			map[string]any{"supporting_reference": "CURE-HISTORY", "event_date": today}), "")
 	assertStatus(t, fallbackOtherMaker, http.StatusOK)
 
+	r9aCheckTaxpayerStatusContextEdges(t, s, tin)
+}
+
+// r9aCheckParentReadEdges covers empty-actor refusals, an unknown TIN and the
+// owner's list of both status requests.
+func r9aCheckParentReadEdges(t *testing.T, s *testServer, owner auth.Principal, tin, today string) {
+	t.Helper()
+	ctx := t.Context()
+	if _, err := s.svc.EffectivePermissionsAsOf(ctx, auth.Principal{}, "req-parent-empty-perms", tin, today); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("empty actor effective permissions error = %v, want forbidden", err)
+	}
+	if _, err := s.svc.TaxpayerStatusAsOf(ctx, auth.Principal{}, "req-parent-empty-status", tin, today); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("empty actor taxpayer status error = %v, want forbidden", err)
+	}
+	assertStatus(t, s.request(t, tokenOwner, http.MethodGet, taxpayerStatusPath("000000000"), "", ""),
+		http.StatusNotFound)
+	requests, err := s.svc.ListTaxpayerStatusRequests(ctx, owner, "req-parent-alias-list", tin)
+	if err != nil || len(requests) != 2 {
+		t.Fatalf("ListTaxpayerStatusRequests = %+v/%v", requests, err)
+	}
+	if _, err := s.svc.ListTaxpayerStatusRequests(ctx, owner, "req-parent-alias-bad-tin", "bad-tin"); err == nil {
+		t.Fatal("bad TIN status list unexpectedly succeeded")
+	}
+}
+
+// r9aCheckParentDirectEdges covers the reactivation proof and decision
+// parsing branches the parent routes reach.
+func r9aCheckParentDirectEdges(t *testing.T, svc *Service, today string) {
+	t.Helper()
+	// Direct verification edge branches.
+	if err := svc.verifyParentReactivation(TaxpayerStatusRequest{}, today); err == nil {
+		t.Fatal("missing reactivation proof unexpectedly passed")
+	}
+	if err := svc.verifyParentReactivation(TaxpayerStatusRequest{
+		SupportingReference: "PROOF", EventDate: "not-a-day",
+	}, today); err == nil {
+		t.Fatal("invalid reactivation proof date unexpectedly passed")
+	}
+	future := fixedInstant.AddDate(0, 0, 1).Format("2006-01-02")
+	if err := svc.verifyParentReactivation(TaxpayerStatusRequest{
+		SupportingReference: "PROOF", EventDate: future,
+	}, today); err == nil {
+		t.Fatal("future reactivation proof date unexpectedly passed")
+	}
+	if err := svc.verifyParentReactivation(TaxpayerStatusRequest{
+		SupportingReference: "PROOF", EventDate: today,
+	}, today); err != nil {
+		t.Fatalf("valid reactivation proof error = %v", err)
+	}
+
+	// Decision parsing edges: missing reason and stale revision.
+	if _, err := parseParentStatusDecision(TaxpayerStatusDecisionRequest{Revision: stringInt(1)},
+		1, parentActionContext{partyInfo: partyRecord{Reference: "party", Office: "A"}}); err == nil {
+		t.Fatal("missing decision reason unexpectedly passed")
+	}
+	if _, err := parseParentStatusDecision(TaxpayerStatusDecisionRequest{
+		Revision: stringInt(99), Reason: stringPtr("reason"),
+	}, 1, parentActionContext{partyInfo: partyRecord{Reference: "party", Office: "A"}}); !errors.Is(err, ErrStaleRevision) {
+		t.Fatalf("stale decision revision error = %v, want stale revision", err)
+	}
+}
+
+// r9aCheckTaxpayerStatusContextEdges covers a missing taxpayer and a status
+// request that belongs to another TIN.
+func r9aCheckTaxpayerStatusContextEdges(t *testing.T, s *testServer, tin string) {
+	t.Helper()
+	ctx := t.Context()
 	// Direct resolution edges: missing taxpayer and a request for another TIN.
 	if err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := s.svc.resolveTaxpayerStatusContext(ctx, tx, "", TaxpayerStatusRequest{Taxpayer: "taxpayer-missing"}); err == nil {
