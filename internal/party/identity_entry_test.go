@@ -51,6 +51,11 @@ func assertIdentityCheckCase(t *testing.T, s *testServer, tc identityCheckCase, 
 			t.Fatalf("result = %+v, want complete=%v warning=%q", got, tc.complete, tc.warning)
 		}
 	case http.StatusConflict:
+		problem := decodeProblem(t, rec)
+		if len(problem.Errors) != 1 || problem.Errors[0].Pointer != "/identity" ||
+			problem.Errors[0].Reason != string(domain.ReasonDuplicateIdentity) {
+			t.Fatalf("duplicate identity problem = %+v, want /identity duplicate_identity", problem)
+		}
 		for _, leaked := range secrets {
 			if strings.Contains(rec.Body.String(), leaked) {
 				t.Fatalf("refusal discloses %q: %s", leaked, rec.Body.String())
