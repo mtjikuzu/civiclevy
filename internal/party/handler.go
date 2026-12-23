@@ -68,6 +68,7 @@ func NewHandler(svc *Service) http.Handler {
 	}))
 	mux.Handle("/api/v1/parties/account-binding", h.handleBinding, httproute.POST(bindingAccess))
 	mux.Handle("/api/v1/parties/drafts", h.handleCollection, httproute.POST(createDraftAccess))
+	mux.Handle("/api/v1/parties/identity-checks", h.handleIdentityCheck, httproute.POST(createDraftAccess))
 	mux.Handle("/api/v1/parties/drafts/{id}", h.handleDraft,
 		httproute.GET(readDraftAccess), httproute.PUT(writeDraftAccess))
 	mux.Handle("/api/v1/parties/drafts/{id}/completeness", h.handleCompleteness, httproute.GET(readDraftAccess))
@@ -113,6 +114,29 @@ func (h handler) handleCollection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, draft)
+}
+
+func (h handler) handleIdentityCheck(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeMethodNotAllowed(w, r, http.MethodPost)
+		return
+	}
+	principal, ok := auth.PrincipalFrom(r.Context())
+	if !ok {
+		writeUnauthorized(w, r)
+		return
+	}
+	var req IdentityCheckRequest
+	if err := api.DecodeJSON(r, &req); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	result, err := h.svc.CheckIdentityEntry(r.Context(), principal, api.RequestID(r.Context()), req)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
 }
 
 func (h handler) handleDraft(w http.ResponseWriter, r *http.Request) {

@@ -551,11 +551,6 @@ func (s *Service) RunDailyWork(ctx context.Context, actor auth.Principal, reques
 	return s.runDailyWork(ctx, actor, requestID, DueWorkRequest{Date: now.Format("2006-01-02")}, now)
 }
 
-// DailyWork is an alias for RunDailyWork.
-func (s *Service) DailyWork(ctx context.Context, actor auth.Principal, requestID string) (DueWorkResult, error) {
-	return s.RunDailyWork(ctx, actor, requestID)
-}
-
 // RunScheduledDaily is the entry point used by the startup catch-up and daily
 // timer. It runs under the named service identity.
 func (s *Service) RunScheduledDaily(ctx context.Context, requestID string) (DueWorkResult, error) {

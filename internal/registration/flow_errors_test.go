@@ -186,14 +186,9 @@ func assertRejectWithoutReservationNotFound(t *testing.T, s *testServer) {
 	}
 	one := 1
 	reason := "missing reservation reject"
-	checker := auth.Principal{
-		ID: domain.PrincipalID("principal-checker-a"), Roles: []auth.Role{auth.RoleChecker},
-		Office: "A", Offices: []auth.Office{"A"},
-	}
-	if _, err := s.svc.Reject(t.Context(), checker, "req-reject-no-res", z.Reference,
-		ReasonRequest{Revision: &one, Reason: &reason}); !errors.Is(err, domain.ErrNotFound) {
-		t.Fatalf("reject without reservation error = %v, want ErrNotFound", err)
-	}
+	rejected := r13aRequest(t, s, tokenCheckerA, http.MethodPost, rejectPath(z.Reference),
+		mustJSON(t, map[string]any{"revision": one, "reason": reason}), "req-reject-no-res")
+	assertStatus(t, rejected, http.StatusNotFound)
 	if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, z.Reference); got != StateSubmitted {
 		t.Fatalf("state after failed reject = %q, want submitted", got)
 	}

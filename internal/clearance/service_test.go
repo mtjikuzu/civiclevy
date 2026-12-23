@@ -42,11 +42,11 @@ func TestE1cCase1RetriedCommitRoutesOneLinkedRefundTask(t *testing.T) {
 	c := clock.NewFixedClock(testInstant)
 	svc, st, _ := newTestService(t, c)
 
-	first, err := svc.CommitCase(t.Context(), refundCase("case-refund-1", "retry-refund-1"))
+	first, err := svc.commitCase(t.Context(), refundCase("case-refund-1", "retry-refund-1"))
 	if err != nil {
 		t.Fatalf("first CommitCase: %v", err)
 	}
-	second, err := svc.CommitCase(t.Context(), refundCase("case-refund-1", "retry-refund-1"))
+	second, err := svc.commitCase(t.Context(), refundCase("case-refund-1", "retry-refund-1"))
 	if err != nil {
 		t.Fatalf("second CommitCase: %v", err)
 	}
@@ -89,7 +89,7 @@ func TestE1cRetriedEnqueueReturnsExistingNoticeAndRejectsInvalidInput(t *testing
 	t.Parallel()
 	c := clock.NewFixedClock(testInstant)
 	svc, st, pack := newTestService(t, c)
-	_, err := svc.CommitCase(t.Context(), refundCase("case-enqueue-1", "retry-enqueue-1"))
+	_, err := svc.commitCase(t.Context(), refundCase("case-enqueue-1", "retry-enqueue-1"))
 	requireNoError(t, "CommitCase", err)
 	request := EnqueueRequest{
 		CaseRef: "case-enqueue-1", RetryKey: "retry-enqueue-1",
@@ -104,7 +104,7 @@ func TestE1cRetriedEnqueueReturnsExistingNoticeAndRejectsInvalidInput(t *testing
 
 func assertRetriedEnqueue(t *testing.T, svc *Service, st *store.Store, request EnqueueRequest) TaskNotice {
 	t.Helper()
-	existing, created, err := svc.EnqueueTask(t.Context(), request)
+	existing, created, err := svc.enqueueTask(t.Context(), request)
 	requireNoError(t, "EnqueueTask retry", err)
 	requireTrue(t, "retried EnqueueTask created", !created)
 	requireEqual(t, "existing case ref", existing.CaseRef, request.CaseRef)
@@ -131,7 +131,7 @@ func assertFreshEnqueue(t *testing.T, svc *Service, st *store.Store, request Enq
 	t.Helper()
 	different := request
 	different.RetryKey = "retry-enqueue-2"
-	fresh, freshCreated, err := svc.EnqueueTask(t.Context(), different)
+	fresh, freshCreated, err := svc.enqueueTask(t.Context(), different)
 	requireNoError(t, "EnqueueTask new retry", err)
 	requireTrue(t, "fresh notice created", freshCreated)
 	requireTrue(t, "fresh notice id differs", fresh.ID != existing.ID)
@@ -150,15 +150,15 @@ func assertInvalidEnqueueInputs(t *testing.T, svc *Service, st *store.Store, req
 		{CaseRef: " ", RetryKey: "k", Destination: "d", Action: "a"},
 	}
 	for i, req := range invalid {
-		_, _, err := svc.EnqueueTask(t.Context(), req)
+		_, _, err := svc.enqueueTask(t.Context(), req)
 		requireTrue(t, "invalid enqueue error", err != nil && errors.Is(err, ErrInvalidTaskNotice))
 		_ = i
 	}
 	_, _, err := svc.EnqueueTaskTx(t.Context(), nil, request)
 	requireTrue(t, "EnqueueTaskTx nil tx", err != nil)
-	_, err = svc.CommitCase(t.Context(), CaseCommand{})
+	_, err = svc.commitCase(t.Context(), CaseCommand{})
 	requireTrue(t, "empty case command", err != nil && errors.Is(err, ErrInvalidTaskNotice))
-	_, err = svc.CommitCase(t.Context(), CaseCommand{
+	_, err = svc.commitCase(t.Context(), CaseCommand{
 		Reference: "case-bad", RetryKey: "r", Tasks: []TaskRequest{{Destination: " "}},
 	})
 	requireTrue(t, "invalid task command", err != nil && errors.Is(err, ErrInvalidTaskNotice))
@@ -170,11 +170,11 @@ func assertSLADeadlines(t *testing.T, st *store.Store, c clock.Clock, pack *coun
 	custom := *pack
 	custom.Scheduling.TaskNoticeSLADays = 3
 	customSvc := NewService(st, &custom, c)
-	customCase, err := customSvc.CommitCase(t.Context(), refundCase("case-custom", "retry-custom"))
+	customCase, err := customSvc.commitCase(t.Context(), refundCase("case-custom", "retry-custom"))
 	requireNoError(t, "custom SLA CommitCase", err)
 	requireTrue(t, "custom deadline", customCase.Tasks[0].Deadline.Equal(testInstant.Add(72*time.Hour)))
 	fallbackSvc := NewService(st, nil, c)
-	fallbackCase, err := fallbackSvc.CommitCase(t.Context(), refundCase("case-fallback", "retry-fallback"))
+	fallbackCase, err := fallbackSvc.commitCase(t.Context(), refundCase("case-fallback", "retry-fallback"))
 	requireNoError(t, "fallback SLA CommitCase", err)
 	requireTrue(t, "fallback deadline", fallbackCase.Tasks[0].Deadline.Equal(testInstant.Add(48*time.Hour)))
 }
@@ -183,7 +183,7 @@ func TestE1cAcknowledgementIsIdempotentAndPreservesFirstTimestamp(t *testing.T) 
 	t.Parallel()
 	c := newStepClock(testInstant)
 	svc, st, _ := newTestService(t, c)
-	committed, err := svc.CommitCase(t.Context(), refundCase("case-ack-1", "retry-ack-1"))
+	committed, err := svc.commitCase(t.Context(), refundCase("case-ack-1", "retry-ack-1"))
 	if err != nil {
 		t.Fatalf("CommitCase: %v", err)
 	}
@@ -239,12 +239,12 @@ func TestE1cDueSelectionIsBoundedByDeadlineAndLimit(t *testing.T) {
 	t.Parallel()
 	c := newStepClock(testInstant)
 	svc, st, _ := newTestService(t, c)
-	a, err := svc.CommitCase(t.Context(), refundCase("case-due-a", "retry-due-a"))
+	a, err := svc.commitCase(t.Context(), refundCase("case-due-a", "retry-due-a"))
 	if err != nil {
 		t.Fatalf("CommitCase a: %v", err)
 	}
 	c.Advance(time.Hour)
-	b, err := svc.CommitCase(t.Context(), refundCase("case-due-b", "retry-due-b"))
+	b, err := svc.commitCase(t.Context(), refundCase("case-due-b", "retry-due-b"))
 	if err != nil {
 		t.Fatalf("CommitCase b: %v", err)
 	}
@@ -287,13 +287,13 @@ func TestE1cServiceRejectsUnavailableDependencies(t *testing.T) {
 	c := clock.NewFixedClock(testInstant)
 	pack := testPack(t, c)
 	svc := NewService(nil, pack, c)
-	if _, err := svc.CommitCase(t.Context(), refundCase("case-none", "retry-none")); err == nil {
-		t.Fatal("CommitCase without store = nil, want error")
+	if _, err := svc.CommitCaseTx(t.Context(), nil, refundCase("case-none", "retry-none")); err == nil {
+		t.Fatal("CommitCaseTx without transaction = nil, want error")
 	}
-	if _, _, err := svc.EnqueueTask(t.Context(), EnqueueRequest{
+	if _, _, err := svc.EnqueueTaskTx(t.Context(), nil, EnqueueRequest{
 		CaseRef: "c", RetryKey: "r", Destination: "d", Action: "a",
 	}); err == nil {
-		t.Fatal("EnqueueTask without store = nil, want error")
+		t.Fatal("EnqueueTaskTx without transaction = nil, want error")
 	}
 	if _, err := svc.AcknowledgeNotice(t.Context(), 1); err == nil {
 		t.Fatal("AcknowledgeNotice without store = nil, want error")

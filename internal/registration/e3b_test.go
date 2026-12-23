@@ -1283,9 +1283,11 @@ func TestE3bSuspensionStoreHelperErrorsOnClosedStore(t *testing.T) {
 	if _, err := loadSuspensionChecks(ctx, fx.s.store, c.Reference); err == nil {
 		t.Fatal("loadSuspensionChecks on closed store = nil error, want error")
 	}
-	if err := recordSuspensionTask(ctx, fx.s.store, suspensionTaskRoute{
-		ClearanceReference: "ref", CaseReference: c.Reference, RetryKey: "r",
-		Destination: "d", Action: "a", Deadline: fixedInstant, Now: fixedInstant,
+	if err := fx.s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		return fx.s.svc.recordSuspensionTask(ctx, tx, suspensionTaskRoute{
+			ClearanceReference: "ref", CaseReference: c.Reference, RetryKey: "r",
+			Destination: "d", Action: "a", Deadline: fixedInstant, Now: fixedInstant,
+		})
 	}); err == nil {
 		t.Fatal("recordSuspensionTask on closed store = nil error, want error")
 	}

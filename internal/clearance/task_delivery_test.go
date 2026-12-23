@@ -201,7 +201,7 @@ func TestE1dGivenRefundTaskRollsBackThenNoTaskOrRefundEventSurvives(t *testing.T
 	installInsertFailureTrigger(t, st, "domain_events_outbox",
 		"fail_e1d_rollback_insert", "fail_e1d_rollback_insert")
 
-	_, err := svc.CommitCase(t.Context(), refundCase("case-e1d-rollback", "retry-e1d-rollback"))
+	_, err := svc.commitCase(t.Context(), refundCase("case-e1d-rollback", "retry-e1d-rollback"))
 	requireTrue(t, "rolled-back CommitCase returns error", err != nil)
 
 	requireEqual(t, "clearance_case rows", scalarCount(t, st,
@@ -219,7 +219,7 @@ func TestE1dTaskEventAppendedInSameNoticeTransaction(t *testing.T) {
 	c := newStepClock(testInstant)
 	svc, st, _ := newTestService(t, c)
 
-	committed, err := svc.CommitCase(t.Context(), refundCase("case-e1d-tx", "retry-e1d-tx"))
+	committed, err := svc.commitCase(t.Context(), refundCase("case-e1d-tx", "retry-e1d-tx"))
 	requireNoError(t, "CommitCase", err)
 	notice := committed.Tasks[0]
 	requireEqual(t, "task rows after commit", scalarCount(t, st, `SELECT count(*) FROM task_notice`), int64(1))
@@ -227,7 +227,7 @@ func TestE1dTaskEventAppendedInSameNoticeTransaction(t *testing.T) {
 	requireEqual(t, "task events after commit", len(events), 1)
 	requireEqual(t, "task event id", events[0].ID, outbox.TaskEventID(notice.IdempotencyKey))
 
-	replay, err := svc.CommitCase(t.Context(), refundCase("case-e1d-tx", "retry-e1d-tx"))
+	replay, err := svc.commitCase(t.Context(), refundCase("case-e1d-tx", "retry-e1d-tx"))
 	requireNoError(t, "replayed CommitCase", err)
 	requireEqual(t, "replayed notice id", replay.Tasks[0].ID, notice.ID)
 	requireEqual(t, "task rows after replay", scalarCount(t, st, `SELECT count(*) FROM task_notice`), int64(1))
@@ -257,7 +257,7 @@ func TestE1dTaskEventCarriesVersionedIdentifiers(t *testing.T) {
 	t.Parallel()
 	c := newStepClock(testInstant)
 	svc, st, _ := newTestService(t, c)
-	committed, err := svc.CommitCase(t.Context(), refundCase("case-e1d-version", "retry-e1d-version"))
+	committed, err := svc.commitCase(t.Context(), refundCase("case-e1d-version", "retry-e1d-version"))
 	requireNoError(t, "CommitCase", err)
 	notice := committed.Tasks[0]
 	events := taskOutboxEvents(t, st)
@@ -296,7 +296,7 @@ func TestE1dRoutingDispatchesEachDestinationToExactlyOneConsumer(t *testing.T) {
 	for _, destination := range outbox.TaskDestinationNames() {
 		tasks = append(tasks, TaskRequest{Destination: destination, Action: ActionRefund})
 	}
-	committed, err := svc.CommitCase(t.Context(), CaseCommand{
+	committed, err := svc.commitCase(t.Context(), CaseCommand{
 		Reference: "case-e1d-route", RetryKey: "retry-e1d-route", Tasks: tasks,
 	})
 	requireNoError(t, "CommitCase", err)
@@ -431,7 +431,7 @@ func TestE1dGivenAccountingLosesFirstAckThenAppliesOnceWithSameKey(t *testing.T)
 	t.Parallel()
 	c := newStepClock(testInstant)
 	svc, st, _ := newTestService(t, c)
-	committed, err := svc.CommitCase(t.Context(), refundCase("case-e1d-lost-ack", "retry-e1d-lost-ack"))
+	committed, err := svc.commitCase(t.Context(), refundCase("case-e1d-lost-ack", "retry-e1d-lost-ack"))
 	requireNoError(t, "CommitCase", err)
 	notice := committed.Tasks[0]
 	eventID := outbox.TaskEventID(notice.IdempotencyKey)
@@ -495,7 +495,7 @@ func TestE1dRetryUntilAcknowledgedWithSameKey(t *testing.T) {
 	t.Parallel()
 	c := newStepClock(testInstant)
 	svc, st, _ := newTestService(t, c)
-	committed, err := svc.CommitCase(t.Context(), refundCase("case-e1d-retry", "retry-e1d-retry"))
+	committed, err := svc.commitCase(t.Context(), refundCase("case-e1d-retry", "retry-e1d-retry"))
 	requireNoError(t, "CommitCase", err)
 	notice := committed.Tasks[0]
 	eventID := outbox.TaskEventID(notice.IdempotencyKey)
@@ -550,7 +550,7 @@ func TestE1dExhaustedDeliveryDeadLettersAndRecoveryAppliesOnceWithSameKey(t *tes
 	t.Parallel()
 	c := newStepClock(testInstant)
 	svc, st, _ := newTestService(t, c)
-	committed, err := svc.CommitCase(t.Context(), refundCase("case-e1d-dlq", "retry-e1d-dlq"))
+	committed, err := svc.commitCase(t.Context(), refundCase("case-e1d-dlq", "retry-e1d-dlq"))
 	requireNoError(t, "CommitCase", err)
 	notice := committed.Tasks[0]
 	eventID := outbox.TaskEventID(notice.IdempotencyKey)
@@ -613,7 +613,7 @@ func TestE1dDeadLetterRecoveryPreservesOrderingByOrderingKey(t *testing.T) {
 	t.Parallel()
 	c := newStepClock(testInstant)
 	svc, st, _ := newTestService(t, c)
-	committed, err := svc.CommitCase(t.Context(), CaseCommand{
+	committed, err := svc.commitCase(t.Context(), CaseCommand{
 		Reference: "case-e1d-order", RetryKey: "retry-e1d-order",
 		Tasks: []TaskRequest{
 			{Destination: DestinationAccounting, Action: ActionRefund},

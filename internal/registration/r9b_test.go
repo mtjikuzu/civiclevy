@@ -344,10 +344,6 @@ func TestR9bRestartCatchUpAppliesMissedDueActivationOnce(t *testing.T) {
 		`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2`, ref, ActionTypeRegistrationActivated); got != 1 {
 		t.Fatalf("repeat activation history rows = %d, want 1", got)
 	}
-	alias, err := restarted.DailyWork(t.Context(), ScheduledServicePrincipal(), "req-daily-alias")
-	if err != nil || alias.ActivatedCount != 0 || alias.DormantCount != 0 {
-		t.Fatalf("DailyWork alias = %+v/%v", alias, err)
-	}
 }
 
 type r9bOutcome struct {
