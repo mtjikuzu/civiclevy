@@ -33,6 +33,7 @@ const (
 	testTokenMakerA       = "maker-a"
 	testTokenMakerB       = "maker-b"
 	testTokenCheckerA     = "checker-a"
+	testTokenCheckerA2    = "checker-a2"
 	testTokenCheckerB     = "checker-b"
 	testTokenSupervisorB  = "supervisor-b"
 	testTokenLegalOfficer = "legal-officer"
@@ -193,28 +194,44 @@ func (c *mutableClock) Set(at time.Time) {
 // app is one running CivicLevy instance: real router, middleware, handlers,
 // service layer, migration path and PostgreSQL pool behind a loopback listener.
 type app struct {
-	t        *testing.T
-	dbURL    string
-	store    *store.Store
-	server   *http.Server
-	listener net.Listener
-	client   *http.Client
-	baseURL  string
-	resolver *toggleResolver
-	clock    *mutableClock
-	errc     chan error
-	stopOnce sync.Once
+	t             *testing.T
+	dbURL         string
+	store         *store.Store
+	server        *http.Server
+	listener      net.Listener
+	client        *http.Client
+	baseURL       string
+	resolver      *toggleResolver
+	clock         *mutableClock
+	errc          chan error
+	stopOnce      sync.Once
+	cancelRuntime context.CancelFunc
+	runtimeDone   chan struct{}
 }
 
 func startApp(t *testing.T, dbURL string) *app {
 	t.Helper()
-	return startAppWithPack(t, dbURL, nil)
+	return startAppWithOptions(t, dbURL, nil, false)
 }
 
 // startAppWithPack starts the production wiring with a test-only adjustment to
 // the loaded country pack. Existing journeys pass nil and run on the shipped
 // pack unchanged.
 func startAppWithPack(t *testing.T, dbURL string, adjust func(*countrypack.Pack)) *app {
+	t.Helper()
+	return startAppWithOptions(t, dbURL, adjust, false)
+}
+
+// startAppWithEventDelivery starts the same application, optionally running
+// the production event dispatcher loop in the background as the binary does.
+// The dispatcher signs and stores credentials and closure documents from the
+// outbox events that routes commit.
+func startAppWithEventDelivery(t *testing.T, dbURL string, events bool) *app {
+	t.Helper()
+	return startAppWithOptions(t, dbURL, nil, events)
+}
+
+func startAppWithOptions(t *testing.T, dbURL string, adjust func(*countrypack.Pack), events bool) *app {
 	t.Helper()
 	c := newMutableClock(testInstant)
 	pack, err := countrypack.Default(c)
@@ -239,6 +256,9 @@ func startAppWithPack(t *testing.T, dbURL string, adjust func(*countrypack.Pack)
 	getenv := func(key string) string {
 		if key == wiring.SyntheticPrincipalsEnv {
 			return "enabled"
+		}
+		if events && key == "CIVICLEVY_DELIVERY_POLL_INTERVAL" {
+			return "50ms"
 		}
 		return ""
 	}
@@ -267,6 +287,16 @@ func startAppWithPack(t *testing.T, dbURL string, adjust func(*countrypack.Pack)
 		resolver: resolver,
 		clock:    c,
 		errc:     make(chan error, 1),
+	}
+	if events {
+		runtimeCtx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		a.cancelRuntime = cancel
+		a.runtimeDone = done
+		go func() {
+			defer close(done)
+			services.Dispatcher.Run(runtimeCtx)
+		}()
 	}
 	go func() {
 		err := srv.Serve(listener)
@@ -315,6 +345,10 @@ func (a *app) stop(t *testing.T) {
 			}
 		case <-ctx.Done():
 			t.Errorf("wait for application shutdown: %v", ctx.Err())
+		}
+		if a.cancelRuntime != nil {
+			a.cancelRuntime()
+			<-a.runtimeDone
 		}
 		a.store.Close()
 	})
