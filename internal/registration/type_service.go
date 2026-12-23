@@ -1169,11 +1169,17 @@ func (s *Service) ProposeTypeStatus(ctx context.Context, actor auth.Principal, r
 	var out TypeStatusRequest
 	var outcomeErr error
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		statusReq, err := s.proposeTypeStatusCore(ctx, tx, typeStatusProposalInput{actor: actor, requestID: requestID, tin: tin, reference: reference, req: req, now: now, today: today})
-		if err == nil {
+		// The savepoint undoes every write of a refused proposal, so only the
+		// refusal audit below commits.
+		err := pgx.BeginFunc(ctx, tx, func(inner pgx.Tx) error {
+			statusReq, err := s.proposeTypeStatusCore(ctx, inner, typeStatusProposalInput{actor: actor, requestID: requestID, tin: tin, reference: reference, req: req, now: now, today: today})
 			out = statusReq
+			return err
+		})
+		if err == nil {
 			return nil
 		}
+		out = TypeStatusRequest{}
 		var ref refusal
 		if !errors.As(err, &ref) {
 			return err

@@ -3466,11 +3466,17 @@ func (s *Service) RequestTaxTypes(ctx context.Context, actor auth.Principal, req
 	now := s.clock.Now().UTC()
 	today := now.Format(isoDateLayout)
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		batch, err := s.requestTaxTypesCore(ctx, tx, taxTypesRequestInput{actor: actor, requestID: requestID, tin: tin, req: req, now: now, today: today})
-		if err == nil {
+		// The savepoint undoes every write of a refused request, so only the
+		// refusal audit below commits.
+		err := pgx.BeginFunc(ctx, tx, func(inner pgx.Tx) error {
+			batch, err := s.requestTaxTypesCore(ctx, inner, taxTypesRequestInput{actor: actor, requestID: requestID, tin: tin, req: req, now: now, today: today})
 			out = batch
+			return err
+		})
+		if err == nil {
 			return nil
 		}
+		out = TypeRegistrationBatch{}
 		var ref refusal
 		if !errors.As(err, &ref) {
 			return err
