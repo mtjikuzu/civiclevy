@@ -41,6 +41,14 @@ latest post supersedes earlier ones. A suspension or closure balance gate counts
 a snapshot only when its cutoff falls on the evaluation day and is not after the
 evaluation instant, so post a fresh snapshot each day a clearance is pending.
 
+When a closure case finds a net credit, the registry asks Accounting for a
+refund with a `registry.tpn.refund_clearance` task. Delivering that task does
+not clear the balance gate. Once Accounting has paid the refund, it confirms
+with `POST /api/v1/registrations/{registration_reference}/refund-settlements`,
+sending the task's `case_reference` and `refund_reference`. The next daily
+recheck then passes the balance gate. A settlement that does not match a task
+the registry sent returns 404.
+
 Evidence uploads require local ClamAV with `/usr/bin/clamscan` and
 current signatures. The service sends file bytes on standard input. If the
 scanner or evidence store is unavailable, the upload returns 503.
@@ -434,6 +442,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/taxpayers/{tin}/segmentation/{revision}` | `get_api_v1_taxpayers_tin_segmentation_revision` |
 | GET | `/api/v1/registrations/{registration_reference}/snapshot` | `getRegistrationSnapshotV1` |
 | POST | `/api/v1/registrations/{registration_reference}/balance-snapshots` | `postRegistrationBalanceSnapshot` |
+| POST | `/api/v1/registrations/{registration_reference}/refund-settlements` | `postRegistrationRefundSettlement` |
 | GET | `/api/v1/taxpayers/{tin}/history` | `getTaxpayerHistory` |
 | GET | `/api/v1/taxpayers/{tin}/status` | `get_api_v1_taxpayers_tin_status` |
 | POST | `/api/v1/civil-death-notifications` | `post_api_v1_civil_death_notifications` |
@@ -444,6 +453,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/taxpayers/{tin}/status-requests` | `post_api_v1_taxpayers_tin_status_requests` |
 | POST | `/api/v1/taxpayers/{tin}/status-requests/{request}/approve` | `post_api_v1_taxpayers_tin_status_requests_request_approve` |
 | POST | `/api/v1/taxpayers/{tin}/status-requests/{request}/reject` | `post_api_v1_taxpayers_tin_status_requests_request_reject` |
+| POST | `/api/v1/taxpayers/{tin}/status-requests/{request}/withdraw` | `post_api_v1_taxpayers_tin_status_requests_request_withdraw` |
 | POST | `/api/v1/taxpayers/{tin}/status-requests/{request}/send-back` | `post_api_v1_taxpayers_tin_status_requests_request_send_back` |
 | POST | `/api/v1/taxpayers/{tin}/status-requests/{request}/hold` | `post_api_v1_taxpayers_tin_status_requests_request_hold` |
 | POST | `/api/v1/taxpayers/{tin}/status-requests/{request}/resubmit` | `post_api_v1_taxpayers_tin_status_requests_request_resubmit` |

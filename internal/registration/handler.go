@@ -493,6 +493,7 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/customs/parties/{tin}", h.handleCustomsParty, httproute.GET(servicePartyAccess))
 	mux.Handle("/api/v1/registrations/{registration_reference}/snapshot", h.handleRegistrationSnapshot, httproute.GET(servicePartyAccess))
 	mux.Handle(BalanceSnapshotPath, h.handleBalanceSnapshot, httproute.POST(servicePartyAccess))
+	mux.Handle(RefundSettlementPath, h.handleRefundSettlement, httproute.POST(servicePartyAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/history", h.handleTaxpayerHistory, httproute.GET(taxpayerHistoryAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/status", h.handleTaxpayerStatus, httproute.GET(partyOwnerOrStaffAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/closure-requests", h.handleOwnerClosures, httproute.GET(ownerClosureAccess), httproute.POST(ownerClosureAccess))
@@ -500,6 +501,7 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/taxpayers/{tin}/status-requests", h.handleTaxpayerStatusRequests, httproute.GET(partyOwnerOrStaffAccess), httproute.POST(partyMakerAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/status-requests/{request}/approve", h.handleTaxpayerStatusApprove, httproute.POST(partyCheckerAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/status-requests/{request}/reject", h.handleTaxpayerStatusReject, httproute.POST(partyCheckerAccess))
+	mux.Handle("/api/v1/taxpayers/{tin}/status-requests/{request}/withdraw", h.handleTaxpayerStatusWithdraw, httproute.POST(partyOwnerOrMakerAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/status-requests/{request}/send-back", h.handleClosureReview(sendBackClosure), httproute.POST(partyCheckerAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/status-requests/{request}/hold", h.handleClosureReview(holdClosure), httproute.POST(partyMakerAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/status-requests/{request}/resubmit", h.handleClosureReview(resubmitClosure), httproute.POST(partyMakerAccess))
@@ -1478,6 +1480,20 @@ func (h handler) handleTaxpayerStatusReject(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	view, err := h.svc.RejectTaxpayerStatus(r.Context(), principal, api.RequestID(r.Context()),
+		r.PathValue("tin"), r.PathValue("request"), req)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, view)
+}
+
+func (h handler) handleTaxpayerStatusWithdraw(w http.ResponseWriter, r *http.Request) {
+	principal, req, ok := decodeAction[TaxpayerStatusDecisionRequest](w, r)
+	if !ok {
+		return
+	}
+	view, err := h.svc.WithdrawTaxpayerStatus(r.Context(), principal, api.RequestID(r.Context()),
 		r.PathValue("tin"), r.PathValue("request"), req)
 	if err != nil {
 		writeError(w, r, err)
