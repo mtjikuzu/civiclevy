@@ -92,8 +92,17 @@ type Event struct {
 	Data        TransitionData `json:"data"`
 }
 
+// DetailChange links an approved declaration to the version it supersedes
+// from EffectiveDate. The envelope time is the history recording instant.
+type DetailChange struct {
+	EffectiveDate   string `json:"effective_date"`
+	Version         int    `json:"version"`
+	CorrectsVersion int    `json:"corrects_version"`
+}
+
 // TransitionData is the data payload of a lifecycle transition event.
 type TransitionData struct {
+	DetailChange *DetailChange `json:"detail_change,omitempty"`
 	// Legacy wire names are resolved only by readers that own the identifier.
 	Taxpayer     string `json:"taxpayer,omitempty"`
 	Registration string `json:"registration,omitempty"`
@@ -160,6 +169,7 @@ type TaskPayload struct {
 
 // Transition is one lifecycle step to append to the outbox.
 type Transition struct {
+	DetailChange         *DetailChange
 	Subject              string
 	TargetKind           string
 	Revision             int
@@ -622,6 +632,10 @@ func EventID(subject string, revision, sequence int, action, previousState, next
 
 // NewEvent builds the CloudEvents 1.0 envelope for t at sequence.
 func NewEvent(t Transition, sequence int) Event {
+	var registration string
+	if t.DetailChange != nil {
+		registration = t.Subject
+	}
 	fields := t.ChangedFields
 	if fields == nil {
 		fields = []string{}
@@ -635,23 +649,26 @@ func NewEvent(t Transition, sequence int) Event {
 		Time:        t.Time.UTC(),
 		Sequence:    sequence,
 		Data: TransitionData{
-			SchemaID:             transitionSchema,
-			SchemaVersion:        1,
-			Target:               t.Subject,
-			TargetKind:           t.TargetKind,
-			Revision:             t.Revision,
-			Action:               t.Action,
-			PreviousState:        t.PreviousState,
-			NextState:            t.NextState,
-			ChangedFields:        fields,
-			Actor:                t.Actor,
-			Office:               t.Office,
-			Outcome:              t.Outcome,
-			Reason:               t.Reason,
-			Purpose:              t.Purpose,
-			BasisReference:       t.BasisReference,
-			Channel:              t.Channel,
-			CorrelationReference: t.CorrelationReference,
+			SchemaID:              transitionSchema,
+			SchemaVersion:         1,
+			Target:                t.Subject,
+			RegistrationReference: registration,
+			OrderingKey:           registration,
+			DetailChange:          t.DetailChange,
+			TargetKind:            t.TargetKind,
+			Revision:              t.Revision,
+			Action:                t.Action,
+			PreviousState:         t.PreviousState,
+			NextState:             t.NextState,
+			ChangedFields:         fields,
+			Actor:                 t.Actor,
+			Office:                t.Office,
+			Outcome:               t.Outcome,
+			Reason:                t.Reason,
+			Purpose:               t.Purpose,
+			BasisReference:        t.BasisReference,
+			Channel:               t.Channel,
+			CorrelationReference:  t.CorrelationReference,
 		},
 	}
 }
