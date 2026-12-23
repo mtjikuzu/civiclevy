@@ -597,6 +597,7 @@ func (s *Service) authorizeCompulsoryTypeChecker(ctx context.Context, tx pgx.Tx,
 }
 
 type historyInput struct {
+	detailChange     *outbox.DetailChange
 	targetKind       string
 	previousRevision int
 	target           string
@@ -631,6 +632,7 @@ func (s *Service) writeHistoryMetadata(ctx context.Context, tx pgx.Tx, in histor
 	}
 	return s.audit.WriteHistory(ctx, tx, audit.HistoryRecord{
 		Target:               in.target,
+		DetailChange:         in.detailChange,
 		TargetKind:           in.targetKind,
 		TargetRevision:       in.revision,
 		PreviousRevision:     in.previousRevision,

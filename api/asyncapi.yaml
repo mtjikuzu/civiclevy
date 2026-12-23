@@ -214,6 +214,14 @@ components:
         schema_id: {type: string, const: TransitionData}
         schema_version: {type: integer, const: 1}
         target: {type: string}
+        detail_change:
+          description: Approved registration details ordered by registration_reference and version. Envelope time is the recording instant and revision identifies the source registration. A gap requires a fresh scoped v1 snapshot before eligibility can be used.
+          type: object
+          required: [effective_date, version, corrects_version]
+          properties:
+            effective_date: {type: string, format: date}
+            version: {type: integer, minimum: 2}
+            corrects_version: {type: integer, minimum: 1}
         target_kind: {type: string}
         revision: {type: integer}
         action: {type: string}
