@@ -242,6 +242,31 @@ In the proposal's `verification` object, `ground: duplicate_record` requires
 `surviving_tin` and `ground: administrative_closure` requires
 `decision_reference`. Neither ground calls the external register.
 
+## Opening a transfer
+
+A transfer case opens in the taxpayer's current office and never changes the
+home office. Three requests open one:
+
+- The owner, or a scoped maker, POSTs a physical `address` and a `reason` to
+  `/api/v1/taxpayers/{tin}/transfers/relocation`. The destination must fall
+  inside the pack district polygon or, for an organisation, be confirmed by the
+  simulated business register. A destination in the current office is refused;
+  use an ordinary address amendment instead.
+- A scoped maker or checker POSTs `to_office`, `to_segment`, `promote`, a
+  verified `address` and a `reason` to
+  `/api/v1/taxpayers/{tin}/transfers/authority` for a promotion or demotion.
+- A scoped maker or checker POSTs a target `segment`, an optional `office` and a
+  `reason` to `/api/v1/taxpayers/{tin}/transfers/segment-change`.
+
+Each opened case reserves the taxpayer, so a second request answers `409` until
+the case closes. A refused request opens nothing and takes no reservation. The
+daily run also opens one case for each approved strategic-sector amendment,
+routed to the pack's large-taxpayer office and segment, and reports it as an
+`open_promotion_transfers` step. A promotion that meets an existing reservation
+waits for a later run. The sending office's supervisor reads pending cases at
+`/api/v1/transfers/supervisor-queue`, and the owner or scoped staff read a
+taxpayer's cases and reservation holder at `/api/v1/taxpayers/{tin}/transfers`.
+
 ## Dates, timestamps, revisions and retries
 
 - **Date-only fields** are documented with `format: date` and use
@@ -517,6 +542,11 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/profile/refund-certificates/{serial}` | `get_api_v1_profile_refund_certificates_serial` |
 | GET | `/api/v1/profile/closures/{request}/certificate` | `get_api_v1_profile_closures_request_certificate` |
 | GET | `/api/v1/profile/certificate` | `get_api_v1_profile_certificate` |
+| GET | `/api/v1/taxpayers/{tin}/transfers` | `get_api_v1_taxpayers_tin_transfers` |
+| POST | `/api/v1/taxpayers/{tin}/transfers/relocation` | `post_api_v1_taxpayers_tin_transfers_relocation` |
+| POST | `/api/v1/taxpayers/{tin}/transfers/authority` | `post_api_v1_taxpayers_tin_transfers_authority` |
+| POST | `/api/v1/taxpayers/{tin}/transfers/segment-change` | `post_api_v1_taxpayers_tin_transfers_segment_change` |
+| GET | `/api/v1/transfers/supervisor-queue` | `get_api_v1_transfers_supervisor_queue` |
 | GET | `/api/v1/transfers/acceptance-tasks` | `get_api_v1_transfers_acceptance_tasks` |
 | POST | `/api/v1/transfers/{reference}/accept` | `post_api_v1_transfers_reference_accept` |
 | GET | `/api/v1/print-queue` | `listPrintQueue` |

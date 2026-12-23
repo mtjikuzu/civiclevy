@@ -434,6 +434,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"DormancyException":                 reflect.TypeOf(registration.DormancyException{}),
 		"DailyWorkStep":                     reflect.TypeOf(registration.DailyWorkStep{}),
 		"DueWorkResult":                     reflect.TypeOf(registration.DueWorkResult{}),
+		"TransferCaseView":                  reflect.TypeOf(registration.TransferCaseView{}),
 		"TypeRegistrationBatch":             reflect.TypeOf(registration.TypeRegistrationBatch{}),
 		"TaxChoiceEvaluation":               reflect.TypeOf(registration.TaxChoiceEvaluation{}),
 		"TimelineEntry":                     reflect.TypeOf(audit.TimelineEntry{}),
@@ -488,6 +489,9 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"TaxpayerStatusProposalRequest":         {reflect.TypeOf(registration.TaxpayerStatusProposalRequest{}), []string{"proposed_state", "reason"}},
 		"TypeRegistrationStatusProposalRequest": {reflect.TypeOf(registration.TypeStatusProposalRequest{}), []string{"proposed_state", "reason"}},
 		"DueWorkRequest":                        {reflect.TypeOf(registration.DueWorkRequest{}), nil},
+		"RelocationRequest":                     {reflect.TypeOf(registration.RelocationRequest{}), []string{"address", "reason"}},
+		"AuthorityTransferRequest":              {reflect.TypeOf(registration.AuthorityTransferRequest{}), []string{"to_office", "to_segment", "address", "reason"}},
+		"SegmentChangeRequest":                  {reflect.TypeOf(registration.SegmentChangeRequest{}), []string{"segment", "reason"}},
 		"NewCheckCycleRequest":                  {reflect.TypeOf(registration.NewCheckCycleRequest{}), []string{"revision", "reason"}},
 		"CheckResultRequest":                    {reflect.TypeOf(registration.CheckResultRequest{}), []string{"revision", "provider", "cycle", "attempt", "outcome"}},
 		"ProfileInput":                          {profileInputType, nil},
@@ -685,7 +689,7 @@ func assertEnumsAndErrorsMatchConstants(t *testing.T, spec map[string]any) {
 	channels := []string{audit.ChannelService, audit.ChannelStaff, audit.ChannelSelfService, audit.ChannelNone}
 	assertEnum(t, spec, "HistoryEntry", "channel", channels)
 	assertEnum(t, spec, "TimelineEntry", "channel", channels)
-	assertEnum(t, spec, "DailyWorkStep", "stage", []string{"expire_passes", "expire_mandates", "activate_due_types", "check_dormancy", "recheck_suspension_clearance", "recheck_deregistration_clearance"})
+	assertEnum(t, spec, "DailyWorkStep", "stage", []string{"expire_passes", "expire_mandates", "activate_due_types", "check_dormancy", "recheck_suspension_clearance", "recheck_deregistration_clearance", "open_promotion_transfers"})
 	assertEnum(t, spec, "Draft", "kind", []string{duplicate.KindIndividual, duplicate.KindOrganisation})
 	assertEnum(t, spec, "Draft", "purpose", []string{"full", "light", party.PurposeDigitalVAT, party.PurposeProgramme, party.PurposeProfileAmendment})
 	assertEnum(t, spec, "Draft", "state", []string{string(party.StateDraft), string(party.StateProgramme)})

@@ -25,14 +25,14 @@ const (
 
 // AuthorityTransferRequest asks an officer to promote or demote a taxpayer to
 // another office and segment. The destination must be verified before a case
-// opens.
+// opens. The TIN comes from the request path, never the body.
 type AuthorityTransferRequest struct {
-	Tin       string
-	ToOffice  string
-	ToSegment string
-	Promote   bool
-	Address   party.Address
-	Reason    string
+	Tin       string        `json:"-"`
+	ToOffice  string        `json:"to_office"`
+	ToSegment string        `json:"to_segment"`
+	Promote   bool          `json:"promote"`
+	Address   party.Address `json:"address"`
+	Reason    string        `json:"reason"`
 }
 
 // districtCheckError is both a validation error (for handlers and callers
@@ -148,12 +148,12 @@ func (s *Service) validateAuthorityTransfer(req AuthorityTransferRequest) error 
 		len(req.ToSegment) > transferSegmentMaxLength ||
 		strings.ContainsAny(req.ToSegment, " \t\n") {
 		return validationError(issueList{{
-			Pointer: "/segment", Reason: reasonInvalidFormat, Detail: "segment must be a nonempty code",
+			Pointer: "/to_segment", Reason: reasonInvalidFormat, Detail: "segment must be a nonempty code",
 		}})
 	}
 	if !s.hasOffice(strings.TrimSpace(req.ToOffice)) {
 		return validationError(issueList{{
-			Pointer: "/office", Reason: reasonUnknownCode, Detail: "office is not configured in the pack",
+			Pointer: "/to_office", Reason: reasonUnknownCode, Detail: "office is not configured in the pack",
 		}})
 	}
 	if err := validateTransferReason(req.Reason); err != nil {

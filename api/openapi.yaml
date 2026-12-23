@@ -7979,6 +7979,178 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/transfers:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+    get:
+      operationId: get_api_v1_taxpayers_tin_transfers
+      tags: [Transfer]
+      summary: List a taxpayer's transfer cases
+      description: Returns the taxpayer's transfer cases in creation order with the current home office and the workflow holding the taxpayer's reservation, if any. The verified street address is never returned.
+      x-access-policy:
+        roles: [applicant, maker, checker, auditor]
+        ownership: owner_or_staff_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: "The taxpayer owner, or a maker, checker or auditor assigned to the serving office and segment or to an office holding transferred dossier access. An out-of-scope officer receives 404; any other caller, including another applicant, receives 403."
+      responses:
+        '200':
+          description: Transfer cases for the taxpayer
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TransferCaseView' }
+              examples:
+                example: { $ref: '#/components/examples/TransferCaseViewExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/transfers/relocation:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+    post:
+      operationId: post_api_v1_taxpayers_tin_transfers_relocation
+      tags: [Transfer]
+      summary: Request a relocation to another office
+      description: Verifies the proposed physical address against the pack district polygon and, for an organisation, the simulated business register, then opens one pending transfer case in the current home office with the verified destination attached and reserves the taxpayer for it. The home office is not changed. An unverified destination, a destination in the current office or a missing reason opens nothing and takes no reservation; a taxpayer already reserved by another workflow is refused with 409.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant, maker]
+        ownership: owner_or_maker_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: "The taxpayer owner, or a maker assigned to the taxpayer's serving office and segment, requests a relocation. Another applicant or an out-of-scope maker receives 404; other roles receive 403."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RelocationRequest' }
+            examples:
+              example: { $ref: '#/components/examples/RelocationRequestExample' }
+      responses:
+        '200':
+          description: Opened pending transfer case
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TransferCase' }
+              examples:
+                example: { $ref: '#/components/examples/PendingTransferCaseExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/transfers/authority:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+    post:
+      operationId: post_api_v1_taxpayers_tin_transfers_authority
+      tags: [Transfer]
+      summary: Request an authority promotion or demotion
+      description: Opens one pending transfer case for an officer-driven promotion or demotion to the named office and segment, only after the destination address is confirmed by the district polygon or the simulated business register. The current office is not changed and the taxpayer is reserved for the case.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [maker, checker]
+        ownership: staff_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: "A maker or checker assigned to the taxpayer's serving office and segment opens the case in that office. An out-of-scope officer receives 404; other roles, including the owner, receive 403."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AuthorityTransferRequest' }
+            examples:
+              example: { $ref: '#/components/examples/AuthorityTransferRequestExample' }
+      responses:
+        '200':
+          description: Opened pending transfer case
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TransferCase' }
+              examples:
+                example: { $ref: '#/components/examples/PendingTransferCaseExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/transfers/segment-change:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+    post:
+      operationId: post_api_v1_taxpayers_tin_transfers_segment_change
+      tags: [Transfer]
+      summary: Request an officer segment change
+      description: Opens one pending transfer case moving the taxpayer to the target segment. The destination office defaults to the configured large-taxpayer office for the large segment and to the current office otherwise. An unchanged segment is refused with 409. The current office is not changed and the taxpayer is reserved for the case.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [maker, checker]
+        ownership: staff_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: "A maker or checker assigned to the taxpayer's serving office and segment opens the case in that office. An out-of-scope officer receives 404; other roles, including the owner, receive 403."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SegmentChangeRequest' }
+            examples:
+              example: { $ref: '#/components/examples/SegmentChangeRequestExample' }
+      responses:
+        '200':
+          description: Opened pending transfer case
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TransferCase' }
+              examples:
+                example: { $ref: '#/components/examples/PendingTransferCaseExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/transfers/supervisor-queue:
+    get:
+      operationId: get_api_v1_transfers_supervisor_queue
+      tags: [Transfer]
+      summary: List pending transfers for the losing supervisor
+      description: Returns the pending transfer cases whose sending office is the caller's active office, with the proposed destination and verification flags. Each read and each refused read is audited.
+      x-access-policy:
+        roles: [supervisor]
+        ownership: own_office
+        office: own_office
+        separation_of_duties: false
+        requires_principal: true
+        description: "A supervisor with an assigned active office in scope; the queue lists pending transfer cases whose sending office is the supervisor's own office, and each read is audited. Other roles receive 403."
+      responses:
+        '200':
+          description: Pending transfer cases in the supervisor's office
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/TransferCase' } }
+              examples:
+                example: { $ref: '#/components/examples/SupervisorTransferQueueExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/transfers/acceptance-tasks:
     get:
       operationId: get_api_v1_transfers_acceptance_tasks
@@ -10763,7 +10935,7 @@ components:
       type: object
       required: [stage, kind, target]
       properties:
-        stage: { type: string, enum: [expire_passes, expire_mandates, activate_due_types, check_dormancy, recheck_suspension_clearance, recheck_deregistration_clearance] }
+        stage: { type: string, enum: [expire_passes, expire_mandates, activate_due_types, check_dormancy, recheck_suspension_clearance, recheck_deregistration_clearance, open_promotion_transfers] }
         kind: { type: string }
         target: { type: string }
         reference: { type: string }
@@ -11849,6 +12021,40 @@ components:
         evidence_references: { type: array, items: { type: string } }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    RelocationRequest:
+      type: object
+      required: [address, reason]
+      additionalProperties: false
+      properties:
+        address: { $ref: '#/components/schemas/Address' }
+        reason: { type: string, maxLength: 500, description: Non-blank reason for the move. }
+    AuthorityTransferRequest:
+      type: object
+      required: [to_office, to_segment, address, reason]
+      additionalProperties: false
+      properties:
+        to_office: { type: string, description: Destination office code configured in the country pack. }
+        to_segment: { type: string, maxLength: 40, description: Destination segment code. }
+        promote: { type: boolean, description: 'True for a promotion; false for a demotion.' }
+        address: { $ref: '#/components/schemas/Address' }
+        reason: { type: string, maxLength: 500 }
+    SegmentChangeRequest:
+      type: object
+      required: [segment, reason]
+      additionalProperties: false
+      properties:
+        segment: { type: string, maxLength: 40, description: Target segment code. }
+        office: { type: string, description: Optional destination office code. }
+        reason: { type: string, maxLength: 500 }
+    TransferCaseView:
+      type: object
+      required: [taxpayer, home_office, cases]
+      additionalProperties: false
+      properties:
+        taxpayer: { $ref: '#/components/schemas/TaxpayerSummary' }
+        home_office: { type: string }
+        reservation_holder: { type: string, description: Reference of the workflow holding the taxpayer's reservation. }
+        cases: { type: array, items: { $ref: '#/components/schemas/TransferCase' } }
     PhysicalArchiveReceiptRequest:
       type: object
       required: [barcode]
@@ -11899,6 +12105,71 @@ components:
           evidence_references: [PROOF12345]
           created_at: '2026-12-15T12:00:00Z'
           updated_at: '2026-12-15T12:00:00Z'
+    RelocationRequestExample:
+      value:
+        address: { use: physical, first_line: 9 South Road, locality: Town, region: SOUTH, postal_code: '54321', country: HOME }
+        reason: Headquarters relocated south
+    AuthorityTransferRequestExample:
+      value:
+        to_office: B
+        to_segment: large
+        promote: true
+        address: { use: physical, first_line: 9 South Road, locality: Town, region: SOUTH, postal_code: '54321', country: HOME, geo_point: { latitude: 5, longitude: 5 } }
+        reason: Strategic sector review
+    SegmentChangeRequestExample:
+      value:
+        segment: large
+        reason: Officer segment review
+    PendingTransferCaseExample:
+      value:
+        reference: transfer-example1234
+        taxpayer: taxpayer-example1234
+        party: party-example1234
+        from_office: A
+        to_office: B
+        trigger_source: relocation
+        state: pending
+        district_verified: true
+        company_verified: false
+        destination_country: HOME
+        destination_region: SOUTH
+        reason: Headquarters relocated south
+        requested_by: principal-owner
+        revision: 1
+        created_at: '2026-12-15T12:00:00Z'
+        updated_at: '2026-12-15T12:00:00Z'
+    SupervisorTransferQueueExample:
+      value:
+        - reference: transfer-example1234
+          taxpayer: taxpayer-example1234
+          party: party-example1234
+          from_office: A
+          to_office: B
+          trigger_source: relocation
+          state: pending
+          district_verified: true
+          company_verified: false
+          revision: 1
+          created_at: '2026-12-15T12:00:00Z'
+          updated_at: '2026-12-15T12:00:00Z'
+    TransferCaseViewExample:
+      value:
+        taxpayer: { reference: taxpayer-example1234, party: party-example1234, tin: '100000001', registered_on: '2026-12-15', status: active }
+        home_office: A
+        reservation_holder: transfer-example1234
+        cases:
+          - reference: transfer-example1234
+            taxpayer: taxpayer-example1234
+            party: party-example1234
+            from_office: A
+            to_office: B
+            trigger_source: relocation
+            state: pending
+            district_verified: true
+            company_verified: false
+            revision: 1
+            created_at: '2026-12-15T12:00:00Z'
+            updated_at: '2026-12-15T12:00:00Z'
     TransferCaseExample:
       value:
         reference: transfer-example1234
