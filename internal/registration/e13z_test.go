@@ -48,7 +48,7 @@ func TestE13zApprovedSectorAndDeclaredCrossingsConvergeWithAnnualReview(t *testi
 			}
 			checkAnnualRun(t, s, a, 0, 0, 0)
 			assertSegmentTransfer(t, s, a, s.pack.LargeTaxpayerSegmentCode(), s.pack.LargeTaxpayerOfficeCode())
-			if _, err := s.svc.ProcessPromotionRequests(t.Context(), ScheduledServicePrincipal(), "retry"); err != nil {
+			if _, err := s.svc.RunScheduledDaily(t.Context(), "retry"); err != nil {
 				t.Fatal(err)
 			}
 			c := assertSegmentTransfer(t, s, a, s.pack.LargeTaxpayerSegmentCode(), s.pack.LargeTaxpayerOfficeCode())
@@ -69,7 +69,7 @@ func TestE13zConcurrentSectorAndAnnualPromotionRequiresBothOffices(t *testing.T)
 	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment), reviewApproveBody(t, 1), ""), http.StatusOK)
 	done := make(chan error, 1)
 	go func() {
-		_, err := s.svc.ProcessPromotionRequests(t.Context(), ScheduledServicePrincipal(), "sector")
+		_, err := s.svc.RunScheduledDaily(t.Context(), "sector")
 		done <- err
 	}()
 	_, annualErr := s.svc.RunScheduledDaily(t.Context(), "annual")

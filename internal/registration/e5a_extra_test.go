@@ -3,6 +3,7 @@ package registration
 import (
 	"context"
 	"errors"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -267,62 +268,68 @@ func TestE5aSegmentChangeValidationAndAuthorizationBranches(t *testing.T) {
 	}
 }
 
-func TestE5aPromotionBranches(t *testing.T) {
+// TestE5aPromotionDailyRunFailsClosed checks that a promotion the daily run
+// cannot route or resolve fails the whole run and opens nothing.
+func TestE5aPromotionDailyRunFailsClosed(t *testing.T) {
 	t.Parallel()
-	// Missing configured large-taxpayer office fails the promotion.
+	noOffice := func(t *testing.T) (*testServer, Application) {
+		t.Helper()
+		base := newTestServer(t)
+		pack := *base.pack
+		pack.ProfileFollowUp.LargeTaxpayerOffice = ""
+		s := newTestServerWithPack(t, &pack)
+		app := e5aApproved(t, s)
+		e5aEnqueuePromotion(t, s, app)
+		return s, app
+	}
+	missingTaxpayer := func(t *testing.T) (*testServer, Application) {
+		t.Helper()
+		s := newTestServer(t)
+		app := e5aApproved(t, s)
+		e5aEnqueuePromotion(t, s, app)
+		e5aExec(t, s, `DELETE FROM taxpayer WHERE reference = $1`, app.TaxpayerRef)
+		return s, app
+	}
+	for _, tc := range []struct {
+		name  string
+		setup func(*testing.T) (*testServer, Application)
+	}{
+		{"large-taxpayer office not configured", noOffice},
+		{"queued taxpayer no longer exists", missingTaxpayer},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s, app := tc.setup(t)
+			rec := s.request(t, tokenService, http.MethodPost, "/api/v1/due-work",
+				mustJSON(t, map[string]any{"date": fixedInstant.Format(isoDateLayout)}), "")
+			assertStatus(t, rec, http.StatusInternalServerError)
+			requireEqual(t, "transfer cases", transferCaseCount(t, s, app.TaxpayerRef), int64(0))
+			requireEqual(t, "reservations", transferReservationCount(t, s, app.TaxpayerRef), int64(0))
+		})
+	}
+}
+
+// TestE5aDirectOpenOnReservedTaxpayerConflicts checks the opener's reservation
+// guard below the routes: a second case for a reserved taxpayer is refused.
+func TestE5aDirectOpenOnReservedTaxpayerConflicts(t *testing.T) {
+	t.Parallel()
 	s := newTestServer(t)
-	noOfficePack := *s.pack
-	noOfficePack.ProfileFollowUp.LargeTaxpayerOffice = ""
-	sNo := newTestServerWithPack(t, &noOfficePack)
-	subj := e5aApproved(t, sNo)
-	e5aEnqueuePromotion(t, sNo, subj)
-	if _, err := sNo.svc.ProcessPromotionRequests(t.Context(), ScheduledServicePrincipal(), "req-promo-no-office"); err == nil {
-		t.Fatal("promotion without configured office = nil, want error")
-	}
-
-	// A queued request whose taxpayer no longer exists fails.
-	s2 := newTestServer(t)
-	gone := e5aApproved(t, s2)
-	e5aEnqueuePromotion(t, s2, gone)
-	e5aExec(t, s2, `DELETE FROM taxpayer WHERE reference = $1`, gone.TaxpayerRef)
-	if _, err := s2.svc.ProcessPromotionRequests(t.Context(), ScheduledServicePrincipal(), "req-promo-missing"); err == nil {
-		t.Fatal("promotion for missing taxpayer = nil, want error")
-	}
-
-	// A reserved taxpayer skips the promotion instead of opening another case.
-	s3 := newTestServer(t)
-	reserved := e5aApproved(t, s3)
-	if _, err := s3.svc.RequestRelocation(t.Context(), testPrincipal(t, tokenOwner), "req-reserve",
-		reserved.Taxpayer.TIN, RelocationRequest{Address: relocationAddress("HOME"), Reason: "move"}); err != nil {
-		t.Fatalf("reserve relocation error = %v", err)
-	}
-	req := e5aEnqueuePromotion(t, s3, reserved)
-	result, err := s3.svc.ProcessPromotionRequests(t.Context(), ScheduledServicePrincipal(), "req-promo-reserved")
-	if err != nil {
-		t.Fatalf("reserved promotion error = %v", err)
-	}
-	if len(result.Opened) != 0 || result.Skipped != 1 {
-		t.Fatalf("reserved promotion result = %+v, want skipped", result)
-	}
-	if got := transferCaseCount(t, s3, reserved.TaxpayerRef); got != 1 {
-		t.Fatalf("cases after reserved promotion = %d, want 1", got)
-	}
-
-	// Existing source key is returned unchanged when the opener is called again.
-	if err := s3.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+	reserved := e5aApproved(t, s)
+	assertStatus(t, s.request(t, tokenOwner, http.MethodPost, e5RelocationPath(reserved.Taxpayer.TIN),
+		mustJSON(t, RelocationRequest{Address: relocationAddress("HOME"), Reason: "move"}), ""), http.StatusOK)
+	req := e5aEnqueuePromotion(t, s, reserved)
+	if err := s.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
 		open := transferOpen{
 			taxpayer: *reserved.Taxpayer, party: partyRecord{Reference: reserved.Party},
 			fromOffice: "A", toOffice: "B", trigger: TransferTriggerStrategicSectorPromotion,
 			state: TransferStatePending, sourceKey: req.Key,
 		}
-		if _, found, err := loadTransferCaseBySourceKey(ctx, tx, req.Key); err != nil || found {
-			return err
-		}
-		_, err := s3.svc.openTransferCaseTx(ctx, tx, ScheduledServicePrincipal(), "req-open", open, fixedInstant)
+		_, err := s.svc.openTransferCaseTx(ctx, tx, ScheduledServicePrincipal(), "req-open", open, fixedInstant)
 		return err
-	}); err == nil || !errors.Is(err, ErrTaxpayerReserved) {
+	}); !errors.Is(err, ErrTaxpayerReserved) {
 		t.Fatalf("direct open on reserved taxpayer = %v, want reserved conflict", err)
 	}
+	requireEqual(t, "transfer cases", transferCaseCount(t, s, reserved.TaxpayerRef), int64(1))
 }
 
 func TestE5aTransferStorageErrorBranches(t *testing.T) {
@@ -479,57 +486,7 @@ func TestE5aTransferReadBranches(t *testing.T) {
 	}
 }
 
-func TestE5aConsumePromotionDuplicateSourceKey(t *testing.T) {
-	t.Parallel()
-	s := newTestServer(t)
-	app := e5aApproved(t, s)
-	req := e5aEnqueuePromotion(t, s, app)
-	first, opened, err := s.svc.consumePromotionRequest(t.Context(), ScheduledServicePrincipal(), "req-c1", req)
-	if err != nil || !opened {
-		t.Fatalf("first consume = opened %v err %v", opened, err)
-	}
-	again, openedAgain, err := s.svc.consumePromotionRequest(t.Context(), ScheduledServicePrincipal(), "req-c2", req)
-	if err != nil || openedAgain || again.Reference != first.Reference {
-		t.Fatalf("duplicate consume = %+v opened %v err %v, want existing %q", again, openedAgain, err, first.Reference)
-	}
-}
-
-func TestE5aConsumePromotionByPartyFallback(t *testing.T) {
-	t.Parallel()
-	s := newTestServer(t)
-	app := e5aApproved(t, s)
-	byParty := outbound.SectorTransferRequest(app.Reference, app.Party, "", "6201", "4690", fixedInstant)
-	if err := s.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
-		_, err := outbound.EnqueueTx(ctx, tx, byParty)
-		return err
-	}); err != nil {
-		t.Fatalf("enqueue by-party promotion: %v", err)
-	}
-	if _, opened, err := s.svc.consumePromotionRequest(t.Context(), ScheduledServicePrincipal(), "req-by-party", byParty); err != nil || !opened {
-		t.Fatalf("by-party consume = opened %v err %v", opened, err)
-	}
-}
-
-func TestE5aConsumePromotionTableFailures(t *testing.T) {
-	t.Parallel()
-	s := newTestServer(t)
-	app := e5aApproved(t, s)
-	req := e5aEnqueuePromotion(t, s, app)
-	e5aExec(t, s, `ALTER TABLE party RENAME TO party_gone`)
-	if _, _, err := s.svc.consumePromotionRequest(t.Context(), ScheduledServicePrincipal(), "req-party-err", req); err == nil {
-		t.Fatal("promotion with broken party tables = nil, want error")
-	}
-
-	s2 := newTestServer(t)
-	app2 := e5aApproved(t, s2)
-	e5aEnqueuePromotion(t, s2, app2)
-	e5aExec(t, s2, `ALTER TABLE transfer_case RENAME TO transfer_case_gone`)
-	if _, err := s2.svc.ProcessPromotionRequests(t.Context(), ScheduledServicePrincipal(), "req-loop-error"); err == nil {
-		t.Fatal("promotion with broken case table = nil, want error")
-	}
-}
-
-func TestE5aConsumePromotionSourceKeyLookup(t *testing.T) {
+func TestE5aOpenerReturnsCaseForConsumedSourceKey(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
 	if _, found, err := loadTransferCaseBySourceKey(t.Context(), s.store, ""); err != nil || found {
@@ -537,9 +494,8 @@ func TestE5aConsumePromotionSourceKeyLookup(t *testing.T) {
 	}
 	app := e5aApproved(t, s)
 	req := e5aEnqueuePromotion(t, s, app)
-	if _, opened, err := s.svc.consumePromotionRequest(t.Context(), ScheduledServicePrincipal(), "req-open-existing", req); err != nil || !opened {
-		t.Fatalf("open for existing key: opened %v err %v", opened, err)
-	}
+	r7cRunDueWork(t, s, fixedInstant.Format(isoDateLayout))
+	requireEqual(t, "cases opened by the daily run", transferCaseCount(t, s, app.TaxpayerRef), int64(1))
 	if err := s.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
 		existing, err := s.svc.openTransferCaseTx(ctx, tx, ScheduledServicePrincipal(), "req-direct-existing", transferOpen{
 			taxpayer: *app.Taxpayer, party: partyRecord{Reference: app.Party},

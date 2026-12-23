@@ -10,7 +10,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/outbound"
@@ -24,13 +23,6 @@ const (
 	transferReasonMaxLength  = 500
 	transferSegmentMaxLength = 40
 )
-
-// PromotionProcessingResult reports automatic strategic-sector promotion
-// requests consumed into pending transfer cases.
-type PromotionProcessingResult struct {
-	Opened  []TransferCase `json:"opened"`
-	Skipped int            `json:"skipped"`
-}
 
 // TransferCaseView is the scoped read of a taxpayer's transfer cases.
 type TransferCaseView struct {
@@ -411,68 +403,6 @@ func (s *Service) openTransferCaseTx(ctx context.Context, tx pgx.Tx, actor auth.
 	return c, nil
 }
 
-// ProcessPromotionRequests consumes queued automatic strategic-sector promotion
-// requests. Repeated delivery of the same deterministic request is idempotent:
-// exactly one pending case opens, routed to the configured large-taxpayer
-// office and segment while the current home office stays unchanged.
-func (s *Service) ProcessPromotionRequests(ctx context.Context, actor auth.Principal, requestID string) (PromotionProcessingResult, error) {
-	requests, err := outbound.ListByKind(ctx, s.store, outbound.KindSectorTransfer)
-	if err != nil {
-		return PromotionProcessingResult{}, err
-	}
-	result := PromotionProcessingResult{Opened: make([]TransferCase, 0)}
-	for _, req := range requests {
-		c, opened, err := s.consumePromotionRequest(ctx, actor, requestID, req)
-		if err != nil {
-			if errors.Is(err, ErrTaxpayerReserved) {
-				result.Skipped++
-				continue
-			}
-			return PromotionProcessingResult{}, err
-		}
-		if !opened {
-			result.Skipped++
-			continue
-		}
-		result.Opened = append(result.Opened, c)
-	}
-	return result, nil
-}
-
-func (s *Service) consumePromotionRequest(ctx context.Context, actor auth.Principal, requestID string,
-	req outbound.Request) (TransferCase, bool, error) {
-	now := s.clock.Now().UTC()
-	ctx = audit.WithOrigin(auth.WithPrincipal(ctx, actor), "promotion_requests")
-	opened := false
-	var out TransferCase
-	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		if req.Taxpayer != "" {
-			if _, err := lockTaxpayer(ctx, tx, req.Taxpayer); err != nil {
-				return err
-			}
-		}
-		existing, found, err := loadTransferCaseBySourceKey(ctx, tx, req.Key)
-		if err != nil {
-			return err
-		}
-		if found {
-			out = existing
-			return nil
-		}
-		c, err := s.openPromotionTransferTx(ctx, tx, actor, requestID, req, now)
-		if err != nil {
-			return err
-		}
-		out = c
-		opened = true
-		return nil
-	})
-	if err != nil {
-		return TransferCase{}, false, err
-	}
-	return out, opened, nil
-}
-
 func (s *Service) openPromotionTransferTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
 	requestID string, req outbound.Request, now time.Time,
 ) (TransferCase, error) {
@@ -497,16 +427,7 @@ func (s *Service) openPromotionTransferTx(ctx context.Context, tx pgx.Tx, actor 
 }
 
 func loadPromotionTarget(ctx context.Context, tx pgx.Tx, req outbound.Request) (TaxpayerSummary, partyRecord, error) {
-	var (
-		taxpayer TaxpayerSummary
-		found    bool
-		err      error
-	)
-	if req.Taxpayer != "" {
-		taxpayer, found, err = loadTaxpayerByReference(ctx, tx, req.Taxpayer)
-	} else {
-		taxpayer, found, err = loadTaxpayerByParty(ctx, tx, req.Party)
-	}
+	taxpayer, found, err := loadTaxpayerByReference(ctx, tx, req.Taxpayer)
 	if err != nil {
 		return TaxpayerSummary{}, partyRecord{}, err
 	}
