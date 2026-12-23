@@ -126,6 +126,9 @@ func (s *Service) applySecondary(ctx context.Context, tx pgx.Tx, t TaxpayerSumma
 	}
 
 	err := s.persistSecondary(ctx, tx, t.Reference, c.secondaryKey, c.State, event)
+	if err == nil && c.Kind == EnquiryRecipientCustoms {
+		return s.publishCustomsParty(ctx, tx, t.Reference)
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return refuse(t.Party, event.office, ErrStateConflict)
 	}

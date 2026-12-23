@@ -7225,6 +7225,33 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/customs/parties/{tin}:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+    get:
+      operationId: get_api_v1_customs_parties_tin
+      tags: [Trader enquiries]
+      summary: Read the authorised Customs Party by master TIN
+      description: Requires a current Customs publication grant. Inactive traders expose only granted identifiers and status.
+      x-access-policy:
+        roles: [service]
+        ownership: staff_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A service assigned to the serving office and taxpayer segment.
+      responses:
+        '200':
+          description: Approved WCO Party projection
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomsParty' }
+              examples:
+                example: { $ref: '#/components/examples/CustomsPartyExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/trader-enquiries:
     get:
       operationId: get_api_v1_trader_enquiries
@@ -10253,6 +10280,33 @@ components:
         fields:
           type: object
           additionalProperties: { type: string }
+    CustomsParty:
+      type: object
+      required: [trader_id]
+      additionalProperties: false
+      properties:
+        trader_id: { type: string, description: Permanent master TIN }
+        customs_trader_id: { type: string }
+        official_display_name: { type: string }
+        import_role: { type: string, enum: [importer, none] }
+        export_role: { type: string, enum: [exporter, none] }
+        status: { type: string }
+        address:
+          type: object
+          additionalProperties: false
+          properties:
+            first_line: { type: string }
+            second_line: { type: string }
+            locality: { type: string }
+            region: { type: string }
+            postal_code: { type: string }
+            country: { type: string }
+        communication:
+          type: object
+          additionalProperties: false
+          properties:
+            email: { type: string }
+            phone: { type: string }
     TraderEnquiry:
       type: object
       description: Recipient-shaped answer. Envelope metadata recipient, outcome and reason sit beside the granted crosswalk fields; ungranted fields are absent rather than empty.
@@ -12633,6 +12687,16 @@ components:
         fields:
           crs_classification: active_nfe
           ultimate_parent_lei: TEST00SYNTHETICAAA22
+    CustomsPartyExample:
+      value:
+        trader_id: '000000012'
+        customs_trader_id: CC000001
+        official_display_name: Example Holdings Ltd
+        status: active
+        import_role: importer
+        export_role: none
+        address: { first_line: 2 New Road, locality: Town, country: HOME }
+        communication: { email: office@example.test }
     TraderEnquiryExample:
       value:
         recipient: customs
