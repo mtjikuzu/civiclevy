@@ -335,6 +335,14 @@ var (
 		RequiresPrincipal: true,
 		Description:       "A checker whose office is in scope and matches the party's serving office, independent of the initiator and contributors, performs the final suspension decision after all three gates pass.",
 	}
+	suspensionCloseAccess = httproute.Access{
+		Roles:             []string{accessRoleChecker},
+		Ownership:         accessOwnershipCheckerIndependent,
+		Office:            accessOfficeParty,
+		SeparationOfDuty:  true,
+		RequiresPrincipal: true,
+		Description:       "A checker whose office is in scope and matches the party's serving office, independent of the type registration's contributors, closes an open suspension case with a reason without suspending the tax type.",
+	}
 	suspensionQueueAccess = httproute.Access{
 		Roles:             []string{accessRoleChecker},
 		Ownership:         accessOfficeOwn,
@@ -563,6 +571,8 @@ func NewHandler(svc *Service) http.Handler {
 		mux.Handle(gate.path, h.handleSuspensionGate(gate.kind), httproute.POST(suspensionGateAccess))
 	}
 	mux.Handle("/api/v1/suspension-cases/{reference}/approve", h.handleSuspensionApprove, httproute.POST(suspensionFinalDecisionAccess))
+	mux.Handle("/api/v1/suspension-cases/{reference}/reject", h.handleSuspensionClose((*Service).RejectSuspensionCase), httproute.POST(suspensionCloseAccess))
+	mux.Handle("/api/v1/suspension-cases/{reference}/withdraw", h.handleSuspensionClose((*Service).WithdrawSuspensionCase), httproute.POST(suspensionCloseAccess))
 	mux.Handle("/api/v1/suspension-cases/review-queue", h.handleSuspensionReviewQueue, httproute.GET(suspensionQueueAccess))
 	mux.Handle("/api/v1/suspension-cases/{reference}/extensions", h.handleSuspensionExtension, httproute.POST(suspensionExtensionAccess))
 	mux.Handle("/api/v1/suspension-cases/{reference}/referrals", h.handleSuspensionReferral, httproute.POST(suspensionReferralAccess))
@@ -1290,6 +1300,29 @@ func (h handler) handleSuspensionApprove(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	writeJSON(w, c)
+}
+
+// suspensionCaseCloser closes an open suspension case without suspending.
+type suspensionCaseCloser func(*Service, context.Context, auth.Principal, string, string,
+	SuspensionCaseDecisionRequest) (SuspensionCase, error)
+
+func (h handler) handleSuspensionClose(closeCase suspensionCaseCloser) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if rejectUnexpectedQuery(w, r) {
+			return
+		}
+		principal, req, ok := decodeAction[SuspensionCaseDecisionRequest](w, r)
+		if !ok {
+			return
+		}
+		c, err := closeCase(h.svc, r.Context(), principal, api.RequestID(r.Context()),
+			r.PathValue("reference"), req)
+		if err != nil {
+			writeError(w, r, err)
+			return
+		}
+		writeJSON(w, c)
+	}
 }
 
 func (h handler) handleSuspensionReviewQueue(w http.ResponseWriter, r *http.Request) {

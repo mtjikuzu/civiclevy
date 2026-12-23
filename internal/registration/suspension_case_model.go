@@ -165,17 +165,6 @@ type SuspensionCheck struct {
 	EvaluatedAt *time.Time     `json:"evaluated_at,omitempty"`
 }
 
-// SuspensionCaseRequest asks a supervisor to open a pending case on one tax
-// type. ReasonCode and EndDate bind a reason-coded suspension to its expiry;
-// omitting both preserves the unbounded legacy reason-only case.
-type SuspensionCaseRequest struct {
-	Revision           *int     `json:"revision,omitempty"`
-	Reason             *string  `json:"reason"`
-	ReasonCode         *string  `json:"reason_code,omitempty"`
-	EndDate            *string  `json:"end_date,omitempty"`
-	EvidenceReferences []string `json:"evidence_references,omitempty"`
-}
-
 // SuspensionExtensionRequest asks to extend one reason-coded suspension with
 // fresh evidence before or at its current end date.
 type SuspensionExtensionRequest struct {

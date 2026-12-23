@@ -42,7 +42,16 @@ const (
 )
 
 // TaxpayerStatusProposalRequest asks a maker to propose a parent status change.
-type TaxpayerStatusProposalRequest = TypeStatusProposalRequest
+// It carries no suspension reason code or end date: those bind a time-bound
+// tax type suspension only.
+type TaxpayerStatusProposalRequest struct {
+	Revision            *int                               `json:"revision"`
+	ProposedState       *string                            `json:"proposed_state"`
+	Reason              *string                            `json:"reason"`
+	SupportingReference *string                            `json:"supporting_reference"`
+	EventDate           *string                            `json:"event_date"`
+	Verification        *DeregistrationVerificationRequest `json:"verification,omitempty"`
+}
 
 // TaxpayerStatusDecisionRequest carries an independent checker decision.
 type TaxpayerStatusDecisionRequest = TypeStatusDecisionRequest

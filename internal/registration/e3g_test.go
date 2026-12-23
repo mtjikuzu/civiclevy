@@ -3,6 +3,7 @@ package registration
 import (
 	"context"
 	"errors"
+	"net/http"
 	"testing"
 	"time"
 
@@ -146,12 +147,7 @@ func TestE3gGivenUnpaidDebitDay30EnforcementAndSuspensionBlocked(t *testing.T) {
 			t.Fatalf("maintenance error = %v, want SuspensionLockedError", err)
 		}
 	}
-	_, err := fx.s.svc.ApproveSuspensionCase(t.Context(), e3bFinalChecker, "req-e3g-approve-day-30",
-		c.Reference, SuspensionCaseDecisionRequest{})
-	var blocked *SuspensionBlockedError
-	if !errors.As(err, &blocked) {
-		t.Fatalf("approval on day 30 = %v, want SuspensionBlockedError", err)
-	}
+	assertStatus(t, e3bDecide(t, fx, e3bFinalToken, c.Reference, "approve", ""), http.StatusConflict)
 
 	e3gRunDaily(t, fx, "req-e3g-debit-day-30-repeat")
 	if got := e3gTaskCount(t, fx, SuspensionTaskDestinationEnforcement, SuspensionTaskActionEnforcement); got != 1 {
