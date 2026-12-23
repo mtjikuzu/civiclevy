@@ -7787,6 +7787,116 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/migrations/screen:
+    post:
+      operationId: post_api_v1_migrations_screen
+      tags: [Migration preview]
+      summary: Screen a migration batch into the register or quarantine
+      description: Screens a CSV or JSON migration batch through the preview validation path. Rows with complete identity evidence and no duplicate are admitted to the active register. Every other row becomes a dormant, unverified quarantine record with a partial correction draft and stays outside the active count.
+      x-access-policy:
+        roles: [service, maker, checker]
+        ownership: none
+        office: actor_active_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A service, maker or checker screens a batch in their active office, admitting rows with complete evidence and quarantining the rest as dormant, unverified records.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MigrationPreviewRequest' }
+            examples:
+              rows: { $ref: '#/components/examples/MigrationPreviewRequestExample' }
+          text/csv:
+            schema: { type: string }
+            example: |
+              row,tin,kind,issuer,document_kind,document_number,official_name
+              1,000000012,individual,HOME,card,000000001,Ada Lovelace
+              2,000000020,individual,HOME,card,,Grace Hopper
+      responses:
+        '200':
+          description: Row-numbered screening outcome
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MigrationScreenResult' }
+              examples:
+                example: { $ref: '#/components/examples/MigrationScreenResultExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/migrations/release:
+    post:
+      operationId: post_api_v1_migrations_release
+      tags: [Migration preview]
+      summary: Release a corrected quarantine record into the register
+      description: Rechecks a quarantined record's corrected draft against the identity evidence and duplicate checks. When both pass the record is admitted, verified and no longer dormant. Otherwise HTTP 200 reports released false with the blocking issues, and the record stays dormant and unverified outside the active count.
+      x-access-policy:
+        roles: [service, maker, checker]
+        ownership: none
+        office: actor_active_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A service, maker or checker in an active office rechecks a quarantined record's corrected evidence and duplicate checks and releases it only when both pass.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MigrationReleaseRequest' }
+            example: { reference: quarantine-example-1 }
+      responses:
+        '200':
+          description: Release outcome with any blocking issues
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MigrationReleaseResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/migrations/screen-operators:
+    post:
+      operationId: post_api_v1_migrations_screen_operators
+      tags: [Migration preview]
+      summary: Screen a vendor or importer batch for unregistered operators
+      description: Rows matching a registered operator are matched. Rows with invalid identity evidence go to an idempotent quarantine record keyed by batch and row. Unmatched valid rows at or above the materiality threshold become leads, one per identity, ranked by materiality descending. Replaying a batch records no second lead or quarantine record.
+      x-access-policy:
+        roles: [service, maker, checker]
+        ownership: none
+        office: actor_active_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A service, maker or checker in an active office screens a vendor or importer batch for unregistered operators and records ranked leads.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MigrationOperatorScreenRequest' }
+            example:
+              batch: vendor-file-1
+              threshold: '10000'
+              rows:
+                - { tin: '000000012', kind: individual, issuer: HOME, document_kind: card, document_number: '000000001', official_name: Ada Lovelace, source: vendor, worth: '30000' }
+      responses:
+        '200':
+          description: Operator screening outcome and ranked leads
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MigrationOperatorScreenResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/transfers/acceptance-tasks:
     get:
       operationId: get_api_v1_transfers_acceptance_tasks
@@ -8556,6 +8666,8 @@ components:
         document_kind: { type: string }
         document_number: { type: string }
         official_name: { type: string }
+        source: { type: string, description: 'Operator screening only. Source file kind; defaults to the pack discovery source.' }
+        worth: { type: string, description: 'Operator screening only. Materiality as a decimal in the pack currency.' }
     MigrationCluster:
       type: object
       required: [cluster, rows, score, status]
@@ -8655,6 +8767,99 @@ components:
         issues:
           type: array
           items: { $ref: '#/components/schemas/MigrationPreviewIssue' }
+    MigrationScreenResult:
+      type: object
+      required: [format, checked_at, total, admitted, quarantined, active_count, rows, issues]
+      properties:
+        format: { type: string, enum: [json, csv] }
+        checked_at: { type: string, format: date-time }
+        total: { type: integer }
+        admitted: { type: integer }
+        quarantined: { type: integer }
+        active_count: { type: integer, description: 'Active register count after screening; quarantined records are excluded.' }
+        rows:
+          type: array
+          items:
+            type: object
+            required: [row, status]
+            properties:
+              row: { type: integer }
+              status: { type: string, enum: [admitted, quarantined] }
+              quarantine_reference: { type: string }
+              draft_reference: { type: string, description: Party draft holding the partial correction. }
+        issues:
+          type: array
+          items: { $ref: '#/components/schemas/MigrationPreviewIssue' }
+    MigrationReleaseRequest:
+      type: object
+      required: [reference]
+      properties:
+        reference: { type: string, description: Quarantine record reference returned by screening. }
+    MigrationReleaseResult:
+      type: object
+      required: [reference, state, released, verified, dormant, active_count, issues]
+      properties:
+        reference: { type: string }
+        state: { type: string, enum: [quarantined, released] }
+        released: { type: boolean }
+        verified: { type: boolean }
+        dormant: { type: boolean }
+        taxpayer_reference: { type: string }
+        tin: { type: string }
+        active_count: { type: integer }
+        issues:
+          type: array
+          items: { $ref: '#/components/schemas/MigrationPreviewIssue' }
+    MigrationOperatorScreenRequest:
+      type: object
+      required: [threshold, rows]
+      properties:
+        batch: { type: string, description: 'Batch key for idempotent quarantine records; defaults to operator-batch.' }
+        threshold: { type: string, description: 'Minimum materiality for a lead, as a decimal in the pack currency.' }
+        rows:
+          type: array
+          items: { $ref: '#/components/schemas/MigrationRowInput' }
+    MigrationOperatorScreenResult:
+      type: object
+      required: [batch, checked_at, threshold, total, matched, quarantined, screened, rows, leads]
+      properties:
+        batch: { type: string }
+        checked_at: { type: string, format: date-time }
+        threshold: { type: string }
+        total: { type: integer }
+        matched: { type: integer }
+        quarantined: { type: integer }
+        screened: { type: integer, description: Unmatched valid rows below the threshold. }
+        rows:
+          type: array
+          items:
+            type: object
+            required: [row, status]
+            properties:
+              row: { type: integer }
+              status: { type: string, enum: [matched, lead, screened, quarantined] }
+              materiality: { type: string }
+              lead_reference: { type: string }
+              quarantine_reference: { type: string }
+              draft_reference: { type: string }
+        leads:
+          type: array
+          description: 'Ranked by materiality descending, then identity.'
+          items:
+            type: object
+            required: [reference, batch, row, source, identity, kind, issuer, document_kind, document_number, materiality]
+            properties:
+              reference: { type: string }
+              batch: { type: string }
+              row: { type: integer }
+              source: { type: string }
+              identity: { type: string }
+              kind: { type: string }
+              issuer: { type: string }
+              document_kind: { type: string }
+              document_number: { type: string }
+              official_name: { type: string }
+              materiality: { type: string }
     MigrationPreviewRow:
       type: object
       required: [row, status]
@@ -11618,6 +11823,22 @@ components:
             field: tin
             reason: malformed_tin
             detail: does not match the configured TIN format and checksum
+    MigrationScreenResultExample:
+      value:
+        format: json
+        checked_at: '2026-12-15T12:00:00Z'
+        total: 2
+        admitted: 1
+        quarantined: 1
+        active_count: 1
+        rows:
+          - { row: 1, status: admitted }
+          - { row: 2, status: quarantined, quarantine_reference: quarantine-example-1, draft_reference: draft-example-1 }
+        issues:
+          - row: 2
+            field: document_number
+            reason: missing
+            detail: document_number is required
     RegisterQualityExample:
       value:
         examined: 2

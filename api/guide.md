@@ -526,6 +526,9 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/migrations/reconcile` | `post_api_v1_migrations_reconcile` |
 | POST | `/api/v1/migrations/resolve` | `post_api_v1_migrations_resolve` |
 | POST | `/api/v1/migrations/preview` | `post_api_v1_migrations_preview` |
+| POST | `/api/v1/migrations/screen` | `post_api_v1_migrations_screen` |
+| POST | `/api/v1/migrations/release` | `post_api_v1_migrations_release` |
+| POST | `/api/v1/migrations/screen-operators` | `post_api_v1_migrations_screen_operators` |
 
 Operation families:
 
@@ -789,6 +792,31 @@ rows, duplicate targets, wrong TIN assignments, broken quarantine links or
 unverified skips. Retry eligible failures and reconcile again with the same
 manifest. For an export without identifiers, add `"aggregate_only":true`
 to the manifest. The report retains counts and omits discrepancy details.
+
+## Screen, quarantine and release
+
+POST a batch, in the same JSON or CSV format as preview, to
+`/api/v1/migrations/screen`. Rows with complete evidence and no duplicate
+join the active register. Each other row becomes a dormant, unverified
+quarantine record with a partial correction draft. `active_count` excludes
+quarantined records. Correct the draft at `/api/v1/parties/drafts/{reference}`,
+then POST `{"reference":"..."}` to `/api/v1/migrations/release`. Release
+repeats the identity and duplicate checks. A blocked release returns HTTP 200
+with `released` false and the blocking `issues`, and the record stays dormant.
+Releasing the same record twice returns 409.
+
+POST `batch`, `threshold` and `rows` to `/api/v1/migrations/screen-operators`
+to find unregistered operators in a vendor or importer file. Each row adds
+`source` and `worth`. Registered operators are matched. Invalid identities go
+to one quarantine record per batch row. Unmatched rows at or above the
+threshold become one lead per identity, ranked by materiality. Replaying a
+file records no second lead or quarantine record.
+
+```sh
+go run ./cmd/civiclevy-migrate -principal maker-a -csv screen < legacy.csv > screen.json
+echo '{"reference":"quarantine-example-1"}' | go run ./cmd/civiclevy-migrate -principal maker-a release
+go run ./cmd/civiclevy-migrate -principal maker-a screen-operators < vendor-file.json
+```
 
 ## Walkthrough
 
