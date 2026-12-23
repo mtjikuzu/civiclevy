@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/mtjikuzu/civiclevy/internal/api"
+	"github.com/mtjikuzu/civiclevy/internal/auth"
 )
 
 func (h handler) handleRelocation(w http.ResponseWriter, r *http.Request) {
@@ -46,12 +47,18 @@ func (h handler) handleSegmentChange(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, c)
 }
 
-func (h handler) handleTaxpayerTransfers(w http.ResponseWriter, r *http.Request) {
+// decodeRead is the GET counterpart of decodeAction: it refuses other methods
+// and resolves the authenticated principal.
+func decodeRead(w http.ResponseWriter, r *http.Request) (auth.Principal, bool) {
 	if r.Method != http.MethodGet {
 		writeMethodNotAllowed(w, r, http.MethodGet)
-		return
+		return auth.Principal{}, false
 	}
-	principal, ok := principalFrom(w, r)
+	return principalFrom(w, r)
+}
+
+func (h handler) handleTaxpayerTransfers(w http.ResponseWriter, r *http.Request) {
+	principal, ok := decodeRead(w, r)
 	if !ok {
 		return
 	}
@@ -64,11 +71,7 @@ func (h handler) handleTaxpayerTransfers(w http.ResponseWriter, r *http.Request)
 }
 
 func (h handler) handleSupervisorTransferQueue(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeMethodNotAllowed(w, r, http.MethodGet)
-		return
-	}
-	principal, ok := principalFrom(w, r)
+	principal, ok := decodeRead(w, r)
 	if !ok {
 		return
 	}
@@ -76,9 +79,6 @@ func (h handler) handleSupervisorTransferQueue(w http.ResponseWriter, r *http.Re
 	if err != nil {
 		writeError(w, r, err)
 		return
-	}
-	if cases == nil {
-		cases = []TransferCase{}
 	}
 	writeJSON(w, cases)
 }

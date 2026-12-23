@@ -290,12 +290,37 @@ func TestE5aPromotionDailyRunFailsClosed(t *testing.T) {
 		e5aExec(t, s, `DELETE FROM taxpayer WHERE reference = $1`, app.TaxpayerRef)
 		return s, app
 	}
+	withFault := func(sql ...string) func(*testing.T) (*testServer, Application) {
+		return func(t *testing.T) (*testServer, Application) {
+			t.Helper()
+			s := newTestServer(t)
+			app := e5aApproved(t, s)
+			e5aEnqueuePromotion(t, s, app)
+			for _, statement := range sql {
+				e5aExec(t, s, statement)
+			}
+			return s, app
+		}
+	}
 	for _, tc := range []struct {
 		name  string
 		setup func(*testing.T) (*testServer, Application)
 	}{
 		{"large-taxpayer office not configured", noOffice},
 		{"queued taxpayer no longer exists", missingTaxpayer},
+		{"promotion queue unavailable", withFault(`ALTER TABLE outbound_request RENAME TO outbound_request_gone`)},
+		{"size recommendation cannot be cleared", withFault(
+			// Fail only the clear that follows an opened promotion case, not the
+			// annual review's earlier clears in the same run.
+			`CREATE FUNCTION block_recommendation_clear() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM transfer_case WHERE trigger_source = 'strategic_sector_promotion') THEN
+    RAISE EXCEPTION 'blocked';
+  END IF;
+  RETURN NULL;
+END $$`,
+			`CREATE TRIGGER block_recommendation_clear BEFORE DELETE ON segmentation_transfer
+FOR EACH STATEMENT EXECUTE FUNCTION block_recommendation_clear()`)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

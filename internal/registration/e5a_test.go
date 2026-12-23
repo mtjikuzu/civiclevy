@@ -312,6 +312,9 @@ func TestE5aRouteRefusalsOpenNoCaseAndLeaveTaxpayerUnlocked(t *testing.T) {
 			http.StatusForbidden, "", "", true},
 		{"authority transfer to an unknown office", tokenMakerA, standard, e5AuthorityPath, "", authority("Z", insideB),
 			http.StatusUnprocessableEntity, "/to_office", reasonUnknownCode, true},
+		{"authority transfer without a segment code", tokenMakerA, standard, e5AuthorityPath, "",
+			mustJSON(t, AuthorityTransferRequest{ToOffice: "B", Promote: true, Address: insideB, Reason: "review"}),
+			http.StatusUnprocessableEntity, "/to_segment", reasonInvalidFormat, true},
 		{"authority transfer to an unverified destination", tokenMakerA, standard, e5AuthorityPath, "", authority("B", outsideB),
 			http.StatusUnprocessableEntity, "/address/geo_point", districtUnverifiedReason, true},
 		{"segment change by a maker in another office", tokenMakerB, standard, e5SegmentPath, "", `{"segment":"large","reason":"review"}`,
@@ -431,4 +434,81 @@ func TestE5aPromotionWaitsForReservationThenOpensOnALaterRun(t *testing.T) {
 	requireEqual(t, "reservation holder", scalarString(t, s.store,
 		`SELECT holder_id FROM registration_reservation WHERE taxpayer = $1`, app.TaxpayerRef), promotions[0].Reference)
 	requireEqual(t, "home office", e5HomeOffice(t, s, app), "A")
+}
+
+// TestE5aTransferRoutesRefuseWrongMethodsAndBadBodies checks the route guards:
+// each transfer route answers 405 with its Allow header to the wrong method and
+// the officer routes refuse unknown body fields with 400. None opens a case.
+func TestE5aTransferRoutesRefuseWrongMethodsAndBadBodies(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	app := approveIndividual(t, s)
+	tin := app.Taxpayer.TIN
+	rows := []struct {
+		name, token, method, path, body string
+		status                          int
+		allow                           string
+	}{
+		{"GET relocation", tokenOwner, http.MethodGet, e5RelocationPath(tin), "", http.StatusMethodNotAllowed, http.MethodPost},
+		{"GET authority", tokenMakerA, http.MethodGet, e5AuthorityPath(tin), "", http.StatusMethodNotAllowed, http.MethodPost},
+		{"GET segment change", tokenMakerA, http.MethodGet, e5SegmentPath(tin), "", http.StatusMethodNotAllowed, http.MethodPost},
+		{"POST transfer list", tokenOwner, http.MethodPost, e5TransfersPath(tin), "{}", http.StatusMethodNotAllowed, http.MethodGet},
+		{"POST supervisor queue", tokenSupervisor, http.MethodPost, e5SupervisorQueuePath, "{}", http.StatusMethodNotAllowed, http.MethodGet},
+		{"authority with an unknown field", tokenMakerA, http.MethodPost, e5AuthorityPath(tin), `{"tin":"x","reason":"review"}`, http.StatusBadRequest, ""},
+		{"segment change with an unknown field", tokenMakerA, http.MethodPost, e5SegmentPath(tin), `{"segment":"large","reason":"review","to_office":"B"}`, http.StatusBadRequest, ""},
+	}
+	for _, row := range rows {
+		rec := s.request(t, row.token, row.method, row.path, row.body, "")
+		assertStatus(t, rec, row.status)
+		if row.allow != "" {
+			requireEqual(t, row.name+" Allow header", rec.Header().Get("Allow"), row.allow)
+		}
+	}
+	requireEqual(t, "transfer cases", transferCaseCount(t, s, app.TaxpayerRef), int64(0))
+	requireEqual(t, "reservations", transferReservationCount(t, s, app.TaxpayerRef), int64(0))
+}
+
+// TestE5aTransferListRouteAccess checks who may read a taxpayer's transfer
+// cases through the route once one is open.
+func TestE5aTransferListRouteAccess(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	app := approveIndividual(t, s)
+	tin := app.Taxpayer.TIN
+	rec := s.request(t, tokenOwner, http.MethodPost, e5RelocationPath(tin),
+		mustJSON(t, RelocationRequest{Address: relocationAddress("HOME"), Reason: "move"}), "")
+	assertStatus(t, rec, http.StatusOK)
+	opened := decodeTransferCase(t, rec)
+	unknown, skip, err := s.pack.TINRule().Issue(s.pack.TINRule().MaxSerial() - 1)
+	if err != nil || skip {
+		t.Fatalf("issue unallocated TIN: skip %v err %v", skip, err)
+	}
+	rows := []struct {
+		name, token, tin string
+		status           int
+	}{
+		{"owner", tokenOwner, tin, http.StatusOK},
+		{"scoped maker", tokenMakerA, tin, http.StatusOK},
+		{"scoped checker", tokenCheckerA, tin, http.StatusOK},
+		{"scoped auditor", tokenAuditorA, tin, http.StatusOK},
+		{"another applicant", tokenOther, tin, http.StatusForbidden},
+		{"supervisor", tokenSupervisor, tin, http.StatusForbidden},
+		{"maker in another office", tokenMakerB, tin, http.StatusNotFound},
+		{"invalid TIN", tokenOwner, "12", http.StatusUnprocessableEntity},
+		{"unallocated TIN", tokenOwner, unknown, http.StatusNotFound},
+	}
+	for _, row := range rows {
+		rec := s.request(t, row.token, http.MethodGet, e5TransfersPath(row.tin), "", "")
+		assertStatus(t, rec, row.status)
+		if row.status != http.StatusOK {
+			continue
+		}
+		var view TransferCaseView
+		if err := json.Unmarshal(rec.Body.Bytes(), &view); err != nil {
+			t.Fatalf("%s: decode transfer view: %v", row.name, err)
+		}
+		requireEqual(t, row.name+" cases", len(view.Cases), 1)
+		requireEqual(t, row.name+" case", view.Cases[0].Reference, opened.Reference)
+		requireEqual(t, row.name+" reservation holder", view.ReservationHolder, opened.Reference)
+	}
 }
