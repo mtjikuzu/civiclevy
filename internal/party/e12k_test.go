@@ -27,12 +27,25 @@ func TestE12kSelfServicePhysicalDistrictRevisionReroutesAndRecordsOffice(t *test
 	if d.Office != "A" || got.Office != "B" {
 		t.Fatalf("office %q -> %q", d.Office, got.Office)
 	}
+	found := false
 	for _, entry := range got.History {
 		if entry.Action == "draft_revised" && entry.Office == "B" && slices.Contains(entry.ChangedFields, "office") {
-			return
+			found = true
 		}
 	}
-	t.Fatalf("missing office change in history: %+v", got.History)
+	if !found {
+		t.Fatalf("missing office change in history: %+v", got.History)
+	}
+	// The stored row and the history table agree with the API read.
+	if stored := scalarString(t, s.store, `SELECT office FROM party_application WHERE reference = $1`, d.Reference); stored != "B" {
+		t.Errorf("stored office = %q, want B", stored)
+	}
+	if n := scalarInt(t, s.store, `SELECT count(*) FROM history_record WHERE target = $1 AND action = 'draft_revised' AND office = 'B' AND 'office' = ANY(changed_fields) AND previous_state = 'draft' AND next_state = 'draft'`, d.Reference); n != 1 {
+		t.Errorf("office-change history rows = %d, want 1", n)
+	}
+	if n := scalarInt(t, s.store, `SELECT count(*) FROM history_record WHERE target = $1 AND action = 'draft_created' AND office = 'A'`, d.Reference); n != 1 {
+		t.Errorf("creation history rows at the original office = %d, want 1", n)
+	}
 }
 
 func TestE12kAssistedCaptureDueThreeDaysAfterMarchSecond(t *testing.T) {
@@ -47,5 +60,12 @@ func TestE12kAssistedCaptureDueThreeDaysAfterMarchSecond(t *testing.T) {
 	assertStatus(t, read, http.StatusOK)
 	if got := decodeDraft(t, read); got.CaptureDueDate != "2026-03-05" || got.Guidance != nil {
 		t.Fatal("expected March 5 capture due date")
+	}
+	// The due date is stored at creation: the later pack change does not move it.
+	if stored := scalarString(t, s.store, `SELECT capture_due_date::text FROM party_application WHERE reference = $1`, decodeDraft(t, read).Reference); stored != "2026-03-05" {
+		t.Errorf("stored capture due date = %q, want 2026-03-05", stored)
+	}
+	if n := scalarInt(t, s.store, `SELECT count(*) FROM history_record WHERE target = $1 AND action = 'draft_created' AND actor = 'principal-maker-a' AND channel = 'assisted'`, decodeDraft(t, read).Reference); n != 1 {
+		t.Errorf("assisted creation history rows = %d, want 1", n)
 	}
 }

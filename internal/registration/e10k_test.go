@@ -42,6 +42,12 @@ func TestE10kThirtyDaysIncludesTwentyButNotForty(t *testing.T) {
 	if rows := expiringRows(t, s, tokenMakerA, "?days=40"); len(rows) != 2 || rows[1]["reference"] != "later" {
 		t.Fatalf("inclusive end = %v", rows)
 	}
+	// Each list call is audited as a protected read by its caller. The reads
+	// changed nothing stored.
+	requireRows(t, s, "list read audit rows", 2, `SELECT count(*) FROM audit_record WHERE target_kind='accreditation_expiry_list' AND action='protected_read' AND outcome='success'`)
+	requireRows(t, s, "read audit by the checker", 1, `SELECT count(*) FROM audit_record WHERE target_kind='accreditation_expiry_list' AND action='protected_read' AND actor='principal-checker-a'`)
+	requireRows(t, s, "read audit by the maker", 1, `SELECT count(*) FROM audit_record WHERE target_kind='accreditation_expiry_list' AND action='protected_read' AND actor='principal-maker-a'`)
+	requireRows(t, s, "stored exemptions", 2, `SELECT count(*) FROM accreditation_exemption WHERE state='active' AND revision=1`)
 }
 
 func TestE10kZeroAndInvalidWindowsRefused(t *testing.T) {
@@ -52,6 +58,9 @@ func TestE10kZeroAndInvalidWindowsRefused(t *testing.T) {
 		assertStatus(t, rec, http.StatusUnprocessableEntity)
 		assertE2fRefusalProblem(t, rec.Body.Bytes(), http.StatusUnprocessableEntity, "/days", reasonInvalidValue)
 	}
+	// Every refused window was audited as a refusal and none as a read.
+	requireRows(t, s, "list refusal audit rows", 6, `SELECT count(*) FROM audit_record WHERE target_kind='accreditation_expiry_list' AND action='refusal' AND outcome='denied' AND reason='validation_failed' AND actor='principal-maker-a'`)
+	requireRows(t, s, "list read audit rows", 0, `SELECT count(*) FROM audit_record WHERE target_kind='accreditation_expiry_list' AND action='protected_read'`)
 }
 
 func TestE10kPackLeadOfficeAndPartyOrder(t *testing.T) {
@@ -72,6 +81,10 @@ func TestE10kPackLeadOfficeAndPartyOrder(t *testing.T) {
 		t.Fatalf("cross-office results = %v", other)
 	}
 	assertStatus(t, s.request(t, tokenOwner, http.MethodGet, expiringPath, "", ""), http.StatusForbidden)
+	// The other office's call is a normal audited read that returned nothing.
+	requireRows(t, s, "other office read audit", 1, `SELECT count(*) FROM audit_record WHERE target_kind='accreditation_expiry_list' AND action='protected_read' AND actor='principal-checker-b'`)
+	requireRows(t, s, "applicant refusal audit", 1, `SELECT count(*) FROM audit_record WHERE target_kind='accreditation_expiry_list' AND action='refusal' AND reason='forbidden' AND actor='principal-owner'`)
+	requireRows(t, s, "applicant read audit", 0, `SELECT count(*) FROM audit_record WHERE target_kind='accreditation_expiry_list' AND action='protected_read' AND actor='principal-owner'`)
 	e5aExec(t, s, `UPDATE accreditation_exemption SET valid_end='2026-07-12'`)
 	if rows := expiringRows(t, s, tokenMakerA, ""); len(rows) != 0 {
 		t.Fatalf("already expired = %v", rows)
