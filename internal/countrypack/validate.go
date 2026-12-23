@@ -1108,6 +1108,8 @@ var knownExchangeFields = map[string]bool{
 	"review_indication":           true,
 	"successor_trader_id":         true,
 	"customs_trader_id":           true,
+	"party_address":               true,
+	"party_communication":         true,
 	"tax_residency_country":       true,
 	"foreign_tin":                 true,
 	"crs_classification":          true,
@@ -1257,6 +1259,9 @@ func validateGrant(g Grant) (time.Time, time.Time, error) {
 	}
 	if !until.After(from) {
 		return time.Time{}, time.Time{}, invalid("grants", reasonInvalidDate)
+	}
+	if g.Recipient == "customs" && g.Purpose == "trader publication" && !slices.Contains(g.Fields, "trader_id") {
+		return time.Time{}, time.Time{}, invalid("grants", "Customs publication requires trader_id")
 	}
 	if err := validateGrantFields(g.Fields); err != nil {
 		return time.Time{}, time.Time{}, err

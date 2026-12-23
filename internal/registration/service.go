@@ -440,6 +440,9 @@ func refusalOffice(actor auth.Principal) string {
 }
 
 func refusalReason(err error) string {
+	if errors.Is(err, errSupervisorRequired) {
+		return supervisorRequired
+	}
 	var validation *party.ValidationError
 	if errors.As(err, &validation) {
 		if len(validation.Issues) > 0 {
@@ -594,6 +597,7 @@ func (s *Service) authorizeCompulsoryTypeChecker(ctx context.Context, tx pgx.Tx,
 }
 
 type historyInput struct {
+	detailChange     *outbox.DetailChange
 	targetKind       string
 	previousRevision int
 	target           string
@@ -616,6 +620,9 @@ func (s *Service) writeHistory(ctx context.Context, tx pgx.Tx, in historyInput) 
 }
 
 func (s *Service) writeHistoryMetadata(ctx context.Context, tx pgx.Tx, in historyInput) error {
+	if err := s.publishCustomsTransition(ctx, tx, in); err != nil {
+		return err
+	}
 	switch {
 	case strings.HasPrefix(in.target, "transfer-"):
 		in.targetKind = transferTarget
@@ -628,6 +635,7 @@ func (s *Service) writeHistoryMetadata(ctx context.Context, tx pgx.Tx, in histor
 	}
 	return s.audit.WriteHistory(ctx, tx, audit.HistoryRecord{
 		Target:               in.target,
+		DetailChange:         in.detailChange,
 		TargetKind:           in.targetKind,
 		TargetRevision:       in.revision,
 		PreviousRevision:     in.previousRevision,
@@ -1134,8 +1142,14 @@ func (s *Service) finishSubmission(ctx context.Context, tx pgx.Tx, actor auth.Pr
 	if err := s.screenLinkedSignals(ctx, tx, d.app, d.now); err != nil {
 		return result{}, err
 	}
-	if err := s.recordEntryScore(ctx, tx, d.app, d.now, "submission"); err != nil {
+	score, err := s.assessEntry(ctx, tx, d.app, d.now)
+	if err != nil {
 		return result{}, err
+	}
+	if score != nil {
+		if err := insertEntryScore(ctx, tx, d.app, d.now, "submission", s.pack.Edition, *score); err != nil {
+			return result{}, err
+		}
 	}
 	if err := s.captureSubmissionChanges(ctx, tx, d.app, d.now); err != nil {
 		return result{}, err
@@ -2264,7 +2278,11 @@ func (s *Service) approveCore(ctx context.Context, tx pgx.Tx, actor auth.Princip
 	if err != nil {
 		return result{}, err
 	}
-	holds, err := s.approvalHolds(ctx, tx, app, actor, requestID, now)
+	score, err := s.assessApproval(ctx, tx, actor, app, now)
+	if err != nil {
+		return result{}, err
+	}
+	holds, err := s.approvalHolds(ctx, tx, app, actor, requestID)
 	if err != nil {
 		return result{}, err
 	}
@@ -2290,10 +2308,14 @@ func (s *Service) approveCore(ctx context.Context, tx pgx.Tx, actor auth.Princip
 			completion.reason = "cleared by independent review with documentary evidence"
 		}
 	}
-	return s.completeApprovalWithConfirmation(ctx, tx, app, completion)
+	out, err := s.completeApprovalWithConfirmation(ctx, tx, app, completion)
+	if err != nil || score == nil {
+		return out, err
+	}
+	return out, insertEntryScore(ctx, tx, app, now, "approval", s.pack.Edition, *score)
 }
 
-func (s *Service) approvalHolds(ctx context.Context, tx pgx.Tx, app Application, actor auth.Principal, requestID string, now time.Time) ([]string, error) {
+func (s *Service) approvalHolds(ctx context.Context, tx pgx.Tx, app Application, actor auth.Principal, requestID string) ([]string, error) {
 	subject, err := subjectFromProfile(app.Kind, app.Profile)
 	if err != nil {
 		return nil, refuse(app.Reference, app.Office, validationError(issueList{{Pointer: profilePointer, Reason: "invalid", Detail: "profile has no complete identity"}}))
@@ -2307,9 +2329,6 @@ func (s *Service) approvalHolds(ctx context.Context, tx pgx.Tx, app Application,
 	}
 	if app.Purpose == PurposeProfileAmendment {
 		approval.SkipProfileKeys = true
-	}
-	if err := s.screenLinkedSignals(ctx, tx, app, now); err != nil {
-		return nil, err
 	}
 	check, err := s.duplicate.CheckApprovalTx(ctx, tx, approval)
 	if errors.Is(err, duplicate.ErrDuplicateIdentity) {
@@ -2918,6 +2937,9 @@ func (s *Service) finishAmendmentCommit(ctx context.Context, tx pgx.Tx, app Appl
 		if err := s.requestAmendmentTypes(ctx, tx, app, commit, completion); err != nil {
 			return result{}, err
 		}
+	}
+	if err := s.publishCustomsParty(ctx, tx, commit.taxpayer.Reference); err != nil {
+		return result{}, err
 	}
 	app.Taxpayer = &commit.taxpayer
 	return result{app: app, riskDeliveries: deliveries}, nil

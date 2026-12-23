@@ -21,9 +21,9 @@ func OwnerGuidance(state, owner, reader string) *Guidance {
 	switch state {
 	case string(StateDraft):
 		step = "Complete the draft and submit it for review."
-	case "submitted":
+	case stateSubmitted:
 		step = "Wait for review and check your application for updates."
-	case "held":
+	case stateHeld:
 		step = "Check for requests for information and respond if asked."
 	case "returned":
 		step = "Correct the requested details, save the revision and resubmit."

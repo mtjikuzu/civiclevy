@@ -329,6 +329,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/audit/progress` | `get_api_v1_audit_progress` |
 | POST | `/api/v1/registrations/light` | `post_api_v1_registrations_light` |
 | GET | `/api/v1/registrations/{id}` | `get_api_v1_registrations_id` |
+| GET | `/api/v1/registrations/{id}/risk-assessments` | `reviewRegistrationRisk` |
 | GET | `/api/v1/registrations/{id}/changes` | `get_api_v1_registrations_id_changes` |
 | GET | `/api/v1/registrations/overdue-reviews` | `get_api_v1_registrations_overdue_reviews` |
 | GET | `/api/v1/registrations/controller-queue` | `get_api_v1_registrations_controller_queue` |
@@ -346,6 +347,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/registrations/{id}/claim` | `post_api_v1_registrations_id_claim` |
 | POST | `/api/v1/registrations/{id}/release` | `post_api_v1_registrations_id_release` |
 | POST | `/api/v1/registrations/{id}/reassign` | `post_api_v1_registrations_id_reassign` |
+| GET | `/api/v1/registrations/{id}/approval-policy` | `get_api_v1_registrations_id_approval_policy` |
 | POST | `/api/v1/registrations/{id}/approve` | `post_api_v1_registrations_id_approve` |
 | POST | `/api/v1/registrations/{id}/candidates/{candidate}/resolve` | `post_api_v1_registrations_id_candidates_candidate_resolve` |
 | POST | `/api/v1/registrations/{id}/legal-referrals` | `post_api_v1_registrations_id_legal_referrals` |
@@ -491,6 +493,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/daily-work` | `post_api_v1_daily_work` |
 | POST | `/api/v1/daily-work/run` | `post_api_v1_daily_work_run` |
 | POST | `/api/v1/scheduler/run` | `post_api_v1_scheduler_run` |
+| GET | `/api/v1/customs/parties/{tin}` | `get_api_v1_customs_parties_tin` |
 | GET | `/api/v1/trader-enquiries` | `get_api_v1_trader_enquiries` |
 | GET | `/api/v1/trader-enquiries/{recipient}/{tin}` | `get_api_v1_trader_enquiries_recipient_tin` |
 | GET | `/api/v1/enquiries` | `get_api_v1_enquiries` |
@@ -590,6 +593,12 @@ Operation families:
   opinion deadlines separately. Legal referrals pause the review clock until
   answered or withdrawn.
   `GET /api/v1/registrations/shared-contacts` groups current primary email and phone values shared by multiple parties in the checker’s office and field scope.
+  Supervisors use `GET /api/v1/registrations/{id}/risk-assessments` within
+  their current assignment to review registration and high-risk amendment
+  decisions. Append `?format=html` for the read-only view. Cite the application,
+  revision and stage when contesting a decision. Approval appears before
+  submission for each revision. Each score shows its original facts, weights,
+  rule, pack version and outcome, without identifying linked parties.
   `GET /api/v1/registrations/{id}/changes` returns a profile amendment's
   immutable before/after field changes for the requested `from_revision` and
   `to_revision` (or its captured pair by default), ordered by field path, with
@@ -670,6 +679,11 @@ Operation families:
   days in the reference pack). A service principal, valid maker or checker may
   run it. The result reports counts, activated registrations, dormant
   transitions, exceptions and the deterministic work order.
+- **Customs Party**. A service assigned to the trader’s office and segment can
+  read `GET /api/v1/customs/parties/{tin}` under the current publication grant.
+  Customs activation publishes the master TIN, any linked code, roles, status,
+  physical address and contact channels to the simulated receiver. Approved
+  changes append a revision only when the granted projection changes.
 - **Trader enquiries**: `GET /api/v1/trader-enquiries` and aliases answer a
   recipient-shaped enquiry for a TIN or pass identifier. Recipients in the
   reference pack are `customs` and `single_window` (`single-window` alias).

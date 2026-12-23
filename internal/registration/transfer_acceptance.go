@@ -140,7 +140,7 @@ func (s *Service) applyRelocation(ctx context.Context, tx pgx.Tx, info partyReco
 	if !updated {
 		return ErrProfileSuperseded
 	}
-	return nil
+	return s.publishCustomsParty(ctx, tx, c.Taxpayer)
 }
 
 func setPhysicalAddress(profile *party.Profile, address party.Address) {

@@ -121,3 +121,40 @@ func insertEntryScore(ctx context.Context, db store.DBTX, app Application, now t
 		app.Reference, app.Revision, stage, now, edition, countrypack.RuleRisk, score.Tier, score.Total, score.Contributions)
 	return err
 }
+
+// Delivery is local to the simulation. Both inbox writes commit with the
+// assessment, including when the assessment prevents approval.
+func deliverEntryAlerts(ctx context.Context, db store.DBTX, app Application, now time.Time, edition string) error {
+	_, err := db.Exec(ctx, `INSERT INTO entry_risk_alert
+ (application,application_revision,recipient,received_at,pack_version)
+ VALUES ($1,$2,'compliance',$3,$4), ($1,$2,'customs',$3,$4)
+ ON CONFLICT (application,application_revision,recipient) DO NOTHING`, app.Reference, app.Revision, now, edition)
+	return err
+}
+
+// Resolve today's assignment in the same snapshot as the historical scores.
+// No linked dossier, live screening fact or current rule enters the explanation.
+func loadRiskReviews(ctx context.Context, db store.DBTX, ref string) ([]riskReview, string, string, error) {
+	rows, err := db.Query(ctx, `SELECT `+store.ApplicationAssignmentSQL+`,
+ r.application,r.application_revision,r.stage,r.assessed_at,r.pack_version,
+ r.rule_id,r.tier,r.total,r.contributions
+ FROM application_risk_score r
+ JOIN party_application a ON a.reference=r.application
+ LEFT JOIN party p ON p.reference=a.party_ref
+ WHERE r.application=$1
+ ORDER BY r.application_revision DESC, r.stage='approval' DESC`, ref)
+	if err != nil {
+		return nil, "", "", err
+	}
+	defer rows.Close()
+	var office, segment string
+	var reviews []riskReview
+	for rows.Next() {
+		var r riskReview
+		if err := rows.Scan(&office, &segment, &r.Application, &r.Revision, &r.Stage, &r.AssessedAt, &r.PackVersion, &r.RuleID, &r.Tier, &r.Total, &r.Contributions); err != nil {
+			return nil, "", "", err
+		}
+		reviews = append(reviews, r)
+	}
+	return reviews, office, segment, rows.Err()
+}
