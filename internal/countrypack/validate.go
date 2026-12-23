@@ -72,6 +72,7 @@ func (p *Pack) validate(now time.Time) error {
 		p.checkFormats,
 		p.checkProgrammes,
 		p.checkEvidence,
+		p.checkCustomsHoldDeadline,
 		p.checkCustomsTraderCodes,
 		p.checkSecondaryIdentifiers,
 		p.checkPhysicalArchive,
@@ -509,6 +510,13 @@ func checkDocumentKindFormats(kinds []DocumentKind) error {
 			}
 			seen[issuer] = append(seen[issuer], d.Format)
 		}
+	}
+	return nil
+}
+
+func (p *Pack) checkCustomsHoldDeadline() error {
+	if seconds := p.CustomsHoldSeconds; seconds <= 0 || int64(seconds) > math.MaxInt64/int64(time.Second) {
+		return invalid("customsHoldSeconds", reasonImpossibleRange)
 	}
 	return nil
 }

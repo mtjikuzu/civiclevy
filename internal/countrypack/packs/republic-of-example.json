@@ -501,6 +501,7 @@
     "passport": { "format": { "segments": [ { "kind": "letters", "length": 2 }, { "kind": "digits", "length": 6 } ] } },
     "vat_account": { "activationType": "vat", "format": { "segments": [ { "kind": "digits", "length": 9 } ] } }
   },
+  "customsHoldSeconds": 60,
   "customsTraderCodes": {
     "enabled": false,
     "format": { "segments": [ { "kind": "letters", "length": 2 }, { "kind": "digits", "length": 6 } ] }

@@ -111,12 +111,23 @@ func (s *Service) publishCustomsTransition(ctx context.Context, tx pgx.Tx, in hi
 		return s.publishBrokerClients(ctx, tx, in.target)
 	case ActionTypeRegistrationActivated, ActionTypeRegistrationSuspended, ActionTypeRegistrationReactivated, ActionTypeRegistrationClosed:
 		reg, found, err := loadTypeRegistrationByReference(ctx, tx, in.target, false)
-		if err != nil || !found || reg.Type != countrypack.TaxTypeCustomsExcise {
+		if err != nil || !found {
 			return err
 		}
-		return s.publishCustomsParty(ctx, tx, reg.Taxpayer)
+		if reg.Type == countrypack.TaxTypeCustomsExcise {
+			if err := s.publishCustomsParty(ctx, tx, reg.Taxpayer); err != nil {
+				return err
+			}
+		}
+		tax, _ := s.pack.TaxDefinition(reg.Type)
+		if requiresTypeHold(tax.Eligibility, in.action) {
+			return s.publishHold(ctx, tx, in, reg.Taxpayer)
+		}
 	case ActionTaxpayerSuspended, ActionTaxpayerReactivated, ActionTaxpayerDormant, ActionTaxpayerDeregistered, ActionTaxpayerDeceased:
-		return s.publishCustomsParty(ctx, tx, in.target)
+		if err := s.publishCustomsParty(ctx, tx, in.target); err != nil {
+			return err
+		}
+		return s.publishParentHold(ctx, tx, in)
 	}
 	return nil
 }
