@@ -131,6 +131,12 @@ func loadProfileViewDetails(ctx context.Context, db store.DBTX, partyRef string,
 	if err != nil {
 		return "", nil, nil, err
 	}
+	if risk != nil {
+		risk.TrustedTrader, err = loadTrustedTrader(ctx, db, partyRef)
+		if err != nil {
+			return "", nil, nil, err
+		}
+	}
 	firstImport, err := loadFirstImportIntentOn(ctx, db, partyRef)
 	if err != nil {
 		return "", nil, nil, err

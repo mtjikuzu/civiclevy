@@ -394,6 +394,23 @@ func (p *Pack) checkRoutingReferences() error {
 	return p.checkRoutingRules()
 }
 
+func (p *Pack) checkCustomsExchange() error {
+	kind, ok := p.MandateKind(p.Mandates.BrokerKind)
+	if !ok || kind.LicenceFormat == "" || !slices.Contains(kind.Actions, "request_tax_type") {
+		return invalid("mandates.brokerKind", "requires a licensed representative with tax type request authority")
+	}
+	tiers := p.Risk.Scoring.TrustedTrader
+	if len(tiers) == 0 {
+		return invalid("risk.scoring.trustedTrader", reasonImpossibleRange)
+	}
+	for tier, weight := range tiers {
+		if tier == "" || strings.TrimSpace(tier) != tier || weight > 0 || weight < math.MinInt32 {
+			return invalid("risk.scoring.trustedTrader", reasonImpossibleRange)
+		}
+	}
+	return nil
+}
+
 func (p *Pack) checkMandateActions() error {
 	knownActions := map[string]bool{}
 	for _, a := range p.Mandates.Actions {
@@ -656,6 +673,7 @@ func (p *Pack) checkRanges() error {
 		p.checkRiskRange,
 		p.checkDeliveryRange,
 		p.checkMandatesRange,
+		p.checkCustomsExchange,
 		p.checkControllingRange,
 		p.checkPublicLookupRange,
 	}
@@ -1109,6 +1127,8 @@ var knownExchangeFields = map[string]bool{
 	"successor_trader_id":         true,
 	"customs_trader_id":           true,
 	"party_address":               true,
+	"aeo_tier":                    true,
+	"broker_mandates":             true,
 	"party_communication":         true,
 	"tax_residency_country":       true,
 	"foreign_tin":                 true,

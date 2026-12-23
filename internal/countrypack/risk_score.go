@@ -17,6 +17,7 @@ const (
 
 // RiskScoring defines additive weights, with each factor counted once per revision.
 type RiskScoring struct {
+	TrustedTrader map[string]int `json:"trustedTrader"`
 	Medium        int            `json:"medium"`
 	High          int            `json:"high"`
 	RepeatDebtors int            `json:"repeatDebtors"`

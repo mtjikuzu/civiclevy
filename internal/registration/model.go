@@ -403,15 +403,16 @@ type SegmentationRecord struct {
 // profile revision and pack edition. A light pass has no taxpayer yet, so the
 // party reference is the subject.
 type RiskAssessment struct {
-	Subject             string    `json:"subject"`
-	Revision            int       `json:"revision"`
-	Application         string    `json:"application,omitempty"`
-	ApplicationRevision int       `json:"application_revision,omitempty"`
-	PackVersion         string    `json:"pack_version"`
-	Band                string    `json:"band"`
-	RuleID              string    `json:"rule_id"`
-	Reasons             []string  `json:"reasons"`
-	AssessedAt          time.Time `json:"assessed_at"`
+	TrustedTrader       *TrustedTraderRisk `json:"trusted_trader,omitempty"`
+	Subject             string             `json:"subject"`
+	Revision            int                `json:"revision"`
+	Application         string             `json:"application,omitempty"`
+	ApplicationRevision int                `json:"application_revision,omitempty"`
+	PackVersion         string             `json:"pack_version"`
+	Band                string             `json:"band"`
+	RuleID              string             `json:"rule_id"`
+	Reasons             []string           `json:"reasons"`
+	AssessedAt          time.Time          `json:"assessed_at"`
 }
 
 // IsReview reports whether the assessment requests joint review.

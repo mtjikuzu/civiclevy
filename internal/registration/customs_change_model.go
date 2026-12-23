@@ -32,6 +32,7 @@ func invalidCustomsField(field string) error {
 func (p CustomsParty) authorizeFields(grant countrypack.Grant) error {
 	fields := map[string]bool{enquiryFieldCustomsTraderID: p.CustomsID != "", enquiryFieldOfficialName: p.Name != "",
 		enquiryFieldImportRole: p.ImportRole != "", enquiryFieldExportRole: p.ExportRole != "", "status": p.Status != "",
+		fieldTier: p.AEOTier != "", fieldBrokers: p.Brokers != nil,
 		"party_address": p.Address != nil, "party_communication": p.Communication != nil}
 	for field, supplied := range fields {
 		if supplied && !slices.Contains(grant.Fields, field) {

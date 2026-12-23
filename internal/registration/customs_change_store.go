@@ -7,6 +7,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
 // The caller holds the taxpayer lock across comparison, staging and insertion.
@@ -35,8 +36,8 @@ func priorCustomsChange(ctx context.Context, tx pgx.Tx, taxpayer string, change 
 
 func recordCustomsChange(ctx context.Context, tx pgx.Tx, in customsInput, taxpayer string, out customsResult, edition string) error {
 	_, err := tx.Exec(ctx, `INSERT INTO customs_party_change
- (taxpayer,version,payload,application,status_request,actor,request_id,instrument,pack_version,received_at)
- VALUES ($1,$2,$3,NULLIF($4,''),NULLIF($5,''),$6,$7,$8,$9,$10)`, taxpayer, in.change.Version, in.change.Party, out.Application, out.StatusRequest, in.actor.ID, in.requestID, in.grant.Instrument, edition, in.now)
+ (taxpayer,version,payload,application,status_request,actor,request_id,instrument,pack_version,received_at,trusted_weight)
+ VALUES ($1,$2,$3,NULLIF($4,''),NULLIF($5,''),$6,$7,$8,$9,$10,$11)`, taxpayer, in.change.Version, in.change.Party, out.Application, out.StatusRequest, in.actor.ID, in.requestID, in.grant.Instrument, edition, in.now, in.trustedWeight)
 	return err
 }
 
@@ -49,4 +50,15 @@ func checkCustomsVersion(ctx context.Context, tx pgx.Tx, reference, office strin
 		return refuse(reference, office, ErrStaleRevision)
 	}
 	return err
+}
+
+func loadTrustedTrader(ctx context.Context, db store.DBTX, party string) (*TrustedTraderRisk, error) {
+	var r TrustedTraderRisk
+	err := db.QueryRow(ctx, `SELECT c.payload->>'aeo_tier',c.trusted_weight,c.version,c.pack_version,c.received_at
+ FROM customs_party_change c JOIN taxpayer t ON t.reference=c.taxpayer
+ WHERE t.party=$1 AND c.trusted_weight IS NOT NULL ORDER BY c.version DESC LIMIT 1`, party).Scan(&r.Tier, &r.Weight, &r.Version, &r.PackVersion, &r.AssessedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	return &r, err
 }

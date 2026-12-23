@@ -421,6 +421,7 @@ type MandateKind struct {
 
 // Mandates holds the representative-mandate policy.
 type Mandates struct {
+	BrokerKind                   string        `json:"brokerKind"`
 	WalkInIdentityProofs         int           `json:"walkInIdentityProofs"`
 	WalkInAttorneyProofs         int           `json:"walkInAttorneyProofs"`
 	MaxAcceptedPerRepresentative int           `json:"maxAcceptedPerRepresentative"`
