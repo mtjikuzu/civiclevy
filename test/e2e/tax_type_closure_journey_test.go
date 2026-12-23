@@ -149,6 +149,16 @@ type j30State struct {
 	closureHistory         int64
 }
 
+// j30Journey carries one closure case through its production-build steps.
+type j30Journey struct {
+	t            *testing.T
+	a            *app
+	fx           j30Fixture
+	today        string
+	verification map[string]any
+	requestRef   string
+}
+
 // TestJ30CloseOneTaxTypeJourney follows one taxpayer closing VAT while income
 // tax stays active, on the production build. The owner and an incomplete
 // proposal are refused, the maker submits documentary closure evidence, the
@@ -161,30 +171,17 @@ func TestJ30CloseOneTaxTypeJourney(t *testing.T) {
 	a := startAppWithEventDelivery(t, newTestDatabase(t, "j30").url, true)
 	fx := j30PrepareTaxpayer(t, a)
 	today := testInstant.Format(time.DateOnly)
-	verification := map[string]any{
-		"source":              "documentary_evidence",
-		"evidence_items":      []string{"closure_evidence"},
-		"evidence_references": []string{"CESS-J30"},
-		"event_date":          today,
+	journey := &j30Journey{
+		t: t, a: a, fx: fx, today: today,
+		verification: map[string]any{
+			"source":              "documentary_evidence",
+			"evidence_items":      []string{"closure_evidence"},
+			"evidence_references": []string{"CESS-J30"},
+			"event_date":          today,
+		},
 	}
-	var requestRef string
 
-	ready := j30State{
-		vat:                    "state=active end= archived= terminal= years=0 until=",
-		income:                 "state=active end= archived= terminal= years=0 until=",
-		request:                "",
-		reservations:           0,
-		balanceGate:            "none",
-		snapshots:              0,
-		truncations:            0,
-		vatCredential:          "valid:",
-		incomeCredential:       "valid:",
-		registrationCredential: "valid:",
-		closureDocuments:       "",
-		notices:                0,
-		certificates:           0,
-		closureHistory:         0,
-	}
+	ready := j30ReadyState()
 	proposed := ready
 	proposed.request = "pending"
 	proposed.reservations = 1
@@ -208,218 +205,269 @@ func TestJ30CloseOneTaxTypeJourney(t *testing.T) {
 
 	steps := []struct {
 		name string
-		act  func(t *testing.T)
+		act  func()
 		want j30State
 	}{
-		{"the owner cannot request closure of one tax type", func(t *testing.T) {
-			t.Helper()
-			resp := j30Post(t, a, testTokenApplicant1,
-				j30TypeStatusPath(fx.tin, fx.vatRef), map[string]any{
-					"revision": 1, "proposed_state": "closed",
-					"reason": "Owner closure request", "supporting_reference": "CESS-J30",
-					"event_date": today, "verification": verification,
-				})
-			j30AssertProblem(t, resp, http.StatusForbidden)
-		}, ready},
-		{"a closure request without a supporting reference is refused naming the field", func(t *testing.T) {
-			t.Helper()
-			resp := j30Post(t, a, testTokenMakerA,
-				j30TypeStatusPath(fx.tin, fx.vatRef), map[string]any{
-					"revision": 1, "proposed_state": "closed",
-					"reason": "Type cessation", "event_date": today,
-				})
-			j30AssertProblem(t, resp, http.StatusUnprocessableEntity,
-				api.FieldError{Pointer: "/supporting_reference", Reason: "missing"})
-		}, ready},
-		{"a closure request with a future event date is refused naming the field", func(t *testing.T) {
-			t.Helper()
-			resp := j30Post(t, a, testTokenMakerA,
-				j30TypeStatusPath(fx.tin, fx.vatRef), map[string]any{
-					"revision": 1, "proposed_state": "closed",
-					"reason": "Type cessation", "supporting_reference": "CESS-J30",
-					"event_date": "2026-12-16",
-				})
-			j30AssertProblem(t, resp, http.StatusUnprocessableEntity,
-				api.FieldError{Pointer: "/event_date", Reason: "future_date"})
-		}, ready},
-		{"the maker requests closure of VAT with documentary evidence", func(t *testing.T) {
-			t.Helper()
-			resp := j30Post(t, a, testTokenMakerA,
-				j30TypeStatusPath(fx.tin, fx.vatRef), map[string]any{
-					"revision": 1, "proposed_state": "closed",
-					"reason":               "Cessation of VAT registration",
-					"supporting_reference": "CESS-J30", "event_date": today,
-					"verification": verification,
-				})
-			j30ExpectStatus(t, "propose VAT closure", resp, http.StatusOK)
-			var request j30StatusRequest
-			j30Decode(t, resp, &request)
-			requestRef = request.Reference
-			j30Require(t, "closure request reference is present", requestRef != "", "response=%+v", request)
-			j30Require(t, "closure request registration", request.Registration == fx.vatRef, "got %q", request.Registration)
-			j30Require(t, "closure request transition", request.PreviousState == "active" && request.ProposedState == "closed", "%+v", request)
-			j30Require(t, "closure request maker", request.Maker == "principal-maker-a", "got %q", request.Maker)
-			j30Require(t, "closure request state", request.DecisionState == "pending" && request.ReviewState == "pending" && request.ReviewRevision == 1, "%+v", request)
-			j30Require(t, "closure verification", request.VerificationState == "confirmed" && request.TerminalOutcome == "closure" && len(request.MissingProofs) == 0, "%+v", request)
-			j30Require(t, "closure evidence reference", request.SupportingReference == "CESS-J30" && request.EventDate == today, "%+v", request)
-
-			verified := j30Get(t, a, testTokenApplicant1, j30TypeStatusPath(fx.tin, fx.vatRef)+"/"+requestRef+"/verification")
-			j30ExpectStatus(t, "read closure verification", verified, http.StatusOK)
-			var view j30Verification
-			j30Decode(t, verified, &view)
-			j30Require(t, "verification view",
-				view.CaseReference == requestRef && view.Ground == "closure" && view.Source == "documentary_evidence" &&
-					view.Outcome == "confirmed" && len(view.MissingProofs) == 0 &&
-					view.EventDate == today && view.VerifiedBy == "principal-maker-a" &&
-					len(view.EvidenceItems) == 1 && view.EvidenceItems[0] == "closure_evidence" &&
-					len(view.EvidenceReferences) == 1 && view.EvidenceReferences[0] == "CESS-J30",
-				"verification=%+v", view)
-			j30AssertTruncation(t, a, fx, requestRef, today)
-		}, proposed},
-		{"approval before Accounting balance evidence is refused naming the balance gate", func(t *testing.T) {
-			t.Helper()
-			resp := j30Post(t, a, testTokenCheckerA,
-				j30TypeStatusPath(fx.tin, fx.vatRef)+"/"+requestRef+"/approve",
-				map[string]any{"revision": 1, "reason": "Independent closure review"})
-			j30AssertBlocked(t, resp, "balances:balance_unavailable")
-		}, proposed},
-		{"a prior-day snapshot is stale and the daily recheck leaves the gate failed", func(t *testing.T) {
-			t.Helper()
-			snapshot := j30PostBalance(t, a, fx.vatRef, map[string]any{
-				"currency": "example", "cutoff": testInstant.AddDate(0, 0, -1).Format(time.RFC3339Nano),
-				"source_revision": "acct-j30-stale",
-				"debit":           "0", "credit": "0", "reserved_credit": "0",
-			})
-			j30Require(t, "stale snapshot response",
-				snapshot.Registration == fx.vatRef && snapshot.TaxType == "vat" &&
-					snapshot.Currency == "example" && snapshot.SourceRevision == "acct-j30-stale" &&
-					snapshot.Debit == "0.00" && snapshot.Credit == "0.00" && snapshot.ReservedCredit == "0.00" &&
-					snapshot.AvailableCredit == "0.00" && snapshot.Amount == "0.00" && snapshot.Kind == "none" &&
-					snapshot.Cutoff == testInstant.AddDate(0, 0, -1).Format(time.RFC3339) &&
-					snapshot.ReceivedAt == testInstant.Format(time.RFC3339),
-				"snapshot=%+v", snapshot)
-			j30DailyRun(t, a, today)
-		}, stale},
-		{"approval with stale balance evidence is refused naming the balance gate", func(t *testing.T) {
-			t.Helper()
-			resp := j30Post(t, a, testTokenCheckerA,
-				j30TypeStatusPath(fx.tin, fx.vatRef)+"/"+requestRef+"/approve",
-				map[string]any{"revision": 1, "reason": "Independent closure review"})
-			j30AssertBlocked(t, resp, "balances:balance_stale")
-		}, stale},
-		{"Accounting posts today's confirmed zero snapshot and the daily recheck clears the gate", func(t *testing.T) {
-			t.Helper()
-			snapshot := j30PostBalance(t, a, fx.vatRef, map[string]any{
-				"currency": "example", "cutoff": testInstant.Format(time.RFC3339Nano),
-				"source_revision": "acct-j30-zero",
-				"debit":           "0", "credit": "0", "reserved_credit": "0",
-			})
-			j30Require(t, "cleared snapshot response",
-				snapshot.Registration == fx.vatRef && snapshot.TaxType == "vat" &&
-					snapshot.Currency == "example" && snapshot.SourceRevision == "acct-j30-zero" &&
-					snapshot.Debit == "0.00" && snapshot.Credit == "0.00" && snapshot.ReservedCredit == "0.00" &&
-					snapshot.AvailableCredit == "0.00" && snapshot.Amount == "0.00" && snapshot.Kind == "none" &&
-					snapshot.Cutoff == testInstant.Format(time.RFC3339) &&
-					snapshot.ReceivedAt == testInstant.Format(time.RFC3339),
-				"snapshot=%+v", snapshot)
-			j30DailyRun(t, a, today)
-		}, cleared},
-		{"the proposing maker cannot finalise the closure", func(t *testing.T) {
-			t.Helper()
-			resp := j30Post(t, a, testTokenMakerA,
-				j30TypeStatusPath(fx.tin, fx.vatRef)+"/"+requestRef+"/approve",
-				map[string]any{"revision": 1, "reason": "Self approval attempt"})
-			j30AssertProblem(t, resp, http.StatusForbidden)
-		}, cleared},
-		{"an independent checker finalises the closure of VAT only", func(t *testing.T) {
-			t.Helper()
-			resp := j30Post(t, a, testTokenCheckerA,
-				j30TypeStatusPath(fx.tin, fx.vatRef)+"/"+requestRef+"/approve",
-				map[string]any{"revision": 1, "reason": "Independent closure review"})
-			j30ExpectStatus(t, "approve VAT closure", resp, http.StatusOK)
-			var closed j30Registration
-			j30Decode(t, resp, &closed)
-			j30Require(t, "closed VAT view",
-				closed.Reference == fx.vatRef && closed.Type == "vat" && closed.State == "closed" &&
-					closed.EffectiveEnd == today && closed.Archived && closed.ArchivedAt == testInstant.Format(time.RFC3339) &&
-					closed.TerminalEventDate == today && closed.RetentionYears == 10 &&
-					closed.RetentionUntil == "2036-12-15" && closed.ReadOnly,
-				"closed=%+v", closed)
-			j30Require(t, "archive closure references",
-				j30Scalar(t, a, `SELECT closure_request || ':' || closure_evidence FROM type_registration WHERE reference = $1`, fx.vatRef) == requestRef+":CESS-J30",
-				"archive references mismatch")
-			j30WaitFor(t, "closure certificate and notice", func() (bool, error) {
-				var count int64
-				err := a.store.QueryRow(t.Context(),
-					`SELECT count(*) FROM issued_credential
-					 WHERE taxpayer = $1 AND kind IN ('deregistration_certificate', 'deregistration_notice')
-					   AND tax_type = 'vat' AND status = 'valid'`, fx.taxpayerRef).Scan(&count)
-				return count == 2, err
-			})
-		}, closed},
-		{"the archived type and untouched income type read back with the closure record", func(t *testing.T) {
-			t.Helper()
-			resp := j30Get(t, a, testTokenApplicant1, "/api/v1/taxpayers/"+fx.tin+"/tax-types")
-			j30ExpectStatus(t, "read tax types", resp, http.StatusOK)
-			var registrations []j30Registration
-			j30Decode(t, resp, &registrations)
-			vat, income := j30FindType(t, registrations, "vat"), j30FindType(t, registrations, "income_tax")
-			j30Require(t, "read-back VAT",
-				vat.Reference == fx.vatRef && vat.State == "closed" && vat.EffectiveEnd == today &&
-					vat.Archived && vat.ReadOnly && vat.RetentionYears == 10 && vat.RetentionUntil == "2036-12-15",
-				"vat=%+v", vat)
-			j30Require(t, "read-back income tax",
-				income.Reference == fx.incomeRef && income.State == "active" &&
-					income.EffectiveEnd == "" && !income.Archived && !income.ReadOnly,
-				"income=%+v", income)
-			j30AssertClosureRecord(t, vat, fx.vatRef, requestRef, today)
-			for _, entry := range income.History {
-				j30Require(t, "income tax has no closure history", entry.Action != "type_registration_closed", "%+v", entry)
-			}
-		}, closed},
-		{"the owner downloads the VAT closure certificate and notice", func(t *testing.T) {
-			t.Helper()
-			for _, kind := range []string{"certificate", "notice"} {
-				path := "/api/v1/profile/closures/" + requestRef + "/" + kind
-				other := j30Get(t, a, testTokenApplicant2, path)
-				j30ExpectStatus(t, "other applicant closure "+kind, other, http.StatusNotFound)
-				resp := j30Get(t, a, testTokenApplicant1, path)
-				j30ExpectStatus(t, "owner closure "+kind, resp, http.StatusOK)
-				j30Require(t, "closure "+kind+" headers",
-					strings.HasPrefix(resp.Header.Get("Content-Type"), "application/pdf") &&
-						resp.Header.Get("Cache-Control") == "no-store" &&
-						strings.Contains(resp.Header.Get("Content-Disposition"), "deregistration-"+kind+".pdf"),
-					"headers=%v", resp.Header)
-				for _, field := range []string{
-					"/StructTreeRoot", "/Alt ", "(Deregistration " + kind + ")",
-					"15 December 2026", "Closure scope: Tax type vat",
-				} {
-					j30Require(t, "closure "+kind+" contains "+field,
-						bytes.Contains(resp.Body, []byte(field)), "body=%s", resp.Body)
-				}
-			}
-		}, closed},
-		{"public credential checks show VAT revoked and income tax still current", func(t *testing.T) {
-			t.Helper()
-			vatSerial := j30Scalar(t, a,
-				`SELECT serial FROM issued_credential WHERE taxpayer = $1 AND kind = 'tax_type' AND tax_type = 'vat' AND status = 'invalid'`, fx.taxpayerRef)
-			incomeSerial := j30Scalar(t, a,
-				`SELECT serial FROM issued_credential WHERE taxpayer = $1 AND kind = 'tax_type' AND tax_type = 'income_tax' AND status = 'valid'`, fx.taxpayerRef)
-			j30Require(t, "credential serials are present", vatSerial != "" && incomeSerial != "", "vat=%q income=%q", vatSerial, incomeSerial)
-			vatCheck := j30VerifyCredential(t, a, vatSerial)
-			j30Require(t, "revoked VAT credential check",
-				vatCheck.SignatureValid && !vatCheck.Current && !vatCheck.Lapsed, "vat=%+v", vatCheck)
-			incomeCheck := j30VerifyCredential(t, a, incomeSerial)
-			j30Require(t, "current income credential check",
-				incomeCheck.SignatureValid && incomeCheck.Current && !incomeCheck.Lapsed, "income=%+v", incomeCheck)
-		}, closed},
+		{"the owner cannot request closure of one tax type", journey.ownerCannotRequestClosure, ready},
+		{"a closure request without a supporting reference is refused naming the field", journey.missingSupportingReferenceRefused, ready},
+		{"a closure request with a future event date is refused naming the field", journey.futureEventDateRefused, ready},
+		{"the maker requests closure of VAT with documentary evidence", journey.makerRequestsClosure, proposed},
+		{"approval before Accounting balance evidence is refused naming the balance gate", journey.approvalBeforeBalanceEvidenceRefused, proposed},
+		{"a prior-day snapshot is stale and the daily recheck leaves the gate failed", journey.staleSnapshotLeavesGateFailed, stale},
+		{"approval with stale balance evidence is refused naming the balance gate", journey.staleApprovalRefused, stale},
+		{"Accounting posts today's confirmed zero snapshot and the daily recheck clears the gate", journey.zeroSnapshotClearsGate, cleared},
+		{"the proposing maker cannot finalise the closure", journey.makerCannotFinalise, cleared},
+		{"an independent checker finalises the closure of VAT only", journey.checkerFinalisesClosure, closed},
+		{"the archived type and untouched income type read back with the closure record", journey.readsBackArchivedTypes, closed},
+		{"the owner downloads the VAT closure certificate and notice", journey.ownerDownloadsClosureDocuments, closed},
+		{"public credential checks show VAT revoked and income tax still current", journey.publicCredentialChecks, closed},
 	}
 	for _, step := range steps {
 		t.Logf("%s", step.name)
-		step.act(t)
-		j30Require(t, step.name, j30Snapshot(t, a, fx, requestRef) == step.want,
-			"state = %+v, want %+v", j30Snapshot(t, a, fx, requestRef), step.want)
+		step.act()
+		state := j30Snapshot(t, a, fx, journey.requestRef)
+		j30Require(t, step.name, state == step.want, "state = %+v, want %+v", state, step.want)
 	}
+}
+
+func j30ReadyState() j30State {
+	return j30State{
+		vat:                    "state=active end= archived= terminal= years=0 until=",
+		income:                 "state=active end= archived= terminal= years=0 until=",
+		request:                "",
+		reservations:           0,
+		balanceGate:            "none",
+		snapshots:              0,
+		truncations:            0,
+		vatCredential:          "valid:",
+		incomeCredential:       "valid:",
+		registrationCredential: "valid:",
+		closureDocuments:       "",
+		notices:                0,
+		certificates:           0,
+		closureHistory:         0,
+	}
+}
+
+func (j *j30Journey) statusPath() string {
+	return j30TypeStatusPath(j.fx.tin, j.fx.vatRef)
+}
+
+func (j *j30Journey) approvePath() string {
+	return j.statusPath() + "/" + j.requestRef + "/approve"
+}
+
+func (j *j30Journey) ownerCannotRequestClosure() {
+	j.t.Helper()
+	resp := j30Post(j.t, j.a, testTokenApplicant1, j.statusPath(), map[string]any{
+		"revision": 1, "proposed_state": "closed",
+		"reason": "Owner closure request", "supporting_reference": "CESS-J30",
+		"event_date": j.today, "verification": j.verification,
+	})
+	j30AssertProblem(j.t, resp, http.StatusForbidden)
+}
+
+func (j *j30Journey) missingSupportingReferenceRefused() {
+	j.t.Helper()
+	resp := j30Post(j.t, j.a, testTokenMakerA, j.statusPath(), map[string]any{
+		"revision": 1, "proposed_state": "closed",
+		"reason": "Type cessation", "event_date": j.today,
+	})
+	j30AssertProblem(j.t, resp, http.StatusUnprocessableEntity,
+		api.FieldError{Pointer: "/supporting_reference", Reason: "missing"})
+}
+
+func (j *j30Journey) futureEventDateRefused() {
+	j.t.Helper()
+	resp := j30Post(j.t, j.a, testTokenMakerA, j.statusPath(), map[string]any{
+		"revision": 1, "proposed_state": "closed",
+		"reason": "Type cessation", "supporting_reference": "CESS-J30",
+		"event_date": "2026-12-16",
+	})
+	j30AssertProblem(j.t, resp, http.StatusUnprocessableEntity,
+		api.FieldError{Pointer: "/event_date", Reason: "future_date"})
+}
+
+func (j *j30Journey) makerRequestsClosure() {
+	t, a, fx := j.t, j.a, j.fx
+	t.Helper()
+	resp := j30Post(t, a, testTokenMakerA, j.statusPath(), map[string]any{
+		"revision": 1, "proposed_state": "closed",
+		"reason":               "Cessation of VAT registration",
+		"supporting_reference": "CESS-J30", "event_date": j.today,
+		"verification": j.verification,
+	})
+	j30ExpectStatus(t, "propose VAT closure", resp, http.StatusOK)
+	var request j30StatusRequest
+	j30Decode(t, resp, &request)
+	j.requestRef = request.Reference
+	requestRef := j.requestRef
+	j30Require(t, "closure request reference is present", requestRef != "", "response=%+v", request)
+	j30Require(t, "closure request registration", request.Registration == fx.vatRef, "got %q", request.Registration)
+	j30Require(t, "closure request transition", request.PreviousState == "active" && request.ProposedState == "closed", "%+v", request)
+	j30Require(t, "closure request maker", request.Maker == "principal-maker-a", "got %q", request.Maker)
+	j30Require(t, "closure request state", request.DecisionState == "pending" && request.ReviewState == "pending" && request.ReviewRevision == 1, "%+v", request)
+	j30Require(t, "closure verification", request.VerificationState == "confirmed" && request.TerminalOutcome == "closure" && len(request.MissingProofs) == 0, "%+v", request)
+	j30Require(t, "closure evidence reference", request.SupportingReference == "CESS-J30" && request.EventDate == j.today, "%+v", request)
+
+	verified := j30Get(t, a, testTokenApplicant1, j.statusPath()+"/"+requestRef+"/verification")
+	j30ExpectStatus(t, "read closure verification", verified, http.StatusOK)
+	var view j30Verification
+	j30Decode(t, verified, &view)
+	j30Require(t, "verification view",
+		view.CaseReference == requestRef && view.Ground == "closure" && view.Source == "documentary_evidence" &&
+			view.Outcome == "confirmed" && len(view.MissingProofs) == 0 &&
+			view.EventDate == j.today && view.VerifiedBy == "principal-maker-a" &&
+			len(view.EvidenceItems) == 1 && view.EvidenceItems[0] == "closure_evidence" &&
+			len(view.EvidenceReferences) == 1 && view.EvidenceReferences[0] == "CESS-J30",
+		"verification=%+v", view)
+	j30AssertTruncation(t, a, fx, requestRef, j.today)
+}
+
+func (j *j30Journey) approvalBeforeBalanceEvidenceRefused() {
+	j.t.Helper()
+	resp := j30Post(j.t, j.a, testTokenCheckerA, j.approvePath(),
+		map[string]any{"revision": 1, "reason": "Independent closure review"})
+	j30AssertBlocked(j.t, resp, "balances:balance_unavailable")
+}
+
+func (j *j30Journey) staleSnapshotLeavesGateFailed() {
+	j.t.Helper()
+	snapshot := j30PostBalance(j.t, j.a, j.fx.vatRef, map[string]any{
+		"currency": "example", "cutoff": testInstant.AddDate(0, 0, -1).Format(time.RFC3339Nano),
+		"source_revision": "acct-j30-stale",
+		"debit":           "0", "credit": "0", "reserved_credit": "0",
+	})
+	j30Require(j.t, "stale snapshot response",
+		snapshot.Registration == j.fx.vatRef && snapshot.TaxType == "vat" &&
+			snapshot.Currency == "example" && snapshot.SourceRevision == "acct-j30-stale" &&
+			snapshot.Debit == "0.00" && snapshot.Credit == "0.00" && snapshot.ReservedCredit == "0.00" &&
+			snapshot.AvailableCredit == "0.00" && snapshot.Amount == "0.00" && snapshot.Kind == "none" &&
+			snapshot.Cutoff == testInstant.AddDate(0, 0, -1).Format(time.RFC3339) &&
+			snapshot.ReceivedAt == testInstant.Format(time.RFC3339),
+		"snapshot=%+v", snapshot)
+	j30DailyRun(j.t, j.a, j.today)
+}
+
+func (j *j30Journey) staleApprovalRefused() {
+	j.t.Helper()
+	resp := j30Post(j.t, j.a, testTokenCheckerA, j.approvePath(),
+		map[string]any{"revision": 1, "reason": "Independent closure review"})
+	j30AssertBlocked(j.t, resp, "balances:balance_stale")
+}
+
+func (j *j30Journey) zeroSnapshotClearsGate() {
+	j.t.Helper()
+	snapshot := j30PostBalance(j.t, j.a, j.fx.vatRef, map[string]any{
+		"currency": "example", "cutoff": testInstant.Format(time.RFC3339Nano),
+		"source_revision": "acct-j30-zero",
+		"debit":           "0", "credit": "0", "reserved_credit": "0",
+	})
+	j30Require(j.t, "cleared snapshot response",
+		snapshot.Registration == j.fx.vatRef && snapshot.TaxType == "vat" &&
+			snapshot.Currency == "example" && snapshot.SourceRevision == "acct-j30-zero" &&
+			snapshot.Debit == "0.00" && snapshot.Credit == "0.00" && snapshot.ReservedCredit == "0.00" &&
+			snapshot.AvailableCredit == "0.00" && snapshot.Amount == "0.00" && snapshot.Kind == "none" &&
+			snapshot.Cutoff == testInstant.Format(time.RFC3339) &&
+			snapshot.ReceivedAt == testInstant.Format(time.RFC3339),
+		"snapshot=%+v", snapshot)
+	j30DailyRun(j.t, j.a, j.today)
+}
+
+func (j *j30Journey) makerCannotFinalise() {
+	j.t.Helper()
+	resp := j30Post(j.t, j.a, testTokenMakerA, j.approvePath(),
+		map[string]any{"revision": 1, "reason": "Self approval attempt"})
+	j30AssertProblem(j.t, resp, http.StatusForbidden)
+}
+
+func (j *j30Journey) checkerFinalisesClosure() {
+	t, a, fx := j.t, j.a, j.fx
+	t.Helper()
+	resp := j30Post(t, a, testTokenCheckerA, j.approvePath(),
+		map[string]any{"revision": 1, "reason": "Independent closure review"})
+	j30ExpectStatus(t, "approve VAT closure", resp, http.StatusOK)
+	var closed j30Registration
+	j30Decode(t, resp, &closed)
+	j30Require(t, "closed VAT view",
+		closed.Reference == fx.vatRef && closed.Type == "vat" && closed.State == "closed" &&
+			closed.EffectiveEnd == j.today && closed.Archived && closed.ArchivedAt == testInstant.Format(time.RFC3339) &&
+			closed.TerminalEventDate == j.today && closed.RetentionYears == 10 &&
+			closed.RetentionUntil == "2036-12-15" && closed.ReadOnly,
+		"closed=%+v", closed)
+	j30Require(t, "archive closure references",
+		j30Scalar(t, a, `SELECT closure_request || ':' || closure_evidence FROM type_registration WHERE reference = $1`, fx.vatRef) == j.requestRef+":CESS-J30",
+		"archive references mismatch")
+	j30WaitFor(t, "closure certificate and notice", func() (bool, error) {
+		var count int64
+		err := a.store.QueryRow(t.Context(),
+			`SELECT count(*) FROM issued_credential
+			 WHERE taxpayer = $1 AND kind IN ('deregistration_certificate', 'deregistration_notice')
+			   AND tax_type = 'vat' AND status = 'valid'`, fx.taxpayerRef).Scan(&count)
+		return count == 2, err
+	})
+}
+
+func (j *j30Journey) readsBackArchivedTypes() {
+	t, a, fx := j.t, j.a, j.fx
+	t.Helper()
+	resp := j30Get(t, a, testTokenApplicant1, "/api/v1/taxpayers/"+fx.tin+"/tax-types")
+	j30ExpectStatus(t, "read tax types", resp, http.StatusOK)
+	var registrations []j30Registration
+	j30Decode(t, resp, &registrations)
+	vat, income := j30FindType(t, registrations, "vat"), j30FindType(t, registrations, "income_tax")
+	j30Require(t, "read-back VAT",
+		vat.Reference == fx.vatRef && vat.State == "closed" && vat.EffectiveEnd == j.today &&
+			vat.Archived && vat.ReadOnly && vat.RetentionYears == 10 && vat.RetentionUntil == "2036-12-15",
+		"vat=%+v", vat)
+	j30Require(t, "read-back income tax",
+		income.Reference == fx.incomeRef && income.State == "active" &&
+			income.EffectiveEnd == "" && !income.Archived && !income.ReadOnly,
+		"income=%+v", income)
+	j30AssertClosureRecord(t, vat, fx.vatRef, j.requestRef, j.today)
+	for _, entry := range income.History {
+		j30Require(t, "income tax has no closure history", entry.Action != "type_registration_closed", "%+v", entry)
+	}
+}
+
+func (j *j30Journey) ownerDownloadsClosureDocuments() {
+	t, a := j.t, j.a
+	t.Helper()
+	for _, kind := range []string{"certificate", "notice"} {
+		path := "/api/v1/profile/closures/" + j.requestRef + "/" + kind
+		other := j30Get(t, a, testTokenApplicant2, path)
+		j30ExpectStatus(t, "other applicant closure "+kind, other, http.StatusNotFound)
+		resp := j30Get(t, a, testTokenApplicant1, path)
+		j30ExpectStatus(t, "owner closure "+kind, resp, http.StatusOK)
+		j30Require(t, "closure "+kind+" headers",
+			strings.HasPrefix(resp.Header.Get("Content-Type"), "application/pdf") &&
+				resp.Header.Get("Cache-Control") == "no-store" &&
+				strings.Contains(resp.Header.Get("Content-Disposition"), "deregistration-"+kind+".pdf"),
+			"headers=%v", resp.Header)
+		for _, field := range []string{
+			"/StructTreeRoot", "/Alt ", "(Deregistration " + kind + ")",
+			"15 December 2026", "Closure scope: Tax type vat",
+		} {
+			j30Require(t, "closure "+kind+" contains "+field,
+				bytes.Contains(resp.Body, []byte(field)), "body=%s", resp.Body)
+		}
+	}
+}
+
+func (j *j30Journey) publicCredentialChecks() {
+	t, a, fx := j.t, j.a, j.fx
+	t.Helper()
+	vatSerial := j30Scalar(t, a,
+		`SELECT serial FROM issued_credential WHERE taxpayer = $1 AND kind = 'tax_type' AND tax_type = 'vat' AND status = 'invalid'`, fx.taxpayerRef)
+	incomeSerial := j30Scalar(t, a,
+		`SELECT serial FROM issued_credential WHERE taxpayer = $1 AND kind = 'tax_type' AND tax_type = 'income_tax' AND status = 'valid'`, fx.taxpayerRef)
+	j30Require(t, "credential serials are present", vatSerial != "" && incomeSerial != "", "vat=%q income=%q", vatSerial, incomeSerial)
+	vatCheck := j30VerifyCredential(t, a, vatSerial)
+	j30Require(t, "revoked VAT credential check",
+		vatCheck.SignatureValid && !vatCheck.Current && !vatCheck.Lapsed, "vat=%+v", vatCheck)
+	incomeCheck := j30VerifyCredential(t, a, incomeSerial)
+	j30Require(t, "current income credential check",
+		incomeCheck.SignatureValid && incomeCheck.Current && !incomeCheck.Lapsed, "income=%+v", incomeCheck)
 }
 
 // j30PrepareTaxpayer registers and approves an organisation, verifies its
