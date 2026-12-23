@@ -199,7 +199,7 @@ func insertDeregistrationRefund(ctx context.Context, tx pgx.Tx,
 	))
 	if err == nil {
 		return inserted, true, audit.WriteState(ctx, tx, audit.StateChange{
-			Target: inserted.Reference, Kind: "deregistration_refund", Action: "refund_requested", After: inserted.State, At: inserted.CreatedAt,
+			Target: inserted.Reference, Kind: deregistrationRefundKind, Action: "refund_requested", After: inserted.State, At: inserted.CreatedAt,
 		})
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
@@ -245,7 +245,7 @@ func confirmDeregistrationRefund(ctx context.Context, tx pgx.Tx, evidence Refund
 			return DeregistrationRefundRequest{}, fmt.Errorf("confirm deregistration refund request: %w", err)
 		}
 		return confirmed, audit.WriteState(ctx, tx, audit.StateChange{
-			Target: reference, Kind: "deregistration_refund", Action: "refund_confirmed", Before: existing.State, After: confirmed.State, At: now,
+			Target: reference, Kind: deregistrationRefundKind, Action: "refund_confirmed", Before: existing.State, After: confirmed.State, At: now,
 		})
 	default:
 		return DeregistrationRefundRequest{}, ErrDeregistrationRefundRejected
