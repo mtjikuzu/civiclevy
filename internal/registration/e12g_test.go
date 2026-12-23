@@ -18,6 +18,9 @@ func TestE12gMarriedSubmissionMissingSpouseName(t *testing.T) {
 	if issue, ok := findIssue(decodeProblem(t, rec).Errors, "/profile/spouse_name"); !ok || issue.Reason != "missing" {
 		t.Fatal(rec.Body.String())
 	}
+	requireRefusalRecorded(t, s, "principal-owner", draft.Reference, "validation_failed", 1)
+	requireRows(t, s, "application state", 1, `SELECT count(*) FROM party_application WHERE reference=$1 AND state='draft'`, draft.Reference)
+	requireRows(t, s, "submission history", 0, `SELECT count(*) FROM history_record WHERE target=$1 AND action='application_submitted'`, draft.Reference)
 }
 
 func TestE12gUnissuedSpouseTINDoesNotDiscloseOtherParties(t *testing.T) {
@@ -38,6 +41,13 @@ func TestE12gUnissuedSpouseTINDoesNotDiscloseOtherParties(t *testing.T) {
 			t.Fatal(rec.Body.String())
 		}
 	}
+	// Each refusal is recorded against the applicant only. The other party named
+	// by the issued organisation TIN is never an audit or history target.
+	requireRows(t, s, "refusal audit rows", 3, `SELECT count(*) FROM audit_record WHERE action='refusal' AND outcome='failed' AND actor='principal-other' AND reason='validation_failed'`)
+	requireRows(t, s, "refusal history rows", 3, `SELECT count(*) FROM history_record WHERE action='refusal' AND actor='principal-other' AND reason='validation_failed'`)
+	requireRows(t, s, "rows naming the other party", 0, `SELECT count(*) FROM audit_record WHERE target=$1 AND action='refusal'`, org.Party)
+	requireRows(t, s, "stored applications", 0, `SELECT count(*) FROM party_application WHERE state<>'completed'`)
+	requireRows(t, s, "draft history", 0, `SELECT count(*) FROM history_record WHERE action='draft_created' AND actor='principal-other'`)
 }
 
 func TestE12gIssuedIndividualSpouseSurvivesInvalidRevisions(t *testing.T) {
@@ -67,6 +77,11 @@ func TestE12gIssuedIndividualSpouseSurvivesInvalidRevisions(t *testing.T) {
 	rec := submitDraft(t, s, tokenOther, draft.Reference, 1, "")
 	assertStatus(t, rec, http.StatusOK)
 	saved := decodeApp(t, rec).Profile
+	// The two refused revisions left no new stored revision, and the one
+	// submission is in history.
+	requireRows(t, s, "stored revisions", 1, `SELECT count(*) FROM party_application_version WHERE application=$1`, draft.Reference)
+	requireRefusalRecorded(t, s, "principal-other", draft.Reference, "validation_failed", 2)
+	requireRows(t, s, "submission history", 1, `SELECT count(*) FROM history_record WHERE target=$1 AND action='application_submitted'`, draft.Reference)
 	if *saved.MaritalStatus != "married" || *saved.SpouseName != "Declared Name" || *saved.SpouseTIN != spouse.Taxpayer.TIN || strings.Contains(rec.Body.String(), "Lovelace") {
 		t.Fatal(rec.Body.String())
 	}

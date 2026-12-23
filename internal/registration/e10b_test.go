@@ -84,6 +84,15 @@ func TestE10bRefundsSeesActiveThroughJuneAndExpiredJuly(t *testing.T) {
 	assertRefund(t, s, serial, "active")
 	clk.Set(time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC))
 	assertRefund(t, s, serial, "expired")
+	// Issue left one approved request and one valid credential carrying the
+	// serial, ceiling dates and two signatories. Expiry is read from the dates, so
+	// nothing in storage changed when the clock passed 30 June.
+	requireRows(t, s, "approved request by the independent checker", 1, `SELECT count(*) FROM refund_certificate_request WHERE maker='principal-maker-checker-a' AND approved_by='principal-checker-a' AND valid_from='2026-04-01' AND valid_until='2026-06-30' AND cardinality(signatories)=2 AND previous_serial=''`)
+	requireRows(t, s, "stored valid credential", 1, `SELECT count(*) FROM issued_credential WHERE kind='vat_refund' AND serial=$1 AND status='valid' AND valid_until='2026-06-30' AND invalidated_at IS NULL`, serial)
+	requireRows(t, s, "proposal history", 1, `SELECT count(*) FROM history_record WHERE action='refund_certificate_proposed' AND actor='principal-maker-checker-a'`)
+	requireRows(t, s, "approval history", 1, `SELECT count(*) FROM history_record WHERE action='refund_certificate_approved' AND actor='principal-checker-a'`)
+	requireRows(t, s, "credential issue history", 1, `SELECT count(*) FROM history_record WHERE action='credential_issued' AND actor='principal-checker-a'`)
+	requireRows(t, s, "refused approvals", 2, `SELECT count(*) FROM history_record WHERE action='refusal' AND ((actor='principal-maker-checker-a' AND reason='forbidden') OR (actor='principal-checker-b' AND reason='not_found'))`)
 }
 
 func TestE10bRevocationImmediatelyInvalidatesRenewalAndKeepsPredecessorInvalid(t *testing.T) {
@@ -96,6 +105,14 @@ func TestE10bRevocationImmediatelyInvalidatesRenewalAndKeepsPredecessorInvalid(t
 	revokeMission(t, s, clk, path)
 	assertRefund(t, s, second, "revoked")
 	assertRefund(t, s, first, "revoked")
+	// Two serials were issued and both are now invalid in storage. Renewal
+	// revoked the first, and loss of accreditation revoked the second.
+	requireRows(t, s, "stored credentials", 2, `SELECT count(*) FROM issued_credential WHERE kind='vat_refund'`)
+	requireRows(t, s, "invalid credentials", 2, `SELECT count(*) FROM issued_credential WHERE kind='vat_refund' AND status='invalid' AND invalidated_at IS NOT NULL`)
+	requireRows(t, s, "renewal link", 1, `SELECT count(*) FROM refund_certificate_request WHERE previous_serial=$1`, first)
+	requireRows(t, s, "revocation history", 2, `SELECT count(*) FROM history_record WHERE action='credential_revoked' AND actor='principal-checker-a'`)
+	requireRows(t, s, "accreditation revocation history", 1, `SELECT count(*) FROM history_record WHERE action='accreditation_status_approved' AND reason='Accreditation lost' AND previous_state='active' AND next_state='revoked'`)
+	requireRows(t, s, "refund status indexes", 2, `SELECT count(DISTINCT status_index) FROM issued_credential WHERE kind='vat_refund'`)
 }
 
 func revokeMission(t *testing.T, s *testServer, clk *mutableClock, path string) {
@@ -131,4 +148,11 @@ func TestE10bRefusesInvalidTermsAndConcurrentReplacement(t *testing.T) {
 	assertStatus(t, s.request(t, tokenOwner, http.MethodGet, refundsAPI+serial, "", ""), http.StatusForbidden)
 	assertStatus(t, s.request(t, tokenService, http.MethodGet, refundsAPI+"unknown", "", ""), http.StatusNotFound)
 	assertRefund(t, s, serial, "active")
+	// Refused proposals stored nothing. The pending request never became a
+	// credential, and the one serial stays the only valid credential.
+	requireRows(t, s, "stored requests", 2, `SELECT count(*) FROM refund_certificate_request`)
+	requireRows(t, s, "approved requests", 1, `SELECT count(*) FROM refund_certificate_request WHERE credential IS NOT NULL`)
+	requireRows(t, s, "unapproved pending request", 1, `SELECT count(*) FROM refund_certificate_request WHERE credential IS NULL AND approved_by IS NULL`)
+	requireRows(t, s, "valid credentials", 1, `SELECT count(*) FROM issued_credential WHERE kind='vat_refund' AND status='valid' AND serial=$1`, serial)
+	requireRows(t, s, "approval history", 1, `SELECT count(*) FROM history_record WHERE action='refund_certificate_approved'`)
 }
