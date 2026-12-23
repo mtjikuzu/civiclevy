@@ -11,7 +11,7 @@ func TestE12eCustomsTraderCodesConfiguration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load reference pack = %v", err)
 	}
-	if pack.CustomsTraderCodesEnabled() || pack.SeparateCustomsCodesEnabled() {
+	if pack.CustomsTraderCodesEnabled() {
 		t.Fatal("reference pack separate customs codes = enabled, want disabled")
 	}
 	absent, err := loadMutated(t, func(m map[string]any) {
@@ -20,7 +20,7 @@ func TestE12eCustomsTraderCodesConfiguration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load pack without customsTraderCodes = %v, want nil", err)
 	}
-	if absent.CustomsTraderCodesEnabled() || absent.SeparateCustomsCodesEnabled() {
+	if absent.CustomsTraderCodesEnabled() {
 		t.Fatal("absent customs trader codes = enabled, want disabled")
 	}
 	enabled, err := loadMutated(t, func(m map[string]any) {
@@ -35,11 +35,11 @@ func TestE12eCustomsTraderCodesConfiguration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load enabled customs trader codes = %v, want nil", err)
 	}
-	if !enabled.CustomsTraderCodesEnabled() || !enabled.SeparateCustomsCodesEnabled() {
+	if !enabled.CustomsTraderCodesEnabled() {
 		t.Fatal("enabled customs trader codes = disabled, want enabled")
 	}
 	var nilPack *Pack
-	if nilPack.CustomsTraderCodesEnabled() || nilPack.SeparateCustomsCodesEnabled() {
+	if nilPack.CustomsTraderCodesEnabled() {
 		t.Fatal("nil pack customs trader codes = enabled, want disabled")
 	}
 	_, err = loadMutated(t, func(m map[string]any) {

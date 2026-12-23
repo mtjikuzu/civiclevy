@@ -2,16 +2,12 @@ package registration
 
 import (
 	"encoding/json"
-	"fmt"
-	"io"
-	"log/slog"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/party"
-	"github.com/mtjikuzu/civiclevy/internal/protected"
 )
 
 const (
@@ -34,47 +30,6 @@ type EffectiveProfile struct {
 	Profile       party.Profile `json:"profile"`
 }
 
-// ProfileFieldFact is one indexed protected field change. Values stay sealed
-// at rest and redact themselves when formatted or logged.
-type ProfileFieldFact struct {
-	Party         string          `json:"party"`
-	Revision      int             `json:"revision"`
-	FieldPath     string          `json:"field_path"`
-	EffectiveDate string          `json:"effective_date"`
-	RecordedAt    time.Time       `json:"recorded_at"`
-	Application   string          `json:"application,omitempty"`
-	ChangeSet     string          `json:"change_set,omitempty"`
-	Before        protected.Value `json:"before"`
-	After         protected.Value `json:"after"`
-}
-
-func (f ProfileFieldFact) safeText() string {
-	return "ProfileFieldFact{party:" + f.Party + ", revision:" + fmt.Sprintf("%d", f.Revision) +
-		", field_path:" + f.FieldPath + ", effective_date:" + f.EffectiveDate +
-		", recorded_at:" + f.RecordedAt.UTC().Format(time.RFC3339) +
-		", before:" + redactedFieldChange + ", after:" + redactedFieldChange + "}"
-}
-
-// String returns a redacted representation.
-func (f ProfileFieldFact) String() string {
-	return f.safeText()
-}
-
-// Format redacts protected values for every fmt verb.
-func (f ProfileFieldFact) Format(state fmt.State, _ rune) {
-	_, _ = io.WriteString(state, f.safeText())
-}
-
-// GoString returns a redacted Go-syntax representation for %#v.
-func (f ProfileFieldFact) GoString() string {
-	return f.safeText()
-}
-
-// LogValue redacts protected values for slog.
-func (f ProfileFieldFact) LogValue() slog.Value {
-	return slog.StringValue(f.safeText())
-}
-
 type profileIntervalRecordInput struct {
 	Party         string
 	Revision      int
@@ -86,18 +41,6 @@ type profileIntervalRecordInput struct {
 	Office        string
 	RequestID     string
 	Reason        string
-}
-
-type storedFieldFactRow struct {
-	Party         string
-	Revision      int
-	FieldPath     string
-	EffectiveDate string
-	RecordedAt    time.Time
-	Application   string
-	ChangeSet     string
-	BeforeCipher  []byte
-	AfterCipher   []byte
 }
 
 func resolveEffectiveDate(requested string, now time.Time) string {
