@@ -156,6 +156,30 @@ Reuse exact money arithmetic, dated pack lookup, approval checks and job claims.
 
 Give each movement kind one writer. Append balanced entries and reverse errors by reference. Never infer settlement from delivery or zero from a failed read ([ADR 0004](docs/adr/0004-ledger.md)).
 
+### PostgreSQL records for clearance
+
+Each child table below uses `registration` to reference the tax-type
+registration, not the taxpayer's TIN. One registration can have many rows
+in each table.
+
+```text
+type_registration.reference
+  |-- registration_balance_snapshot.registration     Accounting evidence
+  |-- type_registration_status_request.registration  proposed change
+  `-- suspension_case.registration                   clearance and decision
+```
+
+[Migration 00197](internal/store/migrations/00197_registration_balance_snapshot.sql)
+stores append-only snapshots. Amounts are in minor units. The combination of
+registration, currency and source revision identifies a replay. For each
+registration and currency the service reads the highest `id`, not the largest
+`cutoff`. It then checks freshness. A stale latest post is not a zero balance.
+
+[Migration 00198](internal/store/migrations/00198_type_status_suspension_terms.sql)
+stores `reason_code`, `end_date` and `evidence_references` on the proposal.
+An end date requires a non-blank reason code. Approval copies the terms to
+the suspension case for expiry review; it does not by itself suspend the type.
+
 ### Bound background work
 
 Publish committed facts, claim resumable batches and serve dated reports outside the live write path. Reserve connection and worker capacity for interactive traffic ([ADR 0005](docs/adr/0005-peak-load-and-reporting.md)).
