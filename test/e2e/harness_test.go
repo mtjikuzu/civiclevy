@@ -31,6 +31,7 @@ const (
 	testTokenApplicant1         = "applicant-1"
 	testTokenApplicant2         = "applicant-2"
 	testTokenMakerA             = "maker-a"
+	testTokenMakerA2            = "maker-a2"
 	testTokenMakerB             = "maker-b"
 	testTokenCheckerA           = "checker-a"
 	testTokenCheckerA2          = "checker-a2"
@@ -252,8 +253,8 @@ func startAppWithOptions(t *testing.T, dbURL string, adjust func(*countrypack.Pa
 	}
 
 	// Build the handler set exactly as the binary does with synthetic
-	// principals enabled. Only the clock, the resolver wrapper and the
-	// evidence scanner differ (accepted limits L5 and L6).
+	// principals enabled. Only the clock, the harness-only test principals in
+	// the resolver wrapper and the evidence scanner differ (accepted limits L5, L6).
 	getenv := func(key string) string {
 		if key == wiring.SyntheticPrincipalsEnv {
 			return "enabled"
@@ -312,11 +313,19 @@ func startAppWithOptions(t *testing.T, dbURL string, adjust func(*countrypack.Pa
 }
 
 // journeyPrincipals is the production synthetic principal table plus the
-// dual-role checker-supervisor that high-risk approval requires. The production
-// table has separate checker and supervisor principals; the package suite
-// likewise uses a dedicated dual-role principal for this decision.
+// test-only principals these journeys need: a second office A maker for an
+// independent reactivation after suspension, and the dual-role
+// checker-supervisor that high-risk approval requires. The production table
+// has separate checker and supervisor principals; the package suite likewise
+// uses a dedicated dual-role principal for this decision.
 func journeyPrincipals() map[string]auth.Principal {
 	principals := wiring.DemoPrincipals()
+	principals["maker-a2"] = auth.Principal{
+		ID:      "principal-maker-a2",
+		Roles:   []auth.Role{auth.RoleMaker},
+		Office:  "A",
+		Offices: []auth.Office{"A"},
+	}
 	principals[testTokenCheckerSupervisorA] = auth.Principal{
 		ID:      "principal-checker-supervisor-a",
 		Roles:   []auth.Role{auth.RoleChecker, auth.RoleSupervisor},
