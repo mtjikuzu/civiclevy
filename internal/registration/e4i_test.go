@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"sync"
 	"testing"
 	"time"
@@ -11,8 +12,8 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/clearance"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
-	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 )
 
@@ -200,11 +201,11 @@ func TestE4iCase1GivenUnfiledFinalReturnWhenClearanceRunsTwiceOwnerAndOfficerOnc
 	r4iAssertOfficerTaskAndGateLink(t, fx, statusReq.Reference, ownerEvent.ID)
 	r4iAssertRerunsKeepSingleNoticeAndTask(t, fx, ownerNoticeType, statusReq.Reference, ownerEvent.ID)
 
-	clearance := e4cClearance(t, fx, statusReq.Reference)
-	if !clearance.ClosureBlocked || clearance.State != DeregistrationClearanceStateBlocked {
-		t.Fatalf("clearance with unfiled final return = %+v, want blocked", clearance)
+	gates := e4cClearance(t, fx, statusReq.Reference)
+	if !gates.ClosureBlocked || gates.State != DeregistrationClearanceStateBlocked {
+		t.Fatalf("clearance with unfiled final return = %+v, want blocked", gates)
 	}
-	returnsGate := e4cGate(t, clearance, SuspensionCheckUnpostedReturns)
+	returnsGate := e4cGate(t, gates, SuspensionCheckUnpostedReturns)
 	if returnsGate.Outcome != SuspensionCheckFailed ||
 		returnsGate.Reason != DeregistrationReasonUnfiledReturn {
 		t.Fatalf("returns gate = %+v, want unfiled return failure", returnsGate)
@@ -214,8 +215,10 @@ func TestE4iCase1GivenUnfiledFinalReturnWhenClearanceRunsTwiceOwnerAndOfficerOnc
 }
 
 // Given 1 net credit and no open cases or returns, when Accounting is
-// unavailable and later acknowledges the refund clearance event, then the same
-// key is retried and closure waits for confirmed settlement.
+// unavailable, the dispatcher retries the refund clearance task under the same
+// key until Accounting acknowledges it. Acknowledgement alone does not clear
+// the balance gate; once Accounting posts its settlement through the route, the
+// next daily recheck clears it and the checker's approval closes the taxpayer.
 func TestE4iCase2GivenNetCreditAccountingUnavailableThenAcknowledgesSameKeyAndClosureWaits(t *testing.T) {
 	t.Parallel()
 	fx := newE4cFixture(t, "000000992", "Bram", "Brook")
@@ -228,7 +231,7 @@ func TestE4iCase2GivenNetCreditAccountingUnavailableThenAcknowledgesSameKeyAndCl
 
 	e4iAssertRefundStateRequested(t, fx, statusReq.Reference)
 
-	receiver := e4iAccountingReceiverWithFailure(fx)
+	receiver := e4iAccountingReceiverWithFailure(t, fx)
 	dispatcher := e4iAccountingDispatcher(t, fx, receiver)
 	e4iAssertFirstDispatchFails(t, dispatcher, receiver, event, expectedKey)
 	e4iAssertPendingRefundReplay(t, fx, statusReq.Reference)
@@ -238,14 +241,20 @@ func TestE4iCase2GivenNetCreditAccountingUnavailableThenAcknowledgesSameKeyAndCl
 
 	e4cRunDaily(t, fx, "req-e4i-2-acked")
 	e4iAssertRefundStateRequested(t, fx, statusReq.Reference)
-	e4cAssertBlockedApproval(t, e4cAttemptApproval(t, fx, statusReq.Reference))
+	e4cAssertBlockedApproval(t, e4cAttemptApproval(t, fx, statusReq.Reference),
+		SuspensionCheckBalances+":"+DeregistrationReasonCreditRefundPending)
 	r4cAssertGate(t, e4cClearance(t, fx, statusReq.Reference), SuspensionCheckBalances, SuspensionCheckFailed, DeregistrationReasonCreditRefundPending)
-	evidence := RefundSettlement{statusReq.Reference, fx.vat.Reference, event.Data.TaskPayload.RefundReference}
-	if _, err := fx.s.svc.ConfirmRefundSettlementForTask(t.Context(), ScheduledServicePrincipal(), "accounting-settled", event, evidence); err != nil {
-		t.Fatal(err)
-	}
+	settled := e4cSettle(t, fx, tokenService, fx.vat.Reference, statusReq.Reference,
+		event.Data.TaskPayload.RefundReference, "accounting-settled")
+	assertStatus(t, settled, http.StatusOK)
 	e4cRunDaily(t, fx, "req-e4i-2-settled")
 	e4iAssertSettledRefundAndApproval(t, fx, statusReq.Reference, expectedKey)
+	requireEqual(t, "Accounting deliveries", len(e4iReceiverIDs(receiver)), 2)
+}
+
+func e4iReceiverIDs(r *e4iAccountingReceiver) []string {
+	_, ids, _ := r.snapshot()
+	return ids
 }
 
 func e4iAssertRefundClearanceEvent(t *testing.T, event outbox.Event, expectedKey, caseRef string) {
@@ -273,10 +282,15 @@ func e4iAssertRefundStateRequested(t *testing.T, fx *e4cFixture, caseRef string)
 	}
 }
 
-func e4iAccountingReceiverWithFailure(fx *e4cFixture) *e4iAccountingReceiver {
-	inner := delivery.NewLocalReceiver(fx.s.store, fx.clock,
-		delivery.WithReceiverName(outbox.TaskDestinationAccounting))
-	return &e4iAccountingReceiver{inner: inner, failCalls: 1}
+// e4iAccountingReceiverWithFailure fails the first delivery, then hands the
+// task to the local task router the shipped binary registers for Accounting.
+func e4iAccountingReceiverWithFailure(t *testing.T, fx *e4cFixture) *e4iAccountingReceiver {
+	t.Helper()
+	router, err := clearance.NewLocalTaskRouter(fx.s.store, fx.clock)
+	if err != nil {
+		t.Fatalf("local task router: %v", err)
+	}
+	return &e4iAccountingReceiver{inner: router, failCalls: 1}
 }
 
 func e4iAssertFirstDispatchFails(t *testing.T, dispatcher *delivery.Dispatcher,
@@ -348,9 +362,9 @@ func e4iAssertSettledRefundAndApproval(t *testing.T, fx *e4cFixture, caseRef, ex
 		caseRef); got != DeregistrationRefundStateConfirmed+":true" {
 		t.Fatalf("refund state after scoped acknowledgement = %q, want confirmed", got)
 	}
-	clearance := e4cClearance(t, fx, caseRef)
-	if clearance.ClosureBlocked || clearance.State != DeregistrationClearanceStateCleared {
-		t.Fatalf("clearance after settlement = %+v, want cleared", clearance)
+	gates := e4cClearance(t, fx, caseRef)
+	if gates.ClosureBlocked || gates.State != DeregistrationClearanceStateCleared {
+		t.Fatalf("clearance after settlement = %+v, want cleared", gates)
 	}
 	if got := scalarInt(t, fx.s.store,
 		`SELECT count(*) FROM domain_events_outbox WHERE event_type = $1`,
@@ -361,12 +375,10 @@ func e4iAssertSettledRefundAndApproval(t *testing.T, fx *e4cFixture, caseRef, ex
 		DeregistrationTaskActionRefund); got != 1 {
 		t.Fatalf("refund tasks after settlement = %d, want 1", got)
 	}
-	view, err := fx.s.svc.ApproveTaxpayerStatus(t.Context(), e4bChecker,
-		"req-e4i-2-approve", fx.app.Taxpayer.TIN, caseRef,
-		TypeStatusDecisionRequest{Reason: stringPtr("refund settled")})
-	if err != nil || view.Status != TaxpayerStatusDeregistered {
-		t.Fatalf("approval after settlement = %+v/%v", view, err)
-	}
+	r4cAssertApprovedDeregistered(t, fx, caseRef, "refund settled")
+	requireRows(t, fx.s, "formal closure notices", 1,
+		`SELECT count(*) FROM domain_events_outbox WHERE event_type = $1`,
+		outbox.EventType(outbox.ActionDeregistrationNotice))
 	if got := scalarString(t, fx.s.store,
 		`SELECT data->>'idempotency_key' FROM domain_events_outbox WHERE event_type = $1`,
 		outbox.RefundClearanceEventType); got != expectedKey {
@@ -374,8 +386,8 @@ func e4iAssertSettledRefundAndApproval(t *testing.T, fx *e4cFixture, caseRef, ex
 	}
 }
 
-// The acknowledgement path is scoped to the refund/clearance subject: an
-// acknowledgement for another case or tax type cannot confirm this refund.
+// The settlement route is scoped to the refund clearance subject: a
+// settlement for another case or tax type cannot confirm this refund.
 func TestE4iScopedRefundAcknowledgementCannotConfirmAnotherSubject(t *testing.T) {
 	t.Parallel()
 	fx := newE4cFixture(t, "000000993", "Cora", "Cove")
@@ -383,119 +395,108 @@ func TestE4iScopedRefundAcknowledgementCannotConfirmAnotherSubject(t *testing.T)
 	statusReq := e4cProposeDeregistration(t, fx, "CESS-E4I-3")
 
 	refund := deregistrationRefundReference(statusReq.Reference, "vat")
-	evidence := RefundSettlement{statusReq.Reference, fx.vat.Reference, refund}
-	if _, err := fx.s.svc.ConfirmDeregistrationRefund(t.Context(), auth.Principal{}, "req",
-		evidence); !errors.Is(err, domain.ErrForbidden) {
-		t.Fatalf("anonymous acknowledgment = %v, want forbidden", err)
+	reg := fx.vat.Reference
+	assertStatus(t, e4cSettle(t, fx, "", reg, statusReq.Reference, refund, ""), http.StatusUnauthorized)
+	for i, tc := range []struct{ name, caseRef, refundRef string }{
+		{"another case", "other-case", refund},
+		{"another tax type", statusReq.Reference, deregistrationRefundReference(statusReq.Reference, "income_tax")},
+	} {
+		e4cAssertSettlementRefused(t, fx, e4cSettle(t, fx, tokenService, reg, tc.caseRef, tc.refundRef, ""),
+			http.StatusNotFound, "principal-service", refusalReasonNotFound, int64(i+1))
 	}
-	if _, err := fx.s.svc.ConfirmDeregistrationRefund(t.Context(), ScheduledServicePrincipal(), "req",
-		RefundSettlement{"other-case", fx.vat.Reference, refund}); !errors.Is(err, ErrDeregistrationRefundNotFound) {
-		t.Fatalf("acknowledgement for another case = %v, want not found", err)
-	}
-	if _, err := fx.s.svc.ConfirmDeregistrationRefund(t.Context(), ScheduledServicePrincipal(), "req",
-		RefundSettlement{statusReq.Reference, fx.vat.Reference, deregistrationRefundReference(statusReq.Reference, "income_tax")}); !errors.Is(err, ErrDeregistrationRefundNotFound) {
-		t.Fatalf("acknowledgement for another tax type = %v, want not found", err)
-	}
-	if _, err := fx.s.svc.ConfirmDeregistrationRefund(t.Context(), ScheduledServicePrincipal(), "req",
-		RefundSettlement{statusReq.Reference, fx.vat.Reference, " "}); !errors.Is(err, ErrDeregistrationRefundNotFound) {
-		t.Fatalf("blank scoped acknowledgement = %v, want not found", err)
-	}
-	if got := scalarString(t, fx.s.store,
-		`SELECT state FROM deregistration_refund_request WHERE case_ref = $1 AND tax_type = 'vat'`,
-		statusReq.Reference); got != DeregistrationRefundStateRequested {
-		t.Fatalf("refund state after mismatched acknowledgements = %q, want requested", got)
-	}
-	e4cAssertBlockedApproval(t, e4cAttemptApproval(t, fx, statusReq.Reference))
+	e4cAssertSettlementRefused(t, fx, e4cSettle(t, fx, tokenService, reg, statusReq.Reference, " ", ""),
+		http.StatusUnprocessableEntity, "principal-service", refusalReasonValidationFailed, 1)
+	e4iAssertRefundStateRequested(t, fx, statusReq.Reference)
+	e4cAssertBlockedApproval(t, e4cAttemptApproval(t, fx, statusReq.Reference),
+		SuspensionCheckBalances+":"+DeregistrationReasonCreditRefundPending)
 	e4iAssertActive(t, fx)
 
-	explicit, err := fx.s.svc.ConfirmDeregistrationRefund(t.Context(), ScheduledServicePrincipal(),
-		"req-e4i-3-ack", evidence)
-	if err != nil || explicit.State != DeregistrationRefundStateConfirmed || explicit.ConfirmedAt == nil {
-		t.Fatalf("scoped acknowledgement = %+v/%v", explicit, err)
+	first := e4cSettle(t, fx, tokenService, reg, statusReq.Reference, refund, "")
+	assertStatus(t, first, http.StatusOK)
+	explicit := e4cDecodeRefund(t, first)
+	if explicit.State != DeregistrationRefundStateConfirmed || explicit.ConfirmedAt == nil {
+		t.Fatalf("scoped settlement = %+v", explicit)
 	}
-	again, err := fx.s.svc.ConfirmDeregistrationRefund(t.Context(), ScheduledServicePrincipal(),
-		"req-e4i-3-ack-again", evidence)
-	if err != nil || again.State != DeregistrationRefundStateConfirmed ||
-		again.ConfirmedAt == nil || !again.ConfirmedAt.Equal(*explicit.ConfirmedAt) {
-		t.Fatalf("idempotent scoped acknowledgement = %+v/%v", again, err)
+	again := e4cSettle(t, fx, tokenService, reg, statusReq.Reference, refund, "")
+	assertStatus(t, again, http.StatusOK)
+	if repeat := e4cDecodeRefund(t, again); repeat.State != DeregistrationRefundStateConfirmed ||
+		repeat.ConfirmedAt == nil || !repeat.ConfirmedAt.Equal(*explicit.ConfirmedAt) {
+		t.Fatalf("idempotent scoped settlement = %+v", repeat)
 	}
-	if count := scalarInt(t, fx.s.store, `SELECT count(*) FROM mutation_audit WHERE target=$1 AND action='refund_confirmed'
- AND previous_state='requested' AND next_state='confirmed' AND correlation_reference='req-e4i-3-ack'`, explicit.Reference); count != 1 {
-		t.Fatalf("refund confirmation evidence count = %d", count)
-	}
+	requireRows(t, fx.s, "refund confirmation evidence", 1, `SELECT count(*) FROM mutation_audit WHERE target=$1 AND action='refund_confirmed'
+ AND previous_state='requested' AND next_state='confirmed' AND correlation_reference=$2`,
+		explicit.Reference, first.Header().Get("X-Request-Id"))
 	e4cRunDaily(t, fx, "req-e4i-3-daily")
-	clearance := e4cClearance(t, fx, statusReq.Reference)
-	if clearance.ClosureBlocked || clearance.State != DeregistrationClearanceStateCleared {
-		t.Fatalf("clearance after scoped acknowledgement = %+v, want cleared", clearance)
+	gates := e4cClearance(t, fx, statusReq.Reference)
+	if gates.ClosureBlocked || gates.State != DeregistrationClearanceStateCleared {
+		t.Fatalf("clearance after scoped settlement = %+v, want cleared", gates)
 	}
-	view, err := fx.s.svc.ApproveTaxpayerStatus(t.Context(), e4bChecker,
-		"req-e4i-3-approve", fx.app.Taxpayer.TIN, statusReq.Reference,
-		TypeStatusDecisionRequest{Reason: stringPtr("scoped acknowledgement")})
-	if err != nil || view.Status != TaxpayerStatusDeregistered {
-		t.Fatalf("approval after scoped acknowledgement = %+v/%v", view, err)
-	}
+	r4cAssertApprovedDeregistered(t, fx, statusReq.Reference, "scoped acknowledgement")
 }
 
+// The registry confirms only a refund that matches the refund clearance task
+// it sent: a refund row with no task, or whose task names another refund, is
+// not found, and the real refund still settles.
 func TestE4iRefundClearanceEventAcknowledgementIsScoped(t *testing.T) {
 	t.Parallel()
 	fx := newE4cFixture(t, "000000994", "Dax", "Dell")
 	seedBalance(t, fx.s, fx.vat.Reference, creditBalance("90.00"))
 	statusReq := e4cProposeDeregistration(t, fx, "CESS-E4I-4")
 	stored := e4iStoredEvent(t, fx, outbox.RefundClearanceEventType, statusReq.Reference)
+	reg := fx.vat.Reference
 
-	evidence := RefundSettlement{statusReq.Reference, fx.vat.Reference, stored.Data.TaskPayload.RefundReference}
-	wrongDestination := stored
-	wrongDestination.Type = outbox.TaskEventType
-	if _, err := fx.s.svc.ConfirmRefundSettlementForTask(t.Context(),
-		ScheduledServicePrincipal(), "req", wrongDestination, evidence); err == nil {
-		t.Fatal("acknowledging a non-refund event = nil error, want error")
-	}
-
+	// A refund row for which the registry never sent a task.
+	untasked := e4iSeedRefundRow(t, fx, statusReq.Reference, "paye")
+	// A refund row whose task, under the key its subject derives, names another refund.
+	mismatched := e4iSeedRefundRow(t, fx, statusReq.Reference, "income_tax")
 	task := outbox.TaskEvent{
 		SchemaVersion:  outbox.TaskEventSchemaVersion,
 		EventType:      outbox.RefundClearanceEventType,
 		TaskID:         1,
 		Destination:    outbox.TaskDestinationAccounting,
-		IdempotencyKey: "wrong-subject-key",
-		OrderingKey:    "case:other-case",
+		IdempotencyKey: RefundClearanceIdempotencyKey(statusReq.Reference, "income_tax"),
+		OrderingKey:    "case:" + statusReq.Reference,
 		Payload: outbox.TaskPayload{
-			CaseReference: "other-case", Action: DeregistrationTaskActionRefund,
-			Deadline: stored.Time.Add(time.Hour), TaxType: "vat",
-			RefundReference: "other-case-refund-vat",
+			CaseReference: statusReq.Reference, Action: DeregistrationTaskActionRefund,
+			Deadline: stored.Time.Add(time.Hour), TaxType: "income_tax", Registration: reg,
+			RefundReference: "another-refund",
 		},
 		Time: stored.Time,
 	}
-	var wrongEvent outbox.Event
-	err := fx.s.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
-		var appendErr error
-		wrongEvent, appendErr = outbox.AppendTaskEvent(ctx, tx, task)
-		return appendErr
-	})
-	if err != nil {
-		t.Fatalf("append wrong-subject event: %v", err)
+	if err := fx.s.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		_, err := outbox.AppendTaskEvent(ctx, tx, task)
+		return err
+	}); err != nil {
+		t.Fatalf("append mismatched task event: %v", err)
 	}
-	if _, err := fx.s.svc.ConfirmRefundSettlementForTask(t.Context(),
-		ScheduledServicePrincipal(), "req", wrongEvent, evidence); !errors.Is(err, ErrDeregistrationRefundNotFound) {
-		t.Fatalf("acknowledgement for another event subject = %v, want not found", err)
+	for i, refund := range []string{untasked, mismatched} {
+		e4cAssertSettlementRefused(t, fx, e4cSettle(t, fx, tokenService, reg, statusReq.Reference, refund, ""),
+			http.StatusNotFound, "principal-service", refusalReasonNotFound, int64(i+1))
 	}
-	if got := scalarString(t, fx.s.store,
-		`SELECT state FROM deregistration_refund_request WHERE case_ref = $1 AND tax_type = 'vat'`,
-		statusReq.Reference); got != DeregistrationRefundStateRequested {
-		t.Fatalf("refund state after wrong event ack = %q, want requested", got)
-	}
+	requireRows(t, fx.s, "unconfirmed refunds", 3,
+		`SELECT count(*) FROM deregistration_refund_request WHERE case_ref = $1 AND state = 'requested'`, statusReq.Reference)
 	e4cAssertBlockedApproval(t, e4cAttemptApproval(t, fx, statusReq.Reference))
 
-	confirmed, err := fx.s.svc.ConfirmRefundSettlementForTask(t.Context(),
-		ScheduledServicePrincipal(), "req-e4i-4-ack", stored, evidence)
-	if err != nil || confirmed.State != DeregistrationRefundStateConfirmed ||
+	settled := e4cSettle(t, fx, tokenService, reg, statusReq.Reference, stored.Data.TaskPayload.RefundReference, "")
+	assertStatus(t, settled, http.StatusOK)
+	if confirmed := e4cDecodeRefund(t, settled); confirmed.State != DeregistrationRefundStateConfirmed ||
 		confirmed.Reference != statusReq.Reference+"-refund-vat" {
-		t.Fatalf("event acknowledgement = %+v/%v", confirmed, err)
+		t.Fatalf("task-matched settlement = %+v", confirmed)
 	}
-	e4cRunDaily(t, fx, "req-e4i-4-daily")
-	clearance := e4cClearance(t, fx, statusReq.Reference)
-	if clearance.ClosureBlocked || clearance.State != DeregistrationClearanceStateCleared {
-		t.Fatalf("clearance after event acknowledgement = %+v, want cleared", clearance)
+	requireRows(t, fx.s, "confirmed refunds", 1,
+		`SELECT count(*) FROM deregistration_refund_request WHERE case_ref = $1 AND state = 'confirmed'`, statusReq.Reference)
+}
+
+func e4iSeedRefundRow(t *testing.T, fx *e4cFixture, caseRef, taxType string) string {
+	t.Helper()
+	reference := deregistrationRefundReference(caseRef, taxType)
+	if _, err := fx.s.store.Exec(t.Context(), `INSERT INTO deregistration_refund_request
+		(reference, case_ref, taxpayer, tax_type, amount, currency, state, created_at, updated_at, registration)
+		VALUES ($1, $2, $3, $4, '10.00', 'example', 'requested', $5, $5, $6)`,
+		reference, caseRef, fx.app.TaxpayerRef, taxType, fx.clock.Now(), fx.vat.Reference); err != nil {
+		t.Fatalf("seed refund row %s: %v", reference, err)
 	}
+	return reference
 }
 
 // Actual-balance and open-case notices are committed through the transactional

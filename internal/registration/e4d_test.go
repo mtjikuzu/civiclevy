@@ -1,10 +1,9 @@
 package registration
 
 import (
-	"context"
 	"errors"
-	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
@@ -127,19 +126,30 @@ func TestE4dCase1SubmittingOfficerCannotSelfApprove(t *testing.T) {
 	e4dAssertNoTerminalArtifacts(t, fx, fx.app.TaxpayerRef)
 }
 
+// e4dDecide posts one checker decision on the closure case through its route.
+func e4dDecide(t *testing.T, fx *e4cFixture, ref, action, reason string) *httptest.ResponseRecorder {
+	t.Helper()
+	return fx.s.request(t, tokenCheckerA, http.MethodPost,
+		taxpayerStatusDecisionPath(fx.app.Taxpayer.TIN, ref, action), actionBody(t, 1, reason), "")
+}
+
+func e4dAssertApproved(t *testing.T, rec *httptest.ResponseRecorder, message string) {
+	t.Helper()
+	assertStatus(t, rec, http.StatusOK)
+	if view := decodeTaxpayerStatusView(t, rec); view.Status != TaxpayerStatusDeregistered {
+		t.Fatalf("%s view = %+v", message, view)
+	}
+}
+
 func TestE4dCase2IndependentApprovalFinalisesClosure(t *testing.T) {
 	t.Parallel()
 	fx := newE4cFixture(t, "000000972", "Bram", "Birch")
 	e4dSeedCredentials(t, fx, fx.app.TaxpayerRef)
 	statusReq := e4cProposeDeregistration(t, fx, "CESS-E4D-2")
 
-	approved, err := fx.s.svc.ApproveTaxpayerStatus(t.Context(), e4bChecker, "req-e4d-approve",
-		fx.app.Taxpayer.TIN, statusReq.Reference,
-		TypeStatusDecisionRequest{Revision: stringInt(1), Reason: stringPtr("independent closure")})
-	if err != nil {
-		t.Fatalf("independent approval: %v", err)
-	}
-	e4dAssertApprovedClosure(t, approved)
+	rec := e4dDecide(t, fx, statusReq.Reference, "approve", "independent closure")
+	assertStatus(t, rec, http.StatusOK)
+	e4dAssertApprovedClosure(t, decodeTaxpayerStatusView(t, rec))
 	e4dAssertTerminalRowImmutable(t, fx)
 	e4dAssertCredentialsInvalidated(t, fx)
 	e4dAssertTerminalArtifacts(t, fx, 1)
@@ -249,8 +259,7 @@ func runE4dApprovalRejectsRegressedGate(t *testing.T) {
 	fx.open.SeedOpenCase(OpenCase{
 		Reference: "audit-e4d-stale", TaxType: "vat", Kind: "audit", State: "open",
 	})
-	err := e4cAttemptApproval(t, fx, statusReq.Reference)
-	e4dAssertBlockedConflict(t, err, "approval after gate regression")
+	e4cAssertBlockedApproval(t, e4cAttemptApproval(t, fx, statusReq.Reference))
 	e4dAssertStillActiveWithoutArtifacts(t, fx, "status after stale clearance refusal")
 }
 
@@ -259,14 +268,7 @@ func runE4dApprovalRejectsExpiredClearance(t *testing.T) {
 	fx := newE4cFixture(t, "000000974", "Dax", "Dune")
 	statusReq := e4cProposeDeregistration(t, fx, "CESS-E4D-3B")
 	fx.clock.Set(time.Date(2026, 6, 19, 12, 0, 0, 0, time.UTC))
-	err := e4cAttemptApproval(t, fx, statusReq.Reference)
-	var blocked *DeregistrationClearanceBlockedError
-	if !errors.As(err, &blocked) || !errors.Is(err, domain.ErrConflict) {
-		t.Fatalf("approval with expired clearance snapshot = %v, want blocked conflict", err)
-	}
-	if len(blocked.Blocking) != 1 || blocked.Blocking[0] != DeregistrationReasonClearanceStale {
-		t.Fatalf("expired clearance blocking = %+v, want stale", blocked.Blocking)
-	}
+	e4cAssertBlockedApproval(t, e4cAttemptApproval(t, fx, statusReq.Reference), DeregistrationReasonClearanceStale)
 	if got := scalarString(t, fx.s.store, `SELECT status FROM taxpayer WHERE tin = $1`,
 		fx.app.Taxpayer.TIN); got != TaxpayerStatusActive {
 		t.Fatalf("status after expired clearance refusal = %q, want active", got)
@@ -277,12 +279,8 @@ func runE4dApprovalRejectsExpiredClearance(t *testing.T) {
 	// expiry and allow independent approval.
 	refreshBalances(t, fx.s, fx.vat.Reference)
 	e4cRunDaily(t, fx, "req-e4d-daily-refresh")
-	view, err := fx.s.svc.ApproveTaxpayerStatus(t.Context(), e4bChecker, "req-e4d-after-refresh",
-		fx.app.Taxpayer.TIN, statusReq.Reference,
-		TypeStatusDecisionRequest{Reason: stringPtr("cleared after daily recheck")})
-	if err != nil || view.Status != TaxpayerStatusDeregistered {
-		t.Fatalf("approval after daily refresh = %+v/%v", view, err)
-	}
+	e4dAssertApproved(t, e4dDecide(t, fx, statusReq.Reference, "approve", "cleared after daily recheck"),
+		"approval after daily refresh")
 }
 
 func runE4dApprovalRejectsMissingClearance(t *testing.T) {
@@ -293,17 +291,8 @@ func runE4dApprovalRejectsMissingClearance(t *testing.T) {
 		`DELETE FROM deregistration_clearance WHERE case_ref = $1`, statusReq.Reference); err != nil {
 		t.Fatalf("remove clearance snapshot: %v", err)
 	}
-	err := e4cAttemptApproval(t, fx, statusReq.Reference)
-	e4dAssertBlockedConflict(t, err, "approval without clearance")
+	e4cAssertBlockedApproval(t, e4cAttemptApproval(t, fx, statusReq.Reference), DeregistrationReasonClearanceMissing)
 	e4dAssertNoTerminalArtifacts(t, fx, fx.app.TaxpayerRef)
-}
-
-func e4dAssertBlockedConflict(t *testing.T, err error, message string) {
-	t.Helper()
-	var blocked *DeregistrationClearanceBlockedError
-	if !errors.As(err, &blocked) || !errors.Is(err, domain.ErrConflict) {
-		t.Fatalf("%s = %v, want blocked conflict", message, err)
-	}
 }
 
 func e4dAssertStillActiveWithoutArtifacts(t *testing.T, fx *e4cFixture, message string) {
@@ -319,22 +308,9 @@ func TestE4dRepeatApprovalDoesNotDuplicateTerminalEffects(t *testing.T) {
 	t.Parallel()
 	fx := newE4cFixture(t, "000000976", "Fira", "Fir")
 	statusReq := e4cProposeDeregistration(t, fx, "CESS-E4D-4")
-	if _, err := fx.s.svc.ApproveTaxpayerStatus(t.Context(), e4bChecker, "req-e4d-repeat-first",
-		fx.app.Taxpayer.TIN, statusReq.Reference,
-		TypeStatusDecisionRequest{Reason: stringPtr("first approval")}); err != nil {
-		t.Fatalf("first approval: %v", err)
-	}
-	replay, err := fx.s.svc.ApproveTaxpayerStatus(t.Context(), e4bChecker, "req-e4d-repeat-second",
-		fx.app.Taxpayer.TIN, statusReq.Reference,
-		TypeStatusDecisionRequest{Reason: stringPtr("repeat approval")})
-	if err != nil || replay.Status != TaxpayerStatusDeregistered {
-		t.Fatalf("repeat approval = %+v/%v", replay, err)
-	}
-	if _, err := fx.s.svc.RejectTaxpayerStatus(t.Context(), e4bChecker, "req-e4d-repeat-reject",
-		fx.app.Taxpayer.TIN, statusReq.Reference,
-		TypeStatusDecisionRequest{Reason: stringPtr("late rejection")}); !errors.Is(err, domain.ErrConflict) {
-		t.Fatalf("late rejection = %v, want conflict", err)
-	}
+	e4dAssertApproved(t, e4dDecide(t, fx, statusReq.Reference, "approve", "first approval"), "first approval")
+	e4dAssertApproved(t, e4dDecide(t, fx, statusReq.Reference, "approve", "repeat approval"), "repeat approval")
+	assertStatus(t, e4dDecide(t, fx, statusReq.Reference, "reject", "late rejection"), http.StatusConflict)
 	if got := e4dEventCount(t, fx, outbox.ActionDeregistrationNotice); got != 1 {
 		t.Fatalf("formal notices after repeat = %d, want 1", got)
 	}
@@ -353,37 +329,27 @@ func TestE4dConcurrentApprovalsPreserveSingleTerminalTransition(t *testing.T) {
 	fx := newE4cFixture(t, "000000977", "Gara", "Grove")
 	e4dSeedCredentials(t, fx, fx.app.TaxpayerRef)
 	statusReq := e4cProposeDeregistration(t, fx, "CESS-E4D-5")
-	actors := []auth.Principal{
-		e4bChecker,
-		{
-			ID:      domain.PrincipalID("principal-checker-c"),
-			Roles:   []auth.Role{auth.RoleChecker},
-			Office:  auth.Office("A"),
-			Offices: []auth.Office{"A"},
-		},
-	}
+	// Two independent checkers approve at once through the route.
+	tokens := []string{tokenCheckerA, tokenCheckerA2}
 	start := make(chan struct{})
-	errs := make(chan error, len(actors))
+	codes := make(chan int, len(tokens))
 	var wg sync.WaitGroup
-	for i, actor := range actors {
+	for _, token := range tokens {
 		wg.Add(1)
-		go func(index int, actor auth.Principal) {
+		go func(token string) {
 			defer wg.Done()
 			<-start
-			_, err := fx.s.svc.ApproveTaxpayerStatus(context.Background(), actor,
-				fmt.Sprintf("req-e4d-concurrent-%d", index), fx.app.Taxpayer.TIN,
-				statusReq.Reference, TypeStatusDecisionRequest{
-					Revision: stringInt(1), Reason: stringPtr("concurrent approval"),
-				})
-			errs <- err
-		}(i, actor)
+			codes <- sendRequest(t, fx.s.handler, token, http.MethodPost,
+				taxpayerStatusDecisionPath(fx.app.Taxpayer.TIN, statusReq.Reference, "approve"),
+				`{"revision":1,"reason":"concurrent approval"}`, "").Code
+		}(token)
 	}
 	close(start)
 	wg.Wait()
-	close(errs)
-	for err := range errs {
-		if err != nil {
-			t.Fatalf("concurrent approval error = %v, want nil", err)
+	close(codes)
+	for code := range codes {
+		if code != http.StatusOK {
+			t.Fatalf("concurrent approval status = %d, want 200", code)
 		}
 	}
 	if got := scalarString(t, fx.s.store, `SELECT status FROM taxpayer WHERE tin = $1`,
@@ -417,11 +383,7 @@ func TestE4dCase3ReadOnlyRetentionAndAuditorLookupAfterNineYears(t *testing.T) {
 	fx := newE4cFixture(t, "000000978", "Hera", "Hazel")
 	fx.s.svc.pack.Deregistration.RetentionYears = 10
 	statusReq := e4cProposeDeregistration(t, fx, "CESS-E4D-6")
-	if _, err := fx.s.svc.ApproveTaxpayerStatus(t.Context(), e4bChecker, "req-e4d-retention",
-		fx.app.Taxpayer.TIN, statusReq.Reference,
-		TypeStatusDecisionRequest{Reason: stringPtr("retention closure")}); err != nil {
-		t.Fatalf("approve for retention: %v", err)
-	}
+	e4dAssertApproved(t, e4dDecide(t, fx, statusReq.Reference, "approve", "retention closure"), "approve for retention")
 
 	// Nine years after the 18 June effective date the archive is still present.
 	fx.clock.Set(time.Date(2035, 6, 18, 12, 0, 0, 0, time.UTC))

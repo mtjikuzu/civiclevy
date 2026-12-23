@@ -4,12 +4,11 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
-
-	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
 type e4eAdapterStub struct {
@@ -59,13 +58,25 @@ func e4eEvidenceBody(t *testing.T, ground string, evidence ...map[string]any) st
 	})
 }
 
-func e4eApprovalError(t *testing.T, s *testServer, tin, caseReference string) error {
+// e4eApprove posts the checker's terminal approval through the route.
+func e4eApprove(t *testing.T, s *testServer, tin, caseReference string) *httptest.ResponseRecorder {
 	t.Helper()
-	_, err := s.svc.ApproveTaxpayerStatus(t.Context(), e4aCheckerPrincipal(), "req-e4e-approve",
-		tin, caseReference, TaxpayerStatusDecisionRequest{
-			Revision: stringInt(1), Reason: stringPtr("terminal ground review"),
-		})
-	return err
+	return s.request(t, tokenCheckerA, http.MethodPost,
+		taxpayerStatusDecisionPath(tin, caseReference, "approve"), actionBody(t, 1, "terminal ground review"), "")
+}
+
+// e4eAssertMissingProof checks the route refused the approval with a 409
+// naming the missing proof for the ground.
+func e4eAssertMissingProof(t *testing.T, rec *httptest.ResponseRecorder, ground, proof string) {
+	t.Helper()
+	assertStatus(t, rec, http.StatusConflict)
+	want := ground + ": " + proof + ": "
+	for _, issue := range decodeProblem(t, rec).Errors {
+		if issue.Pointer == "/missing_proofs" && issue.Reason == "missing_proof" && strings.HasPrefix(issue.Detail, want) {
+			return
+		}
+	}
+	t.Fatalf("approval refusal %s does not name missing proof %q", rec.Body.String(), want)
 }
 
 func e4eConfirmedDeathAdapter() *e4eAdapterStub {
@@ -194,14 +205,7 @@ func e4eAssertPositiveFlagRejected(t *testing.T, s *testServer, tin, caseRef str
 
 func e4eAssertLiquidationMissingProof(t *testing.T, s *testServer, tin, caseRef string) {
 	t.Helper()
-	err := e4eApprovalError(t, s, tin, caseRef)
-	var missingErr *MissingProofError
-	if !errors.Is(err, ErrDeregistrationProofMissing) || !errors.As(err, &missingErr) ||
-		missingErr.Ground != GroundLiquidation ||
-		!slicesContains(missingErr.MissingProofs, ProofLiquidatorCertificate) ||
-		!strings.Contains(err.Error(), ProofLiquidatorCertificate) {
-		t.Fatalf("liquidation approval error = %v", err)
-	}
+	e4eAssertMissingProof(t, e4eApprove(t, s, tin, caseRef), GroundLiquidation, ProofLiquidatorCertificate)
 }
 
 func e4eAttachLiquidatorCertificate(t *testing.T, s *testServer, tin, caseRef, today string) {
@@ -293,14 +297,7 @@ func TestE4eCase3PermanentEmigrationRequiresDocumentaryProof(t *testing.T) {
 		t.Fatalf("emigration proposal = %+v", statusReq)
 	}
 
-	err := e4eApprovalError(t, s, tin, statusReq.Reference)
-	var missingErr *MissingProofError
-	if !errors.Is(err, ErrDeregistrationProofMissing) || !errors.As(err, &missingErr) ||
-		missingErr.Ground != GroundPermanentEmigration ||
-		!slicesContains(missingErr.MissingProofs, ProofPermanentEmigration) ||
-		!strings.Contains(err.Error(), ProofPermanentEmigration) {
-		t.Fatalf("emigration approval error = %v", err)
-	}
+	e4eAssertMissingProof(t, e4eApprove(t, s, tin, statusReq.Reference), GroundPermanentEmigration, ProofPermanentEmigration)
 
 	evidenceBody := e4eEvidenceBody(t, GroundPermanentEmigration, map[string]any{
 		"kind": ProofPermanentEmigration, "reference": "EXIT-703",
@@ -358,13 +355,7 @@ func TestE4eAdapterResults(t *testing.T) {
 				statusReq.Reference); got != string(status) {
 				t.Fatalf("persisted adapter status = %q, want %q", got, status)
 			}
-			err := e4eApprovalError(t, s, app.Taxpayer.TIN, statusReq.Reference)
-			var missingErr *MissingProofError
-			if !errors.Is(err, ErrDeregistrationProofMissing) || !errors.As(err, &missingErr) ||
-				missingErr.Ground != GroundDeath ||
-				!slicesContains(missingErr.MissingProofs, ProofDeathCertificate) {
-				t.Fatalf("%s approval error = %v", status, err)
-			}
+			e4eAssertMissingProof(t, e4eApprove(t, s, app.Taxpayer.TIN, statusReq.Reference), GroundDeath, ProofDeathCertificate)
 		})
 	}
 }
@@ -392,10 +383,8 @@ func TestE4eAdapterErrorIsReportedDistinctly(t *testing.T) {
 		statusReq.Reference); got != string(GroundConfirmationNotFound) {
 		t.Fatalf("adapter error mutated verification status = %q", got)
 	}
-	approvalErr := e4eApprovalError(t, s, org.Taxpayer.TIN, statusReq.Reference)
-	if approvalErr == nil || !strings.Contains(approvalErr.Error(), "local verification source offline") {
-		t.Fatalf("approval adapter error = %v", approvalErr)
-	}
+	// The adapter failure surfaces as a server error, not as a missing proof.
+	assertStatus(t, e4eApprove(t, s, org.Taxpayer.TIN, statusReq.Reference), http.StatusInternalServerError)
 	if got := scalarString(t, s.store, `SELECT status FROM taxpayer WHERE tin = $1`,
 		org.Taxpayer.TIN); got != TaxpayerStatusActive {
 		t.Fatalf("status after adapter error = %q, want active", got)
@@ -459,12 +448,7 @@ func e4eRunCallerFlagCase(t *testing.T, tc e4eCallerFlagCase) {
 		t.Fatalf("%s proposal = %+v", tc.name, statusReq)
 	}
 	e4eAssertCallerFlagRefused(t, s, tin, statusReq.Reference, tc)
-	err := e4eApprovalError(t, s, tin, statusReq.Reference)
-	var missingErr *MissingProofError
-	if !errors.Is(err, ErrDeregistrationProofMissing) || !errors.As(err, &missingErr) ||
-		missingErr.Ground != tc.ground || !slicesContains(missingErr.MissingProofs, tc.proof) {
-		t.Fatalf("%s approval error = %v", tc.name, err)
-	}
+	e4eAssertMissingProof(t, e4eApprove(t, s, tin, statusReq.Reference), tc.ground, tc.proof)
 }
 
 func TestE4eCallerFlag(t *testing.T) {
@@ -502,12 +486,7 @@ func TestE4eUnrelatedEvidenceDoesNotUnblockApproval(t *testing.T) {
 		!slicesContains(wrong.MissingProofs, ProofLiquidatorCertificate) {
 		t.Fatalf("wrong-kind verification = %+v", wrong)
 	}
-	err := e4eApprovalError(t, s, org.Taxpayer.TIN, statusReq.Reference)
-	var missingErr *MissingProofError
-	if !errors.As(err, &missingErr) ||
-		!slicesContains(missingErr.MissingProofs, ProofLiquidatorCertificate) {
-		t.Fatalf("wrong-kind approval error = %v", err)
-	}
+	e4eAssertMissingProof(t, e4eApprove(t, s, org.Taxpayer.TIN, statusReq.Reference), GroundLiquidation, ProofLiquidatorCertificate)
 
 	// Evidence attached to another case never satisfies this case.
 	otherPropose := proposeWithVerification(t, s, other.Taxpayer.TIN, TaxpayerStatusDeregistered,
@@ -523,11 +502,7 @@ func TestE4eUnrelatedEvidenceDoesNotUnblockApproval(t *testing.T) {
 	assertStatus(t, s.request(t, tokenMakerA, http.MethodPost,
 		deregistrationVerificationPath(other.Taxpayer.TIN, otherReq.Reference), rightKindBody, ""),
 		http.StatusOK)
-	err = e4eApprovalError(t, s, org.Taxpayer.TIN, statusReq.Reference)
-	if !errors.As(err, &missingErr) ||
-		!slicesContains(missingErr.MissingProofs, ProofLiquidatorCertificate) {
-		t.Fatalf("cross-case evidence approval error = %v", err)
-	}
+	e4eAssertMissingProof(t, e4eApprove(t, s, org.Taxpayer.TIN, statusReq.Reference), GroundLiquidation, ProofLiquidatorCertificate)
 	if got := scalarInt(t, s.store,
 		`SELECT count(*) FROM terminal_ground_evidence WHERE case_reference = $1 AND verified`,
 		otherReq.Reference); got != 1 {
@@ -558,12 +533,7 @@ func TestE4eDissolutionRequiresSpecificProof(t *testing.T) {
 	assertStatus(t, s.request(t, tokenMakerA, http.MethodPost,
 		deregistrationVerificationPath(org.Taxpayer.TIN, statusReq.Reference), wrong, ""),
 		http.StatusOK)
-	err := e4eApprovalError(t, s, org.Taxpayer.TIN, statusReq.Reference)
-	var missingErr *MissingProofError
-	if !errors.As(err, &missingErr) || missingErr.Ground != GroundDissolution ||
-		!slicesContains(missingErr.MissingProofs, ProofDissolutionEvidence) {
-		t.Fatalf("dissolution approval error = %v", err)
-	}
+	e4eAssertMissingProof(t, e4eApprove(t, s, org.Taxpayer.TIN, statusReq.Reference), GroundDissolution, ProofDissolutionEvidence)
 
 	right := e4eEvidenceBody(t, GroundDissolution, map[string]any{
 		"kind": ProofDissolutionEvidence, "reference": "DISS-CERT-708",
@@ -607,12 +577,7 @@ func TestE4eIncompleteEvidenceStaysAttachedUntilVerified(t *testing.T) {
 		attached.Evidence[0].Verified {
 		t.Fatalf("incomplete evidence verification = %+v", attached)
 	}
-	err := e4eApprovalError(t, s, org.Taxpayer.TIN, statusReq.Reference)
-	var missingErr *MissingProofError
-	if !errors.As(err, &missingErr) ||
-		!slicesContains(missingErr.MissingProofs, ProofLiquidatorCertificate) {
-		t.Fatalf("incomplete evidence approval error = %v", err)
-	}
+	e4eAssertMissingProof(t, e4eApprove(t, s, org.Taxpayer.TIN, statusReq.Reference), GroundLiquidation, ProofLiquidatorCertificate)
 
 	complete := e4eEvidenceBody(t, GroundLiquidation, map[string]any{
 		"kind": ProofLiquidatorCertificate, "reference": "LIQCERT-709",
@@ -662,10 +627,7 @@ func TestE4eApprovalFailureLeavesNoPartialState(t *testing.T) {
 	blocked := s.request(t, tokenCheckerA, http.MethodPost,
 		taxpayerStatusDecisionPath(org.Taxpayer.TIN, statusReq.Reference, "approve"),
 		actionBody(t, 1, "liquidation review"), "")
-	assertStatus(t, blocked, http.StatusConflict)
-	if err := e4eApprovalError(t, s, org.Taxpayer.TIN, statusReq.Reference); !errors.Is(err, domain.ErrConflict) {
-		t.Fatalf("approval error = %v, want conflict", err)
-	}
+	e4eAssertMissingProof(t, blocked, GroundLiquidation, ProofLiquidatorCertificate)
 
 	after := scalarString(t, s.store,
 		`SELECT status || ':' || COALESCE(to_char(archived_at, 'YYYY-MM-DD'), '') || ':' || closure_request

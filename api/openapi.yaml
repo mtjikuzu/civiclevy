@@ -4495,6 +4495,45 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/registrations/{registration_reference}/refund-settlements:
+    post:
+      operationId: postRegistrationRefundSettlement
+      tags: [Tax types]
+      summary: Confirm from Accounting that a closure refund was paid
+      description: The simulated Accounting module confirms it has paid the refund that a closure case's refund clearance task asked for. The settlement names the case and refund reference from that task, and the path names the task's canonical registration. A settlement that does not match a refund clearance task the registry sent, or a registration outside the service's office and segment, returns 404. Receiving the task is not settlement, so the balance gate keeps failing with credit_refund_pending until this confirmation arrives; the next daily recheck then passes it with credit_refund_confirmed. Repeating a confirmation returns the confirmed refund unchanged. A refund Accounting rejected conflicts. Each confirmation and each refusal is audited.
+      parameters:
+        - { name: registration_reference, in: path, required: true, schema: { type: string } }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [service]
+        ownership: staff_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A service assigned to the serving office and taxpayer segment.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefundSettlementRequest' }
+            examples:
+              example: { $ref: '#/components/examples/RefundSettlementRequestExample' }
+      responses:
+        '200':
+          description: The confirmed refund request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeregistrationRefundRequest' }
+              examples:
+                example: { $ref: '#/components/examples/DeregistrationRefundRequestExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/taxpayers/{tin}/history:
     parameters:
       - $ref: '#/components/parameters/TinPath'
@@ -4847,6 +4886,47 @@ paths:
       responses:
         '200':
           description: Taxpayer status view after rejection
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TaxpayerStatusView' }
+              examples:
+                example: { $ref: '#/components/examples/TaxpayerStatusViewExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/status-requests/{request}/withdraw:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+      - $ref: '#/components/parameters/RequestPath'
+    post:
+      operationId: post_api_v1_taxpayers_tin_status_requests_request_withdraw
+      tags: [Taxpayer status]
+      summary: Withdraw a pending taxpayer status request
+      description: The maker who proposed it, the party owner, or a serving-office maker withdraws a pending parent status proposal with a required reason, leaving the taxpayer status unchanged. Withdrawing a closure case releases its reservation, unlocks the registrations it held and queues exactly one Filing restoration instruction. Repeating the withdrawal returns the cancelled request without a second instruction. A request that is already approved or rejected conflicts. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant, maker]
+        ownership: owner_or_maker_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: The party owner, or a maker whose active office is in scope and matches the party's serving office. Other roles receive 403.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TaxpayerStatusDecisionRequest' }
+            examples:
+              example: { $ref: '#/components/examples/TaxpayerStatusDecisionRequestExample' }
+      responses:
+        '200':
+          description: Taxpayer status view after withdrawal
           content:
             application/json:
               schema: { $ref: '#/components/schemas/TaxpayerStatusView' }
@@ -10111,6 +10191,31 @@ components:
         unpaid: { type: boolean }
         payment_notice_date: { type: string, format: date }
         received_at: { type: string, format: date-time }
+    RefundSettlementRequest:
+      type: object
+      description: Accounting's confirmation that it paid the refund a closure case's refund clearance task named. Delivery status is deliberately absent.
+      required: [case_reference, refund_reference]
+      properties:
+        case_reference: { type: string, description: The closure case reference from the task. }
+        refund_reference: { type: string, description: The refund reference from the task. }
+    DeregistrationRefundRequest:
+      type: object
+      description: One refund the registry asked Accounting to pay for a credit balance that blocks a closure. State is requested until Accounting confirms settlement.
+      required: [registration_reference, reference, case_reference, taxpayer, tax_type, amount, currency, state, created_at, updated_at]
+      properties:
+        schema_id: { type: string }
+        schema_version: { type: integer }
+        registration_reference: { type: string }
+        reference: { type: string }
+        case_reference: { type: string }
+        taxpayer: { type: string }
+        tax_type: { type: string }
+        amount: { type: string }
+        currency: { type: string }
+        state: { type: string, enum: [requested, confirmed, rejected] }
+        confirmed_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
     RegistrationSnapshotV1:
       type: object
       description: Revision and recorded_at identify the type transition. Parent revision identifies the parent transition. Inactive indicates a known lifecycle restriction. Ineligible indicates a failed eligibility check or a dormant or exempt declaration. Missing evidence blocks a decision and may omit unavailable facts.
@@ -13840,6 +13945,23 @@ components:
         amount: '100.00'
         kind: credit
         received_at: '2026-12-15T12:00:01Z'
+    RefundSettlementRequestExample:
+      value:
+        case_reference: taxpayerstat-ex1
+        refund_reference: taxpayerstat-ex1-refund-vat
+    DeregistrationRefundRequestExample:
+      value:
+        registration_reference: typereg-example1234
+        reference: taxpayerstat-ex1-refund-vat
+        case_reference: taxpayerstat-ex1
+        taxpayer: taxpayer-example1234
+        tax_type: vat
+        amount: '50.00'
+        currency: example
+        state: confirmed
+        confirmed_at: '2026-12-15T12:00:01Z'
+        created_at: '2026-12-15T09:00:00Z'
+        updated_at: '2026-12-15T12:00:01Z'
     CustomsChangeExample:
       value:
         version: 2

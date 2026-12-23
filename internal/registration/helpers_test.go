@@ -37,6 +37,7 @@ const (
 	tokenMakerB          = "maker-b"
 	tokenMakerCheckerA   = "maker-checker-a"
 	tokenCheckerA        = "checker-a"
+	tokenCheckerA2       = "checker-a2"
 	tokenCheckerB        = "checker-b"
 	tokenAuditorA        = "auditor-a"
 	tokenCheckerFields   = "checker-fields"
@@ -125,6 +126,12 @@ func testPrincipals() map[string]auth.Principal {
 		},
 		tokenCheckerA: {
 			ID:      domain.PrincipalID("principal-checker-a"),
+			Roles:   []auth.Role{auth.RoleChecker},
+			Office:  auth.Office("A"),
+			Offices: []auth.Office{"A"},
+		},
+		tokenCheckerA2: {
+			ID:      domain.PrincipalID("principal-checker-a2"),
 			Roles:   []auth.Role{auth.RoleChecker},
 			Office:  auth.Office("A"),
 			Offices: []auth.Office{"A"},

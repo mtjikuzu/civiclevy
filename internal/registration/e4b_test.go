@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -92,6 +93,20 @@ func e4bAssertUnlocked(t *testing.T, fx *e4bFixture) {
 	}
 }
 
+// e4bDecide posts one checker or maker decision on a parent status request
+// through its route, as the shipped binary receives it.
+func e4bDecide(t *testing.T, fx *e4bFixture, token, ref, action, reason, key string) *httptest.ResponseRecorder {
+	t.Helper()
+	return fx.s.request(t, token, http.MethodPost,
+		taxpayerStatusDecisionPath(fx.app.Taxpayer.TIN, ref, action), actionBody(t, 1, reason), key)
+}
+
+func e4bRestoreCount(t *testing.T, fx *e4bFixture, ref string) int64 {
+	t.Helper()
+	return scalarInt(t, fx.s.store, `SELECT count(*) FROM deregistration_filing_instruction
+		 WHERE case_ref = $1 AND instruction = 'restore'`, ref)
+}
+
 func TestE4bCase1CommitRequestsFinalPeriodAndLocksTarget(t *testing.T) {
 	t.Parallel()
 	fx := newE4bFixture(t, "000000901", "Quinn", "Quartz")
@@ -101,9 +116,8 @@ func TestE4bCase1CommitRequestsFinalPeriodAndLocksTarget(t *testing.T) {
 	}
 	e4bAssertLocked(t, fx, statusReq.Reference)
 
-	approved := fx.s.request(t, tokenCheckerA, http.MethodPost,
-		taxpayerStatusDecisionPath(fx.app.Taxpayer.TIN, statusReq.Reference, "approve"),
-		actionBody(t, 1, "deregistration grounds verified"), "")
+	approved := e4bDecide(t, fx, tokenCheckerA, statusReq.Reference, "approve", "deregistration grounds verified", "")
+	assertStatus(t, approved, http.StatusOK)
 	approvedView := decodeTaxpayerStatusView(t, approved)
 	if approvedView.Status != TaxpayerStatusDeregistered || !approvedView.Archived {
 		t.Fatalf("approved deregistration view = %+v", approvedView)
@@ -111,48 +125,52 @@ func TestE4bCase1CommitRequestsFinalPeriodAndLocksTarget(t *testing.T) {
 
 	assertCommittedVAT(t, fx, statusReq)
 	// Replaying the commit must not queue a second final-period instruction.
-	replayed, err := fx.s.svc.ApproveTaxpayerStatus(t.Context(), e4bChecker,
-		"req-e4b-replay-commit", fx.app.Taxpayer.TIN, statusReq.Reference,
-		TypeStatusDecisionRequest{})
-	if err != nil {
-		t.Fatalf("replayed approval = %v, want nil", err)
-	}
-	if replayed.Status != TaxpayerStatusDeregistered {
-		t.Fatalf("replayed approval view = %+v", replayed)
+	replayed := e4bDecide(t, fx, tokenCheckerA, statusReq.Reference, "approve", "replayed approval", "")
+	assertStatus(t, replayed, http.StatusOK)
+	if view := decodeTaxpayerStatusView(t, replayed); view.Status != TaxpayerStatusDeregistered {
+		t.Fatalf("replayed approval view = %+v", view)
 	}
 	dispatchClosure(t, fx.s)
-	if got := len(fx.filing.FinalPeriodInstructions()); got != 1 {
-		t.Fatalf("final-period instructions after replay = %d, want 1", got)
-	}
-	if got := scalarInt(t, fx.s.store,
-		`SELECT count(*) FROM deregistration_filing_instruction WHERE case_ref = $1`,
-		statusReq.Reference); got != 1 {
-		t.Fatalf("persisted instructions after replay = %d, want 1", got)
-	}
+	requireEqual(t, "final-period instructions after replay", len(fx.filing.FinalPeriodInstructions()), 1)
+	requireRows(t, fx.s, "persisted instructions after replay", 1,
+		`SELECT count(*) FROM deregistration_filing_instruction WHERE case_ref = $1`, statusReq.Reference)
+	requireRows(t, fx.s, "terminal history rows after replay", 1,
+		`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2`,
+		fx.app.TaxpayerRef, ActionTaxpayerDeregistered)
 }
 
+// The officer withdraws the closure through its route. Each replay, under the
+// same idempotency key, a new key or none, keeps exactly one restoration
+// instruction and one withdrawal history row, and the reservation stays
+// released.
 func TestE4bCase2WithdrawalRestoresTargetIdempotently(t *testing.T) {
 	t.Parallel()
 	fx := newE4bFixture(t, "000000902", "Rory", "River")
 	statusReq := e4bProposeDeregistration(t, fx, "CESS-E4B-2")
 	e4bAssertLocked(t, fx, statusReq.Reference)
 
-	view, err := fx.s.svc.WithdrawTaxpayerStatus(t.Context(), e4bMaker, "req-e4b-withdraw",
-		fx.app.Taxpayer.TIN, statusReq.Reference,
-		TypeStatusDecisionRequest{Revision: stringInt(1), Reason: stringPtr("applicant withdrew")})
-	if err != nil {
-		t.Fatalf("withdraw pending case: %v", err)
+	for _, attempt := range []struct{ name, key string }{
+		{"withdraw", "e4b-withdraw"},
+		{"same key replay", "e4b-withdraw"},
+		{"new key replay", "e4b-withdraw-again"},
+		{"keyless replay", ""},
+	} {
+		rec := e4bDecide(t, fx, tokenMakerA, statusReq.Reference, "withdraw", "applicant withdrew", attempt.key)
+		assertStatus(t, rec, http.StatusOK)
+		view := decodeTaxpayerStatusView(t, rec)
+		if view.Request == nil || view.Request.DecisionState != TypeStatusRequestCancelled ||
+			view.Request.DecidedBy != "principal-maker-a" || view.Status != TaxpayerStatusActive {
+			t.Fatalf("%s view = %+v", attempt.name, view)
+		}
+		dispatchClosure(t, fx.s)
+		requireEqual(t, attempt.name+" restore instructions sent", len(fx.filing.RestoreInstructions()), 1)
+		requireEqual(t, attempt.name+" restore instructions stored", e4bRestoreCount(t, fx, statusReq.Reference), 1)
+		requireRows(t, fx.s, attempt.name+" withdrawal history", 1,
+			`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2`,
+			fx.app.TaxpayerRef, ActionTaxpayerStatusWithdrawn)
+		e4bAssertUnlocked(t, fx)
 	}
-	if view.Request == nil || view.Request.DecisionState != TypeStatusRequestCancelled ||
-		view.Status != TaxpayerStatusActive {
-		t.Fatalf("withdrawn view = %+v", view)
-	}
-	dispatchClosure(t, fx.s)
-	restores := fx.filing.RestoreInstructions()
-	if len(restores) != 1 {
-		t.Fatalf("restore instructions = %+v, want 1", restores)
-	}
-	restore := restores[0]
+	restore := fx.filing.RestoreInstructions()[0]
 	if restore.CaseReference != statusReq.Reference ||
 		restore.Reference != statusReq.Reference+"-filing-restore" ||
 		restore.Instruction != FilingInstructionRestore ||
@@ -162,29 +180,11 @@ func TestE4bCase2WithdrawalRestoresTargetIdempotently(t *testing.T) {
 	if len(restore.Targets) != 1 || restore.Targets[0].Registration != fx.vat.Reference {
 		t.Fatalf("restore targets = %+v, want VAT target", restore.Targets)
 	}
-	e4bAssertUnlocked(t, fx)
-
-	// Replaying withdrawal keeps exactly one restoration instruction and the
-	// target remains available.
-	replayed, err := fx.s.svc.WithdrawTaxpayerStatus(t.Context(), e4bMaker, "req-e4b-withdraw-replay",
-		fx.app.Taxpayer.TIN, statusReq.Reference,
-		TypeStatusDecisionRequest{Revision: stringInt(1), Reason: stringPtr("applicant withdrew")})
-	if err != nil {
-		t.Fatalf("replayed withdrawal = %v, want nil", err)
-	}
-	if replayed.Request == nil || replayed.Request.DecisionState != TypeStatusRequestCancelled {
-		t.Fatalf("replayed withdrawn view = %+v", replayed)
-	}
-	dispatchClosure(t, fx.s)
-	if got := len(fx.filing.RestoreInstructions()); got != 1 {
-		t.Fatalf("restore instructions after replay = %d, want 1", got)
-	}
-	if got := scalarInt(t, fx.s.store,
-		`SELECT count(*) FROM deregistration_filing_instruction
-		 WHERE case_ref = $1 AND instruction = 'restore'`, statusReq.Reference); got != 1 {
-		t.Fatalf("persisted restore instructions after replay = %d, want 1", got)
-	}
-	e4bAssertUnlocked(t, fx)
+	requireEqual(t, "stored request after withdrawal", scalarString(t, fx.s.store,
+		`SELECT decision_state || ':' || decided_by || ':' || decision_reason FROM taxpayer_status_request WHERE reference = $1`,
+		statusReq.Reference), TypeStatusRequestCancelled+":principal-maker-a:applicant withdrew")
+	requireEqual(t, "stored taxpayer status", scalarString(t, fx.s.store,
+		`SELECT status FROM taxpayer WHERE reference = $1`, fx.app.TaxpayerRef), TaxpayerStatusActive)
 }
 
 func TestE4bRejectionRestoresTargetAndReleasesLock(t *testing.T) {
@@ -193,39 +193,21 @@ func TestE4bRejectionRestoresTargetAndReleasesLock(t *testing.T) {
 	statusReq := e4bProposeDeregistration(t, fx, "CESS-E4B-3")
 	e4bAssertLocked(t, fx, statusReq.Reference)
 
-	rejected, err := fx.s.svc.RejectTaxpayerStatus(t.Context(), e4bChecker, "req-e4b-reject",
-		fx.app.Taxpayer.TIN, statusReq.Reference,
-		TypeStatusDecisionRequest{Revision: stringInt(1), Reason: stringPtr("grounds insufficient")})
-	if err != nil {
-		t.Fatalf("reject pending case: %v", err)
+	for _, attempt := range []string{"reject", "replay"} {
+		rec := e4bDecide(t, fx, tokenCheckerA, statusReq.Reference, "reject", "grounds insufficient", "")
+		assertStatus(t, rec, http.StatusOK)
+		if view := decodeTaxpayerStatusView(t, rec); view.Request == nil ||
+			view.Request.DecisionState != TypeStatusRequestRejected {
+			t.Fatalf("%s view = %+v", attempt, view)
+		}
+		dispatchClosure(t, fx.s)
+		requireEqual(t, attempt+" restore instructions sent", len(fx.filing.RestoreInstructions()), 1)
+		requireEqual(t, attempt+" restore instructions stored", e4bRestoreCount(t, fx, statusReq.Reference), 1)
+		requireRows(t, fx.s, attempt+" rejection history", 1,
+			`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2`,
+			fx.app.TaxpayerRef, ActionTaxpayerStatusRejected)
+		e4bAssertUnlocked(t, fx)
 	}
-	if rejected.Request == nil || rejected.Request.DecisionState != TypeStatusRequestRejected {
-		t.Fatalf("rejected view = %+v", rejected)
-	}
-	dispatchClosure(t, fx.s)
-	if got := len(fx.filing.RestoreInstructions()); got != 1 {
-		t.Fatalf("restore instructions after rejection = %d, want 1", got)
-	}
-	e4bAssertUnlocked(t, fx)
-
-	replay, err := fx.s.svc.RejectTaxpayerStatus(t.Context(), e4bChecker, "req-e4b-reject-replay",
-		fx.app.Taxpayer.TIN, statusReq.Reference, TypeStatusDecisionRequest{})
-	if err != nil {
-		t.Fatalf("replayed rejection = %v, want nil", err)
-	}
-	if replay.Request == nil || replay.Request.DecisionState != TypeStatusRequestRejected {
-		t.Fatalf("replayed rejected view = %+v", replay)
-	}
-	dispatchClosure(t, fx.s)
-	if got := len(fx.filing.RestoreInstructions()); got != 1 {
-		t.Fatalf("restore instructions after rejection replay = %d, want 1", got)
-	}
-	if got := scalarInt(t, fx.s.store,
-		`SELECT count(*) FROM deregistration_filing_instruction
-		 WHERE case_ref = $1 AND instruction = 'restore'`, statusReq.Reference); got != 1 {
-		t.Fatalf("persisted restore instructions after rejection replay = %d, want 1", got)
-	}
-	e4bAssertUnlocked(t, fx)
 }
 
 func TestE4bFinalPeriodDueDateAndEdges(t *testing.T) {
@@ -279,51 +261,53 @@ func TestE4bFinalPeriodDueDateAndEdges(t *testing.T) {
 	}
 }
 
+// Refused withdrawals leave the case pending and locked, queue no restoration
+// and are audited; the owner may then withdraw their own request.
 func TestE4bWithdrawalAuthorizationAndAdapterValidation(t *testing.T) {
 	t.Parallel()
 	fx := newE4bFixture(t, "000000905", "Uma", "Umber")
 	statusReq := e4bProposeDeregistration(t, fx, "CESS-E4B-5")
 
-	e4bAssertWithdrawalForbidden(t, fx, statusReq)
-	e4bAssertWithdrawalValidationErrors(t, fx, statusReq)
-	e4bAssertOwnerWithdrawal(t, fx, statusReq)
+	for _, tc := range []struct {
+		name, token, ref, reason, refusal string
+		status                            int
+	}{
+		{"anonymous", "", statusReq.Reference, "anon", "", http.StatusUnauthorized},
+		{"another applicant", tokenOther, statusReq.Reference, "other", refusalReasonForbidden, http.StatusForbidden},
+		{"maker in another office", tokenMakerB, statusReq.Reference, "other office", refusalReasonForbidden, http.StatusForbidden},
+		{"checker", tokenCheckerA, statusReq.Reference, "checker", refusalReasonForbidden, http.StatusForbidden},
+		{"missing reason", tokenMakerA, statusReq.Reference, "", refusalReasonValidationFailed, http.StatusUnprocessableEntity},
+		{"unknown case", tokenMakerA, "taxpayerstat-missing", "missing", refusalReasonNotFound, http.StatusNotFound},
+	} {
+		rec := e4bDecide(t, fx, tc.token, tc.ref, "withdraw", tc.reason, "")
+		assertStatus(t, rec, tc.status)
+		if tc.refusal != "" {
+			requireRows(t, fx.s, tc.name+" refusal audit", 1,
+				`SELECT count(*) FROM audit_record WHERE action = 'refusal' AND outcome = 'failed' AND actor = $1 AND reason = $2`,
+				string(testPrincipals()[tc.token].ID), tc.refusal)
+		}
+		requireEqual(t, tc.name+" leaves the case pending", scalarString(t, fx.s.store,
+			`SELECT decision_state FROM taxpayer_status_request WHERE reference = $1`, statusReq.Reference),
+			TypeStatusRequestPending)
+		requireEqual(t, tc.name+" queues no restoration", e4bRestoreCount(t, fx, statusReq.Reference), 0)
+		e4bAssertLocked(t, fx, statusReq.Reference)
+	}
+
+	malformed := fx.s.request(t, tokenMakerA, http.MethodPost,
+		taxpayerStatusDecisionPath(fx.app.Taxpayer.TIN, statusReq.Reference, "withdraw"), "{", "")
+	assertStatus(t, malformed, http.StatusBadRequest)
+	requireEqual(t, "malformed withdrawal queues no restoration", e4bRestoreCount(t, fx, statusReq.Reference), 0)
+
+	owner := e4bDecide(t, fx, tokenOwner, statusReq.Reference, "withdraw", "owner withdrew", "")
+	assertStatus(t, owner, http.StatusOK)
+	if view := decodeTaxpayerStatusView(t, owner); view.Request == nil ||
+		view.Request.DecisionState != TypeStatusRequestCancelled || view.Request.DecidedBy != "principal-owner" {
+		t.Fatalf("owner withdrawal view = %+v", view)
+	}
+	dispatchClosure(t, fx.s)
+	requireEqual(t, "owner withdrawal restore instructions", e4bRestoreCount(t, fx, statusReq.Reference), 1)
+	e4bAssertUnlocked(t, fx)
 	e4bAssertFilingAdapterValidation(t, fx)
-}
-
-func e4bAssertWithdrawalForbidden(t *testing.T, fx *e4bFixture, statusReq TaxpayerStatusRequest) {
-	t.Helper()
-	if _, err := fx.s.svc.WithdrawTaxpayerStatus(t.Context(), auth.Principal{}, "req-e4b-anon",
-		fx.app.Taxpayer.TIN, statusReq.Reference, TypeStatusDecisionRequest{Reason: stringPtr("anon")}); !errors.Is(err, domain.ErrForbidden) {
-		t.Fatalf("anonymous withdrawal error = %v, want forbidden", err)
-	}
-	other := auth.Principal{ID: domain.PrincipalID("principal-other"), Roles: []auth.Role{auth.RoleApplicant}}
-	if _, err := fx.s.svc.WithdrawTaxpayerStatus(t.Context(), other, "req-e4b-other",
-		fx.app.Taxpayer.TIN, statusReq.Reference, TypeStatusDecisionRequest{Reason: stringPtr("other")}); !errors.Is(err, domain.ErrForbidden) {
-		t.Fatalf("other actor withdrawal error = %v, want forbidden", err)
-	}
-}
-
-func e4bAssertWithdrawalValidationErrors(t *testing.T, fx *e4bFixture, statusReq TaxpayerStatusRequest) {
-	t.Helper()
-	if _, err := fx.s.svc.WithdrawTaxpayerStatus(t.Context(), e4bMaker, "req-e4b-missing-reason",
-		fx.app.Taxpayer.TIN, statusReq.Reference, TypeStatusDecisionRequest{}); err == nil {
-		t.Fatal("withdrawal without reason = nil error, want validation error")
-	}
-	if _, err := fx.s.svc.WithdrawTaxpayerStatus(t.Context(), e4bMaker, "req-e4b-missing",
-		fx.app.Taxpayer.TIN, "taxpayerstat-missing", TypeStatusDecisionRequest{Reason: stringPtr("missing")}); !errors.Is(err, domain.ErrNotFound) {
-		t.Fatalf("withdrawal of missing case = %v, want not found", err)
-	}
-}
-
-func e4bAssertOwnerWithdrawal(t *testing.T, fx *e4bFixture, statusReq TaxpayerStatusRequest) {
-	t.Helper()
-	// The owner may withdraw their own pending request.
-	owner := auth.Principal{ID: domain.PrincipalID("principal-owner"), Roles: []auth.Role{auth.RoleApplicant}}
-	view, err := fx.s.svc.WithdrawTaxpayerStatus(t.Context(), owner, "req-e4b-owner-withdraw",
-		fx.app.Taxpayer.TIN, statusReq.Reference, TypeStatusDecisionRequest{Reason: stringPtr("owner withdrew")})
-	if err != nil || view.Request == nil || view.Request.DecisionState != TypeStatusRequestCancelled {
-		t.Fatalf("owner withdrawal = %+v/%v", view, err)
-	}
 }
 
 func e4bAssertFilingAdapterValidation(t *testing.T, fx *e4bFixture) {
@@ -377,16 +361,18 @@ func TestE4bWithdrawRejectedCaseConflict(t *testing.T) {
 	t.Parallel()
 	fx := newE4bFixture(t, "000000906", "Vera", "Vine")
 	statusReq := e4bProposeDeregistration(t, fx, "CESS-E4B-6")
-	if _, err := fx.s.svc.RejectTaxpayerStatus(t.Context(), e4bChecker, "req-e4b-rej",
-		fx.app.Taxpayer.TIN, statusReq.Reference,
-		TypeStatusDecisionRequest{Revision: stringInt(1), Reason: stringPtr("rejected")}); err != nil {
-		t.Fatalf("reject case: %v", err)
-	}
-	if _, err := fx.s.svc.WithdrawTaxpayerStatus(t.Context(), e4bMaker, "req-e4b-withdraw-rejected",
-		fx.app.Taxpayer.TIN, statusReq.Reference,
-		TypeStatusDecisionRequest{Reason: stringPtr("withdraw rejected")}); !errors.Is(err, ErrStateConflict) {
-		t.Fatalf("withdrawal of rejected case = %v, want state conflict", err)
-	}
+	assertStatus(t, e4bDecide(t, fx, tokenCheckerA, statusReq.Reference, "reject", "rejected", ""), http.StatusOK)
+	withdraw := e4bDecide(t, fx, tokenMakerA, statusReq.Reference, "withdraw", "withdraw rejected", "")
+	assertStatus(t, withdraw, http.StatusConflict)
+	requireEqual(t, "rejected case after refused withdrawal", scalarString(t, fx.s.store,
+		`SELECT decision_state FROM taxpayer_status_request WHERE reference = $1`, statusReq.Reference),
+		TypeStatusRequestRejected)
+	requireRows(t, fx.s, "withdrawal history after conflict", 0,
+		`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2`,
+		fx.app.TaxpayerRef, ActionTaxpayerStatusWithdrawn)
+	requireRows(t, fx.s, "conflict refusal audit", 1,
+		`SELECT count(*) FROM audit_record WHERE action = 'refusal' AND outcome = 'failed' AND actor = $1 AND reason = 'conflict'`,
+		"principal-maker-a")
 }
 
 func assertCommittedVAT(t *testing.T, fx *e4bFixture, statusReq TaxpayerStatusRequest) {

@@ -74,7 +74,7 @@ func TestE4lReturnedCaseKeepsReservationAndGates(t *testing.T) {
 	assertStatus(t, fx.s.request(t, tokenMakerA, http.MethodPost, path+"hold", `{"revision":2}`, ""), http.StatusUnprocessableEntity)
 	assertStatus(t, fx.s.request(t, tokenMakerA, http.MethodPost, path+"hold", actionBody(t, 2, "waiting"), ""), http.StatusOK)
 	assertStatus(t, fx.s.request(t, tokenMakerA, http.MethodPost, path+"resubmit", `{"revision":3}`, ""), http.StatusOK)
-	r4cAssertApprovedDeregistered(t, fx, "final", req.Reference, "complete")
+	r4cAssertApprovedDeregistered(t, fx, req.Reference, "complete")
 	assertStatus(t, fx.s.request(t, tokenCheckerA, http.MethodPost, path+"send-back", actionBody(t, 4, "final"), ""), http.StatusConflict)
 }
 
@@ -126,7 +126,7 @@ func TestE4lLocalGroundsRequireDistinctSurvivorOrDecision(t *testing.T) {
 	if got := decodeDeregistrationVerification(t, read); got.SurvivingTIN != survivor.Taxpayer.TIN || got.AdapterStatus != "" || got.Outcome != VerificationOutcomeConfirmed {
 		t.Fatalf("duplicate verification = %+v", got)
 	}
-	r4cAssertApprovedDeregistered(t, fx, "close-dup", req.Reference, "verified")
+	r4cAssertApprovedDeregistered(t, fx, req.Reference, "verified")
 	if scalarString(t, fx.s.store, "SELECT status FROM taxpayer WHERE tin=$1", survivor.Taxpayer.TIN) != TaxpayerStatusActive {
 		t.Fatal("surviving taxpayer changed")
 	}
