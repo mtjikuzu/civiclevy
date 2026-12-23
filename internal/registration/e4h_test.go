@@ -7,14 +7,13 @@ import (
 )
 
 type e4hFixture struct {
-	s        *testServer
-	app      Application
-	vat      TypeRegistration
-	filing   *LocalSuspensionFilingAdapter
-	sim      *LocalFilingSimulation
-	open     *LocalOpenCasesAdapter
-	balances *testBalances
-	clock    *mutableClock
+	s      *testServer
+	app    Application
+	vat    TypeRegistration
+	filing *LocalSuspensionFilingAdapter
+	sim    *LocalFilingSimulation
+	open   *LocalOpenCasesAdapter
+	clock  *mutableClock
 }
 
 func newE4hFixture(t *testing.T, number, given, family, activationDay string) *e4hFixture {
@@ -24,12 +23,10 @@ func newE4hFixture(t *testing.T, number, given, family, activationDay string) *e
 		t.Fatalf("parse activation day %q: %v", activationDay, err)
 	}
 	open := NewLocalOpenCasesAdapter()
-	balances := newTestBalances()
 	filing := NewLocalSuspensionFilingAdapter()
 	sim := NewLocalFilingSimulation()
 	s := newTestServerWith(t,
-		WithOpenCasesPort(open), WithBalancePort(balances),
-		WithSuspensionFilingPort(filing), WithFilingSimulation(sim))
+		WithOpenCasesPort(open), WithSuspensionFilingPort(filing), WithFilingSimulation(sim))
 	clk := useMutableClock(t, s)
 	clk.Set(activation.Add(9 * time.Hour))
 	app := approveBusiness(t, s, number, given, family, "500000.00", []any{})
@@ -46,9 +43,10 @@ func newE4hFixture(t *testing.T, number, given, family, activationDay string) *e
 	if vat.State != TypeRegistrationStateActive || vat.FirstPeriodStart != activationDay {
 		t.Fatalf("activated VAT registration = %+v", vat)
 	}
+	seedZeroBalances(t, s, vat.Reference)
 	return &e4hFixture{
 		s: s, app: app, vat: vat, filing: filing, sim: sim,
-		open: open, balances: balances, clock: clk,
+		open: open, clock: clk,
 	}
 }
 
@@ -70,6 +68,7 @@ func TestE4hCase1GivenVATEnding18JuneAndCaseOpened20JuneThenDue30JuneAndJulyCanc
 	t.Parallel()
 	fx := newE4hFixture(t, "000000971", "Lena", "Linden", "2026-06-01")
 	fx.clock.Set(time.Date(2026, 6, 20, 12, 0, 0, 0, time.UTC))
+	refreshBalances(t, fx.s, fx.vat.Reference)
 
 	statusReq := e4hProposeClose(t, fx, "CESS-E4H-1", "2026-06-18")
 	if statusReq.CreatedAt.UTC().Format("2006-01-02") != "2026-06-20" {
@@ -99,6 +98,7 @@ func TestE4hCase2GivenMissingMayAndExistingFinalJuneWhenClearanceOpensThenOnlyMa
 	t.Parallel()
 	fx := newE4hFixture(t, "000000972", "Mila", "Maple", "2026-05-01")
 	fx.clock.Set(time.Date(2026, 6, 18, 12, 0, 0, 0, time.UTC))
+	refreshBalances(t, fx.s, fx.vat.Reference)
 	fx.sim.SeedMissingReturn(fx.app.TaxpayerRef, "vat", OutstandingReturn{
 		Obligation: "vat-2026-05", PeriodStart: "2026-05-01", PeriodEnd: "2026-05-31",
 		DueDate: "2026-06-20",
@@ -172,6 +172,7 @@ func TestE4hSuspendedTypeOutstandingObligationsIncludedInMissingInterveningPerio
 	t.Parallel()
 	fx := newE4hFixture(t, "000000973", "Nico", "Nettle", "2026-05-01")
 	fx.clock.Set(time.Date(2026, 6, 18, 12, 0, 0, 0, time.UTC))
+	refreshBalances(t, fx.s, fx.vat.Reference)
 	if _, err := fx.s.store.Exec(t.Context(),
 		`UPDATE type_registration SET state = 'suspended' WHERE reference = $1`, fx.vat.Reference); err != nil {
 		t.Fatalf("suspend VAT registration: %v", err)

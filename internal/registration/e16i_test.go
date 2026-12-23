@@ -11,7 +11,7 @@ import (
 func TestE16iWrongSettlementLeavesBalanceBlocked(t *testing.T) {
 	t.Parallel()
 	fx := newE4cFixture(t, "000000996", "Fara", "Field")
-	fx.balances.SeedBalance(TaxTypeBalance{TaxType: "vat", Amount: "50.00", Kind: BalanceKindCredit})
+	seedBalance(t, fx.s, fx.vat.Reference, creditBalance("50.00"))
 	ref := e4cProposeDeregistration(t, fx, "CESS-E16I-1").Reference
 	reg := fx.vat.Reference
 	refund := deregistrationRefundReference(ref, "vat")
@@ -32,7 +32,7 @@ func TestE16iWrongSettlementLeavesBalanceBlocked(t *testing.T) {
 	r4cAssertGate(t, e4cClearance(t, fx, ref), SuspensionCheckBalances, SuspensionCheckFailed, DeregistrationReasonCreditRefundPending)
 	e4cAssertBlockedApproval(t, e4cAttemptApproval(t, fx, ref))
 
-	fx.balances.ClearBalance("vat")
+	seedBalance(t, fx.s, fx.vat.Reference, zeroBalance())
 	e4cRunDaily(t, fx, "balance-now-zero")
 	r4cAssertGate(t, e4cClearance(t, fx, ref), SuspensionCheckBalances, SuspensionCheckFailed, DeregistrationReasonCreditRefundPending)
 }
@@ -40,7 +40,7 @@ func TestE16iWrongSettlementLeavesBalanceBlocked(t *testing.T) {
 func TestE16iDuplicateSettlementRecordsOneConfirmationAndOneTask(t *testing.T) {
 	t.Parallel()
 	fx := newE4cFixture(t, "000000997", "Gina", "Grove")
-	fx.balances.SeedBalance(TaxTypeBalance{TaxType: "vat", Amount: "50.00", Kind: BalanceKindCredit})
+	seedBalance(t, fx.s, fx.vat.Reference, creditBalance("50.00"))
 	ref := e4cProposeDeregistration(t, fx, "CESS-E16I-2").Reference
 	event := e4iStoredEvent(t, fx, outbox.RefundClearanceEventType, ref)
 	if event.Data.RegistrationReference != fx.vat.Reference || event.Data.TaskPayload.Registration != fx.vat.Reference {

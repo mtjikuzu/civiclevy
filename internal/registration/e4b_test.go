@@ -46,6 +46,7 @@ func newE4bFixture(t *testing.T, number, given, family string) *e4bFixture {
 	app := approveBusiness(t, s, number, given, family, "500000.00", []any{})
 	active := activateTypes(t, s, app.Taxpayer.TIN, "2026-06-01", "vat")
 	clk.Set(time.Date(2026, 6, 18, 12, 0, 0, 0, time.UTC))
+	seedZeroBalances(t, s, active["vat"].Reference)
 	return &e4bFixture{
 		s: s, app: app, vat: active["vat"], filing: filing, clock: clk,
 	}
