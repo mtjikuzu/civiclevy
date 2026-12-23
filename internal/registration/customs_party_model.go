@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/party"
 )
 
 // CustomsParty is the authorised WCO Party subset. Address and communication
@@ -44,20 +45,33 @@ func projectCustomsParty(target enquiryTarget, status string, grant countrypack.
 		out.ExportRole = enquiryRole(target.profile.ExportIntent, enquiryExportRole)
 	}
 	if address, ok := physicalAddress(target.profile); ok && slices.Contains(grant.Fields, "party_address") {
-		out.Address = partyFields(map[string]*string{"first_line": address.FirstLine, "second_line": address.SecondLine, "locality": address.Locality, "region": address.Region, "postal_code": address.PostalCode, "country": address.Country})
+		out.Address = partyFields(customsAddressFields(&address))
 	}
 	if contact := target.profile.Contact; contact != nil && slices.Contains(grant.Fields, "party_communication") {
-		out.Communication = partyFields(map[string]*string{channelEmail: contact.Email, channelPhone: contact.Phone})
+		out.Communication = partyFields(customsContactFields(contact))
 	}
 	return out
 }
 
-func partyFields(fields map[string]*string) map[string]string {
+func partyFields(fields map[string]**string) map[string]string {
 	out := make(map[string]string)
 	for name, v := range fields {
-		if value := stringValue(v); value != "" {
+		if value := stringValue(*v); value != "" {
 			out[name] = value
 		}
 	}
 	return out
+}
+
+// Share the WCO field allowlist between projection and partial updates.
+func customsAddressFields(a *party.Address) map[string]**string {
+	return map[string]**string{
+		"first_line": &a.FirstLine, "second_line": &a.SecondLine,
+		"locality": &a.Locality, "region": &a.Region,
+		"postal_code": &a.PostalCode, "country": &a.Country,
+	}
+}
+
+func customsContactFields(c *party.Contact) map[string]**string {
+	return map[string]**string{channelEmail: &c.Email, channelPhone: &c.Phone}
 }

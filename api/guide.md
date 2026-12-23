@@ -493,6 +493,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/daily-work` | `post_api_v1_daily_work` |
 | POST | `/api/v1/daily-work/run` | `post_api_v1_daily_work_run` |
 | POST | `/api/v1/scheduler/run` | `post_api_v1_scheduler_run` |
+| POST | `/api/v1/customs/parties/{tin}/changes` | `post_api_v1_customs_parties_tin_changes` |
 | GET | `/api/v1/customs/parties/{tin}` | `get_api_v1_customs_parties_tin` |
 | GET | `/api/v1/trader-enquiries` | `get_api_v1_trader_enquiries` |
 | GET | `/api/v1/trader-enquiries/{recipient}/{tin}` | `get_api_v1_trader_enquiries_recipient_tin` |
@@ -684,6 +685,14 @@ Operation families:
   Customs activation publishes the master TIN, any linked code, roles, status,
   physical address and contact channels to the simulated receiver. Approved
   changes append a revision only when the granted projection changes.
+  Send a positive, increasing `version` and a partial `party` with the matching
+  `trader_id` to `POST /api/v1/customs/parties/{tin}/changes`. A supplied
+  `customs_trader_id` must match the active link. Omitted fields stay intact.
+  Submit the returned `application` through the normal profile amendment flow,
+  including owner verification for contact changes. A `status_request` follows
+  the Customs tax type review process. Older versions return `stale`, repeated
+  versions return `duplicate` and conflicting reuse of the latest version returns
+  409. A matching snapshot returns `unchanged` without publishing another receipt.
 - **Trader enquiries**: `GET /api/v1/trader-enquiries` and aliases answer a
   recipient-shaped enquiry for a TIN or pass identifier. Recipients in the
   reference pack are `customs` and `single_window` (`single-window` alias).
