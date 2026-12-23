@@ -31,8 +31,10 @@ const (
 	testTokenApplicant1   = "applicant-1"
 	testTokenApplicant2   = "applicant-2"
 	testTokenMakerA       = "maker-a"
+	testTokenMakerA2      = "maker-a2"
 	testTokenMakerB       = "maker-b"
 	testTokenCheckerA     = "checker-a"
+	testTokenCheckerA2    = "checker-a2"
 	testTokenCheckerB     = "checker-b"
 	testTokenSupervisorB  = "supervisor-b"
 	testTokenLegalOfficer = "legal-officer"
@@ -206,6 +208,20 @@ type app struct {
 	stopOnce sync.Once
 }
 
+// journeyPrincipals adds the second office A maker a suspension and its
+// independent reactivation need. It extends the production demo table only in
+// the test harness; the binary's table is unchanged.
+func journeyPrincipals() map[string]auth.Principal {
+	principals := wiring.DemoPrincipals()
+	principals["maker-a2"] = auth.Principal{
+		ID:      "principal-maker-a2",
+		Roles:   []auth.Role{auth.RoleMaker},
+		Office:  "A",
+		Offices: []auth.Office{"A"},
+	}
+	return principals
+}
+
 func startApp(t *testing.T, dbURL string) *app {
 	t.Helper()
 	c := newMutableClock(testInstant)
@@ -223,8 +239,8 @@ func startApp(t *testing.T, dbURL string) *app {
 	}
 
 	// Build the handler set exactly as the binary does with synthetic
-	// principals enabled. Only the clock, the resolver wrapper and the
-	// evidence scanner differ (accepted limits L5 and L6).
+	// principals enabled. Only the clock, the harness-only second maker in the
+	// resolver wrapper and the evidence scanner differ (accepted limits L5, L6).
 	getenv := func(key string) string {
 		if key == wiring.SyntheticPrincipalsEnv {
 			return "enabled"
@@ -238,7 +254,7 @@ func startApp(t *testing.T, dbURL string) *app {
 		t.Fatalf("build production services: %v", err)
 	}
 	services.Party.SetEvidenceScanner(func(context.Context, []byte) (string, error) { return "clean", nil })
-	resolver := &toggleResolver{base: auth.NewSyntheticResolver(wiring.DemoPrincipals())}
+	resolver := &toggleResolver{base: auth.NewSyntheticResolver(journeyPrincipals())}
 	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		st.Close()
