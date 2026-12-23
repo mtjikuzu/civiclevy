@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
@@ -272,6 +274,10 @@ func TestProductionWiringRunsSchedulerAndDispatcherHooks(t *testing.T) {
 		{"DispatchDeregistrationFiling delivers the closure's Filing instruction", wiringFilingInstruction},
 		{"DispatchCustomsHolds delivers the restriction's customs hold", wiringCustomsHold},
 		{"RetryCompanyEntry retries an offline company lookup", wiringCompanyRetry},
+		// The review retry step approves its draft, freeing applicant-1 for the
+		// verification retry step's draft.
+		{"DispatchDueRiskDeliveries retries a due review alert", wiringRiskRetry},
+		{"DispatchDueChecks retries a due verification attempt", wiringVerificationRetry},
 	}
 	for _, step := range steps {
 		if !t.Run(step.name, func(t *testing.T) { step.run(t, s, j) }) {
@@ -434,6 +440,152 @@ func wiringCompanyRetry(t *testing.T, s *bootedService, _ *wiringJourney) {
 	check, _ := read["company_check"].(map[string]any)
 	if check["outcome"] != "verified" || !strings.Contains(fmt.Sprint(check["facts"]), "Retry Traders Ltd") {
 		t.Fatalf("draft company check after retry = %v", read["company_check"])
+	}
+}
+
+// wiringVerificationRetry submits an organisation and simulates a provider
+// outage that left its company check retryable with the retry instant already
+// passed. Only the DispatchDueChecks hook retries it, writing the next attempt
+// under the retry_dispatcher principal.
+func wiringVerificationRetry(t *testing.T, s *bootedService, _ *wiringJourney) {
+	t.Helper()
+	draft := s.call(t, http.MethodPost, "/api/v1/parties/drafts", "applicant-1", map[string]any{
+		"kind": "organisation", "purpose": "full",
+		"profile": wiringOrganisation("Example Holdings Ltd", "00001234", "verification-retry@example.test"),
+	}, http.StatusCreated)
+	ref := text(t, draft, "reference")
+	submitted := s.call(t, http.MethodPost, "/api/v1/registrations/"+ref+"/submit", "applicant-1",
+		map[string]any{"revision": 1}, http.StatusOK)
+	if state := fmt.Sprint(submitted["state"]); state != "held" && state != "submitted" {
+		t.Fatalf("submitted application state = %q, want held or submitted", state)
+	}
+	err := s.db.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE verification_check
+			SET outcome = 'unavailable', reason = 'unavailable', deadline = NULL,
+			    next_retry = now() - interval '1 second', resolved_at = now(),
+			    evidence_token = '', exhausted = false, updated_at = now()
+			WHERE application = $1 AND revision = 1 AND provider = 'company'
+			  AND cycle = 1 AND attempt = 1 AND outcome = 'passed'`, ref)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return fmt.Errorf("updated %d passed company attempts, want 1", tag.RowsAffected())
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("simulate due verification retry: %v", err)
+	}
+	const attempt = `SELECT %s FROM verification_check
+	 WHERE application = $1 AND provider = 'company' AND cycle = 1 AND attempt = %d`
+	s.waitUntil(t, "verification attempt retried by the dispatch hook",
+		fmt.Sprintf(attempt, "count(*) = 1 AND bool_and(outcome = 'passed' AND next_retry IS NULL)", 2), ref)
+	if !s.holds(t, `SELECT count(*) = 1 FROM history_record
+	 WHERE target = $1 AND action = 'registration_verification' AND purpose = 'company'
+	   AND actor = 'retry_dispatcher' AND outcome = 'passed'`, ref) {
+		t.Fatal("retried verification attempt was not recorded under retry_dispatcher")
+	}
+}
+
+// wiringRiskRetry approves an individual whose expected refund triggers a
+// joint review, then simulates a lost first delivery attempt with the retry
+// instant already passed. Only the DispatchDueRiskDeliveries hook retries it,
+// writing the second attempt and its audit entry under retry_dispatcher.
+func wiringRiskRetry(t *testing.T, s *bootedService, _ *wiringJourney) {
+	t.Helper()
+	profile := map[string]any{
+		"given_names":       "Ada",
+		"family_name":       "Lovelace",
+		"birth_date":        "1990-01-01",
+		"residence_status":  "resident",
+		"residence_country": "HOME",
+		"identity": map[string]any{
+			"document_kind": "card", "issuing_country": "HOME", "document_number": "000000001",
+		},
+		"evidence": map[string]any{"reference": "PROOF12345"},
+		"addresses": []any{map[string]any{
+			"use": "physical", "first_line": "2 Corrected St", "locality": "Town",
+			"region": "NORTH", "postal_code": "12345", "country": "HOME",
+		}},
+		"contact":           map[string]any{"email": "risk-retry@example.test", "phone": "+12345679"},
+		"economic_activity": true,
+		"primary_sector":    "6201",
+		"annual_turnover":   "100000.00",
+		"employee_count":    3,
+		"import_intent":     true,
+		"export_intent":     false,
+		"expected_refund":   "50000.00",
+		"bank_reference":    "BANKREF12345",
+	}
+	draft := s.call(t, http.MethodPost, "/api/v1/parties/drafts", "applicant-1", map[string]any{
+		"kind": "individual", "purpose": "full", "profile": profile,
+	}, http.StatusCreated)
+	ref := text(t, draft, "reference")
+	submitted := s.call(t, http.MethodPost, "/api/v1/registrations/"+ref+"/submit", "applicant-1",
+		map[string]any{"revision": 1}, http.StatusOK)
+	if submitted["state"] != "submitted" {
+		t.Fatalf("risk profile submission = %v, want state submitted", submitted)
+	}
+	approved := s.call(t, http.MethodPost, "/api/v1/registrations/"+ref+"/approve", "checker-a",
+		map[string]any{"revision": 1}, http.StatusOK)
+	if approved["state"] != "completed" {
+		t.Fatalf("risk profile approval = %v, want completed", approved)
+	}
+	var event string
+	if err := s.db.QueryRow(t.Context(),
+		`SELECT event_reference FROM review_delivery WHERE application = $1`, ref).Scan(&event); err != nil {
+		t.Fatalf("load review delivery: %v", err)
+	}
+	if !s.holds(t, `SELECT d.state = 'acknowledged' AND d.attempts = 1 AND d.receipt_reference <> ''
+	 AND (SELECT count(*) FROM review_delivery_attempt a
+	      WHERE a.event_reference = d.event_reference AND a.attempt_number = 1
+	        AND a.outcome = 'acknowledged') = 1
+	 FROM review_delivery d WHERE d.event_reference = $1`, event) {
+		t.Fatal("approval did not acknowledge the initial review delivery attempt")
+	}
+	err := s.db.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		for _, statement := range []string{
+			`DELETE FROM review_delivery_receipt WHERE event_reference = $1`,
+			`DELETE FROM joint_risk_receiver_event WHERE event_reference = $1`,
+			`UPDATE review_delivery_attempt
+			 SET outcome = 'failed', reason = 'unavailable', receipt_reference = '',
+			     next_retry = now() - interval '1 second'
+			 WHERE event_reference = $1 AND attempt_number = 1 AND outcome = 'acknowledged'`,
+			`UPDATE review_delivery
+			 SET state = 'pending', next_retry = now() - interval '1 second',
+			     acknowledged_at = NULL, receipt_reference = '',
+			     withholding_reason = '', withheld_at = NULL, updated_at = now()
+			 WHERE event_reference = $1 AND state = 'acknowledged'`,
+		} {
+			tag, err := tx.Exec(ctx, statement, event)
+			if err != nil {
+				return err
+			}
+			if strings.HasPrefix(statement, "UPDATE") && tag.RowsAffected() != 1 {
+				return fmt.Errorf("updated %d rows for %q, want 1", tag.RowsAffected(), statement)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("simulate due review retry: %v", err)
+	}
+	s.waitUntil(t, "review delivery retried by the dispatch hook",
+		`SELECT count(*) = 1 AND bool_and(outcome = 'acknowledged' AND receipt_reference <> '')
+		 FROM review_delivery_attempt WHERE event_reference = $1 AND attempt_number = 2`, event)
+	if !s.holds(t, `SELECT d.state = 'acknowledged' AND d.attempts = 2 AND d.next_retry IS NULL
+	 AND d.acknowledged_at IS NOT NULL AND d.receipt_reference <> ''
+	 AND (SELECT count(*) FROM review_delivery_receipt r
+	      WHERE r.event_reference = d.event_reference AND r.receipt_reference = d.receipt_reference) = 1
+	 AND (SELECT count(*) FROM joint_risk_receiver_event e
+	      WHERE e.event_reference = d.event_reference) = 1
+	 FROM review_delivery d WHERE d.event_reference = $1`, event) {
+		t.Fatal("retried review delivery did not acknowledge once with one receipt and receiver event")
+	}
+	if !s.holds(t, `SELECT count(*) = 1 FROM mutation_audit
+	 WHERE target = $1 AND action = 'risk_delivery_attempted' AND actor = 'retry_dispatcher'`, event) {
+		t.Fatal("retried review delivery attempt was not audited under retry_dispatcher")
 	}
 }
 
