@@ -253,12 +253,14 @@ func r11cOutageSteps(outcome string, silent bool) ([]r11cStep, []string, int) {
 // TestR11cPilotOutageRetriesThenReasonedCycle proves R11c acceptance case 1:
 // given an unavailable provider, when the clock reaches both retry deadlines,
 // the third failure leaves a visible hold and a reasoned new cycle recovers.
+type r11cOutageCase struct {
+	name, fault, outcome string
+	silent, duplicate    bool
+}
+
 func TestR11cPilotOutageRetriesThenReasonedCycle(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		name, fault, outcome string
-		silent, duplicate    bool
-	}{
+	for _, tc := range []r11cOutageCase{
 		{name: "unavailable", fault: "unavailable", outcome: CheckOutcomeUnavailable},
 		{name: "unavailable beside a duplicate hold", fault: "unavailable", outcome: CheckOutcomeUnavailable, duplicate: true},
 		{name: "malformed reply", fault: "malformed", outcome: CheckOutcomeMalformed},
@@ -269,85 +271,109 @@ func TestR11cPilotOutageRetriesThenReasonedCycle(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			s := newTestServer(t)
-			mc := useMutableClock(t, s)
-			restored := s.svc.simulations[civil]
-			s.svc.simulations[civil] = simulation{fault: tc.fault}
-			app := submitR11cApplication(t, s, tc.duplicate)
-			ref := app.Reference
-			independent := []string{}
-			if tc.duplicate {
-				independent = []string{HoldPossibleMatch}
-			}
-			requireEqual(t, "submitted state", app.State, StateHeld)
-			requireSlice(t, "submitted holds", sortedHolds(app),
-				slices.Sorted(slices.Values(append([]string{civilPendingHold}, independent...))))
-
-			steps, wantHistory, retryRows := r11cOutageSteps(tc.outcome, tc.silent)
-			for _, step := range steps {
-				r11cRetryPassAt(t, s, mc, step.at)
-				attempts := listProviderAttempts(t, s, ref, civil)
-				requireEqual(t, step.name+": attempt rows", len(attempts), step.attempts)
-				last := attempts[len(attempts)-1]
-				requireEqual(t, step.name+": latest cycle/attempt", [2]int{last.Cycle, last.Attempt}, [2]int{1, step.attempts})
-				requireEqual(t, step.name+": latest outcome", last.Outcome, step.outcome)
-				requireEqual(t, step.name+": exhausted", last.Exhausted, step.exhausted)
-				hold := civilPendingHold
-				if step.exhausted {
-					hold = civilExhaustedHold
-					requireTrue(t, step.name+": exhausted attempt keeps no schedule", last.NextRetry == nil && last.Deadline == nil)
-				}
-				visible := readRegistration(t, s, ref)
-				requireEqual(t, step.name+": visible state", visible.State, StateHeld)
-				requireSlice(t, step.name+": visible holds", sortedHolds(visible),
-					slices.Sorted(slices.Values(append([]string{hold}, independent...))))
-			}
-			requireSlice(t, "civil check history", civilHistory(t, s, "outcome", ref, verificationAction), wantHistory)
-			requireEqual(t, "retry pass history rows", scalarInt(t, s.store,
-				`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2 AND purpose = 'civil' AND actor = $3`,
-				ref, verificationAction, retryDispatcher.ID), int64(retryRows))
-
-			r11cAssertCycleRefusals(t, s, ref)
-
-			s.svc.simulations[civil] = restored
-			bankBefore := listProviderAttempts(t, s, ref, bank)
-			reason := "provider restored after outage"
-			rec := s.request(t, tokenCheckerA, http.MethodPost, verificationCyclePath(ref),
-				mustJSON(t, r11cCycle(1, civil, reason)), "")
-			assertStatus(t, rec, http.StatusOK)
-			recovered := decodeApp(t, rec)
-			wantState := StateSubmitted
-			if tc.duplicate {
-				wantState = StateHeld
-			}
-			requireEqual(t, "recovered state", recovered.State, wantState)
-			requireSlice(t, "recovered holds", sortedHolds(recovered), independent)
-			requireSlice(t, "visible holds after recovery", sortedHolds(readRegistration(t, s, ref)), independent)
-			attempts := listProviderAttempts(t, s, ref, civil)
-			requireEqual(t, "attempt rows after new cycle", len(attempts), 4)
-			latest := attempts[3]
-			requireEqual(t, "new cycle attempt", [2]int{latest.Cycle, latest.Attempt}, [2]int{2, 1})
-			requireEqual(t, "new cycle outcome", latest.Outcome, CheckOutcomePassed)
-			requireTrue(t, "new cycle attempt keeps no schedule", !latest.Exhausted && latest.NextRetry == nil && latest.Deadline == nil)
-			requireSlice(t, "civil check history after recovery",
-				civilHistory(t, s, "outcome", ref, verificationAction), append(wantHistory, CheckOutcomePassed))
-			requireEqual(t, "authorised cycle history", scalarInt(t, s.store,
-				`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2
-				 AND reason = $3 AND actor = 'principal-checker-a' AND purpose = 'civil'`,
-				ref, ActionCheckCycleAuthorised, reason), int64(1))
-			if bankAfter := listProviderAttempts(t, s, ref, bank); !reflect.DeepEqual(bankAfter, bankBefore) {
-				t.Fatalf("unrelated bank attempts changed: before=%+v after=%+v", bankBefore, bankAfter)
-			}
-			if tc.duplicate {
-				requireEqual(t, "open duplicate candidates", scalarInt(t, s.store,
-					`SELECT count(*) FROM review_candidate WHERE application = $1 AND revision = 1 AND resolution = 'open'`,
-					ref), int64(1))
-			}
-			assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, verificationCyclePath(ref),
-				mustJSON(t, r11cCycle(1, civil, reason)), ""), http.StatusConflict)
-			requireEqual(t, "attempt rows after refused repeat", len(listProviderAttempts(t, s, ref, civil)), 4)
+			runR11cOutageCase(t, tc)
 		})
 	}
+}
+
+// runR11cOutageCase drives one fault through a full bounded cycle, the
+// refused new-cycle requests and the reasoned recovery.
+func runR11cOutageCase(t *testing.T, tc r11cOutageCase) {
+	t.Helper()
+	s := newTestServer(t)
+	mc := useMutableClock(t, s)
+	restored := s.svc.simulations[civil]
+	s.svc.simulations[civil] = simulation{fault: tc.fault}
+	app := submitR11cApplication(t, s, tc.duplicate)
+	ref := app.Reference
+	independent := []string{}
+	if tc.duplicate {
+		independent = []string{HoldPossibleMatch}
+	}
+	requireEqual(t, "submitted state", app.State, StateHeld)
+	requireSlice(t, "submitted holds", sortedHolds(app), withHold(civilPendingHold, independent))
+
+	steps, wantHistory, retryRows := r11cOutageSteps(tc.outcome, tc.silent)
+	for _, step := range steps {
+		r11cAssertOutageStep(t, s, mc, ref, step, independent)
+	}
+	requireSlice(t, "civil check history", civilHistory(t, s, "outcome", ref, verificationAction), wantHistory)
+	requireEqual(t, "retry pass history rows", scalarInt(t, s.store,
+		`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2 AND purpose = 'civil' AND actor = $3`,
+		ref, verificationAction, retryDispatcher.ID), int64(retryRows))
+
+	r11cAssertCycleRefusals(t, s, ref)
+
+	s.svc.simulations[civil] = restored
+	r11cAssertReasonedRecovery(t, s, ref, tc.duplicate, independent, wantHistory)
+}
+
+func withHold(hold string, independent []string) []string {
+	return slices.Sorted(slices.Values(append([]string{hold}, independent...)))
+}
+
+// r11cAssertOutageStep runs the retry pass at one clock instant and checks the
+// latest civil attempt and the hold the owner sees.
+func r11cAssertOutageStep(t *testing.T, s *testServer, mc *mutableClock, ref string, step r11cStep, independent []string) {
+	t.Helper()
+	r11cRetryPassAt(t, s, mc, step.at)
+	attempts := listProviderAttempts(t, s, ref, civil)
+	requireEqual(t, step.name+": attempt rows", len(attempts), step.attempts)
+	last := attempts[len(attempts)-1]
+	requireEqual(t, step.name+": latest cycle/attempt", [2]int{last.Cycle, last.Attempt}, [2]int{1, step.attempts})
+	requireEqual(t, step.name+": latest outcome", last.Outcome, step.outcome)
+	requireEqual(t, step.name+": exhausted", last.Exhausted, step.exhausted)
+	hold := civilPendingHold
+	if step.exhausted {
+		hold = civilExhaustedHold
+		requireTrue(t, step.name+": exhausted attempt keeps no schedule", last.NextRetry == nil && last.Deadline == nil)
+	}
+	visible := readRegistration(t, s, ref)
+	requireEqual(t, step.name+": visible state", visible.State, StateHeld)
+	requireSlice(t, step.name+": visible holds", sortedHolds(visible), withHold(hold, independent))
+}
+
+// r11cAssertReasonedRecovery has an independent checker start a new cycle for
+// the restored provider, then checks the recovery and the refused repeat.
+func r11cAssertReasonedRecovery(t *testing.T, s *testServer, ref string, duplicate bool,
+	independent, wantHistory []string) {
+	t.Helper()
+	bankBefore := listProviderAttempts(t, s, ref, bank)
+	reason := "provider restored after outage"
+	rec := s.request(t, tokenCheckerA, http.MethodPost, verificationCyclePath(ref),
+		mustJSON(t, r11cCycle(1, civil, reason)), "")
+	assertStatus(t, rec, http.StatusOK)
+	recovered := decodeApp(t, rec)
+	wantState := StateSubmitted
+	if duplicate {
+		wantState = StateHeld
+	}
+	requireEqual(t, "recovered state", recovered.State, wantState)
+	requireSlice(t, "recovered holds", sortedHolds(recovered), independent)
+	requireSlice(t, "visible holds after recovery", sortedHolds(readRegistration(t, s, ref)), independent)
+	attempts := listProviderAttempts(t, s, ref, civil)
+	requireEqual(t, "attempt rows after new cycle", len(attempts), 4)
+	latest := attempts[3]
+	requireEqual(t, "new cycle attempt", [2]int{latest.Cycle, latest.Attempt}, [2]int{2, 1})
+	requireEqual(t, "new cycle outcome", latest.Outcome, CheckOutcomePassed)
+	requireTrue(t, "new cycle attempt keeps no schedule", !latest.Exhausted && latest.NextRetry == nil && latest.Deadline == nil)
+	requireSlice(t, "civil check history after recovery",
+		civilHistory(t, s, "outcome", ref, verificationAction), append(wantHistory, CheckOutcomePassed))
+	requireEqual(t, "authorised cycle history", scalarInt(t, s.store,
+		`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2
+		 AND reason = $3 AND actor = 'principal-checker-a' AND purpose = 'civil'`,
+		ref, ActionCheckCycleAuthorised, reason), int64(1))
+	if bankAfter := listProviderAttempts(t, s, ref, bank); !reflect.DeepEqual(bankAfter, bankBefore) {
+		t.Fatalf("unrelated bank attempts changed: before=%+v after=%+v", bankBefore, bankAfter)
+	}
+	if duplicate {
+		requireEqual(t, "open duplicate candidates", scalarInt(t, s.store,
+			`SELECT count(*) FROM review_candidate WHERE application = $1 AND revision = 1 AND resolution = 'open'`,
+			ref), int64(1))
+	}
+	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, verificationCyclePath(ref),
+		mustJSON(t, r11cCycle(1, civil, reason)), ""), http.StatusConflict)
+	requireEqual(t, "attempt rows after refused repeat", len(listProviderAttempts(t, s, ref, civil)), 4)
 }
 
 // r11cAssertCycleRefusals checks that refused new-cycle requests change no
