@@ -140,19 +140,34 @@ func j12SortedJoin(values []string) string {
 	return strings.Join(sorted, ",")
 }
 
-func j12UploadEvidence(t *testing.T, step string, a *app, token, application, reference string, revision int, content string) taxAttachmentView {
+type j12EvidenceUpload struct {
+	application string
+	reference   string
+	revision    int
+	content     string
+}
+
+func j12UploadEvidence(t *testing.T, step string, a *app, token string, upload j12EvidenceUpload) taxAttachmentView {
 	t.Helper()
 	body := journeyBody(t, step, map[string]any{
-		"revision": revision, "reference": reference, "media_type": "application/pdf", "content": []byte(content),
+		"revision": upload.revision, "reference": upload.reference, "media_type": "application/pdf", "content": []byte(upload.content),
 	})
-	resp := journeyCall(t, a, step, http.MethodPost, "/api/v1/parties/drafts/"+application+"/evidence", token, body)
+	resp := journeyCall(t, a, step, http.MethodPost, "/api/v1/parties/drafts/"+upload.application+"/evidence", token, body)
 	return taxDecode[taxAttachmentView](t, step, resp, http.StatusCreated)
 }
 
-func j12VerifyEvidence(t *testing.T, step string, a *app, token, application, reference string, revision, version int) taxAttachmentView {
+type j12EvidenceVerify struct {
+	application string
+	reference   string
+	revision    int
+	version     int
+}
+
+func j12VerifyEvidence(t *testing.T, step string, a *app, token string, verify j12EvidenceVerify) taxAttachmentView {
 	t.Helper()
-	body := journeyBody(t, step, map[string]any{"revision": revision, "version": version, "action": "verify"})
-	resp := journeyCall(t, a, step, http.MethodPost, "/api/v1/parties/drafts/"+application+"/evidence/"+reference, token, body)
+	body := journeyBody(t, step, map[string]any{"revision": verify.revision, "version": verify.version, "action": "verify"})
+	resp := journeyCall(t, a, step, http.MethodPost,
+		"/api/v1/parties/drafts/"+verify.application+"/evidence/"+verify.reference, token, body)
 	return taxDecode[taxAttachmentView](t, step, resp, http.StatusOK)
 }
 
@@ -262,7 +277,8 @@ func (f *j20Fixture) submitRevisionOne(t *testing.T) {
 	t.Helper()
 	draft := journeyCreateDraft(t, f.a, f.applicant, "individual", validIndividualProfile())
 	f.reference = draft.Reference
-	attachment := j12UploadEvidence(t, "upload first proof", f.a, f.applicant, f.reference, j12ProofReference, 1, j12FirstProofContent)
+	attachment := j12UploadEvidence(t, "upload first proof", f.a, f.applicant,
+		j12EvidenceUpload{f.reference, j12ProofReference, 1, j12FirstProofContent})
 	requireJourneyEqual(t, "first proof review state", attachment.ReviewState, "attached")
 	requireJourneyEqual(t, "first proof clean", attachment.Verified, true)
 	requireJourneyEqual(t, "first proof digest", attachment.SHA256, f.digest1)
@@ -367,7 +383,8 @@ func (f *j20Fixture) reviseAndResubmit(t *testing.T) {
 	draft := taxDecode[j12Application](t, "revise to revision 2", resp, http.StatusOK)
 	requireJourneyEqual(t, "revised state", draft.State, "draft")
 	requireJourneyEqual(t, "revised revision", draft.Revision, 2)
-	attachment := j12UploadEvidence(t, "upload second proof", f.a, f.applicant, f.reference, j12ProofReference, 2, j12SecondProofContent)
+	attachment := j12UploadEvidence(t, "upload second proof", f.a, f.applicant,
+		j12EvidenceUpload{f.reference, j12ProofReference, 2, j12SecondProofContent})
 	requireJourneyEqual(t, "second proof revision", attachment.Revision, 2)
 	requireJourneyEqual(t, "second proof digest", attachment.SHA256, f.digest2)
 	requireJourneyTrue(t, "fresh proof digest differs", f.digest2 != f.digest1)
@@ -905,8 +922,8 @@ func (f *j22Fixture) submitSharedBankApplication(t *testing.T) {
 	t.Helper()
 	draft := journeyCreateDraft(t, f.a, f.applicant, "individual", f.profile)
 	f.reference = draft.Reference
-	attachment := j12UploadEvidence(t, "attach bank confirmation letter", f.a, f.applicant, f.reference,
-		j12BankConfirmationProof, 1, j12BankLetterContent)
+	attachment := j12UploadEvidence(t, "attach bank confirmation letter", f.a, f.applicant,
+		j12EvidenceUpload{f.reference, j12BankConfirmationProof, 1, j12BankLetterContent})
 	requireJourneyEqual(t, "bank letter review state", attachment.ReviewState, "attached")
 	requireJourneyEqual(t, "bank letter clean", attachment.Verified, true)
 
@@ -1030,8 +1047,8 @@ func (f *j22Fixture) refuseRoleAndUnverifiedVisit(t *testing.T) {
 
 func (f *j22Fixture) attachUnverifiedVisit(t *testing.T) {
 	t.Helper()
-	attachment := j12UploadEvidence(t, "attach site visit", f.a, f.applicant, f.reference,
-		j12SiteVisitProof, 1, j12VisitProofContent)
+	attachment := j12UploadEvidence(t, "attach site visit", f.a, f.applicant,
+		j12EvidenceUpload{f.reference, j12SiteVisitProof, 1, j12VisitProofContent})
 	requireJourneyEqual(t, "site visit review state", attachment.ReviewState, "attached")
 	requireJourneyEqual(t, "site visit clean", attachment.Verified, true)
 	resp := journeyRequest(t, f.a, testTokenCheckerSupervisorA, http.MethodPost,
@@ -1041,7 +1058,8 @@ func (f *j22Fixture) attachUnverifiedVisit(t *testing.T) {
 
 func (f *j22Fixture) verifyVisitAndRefuseConfirmation(t *testing.T) {
 	t.Helper()
-	attachment := j12VerifyEvidence(t, "verify site visit", f.a, testTokenCheckerA, f.reference, j12SiteVisitProof, 1, 1)
+	attachment := j12VerifyEvidence(t, "verify site visit", f.a, testTokenCheckerA,
+		j12EvidenceVerify{f.reference, j12SiteVisitProof, 1, 1})
 	requireJourneyEqual(t, "verified site visit state", attachment.ReviewState, "verified")
 	requireJourneyEqual(t, "verified site visit clean", attachment.Verified, true)
 
