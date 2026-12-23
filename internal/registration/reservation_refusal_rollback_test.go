@@ -72,20 +72,7 @@ func takeDurableSnapshot(t *testing.T, s *testServer) durableSnapshot {
 func assertOnlyRefusalAudited(t *testing.T, s *testServer, before durableSnapshot) {
 	t.Helper()
 	after := tableRowCounts(t, s)
-	for name, n := range after {
-		if slices.Contains(refusalAuditTables, name) || name == "history_record" {
-			continue
-		}
-		if n != before.counts[name] {
-			t.Errorf("table %s rows = %d after refusal, want %d (unchanged)", name, n, before.counts[name])
-		}
-	}
-	for _, name := range []string{"type_registration", "type_registration_status_request", "taxpayer_status_request",
-		"history_record", "registration_reservation", "domain_events_outbox"} {
-		if _, ok := after[name]; !ok {
-			t.Errorf("table %s missing from the durable snapshot", name)
-		}
-	}
+	assertNonAuditTablesUnchanged(t, before.counts, after)
 	if got := after["audit_record"] - before.counts["audit_record"]; got != 1 {
 		t.Errorf("audit_record grew by %d after refusal, want 1", got)
 	}
@@ -106,6 +93,27 @@ func assertOnlyRefusalAudited(t *testing.T, s *testServer, before durableSnapsho
 	}
 	if added != 1 || refusals != 1 {
 		t.Errorf("history rows added = %d (%d refusal events), want only the 1 refusal event", added, refusals)
+	}
+}
+
+// assertNonAuditTablesUnchanged checks every table outside the refusal audit
+// trail kept its row count, and that the snapshot covered the tables a leaked
+// case, history, reservation or outbox row would land in.
+func assertNonAuditTablesUnchanged(t *testing.T, before, after map[string]int64) {
+	t.Helper()
+	for name, n := range after {
+		if slices.Contains(refusalAuditTables, name) || name == "history_record" {
+			continue
+		}
+		if n != before[name] {
+			t.Errorf("table %s rows = %d after refusal, want %d (unchanged)", name, n, before[name])
+		}
+	}
+	for _, name := range []string{"type_registration", "type_registration_status_request", "taxpayer_status_request",
+		"history_record", "registration_reservation", "domain_events_outbox"} {
+		if _, ok := after[name]; !ok {
+			t.Errorf("table %s missing from the durable snapshot", name)
+		}
 	}
 }
 
