@@ -14,6 +14,51 @@ import (
 
 const identityChecksPath = "/api/v1/parties/identity-checks"
 
+type identityCheckCase struct {
+	name     string
+	token    string
+	body     string
+	status   int
+	complete bool
+	warning  string
+	refusals int64
+}
+
+// assertIdentityCheckCase posts one check and asserts the status, the refusal
+// audit, that nothing was reserved or saved, and the result body.
+func assertIdentityCheckCase(t *testing.T, s *testServer, tc identityCheckCase, requestID string, secrets []string) {
+	t.Helper()
+	reserved := scalarInt(t, s.store, `SELECT count(*) FROM identity_record`)
+	drafts := scalarInt(t, s.store, `SELECT count(*) FROM party_application`)
+	rec := s.requestWithID(t, tc.token, http.MethodPost, identityChecksPath, tc.body, requestID)
+	assertStatus(t, rec, tc.status)
+	if got := scalarInt(t, s.store,
+		`SELECT count(*) FROM audit_record WHERE request_id = $1 AND target = 'identity-entry' AND reason = 'duplicate_identity'`,
+		requestID); got != tc.refusals {
+		t.Fatalf("duplicate refusal audit rows = %d, want %d", got, tc.refusals)
+	}
+	if scalarInt(t, s.store, `SELECT count(*) FROM identity_record`) != reserved ||
+		scalarInt(t, s.store, `SELECT count(*) FROM party_application`) != drafts {
+		t.Fatal("the check reserved an identity or saved a draft")
+	}
+	switch tc.status {
+	case http.StatusOK:
+		var got IdentityCheckResult
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if got.Complete != tc.complete || got.Warning != tc.warning {
+			t.Fatalf("result = %+v, want complete=%v warning=%q", got, tc.complete, tc.warning)
+		}
+	case http.StatusConflict:
+		for _, leaked := range secrets {
+			if strings.Contains(rec.Body.String(), leaked) {
+				t.Fatalf("refusal discloses %q: %s", leaked, rec.Body.String())
+			}
+		}
+	}
+}
+
 // The entry check is advisory feedback through the party routes. It compares a
 // complete key with pending, active and archived records in any office, refuses
 // a taken key without naming a holder, and saves and reserves nothing.
@@ -43,15 +88,7 @@ func TestIdentityCheckRouteReportsTakenAndFreeKeys(t *testing.T) {
 		}
 		return string(out)
 	}
-	cases := []struct {
-		name     string
-		token    string
-		body     string
-		status   int
-		complete bool
-		warning  string
-		refusals int64
-	}{
+	cases := []identityCheckCase{
 		{"taken card in other spacing", tokenOwner, body(map[string]string{"kind": "individual", "issuing_country": "HOME", "document_kind": "card", "document_number": "000 000 001"}), http.StatusConflict, false, "", 1},
 		{"taken company number without a document kind", tokenMakerA, body(map[string]string{"kind": "organisation", "issuing_country": "HOME", "document_number": "00001234"}), http.StatusConflict, false, "", 1},
 		{"free card number", tokenOther, body(map[string]string{"kind": "individual", "issuing_country": "HOME", "document_kind": "card", "document_number": "000000002"}), http.StatusOK, true, "", 0},
@@ -65,37 +102,12 @@ func TestIdentityCheckRouteReportsTakenAndFreeKeys(t *testing.T) {
 		{"auditor has no draft role", tokenAuditorA, body(map[string]string{"kind": "individual", "issuing_country": "HOME", "document_kind": "card", "document_number": "000000002"}), http.StatusForbidden, false, "", 0},
 		{"no principal", "", body(map[string]string{"kind": "individual"}), http.StatusUnauthorized, false, "", 0},
 	}
+	secrets := []string{"app-card", "app-company", "Lovelace", "Example Ltd", "principal-seed"}
 	for i, tc := range cases {
-		reserved := scalarInt(t, s.store, `SELECT count(*) FROM identity_record`)
-		drafts := scalarInt(t, s.store, `SELECT count(*) FROM party_application`)
-		requestID := "identity-check-" + string(rune('a'+i))
-		rec := s.requestWithID(t, tc.token, http.MethodPost, identityChecksPath, tc.body, requestID)
-		assertStatus(t, rec, tc.status)
-		if got := scalarInt(t, s.store,
-			`SELECT count(*) FROM audit_record WHERE request_id = $1 AND target = 'identity-entry' AND reason = 'duplicate_identity'`,
-			requestID); got != tc.refusals {
-			t.Fatalf("%s: duplicate refusal audit rows = %d, want %d", tc.name, got, tc.refusals)
-		}
-		if scalarInt(t, s.store, `SELECT count(*) FROM identity_record`) != reserved ||
-			scalarInt(t, s.store, `SELECT count(*) FROM party_application`) != drafts {
-			t.Fatalf("%s: the check reserved an identity or saved a draft", tc.name)
-		}
-		switch tc.status {
-		case http.StatusOK:
-			var got IdentityCheckResult
-			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-				t.Fatalf("%s: decode: %v", tc.name, err)
-			}
-			if got.Complete != tc.complete || got.Warning != tc.warning {
-				t.Fatalf("%s: result = %+v, want complete=%v warning=%q", tc.name, got, tc.complete, tc.warning)
-			}
-		case http.StatusConflict:
-			for _, leaked := range []string{"app-card", "app-company", "Lovelace", "Example Ltd", "principal-seed"} {
-				if strings.Contains(rec.Body.String(), leaked) {
-					t.Fatalf("%s: refusal discloses %q: %s", tc.name, leaked, rec.Body.String())
-				}
-			}
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assertIdentityCheckCase(t, s, tc, "identity-check-"+string(rune('a'+i)), secrets)
+		})
 	}
 	assertStatus(t, s.request(t, tokenOwner, http.MethodGet, identityChecksPath, "", ""), http.StatusMethodNotAllowed)
 	// The handler itself also refuses a request that reached it without a principal.

@@ -9,6 +9,54 @@ import (
 
 const identityChecksPath = "/api/v1/parties/identity-checks"
 
+type identityCheckCase struct {
+	name      string
+	token     string
+	body      string
+	status    int
+	complete  bool
+	warning   string
+	refusalOf int // audit rows with the duplicate refusal reason
+}
+
+// assertIdentityCheckCase posts one check and asserts the status, the refusal
+// audit, that nothing was saved or reserved, and the result body.
+func assertIdentityCheckCase(t *testing.T, s *testServer, tc identityCheckCase, requestID string, secrets []string) {
+	t.Helper()
+	drafts := scalarInt(t, s.store, `SELECT count(*) FROM party_application`)
+	identities := scalarInt(t, s.store, `SELECT count(*) FROM identity_record`)
+	rec := r13aRequest(t, s, tc.token, http.MethodPost, identityChecksPath, tc.body, requestID)
+	assertStatus(t, rec, tc.status)
+	if got := scalarInt(t, s.store,
+		`SELECT count(*) FROM audit_record WHERE request_id = $1 AND target = 'identity-entry' AND reason = 'duplicate_identity'`,
+		requestID); got != int64(tc.refusalOf) {
+		t.Fatalf("duplicate refusal audit rows = %d, want %d", got, tc.refusalOf)
+	}
+	if scalarInt(t, s.store, `SELECT count(*) FROM party_application`) != drafts ||
+		scalarInt(t, s.store, `SELECT count(*) FROM identity_record`) != identities {
+		t.Fatal("the check saved a draft or reserved an identity")
+	}
+	switch tc.status {
+	case http.StatusOK:
+		var got struct {
+			Complete bool   `json:"complete"`
+			Warning  string `json:"warning"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatalf("decode result: %v", err)
+		}
+		if got.Complete != tc.complete || got.Warning != tc.warning {
+			t.Fatalf("result = %+v, want complete=%v warning=%q", got, tc.complete, tc.warning)
+		}
+	case http.StatusConflict:
+		for _, leaked := range secrets {
+			if strings.Contains(rec.Body.String(), leaked) {
+				t.Fatalf("refusal discloses %q: %s", leaked, rec.Body.String())
+			}
+		}
+	}
+}
+
 // R5a entry check. The route is advisory feedback while an identity key is
 // entered: a taken exact key is refused without naming the holder, and a free
 // or incomplete key is not. Saving a draft and the binding check at submission
@@ -28,15 +76,7 @@ func TestR5aIdentityCheckRouteReportsTakenKeysWithoutDisclosure(t *testing.T) {
 			"kind": kind, "issuing_country": issuer, "document_kind": docKind, "document_number": number,
 		})
 	}
-	cases := []struct {
-		name      string
-		token     string
-		body      string
-		status    int
-		complete  bool
-		warning   string
-		refusalOf int // audit rows with the duplicate refusal reason
-	}{
+	cases := []identityCheckCase{
 		{"active card, other spacing", tokenOther, check("individual", "HOME", "card", "000 000 001"), http.StatusConflict, false, "", 1},
 		{"pending passport", tokenOther, check("individual", "AWAY", "passport", "ab 123456"), http.StatusConflict, false, "", 1},
 		{"same passport number under a distinct authorised issuer", tokenOther, check("individual", "HOME", "passport", "AB123456"), http.StatusOK, true, "", 0},
@@ -46,40 +86,12 @@ func TestR5aIdentityCheckRouteReportsTakenKeysWithoutDisclosure(t *testing.T) {
 		{"officers without the draft roles are refused", tokenCheckerA, check("individual", "HOME", "card", "000000004"), http.StatusForbidden, false, "", 0},
 		{"unknown kind", tokenOther, check("trust", "HOME", "card", "000000004"), http.StatusUnprocessableEntity, false, "", 0},
 	}
+	secrets := []string{active.Reference, active.Party, pending.Reference, "Lovelace", "principal-owner"}
 	for i, tc := range cases {
-		requestID := "r5a-check-" + string(rune('a'+i))
-		drafts := scalarInt(t, s.store, `SELECT count(*) FROM party_application`)
-		identities := scalarInt(t, s.store, `SELECT count(*) FROM identity_record`)
-		rec := r13aRequest(t, s, tc.token, http.MethodPost, identityChecksPath, tc.body, requestID)
-		assertStatus(t, rec, tc.status)
-		if got := scalarInt(t, s.store,
-			`SELECT count(*) FROM audit_record WHERE request_id = $1 AND target = 'identity-entry' AND reason = 'duplicate_identity'`,
-			requestID); got != int64(tc.refusalOf) {
-			t.Fatalf("%s: duplicate refusal audit rows = %d, want %d", tc.name, got, tc.refusalOf)
-		}
-		if scalarInt(t, s.store, `SELECT count(*) FROM party_application`) != drafts ||
-			scalarInt(t, s.store, `SELECT count(*) FROM identity_record`) != identities {
-			t.Fatalf("%s: the check saved a draft or reserved an identity", tc.name)
-		}
-		switch tc.status {
-		case http.StatusOK:
-			var got struct {
-				Complete bool   `json:"complete"`
-				Warning  string `json:"warning"`
-			}
-			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-				t.Fatalf("%s: decode result: %v", tc.name, err)
-			}
-			if got.Complete != tc.complete || got.Warning != tc.warning {
-				t.Fatalf("%s: result = %+v, want complete=%v warning=%q", tc.name, got, tc.complete, tc.warning)
-			}
-		case http.StatusConflict:
-			for _, leaked := range []string{active.Reference, active.Party, pending.Reference, "Lovelace", "principal-owner"} {
-				if strings.Contains(rec.Body.String(), leaked) {
-					t.Fatalf("%s: refusal discloses %q: %s", tc.name, leaked, rec.Body.String())
-				}
-			}
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assertIdentityCheckCase(t, s, tc, "r5a-check-"+string(rune('a'+i)), secrets)
+		})
 	}
 	assertStatus(t, r13aRequest(t, s, "", http.MethodPost, identityChecksPath,
 		check("individual", "HOME", "card", "000000004"), "r5a-check-anon"), http.StatusUnauthorized)
