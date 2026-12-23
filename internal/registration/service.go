@@ -320,7 +320,7 @@ func channelForActor(actor auth.Principal) string {
 		return audit.ChannelNone
 	case actor.HasRole(auth.RoleService):
 		return channelService
-	case actor.HasAnyRole(auth.RoleMaker, auth.RoleChecker, auth.RoleAuditor, auth.RoleSupervisor):
+	case actor.HasAnyRole(auth.RoleMaker, auth.RoleChecker, auth.RoleSeniorApprover, auth.RoleAuditor, auth.RoleSupervisor):
 		return channelStaff
 	case actor.HasRole(auth.RoleApplicant):
 		return audit.ChannelSelfService
@@ -877,6 +877,20 @@ func (s *Service) loadForWrite(ctx context.Context, tx pgx.Tx, actor auth.Princi
 }
 
 func (s *Service) loadForChecker(ctx context.Context, tx pgx.Tx, actor auth.Principal, reference string) (Application, []domain.PrincipalID, error) {
+	return s.loadReviewer(ctx, tx, actor, reference, false)
+}
+
+func (s *Service) authorizeReviewer(actor auth.Principal, app Application, contributors []domain.PrincipalID, decision bool) error {
+	if decision && app.escalatedBy != "" {
+		return s.authorizeSenior(actor, app, contributors)
+	}
+	if app.Compulsory != nil {
+		return s.authorizeCompulsoryChecker(actor, app, contributors)
+	}
+	return s.authorizeChecker(actor, app, contributors)
+}
+
+func (s *Service) loadReviewer(ctx context.Context, tx pgx.Tx, actor auth.Principal, reference string, decision bool) (Application, []domain.PrincipalID, error) {
 	app, found, err := loadApplication(ctx, tx, reference, true)
 	if err != nil {
 		return Application{}, nil, err
@@ -888,11 +902,7 @@ func (s *Service) loadForChecker(ctx context.Context, tx pgx.Tx, actor auth.Prin
 	if err != nil {
 		return Application{}, nil, err
 	}
-	if app.Compulsory != nil {
-		if err := s.authorizeCompulsoryChecker(actor, app, contributors); err != nil {
-			return Application{}, nil, refuse(refusalTargetApplication, app.Office, err)
-		}
-	} else if err := s.authorizeChecker(actor, app, contributors); err != nil {
+	if err := s.authorizeReviewer(actor, app, contributors, decision); err != nil {
 		return Application{}, nil, refuse(refusalTargetApplication, app.Office, err)
 	}
 	if app.Claimant != "" && app.Claimant != string(actor.ID) {
@@ -1662,7 +1672,7 @@ func (s *Service) resolveCore(ctx context.Context, tx pgx.Tx, in resolveInput) (
 	if err != nil {
 		return result{}, err
 	}
-	holds := preserveLegalHolds(app.Holds, holdList(open, confirmed, gate))
+	holds := preserveReviewHolds(app.Holds, holdList(open, confirmed, gate))
 	if err := s.applyHoldsAfterResolution(ctx, tx, &app, holds, actor.ID, requestID, now); err != nil {
 		return result{}, err
 	}
@@ -1822,7 +1832,7 @@ type reviewInput struct {
 func (s *Service) reviewCore(ctx context.Context, tx pgx.Tx, in reviewInput) (result, error) {
 	actor, requestID, reference, req, toState, now :=
 		in.actor, in.requestID, in.reference, in.req, in.toState, in.now
-	app, _, err := s.loadForChecker(ctx, tx, actor, reference)
+	app, _, err := s.loadReviewer(ctx, tx, actor, reference, true)
 	if err != nil {
 		return result{}, err
 	}
@@ -2238,7 +2248,7 @@ func (s *Service) authorizeTierTwoApproval(ctx context.Context, tx pgx.Tx, actor
 }
 
 func (s *Service) loadForApproval(ctx context.Context, tx pgx.Tx, actor auth.Principal, reference string) (Application, error) {
-	app, _, err := s.loadForChecker(ctx, tx, actor, reference)
+	app, _, err := s.loadReviewer(ctx, tx, actor, reference, true)
 	if err != nil {
 		return Application{}, err
 	}
@@ -2254,43 +2264,18 @@ func (s *Service) approveCore(ctx context.Context, tx pgx.Tx, actor auth.Princip
 	if err != nil {
 		return result{}, err
 	}
-	subject, err := subjectFromProfile(app.Kind, app.Profile)
-	if err != nil {
-		return result{}, refuse(app.Reference, app.Office, validationError(issueList{{Pointer: profilePointer, Reason: "invalid", Detail: "profile has no complete identity"}}))
-	}
-	approval := duplicate.ApprovalCommand{
-		Application: app.Reference, Revision: app.Revision, Lineage: app.Lineage,
-		Subject: subject, Actor: actor.ID, Office: app.Office, RequestID: requestID,
-	}
-	if app.targetsExistingParty() {
-		approval.ExcludeParty = app.Party
-	}
-	if app.Purpose == PurposeProfileAmendment {
-		approval.SkipProfileKeys = true
-	}
-	if err := s.screenLinkedSignals(ctx, tx, app, now); err != nil {
-		return result{}, err
-	}
-	check, err := s.duplicate.CheckApprovalTx(ctx, tx, approval)
-	if errors.Is(err, duplicate.ErrDuplicateIdentity) {
-		var screening duplicate.Screening
-		screening, err = s.duplicate.ScreenExactTx(ctx, tx, duplicate.ScreeningCommand(approval))
-		check.Candidates = screening.Candidates
-	}
+	holds, err := s.approvalHolds(ctx, tx, app, actor, requestID, now)
 	if err != nil {
 		return result{}, err
-	}
-	gate, err := s.evaluateChecks(ctx, tx, app, actor.ID, requestID)
-	if err != nil {
-		return result{}, err
-	}
-	open, confirmed := candidateCounts(check.Candidates)
-	holds := holdList(open, confirmed, gate)
-	if check.NewCandidates > 0 && slices.ContainsFunc(check.Candidates, duplicate.Candidate.ContactSignal) {
-		holds = addHold(holds, HoldPossibleMatch)
 	}
 	if len(holds) > 0 {
+		if app.escalatedBy != "" {
+			holds = addHold(holds, HoldSeniorReview)
+		}
 		return s.holdApproval(ctx, tx, app, holds, actor.ID, now, requestID)
+	}
+	if app.escalatedBy != "" && app.partialApprover == "" && s.pack.SeniorReview.DualSignOff[app.Purpose] {
+		return s.partialApproval(ctx, tx, app, actor.ID, requestID, preparation.reason)
 	}
 	completion := completionContext{
 		actor: actor.ID, reason: preparation.reason, now: now, requestID: requestID,
@@ -2306,6 +2291,45 @@ func (s *Service) approveCore(ctx context.Context, tx pgx.Tx, actor auth.Princip
 		}
 	}
 	return s.completeApprovalWithConfirmation(ctx, tx, app, completion)
+}
+
+func (s *Service) approvalHolds(ctx context.Context, tx pgx.Tx, app Application, actor auth.Principal, requestID string, now time.Time) ([]string, error) {
+	subject, err := subjectFromProfile(app.Kind, app.Profile)
+	if err != nil {
+		return nil, refuse(app.Reference, app.Office, validationError(issueList{{Pointer: profilePointer, Reason: "invalid", Detail: "profile has no complete identity"}}))
+	}
+	approval := duplicate.ApprovalCommand{
+		Application: app.Reference, Revision: app.Revision, Lineage: app.Lineage,
+		Subject: subject, Actor: actor.ID, Office: app.Office, RequestID: requestID,
+	}
+	if app.targetsExistingParty() {
+		approval.ExcludeParty = app.Party
+	}
+	if app.Purpose == PurposeProfileAmendment {
+		approval.SkipProfileKeys = true
+	}
+	if err := s.screenLinkedSignals(ctx, tx, app, now); err != nil {
+		return nil, err
+	}
+	check, err := s.duplicate.CheckApprovalTx(ctx, tx, approval)
+	if errors.Is(err, duplicate.ErrDuplicateIdentity) {
+		var screening duplicate.Screening
+		screening, err = s.duplicate.ScreenExactTx(ctx, tx, duplicate.ScreeningCommand(approval))
+		check.Candidates = screening.Candidates
+	}
+	if err != nil {
+		return nil, err
+	}
+	gate, err := s.evaluateChecks(ctx, tx, app, actor.ID, requestID)
+	if err != nil {
+		return nil, err
+	}
+	open, confirmed := candidateCounts(check.Candidates)
+	holds := holdList(open, confirmed, gate)
+	if check.NewCandidates > 0 && slices.ContainsFunc(check.Candidates, duplicate.Candidate.ContactSignal) {
+		holds = addHold(holds, HoldPossibleMatch)
+	}
+	return holds, nil
 }
 
 func loadApprovalTierRoute(ctx context.Context, tx pgx.Tx, app Application) (TierRouting, bool, error) {

@@ -13,6 +13,7 @@ import (
 )
 
 const (
+	fieldClaimant  = "claimant"
 	actionClaim    = "review_claimed"
 	actionRelease  = "review_released"
 	actionReassign = "review_reassigned"
@@ -58,7 +59,7 @@ func (req claimRequest) validate(app Application, action string) (string, error)
 	if revision != app.Revision {
 		return "", ErrStaleRevision
 	}
-	if !app.inReviewQueue() || (action == actionClaim) != (app.Claimant == "") {
+	if app.escalatedBy != "" || !app.inReviewQueue() || (action == actionClaim) != (app.Claimant == "") {
 		return "", ErrStateConflict
 	}
 	return reason, nil
@@ -93,8 +94,8 @@ func (s *Service) changeClaim(ctx context.Context, actor auth.Principal, request
 		}
 		err = s.writeHistory(ctx, tx, historyInput{
 			target: app.Reference, revision: app.Revision, action: action, actor: actor.ID, office: app.Office,
-			previous: app.State, next: app.State, changed: []string{"claimant"}, reason: reason, purpose: purposeDecision,
-			channel: channelStaff, requestID: requestID, metadata: map[string]any{"previous_claimant": app.Claimant, "claimant": next},
+			previous: app.State, next: app.State, changed: []string{fieldClaimant}, reason: reason, purpose: purposeDecision,
+			channel: channelStaff, requestID: requestID, metadata: map[string]any{"previous_claimant": app.Claimant, fieldClaimant: next},
 		})
 		app.Claimant = next
 		return result{app: app}, err
@@ -135,13 +136,13 @@ func (s *Service) nextClaimant(actor auth.Principal, app Application, action, ch
 
 // Keep staffing details and reassignment reasons out of applicant responses.
 func (app *Application) setReviewHistory(actor auth.Principal, history []audit.HistoryEntry) {
-	staff := actor.HasAnyRole(auth.RoleChecker, auth.RoleSupervisor, auth.RoleAuditor)
+	staff := actor.HasAnyRole(auth.RoleChecker, auth.RoleSupervisor, auth.RoleSeniorApprover, auth.RoleAuditor)
 	if !app.inReviewQueue() || !staff {
 		app.Claimant = ""
 	}
 	if !staff {
 		history = slices.DeleteFunc(history, func(entry audit.HistoryEntry) bool {
-			return entry.Action == actionClaim || entry.Action == actionRelease || entry.Action == actionReassign
+			return entry.Action == actionEscalated || entry.Action == actionPartial || entry.Action == actionClaim || entry.Action == actionRelease || entry.Action == actionReassign
 		})
 	}
 	if !staff || app.Owner == string(actor.ID) {

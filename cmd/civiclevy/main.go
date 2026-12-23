@@ -338,6 +338,8 @@ func demoPrincipals() map[string]auth.Principal {
 		},
 		"supervisor-a":   {ID: "principal-supervisor-a", Roles: []auth.Role{auth.RoleSupervisor}, Office: "A", Offices: []auth.Office{"A"}},
 		"commissioner-a": {ID: "principal-commissioner-a", Roles: []auth.Role{auth.RoleCommissioner}, Office: "A", Offices: []auth.Office{"A"}},
+		"senior-a1":      {ID: "principal-senior-a1", Roles: []auth.Role{auth.RoleSeniorApprover}, Office: "A", Offices: []auth.Office{"A"}},
+		"senior-a2":      {ID: "principal-senior-a2", Roles: []auth.Role{auth.RoleSeniorApprover}, Office: "A", Offices: []auth.Office{"A"}},
 		"checker-a2":     {ID: "principal-checker-a2", Roles: []auth.Role{auth.RoleChecker}, Office: "A", Offices: []auth.Office{"A"}, Fields: []string{profileScope}},
 		"checker-a": {
 			ID:      domain.PrincipalID("principal-checker-a"),

@@ -18,7 +18,7 @@ import (
 
 const applicationSelect = `SELECT a.reference, a.kind, a.purpose, a.state,
 		   a.owner, a.source, a.maker, ` + store.ApplicationAssignmentSQL + `, a.pack_version, a.revision,
-		   a.lineage, a.holds, a.party_ref, a.taxpayer_ref, a.submitted_at,
+		   a.escalated_by, a.partial_approver, a.lineage, a.holds, a.party_ref, a.taxpayer_ref, a.submitted_at,
 		   a.completed_at, a.prior_party_revision, a.selections, v.profile, a.created_at, a.updated_at, a.pass_reason,
 		   a.compulsory, a.compulsory_source, a.compulsory_evidence_reference,
 		   COALESCE(to_char(a.statutory_start, 'YYYY-MM-DD'), ''),
@@ -41,7 +41,7 @@ func scanApplication(db store.DBTX, scanner rowScanner) (Application, error) {
 	var compulsorySource, compulsoryEvidence, statutoryStart string
 	if err := scanner.Scan(
 		&a.Reference, &a.Kind, &a.Purpose, &a.State, &a.Owner, &a.Source,
-		&a.Maker, &a.Office, &a.segment, &a.PackVersion, &a.Revision, &a.Lineage,
+		&a.Maker, &a.Office, &a.segment, &a.PackVersion, &a.Revision, &a.escalatedBy, &a.partialApprover, &a.Lineage,
 		&a.Holds, &a.Party, &a.TaxpayerRef, &a.SubmittedAt, &a.CompletedAt,
 		&a.PriorPartyRevision, &selectionsJSON, &profileJSON, &a.CreatedAt, &a.UpdatedAt, &a.PassReason,
 		&compulsory, &compulsorySource, &compulsoryEvidence, &statutoryStart,
@@ -120,7 +120,7 @@ func loadPartyProfile(ctx context.Context, db store.DBTX, partyRef string, revis
 }
 
 func listQueue(ctx context.Context, db store.DBTX, office string) ([]Application, error) {
-	return listApplicationQueue(ctx, db, office, "")
+	return listApplicationQueue(ctx, db, office, ` AND a.escalated_by = ''`)
 }
 
 func listControllerQueue(ctx context.Context, db store.DBTX, office, principal string) ([]Application, error) {
@@ -320,7 +320,7 @@ func reviseApplication(ctx context.Context, db store.DBTX, in applicationRevisio
 	}
 	tag, err := db.Exec(ctx,
 		`UPDATE party_application
-		 SET revision = $3, state = 'draft', holds = '{}', selections = $4, updated_at = $5, office = $7
+		 SET revision = $3, escalated_by = '', partial_approver = '', state = 'draft', holds = '{}', selections = $4, updated_at = $5, office = $7
 		 WHERE reference = $1 AND revision = $2 AND state = $6`,
 		in.reference, in.expectedRevision, in.nextRevision, encoded, in.now, in.fromState, in.office,
 	)
@@ -835,4 +835,21 @@ func insertDuplicateLink(ctx context.Context, tx pgx.Tx, app Application, link d
  (application,revision,candidate_reference,taxpayer,controller,approved_by,reason,approved_at)
  VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, app.Reference, app.Revision, link.candidate, link.taxpayer, link.controller, actor, reason, now)
 	return err
+}
+
+func listSeniorQueue(ctx context.Context, db store.DBTX, office string) ([]Application, error) {
+	return listApplicationQueue(ctx, db, office, ` AND a.escalated_by <> ''`)
+}
+
+func saveSeniorReview(ctx context.Context, db store.DBTX, app Application) error {
+	tag, err := db.Exec(ctx, `UPDATE party_application SET state='held', holds=$3, claimant='', escalated_by=$4,
+ partial_approver=$5, updated_at=$6 WHERE reference=$1 AND revision=$2 AND state IN ('submitted','held')`,
+		app.Reference, app.Revision, app.Holds, app.escalatedBy, app.partialApprover, app.UpdatedAt)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return ErrStaleRevision
+	}
+	return nil
 }
