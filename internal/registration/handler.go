@@ -143,6 +143,14 @@ var (
 		RequiresPrincipal: true,
 		Description:       "A sending office supervisor may reject a pending transfer. After handover only a receiving office supervisor may reject it.",
 	}
+	transferApproveAccess = httproute.Access{
+		Roles:             []string{accessRoleSupervisor},
+		Ownership:         accessOwnershipStaffScoped,
+		Office:            accessOfficeParty,
+		SeparationOfDuty:  true,
+		RequiresPrincipal: true,
+		Description:       "A supervisor assigned to the sending office and segment who did not request the transfer hands it over. The requester and other roles receive 403; a supervisor in another office, including the destination office, receives not found.",
+	}
 	transferArchiveAccess = httproute.Access{
 		Roles:             []string{accessRoleSupervisor},
 		Ownership:         accessOwnershipStaffScoped,
@@ -595,6 +603,7 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/taxpayers/{tin}/transfers/segment-change", h.handleSegmentChange, httproute.POST(transferOfficerAccess))
 	mux.Handle("/api/v1/transfers/supervisor-queue", h.handleSupervisorTransferQueue, httproute.GET(transferSupervisorQueueAccess))
 	mux.Handle("/api/v1/transfers/acceptance-tasks", h.handleTransferAcceptanceTasks, httproute.GET(transferAcceptanceAccess))
+	mux.Handle("/api/v1/transfers/{reference}/approve", h.handleApproveTransfer, httproute.POST(transferApproveAccess))
 	mux.Handle("/api/v1/transfers/{reference}/accept", h.handleAcceptTransfer, httproute.POST(transferAcceptanceAccess))
 	mux.Handle("/api/v1/transfers/{reference}/withdraw", h.handleTransferClosure(ActionTransferWithdrawn), httproute.POST(transferWithdrawAccess))
 	mux.Handle("/api/v1/transfers/{reference}/reject", h.handleTransferClosure(ActionTransferRejected), httproute.POST(transferRejectAccess))
@@ -1960,6 +1969,15 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 				Pointer: "/verification_state", Reason: verificationOutcome.Outcome,
 				Detail: verificationOutcome.Error(),
 			}},
+		})
+		return
+	}
+	var blocked *TransferBlockedError
+	if errors.As(err, &blocked) {
+		api.WriteProblem(w, r, api.Problem{
+			Type: api.TypeBlank, Title: http.StatusText(http.StatusConflict),
+			Status: http.StatusConflict, Detail: safeDetail(http.StatusConflict),
+			Instance: api.RequestID(r.Context()), Errors: blocked.fieldErrors(),
 		})
 		return
 	}

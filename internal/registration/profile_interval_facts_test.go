@@ -1,7 +1,6 @@
 package registration
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"log/slog"
@@ -9,7 +8,6 @@ import (
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/protected"
-	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
 // ProfileFieldFact is one indexed protected field change as the tests read
@@ -98,11 +96,4 @@ func profileChangeFacts(t *testing.T, s *testServer, partyRef, effectiveDate str
 		t.Fatalf("iterate profile change facts: %v", err)
 	}
 	return facts
-}
-
-// effectiveProfileFromStore reads the stored effective profile the taxpayer
-// history route projects, without the staff masking the route applies.
-func effectiveProfileFromStore(ctx context.Context, db store.DBTX, partyRef, day string,
-	cutoff time.Time) (EffectiveProfile, bool, error) {
-	return loadEffectiveProfileAsOf(ctx, db, partyRef, day, profileCutoffArg(cutoff))
 }

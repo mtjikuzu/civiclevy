@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/outbound"
@@ -148,39 +151,43 @@ func TestE5aRoutesOpenOnePendingCaseInTheCurrentOffice(t *testing.T) {
 		district     bool
 		companyCheck bool
 		action       string
+		to           string
 	}{
 		{"owner relocation to HOME South", tokenOwner, individual, e5RelocationPath,
 			func(*testServer) any {
 				return RelocationRequest{Address: relocationAddress("HOME"), Reason: "relocated south"}
 			},
-			TransferTriggerRelocation, "", true, false, ActionTransferCaseOpened},
+			TransferTriggerRelocation, "", true, false, ActionTransferCaseOpened, ""},
 		{"owner headquarters move to a point inside district B", tokenOwner, individual, e5RelocationPath,
 			func(s *testServer) any { return RelocationRequest{Address: districtAddress(s, 5), Reason: "move"} },
-			TransferTriggerRelocation, "", true, false, ActionTransferCaseOpened},
+			TransferTriggerRelocation, "", true, false, ActionTransferCaseOpened, ""},
 		{"owner move to a point on district B's edge", tokenOwner, individual, e5RelocationPath,
 			func(s *testServer) any { return RelocationRequest{Address: districtAddress(s, 0), Reason: "move"} },
-			TransferTriggerRelocation, "", true, false, ActionTransferCaseOpened},
+			TransferTriggerRelocation, "", true, false, ActionTransferCaseOpened, ""},
 		{"organisation move confirmed by the company record", tokenOwner, company, e5RelocationPath,
 			func(*testServer) any { return RelocationRequest{Address: relocationAddress("HOME"), Reason: "move"} },
-			TransferTriggerRelocation, "", true, true, ActionTransferCaseOpened},
+			TransferTriggerRelocation, "", true, true, ActionTransferCaseOpened, ""},
 		{"organisation outside the polygon confirmed by the register", tokenOwner, company, e5RelocationPath,
 			func(*testServer) any { return RelocationRequest{Address: outsideB, Reason: "move"} },
-			TransferTriggerRelocation, "", true, true, ActionTransferCaseOpened},
+			TransferTriggerRelocation, "", true, true, ActionTransferCaseOpened, ""},
 		{"maker segment change", tokenMakerA, individual, e5SegmentPath,
 			func(*testServer) any { return SegmentChangeRequest{Segment: "large", Reason: "officer review"} },
-			TransferTriggerOfficerSegmentChange, "large", false, false, ActionTransferSegmentChanged},
+			TransferTriggerOfficerSegmentChange, "large", false, false, ActionTransferSegmentChanged, ""},
 		{"maker authority promotion", tokenMakerA, individual, e5AuthorityPath,
 			func(s *testServer) any {
 				return AuthorityTransferRequest{ToOffice: "B", ToSegment: "large", Promote: true,
 					Address: districtAddress(s, 5), Reason: "authority decision"}
 			},
-			TransferTriggerStrategicSectorPromotion, "large", true, false, ActionTransferCaseOpened},
+			TransferTriggerStrategicSectorPromotion, "large", true, false, ActionTransferCaseOpened, ""},
 		{"checker authority demotion", tokenCheckerA, individual, e5AuthorityPath,
 			func(s *testServer) any {
 				return AuthorityTransferRequest{ToOffice: "B", ToSegment: "large",
 					Address: districtAddress(s, 5), Reason: "authority decision"}
 			},
-			TransferTriggerStrategicSectorDemotion, "large", true, false, ActionTransferCaseOpened},
+			TransferTriggerStrategicSectorDemotion, "large", true, false, ActionTransferCaseOpened, ""},
+		{"maker segment change to a non-large segment stays in the current office", tokenMakerA, individual, e5SegmentPath,
+			func(*testServer) any { return SegmentChangeRequest{Segment: "medium", Reason: "officer review"} },
+			TransferTriggerOfficerSegmentChange, "medium", false, false, ActionTransferSegmentChanged, "A"},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -200,9 +207,13 @@ func TestE5aRoutesOpenOnePendingCaseInTheCurrentOffice(t *testing.T) {
 			requireEqual(t, "response company verified", c.CompanyVerified, row.companyCheck)
 			requireEqual(t, "requested by", c.RequestedBy, string(testPrincipal(t, row.token).ID))
 
+			to := row.to
+			if to == "" {
+				to = "B"
+			}
 			requireEqual(t, "stored case", scalarString(t, s.store,
 				`SELECT state || ':' || from_office || ':' || to_office || ':' || trigger_source FROM transfer_case WHERE reference = $1`,
-				c.Reference), TransferStatePending+":A:B:"+row.trigger)
+				c.Reference), TransferStatePending+":A:"+to+":"+row.trigger)
 			requireEqual(t, "cases for taxpayer", transferCaseCount(t, s, app.TaxpayerRef), int64(1))
 			requireEqual(t, "reservation holder", scalarString(t, s.store,
 				`SELECT holder_kind || ':' || holder_id FROM registration_reservation WHERE taxpayer = $1`, app.TaxpayerRef),
@@ -228,7 +239,7 @@ func TestE5aRoutesOpenOnePendingCaseInTheCurrentOffice(t *testing.T) {
 			queue := e5SupervisorQueue(t, s, tokenSupervisor)
 			requireEqual(t, "losing supervisor queue", len(queue), 1)
 			requireEqual(t, "queued case", queue[0].Reference, c.Reference)
-			requireEqual(t, "queued destination", queue[0].ToOffice, "B")
+			requireEqual(t, "queued destination", queue[0].ToOffice, to)
 			requireEqual(t, "queued district verified", queue[0].DistrictVerified, row.district)
 			requireEqual(t, "receiving supervisor queue", len(e5SupervisorQueue(t, s, tokenSupervisorB)), 0)
 		})
@@ -252,6 +263,19 @@ func TestE5aRouteRefusalsOpenNoCaseAndLeaveTaxpayerUnlocked(t *testing.T) {
 		s.svc.simulations[company] = simulation{match: func(map[string]string) bool { return false }}
 		return s, app
 	}
+	pendingRegister := func(t *testing.T) (*testServer, Application) {
+		t.Helper()
+		s := newTestServer(t)
+		app := e2gApproveCompany(t, s, e2gCompanyProfile("6201", "02-28", "1 Main St"))
+		s.svc.simulations[company] = simulation{fault: "pending"}
+		return s, app
+	}
+	suspended := func(t *testing.T) (*testServer, Application) {
+		t.Helper()
+		s, app := standard(t)
+		e5aExec(t, s, `UPDATE taxpayer SET status = 'suspended' WHERE reference = $1`, app.TaxpayerRef)
+		return s, app
+	}
 	unknownDistrict := func(t *testing.T) (*testServer, Application) {
 		t.Helper()
 		pack := *newTestServer(t).pack
@@ -271,6 +295,8 @@ func TestE5aRouteRefusalsOpenNoCaseAndLeaveTaxpayerUnlocked(t *testing.T) {
 	}
 	insideB := relocationAddress("HOME")
 	insideB.GeoPoint = districtPoint(5, 5)
+	insideA := districtAddress(nil, 25)
+	insideA.GeoPoint = districtPoint(25, 25)
 	rows := []struct {
 		name, token   string
 		setup         func(*testing.T) (*testServer, Application)
@@ -281,48 +307,62 @@ func TestE5aRouteRefusalsOpenNoCaseAndLeaveTaxpayerUnlocked(t *testing.T) {
 		pointer       string
 		reason        string
 		auditsRefusal bool
+		detail        string
 	}{
 		{"unverified destination country", tokenOwner, standard, e5RelocationPath, "", reloc(relocationAddress("ZZ"), "move"),
-			http.StatusUnprocessableEntity, "", "", true},
+			http.StatusUnprocessableEntity, "", "", true, ""},
 		{"point outside district B without register confirmation", tokenOwner, standard, e5RelocationPath, "", reloc(outsideB, "move"),
-			http.StatusUnprocessableEntity, "/address/geo_point", districtUnverifiedReason, true},
+			http.StatusUnprocessableEntity, "/address/geo_point", districtUnverifiedReason, true, ""},
 		{"organisation outside district B with a failed register check", tokenOwner, unconfirmedCompany, e5RelocationPath, "", reloc(outsideB, "move"),
-			http.StatusUnprocessableEntity, "/address/geo_point", districtUnverifiedReason, true},
+			http.StatusUnprocessableEntity, "/address/geo_point", districtUnverifiedReason, true, ""},
 		{"destination office missing from the pack", tokenOwner, unknownDistrict, e5RelocationPath, "", reloc(relocationAddress("HOME"), "move"),
-			http.StatusUnprocessableEntity, "/address", districtUnverifiedReason, true},
+			http.StatusUnprocessableEntity, "/address", districtUnverifiedReason, true, ""},
 		{"destination in the current office", tokenOwner, standard, e5RelocationPath, "", reloc(currentOffice, "move"),
-			http.StatusUnprocessableEntity, "/address", reasonNotAllowed, true},
+			http.StatusUnprocessableEntity, "/address", reasonNotAllowed, true, ""},
 		{"missing reason", tokenOwner, standard, e5RelocationPath, "", reloc(relocationAddress("HOME"), " "),
-			http.StatusUnprocessableEntity, "/reason", reasonMissing, true},
+			http.StatusUnprocessableEntity, "/reason", reasonMissing, true, ""},
 		{"postal address", tokenOwner, standard, e5RelocationPath, "", reloc(postAddress(), "move"),
-			http.StatusUnprocessableEntity, "/address/use", reasonNotAllowed, true},
+			http.StatusUnprocessableEntity, "/address/use", reasonNotAllowed, true, ""},
 		{"another applicant", tokenOther, standard, e5RelocationPath, "", reloc(relocationAddress("HOME"), "move"),
-			http.StatusNotFound, "", "", true},
+			http.StatusNotFound, "", "", true, ""},
 		{"maker in another office", tokenMakerB, standard, e5RelocationPath, "", reloc(relocationAddress("HOME"), "move"),
-			http.StatusNotFound, "", "", true},
+			http.StatusNotFound, "", "", true, ""},
 		{"auditor relocation", tokenAuditorA, standard, e5RelocationPath, "", reloc(relocationAddress("HOME"), "move"),
-			http.StatusForbidden, "", "", true},
+			http.StatusForbidden, "", "", true, ""},
 		{"invalid TIN", tokenOwner, standard, e5RelocationPath, "12", reloc(relocationAddress("HOME"), "move"),
-			http.StatusUnprocessableEntity, tinPointer, reasonInvalidFormat, true},
+			http.StatusUnprocessableEntity, tinPointer, reasonInvalidFormat, true, ""},
 		{"unknown body field", tokenOwner, standard, e5RelocationPath, "", `{"reason":"move","tin":"x"}`,
-			http.StatusBadRequest, "", "", false},
+			http.StatusBadRequest, "", "", false, ""},
 		{"no principal", "", standard, e5RelocationPath, "", reloc(relocationAddress("HOME"), "move"),
-			http.StatusUnauthorized, "", "", false},
+			http.StatusUnauthorized, "", "", false, ""},
 		{"owner authority transfer", tokenOwner, standard, e5AuthorityPath, "", authority("B", insideB),
-			http.StatusForbidden, "", "", true},
+			http.StatusForbidden, "", "", true, ""},
 		{"authority transfer to an unknown office", tokenMakerA, standard, e5AuthorityPath, "", authority("Z", insideB),
-			http.StatusUnprocessableEntity, "/to_office", reasonUnknownCode, true},
+			http.StatusUnprocessableEntity, "/to_office", reasonUnknownCode, true, ""},
 		{"authority transfer without a segment code", tokenMakerA, standard, e5AuthorityPath, "",
 			mustJSON(t, AuthorityTransferRequest{ToOffice: "B", Promote: true, Address: insideB, Reason: "review"}),
-			http.StatusUnprocessableEntity, "/to_segment", reasonInvalidFormat, true},
+			http.StatusUnprocessableEntity, "/to_segment", reasonInvalidFormat, true, ""},
 		{"authority transfer to an unverified destination", tokenMakerA, standard, e5AuthorityPath, "", authority("B", outsideB),
-			http.StatusUnprocessableEntity, "/address/geo_point", districtUnverifiedReason, true},
+			http.StatusUnprocessableEntity, "/address/geo_point", districtUnverifiedReason, true, ""},
 		{"segment change by a maker in another office", tokenMakerB, standard, e5SegmentPath, "", `{"segment":"large","reason":"review"}`,
-			http.StatusNotFound, "", "", true},
+			http.StatusNotFound, "", "", true, ""},
 		{"segment change without a segment code", tokenMakerA, standard, e5SegmentPath, "", `{"segment":" ","reason":"review"}`,
-			http.StatusUnprocessableEntity, "/segment", reasonInvalidFormat, true},
+			http.StatusUnprocessableEntity, "/segment", reasonInvalidFormat, true, ""},
 		{"segment change to an unknown office", tokenMakerA, standard, e5SegmentPath, "", `{"segment":"large","office":"Z","reason":"review"}`,
-			http.StatusUnprocessableEntity, "/office", reasonUnknownCode, true},
+			http.StatusUnprocessableEntity, "/office", reasonUnknownCode, true, ""},
+		{"a point that still routes to the current office", tokenOwner, standard, e5RelocationPath, "", reloc(insideA, "local move"),
+			http.StatusUnprocessableEntity, "/address", reasonNotAllowed, true, "address amendment"},
+		{"organisation whose register check is still pending", tokenOwner, pendingRegister, e5RelocationPath, "", reloc(relocationAddress("HOME"), "move"),
+			http.StatusUnprocessableEntity, "", "", true, ""},
+		{"suspended taxpayer", tokenOwner, suspended, e5RelocationPath, "", reloc(relocationAddress("HOME"), "move"),
+			http.StatusConflict, "", "", true, ""},
+		{"segment change with a blank reason", tokenMakerA, standard, e5SegmentPath, "", `{"segment":"large","reason":" \t"}`,
+			http.StatusUnprocessableEntity, "/reason", reasonMissing, true, ""},
+		{"segment change to the current segment", tokenMakerA, standard, e5SegmentPath, "", `{"segment":"sme","reason":"review"}`,
+			http.StatusConflict, "", "", true, ""},
+		{"authority transfer with a blank reason", tokenMakerA, standard, e5AuthorityPath, "",
+			mustJSON(t, AuthorityTransferRequest{ToOffice: "B", ToSegment: "large", Promote: true, Address: insideB, Reason: " "}),
+			http.StatusUnprocessableEntity, "/reason", reasonMissing, true, ""},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -341,6 +381,7 @@ func TestE5aRouteRefusalsOpenNoCaseAndLeaveTaxpayerUnlocked(t *testing.T) {
 				if row.reason != "" {
 					requireEqual(t, "problem reason", issue.Reason, row.reason)
 				}
+				requireTrue(t, "problem detail mentions "+row.detail+": "+issue.Detail, strings.Contains(issue.Detail, row.detail))
 			}
 			requireEqual(t, "transfer cases", scalarInt(t, s.store, `SELECT count(*) FROM transfer_case`), int64(0))
 			requireEqual(t, "reservations", transferReservationCount(t, s, app.TaxpayerRef), int64(0))
@@ -510,5 +551,118 @@ func TestE5aTransferListRouteAccess(t *testing.T) {
 		requireEqual(t, row.name+" cases", len(view.Cases), 1)
 		requireEqual(t, row.name+" case", view.Cases[0].Reference, opened.Reference)
 		requireEqual(t, row.name+" reservation holder", view.ReservationHolder, opened.Reference)
+	}
+}
+
+func e5aEnqueuePromotion(t *testing.T, s *testServer, app Application) {
+	t.Helper()
+	req := outbound.SectorTransferRequest(app.Reference, app.Party, app.TaxpayerRef, "6201", "4690", fixedInstant)
+	if err := s.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		_, err := outbound.EnqueueTx(ctx, tx, req)
+		return err
+	}); err != nil {
+		t.Fatalf("enqueue promotion request: %v", err)
+	}
+}
+
+func e5aExec(t *testing.T, s *testServer, sql string, args ...any) {
+	t.Helper()
+	if _, err := s.store.Exec(t.Context(), sql, args...); err != nil {
+		t.Fatalf("exec %q: %v", sql, err)
+	}
+}
+
+func e5aBlockInsert(t *testing.T, s *testServer, table, name string) {
+	t.Helper()
+	e5aExec(t, s, `CREATE OR REPLACE FUNCTION `+name+`() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN RAISE EXCEPTION 'blocked'; END $$`)
+	e5aExec(t, s, `CREATE TRIGGER `+name+` BEFORE INSERT ON `+table+`
+FOR EACH ROW EXECUTE FUNCTION `+name+`()`)
+}
+
+// TestE5aPromotionDailyRunFailsClosed checks that a promotion the daily run
+// cannot route or resolve fails the whole run and opens nothing.
+func TestE5aPromotionDailyRunFailsClosed(t *testing.T) {
+	t.Parallel()
+	noOffice := func(t *testing.T) (*testServer, Application) {
+		t.Helper()
+		base := newTestServer(t)
+		pack := *base.pack
+		pack.ProfileFollowUp.LargeTaxpayerOffice = ""
+		s := newTestServerWithPack(t, &pack)
+		app := approveIndividual(t, s)
+		e5aEnqueuePromotion(t, s, app)
+		return s, app
+	}
+	missingTaxpayer := func(t *testing.T) (*testServer, Application) {
+		t.Helper()
+		s := newTestServer(t)
+		app := approveIndividual(t, s)
+		e5aEnqueuePromotion(t, s, app)
+		e5aExec(t, s, `DELETE FROM taxpayer WHERE reference = $1`, app.TaxpayerRef)
+		return s, app
+	}
+	withFault := func(sql ...string) func(*testing.T) (*testServer, Application) {
+		return func(t *testing.T) (*testServer, Application) {
+			t.Helper()
+			s := newTestServer(t)
+			app := approveIndividual(t, s)
+			e5aEnqueuePromotion(t, s, app)
+			for _, statement := range sql {
+				e5aExec(t, s, statement)
+			}
+			return s, app
+		}
+	}
+	for _, tc := range []struct {
+		name  string
+		setup func(*testing.T) (*testServer, Application)
+	}{
+		{"large-taxpayer office not configured", noOffice},
+		{"queued taxpayer no longer exists", missingTaxpayer},
+		{"promotion queue unavailable", withFault(`ALTER TABLE outbound_request RENAME TO outbound_request_gone`)},
+		{"size recommendation cannot be cleared", withFault(
+			// Fail only the clear that follows an opened promotion case, not the
+			// annual review's earlier clears in the same run.
+			`CREATE FUNCTION block_recommendation_clear() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM transfer_case WHERE trigger_source = 'strategic_sector_promotion') THEN
+    RAISE EXCEPTION 'blocked';
+  END IF;
+  RETURN NULL;
+END $$`,
+			`CREATE TRIGGER block_recommendation_clear BEFORE DELETE ON segmentation_transfer
+FOR EACH STATEMENT EXECUTE FUNCTION block_recommendation_clear()`)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s, app := tc.setup(t)
+			rec := s.request(t, tokenService, http.MethodPost, "/api/v1/due-work",
+				mustJSON(t, map[string]any{"date": fixedInstant.Format(isoDateLayout)}), "")
+			assertStatus(t, rec, http.StatusInternalServerError)
+			requireEqual(t, "transfer cases", transferCaseCount(t, s, app.TaxpayerRef), int64(0))
+			requireEqual(t, "reservations", transferReservationCount(t, s, app.TaxpayerRef), int64(0))
+		})
+	}
+}
+
+// TestE5aOpenerFailsClosed blocks the case row and then the reservation row.
+// The relocation route answers 500 and neither a case nor a reservation is
+// left behind.
+func TestE5aOpenerFailsClosed(t *testing.T) {
+	t.Parallel()
+	for _, table := range []string{"transfer_case", "registration_reservation"} {
+		t.Run(table, func(t *testing.T) {
+			t.Parallel()
+			s := newTestServer(t)
+			app := approveIndividual(t, s)
+			e5aBlockInsert(t, s, table, "block_"+table+"_insert")
+			rec := s.request(t, tokenOwner, http.MethodPost, e5RelocationPath(app.Taxpayer.TIN),
+				mustJSON(t, RelocationRequest{Address: relocationAddress("HOME"), Reason: "move"}), "")
+			assertStatus(t, rec, http.StatusInternalServerError)
+			requireEqual(t, "transfer cases", transferCaseCount(t, s, app.TaxpayerRef), int64(0))
+			requireEqual(t, "reservations", transferReservationCount(t, s, app.TaxpayerRef), int64(0))
+			requireEqual(t, "home office", e5HomeOffice(t, s, app), "A")
+		})
 	}
 }

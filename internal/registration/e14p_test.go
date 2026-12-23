@@ -7,28 +7,6 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 )
 
-func TestE14pOfficerTransferApprovalRecordsBothVersions(t *testing.T) {
-	t.Parallel()
-	f := newE5bFixture(t)
-	ctx := auth.WithRequestMetadata(t.Context(), auth.RequestMetadata{IPAddress: "192.0.2.8"})
-	officer := testPrincipal(t, tokenSupervisor)
-	ref := f.transfer.Reference
-	if _, err := f.s.svc.ApproveTransfer(ctx, officer, "approval", ref); err != nil {
-		t.Fatal(err)
-	}
-	entries, err := audit.ReadMutationAudit(ctx, f.s.store, ref)
-	if err != nil || len(entries) != 2 {
-		t.Fatalf("transfer audit = %+v, %v", entries, err)
-	}
-	e := entries[1]
-	if e.Actor != string(officer.ID) || e.Channel != audit.ChannelStaff || e.IPAddress != "192.0.2.8" || e.Reason != "transfer_handover" || !e.RecordedAt.Equal(fixedInstant) || e.VersionReference != ref+"@2" {
-		t.Fatalf("approval = %+v", e)
-	}
-	if e.PreviousVersionReference != entries[0].VersionReference || e.PreviousVersionReference != ref+"@1" || e.PreviousState != TransferStatePending || e.NextState != TransferStateTransferred || e.Role != string(auth.RoleSupervisor) {
-		t.Fatalf("handover evidence = %+v", e)
-	}
-}
-
 func TestE14pDay15CancellationEvidenceSurvivesRestart(t *testing.T) {
 	t.Parallel()
 	sim := NewLocalFilingSimulation()

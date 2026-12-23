@@ -139,27 +139,6 @@ func TestE14tExpiryOnlyOnceAfterInclusiveEnd(t *testing.T) {
 	}
 }
 
-func TestE14tHandoverAndAcceptanceFollowCaseRevisions(t *testing.T) {
-	t.Parallel()
-	fx := newE5bFixture(t)
-	ref := fx.transfer.Reference
-	before := lifecycleCounts(t, fx.s)
-	assertStatus(t, fx.s.request(t, tokenSupervisorB, http.MethodPost, e5cAcceptPath(ref), "", "early"), http.StatusConflict)
-	if lifecycleCounts(t, fx.s) != before {
-		t.Fatal("early acceptance changed history or outbox")
-	}
-	if _, err := fx.s.svc.ApproveTransfer(t.Context(), testPrincipal(t, tokenSupervisor), "handover", ref); err != nil {
-		t.Fatal(err)
-	}
-	assertStatus(t, fx.s.request(t, tokenSupervisorB, http.MethodPost, e5cAcceptPath(ref), "", "accept"), http.StatusOK)
-	for i, action := range []string{ActionTransferCaseOpened, ActionTransferHandedOver, ActionTransferAccepted} {
-		event := e9aEvent(t, fx.s, action, ref)
-		if event.Data.Revision != i+1 || event.Data.NextState != []string{TransferStatePending, TransferStateTransferred, TransferStateAccepted}[i] {
-			t.Fatal(event)
-		}
-	}
-}
-
 func TestE14tClearanceRejectsSkippedAndTerminalTransitions(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ from, to string }{

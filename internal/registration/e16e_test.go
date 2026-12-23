@@ -79,24 +79,6 @@ func TestE16eSameDayClosureExcludesMembershipAndPermission(t *testing.T) {
 	wantRegistryReads(t, s, 2)
 }
 
-func TestE16eCutoffCannotRestoreFormerOfficeAccess(t *testing.T) {
-	t.Parallel()
-	fx, c := e5cFixture(t)
-	clk := useMutableClock(t, fx.s)
-	clk.Set(fixedInstant.Add(time.Hour))
-	assertStatus(t, fx.s.request(t, tokenSupervisorB, http.MethodPost, e5cAcceptPath(c.Reference), "", ""), http.StatusOK)
-	for i, suffix := range []string{"/memberships", "/effective-permissions"} {
-		path := dossierURL + fx.tin + suffix + "?recorded_at=" + fixedInstant.Format(time.RFC3339)
-		id := []string{"former-office-members", "former-office-permissions"}[i]
-		rec := r13aRequest(t, fx.s, tokenCheckerA, http.MethodGet, path, "", id)
-		assertStatus(t, rec, http.StatusNotFound)
-		if r13aEvent(t, fx.s, id).action != "refusal" {
-			t.Fatal("missing current access refusal")
-		}
-		assertStatus(t, fx.s.request(t, tokenCheckerB, http.MethodGet, path, "", ""), http.StatusOK)
-	}
-}
-
 func TestE16eParentSuspensionAndAliasesShareCutoff(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)

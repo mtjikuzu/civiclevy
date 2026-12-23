@@ -24,6 +24,10 @@ func (h handler) handleTransferAcceptanceTasks(w http.ResponseWriter, r *http.Re
 }
 
 func (h handler) handleAcceptTransfer(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeMethodNotAllowed(w, r, http.MethodPost)
+		return
+	}
 	principal, ok := principalFrom(w, r)
 	if !ok {
 		return

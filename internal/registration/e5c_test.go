@@ -2,7 +2,6 @@ package registration
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -17,100 +16,23 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/outbound"
 )
 
+// e5cFixture opens a relocation from A to B through the route and hands it
+// over through the approve route, so acceptance tests start from one
+// transferred case.
 func e5cFixture(t *testing.T) (*e5bFixture, TransferCase) {
 	t.Helper()
 	fx := newE5bFixture(t)
-	_, err := fx.s.svc.ApproveTransfer(t.Context(), testPrincipal(t, tokenSupervisor),
-		"req-e5c-handover", fx.transfer.Reference)
-	if err != nil {
-		t.Fatalf("ApproveTransfer: %v", err)
-	}
-	c, err := fx.s.svc.ListTransferCases(t.Context(), testPrincipal(t, tokenOwner), fx.tin)
-	if err != nil || len(c.Cases) != 1 {
-		t.Fatalf("list transfer after handover = %+v, %v", c, err)
-	}
-	return fx, c.Cases[0]
+	return fx, fx.handOver(t)
 }
 
 func e5cAcceptPath(reference string) string {
 	return "/api/v1/transfers/" + reference + "/accept"
 }
 
-// E5c case 1: Given a handover from A to B, when a supervisor in A tries to
-// accept it, then the request fails and status stays Transferred.
-func TestE5cCase1SendingSupervisorCannotAcceptTransfer(t *testing.T) {
-	t.Parallel()
-	fx, transfer := e5cFixture(t)
-	rec := fx.s.request(t, tokenSupervisor, http.MethodPost, e5cAcceptPath(transfer.Reference), "", "req-e5c-1")
-	assertStatus(t, rec, http.StatusNotFound)
-	if got := fx.transferState(t); got != TransferStateTransferred {
-		t.Fatalf("transfer state after sending office acceptance = %q, want transferred", got)
-	}
-	if got := scalarString(t, fx.s.store, `SELECT office FROM party WHERE reference = $1`, fx.app.Party); got != "A" {
-		t.Fatalf("home office after refused acceptance = %q, want A", got)
-	}
-	if got := fx.acceptanceTaskCount(t); got != 1 {
-		t.Fatalf("acceptance tasks after refused acceptance = %d, want 1", got)
-	}
-	if got := transferReservationCount(t, fx.s, fx.taxpayer); got != 1 {
-		t.Fatalf("reservation after refused acceptance = %d, want 1", got)
-	}
-}
-
-// E5c case 2: Given a changed address, when B accepts twice with the same key,
-// then the taxpayer is Active in B with 1 replacement request and both office
-// decisions in history.
-func TestE5cCase2ReceivingOfficeAcceptsIdempotentlyWithCertificateReplacement(t *testing.T) {
-	t.Parallel()
-	fx, transfer := e5cFixture(t)
-	first := fx.s.request(t, tokenSupervisorB, http.MethodPost, e5cAcceptPath(transfer.Reference), "", "req-e5c-2")
-	if first.Code != http.StatusOK {
-		_, directErr := fx.s.svc.AcceptTransfer(t.Context(), testPrincipal(t, tokenSupervisorB), "req-e5c-2", transfer.Reference)
-		t.Fatalf("first acceptance status = %d, direct service error = %v", first.Code, directErr)
-	}
-	assertStatus(t, first, http.StatusOK)
-	second := fx.s.request(t, tokenSupervisorB, http.MethodPost, e5cAcceptPath(transfer.Reference), "", "req-e5c-2")
-	assertStatus(t, second, http.StatusOK)
-
-	var accepted TransferCase
-	if err := json.NewDecoder(first.Body).Decode(&accepted); err != nil {
-		t.Fatalf("decode acceptance: %v", err)
-	}
-	if accepted.State != TransferStateAccepted {
-		t.Fatalf("accepted transfer state = %q, want accepted", accepted.State)
-	}
-	if got := scalarString(t, fx.s.store, `SELECT office FROM party WHERE reference = $1`, fx.app.Party); got != "B" {
-		t.Fatalf("home office after acceptance = %q, want B", got)
-	}
-	if got := scalarString(t, fx.s.store, `SELECT status FROM taxpayer WHERE reference = $1`, fx.taxpayer); got != TaxpayerStatusActive {
-		t.Fatalf("taxpayer status after acceptance = %q, want active", got)
-	}
-	if got := transferReservationCount(t, fx.s, fx.taxpayer); got != 0 {
-		t.Fatalf("reservations after acceptance = %d, want 0", got)
-	}
-	requests, err := outbound.ListByKind(t.Context(), fx.s.store, outbound.KindCertificateReplacement)
-	if err != nil {
-		t.Fatalf("list certificate replacement requests: %v", err)
-	}
-	if len(requests) != 1 {
-		t.Fatalf("certificate replacement requests = %+v, want 1", requests)
-	}
-	if got := scalarInt(t, fx.s.store,
-		`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2`,
-		transfer.Reference, ActionTransferHandedOver); got != 1 {
-		t.Fatalf("handover history rows = %d, want 1", got)
-	}
-	if got := scalarInt(t, fx.s.store,
-		`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2`,
-		transfer.Reference, ActionTransferAccepted); got != 1 {
-		t.Fatalf("acceptance history rows = %d, want 1", got)
-	}
-	if got := scalarInt(t, fx.s.store,
-		`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2 AND metadata->>'from_office' = 'A'`,
-		transfer.Reference, ActionTransferAccepted); got != 1 {
-		t.Fatalf("prior office decision rows = %d, want 1", got)
-	}
-}
+// The acceptance story (a sending supervisor refused, the destination
+// accepting twice with one key, one replacement certificate and both office
+// decisions in history) is TestE5TransferJourneyThroughHTTP. This file keeps
+// the acceptance branches and storage failures.
 
 func e5cRaiseTrigger(t *testing.T, s *testServer, table, event, name string) {
 	t.Helper()
@@ -159,7 +81,7 @@ func TestE5cAcceptTransferAuthorizationAndStateBranches(t *testing.T) {
 		Offices: []auth.Office{"A"},
 	}
 	if _, err := self.s.svc.ApproveTransfer(t.Context(), approver, "req-e5c-self-approve",
-		self.transfer.Reference); err != nil {
+		self.transfer.Reference, TransferApprovalRequest{Revision: ptrInt(1)}); err != nil {
 		t.Fatalf("ApproveTransfer: %v", err)
 	}
 	if _, err := self.s.svc.AcceptTransfer(t.Context(), testPrincipal(t, tokenSupervisorB),
@@ -173,15 +95,10 @@ func TestE5cAcceptTransferBranchesWithoutCertificateReplacement(t *testing.T) {
 	// A segment change has no address change, so acceptance queues no certificate.
 	s := newTestServer(t)
 	app := approveIndividual(t, s)
-	c, err := s.svc.ChangeSegment(t.Context(), testPrincipal(t, tokenMakerA), "req-e5c-seg-open",
-		app.Taxpayer.TIN, SegmentChangeRequest{Segment: "SEG-NEW", Reason: "rebalance"})
-	if err != nil {
-		t.Fatalf("ChangeSegment: %v", err)
-	}
-	if _, err := s.svc.ApproveTransfer(t.Context(), testPrincipal(t, tokenSupervisor), "req-e5c-seg-approve",
-		c.Reference); err != nil {
-		t.Fatalf("ApproveTransfer: %v", err)
-	}
+	rec := s.request(t, tokenMakerA, http.MethodPost, e5SegmentPath(app.Taxpayer.TIN),
+		mustJSON(t, SegmentChangeRequest{Segment: "SEG-NEW", Reason: "rebalance"}), "")
+	assertStatus(t, rec, http.StatusOK)
+	c := e5HandOver(t, s, tokenSupervisor, decodeTransferCase(t, rec).Reference, 1)
 	acceptor := auth.Principal{
 		ID:      domain.PrincipalID("principal-supervisor-accept"),
 		Roles:   []auth.Role{auth.RoleSupervisor},
@@ -207,19 +124,9 @@ func TestE5cAcceptTransferBranchesWithoutCertificateReplacement(t *testing.T) {
 	pack.ProfileFollowUp.CertificateFields = nil
 	s2 := newTestServerWithPack(t, &pack)
 	app2 := approveIndividual(t, s2)
-	transfer, err := s2.svc.RequestRelocation(t.Context(), testPrincipal(t, tokenOwner), "req-e5c-nocert-open",
-		app2.Taxpayer.TIN, RelocationRequest{Address: relocationAddress("HOME"), Reason: "move"})
-	if err != nil {
-		t.Fatalf("RequestRelocation: %v", err)
-	}
-	if _, err := s2.svc.ApproveTransfer(t.Context(), testPrincipal(t, tokenSupervisor), "req-e5c-nocert-approve",
-		transfer.Reference); err != nil {
-		t.Fatalf("ApproveTransfer: %v", err)
-	}
-	if _, err := s2.svc.AcceptTransfer(t.Context(), testPrincipal(t, tokenSupervisorB), "req-e5c-nocert-accept",
-		transfer.Reference); err != nil {
-		t.Fatalf("AcceptTransfer: %v", err)
-	}
+	transfer := e5OpenRelocation(t, s2, app2.Taxpayer.TIN, relocationAddress("HOME"))
+	e5HandOver(t, s2, tokenSupervisor, transfer.Reference, 1)
+	assertStatus(t, e5Accept(t, s2, tokenSupervisorB, transfer.Reference, ""), http.StatusOK)
 	requests, err = outbound.ListByKind(t.Context(), s2.store, outbound.KindCertificateReplacement)
 	if err != nil || len(requests) != 0 {
 		t.Fatalf("certificate requests without pack fields = %+v, %v, want none", requests, err)

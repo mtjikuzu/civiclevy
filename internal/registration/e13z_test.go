@@ -80,9 +80,7 @@ func TestE13zConcurrentSectorAndAnnualPromotionRequiresBothOffices(t *testing.T)
 	if c.TriggerSource != TransferTriggerStrategicSectorPromotion || !c.CompanyVerified {
 		t.Fatal(c)
 	}
-	if _, err := s.svc.ApproveTransfer(t.Context(), testPrincipal(t, tokenSupervisor), "handover", c.Reference); err != nil {
-		t.Fatal(err)
-	}
+	e5HandOver(t, s, tokenSupervisor, c.Reference, c.Revision)
 	if scalarInt(t, s.store, `SELECT count(*) FROM party WHERE reference=$1 AND office=$2 AND service_group=''`, a.Party, a.Office) != 1 {
 		t.Fatal("assignment changed before acceptance")
 	}

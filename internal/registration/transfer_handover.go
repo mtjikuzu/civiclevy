@@ -202,19 +202,20 @@ func sortedKeys(set map[string]struct{}) []string {
 }
 
 // ApproveTransfer authorises handover of a pending transfer from the sending
-// office. Only an independent supervisor in the sending office may approve.
+// office. Only an independent supervisor in the sending office may approve,
+// naming the case revision they reviewed; a stale revision is refused.
 // Open cases, unposted returns and overdue unfiled periods block approval.
 // When clearance succeeds, the transfer becomes transferred, the receiving office
 // gains scoped dossier access and exactly one acceptance task is created with
 // the dossier's evidence references.
 func (s *Service) ApproveTransfer(ctx context.Context, actor auth.Principal, requestID,
-	reference string) (TransferCase, error) {
+	reference string, req TransferApprovalRequest) (TransferCase, error) {
 	if s.store == nil {
 		return TransferCase{}, fmt.Errorf("approve transfer: store unavailable")
 	}
 	now := s.clock.Now().UTC()
 	return s.runTransfer(ctx, actor, requestID, func(ctx context.Context, tx pgx.Tx) (TransferCase, error) {
-		c, err := s.loadApprovableTransferTx(ctx, tx, actor, reference)
+		c, err := s.loadApprovableTransferTx(ctx, tx, actor, reference, req)
 		if err != nil {
 			return TransferCase{}, err
 		}
@@ -239,7 +240,7 @@ func (s *Service) ApproveTransfer(ctx context.Context, actor auth.Principal, req
 }
 
 func (s *Service) loadApprovableTransferTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	reference string) (TransferCase, error) {
+	reference string, req TransferApprovalRequest) (TransferCase, error) {
 	c, found, err := loadTransferCase(ctx, tx, reference, true)
 	if err != nil {
 		return TransferCase{}, err
@@ -253,7 +254,24 @@ func (s *Service) loadApprovableTransferTx(ctx context.Context, tx pgx.Tx, actor
 	if _, err := c.transition(ActionTransferHandedOver); err != nil {
 		return TransferCase{}, refuse(transferTarget, c.FromOffice, err)
 	}
+	if err := checkExpectedRevision(req.Revision, c.Revision); err != nil {
+		return TransferCase{}, refuse(transferTarget, c.FromOffice, err)
+	}
 	return c, nil
+}
+
+// checkExpectedRevision validates a required expected revision and refuses
+// one that no longer matches the current revision as stale.
+func checkExpectedRevision(value *int, current int) error {
+	issues := issueList{}
+	revision := parseRevisionValue(value, &issues)
+	if len(issues) > 0 {
+		return validationError(issues)
+	}
+	if revision != current {
+		return ErrStaleRevision
+	}
+	return nil
 }
 
 func (s *Service) loadTransferTaxpayerTx(ctx context.Context, tx pgx.Tx, c TransferCase) (TaxpayerSummary, error) {

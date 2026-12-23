@@ -8370,6 +8370,46 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/transfers/{reference}/approve:
+    parameters:
+      - $ref: '#/components/parameters/TransferReferencePath'
+    post:
+      operationId: post_api_v1_transfers_reference_approve
+      tags: [Transfer]
+      summary: Approve handover of a pending transfer
+      description: Runs transfer clearance for every active or suspended tax type, or every pack tax type when none is registered. An open case, an unposted return or an overdue unfiled period refuses the approval with 409, and the problem's `errors` name each blocker; the case stays pending and the destination office gains no access. A stale `revision` also answers 409. When nothing blocks, the case becomes transferred, the destination office gains scoped access to the dossier and receives exactly one acceptance task with the dossier's evidence references, and draft returns, non-zero balances and unavailable warning sources are returned and recorded as `warnings`. The home office changes only when the destination office accepts.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [supervisor]
+        ownership: staff_same_office_scoped
+        office: party_same_office
+        separation_of_duties: true
+        requires_principal: true
+        description: "A supervisor assigned to the sending office and segment who did not request the transfer hands it over. The requester and other roles receive 403; a supervisor in another office, including the destination office, receives not found."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TransferApprovalRequest' }
+            examples:
+              example: { $ref: '#/components/examples/TransferApprovalRequestExample' }
+      responses:
+        '200':
+          description: Transferred case awaiting acceptance by the destination office
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TransferCase' }
+              examples:
+                example: { $ref: '#/components/examples/TransferHandedOverExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/transfers/{reference}/accept:
     parameters:
       - $ref: '#/components/parameters/TransferReferencePath'
@@ -12238,12 +12278,30 @@ components:
         taxpayer: { type: string }
         office: { type: string }
         state: { type: string }
+        warnings: { type: array, items: { $ref: '#/components/schemas/TransferWarning' }, description: Handover warnings recorded when the transfer was approved. }
         evidence_references: { type: array, items: { type: string } }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    TransferApprovalRequest:
+      type: object
+      required: [revision]
+      additionalProperties: false
+      properties:
+        revision: { type: integer, minimum: 1, description: Revision of the pending case the supervisor reviewed; a case that has moved on answers 409. }
+    TransferWarning:
+      type: object
+      required: [source, tax_type]
+      additionalProperties: false
+      properties:
+        source: { type: string, enum: [draft_returns, balance], description: The clearance source that raised the warning. }
+        tax_type: { type: string }
+        reference: { type: string, description: Draft return reference. }
+        balance_kind: { type: string, enum: [credit, debit], description: Kind of a non-zero balance. }
+        amount: { type: string, description: Balance amount as a decimal string. }
+        unavailable: { type: boolean, description: True when the source could not be read. }
     TransferCase:
       type: object
-      required: [reference]
+      required: [reference, taxpayer, party, from_office, to_office, trigger_source, state, district_verified, company_verified, revision, created_at, updated_at]
       additionalProperties: false
       properties:
         reference: { type: string }
@@ -12265,6 +12323,7 @@ components:
         requested_by: { type: string }
         approved_by: { type: string }
         approved_at: { type: string, format: date-time }
+        warnings: { type: array, items: { $ref: '#/components/schemas/TransferWarning' }, description: Non-blocking findings and unavailable sources recorded at approval. }
         evidence_references: { type: array, items: { type: string } }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
@@ -12417,6 +12476,28 @@ components:
             revision: 1
             created_at: '2026-12-15T12:00:00Z'
             updated_at: '2026-12-15T12:00:00Z'
+    TransferHandedOverExample:
+      value:
+        reference: transfer-example1234
+        taxpayer: taxpayer-example1234
+        party: party-example1234
+        from_office: A
+        to_office: B
+        trigger_source: relocation
+        state: transferred
+        district_verified: true
+        company_verified: false
+        reason: Headquarters relocated south
+        requested_by: principal-owner
+        approved_by: principal-supervisor-a
+        approved_at: '2026-12-15T12:00:00Z'
+        warnings:
+          - { source: draft_returns, tax_type: vat, reference: draft-example1234 }
+          - { source: balance, tax_type: vat, balance_kind: credit, amount: '120.00' }
+        evidence_references: [PROOF12345]
+        revision: 2
+        created_at: '2026-12-15T12:00:00Z'
+        updated_at: '2026-12-15T12:00:00Z'
     TransferCaseExample:
       value:
         reference: transfer-example1234
@@ -12426,7 +12507,16 @@ components:
         to_office: B
         trigger_source: relocation
         state: accepted
+        district_verified: true
+        company_verified: false
+        reason: Headquarters relocated south
+        requested_by: principal-owner
+        approved_by: principal-supervisor-a
+        approved_at: '2026-12-15T12:00:00Z'
+        evidence_references: [PROOF12345]
         revision: 3
+        created_at: '2026-12-15T12:00:00Z'
+        updated_at: '2026-12-15T12:00:00Z'
     TransferWithdrawnExample:
       value:
         reference: transfer-example1234
@@ -12436,7 +12526,13 @@ components:
         to_office: B
         trigger_source: relocation
         state: withdrawn
+        district_verified: true
+        company_verified: false
+        reason: Headquarters relocated south
+        requested_by: principal-owner
         revision: 2
+        created_at: '2026-12-15T12:00:00Z'
+        updated_at: '2026-12-15T12:00:00Z'
     TransferRejectedExample:
       value:
         reference: transfer-example1234
@@ -12446,7 +12542,13 @@ components:
         to_office: B
         trigger_source: relocation
         state: rejected
+        district_verified: true
+        company_verified: false
+        reason: Headquarters relocated south
+        requested_by: principal-owner
         revision: 2
+        created_at: '2026-12-15T12:00:00Z'
+        updated_at: '2026-12-15T12:00:00Z'
     PhysicalArchiveReceiptRequestExample:
       value:
         barcode: AR12345678
@@ -12835,6 +12937,9 @@ components:
         reason: Checked certified extract
         evidence: certified-extract-001
         outcome: passed
+    TransferApprovalRequestExample:
+      value:
+        revision: 1
     ReasonRequestExample:
       value:
         revision: 1
