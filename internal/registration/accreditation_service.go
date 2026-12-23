@@ -101,7 +101,7 @@ func (s *Service) monitorAccreditationExpiryRecordTx(ctx context.Context, tx pgx
 		return err
 	}
 	deadline := now.Add(time.Duration(s.suspensionTaskSLADays()) * 24 * time.Hour)
-	if err := recordSuspensionTask(ctx, tx, suspensionTaskRoute{
+	if err := s.recordSuspensionTask(ctx, tx, suspensionTaskRoute{
 		ClearanceReference: "acc-expiry-" + a.Reference,
 		CaseReference:      a.Reference,
 		RetryKey:           "accreditation_expiry_review:" + a.Reference + ":" + a.ValidEnd,

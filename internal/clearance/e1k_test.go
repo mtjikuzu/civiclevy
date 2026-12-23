@@ -13,7 +13,7 @@ func threeDue(t *testing.T, svc *Service, c *stepClock) []TaskNotice {
 	t.Helper()
 	var notices []TaskNotice
 	for _, ref := range []string{"first", "second", "third"} {
-		item, err := svc.CommitCase(t.Context(), refundCase(ref, ref))
+		item, err := svc.commitCase(t.Context(), refundCase(ref, ref))
 		requireNoError(t, "commit", err)
 		notices = append(notices, item.Tasks[0])
 	}

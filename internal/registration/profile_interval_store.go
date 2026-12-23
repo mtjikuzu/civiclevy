@@ -128,41 +128,6 @@ func loadEffectiveProfileAsOf(ctx context.Context, db store.DBTX, partyRef, effe
 	return out, true, nil
 }
 
-func loadProfileFieldFactsAsOf(ctx context.Context, db store.DBTX, partyRef, effectiveDate string,
-	cutoff any) ([]storedFieldFactRow, error) {
-	rows, err := db.Query(ctx,
-		`SELECT party, revision, field_path, to_char(effective_date, 'YYYY-MM-DD'),
-		        recorded_at, application, change_set, before_ciphertext, after_ciphertext
-		 FROM profile_effective_change
-		 WHERE party = $1
-		   AND effective_date <= $2::date
-		   AND ($3::timestamptz IS NULL OR recorded_at <= $3)
-		 ORDER BY field_path, recorded_at DESC, effective_date DESC, revision DESC`,
-		partyRef, effectiveDate, cutoff,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("load profile effective changes: %w", err)
-	}
-	defer rows.Close()
-	out := make([]storedFieldFactRow, 0)
-	for rows.Next() {
-		var row storedFieldFactRow
-		if err := rows.Scan(
-			&row.Party, &row.Revision, &row.FieldPath, &row.EffectiveDate,
-			&row.RecordedAt, &row.Application, &row.ChangeSet,
-			&row.BeforeCipher, &row.AfterCipher,
-		); err != nil {
-			return nil, fmt.Errorf("scan profile effective change: %w", err)
-		}
-		row.RecordedAt = row.RecordedAt.UTC()
-		out = append(out, row)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate profile effective changes: %w", err)
-	}
-	return out, nil
-}
-
 func loadProfileForFact(ctx context.Context, db store.DBTX, partyRef string, revision int) (party.Profile, bool, error) {
 	return loadPartyProfile(ctx, db, partyRef, revision)
 }

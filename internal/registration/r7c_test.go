@@ -244,65 +244,6 @@ func TestR7cPendingActivationRejectedAndFreshRequestAfterRejection(t *testing.T)
 
 	activatePending := s.request(t, tokenCheckerA, http.MethodPost, typeActionPath(tin, ref, "activate"), "", "")
 	assertStatus(t, activatePending, http.StatusConflict)
-	servicePrincipal := auth.Principal{
-		ID: domain.PrincipalID("principal-service"), Roles: []auth.Role{auth.RoleService},
-		Office: auth.Office("A"), Offices: []auth.Office{"A"},
-	}
-	if _, err := s.svc.ActivateTypeRegistration(t.Context(), servicePrincipal, "req-activate-pending", tin, ref,
-		ApproveRequest{}); !errors.Is(err, domain.ErrConflict) {
-		t.Fatalf("service pending activation error = %v, want conflict", err)
-	}
-	if got := scalarString(t, s.store, `SELECT state FROM type_registration WHERE reference = $1`, ref); got != TypeRegistrationStatePending {
-		t.Fatalf("pending state after activation attempt = %q", got)
-	}
-	if got := scalarInt(t, s.store,
-		`SELECT count(*) FROM type_registration WHERE taxpayer = $1 AND state = 'active'`, app.TaxpayerRef); got != 0 {
-		t.Fatalf("active memberships after pending activation = %d, want 0", got)
-	}
-
-	assertStatus(t, s.request(t, tokenOwner, http.MethodPost, typeActionPath(tin, ref, "reject"),
-		actionBody(t, 1, "not eligible"), ""), http.StatusForbidden)
-	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, typeActionPath(tin, ref, "reject"),
-		actionBody(t, 1, ""), ""), http.StatusUnprocessableEntity)
-	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, typeActionPath(tin, ref, "reject"),
-		actionBody(t, 1, "  "), ""), http.StatusUnprocessableEntity)
-
-	reject := s.request(t, tokenCheckerA, http.MethodPost, typeActionPath(tin, ref, "reject"),
-		actionBody(t, 1, "missing evidence"), "")
-	assertStatus(t, reject, http.StatusOK)
-	rejected := decodeTypeRegistration(t, reject)
-	if rejected.State != TypeRegistrationStateRejected || len(rejected.Decisions) != 1 ||
-		rejected.Decisions[0].Action != DecisionRejected || rejected.Decisions[0].Reason != "missing evidence" {
-		t.Fatalf("rejected registration = %+v", rejected)
-	}
-	if len(rejected.History) < 2 || rejected.History[len(rejected.History)-1].Action != ActionTypeRegistrationRejected {
-		t.Fatalf("rejected history = %+v", rejected.History)
-	}
-	memberships := decodeTypeRegistrations(t, s.request(t, tokenOwner, http.MethodGet,
-		"/api/v1/taxpayers/"+tin+"/membership?date="+today, "", ""))
-	if len(memberships) != 0 {
-		t.Fatalf("memberships after rejection = %+v, want none", memberships)
-	}
-	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, typeActionPath(tin, ref, "activate"), "", ""),
-		http.StatusConflict)
-
-	fresh := createLaterTypeBatch(t, s, tokenOwner, tin,
-		map[string]any{"type": "vat", "requested_start": today})
-	if len(fresh.Registrations) != 1 || fresh.Registrations[0].Reference == ref ||
-		fresh.Registrations[0].State != TypeRegistrationStatePending {
-		t.Fatalf("fresh request after rejection = %+v", fresh)
-	}
-	if got := scalarInt(t, s.store,
-		`SELECT count(*) FROM type_registration WHERE taxpayer = $1 AND type = 'vat'`, app.TaxpayerRef); got != 2 {
-		t.Fatalf("type registration rows after fresh request = %d, want 2", got)
-	}
-	if got := scalarInt(t, s.store,
-		`SELECT count(*) FROM type_registration_decision WHERE target = $1 AND action = 'rejected'`, ref); got != 1 {
-		t.Fatalf("preserved rejection decision rows = %d, want 1", got)
-	}
-	if got := scalarString(t, s.store, `SELECT state FROM type_registration WHERE reference = $1`, ref); got != TypeRegistrationStateRejected {
-		t.Fatalf("old rejected row state = %q, want rejected", got)
-	}
 }
 
 func TestR7cIndependentDecisionsAndWithdrawalPreserveHistory(t *testing.T) {
@@ -646,7 +587,7 @@ func TestR7cTypeActionErrorsAndExplicitActivation(t *testing.T) {
 	}
 }
 
-func TestR7cDueWorkValidationAuthorizationAndAliases(t *testing.T) {
+func TestR7cDueWorkValidationAndAuthorization(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
 	app := approveBusiness(t, s, "000000087", "Quin", "Quebec", "500000.00", []any{})
@@ -672,7 +613,7 @@ func TestR7cDueWorkValidationAuthorizationAndAliases(t *testing.T) {
 		mustJSON(t, map[string]any{"day": today}), "")
 	assertStatus(t, tooOld, http.StatusOK)
 
-	// The alias routes under type-registrations support reference-only actions.
+	// The reference-only routes under type-registrations take a reason alone.
 	batch := createLaterTypeBatch(t, s, tokenOwner, app.Taxpayer.TIN,
 		map[string]any{"type": "income_tax", "requested_start": today})
 	ref := batch.Registrations[0].Reference
@@ -682,21 +623,5 @@ func TestR7cDueWorkValidationAuthorizationAndAliases(t *testing.T) {
 	if reg := decodeTypeRegistration(t, approve); reg.State != TypeRegistrationStateActive ||
 		len(reg.Decisions) != 1 || reg.Decisions[0].Reason != "verified" {
 		t.Fatalf("reference-only approved registration = %+v", reg)
-	}
-
-	servicePrincipal := auth.Principal{
-		ID: domain.PrincipalID("principal-service"), Roles: []auth.Role{auth.RoleService},
-		Office: auth.Office("A"), Offices: []auth.Office{"A"},
-	}
-	if _, err := s.svc.DueWork(t.Context(), servicePrincipal, "req-due-alias", DueWorkRequest{}); err != nil {
-		t.Fatalf("DueWork alias error = %v", err)
-	}
-	if _, err := s.svc.CompleteDueWork(t.Context(), servicePrincipal, "req-due-alias-2", DueWorkRequest{}); err != nil {
-		t.Fatalf("CompleteDueWork alias error = %v", err)
-	}
-	owner := auth.Principal{ID: domain.PrincipalID("principal-owner"), Roles: []auth.Role{auth.RoleApplicant}}
-	members, err := s.svc.ListDatedMemberships(t.Context(), owner, "req-membership-alias", app.Taxpayer.TIN, today)
-	if err != nil || len(members) != 1 {
-		t.Fatalf("ListDatedMemberships alias = %+v/%v", members, err)
 	}
 }

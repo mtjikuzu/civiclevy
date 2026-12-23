@@ -601,12 +601,6 @@ func (s *Service) ProposeTaxpayerStatus(ctx context.Context, actor auth.Principa
 	return out, nil
 }
 
-// ProposeParentStatus is an alias for ProposeTaxpayerStatus.
-func (s *Service) ProposeParentStatus(ctx context.Context, actor auth.Principal, requestID, tin string,
-	req ParentStatusProposalRequest) (TaxpayerStatusRequest, error) {
-	return s.ProposeTaxpayerStatus(ctx, actor, requestID, tin, req)
-}
-
 func (s *Service) resolveTaxpayerStatusContext(ctx context.Context, tx pgx.Tx, tin string,
 	statusReq TaxpayerStatusRequest) (parentActionContext, error) {
 	if tin != "" {
@@ -1031,12 +1025,6 @@ func (s *Service) ApproveTaxpayerStatus(ctx context.Context, actor auth.Principa
 	})
 }
 
-// ApproveParentStatus is an alias for ApproveTaxpayerStatus.
-func (s *Service) ApproveParentStatus(ctx context.Context, actor auth.Principal, requestID, tin, statusReference string,
-	req ParentStatusDecisionRequest) (TaxpayerStatusView, error) {
-	return s.ApproveTaxpayerStatus(ctx, actor, requestID, tin, statusReference, req)
-}
-
 // RejectTaxpayerStatus records an independent checker rejection of a pending
 // parent status proposal, leaving the taxpayer status unchanged.
 func (s *Service) RejectTaxpayerStatus(ctx context.Context, actor auth.Principal, requestID, tin, statusReference string,
@@ -1049,12 +1037,6 @@ func (s *Service) RejectTaxpayerStatus(ctx context.Context, actor auth.Principal
 			req: req, approve: false, now: now, today: today,
 		})
 	})
-}
-
-// RejectParentStatus is an alias for RejectTaxpayerStatus.
-func (s *Service) RejectParentStatus(ctx context.Context, actor auth.Principal, requestID, tin, statusReference string,
-	req ParentStatusDecisionRequest) (TaxpayerStatusView, error) {
-	return s.RejectTaxpayerStatus(ctx, actor, requestID, tin, statusReference, req)
 }
 
 func (s *Service) executeTaxpayerStatusDecision(ctx context.Context, actor auth.Principal, requestID string,

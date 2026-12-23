@@ -247,15 +247,14 @@ func assertReplacementAuditTrail(t *testing.T, s *testServer, approved Applicati
 
 func assertArchivedPassportSearchable(t *testing.T, s *testServer) {
 	t.Helper()
-	_, err := s.dupSvc.CheckEntry(t.Context(), duplicate.EntryCommand{
-		Application: "new-application", Subject: duplicate.Subject{
-			Kind: duplicate.KindIndividual, Issuer: "AWAY", DocumentKind: "passport",
-			Number: "AB123456", OfficialName: "Different Person", BirthDate: "1982-02-02", Locality: "Town",
-		},
-		Actor: "principal-maker-a", Office: "A", RequestID: "req-archived-check",
-	})
-	if !errors.Is(err, duplicate.ErrDuplicateIdentity) {
-		t.Fatalf("archived passport duplicate screening error = %v, want ErrDuplicateIdentity", err)
+	rec := r13aRequest(t, s, tokenOwner, http.MethodPost, identityChecksPath,
+		mustJSON(t, map[string]any{
+			"kind": "individual", "issuing_country": "AWAY", "document_kind": "passport", "document_number": "AB123456",
+		}), "req-archived-check")
+	assertStatus(t, rec, http.StatusConflict)
+	if got := scalarInt(t, s.store,
+		`SELECT count(*) FROM audit_record WHERE request_id = 'req-archived-check' AND target = 'identity-entry' AND reason = 'duplicate_identity'`); got != 1 {
+		t.Fatalf("archived passport entry refusal audit rows = %d, want 1", got)
 	}
 }
 

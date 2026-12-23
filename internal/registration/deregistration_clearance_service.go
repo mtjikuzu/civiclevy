@@ -819,7 +819,7 @@ type deregistrationTaskRoute struct {
 
 func (s *Service) routeDeregistrationTaskTx(ctx context.Context, tx pgx.Tx,
 	statusReq TaxpayerStatusRequest, route deregistrationTaskRoute, now time.Time) error {
-	return recordSuspensionTask(ctx, tx, suspensionTaskRoute{
+	return s.recordSuspensionTask(ctx, tx, suspensionTaskRoute{
 		ClearanceReference:   statusReq.Reference,
 		CaseReference:        statusReq.Reference,
 		RetryKey:             route.retryKey,
