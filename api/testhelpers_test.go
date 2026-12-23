@@ -17,6 +17,7 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/clearance"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/credential"
@@ -94,6 +95,7 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		server.WithRoute("/api/v1/pack", countrypack.NewHandler(pack)),
 		server.WithPublicRoute(taxpayer.ValidityPath, taxpayer.NewValidityHandler(tinSvc, signer)),
 		server.WithRoute("/api/v1/audit/", audit.NewTimelineHandler(timelineSvc)),
+		server.WithRoute("/api/v1/task-notices/", clearance.NewHandler(clearance.NewService(st, pack, c))),
 		server.WithRoute("/api/v1/parties/", party.NewHandler(partySvc)),
 		server.WithRoute(statistics.Path, statistics.NewHandler(statistics.NewService(st, pack, c))),
 		server.WithRoute(quality.Path, quality.NewHandler(quality.NewService(st, pack, writer))),
