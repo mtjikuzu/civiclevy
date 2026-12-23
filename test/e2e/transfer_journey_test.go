@@ -238,9 +238,9 @@ func j52RelocationBody(t *testing.T, reason string) string {
 	})
 }
 
-func (j *j52Journey) callWithKey(step, method, path, token, body, key string) httpResult {
+func (j *j52Journey) postWithKey(step, path, token, body, key string) httpResult {
 	j.t.Helper()
-	resp, err := j.a.do(j.t.Context(), method, path, token, body, key)
+	resp, err := j.a.do(j.t.Context(), http.MethodPost, path, token, body, key)
 	if err != nil {
 		j.t.Fatalf("%s: %v", step, err)
 	}
@@ -345,14 +345,14 @@ func (j *j52Journey) handsOver(t *testing.T) {
 	t.Helper()
 	body := journeyBody(t, "hand over", map[string]any{"revision": 1})
 	path := j52TransferPath(j.caseRef, "approve")
-	first := j.callWithKey("hand over", http.MethodPost, path,
+	first := j.postWithKey("hand over", path,
 		j52TokenSupervisorA, body, "j52-handover")
 	journeyStatus(t, "hand over", first, http.StatusOK)
 	var handed j52TransferCase
 	journeyDecode(t, "hand over", first, &handed)
 	j.handedEvidence = append([]string(nil), handed.EvidenceReferences...)
 	j52AssertHandedOver(t, j, handed)
-	replay := j.callWithKey("hand over replay", http.MethodPost, path,
+	replay := j.postWithKey("hand over replay", path,
 		j52TokenSupervisorA, body, "j52-handover")
 	journeyStatus(t, "hand over replay", replay, http.StatusOK)
 	requireJourneyEqual(t, "hand over replay body", string(replay.Body), string(first.Body))
@@ -466,13 +466,13 @@ func (j *j52Journey) accepts(t *testing.T) {
 	moved := testInstant.Add(time.Hour)
 	j.a.clock.Set(moved)
 	path := j52TransferPath(j.caseRef, "accept")
-	first := j.callWithKey("accept transfer", http.MethodPost, path,
+	first := j.postWithKey("accept transfer", path,
 		testTokenSupervisorB, "", "j52-accept")
 	journeyStatus(t, "accept transfer", first, http.StatusOK)
 	var accepted j52TransferCase
 	journeyDecode(t, "accept transfer", first, &accepted)
 	j52AssertAccepted(t, j, accepted, moved)
-	replay := j.callWithKey("accept replay", http.MethodPost, path,
+	replay := j.postWithKey("accept replay", path,
 		testTokenSupervisorB, "", "j52-accept")
 	journeyStatus(t, "accept replay", replay, http.StatusOK)
 	requireJourneyEqual(t, "accept replay body", string(replay.Body), string(first.Body))
