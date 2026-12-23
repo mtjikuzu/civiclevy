@@ -16,6 +16,7 @@ import (
 // HistoryRecord is one append-only change history entry. TargetRevision is
 // stored as NULL when zero, meaning the revision is not known.
 type HistoryRecord struct {
+	DetailChange         *outbox.DetailChange
 	Target               string
 	TargetKind           string
 	TargetRevision       int
@@ -118,6 +119,7 @@ func (w *Writer) WriteHistory(ctx context.Context, db store.DBTX, r HistoryRecor
 	}
 	if _, err := outbox.AppendTransition(ctx, db, outbox.Transition{
 		Subject:              r.Target,
+		DetailChange:         r.DetailChange,
 		TargetKind:           r.TargetKind,
 		Revision:             r.TargetRevision,
 		Action:               r.Action,
