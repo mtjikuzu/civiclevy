@@ -102,11 +102,7 @@ func (s *Service) CustomsPartyByTIN(ctx context.Context, actor auth.Principal, r
 func (s *Service) publishCustomsTransition(ctx context.Context, tx pgx.Tx, in historyInput) error {
 	switch in.action {
 	case ActionMandateExpired, ActionMandateEnded:
-		m, found, err := loadMandateByReference(ctx, tx, in.target, false)
-		if err != nil || !found || !s.brokerScope(m) {
-			return err
-		}
-		return s.publishCustomsParty(ctx, tx, m.Client)
+		return s.publishEndedBroker(ctx, tx, in.target)
 	case ActionRoleSuspended, ActionRoleReinstated:
 		return s.publishBrokerClients(ctx, tx, in.target)
 	case ActionTypeRegistrationActivated, ActionTypeRegistrationSuspended, ActionTypeRegistrationReactivated, ActionTypeRegistrationClosed:
@@ -130,4 +126,12 @@ func (s *Service) publishCustomsTransition(ctx context.Context, tx pgx.Tx, in hi
 		return s.publishParentHold(ctx, tx, in)
 	}
 	return nil
+}
+
+func (s *Service) publishEndedBroker(ctx context.Context, tx pgx.Tx, reference string) error {
+	m, found, err := loadMandateByReference(ctx, tx, reference, false)
+	if err != nil || !found || !s.brokerScope(m) {
+		return err
+	}
+	return s.publishCustomsParty(ctx, tx, m.Client)
 }
