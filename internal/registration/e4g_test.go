@@ -1,16 +1,13 @@
 package registration
 
 import (
-	"context"
-	"errors"
 	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/credential"
-	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 )
 
@@ -93,10 +90,15 @@ func e4gAssertNoFinalisationArtifacts(t *testing.T, fx *tirionE4fFixture, regist
 
 func e4gApprove(t *testing.T, fx *tirionE4fFixture, registration, request, reason string) int {
 	t.Helper()
-	rec := fx.s.request(t, tokenCheckerA, http.MethodPost,
-		typeStatusDecisionPath(fx.app.Taxpayer.TIN, registration, request, "approve"),
+	return e4gDecide(t, fx, tokenCheckerA, registration, request, "approve", reason).Code
+}
+
+// e4gDecide posts one checker decision on a type closure through its route.
+func e4gDecide(t *testing.T, fx *tirionE4fFixture, token, registration, request, action, reason string) *httptest.ResponseRecorder {
+	t.Helper()
+	return fx.s.request(t, token, http.MethodPost,
+		typeStatusDecisionPath(fx.app.Taxpayer.TIN, registration, request, action),
 		actionBody(t, 1, reason), "")
-	return rec.Code
 }
 
 func TestE4gCase1OpenAuditAndVATDebitBlockVATClosure(t *testing.T) {
@@ -297,10 +299,8 @@ func TestE4gRequiresOfficerSubmissionBeforeApproval(t *testing.T) {
 		tirionE4fVATSelections()...)
 	e4gSeedCredentials(t, fx)
 	vat := fx.active["vat"]
-	if _, err := fx.s.svc.ApproveTypeStatus(t.Context(), e4bChecker, "req-e4g-missing-submission",
-		fx.app.Taxpayer.TIN, vat.Reference, "typeregstat-missing",
-		TypeStatusDecisionRequest{Revision: stringInt(1), Reason: stringPtr("no submission")}); !errors.Is(err, domain.ErrNotFound) {
-		t.Fatalf("approval without officer submission = %v, want not found", err)
+	if code := e4gApprove(t, fx, vat.Reference, "typeregstat-missing", "no submission"); code != http.StatusNotFound {
+		t.Fatalf("approval without officer submission status = %d, want 404", code)
 	}
 	e4gAssertNoFinalisationArtifacts(t, fx, vat.Reference)
 }
@@ -388,12 +388,9 @@ func TestE4gClosureDateUsesThirdGatePassedDay(t *testing.T) {
 	fx.clock.Set(time.Date(2026, 6, 20, 12, 0, 0, 0, time.UTC))
 	refreshBalances(t, fx.s, vat.Reference)
 
-	approved, err := fx.s.svc.ApproveTypeStatus(t.Context(), e4bChecker, "req-e4g-later-approval",
-		fx.app.Taxpayer.TIN, vat.Reference, statusReq.Reference,
-		TypeStatusDecisionRequest{Revision: stringInt(1), Reason: stringPtr("approval after gate day")})
-	if err != nil {
-		t.Fatalf("approval after gate passed day: %v", err)
-	}
+	rec := e4gDecide(t, fx, tokenCheckerA, vat.Reference, statusReq.Reference, "approve", "approval after gate day")
+	assertStatus(t, rec, http.StatusOK)
+	approved := decodeTypeRegistration(t, rec)
 	if approved.State != TypeRegistrationStateClosed || approved.EffectiveEnd != e4gVATClosureDate ||
 		approved.RetentionUntil != "2036-06-18" {
 		t.Fatalf("closure date after later approval = %+v, want %s", approved, e4gVATClosureDate)
@@ -419,17 +416,12 @@ func TestE4gDuplicateAndRejectedApprovalAreIdempotent(t *testing.T) {
 		typeStatusRequestsPath(fx.app.Taxpayer.TIN, vat.Reference),
 		"CESS-E4G-DUP", documentaryClosureVerification("CESS-E4G-DUP", e4gVATClosureDate))
 	for i := 0; i < 2; i++ {
-		if _, err := fx.s.svc.ApproveTypeStatus(t.Context(), e4bChecker,
-			"req-e4g-repeat-"+stringIntValue(i), fx.app.Taxpayer.TIN, vat.Reference, statusReq.Reference,
-			TypeStatusDecisionRequest{Revision: stringInt(1), Reason: stringPtr("repeat approval")}); err != nil {
-			t.Fatalf("approval replay %d: %v", i, err)
+		if code := e4gApprove(t, fx, vat.Reference, statusReq.Reference, "repeat approval"); code != http.StatusOK {
+			t.Fatalf("approval replay %d status = %d, want 200", i, code)
 		}
 	}
-	if _, err := fx.s.svc.RejectTypeStatus(t.Context(), e4bChecker, "req-e4g-late-reject",
-		fx.app.Taxpayer.TIN, vat.Reference, statusReq.Reference,
-		TypeStatusDecisionRequest{Revision: stringInt(1), Reason: stringPtr("late reject")}); !errors.Is(err, domain.ErrConflict) {
-		t.Fatalf("late rejection after approval = %v, want conflict", err)
-	}
+	assertStatus(t, e4gDecide(t, fx, tokenCheckerA, vat.Reference, statusReq.Reference, "reject", "late reject"),
+		http.StatusConflict)
 	if got := e4gEventCount(t, fx, outbox.ActionDeregistrationNotice); got != 1 {
 		t.Fatalf("notices after duplicate approval = %d, want 1", got)
 	}
@@ -460,37 +452,27 @@ func TestE4gConcurrentApprovalsSingleFinalisation(t *testing.T) {
 	statusReq := tirionE4fProposeClose(t, fx,
 		typeStatusRequestsPath(fx.app.Taxpayer.TIN, vat.Reference),
 		"CESS-E4G-CONCURRENT", documentaryClosureVerification("CESS-E4G-CONCURRENT", e4gVATClosureDate))
-	actors := []auth.Principal{
-		e4bChecker,
-		{
-			ID:      domain.PrincipalID("principal-checker-c"),
-			Roles:   []auth.Role{auth.RoleChecker},
-			Office:  auth.Office("A"),
-			Offices: []auth.Office{"A"},
-		},
-	}
+	// Two independent checkers approve at once through the route.
+	tokens := []string{tokenCheckerA, tokenCheckerA2}
 	start := make(chan struct{})
-	errs := make(chan error, len(actors))
+	codes := make(chan int, len(tokens))
 	var wg sync.WaitGroup
-	for i, actor := range actors {
+	for _, token := range tokens {
 		wg.Add(1)
-		go func(index int, actor auth.Principal) {
+		go func(token string) {
 			defer wg.Done()
 			<-start
-			_, err := fx.s.svc.ApproveTypeStatus(context.Background(), actor,
-				"req-e4g-concurrent-"+stringIntValue(index), fx.app.Taxpayer.TIN, vat.Reference,
-				statusReq.Reference, TypeStatusDecisionRequest{
-					Revision: stringInt(1), Reason: stringPtr("concurrent closure"),
-				})
-			errs <- err
-		}(i, actor)
+			codes <- sendRequest(t, fx.s.handler, token, http.MethodPost,
+				typeStatusDecisionPath(fx.app.Taxpayer.TIN, vat.Reference, statusReq.Reference, "approve"),
+				`{"revision":1,"reason":"concurrent closure"}`, "").Code
+		}(token)
 	}
 	close(start)
 	wg.Wait()
-	close(errs)
-	for err := range errs {
-		if err != nil {
-			t.Fatalf("concurrent approval error = %v, want nil", err)
+	close(codes)
+	for code := range codes {
+		if code != http.StatusOK {
+			t.Fatalf("concurrent approval status = %d, want 200", code)
 		}
 	}
 	if got := e4gEventCount(t, fx, outbox.ActionDeregistrationNotice); got != 1 {
@@ -526,10 +508,8 @@ func TestE4gReadOnlyArchiveAndReadableHistoryAfterNineYears(t *testing.T) {
 	statusReq := tirionE4fProposeClose(t, fx,
 		typeStatusRequestsPath(fx.app.Taxpayer.TIN, vat.Reference),
 		"CESS-E4G-ARCHIVE", documentaryClosureVerification("CESS-E4G-ARCHIVE", e4gVATClosureDate))
-	if _, err := fx.s.svc.ApproveTypeStatus(t.Context(), e4bChecker, "req-e4g-archive",
-		fx.app.Taxpayer.TIN, vat.Reference, statusReq.Reference,
-		TypeStatusDecisionRequest{Revision: stringInt(1), Reason: stringPtr("archive closure")}); err != nil {
-		t.Fatalf("close for archive: %v", err)
+	if code := e4gApprove(t, fx, vat.Reference, statusReq.Reference, "archive closure"); code != http.StatusOK {
+		t.Fatalf("close for archive status = %d, want 200", code)
 	}
 
 	fx.clock.Set(time.Date(2035, 6, 18, 12, 0, 0, 0, time.UTC))

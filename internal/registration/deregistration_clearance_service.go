@@ -992,66 +992,6 @@ func (s *Service) packCurrency() string {
 	return s.pack.Currency
 }
 
-func authorizeDeregistrationRefundConfirmer(actor auth.Principal) error {
-	if actor.ID == "" {
-		return domain.ErrForbidden
-	}
-	if actor.HasRole(auth.RoleService) || actor.HasRole(auth.RoleChecker) {
-		return nil
-	}
-	return domain.ErrForbidden
-}
-
-// ConfirmDeregistrationRefund records Accounting confirmation that the
-// requested refund for a credit balance was completed. Confirmation is
-// idempotent and later daily rechecks pass the balance gate.
-func (s *Service) ConfirmDeregistrationRefund(ctx context.Context, actor auth.Principal, requestID string, evidence RefundSettlement) (DeregistrationRefundRequest, error) {
-	if s.store == nil {
-		return DeregistrationRefundRequest{}, fmt.Errorf("confirm deregistration refund: store unavailable")
-	}
-	if err := authorizeDeregistrationRefundConfirmer(actor); err != nil {
-		return DeregistrationRefundRequest{}, err
-	}
-	now := s.clock.Now().UTC()
-	ctx = api.WithRequestID(auth.WithPrincipal(ctx, actor), requestID)
-	var out DeregistrationRefundRequest
-	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		confirmed, err := confirmDeregistrationRefund(ctx, tx, evidence, now)
-		if err != nil {
-			return err
-		}
-		out = confirmed
-		return nil
-	})
-	if err != nil {
-		return DeregistrationRefundRequest{}, err
-	}
-	return out, nil
-}
-
-// ConfirmRefundSettlementForTask checks the original outbound task against
-// a separate Accounting confirmation before applying the settlement.
-func (s *Service) ConfirmRefundSettlementForTask(ctx context.Context, actor auth.Principal, requestID string,
-	event outbox.Event, evidence RefundSettlement) (DeregistrationRefundRequest, error) {
-	if err := authorizeDeregistrationRefundConfirmer(actor); err != nil {
-		return DeregistrationRefundRequest{}, err
-	}
-	if event.Type != outbox.RefundClearanceEventType {
-		return DeregistrationRefundRequest{}, domain.NewError(domain.CodeInvalid, "event is not a refund clearance task")
-	}
-	task, err := outbox.ReadTaskEvent(event)
-	if err != nil {
-		return DeregistrationRefundRequest{}, err
-	}
-	p := task.Payload
-	if task.Destination != DeregistrationTaskDestinationAccounting || p.Action != DeregistrationTaskActionRefund ||
-		p.CaseReference != evidence.CaseReference || p.Registration != evidence.Registration ||
-		p.RefundReference != evidence.RefundReference || task.IdempotencyKey != RefundClearanceIdempotencyKey(p.CaseReference, p.TaxType) {
-		return DeregistrationRefundRequest{}, ErrDeregistrationRefundNotFound
-	}
-	return s.ConfirmDeregistrationRefund(ctx, actor, requestID, evidence)
-}
-
 // GetDeregistrationClearance reads the recorded clearance state and gate
 // results for one deregistration case.
 func (s *Service) GetDeregistrationClearance(ctx context.Context,
