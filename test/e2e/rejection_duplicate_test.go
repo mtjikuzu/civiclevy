@@ -275,6 +275,156 @@ func journeyVerifyDisposition(t *testing.T, pack *countrypack.Pack, application 
 	}
 }
 
+func journeyAssertNotContains(t *testing.T, step, body string, hidden ...string) {
+	t.Helper()
+	for _, value := range hidden {
+		if strings.Contains(body, value) {
+			t.Fatalf("%s disclosed %q: %s", step, value, body)
+		}
+	}
+}
+
+type j15State struct {
+	Application string
+	Reservation string
+	Decisions   string
+	Rejected    string
+	Notice      string
+	Records     string
+	Apps        string
+}
+
+type j15Fixture struct {
+	a           *app
+	applicant   string
+	reference   string
+	replacement string
+	reason      string
+}
+
+func (f *j15Fixture) snapshot(t *testing.T) j15State {
+	t.Helper()
+	return j15State{
+		Application: journeyString(t, f.a,
+			`SELECT office || ':' || state || '@' || revision || ':[' || COALESCE(array_to_string(holds, ','), '') || ']'
+			 FROM party_application WHERE reference = $1`, f.reference),
+		Reservation: journeyString(t, f.a,
+			`SELECT COALESCE(string_agg(state, ',' ORDER BY reference), '')
+			 FROM identity_record WHERE application = $1`, f.reference),
+		Decisions: journeyString(t, f.a,
+			`SELECT COALESCE(string_agg(action || ':' || COALESCE(reason, '') || ':' || actor, ',' ORDER BY id), '')
+			 FROM registration_decision WHERE target = $1`, f.reference),
+		Rejected: journeyString(t, f.a,
+			`SELECT count(*)::text FROM history_record
+			 WHERE target = $1 AND action = 'application_rejected' AND actor = 'principal-checker-a'
+			   AND reason = $2 AND previous_state = 'submitted' AND next_state = 'rejected'`, f.reference, f.reason),
+		Notice: journeyString(t, f.a,
+			`SELECT COALESCE(string_agg(event_type || ':' || COALESCE(data->>'next_state', '') || ':' || COALESCE(data->>'reason', ''), ',' ORDER BY sequence), '')
+			 FROM domain_events_outbox
+			 WHERE subject = $1 AND data->>'action' = 'application_rejected'`, f.reference),
+		Records: journeyRecords(t, f.a),
+		Apps: journeyString(t, f.a,
+			`SELECT COALESCE(string_agg(state || ':' || total, ',' ORDER BY state), '')
+			 FROM (SELECT state, count(*)::text AS total FROM party_application
+			       WHERE owner = 'principal-applicant-1' AND purpose = 'full' GROUP BY state) grouped`),
+	}
+}
+
+func (f *j15Fixture) openAndSubmit(t *testing.T) {
+	t.Helper()
+	draft := journeyCreateDraft(t, f.a, f.applicant, "individual", validIndividualProfile())
+	f.reference = draft.Reference
+	if draft.Owner != "principal-"+f.applicant {
+		t.Fatalf("draft owner = %q", draft.Owner)
+	}
+	app := journeySubmit(t, f.a, f.applicant, f.reference)
+	if app.State != "submitted" || len(app.Holds) != 0 || app.Taxpayer != nil {
+		t.Fatalf("submitted application = %+v", app)
+	}
+}
+
+func (f *j15Fixture) refuseRejections(t *testing.T) {
+	t.Helper()
+	path := "/api/v1/registrations/" + f.reference + "/reject"
+	resp := journeyRequest(t, f.a, f.applicant, http.MethodPost, path,
+		map[string]any{"revision": 1, "reason": "applicant cannot decide"})
+	journeyExpectProblem(t, "applicant reject", resp, http.StatusForbidden)
+
+	resp = journeyRequest(t, f.a, testTokenCheckerA, http.MethodPost, path, map[string]any{"revision": 1})
+	journeyExpectFieldProblem(t, "reject without reason", resp, "/reason", "missing")
+
+	resp = journeyRequest(t, f.a, testTokenCheckerA, http.MethodPost, path,
+		map[string]any{"revision": 1, "reason": "   "})
+	journeyExpectFieldProblem(t, "reject with blank reason", resp, "/reason", "blank")
+
+	resp = journeyRequest(t, f.a, testTokenCheckerA, http.MethodPost, path,
+		map[string]any{"revision": 1, "reason": strings.Repeat("a", 501)})
+	journeyExpectFieldProblem(t, "reject with overlong reason", resp, "/reason", "too_long")
+
+	resp = journeyRequest(t, f.a, testTokenCheckerA, http.MethodPost, path,
+		map[string]any{"revision": 2, "reason": "stale decision"})
+	journeyExpectProblem(t, "reject with stale revision", resp, http.StatusConflict)
+}
+
+func (f *j15Fixture) rejectWithReason(t *testing.T) {
+	t.Helper()
+	resp := journeyRequest(t, f.a, testTokenCheckerA, http.MethodPost,
+		"/api/v1/registrations/"+f.reference+"/reject", map[string]any{"revision": 1, "reason": f.reason})
+	journeyExpectStatus(t, "reject application", resp, http.StatusOK)
+	var app journeyApplication
+	journeyDecode(t, "reject application", resp, &app)
+	if app.State != "rejected" || app.Revision != 1 || app.Taxpayer != nil || len(app.TypeRegistrations) != 0 {
+		t.Fatalf("rejected application = %+v", app)
+	}
+	decision, found := journeyFindDecision(app.Decisions, "rejected")
+	if !found || decision.Reason != f.reason || decision.Actor != "principal-checker-a" ||
+		decision.Office != "A" || decision.Revision != 1 {
+		t.Fatalf("rejected decision = %+v in %+v", decision, app.Decisions)
+	}
+}
+
+func (f *j15Fixture) readRejected(t *testing.T) {
+	t.Helper()
+	resp := journeyRequest(t, f.a, f.applicant, http.MethodGet, "/api/v1/registrations/"+f.reference, nil)
+	journeyExpectStatus(t, "read rejected application", resp, http.StatusOK)
+	var app journeyApplication
+	journeyDecode(t, "read rejected application", resp, &app)
+	if app.State != "rejected" || app.Taxpayer != nil || app.Guidance == nil ||
+		!strings.Contains(app.Guidance.NextStep, "rejection reason") {
+		t.Fatalf("applicant rejected view = %+v", app)
+	}
+	decision, found := journeyFindDecision(app.Decisions, "rejected")
+	if !found || decision.Reason != f.reason {
+		t.Fatalf("rejected reason missing from applicant view: %+v", app.Decisions)
+	}
+}
+
+func (f *j15Fixture) openNewApplication(t *testing.T) {
+	t.Helper()
+	draft := journeyCreateDraft(t, f.a, f.applicant, "individual", validIndividualProfile())
+	if draft.Reference == f.reference {
+		t.Fatalf("new draft reused rejected reference %s", f.reference)
+	}
+	f.replacement = draft.Reference
+}
+
+func (f *j15Fixture) refusedReopen(t *testing.T) {
+	t.Helper()
+	resp := journeyRequest(t, f.a, f.applicant, http.MethodPost,
+		"/api/v1/registrations/"+f.reference+"/revise", map[string]any{
+			"revision": 1, "reason": "reopen rejected", "profile": validIndividualProfile(),
+		})
+	journeyExpectProblem(t, "reopen rejected application beside new draft", resp, http.StatusConflict)
+	open := journeyRequest(t, f.a, f.applicant, http.MethodGet,
+		"/api/v1/registrations/"+f.replacement, nil)
+	journeyExpectStatus(t, "new draft remains open", open, http.StatusOK)
+	var app journeyApplication
+	journeyDecode(t, "new draft remains open", open, &app)
+	if app.State != "draft" || app.Reference != f.replacement {
+		t.Fatalf("replacement draft after refused reopen = %+v", app)
+	}
+}
+
 // TestJ15RejectionJourneyThroughHTTP follows the unhappy ending from a submitted
 // individual application through rejected attempts, a recorded rejection with
 // its queued decision notice and no taxpayer, a new application for the same
@@ -282,51 +432,13 @@ func journeyVerifyDisposition(t *testing.T, pack *countrypack.Pack, application 
 func TestJ15RejectionJourneyThroughHTTP(t *testing.T) {
 	t.Parallel()
 	db := newTestDatabase(t, "j15rejection")
-	a := startApp(t, db.url)
-	const applicant = testTokenApplicant1
-	const reason = "identity document number needs correction"
-
-	var reference string
-	var replacement string
-
-	type rejectionState struct {
-		Application string
-		Reservation string
-		Decisions   string
-		Rejected    string
-		Notice      string
-		Records     string
-		Apps        string
-	}
-	snapshot := func(t *testing.T) rejectionState {
-		t.Helper()
-		return rejectionState{
-			Application: journeyString(t, a,
-				`SELECT office || ':' || state || '@' || revision || ':[' || COALESCE(array_to_string(holds, ','), '') || ']'
-				 FROM party_application WHERE reference = $1`, reference),
-			Reservation: journeyString(t, a,
-				`SELECT COALESCE(string_agg(state, ',' ORDER BY reference), '')
-				 FROM identity_record WHERE application = $1`, reference),
-			Decisions: journeyString(t, a,
-				`SELECT COALESCE(string_agg(action || ':' || COALESCE(reason, '') || ':' || actor, ',' ORDER BY id), '')
-				 FROM registration_decision WHERE target = $1`, reference),
-			Rejected: journeyString(t, a,
-				`SELECT count(*)::text FROM history_record
-				 WHERE target = $1 AND action = 'application_rejected' AND actor = 'principal-checker-a'
-				   AND reason = $2 AND previous_state = 'submitted' AND next_state = 'rejected'`, reference, reason),
-			Notice: journeyString(t, a,
-				`SELECT COALESCE(string_agg(event_type || ':' || COALESCE(data->>'next_state', '') || ':' || COALESCE(data->>'reason', ''), ',' ORDER BY sequence), '')
-				 FROM domain_events_outbox
-				 WHERE subject = $1 AND data->>'action' = 'application_rejected'`, reference),
-			Records: journeyRecords(t, a),
-			Apps: journeyString(t, a,
-				`SELECT COALESCE(string_agg(state || ':' || total, ',' ORDER BY state), '')
-				 FROM (SELECT state, count(*)::text AS total FROM party_application
-				       WHERE owner = 'principal-applicant-1' AND purpose = 'full' GROUP BY state) grouped`),
-		}
+	f := &j15Fixture{
+		a:         startApp(t, db.url),
+		applicant: testTokenApplicant1,
+		reason:    "identity document number needs correction",
 	}
 
-	submitted := rejectionState{
+	submitted := j15State{
 		Application: "A:submitted@1:[]",
 		Reservation: "pending",
 		Decisions:   "submitted::principal-applicant-1",
@@ -335,12 +447,12 @@ func TestJ15RejectionJourneyThroughHTTP(t *testing.T) {
 		Records:     "taxpayers=0 parties=0 active_identities=0 types=0",
 		Apps:        "submitted:1",
 	}
-	rejected := rejectionState{
+	rejected := j15State{
 		Application: "A:rejected@1:[]",
 		Reservation: "rejected",
-		Decisions:   "submitted::principal-applicant-1,rejected:" + reason + ":principal-checker-a",
+		Decisions:   "submitted::principal-applicant-1,rejected:" + f.reason + ":principal-checker-a",
 		Rejected:    "1",
-		Notice:      "io.civiclevy.registry.application_rejected:rejected:" + reason,
+		Notice:      "io.civiclevy.registry.application_rejected:rejected:" + f.reason,
 		Records:     "taxpayers=0 parties=0 active_identities=0 types=0",
 		Apps:        "rejected:1",
 	}
@@ -349,105 +461,251 @@ func TestJ15RejectionJourneyThroughHTTP(t *testing.T) {
 
 	steps := []struct {
 		name string
-		act  func(t *testing.T)
-		want rejectionState
+		act  func(*testing.T)
+		want j15State
 	}{
-		{"the applicant opens and submits an individual application", func(t *testing.T) {
-			t.Helper()
-			draft := journeyCreateDraft(t, a, applicant, "individual", validIndividualProfile())
-			reference = draft.Reference
-			if draft.Owner != "principal-applicant-1" {
-				t.Fatalf("draft owner = %q", draft.Owner)
-			}
-			app := journeySubmit(t, a, applicant, reference)
-			if app.State != "submitted" || len(app.Holds) != 0 || app.Taxpayer != nil {
-				t.Fatalf("submitted application = %+v", app)
-			}
-		}, submitted},
-		{"refused rejections name their field or rule and leave the application submitted", func(t *testing.T) {
-			t.Helper()
-			path := "/api/v1/registrations/" + reference + "/reject"
-			resp := journeyRequest(t, a, applicant, http.MethodPost, path,
-				map[string]any{"revision": 1, "reason": "applicant cannot decide"})
-			journeyExpectProblem(t, "applicant reject", resp, http.StatusForbidden)
-
-			resp = journeyRequest(t, a, testTokenCheckerA, http.MethodPost, path, map[string]any{"revision": 1})
-			journeyExpectFieldProblem(t, "reject without reason", resp, "/reason", "missing")
-
-			resp = journeyRequest(t, a, testTokenCheckerA, http.MethodPost, path,
-				map[string]any{"revision": 1, "reason": "   "})
-			journeyExpectFieldProblem(t, "reject with blank reason", resp, "/reason", "blank")
-
-			resp = journeyRequest(t, a, testTokenCheckerA, http.MethodPost, path,
-				map[string]any{"revision": 1, "reason": strings.Repeat("a", 501)})
-			journeyExpectFieldProblem(t, "reject with overlong reason", resp, "/reason", "too_long")
-
-			resp = journeyRequest(t, a, testTokenCheckerA, http.MethodPost, path,
-				map[string]any{"revision": 2, "reason": "stale decision"})
-			journeyExpectProblem(t, "reject with stale revision", resp, http.StatusConflict)
-		}, submitted},
-		{"the checker rejects with a recorded reason and no taxpayer or tax type is created", func(t *testing.T) {
-			t.Helper()
-			resp := journeyRequest(t, a, testTokenCheckerA, http.MethodPost,
-				"/api/v1/registrations/"+reference+"/reject", map[string]any{"revision": 1, "reason": reason})
-			journeyExpectStatus(t, "reject application", resp, http.StatusOK)
-			var app journeyApplication
-			journeyDecode(t, "reject application", resp, &app)
-			if app.State != "rejected" || app.Revision != 1 || app.Taxpayer != nil || len(app.TypeRegistrations) != 0 {
-				t.Fatalf("rejected application = %+v", app)
-			}
-			decision, found := journeyFindDecision(app.Decisions, "rejected")
-			if !found || decision.Reason != reason || decision.Actor != "principal-checker-a" ||
-				decision.Office != "A" || decision.Revision != 1 {
-				t.Fatalf("rejected decision = %+v in %+v", decision, app.Decisions)
-			}
-		}, rejected},
-		{"the applicant reads the rejection reason and next step", func(t *testing.T) {
-			t.Helper()
-			resp := journeyRequest(t, a, applicant, http.MethodGet, "/api/v1/registrations/"+reference, nil)
-			journeyExpectStatus(t, "read rejected application", resp, http.StatusOK)
-			var app journeyApplication
-			journeyDecode(t, "read rejected application", resp, &app)
-			if app.State != "rejected" || app.Taxpayer != nil || app.Guidance == nil ||
-				!strings.Contains(app.Guidance.NextStep, "rejection reason") {
-				t.Fatalf("applicant rejected view = %+v", app)
-			}
-			decision, found := journeyFindDecision(app.Decisions, "rejected")
-			if !found || decision.Reason != reason {
-				t.Fatalf("rejected reason missing from applicant view: %+v", app.Decisions)
-			}
-		}, rejected},
-		{"the applicant opens a new application", func(t *testing.T) {
-			t.Helper()
-			draft := journeyCreateDraft(t, a, applicant, "individual", validIndividualProfile())
-			if draft.Reference == reference {
-				t.Fatalf("new draft reused rejected reference %s", reference)
-			}
-			replacement = draft.Reference
-		}, besideNewDraft},
-		{"the rejected application cannot reopen beside the new draft", func(t *testing.T) {
-			t.Helper()
-			resp := journeyRequest(t, a, applicant, http.MethodPost,
-				"/api/v1/registrations/"+reference+"/revise", map[string]any{
-					"revision": 1, "reason": "reopen rejected", "profile": validIndividualProfile(),
-				})
-			journeyExpectProblem(t, "reopen rejected application beside new draft", resp, http.StatusConflict)
-			open := journeyRequest(t, a, applicant, http.MethodGet,
-				"/api/v1/registrations/"+replacement, nil)
-			journeyExpectStatus(t, "new draft remains open", open, http.StatusOK)
-			var app journeyApplication
-			journeyDecode(t, "new draft remains open", open, &app)
-			if app.State != "draft" || app.Reference != replacement {
-				t.Fatalf("replacement draft after refused reopen = %+v", app)
-			}
-		}, besideNewDraft},
+		{"the applicant opens and submits an individual application", f.openAndSubmit, submitted},
+		{"refused rejections name their field or rule and leave the application submitted", f.refuseRejections, submitted},
+		{"the checker rejects with a recorded reason and no taxpayer or tax type is created", f.rejectWithReason, rejected},
+		{"the applicant reads the rejection reason and next step", f.readRejected, rejected},
+		{"the applicant opens a new application", f.openNewApplication, besideNewDraft},
+		{"the rejected application cannot reopen beside the new draft", f.refusedReopen, besideNewDraft},
 	}
 	for _, step := range steps {
 		t.Logf("%s", step.name)
 		step.act(t)
-		if got := snapshot(t); got != step.want {
+		if got := f.snapshot(t); got != step.want {
 			t.Fatalf("%s: state = %+v, want %+v", step.name, got, step.want)
 		}
+	}
+}
+
+type j17State struct {
+	Application string
+	Reservation string
+	Candidates  string
+	Decisions   string
+	Records     string
+}
+
+type j17Fixture struct {
+	a             *app
+	pack          *countrypack.Pack
+	individual    journeyApplication
+	organisation  journeyApplication
+	applicant     string
+	targetProfile map[string]any
+	target        string
+	nameCandidate string
+	resolveReason string
+}
+
+func (f *j17Fixture) snapshot(t *testing.T) j17State {
+	t.Helper()
+	return j17State{
+		Application: journeyString(t, f.a,
+			`SELECT office || ':' || state || '@' || revision || ':[' || COALESCE(array_to_string(holds, ','), '') || ']'
+			 FROM party_application WHERE reference = $1`, f.target),
+		Reservation: journeyString(t, f.a,
+			`SELECT COALESCE(string_agg(state, ',' ORDER BY reference), '')
+			 FROM identity_record WHERE application = $1`, f.target),
+		Candidates: journeyString(t, f.a,
+			`SELECT COALESCE(string_agg(criterion || ':' || match_band || ':' || score || ':' || resolution
+			   || ':' || COALESCE(reviewer, '') || ':' || COALESCE(resolution_reason, ''), ',' ORDER BY criterion), '')
+			 FROM review_candidate WHERE application = $1 AND revision = 1`, f.target),
+		Decisions: journeyString(t, f.a,
+			`SELECT COALESCE(string_agg(action || ':' || COALESCE(reason, '') || ':' || actor, ',' ORDER BY id), '')
+			 FROM registration_decision WHERE target = $1`, f.target),
+		Records: journeyRecords(t, f.a),
+	}
+}
+
+func (f *j17Fixture) submitHeld(t *testing.T) {
+	t.Helper()
+	draft := journeyCreateDraft(t, f.a, f.applicant, "individual", f.targetProfile)
+	f.target = draft.Reference
+	if draft.Owner != "principal-"+f.applicant {
+		t.Fatalf("draft owner = %q", draft.Owner)
+	}
+	resp := journeyRequest(t, f.a, f.applicant, http.MethodPost,
+		"/api/v1/registrations/"+f.target+"/submit", map[string]any{"revision": 1})
+	journeyExpectStatus(t, "submit held application", resp, http.StatusOK)
+	var app journeyApplication
+	journeyDecode(t, "submit held application", resp, &app)
+	if app.State != "held" || app.Revision != 1 || app.Taxpayer != nil ||
+		len(app.Holds) != 1 || app.Holds[0] != "possible_match" || len(app.Candidates) != 0 {
+		t.Fatalf("held application response = %+v", app)
+	}
+	body := string(resp.Body)
+	if strings.Contains(body, `"candidates"`) {
+		t.Fatalf("held response disclosed candidates: %s", body)
+	}
+	journeyAssertNotContains(t, "held response", body,
+		f.individual.Reference, f.organisation.Reference,
+		f.individual.Party, f.organisation.Party,
+		f.individual.Taxpayer.TIN, f.organisation.Taxpayer.TIN,
+		"Example Holdings Ltd")
+}
+
+func (f *j17Fixture) readGenericHold(t *testing.T) {
+	t.Helper()
+	resp := journeyRequest(t, f.a, f.applicant, http.MethodGet, "/api/v1/registrations/"+f.target, nil)
+	journeyExpectStatus(t, "read held application", resp, http.StatusOK)
+	var app journeyApplication
+	journeyDecode(t, "read held application", resp, &app)
+	if app.State != "held" || len(app.Holds) != 1 || app.Holds[0] != "possible_match" ||
+		len(app.Candidates) != 0 || app.Taxpayer != nil {
+		t.Fatalf("applicant held view = %+v", app)
+	}
+	journeyAssertNotContains(t, "applicant held view", string(resp.Body),
+		f.individual.Reference, f.organisation.Reference,
+		f.individual.Party, f.organisation.Party,
+		f.individual.Taxpayer.TIN, f.organisation.Taxpayer.TIN)
+	queue := journeyRequest(t, f.a, f.applicant, http.MethodGet, "/api/v1/registrations/controller-queue", nil)
+	journeyExpectProblem(t, "applicant controller queue", queue, http.StatusForbidden)
+}
+
+func (f *j17Fixture) assertControllerName(t *testing.T, app journeyApplication) {
+	t.Helper()
+	name := journeyFindCandidate(t, app.Candidates, "name_equal")
+	f.nameCandidate = name.CandidateReference
+	if name.CandidateApplication != f.individual.Reference || name.MatchBand != "blocking" ||
+		name.Score != 100 || name.Resolution != "open" || name.RegistrationStatus != "active" ||
+		name.TaxpayerReference != f.individual.Taxpayer.Reference ||
+		name.NextStep != "Check whether the applicant is already registered." ||
+		len(name.FieldScores) != 1 || name.FieldScores[0].Field != "official_name:official_name" ||
+		name.FieldScores[0].ApplicationValue != "ada l." ||
+		name.FieldScores[0].CandidateValue != "ada l." ||
+		name.FieldScores[0].Score != 100 || name.FieldScores[0].Highlight != "equal" {
+		t.Fatalf("name comparison = %+v", name)
+	}
+	comparedOfficialName := false
+	comparedIssuer := false
+	for _, field := range name.Comparison {
+		if field.Field == "official_name" && field.ApplicationValue == "Ada L." &&
+			field.CandidateValue == "Ada L." && field.Highlight == "equal" {
+			comparedOfficialName = true
+		}
+		if field.Field == "issuer" && field.ApplicationValue == "AWAY" &&
+			field.CandidateValue == "HOME" && field.Highlight == "different" {
+			comparedIssuer = true
+		}
+	}
+	if !comparedOfficialName || !comparedIssuer {
+		t.Fatalf("controller comparison lacks side-by-side fields: %+v", name.Comparison)
+	}
+}
+
+func (f *j17Fixture) controllerComparison(t *testing.T) {
+	t.Helper()
+	resp := journeyRequest(t, f.a, testTokenCheckerA, http.MethodGet, "/api/v1/registrations/"+f.target, nil)
+	journeyExpectStatus(t, "controller comparison", resp, http.StatusOK)
+	var app journeyApplication
+	journeyDecode(t, "controller comparison", resp, &app)
+	if app.State != "held" || len(app.Candidates) != 2 {
+		t.Fatalf("controller comparison = %+v", app)
+	}
+	f.assertControllerName(t, app)
+	email := journeyFindCandidate(t, app.Candidates, "email_equal")
+	if email.CandidateApplication != f.organisation.Reference || email.MatchBand != "advisory" ||
+		email.Resolution != "open" || email.RegistrationStatus != "active" ||
+		email.TaxpayerReference != f.organisation.Taxpayer.Reference {
+		t.Fatalf("email comparison = %+v", email)
+	}
+	queueResp := journeyRequest(t, f.a, testTokenCheckerA, http.MethodGet,
+		"/api/v1/registrations/controller-queue", nil)
+	journeyExpectStatus(t, "controller queue", queueResp, http.StatusOK)
+	var queue []journeyApplication
+	journeyDecode(t, "controller queue", queueResp, &queue)
+	if len(queue) != 1 || queue[0].Reference != f.target || len(queue[0].Candidates) != 2 {
+		t.Fatalf("controller queue = %+v", queue)
+	}
+}
+
+func (f *j17Fixture) refuseHeldApproval(t *testing.T) {
+	t.Helper()
+	resp := journeyRequest(t, f.a, testTokenCheckerA, http.MethodPost,
+		"/api/v1/registrations/"+f.target+"/approve", map[string]any{"revision": 1})
+	journeyExpectProblem(t, "approve held application", resp, http.StatusConflict)
+}
+
+func (f *j17Fixture) refuseResolutions(t *testing.T) {
+	t.Helper()
+	path := "/api/v1/registrations/" + f.target + "/candidates/" + f.nameCandidate + "/resolve"
+
+	resp := journeyRequest(t, f.a, f.applicant, http.MethodPost, path,
+		map[string]any{"revision": 1, "resolution": "distinct", "reason": "applicant decides"})
+	journeyExpectProblem(t, "applicant resolution", resp, http.StatusForbidden)
+
+	resp = journeyRequest(t, f.a, testTokenMakerB, http.MethodPost, path,
+		map[string]any{"revision": 1, "resolution": "distinct", "reason": "maker cannot decide"})
+	journeyExpectProblem(t, "maker resolution", resp, http.StatusForbidden)
+
+	resp = journeyRequest(t, f.a, testTokenCheckerA2, http.MethodPost, path,
+		map[string]any{"revision": 1, "reason": "missing resolution"})
+	journeyExpectFieldProblem(t, "resolution missing value", resp, "/resolution", "missing")
+
+	resp = journeyRequest(t, f.a, testTokenCheckerA2, http.MethodPost, path,
+		map[string]any{"revision": 1, "resolution": "maybe", "reason": "unknown resolution"})
+	journeyExpectFieldProblem(t, "resolution unknown value", resp, "/resolution", "unknown_code")
+
+	resp = journeyRequest(t, f.a, testTokenCheckerA2, http.MethodPost, path,
+		map[string]any{"revision": 1, "resolution": "distinct"})
+	journeyExpectFieldProblem(t, "resolution missing reason", resp, "/reason", "missing")
+
+	resp = journeyRequest(t, f.a, testTokenCheckerA2, http.MethodPost, path,
+		map[string]any{"revision": 1, "resolution": "distinct", "reason": "   "})
+	journeyExpectFieldProblem(t, "resolution blank reason", resp, "/reason", "blank")
+
+	resp = journeyRequest(t, f.a, testTokenCheckerA2, http.MethodPost, path,
+		map[string]any{"revision": 2, "resolution": "distinct", "reason": "stale"})
+	journeyExpectProblem(t, "resolution stale revision", resp, http.StatusConflict)
+}
+
+func (f *j17Fixture) resolveNameDistinct(t *testing.T) {
+	t.Helper()
+	resp := journeyRequest(t, f.a, testTokenCheckerA2, http.MethodPost,
+		"/api/v1/registrations/"+f.target+"/candidates/"+f.nameCandidate+"/resolve",
+		map[string]any{"revision": 1, "resolution": "distinct", "reason": f.resolveReason})
+	journeyExpectStatus(t, "resolve name comparison", resp, http.StatusOK)
+	var app journeyApplication
+	journeyDecode(t, "resolve name comparison", resp, &app)
+	if app.State != "submitted" || len(app.Holds) != 0 || len(app.Candidates) != 2 {
+		t.Fatalf("released application = %+v", app)
+	}
+	name := journeyFindCandidate(t, app.Candidates, "name_equal")
+	if name.Resolution != "distinct" || name.Reviewer != "principal-checker-a2" ||
+		name.ResolutionReason != f.resolveReason || name.ResolutionSignature == "" || name.ResolvedAt == nil {
+		t.Fatalf("signed name comparison = %+v", name)
+	}
+	journeyVerifyDisposition(t, f.pack, f.target, name)
+	email := journeyFindCandidate(t, app.Candidates, "email_equal")
+	if email.Resolution != "open" || email.MatchBand != "advisory" {
+		t.Fatalf("advisory email comparison = %+v", email)
+	}
+}
+
+func (f *j17Fixture) approveCleared(t *testing.T) {
+	t.Helper()
+	app := journeyApprove(t, f.a, testTokenCheckerA, f.target)
+	if app.Party == f.individual.Party || app.Party == f.organisation.Party {
+		t.Fatalf("approved application reused an existing party: %+v", app)
+	}
+	if app.Taxpayer.TIN == f.individual.Taxpayer.TIN ||
+		app.Taxpayer.TIN == f.organisation.Taxpayer.TIN {
+		t.Fatalf("approved application reused an existing TIN: %+v", app.Taxpayer)
+	}
+	decision, found := journeyFindDecision(app.Decisions, "approved")
+	if !found || decision.Actor != "principal-checker-a" || decision.Revision != 1 {
+		t.Fatalf("approval decision = %+v in %+v", decision, app.Decisions)
+	}
+	read := journeyRequest(t, f.a, testTokenCheckerA, http.MethodGet, "/api/v1/registrations/"+f.target, nil)
+	journeyExpectStatus(t, "read completed application", read, http.StatusOK)
+	var completedApp journeyApplication
+	journeyDecode(t, "read completed application", read, &completedApp)
+	if completedApp.State != "completed" || completedApp.Taxpayer == nil ||
+		completedApp.Taxpayer.TIN != app.Taxpayer.TIN {
+		t.Fatalf("completed application read = %+v", completedApp)
 	}
 }
 
@@ -475,8 +733,6 @@ func TestJ17DuplicateResolutionJourneyThroughHTTP(t *testing.T) {
 		organisation.Taxpayer.Reference == individual.Taxpayer.Reference {
 		t.Fatalf("setup taxpayers share identity: %+v / %+v", individual.Taxpayer, organisation.Taxpayer)
 	}
-
-	const applicant = testTokenApplicant2
 	targetProfile := validIndividualProfile()
 	targetProfile["identity"] = map[string]any{
 		"document_kind":   "passport",
@@ -486,37 +742,13 @@ func TestJ17DuplicateResolutionJourneyThroughHTTP(t *testing.T) {
 	}
 	targetProfile["contact"] = map[string]any{"email": "office@example.test", "phone": "+12345679"}
 	targetProfile["bank_reference"] = "BANKU0000012"
-	var target string
-	resolveReason := "Different identity documents and birth records"
-
-	type resolutionState struct {
-		Application string
-		Reservation string
-		Candidates  string
-		Decisions   string
-		Records     string
-	}
-	snapshot := func(t *testing.T) resolutionState {
-		t.Helper()
-		return resolutionState{
-			Application: journeyString(t, a,
-				`SELECT office || ':' || state || '@' || revision || ':[' || COALESCE(array_to_string(holds, ','), '') || ']'
-				 FROM party_application WHERE reference = $1`, target),
-			Reservation: journeyString(t, a,
-				`SELECT COALESCE(string_agg(state, ',' ORDER BY reference), '')
-				 FROM identity_record WHERE application = $1`, target),
-			Candidates: journeyString(t, a,
-				`SELECT COALESCE(string_agg(criterion || ':' || match_band || ':' || score || ':' || resolution
-				   || ':' || COALESCE(reviewer, '') || ':' || COALESCE(resolution_reason, ''), ',' ORDER BY criterion), '')
-				 FROM review_candidate WHERE application = $1 AND revision = 1`, target),
-			Decisions: journeyString(t, a,
-				`SELECT COALESCE(string_agg(action || ':' || COALESCE(reason, '') || ':' || actor, ',' ORDER BY id), '')
-				 FROM registration_decision WHERE target = $1`, target),
-			Records: journeyRecords(t, a),
-		}
+	f := &j17Fixture{
+		a: a, pack: pack, individual: individual, organisation: organisation,
+		applicant: testTokenApplicant2, targetProfile: targetProfile,
+		resolveReason: "Different identity documents and birth records",
 	}
 
-	held := resolutionState{
+	held := j17State{
 		Application: "A:held@1:[possible_match]",
 		Reservation: "pending",
 		Candidates:  "email_equal:advisory:0:open::,name_equal:blocking:100:open::",
@@ -525,7 +757,7 @@ func TestJ17DuplicateResolutionJourneyThroughHTTP(t *testing.T) {
 	}
 	cleared := held
 	cleared.Application = "A:submitted@1:[]"
-	cleared.Candidates = "email_equal:advisory:0:open::,name_equal:blocking:100:distinct:principal-checker-a2:" + resolveReason
+	cleared.Candidates = "email_equal:advisory:0:open::,name_equal:blocking:100:distinct:principal-checker-a2:" + f.resolveReason
 	cleared.Decisions = "submitted::principal-applicant-2,held:possible_match:principal-applicant-2," +
 		"submitted:all current causes cleared:principal-checker-a2"
 	completed := cleared
@@ -534,204 +766,23 @@ func TestJ17DuplicateResolutionJourneyThroughHTTP(t *testing.T) {
 	completed.Decisions += ",approved::principal-checker-a"
 	completed.Records = "taxpayers=3 parties=3 active_identities=3 types=0"
 
-	var nameCandidate string
 	steps := []struct {
 		name string
-		act  func(t *testing.T)
-		want resolutionState
+		act  func(*testing.T)
+		want j17State
 	}{
-		{"the applicant submits and is held without seeing other records", func(t *testing.T) {
-			t.Helper()
-			draft := journeyCreateDraft(t, a, applicant, "individual", targetProfile)
-			target = draft.Reference
-			if draft.Owner != "principal-applicant-2" {
-				t.Fatalf("draft owner = %q", draft.Owner)
-			}
-			resp := journeyRequest(t, a, applicant, http.MethodPost,
-				"/api/v1/registrations/"+target+"/submit", map[string]any{"revision": 1})
-			journeyExpectStatus(t, "submit held application", resp, http.StatusOK)
-			var app journeyApplication
-			journeyDecode(t, "submit held application", resp, &app)
-			if app.State != "held" || app.Revision != 1 || app.Taxpayer != nil ||
-				len(app.Holds) != 1 || app.Holds[0] != "possible_match" || len(app.Candidates) != 0 {
-				t.Fatalf("held application response = %+v", app)
-			}
-			body := string(resp.Body)
-			if strings.Contains(body, `"candidates"`) {
-				t.Fatalf("held response disclosed candidates: %s", body)
-			}
-			for _, hidden := range []string{
-				individual.Reference, organisation.Reference,
-				individual.Party, organisation.Party,
-				individual.Taxpayer.TIN, organisation.Taxpayer.TIN,
-				"Example Holdings Ltd",
-			} {
-				if strings.Contains(body, hidden) {
-					t.Fatalf("held response disclosed %q: %s", hidden, body)
-				}
-			}
-		}, held},
-		{"the applicant reads only the generic hold and cannot open the controller queue", func(t *testing.T) {
-			t.Helper()
-			resp := journeyRequest(t, a, applicant, http.MethodGet, "/api/v1/registrations/"+target, nil)
-			journeyExpectStatus(t, "read held application", resp, http.StatusOK)
-			var app journeyApplication
-			journeyDecode(t, "read held application", resp, &app)
-			if app.State != "held" || len(app.Holds) != 1 || app.Holds[0] != "possible_match" ||
-				len(app.Candidates) != 0 || app.Taxpayer != nil {
-				t.Fatalf("applicant held view = %+v", app)
-			}
-			for _, hidden := range []string{
-				individual.Reference, organisation.Reference,
-				individual.Party, organisation.Party,
-				individual.Taxpayer.TIN, organisation.Taxpayer.TIN,
-			} {
-				if strings.Contains(string(resp.Body), hidden) {
-					t.Fatalf("applicant held view disclosed %q", hidden)
-				}
-			}
-			queue := journeyRequest(t, a, applicant, http.MethodGet, "/api/v1/registrations/controller-queue", nil)
-			journeyExpectProblem(t, "applicant controller queue", queue, http.StatusForbidden)
-		}, held},
-		{"the serving office controller sees both records side by side", func(t *testing.T) {
-			t.Helper()
-			resp := journeyRequest(t, a, testTokenCheckerA, http.MethodGet, "/api/v1/registrations/"+target, nil)
-			journeyExpectStatus(t, "controller comparison", resp, http.StatusOK)
-			var app journeyApplication
-			journeyDecode(t, "controller comparison", resp, &app)
-			if app.State != "held" || len(app.Candidates) != 2 {
-				t.Fatalf("controller comparison = %+v", app)
-			}
-			name := journeyFindCandidate(t, app.Candidates, "name_equal")
-			nameCandidate = name.CandidateReference
-			if name.CandidateApplication != individual.Reference || name.MatchBand != "blocking" ||
-				name.Score != 100 || name.Resolution != "open" || name.RegistrationStatus != "active" ||
-				name.TaxpayerReference != individual.Taxpayer.Reference ||
-				name.NextStep != "Check whether the applicant is already registered." ||
-				len(name.FieldScores) != 1 || name.FieldScores[0].Field != "official_name:official_name" ||
-				name.FieldScores[0].ApplicationValue != "ada l." ||
-				name.FieldScores[0].CandidateValue != "ada l." ||
-				name.FieldScores[0].Score != 100 || name.FieldScores[0].Highlight != "equal" {
-				t.Fatalf("name comparison = %+v", name)
-			}
-			comparedOfficialName := false
-			comparedIssuer := false
-			for _, field := range name.Comparison {
-				if field.Field == "official_name" && field.ApplicationValue == "Ada L." &&
-					field.CandidateValue == "Ada L." && field.Highlight == "equal" {
-					comparedOfficialName = true
-				}
-				if field.Field == "issuer" && field.ApplicationValue == "AWAY" &&
-					field.CandidateValue == "HOME" && field.Highlight == "different" {
-					comparedIssuer = true
-				}
-			}
-			if !comparedOfficialName || !comparedIssuer {
-				t.Fatalf("controller comparison lacks side-by-side fields: %+v", name.Comparison)
-			}
-			email := journeyFindCandidate(t, app.Candidates, "email_equal")
-			if email.CandidateApplication != organisation.Reference || email.MatchBand != "advisory" ||
-				email.Resolution != "open" || email.RegistrationStatus != "active" ||
-				email.TaxpayerReference != organisation.Taxpayer.Reference {
-				t.Fatalf("email comparison = %+v", email)
-			}
-			queueResp := journeyRequest(t, a, testTokenCheckerA, http.MethodGet,
-				"/api/v1/registrations/controller-queue", nil)
-			journeyExpectStatus(t, "controller queue", queueResp, http.StatusOK)
-			var queue []journeyApplication
-			journeyDecode(t, "controller queue", queueResp, &queue)
-			if len(queue) != 1 || queue[0].Reference != target || len(queue[0].Candidates) != 2 {
-				t.Fatalf("controller queue = %+v", queue)
-			}
-		}, held},
-		{"a held application cannot be approved before its blocking comparison is signed off", func(t *testing.T) {
-			t.Helper()
-			resp := journeyRequest(t, a, testTokenCheckerA, http.MethodPost,
-				"/api/v1/registrations/"+target+"/approve", map[string]any{"revision": 1})
-			journeyExpectProblem(t, "approve held application", resp, http.StatusConflict)
-		}, held},
-		{"invalid or unauthorised resolutions name the field or rule and leave the comparison open", func(t *testing.T) {
-			t.Helper()
-			path := "/api/v1/registrations/" + target + "/candidates/" + nameCandidate + "/resolve"
-
-			resp := journeyRequest(t, a, applicant, http.MethodPost, path,
-				map[string]any{"revision": 1, "resolution": "distinct", "reason": "applicant decides"})
-			journeyExpectProblem(t, "applicant resolution", resp, http.StatusForbidden)
-
-			resp = journeyRequest(t, a, testTokenMakerB, http.MethodPost, path,
-				map[string]any{"revision": 1, "resolution": "distinct", "reason": "maker cannot decide"})
-			journeyExpectProblem(t, "maker resolution", resp, http.StatusForbidden)
-
-			resp = journeyRequest(t, a, testTokenCheckerA2, http.MethodPost, path,
-				map[string]any{"revision": 1, "reason": "missing resolution"})
-			journeyExpectFieldProblem(t, "resolution missing value", resp, "/resolution", "missing")
-
-			resp = journeyRequest(t, a, testTokenCheckerA2, http.MethodPost, path,
-				map[string]any{"revision": 1, "resolution": "maybe", "reason": "unknown resolution"})
-			journeyExpectFieldProblem(t, "resolution unknown value", resp, "/resolution", "unknown_code")
-
-			resp = journeyRequest(t, a, testTokenCheckerA2, http.MethodPost, path,
-				map[string]any{"revision": 1, "resolution": "distinct"})
-			journeyExpectFieldProblem(t, "resolution missing reason", resp, "/reason", "missing")
-
-			resp = journeyRequest(t, a, testTokenCheckerA2, http.MethodPost, path,
-				map[string]any{"revision": 1, "resolution": "distinct", "reason": "   "})
-			journeyExpectFieldProblem(t, "resolution blank reason", resp, "/reason", "blank")
-
-			resp = journeyRequest(t, a, testTokenCheckerA2, http.MethodPost, path,
-				map[string]any{"revision": 2, "resolution": "distinct", "reason": "stale"})
-			journeyExpectProblem(t, "resolution stale revision", resp, http.StatusConflict)
-		}, held},
-		{"an independent officer signs the name comparison distinct and releases the application", func(t *testing.T) {
-			t.Helper()
-			resp := journeyRequest(t, a, testTokenCheckerA2, http.MethodPost,
-				"/api/v1/registrations/"+target+"/candidates/"+nameCandidate+"/resolve",
-				map[string]any{"revision": 1, "resolution": "distinct", "reason": resolveReason})
-			journeyExpectStatus(t, "resolve name comparison", resp, http.StatusOK)
-			var app journeyApplication
-			journeyDecode(t, "resolve name comparison", resp, &app)
-			if app.State != "submitted" || len(app.Holds) != 0 || len(app.Candidates) != 2 {
-				t.Fatalf("released application = %+v", app)
-			}
-			name := journeyFindCandidate(t, app.Candidates, "name_equal")
-			if name.Resolution != "distinct" || name.Reviewer != "principal-checker-a2" ||
-				name.ResolutionReason != resolveReason || name.ResolutionSignature == "" || name.ResolvedAt == nil {
-				t.Fatalf("signed name comparison = %+v", name)
-			}
-			journeyVerifyDisposition(t, pack, target, name)
-			email := journeyFindCandidate(t, app.Candidates, "email_equal")
-			if email.Resolution != "open" || email.MatchBand != "advisory" {
-				t.Fatalf("advisory email comparison = %+v", email)
-			}
-		}, cleared},
-		{"the independent checker approves the cleared application and allocates its TIN", func(t *testing.T) {
-			t.Helper()
-			app := journeyApprove(t, a, testTokenCheckerA, target)
-			if app.Party == individual.Party || app.Party == organisation.Party {
-				t.Fatalf("approved application reused an existing party: %+v", app)
-			}
-			if app.Taxpayer.TIN == individual.Taxpayer.TIN ||
-				app.Taxpayer.TIN == organisation.Taxpayer.TIN {
-				t.Fatalf("approved application reused an existing TIN: %+v", app.Taxpayer)
-			}
-			decision, found := journeyFindDecision(app.Decisions, "approved")
-			if !found || decision.Actor != "principal-checker-a" || decision.Revision != 1 {
-				t.Fatalf("approval decision = %+v in %+v", decision, app.Decisions)
-			}
-			read := journeyRequest(t, a, testTokenCheckerA, http.MethodGet, "/api/v1/registrations/"+target, nil)
-			journeyExpectStatus(t, "read completed application", read, http.StatusOK)
-			var completedApp journeyApplication
-			journeyDecode(t, "read completed application", read, &completedApp)
-			if completedApp.State != "completed" || completedApp.Taxpayer == nil ||
-				completedApp.Taxpayer.TIN != app.Taxpayer.TIN {
-				t.Fatalf("completed application read = %+v", completedApp)
-			}
-		}, completed},
+		{"the applicant submits and is held without seeing other records", f.submitHeld, held},
+		{"the applicant reads only the generic hold and cannot open the controller queue", f.readGenericHold, held},
+		{"the serving office controller sees both records side by side", f.controllerComparison, held},
+		{"a held application cannot be approved before its blocking comparison is signed off", f.refuseHeldApproval, held},
+		{"invalid or unauthorised resolutions name the field or rule and leave the comparison open", f.refuseResolutions, held},
+		{"an independent officer signs the name comparison distinct and releases the application", f.resolveNameDistinct, cleared},
+		{"the independent checker approves the cleared application and allocates its TIN", f.approveCleared, completed},
 	}
 	for _, step := range steps {
 		t.Logf("%s", step.name)
 		step.act(t)
-		if got := snapshot(t); got != step.want {
+		if got := f.snapshot(t); got != step.want {
 			t.Fatalf("%s: state = %+v, want %+v", step.name, got, step.want)
 		}
 	}
