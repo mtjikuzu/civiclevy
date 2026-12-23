@@ -73,6 +73,12 @@ func TestE14dSupervisorTracesHighAssessmentToScoredRevision(t *testing.T) {
 		requireEqual(t, "bank", rows[0].Contributions[0], countrypack.Contribution{Factor: "shared_bank_reference", Value: 1, Weight: 30})
 		requireEqual(t, "debtor links", rows[0].Contributions[1], countrypack.Contribution{Factor: "repeat_debtor_director", Value: 2, Weight: 40})
 	}
+	// Stored decision: one immutable score row for the scored revision, with the pack rule and both contributions.
+	wantRows(t, "stored HIGH score", scalarInt(t, s.store, `SELECT count(*) FROM application_risk_score WHERE application = $1 AND application_revision = 1 AND stage = 'submission' AND tier = 'HIGH' AND total = 70 AND rule_id = $2 AND jsonb_array_length(contributions) = 2`, d.Reference, countrypack.RuleRisk), 1)
+	if _, err := s.store.Exec(t.Context(), `UPDATE application_risk_score SET total = 0 WHERE application = $1`, d.Reference); err == nil {
+		t.Fatal("stored decision was mutable")
+	}
+	wantRows(t, "stored score after mutation attempt", scalarInt(t, s.store, `SELECT count(*) FROM application_risk_score WHERE application = $1 AND total = 70`, d.Reference), 1)
 }
 
 func TestE14dSupersedingApprovalPreservesAmendmentSubmission(t *testing.T) {
@@ -106,12 +112,16 @@ func TestE14dSupersedingApprovalPreservesAmendmentSubmission(t *testing.T) {
 		}
 		requireEqual(t, "decision count", len(rows), step.count)
 		if step.count == 1 {
+			wantRows(t, "stored submission score", scalarInt(t, s.store, `SELECT count(*) FROM application_risk_score WHERE application = $1 AND stage = 'submission' AND total = 30`, ref), 1)
 			original = string(rows[0])
 			requireTrue(t, "original age and weight", strings.Contains(original, `"factor":"young_owner","value":19,"weight":30`))
 			requireTrue(t, "submission points", strings.Contains(original, `"total":30`))
 		} else {
 			requireTrue(t, "approval score", strings.Contains(string(rows[0]), `"total":0`))
 			requireEqual(t, "original decision", string(rows[1]), original)
+			// Stored: the superseding approval row sits beside the untouched submission row.
+			wantRows(t, "stored submission score", scalarInt(t, s.store, `SELECT count(*) FROM application_risk_score WHERE application = $1 AND stage = 'submission' AND total = 30 AND tier <> 'HIGH' AND contributions @> '[{"factor":"young_owner","value":19,"weight":30}]'`, ref), 1)
+			wantRows(t, "stored approval score", scalarInt(t, s.store, `SELECT count(*) FROM application_risk_score WHERE application = $1 AND stage = 'approval' AND total = 0`, ref), 1)
 		}
 	}
 }

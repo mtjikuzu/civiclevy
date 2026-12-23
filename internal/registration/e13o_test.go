@@ -55,6 +55,13 @@ func TestE13oOfficerResumesPartialBusinessWithTwoVerifiedScans(t *testing.T) {
 			t.Fatal(item)
 		}
 	}
+	// Stored outcome: two clean rows bound to revision 1 with the SHA-256 digests, content sealed (the
+	// plaintext is not stored), and one upload history row per scan.
+	wantRows(t, "stored clean evidence", scalarInt(t, s.store, `SELECT count(*) FROM application_evidence WHERE application = $1 AND revision = 1 AND scan = 'clean' AND digest ~ '^[0-9a-f]{64}$'`, d.Reference), 2)
+	for ref, data := range files {
+		wantRows(t, "digest for "+ref, scalarInt(t, s.store, `SELECT count(*) FROM application_evidence WHERE application = $1 AND reference = $2 AND digest = $3 AND position($4::bytea in sealed_content) = 0`, d.Reference, ref, fmt.Sprintf("%x", sha256.Sum256([]byte(data))), data), 1)
+	}
+	wantRows(t, "evidence_uploaded history", historyRows(t, s, d.Reference, "evidence_uploaded"), 2)
 }
 
 func TestE13oOversizedEmptyAndDisguisedImagesRejectedWithoutStorage(t *testing.T) {
@@ -77,6 +84,9 @@ func TestE13oOversizedEmptyAndDisguisedImagesRejectedWithoutStorage(t *testing.T
 			if scalarInt(t, s.store, "SELECT count(*) FROM application_evidence") != 0 {
 				t.Fatal("stored refused file")
 			}
+			// The refusal is audited against the draft and no upload was recorded.
+			wantRows(t, "refusal audit", auditRows(t, s, d.Reference, "refusal", "failed"), 1)
+			wantRows(t, "evidence_uploaded history", historyRows(t, s, d.Reference, "evidence_uploaded"), 0)
 		})
 	}
 }
@@ -85,6 +95,7 @@ func TestE13oChangedAttorneyProofBlocksWalkIn(t *testing.T) {
 	t.Parallel()
 	f := bankClient(t, true)
 	id := f.captureBank(t, true, 201)
+	wantRows(t, "evidence_uploaded history", historyRows(t, f.testServer, id, "evidence_uploaded"), 3)
 	if _, err := f.store.Exec(t.Context(), "UPDATE application_evidence SET digest=repeat('0',64) WHERE application=$1 AND reference='POA12345678'", id); err != nil {
 		t.Fatal(err)
 	}
@@ -93,6 +104,9 @@ func TestE13oChangedAttorneyProofBlocksWalkIn(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), "unverified_evidence") {
 		t.Fatal(rec.Body)
 	}
+	// The blocked submission is audited and the application never leaves draft.
+	wantRows(t, "refusal audit", auditRows(t, f.testServer, id, "refusal", "failed"), 1)
+	wantRows(t, "submitted history", historyRows(t, f.testServer, id, "application_submitted"), 0)
 }
 
 func TestE13oScannerOutageLeavesNoRow(t *testing.T) {
@@ -107,6 +121,7 @@ func TestE13oScannerOutageLeavesNoRow(t *testing.T) {
 	if scalarInt(t, s.store, "SELECT count(*) FROM application_evidence") != 0 || strings.Contains(rec.Body.String(), "private") {
 		t.Fatal(rec.Body)
 	}
+	wantRows(t, "evidence_uploaded history", historyRows(t, s, d.Reference, "evidence_uploaded"), 0)
 }
 
 func TestE13oInfectedOrPendingIsMissing(t *testing.T) {
@@ -126,6 +141,13 @@ func TestE13oInfectedOrPendingIsMissing(t *testing.T) {
 				t.Fatal(check.Body)
 			}
 			assertStatus(t, submitDraft(t, s, tokenOwner, d.Reference, 1, ""), 422)
+			// Nothing counted: no clean row, no upload history, the completeness read and both refusals are
+			// audited, and the draft was never submitted.
+			wantRows(t, "clean evidence", scalarInt(t, s.store, `SELECT count(*) FROM application_evidence WHERE application = $1 AND scan = 'clean'`, d.Reference), 0)
+			wantRows(t, "evidence_uploaded history", historyRows(t, s, d.Reference, "evidence_uploaded"), 0)
+			wantRows(t, "refusal audits", auditRows(t, s, d.Reference, "refusal", "failed"), 2)
+			wantRows(t, "completeness read audit", scalarInt(t, s.store, `SELECT count(*) FROM audit_record WHERE target = $1 AND action = 'protected_read' AND reason = 'party_completeness'`, d.Reference), 1)
+			wantRows(t, "submitted history", historyRows(t, s, d.Reference, "application_submitted"), 0)
 		})
 	}
 }

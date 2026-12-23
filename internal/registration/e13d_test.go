@@ -53,6 +53,14 @@ func TestE13dIndependentControllerSeesBothMatchingTaxpayers(t *testing.T) {
 	if len(get(tokenCheckerA)) != 0 {
 		t.Fatal("contributor saw case")
 	}
+	// Durable evidence: both matches were stored against the held application, the screening and hold
+	// are in history, every role refusal is audited, and each controller read leaves an audit row.
+	wantRows(t, "stored open candidates", scalarInt(t, s.store, `SELECT count(*) FROM review_candidate WHERE application = $1 AND candidate_kind = 'active' AND resolution = 'open' AND match_band = 'blocking'`, draft.Reference), 2)
+	wantRows(t, "screening history", historyRows(t, s, draft.Reference, "review_candidates_screened"), 1)
+	wantRows(t, "held history", historyRows(t, s, draft.Reference, "application_held"), 1)
+	wantRows(t, "forbidden queue audits", scalarInt(t, s.store, `SELECT count(*) FROM audit_record WHERE target = 'controller-queue' AND action = 'refusal' AND outcome = 'denied' AND reason = 'forbidden'`), 3)
+	wantRows(t, "other office queue read audit", scalarInt(t, s.store, `SELECT count(*) FROM audit_record WHERE target = 'controller-queue' AND action = 'protected_read' AND actor = 'principal-checker-b'`), 1)
+	wantRows(t, "controller detail read audit", auditRows(t, s, draft.Reference, "protected_read", "success"), 1)
 }
 
 func TestE13dSupervisorAdvisoryComparisonDoesNotBlock(t *testing.T) {
@@ -65,6 +73,10 @@ func TestE13dSupervisorAdvisoryComparisonDoesNotBlock(t *testing.T) {
 	if len(cs) != 1 || cs[0].Score != 90 || cs[0].Blocks() {
 		t.Fatalf("advisory = %+v", cs)
 	}
+	// The advisory comparison is a stored non-blocking candidate: no hold was recorded and the supervisor read is audited.
+	wantRows(t, "advisory candidate", scalarInt(t, s.store, `SELECT count(*) FROM review_candidate WHERE application = $1 AND match_band = 'advisory' AND score = 90 AND resolution = 'open'`, draft.Reference), 1)
+	wantRows(t, "held history", historyRows(t, s, draft.Reference, "application_held"), 0)
+	wantRows(t, "supervisor read audit", scalarInt(t, s.store, `SELECT count(*) FROM audit_record WHERE target = $1 AND action = 'protected_read' AND actor = 'principal-supervisor-a'`, draft.Reference), 1)
 	f := cs[0].FieldScores
 	if len(f) < 2 || f[len(f)-2].Score != 80 || f[len(f)-1].Score != 10 || f[len(f)-2].Highlight != "different" || f[len(f)-1].Highlight != "equal" || f[len(f)-2].ApplicationValue != "fox i." || f[len(f)-2].CandidateValue != "red i." {
 		t.Fatalf("scores = %+v", f)
@@ -116,6 +128,11 @@ func TestE13dSuspendedExactMatchStaysBlockedAndPrivate(t *testing.T) {
 		t.Fatal("supervisor saw blocking comparison")
 	}
 	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(draft.Reference), approveBody(t, 1), ""), http.StatusConflict)
+	// The blocked approval is audited as a conflict refusal and leaves the application held with no approval recorded.
+	wantRows(t, "approval conflict audit", scalarInt(t, s.store, `SELECT count(*) FROM audit_record WHERE target = $1 AND action = 'refusal' AND outcome = 'failed' AND reason = 'conflict' AND actor = 'principal-checker-a'`, draft.Reference), 1)
+	wantRows(t, "approved history", historyRows(t, s, draft.Reference, "application_approved"), 0)
+	wantRows(t, "held application", scalarInt(t, s.store, `SELECT count(*) FROM history_record WHERE target = $1 AND action = 'application_held' AND next_state = 'held'`, draft.Reference), 1)
+	wantRows(t, "stored suspended candidate", scalarInt(t, s.store, `SELECT count(*) FROM review_candidate WHERE application = $1 AND match_band = 'blocking' AND resolution = 'open'`, draft.Reference), 1)
 }
 
 func TestE13dTerminalMatchesPointToHistory(t *testing.T) {
