@@ -20,8 +20,11 @@ func requireSuspensionCaseReference(t *testing.T, reg TypeRegistration) string {
 	return reg.Suspension.CaseReference
 }
 
+// recordAllSuspensionGatesPassed has Accounting confirm a zero balance for the
+// case's registration today, then records every gate as passed.
 func recordAllSuspensionGatesPassed(t *testing.T, s *testServer, caseRef string) {
 	t.Helper()
+	seedZeroBalances(t, s, scalarString(t, s.store, `SELECT registration FROM suspension_case WHERE reference = $1`, caseRef))
 	for _, kind := range []string{
 		SuspensionCheckOpenCases, SuspensionCheckUnpostedReturns, SuspensionCheckBalances,
 	} {
@@ -91,19 +94,19 @@ func e3fReasonBody(t *testing.T, reason string) string {
 func e3fOpenPendingCase(t *testing.T, number, given, family string) (*e3bFixture, TypeRegistration, string) {
 	t.Helper()
 	open := NewLocalOpenCasesAdapter()
-	balances := newTestBalances()
 	filing := NewLocalSuspensionFilingAdapter()
 	s2 := newTestServerWith(t,
-		WithOpenCasesPort(open), WithBalancePort(balances), WithSuspensionFilingPort(filing))
+		WithOpenCasesPort(open), WithSuspensionFilingPort(filing))
 	app := approveBusiness(t, s2, number, given, family, "500000.00", []any{})
 	today := fixedInstant.Format("2006-01-02")
 	active := activateTypes(t, s2, app.Taxpayer.TIN, today, "vat")
 	vat := active["vat"]
+	seedZeroBalances(t, s2, vat.Reference)
 	req := e3fProposeSuspension(t, s2, tokenMakerA, app.Taxpayer.TIN, vat.Reference)
 	first, _, _ := e3fDecisionPaths(app.Taxpayer.TIN, vat.Reference, req.Reference)
 	reg := e3fApproveStatus(t, s2, first)
 	caseRef := requireSuspensionCaseReference(t, reg)
-	return &e3bFixture{s: s2, app: app, active: active, vat: vat, open: open, balances: balances, filing: filing},
+	return &e3bFixture{s: s2, app: app, active: active, vat: vat, open: open, filing: filing},
 		vat, caseRef
 }
 
@@ -562,9 +565,8 @@ func e3fAssertShortcutBlocked(t *testing.T, s *testServer, vatRef, requestRef st
 func TestE3fDirectServiceAndRepositorySuspensionGuards(t *testing.T) {
 	t.Parallel()
 	open := NewLocalOpenCasesAdapter()
-	balances := newTestBalances()
 	filing := NewLocalSuspensionFilingAdapter()
-	s := newTestServerWith(t, WithOpenCasesPort(open), WithBalancePort(balances), WithSuspensionFilingPort(filing))
+	s := newTestServerWith(t, WithOpenCasesPort(open), WithSuspensionFilingPort(filing))
 	app := approveBusiness(t, s, "000000912", "Yara", "Yankee", "500000.00", []any{})
 	today := fixedInstant.Format("2006-01-02")
 	vat := activateTypes(t, s, app.Taxpayer.TIN, today, "vat")["vat"]

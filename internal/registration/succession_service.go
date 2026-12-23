@@ -171,7 +171,7 @@ func (s *Service) signalSuccessionDebt(ctx context.Context, tx pgx.Tx, r success
 			continue
 		}
 		seen[reg.Type] = true
-		balance, err := s.readBalance(ctx, s.balanceQuery(reg.Reference, reg.Type, now))
+		balance, err := s.readBalance(ctx, tx, s.balanceQuery(reg.Reference, reg.Type, now))
 		if err != nil {
 			return err
 		}

@@ -15,23 +15,21 @@ import (
 )
 
 type tirionE4fFixture struct {
-	s        *testServer
-	app      Application
-	active   map[string]TypeRegistration
-	filing   *LocalSuspensionFilingAdapter
-	open     *LocalOpenCasesAdapter
-	balances *testBalances
-	clock    *mutableClock
+	s      *testServer
+	app    Application
+	active map[string]TypeRegistration
+	filing *LocalSuspensionFilingAdapter
+	open   *LocalOpenCasesAdapter
+	clock  *mutableClock
 }
 
 func tirionE4fNewFixture(t *testing.T, number, given, family, turnover string,
 	selections ...map[string]any) *tirionE4fFixture {
 	t.Helper()
 	open := NewLocalOpenCasesAdapter()
-	balances := newTestBalances()
 	filing := NewLocalSuspensionFilingAdapter()
 	s := newTestServerWith(t,
-		WithOpenCasesPort(open), WithBalancePort(balances), WithSuspensionFilingPort(filing))
+		WithOpenCasesPort(open), WithSuspensionFilingPort(filing))
 	clk := useMutableClock(t, s)
 	clk.Set(time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC))
 	app := approveBusiness(t, s, number, given, family, turnover, []any{})
@@ -62,8 +60,9 @@ func tirionE4fNewFixture(t *testing.T, number, given, family, turnover string,
 		}
 	}
 	clk.Set(time.Date(2026, 6, 18, 12, 0, 0, 0, time.UTC))
+	seedZeroBalances(t, s, activeReferences(active)...)
 	return &tirionE4fFixture{
-		s: s, app: app, active: active, filing: filing, open: open, balances: balances, clock: clk,
+		s: s, app: app, active: active, filing: filing, open: open, clock: clk,
 	}
 }
 
@@ -387,8 +386,7 @@ func TestE4fDirectApprovalBlockedUntilAllClearanceGatesPass(t *testing.T) {
 	sibling := fx.active["income_tax"]
 	fx.open.SeedOpenCase(OpenCase{Reference: "audit-vat-9", TaxType: "vat",
 		Kind: "audit", State: "open"})
-	fx.balances.SeedBalance(TaxTypeBalance{TaxType: "vat", Amount: "200.00",
-		Kind: BalanceKindDebit, Unpaid: true, PaymentNoticeDate: "2026-06-18"})
+	seedBalance(t, fx.s, vat.Reference, unpaidDebit("200.00", "2026-06-18"))
 
 	statusReq := tirionE4fProposeClose(t, fx,
 		typeStatusRequestsPath(fx.app.Taxpayer.TIN, vat.Reference),
@@ -417,7 +415,7 @@ func TestE4fDirectApprovalBlockedUntilAllClearanceGatesPass(t *testing.T) {
 	}
 
 	fx.open.CloseOpenCase("vat", "audit-vat-9")
-	fx.balances.ClearBalance("vat")
+	seedBalance(t, fx.s, vat.Reference, zeroBalance())
 	approve := fx.s.request(t, tokenCheckerA, http.MethodPost,
 		typeStatusDecisionPath(fx.app.Taxpayer.TIN, vat.Reference, statusReq.Reference, "approve"),
 		actionBody(t, 1, "gates now clear"), "")
