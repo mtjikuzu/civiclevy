@@ -334,6 +334,17 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/registrations/{id}/pass/revocation/approve", h.handlePassAction(actionPassRevoked), httproute.POST(applicationCheckerAccess))
 	mux.Handle("/api/v1/registrations/shared-contacts", h.handleSharedContacts, httproute.GET(sharedContactAccess))
 	mux.Handle("/api/v1/registrations/overdue-reviews", h.handleQueue(h.svc.OverdueReviews), httproute.GET(overdueReviewsAccess))
+	seniorQueueAccess := applicationCheckerQueueAccess
+	seniorQueueAccess.Roles = []string{string(auth.RoleSeniorApprover)}
+	seniorQueueAccess.Description = "Senior approvers see escalated applications in their own office."
+	escalateAccess := applicationCheckerAccess
+	escalateAccess.Roles = []string{accessRoleChecker, accessRoleSupervisor}
+	escalateAccess.Description = "An independent checker or supervisor in the serving office may escalate."
+	decisionAccess := applicationCheckerAccess
+	decisionAccess.Roles = []string{accessRoleChecker, string(auth.RoleSeniorApprover)}
+	decisionAccess.Description = "Escalated applications require an independent senior approver in the serving office. Other applications require a checker."
+	mux.Handle("/api/v1/registrations/senior-queue", h.handleQueue(h.svc.SeniorQueue), httproute.GET(seniorQueueAccess))
+	mux.Handle("/api/v1/registrations/{id}/escalate", h.handleEscalate, httproute.POST(escalateAccess))
 	mux.Handle("/api/v1/registrations/review-queue", h.handleQueue(h.svc.ReviewQueue), httproute.GET(applicationCheckerQueueAccess))
 	controller := applicationCheckerQueueAccess
 	controller.SeparationOfDuty = true
@@ -348,8 +359,8 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/registrations/{id}/receipt/reprint", h.handleReprintReceipt, httproute.POST(applicationOwnerOrMakerAccess))
 	mux.Handle("/api/v1/registrations/{id}/withdraw", h.handleWithdraw, httproute.POST(applicationOwnerOrMakerAccess))
 	mux.Handle("/api/v1/registrations/{id}/documentary-review", h.handleDocumentaryReview, httproute.POST(applicationCheckerAccess))
-	mux.Handle("/api/v1/registrations/{id}/return", h.handleReturn, httproute.POST(applicationCheckerAccess))
-	mux.Handle("/api/v1/registrations/{id}/reject", h.handleReject, httproute.POST(applicationCheckerAccess))
+	mux.Handle("/api/v1/registrations/{id}/return", h.handleReturn, httproute.POST(decisionAccess))
+	mux.Handle("/api/v1/registrations/{id}/reject", h.handleReject, httproute.POST(decisionAccess))
 	mux.Handle("/api/v1/registrations/{id}/revise", h.handleRevise, httproute.POST(applicationOwnerOrMakerAccess))
 	supervisor := applicationSupervisorAccess
 	supervisor.Description = "A supervisor in the application's serving office manages an existing review claim."
@@ -363,7 +374,7 @@ func NewHandler(svc *Service) http.Handler {
 		RequiresPrincipal: true,
 		Description:       "A maker or checker assigned to the application office and segment, including contributors.",
 	}))
-	mux.Handle("/api/v1/registrations/{id}/approve", h.handleApprove, httproute.POST(applicationCheckerAccess))
+	mux.Handle("/api/v1/registrations/{id}/approve", h.handleApprove, httproute.POST(decisionAccess))
 	mux.Handle("/api/v1/registrations/{id}/candidates/{candidate}/resolve", h.handleResolve, httproute.POST(applicationCheckerAccess))
 	mux.Handle("/api/v1/registrations/{id}/legal-referrals", h.handleLegalReferral, httproute.POST(applicationSupervisorAccess))
 	mux.Handle("/api/v1/legal-referrals/review-queue", h.handleLegalQueue, httproute.GET(legalQueueAccess))
@@ -784,6 +795,19 @@ func (h handler) handleDocumentaryReview(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	app, err := h.svc.ReviewDocumentary(r.Context(), principal, api.RequestID(r.Context()), r.PathValue("id"), req)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, app)
+}
+
+func (h handler) handleEscalate(w http.ResponseWriter, r *http.Request) {
+	principal, req, ok := decodeAction[ReasonRequest](w, r)
+	if !ok {
+		return
+	}
+	app, err := h.svc.Escalate(r.Context(), principal, api.RequestID(r.Context()), r.PathValue("id"), req)
 	if err != nil {
 		writeError(w, r, err)
 		return

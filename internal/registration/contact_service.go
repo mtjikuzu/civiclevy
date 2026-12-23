@@ -49,6 +49,12 @@ func (s *Service) SharedContacts(ctx context.Context, actor auth.Principal, requ
 // A checker can approve an advisory-only hold directly. Blocking matches still
 // need the existing independent resolution flow before the state can advance.
 func checkReviewState(ctx context.Context, tx pgx.Tx, app Application, tierTwoReview bool) error {
+	if app.escalatedBy != "" && app.State == StateHeld {
+		app.Holds = removeHold(app.Holds, HoldSeniorReview)
+		if len(app.Holds) == 0 {
+			return nil
+		}
+	}
 	if app.State == StateSubmitted || (app.State == StateHeld && tierTwoReview) {
 		return nil
 	}

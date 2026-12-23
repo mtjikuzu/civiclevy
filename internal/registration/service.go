@@ -320,7 +320,7 @@ func channelForActor(actor auth.Principal) string {
 		return audit.ChannelNone
 	case actor.HasRole(auth.RoleService):
 		return channelService
-	case actor.HasAnyRole(auth.RoleMaker, auth.RoleChecker, auth.RoleAuditor, auth.RoleSupervisor):
+	case actor.HasAnyRole(auth.RoleMaker, auth.RoleChecker, auth.RoleSeniorApprover, auth.RoleAuditor, auth.RoleSupervisor):
 		return channelStaff
 	case actor.HasRole(auth.RoleApplicant):
 		return audit.ChannelSelfService
@@ -885,6 +885,20 @@ func (s *Service) loadForWrite(ctx context.Context, tx pgx.Tx, actor auth.Princi
 }
 
 func (s *Service) loadForChecker(ctx context.Context, tx pgx.Tx, actor auth.Principal, reference string) (Application, []domain.PrincipalID, error) {
+	return s.loadReviewer(ctx, tx, actor, reference, false)
+}
+
+func (s *Service) authorizeReviewer(actor auth.Principal, app Application, contributors []domain.PrincipalID, decision bool) error {
+	if decision && app.escalatedBy != "" {
+		return s.authorizeSenior(actor, app, contributors)
+	}
+	if app.Compulsory != nil {
+		return s.authorizeCompulsoryChecker(actor, app, contributors)
+	}
+	return s.authorizeChecker(actor, app, contributors)
+}
+
+func (s *Service) loadReviewer(ctx context.Context, tx pgx.Tx, actor auth.Principal, reference string, decision bool) (Application, []domain.PrincipalID, error) {
 	app, found, err := loadApplication(ctx, tx, reference, true)
 	if err != nil {
 		return Application{}, nil, err
@@ -896,11 +910,7 @@ func (s *Service) loadForChecker(ctx context.Context, tx pgx.Tx, actor auth.Prin
 	if err != nil {
 		return Application{}, nil, err
 	}
-	if app.Compulsory != nil {
-		if err := s.authorizeCompulsoryChecker(actor, app, contributors); err != nil {
-			return Application{}, nil, refuse(refusalTargetApplication, app.Office, err)
-		}
-	} else if err := s.authorizeChecker(actor, app, contributors); err != nil {
+	if err := s.authorizeReviewer(actor, app, contributors, decision); err != nil {
 		return Application{}, nil, refuse(refusalTargetApplication, app.Office, err)
 	}
 	if app.Claimant != "" && app.Claimant != string(actor.ID) {
@@ -1676,7 +1686,7 @@ func (s *Service) resolveCore(ctx context.Context, tx pgx.Tx, in resolveInput) (
 	if err != nil {
 		return result{}, err
 	}
-	holds := preserveLegalHolds(app.Holds, holdList(open, confirmed, gate))
+	holds := preserveReviewHolds(app.Holds, holdList(open, confirmed, gate))
 	if err := s.applyHoldsAfterResolution(ctx, tx, &app, holds, actor.ID, requestID, now); err != nil {
 		return result{}, err
 	}
@@ -1836,7 +1846,7 @@ type reviewInput struct {
 func (s *Service) reviewCore(ctx context.Context, tx pgx.Tx, in reviewInput) (result, error) {
 	actor, requestID, reference, req, toState, now :=
 		in.actor, in.requestID, in.reference, in.req, in.toState, in.now
-	app, _, err := s.loadForChecker(ctx, tx, actor, reference)
+	app, _, err := s.loadReviewer(ctx, tx, actor, reference, true)
 	if err != nil {
 		return result{}, err
 	}
@@ -2252,7 +2262,7 @@ func (s *Service) authorizeTierTwoApproval(ctx context.Context, tx pgx.Tx, actor
 }
 
 func (s *Service) loadForApproval(ctx context.Context, tx pgx.Tx, actor auth.Principal, reference string) (Application, error) {
-	app, _, err := s.loadForChecker(ctx, tx, actor, reference)
+	app, _, err := s.loadReviewer(ctx, tx, actor, reference, true)
 	if err != nil {
 		return Application{}, err
 	}
@@ -2277,7 +2287,13 @@ func (s *Service) approveCore(ctx context.Context, tx pgx.Tx, actor auth.Princip
 		return result{}, err
 	}
 	if len(holds) > 0 {
+		if app.escalatedBy != "" {
+			holds = addHold(holds, HoldSeniorReview)
+		}
 		return s.holdApproval(ctx, tx, app, holds, actor.ID, now, requestID)
+	}
+	if app.escalatedBy != "" && app.partialApprover == "" && s.pack.SeniorReview.DualSignOff[app.Purpose] {
+		return s.partialApproval(ctx, tx, app, actor.ID, requestID, preparation.reason)
 	}
 	completion := completionContext{
 		actor: actor.ID, reason: preparation.reason, now: now, requestID: requestID,

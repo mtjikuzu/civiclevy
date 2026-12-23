@@ -10,9 +10,17 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/countrypack/celguard"
 )
 
+// SeniorReviewRules sets justification lengths and dual sign-off by application purpose.
+type SeniorReviewRules struct {
+	Minimum     int             `json:"minimum"`
+	Maximum     int             `json:"maximum"`
+	DualSignOff map[string]bool `json:"dualSignOff"`
+}
+
 // Pack is one validated, immutable country pack. It carries every setting from
 // section 4 so later decisions can record the edition and evaluate rules.
 type Pack struct {
+	SeniorReview      SeniorReviewRules           `json:"seniorReview"`
 	ApprovalSchedules map[string]ApprovalSchedule `json:"approvalSchedules,omitempty"`
 	Evidence          EvidenceRules               `json:"evidence"`
 	RegistryAccess    RegistryAccess              `json:"registryAccess"`
