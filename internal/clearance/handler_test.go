@@ -39,7 +39,7 @@ func TestE1cTaskNoticeHandlerReadsAndAcknowledgesIdempotently(t *testing.T) {
 	t.Parallel()
 	c := newStepClock(testInstant)
 	svc, db, _ := newTestService(t, c)
-	committed, err := svc.CommitCase(t.Context(), refundCase("case-http", "retry-http"))
+	committed, err := svc.commitCase(t.Context(), refundCase("case-http", "retry-http"))
 	if err != nil {
 		t.Fatalf("CommitCase: %v", err)
 	}
@@ -93,7 +93,7 @@ func TestE1cTaskNoticeHandlerErrorsAndMethods(t *testing.T) {
 	t.Parallel()
 	c := newStepClock(testInstant)
 	svc, _, _ := newTestService(t, c)
-	committed, err := svc.CommitCase(t.Context(), refundCase("case-http-err", "retry-http-err"))
+	committed, err := svc.commitCase(t.Context(), refundCase("case-http-err", "retry-http-err"))
 	if err != nil {
 		t.Fatalf("CommitCase: %v", err)
 	}

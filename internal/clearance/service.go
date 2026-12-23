@@ -69,27 +69,21 @@ func validateEnqueue(req EnqueueRequest) error {
 	return nil
 }
 
-// CommitCase writes the case and each required task notice in one
-// transaction. Replaying the same case commit under the same retry key returns
-// the already-recorded notices instead of creating duplicates.
-func (s *Service) CommitCase(ctx context.Context, cmd CaseCommand) (Case, error) {
-	if s.store == nil {
-		return Case{}, fmt.Errorf("commit clearance case: store unavailable")
+// CommitCaseTx writes the case and each required task notice through the
+// caller's transaction. Replaying the same case commit under the same retry key
+// returns the already-recorded notices instead of creating duplicates.
+func (s *Service) CommitCaseTx(ctx context.Context, tx pgx.Tx, cmd CaseCommand) (Case, error) {
+	if tx == nil {
+		return Case{}, fmt.Errorf("commit clearance case: transaction unavailable")
 	}
 	if err := validateCaseCommand(cmd); err != nil {
 		return Case{}, err
 	}
-	now := s.clock.Now().UTC()
-	var out Case
-	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		var err error
-		out, err = s.commitCaseTx(ctx, tx, cmd, now)
-		return err
-	})
-	if err != nil {
-		return Case{}, err
+	now := cmd.At
+	if now.IsZero() {
+		now = s.clock.Now()
 	}
-	return out, nil
+	return s.commitCaseTx(ctx, tx, cmd, now.UTC())
 }
 
 func validateCaseCommand(cmd CaseCommand) error {
@@ -125,8 +119,13 @@ func (s *Service) commitCaseTx(ctx context.Context, tx pgx.Tx, cmd CaseCommand, 
 	}
 	tasks := make([]TaskNotice, 0, len(cmd.Tasks))
 	for _, task := range cmd.Tasks {
+		detail := task.TaskDetail
+		if detail.At.IsZero() {
+			detail.At = now
+		}
 		notice, _, err := s.enqueueTaskTx(ctx, tx, EnqueueRequest{
-			CaseRef: cmd.Reference, RetryKey: cmd.RetryKey,
+			TaskDetail: detail,
+			CaseRef:    cmd.Reference, RetryKey: cmd.RetryKey,
 			Destination: task.Destination, Action: task.Action,
 		})
 		if err != nil {
@@ -159,50 +158,65 @@ func (s *Service) enqueueTaskTx(ctx context.Context, tx pgx.Tx, req EnqueueReque
 	if err := validateEnqueue(req); err != nil {
 		return TaskNotice{}, false, err
 	}
-	now := s.clock.Now().UTC()
-	deadline := now.Add(time.Duration(s.taskSLADays()) * 24 * time.Hour)
-	key := TaskIdempotencyKey(req.CaseRef, req.RetryKey, req.Destination, req.Action)
-	notice, created, err := insertTaskNotice(ctx, tx, req, key, now, deadline)
+	now := req.At
+	if now.IsZero() {
+		now = s.clock.Now()
+	}
+	now = now.UTC()
+	deadline := req.Deadline
+	if deadline.IsZero() {
+		deadline = now.Add(time.Duration(s.taskSLADays()) * 24 * time.Hour)
+	}
+	subject := req.SubjectRef
+	if subject == "" {
+		subject = req.CaseRef
+	}
+	key := req.IdempotencyKey
+	if key == "" {
+		key = TaskIdempotencyKey(subject, req.RetryKey, req.Destination, req.Action)
+	}
+	notice, created, err := insertTaskNotice(ctx, tx, req, key, now, deadline.UTC())
 	if err != nil {
 		return TaskNotice{}, false, err
 	}
 	if created {
-		if err := audit.RecordTaskCreation(ctx, tx, notice.ID, notice.AcknowledgementState, "", now); err != nil {
+		state := AcknowledgementPending
+		if req.EscalatedEventID != "" {
+			state = EscalationEscalated
+		}
+		if err := audit.RecordTaskCreation(ctx, tx, notice.ID, state, req.CorrelationReference, now); err != nil {
 			return TaskNotice{}, false, err
 		}
 	}
+	if req.QueueOnly || req.EscalatedEventID != "" {
+		return notice, created, nil
+	}
+	correlation := req.CorrelationReference
+	if correlation == "" {
+		correlation = req.OwnerNoticeEventID
+	}
 	if _, err := outbox.AppendTaskEvent(ctx, tx, outbox.TaskEvent{
-		SchemaVersion:  outbox.TaskEventSchemaVersion,
-		TaskID:         notice.ID,
-		Destination:    notice.Destination,
-		IdempotencyKey: notice.IdempotencyKey,
-		OrderingKey:    TaskOrderingKey(notice.CaseRef),
+		SchemaVersion:        outbox.TaskEventSchemaVersion,
+		EventType:            req.EventType,
+		TaskID:               notice.ID,
+		Destination:          notice.Destination,
+		IdempotencyKey:       notice.IdempotencyKey,
+		OrderingKey:          TaskOrderingKey(subject),
+		CorrelationReference: correlation,
+		BasisReference:       req.BasisReference,
 		Payload: outbox.TaskPayload{
-			CaseReference: notice.CaseRef,
-			Action:        notice.Action,
-			Deadline:      notice.Deadline,
+			CaseReference:      subject,
+			Action:             notice.Action,
+			Deadline:           notice.Deadline,
+			TaxType:            req.TaxType,
+			Registration:       req.Registration,
+			ReturnReference:    req.ReturnReference,
+			OwnerNoticeEventID: req.OwnerNoticeEventID,
+			RefundReference:    req.RefundReference,
 		},
 		Time: now,
 	}); err != nil {
 		return TaskNotice{}, false, fmt.Errorf("append task event: %w", err)
-	}
-	return notice, created, nil
-}
-
-// EnqueueTask records a task notice in its own transaction.
-func (s *Service) EnqueueTask(ctx context.Context, req EnqueueRequest) (TaskNotice, bool, error) {
-	if s.store == nil {
-		return TaskNotice{}, false, fmt.Errorf("enqueue task notice: store unavailable")
-	}
-	var notice TaskNotice
-	var created bool
-	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		var err error
-		notice, created, err = s.enqueueTaskTx(ctx, tx, req)
-		return err
-	})
-	if err != nil {
-		return TaskNotice{}, false, err
 	}
 	return notice, created, nil
 }
