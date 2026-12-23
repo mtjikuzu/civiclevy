@@ -343,6 +343,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/registrations/{id}/claim` | `post_api_v1_registrations_id_claim` |
 | POST | `/api/v1/registrations/{id}/release` | `post_api_v1_registrations_id_release` |
 | POST | `/api/v1/registrations/{id}/reassign` | `post_api_v1_registrations_id_reassign` |
+| GET | `/api/v1/registrations/{id}/approval-policy` | `get_api_v1_registrations_id_approval_policy` |
 | POST | `/api/v1/registrations/{id}/approve` | `post_api_v1_registrations_id_approve` |
 | POST | `/api/v1/registrations/{id}/candidates/{candidate}/resolve` | `post_api_v1_registrations_id_candidates_candidate_resolve` |
 | POST | `/api/v1/registrations/{id}/legal-referrals` | `post_api_v1_registrations_id_legal_referrals` |
