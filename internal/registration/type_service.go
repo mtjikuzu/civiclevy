@@ -821,11 +821,6 @@ func (s *Service) membershipAt(ctx context.Context, actor auth.Principal, reques
 	return s.registryRead(ctx, actor, tin, day, recorded, auditReadInput{requestID: requestID, purpose: audit.PurposeReadSearch, targetKind: refusalTargetTypeRegistration, reason: membershipReadAuditReason})
 }
 
-// ListDatedMemberships is an alias for MembershipAsOf.
-func (s *Service) ListDatedMemberships(ctx context.Context, actor auth.Principal, requestID, tin, day string) ([]TypeRegistration, error) {
-	return s.MembershipAsOf(ctx, actor, requestID, tin, day)
-}
-
 func validDay(day string) bool {
 	parsed, err := time.Parse(isoDateLayout, day)
 	return err == nil && parsed.Format(isoDateLayout) == day
@@ -854,11 +849,6 @@ func (s *Service) RunDueWork(ctx context.Context, actor auth.Principal, requestI
 	return s.runDailyWork(ctx, actor, requestID, req, s.clock.Now().UTC())
 }
 
-// DueWork is an alias for RunDueWork.
-func (s *Service) DueWork(ctx context.Context, actor auth.Principal, requestID string, req DueWorkRequest) (DueWorkResult, error) {
-	return s.RunDueWork(ctx, actor, requestID, req)
-}
-
 func dueWorkDay(req DueWorkRequest, now time.Time) string {
 	for _, value := range []string{req.Date, req.Day, req.AsOf, req.On, req.EffectiveDate} {
 		if value != "" {
@@ -881,11 +871,6 @@ func (s *Service) partyForTypeRegistration(ctx context.Context, tx pgx.Tx, reg T
 		return partyRecord{}, false, err
 	}
 	return partyInfo, found, nil
-}
-
-// CompleteDueWork is an alias for RunDueWork.
-func (s *Service) CompleteDueWork(ctx context.Context, actor auth.Principal, requestID string, req DueWorkRequest) (DueWorkResult, error) {
-	return s.RunDueWork(ctx, actor, requestID, req)
 }
 
 func typeStatusRequestReference() string {

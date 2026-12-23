@@ -169,7 +169,7 @@ type suspensionNoticeCommand struct {
 func (s *Service) recordReturnOfficerNotification(ctx context.Context, tx pgx.Tx,
 	cmd suspensionNoticeCommand) error {
 	c := cmd.Case
-	if err := recordSuspensionTask(ctx, tx, suspensionTaskRoute{
+	if err := s.recordSuspensionTask(ctx, tx, suspensionTaskRoute{
 		ClearanceReference: "sc-return-" + c.Reference + "-" + cmd.Obligation,
 		CaseReference:      c.Reference,
 		RetryKey:           "suspension_return_officer:" + cmd.Obligation,
@@ -199,7 +199,7 @@ func (s *Service) recordReturnOfficerNotification(ctx context.Context, tx pgx.Tx
 func (s *Service) appendReturnEscalationNotice(ctx context.Context, tx pgx.Tx,
 	cmd suspensionNoticeCommand) error {
 	c := cmd.Case
-	if err := recordSuspensionTask(ctx, tx, suspensionTaskRoute{
+	if err := s.recordSuspensionTask(ctx, tx, suspensionTaskRoute{
 		ClearanceReference: "sc-escalate-" + c.Reference + "-" + cmd.Obligation,
 		CaseReference:      c.Reference,
 		RetryKey:           "suspension_return_escalation:" + cmd.Obligation,
@@ -318,7 +318,7 @@ func (s *Service) appendSuspensionDebitOwnerNotice(ctx context.Context, tx pgx.T
 
 func (s *Service) recordBalanceRouteTask(ctx context.Context, tx pgx.Tx, c *SuspensionCase,
 	decision BalanceRouteDecision, now time.Time) error {
-	return recordSuspensionTask(ctx, tx, suspensionTaskRoute{
+	return s.recordSuspensionTask(ctx, tx, suspensionTaskRoute{
 		ClearanceReference: "sc-route-" + c.Reference + "-" + decision.Route,
 		CaseReference:      c.Reference,
 		RetryKey:           "suspension-route:" + c.Reference + ":" + decision.Route,
@@ -331,7 +331,7 @@ func (s *Service) recordBalanceRouteTask(ctx context.Context, tx pgx.Tx, c *Susp
 
 func (s *Service) recordUnpaidDebitEnforcementTask(ctx context.Context, tx pgx.Tx, c *SuspensionCase,
 	now time.Time) error {
-	return recordSuspensionTask(ctx, tx, suspensionTaskRoute{
+	return s.recordSuspensionTask(ctx, tx, suspensionTaskRoute{
 		ClearanceReference: "sc-enforce-" + c.Reference,
 		CaseReference:      c.Reference,
 		RetryKey:           "unpaid-debit-30d",

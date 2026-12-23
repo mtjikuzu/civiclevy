@@ -53,14 +53,8 @@ type TaxpayerStatusProposalRequest struct {
 	Verification        *DeregistrationVerificationRequest `json:"verification,omitempty"`
 }
 
-// ParentStatusProposalRequest is an alias for TaxpayerStatusProposalRequest.
-type ParentStatusProposalRequest = TaxpayerStatusProposalRequest
-
 // TaxpayerStatusDecisionRequest carries an independent checker decision.
 type TaxpayerStatusDecisionRequest = TypeStatusDecisionRequest
-
-// ParentStatusDecisionRequest is an alias for TaxpayerStatusDecisionRequest.
-type ParentStatusDecisionRequest = TypeStatusDecisionRequest
 
 // TaxpayerStatusRequest is one reasoned proposal to change a taxpayer's
 // (parent) lifecycle status, decided independently by a checker.

@@ -19,9 +19,9 @@ func TestE1cCase2DailyJobEscalatesOnlyUnacknowledgedTaskOnceAtDeadline(t *testin
 	c := newStepClock(testInstant)
 	logger, logs := captureLogger()
 	svc, st, _ := newTestService(t, c, WithLogger(logger))
-	acked, err := svc.CommitCase(t.Context(), refundCase("case-escalate-acked", "retry-acked"))
+	acked, err := svc.commitCase(t.Context(), refundCase("case-escalate-acked", "retry-acked"))
 	requireNoError(t, "CommitCase acked", err)
-	open, err := svc.CommitCase(t.Context(), refundCase("case-escalate-open", "retry-open"))
+	open, err := svc.commitCase(t.Context(), refundCase("case-escalate-open", "retry-open"))
 	requireNoError(t, "CommitCase open", err)
 	c.Advance(time.Hour)
 	_, err = svc.AcknowledgeNotice(t.Context(), acked.Tasks[0].ID)
@@ -96,7 +96,7 @@ func TestE1cRunBeforeDeadlineEscalatesNothing(t *testing.T) {
 	t.Parallel()
 	c := newStepClock(testInstant)
 	svc, st, _ := newTestService(t, c)
-	committed, err := svc.CommitCase(t.Context(), refundCase("case-early", "retry-early"))
+	committed, err := svc.commitCase(t.Context(), refundCase("case-early", "retry-early"))
 	if err != nil {
 		t.Fatalf("CommitCase: %v", err)
 	}
@@ -132,7 +132,7 @@ func TestE1cAcknowledgementBeforeDeadlineSuppressesEscalation(t *testing.T) {
 	t.Parallel()
 	c := newStepClock(testInstant)
 	svc, st, _ := newTestService(t, c)
-	committed, err := svc.CommitCase(t.Context(), refundCase("case-ack-before", "retry-ack-before"))
+	committed, err := svc.commitCase(t.Context(), refundCase("case-ack-before", "retry-ack-before"))
 	if err != nil {
 		t.Fatalf("CommitCase: %v", err)
 	}
@@ -165,7 +165,7 @@ func TestE1cAcknowledgementAfterEscalationKeepsEscalation(t *testing.T) {
 	t.Parallel()
 	c := newStepClock(testInstant)
 	svc, st, _ := newTestService(t, c)
-	committed, err := svc.CommitCase(t.Context(), refundCase("case-ack-after", "retry-ack-after"))
+	committed, err := svc.commitCase(t.Context(), refundCase("case-ack-after", "retry-ack-after"))
 	if err != nil {
 		t.Fatalf("CommitCase: %v", err)
 	}
@@ -210,7 +210,7 @@ func TestE1cEscalationOutboxSharesTransactionWithEscalatedMark(t *testing.T) {
 	t.Parallel()
 	c := newStepClock(testInstant)
 	svc, st, _ := newTestService(t, c)
-	committed, err := svc.CommitCase(t.Context(), refundCase("case-tx", "retry-tx"))
+	committed, err := svc.commitCase(t.Context(), refundCase("case-tx", "retry-tx"))
 	if err != nil {
 		t.Fatalf("CommitCase: %v", err)
 	}
@@ -247,7 +247,7 @@ func TestE1cCommittedEscalationEventBeforeMarkNeverDuplicates(t *testing.T) {
 	t.Parallel()
 	c := newStepClock(testInstant)
 	svc, st, _ := newTestService(t, c)
-	committed, err := svc.CommitCase(t.Context(), refundCase("case-crash", "retry-crash"))
+	committed, err := svc.commitCase(t.Context(), refundCase("case-crash", "retry-crash"))
 	if err != nil {
 		t.Fatalf("CommitCase: %v", err)
 	}
@@ -293,7 +293,7 @@ func TestE1cEscalationHelpersSkipAlreadyHandledNoticesAndReportErrors(t *testing
 	t.Parallel()
 	c := newStepClock(testInstant)
 	svc, st, _ := newTestService(t, c)
-	committed, err := svc.CommitCase(t.Context(), refundCase("case-skip", "retry-skip"))
+	committed, err := svc.commitCase(t.Context(), refundCase("case-skip", "retry-skip"))
 	if err != nil {
 		t.Fatalf("CommitCase: %v", err)
 	}

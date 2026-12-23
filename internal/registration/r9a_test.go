@@ -802,7 +802,7 @@ func r9aCheckParseProposal(t *testing.T) {
 	}
 }
 
-func TestR9aParentServiceAliasesVerificationAndHistoryFallback(t *testing.T) {
+func TestR9aParentServiceVerificationAndHistoryFallback(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
 	ctx := t.Context()
@@ -822,20 +822,20 @@ func TestR9aParentServiceAliasesVerificationAndHistoryFallback(t *testing.T) {
 		ID: "principal-owner", Roles: []auth.Role{auth.RoleApplicant},
 	}
 
-	statusReq, err := s.svc.ProposeParentStatus(ctx, makerA, "req-parent-alias-propose", tin,
-		ParentStatusProposalRequest{
+	statusReq, err := s.svc.ProposeTaxpayerStatus(ctx, makerA, "req-parent-alias-propose", tin,
+		TaxpayerStatusProposalRequest{
 			Revision: stringInt(1), ProposedState: stringPtr(TaxpayerStatusSuspended),
 			Reason: stringPtr("grounds recorded"),
 		})
 	if err != nil || statusReq.DecisionState != TypeStatusRequestPending {
-		t.Fatalf("ProposeParentStatus = %+v/%v", statusReq, err)
+		t.Fatalf("ProposeTaxpayerStatus = %+v/%v", statusReq, err)
 	}
-	rejected, err := s.svc.RejectParentStatus(ctx, checkerA, "req-parent-alias-reject", tin,
-		statusReq.Reference, ParentStatusDecisionRequest{
+	rejected, err := s.svc.RejectTaxpayerStatus(ctx, checkerA, "req-parent-alias-reject", tin,
+		statusReq.Reference, TaxpayerStatusDecisionRequest{
 			Revision: stringInt(1), Reason: stringPtr("insufficient grounds"),
 		})
 	if err != nil || rejected.Status != TaxpayerStatusActive {
-		t.Fatalf("RejectParentStatus = %+v/%v", rejected, err)
+		t.Fatalf("RejectTaxpayerStatus = %+v/%v", rejected, err)
 	}
 
 	second, err := s.svc.ProposeTaxpayerStatus(ctx, makerA, "req-parent-alias-propose-2", tin,
@@ -846,12 +846,12 @@ func TestR9aParentServiceAliasesVerificationAndHistoryFallback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second parent proposal: %v", err)
 	}
-	approved, err := s.svc.ApproveParentStatus(ctx, checkerA, "req-parent-alias-approve", tin,
-		second.Reference, ParentStatusDecisionRequest{
+	approved, err := s.svc.ApproveTaxpayerStatus(ctx, checkerA, "req-parent-alias-approve", tin,
+		second.Reference, TaxpayerStatusDecisionRequest{
 			Revision: stringInt(1), Reason: stringPtr("verified"),
 		})
 	if err != nil || approved.Status != TaxpayerStatusSuspended {
-		t.Fatalf("ApproveParentStatus = %+v/%v", approved, err)
+		t.Fatalf("ApproveTaxpayerStatus = %+v/%v", approved, err)
 	}
 	permissions, err := s.svc.EffectivePermissions(ctx, owner, "req-parent-alias-perms", tin)
 	if err != nil || permissions.ParentState != TaxpayerStatusSuspended || len(permissions.Permissions) != 1 ||

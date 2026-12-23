@@ -17,6 +17,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/duplicate"
 	"github.com/mtjikuzu/civiclevy/internal/external"
 	"github.com/mtjikuzu/civiclevy/internal/protected"
 	"github.com/mtjikuzu/civiclevy/internal/store"
@@ -112,11 +113,13 @@ type Service struct {
 	pack            *countrypack.Pack
 	audit           *audit.Writer
 	clock           clock.Clock
+	duplicate       *duplicate.Service
 }
 
 // NewService builds a party service.
 func NewService(st *store.Store, pack *countrypack.Pack, writer *audit.Writer, c clock.Clock) *Service {
-	return &Service{scan: external.ScanEvidence, ownershipKey: protected.ProfileKey(nil), store: st, pack: pack, audit: writer, clock: c}
+	return &Service{scan: external.ScanEvidence, ownershipKey: protected.ProfileKey(nil), store: st, pack: pack, audit: writer, clock: c,
+		duplicate: duplicate.NewService(st, pack, writer, c)}
 }
 
 // SetDirectory configures the optional local directory before serving requests.

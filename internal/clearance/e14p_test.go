@@ -11,7 +11,7 @@ func TestE14pClearanceTaskInventory(t *testing.T) {
 	svc, db, _ := newTestService(t, newStepClock(testInstant))
 	ctx := auth.WithPrincipal(t.Context(), auth.Principal{ID: "officer", Roles: []auth.Role{auth.RoleMaker}})
 	for range 2 {
-		c, err := svc.CommitCase(ctx, refundCase("clearance", "retry"))
+		c, err := svc.commitCase(ctx, refundCase("clearance", "retry"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -32,7 +32,7 @@ func TestE14pClearanceTaskInventory(t *testing.T) {
 func TestE14pAcknowledgementRollsBackOnAuditFailure(t *testing.T) {
 	t.Parallel()
 	svc, db, _ := newTestService(t, newStepClock(testInstant))
-	c, err := svc.CommitCase(t.Context(), refundCase("atomic", "retry"))
+	c, err := svc.commitCase(t.Context(), refundCase("atomic", "retry"))
 	if err != nil {
 		t.Fatal(err)
 	}

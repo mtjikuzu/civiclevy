@@ -266,7 +266,7 @@ func (s *Service) ensureSuspensionReviewTaskTx(ctx context.Context, tx pgx.Tx, n
 		return err
 	}
 	deadline := now.Add(time.Duration(s.suspensionTaskSLADays()) * 24 * time.Hour)
-	if err := recordSuspensionTask(ctx, tx, suspensionTaskRoute{
+	if err := s.recordSuspensionTask(ctx, tx, suspensionTaskRoute{
 		ClearanceReference: "sc-expiry-" + c.Reference + "-" + windowKey,
 		CaseReference:      c.Reference,
 		RetryKey:           "suspension_expiry_review:" + windowKey,

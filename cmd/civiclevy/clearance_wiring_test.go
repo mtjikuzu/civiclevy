@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clearance"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
@@ -47,12 +49,17 @@ func TestBuildClearanceWiresServiceForHandlerAndScheduler(t *testing.T) {
 	if svc == nil {
 		t.Fatal("BuildClearance returned nil")
 	}
-	committed, err := svc.CommitCase(t.Context(), clearance.CaseCommand{
-		Reference: "case-wired", RetryKey: "retry-wired",
-		Tasks: []clearance.TaskRequest{{Destination: clearance.DestinationAccounting, Action: clearance.ActionRefund}},
+	var committed clearance.Case
+	err = st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		var commitErr error
+		committed, commitErr = svc.CommitCaseTx(ctx, tx, clearance.CaseCommand{
+			Reference: "case-wired", RetryKey: "retry-wired",
+			Tasks: []clearance.TaskRequest{{Destination: clearance.DestinationAccounting, Action: clearance.ActionRefund}},
+		})
+		return commitErr
 	})
 	if err != nil {
-		t.Fatalf("CommitCase: %v", err)
+		t.Fatalf("CommitCaseTx: %v", err)
 	}
 	handler := clearance.NewHandler(svc)
 	rec := httptest.NewRecorder()

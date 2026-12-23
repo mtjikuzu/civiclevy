@@ -4,10 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"sort"
 	"strings"
@@ -74,6 +74,36 @@ func e2kProfileRevision(t *testing.T, s *testServer, partyRef string, revision i
 	return profile
 }
 
+// e2kHistory reads the profile in force through the taxpayer history route an
+// auditor uses, for an effective day and an optional recording cutoff. A zero
+// cutoff reads at the current clock instant.
+func e2kHistory(t *testing.T, s *testServer, tin, day string, cutoff time.Time) TaxpayerHistory {
+	t.Helper()
+	rec := e2kHistoryRequest(t, s, tin, day, cutoff)
+	assertStatus(t, rec, http.StatusOK)
+	var got TaxpayerHistory
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode history: %v", err)
+	}
+	return got
+}
+
+func e2kHistoryRequest(t *testing.T, s *testServer, tin, day string, cutoff time.Time) *httptest.ResponseRecorder {
+	t.Helper()
+	path := "/api/v1/taxpayers/" + tin + "/history?date=" + day
+	if !cutoff.IsZero() {
+		path += "&recorded_at=" + cutoff.UTC().Format(time.RFC3339Nano)
+	}
+	return s.request(t, tokenAuditorA, http.MethodGet, path, "", "")
+}
+
+// e2kStaffView projects a stored profile the way the history route does.
+func e2kStaffView(profile party.Profile, day string) party.Profile {
+	view := TaxpayerHistory{EffectiveProfile: EffectiveProfile{Profile: profile}, Date: day}
+	view.projectForStaff()
+	return view.Profile
+}
+
 func e2kAssertAddress(t *testing.T, profile party.Profile, want string) {
 	t.Helper()
 	if len(profile.Addresses) == 0 || profile.Addresses[0].FirstLine == nil ||
@@ -82,11 +112,13 @@ func e2kAssertAddress(t *testing.T, profile party.Profile, want string) {
 	}
 }
 
+// e2kAssertName checks a profile read through the route, where staff see the
+// given name and the family name initials only.
 func e2kAssertName(t *testing.T, profile party.Profile, given, family string) {
 	t.Helper()
-	if profile.GivenNames == nil || *profile.GivenNames != given ||
-		profile.FamilyName == nil || *profile.FamilyName != family {
-		t.Fatalf("profile name = %v/%v, want %s %s",
+	if profile.GivenNames == nil || *profile.GivenNames != protected.Name(given) ||
+		profile.FamilyName == nil || *profile.FamilyName != protected.Initials(family) {
+		t.Fatalf("profile name = %v/%v, want the staff view of %s %s",
 			profile.GivenNames, profile.FamilyName, given, family)
 	}
 }
@@ -136,19 +168,32 @@ func TestE2kCase1EffectiveDateReconstructionAcrossChanges(t *testing.T) {
 	e2kSubmitComplete(t, s, future.Reference)
 	e2kApproveAmendment(t, s, future.Reference, "2025-01-01")
 
-	got, err := s.svc.EffectiveProfileAsOf(t.Context(), approved.Party, "2024-06-30", time.Time{})
-	if err != nil {
-		t.Fatalf("reconstruct as of 2024-06-30: %v", err)
-	}
+	got := e2kHistory(t, s, approved.Taxpayer.TIN, "2024-06-30", time.Time{})
 	if got.Revision != 5 || got.EffectiveDate != "2024-03-01" {
 		t.Fatalf("reconstructed revision/effective date = %d/%s, want 5/2024-03-01",
 			got.Revision, got.EffectiveDate)
 	}
 	e2kAssertName(t, got.Profile, "Katherine", "Johnson")
 	e2kAssertAddress(t, got.Profile, "4 Fourth St")
-	want := e2kProfileRevision(t, s, approved.Party, 5)
-	if !reflect.DeepEqual(got.Profile, want) {
-		t.Fatalf("reconstructed profile mixed versions: got %+v want %+v", got.Profile, want)
+	want := e2kStaffView(e2kProfileRevision(t, s, approved.Party, 5), "2024-06-30")
+	if gotJSON, wantJSON := mustJSON(t, got.Profile), mustJSON(t, want); gotJSON != wantJSON {
+		t.Fatalf("reconstructed profile mixed versions: got %s want %s", gotJSON, wantJSON)
+	}
+	// Each earlier boundary returns the single revision in force that day.
+	for _, boundary := range []struct {
+		day      string
+		revision int
+		address  string
+	}{
+		{"2020-01-15", 1, "1 Main St"}, {"2021-05-31", 1, "1 Main St"}, {"2021-06-01", 2, "1 Main St"},
+		{"2022-06-01", 3, "2 Second St"}, {"2023-05-31", 3, "2 Second St"}, {"2023-06-01", 4, "2 Second St"},
+		{"2024-02-29", 4, "2 Second St"}, {"2025-01-01", 6, "5 Future St"},
+	} {
+		at := e2kHistory(t, s, approved.Taxpayer.TIN, boundary.day, time.Time{})
+		if at.Revision != boundary.revision {
+			t.Fatalf("revision on %s = %d, want %d", boundary.day, at.Revision, boundary.revision)
+		}
+		e2kAssertAddress(t, at.Profile, boundary.address)
 	}
 	if got := scalarInt(t, s.store,
 		`SELECT count(*) FROM profile_effective_interval WHERE party = $1`, approved.Party); got != 6 {
@@ -171,21 +216,13 @@ func TestE2kCase2RecordingCutoffHidesLaterRecordedCorrection(t *testing.T) {
 	clk.Set(correctionRecorded)
 	e2kApproveAmendment(t, s, amendment, "2024-06-30")
 
-	before, err := s.svc.EffectiveProfileAsOf(t.Context(), approved.Party, "2024-06-30",
-		correctionRecorded.Add(-time.Minute))
-	if err != nil {
-		t.Fatalf("reconstruct before correction recording: %v", err)
-	}
+	before := e2kHistory(t, s, approved.Taxpayer.TIN, "2024-06-30", correctionRecorded.Add(-time.Minute))
 	if before.Revision != 1 || before.Profile.FinancialYearEnd == nil ||
 		*before.Profile.FinancialYearEnd != "02-28" {
 		t.Fatalf("pre-correction effective year end = revision %d value %v, want 02-28",
 			before.Revision, before.Profile.FinancialYearEnd)
 	}
-	after, err := s.svc.EffectiveProfileAsOf(t.Context(), approved.Party, "2024-06-30",
-		correctionRecorded)
-	if err != nil {
-		t.Fatalf("reconstruct at correction recording: %v", err)
-	}
+	after := e2kHistory(t, s, approved.Taxpayer.TIN, "2024-06-30", correctionRecorded)
 	if after.Revision != 2 || after.EffectiveDate != "2024-06-30" ||
 		after.Profile.FinancialYearEnd == nil || *after.Profile.FinancialYearEnd != "12-31" {
 		t.Fatalf("post-correction effective year end = %+v", after)
@@ -207,19 +244,13 @@ func TestE2kCase3EffectiveDateBoundary(t *testing.T) {
 	assertStatus(t, submitDraft(t, s, tokenOwner, amendment.Reference, 1, ""), http.StatusOK)
 	e2kApproveAmendment(t, s, amendment.Reference, "2024-06-30")
 
-	onDate, err := s.svc.EffectiveProfileAsOf(t.Context(), approved.Party, "2024-06-30", time.Time{})
-	if err != nil {
-		t.Fatalf("reconstruct on effective date: %v", err)
-	}
+	onDate := e2kHistory(t, s, approved.Taxpayer.TIN, "2024-06-30", time.Time{})
 	if onDate.Revision != 2 {
 		t.Fatalf("revision on 2024-06-30 = %d, want 2", onDate.Revision)
 	}
 	e2kAssertAddress(t, onDate.Profile, "2 Boundary Road")
 
-	priorDate, err := s.svc.EffectiveProfileAsOf(t.Context(), approved.Party, "2024-06-29", time.Time{})
-	if err != nil {
-		t.Fatalf("reconstruct before effective date: %v", err)
-	}
+	priorDate := e2kHistory(t, s, approved.Taxpayer.TIN, "2024-06-29", time.Time{})
 	if priorDate.Revision != 1 || priorDate.EffectiveDate != "2024-01-01" {
 		t.Fatalf("revision on 2024-06-29 = %d/%s, want 1/2024-01-01",
 			priorDate.Revision, priorDate.EffectiveDate)
@@ -244,20 +275,13 @@ func TestE2kCase4RecordingCutoffBoundary(t *testing.T) {
 	assertStatus(t, submitDraft(t, s, tokenOwner, amendment.Reference, 1, ""), http.StatusOK)
 	e2kApproveAmendment(t, s, amendment.Reference, "2024-06-30")
 
-	atCutoff, err := s.svc.EffectiveProfileAsOf(t.Context(), approved.Party, "2024-06-30", recordedAt)
-	if err != nil {
-		t.Fatalf("reconstruct at cutoff: %v", err)
-	}
+	atCutoff := e2kHistory(t, s, approved.Taxpayer.TIN, "2024-06-30", recordedAt)
 	if atCutoff.Revision != 2 {
 		t.Fatalf("revision at exact recording cutoff = %d, want 2", atCutoff.Revision)
 	}
 	e2kAssertAddress(t, atCutoff.Profile, "2 Cutoff Road")
 
-	beforeCutoff, err := s.svc.EffectiveProfileAsOf(t.Context(), approved.Party, "2024-06-30",
-		recordedAt.Add(-time.Microsecond))
-	if err != nil {
-		t.Fatalf("reconstruct strictly before cutoff: %v", err)
-	}
+	beforeCutoff := e2kHistory(t, s, approved.Taxpayer.TIN, "2024-06-30", recordedAt.Add(-time.Microsecond))
 	if beforeCutoff.Revision != 1 {
 		t.Fatalf("revision before recording cutoff = %d, want 1", beforeCutoff.Revision)
 	}
@@ -309,7 +333,7 @@ func TestE2kCase5AppendOnlyCorrections(t *testing.T) {
 
 	e2kAssertOriginalFactUnchanged(t, s, approved.Party, fieldPath, original)
 	e2kAssertCorrectionRowsGrew(t, s, approved.Party, fieldPath, origIntervalCount)
-	e2kAssertCorrectionSupersedes(t, s, approved.Party, correctionRecorded)
+	e2kAssertCorrectionSupersedes(t, s, approved.Taxpayer.TIN, correctionRecorded)
 	e2kAssertFactsImmutable(t, s, approved.Party)
 }
 
@@ -351,22 +375,15 @@ func e2kAssertCorrectionRowsGrew(t *testing.T, s *testServer, partyRef, fieldPat
 	}
 }
 
-func e2kAssertCorrectionSupersedes(t *testing.T, s *testServer, partyRef string, correctionRecorded time.Time) {
+func e2kAssertCorrectionSupersedes(t *testing.T, s *testServer, tin string, correctionRecorded time.Time) {
 	t.Helper()
 	// The later-recorded backdated correction supersedes the earlier fact.
-	latest, err := s.svc.EffectiveProfileAsOf(t.Context(), partyRef, "2024-06-30", time.Time{})
-	if err != nil {
-		t.Fatalf("reconstruct after correction: %v", err)
-	}
+	latest := e2kHistory(t, s, tin, "2024-06-30", time.Time{})
 	if latest.Revision != 2 || latest.Profile.FinancialYearEnd == nil ||
 		*latest.Profile.FinancialYearEnd != "12-31" {
 		t.Fatalf("superseding correction not effective: %+v", latest)
 	}
-	pre, err := s.svc.EffectiveProfileAsOf(t.Context(), partyRef, "2024-06-30",
-		correctionRecorded.Add(-time.Minute))
-	if err != nil {
-		t.Fatalf("reconstruct with pre-correction cutoff: %v", err)
-	}
+	pre := e2kHistory(t, s, tin, "2024-06-30", correctionRecorded.Add(-time.Minute))
 	if pre.Revision != 1 || pre.Profile.FinancialYearEnd == nil ||
 		*pre.Profile.FinancialYearEnd != "02-28" {
 		t.Fatalf("pre-correction knowledge = %+v", pre)
@@ -432,10 +449,7 @@ func TestE2kCase6AllAttributesCovered(t *testing.T) {
 	assertStatus(t, submit, http.StatusOK)
 	e2kApproveAmendment(t, s, amendment.Reference, "2024-06-30")
 
-	facts, err := s.svc.ProfileChangeFacts(t.Context(), approved.Party, "2024-06-30", time.Time{})
-	if err != nil {
-		t.Fatalf("load profile change facts: %v", err)
-	}
+	facts := profileChangeFacts(t, s, approved.Party, "2024-06-30", time.Time{})
 	expected := map[string]string{
 		"/profile/given_names":            `"Katherine"`,
 		"/profile/family_name":            `"Johnson"`,
@@ -445,7 +459,7 @@ func TestE2kCase6AllAttributesCovered(t *testing.T) {
 		"/profile/primary_sector":         `"4690"`,
 	}
 	e2kAssertProfileChangeFacts(t, facts, expected, recordedAt)
-	e2kAssertReconstructedAllAttributes(t, s, approved.Party)
+	e2kAssertReconstructedAllAttributes(t, s, approved.Taxpayer.TIN)
 	e2kAssertProfileIntervalAudit(t, s, approved.Party, amendment.Reference, expected)
 	e2kAssertChangeCiphertext(t, s, approved.Party)
 }
@@ -465,15 +479,12 @@ func e2kAssertProfileChangeFacts(t *testing.T, facts []ProfileFieldFact,
 	}
 }
 
-func e2kAssertReconstructedAllAttributes(t *testing.T, s *testServer, partyRef string) {
+func e2kAssertReconstructedAllAttributes(t *testing.T, s *testServer, tin string) {
 	t.Helper()
-	reconstructed, err := s.svc.EffectiveProfileAsOf(t.Context(), partyRef, "2024-06-30", time.Time{})
-	if err != nil {
-		t.Fatalf("reconstruct all attributes: %v", err)
-	}
+	reconstructed := e2kHistory(t, s, tin, "2024-06-30", time.Time{})
 	e2kAssertName(t, reconstructed.Profile, "Katherine", "Johnson")
 	e2kAssertAddress(t, reconstructed.Profile, "2 Secret Road")
-	if reconstructed.Profile.BankReference == nil || *reconstructed.Profile.BankReference != e2eNewBankToken ||
+	if reconstructed.Profile.BankReference == nil || *reconstructed.Profile.BankReference != protected.LastFour(e2eNewBankToken) ||
 		reconstructed.Profile.FinancialYearEnd == nil || *reconstructed.Profile.FinancialYearEnd != "12-31" ||
 		reconstructed.Profile.PrimarySector == nil || *reconstructed.Profile.PrimarySector != "4690" {
 		t.Fatalf("reconstructed all attributes = %+v", reconstructed.Profile)
@@ -548,10 +559,7 @@ func TestE2kCase7IdempotentRecording(t *testing.T) {
 	history := scalarInt(t, s.store,
 		`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2`,
 		approved.Party, ActionProfileIntervalRecorded)
-	before, err := s.svc.EffectiveProfileAsOf(t.Context(), approved.Party, "2024-06-30", time.Time{})
-	if err != nil {
-		t.Fatalf("reconstruct before replay: %v", err)
-	}
+	before := e2kHistory(t, s, approved.Taxpayer.TIN, "2024-06-30", time.Time{})
 
 	for attempt := 0; attempt < 2; attempt++ {
 		err := s.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
@@ -578,10 +586,7 @@ func TestE2kCase7IdempotentRecording(t *testing.T) {
 		approved.Party, ActionProfileIntervalRecorded); got != history {
 		t.Fatalf("audit rows after replay = %d, want %d", got, history)
 	}
-	after, err := s.svc.EffectiveProfileAsOf(t.Context(), approved.Party, "2024-06-30", time.Time{})
-	if err != nil {
-		t.Fatalf("reconstruct after replay: %v", err)
-	}
+	after := e2kHistory(t, s, approved.Taxpayer.TIN, "2024-06-30", time.Time{})
 	if !reflect.DeepEqual(before, after) {
 		t.Fatalf("reconstruction changed after replay: %+v -> %+v", before, after)
 	}
@@ -617,28 +622,38 @@ func TestE2kValidationErrorsAndMissingKnowledge(t *testing.T) {
 		t.Fatalf("interval rows after invalid effective date = %d, want 1", got)
 	}
 
-	e2kAssertEffectiveProfileErrors(t, s, approved.Party)
+	e2kAssertEffectiveProfileErrors(t, s, approved.Taxpayer.TIN)
 	e2kAssertInvalidIntervalInputs(t, s, approved.Party)
 	e2kAssertProfileFactRedaction(t, approved.Party)
 }
 
-func e2kAssertEffectiveProfileErrors(t *testing.T, s *testServer, partyRef string) {
+// e2kOtherTIN returns a well-formed TIN that no taxpayer holds, found by
+// varying the final digits of an issued one until the checksum passes.
+func e2kOtherTIN(s *testServer, issued string) string {
+	prefix := issued[:len(issued)-2]
+	for n := range 100 {
+		candidate := fmt.Sprintf("%s%02d", prefix, n)
+		if candidate != issued && s.svc.pack.TINRule().ValidTIN(candidate) {
+			return candidate
+		}
+	}
+	return issued
+}
+
+func e2kAssertEffectiveProfileErrors(t *testing.T, s *testServer, tin string) {
 	t.Helper()
-	if _, err := s.svc.EffectiveProfileAsOf(t.Context(), partyRef, "not-a-date", time.Time{}); err == nil {
-		t.Fatal("EffectiveProfileAsOf invalid date = nil, want error")
-	}
-	if _, err := s.svc.EffectiveProfileAsOf(t.Context(), partyRef, "2020-01-01", time.Time{}); !errors.Is(err, domain.ErrNotFound) {
-		t.Fatalf("EffectiveProfileAsOf before first effective date = %v, want not found", err)
-	}
-	if _, err := s.svc.EffectiveProfileAsOf(t.Context(), "", "2024-01-10", time.Time{}); !errors.Is(err, domain.ErrNotFound) {
-		t.Fatalf("EffectiveProfileAsOf empty party = %v, want not found", err)
-	}
-	if _, err := s.svc.ProfileChangeFacts(t.Context(), partyRef, "bad", time.Time{}); err == nil {
-		t.Fatal("ProfileChangeFacts invalid date = nil, want error")
-	}
-	emptyFacts, err := s.svc.ProfileChangeFacts(t.Context(), "party-unknown", "2024-01-10", time.Time{})
-	if err != nil || len(emptyFacts) != 0 {
-		t.Fatalf("ProfileChangeFacts unknown party = %+v/%v, want empty", emptyFacts, err)
+	for _, tc := range []struct {
+		name, tin, day string
+		status         int
+	}{
+		{"invalid date", tin, "not-a-date", http.StatusUnprocessableEntity},
+		{"before the first effective date", tin, "2020-01-01", http.StatusNotFound},
+		{"unknown taxpayer", e2kOtherTIN(s, tin), "2024-01-10", http.StatusNotFound},
+	} {
+		rec := e2kHistoryRequest(t, s, tc.tin, tc.day, time.Time{})
+		if rec.Code != tc.status {
+			t.Fatalf("history %s status = %d, want %d: %s", tc.name, rec.Code, tc.status, rec.Body.String())
+		}
 	}
 }
 

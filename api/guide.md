@@ -350,6 +350,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/parties/account-binding` | `post_api_v1_parties_account_binding` |
 | POST | `/api/v1/parties/field-packets` | `post_api_v1_parties_field_packets` |
 | POST | `/api/v1/parties/drafts` | `post_api_v1_parties_drafts` |
+| POST | `/api/v1/parties/identity-checks` | `post_api_v1_parties_identity_checks` |
 | GET | `/api/v1/parties/drafts/{id}` | `get_api_v1_parties_drafts_id` |
 | PUT | `/api/v1/parties/drafts/{id}` | `put_api_v1_parties_drafts_id` |
 | GET | `/api/v1/parties/drafts/{id}/completeness` | `get_api_v1_parties_drafts_id_completeness` |

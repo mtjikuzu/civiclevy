@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/clearance"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/party"
 )
@@ -38,7 +39,7 @@ func (s *Service) escalateRegistrationDeadlines(ctx context.Context, tx pgx.Tx, 
 				CaseReference: app.Reference, IdempotencyKey: stage.action + ":" + app.Reference + ":" + stage.episode,
 				Destination: "supervisor", TaskAction: stage.action, Deadline: due, Actor: actor, Office: app.Office, RequestID: requestID, Time: now,
 			}
-			if err := escalateRegistrationStage(ctx, tx, e); err != nil {
+			if err := s.escalateRegistrationStage(ctx, tx, e); err != nil {
 				return fmt.Errorf("escalate registration stage: %w", err)
 			}
 		}
@@ -46,12 +47,30 @@ func (s *Service) escalateRegistrationDeadlines(ctx context.Context, tx pgx.Tx, 
 	return nil
 }
 
-func escalateRegistrationStage(ctx context.Context, tx pgx.Tx, e outbox.TaskEscalation) error {
-	id, err := insertDeadlineNotice(ctx, tx, e)
-	if err != nil || id == 0 {
+// escalateRegistrationStage records an overdue stage as an already escalated
+// task notice through the clearance service, then emits its escalation event.
+// A stage already recorded for the same episode emits nothing a second time.
+func (s *Service) escalateRegistrationStage(ctx context.Context, tx pgx.Tx, e outbox.TaskEscalation) error {
+	if _, err := s.tasks.CommitCaseTx(ctx, tx, clearance.CaseCommand{
+		Reference: e.CaseReference, RetryKey: e.IdempotencyKey, At: e.Time,
+	}); err != nil {
 		return err
 	}
-	e.NoticeID = id
+	notice, created, err := s.tasks.EnqueueTaskTx(ctx, tx, clearance.EnqueueRequest{
+		CaseRef: e.CaseReference, RetryKey: e.IdempotencyKey,
+		Destination: e.Destination, Action: e.TaskAction,
+		TaskDetail: clearance.TaskDetail{
+			IdempotencyKey:       e.IdempotencyKey,
+			Deadline:             e.Deadline,
+			At:                   e.Time,
+			CorrelationReference: e.RequestID,
+			EscalatedEventID:     outbox.TaskEscalationEventID(e.IdempotencyKey),
+		},
+	})
+	if err != nil || !created {
+		return err
+	}
+	e.NoticeID = notice.ID
 	_, err = outbox.AppendTaskEscalation(ctx, tx, e)
 	return err
 }
@@ -79,7 +98,7 @@ func (s *Service) checkDigitalDeadline(ctx context.Context, tx pgx.Tx, app Appli
 	if !due.After(now) {
 		action, episode = reviewAction, strconv.Itoa(app.Revision)
 	}
-	return escalateRegistrationStage(ctx, tx, outbox.TaskEscalation{
+	return s.escalateRegistrationStage(ctx, tx, outbox.TaskEscalation{
 		CaseReference: app.Reference, IdempotencyKey: action + ":" + app.Reference + ":" + episode,
 		Destination: "supervisor", TaskAction: action, Deadline: due, Actor: actor, Office: app.Office, RequestID: requestID, Time: now,
 	})
