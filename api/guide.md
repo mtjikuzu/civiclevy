@@ -328,6 +328,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/audit/progress` | `get_api_v1_audit_progress` |
 | POST | `/api/v1/registrations/light` | `post_api_v1_registrations_light` |
 | GET | `/api/v1/registrations/{id}` | `get_api_v1_registrations_id` |
+| GET | `/api/v1/registrations/{id}/risk-assessments` | `reviewRegistrationRisk` |
 | GET | `/api/v1/registrations/{id}/changes` | `get_api_v1_registrations_id_changes` |
 | GET | `/api/v1/registrations/overdue-reviews` | `get_api_v1_registrations_overdue_reviews` |
 | GET | `/api/v1/registrations/controller-queue` | `get_api_v1_registrations_controller_queue` |
@@ -586,6 +587,12 @@ Operation families:
   opinion deadlines separately. Legal referrals pause the review clock until
   answered or withdrawn.
   `GET /api/v1/registrations/shared-contacts` groups current primary email and phone values shared by multiple parties in the checker’s office and field scope.
+  Supervisors use `GET /api/v1/registrations/{id}/risk-assessments` within
+  their current assignment to review registration and high-risk amendment
+  decisions. Append `?format=html` for the read-only view. Cite the application,
+  revision and stage when contesting a decision. Approval appears before
+  submission for each revision. Each score shows its original facts, weights,
+  rule, pack version and outcome, without identifying linked parties.
   `GET /api/v1/registrations/{id}/changes` returns a profile amendment's
   immutable before/after field changes for the requested `from_revision` and
   `to_revision` (or its captured pair by default), ordered by field path, with

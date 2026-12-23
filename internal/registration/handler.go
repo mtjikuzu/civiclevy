@@ -326,6 +326,7 @@ func NewHandler(svc *Service) http.Handler {
 	h.frequencyRoutes(mux)
 	h.printRoutes(mux)
 	h.noticeRoutes(mux)
+	h.riskReviewRoutes(mux)
 	mux.Handle("/api/v1/registrations/light", h.handleLight, httproute.POST(createApplicationAccess))
 	mux.Handle("/api/v1/registrations/{id}/pass/convert", h.handleConversion, httproute.POST(applicationOwnerAccess))
 	mux.Handle("/api/v1/registrations/{id}/pass/use", h.handlePassAction(actionPassUsed), httproute.POST(applicationOwnerAccess))

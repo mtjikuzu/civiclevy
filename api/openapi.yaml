@@ -1153,6 +1153,50 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/registrations/{id}/risk-assessments:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    get:
+      operationId: reviewRegistrationRisk
+      tags: [Registration]
+      summary: Review historical registration and high-risk amendment scores
+      description: Returns immutable decisions by descending application revision, approval before submission. Each matched fact adds its recorded weight once. Values are debtor counts, completed years for young owners, elapsed days for rapid VAT entry or 1 for a matched flag. Protected reads and refusals are audited. No linked dossiers are returned.
+      parameters:
+        - name: format
+          in: query
+          schema: {type: string, enum: [json, html], default: json}
+          description: Use html for a read-only supervisor view.
+      x-access-policy:
+        roles: [supervisor]
+        ownership: staff_same_office
+        office: application_serving_office
+        separation_of_duties: false
+        requires_principal: true
+        description: Supervisors may review scores within their current office, district and segment assignment.
+      responses:
+        '200':
+          description: Decisions for this application
+          content:
+            application/json:
+              schema: {type: array, items: { $ref: '#/components/schemas/RegistrationRiskReview' }}
+              example:
+                - application: draft-example
+                  application_revision: 1
+                  stage: submission
+                  assessed_at: '2026-01-10T08:00:00Z'
+                  pack_version: example-v1
+                  rule_id: risk.evaluate
+                  tier: HIGH
+                  total: 70
+                  contributions:
+                    - {factor: shared_bank_reference, value: 1, weight: 30}
+                    - {factor: repeat_debtor_director, value: 2, weight: 40}
+            text/html:
+              schema: {type: string}
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/registrations/{id}/changes:
     parameters:
       - $ref: '#/components/parameters/IdPath'
@@ -8239,6 +8283,27 @@ components:
         action: {type: string, enum: [recommend, return, revise, approve, reject, withdraw]}
         expected_revision: {type: integer, minimum: 1}
         start: {type: string, format: date, description: Required for revision and optional for approval.}
+    RegistrationRiskReview:
+      type: object
+      required: [application, application_revision, stage, assessed_at, pack_version, rule_id, tier, total, contributions]
+      properties:
+        application: {type: string}
+        application_revision: {type: integer, minimum: 1}
+        stage: {type: string, enum: [submission, approval]}
+        assessed_at: {type: string, format: date-time}
+        pack_version: {type: string}
+        rule_id: {type: string}
+        tier: {type: string, enum: [LOW, MEDIUM, HIGH]}
+        total: {type: integer, minimum: 0}
+        contributions:
+          type: array
+          items:
+            type: object
+            required: [factor, value, weight]
+            properties:
+              factor: {type: string}
+              value: {type: integer}
+              weight: {type: integer}
     OwnerNoticeStatus:
       type: object
       required: [id, state, attempts, revision, retryable]
