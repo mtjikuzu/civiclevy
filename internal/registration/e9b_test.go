@@ -63,10 +63,7 @@ func TestE9bDeregistrationRevokesBeforeDeliveryAndSignsNotice(t *testing.T) {
 	deliverCredential(t, s, ActionCompleted, fx.app.Reference)
 	deliverCredential(t, s, ActionTypeRegistrationActivated, fx.vat.Reference)
 	req := e4cProposeDeregistration(t, fx, "CESS-E9B")
-	_, err := s.svc.ApproveTaxpayerStatus(t.Context(), e4bChecker, "req-e9b", fx.app.Taxpayer.TIN, req.Reference, TypeStatusDecisionRequest{Revision: stringInt(1), Reason: stringPtr("independent closure")})
-	if err != nil {
-		t.Fatal(err)
-	}
+	assertStatus(t, e4cAttemptApproval(t, fx, req.Reference), http.StatusOK)
 	e4dAssertCredentialsInvalidated(t, fx)
 	assertStatusBits(t, s, fx.app.TaxpayerRef, true, true)
 	deliverCredential(t, s, outbox.ActionDeregistrationNotice, req.Reference)
@@ -169,10 +166,7 @@ func TestE9bDelayedIssuanceCannotResurrectTerminalCredentials(t *testing.T) {
 	t.Parallel()
 	fx := newE4cFixture(t, "000000986", "Lara", "Lane")
 	req := e4cProposeDeregistration(t, fx, "CESS-LATE")
-	_, err := fx.s.svc.ApproveTaxpayerStatus(t.Context(), e4bChecker, "req-late", fx.app.Taxpayer.TIN, req.Reference, TypeStatusDecisionRequest{Revision: stringInt(1), Reason: stringPtr("independent closure")})
-	if err != nil {
-		t.Fatal(err)
-	}
+	assertStatus(t, e4cAttemptApproval(t, fx, req.Reference), http.StatusOK)
 	deliverCredential(t, fx.s, ActionCompleted, fx.app.Reference)
 	deliverCredential(t, fx.s, ActionTypeRegistrationActivated, fx.vat.Reference)
 	assertStatusBits(t, fx.s, fx.app.TaxpayerRef)

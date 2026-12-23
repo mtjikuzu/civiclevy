@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
@@ -528,16 +528,97 @@ func TestE3bApprovalRefusals(t *testing.T) {
 	}
 }
 
+// assertMaintenanceCommandLocked proves the real maintenance command is refused
+// while the tax type is locked. The route would otherwise activate an approved
+// registration or accept the idempotent activation of an active one.
+func assertMaintenanceCommandLocked(t *testing.T, s *testServer, tin, registration string) {
+	t.Helper()
+	rec := s.request(t, tokenService, http.MethodPost, typeActionPath(tin, registration, "activate"), "{}", "")
+	assertStatus(t, rec, http.StatusConflict)
+}
+
+// assertMaintenanceCommandAllowed proves the real maintenance command proceeds
+// while the tax type is unlocked. Activating an already active registration is
+// idempotent and leaves no new rows behind.
+func assertMaintenanceCommandAllowed(t *testing.T, s *testServer, tin, registration string) {
+	t.Helper()
+	rec := s.request(t, tokenService, http.MethodPost, typeActionPath(tin, registration, "activate"), "{}", "")
+	assertStatus(t, rec, http.StatusOK)
+	if reg := decodeTypeRegistration(t, rec); reg.Reference != registration || reg.State != TypeRegistrationStateActive {
+		t.Fatalf("allowed maintenance returned registration %+v, want active %s", reg, registration)
+	}
+}
+
+// assertTransferCommandLocked proves the real relocation command is refused by
+// the active reservation and creates no transfer case.
+func assertTransferCommandLocked(t *testing.T, s *testServer, tin, taxpayerRef, caseRef string) {
+	t.Helper()
+	before := transferCaseCount(t, s, taxpayerRef)
+	rec := s.request(t, tokenOwner, http.MethodPost, e5RelocationPath(tin),
+		mustJSON(t, RelocationRequest{Address: relocationAddress("HOME"), Reason: "blocked by lock"}), "")
+	assertStatus(t, rec, http.StatusConflict)
+	issue, ok := findIssue(decodeProblem(t, rec).Errors, pointerActiveReservation)
+	if !ok || issue.Reason != reasonReservationConflict || !strings.Contains(issue.Detail, caseRef) {
+		t.Fatalf("refused transfer problem = %+v, want reservation conflict naming %s", decodeProblem(t, rec).Errors, caseRef)
+	}
+	requireEqual(t, "transfer cases after refused relocation", transferCaseCount(t, s, taxpayerRef), before)
+}
+
+// assertTransferCommandAllowed proves the real relocation and withdrawal
+// commands proceed while unlocked and leave no transfer reservation behind.
+func assertTransferCommandAllowed(t *testing.T, s *testServer, tin, taxpayerRef string) {
+	t.Helper()
+	rec := s.request(t, tokenOwner, http.MethodPost, e5RelocationPath(tin),
+		mustJSON(t, RelocationRequest{Address: relocationAddress("HOME"), Reason: "allowed while unlocked"}), "")
+	assertStatus(t, rec, http.StatusOK)
+	c := decodeTransferCase(t, rec)
+	if c.State != TransferStatePending {
+		t.Fatalf("allowed transfer state = %q, want pending", c.State)
+	}
+	requireRows(t, s, "stored allowed transfer case", 1,
+		`SELECT count(*) FROM transfer_case WHERE reference = $1 AND taxpayer = $2`, c.Reference, taxpayerRef)
+	withdraw := s.request(t, tokenOwner, http.MethodPost, "/api/v1/transfers/"+c.Reference+"/withdraw",
+		actionBody(t, 1, "cleanup after allowed check"), "")
+	assertStatus(t, withdraw, http.StatusOK)
+	requireEqual(t, "transfer reservation after withdrawal", transferReservationCount(t, s, taxpayerRef), int64(0))
+}
+
+// assertCorrectionCommandAllowed proves the real correction command (a draft
+// revision) proceeds and stores the new revision.
+func assertCorrectionCommandAllowed(t *testing.T, s *testServer) {
+	t.Helper()
+	draft := createDraft(t, s, tokenOwner, "individual", "full", validIndividual())
+	rec := s.request(t, tokenOwner, http.MethodPost, revisePath(draft.Reference),
+		mustJSON(t, map[string]any{
+			"revision": 1, "reason": "correct draft", "profile": validIndividual(),
+		}), "")
+	assertStatus(t, rec, http.StatusOK)
+	if app := decodeApp(t, rec); app.State != StateDraft || app.Revision != 2 {
+		t.Fatalf("corrected draft = %+v, want draft revision 2", app)
+	}
+	requireEqual(t, "corrected draft revision", scalarInt(t, s.store,
+		`SELECT revision FROM party_application WHERE reference = $1`, draft.Reference), int64(2))
+	cleanup := s.request(t, tokenOwner, http.MethodPost, withdrawPath(draft.Reference),
+		actionBody(t, 2, "cleanup corrected draft"), "")
+	assertStatus(t, cleanup, http.StatusOK)
+}
+
+// assertPaymentCommandAllowed proves the real Accounting payment snapshot
+// command proceeds and stores one new snapshot.
+func assertPaymentCommandAllowed(t *testing.T, s *testServer, registration string) {
+	t.Helper()
+	before := scalarInt(t, s.store,
+		`SELECT count(*) FROM registration_balance_snapshot WHERE registration = $1`, registration)
+	rec := postBalance(t, s, registration, creditBalance("25.00"))
+	assertStatus(t, rec, http.StatusOK)
+	requireEqual(t, "stored balance snapshots after payment", scalarInt(t, s.store,
+		`SELECT count(*) FROM registration_balance_snapshot WHERE registration = $1`, registration), before+1)
+}
+
 func TestE3bPendingCaseLocksMaintenanceAndTransferAllowsCorrectionsAndPayments(t *testing.T) {
 	t.Parallel()
 	fx := newE3bFixture(t, "000000611", "Xena", "Xray")
 	c := e3bOpenCase(t, fx, "locking")
-
-	e3bAssertOperationsLocked(t, fx, c, []TaxTypeOperation{TaxTypeOperationMaintenance, TaxTypeOperationTransfer})
-	e3bAssertOperationsAllowed(t, fx, []TaxTypeOperation{TaxTypeOperationCorrection, TaxTypeOperationPayment}, "while pending")
-	if err := fx.s.svc.AuthorizeTaxTypeOperation(t.Context(), fx.vat.Reference, TaxTypeOperation("unknown")); api.Status(err) != 422 {
-		t.Fatalf("unknown operation error = %v (status %d), want 422", err, api.Status(err))
-	}
 
 	// A conflicting actual maintenance command is refused with the typed lock.
 	today := fixedInstant.Format("2006-01-02")
@@ -553,6 +634,22 @@ func TestE3bPendingCaseLocksMaintenanceAndTransferAllowsCorrectionsAndPayments(t
 	if !errors.As(err, &locked) {
 		t.Fatalf("maintenance command error = %v, want SuspensionLockedError", err)
 	}
+	if locked.CaseReference != c.Reference || locked.TaxType != "vat" || locked.Operation != TaxTypeOperationMaintenance {
+		t.Fatalf("maintenance lock = %+v, want case %s on vat", locked, c.Reference)
+	}
+	requireRows(t, fx.s, "pending type status requests after lock refusal", 0,
+		`SELECT count(*) FROM type_registration_status_request WHERE registration = $1 AND decision_state = 'pending'`,
+		fx.vat.Reference)
+
+	// The real transfer command is refused by the reservation the case holds.
+	assertTransferCommandLocked(t, fx.s, fx.app.Taxpayer.TIN, fx.app.TaxpayerRef, c.Reference)
+	requireEqual(t, "registered transfer reservations", scalarInt(t, fx.s.store,
+		`SELECT count(*) FROM registration_reservation WHERE taxpayer = $1 AND holder_kind = $2`,
+		fx.app.TaxpayerRef, ReservationHolderTransfer), int64(0))
+
+	// Corrections and payments proceed while the case is pending.
+	assertCorrectionCommandAllowed(t, fx.s)
+	assertPaymentCommandAllowed(t, fx.s, fx.vat.Reference)
 
 	// Database layer: direct configuration and transfer updates are refused.
 	e3bAssertSuspensionLockViolation(t, fx,
@@ -569,38 +666,30 @@ func TestE3bPendingCaseLocksMaintenanceAndTransferAllowsCorrectionsAndPayments(t
 	if rejected.State != SuspensionCaseStateRejected || rejected.ClosedAt == nil {
 		t.Fatalf("rejected case = %+v", rejected)
 	}
-	e3bAssertOperationsAllowed(t, fx, []TaxTypeOperation{
-		TaxTypeOperationMaintenance, TaxTypeOperationTransfer,
-		TaxTypeOperationCorrection, TaxTypeOperationPayment,
-	}, "after rejection")
+	assertMaintenanceCommandAllowed(t, fx.s, fx.app.Taxpayer.TIN, fx.vat.Reference)
+	assertTransferCommandAllowed(t, fx.s, fx.app.Taxpayer.TIN, fx.app.TaxpayerRef)
+	assertCorrectionCommandAllowed(t, fx.s)
+	assertPaymentCommandAllowed(t, fx.s, fx.vat.Reference)
 	e3bAssertDirectUpdateAllowed(t, fx, `UPDATE type_registration SET updated_at = updated_at WHERE reference = $1`,
 		"maintenance update after rejection = %v, want nil")
 	e3bAssertDirectUpdateAllowed(t, fx, `UPDATE type_registration SET taxpayer = taxpayer WHERE reference = $1`,
 		"transfer update after rejection = %v, want nil")
 }
 
-func e3bAssertOperationsLocked(t *testing.T, fx *e3bFixture, c SuspensionCase, operations []TaxTypeOperation) {
-	t.Helper()
-	for _, operation := range operations {
-		err := fx.s.svc.AuthorizeTaxTypeOperation(t.Context(), fx.vat.Reference, operation)
-		var locked *SuspensionLockedError
-		if !errors.As(err, &locked) {
-			t.Fatalf("%s operation error = %v, want SuspensionLockedError", operation, err)
-		}
-		if locked.CaseReference != c.Reference || locked.TaxType != "vat" || locked.Operation != operation {
-			t.Fatalf("lock error = %+v", locked)
-		}
-		if api.Status(err) != 409 {
-			t.Fatalf("%s operation status = %d, want 409", operation, api.Status(err))
-		}
-	}
-}
-
 func e3bAssertOperationsAllowed(t *testing.T, fx *e3bFixture, operations []TaxTypeOperation, phase string) {
 	t.Helper()
 	for _, operation := range operations {
-		if err := fx.s.svc.AuthorizeTaxTypeOperation(t.Context(), fx.vat.Reference, operation); err != nil {
-			t.Fatalf("%s operation %s = %v, want nil", operation, phase, err)
+		switch operation {
+		case TaxTypeOperationMaintenance:
+			assertMaintenanceCommandAllowed(t, fx.s, fx.app.Taxpayer.TIN, fx.vat.Reference)
+		case TaxTypeOperationTransfer:
+			assertTransferCommandAllowed(t, fx.s, fx.app.Taxpayer.TIN, fx.app.TaxpayerRef)
+		case TaxTypeOperationCorrection:
+			assertCorrectionCommandAllowed(t, fx.s)
+		case TaxTypeOperationPayment:
+			assertPaymentCommandAllowed(t, fx.s, fx.vat.Reference)
+		default:
+			t.Fatalf("%s operation %q has no real command assertion", phase, operation)
 		}
 	}
 }
@@ -979,12 +1068,6 @@ func e3bAssertZeroServiceErrors(t *testing.T) {
 	if _, err := zero.RejectSuspensionCase(ctx, e3bFinalChecker, "req", "ref", SuspensionCaseDecisionRequest{}); err == nil {
 		t.Fatal("zero service reject = nil error, want error")
 	}
-	if err := zero.AuthorizeTaxTypeOperation(ctx, "vat", TaxTypeOperationMaintenance); err == nil {
-		t.Fatal("zero service lock guard = nil error, want error")
-	}
-	if err := zero.AuthorizeTaxTypeOperation(ctx, "vat", TaxTypeOperationCorrection); err != nil {
-		t.Fatalf("zero service correction guard = %v, want nil", err)
-	}
 }
 
 func e3bAssertGateAuthorityErrors(t *testing.T, fx *e3bFixture, c SuspensionCase) {
@@ -1245,9 +1328,6 @@ func TestE3bSuspensionStoreHelperErrorsOnClosedStore(t *testing.T) {
 		})
 	}); err == nil {
 		t.Fatal("recordSuspensionTask on closed store = nil error, want error")
-	}
-	if err := fx.s.svc.AuthorizeTaxTypeOperation(ctx, c.Registration, TaxTypeOperationTransfer); err == nil {
-		t.Fatal("AuthorizeTaxTypeOperation on closed store = nil error, want error")
 	}
 }
 

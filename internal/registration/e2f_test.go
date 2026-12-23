@@ -10,7 +10,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/party"
 )
@@ -81,13 +80,6 @@ func walkInSubmitBody(t *testing.T, walkIn, extra map[string]any) string {
 	return mustJSON(t, body)
 }
 
-func makerPrincipal() auth.Principal {
-	return auth.Principal{
-		ID: "principal-maker-a", Roles: []auth.Role{auth.RoleMaker},
-		Office: auth.Office("A"), Offices: []auth.Office{"A"},
-	}
-}
-
 func assertE2fDraftUnchanged(t *testing.T, s *testServer, reference, partyRef string) {
 	t.Helper()
 	const oldBank = "BANKREF12345"
@@ -155,16 +147,10 @@ func TestE2fCase1WalkInRepresentativeWithoutDigitalBankAuthorityRefused(t *testi
 	assertE2fDraftUnchanged(t, s, amendment, approved.Party)
 	assertE2fNoAuthorityRows(t, s, amendment)
 
-	_, err := s.svc.Submit(t.Context(), makerPrincipal(), "req-e2f-domain", second, SubmitRequest{
-		Revision: intPointer(1),
-		WalkIn: &WalkInRepresentative{
-			IdentityEvidenceReferences: []string{"REPIDENT001", "REPIDENT002"},
-			PowerOfAttorneyReferences:  []string{"POA12345678"},
-		},
-	})
-	if !errors.Is(err, ErrWalkInBankAuthority) || !errors.Is(err, domain.ErrForbidden) {
-		t.Fatalf("walk-in bank edit error = %v, want ErrWalkInBankAuthority/forbidden", err)
-	}
+	rec = s.request(t, tokenMakerA, http.MethodPost, submitPath(second), body, "")
+	assertStatus(t, rec, http.StatusForbidden)
+	assertE2fRefusalProblem(t, rec.Body.Bytes(), http.StatusForbidden,
+		"/profile/bank_reference", reasonDigitalBankAuthority)
 	assertE2fDraftUnchanged(t, s, second, approved.Party)
 	assertE2fNoAuthorityRows(t, s, second)
 }
@@ -182,8 +168,6 @@ func assertE2fNoAuthorityRows(t *testing.T, s *testServer, reference string) {
 		t.Fatalf("refusal audit rows = %d, want at least 1", got)
 	}
 }
-
-func intPointer(value int) *int { return &value }
 
 func TestE2fWalk(t *testing.T) {
 	t.Parallel()

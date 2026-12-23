@@ -511,7 +511,6 @@ func TestE5fSuspensionReservationBranches(t *testing.T) {
 	t.Parallel()
 	t.Run("open_case_reserve_storage_failure", e5fTestOpenCaseReservationBranches)
 	t.Run("type_status_suspension_clearance_reserve_conflict", e5fTestTypeStatusSuspensionReservationConflict)
-	t.Run("authorize_unknown_registration_and_storage_failure", e5fTestAuthorizeRegistrationReservationBranches)
 	t.Run("execute_and_close_release_failure", e5fTestExecuteCloseReleaseFailures)
 	t.Run("expiry_flag_and_release_failure", e5fTestExpiryFlagAndReleaseFailures)
 }
@@ -547,19 +546,6 @@ func e5fTestTypeStatusSuspensionReservationConflict(t *testing.T) {
 		typeStatusDecisionPath(fx.app.Taxpayer.TIN, fx.vat.Reference, statusReq.Reference, "approve"),
 		actionBody(t, 1, "verified"), "")
 	assertStatus(t, rec, http.StatusConflict)
-}
-
-func e5fTestAuthorizeRegistrationReservationBranches(t *testing.T) {
-	t.Parallel()
-	fx := newE3bFixture(t, "000000978", "Abel", "Ash")
-	if err := fx.s.svc.AuthorizeTaxTypeOperation(t.Context(), "typereg-missing-e5f", TaxTypeOperationMaintenance); err != nil {
-		t.Fatalf("AuthorizeTaxTypeOperation unknown registration = %v, want nil", err)
-	}
-	execR7bSQL(t, fx.s, `ALTER TABLE registration_reservation RENAME TO registration_reservation_e5f_gone`)
-	if err := fx.s.svc.AuthorizeTaxTypeOperation(t.Context(), fx.vat.Reference, TaxTypeOperationMaintenance); err == nil {
-		t.Fatal("AuthorizeTaxTypeOperation with missing reservation table = nil, want error")
-	}
-	execR7bSQL(t, fx.s, `ALTER TABLE registration_reservation_e5f_gone RENAME TO registration_reservation`)
 }
 
 func e5fTestExecuteCloseReleaseFailures(t *testing.T) {

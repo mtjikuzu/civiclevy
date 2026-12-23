@@ -157,10 +157,7 @@ func TestE9dNoDownloadOrIssuanceAfterDeregistration(t *testing.T) {
 	deliverCredential(t, s, ActionCompleted, fx.app.Reference)
 	e9dDownload(t, s)
 	req := e4cProposeDeregistration(t, fx, "CESS-E9D")
-	_, err := s.svc.ApproveTaxpayerStatus(t.Context(), e4bChecker, "req-e9d", fx.app.Taxpayer.TIN, req.Reference, TypeStatusDecisionRequest{Revision: stringInt(1), Reason: stringPtr("independent closure")})
-	if err != nil {
-		t.Fatal(err)
-	}
+	assertStatus(t, e4cAttemptApproval(t, fx, req.Reference), http.StatusOK)
 	assertStatus(t, s.request(t, tokenOwner, http.MethodGet, certificatePath, "", ""), http.StatusNotFound)
 	assertStatusBits(t, s, fx.app.TaxpayerRef, true)
 	// The refused download minted no serial and added no reprint row. The one

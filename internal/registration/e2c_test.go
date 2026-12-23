@@ -10,10 +10,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
-	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/party"
 )
 
@@ -64,17 +62,6 @@ func e2cOrgProfile(legalForm string) map[string]any {
 
 func e2cProfileWithForm(form string) party.Profile {
 	return party.Profile{LegalForm: &form}
-}
-
-func e2cOwnerPrincipal() auth.Principal {
-	return auth.Principal{ID: "principal-owner", Roles: []auth.Role{auth.RoleApplicant}}
-}
-
-func e2cCheckerPrincipal() auth.Principal {
-	return auth.Principal{
-		ID: "principal-checker-a", Roles: []auth.Role{auth.RoleChecker},
-		Office: "A", Offices: []auth.Office{"A"},
-	}
 }
 
 func e2cDraft(t *testing.T, s *testServer, purpose string, profile map[string]any, selections []any) party.Draft {
@@ -142,21 +129,6 @@ func TestE2cCase1ProhibitedTransitionOnSubmission(t *testing.T) {
 	approved := e2cApproveOrg(t, s, e2cOrgProfile("trust"), []any{})
 	amendment := e2cAmendment(t, s, e2cOrgProfile("private_company"))
 
-	revision := 1
-	_, err := s.svc.Submit(t.Context(), e2cOwnerPrincipal(), "req-e2c-1", amendment.Reference,
-		SubmitRequest{Revision: &revision})
-	var prohibited *ProhibitedLegalFormTransitionError
-	if !errors.As(err, &prohibited) {
-		t.Fatalf("Submit error = %v, want *ProhibitedLegalFormTransitionError", err)
-	}
-	if prohibited.From != "trust" || prohibited.To != "private_company" ||
-		prohibited.Rule != "legal_form.trust_immutable" || prohibited.PackVersion != "EXAMPLE-1" {
-		t.Fatalf("prohibited transition error = %+v", prohibited)
-	}
-	if !errors.Is(err, ErrProhibitedLegalFormTransition) || !errors.Is(err, domain.ErrInvalid) {
-		t.Fatalf("Submit error = %v, want sentinel and invalid domain code", err)
-	}
-
 	rec := submitDraft(t, s, tokenOwner, amendment.Reference, 1, "")
 	assertStatus(t, rec, http.StatusUnprocessableEntity)
 	problem := decodeProblem(t, rec)
@@ -202,27 +174,16 @@ func TestE2cCase2InvalidatesActiveTaxTypeSubmissionBeforeAndAfterClose(t *testin
 	}
 	amendment := e2cAmendment(t, s, e2cChangeLegalForm(profile, "private_company"))
 
-	revision := 1
-	_, err := s.svc.Submit(t.Context(), e2cOwnerPrincipal(), "req-e2c-2a", amendment.Reference,
-		SubmitRequest{Revision: &revision})
-	var invalidated *InvalidatesActiveTaxTypeError
-	if !errors.As(err, &invalidated) {
-		t.Fatalf("first Submit error = %v, want *InvalidatesActiveTaxTypeError", err)
-	}
-	if invalidated.From != "company" || invalidated.To != "private_company" ||
-		invalidated.PackVersion != "EXAMPLE-1" ||
-		len(invalidated.TaxTypes) != 1 || invalidated.TaxTypes[0] != "income_tax" {
-		t.Fatalf("invalidated tax type error = %+v", invalidated)
-	}
-	if !errors.Is(err, ErrLegalFormInvalidatesTaxType) || !errors.Is(err, domain.ErrInvalid) {
-		t.Fatalf("first Submit error = %v, want sentinel and invalid domain code", err)
-	}
-
 	rec := submitDraft(t, s, tokenOwner, amendment.Reference, 1, "")
 	assertStatus(t, rec, http.StatusUnprocessableEntity)
 	issue, ok := findIssue(decodeProblem(t, rec).Errors, "/profile/legal_form")
-	if !ok || issue.Reason != reasonInvalidatesActiveTaxType || !strings.Contains(issue.Detail, "income_tax") {
+	if !ok || issue.Reason != reasonInvalidatesActiveTaxType {
 		t.Fatalf("submit problem errors = %+v", decodeProblem(t, rec).Errors)
+	}
+	for _, want := range []string{"company", "private_company", "EXAMPLE-1", "income_tax"} {
+		if !strings.Contains(issue.Detail, want) {
+			t.Fatalf("invalidated tax type detail %q does not identify %q", issue.Detail, want)
+		}
 	}
 	e2cAssertPartyLegalForm(t, s, approved.Party, 1, "company")
 	if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, amendment.Reference); got != StateDraft {
@@ -268,22 +229,16 @@ func TestE2cCase3ApprovalGuardRejectsNewlyOpenTaxType(t *testing.T) {
 		t.Fatalf("insert open tax registration: %v", err)
 	}
 
-	revision := 1
-	_, err := s.svc.Approve(t.Context(), e2cCheckerPrincipal(), "req-e2c-3a", amendment.Reference,
-		ApproveRequest{Revision: &revision, EvidenceReferences: []string{e2mReviewEvidence}})
-	var invalidated *InvalidatesActiveTaxTypeError
-	if !errors.As(err, &invalidated) {
-		t.Fatalf("Approve error = %v, want *InvalidatesActiveTaxTypeError", err)
-	}
-	if len(invalidated.TaxTypes) != 1 || invalidated.TaxTypes[0] != "income_tax" {
-		t.Fatalf("approval invalidated tax types = %+v", invalidated)
-	}
-
 	rec = s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), reviewApproveBody(t, 1), "")
 	assertStatus(t, rec, http.StatusUnprocessableEntity)
 	issue, ok := findIssue(decodeProblem(t, rec).Errors, "/profile/legal_form")
-	if !ok || issue.Reason != reasonInvalidatesActiveTaxType || !strings.Contains(issue.Detail, "income_tax") {
+	if !ok || issue.Reason != reasonInvalidatesActiveTaxType {
 		t.Fatalf("approval problem errors = %+v", decodeProblem(t, rec).Errors)
+	}
+	for _, want := range []string{"company", "private_company", "EXAMPLE-1", "income_tax"} {
+		if !strings.Contains(issue.Detail, want) {
+			t.Fatalf("approval invalidated tax type detail %q does not identify %q", issue.Detail, want)
+		}
 	}
 	e2cAssertPartyLegalForm(t, s, approved.Party, 1, "company")
 	if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, amendment.Reference); got != StateSubmitted {
@@ -325,24 +280,16 @@ func TestE2cCase3ApprovalGuardRejectsNewlyProhibitedTransition(t *testing.T) {
 		t.Fatal("fixture transition company -> private_company not found")
 	}
 
-	revision := 1
-	_, err := s.svc.Approve(t.Context(), e2cCheckerPrincipal(), "req-e2c-3b", amendment.Reference,
-		ApproveRequest{Revision: &revision, EvidenceReferences: []string{e2mReviewEvidence}})
-	var prohibited *ProhibitedLegalFormTransitionError
-	if !errors.As(err, &prohibited) {
-		t.Fatalf("Approve error = %v, want *ProhibitedLegalFormTransitionError", err)
-	}
-	if prohibited.From != "company" || prohibited.To != "private_company" ||
-		prohibited.Rule != "legal_form.reincorporation_closed" || prohibited.PackVersion != "EXAMPLE-1" {
-		t.Fatalf("approval prohibited transition error = %+v", prohibited)
-	}
-
 	rec = s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment.Reference), reviewApproveBody(t, 1), "")
 	assertStatus(t, rec, http.StatusUnprocessableEntity)
 	issue, ok := findIssue(decodeProblem(t, rec).Errors, "/profile/legal_form")
-	if !ok || issue.Reason != reasonProhibitedLegalFormTransition ||
-		!strings.Contains(issue.Detail, "legal_form.reincorporation_closed") {
+	if !ok || issue.Reason != reasonProhibitedLegalFormTransition {
 		t.Fatalf("approval problem errors = %+v", decodeProblem(t, rec).Errors)
+	}
+	for _, want := range []string{"company", "private_company", "EXAMPLE-1", "legal_form.reincorporation_closed"} {
+		if !strings.Contains(issue.Detail, want) {
+			t.Fatalf("approval prohibited detail %q does not identify %q", issue.Detail, want)
+		}
 	}
 	e2cAssertPartyLegalForm(t, s, approved.Party, 1, "company")
 	if got := scalarString(t, s.store, `SELECT state FROM party_application WHERE reference = $1`, amendment.Reference); got != StateSubmitted {

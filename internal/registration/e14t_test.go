@@ -18,10 +18,9 @@ func TestE14tFailedGateCannotCompletePendingClearance(t *testing.T) {
 	t.Parallel()
 	fx, _, ref := e3fOpenPendingCase(t, "000000906", "Sami", "Stone")
 	s := fx.s
-	_, err := s.svc.RecordSuspensionGate(t.Context(), e3bFinalChecker, "failed", ref, SuspensionCheckBalances, SuspensionGateDecisionRequest{Outcome: e3bStringPtr(SuspensionCheckFailed)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	rec := s.request(t, tokenCheckerFields, http.MethodPost,
+		e3bCasePath(ref, "checks/"+SuspensionCheckBalances), `{"outcome":"failed"}`, "")
+	assertStatus(t, rec, http.StatusOK)
 	before := lifecycleCounts(t, s)
 	assertStatus(t, s.request(t, tokenCheckerFields, http.MethodPost, "/api/v1/suspension-cases/"+ref+"/approve", e3fReasonBody(t, "failed gate"), ""), http.StatusConflict)
 	if _, err := s.store.Exec(t.Context(), `UPDATE suspension_case SET state='cleared' WHERE reference=$1`, ref); err == nil {
@@ -167,10 +166,9 @@ func TestE14tFailedClearanceHistoryRollsBackGatesAndExecution(t *testing.T) {
 	c := e3bOpenCase(t, fx, "clearance history")
 	before := lifecycleCounts(t, s)
 	withTriggerFailure(t, s, "deny_gate", "history_record", "clearance_blocked", func() {
-		_, err := s.svc.RecordSuspensionGate(t.Context(), e3bFinalChecker, "gate", c.Reference, SuspensionCheckBalances, SuspensionGateDecisionRequest{Outcome: e3bStringPtr(SuspensionCheckFailed)})
-		if err == nil {
-			t.Fatal("gate committed without history")
-		}
+		rec := s.request(t, tokenCheckerFields, http.MethodPost,
+			e3bCasePath(c.Reference, "checks/"+SuspensionCheckBalances), `{"outcome":"failed"}`, "")
+		assertStatus(t, rec, http.StatusInternalServerError)
 	})
 	withTriggerFailure(t, s, "deny_clearance", "history_record", "clearance_cleared", func() {
 		_, err := s.svc.RunDailyWork(t.Context(), ScheduledServicePrincipal(), "recheck")

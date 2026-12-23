@@ -218,18 +218,10 @@ func TestE3fAllPrerequisitesFiledInitiatesOnePendingCaseAndLocks(t *testing.T) {
 	if got := scalarString(t, s.store, `SELECT state FROM type_registration WHERE reference = $1`, vat.Reference); got != TypeRegistrationStateActive {
 		t.Fatalf("account state after initiation = %q, want active", got)
 	}
-	for _, operation := range []TaxTypeOperation{TaxTypeOperationMaintenance, TaxTypeOperationTransfer} {
-		err := s.svc.AuthorizeTaxTypeOperation(t.Context(), vat.Reference, operation)
-		var locked *SuspensionLockedError
-		if !errors.As(err, &locked) {
-			t.Fatalf("%s while case pending = %v, want SuspensionLockedError", operation, err)
-		}
-	}
-	for _, operation := range []TaxTypeOperation{TaxTypeOperationCorrection, TaxTypeOperationPayment} {
-		if err := s.svc.AuthorizeTaxTypeOperation(t.Context(), vat.Reference, operation); err != nil {
-			t.Fatalf("%s while case pending = %v, want nil", operation, err)
-		}
-	}
+	assertMaintenanceCommandLocked(t, s, app.Taxpayer.TIN, vat.Reference)
+	assertTransferCommandLocked(t, s, app.Taxpayer.TIN, app.TaxpayerRef, caseRef)
+	assertCorrectionCommandAllowed(t, s)
+	assertPaymentCommandAllowed(t, s, vat.Reference)
 
 	replay := e3fApproveStatus(t, s, alias)
 	if replay.Suspension == nil || replay.Suspension.CaseReference != caseRef {

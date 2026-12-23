@@ -2,7 +2,6 @@ package registration
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"testing"
 	"time"
@@ -139,14 +138,11 @@ func TestE3gGivenUnpaidDebitDay30EnforcementAndSuspensionBlocked(t *testing.T) {
 	if got := e3bRegistrationState(t, fx, fx.vat.Reference); got != TypeRegistrationStateActive {
 		t.Fatalf("tax type state = %q, want active (suspension blocked)", got)
 	}
-	if err := fx.s.svc.AuthorizeTaxTypeOperation(t.Context(), fx.vat.Reference, TaxTypeOperationMaintenance); err == nil {
-		t.Fatal("maintenance while suspension blocked = nil error, want SuspensionLockedError")
-	} else {
-		var locked *SuspensionLockedError
-		if !errors.As(err, &locked) {
-			t.Fatalf("maintenance error = %v, want SuspensionLockedError", err)
-		}
-	}
+	rec := e3bProposeSuspension(t, fx, fx.vat, "maintenance while blocked", nil)
+	assertStatus(t, rec, http.StatusConflict)
+	requireRows(t, fx.s, "pending type status requests after blocked maintenance", 0,
+		`SELECT count(*) FROM type_registration_status_request WHERE registration = $1 AND decision_state = 'pending'`,
+		fx.vat.Reference)
 	assertStatus(t, e3bDecide(t, fx, e3bFinalToken, c.Reference, "approve", ""), http.StatusConflict)
 
 	e3gRunDaily(t, fx, "req-e3g-debit-day-30-repeat")
