@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
 // BalanceQuery identifies one registration at the evaluation instant.
@@ -56,46 +58,41 @@ var (
 	errStaleBalance      = errors.New(balanceStale)
 )
 
-type balanceKey struct{ registration, currency string }
-
-// LocalBalanceAdapter holds the latest synthetic snapshot per account.
+// LocalBalanceAdapter answers from the dated snapshots the simulated
+// Accounting module posts through the balance snapshot route. The latest post
+// for a registration and currency supersedes earlier ones.
 type LocalBalanceAdapter struct {
-	mu       sync.RWMutex
-	balances map[balanceKey]TaxTypeBalance
+	store *store.Store
 }
 
-// NewLocalBalanceAdapter starts with no confirmed balances.
-func NewLocalBalanceAdapter() *LocalBalanceAdapter { return &LocalBalanceAdapter{} }
-
-// SeedBalance supplies explicit debit, credit and reservation components.
-func (a *LocalBalanceAdapter) SeedBalance(b TaxTypeBalance) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.balances == nil {
-		a.balances = make(map[balanceKey]TaxTypeBalance)
-	}
-	a.balances[balanceKey{b.Registration, b.Currency}] = b
+// NewLocalBalanceAdapter reads posted snapshots from st. Until Accounting
+// posts one, every registration's balance is unavailable.
+func NewLocalBalanceAdapter(st *store.Store) *LocalBalanceAdapter {
+	return &LocalBalanceAdapter{store: st}
 }
 
-// ClearBalance withdraws evidence for one account.
-func (a *LocalBalanceAdapter) ClearBalance(registration, currency string) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	delete(a.balances, balanceKey{registration, currency})
-}
-
-// Balance validates the requested snapshot and derives its net and available amounts.
+// Balance validates the latest posted snapshot against the query.
 func (a *LocalBalanceAdapter) Balance(ctx context.Context, q BalanceQuery) (TaxTypeBalance, error) {
+	if a == nil || a.store == nil {
+		return TaxTypeBalance{}, errMissingBalance
+	}
+	return a.balanceIn(ctx, a.store, q)
+}
+
+// balanceIn reads inside the caller's transaction so a clearance never needs a
+// second pool connection while it holds one.
+func (a *LocalBalanceAdapter) balanceIn(ctx context.Context, db store.DBTX, q BalanceQuery) (TaxTypeBalance, error) {
 	if err := ctx.Err(); err != nil {
 		return TaxTypeBalance{}, err
 	}
-	a.mu.RLock()
-	b, ok := a.balances[balanceKey{q.Registration, q.Currency}]
-	a.mu.RUnlock()
-	if !ok {
+	b, err := latestBalanceSnapshot(ctx, db, q.Registration, q.Currency, q.FractionalDigits)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return TaxTypeBalance{}, errMissingBalance
 	}
-	return q.snapshot(b)
+	if err != nil {
+		return TaxTypeBalance{}, err
+	}
+	return q.snapshot(b.TaxTypeBalance)
 }
 
 func (q BalanceQuery) incomplete(b TaxTypeBalance) bool {
@@ -108,7 +105,7 @@ func (q BalanceQuery) snapshot(b TaxTypeBalance) (TaxTypeBalance, error) {
 	if q.incomplete(b) {
 		return TaxTypeBalance{}, errIncompleteBalance
 	}
-	if !q.Cutoff.Equal(b.Cutoff) {
+	if !q.covers(b.Cutoff) {
 		return TaxTypeBalance{}, errStaleBalance
 	}
 	_, debit, dErr := domain.ParseMoneyInput(b.Debit, q.FractionalDigits)
@@ -124,6 +121,13 @@ func (q BalanceQuery) snapshot(b TaxTypeBalance) (TaxTypeBalance, error) {
 		return TaxTypeBalance{}, errIncompleteBalance
 	}
 	return q.withTotals(b, net, spendable-reserved)
+}
+
+// covers applies the dated evidence rule: a snapshot counts only when its
+// cutoff falls on the evaluation day and is not after the evaluation instant.
+// The pack validator accepts only UTC, so the pack-local day is the UTC day.
+func (q BalanceQuery) covers(cutoff time.Time) bool {
+	return !cutoff.After(q.Cutoff) && suspensionToday(cutoff) == suspensionToday(q.Cutoff)
 }
 
 func (q BalanceQuery) withTotals(b TaxTypeBalance, net, free int64) (TaxTypeBalance, error) {
@@ -160,11 +164,18 @@ func (q BalanceQuery) decimal(minor int64) string {
 }
 
 // Validate even a remote adapter's result before routing or clearing a balance.
-func (s *Service) readBalance(ctx context.Context, q BalanceQuery) (TaxTypeBalance, error) {
+// db is the caller's transaction; the local adapter reads through it.
+func (s *Service) readBalance(ctx context.Context, db store.DBTX, q BalanceQuery) (TaxTypeBalance, error) {
 	if s.balances == nil {
 		return TaxTypeBalance{}, errMissingBalance
 	}
-	b, err := s.balances.Balance(ctx, q)
+	var b TaxTypeBalance
+	var err error
+	if local, ok := s.balances.(*LocalBalanceAdapter); ok && db != nil {
+		b, err = local.balanceIn(ctx, db, q)
+	} else {
+		b, err = s.balances.Balance(ctx, q)
+	}
 	if err != nil {
 		return TaxTypeBalance{}, err
 	}

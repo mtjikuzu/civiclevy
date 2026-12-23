@@ -219,9 +219,7 @@ func TestE4iCase1GivenUnfiledFinalReturnWhenClearanceRunsTwiceOwnerAndOfficerOnc
 func TestE4iCase2GivenNetCreditAccountingUnavailableThenAcknowledgesSameKeyAndClosureWaits(t *testing.T) {
 	t.Parallel()
 	fx := newE4cFixture(t, "000000992", "Bram", "Brook")
-	fx.balances.SeedBalance(TaxTypeBalance{
-		TaxType: "vat", Amount: "50.00", Kind: BalanceKindCredit,
-	})
+	seedBalance(t, fx.s, fx.vat.Reference, creditBalance("50.00"))
 	statusReq := e4cProposeDeregistration(t, fx, "CESS-E4I-2")
 
 	event := e4iStoredEvent(t, fx, outbox.RefundClearanceEventType, statusReq.Reference)
@@ -381,9 +379,7 @@ func e4iAssertSettledRefundAndApproval(t *testing.T, fx *e4cFixture, caseRef, ex
 func TestE4iScopedRefundAcknowledgementCannotConfirmAnotherSubject(t *testing.T) {
 	t.Parallel()
 	fx := newE4cFixture(t, "000000993", "Cora", "Cove")
-	fx.balances.SeedBalance(TaxTypeBalance{
-		TaxType: "vat", Amount: "75.00", Kind: BalanceKindCredit,
-	})
+	seedBalance(t, fx.s, fx.vat.Reference, creditBalance("75.00"))
 	statusReq := e4cProposeDeregistration(t, fx, "CESS-E4I-3")
 
 	refund := deregistrationRefundReference(statusReq.Reference, "vat")
@@ -443,9 +439,7 @@ func TestE4iScopedRefundAcknowledgementCannotConfirmAnotherSubject(t *testing.T)
 func TestE4iRefundClearanceEventAcknowledgementIsScoped(t *testing.T) {
 	t.Parallel()
 	fx := newE4cFixture(t, "000000994", "Dax", "Dell")
-	fx.balances.SeedBalance(TaxTypeBalance{
-		TaxType: "vat", Amount: "90.00", Kind: BalanceKindCredit,
-	})
+	seedBalance(t, fx.s, fx.vat.Reference, creditBalance("90.00"))
 	statusReq := e4cProposeDeregistration(t, fx, "CESS-E4I-4")
 	stored := e4iStoredEvent(t, fx, outbox.RefundClearanceEventType, statusReq.Reference)
 
@@ -512,10 +506,7 @@ func TestE4iBalanceAndOpenCaseNoticesDeliveredThroughTransactionalDispatcher(t *
 	fx.open.SeedOpenCase(OpenCase{
 		Reference: "audit-e4i-1", TaxType: "vat", Kind: "audit", State: "open",
 	})
-	fx.balances.SeedBalance(TaxTypeBalance{
-		TaxType: "vat", Amount: "200.00", Kind: BalanceKindDebit,
-		Unpaid: true, PaymentNoticeDate: "2026-06-18",
-	})
+	seedBalance(t, fx.s, fx.vat.Reference, unpaidDebit("200.00", "2026-06-18"))
 	statusReq := e4cProposeDeregistration(t, fx, "CESS-E4I-5")
 
 	delivered := make(map[string][]outbox.Event)

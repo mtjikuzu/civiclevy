@@ -103,6 +103,8 @@ func proposeAndApproveStatus(t *testing.T, s *testServer, tin, reference, propos
 			cloned["verification"] = documentaryClosureVerification(supporting, eventDate)
 		}
 		extra = cloned
+		// Accounting confirms a zero balance today so the closure clearance can pass.
+		seedZeroBalances(t, s, reference)
 	}
 	propose := s.request(t, tokenMakerA, http.MethodPost, typeStatusRequestsPath(tin, reference),
 		proposeStatusBody(t, 1, proposed, reason, extra), "")

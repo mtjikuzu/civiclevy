@@ -16,10 +16,7 @@ func TestSuspensionThresholdsPackDebitEnforcementDays(t *testing.T) {
 	pack.Scheduling.DebitBalanceEnforcementDays = 20
 	fx.s.svc.pack = &pack
 	noticeDay := fixedInstant
-	fx.balances.SeedBalance(TaxTypeBalance{
-		TaxType: "vat", Amount: "90.00", Kind: BalanceKindDebit,
-		Unpaid: true, PaymentNoticeDate: noticeDay.Format("2006-01-02"),
-	})
+	seedBalance(t, fx.s, fx.vat.Reference, unpaidDebit("90.00", noticeDay.Format("2006-01-02")))
 	e3bOpenCase(t, fx, "pack enforcement threshold")
 
 	clk.Set(noticeDay.AddDate(0, 0, 19))

@@ -59,6 +59,7 @@ func TestE10fSoleTraderIncorporationAndInheritanceKeepTransferDetails(t *testing
 			old := e7aApproveSoleTrader(t, s, e7aSoleTraderProfile([]any{"Ada Consulting"}))
 			tin := old.Taxpayer.TIN
 			reg := activateTypes(t, s, tin, "2026-12-15", "income_tax")["income_tax"]
+			seedZeroBalances(t, s, reg.Reference)
 			var buyer Application
 			if kind == "incorporation" {
 				buyer = e7dApproveCompany(t, s, "00009001", "Amber Ventures Ltd", nil)

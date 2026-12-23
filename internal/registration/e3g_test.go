@@ -11,8 +11,12 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 )
 
+// e3gRunDaily models one scheduled day: Accounting's feed first re-posts the
+// VAT registration's unchanged balance for the current day, then the daily
+// work runs. Post a new snapshot before calling it to change the balance.
 func e3gRunDaily(t *testing.T, fx *e3bFixture, requestID string) DueWorkResult {
 	t.Helper()
+	refreshBalances(t, fx.s, fx.vat.Reference)
 	result, err := fx.s.svc.RunDailyWork(t.Context(), ScheduledServicePrincipal(), requestID)
 	if err != nil {
 		t.Fatalf("daily run %s: %v", requestID, err)
@@ -112,10 +116,7 @@ func TestE3gGivenUnpaidDebitDay30EnforcementAndSuspensionBlocked(t *testing.T) {
 	fx := newE3bFixture(t, "000000802", "Omar", "Oak")
 	clk := useMutableClock(t, fx.s)
 	noticeDay := fixedInstant
-	fx.balances.SeedBalance(TaxTypeBalance{
-		TaxType: "vat", Amount: "150.00", Kind: BalanceKindDebit,
-		Unpaid: true, PaymentNoticeDate: noticeDay.Format("2006-01-02"),
-	})
+	seedBalance(t, fx.s, fx.vat.Reference, unpaidDebit("150.00", noticeDay.Format("2006-01-02")))
 	c := e3bOpenCase(t, fx, "unpaid debit day 30")
 
 	e3gRunDaily(t, fx, "req-e3g-debit-day-0")
@@ -271,10 +272,7 @@ func TestE3gPaidDebitPastDay30NoEnforcementTask(t *testing.T) {
 		fx := newE3bFixture(t, "000000806", "Sami", "Stone")
 		clk := useMutableClock(t, fx.s)
 		clk.Set(fixedInstant)
-		fx.balances.SeedBalance(TaxTypeBalance{
-			TaxType: "vat", Amount: "90.00", Kind: BalanceKindDebit,
-			Unpaid: false, PaymentNoticeDate: fixedInstant.AddDate(0, 0, -30).Format("2006-01-02"),
-		})
+		seedBalance(t, fx.s, fx.vat.Reference, BalanceSnapshotRequest{Debit: "90.00", PaymentNoticeDate: fixedInstant.AddDate(0, 0, -30).Format("2006-01-02")})
 		c := e3bOpenCase(t, fx, "paid debit past day 30")
 		e3gRunDaily(t, fx, "req-e3g-paid-debit")
 		if got := e3gTaskCount(t, fx, SuspensionTaskDestinationEnforcement, SuspensionTaskActionEnforcement); got != 0 {
@@ -292,20 +290,14 @@ func TestE3gPaidDebitPastDay30NoEnforcementTask(t *testing.T) {
 		fx := newE3bFixture(t, "000000807", "Tara", "Tango")
 		clk := useMutableClock(t, fx.s)
 		notice := fixedInstant
-		fx.balances.SeedBalance(TaxTypeBalance{
-			TaxType: "vat", Amount: "90.00", Kind: BalanceKindDebit,
-			Unpaid: true, PaymentNoticeDate: notice.Format("2006-01-02"),
-		})
+		seedBalance(t, fx.s, fx.vat.Reference, unpaidDebit("90.00", notice.Format("2006-01-02")))
 		e3bOpenCase(t, fx, "debit settled after day 30")
 		clk.Set(notice.AddDate(0, 0, 30))
 		e3gRunDaily(t, fx, "req-e3g-settle-day-30")
 		if got := e3gTaskCount(t, fx, SuspensionTaskDestinationEnforcement, SuspensionTaskActionEnforcement); got != 1 {
 			t.Fatalf("enforcement tasks on day 30 = %d, want 1", got)
 		}
-		fx.balances.SeedBalance(TaxTypeBalance{
-			TaxType: "vat", Amount: "90.00", Kind: BalanceKindDebit,
-			Unpaid: false, PaymentNoticeDate: notice.Format("2006-01-02"),
-		})
+		seedBalance(t, fx.s, fx.vat.Reference, BalanceSnapshotRequest{Debit: "90.00", PaymentNoticeDate: notice.Format("2006-01-02")})
 		clk.Set(notice.AddDate(0, 0, 31))
 		e3gRunDaily(t, fx, "req-e3g-settled-day-31")
 		if got := e3gTaskCount(t, fx, SuspensionTaskDestinationEnforcement, SuspensionTaskActionEnforcement); got != 1 {
@@ -385,10 +377,7 @@ func TestE3gEnforcementTaskEventDeliveredDurablyAfterRestart(t *testing.T) {
 	clk := useMutableClock(t, fx.s)
 	notice := fixedInstant
 	clk.Set(notice)
-	fx.balances.SeedBalance(TaxTypeBalance{
-		TaxType: "vat", Amount: "120.00", Kind: BalanceKindDebit,
-		Unpaid: true, PaymentNoticeDate: notice.Format("2006-01-02"),
-	})
+	seedBalance(t, fx.s, fx.vat.Reference, unpaidDebit("120.00", notice.Format("2006-01-02")))
 	e3bOpenCase(t, fx, "durable enforcement task")
 	clk.Set(notice.AddDate(0, 0, 30))
 	e3gRunDaily(t, fx, "req-e3g-durable-enforcement")

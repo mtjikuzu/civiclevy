@@ -4421,6 +4421,45 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/registrations/{registration_reference}/balance-snapshots:
+    post:
+      operationId: postRegistrationBalanceSnapshot
+      tags: [Tax types]
+      summary: Post one registration's dated balance snapshot from Accounting
+      description: The simulated Accounting module posts debit, credit and reserved credit components for one canonical registration as at a cutoff. The registry derives the net amount, side and available credit, and refuses inconsistent components. The latest post for a registration and currency supersedes earlier ones. Replaying a source revision with the same content returns the stored snapshot, and changed content for that revision conflicts. A suspension or closure balance gate counts a snapshot only when its cutoff falls on the evaluation day and is not after the evaluation instant; otherwise the gate reports balance_stale, and with no snapshot it reports balance_unavailable. Each accepted post and each refusal is audited.
+      parameters:
+        - { name: registration_reference, in: path, required: true, schema: { type: string } }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [service]
+        ownership: staff_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A service assigned to the serving office and taxpayer segment.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BalanceSnapshotRequest' }
+            examples:
+              example: { $ref: '#/components/examples/BalanceSnapshotRequestExample' }
+      responses:
+        '200':
+          description: The stored snapshot with its derived totals
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordedBalanceSnapshot' }
+              examples:
+                example: { $ref: '#/components/examples/RecordedBalanceSnapshotExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/taxpayers/{tin}/history:
     parameters:
       - $ref: '#/components/parameters/TinPath'
@@ -9915,6 +9954,43 @@ components:
         monitor_closed_at: { type: string, format: date-time }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    BalanceSnapshotRequest:
+      type: object
+      description: One dated snapshot from Accounting. Amounts are nonnegative decimals at the pack scale. Amount, kind and available credit are optional; when given they must agree with the components.
+      required: [currency, cutoff, source_revision, debit, credit, reserved_credit]
+      properties:
+        currency: { type: string, description: Must be the pack currency. }
+        cutoff: { type: string, format: date-time, description: The instant the balance is stated at. }
+        source_revision: { type: string, description: Accounting's identifier for this post. }
+        debit: { type: string }
+        credit: { type: string }
+        reserved_credit: { type: string, description: Credit reserved for another use. It cannot exceed the net credit. }
+        active_plan: { type: string }
+        amount: { type: string }
+        kind: { type: string, enum: [none, credit, debit] }
+        available_credit: { type: string }
+        unpaid: { type: boolean }
+        payment_notice_date: { type: string, format: date }
+    RecordedBalanceSnapshot:
+      type: object
+      description: A stored snapshot. Amount is the unsigned net, kind its side, and available credit the net credit less the reservation.
+      required: [registration, tax_type, currency, cutoff, source_revision, debit, credit, reserved_credit, available_credit, amount, kind, received_at]
+      properties:
+        registration: { type: string }
+        tax_type: { type: string }
+        currency: { type: string }
+        cutoff: { type: string, format: date-time }
+        source_revision: { type: string }
+        debit: { type: string }
+        credit: { type: string }
+        reserved_credit: { type: string }
+        available_credit: { type: string }
+        active_plan: { type: string }
+        amount: { type: string }
+        kind: { type: string, enum: [none, credit, debit] }
+        unpaid: { type: boolean }
+        payment_notice_date: { type: string, format: date }
+        received_at: { type: string, format: date-time }
     RegistrationSnapshotV1:
       type: object
       description: Revision and recorded_at identify the type transition. Parent revision identifies the parent transition. Inactive indicates a known lifecycle restriction. Ineligible indicates a failed eligibility check or a dormant or exempt declaration. Missing evidence blocks a decision and may omit unavailable facts.
@@ -13591,6 +13667,28 @@ components:
         fields:
           crs_classification: active_nfe
           ultimate_parent_lei: TEST00SYNTHETICAAA22
+    BalanceSnapshotRequestExample:
+      value:
+        currency: example
+        cutoff: '2026-12-15T12:00:00Z'
+        source_revision: acct-rev-1
+        debit: '0'
+        credit: '100.00'
+        reserved_credit: '30.00'
+    RecordedBalanceSnapshotExample:
+      value:
+        registration: typereg-example1234
+        tax_type: vat
+        currency: example
+        cutoff: '2026-12-15T12:00:00Z'
+        source_revision: acct-rev-1
+        debit: '0.00'
+        credit: '100.00'
+        reserved_credit: '30.00'
+        available_credit: '70.00'
+        amount: '100.00'
+        kind: credit
+        received_at: '2026-12-15T12:00:01Z'
     CustomsChangeExample:
       value:
         version: 2

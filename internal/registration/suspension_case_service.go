@@ -381,7 +381,7 @@ func (s *Service) evaluateBalancesCheck(ctx context.Context, tx pgx.Tx, c *Suspe
 func (s *Service) evaluateBalancesCheckFor(ctx context.Context, tx pgx.Tx, actor auth.Principal,
 	requestID string, c *SuspensionCase, data typeActionContext, now time.Time) (SuspensionCheck, error) {
 	q := s.balanceQuery(c.Registration, c.TaxType, now)
-	balance, err := s.readBalance(ctx, q)
+	balance, err := s.readBalance(ctx, tx, q)
 	if err != nil {
 		detail, _ := q.failure(err)
 		return SuspensionCheck{Kind: SuspensionCheckBalances, Outcome: SuspensionCheckFailed, Detail: detail}, nil

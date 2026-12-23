@@ -108,8 +108,7 @@ func TestE4gCase1OpenAuditAndVATDebitBlockVATClosure(t *testing.T) {
 	sibling := fx.active["income_tax"]
 	fx.open.SeedOpenCase(OpenCase{Reference: "audit-e4g-vat-1", TaxType: "vat",
 		Kind: "audit", State: "open"})
-	fx.balances.SeedBalance(TaxTypeBalance{TaxType: "vat", Amount: "200.00",
-		Kind: BalanceKindDebit, Unpaid: true, PaymentNoticeDate: e4gVATClosureDate})
+	seedBalance(t, fx.s, vat.Reference, unpaidDebit("200.00", e4gVATClosureDate))
 
 	statusReq := tirionE4fProposeClose(t, fx,
 		typeStatusRequestsPath(fx.app.Taxpayer.TIN, vat.Reference),
@@ -321,8 +320,7 @@ func TestE4gRecheckBlocksLateBlockers(t *testing.T) {
 	}
 	fx.open.SeedOpenCase(OpenCase{Reference: "audit-e4g-late", TaxType: "vat",
 		Kind: "audit", State: "open"})
-	fx.balances.SeedBalance(TaxTypeBalance{TaxType: "vat", Amount: "200.00",
-		Kind: BalanceKindDebit, Unpaid: true, PaymentNoticeDate: e4gVATClosureDate})
+	seedBalance(t, fx.s, vat.Reference, unpaidDebit("200.00", e4gVATClosureDate))
 	if code := e4gApprove(t, fx, vat.Reference, statusReq.Reference,
 		"attempt after regression"); code != http.StatusConflict {
 		t.Fatalf("stale clearance approval status = %d, want 409", code)
@@ -388,6 +386,7 @@ func TestE4gClosureDateUsesThirdGatePassedDay(t *testing.T) {
 		typeStatusRequestsPath(fx.app.Taxpayer.TIN, vat.Reference),
 		"CESS-E4G-DATE", documentaryClosureVerification("CESS-E4G-DATE", e4gVATClosureDate))
 	fx.clock.Set(time.Date(2026, 6, 20, 12, 0, 0, 0, time.UTC))
+	refreshBalances(t, fx.s, vat.Reference)
 
 	approved, err := fx.s.svc.ApproveTypeStatus(t.Context(), e4bChecker, "req-e4g-later-approval",
 		fx.app.Taxpayer.TIN, vat.Reference, statusReq.Reference,
