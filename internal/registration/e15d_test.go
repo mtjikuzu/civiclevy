@@ -49,6 +49,13 @@ func TestE15dCompanyOptionalClearanceAndFrozenRevision(t *testing.T) {
 		if again := readChecklist(t, s, draft.Reference); !reflect.DeepEqual(again, got) {
 			t.Fatalf("changed checklist %+v", again)
 		}
+		// The frozen snapshot is one stored row with both entries, it is immutable, and the submission is in history.
+		wantRows(t, "frozen catalogue", scalarInt(t, s.store, `SELECT count(*) FROM submission_evidence_catalogue WHERE target = $1 AND revision = 1 AND version = '1.9' AND jsonb_array_length(requirements) = 2`, draft.Reference), 1)
+		if _, err := s.store.Exec(t.Context(), `UPDATE submission_evidence_catalogue SET version = '1.10' WHERE target = $1`, draft.Reference); err == nil {
+			t.Fatal("frozen catalogue was mutable")
+		}
+		wantRows(t, "frozen catalogue after update attempt", scalarInt(t, s.store, `SELECT count(*) FROM submission_evidence_catalogue WHERE target = $1 AND version = '1.9'`, draft.Reference), 1)
+		wantRows(t, "submission history", historyRows(t, s, draft.Reference, "application_submitted"), 1)
 	})
 }
 
@@ -71,6 +78,10 @@ func TestE15dNameChangeNeedsAmendedConstitution(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), "AMENDEDCONSTITUTION") || strings.Contains(rec.Body.String(), "RESOLUTION") {
 		t.Fatal(rec.Body.String())
 	}
+	// The refusal is audited; nothing was frozen and the amendment was not submitted.
+	wantRows(t, "refusal audit", auditRows(t, s, draft.Reference, "refusal", "failed"), 1)
+	wantRows(t, "frozen catalogue", scalarInt(t, s.store, `SELECT count(*) FROM submission_evidence_catalogue WHERE target = $1`, draft.Reference), 0)
+	wantRows(t, "submission history", historyRows(t, s, draft.Reference, "application_submitted"), 0)
 }
 
 func TestE15dChecklistMatchesSubmission(t *testing.T) {
@@ -90,6 +101,10 @@ func TestE15dChecklistMatchesSubmission(t *testing.T) {
 	}
 	s.pack.Evidence.Catalogues = nil
 	assertStatus(t, submitDraft(t, s, tokenOwner, draft.Reference, 1, ""), 422)
+	// Both refusals (missing item, then unreadable catalogue) are audited and nothing was frozen or submitted.
+	wantRows(t, "refusal audits", auditRows(t, s, draft.Reference, "refusal", "failed"), 2)
+	wantRows(t, "frozen catalogue", scalarInt(t, s.store, `SELECT count(*) FROM submission_evidence_catalogue WHERE target = $1`, draft.Reference), 0)
+	wantRows(t, "submission history", historyRows(t, s, draft.Reference, "application_submitted"), 0)
 }
 
 func TestE15dBankReplacementAndAlternatives(t *testing.T) {
@@ -158,6 +173,9 @@ func TestE15dLaterTaxApplication(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), "INCOMEPROOF") {
 		t.Fatal(rec.Body)
 	}
+	wantRows(t, "registrations after refusal", scalarInt(t, s.store, `SELECT count(*) FROM type_registration`), 0)
 	s.pack.Evidence.Catalogues[0].Entries[0].TaxType = "vat"
 	assertStatus(t, s.request(t, tokenOwner, http.MethodPost, laterTaxTypesPath(tin), body, ""), 200)
+	wantRows(t, "registrations after acceptance", scalarInt(t, s.store, `SELECT count(*) FROM type_registration WHERE state = 'pending' AND type = 'income_tax'`), 1)
+	wantRows(t, "requested history", scalarInt(t, s.store, `SELECT count(*) FROM history_record WHERE action = 'type_registration_requested'`), 1)
 }

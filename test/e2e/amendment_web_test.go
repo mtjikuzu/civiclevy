@@ -88,6 +88,13 @@ func TestE14rSupervisorSeesThreeOfSixtyFieldsWithAttachments(t *testing.T) {
 			t.Errorf("change %d = %+v", i, c)
 		}
 	}
+	// The checker's API read of the comparison is audited once, and the attachment is stored against revision 1.
+	if n := readJSONCount(t, a.store, `SELECT count(*) FROM audit_record WHERE target = $1 AND action = 'protected_read' AND reason = 'profile_changes_read' AND actor = 'principal-checker-a'`, draft.Reference); n != 1 {
+		t.Errorf("comparison read audits = %d, want 1", n)
+	}
+	if n := readJSONCount(t, a.store, `SELECT count(*) FROM application_evidence WHERE application = $1 AND revision = 1 AND reference = 'COMPANY12345' AND scan = 'clean'`, draft.Reference); n != 1 {
+		t.Errorf("stored attachment rows = %d, want 1", n)
+	}
 	expected, err := encodeBody(want)
 	if err != nil {
 		t.Fatal(err)
@@ -132,6 +139,13 @@ func TestE14rWalkInBankReadOnlyAndForgedEditRefused(t *testing.T) {
 	p["bank_reference"] = "BANK00000004"
 	a.amendmentRequest(t, testTokenMakerA, "PUT", amendmentDrafts+"/"+draft.Reference, map[string]any{"revision": 1, "profile": p}, 403, nil)
 	a.amendmentRequest(t, testTokenMakerA, "PUT", amendmentDrafts+"/"+draft.Reference, map[string]any{"revision": 1, "assisted_edit": map[string]string{"bank_reference": "BANK00000004"}}, 403, nil)
+	// Both forged bank edits are audited refusals and neither reached the stored draft.
+	if n := readJSONCount(t, a.store, `SELECT count(*) FROM audit_record WHERE target = $1 AND action = 'refusal' AND outcome <> 'success' AND reason = 'forbidden'`, draft.Reference); n != 2 {
+		t.Errorf("forbidden refusal audits = %d, want 2", n)
+	}
+	if n := readJSONCount(t, a.store, `SELECT count(*) FROM party_application_version WHERE application = $1 AND profile->>'bank_reference' = 'BANK00000004'`, draft.Reference); n != 0 {
+		t.Errorf("forged bank reference stored in %d revisions", n)
+	}
 	runBrowserJourney(t, db, fmt.Sprintf("const url=%q, token=%q, reference=%q;\n", a.baseURL+"/register", testTokenMakerA, draft.Reference)+resumeDraft+`
 check(await page.eval(()=>document.getElementById("bank_reference").readOnly && !document.getElementById("contact/email").readOnly),"bank permission")
 await page.eval(()=>{document.getElementById("contact/email").value="updated@example.test"; document.getElementById("save").click()})

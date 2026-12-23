@@ -18,6 +18,9 @@ func TestE14rAttachmentVersionsFollowFieldAndOfficerScope(t *testing.T) {
 		uploadProof(t, s, tokenOwner, draft.Reference, 1, ref, samplePDF)
 	}
 	assertStatus(t, submitDraft(t, s, tokenOwner, draft.Reference, 1, ""), http.StatusOK)
+	// Both attachments are stored and in history before any officer reads the comparison.
+	wantRows(t, "stored attachments", scalarInt(t, s.store, `SELECT count(*) FROM application_evidence WHERE application = $1 AND scan = 'clean'`, draft.Reference), 2)
+	wantRows(t, "upload history", historyRows(t, s, draft.Reference, "evidence_uploaded"), 2)
 	for _, tc := range []struct {
 		token               string
 		fields, attachments int
@@ -37,5 +40,9 @@ func TestE14rAttachmentVersionsFollowFieldAndOfficerScope(t *testing.T) {
 				t.Fatalf("unexpected attachments for %s %s", tc.token, field.FieldPath)
 			}
 		}
+		// Each officer's read of the protected comparison is audited under that officer.
+		principal := map[string]string{tokenCheckerContact: "principal-checker-contact", tokenCheckerIdentity: "principal-checker-identity", tokenAuditorFields: "principal-auditor-fields"}[tc.token]
+		wantRows(t, "comparison read audit for "+principal, scalarInt(t, s.store, `SELECT count(*) FROM audit_record WHERE target = $1 AND action = 'protected_read' AND reason = 'profile_changes_read' AND actor = $2`, draft.Reference, principal), 1)
 	}
+	wantRows(t, "comparison reads in history", historyRows(t, s, "profile-changes", "protected_read"), 3)
 }
