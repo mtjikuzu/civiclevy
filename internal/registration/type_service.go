@@ -1007,11 +1007,17 @@ func (s *Service) authorizeTypeStatusMaker(actor auth.Principal, partyInfo party
 	return nil
 }
 
-// authorizeTypeStatusProposer allows a party owner to request suspension or
-// reinstatement of their own tax type through the same maker-checker decision
-// path as an officer proposal. Other status changes still require a scoped
-// maker.
-func (s *Service) authorizeTypeStatusProposer(actor auth.Principal, partyInfo partyRecord, proposed string) error {
+// Customs can propose only for the scoped Customs membership. Owner requests
+// and staff proposals retain their existing review and assignment requirements.
+func (s *Service) authorizeTypeStatusProposer(in typeStatusProposalInput, data typeActionContext) error {
+	actor, partyInfo := in.actor, data.partyInfo
+	if in.customs {
+		if data.reg.Type != countrypack.TaxTypeCustomsExcise || !actor.HasRole(auth.RoleService) || !s.assignmentMatches(actor, partyInfo.Office, partyInfo.segment) {
+			return domain.ErrForbidden
+		}
+		return nil
+	}
+	proposed := strings.TrimSpace(stringValue(in.req.ProposedState))
 	ownerRequest := proposed == TypeStatusProposalSuspended || proposed == TypeStatusProposalReactivate
 	if ownerRequest && partyInfo.Owner != "" && string(actor.ID) == partyInfo.Owner {
 		return nil
@@ -1019,8 +1025,9 @@ func (s *Service) authorizeTypeStatusProposer(actor auth.Principal, partyInfo pa
 	return s.authorizeTypeStatusMaker(actor, partyInfo)
 }
 
-func (s *Service) validateTypeStatusProposal(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	tin, reference string, req TypeStatusProposalRequest, today string) (typeActionContext, string, string, string, string, error) {
+func (s *Service) validateTypeStatusProposal(ctx context.Context, tx pgx.Tx,
+	in typeStatusProposalInput) (typeActionContext, string, string, string, string, error) {
+	actor, tin, reference, req, today := in.actor, in.tin, in.reference, in.req, in.today
 	if actor.ID == "" {
 		return typeActionContext{}, "", "", "", "",
 			refuse(refusalTargetTypeRegistration, "", domain.ErrForbidden)
@@ -1029,11 +1036,7 @@ func (s *Service) validateTypeStatusProposal(ctx context.Context, tx pgx.Tx, act
 	if err != nil {
 		return typeActionContext{}, "", "", "", "", err
 	}
-	rawProposed := ""
-	if req.ProposedState != nil {
-		rawProposed = strings.TrimSpace(*req.ProposedState)
-	}
-	if err := s.authorizeTypeStatusProposer(actor, data.partyInfo, rawProposed); err != nil {
+	if err := s.authorizeTypeStatusProposer(in, data); err != nil {
 		return typeActionContext{}, "", "", "", "",
 			refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
 	}
@@ -1062,6 +1065,7 @@ func (s *Service) validateTypeStatusProposal(ctx context.Context, tx pgx.Tx, act
 }
 
 type typeStatusProposalInput struct {
+	customs   bool
 	actor     auth.Principal
 	requestID string
 	tin       string
@@ -1072,10 +1076,8 @@ type typeStatusProposalInput struct {
 }
 
 func (s *Service) proposeTypeStatusCore(ctx context.Context, tx pgx.Tx, in typeStatusProposalInput) (TypeStatusRequest, error) {
-	actor, requestID, tin, reference, req, now, today :=
-		in.actor, in.requestID, in.tin, in.reference, in.req, in.now, in.today
-	data, proposed, reason, supporting, eventDate, err := s.validateTypeStatusProposal(
-		ctx, tx, actor, tin, reference, req, today)
+	actor, requestID, now, today := in.actor, in.requestID, in.now, in.today
+	data, proposed, reason, supporting, eventDate, err := s.validateTypeStatusProposal(ctx, tx, in)
 	if err != nil {
 		return TypeStatusRequest{}, err
 	}
@@ -1091,7 +1093,7 @@ func (s *Service) proposeTypeStatusCore(ctx context.Context, tx pgx.Tx, in typeS
 	if proposed == TypeStatusProposalClose {
 		var planErr error
 		closingCase, closingPlan, planErr = s.prepareTypeClosureProposal(ctx, tx, data,
-			req.Verification, &statusReq, actor.ID, now)
+			in.req.Verification, &statusReq, actor.ID, now)
 		if planErr != nil {
 			return TypeStatusRequest{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, planErr)
 		}
@@ -1532,6 +1534,9 @@ func (s *Service) replaySuspensionStatusDecision(ctx context.Context, tx pgx.Tx,
 func (s *Service) approvePendingTypeStatus(ctx context.Context, tx pgx.Tx, in typeStatusDecisionRun) (TypeRegistration, error) {
 	actor, requestID, data, statusReq, reason, now, today :=
 		in.actor, in.requestID, in.data, in.statusReq, in.reason, in.now, in.today
+	if err := checkCustomsVersion(ctx, tx, statusReq.Reference, data.partyInfo.Office); err != nil {
+		return TypeRegistration{}, err
+	}
 	if statusReq.TargetRevision != data.reg.Revision || statusReq.PreviousState != data.reg.State {
 		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
 	}

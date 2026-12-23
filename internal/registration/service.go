@@ -1213,6 +1213,9 @@ func rollbackMaintenanceRequestSavepoint(ctx context.Context, tx pgx.Tx) error {
 // translates the database reservation guard into a conflict identifying the
 // open request already holding the taxpayer reservation.
 func (s *Service) submitWithReservation(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, app Application, req SubmitRequest, now time.Time) (result, error) {
+	if err := checkCustomsVersion(ctx, tx, app.Reference, app.Office); err != nil {
+		return result{}, err
+	}
 	contactChange, err := s.checkAmendmentChanges(ctx, tx, &app, now)
 	if err != nil {
 		return result{}, err
@@ -2804,6 +2807,9 @@ func (s *Service) prepareAmendmentCommit(ctx context.Context, tx pgx.Tx, app *Ap
 	completion completionContext) (amendmentCommit, error) {
 	target, taxpayer, err := s.lockAmendmentTarget(ctx, tx, *app)
 	if err != nil {
+		return amendmentCommit{}, err
+	}
+	if err := checkCustomsVersion(ctx, tx, app.Reference, app.Office); err != nil {
 		return amendmentCommit{}, err
 	}
 	priorProfile, found, err := loadPartyProfile(ctx, tx, target.Reference, target.Revision)
