@@ -1829,6 +1829,84 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/registrations/{id}/verification-cycles:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    post:
+      operationId: post_api_v1_registrations_id_verification_cycles
+      tags: [Registration]
+      summary: Start a reasoned new verification cycle
+      description: Restarts verification checks whose bounded retries are exhausted on the current held revision. Name one provider, or omit provider to restart every exhausted check. The new cycle is dispatched immediately; a pass removes only that verification hold and every unrelated hold, such as a possible duplicate, stays. A check that is not exhausted, a stale revision or an application that is not held is refused with 409. Independent checker action. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [checker]
+        ownership: checker_same_office_independent
+        office: application_serving_office
+        separation_of_duties: true
+        requires_principal: true
+        description: A checker whose active office is in scope and matches the application's serving office, and who is not any contributor to the work (separation of duties).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NewCheckCycleRequest' }
+            examples:
+              example: { $ref: '#/components/examples/NewCheckCycleRequestExample' }
+      responses:
+        '200':
+          description: Application after the new cycle
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Application' }
+              examples:
+                example: { $ref: '#/components/examples/ApplicationExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/registrations/{id}/verification-results:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    post:
+      operationId: post_api_v1_registrations_id_verification_results
+      tags: [Registration]
+      summary: Deliver a provider verification result
+      description: The simulated provider gateway posts a late verdict for one persisted attempt, identified by revision, provider, cycle and attempt. A result for the current attempt is recorded and holds are recomputed; independent holds stay. Repeating the same verdict returns 200 with applied false. A result for a superseded revision or attempt, an unknown attempt, or a different verdict for an attempt already resolved is audited and refused with 409, leaving newer state untouched. An unrecognised outcome is recorded as a malformed reply and scheduled for a bounded retry. The basis stays the grant the attempt was dispatched under.
+      x-access-policy:
+        roles: [service]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Only the service principal that fronts the verification providers posts a provider verdict. Applicants and staff are refused with 403.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CheckResultRequest' }
+            examples:
+              example: { $ref: '#/components/examples/CheckResultRequestExample' }
+      responses:
+        '200':
+          description: Attempt after the result
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CheckResultReceipt' }
+              examples:
+                example: { $ref: '#/components/examples/CheckResultReceiptExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/registrations/{id}/escalate:
     parameters:
       - $ref: '#/components/parameters/IdPath'
@@ -11035,6 +11113,52 @@ components:
         reason: { type: string, minLength: 1, maxLength: 500 }
         evidence: { type: string, minLength: 1, writeOnly: true, description: Protected documentary evidence reference. }
         outcome: { type: string, enum: [passed, failed] }
+    NewCheckCycleRequest:
+      type: object
+      required: [revision, reason]
+      additionalProperties: false
+      properties:
+        revision: { type: integer, minimum: 1 }
+        provider: { type: string, description: Provider to restart. Omit to restart every exhausted check on the revision. }
+        reason: { type: string, maxLength: 500, description: Non-blank reason of at most 500 characters. }
+    CheckResultRequest:
+      type: object
+      required: [revision, provider, cycle, attempt, outcome]
+      additionalProperties: false
+      properties:
+        revision: { type: integer, minimum: 1 }
+        provider: { type: string, minLength: 1 }
+        cycle: { type: integer, minimum: 1 }
+        attempt: { type: integer, minimum: 1 }
+        outcome: { type: string, description: 'Provider verdict: passed, failed, blocked, missing_evidence, inapplicable, unavailable, timeout or malformed. Any other value, including an empty one, is recorded as malformed.' }
+        reason: { type: string }
+        evidence_token: { type: string, writeOnly: true, description: Proof token returned by the provider. A pass whose token does not match the submitted proof is recorded as failed. }
+    CheckResultReceipt:
+      type: object
+      required: [applied, attempt]
+      properties:
+        applied: { type: boolean, description: False when the same verdict was already recorded for this attempt. }
+        attempt: { $ref: '#/components/schemas/CheckAttempt' }
+    CheckAttempt:
+      type: object
+      required: [id, application, revision, provider, cycle, attempt, outcome, attempted_at, exhausted, updated_at]
+      properties:
+        id: { type: integer }
+        application: { type: string }
+        revision: { type: integer }
+        provider: { type: string }
+        cycle: { type: integer }
+        attempt: { type: integer }
+        outcome: { type: string, enum: [pending, passed, failed, inapplicable, missing_evidence, blocked, unavailable, timeout, malformed] }
+        reason: { type: string }
+        attempted_at: { type: string, format: date-time }
+        deadline: { type: string, format: date-time }
+        next_retry: { type: string, format: date-time }
+        resolved_at: { type: string, format: date-time }
+        evidence_token: { type: string }
+        basis_reference: { type: string }
+        exhausted: { type: boolean }
+        updated_at: { type: string, format: date-time }
     EscalationRequest:
       type: object
       additionalProperties: false
@@ -12146,6 +12270,37 @@ components:
       value: { review_state: returned, review_revision: 2, review_reason: Awaiting supporting documents }
     ClosurePendingExample:
       value: { review_state: pending, review_revision: 3 }
+    NewCheckCycleRequestExample:
+      value:
+        revision: 1
+        provider: civil
+        reason: Provider restored after outage
+    CheckResultRequestExample:
+      value:
+        revision: 1
+        provider: civil
+        cycle: 1
+        attempt: 1
+        outcome: passed
+        evidence_token: PROOF12345
+    CheckResultReceiptExample:
+      value:
+        applied: true
+        attempt:
+          id: 1
+          application: draft-example1234
+          revision: 1
+          provider: civil
+          cycle: 1
+          attempt: 1
+          outcome: passed
+          reason: passed
+          attempted_at: '2026-12-15T12:00:00Z'
+          resolved_at: '2026-12-15T12:00:30Z'
+          evidence_token: PROOF12345
+          basis_reference: EXAMPLE-1/Example 1
+          exhausted: false
+          updated_at: '2026-12-15T12:00:30Z'
     DocumentaryRequestExample:
       value:
         revision: 1
