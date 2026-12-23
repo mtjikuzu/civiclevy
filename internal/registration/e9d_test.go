@@ -82,6 +82,11 @@ func TestE9dReadableSerialAndScannedQRIdentifySameCredential(t *testing.T) {
 		t.Fatalf("QR %q does not match %q", scanned, link)
 	}
 	e9dCheckLink(t, s, link, true)
+	// The one download was recorded against the owner and the stored credential
+	// is the same single valid serial.
+	requireRows(t, s, "stored valid credentials with that serial", 1, `SELECT count(*) FROM issued_credential WHERE taxpayer=$1 AND serial=$2 AND status='valid'`, app.TaxpayerRef, serial)
+	requireRows(t, s, "issued credentials", 1, `SELECT count(*) FROM issued_credential WHERE taxpayer=$1`, app.TaxpayerRef)
+	requireRows(t, s, "reprint history", 1, `SELECT count(*) FROM history_record WHERE target=$1 AND actor=$2 AND action='certificate_reprinted'`, serial, app.Owner)
 }
 
 func scanCertificateQR(t *testing.T, pdf []byte) string {
@@ -106,13 +111,20 @@ func scanCertificateQR(t *testing.T, pdf []byte) string {
 
 func TestE9dEarlierPDFLinkRevokedAfterReplacement(t *testing.T) {
 	t.Parallel()
-	s, _ := e9dIssued(t)
+	s, app := e9dIssued(t)
 	old := e9dTextLink(t, e9dDownload(t, s))
 	amendment := e2gCompanyAmendment(t, s, e2gCompanyProfile("6201", "02-28", "2 Printed Road"))
 	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(amendment), reviewApproveBody(t, 1), "e9d-amend"), http.StatusOK)
 	deliverCredential(t, s, outbox.ActionCertificateReplacement, outbound.RequestKey(amendment, outbound.KindCertificateReplacement))
 	e9dCheckLink(t, s, old, false)
 	e9dCheckLink(t, s, e9dTextLink(t, e9dDownload(t, s)), true)
+	// Storage agrees with the two link checks: the earlier serial is invalid and
+	// exactly one replacement serial is valid, and each download was recorded.
+	requireRows(t, s, "stored credentials", 2, `SELECT count(*) FROM issued_credential WHERE taxpayer=$1 AND kind='registration'`, app.TaxpayerRef)
+	requireRows(t, s, "invalid earlier credentials", 1, `SELECT count(*) FROM issued_credential WHERE taxpayer=$1 AND status='invalid' AND invalidated_at IS NOT NULL`, app.TaxpayerRef)
+	requireRows(t, s, "valid replacement credentials", 1, `SELECT count(*) FROM issued_credential WHERE taxpayer=$1 AND status='valid'`, app.TaxpayerRef)
+	requireRows(t, s, "distinct serials", 2, `SELECT count(DISTINCT serial) FROM issued_credential WHERE taxpayer=$1`, app.TaxpayerRef)
+	requireRows(t, s, "reprint history rows", 2, `SELECT count(*) FROM history_record WHERE action='certificate_reprinted' AND actor=$1`, app.Owner)
 }
 
 func TestE9dThreeOwnerReprintsKeepSerialAndRecordRequester(t *testing.T) {
@@ -132,6 +144,10 @@ func TestE9dThreeOwnerReprintsKeepSerialAndRecordRequester(t *testing.T) {
 	if got := scalarInt(t, s.store, `SELECT count(*) FROM history_record WHERE target=$1 AND actor=$2 AND action='certificate_reprinted'`, records[0].Serial, app.Owner); got != 3 {
 		t.Fatalf("reprints %d", got)
 	}
+	// No new serial was minted and the refused reader left no reprint row.
+	requireRows(t, s, "issued credentials", 1, `SELECT count(*) FROM issued_credential WHERE taxpayer=$1`, app.TaxpayerRef)
+	requireRows(t, s, "reprint rows in all", 3, `SELECT count(*) FROM history_record WHERE action='certificate_reprinted'`)
+	requireRows(t, s, "reprint rows by the other principal", 0, `SELECT count(*) FROM history_record WHERE action='certificate_reprinted' AND actor='principal-other'`)
 }
 
 func TestE9dNoDownloadOrIssuanceAfterDeregistration(t *testing.T) {
@@ -147,4 +163,9 @@ func TestE9dNoDownloadOrIssuanceAfterDeregistration(t *testing.T) {
 	}
 	assertStatus(t, s.request(t, tokenOwner, http.MethodGet, certificatePath, "", ""), http.StatusNotFound)
 	assertStatusBits(t, s, fx.app.TaxpayerRef, true)
+	// The refused download minted no serial and added no reprint row. The one
+	// earlier reprint stays, and no credential is valid any more.
+	requireRows(t, s, "valid credentials", 0, `SELECT count(*) FROM issued_credential WHERE taxpayer=$1 AND status='valid'`, fx.app.TaxpayerRef)
+	requireRows(t, s, "reprint history rows", 1, `SELECT count(*) FROM history_record WHERE action='certificate_reprinted'`)
+	requireRows(t, s, "stored credentials per serial", 0, `SELECT count(*) - count(DISTINCT serial) FROM issued_credential WHERE taxpayer=$1`, fx.app.TaxpayerRef)
 }

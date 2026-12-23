@@ -30,7 +30,10 @@ Packages are grouped by business capability, not by technical layer.
 A change for one backlog item should usually touch one domain package plus wiring.
 
 ```text
-cmd/civiclevy/            composition root: main() delegates to run(ctx, ...), which wires everything
+cmd/civiclevy/            service entry: main() delegates to run(ctx, ...), which serves the wired
+                          handler set and starts the daily scheduler and event dispatcher hooks
+internal/wiring/          composition root: builds every slice service and the handler set that
+                          cmd/civiclevy and test/e2e both serve
 internal/clock/           Clock interface, RealClock, FixedClock; the only place time.Now is called
 internal/server/          ServeMux assembly, middleware, health and readiness, safe JSON errors
 internal/store/           pgx pool, embedded goose migrations, transactional write path
@@ -54,7 +57,7 @@ Create a package only when the first backlog item needs it.
 
 - `internal/domain` imports the standard library only.
 - Domain slices never import each other.
-  If registration needs to create a taxpayer, registration declares a small interface it needs and `cmd/civiclevy` wires the taxpayer implementation into it.
+  If registration needs to create a taxpayer, registration declares a small interface it needs and `internal/wiring` wires the taxpayer implementation into it.
 - Domain slices never import `internal/server`.
 - Only `cmd/civiclevy` and tests import `internal/external/stub`.
 - No web frameworks, routers, ORMs, `database/sql` drivers or `lib/pq`: standard `net/http` and `pgx/v5` only.

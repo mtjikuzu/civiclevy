@@ -63,6 +63,14 @@ func TestE10jRevocationRestoresFilingAndPreventsRestoration(t *testing.T) {
 		t.Fatalf("after revocation %+v %+v", view.Accreditation, view.FilingSignals)
 	}
 	proposeExemption(t, s, path, "active", 2, http.StatusConflict)
+	// Stored state: revoked, filing signal returned to active with no exemption
+	// link, one approved request, and the refused restoration left nothing.
+	requireRows(t, s, "stored exemption", 1, `SELECT count(*) FROM accreditation_exemption WHERE state='revoked' AND revision=2`)
+	requireRows(t, s, "stored filing signal", 1, `SELECT count(*) FROM filing_signal WHERE tax_type='income_tax' AND state='active' AND exemption=''`)
+	requireRows(t, s, "approved revocation request", 1, `SELECT count(*) FROM accreditation_status_request WHERE proposed_state='revoked' AND maker='principal-maker-checker-a' AND approved_by='principal-checker-a' AND reason='Eligibility reviewed'`)
+	requireRows(t, s, "stored requests", 1, `SELECT count(*) FROM accreditation_status_request`)
+	requireRows(t, s, "revocation history", 1, `SELECT count(*) FROM history_record WHERE action='accreditation_status_approved' AND previous_state='active' AND next_state='revoked' AND actor='principal-checker-a'`)
+	requireRows(t, s, "refused restoration", 1, `SELECT count(*) FROM history_record WHERE action='refusal' AND actor='principal-maker-checker-a' AND reason='conflict'`)
 }
 
 func TestE10jDirectExpiryFromSuspendedPreservesHistoryAndFiling(t *testing.T) {
@@ -78,6 +86,10 @@ func TestE10jDirectExpiryFromSuspendedPreservesHistoryAndFiling(t *testing.T) {
 	if after.Accreditation.State != "suspended" || before.FilingSignals[0] != after.FilingSignals[0] || scalarInt(t, s.store, count) != n {
 		t.Fatal("refused expiry changed history, state or filing")
 	}
+	// The refused move stored no request, and the stored suspension stands.
+	requireRows(t, s, "stored requests", 1, `SELECT count(*) FROM accreditation_status_request WHERE proposed_state='suspended' AND approved_by IS NOT NULL`)
+	requireRows(t, s, "stored exemption", 1, `SELECT count(*) FROM accreditation_exemption WHERE state='suspended' AND suspended_at IS NOT NULL AND revision=2`)
+	requireRows(t, s, "refusal history", 1, `SELECT count(*) FROM history_record WHERE action='refusal' AND actor='principal-maker-checker-a' AND reason='conflict'`)
 }
 
 func TestE10jIndependentApprovalAndDatedRestoration(t *testing.T) {
@@ -107,6 +119,15 @@ func TestE10jIndependentApprovalAndDatedRestoration(t *testing.T) {
 	if v.Accreditation.State != accreditationStateActive || v.Accreditation.SuspendedAt != nil || v.Accreditation.Revision != 3 || v.FilingSignals[0].State != FilingSignalSuppressed || v.FilingSignals[0].Exemption != v.Accreditation.Reference {
 		t.Fatalf("restored %+v %+v", v.Accreditation, v.FilingSignals)
 	}
+	// Three requests were stored: the approved suspension, the stale revocation
+	// that never got a decision, and the approved restoration. The replayed
+	// approval wrote one history row.
+	requireRows(t, s, "stored requests", 3, `SELECT count(*) FROM accreditation_status_request`)
+	requireRows(t, s, "approved requests", 2, `SELECT count(*) FROM accreditation_status_request WHERE approved_by='principal-checker-a'`)
+	requireRows(t, s, "unapproved stale revocation", 1, `SELECT count(*) FROM accreditation_status_request WHERE proposed_state='revoked' AND approved_by IS NULL`)
+	requireRows(t, s, "suspension approval history", 1, `SELECT count(*) FROM history_record WHERE action='accreditation_status_approved' AND previous_state='active' AND next_state='suspended'`)
+	requireRows(t, s, "restoration approval history", 1, `SELECT count(*) FROM history_record WHERE action='accreditation_status_approved' AND previous_state='suspended' AND next_state='active'`)
+	requireRows(t, s, "stored filing signal", 1, `SELECT count(*) FROM filing_signal WHERE tax_type='income_tax' AND state='suppressed' AND exemption=$1`, v.Accreditation.Reference)
 }
 
 func TestE10jGuardedInputsAndAtomicFiling(t *testing.T) {
@@ -132,6 +153,12 @@ func TestE10jGuardedInputsAndAtomicFiling(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || got.State != accreditationRevoked {
 		t.Fatalf("terminal state %s", rec.Body.String())
 	}
+	// The failed approval rolled back completely and the retry stored one
+	// approval, one revocation in history and the restored filing signal.
+	requireRows(t, s, "approved requests", 1, `SELECT count(*) FROM accreditation_status_request WHERE approved_by='principal-checker-a'`)
+	requireRows(t, s, "revocation history", 1, `SELECT count(*) FROM history_record WHERE action='accreditation_status_approved' AND next_state='revoked'`)
+	requireRows(t, s, "stored filing signal", 1, `SELECT count(*) FROM filing_signal WHERE tax_type='income_tax' AND state='active' AND exemption=''`)
+	requireRows(t, s, "stored exemption", 1, `SELECT count(*) FROM accreditation_exemption WHERE state='revoked'`)
 }
 
 func TestE10jTransitionTable(t *testing.T) {
