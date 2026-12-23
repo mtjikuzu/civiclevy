@@ -77,10 +77,8 @@ func newE3dFixtureAt(t *testing.T, at time.Time, number, given, family string, t
 		types = []string{"vat"}
 	}
 	open := NewLocalOpenCasesAdapter()
-	balances := newTestBalances()
 	filing := NewLocalSuspensionFilingAdapter()
-	s := newE3dServerAt(t, at, WithOpenCasesPort(open), WithBalancePort(balances),
-		WithSuspensionFilingPort(filing))
+	s := newE3dServerAt(t, at, WithOpenCasesPort(open), WithSuspensionFilingPort(filing))
 	clk := useMutableClock(t, s)
 	clk.Set(at)
 	app := approveBusiness(t, s, number, given, family, "500000.00", []any{})
@@ -90,9 +88,10 @@ func newE3dFixtureAt(t *testing.T, at time.Time, number, given, family string, t
 	if !ok {
 		target = active[types[0]]
 	}
+	seedZeroBalances(t, s, activeReferences(active)...)
 	return &e3bFixture{
 		s: s, app: app, active: active, vat: target,
-		open: open, balances: balances, filing: filing,
+		open: open, filing: filing,
 	}
 }
 

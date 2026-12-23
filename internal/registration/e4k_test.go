@@ -35,7 +35,7 @@ func TestE4kRemovedAccountBlocksDailyCreditWithoutRouting(t *testing.T) {
 	fx := newE4cFixture(t, "000000972", "Sam", "Lake")
 	req := e4cProposeDeregistration(t, fx, "CESS-E4K-2")
 	e5aExec(t, fx.s, `UPDATE party_profile_version SET profile=profile-'bank_reference' WHERE party=$1`, fx.app.Party)
-	fx.balances.SeedBalance(TaxTypeBalance{TaxType: "vat", Amount: "50.00", Kind: BalanceKindCredit})
+	seedBalance(t, fx.s, fx.vat.Reference, creditBalance("50.00"))
 	e4cRunDaily(t, fx, "daily-e4k-2")
 	r4cAssertGate(t, e4cClearance(t, fx, req.Reference), SuspensionCheckBalances, SuspensionCheckFailed, "verified_payout_account_required")
 	if got := scalarInt(t, fx.s.store, `SELECT count(*) FROM deregistration_refund_request`); got != 0 {
@@ -47,7 +47,7 @@ func TestE4kRemovedAccountBlocksDailyCreditWithoutRouting(t *testing.T) {
 func TestE4kVerifiedAccountRoutesCreditOnceAcrossTwoChecks(t *testing.T) {
 	t.Parallel()
 	fx := newE4cFixture(t, "000000973", "Tim", "Lake")
-	fx.balances.SeedBalance(TaxTypeBalance{TaxType: "vat", Amount: "50.00", Kind: BalanceKindCredit})
+	seedBalance(t, fx.s, fx.vat.Reference, creditBalance("50.00"))
 	e4cProposeDeregistration(t, fx, "CESS-E4K-3")
 	e4cRunDaily(t, fx, "daily-e4k-3")
 	assertE4kRefundCount(t, fx, 1)
@@ -68,7 +68,7 @@ func TestE4kPackControlsProposalButAnyCreditRequiresOwnershipEvidence(t *testing
 	fx := newE4cFixture(t, "000000974", "Ella", "Lake")
 	fx.s.pack.Taxes.RefundTypes = []string{}
 	e5aExec(t, fx.s, `DELETE FROM verification_check WHERE application=$1 AND provider='bank'`, fx.app.Reference)
-	fx.balances.SeedBalance(TaxTypeBalance{TaxType: "vat", Amount: "50.00", Kind: BalanceKindCredit})
+	seedBalance(t, fx.s, fx.vat.Reference, creditBalance("50.00"))
 	req := e4cProposeDeregistration(t, fx, "CESS-E4K-4")
 	r4cAssertGate(t, e4cClearance(t, fx, req.Reference), SuspensionCheckBalances, SuspensionCheckFailed, DeregistrationReasonPayoutAccount)
 	assertE4kRefundCount(t, fx, 0)

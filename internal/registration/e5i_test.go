@@ -8,18 +8,20 @@ import (
 	"testing"
 )
 
-func newVATTransfer(t *testing.T) (*e5bFixture, *LocalFilingSimulation, *testBalances) {
+// newVATTransfer returns the fixture, its Filing simulation and the VAT
+// registration reference, which starts with posted zero balance evidence.
+func newVATTransfer(t *testing.T) (*e5bFixture, *LocalFilingSimulation, string) {
 	t.Helper()
 	filing := NewLocalFilingSimulation()
-	balances := newTestBalances()
-	s := newTestServerWith(t, WithFilingSimulation(filing), WithBalancePort(balances))
+	s := newTestServerWith(t, WithFilingSimulation(filing))
 	app := approveBusiness(t, s, "000000912", "Nora", "New", "500000.00", []any{})
-	activateTypes(t, s, app.Taxpayer.TIN, fixedInstant.Format(isoDateLayout), "vat")
+	vat := activateTypes(t, s, app.Taxpayer.TIN, fixedInstant.Format(isoDateLayout), "vat")["vat"]
+	seedZeroBalances(t, s, vat.Reference)
 	c, err := s.svc.RequestRelocation(t.Context(), testPrincipal(t, tokenOwner), "open-e5i", app.Taxpayer.TIN, RelocationRequest{Address: relocationAddress("HOME"), Reason: "move"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &e5bFixture{s: s, transfer: c, taxpayer: app.TaxpayerRef}, filing, balances
+	return &e5bFixture{s: s, transfer: c, taxpayer: app.TaxpayerRef}, filing, vat.Reference
 }
 
 func TestE5iOverdueUnfiledVATBlocksLosingOfficeApproval(t *testing.T) {
@@ -38,18 +40,18 @@ func TestE5iOverdueUnfiledVATBlocksLosingOfficeApproval(t *testing.T) {
 
 func TestE5iDraftAndCreditPersistOnTransferredHandover(t *testing.T) {
 	t.Parallel()
-	fx, filing, balances := newVATTransfer(t)
+	fx, filing, vat := newVATTransfer(t)
 	filing.SeedDraftReturn(fx.taxpayer, "vat", "draft-1")
 	filing.SeedReturn(fx.taxpayer, "vat", OutstandingReturn{Obligation: "due-today", DueDate: fixedInstant.Format(isoDateLayout)})
 	filing.SeedReturn(fx.taxpayer, "vat", OutstandingReturn{Obligation: "filed", DueDate: "2026-12-01"})
 	filing.MarkFiled(fx.taxpayer, "vat", "filed")
-	balances.SeedBalance(TaxTypeBalance{TaxType: "vat", Kind: BalanceKindCredit, Amount: "120.00"})
+	seedBalance(t, fx.s, vat, creditBalance("120.00"))
 	c, err := fx.approveWith(t, testPrincipal(t, tokenSupervisor), "approve-warnings")
 	want := []TransferWarning{{Source: "draft_returns", TaxType: "vat", Reference: "draft-1"}, {Source: "balance", TaxType: "vat", BalanceKind: BalanceKindCredit, Amount: "120.00"}}
 	if err != nil || c.State != TransferStateTransferred || !slices.Equal(c.Warnings, want) {
 		t.Fatalf("handover = %+v, %v", c, err)
 	}
-	balances.ClearBalance("vat")
+	seedBalance(t, fx.s, vat, zeroBalance())
 	tasks, err := fx.s.svc.ListTransferAcceptanceTasks(t.Context(), e5bSupervisorB, "read-warnings")
 	if err != nil || len(tasks) != 1 || !slices.Equal(tasks[0].Warnings, want) {
 		t.Fatalf("acceptance tasks = %+v, %v", tasks, err)
@@ -95,19 +97,18 @@ func TestE5iSourceFailuresAndUnpreparedObligations(t *testing.T) {
 
 func TestE5iBalanceWarnings(t *testing.T) {
 	t.Parallel()
-	balances := newTestBalances()
-	svc := &Service{balances: balances}
-	q := BalanceQuery{TaxType: "vat", Registration: "vat-1", Currency: "ABC", FractionalDigits: 2, Cutoff: fixedInstant}
-	balances.SeedBalance(TaxTypeBalance{TaxType: q.TaxType, Kind: BalanceKindNone, Amount: "0.00"})
-	if _, ok := svc.balanceWarning(t.Context(), q); ok {
+	fx, _, vat := newVATTransfer(t)
+	svc := fx.s.svc
+	q := svc.balanceQuery(vat, "vat", fixedInstant)
+	if _, ok := svc.balanceWarning(t.Context(), fx.s.store, q); ok {
 		t.Fatal("warning for zero")
 	}
-	balances.SeedBalance(TaxTypeBalance{TaxType: q.TaxType, Kind: BalanceKindDebit, Amount: "10.00"})
-	if w, ok := svc.balanceWarning(t.Context(), q); !ok || w.Amount != "10.00" || w.BalanceKind != BalanceKindDebit {
+	seedBalance(t, fx.s, vat, debitBalance("10.00"))
+	if w, ok := svc.balanceWarning(t.Context(), fx.s.store, q); !ok || w.Amount != "10.00" || w.BalanceKind != BalanceKindDebit {
 		t.Fatalf("debit warning = %+v", w)
 	}
 	svc.balances = nil
-	if w, ok := svc.balanceWarning(t.Context(), q); !ok || !w.Unavailable {
+	if w, ok := svc.balanceWarning(t.Context(), fx.s.store, q); !ok || !w.Unavailable {
 		t.Fatalf("missing source = %+v", w)
 	}
 }

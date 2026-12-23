@@ -530,7 +530,7 @@ func (s *Service) evaluateDeregistrationBalancesTx(ctx context.Context, tx pgx.T
 	outcome := SuspensionCheckPassed
 	for _, taxType := range cctx.types {
 		q := s.balanceQuery(cctx.registrationByType[taxType], taxType, now)
-		balance, err := s.readBalance(ctx, q)
+		balance, err := s.readBalance(ctx, tx, q)
 		if err != nil {
 			detail, reason := q.failure(err)
 			entries = append(entries, detail)

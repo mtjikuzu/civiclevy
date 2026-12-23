@@ -27,6 +27,7 @@ func successionFixtureWithProfile(t *testing.T, kind string, profile map[string]
 	old := e7bApproveOrganisation(t, s, profile)
 	verifiedTurnoverProof(t, s, old.Reference)
 	reg := activateTypes(t, s, old.Taxpayer.TIN, "2026-12-15", "vat")["vat"]
+	seedZeroBalances(t, s, reg.Reference)
 	original := s.svc.simulations[company]
 	buyer := e7dApproveCompany(t, s, "00009001", "Amber Ventures Ltd", nil)
 	s.svc.simulations[company] = original
@@ -63,9 +64,7 @@ func (f *successionFixture) approve(t *testing.T, actor string, want int) {
 func TestE10cPurchaseMayFirstAlertsComplianceOnceForUnpaidDebt(t *testing.T) {
 	t.Parallel()
 	f := newSuccessionFixture(t, "acquisition")
-	balances := newTestBalances()
-	balances.SeedBalance(TaxTypeBalance{TaxType: "vat", Kind: BalanceKindDebit, Unpaid: true, Amount: "50.00"})
-	f.svc.balances = balances
+	seedBalance(t, f.testServer, f.registration, BalanceSnapshotRequest{Debit: "50.00", Unpaid: true})
 	f.record(t)
 	f.record(t)
 	if n := scalarInt(t, f.store, `SELECT count(*) FROM domain_events_outbox WHERE data->>'destination'='compliance' AND data->>'case_reference'=$1 AND data->>'taxpayer_reference'=$2`, f.ref, f.old.Taxpayer.Reference); n != 1 {

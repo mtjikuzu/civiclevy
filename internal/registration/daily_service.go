@@ -31,6 +31,7 @@ const (
 	stageRecheckSuspensionClearance     = "recheck_suspension_clearance"
 	stageRecheckDeregistrationClearance = "recheck_deregistration_clearance"
 	stageExpireMandates                 = "expire_mandates"
+	stageOpenPromotionTransfers         = "open_promotion_transfers"
 	suspensionClearanceRecheckKind      = "suspension_clearance_recheck"
 	deregistrationClearanceRecheckKind  = "deregistration_clearance_recheck"
 	dormancyReason                      = "inactivity_threshold_reached"
@@ -276,7 +277,7 @@ func (s *Service) runDailyWorkTx(ctx context.Context, tx pgx.Tx, actor auth.Prin
 	if err := s.recheckDeregistrationClearanceTx(ctx, tx, actor, requestID, now, &result); err != nil {
 		return DueWorkResult{}, err
 	}
-	if err := s.reviewAnnualSegments(ctx, tx, actor, requestID, day, now); err != nil {
+	if err := s.reviewAnnualSegments(ctx, tx, actor, requestID, day, now, &result); err != nil {
 		return DueWorkResult{}, err
 	}
 	result.ActivatedCount = len(result.Activated)

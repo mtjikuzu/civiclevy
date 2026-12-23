@@ -150,6 +150,34 @@ var (
 		RequiresPrincipal: true,
 		Description:       "A supervisor in the destination office records an optional physical archive barcode and receipt on an accepted transfer; a supervisor in another office receives not found.",
 	}
+	transferRelocationAccess = httproute.Access{
+		Roles:             []string{accessRoleApplicant, accessRoleMaker},
+		Ownership:         accessOwnerOrMaker,
+		Office:            accessOfficeParty,
+		RequiresPrincipal: true,
+		Description:       "The taxpayer owner, or a maker assigned to the taxpayer's serving office and segment, requests a relocation. Another applicant or an out-of-scope maker receives 404; other roles receive 403.",
+	}
+	transferOfficerAccess = httproute.Access{
+		Roles:             []string{accessRoleMaker, accessRoleChecker},
+		Ownership:         accessOwnershipStaffSameOffice,
+		Office:            accessOfficeParty,
+		RequiresPrincipal: true,
+		Description:       "A maker or checker assigned to the taxpayer's serving office and segment opens the case in that office. An out-of-scope officer receives 404; other roles, including the owner, receive 403.",
+	}
+	transferReadAccess = httproute.Access{
+		Roles:             []string{accessRoleApplicant, accessRoleMaker, accessRoleChecker, accessRoleAuditor},
+		Ownership:         accessOwnerOrStaff,
+		Office:            accessOfficeParty,
+		RequiresPrincipal: true,
+		Description:       "The taxpayer owner, or a maker, checker or auditor assigned to the serving office and segment or to an office holding transferred dossier access. An out-of-scope officer receives 404; any other caller, including another applicant, receives 403.",
+	}
+	transferSupervisorQueueAccess = httproute.Access{
+		Roles:             []string{accessRoleSupervisor},
+		Ownership:         accessOfficeOwn,
+		Office:            accessOfficeOwn,
+		RequiresPrincipal: true,
+		Description:       "A supervisor with an assigned active office in scope; the queue lists pending transfer cases whose sending office is the supervisor's own office, and each read is audited. Other roles receive 403.",
+	}
 	transferAcceptanceAccess = httproute.Access{
 		Roles:             []string{accessRoleSupervisor},
 		Ownership:         accessOwnershipStaffScoped,
@@ -456,6 +484,7 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/customs/parties/{tin}/changes", h.handleCustomsChange, httproute.POST(servicePartyAccess))
 	mux.Handle("/api/v1/customs/parties/{tin}", h.handleCustomsParty, httproute.GET(servicePartyAccess))
 	mux.Handle("/api/v1/registrations/{registration_reference}/snapshot", h.handleRegistrationSnapshot, httproute.GET(servicePartyAccess))
+	mux.Handle(BalanceSnapshotPath, h.handleBalanceSnapshot, httproute.POST(servicePartyAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/history", h.handleTaxpayerHistory, httproute.GET(taxpayerHistoryAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/status", h.handleTaxpayerStatus, httproute.GET(partyOwnerOrStaffAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/closure-requests", h.handleOwnerClosures, httproute.GET(ownerClosureAccess), httproute.POST(ownerClosureAccess))
@@ -548,6 +577,11 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/profile/certificate", h.handleCertificate(""), httproute.GET(selfProfileAccess))
 	mux.Handle("/api/v1/profile/closures/{request}/certificate", h.handleCertificate(credential.KindDeregistration), httproute.GET(selfProfileAccess))
 	mux.Handle("/api/v1/profile/closures/{request}/notice", h.handleCertificate(credential.KindNotice), httproute.GET(selfProfileAccess))
+	mux.Handle("/api/v1/taxpayers/{tin}/transfers", h.handleTaxpayerTransfers, httproute.GET(transferReadAccess))
+	mux.Handle("/api/v1/taxpayers/{tin}/transfers/relocation", h.handleRelocation, httproute.POST(transferRelocationAccess))
+	mux.Handle("/api/v1/taxpayers/{tin}/transfers/authority", h.handleAuthorityTransfer, httproute.POST(transferOfficerAccess))
+	mux.Handle("/api/v1/taxpayers/{tin}/transfers/segment-change", h.handleSegmentChange, httproute.POST(transferOfficerAccess))
+	mux.Handle("/api/v1/transfers/supervisor-queue", h.handleSupervisorTransferQueue, httproute.GET(transferSupervisorQueueAccess))
 	mux.Handle("/api/v1/transfers/acceptance-tasks", h.handleTransferAcceptanceTasks, httproute.GET(transferAcceptanceAccess))
 	mux.Handle("/api/v1/transfers/{reference}/accept", h.handleAcceptTransfer, httproute.POST(transferAcceptanceAccess))
 	mux.Handle("/api/v1/transfers/{reference}/withdraw", h.handleTransferClosure(ActionTransferWithdrawn), httproute.POST(transferWithdrawAccess))
@@ -1840,6 +1874,14 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 				Pointer: bankConfirmationPtr, Reason: reasonBankConfirmationRequired,
 				Detail: confirmation.Error(),
 			}},
+		})
+		return
+	}
+	if fields, ok := clearanceBlockedFields(err); ok {
+		api.WriteProblem(w, r, api.Problem{
+			Type: api.TypeBlank, Title: http.StatusText(http.StatusConflict),
+			Status: http.StatusConflict, Detail: safeDetail(http.StatusConflict),
+			Instance: api.RequestID(r.Context()), Errors: fields,
 		})
 		return
 	}

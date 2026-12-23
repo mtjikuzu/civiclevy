@@ -398,6 +398,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"SuspensionGateView":                reflect.TypeOf(registration.SuspensionGateView{}),
 		"SuspensionCase":                    reflect.TypeOf(registration.SuspensionCase{}),
 		"SuspensionCheck":                   reflect.TypeOf(registration.SuspensionCheck{}),
+		"RecordedBalanceSnapshot":           reflect.TypeOf(registration.RecordedBalanceSnapshot{}),
 		"TypeRegistration":                  reflect.TypeOf(registration.TypeRegistration{}),
 		"Application":                       reflect.TypeOf(registration.Application{}),
 		"ChangeSetReview":                   reflect.TypeOf(registration.ChangeSetReview{}),
@@ -433,6 +434,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"DormancyException":                 reflect.TypeOf(registration.DormancyException{}),
 		"DailyWorkStep":                     reflect.TypeOf(registration.DailyWorkStep{}),
 		"DueWorkResult":                     reflect.TypeOf(registration.DueWorkResult{}),
+		"TransferCaseView":                  reflect.TypeOf(registration.TransferCaseView{}),
 		"TypeRegistrationBatch":             reflect.TypeOf(registration.TypeRegistrationBatch{}),
 		"TaxChoiceEvaluation":               reflect.TypeOf(registration.TaxChoiceEvaluation{}),
 		"TimelineEntry":                     reflect.TypeOf(audit.TimelineEntry{}),
@@ -474,6 +476,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"TypeStatusDecisionRequest":             {reflect.TypeOf(registration.TypeStatusDecisionRequest{}), []string{"reason"}},
 		"SuspensionGateDecisionRequest":         {reflect.TypeOf(registration.SuspensionGateDecisionRequest{}), []string{"outcome"}},
 		"SuspensionCaseDecisionRequest":         {reflect.TypeOf(registration.SuspensionCaseDecisionRequest{}), nil},
+		"BalanceSnapshotRequest":                {reflect.TypeOf(registration.BalanceSnapshotRequest{}), []string{"currency", "cutoff", "source_revision", "debit", "credit", "reserved_credit"}},
 		"DeregistrationVerificationRequest":     {reflect.TypeOf(registration.DeregistrationVerificationRequest{}), nil},
 		"TaxpayerStatusDecisionRequest":         {reflect.TypeOf(registration.TaxpayerStatusDecisionRequest{}), []string{"reason"}},
 		"ResolveRequest":                        {reflect.TypeOf(registration.ResolveRequest{}), []string{"revision", "resolution", "reason"}},
@@ -486,6 +489,9 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"TaxpayerStatusProposalRequest":         {reflect.TypeOf(registration.TaxpayerStatusProposalRequest{}), []string{"proposed_state", "reason"}},
 		"TypeRegistrationStatusProposalRequest": {reflect.TypeOf(registration.TypeStatusProposalRequest{}), []string{"proposed_state", "reason"}},
 		"DueWorkRequest":                        {reflect.TypeOf(registration.DueWorkRequest{}), nil},
+		"RelocationRequest":                     {reflect.TypeOf(registration.RelocationRequest{}), []string{"address", "reason"}},
+		"AuthorityTransferRequest":              {reflect.TypeOf(registration.AuthorityTransferRequest{}), []string{"to_office", "to_segment", "address", "reason"}},
+		"SegmentChangeRequest":                  {reflect.TypeOf(registration.SegmentChangeRequest{}), []string{"segment", "reason"}},
 		"NewCheckCycleRequest":                  {reflect.TypeOf(registration.NewCheckCycleRequest{}), []string{"revision", "reason"}},
 		"CheckResultRequest":                    {reflect.TypeOf(registration.CheckResultRequest{}), []string{"revision", "provider", "cycle", "attempt", "outcome"}},
 		"ProfileInput":                          {profileInputType, nil},
@@ -683,7 +689,7 @@ func assertEnumsAndErrorsMatchConstants(t *testing.T, spec map[string]any) {
 	channels := []string{audit.ChannelService, audit.ChannelStaff, audit.ChannelSelfService, audit.ChannelNone}
 	assertEnum(t, spec, "HistoryEntry", "channel", channels)
 	assertEnum(t, spec, "TimelineEntry", "channel", channels)
-	assertEnum(t, spec, "DailyWorkStep", "stage", []string{"expire_passes", "expire_mandates", "activate_due_types", "check_dormancy", "recheck_suspension_clearance", "recheck_deregistration_clearance"})
+	assertEnum(t, spec, "DailyWorkStep", "stage", []string{"expire_passes", "expire_mandates", "activate_due_types", "check_dormancy", "recheck_suspension_clearance", "recheck_deregistration_clearance", "open_promotion_transfers"})
 	assertEnum(t, spec, "Draft", "kind", []string{duplicate.KindIndividual, duplicate.KindOrganisation})
 	assertEnum(t, spec, "Draft", "purpose", []string{"full", "light", party.PurposeDigitalVAT, party.PurposeProgramme, party.PurposeProfileAmendment})
 	assertEnum(t, spec, "Draft", "state", []string{string(party.StateDraft), string(party.StateProgramme)})
