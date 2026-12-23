@@ -19,20 +19,13 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/api"
-	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
-	"github.com/mtjikuzu/civiclevy/internal/domain"
-	"github.com/mtjikuzu/civiclevy/internal/duplicate"
 	"github.com/mtjikuzu/civiclevy/internal/idempotency"
-	"github.com/mtjikuzu/civiclevy/internal/migration"
-	"github.com/mtjikuzu/civiclevy/internal/party"
-	"github.com/mtjikuzu/civiclevy/internal/registration"
-	"github.com/mtjikuzu/civiclevy/internal/server"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
-	"github.com/mtjikuzu/civiclevy/internal/taxpayer"
+	"github.com/mtjikuzu/civiclevy/internal/wiring"
 )
 
 const (
@@ -172,75 +165,6 @@ func (r *toggleResolver) SetFailure(err error) {
 	r.mu.Unlock()
 }
 
-// testSyntheticResolver mirrors the production demo resolver table.
-func testSyntheticResolver() auth.Resolver {
-	return auth.NewSyntheticResolver(map[string]auth.Principal{
-		"applicant-1": {
-			ID:    domain.PrincipalID("principal-applicant-1"),
-			Roles: []auth.Role{auth.RoleApplicant},
-		},
-		"applicant-2": {
-			ID:    domain.PrincipalID("principal-applicant-2"),
-			Roles: []auth.Role{auth.RoleApplicant},
-		},
-		"maker-a": {
-			ID:      domain.PrincipalID("principal-maker-a"),
-			Roles:   []auth.Role{auth.RoleMaker},
-			Office:  auth.Office("A"),
-			Offices: []auth.Office{"A"},
-		},
-		"maker-b": {
-			ID:      domain.PrincipalID("principal-maker-b"),
-			Roles:   []auth.Role{auth.RoleMaker},
-			Office:  auth.Office("B"),
-			Offices: []auth.Office{"B"},
-		},
-		"checker-a": {
-			ID:      domain.PrincipalID("principal-checker-a"),
-			Roles:   []auth.Role{auth.RoleChecker},
-			Office:  auth.Office("A"),
-			Offices: []auth.Office{"A"},
-			Fields:  []string{"/profile"},
-		},
-		"auditor-a": {
-			ID:      domain.PrincipalID("principal-auditor-a"),
-			Roles:   []auth.Role{auth.RoleAuditor},
-			Office:  auth.Office("A"),
-			Offices: []auth.Office{"A"},
-			Fields:  []string{"/profile"},
-		},
-		"service": {
-			ID:      domain.PrincipalID("principal-service"),
-			Roles:   []auth.Role{auth.RoleService},
-			Office:  auth.Office("A"),
-			Offices: []auth.Office{"A"},
-		},
-		"maker-unassigned": {
-			ID:      domain.PrincipalID("principal-maker-unassigned"),
-			Roles:   []auth.Role{auth.RoleMaker},
-			Office:  auth.Office("C"),
-			Offices: []auth.Office{"A"},
-		},
-	})
-}
-
-type taxpayerCommandAllocator struct {
-	svc *taxpayer.Service
-}
-
-func (a taxpayerCommandAllocator) ReserveTx(ctx context.Context, tx pgx.Tx, cmd registration.TINAllocation) (registration.TINRecord, error) {
-	rec, err := a.svc.ReserveTx(ctx, tx, taxpayer.Command{
-		Party: cmd.Party, Actor: cmd.Actor, Office: cmd.Office, RequestID: cmd.RequestID,
-	})
-	if err != nil {
-		return registration.TINRecord{}, err
-	}
-	return registration.TINRecord{
-		Reference: rec.Reference, Party: rec.Party, TIN: rec.TIN.String(),
-		RegisteredOn: rec.RegisteredOn, Status: rec.Status, CreatedAt: rec.CreatedAt,
-	}, nil
-}
-
 // app is one running CivicLevy instance: real router, middleware, handlers,
 // service layer, migration path and PostgreSQL pool behind a loopback listener.
 type app struct {
@@ -272,44 +196,29 @@ func startApp(t *testing.T, dbURL string) *app {
 		t.Fatalf("apply migrations: %v", err)
 	}
 
-	writer := audit.NewWriter(c)
-	partySvc := party.NewService(st, pack, writer, c)
-	partySvc.SetEvidenceScanner(func(context.Context, []byte) (string, error) { return "clean", nil })
-	dupSvc := duplicate.NewService(st, pack, writer, c)
-	migrationSvc := migration.NewService(st, pack, writer, c)
-	tinSvc := taxpayer.NewService(st, pack, writer, c)
-	regSvc := registration.NewService(st, pack, dupSvc, taxpayerCommandAllocator{svc: tinSvc}, writer, c)
-	regHandler := registration.NewHandler(regSvc)
-	timelineHandler := audit.NewTimelineHandler(audit.NewTimelineService(st, writer, c))
-	resolver := &toggleResolver{base: testSyntheticResolver()}
-
-	handler := server.New(
-		c,
-		st,
-		slog.New(slog.DiscardHandler),
-		resolver,
-		server.WithRoute("/api/v1/pack", countrypack.NewHandler(pack)),
-		server.RegistrationPage(pack),
-		server.WithRoute("/api/v1/parties/", party.NewHandler(partySvc)),
-		server.WithRoute("/api/v1/migrations/", migration.NewHandler(migrationSvc)),
-		server.WithRoute("/api/v1/audit/", timelineHandler),
-		server.WithRoute("/api/v1/registrations/", regHandler),
-		server.WithRoute("/api/v1/taxpayers/", regHandler),
-		server.WithRoute("/api/v1/profile", regHandler),
-		server.WithRoute("/api/v1/", regHandler),
-	)
+	// Build the handler set exactly as the binary does with synthetic
+	// principals enabled. Only the clock, the resolver wrapper and the
+	// evidence scanner differ (accepted limits L5 and L6).
+	getenv := func(key string) string {
+		if key == wiring.SyntheticPrincipalsEnv {
+			return "enabled"
+		}
+		return ""
+	}
+	logger := slog.New(slog.DiscardHandler)
+	services, err := wiring.Build(st, pack, c, getenv, logger)
+	if err != nil {
+		st.Close()
+		t.Fatalf("build production services: %v", err)
+	}
+	services.Party.SetEvidenceScanner(func(context.Context, []byte) (string, error) { return "clean", nil })
+	resolver := &toggleResolver{base: auth.NewSyntheticResolver(wiring.DemoPrincipals())}
 	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		st.Close()
 		t.Fatalf("listen on loopback: %v", err)
 	}
-	srv := &http.Server{
-		Handler:           handler,
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      15 * time.Second,
-		IdleTimeout:       60 * time.Second,
-	}
+	srv := wiring.NewHTTPServer(c, st, logger, resolver, wiring.Routes(pack, services))
 	a := &app{
 		t:        t,
 		dbURL:    dbURL,

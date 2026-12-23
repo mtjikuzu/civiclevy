@@ -1,0 +1,257 @@
+// Package wiring composes the CivicLevy HTTP surface from its database-backed
+// services. The service binary and the end-to-end journeys both build their
+// handler set here, so the journeys exercise the routes production serves.
+// Starting background work (the daily scheduler and the event dispatcher
+// with its hooks) stays with the binary, which owns the process lifetime.
+package wiring
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"os"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/audit"
+	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/clearance"
+	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/credential"
+	"github.com/mtjikuzu/civiclevy/internal/delivery"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/duplicate"
+	"github.com/mtjikuzu/civiclevy/internal/external"
+	"github.com/mtjikuzu/civiclevy/internal/migration"
+	"github.com/mtjikuzu/civiclevy/internal/party"
+	"github.com/mtjikuzu/civiclevy/internal/protected"
+	"github.com/mtjikuzu/civiclevy/internal/quality"
+	"github.com/mtjikuzu/civiclevy/internal/registration"
+	"github.com/mtjikuzu/civiclevy/internal/server"
+	"github.com/mtjikuzu/civiclevy/internal/statistics"
+	"github.com/mtjikuzu/civiclevy/internal/store"
+	"github.com/mtjikuzu/civiclevy/internal/taxpayer"
+)
+
+// PackLoader loads the country pack. It is a parameter so tests can inject a
+// failing loader.
+type PackLoader func(clock.Clock) (*countrypack.Pack, error)
+
+// SyntheticPrincipalsEnv names the setting that enables the synthetic
+// principal table. Any value other than "enabled" leaves it off.
+const SyntheticPrincipalsEnv = "CIVICLEVY_SYNTHETIC_PRINCIPALS"
+
+// Services is the database-backed composition: the routes it serves and the
+// services whose background work the binary starts.
+type Services struct {
+	// Routes are the database-backed routes, in registration order.
+	Routes []server.Option
+	// Registration runs the daily work and the notice, customs hold and
+	// Filing instruction dispatch hooks.
+	Registration *registration.Service
+	// Party runs the company entry retry hook.
+	Party *party.Service
+	// Dispatcher delivers committed outbox events.
+	Dispatcher *delivery.Dispatcher
+}
+
+// Build constructs every database-backed slice service from the environment
+// and registers its routes. It starts nothing.
+func Build(st *store.Store, pack *countrypack.Pack, c clock.Clock, getenv func(string) string,
+	logger *slog.Logger) (*Services, error) {
+	signer, err := credential.NewSigner(pack)
+	if err != nil {
+		return nil, err
+	}
+	writer := audit.NewWriter(c)
+	svc := party.NewService(st, pack, writer, c)
+	if err := svc.SetFieldKeys(getenv("CIVICLEVY_FIELD_KEYS")); err != nil {
+		return nil, err
+	}
+	svc.SetBindingSMS(external.LocalSMS{Directory: getenv("CIVICLEVY_SMS_DIR")})
+	if dir := getenv("CIVICLEVY_EID_DIR"); dir != "" {
+		svc.SetEID(external.LocalEID{Files: os.DirFS(dir)})
+	}
+	if dir := getenv("CIVICLEVY_COMPANY_DIR"); dir != "" {
+		svc.SetCompanyRegistry(os.DirFS(dir))
+	}
+	if dir := getenv("CIVICLEVY_GLEIF_DIR"); dir != "" {
+		svc.SetDirectory(external.LocalGLEIF{Files: os.DirFS(dir)})
+	}
+	svc.SetOwnershipKey(protected.ProfileKey([]byte(envOr(getenv, "CIVICLEVY_PROTECTED_KEY", ""))))
+	migrationSvc := migration.NewService(st, pack, writer, c)
+	opts := []server.Option{
+		server.WithStatusList(signer.StatusHandler(st, c)),
+		server.WithVerification(signer.VerificationHandler(st, c)),
+		server.RegistrationPage(pack),
+		server.WithRoute("/api/v1/parties/", party.NewHandler(svc)),
+		server.WithRoute(statistics.Path, statistics.NewHandler(statistics.NewService(st, pack, c))),
+		server.WithRoute(quality.Path, quality.NewHandler(quality.NewService(st, pack, writer))),
+		server.WithRoute("/api/v1/migrations/", migration.NewHandler(migrationSvc)),
+	}
+	dupSvc := duplicate.NewService(st, pack, writer, c)
+	tinSvc := taxpayer.NewService(st, pack, writer, c)
+	regOpts := protectedRegistrationOptions(getenv)
+	if dir := getenv("CIVICLEVY_CIVIL_DEATH_DIR"); dir != "" {
+		regOpts = append(regOpts, registration.WithCivilDeaths(os.DirFS(dir)))
+	}
+	if SyntheticPrincipalsEnabled(getenv) {
+		regOpts = append(regOpts, registration.WithReviewers(DemoPrincipals()))
+	}
+	regSvc := registration.NewService(st, pack, dupSvc, taxpayerAllocator{svc: tinSvc}, writer, c,
+		regOpts...)
+	regHandler := registration.NewHandler(regSvc)
+	timelineSvc := audit.NewTimelineService(st, writer, c)
+	taskSvc := BuildClearance(st, pack, c, logger)
+	opts = append(opts,
+		server.LookupPage(),
+		server.WithPublicRoute(taxpayer.ValidityPath, taxpayer.NewValidityHandler(tinSvc, signer)),
+		server.WithRoute("/api/v1/audit/", audit.NewTimelineHandler(timelineSvc)),
+		server.WithRoute("/api/v1/task-notices/", clearance.NewHandler(taskSvc)),
+		server.WithRoute("/api/v1/registrations/", regHandler),
+		server.WithRoute("/api/v1/taxpayers/", regHandler),
+		server.WithRoute("/api/v1/profile", regHandler),
+		server.WithRoute("/api/v1/", regHandler),
+	)
+	dispatcher, err := buildEventDelivery(st, c, getenv, logger, func(clock.Clock) (*countrypack.Pack, error) { return pack, nil })
+	if err != nil {
+		return nil, err
+	}
+	deliveryHandler := delivery.NewHandler(dispatcher)
+	opts = append(opts, server.WithRoute(delivery.Path, deliveryHandler), server.WithRoute(delivery.Path+"/", deliveryHandler))
+	return &Services{Routes: opts, Registration: regSvc, Party: svc, Dispatcher: dispatcher}, nil
+}
+
+// Routes is the complete handler set the service mounts: the country pack
+// route, which needs no database, followed by the database-backed routes
+// when services is not nil.
+func Routes(pack *countrypack.Pack, services *Services) []server.Option {
+	opts := []server.Option{server.WithRoute("/api/v1/pack", countrypack.NewHandler(pack))}
+	if services != nil {
+		opts = append(opts, services.Routes...)
+	}
+	return opts
+}
+
+// NewHTTPServer wraps the router in the service's HTTP timeouts.
+func NewHTTPServer(c clock.Clock, ready server.ReadinessChecker, logger *slog.Logger,
+	resolver auth.Resolver, opts []server.Option) *http.Server {
+	return &http.Server{
+		Handler:           server.New(c, ready, logger, resolver, opts...),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+}
+
+// BuildClearance configures the task-notice service used by the HTTP surface
+// and the daily escalation job.
+func BuildClearance(st *store.Store, pack *countrypack.Pack, c clock.Clock,
+	logger *slog.Logger) *clearance.Service {
+	return clearance.NewService(st, pack, c, clearance.WithLogger(logger))
+}
+
+// SyntheticPrincipalsEnabled reports whether the environment enables the
+// synthetic principal table.
+func SyntheticPrincipalsEnabled(getenv func(string) string) bool {
+	return envOr(getenv, SyntheticPrincipalsEnv, "") == "enabled"
+}
+
+// DemoPrincipals maps opaque synthetic journey tokens to trusted principals.
+// Callers supply only a token; roles, ownership identity and office scope come
+// from this table.
+func DemoPrincipals() map[string]auth.Principal {
+	const profileScope = "/profile"
+	return map[string]auth.Principal{
+		"applicant-1": {
+			ID:    domain.PrincipalID("principal-applicant-1"),
+			Roles: []auth.Role{auth.RoleApplicant},
+		},
+		"applicant-2": {
+			ID:    domain.PrincipalID("principal-applicant-2"),
+			Roles: []auth.Role{auth.RoleApplicant},
+		},
+		"maker-a": {
+			ID:      domain.PrincipalID("principal-maker-a"),
+			Roles:   []auth.Role{auth.RoleMaker},
+			Office:  auth.Office("A"),
+			Offices: []auth.Office{"A"},
+		},
+		"maker-b": {
+			ID:      domain.PrincipalID("principal-maker-b"),
+			Roles:   []auth.Role{auth.RoleMaker},
+			Office:  auth.Office("B"),
+			Offices: []auth.Office{"B"},
+		},
+		"supervisor-a":   {ID: "principal-supervisor-a", Roles: []auth.Role{auth.RoleSupervisor}, Office: "A", Offices: []auth.Office{"A"}},
+		"commissioner-a": {ID: "principal-commissioner-a", Roles: []auth.Role{auth.RoleCommissioner}, Office: "A", Offices: []auth.Office{"A"}},
+		"senior-a1":      {ID: "principal-senior-a1", Roles: []auth.Role{auth.RoleSeniorApprover}, Office: "A", Offices: []auth.Office{"A"}},
+		"senior-a2":      {ID: "principal-senior-a2", Roles: []auth.Role{auth.RoleSeniorApprover}, Office: "A", Offices: []auth.Office{"A"}},
+		"checker-a2":     {ID: "principal-checker-a2", Roles: []auth.Role{auth.RoleChecker}, Office: "A", Offices: []auth.Office{"A"}, Fields: []string{profileScope}},
+		"checker-a": {
+			ID:      domain.PrincipalID("principal-checker-a"),
+			Roles:   []auth.Role{auth.RoleChecker},
+			Office:  auth.Office("A"),
+			Offices: []auth.Office{"A"},
+			Fields:  []string{profileScope},
+		},
+		"fiu": {ID: "investigator", Roles: []auth.Role{auth.RoleFinancialIntelligence}},
+		"auditor-a": {
+			ID:      domain.PrincipalID("principal-auditor-a"),
+			Roles:   []auth.Role{auth.RoleAuditor},
+			Office:  auth.Office("A"),
+			Offices: []auth.Office{"A"},
+			Fields:  []string{profileScope},
+		},
+		"service": {
+			ID:      domain.PrincipalID("principal-service"),
+			Roles:   []auth.Role{auth.RoleService},
+			Office:  auth.Office("A"),
+			Offices: []auth.Office{"A"},
+		},
+		"maker-unassigned": {
+			ID:      domain.PrincipalID("principal-maker-unassigned"),
+			Roles:   []auth.Role{auth.RoleMaker},
+			Office:  auth.Office("C"),
+			Offices: []auth.Office{"A"},
+		},
+	}
+}
+
+type taxpayerAllocator struct {
+	svc *taxpayer.Service
+}
+
+func (a taxpayerAllocator) ReserveTx(ctx context.Context, tx pgx.Tx, cmd registration.TINAllocation) (registration.TINRecord, error) {
+	rec, err := a.svc.ReserveTx(ctx, tx, taxpayer.Command{
+		Party: cmd.Party, Actor: cmd.Actor, Office: cmd.Office, RequestID: cmd.RequestID,
+	})
+	if err != nil {
+		return registration.TINRecord{}, err
+	}
+	return registration.TINRecord{
+		Reference: rec.Reference, Party: rec.Party, TIN: rec.TIN.String(),
+		RegisteredOn: rec.RegisteredOn, Status: rec.Status, CreatedAt: rec.CreatedAt,
+	}, nil
+}
+
+func protectedRegistrationOptions(getenv func(string) string) []registration.Option {
+	material := envOr(getenv, "CIVICLEVY_PROTECTED_KEY", "")
+	if material == "" {
+		return nil
+	}
+	return []registration.Option{registration.WithProtectedKey([]byte(material))}
+}
+
+func envOr(getenv func(string) string, key, fallback string) string {
+	if getenv == nil {
+		return fallback
+	}
+	if v := getenv(key); v != "" {
+		return v
+	}
+	return fallback
+}
