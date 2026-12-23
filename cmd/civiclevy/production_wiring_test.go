@@ -436,3 +436,15 @@ func wiringCompanyRetry(t *testing.T, s *bootedService, _ *wiringJourney) {
 		t.Fatalf("draft company check after retry = %v", read["company_check"])
 	}
 }
+
+// TestRunRefusesInvalidWiringConfiguration proves startup with a database
+// stops, rather than serving, when the services cannot be wired.
+func TestRunRefusesInvalidWiringConfiguration(t *testing.T) {
+	t.Parallel()
+	dbURL := migratedDatabaseURL(t, "")
+	env := map[string]string{"DATABASE_URL": dbURL, "CIVICLEVY_FIELD_KEYS": "not json"}
+	err := runWithListener(t.Context(), func(key string) string { return env[key] }, io.Discard, listenLocal(t))
+	if err == nil || !strings.Contains(err.Error(), "invalid field key configuration") {
+		t.Fatalf("runWithListener with invalid field keys = %v, want the configuration error", err)
+	}
+}
