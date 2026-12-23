@@ -1,6 +1,7 @@
 package api
 
 import (
+	"log/slog"
 	"reflect"
 	"sort"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/audit"
+	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clearance"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
@@ -17,6 +19,9 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/httproute"
 	"github.com/mtjikuzu/civiclevy/internal/party"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
+	"github.com/mtjikuzu/civiclevy/internal/server"
+	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
+	"github.com/mtjikuzu/civiclevy/internal/wiring"
 )
 
 func TestDocumentMatchesRunningService(t *testing.T) {
@@ -28,7 +33,12 @@ func TestDocumentMatchesRunningService(t *testing.T) {
 
 	t.Run("routes and access policy match the running router", func(t *testing.T) {
 		t.Parallel()
-		assertRoutesMatchInventory(t, ops, env)
+		assertRoutesMatchInventory(t, ops, env.server.Inventory(), false)
+	})
+
+	t.Run("production wiring mounts every documented operation", func(t *testing.T) {
+		t.Parallel()
+		assertRoutesMatchInventory(t, ops, productionWiringInventory(t), true)
 	})
 
 	t.Run("schemas match Go DTOs", func(t *testing.T) {
@@ -52,13 +62,12 @@ func TestDocumentMatchesRunningService(t *testing.T) {
 	})
 }
 
-func assertRoutesMatchInventory(t *testing.T, ops map[string]specOperation, env *testEnv) {
+func assertRoutesMatchInventory(t *testing.T, ops map[string]specOperation, inventory []httproute.Route, allowUndocumented bool) {
 	t.Helper()
-	inventory := env.server.Inventory()
 	if len(inventory) == 0 {
 		t.Fatal("running router exposed no business routes")
 	}
-	index := indexInventory(t, ops, inventory)
+	index := indexInventory(t, ops, inventory, allowUndocumented)
 	assertInventoryComplete(t, ops, index)
 	opIDs := make(map[string]bool)
 	for key, item := range ops {
@@ -75,20 +84,47 @@ type inventoryEntry struct {
 	path  string
 }
 
-func indexInventory(t *testing.T, ops map[string]specOperation, inventory []httproute.Route) map[string]inventoryEntry {
+func indexInventory(t *testing.T, ops map[string]specOperation, inventory []httproute.Route, allowUndocumented bool) map[string]inventoryEntry {
 	t.Helper()
 	byKey := make(map[string]inventoryEntry)
+	seen := make(map[string]bool)
 	for _, route := range inventory {
 		key := route.Method + " " + normalizePath(route.Path)
-		if _, exists := byKey[key]; exists {
+		if seen[key] {
 			t.Fatalf("running router exposed duplicate operation %s", key)
 		}
+		seen[key] = true
 		if ops[key].OpID == "" {
+			if allowUndocumented {
+				continue
+			}
 			t.Fatalf("exposed operation %s (%s) is not documented", key, route.Path)
 		}
 		byKey[key] = inventoryEntry{route: route, path: route.Path}
 	}
 	return byKey
+}
+
+// productionWiringInventory builds the handler set with wiring.Build and mounts
+// it through wiring.Routes, as cmd/civiclevy does, and returns the exposed route
+// inventory. Extra mounted routes that are not part of the documented API (the
+// internal task-notice delivery surface) are allowed; every documented operation
+// must be present with matching access policy.
+func productionWiringInventory(t *testing.T) []httproute.Route {
+	t.Helper()
+	c := clock.NewFixedClock(time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC))
+	pack, err := countrypack.Default(c)
+	if err != nil {
+		t.Fatalf("load pack: %v", err)
+	}
+	st := storetest.New(t)
+	logger := slog.New(slog.DiscardHandler)
+	services, err := wiring.Build(st, pack, c, func(string) string { return "" }, logger)
+	if err != nil {
+		t.Fatalf("build production services: %v", err)
+	}
+	resolver := auth.NewSyntheticResolver(wiring.DemoPrincipals())
+	return server.New(c, st, logger, resolver, wiring.Routes(pack, services)...).Inventory()
 }
 
 func assertInventoryComplete(t *testing.T, ops map[string]specOperation, byKey map[string]inventoryEntry) {

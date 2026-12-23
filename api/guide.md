@@ -119,17 +119,21 @@ These are the synthetic tokens and identities the local demo resolver exposes
 | maker-a | principal-maker-a | maker | A | A |
 | maker-b | principal-maker-b | maker | B | B |
 | supervisor-a | principal-supervisor-a | supervisor | A | A |
+| supervisor-b | principal-supervisor-b | supervisor | B | B |
 | commissioner-a | principal-commissioner-a | commissioner | A | A |
 | checker-a | principal-checker-a | checker | A | A |
+| checker-b | principal-checker-b | checker | B | B |
 | auditor-a | principal-auditor-a | auditor | A | A |
+| legal-officer | principal-legal-officer | legal_officer | A | A |
 | fiu | investigator | financial_intelligence | - | - |
 | service | principal-service | service | A | A |
 | maker-unassigned | principal-maker-unassigned | maker | C | A |
 
 `maker-unassigned` demonstrates the office check: its active office `C` is not
 inside its allowed offices `A`, so the middleware answers `403`. The local
-demo resolver also gives `checker-a` and `auditor-a` the reviewer field scope
-`/profile`, which allows them to read protected profile amendment changes.
+demo resolver also gives `checker-a`, `checker-b` and `auditor-a` the reviewer
+field scope `/profile`, which allows them to read protected profile amendment
+changes.
 Health and readiness remain public and ignore the header.
 
 Every response echoes a safe `X-Request-Id` header. If the caller supplies a
