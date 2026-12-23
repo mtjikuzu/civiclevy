@@ -69,7 +69,7 @@ func registerApprovedEIDIndividual(t *testing.T, a *app, token, assertion string
 // eidIndividualProfile returns the mutable profile fields for an EID-verified
 // individual whose verified identity claims are filled by the read-only claim
 // binding on create.
-func eidIndividualProfile(claims map[string]any, profile map[string]any) map[string]any {
+func eidIndividualProfile(claims, profile map[string]any) map[string]any {
 	p := validIndividualProfile()
 	p["given_names"] = claims["given_names"]
 	p["family_name"] = claims["family_name"]
