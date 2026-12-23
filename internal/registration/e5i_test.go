@@ -11,17 +11,19 @@ import (
 )
 
 // E5i evidence runs through the relocation, approve and acceptance-task routes
-// for a business with VAT active. The filing and balance sources are the
-// simulated adapters, seeded by each test.
+// for a business with VAT active. Filing is the simulated adapter, seeded by
+// each test; balances are snapshots posted through the Accounting route.
 
-func newVATTransfer(t *testing.T) (*e5bFixture, *LocalFilingSimulation, *testBalances) {
+// newVATTransfer returns the fixture, its Filing simulation and the VAT
+// registration reference, which starts with posted zero balance evidence.
+func newVATTransfer(t *testing.T) (*e5bFixture, *LocalFilingSimulation, string) {
 	t.Helper()
 	filing := NewLocalFilingSimulation()
-	balances := newTestBalances()
-	s := newTestServerWith(t, WithFilingSimulation(filing), WithBalancePort(balances))
+	s := newTestServerWith(t, WithFilingSimulation(filing))
 	app := approveBusiness(t, s, "000000912", "Nora", "New", "500000.00", []any{})
-	activateTypes(t, s, app.Taxpayer.TIN, fixedInstant.Format(isoDateLayout), "vat")
-	return openE5bFixture(t, s, nil, nil, app), filing, balances
+	vat := activateTypes(t, s, app.Taxpayer.TIN, fixedInstant.Format(isoDateLayout), "vat")["vat"]
+	seedZeroBalances(t, s, vat.Reference)
+	return openE5bFixture(t, s, nil, nil, app), filing, vat.Reference
 }
 
 // TestE5iOverdueUnfiledVATBlocksLosingOfficeApproval: given one overdue
@@ -43,16 +45,16 @@ func TestE5iOverdueUnfiledVATBlocksLosingOfficeApproval(t *testing.T) {
 // handover even after the balance clears.
 func TestE5iDraftAndCreditPersistOnTransferredHandover(t *testing.T) {
 	t.Parallel()
-	fx, filing, balances := newVATTransfer(t)
+	fx, filing, vat := newVATTransfer(t)
 	filing.SeedDraftReturn(fx.taxpayer, "vat", "draft-1")
 	filing.SeedReturn(fx.taxpayer, "vat", OutstandingReturn{Obligation: "due-today", DueDate: fixedInstant.Format(isoDateLayout)})
 	filing.SeedReturn(fx.taxpayer, "vat", OutstandingReturn{Obligation: "filed", DueDate: "2026-12-01"})
 	filing.MarkFiled(fx.taxpayer, "vat", "filed")
-	balances.SeedBalance(TaxTypeBalance{TaxType: "vat", Kind: BalanceKindCredit, Amount: "120.00"})
+	seedBalance(t, fx.s, vat, creditBalance("120.00"))
 	c := fx.handOver(t)
 	want := []TransferWarning{{Source: "draft_returns", TaxType: "vat", Reference: "draft-1"}, {Source: "balance", TaxType: "vat", BalanceKind: BalanceKindCredit, Amount: "120.00"}}
 	requireTrue(t, "handover warnings", slices.Equal(c.Warnings, want))
-	balances.ClearBalance("vat")
+	seedBalance(t, fx.s, vat, zeroBalance())
 	tasks := e5AcceptanceTasks(t, fx.s, tokenSupervisorB)
 	requireEqual(t, "acceptance tasks", len(tasks), 1)
 	requireTrue(t, "task warnings recorded at handover", slices.Equal(tasks[0].Warnings, want))
@@ -94,19 +96,18 @@ func TestE5iSourceFailuresAndUnpreparedObligations(t *testing.T) {
 
 func TestE5iBalanceWarnings(t *testing.T) {
 	t.Parallel()
-	balances := newTestBalances()
-	svc := &Service{balances: balances}
-	q := BalanceQuery{TaxType: "vat", Registration: "vat-1", Currency: "ABC", FractionalDigits: 2, Cutoff: fixedInstant}
-	balances.SeedBalance(TaxTypeBalance{TaxType: q.TaxType, Kind: BalanceKindNone, Amount: "0.00"})
-	if _, ok := svc.balanceWarning(t.Context(), q); ok {
+	fx, _, vat := newVATTransfer(t)
+	svc := fx.s.svc
+	q := svc.balanceQuery(vat, "vat", fixedInstant)
+	if _, ok := svc.balanceWarning(t.Context(), fx.s.store, q); ok {
 		t.Fatal("warning for zero")
 	}
-	balances.SeedBalance(TaxTypeBalance{TaxType: q.TaxType, Kind: BalanceKindDebit, Amount: "10.00"})
-	if w, ok := svc.balanceWarning(t.Context(), q); !ok || w.Amount != "10.00" || w.BalanceKind != BalanceKindDebit {
+	seedBalance(t, fx.s, vat, debitBalance("10.00"))
+	if w, ok := svc.balanceWarning(t.Context(), fx.s.store, q); !ok || w.Amount != "10.00" || w.BalanceKind != BalanceKindDebit {
 		t.Fatalf("debit warning = %+v", w)
 	}
 	svc.balances = nil
-	if w, ok := svc.balanceWarning(t.Context(), q); !ok || !w.Unavailable {
+	if w, ok := svc.balanceWarning(t.Context(), fx.s.store, q); !ok || !w.Unavailable {
 		t.Fatalf("missing source = %+v", w)
 	}
 }

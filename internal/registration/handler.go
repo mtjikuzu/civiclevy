@@ -492,6 +492,7 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/customs/parties/{tin}/changes", h.handleCustomsChange, httproute.POST(servicePartyAccess))
 	mux.Handle("/api/v1/customs/parties/{tin}", h.handleCustomsParty, httproute.GET(servicePartyAccess))
 	mux.Handle("/api/v1/registrations/{registration_reference}/snapshot", h.handleRegistrationSnapshot, httproute.GET(servicePartyAccess))
+	mux.Handle(BalanceSnapshotPath, h.handleBalanceSnapshot, httproute.POST(servicePartyAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/history", h.handleTaxpayerHistory, httproute.GET(taxpayerHistoryAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/status", h.handleTaxpayerStatus, httproute.GET(partyOwnerOrStaffAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/closure-requests", h.handleOwnerClosures, httproute.GET(ownerClosureAccess), httproute.POST(ownerClosureAccess))
@@ -1882,6 +1883,14 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 				Pointer: bankConfirmationPtr, Reason: reasonBankConfirmationRequired,
 				Detail: confirmation.Error(),
 			}},
+		})
+		return
+	}
+	if fields, ok := clearanceBlockedFields(err); ok {
+		api.WriteProblem(w, r, api.Problem{
+			Type: api.TypeBlank, Title: http.StatusText(http.StatusConflict),
+			Status: http.StatusConflict, Detail: safeDetail(http.StatusConflict),
+			Instance: api.RequestID(r.Context()), Errors: fields,
 		})
 		return
 	}

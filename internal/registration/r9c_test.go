@@ -112,6 +112,7 @@ func TestR9cDeregistrationBlocksOnOutstandingLocalRequestThenArchivesAndReserves
 	// an unsent draft holds no reservation, so the whole-taxpayer closure
 	// proposal can proceed while the local request stays unresolved.
 	pendingDraft := createAmendment(t, s, withAddress(individualWith("000000301", "Dana", "Dune"), "2 Pending Road"))
+	seedZeroBalances(t, s, activeReferences(active)...)
 
 	propose := s.request(t, tokenMakerA, http.MethodPost, taxpayerStatusRequestsPath(tin),
 		proposeTerminalBody(t, 1, TaxpayerStatusDeregistered, "cessation confirmed", "CESS-301", today), "")
@@ -654,6 +655,7 @@ func TestR9cTerminalServiceAndRollbackEdges(t *testing.T) {
 	tin := app.Taxpayer.TIN
 	today := fixedInstant.Format("2006-01-02")
 	active := activateTypes(t, s, tin, today, "vat")
+	seedZeroBalances(t, s, activeReferences(active)...)
 	propose := s.request(t, tokenMakerA, http.MethodPost, taxpayerStatusRequestsPath(tin),
 		proposeTerminalBody(t, 1, TaxpayerStatusDeregistered, "cessation", "CESS-351", today), "")
 	assertStatus(t, propose, http.StatusOK)

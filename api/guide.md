@@ -33,6 +33,14 @@ ends on the exclusive `effective_end`. The declaration includes `details_end`.
 Treat `missing_evidence` as an undecided result. Only `eligible` confirms
 eligibility on the requested day.
 
+The simulated Accounting module posts each registration's dated balance with
+`POST /api/v1/registrations/{registration_reference}/balance-snapshots`, as a
+service assigned to the same office and segment. Send the debit, credit and
+reserved credit components with their `cutoff` and a `source_revision`. The
+latest post supersedes earlier ones. A suspension or closure balance gate counts
+a snapshot only when its cutoff falls on the evaluation day and is not after the
+evaluation instant, so post a fresh snapshot each day a clearance is pending.
+
 Evidence uploads require local ClamAV with `/usr/bin/clamscan` and
 current signatures. The service sends file bytes on standard input. If the
 scanner or evidence store is unavailable, the upload returns 503.
@@ -424,6 +432,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/taxpayers/{tin}/segmentation` | `get_api_v1_taxpayers_tin_segmentation` |
 | GET | `/api/v1/taxpayers/{tin}/segmentation/{revision}` | `get_api_v1_taxpayers_tin_segmentation_revision` |
 | GET | `/api/v1/registrations/{registration_reference}/snapshot` | `getRegistrationSnapshotV1` |
+| POST | `/api/v1/registrations/{registration_reference}/balance-snapshots` | `postRegistrationBalanceSnapshot` |
 | GET | `/api/v1/taxpayers/{tin}/history` | `getTaxpayerHistory` |
 | GET | `/api/v1/taxpayers/{tin}/status` | `get_api_v1_taxpayers_tin_status` |
 | POST | `/api/v1/civil-death-notifications` | `post_api_v1_civil_death_notifications` |

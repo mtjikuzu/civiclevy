@@ -273,7 +273,9 @@ func runE4dApprovalRejectsExpiredClearance(t *testing.T) {
 	}
 	e4dAssertNoTerminalArtifacts(t, fx, fx.app.TaxpayerRef)
 
-	// A current daily recheck clears the expiry and allows independent approval.
+	// Accounting's feed for the new day and a current daily recheck clear the
+	// expiry and allow independent approval.
+	refreshBalances(t, fx.s, fx.vat.Reference)
 	e4cRunDaily(t, fx, "req-e4d-daily-refresh")
 	view, err := fx.s.svc.ApproveTaxpayerStatus(t.Context(), e4bChecker, "req-e4d-after-refresh",
 		fx.app.Taxpayer.TIN, statusReq.Reference,

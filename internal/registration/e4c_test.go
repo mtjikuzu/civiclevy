@@ -12,22 +12,31 @@ import (
 )
 
 type e4cFixture struct {
-	s        *testServer
-	app      Application
-	vat      TypeRegistration
-	filing   *LocalSuspensionFilingAdapter
-	open     *LocalOpenCasesAdapter
-	balances *testBalances
-	clock    *mutableClock
+	s      *testServer
+	app    Application
+	vat    TypeRegistration
+	filing *LocalSuspensionFilingAdapter
+	open   *LocalOpenCasesAdapter
+	clock  *mutableClock
 }
 
+// newE4cFixture starts with posted zero balance evidence for its VAT
+// registration on the fixture day.
 func newE4cFixture(t *testing.T, number, given, family string) *e4cFixture {
 	t.Helper()
+	fx := newE4cFixtureWithoutBalance(t, number, given, family)
+	seedZeroBalances(t, fx.s, fx.vat.Reference)
+	return fx
+}
+
+// newE4cFixtureWithoutBalance starts with no balance evidence, as the shipped
+// binary does until Accounting posts a snapshot.
+func newE4cFixtureWithoutBalance(t *testing.T, number, given, family string) *e4cFixture {
+	t.Helper()
 	open := NewLocalOpenCasesAdapter()
-	balances := newTestBalances()
 	filing := NewLocalSuspensionFilingAdapter()
 	s := newTestServerWith(t,
-		WithOpenCasesPort(open), WithBalancePort(balances), WithSuspensionFilingPort(filing))
+		WithOpenCasesPort(open), WithSuspensionFilingPort(filing))
 	clk := useMutableClock(t, s)
 	clk.Set(time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC))
 	app := approveBusiness(t, s, number, given, family, "500000.00", []any{})
@@ -35,7 +44,7 @@ func newE4cFixture(t *testing.T, number, given, family string) *e4cFixture {
 	clk.Set(time.Date(2026, 6, 18, 12, 0, 0, 0, time.UTC))
 	return &e4cFixture{
 		s: s, app: app, vat: active["vat"],
-		filing: filing, open: open, balances: balances, clock: clk,
+		filing: filing, open: open, clock: clk,
 	}
 }
 
@@ -174,10 +183,7 @@ func TestE4cCase1OpenAuditAndDebitRouteSeparatelyAndBlockClosure(t *testing.T) {
 	fx.open.SeedOpenCase(OpenCase{
 		Reference: "audit-9001", TaxType: "vat", Kind: "audit", State: "open",
 	})
-	fx.balances.SeedBalance(TaxTypeBalance{
-		TaxType: "vat", Amount: "200.00", Kind: BalanceKindDebit,
-		Unpaid: true, PaymentNoticeDate: "2026-06-18",
-	})
+	seedBalance(t, fx.s, fx.vat.Reference, unpaidDebit("200.00", "2026-06-18"))
 	statusReq := e4cProposeDeregistration(t, fx, "CESS-E4C-1")
 
 	r4cAssertAuditAndCollectionOnce(t, fx, "")
@@ -208,9 +214,7 @@ func TestE4cCase1OpenAuditAndDebitRouteSeparatelyAndBlockClosure(t *testing.T) {
 func TestE4cCase2CreditRefundConfirmationClearsBalanceGateWithoutSecondTask(t *testing.T) {
 	t.Parallel()
 	fx := newE4cFixture(t, "000000952", "Vera", "Vale")
-	fx.balances.SeedBalance(TaxTypeBalance{
-		TaxType: "vat", Amount: "50.00", Kind: BalanceKindCredit,
-	})
+	seedBalance(t, fx.s, fx.vat.Reference, creditBalance("50.00"))
 	statusReq := e4cProposeDeregistration(t, fx, "CESS-E4C-2")
 
 	r4cAssertRefundTasksAndRequests(t, fx, "", statusReq.Reference, false)
@@ -321,10 +325,7 @@ func TestE4cGateIsolationAndIdempotentReruns(t *testing.T) {
 		Obligation: "vat-2026-06", TaxType: "vat",
 		UnpostedAt: time.Date(2026, 6, 17, 12, 0, 0, 0, time.UTC),
 	})
-	fx.balances.SeedBalance(TaxTypeBalance{
-		TaxType: "vat", Amount: "200.00", Kind: BalanceKindDebit,
-		Unpaid: true, PaymentNoticeDate: "2026-06-18",
-	})
+	seedBalance(t, fx.s, fx.vat.Reference, unpaidDebit("200.00", "2026-06-18"))
 	statusReq := e4cProposeDeregistration(t, fx, "CESS-E4C-4")
 
 	for i := 0; i < 2; i++ {
@@ -357,7 +358,7 @@ func TestE4cGateIsolationAndIdempotentReruns(t *testing.T) {
 	fx.open.CloseOpenCase("vat", "objection-100")
 	fx.open.CloseOpenCase("vat", "enforcement-200")
 	fx.filing.MarkPosted(fx.app.TaxpayerRef, "vat", "vat-2026-06")
-	fx.balances.ClearBalance("vat")
+	seedBalance(t, fx.s, fx.vat.Reference, zeroBalance())
 	e4cRunDaily(t, fx, "req-e4c-daily-4-cleared")
 	clearance = e4cClearance(t, fx, statusReq.Reference)
 	if clearance.ClosureBlocked || clearance.State != DeregistrationClearanceStateCleared {
@@ -370,10 +371,7 @@ func TestE4cBalanceToleranceUsesPackPolicyAndCurrency(t *testing.T) {
 	t.Parallel()
 	fx := newE4cFixture(t, "000000955", "Yara", "Yew")
 	fx.s.svc.pack.Deregistration.BalanceTolerance = "250.00"
-	fx.balances.SeedBalance(TaxTypeBalance{
-		TaxType: "vat", Amount: "200.00", Kind: BalanceKindDebit,
-		Unpaid: true, PaymentNoticeDate: "2026-06-18",
-	})
+	seedBalance(t, fx.s, fx.vat.Reference, unpaidDebit("200.00", "2026-06-18"))
 	statusReq := e4cProposeDeregistration(t, fx, "CESS-E4C-5")
 
 	clearance := e4cClearance(t, fx, statusReq.Reference)

@@ -45,13 +45,12 @@ var (
 )
 
 type e3bFixture struct {
-	s        *testServer
-	app      Application
-	active   map[string]TypeRegistration
-	vat      TypeRegistration
-	open     *LocalOpenCasesAdapter
-	balances *testBalances
-	filing   *LocalSuspensionFilingAdapter
+	s      *testServer
+	app    Application
+	active map[string]TypeRegistration
+	vat    TypeRegistration
+	open   *LocalOpenCasesAdapter
+	filing *LocalSuspensionFilingAdapter
 }
 
 func e3bStringPtr(value string) *string { return &value }
@@ -63,10 +62,9 @@ func newE3bFixture(t *testing.T, number, given, family string, types ...string) 
 		types = []string{"vat"}
 	}
 	open := NewLocalOpenCasesAdapter()
-	balances := newTestBalances()
 	filing := NewLocalSuspensionFilingAdapter()
 	s := newTestServerWith(t,
-		WithOpenCasesPort(open), WithBalancePort(balances), WithSuspensionFilingPort(filing))
+		WithOpenCasesPort(open), WithSuspensionFilingPort(filing))
 	app := approveBusiness(t, s, number, given, family, "500000.00", []any{})
 	today := fixedInstant.Format("2006-01-02")
 	active := activateTypes(t, s, app.Taxpayer.TIN, today, types...)
@@ -74,9 +72,10 @@ func newE3bFixture(t *testing.T, number, given, family string, types ...string) 
 	if !ok {
 		vat = active[types[0]]
 	}
+	seedZeroBalances(t, s, activeReferences(active)...)
 	return &e3bFixture{
 		s: s, app: app, active: active, vat: vat,
-		open: open, balances: balances, filing: filing,
+		open: open, filing: filing,
 	}
 }
 
@@ -251,10 +250,7 @@ func TestE3bCase2UnpaidDebitDrivesEnforcementAndKeepsTypePending(t *testing.T) {
 	t.Parallel()
 	fx := newE3bFixture(t, "000000603", "Pia", "Pine")
 	notice := fixedInstant.AddDate(0, 0, -30).Format("2006-01-02")
-	fx.balances.SeedBalance(TaxTypeBalance{
-		TaxType: "vat", Amount: "100.00", Kind: BalanceKindDebit,
-		Unpaid: true, PaymentNoticeDate: notice,
-	})
+	seedBalance(t, fx.s, fx.vat.Reference, unpaidDebit("100.00", notice))
 	c := e3bOpenCase(t, fx, "unpaid debit")
 	evaluated := e3bEvaluate(t, fx, c.Reference)
 	if evaluated.State != SuspensionCaseStateBlocked {
@@ -297,10 +293,7 @@ func TestE3bDebitDay29NoEnforcement(t *testing.T) {
 	t.Parallel()
 	fx29 := newE3bFixture(t, "000000604", "Quinn", "Quest")
 	notice29 := fixedInstant.AddDate(0, 0, -29).Format("2006-01-02")
-	fx29.balances.SeedBalance(TaxTypeBalance{
-		TaxType: "vat", Amount: "100.00", Kind: BalanceKindDebit,
-		Unpaid: true, PaymentNoticeDate: notice29,
-	})
+	seedBalance(t, fx29.s, fx29.vat.Reference, unpaidDebit("100.00", notice29))
 	c29 := e3bOpenCase(t, fx29, "debit before day 30")
 	evaluated29 := e3bEvaluate(t, fx29, c29.Reference)
 	if evaluated29.State != SuspensionCaseStateCleared {
@@ -318,7 +311,7 @@ func TestE3bCase3HappyPathSuspendsOnlyTarget(t *testing.T) {
 	t.Parallel()
 	fx := newE3bFixture(t, "000000605", "Rami", "River", "vat", "income_tax")
 	sibling := fx.active["income_tax"]
-	fx.balances.SeedBalance(TaxTypeBalance{TaxType: "vat", Amount: "40.00", Kind: BalanceKindCredit})
+	seedBalance(t, fx.s, fx.vat.Reference, creditBalance("40.00"))
 	c := e3bOpenCase(t, fx, "all checks clear")
 
 	evaluated := e3bEvaluate(t, fx, c.Reference)
@@ -631,7 +624,7 @@ func TestE3bBalanceRouting(t *testing.T) {
 	t.Run("credit routes refund", func(t *testing.T) {
 		t.Parallel()
 		fx := newE3bFixture(t, "000000612", "Yara", "Yankee")
-		fx.balances.SeedBalance(TaxTypeBalance{TaxType: "vat", Amount: "25.00", Kind: BalanceKindCredit})
+		seedBalance(t, fx.s, fx.vat.Reference, creditBalance("25.00"))
 		c := e3bOpenCase(t, fx, "credit")
 		evaluated := e3bEvaluate(t, fx, c.Reference)
 		if evaluated.State != SuspensionCaseStateCleared {
@@ -646,10 +639,7 @@ func TestE3bBalanceRouting(t *testing.T) {
 		t.Parallel()
 		fx := newE3bFixture(t, "000000613", "Zane", "Zulu")
 		notice := fixedInstant.AddDate(0, 0, -5).Format("2006-01-02")
-		fx.balances.SeedBalance(TaxTypeBalance{
-			TaxType: "vat", Amount: "10.00", Kind: BalanceKindDebit,
-			Unpaid: true, PaymentNoticeDate: notice,
-		})
+		seedBalance(t, fx.s, fx.vat.Reference, unpaidDebit("10.00", notice))
 		c := e3bOpenCase(t, fx, "debit")
 		evaluated := e3bEvaluate(t, fx, c.Reference)
 		if evaluated.State != SuspensionCaseStateCleared {
@@ -1126,18 +1116,9 @@ func e3bAssertOpenCasesAdapterEdges(t *testing.T) {
 func e3bAssertBalanceAdapterEdges(t *testing.T) {
 	t.Helper()
 	ctx := t.Context()
-	balanceAdapter := NewLocalBalanceAdapter()
-	if _, err := balanceAdapter.Balance(ctx, BalanceQuery{}); err == nil {
-		t.Fatal("empty query passed")
-	}
 	q := BalanceQuery{Registration: "vat-1", TaxType: "vat", Currency: "ABC", Cutoff: fixedInstant, FractionalDigits: 2}
-	if _, err := balanceAdapter.Balance(ctx, q); !errors.Is(err, errMissingBalance) {
-		t.Fatalf("missing balance = %v", err)
-	}
-	balanceAdapter.SeedBalance(zeroEvidence(q))
-	balanceAdapter.ClearBalance(q.Registration, q.Currency)
-	if _, err := balanceAdapter.Balance(ctx, q); !errors.Is(err, errMissingBalance) {
-		t.Fatalf("cleared balance = %v", err)
+	if _, err := NewLocalBalanceAdapter(nil).Balance(ctx, q); !errors.Is(err, errMissingBalance) {
+		t.Fatalf("balance without a store = %v", err)
 	}
 }
 

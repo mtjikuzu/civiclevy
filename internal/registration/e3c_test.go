@@ -49,16 +49,16 @@ func e3cPackWithLeadDays(t *testing.T, days int) *countrypack.Pack {
 func newE3cFixtureWithPack(t *testing.T, pack *countrypack.Pack, number, given, family string) *e3bFixture {
 	t.Helper()
 	open := NewLocalOpenCasesAdapter()
-	balances := newTestBalances()
 	filing := NewLocalSuspensionFilingAdapter()
 	s := newTestServerWithPack(t, pack,
-		WithOpenCasesPort(open), WithBalancePort(balances), WithSuspensionFilingPort(filing))
+		WithOpenCasesPort(open), WithSuspensionFilingPort(filing))
 	app := approveBusiness(t, s, number, given, family, "500000.00", []any{})
 	today := fixedInstant.Format("2006-01-02")
 	active := activateTypes(t, s, app.Taxpayer.TIN, today, "vat")
+	seedZeroBalances(t, s, activeReferences(active)...)
 	return &e3bFixture{
 		s: s, app: app, active: active, vat: active["vat"],
-		open: open, balances: balances, filing: filing,
+		open: open, filing: filing,
 	}
 }
 
