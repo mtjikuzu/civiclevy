@@ -383,6 +383,8 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"TradingPass":                       reflect.TypeOf(registration.TradingPass{}),
 		"RiskAssessment":                    reflect.TypeOf(registration.RiskAssessment{}),
 		"RiskDelivery":                      reflect.TypeOf(registration.RiskDelivery{}),
+		"CheckAttempt":                      reflect.TypeOf(registration.CheckAttempt{}),
+		"CheckResultReceipt":                reflect.TypeOf(registration.CheckResultReceipt{}),
 		"SizeDecision":                      reflect.TypeOf(countrypack.SizeDecision{}),
 		"ServiceGroupDecision":              reflect.TypeOf(countrypack.ServiceGroupDecision{}),
 		"SegmentationDecision":              reflect.TypeOf(countrypack.SegmentationDecision{}),
@@ -488,6 +490,8 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"RelocationRequest":                     {reflect.TypeOf(registration.RelocationRequest{}), []string{"address", "reason"}},
 		"AuthorityTransferRequest":              {reflect.TypeOf(registration.AuthorityTransferRequest{}), []string{"to_office", "to_segment", "address", "reason"}},
 		"SegmentChangeRequest":                  {reflect.TypeOf(registration.SegmentChangeRequest{}), []string{"segment", "reason"}},
+		"NewCheckCycleRequest":                  {reflect.TypeOf(registration.NewCheckCycleRequest{}), []string{"revision", "reason"}},
+		"CheckResultRequest":                    {reflect.TypeOf(registration.CheckResultRequest{}), []string{"revision", "provider", "cycle", "attempt", "outcome"}},
 		"ProfileInput":                          {profileInputType, nil},
 	}
 	for name, specReq := range requests {

@@ -100,6 +100,13 @@ var (
 		RequiresPrincipal: true,
 		Description:       "A checker whose active office is in scope and matches the application's serving office, and who is not any contributor to the work (separation of duties).",
 	}
+	providerResultAccess = httproute.Access{
+		Roles:             []string{accessRoleService},
+		Ownership:         accessNone,
+		Office:            accessNone,
+		RequiresPrincipal: true,
+		Description:       "Only the service principal that fronts the verification providers posts a provider verdict. Applicants and staff are refused with 403.",
+	}
 	applicationChangesAccess = httproute.Access{
 		Roles:             []string{accessRoleChecker, accessRoleAuditor},
 		Ownership:         "field_scoped_staff_same_office",
@@ -387,6 +394,8 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/registrations/{id}/receipt/reprint", h.handleReprintReceipt, httproute.POST(applicationOwnerOrMakerAccess))
 	mux.Handle("/api/v1/registrations/{id}/withdraw", h.handleWithdraw, httproute.POST(applicationOwnerOrMakerAccess))
 	mux.Handle("/api/v1/registrations/{id}/documentary-review", h.handleDocumentaryReview, httproute.POST(applicationCheckerAccess))
+	mux.Handle("/api/v1/registrations/{id}/verification-cycles", h.handleCheckCycle, httproute.POST(applicationCheckerAccess))
+	mux.Handle("/api/v1/registrations/{id}/verification-results", h.handleCheckResult, httproute.POST(providerResultAccess))
 	mux.Handle("/api/v1/registrations/{id}/return", h.handleReturn, httproute.POST(decisionAccess))
 	mux.Handle("/api/v1/registrations/{id}/reject", h.handleReject, httproute.POST(decisionAccess))
 	mux.Handle("/api/v1/registrations/{id}/revise", h.handleRevise, httproute.POST(applicationOwnerOrMakerAccess))
@@ -832,6 +841,32 @@ func (h handler) handleDocumentaryReview(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	writeJSON(w, app)
+}
+
+func (h handler) handleCheckCycle(w http.ResponseWriter, r *http.Request) {
+	principal, req, ok := decodeAction[NewCheckCycleRequest](w, r)
+	if !ok {
+		return
+	}
+	app, err := h.svc.StartCheckCycle(r.Context(), principal, api.RequestID(r.Context()), r.PathValue("id"), req)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, app)
+}
+
+func (h handler) handleCheckResult(w http.ResponseWriter, r *http.Request) {
+	principal, req, ok := decodeAction[CheckResultRequest](w, r)
+	if !ok {
+		return
+	}
+	receipt, err := h.svc.ReceiveCheckResult(r.Context(), principal, api.RequestID(r.Context()), r.PathValue("id"), req)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, receipt)
 }
 
 func (h handler) handleEscalate(w http.ResponseWriter, r *http.Request) {
