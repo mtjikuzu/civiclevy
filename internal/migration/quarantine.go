@@ -572,3 +572,12 @@ func insertActiveIdentity(ctx context.Context, db store.DBTX, rec activeIdentity
 	}
 	return nil
 }
+
+// release serves the release route: a blank reference is a malformed request.
+func (s *Service) release(ctx context.Context, actor auth.Principal, requestID string, in ReleaseRequest) (ReleaseResult, error) {
+	reference := strings.TrimSpace(in.Reference)
+	if reference == "" {
+		return ReleaseResult{}, domain.ErrBadRequest
+	}
+	return s.Release(ctx, actor, requestID, reference)
+}

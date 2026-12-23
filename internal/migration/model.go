@@ -117,6 +117,21 @@ type PreviewIssue struct {
 	Detail string `json:"detail"`
 }
 
+// ReleaseRequest names the quarantine record whose corrected evidence an
+// officer asks to recheck and release into the active register.
+type ReleaseRequest struct {
+	Reference string `json:"reference"`
+}
+
+// OperatorScreenRequest is a synthetic vendor or importer batch screened for
+// unregistered operators. Batch keys idempotent quarantine records; Threshold
+// is the minimum materiality, in the pack currency, for a row to become a lead.
+type OperatorScreenRequest struct {
+	Batch     string     `json:"batch"`
+	Threshold string     `json:"threshold"`
+	Rows      []RowInput `json:"rows"`
+}
+
 // ScreenResult is the outcome of screening migrated records. Complete records
 // are admitted to the active register; incomplete records are quarantined and
 // contribute nothing to ActiveCount.
