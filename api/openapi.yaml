@@ -99,7 +99,9 @@ tags:
   - name: Taxpayer
     description: TIN-scoped taxpayer lookup, segmentation and permissions
   - name: Transfer
-    description: Transfer acceptance at the receiving office
+    description: Office transfer requests, handover, acceptance and archive receipts
+  - name: Clearance
+    description: Routed task notices and acknowledgements
   - name: Tax types
     description: Tax type requests, decisions and dated memberships
   - name: Taxpayer status
@@ -259,6 +261,88 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/task-notices/{id}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: integer, format: int64, minimum: 1}, example: 1}
+    get:
+      operationId: getTaskNotice
+      tags: [Clearance]
+      summary: Read a clearance task notice
+      description: Returns the destination, deadline, acknowledgement and escalation state for one routed task.
+      x-access-policy:
+        roles: [service, maker, checker]
+        ownership: none
+        office: actor_active_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A service, maker or checker with an assigned active office in scope reads or acknowledges a routed task notice. Acknowledgement is idempotent.
+      responses:
+        '200':
+          description: Current task notice
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TaskNotice' }
+              example:
+                schema_id: TaskNotice
+                schema_version: 1
+                id: 1
+                case_ref: CASE-001
+                destination: accounting
+                action: refund
+                idempotency_key: CASE-001-accounting-refund
+                deadline: '2026-05-06T09:00:00Z'
+                acknowledgement_state: pending
+                escalation_state: pending
+                created_at: '2026-05-04T09:00:00Z'
+                updated_at: '2026-05-04T09:00:00Z'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/task-notices/{id}/acknowledge:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: integer, format: int64, minimum: 1}, example: 1}
+    post:
+      operationId: acknowledgeTaskNotice
+      tags: [Clearance]
+      summary: Acknowledge a clearance task notice
+      description: Send no body. Repeating the acknowledgement preserves the original acknowledgement time. A key still in progress or reused for a different request returns 409.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [service, maker, checker]
+        ownership: none
+        office: actor_active_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A service, maker or checker with an assigned active office in scope reads or acknowledges a routed task notice. Acknowledgement is idempotent.
+      responses:
+        '200':
+          description: Acknowledged task notice
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TaskNotice' }
+              example:
+                schema_id: TaskNotice
+                schema_version: 1
+                id: 1
+                case_ref: CASE-001
+                destination: accounting
+                action: refund
+                idempotency_key: CASE-001-accounting-refund
+                deadline: '2026-05-06T09:00:00Z'
+                acknowledgement_state: acknowledged
+                acknowledged_at: '2026-05-04T10:00:00Z'
+                escalation_state: pending
+                created_at: '2026-05-04T09:00:00Z'
+                updated_at: '2026-05-04T10:00:00Z'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
   /api/v1/owner-notices:
@@ -9109,6 +9193,25 @@ components:
               factor: {type: string}
               value: {type: integer}
               weight: {type: integer}
+    TaskNotice:
+      type: object
+      required: [id, case_ref, destination, action, idempotency_key, deadline, acknowledgement_state, escalation_state, created_at, updated_at]
+      properties:
+        schema_id: {type: string}
+        schema_version: {type: integer}
+        id: {type: integer, format: int64, minimum: 1}
+        case_ref: {type: string}
+        destination: {type: string}
+        action: {type: string}
+        idempotency_key: {type: string}
+        deadline: {type: string, format: date-time}
+        acknowledgement_state: {type: string, enum: [pending, acknowledged]}
+        acknowledged_at: {type: string, format: date-time}
+        escalation_state: {type: string, enum: [pending, escalated]}
+        escalated_at: {type: string, format: date-time}
+        escalation_event_id: {type: string}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
     OwnerNoticeStatus:
       type: object
       required: [id, state, attempts, revision, retryable]
@@ -14141,4 +14244,3 @@ components:
         status: 503
         detail: unavailable
         instance: req-example-1
-

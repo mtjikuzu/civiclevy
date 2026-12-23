@@ -212,7 +212,15 @@ type app struct {
 
 func startApp(t *testing.T, dbURL string) *app {
 	t.Helper()
-	return startAppWithEventDelivery(t, dbURL, false)
+	return startAppWithOptions(t, dbURL, nil, false)
+}
+
+// startAppWithPack starts the production wiring with a test-only adjustment to
+// the loaded country pack. Existing journeys pass nil and run on the shipped
+// pack unchanged.
+func startAppWithPack(t *testing.T, dbURL string, adjust func(*countrypack.Pack)) *app {
+	t.Helper()
+	return startAppWithOptions(t, dbURL, adjust, false)
 }
 
 // startAppWithEventDelivery starts the same application, optionally running
@@ -221,10 +229,18 @@ func startApp(t *testing.T, dbURL string) *app {
 // outbox events that routes commit.
 func startAppWithEventDelivery(t *testing.T, dbURL string, events bool) *app {
 	t.Helper()
+	return startAppWithOptions(t, dbURL, nil, events)
+}
+
+func startAppWithOptions(t *testing.T, dbURL string, adjust func(*countrypack.Pack), events bool) *app {
+	t.Helper()
 	c := newMutableClock(testInstant)
 	pack, err := countrypack.Default(c)
 	if err != nil {
 		t.Fatalf("load country pack: %v", err)
+	}
+	if adjust != nil {
+		adjust(pack)
 	}
 	st, err := store.New(t.Context(), dbURL)
 	if err != nil {

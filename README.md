@@ -11,14 +11,14 @@ The only country pack shipped is the fictional Republic of Example, so nothing h
 
 ## What it does today
 
-- **Registration.** Parties apply as individuals or organisations, save drafts, and submit for independent review. Approval issues one permanent TIN. Duplicate screening runs at entry, and reviewers resolve candidate matches.
+- **Registration.** Applicants and makers can [check an identity](api/guide.md#checking-an-identity-before-submission) without reserving it. Submission screens for duplicates. Reviewers resolve matches and can escalate applications for senior approval. Approval issues one permanent TIN.
 - **Limited customs pass.** Non-resident and occasional traders get a time-limited pass without a domestic registration, which can be used, revoked or converted into a full registration.
 - **Tax types.** Taxpayers request, activate, cancel and withdraw tax-type registrations, with eligibility rules evaluated from the country pack.
 - **Maintenance.** Profile amendments, document replacement, segmentation and effective permissions, each with revision checks and history.
-- **Suspension and clearance.** Suspension cases with balance, open-case and unposted-return checks, extensions and referrals, plus clearance consumers for other systems.
-- **Transfer, deregistration and closure.** Office transfers with acceptance tasks and archive receipts, deregistration and closure with due-date processing, and automatic dormancy in the daily run.
+- **Suspension and closure.** Clearance uses dated balances from simulated Accounting. A future suspension rechecks clearance on its start date. A closure refund needs settlement confirmation, not just delivery of the refund task.
+- **Office transfers.** [Handover](api/guide.md#handing-over-and-accepting-a-transfer) gives the destination access to the dossier. Only acceptance moves the home office. The daily run also opens promotion transfers and processes dormancy and deregistration.
 - **Structures and ownership.** Parent and branch structures, memberships, mandates and representative agents, and declared and effective beneficial ownership with an export.
-- **Migration screening.** Preview and quarantine of legacy records before they enter the register.
+- **Migration screening.** [Screen legacy batches](api/guide.md#screen-quarantine-and-release), correct and release quarantined records, and rank leads for unregistered operators.
 - **Integrity and audit.** Maker-checker separation of duties, office scoping, idempotent writes, RFC 9457 problem responses, and an append-only history. Nothing is silently deleted.
 
 The [OpenAPI contract](api/openapi.yaml) and [guide](api/guide.md) describe the HTTP API.
@@ -29,7 +29,7 @@ The [Registry event catalogue](api/asyncapi.yaml) links outbox events, destinati
 - **Country pack, not country code.** TIN format and check digit, identity documents, legal forms, tax types, thresholds, activity codes, languages and address format are configuration, validated and checksummed at startup.
 - **Integration through ports.** Civil registry, company registry, bank account check, customs system and risk engine are interfaces with stub adapters.
 - **Register integrity.** Lifecycle states are explicit state machines, and every change is kept in the history.
-- **Stack.** One Go binary using standard-library HTTP, with PostgreSQL 18.
+- **Stack.** One Go service using standard-library HTTP and PostgreSQL 18, with separate command-line tools for field capture, migration and offline verification.
 
 Architecture and contributor rules are in [`ARCHITECTURE.md`](ARCHITECTURE.md). The build specification is [`specs/registry-build-pack.md`](specs/registry-build-pack.md), and the product requirements are under [`specs/`](specs/).
 
