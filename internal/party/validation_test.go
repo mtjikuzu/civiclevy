@@ -142,6 +142,7 @@ func individualValidationCases() []validationCase {
 		{name: "address second line control", mutate: func(p map[string]any) { firstAddress(p)["second_line"] = "Line\n2" }, pointer: "/profile/addresses/0/second_line", reason: "invalid_characters"},
 		{name: "address locality blank", mutate: func(p map[string]any) { firstAddress(p)["locality"] = " " }, pointer: "/profile/addresses/0/locality", reason: "blank"},
 		{name: "address country unknown", mutate: func(p map[string]any) { firstAddress(p)["country"] = "ZZ" }, pointer: "/profile/addresses/0/country", reason: "unknown_code"},
+		{name: "address FAR country has no format", mutate: func(p map[string]any) { firstAddress(p)["country"] = "FAR" }, pointer: "/profile/addresses/0/country", reason: "unknown_code"},
 		{name: "address region unknown", mutate: func(p map[string]any) { firstAddress(p)["region"] = "WEST" }, pointer: "/profile/addresses/0/region", reason: "unknown_code"},
 		{name: "address region blank", mutate: func(p map[string]any) { firstAddress(p)["region"] = "" }, pointer: "/profile/addresses/0/region", reason: "blank"},
 		{name: "address postcode letters", mutate: func(p map[string]any) { firstAddress(p)["postal_code"] = "ABCDE" }, pointer: "/profile/addresses/0/postal_code", reason: "invalid_format"},
@@ -190,6 +191,9 @@ func organisationValidationCases() []validationCase {
 		{name: "org company number invalid char", kind: "organisation", mutate: func(p map[string]any) { p["company_number"] = "0000/234" }, pointer: "/profile/company_number", reason: "invalid_format"},
 		{name: "org incorporation date invalid", kind: "organisation", mutate: func(p map[string]any) { p["incorporation_date"] = "2020-02-30" }, pointer: "/profile/incorporation_date", reason: "invalid_date"},
 		{name: "org incorporation date future", kind: "organisation", mutate: func(p map[string]any) { p["incorporation_date"] = "2030-01-01" }, pointer: "/profile/incorporation_date", reason: "future_date"},
+		{name: "org year end invalid calendar date", kind: "organisation", mutate: func(p map[string]any) { p["financial_year_end"] = "2026-02-30" }, pointer: "/profile/financial_year_end", reason: "invalid_date"},
+		{name: "org year end wrong shape", kind: "organisation", mutate: func(p map[string]any) { p["financial_year_end"] = "2026-2-3" }, pointer: "/profile/financial_year_end", reason: "invalid_date"},
+		{name: "org year end impossible month", kind: "organisation", mutate: func(p map[string]any) { p["financial_year_end"] = "13-01" }, pointer: "/profile/financial_year_end", reason: "invalid_date"},
 		{name: "org mixed given names", kind: "organisation", mutate: func(p map[string]any) { p["given_names"] = "Ada" }, pointer: "/profile/given_names", reason: "not_allowed"},
 		{name: "org mixed identity", kind: "organisation", mutate: func(p map[string]any) {
 			p["identity"] = map[string]any{"document_kind": "card", "issuing_country": "HOME", "document_number": "000000001"}
