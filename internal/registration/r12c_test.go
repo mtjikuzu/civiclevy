@@ -329,13 +329,7 @@ func TestR12cCase6AcknowledgedAlertStillRequiresReview(t *testing.T) {
 	assertDeliveryAttempt(t, first, riskDeliveryPending, 1, "")
 	s.svc.riskReceiver.set("")
 	mc.Set(fixedInstant.Add(60 * time.Second))
-	result, err := restartRiskService(s).ProcessDueRiskDeliveries(t.Context(), servicePrincipal, "r12c-ack")
-	if err != nil {
-		t.Fatalf("process due risk deliveries: %v", err)
-	}
-	if result.Processed != 1 {
-		t.Fatalf("processed deliveries = %+v, want 1", result)
-	}
+	runRiskRetryPass(t, restartRiskService(s))
 	delivery := readRiskDelivery(t, s, app.RiskDelivery.EventReference)
 	assertDeliveryAttempt(t, delivery, riskDeliveryAcknowledged, 2, "")
 	if delivery.ReceiptReference == "" || delivery.AcknowledgedAt == nil {
