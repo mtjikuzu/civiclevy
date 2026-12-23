@@ -75,7 +75,7 @@ func (s *Service) changeBroker(ctx context.Context, tx pgx.Tx, in customsInput, 
 		transition.target = MandateStateRevoked
 	} else {
 		if state != TypeRegistrationStateActive {
-			return domain.ErrConflict
+			return domain.NewConflict(domain.ReasonCustomsPartyStateRefused, "/type_registration", "customs registration is not active")
 		}
 		m, err := s.offerBroker(ctx, tx, in, target, b)
 		if err != nil {
@@ -138,7 +138,7 @@ func (s *Service) brokerForRevocation(ctx context.Context, tx pgx.Tx, client str
 		return RepresentativeMandate{}, domain.ErrNotFound
 	}
 	if m.Revision != b.Revision || m.State != MandateStateAccepted {
-		return RepresentativeMandate{}, domain.ErrConflict
+		return RepresentativeMandate{}, domain.NewConflict(domain.ReasonMandateStateRefused, "/mandate", "broker mandate changed or is not accepted")
 	}
 	return m, nil
 }

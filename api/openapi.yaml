@@ -61,6 +61,141 @@ info:
     decoding adds 400 for malformed/unknown JSON fields and 413 for bodies over
     1 MiB except for the larger evidence upload envelope. Panics become a safe 500 problem.
 
+    ## Conflict problems
+    Every `409 Conflict` keeps `detail: conflict` and includes `errors` with
+    one entry. The entry's `pointer` is `/revision` for optimistic-concurrency
+    conflicts or the resource field or resource concerned otherwise. Its
+    `reason` is one of the stable codes in `components.schemas.ConflictReason`;
+    its `detail` is safe text that never carries internal or other-party data.
+    The same reason value is attached to the conflict when the service raises
+    it, so a client can react without parsing detail text.
+
+    Conflict reason codes:
+    - `conflict`
+    - `stale_revision`
+    - `profile_superseded`
+    - `invalid_state`
+    - `not_allowed`
+    - `already_resolved`
+    - `taxpayer_not_active`
+    - `taxpayer_not_full`
+    - `application_not_active`
+    - `application_held`
+    - `application_already_open`
+    - `application_state_refused`
+    - `draft_kind_mismatch`
+    - `draft_state_not_editable`
+    - `pack_edition_not_effective`
+    - `pack_edition_outside_validity`
+    - `idempotency_key_conflict`
+    - `idempotency_in_progress`
+    - `ERR_TIN_REUSE_FORBIDDEN`
+    - `review_already_claimed`
+    - `review_not_claimed`
+    - `review_claim_mismatch`
+    - `step_up_required`
+    - `one_time_code_invalid`
+    - `tier_route_missing`
+    - `tier_route_mismatch`
+    - `tier_already_cleared`
+    - `independent_review_required`
+    - `supporting_evidence_required`
+    - `bank_verification_required`
+    - `automated_match_not_allowed`
+    - `duplicate_identity`
+    - `resolution_not_allowed`
+    - `reservation_conflict`
+    - `maintenance_request_open`
+    - `bank_confirmation_required`
+    - `account_reference_sequence_exhausted`
+    - `closure_already_pending`
+    - `confirmation_required`
+    - `closure_paused`
+    - `closure_review_state_refused`
+    - `closure_already_decided`
+    - `taxpayer_status_refused`
+    - `missing_proof`
+    - `deregistration_refund_rejected`
+    - `ground_verification_not_terminal`
+    - `outstanding_local_request`
+    - `tax_type_already_reserved`
+    - `type_status_already_pending`
+    - `type_activation_blocked`
+    - `type_not_due_for_activation`
+    - `type_start_prevents_closure`
+    - `type_outside_pack_validity`
+    - `type_state_refused`
+    - `type_status_refused`
+    - `type_status_paused`
+    - `suspension_clearance_required`
+    - `suspension_locked`
+    - `suspension_checks_stale`
+    - `suspension_case_closed`
+    - `suspension_state_refused`
+    - `clearance_blocked`
+    - `balance_snapshot_conflict`
+    - `check_not_exhausted`
+    - `check_stale`
+    - `check_result_conflict`
+    - `ownership_state_refused`
+    - `representative_role_already_registered`
+    - `role_change_already_pending`
+    - `role_change_refused`
+    - `mandate_cap_reached`
+    - `mandate_state_refused`
+    - `mandate_expired`
+    - `mandate_already_exists`
+    - `mandate_kind_not_configured`
+    - `client_kind_cap`
+    - `role_not_verified`
+    - `kind_not_configured`
+    - `walk_in_authority_missing`
+    - `walk_in_authority_incomplete`
+    - `transfer_state_refused`
+    - `open_case`
+    - `unposted_return`
+    - `overdue_unfiled_period`
+    - `pending`
+    - `rejected`
+    - `blocked_missing_proof`
+    - `transfer_segment_unchanged`
+    - `relocation_address_missing`
+    - `replacement_duplicate_review`
+    - `replacement_already_pending`
+    - `replacement_document_missing`
+    - `replacement_verification_failed`
+    - `replacement_document_changed`
+    - `replacement_candidate_changed`
+    - `replacement_state_refused`
+    - `frequency_conflict`
+    - `change_set_conflict`
+    - `programme_conflict`
+    - `programme_state_refused`
+    - `evidence_catalogue_conflict`
+    - `customs_code_conflict`
+    - `customs_code_already_linked`
+    - `taxpayer_already_has_customs_code`
+    - `customs_party_state_refused`
+    - `accreditation_status_conflict`
+    - `accreditation_programme_conflict`
+    - `legal_referral_conflict`
+    - `legal_advice_required`
+    - `secondary_identifier_conflict`
+    - `refund_state_refused`
+    - `pass_state_refused`
+    - `compulsory_registration_state_refused`
+    - `succession_state_refused`
+    - `succession_already_applied`
+    - `notice_delivery_state_refused`
+    - `credential_already_exists`
+    - `credential_state_transition_invalid`
+    - `tin_range_exhausted`
+    - `protected_read_replay_forbidden`
+    - `evidence_conflict`
+    - `field_packet_conflict`
+    - `bank_account_in_use`
+    - `duplicate_hold`
+
     ## Public issuer resource
     Outside the authenticated business API, GET `/credentials/status` returns
     the signed Bitstring Status List 1.0 as `application/vc+jwt` with no-store
@@ -8994,7 +9129,7 @@ components:
           examples:
             example: { $ref: '#/components/examples/ProblemExample' }
     Conflict:
-      description: Revision/state conflict, duplicate identity, held approval or Idempotency-Key conflict (application/problem+json)
+      description: Revision/state conflict, duplicate identity, held approval or Idempotency-Key conflict. errors has one issue with a JSON Pointer, a ConflictReason code and a safe detail (application/problem+json)
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
@@ -9380,9 +9515,138 @@ components:
       type: object
       required: [pointer, reason, detail]
       properties:
-        pointer: { type: string, description: "JSON Pointer into the request, for example /profile/birth_date." }
-        reason: { type: string, description: "Stable machine reason code, for example missing, blank, future_date or invalid_money." }
+        pointer: { type: string, description: "JSON Pointer into the request or conflict resource, for example /profile/birth_date or /revision." }
+        reason: { type: string, description: "Stable machine reason code. Validation reasons include missing, blank, future_date and invalid_money; 409 reasons are listed in ConflictReason." }
         detail: { type: string, description: Safe human-readable detail. }
+    ConflictReason:
+      type: string
+      description: Stable machine reason for a 409 Conflict problem issue.
+      enum:
+        - conflict
+        - stale_revision
+        - profile_superseded
+        - invalid_state
+        - not_allowed
+        - already_resolved
+        - taxpayer_not_active
+        - taxpayer_not_full
+        - application_not_active
+        - application_held
+        - application_already_open
+        - application_state_refused
+        - draft_kind_mismatch
+        - draft_state_not_editable
+        - pack_edition_not_effective
+        - pack_edition_outside_validity
+        - idempotency_key_conflict
+        - idempotency_in_progress
+        - ERR_TIN_REUSE_FORBIDDEN
+        - review_already_claimed
+        - review_not_claimed
+        - review_claim_mismatch
+        - step_up_required
+        - one_time_code_invalid
+        - tier_route_missing
+        - tier_route_mismatch
+        - tier_already_cleared
+        - independent_review_required
+        - supporting_evidence_required
+        - bank_verification_required
+        - automated_match_not_allowed
+        - duplicate_identity
+        - resolution_not_allowed
+        - reservation_conflict
+        - maintenance_request_open
+        - bank_confirmation_required
+        - account_reference_sequence_exhausted
+        - closure_already_pending
+        - confirmation_required
+        - closure_paused
+        - closure_review_state_refused
+        - closure_already_decided
+        - taxpayer_status_refused
+        - missing_proof
+        - deregistration_refund_rejected
+        - ground_verification_not_terminal
+        - outstanding_local_request
+        - tax_type_already_reserved
+        - type_status_already_pending
+        - type_activation_blocked
+        - type_not_due_for_activation
+        - type_start_prevents_closure
+        - type_outside_pack_validity
+        - type_state_refused
+        - type_status_refused
+        - type_status_paused
+        - suspension_clearance_required
+        - suspension_locked
+        - suspension_checks_stale
+        - suspension_case_closed
+        - suspension_state_refused
+        - clearance_blocked
+        - balance_snapshot_conflict
+        - check_not_exhausted
+        - check_stale
+        - check_result_conflict
+        - ownership_state_refused
+        - representative_role_already_registered
+        - role_change_already_pending
+        - role_change_refused
+        - mandate_cap_reached
+        - mandate_state_refused
+        - mandate_expired
+        - mandate_already_exists
+        - mandate_kind_not_configured
+        - client_kind_cap
+        - role_not_verified
+        - kind_not_configured
+        - walk_in_authority_missing
+        - walk_in_authority_incomplete
+        - transfer_state_refused
+        - open_case
+        - unposted_return
+        - overdue_unfiled_period
+        - pending
+        - rejected
+        - blocked_missing_proof
+        - transfer_segment_unchanged
+        - relocation_address_missing
+        - replacement_duplicate_review
+        - replacement_already_pending
+        - replacement_document_missing
+        - replacement_verification_failed
+        - replacement_document_changed
+        - replacement_candidate_changed
+        - replacement_state_refused
+        - frequency_conflict
+        - change_set_conflict
+        - programme_conflict
+        - programme_state_refused
+        - evidence_catalogue_conflict
+        - customs_code_conflict
+        - customs_code_already_linked
+        - taxpayer_already_has_customs_code
+        - customs_party_state_refused
+        - accreditation_status_conflict
+        - accreditation_programme_conflict
+        - legal_referral_conflict
+        - legal_advice_required
+        - secondary_identifier_conflict
+        - refund_state_refused
+        - pass_state_refused
+        - compulsory_registration_state_refused
+        - succession_state_refused
+        - succession_already_applied
+        - notice_delivery_state_refused
+        - credential_already_exists
+        - credential_state_transition_invalid
+        - tin_range_exhausted
+        - protected_read_replay_forbidden
+        - evidence_conflict
+        - field_packet_conflict
+        - bank_account_in_use
+        - duplicate_hold
+
     Choice:
       type: object
       required: [code, label]
@@ -14123,6 +14387,10 @@ components:
         status: 409
         detail: conflict
         instance: req-example-1
+        errors:
+          - pointer: /revision
+            reason: stale_revision
+            detail: revision does not match current application revision
     ValidationProblemExample:
       value:
         type: about:blank

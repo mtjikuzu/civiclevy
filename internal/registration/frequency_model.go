@@ -67,7 +67,7 @@ var frequencyTransitions = map[string]map[string]string{
 func (c *frequencyChange) transition(req frequencyAction, actor string) error {
 	next := frequencyTransitions[c.State][req.Action]
 	if next == "" {
-		return domain.ErrConflict
+		return domain.NewConflict(domain.ReasonFrequencyConflict, "/frequency_change", "frequency change state does not allow this action")
 	}
 	switch req.Action {
 	case recommendCadence:

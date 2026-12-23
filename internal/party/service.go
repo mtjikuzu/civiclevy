@@ -494,7 +494,7 @@ func (s *Service) CreateConversionTx(ctx context.Context, tx pgx.Tx, actor auth.
 		return Draft{}, domain.ErrNotFound
 	}
 	if draft.Kind != target.Kind {
-		return Draft{}, domain.ErrConflict
+		return Draft{}, domain.NewConflict(domain.ReasonDraftKindMismatch, "/kind", "conversion draft kind must match the pass holder")
 	}
 	draft.Purpose = PurposeConversion
 	draft.SubjectParty = target.Reference
@@ -600,7 +600,7 @@ func (s *Service) prepareTargetDraft(ctx context.Context, tx pgx.Tx, target amen
 		return err
 	}
 	if req.PriorPartyRevision != nil && *req.PriorPartyRevision != target.Revision {
-		return domain.ErrConflict
+		return domain.NewConflict(domain.ReasonStaleRevision, "/prior_party_revision", "prior party revision does not match the current profile revision")
 	}
 	base, found, err := loadAmendmentProfile(ctx, tx, target.Reference, target.Revision)
 	if err != nil {
@@ -727,7 +727,7 @@ func (s *Service) authorizeWrite(actor auth.Principal, d Draft) error {
 		return domain.ErrNotFound
 	}
 	if d.State == string(StateProgramme) {
-		return domain.ErrConflict
+		return domain.NewConflict(domain.ReasonDraftStateNotEditable, "/state", "programme application drafts are not editable")
 	}
 	if d.Owner != "" && actor.ID == domain.PrincipalID(d.Owner) {
 		return nil
@@ -845,7 +845,7 @@ func (s *Service) reviseLoaded(ctx context.Context, tx pgx.Tx, actor auth.Princi
 		return Draft{}, &ValidationError{Issues: []FieldIssue(issues)}
 	}
 	if revision != w.draft.Revision {
-		return Draft{}, domain.ErrConflict
+		return Draft{}, domain.NewConflict(domain.ReasonStaleRevision, "/revision", "draft revision does not match")
 	}
 	if err := CheckSpouseLink(ctx, tx, profile, w.draft.SubjectParty); err != nil {
 		return Draft{}, err
@@ -955,7 +955,7 @@ func (s *Service) writeRevision(ctx context.Context, tx pgx.Tx, actor auth.Princ
 		return Draft{}, err
 	}
 	if !affected {
-		return Draft{}, domain.ErrConflict
+		return Draft{}, domain.NewConflict(domain.ReasonStaleRevision, "/revision", "draft revision changed concurrently")
 	}
 	if err := insertVersion(ctx, tx, d.Reference, next, profile, now); err != nil {
 		return Draft{}, err

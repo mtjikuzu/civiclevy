@@ -21,7 +21,7 @@ func lockSuccessionParties(ctx context.Context, tx pgx.Tx, old, buyer string) er
 		return err
 	}
 	if active != 2 {
-		return ErrStateConflict
+		return domain.NewConflict(domain.ReasonSuccessionStateRefused, "/taxpayer", "both predecessor and successor must be active")
 	}
 	return nil
 }
@@ -32,7 +32,7 @@ func lockSuccessionAccount(ctx context.Context, tx pgx.Tx, taxpayer, reference s
  WHERE taxpayer=$1 AND reference=$2 AND state IN ($3,$4) FOR UPDATE`,
 		taxpayer, reference, TypeRegistrationStateActive, TypeRegistrationStateSuspended).Scan(&fin)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrStateConflict
+		return nil, domain.NewConflict(domain.ReasonSuccessionStateRefused, "/type_registration", "active or suspended type registration is required")
 	}
 	return fin, err
 }
@@ -45,7 +45,7 @@ func insertSuccession(ctx context.Context, tx pgx.Tx, r succession, old, pack st
 		r.Reference, old, r.successor, r.PredecessorTIN, r.PredecessorName, r.TypeReference, r.Kind, r.TransactionDate, r.Value, r.SupportingReference, pack, r.maker, now,
 		r.PredecessorTradingName, r.PredecessorTradingNames, r.PredecessorFIN, r.GoingConcern)
 	if err == nil && tag.RowsAffected() != 1 {
-		return ErrStateConflict
+		return domain.NewConflict(domain.ReasonSuccessionAlreadyApplied, "/succession", "predecessor already has a succession record")
 	}
 	return err
 }
@@ -72,7 +72,7 @@ func approveSuccession(ctx context.Context, tx pgx.Tx, r succession, old parentA
 		return err
 	}
 	if tag.RowsAffected() != 1 {
-		return ErrStateConflict
+		return domain.NewConflict(domain.ReasonStaleRevision, "/revision", "succession was already decided")
 	}
 	tag, err = tx.Exec(ctx, `UPDATE taxpayer SET taken_over_by=$3,status=$4,revision=revision+1
  WHERE reference=$1 AND revision=$2 AND status='active' AND taken_over_by IS NULL`, old.taxpayer.Reference, old.revision, r.Reference, status)
@@ -80,7 +80,7 @@ func approveSuccession(ctx context.Context, tx pgx.Tx, r succession, old parentA
 		return err
 	}
 	if tag.RowsAffected() != 1 {
-		return ErrStateConflict
+		return domain.NewConflict(domain.ReasonStaleRevision, "/revision", "taxpayer state changed concurrently")
 	}
 	return nil
 }

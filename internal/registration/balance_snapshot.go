@@ -109,7 +109,7 @@ func (s *Service) recordBalanceSnapshotTx(ctx context.Context, tx pgx.Tx, actor 
 	switch {
 	case err == nil:
 		if !prior.sameContent(row) {
-			return RecordedBalanceSnapshot{}, domain.ErrConflict
+			return RecordedBalanceSnapshot{}, domain.NewConflict(domain.ReasonBalanceSnapshotConflict, "/source_revision", "balance snapshot for this revision differs from the recorded snapshot")
 		}
 		return prior.RecordedBalanceSnapshot, nil
 	case !errors.Is(err, pgx.ErrNoRows):

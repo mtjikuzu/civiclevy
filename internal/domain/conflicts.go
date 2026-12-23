@@ -1,0 +1,199 @@
+package domain
+
+// Stable machine reasons for 409 conflicts returned on the registry and party
+// HTTP surfaces. Each value names the rule that refused the request so a
+// client can react without parsing free text.
+const (
+	ReasonConflict                 Code = "conflict"
+	ReasonStaleRevision            Code = "stale_revision"
+	ReasonProfileSuperseded        Code = "profile_superseded"
+	ReasonInvalidState             Code = "invalid_state"
+	ReasonNotAllowed               Code = "not_allowed"
+	ReasonAlreadyResolved          Code = "already_resolved"
+	ReasonTaxpayerNotActive        Code = "taxpayer_not_active"
+	ReasonTaxpayerNotFull          Code = "taxpayer_not_full"
+	ReasonApplicationNotActive     Code = "application_not_active"
+	ReasonApplicationHeld          Code = "application_held"
+	ReasonApplicationAlreadyOpen   Code = "application_already_open"
+	ReasonApplicationStateRefused  Code = "application_state_refused"
+	ReasonDraftKindMismatch        Code = "draft_kind_mismatch"
+	ReasonDraftStateNotEditable    Code = "draft_state_not_editable"
+	ReasonPackEditionNotEffective  Code = "pack_edition_not_effective"
+	ReasonPackEditionOutsideWindow Code = "pack_edition_outside_validity"
+	ReasonIdempotencyKeyConflict   Code = "idempotency_key_conflict"
+	ReasonIdempotencyInProgress    Code = "idempotency_in_progress"
+
+	// Registration lifecycle, review and claims.
+	ReasonReviewAlreadyClaimed       Code = "review_already_claimed"
+	ReasonReviewNotClaimed           Code = "review_not_claimed"
+	ReasonReviewClaimMismatch        Code = "review_claim_mismatch"
+	ReasonStepUpRequired             Code = "step_up_required"
+	ReasonOneTimeCodeInvalid         Code = "one_time_code_invalid"
+	ReasonTierRouteMissing           Code = "tier_route_missing"
+	ReasonTierRouteMismatch          Code = "tier_route_mismatch"
+	ReasonTierAlreadyCleared         Code = "tier_already_cleared"
+	ReasonIndependentReviewRequired  Code = "independent_review_required"
+	ReasonSupportingEvidenceRequired Code = "supporting_evidence_required"
+	ReasonBankVerificationRequired   Code = "bank_verification_required"
+	ReasonAutomatedMatchNotAllowed   Code = "automated_match_not_allowed"
+
+	// Duplicate and reservation conflicts.
+	ReasonDuplicateIdentity        Code = "duplicate_identity"
+	ReasonDuplicateHold            Code = "duplicate_hold"
+	ReasonResolutionNotAllowed     Code = "resolution_not_allowed"
+	ReasonReservationConflict      Code = "reservation_conflict"
+	ReasonOpenMaintenanceRequest   Code = "maintenance_request_open"
+	ReasonBankConfirmationRequired Code = "bank_confirmation_required"
+	ReasonBankAccountInUse         Code = "bank_account_in_use"
+	ReasonAccountSequenceExhausted Code = "account_reference_sequence_exhausted"
+
+	// Closure, deregistration and status.
+	ReasonClosureAlreadyPending         Code = "closure_already_pending"
+	ReasonConfirmationRequired          Code = "confirmation_required"
+	ReasonClosurePaused                 Code = "closure_paused"
+	ReasonClosureReviewState            Code = "closure_review_state_refused"
+	ReasonClosureAlreadyDecided         Code = "closure_already_decided"
+	ReasonTaxpayerStatusRefused         Code = "taxpayer_status_refused"
+	ReasonDeregistrationProofMissing    Code = "missing_proof"
+	ReasonDeregistrationRefundRejected  Code = "deregistration_refund_rejected"
+	ReasonGroundVerificationNotTerminal Code = "ground_verification_not_terminal"
+	ReasonOutstandingLocalRequest       Code = "outstanding_local_request"
+
+	// Tax types.
+	ReasonTypeAlreadyReserved      Code = "tax_type_already_reserved"
+	ReasonTypeStatusPending        Code = "type_status_already_pending"
+	ReasonTypeActivationBlocked    Code = "type_activation_blocked"
+	ReasonTypeNotDueForActivation  Code = "type_not_due_for_activation"
+	ReasonTypeStartPreventsClosure Code = "type_start_prevents_closure"
+	ReasonTypeOutsidePackValidity  Code = "type_outside_pack_validity"
+	ReasonTypeStateRefused         Code = "type_state_refused"
+	ReasonTypeStatusRefused        Code = "type_status_refused"
+	ReasonTypeStatusPaused         Code = "type_status_paused"
+
+	// Suspension cases and clearance.
+	ReasonSuspensionClearanceRequired Code = "suspension_clearance_required"
+	ReasonSuspensionLocked            Code = "suspension_locked"
+	ReasonSuspensionChecksStale       Code = "suspension_checks_stale"
+	ReasonSuspensionCaseClosed        Code = "suspension_case_closed"
+	ReasonSuspensionStateRefused      Code = "suspension_state_refused"
+	ReasonClearanceBlocked            Code = "clearance_blocked"
+	ReasonBalanceSnapshotConflict     Code = "balance_snapshot_conflict"
+	ReasonCheckNotExhausted           Code = "check_not_exhausted"
+	ReasonCheckStale                  Code = "check_stale"
+	ReasonCheckResultConflict         Code = "check_result_conflict"
+
+	// Ownership, agents, roles and mandates.
+	ReasonOwnershipStateRefused     Code = "ownership_state_refused"
+	ReasonRoleAlreadyRegistered     Code = "representative_role_already_registered"
+	ReasonRoleChangePending         Code = "role_change_already_pending"
+	ReasonRoleChangeRefused         Code = "role_change_refused"
+	ReasonMandateCapReached         Code = "mandate_cap_reached"
+	ReasonMandateStateRefused       Code = "mandate_state_refused"
+	ReasonMandateExpired            Code = "mandate_expired"
+	ReasonMandateAlreadyExists      Code = "mandate_already_exists"
+	ReasonMandateKindNotConfigured  Code = "mandate_kind_not_configured"
+	ReasonClientKindCap             Code = "client_kind_cap"
+	ReasonRoleNotVerified           Code = "role_not_verified"
+	ReasonKindNotConfigured         Code = "kind_not_configured"
+	ReasonWalkInAuthorityMissing    Code = "walk_in_authority_missing"
+	ReasonWalkInAuthorityIncomplete Code = "walk_in_authority_incomplete"
+
+	// Transfers and relocation.
+	ReasonTransferStateRefused            Code = "transfer_state_refused"
+	ReasonTransferOpenCase                Code = "open_case"
+	ReasonTransferUnpostedReturn          Code = "unposted_return"
+	ReasonTransferOverduePeriod           Code = "overdue_unfiled_period"
+	ReasonVerificationPending             Code = "pending"
+	ReasonVerificationRejected            Code = "rejected"
+	ReasonVerificationBlockedMissingProof Code = "blocked_missing_proof"
+	ReasonTransferSegmentUnchanged        Code = "transfer_segment_unchanged"
+	ReasonRelocationAddressMissing        Code = "relocation_address_missing"
+
+	// Replacement documents, taxes, customs and programmes.
+	ReasonReplacementDuplicateReview     Code = "replacement_duplicate_review"
+	ReasonReplacementAlreadyPending      Code = "replacement_already_pending"
+	ReasonReplacementDocumentMissing     Code = "replacement_document_missing"
+	ReasonReplacementVerificationFailed  Code = "replacement_verification_failed"
+	ReasonReplacementDocumentChanged     Code = "replacement_document_changed"
+	ReasonReplacementCandidateChanged    Code = "replacement_candidate_changed"
+	ReasonReplacementStateRefused        Code = "replacement_state_refused"
+	ReasonFrequencyConflict              Code = "frequency_conflict"
+	ReasonChangeSetConflict              Code = "change_set_conflict"
+	ReasonProgrammeConflict              Code = "programme_conflict"
+	ReasonProgrammeStateRefused          Code = "programme_state_refused"
+	ReasonEvidenceCatalogueConflict      Code = "evidence_catalogue_conflict"
+	ReasonCustomsCodeConflict            Code = "customs_code_conflict"
+	ReasonCustomsCodeTaken               Code = "customs_code_already_linked"
+	ReasonTaxpayerCodeLinked             Code = "taxpayer_already_has_customs_code"
+	ReasonCustomsPartyStateRefused       Code = "customs_party_state_refused"
+	ReasonAccreditationConflict          Code = "accreditation_status_conflict"
+	ReasonAccreditationProgrammeConflict Code = "accreditation_programme_conflict"
+	ReasonLegalReferralConflict          Code = "legal_referral_conflict"
+	ReasonLegalAdviceRequired            Code = "legal_advice_required"
+	ReasonSecondaryIdentifierConflict    Code = "secondary_identifier_conflict"
+	ReasonRefundStateRefused             Code = "refund_state_refused"
+	ReasonPassStateRefused               Code = "pass_state_refused"
+	ReasonCompulsoryStateRefused         Code = "compulsory_registration_state_refused"
+	ReasonSuccessionStateRefused         Code = "succession_state_refused"
+	ReasonSuccessionAlreadyApplied       Code = "succession_already_applied"
+	ReasonNoticeStateRefused             Code = "notice_delivery_state_refused"
+	ReasonCredentialDuplicate            Code = "credential_already_exists"
+	ReasonCredentialTransition           Code = "credential_state_transition_invalid"
+	ReasonTINRangeExhausted              Code = "tin_range_exhausted"
+	ReasonProtectedReadReplay            Code = "protected_read_replay_forbidden"
+	ReasonEvidenceConflict               Code = "evidence_conflict"
+	ReasonFieldPacketConflict            Code = "field_packet_conflict"
+)
+
+// ConflictInfo is the structured rule attached to a conflict error and
+// rendered as one problem issue: a JSON Pointer, a stable machine reason and
+// a safe human detail.
+type ConflictInfo struct {
+	Pointer string
+	Reason  Code
+	Detail  string
+}
+
+// ConflictError is implemented by errors that name their conflict rule.
+type ConflictError interface {
+	error
+	Conflict() ConflictInfo
+}
+
+// AllConflictReasons lists every stable conflict reason code documented in the
+// OpenAPI contract.
+func AllConflictReasons() []Code {
+	return []Code{
+		ReasonConflict, ReasonStaleRevision, ReasonProfileSuperseded, ReasonInvalidState,
+		ReasonNotAllowed, ReasonAlreadyResolved, ReasonTaxpayerNotActive, ReasonTaxpayerNotFull,
+		ReasonApplicationNotActive, ReasonApplicationHeld, ReasonApplicationAlreadyOpen, ReasonApplicationStateRefused,
+		ReasonDraftKindMismatch, ReasonDraftStateNotEditable, ReasonPackEditionNotEffective, ReasonPackEditionOutsideWindow,
+		ReasonIdempotencyKeyConflict, ReasonIdempotencyInProgress, ReasonTINReuseForbidden, ReasonReviewAlreadyClaimed,
+		ReasonReviewNotClaimed, ReasonReviewClaimMismatch, ReasonStepUpRequired, ReasonOneTimeCodeInvalid,
+		ReasonTierRouteMissing, ReasonTierRouteMismatch, ReasonTierAlreadyCleared, ReasonIndependentReviewRequired,
+		ReasonSupportingEvidenceRequired, ReasonBankVerificationRequired, ReasonAutomatedMatchNotAllowed, ReasonDuplicateIdentity,
+		ReasonResolutionNotAllowed, ReasonReservationConflict, ReasonOpenMaintenanceRequest, ReasonBankConfirmationRequired,
+		ReasonAccountSequenceExhausted, ReasonClosureAlreadyPending, ReasonConfirmationRequired, ReasonClosurePaused,
+		ReasonClosureReviewState, ReasonClosureAlreadyDecided, ReasonTaxpayerStatusRefused, ReasonDeregistrationProofMissing,
+		ReasonDeregistrationRefundRejected, ReasonGroundVerificationNotTerminal, ReasonOutstandingLocalRequest, ReasonTypeAlreadyReserved,
+		ReasonTypeStatusPending, ReasonTypeActivationBlocked, ReasonTypeNotDueForActivation, ReasonTypeStartPreventsClosure,
+		ReasonTypeOutsidePackValidity, ReasonTypeStateRefused, ReasonTypeStatusRefused, ReasonTypeStatusPaused,
+		ReasonSuspensionClearanceRequired, ReasonSuspensionLocked, ReasonSuspensionChecksStale, ReasonSuspensionCaseClosed,
+		ReasonSuspensionStateRefused, ReasonClearanceBlocked, ReasonBalanceSnapshotConflict, ReasonCheckNotExhausted,
+		ReasonCheckStale, ReasonCheckResultConflict, ReasonOwnershipStateRefused, ReasonRoleAlreadyRegistered,
+		ReasonRoleChangePending, ReasonRoleChangeRefused, ReasonMandateCapReached, ReasonMandateStateRefused,
+		ReasonMandateExpired, ReasonMandateAlreadyExists, ReasonMandateKindNotConfigured, ReasonClientKindCap,
+		ReasonRoleNotVerified, ReasonKindNotConfigured, ReasonWalkInAuthorityMissing, ReasonWalkInAuthorityIncomplete,
+		ReasonTransferStateRefused, ReasonTransferOpenCase, ReasonTransferUnpostedReturn, ReasonTransferOverduePeriod,
+		ReasonVerificationPending, ReasonVerificationRejected, ReasonVerificationBlockedMissingProof, ReasonTransferSegmentUnchanged,
+		ReasonRelocationAddressMissing, ReasonReplacementDuplicateReview, ReasonReplacementAlreadyPending, ReasonReplacementDocumentMissing,
+		ReasonReplacementVerificationFailed, ReasonReplacementDocumentChanged, ReasonReplacementCandidateChanged, ReasonReplacementStateRefused,
+		ReasonFrequencyConflict, ReasonChangeSetConflict, ReasonProgrammeConflict, ReasonProgrammeStateRefused,
+		ReasonEvidenceCatalogueConflict, ReasonCustomsCodeConflict, ReasonCustomsCodeTaken, ReasonTaxpayerCodeLinked,
+		ReasonCustomsPartyStateRefused, ReasonAccreditationConflict, ReasonAccreditationProgrammeConflict, ReasonLegalReferralConflict,
+		ReasonLegalAdviceRequired, ReasonSecondaryIdentifierConflict, ReasonRefundStateRefused, ReasonPassStateRefused,
+		ReasonCompulsoryStateRefused, ReasonSuccessionStateRefused, ReasonSuccessionAlreadyApplied, ReasonNoticeStateRefused,
+		ReasonCredentialDuplicate, ReasonCredentialTransition, ReasonTINRangeExhausted, ReasonProtectedReadReplay,
+		ReasonEvidenceConflict, ReasonFieldPacketConflict, ReasonBankAccountInUse, ReasonDuplicateHold,
+	}
+}

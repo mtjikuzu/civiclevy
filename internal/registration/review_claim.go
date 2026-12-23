@@ -59,8 +59,14 @@ func (req claimRequest) validate(app Application, action string) (string, error)
 	if revision != app.Revision {
 		return "", ErrStaleRevision
 	}
-	if app.escalatedBy != "" || !app.inReviewQueue() || (action == actionClaim) != (app.Claimant == "") {
-		return "", ErrStateConflict
+	if app.escalatedBy != "" || !app.inReviewQueue() {
+		return "", domain.NewConflict(domain.ReasonApplicationStateRefused, "/state", "application is not in the review queue")
+	}
+	if action == actionClaim && app.Claimant != "" {
+		return "", domain.NewConflict(domain.ReasonReviewAlreadyClaimed, "/claim", "application is already claimed")
+	}
+	if action == actionRelease && app.Claimant == "" {
+		return "", domain.NewConflict(domain.ReasonReviewNotClaimed, "/claim", "application is not claimed")
 	}
 	return reason, nil
 }
@@ -118,7 +124,7 @@ func (s *Service) nextClaimant(actor auth.Principal, app Application, action, ch
 	}
 	if action == actionReassign {
 		if checker == app.Claimant {
-			return "", ErrStateConflict
+			return "", domain.NewConflict(domain.ReasonReviewClaimMismatch, "/checker", "checker is already the claimant")
 		}
 		if err := auth.CheckSeparation(domain.PrincipalID(checker), contributors); err != nil {
 			return "", err

@@ -43,7 +43,7 @@ func (s *Service) verifyBackdate(ctx context.Context, tx pgx.Tx, in taxTypesRequ
 		return 0, err
 	}
 	if !found {
-		return 0, domain.ErrConflict
+		return 0, domain.NewConflict(domain.ReasonInvalidState, "/application", "application is not available")
 	}
 	if err := s.checkAttachments(ctx, tx, app, []string{req.BackdateEvidence}, nil); err != nil {
 		return 0, err
@@ -70,7 +70,7 @@ func (s *Service) sendActivationStart(ctx context.Context, tx pgx.Tx, in typeAct
 		return err
 	}
 	if !found {
-		return domain.ErrConflict
+		return domain.NewConflict(domain.ReasonTaxpayerNotActive, "/taxpayer", "taxpayer is not available")
 	}
 	source := tax.IncomeStart
 	if reg.mandatory {
@@ -118,7 +118,7 @@ func (s *Service) filingYearEnd(ctx context.Context, tx pgx.Tx, taxpayer string)
 		return "", err
 	}
 	if !found {
-		return "", domain.ErrConflict
+		return "", domain.NewConflict(domain.ReasonInvalidState, "/profile", "party profile revision is not available")
 	}
 	if end := stringValue(profile.FinancialYearEnd); end != "" {
 		return end, nil

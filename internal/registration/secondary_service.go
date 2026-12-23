@@ -56,7 +56,7 @@ func (s *Service) changeSecondaryTx(ctx context.Context, tx pgx.Tx, cmd secondar
 		return c, refuse(secondaryPurpose, "", domain.ErrNotFound)
 	}
 	if taxpayer.Status != TaxpayerStatusActive {
-		return c, refuse(party.Reference, party.Office, ErrStateConflict)
+		return c, refuse(party.Reference, party.Office, domain.NewConflict(domain.ReasonTaxpayerNotActive, "/taxpayer", "taxpayer is not active"))
 	}
 	event := historyInput{actor: actor.ID, office: party.Office, purpose: secondaryPurpose, channel: channelForActor(actor), requestID: cmd.requestID}
 	if cmd.reference == "" {
@@ -75,7 +75,7 @@ func (s *Service) proposeSecondary(ctx context.Context, tx pgx.Tx, t TaxpayerSum
 		return c, err
 	}
 	if !ok {
-		return c, refuse(t.Party, event.office, ErrStateConflict)
+		return c, refuse(t.Party, event.office, domain.NewConflict(domain.ReasonSecondaryIdentifierConflict, "/secondary_identifier", "secondary identifier cannot be changed in its current state"))
 	}
 	c = secondaryChangeRecord{secondaryProposal: p, Reference: "idchange-" + strings.ToLower(rand.Text()), Revision: 1, Decision: secondaryPending, Maker: event.actor, PackVersion: s.pack.Edition}
 	if err := insertSecondaryChange(ctx, tx, t.Reference, c); err != nil {
@@ -122,7 +122,7 @@ func (s *Service) reviewSecondary(ctx context.Context, tx pgx.Tx, cmd secondaryC
 
 func (s *Service) applySecondary(ctx context.Context, tx pgx.Tx, t TaxpayerSummary, c secondaryChangeRecord, event historyInput) error {
 	if c.PackVersion != s.pack.Edition || c.validate(s.pack) != nil {
-		return refuse(t.Party, event.office, ErrStateConflict)
+		return refuse(t.Party, event.office, domain.NewConflict(domain.ReasonSecondaryIdentifierConflict, "/secondary_identifier", "secondary identifier proposal is no longer valid"))
 	}
 
 	err := s.persistSecondary(ctx, tx, t.Reference, c.secondaryKey, c.State, event)
@@ -130,7 +130,7 @@ func (s *Service) applySecondary(ctx context.Context, tx pgx.Tx, t TaxpayerSumma
 		return s.publishCustomsParty(ctx, tx, t.Reference)
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
-		return refuse(t.Party, event.office, ErrStateConflict)
+		return refuse(t.Party, event.office, domain.NewConflict(domain.ReasonSecondaryIdentifierConflict, "/secondary_identifier", "secondary identifier changed concurrently"))
 	}
 	return err
 }
@@ -158,7 +158,7 @@ func (s *Service) issueAccountReference(ctx context.Context, tx pgx.Tx, in typeA
 		}
 		key := secondaryKey{Kind: kind, Value: fmt.Sprintf("%0*d", rule.Format.Segments[0].Length, serial)}
 		if !rule.Format.Matches(key.Value) {
-			return domain.NewError(domain.CodeConflict, "account reference sequence exhausted")
+			return domain.NewConflict(domain.ReasonAccountSequenceExhausted, "/secondary_identifier", "account reference sequence exhausted")
 		}
 		event := historyInput{actor: in.actor, office: in.office, channel: in.channel, requestID: in.requestID, purpose: secondaryPurpose, reason: in.event.Action}
 		return s.persistSecondary(ctx, tx, in.reg.Taxpayer, key, secondaryActive, event)

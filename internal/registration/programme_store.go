@@ -41,7 +41,7 @@ func checkProgrammeConflict(ctx context.Context, tx pgx.Tx, party, code, exclude
  WHERE party=$1 AND subtype=ANY($2) AND reference<>$3 AND state='active'
  AND valid_start<=$4::date AND valid_end>$4::date)`, party, subtypes, exclude, day).Scan(&conflict)
 	if conflict {
-		return ErrStateConflict
+		return domain.NewConflict(domain.ReasonProgrammeConflict, "/programme", "conflicting programme is already active")
 	}
 	return err
 }
@@ -59,7 +59,7 @@ func saveProgramme(ctx context.Context, tx pgx.Tx, a programmeApplication, d App
 		return err
 	}
 	if tag.RowsAffected() != 1 {
-		return ErrStateConflict
+		return domain.NewConflict(domain.ReasonStaleRevision, "/revision", "programme application changed concurrently")
 	}
 	state := programmeLocked
 	if a.State == StateReturned {
@@ -70,7 +70,7 @@ func saveProgramme(ctx context.Context, tx pgx.Tx, a programmeApplication, d App
 	}
 	tag, err = tx.Exec(ctx, `UPDATE party_application SET state=$3,updated_at=$4 WHERE reference=$1 AND revision=$2 AND state=$5`, d.Reference, d.Revision, state, now, d.State)
 	if err == nil && tag.RowsAffected() != 1 {
-		return ErrStateConflict
+		return domain.NewConflict(domain.ReasonStaleRevision, "/revision", "programme application changed concurrently")
 	}
 	return err
 }

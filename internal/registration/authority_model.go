@@ -133,6 +133,11 @@ func (*BankConfirmationRequiredError) Unwrap() error {
 	return domain.ErrConflict
 }
 
+// Conflict names the shared-bank confirmation rule.
+func (*BankConfirmationRequiredError) Conflict() domain.ConflictInfo {
+	return domain.ConflictInfo{Pointer: bankConfirmationPtr, Reason: reasonBankConfirmationRequired, Detail: bankConfirmationFailure}
+}
+
 // Is matches only bank confirmation refusals.
 func (*BankConfirmationRequiredError) Is(target error) bool {
 	_, ok := target.(*BankConfirmationRequiredError)

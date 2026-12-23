@@ -7,7 +7,7 @@ const (
 	statusExpired = "expired"
 )
 
-var errTransition = domain.NewError(domain.CodeConflict, "invalid credential state transition")
+var errTransition = domain.NewConflict(domain.ReasonCredentialTransition, "/credential", "invalid credential state transition")
 
 // A replacement issues a new serial. A revoked serial has no outgoing edge.
 // A lapsed document may still be explicitly revoked on account closure.

@@ -58,14 +58,14 @@ func (a *programmeApplication) transition(next string, revision *int) error {
 		programmeReviewed: {StateApproved},
 	}
 	if !slices.Contains(moves[a.State], next) {
-		return ErrStateConflict
+		return domain.NewConflict(domain.ReasonProgrammeStateRefused, "/state", "programme application state does not allow this action")
 	}
 	expected := a.Revision
 	if next == StateSubmitted {
 		expected = a.evidenceRevision
 	}
 	if rev != expected {
-		return ErrStateConflict
+		return domain.NewConflict(domain.ReasonStaleRevision, "/revision", "programme application revision does not match")
 	}
 	a.State = next
 	a.Revision++

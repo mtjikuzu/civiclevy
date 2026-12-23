@@ -153,14 +153,14 @@ const (
 )
 
 // ErrStateConflict reports a command the application's current state refuses.
-var ErrStateConflict = domain.NewError(domain.CodeConflict, "application state does not allow this action")
+var ErrStateConflict = domain.NewConflict(domain.ReasonInvalidState, "/state", "application state does not allow this action")
 
 // ErrStaleRevision reports an expected revision that is not current.
-var ErrStaleRevision = domain.NewError(domain.CodeConflict, "revision does not match current application revision")
+var ErrStaleRevision = domain.NewConflict(domain.ReasonStaleRevision, "/revision", "revision does not match current application revision")
 
 // ErrProfileSuperseded reports a profile amendment based on a party profile
 // revision that a completed amendment has already replaced.
-var ErrProfileSuperseded = domain.NewError(domain.CodeConflict, "profile revision was superseded by a completed amendment")
+var ErrProfileSuperseded = domain.NewConflict(domain.ReasonProfileSuperseded, "/prior_party_revision", "profile revision was superseded by a completed amendment")
 
 const (
 	maintenanceRequestOpenReason  = "maintenance_request_open"
@@ -182,6 +182,11 @@ func (e *openMaintenanceRequestError) Error() string {
 
 func (e *openMaintenanceRequestError) Unwrap() error {
 	return domain.ErrConflict
+}
+
+// Conflict names the open maintenance request rule.
+func (e *openMaintenanceRequestError) Conflict() domain.ConflictInfo {
+	return domain.ConflictInfo{Pointer: pointerOpenMaintenanceRequest, Reason: maintenanceRequestOpenReason, Detail: "request " + e.reference + " is already open"}
 }
 
 // Event is the history effect of one listed state transition.

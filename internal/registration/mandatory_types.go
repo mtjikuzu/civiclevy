@@ -7,6 +7,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/party"
 )
 
@@ -69,7 +70,7 @@ func (s *Service) activateMandatoryTypes(ctx context.Context, tx pgx.Tx, input t
 		return err
 	}
 	if digital && regs[0].State == TypeRegistrationStateApproved && regs[0].EffectiveStart <= input.now.Format(isoDateLayout) {
-		return ErrStateConflict
+		return domain.NewConflict(domain.ReasonTypeStateRefused, "/type_registration", "mandatory type registration state was not expected")
 	}
 	return nil
 }

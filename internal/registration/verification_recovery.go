@@ -48,8 +48,8 @@ var (
 	ErrProviderUnavailable = errors.New("check provider unavailable")
 	ErrProviderTimeout     = errors.New("check provider timed out")
 	ErrMalformedCheckReply = errors.New("malformed check reply")
-	ErrStaleCheckResult    = domain.NewError(domain.CodeConflict, "check result is stale")
-	ErrCheckResultConflict = domain.NewError(domain.CodeConflict, "check result conflicts with recorded outcome")
+	ErrStaleCheckResult    = domain.NewConflict(domain.ReasonCheckStale, "/attempt", "check result is stale")
+	ErrCheckResultConflict = domain.NewConflict(domain.ReasonCheckResultConflict, "/attempt", "check result conflicts with recorded outcome")
 )
 
 // CheckAttempt is one persisted provider attempt. (Application, Revision,
@@ -599,7 +599,7 @@ func (s *Service) reconcileHeldApplication(ctx context.Context, tx pgx.Tx, app *
 		return err
 	}
 	if !updated {
-		return ErrStateConflict
+		return domain.NewConflict(domain.ReasonStaleRevision, "/revision", "application state changed concurrently")
 	}
 	app.Holds = holds
 	app.UpdatedAt = rc.Now
@@ -609,14 +609,14 @@ func (s *Service) reconcileHeldApplication(ctx context.Context, tx pgx.Tx, app *
 func (s *Service) clearHeldApplication(ctx context.Context, tx pgx.Tx, app *Application, rc holdReconcile) error {
 	event, ok := Transition(StateHeld, StateSubmitted)
 	if !ok {
-		return ErrStateConflict
+		return domain.NewConflict(domain.ReasonInvalidState, "/state", "application cannot return to submitted")
 	}
 	updated, err := updateApplicationState(ctx, tx, applicationStateInput{reference: app.Reference, revision: app.Revision, fromState: StateHeld, toState: StateSubmitted, holds: nil, now: rc.Now})
 	if err != nil {
 		return err
 	}
 	if !updated {
-		return ErrStateConflict
+		return domain.NewConflict(domain.ReasonStaleRevision, "/revision", "application state changed concurrently")
 	}
 	if err := s.writeHistory(ctx, tx, historyInput{target: app.Reference, revision: app.Revision, action: event.Action, actor: rc.Actor, office: app.Office, previous: event.PreviousState, next: event.NextState, changed: event.ChangedFields, reason: allCurrentCausesClearedReason, purpose: purposeDecision, channel: rc.Channel, requestID: rc.RequestID}); err != nil {
 		return err
@@ -637,14 +637,14 @@ func (s *Service) reconcileSubmittedApplication(ctx context.Context, tx pgx.Tx, 
 	}
 	event, ok := Transition(StateSubmitted, StateHeld)
 	if !ok {
-		return ErrStateConflict
+		return domain.NewConflict(domain.ReasonInvalidState, "/state", "application cannot be held")
 	}
 	updated, err := updateApplicationState(ctx, tx, applicationStateInput{reference: app.Reference, revision: app.Revision, fromState: StateSubmitted, toState: StateHeld, holds: holds, now: rc.Now})
 	if err != nil {
 		return err
 	}
 	if !updated {
-		return ErrStateConflict
+		return domain.NewConflict(domain.ReasonStaleRevision, "/revision", "application state changed concurrently")
 	}
 	reason := strings.Join(holds, ",")
 	if err := s.writeHistory(ctx, tx, historyInput{target: app.Reference, revision: app.Revision, action: event.Action, actor: rc.Actor, office: app.Office, previous: event.PreviousState, next: event.NextState, changed: event.ChangedFields, reason: reason, purpose: purposeDecision, channel: rc.Channel, requestID: rc.RequestID}); err != nil {
@@ -1080,7 +1080,7 @@ func (s *Service) selectCycleTargets(app Application, latest map[string]CheckAtt
 		}
 		attempt, ok := latest[provider]
 		if !ok || !attempt.Exhausted {
-			return nil, domain.NewError(domain.CodeConflict, "verification check is not exhausted")
+			return nil, domain.NewConflict(domain.ReasonCheckNotExhausted, "/provider", "verification check is not exhausted")
 		}
 		return []checkCycleTarget{{check: check, latest: attempt}}, nil
 	}
@@ -1091,7 +1091,7 @@ func (s *Service) selectCycleTargets(app Application, latest map[string]CheckAtt
 		}
 	}
 	if len(targets) == 0 {
-		return nil, domain.NewError(domain.CodeConflict, "verification check is not exhausted")
+		return nil, domain.NewConflict(domain.ReasonCheckNotExhausted, "/provider", "verification check is not exhausted")
 	}
 	return targets, nil
 }
@@ -1130,7 +1130,7 @@ func (s *Service) startCheckCycleCore(ctx context.Context, tx pgx.Tx, actor auth
 		return result{}, refuse(app.Reference, app.Office, ErrStaleRevision)
 	}
 	if app.State != StateHeld {
-		return result{}, refuse(app.Reference, app.Office, ErrStateConflict)
+		return result{}, refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonInvalidState, "/state", "application is not held"))
 	}
 	latest, err := loadLatestChecks(ctx, tx, app.Reference, app.Revision)
 	if err != nil {

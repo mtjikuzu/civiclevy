@@ -66,7 +66,7 @@ func saveFrequency(ctx context.Context, tx pgx.Tx, c frequencyChange, now time.T
 		return err
 	}
 	if tag.RowsAffected() != 1 {
-		return domain.ErrConflict
+		return domain.NewConflict(domain.ReasonStaleRevision, "/revision", "frequency change changed concurrently")
 	}
 	return nil
 }
@@ -90,7 +90,7 @@ func applyFrequency(ctx context.Context, tx pgx.Tx, c *frequencyChange, start st
 		return err
 	}
 	if tag.RowsAffected() != 1 {
-		return domain.ErrConflict
+		return domain.NewConflict(domain.ReasonFrequencyConflict, "/frequency_change", "frequency instruction already recorded")
 	}
 	return nil
 }

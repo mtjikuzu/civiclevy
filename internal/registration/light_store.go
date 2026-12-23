@@ -80,7 +80,7 @@ func transitionPass(ctx context.Context, tx pgx.Tx, p TradingPass, next string) 
 		return err
 	}
 	if tag.RowsAffected() != 1 {
-		return ErrStateConflict
+		return domain.NewConflict(domain.ReasonPassStateRefused, "/pass", "pass state changed concurrently")
 	}
 	return nil
 }
@@ -92,7 +92,7 @@ func requestRevocation(ctx context.Context, tx pgx.Tx, p TradingPass, maker doma
 		return err
 	}
 	if tag.RowsAffected() != 1 {
-		return ErrStateConflict
+		return domain.NewConflict(domain.ReasonPassStateRefused, "/pass", "pass revocation is already pending")
 	}
 	return nil
 }

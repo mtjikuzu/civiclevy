@@ -348,7 +348,7 @@ func (s *Service) withdrawTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, in 
 		return s.taxpayerStatusViewCore(ctx, tx, data, today, &statusReq)
 	}
 	if statusReq.DecisionState != TypeStatusRequestPending {
-		return TaxpayerStatusView{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
+		return TaxpayerStatusView{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonClosureAlreadyDecided, "/request", "closure request is no longer pending"))
 	}
 	reason, err := parseParentStatusDecision(req, data.revision, data)
 	if err != nil {
@@ -415,7 +415,7 @@ func (s *Service) cancelPendingParentStatusRequest(ctx context.Context, tx pgx.T
 		return err
 	}
 	if !updated {
-		return refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
+		return refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonStaleRevision, "/revision", "closure request state changed concurrently"))
 	}
 	if err := s.writeHistory(ctx, tx, historyInput{target: data.taxpayer.Reference, revision: data.revision, action: ActionTaxpayerStatusWithdrawn, actor: actor.ID, office: data.partyInfo.Office, previous: data.taxpayer.Status, next: data.taxpayer.Status, changed: []string{}, reason: reason, purpose: purposeTaxpayerStatus, channel: channelForActor(actor), requestID: requestID}); err != nil {
 		return err

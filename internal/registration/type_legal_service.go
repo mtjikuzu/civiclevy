@@ -39,7 +39,7 @@ func (s *Service) openTypeReferral(ctx context.Context, tx pgx.Tx, data typeActi
 		return err
 	}
 	if !found {
-		return refuse(reference, info.Office, ErrStateConflict)
+		return refuse(reference, info.Office, domain.NewConflict(domain.ReasonLegalReferralConflict, "/legal_referral", "type registration application is not available"))
 	}
 	now := s.clock.Now().UTC()
 	referral := LegalReferral{Reference: legalReferralReference(), Registration: reference,
@@ -59,7 +59,7 @@ func (s *Service) openTypeReferral(ctx context.Context, tx pgx.Tx, data typeActi
 
 func typeReferralQuestion(reg TypeRegistration, req LegalReferralRequest) (string, error) {
 	if reg.State != TypeRegistrationStatePending {
-		return "", ErrStateConflict
+		return "", domain.NewConflict(domain.ReasonTypeStateRefused, "/state", "type registration is not pending")
 	}
 	revision, question, err := parseLegalReferralRequest(Application{Revision: reg.Revision}, req)
 	if err != nil {
@@ -80,7 +80,7 @@ func (s *Service) typeOpinionTarget(ctx context.Context, tx pgx.Tx, actor auth.P
 		return Application{}, ErrLegalReferralNotFound
 	}
 	if data.reg.State != TypeRegistrationStatePending {
-		return Application{}, ErrStateConflict
+		return Application{}, domain.NewConflict(domain.ReasonTypeStateRefused, "/state", "type registration is not pending")
 	}
 	return Application{Reference: data.reg.Reference, Revision: data.reg.Revision, State: data.reg.State, Office: data.partyInfo.Office}, nil
 }

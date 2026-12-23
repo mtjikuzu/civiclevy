@@ -72,7 +72,7 @@ func (s *Service) initiateSuspensionClearance(ctx context.Context, tx pgx.Tx, in
 		return data.reg, nil
 	}
 	if proposedDate < today {
-		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
+		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonSuspensionStateRefused, "/effective_date", "suspension effective date is in the past"))
 	}
 	c, err := s.openOrAdvanceSuspensionCaseTx(ctx, tx, in)
 	if err != nil {
@@ -99,7 +99,7 @@ func (s *Service) openOrAdvanceSuspensionCaseTx(ctx context.Context, tx pgx.Tx, 
 		return SuspensionCase{}, err
 	}
 	if !updated {
-		return SuspensionCase{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
+		return SuspensionCase{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonStaleRevision, "/revision", "type status request was already decided"))
 	}
 	if created {
 		if err := s.recordOpenedCase(ctx, tx, actor, requestID, c); err != nil {

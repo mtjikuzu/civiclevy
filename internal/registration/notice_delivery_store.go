@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
 const noticeColumns = `id,COALESCE(channel,''),state,attempts,revision,next_attempt_at,expires_at`
@@ -58,7 +59,7 @@ func saveDelivery(ctx context.Context, tx pgx.Tx, n noticeDelivery, c noticeChan
 		return err
 	}
 	if tag.RowsAffected() != 1 {
-		return ErrStateConflict
+		return domain.NewConflict(domain.ReasonStaleRevision, "/revision", "notice changed concurrently")
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO owner_notice_history(notice_id,revision,attempt,state,actor,source,pack_version,recorded_at)
  VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, n.ID, n.Revision, n.Attempts, n.State, c.actor, c.source, c.edition, c.at)

@@ -77,14 +77,35 @@ const (
 )
 
 // Error is a domain error carrying a stable machine code and a safe message.
+// Conflict errors also carry the rule reason, the JSON Pointer it concerns and
+// a safe detail for the problem issue.
 type Error struct {
-	code Code
-	msg  string
+	code    Code
+	msg     string
+	reason  Code
+	pointer string
+	detail  string
 }
 
 // NewError returns an Error with the given code and safe message.
 func NewError(code Code, msg string) *Error {
 	return &Error{code: code, msg: msg}
+}
+
+// NewConflict returns a conflict Error naming the refused rule, the JSON
+// Pointer it concerns and a safe detail. Empty pointer or detail fall back to
+// "/" and "conflict".
+func NewConflict(reason Code, pointer, detail string) *Error {
+	if reason == "" {
+		reason = ReasonConflict
+	}
+	if pointer == "" {
+		pointer = "/"
+	}
+	if detail == "" {
+		detail = "conflict"
+	}
+	return &Error{code: CodeConflict, msg: detail, reason: reason, pointer: pointer, detail: detail}
 }
 
 // Error implements the error interface.
@@ -95,6 +116,39 @@ func (e *Error) Error() string {
 // Code returns the stable machine code.
 func (e *Error) Code() Code {
 	return e.code
+}
+
+// Reason returns the conflict rule reason, or the domain code for other errors.
+func (e *Error) Reason() Code {
+	if e.reason != "" {
+		return e.reason
+	}
+	return e.code
+}
+
+// Pointer returns the JSON Pointer concerned by a conflict.
+func (e *Error) Pointer() string {
+	if e.pointer != "" {
+		return e.pointer
+	}
+	return "/"
+}
+
+// Detail returns the safe conflict detail.
+func (e *Error) Detail() string {
+	if e.detail != "" {
+		return e.detail
+	}
+	return e.msg
+}
+
+// Conflict reports the structured rule for a conflict Error.
+func (e *Error) Conflict() ConflictInfo {
+	reason := e.Reason()
+	if e.code != CodeConflict {
+		reason = ""
+	}
+	return ConflictInfo{Pointer: e.Pointer(), Reason: reason, Detail: e.Detail()}
 }
 
 // Is reports whether target is a domain Error with the same code, so callers
@@ -111,7 +165,7 @@ var (
 	ErrUnauthorized = NewError(CodeUnauthorized, "unauthenticated")
 	ErrForbidden    = NewError(CodeForbidden, "forbidden")
 	ErrNotFound     = NewError(CodeNotFound, "not found")
-	ErrConflict     = NewError(CodeConflict, "conflict")
+	ErrConflict     = NewConflict(ReasonConflict, "/", "conflict")
 	ErrInvalid      = NewError(CodeInvalid, "invalid")
 	ErrUnavailable  = NewError(CodeUnavailable, "unavailable")
 )

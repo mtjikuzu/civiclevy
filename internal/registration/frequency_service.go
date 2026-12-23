@@ -109,7 +109,7 @@ func (s *Service) prepareFrequency(cmd frequencyCommand, data typeActionContext,
 		revision = data.reg.Revision
 	}
 	if cmd.ExpectedRevision != revision {
-		return domain.ErrConflict
+		return domain.NewConflict(domain.ReasonStaleRevision, "/revision", "frequency change revision does not match")
 	}
 	if err := c.transition(cmd.frequencyAction, string(cmd.actor.ID)); err != nil {
 		return err
@@ -122,7 +122,7 @@ func (s *Service) prepareFrequency(cmd frequencyCommand, data typeActionContext,
 	}
 	if data.reg.State != TypeRegistrationStateActive ||
 		data.taxpayer.Status != TaxpayerStatusActive || data.reg.Frequency != c.Previous {
-		return domain.ErrConflict
+		return domain.NewConflict(domain.ReasonFrequencyConflict, "/frequency_change", "frequency change no longer matches the registration state")
 	}
 	if c.Previous == c.Frequency {
 		return validationError(issueList{{Pointer: frequencyPointer, Reason: sameFrequency, Detail: "frequency is already in effect"}})

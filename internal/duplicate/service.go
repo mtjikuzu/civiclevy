@@ -528,7 +528,7 @@ func (s *Service) ScreenExactTx(ctx context.Context, tx pgx.Tx, cmd ScreeningCom
 	}
 	if !found {
 		// The key was released concurrently. Roll back so the caller can retry.
-		return Screening{}, domain.ErrConflict
+		return Screening{}, domain.NewConflict(domain.ReasonReservationConflict, "/identity", "identity reservation changed concurrently")
 	}
 	office := officeOr(cmd.Office, fallbackOffice)
 	match := NameMatchResult{
@@ -794,7 +794,7 @@ func (s *Service) resolveCoreInTx(ctx context.Context, tx pgx.Tx, cmd ResolveCom
 		return Candidate{}, err
 	}
 	if !candidate.permitsResolution(cmd.Resolution) {
-		return Candidate{}, domain.ErrConflict
+		return Candidate{}, domain.NewConflict(domain.ReasonResolutionNotAllowed, "/resolution", "candidate resolution does not allow this decision")
 	}
 	if candidate.Criterion == CriterionExactIdentity && cmd.Resolution == ResolutionDistinct {
 		// Claim the released key before clearing the hold. A concurrent winner
@@ -823,7 +823,7 @@ func (s *Service) resolveCoreInTx(ctx context.Context, tx pgx.Tx, cmd ResolveCom
 		return Candidate{}, err
 	}
 	if !resolved {
-		return Candidate{}, domain.ErrConflict
+		return Candidate{}, domain.NewConflict(domain.ReasonAlreadyResolved, "/candidate", "candidate is already resolved or changed")
 	}
 	if err := s.history(ctx, tx, audit.HistoryRecord{
 		Target:         cmd.Application,
@@ -974,7 +974,7 @@ func (s *Service) ConfirmPartyTx(ctx context.Context, tx pgx.Tx, cmd PartyComman
 		return Reservation{}, domain.ErrNotFound
 	}
 	if cmd.Revision > 0 && cmd.Revision != existing.Revision {
-		return Reservation{}, domain.ErrConflict
+		return Reservation{}, domain.NewConflict(domain.ReasonStaleRevision, "/revision", "reservation revision does not match")
 	}
 	now := s.clock.Now().UTC()
 	updated, err := updateStateByReference(ctx, tx, existing.Reference, StatePending, StateActive, cmd.Party, now)
@@ -982,7 +982,7 @@ func (s *Service) ConfirmPartyTx(ctx context.Context, tx pgx.Tx, cmd PartyComman
 		return Reservation{}, err
 	}
 	if !updated {
-		return Reservation{}, domain.ErrConflict
+		return Reservation{}, domain.NewConflict(domain.ReasonInvalidState, "/reservation", "reservation state changed")
 	}
 	existing.State = StateActive
 	existing.Party = cmd.Party
@@ -1035,7 +1035,7 @@ func (s *Service) ArchivePartyTx(ctx context.Context, tx pgx.Tx, cmd TransitionC
 		return Reservation{}, err
 	}
 	if !updated {
-		return Reservation{}, domain.ErrConflict
+		return Reservation{}, domain.NewConflict(domain.ReasonInvalidState, "/reservation", "reservation state changed")
 	}
 	existing.State = StateArchived
 	existing.UpdatedAt = now
@@ -1068,7 +1068,7 @@ func (s *Service) transitionPending(ctx context.Context, tx pgx.Tx, cmd Transiti
 		return Reservation{}, domain.ErrNotFound
 	}
 	if cmd.Revision > 0 && cmd.Revision != existing.Revision {
-		return Reservation{}, domain.ErrConflict
+		return Reservation{}, domain.NewConflict(domain.ReasonStaleRevision, "/revision", "reservation revision does not match")
 	}
 	now := s.clock.Now().UTC()
 	updated, err := updateStateByReference(ctx, tx, existing.Reference, StatePending, nextState, "", now)
@@ -1076,7 +1076,7 @@ func (s *Service) transitionPending(ctx context.Context, tx pgx.Tx, cmd Transiti
 		return Reservation{}, err
 	}
 	if !updated {
-		return Reservation{}, domain.ErrConflict
+		return Reservation{}, domain.NewConflict(domain.ReasonInvalidState, "/reservation", "reservation state changed")
 	}
 	existing.State = nextState
 	existing.UpdatedAt = now

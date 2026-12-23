@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/party"
 )
 
@@ -50,7 +51,7 @@ func hasEligibilityReason(reasons []string, want string) bool {
 func lightEligibility(app Application, pack *countrypack.Pack, start time.Time, opts ...countrypack.EvalOption) error {
 	today := start.Format(time.DateOnly)
 	if today < pack.ValidFrom || today > pack.ValidUntil {
-		return ErrStateConflict
+		return domain.NewConflict(domain.ReasonPassStateRefused, "/pass", "pass state does not allow this action")
 	}
 	p := app.Profile
 	var issues issueList

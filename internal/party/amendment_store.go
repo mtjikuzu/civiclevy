@@ -94,7 +94,7 @@ func checkAmendmentTaxpayerActive(ctx context.Context, db store.DBTX, partyRef s
 		return err
 	}
 	if found && status != "active" {
-		return domain.NewError(domain.CodeConflict, "taxpayer is not active")
+		return domain.NewConflict(domain.ReasonTaxpayerNotActive, "/taxpayer", "taxpayer is not active")
 	}
 	return nil
 }

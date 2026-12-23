@@ -71,7 +71,7 @@ func (s *Service) CheckDispositionsTx(ctx context.Context, tx pgx.Tx, applicatio
 			continue
 		}
 		if !s.VerifyDisposition(c) {
-			return domain.ErrConflict
+			return domain.NewConflict(domain.ReasonResolutionNotAllowed, "/candidate", "a duplicate resolution is no longer valid")
 		}
 		if c.Resolution == ResolutionConfirmed && c.Reviewer == string(actor) {
 			return domain.ErrForbidden

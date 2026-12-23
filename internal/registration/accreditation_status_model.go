@@ -55,7 +55,7 @@ func (a accreditationSnapshot) transition(next string, renewal bool) error {
 		accreditationRevoked:      nil, accreditationWithdrawn: nil,
 	}
 	if !moves[a.State][next] {
-		return ErrStateConflict
+		return domain.NewConflict(domain.ReasonAccreditationConflict, "/accreditation", "accreditation state does not allow this action")
 	}
 	return nil
 }
@@ -72,8 +72,11 @@ func (a accreditationSnapshot) validateChange(p accreditationProposal, today str
 	if len(issues) > 0 {
 		return validationError(issues)
 	}
-	if revision != a.Revision || p.EffectiveDate < a.lastDate {
-		return ErrStateConflict
+	if revision != a.Revision {
+		return domain.NewConflict(domain.ReasonStaleRevision, "/revision", "accreditation revision does not match")
+	}
+	if p.EffectiveDate < a.lastDate {
+		return domain.NewConflict(domain.ReasonAccreditationConflict, "/effective_date", "effective date precedes the last accreditation change")
 	}
 	if p.Action != "" || p.NewEnd != "" {
 		return a.validateValidity(p, today)
@@ -126,7 +129,7 @@ func (a accreditationSnapshot) canChangeValidity(action, today string) error {
 	// Only automatic expiry may be undone by renewal. An officer suspension
 	// remains binding even after the original end date passes.
 	if action != accreditationRenewal || today < a.ValidEnd || a.lastState == accreditationStateSuspend {
-		return ErrStateConflict
+		return domain.NewConflict(domain.ReasonAccreditationConflict, "/effective_date", "accreditation validity cannot be changed from the current state")
 	}
 	if a.State == accreditationStateActive || a.State == accreditationStateSuspend {
 		a.State = accreditationExpired

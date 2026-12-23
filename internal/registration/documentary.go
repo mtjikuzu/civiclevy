@@ -9,6 +9,7 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
@@ -41,7 +42,7 @@ func (r DocumentaryRequest) validate(app Application) error {
 		return ErrStaleRevision
 	}
 	if app.State != StateHeld {
-		return ErrStateConflict
+		return domain.NewConflict(domain.ReasonInvalidState, "/state", "application is not held")
 	}
 	return nil
 }
@@ -63,7 +64,7 @@ func (s *Service) ReviewDocumentary(ctx context.Context, actor auth.Principal, r
 		attempt := latest[req.Provider]
 		check, ok := s.checkForProvider(app, req.Provider)
 		if !ok || !check.required || !offlineAttempt(attempt) {
-			return result{}, refuse(app.Reference, app.Office, ErrStateConflict)
+			return result{}, refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonNotAllowed, "/provider", "offline check reply is not available for this provider"))
 		}
 		rc := holdReconcile{Actor: actor.ID, Now: s.clock.Now().UTC(), RequestID: requestID, Channel: channelStaff}
 		if err := s.saveDocumentaryReview(ctx, tx, app, attempt, req, rc); err != nil {

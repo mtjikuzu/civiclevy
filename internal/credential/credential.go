@@ -43,7 +43,7 @@ type Credential struct {
 }
 
 // ErrDuplicateCredential reports that a credential reference already exists.
-var ErrDuplicateCredential = domain.NewError(domain.CodeConflict, "credential already exists")
+var ErrDuplicateCredential = domain.NewConflict(domain.ReasonCredentialDuplicate, "/credential", "credential already exists")
 
 // IssueRequest asks to store one valid issued credential.
 type IssueRequest struct {

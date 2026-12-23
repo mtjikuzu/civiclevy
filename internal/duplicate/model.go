@@ -80,7 +80,7 @@ const (
 
 // ErrDuplicateIdentity reports an exact identity collision without naming the
 // candidate or party that holds the key.
-var ErrDuplicateIdentity = domain.NewError(domain.CodeConflict, "identity key already in use")
+var ErrDuplicateIdentity = domain.NewConflict(domain.ReasonDuplicateIdentity, "/identity", "identity key already in use")
 
 // ErrIncompleteIdentity reports that a submission lacks a full identity key.
 var ErrIncompleteIdentity = domain.NewError(domain.CodeInvalid, "identity key is incomplete")

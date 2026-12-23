@@ -642,7 +642,7 @@ func (h handler) refreshReceipt(ctx context.Context, body []byte) ([]byte, error
 	}
 	p := current.Pass
 	if p == nil || p.Identifier != snapshot.Pass.Identifier {
-		return nil, ErrStateConflict
+		return nil, domain.NewConflict(domain.ReasonPassStateRefused, "/pass", "replayed pass no longer matches")
 	}
 	if *p == *snapshot.Pass {
 		return body, nil
@@ -2005,14 +2005,7 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		})
 		return
 	}
-	status := api.Status(err)
-	api.WriteProblem(w, r, api.Problem{
-		Type:     api.TypeBlank,
-		Title:    http.StatusText(status),
-		Status:   status,
-		Detail:   safeDetail(status),
-		Instance: api.RequestID(r.Context()),
-	})
+	api.WriteErrorProblem(w, r, err)
 }
 
 func apiIssues(issues []party.FieldIssue) []api.FieldError {
@@ -2028,24 +2021,10 @@ func apiIssues(issues []party.FieldIssue) []api.FieldError {
 }
 
 func safeDetail(status int) string {
-	switch status {
-	case http.StatusBadRequest:
-		return "invalid request body"
-	case http.StatusUnauthorized:
-		return "authentication required"
-	case http.StatusForbidden:
+	if status == http.StatusForbidden {
 		return refusalReasonForbidden
-	case http.StatusNotFound:
-		return "not found"
-	case http.StatusConflict:
-		return "conflict"
-	case http.StatusRequestEntityTooLarge:
-		return "request body too large"
-	case http.StatusUnprocessableEntity:
-		return "invalid input"
-	default:
-		return "internal server error"
 	}
+	return api.SafeDetail(status)
 }
 
 func (h handler) handleCertificate(kind string) http.HandlerFunc {
@@ -2119,7 +2098,7 @@ func (h handler) handleReveal(w http.ResponseWriter, r *http.Request) {
 	}
 	// Never allow an idempotency replay to store or disclose a protected value.
 	if r.Header.Get(idempotency.HeaderKey) != "" {
-		writeError(w, r, domain.ErrConflict)
+		writeError(w, r, domain.NewConflict(domain.ReasonProtectedReadReplay, "/idempotency_key", "idempotency keys are not allowed for protected reads"))
 		return
 	}
 	value, err := h.svc.revealField(r.Context(), actor, api.RequestID(r.Context()), r.PathValue("tin"), req)

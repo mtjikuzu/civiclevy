@@ -48,12 +48,12 @@ func (s *LocalRegistrationSubscriber) Install(v Snapshot) error {
 
 func (s *LocalRegistrationSubscriber) replace(v Snapshot) error {
 	if s.view.DatedFacts != nil && v.DatedFacts != nil && v.DetailsVersion < s.view.DetailsVersion {
-		return domain.ErrConflict
+		return domain.NewConflict(domain.ReasonStaleRevision, "/details_version", "registration snapshot is stale")
 	}
 	if v.RegistrationReference != s.Reference || v.Date != s.Day || v.DatedFacts == nil ||
 		v.Eligibility == snapshotMissingEvidence || v.DetailsVersion < max(1, s.required) ||
 		v.Cutoff.Before(s.recorded) || v.Cutoff.Before(s.view.Cutoff) {
-		return domain.ErrConflict
+		return domain.NewConflict(domain.ReasonInvalidState, "/snapshot", "registration snapshot does not match the subscription")
 	}
 	s.view = v
 	s.required = 0

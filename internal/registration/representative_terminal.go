@@ -26,7 +26,7 @@ func (s *Service) endMandateTx(ctx context.Context, tx pgx.Tx, in endMandateInpu
 	m := in.m
 	event, ok := MandateTransition(m.State, MandateStateEnded)
 	if !ok {
-		return ErrStateConflict
+		return domain.NewConflict(domain.ReasonMandateStateRefused, "/mandate", "mandate cannot be ended in its current state")
 	}
 	previous := m.State
 	m.State = MandateStateEnded
@@ -38,7 +38,7 @@ func (s *Service) endMandateTx(ctx context.Context, tx pgx.Tx, in endMandateInpu
 		return err
 	}
 	if !updated {
-		return ErrStateConflict
+		return domain.NewConflict(domain.ReasonStaleRevision, "/revision", "mandate state changed concurrently")
 	}
 	return s.writeHistory(ctx, tx, historyInput{target: m.Reference, previousRevision: m.Revision, revision: m.Revision + 1, action: event.Action, actor: in.actor, office: in.office, previous: previous, next: MandateStateEnded, changed: event.ChangedFields, reason: in.reason, purpose: mandatePurpose, channel: in.channel, requestID: in.requestID})
 }
@@ -67,7 +67,7 @@ func (s *Service) endRepresentativeRolesForTerminal(ctx context.Context, tx pgx.
 			return err
 		}
 		if !updated {
-			return ErrStateConflict
+			return domain.NewConflict(domain.ReasonStaleRevision, "/revision", "representative role state changed concurrently")
 		}
 		if err := s.writeHistory(ctx, tx, historyInput{target: role.Reference, previousRevision: role.Revision, revision: role.Revision + 1, action: ActionRoleClosed, actor: in.actor, office: in.office, previous: role.State, next: RepresentativeStateWithdrawn, changed: []string{fieldState}, reason: roleClosedReasonTerminal, purpose: roleRequestPurpose, channel: channelService, requestID: in.requestID}); err != nil {
 			return err

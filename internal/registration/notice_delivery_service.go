@@ -116,7 +116,7 @@ func (s *Service) authorizedNotice(ctx context.Context, tx pgx.Tx, c noticeComma
 func (s *Service) applyNotice(ctx context.Context, tx pgx.Tx, n noticeDelivery, c noticeCommand, now time.Time) (noticeDelivery, error) {
 	if c.source == noticeRetry {
 		if c.revision != n.Revision || !n.status(now, s.pack.NoticeDelivery).Retryable {
-			return n, ErrStateConflict
+			return n, domain.NewConflict(domain.ReasonNoticeStateRefused, "/revision", "notice retry is not available")
 		}
 		return s.attemptNotice(n, now)
 	}
@@ -125,7 +125,7 @@ func (s *Service) applyNotice(ctx context.Context, tx pgx.Tx, n noticeDelivery, 
 		if err != nil || recorded {
 			return n, err
 		}
-		return n, ErrStateConflict
+		return n, domain.NewConflict(domain.ReasonNoticeStateRefused, "/notice", "notice callback does not match the current attempt")
 	}
 	return n.transition(c.state, now, s.pack.NoticeDelivery)
 }

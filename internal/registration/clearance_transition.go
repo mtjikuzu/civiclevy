@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
 const clearancePending = "pending"
@@ -23,7 +24,7 @@ func (c SuspensionCase) transition(next string) (historyInput, error) {
 		SuspensionCaseStateCleared:        {SuspensionCaseStateBlocked, SuspensionCaseStateExecuted, SuspensionCaseStateRejected, SuspensionCaseStateWithdrawn},
 	}
 	if !slices.Contains(permitted[c.State], next) {
-		return historyInput{}, ErrStateConflict
+		return historyInput{}, domain.NewConflict(domain.ReasonSuspensionStateRefused, "/suspension_case", "suspension case state does not allow this action")
 	}
 	if next == SuspensionCaseStateCleared || next == SuspensionCaseStateExecuted {
 		if nextSuspensionCaseState(c.Checks) != SuspensionCaseStateCleared {
@@ -78,7 +79,7 @@ func (c DeregistrationClearance) transition(next string) (historyInput, error) {
 		DeregistrationClearanceStateCleared: {DeregistrationClearanceStateBlocked},
 	}
 	if !slices.Contains(permitted[c.State], next) {
-		return historyInput{}, ErrStateConflict
+		return historyInput{}, domain.NewConflict(domain.ReasonClearanceBlocked, "/clearance", "deregistration clearance state does not allow this action")
 	}
 	return clearanceEvent("clearance:"+c.CaseReference, c.Revision+1, c.State, next), nil
 }

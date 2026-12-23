@@ -130,7 +130,7 @@ func (s *Service) loadVerificationState(ctx context.Context, tx pgx.Tx,
 		return groundVerificationState{}, err
 	}
 	if typeClosure && scope.StatusRequest.DecisionState != TypeStatusRequestPending {
-		return groundVerificationState{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
+		return groundVerificationState{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonClosureAlreadyDecided, "/request", "status request is no longer pending"))
 	}
 	if err := s.checkVerificationCase(statusReq, data, typeClosure); err != nil {
 		return groundVerificationState{}, err
@@ -165,11 +165,11 @@ func (s *Service) checkVerificationCase(statusReq TaxpayerStatusRequest,
 		return nil
 	}
 	if statusReq.DecisionState != TypeStatusRequestPending {
-		return refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
+		return refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonClosureAlreadyDecided, "/request", "status request is no longer pending"))
 	}
 	if !isTerminalTaxpayerStatus(statusReq.ProposedState) {
 		return refuse(data.partyInfo.Reference, data.partyInfo.Office,
-			domain.NewError(domain.CodeConflict, "ground verification applies only to terminal cases"))
+			domain.NewConflict(domain.ReasonGroundVerificationNotTerminal, "/proposed_state", "ground verification applies only to terminal cases"))
 	}
 	return nil
 }
@@ -361,7 +361,7 @@ func (s *Service) enforceTerminalGroundVerification(ctx context.Context, tx pgx.
 			return refuse(d.partyInfo.Reference, d.partyInfo.Office, domain.ErrNotFound)
 		}
 		if scope.StatusRequest.DecisionState != TypeStatusRequestPending {
-			return refuse(d.partyInfo.Reference, d.partyInfo.Office, ErrStateConflict)
+			return refuse(d.partyInfo.Reference, d.partyInfo.Office, domain.NewConflict(domain.ReasonClosureAlreadyDecided, "/request", "status request is no longer pending"))
 		}
 	}
 	eval := groundContext{

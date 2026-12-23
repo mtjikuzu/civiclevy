@@ -266,13 +266,17 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		retry := limited.retryAt.UTC().Add(time.Second - time.Nanosecond).Truncate(time.Second)
 		w.Header().Set("Retry-After", retry.Format(http.TimeFormat))
 	}
-	api.WriteProblem(w, r, api.Problem{
+	problem := api.Problem{
 		Type:     api.TypeBlank,
 		Title:    http.StatusText(status),
 		Status:   status,
 		Detail:   detail,
 		Instance: api.RequestID(r.Context()),
-	})
+	}
+	if fields, ok := api.ConflictFields(err); ok {
+		problem.Errors = fields
+	}
+	api.WriteProblem(w, r, problem)
 }
 
 func apiIssues(issues []FieldIssue) []api.FieldError {
@@ -288,26 +292,7 @@ func apiIssues(issues []FieldIssue) []api.FieldError {
 }
 
 func safeDetail(status int) string {
-	switch status {
-	case http.StatusBadRequest:
-		return "invalid request body"
-	case http.StatusUnauthorized:
-		return "authentication required"
-	case http.StatusForbidden:
-		return "forbidden"
-	case http.StatusNotFound:
-		return "not found"
-	case http.StatusConflict:
-		return "conflict"
-	case http.StatusServiceUnavailable:
-		return "service unavailable"
-	case http.StatusRequestEntityTooLarge:
-		return "request body too large"
-	case http.StatusUnprocessableEntity:
-		return "invalid input"
-	default:
-		return "internal server error"
-	}
+	return api.SafeDetail(status)
 }
 
 func (h handler) handleBinding(w http.ResponseWriter, r *http.Request) {

@@ -237,7 +237,7 @@ func (s *Service) screenReplacementCandidate(ctx context.Context, tx pgx.Tx, met
 		}
 		return ReplacementScreeningBlocked, blocking,
 			refuse(refusalTargetDocumentReplacement, meta.office,
-				domain.NewError(domain.CodeConflict, "replacement document requires duplicate review"))
+				domain.NewConflict(domain.ReasonReplacementDuplicateReview, "/document_replacement", "replacement document requires duplicate review"))
 	}
 	if err := s.recordReplacementScreening(ctx, tx, meta, application,
 		"clear", ReplacementScreeningClear); err != nil {
@@ -273,7 +273,7 @@ func replacementPersistenceError(err error) error {
 		return err
 	}
 	if isUniqueViolation(err) {
-		return domain.NewError(domain.CodeConflict, "a document replacement request is already pending")
+		return domain.NewConflict(domain.ReasonReplacementAlreadyPending, "/document_replacement", "a document replacement request is already pending")
 	}
 	return nil
 }
@@ -312,7 +312,7 @@ func (s *Service) loadReplacementRequestTarget(ctx context.Context, tx pgx.Tx, m
 		return partyRecord{}, TaxpayerSummary{}, refuse(partyInfo.Reference, partyInfo.Office, err)
 	}
 	if taxpayer.Status != TaxpayerStatusActive {
-		cause := domain.NewError(domain.CodeConflict, "taxpayer is not active")
+		cause := domain.NewConflict(domain.ReasonTaxpayerNotActive, "/taxpayer", "taxpayer is not active")
 		return partyRecord{}, TaxpayerSummary{}, s.replacementValidation(ctx, tx, partyMeta, reference, cause)
 	}
 	locked, found, err := loadPartyByReference(ctx, tx, partyInfo.Reference, true)
@@ -359,7 +359,7 @@ func (s *Service) loadReplacementProposalContext(ctx context.Context, tx pgx.Tx,
 		return party.Profile{}, parsedDocumentReplacement{}, duplicate.Reservation{}, err
 	}
 	if !found || active.State != duplicate.StateActive || active.Key.Kind != duplicate.KindIndividual {
-		cause := domain.NewError(domain.CodeConflict, "active verified identity document not found")
+		cause := domain.NewConflict(domain.ReasonReplacementDocumentMissing, "/document_replacement", "active verified identity document not found")
 		return party.Profile{}, parsedDocumentReplacement{}, duplicate.Reservation{},
 			s.replacementValidation(ctx, tx, meta, reference, cause)
 	}
@@ -368,7 +368,7 @@ func (s *Service) loadReplacementProposalContext(ctx context.Context, tx pgx.Tx,
 		return party.Profile{}, parsedDocumentReplacement{}, duplicate.Reservation{}, err
 	}
 	if pending {
-		cause := domain.NewError(domain.CodeConflict, "a document replacement request is already pending")
+		cause := domain.NewConflict(domain.ReasonReplacementAlreadyPending, "/document_replacement", "a document replacement request is already pending")
 		return party.Profile{}, parsedDocumentReplacement{}, duplicate.Reservation{},
 			s.replacementValidation(ctx, tx, meta, reference, cause)
 	}
@@ -401,7 +401,7 @@ func (s *Service) checkAndScreenReplacement(ctx context.Context, tx pgx.Tx, meta
 		return "", 0, checkReply{}, err
 	}
 	if reply.outcome != CheckOutcomePassed {
-		cause := domain.NewError(domain.CodeConflict, "replacement identity verification did not pass")
+		cause := domain.NewConflict(domain.ReasonReplacementVerificationFailed, "/document_replacement", "replacement identity verification did not pass")
 		return "", 0, reply, s.replacementValidation(ctx, tx, meta, reference, cause)
 	}
 	return outcome, count, reply, nil
@@ -616,7 +616,7 @@ func (s *Service) rejectDocumentReplacementCore(ctx context.Context, tx pgx.Tx, 
 	now time.Time) (DocumentReplacementRequest, error) {
 	if req.DecisionState != DocumentReplacementPending {
 		return DocumentReplacementRequest{}, refuse(refusalTargetDocumentReplacement,
-			meta.office, ErrStateConflict)
+			meta.office, domain.NewConflict(domain.ReasonReplacementStateRefused, "/document_replacement", "document replacement request is not pending"))
 	}
 	if _, err := s.duplicate.ReleaseApplicationTx(ctx, tx, duplicate.TransitionCommand{
 		Application: req.Reference, Revision: req.Revision, Reason: reason,
@@ -635,7 +635,7 @@ func (s *Service) rejectDocumentReplacementCore(ctx context.Context, tx pgx.Tx, 
 	}
 	if !updated {
 		return DocumentReplacementRequest{}, refuse(refusalTargetDocumentReplacement,
-			meta.office, ErrStateConflict)
+			meta.office, domain.NewConflict(domain.ReasonStaleRevision, "/revision", "document replacement request changed concurrently"))
 	}
 	event := replacementEvent{
 		target: req.Reference, action: ActionReplacementRejected,
@@ -668,7 +668,7 @@ func (s *Service) validateApprovalPreviousIdentity(ctx context.Context, tx pgx.T
 	if found && active.Reference == req.PreviousIdentity && active.Key == previousKey {
 		return nil
 	}
-	cause := domain.NewError(domain.CodeConflict, "active verified document changed before approval")
+	cause := domain.NewConflict(domain.ReasonReplacementDocumentChanged, "/document_replacement", "active verified document changed before approval")
 	return s.replacementValidation(ctx, tx, meta, req.Reference, cause)
 }
 
@@ -722,7 +722,7 @@ func (s *Service) validateStoredCandidate(ctx context.Context, tx pgx.Tx, meta r
 		DocumentKind: req.CandidateDocument.DocumentKind, Number: req.CandidateDocument.Number,
 	}
 	if parsed.Key != storedKey {
-		cause := domain.NewError(domain.CodeConflict, "stored candidate document does not match request")
+		cause := domain.NewConflict(domain.ReasonReplacementCandidateChanged, "/candidate_document", "stored candidate document does not match request")
 		return parsedDocumentReplacement{}, s.replacementValidation(ctx, tx, meta, req.Reference, cause)
 	}
 	return parsed, nil
@@ -771,7 +771,7 @@ func (s *Service) rerunReplacementChecks(ctx context.Context, tx pgx.Tx, meta re
 	if _, saveErr := saveDocumentReplacement(ctx, tx, *req, now); saveErr != nil {
 		return saveErr
 	}
-	cause := domain.NewError(domain.CodeConflict, "replacement identity verification did not pass")
+	cause := domain.NewConflict(domain.ReasonReplacementVerificationFailed, "/document_replacement", "replacement identity verification did not pass")
 	return s.replacementValidation(ctx, tx, meta, req.Reference, cause)
 }
 
@@ -843,7 +843,7 @@ func (s *Service) approveDocumentReplacementCore(ctx context.Context, tx pgx.Tx,
 	in replacementApproval) (DocumentReplacementRequest, error) {
 	if in.req.DecisionState != DocumentReplacementPending {
 		return DocumentReplacementRequest{}, refuse(refusalTargetDocumentReplacement,
-			meta.office, ErrStateConflict)
+			meta.office, domain.NewConflict(domain.ReasonReplacementStateRefused, "/document_replacement", "document replacement request is not pending"))
 	}
 	parsed, err := s.validateReplacementApproval(ctx, tx, meta, in.partyInfo, in.req, in.today)
 	if err != nil {
@@ -868,7 +868,7 @@ func (s *Service) approveDocumentReplacementCore(ctx context.Context, tx pgx.Tx,
 		return DocumentReplacementRequest{}, err
 	}
 	if !saved {
-		return DocumentReplacementRequest{}, ErrStateConflict
+		return DocumentReplacementRequest{}, domain.NewConflict(domain.ReasonStaleRevision, "/revision", "document replacement request changed concurrently")
 	}
 	if err := s.recordReplacementApproval(ctx, tx, meta, in, nextRevision); err != nil {
 		return DocumentReplacementRequest{}, err

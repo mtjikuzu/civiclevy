@@ -54,7 +54,7 @@ func (r ClosureReview) transition(action string, req ReasonRequest) (ClosureRevi
 	}
 	next := transitions[r.ReviewState][action]
 	if next == "" {
-		return ClosureReview{}, ErrStateConflict
+		return ClosureReview{}, domain.NewConflict(domain.ReasonClosureReviewState, "/review_state", "closure review state does not allow this action")
 	}
 	return ClosureReview{ReviewState: next, ReviewRevision: revision + 1, ReviewReason: reason}, nil
 }
@@ -113,7 +113,7 @@ func (s *Service) lockReviewCase(ctx context.Context, tx pgx.Tx, data parentActi
 		return TaxpayerStatusRequest{}, refuse(req.Reference, data.partyInfo.Office, err)
 	}
 	if found && (scoped.ProposedState != TypeStatusProposalClose || scoped.DecisionState != TypeStatusRequestPending) {
-		return TaxpayerStatusRequest{}, refuse(req.Reference, data.partyInfo.Office, ErrStateConflict)
+		return TaxpayerStatusRequest{}, refuse(req.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonClosureAlreadyDecided, "/request", "closure review request is no longer pending"))
 	}
 	return req, s.checkVerificationCase(req, data, found)
 }
@@ -122,7 +122,7 @@ func (s *Service) authorizeClosureReview(ctx context.Context, tx pgx.Tx, party p
 	maker := req.Maker
 	if req.Channel == ownerClosureChannel {
 		if len(req.ConfirmingOfficers) == 0 {
-			return ErrStateConflict
+			return domain.NewConflict(domain.ReasonConfirmationRequired, "/review_state", "an officer must confirm this closure request first")
 		}
 		maker = req.ConfirmingOfficers[len(req.ConfirmingOfficers)-1]
 	}

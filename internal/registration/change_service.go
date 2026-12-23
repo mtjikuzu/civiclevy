@@ -19,7 +19,7 @@ const refusalTargetChanges = "profile-changes"
 
 func (s *Service) captureProfileChangeSet(ctx context.Context, tx pgx.Tx, app Application, now time.Time) (string, error) {
 	if app.Purpose != PurposeProfileAmendment || app.Party == "" || app.PriorPartyRevision < 1 {
-		return "", domain.ErrConflict
+		return "", domain.NewConflict(domain.ReasonChangeSetConflict, "/change_set", "profile change set requires a profile amendment application")
 	}
 	fromRevision := app.PriorPartyRevision
 	toRevision := fromRevision + 1

@@ -212,14 +212,14 @@ func (s *Service) enforceWalkInApproval(ctx context.Context, tx pgx.Tx, app Appl
 	if !found {
 		if app.Source == sourceAssisted {
 			return refuse(app.Reference, app.Office,
-				domain.NewError(domain.CodeConflict, "walk-in representative authority is missing"))
+				domain.NewConflict(domain.ReasonWalkInAuthorityMissing, "/walk_in", "walk-in representative authority is missing"))
 		}
 		return nil
 	}
 	if len(record.IdentityEvidenceReferences) < s.pack.Mandates.WalkInIdentityProofs ||
 		len(record.PowerOfAttorneyReferences) < s.pack.Mandates.WalkInAttorneyProofs {
 		return refuse(app.Reference, app.Office,
-			domain.NewError(domain.CodeConflict, "walk-in representative authority is incomplete"))
+			domain.NewConflict(domain.ReasonWalkInAuthorityIncomplete, "/walk_in", "walk-in representative authority is incomplete"))
 	}
 	refs := slices.Concat(record.IdentityEvidenceReferences, record.PowerOfAttorneyReferences)
 	if err := s.checkAttachments(ctx, tx, app, refs, nil); err != nil {

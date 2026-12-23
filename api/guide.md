@@ -343,8 +343,8 @@ destination supervisor can reject it.
   repeatable after success: retrying with the old revision returns `409`.
 - **Errors**: every non-2xx response is `application/problem+json` (RFC 9457)
   with `type`, `title`, `status`, optional `detail`, `instance` (request id)
-  and, for validation failures, `errors` entries carrying a JSON Pointer
-  `pointer`, stable machine `reason` and safe `detail`. Domain codes map to
+  and, for validation failures and conflicts, `errors` entries carrying a JSON
+  Pointer `pointer`, stable machine `reason` and safe `detail`. Domain codes map to
   `bad_request` 400, `unauthorized` 401, `forbidden` 403, `not_found` 404,
   `conflict` 409, `invalid` 422 and `unavailable` 503. Malformed JSON, unknown
   fields or multiple JSON values are 400. A body over 1 MiB is 413 except for
@@ -367,6 +367,158 @@ destination supervisor can reject it.
   ]
 }
 ```
+
+- **Conflict problems**: every `409 Conflict` keeps `status: 409` and
+  `detail: "conflict"` and adds `errors` with one entry. `pointer` is a JSON
+  Pointer where a field applies (`/revision` for a stale optimistic-concurrency
+  revision, for example) or the resource concerned otherwise. `reason` is one
+  of the stable machine codes below, carried by the domain error at its source.
+  `detail` is safe text and never carries internal or other-party data. Example:
+
+```json
+{
+  "type": "about:blank",
+  "title": "Conflict",
+  "status": 409,
+  "detail": "conflict",
+  "instance": "req-example-1",
+  "errors": [
+    {
+      "pointer": "/revision",
+      "reason": "stale_revision",
+      "detail": "revision does not match current application revision"
+    }
+  ]
+}
+```
+
+Conflict reason codes (the same list is the `ConflictReason` enum in
+`openapi.yaml`):
+
+- `conflict`
+- `stale_revision`
+- `profile_superseded`
+- `invalid_state`
+- `not_allowed`
+- `already_resolved`
+- `taxpayer_not_active`
+- `taxpayer_not_full`
+- `application_not_active`
+- `application_held`
+- `application_already_open`
+- `application_state_refused`
+- `draft_kind_mismatch`
+- `draft_state_not_editable`
+- `pack_edition_not_effective`
+- `pack_edition_outside_validity`
+- `idempotency_key_conflict`
+- `idempotency_in_progress`
+- `ERR_TIN_REUSE_FORBIDDEN`
+- `review_already_claimed`
+- `review_not_claimed`
+- `review_claim_mismatch`
+- `step_up_required`
+- `one_time_code_invalid`
+- `tier_route_missing`
+- `tier_route_mismatch`
+- `tier_already_cleared`
+- `independent_review_required`
+- `supporting_evidence_required`
+- `bank_verification_required`
+- `automated_match_not_allowed`
+- `duplicate_identity`
+- `resolution_not_allowed`
+- `reservation_conflict`
+- `maintenance_request_open`
+- `bank_confirmation_required`
+- `account_reference_sequence_exhausted`
+- `closure_already_pending`
+- `confirmation_required`
+- `closure_paused`
+- `closure_review_state_refused`
+- `closure_already_decided`
+- `taxpayer_status_refused`
+- `missing_proof`
+- `deregistration_refund_rejected`
+- `ground_verification_not_terminal`
+- `outstanding_local_request`
+- `tax_type_already_reserved`
+- `type_status_already_pending`
+- `type_activation_blocked`
+- `type_not_due_for_activation`
+- `type_start_prevents_closure`
+- `type_outside_pack_validity`
+- `type_state_refused`
+- `type_status_refused`
+- `type_status_paused`
+- `suspension_clearance_required`
+- `suspension_locked`
+- `suspension_checks_stale`
+- `suspension_case_closed`
+- `suspension_state_refused`
+- `clearance_blocked`
+- `balance_snapshot_conflict`
+- `check_not_exhausted`
+- `check_stale`
+- `check_result_conflict`
+- `ownership_state_refused`
+- `representative_role_already_registered`
+- `role_change_already_pending`
+- `role_change_refused`
+- `mandate_cap_reached`
+- `mandate_state_refused`
+- `mandate_expired`
+- `mandate_already_exists`
+- `mandate_kind_not_configured`
+- `client_kind_cap`
+- `role_not_verified`
+- `kind_not_configured`
+- `walk_in_authority_missing`
+- `walk_in_authority_incomplete`
+- `transfer_state_refused`
+- `open_case`
+- `unposted_return`
+- `overdue_unfiled_period`
+- `pending`
+- `rejected`
+- `blocked_missing_proof`
+- `transfer_segment_unchanged`
+- `relocation_address_missing`
+- `replacement_duplicate_review`
+- `replacement_already_pending`
+- `replacement_document_missing`
+- `replacement_verification_failed`
+- `replacement_document_changed`
+- `replacement_candidate_changed`
+- `replacement_state_refused`
+- `frequency_conflict`
+- `change_set_conflict`
+- `programme_conflict`
+- `programme_state_refused`
+- `evidence_catalogue_conflict`
+- `customs_code_conflict`
+- `customs_code_already_linked`
+- `taxpayer_already_has_customs_code`
+- `customs_party_state_refused`
+- `accreditation_status_conflict`
+- `accreditation_programme_conflict`
+- `legal_referral_conflict`
+- `legal_advice_required`
+- `secondary_identifier_conflict`
+- `refund_state_refused`
+- `pass_state_refused`
+- `compulsory_registration_state_refused`
+- `succession_state_refused`
+- `succession_already_applied`
+- `notice_delivery_state_refused`
+- `credential_already_exists`
+- `credential_state_transition_invalid`
+- `tin_range_exhausted`
+- `protected_read_replay_forbidden`
+- `evidence_conflict`
+- `field_packet_conflict`
+- `bank_account_in_use`
+- `duplicate_hold`
 
 ## Operations
 

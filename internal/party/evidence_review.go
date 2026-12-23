@@ -167,25 +167,28 @@ func (s *Service) reviewEvidence(ctx context.Context, tx pgx.Tx, actor auth.Prin
 }
 
 func (e *Attachment) transition(d Draft, q evidenceRequest, now time.Time) error {
-	if e.Revision != d.Revision || e.ReviewState == reviewSuperseded {
-		return domain.ErrConflict
+	if e.Revision != d.Revision {
+		return domain.NewConflict(domain.ReasonStaleRevision, "/revision", "evidence revision does not match the application")
+	}
+	if e.ReviewState == reviewSuperseded {
+		return domain.NewConflict(domain.ReasonEvidenceConflict, "/evidence", "evidence version was superseded")
 	}
 	if q.Action == actionReceipt && e.PaperReceivedAt == nil {
 		e.PaperReceivedAt = &now
 		return nil
 	}
 	if e.ReviewState != ReviewAttached {
-		return domain.ErrConflict
+		return domain.NewConflict(domain.ReasonEvidenceConflict, "/review_state", "evidence is not awaiting review")
 	}
 	switch d.State {
 	case string(StateDraft), stateSubmitted, stateHeld, stateCompleted, string(StateProgramme):
 	default:
-		return domain.ErrConflict
+		return domain.NewConflict(domain.ReasonInvalidState, "/state", "application state does not allow evidence review")
 	}
 	switch q.Action {
 	case "verify":
 		if !e.Verified {
-			return domain.ErrConflict
+			return domain.NewConflict(domain.ReasonEvidenceConflict, "/review_state", "evidence verification did not pass")
 		}
 		e.ReviewState = ReviewVerified
 	case "reject":
@@ -195,7 +198,7 @@ func (e *Attachment) transition(d Draft, q evidenceRequest, now time.Time) error
 		}
 		e.ReviewState = ReviewRejected
 	default:
-		return domain.ErrConflict
+		return domain.NewConflict(domain.ReasonNotAllowed, "/action", "evidence action is not supported")
 	}
 	return nil
 }

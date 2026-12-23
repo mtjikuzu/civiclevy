@@ -74,7 +74,7 @@ func (s *Service) amendmentPaths(ctx context.Context, tx pgx.Tx, base party.Prof
 		}
 		if active {
 			return nil, refuse(app.Reference, app.Office,
-				domain.NewError(domain.CodeConflict, "an active tax registration requires a verified replacement bank reference"))
+				domain.NewConflict(domain.ReasonBankAccountInUse, "/profile/bank_reference", "an active tax registration uses this bank reference"))
 		}
 	}
 	changes, err := diffProfileValues(base, app.Profile)
@@ -343,7 +343,7 @@ func (s *Service) enforceAmendmentTierGate(ctx context.Context, tx pgx.Tx, app A
 	}
 	if !found {
 		return TierRouting{}, refuse(app.Reference, app.Office,
-			domain.NewError(domain.CodeConflict, "amendment tier route is missing"))
+			domain.NewConflict(domain.ReasonTierRouteMissing, "/tier_route", "amendment tier route is missing"))
 	}
 	base, found, err := loadPartyProfile(ctx, tx, app.Party, app.PriorPartyRevision)
 	if err != nil {
@@ -359,7 +359,7 @@ func (s *Service) enforceAmendmentTierGate(ctx context.Context, tx pgx.Tx, app A
 	effective, _, _ := s.classifyAmendmentChanges(base, app.Profile, paths)
 	if effective != route.Tier {
 		return TierRouting{}, refuse(app.Reference, app.Office,
-			domain.NewError(domain.CodeConflict, "amendment tier route does not match current changes"))
+			domain.NewConflict(domain.ReasonTierRouteMismatch, "/tier_route", "amendment tier route does not match current changes"))
 	}
 	return s.enforceTierRequirements(ctx, tx, app, completion.actor, route, completion, completion.now)
 }
@@ -381,7 +381,7 @@ func (s *Service) enforceTierRequirements(ctx context.Context, tx pgx.Tx, app Ap
 func enforceTierOneRequirements(app Application, route TierRouting) error {
 	if !route.OneTimeVerified {
 		return refuse(app.Reference, app.Office,
-			domain.NewError(domain.CodeConflict, "tier 1 requires a verified one-time code"))
+			domain.NewConflict(domain.ReasonOneTimeCodeInvalid, "/one_time_code", "tier 1 requires a verified one-time code"))
 	}
 	return nil
 }
@@ -390,7 +390,7 @@ func (s *Service) enforceTierTwoRequirements(ctx context.Context, tx pgx.Tx, app
 	actor domain.PrincipalID, route TierRouting, completion completionContext, now time.Time) (TierRouting, error) {
 	if route.ClearanceSource != "" {
 		return route, refuse(app.Reference, app.Office,
-			domain.NewError(domain.CodeConflict, "tier 2 change has already been cleared"))
+			domain.NewConflict(domain.ReasonTierAlreadyCleared, "/tier_route", "tier 2 change has already been cleared"))
 	}
 	switch completion.clearanceSource {
 	case ClearanceSourceAutomatedMatch:
@@ -400,7 +400,7 @@ func (s *Service) enforceTierTwoRequirements(ctx context.Context, tx pgx.Tx, app
 	default:
 		if route.RegistryCheckOutcome != CheckOutcomePassed {
 			return route, refuse(app.Reference, app.Office,
-				domain.NewError(domain.CodeConflict, "tier 2 change requires independent review with documentary evidence"))
+				domain.NewConflict(domain.ReasonIndependentReviewRequired, "/tier_route", "tier 2 change requires independent review with documentary evidence"))
 		}
 		if err := s.requireIndependentApproval(ctx, tx, app, actor); err != nil {
 			return route, err
@@ -414,7 +414,7 @@ func (s *Service) clearTierTwoAutomatedMatch(ctx context.Context, tx pgx.Tx, app
 ) (TierRouting, error) {
 	if !tierTwoAutomatedMatch(route) {
 		return route, refuse(app.Reference, app.Office,
-			domain.NewError(domain.CodeConflict, "tier 2 automated match cannot clear a higher-tier change set"))
+			domain.NewConflict(domain.ReasonAutomatedMatchNotAllowed, "/tier_route", "tier 2 automated match cannot clear a higher-tier change set"))
 	}
 	cleared, err := markTierRouteCleared(ctx, tx, tierRouteClearInput{
 		app: app, source: ClearanceSourceAutomatedMatch, actor: string(automatedMatchActor), now: now,
@@ -423,7 +423,7 @@ func (s *Service) clearTierTwoAutomatedMatch(ctx context.Context, tx pgx.Tx, app
 		return route, err
 	}
 	if !cleared {
-		return route, refuse(app.Reference, app.Office, ErrStateConflict)
+		return route, refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonStaleRevision, "/revision", "amendment tier route changed concurrently"))
 	}
 	route.ClearanceSource = ClearanceSourceAutomatedMatch
 	route.ClearedBy = string(automatedMatchActor)
@@ -451,7 +451,7 @@ func (s *Service) clearTierTwoIndependentReview(ctx context.Context, tx pgx.Tx, 
 		return route, err
 	}
 	if !cleared {
-		return route, refuse(app.Reference, app.Office, ErrStateConflict)
+		return route, refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonStaleRevision, "/revision", "amendment tier route changed concurrently"))
 	}
 	route.ClearanceSource = ClearanceSourceIndependentReview
 	route.ClearedBy = completion.reviewer
@@ -466,11 +466,11 @@ func (s *Service) enforceTierThreeRequirements(ctx context.Context, tx pgx.Tx, a
 	actor domain.PrincipalID, route TierRouting, _ time.Time) error {
 	if route.StepUpReference == "" {
 		return refuse(app.Reference, app.Office,
-			domain.NewError(domain.CodeConflict, "tier 3 requires step-up authentication"))
+			domain.NewConflict(domain.ReasonStepUpRequired, "/step_up", "tier 3 requires step-up authentication"))
 	}
 	if len(route.EvidenceReferences) == 0 {
 		return refuse(app.Reference, app.Office,
-			domain.NewError(domain.CodeConflict, "tier 3 requires supporting evidence"))
+			domain.NewConflict(domain.ReasonSupportingEvidenceRequired, "/evidence_references", "tier 3 requires supporting evidence"))
 	}
 	if route.BankDetailsChanged {
 		outcome, found, err := latestVerificationOutcome(ctx, tx, app.Reference, app.Revision, bank)
@@ -479,7 +479,7 @@ func (s *Service) enforceTierThreeRequirements(ctx context.Context, tx pgx.Tx, a
 		}
 		if !found || outcome != CheckOutcomePassed {
 			return refuse(app.Reference, app.Office,
-				domain.NewError(domain.CodeConflict, "tier 3 requires passed bank verification"))
+				domain.NewConflict(domain.ReasonBankVerificationRequired, "/bank_verification", "tier 3 requires passed bank verification"))
 		}
 	}
 	return s.requireIndependentApproval(ctx, tx, app, actor)
