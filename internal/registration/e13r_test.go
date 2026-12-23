@@ -29,16 +29,28 @@ func TestE13rTwoPayrollOutletsUnderOneTIN(t *testing.T) {
 			t.Fatal(got)
 		}
 		seen[got.FIN] = true
+		wantRows(t, "approval history for "+reg.Reference, historyRows(t, s, reg.Reference, "type_registration_approved"), 1)
+		wantRows(t, "activation history for "+reg.Reference, historyRows(t, s, reg.Reference, "type_registration_activated"), 1)
 		if saved := loadTypeRegistrationByRef(t, s, tin, reg.Reference); saved.FIN != got.FIN {
 			t.Fatal(saved)
 		}
 	}
+	// Stored outcome: two distinct payroll account numbers on the one taxpayer row, and no second taxpayer or TIN for a branch.
+	wantRows(t, "distinct PAYE FINs", scalarInt(t, s.store, `SELECT count(DISTINCT fin) FROM type_registration WHERE taxpayer = $1 AND fin LIKE 'PAYE-%' AND branch_reference IN ('BR2','BR25')`, taxpayer.Reference), 2)
+	wantRows(t, "taxpayers under the TIN", scalarInt(t, s.store, `SELECT count(*) FROM taxpayer WHERE tin = $1`, tin), 1)
 	rec := s.request(t, tokenOwner, http.MethodPost, laterTaxTypesPath(tin), requestTaxTypesBody(t, []any{first}), "")
 	assertStatus(t, rec, http.StatusConflict)
 	createLaterTypeBatch(t, s, tokenOwner, tin, map[string]any{"type": "paye"}, map[string]any{"type": "vat", "branch_reference": "BR2"})
 	for _, selection := range []any{map[string]any{"type": "paye", "branch_reference": "BR26"}, map[string]any{"type": "income_tax", "branch_reference": "BR2"}} {
 		assertStatus(t, s.request(t, tokenOwner, http.MethodPost, laterTaxTypesPath(tin), requestTaxTypesBody(t, []any{selection}), ""), http.StatusUnprocessableEntity)
 	}
+	// Each refusal is audited against the taxpayer's party and nothing extra was requested: the duplicate
+	// branch request is a conflict and the two invalid selections are validation failures.
+	refusals := func(reason string) int64 {
+		return scalarInt(t, s.store, `SELECT count(*) FROM audit_record WHERE target = $1 AND action = 'refusal' AND reason = $2`, taxpayer.Party, reason)
+	}
+	wantRows(t, "conflict refusal audits", refusals("conflict"), 1)
+	wantRows(t, "validation refusal audits", refusals("validation_failed"), 2)
 }
 
 func TestE13rGoingConcernRetainsPredecessorVATFINAfterClosure(t *testing.T) {
@@ -56,6 +68,10 @@ func TestE13rGoingConcernRetainsPredecessorVATFINAfterClosure(t *testing.T) {
 	if closed.State != TypeRegistrationStateClosed || closed.FIN != fin || scalarString(t, f.store, "SELECT predecessor_fin FROM business_succession WHERE reference=$1 AND going_concern", f.ref) != fin {
 		t.Fatal(closed)
 	}
+	// Stored outcome: the closed registration still holds its VAT FIN, succession approval and closure are in history.
+	wantRows(t, "stored FIN after closure", scalarInt(t, f.store, `SELECT count(*) FROM type_registration WHERE reference = $1 AND fin = $2 AND state = 'closed'`, f.registration, fin), 1)
+	wantRows(t, "succession approval history", historyRows(t, f.testServer, f.ref, "succession_approved"), 1)
+	wantRows(t, "closure history", historyRows(t, f.testServer, f.registration, "type_registration_closed"), 1)
 }
 
 func TestE13rIssuedIdentityCannotBeReassigned(t *testing.T) {

@@ -49,6 +49,25 @@ func (e *testEnv) checkSQL(t *testing.T, q string) {
 	}
 }
 
+// checkCount asserts how many rows a durable-evidence query returns.
+func (e *testEnv) checkCount(t *testing.T, what, from string, want int) {
+	t.Helper()
+	var got int
+	if err := e.store.QueryRow(t.Context(), "SELECT count(*) FROM "+from).Scan(&got); err != nil || got != want {
+		t.Fatalf("%s: got %d, want %d (%v)", what, got, want, err)
+	}
+}
+
+const (
+	completedEvents = "domain_events_outbox WHERE event_type='io.civiclevy.registry.migration_completed'"
+	adminHistory    = "history_record WHERE action='%s'"
+)
+
+func (e *testEnv) checkHistory(t *testing.T, action string, want int) {
+	t.Helper()
+	e.checkCount(t, action+" history", fmt.Sprintf(adminHistory, action), want)
+}
+
 func TestE11dResumeRetainsCommittedIdentifiers(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t)
@@ -66,6 +85,12 @@ func TestE11dResumeRetainsCommittedIdentifiers(t *testing.T) {
 	e.postBatch(t, importURL, tokenMakerA, commitBody, 200)
 	e.checkSQL(t, "SELECT count(*)=5 AND count(b.reference)=2 FROM taxpayer LEFT JOIN before_resume b USING(reference,party,tin)")
 	e.postBatch(t, stageURL, tokenMakerA, jsonBatch(t, e.inputs(t, 2)), 409)
+	// Durable lifecycle: five distinct admissions and completion events across the interruption and the
+	// resume, each recorded once, so the resume re-imported nothing.
+	e.checkCount(t, "completion events", completedEvents, 5)
+	e.checkCount(t, "distinct completion subjects", "(SELECT DISTINCT subject FROM "+completedEvents+") d", 5)
+	e.checkHistory(t, "migration_admitted", 5)
+	e.checkHistory(t, "migration_row_admitted", 5)
 }
 
 func (e *testEnv) executeSQL(t *testing.T, q string) {
@@ -88,6 +113,14 @@ func TestE11dQuarantineAndLateClaim(t *testing.T) {
 	}
 	e.checkSQL(t, "SELECT count(*)=1 FROM quarantine_record WHERE dormant AND NOT verified AND source='legacy'")
 	e.checkSQL(t, "SELECT count(*)=1 AND bool_and(party='secret-party') FROM taxpayer")
+	// Durable lifecycle: the incomplete identity is a quarantine record with its reason in history, the
+	// claimed TIN is a failed row, and neither produced an admission or a completion event.
+	e.checkCount(t, "quarantine history", "history_record WHERE action='migration_quarantined' AND reason='document_number:missing'", 1)
+	e.checkHistory(t, "migration_row_quarantined", 1)
+	e.checkHistory(t, "migration_row_failed", 1)
+	e.checkHistory(t, "migration_admitted", 0)
+	e.checkCount(t, "completion events", completedEvents, 0)
+	e.checkHistory(t, "migration_run_finished", 1)
 }
 
 func (e *testEnv) stagePair(t *testing.T) {
@@ -113,6 +146,11 @@ func TestE11dCorroborated92BlocksCommit(t *testing.T) {
 	e.stagePair(t)
 	e.postBatch(t, importURL, tokenMakerA, commitBody, 409)
 	e.checkSQL(t, "SELECT count(*)=0 FROM taxpayer")
+	// The blocked commit is an audited conflict; nothing started, was admitted or was announced.
+	e.checkCount(t, "conflict audit", "audit_record WHERE reason='batch_conflict' AND actor='principal-maker-a'", 1)
+	e.checkHistory(t, "migration_started", 0)
+	e.checkHistory(t, "migration_admitted", 0)
+	e.checkCount(t, "completion events", completedEvents, 0)
 }
 
 func TestE11dDistinctWithReasonInHistory(t *testing.T) {
@@ -123,6 +161,14 @@ func TestE11dDistinctWithReasonInHistory(t *testing.T) {
 	e.postBatch(t, importURL, tokenMakerA, commitBody, 200)
 	e.checkSQL(t, "SELECT count(*)=2 FROM party JOIN taxpayer ON taxpayer.party=party.reference")
 	e.checkSQL(t, "SELECT count(*)=1 FROM history_record WHERE reason='verified separately' AND actor='principal-checker-a'")
+	e.checkCount(t, "stored decision", "migration_cluster WHERE decision='distinct' AND reason='verified separately' AND decided_by='principal-checker-a' AND decided_by<>uploader", 1)
+	// Durable lifecycle: one resolution, then two admissions, two row records, two completion events and
+	// one finished run.
+	e.checkHistory(t, "migration_cluster_resolved", 1)
+	e.checkHistory(t, "migration_admitted", 2)
+	e.checkHistory(t, "migration_row_admitted", 2)
+	e.checkCount(t, "completion events", completedEvents, 2)
+	e.checkHistory(t, "migration_run_finished", 1)
 }
 
 func TestE11dUploaderCannotDecide(t *testing.T) {
@@ -132,6 +178,13 @@ func TestE11dUploaderCannotDecide(t *testing.T) {
 	e.postBatch(t, resolveURL, tokenMakerA, distinctBody, 403)
 	e.postBatch(t, resolveURL, tokenCheckerA, `{"source":"legacy","cluster":1,"decision":"distinct"}`, 400)
 	e.postBatch(t, importURL, tokenMakerA, commitBody, 409)
+	// Each refusal is audited with its actor and reason, no resolution was recorded and nothing was imported.
+	e.checkCount(t, "separation audit", "audit_record WHERE action='refusal' AND reason='forbidden' AND actor='principal-maker-a'", 1)
+	e.checkCount(t, "missing reason audit", "audit_record WHERE action='refusal' AND reason='invalid_batch' AND actor='principal-checker-a'", 1)
+	e.checkCount(t, "open cluster", "migration_cluster WHERE decision='open' AND decided_by IS NULL", 1)
+	e.checkHistory(t, "migration_cluster_resolved", 0)
+	e.checkHistory(t, "migration_admitted", 0)
+	e.checkCount(t, "completion events", completedEvents, 0)
 }
 
 func TestE11dRetryOnlyUnavailableRow(t *testing.T) {
@@ -149,6 +202,13 @@ func TestE11dRetryOnlyUnavailableRow(t *testing.T) {
 	e.postBatch(t, importURL, tokenMakerA, `{"source":"legacy","failed_only":true}`, 200)
 	e.checkSQL(t, "SELECT array_agg(attempts ORDER BY row_no)=ARRAY[1,2,0] FROM migration_row")
 	e.checkSQL(t, "SELECT count(*)=2 FROM taxpayer")
+	// Durable lifecycle: two runs, one failed row recorded, two admissions and two completion events; the
+	// retry did not re-admit the row that had already succeeded.
+	e.checkHistory(t, "migration_started", 2)
+	e.checkHistory(t, "migration_run_finished", 2)
+	e.checkHistory(t, "migration_row_failed", 1)
+	e.checkHistory(t, "migration_admitted", 2)
+	e.checkCount(t, "completion events", completedEvents, 2)
 }
 
 func TestE11dResolveConnectedRowsAndKeepExactErrors(t *testing.T) {

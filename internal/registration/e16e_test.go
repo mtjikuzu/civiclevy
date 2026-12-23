@@ -35,6 +35,11 @@ func TestE16eBackdatedMembershipIncludesRecordingInstant(t *testing.T) {
 			t.Errorf("cutoff %s got %d memberships and %d permissions", tc.cutoff, len(members), len(view.Permissions))
 		}
 	}
+	// Stored outcome: the activation was recorded at exactly the instant the cutoff test used, the stored
+	// membership starts on the backdated day, and each of the three cutoff reads left an audit and a history row.
+	wantRecordedAt(t, s, "type_registration_activated", recorded)
+	wantRows(t, "stored backdated start", scalarInt(t, s.store, `SELECT count(*) FROM type_registration WHERE reference = $1 AND state = 'active' AND effective_start = $2::date`, reg.Reference, day), 1)
+	wantRegistryReads(t, s, 3)
 }
 
 func registryAt(t *testing.T, s *testServer, tin, day, cutoff string) ([]TypeRegistration, EffectivePermissionsView) {
@@ -66,6 +71,12 @@ func TestE16eSameDayClosureExcludesMembershipAndPermission(t *testing.T) {
 	if len(m) != 0 || len(p.Permissions) != 0 {
 		t.Error("closed membership or permission on closure day")
 	}
+	// Stored outcome: activation and same-day closure are both recorded, an hour apart, and the closed
+	// membership ends on the activation day; both reads of both views are audited.
+	wantRecordedAt(t, s, "type_registration_activated", fixedInstant)
+	wantRecordedAt(t, s, "type_registration_closed", fixedInstant.Add(time.Hour))
+	wantRows(t, "stored closure", scalarInt(t, s.store, `SELECT count(*) FROM type_registration WHERE reference = $1 AND state = 'closed' AND effective_start = $2::date AND effective_end = $2::date`, reg.Reference, day), 1)
+	wantRegistryReads(t, s, 2)
 }
 
 func TestE16eCutoffCannotRestoreFormerOfficeAccess(t *testing.T) {
@@ -119,6 +130,11 @@ func TestE16eParentSuspensionAndAliasesShareCutoff(t *testing.T) {
 	if len(m) != 1 || m[0].ParentState != TaxpayerStatusSuspended || len(p.Permissions) != 1 || p.Permissions[0].Allowed {
 		t.Error("suspension missing at inclusive cutoff")
 	}
+	// Every valid cutoff read is audited: five membership aliases plus the final read give six membership
+	// reads, two permission aliases plus the final read give three; the invalid-cutoff requests were refused
+	// before any read was recorded.
+	wantRows(t, "membership read audits", scalarInt(t, s.store, `SELECT count(*) FROM audit_record WHERE action = 'protected_read' AND reason = 'type_membership_read'`), 6)
+	wantRows(t, "permission read audits", scalarInt(t, s.store, `SELECT count(*) FROM audit_record WHERE action = 'protected_read' AND reason = 'effective_permissions_read'`), 3)
 }
 
 func TestE16eLaterDetailApprovalDoesNotShortenEarlierVersion(t *testing.T) {
@@ -135,6 +151,11 @@ func TestE16eLaterDetailApprovalDoesNotShortenEarlierVersion(t *testing.T) {
 	}
 	members, _ = registryAt(t, s, tin, "2027-06-01", clk.Now().Format(time.RFC3339))
 	assertPayrollTotal(t, members, 17)
+	// Stored outcome: the approval was recorded an hour after the proposal, after the earlier cutoff, and
+	// the stored January version was closed by it; both cutoff reads are audited.
+	wantRecordedAt(t, s, "details_approved", before.Add(time.Hour))
+	wantRows(t, "closed January version", scalarInt(t, s.store, `SELECT count(*) FROM type_registration_details WHERE version = 1 AND effective_end = '2027-05-31'`), 1)
+	wantRegistryReads(t, s, 2)
 }
 
 func TestE16eBeforeParentWasRecordedCannotUseCurrentState(t *testing.T) {
@@ -146,4 +167,7 @@ func TestE16eBeforeParentWasRecordedCannotUseCurrentState(t *testing.T) {
 	if p.ParentState != "unknown" || p.ParentRestriction != RestrictionParentInactive || len(members) != 0 || len(p.Permissions) != 0 {
 		t.Fatal("current parent state leaked into earlier snapshot")
 	}
+	// The pre-recording read is still an audited read of both views, and no membership exists to disclose.
+	wantRegistryReads(t, s, 1)
+	wantRows(t, "stored memberships", scalarInt(t, s.store, `SELECT count(*) FROM type_registration`), 0)
 }

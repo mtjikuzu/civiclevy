@@ -75,6 +75,12 @@ func TestE15cSharedDirectorListsTwoPartiesAndAllowsApproval(t *testing.T) {
 		t.Fatal("missing taxpayer")
 	}
 	assertDirectorSignal(t, s, ref, a.Party, b.Party)
+	// Stored advisory: one non-blocking signal row listing both related parties and never the identity key;
+	// no hold was recorded, approval is in history, and both reviewer reads are audited.
+	wantRows(t, "stored advisory signal", scalarInt(t, s.store, `SELECT count(*) FROM risk_signal WHERE application = $1 AND application_revision = 1 AND signal_type = 'shared_control' AND severity = 'advisory' AND jsonb_array_length(related_parties) = 2 AND related_parties::text NOT LIKE '%SHARED01%'`, ref), 1)
+	wantRows(t, "held history", historyRows(t, s, ref, "application_held"), 0)
+	wantRows(t, "approved history", historyRows(t, s, ref, "application_approved"), 1)
+	wantRows(t, "reviewer read audits", scalarInt(t, s.store, `SELECT count(*) FROM audit_record WHERE target = $1 AND action = 'protected_read' AND reason = 'registration_read' AND actor = 'principal-checker-a'`, ref), 2)
 }
 
 func TestE15cRemovingDirectorPreservesEarlierRevisionSignal(t *testing.T) {
@@ -91,6 +97,12 @@ func TestE15cRemovingDirectorPreservesEarlierRevisionSignal(t *testing.T) {
 	if got := scalarInt(t, s.store, `SELECT application_revision FROM risk_signal WHERE application=$1 AND signal_type='shared_control'`, ref); got != 1 {
 		t.Fatalf("history revision %d", got)
 	}
+	// Stored history: one signal row only (revision 1, kept), none for the corrected revision; the return
+	// and the second submission are both recorded and no hold was raised.
+	wantRows(t, "signal rows", scalarInt(t, s.store, `SELECT count(*) FROM risk_signal WHERE application = $1 AND signal_type = 'shared_control'`, ref), 1)
+	wantRows(t, "return history", historyRows(t, s, ref, "application_returned"), 1)
+	wantRows(t, "submission history", historyRows(t, s, ref, "application_submitted"), 2)
+	wantRows(t, "held history", historyRows(t, s, ref, "application_held"), 0)
 }
 
 func TestE15cApprovalRechecksCurrentControl(t *testing.T) {

@@ -23,6 +23,10 @@ func TestE13wDirectVATMissingProofRefusesEntireBatch(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), turnoverProof) || scalarInt(t, s.store, "SELECT count(*) FROM type_registration") != 0 {
 		t.Fatal(rec.Body)
 	}
+	// The whole batch was refused: nothing requested in history or the outbox, and the refusal is audited.
+	wantRows(t, "requested history", scalarInt(t, s.store, `SELECT count(*) FROM history_record WHERE action = 'type_registration_requested'`), 0)
+	wantRows(t, "requested outbox", scalarInt(t, s.store, `SELECT count(*) FROM domain_events_outbox WHERE event_type LIKE '%type_registration_requested%'`), 0)
+	wantRows(t, "refusal audit", scalarInt(t, s.store, `SELECT count(*) FROM audit_record WHERE action = 'refusal' AND outcome = 'failed' AND reason = 'validation_failed' AND actor = 'principal-owner'`), 1)
 }
 
 func TestE13wVoluntaryVATMissingProofBlocksSupervisor(t *testing.T) {
@@ -38,6 +42,15 @@ func TestE13wVoluntaryVATMissingProofBlocksSupervisor(t *testing.T) {
 	}
 	assertStatus(t, s.request(t, tokenSupervisor, http.MethodPost, approvePath(d.Reference), approveBody(t, 1), ""), http.StatusForbidden)
 	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, approvePath(d.Reference), approveBody(t, 1), ""), http.StatusConflict)
+	// Every refusal is audited with its actor and reason, and the application never moved past draft.
+	refusal := func(actor, reason string) int64 {
+		return scalarInt(t, s.store, `SELECT count(*) FROM audit_record WHERE action = 'refusal' AND outcome = 'failed' AND actor = $1 AND reason = $2`, actor, reason)
+	}
+	wantRows(t, "submit refusal audit", refusal("principal-owner", "validation_failed"), 1)
+	wantRows(t, "supervisor refusal audit", refusal("principal-supervisor-a", "forbidden"), 1)
+	wantRows(t, "checker refusal audit", refusal("principal-checker-a", "conflict"), 1)
+	wantRows(t, "submitted history", historyRows(t, s, d.Reference, "application_submitted"), 0)
+	wantRows(t, "approved history", historyRows(t, s, d.Reference, "application_approved"), 0)
 }
 
 func TestE13wVoluntaryVATRequiresVerificationBeforeJulyStart(t *testing.T) {
@@ -57,11 +70,17 @@ func TestE13wVoluntaryVATRequiresVerificationBeforeJulyStart(t *testing.T) {
 		assertStatus(t, rec, status)
 	}
 	approve(422)
+	// Blocked: the refusal is audited and no approval was recorded.
+	wantRows(t, "blocked approval audit", scalarInt(t, s.store, `SELECT count(*) FROM audit_record WHERE action = 'refusal' AND reason = 'validation_failed' AND actor = 'principal-checker-a'`), 1)
+	wantRows(t, "approval history before verification", historyRows(t, s, reg.Reference, "type_registration_approved"), 0)
 	evidenceAction(t, s, app.Reference, turnoverProof, "verify", "", 200)
 	approve(200)
 	if got := loadTypeRegistrationByRef(t, s, tin, reg.Reference); got.EffectiveStart != "2026-07-01" {
 		t.Fatal(got)
 	}
+	wantRows(t, "verify history", historyRows(t, s, app.Reference, "evidence_verify"), 1)
+	wantRows(t, "approval history", historyRows(t, s, reg.Reference, "type_registration_approved"), 1)
+	wantRows(t, "stored start", scalarInt(t, s.store, `SELECT count(*) FROM type_registration WHERE reference = $1 AND effective_start = '2026-07-01'`, reg.Reference), 1)
 }
 
 func verifiedTurnoverProof(t *testing.T, s *testServer, id string) {
@@ -91,8 +110,13 @@ func TestE13wOnboardingRequiresEveryDocumentReviewed(t *testing.T) {
 		}
 	}
 	approve(422)
+	wantRows(t, "blocked approval audit", auditRows(t, s, d.Reference, "refusal", "failed"), 1)
+	wantRows(t, "approved history before verification", historyRows(t, s, d.Reference, "application_approved"), 0)
 	evidenceAction(t, s, d.Reference, "PAYROLLPROOF", "verify", "", 200)
 	approve(200)
+	wantRows(t, "verify history", historyRows(t, s, d.Reference, "evidence_verify"), 2)
+	wantRows(t, "approved history", historyRows(t, s, d.Reference, "application_approved"), 1)
+	wantRows(t, "requested type registrations", scalarInt(t, s.store, `SELECT count(*) FROM history_record WHERE action = 'type_registration_requested'`), 2)
 }
 
 func TestE13wExpiredProofBlocksPendingOnboardingVAT(t *testing.T) {
@@ -115,4 +139,8 @@ func TestE13wExpiredProofBlocksPendingOnboardingVAT(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), "unverified_evidence") {
 		t.Fatal(rec.Body)
 	}
+	// The expired proof blocked the approval: refusal audited, registration still pending, nothing approved.
+	wantRows(t, "blocked approval audit", scalarInt(t, s.store, `SELECT count(*) FROM audit_record WHERE action = 'refusal' AND reason = 'validation_failed' AND actor = 'principal-checker-a'`), 1)
+	wantRows(t, "approval history", historyRows(t, s, app.TypeRegistrations[0].Reference, "type_registration_approved"), 0)
+	wantRows(t, "pending registration", scalarInt(t, s.store, `SELECT count(*) FROM type_registration WHERE reference = $1 AND state = 'pending'`, app.TypeRegistrations[0].Reference), 1)
 }

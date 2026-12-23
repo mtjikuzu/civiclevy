@@ -39,6 +39,11 @@ func TestE15bSixthFailedAttemptHasRetryTime(t *testing.T) {
 		t.Fatal(rec.Header())
 	}
 	e.checkSQL(t, "SELECT count(*)=6 FROM audit_record WHERE target_kind='account_binding'")
+	// Five audited refusals, then one audited limit refusal, all by the same actor, and nothing bound.
+	e.checkSQL(t, "SELECT count(*)=5 FROM audit_record WHERE target_kind='account_binding' AND action='refusal' AND reason='binding_refused' AND actor='principal-owner'")
+	e.checkSQL(t, "SELECT count(*)=1 FROM audit_record WHERE target_kind='account_binding' AND action='refusal' AND reason='binding_limited' AND actor='principal-owner'")
+	e.checkSQL(t, "SELECT count(*)=0 FROM history_record WHERE action='account_bound'")
+	e.checkSQL(t, "SELECT count(*)=0 FROM account_binding_challenge")
 }
 
 func importedIndividual(t *testing.T) (*testEnv, string, string) {
@@ -89,6 +94,10 @@ func TestE15bImportedIndividualBindsOnceWithVerifiedAssertionAndPhoneCode(t *tes
 	e.checkSQL(t, "SELECT owner='principal-owner' FROM party")
 	e.checkSQL(t, "SELECT count(*)=1 FROM history_record WHERE action='account_bound'")
 	e.checkSQL(t, "SELECT count(*)=0 FROM account_binding_challenge")
+	// One binding event in the outbox, the code delivery and both refusals (wrong code, replay) audited.
+	e.checkSQL(t, "SELECT count(*)=1 FROM domain_events_outbox WHERE event_type='io.civiclevy.registry.account_bound'")
+	e.checkSQL(t, "SELECT count(*)=1 FROM audit_record WHERE target_kind='account_binding' AND reason='binding_code_sent' AND outcome='success'")
+	e.checkSQL(t, "SELECT count(*)=2 FROM audit_record WHERE target_kind='account_binding' AND reason='binding_refused'")
 }
 
 func TestE15bTINAndBirthDateAloneReceiveSameRefusalAsMismatches(t *testing.T) {
