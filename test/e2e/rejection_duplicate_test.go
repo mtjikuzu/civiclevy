@@ -141,13 +141,6 @@ func journeyExpectFieldProblem(t *testing.T, step string, resp httpResult, point
 	t.Fatalf("%s: problem errors = %+v, want %s/%s with detail", step, problem.Errors, pointer, reason)
 }
 
-func journeyDecode(t *testing.T, step string, resp httpResult, out any) {
-	t.Helper()
-	if err := decodeBody(step, resp, out); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func journeyCreateDraft(t *testing.T, a *app, token, kind string, profile map[string]any) draftResponse {
 	t.Helper()
 	body, err := draftBody(kind, "full", profile)
