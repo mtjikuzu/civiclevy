@@ -62,6 +62,13 @@ func TestE14iBusinessAndVATThroughSuspensionAndDeregistration(t *testing.T) {
 	want["status"] = "deregistered"
 	want["cessation_date"] = "2027-06-18"
 	checkValidity(t, s, vat.FIN, want)
+	// Durable trail: every consultation is audited with its answer and without the queried numbers or the
+	// name, and the deregistration the last reply reports is stored with its history row.
+	requireEqual(t, "audited answers", publicLookupAudits(t, s), "active,active,active,suspended,deregistered")
+	assertNoRowMentions(t, s, vat.FIN, tp.TIN, profile["registered_name"].(string))
+	wantRows(t, "suspension history", historyRows(t, s, vat.Reference, "type_registration_suspended"), 1)
+	wantRows(t, "closure history", historyRows(t, s, vat.Reference, "type_registration_closed"), 1)
+	wantRows(t, "stored closure", scalarInt(t, s.store, `SELECT count(*) FROM type_registration WHERE reference = $1 AND state = 'closed' AND terminal_event_date = '2027-06-18'`, vat.Reference), 1)
 }
 
 func TestE14iIndividualDeregisteredJune18OnlyValidityAndStatus(t *testing.T) {
@@ -72,6 +79,12 @@ func TestE14iIndividualDeregisteredJune18OnlyValidityAndStatus(t *testing.T) {
 	c.Set(time.Date(2027, 6, 18, 12, 0, 0, 0, time.UTC))
 	e8fDeregister(t, s, tin, "2027-06-18")
 	checkValidity(t, s, tin, map[string]any{"valid": false, "status": "deregistered"})
+	// Durable trail: both consultations are audited by answer only, and the stored taxpayer is deregistered
+	// with its effective date, which the public reply withheld.
+	requireEqual(t, "audited answers", publicLookupAudits(t, s), "active,deregistered")
+	assertNoRowMentions(t, s, tin)
+	wantRows(t, "deregistration history", scalarInt(t, s.store, `SELECT count(*) FROM history_record WHERE action = 'taxpayer_deregistered' AND next_state = 'deregistered'`), 1)
+	wantRows(t, "stored status", scalarInt(t, s.store, `SELECT count(*) FROM taxpayer WHERE tin = $1 AND status = 'deregistered'`, tin), 1)
 }
 
 func TestE14iInvalidQueriesAndLimit(t *testing.T) {

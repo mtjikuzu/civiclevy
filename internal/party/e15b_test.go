@@ -82,6 +82,18 @@ func TestE15bAssistedAccountRetriesAndAuditRollback(t *testing.T) {
 	if scalarInt(t, s.store, "SELECT count(*) FROM history_record WHERE action='account_bound'") != 1 {
 		t.Fatal("unexpected binding history")
 	}
+	// Durable outcome: one binding event despite the retried confirmation, one audited code delivery despite
+	// the retried request, and only the two real refusals (wrong code, replay after binding) audited; the
+	// rolled-back confirmation left neither audit nor event behind.
+	if scalarInt(t, s.store, "SELECT count(*) FROM domain_events_outbox WHERE subject='assisted' AND event_type='io.civiclevy.registry.account_bound'") != 1 {
+		t.Fatal("expected one account_bound event")
+	}
+	if scalarInt(t, s.store, "SELECT count(*) FROM audit_record WHERE reason='binding_code_sent' AND outcome='success'") != 1 {
+		t.Fatal("expected one audited code delivery")
+	}
+	if scalarInt(t, s.store, "SELECT count(*) FROM audit_record WHERE reason='binding_refused' AND outcome='failed'") != 2 {
+		t.Fatal("expected two audited refusals")
+	}
 }
 
 func TestE15bPackWindowAndRoleChecks(t *testing.T) {

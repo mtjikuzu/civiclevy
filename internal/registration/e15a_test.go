@@ -43,6 +43,15 @@ func TestE15aRevokedPassportCannotBeReissued(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), `"state":"revoked"`) || !strings.Contains(rec.Body.String(), "AB123456") {
 		t.Fatal(rec.Body.String())
 	}
+	// Stored outcome: A keeps the revoked value, B holds nothing, and the whole sequence is in history,
+	// with the refused link audited as a conflict.
+	wantRows(t, "revoked passport on A", scalarInt(t, s.store, `SELECT count(*) FROM secondary_identifier i JOIN taxpayer t ON t.reference = i.taxpayer WHERE t.tin = $1 AND i.kind = 'passport' AND i.value = 'AB123456' AND i.state = 'revoked'`, a), 1)
+	wantRows(t, "identifiers on B", scalarInt(t, s.store, `SELECT count(*) FROM secondary_identifier i JOIN taxpayer t ON t.reference = i.taxpayer WHERE t.tin = $1`, b), 0)
+	wantRows(t, "proposals", scalarInt(t, s.store, `SELECT count(*) FROM history_record WHERE action = 'identifier_proposed'`), 2)
+	wantRows(t, "approvals", scalarInt(t, s.store, `SELECT count(*) FROM history_record WHERE action = 'identifier_approved'`), 2)
+	wantRows(t, "activation", scalarInt(t, s.store, `SELECT count(*) FROM history_record WHERE action = 'identifier_active'`), 1)
+	wantRows(t, "revocation", scalarInt(t, s.store, `SELECT count(*) FROM history_record WHERE action = 'identifier_revoked' AND previous_state = 'active' AND next_state = 'revoked' AND reason = 'reported lost'`), 1)
+	wantRows(t, "refused link audit", scalarInt(t, s.store, `SELECT count(*) FROM audit_record WHERE action = 'refusal' AND reason = 'conflict' AND actor = 'principal-maker-a'`), 1)
 }
 
 func TestE15aVATActivationRetryIssuesOneReference(t *testing.T) {
@@ -58,6 +67,12 @@ func TestE15aVATActivationRetryIssuesOneReference(t *testing.T) {
 	if strings.Count(rec.Body.String(), `"kind":"vat_account"`) != 1 || !strings.Contains(rec.Body.String(), `"state":"active"`) {
 		t.Fatal(rec.Body.String())
 	}
+	// Stored outcome: one active reference from the per-kind sequence, one activation history row and
+	// one sequence step, however often activation was retried.
+	wantRows(t, "stored references", scalarInt(t, s.store, `SELECT count(*) FROM secondary_identifier WHERE taxpayer = $1 AND kind = 'vat_account' AND state = 'active'`, app.TaxpayerRef), 1)
+	wantRows(t, "activation history", scalarInt(t, s.store, `SELECT count(*) FROM history_record WHERE action = 'identifier_active' AND reason = 'type_registration_activated'`), 1)
+	wantRows(t, "sequence value", scalarInt(t, s.store, `SELECT last_value FROM secondary_sequence WHERE kind = 'vat_account'`), 1)
+	wantRows(t, "type activation history", historyRows(t, s, vat.Reference, "type_registration_activated"), 1)
 }
 
 func TestE15aGroupedAndRawTINFindSameParty(t *testing.T) {
@@ -87,6 +102,9 @@ func TestE15aGroupedAndRawTINFindSameParty(t *testing.T) {
 			t.Fatal("missing grouped TIN or wrong taxpayer")
 		}
 	}
+	// The stored value is the raw TIN, and both lookups are audited reads.
+	wantRows(t, "stored raw TIN", scalarInt(t, s.store, `SELECT count(*) FROM taxpayer WHERE reference = $1 AND tin = '12345678'`, app.TaxpayerRef), 1)
+	wantRows(t, "lookup audits", scalarInt(t, s.store, `SELECT count(*) FROM audit_record WHERE action = 'protected_read' AND reason = 'taxpayer_lookup' AND actor = 'principal-maker-a'`), 2)
 }
 
 const (
