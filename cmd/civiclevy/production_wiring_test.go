@@ -544,6 +544,19 @@ func wiringRiskRetry(t *testing.T, s *bootedService, _ *wiringJourney) {
 	 FROM review_delivery d WHERE d.event_reference = $1`, event) {
 		t.Fatal("approval did not acknowledge the initial review delivery attempt")
 	}
+	// The initial attempt runs after the approval transaction commits, so the
+	// retry loop can deliver it under retry_dispatcher before the approval's
+	// own attempt. Record the initial audit row so the assertion below checks
+	// only the row written by the simulated retry.
+	var initialAudit int64
+	if err := s.db.QueryRow(t.Context(),
+		`SELECT COALESCE(max(id), 0) FROM mutation_audit
+		 WHERE target = $1 AND action = 'risk_delivery_attempted'`, event).Scan(&initialAudit); err != nil {
+		t.Fatalf("load initial review delivery audit: %v", err)
+	}
+	if initialAudit == 0 {
+		t.Fatal("approval did not audit the initial review delivery attempt")
+	}
 	err := s.db.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
 		for _, statement := range []string{
 			`DELETE FROM review_delivery_receipt WHERE event_reference = $1`,
@@ -583,9 +596,14 @@ func wiringRiskRetry(t *testing.T, s *bootedService, _ *wiringJourney) {
 	 FROM review_delivery d WHERE d.event_reference = $1`, event) {
 		t.Fatal("retried review delivery did not acknowledge once with one receipt and receiver event")
 	}
-	if !s.holds(t, `SELECT count(*) = 1 FROM mutation_audit
-	 WHERE target = $1 AND action = 'risk_delivery_attempted' AND actor = 'retry_dispatcher'`, event) {
+	if !s.holds(t, `SELECT count(*) = 1 AND bool_and(actor = 'retry_dispatcher')
+	 FROM mutation_audit
+	 WHERE id > $2 AND target = $1 AND action = 'risk_delivery_attempted'`, event, initialAudit) {
 		t.Fatal("retried review delivery attempt was not audited under retry_dispatcher")
+	}
+	if !s.holds(t, `SELECT count(*) = 2 FROM mutation_audit
+	 WHERE target = $1 AND action = 'risk_delivery_attempted'`, event) {
+		t.Fatal("review delivery attempts were not audited exactly once each")
 	}
 }
 
