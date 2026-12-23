@@ -34,6 +34,8 @@ func TestE12kReturnedOwnerGuidanceNamesCorrectionAndChannelsWithoutFlags(t *test
 	if err := json.Unmarshal(read.Body.Bytes(), &view); err != nil {
 		t.Fatal(err)
 	}
+	requireRows(t, s, "return history", 1, `SELECT count(*) FROM history_record WHERE target=$1 AND action='application_returned' AND reason='correct address' AND next_state='returned'`, d.Reference)
+	requireRows(t, s, "stored state", 1, `SELECT count(*) FROM party_application WHERE reference=$1 AND state='returned'`, d.Reference)
 	if len(view.Guidance) != 2 || !strings.Contains(strings.ToLower(string(view.Guidance["next_step"])), "correct") || string(view.Guidance["channels"]) != `["self_service","assisted"]` {
 		t.Fatalf("unexpected guidance: %s", view.Guidance)
 	}
@@ -62,6 +64,11 @@ func TestE12kRegistrationRevisionRoutesUntilFirstSubmission(t *testing.T) {
 	revise(2, "NORTH")
 	address["first_line"] = "2 Main St"
 	revise(3, "NORTH")
+	// Only the pre-submission revision changed the owning office. The two
+	// later revisions kept it and left no office change in history.
+	requireRows(t, s, "office change history", 1, `SELECT count(*) FROM history_record WHERE target=$1 AND action='draft_revised' AND 'office' = ANY(changed_fields)`, d.Reference)
+	requireRows(t, s, "revision history", 3, `SELECT count(*) FROM history_record WHERE target=$1 AND action IN ('draft_revised','application_revision_started')`, d.Reference)
+	requireRows(t, s, "stored office and due date", 1, `SELECT count(*) FROM party_application WHERE reference=$1 AND office='B' AND capture_due_date = $2::date`, d.Reference, fixedInstant.AddDate(0, 0, 6).Format(time.DateOnly))
 }
 
 func TestE12kOwnerGuidanceCoversEveryApplicationState(t *testing.T) {

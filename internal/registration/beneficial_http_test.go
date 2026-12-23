@@ -16,6 +16,12 @@ func decodeEffectiveOwnership(t *testing.T, rec *httptest.ResponseRecorder) Effe
 	return out
 }
 
+// requireOwnershipReads checks how many successful graph reads were audited.
+func requireOwnershipReads(t *testing.T, s *testServer, want int64) {
+	t.Helper()
+	requireRows(t, s, "audited ownership reads", want, `SELECT count(*) FROM audit_record WHERE action='protected_read' AND outcome='success' AND purpose=$1`, purposeOwnershipRead)
+}
+
 func e7dEffectiveOwnershipPath(tin string) string {
 	return "/api/v1/taxpayers/" + tin + "/effective-ownership"
 }
@@ -48,6 +54,8 @@ func TestE7dEffectiveOwnershipHTTPTraversesParentShare(t *testing.T) {
 		links[0].Percent != "50" || links[1].From != parentTIN || links[1].To != owner.Key || links[1].Percent != "60" {
 		t.Fatalf("path links = %+v, want subsidiary->parent and parent->person", links)
 	}
+	requireOwnershipReads(t, s, 1)
+	requireRows(t, s, "read audit naming the subsidiary", 1, `SELECT count(*) FROM audit_record WHERE action='protected_read' AND outcome='success' AND actor='principal-checker-a' AND purpose=$1 AND target=$2`, purposeOwnershipRead, subsidiary.Party)
 }
 
 func TestE7dEffectiveOwnershipHTTPAddsDirectStakeOnDateBoundary(t *testing.T) {
@@ -80,6 +88,9 @@ func TestE7dEffectiveOwnershipHTTPAddsDirectStakeOnDateBoundary(t *testing.T) {
 		len(juneOwnership.Owners[0].Paths) != 1 {
 		t.Fatalf("1 June owners = %+v, want 30 across 1 path", juneOwnership.Owners)
 	}
+	requireOwnershipReads(t, s, 2)
+	requireRows(t, s, "reads by the auditor", 1, `SELECT count(*) FROM audit_record WHERE action='protected_read' AND purpose=$1 AND actor=$2`, purposeOwnershipRead, string(testPrincipals()[tokenAuditorA].ID))
+	requireRows(t, s, "reads by the checker", 1, `SELECT count(*) FROM audit_record WHERE action='protected_read' AND purpose=$1 AND actor='principal-checker-a'`, purposeOwnershipRead)
 }
 
 func TestE7dEffectiveOwnershipHTTPFlagsCycleAndKeepsTotals(t *testing.T) {
@@ -115,6 +126,7 @@ func TestE7dEffectiveOwnershipHTTPFlagsCycleAndKeepsTotals(t *testing.T) {
 	if cycle.RepeatedTIN != subsidiary.Taxpayer.TIN || len(cycle.Path) != 3 {
 		t.Fatalf("cycle flag = %+v, want repeated %s over 3 nodes", cycle, subsidiary.Taxpayer.TIN)
 	}
+	requireOwnershipReads(t, s, 1)
 }
 
 func TestE7dEffectiveOwnershipHTTPRefusesPublicCallers(t *testing.T) {
@@ -132,6 +144,10 @@ func TestE7dEffectiveOwnershipHTTPRefusesPublicCallers(t *testing.T) {
 			t.Fatalf("%s problem status = %d, want 403", tc.name, problem.Status)
 		}
 	}
+	requireOwnershipReads(t, s, 0)
+	// The role gate stops these callers before any graph read, so no
+	// ownership-purpose audit row of any kind exists.
+	requireRows(t, s, "ownership audit rows", 0, `SELECT count(*) FROM audit_record WHERE purpose=$1`, purposeOwnershipRead)
 	h := handler{svc: s.svc}
 	rec := httptest.NewRecorder()
 	h.handleEffectiveOwnership(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/x", nil))
@@ -154,12 +170,14 @@ func TestE7dEffectiveOwnershipHTTPRejectsBadDateAndDefaultsToClock(t *testing.T)
 	if issue, ok := findIssue(decodeProblem(t, bad).Errors, datePointer); !ok || issue.Reason != reasonInvalidDate {
 		t.Fatalf("bad date errors = %+v, want %s invalid date", decodeProblem(t, bad).Errors, datePointer)
 	}
+	requireOwnershipReads(t, s, 0)
 	defaulted := s.request(t, tokenCheckerA, http.MethodGet, path, "", "")
 	assertStatus(t, defaulted, http.StatusOK)
 	out := decodeEffectiveOwnership(t, defaulted)
 	if out.AsOf != "2026-12-15" || len(out.Owners) != 1 || out.Owners[0].EffectivePercent != "60" {
 		t.Fatalf("default date ownership = %+v, want as_of 2026-12-15 and owner at 60", out)
 	}
+	requireOwnershipReads(t, s, 1)
 }
 
 func TestE7dEffectiveOwnershipHTTPNotFound(t *testing.T) {
@@ -175,4 +193,7 @@ func TestE7dEffectiveOwnershipHTTPNotFound(t *testing.T) {
 	rec = s.request(t, tokenCheckerB, http.MethodGet,
 		e7dEffectiveOwnershipPath(app.Taxpayer.TIN)+"?date=2026-04-30", "", "")
 	assertStatus(t, rec, http.StatusNotFound)
+	requireOwnershipReads(t, s, 0)
+	requireRows(t, s, "not-found refusal audit rows", 2, `SELECT count(*) FROM audit_record WHERE action='refusal' AND outcome='denied' AND reason='not_found' AND purpose=$1`, purposeOwnershipRead)
+	requireRows(t, s, "audit rows naming the company", 0, `SELECT count(*) FROM audit_record WHERE purpose=$1 AND target=$2`, purposeOwnershipRead, app.Party)
 }

@@ -44,6 +44,8 @@ func TestE7fScopedInvestigatorSeesThirtyPercentAbovePackThreshold(t *testing.T) 
 		t.Fatalf("unexpected graph %s", rec.Body.String())
 	}
 	assertInvestigatorAudit(t, s, "protected_read", 1)
+	assertInvestigatorAudit(t, s, "refusal", 0)
+	requireRows(t, s, "read audit naming the queried taxpayer", 1, `SELECT count(*) FROM audit_record WHERE actor='investigator' AND action='protected_read' AND purpose=$1 AND outcome='success' AND reason='effective_ownership' AND target=$2`, purposeOwnershipRead, sub.Party)
 }
 
 func TestE7fOutsideWarrantReturnsNoRelationshipsAndRecordsRefusal(t *testing.T) {
@@ -59,6 +61,9 @@ func TestE7fOutsideWarrantReturnsNoRelationshipsAndRecordsRefusal(t *testing.T) 
 		}
 	}
 	assertInvestigatorAudit(t, s, "refusal", 2)
+	assertInvestigatorAudit(t, s, "protected_read", 0)
+	requireRows(t, s, "denied refusal audit rows", 2, `SELECT count(*) FROM audit_record WHERE actor='investigator' AND action='refusal' AND outcome='denied' AND reason='not_found' AND purpose=$1`, purposeOwnershipRead)
+	requireRows(t, s, "audit rows naming either party", 0, `SELECT count(*) FROM audit_record WHERE actor='investigator' AND target IN ($1,$2)`, parent.Party, sub.Party)
 }
 
 func TestE7fAgreementExportsBODSAndExpiredWarrantCannotBeBackdated(t *testing.T) {
@@ -77,6 +82,8 @@ func TestE7fAgreementExportsBODSAndExpiredWarrantCannotBeBackdated(t *testing.T)
 	assertStatus(t, rec, http.StatusNotFound)
 	assertInvestigatorAudit(t, s, "protected_read", 1)
 	assertInvestigatorAudit(t, s, "refusal", 1)
+	requireRows(t, s, "export audit naming the parent", 1, `SELECT count(*) FROM audit_record WHERE actor='investigator' AND action='protected_read' AND outcome='success' AND target=$1`, parent.Party)
+	requireRows(t, s, "expired warrant refusal", 1, `SELECT count(*) FROM audit_record WHERE actor='investigator' AND action='refusal' AND outcome='denied' AND reason='not_found' AND target<>$1`, sub.Party)
 }
 
 func assertInvestigatorAudit(t *testing.T, s *testServer, action string, want int64) {

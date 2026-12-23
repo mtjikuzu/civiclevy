@@ -15,8 +15,13 @@ const refundPDFPath = "/api/v1/profile/refund-certificates/"
 func TestE10gQuarterlyMissionPDFMatchesSignedAprilThroughJuneClaims(t *testing.T) {
 	t.Parallel()
 	s, _, path := refundMission(t)
-	_, link := checkRefundPeriod(t, s, path, "", "quarterly", "50000.00")
+	serial, link := checkRefundPeriod(t, s, path, "", "quarterly", "50000.00")
 	e9dCheckLink(t, s, link, true)
+	// Storage holds the one valid serial for April to June, issued from the
+	// approved request, with an index the live status list reads.
+	requireRows(t, s, "valid credential", 1, `SELECT count(*) FROM issued_credential WHERE kind='vat_refund' AND serial=$1 AND status='valid' AND valid_until='2026-06-30' AND status_index IS NOT NULL`, serial)
+	requireRows(t, s, "approved request", 1, `SELECT count(*) FROM refund_certificate_request r JOIN issued_credential c ON c.reference=r.credential WHERE c.serial=$1 AND r.valid_from='2026-04-01' AND r.valid_until='2026-06-30' AND r.approved_by='principal-checker-a' AND cardinality(r.signatories)=2`, serial)
+	requireRows(t, s, "stored credentials", 1, `SELECT count(*) FROM issued_credential WHERE kind='vat_refund'`)
 }
 
 func TestE10gAnnualRenewalRevokedOnMay15ForRefundsAndScanners(t *testing.T) {
@@ -30,6 +35,13 @@ func TestE10gAnnualRenewalRevokedOnMay15ForRefundsAndScanners(t *testing.T) {
 	assertRefund(t, s, serial, "revoked")
 	e9dCheckLink(t, s, link, false)
 	assertStatus(t, s.request(t, tokenOwner, http.MethodGet, refundPDFPath+serial, "", ""), http.StatusNotFound)
+	// Storage agrees with the scanner and Refunds: both serials invalid, the
+	// renewal revoked the first and the accreditation loss revoked the second.
+	requireRows(t, s, "stored credentials", 2, `SELECT count(*) FROM issued_credential WHERE kind='vat_refund'`)
+	requireRows(t, s, "valid credentials", 0, `SELECT count(*) FROM issued_credential WHERE kind='vat_refund' AND status='valid'`)
+	requireRows(t, s, "invalid renewed credential", 1, `SELECT count(*) FROM issued_credential WHERE serial=$1 AND status='invalid' AND invalidated_at IS NOT NULL AND status_index IS NOT NULL`, serial)
+	requireRows(t, s, "renewal link", 1, `SELECT count(*) FROM refund_certificate_request WHERE previous_serial=$1`, first)
+	requireRows(t, s, "revocation history", 2, `SELECT count(*) FROM history_record WHERE action='credential_revoked'`)
 }
 
 func checkRefundPeriod(t *testing.T, s *testServer, path, previous, period, ceiling string) (string, string) {

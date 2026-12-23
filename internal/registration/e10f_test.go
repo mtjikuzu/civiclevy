@@ -42,6 +42,12 @@ func TestE10fGoingConcernKeepsBothNamesAndAccountAfterRename(t *testing.T) {
 		stringValue(got.PredecessorFIN) != fin || got.GoingConcern == nil || !*got.GoingConcern || got.TypeReference != f.registration {
 		t.Fatalf("snapshot = %v", got)
 	}
+	// The stored snapshot keeps both names, the account identifier and the
+	// going-concern flag although the live profile has since been renamed.
+	requireRows(t, f.testServer, "stored snapshot", 1, `SELECT count(*) FROM business_succession WHERE reference=$1 AND kind='acquisition' AND predecessor_name='Example Holdings Ltd' AND predecessor_trading_name='Exco' AND predecessor_trading_names=ARRAY['Exco Retail'] AND predecessor_fin=$2 AND going_concern AND revision=2 AND decided_by='principal-checker-a'`, f.ref, fin)
+	requireRows(t, f.testServer, "renamed live trading name", 1, `SELECT count(*) FROM party_profile_version WHERE party=$1 AND revision=2 AND profile->'trading_names'->>0='New Trade'`, f.old.Party)
+	requireRows(t, f.testServer, "succession history", 2, `SELECT count(*) FROM history_record WHERE target=$1 AND action IN ('succession_recorded','succession_approved')`, f.ref)
+	requireRows(t, f.testServer, "succession event", 1, `SELECT count(*) FROM domain_events_outbox WHERE event_type='io.civiclevy.registry.succession_approved' AND subject=$1`, f.ref)
 }
 
 func TestE10fSoleTraderIncorporationAndInheritanceKeepTransferDetails(t *testing.T) {
@@ -79,6 +85,8 @@ func TestE10fSoleTraderIncorporationAndInheritanceKeepTransferDetails(t *testing
 				got.PredecessorFIN != nil || !slices.Equal(got.PredecessorTradingNames, []string{"Ada Consulting"}) {
 				t.Fatalf("snapshot = %v", got)
 			}
+			requireRows(t, s, "stored succession", 1, `SELECT count(*) FROM business_succession WHERE reference=$1 AND kind=$2 AND predecessor_tin=$3 AND value=7500 AND transaction_date='2026-05-01' AND NOT going_concern AND predecessor_fin IS NULL AND predecessor_trading_names=ARRAY['Ada Consulting'] AND revision=2 AND decided_by='principal-checker-a'`, recorded.Reference, kind, tin)
+			requireRows(t, s, "succession history", 2, `SELECT count(*) FROM history_record WHERE target=$1 AND action IN ('succession_recorded','succession_approved')`, recorded.Reference)
 		})
 	}
 }
@@ -91,4 +99,8 @@ func TestE10fDemergerAndInvalidKinds(t *testing.T) {
 	}
 	f.record(t)
 	f.approve(t, tokenCheckerA, http.StatusOK)
+	// The three refused kinds stored nothing, and the one demerger is approved.
+	requireRows(t, f.testServer, "stored successions", 1, `SELECT count(*) FROM business_succession WHERE kind='demerger' AND revision=2`)
+	requireRows(t, f.testServer, "succession history", 2, `SELECT count(*) FROM history_record WHERE action IN ('succession_recorded','succession_approved')`)
+	requireRows(t, f.testServer, "refusal history", 3, `SELECT count(*) FROM history_record WHERE action='refusal' AND actor='principal-maker-a'`)
 }

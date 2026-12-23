@@ -2,6 +2,7 @@ package registration
 
 import (
 	"net/http"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -64,6 +65,30 @@ func e4hProposeClose(t *testing.T, fx *e4hFixture, reference, eventDate string) 
 	return decodeTypeStatusRequest(t, propose)
 }
 
+// requireStoredFinalPeriod checks the durable truncate instruction a closure
+// case leaves for Filing: exactly one, naming the case's registration, with the
+// stated final period, due date and missing-return obligations.
+func requireStoredFinalPeriod(t *testing.T, fx *e4hFixture, caseRef, periodEnd, due string, missing ...string) {
+	t.Helper()
+	requireRows(t, fx.s, "stored truncate instructions", 1,
+		`SELECT count(*) FROM deregistration_filing_instruction
+		 WHERE case_ref=$1 AND instruction='truncate'
+		   AND payload #>> '{targets,0,registration}' = $2
+		   AND payload #>> '{targets,0,final_period_end}' = $3
+		   AND payload #>> '{targets,0,due_date}' = $4
+		   AND jsonb_array_length(payload #> '{targets,0,missing_returns}') = $5`,
+		caseRef, fx.vat.Reference, periodEnd, due, len(missing))
+	for i, obligation := range missing {
+		requireRows(t, fx.s, "stored missing return "+obligation, 1,
+			`SELECT count(*) FROM deregistration_filing_instruction
+			 WHERE case_ref=$1 AND payload #>> ARRAY['targets','0','missing_returns',$2::text,'obligation'] = $3`,
+			caseRef, strconv.Itoa(i), obligation)
+	}
+	requireRows(t, fx.s, "case proposal history", 1,
+		`SELECT count(*) FROM history_record WHERE target=$1 AND action='type_status_proposed' AND actor='principal-maker-a' AND reason='type cessation'`,
+		fx.vat.Reference)
+}
+
 func TestE4hCase1GivenVATEnding18JuneAndCaseOpened20JuneThenDue30JuneAndJulyCancelled(t *testing.T) {
 	t.Parallel()
 	fx := newE4hFixture(t, "000000971", "Lena", "Linden", "2026-06-01")
@@ -92,6 +117,11 @@ func TestE4hCase1GivenVATEnding18JuneAndCaseOpened20JuneThenDue30JuneAndJulyCanc
 		final.PeriodEnd != "2026-06-18" || final.DueDate != "2026-06-30" {
 		t.Fatalf("missing final return = %+v, want clipped June due 30 June", final)
 	}
+	requireStoredFinalPeriod(t, fx, statusReq.Reference, "2026-06-18", "2026-06-30", "vat-2026-06")
+	requireRows(t, fx.s, "case opening day on the stored instruction", 1,
+		`SELECT count(*) FROM deregistration_filing_instruction WHERE case_ref=$1 AND payload->>'created_at' LIKE '2026-06-20%' AND (payload->>'due_interval_days')::int = 10`, statusReq.Reference)
+	requireRows(t, fx.s, "July cancellation on the stored instruction", 1,
+		`SELECT count(*) FROM deregistration_filing_instruction WHERE case_ref=$1 AND payload #>> '{targets,0,cancelled_from}' = '2026-07-01'`, statusReq.Reference)
 }
 
 func TestE4hCase2GivenMissingMayAndExistingFinalJuneWhenClearanceOpensThenOnlyMayRequestedOnceDue28June(t *testing.T) {
@@ -152,6 +182,11 @@ func TestE4hCase2GivenMissingMayAndExistingFinalJuneWhenClearanceOpensThenOnlyMa
 		 WHERE case_ref = $1 AND instruction = 'truncate'`, statusReq.Reference); got != 1 {
 		t.Fatalf("persisted truncate instructions = %d, want 1", got)
 	}
+	// The stored instruction asks for May once and never for the existing June
+	// return or the July return that the cancellation covers.
+	requireStoredFinalPeriod(t, fx, statusReq.Reference, "2026-06-18", "2026-06-28", "vat-2026-05")
+	requireRows(t, fx.s, "stored instructions mentioning June or July returns", 0,
+		`SELECT count(*) FROM deregistration_filing_instruction WHERE case_ref=$1 AND payload #>> '{targets,0,missing_returns}' ~ 'vat-2026-0[67]'`, statusReq.Reference)
 }
 
 func assertOnlyMayPrepared(t *testing.T, fx *e4hFixture) {
@@ -207,6 +242,9 @@ func TestE4hSuspendedTypeOutstandingObligationsIncludedInMissingInterveningPerio
 	if statusReq.Registration != fx.vat.Reference {
 		t.Fatalf("suspended closure case registration = %q, want %q", statusReq.Registration, fx.vat.Reference)
 	}
+	requireStoredFinalPeriod(t, fx, statusReq.Reference, "2026-06-18", "2026-06-28", "vat-2026-05")
+	requireRows(t, fx.s, "suspended registration state kept", 1,
+		`SELECT count(*) FROM type_registration WHERE reference=$1 AND state='suspended'`, fx.vat.Reference)
 }
 
 func TestE4hPeriodEnumerationAndDueDateEdges(t *testing.T) {
