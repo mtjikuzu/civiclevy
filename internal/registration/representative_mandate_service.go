@@ -76,7 +76,7 @@ func (s *Service) createMandateOffer(ctx context.Context, tx pgx.Tx, in mandateO
 	if err != nil {
 		return RepresentativeMandate{}, err
 	}
-	m, err := s.newMandate(ctx, tx, mandateOfferInput{stepUpProof: req.StepUpProof, clientParty: clientParty, clientRef: client.Reference, actor: actor, agent: agent, actions: actions, taxTypes: taxTypes, dates: dates, now: now})
+	m, err := s.newMandate(ctx, tx, mandateOfferInput{stepUpProof: req.StepUpProof, clientParty: clientParty, clientRef: client.Reference, clientTIN: client.TIN, actor: actor, agent: agent, actions: actions, taxTypes: taxTypes, dates: dates, now: now})
 	if err != nil {
 		return RepresentativeMandate{}, err
 	}
@@ -271,6 +271,7 @@ type mandateOfferInput struct {
 	stepUpProof string
 	clientParty partyRecord
 	clientRef   string
+	clientTIN   string
 	actor       auth.Principal
 	agent       RepresentativeAgent
 	actions     []string
@@ -322,8 +323,10 @@ type mandateTransitionInput struct {
 func (s *Service) newMandate(ctx context.Context, tx pgx.Tx, in mandateOfferInput) (RepresentativeMandate, error) {
 	clientParty, clientRef, actor, agent := in.clientParty, in.clientRef, in.actor, in.agent
 	m := RepresentativeMandate{
-		Reference: mandateReference(), Client: clientRef, Representative: agent.Taxpayer,
-		RepresentativeAgent: agent.Reference, Kind: agent.Kind, LicenceReference: agent.PracticeNumber,
+		Reference: mandateReference(), Client: clientRef, ClientTIN: in.clientTIN,
+		Representative: agent.Taxpayer, RepresentativeTIN: agent.TIN,
+		RepresentativeAgent: agent.Reference, RepresentativeRoleState: agent.State,
+		Kind: agent.Kind, LicenceReference: agent.PracticeNumber,
 		Actions: in.actions, TaxTypes: in.taxTypes, ValidFrom: in.dates[0], ValidUntil: in.dates[1],
 		State: MandateStateOffered, GrantedBy: string(actor.ID), GrantedAt: in.now,
 		PackVersion: s.pack.Edition, Revision: 1, CreatedAt: in.now,

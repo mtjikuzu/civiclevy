@@ -187,6 +187,40 @@ func TestE8bCase2ExclusiveEndExpiresAtReadAndDailyRunRecordsOnce(t *testing.T) {
 	}
 }
 
+// TestE8bOfferResponseIncludesClientTINRepresentativeTINAndRoleState proves the
+// POST /mandates response carries the same identity fields as GET /mandates so
+// a screen can render the offered card without refreshing.
+func TestE8bOfferResponseIncludesClientTINRepresentativeTINAndRoleState(t *testing.T) {
+	t.Parallel()
+	s := newTestServerWithPack(t, e8aTestPack(t))
+	mc := useMutableClock(t, s)
+	client := e8aApprove(t, s, e12eProfile("000000002", "Ada", "Lovelace"))
+	rep := e8bApproveAs(t, s, tokenOther, e12eProfile("000000009", "Grace", "Hopper"))
+	agent := e8bRegisterAgent(t, s, tokenOther, rep.Taxpayer.TIN, "PR-000001")
+	mc.Set(time.Date(2026, 5, 1, 9, 0, 0, 0, time.UTC))
+
+	rec := s.request(t, tokenOwner, http.MethodPost, e8bMandatePath(client.Taxpayer.TIN),
+		mustJSON(t, map[string]any{
+			"representative": agent.Reference,
+			"actions":        []string{"read_profile"},
+			"tax_types":      []string{"vat"},
+			"valid_from":     "2026-05-01",
+			"valid_until":    "2026-07-01",
+		}), "")
+	assertStatus(t, rec, http.StatusOK)
+	offered := decodeMandate(t, rec.Body.Bytes())
+	if offered.ClientTIN != client.Taxpayer.TIN || offered.RepresentativeTIN != rep.Taxpayer.TIN ||
+		offered.RepresentativeRoleState != RepresentativeStateVerified {
+		t.Fatalf("offered mandate identity = client_tin %q representative_tin %q role_state %q",
+			offered.ClientTIN, offered.RepresentativeTIN, offered.RepresentativeRoleState)
+	}
+	stored := decodeMandate(t, mustGetMandate(t, s, tokenOwner, client.Taxpayer.TIN, offered.Reference))
+	if offered.ClientTIN != stored.ClientTIN || offered.RepresentativeTIN != stored.RepresentativeTIN ||
+		offered.RepresentativeRoleState != stored.RepresentativeRoleState {
+		t.Fatalf("offer identity %+v differs from stored identity %+v", offered, stored)
+	}
+}
+
 func countExpiredMandateSteps(result DueWorkResult, reference string) int {
 	count := 0
 	for _, step := range result.Order {
