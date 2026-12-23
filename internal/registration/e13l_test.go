@@ -1,7 +1,6 @@
 package registration
 
 import (
-	"errors"
 	"net/http"
 	"testing"
 )
@@ -40,11 +39,8 @@ func TestE13lDelayedContactChecksCannotClearCorrection(t *testing.T) {
 	assertStatus(t, rec, http.StatusOK)
 	assertStatus(t, submitDraft(t, s, tokenOwner, ref, 2, ""), http.StatusOK)
 	for _, provider := range providers {
-		d := CheckResultDelivery{Application: ref, Revision: 1, Provider: provider, Cycle: 1, Attempt: 1, Outcome: passed}
-		_, applied, err := s.svc.DeliverCheckResult(t.Context(), servicePrincipal, "late-"+provider, d)
-		if !errors.Is(err, ErrStaleCheckResult) || applied {
-			t.Fatalf("%s applied=%v err=%v", provider, applied, err)
-		}
+		rec := postVerificationResult(t, s, tokenService, ref, r11cResult(1, 1, 1, provider, passed))
+		assertStatus(t, rec, http.StatusConflict)
 		attempts := listProviderAttempts(t, s, ref, provider)
 		if len(attempts) != 2 || attempts[0].Outcome != pendingCheck || attempts[1].Revision != 2 || attempts[1].Outcome != pendingCheck {
 			t.Fatalf("attempts %+v", attempts)
@@ -97,10 +93,17 @@ func TestE13lQueuedOwnershipKeepsDispatchGrant(t *testing.T) {
 	if !hasHold(decodeApp(t, rec), verificationHoldReason(ownershipProvider, false)) {
 		t.Fatal("missing ownership hold")
 	}
-	d := CheckResultDelivery{Application: ref, Revision: 1, Provider: ownershipProvider, Cycle: 1, Attempt: 1, Outcome: passed, BasisReference: "untrusted"}
-	a, applied, err := s.svc.DeliverCheckResult(t.Context(), servicePrincipal, "queued-ownership", d)
-	if err != nil || !applied || a.BasisReference != s.pack.Edition+"/Example 10" || a.Outcome != passed {
-		t.Fatalf("attempt %+v applied %v err %v", a, applied, err)
+	untrusted := r11cResult(1, 1, 1, ownershipProvider, passed)
+	untrusted["basis_reference"] = "untrusted"
+	assertStatus(t, postVerificationResult(t, s, tokenService, ref, untrusted), http.StatusBadRequest)
+	rec = postVerificationResult(t, s, tokenService, ref, r11cResult(1, 1, 1, ownershipProvider, passed))
+	assertStatus(t, rec, http.StatusOK)
+	receipt := decodeCheckReceipt(t, rec)
+	if a := receipt.Attempt; !receipt.Applied || a.BasisReference != s.pack.Edition+"/Example 10" || a.Outcome != passed {
+		t.Fatalf("receipt %+v", receipt)
+	}
+	if got := listProviderAttempts(t, s, ref, ownershipProvider); len(got) != 1 || got[0].BasisReference != s.pack.Edition+"/Example 10" {
+		t.Fatalf("stored ownership attempts %+v", got)
 	}
 	app := decodeApp(t, s.request(t, tokenOwner, http.MethodGet, "/api/v1/registrations/"+ref, "", ""))
 	if app.State != StateSubmitted || len(app.Holds) != 0 {
