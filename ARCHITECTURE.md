@@ -32,6 +32,9 @@ A change for one backlog item should usually touch one domain package plus wirin
 ```text
 cmd/civiclevy/            service entry: main() delegates to run(ctx, ...), which serves the wired
                           handler set and starts the daily scheduler and event dispatcher hooks
+cmd/civiclevy-field/      offline capture and signed queue synchronisation
+cmd/civiclevy-migrate/    migration client for the HTTP API
+cmd/civiclevy-verify/     offline registration QR verifier with optional live status check
 internal/wiring/          composition root: builds every slice service and the handler set that
                           cmd/civiclevy and test/e2e both serve
 internal/clock/           Clock interface, RealClock, FixedClock; the only place time.Now is called
@@ -47,11 +50,35 @@ internal/external/        port interfaces for outside systems; external/stub hol
 internal/idempotency/     Idempotency-Key middleware and stored responses
 internal/<slice>/         one package per domain capability, for example registration,
                           taxpayer, lighttrader
-configs/packs/            country packs; the reference pack is the fictional Republic of Example
+internal/countrypack/packs/ embedded reference pack for the fictional Republic of Example
 test/e2e/                 journey tests that drive the running service over HTTP
 ```
 
 Create a package only when the first backlog item needs it.
+
+### What runs in the service
+
+The HTTP handlers and background jobs share PostgreSQL. The daily scheduler
+and the event dispatcher run independently. A due verification retry does not
+wait for the next daily run.
+
+```text
+cmd/civiclevy
+  |-- HTTP (internal/wiring) --> domain services --> PostgreSQL
+  |
+  |-- daily scheduler (including startup catch-up)
+  |     |-- registration: recheck clearance, open promotion transfers, ...
+  |     `-- clearance: escalate overdue unacknowledged task notices
+  |
+  `-- event dispatcher --> deliver outbox events
+        `-- after each poll
+              |-- Customs holds, owner notices and deregistration Filing work
+              |-- company lookups and due verification checks
+              `-- due joint risk alerts (recheck sharing authority)
+```
+
+The [retry evidence map](docs/testing/r11c-r12b-evidence-map.md) distinguishes
+tests of the retry rules from tests of the running dispatcher.
 
 ### Import rules (enforced by depguard)
 
@@ -85,6 +112,9 @@ Problem bodies never reveal candidate records, internal flags or other parties (
 A use case that touches more than one row runs inside one `store.WithTx`.
 The specification requires that every write checks authority, expected revision, current state and effective rules in the same commit as the change and its history.
 A refused command leaves business state unchanged and records the refusal.
+For example, if a reservation blocks a later tax-type application or a type
+closure, the service rolls back the attempted writes before recording the refusal.
+The `409` leaves no new application or closure request to clean up.
 
 ### State machines are explicit
 
@@ -125,6 +155,30 @@ Reuse exact money arithmetic, dated pack lookup, approval checks and job claims.
 ### Accounting owns postings
 
 Give each movement kind one writer. Append balanced entries and reverse errors by reference. Never infer settlement from delivery or zero from a failed read ([ADR 0004](docs/adr/0004-ledger.md)).
+
+### PostgreSQL records for clearance
+
+Each child table below uses `registration` to reference the tax-type
+registration, not the taxpayer's TIN. One registration can have many rows
+in each table.
+
+```text
+type_registration.reference
+  |-- registration_balance_snapshot.registration     Accounting evidence
+  |-- type_registration_status_request.registration  proposed change
+  `-- suspension_case.registration                   clearance and decision
+```
+
+[Migration 00197](internal/store/migrations/00197_registration_balance_snapshot.sql)
+stores append-only snapshots. Amounts are in minor units. The combination of
+registration, currency and source revision identifies a replay. For each
+registration and currency the service reads the highest `id`, not the largest
+`cutoff`. It then checks freshness. A stale latest post is not a zero balance.
+
+[Migration 00198](internal/store/migrations/00198_type_status_suspension_terms.sql)
+stores `reason_code`, `end_date` and `evidence_references` on the proposal.
+An end date requires a non-blank reason code. Approval copies the terms to
+the suspension case for expiry review; it does not by itself suspend the type.
 
 ### Bound background work
 
