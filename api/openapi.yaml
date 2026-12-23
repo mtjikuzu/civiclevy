@@ -7373,6 +7373,46 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/customs/parties/{tin}/changes:
+    parameters:
+      - $ref: '#/components/parameters/TinPath'
+    post:
+      operationId: post_api_v1_customs_parties_tin_changes
+      tags: [Trader enquiries]
+      summary: Stage a versioned Customs Party update for registry review
+      description: Supply a positive Customs version per master TIN and the granted fields to change. The linked identifier must match if supplied. Approval publishes the current authorised projection.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [service]
+        ownership: staff_same_office
+        office: party_same_office
+        separation_of_duties: false
+        requires_principal: true
+        description: A service assigned to the serving office and taxpayer segment.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CustomsChange' }
+            examples:
+              example: { $ref: '#/components/examples/CustomsChangeExample' }
+      responses:
+        '200':
+          description: Reconciliation outcome and references to any staged work
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomsResult' }
+              examples:
+                example: { $ref: '#/components/examples/CustomsResultExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/customs/parties/{tin}:
     parameters:
       - $ref: '#/components/parameters/TinPath'
@@ -10449,6 +10489,21 @@ components:
         fields:
           type: object
           additionalProperties: { type: string }
+    CustomsChange:
+      type: object
+      required: [version, party]
+      additionalProperties: false
+      properties:
+        version: { type: integer, format: int64, minimum: 1 }
+        party: { $ref: '#/components/schemas/CustomsParty' }
+    CustomsResult:
+      type: object
+      required: [outcome]
+      additionalProperties: false
+      properties:
+        outcome: { type: string, enum: [pending, duplicate, unchanged, stale] }
+        application: { type: string }
+        status_request: { type: string }
     CustomsParty:
       type: object
       required: [trader_id]
@@ -12863,6 +12918,12 @@ components:
         fields:
           crs_classification: active_nfe
           ultimate_parent_lei: TEST00SYNTHETICAAA22
+    CustomsChangeExample:
+      value:
+        version: 2
+        party: { trader_id: '000000012', export_role: exporter }
+    CustomsResultExample:
+      value: { outcome: pending, application: draft-example }
     CustomsPartyExample:
       value:
         trader_id: '000000012'

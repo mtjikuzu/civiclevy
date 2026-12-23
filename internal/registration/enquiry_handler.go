@@ -48,3 +48,17 @@ func (h handler) handleCustomsParty(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, snapshot)
 }
+
+func (h handler) handleCustomsChange(w http.ResponseWriter, r *http.Request) {
+	preventResponseStorage(w)
+	actor, change, ok := decodeAction[customsChange](w, r)
+	if !ok {
+		return
+	}
+	out, err := h.svc.reconcileCustoms(r.Context(), customsInput{actor: actor, requestID: api.RequestID(r.Context()), tin: r.PathValue("tin"), change: change})
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, out)
+}
