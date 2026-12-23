@@ -645,6 +645,7 @@ func (p *Pack) checkRanges() error {
 		p.checkContactRange,
 		p.checkPassRange,
 		p.checkQualityCap,
+		p.checkSeniorReview,
 		p.checkApplicationCreates,
 		p.checkAccountBinding,
 		p.checkSchedulingRange,
@@ -686,6 +687,21 @@ func (p *Pack) checkContactRange() error {
 	}
 	if p.Contact.Phone.MinDigits <= 0 || p.Contact.Phone.MaxDigits < p.Contact.Phone.MinDigits {
 		return invalid("contact.phone", reasonImpossibleRange)
+	}
+	return nil
+}
+
+func (p *Pack) checkSeniorReview() error {
+	r := p.SeniorReview
+	if r.Minimum < 1 || r.Maximum < r.Minimum || r.DualSignOff == nil {
+		return invalid("seniorReview", reasonImpossibleRange)
+	}
+	for purpose := range r.DualSignOff {
+		switch purpose {
+		case "full", "light", "profile_amendment", "conversion", "digital_vat", "programme":
+		default:
+			return invalid("seniorReview.dualSignOff", "unknown application purpose")
+		}
 	}
 	return nil
 }

@@ -21,6 +21,7 @@ type Role string
 const (
 	RoleApplicant             Role = "applicant"
 	RoleMaker                 Role = "maker"
+	RoleSeniorApprover        Role = "senior_approver"
 	RoleChecker               Role = "checker"
 	RoleAuditor               Role = "auditor"
 	RoleService               Role = "service"

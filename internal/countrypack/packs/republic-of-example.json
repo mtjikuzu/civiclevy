@@ -1,4 +1,8 @@
 {
+  "seniorReview": {
+    "minimum": 5, "maximum": 1000,
+    "dualSignOff": {"full": true, "profile_amendment": true}
+  },
   "evidence": {
     "types": ["application/pdf", "image/png", "image/jpeg"], "maxMB": 5, "maxAgeDays": 365, "expiryDays": 180, "linkMinutes": 10,
     "catalogues": [{ "version": "1.9", "entries": [

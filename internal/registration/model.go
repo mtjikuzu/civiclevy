@@ -271,8 +271,9 @@ type CompulsoryRegistration = party.CompulsoryRegistration
 
 // Application is the stored registration application as exposed over HTTP.
 type Application struct {
-	EvidenceChecklist *EvidenceChecklist          `json:"evidence_checklist,omitempty"`
-	Receipt           *credential.Acknowledgement `json:"receipt,omitempty"`
+	escalatedBy, partialApprover string                      `json:"-"`
+	EvidenceChecklist            *EvidenceChecklist          `json:"evidence_checklist,omitempty"`
+	Receipt                      *credential.Acknowledgement `json:"receipt,omitempty"`
 
 	segment              string                    `json:"-"`
 	YearEndPeriod        *domain.YearEndPeriod     `json:"transitional_period,omitempty"`

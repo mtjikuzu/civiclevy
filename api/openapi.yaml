@@ -1300,6 +1300,37 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/registrations/senior-queue:
+    get:
+      operationId: get_api_v1_registrations_senior_queue
+      tags: [Registration]
+      summary: List escalated applications for senior review
+      description: Returns escalated applications in the active office.
+      x-access-policy:
+        roles: [senior_approver]
+        ownership: own_office
+        office: own_office
+        separation_of_duties: false
+        requires_principal: true
+        description: Senior approvers see escalated applications in their own office.
+      responses:
+        '200':
+          description: Review queue with current claimants and counts for this office
+          headers:
+            X-Submitted-Count:
+              schema: { type: integer, minimum: 0 }
+            X-Held-Count:
+              schema: { type: integer, minimum: 0 }
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Application' }
+              examples:
+                example: { $ref: '#/components/examples/ReviewQueueExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/registrations/review-queue:
     get:
       operationId: get_api_v1_registrations_review_queue
@@ -1798,6 +1829,46 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/registrations/{id}/escalate:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    post:
+      operationId: post_api_v1_registrations_id_escalate
+      tags: [Registration]
+      summary: Escalate a submitted or held application
+      description: Supply a justification in reason (5 to 1000 characters in the example pack). Adds a senior review hold and releases the claim. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [checker, supervisor]
+        ownership: checker_same_office_independent
+        office: application_serving_office
+        separation_of_duties: true
+        requires_principal: true
+        description: An independent checker or supervisor in the serving office may escalate.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EscalationRequest' }
+            examples:
+              example: { $ref: '#/components/examples/ReasonRequestExample' }
+      responses:
+        '200':
+          description: Held application
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Application' }
+              examples:
+                example: { $ref: '#/components/examples/ApplicationExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/registrations/{id}/return:
     parameters:
       - $ref: '#/components/parameters/IdPath'
@@ -1805,16 +1876,16 @@ paths:
       operationId: post_api_v1_registrations_id_return
       tags: [Registration]
       summary: Return an application for correction
-      description: Sends a submitted or held application back to the applicant with a required reason. Moves the state to `returned`. Duplicate evidence requests retain an Ed25519 evidence_signature in history metadata over the compact Go JSON array ["civiclevy/duplicate-evidence/v1", application, revision, actor, reason]. Independent checker action. Supports Idempotency-Key.
+      description: Sends a submitted or held application back to the applicant with a required reason. Moves the state to `returned`. Duplicate evidence requests retain an Ed25519 evidence_signature in history metadata over the compact Go JSON array ["civiclevy/duplicate-evidence/v1", application, revision, actor, reason]. Escalated work requires a senior approver. Supports Idempotency-Key.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
-        roles: [checker]
+        roles: [checker, senior_approver]
         ownership: checker_same_office_independent
         office: application_serving_office
         separation_of_duties: true
         requires_principal: true
-        description: A checker whose active office is in scope and matches the application's serving office, and who is not any contributor to the work (separation of duties).
+        description: Escalated applications require an independent senior approver in the serving office. Other applications require a checker.
       requestBody:
         required: true
         content:
@@ -1849,12 +1920,12 @@ paths:
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
-        roles: [checker]
+        roles: [checker, senior_approver]
         ownership: checker_same_office_independent
         office: application_serving_office
         separation_of_duties: true
         requires_principal: true
-        description: A checker whose active office is in scope and matches the application's serving office, and who is not any contributor to the work (separation of duties).
+        description: Escalated applications require an independent senior approver in the serving office. Other applications require a checker.
       requestBody:
         required: true
         content:
@@ -1958,16 +2029,16 @@ paths:
       operationId: post_api_v1_registrations_id_approve
       tags: [Registration]
       summary: Approve and complete a submitted application
-      description: Rechecks identity, screening and verification, then atomically approves and completes. HIGH entry risk requires a verified SITEVISIT report and an independent checker who also holds the supervisor role. A full application creates a party and permanent TIN; a conversion assigns the TIN to the existing party and retires the pass. If new holds exist the response is `409` and the state becomes `held`. Independent checker action. Supports Idempotency-Key.
+      description: Rechecks identity, screening and verification, then atomically approves and completes. HIGH entry risk requires a verified SITEVISIT report and an independent checker who also holds the supervisor role. A full application creates a party and permanent TIN; a conversion assigns the TIN to the existing party and retires the pass. If new holds exist the response is `409` and the state becomes `held`. For escalated work requiring dual sign-off, the first independent senior approval returns 200 with state held. A different senior approver completes the same revision. Supports Idempotency-Key.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
-        roles: [checker]
+        roles: [checker, senior_approver]
         ownership: checker_same_office_independent
         office: application_serving_office
         separation_of_duties: true
         requires_principal: true
-        description: A checker whose active office is in scope and matches the application's serving office, and who is not any contributor to the work (separation of duties).
+        description: Escalated applications require an independent senior approver in the serving office. Other applications require a checker.
       requestBody:
         required: true
         content:
@@ -10602,6 +10673,13 @@ components:
         reason: { type: string, minLength: 1, maxLength: 500 }
         evidence: { type: string, minLength: 1, writeOnly: true, description: Protected documentary evidence reference. }
         outcome: { type: string, enum: [passed, failed] }
+    EscalationRequest:
+      type: object
+      additionalProperties: false
+      required: [revision, reason]
+      properties:
+        revision: { type: integer, minimum: 1 }
+        reason: { type: string, minLength: 5, maxLength: 1000 }
     ReasonRequest:
       type: object
       required: [revision, reason]

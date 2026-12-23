@@ -136,6 +136,7 @@ OpenAPI `x-access-policy` extension:
   matching serving office and only when not a contributor to the work
   (separation of duties enforced in the service and in the database). The
   review queue lists the checker's own office.
+  Independent checkers and supervisors can POST `revision` and `reason` to `/api/v1/registrations/{id}/escalate`. This releases the claim and moves the work to `GET /api/v1/registrations/senior-queue`. Only an independent `senior_approver` can then approve, return or reject it. The example pack requires two different senior approvals for full registrations and profile amendments. A partial approval keeps the same revision held.
 - **Auditor** (`auditor`): reads the timeline scoped to its active office;
   target filters must match that office.
 - **Service** (`service`): runs daily due work and completes due type
@@ -332,12 +333,14 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/registrations/{id}/changes` | `get_api_v1_registrations_id_changes` |
 | GET | `/api/v1/registrations/overdue-reviews` | `get_api_v1_registrations_overdue_reviews` |
 | GET | `/api/v1/registrations/controller-queue` | `get_api_v1_registrations_controller_queue` |
+| GET | `/api/v1/registrations/senior-queue` | `get_api_v1_registrations_senior_queue` |
 | GET | `/api/v1/registrations/review-queue` | `get_api_v1_registrations_review_queue` |
 | GET | `/api/v1/registrations/shared-contacts` | `get_api_v1_registrations_shared_contacts` |
 | POST | `/api/v1/registrations/{id}/submit` | `post_api_v1_registrations_id_submit` |
 | POST | `/api/v1/registrations/{id}/receipt/reprint` | `post_api_v1_registrations_id_receipt_reprint` |
 | POST | `/api/v1/registrations/{id}/withdraw` | `post_api_v1_registrations_id_withdraw` |
 | POST | `/api/v1/registrations/{id}/documentary-review` | `post_api_v1_registrations_id_documentary_review` |
+| POST | `/api/v1/registrations/{id}/escalate` | `post_api_v1_registrations_id_escalate` |
 | POST | `/api/v1/registrations/{id}/return` | `post_api_v1_registrations_id_return` |
 | POST | `/api/v1/registrations/{id}/reject` | `post_api_v1_registrations_id_reject` |
 | POST | `/api/v1/registrations/{id}/revise` | `post_api_v1_registrations_id_revise` |
@@ -563,6 +566,7 @@ Operation families:
   deciding. Owners or same-office makers withdraw (`/withdraw`) and revise
   (`/revise`). `GET /api/v1/registrations/{id}` is owner-or-scoped-staff;
   `GET /api/v1/registrations/review-queue` lists the checker's own office.
+  Independent checkers and supervisors can POST `revision` and `reason` to `/api/v1/registrations/{id}/escalate`. This releases the claim and moves the work to `GET /api/v1/registrations/senior-queue`. Only an independent `senior_approver` can then approve, return or reject it. The example pack requires two different senior approvals for full registrations and profile amendments. A partial approval keeps the same revision held.
   During a provider outage, an independent checker can use
   `POST /api/v1/registrations/{id}/documentary-review` with the submitted
   `revision`, `provider`, `reason`, a protected documentary reference in

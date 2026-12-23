@@ -250,8 +250,8 @@ func validDigests(refs []string, digests map[string]string) bool {
 	return true
 }
 
-func preserveLegalHolds(existing, holds []string) []string {
-	for _, reason := range []string{HoldLegalAdvice, holdOpinionRequired} {
+func preserveReviewHolds(existing, holds []string) []string {
+	for _, reason := range []string{HoldLegalAdvice, holdOpinionRequired, HoldSeniorReview} {
 		if containsHold(existing, reason) {
 			holds = addHold(holds, reason)
 		}
