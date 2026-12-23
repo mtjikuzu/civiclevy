@@ -30,3 +30,21 @@ func (h handler) handleTraderEnquiry(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, enquiry)
 }
+
+func (h handler) handleCustomsParty(w http.ResponseWriter, r *http.Request) {
+	preventResponseStorage(w)
+	if r.Method != http.MethodGet {
+		writeMethodNotAllowed(w, r, http.MethodGet)
+		return
+	}
+	principal, ok := principalFrom(w, r)
+	if !ok {
+		return
+	}
+	snapshot, err := h.svc.CustomsPartyByTIN(r.Context(), principal, api.RequestID(r.Context()), r.PathValue("tin"))
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, snapshot)
+}

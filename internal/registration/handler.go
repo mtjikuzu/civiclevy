@@ -429,6 +429,10 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/taxpayers/{tin}/segmentation", h.handleSegmentation, httproute.GET(partyStaffAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/segmentation/{revision}", h.handleSegmentationRevision, httproute.GET(partyStaffAccess))
 	mux.Handle("/api/v1/civil-death-notifications", h.handleCivilDeath, httproute.POST(partyMakerAccess))
+	mux.Handle("/api/v1/customs/parties/{tin}", h.handleCustomsParty, httproute.GET(httproute.Access{
+		Roles: []string{accessRoleService}, Ownership: accessOwnershipStaffSameOffice, Office: accessOfficeParty,
+		RequiresPrincipal: true, Description: "A service assigned to the serving office and taxpayer segment.",
+	}))
 	mux.Handle("/api/v1/registrations/{registration_reference}/snapshot", h.handleRegistrationSnapshot, httproute.GET(httproute.Access{
 		Roles: []string{accessRoleService}, Ownership: accessOwnershipStaffSameOffice, Office: accessOfficeParty,
 		RequiresPrincipal: true, Description: "A service assigned to the serving office and taxpayer segment.",

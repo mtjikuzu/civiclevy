@@ -490,6 +490,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/daily-work` | `post_api_v1_daily_work` |
 | POST | `/api/v1/daily-work/run` | `post_api_v1_daily_work_run` |
 | POST | `/api/v1/scheduler/run` | `post_api_v1_scheduler_run` |
+| GET | `/api/v1/customs/parties/{tin}` | `get_api_v1_customs_parties_tin` |
 | GET | `/api/v1/trader-enquiries` | `get_api_v1_trader_enquiries` |
 | GET | `/api/v1/trader-enquiries/{recipient}/{tin}` | `get_api_v1_trader_enquiries_recipient_tin` |
 | GET | `/api/v1/enquiries` | `get_api_v1_enquiries` |
@@ -674,6 +675,11 @@ Operation families:
   days in the reference pack). A service principal, valid maker or checker may
   run it. The result reports counts, activated registrations, dormant
   transitions, exceptions and the deterministic work order.
+- **Customs Party**. A service assigned to the trader’s office and segment can
+  read `GET /api/v1/customs/parties/{tin}` under the current publication grant.
+  Customs activation publishes the master TIN, any linked code, roles, status,
+  physical address and contact channels to the simulated receiver. Approved
+  changes append a revision only when the granted projection changes.
 - **Trader enquiries**: `GET /api/v1/trader-enquiries` and aliases answer a
   recipient-shaped enquiry for a TIN or pass identifier. Recipients in the
   reference pack are `customs` and `single_window` (`single-window` alias).

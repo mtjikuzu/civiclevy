@@ -90,7 +90,7 @@ func (s *Service) linkCustomsCodeCore(ctx context.Context, tx pgx.Tx, actor auth
 	if err := s.writeHistory(ctx, tx, historyInput{target: link.Reference, revision: link.Revision, action: ActionCustomsCodeLinked, actor: actor.ID, office: partyInfo.Office, previous: "", next: CustomsCodeStateActive, changed: []string{fieldTaxpayer, "customs_code", fieldState}, reason: "", purpose: customsTraderCodePurpose, channel: channelForActor(actor), requestID: requestID}); err != nil {
 		return CustomsCodeLink{}, err
 	}
-	return link, nil
+	return link, s.publishCustomsParty(ctx, tx, taxpayer.Reference)
 }
 
 func (s *Service) validateCustomsCodeLink(actor auth.Principal, tin string,

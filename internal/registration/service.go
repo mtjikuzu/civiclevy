@@ -620,6 +620,9 @@ func (s *Service) writeHistory(ctx context.Context, tx pgx.Tx, in historyInput) 
 }
 
 func (s *Service) writeHistoryMetadata(ctx context.Context, tx pgx.Tx, in historyInput) error {
+	if err := s.publishCustomsTransition(ctx, tx, in); err != nil {
+		return err
+	}
 	switch {
 	case strings.HasPrefix(in.target, "transfer-"):
 		in.targetKind = transferTarget
@@ -2918,6 +2921,9 @@ func (s *Service) finishAmendmentCommit(ctx context.Context, tx pgx.Tx, app Appl
 		if err := s.requestAmendmentTypes(ctx, tx, app, commit, completion); err != nil {
 			return result{}, err
 		}
+	}
+	if err := s.publishCustomsParty(ctx, tx, commit.taxpayer.Reference); err != nil {
+		return result{}, err
 	}
 	app.Taxpayer = &commit.taxpayer
 	return result{app: app, riskDeliveries: deliveries}, nil

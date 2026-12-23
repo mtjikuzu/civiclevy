@@ -1,0 +1,98 @@
+package registration
+
+import (
+	"context"
+	"slices"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/audit"
+	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+)
+
+func (s *Service) customsPartyGrant(now time.Time) (countrypack.Grant, bool) {
+	for _, g := range s.pack.Grants {
+		if g.Recipient == EnquiryRecipientCustoms && g.Purpose == "trader publication" && enquiryGrantValidity(g, now) == "" && slices.Contains(g.Fields, enquiryFieldTraderID) {
+			return g, true
+		}
+	}
+	return countrypack.Grant{}, false
+}
+
+func (s *Service) publishCustomsParty(ctx context.Context, tx pgx.Tx, taxpayer string) error {
+	now := s.clock.Now().UTC()
+	grant, ok := s.customsPartyGrant(now)
+	if !ok {
+		return nil
+	}
+	tin, err := lockCustomsTrader(ctx, tx, taxpayer)
+	if err != nil || tin == "" {
+		return err
+	}
+	target, err := s.resolveTINTarget(ctx, tx, tin)
+	if err != nil {
+		return err
+	}
+	party, err := currentCustomsParty(ctx, tx, target, grant, now)
+	if err != nil || party.TraderID == "" {
+		return err
+	}
+	return receiveCustomsParty(ctx, tx, taxpayer, party, grant.Instrument, s.pack.Edition, now)
+}
+
+func currentCustomsParty(ctx context.Context, tx pgx.Tx, target enquiryTarget, grant countrypack.Grant, now time.Time) (CustomsParty, error) {
+	status, err := customsMembershipStatus(ctx, tx, target.taxpayer.Reference, now)
+	if err != nil || status == "" {
+		return CustomsParty{}, err
+	}
+	if target.taxpayer.Status != TaxpayerStatusActive {
+		status = target.taxpayer.Status
+	}
+	return projectCustomsParty(target, status, grant), nil
+}
+
+// CustomsPartyByTIN rechecks the current grant and assignment on every read.
+func (s *Service) CustomsPartyByTIN(ctx context.Context, actor auth.Principal, requestID, tin string) (CustomsParty, error) {
+	now := s.clock.Now().UTC()
+	grant, ok := s.customsPartyGrant(now)
+	var validation error
+	if !ok || actor.ID == "" || !actor.HasRole(auth.RoleService) {
+		validation = domain.ErrForbidden
+	}
+	event := auditReadInput{requestID: requestID, purpose: audit.PurposeReadRecipient, targetKind: refusalTargetTraderEnquiry, reason: "customs_party_read"}
+	return auditedSnapshot(ctx, s, actor, event, validation, func(ctx context.Context, tx pgx.Tx, event *auditReadInput) (CustomsParty, error, error) {
+		target, err := s.resolveTINTarget(ctx, tx, tin)
+		if isRefusal(err) {
+			return CustomsParty{}, err, nil
+		}
+		if err != nil {
+			return CustomsParty{}, nil, err
+		}
+		if !s.assignmentMatches(actor, target.party.Office, target.party.segment) {
+			return CustomsParty{}, domain.ErrNotFound, nil
+		}
+		event.target = target.party.Reference
+		party, err := currentCustomsParty(ctx, tx, target, grant, now)
+		if err == nil && party.TraderID == "" {
+			return CustomsParty{}, domain.ErrNotFound, nil
+		}
+		return party, nil, err
+	})
+}
+
+func (s *Service) publishCustomsTransition(ctx context.Context, tx pgx.Tx, in historyInput) error {
+	switch in.action {
+	case ActionTypeRegistrationActivated, ActionTypeRegistrationSuspended, ActionTypeRegistrationReactivated, ActionTypeRegistrationClosed:
+		reg, found, err := loadTypeRegistrationByReference(ctx, tx, in.target, false)
+		if err != nil || !found || reg.Type != countrypack.TaxTypeCustomsExcise {
+			return err
+		}
+		return s.publishCustomsParty(ctx, tx, reg.Taxpayer)
+	case ActionTaxpayerSuspended, ActionTaxpayerReactivated, ActionTaxpayerDormant, ActionTaxpayerDeregistered, ActionTaxpayerDeceased:
+		return s.publishCustomsParty(ctx, tx, in.target)
+	}
+	return nil
+}
