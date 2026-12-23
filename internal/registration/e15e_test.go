@@ -40,6 +40,15 @@ func TestE15eVerifiedBankLetterReplacementResetsReview(t *testing.T) {
 	if readChecklist(t, s, id).Completeness != "pending_review" {
 		t.Fatal("replacement needs fresh review")
 	}
+	// Stored outcome: both versions exist (nothing deleted), the old one superseded and the new one attached
+	// with no reviewer; the upload, replacement and one verification are in history, and both stale retries
+	// are audited against the draft.
+	wantRows(t, "evidence versions", scalarInt(t, s.store, `SELECT count(*) FROM application_evidence WHERE application = $1 AND reference = $2`, id, bankLetter), 2)
+	wantRows(t, "superseded v1", scalarInt(t, s.store, `SELECT count(*) FROM application_evidence WHERE application = $1 AND version = 1 AND review_state = 'superseded'`, id), 1)
+	wantRows(t, "attached v2", scalarInt(t, s.store, `SELECT count(*) FROM application_evidence WHERE application = $1 AND version = 2 AND review_state = 'attached' AND reviewed_by IS NULL`, id), 1)
+	wantRows(t, "upload history", historyRows(t, s, id, "evidence_uploaded"), 2)
+	wantRows(t, "verify history", historyRows(t, s, id, "evidence_verify"), 1)
+	wantRows(t, "stale retry audits", auditRows(t, s, id, "refusal", "failed"), 2)
 }
 
 func TestE15eApprovalRequiresBothMandatoryReviews(t *testing.T) {
@@ -64,7 +73,15 @@ func TestE15eApprovalRequiresBothMandatoryReviews(t *testing.T) {
 	if readChecklist(t, s, id).Completeness != "complete" {
 		t.Fatal("expected completed review")
 	}
+	wantRows(t, "blocked approval audit", auditRows(t, s, id, "refusal", "failed"), 1)
+	wantRows(t, "approved history before approval", historyRows(t, s, id, "application_approved"), 0)
 	approve(200)
+	// Stored outcome: both mandatory items verified by the reviewer, the paper receipt recorded, and approval in history.
+	wantRows(t, "verified items", scalarInt(t, s.store, `SELECT count(*) FROM application_evidence WHERE application = $1 AND review_state = 'verified' AND reviewed_by = 'principal-checker-a'`, id), 2)
+	wantRows(t, "paper receipt", scalarInt(t, s.store, `SELECT count(*) FROM application_evidence WHERE application = $1 AND reference = 'INCORPORATION' AND paper_received_at IS NOT NULL`, id), 1)
+	wantRows(t, "verify history", historyRows(t, s, id, "evidence_verify"), 2)
+	wantRows(t, "receipt history", historyRows(t, s, id, "evidence_receipt"), 1)
+	wantRows(t, "approved history", historyRows(t, s, id, "application_approved"), 1)
 }
 
 func TestE15eDeleteRefusedAndExpiredDownloadAudited(t *testing.T) {
@@ -110,6 +127,17 @@ func TestE15eDeleteRefusedAndExpiredDownloadAudited(t *testing.T) {
 	if scalarInt(t, s.store, "SELECT count(*) FROM audit_record WHERE reason='evidence_link_expired'") != 1 {
 		t.Fatal("missing expiry audit")
 	}
+	// Durable trail: the item is still stored and readable, the link issue and the one good download are
+	// audited as reads, and every denial (four deletes refused earlier return 405 and write nothing; five
+	// bad or foreign link uses) is audited with its actor.
+	wantRows(t, "stored item", scalarInt(t, s.store, `SELECT count(*) FROM application_evidence WHERE application = $1 AND reference = $2 AND review_state = 'attached'`, id, bankLetter), 1)
+	reason := func(r string) int64 {
+		return scalarInt(t, s.store, `SELECT count(*) FROM audit_record WHERE reason = $1`, r)
+	}
+	wantRows(t, "link issue audit", reason("evidence_link"), 1)
+	wantRows(t, "download audit", reason("evidence_download"), 1)
+	wantRows(t, "access denial audits", reason("evidence_access_denied"), 5)
+	wantRows(t, "expiry denial history", scalarInt(t, s.store, `SELECT count(*) FROM history_record WHERE reason = 'evidence_link_expired' AND outcome = 'denied'`), 1)
 }
 
 func TestE15eRejectionOutranksMissingAndPending(t *testing.T) {
@@ -126,4 +154,9 @@ func TestE15eRejectionOutranksMissingAndPending(t *testing.T) {
 	if readChecklist(t, s, id).Completeness != "rejected" {
 		t.Fatal("rejection must rank first")
 	}
+	// Stored outcome: the item is rejected with the reviewer and reason, the blank-reason attempt was
+	// audited and changed nothing, and one rejection is in history.
+	wantRows(t, "rejected item", scalarInt(t, s.store, `SELECT count(*) FROM application_evidence WHERE application = $1 AND review_state = 'rejected' AND rejection_reason = 'illegible' AND reviewed_by = 'principal-checker-a'`, id), 1)
+	wantRows(t, "blank reason refusal audit", auditRows(t, s, id, "refusal", "failed"), 1)
+	wantRows(t, "reject history", historyRows(t, s, id, "evidence_reject"), 1)
 }
