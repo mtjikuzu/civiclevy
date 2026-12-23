@@ -3,6 +3,8 @@ package registration
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -62,28 +64,44 @@ func newE3cFixtureWithPack(t *testing.T, pack *countrypack.Pack, number, given, 
 	}
 }
 
+// e3cLeaveTerms are the reason-coded proposal fields for a time-bound leave.
+func e3cLeaveTerms(reasonCode, endDate string) map[string]any {
+	return map[string]any{"reason_code": reasonCode, "end_date": endDate}
+}
+
+// e3cApprovedLeave suspends VAT for a reason-coded leave through the routes:
+// the maker proposes it with its reason code and end date, the supervisor's
+// approval opens the case, the gates pass and an independent checker decides.
 func e3cApprovedLeave(t *testing.T, fx *e3bFixture, reasonCode, endDate string) SuspensionCase {
 	t.Helper()
-	c, err := fx.s.svc.OpenSuspensionCase(t.Context(), e3bSupervisor, "req-e3c-open-"+fx.vat.Reference,
-		fx.app.Taxpayer.TIN, fx.vat.Reference, SuspensionCaseRequest{
-			Reason: e3bStringPtr("approved leave"), ReasonCode: e3bStringPtr(reasonCode),
-			EndDate: e3bStringPtr(endDate),
-		})
-	if err != nil {
-		t.Fatalf("open suspension case: %v", err)
-	}
-	if _, err := fx.s.svc.EvaluateSuspensionCaseChecks(t.Context(), e3bFinalChecker, "req-e3c-eval", c.Reference); err != nil {
-		t.Fatalf("evaluate suspension checks: %v", err)
-	}
-	executed, err := fx.s.svc.ApproveSuspensionCase(t.Context(), e3bFinalChecker, "req-e3c-approve",
-		c.Reference, SuspensionCaseDecisionRequest{})
-	if err != nil {
-		t.Fatalf("approve suspension case: %v", err)
-	}
-	if executed.State != SuspensionCaseStateExecuted {
-		t.Fatalf("case state = %q, want executed", executed.State)
-	}
+	c := e3bOpenCaseFor(t, fx, fx.vat, "approved leave", e3cLeaveTerms(reasonCode, endDate))
+	requireEqual(t, "case reason code", c.ReasonCode, reasonCode)
+	requireEqual(t, "case end date", c.EndDate, endDate)
+	e3bRecordGates(t, fx, c.Reference)
+	rec := e3bDecide(t, fx, e3bFinalToken, c.Reference, "approve", "")
+	assertStatus(t, rec, http.StatusOK)
+	executed := decodeSuspensionCaseForTest(t, rec)
+	requireEqual(t, "case state", executed.State, SuspensionCaseStateExecuted)
 	return executed
+}
+
+// e3cExtend posts an extension through the officer extension route.
+func e3cExtend(t *testing.T, fx *e3bFixture, reference string, body map[string]any) *httptest.ResponseRecorder {
+	t.Helper()
+	return e3bDecide(t, fx, e3bFinalToken, reference, "extensions", mustJSON(t, body))
+}
+
+// e3cAssertRouteIssue checks a 422 problem carries the field issue.
+func e3cAssertRouteIssue(t *testing.T, rec *httptest.ResponseRecorder, pointer, reason string) {
+	t.Helper()
+	assertStatus(t, rec, http.StatusUnprocessableEntity)
+	problem := decodeProblem(t, rec)
+	for _, issue := range problem.Errors {
+		if issue.Pointer == pointer && issue.Reason == reason {
+			return
+		}
+	}
+	t.Fatalf("problem issues = %+v, want pointer %q reason %q", problem.Errors, pointer, reason)
 }
 
 func e3cExpiryWarningCount(t *testing.T, fx *e3bFixture, caseRef string) int64 {
@@ -103,79 +121,122 @@ func e3cReviewTaskCount(t *testing.T, fx *e3bFixture) int64 {
 
 func e3cCaseReviewFlag(t *testing.T, fx *e3bFixture, reference string) SuspensionCase {
 	t.Helper()
-	c, err := fx.s.svc.GetSuspensionCase(t.Context(), reference)
-	if err != nil {
-		t.Fatalf("get suspension case: %v", err)
-	}
-	return c
+	return e3bStoredCase(t, fx, reference)
 }
 
-func TestE3cCase1StudyLeaveBeyondLimitRefused(t *testing.T) {
+// TestE3cStudyLeaveCeilingAtProposal submits reason-coded suspensions through
+// the status proposal route: one month past the study leave ceiling is refused
+// with no request or case written; exactly at the ceiling the request is
+// stored and the supervisor's approval copies its terms into the case.
+func TestE3cStudyLeaveCeilingAtProposal(t *testing.T) {
 	t.Parallel()
-	fx := newE3bFixture(t, "000000701", "Uma", "Umber")
-	end := fixedInstant.AddDate(0, 37, 0).Format("2006-01-02")
-	_, err := fx.s.svc.OpenSuspensionCase(t.Context(), e3bSupervisor, "req-e3c-37",
-		fx.app.Taxpayer.TIN, fx.vat.Reference, SuspensionCaseRequest{
-			Reason:     e3bStringPtr("study sabbatical"),
-			ReasonCode: e3bStringPtr(SuspensionReasonStudyLeave), EndDate: e3bStringPtr(end),
+	for _, tc := range []struct {
+		name, number, given, family string
+		months                      int
+		accepted                    bool
+	}{
+		{"37 months refused", "000000701", "Uma", "Umber", 37, false},
+		{"exactly 36 months accepted", "000000702", "Vera", "Vale", 36, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fx := newE3bFixture(t, tc.number, tc.given, tc.family)
+			end := fixedInstant.AddDate(0, tc.months, 0).Format(isoDateLayout)
+			terms := e3cLeaveTerms(SuspensionReasonStudyLeave, end)
+			terms["evidence_references"] = []string{" ENROL-1 ", "ENROL-1"}
+			rec := e3bProposeSuspension(t, fx, fx.vat, "study sabbatical", terms)
+			if !tc.accepted {
+				e3cAssertRouteIssue(t, rec, "/end_date", SuspensionValidationDurationExceeded)
+				requireEqual(t, "status requests", scalarInt(t, fx.s.store,
+					`SELECT count(*) FROM type_registration_status_request`), int64(0))
+				requireEqual(t, "suspension cases", scalarInt(t, fx.s.store, `SELECT count(*) FROM suspension_case`), int64(0))
+				return
+			}
+			assertStatus(t, rec, http.StatusOK)
+			proposal := decodeTypeStatusRequest(t, rec)
+			if proposal.ReasonCode != SuspensionReasonStudyLeave || proposal.EndDate != end ||
+				len(proposal.EvidenceReferences) != 1 || proposal.EvidenceReferences[0] != "ENROL-1" {
+				t.Fatalf("stored proposal = %+v", proposal)
+			}
+			c := e3bApproveProposal(t, fx, fx.vat, proposal)
+			if c.StartDate != fixedInstant.Format(isoDateLayout) || c.EndDate != end ||
+				c.ReasonCode != SuspensionReasonStudyLeave || c.Reason != "study sabbatical" ||
+				len(c.EvidenceReferences) != 1 || c.EvidenceReferences[0] != "ENROL-1" {
+				t.Fatalf("opened case = %+v, want study leave ending %s with its evidence", c, end)
+			}
 		})
-	e3cAssertIssue(t, err, "/end_date", SuspensionValidationDurationExceeded)
-	if got := scalarInt(t, fx.s.store, `SELECT count(*) FROM suspension_case`); got != 0 {
-		t.Fatalf("suspension cases after refused request = %d, want 0", got)
 	}
 }
 
-func TestE3cCase4StudyLeaveExactlyAtLimitAccepted(t *testing.T) {
+// TestE3cUndatedLeaveStartsOnProposalDay proposes a leave with no start
+// date: the request pins its start to the proposal day, the end date is
+// checked against that day, and the case opened by the supervisor's approval
+// keeps it. An approval after the start day has passed opens no case.
+func TestE3cUndatedLeaveStartsOnProposalDay(t *testing.T) {
 	t.Parallel()
-	fx := newE3bFixture(t, "000000702", "Vera", "Vale")
-	end := fixedInstant.AddDate(0, 36, 0).Format("2006-01-02")
-	c, err := fx.s.svc.OpenSuspensionCase(t.Context(), e3bSupervisor, "req-e3c-36",
-		fx.app.Taxpayer.TIN, fx.vat.Reference, SuspensionCaseRequest{
-			ReasonCode: e3bStringPtr(SuspensionReasonStudyLeave), EndDate: e3bStringPtr(end),
+	for _, tc := range []struct {
+		name, number, given, family string
+		approveAfterDays            int
+		status                      int
+	}{
+		{"approved on the proposal day", "000000715", "Ines", "Iris", 0, http.StatusOK},
+		{"approved after the start day", "000000716", "Jude", "Jasper", 1, http.StatusConflict},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fx := newE3bFixture(t, tc.number, tc.given, tc.family)
+			clk := useMutableClock(t, fx.s)
+			terms := e3cLeaveTerms(SuspensionReasonStudyLeave, e3cDay(20))
+			terms["event_date"] = nil
+			proposal := e3bProposeSuspension(t, fx, fx.vat, "undated leave", terms)
+			assertStatus(t, proposal, http.StatusOK)
+			statusReq := decodeTypeStatusRequest(t, proposal)
+			requireEqual(t, "request start", statusReq.EventDate, fixedInstant.Format(isoDateLayout))
+			clk.Set(fixedInstant.AddDate(0, 0, tc.approveAfterDays))
+			rec := fx.s.request(t, tokenCheckerA, http.MethodPost,
+				typeStatusDecisionPath(fx.app.Taxpayer.TIN, fx.vat.Reference, statusReq.Reference, "approve"),
+				actionBody(t, statusReq.TargetRevision, "verified"), "")
+			assertStatus(t, rec, tc.status)
+			if tc.status != http.StatusOK {
+				requireEqual(t, "suspension cases", scalarInt(t, fx.s.store, `SELECT count(*) FROM suspension_case`), int64(0))
+				requireEqual(t, "request state", scalarString(t, fx.s.store,
+					`SELECT decision_state FROM type_registration_status_request WHERE reference = $1`, statusReq.Reference),
+					TypeStatusRequestPending)
+				return
+			}
+			c := e3bStoredCase(t, fx, requireSuspensionCaseReference(t, decodeTypeRegistration(t, rec)))
+			requireEqual(t, "case start", c.StartDate, fixedInstant.Format(isoDateLayout))
+			requireEqual(t, "case end", c.EndDate, e3cDay(20))
 		})
-	if err != nil {
-		t.Fatalf("open exactly at limit: %v", err)
-	}
-	if c.StartDate != fixedInstant.Format("2006-01-02") || c.EndDate != end ||
-		c.ReasonCode != SuspensionReasonStudyLeave || c.Reason != "Study leave" {
-		t.Fatalf("opened case = %+v, want study leave ending %s with label reason", c, end)
 	}
 }
 
 func TestE3cCase5And6ExtensionEvidenceAndEndDate(t *testing.T) {
 	t.Parallel()
 	fx := newE3bFixture(t, "000000703", "Wade", "Willow")
-	originalEnd := fixedInstant.AddDate(0, 12, 0).Format("2006-01-02")
+	originalEnd := fixedInstant.AddDate(0, 12, 0).Format(isoDateLayout)
 	c := e3cApprovedLeave(t, fx, SuspensionReasonStudyLeave, originalEnd)
-	newEnd := fixedInstant.AddDate(0, 24, 0).Format("2006-01-02")
+	newEnd := fixedInstant.AddDate(0, 24, 0).Format(isoDateLayout)
 
-	_, err := fx.s.svc.ExtendSuspensionCase(t.Context(), e3bFinalChecker, "req-e3c-ext-no-evidence",
-		c.Reference, SuspensionExtensionRequest{EndDate: e3bStringPtr(newEnd)})
-	e3cAssertIssue(t, err, "/evidence_references", SuspensionValidationEvidenceRequired)
-	var evidenceValidation *party.ValidationError
-	if !errors.As(err, &evidenceValidation) {
-		t.Fatalf("evidence error = %v, want validation error", err)
+	noEvidence := e3cExtend(t, fx, c.Reference, map[string]any{"end_date": newEnd})
+	e3cAssertRouteIssue(t, noEvidence, "/evidence_references", SuspensionValidationEvidenceRequired)
+	for _, issue := range decodeProblem(t, noEvidence).Errors {
+		if issue.Reason == SuspensionValidationDurationExceeded {
+			t.Fatal("evidence error reason must be distinct from the duration error")
+		}
 	}
-	if evidenceValidation.Issues[0].Reason == SuspensionValidationDurationExceeded {
-		t.Fatal("evidence error reason must be distinct from the duration error")
-	}
+	tooFar := fixedInstant.AddDate(0, 37, 0).Format(isoDateLayout)
+	e3cAssertRouteIssue(t, e3cExtend(t, fx, c.Reference, map[string]any{
+		"end_date": tooFar, "evidence_references": []string{"EVIDENCE-E3C-1"},
+	}), "/end_date", SuspensionValidationDurationExceeded)
+	requireEqual(t, "end date after refusals", e3bStoredCase(t, fx, c.Reference).EndDate, originalEnd)
 
-	tooFar := fixedInstant.AddDate(0, 37, 0).Format("2006-01-02")
-	_, err = fx.s.svc.ExtendSuspensionCase(t.Context(), e3bFinalChecker, "req-e3c-ext-too-far",
-		c.Reference, SuspensionExtensionRequest{
-			EndDate: e3bStringPtr(tooFar), EvidenceReferences: []string{"EVIDENCE-E3C-1"},
-		})
-	e3cAssertIssue(t, err, "/end_date", SuspensionValidationDurationExceeded)
-
-	extended, err := fx.s.svc.ExtendSuspensionCase(t.Context(), e3bFinalChecker, "req-e3c-ext-ok",
-		c.Reference, SuspensionExtensionRequest{
-			Revision: e3bIntPtr(c.Revision), EndDate: e3bStringPtr(newEnd),
-			EvidenceReferences: []string{" EVIDENCE-E3C-1 ", "EVIDENCE-E3C-1"},
-			Reason:             e3bStringPtr("medical grounds"),
-		})
-	if err != nil {
-		t.Fatalf("extend with evidence: %v", err)
-	}
+	rec := e3cExtend(t, fx, c.Reference, map[string]any{
+		"revision": c.Revision, "end_date": newEnd,
+		"evidence_references": []string{" EVIDENCE-E3C-1 ", "EVIDENCE-E3C-1"}, "reason": "medical grounds",
+	})
+	assertStatus(t, rec, http.StatusOK)
+	extended := decodeSuspensionCaseForTest(t, rec)
 	if extended.EndDate != newEnd || extended.Revision != c.Revision+1 {
 		t.Fatalf("extended case = %+v, want end %s revision %d", extended, newEnd, c.Revision+1)
 	}
@@ -317,12 +378,9 @@ func TestE3cCase10AcceptedExtensionMovesExpiry(t *testing.T) {
 	originalEnd := e3cDay(60)
 	newEnd := e3cDay(240)
 	c := e3cApprovedLeave(t, fx, SuspensionReasonStudyLeave, originalEnd)
-	if _, err := fx.s.svc.ExtendSuspensionCase(t.Context(), e3bFinalChecker, "req-e3c-extend-before",
-		c.Reference, SuspensionExtensionRequest{
-			EndDate: e3bStringPtr(newEnd), EvidenceReferences: []string{"EVIDENCE-E3C-2"},
-		}); err != nil {
-		t.Fatalf("extend before expiry: %v", err)
-	}
+	assertStatus(t, e3cExtend(t, fx, c.Reference, map[string]any{
+		"end_date": newEnd, "evidence_references": []string{"EVIDENCE-E3C-2"},
+	}), http.StatusOK)
 	clk.Set(fixedInstant.AddDate(0, 0, 60))
 	result := e3aRunDaily(t, fx.s.svc, "req-e3c-original-end")
 	if result.SuspensionWarningsSent != 0 || result.SuspensionReviewTasksCreated != 0 ||
@@ -395,18 +453,8 @@ func TestE3cCase11WithdrawnCaseProducesNothing(t *testing.T) {
 	t.Parallel()
 	fx := newE3bFixture(t, "000000710", "Dina", "Dawn")
 	clk := useMutableClock(t, fx.s)
-	c, err := fx.s.svc.OpenSuspensionCase(t.Context(), e3bSupervisor, "req-e3c-withdraw-open",
-		fx.app.Taxpayer.TIN, fx.vat.Reference, SuspensionCaseRequest{
-			Reason: e3bStringPtr("planned leave"), ReasonCode: e3bStringPtr(SuspensionReasonStudyLeave),
-			EndDate: e3bStringPtr(e3cDay(60)),
-		})
-	if err != nil {
-		t.Fatalf("open case: %v", err)
-	}
-	if _, err := fx.s.svc.WithdrawSuspensionCase(t.Context(), e3bFinalChecker, "req-e3c-withdraw",
-		c.Reference, SuspensionCaseDecisionRequest{Reason: e3bStringPtr("withdrawn")}); err != nil {
-		t.Fatalf("withdraw case: %v", err)
-	}
+	c := e3bOpenCaseFor(t, fx, fx.vat, "planned leave", e3cLeaveTerms(SuspensionReasonStudyLeave, e3cDay(60)))
+	assertStatus(t, e3bDecide(t, fx, e3bFinalToken, c.Reference, "withdraw", e3fReasonBody(t, "withdrawn")), http.StatusOK)
 	clk.Set(fixedInstant.AddDate(0, 0, 60))
 	result := e3aRunDaily(t, fx.s.svc, "req-e3c-withdrawn")
 	if result.SuspensionWarningsSent != 0 || result.SuspensionReviewTasksCreated != 0 ||
@@ -571,30 +619,38 @@ func TestE3cParseRequestValidationEdges(t *testing.T) {
 	pack := e3cPackWithLeadDays(t, 30)
 	start := "2026-12-15"
 
-	_, err := parseSuspensionCaseRequest(SuspensionCaseRequest{
-		Reason: e3bStringPtr("legacy"), EndDate: e3bStringPtr("2027-01-01"),
-	}, start, pack)
+	suspended := TypeStatusProposalSuspended
+	_, err := parseSuspensionTerms(TypeStatusProposalRequest{EndDate: e3bStringPtr("2027-01-01")}, suspended, start, pack)
 	e3cAssertIssue(t, err, "/reason_code", reasonMissing)
 
-	_, err = parseSuspensionCaseRequest(SuspensionCaseRequest{
+	_, err = parseSuspensionTerms(TypeStatusProposalRequest{
 		ReasonCode: e3bStringPtr("unknown"), EndDate: e3bStringPtr("2027-01-01"),
-	}, start, pack)
+	}, suspended, start, pack)
 	e3cAssertIssue(t, err, "/reason_code", SuspensionValidationReasonUnknown)
 
-	longReason := strings.Repeat("x", 501)
-	_, err = parseSuspensionCaseRequest(SuspensionCaseRequest{
-		Reason: e3bStringPtr(longReason), ReasonCode: e3bStringPtr(SuspensionReasonStudyLeave),
-		EndDate: e3bStringPtr("2027-01-01"),
-	}, start, pack)
-	e3cAssertIssue(t, err, "/reason", "too_long")
+	_, err = parseSuspensionTerms(TypeStatusProposalRequest{ReasonCode: e3bStringPtr(SuspensionReasonStudyLeave)},
+		suspended, start, pack)
+	e3cAssertIssue(t, err, "/end_date", reasonMissing)
 
-	parsed, err := parseSuspensionCaseRequest(SuspensionCaseRequest{
-		Reason: e3bStringPtr("custom reason"), ReasonCode: e3bStringPtr(SuspensionReasonSeasonalHalt),
-		EndDate: e3bStringPtr("2027-01-01"), EvidenceReferences: []string{" REF-1 ", "REF-1"},
-	}, start, pack)
-	if err != nil || parsed.Reason != "custom reason" || parsed.ReasonCode != SuspensionReasonSeasonalHalt ||
+	for _, pointer := range []string{"/reason_code", "/end_date", "/evidence_references"} {
+		_, err = parseSuspensionTerms(TypeStatusProposalRequest{
+			ReasonCode: e3bStringPtr(SuspensionReasonStudyLeave), EndDate: e3bStringPtr("2027-01-01"),
+			EvidenceReferences: []string{"REF-1"},
+		}, TypeStatusProposalReactivate, start, pack)
+		e3cAssertIssue(t, err, pointer, reasonNotAllowed)
+	}
+
+	parsed, err := parseSuspensionTerms(TypeStatusProposalRequest{
+		ReasonCode: e3bStringPtr(SuspensionReasonSeasonalHalt),
+		EndDate:    e3bStringPtr("2027-01-01"), EvidenceReferences: []string{" REF-1 ", "REF-1"},
+	}, suspended, start, pack)
+	if err != nil || parsed.ReasonCode != SuspensionReasonSeasonalHalt || parsed.EndDate != "2027-01-01" ||
 		len(parsed.EvidenceReferences) != 1 || parsed.EvidenceReferences[0] != "REF-1" {
-		t.Fatalf("parsed case request = %+v err=%v", parsed, err)
+		t.Fatalf("parsed suspension terms = %+v err=%v", parsed, err)
+	}
+	if plain, err := parseSuspensionTerms(TypeStatusProposalRequest{}, suspended, start, pack); err != nil ||
+		plain.ReasonCode != "" || plain.EndDate != "" || plain.EvidenceReferences != nil {
+		t.Fatalf("reason-only suspension terms = %+v err=%v", plain, err)
 	}
 
 	caseRef := SuspensionCase{ReasonCode: "", EndDate: "2027-01-01"}
@@ -628,43 +684,27 @@ func TestE3cStoreHelpersAndExpiryFailurePaths(t *testing.T) {
 	fx := newE3bFixture(t, "000000712", "Faye", "Fir")
 	ctx := t.Context()
 	c := e3cApprovedLeave(t, fx, SuspensionReasonStudyLeave, e3cDay(60))
+	assertStatus(t, e3bProposeSuspension(t, fx, fx.vat, "already suspended", nil), http.StatusConflict)
 
-	e3cAssertExtensionErrors(ctx, t, fx, c)
+	e3cAssertExtensionErrors(t, fx, c)
 	e3cAssertQueueAndMonitorErrors(ctx, t, fx, c)
 	e3cAssertClosedStoreErrors(ctx, t, fx, c)
 }
 
-func e3cAssertExtensionErrors(ctx context.Context, t *testing.T, fx *e3bFixture, c SuspensionCase) {
+func e3cAssertExtensionErrors(t *testing.T, fx *e3bFixture, c SuspensionCase) {
 	t.Helper()
-	if _, err := fx.s.svc.ExtendSuspensionCase(ctx, e3bFinalChecker, "req-e3c-stale",
-		c.Reference, SuspensionExtensionRequest{
-			Revision: e3bIntPtr(c.Revision + 5), EndDate: e3bStringPtr(e3cDay(90)),
-			EvidenceReferences: []string{"EVIDENCE-E3C-3"},
-		}); !errors.Is(err, ErrStaleRevision) {
-		t.Fatalf("stale extension error = %v, want ErrStaleRevision", err)
+	body := map[string]any{
+		"revision": c.Revision + 5, "end_date": e3cDay(90), "evidence_references": []string{"EVIDENCE-E3C-3"},
 	}
-	if _, err := fx.s.svc.ExtendSuspensionCase(ctx, e3bFinalChecker, "req-e3c-missing",
-		"missing-case", SuspensionExtensionRequest{EndDate: e3bStringPtr(e3cDay(90))}); err == nil {
-		t.Fatal("extension of missing case = nil error")
-	}
-	var notFound *SuspensionCaseNotFoundError
-	_, err := fx.s.svc.ExtendSuspensionCase(ctx, e3bFinalChecker, "req-e3c-missing-2",
-		"missing-case", SuspensionExtensionRequest{EndDate: e3bStringPtr(e3cDay(90))})
-	if !errors.As(err, &notFound) {
-		t.Fatalf("missing case error = %v, want SuspensionCaseNotFoundError", err)
-	}
+	assertStatus(t, e3cExtend(t, fx, c.Reference, body), http.StatusConflict)
+	delete(body, "revision")
+	assertStatus(t, e3cExtend(t, fx, "missing-case", body), http.StatusNotFound)
+	assertStatus(t, e3bDecide(t, fx, tokenMakerA, c.Reference, "extensions", mustJSON(t, body)), http.StatusForbidden)
+	requireEqual(t, "end date after refusals", e3hCaseEndDate(t, fx, c.Reference), e3cDay(60))
 }
 
 func e3cAssertQueueAndMonitorErrors(ctx context.Context, t *testing.T, fx *e3bFixture, c SuspensionCase) {
 	t.Helper()
-	withdrawn, err := fx.s.svc.OpenSuspensionCase(ctx, e3bSupervisor, "req-e3c-open-withdrawn",
-		fx.app.Taxpayer.TIN, fx.vat.Reference, SuspensionCaseRequest{
-			Reason: e3bStringPtr("already suspended"),
-		})
-	if err == nil {
-		t.Fatalf("opening a second case while suspended = %+v, want refusal", withdrawn)
-	}
-
 	emptyQueue, err := fx.s.svc.SuspensionReviewQueue(ctx, e3bFinalChecker, "req-e3c-empty-queue")
 	if err != nil || len(emptyQueue) != 0 {
 		t.Fatalf("empty suspension review queue = %+v %v", emptyQueue, err)
@@ -740,24 +780,11 @@ func TestE3cExtensionAfterClose(t *testing.T) {
 	t.Parallel()
 	fx := newE3bFixture(t, "000000713", "Gale", "Grove")
 	ctx := t.Context()
-	c, err := fx.s.svc.OpenSuspensionCase(ctx, e3bSupervisor, "req-e3c-open-wd",
-		fx.app.Taxpayer.TIN, fx.vat.Reference, SuspensionCaseRequest{
-			Reason: e3bStringPtr("withdraw me"), ReasonCode: e3bStringPtr(SuspensionReasonStudyLeave),
-			EndDate: e3bStringPtr(e3cDay(60)),
-		})
-	if err != nil {
-		t.Fatalf("open case: %v", err)
-	}
-	if _, err := fx.s.svc.WithdrawSuspensionCase(ctx, e3bFinalChecker, "req-e3c-wd",
-		c.Reference, SuspensionCaseDecisionRequest{Reason: e3bStringPtr("withdrawn")}); err != nil {
-		t.Fatalf("withdraw case: %v", err)
-	}
-	var closed *SuspensionCaseClosedError
-	_, err = fx.s.svc.ExtendSuspensionCase(ctx, e3bFinalChecker, "req-e3c-ext-wd",
-		c.Reference, SuspensionExtensionRequest{EndDate: e3bStringPtr(e3cDay(90))})
-	if !errors.As(err, &closed) {
-		t.Fatalf("extension after withdrawal = %v, want SuspensionCaseClosedError", err)
-	}
+	c := e3bOpenCaseFor(t, fx, fx.vat, "withdraw me", e3cLeaveTerms(SuspensionReasonStudyLeave, e3cDay(60)))
+	assertStatus(t, e3bDecide(t, fx, e3bFinalToken, c.Reference, "withdraw", e3fReasonBody(t, "withdrawn")), http.StatusOK)
+	assertStatus(t, e3cExtend(t, fx, c.Reference, map[string]any{
+		"end_date": e3cDay(90), "evidence_references": []string{"EVIDENCE-E3C-5"},
+	}), http.StatusConflict)
 
 	fx2 := newE3bFixture(t, "000000714", "Hana", "Hazel")
 	executed := e3cApprovedLeave(t, fx2, SuspensionReasonStudyLeave, e3cDay(60))
@@ -783,11 +810,7 @@ func TestE3cExtensionAfterClose(t *testing.T) {
 		TypeStatusDecisionRequest{Reason: e3bStringPtr("approve closure")}); err != nil {
 		t.Fatalf("approve closure: %v", err)
 	}
-	_, err = fx2.s.svc.ExtendSuspensionCase(ctx, e3bFinalChecker, "req-e3c-ext-closed",
-		executed.Reference, SuspensionExtensionRequest{
-			EndDate: e3bStringPtr(e3cDay(120)), EvidenceReferences: []string{"EVIDENCE-E3C-4"},
-		})
-	if !errors.Is(err, ErrStateConflict) {
-		t.Fatalf("extension after registration closure = %v, want ErrStateConflict", err)
-	}
+	assertStatus(t, e3cExtend(t, fx2, executed.Reference, map[string]any{
+		"end_date": e3cDay(120), "evidence_references": []string{"EVIDENCE-E3C-4"},
+	}), http.StatusConflict)
 }

@@ -942,15 +942,15 @@ func parseTypeStatusProposedState(value *string, issues *issueList) string {
 	return proposed
 }
 
-func parseTypeStatusEvidence(req TypeStatusProposalRequest, proposed, today string, suspensionStart bool, issues *issueList) (supporting, eventDate string) {
-	if req.SupportingReference != nil {
-		supporting = *req.SupportingReference
+func parseTypeStatusEvidence(supportingReference, eventDay *string, proposed, today string, suspensionStart bool, issues *issueList) (supporting, eventDate string) {
+	if supportingReference != nil {
+		supporting = *supportingReference
 		if utf8.RuneCountInString(supporting) > 160 {
 			issues.add(supportingReferencePointer, "too_long", "supporting reference must be at most 160 characters")
 		}
 	}
-	if req.EventDate != nil {
-		eventDate = strings.TrimSpace(*req.EventDate)
+	if eventDay != nil {
+		eventDate = strings.TrimSpace(*eventDay)
 	}
 	required := proposed == TypeStatusProposalReactivate || proposed == TypeStatusProposalClose ||
 		proposed == TaxpayerStatusDeregistered || proposed == TaxpayerStatusDeceased
@@ -981,7 +981,8 @@ func parseTypeStatusProposal(req TypeStatusProposalRequest, reg TypeRegistration
 	revision := parseOptionalTypeRevision(req.Revision, &issues)
 	reason = parseRequiredReason(req.Reason, &issues)
 	proposed = parseTypeStatusProposedState(req.ProposedState, &issues)
-	supporting, eventDate = parseTypeStatusEvidence(req, proposed, today, proposed == TypeStatusProposalSuspended, &issues)
+	supporting, eventDate = parseTypeStatusEvidence(req.SupportingReference, req.EventDate, proposed, today,
+		proposed == TypeStatusProposalSuspended, &issues)
 	if len(issues) > 0 {
 		return "", "", "", "", validationError(issues)
 	}
@@ -1081,12 +1082,21 @@ func (s *Service) proposeTypeStatusCore(ctx context.Context, tx pgx.Tx, in typeS
 	if err != nil {
 		return TypeStatusRequest{}, err
 	}
+	startDay := eventDate
+	if startDay == "" {
+		startDay = today
+	}
+	terms, err := parseSuspensionTerms(in.req, proposed, startDay, s.pack)
+	if err != nil {
+		return TypeStatusRequest{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
+	}
 	statusReq := TypeStatusRequest{
 		Reference: typeStatusRequestReference(), Registration: data.reg.Reference,
 		TargetRevision: data.reg.Revision, PreviousState: data.reg.State,
 		ProposedState: proposed, Reason: reason, SupportingReference: supporting,
 		EventDate: eventDate, Owner: data.partyInfo.Owner, Maker: string(actor.ID),
 		DecisionState: TypeStatusRequestPending, CreatedAt: now, UpdatedAt: now,
+		ReasonCode: terms.ReasonCode, EndDate: terms.EndDate, EvidenceReferences: terms.EvidenceReferences,
 	}
 	var closingCase TaxpayerStatusRequest
 	var closingPlan *groundVerificationPlan

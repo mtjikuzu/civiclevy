@@ -238,14 +238,11 @@ func TestE3fAllPrerequisitesFiledInitiatesOnePendingCaseAndLocks(t *testing.T) {
 	if got := scalarInt(t, s.store, `SELECT count(*) FROM suspension_case`); got != 1 {
 		t.Fatalf("cases after alias replay = %d, want 1", got)
 	}
-	_, err := s.svc.OpenSuspensionCase(t.Context(), e3bSupervisor, "req-e3f-direct-open",
-		app.Taxpayer.TIN, vat.Reference, SuspensionCaseRequest{Reason: e3bStringPtr("duplicate")})
-	var locked *SuspensionLockedError
-	if !errors.As(err, &locked) {
-		t.Fatalf("direct second case open = %v, want SuspensionLockedError", err)
-	}
+	second := s.request(t, tokenMakerA, http.MethodPost, typeStatusRequestsPath(app.Taxpayer.TIN, vat.Reference),
+		proposeStatusBody(t, 1, TypeStatusProposalSuspended, "duplicate", map[string]any{"event_date": today}), "")
+	assertStatus(t, second, http.StatusConflict)
 	if got := scalarInt(t, s.store, `SELECT count(*) FROM suspension_case`); got != 1 {
-		t.Fatalf("cases after direct second open = %d, want 1", got)
+		t.Fatalf("cases after second proposal = %d, want 1", got)
 	}
 }
 
@@ -583,13 +580,11 @@ func TestE3fDirectServiceAndRepositorySuspensionGuards(t *testing.T) {
 		t.Fatalf("account after direct repository shortcuts = %q, want active", got)
 	}
 
-	c, err := s.svc.OpenSuspensionCase(ctx, e3bSupervisor, "req-e3f-guard-open",
-		app.Taxpayer.TIN, vat.Reference, SuspensionCaseRequest{Reason: e3bStringPtr("guard")})
-	if err != nil {
-		t.Fatalf("open case: %v", err)
-	}
-	_, err = s.svc.ApproveSuspensionCase(ctx, e3bFinalChecker, "req-e3f-guard-final",
-		c.Reference, SuspensionCaseDecisionRequest{})
+	statusReq := e3fProposeSuspension(t, s, tokenMakerA, app.Taxpayer.TIN, vat.Reference)
+	first, _, _ := e3fDecisionPaths(app.Taxpayer.TIN, vat.Reference, statusReq.Reference)
+	caseRef := requireSuspensionCaseReference(t, e3fApproveStatus(t, s, first))
+	_, err := s.svc.ApproveSuspensionCase(ctx, e3bFinalChecker, "req-e3f-guard-final",
+		caseRef, SuspensionCaseDecisionRequest{})
 	var blocked *SuspensionBlockedError
 	if !errors.As(err, &blocked) {
 		t.Fatalf("direct final decision without gates = %v, want SuspensionBlockedError", err)
@@ -613,7 +608,7 @@ func TestE3fDirectServiceAndRepositorySuspensionGuards(t *testing.T) {
 	if !errors.Is(transitionErr, ErrSuspensionClearanceRequired) {
 		t.Fatalf("direct status transition to suspended error = %v, want ErrSuspensionClearanceRequired", transitionErr)
 	}
-	if got := e3fCaseState(t, s, c.Reference); got != SuspensionCaseStateOpened {
+	if got := e3fCaseState(t, s, caseRef); got != SuspensionCaseStateOpened {
 		t.Fatalf("case state after blocked direct path = %q, want opened", got)
 	}
 }

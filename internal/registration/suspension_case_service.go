@@ -2,7 +2,6 @@ package registration
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"sort"
@@ -24,156 +23,10 @@ const defaultSuspensionTaskSLADays = 2
 // pack edition whose thresholds produced the outcome.
 const suspensionDetailPackVersion = "pack_version"
 
-func suspensionCaseReference() string {
-	return "suspcase-" + strings.ToLower(rand.Text())
-}
-
-// OpenSuspensionCase is supervisor approval of a suspension request for one
-// active tax type. It opens a pending case bound to that single tax type,
-// which locks conflicting maintenance and transfers until the case closes.
-func (s *Service) OpenSuspensionCase(ctx context.Context, actor auth.Principal, requestID, tin, reference string,
-	req SuspensionCaseRequest) (SuspensionCase, error) {
-	if s.store == nil {
-		return SuspensionCase{}, fmt.Errorf("open suspension case: store unavailable")
-	}
-	now := s.clock.Now().UTC()
-	startDate := suspensionToday(now)
-	var out SuspensionCase
-	err := s.store.WithTx(auth.WithPrincipal(ctx, actor), func(ctx context.Context, tx pgx.Tx) error {
-		data, parsed, err := s.validateSuspensionCaseRequestTx(ctx, tx, actor, tin, reference, req, startDate)
-		if err != nil {
-			return err
-		}
-		c := newSuspensionCase(actor, data, parsed, startDate, now)
-		if err := s.insertSuspensionCaseWithHistoryTx(ctx, tx, actor, requestID, data, parsed, c); err != nil {
-			return err
-		}
-		out = c
-		return nil
-	})
-	if err != nil {
-		return SuspensionCase{}, unwrapRefusal(err)
-	}
-	return out, nil
-}
-
-// validateSuspensionCaseRequestTx loads the registration, authorizes the actor,
-// parses the request and checks revision, state and pending-case guards.
-func (s *Service) validateSuspensionCaseRequestTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	tin, reference string, req SuspensionCaseRequest, startDate string,
-) (typeActionContext, parsedSuspensionRequest, error) {
-	data, err := s.loadTypeActionContext(ctx, tx, tin, reference)
-	if err != nil {
-		return typeActionContext{}, parsedSuspensionRequest{}, err
-	}
-	if err := s.authorizeSuspensionChecker(ctx, tx, actor, data); err != nil {
-		return typeActionContext{}, parsedSuspensionRequest{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
-	}
-	if err := s.checkTypeMove(data, TypeStatusProposalSuspended); err != nil {
-		return typeActionContext{}, parsedSuspensionRequest{}, err
-	}
-	parsed, err := parseSuspensionCaseRequest(req, startDate, s.pack)
-	if err != nil {
-		return typeActionContext{}, parsedSuspensionRequest{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
-	}
-	if req.Revision != nil && *req.Revision != data.reg.Revision {
-		return typeActionContext{}, parsedSuspensionRequest{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStaleRevision)
-	}
-	if data.reg.State != TypeRegistrationStateActive {
-		return typeActionContext{}, parsedSuspensionRequest{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
-	}
-	pending, err := pendingSuspensionCaseForRegistration(ctx, tx, data.reg.Reference)
-	if err != nil {
-		return typeActionContext{}, parsedSuspensionRequest{}, err
-	}
-	if pending != "" {
-		return typeActionContext{}, parsedSuspensionRequest{}, refuse(data.partyInfo.Reference, data.partyInfo.Office,
-			&SuspensionLockedError{TaxType: data.reg.Type, CaseReference: pending, Operation: TaxTypeOperationMaintenance})
-	}
-	return data, parsed, nil
-}
-
-func newSuspensionCase(actor auth.Principal, data typeActionContext, parsed parsedSuspensionRequest,
-	startDate string, now time.Time,
-) SuspensionCase {
-	return SuspensionCase{
-		Reference: suspensionCaseReference(), Registration: data.reg.Reference,
-		Taxpayer: data.taxpayer.Reference, TaxType: data.reg.Type,
-		State: SuspensionCaseStateOpened, Revision: 1,
-		Supervisor: string(actor.ID), Reason: parsed.Reason,
-		ReasonCode: parsed.ReasonCode, StartDate: startDate,
-		EndDate: parsed.EndDate, EvidenceReferences: parsed.EvidenceReferences,
-		CreatedAt: now, UpdatedAt: now, Checks: []SuspensionCheck{},
-	}
-}
-
-func (s *Service) insertSuspensionCaseWithHistoryTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID string, data typeActionContext, parsed parsedSuspensionRequest,
-	c SuspensionCase,
-) error {
-	if err := insertSuspensionCase(ctx, tx, c); err != nil {
-		if isUniqueViolation(err) || isSuspensionLockViolation(err) {
-			return refuse(data.partyInfo.Reference, data.partyInfo.Office,
-				&SuspensionLockedError{TaxType: data.reg.Type, Operation: TaxTypeOperationMaintenance})
-		}
-		return err
-	}
-	if err := Reserve(ctx, tx, Reservation{
-		Taxpayer: data.taxpayer.Reference, Registration: data.reg.Reference,
-		HolderKind: ReservationHolderSuspension, HolderID: c.Reference,
-	}, c.CreatedAt); err != nil {
-		if errors.Is(err, ErrReservationConflict) {
-			return refuse(data.partyInfo.Reference, data.partyInfo.Office, reserveConflict(err))
-		}
-		return err
-	}
-	if err := s.recordOpenedCase(ctx, tx, actor, requestID, c); err != nil {
-		return err
-	}
-	return s.writeHistory(ctx, tx, historyInput{target: data.reg.Reference, revision: data.reg.Revision, action: ActionSuspensionCaseOpened, actor: actor.ID, office: data.partyInfo.Office, previous: data.reg.State, next: data.reg.State, changed: []string{fieldSuspensionCase}, reason: parsed.Reason, purpose: taxTypeRegistrationPurpose, channel: channelStaff, requestID: requestID})
-}
-
-// EvaluateSuspensionCaseChecks queries all three local adapters, records each
-// outcome and timestamp on the case, routes balances, escalates overdue
-// unposted returns and sets the case cleared or blocked.
-func (s *Service) EvaluateSuspensionCaseChecks(ctx context.Context, actor auth.Principal, requestID,
-	reference string) (SuspensionCase, error) {
-	if s.store == nil {
-		return SuspensionCase{}, fmt.Errorf("evaluate suspension checks: store unavailable")
-	}
-	now := s.clock.Now().UTC()
-	var out SuspensionCase
-	err := s.store.WithTx(auth.WithPrincipal(ctx, actor), func(ctx context.Context, tx pgx.Tx) error {
-		c, found, err := loadSuspensionCase(ctx, tx, reference, true)
-		if err != nil {
-			return err
-		}
-		if !found {
-			return &SuspensionCaseNotFoundError{Reference: reference}
-		}
-		if IsTerminalSuspensionCaseState(c.State) {
-			return &SuspensionCaseClosedError{Reference: c.Reference, State: c.State}
-		}
-		data, err := loadSuspensionContext(ctx, tx, c, false)
-		if err != nil {
-			return err
-		}
-		if err := s.authorizeSuspensionEvaluator(actor, data.partyInfo); err != nil {
-			return refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
-		}
-		evaluated, err := s.applySuspensionCaseEvaluationTx(ctx, tx, actor, requestID, c, data, now)
-		if err != nil {
-			return err
-		}
-		out = evaluated
-		return nil
-	})
-	if err != nil {
-		return SuspensionCase{}, unwrapRefusal(err)
-	}
-	return out, nil
-}
-
+// applySuspensionCaseEvaluationTx queries all three local adapters, records
+// each outcome and timestamp on the case, routes balances, escalates overdue
+// unposted returns and sets the case cleared or blocked. The daily run calls
+// it for every pending case.
 func (s *Service) applySuspensionCaseEvaluationTx(ctx context.Context, tx pgx.Tx,
 	actor auth.Principal, requestID string, c SuspensionCase, data typeActionContext,
 	now time.Time) (SuspensionCase, error) {
@@ -845,29 +698,6 @@ func (s *Service) applySuspensionCaseClosureTx(ctx context.Context, tx pgx.Tx, i
 	c.FinalChecker = string(actor.ID)
 	c.ClosedAt = &now
 	c.UpdatedAt = now
-	return c, nil
-}
-
-// GetSuspensionCase reads one case with its recorded checks.
-func (s *Service) GetSuspensionCase(ctx context.Context, reference string) (SuspensionCase, error) {
-	if s.store == nil {
-		return SuspensionCase{}, fmt.Errorf("get suspension case: store unavailable")
-	}
-	c, found, err := loadSuspensionCase(ctx, s.store, reference, false)
-	if err != nil {
-		return SuspensionCase{}, err
-	}
-	if !found {
-		return SuspensionCase{}, &SuspensionCaseNotFoundError{Reference: reference}
-	}
-	checks, err := loadSuspensionChecks(ctx, s.store, reference)
-	if err != nil {
-		return SuspensionCase{}, err
-	}
-	c.Checks = checks
-	if err := hydrateSuspensionReview(ctx, s.store, &c); err != nil {
-		return SuspensionCase{}, err
-	}
 	return c, nil
 }
 

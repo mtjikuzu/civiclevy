@@ -6866,6 +6866,86 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/suspension-cases/{reference}/reject:
+    parameters:
+      - $ref: '#/components/parameters/ReferencePath'
+    post:
+      operationId: post_api_v1_suspension_cases_reference_reject
+      tags: [Tax types]
+      summary: Reject an open suspension case
+      description: Closes an open suspension case as rejected with a required reason. The tax type stays in its current state, its maintenance and transfer lock is released, and no owner notice or Filing pause is written. A closed case, a stale revision or a missing reason is refused without side effects.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [checker]
+        ownership: checker_same_office_independent
+        office: party_same_office
+        separation_of_duties: true
+        requires_principal: true
+        description: A checker whose office is in scope and matches the party's serving office, independent of the type registration's contributors, closes an open suspension case with a reason without suspending the tax type.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SuspensionCaseDecisionRequest' }
+            examples:
+              example: { $ref: '#/components/examples/SuspensionCaseDecisionRequestExample' }
+      responses:
+        '200':
+          description: Rejected suspension case
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SuspensionCase' }
+              examples:
+                example: { $ref: '#/components/examples/SuspensionCaseExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/suspension-cases/{reference}/withdraw:
+    parameters:
+      - $ref: '#/components/parameters/ReferencePath'
+    post:
+      operationId: post_api_v1_suspension_cases_reference_withdraw
+      tags: [Tax types]
+      summary: Withdraw an open suspension case
+      description: Closes an open suspension case as withdrawn at the requester's or supervisor's request, with a required reason. The tax type stays in its current state, its maintenance and transfer lock is released, and no owner notice or Filing pause is written. A closed case, a stale revision or a missing reason is refused without side effects.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [checker]
+        ownership: checker_same_office_independent
+        office: party_same_office
+        separation_of_duties: true
+        requires_principal: true
+        description: A checker whose office is in scope and matches the party's serving office, independent of the type registration's contributors, closes an open suspension case with a reason without suspending the tax type.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SuspensionCaseDecisionRequest' }
+            examples:
+              example: { $ref: '#/components/examples/SuspensionCaseDecisionRequestExample' }
+      responses:
+        '200':
+          description: Withdrawn suspension case
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SuspensionCase' }
+              examples:
+                example: { $ref: '#/components/examples/SuspensionCaseExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/suspension-cases/review-queue:
     get:
       operationId: get_api_v1_suspension_cases_review_queue
@@ -9930,6 +10010,11 @@ components:
         reason: { type: string, maxLength: 500 }
         supporting_reference: { type: string, maxLength: 160 }
         event_date: { type: string, format: date }
+        reason_code: { type: string, description: Pack suspension reason for a time-bound suspension request. }
+        end_date: { type: string, format: date, description: Requested expiry of a reason-coded suspension. }
+        evidence_references:
+          type: array
+          items: { type: string }
         effective_date: { type: string, format: date, description: Date of reinstatement recorded when a reactivation is approved. }
         owner: { type: string, description: Owning principal recorded for the status request. }
         maker: { type: string }
@@ -11855,6 +11940,12 @@ components:
         supporting_reference: { type: string, maxLength: 160, description: Required for reactivation and closure proposals. }
         event_date: { type: string, format: date, description: The requested suspension start must be today or later and defaults to today. Reactivation and closure require a date no later than today. }
         verification: { $ref: '#/components/schemas/DeregistrationVerificationRequest' }
+        reason_code: { type: string, description: "Suspension only. A pack suspension reason such as study_leave or seasonal_halt. It is required with end_date." }
+        end_date: { type: string, format: date, description: "Suspension only. The expiry of a reason-coded suspension. It must fall after the start and within the reason's maximum duration from the start, which is the proposal day when event_date is omitted." }
+        evidence_references:
+          type: array
+          description: Suspension only. Evidence for the suspension, carried into the case so a later extension must add a fresh reference.
+          items: { type: string }
     DeregistrationVerificationRequest:
       type: object
       additionalProperties: false

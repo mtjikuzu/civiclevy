@@ -786,7 +786,7 @@ func r9aCheckParseProposedState(t *testing.T) {
 
 func r9aCheckParseProposal(t *testing.T) {
 	t.Helper()
-	proposal := TypeStatusProposalRequest{
+	proposal := TaxpayerStatusProposalRequest{
 		Revision: stringInt(1), ProposedState: stringPtr(TaxpayerStatusActive),
 		Reason: stringPtr("resume"), SupportingReference: stringPtr("PROOF"), EventDate: stringPtr("2026-12-15"),
 	}

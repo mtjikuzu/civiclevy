@@ -146,6 +146,7 @@ func (s *Service) resolveOrCreateSuspensionCaseTx(ctx context.Context, tx pgx.Tx
 		State: SuspensionCaseStateOpened, Revision: 1,
 		Supervisor: string(actor.ID), Reason: caseReason, StartDate: statusReq.EventDate,
 		CreatedAt: now, UpdatedAt: now, Checks: []SuspensionCheck{},
+		ReasonCode: statusReq.ReasonCode, EndDate: statusReq.EndDate, EvidenceReferences: statusReq.EvidenceReferences,
 	}
 	if err := insertSuspensionCase(ctx, tx, c); err != nil {
 		if isUniqueViolation(err) || isSuspensionLockViolation(err) {

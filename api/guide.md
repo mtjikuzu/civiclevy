@@ -512,6 +512,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/suspension-cases/{reference}/checks/unposted_returns` | `post_api_v1_suspension_cases_reference_checks_unposted_returns` |
 | POST | `/api/v1/suspension-cases/{reference}/checks/balances` | `post_api_v1_suspension_cases_reference_checks_balances` |
 | POST | `/api/v1/suspension-cases/{reference}/approve` | `post_api_v1_suspension_cases_reference_approve` |
+| POST | `/api/v1/suspension-cases/{reference}/reject` | `post_api_v1_suspension_cases_reference_reject` |
+| POST | `/api/v1/suspension-cases/{reference}/withdraw` | `post_api_v1_suspension_cases_reference_withdraw` |
 | GET | `/api/v1/suspension-cases/review-queue` | `get_api_v1_suspension_cases_review_queue` |
 | POST | `/api/v1/suspension-cases/{reference}/extensions` | `post_api_v1_suspension_cases_reference_extensions` |
 | POST | `/api/v1/suspension-cases/{reference}/referrals` | `post_api_v1_suspension_cases_reference_referrals` |
@@ -673,7 +675,17 @@ Operation families:
   Same-day approval suspends immediately. For a future start, the case stays
   `cleared` with a final checker and the type stays active. The daily run
   rechecks the gates before suspending and sending Filing one pause. A failed
-  gate blocks the case and leaves the type active.
+  gate blocks the case and leaves the type active. An independent checker can
+  instead close an open case with a reason through
+  `POST /api/v1/suspension-cases/{reference}/reject` or
+  `POST /api/v1/suspension-cases/{reference}/withdraw`. Either leaves the type
+  in its state, releases its lock and sends no owner notice or Filing pause.
+- **Time-bound suspensions**. A suspension proposal can also carry a pack
+  `reason_code` (such as `study_leave` or `seasonal_halt`), an `end_date` and
+  `evidence_references`. The end date must fall after the start and within the
+  reason's maximum duration, or the proposal is refused with `422`. A proposal
+  without an `event_date` starts on the proposal day. Approval copies all three
+  into the case. These fields are refused on any other proposed state.
 - **Suspension expiry review**: `GET /api/v1/suspension-cases/review-queue` lists approved
   suspensions in the checker's office that are inside the pack warning lead window
   or flagged for review, exposing both reactivation and closure referral options.
