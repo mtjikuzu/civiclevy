@@ -52,7 +52,7 @@ func insertLegalReferral(ctx context.Context, db store.DBTX, r LegalReferral) er
 		return fmt.Errorf("insert legal referral: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
-		return domain.NewConflict(domain.ReasonLegalReferralConflict, "/legal_referral", "legal referral could not be recorded")
+		return domain.NewConflict(domain.ReasonLegalReferralConflict, pointerLegalReferral, "legal referral could not be recorded")
 	}
 	return nil
 }
@@ -390,7 +390,7 @@ func withdrawReferral(ctx context.Context, tx pgx.Tx, reference, reason string, 
 		return fmt.Errorf("withdraw referral: %w", err)
 	}
 	if tag.RowsAffected() != 1 {
-		return domain.NewConflict(domain.ReasonLegalReferralConflict, "/legal_referral", "legal referral is no longer open")
+		return domain.NewConflict(domain.ReasonLegalReferralConflict, pointerLegalReferral, "legal referral is no longer open")
 	}
 	return nil
 }

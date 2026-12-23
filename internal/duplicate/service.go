@@ -974,7 +974,7 @@ func (s *Service) ConfirmPartyTx(ctx context.Context, tx pgx.Tx, cmd PartyComman
 		return Reservation{}, domain.ErrNotFound
 	}
 	if cmd.Revision > 0 && cmd.Revision != existing.Revision {
-		return Reservation{}, domain.NewConflict(domain.ReasonStaleRevision, "/revision", "reservation revision does not match")
+		return Reservation{}, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, "reservation revision does not match")
 	}
 	now := s.clock.Now().UTC()
 	updated, err := updateStateByReference(ctx, tx, existing.Reference, StatePending, StateActive, cmd.Party, now)
@@ -982,7 +982,7 @@ func (s *Service) ConfirmPartyTx(ctx context.Context, tx pgx.Tx, cmd PartyComman
 		return Reservation{}, err
 	}
 	if !updated {
-		return Reservation{}, domain.NewConflict(domain.ReasonInvalidState, "/reservation", "reservation state changed")
+		return Reservation{}, domain.NewConflict(domain.ReasonInvalidState, pointerReservation, detailReservationStateChanged)
 	}
 	existing.State = StateActive
 	existing.Party = cmd.Party
@@ -1035,7 +1035,7 @@ func (s *Service) ArchivePartyTx(ctx context.Context, tx pgx.Tx, cmd TransitionC
 		return Reservation{}, err
 	}
 	if !updated {
-		return Reservation{}, domain.NewConflict(domain.ReasonInvalidState, "/reservation", "reservation state changed")
+		return Reservation{}, domain.NewConflict(domain.ReasonInvalidState, pointerReservation, detailReservationStateChanged)
 	}
 	existing.State = StateArchived
 	existing.UpdatedAt = now
@@ -1068,7 +1068,7 @@ func (s *Service) transitionPending(ctx context.Context, tx pgx.Tx, cmd Transiti
 		return Reservation{}, domain.ErrNotFound
 	}
 	if cmd.Revision > 0 && cmd.Revision != existing.Revision {
-		return Reservation{}, domain.NewConflict(domain.ReasonStaleRevision, "/revision", "reservation revision does not match")
+		return Reservation{}, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, "reservation revision does not match")
 	}
 	now := s.clock.Now().UTC()
 	updated, err := updateStateByReference(ctx, tx, existing.Reference, StatePending, nextState, "", now)
@@ -1076,7 +1076,7 @@ func (s *Service) transitionPending(ctx context.Context, tx pgx.Tx, cmd Transiti
 		return Reservation{}, err
 	}
 	if !updated {
-		return Reservation{}, domain.NewConflict(domain.ReasonInvalidState, "/reservation", "reservation state changed")
+		return Reservation{}, domain.NewConflict(domain.ReasonInvalidState, pointerReservation, detailReservationStateChanged)
 	}
 	existing.State = nextState
 	existing.UpdatedAt = now

@@ -6,7 +6,7 @@ import "time"
 const (
 	CustomsCodeStateActive   = "active"
 	ActionCustomsCodeLinked  = "customs_code_linked"
-	customsCodePointer       = "/customs_code"
+	customsCodePointer       = pointerCustomsCode
 	reasonCustomsCodesOff    = "customs_codes_not_enabled"
 	reasonCustomsCodeTaken   = "customs_code_already_linked"
 	reasonTaxpayerCodeLinked = "taxpayer_already_has_customs_code"

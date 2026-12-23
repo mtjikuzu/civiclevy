@@ -69,7 +69,7 @@ func addProofIssue(valid []string, sawBlank, sawInvalid bool, pointer string,
 func normalizeWalkInAuthority(input *WalkInRepresentative, pack *countrypack.Pack) (WalkInRepresentative, []party.FieldIssue) {
 	issues := issueList{}
 	if input == nil {
-		issues.add("/walk_in", reasonMissing, "walk-in representative authority is required")
+		issues.add(pointerWalkIn, reasonMissing, "walk-in representative authority is required")
 		return WalkInRepresentative{}, []party.FieldIssue(issues)
 	}
 	identity := normalizeProofReferences(input.IdentityEvidenceReferences, pack,
@@ -212,14 +212,14 @@ func (s *Service) enforceWalkInApproval(ctx context.Context, tx pgx.Tx, app Appl
 	if !found {
 		if app.Source == sourceAssisted {
 			return refuse(app.Reference, app.Office,
-				domain.NewConflict(domain.ReasonWalkInAuthorityMissing, "/walk_in", "walk-in representative authority is missing"))
+				domain.NewConflict(domain.ReasonWalkInAuthorityMissing, pointerWalkIn, "walk-in representative authority is missing"))
 		}
 		return nil
 	}
 	if len(record.IdentityEvidenceReferences) < s.pack.Mandates.WalkInIdentityProofs ||
 		len(record.PowerOfAttorneyReferences) < s.pack.Mandates.WalkInAttorneyProofs {
 		return refuse(app.Reference, app.Office,
-			domain.NewConflict(domain.ReasonWalkInAuthorityIncomplete, "/walk_in", "walk-in representative authority is incomplete"))
+			domain.NewConflict(domain.ReasonWalkInAuthorityIncomplete, pointerWalkIn, "walk-in representative authority is incomplete"))
 	}
 	refs := slices.Concat(record.IdentityEvidenceReferences, record.PowerOfAttorneyReferences)
 	if err := s.checkAttachments(ctx, tx, app, refs, nil); err != nil {

@@ -113,7 +113,7 @@ func (s *Service) lockReviewCase(ctx context.Context, tx pgx.Tx, data parentActi
 		return TaxpayerStatusRequest{}, refuse(req.Reference, data.partyInfo.Office, err)
 	}
 	if found && (scoped.ProposedState != TypeStatusProposalClose || scoped.DecisionState != TypeStatusRequestPending) {
-		return TaxpayerStatusRequest{}, refuse(req.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonClosureAlreadyDecided, "/request", "closure review request is no longer pending"))
+		return TaxpayerStatusRequest{}, refuse(req.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonClosureAlreadyDecided, pointerRequest, "closure review request is no longer pending"))
 	}
 	return req, s.checkVerificationCase(req, data, found)
 }

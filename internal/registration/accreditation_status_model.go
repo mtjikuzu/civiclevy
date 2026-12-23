@@ -67,16 +67,16 @@ func (a accreditationSnapshot) validateChange(p accreditationProposal, today str
 		issues.add("/reason", reasonMissing, "a reason is required")
 	}
 	if !validDay(p.EffectiveDate) || p.EffectiveDate > today || p.EffectiveDate < a.ValidStart {
-		issues.add("/effective_date", reasonInvalidValue, "expected a date from the validity start through today")
+		issues.add(pointerEffectiveDate, reasonInvalidValue, "expected a date from the validity start through today")
 	}
 	if len(issues) > 0 {
 		return validationError(issues)
 	}
 	if revision != a.Revision {
-		return domain.NewConflict(domain.ReasonStaleRevision, "/revision", "accreditation revision does not match")
+		return domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, "accreditation revision does not match")
 	}
 	if p.EffectiveDate < a.lastDate {
-		return domain.NewConflict(domain.ReasonAccreditationConflict, "/effective_date", "effective date precedes the last accreditation change")
+		return domain.NewConflict(domain.ReasonAccreditationConflict, pointerEffectiveDate, "effective date precedes the last accreditation change")
 	}
 	if p.Action != "" || p.NewEnd != "" {
 		return a.validateValidity(p, today)
@@ -109,7 +109,7 @@ func (a accreditationSnapshot) validateValidity(p accreditationProposal, today s
 		issues.add("/action", reasonInvalidValue, "expected renewal or extension")
 	}
 	if p.State != "" {
-		issues.add("/state", reasonInvalidValue, "a dated change cannot specify a state")
+		issues.add(pointerState, reasonInvalidValue, "a dated change cannot specify a state")
 	}
 	if !validDay(p.NewEnd) || p.NewEnd <= today {
 		issues.add("/new_end_date", reasonInvalidValue, "expected a date after today")
@@ -129,7 +129,7 @@ func (a accreditationSnapshot) canChangeValidity(action, today string) error {
 	// Only automatic expiry may be undone by renewal. An officer suspension
 	// remains binding even after the original end date passes.
 	if action != accreditationRenewal || today < a.ValidEnd || a.lastState == accreditationStateSuspend {
-		return domain.NewConflict(domain.ReasonAccreditationConflict, "/effective_date", "accreditation validity cannot be changed from the current state")
+		return domain.NewConflict(domain.ReasonAccreditationConflict, pointerEffectiveDate, "accreditation validity cannot be changed from the current state")
 	}
 	if a.State == accreditationStateActive || a.State == accreditationStateSuspend {
 		a.State = accreditationExpired

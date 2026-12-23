@@ -154,10 +154,10 @@ const (
 )
 
 // ErrStateConflict reports a command the application's current state refuses.
-var ErrStateConflict = domain.NewConflict(domain.ReasonInvalidState, "/state", "application state does not allow this action")
+var ErrStateConflict = domain.NewConflict(domain.ReasonInvalidState, pointerState, "application state does not allow this action")
 
 // ErrStaleRevision reports an expected revision that is not current.
-var ErrStaleRevision = domain.NewConflict(domain.ReasonStaleRevision, "/revision", "revision does not match current application revision")
+var ErrStaleRevision = domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, "revision does not match current application revision")
 
 // ErrProfileSuperseded reports a profile amendment based on a party profile
 // revision that a completed amendment has already replaced.
@@ -758,7 +758,7 @@ func parseApproveRequest(req ApproveRequest) (int, string, string, error) {
 	reason := parseOptionalReason(req.Reason, &issues)
 	effectiveDate := strings.TrimSpace(req.EffectiveDate)
 	if effectiveDate != "" && !validDay(effectiveDate) {
-		issues.add("/effective_date", reasonInvalidValue,
+		issues.add(pointerEffectiveDate, reasonInvalidValue,
 			"effective_date must be a date in YYYY-MM-DD format")
 	}
 	if len(issues) > 0 {
@@ -769,11 +769,11 @@ func parseApproveRequest(req ApproveRequest) (int, string, string, error) {
 
 func parseRevisionValue(value *int, issues *issueList) int {
 	if value == nil {
-		issues.add("/revision", reasonMissing, "revision is required")
+		issues.add(pointerRevision, reasonMissing, "revision is required")
 		return 0
 	}
 	if *value < 1 {
-		issues.add("/revision", "invalid", "revision must be a positive integer")
+		issues.add(pointerRevision, "invalid", "revision must be a positive integer")
 		return 0
 	}
 	return *value

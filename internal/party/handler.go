@@ -85,7 +85,7 @@ func NewHandler(svc *Service) http.Handler {
 			mux.ServeHTTP(w, r)
 			return
 		}
-		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/evidence") {
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, pointerEvidence) {
 			// Bound the base64 envelope separately from the decoded pack limit.
 			r = api.WithRequestLimit(r, int64(svc.pack.Evidence.MaxMB)<<21+api.MaxRequestBytes)
 		}

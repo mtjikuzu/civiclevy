@@ -60,7 +60,7 @@ func (req claimRequest) validate(app Application, action string) (string, error)
 		return "", ErrStaleRevision
 	}
 	if app.escalatedBy != "" || !app.inReviewQueue() {
-		return "", domain.NewConflict(domain.ReasonApplicationStateRefused, "/state", "application is not in the review queue")
+		return "", domain.NewConflict(domain.ReasonApplicationStateRefused, pointerState, "application is not in the review queue")
 	}
 	if action == actionClaim && app.Claimant != "" {
 		return "", domain.NewConflict(domain.ReasonReviewAlreadyClaimed, "/claim", "application is already claimed")

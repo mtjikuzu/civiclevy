@@ -510,7 +510,7 @@ func (s *Service) executeSuspensionTx(ctx context.Context, tx pgx.Tx, in suspens
 	}
 	event, ok := TypeRegistrationTransition(data.reg.State, TypeRegistrationStateSuspended)
 	if !ok {
-		return SuspensionCase{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonTypeStateRefused, "/state", "type registration state does not allow suspension"))
+		return SuspensionCase{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonTypeStateRefused, pointerState, "type registration state does not allow suspension"))
 	}
 	channel := channelStaff
 	if c.FinalChecker == "" {
@@ -528,7 +528,7 @@ func (s *Service) executeSuspensionTx(ctx context.Context, tx pgx.Tx, in suspens
 		return SuspensionCase{}, err
 	}
 	if !moved {
-		return SuspensionCase{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonStaleRevision, "/revision", "type registration state changed concurrently"))
+		return SuspensionCase{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, detailTypeRegistrationStateChanged))
 	}
 	decisionReason := reason
 	if decisionReason == "" {

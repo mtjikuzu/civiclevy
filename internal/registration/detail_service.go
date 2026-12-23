@@ -87,7 +87,7 @@ func (s *Service) prepareDetails(ctx context.Context, tx pgx.Tx, cmd detailComma
 		return domain.NewConflict(domain.ReasonStaleRevision, "/version", "type details version does not match")
 	}
 	if cmd.approve != v.Pending {
-		return domain.NewConflict(domain.ReasonTypeStateRefused, "/state", "type details version is not awaiting approval")
+		return domain.NewConflict(domain.ReasonTypeStateRefused, pointerState, "type details version is not awaiting approval")
 	}
 	if !cmd.approve {
 		if err := v.propose(cmd, s.clock.Now().UTC().Format(isoDateLayout)); err != nil {

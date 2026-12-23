@@ -138,7 +138,7 @@ func (s *Service) brokerForRevocation(ctx context.Context, tx pgx.Tx, client str
 		return RepresentativeMandate{}, domain.ErrNotFound
 	}
 	if m.Revision != b.Revision || m.State != MandateStateAccepted {
-		return RepresentativeMandate{}, domain.NewConflict(domain.ReasonMandateStateRefused, "/mandate", "broker mandate changed or is not accepted")
+		return RepresentativeMandate{}, domain.NewConflict(domain.ReasonMandateStateRefused, pointerMandate, "broker mandate changed or is not accepted")
 	}
 	return m, nil
 }

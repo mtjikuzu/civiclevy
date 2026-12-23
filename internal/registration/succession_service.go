@@ -104,7 +104,7 @@ func (s *Service) prepareSuccession(ctx context.Context, tx pgx.Tx, c succession
 		return succession{}, validationError(issues)
 	}
 	if revision != r.Revision || r.Revision != 1 || r.PredecessorName != old.partyInfo.DisplayName {
-		return succession{}, domain.NewConflict(domain.ReasonStaleRevision, "/revision", "succession request no longer matches")
+		return succession{}, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, "succession request no longer matches")
 	}
 	return r, nil
 }

@@ -83,7 +83,7 @@ func (s *Service) linkCustomsCodeCore(ctx context.Context, tx pgx.Tx, actor auth
 	if err := insertCustomsTraderCode(ctx, tx, link); err != nil {
 		if isUniqueViolation(err) {
 			return CustomsCodeLink{}, refuse(partyInfo.Reference, partyInfo.Office,
-				domain.NewConflict(domain.ReasonCustomsCodeConflict, "/customs_code", "customs trader code link already exists"))
+				domain.NewConflict(domain.ReasonCustomsCodeConflict, pointerCustomsCode, "customs trader code link already exists"))
 		}
 		return CustomsCodeLink{}, err
 	}
@@ -147,13 +147,13 @@ func ensureCustomsCodeAvailable(ctx context.Context, tx pgx.Tx, partyInfo partyR
 		return err
 	} else if found {
 		return refuse(partyInfo.Reference, partyInfo.Office,
-			domain.NewConflict(domain.ReasonTaxpayerCodeLinked, "/customs_code", "taxpayer already has a customs trader code"))
+			domain.NewConflict(domain.ReasonTaxpayerCodeLinked, pointerCustomsCode, "taxpayer already has a customs trader code"))
 	}
 	if _, found, err := loadCustomsLinkConflict(ctx, tx, taxpayer.Reference, code); err != nil {
 		return err
 	} else if found {
 		return refuse(partyInfo.Reference, partyInfo.Office,
-			domain.NewConflict(domain.ReasonCustomsCodeTaken, "/customs_code", "customs trader code is already linked to another taxpayer"))
+			domain.NewConflict(domain.ReasonCustomsCodeTaken, pointerCustomsCode, "customs trader code is already linked to another taxpayer"))
 	}
 	return nil
 }

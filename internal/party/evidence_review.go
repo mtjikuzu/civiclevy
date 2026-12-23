@@ -168,10 +168,10 @@ func (s *Service) reviewEvidence(ctx context.Context, tx pgx.Tx, actor auth.Prin
 
 func (e *Attachment) transition(d Draft, q evidenceRequest, now time.Time) error {
 	if e.Revision != d.Revision {
-		return domain.NewConflict(domain.ReasonStaleRevision, "/revision", "evidence revision does not match the application")
+		return domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, "evidence revision does not match the application")
 	}
 	if e.ReviewState == reviewSuperseded {
-		return domain.NewConflict(domain.ReasonEvidenceConflict, "/evidence", "evidence version was superseded")
+		return domain.NewConflict(domain.ReasonEvidenceConflict, pointerEvidence, "evidence version was superseded")
 	}
 	if q.Action == actionReceipt && e.PaperReceivedAt == nil {
 		e.PaperReceivedAt = &now

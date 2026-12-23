@@ -798,7 +798,7 @@ func updateClaim(ctx context.Context, db store.DBTX, app Application, next strin
 		return fmt.Errorf("update review claim: %w", err)
 	}
 	if tag.RowsAffected() != 1 {
-		return refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonStaleRevision, "/revision", "review claim changed concurrently"))
+		return refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, "review claim changed concurrently"))
 	}
 	return nil
 }

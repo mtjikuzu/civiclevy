@@ -147,7 +147,7 @@ func (s *Service) checkMandateOfferCapacity(ctx context.Context, tx pgx.Tx, clie
 		return err
 	} else if active {
 		return refuse(clientParty.Reference, clientParty.Office,
-			domain.NewConflict(domain.ReasonMandateAlreadyExists, "/mandate", "an offered or accepted mandate already exists for the pair"))
+			domain.NewConflict(domain.ReasonMandateAlreadyExists, pointerMandate, "an offered or accepted mandate already exists for the pair"))
 	}
 	count, err := countOpenMandatesForRepresentative(ctx, tx, agent.Taxpayer)
 	if err != nil {
@@ -155,7 +155,7 @@ func (s *Service) checkMandateOfferCapacity(ctx context.Context, tx pgx.Tx, clie
 	}
 	if count >= s.pack.Mandates.MaxAcceptedPerRepresentative {
 		return refuse(clientParty.Reference, clientParty.Office,
-			domain.NewConflict(domain.ReasonMandateCapReached, "/mandate", "representative is at the mandate client cap"))
+			domain.NewConflict(domain.ReasonMandateCapReached, pointerMandate, "representative is at the mandate client cap"))
 	}
 	if kindConfigured {
 		if err := s.checkClientKindCap(ctx, tx, kind, client.Reference, ""); err != nil {
@@ -339,7 +339,7 @@ func (s *Service) newMandate(ctx context.Context, tx pgx.Tx, in mandateOfferInpu
 	if err := insertMandate(ctx, tx, m, bankSignature); err != nil {
 		if isUniqueViolation(err) {
 			return RepresentativeMandate{}, refuse(clientParty.Reference, clientParty.Office,
-				domain.NewConflict(domain.ReasonMandateAlreadyExists, "/mandate", "an offered or accepted mandate already exists for the pair"))
+				domain.NewConflict(domain.ReasonMandateAlreadyExists, pointerMandate, "an offered or accepted mandate already exists for the pair"))
 		}
 		return RepresentativeMandate{}, err
 	}
@@ -607,10 +607,10 @@ func (s *Service) authorizeMandateAction(ctx context.Context, tx pgx.Tx, in mand
 	target := mandateActionTargets[action]
 	event, ok := MandateTransition(m.State, target)
 	if !ok {
-		return "", domain.NewConflict(domain.ReasonMandateStateRefused, "/mandate", "mandate state does not allow this action")
+		return "", domain.NewConflict(domain.ReasonMandateStateRefused, pointerMandate, "mandate state does not allow this action")
 	}
 	if target == MandateStateAccepted && in.now.UTC().Format("2006-01-02") >= m.ValidUntil {
-		return "", domain.NewConflict(domain.ReasonMandateExpired, "/mandate", "mandate has expired")
+		return "", domain.NewConflict(domain.ReasonMandateExpired, pointerMandate, "mandate has expired")
 	}
 	if err := s.authorizeMandateActionActor(ctx, tx, actor, clientParty, m, action); err != nil {
 		return "", err
@@ -633,7 +633,7 @@ func (s *Service) authorizeMandateAcceptance(ctx context.Context, tx pgx.Tx, cli
 		return err
 	}
 	if count > s.pack.Mandates.MaxAcceptedPerRepresentative {
-		return domain.NewConflict(domain.ReasonMandateCapReached, "/mandate", "representative is at the mandate client cap")
+		return domain.NewConflict(domain.ReasonMandateCapReached, pointerMandate, "representative is at the mandate client cap")
 	}
 	return s.recheckMandateAcceptance(ctx, tx, clientParty.Kind, m)
 }
@@ -663,7 +663,7 @@ func (s *Service) applyMandateTransition(ctx context.Context, tx pgx.Tx, in mand
 	actor, clientParty, m, target, reason, requestID, now := in.actor, in.clientParty, in.m, in.target, in.reason, in.requestID, in.now
 	event, ok := MandateTransition(m.State, target)
 	if !ok {
-		return RepresentativeMandate{}, domain.NewConflict(domain.ReasonMandateStateRefused, "/mandate", "mandate state does not allow this action")
+		return RepresentativeMandate{}, domain.NewConflict(domain.ReasonMandateStateRefused, pointerMandate, "mandate state does not allow this action")
 	}
 	previous := m.State
 	updated := m
@@ -687,7 +687,7 @@ func (s *Service) applyMandateTransition(ctx context.Context, tx pgx.Tx, in mand
 		return RepresentativeMandate{}, err
 	}
 	if !ok {
-		return RepresentativeMandate{}, domain.NewConflict(domain.ReasonStaleRevision, "/revision", "mandate state changed concurrently")
+		return RepresentativeMandate{}, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, "mandate state changed concurrently")
 	}
 	reasonText := updated.EndReason
 	if target == MandateStateAccepted {

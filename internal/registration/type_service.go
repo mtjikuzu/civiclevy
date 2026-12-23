@@ -156,7 +156,7 @@ func parseOptionalTypeRevision(value *int, issues *issueList) int {
 		return 0
 	}
 	if *value < 1 {
-		issues.add("/revision", "invalid", "revision must be a positive integer")
+		issues.add(pointerRevision, "invalid", "revision must be a positive integer")
 		return 0
 	}
 	return *value
@@ -256,7 +256,7 @@ func (s *Service) typeChoiceEligibilityIssues(ctx context.Context, tx pgx.Tx, re
 		return nil, err
 	}
 	if !found {
-		return nil, domain.NewConflict(domain.ReasonApplicationNotActive, "/party", "party is not available")
+		return nil, domain.NewConflict(domain.ReasonApplicationNotActive, pointerParty, "party is not available")
 	}
 	profile, found, err := loadPartyProfile(ctx, tx, partyInfo.Reference, partyInfo.Revision)
 	if err != nil {
@@ -478,7 +478,7 @@ func (s *Service) recordTypeApproval(ctx context.Context, tx pgx.Tx, review type
 		return err
 	}
 	if !approved {
-		return refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonStaleRevision, "/revision", "type registration state changed concurrently"))
+		return refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, detailTypeRegistrationStateChanged))
 	}
 	if data.reg.Compulsory != nil {
 		if err := setTypeRegistrationApproval(ctx, tx, data.reg.Reference, string(review.actor.ID), &review.now); err != nil {
@@ -565,7 +565,7 @@ func (s *Service) applyTypeTransitionTx(ctx context.Context, tx pgx.Tx, in typeT
 		in.actor, in.requestID, in.data, in.toState, in.decision, in.reason, in.office, in.channel, in.now
 	event, ok := TypeRegistrationTransition(data.reg.State, toState)
 	if !ok {
-		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonTypeStateRefused, "/state", "type registration state does not allow this action"))
+		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonTypeStateRefused, pointerState, "type registration state does not allow this action"))
 	}
 	updated, err := transitionTypeRegistrationState(ctx, tx, data.reg.Reference, data.reg.Revision,
 		data.reg.State, toState, now)
@@ -573,7 +573,7 @@ func (s *Service) applyTypeTransitionTx(ctx context.Context, tx pgx.Tx, in typeT
 		return TypeRegistration{}, err
 	}
 	if !updated {
-		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonStaleRevision, "/revision", "type registration state changed concurrently"))
+		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, detailTypeRegistrationStateChanged))
 	}
 	if err := s.writeTypeRequestHistory(ctx, tx, "", historyInput{target: data.reg.Reference, revision: data.reg.Revision, action: event.Action, actor: actor.ID, office: office, previous: event.PreviousState, next: event.NextState, changed: event.ChangedFields, reason: reason, purpose: taxTypeRegistrationPurpose, channel: channel, requestID: requestID}); err != nil {
 		return TypeRegistration{}, err
@@ -616,7 +616,7 @@ func (s *Service) withdrawAuthorizedType(ctx context.Context, tx pgx.Tx, in type
 		return TypeRegistration{}, err
 	}
 	if data.reg.State != TypeRegistrationStatePending {
-		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonTypeStateRefused, "/state", "only a pending type registration can be withdrawn"))
+		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonTypeStateRefused, pointerState, "only a pending type registration can be withdrawn"))
 	}
 
 	in.toState = TypeRegistrationStateCancelled
@@ -694,7 +694,7 @@ func (s *Service) authorizeTypeActivation(ctx context.Context, tx pgx.Tx, actor 
 
 func (s *Service) validateTypeActivation(data typeActionContext, today string) error {
 	if data.reg.State != TypeRegistrationStateApproved {
-		return refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonTypeStateRefused, "/state", "type registration is not approved"))
+		return refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonTypeStateRefused, pointerState, "type registration is not approved"))
 	}
 	if data.reg.EffectiveStart == "" || data.reg.EffectiveStart > today {
 		return refuse(data.partyInfo.Reference, data.partyInfo.Office,
@@ -719,7 +719,7 @@ func (s *Service) activateTypeRegistrationTx(ctx context.Context, tx pgx.Tx, in 
 		in.reg, in.actor, in.office, in.channel, in.day, in.now, in.requestID
 	event, ok := TypeRegistrationTransition(TypeRegistrationStateApproved, TypeRegistrationStateActive)
 	if !ok {
-		return false, domain.NewConflict(domain.ReasonTypeStateRefused, "/state", "type registration cannot be activated")
+		return false, domain.NewConflict(domain.ReasonTypeStateRefused, pointerState, "type registration cannot be activated")
 	}
 	eligibility, err := s.typeEligibilityIssues(ctx, tx, *reg, day, countrypack.WithEvaluationDay(in.evaluationDay))
 	if err != nil {
@@ -771,7 +771,7 @@ func (s *Service) commitTypeActivationTx(ctx context.Context, tx pgx.Tx, in type
 		return false, err
 	}
 	if !updated {
-		return false, domain.NewConflict(domain.ReasonStaleRevision, "/revision", "type registration state changed concurrently")
+		return false, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, detailTypeRegistrationStateChanged)
 	}
 	if err := s.writeTypeRequestHistory(ctx, tx, "", historyInput{target: reg.Reference, revision: reg.Revision, action: event.Action, actor: actor, office: office, previous: event.PreviousState, next: event.NextState, changed: event.ChangedFields, reason: "", purpose: taxTypeRegistrationPurpose, channel: channel, requestID: requestID}); err != nil {
 		return false, err
@@ -1045,7 +1045,7 @@ func (s *Service) validateTypeStatusProposal(ctx context.Context, tx pgx.Tx,
 	if pending {
 		return typeActionContext{}, "", "", "", "",
 			refuse(data.partyInfo.Reference, data.partyInfo.Office,
-				domain.NewConflict(domain.ReasonTypeStatusPending, "/type_status_request", "a type status request is already pending"))
+				domain.NewConflict(domain.ReasonTypeStatusPending, pointerTypeStatusRequest, "a type status request is already pending"))
 	}
 	return data, proposed, reason, supporting, eventDate, nil
 }
@@ -1129,7 +1129,7 @@ func (s *Service) insertTypeStatusProposal(ctx context.Context, tx pgx.Tx, in ty
 	if err := insertTypeStatusRequest(ctx, tx, statusReq); err != nil {
 		if isUniqueViolation(err) {
 			return refuse(data.partyInfo.Reference, data.partyInfo.Office,
-				domain.NewConflict(domain.ReasonTypeStatusPending, "/type_status_request", "a type status request is already pending"))
+				domain.NewConflict(domain.ReasonTypeStatusPending, pointerTypeStatusRequest, "a type status request is already pending"))
 		}
 		return err
 	}
@@ -1237,7 +1237,7 @@ func (s *Service) rejectTypeStatusCore(ctx context.Context, tx pgx.Tx, in typeSt
 		return TypeRegistration{}, err
 	}
 	if !updated {
-		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonStaleRevision, "/revision", "type status request was already decided"))
+		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, detailTypeStatusRequestDecided))
 	}
 	if err := s.writeHistory(ctx, tx, historyInput{target: data.reg.Reference, revision: data.reg.Revision, action: ActionTypeStatusRejected, actor: actor.ID, office: data.partyInfo.Office, previous: data.reg.State, next: data.reg.State, changed: []string{}, reason: reason, purpose: taxTypeRegistrationPurpose, channel: channelStaff, requestID: requestID}); err != nil {
 		return TypeRegistration{}, err
@@ -1332,7 +1332,7 @@ func (s *Service) applyTypeStatusApproval(ctx context.Context, tx pgx.Tx, in typ
 		return TypeRegistration{}, err
 	}
 	if !updated {
-		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonStaleRevision, "/revision", "type status request was already decided"))
+		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, detailTypeStatusRequestDecided))
 	}
 	if err := s.recordTypeStatusApproval(ctx, tx, typeStatusDecisionRun{actor: actor, requestID: requestID, data: data, statusReq: statusReq, event: event, reason: reason, now: now, today: today}); err != nil {
 		return TypeRegistration{}, err
@@ -1375,7 +1375,7 @@ func (s *Service) recordTypeStatusApproval(ctx context.Context, tx pgx.Tx, in ty
 		return err
 	}
 	if !decisionUpdated {
-		return refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonStaleRevision, "/revision", "type status request was already decided"))
+		return refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, detailTypeStatusRequestDecided))
 	}
 	statusReq.DecidedBy = string(actor.ID)
 	statusReq.DecidedAt = &now
@@ -1469,7 +1469,7 @@ func (s *Service) decideTypeStatusCore(ctx context.Context, tx pgx.Tx, in typeSt
 		return s.decideDecidedTypeStatus(ctx, tx, typeStatusDecisionRun{actor: actor, data: data, statusReq: statusReq, req: req, approve: approve, now: now})
 	}
 	if statusReq.paused() {
-		return TypeRegistration{}, refuse(statusReq.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonTypeStatusPaused, "/type_status_request", "type status request is paused"))
+		return TypeRegistration{}, refuse(statusReq.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonTypeStatusPaused, pointerTypeStatusRequest, "type status request is paused"))
 	}
 	reason, err := parseTypeActionRequest(req.Revision, req.Reason, true, data.reg)
 	if err != nil {
@@ -1495,7 +1495,7 @@ func (s *Service) decideDecidedTypeStatus(ctx context.Context, tx pgx.Tx, in typ
 	if !approve || statusReq.DecisionState != TypeStatusRequestApproved ||
 		statusReq.ProposedState != TypeStatusProposalReactivate ||
 		statusReq.Maker == string(actor.ID) || data.reg.State != TypeRegistrationStateActive {
-		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonTypeStatusRefused, "/type_status_request", "type status decision does not match the recorded request"))
+		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonTypeStatusRefused, pointerTypeStatusRequest, "type status decision does not match the recorded request"))
 	}
 	if _, err := parseTypeActionRequest(req.Revision, req.Reason, true, data.reg); err != nil {
 		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
@@ -1506,7 +1506,7 @@ func (s *Service) decideDecidedTypeStatus(ctx context.Context, tx pgx.Tx, in typ
 		return TypeRegistration{}, err
 	}
 	if effective == "" || latest != effective {
-		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonTypeStatusRefused, "/type_status_request", "reinstatement effective date no longer matches"))
+		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonTypeStatusRefused, pointerTypeStatusRequest, "reinstatement effective date no longer matches"))
 	}
 	data.reg.EffectiveDate = latest
 	return data.reg, nil
@@ -1515,14 +1515,14 @@ func (s *Service) decideDecidedTypeStatus(ctx context.Context, tx pgx.Tx, in typ
 func (s *Service) replaySuspensionStatusDecision(ctx context.Context, tx pgx.Tx, actor auth.Principal,
 	data typeActionContext, statusReq TypeStatusRequest, approve bool) (TypeRegistration, error) {
 	if !approve || statusReq.DecisionState != TypeStatusRequestApproved || statusReq.Maker == string(actor.ID) {
-		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonTypeStatusRefused, "/type_status_request", "type status decision does not match the recorded request"))
+		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonTypeStatusRefused, pointerTypeStatusRequest, "type status decision does not match the recorded request"))
 	}
 	c, found, err := s.findSuspensionCaseForStatusRequest(ctx, tx, statusReq, data.reg.Reference)
 	if err != nil {
 		return TypeRegistration{}, unwrapRefusal(err)
 	}
 	if !found {
-		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonTypeStatusRefused, "/type_status_request", "suspension case for this status request is unavailable"))
+		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonTypeStatusRefused, pointerTypeStatusRequest, "suspension case for this status request is unavailable"))
 	}
 	view, err := s.suspensionClearanceView(ctx, tx, c, actor, data)
 	if err != nil {
@@ -1539,7 +1539,7 @@ func (s *Service) approvePendingTypeStatus(ctx context.Context, tx pgx.Tx, in ty
 		return TypeRegistration{}, err
 	}
 	if statusReq.TargetRevision != data.reg.Revision || statusReq.PreviousState != data.reg.State {
-		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonStaleRevision, "/revision", "type status request no longer matches the type registration"))
+		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, "type status request no longer matches the type registration"))
 	}
 	if err := s.checkTypeMove(data, statusReq.ProposedState); err != nil {
 		return TypeRegistration{}, err
@@ -1555,7 +1555,7 @@ func (s *Service) approvePendingTypeStatus(ctx context.Context, tx pgx.Tx, in ty
 	}
 	event, ok := TypeRegistrationTransition(data.reg.State, statusReq.ProposedState)
 	if !ok {
-		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonTypeStateRefused, "/state", "type registration state does not allow this status decision"))
+		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonTypeStateRefused, pointerState, "type registration state does not allow this status decision"))
 	}
 	if statusReq.ProposedState == TypeStatusProposalReactivate {
 		if err := s.verifyTypeStatusReactivationAt(ctx, tx, data, statusReq, now, today); err != nil {
@@ -1609,7 +1609,7 @@ func (s *Service) refineIncomeSubtype(ctx context.Context, tx pgx.Tx, in typeAct
 		return err
 	}
 	if !found {
-		return domain.NewConflict(domain.ReasonApplicationNotActive, "/party", "party is not available")
+		return domain.NewConflict(domain.ReasonApplicationNotActive, pointerParty, "party is not available")
 	}
 	profile, found, err := loadPartyProfile(ctx, tx, owner.Reference, owner.Revision)
 	if err != nil {

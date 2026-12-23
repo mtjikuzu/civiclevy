@@ -64,7 +64,7 @@ func parseSegmentationRevision(raw string) (int, error) {
 	issues := issueList{}
 	revision, err := strconv.Atoi(strings.TrimSpace(raw))
 	if err != nil || revision < 1 {
-		issues.add("/revision", "invalid", "revision must be a positive integer")
+		issues.add(pointerRevision, "invalid", "revision must be a positive integer")
 		return 0, validationError(issues)
 	}
 	return revision, nil

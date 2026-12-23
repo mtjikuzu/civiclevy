@@ -109,7 +109,7 @@ func (s *Service) prepareFrequency(cmd frequencyCommand, data typeActionContext,
 		revision = data.reg.Revision
 	}
 	if cmd.ExpectedRevision != revision {
-		return domain.NewConflict(domain.ReasonStaleRevision, "/revision", "frequency change revision does not match")
+		return domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, "frequency change revision does not match")
 	}
 	if err := c.transition(cmd.frequencyAction, string(cmd.actor.ID)); err != nil {
 		return err

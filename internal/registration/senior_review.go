@@ -36,7 +36,7 @@ func escalationReason(app Application, req ReasonRequest, rules countrypack.Seni
 		return "", ErrStaleRevision
 	}
 	if !app.inReviewQueue() || app.escalatedBy != "" {
-		return "", domain.NewConflict(domain.ReasonInvalidState, "/state", "application is not available for senior review")
+		return "", domain.NewConflict(domain.ReasonInvalidState, pointerState, "application is not available for senior review")
 	}
 	return reason, nil
 }

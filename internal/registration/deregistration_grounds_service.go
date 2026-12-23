@@ -130,7 +130,7 @@ func (s *Service) loadVerificationState(ctx context.Context, tx pgx.Tx,
 		return groundVerificationState{}, err
 	}
 	if typeClosure && scope.StatusRequest.DecisionState != TypeStatusRequestPending {
-		return groundVerificationState{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonClosureAlreadyDecided, "/request", "status request is no longer pending"))
+		return groundVerificationState{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonClosureAlreadyDecided, pointerRequest, detailStatusRequestNotPending))
 	}
 	if err := s.checkVerificationCase(statusReq, data, typeClosure); err != nil {
 		return groundVerificationState{}, err
@@ -165,7 +165,7 @@ func (s *Service) checkVerificationCase(statusReq TaxpayerStatusRequest,
 		return nil
 	}
 	if statusReq.DecisionState != TypeStatusRequestPending {
-		return refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonClosureAlreadyDecided, "/request", "status request is no longer pending"))
+		return refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonClosureAlreadyDecided, pointerRequest, detailStatusRequestNotPending))
 	}
 	if !isTerminalTaxpayerStatus(statusReq.ProposedState) {
 		return refuse(data.partyInfo.Reference, data.partyInfo.Office,
@@ -223,7 +223,7 @@ func validateVerificationRevision(revision *int, target int, data parentActionCo
 	}
 	if *revision < 1 {
 		return refuse(data.partyInfo.Reference, data.partyInfo.Office,
-			validationError(issueList{{Pointer: "/revision", Reason: "invalid", Detail: "revision must be a positive integer"}}))
+			validationError(issueList{{Pointer: pointerRevision, Reason: "invalid", Detail: "revision must be a positive integer"}}))
 	}
 	if *revision != target {
 		return refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStaleRevision)
@@ -361,7 +361,7 @@ func (s *Service) enforceTerminalGroundVerification(ctx context.Context, tx pgx.
 			return refuse(d.partyInfo.Reference, d.partyInfo.Office, domain.ErrNotFound)
 		}
 		if scope.StatusRequest.DecisionState != TypeStatusRequestPending {
-			return refuse(d.partyInfo.Reference, d.partyInfo.Office, domain.NewConflict(domain.ReasonClosureAlreadyDecided, "/request", "status request is no longer pending"))
+			return refuse(d.partyInfo.Reference, d.partyInfo.Office, domain.NewConflict(domain.ReasonClosureAlreadyDecided, pointerRequest, detailStatusRequestNotPending))
 		}
 	}
 	eval := groundContext{

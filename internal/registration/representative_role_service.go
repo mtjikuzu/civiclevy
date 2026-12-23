@@ -248,7 +248,7 @@ func (s *Service) rejectRoleChange(ctx context.Context, tx pgx.Tx, in roleDecisi
 		return RepresentativeRoleChange{}, err
 	}
 	if !decided {
-		return RepresentativeRoleChange{}, refuse(partyInfo.Reference, partyInfo.Office, domain.NewConflict(domain.ReasonStaleRevision, "/revision", "role change request changed concurrently"))
+		return RepresentativeRoleChange{}, refuse(partyInfo.Reference, partyInfo.Office, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, "role change request changed concurrently"))
 	}
 	if err := s.writeHistory(ctx, tx, historyInput{target: agent.Reference, revision: agent.Revision, action: ActionRoleChangeRejected, actor: in.actor.ID, office: partyInfo.Office, previous: agent.State, next: agent.State, changed: []string{}, reason: reason, purpose: roleRequestPurpose, channel: channelForActor(in.actor), requestID: in.requestID}); err != nil {
 		return RepresentativeRoleChange{}, err
@@ -261,7 +261,7 @@ func (s *Service) approveRoleChange(ctx context.Context, tx pgx.Tx, in roleDecis
 	partyInfo := scope.partyInfo
 	action, ok := RoleTransition(agent.State, change.ProposedState)
 	if !ok || agent.State != change.PreviousState {
-		return RepresentativeRoleChange{}, refuse(partyInfo.Reference, partyInfo.Office, domain.NewConflict(domain.ReasonStaleRevision, "/revision", "representative role or role change state changed"))
+		return RepresentativeRoleChange{}, refuse(partyInfo.Reference, partyInfo.Office, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, "representative role or role change state changed"))
 	}
 	if change.ProposedState == RepresentativeStateVerified && scope.taxpayer.Status != TaxpayerStatusActive {
 		return RepresentativeRoleChange{}, refuse(partyInfo.Reference, partyInfo.Office,
@@ -272,7 +272,7 @@ func (s *Service) approveRoleChange(ctx context.Context, tx pgx.Tx, in roleDecis
 		return RepresentativeRoleChange{}, err
 	}
 	if !updated {
-		return RepresentativeRoleChange{}, refuse(partyInfo.Reference, partyInfo.Office, domain.NewConflict(domain.ReasonStaleRevision, "/revision", "representative role state changed concurrently"))
+		return RepresentativeRoleChange{}, refuse(partyInfo.Reference, partyInfo.Office, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, "representative role state changed concurrently"))
 	}
 	ended := 0
 	if change.ProposedState == RepresentativeStateWithdrawn {
@@ -287,7 +287,7 @@ func (s *Service) approveRoleChange(ctx context.Context, tx pgx.Tx, in roleDecis
 		return RepresentativeRoleChange{}, err
 	}
 	if !decided {
-		return RepresentativeRoleChange{}, refuse(partyInfo.Reference, partyInfo.Office, domain.NewConflict(domain.ReasonStaleRevision, "/revision", "role change request changed concurrently"))
+		return RepresentativeRoleChange{}, refuse(partyInfo.Reference, partyInfo.Office, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, "role change request changed concurrently"))
 	}
 	historyReason := change.Reason
 	if reason != "" {

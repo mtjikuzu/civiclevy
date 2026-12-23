@@ -957,7 +957,7 @@ func (s *Service) validateSubmitRequest(app Application, req SubmitRequest, now 
 	}
 	today := now.Format(time.DateOnly)
 	if app.Purpose == party.PurposeDigitalVAT && s.isWalkInSubmission(app, req) {
-		issues.add("/walk_in", reasonNotAllowed, "digital VAT requires online self-service")
+		issues.add(pointerWalkIn, reasonNotAllowed, "digital VAT requires online self-service")
 	}
 	s.validateSubmissionOffice(app, req.Office, &issues)
 	issues = append(issues, s.compulsorySubmitIssues(app, today)...)
@@ -968,7 +968,7 @@ func (s *Service) validateSubmitRequest(app Application, req SubmitRequest, now 
 		return refuse(app.Reference, app.Office, ErrStaleRevision)
 	}
 	if app.State != StateDraft {
-		return refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonInvalidState, "/state", "application is not a draft"))
+		return refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonInvalidState, pointerState, "application is not a draft"))
 	}
 	if app.Purpose != purposeLight && req.PassReason != "" {
 		return refuse(app.Reference, app.Office, validationError(issueList{{Pointer: passReasonPointer, Reason: reasonNotAllowed, Detail: "pass reason is only for light entry"}}))
@@ -1343,7 +1343,7 @@ func (s *Service) pinSubmissionState(ctx context.Context, tx pgx.Tx, app Applica
 			return "", err
 		}
 		if !ok {
-			return "", refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonStaleRevision, "/revision", "application state changed concurrently"))
+			return "", refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, detailApplicationStateChanged))
 		}
 		return StateDraft, nil
 	}
@@ -1352,7 +1352,7 @@ func (s *Service) pinSubmissionState(ctx context.Context, tx pgx.Tx, app Applica
 		return "", err
 	}
 	if !ok {
-		return "", refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonStaleRevision, "/revision", "application state changed concurrently"))
+		return "", refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, detailApplicationStateChanged))
 	}
 	return StateSubmitted, nil
 }
@@ -1418,7 +1418,7 @@ func (s *Service) amendmentSubmissionGate(ctx context.Context, tx pgx.Tx, actor 
 		return "", nil, err
 	}
 	if !found {
-		return "", nil, refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonApplicationNotActive, "/party", "amendment target party is no longer available"))
+		return "", nil, refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonApplicationNotActive, pointerParty, detailAmendmentTargetUnavailable))
 	}
 	if target.Kind != app.Kind {
 		return "", nil, refuse(app.Reference, app.Office, validationError(issueList{{
@@ -1481,7 +1481,7 @@ func (s *Service) screenExistingParty(ctx context.Context, tx pgx.Tx, actor auth
 
 func (s *Service) validateAmendmentIdentity(ctx context.Context, tx pgx.Tx, app Application, proposed party.Profile) error {
 	if app.Party == "" || app.PriorPartyRevision < 1 {
-		return refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonInvalidState, "/party", "amendment application is missing its target party revision"))
+		return refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonInvalidState, pointerParty, "amendment application is missing its target party revision"))
 	}
 	base, found, err := loadPartyProfile(ctx, tx, app.Party, app.PriorPartyRevision)
 	if err != nil {
@@ -1668,7 +1668,7 @@ func (s *Service) resolveCore(ctx context.Context, tx pgx.Tx, in resolveInput) (
 		return result{}, refuse(app.Reference, app.Office, ErrStaleRevision)
 	}
 	if app.State != StateHeld {
-		return result{}, refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonInvalidState, "/state", "application is not held"))
+		return result{}, refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonInvalidState, pointerState, "application is not held"))
 	}
 	subject, err := subjectFromProfile(app.Kind, app.Profile)
 	if err != nil {
@@ -1719,14 +1719,14 @@ func (s *Service) applyHoldsAfterResolution(ctx context.Context, tx pgx.Tx, app 
 	if len(holds) == 0 {
 		event, ok := Transition(StateHeld, StateSubmitted)
 		if !ok {
-			return domain.NewConflict(domain.ReasonInvalidState, "/state", "application cannot return to submitted")
+			return domain.NewConflict(domain.ReasonInvalidState, pointerState, "application cannot return to submitted")
 		}
 		updated, err := updateApplicationState(ctx, tx, applicationStateInput{reference: app.Reference, revision: app.Revision, fromState: StateHeld, toState: StateSubmitted, holds: nil, now: now})
 		if err != nil {
 			return err
 		}
 		if !updated {
-			return domain.NewConflict(domain.ReasonStaleRevision, "/revision", "application state changed concurrently")
+			return domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, detailApplicationStateChanged)
 		}
 		if err := s.writeHistory(ctx, tx, historyInput{target: app.Reference, revision: app.Revision, action: event.Action, actor: actor, office: app.Office, previous: event.PreviousState, next: event.NextState, changed: event.ChangedFields, reason: allCurrentCausesClearedReason, purpose: purposeDecision, channel: channelStaff, requestID: requestID}); err != nil {
 			return err
@@ -1744,7 +1744,7 @@ func (s *Service) applyHoldsAfterResolution(ctx context.Context, tx pgx.Tx, app 
 		return err
 	}
 	if !updated {
-		return domain.NewConflict(domain.ReasonStaleRevision, "/revision", "application state changed concurrently")
+		return domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, detailApplicationStateChanged)
 	}
 	app.Holds = holds
 	app.UpdatedAt = now
@@ -1776,7 +1776,7 @@ func (s *Service) withdrawCore(ctx context.Context, tx pgx.Tx, actor auth.Princi
 	}
 	event, ok := Transition(app.State, StateCancelled)
 	if !ok {
-		return result{}, refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonApplicationStateRefused, "/state", "application cannot be cancelled in its current state"))
+		return result{}, refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonApplicationStateRefused, pointerState, "application cannot be cancelled in its current state"))
 	}
 	if _, err := s.duplicate.ReleaseApplicationTx(ctx, tx, duplicate.TransitionCommand{
 		Application: app.Reference, Revision: 0, Reason: reason,
@@ -1792,7 +1792,7 @@ func (s *Service) withdrawCore(ctx context.Context, tx pgx.Tx, actor auth.Princi
 		return result{}, err
 	}
 	if !updated {
-		return result{}, refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonStaleRevision, "/revision", "application state changed concurrently"))
+		return result{}, refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, detailApplicationStateChanged))
 	}
 	if err := s.writeHistory(ctx, tx, historyInput{target: app.Reference, revision: app.Revision, action: event.Action, actor: actor.ID, office: app.Office, previous: event.PreviousState, next: event.NextState, changed: event.ChangedFields, reason: reason, purpose: purposeDecision, channel: app.Source, requestID: requestID}); err != nil {
 		return result{}, err
@@ -1861,7 +1861,7 @@ func (s *Service) reviewCore(ctx context.Context, tx pgx.Tx, in reviewInput) (re
 	}
 	event, ok := Transition(app.State, toState)
 	if !ok {
-		return result{}, refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonApplicationStateRefused, "/state", "application state does not allow this decision"))
+		return result{}, refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonApplicationStateRefused, pointerState, "application state does not allow this decision"))
 	}
 	if toState == StateRejected {
 		if err := s.prepareRejection(ctx, tx, app, in, reason); err != nil {
@@ -1964,7 +1964,7 @@ func (s *Service) commitReviewState(ctx context.Context, tx pgx.Tx, in reviewCom
 		return err
 	}
 	if !updated {
-		return refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonStaleRevision, "/revision", "application state changed concurrently"))
+		return refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, detailApplicationStateChanged))
 	}
 	history := historyInput{target: app.Reference, revision: app.Revision, action: event.Action, actor: actor.ID, office: app.Office,
 		previous: event.PreviousState, next: event.NextState, changed: event.ChangedFields, reason: reason, purpose: purposeDecision, channel: channelStaff, requestID: requestID}
@@ -2015,7 +2015,7 @@ func (s *Service) validateReviseRequest(app Application, req ReviseRequest, toda
 		return "", party.Profile{}, nil, refuse(app.Reference, app.Office, ErrStaleRevision)
 	}
 	if !reviseStateAllowed(app.State) {
-		return "", party.Profile{}, nil, refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonApplicationStateRefused, "/state", "application state does not allow revision"))
+		return "", party.Profile{}, nil, refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonApplicationStateRefused, pointerState, "application state does not allow revision"))
 	}
 	profile, err := s.parseAndValidateReviseProfile(app, req.Profile, today)
 	if err != nil {
@@ -2144,7 +2144,7 @@ func (s *Service) reviseCore(ctx context.Context, tx pgx.Tx, in reviseInput) (re
 		return result{}, err
 	}
 	if !updated {
-		return result{}, refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonStaleRevision, "/revision", "application revision changed concurrently"))
+		return result{}, refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, "application revision changed concurrently"))
 	}
 	if err := insertApplicationVersion(ctx, tx, app.Reference, nextRevision, profile, now); err != nil {
 		return result{}, err
@@ -2157,7 +2157,7 @@ func (s *Service) reviseCore(ctx context.Context, tx pgx.Tx, in reviseInput) (re
 	if app.State != StateDraft {
 		event, ok := Transition(app.State, StateDraft)
 		if !ok {
-			return result{}, refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonApplicationStateRefused, "/state", "application state does not allow revision"))
+			return result{}, refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonApplicationStateRefused, pointerState, "application state does not allow revision"))
 		}
 		action = event.Action
 		previous = event.PreviousState
@@ -2390,7 +2390,7 @@ func (s *Service) holdApproval(ctx context.Context, tx pgx.Tx, app Application, 
 		return result{}, err
 	}
 	if !updated {
-		return result{}, refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonStaleRevision, "/revision", "application state changed concurrently"))
+		return result{}, refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, detailApplicationStateChanged))
 	}
 	reason := strings.Join(holds, ",")
 	if err := s.writeHistory(ctx, tx, historyInput{target: app.Reference, revision: app.Revision, action: ActionHeld, actor: actor, office: app.Office, previous: app.State, next: StateHeld, changed: []string{fieldState, fieldHolds}, reason: reason, purpose: purposeDecision, channel: channelService, requestID: requestID}); err != nil {
@@ -2415,7 +2415,7 @@ func (s *Service) validateAmendmentApproval(ctx context.Context, tx pgx.Tx, app 
 		return err
 	}
 	if !found {
-		return refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonApplicationNotActive, "/party", "amendment target party is no longer available"))
+		return refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonApplicationNotActive, pointerParty, detailAmendmentTargetUnavailable))
 	}
 	if target.Kind != app.Kind {
 		return refuse(app.Reference, app.Office, validationError(issueList{{
@@ -2448,7 +2448,7 @@ func (s *Service) validateAmendmentRevise(ctx context.Context, tx pgx.Tx, app Ap
 		return err
 	}
 	if !found {
-		return refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonApplicationNotActive, "/party", "amendment target party is no longer available"))
+		return refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonApplicationNotActive, pointerParty, detailAmendmentTargetUnavailable))
 	}
 	if target.Kind != app.Kind {
 		return refuse(app.Reference, app.Office, validationError(issueList{{
@@ -2731,7 +2731,7 @@ func (s *Service) finishApproval(ctx context.Context, tx pgx.Tx, in approvalFini
 		return err
 	}
 	if !completed {
-		return domain.NewConflict(domain.ReasonInvalidState, "/state", "application completion state changed")
+		return domain.NewConflict(domain.ReasonInvalidState, pointerState, "application completion state changed")
 	}
 	fields := []string{fieldState, "party_ref"}
 	if app.Purpose != purposeLight {
@@ -2770,7 +2770,7 @@ func (s *Service) lockAmendmentTarget(ctx context.Context, tx pgx.Tx, app Applic
 		return partyRecord{}, TaxpayerSummary{}, err
 	}
 	if !found {
-		return partyRecord{}, TaxpayerSummary{}, refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonApplicationNotActive, "/party", "amendment target party is no longer available"))
+		return partyRecord{}, TaxpayerSummary{}, refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonApplicationNotActive, pointerParty, detailAmendmentTargetUnavailable))
 	}
 	if target.Kind != app.Kind {
 		return partyRecord{}, TaxpayerSummary{}, refuse(app.Reference, app.Office, validationError(issueList{{

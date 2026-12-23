@@ -61,7 +61,7 @@ func (s *Service) prepareAccreditationChange(ctx context.Context, tx pgx.Tx, c a
 		return change, validationError(issues)
 	}
 	if revision != a.Revision {
-		return change, domain.NewConflict(domain.ReasonStaleRevision, "/revision", "accreditation revision does not match")
+		return change, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, "accreditation revision does not match")
 	}
 	change.Approved = true
 	return change, nil

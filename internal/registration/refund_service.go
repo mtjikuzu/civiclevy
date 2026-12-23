@@ -56,7 +56,7 @@ func (p refundProposal) validate(a accreditationSnapshot, today string) error {
 		return validationError(issues)
 	}
 	if rev != a.Revision {
-		return domain.NewConflict(domain.ReasonStaleRevision, "/revision", "accreditation revision does not match")
+		return domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, "accreditation revision does not match")
 	}
 	return nil
 }
@@ -112,7 +112,7 @@ func (s *Service) prepareRefund(ctx context.Context, tx pgx.Tx, c refundCommand,
 		return r, validationError(issues)
 	}
 	if rev != a.Revision {
-		return r, domain.NewConflict(domain.ReasonStaleRevision, "/revision", "accreditation revision does not match")
+		return r, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, "accreditation revision does not match")
 	}
 	return r, nil
 }
@@ -159,7 +159,7 @@ func (s *Service) changeRefundTx(ctx context.Context, tx pgx.Tx, c refundCommand
 		return r, err
 	}
 	if previous != r.Previous {
-		return r, domain.NewConflict(domain.ReasonStaleRevision, "/revision", "refund certificate predecessor changed")
+		return r, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, "refund certificate predecessor changed")
 	}
 	action := "refund_certificate_proposed"
 	if c.request == "" {

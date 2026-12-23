@@ -80,7 +80,7 @@ func (s *Service) recordArchiveReceiptTx(ctx context.Context, tx pgx.Tx, actor a
 	}
 	if c.State != TransferStateAccepted {
 		return PhysicalArchiveReceipt{}, refuse(transferTarget, c.FromOffice,
-			validationError(issueList{{Pointer: "/state", Reason: reasonArchiveState,
+			validationError(issueList{{Pointer: pointerState, Reason: reasonArchiveState,
 				Detail: "archive receipt requires an accepted transfer"}}))
 	}
 	existing, found, err := loadPhysicalArchiveReceipt(ctx, tx, c.Reference, barcode)

@@ -83,9 +83,9 @@ func (u uploadRequest) validate(d Draft, p *countrypack.Pack, now time.Time) (At
 	var issues issueList
 	switch {
 	case d.Revision != u.Revision:
-		return e, domain.NewConflict(domain.ReasonStaleRevision, "/revision", "application revision does not match")
+		return e, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, "application revision does not match")
 	case u.Replaces < 0 || !u.canAttach(d, p):
-		return e, domain.NewConflict(domain.ReasonEvidenceConflict, "/evidence", "evidence cannot be attached to this application")
+		return e, domain.NewConflict(domain.ReasonEvidenceConflict, pointerEvidence, "evidence cannot be attached to this application")
 	case !validEvidenceToken(u.Reference, p.Identity.EvidenceToken):
 		issues.add("/reference", "invalid", "invalid attachment reference")
 	case !slices.Contains(p.Evidence.Types, u.MediaType):
@@ -199,7 +199,7 @@ func saveEvidence(ctx context.Context, tx pgx.Tx, id string, e Attachment, statu
 			return domain.ErrUnavailable
 		}
 		if tag.RowsAffected() != 1 {
-			return domain.NewConflict(domain.ReasonEvidenceConflict, "/evidence", "evidence version changed")
+			return domain.NewConflict(domain.ReasonEvidenceConflict, pointerEvidence, "evidence version changed")
 		}
 	}
 	tag, err := tx.Exec(ctx, `INSERT INTO application_evidence
@@ -213,7 +213,7 @@ func saveEvidence(ctx context.Context, tx pgx.Tx, id string, e Attachment, statu
 		return domain.ErrUnavailable
 	}
 	if tag.RowsAffected() == 0 {
-		return domain.NewConflict(domain.ReasonEvidenceConflict, "/evidence", "evidence could not be stored")
+		return domain.NewConflict(domain.ReasonEvidenceConflict, pointerEvidence, "evidence could not be stored")
 	}
 	return nil
 }

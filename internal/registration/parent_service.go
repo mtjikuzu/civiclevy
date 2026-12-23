@@ -385,7 +385,7 @@ func (s *Service) checkProposalAvailability(ctx context.Context, tx pgx.Tx, acto
 	}
 	if pending {
 		return refuse(data.partyInfo.Reference, data.partyInfo.Office,
-			domain.NewConflict(domain.ReasonClosureAlreadyPending, "/request", "a taxpayer status request is already pending"))
+			domain.NewConflict(domain.ReasonClosureAlreadyPending, pointerRequest, "a taxpayer status request is already pending"))
 	}
 	if proposed != TaxpayerStatusActive {
 		return nil
@@ -461,7 +461,7 @@ func (s *Service) insertParentProposal(ctx context.Context, tx pgx.Tx, in parent
 	if err := insertTaxpayerStatusRequest(ctx, tx, statusReq); err != nil {
 		if isUniqueViolation(err) {
 			return refuse(data.partyInfo.Reference, data.partyInfo.Office,
-				domain.NewConflict(domain.ReasonClosureAlreadyPending, "/request", "a taxpayer status request is already pending"))
+				domain.NewConflict(domain.ReasonClosureAlreadyPending, pointerRequest, "a taxpayer status request is already pending"))
 		}
 		return err
 	}
@@ -697,7 +697,7 @@ func (s *Service) loadParentDecisionContext(ctx context.Context, tx pgx.Tx, acto
 	if scoped, scopeErr := s.isTypeClosureCaseTx(ctx, tx, statusReference); scopeErr != nil {
 		return parentDecisionContext{}, scopeErr
 	} else if scoped {
-		return parentDecisionContext{}, refuse(refusalTargetTaxpayerStatus, "", domain.NewConflict(domain.ReasonTaxpayerStatusRefused, "/request", "status request is scoped to a type closure case"))
+		return parentDecisionContext{}, refuse(refusalTargetTaxpayerStatus, "", domain.NewConflict(domain.ReasonTaxpayerStatusRefused, pointerRequest, "status request is scoped to a type closure case"))
 	}
 	data, err := s.resolveTaxpayerStatusContext(ctx, tx, tin, probe)
 	if err != nil {
@@ -774,7 +774,7 @@ func (s *Service) rejectTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, in pa
 		return TaxpayerStatusView{}, err
 	}
 	if !updated {
-		return TaxpayerStatusView{}, refuse(d.partyInfo.Reference, d.partyInfo.Office, domain.NewConflict(domain.ReasonStaleRevision, "/revision", "taxpayer status request was already decided"))
+		return TaxpayerStatusView{}, refuse(d.partyInfo.Reference, d.partyInfo.Office, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, "taxpayer status request was already decided"))
 	}
 	if err := s.writeHistory(ctx, tx, historyInput{target: d.taxpayer.Reference, revision: dec.revision, action: ActionTaxpayerStatusRejected, actor: actor.ID, office: d.partyInfo.Office, previous: dec.state, next: dec.state, changed: []string{}, reason: reason, purpose: purposeTaxpayerStatus, channel: channelStaff, requestID: requestID}); err != nil {
 		return TaxpayerStatusView{}, err
@@ -835,7 +835,7 @@ func (s *Service) checkParentApprovalGuards(ctx context.Context, tx pgx.Tx, acto
 		}); err != nil {
 			return err
 		}
-		return refuse(d.partyInfo.Reference, d.partyInfo.Office, domain.NewConflict(domain.ReasonOutstandingLocalRequest, "/request", "outstanding local requests block deregistration"))
+		return refuse(d.partyInfo.Reference, d.partyInfo.Office, domain.NewConflict(domain.ReasonOutstandingLocalRequest, pointerRequest, "outstanding local requests block deregistration"))
 	}
 	_, err = s.enforceDeregistrationClearance(ctx, tx, actor, requestID, dec, now)
 	return err
@@ -899,7 +899,7 @@ func (s *Service) approveTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, in p
 	d := dec.data
 	event, ok := TaxpayerStatusTransition(dec.state, dec.statusReq.ProposedState)
 	if !ok {
-		return TaxpayerStatusView{}, refuse(d.partyInfo.Reference, d.partyInfo.Office, domain.NewConflict(domain.ReasonTaxpayerStatusRefused, "/state", "taxpayer status does not allow this decision"))
+		return TaxpayerStatusView{}, refuse(d.partyInfo.Reference, d.partyInfo.Office, domain.NewConflict(domain.ReasonTaxpayerStatusRefused, pointerState, "taxpayer status does not allow this decision"))
 	}
 	if err := s.checkParentApprovalGuards(ctx, tx, actor, requestID, dec, now, today); err != nil {
 		return TaxpayerStatusView{}, err
@@ -937,7 +937,7 @@ func (s *Service) applyApprovedStatusTransition(ctx context.Context, tx pgx.Tx, 
 		return err
 	}
 	if !decisionUpdated {
-		return refuse(dec.data.partyInfo.Reference, dec.data.partyInfo.Office, domain.NewConflict(domain.ReasonStaleRevision, "/revision", "taxpayer status request was already decided"))
+		return refuse(dec.data.partyInfo.Reference, dec.data.partyInfo.Office, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, "taxpayer status request was already decided"))
 	}
 	retentionYears, retentionUntil, changedFields, historyMetadata :=
 		s.terminalApprovalFields(dec.statusReq.ProposedState, event, today)
@@ -947,7 +947,7 @@ func (s *Service) applyApprovedStatusTransition(ctx context.Context, tx pgx.Tx, 
 		return err
 	}
 	if !updated {
-		return refuse(dec.data.partyInfo.Reference, dec.data.partyInfo.Office, domain.NewConflict(domain.ReasonStaleRevision, "/revision", "taxpayer status changed concurrently"))
+		return refuse(dec.data.partyInfo.Reference, dec.data.partyInfo.Office, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, "taxpayer status changed concurrently"))
 	}
 	return s.writeHistoryMetadata(ctx, tx, historyInput{target: dec.data.taxpayer.Reference, revision: dec.revision, action: event.Action, actor: actor.ID, office: dec.data.partyInfo.Office, previous: event.PreviousState, next: event.NextState, changed: changedFields, reason: reason, purpose: purposeTaxpayerStatus, channel: channelStaff, requestID: requestID, metadata: historyMetadata})
 }
@@ -996,7 +996,7 @@ func (s *Service) decideTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, in ta
 		return TaxpayerStatusView{}, err
 	}
 	if dec.statusReq.DecisionState != TypeStatusRequestPending {
-		return TaxpayerStatusView{}, refuse(dec.data.partyInfo.Reference, dec.data.partyInfo.Office, domain.NewConflict(domain.ReasonClosureAlreadyDecided, "/request", "taxpayer status request is no longer pending"))
+		return TaxpayerStatusView{}, refuse(dec.data.partyInfo.Reference, dec.data.partyInfo.Office, domain.NewConflict(domain.ReasonClosureAlreadyDecided, pointerRequest, "taxpayer status request is no longer pending"))
 	}
 	run := parentDecisionRun{
 		actor: actor, requestID: requestID, dec: dec, reason: reason, now: now, today: today,
@@ -1005,7 +1005,7 @@ func (s *Service) decideTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, in ta
 		return s.rejectTaxpayerStatusCore(ctx, tx, run)
 	}
 	if dec.statusReq.TargetRevision != dec.revision || dec.statusReq.PreviousState != dec.state {
-		return TaxpayerStatusView{}, refuse(dec.data.partyInfo.Reference, dec.data.partyInfo.Office, domain.NewConflict(domain.ReasonStaleRevision, "/revision", "status request no longer matches taxpayer state"))
+		return TaxpayerStatusView{}, refuse(dec.data.partyInfo.Reference, dec.data.partyInfo.Office, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, "status request no longer matches taxpayer state"))
 	}
 	return s.approveTaxpayerStatusCore(ctx, tx, run)
 }

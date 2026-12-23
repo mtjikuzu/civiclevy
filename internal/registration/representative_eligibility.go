@@ -58,7 +58,7 @@ func (s *Service) checkClientKindCap(ctx context.Context, tx pgx.Tx, kind countr
 		return err
 	}
 	if count >= kind.MaxAcceptedPerClient {
-		return domain.NewConflict(domain.ReasonClientKindCap, "/representative", reasonClientKindCap)
+		return domain.NewConflict(domain.ReasonClientKindCap, pointerMandateAgent, reasonClientKindCap)
 	}
 	return nil
 }
@@ -73,11 +73,11 @@ func (s *Service) recheckMandateAcceptance(ctx context.Context, tx pgx.Tx, clien
 		return err
 	}
 	if !found || profile.State != RepresentativeStateVerified {
-		return domain.NewConflict(domain.ReasonRoleNotVerified, "/representative", "representative role is not verified")
+		return domain.NewConflict(domain.ReasonRoleNotVerified, pointerMandateAgent, "representative role is not verified")
 	}
 	kind, ok := s.pack.MandateKind(m.Kind)
 	if !ok {
-		return domain.NewConflict(domain.ReasonKindNotConfigured, "/representative", "representative kind is not configured by the pack")
+		return domain.NewConflict(domain.ReasonKindNotConfigured, pointerMandateAgent, "representative kind is not configured by the pack")
 	}
 	if err := checkRepresentativeKindEligibility(kind, clientKind, profile.PartyKind); err != nil {
 		return err

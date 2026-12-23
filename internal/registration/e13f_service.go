@@ -58,7 +58,7 @@ func (s *Service) loadWithdrawalTarget(ctx context.Context, tx pgx.Tx, actor aut
 		return Application{}, err
 	}
 	if r.Registration != "" {
-		return Application{}, refuse(reference, r.Office, domain.NewConflict(domain.ReasonLegalReferralConflict, "/legal_referral", "legal referral applies to a registration instead of an application"))
+		return Application{}, refuse(reference, r.Office, domain.NewConflict(domain.ReasonLegalReferralConflict, pointerLegalReferral, "legal referral applies to a registration instead of an application"))
 	}
 	if r.ReferredBy != string(actor.ID) {
 		return Application{}, refuse(app.Reference, app.Office, domain.ErrForbidden)
@@ -78,7 +78,7 @@ func releaseReferralHold(ctx context.Context, tx pgx.Tx, app *Application, now t
 		return err
 	}
 	if !updated {
-		return domain.NewConflict(domain.ReasonStaleRevision, "/revision", "application state changed concurrently")
+		return domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, detailApplicationStateChanged)
 	}
 	return clearProcessingPause(ctx, tx, app.Reference, HoldLegalAdvice, now)
 }
@@ -87,7 +87,7 @@ func releaseReferralHold(ctx context.Context, tx pgx.Tx, app *Application, now t
 // revision's evidence independently of the displayed hold list.
 func (s *Service) checkLegalApproval(ctx context.Context, tx pgx.Tx, app Application, route TierRouting) error {
 	if containsHold(app.Holds, HoldLegalAdvice) {
-		return refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonLegalAdviceRequired, "/legal_referral", "application is still held for legal advice"))
+		return refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonLegalAdviceRequired, pointerLegalReferral, "application is still held for legal advice"))
 	}
 	if !s.pack.RequiresLegalReferral(route.FieldTiers) {
 		return nil
@@ -97,7 +97,7 @@ func (s *Service) checkLegalApproval(ctx context.Context, tx pgx.Tx, app Applica
 		return err
 	}
 	if !answered {
-		return refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonLegalAdviceRequired, "/legal_referral", "application requires an answered legal referral"))
+		return refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonLegalAdviceRequired, pointerLegalReferral, "application requires an answered legal referral"))
 	}
 	return nil
 }

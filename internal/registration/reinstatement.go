@@ -127,7 +127,7 @@ func (s *Service) reinstatementEvidenceIssues(ctx context.Context, tx pgx.Tx, da
 		return nil, err
 	}
 	if !found {
-		return nil, domain.NewConflict(domain.ReasonInvalidState, "/party", "reinstatement profile is not available")
+		return nil, domain.NewConflict(domain.ReasonInvalidState, pointerParty, "reinstatement profile is not available")
 	}
 	maxAge := defaultReinstatementEvidenceMaxAge
 	if !hasPhysicalAddressEvidence(profile) {

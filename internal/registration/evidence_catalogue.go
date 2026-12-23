@@ -212,7 +212,7 @@ func (s *Service) laterTypeRequirements(ctx context.Context, tx pgx.Tx, info par
 		return cat, err
 	}
 	if !found {
-		return cat, domain.NewConflict(domain.ReasonApplicationNotActive, "/party", "application is not available")
+		return cat, domain.NewConflict(domain.ReasonApplicationNotActive, pointerParty, "application is not available")
 	}
 	list, _, err := s.attachmentChecklist(ctx, tx, app, cat)
 	if err != nil {
@@ -273,7 +273,7 @@ func (s *Service) requireReviewedEvidence(ctx context.Context, tx pgx.Tx, target
 			return err
 		}
 		if !found {
-			return domain.NewConflict(domain.ReasonApplicationNotActive, "/party", "application is not available")
+			return domain.NewConflict(domain.ReasonApplicationNotActive, pointerParty, "application is not available")
 		}
 		revision = app.Revision
 	}

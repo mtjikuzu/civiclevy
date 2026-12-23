@@ -40,7 +40,7 @@ func persistReview(ctx context.Context, tx pgx.Tx, q evidenceRequest, e Attachme
 		return domain.ErrUnavailable
 	}
 	if tag.RowsAffected() != 1 {
-		return domain.NewConflict(domain.ReasonEvidenceConflict, "/evidence", "evidence review state changed")
+		return domain.NewConflict(domain.ReasonEvidenceConflict, pointerEvidence, "evidence review state changed")
 	}
 	return nil
 }

@@ -72,7 +72,7 @@ func approveSuccession(ctx context.Context, tx pgx.Tx, r succession, old parentA
 		return err
 	}
 	if tag.RowsAffected() != 1 {
-		return domain.NewConflict(domain.ReasonStaleRevision, "/revision", "succession was already decided")
+		return domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, "succession was already decided")
 	}
 	tag, err = tx.Exec(ctx, `UPDATE taxpayer SET taken_over_by=$3,status=$4,revision=revision+1
  WHERE reference=$1 AND revision=$2 AND status='active' AND taken_over_by IS NULL`, old.taxpayer.Reference, old.revision, r.Reference, status)
@@ -80,7 +80,7 @@ func approveSuccession(ctx context.Context, tx pgx.Tx, r succession, old parentA
 		return err
 	}
 	if tag.RowsAffected() != 1 {
-		return domain.NewConflict(domain.ReasonStaleRevision, "/revision", "taxpayer state changed concurrently")
+		return domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, "taxpayer state changed concurrently")
 	}
 	return nil
 }

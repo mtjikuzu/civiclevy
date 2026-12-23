@@ -748,9 +748,9 @@ func validateReviseRequest(req reviseRequest, d Draft, pack *countrypack.Pack, t
 	revision := 0
 	switch {
 	case req.Revision == nil:
-		out.add("/revision", "missing", "revision is required")
+		out.add(pointerRevision, "missing", "revision is required")
 	case *req.Revision < 1:
-		out.add("/revision", "invalid", "revision must be a positive integer")
+		out.add(pointerRevision, "invalid", "revision must be a positive integer")
 	default:
 		revision = *req.Revision
 	}
@@ -845,7 +845,7 @@ func (s *Service) reviseLoaded(ctx context.Context, tx pgx.Tx, actor auth.Princi
 		return Draft{}, &ValidationError{Issues: []FieldIssue(issues)}
 	}
 	if revision != w.draft.Revision {
-		return Draft{}, domain.NewConflict(domain.ReasonStaleRevision, "/revision", "draft revision does not match")
+		return Draft{}, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, "draft revision does not match")
 	}
 	if err := CheckSpouseLink(ctx, tx, profile, w.draft.SubjectParty); err != nil {
 		return Draft{}, err
@@ -955,7 +955,7 @@ func (s *Service) writeRevision(ctx context.Context, tx pgx.Tx, actor auth.Princ
 		return Draft{}, err
 	}
 	if !affected {
-		return Draft{}, domain.NewConflict(domain.ReasonStaleRevision, "/revision", "draft revision changed concurrently")
+		return Draft{}, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, "draft revision changed concurrently")
 	}
 	if err := insertVersion(ctx, tx, d.Reference, next, profile, now); err != nil {
 		return Draft{}, err

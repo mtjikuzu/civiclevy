@@ -30,7 +30,7 @@ func (r DocumentaryRequest) validate(app Application) error {
 		issues.add("/evidence", reasonMissing, "documentary evidence is required")
 	}
 	if strings.TrimSpace(r.Provider) == "" {
-		issues.add("/provider", reasonMissing, "provider is required")
+		issues.add(pointerProvider, reasonMissing, "provider is required")
 	}
 	if r.Outcome != passed && r.Outcome != failed {
 		issues.add("/outcome", reasonUnknownCode, "expected passed or failed")
@@ -42,7 +42,7 @@ func (r DocumentaryRequest) validate(app Application) error {
 		return ErrStaleRevision
 	}
 	if app.State != StateHeld {
-		return domain.NewConflict(domain.ReasonInvalidState, "/state", "application is not held")
+		return domain.NewConflict(domain.ReasonInvalidState, pointerState, "application is not held")
 	}
 	return nil
 }
@@ -64,7 +64,7 @@ func (s *Service) ReviewDocumentary(ctx context.Context, actor auth.Principal, r
 		attempt := latest[req.Provider]
 		check, ok := s.checkForProvider(app, req.Provider)
 		if !ok || !check.required || !offlineAttempt(attempt) {
-			return result{}, refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonNotAllowed, "/provider", "offline check reply is not available for this provider"))
+			return result{}, refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonNotAllowed, pointerProvider, "offline check reply is not available for this provider"))
 		}
 		rc := holdReconcile{Actor: actor.ID, Now: s.clock.Now().UTC(), RequestID: requestID, Channel: channelStaff}
 		if err := s.saveDocumentaryReview(ctx, tx, app, attempt, req, rc); err != nil {

@@ -116,7 +116,7 @@ func (s *Service) authorizedNotice(ctx context.Context, tx pgx.Tx, c noticeComma
 func (s *Service) applyNotice(ctx context.Context, tx pgx.Tx, n noticeDelivery, c noticeCommand, now time.Time) (noticeDelivery, error) {
 	if c.source == noticeRetry {
 		if c.revision != n.Revision || !n.status(now, s.pack.NoticeDelivery).Retryable {
-			return n, domain.NewConflict(domain.ReasonNoticeStateRefused, "/revision", "notice retry is not available")
+			return n, domain.NewConflict(domain.ReasonNoticeStateRefused, pointerRevision, "notice retry is not available")
 		}
 		return s.attemptNotice(n, now)
 	}
