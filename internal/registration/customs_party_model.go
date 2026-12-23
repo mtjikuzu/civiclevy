@@ -11,6 +11,8 @@ import (
 // CustomsParty is the authorised WCO Party subset. Address and communication
 // deliberately exclude coordinates, preferences and correspondence contents.
 type CustomsParty struct {
+	AEOTier       string            `json:"aeo_tier,omitempty"`
+	Brokers       []CustomsBroker   `json:"broker_mandates,omitempty"`
 	TraderID      string            `json:"trader_id"`
 	CustomsID     string            `json:"customs_trader_id,omitempty"`
 	Name          string            `json:"official_display_name,omitempty"`

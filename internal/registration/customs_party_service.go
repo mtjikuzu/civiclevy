@@ -36,14 +36,14 @@ func (s *Service) publishCustomsParty(ctx context.Context, tx pgx.Tx, taxpayer s
 	if err != nil {
 		return err
 	}
-	party, err := currentCustomsParty(ctx, tx, target, grant, now)
+	party, err := s.currentCustomsParty(ctx, tx, target, grant, now)
 	if err != nil || party.TraderID == "" {
 		return err
 	}
 	return receiveCustomsParty(ctx, tx, taxpayer, party, grant.Instrument, s.pack.Edition, now)
 }
 
-func currentCustomsParty(ctx context.Context, tx pgx.Tx, target enquiryTarget, grant countrypack.Grant, now time.Time) (CustomsParty, error) {
+func (s *Service) currentCustomsParty(ctx context.Context, tx pgx.Tx, target enquiryTarget, grant countrypack.Grant, now time.Time) (CustomsParty, error) {
 	status, err := customsMembershipStatus(ctx, tx, target.taxpayer.Reference, now)
 	if err != nil || status == "" {
 		return CustomsParty{}, err
@@ -51,7 +51,23 @@ func currentCustomsParty(ctx context.Context, tx pgx.Tx, target enquiryTarget, g
 	if target.taxpayer.Status != TaxpayerStatusActive {
 		status = target.taxpayer.Status
 	}
-	return projectCustomsParty(target, status, grant), nil
+	out := projectCustomsParty(target, status, grant)
+	if status != TaxpayerStatusActive {
+		return out, nil
+	}
+	if slices.Contains(grant.Fields, fieldTier) {
+		risk, err := loadTrustedTrader(ctx, tx, target.party.Reference)
+		if err != nil {
+			return CustomsParty{}, err
+		}
+		if risk != nil {
+			out.AEOTier = risk.Tier
+		}
+	}
+	if slices.Contains(grant.Fields, fieldBrokers) {
+		out.Brokers, err = s.activeBrokers(ctx, tx, target.taxpayer.Reference, now)
+	}
+	return out, err
 }
 
 // CustomsPartyByTIN rechecks the current grant and assignment on every read.
@@ -75,7 +91,7 @@ func (s *Service) CustomsPartyByTIN(ctx context.Context, actor auth.Principal, r
 			return CustomsParty{}, domain.ErrNotFound, nil
 		}
 		event.target = target.party.Reference
-		party, err := currentCustomsParty(ctx, tx, target, grant, now)
+		party, err := s.currentCustomsParty(ctx, tx, target, grant, now)
 		if err == nil && party.TraderID == "" {
 			return CustomsParty{}, domain.ErrNotFound, nil
 		}
@@ -85,6 +101,10 @@ func (s *Service) CustomsPartyByTIN(ctx context.Context, actor auth.Principal, r
 
 func (s *Service) publishCustomsTransition(ctx context.Context, tx pgx.Tx, in historyInput) error {
 	switch in.action {
+	case ActionMandateExpired, ActionMandateEnded:
+		return s.publishEndedBroker(ctx, tx, in.target)
+	case ActionRoleSuspended, ActionRoleReinstated:
+		return s.publishBrokerClients(ctx, tx, in.target)
 	case ActionTypeRegistrationActivated, ActionTypeRegistrationSuspended, ActionTypeRegistrationReactivated, ActionTypeRegistrationClosed:
 		reg, found, err := loadTypeRegistrationByReference(ctx, tx, in.target, false)
 		if err != nil || !found {
@@ -106,4 +126,12 @@ func (s *Service) publishCustomsTransition(ctx context.Context, tx pgx.Tx, in hi
 		return s.publishParentHold(ctx, tx, in)
 	}
 	return nil
+}
+
+func (s *Service) publishEndedBroker(ctx context.Context, tx pgx.Tx, reference string) error {
+	m, found, err := loadMandateByReference(ctx, tx, reference, false)
+	if err != nil || !found || !s.brokerScope(m) {
+		return err
+	}
+	return s.publishCustomsParty(ctx, tx, m.Client)
 }

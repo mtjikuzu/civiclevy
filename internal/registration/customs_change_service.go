@@ -13,6 +13,7 @@ import (
 )
 
 type customsInput struct {
+	trustedWeight  *int
 	actor          auth.Principal
 	requestID, tin string
 	change         customsChange
@@ -69,7 +70,7 @@ func (s *Service) reconcileCustomsTx(ctx context.Context, tx pgx.Tx, in customsI
 	if err != nil {
 		return customsResult{}, err
 	}
-	return out, recordCustomsChange(ctx, tx, in, taxpayer, out, s.pack.Edition)
+	return s.exchangeTraderAuthority(ctx, tx, in, target, reg.State, out)
 }
 
 func (s *Service) customsChangeTarget(ctx context.Context, tx pgx.Tx, in customsInput) (enquiryTarget, TypeRegistration, error) {

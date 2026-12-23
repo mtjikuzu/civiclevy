@@ -641,6 +641,7 @@
     "newImporterWindowDays": 90,
     "refundFlagThreshold": "50000.00",
     "scoring": {
+      "trustedTrader": { "tier_1": -10, "tier_2": -20, "none": 0 },
       "medium": 30, "high": 70, "repeatDebtors": 2, "youngUnder": 21,
       "entryDays": 90, "refundSectors": ["4690"],
       "weights": {
@@ -741,7 +742,7 @@
       "purpose": "trader publication",
       "validFrom": "2026-01-01",
       "validUntil": "2036-01-01",
-      "fields": [ "trader_id", "customs_trader_id", "official_display_name", "import_role", "export_role", "status", "party_address", "party_communication" ],
+      "fields": [ "trader_id", "customs_trader_id", "official_display_name", "import_role", "export_role", "status", "party_address", "party_communication", "broker_mandates", "aeo_tier" ],
       "enabled": true
     },
     {
@@ -818,6 +819,7 @@
     }
   ],
   "mandates": {
+    "brokerKind": "customs_broker",
     "maxAcceptedPerRepresentative": 50,
     "walkInIdentityProofs": 2,
     "walkInAttorneyProofs": 1,

@@ -43,3 +43,15 @@ func receiveCustomsParty(ctx context.Context, tx pgx.Tx, taxpayer string, payloa
  WHERE (SELECT payload FROM last) IS DISTINCT FROM $2::jsonb`, taxpayer, payload, grant, edition, now)
 	return err
 }
+
+// Mirror the live taxpayer and role binding required by lockDelegation.
+func loadBrokerMandates(ctx context.Context, tx pgx.Tx, client, kind string) ([]RepresentativeMandate, error) {
+	rows, err := tx.Query(ctx, mandateSelect+`
+ WHERE m.client=$1 AND m.kind=$2 AND m.state=$3
+ AND rt.status=$4 AND ra.taxpayer=rt.reference AND ra.kind=m.kind
+ ORDER BY m.reference`, client, kind, MandateStateAccepted, TaxpayerStatusActive)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (RepresentativeMandate, error) { return scanMandate(r) })
+}

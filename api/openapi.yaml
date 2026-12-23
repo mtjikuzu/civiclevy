@@ -9170,6 +9170,16 @@ components:
         rule_id: { type: string }
         reasons: { type: array, items: { type: string } }
         assessed_at: { type: string, format: date-time }
+        trusted_trader:
+          type: object
+          description: Latest Customs risk contribution, independent of the original entry assessment.
+          required: [tier, weight, version, pack_version, assessed_at]
+          properties:
+            tier: { type: string }
+            weight: { type: integer, maximum: 0 }
+            version: { type: integer, format: int64 }
+            pack_version: { type: string }
+            assessed_at: { type: string, format: date-time }
     RiskDelivery:
       type: object
       required: [event_reference, application, application_revision, subject, revision, trader_id, recipient, purpose, review_reasons, assessment_time, pack_version, state, attempts, created_at, updated_at]
@@ -10501,15 +10511,31 @@ components:
       required: [outcome]
       additionalProperties: false
       properties:
-        outcome: { type: string, enum: [pending, duplicate, unchanged, stale] }
+        outcome: { type: string, enum: [pending, applied, duplicate, unchanged, stale] }
         application: { type: string }
         status_request: { type: string }
+    CustomsBroker:
+      type: object
+      additionalProperties: false
+      description: Supply agent and dates to grant customs_excise type requests only. Revoke by reference and revision. Snapshots include the reference and revision of each effective grant.
+      properties:
+        agent: { type: string }
+        valid_from: { type: string, format: date }
+        valid_until: { type: string, format: date, description: Exclusive end }
+        reference: { type: string }
+        revision: { type: integer, minimum: 1 }
+        revoked: { type: boolean }
     CustomsParty:
       type: object
       required: [trader_id]
       additionalProperties: false
       properties:
         trader_id: { type: string, description: Permanent master TIN }
+        aeo_tier: { type: string, description: Country pack trusted trader tier code }
+        broker_mandates:
+          type: array
+          description: Changes on input and effective grants on output. Omission leaves existing grants unchanged on input.
+          items: { $ref: '#/components/schemas/CustomsBroker' }
         customs_trader_id: { type: string }
         official_display_name: { type: string }
         import_role: { type: string, enum: [importer, none] }

@@ -54,6 +54,20 @@ func (s *Service) offerMandateCore(ctx context.Context, tx pgx.Tx, actor auth.Pr
 	if !mandateActorOwns(string(actor.ID), clientParty.Owner) {
 		return RepresentativeMandate{}, refuse(clientParty.Reference, clientParty.Office, domain.ErrForbidden)
 	}
+	return s.createMandateOffer(ctx, tx, mandateOfferCommand{actor: actor, requestID: requestID, clientParty: clientParty, client: client, req: req, now: now})
+}
+
+type mandateOfferCommand struct {
+	actor       auth.Principal
+	requestID   string
+	clientParty partyRecord
+	client      TaxpayerSummary
+	req         OfferMandateRequest
+	now         time.Time
+}
+
+func (s *Service) createMandateOffer(ctx context.Context, tx pgx.Tx, in mandateOfferCommand) (RepresentativeMandate, error) {
+	actor, requestID, clientParty, client, req, now := in.actor, in.requestID, in.clientParty, in.client, in.req, in.now
 	agent, err := s.validateMandateOfferParties(ctx, tx, clientParty, client, req)
 	if err != nil {
 		return RepresentativeMandate{}, err
@@ -572,7 +586,11 @@ func (s *Service) mandateActionCore(ctx context.Context, tx pgx.Tx, in mandateAc
 	if err != nil {
 		return RepresentativeMandate{}, refuse(clientParty.Reference, clientParty.Office, err)
 	}
-	return s.applyMandateTransition(ctx, tx, mandateTransitionInput{actor: actor, clientParty: clientParty, m: m, target: target, reason: req.Reason, requestID: requestID, now: in.now})
+	updated, err := s.applyMandateTransition(ctx, tx, mandateTransitionInput{actor: actor, clientParty: clientParty, m: m, target: target, reason: req.Reason, requestID: requestID, now: in.now})
+	if err == nil && s.brokerScope(m) {
+		err = s.publishCustomsParty(ctx, tx, m.Client)
+	}
+	return updated, err
 }
 
 func (s *Service) authorizeMandateAction(ctx context.Context, tx pgx.Tx, in mandateActionDecisionInput) (string, error) {
