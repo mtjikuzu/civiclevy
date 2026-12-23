@@ -20,7 +20,6 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
-	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/idempotency"
 	"github.com/mtjikuzu/civiclevy/internal/store"
@@ -29,14 +28,17 @@ import (
 )
 
 const (
-	testTokenApplicant1 = "applicant-1"
-	testTokenApplicant2 = "applicant-2"
-	testTokenMakerA     = "maker-a"
-	testTokenMakerB     = "maker-b"
-	testTokenCheckerA   = "checker-a"
-	testTokenCheckerA2  = "checker-a2"
-	testTokenAuditorA   = "auditor-a"
-	testTokenService    = "service"
+	testTokenApplicant1   = "applicant-1"
+	testTokenApplicant2   = "applicant-2"
+	testTokenMakerA       = "maker-a"
+	testTokenMakerB       = "maker-b"
+	testTokenCheckerA     = "checker-a"
+	testTokenCheckerA2    = "checker-a2"
+	testTokenCheckerB     = "checker-b"
+	testTokenSupervisorB  = "supervisor-b"
+	testTokenLegalOfficer = "legal-officer"
+	testTokenAuditorA     = "auditor-a"
+	testTokenService      = "service"
 )
 
 var testInstant = time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
@@ -166,6 +168,29 @@ func (r *toggleResolver) SetFailure(err error) {
 	r.mu.Unlock()
 }
 
+// mutableClock is the clock every production service in one app shares, so a
+// journey can move the day forward without restarting the service.
+type mutableClock struct {
+	mu sync.RWMutex
+	at time.Time
+}
+
+func newMutableClock(at time.Time) *mutableClock {
+	return &mutableClock{at: at}
+}
+
+func (c *mutableClock) Now() time.Time {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.at
+}
+
+func (c *mutableClock) Set(at time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.at = at
+}
+
 // app is one running CivicLevy instance: real router, middleware, handlers,
 // service layer, migration path and PostgreSQL pool behind a loopback listener.
 type app struct {
@@ -177,13 +202,14 @@ type app struct {
 	client   *http.Client
 	baseURL  string
 	resolver *toggleResolver
+	clock    *mutableClock
 	errc     chan error
 	stopOnce sync.Once
 }
 
 func startApp(t *testing.T, dbURL string) *app {
 	t.Helper()
-	c := clock.NewFixedClock(testInstant)
+	c := newMutableClock(testInstant)
 	pack, err := countrypack.Default(c)
 	if err != nil {
 		t.Fatalf("load country pack: %v", err)
@@ -229,6 +255,7 @@ func startApp(t *testing.T, dbURL string) *app {
 		client:   &http.Client{Timeout: 5 * time.Second},
 		baseURL:  "http://" + listener.Addr().String(),
 		resolver: resolver,
+		clock:    c,
 		errc:     make(chan error, 1),
 	}
 	go func() {
@@ -450,6 +477,15 @@ func readJSONCount(t *testing.T, st *store.Store, query string, args ...any) int
 	return count
 }
 
+func readJSONString(t *testing.T, st *store.Store, query string, args ...any) string {
+	t.Helper()
+	var value string
+	if err := st.QueryRow(t.Context(), query, args...).Scan(&value); err != nil {
+		t.Fatalf("query %q: %v", query, err)
+	}
+	return value
+}
+
 type draftResponse struct {
 	Reference          string `json:"reference"`
 	Kind               string `json:"kind"`
@@ -507,6 +543,11 @@ type applicationResponse struct {
 	Purpose           string             `json:"purpose"`
 	State             string             `json:"state"`
 	Revision          int                `json:"revision"`
+	Holds             []string           `json:"holds"`
+	Owner             string             `json:"owner"`
+	Maker             string             `json:"maker"`
+	Office            string             `json:"office"`
+	Claimant          string             `json:"claimant"`
 	Party             string             `json:"party"`
 	TaxpayerRef       string             `json:"taxpayer_reference"`
 	Taxpayer          *taxpayerSummary   `json:"taxpayer"`
