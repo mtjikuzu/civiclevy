@@ -701,39 +701,6 @@ func (s *Service) applySuspensionCaseClosureTx(ctx context.Context, tx pgx.Tx, i
 	return c, nil
 }
 
-// AuthorizeTaxTypeOperation is the domain guard for conflicting maintenance
-// and transfers on one account registration. Corrections and payments always
-// proceed; other accounts and whole-taxpayer reservations follow the shared
-// reservation scope rather than a shared tax code.
-func (s *Service) AuthorizeTaxTypeOperation(ctx context.Context, registration string, operation TaxTypeOperation) error {
-	if !operation.Valid() {
-		return domain.NewError(domain.CodeInvalid, "unknown tax type operation")
-	}
-	if !operation.ConflictsWithSuspension() {
-		return nil
-	}
-	if s.store == nil {
-		return fmt.Errorf("authorize tax type operation: store unavailable")
-	}
-	reg, found, err := loadTypeRegistrationByReference(ctx, s.store, registration, false)
-	if err != nil {
-		return err
-	}
-	if !found {
-		return nil
-	}
-	active, held, err := ActiveReservation(ctx, s.store, reg.Taxpayer, reg.Reference)
-	if err != nil {
-		return err
-	}
-	if held {
-		return &SuspensionLockedError{
-			TaxType: reg.Type, CaseReference: active.HolderID, Operation: operation,
-		}
-	}
-	return nil
-}
-
 func (s *Service) assertNoPendingSuspensionCaseTx(ctx context.Context, tx pgx.Tx,
 	registration, taxType string) error {
 	if registration == "" {

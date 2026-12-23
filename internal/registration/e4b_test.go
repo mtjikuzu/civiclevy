@@ -63,14 +63,35 @@ func e4bProposeDeregistration(t *testing.T, fx *e4bFixture, supporting string) T
 
 func e4bAssertLocked(t *testing.T, fx *e4bFixture, caseRef string) {
 	t.Helper()
-	err := fx.s.svc.AuthorizeTaxTypeOperation(t.Context(), fx.vat.Reference, TaxTypeOperationMaintenance)
+	today := fx.s.svc.clock.Now().UTC().Format(isoDateLayout)
+	revision := int(scalarInt(t, fx.s.store,
+		`SELECT revision FROM type_registration WHERE reference = $1`, fx.vat.Reference))
+	_, err := fx.s.svc.ProposeTypeStatus(t.Context(), e4bMaker, "req-e4b-lock-maintenance",
+		fx.app.Taxpayer.TIN, fx.vat.Reference, TypeStatusProposalRequest{
+			Revision:      &revision,
+			ProposedState: stringPtr(TypeStatusProposalSuspended),
+			Reason:        stringPtr("maintenance while pending"),
+			EventDate:     &today,
+		})
 	var locked *SuspensionLockedError
 	if !errors.As(err, &locked) {
 		t.Fatalf("maintenance operation while pending = %v, want SuspensionLockedError", err)
 	}
-	if locked.CaseReference != caseRef || locked.TaxType != "vat" {
-		t.Fatalf("lock error = %+v, want case %s", locked, caseRef)
+	if locked.CaseReference != caseRef || locked.TaxType != "vat" || locked.Operation != TaxTypeOperationMaintenance {
+		t.Fatalf("maintenance lock error = %+v, want case %s on vat", locked, caseRef)
 	}
+	_, err = fx.s.svc.RequestRelocation(t.Context(), testPrincipal(t, tokenOwner),
+		"req-e4b-lock-transfer", fx.app.Taxpayer.TIN,
+		RelocationRequest{Address: relocationAddress("HOME"), Reason: "transfer while pending"})
+	var conflict *ReservationConflictError
+	if !errors.As(err, &conflict) {
+		t.Fatalf("transfer operation while pending = %v, want ReservationConflictError", err)
+	}
+	if conflict.HolderKind != ReservationHolderClosure || conflict.ActiveID != caseRef || conflict.Taxpayer != fx.app.TaxpayerRef {
+		t.Fatalf("transfer reservation conflict = %+v, want closure %s on %s", conflict, caseRef, fx.app.TaxpayerRef)
+	}
+	requireRows(t, fx.s, "transfer cases after refused relocation", 0,
+		`SELECT count(*) FROM transfer_case WHERE taxpayer = $1`, fx.app.TaxpayerRef)
 	if _, err := fx.s.store.Exec(t.Context(),
 		`UPDATE type_registration SET state = 'closed' WHERE reference = $1`, fx.vat.Reference); err == nil || !isSuspensionLockViolation(err) {
 		t.Fatalf("direct maintenance update error = %v, want lock violation", err)
@@ -79,11 +100,8 @@ func e4bAssertLocked(t *testing.T, fx *e4bFixture, caseRef string) {
 
 func e4bAssertUnlocked(t *testing.T, fx *e4bFixture) {
 	t.Helper()
-	for _, operation := range []TaxTypeOperation{TaxTypeOperationMaintenance, TaxTypeOperationTransfer} {
-		if err := fx.s.svc.AuthorizeTaxTypeOperation(t.Context(), fx.vat.Reference, operation); err != nil {
-			t.Fatalf("%s after release = %v, want nil", operation, err)
-		}
-	}
+	assertMaintenanceCommandAllowed(t, fx.s, fx.app.Taxpayer.TIN, fx.vat.Reference)
+	assertTransferCommandAllowed(t, fx.s, fx.app.Taxpayer.TIN, fx.app.TaxpayerRef)
 	if _, err := fx.s.store.Exec(t.Context(),
 		`UPDATE type_registration SET updated_at = updated_at WHERE reference = $1`, fx.vat.Reference); err != nil {
 		t.Fatalf("direct maintenance update after release = %v, want nil", err)

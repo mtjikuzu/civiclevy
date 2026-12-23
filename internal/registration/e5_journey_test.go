@@ -256,6 +256,7 @@ func e5AssertApprovalAudit(t *testing.T, s *testServer, reference string) {
 	}
 	requireEqual(t, "mutation audit entries", len(entries), 2)
 	e := entries[1]
+	requireTrue(t, "approval recorded time", e.RecordedAt.Equal(fixedInstant))
 	requireEqual(t, "approval audit", e.Actor+"|"+string(e.Channel)+"|"+e.IPAddress+"|"+e.Reason+"|"+e.Role,
 		"principal-supervisor-a|"+string(audit.ChannelStaff)+"|192.0.2.1|transfer_handover|"+string(auth.RoleSupervisor))
 	requireEqual(t, "approval versions", e.PreviousVersionReference+">"+e.VersionReference, reference+"@1>"+reference+"@2")

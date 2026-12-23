@@ -47,10 +47,7 @@ func TestE9fTaxpayerClosureReplayKeepsOneSerialPerAccessibleJune18Document(t *te
 	fx := newE4cFixture(t, "000000984", "Rina", "Red")
 	s := fx.s
 	req := e4cProposeDeregistration(t, fx, "CESS-E9F")
-	_, err := s.svc.ApproveTaxpayerStatus(t.Context(), e4bChecker, "req-e9f", fx.app.Taxpayer.TIN, req.Reference, TypeStatusDecisionRequest{Revision: stringInt(1), Reason: stringPtr("independent closure")})
-	if err != nil {
-		t.Fatal(err)
-	}
+	assertStatus(t, e4cAttemptApproval(t, fx, req.Reference), http.StatusOK)
 	issueClosurePair(t, s, req.Reference)
 	docs := assertStatusBits(t, s, fx.app.TaxpayerRef, false, false)
 	if docs[0].ID == docs[1].ID {

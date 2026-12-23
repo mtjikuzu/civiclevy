@@ -410,25 +410,18 @@ func TestE3cCase11ClosedSuspensionProducesNothing(t *testing.T) {
 	today := fixedInstant.Format("2006-01-02")
 	revision := int(scalarInt(t, fx.s.store,
 		`SELECT revision FROM type_registration WHERE reference = $1`, fx.vat.Reference))
-	statusReq, err := fx.s.svc.ProposeTypeStatus(t.Context(), e3bMaker, "req-e3c-close-propose",
-		fx.app.Taxpayer.TIN, fx.vat.Reference, TypeStatusProposalRequest{
-			Revision: &revision, ProposedState: e3bStringPtr(TypeStatusProposalClose),
-			Reason:              e3bStringPtr("closed before expiry"),
-			SupportingReference: e3bStringPtr("CEASE-E3C-1"), EventDate: e3bStringPtr(today),
-			Verification: &DeregistrationVerificationRequest{
-				EvidenceItems:      []string{ProofClosureEvidence},
-				EvidenceReferences: []string{"CEASE-E3C-1"},
-				EventDate:          e3bStringPtr(today),
-			},
-		})
-	if err != nil {
-		t.Fatalf("propose closure: %v", err)
-	}
-	if _, err := fx.s.svc.ApproveTypeStatus(t.Context(), e3bFinalChecker, "req-e3c-close-approve",
-		fx.app.Taxpayer.TIN, fx.vat.Reference, statusReq.Reference,
-		TypeStatusDecisionRequest{Reason: e3bStringPtr("approve closure")}); err != nil {
-		t.Fatalf("approve closure: %v", err)
-	}
+	propose := fx.s.request(t, tokenMakerA, http.MethodPost,
+		typeStatusRequestsPath(fx.app.Taxpayer.TIN, fx.vat.Reference),
+		proposeStatusBody(t, revision, TypeStatusProposalClose, "closed before expiry", map[string]any{
+			"supporting_reference": "CEASE-E3C-1", "event_date": today,
+			"verification": documentaryClosureVerification("CEASE-E3C-1", today),
+		}), "")
+	assertStatus(t, propose, http.StatusOK)
+	statusReq := decodeTypeStatusRequest(t, propose)
+	approval := fx.s.request(t, tokenCheckerA, http.MethodPost,
+		typeStatusDecisionPath(fx.app.Taxpayer.TIN, fx.vat.Reference, statusReq.Reference, "approve"),
+		actionBody(t, statusReq.TargetRevision, "approve closure"), "")
+	assertStatus(t, approval, http.StatusOK)
 	if got := e3bRegistrationState(t, fx, fx.vat.Reference); got != TypeRegistrationStateClosed {
 		t.Fatalf("registration state after closure = %q, want closed", got)
 	}
@@ -779,7 +772,6 @@ func e3cAssertClosedStoreErrors(ctx context.Context, t *testing.T, fx *e3bFixtur
 func TestE3cExtensionAfterClose(t *testing.T) {
 	t.Parallel()
 	fx := newE3bFixture(t, "000000713", "Gale", "Grove")
-	ctx := t.Context()
 	c := e3bOpenCaseFor(t, fx, fx.vat, "withdraw me", e3cLeaveTerms(SuspensionReasonStudyLeave, e3cDay(60)))
 	assertStatus(t, e3bDecide(t, fx, e3bFinalToken, c.Reference, "withdraw", e3fReasonBody(t, "withdrawn")), http.StatusOK)
 	assertStatus(t, e3cExtend(t, fx, c.Reference, map[string]any{
@@ -791,25 +783,18 @@ func TestE3cExtensionAfterClose(t *testing.T) {
 	today := fixedInstant.Format("2006-01-02")
 	revision := int(scalarInt(t, fx2.s.store,
 		`SELECT revision FROM type_registration WHERE reference = $1`, fx2.vat.Reference))
-	proposal, err := fx2.s.svc.ProposeTypeStatus(ctx, e3bMaker, "req-e3c-close2-propose",
-		fx2.app.Taxpayer.TIN, fx2.vat.Reference, TypeStatusProposalRequest{
-			Revision: &revision, ProposedState: e3bStringPtr(TypeStatusProposalClose),
-			Reason:              e3bStringPtr("closed"),
-			SupportingReference: e3bStringPtr("CEASE-E3C-2"), EventDate: e3bStringPtr(today),
-			Verification: &DeregistrationVerificationRequest{
-				EvidenceItems:      []string{ProofClosureEvidence},
-				EvidenceReferences: []string{"CEASE-E3C-2"},
-				EventDate:          e3bStringPtr(today),
-			},
-		})
-	if err != nil {
-		t.Fatalf("propose closure: %v", err)
-	}
-	if _, err := fx2.s.svc.ApproveTypeStatus(ctx, e3bFinalChecker, "req-e3c-close2-approve",
-		fx2.app.Taxpayer.TIN, fx2.vat.Reference, proposal.Reference,
-		TypeStatusDecisionRequest{Reason: e3bStringPtr("approve closure")}); err != nil {
-		t.Fatalf("approve closure: %v", err)
-	}
+	propose := fx2.s.request(t, tokenMakerA, http.MethodPost,
+		typeStatusRequestsPath(fx2.app.Taxpayer.TIN, fx2.vat.Reference),
+		proposeStatusBody(t, revision, TypeStatusProposalClose, "closed", map[string]any{
+			"supporting_reference": "CEASE-E3C-2", "event_date": today,
+			"verification": documentaryClosureVerification("CEASE-E3C-2", today),
+		}), "")
+	assertStatus(t, propose, http.StatusOK)
+	proposal := decodeTypeStatusRequest(t, propose)
+	approval := fx2.s.request(t, tokenCheckerA, http.MethodPost,
+		typeStatusDecisionPath(fx2.app.Taxpayer.TIN, fx2.vat.Reference, proposal.Reference, "approve"),
+		actionBody(t, proposal.TargetRevision, "approve closure"), "")
+	assertStatus(t, approval, http.StatusOK)
 	assertStatus(t, e3cExtend(t, fx2, executed.Reference, map[string]any{
 		"end_date": e3cDay(120), "evidence_references": []string{"EVIDENCE-E3C-4"},
 	}), http.StatusConflict)

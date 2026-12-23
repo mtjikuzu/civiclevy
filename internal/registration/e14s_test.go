@@ -140,13 +140,21 @@ func TestE14sLegacyMonthlyRestoreAndMalformedDelivery(t *testing.T) {
 	if _, err := fx.s.store.Exec(ctx, `UPDATE deregistration_filing_instruction SET payload=payload #- '{targets,0,original_period_end}' WHERE case_ref=$1`, req.Reference); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fx.s.svc.WithdrawTaxpayerStatus(ctx, e4bMaker, "legacy", fx.app.Taxpayer.TIN, req.Reference, TypeStatusDecisionRequest{Revision: stringInt(1), Reason: stringPtr("continued trading")}); err != nil {
-		t.Fatal(err)
+	withdraw := e4bDecide(t, fx, tokenMakerA, req.Reference, "withdraw", "continued trading", "")
+	assertStatus(t, withdraw, http.StatusOK)
+	if view := decodeTaxpayerStatusView(t, withdraw); view.Request == nil ||
+		view.Request.DecisionState != TypeStatusRequestCancelled || view.Status != TaxpayerStatusActive {
+		t.Fatalf("withdrawal view = %+v", view)
 	}
 	dispatchClosure(t, fx.s)
 	if got := fx.filing.RestoreInstructions()[0].Targets[0].PeriodEnd; got != "2026-06-30" {
 		t.Fatal(got)
 	}
+	requireRows(t, fx.s, "stored restore instruction period", 1,
+		`SELECT count(*) FROM deregistration_filing_instruction
+		 WHERE case_ref=$1 AND instruction='restore'
+		   AND payload #>> '{targets,0,period_start}' = '2026-06-01'
+		   AND payload #>> '{targets,0,period_end}' = '2026-06-30'`, req.Reference)
 	if _, err := fx.s.store.Exec(ctx, `UPDATE deregistration_filing_instruction SET delivered_at=NULL,payload='{"targets":false}' WHERE case_ref=$1`, req.Reference); err != nil {
 		t.Fatal(err)
 	}
