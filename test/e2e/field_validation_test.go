@@ -399,22 +399,17 @@ func TestMicroTraderRefusesBadPhoneAndPostcodeOnMobilePageAndTextMenu(t *testing
 	}
 }
 
-func assertMicroFieldRefusals(t *testing.T, a *app, path string) {
-	t.Helper()
-	open := url.Values{"token": {testTokenApplicant1}, "key": {"bad-field-value"}}
-	page := microScreen(t, a, path, open)
-	reference, revision := microSession(t, path, page)
-	if !strings.Contains(page, "Given names") {
-		t.Fatalf("%s did not open on Given names: %s", path, page)
-	}
-	steps := []struct {
-		label     string
-		answer    string
-		bad       string
-		wantError string
-		badColumn string
-		nextLabel string
-	}{
+type microFieldStep struct {
+	label     string
+	answer    string
+	bad       string
+	wantError string
+	badColumn string
+	nextLabel string
+}
+
+func microFieldSteps() []microFieldStep {
+	return []microFieldStep{
 		{label: "Given names", answer: "Ada", nextLabel: "Family name"},
 		{label: "Family name", answer: "Lovelace", nextLabel: "Birth date"},
 		{label: "Birth date", answer: "1990-01-01", nextLabel: "Identity card number"},
@@ -439,33 +434,77 @@ func assertMicroFieldRefusals(t *testing.T, a *app, path string) {
 		{label: "Annual turnover", answer: "50000.00", nextLabel: "Number of employees"},
 		{label: "Number of employees", answer: "0"},
 	}
-	for _, step := range steps {
+}
+
+func microFieldForm(reference, revision string) url.Values {
+	return url.Values{"token": {testTokenApplicant1}, "reference": {reference}, "revision": {revision}}
+}
+
+func assertMicroBadFieldAnswer(t *testing.T, a *app, path, reference, revision string, step microFieldStep) {
+	t.Helper()
+	form := microFieldForm(reference, revision)
+	form.Set("answer", step.bad)
+	refused := microScreen(t, a, path, form)
+	refusedRef, refusedRev := microSession(t, path, refused)
+	if refusedRef != reference || refusedRev != revision {
+		t.Fatalf("%s bad %s changed session from %s/%s to %s/%s: %s",
+			path, step.label, reference, revision, refusedRef, refusedRev, refused)
+	}
+	if !strings.Contains(refused, step.wantError) || !strings.Contains(refused, step.label) {
+		t.Fatalf("%s bad %s did not show field error %q: %s", path, step.label, step.wantError, refused)
+	}
+	var stored string
+	if err := a.store.QueryRow(t.Context(), step.badColumn, reference, mustRevisionInt(t, revision)).Scan(&stored); err != nil {
+		t.Fatalf("%s bad %s read stored value: %v", path, step.label, err)
+	}
+	if stored != "" {
+		t.Fatalf("%s bad %s stored %q despite refusal", path, step.label, stored)
+	}
+	if got := readJSONCount(t, a.store, `SELECT count(*) FROM party_application_version WHERE application = $1`, reference); got != mustRevisionInt(t, revision) {
+		t.Fatalf("%s bad %s stored versions = %d, want %s", path, step.label, got, revision)
+	}
+}
+
+func assertMicroSubmitPrompt(t *testing.T, path, page string) {
+	t.Helper()
+	if path == mobilePath && !strings.Contains(page, `name="action" value="submit"`) {
+		t.Fatalf("mobile page did not offer submit: %s", page)
+	}
+	if path == ussdPath && !strings.Contains(page, "Enter 1 to submit") {
+		t.Fatalf("text menu did not offer submit: %s", page)
+	}
+}
+
+func assertMicroSubmitted(t *testing.T, a *app, path, reference, revision string) {
+	t.Helper()
+	submit := microFieldForm(reference, revision)
+	submit.Set("answer", "1")
+	submit.Set("action", "submit")
+	result := microScreen(t, a, path, submit)
+	if !strings.Contains(result, "Submitted") || strings.Count(result, reference) != 1 {
+		t.Fatalf("%s submit result = %s, want one reference %s", path, result, reference)
+	}
+	if got := readJSONCount(t, a.store, `SELECT count(*) FROM party_application WHERE reference = $1 AND submitted_at IS NOT NULL`, reference); got != 1 {
+		t.Fatalf("%s submitted rows = %d, want 1", path, got)
+	}
+}
+
+func assertMicroFieldRefusals(t *testing.T, a *app, path string) {
+	t.Helper()
+	open := url.Values{"token": {testTokenApplicant1}, "key": {"bad-field-value"}}
+	page := microScreen(t, a, path, open)
+	reference, revision := microSession(t, path, page)
+	if !strings.Contains(page, "Given names") {
+		t.Fatalf("%s did not open on Given names: %s", path, page)
+	}
+	for _, step := range microFieldSteps() {
 		if !strings.Contains(page, step.label) {
 			t.Fatalf("%s expected question %q, page=%s", path, step.label, page)
 		}
-		form := url.Values{"token": {testTokenApplicant1}, "reference": {reference}, "revision": {revision}}
 		if step.bad != "" {
-			form.Set("answer", step.bad)
-			refused := microScreen(t, a, path, form)
-			refusedRef, refusedRev := microSession(t, path, refused)
-			if refusedRef != reference || refusedRev != revision {
-				t.Fatalf("%s bad %s changed session from %s/%s to %s/%s: %s",
-					path, step.label, reference, revision, refusedRef, refusedRev, refused)
-			}
-			if !strings.Contains(refused, step.wantError) || !strings.Contains(refused, step.label) {
-				t.Fatalf("%s bad %s did not show field error %q: %s", path, step.label, step.wantError, refused)
-			}
-			var stored string
-			if err := a.store.QueryRow(t.Context(), step.badColumn, reference, mustRevisionInt(t, revision)).Scan(&stored); err != nil {
-				t.Fatalf("%s bad %s read stored value: %v", path, step.label, err)
-			}
-			if stored != "" {
-				t.Fatalf("%s bad %s stored %q despite refusal", path, step.label, stored)
-			}
-			if got := readJSONCount(t, a.store, `SELECT count(*) FROM party_application_version WHERE application = $1`, reference); got != mustRevisionInt(t, revision) {
-				t.Fatalf("%s bad %s stored versions = %d, want %s", path, step.label, got, revision)
-			}
+			assertMicroBadFieldAnswer(t, a, path, reference, revision, step)
 		}
+		form := microFieldForm(reference, revision)
 		form.Set("answer", step.answer)
 		page = microScreen(t, a, path, form)
 		nextRef, nextRev := microSession(t, path, page)
@@ -477,20 +516,8 @@ func assertMicroFieldRefusals(t *testing.T, a *app, path string) {
 		}
 		revision = nextRev
 	}
-	if path == mobilePath && !strings.Contains(page, `name="action" value="submit"`) {
-		t.Fatalf("mobile page did not offer submit: %s", page)
-	}
-	if path == ussdPath && !strings.Contains(page, "Enter 1 to submit") {
-		t.Fatalf("text menu did not offer submit: %s", page)
-	}
-	submit := url.Values{"token": {testTokenApplicant1}, "reference": {reference}, "revision": {revision}, "answer": {"1"}, "action": {"submit"}}
-	result := microScreen(t, a, path, submit)
-	if !strings.Contains(result, "Submitted") || strings.Count(result, reference) != 1 {
-		t.Fatalf("%s submit result = %s, want one reference %s", path, result, reference)
-	}
-	if got := readJSONCount(t, a.store, `SELECT count(*) FROM party_application WHERE reference = $1 AND submitted_at IS NOT NULL`, reference); got != 1 {
-		t.Fatalf("%s submitted rows = %d, want 1", path, got)
-	}
+	assertMicroSubmitPrompt(t, path, page)
+	assertMicroSubmitted(t, a, path, reference, revision)
 }
 
 func mustRevisionInt(t *testing.T, revision string) int64 {
