@@ -17,6 +17,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
+	"github.com/mtjikuzu/civiclevy/internal/wiring"
 )
 
 type fakeDailyJob struct {
@@ -42,9 +43,9 @@ func TestBuildClearanceWiresServiceForHandlerAndScheduler(t *testing.T) {
 		t.Fatalf("load pack: %v", err)
 	}
 	st := storetest.New(t)
-	svc := buildClearance(st, pack, c, slog.New(slog.DiscardHandler))
+	svc := wiring.BuildClearance(st, pack, c, slog.New(slog.DiscardHandler))
 	if svc == nil {
-		t.Fatal("buildClearance returned nil")
+		t.Fatal("BuildClearance returned nil")
 	}
 	committed, err := svc.CommitCase(t.Context(), clearance.CaseCommand{
 		Reference: "case-wired", RetryKey: "retry-wired",
