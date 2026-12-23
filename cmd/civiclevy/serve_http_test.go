@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/delivery"
+	"github.com/mtjikuzu/civiclevy/internal/wiring"
 )
 
 type failingListener struct{}
@@ -50,9 +52,18 @@ func TestServeHTTPShutsDownOnCancel(t *testing.T) {
 
 func TestNewHTTPServerSetsTimeouts(t *testing.T) {
 	t.Parallel()
-	srv := newHTTPServer(clock.RealClock{}, nil, slog.Default(), nil, nil)
+	srv := wiring.NewHTTPServer(clock.RealClock{}, nil, slog.Default(), nil, nil)
 	if srv.ReadHeaderTimeout == 0 || srv.ReadTimeout == 0 || srv.WriteTimeout == 0 || srv.IdleTimeout == 0 {
 		t.Fatalf("newHTTPServer timeouts = %v %v %v %v, want all set",
 			srv.ReadHeaderTimeout, srv.ReadTimeout, srv.WriteTimeout, srv.IdleTimeout)
 	}
+}
+
+func TestStartEventDeliveryIgnoresNilAndStopsOnCancel(t *testing.T) {
+	t.Parallel()
+	startEventDelivery(t.Context(), nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	c := clock.NewFixedClock(time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC))
+	startEventDelivery(ctx, delivery.NewDispatcher(nil, c, delivery.DefaultConfig(), nil))
 }

@@ -1,4 +1,4 @@
-package main
+package wiring
 
 import (
 	"context"
@@ -200,11 +200,6 @@ func TestBuildEventDeliveryWiresLocalReceiver(t *testing.T) {
 		t.Fatalf("invalid config result=%v err=%v", bad, err)
 	}
 
-	startEventDelivery(t.Context(), nil)
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	nilDispatcher := delivery.NewDispatcher(nil, c, delivery.DefaultConfig(), nil)
-	startEventDelivery(ctx, nilDispatcher)
 }
 
 func TestBuildEventDeliveryRoutesFilingResumptionToProjection(t *testing.T) {
