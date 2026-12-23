@@ -41,6 +41,13 @@ func TestE13tVATCalendarApprovalSchedulesActivation(t *testing.T) {
 			if r7cRunDueWork(t, s, tc.early).ActivatedCount != 0 || r7cRunDueWork(t, s, tc.start).ActivatedCount != 1 || r7cRunDueWork(t, s, tc.start).ActivatedCount != 0 {
 				t.Fatal("expected activation once on", tc.start)
 			}
+			// Durable outcome: the early start was refused and audited; the stored start is the calendar date;
+			// activation happened once, with one history row and one outbox event.
+			wantRows(t, "early start refusal audit", scalarInt(t, s.store, `SELECT count(*) FROM audit_record WHERE action = 'refusal' AND reason = 'validation_failed'`), 1)
+			wantRows(t, "stored start", scalarInt(t, s.store, `SELECT count(*) FROM type_registration WHERE reference = $1 AND state = 'active' AND effective_start = $2::date`, reg.Reference, tc.start), 1)
+			wantRows(t, "approval history", historyRows(t, s, reg.Reference, "type_registration_approved"), 1)
+			wantRows(t, "activation history", historyRows(t, s, reg.Reference, "type_registration_activated"), 1)
+			wantRows(t, "activation outbox", outboxRows(t, s, reg.Reference, "io.civiclevy.registry.type_registration_activated"), 1)
 		})
 	}
 }
@@ -58,6 +65,12 @@ func TestE13tSecondMonthVATPreservesCompulsoryOrder(t *testing.T) {
 	if got := decodeTypeRegistration(t, rec); got.State != TypeRegistrationStateActive || got.EffectiveStart != statutory {
 		t.Fatal(got)
 	}
+	// Durable outcome: the order's April start is stored, activation is in history and the outbox, and the
+	// compulsory registration notice event was emitted for the registration.
+	wantRows(t, "stored start", scalarInt(t, s.store, `SELECT count(*) FROM type_registration WHERE reference = $1 AND state = 'active' AND effective_start = $2::date`, ref, statutory), 1)
+	wantRows(t, "activation history", historyRows(t, s, ref, "type_registration_activated"), 1)
+	wantRows(t, "activation outbox", outboxRows(t, s, ref, "io.civiclevy.registry.type_registration_activated"), 1)
+	wantRows(t, "compulsory notice outbox", outboxRows(t, s, "compulsory-registration:"+ref, "io.civiclevy.registry.compulsory_registration_notice"), 1)
 }
 
 func TestE13tDigitalVATWaitsForCalendarStart(t *testing.T) {

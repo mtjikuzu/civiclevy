@@ -77,6 +77,12 @@ func TestE16fDetailApprovalAfterCutoffAgreesWithStaffHistory(t *testing.T) {
 			t.Fatal(v)
 		}
 	}
+	// Stored outcome: the approval was recorded after the earlier cutoff and both versions are stored; each
+	// consumer snapshot and each staff history read is audited under its own principal.
+	wantRecordedAt(t, s, "details_approved", before.Add(time.Hour))
+	wantRows(t, "stored versions", scalarInt(t, s.store, `SELECT count(*) FROM type_registration_details`), 2)
+	wantRows(t, "snapshot audits", scalarInt(t, s.store, `SELECT count(*) FROM audit_record WHERE action = 'protected_read' AND reason = 'registration_snapshot_v1' AND actor = 'principal-service'`), 2)
+	wantRows(t, "staff history audits", scalarInt(t, s.store, `SELECT count(*) FROM audit_record WHERE action = 'protected_read' AND reason = 'taxpayer_history' AND actor = 'principal-checker-a'`), 2)
 }
 
 func TestE16fFrequencyChangeAfterCutoffAgreesWithStaffHistory(t *testing.T) {
@@ -90,6 +96,14 @@ func TestE16fFrequencyChangeAfterCutoffAgreesWithStaffHistory(t *testing.T) {
 			t.Fatal(v)
 		}
 	}
+	// Stored outcome: the propose, recommend and approve steps are in history with the approval recorded an
+	// hour after the first cutoff, and every snapshot and history read is audited.
+	for _, action := range []string{"frequency_propose", "frequency_recommend", "frequency_approve"} {
+		wantRows(t, action+" history", scalarInt(t, f.store, `SELECT count(*) FROM history_record WHERE action = $1`, action), 1)
+	}
+	wantRecordedAt(t, f.testServer, "frequency_approve", fixedInstant.Add(time.Hour))
+	wantRows(t, "snapshot audits", scalarInt(t, f.store, `SELECT count(*) FROM audit_record WHERE action = 'protected_read' AND reason = 'registration_snapshot_v1' AND actor = 'principal-service'`), 2)
+	wantRows(t, "staff history audits", scalarInt(t, f.store, `SELECT count(*) FROM audit_record WHERE action = 'protected_read' AND reason = 'taxpayer_history'`), 2)
 }
 
 func TestE16fMissingEvidenceDiffersFromClosedRegistrationAndDenialIsAudited(t *testing.T) {
@@ -112,6 +126,12 @@ func TestE16fMissingEvidenceDiffersFromClosedRegistrationAndDenialIsAudited(t *t
 	if strings.Contains(rec.Body.String(), "eligibility") || r13aEvent(t, s, "snapshot-denied").action != "refusal" {
 		t.Fatal(rec.Body)
 	}
+	// Durable trail: the two entitled reads are audited as reads by the service principal; the unentitled
+	// owner has one audited denial and no audited read, so no facts were released to them.
+	wantRows(t, "service snapshot audits", scalarInt(t, s.store, `SELECT count(*) FROM audit_record WHERE action = 'protected_read' AND reason = 'registration_snapshot_v1' AND actor = 'principal-service' AND target = $1`, ref), 2)
+	wantRows(t, "owner denial audits", scalarInt(t, s.store, `SELECT count(*) FROM audit_record WHERE action = 'refusal' AND outcome = 'denied' AND reason = 'forbidden' AND actor = 'principal-owner'`), 1)
+	wantRows(t, "owner read audits", scalarInt(t, s.store, `SELECT count(*) FROM audit_record WHERE action = 'protected_read' AND actor = 'principal-owner'`), 0)
+	wantRows(t, "denial history", scalarInt(t, s.store, `SELECT count(*) FROM history_record WHERE action = 'refusal' AND outcome = 'denied' AND reason = 'forbidden'`), 1)
 }
 
 func TestE16fUnavailableApprovedDeclarationCannotFallBack(t *testing.T) {
