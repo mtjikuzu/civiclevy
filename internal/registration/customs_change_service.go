@@ -117,7 +117,8 @@ func (s *Service) stageCustomsChange(ctx context.Context, tx pgx.Tx, in customsI
 		}
 		drafts := party.NewService(s.store, s.pack, s.audit, s.clock)
 		drafts.SetOwnershipKey(s.protectedKey)
-		out.Application, err = drafts.CreateCustomsAmendmentTx(ctx, tx, in.actor, in.requestID, target.party.Reference, target.party.Revision, profile, in.now)
+		amendment := party.CustomsAmendment{Party: target.party.Reference, Revision: target.party.Revision, Profile: profile}
+		out.Application, err = drafts.CreateCustomsAmendmentTx(ctx, tx, in.actor, in.requestID, amendment, in.now)
 		if err != nil {
 			return customsResult{}, err
 		}
