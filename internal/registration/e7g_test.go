@@ -29,15 +29,26 @@ func TestE7gMainSwitchPreservesEarlierRevision(t *testing.T) {
 			t.Fatalf("revision %d main = %s, want %s", i+1, got, want)
 		}
 	}
+	requireRows(t, s, "stored revisions", 2, `SELECT count(*) FROM party_profile_version WHERE party=$1`, app.Party)
+	requireRows(t, s, "exactly one main branch on each revision", 2, `SELECT count(*) FROM party_profile_version v WHERE party=$1 AND (SELECT count(*) FROM jsonb_array_elements(v.profile->'branches') b WHERE (b->>'main')::boolean) = 1`, app.Party)
+	requireRows(t, s, "three branch references on the new revision", 3, `SELECT jsonb_array_length(profile->'branches') FROM party_profile_version WHERE party=$1 AND revision=2`, app.Party)
 }
 
 func refuseBranchChange(t *testing.T, s *testServer, p map[string]any, field string) {
 	t.Helper()
+	const refusals = `SELECT count(*) FROM audit_record WHERE action='refusal' AND outcome='failed' AND reason='validation_failed' AND actor='principal-owner'`
+	const versions = `SELECT count(*) FROM party_profile_version`
+	const drafts = `SELECT count(*) FROM party_application`
+	beforeRefusals, beforeVersions, beforeDrafts := scalarInt(t, s.store, refusals), scalarInt(t, s.store, versions), scalarInt(t, s.store, drafts)
 	rec := s.request(t, tokenOwner, http.MethodPost, "/api/v1/parties/drafts", createBody(t, "organisation", PurposeProfileAmendment, p), "")
 	assertStatus(t, rec, http.StatusUnprocessableEntity)
 	if !strings.Contains(rec.Body.String(), "/profile/branches"+field) {
 		t.Fatal(rec.Body.String())
 	}
+	// The refusal is audited and leaves no amendment draft or profile revision.
+	requireRows(t, s, "refusal audit rows", beforeRefusals+1, refusals)
+	requireRows(t, s, "stored profile revisions", beforeVersions, versions)
+	requireRows(t, s, "stored applications", beforeDrafts, drafts)
 }
 
 func TestE7gClosureRequiresLaterDateAndReason(t *testing.T) {

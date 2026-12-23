@@ -31,6 +31,10 @@ func TestE4jOwnerClosureReservesUntilOfficerConfirmsAndIndependentCheckerApprove
 	fx := newE4bFixture(t, "000000921", "Lea", "Lake")
 	ref := proposeOwnerClosure(t, fx)
 	e4bAssertLocked(t, fx, ref)
+	requireRows(t, fx.s, "pending owner-channel case", 1,
+		`SELECT count(*) FROM taxpayer_status_request WHERE reference=$1 AND channel='owner' AND maker='principal-owner' AND decision_state='pending' AND proposed_state='deregistered'`, ref)
+	requireRows(t, fx.s, "proposal history", 1,
+		`SELECT count(*) FROM history_record WHERE target=$1 AND action='taxpayer_status_proposed' AND actor='principal-owner' AND channel='self_service' AND next_state='active'`, fx.app.TaxpayerRef)
 	tin := fx.app.Taxpayer.TIN
 	path := taxpayerStatusDecisionPath(tin, ref, "approve")
 	body := actionBody(t, 1, "confirmed closure")
@@ -48,6 +52,14 @@ func TestE4jOwnerClosureReservesUntilOfficerConfirmsAndIndependentCheckerApprove
 		t.Fatal("approval did not close taxpayer")
 	}
 	assertStatus(t, fx.s.request(t, tokenOwner, http.MethodPost, ownerClosurePath(fx)+"/"+ref+"/withdraw", body, ""), http.StatusConflict)
+	// The officer confirmed once, the independent checker decided, and the late
+	// withdrawal changed nothing.
+	requireRows(t, fx.s, "approved case decided by the independent checker", 1,
+		`SELECT count(*) FROM taxpayer_status_request WHERE reference=$1 AND decision_state='approved' AND decided_by='principal-checker-a' AND 'principal-maker-checker-a' = ANY(confirming_officers) AND cardinality(confirming_officers)=1`, ref)
+	requireRows(t, fx.s, "stored closed status", 1,
+		`SELECT count(*) FROM taxpayer WHERE reference=$1 AND status='deregistered'`, fx.app.TaxpayerRef)
+	requireRows(t, fx.s, "withdrawal history", 0,
+		`SELECT count(*) FROM history_record WHERE target=$1 AND action='taxpayer_status_withdrawn'`, fx.app.TaxpayerRef)
 }
 
 func TestE4jOwnerSeesOnlyTheirBlockedPeriod(t *testing.T) {
@@ -72,6 +84,11 @@ func TestE4jOwnerSeesOnlyTheirBlockedPeriod(t *testing.T) {
 	if got := mustJSON(t, views[0]["blockers"]); got != `["File the outstanding return for vat-2026-06."]` {
 		t.Fatalf("blockers: %s", got)
 	}
+	// The reading is a read: the case stays pending, the taxpayer stays active
+	// and no other request exists.
+	requireRows(t, fx.s, "stored requests", 1, `SELECT count(*) FROM taxpayer_status_request WHERE reference=$1 AND decision_state='pending'`, ref)
+	requireRows(t, fx.s, "all stored requests", 1, `SELECT count(*) FROM taxpayer_status_request`)
+	requireRows(t, fx.s, "taxpayer status", 1, `SELECT count(*) FROM taxpayer WHERE reference=$1 AND status='active'`, fx.app.TaxpayerRef)
 }
 
 func TestE4jOwnerWithdrawsTwiceReleasesReservationAndRestoresFilingOnce(t *testing.T) {
@@ -91,6 +108,15 @@ func TestE4jOwnerWithdrawsTwiceReleasesReservationAndRestoresFilingOnce(t *testi
 	if len(fx.filing.RestoreInstructions()) != 1 {
 		t.Fatal("expected one restoration")
 	}
+	requireRows(t, fx.s, "cancelled case", 1,
+		`SELECT count(*) FROM taxpayer_status_request WHERE reference=$1 AND decision_state='cancelled' AND decided_by='principal-owner' AND decision_reason='continuing'`, ref)
+	requireRows(t, fx.s, "withdrawal history", 1,
+		`SELECT count(*) FROM history_record WHERE target=$1 AND action='taxpayer_status_withdrawn' AND actor='principal-owner' AND reason='continuing'`, fx.app.TaxpayerRef)
+	requireRows(t, fx.s, "stored truncate instruction", 1,
+		`SELECT count(*) FROM deregistration_filing_instruction WHERE case_ref=$1 AND instruction='truncate'`, ref)
+	requireRows(t, fx.s, "stored restore instruction", 1,
+		`SELECT count(*) FROM deregistration_filing_instruction WHERE case_ref=$1 AND instruction='restore'`, ref)
+	requireRows(t, fx.s, "taxpayer status", 1, `SELECT count(*) FROM taxpayer WHERE reference=$1 AND status='active'`, fx.app.TaxpayerRef)
 }
 
 func TestE4jOnlyOwnerCanManageOwnDeclaration(t *testing.T) {
@@ -117,6 +143,12 @@ func TestE4jOnlyOwnerCanManageOwnDeclaration(t *testing.T) {
 	assertStatus(t, fx.s.request(t, tokenOther, http.MethodPost, withdraw, actionBody(t, 1, "stop"), ""), http.StatusNotFound)
 	assertStatus(t, fx.s.request(t, tokenOwner, http.MethodPost, withdraw, actionBody(t, 2, "stop"), ""), http.StatusConflict)
 	e4bAssertLocked(t, fx, ref)
+	// Every refused call left no case behind and nothing was withdrawn. Only the
+	// one valid proposal is stored and recorded.
+	requireRows(t, fx.s, "stored requests", 1, `SELECT count(*) FROM taxpayer_status_request WHERE reference=$1 AND decision_state='pending'`, ref)
+	requireRows(t, fx.s, "all stored requests", 1, `SELECT count(*) FROM taxpayer_status_request`)
+	requireRows(t, fx.s, "proposal history", 1, `SELECT count(*) FROM history_record WHERE target=$1 AND action='taxpayer_status_proposed'`, fx.app.TaxpayerRef)
+	requireRows(t, fx.s, "withdrawal history", 0, `SELECT count(*) FROM history_record WHERE action='taxpayer_status_withdrawn'`)
 }
 
 func TestE4jOwnerCannotReadOrWithdrawOfficerProposal(t *testing.T) {
@@ -130,6 +162,8 @@ func TestE4jOwnerCannotReadOrWithdrawOfficerProposal(t *testing.T) {
 		t.Fatalf("unexpected list %q", rec.Body)
 	}
 	assertStatus(t, fx.s.request(t, tokenOwner, http.MethodPost, path+"/"+r.Reference+"/withdraw", actionBody(t, 1, "stop"), ""), http.StatusNotFound)
+	requireRows(t, fx.s, "officer case still pending", 1, `SELECT count(*) FROM taxpayer_status_request WHERE reference=$1 AND channel='staff' AND decision_state='pending'`, r.Reference)
+	requireRows(t, fx.s, "withdrawal history", 0, `SELECT count(*) FROM history_record WHERE action='taxpayer_status_withdrawn'`)
 }
 
 func TestE4jBlockersOmitInternalDetails(t *testing.T) {

@@ -88,6 +88,25 @@ func TestE9cTwoSignaturesVerifyOnlyOneIsCurrent(t *testing.T) {
 	}
 	check(old, true, false)
 	check(current, true, true)
+	// Stored state behind the two answers: two distinct serials, the first
+	// invalid with its dated invalidation and the second valid.
+	count := func(query string) int64 {
+		t.Helper()
+		var n int64
+		if err := st.QueryRow(t.Context(), query, taxpayer).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	for query, want := range map[string]int64{
+		`SELECT count(DISTINCT serial) FROM issued_credential WHERE taxpayer=$1`:                                                     2,
+		`SELECT count(*) FROM issued_credential WHERE taxpayer=$1 AND status='invalid' AND invalidation_effective_date='2026-06-18'`: 1,
+		`SELECT count(*) FROM issued_credential WHERE taxpayer=$1 AND status='valid' AND invalidated_at IS NULL`:                     1,
+	} {
+		if got := count(query); got != want {
+			t.Errorf("%s = %d, want %d", query, got, want)
+		}
+	}
 	if _, err := st.Exec(t.Context(), "UPDATE issued_credential SET credential = 'broken' WHERE status = 'valid'"); err != nil {
 		t.Fatal(err)
 	}
