@@ -22,6 +22,10 @@ func TestMigrationCommands(t *testing.T) {
 		{[]string{"resolve"}, "resolve", "application/json", 403},
 		{[]string{"import"}, "import", "application/json", 200},
 		{[]string{"reconcile"}, "reconcile", "application/json", 200},
+		{[]string{"-csv", "screen"}, "screen", "text/csv", 200},
+		{[]string{"screen"}, "screen", "application/json", 200},
+		{[]string{"release"}, "release", "application/json", 409},
+		{[]string{"screen-operators"}, "screen-operators", "application/json", 200},
 	} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			b, err := io.ReadAll(r.Body)
@@ -38,7 +42,9 @@ func TestMigrationCommands(t *testing.T) {
 			t.Fatal(err, output.String())
 		}
 	}
-	if run(t.Context(), []string{"-csv", "import"}, nil, io.Discard) == nil {
-		t.Fatal("accepted CSV for import command")
+	for _, args := range [][]string{{"-csv", "import"}, {"-csv", "release"}, {"-csv", "screen-operators"}, {"-source", "legacy", "screen"}} {
+		if run(t.Context(), args, nil, io.Discard) == nil {
+			t.Fatalf("accepted %v", args)
+		}
 	}
 }

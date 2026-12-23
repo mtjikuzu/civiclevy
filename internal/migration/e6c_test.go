@@ -1,6 +1,8 @@
 package migration
 
 import (
+	"fmt"
+	"net/http"
 	"testing"
 
 	"github.com/mtjikuzu/civiclevy/internal/auth"
@@ -19,13 +21,14 @@ func e6cInput(row RowInput, source, worth string) RowInput {
 	return row
 }
 
+// e6cScreen screens an operator batch through the screen-operators route as
+// maker A, the way civiclevy-migrate screen-operators sends it.
 func e6cScreen(t *testing.T, env *testEnv, batch, threshold string, rows []RowInput) OperatorScreenResult {
 	t.Helper()
-	result, err := env.svc.ScreenOperators(t.Context(), e6bActor(tokenMakerA), "req-e6c", batch, threshold, rows)
-	if err != nil {
-		t.Fatalf("ScreenOperators error: %v", err)
-	}
-	return result
+	rec := e6bPost(t, env, pathScreenOperators, tokenMakerA, "application/json", "req-e6c",
+		mustJSON(t, OperatorScreenRequest{Batch: batch, Threshold: threshold, Rows: rows}))
+	assertStatus(t, rec, http.StatusOK)
+	return e6bDecode[OperatorScreenResult](t, rec)
 }
 
 func e6cSeedRegistered(t *testing.T, env *testEnv, suffix, tin, number string) {
@@ -101,21 +104,79 @@ func TestE6cCase2ReplayKnownImporterAndInvalidIdentity(t *testing.T) {
 		e6cRow(knownTIN, knownNumber, "Known Importer", "importer", "25000"),
 		e6cInput(e6bRowMissingDocument(e6bPartialRow(invalidTIN, "Invalid Migrant")), "importer", "25000"),
 	}
-	first := e6cScreen(t, env, "batch-case-2", "10000", rows)
-	if len(first.Leads) != 0 || first.Matched != 1 || first.Quarantined != 1 {
-		t.Fatalf("first screen = leads %d matched %d quarantined %d; want 0/1/1",
-			len(first.Leads), first.Matched, first.Quarantined)
+	var quarantineRef string
+	for _, step := range []string{"first", "replay"} {
+		t.Logf("%s screening", step)
+		result := e6cScreen(t, env, "batch-case-2", "10000", rows)
+		requireE6b(t, step+" leads/matched/quarantined",
+			fmt.Sprint(len(result.Leads), result.Matched, result.Quarantined), "0 1 1")
+		requireE6b(t, step+" row statuses", result.Rows[0].Status+","+result.Rows[1].Status, StatusMatched+","+StatusQuarantined)
+		if quarantineRef == "" {
+			quarantineRef = result.Rows[1].QuarantineReference
+		}
+		requireE6b(t, step+" quarantine reference", result.Rows[1].QuarantineReference, quarantineRef)
+		for _, check := range []struct {
+			what, query string
+			want        int64
+		}{
+			{"quarantine records", `SELECT count(*) FROM quarantine_record WHERE source = 'batch-case-2' AND state = 'quarantined' AND NOT verified AND dormant`, 1},
+			{"quarantine history", `SELECT count(*) FROM history_record WHERE action = 'migration_quarantined'`, 1},
+			{"lead history", `SELECT count(*) FROM history_record WHERE action = 'operator_lead_recorded'`, 0},
+			{"invalid TIN admitted", `SELECT count(*) FROM taxpayer WHERE tin = '` + invalidTIN + `'`, 0},
+		} {
+			requireE6b(t, step+" "+check.what, fmt.Sprint(scalarInt(t, env.store, check.query)), fmt.Sprint(check.want))
+		}
 	}
-	second := e6cScreen(t, env, "batch-case-2", "10000", rows)
-	if len(second.Leads) != 0 || second.Matched != 1 || second.Quarantined != 1 {
-		t.Fatalf("replay screen = leads %d matched %d quarantined %d; want 0/1/1",
-			len(second.Leads), second.Matched, second.Quarantined)
+	requireE6b(t, "discovery audit rows", fmt.Sprint(scalarInt(t, env.store,
+		`SELECT count(*) FROM audit_record WHERE target = 'migration-screening' AND request_id = 'req-e6c' AND reason = 'operator_discovery'`)), "2")
+}
+
+// TestE6cRouteRefusals covers the screen-operators refusal paths: none of
+// them records a lead or quarantine record.
+func TestE6cRouteRefusals(t *testing.T) {
+	t.Parallel()
+	env := newTestEnv(t)
+	row := e6cRow(testTIN(t, env.pack, 781), e6bNumber(781), "Refused Operator", "vendor", "25000")
+	invalid := e6cInput(e6bRowMissingDocument(e6bPartialRow(testTIN(t, env.pack, 782), "Refused Migrant")), "vendor", "25000")
+	request := func(threshold string, rows ...RowInput) string {
+		return mustJSON(t, OperatorScreenRequest{Batch: "batch-refused", Threshold: threshold, Rows: rows})
 	}
-	if got := e6cQuarantineCount(t, env, "batch-case-2"); got != 1 {
-		t.Fatalf("quarantine records after replay = %d, want 1", got)
+	badWorth := row
+	badWorth.Worth = strPtr("not-a-number")
+	noWorth := row
+	noWorth.Worth = nil
+	for i, tc := range []struct {
+		name, token, body string
+		status            int
+		refused           bool
+	}{
+		{"without principal", "", request("10000", row), http.StatusUnauthorized, false},
+		{"by applicant", tokenOwner, request("10000", row, invalid), http.StatusForbidden, true},
+		{"by auditor", tokenAuditor, request("bad", row), http.StatusForbidden, true},
+		{"from unknown office", tokenMakerUnknownOffice, request("10000", row), http.StatusForbidden, true},
+		{"malformed body", tokenMakerA, "{", http.StatusBadRequest, false},
+		{"unknown field", tokenMakerA, `{"batch":"b","threshold":"1","rows":[],"extra":1}`, http.StatusBadRequest, false},
+		{"invalid threshold", tokenMakerA, request("bad", row, invalid), http.StatusUnprocessableEntity, false},
+		{"missing threshold", tokenMakerA, request("", row), http.StatusUnprocessableEntity, false},
+		{"invalid worth", tokenMakerA, request("10000", invalid, badWorth), http.StatusUnprocessableEntity, false},
+		{"missing worth", tokenMakerA, request("10000", noWorth), http.StatusUnprocessableEntity, false},
+	} {
+		requestID := fmt.Sprintf("req-e6c-refusal-%d", i)
+		rec := e6bPost(t, env, pathScreenOperators, tc.token, "application/json", requestID, tc.body)
+		if rec.Code != tc.status {
+			t.Fatalf("%s: status = %d, want %d; body=%s", tc.name, rec.Code, tc.status, rec.Body.String())
+		}
+		want := map[bool]string{true: "1", false: "0"}[tc.refused]
+		requireE6b(t, tc.name+" refusal audit", fmt.Sprint(scalarInt(t, env.store,
+			`SELECT count(*) FROM audit_record WHERE action = 'refusal' AND request_id = $1 AND target = 'migration-screening' AND reason = 'forbidden'`,
+			requestID)), want)
 	}
-	if got := scalarInt(t, env.store, `SELECT count(*) FROM history_record WHERE action = 'migration_quarantined'`); got != 1 {
-		t.Fatalf("quarantine history rows after replay = %d, want 1", got)
+	for _, query := range []string{
+		`SELECT count(*) FROM quarantine_record`,
+		`SELECT count(*) FROM history_record WHERE action <> 'refusal'`,
+		`SELECT count(*) FROM party_application`,
+	} {
+		requireE6b(t, query, fmt.Sprint(scalarInt(t, env.store, query)), "0")
 	}
 }
 
