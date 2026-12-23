@@ -454,9 +454,9 @@ func (j *mandatesJourney) agentRequestsVAT(t *testing.T) {
 		j.taxReference); got != "pending:"+mandatesPrincipalAgent+":"+j.today+":true" {
 		t.Fatalf("stored delegated VAT = %q", got)
 	}
-	if got := mandatesCount(t, j.app,
+	if mandatesCount(t, j.app,
 		`SELECT count(*) FROM history_record WHERE target = $1 AND actor = $2
-		 AND metadata->>'mandate' = $3`, j.taxReference, mandatesPrincipalAgent, j.mandate.Reference); got < 1 {
+		 AND metadata->>'mandate' = $3`, j.taxReference, mandatesPrincipalAgent, j.mandate.Reference) < 1 {
 		t.Fatal("delegated VAT request history lost its mandate attribution")
 	}
 }
@@ -572,9 +572,9 @@ func (j *mandatesJourney) proposeAmendment(t *testing.T) {
 		application.PriorPartyRevision != 1 || application.Source != "self_service" {
 		t.Fatalf("delegated amendment application = %+v", application)
 	}
-	if got := mandatesText(t, j.app,
+	if mandatesText(t, j.app,
 		`SELECT COALESCE(string_agg(action, ',' ORDER BY id), '') FROM history_record
-		 WHERE target = $1 AND actor = $2 AND metadata->>'mandate' = $3`, j.draftReference, mandatesPrincipalAgent, j.mandate.Reference); got == "" {
+		 WHERE target = $1 AND actor = $2 AND metadata->>'mandate' = $3`, j.draftReference, mandatesPrincipalAgent, j.mandate.Reference) == "" {
 		t.Fatal("delegated amendment history lost its mandate attribution")
 	}
 	view := journeyCall(t, j.app, "client profile after delegated change", http.MethodGet,
