@@ -765,7 +765,7 @@ func (j *bankJourney) removeBankReference(t *testing.T) {
 			"revision": 1, "step_up_proof": "step-up-proof-123",
 			"evidence_references": []string{"BANKPROOF12345"},
 		}, http.StatusConflict)
-	maintenanceDecodeProblem(t, resp, http.StatusConflict)
+	journeyConflict(t, "remove bank reference", resp, "/profile/bank_reference", "bank_account_in_use")
 	view := maintenanceOwnProfile(t, j.app)
 	if view.Revision != 2 || maintenanceValue(view.Profile.BankReference) != maintenanceNewBank {
 		t.Fatalf("own profile after refused removal = %+v", view)
@@ -791,7 +791,7 @@ func (j *bankJourney) unverifiedReplacement(t *testing.T) {
 	resp := maintenanceRequest(t, j.app, http.MethodPost,
 		maintenanceRegistrationsPath+j.currentApp+"/approve", testTokenCheckerA,
 		map[string]any{"revision": 1}, http.StatusConflict)
-	maintenanceDecodeProblem(t, resp, http.StatusConflict)
+	journeyConflict(t, "approve unverified replacement", resp, "/state", "application_state_refused")
 	view := maintenanceOwnProfile(t, j.app)
 	if view.Revision != 2 || maintenanceValue(view.Profile.BankReference) != maintenanceNewBank {
 		t.Fatalf("own profile after unverified replacement refusal = %+v", view)
