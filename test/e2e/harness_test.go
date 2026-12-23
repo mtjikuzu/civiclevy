@@ -33,6 +33,7 @@ const (
 	testTokenMakerA       = "maker-a"
 	testTokenMakerB       = "maker-b"
 	testTokenCheckerA     = "checker-a"
+	testTokenCheckerA2    = "checker-a2"
 	testTokenCheckerB     = "checker-b"
 	testTokenSupervisorB  = "supervisor-b"
 	testTokenLegalOfficer = "legal-officer"
