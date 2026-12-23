@@ -1,11 +1,8 @@
 package registration
 
 import (
-	"errors"
 	"net/http"
 	"testing"
-
-	"github.com/mtjikuzu/civiclevy/internal/auth"
 )
 
 func TestE14nContributorCannotApproveHighImpactDecisions(t *testing.T) {
