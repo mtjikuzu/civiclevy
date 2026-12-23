@@ -44,6 +44,14 @@ func TestE13jOnlineSupplierHomeTINAndMarketplaceLEIWithoutDomesticDetails(t *tes
 			}
 			approval := s.request(t, tokenOwner, http.MethodPost, approvePath(draft.Reference), approveBody(t, 1), "")
 			assertStatus(t, approval, http.StatusForbidden)
+			// Stored outcome: submitted digital VAT application with the foreign settlement details and no
+			// domestic address or bank in the stored revision, one submission history row and one outbox event.
+			wantRows(t, "stored submitted digital application", scalarInt(t, s.store, `SELECT count(*) FROM party_application WHERE reference = $1 AND purpose = $2 AND state = 'submitted'`, draft.Reference, digitalPurpose), 1)
+			wantRows(t, "domestic details stored", scalarInt(t, s.store, `SELECT count(*) FROM party_application_version WHERE application = $1 AND (profile ? 'addresses' OR profile ? 'bank_reference')`, draft.Reference), 0)
+			wantRows(t, "foreign settlement stored", scalarInt(t, s.store, `SELECT count(*) FROM party_application_version WHERE application = $1 AND profile->'digital_vat'->>'settlement_bank_reference' = 'FOREIGN12345'`, draft.Reference), 1)
+			wantRows(t, "submitted history", historyRows(t, s, draft.Reference, "application_submitted"), 1)
+			wantRows(t, "submitted outbox", outboxRows(t, s, draft.Reference, "io.civiclevy.registry.application_submitted"), 1)
+			wantRows(t, "owner approval refusal audit", auditRows(t, s, "registration-application", "refusal", "failed"), 1)
 		})
 	}
 }
@@ -59,6 +67,11 @@ func TestE13jRequiredLocalRepresentativeDoesNotRequireDomesticBank(t *testing.T)
 	if len(issues) != 1 || issues[0].Pointer != "/profile/digital_vat/fiscal_representative_reference" || issues[0].Reason != "missing" {
 		t.Fatalf("unexpected requirements %+v", issues)
 	}
+	// The refused submission is audited and leaves the draft unsubmitted: no history row, no event.
+	wantRows(t, "validation refusal audit", auditRows(t, s, draft.Reference, "refusal", "failed"), 1)
+	wantRows(t, "submitted history", historyRows(t, s, draft.Reference, "application_submitted"), 0)
+	wantRows(t, "submitted outbox", outboxRows(t, s, draft.Reference, "io.civiclevy.registry.application_submitted"), 0)
+	wantRows(t, "draft state", scalarInt(t, s.store, `SELECT count(*) FROM party_application WHERE reference = $1 AND state = 'draft'`, draft.Reference), 1)
 }
 
 func assertDigitalComplete(t *testing.T, s *testServer, reference string) {

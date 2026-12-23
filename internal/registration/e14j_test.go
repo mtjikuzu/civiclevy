@@ -76,6 +76,10 @@ func TestE14jBuyerReceivesVerifiableVATWithinBudget(t *testing.T) {
 	if !got.Valid || got.Status != "active" || got.Name != profile["registered_name"] || got.Effective != vat.EffectiveStart {
 		t.Fatal(got)
 	}
+	// The consultation is audited once, as an anonymous read of the answer, and the audit and history rows
+	// hold neither the VAT number nor the disclosed name.
+	requireEqual(t, "audited answers", publicLookupAudits(t, s), "active")
+	assertNoRowMentions(t, s, vat.FIN, tp.TIN, profile["registered_name"].(string))
 }
 
 func TestE14jIndividualOnlyValidityAndStatus(t *testing.T) {
@@ -83,6 +87,9 @@ func TestE14jIndividualOnlyValidityAndStatus(t *testing.T) {
 	s, _ := validityServer(t)
 	tin := approveIndividual(t, s).Taxpayer.TIN
 	checkValidity(t, s, tin, map[string]any{"valid": true, "status": "active"})
+	requireEqual(t, "audited answers", publicLookupAudits(t, s), "active")
+	assertNoRowMentions(t, s, tin)
+	wantRows(t, "lookup history", historyRows(t, s, "public_validity", "protected_read"), 1)
 }
 
 func TestE14jClientLimitPrecedesRetrieval(t *testing.T) {
@@ -103,4 +110,9 @@ func TestE14jClientLimitPrecedesRetrieval(t *testing.T) {
 			t.Fatalf("throttled lookup disclosed %s", field)
 		}
 	}
+	// Durable trail: exactly the allowed lookups were answered and audited, and the extra one is a single
+	// audited denial that carries no answer.
+	wantRows(t, "answered lookups", scalarInt(t, s.store, `SELECT count(*) FROM audit_record WHERE target = 'public_validity' AND action = 'protected_read' AND outcome = 'success'`), int64(s.pack.PublicLookup.PerClientPerMinute))
+	wantRows(t, "throttled lookups", scalarInt(t, s.store, `SELECT count(*) FROM audit_record WHERE target = 'public_validity' AND action = 'refusal' AND outcome = 'denied' AND reason = 'limited'`), 1)
+	wantRows(t, "throttled history", historyRows(t, s, "public_validity", "refusal"), 1)
 }

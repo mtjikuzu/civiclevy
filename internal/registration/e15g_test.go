@@ -65,6 +65,13 @@ func TestE15gApprovedJuneHeadcountPreservesJanuaryThroughMay(t *testing.T) {
 	assertPayrollTotal(t, current(), 15)
 	clk.Set(time.Date(2027, time.June, 1, 0, 0, 0, 0, time.UTC))
 	assertPayrollTotal(t, current(), 17)
+	// Stored outcome: two dated versions, January closed on 31 May and June open from 1 June, approved by
+	// the checker and not its maker; the doubly sent proposal made one version and one history row.
+	wantRows(t, "stored versions", scalarInt(t, s.store, `SELECT count(*) FROM type_registration_details`), 2)
+	wantRows(t, "closed January version", scalarInt(t, s.store, `SELECT count(*) FROM type_registration_details WHERE version = 1 AND effective_end = '2027-05-31'`), 1)
+	wantRows(t, "open June version", scalarInt(t, s.store, `SELECT count(*) FROM type_registration_details WHERE version = 2 AND effective_start = '2027-06-01' AND effective_end IS NULL AND maker = 'principal-owner' AND approved_by = 'principal-checker-a'`), 1)
+	wantRows(t, "proposal history", scalarInt(t, s.store, `SELECT count(*) FROM history_record WHERE action = 'details_proposed'`), 1)
+	wantRows(t, "approval history", scalarInt(t, s.store, `SELECT count(*) FROM history_record WHERE action = 'details_approved'`), 1)
 }
 
 func TestE15gMakerCannotApproveOrEditClosedVersion(t *testing.T) {
@@ -75,6 +82,18 @@ func TestE15gMakerCannotApproveOrEditClosedVersion(t *testing.T) {
 	assertPayrollTotal(t, r7dMembershipAt(t, s, tin, "2027-06-01"), 15)
 	assertStatus(t, s.request(t, tokenCheckerA, http.MethodPost, path+"/approve", approveJune, ""), http.StatusOK)
 	assertStatus(t, s.request(t, tokenOwner, http.MethodPost, path, `{"version":1,"effective_start":"2027-07-01","details":{"permanent":1,"temporary":0,"total":1,"pay_day":2}}`, ""), http.StatusConflict)
+	// Both refusals are audited with actor and reason, and neither changed storage: still two versions,
+	// the January one closed, one proposal and one approval in history, approved by someone else than the maker.
+	refusal := func(actor, reason string) int64 {
+		return scalarInt(t, s.store, `SELECT count(*) FROM audit_record WHERE action = 'refusal' AND outcome = 'failed' AND actor = $1 AND reason = $2`, actor, reason)
+	}
+	wantRows(t, "self-approval refusal audit", refusal("principal-maker-checker-a", "forbidden"), 1)
+	wantRows(t, "closed version edit refusal audit", refusal("principal-owner", "conflict"), 1)
+	wantRows(t, "stored versions", scalarInt(t, s.store, `SELECT count(*) FROM type_registration_details`), 2)
+	wantRows(t, "closed January version", scalarInt(t, s.store, `SELECT count(*) FROM type_registration_details WHERE version = 1 AND effective_end = '2027-05-31'`), 1)
+	wantRows(t, "independent approval", scalarInt(t, s.store, `SELECT count(*) FROM type_registration_details WHERE version = 2 AND approved_by = 'principal-checker-a' AND approved_by <> maker`), 1)
+	wantRows(t, "proposal history", scalarInt(t, s.store, `SELECT count(*) FROM history_record WHERE action = 'details_proposed'`), 1)
+	wantRows(t, "approval history", scalarInt(t, s.store, `SELECT count(*) FROM history_record WHERE action = 'details_approved'`), 1)
 }
 
 func TestE15gValidatesReplacementAndPreventsFilingBypass(t *testing.T) {

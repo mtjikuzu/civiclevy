@@ -35,6 +35,12 @@ func TestE13uMissingIncomeCadenceBlocksOnceAndRetries(t *testing.T) {
 	if reg.State != TypeRegistrationStateApproved || reg.Frequency != "" || reg.FirstPeriodStart != "" || reg.FirstPeriodEnd != "" {
 		t.Fatal(reg)
 	}
+	// Durable outcome of the block: one block row for the day despite two runs, no monthly fallback period
+	// stored, and no activation history or event yet.
+	wantRows(t, "block rows", scalarInt(t, s.store, `SELECT count(*) FROM type_registration_activation_block WHERE registration = $1 AND day = $2::date`, ref, day), 1)
+	wantRows(t, "stored cadence", scalarInt(t, s.store, `SELECT count(*) FROM type_registration WHERE reference = $1 AND state = 'approved' AND frequency IS NULL AND first_period_start IS NULL AND first_period_end IS NULL`, ref), 1)
+	wantRows(t, "activation history before fix", historyRows(t, s, ref, "type_registration_activated"), 0)
+	wantRows(t, "activation outbox before fix", outboxRows(t, s, ref, "io.civiclevy.registry.type_registration_activated"), 0)
 	tax.Frequency = "annual"
 	if got := r7cRunDueWork(t, s, "2026-12-19"); got.ActivatedCount != 1 {
 		t.Fatal(got)
@@ -43,6 +49,10 @@ func TestE13uMissingIncomeCadenceBlocksOnceAndRetries(t *testing.T) {
 	if reg.Frequency != "annual" || reg.FirstPeriodStart != day || reg.FirstPeriodEnd != "2026-12-31" {
 		t.Fatal(reg)
 	}
+	// The retry activated it once, with the annual first period clipped to the effective start.
+	wantRows(t, "stored annual period", scalarInt(t, s.store, `SELECT count(*) FROM type_registration WHERE reference = $1 AND state = 'active' AND frequency = 'annual' AND first_period_start = $2::date AND first_period_end = '2026-12-31'`, ref, day), 1)
+	wantRows(t, "activation history after fix", historyRows(t, s, ref, "type_registration_activated"), 1)
+	wantRows(t, "activation outbox after fix", outboxRows(t, s, ref, "io.civiclevy.registry.type_registration_activated"), 1)
 }
 
 func TestE13uDormantAndExemptCorporateIncomeHaveNoRecurringSchedule(t *testing.T) {
@@ -65,6 +75,11 @@ func TestE13uDormantAndExemptCorporateIncomeHaveNoRecurringSchedule(t *testing.T
 			if reg.State != TypeRegistrationStateActive || reg.Frequency != "" || reg.FirstPeriodStart != "" || reg.FirstPeriodEnd != "" || event.Data.FilingCadence != "non_regular" {
 				t.Fatal(reg, event)
 			}
+			// Stored: no recurring cadence and no first period; activation recorded once in history and the outbox.
+			wantRows(t, "stored cadence", scalarInt(t, s.store, `SELECT count(*) FROM type_registration WHERE reference = $1 AND state = 'active' AND frequency IS NULL AND first_period_start IS NULL AND first_period_end IS NULL`, ref), 1)
+			wantRows(t, "activation history", historyRows(t, s, ref, "type_registration_activated"), 1)
+			wantRows(t, "activation outbox", outboxRows(t, s, ref, "io.civiclevy.registry.type_registration_activated"), 1)
+			wantRows(t, "block rows", scalarInt(t, s.store, `SELECT count(*) FROM type_registration_activation_block WHERE registration = $1`, ref), 0)
 		})
 	}
 }
@@ -122,6 +137,9 @@ func TestE13uMonthlyVATStartsFirstJuly(t *testing.T) {
 	if got.FirstPeriodStart != day || got.FirstPeriodEnd != "2026-07-31" || got.Frequency != "monthly" {
 		t.Fatal(got)
 	}
+	wantRows(t, "stored monthly period", scalarInt(t, s.store, `SELECT count(*) FROM type_registration WHERE reference = $1 AND state = 'active' AND frequency = 'monthly' AND first_period_start = '2026-07-01' AND first_period_end = '2026-07-31'`, reg.Reference), 1)
+	wantRows(t, "activation history", historyRows(t, s, reg.Reference, "type_registration_activated"), 1)
+	wantRows(t, "activation outbox", outboxRows(t, s, reg.Reference, "io.civiclevy.registry.type_registration_activated"), 1)
 }
 
 func TestE13uFiscalBoundaries(t *testing.T) {
