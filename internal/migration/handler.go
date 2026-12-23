@@ -20,7 +20,10 @@ type handler struct {
 }
 
 const (
-	pathPreview = "/api/v1/migrations/preview"
+	pathPreview         = "/api/v1/migrations/preview"
+	pathScreen          = "/api/v1/migrations/screen"
+	pathRelease         = "/api/v1/migrations/release"
+	pathScreenOperators = "/api/v1/migrations/screen-operators"
 )
 
 var previewAccess = httproute.Access{
@@ -47,36 +50,59 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/migrations/reconcile", batchHandler(svc.Reconcile), httproute.POST(reconcileAccess))
 	mux.Handle("/api/v1/migrations/import", batchHandler(svc.Import), httproute.POST(importAccess))
 	mux.Handle("/api/v1/migrations/resolve", batchHandler(svc.Resolve), httproute.POST(resolveAccess))
+	screenAccess := previewAccess
+	screenAccess.Description = "A service, maker or checker screens a batch in their active office, admitting rows with complete evidence and quarantining the rest as dormant, unverified records."
+	mux.Handle(pathScreen, h.handleScreen, httproute.POST(screenAccess))
+	releaseAccess := previewAccess
+	releaseAccess.Description = "A service, maker or checker in an active office rechecks a quarantined record's corrected evidence and duplicate checks and releases it only when both pass."
+	mux.Handle(pathRelease, batchHandler(svc.release), httproute.POST(releaseAccess))
+	operatorAccess := previewAccess
+	operatorAccess.Description = "A service, maker or checker in an active office screens a vendor or importer batch for unregistered operators and records ranked leads."
+	mux.Handle(pathScreenOperators, batchHandler(svc.screenOperatorBatch), httproute.POST(operatorAccess))
 	mux.HandleUnattended("/", h.handleNotFound)
 	return mux
 }
 
 func (h handler) handlePreview(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeMethodNotAllowed(w, r, http.MethodPost)
-		return
+	rawBatchHandler(func(ctx context.Context, actor auth.Principal, requestID, format string, data []byte) (PreviewResult, error) {
+		return h.svc.preview(ctx, actor, requestID, format, data, r.URL.Query().Get("source"))
+	})(w, r)
+}
+
+func (h handler) handleScreen(w http.ResponseWriter, r *http.Request) {
+	rawBatchHandler(h.svc.Screen)(w, r)
+}
+
+// rawBatchHandler serves a POST whose body is a JSON or CSV migration batch
+// chosen by Content-Type.
+func rawBatchHandler[O any](run func(context.Context, auth.Principal, string, string, []byte) (O, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeMethodNotAllowed(w, r, http.MethodPost)
+			return
+		}
+		principal, ok := auth.PrincipalFrom(r.Context())
+		if !ok {
+			writeError(w, r, domain.ErrUnauthorized)
+			return
+		}
+		format, err := previewFormat(r.Header.Get("Content-Type"))
+		if err != nil {
+			writeError(w, r, err)
+			return
+		}
+		data, err := readPreviewBody(r)
+		if err != nil {
+			writeError(w, r, err)
+			return
+		}
+		result, err := run(r.Context(), principal, api.RequestID(r.Context()), format, data)
+		if err != nil {
+			writeError(w, r, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, result)
 	}
-	principal, ok := auth.PrincipalFrom(r.Context())
-	if !ok {
-		writeError(w, r, domain.ErrUnauthorized)
-		return
-	}
-	format, err := previewFormat(r.Header.Get("Content-Type"))
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	data, err := readPreviewBody(r)
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	result, err := h.svc.preview(r.Context(), principal, api.RequestID(r.Context()), format, data, r.URL.Query().Get("source"))
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, result)
 }
 
 func previewFormat(contentType string) (string, error) {

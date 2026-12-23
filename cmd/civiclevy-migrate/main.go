@@ -16,6 +16,8 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 )
 
+const opPreview = "preview"
+
 func main() {
 	ctx := context.Background()
 	if err := run(ctx, os.Args[1:], os.Stdin, os.Stdout); err != nil {
@@ -29,13 +31,14 @@ func run(ctx context.Context, args []string, input io.Reader, output io.Writer) 
 	endpoint := flags.String("url", "http://127.0.0.1:8080", "registry base URL")
 	principal := flags.String("principal", "", "synthetic principal token")
 	source := flags.String("source", "", "stage this preview under an immutable source key")
-	csv := flags.Bool("csv", false, "read preview as CSV")
+	csv := flags.Bool("csv", false, "read a preview or screen batch as CSV")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	op := flags.Arg(0)
-	if flags.NArg() != 1 || !slices.Contains([]string{"preview", "import", "resolve", "reconcile"}, op) || (op != "preview" && (*csv || *source != "")) {
-		return errors.New("expected [flags] preview | resolve | import | reconcile with request body on stdin")
+	ops := []string{opPreview, "import", "resolve", "reconcile", "screen", "release", "screen-operators"}
+	if flags.NArg() != 1 || !slices.Contains(ops, op) || (op != opPreview && *source != "") || (*csv && op != opPreview && op != "screen") {
+		return errors.New("expected [flags] preview | resolve | import | reconcile | screen | release | screen-operators with request body on stdin")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, *endpoint+"/api/v1/migrations/"+op, input)
 	if err != nil {
