@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Risk assessments · CivicLevy</title>
+<style nonce="{{.Nonce}}">
+body{margin:0;background:#f3f6f7;color:#162f41;font:1rem/1.5 system-ui,sans-serif;overflow-wrap:anywhere}
+main{max-width:48rem;margin:auto;padding:clamp(1rem,4vw,3rem)}
+header{color:#006457;font-weight:700;letter-spacing:.07em}
+h1,h2,p{margin:.35rem 0}h1{font-size:1.8rem}h2{font-size:1.25rem}
+section{margin:1.6rem 0;background:white;border:1px solid #c9d6dc;border-radius:.6rem;padding:clamp(.8rem,3vw,1.6rem)}
+strong{color:#005c50}strong[data-tier=HIGH]{color:#9b301d}
+table{border-collapse:collapse;width:100%;margin:1rem 0;font-variant-numeric:tabular-nums}
+th,td{padding:.65rem .25rem;border-bottom:1px solid #dce4e7;text-align:right}
+th:first-child{text-align:left;width:56%}tbody th{font-weight:400}
+thead,tfoot{background:#f1f6f6}
+small,time{color:#445d6c}
+</style>
+</head>
+<body><main>
+<header>CivicLevy / Supervisor review</header>
+<h1>Risk assessments</h1>
+<p>Application {{(index .Reviews 0).Application}}</p>
+{{range .Reviews}}
+<section id="revision-{{.Revision}}-{{.Stage}}">
+<h2>Revision {{.Revision}} · {{.Stage}}</h2>
+<strong data-tier="{{.Tier}}">{{.Tier}} risk · {{.Total}} points</strong>
+<p><time>{{.AssessedAt.UTC.Format "02 Jan 2006, 15:04:05 UTC"}}</time></p>
+<table aria-label="Scored facts">
+<thead><tr><th scope="col">Fact</th><th scope="col">Value</th><th scope="col">Weight</th></tr></thead>
+<tbody>
+{{range .Contributions}}<tr><th scope="row">{{fact .Factor}}</th><td>{{.Value}}</td><td>{{.Weight}}</td></tr>
+{{else}}<tr><td colspan="3">No contributing factors</td></tr>{{end}}
+</tbody>
+<tfoot><tr><th scope="row" colspan="2">Total points</th><td>{{.Total}}</td></tr></tfoot>
+</table>
+<p><small>For yes or no facts, 1 means yes. Each matched fact adds its weight once.</small></p>
+<p>Rule <code>{{.RuleID}}</code> · Pack <code>{{.PackVersion}}</code></p>
+</section>
+{{end}}
+</main></body></html>

@@ -9,6 +9,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/outbox"
 )
 
 type detailProposal struct {
@@ -63,11 +64,13 @@ func (s *Service) changeDetailsTx(ctx context.Context, tx pgx.Tx, cmd detailComm
 	if err := s.persistDetails(ctx, tx, cmd, data, v); err != nil {
 		return detailVersion{}, err
 	}
+	var change *outbox.DetailChange
 	action, previous, next := "details_proposed", "", TypeRegistrationStatePending
 	if cmd.approve {
+		change = &outbox.DetailChange{EffectiveDate: v.Start, Version: v.Version, CorrectsVersion: v.Version - 1}
 		action, previous, next = "details_approved", TypeRegistrationStatePending, TypeRegistrationStateApproved
 	}
-	return v, s.writeHistory(ctx, tx, historyInput{target: cmd.reference, revision: data.reg.Revision, action: action,
+	return v, s.writeHistory(ctx, tx, historyInput{detailChange: change, target: cmd.reference, revision: data.reg.Revision, action: action,
 		actor: cmd.actor.ID, office: data.partyInfo.Office, previous: previous, next: next, changed: []string{"details"},
 		reason: action, purpose: taxTypeRegistrationPurpose, channel: channelForActor(cmd.actor), requestID: cmd.requestID,
 		metadata: map[string]any{"details_version": v.Version, "effective_start": v.Start, fieldPackVersion: s.pack.Edition}})
