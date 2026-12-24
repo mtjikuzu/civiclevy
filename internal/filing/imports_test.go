@@ -1,6 +1,7 @@
 package filing_test
 
 import (
+	"go/ast"
 	"go/parser"
 	"go/token"
 	"io/fs"
@@ -19,21 +20,34 @@ const (
 func TestFilingImportsStayInsideTheModule(t *testing.T) {
 	t.Parallel()
 	graph := internalImportGraph(t, "..")
+	assertLeafImports(t, graph)
+	assertFilingIsolation(t, graph)
+	assertRegistryIsolation(t, graph)
+}
 
-	leafAllow := map[string]map[string]bool{
+func assertLeafImports(t *testing.T, graph map[string]map[string]string) {
+	t.Helper()
+	allowed := map[string]map[string]bool{
 		internalPath + "filing/calendar": {internalPath + "domain": true, internalPath + "countrypack": true},
 		internalPath + "filing/formula":  {internalPath + "domain": true},
 		internalPath + "filing/canon":    {internalPath + "domain": true},
 	}
-	for pkg, allow := range leafAllow {
+	for pkg, allow := range allowed {
 		for imp, file := range graph[pkg] {
-			if isStandardLibrary(imp) || allow[imp] || imp == pkg {
+			if isLeafImportAllowed(pkg, imp, allow) {
 				continue
 			}
 			t.Errorf("%s imports %s; leaf packages allow only the standard library and internal/domain (calendar also the pack's calendar types)", file, imp)
 		}
 	}
+}
 
+func isLeafImportAllowed(pkg, imp string, allow map[string]bool) bool {
+	return isStandardLibrary(imp) || allow[imp] || imp == pkg
+}
+
+func assertFilingIsolation(t *testing.T, graph map[string]map[string]string) {
+	t.Helper()
 	for pkg := range graph {
 		if !isFilingPackage(pkg) {
 			continue
@@ -44,7 +58,10 @@ func TestFilingImportsStayInsideTheModule(t *testing.T) {
 			}
 		}
 	}
+}
 
+func assertRegistryIsolation(t *testing.T, graph map[string]map[string]string) {
+	t.Helper()
 	for pkg := range graph {
 		if isFilingPackage(pkg) || isSharedMechanism(pkg) {
 			continue
@@ -57,53 +74,74 @@ func TestFilingImportsStayInsideTheModule(t *testing.T) {
 	}
 }
 
+type importGrapher struct {
+	root  string
+	graph map[string]map[string]string
+}
+
 func internalImportGraph(t *testing.T, root string) map[string]map[string]string {
 	t.Helper()
-	graph := map[string]map[string]string{}
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if entry.IsDir() {
-			if entry.Name() == "testdata" {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(entry.Name(), ".go") {
-			return nil
-		}
-		file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
-		if err != nil {
-			return err
-		}
-		dir, err := filepath.Rel(root, filepath.Dir(path))
-		if err != nil {
-			return err
-		}
-		fileRel, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		pkg := internalPath + filepath.ToSlash(dir)
-		if graph[pkg] == nil {
-			graph[pkg] = map[string]string{}
-		}
-		for _, spec := range file.Imports {
-			imp, err := strconv.Unquote(spec.Path.Value)
-			if err != nil {
-				return err
-			}
-			if _, seen := graph[pkg][imp]; !seen {
-				graph[pkg][imp] = filepath.ToSlash(fileRel)
-			}
-		}
-		return nil
-	})
-	if err != nil {
+	g := &importGrapher{root: root, graph: map[string]map[string]string{}}
+	if err := filepath.WalkDir(root, g.visit); err != nil {
 		t.Fatal(err)
 	}
-	return graph
+	return g.graph
+}
+
+func (g *importGrapher) visit(path string, entry fs.DirEntry, walkErr error) error {
+	if walkErr != nil {
+		return walkErr
+	}
+	if entry.IsDir() {
+		if entry.Name() == "testdata" {
+			return filepath.SkipDir
+		}
+		return nil
+	}
+	if !strings.HasSuffix(entry.Name(), ".go") {
+		return nil
+	}
+	return g.recordFile(path)
+}
+
+func (g *importGrapher) recordFile(path string) error {
+	file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
+	if err != nil {
+		return err
+	}
+	pkg, err := g.packagePath(path)
+	if err != nil {
+		return err
+	}
+	fileRel, err := filepath.Rel(g.root, path)
+	if err != nil {
+		return err
+	}
+	return g.addImports(pkg, filepath.ToSlash(fileRel), file.Imports)
+}
+
+func (g *importGrapher) packagePath(path string) (string, error) {
+	dir, err := filepath.Rel(g.root, filepath.Dir(path))
+	if err != nil {
+		return "", err
+	}
+	return internalPath + filepath.ToSlash(dir), nil
+}
+
+func (g *importGrapher) addImports(pkg, file string, specs []*ast.ImportSpec) error {
+	if g.graph[pkg] == nil {
+		g.graph[pkg] = map[string]string{}
+	}
+	for _, spec := range specs {
+		imp, err := strconv.Unquote(spec.Path.Value)
+		if err != nil {
+			return err
+		}
+		if _, seen := g.graph[pkg][imp]; !seen {
+			g.graph[pkg][imp] = file
+		}
+	}
+	return nil
 }
 
 func reachable(graph map[string]map[string]string, start string) []string {
