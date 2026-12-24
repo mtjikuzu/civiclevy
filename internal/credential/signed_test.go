@@ -88,6 +88,18 @@ func TestSignedNewSignerValidationErrors(t *testing.T) {
 func TestSignedSignerAccessorsAndStableSerials(t *testing.T) {
 	t.Parallel()
 	signer, pack := e9aSigner(t)
+	assertSignerAccessors(t, signer, pack)
+	base := IssueInput{
+		IssuanceKey: "registration:evt-1", Kind: KindRegistration, Taxpayer: "taxpayer-1",
+		TIN: "TIN-1", RegistrationReference: "app-1", EffectiveDate: "2026-06-18",
+		IssuedAt: testNow,
+	}
+	assertStableRegistrationSerial(t, signer, pack, base)
+	assertTaxTypeSerial(t, signer, pack, base)
+}
+
+func assertSignerAccessors(t *testing.T, signer *Signer, pack *countrypack.Pack) {
+	t.Helper()
 	var nilSigner *Signer
 	if nilSigner.PublicKey() != nil || nilSigner.KeyID() != "" {
 		t.Fatal("nil signer accessors must return zero values")
@@ -106,11 +118,10 @@ func TestSignedSignerAccessorsAndStableSerials(t *testing.T) {
 	if _, err := (&Signer{}).Sign(IssueInput{}); err == nil {
 		t.Fatal("empty signer Sign = nil, want error")
 	}
-	base := IssueInput{
-		IssuanceKey: "registration:evt-1", Kind: KindRegistration, Taxpayer: "taxpayer-1",
-		TIN: "TIN-1", RegistrationReference: "app-1", EffectiveDate: "2026-06-18",
-		IssuedAt: testNow,
-	}
+}
+
+func assertStableRegistrationSerial(t *testing.T, signer *Signer, pack *countrypack.Pack, base IssueInput) {
+	t.Helper()
 	first, err := signer.Sign(base)
 	if err != nil {
 		t.Fatalf("sign registration: %v", err)
@@ -125,6 +136,10 @@ func TestSignedSignerAccessorsAndStableSerials(t *testing.T) {
 	if first.Document.CredentialSubject.TaxType != "" {
 		t.Fatalf("registration subject tax type = %q, want empty", first.Document.CredentialSubject.TaxType)
 	}
+}
+
+func assertTaxTypeSerial(t *testing.T, signer *Signer, pack *countrypack.Pack, base IssueInput) {
+	t.Helper()
 	tax := base
 	tax.Kind = KindTaxType
 	tax.TaxType = "vat"

@@ -257,7 +257,7 @@ DROP TABLE partial_probe;
 `)},
 	}
 
-	s, err := store.New(t.Context(), integrationURL(t), store.WithMigrations(broken))
+	s, err := store.New(t.Context(), integrationURL(t), store.WithMigrations(broken), store.WithoutRuntimeRole())
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -457,6 +457,38 @@ func TestE11iReportingPoolReservesHeartbeatAndCapsConnections(t *testing.T) {
 	if _, err = db.Exec(t.Context(), "SELECT 1"); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestRuntimeRoleSwitchFailureSurfacesOnConnect(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	base := integrationURL(t)
+	role := storetest.DatabaseName(t.Name())
+	admin, err := pgx.Connect(ctx, base)
+	if err != nil {
+		t.Fatalf("connect bootstrap: %v", err)
+	}
+	t.Cleanup(func() { _ = admin.Close(context.Background()) })
+	if _, err := admin.Exec(ctx, "CREATE ROLE "+storetestQuote(role)+" LOGIN"); err != nil {
+		t.Fatalf("create probe role: %v", err)
+	}
+	t.Cleanup(func() {
+		if _, err := admin.Exec(context.Background(), "DROP ROLE IF EXISTS "+storetestQuote(role)); err != nil {
+			t.Errorf("drop probe role: %v", err)
+		}
+	})
+	s, err := store.New(ctx, roleURL(t, base, role))
+	if err != nil {
+		t.Fatalf("New with non-member role URL: %v", err)
+	}
+	t.Cleanup(s.Close)
+	if err := s.Ready(ctx); err == nil || !strings.Contains(err.Error(), "switch to runtime role") {
+		t.Fatalf("Ready as non-member = %v, want runtime role switch error", err)
+	}
+}
+
+func storetestQuote(identifier string) string {
+	return pgx.Identifier{identifier}.Sanitize()
 }
 
 func TestSaturatedWorkerPoolLeavesRequestConnectionsAvailable(t *testing.T) {

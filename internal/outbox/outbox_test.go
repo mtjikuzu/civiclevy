@@ -262,12 +262,25 @@ func TestAppendOwnerNoticeIsStableAndIdempotent(t *testing.T) {
 		RequestID:          "req-e3a-outbox",
 		Time:               outboxTime,
 	}
+	assertOwnerNoticeIdentity(t, req)
+	assertOwnerNoticeValidation(t, s, req)
+	first := assertOwnerNoticeReminder(t, s, base)
+	assertOwnerNoticeCancellation(t, s, base, first)
+	assertOwnerNoticeInsertFailure(t, s, base)
+}
+
+func assertOwnerNoticeIdentity(t *testing.T, req string) {
+	t.Helper()
 	if OwnerNoticeEventID(req, ActionSuspensionReminder) == OwnerNoticeEventID(req, ActionSuspensionCancelled) {
 		t.Fatal("owner notice event id ignored the notice kind")
 	}
 	if OwnerNoticeEventID(req, ActionSuspensionReminder) == OwnerNoticeEventID("typeregstat-other", ActionSuspensionReminder) {
 		t.Fatal("owner notice event id ignored the request reference")
 	}
+}
+
+func assertOwnerNoticeValidation(t *testing.T, s *store.Store, req string) {
+	t.Helper()
 	for i, invalid := range []OwnerNotice{
 		{Kind: ActionSuspensionReminder, Owner: "o", Time: outboxTime},
 		{Request: req, Owner: "o", Time: outboxTime},
@@ -278,14 +291,18 @@ func TestAppendOwnerNoticeIsStableAndIdempotent(t *testing.T) {
 			t.Fatalf("invalid owner notice %d = nil error, want error", i)
 		}
 	}
+}
+
+func assertOwnerNoticeReminder(t *testing.T, s *store.Store, base OwnerNotice) Event {
+	t.Helper()
 	first, err := AppendOwnerNotice(t.Context(), s, base)
 	if err != nil {
 		t.Fatalf("AppendOwnerNotice reminder: %v", err)
 	}
-	if first.ID != OwnerNoticeEventID(req, ActionSuspensionReminder) ||
+	if first.ID != OwnerNoticeEventID(base.Request, ActionSuspensionReminder) ||
 		first.Type != EventType(ActionSuspensionReminder) || first.Sequence != 1 ||
-		first.Subject != "type-status-request:"+req || first.Data.Revision != 1 ||
-		first.Data.Recipient != base.Owner || first.Data.RequestReference != req ||
+		first.Subject != "type-status-request:"+base.Request || first.Data.Revision != 1 ||
+		first.Data.Recipient != base.Owner || first.Data.RequestReference != base.Request ||
 		first.Data.RegistrationReference != base.Registration ||
 		first.Data.TaxType != base.TaxType || len(first.Data.OutstandingPeriods) != 1 {
 		t.Fatalf("owner reminder event = %+v", first)
@@ -297,6 +314,11 @@ func TestAppendOwnerNoticeIsStableAndIdempotent(t *testing.T) {
 	if again.ID != first.ID || len(readStoredEvents(t, s, first.Subject)) != 1 {
 		t.Fatal("repeated owner notice duplicated the stored event")
 	}
+	return first
+}
+
+func assertOwnerNoticeCancellation(t *testing.T, s *store.Store, base OwnerNotice, first Event) {
+	t.Helper()
 	cancel := base
 	cancel.Kind = ActionSuspensionCancelled
 	cancel.NextState = "cancelled"
@@ -313,6 +335,10 @@ func TestAppendOwnerNoticeIsStableAndIdempotent(t *testing.T) {
 	if rows := readStoredEvents(t, s, first.Subject); len(rows) != 2 {
 		t.Fatalf("owner notice rows = %d, want 2", len(rows))
 	}
+}
+
+func assertOwnerNoticeInsertFailure(t *testing.T, s *store.Store, base OwnerNotice) {
+	t.Helper()
 	if _, err := s.Exec(t.Context(), `CREATE FUNCTION fail_e3a_outbox_insert() RETURNS trigger
 		LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'forced owner notice failure'; END; $$`); err != nil {
 		t.Fatalf("create owner notice failure function: %v", err)
@@ -321,8 +347,9 @@ func TestAppendOwnerNoticeIsStableAndIdempotent(t *testing.T) {
 		FOR EACH ROW EXECUTE FUNCTION fail_e3a_outbox_insert()`); err != nil {
 		t.Fatalf("create owner notice failure trigger: %v", err)
 	}
-	cancel.Request = "typeregstat-e3a-fail"
-	if _, err := AppendOwnerNotice(t.Context(), s, cancel); err == nil {
+	failing := base
+	failing.Request = "typeregstat-e3a-fail"
+	if _, err := AppendOwnerNotice(t.Context(), s, failing); err == nil {
 		t.Fatal("AppendOwnerNotice with failing insert = nil, want error")
 	}
 }

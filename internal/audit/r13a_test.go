@@ -105,35 +105,38 @@ func TestR13aEventRoundTrip(t *testing.T) {
 			if err := tc.record(w, s); err != nil {
 				t.Fatalf("record event: %v", err)
 			}
-
-			auditRow := readStoredAuditRow(t, s, tc.event.Correlation)
-			if auditRow.actor != string(tc.event.Actor) || auditRow.office != tc.event.Office ||
-				auditRow.action != tc.action || auditRow.target != tc.auditTargt ||
-				auditRow.outcome != tc.outcome || auditRow.reason != tc.event.Reason ||
-				auditRow.purpose != tc.event.Purpose || auditRow.channel != tc.event.Channel ||
-				auditRow.targetKind != tc.event.TargetKind {
-				t.Fatalf("audit_record row = %+v", auditRow)
-			}
-
-			entries, err := ReadHistory(t.Context(), s, tc.event.TargetKind)
-			if err != nil {
-				t.Fatalf("ReadHistory: %v", err)
-			}
-			if len(entries) != 1 {
-				t.Fatalf("history rows for target kind %q = %d, want 1", tc.event.TargetKind, len(entries))
-			}
-			entry := entries[0]
-			if entry.Actor != string(tc.event.Actor) || entry.Office != tc.event.Office ||
-				entry.Channel != tc.event.Channel || entry.Purpose != tc.event.Purpose ||
-				entry.CorrelationReference != tc.event.Correlation || entry.Reason != tc.event.Reason ||
-				entry.Outcome != tc.outcome || entry.TargetKind != tc.event.TargetKind ||
-				entry.Action != tc.action || entry.Target != tc.event.TargetKind {
-				t.Fatalf("history entry = %+v", entry)
-			}
-			if !entry.RecordedAt.Equal(fixedTime()) {
-				t.Fatalf("recorded_at = %v, want %v", entry.RecordedAt, fixedTime())
-			}
+			assertR13aEventStored(t, s, tc.event, tc.action, tc.outcome, tc.auditTargt)
 		})
+	}
+}
+
+func assertR13aEventStored(t *testing.T, s *store.Store, event Event, action, outcome, auditTarget string) {
+	t.Helper()
+	auditRow := readStoredAuditRow(t, s, event.Correlation)
+	if auditRow.actor != string(event.Actor) || auditRow.office != event.Office ||
+		auditRow.action != action || auditRow.target != auditTarget ||
+		auditRow.outcome != outcome || auditRow.reason != event.Reason ||
+		auditRow.purpose != event.Purpose || auditRow.channel != event.Channel ||
+		auditRow.targetKind != event.TargetKind {
+		t.Fatalf("audit_record row = %+v", auditRow)
+	}
+	entries, err := ReadHistory(t.Context(), s, event.TargetKind)
+	if err != nil {
+		t.Fatalf("ReadHistory: %v", err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("history rows for target kind %q = %d, want 1", event.TargetKind, len(entries))
+	}
+	entry := entries[0]
+	if entry.Actor != string(event.Actor) || entry.Office != event.Office ||
+		entry.Channel != event.Channel || entry.Purpose != event.Purpose ||
+		entry.CorrelationReference != event.Correlation || entry.Reason != event.Reason ||
+		entry.Outcome != outcome || entry.TargetKind != event.TargetKind ||
+		entry.Action != action || entry.Target != event.TargetKind {
+		t.Fatalf("history entry = %+v", entry)
+	}
+	if !entry.RecordedAt.Equal(fixedTime()) {
+		t.Fatalf("recorded_at = %v, want %v", entry.RecordedAt, fixedTime())
 	}
 }
 

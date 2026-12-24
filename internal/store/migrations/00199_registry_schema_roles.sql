@@ -12,99 +12,60 @@
 -- +goose StatementBegin
 DO $$
 DECLARE
+    role_name text;
     attempt integer;
     needs_change boolean;
 BEGIN
-    FOR attempt IN 1..100 LOOP
-        EXIT WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'civiclevy_owner');
-        BEGIN
-            EXECUTE 'CREATE ROLE civiclevy_owner LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION';
-            EXIT;
-        EXCEPTION
-            WHEN unique_violation OR duplicate_object OR SQLSTATE 'XX000'
-                 OR SQLSTATE '40001' OR SQLSTATE '40P01' THEN
-                PERFORM pg_sleep(0.01);
-        END;
-    END LOOP;
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'civiclevy_owner') THEN
-        RAISE EXCEPTION 'civiclevy_owner role could not be created';
-    END IF;
+    FOREACH role_name IN ARRAY ARRAY['civiclevy_owner', 'civiclevy_runtime'] LOOP
+        FOR attempt IN 1..100 LOOP
+            EXIT WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = role_name);
+            BEGIN
+                EXECUTE format(
+                    'CREATE ROLE %I LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION',
+                    role_name);
+                EXIT;
+            EXCEPTION
+                WHEN unique_violation OR duplicate_object OR SQLSTATE 'XX000'
+                     OR SQLSTATE '40001' OR SQLSTATE '40P01' THEN
+                    PERFORM pg_sleep(0.01);
+            END;
+        END LOOP;
+        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = role_name) THEN
+            RAISE EXCEPTION '% role could not be created', role_name;
+        END IF;
 
-    FOR attempt IN 1..100 LOOP
-        EXIT WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'civiclevy_runtime');
-        BEGIN
-            EXECUTE 'CREATE ROLE civiclevy_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION';
-            EXIT;
-        EXCEPTION
-            WHEN unique_violation OR duplicate_object OR SQLSTATE 'XX000'
-                 OR SQLSTATE '40001' OR SQLSTATE '40P01' THEN
-                PERFORM pg_sleep(0.01);
-        END;
-    END LOOP;
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'civiclevy_runtime') THEN
-        RAISE EXCEPTION 'civiclevy_runtime role could not be created';
-    END IF;
+        FOR attempt IN 1..100 LOOP
+            SELECT NOT (rolcanlogin AND NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole
+                        AND NOT rolinherit AND NOT rolreplication)
+              INTO needs_change
+              FROM pg_roles WHERE rolname = role_name;
+            EXIT WHEN NOT coalesce(needs_change, true);
+            BEGIN
+                EXECUTE format(
+                    'ALTER ROLE %I LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION',
+                    role_name);
+                EXIT;
+            EXCEPTION
+                WHEN SQLSTATE 'XX000' OR SQLSTATE '40001' OR SQLSTATE '40P01' THEN
+                    PERFORM pg_sleep(0.01);
+            END;
+        END LOOP;
 
-    FOR attempt IN 1..100 LOOP
-        SELECT NOT (rolcanlogin AND NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole
-                    AND NOT rolinherit AND NOT rolreplication)
-          INTO needs_change
-          FROM pg_roles WHERE rolname = 'civiclevy_owner';
-        EXIT WHEN NOT coalesce(needs_change, true);
-        BEGIN
-            EXECUTE 'ALTER ROLE civiclevy_owner LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION';
-            EXIT;
-        EXCEPTION
-            WHEN SQLSTATE 'XX000' OR SQLSTATE '40001' OR SQLSTATE '40P01' THEN
-                PERFORM pg_sleep(0.01);
-        END;
-    END LOOP;
-
-    FOR attempt IN 1..100 LOOP
-        SELECT NOT (rolcanlogin AND NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole
-                    AND NOT rolinherit AND NOT rolreplication)
-          INTO needs_change
-          FROM pg_roles WHERE rolname = 'civiclevy_runtime';
-        EXIT WHEN NOT coalesce(needs_change, true);
-        BEGIN
-            EXECUTE 'ALTER ROLE civiclevy_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION';
-            EXIT;
-        EXCEPTION
-            WHEN SQLSTATE 'XX000' OR SQLSTATE '40001' OR SQLSTATE '40P01' THEN
-                PERFORM pg_sleep(0.01);
-        END;
-    END LOOP;
-
-    FOR attempt IN 1..100 LOOP
-        SELECT NOT EXISTS (
-            SELECT 1 FROM pg_db_role_setting s JOIN pg_roles r ON r.oid = s.setrole
-            WHERE s.setdatabase = 0 AND r.rolname = 'civiclevy_owner'
-              AND 'search_path=registry' = ANY (s.setconfig)
-        ) INTO needs_change;
-        EXIT WHEN NOT coalesce(needs_change, true);
-        BEGIN
-            EXECUTE 'ALTER ROLE civiclevy_owner SET search_path = registry';
-            EXIT;
-        EXCEPTION
-            WHEN SQLSTATE 'XX000' OR SQLSTATE '40001' OR SQLSTATE '40P01' THEN
-                PERFORM pg_sleep(0.01);
-        END;
-    END LOOP;
-
-    FOR attempt IN 1..100 LOOP
-        SELECT NOT EXISTS (
-            SELECT 1 FROM pg_db_role_setting s JOIN pg_roles r ON r.oid = s.setrole
-            WHERE s.setdatabase = 0 AND r.rolname = 'civiclevy_runtime'
-              AND 'search_path=registry' = ANY (s.setconfig)
-        ) INTO needs_change;
-        EXIT WHEN NOT coalesce(needs_change, true);
-        BEGIN
-            EXECUTE 'ALTER ROLE civiclevy_runtime SET search_path = registry';
-            EXIT;
-        EXCEPTION
-            WHEN SQLSTATE 'XX000' OR SQLSTATE '40001' OR SQLSTATE '40P01' THEN
-                PERFORM pg_sleep(0.01);
-        END;
+        FOR attempt IN 1..100 LOOP
+            SELECT NOT EXISTS (
+                SELECT 1 FROM pg_db_role_setting s JOIN pg_roles r ON r.oid = s.setrole
+                WHERE s.setdatabase = 0 AND r.rolname = role_name
+                  AND 'search_path=registry' = ANY (s.setconfig)
+            ) INTO needs_change;
+            EXIT WHEN NOT coalesce(needs_change, true);
+            BEGIN
+                EXECUTE format('ALTER ROLE %I SET search_path = registry', role_name);
+                EXIT;
+            EXCEPTION
+                WHEN SQLSTATE 'XX000' OR SQLSTATE '40001' OR SQLSTATE '40P01' THEN
+                    PERFORM pg_sleep(0.01);
+            END;
+        END LOOP;
     END LOOP;
 
     -- The owner may run the service pool under SET ROLE runtime, but the

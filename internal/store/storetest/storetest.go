@@ -32,6 +32,9 @@ import (
 // the civiclevy_test_ namespace so it reads as test-owned.
 const templatePrefix = "civiclevy_test_template_"
 
+// fatalFormat is the common prefix for provisioning failures.
+const fatalFormat = "storetest: %v"
+
 // templateLockKey is the PostgreSQL advisory lock key that serialises template
 // builds across every test binary sharing one server.
 const templateLockKey int64 = 0x63697669636c6576 // "civiclev"
@@ -42,7 +45,7 @@ func New(t *testing.T) *store.Store {
 	t.Helper()
 	s, err := Setup(t)
 	if err != nil {
-		t.Fatalf("storetest: %v", err)
+		t.Fatalf(fatalFormat, err)
 	}
 	return s
 }
@@ -65,7 +68,7 @@ func NewAdmin(t *testing.T) *store.Store {
 	t.Helper()
 	s, err := SetupAdmin(t)
 	if err != nil {
-		t.Fatalf("storetest: %v", err)
+		t.Fatalf(fatalFormat, err)
 	}
 	return s
 }
@@ -104,7 +107,7 @@ func URL(t *testing.T) string {
 	t.Helper()
 	u, err := provision(t, baseURL(t), "")
 	if err != nil {
-		t.Fatalf("storetest: %v", err)
+		t.Fatalf(fatalFormat, err)
 	}
 	return u
 }

@@ -125,18 +125,33 @@ func TestRuntimeRoleDoesServiceWorkAndCannotEscapeItsBoundary(t *testing.T) {
 	if err := st.Init(ctx); err != nil {
 		t.Fatalf("Init: %v", err)
 	}
+	assertRuntimeSessionIdentity(t, st)
+	assertRuntimeURLWrite(t, base)
+	assertRuntimeServiceWork(t, st)
+	assertRuntimeWorkerPool(t, st)
+	assertRuntimeDDLDenied(t, st)
+	assertRuntimePublicBoundary(t, base, st)
+	assertRuntimeMutationBoundaries(t, st)
+}
 
+func assertRuntimeSessionIdentity(t *testing.T, st *store.Store) {
+	t.Helper()
 	var currentUser, currentSchema, searchPath string
-	if err := st.QueryRow(ctx,
+	if err := st.QueryRow(t.Context(),
 		`SELECT current_user, current_schema(), current_setting('search_path')`,
 	).Scan(&currentUser, &currentSchema, &searchPath); err != nil {
 		t.Fatalf("session identity: %v", err)
 	}
-	if currentUser != store.RuntimeRole || currentSchema != "registry" || searchPath != "registry" {
-		t.Fatalf("session = %s/%s/%s, want %s/registry/registry",
-			currentUser, currentSchema, searchPath, store.RuntimeRole)
+	want := store.RuntimeRole + "/registry/registry"
+	got := currentUser + "/" + currentSchema + "/" + searchPath
+	if got != want {
+		t.Fatalf("session = %s, want %s", got, want)
 	}
+}
 
+func assertRuntimeURLWrite(t *testing.T, base string) {
+	t.Helper()
+	ctx := t.Context()
 	// A URL that already authenticates as the runtime role works too.
 	runtimeURL := roleURL(t, base, store.RuntimeRole)
 	runtimeStore, err := store.New(ctx, runtimeURL)
@@ -150,7 +165,11 @@ func TestRuntimeRoleDoesServiceWorkAndCannotEscapeItsBoundary(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("runtime role URL write: %v", err)
 	}
+}
 
+func assertRuntimeServiceWork(t *testing.T, st *store.Store) {
+	t.Helper()
+	ctx := t.Context()
 	// Normal transactional work, including namespace/table/sequence use, works
 	// through the runtime role.
 	id, err := st.RecordWrite(ctx, "runtime-role")
@@ -176,24 +195,33 @@ func TestRuntimeRoleDoesServiceWorkAndCannotEscapeItsBoundary(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("runtime audit chain write: %v", err)
 	}
-	workers, err := st.WorkerPool(ctx, 1)
-	if err != nil {
-		t.Fatalf("WorkerPool: %v", err)
-	}
-	defer workers.Close()
-	if err := workers.QueryRow(ctx, `SELECT current_user`).Scan(&currentUser); err != nil {
-		t.Fatalf("worker current_user: %v", err)
-	}
-	if currentUser != store.RuntimeRole {
-		t.Fatalf("worker current_user = %s, want %s", currentUser, store.RuntimeRole)
-	}
 	if got := countQuery(t, st, `SELECT count(*) FROM audit_link`); got != 1 {
 		t.Fatalf("audit_link rows = %d, want 1", got)
 	}
 	if got := countQuery(t, st, `SELECT position FROM audit_head`); got != 1 {
 		t.Fatalf("audit_head position = %d, want 1", got)
 	}
+}
 
+func assertRuntimeWorkerPool(t *testing.T, st *store.Store) {
+	t.Helper()
+	ctx := t.Context()
+	workers, err := st.WorkerPool(ctx, 1)
+	if err != nil {
+		t.Fatalf("WorkerPool: %v", err)
+	}
+	defer workers.Close()
+	var currentUser string
+	if err := workers.QueryRow(ctx, `SELECT current_user`).Scan(&currentUser); err != nil {
+		t.Fatalf("worker current_user: %v", err)
+	}
+	if currentUser != store.RuntimeRole {
+		t.Fatalf("worker current_user = %s, want %s", currentUser, store.RuntimeRole)
+	}
+}
+
+func assertRuntimeDDLDenied(t *testing.T, st *store.Store) {
+	t.Helper()
 	// No DDL through the runtime role, in either schema.
 	for _, stmt := range []string{
 		"CREATE TABLE registry.runtime_denied (id integer)",
@@ -203,10 +231,14 @@ func TestRuntimeRoleDoesServiceWorkAndCannotEscapeItsBoundary(t *testing.T) {
 		"CREATE SCHEMA runtime_denied",
 		"ALTER TABLE technical_write_probe OWNER TO civiclevy_runtime",
 	} {
-		_, err := st.Exec(ctx, stmt)
+		_, err := st.Exec(t.Context(), stmt)
 		requirePermissionDenied(t, err, stmt)
 	}
+}
 
+func assertRuntimePublicBoundary(t *testing.T, base string, st *store.Store) {
+	t.Helper()
+	ctx := t.Context()
 	// The runtime role has neither usage on public nor any grant on its
 	// objects; a scratch public table created by the bootstrap role stays
 	// invisible to it.
@@ -221,15 +253,19 @@ func TestRuntimeRoleDoesServiceWorkAndCannotEscapeItsBoundary(t *testing.T) {
 		t.Fatalf("bootstrap role create public table: %v", err)
 	}
 	var publicCount int
-	err = st.QueryRow(ctx, "SELECT count(*) FROM public.scratch_public").Scan(&publicCount)
+	err := st.QueryRow(ctx, "SELECT count(*) FROM public.scratch_public").Scan(&publicCount)
 	if err == nil {
 		t.Fatal("runtime role read a public table")
 	}
 	requirePermissionDenied(t, err, "runtime SELECT public table")
+}
 
+func assertRuntimeMutationBoundaries(t *testing.T, st *store.Store) {
+	t.Helper()
+	ctx := t.Context()
 	// Appends are still allowed where the service needs them, while every
 	// unconditionally append-only table refuses update, delete and truncate.
-	_, err = st.Exec(ctx, `UPDATE audit_record SET reason = 'changed'`)
+	_, err := st.Exec(ctx, `UPDATE audit_record SET reason = 'changed'`)
 	requirePermissionDenied(t, err, "UPDATE audit_record")
 	_, err = st.Exec(ctx, `DELETE FROM audit_record`)
 	requirePermissionDenied(t, err, "DELETE FROM audit_record")
@@ -237,49 +273,59 @@ func TestRuntimeRoleDoesServiceWorkAndCannotEscapeItsBoundary(t *testing.T) {
 	requirePermissionDenied(t, err, "TRUNCATE audit_checkpoint")
 	_, err = st.Exec(ctx, `INSERT INTO audit_head(position, digest) VALUES (99, decode(repeat('00', 32), 'hex'))`)
 	requirePermissionDenied(t, err, "INSERT audit_head")
-
-	for _, table := range appendOnlyTables {
-		qualified := "registry." + table
-		for _, privilege := range []string{"SELECT", "INSERT"} {
-			if !boolQuery(t, st, `SELECT has_table_privilege($1, $2, $3)`,
-				store.RuntimeRole, qualified, privilege) {
-				t.Errorf("%s lost %s privilege", qualified, privilege)
-			}
-		}
-		for _, privilege := range []string{"UPDATE", "DELETE", "TRUNCATE"} {
-			if boolQuery(t, st, `SELECT has_table_privilege($1, $2, $3)`,
-				store.RuntimeRole, qualified, privilege) {
-				t.Errorf("%s still has %s privilege", qualified, privilege)
-			}
-		}
-	}
-	for _, table := range deleteOnlyRestricted {
-		qualified := "registry." + table
-		if boolQuery(t, st, `SELECT has_table_privilege($1, $2, 'DELETE')`,
-			store.RuntimeRole, qualified) {
-			t.Errorf("%s still has DELETE privilege", qualified)
-		}
-		if !boolQuery(t, st, `SELECT has_table_privilege($1, $2, 'UPDATE')`,
-			store.RuntimeRole, qualified) {
-			t.Errorf("%s lost UPDATE privilege", qualified)
-		}
-	}
-	for _, table := range []string{"audit_checkpoint", "goose_db_version"} {
-		qualified := "registry." + table
-		for _, privilege := range []string{"INSERT", "UPDATE", "DELETE", "TRUNCATE"} {
-			if boolQuery(t, st, `SELECT has_table_privilege($1, $2, $3)`,
-				store.RuntimeRole, qualified, privilege) {
-				t.Errorf("%s still has %s privilege", qualified, privilege)
-			}
-		}
-		if !boolQuery(t, st, `SELECT has_table_privilege($1, $2, 'SELECT')`,
-			store.RuntimeRole, qualified) {
-			t.Errorf("%s lost SELECT privilege", qualified)
-		}
-	}
+	assertAppendOnlyPrivileges(t, st)
+	assertDeleteOnlyPrivileges(t, st)
+	assertLockedTablePrivileges(t, st)
 	if !boolQuery(t, st, `SELECT has_table_privilege($1, 'registry.audit_head', 'UPDATE')`,
 		store.RuntimeRole) {
 		t.Error("runtime role lost UPDATE on audit_head")
+	}
+}
+
+func assertTablePrivilege(t *testing.T, st *store.Store, table, privilege string, want bool) {
+	t.Helper()
+	got := boolQuery(t, st, `SELECT has_table_privilege($1, $2, $3)`,
+		store.RuntimeRole, table, privilege)
+	if got == want {
+		return
+	}
+	if want {
+		t.Errorf("%s lost %s privilege", table, privilege)
+	} else {
+		t.Errorf("%s still has %s privilege", table, privilege)
+	}
+}
+
+func assertAppendOnlyPrivileges(t *testing.T, st *store.Store) {
+	t.Helper()
+	for _, table := range appendOnlyTables {
+		qualified := "registry." + table
+		for _, privilege := range []string{"SELECT", "INSERT"} {
+			assertTablePrivilege(t, st, qualified, privilege, true)
+		}
+		for _, privilege := range []string{"UPDATE", "DELETE", "TRUNCATE"} {
+			assertTablePrivilege(t, st, qualified, privilege, false)
+		}
+	}
+}
+
+func assertDeleteOnlyPrivileges(t *testing.T, st *store.Store) {
+	t.Helper()
+	for _, table := range deleteOnlyRestricted {
+		qualified := "registry." + table
+		assertTablePrivilege(t, st, qualified, "DELETE", false)
+		assertTablePrivilege(t, st, qualified, "UPDATE", true)
+	}
+}
+
+func assertLockedTablePrivileges(t *testing.T, st *store.Store) {
+	t.Helper()
+	for _, table := range []string{"audit_checkpoint", "goose_db_version"} {
+		qualified := "registry." + table
+		for _, privilege := range []string{"INSERT", "UPDATE", "DELETE", "TRUNCATE"} {
+			assertTablePrivilege(t, st, qualified, privilege, false)
+		}
+		assertTablePrivilege(t, st, qualified, "SELECT", true)
 	}
 }
 
@@ -291,48 +337,49 @@ func TestRegistryRolesOwnershipSearchPathAndNoPublicRights(t *testing.T) {
 	if err := st.Init(ctx); err != nil {
 		t.Fatalf("Init: %v", err)
 	}
+	assertRoleSessions(t, base)
+	assertRoleAttributes(t, st)
+	assertRegistryOwnership(t, st)
+	assertOwnerDDLAndPublicBoundary(t, base, st)
+	assertPublicHasNoPrivileges(t, st)
+}
 
+func assertRoleSessions(t *testing.T, base string) {
+	t.Helper()
 	// Runtime and owner sessions start in the registry schema via their role
 	// setting, and the service pool also switches explicitly.
-	runtime := connectRole(t, base, store.RuntimeRole)
-	var role, schema, path string
-	if err := runtime.QueryRow(ctx,
-		`SELECT current_user, current_schema(), current_setting('search_path')`,
-	).Scan(&role, &schema, &path); err != nil {
-		t.Fatalf("runtime direct session: %v", err)
-	}
-	if role != store.RuntimeRole || schema != "registry" || path != "registry" {
-		t.Fatalf("runtime direct session = %s/%s/%s", role, schema, path)
-	}
-	owner := connectRole(t, base, store.OwnerRole)
-	if err := owner.QueryRow(ctx,
-		`SELECT current_user, current_schema(), current_setting('search_path')`,
-	).Scan(&role, &schema, &path); err != nil {
-		t.Fatalf("owner direct session: %v", err)
-	}
-	if role != store.OwnerRole || schema != "registry" || path != "registry" {
-		t.Fatalf("owner direct session = %s/%s/%s", role, schema, path)
-	}
+	assertDirectSession(t, connectRole(t, base, store.RuntimeRole), store.RuntimeRole)
+	assertDirectSession(t, connectRole(t, base, store.OwnerRole), store.OwnerRole)
+}
 
+func assertDirectSession(t *testing.T, conn *pgx.Conn, wantRole string) {
+	t.Helper()
+	var role, schema, path string
+	if err := conn.QueryRow(t.Context(),
+		`SELECT current_user, current_schema(), current_setting('search_path')`,
+	).Scan(&role, &schema, &path); err != nil {
+		t.Fatalf("%s direct session: %v", wantRole, err)
+	}
+	if role != wantRole || schema != "registry" || path != "registry" {
+		t.Fatalf("%s direct session = %s/%s/%s", wantRole, role, schema, path)
+	}
+}
+
+func assertRoleAttributes(t *testing.T, st *store.Store) {
+	t.Helper()
 	// Role attributes and membership do not grant either role superuser or
 	// ownership escalation, and runtime is never a member of owner.
-	for _, wanted := range []struct {
-		role  string
-		super bool
-	}{
-		{store.OwnerRole, false},
-		{store.RuntimeRole, false},
-	} {
+	for _, role := range []string{store.OwnerRole, store.RuntimeRole} {
 		var super, createDB, createRole, inherit, login bool
-		if err := st.QueryRow(ctx, `SELECT rolsuper, rolcreatedb, rolcreaterole, rolinherit, rolcanlogin
-			FROM pg_roles WHERE rolname = $1`, wanted.role).Scan(
+		if err := st.QueryRow(t.Context(), `SELECT rolsuper, rolcreatedb, rolcreaterole, rolinherit, rolcanlogin
+			FROM pg_roles WHERE rolname = $1`, role).Scan(
 			&super, &createDB, &createRole, &inherit, &login,
 		); err != nil {
-			t.Fatalf("read role %s: %v", wanted.role, err)
+			t.Fatalf("read role %s: %v", role, err)
 		}
-		if super != wanted.super || createDB || createRole || inherit || !login {
+		if super || createDB || createRole || inherit || !login {
 			t.Fatalf("role %s attributes = super=%v createdb=%v createrole=%v inherit=%v login=%v",
-				wanted.role, super, createDB, createRole, inherit, login)
+				role, super, createDB, createRole, inherit, login)
 		}
 	}
 	if boolQuery(t, st, `SELECT pg_has_role($1, $2, 'MEMBER')`, store.RuntimeRole, store.OwnerRole) {
@@ -341,30 +388,43 @@ func TestRegistryRolesOwnershipSearchPathAndNoPublicRights(t *testing.T) {
 	if !boolQuery(t, st, `SELECT pg_has_role($1, $2, 'MEMBER')`, store.OwnerRole, store.RuntimeRole) {
 		t.Fatal("owner role cannot switch to runtime role")
 	}
+}
 
+func assertRegistryOwnership(t *testing.T, st *store.Store) {
+	t.Helper()
 	// Every registry object belongs to owner, public holds none, and no object
 	// in public belongs to or is reachable by either role.
-	if got := countQuery(t, st, `SELECT count(*)
-		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-		WHERE n.nspname = 'registry' AND c.relkind IN ('r','p','f','v','m','S','i','I')
-		  AND pg_get_userbyid(c.relowner) <> $1`, store.OwnerRole); got != 0 {
-		t.Fatalf("registry relations not owned by owner = %d", got)
+	checks := []struct {
+		query string
+		args  []any
+		want  int64
+		name  string
+	}{
+		{`SELECT count(*)
+			FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+			WHERE n.nspname = 'registry' AND c.relkind IN ('r','p','f','v','m','S','i','I')
+			  AND pg_get_userbyid(c.relowner) <> $1`, []any{store.OwnerRole}, 0, "registry relations not owned by owner"},
+		{`SELECT count(*)
+			FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+			WHERE n.nspname = 'registry' AND pg_get_userbyid(p.proowner) <> $1`, []any{store.OwnerRole}, 0, "registry routines not owned by owner"},
+		{`SELECT count(*)
+			FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+			WHERE n.nspname = 'public'`, nil, 0, "objects left in public"},
+		{`SELECT count(*) FROM pg_tables
+			WHERE schemaname = 'registry' AND tablename IN ('domain_events_outbox','outbound_request','idempotency_record','audit_record','goose_db_version','technical_write_probe')`, nil, 6, "registry infrastructure tables present"},
 	}
-	if got := countQuery(t, st, `SELECT count(*)
-		FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-		WHERE n.nspname = 'registry' AND pg_get_userbyid(p.proowner) <> $1`, store.OwnerRole); got != 0 {
-		t.Fatalf("registry routines not owned by owner = %d", got)
+	for _, check := range checks {
+		if got := countQuery(t, st, check.query, check.args...); got != check.want {
+			t.Fatalf("%s = %d, want %d", check.name, got, check.want)
+		}
 	}
-	if got := countQuery(t, st, `SELECT count(*)
-		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-		WHERE n.nspname = 'public'`); got != 0 {
-		t.Fatalf("objects left in public = %d", got)
-	}
-	if got := countQuery(t, st, `SELECT count(*) FROM pg_tables
-		WHERE schemaname = 'registry' AND tablename IN ('domain_events_outbox','outbound_request','idempotency_record','audit_record','goose_db_version','technical_write_probe')`); got != 6 {
-		t.Fatalf("registry infrastructure tables present = %d, want 6", got)
-	}
+}
 
+func assertOwnerDDLAndPublicBoundary(t *testing.T, base string, st *store.Store) {
+	t.Helper()
+	ctx := t.Context()
+	owner := connectRole(t, base, store.OwnerRole)
+	runtime := connectRole(t, base, store.RuntimeRole)
 	// Owner can run DDL in registry but cannot touch public either.
 	tx, err := owner.Begin(ctx)
 	if err != nil {
@@ -380,44 +440,46 @@ func TestRegistryRolesOwnershipSearchPathAndNoPublicRights(t *testing.T) {
 	if boolQuery(t, st, `SELECT has_schema_privilege('civiclevy_owner', 'public', 'USAGE')`) {
 		t.Fatal("owner role has USAGE on public")
 	}
-	if _, err := owner.Exec(ctx, "CREATE TABLE public.owner_denied (id integer)"); err == nil {
-		t.Fatal("owner role created a public table")
-	} else {
-		requirePermissionDenied(t, err, "owner CREATE TABLE public")
-	}
-	if _, err := runtime.Exec(ctx, "CREATE TABLE public.runtime_denied (id integer)"); err == nil {
-		t.Fatal("runtime role created a public table")
-	} else {
-		requirePermissionDenied(t, err, "runtime CREATE TABLE public")
-	}
+	requirePermissionDenied(t, createPublicTable(ctx, owner, "owner_denied"), "owner CREATE TABLE public")
+	requirePermissionDenied(t, createPublicTable(ctx, runtime, "runtime_denied"), "runtime CREATE TABLE public")
+}
 
+func createPublicTable(ctx context.Context, conn *pgx.Conn, name string) error {
+	_, err := conn.Exec(ctx, "CREATE TABLE public."+name+" (id integer)")
+	return err
+}
+
+func assertPublicHasNoPrivileges(t *testing.T, st *store.Store) {
+	t.Helper()
 	// PUBLIC has no privilege on the schema or any registry object.
-	if boolQuery(t, st, `SELECT EXISTS (
-		SELECT 1 FROM pg_namespace n, aclexplode(coalesce(n.nspacl, acldefault('n', n.nspowner))) acl
-		WHERE n.nspname = 'registry' AND acl.grantee = 0)`) {
-		t.Fatal("PUBLIC has a privilege on schema registry")
+	checks := []struct {
+		query string
+		name  string
+	}{
+		{`SELECT EXISTS (
+			SELECT 1 FROM pg_namespace n, aclexplode(coalesce(n.nspacl, acldefault('n', n.nspowner))) acl
+			WHERE n.nspname = 'registry' AND acl.grantee = 0)`, "schema registry"},
+		{`SELECT count(*) > 0
+			FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+			WHERE n.nspname = 'registry' AND c.relkind IN ('r','p','f','v','m','S')
+			  AND EXISTS (SELECT 1 FROM aclexplode(coalesce(c.relacl,
+			      acldefault(CASE WHEN c.relkind = 'S' THEN 's'::"char" ELSE 'r'::"char" END, c.relowner))) acl
+			      WHERE acl.grantee = 0)`, "registry relations"},
+		{`SELECT count(*) > 0
+			FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+			WHERE n.nspname = 'registry'
+			  AND EXISTS (SELECT 1 FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) acl
+			      WHERE acl.grantee = 0)`, "registry routines"},
+		{`SELECT count(*) > 0
+			FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+			WHERE n.nspname = 'registry' AND t.typtype IN ('d','e','r','m') AND t.typrelid = 0
+			  AND EXISTS (SELECT 1 FROM aclexplode(coalesce(t.typacl, acldefault('T', t.typowner))) acl
+			      WHERE acl.grantee = 0)`, "registry types"},
 	}
-	if got := countQuery(t, st, `SELECT count(*)
-		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-		WHERE n.nspname = 'registry' AND c.relkind IN ('r','p','f','v','m','S')
-		  AND EXISTS (SELECT 1 FROM aclexplode(coalesce(c.relacl,
-		      acldefault(CASE WHEN c.relkind = 'S' THEN 's'::"char" ELSE 'r'::"char" END, c.relowner))) acl
-		      WHERE acl.grantee = 0)`); got != 0 {
-		t.Fatalf("PUBLIC has privileges on %d registry relations", got)
-	}
-	if got := countQuery(t, st, `SELECT count(*)
-		FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-		WHERE n.nspname = 'registry'
-		  AND EXISTS (SELECT 1 FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) acl
-		      WHERE acl.grantee = 0)`); got != 0 {
-		t.Fatalf("PUBLIC has EXECUTE on %d registry routines", got)
-	}
-	if got := countQuery(t, st, `SELECT count(*)
-		FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
-		WHERE n.nspname = 'registry' AND t.typtype IN ('d','e','r','m') AND t.typrelid = 0
-		  AND EXISTS (SELECT 1 FROM aclexplode(coalesce(t.typacl, acldefault('T', t.typowner))) acl
-		      WHERE acl.grantee = 0)`); got != 0 {
-		t.Fatalf("PUBLIC has privileges on %d registry types", got)
+	for _, check := range checks {
+		if boolQuery(t, st, check.query) {
+			t.Fatalf("PUBLIC has privileges on %s", check.name)
+		}
 	}
 }
 
