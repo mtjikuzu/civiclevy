@@ -69,17 +69,18 @@ func (p *ViewProjector) applyFrequencyChange(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return err
 	}
+	action := lifecycleAction{
+		sourceEvent: event.ID, actor: actor, day: payload.EffectiveDate, now: now,
+	}
 	newReturnType := frequencyReturnType(p.pack, updated.TaxType, updated.Frequency)
-	if err := cancelFrequencyObligations(ctx, tx, updated, book, newReturnType,
-		event.ID, actor, payload.EffectiveDate, now); err != nil {
+	if err := cancelFrequencyObligations(ctx, tx, updated, book, newReturnType, action); err != nil {
 		return err
 	}
 	if p.pack == nil || updated.ViewState != ViewReady || !registrationActive(updated) ||
 		updated.Dormant || updated.Exempt {
 		return nil
 	}
-	return p.deriveFrequencyObligations(ctx, tx, updated, book, event.ID, actor,
-		payload.EffectiveDate, now)
+	return p.deriveFrequencyObligations(ctx, tx, updated, book, action)
 }
 
 func updateFrequencyView(ctx context.Context, tx pgx.Tx, view RegistrationView, event Event,
@@ -151,11 +152,11 @@ func lockFrequencyObligations(ctx context.Context, tx pgx.Tx,
 }
 
 func cancelFrequencyObligations(ctx context.Context, tx pgx.Tx, view RegistrationView,
-	book *frequencyObligations, newReturnType, sourceEvent, actor, day string, now time.Time,
+	book *frequencyObligations, newReturnType string, action lifecycleAction,
 ) error {
 	for i := range book.items {
 		item := &book.items[i]
-		if item.periodStart < day || item.filedReturn != "" ||
+		if item.periodStart < action.day || item.filedReturn != "" ||
 			!isLiveObligationState(item.state) {
 			continue
 		}
@@ -165,8 +166,7 @@ func cancelFrequencyObligations(ctx context.Context, tx pgx.Tx, view Registratio
 		obligation := cancellableObligation{
 			reference: item.reference, state: item.state, revision: item.revision,
 		}
-		if err := cancelObligation(ctx, tx, view, obligation, obligationCauseFrequency,
-			sourceEvent, actor, now); err != nil {
+		if err := cancelObligation(ctx, tx, view, obligation, obligationCauseFrequency, action); err != nil {
 			return err
 		}
 		item.state = ObligationCancelled
@@ -177,24 +177,21 @@ func cancelFrequencyObligations(ctx context.Context, tx pgx.Tx, view Registratio
 }
 
 func (p *ViewProjector) deriveFrequencyObligations(ctx context.Context, tx pgx.Tx,
-	view RegistrationView, book *frequencyObligations, sourceEvent, actor, day string,
-	now time.Time,
+	view RegistrationView, book *frequencyObligations, action lifecycleAction,
 ) error {
-	scheduleStart := day
+	scheduleStart := action.day
 	if view.EffectiveStart != "" && view.EffectiveStart > scheduleStart {
 		scheduleStart = view.EffectiveStart
 	}
 	scheduleView := view
 	scheduleView.EffectiveStart = scheduleStart
 	scheduleView.FrequencyStart = scheduleStart
-	derived, err := DeriveObligations(scheduleView, p.pack, day)
+	derived, err := DeriveObligations(scheduleView, p.pack, action.day)
 	if err != nil {
 		return err
 	}
-	action := lifecycleAction{sourceEvent: sourceEvent, actor: actor, day: day, now: now}
 	for _, obligation := range derived {
-		if err := p.applyDerivedFrequencyObligation(ctx, tx, view, book, obligation,
-			action, now); err != nil {
+		if err := p.applyDerivedFrequencyObligation(ctx, tx, view, book, obligation, action); err != nil {
 			return err
 		}
 	}
@@ -203,7 +200,7 @@ func (p *ViewProjector) deriveFrequencyObligations(ctx context.Context, tx pgx.T
 
 func (p *ViewProjector) applyDerivedFrequencyObligation(ctx context.Context, tx pgx.Tx,
 	view RegistrationView, book *frequencyObligations, obligation Obligation,
-	action lifecycleAction, now time.Time,
+	action lifecycleAction,
 ) error {
 	if index, found := book.find(obligation.ReturnType, obligation.PeriodStart); found {
 		existing := book.items[index]
@@ -221,6 +218,6 @@ func (p *ViewProjector) applyDerivedFrequencyObligation(ctx context.Context, tx 
 	}
 	return storeObligation(ctx, tx, ReconcileInput{
 		View: view, Pack: p.pack, AsOf: action.day,
-		SourceEvent: action.sourceEvent, Actor: action.actor, Now: now,
+		SourceEvent: action.sourceEvent, Actor: action.actor, Now: action.now,
 	}, obligation)
 }

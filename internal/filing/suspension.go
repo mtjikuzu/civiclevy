@@ -287,11 +287,11 @@ func cancelSuspendedObligation(ctx context.Context, tx pgx.Tx, view Registration
 	obligation cancellableObligation, sourceEvent, actor string, now time.Time,
 ) error {
 	return cancelObligation(ctx, tx, view, obligation, obligationCauseSuspension,
-		sourceEvent, actor, now)
+		lifecycleAction{sourceEvent: sourceEvent, actor: actor, now: now})
 }
 
 func cancelObligation(ctx context.Context, tx pgx.Tx, view RegistrationView,
-	obligation cancellableObligation, cause, sourceEvent, actor string, now time.Time,
+	obligation cancellableObligation, cause string, action lifecycleAction,
 ) error {
 	tag, err := tx.Exec(ctx,
 		`UPDATE obligation SET state = $2, cancel_reason = $3, revision = revision + 1
@@ -307,11 +307,12 @@ func cancelObligation(ctx context.Context, tx pgx.Tx, view RegistrationView,
 	if err := appendMovedObligationHistory(ctx, tx, obligationHistoryMove{
 		reference: obligation.reference, fromState: obligation.state,
 		toState: ObligationCancelled, cause: cause,
-		sourceEvent: sourceEvent, actor: actor, now: now,
+		sourceEvent: action.sourceEvent, actor: action.actor, now: action.now,
 	}); err != nil {
 		return err
 	}
-	return publishObligationCancelledCause(ctx, tx, view, obligation.reference, cause, sourceEvent, now)
+	return publishObligationCancelledCause(ctx, tx, view, obligation.reference, cause,
+		action.sourceEvent, action.now)
 }
 
 func appendMovedObligationHistory(ctx context.Context, tx pgx.Tx, move obligationHistoryMove) error {

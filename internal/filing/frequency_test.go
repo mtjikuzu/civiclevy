@@ -104,7 +104,9 @@ func frequencyStart(t *testing.T, horizon int, at time.Time) (
 		registration: {snapshot: monthlySnapshotFrom(registration, effectiveStart, at)},
 	}}
 	st, receiver := newSuspensionReceiver(t, pack, reader, at)
-	startLifecycleRegistration(t, receiver, registration, effectiveStart)
+	start := lifecycleStartEvent(t, "evt-start-"+registration, registration, effectiveStart)
+	start.Time, _ = time.Parse(time.DateOnly, effectiveStart)
+	receiveLifecycle(t, receiver, start)
 	return st, receiver, registration
 }
 
@@ -123,18 +125,38 @@ func TestF3fFrequencyChangeCancelsUnfiledMonthsAndDerivesQuarter(t *testing.T) {
 	if len(obligations) != 9 {
 		t.Fatalf("obligations after change = %d, want 7 monthly rows and 2 quarterly rows", len(obligations))
 	}
-	for _, start := range []string{"2026-06-01", "2026-07-01", "2026-08-01", "2026-09-01"} {
+	assertMonthlyUnchanged(t, obligations, "2026-06-01", "2026-07-01", "2026-08-01", "2026-09-01")
+	assertMonthlyFrequencyCancelled(t, obligations, "2026-10-01", "2026-11-01", "2026-12-01")
+	assertQuarterlyChange(t, obligations, registration)
+	view := readStoredView(t, st, registration)
+	if view.frequency != "quarterly" || view.revision != 2 {
+		t.Fatalf("view after frequency change = %+v, want quarterly revision 2", view)
+	}
+	assertFrequencyStateAndEvents(t, st, registration, change.ID)
+}
+
+func assertMonthlyUnchanged(t *testing.T, obligations []frequencyObligation, starts ...string) {
+	t.Helper()
+	for _, start := range starts {
 		got := frequencyObligationAt(t, obligations, "vat_monthly", start)
 		if got.state != filing.ObligationScheduled || got.cancelReason != "" || got.obligationRev != 1 {
 			t.Fatalf("monthly %s after change = %+v, want scheduled unchanged", start, got)
 		}
 	}
-	for _, start := range []string{"2026-10-01", "2026-11-01", "2026-12-01"} {
+}
+
+func assertMonthlyFrequencyCancelled(t *testing.T, obligations []frequencyObligation, starts ...string) {
+	t.Helper()
+	for _, start := range starts {
 		got := frequencyObligationAt(t, obligations, "vat_monthly", start)
 		if got.state != filing.ObligationCancelled || got.cancelReason != "frequency" || got.obligationRev != 2 {
 			t.Fatalf("monthly %s after change = %+v, want cancelled with cause frequency", start, got)
 		}
 	}
+}
+
+func assertQuarterlyChange(t *testing.T, obligations []frequencyObligation, registration string) {
+	t.Helper()
 	quarter := frequencyObligationAt(t, obligations, "vat_quarterly", "2026-10-01")
 	if quarter.periodEnd != "2027-01-01" || quarter.statutoryDue != "2027-01-20" ||
 		quarter.effectiveDue != "2027-01-20" || quarter.state != filing.ObligationScheduled ||
@@ -145,11 +167,6 @@ func TestF3fFrequencyChangeCancelsUnfiledMonthsAndDerivesQuarter(t *testing.T) {
 	if nextQuarter.periodEnd != "2027-04-01" || nextQuarter.statutoryDue != "2027-04-20" {
 		t.Fatalf("next quarterly obligation = %+v, want January to March due 2027-04-20", nextQuarter)
 	}
-	view := readStoredView(t, st, registration)
-	if view.frequency != "quarterly" || view.revision != 2 {
-		t.Fatalf("view after frequency change = %+v, want quarterly revision 2", view)
-	}
-	assertFrequencyStateAndEvents(t, st, registration, change.ID)
 }
 
 func assertFrequencyStateAndEvents(t *testing.T, st *store.Store, registration, sourceEvent string) {
@@ -418,7 +435,9 @@ func TestF3fFrequencyChangeHorizonKeepsNewCadenceFromItsEffect(t *testing.T) {
 		registration: {snapshot: monthlySnapshotFrom(registration, "2026-06-01", at)},
 	}}
 	st, receiver := newSuspensionReceiver(t, pack, reader, at)
-	startLifecycleRegistration(t, receiver, registration, "2026-06-01")
+	start := lifecycleStartEvent(t, "evt-start-"+registration, registration, "2026-06-01")
+	start.Time, _ = time.Parse(time.DateOnly, "2026-06-01")
+	receiveLifecycle(t, receiver, start)
 	receiveLifecycle(t, receiver,
 		frequencyChangeEvent(t, "evt-frequency-horizon", registration, "2026-10-01", "quarterly"))
 
