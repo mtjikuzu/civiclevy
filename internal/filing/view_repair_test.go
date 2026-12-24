@@ -577,7 +577,7 @@ func (r failingRow) Scan(...any) error { return r.err }
 type failingQueryer struct{ err error }
 
 func (q failingQueryer) QueryRow(context.Context, string, ...any) pgx.Row {
-	return failingRow{err: q.err}
+	return failingRow(q)
 }
 
 func TestF1cGateInputsAndViewEdgeCases(t *testing.T) {
@@ -767,7 +767,7 @@ type failingRepairStore struct {
 }
 
 func (s failingRepairStore) QueryRow(context.Context, string, ...any) pgx.Row {
-	return failingRow{err: s.err}
+	return failingRow(s)
 }
 
 func (s failingRepairStore) Query(context.Context, string, ...any) (pgx.Rows, error) {
