@@ -149,8 +149,14 @@ func buildEventDeliveryWithFiling(st, filingStore *store.Store, c clock.Clock,
 			return nil, fmt.Errorf("configure event delivery: %w", err)
 		}
 	}
-	dispatcher := delivery.NewDispatcher(st, c, cfg, registry,
-		delivery.WithSource(delivery.RegistrySource()), delivery.WithLogger(logger))
+	options := []delivery.Option{
+		delivery.WithSource(delivery.RegistrySource()),
+		delivery.WithLogger(logger),
+	}
+	if filingStore != nil {
+		options = append(options, delivery.WithSource(filingOutboxSource(filingStore)))
+	}
+	dispatcher := delivery.NewDispatcher(st, c, cfg, registry, options...)
 	return dispatcher, nil
 }
 

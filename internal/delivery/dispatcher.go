@@ -66,22 +66,31 @@ type Dispatcher struct {
 func WithSource(source Source) Option {
 	return func(d *Dispatcher) {
 		d.sourcesConfigured = true
-		binding, err := bindSource(source)
-		if err != nil {
-			if d.sourceErr == nil {
-				d.sourceErr = err
-			}
+		d.addSource(source)
+	}
+}
+
+func (d *Dispatcher) addSource(source Source) {
+	binding, err := bindSource(source)
+	if err != nil {
+		d.recordSourceError(err)
+		return
+	}
+	for i := range d.sources {
+		if d.sources[i].spec.Name == binding.spec.Name {
+			d.recordSourceError(fmt.Errorf("source %q already registered", binding.spec.Name))
 			return
 		}
-		for i := range d.sources {
-			if d.sources[i].spec.Name == binding.spec.Name {
-				if d.sourceErr == nil {
-					d.sourceErr = fmt.Errorf("source %q already registered", binding.spec.Name)
-				}
-				return
-			}
-		}
-		d.sources = append(d.sources, binding)
+	}
+	if binding.store == nil {
+		binding.store = d.store
+	}
+	d.sources = append(d.sources, binding)
+}
+
+func (d *Dispatcher) recordSourceError(err error) {
+	if d.sourceErr == nil {
+		d.sourceErr = err
 	}
 }
 

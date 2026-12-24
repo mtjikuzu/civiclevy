@@ -2,7 +2,6 @@ package filing_test
 
 import (
 	"io/fs"
-	"strings"
 	"testing"
 
 	"github.com/mtjikuzu/civiclevy/internal/filing"
@@ -19,16 +18,17 @@ func TestFilingMigrationsEmbedSchemaConstants(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read Filing migrations: %v", err)
 	}
-	var schema, inbox bool
-	for _, entry := range entries {
-		switch {
-		case entry.Name() == "00001_filing_schema_roles.sql":
-			schema = true
-		case strings.HasSuffix(entry.Name(), "_filing_inbox_event.sql"):
-			inbox = true
-		}
+	want := []string{
+		"00001_filing_schema_roles.sql",
+		"00002_filing_inbox_event.sql",
+		"00003_filing_outbox.sql",
 	}
-	if len(entries) < 2 || !schema || !inbox {
-		t.Fatalf("Filing migrations = %v, want schema and inbox event migrations", entries)
+	if len(entries) != len(want) {
+		t.Fatalf("Filing migrations = %v, want %v", entries, want)
+	}
+	for i, entry := range entries {
+		if entry.Name() != want[i] {
+			t.Fatalf("Filing migration %d = %q, want %q", i, entry.Name(), want[i])
+		}
 	}
 }
