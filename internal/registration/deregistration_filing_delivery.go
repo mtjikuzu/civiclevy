@@ -13,7 +13,7 @@ import (
 // DispatchDeregistrationFiling drains committed cases. Lock the oldest pending
 // instruction without skipping locked rows so a restore cannot overtake it.
 func (s *Service) DispatchDeregistrationFiling(ctx context.Context) error {
-	receiver, ok := s.deregistrationFiling.(*LocalSuspensionFilingAdapter)
+	receiver, ok := s.deregistrationFiling.(deregistrationFilingDelivery)
 	if !ok {
 		return nil
 	}
@@ -43,39 +43,32 @@ func (s *Service) DispatchDeregistrationFiling(ctx context.Context) error {
 	}
 }
 
-func (s *Service) receiveFiling(ctx context.Context, a *LocalSuspensionFilingAdapter, ref, kind string, payload []byte) error {
-	var restore FilingRestoreInstruction
-	var final FilingFinalPeriodInstruction
+// deregistrationFilingDelivery receives decoded instructions delivered from
+// the registry's deregistration filing queue.
+type deregistrationFilingDelivery interface {
+	ReceiveRestoreInstruction(reference string, instruction FilingRestoreInstruction)
+	ReceiveFinalPeriodInstruction(ctx context.Context, reference string,
+		instruction FilingFinalPeriodInstruction, prepare func(context.Context, FilingFinalPeriodInstruction) error) error
+}
+
+func (s *Service) receiveFiling(ctx context.Context, a deregistrationFilingDelivery, ref, kind string, payload []byte) error {
 	switch kind {
 	case FilingInstructionRestore:
+		var restore FilingRestoreInstruction
 		if err := restore.decode(ref, payload); err != nil {
 			return err
 		}
+		a.ReceiveRestoreInstruction(ref, restore)
+		return nil
 	case FilingInstructionTruncate:
+		var final FilingFinalPeriodInstruction
 		if err := final.decode(ref, payload); err != nil {
 			return err
 		}
+		return a.ReceiveFinalPeriodInstruction(ctx, ref, final, s.prepareFinalPeriods)
 	default:
 		return domain.ErrMalformedPayload
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.received[ref] != 0 {
-		return nil
-	}
-	if a.received == nil {
-		a.received = make(map[string]int)
-	}
-	if kind == FilingInstructionRestore {
-		a.restores = append(a.restores, restore)
-	} else {
-		if err := s.prepareFinalPeriods(ctx, final); err != nil {
-			return err
-		}
-		a.finalPeriods = append(a.finalPeriods, final)
-	}
-	a.received[ref] = len(a.received) + 1
-	return nil
 }
 
 func (s *Service) prepareFinalPeriods(ctx context.Context, in FilingFinalPeriodInstruction) error {

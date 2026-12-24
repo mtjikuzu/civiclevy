@@ -18,7 +18,7 @@ type tirionE4fFixture struct {
 	s      *testServer
 	app    Application
 	active map[string]TypeRegistration
-	filing *LocalSuspensionFilingAdapter
+	filing SuspensionFilingFixture
 	open   *LocalOpenCasesAdapter
 	clock  *mutableClock
 }
@@ -27,7 +27,7 @@ func tirionE4fNewFixture(t *testing.T, number, given, family, turnover string,
 	selections ...map[string]any) *tirionE4fFixture {
 	t.Helper()
 	open := NewLocalOpenCasesAdapter()
-	filing := NewLocalSuspensionFilingAdapter()
+	filing := newSuspensionFilingAdapter()
 	s := newTestServerWith(t,
 		WithOpenCasesPort(open), WithSuspensionFilingPort(filing))
 	clk := useMutableClock(t, s)
