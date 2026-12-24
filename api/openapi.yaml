@@ -225,6 +225,8 @@ servers:
 tags:
   - name: Pack
     description: Public self-service choices from the active country pack
+  - name: Filing
+    description: Filing packs, obligations, returns and officer work
   - name: Party drafts
     description: Party draft capture, revision and completeness
   - name: Registration
@@ -800,6 +802,66 @@ paths:
                 example: { $ref: '#/components/examples/PublicChoicesExample' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/return-definitions:
+    get:
+      operationId: get_api_v1_return_definitions
+      tags: [Filing]
+      summary: List return definitions
+      description: Returns every version of every return form loaded from the active country pack, ordered by return type and version.
+      x-access-policy:
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Any authenticated principal with an assigned active office; return definitions are read-only pack data and no role or ownership check runs in the handler.
+      responses:
+        '200':
+          description: Return definitions
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ReturnDefinition' }
+              examples:
+                example: { $ref: '#/components/examples/ReturnDefinitionListExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/return-definitions/{return_type}:
+    get:
+      operationId: get_api_v1_return_definitions_return_type
+      tags: [Filing]
+      summary: Read the return definition in force on a day
+      description: Returns the version of the named return type effective on the statutory local day. Missing or invalid dates and dates with no definition in force answer 422 with a /date issue.
+      x-access-policy:
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Any authenticated principal with an assigned active office; return definitions are read-only pack data and no role or ownership check runs in the handler.
+      parameters:
+        - name: return_type
+          in: path
+          required: true
+          description: Return type code from the pack, for example vat_monthly.
+          schema: { type: string }
+        - name: date
+          in: query
+          required: false
+          description: Statutory local day in YYYY-MM-DD form; omitted uses the service clock's pack local day.
+          schema: { type: string, format: date }
+      responses:
+        '200':
+          description: Return definition in force
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReturnDefinition' }
+              examples:
+                example: { $ref: '#/components/examples/ReturnDefinitionExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
   /api/v1/parties/account-binding:
     post:
@@ -12771,6 +12833,53 @@ components:
           type: array
           items: { $ref: '#/components/schemas/FieldIssue' }
         identity_issued: { type: boolean }
+    ReturnDefinition:
+      type: object
+      required: [return_type, version, edition, effective_from, fields, tax_due_field, nil_template, channels]
+      properties:
+        return_type: { type: string }
+        version: { type: integer, minimum: 1 }
+        edition: { type: string }
+        effective_from: { type: string, format: date }
+        effective_until: { type: string, format: date, description: Exclusive end day; omitted runs through the pack edition end. }
+        fields:
+          type: array
+          items: { $ref: '#/components/schemas/ReturnDefinitionField' }
+        tax_due_field: { type: string, description: Field id holding the tax due amount. }
+        nil_template:
+          type: object
+          description: Initial field values keyed by field id for a nil return.
+          additionalProperties: true
+        channels:
+          type: array
+          items: { type: string }
+        rate_tables:
+          type: object
+          additionalProperties: { $ref: '#/components/schemas/ReturnRateTable' }
+    ReturnDefinitionField:
+      type: object
+      required: [id, type, required]
+      properties:
+        id: { type: string }
+        type: { type: string, enum: [money, whole_number, rate, date, text, choice, boolean] }
+        required: { type: boolean }
+        choices:
+          type: array
+          items: { type: string }
+    ReturnRateRow:
+      type: object
+      required: [from, rate]
+      properties:
+        from: { type: string, format: date }
+        until: { type: string, format: date }
+        rate: { type: string }
+    ReturnRateTable:
+      type: object
+      required: [rows]
+      properties:
+        rows:
+          type: array
+          items: { $ref: '#/components/schemas/ReturnRateRow' }
   examples:
     OwnerClosureProposalExample:
       value: { ground: closure, event_date: '2026-06-18' }
@@ -14468,6 +14577,54 @@ components:
         export_role: exporter
         eligibility: eligible
         review_indication: standard
+    ReturnDefinitionExample:
+      value:
+        return_type: vat_monthly
+        version: 1
+        edition: Simple VAT 1
+        effective_from: '2026-01-01'
+        fields:
+          - { id: box_01_std_sales, type: money, required: true }
+          - { id: box_02_output_vat, type: money, required: true }
+          - { id: box_03_input_vat, type: money, required: true }
+          - { id: box_04_import_vat, type: money, required: false }
+          - { id: box_05_net_tax_due, type: money, required: true }
+        tax_due_field: box_05_net_tax_due
+        nil_template:
+          box_01_std_sales: '0.00'
+          box_02_output_vat: '0.00'
+          box_03_input_vat: '0.00'
+          box_04_import_vat: '0.00'
+          box_05_net_tax_due: '0.00'
+        channels: [api, portal, upload, bulk, counter]
+        rate_tables:
+          standard:
+            rows:
+              - { from: '2026-01-01', rate: '10' }
+    ReturnDefinitionListExample:
+      value:
+        - return_type: vat_monthly
+          version: 1
+          edition: Simple VAT 1
+          effective_from: '2026-01-01'
+          fields:
+            - { id: box_01_std_sales, type: money, required: true }
+            - { id: box_02_output_vat, type: money, required: true }
+            - { id: box_03_input_vat, type: money, required: true }
+            - { id: box_04_import_vat, type: money, required: false }
+            - { id: box_05_net_tax_due, type: money, required: true }
+          tax_due_field: box_05_net_tax_due
+          nil_template:
+            box_01_std_sales: '0.00'
+            box_02_output_vat: '0.00'
+            box_03_input_vat: '0.00'
+            box_04_import_vat: '0.00'
+            box_05_net_tax_due: '0.00'
+          channels: [api, portal, upload, bulk, counter]
+          rate_tables:
+            standard:
+              rows:
+                - { from: '2026-01-01', rate: '10' }
     ProblemExample:
       value:
         type: about:blank

@@ -24,6 +24,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/duplicate"
 	"github.com/mtjikuzu/civiclevy/internal/external"
+	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/migration"
 	"github.com/mtjikuzu/civiclevy/internal/party"
 	"github.com/mtjikuzu/civiclevy/internal/protected"
@@ -57,6 +58,8 @@ type Services struct {
 	Dispatcher *delivery.Dispatcher
 	// FilingStore is the Filing module's schema store when supplied.
 	FilingStore *store.Store
+	// Clock is the injected clock shared by the wired services.
+	Clock clock.Clock
 }
 
 // BuildOption configures Build.
@@ -142,15 +145,27 @@ func Build(st *store.Store, pack *countrypack.Pack, c clock.Clock, getenv func(s
 		return nil, err
 	}
 	deliveryHandler := delivery.NewHandler(dispatcher)
-	opts = append(opts, server.WithRoute(delivery.Path, deliveryHandler), server.WithRoute(delivery.Path+"/", deliveryHandler))
-	return &Services{Routes: opts, Registration: regSvc, Party: svc, Dispatcher: dispatcher, FilingStore: config.filingStore}, nil
+	opts = append(opts,
+		server.WithRoute(delivery.Path, deliveryHandler),
+		server.WithRoute(delivery.Path+"/", deliveryHandler),
+	)
+	return &Services{Routes: opts, Registration: regSvc, Party: svc, Dispatcher: dispatcher, FilingStore: config.filingStore, Clock: c}, nil
 }
 
 // Routes is the complete handler set the service mounts: the country pack
 // route, which needs no database, followed by the database-backed routes
 // when services is not nil.
 func Routes(pack *countrypack.Pack, services *Services) []server.Option {
-	opts := []server.Option{server.WithRoute("/api/v1/pack", countrypack.NewHandler(pack))}
+	definitionsClock := clock.Clock(clock.RealClock{})
+	if services != nil && services.Clock != nil {
+		definitionsClock = services.Clock
+	}
+	definitions := filing.NewHandler(pack, definitionsClock)
+	opts := []server.Option{
+		server.WithRoute("/api/v1/pack", countrypack.NewHandler(pack)),
+		server.WithRoute(filing.ReturnDefinitionsPath, definitions),
+		server.WithRoute(filing.ReturnDefinitionsPath+"/", definitions),
+	}
 	if services != nil {
 		opts = append(opts, services.Routes...)
 	}
