@@ -87,10 +87,12 @@ func NewRequestHandler(st *store.Store, pack *countrypack.Pack, c clock.Clock) h
 	h := requestHandler{svc: NewRequestService(st, pack, c)}
 	mux := httproute.NewMux()
 	mux.Handle(ExtensionRequestsPath, h.handleCreateExtension, httproute.POST(extensionRequestAccess))
+	mux.Handle(FilingRequestMembersPath, h.handleGroupExtensionMembers, httproute.GET(groupExtensionAccess))
 	mux.Handle(FilingRequestsPath, h.handleGet, httproute.GET(requestAccess))
 	mux.Handle(FilingRequestDecisionPath, h.handleDecision, httproute.POST(requestDecisionAccess))
 	mux.Handle(FilingRequestWithdrawalPath, h.handleWithdrawal, httproute.POST(requestAccess))
 	mux.Handle(FilingWorkPath, h.handleWork, httproute.GET(filingWorkAccess))
+	mux.Handle(GroupExtensionRequestsPath, h.handleCreateGroupExtension, httproute.POST(groupExtensionAccess))
 	mux.Handle(WaiverRequestsPath, h.handleCreateWaiver, httproute.POST(waiverRequestAccess))
 	mux.HandleUnattended("/", h.handleNotFound)
 	return mux

@@ -32,16 +32,17 @@ const (
 )
 
 const (
-	requestReferencePrefix = "request-"
-	requestReasonMaxLength = 500
-	requestCauseProposed   = "proposed"
-	requestCauseWithdrawn  = "withdrawn"
-	requestPointerReason   = "/reason"
-	requestPointerRoles    = "/roles"
-	requestPointerSubject  = "/obligation"
-	reasonExtensionTooLate = "extension_too_late"
-	reasonTooLong          = "too_long"
-	detailReasonTooLong    = "reason must be at most 500 characters"
+	requestReferencePrefix    = "request-"
+	requestReasonMaxLength    = 500
+	requestCauseProposed      = "proposed"
+	requestCauseWithdrawn     = "withdrawn"
+	requestPointerReason      = "/reason"
+	requestPointerRoles       = "/roles"
+	requestPointerSubject     = "/obligation"
+	reasonExtensionTooLate    = "extension_too_late"
+	reasonTooLong             = "too_long"
+	reasonFieldReasonRequired = "reason_required"
+	detailReasonTooLong       = "reason must be at most 500 characters"
 )
 
 // RequestHistoryEntry is one append-only request state history row.
@@ -70,6 +71,9 @@ type RequestView struct {
 	CurrentDueDate   string                `json:"current_due_date,omitempty"`
 	ProposedDueDate  string                `json:"proposed_due_date,omitempty"`
 	ReasonCategory   string                `json:"reason_category,omitempty"`
+	ReturnType       string                `json:"return_type,omitempty"`
+	PeriodStart      string                `json:"period_start,omitempty"`
+	NewDueDate       string                `json:"new_due_date,omitempty"`
 	Revision         int                   `json:"revision"`
 	History          []RequestHistoryEntry `json:"history,omitempty"`
 }
@@ -170,7 +174,7 @@ func validateRequiredReason(reason, action string) (string, []RequestIssue) {
 	var issues []RequestIssue
 	if trimmed == "" {
 		issues = append(issues, RequestIssue{
-			Pointer: requestPointerReason, Reason: "reason_required",
+			Pointer: requestPointerReason, Reason: reasonFieldReasonRequired,
 			Detail: "a reason is required to " + action,
 		})
 	} else if len(trimmed) > requestReasonMaxLength {

@@ -24,6 +24,7 @@ const (
 	maxDueRuleMonths       = 24
 	maxExtensionCount      = 100
 	maxExtensionNoticeDays = 366
+	maxGroupMembers        = 1000
 	suffixCadences         = ".cadences"
 )
 
@@ -51,14 +52,15 @@ func (p *Pack) KeepsDormantDuties() bool {
 	return !p.WaivesDormantDuties()
 }
 
-// FilingExtensions holds the pack's single-extension rules: how many an
-// obligation may use, how many days each adds, the minimum notice before the
-// effective due date and whether a request may arrive after it.
+// FilingExtensions holds the pack's extension rules: how many an obligation
+// may use, how many days each adds, the minimum notice before the effective
+// due date, whether a request may arrive after it and the group extension cap.
 type FilingExtensions struct {
 	MaxPerObligation int  `json:"maxPerObligation"`
 	Days             int  `json:"days"`
 	MinDaysBeforeDue int  `json:"minDaysBeforeDue"`
 	AllowAfterDue    bool `json:"allowAfterDue"`
+	GroupMaxMembers  int  `json:"groupMaxMembers"`
 }
 
 // ReturnType names one return type, the tax type and cadences it serves, when
@@ -155,6 +157,9 @@ func (p *Pack) checkExtensions() error {
 	}
 	if e.MinDaysBeforeDue < 0 || e.MinDaysBeforeDue > maxExtensionNoticeDays {
 		return invalid("filing.extensions.minDaysBeforeDue", reasonImpossibleRange)
+	}
+	if e.GroupMaxMembers <= 0 || e.GroupMaxMembers > maxGroupMembers {
+		return invalid("filing.extensions.groupMaxMembers", reasonImpossibleRange)
 	}
 	return nil
 }

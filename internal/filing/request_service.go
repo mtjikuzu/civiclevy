@@ -684,7 +684,8 @@ func buildRequestView(req Request, history []RequestHistoryEntry) (RequestView, 
 		ProposedBy: req.ProposedBy, Office: req.Office, Reason: req.Reason,
 		Revision: req.Revision, History: history,
 	}
-	if req.Kind == RequestKindExtension || req.Kind == RequestKindExtensionOverride {
+	switch req.Kind {
+	case RequestKindExtension, RequestKindExtensionOverride:
 		var payload ExtensionPayload
 		if err := json.Unmarshal(req.Payload, &payload); err != nil {
 			return RequestView{}, fmt.Errorf("decode extension payload for %s: %w", req.Reference, err)
@@ -696,6 +697,14 @@ func buildRequestView(req Request, history []RequestHistoryEntry) (RequestView, 
 		if req.Kind == RequestKindExtensionOverride {
 			view.ReasonCategory = ExtensionReasonCategoryOverride
 		}
+	case RequestKindGroupExtension:
+		var payload GroupExtensionPayload
+		if err := json.Unmarshal(req.Payload, &payload); err != nil {
+			return RequestView{}, fmt.Errorf("decode group extension payload for %s: %w", req.Reference, err)
+		}
+		view.ReturnType = payload.ReturnType
+		view.PeriodStart = payload.PeriodStart
+		view.NewDueDate = payload.NewDueDate
 	}
 	return view, nil
 }
