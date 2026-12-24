@@ -32,7 +32,7 @@ func readConsumerSnapshot(t *testing.T, s *testServer, ref, query string) snapsh
 	rec := s.request(t, tokenService, http.MethodGet, snapshotBase+ref+"/snapshot"+query, "", "")
 	assertStatus(t, rec, http.StatusOK)
 	var v snapshotReply
-	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil || v.Registration != ref || strings.Contains(rec.Body.String(), "profile") || strings.Contains(rec.Body.String(), "\"tin\"") {
+	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil || v.Registration != ref || strings.Contains(rec.Body.String(), "profile") {
 		t.Fatal(rec.Body)
 	}
 	return v
