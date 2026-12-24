@@ -279,7 +279,8 @@ func expectedSuccessStatus(item specOperation) string {
 	if item.Method == "POST" && (item.Path == "/api/v1/parties/drafts" ||
 		item.Path == "/api/v1/parties/drafts/{id}/evidence" ||
 		item.Path == "/api/v1/obligations/{obligation}/returns" ||
-		item.Path == "/api/v1/obligations/{obligation}/extension-requests") {
+		item.Path == "/api/v1/obligations/{obligation}/extension-requests" ||
+		item.Path == "/api/v1/group-extension-requests") {
 		return "201"
 	}
 	return "200"
@@ -510,6 +511,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"ProgressView":                      reflect.TypeOf(audit.ProgressView{}),
 		"FilingRequest":                     reflect.TypeOf(filing.RequestView{}),
 		"FilingRequestHistoryEntry":         reflect.TypeOf(filing.RequestHistoryEntry{}),
+		"GroupExtensionMember":              reflect.TypeOf(filing.GroupExtensionMemberView{}),
 		"FilingWorkItem":                    reflect.TypeOf(filing.WorkItem{}),
 		"ReturnValidation":                  reflect.TypeOf(filing.ReturnValidation{}),
 		"ReturnValidationWarning":           reflect.TypeOf(filing.ReturnValidationWarning{}),
@@ -570,6 +572,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"CheckResultRequest":                    {reflect.TypeOf(registration.CheckResultRequest{}), []string{"revision", "provider", "cycle", "attempt", "outcome"}},
 		"ProfileInput":                          {profileInputType, nil},
 		"ExtensionRequest":                      {reflect.TypeOf(filing.ExtensionRequestInput{}), []string{"reason"}},
+		"GroupExtensionRequest":                 {reflect.TypeOf(filing.GroupExtensionRequestInput{}), []string{"return_type", "period_start", "new_due_date", "reason", "members"}},
 		"FilingRequestDecision":                 {reflect.TypeOf(filing.RequestDecisionInput{}), []string{"decision"}},
 		"FilingRequestWithdrawal":               {reflect.TypeOf(filing.RequestWithdrawalInput{}), nil},
 	}

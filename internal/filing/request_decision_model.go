@@ -116,7 +116,7 @@ func validateDecisionInput(in RequestDecisionInput) (string, string, error) {
 	switch decision {
 	case "":
 		issues = append(issues, RequestIssue{
-			Pointer: requestPointerDecision, Reason: "required",
+			Pointer: requestPointerDecision, Reason: reasonFieldRequired,
 			Detail: "a decision is required",
 		})
 	case RequestDecisionApprove, RequestDecisionReject, RequestDecisionSendBack:
@@ -134,7 +134,7 @@ func validateDecisionInput(in RequestDecisionInput) (string, string, error) {
 	}
 	if decision == RequestDecisionReject && reason == "" {
 		issues = append(issues, RequestIssue{
-			Pointer: requestPointerReason, Reason: "reason_required",
+			Pointer: requestPointerReason, Reason: reasonFieldReasonRequired,
 			Detail: "a reason is required to reject a request",
 		})
 	}

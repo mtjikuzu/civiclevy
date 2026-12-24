@@ -9,8 +9,9 @@ func TestF2fReferencePackDeclaresExtensions(t *testing.T) {
 		t.Fatalf("load reference pack: %v", err)
 	}
 	got := pack.Filing.Extensions
-	if got.MaxPerObligation != 1 || got.Days != 30 || got.MinDaysBeforeDue != 5 || got.AllowAfterDue {
-		t.Fatalf("filing.extensions = %+v, want one 30 day extension with 5 days notice and no late request", got)
+	if got.MaxPerObligation != 1 || got.Days != 30 || got.MinDaysBeforeDue != 5 || got.AllowAfterDue ||
+		got.GroupMaxMembers != 450 {
+		t.Fatalf("filing.extensions = %+v, want one 30 day extension with 5 days notice, no late request and a 450 member group cap", got)
 	}
 }
 
@@ -44,6 +45,18 @@ func TestF2fInvalidExtensionsRefuseLoad(t *testing.T) {
 		}},
 		{name: "notice too long", setting: "filing.extensions.minDaysBeforeDue", mutate: func(m map[string]any) {
 			set(obj(obj(m, "filing"), "extensions"), "minDaysBeforeDue", 367)
+		}},
+		{name: "missing group cap", setting: "filing.extensions.groupMaxMembers", mutate: func(m map[string]any) {
+			delete(obj(obj(m, "filing"), "extensions"), "groupMaxMembers")
+		}},
+		{name: "zero group cap", setting: "filing.extensions.groupMaxMembers", mutate: func(m map[string]any) {
+			set(obj(obj(m, "filing"), "extensions"), "groupMaxMembers", 0)
+		}},
+		{name: "negative group cap", setting: "filing.extensions.groupMaxMembers", mutate: func(m map[string]any) {
+			set(obj(obj(m, "filing"), "extensions"), "groupMaxMembers", -1)
+		}},
+		{name: "group cap too large", setting: "filing.extensions.groupMaxMembers", mutate: func(m map[string]any) {
+			set(obj(obj(m, "filing"), "extensions"), "groupMaxMembers", 1001)
 		}},
 	}
 	for _, tc := range cases {
