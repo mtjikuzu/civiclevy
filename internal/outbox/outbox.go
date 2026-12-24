@@ -189,6 +189,7 @@ type Transition struct {
 	CorrelationReference  string
 	RegistrationReference string
 	TaxpayerReference     string
+	TaxType               string
 	EffectiveDate         string
 	Segment               string
 	PreviousSegment       string
@@ -683,6 +684,7 @@ func NewEvent(t Transition, sequence int) Event {
 			Channel:               t.Channel,
 			CorrelationReference:  t.CorrelationReference,
 			TaxpayerReference:     t.TaxpayerReference,
+			TaxType:               t.TaxType,
 			EffectiveDate:         t.EffectiveDate,
 			Segment:               t.Segment,
 			PreviousSegment:       t.PreviousSegment,

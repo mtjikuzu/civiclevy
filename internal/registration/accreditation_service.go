@@ -65,6 +65,47 @@ func suppressAccreditationSignals(ctx context.Context, tx pgx.Tx, partyRef, ref 
 	return nil
 }
 
+func (s *Service) completeApprovalAccreditation(ctx context.Context, tx pgx.Tx, app Application,
+	taxpayer TINRecord, actor domain.PrincipalID, requestID string, now time.Time,
+) error {
+	if err := s.applyApprovalAccreditation(ctx, tx, app, taxpayer, now); err != nil {
+		return err
+	}
+	return s.publishApprovalAccreditation(ctx, tx, app, taxpayer, actor, requestID)
+}
+
+// publishApprovalAccreditation emits the accreditation approval fact after
+// the exemption row and filing signal were stored in the same transaction.
+func (s *Service) publishApprovalAccreditation(ctx context.Context, tx pgx.Tx, app Application,
+	taxpayer TINRecord, actor domain.PrincipalID, requestID string,
+) error {
+	number, validFrom, validUntil, scope := profileAccreditation(app.Profile)
+	if strings.TrimSpace(number) == "" || validFrom == "" || validUntil == "" ||
+		scope == "" || app.Profile.Subtype == nil {
+		return nil
+	}
+	if _, found := s.pack.FindAccreditation(*app.Profile.Subtype); !found {
+		return nil
+	}
+	revision := max(app.PriorPartyRevision+1, 1)
+	return s.writeHistory(ctx, tx, historyInput{
+		target: app.Party, revision: revision, action: ActionAccreditationApproved,
+		actor: actor, office: app.Office, previous: accreditationNotStarted,
+		next:    accreditationStateActive,
+		changed: []string{fieldState, "filing_signal"},
+		reason:  "accreditation_approved", purpose: purposeAccreditation,
+		channel: channelStaff, requestID: requestID,
+		taxpayerReference: taxpayer.Reference,
+		taxType:           s.accreditationTaxType(*app.Profile.Subtype),
+		effectiveDate:     validFrom,
+		metadata: map[string]any{
+			"accreditation_number": strings.TrimSpace(number),
+			"exemption_scope":      strings.TrimSpace(scope),
+			fieldPackVersion:       s.pack.Edition,
+		},
+	})
+}
+
 // monitorAccreditationExpiryTx suspends exemptions whose validity ended on or
 // before the daily date and raises one officer review task per expired
 // accreditation. Repeated runs converge on the same task and state.
@@ -97,7 +138,7 @@ func (s *Service) monitorAccreditationExpiryRecordTx(ctx context.Context, tx pgx
 	if err := restoreFilingSignalsForExemption(ctx, tx, a.Party, a.Reference, now); err != nil {
 		return err
 	}
-	if err := s.writeHistory(ctx, tx, historyInput{target: a.Party, revision: a.PartyRevision, action: ActionAccreditationSuspension, actor: domain.PrincipalID(actor), office: fallbackOffice, previous: accreditationStateActive, next: accreditationStateSuspend, changed: []string{"state", "accreditation_exemption"}, reason: accreditationReason, purpose: purposeAccreditation, channel: channelService, requestID: requestID}); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: a.Party, revision: a.PartyRevision, action: ActionAccreditationSuspension, actor: domain.PrincipalID(actor), office: fallbackOffice, previous: accreditationStateActive, next: accreditationStateSuspend, changed: []string{"state", "accreditation_exemption"}, reason: accreditationReason, purpose: purposeAccreditation, channel: channelService, requestID: requestID, taxpayerReference: a.Taxpayer, taxType: s.accreditationTaxType(a.Subtype), effectiveDate: a.ValidEnd}); err != nil {
 		return err
 	}
 	deadline := now.Add(time.Duration(s.suspensionTaskSLADays()) * 24 * time.Hour)

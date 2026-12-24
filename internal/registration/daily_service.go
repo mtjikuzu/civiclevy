@@ -487,7 +487,7 @@ func (s *Service) transitionDormancy(ctx context.Context, tx pgx.Tx, in dormancy
 		return dormancyDecision{outcome: dormancyStale}, nil
 	}
 	office := officeOr(candidate.Office, fallbackOffice)
-	if err := s.writeHistory(ctx, tx, historyInput{target: candidate.Taxpayer, revision: revision, action: event.Action, actor: actor.ID, office: office, previous: event.PreviousState, next: event.NextState, changed: event.ChangedFields, reason: dormancyReason, purpose: purposeTaxpayerStatus, channel: channelService, requestID: requestID}); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: candidate.Taxpayer, revision: revision, action: event.Action, actor: actor.ID, office: office, previous: event.PreviousState, next: event.NextState, changed: event.ChangedFields, reason: dormancyReason, purpose: purposeTaxpayerStatus, channel: channelService, requestID: requestID, taxpayerReference: candidate.Taxpayer, effectiveDate: day}); err != nil {
 		return dormancyDecision{}, err
 	}
 	if err := s.recordTaxpayerStatusDecision(ctx, tx, taxpayerStatusDecisionRecord{

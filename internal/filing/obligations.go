@@ -138,15 +138,12 @@ func DeriveObligations(view RegistrationView, pack *countrypack.Pack, asOf strin
 	if view.RegistrationReference == "" {
 		return nil, fmt.Errorf("derive obligations: registration reference is missing")
 	}
-	if !registrationActive(view) {
-		return nil, domain.NewConflict(domain.ReasonRegistrationNotEligible,
-			"/registration_reference", "the registration is not active for that period")
+	eligible, err := derivationEligible(view, pack)
+	if err != nil {
+		return nil, err
 	}
-	if view.Dormant || view.Exempt {
+	if !eligible {
 		return nil, nil
-	}
-	if pack == nil {
-		return nil, fmt.Errorf("derive obligations: pack is unavailable")
 	}
 	tax, found := pack.TaxDefinition(view.TaxType)
 	if !found || !tax.Scheduled {
@@ -171,6 +168,42 @@ func registrationActive(view RegistrationView) bool {
 		return false
 	}
 	return view.ParentState == "" || view.ParentState == registrationStateActive
+}
+
+const (
+	parentStateDormant   = "dormant"
+	parentStateSuspended = "suspended"
+)
+
+func derivationEligible(view RegistrationView, pack *countrypack.Pack) (bool, error) {
+	if pack == nil {
+		return false, fmt.Errorf("derive obligations: pack is unavailable")
+	}
+	if view.ParentState == parentStateDormant && pack.WaivesDormantDuties() {
+		return false, nil
+	}
+	if !registrationDerivable(view, pack) {
+		return false, domain.NewConflict(domain.ReasonRegistrationNotEligible,
+			"/registration_reference", "the registration is not active for that period")
+	}
+	if view.Exempt || (view.Dormant && !dormantDutiesKept(view, pack)) {
+		return false, nil
+	}
+	return true, nil
+}
+
+func dormantDutiesKept(view RegistrationView, pack *countrypack.Pack) bool {
+	return view.ParentState == parentStateDormant && pack.KeepsDormantDuties()
+}
+
+func registrationDerivable(view RegistrationView, pack *countrypack.Pack) bool {
+	if view.State != registrationStateActive {
+		return false
+	}
+	if view.ParentState == "" || view.ParentState == registrationStateActive {
+		return true
+	}
+	return view.ParentState == parentStateDormant && pack.KeepsDormantDuties()
 }
 
 func returnTypeFor(pack *countrypack.Pack, taxType, frequency string) (countrypack.ReturnType, bool) {
