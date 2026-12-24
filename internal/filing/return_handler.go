@@ -4,20 +4,25 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 
 	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/httproute"
+	"github.com/mtjikuzu/civiclevy/internal/idempotency"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
-// Return draft paths served by filing.NewReturnHandler.
+// Return draft and submitted version paths served by filing.NewReturnHandler.
 const (
 	ObligationReturnsPath = "/api/v1/obligations/{obligation}/returns"
 	ReturnPath            = "/api/v1/returns/{return}"
 	ReturnDraftPath       = "/api/v1/returns/{return}/draft"
+	ReturnSubmissionPath  = "/api/v1/returns/{return}/submission"
+	ReturnVersionsPath    = "/api/v1/returns/{return}/versions"
+	ReturnVersionPath     = "/api/v1/returns/{return}/versions/{n}"
 )
 
 var (
@@ -39,6 +44,13 @@ var (
 		RequiresPrincipal: true,
 		Description:       "The taxpayer applicant owner, or staff in the registration's office and segment. Another applicant or out-of-scope staff receives 404; a caller without an allowed role receives 403 role_missing; an unassigned staff office receives 403 office_scope.",
 	}
+	returnSubmissionAccess = httproute.Access{
+		Roles:             []string{string(auth.RoleApplicant)},
+		Ownership:         "owner",
+		Office:            accessNoneValue,
+		RequiresPrincipal: true,
+		Description:       "Only the applicant owner of the obligation's registration may submit its return; another principal receives 404.",
+	}
 )
 
 type returnHandler struct {
@@ -50,11 +62,15 @@ type returnHandler struct {
 func NewReturnHandler(st *store.Store, pack *countrypack.Pack, c clock.Clock) http.Handler {
 	h := returnHandler{service: NewReturnService(st, pack, c)}
 	mux := httproute.NewMux()
+	submission := idempotency.New(st).Handler(http.HandlerFunc(h.handleSubmission))
 	mux.Handle(ObligationReturnsPath, h.handleOpen, httproute.POST(returnWriteAccess))
 	mux.Handle(ReturnPath, h.handleRead, httproute.GET(returnReadAccess))
 	mux.Handle(ReturnDraftPath, h.handleDraft,
 		httproute.PUT(returnWriteAccess), httproute.DELETE(returnWriteAccess))
 	mux.Handle(ReturnValidationPath, h.handleValidation, httproute.POST(returnReadAccess))
+	mux.Handle(ReturnSubmissionPath, submission.ServeHTTP, httproute.POST(returnSubmissionAccess))
+	mux.Handle(ReturnVersionsPath, h.handleVersions, httproute.GET(returnReadAccess))
+	mux.Handle(ReturnVersionPath, h.handleVersion, httproute.GET(returnReadAccess))
 	mux.HandleUnattended("/", h.handleNotFound)
 	return mux
 }
@@ -118,6 +134,73 @@ func (h returnHandler) handleValidation(w http.ResponseWriter, r *http.Request) 
 	}
 	result, err := h.service.ValidateDraft(r.Context(), actor, r.PathValue("return"))
 	writeReturnResult(w, r, http.StatusOK, result, err)
+}
+
+func (h returnHandler) handleSubmission(w http.ResponseWriter, r *http.Request) {
+	if !requireReturnMethod(w, r, http.MethodPost, http.MethodPost) {
+		return
+	}
+	actor, ok := obligationPrincipal(w, r)
+	if !ok {
+		return
+	}
+	if r.Header.Get(idempotency.HeaderKey) == "" {
+		writeIdempotencyKeyRequired(w, r)
+		return
+	}
+	var input ReturnSubmissionInput
+	if r.Body != nil && r.Body != http.NoBody && r.ContentLength != 0 {
+		if err := api.DecodeJSON(r, &input); err != nil {
+			api.WriteErrorProblem(w, r, err)
+			return
+		}
+	}
+	view, err := h.service.Submit(r.Context(), actor, r.PathValue("return"), input)
+	writeReturnResult(w, r, http.StatusCreated, view, err)
+}
+
+func (h returnHandler) handleVersions(w http.ResponseWriter, r *http.Request) {
+	if !requireReturnMethod(w, r, http.MethodGet, http.MethodGet) {
+		return
+	}
+	actor, ok := obligationPrincipal(w, r)
+	if !ok {
+		return
+	}
+	versions, err := h.service.ListVersions(r.Context(), actor, r.PathValue("return"))
+	writeReturnResult(w, r, http.StatusOK, versions, err)
+}
+
+func (h returnHandler) handleVersion(w http.ResponseWriter, r *http.Request) {
+	if !requireReturnMethod(w, r, http.MethodGet, http.MethodGet) {
+		return
+	}
+	actor, ok := obligationPrincipal(w, r)
+	if !ok {
+		return
+	}
+	version, err := strconv.Atoi(r.PathValue("n"))
+	if err != nil || version < 1 {
+		h.handleNotFound(w, r)
+		return
+	}
+	view, err := h.service.GetVersion(r.Context(), actor, r.PathValue("return"), version)
+	writeReturnResult(w, r, http.StatusOK, view, err)
+}
+
+func writeIdempotencyKeyRequired(w http.ResponseWriter, r *http.Request) {
+	api.WriteProblem(w, r, api.Problem{
+		Type:     api.TypeBlank,
+		Title:    http.StatusText(http.StatusBadRequest),
+		Status:   http.StatusBadRequest,
+		Detail:   api.SafeDetail(http.StatusBadRequest),
+		Instance: api.RequestID(r.Context()),
+		Errors: []api.FieldError{{
+			Pointer: "/idempotency_key",
+			Reason:  "idempotency_key_required",
+			Detail:  "Idempotency-Key header is required",
+		}},
+	})
 }
 
 func (h returnHandler) saveDraft(w http.ResponseWriter, r *http.Request, actor auth.Principal) {
