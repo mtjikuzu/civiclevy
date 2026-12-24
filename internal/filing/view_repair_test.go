@@ -551,6 +551,45 @@ func TestF1cRunDailyRepairsStaleViews(t *testing.T) {
 	}
 }
 
+func TestF1cStaleViewAssignmentEventRestoresFromSnapshot(t *testing.T) {
+	t.Parallel()
+	c := clock.NewFixedClock(inboxInstant)
+	reader := &fakeSnapshotReader{responses: map[string]snapshotResponse{}}
+	receiver, _, _, st := newRepairHarness(t, reader, c)
+	const ref = "typereg-assignment-stale"
+	makeStaleGap(t, receiver, reader, ref)
+	fresh := versionedSnapshot(ref, 4)
+	fresh.Cutoff = inboxInstant.Add(time.Minute)
+	fresh.Office = "B"
+	fresh.Segment = "large"
+	setReaderSnapshot(reader, ref, fresh)
+	event := assignmentEvent(t, "evt-assignment-repair", filing.EventTypeOfficeAssigned, map[string]any{
+		"taxpayer_reference": "taxpayer-1", "office": "C", "segment": "small",
+	})
+	if err := receiver.Receive(t.Context(), filing.Destination, event); err != nil {
+		t.Fatalf("receive assignment on stale view: %v", err)
+	}
+	view := readStoredView(t, st, ref)
+	if view.viewState != filing.ViewReady || view.detailsVersion != 4 || view.office != "C" || view.segment != "small" {
+		t.Fatalf("view after stale assignment repair = %+v, want ready version 4 at C/small", view)
+	}
+
+	const olderRef = "typereg-assignment-older"
+	makeStaleGap(t, receiver, reader, olderRef)
+	older := versionedSnapshot(olderRef, 3)
+	older.Cutoff = inboxInstant.Add(2 * time.Minute)
+	setReaderSnapshot(reader, olderRef, older)
+	olderEvent := assignmentEvent(t, "evt-assignment-older", filing.EventTypeOfficeAssigned, map[string]any{
+		"taxpayer_reference": "taxpayer-1", "office": "C", "segment": "small",
+	})
+	if err := receiver.Receive(t.Context(), filing.Destination, olderEvent); err != nil {
+		t.Fatalf("receive assignment with older snapshot: %v", err)
+	}
+	if got := readStoredView(t, st, olderRef); got.viewState != filing.ViewStale || got.detailsVersion != 4 {
+		t.Fatalf("view after older assignment snapshot = %+v, want stale at version 4", got)
+	}
+}
+
 func TestF1cRepairErrorsLeaveStaleView(t *testing.T) {
 	t.Parallel()
 	c := clock.NewFixedClock(inboxInstant)
