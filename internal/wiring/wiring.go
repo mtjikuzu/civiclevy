@@ -97,6 +97,9 @@ func Build(st *store.Store, pack *countrypack.Pack, c clock.Clock, getenv func(s
 	if dir := getenv("CIVICLEVY_CIVIL_DEATH_DIR"); dir != "" {
 		regOpts = append(regOpts, registration.WithCivilDeaths(os.DirFS(dir)))
 	}
+	if dir := getenv("CIVICLEVY_PRACTICE_DIR"); dir != "" {
+		regOpts = append(regOpts, registration.WithPracticeCheckAdapter(external.LocalPracticeRegister{Files: os.DirFS(dir)}))
+	}
 	if SyntheticPrincipalsEnabled(getenv) {
 		regOpts = append(regOpts, registration.WithReviewers(DemoPrincipals()))
 	}

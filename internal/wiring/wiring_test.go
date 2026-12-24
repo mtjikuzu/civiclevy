@@ -42,6 +42,7 @@ func fullEnvironment(t *testing.T) map[string]string {
 		"CIVICLEVY_COMPANY_DIR":     t.TempDir(),
 		"CIVICLEVY_GLEIF_DIR":       t.TempDir(),
 		"CIVICLEVY_CIVIL_DEATH_DIR": t.TempDir(),
+		"CIVICLEVY_PRACTICE_DIR":    t.TempDir(),
 	}
 }
 
