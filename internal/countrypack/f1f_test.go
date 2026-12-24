@@ -9,9 +9,10 @@ import (
 )
 
 const (
-	f1fVATFileOne = "republic-of-example/vat_monthly-v1.json"
-	f1fVATFileTwo = "republic-of-example/vat_monthly-v2.json"
-	f1fVATType    = "vat_monthly"
+	f1fVATFileOne    = "republic-of-example/vat_monthly-v1.json"
+	f1fVATFileTwo    = "republic-of-example/vat_monthly-v2.json"
+	f1fIncomeFileOne = "republic-of-example/income_annual-v1.json"
+	f1fVATType       = "vat_monthly"
 )
 
 func f1fDecodeObject(t *testing.T, data []byte) map[string]any {
@@ -35,11 +36,15 @@ func f1fCloneObject(t *testing.T, value map[string]any) map[string]any {
 func f1fEdition(t *testing.T) (map[string]any, map[string]map[string]any) {
 	t.Helper()
 	pack := f1fDecodeObject(t, validPackBytes(t))
-	data, err := packsFS.ReadFile("packs/" + f1fVATFileOne)
-	if err != nil {
-		t.Fatalf("read reference definition: %v", err)
+	definitions := make(map[string]map[string]any, 2)
+	for _, name := range []string{f1fVATFileOne, f1fIncomeFileOne} {
+		data, err := packsFS.ReadFile("packs/" + name)
+		if err != nil {
+			t.Fatalf("read reference definition %s: %v", name, err)
+		}
+		definitions[name] = f1fDecodeObject(t, data)
 	}
-	return pack, map[string]map[string]any{f1fVATFileOne: f1fDecodeObject(t, data)}
+	return pack, definitions
 }
 
 func f1fSetDefinitionFiles(pack map[string]any, names ...string) {
@@ -102,11 +107,20 @@ func TestF1fReferencePackLoadsVATMonthlyDefinitionVersion1(t *testing.T) {
 		t.Fatalf("load reference pack: %v", err)
 	}
 	defs := pack.ReturnDefinitions()
-	if len(defs) != 1 {
-		t.Fatalf("reference definitions = %d, want 1", len(defs))
+	if len(defs) != 2 {
+		t.Fatalf("reference definitions = %d, want 2", len(defs))
 	}
-	assertReferenceDefinitionHeader(t, defs[0])
-	assertReferenceDefinitionFields(t, defs[0])
+	var vat ReturnDefinition
+	for _, def := range defs {
+		if def.ReturnType == f1fVATType {
+			vat = def
+		}
+	}
+	if vat.ReturnType == "" {
+		t.Fatal("reference pack has no vat_monthly definition")
+	}
+	assertReferenceDefinitionHeader(t, vat)
+	assertReferenceDefinitionFields(t, vat)
 	assertReferenceDefinitionLookups(t, pack)
 }
 
@@ -469,6 +483,11 @@ func TestF1fMalformedDefinitionFileFailsStartup(t *testing.T) {
 			t.Fatalf("encode pack: %v", err)
 		}
 		files["packs/republic-of-example.json"] = &fstest.MapFile{Data: packData}
+		incomeData, readErr := packsFS.ReadFile("packs/" + f1fIncomeFileOne)
+		if readErr != nil {
+			t.Fatalf("read income definition: %v", readErr)
+		}
+		files["packs/"+f1fIncomeFileOne] = &fstest.MapFile{Data: incomeData}
 		files["packs/"+f1fVATFileOne] = &fstest.MapFile{Data: []byte(raw)}
 		_, err = LoadWithFS(files, "packs/republic-of-example.json", testClock())
 		assertNamedFailure(t, err, "filing.returnTypes.vat_monthly", "")

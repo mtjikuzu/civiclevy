@@ -14,18 +14,20 @@ const (
 	FormulaKindSubtract     = "subtract"
 	FormulaKindMultiplyRate = "multiply_rate"
 	FormulaKindClamp        = "clamp"
+	FormulaKindBracket      = "bracket"
 )
 
 // Computation declares one computed form field. Target names a declared field;
 // Inputs name other declared fields or computed targets. Min and Max are clamp
 // bounds written as strings matching the target field's type.
 type Computation struct {
-	Target    string   `json:"target"`
-	Kind      string   `json:"kind"`
-	Inputs    []string `json:"inputs,omitempty"`
-	RateTable string   `json:"rateTable,omitempty"`
-	Min       string   `json:"min,omitempty"`
-	Max       string   `json:"max,omitempty"`
+	Target       string   `json:"target"`
+	Kind         string   `json:"kind"`
+	Inputs       []string `json:"inputs,omitempty"`
+	RateTable    string   `json:"rateTable,omitempty"`
+	BracketTable string   `json:"bracketTable,omitempty"`
+	Min          string   `json:"min,omitempty"`
+	Max          string   `json:"max,omitempty"`
 }
 
 func (p *Pack) checkDefinitionComputations(def ReturnDefinition, setting string) error {
@@ -61,6 +63,8 @@ func (p *Pack) checkComputation(comp Computation, def ReturnDefinition, fields m
 		return checkRateComputation(comp, target, def, fields, setting)
 	case FormulaKindClamp:
 		return p.checkClampComputation(comp, target, fields, setting)
+	case FormulaKindBracket:
+		return checkBracketComputation(comp, target, def, fields, setting)
 	default:
 		return invalid(setting, "unknown computation kind")
 	}
@@ -81,7 +85,7 @@ func checkComputationInputs(comp Computation, fields map[string]ReturnField, set
 }
 
 func checkAggregateComputation(comp Computation, target ReturnField, fields map[string]ReturnField, setting string) error {
-	if comp.RateTable != "" || comp.Min != "" || comp.Max != "" {
+	if comp.RateTable != "" || comp.BracketTable != "" || comp.Min != "" || comp.Max != "" {
 		return invalid(setting, "aggregate computation takes only inputs")
 	}
 	if target.Type != FieldTypeMoney && target.Type != FieldTypeWholeNumber {
@@ -99,8 +103,8 @@ func checkAggregateComputation(comp Computation, target ReturnField, fields map[
 }
 
 func checkRateComputation(comp Computation, target ReturnField, def ReturnDefinition, fields map[string]ReturnField, setting string) error {
-	if comp.Min != "" || comp.Max != "" {
-		return invalid(setting, "multiply_rate takes no clamp bounds")
+	if comp.Min != "" || comp.Max != "" || comp.BracketTable != "" {
+		return invalid(setting, "multiply_rate takes no clamp bounds or bracket table")
 	}
 	if target.Type != FieldTypeMoney {
 		return invalid(setting, reasonComputationWrongType)
@@ -118,8 +122,8 @@ func checkRateComputation(comp Computation, target ReturnField, def ReturnDefini
 }
 
 func (p *Pack) checkClampComputation(comp Computation, target ReturnField, fields map[string]ReturnField, setting string) error {
-	if comp.RateTable != "" {
-		return invalid(setting, "clamp takes no rate table")
+	if comp.RateTable != "" || comp.BracketTable != "" {
+		return invalid(setting, "clamp takes no rate table or bracket table")
 	}
 	if target.Type != FieldTypeMoney && target.Type != FieldTypeWholeNumber {
 		return invalid(setting, reasonComputationWrongType)
@@ -143,6 +147,25 @@ func (p *Pack) checkClampComputation(comp Computation, target ReturnField, field
 	}
 	if hasMin && hasMax && minimum > maximum {
 		return invalid(setting, "clamp minimum exceeds maximum")
+	}
+	return nil
+}
+
+func checkBracketComputation(comp Computation, target ReturnField, def ReturnDefinition, fields map[string]ReturnField, setting string) error {
+	if comp.RateTable != "" || comp.Min != "" || comp.Max != "" {
+		return invalid(setting, "bracket takes only a bracket table and input")
+	}
+	if target.Type != FieldTypeMoney {
+		return invalid(setting, reasonComputationWrongType)
+	}
+	if _, ok := def.BracketTables[comp.BracketTable]; !ok || comp.BracketTable == "" {
+		return invalid(setting, "unknown bracket table")
+	}
+	if len(comp.Inputs) != 1 {
+		return invalid(setting, "bracket needs one input")
+	}
+	if fields[comp.Inputs[0]].Type != FieldTypeMoney {
+		return invalid(setting, reasonComputationWrongType)
 	}
 	return nil
 }

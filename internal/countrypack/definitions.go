@@ -61,6 +61,7 @@ type ReturnDefinition struct {
 	Computations   []Computation              `json:"computations,omitempty"`
 	Validations    []ValidationRule           `json:"validations,omitempty"`
 	RateTables     map[string]RateTable       `json:"rateTables,omitempty"`
+	BracketTables  map[string]BracketTable    `json:"bracketTables,omitempty"`
 }
 
 // ReturnField declares one named field of a return form.
@@ -83,6 +84,28 @@ type RateRow struct {
 	From  string `json:"from"`
 	Until string `json:"until,omitempty"`
 	Rate  string `json:"rate"`
+}
+
+// BracketTable holds dated progressive band schedules referenced by a bracket
+// computation. Each row is in force from From inclusive until Until exclusive;
+// an omitted Until runs to the end of the form's effective interval.
+type BracketTable struct {
+	Rows []BracketRow `json:"rows"`
+}
+
+// BracketRow is one dated progressive band schedule.
+type BracketRow struct {
+	From  string        `json:"from"`
+	Until string        `json:"until,omitempty"`
+	Bands []BracketBand `json:"bands"`
+}
+
+// BracketBand is one progressive slice. UpTo is the inclusive upper bound in
+// the pack money scale; an omitted UpTo on the final band covers every amount
+// above the previous band. Rate is a percentage.
+type BracketBand struct {
+	UpTo string `json:"upTo,omitempty"`
+	Rate string `json:"rate"`
 }
 
 // ReturnDefinitions returns a copy of every loaded form definition ordered by
@@ -223,6 +246,9 @@ func (p *Pack) checkReturnDefinition(def *ReturnDefinition) error {
 		return err
 	}
 	if err := checkDefinitionRateTables(*def, setting); err != nil {
+		return err
+	}
+	if err := p.checkDefinitionBracketTables(*def, setting); err != nil {
 		return err
 	}
 	if err := p.checkDefinitionComputations(*def, setting); err != nil {
@@ -440,6 +466,62 @@ func checkRateRow(row RateRow) error {
 		return fmt.Errorf("invalid rate")
 	}
 	return nil
+}
+
+func (p *Pack) checkDefinitionBracketTables(def ReturnDefinition, setting string) error {
+	for _, name := range sortedKeys(def.BracketTables) {
+		if strings.TrimSpace(name) == "" {
+			return invalid(setting, "bracket table name missing")
+		}
+		table := def.BracketTables[name]
+		if len(table.Rows) == 0 {
+			return invalid(setting, "bracket table has no rows")
+		}
+		for _, row := range table.Rows {
+			if err := p.checkBracketRow(row); err != nil {
+				return invalid(setting, err.Error())
+			}
+		}
+	}
+	return nil
+}
+
+func (p *Pack) checkBracketRow(row BracketRow) error {
+	if !validDay(row.From) || row.Until != "" && (!validDay(row.Until) || row.Until <= row.From) {
+		return fmt.Errorf("invalid bracket row dates")
+	}
+	if len(row.Bands) == 0 {
+		return fmt.Errorf("bracket row has no bands")
+	}
+	previous := int64(0)
+	for i, band := range row.Bands {
+		next, err := p.checkBracketBand(band, i == len(row.Bands)-1, previous)
+		if err != nil {
+			return err
+		}
+		previous = next
+	}
+	return nil
+}
+
+func (p *Pack) checkBracketBand(band BracketBand, last bool, previous int64) (int64, error) {
+	if _, err := domain.ParseDecimal(band.Rate, maxRateFractionDigits); err != nil {
+		return 0, fmt.Errorf("invalid bracket rate")
+	}
+	if band.UpTo == "" {
+		if !last {
+			return 0, fmt.Errorf("open bracket band must be last")
+		}
+		return previous, nil
+	}
+	if last {
+		return 0, fmt.Errorf("last bracket band must be open-ended")
+	}
+	_, minor, err := domain.ParseMoneyInput(band.UpTo, p.FractionalDigits)
+	if err != nil || minor <= previous {
+		return 0, fmt.Errorf("invalid bracket upper bound")
+	}
+	return minor, nil
 }
 
 func checkDefinitionCoverage(code string, defs []ReturnDefinition) error {
