@@ -247,6 +247,7 @@ type SuspensionNotice struct {
 	Kind          string
 	Reference     string
 	Reason        string
+	EffectiveDate string
 	Actor         string
 	Office        string
 	RequestID     string
@@ -391,6 +392,7 @@ func AppendSuspensionNotice(ctx context.Context, db store.DBTX, n SuspensionNoti
 			RequestReference:      n.CaseReference,
 			RegistrationReference: n.Registration,
 			TaxType:               n.TaxType,
+			EffectiveDate:         n.EffectiveDate,
 		},
 	}
 	if err := writeEvent(ctx, db, event, 1, true); err != nil {
