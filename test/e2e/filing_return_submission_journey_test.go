@@ -9,7 +9,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 )
 
-func filingSubmitCall(t *testing.T, a *app, step, method, path, token, body, key string) httpResult {
+func (a *app) filingSubmitCall(t *testing.T, step, method, path, token, body, key string) httpResult {
 	t.Helper()
 	resp, err := a.do(t.Context(), method, path, token, body, key)
 	if err != nil {
@@ -35,11 +35,11 @@ func filingCleanDraftBody(t *testing.T) string {
 func filingSaveCleanDraft(t *testing.T, a *app, token, obligation string) filing.ReturnView {
 	t.Helper()
 	opened := journeyDecodeResponse[filing.ReturnView](t, "owner opens return",
-		filingSubmitCall(t, a, "owner opens return", http.MethodPost,
+		a.filingSubmitCall(t, "owner opens return", http.MethodPost,
 			"/api/v1/obligations/"+obligation+"/returns", token, "", ""),
 		http.StatusCreated)
 	saved := journeyDecodeResponse[filing.ReturnView](t, "owner saves clean return",
-		filingSubmitCall(t, a, "owner saves clean return", http.MethodPut,
+		a.filingSubmitCall(t, "owner saves clean return", http.MethodPut,
 			"/api/v1/returns/"+opened.Reference+"/draft", token, filingCleanDraftBody(t), ""),
 		http.StatusOK)
 	if saved.Revision != 2 {
@@ -51,7 +51,7 @@ func filingSaveCleanDraft(t *testing.T, a *app, token, obligation string) filing
 func filingOpenObligation(t *testing.T, a *app, token, registration string) filing.ObligationView {
 	t.Helper()
 	page := journeyDecodeResponse[filing.ObligationPage](t, "owner lists obligations",
-		filingSubmitCall(t, a, "owner lists obligations", http.MethodGet,
+		a.filingSubmitCall(t, "owner lists obligations", http.MethodGet,
 			"/api/v1/registrations/"+registration+"/obligations", token, "", ""),
 		http.StatusOK)
 	for _, obligation := range page.Obligations {
@@ -83,10 +83,30 @@ func TestFilingJ02SubmitDraftThroughHTTP(t *testing.T) {
 	opened := filingSaveCleanDraft(t, a, testTokenApplicant1, obligation.Reference)
 	submitPath := "/api/v1/returns/" + opened.Reference + "/submission"
 
+	filingAssertMissingKeyRefused(t, a, submitPath)
+	submitted := a.filingSubmitCall(t, "owner submits return", http.MethodPost,
+		submitPath, testTokenApplicant1, `{"acknowledged_warnings":[]}`, "submit-j02")
+	version := journeyDecodeResponse[filing.ReturnVersionView](t, "owner submits return",
+		submitted, http.StatusCreated)
+	filingAssertJ02Version(t, version, opened.Reference)
+	filingAssertJ02Replay(t, a, submitPath, submitted, version)
+	filingAssertJ02Reads(t, a, opened.Reference, version)
+	obligationRead := journeyDecodeResponse[filing.ObligationView](t, "read filed obligation",
+		a.filingSubmitCall(t, "read filed obligation", http.MethodGet,
+			"/api/v1/obligations/"+obligation.Reference, testTokenApplicant1, "", ""),
+		http.StatusOK)
+	if obligationRead.State != "filed" || obligationRead.FiledReturn != opened.Reference {
+		t.Fatalf("obligation after filing = %+v, want filed for %s", obligationRead, opened.Reference)
+	}
+	filingAssertJ02Rows(t, a, opened.Reference)
+}
+
+func filingAssertMissingKeyRefused(t *testing.T, a *app, submitPath string) {
+	t.Helper()
 	before := filingSnapshot(t, a)
 	beforeVersions := readJSONCount(t, a.filingStore, `SELECT count(*) FROM filing.return_version`)
 	beforeDrafts := readJSONCount(t, a.filingStore, `SELECT count(*) FROM filing.return_draft`)
-	missing := filingSubmitCall(t, a, "submit without idempotency key", http.MethodPost,
+	missing := a.filingSubmitCall(t, "submit without idempotency key", http.MethodPost,
 		submitPath, testTokenApplicant1, `{}`, "")
 	problem := journeyProblemResponse(t, "submit without idempotency key", missing, http.StatusBadRequest)
 	foundKeyIssue := false
@@ -106,13 +126,12 @@ func TestFilingJ02SubmitDraftThroughHTTP(t *testing.T) {
 		readJSONCount(t, a.filingStore, `SELECT count(*) FROM filing.return_draft`) != beforeDrafts {
 		t.Fatal("missing key changed version or draft rows")
 	}
+}
 
-	submitted := filingSubmitCall(t, a, "owner submits return", http.MethodPost,
-		submitPath, testTokenApplicant1, `{"acknowledged_warnings":[]}`, "submit-j02")
-	version := journeyDecodeResponse[filing.ReturnVersionView](t, "owner submits return",
-		submitted, http.StatusCreated)
+func filingAssertJ02Version(t *testing.T, version filing.ReturnVersionView, ref string) {
+	t.Helper()
 	wantAt := time.Date(2027, 1, 5, 9, 0, 0, 0, time.UTC)
-	if version.Return != opened.Reference || version.Version != 1 ||
+	if version.Return != ref || version.Version != 1 ||
 		version.State != filing.ReturnStateSubmitted || version.Channel != filing.ReturnChannelAPI ||
 		version.Digest == "" || len(version.Digest) != 64 ||
 		!version.FiledAt.Equal(wantAt) || version.FiledOn != "2027-01-05" ||
@@ -120,53 +139,57 @@ func TestFilingJ02SubmitDraftThroughHTTP(t *testing.T) {
 		string(version.Content.Fields["box_05_net_tax_due"]) != `"15000.00"` {
 		t.Fatalf("submitted version = %+v", version)
 	}
+}
 
-	replay := filingSubmitCall(t, a, "repeat submission with same key", http.MethodPost,
+func filingAssertJ02Replay(t *testing.T, a *app, submitPath string,
+	submitted httpResult, version filing.ReturnVersionView,
+) {
+	t.Helper()
+	replay := a.filingSubmitCall(t, "repeat submission with same key", http.MethodPost,
 		submitPath, testTokenApplicant1, `{"acknowledged_warnings":[]}`, "submit-j02")
 	replayed := journeyDecodeResponse[filing.ReturnVersionView](t, "repeat submission with same key",
 		replay, http.StatusCreated)
 	if snapshotBody(replay) != snapshotBody(submitted) || replayed.Digest != version.Digest {
 		t.Fatalf("idempotent replay differs: first=%s replay=%s", submitted.Body, replay.Body)
 	}
+}
 
+func filingAssertJ02Reads(t *testing.T, a *app, ref string, version filing.ReturnVersionView) {
+	t.Helper()
 	versions := journeyDecodeResponse[[]filing.ReturnVersionView](t, "read versions",
-		filingSubmitCall(t, a, "read versions", http.MethodGet,
-			"/api/v1/returns/"+opened.Reference+"/versions", testTokenApplicant1, "", ""),
+		a.filingSubmitCall(t, "read versions", http.MethodGet,
+			"/api/v1/returns/"+ref+"/versions", testTokenApplicant1, "", ""),
 		http.StatusOK)
 	if len(versions) != 1 || versions[0].Version != 1 || versions[0].Digest != version.Digest {
 		t.Fatalf("versions = %+v, want one submitted version", versions)
 	}
 	detail := journeyDecodeResponse[filing.ReturnVersionView](t, "read version 1",
-		filingSubmitCall(t, a, "read version 1", http.MethodGet,
-			"/api/v1/returns/"+opened.Reference+"/versions/1", testTokenApplicant1, "", ""),
+		a.filingSubmitCall(t, "read version 1", http.MethodGet,
+			"/api/v1/returns/"+ref+"/versions/1", testTokenApplicant1, "", ""),
 		http.StatusOK)
 	if detail.Digest != version.Digest || len(detail.History) != 1 ||
 		detail.History[0].ToState != filing.ReturnStateSubmitted {
 		t.Fatalf("version 1 = %+v", detail)
 	}
-	other := filingSubmitCall(t, a, "other applicant reads version", http.MethodGet,
-		"/api/v1/returns/"+opened.Reference+"/versions/1", testTokenApplicant2, "", "")
+	other := a.filingSubmitCall(t, "other applicant reads version", http.MethodGet,
+		"/api/v1/returns/"+ref+"/versions/1", testTokenApplicant2, "", "")
 	journeyProblem(t, "other applicant reads version", other, http.StatusNotFound)
+}
 
-	obligationRead := journeyDecodeResponse[filing.ObligationView](t, "read filed obligation",
-		filingSubmitCall(t, a, "read filed obligation", http.MethodGet,
-			"/api/v1/obligations/"+obligation.Reference, testTokenApplicant1, "", ""),
-		http.StatusOK)
-	if obligationRead.State != "filed" || obligationRead.FiledReturn != opened.Reference {
-		t.Fatalf("obligation after filing = %+v, want filed for %s", obligationRead, opened.Reference)
-	}
+func filingAssertJ02Rows(t *testing.T, a *app, ref string) {
+	t.Helper()
 	if got := readJSONCount(t, a.filingStore,
 		`SELECT count(*) FROM filing.return_version WHERE "return" = $1 AND state = 'submitted'`,
-		opened.Reference); got != 1 {
+		ref); got != 1 {
 		t.Fatalf("stored submitted versions = %d, want 1", got)
 	}
 	if got := readJSONCount(t, a.filingStore,
 		`SELECT count(*) FROM filing.return_version_history WHERE "return" = $1`,
-		opened.Reference); got != 1 {
+		ref); got != 1 {
 		t.Fatalf("stored version history rows = %d, want 1", got)
 	}
 	if got := readJSONCount(t, a.filingStore,
-		`SELECT count(*) FROM filing.return_draft WHERE "return" = $1`, opened.Reference); got != 0 {
+		`SELECT count(*) FROM filing.return_draft WHERE "return" = $1`, ref); got != 0 {
 		t.Fatalf("stored drafts after submission = %d, want 0", got)
 	}
 	if got := readJSONCount(t, a.filingStore,
@@ -265,7 +288,7 @@ func TestFilingJ03DeadlineSecondByLocalDateThroughHTTP(t *testing.T) {
 
 	clk.atLocal("2027-01-20", "23:59:58")
 	first := journeyDecodeResponse[filing.ReturnVersionView](t, "first taxpayer files on due date",
-		filingSubmitCall(t, a, "first taxpayer files on due date", http.MethodPost,
+		a.filingSubmitCall(t, "first taxpayer files on due date", http.MethodPost,
 			"/api/v1/returns/"+firstReturn.Reference+"/submission", testTokenApplicant1, "{}",
 			"deadline-j03-first"), http.StatusCreated)
 	if !first.FiledAt.Equal(time.Date(2027, 1, 20, 21, 59, 58, 0, time.UTC)) ||
@@ -276,7 +299,7 @@ func TestFilingJ03DeadlineSecondByLocalDateThroughHTTP(t *testing.T) {
 
 	clk.atLocal("2027-01-21", "00:00:01")
 	second := journeyDecodeResponse[filing.ReturnVersionView](t, "second taxpayer files after local midnight",
-		filingSubmitCall(t, a, "second taxpayer files after local midnight", http.MethodPost,
+		a.filingSubmitCall(t, "second taxpayer files after local midnight", http.MethodPost,
 			"/api/v1/returns/"+secondReturn.Reference+"/submission", testTokenApplicant2, "{}",
 			"deadline-j03-second"), http.StatusCreated)
 	if !second.FiledAt.Equal(time.Date(2027, 1, 20, 22, 0, 1, 0, time.UTC)) ||
@@ -291,7 +314,7 @@ func TestFilingJ03DeadlineSecondByLocalDateThroughHTTP(t *testing.T) {
 	}
 
 	secondRead := journeyDecodeResponse[filing.ObligationView](t, "second obligation is filed",
-		filingSubmitCall(t, a, "second obligation is filed", http.MethodGet,
+		a.filingSubmitCall(t, "second obligation is filed", http.MethodGet,
 			"/api/v1/obligations/"+secondObligation.Reference, testTokenApplicant2, "", ""),
 		http.StatusOK)
 	if secondRead.State != "filed" || secondRead.FiledReturn != secondReturn.Reference {

@@ -153,7 +153,16 @@ func TestF1lSubmitStoresImmutableVersionMovesObligationAndPublishesEvent(t *test
 	rec := f1lSubmit(t, handler, f1eOwner1(), opened.Reference, `{"acknowledged_warnings":[]}`, "key-one")
 	view := f1lDecodeVersion(t, rec, http.StatusCreated)
 	wantDigest := f1lExpectedDigest(t)
-	if view.Return != opened.Reference || view.Version != 1 || view.Kind != filing.ReturnKindOriginal ||
+	f1lAssertSubmittedVersion(t, view, opened.Reference, wantDigest)
+	f1lAssertStoredVersionCounts(t, st, opened.Reference)
+	f1lAssertFiledObligation(t, st, opened.Reference)
+	f1lAssertSubmittedEvent(t, st, opened.Reference, wantDigest)
+	f1lAssertVersionRoutes(t, handler, opened.Reference, wantDigest)
+}
+
+func f1lAssertSubmittedVersion(t *testing.T, view filing.ReturnVersionView, ref, wantDigest string) {
+	t.Helper()
+	if view.Return != ref || view.Version != 1 || view.Kind != filing.ReturnKindOriginal ||
 		view.State != filing.ReturnStateSubmitted || view.Channel != filing.ReturnChannelAPI ||
 		view.DefinitionCode != "vat_monthly" || view.DefinitionVersion != 1 || view.Nil ||
 		view.SubmittedBy != "principal-owner" || view.FiledAt != f1iInstant.UTC() ||
@@ -172,14 +181,17 @@ func TestF1lSubmitStoresImmutableVersionMovesObligationAndPublishesEvent(t *test
 		!view.History[0].RecordedAt.Equal(f1iInstant) {
 		t.Fatalf("version history = %+v, want one submitted row", view.History)
 	}
+}
 
+func f1lAssertStoredVersionCounts(t *testing.T, st *store.Store, ref string) {
+	t.Helper()
 	var versionCount, historyCount, draftCount, eventCount int
 	if err := st.QueryRow(t.Context(), `SELECT
 		(SELECT count(*) FROM return_version WHERE "return" = $1 AND version_no = 1 AND state = 'submitted'),
 		(SELECT count(*) FROM return_version_history WHERE "return" = $1),
 		(SELECT count(*) FROM return_draft WHERE "return" = $1),
 		(SELECT count(*) FROM outbox WHERE event_type = $2)`,
-		opened.Reference, filing.EventType(filing.ActionReturnSubmitted)).
+		ref, filing.EventType(filing.ActionReturnSubmitted)).
 		Scan(&versionCount, &historyCount, &draftCount, &eventCount); err != nil {
 		t.Fatalf("read submitted rows: %v", err)
 	}
@@ -190,14 +202,17 @@ func TestF1lSubmitStoresImmutableVersionMovesObligationAndPublishesEvent(t *test
 	var latest, standing, returnRevision int
 	if err := st.QueryRow(t.Context(),
 		`SELECT latest_version_no, standing_version, revision FROM tax_return WHERE reference = $1`,
-		opened.Reference).Scan(&latest, &standing, &returnRevision); err != nil {
+		ref).Scan(&latest, &standing, &returnRevision); err != nil {
 		t.Fatalf("read return counters: %v", err)
 	}
 	if latest != 1 || standing != 0 || returnRevision != 3 {
 		t.Fatalf("return counters = latest %d standing %d revision %d, want 1/0/3",
 			latest, standing, returnRevision)
 	}
+}
 
+func f1lAssertFiledObligation(t *testing.T, st *store.Store, ref string) {
+	t.Helper()
 	var state, filedReturn, firstFiledOn string
 	var obligationRevision int
 	if err := st.QueryRow(t.Context(),
@@ -205,8 +220,7 @@ func TestF1lSubmitStoresImmutableVersionMovesObligationAndPublishesEvent(t *test
 		Scan(&state, &filedReturn, &firstFiledOn, &obligationRevision); err != nil {
 		t.Fatalf("read obligation: %v", err)
 	}
-	if state != "filed" || filedReturn != opened.Reference ||
-		firstFiledOn != "2027-01-05" || obligationRevision != 2 {
+	if state != "filed" || filedReturn != ref || firstFiledOn != "2027-01-05" || obligationRevision != 2 {
 		t.Fatalf("obligation = %s/%s/%s rev %d, want filed with return and day",
 			state, filedReturn, firstFiledOn, obligationRevision)
 	}
@@ -220,7 +234,10 @@ func TestF1lSubmitStoresImmutableVersionMovesObligationAndPublishesEvent(t *test
 		cause != "filed" || actor != "principal-owner" {
 		t.Fatalf("obligation history = %s->%s %s %s", fromState, toState, cause, actor)
 	}
+}
 
+func f1lAssertSubmittedEvent(t *testing.T, st *store.Store, ref, wantDigest string) {
+	t.Helper()
 	var payloadJSON []byte
 	if err := st.QueryRow(t.Context(),
 		`SELECT data FROM outbox WHERE event_type = $1`,
@@ -231,7 +248,7 @@ func TestF1lSubmitStoresImmutableVersionMovesObligationAndPublishesEvent(t *test
 	if err := json.Unmarshal(payloadJSON, &payload); err != nil {
 		t.Fatalf("decode return_submitted payload: %v", err)
 	}
-	if payload.Return != opened.Reference || payload.Version != 1 ||
+	if payload.Return != ref || payload.Version != 1 ||
 		payload.Kind != filing.ReturnKindOriginal || payload.Channel != filing.ReturnChannelAPI ||
 		payload.FiledAt != f1iInstant.UTC() || payload.FiledOn != "2027-01-05" ||
 		payload.Digest != wantDigest || payload.Nil ||
@@ -239,8 +256,6 @@ func TestF1lSubmitStoresImmutableVersionMovesObligationAndPublishesEvent(t *test
 		payload.RegistrationReference != "typereg-1" {
 		t.Fatalf("return_submitted payload = %+v", payload)
 	}
-	var schemaID string
-	var schemaVersion int
 	var schema struct {
 		SchemaID      string `json:"schema_id"`
 		SchemaVersion int    `json:"schema_version"`
@@ -248,26 +263,28 @@ func TestF1lSubmitStoresImmutableVersionMovesObligationAndPublishesEvent(t *test
 	if err := json.Unmarshal(payloadJSON, &schema); err != nil {
 		t.Fatalf("decode payload schema marker: %v", err)
 	}
-	schemaID, schemaVersion = schema.SchemaID, schema.SchemaVersion
-	if schemaID != "ReturnSubmitted" || schemaVersion != 1 {
-		t.Fatalf("payload schema = %s/%d, want ReturnSubmitted/1", schemaID, schemaVersion)
+	if schema.SchemaID != "ReturnSubmitted" || schema.SchemaVersion != 1 {
+		t.Fatalf("payload schema = %s/%d, want ReturnSubmitted/1", schema.SchemaID, schema.SchemaVersion)
 	}
+}
 
+func f1lAssertVersionRoutes(t *testing.T, handler http.Handler, ref, wantDigest string) {
+	t.Helper()
 	listed := f1lDecodeVersions(t, f1lRequest(t, handler, f1eOwner1(), http.MethodGet,
-		f1lVersionsPath(opened.Reference), "", "read-versions"))
+		f1lVersionsPath(ref), "", "read-versions"))
 	if len(listed) != 1 || listed[0].Version != 1 || listed[0].Digest != wantDigest ||
 		listed[0].State != filing.ReturnStateSubmitted || len(listed[0].History) != 0 {
 		t.Fatalf("listed versions = %+v, want one submitted version", listed)
 	}
 	detail := f1lDecodeVersion(t, f1lRequest(t, handler, f1eOwner1(), http.MethodGet,
-		f1lVersionPath(opened.Reference, 1), "", "read-version"), http.StatusOK)
+		f1lVersionPath(ref, 1), "", "read-version"), http.StatusOK)
 	if detail.Digest != wantDigest || detail.State != filing.ReturnStateSubmitted ||
 		string(detail.Content.Fields["box_01_std_sales"]) != `"250000.00"` ||
 		len(detail.History) != 1 || detail.History[0].ToState != filing.ReturnStateSubmitted {
 		t.Fatalf("version detail = %+v", detail)
 	}
 	staffRead := f1lDecodeVersion(t, f1lRequest(t, handler, f1eCheckerA(), http.MethodGet,
-		f1lVersionPath(opened.Reference, 1), "", "staff-read-version"), http.StatusOK)
+		f1lVersionPath(ref, 1), "", "staff-read-version"), http.StatusOK)
 	if staffRead.Version != 1 || staffRead.Digest != wantDigest {
 		t.Fatalf("staff version read = %+v", staffRead)
 	}
@@ -277,15 +294,15 @@ func TestF1lSubmitStoresImmutableVersionMovesObligationAndPublishesEvent(t *test
 		status int
 	}{
 		{"other applicant list", f1lRequest(t, handler, f1eOwner2(), http.MethodGet,
-			f1lVersionsPath(opened.Reference), "", "other-list"), http.StatusNotFound},
+			f1lVersionsPath(ref), "", "other-list"), http.StatusNotFound},
 		{"other applicant detail", f1lRequest(t, handler, f1eOwner2(), http.MethodGet,
-			f1lVersionPath(opened.Reference, 1), "", "other-detail"), http.StatusNotFound},
+			f1lVersionPath(ref, 1), "", "other-detail"), http.StatusNotFound},
 		{"missing version", f1lRequest(t, handler, f1eOwner1(), http.MethodGet,
-			f1lVersionPath(opened.Reference, 2), "", "missing-version"), http.StatusNotFound},
+			f1lVersionPath(ref, 2), "", "missing-version"), http.StatusNotFound},
 		{"zero version", f1lRequest(t, handler, f1eOwner1(), http.MethodGet,
-			f1lVersionsPath(opened.Reference)+"/0", "", "zero-version"), http.StatusNotFound},
+			f1lVersionsPath(ref)+"/0", "", "zero-version"), http.StatusNotFound},
 		{"invalid version", f1lRequest(t, handler, f1eOwner1(), http.MethodGet,
-			f1lVersionsPath(opened.Reference)+"/x", "", "invalid-version"), http.StatusNotFound},
+			f1lVersionsPath(ref)+"/x", "", "invalid-version"), http.StatusNotFound},
 		{"missing return list", f1lRequest(t, handler, f1eOwner1(), http.MethodGet,
 			f1lVersionsPath("return-missing"), "", "missing-return-list"), http.StatusNotFound},
 		{"missing return detail", f1lRequest(t, handler, f1eOwner1(), http.MethodGet,
@@ -293,7 +310,7 @@ func TestF1lSubmitStoresImmutableVersionMovesObligationAndPublishesEvent(t *test
 		{"missing return submit", f1lSubmit(t, handler, f1eOwner1(),
 			"return-missing", `{}`, "missing-return-submit"), http.StatusNotFound},
 		{"no principal", f1iRequestNoPrincipal(t, handler, http.MethodGet,
-			f1lVersionsPath(opened.Reference), ""), http.StatusUnauthorized},
+			f1lVersionsPath(ref), ""), http.StatusUnauthorized},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -339,7 +356,7 @@ func TestF1lRepeatedIdempotencyKeyReturnsStoredReplyAndOneVersion(t *testing.T) 
 	before := f1lSnapshot(t, st)
 	otherKey := f1lSubmit(t, handler, f1eOwner1(), opened.Reference, `{}`, "new-key")
 	f1iAssertProblem(t, otherKey, http.StatusConflict, "/draft", "draft_missing")
-	if got := f1lSnapshot(t, st); got != before {
+	if f1lSnapshot(t, st) != before {
 		t.Fatalf("second submission with a new key changed stored state")
 	}
 }
@@ -428,7 +445,7 @@ func TestF1lWarningsMustBeAcknowledgedBeforeStoringAnything(t *testing.T) {
 	if !strings.Contains(missing.Body.String(), "input_output_ratio_high") {
 		t.Fatalf("warning refusal does not name the code: %s", missing.Body.String())
 	}
-	if got := f1lSnapshot(t, st); got != before {
+	if f1lSnapshot(t, st) != before {
 		t.Fatalf("unacknowledged warning changed stored state")
 	}
 
@@ -436,7 +453,7 @@ func TestF1lWarningsMustBeAcknowledgedBeforeStoringAnything(t *testing.T) {
 		`{"acknowledged_warnings":["other_code"]}`, "warn-unknown")
 	f1iAssertProblem(t, unknown, http.StatusUnprocessableEntity,
 		"/acknowledged_warnings/0", "unknown_code")
-	if got := f1lSnapshot(t, st); got != before {
+	if f1lSnapshot(t, st) != before {
 		t.Fatalf("unknown acknowledgement changed stored state")
 	}
 
@@ -444,7 +461,7 @@ func TestF1lWarningsMustBeAcknowledgedBeforeStoringAnything(t *testing.T) {
 		`{"acknowledged_warnings":["input_output_ratio_high"]}`, "")
 	f1iAssertProblem(t, missingKey, http.StatusBadRequest,
 		"/idempotency_key", "idempotency_key_required")
-	if got := f1lSnapshot(t, st); got != before {
+	if f1lSnapshot(t, st) != before {
 		t.Fatalf("missing idempotency key changed stored state")
 	}
 
@@ -467,19 +484,8 @@ func TestF1lWarningsMustBeAcknowledgedBeforeStoringAnything(t *testing.T) {
 	}
 }
 
-func TestF1lRefusesInvalidDraftAndLeavesStateUnchanged(t *testing.T) {
-	t.Parallel()
-	handler, st := f1iHandler(t)
-	f1iSeedRegistration(t, st, "typereg-1")
-	f1iSeedObligation(t, st, "typereg-1", "ob-1", "2026-12-01", "2027-01-01", "open")
-	opened := f1iOpenReturn(t, handler, "ob-1")
-	f1iDecodeReturn(t, f1iRequest(t, handler, f1eOwner1(), http.MethodPut,
-		f1iDraftPath(opened.Reference),
-		`{"revision":1,"fields":{"box_01_std_sales":"250000.00","box_03_input_vat":"9000.00"}}`),
-		http.StatusOK)
-	before := f1lSnapshot(t, st)
-
-	invalid := f1lSubmit(t, handler, f1eOwner1(), opened.Reference, `{}`, "invalid-key")
+func f1lAssertInvalidDraftRefusal(t *testing.T, invalid *httptest.ResponseRecorder) {
+	t.Helper()
 	if invalid.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("invalid draft status = %d, want 422; body=%s", invalid.Code, invalid.Body.String())
 	}
@@ -505,7 +511,23 @@ func TestF1lRefusesInvalidDraftAndLeavesStateUnchanged(t *testing.T) {
 	if !foundRequired || !foundTotal {
 		t.Fatalf("invalid draft issues = %+v, want missing required pointers", problem.Errors)
 	}
-	if got := f1lSnapshot(t, st); got != before {
+}
+
+func TestF1lRefusesInvalidDraftAndLeavesStateUnchanged(t *testing.T) {
+	t.Parallel()
+	handler, st := f1iHandler(t)
+	f1iSeedRegistration(t, st, "typereg-1")
+	f1iSeedObligation(t, st, "typereg-1", "ob-1", "2026-12-01", "2027-01-01", "open")
+	opened := f1iOpenReturn(t, handler, "ob-1")
+	f1iDecodeReturn(t, f1iRequest(t, handler, f1eOwner1(), http.MethodPut,
+		f1iDraftPath(opened.Reference),
+		`{"revision":1,"fields":{"box_01_std_sales":"250000.00","box_03_input_vat":"9000.00"}}`),
+		http.StatusOK)
+	before := f1lSnapshot(t, st)
+
+	invalid := f1lSubmit(t, handler, f1eOwner1(), opened.Reference, `{}`, "invalid-key")
+	f1lAssertInvalidDraftRefusal(t, invalid)
+	if f1lSnapshot(t, st) != before {
 		t.Fatalf("invalid draft submission changed stored state")
 	}
 
@@ -526,7 +548,7 @@ func TestF1lRefusesInvalidDraftAndLeavesStateUnchanged(t *testing.T) {
 		f1lVersionPath(opened.Reference, 1), "", "not-ready-detail")
 	f1iAssertProblem(t, notReadyDetail, http.StatusConflict,
 		"/registration_reference", "registration_view_not_ready")
-	if got := f1lSnapshot(t, st); got != before {
+	if f1lSnapshot(t, st) != before {
 		t.Fatalf("not-ready view changed stored state")
 	}
 	if _, err := st.Exec(t.Context(),
@@ -546,14 +568,14 @@ func TestF1lRefusesInvalidDraftAndLeavesStateUnchanged(t *testing.T) {
 	} {
 		rec := f1lSubmit(t, handler, tc.actor, opened.Reference, `{}`, "auth-"+tc.name)
 		f1iAssertProblem(t, rec, tc.status, "", "")
-		if got := f1lSnapshot(t, st); got != before {
+		if f1lSnapshot(t, st) != before {
 			t.Fatalf("%s changed stored state", tc.name)
 		}
 	}
 	noPrincipal := f1iRequestNoPrincipal(t, handler, http.MethodPost,
 		f1lSubmitPath(opened.Reference), `{}`)
 	f1iAssertProblem(t, noPrincipal, http.StatusUnauthorized, "", "")
-	if got := f1lSnapshot(t, st); got != before {
+	if f1lSnapshot(t, st) != before {
 		t.Fatalf("missing principal changed stored state")
 	}
 }
@@ -583,7 +605,7 @@ func TestF1lStoredVersionAndHistoryRefuseMutation(t *testing.T) {
 		if _, err := st.Exec(t.Context(), tc.sql, opened.Reference); err == nil {
 			t.Fatalf("%s succeeded, want database refusal", tc.name)
 		}
-		if got := f1lSnapshot(t, st); got != before {
+		if f1lSnapshot(t, st) != before {
 			t.Fatalf("%s changed stored state", tc.name)
 		}
 	}
@@ -660,7 +682,7 @@ func TestF1lRefusesUnusableDraftAndWrongObligationState(t *testing.T) {
 	before := f1lSnapshot(t, st)
 	badContent := f1lSubmit(t, handler, f1eOwner1(), openedBad.Reference, `{}`, "bad-content")
 	f1iAssertProblem(t, badContent, http.StatusConflict, "/draft", "draft_not_valid")
-	if got := f1lSnapshot(t, st); got != before {
+	if f1lSnapshot(t, st) != before {
 		t.Fatal("draft_not_valid content refusal changed stored state")
 	}
 	malformed := f1lSubmit(t, handler, f1eOwner1(), openedBad.Reference, `{`, "malformed-body")
@@ -668,7 +690,7 @@ func TestF1lRefusesUnusableDraftAndWrongObligationState(t *testing.T) {
 	wrongMethod := f1lRequest(t, handler, f1eOwner1(), http.MethodGet,
 		f1lSubmitPath(openedBad.Reference), "", "")
 	f1iAssertProblem(t, wrongMethod, http.StatusMethodNotAllowed, "", "")
-	if got := f1lSnapshot(t, st); got != before {
+	if f1lSnapshot(t, st) != before {
 		t.Fatal("malformed body or wrong method changed stored state")
 	}
 
@@ -686,7 +708,7 @@ func TestF1lRefusesUnusableDraftAndWrongObligationState(t *testing.T) {
 	before = f1lSnapshot(t, st)
 	missingDef := f1lSubmit(t, handler, f1eOwner1(), openedDef.Reference, `{}`, "missing-def")
 	f1iAssertProblem(t, missingDef, http.StatusConflict, "/draft", "draft_not_valid")
-	if got := f1lSnapshot(t, st); got != before {
+	if f1lSnapshot(t, st) != before {
 		t.Fatal("draft_not_valid definition refusal changed stored state")
 	}
 
@@ -703,7 +725,7 @@ func TestF1lRefusesUnusableDraftAndWrongObligationState(t *testing.T) {
 	before = f1lSnapshot(t, st)
 	invalidState := f1lSubmit(t, handler, f1eOwner1(), openedState.Reference, `{}`, "invalid-state")
 	f1iAssertProblem(t, invalidState, http.StatusConflict, "/obligation", "invalid_state")
-	if got := f1lSnapshot(t, st); got != before {
+	if f1lSnapshot(t, st) != before {
 		t.Fatal("invalid_state refusal changed stored state")
 	}
 }
