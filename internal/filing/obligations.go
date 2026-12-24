@@ -125,8 +125,9 @@ func ObligationReference(registrationReference, returnType, periodStart string) 
 
 // DeriveObligations computes the periods an active, scheduled, non-exempt,
 // non-dormant registration owes from its effective start through the pack's
-// horizon. It is a pure function of the view facts, the pack and the
-// statutory local day.
+// horizon. Periods whose window opened on or before the statutory local day
+// are back periods: they are returned open with the pack grace due date. It is
+// a pure function of the view facts, the pack and the statutory local day.
 func DeriveObligations(view RegistrationView, pack *countrypack.Pack, asOf string) ([]Obligation, error) {
 	return deriveObligations(view, pack, asOf, asOf)
 }
