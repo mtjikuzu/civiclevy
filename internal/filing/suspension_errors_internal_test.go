@@ -46,20 +46,29 @@ func TestF3bLifecycleQueryErrorsArePropagated(t *testing.T) {
 				return err
 			}(),
 			func() error {
-				_, err := updateLifecycleView(ctx, tx, view, event, payload, true, false, now)
+				_, err := updateLifecycleView(ctx, tx, view, lifecycleUpdate{
+					event: event, payload: payload, suspend: true, now: now,
+				})
 				return err
 			}(),
 			cancelSuspendedObligations(ctx, tx, view, event.ID, lifecycleActor, "2026-08-10", now),
-			restoreSuspendedObligations(ctx, tx, view, event.ID, lifecycleActor, "2026-11-05", now),
+			restoreSuspendedObligations(ctx, tx, view, lifecycleAction{
+				sourceEvent: event.ID, actor: lifecycleActor, day: "2026-11-05", now: now,
+			}),
 			cancelSuspendedObligation(ctx, tx, view, cancellableObligation{
 				reference: "obligation-error", state: ObligationScheduled, revision: 1,
 			}, event.ID, lifecycleActor, now),
 			restoreSuspendedObligation(ctx, tx, view, restorableObligation{
 				reference: "obligation-error", opensOn: "2026-11-01",
 				effectiveDue: "2026-12-21", revision: 2,
-			}, event.ID, lifecycleActor, "2026-11-05", now),
-			appendMovedObligationHistory(ctx, tx, "obligation-error", ObligationCancelled,
-				ObligationScheduled, obligationCauseResumption, event.ID, lifecycleActor, now),
+			}, lifecycleAction{
+				sourceEvent: event.ID, actor: lifecycleActor, day: "2026-11-05", now: now,
+			}),
+			appendMovedObligationHistory(ctx, tx, obligationHistoryMove{
+				reference: "obligation-error", fromState: ObligationCancelled,
+				toState: ObligationScheduled, cause: obligationCauseResumption,
+				sourceEvent: event.ID, actor: lifecycleActor, now: now,
+			}),
 			publishObligationCancelled(ctx, tx, view, "obligation-error", event.ID, now),
 			(&ViewProjector{}).resumeRegistration(ctx, tx, view, event.ID, lifecycleActor, "2026-11-05", now),
 		}

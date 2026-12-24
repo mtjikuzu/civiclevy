@@ -138,13 +138,7 @@ func markObligationState(t *testing.T, st *store.Store, registration, periodStar
 
 func TestF3bSuspensionAndResumptionMoveObligations(t *testing.T) {
 	t.Parallel()
-	pack := f1dReferencePack(t)
-	pack.Filing.ObligationHorizonMonths = 4
-	at := time.Date(2026, 8, 10, 12, 0, 0, 0, time.UTC)
-	const registration = "typereg-vat"
-	reader := &fakeSnapshotReader{responses: map[string]snapshotResponse{
-		registration: {snapshot: monthlySnapshotFrom(registration, "2026-06-01", at)},
-	}}
+	pack, at, registration, reader := lifecyclePackAndReader(t, 4, "2026-06-01")
 	st, receiver := newSuspensionReceiver(t, pack, reader, at)
 	startLifecycleRegistration(t, receiver, registration, "2026-06-01")
 	markObligationState(t, st, registration, "2026-07-01", filing.ObligationOverdue)
@@ -157,9 +151,36 @@ func TestF3bSuspensionAndResumptionMoveObligations(t *testing.T) {
 
 	suspend := lifecycleEvent(t, "evt-suspend-f3b", filing.EventTypeTypeRegistrationSuspended,
 		"type_registration_suspended", registration, "2026-08-10")
-	if err := receiver.Receive(t.Context(), filing.Destination, suspend); err != nil {
-		t.Fatalf("receive suspension: %v", err)
+	receiveLifecycle(t, receiver, suspend)
+	assertSuspensionMovedObligations(t, st, registration, suspend.ID, augustDue)
+
+	resume := lifecycleEvent(t, "evt-resume-f3b", filing.EventTypeTypeRegistrationReactivated,
+		"type_registration_reactivated", registration, "2026-11-05")
+	receiveLifecycle(t, receiver, resume)
+	assertResumptionMovedObligations(t, st, registration, resume.ID, novemberDue)
+}
+
+func lifecyclePackAndReader(t *testing.T, horizon int, effectiveStart string) (*countrypack.Pack, time.Time, string, *fakeSnapshotReader) {
+	t.Helper()
+	pack := f1dReferencePack(t)
+	pack.Filing.ObligationHorizonMonths = horizon
+	at := time.Date(2026, 8, 10, 12, 0, 0, 0, time.UTC)
+	const registration = "typereg-vat"
+	reader := &fakeSnapshotReader{responses: map[string]snapshotResponse{
+		registration: {snapshot: monthlySnapshotFrom(registration, effectiveStart, at)},
+	}}
+	return pack, at, registration, reader
+}
+
+func receiveLifecycle(t *testing.T, receiver *filing.ViewReceiver, event filing.Event) {
+	t.Helper()
+	if err := receiver.Receive(t.Context(), filing.Destination, event); err != nil {
+		t.Fatalf("receive %s: %v", event.Type, err)
 	}
+}
+
+func assertSuspensionMovedObligations(t *testing.T, st *store.Store, registration, sourceEvent, augustDue string) {
+	t.Helper()
 	afterSuspend := readLifecycleObligations(t, st, registration)
 	if got := afterSuspend["2026-07-01"]; got.state != filing.ObligationOverdue || got.cancelReason != "" {
 		t.Fatalf("July obligation after suspension = %+v, want overdue unchanged", got)
@@ -174,13 +195,11 @@ func TestF3bSuspensionAndResumptionMoveObligations(t *testing.T) {
 			t.Fatalf("period %s after suspension = %+v, want cancelled with cause suspension", period, got)
 		}
 	}
-	assertSuspensionStateAndEvents(t, st, registration, suspend.ID)
+	assertSuspensionStateAndEvents(t, st, registration, sourceEvent)
+}
 
-	resume := lifecycleEvent(t, "evt-resume-f3b", filing.EventTypeTypeRegistrationReactivated,
-		"type_registration_reactivated", registration, "2026-11-05")
-	if err := receiver.Receive(t.Context(), filing.Destination, resume); err != nil {
-		t.Fatalf("receive resumption: %v", err)
-	}
+func assertResumptionMovedObligations(t *testing.T, st *store.Store, registration, sourceEvent, novemberDue string) {
+	t.Helper()
 	afterResume := readLifecycleObligations(t, st, registration)
 	for _, period := range []string{"2026-09-01", "2026-10-01"} {
 		if got := afterResume[period]; got.state != filing.ObligationCancelled ||
@@ -202,7 +221,7 @@ func TestF3bSuspensionAndResumptionMoveObligations(t *testing.T) {
 	if len(afterResume) != 9 {
 		t.Fatalf("obligations after resumption = %d, want 9", len(afterResume))
 	}
-	assertResumptionStateAndEvents(t, st, registration, resume.ID)
+	assertResumptionStateAndEvents(t, st, registration, sourceEvent)
 }
 
 func assertSuspensionStateAndEvents(t *testing.T, st *store.Store,
@@ -457,9 +476,16 @@ func TestF3bTaxpayerSuspensionAppliesToEveryRegistration(t *testing.T) {
 	startLifecycleRegistration(t, receiver, second, "2026-06-01")
 	suspend := lifecycleEvent(t, "evt-taxpayer-suspend", filing.EventTypeTaxpayerSuspended,
 		"taxpayer_suspended", "", "2026-08-10")
-	if err := receiver.Receive(t.Context(), filing.Destination, suspend); err != nil {
-		t.Fatalf("receive taxpayer suspension: %v", err)
-	}
+	receiveLifecycle(t, receiver, suspend)
+	assertTaxpayerSuspendedRegistrations(t, st, first, second)
+	reactivate := lifecycleEvent(t, "evt-taxpayer-reactivate", filing.EventTypeTaxpayerReactivated,
+		"taxpayer_reactivated", "", "2026-11-05")
+	receiveLifecycle(t, receiver, reactivate)
+	assertTaxpayerReactivatedRegistrations(t, st, first, second)
+}
+
+func assertTaxpayerSuspendedRegistrations(t *testing.T, st *store.Store, first, second string) {
+	t.Helper()
 	for _, registration := range []string{first, second} {
 		view := readStoredView(t, st, registration)
 		if view.state != "active" || view.parentState != "suspended" || view.revision != 2 {
@@ -476,11 +502,10 @@ func TestF3bTaxpayerSuspensionAppliesToEveryRegistration(t *testing.T) {
 			}
 		}
 	}
-	reactivate := lifecycleEvent(t, "evt-taxpayer-reactivate", filing.EventTypeTaxpayerReactivated,
-		"taxpayer_reactivated", "", "2026-11-05")
-	if err := receiver.Receive(t.Context(), filing.Destination, reactivate); err != nil {
-		t.Fatalf("receive taxpayer reactivation: %v", err)
-	}
+}
+
+func assertTaxpayerReactivatedRegistrations(t *testing.T, st *store.Store, first, second string) {
+	t.Helper()
 	for _, registration := range []string{first, second} {
 		view := readStoredView(t, st, registration)
 		if view.state != "active" || view.parentState != "active" || view.revision != 3 {
