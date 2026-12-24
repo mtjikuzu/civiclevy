@@ -74,10 +74,19 @@ func TestF1fServesReturnDefinitionsThroughHTTP(t *testing.T) {
 	if err := json.Unmarshal(list.Body.Bytes(), &definitions); err != nil {
 		t.Fatalf("decode definitions list: %v; body=%s", err, list.Body.String())
 	}
-	if len(definitions) != 1 {
-		t.Fatalf("definitions = %d, want 1", len(definitions))
+	if len(definitions) != 2 {
+		t.Fatalf("definitions = %d, want 2", len(definitions))
 	}
-	assertReferenceDefinition(t, definitions[0])
+	var vat filing.ReturnDefinition
+	for _, def := range definitions {
+		if def.ReturnType == "vat_monthly" {
+			vat = def
+		}
+	}
+	if vat.ReturnType == "" {
+		t.Fatal("definitions list has no vat_monthly entry")
+	}
+	assertReferenceDefinition(t, vat)
 
 	item := f1fRequest(t, handler, http.MethodGet, filing.ReturnDefinitionsPath+"/vat_monthly?date=2026-12-01")
 	if item.Code != http.StatusOK || item.Header().Get("Content-Type") != "application/json" {
@@ -173,6 +182,14 @@ func f1fTwoVersionPack(t *testing.T) *countrypack.Pack {
 	if err != nil {
 		t.Fatalf("read reference definition: %v", err)
 	}
+	incomeData, err := os.ReadFile("../countrypack/packs/republic-of-example/income_annual-v1.json")
+	if err != nil {
+		t.Fatalf("read income definition: %v", err)
+	}
+	var income map[string]any
+	if err := json.Unmarshal(incomeData, &income); err != nil {
+		t.Fatalf("decode income definition: %v", err)
+	}
 	var main map[string]any
 	if err := json.Unmarshal(mainData, &main); err != nil {
 		t.Fatalf("decode reference pack: %v", err)
@@ -199,6 +216,7 @@ func f1fTwoVersionPack(t *testing.T) *countrypack.Pack {
 	setReturnDefinitionFiles(t, main, []any{"republic-of-example/vat_monthly-v1.json", "republic-of-example/vat_monthly-v2.json"})
 	files := fstest.MapFS{}
 	f1fAddJSON(t, files, "packs/republic-of-example.json", main)
+	f1fAddJSON(t, files, "packs/republic-of-example/income_annual-v1.json", income)
 	f1fAddJSON(t, files, "packs/republic-of-example/vat_monthly-v1.json", first)
 	f1fAddJSON(t, files, "packs/republic-of-example/vat_monthly-v2.json", second)
 	pack, err := countrypack.LoadWithFS(files, "packs/republic-of-example.json", f1fClock())
