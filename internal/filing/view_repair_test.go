@@ -343,7 +343,7 @@ func TestF1cNextEventRestoresStaleViewAndRefusesOlderSnapshot(t *testing.T) {
 	}
 }
 
-func TestF1cDetailsRefreshFailuresAndContiguousAdvance(t *testing.T) {
+func TestF1cFailedSnapshotReadsMarkViewStale(t *testing.T) {
 	t.Parallel()
 	c := clock.NewFixedClock(inboxInstant)
 	reader := &fakeSnapshotReader{responses: map[string]snapshotResponse{}}
@@ -375,7 +375,13 @@ func TestF1cDetailsRefreshFailuresAndContiguousAdvance(t *testing.T) {
 	if got := readStoredView(t, st, detailFailedRef); got.viewState != filing.ViewStale || got.detailsVersion != 3 {
 		t.Fatalf("view after failed details snapshot = %+v, want stale at required version 3", got)
 	}
+}
 
+func TestF1cDetailsRefreshRejectsBadSnapshots(t *testing.T) {
+	t.Parallel()
+	c := clock.NewFixedClock(inboxInstant)
+	reader := &fakeSnapshotReader{responses: map[string]snapshotResponse{}}
+	receiver, _, _, st := newRepairHarness(t, reader, c)
 	for i, tc := range []struct {
 		name string
 		snap func(string) filing.Snapshot
@@ -408,6 +414,13 @@ func TestF1cDetailsRefreshFailuresAndContiguousAdvance(t *testing.T) {
 			t.Fatalf("%s view = %+v, want stale at required version 3", tc.name, got)
 		}
 	}
+}
+
+func TestF1cContiguousDetailsAdvanceAndIgnoreOlderEvents(t *testing.T) {
+	t.Parallel()
+	c := clock.NewFixedClock(inboxInstant)
+	reader := &fakeSnapshotReader{responses: map[string]snapshotResponse{}}
+	receiver, _, _, st := newRepairHarness(t, reader, c)
 
 	const advanceRef = "typereg-advance"
 	makeReadyVersion(t, receiver, reader, advanceRef)
@@ -455,11 +468,11 @@ func TestF1cDetailsRefreshFailuresAndContiguousAdvance(t *testing.T) {
 	}
 }
 
-func TestF1cMissingViewRepairBootstrappingAndDailyClaims(t *testing.T) {
+func TestF1cRepairMissingViewBootstrappingAndUnchanged(t *testing.T) {
 	t.Parallel()
 	c := clock.NewFixedClock(inboxInstant)
 	reader := &fakeSnapshotReader{responses: map[string]snapshotResponse{}}
-	receiver, repairer, registry, st := newRepairHarness(t, reader, c)
+	receiver, repairer, _, st := newRepairHarness(t, reader, c)
 
 	const missingRef = "typereg-missing"
 	setReaderSnapshot(reader, missingRef, versionedSnapshot(missingRef, 4))
@@ -507,7 +520,13 @@ func TestF1cMissingViewRepairBootstrappingAndDailyClaims(t *testing.T) {
 	if err != nil || result.Status != filing.ViewRepairUnchanged {
 		t.Fatalf("repair ready view = %+v, %v, want unchanged", result, err)
 	}
+}
 
+func TestF1cRunDailyRepairsStaleViews(t *testing.T) {
+	t.Parallel()
+	c := clock.NewFixedClock(inboxInstant)
+	reader := &fakeSnapshotReader{responses: map[string]snapshotResponse{}}
+	receiver, repairer, registry, st := newRepairHarness(t, reader, c)
 	const dailyOne = "typereg-daily-1"
 	const dailyTwo = "typereg-daily-2"
 	for _, ref := range []string{dailyOne, dailyTwo} {
@@ -580,9 +599,8 @@ func (q failingQueryer) QueryRow(context.Context, string, ...any) pgx.Row {
 	return failingRow(q)
 }
 
-func TestF1cGateInputsAndViewEdgeCases(t *testing.T) {
+func TestF1cGateRefusesUnavailableViews(t *testing.T) {
 	t.Parallel()
-	c := clock.NewFixedClock(inboxInstant)
 	readErr := errors.New("view query failed")
 	for _, tc := range []struct {
 		name string
@@ -599,12 +617,18 @@ func TestF1cGateInputsAndViewEdgeCases(t *testing.T) {
 		}
 	}
 	reader := &fakeSnapshotReader{responses: map[string]snapshotResponse{}}
-	receiver, _, _, st := newRepairHarness(t, reader, c)
+	_, _, _, st := newRepairHarness(t, reader, clock.NewFixedClock(inboxInstant))
 	if _, found, err := filing.LoadRegistrationView(t.Context(), st, "typereg-absent"); err != nil || found {
 		t.Fatalf("missing view load found=%v err=%v, want absent", found, err)
 	}
 	assertViewNotReadyConflict(t, runViewCommand(t.Context(), st, "typereg-absent"))
+}
 
+func TestF1cZeroCutoffBootstrappingAndNilReaderEdges(t *testing.T) {
+	t.Parallel()
+	c := clock.NewFixedClock(inboxInstant)
+	reader := &fakeSnapshotReader{responses: map[string]snapshotResponse{}}
+	receiver, _, _, st := newRepairHarness(t, reader, c)
 	const zeroRef = "typereg-zero-cutoff"
 	zero := versionedSnapshot(zeroRef, 2)
 	zero.Cutoff = time.Time{}
@@ -665,7 +689,13 @@ func TestF1cGateInputsAndViewEdgeCases(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("apply details without change: %v", err)
 	}
+}
 
+func TestF1cStaleViewAccountBoundSnapshots(t *testing.T) {
+	t.Parallel()
+	c := clock.NewFixedClock(inboxInstant)
+	reader := &fakeSnapshotReader{responses: map[string]snapshotResponse{}}
+	receiver, _, _, st := newRepairHarness(t, reader, c)
 	const boundStaleRef = "typereg-bound-stale"
 	makeStaleGap(t, receiver, reader, boundStaleRef)
 	setReaderError(reader, boundStaleRef, errors.New("snapshot unavailable"))
@@ -728,7 +758,13 @@ func TestF1cGateInputsAndViewEdgeCases(t *testing.T) {
 	if got := readStoredView(t, st, boundStaleRef); got.viewState != filing.ViewReady || got.detailsVersion != 4 {
 		t.Fatalf("repaired stale bound view = %+v, want ready version 4", got)
 	}
+}
 
+func TestF1cDetailsRefreshOlderAndEmptyReferenceSnapshots(t *testing.T) {
+	t.Parallel()
+	c := clock.NewFixedClock(inboxInstant)
+	reader := &fakeSnapshotReader{responses: map[string]snapshotResponse{}}
+	receiver, _, _, st := newRepairHarness(t, reader, c)
 	const olderDetailsRef = "typereg-details-older-snapshot"
 	makeReadyVersion(t, receiver, reader, olderDetailsRef)
 	olderDetails := versionedSnapshot(olderDetailsRef, 3)

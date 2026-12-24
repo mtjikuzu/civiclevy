@@ -207,7 +207,7 @@ func (r *ViewRepairer) repair(ctx context.Context, ref string) (ViewRepairStatus
 		if err != nil {
 			return err
 		}
-		status, err = applyRepairSnapshot(ctx, tx, ref, snap, locked, lockedFound, now, cutoff)
+		status, err = applyRepairSnapshot(ctx, tx, snap, locked, lockedFound, now, cutoff)
 		return err
 	})
 	if err != nil {
@@ -216,7 +216,7 @@ func (r *ViewRepairer) repair(ctx context.Context, ref string) (ViewRepairStatus
 	return status, nil
 }
 
-func applyRepairSnapshot(ctx context.Context, tx pgx.Tx, ref string, snap Snapshot,
+func applyRepairSnapshot(ctx context.Context, tx pgx.Tx, snap Snapshot,
 	locked RegistrationView, lockedFound bool, now, cutoff time.Time,
 ) (ViewRepairStatus, error) {
 	if lockedFound && locked.ViewState != ViewStale {
@@ -226,12 +226,12 @@ func applyRepairSnapshot(ctx context.Context, tx pgx.Tx, ref string, snap Snapsh
 		if lockedFound {
 			return ViewRepairStale, nil
 		}
-		if err := saveBootstrappingView(ctx, tx, ref, snap, cutoff); err != nil {
+		if err := saveBootstrappingView(ctx, tx, snap.RegistrationReference, snap, cutoff); err != nil {
 			return "", err
 		}
 		return ViewRepairBootstrapping, nil
 	}
-	view := viewFromSnapshot(ref, snap, cutoff)
+	view := viewFromSnapshot(snap.RegistrationReference, snap, cutoff)
 	if lockedFound && viewIsOlderThan(view, locked) {
 		return ViewRepairStale, nil
 	}
