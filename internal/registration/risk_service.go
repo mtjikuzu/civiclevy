@@ -21,7 +21,7 @@ func (s *Service) evaluateRisk(kind string, profile party.Profile, firstImportIn
 }
 
 func (s *Service) previewRisk(ctx context.Context, app Application, now time.Time) (*RiskAssessment, error) {
-	today := now.UTC().Format(time.DateOnly)
+	today := localDay(s.pack, now)
 	first, err := previewFirstImportIntentOn(ctx, s.store, app, today)
 	if err != nil {
 		return nil, err
@@ -76,7 +76,7 @@ type riskPersistInput struct {
 func (s *Service) persistFinalRisk(ctx context.Context, tx pgx.Tx, in riskPersistInput) (*RiskAssessment, error) {
 	app, partyRef, profileRevision := in.app, in.partyRef, in.profileRevision
 	actor, now, requestID := in.actor, in.now, in.requestID
-	today := now.UTC().Format(time.DateOnly)
+	today := localDay(s.pack, now)
 	first, err := recordFirstImportIntent(ctx, tx, partyRef, party.ImportIntentDeclared(app.Profile), today)
 	if err != nil {
 		return nil, err

@@ -30,7 +30,7 @@ func e5eFixture(t *testing.T, archiveEnabled bool) (*e5bFixture, TransferCase) {
 	}
 	pack.PhysicalArchive.Enabled = archiveEnabled
 	open := NewLocalOpenCasesAdapter()
-	filing := NewLocalSuspensionFilingAdapter()
+	filing := newSuspensionFilingAdapter()
 	s := newTestServerWithPack(t, pack, WithOpenCasesPort(open), WithSuspensionFilingPort(filing))
 	fx := openE5bFixture(t, s, open, filing, approveIndividual(t, s))
 	fx.handOver(t)

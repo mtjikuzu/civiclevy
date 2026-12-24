@@ -31,7 +31,7 @@ type typeClosureScope struct {
 // returns scoped=false and leaves parent deregistration behaviour untouched.
 func (s *Service) typeClosureScopeTx(ctx context.Context, db store.DBTX,
 	reference string) (typeClosureScope, bool, error) {
-	statusReq, found, err := loadTypeStatusRequest(ctx, db, reference, false)
+	statusReq, found, err := loadTypeStatusRequest(ctx, db, reference, false, s.pack)
 	if err != nil {
 		return typeClosureScope{}, false, err
 	}
@@ -145,7 +145,7 @@ func (s *Service) planTypeClosureVerification(ctx context.Context, tx pgx.Tx, da
 		StatusReq:   *backing,
 		Actor:       actor,
 		Now:         now,
-		Today:       now.UTC().Format(isoDateLayout),
+		Today:       localDay(s.pack, now),
 		TypeClosure: true,
 	}
 	planned, err := s.planGroundVerification(ctx, tx, eval, verificationReq, nil)
@@ -384,7 +384,7 @@ func (s *Service) WithdrawTypeStatus(ctx context.Context, actor auth.Principal, 
 
 func (s *Service) withdrawTypeStatusCore(ctx context.Context, tx pgx.Tx, in typeClosureWithdrawalInput) (TypeRegistration, error) {
 	actor, requestID, tin, reference, statusReference, req, now := in.actor, in.requestID, in.tin, in.reference, in.statusReference, in.req, in.now
-	reference, err := resolveTypeStatusReference(ctx, tx, reference, statusReference)
+	reference, err := resolveTypeStatusReference(ctx, tx, reference, statusReference, s.pack)
 	if err != nil {
 		return TypeRegistration{}, err
 	}
@@ -392,7 +392,7 @@ func (s *Service) withdrawTypeStatusCore(ctx context.Context, tx pgx.Tx, in type
 	if err != nil {
 		return TypeRegistration{}, err
 	}
-	statusReq, found, err := loadTypeStatusRequestForRegistration(ctx, tx, data.reg.Reference, statusReference, true)
+	statusReq, found, err := loadTypeStatusRequestForRegistration(ctx, tx, data.reg.Reference, statusReference, true, s.pack)
 	if err != nil {
 		return TypeRegistration{}, err
 	}
@@ -447,7 +447,7 @@ func (s *Service) applyTypeStatusWithdrawalTx(ctx context.Context, tx pgx.Tx, in
 func (s *Service) withdrawTypeClosureAsTaxpayerCore(ctx context.Context, tx pgx.Tx,
 	in typeClosureTaxpayerWithdrawalInput) (TaxpayerStatusView, error) {
 	actor, requestID, tin, statusReference, req, now, today := in.actor, in.requestID, in.tin, in.statusReference, in.req, in.now, in.today
-	statusReq, found, err := loadTypeStatusRequest(ctx, tx, statusReference, true)
+	statusReq, found, err := loadTypeStatusRequest(ctx, tx, statusReference, true, s.pack)
 	if err != nil {
 		return TaxpayerStatusView{}, err
 	}

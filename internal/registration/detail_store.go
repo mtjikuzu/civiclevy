@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
@@ -82,9 +83,9 @@ func projectDetailsAt(ctx context.Context, db store.DBTX, reg *TypeRegistration,
 	return err
 }
 
-func hydrateDatedRegistration(ctx context.Context, db store.DBTX, reg *TypeRegistration, day string) error {
+func hydrateDatedRegistration(ctx context.Context, db store.DBTX, reg *TypeRegistration, day string, packs ...*countrypack.Pack) error {
 	if err := projectDetails(ctx, db, reg, day); err != nil {
 		return err
 	}
-	return hydrateTypeRegistration(ctx, db, reg)
+	return hydrateTypeRegistration(ctx, db, reg, packs...)
 }

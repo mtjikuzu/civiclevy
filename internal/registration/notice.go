@@ -57,7 +57,7 @@ func NewNoticeReceiver(st *store.Store, c clock.Clock, pack *countrypack.Pack) d
 		if err != nil {
 			return fmt.Errorf("resolve notice owner: %w", err)
 		}
-		language, notices := owner.render(event, family, pack.DefaultLanguage)
+		language, notices := owner.render(event, family, pack.DefaultLanguage, pack)
 		batch := noticeBatch{language: language, office: owner.office, recordedAt: c.Now()}
 		for _, n := range notices {
 			if err := saveOwnerNotice(ctx, tx, event, pack, batch, n); err != nil {
@@ -69,14 +69,18 @@ func NewNoticeReceiver(st *store.Store, c clock.Clock, pack *countrypack.Pack) d
 	return delivery.NewLocalReceiver(st, c, delivery.WithReceiverName(NoticeDestination), delivery.WithApply(apply))
 }
 
-func (o noticeOwner) render(event outbox.Event, family countrypack.NoticeFamily, defaultLanguage string) (string, []renderedNotice) {
+func (o noticeOwner) render(event outbox.Event, family countrypack.NoticeFamily, defaultLanguage string, packs ...*countrypack.Pack) (string, []renderedNotice) {
 	contact := o.profile.Contact
 	if contact == nil {
 		contact = &party.Contact{}
 	}
 	language := cmp.Or(stringValue(contact.Language), defaultLanguage)
 	preference := cmp.Or(stringValue(contact.CorrespondencePreference), stringValue(o.profile.CorrespondencePreference), stringValue(contact.Correspondence))
-	templates := family.Active(language, event.Time.UTC().Format(time.DateOnly))
+	var pack *countrypack.Pack
+	if len(packs) > 0 {
+		pack = packs[0]
+	}
+	templates := family.Active(language, localDay(pack, event.Time))
 	if len(templates) == 0 {
 		return language, []renderedNotice{{reason: "no_template"}}
 	}

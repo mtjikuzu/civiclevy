@@ -22,7 +22,7 @@ const (
 
 func (s *Service) expirePasses(ctx context.Context, tx pgx.Tx, actor domain.PrincipalID, requestID string, now time.Time, out *DueWorkResult) error {
 	// A future due-work date must not retire a still-usable pass early.
-	due, err := duePasses(ctx, tx, min(out.Day, now.UTC().Format(time.DateOnly)))
+	due, err := duePasses(ctx, tx, min(out.Day, localDay(s.pack, now)))
 	if err != nil {
 		return err
 	}
@@ -31,7 +31,7 @@ func (s *Service) expirePasses(ctx context.Context, tx pgx.Tx, actor domain.Prin
 		if err != nil {
 			return err
 		}
-		if p.State != passLive || p.stateAt(now) != passExpired {
+		if p.State != passLive || p.stateAt(now, s.pack) != passExpired {
 			continue
 		}
 		if err := transitionPass(ctx, tx, p, passExpired); err != nil {
@@ -91,7 +91,7 @@ func (s *Service) passAction(ctx context.Context, actor auth.Principal, requestI
 		if rev != p.Revision {
 			return result{}, refuse(p.Identifier, app.Office, ErrStaleRevision)
 		}
-		if !p.liveAt(now) {
+		if !p.liveAt(now, s.pack) {
 			return result{}, refuse(p.Identifier, app.Office, domain.NewConflict(domain.ReasonTradingPermitStateRefused, "/pass", "pass is not live"))
 		}
 		err = s.recordPassAction(ctx, tx, p, passEvent{

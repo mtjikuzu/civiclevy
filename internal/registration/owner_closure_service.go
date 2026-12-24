@@ -120,7 +120,7 @@ func (s *Service) proposeOwnerClosure(ctx context.Context, actor auth.Principal,
 		}
 		proposed := TaxpayerStatusDeregistered
 		proposal := TaxpayerStatusProposalRequest{Revision: req.Revision, ProposedState: &proposed, Reason: &ground, EventDate: &req.EventDate, Verification: &DeregistrationVerificationRequest{Ground: &ground}}
-		return s.proposeTaxpayerStatusCore(ctx, tx, taxpayerStatusProposalInput{owner: true, actor: actor, requestID: requestID, tin: tin, req: proposal, now: now, today: now.Format(isoDateLayout)})
+		return s.proposeTaxpayerStatusCore(ctx, tx, taxpayerStatusProposalInput{owner: true, actor: actor, requestID: requestID, tin: tin, req: proposal, now: now, today: localDay(s.pack, now)})
 	})
 }
 

@@ -94,7 +94,7 @@ func (s *Service) checkDigitalDeadline(ctx context.Context, tx pgx.Tx, app Appli
 	if due.After(next) {
 		return nil
 	}
-	action, episode := "digital_vat_review", due.UTC().Format(time.RFC3339Nano)
+	action, episode := "digital_vat_review", due.In(time.UTC).Format(time.RFC3339Nano)
 	if !due.After(now) {
 		action, episode = reviewAction, strconv.Itoa(app.Revision)
 	}
