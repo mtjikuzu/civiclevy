@@ -138,9 +138,15 @@ func Build(st *store.Store, pack *countrypack.Pack, c clock.Clock, getenv func(s
 	filingProjection := simulatedfiling.NewLocalScheduleProjection()
 	regOpts = append(regOpts,
 		registration.WithFilingSimulation(filingSimulation),
-		registration.WithSuspensionFilingPort(suspensionFiling),
 		registration.WithOpenedPeriodsPort(filingProjection),
 	)
+	if config.filingStore != nil {
+		comparison := filing.NewInstructionReceiver(config.filingStore, c, pack)
+		regOpts = append(regOpts,
+			registration.WithSuspensionFilingPort(newFilingInstructionBridge(suspensionFiling, comparison)))
+	} else {
+		regOpts = append(regOpts, registration.WithSuspensionFilingPort(suspensionFiling))
+	}
 	regSvc := registration.NewService(st, pack, dupSvc, taxpayerAllocator{svc: tinSvc}, writer, c,
 		regOpts...)
 	regHandler := registration.NewHandler(regSvc)
@@ -190,6 +196,8 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 		server.WithRoute(filing.ReturnDefinitionsPath+"/", definitions),
 	}
 	if services != nil {
+		opts = append(opts,
+			server.WithRoute(filing.DerivationComparisonsPath, filing.NewComparisonHandler(services.FilingStore)))
 		opts = append(opts, services.Routes...)
 	}
 	return opts

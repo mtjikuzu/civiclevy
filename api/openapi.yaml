@@ -805,6 +805,44 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/filing-derivation-comparisons:
+    get:
+      operationId: get_api_v1_filing_derivation_comparisons
+      tags: [Filing]
+      summary: List derivation comparisons
+      description: Lists where Filing's derivation from registration facts and the registry's published version 1 instructions agree or differ. Records are append-only and ordered newest first. Optional filters narrow the list by result or instruction kind.
+      x-access-policy:
+        roles: [auditor, checker, commissioner, maker, supervisor]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Officers with an assigned active office (maker, checker, supervisor, commissioner or auditor) may list derivation comparisons; no office or ownership match runs in the handler.
+      parameters:
+        - name: result
+          in: query
+          required: false
+          description: Filter comparisons by outcome.
+          schema: { type: string, enum: [agree, differ] }
+        - name: kind
+          in: query
+          required: false
+          description: Filter comparisons by Filing instruction kind.
+          schema: { type: string, enum: [start, pause, resume, truncate, restore, year_end, stub] }
+      responses:
+        '200':
+          description: Derivation comparisons
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/DerivationComparison' }
+              examples:
+                example: { $ref: '#/components/examples/DerivationComparisonListExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/return-definitions:
     get:
       operationId: get_api_v1_return_definitions
@@ -12838,6 +12876,28 @@ components:
           type: array
           items: { $ref: '#/components/schemas/FieldIssue' }
         identity_issued: { type: boolean }
+    DerivationComparison:
+      type: object
+      required: [kind, reference, instruction_periods, derived_periods, result, recorded_at]
+      properties:
+        kind: { type: string, enum: [start, pause, resume, truncate, restore, year_end, stub] }
+        reference: { type: string, description: Stable reference of the instruction message. }
+        registration_reference: { type: string, description: Registration the comparison covers when one is known. }
+        instruction_periods:
+          type: array
+          items: { $ref: '#/components/schemas/DerivationComparisonPeriod' }
+        derived_periods:
+          type: array
+          items: { $ref: '#/components/schemas/DerivationComparisonPeriod' }
+        result: { type: string, enum: [agree, differ] }
+        recorded_at: { type: string, format: date-time }
+    DerivationComparisonPeriod:
+      type: object
+      required: [start, end]
+      properties:
+        start: { type: string, format: date }
+        end: { type: string, format: date, description: Exclusive end day. }
+        due_date: { type: string, format: date, description: Due date stated by an instruction when present. }
     ReturnDefinition:
       type: object
       required: [return_type, version, edition, effective_from, fields, tax_due_field, nil_template, channels]
@@ -14607,6 +14667,17 @@ components:
         export_role: exporter
         eligibility: eligible
         review_indication: standard
+    DerivationComparisonListExample:
+      value:
+        - kind: start
+          reference: evt-example-start
+          registration_reference: typereg-example-vat
+          instruction_periods:
+            - { start: '2026-07-01', end: '2026-08-01' }
+          derived_periods:
+            - { start: '2026-07-01', end: '2026-08-01' }
+          result: agree
+          recorded_at: '2026-07-02T00:00:00Z'
     ReturnDefinitionExample:
       value:
         return_type: vat_monthly

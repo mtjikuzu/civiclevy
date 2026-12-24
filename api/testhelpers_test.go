@@ -99,6 +99,7 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		server.WithRoute(delivery.Path+"/", deliveryHandler),
 		server.WithRoute(filing.ReturnDefinitionsPath, definitions),
 		server.WithRoute(filing.ReturnDefinitionsPath+"/", definitions),
+		server.WithRoute(filing.DerivationComparisonsPath, filing.NewComparisonHandler(nil)),
 		server.WithRoute("/api/v1/pack", countrypack.NewHandler(pack)),
 		server.WithPublicRoute(taxpayer.ValidityPath, taxpayer.NewValidityHandler(tinSvc, signer)),
 		server.WithRoute("/api/v1/audit/", audit.NewTimelineHandler(timelineSvc)),

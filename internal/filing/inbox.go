@@ -141,6 +141,7 @@ type inboxPayload struct {
 	OwnerPrincipal        string        `json:"owner_principal"`
 	TaxType               string        `json:"tax_type"`
 	EffectiveDate         string        `json:"effective_date"`
+	FilingCadence         string        `json:"filing_cadence"`
 	FiscalYearStart       string        `json:"fiscal_year_start"`
 	OrderingKey           string        `json:"ordering_key"`
 	DetailChange          *detailChange `json:"detail_change"`
