@@ -49,17 +49,46 @@ type Result struct {
 // Dispatcher claims durable deliveries with leases, sends them, and records
 // acknowledgements, retry deadlines or dead letters.
 type Dispatcher struct {
-	store    *store.Store
-	clock    clock.Clock
-	cfg      Config
-	registry *Registry
-	logger   *slog.Logger
-	owner    string
+	store             *store.Store
+	clock             clock.Clock
+	cfg               Config
+	registry          *Registry
+	logger            *slog.Logger
+	owner             string
+	sources           []sourceBinding
+	sourceErr         error
+	sourcesConfigured bool
+}
+
+// WithSource registers one outbox source on the dispatcher. Calling it
+// replaces the built-in registry source default; pass RegistrySource too to
+// keep the registry outbox registered alongside another source.
+func WithSource(source Source) Option {
+	return func(d *Dispatcher) {
+		d.sourcesConfigured = true
+		binding, err := bindSource(source)
+		if err != nil {
+			if d.sourceErr == nil {
+				d.sourceErr = err
+			}
+			return
+		}
+		for i := range d.sources {
+			if d.sources[i].spec.Name == binding.spec.Name {
+				if d.sourceErr == nil {
+					d.sourceErr = fmt.Errorf("source %q already registered", binding.spec.Name)
+				}
+				return
+			}
+		}
+		d.sources = append(d.sources, binding)
+	}
 }
 
 // NewDispatcher builds a dispatcher for registry. The registry is the single
 // source of destination subscriptions, grants and senders; destinations not
-// explicitly registered never receive events.
+// explicitly registered never receive events. Without WithSource it reads the
+// built-in registry outbox source.
 func NewDispatcher(st *store.Store, c clock.Clock, cfg Config, registry *Registry, opts ...Option) *Dispatcher {
 	if c == nil {
 		c = clock.RealClock{}
@@ -77,6 +106,9 @@ func NewDispatcher(st *store.Store, c clock.Clock, cfg Config, registry *Registr
 	}
 	for _, opt := range opts {
 		opt(d)
+	}
+	if !d.sourcesConfigured {
+		WithSource(RegistrySource())(d)
 	}
 	return d
 }
@@ -145,22 +177,18 @@ func (d *Dispatcher) dispatchDestination(ctx context.Context, destination string
 func (d *Dispatcher) deliver(ctx context.Context, c claimedEvent, result *Result) error {
 	destination, registered := d.registry.Destination(c.destination)
 	var sendErr error
+	meta := c.meta()
 	switch {
 	case c.payloadError != nil:
 		sendErr = c.payloadError
 	case !registered:
 		sendErr = fmt.Errorf("sender unavailable for destination %s", c.destination)
-	case !d.registry.Subscribed(c.destination, c.event):
+	case !d.registry.subscribed(c.destination, meta):
 		sendErr = fmt.Errorf("destination %s is not subscribed to event %s", c.destination, c.eventID)
-	case destination.Sender == nil:
+	case destination.Sender == nil && destination.EventSender == nil:
 		sendErr = fmt.Errorf("sender unavailable for destination %s", c.destination)
 	default:
-		filtered, filterErr := filterEvent(destination.Grant, c.event)
-		if filterErr != nil {
-			sendErr = fmt.Errorf("filter event %s for destination %s: %w", c.eventID, c.destination, filterErr)
-		} else {
-			sendErr = destination.Sender.Send(ctx, c.destination, filtered)
-		}
+		sendErr = sendFiltered(ctx, destination, c)
 	}
 	if sendErr == nil {
 		if err := d.acknowledge(ctx, c); err != nil {
@@ -205,6 +233,24 @@ func (d *Dispatcher) deliver(ctx context.Context, c claimedEvent, result *Result
 		slog.Int("attempt", c.attempt),
 		slog.String("outcome", outcome))
 	return nil
+}
+
+func sendFiltered(ctx context.Context, destination Destination, c claimedEvent) error {
+	if destination.EventSender != nil {
+		filtered, err := filterDeliveryEvent(destination.Grant, c.message)
+		if err != nil {
+			return fmt.Errorf("filter event %s for destination %s: %w", c.eventID, c.destination, err)
+		}
+		return destination.EventSender.SendEvent(ctx, c.destination, filtered)
+	}
+	if c.message.legacy == nil {
+		return fmt.Errorf("sender for destination %s does not accept source %s events", c.destination, c.source.name())
+	}
+	filtered, err := filterEvent(destination.Grant, *c.message.legacy)
+	if err != nil {
+		return fmt.Errorf("filter event %s for destination %s: %w", c.eventID, c.destination, err)
+	}
+	return destination.Sender.Send(ctx, c.destination, filtered)
 }
 
 // Run dispatches due events immediately and then at the configured poll

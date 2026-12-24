@@ -101,7 +101,8 @@ func buildEventDelivery(st *store.Store, c clock.Clock, getenv func(string) stri
 			return nil, fmt.Errorf("configure event delivery: %w", err)
 		}
 	}
-	dispatcher := delivery.NewDispatcher(st, c, cfg, registry, delivery.WithLogger(logger))
+	dispatcher := delivery.NewDispatcher(st, c, cfg, registry,
+		delivery.WithSource(delivery.RegistrySource()), delivery.WithLogger(logger))
 	return dispatcher, nil
 }
 
