@@ -18,7 +18,9 @@ func TestFilingMigrationsEmbedSchemaConstants(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read Filing migrations: %v", err)
 	}
-	if len(entries) != 1 || entries[0].Name() != "00001_filing_schema_roles.sql" {
-		t.Fatalf("Filing migrations = %v, want schema and roles migration", entries)
+	if len(entries) != 2 ||
+		entries[0].Name() != "00001_filing_schema_roles.sql" ||
+		entries[1].Name() != "00002_core_schema_access.sql" {
+		t.Fatalf("Filing migrations = %v, want schema and roles then core access", entries)
 	}
 }

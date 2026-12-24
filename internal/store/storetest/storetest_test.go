@@ -279,10 +279,11 @@ func TestClonedTemplateKeepsRegistryRoleGrants(t *testing.T) {
 		want  bool
 	}{
 		{name: "registry usage", query: `SELECT has_schema_privilege(current_user, 'registry', 'USAGE')`, want: true},
+		{name: "core usage", query: `SELECT has_schema_privilege(current_user, 'core', 'USAGE')`, want: true},
 		{name: "public usage denied", query: `SELECT has_schema_privilege(current_user, 'public', 'USAGE')`, want: false},
 		{name: "taxpayer select", query: `SELECT has_table_privilege(current_user, 'registry.taxpayer', 'SELECT')`, want: true},
 		{name: "taxpayer insert", query: `SELECT has_table_privilege(current_user, 'registry.taxpayer', 'INSERT')`, want: true},
-		{name: "audit record update denied", query: `SELECT has_table_privilege(current_user, 'registry.audit_record', 'UPDATE')`, want: false},
+		{name: "audit record update denied", query: `SELECT has_table_privilege(current_user, 'core.audit_record', 'UPDATE')`, want: false},
 		{
 			name: "default privileges copied",
 			query: `SELECT EXISTS (
