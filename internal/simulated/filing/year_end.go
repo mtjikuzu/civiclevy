@@ -30,6 +30,7 @@ type YearEndInstruction struct {
 	Taxpayer         string    `json:"taxpayer"`
 	PreviousYearEnd  string    `json:"previous_year_end"`
 	NewYearEnd       string    `json:"new_year_end"`
+	EffectiveDate    string    `json:"effective_date,omitempty"`
 	TaxpayerRevision int       `json:"taxpayer_revision"`
 	Instruction      string    `json:"instruction"`
 	CreatedAt        time.Time `json:"created_at"`
@@ -54,6 +55,7 @@ func yearEndInstructionFromEvent(event outbox.Event) (YearEndInstruction, error)
 		Taxpayer:         change.Taxpayer,
 		PreviousYearEnd:  change.PreviousYearEnd,
 		NewYearEnd:       change.NewYearEnd,
+		EffectiveDate:    change.EffectiveDate,
 		YearEndPeriod:    change.YearEndPeriod,
 		TaxpayerRevision: change.TaxpayerRevision,
 		Instruction:      YearEndInstructionStub,

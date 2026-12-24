@@ -131,6 +131,8 @@ func (p *ViewProjector) Apply(ctx context.Context, tx pgx.Tx, event Event) error
 		EventTypeSegmentationRecorded, EventTypeAnnualSegmentation,
 		EventTypeTransferSegmentChanged:
 		return p.applyAssignment(ctx, tx, event, payload)
+	case EventTypeYearEndChange:
+		return p.applyYearEnd(ctx, tx, event, payload)
 	default:
 		return nil
 	}

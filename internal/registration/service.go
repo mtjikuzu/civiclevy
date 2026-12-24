@@ -2909,7 +2909,7 @@ func (s *Service) completeAmendmentWithConfirmation(ctx context.Context, tx pgx.
 	if err := s.publishOwnership(ctx, tx, app, priorProfile, completion); err != nil {
 		return result{}, err
 	}
-	if err := s.queueApprovedFollowUps(ctx, tx, amendmentActivityInput{target: target, priorProfile: priorProfile, app: app, taxpayer: taxpayer, actor: actor, now: now, requestID: requestID}); err != nil {
+	if err := s.queueApprovedFollowUps(ctx, tx, amendmentActivityInput{target: target, priorProfile: priorProfile, app: app, taxpayer: taxpayer, actor: actor, now: now, effectiveDate: resolveEffectiveDate(completion.effectiveDate, now, s.pack), requestID: requestID}); err != nil {
 		return result{}, err
 	}
 	if err := s.finishTierApproval(ctx, tx, &app, commit.route, completion); err != nil {
@@ -2974,13 +2974,14 @@ func (s *Service) finishAmendmentCommit(ctx context.Context, tx pgx.Tx, app Appl
 }
 
 type amendmentActivityInput struct {
-	target       partyRecord
-	priorProfile party.Profile
-	app          Application
-	taxpayer     TaxpayerSummary
-	actor        domain.PrincipalID
-	now          time.Time
-	requestID    string
+	target        partyRecord
+	priorProfile  party.Profile
+	app           Application
+	taxpayer      TaxpayerSummary
+	actor         domain.PrincipalID
+	now           time.Time
+	effectiveDate string
+	requestID     string
 }
 
 func (s *Service) recordAmendmentActivity(ctx context.Context, tx pgx.Tx, in amendmentActivityInput) error {
