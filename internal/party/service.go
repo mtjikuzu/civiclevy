@@ -319,7 +319,7 @@ func (s *Service) newDraftWithReference(actor auth.Principal, req createRequest,
 	if err != nil {
 		return Draft{}, err
 	}
-	today := now.Format(time.DateOnly)
+	today := localDay(s.pack, now)
 	issues := issueList{}
 	kind := choiceValue(req.Kind, "/kind", []string{kindIndividual, kindOrganisation}, &issues)
 	purpose := choiceValue(req.Purpose, purposePointer, []string{purposeFull, purposeLight, PurposeProfileAmendment, PurposeDigitalVAT, PurposeProgramme}, &issues)
@@ -425,7 +425,7 @@ func (s *Service) createDraft(ctx context.Context, actor auth.Principal, request
 	if outcomeErr != nil {
 		return Draft{}, outcomeErr
 	}
-	s.describeDraft(&draft, now.Format(time.DateOnly))
+	s.describeDraft(&draft, localDay(s.pack, now))
 	draft.maskStaffRead(string(actor.ID))
 	return draft, nil
 }
@@ -656,7 +656,7 @@ func (s *Service) Get(ctx context.Context, actor auth.Principal, requestID, refe
 		return Draft{}, outcomeErr
 	}
 	out.Guidance = OwnerGuidance(out.State, out.Owner, string(actor.ID))
-	s.describeDraft(&out, s.clock.Now().UTC().Format(time.DateOnly))
+	s.describeDraft(&out, localDay(s.pack, s.clock.Now()))
 	out.maskStaffRead(string(actor.ID))
 	return out, nil
 }
@@ -703,7 +703,7 @@ func (s *Service) draftEligibility(d Draft) []countrypack.TaxDecision {
 	if len(d.Selections) == 0 {
 		return []countrypack.TaxDecision{}
 	}
-	return EvaluateTaxChoices(d.Profile, d.Selections, s.pack, s.clock.Now().UTC().Format(time.DateOnly), d.Purpose != PurposeProfileAmendment, countrypack.WithEvidenceChannel(d.Source))
+	return EvaluateTaxChoices(d.Profile, d.Selections, s.pack, localDay(s.pack, s.clock.Now()), d.Purpose != PurposeProfileAmendment, countrypack.WithEvidenceChannel(d.Source))
 }
 
 func (s *Service) authorizeRead(actor auth.Principal, d Draft) error {
@@ -822,7 +822,7 @@ func (s *Service) recheckAmendmentSelections(ctx context.Context, tx pgx.Tx, par
 	if err != nil {
 		return err
 	}
-	if issues := RecheckTaxChoices(profile, selections, s.pack, now.Format(time.DateOnly), countrypack.ForProfileAmendment); len(issues) > 0 {
+	if issues := RecheckTaxChoices(profile, selections, s.pack, localDay(s.pack, now), countrypack.ForProfileAmendment); len(issues) > 0 {
 		return &ValidationError{Issues: issues}
 	}
 	return nil
@@ -869,7 +869,7 @@ func (s *Service) Revise(ctx context.Context, actor auth.Principal, requestID, r
 	var updated Draft
 	var outcomeErr error
 	now := s.clock.Now().UTC()
-	today := now.Format(time.DateOnly)
+	today := localDay(s.pack, now)
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		d, refused, txErr := s.openRevisionTx(ctx, tx, actor, requestID, reference)
 		if txErr != nil {
@@ -1006,7 +1006,7 @@ func (s *Service) Completeness(ctx context.Context, actor auth.Principal, reques
 			outcomeErr = refused.cause
 			return nil
 		}
-		missing, invalid, warnings := checkCompleteness(d.Kind, d.Purpose, d.Profile, s.pack, s.clock.Now().UTC().Format(time.DateOnly))
+		missing, invalid, warnings := checkCompleteness(d.Kind, d.Purpose, d.Profile, s.pack, localDay(s.pack, s.clock.Now()))
 		evidence, err := s.draftEvidence(ctx, tx, d)
 		if err != nil {
 			return err

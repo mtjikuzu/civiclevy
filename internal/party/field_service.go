@@ -76,7 +76,7 @@ func (s *Service) fieldDraft(actor auth.Principal, p micro.Packet, ref string, n
 	if err != nil {
 		return Draft{}, err
 	}
-	missing, invalid := CheckCompleteness(draft.Kind, draft.Purpose, draft.Profile, s.pack, now.Format(time.DateOnly))
+	missing, invalid := CheckCompleteness(draft.Kind, draft.Purpose, draft.Profile, s.pack, localDay(s.pack, now))
 	if len(missing)+len(invalid) > 0 {
 		return Draft{}, invalidPacket("incomplete")
 	}

@@ -32,7 +32,7 @@ func (a Acknowledgement) Verify(key ed25519.PublicKey) bool {
 
 // Acknowledge signs the original submission, without disclosing the profile.
 func (s *Signer) Acknowledge(reference string, revision int, submitted time.Time, digest string) Acknowledgement {
-	a := Acknowledgement{Issuer: s.issuer, KeyID: s.keyID, Reference: reference, Revision: revision, SubmittedAt: submitted.UTC().Format(time.RFC3339Nano), Digest: digest}
+	a := Acknowledgement{Issuer: s.issuer, KeyID: s.keyID, Reference: reference, Revision: revision, SubmittedAt: submitted.In(time.UTC).Format(time.RFC3339Nano), Digest: digest}
 	a.Signature = ed25519.Sign(s.privateKey, a.signingInput())
 	return a
 }
