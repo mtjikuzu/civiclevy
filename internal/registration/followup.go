@@ -9,6 +9,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/outbound"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
+	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
 // queueApprovedFollowUps writes every follow-up request implied by the
@@ -39,23 +40,45 @@ func (s *Service) queueApprovedFollowUps(ctx context.Context, tx pgx.Tx, in amen
 		}
 	}
 	if decision.YearEndChange {
+		registration, err := activeIncomeRegistration(ctx, tx, taxpayer.Reference)
+		if err != nil {
+			return err
+		}
+		effectiveDate := in.effectiveDate
+		if effectiveDate == "" {
+			effectiveDate = resolveEffectiveDate("", now, s.pack)
+		}
 		if _, err := outbox.AppendYearEndChange(ctx, tx, outbox.YearEndChangeNotice{
-			Amendment:        app.Reference,
-			Party:            target.Reference,
-			Taxpayer:         taxpayer.Reference,
-			PreviousYearEnd:  decision.PreviousYearEnd,
-			NewYearEnd:       decision.NewYearEnd,
-			YearEndPeriod:    app.YearEndPeriod,
-			TaxpayerRevision: target.Revision + 1,
-			Actor:            string(actor),
-			Office:           officeOr(app.Office, fallbackOffice),
-			RequestID:        requestID,
-			Time:             now,
+			Amendment:             app.Reference,
+			Party:                 target.Reference,
+			Taxpayer:              taxpayer.Reference,
+			RegistrationReference: registration,
+			PreviousYearEnd:       decision.PreviousYearEnd,
+			NewYearEnd:            decision.NewYearEnd,
+			EffectiveDate:         effectiveDate,
+			YearEndPeriod:         app.YearEndPeriod,
+			TaxpayerRevision:      target.Revision + 1,
+			Actor:                 string(actor),
+			Office:                officeOr(app.Office, fallbackOffice),
+			RequestID:             requestID,
+			Time:                  now,
 		}); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func activeIncomeRegistration(ctx context.Context, db store.DBTX, taxpayer string) (string, error) {
+	var reference string
+	err := db.QueryRow(ctx,
+		`SELECT COALESCE((SELECT reference FROM type_registration
+		 WHERE taxpayer = $1 AND type = 'income_tax' AND state = 'active'
+		 ORDER BY requested_at DESC, reference DESC LIMIT 1), '')`, taxpayer).Scan(&reference)
+	if err != nil {
+		return "", err
+	}
+	return reference, nil
 }
 
 func followUpRequests(decision countrypack.ProfileFollowUpDecision, amendment, partyRef, taxpayerRef string, now time.Time) []outbound.Request {
