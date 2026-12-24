@@ -1,0 +1,657 @@
+package formula
+
+import (
+	"fmt"
+	"math/big"
+	"strconv"
+	"strings"
+
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+)
+
+const guardCostLimit uint64 = 10000
+
+// Validate evaluates every declared validation rule and returns every failed
+// rule in declaration order. Missing field values skip the rules that need
+// them so an incomplete draft can still be checked; required-field checks
+// belong to the draft shape layer. Schedules holds row content keyed by
+// schedule code. It never modifies its inputs.
+func Validate(def Definition, inputs, computed map[string]any, schedules map[string][]map[string]any, policy Policy) ([]Issue, error) {
+	_, fields, err := prepare(def, policy)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateInputs(inputs, fields, policy); err != nil {
+		return nil, err
+	}
+	computedTargets := computationTargets(def.Computations)
+	if err := checkValidationRules(def.Validations, fields, computedTargets, policy); err != nil {
+		return nil, err
+	}
+	vars, err := guardVariables(def.Fields, inputs, computed, policy)
+	if err != nil {
+		return nil, err
+	}
+	issues := make([]Issue, 0)
+	for _, rule := range def.Validations {
+		found, err := evaluateRule(rule, fields, inputs, computed, schedules, vars, policy)
+		if err != nil {
+			return nil, err
+		}
+		issues = append(issues, found...)
+	}
+	return issues, nil
+}
+
+func computationTargets(comps []Computation) map[string]bool {
+	targets := make(map[string]bool, len(comps))
+	for _, comp := range comps {
+		targets[comp.Target] = true
+	}
+	return targets
+}
+
+func checkValidationRules(rules []ValidationRule, fields map[string]Field, computed map[string]bool, policy Policy) error {
+	reasons := make(map[string]bool, len(rules))
+	for _, rule := range rules {
+		if err := checkValidationHeader(rule, reasons); err != nil {
+			return err
+		}
+		if err := checkValidationKind(rule, fields, computed, policy); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkValidationHeader(rule ValidationRule, reasons map[string]bool) error {
+	switch rule.Tier {
+	case TierBlocking, TierWarning, TierPostFiling:
+	default:
+		return fmt.Errorf("%w: validation %q has unknown tier", ErrInvalidDefinition, rule.Reason)
+	}
+	if strings.TrimSpace(rule.Reason) == "" {
+		return fmt.Errorf("%w: validation rule missing reason", ErrInvalidDefinition)
+	}
+	if reasons[rule.Reason] {
+		return fmt.Errorf("%w: validation reason %q repeats", ErrInvalidDefinition, rule.Reason)
+	}
+	reasons[rule.Reason] = true
+	if strings.TrimSpace(rule.Pointer) == "" || !strings.HasPrefix(rule.Pointer, "/") {
+		return fmt.Errorf("%w: validation %q missing pointer", ErrInvalidDefinition, rule.Reason)
+	}
+	switch rule.Kind {
+	case ValidationEqualsComputed, ValidationCompare, ValidationScheduleSumEqual, ValidationRowCompare, ValidationGuard:
+		return nil
+	default:
+		return fmt.Errorf("%w: validation %q has unknown kind", ErrInvalidDefinition, rule.Reason)
+	}
+}
+
+func checkValidationKind(rule ValidationRule, fields map[string]Field, computed map[string]bool, policy Policy) error {
+	switch rule.Kind {
+	case ValidationEqualsComputed:
+		return checkEqualsKind(rule, fields, computed)
+	case ValidationCompare:
+		return checkCompareKind(rule, fields, policy)
+	case ValidationScheduleSumEqual:
+		return checkScheduleSumKind(rule, fields)
+	case ValidationRowCompare:
+		return checkRowCompareKind(rule)
+	case ValidationGuard:
+		return checkGuardKind(rule)
+	default:
+		return nil
+	}
+}
+
+func checkEqualsKind(rule ValidationRule, fields map[string]Field, computed map[string]bool) error {
+	field, ok := fields[rule.Target]
+	if rule.Target == "" || !ok || !computed[rule.Target] {
+		return fmt.Errorf("%w: validation %q target is not a computed field", ErrInvalidDefinition, rule.Reason)
+	}
+	if field.Type != FieldTypeMoney || rule.Tolerance < 0 {
+		return fmt.Errorf("%w: validation %q needs money target and non-negative tolerance", ErrInvalidDefinition, rule.Reason)
+	}
+	return nil
+}
+
+func checkCompareKind(rule ValidationRule, fields map[string]Field, policy Policy) error {
+	left, ok := fields[rule.Left]
+	if !ok {
+		return fmt.Errorf("%w: validation %q names unknown left field", ErrInvalidDefinition, rule.Reason)
+	}
+	if (rule.Right == "") == (rule.Value == "") {
+		return fmt.Errorf("%w: validation %q needs one right operand", ErrInvalidDefinition, rule.Reason)
+	}
+	if rule.Right != "" {
+		right, ok := fields[rule.Right]
+		if !ok || right.Type != left.Type {
+			return fmt.Errorf("%w: validation %q compares different fields", ErrInvalidDefinition, rule.Reason)
+		}
+	} else if _, err := parseValidationLiteral(left.Type, rule.Value, policy); err != nil {
+		return fmt.Errorf("%w: validation %q has invalid value", ErrInvalidDefinition, rule.Reason)
+	}
+	if !validOperator(rule.Operator, left.Type != FieldTypeBoolean) {
+		return fmt.Errorf("%w: validation %q has unsupported operator", ErrInvalidDefinition, rule.Reason)
+	}
+	return nil
+}
+
+func checkScheduleSumKind(rule ValidationRule, fields map[string]Field) error {
+	field, ok := fields[rule.Target]
+	if !ok || field.Type != FieldTypeMoney && field.Type != FieldTypeWholeNumber {
+		return fmt.Errorf("%w: validation %q needs numeric target", ErrInvalidDefinition, rule.Reason)
+	}
+	if rule.Schedule == "" || rule.Column == "" || rule.Tolerance < 0 ||
+		field.Type == FieldTypeWholeNumber && rule.Tolerance != 0 {
+		return fmt.Errorf("%w: validation %q has invalid schedule rule", ErrInvalidDefinition, rule.Reason)
+	}
+	return nil
+}
+
+func checkRowCompareKind(rule ValidationRule) error {
+	if rule.Schedule == "" || rule.Left == "" || (rule.Right == "") == (rule.Value == "") ||
+		!validOperator(rule.Operator, true) {
+		return fmt.Errorf("%w: validation %q has invalid row rule", ErrInvalidDefinition, rule.Reason)
+	}
+	return nil
+}
+
+func checkGuardKind(rule ValidationRule) error {
+	if rule.Name == "" || rule.Expression == "" || rule.Guard.Checked() == nil {
+		return fmt.Errorf("%w: validation %q guard is not compiled", ErrInvalidDefinition, rule.Reason)
+	}
+	return nil
+}
+
+func evaluateRule(rule ValidationRule, fields map[string]Field, inputs, computed map[string]any, schedules map[string][]map[string]any, vars map[string]any, policy Policy) ([]Issue, error) {
+	switch rule.Kind {
+	case ValidationEqualsComputed:
+		return evaluateEqualsComputed(rule, inputs, computed)
+	case ValidationCompare:
+		return evaluateCompare(rule, fields, inputs, computed, policy)
+	case ValidationScheduleSumEqual:
+		return evaluateScheduleSumEquals(rule, fields, inputs, computed, schedules, policy)
+	case ValidationRowCompare:
+		return evaluateRowCompare(rule, schedules, policy)
+	case ValidationGuard:
+		return evaluateGuard(rule, fields, vars)
+	default:
+		return nil, fmt.Errorf("%w: validation %q has unknown kind", ErrInvalidDefinition, rule.Reason)
+	}
+}
+
+func evaluateEqualsComputed(rule ValidationRule, inputs, computed map[string]any) ([]Issue, error) {
+	declaredRaw, ok := inputs[rule.Target]
+	if !ok {
+		return nil, nil
+	}
+	computedRaw, ok := computed[rule.Target]
+	if !ok {
+		return nil, fmt.Errorf("%w: missing computed value for %s", ErrInvalidValue, rule.Target)
+	}
+	declared, ok := declaredRaw.(domain.Money)
+	if !ok {
+		return nil, fmt.Errorf("%w: %s is not money", ErrInvalidValue, rule.Target)
+	}
+	target, ok := computedRaw.(domain.Money)
+	if !ok {
+		return nil, fmt.Errorf("%w: computed %s is not money", ErrInvalidValue, rule.Target)
+	}
+	difference, err := absoluteMoneyDifference(declared, target)
+	if err != nil {
+		return nil, err
+	}
+	if difference.MinorUnits() > rule.Tolerance {
+		return []Issue{newIssue(rule, rule.Pointer)}, nil
+	}
+	return nil, nil
+}
+
+func absoluteMoneyDifference(a, b domain.Money) (domain.Money, error) {
+	if order, err := a.Compare(b); err == nil && order >= 0 {
+		return a.Sub(b)
+	} else if err != nil {
+		return domain.Money{}, err
+	}
+	return b.Sub(a)
+}
+
+func evaluateCompare(rule ValidationRule, fields map[string]Field, inputs, computed map[string]any, policy Policy) ([]Issue, error) {
+	leftField, ok := fields[rule.Left]
+	if !ok {
+		return nil, fmt.Errorf("%w: validation %q names unknown field", ErrInvalidDefinition, rule.Reason)
+	}
+	left, ok := resolveFieldValue(rule.Left, inputs, computed)
+	if !ok {
+		return nil, nil
+	}
+	right, present, err := resolveCompareRight(rule, leftField.Type, inputs, computed, policy)
+	if err != nil || !present {
+		return nil, err
+	}
+	holds, err := holdsOperator(rule.Operator, left, right)
+	if err != nil {
+		return nil, err
+	}
+	if holds {
+		return nil, nil
+	}
+	return []Issue{newIssue(rule, rule.Pointer)}, nil
+}
+
+func resolveCompareRight(rule ValidationRule, fieldType string, inputs, computed map[string]any, policy Policy) (any, bool, error) {
+	if rule.Right != "" {
+		value, ok := resolveFieldValue(rule.Right, inputs, computed)
+		return value, ok, nil
+	}
+	value, err := parseValidationLiteral(fieldType, rule.Value, policy)
+	if err != nil {
+		return nil, false, fmt.Errorf("%w: validation %q has invalid value", ErrInvalidDefinition, rule.Reason)
+	}
+	return value, true, nil
+}
+
+func resolveFieldValue(id string, inputs, computed map[string]any) (any, bool) {
+	if value, ok := inputs[id]; ok {
+		return value, true
+	}
+	value, ok := computed[id]
+	return value, ok
+}
+
+func evaluateScheduleSumEquals(rule ValidationRule, fields map[string]Field, inputs, computed map[string]any, schedules map[string][]map[string]any, policy Policy) ([]Issue, error) {
+	targetField, ok := fields[rule.Target]
+	if !ok {
+		return nil, fmt.Errorf("%w: validation %q names unknown target", ErrInvalidDefinition, rule.Reason)
+	}
+	target, ok := resolveFieldValue(rule.Target, inputs, computed)
+	if !ok {
+		return nil, nil
+	}
+	sum, err := sumScheduleColumn(targetField.Type, schedules[rule.Schedule], rule.Column, policy)
+	if err != nil {
+		return nil, err
+	}
+	within, err := compareWithinTolerance(targetField.Type, target, sum, rule.Tolerance)
+	if err != nil {
+		return nil, err
+	}
+	if within {
+		return nil, nil
+	}
+	return []Issue{newIssue(rule, rule.Pointer)}, nil
+}
+
+func sumScheduleColumn(fieldType string, rows []map[string]any, column string, policy Policy) (any, error) {
+	switch fieldType {
+	case FieldTypeMoney:
+		return sumMoneyColumn(rows, column, policy)
+	case FieldTypeWholeNumber:
+		return sumWholeColumn(rows, column)
+	default:
+		return nil, fmt.Errorf("%w: schedule target is not numeric", ErrInvalidDefinition)
+	}
+}
+
+func sumMoneyColumn(rows []map[string]any, column string, policy Policy) (any, error) {
+	total, err := domain.NewMoney(policy.Currency, policy.Scale, 0)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidDefinition, err)
+	}
+	for _, row := range rows {
+		value, ok := row[column].(domain.Money)
+		if !ok {
+			return nil, fmt.Errorf("%w: schedule column %s is not money", ErrInvalidValue, column)
+		}
+		total, err = total.Add(value)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrInvalidValue, err)
+		}
+	}
+	return total, nil
+}
+
+func sumWholeColumn(rows []map[string]any, column string) (any, error) {
+	var total int64
+	for _, row := range rows {
+		value, ok := row[column].(int64)
+		if !ok {
+			return nil, fmt.Errorf("%w: schedule column %s is not a whole number", ErrInvalidValue, column)
+		}
+		next, err := checkedAdd(total, value)
+		if err != nil {
+			return nil, err
+		}
+		total = next
+	}
+	return total, nil
+}
+
+func compareWithinTolerance(fieldType string, target, sum any, tolerance int64) (bool, error) {
+	switch fieldType {
+	case FieldTypeMoney:
+		targetMoney, ok := target.(domain.Money)
+		if !ok {
+			return false, fmt.Errorf("%w: target is not money", ErrInvalidValue)
+		}
+		sumMoney, ok := sum.(domain.Money)
+		if !ok {
+			return false, fmt.Errorf("%w: schedule sum is not money", ErrInvalidValue)
+		}
+		difference, err := absoluteMoneyDifference(targetMoney, sumMoney)
+		if err != nil {
+			return false, err
+		}
+		return difference.MinorUnits() <= tolerance, nil
+	case FieldTypeWholeNumber:
+		targetWhole, ok := target.(int64)
+		if !ok {
+			return false, fmt.Errorf("%w: target is not a whole number", ErrInvalidValue)
+		}
+		sumWhole, ok := sum.(int64)
+		if !ok {
+			return false, fmt.Errorf("%w: schedule sum is not a whole number", ErrInvalidValue)
+		}
+		return targetWhole == sumWhole, nil
+	default:
+		return false, fmt.Errorf("%w: target is not numeric", ErrInvalidDefinition)
+	}
+}
+
+func evaluateRowCompare(rule ValidationRule, schedules map[string][]map[string]any, policy Policy) ([]Issue, error) {
+	rows := schedules[rule.Schedule]
+	issues := make([]Issue, 0)
+	for i, row := range rows {
+		left, ok := row[rule.Left]
+		if !ok {
+			return nil, fmt.Errorf("%w: row %d missing %s", ErrInvalidValue, i+1, rule.Left)
+		}
+		right, err := rowCompareRight(rule, left, row, policy)
+		if err != nil {
+			return nil, err
+		}
+		holds, err := holdsOperator(rule.Operator, left, right)
+		if err != nil {
+			return nil, err
+		}
+		if !holds {
+			pointer := strings.ReplaceAll(rule.Pointer, "{row}", strconv.Itoa(i+1))
+			issues = append(issues, newIssue(rule, pointer))
+		}
+	}
+	return issues, nil
+}
+
+func rowCompareRight(rule ValidationRule, left any, row map[string]any, policy Policy) (any, error) {
+	if rule.Right != "" {
+		right, ok := row[rule.Right]
+		if !ok {
+			return nil, fmt.Errorf("%w: row missing %s", ErrInvalidValue, rule.Right)
+		}
+		return right, nil
+	}
+	fieldType := dynamicFieldType(left)
+	value, err := parseValidationLiteral(fieldType, rule.Value, policy)
+	if err != nil {
+		return nil, fmt.Errorf("%w: validation %q has invalid value", ErrInvalidDefinition, rule.Reason)
+	}
+	return value, nil
+}
+
+func dynamicFieldType(value any) string {
+	switch value.(type) {
+	case domain.Money:
+		return FieldTypeMoney
+	case int64:
+		return FieldTypeWholeNumber
+	case domain.Decimal:
+		return FieldTypeRate
+	case bool:
+		return FieldTypeBoolean
+	default:
+		return FieldTypeText
+	}
+}
+
+func evaluateGuard(rule ValidationRule, fields map[string]Field, vars map[string]any) ([]Issue, error) {
+	for _, identifier := range rule.Guard.Identifiers() {
+		if _, declared := fields[identifier]; !declared {
+			continue
+		}
+		if _, present := vars[identifier]; !present {
+			return nil, nil
+		}
+	}
+	result, err := rule.Guard.Evaluate(vars, guardCostLimit)
+	if err != nil {
+		return nil, err
+	}
+	if result.Passed {
+		return nil, nil
+	}
+	return []Issue{newIssue(rule, rule.Pointer)}, nil
+}
+
+func guardVariables(fields []Field, inputs, computed map[string]any, policy Policy) (map[string]any, error) {
+	vars := make(map[string]any, len(fields))
+	for _, field := range fields {
+		value, ok := resolveFieldValue(field.ID, inputs, computed)
+		if !ok {
+			continue
+		}
+		converted, err := guardValue(field, value, policy)
+		if err != nil {
+			return nil, err
+		}
+		vars[field.ID] = converted
+	}
+	return vars, nil
+}
+
+func guardValue(field Field, value any, policy Policy) (any, error) {
+	switch field.Type {
+	case FieldTypeMoney:
+		money, ok := value.(domain.Money)
+		if !ok {
+			return nil, fmt.Errorf("%w: field %s is not money", ErrInvalidValue, field.ID)
+		}
+		zero, err := domain.NewMoney(policy.Currency, policy.Scale, 0)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrInvalidDefinition, err)
+		}
+		if _, err := money.Compare(zero); err != nil {
+			return nil, fmt.Errorf("%w: field %s has wrong unit", ErrInvalidValue, field.ID)
+		}
+		return money.MinorUnits(), nil
+	case FieldTypeWholeNumber:
+		whole, ok := value.(int64)
+		if !ok {
+			return nil, fmt.Errorf("%w: field %s is not a whole number", ErrInvalidValue, field.ID)
+		}
+		return whole, nil
+	case FieldTypeRate:
+		rate, ok := value.(domain.Decimal)
+		if !ok {
+			return nil, fmt.Errorf("%w: field %s is not a rate", ErrInvalidValue, field.ID)
+		}
+		return rate.String(), nil
+	case FieldTypeDate, FieldTypeText, FieldTypeChoice:
+		text, ok := value.(string)
+		if !ok {
+			return nil, fmt.Errorf("%w: field %s is not text", ErrInvalidValue, field.ID)
+		}
+		return text, nil
+	case FieldTypeBoolean:
+		flag, ok := value.(bool)
+		if !ok {
+			return nil, fmt.Errorf("%w: field %s is not boolean", ErrInvalidValue, field.ID)
+		}
+		return flag, nil
+	default:
+		return nil, fmt.Errorf("%w: unknown field type", ErrInvalidDefinition)
+	}
+}
+
+func holdsOperator(operator string, left, right any) (bool, error) {
+	switch leftValue := left.(type) {
+	case domain.Money:
+		return holdsMoneyOperator(operator, leftValue, right)
+	case int64:
+		return holdsWholeOperator(operator, leftValue, right)
+	case string:
+		return holdsTextOperator(operator, leftValue, right)
+	case domain.Decimal:
+		return holdsRateOperator(operator, leftValue, right)
+	case bool:
+		return holdsBoolOperator(operator, leftValue, right)
+	default:
+		return false, fmt.Errorf("%w: unsupported compared value", ErrInvalidValue)
+	}
+}
+
+func holdsMoneyOperator(operator string, left domain.Money, right any) (bool, error) {
+	rightValue, ok := right.(domain.Money)
+	if !ok {
+		return false, fmt.Errorf("%w: compared values are different types", ErrInvalidValue)
+	}
+	order, err := left.Compare(rightValue)
+	if err != nil {
+		return false, fmt.Errorf("%w: %w", ErrInvalidValue, err)
+	}
+	return applyOrder(operator, order)
+}
+
+func holdsWholeOperator(operator string, left int64, right any) (bool, error) {
+	rightValue, ok := right.(int64)
+	if !ok {
+		return false, fmt.Errorf("%w: compared values are different types", ErrInvalidValue)
+	}
+	return applyOrder(operator, compareInt64(left, rightValue))
+}
+
+func holdsTextOperator(operator string, left string, right any) (bool, error) {
+	rightValue, ok := right.(string)
+	if !ok {
+		return false, fmt.Errorf("%w: compared values are different types", ErrInvalidValue)
+	}
+	return applyOrder(operator, strings.Compare(left, rightValue))
+}
+
+func holdsRateOperator(operator string, left domain.Decimal, right any) (bool, error) {
+	rightValue, ok := right.(domain.Decimal)
+	if !ok {
+		return false, fmt.Errorf("%w: compared values are different types", ErrInvalidValue)
+	}
+	order, err := compareDecimal(left, rightValue)
+	if err != nil {
+		return false, err
+	}
+	return applyOrder(operator, order)
+}
+
+func holdsBoolOperator(operator string, left bool, right any) (bool, error) {
+	rightValue, ok := right.(bool)
+	if !ok || operator != "eq" && operator != "ne" {
+		return false, fmt.Errorf("%w: boolean comparison is invalid", ErrInvalidValue)
+	}
+	if operator == "eq" {
+		return left == rightValue, nil
+	}
+	return left != rightValue, nil
+}
+
+func applyOrder(operator string, order int) (bool, error) {
+	switch operator {
+	case "eq":
+		return order == 0, nil
+	case "ne":
+		return order != 0, nil
+	case "lt":
+		return order < 0, nil
+	case "lte":
+		return order <= 0, nil
+	case "gt":
+		return order > 0, nil
+	case "gte":
+		return order >= 0, nil
+	default:
+		return false, fmt.Errorf("%w: unknown validation operator", ErrInvalidDefinition)
+	}
+}
+
+func compareInt64(a, b int64) int {
+	switch {
+	case a < b:
+		return -1
+	case a > b:
+		return 1
+	default:
+		return 0
+	}
+}
+
+func compareDecimal(a, b domain.Decimal) (int, error) {
+	left, ok := new(big.Rat).SetString(a.String())
+	if !ok {
+		return 0, fmt.Errorf("%w: invalid rate", ErrInvalidValue)
+	}
+	right, ok := new(big.Rat).SetString(b.String())
+	if !ok {
+		return 0, fmt.Errorf("%w: invalid rate", ErrInvalidValue)
+	}
+	return left.Cmp(right), nil
+}
+
+func validOperator(operator string, ordered bool) bool {
+	switch operator {
+	case "eq", "ne":
+		return true
+	case "lt", "lte", "gt", "gte":
+		return ordered
+	default:
+		return false
+	}
+}
+
+func parseValidationLiteral(fieldType, raw string, policy Policy) (any, error) {
+	switch fieldType {
+	case FieldTypeMoney:
+		negative := strings.HasPrefix(raw, "-")
+		text := strings.TrimPrefix(raw, "-")
+		_, minor, err := domain.ParseMoneyInput(text, policy.Scale)
+		if err != nil {
+			return nil, err
+		}
+		if negative {
+			minor = -minor
+		}
+		return domain.NewMoney(policy.Currency, policy.Scale, minor)
+	case FieldTypeWholeNumber:
+		return strconv.ParseInt(raw, 10, 64)
+	case FieldTypeRate:
+		return domain.ParseDecimal(raw, maxRateFractionDigits)
+	case FieldTypeDate:
+		if !validDay(raw) {
+			return nil, fmt.Errorf("invalid date")
+		}
+		return raw, nil
+	case FieldTypeBoolean:
+		if raw != "true" && raw != "false" {
+			return nil, fmt.Errorf("invalid boolean")
+		}
+		return raw == "true", nil
+	default:
+		return raw, nil
+	}
+}
+
+func newIssue(rule ValidationRule, pointer string) Issue {
+	return Issue{
+		Reason:  rule.Reason,
+		Tier:    rule.Tier,
+		Pointer: pointer,
+		Detail:  "validation rule " + rule.Reason + " failed",
+	}
+}

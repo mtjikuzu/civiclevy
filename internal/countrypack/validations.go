@@ -1,0 +1,311 @@
+package countrypack
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/mtjikuzu/civiclevy/internal/countrypack/celguard"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+)
+
+// Validation tiers a return form rule may declare. Every failed rule is
+// reported with its tier so callers can decide whether it blocks a filing.
+const (
+	ValidationTierBlocking   = "blocking"
+	ValidationTierWarning    = "warning"
+	ValidationTierPostFiling = "post_filing"
+)
+
+// Validation kinds evaluated by the Filing formula engine.
+const (
+	ValidationKindEqualsComputed   = "equals_computed"
+	ValidationKindCompare          = "compare"
+	ValidationKindScheduleSumEqual = "schedule_sum_equals"
+	ValidationKindRowCompare       = "row_compare"
+	ValidationKindGuard            = "guard"
+)
+
+// ValidationRule declares one rule of a return form version. Every rule names
+// its tier, reason code and pointer; guard rules also carry a named CEL
+// expression whose money inputs are whole minor units.
+type ValidationRule struct {
+	Kind       string         `json:"kind"`
+	Tier       string         `json:"tier"`
+	Reason     string         `json:"reason"`
+	Pointer    string         `json:"pointer"`
+	Target     string         `json:"target,omitempty"`
+	Tolerance  int64          `json:"tolerance,omitempty"`
+	Left       string         `json:"left,omitempty"`
+	Operator   string         `json:"operator,omitempty"`
+	Right      string         `json:"right,omitempty"`
+	Value      string         `json:"value,omitempty"`
+	Schedule   string         `json:"schedule,omitempty"`
+	Column     string         `json:"column,omitempty"`
+	Name       string         `json:"name,omitempty"`
+	Expression string         `json:"expression,omitempty"`
+	Compiled   celguard.Guard `json:"-"`
+}
+
+func (p *Pack) checkDefinitionValidations(def *ReturnDefinition, setting string) error {
+	fields := make(map[string]ReturnField, len(def.Fields))
+	for _, field := range def.Fields {
+		fields[field.ID] = field
+	}
+	computed := make(map[string]bool, len(def.Computations))
+	for _, comp := range def.Computations {
+		computed[comp.Target] = true
+	}
+	reasons := make(map[string]bool, len(def.Validations))
+	guardInputs := validationGuardInputs(def.Fields)
+	for i := range def.Validations {
+		rule := &def.Validations[i]
+		if err := checkValidationHeader(*rule, reasons, setting); err != nil {
+			return err
+		}
+		if err := p.checkValidationRule(rule, fields, computed, guardInputs, setting); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkValidationHeader(rule ValidationRule, reasons map[string]bool, setting string) error {
+	switch rule.Tier {
+	case ValidationTierBlocking, ValidationTierWarning, ValidationTierPostFiling:
+	default:
+		return invalid(setting, "validation tier is unknown")
+	}
+	if strings.TrimSpace(rule.Reason) == "" {
+		return invalid(setting, "validation rule missing reason")
+	}
+	if reasons[rule.Reason] {
+		return invalid(setting, fmt.Sprintf("validation reason %q repeats", rule.Reason))
+	}
+	reasons[rule.Reason] = true
+	if strings.TrimSpace(rule.Pointer) == "" || !strings.HasPrefix(rule.Pointer, "/") {
+		return invalid(setting, fmt.Sprintf("validation rule %q missing pointer", rule.Reason))
+	}
+	switch rule.Kind {
+	case ValidationKindEqualsComputed, ValidationKindCompare, ValidationKindScheduleSumEqual,
+		ValidationKindRowCompare, ValidationKindGuard:
+		return nil
+	default:
+		return invalid(setting, fmt.Sprintf("validation rule %q has unknown kind", rule.Reason))
+	}
+}
+
+func (p *Pack) checkValidationRule(rule *ValidationRule, fields map[string]ReturnField, computed map[string]bool, guardInputs []celguard.Input, setting string) error {
+	switch rule.Kind {
+	case ValidationKindEqualsComputed:
+		return p.checkEqualsComputed(rule, fields, computed, setting)
+	case ValidationKindCompare:
+		return p.checkCompare(rule, fields, setting)
+	case ValidationKindScheduleSumEqual:
+		return p.checkScheduleSumEquals(rule, fields, setting)
+	case ValidationKindRowCompare:
+		return p.checkRowCompare(rule, setting)
+	default:
+		return p.checkGuard(rule, guardInputs, setting)
+	}
+}
+
+func (p *Pack) checkEqualsComputed(rule *ValidationRule, fields map[string]ReturnField, computed map[string]bool, setting string) error {
+	label := validationLabel(rule)
+	if rule.Left != "" || rule.Operator != "" || rule.Right != "" || rule.Value != "" ||
+		rule.Schedule != "" || rule.Column != "" || rule.Name != "" || rule.Expression != "" {
+		return invalid(setting, label+" has fields for another kind")
+	}
+	if rule.Tolerance < 0 {
+		return invalid(setting, label+" has negative tolerance")
+	}
+	field, ok := fields[rule.Target]
+	if rule.Target == "" || !ok || !computed[rule.Target] {
+		return invalid(setting, label+" target is not a computed field")
+	}
+	if field.Type != FieldTypeMoney {
+		return invalid(setting, label+" target must be money")
+	}
+	return nil
+}
+
+func (p *Pack) checkCompare(rule *ValidationRule, fields map[string]ReturnField, setting string) error {
+	label := validationLabel(rule)
+	if rule.Target != "" || rule.Tolerance != 0 || rule.Schedule != "" || rule.Column != "" ||
+		rule.Name != "" || rule.Expression != "" {
+		return invalid(setting, label+" has fields for another kind")
+	}
+	left, ok := fields[rule.Left]
+	if rule.Left == "" || !ok {
+		return invalid(setting, label+" names unknown left field")
+	}
+	if err := checkCompareOperand(rule, left, fields, p, setting); err != nil {
+		return err
+	}
+	return nil
+}
+
+func checkCompareOperand(rule *ValidationRule, left ReturnField, fields map[string]ReturnField, p *Pack, setting string) error {
+	label := validationLabel(rule)
+	if (rule.Right == "") == (rule.Value == "") {
+		return invalid(setting, label+" needs exactly one right field or value")
+	}
+	var rightType string
+	if rule.Right != "" {
+		right, ok := fields[rule.Right]
+		if !ok {
+			return invalid(setting, label+" names unknown right field")
+		}
+		rightType = right.Type
+	} else {
+		if _, err := parseValidationValue(left.Type, rule.Value, p); err != nil {
+			return invalid(setting, label+" has invalid value")
+		}
+		rightType = left.Type
+	}
+	if rightType != left.Type {
+		return invalid(setting, label+" compares different field types")
+	}
+	if !validValidationOperator(rule.Operator, left.Type) {
+		return invalid(setting, label+" has unsupported operator")
+	}
+	return nil
+}
+
+func (p *Pack) checkScheduleSumEquals(rule *ValidationRule, fields map[string]ReturnField, setting string) error {
+	label := validationLabel(rule)
+	if err := checkScheduleSumShape(rule, label, setting); err != nil {
+		return err
+	}
+	field, ok := fields[rule.Target]
+	if rule.Target == "" || !ok {
+		return invalid(setting, label+" names unknown target field")
+	}
+	if field.Type != FieldTypeMoney && field.Type != FieldTypeWholeNumber {
+		return invalid(setting, label+" target must be numeric")
+	}
+	if field.Type == FieldTypeWholeNumber && rule.Tolerance != 0 {
+		return invalid(setting, label+" tolerance applies to money only")
+	}
+	return nil
+}
+
+func checkScheduleSumShape(rule *ValidationRule, label, setting string) error {
+	if rule.Left != "" || rule.Operator != "" || rule.Right != "" || rule.Value != "" ||
+		rule.Name != "" || rule.Expression != "" {
+		return invalid(setting, label+" has fields for another kind")
+	}
+	if rule.Tolerance < 0 {
+		return invalid(setting, label+" has negative tolerance")
+	}
+	if strings.TrimSpace(rule.Schedule) == "" || strings.TrimSpace(rule.Column) == "" {
+		return invalid(setting, label+" needs schedule and column")
+	}
+	return nil
+}
+
+func (p *Pack) checkRowCompare(rule *ValidationRule, setting string) error {
+	label := validationLabel(rule)
+	if rule.Target != "" || rule.Tolerance != 0 || rule.Column != "" || rule.Name != "" || rule.Expression != "" {
+		return invalid(setting, label+" has fields for another kind")
+	}
+	if strings.TrimSpace(rule.Schedule) == "" || strings.TrimSpace(rule.Left) == "" {
+		return invalid(setting, label+" needs schedule and left column")
+	}
+	if (rule.Right == "") == (rule.Value == "") {
+		return invalid(setting, label+" needs exactly one right column or value")
+	}
+	if !validValidationOperator(rule.Operator, "") {
+		return invalid(setting, label+" has unsupported operator")
+	}
+	return nil
+}
+
+func (p *Pack) checkGuard(rule *ValidationRule, guardInputs []celguard.Input, setting string) error {
+	label := validationLabel(rule)
+	if rule.Target != "" || rule.Tolerance != 0 || rule.Left != "" || rule.Operator != "" ||
+		rule.Right != "" || rule.Value != "" || rule.Schedule != "" || rule.Column != "" {
+		return invalid(setting, label+" has fields for another kind")
+	}
+	if strings.TrimSpace(rule.Name) == "" || strings.TrimSpace(rule.Expression) == "" {
+		return invalid(setting, label+" guard needs name and expression")
+	}
+	compiled, err := celguard.Compile(guardInputs, []celguard.Guard{{Name: rule.Name, Expression: rule.Expression}})
+	if err != nil {
+		return invalid(setting, fmt.Sprintf("%s: %s", label, err.Error()))
+	}
+	rule.Compiled = compiled[0]
+	return nil
+}
+
+func validationLabel(rule *ValidationRule) string {
+	if rule.Name != "" && rule.Name != rule.Reason {
+		return fmt.Sprintf("validation %q (guard %q)", rule.Reason, rule.Name)
+	}
+	return fmt.Sprintf("validation %q", rule.Reason)
+}
+
+func validationGuardInputs(fields []ReturnField) []celguard.Input {
+	inputs := make([]celguard.Input, 0, len(fields))
+	for _, field := range fields {
+		inputs = append(inputs, celguard.Input{Name: field.ID, Type: validationGuardType(field.Type)})
+	}
+	return inputs
+}
+
+const celGuardStringType = "string"
+
+func validationGuardType(fieldType string) string {
+	switch fieldType {
+	case FieldTypeMoney, FieldTypeWholeNumber:
+		return "int"
+	case FieldTypeBoolean:
+		return "bool"
+	default:
+		return celGuardStringType
+	}
+}
+
+func validValidationOperator(operator, fieldType string) bool {
+	switch operator {
+	case "eq", "ne":
+		return true
+	case "lt", "lte", "gt", "gte":
+		return fieldType != FieldTypeBoolean
+	default:
+		return false
+	}
+}
+
+func parseValidationValue(fieldType, raw string, p *Pack) (any, error) {
+	switch fieldType {
+	case FieldTypeMoney:
+		negative := strings.HasPrefix(raw, "-")
+		text := strings.TrimPrefix(raw, "-")
+		_, minor, err := domain.ParseMoneyInput(text, p.FractionalDigits)
+		if err != nil {
+			return nil, err
+		}
+		if negative {
+			minor = -minor
+		}
+		return domain.NewMoney(p.Currency, p.FractionalDigits, minor)
+	case FieldTypeWholeNumber:
+		return strconv.ParseInt(raw, 10, 64)
+	case FieldTypeRate:
+		return domain.ParseDecimal(raw, maxRateFractionDigits)
+	case FieldTypeDate:
+		if !validDay(raw) {
+			return nil, fmt.Errorf("invalid date")
+		}
+		return raw, nil
+	case FieldTypeBoolean:
+		value, err := strconv.ParseBool(raw)
+		if err != nil || raw != "true" && raw != "false" {
+			return nil, fmt.Errorf("invalid boolean")
+		}
+		return value, nil
+	default:
+		return raw, nil
+	}
+}

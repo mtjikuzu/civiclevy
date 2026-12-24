@@ -24,6 +24,26 @@ func FormulaDefinition(def countrypack.ReturnDefinition) formula.Definition {
 			Max:       comp.Max,
 		})
 	}
+	validations := make([]formula.ValidationRule, 0, len(def.Validations))
+	for _, rule := range def.Validations {
+		validations = append(validations, formula.ValidationRule{
+			Kind:       rule.Kind,
+			Tier:       rule.Tier,
+			Reason:     rule.Reason,
+			Pointer:    rule.Pointer,
+			Target:     rule.Target,
+			Tolerance:  rule.Tolerance,
+			Left:       rule.Left,
+			Operator:   rule.Operator,
+			Right:      rule.Right,
+			Value:      rule.Value,
+			Schedule:   rule.Schedule,
+			Column:     rule.Column,
+			Name:       rule.Name,
+			Expression: rule.Expression,
+			Guard:      rule.Compiled,
+		})
+	}
 	rateTables := make(map[string]formula.RateTable, len(def.RateTables))
 	for name, table := range def.RateTables {
 		rows := make([]formula.RateRow, 0, len(table.Rows))
@@ -32,5 +52,5 @@ func FormulaDefinition(def countrypack.ReturnDefinition) formula.Definition {
 		}
 		rateTables[name] = formula.RateTable{Rows: rows}
 	}
-	return formula.Definition{Fields: fields, Computations: computations, RateTables: rateTables}
+	return formula.Definition{Fields: fields, Computations: computations, Validations: validations, RateTables: rateTables}
 }

@@ -208,6 +208,7 @@ linters:
             - "!$test"
           allow:
             - $gostd
+            - github.com/mtjikuzu/civiclevy/internal/countrypack/celguard$
             - github.com/mtjikuzu/civiclevy/internal/domain$
         filing_isolation:
           list-mode: lax

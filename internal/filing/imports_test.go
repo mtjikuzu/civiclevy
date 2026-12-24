@@ -29,7 +29,7 @@ func assertLeafImports(t *testing.T, graph map[string]map[string]string) {
 	t.Helper()
 	allowed := map[string]map[string]bool{
 		internalPath + "filing/calendar": {internalPath + "domain": true, internalPath + "countrypack": true},
-		internalPath + "filing/formula":  {internalPath + "domain": true},
+		internalPath + "filing/formula":  {internalPath + "domain": true, internalPath + "countrypack/celguard": true},
 		internalPath + "filing/canon":    {internalPath + "domain": true},
 	}
 	for pkg, allow := range allowed {
