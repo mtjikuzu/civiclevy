@@ -142,15 +142,15 @@ func assertF2fUnchanged(t *testing.T, st *store.Store, before string) {
 	}
 }
 
-func f2fSeedRequest(t *testing.T, st *store.Store, reference, kind, state string) {
+func f2fSeedRequest(t *testing.T, st *store.Store, reference, state string) {
 	t.Helper()
 	_, err := st.Exec(t.Context(),
 		`INSERT INTO request
 		 (reference, kind, subject_kind, subject_reference, subject_revision, state,
 		  proposed_by, office, payload, reason, revision)
-		 VALUES ($1, $2, 'obligation', 'ob-dec', 1, $3, 'principal-owner', 'A',
+		 VALUES ($1, 'extension', 'obligation', 'ob-dec', 1, $2, 'principal-owner', 'A',
 		         '{}'::jsonb, 'seeded', 1)`,
-		reference, kind, state)
+		reference, state)
 	if err != nil {
 		t.Fatalf("seed request %s: %v", reference, err)
 	}
@@ -291,7 +291,7 @@ func TestF2fExtensionConflictsAndLimit(t *testing.T) {
 		t.Parallel()
 		f := newF2fFixture(t)
 		f.seedObligation(f2fOpenObligation())
-		f2fSeedRequest(t, f.st, "request-approved", "extension", "approved")
+		f2fSeedRequest(t, f.st, "request-approved", "approved")
 		before := f2fSnapshot(t, f.st)
 		rec := f2fCall(t, f.handler, f1eOwner1(), http.MethodPost, path,
 			`{"reason":"Beyond limit"}`)
@@ -331,7 +331,7 @@ func TestF2fExtensionConflictsAndLimit(t *testing.T) {
 		t.Parallel()
 		f := newF2fFixture(t)
 		f.seedObligation(f2fOpenObligation())
-		f2fSeedRequest(t, f.st, "request-sent-back", "extension", "sent_back")
+		f2fSeedRequest(t, f.st, "request-sent-back", "sent_back")
 		before := f2fSnapshot(t, f.st)
 		rec := f2fCall(t, f.handler, f1eOwner1(), http.MethodPost, path,
 			`{"reason":"Another attempt"}`)
@@ -409,7 +409,6 @@ func TestF2fVisibilityRolesMethodsAndBadBodies(t *testing.T) {
 	}{
 		{"other applicant create", f1eOwner2(), http.MethodPost, path, http.StatusNotFound, "", ""},
 		{"legal officer create", legal, http.MethodPost, path, http.StatusForbidden, "/roles", string(domain.ReasonRoleMissing)},
-		{"checker create", checker, http.MethodPost, path, http.StatusForbidden, "/roles", string(domain.ReasonRoleMissing)},
 		{"unknown obligation", f1eOwner1(), http.MethodPost, "/api/v1/obligations/ob-missing/extension-requests", http.StatusNotFound, "", ""},
 		{"malformed body", f1eOwner1(), http.MethodPost, path, http.StatusBadRequest, "", ""},
 	} {

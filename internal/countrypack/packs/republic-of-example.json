@@ -34,6 +34,12 @@
           { "role": "checker", "minimum": 1 }
         ]
       },
+      "extension_override": {
+        "chain": [
+          { "role": "supervisor", "minimum": 1 },
+          { "role": "commissioner", "minimum": 1 }
+        ]
+      },
       "group_extension": {
         "chain": [
           { "role": "supervisor", "minimum": 1 }

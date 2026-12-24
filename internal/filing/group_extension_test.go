@@ -544,7 +544,7 @@ func TestF5kMemberReadScopeAndUnknownRequest(t *testing.T) {
 func TestF5kMemberReadRefusesNonGroupRequest(t *testing.T) {
 	t.Parallel()
 	f := newF5kFixture(t)
-	f2fSeedRequest(t, f.st, "request-extension-kind", "extension", "proposed")
+	f2fSeedRequest(t, f.st, "request-extension-kind", "proposed")
 	before := f5kSnapshot(t, f.st)
 	rec := f5kReadMembers(t, f.f2fFixture, f5kMakerA(), "request-extension-kind")
 	decodeF2fProblem(t, rec, http.StatusNotFound, "", "")

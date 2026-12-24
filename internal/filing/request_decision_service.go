@@ -166,7 +166,8 @@ func separationForbidden() error {
 func loadDecisionSubject(ctx context.Context, tx pgx.Tx,
 	req Request,
 ) (obligationRecord, error) {
-	if req.Kind != RequestKindExtension || req.SubjectKind != RequestSubjectObligation {
+	if req.Kind != RequestKindExtension && req.Kind != RequestKindExtensionOverride ||
+		req.SubjectKind != RequestSubjectObligation {
 		return obligationRecord{}, fmt.Errorf("unsupported request %s kind %q", req.Reference, req.Kind)
 	}
 	record, found, err := loadObligationForRequest(ctx, tx, req.SubjectReference)
