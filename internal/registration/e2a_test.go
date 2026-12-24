@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
 func e2aAdvanceRevisionToFour(t *testing.T, s *testServer) {
@@ -303,7 +304,9 @@ func TestE2aStaleBaseRevisionRejectedWithoutReservation(t *testing.T) {
 
 	staleRec := submitDraft(t, s, tokenOwner, stale.Reference, 1, "")
 	assertStatus(t, staleRec, http.StatusConflict)
-	if problem := decodeProblem(t, staleRec); problem.Detail != "conflict" || len(problem.Errors) != 0 {
+	if problem := decodeProblem(t, staleRec); problem.Detail != "conflict" ||
+		len(problem.Errors) != 1 || problem.Errors[0].Pointer != "/prior_party_revision" ||
+		problem.Errors[0].Reason != string(domain.ReasonProfileSuperseded) {
 		t.Fatalf("stale base revision problem = %+v", problem)
 	}
 	if got := scalarString(t, s.store,

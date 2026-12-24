@@ -132,7 +132,7 @@ type defaultStepUpVerifier struct{}
 func (defaultStepUpVerifier) VerifyStepUp(_ context.Context, _ domain.PrincipalID, proof string) (string, error) {
 	trimmed := strings.TrimSpace(proof)
 	if trimmed == "" {
-		return "", domain.NewError(domain.CodeConflict, "step-up authentication is required")
+		return "", domain.NewConflict(domain.ReasonStepUpRequired, "/step_up", "step-up authentication is required")
 	}
 	sum := sha256.Sum256([]byte(trimmed))
 	return "stepup-" + hex.EncodeToString(sum[:]), nil

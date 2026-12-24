@@ -23,7 +23,7 @@ func typeReviewVotes(ctx context.Context, tx pgx.Tx, ref string) ([]approval.Vot
 		return nil, err
 	}
 	if held {
-		return nil, ErrStateConflict
+		return nil, domain.NewConflict(domain.ReasonLegalAdviceRequired, pointerLegalReferral, "type registration has an open legal referral")
 	}
 	rows, err := tx.Query(ctx, `SELECT principal,reviewer_role FROM type_review_decision WHERE registration=$1 ORDER BY tier`, ref)
 	if err != nil {

@@ -10,6 +10,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/credential"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
@@ -83,7 +84,7 @@ func (s *Service) applyTypeClosureApproval(ctx context.Context, tx pgx.Tx, actio
 		return TypeRegistration{}, err
 	}
 	if !updated {
-		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
+		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, "type closure archive changed concurrently"))
 	}
 	decisionUpdated, err := updateTypeStatusRequestDecision(ctx, tx, statusReq.Reference,
 		TypeStatusRequestApproved, string(actor.ID), reason, now)
@@ -91,7 +92,7 @@ func (s *Service) applyTypeClosureApproval(ctx context.Context, tx pgx.Tx, actio
 		return TypeRegistration{}, err
 	}
 	if !decisionUpdated {
-		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
+		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, detailTypeStatusRequestDecided))
 	}
 	if err := s.writeHistoryMetadata(ctx, tx, historyInput{target: data.reg.Reference, revision: data.reg.Revision, action: event.Action, actor: actor.ID, office: data.partyInfo.Office, previous: event.PreviousState, next: event.NextState, changed: changed, reason: reason, purpose: taxTypeRegistrationPurpose, channel: channelStaff, requestID: requestID, metadata: metadata}); err != nil {
 		return TypeRegistration{}, err

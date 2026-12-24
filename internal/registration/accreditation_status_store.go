@@ -65,7 +65,7 @@ func approveAccreditationChange(ctx context.Context, db store.DBTX, ref string, 
 		return err
 	}
 	if tag.RowsAffected() != 1 {
-		return ErrStateConflict
+		return domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, "accreditation changed concurrently")
 	}
 	_, err = db.Exec(ctx, `UPDATE accreditation_status_request SET approved_by=$2,approved_at=$3 WHERE reference=$1`, c.Reference, checker, now)
 	return err

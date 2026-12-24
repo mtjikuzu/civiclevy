@@ -80,9 +80,14 @@ func (s *Service) prepareDetails(ctx context.Context, tx pgx.Tx, cmd detailComma
 	if err := s.authorizeDetails(ctx, tx, cmd, data, v.maker); err != nil {
 		return err
 	}
-	if data.reg.State != TypeRegistrationStateActive || data.taxpayer.Status != TaxpayerStatusActive || data.reg.Archived ||
-		cmd.Version != v.Version || cmd.approve != v.Pending {
-		return domain.ErrConflict
+	if data.reg.State != TypeRegistrationStateActive || data.taxpayer.Status != TaxpayerStatusActive || data.reg.Archived {
+		return domain.NewConflict(domain.ReasonTypeStateRefused, "/type_registration", "type details cannot change in the current registration state")
+	}
+	if cmd.Version != v.Version {
+		return domain.NewConflict(domain.ReasonStaleRevision, "/version", "type details version does not match")
+	}
+	if cmd.approve != v.Pending {
+		return domain.NewConflict(domain.ReasonTypeStateRefused, pointerState, "type details version is not awaiting approval")
 	}
 	if !cmd.approve {
 		if err := v.propose(cmd, s.clock.Now().UTC().Format(isoDateLayout)); err != nil {
@@ -109,7 +114,7 @@ func (v *detailVersion) propose(cmd detailCommand, today string) error {
 		return validationError(issueList{{Pointer: "/effective_start", Reason: reasonInvalidDate, Detail: "choose a day after the current version starts"}})
 	}
 	if v.Start > today {
-		return domain.ErrConflict
+		return domain.NewConflict(domain.ReasonTypeStateRefused, "/effective_start", "current type details version has not started")
 	}
 	if cmd.Details == nil {
 		return validationError(issueList{{Pointer: "/details", Reason: "missing", Detail: "provide registration details"}})

@@ -151,3 +151,48 @@ func TestTerminalTaxpayerStatus(t *testing.T) {
 		}
 	}
 }
+
+func TestNewConflictAndConflictInfo(t *testing.T) {
+	t.Parallel()
+	e := NewConflict(ReasonStaleRevision, "/revision", "revision is stale")
+	if e.Code() != CodeConflict || e.Reason() != ReasonStaleRevision || e.Pointer() != "/revision" ||
+		e.Detail() != "revision is stale" || e.Error() != "conflict: revision is stale" {
+		t.Fatalf("conflict error = %+v", e)
+	}
+	info := e.Conflict()
+	if info.Pointer != "/revision" || info.Reason != ReasonStaleRevision || info.Detail != "revision is stale" {
+		t.Fatalf("conflict info = %+v", info)
+	}
+	fallback := NewConflict("", "", "")
+	if fallback.Reason() != ReasonConflict || fallback.Pointer() != "/" || fallback.Detail() != "conflict" {
+		t.Fatalf("fallback conflict = %+v", fallback)
+	}
+	plain := NewError(CodeInvalid, "bad input")
+	if plain.Reason() != CodeInvalid || plain.Pointer() != "/" || plain.Detail() != "bad input" ||
+		plain.Conflict().Reason != "" {
+		t.Fatalf("plain error conflict info = %+v", plain.Conflict())
+	}
+}
+
+func TestAllConflictReasonsAreUnique(t *testing.T) {
+	t.Parallel()
+	seen := map[Code]bool{}
+	reasons := AllConflictReasons()
+	if len(reasons) == 0 {
+		t.Fatal("no conflict reasons documented")
+	}
+	for _, reason := range reasons {
+		if reason == "" || seen[reason] {
+			t.Fatalf("invalid or duplicate conflict reason %q", reason)
+		}
+		seen[reason] = true
+	}
+	for _, required := range []Code{
+		ReasonStaleRevision, ReasonClosureAlreadyPending, ReasonConfirmationRequired,
+		ReasonClosurePaused, ReasonDuplicateHold, ReasonBankAccountInUse,
+	} {
+		if !seen[required] {
+			t.Errorf("missing conflict reason %q", required)
+		}
+	}
+}

@@ -17,7 +17,7 @@ const StatusActive = "active"
 const HistoryActionTINAssigned = "tin_assigned"
 
 // ErrExhausted reports that no usable serial remains in the configured range.
-var ErrExhausted = domain.NewError(domain.CodeConflict, "permanent TIN range exhausted")
+var ErrExhausted = domain.NewConflict(domain.ReasonTINRangeExhausted, "/tin", "permanent TIN range exhausted")
 
 // Record is one permanent taxpayer registration with its unique TIN.
 type Record struct {

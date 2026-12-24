@@ -312,7 +312,7 @@ func (s *Service) decideDecidedTypeClosure(ctx context.Context, tx pgx.Tx, actor
 	case approve && statusReq.DecisionState == TypeStatusRequestApproved:
 		return data.reg, nil
 	default:
-		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
+		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonTypeStatusRefused, pointerStatusRequest, "type closure decision does not match the recorded request"))
 	}
 }
 
@@ -321,7 +321,7 @@ func (s *Service) approveTypeClosure(ctx context.Context, tx pgx.Tx, in typeClos
 	actor, requestID, data, statusReq, reason, now, today := action.actor, action.requestID, action.data, action.statusReq, in.reason, action.now, in.today
 	event, ok := TypeRegistrationTransition(data.reg.State, statusReq.ProposedState)
 	if !ok {
-		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
+		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonTypeStateRefused, pointerState, "type registration state does not allow closure"))
 	}
 	if pending, err := pendingSuspensionCaseForRegistration(ctx, tx, data.reg.Reference); err != nil {
 		return TypeRegistration{}, err
@@ -366,7 +366,7 @@ func (s *Service) approveTypeClosure(ctx context.Context, tx pgx.Tx, in typeClos
 		return TypeRegistration{}, err
 	}
 	if data.reg.EffectiveStart == "" || closureDate < data.reg.EffectiveStart {
-		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
+		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonTypeStartPreventsClosure, "/effective_start", "type registration effective start prevents closure"))
 	}
 	return s.applyTypeClosureApproval(ctx, tx, typeClosureActionInput{actor: actor, requestID: requestID, data: data, statusReq: statusReq, now: now}, event, reason, closureDate)
 }
@@ -410,7 +410,7 @@ func (s *Service) withdrawTypeStatusCore(ctx context.Context, tx pgx.Tx, in type
 		return data.reg, nil
 	}
 	if statusReq.DecisionState != TypeStatusRequestPending {
-		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
+		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonClosureAlreadyDecided, pointerStatusRequest, "type status request is no longer pending"))
 	}
 	reason, err := parseTypeActionRequest(req.Revision, req.Reason, true, data.reg)
 	if err != nil {
@@ -432,7 +432,7 @@ func (s *Service) applyTypeStatusWithdrawalTx(ctx context.Context, tx pgx.Tx, in
 		return err
 	}
 	if !updated {
-		return refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
+		return refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, detailTypeStatusRequestDecided))
 	}
 	if err := s.writeHistory(ctx, tx, historyInput{target: data.reg.Reference, revision: data.reg.Revision, action: ActionTypeStatusCancelled, actor: actor.ID, office: data.partyInfo.Office, previous: data.reg.State, next: data.reg.State, changed: []string{}, reason: reason, purpose: taxTypeRegistrationPurpose, channel: channelStaff, requestID: requestID}); err != nil {
 		return err
@@ -479,7 +479,7 @@ func (s *Service) withdrawTypeClosureAsTaxpayerStateTx(ctx context.Context, tx p
 			decisionState: TypeStatusRequestCancelled, actor: string(actor.ID), reason: statusReq.DecisionReason, now: now})
 	}
 	if statusReq.DecisionState != TypeStatusRequestPending {
-		return refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
+		return refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonClosureAlreadyDecided, pointerStatusRequest, "type status request is no longer pending"))
 	}
 	reason, err := parseTypeActionRequest(req.Revision, req.Reason, true, data.reg)
 	if err != nil {

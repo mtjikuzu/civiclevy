@@ -174,7 +174,7 @@ func (s *Service) requireActiveFullTaxpayer(ctx context.Context, tx pgx.Tx, part
 	}
 	if taxpayer.Status != TaxpayerStatusActive {
 		return refuse(partyInfo.Reference, partyInfo.Office,
-			domain.NewError(domain.CodeConflict, "taxpayer is not active"))
+			domain.NewConflict(domain.ReasonTaxpayerNotActive, "/taxpayer", "taxpayer is not active"))
 	}
 	full, err := loadFullTaxpayer(ctx, tx, partyInfo.Application)
 	if err != nil {
@@ -182,7 +182,7 @@ func (s *Service) requireActiveFullTaxpayer(ctx context.Context, tx pgx.Tx, part
 	}
 	if !full {
 		return refuse(partyInfo.Reference, partyInfo.Office,
-			domain.NewError(domain.CodeConflict, "taxpayer is not a full taxpayer"))
+			domain.NewConflict(domain.ReasonTaxpayerNotFull, "/taxpayer", "taxpayer is not a full taxpayer"))
 	}
 	return nil
 }
@@ -258,7 +258,7 @@ func (s *Service) commitOwnership(ctx context.Context, tx pgx.Tx, subject owners
 		return OwnershipVersion{}, err
 	}
 	if !updated {
-		return OwnershipVersion{}, refuse(subject.partyInfo.Reference, subject.partyInfo.Office, ErrStateConflict)
+		return OwnershipVersion{}, refuse(subject.partyInfo.Reference, subject.partyInfo.Office, domain.NewConflict(domain.ReasonOwnershipStateRefused, "/ownership_declaration", "ownership declaration was already decided"))
 	}
 	version := OwnershipVersion{
 		Taxpayer: subject.taxpayer.Reference, Version: next + 1,
@@ -307,7 +307,7 @@ func (s *Service) authorizeOwnershipApproval(ctx context.Context, tx pgx.Tx, act
 	}
 	if row.Decl.State != ownershipStateSubmitted {
 		return ownershipSubject{}, ownershipDeclarationRow{}, refuse(partyInfo.Reference,
-			partyInfo.Office, ErrStateConflict)
+			partyInfo.Office, domain.NewConflict(domain.ReasonOwnershipStateRefused, "/ownership_declaration", "ownership declaration is not submitted"))
 	}
 	return ownershipSubject{partyInfo: partyInfo, taxpayer: taxpayer}, row, nil
 }

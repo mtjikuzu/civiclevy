@@ -34,7 +34,7 @@ type Reservation struct {
 
 // ErrReservationConflict reports that another active workflow already holds a
 // conflicting reservation.
-var ErrReservationConflict = domain.NewError(domain.CodeConflict, "taxpayer reservation conflict")
+var ErrReservationConflict = domain.NewConflict(domain.ReasonReservationConflict, pointerActiveReservation, "taxpayer reservation conflict")
 
 // ReservationConflictError carries the active reservation holder that blocked
 // a new reservation. It unwraps to a conflict domain error.
