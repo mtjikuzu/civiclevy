@@ -89,54 +89,76 @@ func f5aList(t *testing.T, f *f5aFixture, actor auth.Principal,
 func TestF5aCheckerSeesOnlyOpenRequestsInOfficeAndSegment(t *testing.T) {
 	t.Parallel()
 	f := newF5aFixture(t)
-	f5aSeedRegistration(t, f.st, "typereg-a1", "ob-a1", "000000001", "principal-owner", "A")
-	f5aSeedRegistration(t, f.st, "typereg-a2", "ob-a2", "000000002", "principal-owner", "A")
-	f5aSeedRegistration(t, f.st, "typereg-a3", "ob-a3", "000000003", "principal-owner", "A")
-	f5aSeedRegistration(t, f.st, "typereg-b1", "ob-b1", "000000004", "principal-owner2", "B")
-
-	expected := make(map[string]bool)
-	for _, tc := range []struct {
-		obligation string
-		actor      auth.Principal
-	}{
-		{"ob-a1", f1eOwner1()},
-		{"ob-a2", f1eOwner1()},
-		{"ob-a3", f1eOwner1()},
-		{"ob-b1", f1eOwner2()},
-	} {
-		created := decodeF2fView(t, f2fCall(t, f.handler, tc.actor, http.MethodPost,
-			"/api/v1/obligations/"+tc.obligation+"/extension-requests",
-			`{"reason":"Additional time"}`), http.StatusCreated)
-		if tc.obligation != "ob-b1" {
-			expected[created.Reference] = true
-		}
-	}
-
+	expected := f5aSeedFourOfficeRequests(t, f)
 	f.clock.Set(f2fStart.Add(48 * time.Hour))
+
 	items := decodeF5aItems(t, f5aList(t, f, f1eCheckerA(), filing.FilingWorkPath))
 	if len(items) != 3 {
 		t.Fatalf("office A work list = %d items, want 3: %+v", len(items), items)
 	}
 	for _, item := range items {
-		if !expected[item.Reference] || item.Kind != "extension" ||
-			item.SubjectKind != "obligation" || item.SubjectRevision != 1 ||
-			item.SubjectReference == "" || item.AgeDays != 2 ||
-			item.ProposedBy != "principal-owner" || item.Office != "A" ||
-			!item.MayDecide || item.Reason != "" {
-			t.Fatalf("office A work item = %+v", item)
-		}
+		assertF5aOfficeAItem(t, item, expected)
 		delete(expected, item.Reference)
 	}
 	if len(expected) != 0 {
 		t.Fatalf("office A work list missed %v", expected)
 	}
+	assertF5aOnlyOfficeB(t, f)
+	assertF5aWrongSegmentEmpty(t, f)
+	assertF5aDecisionRemovesRequest(t, f, items[0].Reference)
+}
 
+func f5aSeedFourOfficeRequests(t *testing.T, f *f5aFixture) map[string]bool {
+	t.Helper()
+	f5aSeedRegistration(t, f.st, "typereg-a1", "ob-a1", "000000001", "principal-owner", "A")
+	f5aSeedRegistration(t, f.st, "typereg-a2", "ob-a2", "000000002", "principal-owner", "A")
+	f5aSeedRegistration(t, f.st, "typereg-a3", "ob-a3", "000000003", "principal-owner", "A")
+	f5aSeedRegistration(t, f.st, "typereg-b1", "ob-b1", "000000004", "principal-owner2", "B")
+	expected := make(map[string]bool)
+	for _, tc := range []struct {
+		obligation string
+		actor      auth.Principal
+		officeA    bool
+	}{
+		{"ob-a1", f1eOwner1(), true},
+		{"ob-a2", f1eOwner1(), true},
+		{"ob-a3", f1eOwner1(), true},
+		{"ob-b1", f1eOwner2(), false},
+	} {
+		created := decodeF2fView(t, f2fCall(t, f.handler, tc.actor, http.MethodPost,
+			"/api/v1/obligations/"+tc.obligation+"/extension-requests",
+			`{"reason":"Additional time"}`), http.StatusCreated)
+		if tc.officeA {
+			expected[created.Reference] = true
+		}
+	}
+	return expected
+}
+
+func assertF5aOfficeAItem(t *testing.T, item filing.WorkItem, expected map[string]bool) {
+	t.Helper()
+	if !expected[item.Reference] || item.Kind != "extension" || item.SubjectKind != "obligation" {
+		t.Fatalf("office A work item = %+v", item)
+	}
+	if item.SubjectRevision != 1 || item.SubjectReference == "" || item.AgeDays != 2 {
+		t.Fatalf("office A work item subject/age = %+v", item)
+	}
+	if item.ProposedBy != "principal-owner" || item.Office != "A" || !item.MayDecide || item.Reason != "" {
+		t.Fatalf("office A work item decision = %+v", item)
+	}
+}
+
+func assertF5aOnlyOfficeB(t *testing.T, f *f5aFixture) {
+	t.Helper()
 	officeB := decodeF5aItems(t, f5aList(t, f, f2gCheckerB(), filing.FilingWorkPath))
 	if len(officeB) != 1 || officeB[0].SubjectReference != "ob-b1" ||
 		officeB[0].Office != "B" || !officeB[0].MayDecide {
 		t.Fatalf("office B work list = %+v, want only ob-b1", officeB)
 	}
+}
 
+func assertF5aWrongSegmentEmpty(t *testing.T, f *f5aFixture) {
+	t.Helper()
 	wrongSegment := auth.Principal{
 		ID: "principal-checker-large", Roles: []auth.Role{auth.RoleChecker},
 		Office: "A", Offices: []auth.Office{"A"}, Segments: []string{"large"},
@@ -144,8 +166,10 @@ func TestF5aCheckerSeesOnlyOpenRequestsInOfficeAndSegment(t *testing.T) {
 	if got := decodeF5aItems(t, f5aList(t, f, wrongSegment, filing.FilingWorkPath)); len(got) != 0 {
 		t.Fatalf("wrong-segment work list = %+v, want empty", got)
 	}
+}
 
-	approved := items[0].Reference
+func assertF5aDecisionRemovesRequest(t *testing.T, f *f5aFixture, approved string) {
+	t.Helper()
 	decided := f2fCall(t, f.handler, f1eCheckerA(), http.MethodPost,
 		"/api/v1/filing-requests/"+approved+"/decision", `{"decision":"approve"}`)
 	decodeF2fView(t, decided, http.StatusOK)
