@@ -18,9 +18,9 @@ func TestF3kAssignmentEventsCarryEffectiveDayAndAssignment(t *testing.T) {
 			"taxpayer_reference": app.TaxpayerRef,
 			"effective_date":     fixedInstant.Format("2006-01-02"),
 		})
-	if got := scalarString(t, s.store,
+	if scalarString(t, s.store,
 		`SELECT COALESCE(data->>'segment', '') FROM domain_events_outbox
-		 WHERE event_type = $1 AND data->>'target' = $2`, outbox.EventType(ActionSegmentationRecorded), app.Party); got == "" {
+		 WHERE event_type = $1 AND data->>'target' = $2`, outbox.EventType(ActionSegmentationRecorded), app.Party) == "" {
 		t.Fatal("segmentation_recorded event carries no segment")
 	}
 

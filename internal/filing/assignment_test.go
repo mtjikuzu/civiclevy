@@ -107,10 +107,7 @@ func TestF3kOfficeTransferUpdatesViewAndStaffScope(t *testing.T) {
 	t.Parallel()
 	reader := &fakeSnapshotReader{responses: map[string]snapshotResponse{}}
 	receiver, st := startAssignmentView(t, reader)
-	before := readAssignmentSnapshot(t, st)
-	if before.office != "A" || before.segment != "small" || before.rev != 1 || before.facts != 5 {
-		t.Fatalf("initial assignment view = %+v", before)
-	}
+	assertInitialAssignmentView(t, st)
 
 	event := assignmentEvent(t, "evt-transfer-1", filing.EventTypeOfficeAssigned, map[string]any{
 		"office": "B", "segment": countrypack.SizeLarge,
@@ -119,6 +116,27 @@ func TestF3kOfficeTransferUpdatesViewAndStaffScope(t *testing.T) {
 	if err := receiver.Receive(t.Context(), filing.Destination, event); err != nil {
 		t.Fatalf("receive office transfer: %v", err)
 	}
+	assertTransferredAssignmentView(t, st)
+	assertTransferScope(t, st)
+
+	if err := receiver.Receive(t.Context(), filing.Destination, event); err != nil {
+		t.Fatalf("redeliver office transfer: %v", err)
+	}
+	if got := readAssignmentSnapshot(t, st); got.rev != 2 || got.facts != 6 || got.inbox != 2 {
+		t.Fatalf("view after redelivery = %+v, want revision 2, 6 facts, 2 inbox rows", got)
+	}
+}
+
+func assertInitialAssignmentView(t *testing.T, st *store.Store) {
+	t.Helper()
+	before := readAssignmentSnapshot(t, st)
+	if before.office != "A" || before.segment != "small" || before.rev != 1 || before.facts != 5 {
+		t.Fatalf("initial assignment view = %+v", before)
+	}
+}
+
+func assertTransferredAssignmentView(t *testing.T, st *store.Store) {
+	t.Helper()
 	view := readStoredView(t, st, "typereg-1")
 	if view.office != "B" || view.segment != countrypack.SizeLarge || view.revision != 2 {
 		t.Fatalf("view after transfer = %+v", view)
@@ -133,7 +151,10 @@ func TestF3kOfficeTransferUpdatesViewAndStaffScope(t *testing.T) {
 		"typereg-1", filing.FactAssignment).Scan(&effectiveFrom); err != nil || effectiveFrom != "2027-01-15" {
 		t.Fatalf("transfer assignment effective_from = %q, %v", effectiveFrom, err)
 	}
+}
 
+func assertTransferScope(t *testing.T, st *store.Store) {
+	t.Helper()
 	pack, err := countrypack.Default(clock.NewFixedClock(inboxInstant))
 	if err != nil {
 		t.Fatalf("load default pack: %v", err)
@@ -178,13 +199,6 @@ func TestF3kOfficeTransferUpdatesViewAndStaffScope(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("read transferred assignment: %v", err)
-	}
-
-	if err := receiver.Receive(t.Context(), filing.Destination, event); err != nil {
-		t.Fatalf("redeliver office transfer: %v", err)
-	}
-	if got := readAssignmentSnapshot(t, st); got.rev != 2 || got.facts != 6 || got.inbox != 2 {
-		t.Fatalf("view after redelivery = %+v, want revision 2, 6 facts, 2 inbox rows", got)
 	}
 }
 
