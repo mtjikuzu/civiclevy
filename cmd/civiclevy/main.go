@@ -214,6 +214,7 @@ func buildReadiness(ctx context.Context, getenv func(string) string, logger *slo
 	if dbURL == "" {
 		return nil, ready, noop, nil
 	}
+	const initFailure = "database initialisation failed; readiness will stay unavailable"
 
 	registry, err := store.New(ctx, dbURL, store.WithProfileKey(protected.ProfileKey([]byte(envOr(getenv, "CIVICLEVY_PROTECTED_KEY", "")))))
 	if err != nil {
@@ -233,18 +234,18 @@ func buildReadiness(ctx context.Context, getenv func(string) string, logger *slo
 	stores := &wiring.Stores{Registry: registry, Filing: filingStore, Accounting: accountingStore}
 	initialised := true
 	if err := registry.Init(ctx); err != nil {
-		logger.ErrorContext(ctx, "database initialisation failed; readiness will stay unavailable", slog.Any("error", err))
+		logger.ErrorContext(ctx, initFailure, slog.Any("error", err))
 		initialised = false
 	}
 	if initialised {
 		if err := filingStore.Init(ctx); err != nil {
-			logger.ErrorContext(ctx, "database initialisation failed; readiness will stay unavailable", slog.Any("error", err))
+			logger.ErrorContext(ctx, initFailure, slog.Any("error", err))
 			initialised = false
 		}
 	}
 	if initialised {
 		if err := accountingStore.Init(ctx); err != nil {
-			logger.ErrorContext(ctx, "database initialisation failed; readiness will stay unavailable", slog.Any("error", err))
+			logger.ErrorContext(ctx, initFailure, slog.Any("error", err))
 			initialised = false
 		}
 	}

@@ -177,8 +177,14 @@ func (r *Receiver) applyHandoffTx(ctx context.Context, tx pgx.Tx, reply *Reply,
 		return err
 	}
 	refs := businessReferences(handoff)
-	if err := insertAcknowledgement(ctx, tx, source, handoff.HandoffReference,
-		digest, refs, journalReference, now); err != nil {
+	if err := insertAcknowledgement(ctx, tx, acknowledgementRecord{
+		source:             source,
+		handoffReference:   handoff.HandoffReference,
+		digest:             digest,
+		businessReferences: refs,
+		journalReference:   journalReference,
+		at:                 now,
+	}); err != nil {
 		return err
 	}
 	ack := buildAcknowledged(handoff.HandoffReference, refs, journalReference, now)
@@ -382,17 +388,24 @@ func loadAcknowledgement(ctx context.Context, tx pgx.Tx, handoffReference string
 	return stored, true, nil
 }
 
-func insertAcknowledgement(ctx context.Context, tx pgx.Tx, source, handoffReference, digest string,
-	businessReferences []string, journalReference string, at time.Time,
-) error {
-	rawRefs, err := json.Marshal(businessReferences)
+type acknowledgementRecord struct {
+	source             string
+	handoffReference   string
+	digest             string
+	businessReferences []string
+	journalReference   string
+	at                 time.Time
+}
+
+func insertAcknowledgement(ctx context.Context, tx pgx.Tx, ack acknowledgementRecord) error {
+	rawRefs, err := json.Marshal(ack.businessReferences)
 	if err != nil {
 		return fmt.Errorf("encode accounting acknowledgement references: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO handoff_acknowledgement
 		(handoff_reference, source, request_digest, business_references, journal_reference, acknowledged_at)
 		VALUES ($1, $2, $3, $4, $5, $6)`,
-		handoffReference, source, digest, rawRefs, journalReference, at,
+		ack.handoffReference, ack.source, ack.digest, rawRefs, ack.journalReference, ack.at,
 	); err != nil {
 		return fmt.Errorf("insert accounting acknowledgement: %w", err)
 	}

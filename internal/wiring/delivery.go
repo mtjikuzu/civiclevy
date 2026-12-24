@@ -85,12 +85,18 @@ func buildEventDeliveryWithFiling(st, filingStore *store.Store, c clock.Clock,
 	return buildEventDeliveryWithFilingReader(st, filingStore, c, getenv, logger, nil, loaders...)
 }
 
-func buildEventDeliveryWithFilingReader(st, filingStore *store.Store, c clock.Clock,
-	getenv func(string) string, logger *slog.Logger, reader filing.SnapshotReader, loaders ...PackLoader) (*delivery.Dispatcher, error) {
-	return buildEventDeliveryWithModules(st, filingStore, nil, c, getenv, logger, reader, loaders...)
+type deliveryModuleStores struct {
+	filing     *store.Store
+	accounting *store.Store
 }
 
-func buildEventDeliveryWithModules(st, filingStore, accountingStore *store.Store, c clock.Clock,
+func buildEventDeliveryWithFilingReader(st, filingStore *store.Store, c clock.Clock,
+	getenv func(string) string, logger *slog.Logger, reader filing.SnapshotReader, loaders ...PackLoader) (*delivery.Dispatcher, error) {
+	return buildEventDeliveryWithModules(st, deliveryModuleStores{filing: filingStore},
+		c, getenv, logger, reader, loaders...)
+}
+
+func buildEventDeliveryWithModules(st *store.Store, moduleStores deliveryModuleStores, c clock.Clock,
 	getenv func(string) string, logger *slog.Logger, reader filing.SnapshotReader, loaders ...PackLoader) (*delivery.Dispatcher, error) {
 	cfg, err := delivery.ConfigFromEnv(getenv)
 	if err != nil {
@@ -101,7 +107,7 @@ func buildEventDeliveryWithModules(st, filingStore, accountingStore *store.Store
 	if err != nil {
 		return nil, fmt.Errorf("configure task router: %w", err)
 	}
-	accountingReceiver := newAccountingReceiver(accountingStore, c, getenv)
+	accountingReceiver := newAccountingReceiver(moduleStores.accounting, c, getenv)
 	registry := delivery.NewRegistry()
 	grant := auth.Principal{Fields: []string{"*"}}
 	if err := registry.Register(delivery.Destination{
@@ -136,7 +142,7 @@ func buildEventDeliveryWithModules(st, filingStore, accountingStore *store.Store
 	}
 	yearEndFiling := simulatedfiling.NewYearEndConsumer(st, c)
 	resumptionFiling := simulatedfiling.NewResumptionConsumer(st, c)
-	inbox := newFilingInbox(filingStore, c, pack, reader)
+	inbox := newFilingInbox(moduleStores.filing, c, pack, reader)
 	for _, destination := range outbox.TaskDestinationNames() {
 		subscriptions := []delivery.Subscription{{
 			EventType: outbox.TaskEventType, Destination: destination,
@@ -168,11 +174,11 @@ func buildEventDeliveryWithModules(st, filingStore, accountingStore *store.Store
 		delivery.WithSource(delivery.RegistrySource()),
 		delivery.WithLogger(logger),
 	}
-	if filingStore != nil {
-		options = append(options, delivery.WithSource(filingOutboxSource(filingStore)))
+	if moduleStores.filing != nil {
+		options = append(options, delivery.WithSource(filingOutboxSource(moduleStores.filing)))
 	}
-	if accountingStore != nil {
-		options = append(options, delivery.WithSource(accountingOutboxSource(accountingStore)))
+	if moduleStores.accounting != nil {
+		options = append(options, delivery.WithSource(accountingOutboxSource(moduleStores.accounting)))
 	}
 	dispatcher := delivery.NewDispatcher(st, c, cfg, registry, options...)
 	return dispatcher, nil

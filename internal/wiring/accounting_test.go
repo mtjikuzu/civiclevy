@@ -21,6 +21,16 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
+const (
+	wiringHandoffReference = "HND-000001"
+	wiringPostReference    = "RET-000001/v1/post/1"
+	wiringReturnReference  = "RET-000001"
+	wiringCurrency         = "example"
+	wiringAmount           = "42500.00"
+	wiringRegistration     = "CLREG-0000000000000001"
+	wiringTaxpayer         = "TP-000001"
+)
+
 type accountingMutableClock struct {
 	mu sync.Mutex
 	at time.Time
@@ -38,16 +48,6 @@ func (c *accountingMutableClock) Set(at time.Time) {
 	c.mu.Unlock()
 }
 
-const (
-	wiringHandoffReference = "HND-000001"
-	wiringPostReference    = "RET-000001/v1/post/1"
-	wiringReturnReference  = "RET-000001"
-	wiringCurrency         = "example"
-	wiringAmount           = "42500.00"
-	wiringRegistration     = "CLREG-0000000000000001"
-	wiringTaxpayer         = "TP-000001"
-)
-
 func openAccountingModuleStores(t *testing.T) (string, *store.Store, *store.Store, *store.Store) {
 	t.Helper()
 	base, registry, filingStore := openModuleStores(t)
@@ -60,6 +60,26 @@ func openAccountingModuleStores(t *testing.T) (string, *store.Store, *store.Stor
 		t.Fatalf("apply Accounting migrations: %v", err)
 	}
 	return base, registry, filingStore, accountingStore
+}
+
+func newAccountingDispatcher(t *testing.T, dir string, c clock.Clock) (*store.Store, *store.Store, *store.Store, *delivery.Dispatcher) {
+	t.Helper()
+	_, registryStore, filingStore, accountingStore := openAccountingModuleStores(t)
+	env := map[string]string{"CIVICLEVY_ACCOUNTING_DIR": dir}
+	dispatcher, err := buildEventDeliveryWithModules(registryStore,
+		deliveryModuleStores{filing: filingStore, accounting: accountingStore},
+		c, func(key string) string { return env[key] }, slog.New(slog.DiscardHandler), nil)
+	if err != nil {
+		t.Fatalf("build event delivery: %v", err)
+	}
+	return registryStore, filingStore, accountingStore, dispatcher
+}
+
+func writeAccountingFixture(t *testing.T, dir, name string, data []byte) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
+		t.Fatalf("write fixture %s: %v", name, err)
+	}
 }
 
 func accountingHandoffRequest(t *testing.T) filing.HandoffRequestInput {
@@ -129,72 +149,73 @@ func accountingOutboxCount(t *testing.T, st *store.Store, action string) int {
 	return count
 }
 
+func assertAccountingDispatch(t *testing.T, dispatcher *delivery.Dispatcher, acknowledged, failed int) {
+	t.Helper()
+	result, err := dispatcher.DispatchDue(t.Context())
+	if err != nil || result.Acknowledged != acknowledged || result.Failed != failed ||
+		result.DeadLettered != 0 {
+		t.Fatalf("DispatchDue = %+v, %v; want ack=%d failed=%d dead=0",
+			result, err, acknowledged, failed)
+	}
+}
+
+func assertAccountingDelivery(t *testing.T, dispatcher *delivery.Dispatcher,
+	eventID, state string, attempts int, errorText string,
+) {
+	t.Helper()
+	record, found, err := dispatcher.Delivery(t.Context(), accounting.Destination, eventID)
+	if err != nil || !found || record.State != state || record.Attempts != attempts {
+		t.Fatalf("delivery for %s = %+v found=%v err=%v; want state=%s attempts=%d",
+			eventID, record, found, err, state, attempts)
+	}
+	if errorText != "" && !strings.Contains(record.LastError, errorText) {
+		t.Fatalf("delivery last error = %q, want containing %q", record.LastError, errorText)
+	}
+}
+
+func assertAccountingJournalRows(t *testing.T, st *store.Store, want int) {
+	t.Helper()
+	if got := accountingJournalCount(t, st); got != want {
+		t.Fatalf("journal rows = %d, want %d", got, want)
+	}
+}
+
+func assertAccountingOutboxRows(t *testing.T, st *store.Store, action string, want int) {
+	t.Helper()
+	if got := accountingOutboxCount(t, st, action); got != want {
+		t.Fatalf("%s events = %d, want %d", action, got, want)
+	}
+}
+
 func TestAccountingReceiverUnavailableThenRetriedThroughProductionWiring(t *testing.T) {
 	t.Parallel()
-	_, registryStore, filingStore, accountingStore := openAccountingModuleStores(t)
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "unavailable"), []byte("1"), 0o600); err != nil {
-		t.Fatalf("write unavailable fixture: %v", err)
-	}
+	writeAccountingFixture(t, dir, "unavailable", []byte("1"))
 	instant := time.Date(2027, 1, 5, 9, 0, 0, 0, time.UTC)
 	c := &accountingMutableClock{at: instant}
-	env := map[string]string{"CIVICLEVY_ACCOUNTING_DIR": dir}
-	dispatcher, err := buildEventDeliveryWithModules(registryStore, filingStore, accountingStore,
-		c, func(key string) string { return env[key] }, slog.New(slog.DiscardHandler), nil)
-	if err != nil {
-		t.Fatalf("build event delivery: %v", err)
-	}
+	_, filingStore, accountingStore, dispatcher := newAccountingDispatcher(t, dir, c)
 	event := appendAccountingHandoffEvent(t, filingStore, "evt-handoff-wiring-unavailable", 1, instant)
 
-	result, err := dispatcher.DispatchDue(t.Context())
-	if err != nil {
-		t.Fatalf("DispatchDue while unavailable: %v", err)
-	}
-	if result.Failed != 1 || result.Acknowledged != 0 || result.DeadLettered != 0 {
-		t.Fatalf("DispatchDue while unavailable = %+v, want one failed attempt", result)
-	}
-	record, found, err := dispatcher.Delivery(t.Context(), accounting.Destination, event.ID)
-	if err != nil || !found || record.State != delivery.StatePending || record.Attempts != 1 {
-		t.Fatalf("delivery while unavailable = %+v found=%v err=%v", record, found, err)
-	}
-	if !strings.Contains(record.LastError, "accounting unavailable") {
-		t.Fatalf("delivery last error = %q, want accounting unavailable", record.LastError)
-	}
-	if got := accountingJournalCount(t, accountingStore); got != 0 {
-		t.Fatalf("journal rows while unavailable = %d, want 0", got)
-	}
-	if got := accountingOutboxCount(t, accountingStore, accounting.ActionLiabilityHandoffAcknowledged); got != 0 {
-		t.Fatalf("acknowledgement events while unavailable = %d, want 0", got)
-	}
+	assertAccountingDispatch(t, dispatcher, 0, 1)
+	assertAccountingDelivery(t, dispatcher, event.ID, delivery.StatePending, 1, "accounting unavailable")
+	assertAccountingJournalRows(t, accountingStore, 0)
+	assertAccountingOutboxRows(t, accountingStore, accounting.ActionLiabilityHandoffAcknowledged, 0)
 
 	if err := os.Remove(filepath.Join(dir, "unavailable")); err != nil {
 		t.Fatalf("remove unavailable fixture: %v", err)
 	}
 	c.Set(instant.Add(2 * time.Minute))
-	result, err = dispatcher.DispatchDue(t.Context())
-	if err != nil {
-		t.Fatalf("DispatchDue after recovery: %v", err)
-	}
-	if result.Acknowledged != 1 || result.Failed != 0 || result.DeadLettered != 0 {
-		t.Fatalf("DispatchDue after recovery = %+v, want one acknowledgement", result)
-	}
-	record, found, err = dispatcher.Delivery(t.Context(), accounting.Destination, event.ID)
-	if err != nil || !found || record.State != delivery.StateAcknowledged || record.Attempts != 2 {
-		t.Fatalf("delivery after recovery = %+v found=%v err=%v", record, found, err)
-	}
-	if got := accountingJournalCount(t, accountingStore); got != 1 {
-		t.Fatalf("journal rows after recovery = %d, want 1", got)
-	}
-	if got := accountingOutboxCount(t, accountingStore, accounting.ActionLiabilityHandoffAcknowledged); got != 1 {
-		t.Fatalf("acknowledgement events after recovery = %d, want 1", got)
-	}
-	if _, err := dispatcher.DispatchDue(t.Context()); err != nil {
-		t.Fatalf("second DispatchDue after recovery: %v", err)
-	}
-	if got := accountingJournalCount(t, accountingStore); got != 1 {
-		t.Fatalf("journal rows after repeat poll = %d, want 1", got)
-	}
+	assertAccountingDispatch(t, dispatcher, 1, 0)
+	assertAccountingDelivery(t, dispatcher, event.ID, delivery.StateAcknowledged, 2, "")
+	assertAccountingJournalRows(t, accountingStore, 1)
+	assertAccountingOutboxRows(t, accountingStore, accounting.ActionLiabilityHandoffAcknowledged, 1)
+	assertAccountingDispatch(t, dispatcher, 0, 0)
+	assertAccountingJournalRows(t, accountingStore, 1)
+	assertAccountingSourceDescriptor(t, accountingStore)
+}
 
+func assertAccountingSourceDescriptor(t *testing.T, accountingStore *store.Store) {
+	t.Helper()
 	source := accountingOutboxSource(accountingStore)
 	if source.Name != accounting.SourceName || source.CloudEventsSource != accounting.Source ||
 		source.Store != accountingStore ||
@@ -207,6 +228,11 @@ func TestAccountingReceiverUnavailableThenRetriedThroughProductionWiring(t *test
 	if _, err := source.Decode([]byte(`{`)); err == nil {
 		t.Fatal("Decode malformed accounting envelope = nil, want error")
 	}
+	assertAccountingAckEnvelope(t, accountingStore, source)
+}
+
+func assertAccountingAckEnvelope(t *testing.T, accountingStore *store.Store, source delivery.Source) {
+	t.Helper()
 	var envelope []byte
 	if err := accountingStore.QueryRow(t.Context(),
 		`SELECT envelope FROM accounting.outbox LIMIT 1`).Scan(&envelope); err != nil {
@@ -224,35 +250,29 @@ func TestAccountingReceiverUnavailableThenRetriedThroughProductionWiring(t *test
 
 func TestAccountingFixtureRefusalAndRegistryTaskRoutingThroughWiring(t *testing.T) {
 	t.Parallel()
-	_, registryStore, filingStore, accountingStore := openAccountingModuleStores(t)
 	dir := t.TempDir()
-	refuse := `{"` + wiringPostReference + `":"account_closed"}`
-	if err := os.WriteFile(filepath.Join(dir, "refuse.json"), []byte(refuse), 0o600); err != nil {
-		t.Fatalf("write refuse fixture: %v", err)
-	}
+	writeAccountingFixture(t, dir, "refuse.json",
+		[]byte(`{"`+wiringPostReference+`":"account_closed"}`))
 	instant := time.Date(2027, 1, 5, 9, 0, 0, 0, time.UTC)
 	c := clock.NewFixedClock(instant)
-	env := map[string]string{"CIVICLEVY_ACCOUNTING_DIR": dir}
-	dispatcher, err := buildEventDeliveryWithModules(registryStore, filingStore, accountingStore,
-		c, func(key string) string { return env[key] }, slog.New(slog.DiscardHandler), nil)
-	if err != nil {
-		t.Fatalf("build event delivery: %v", err)
-	}
+	registryStore, filingStore, accountingStore, dispatcher := newAccountingDispatcher(t, dir, c)
 	handoff := appendAccountingHandoffEvent(t, filingStore, "evt-handoff-wiring-refused", 1, instant)
-	result, err := dispatcher.DispatchDue(t.Context())
-	if err != nil || result.Acknowledged != 1 || result.Failed != 0 {
-		t.Fatalf("DispatchDue refused handoff = %+v, %v", result, err)
+
+	assertFixtureRefusal(t, dispatcher, accountingStore, handoff.ID)
+	if err := os.Remove(filepath.Join(dir, "refuse.json")); err != nil {
+		t.Fatalf("remove refuse fixture: %v", err)
 	}
-	if got := accountingJournalCount(t, accountingStore); got != 0 {
-		t.Fatalf("journal rows after refusal = %d, want 0", got)
-	}
-	if got := accountingOutboxCount(t, accountingStore, accounting.ActionLiabilityHandoffRefused); got != 1 {
-		t.Fatalf("refusal events = %d, want 1", got)
-	}
-	record, found, err := dispatcher.Delivery(t.Context(), accounting.Destination, handoff.ID)
-	if err != nil || !found || record.State != delivery.StateAcknowledged {
-		t.Fatalf("refusal delivery = %+v found=%v err=%v", record, found, err)
-	}
+	appendAccountingHandoffEvent(t, filingStore, "evt-handoff-wiring-retried", 2, instant)
+	assertAcceptedAfterFixtureRemoval(t, dispatcher, accountingStore)
+	assertRegistryTaskStillRouted(t, registryStore, accountingStore, dispatcher, instant)
+}
+
+func assertFixtureRefusal(t *testing.T, dispatcher *delivery.Dispatcher, accountingStore *store.Store, handoffID string) {
+	t.Helper()
+	assertAccountingDispatch(t, dispatcher, 1, 0)
+	assertAccountingJournalRows(t, accountingStore, 0)
+	assertAccountingOutboxRows(t, accountingStore, accounting.ActionLiabilityHandoffRefused, 1)
+	assertAccountingDelivery(t, dispatcher, handoffID, delivery.StateAcknowledged, 1, "")
 	var refusalData []byte
 	if err := accountingStore.QueryRow(t.Context(),
 		`SELECT data FROM accounting.outbox WHERE event_type = $1`,
@@ -266,24 +286,37 @@ func TestAccountingFixtureRefusalAndRegistryTaskRoutingThroughWiring(t *testing.
 	if refusal.HandoffReference != wiringHandoffReference || refusal.Reason != "account_closed" {
 		t.Fatalf("refusal payload = %+v", refusal)
 	}
+}
 
-	if err := os.Remove(filepath.Join(dir, "refuse.json")); err != nil {
-		t.Fatalf("remove refuse fixture: %v", err)
-	}
-	appendAccountingHandoffEvent(t, filingStore, "evt-handoff-wiring-retried", 2, instant)
-	result, err = dispatcher.DispatchDue(t.Context())
-	if err != nil || result.Acknowledged != 1 || result.Failed != 0 {
-		t.Fatalf("DispatchDue retried handoff = %+v, %v", result, err)
-	}
-	if got := accountingJournalCount(t, accountingStore); got != 1 {
-		t.Fatalf("journal rows after retry = %d, want 1", got)
-	}
-	if got := accountingOutboxCount(t, accountingStore, accounting.ActionLiabilityHandoffAcknowledged); got != 1 {
-		t.Fatalf("acknowledgement events after retry = %d, want 1", got)
-	}
+func assertAcceptedAfterFixtureRemoval(t *testing.T, dispatcher *delivery.Dispatcher, accountingStore *store.Store) {
+	t.Helper()
+	assertAccountingDispatch(t, dispatcher, 1, 0)
+	assertAccountingJournalRows(t, accountingStore, 1)
+	assertAccountingOutboxRows(t, accountingStore, accounting.ActionLiabilityHandoffAcknowledged, 1)
+}
 
+func assertRegistryTaskStillRouted(t *testing.T, registryStore, accountingStore *store.Store,
+	dispatcher *delivery.Dispatcher, instant time.Time,
+) {
+	t.Helper()
+	taskEvent := appendAccountingTaskEvent(t, registryStore, instant)
+	assertAccountingDispatch(t, dispatcher, 1, 0)
+	var applied int
+	if err := registryStore.QueryRow(t.Context(),
+		`SELECT count(*) FROM receiver_applied_change WHERE receiver = $1 AND event_id = $2`,
+		outbox.TaskDestinationAccounting, taskEvent.ID).Scan(&applied); err != nil {
+		t.Fatalf("count task applied rows: %v", err)
+	}
+	if applied != 1 {
+		t.Fatalf("task applied rows = %d, want 1", applied)
+	}
+	assertAccountingJournalRows(t, accountingStore, 1)
+}
+
+func appendAccountingTaskEvent(t *testing.T, registryStore *store.Store, instant time.Time) outbox.Event {
+	t.Helper()
 	var taskEvent outbox.Event
-	err = registryStore.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+	err := registryStore.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
 		var appendErr error
 		taskEvent, appendErr = outbox.AppendTaskEvent(ctx, tx, outbox.TaskEvent{
 			SchemaVersion:  outbox.TaskEventSchemaVersion,
@@ -303,22 +336,7 @@ func TestAccountingFixtureRefusalAndRegistryTaskRoutingThroughWiring(t *testing.
 	if err != nil {
 		t.Fatalf("append task event: %v", err)
 	}
-	result, err = dispatcher.DispatchDue(t.Context())
-	if err != nil || result.Acknowledged != 1 || result.Failed != 0 {
-		t.Fatalf("DispatchDue task event = %+v, %v", result, err)
-	}
-	var applied int
-	if err := registryStore.QueryRow(t.Context(),
-		`SELECT count(*) FROM receiver_applied_change WHERE receiver = $1 AND event_id = $2`,
-		outbox.TaskDestinationAccounting, taskEvent.ID).Scan(&applied); err != nil {
-		t.Fatalf("count task applied rows: %v", err)
-	}
-	if applied != 1 {
-		t.Fatalf("task applied rows = %d, want 1", applied)
-	}
-	if got := accountingJournalCount(t, accountingStore); got != 1 {
-		t.Fatalf("task event changed accounting journal: rows = %d, want 1", got)
-	}
+	return taskEvent
 }
 
 func TestOpenAccountingStoreSessionAndBoundary(t *testing.T) {

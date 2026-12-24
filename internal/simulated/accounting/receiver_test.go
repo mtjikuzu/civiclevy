@@ -232,11 +232,10 @@ func TestAccountingReceiverDeliveredTwiceReturnsOriginalAcknowledgement(t *testi
 	}
 }
 
-func TestAccountingReceiverAppliesTogetherAndReversesOnce(t *testing.T) {
+func TestAccountingReceiverRefusesHandoffWithUnpostedReverse(t *testing.T) {
 	t.Parallel()
 	st := openAccountingTestStore(t)
 	receiver := accounting.NewReceiver(st, clock.NewFixedClock(accountingInstant))
-
 	missingTarget := handoffInput("HND-000010", "12000.00")
 	missingTarget.Cause = filing.HandoffCauseSupersede
 	missingTarget.Entries = []filing.HandoffEntryInput{
@@ -247,7 +246,8 @@ func TestAccountingReceiverAppliesTogetherAndReversesOnce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build atomic handoff: %v", err)
 	}
-	refusal, err := receiver.Apply(t.Context(), accounting.FilingSource, marshalHandoff(t, payload))
+	raw := marshalHandoff(t, payload)
+	refusal, err := receiver.Apply(t.Context(), accounting.FilingSource, raw)
 	if err != nil {
 		t.Fatalf("reverse of unposted entry: %v", err)
 	}
@@ -263,16 +263,20 @@ func TestAccountingReceiverAppliesTogetherAndReversesOnce(t *testing.T) {
 	if got := len(outboxPayloads(t, st, accounting.ActionLiabilityHandoffRefused)); got != 1 {
 		t.Fatalf("refusal events = %d, want 1", got)
 	}
-
 	firstRefusalCount := countRows(t, st, `SELECT count(*) FROM accounting.outbox`)
-	again, err := receiver.Apply(t.Context(), accounting.FilingSource, marshalHandoff(t, payload))
+	again, err := receiver.Apply(t.Context(), accounting.FilingSource, raw)
 	if err != nil || again.Reason != accounting.ReasonReversalTargetNotPosted {
 		t.Fatalf("repeated refusal = %+v, %v", again, err)
 	}
 	if got := countRows(t, st, `SELECT count(*) FROM accounting.outbox`); got != firstRefusalCount {
 		t.Fatalf("outbox rows after repeat refusal = %d, want %d", got, firstRefusalCount)
 	}
+}
 
+func TestAccountingReceiverReversesPostedEntryOnce(t *testing.T) {
+	t.Parallel()
+	st := openAccountingTestStore(t)
+	receiver := accounting.NewReceiver(st, clock.NewFixedClock(accountingInstant))
 	if reply, err := receiver.Apply(t.Context(), accounting.FilingSource,
 		firstPostingPayload(t, testHandoffReference, testAmount)); err != nil || reply.Outcome != accounting.OutcomeAcknowledged {
 		t.Fatalf("first posting = %+v, %v", reply, err)
