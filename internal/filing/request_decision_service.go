@@ -176,8 +176,8 @@ func separationForbidden() error {
 func loadDecisionSubject(ctx context.Context, tx pgx.Tx,
 	req Request,
 ) (obligationRecord, error) {
-	if req.Kind != RequestKindExtension && req.Kind != RequestKindExtensionOverride ||
-		req.SubjectKind != RequestSubjectObligation {
+	if (req.Kind != RequestKindExtension && req.Kind != RequestKindExtensionOverride &&
+		req.Kind != RequestKindWaiver) || req.SubjectKind != RequestSubjectObligation {
 		return obligationRecord{}, fmt.Errorf("unsupported request %s kind %q", req.Reference, req.Kind)
 	}
 	record, found, err := loadObligationForRequest(ctx, tx, req.SubjectReference)
@@ -372,9 +372,13 @@ func (s *RequestService) approveRequest(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return RequestView{}, decisionApprovalError(err)
 	}
-	payload, groupPayload, err := decodeApprovalPayloads(ctx, tx, d, progress.Complete)
-	if err != nil {
-		return RequestView{}, err
+	var payload ExtensionPayload
+	var groupPayload GroupExtensionPayload
+	if progress.Complete {
+		payload, groupPayload, err = checkCompletingSubject(ctx, tx, d)
+		if err != nil {
+			return RequestView{}, err
+		}
 	}
 	if err := insertVote(ctx, tx, d, next.level, RequestDecisionApprove, reason); err != nil {
 		return RequestView{}, err
@@ -386,60 +390,79 @@ func (s *RequestService) approveRequest(ctx context.Context, tx pgx.Tx,
 		}
 		return s.requestViewAfter(ctx, tx, d.req)
 	}
-	effect, moved, err := s.applyApprovalEffect(ctx, tx, d, payload, groupPayload)
-	if err != nil {
-		return RequestView{}, err
-	}
-	if err := moveRequestState(ctx, tx, &d.req, RequestStateApproved,
-		requestCauseApproved, d.actor, d.now); err != nil {
-		return RequestView{}, err
-	}
-	if err := s.publishApprovalDecision(ctx, tx, d, moved, effect, reason); err != nil {
+	if err := s.applyCompletingApproval(ctx, tx, &d, payload, groupPayload, reason); err != nil {
 		return RequestView{}, err
 	}
 	return s.requestViewAfter(ctx, tx, d.req)
 }
 
-func decodeApprovalPayloads(ctx context.Context, tx pgx.Tx, d decisionContext,
-	complete bool,
+func checkCompletingSubject(ctx context.Context, tx pgx.Tx,
+	d decisionContext,
 ) (ExtensionPayload, GroupExtensionPayload, error) {
-	if d.req.Kind == RequestKindGroupExtension {
-		groupPayload, err := decodeGroupExtensionPayload(d.req)
-		return ExtensionPayload{}, groupPayload, err
-	}
-	payload, err := decodeExtensionPayload(d.req)
-	if err != nil {
-		return ExtensionPayload{}, GroupExtensionPayload{}, err
-	}
-	if complete {
+	switch d.req.Kind {
+	case RequestKindExtension, RequestKindExtensionOverride:
+		payload, err := decodeExtensionPayload(d.req)
+		if err != nil {
+			return ExtensionPayload{}, GroupExtensionPayload{}, err
+		}
 		if err := checkExtensionSubjectChanged(ctx, tx, d.req, payload, d.record); err != nil {
 			return ExtensionPayload{}, GroupExtensionPayload{}, err
 		}
+		return payload, GroupExtensionPayload{}, nil
+	case RequestKindGroupExtension:
+		groupPayload, err := decodeGroupExtensionPayload(d.req)
+		if err != nil {
+			return ExtensionPayload{}, GroupExtensionPayload{}, err
+		}
+		return ExtensionPayload{}, groupPayload, nil
+	case RequestKindWaiver:
+		if err := checkWaiverSubjectChanged(ctx, tx, d.req, d.record); err != nil {
+			return ExtensionPayload{}, GroupExtensionPayload{}, err
+		}
+		return ExtensionPayload{}, GroupExtensionPayload{}, nil
+	default:
+		return ExtensionPayload{}, GroupExtensionPayload{},
+			fmt.Errorf("unsupported request %s kind %q", d.req.Reference, d.req.Kind)
 	}
-	return payload, GroupExtensionPayload{}, nil
 }
 
-func (s *RequestService) applyApprovalEffect(ctx context.Context, tx pgx.Tx,
-	d decisionContext, payload ExtensionPayload, groupPayload GroupExtensionPayload,
-) (extensionEffect, []groupMovedMember, error) {
-	if d.req.Kind == RequestKindGroupExtension {
-		moved, err := s.applyGroupExtensionApproval(ctx, tx, d, groupPayload)
-		return extensionEffect{}, moved, err
-	}
-	effect, err := applyExtensionApproval(ctx, tx, d, payload)
-	return effect, nil, err
-}
-
-func (s *RequestService) publishApprovalDecision(ctx context.Context, tx pgx.Tx,
-	d decisionContext, moved []groupMovedMember, effect extensionEffect, reason string,
+func (s *RequestService) applyCompletingApproval(ctx context.Context, tx pgx.Tx,
+	d *decisionContext, payload ExtensionPayload, groupPayload GroupExtensionPayload,
+	reason string,
 ) error {
-	if d.req.Kind == RequestKindGroupExtension {
-		return s.publishGroupExtensionApproved(ctx, tx, d, moved, reason)
+	switch d.req.Kind {
+	case RequestKindExtension, RequestKindExtensionOverride:
+		effect, err := applyExtensionApproval(ctx, tx, *d, payload)
+		if err != nil {
+			return err
+		}
+		if err := moveRequestState(ctx, tx, &d.req, RequestStateApproved,
+			requestCauseApproved, d.actor, d.now); err != nil {
+			return err
+		}
+		return publishExtensionDecision(ctx, tx, *d, decisionEvent{
+			decision: RequestStateApproved, reason: reason,
+			previous: effect.previousDue, next: effect.newDue,
+		})
+	case RequestKindGroupExtension:
+		moved, err := s.applyGroupExtensionApproval(ctx, tx, *d, groupPayload)
+		if err != nil {
+			return err
+		}
+		if err := moveRequestState(ctx, tx, &d.req, RequestStateApproved,
+			requestCauseApproved, d.actor, d.now); err != nil {
+			return err
+		}
+		return s.publishGroupExtensionApproved(ctx, tx, *d, moved, reason)
+	case RequestKindWaiver:
+		if err := applyWaiverApproval(ctx, tx, *d); err != nil {
+			return err
+		}
+		return moveRequestState(ctx, tx, &d.req, RequestStateApproved,
+			requestCauseApproved, d.actor, d.now)
+	default:
+		return fmt.Errorf("unsupported request %s kind %q", d.req.Reference, d.req.Kind)
 	}
-	return publishExtensionDecision(ctx, tx, d, decisionEvent{
-		decision: RequestStateApproved, reason: reason,
-		previous: effect.previousDue, next: effect.newDue,
-	})
 }
 
 func (s *RequestService) endRequest(ctx context.Context, tx pgx.Tx,
@@ -460,8 +483,10 @@ func (s *RequestService) endRequest(ctx context.Context, tx pgx.Tx,
 		if err := s.publishGroupExtensionDecision(ctx, tx, d, ev); err != nil {
 			return RequestView{}, err
 		}
-	} else if err := publishExtensionDecision(ctx, tx, d, ev); err != nil {
-		return RequestView{}, err
+	} else if d.req.Kind == RequestKindExtension || d.req.Kind == RequestKindExtensionOverride {
+		if err := publishExtensionDecision(ctx, tx, d, ev); err != nil {
+			return RequestView{}, err
+		}
 	}
 	return s.requestViewAfter(ctx, tx, d.req)
 }
