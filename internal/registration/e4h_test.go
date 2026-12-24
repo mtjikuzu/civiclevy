@@ -64,21 +64,18 @@ func e4hProposeClose(t *testing.T, fx *e4hFixture, reference, eventDate string) 
 	return decodeTypeStatusRequest(t, propose)
 }
 
-// requireStoredFinalPeriod checks the truncate instruction Filing's simulated
-// queue delivers for a closure case: exactly one, naming the case's
-// registration, with the stated final period, due date and missing returns.
+// requireStoredFinalPeriod checks the durable truncate instruction a closure
+// case leaves for Filing and the simulated queue's delivery of it: exactly
+// one, naming the case's registration, with the stated final period, due date
+// and missing-return obligations.
 func requireStoredFinalPeriod(t *testing.T, fx *e4hFixture, caseRef, periodEnd, due string,
 	missing ...string,
 ) FilingFinalPeriodInstruction {
 	t.Helper()
-	matched := make([]FilingFinalPeriodInstruction, 0, 1)
-	for _, instruction := range fx.filing.FinalPeriodInstructions() {
-		if instruction.CaseReference == caseRef && instruction.Instruction == FilingInstructionTruncate {
-			matched = append(matched, instruction)
-		}
-	}
-	requireEqual(t, "stored truncate instructions", int64(len(matched)), 1)
-	instruction := matched[0]
+	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, FilingInstructionTruncate, caseRef, "", 1)
+	instruction := requireStoredFinalPeriodInstruction(t, fx.filing, fx.s.store, caseRef)
+	requireEqual(t, "stored truncate case", instruction.CaseReference, caseRef)
+	requireEqual(t, "stored truncate instruction", instruction.Instruction, FilingInstructionTruncate)
 	requireEqual(t, "truncate targets", int64(len(instruction.Targets)), 1)
 	target := instruction.Targets[0]
 	requireEqual(t, "truncate registration", target.Registration, fx.vat.Reference)
@@ -88,6 +85,13 @@ func requireStoredFinalPeriod(t *testing.T, fx *e4hFixture, caseRef, periodEnd, 
 	for i, obligation := range missing {
 		requireEqual(t, "truncate missing return "+obligation, target.MissingReturns[i].Obligation, obligation)
 	}
+	delivered := make([]FilingFinalPeriodInstruction, 0, 1)
+	for _, item := range fx.filing.FinalPeriodInstructions() {
+		if item.CaseReference == caseRef && item.Instruction == FilingInstructionTruncate {
+			delivered = append(delivered, item)
+		}
+	}
+	requireEqual(t, "delivered truncate instructions", int64(len(delivered)), 1)
 	requireRows(t, fx.s, "case proposal history", 1,
 		`SELECT count(*) FROM history_record WHERE target=$1 AND action='type_status_proposed' AND actor='principal-maker-a' AND reason='type cessation'`,
 		fx.vat.Reference)

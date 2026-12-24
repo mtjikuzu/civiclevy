@@ -8,6 +8,7 @@ package wiring
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -96,6 +97,9 @@ func WithAccountingStore(st *store.Store) BuildOption {
 // and registers its routes. It starts nothing.
 func Build(st *store.Store, pack *countrypack.Pack, c clock.Clock, getenv func(string) string,
 	logger *slog.Logger, buildOpts ...BuildOption) (*Services, error) {
+	if err := validateFilingFinalReturn(pack); err != nil {
+		return nil, err
+	}
 	config := buildOptions{}
 	for _, opt := range buildOpts {
 		opt(&config)
@@ -368,6 +372,16 @@ func protectedRegistrationOptions(getenv func(string) string) []registration.Opt
 		return nil
 	}
 	return []registration.Option{registration.WithProtectedKey([]byte(material))}
+}
+
+func validateFilingFinalReturn(pack *countrypack.Pack) error {
+	if pack == nil {
+		return nil
+	}
+	if pack.Filing.FinalReturn.DueIntervalDays != pack.DeregistrationDueInterval() {
+		return fmt.Errorf("filing.finalReturn.dueIntervalDays disagrees with taxes.vat.finalReturnDueDays")
+	}
+	return nil
 }
 
 func envOr(getenv func(string) string, key, fallback string) string {
