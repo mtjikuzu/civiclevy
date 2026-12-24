@@ -30,6 +30,8 @@ x-catalogue:
     - '#/channels/obligations/messages/overdue'
   obligation_restored:
     - '#/channels/obligations/messages/restored'
+  obligation_waived:
+    - '#/channels/obligations/messages/waived'
   return_submitted:
     - '#/channels/returns/messages/submitted'
 channels:
@@ -74,6 +76,9 @@ channels:
       restored:
         x-actions: [obligation_restored]
         payload: {$ref: '#/components/schemas/ObligationRestored'}
+      waived:
+        x-actions: [obligation_waived]
+        payload: {$ref: '#/components/schemas/ObligationWaived'}
   requests:
     address: filing.requests
     description: Filing request decisions, ordered by registration reference.
@@ -231,6 +236,14 @@ components:
         obligation: {type: string, minLength: 1}
         cause: {type: string, enum: [exemption, frequency, resumption]}
         source_event: {type: string, minLength: 1}
+    ObligationWaived:
+      type: object
+      required: [schema_id, schema_version, obligation, cause]
+      properties:
+        schema_id: {type: string, const: ObligationWaived}
+        schema_version: {type: integer, const: 1}
+        obligation: {type: string, minLength: 1}
+        cause: {type: string, enum: [waiver, dormant]}
     ReturnSubmitted:
       type: object
       required: [schema_id, schema_version, return, version, kind, channel, filed_at, filed_on, digest, nil, taxpayer_reference, registration_reference]

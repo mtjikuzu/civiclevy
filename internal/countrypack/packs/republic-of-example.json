@@ -44,6 +44,11 @@
         "chain": [
           { "role": "supervisor", "minimum": 1 }
         ]
+      },
+      "waiver": {
+        "chain": [
+          { "role": "checker", "minimum": 1 }
+        ]
       }
     },
     "finalReturn": {

@@ -80,7 +80,7 @@ func extensionRequestKind(actor auth.Principal) (string, error) {
 
 func requireOverrideProposer(actor auth.Principal) error {
 	if actor.ID == "" || !actor.HasAnyRole(decisionStaffRoles...) {
-		return domain.NewForbidden(domain.ReasonRoleMissing, "/roles",
+		return domain.NewForbidden(domain.ReasonRoleMissing, requestPointerRoles,
 			"caller lacks a role that may propose an extension override")
 	}
 	return nil
@@ -89,7 +89,7 @@ func requireOverrideProposer(actor auth.Principal) error {
 func (s *RequestService) createExtensionRequest(ctx context.Context, actor auth.Principal,
 	obligationRef string, in ExtensionRequestInput, kind string,
 ) (RequestView, error) {
-	if err := s.validate(); err != nil {
+	if err := s.validateExtension(); err != nil {
 		return RequestView{}, err
 	}
 	reason, days, err := validateExtensionRequest(in.Reason, in.RequestedDays, s.pack.Filing.Extensions)
@@ -196,6 +196,140 @@ func (s *RequestService) proposeExtension(ctx context.Context, tx pgx.Tx,
 		return RequestView{}, err
 	}
 	return buildRequestView(req, history)
+}
+
+// CreateWaiverRequest proposes a waiver for an obligation that a maker in the
+// obligation's office and segment scope believes should never have been due.
+// The request never changes the obligation until a second person approves it.
+func (s *RequestService) CreateWaiverRequest(ctx context.Context, actor auth.Principal,
+	obligationRef string, in WaiverRequestInput,
+) (RequestView, error) {
+	if err := requireRequestMaker(actor); err != nil {
+		return RequestView{}, err
+	}
+	if err := s.validate(); err != nil {
+		return RequestView{}, err
+	}
+	reason, err := validateWaiverRequest(in.Reason)
+	if err != nil {
+		return RequestView{}, err
+	}
+	now := s.clock.Now().UTC()
+	var out RequestView
+	err = s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		view, err := s.proposeWaiver(ctx, tx, waiverProposal{
+			actor: actor, obligationRef: obligationRef, reason: reason, now: now,
+		})
+		if err != nil {
+			return err
+		}
+		out = view
+		return nil
+	})
+	if err != nil {
+		return RequestView{}, err
+	}
+	return out, nil
+}
+
+type waiverProposal struct {
+	actor         auth.Principal
+	obligationRef string
+	reason        string
+	now           time.Time
+}
+
+func (s *RequestService) proposeWaiver(ctx context.Context, tx pgx.Tx,
+	proposal waiverProposal,
+) (RequestView, error) {
+	record, found, err := loadObligationForRequest(ctx, tx, proposal.obligationRef)
+	if err != nil {
+		return RequestView{}, err
+	}
+	if !found {
+		return RequestView{}, domain.ErrNotFound
+	}
+	if record.ViewState != ViewReady {
+		return RequestView{}, registrationViewNotReady()
+	}
+	if err := checkWaiverScope(proposal.actor, record, s.pack); err != nil {
+		return RequestView{}, err
+	}
+	if err := checkWaiverObligationState(record); err != nil {
+		return RequestView{}, err
+	}
+	if err := checkWaiverOpenRequest(ctx, tx, proposal.obligationRef); err != nil {
+		return RequestView{}, err
+	}
+	schedule, err := pinFilingApproval(s.pack, RequestKindWaiver)
+	if err != nil {
+		return RequestView{}, fmt.Errorf("pin waiver approval chain: %w", err)
+	}
+	req := Request{
+		Reference: newRequestReference(), Kind: RequestKindWaiver,
+		SubjectKind: RequestSubjectObligation, SubjectReference: proposal.obligationRef,
+		SubjectRevision: record.Revision, State: RequestStateProposed,
+		ProposedBy: string(proposal.actor.ID), Office: record.Office,
+		Payload: []byte("{}"), Schedule: schedule, Reason: proposal.reason, Revision: 1,
+	}
+	if err := insertRequest(ctx, tx, req); err != nil {
+		return RequestView{}, err
+	}
+	if err := appendRequestHistory(ctx, tx, requestHistoryInsert{
+		request: req.Reference, sequence: 1, toState: RequestStateProposed,
+		cause: requestCauseProposed, actor: string(proposal.actor.ID), at: proposal.now,
+	}); err != nil {
+		return RequestView{}, err
+	}
+	history, err := loadRequestHistory(ctx, tx, req.Reference)
+	if err != nil {
+		return RequestView{}, err
+	}
+	return buildRequestView(req, history)
+}
+
+func requireRequestMaker(actor auth.Principal) error {
+	if actor.ID == "" || !actor.HasRole(auth.RoleMaker) {
+		return domain.NewForbidden(domain.ReasonRoleMissing, requestPointerRoles,
+			"caller lacks a role that may propose filing requests")
+	}
+	return nil
+}
+
+func checkWaiverScope(actor auth.Principal, record obligationRecord,
+	pack *countrypack.Pack,
+) error {
+	if !StaffScopeAllows(actor, Assignment{Office: record.Office, Segment: record.Segment}, pack) {
+		return domain.NewForbidden(domain.ReasonOfficeScope, "/office",
+			"the obligation is outside the caller's office or segment scope")
+	}
+	return nil
+}
+
+func checkWaiverObligationState(record obligationRecord) error {
+	if record.State == obligationStateFiled || record.FiledReturn != "" {
+		return domain.NewConflict(domain.ReasonObligationAlreadyFiled, requestPointerSubject,
+			"the obligation is already filed")
+	}
+	if record.State == obligationStateCancelled || record.State == obligationStateWaived {
+		return domain.NewConflict(domain.ReasonInvalidState, requestPointerSubject,
+			"the obligation is cancelled or waived and cannot be waived")
+	}
+	return nil
+}
+
+func checkWaiverOpenRequest(ctx context.Context, tx pgx.Tx, obligationRef string) error {
+	var state string
+	err := tx.QueryRow(ctx, requestOpenQuery, RequestKindWaiver,
+		RequestSubjectObligation, obligationRef).Scan(&state)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("load open waiver request for %s: %w", obligationRef, err)
+	}
+	return domain.NewConflict(domain.ReasonRequestAlreadyOpen, requestPointerSubject,
+		"a request of the same kind is already open for the obligation")
 }
 
 func (s *RequestService) loadExtensionObligation(ctx context.Context, tx pgx.Tx,
@@ -401,6 +535,13 @@ func (s *RequestService) validate() error {
 	if s.pack == nil {
 		return errors.New("filing pack unavailable")
 	}
+	return nil
+}
+
+func (s *RequestService) validateExtension() error {
+	if err := s.validate(); err != nil {
+		return err
+	}
 	if s.pack.Filing.Extensions.Days <= 0 {
 		return errors.New("filing extensions are not configured")
 	}
@@ -409,7 +550,7 @@ func (s *RequestService) validate() error {
 
 func requireRequestApplicant(actor auth.Principal) error {
 	if actor.ID == "" || !actor.HasRole(auth.RoleApplicant) {
-		return domain.NewForbidden(domain.ReasonRoleMissing, "/roles",
+		return domain.NewForbidden(domain.ReasonRoleMissing, requestPointerRoles,
 			"caller lacks a role that may manage filing requests")
 	}
 	return nil

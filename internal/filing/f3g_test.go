@@ -17,6 +17,7 @@ func f3gView() filing.RegistrationView {
 	view := f1dActiveView()
 	view.RegistrationReference = "typereg-f3g"
 	view.EffectiveStart = "2026-07-01"
+	view.LearnedAt = f3gInstant
 	return view
 }
 

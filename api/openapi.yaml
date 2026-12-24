@@ -1067,6 +1067,51 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/obligations/{obligation}/waiver-requests:
+    parameters:
+      - name: obligation
+        in: path
+        required: true
+        description: Obligation reference from a list or obligation event.
+        schema: { type: string }
+        example: obligation-example-1
+    post:
+      operationId: post_api_v1_obligations_obligation_waiver_requests
+      tags: [Filing]
+      summary: Ask to waive a filing duty
+      description: A maker in the obligation's office and segment scope proposes a waiver for an obligation that should never have been due and that no registry fact removes. The request requires a non-blank reason and does not change the obligation until a second person approves it. A filed obligation answers 409 obligation_already_filed and another open waiver request answers 409 request_already_open.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [maker]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: A maker whose active office is in the obligation's office and segment scope. A caller without the maker role receives 403 role_missing; an out-of-scope office receives 403 office_scope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WaiverRequest' }
+            examples:
+              example: { $ref: '#/components/examples/WaiverRequestExample' }
+      responses:
+        '201':
+          description: Proposed waiver request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FilingRequest' }
+              examples:
+                example: { $ref: '#/components/examples/FilingRequestExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/filing-requests/{request}:
     parameters:
       - name: request
@@ -13705,6 +13750,12 @@ components:
       properties:
         reason: { type: string, maxLength: 500, description: Why more time is needed. }
         requested_days: { type: integer, minimum: 1, description: Requested extension length; omitted uses the pack length. }
+    WaiverRequest:
+      type: object
+      required: [reason]
+      additionalProperties: false
+      properties:
+        reason: { type: string, maxLength: 500, description: Why the filing duty should never have been due. }
     GroupExtensionRequest:
       type: object
       required: [return_type, period_start, new_due_date, reason, members]
@@ -13745,7 +13796,7 @@ components:
       required: [reference, kind, subject_kind, subject_reference, subject_revision, state, proposed_by, office, reason, revision]
       properties:
         reference: { type: string }
-        kind: { type: string, enum: [extension, extension_override, group_extension] }
+        kind: { type: string, enum: [extension, extension_override, group_extension, waiver] }
         subject_kind: { type: string, enum: [obligation, group_extension] }
         subject_reference: { type: string }
         subject_revision: { type: integer, minimum: 1 }
@@ -15909,6 +15960,9 @@ components:
       value:
         revision: 1
         reason: No longer needed
+    WaiverRequestExample:
+      value:
+        reason: The registration did not carry this duty for the period
     FilingRequestDecisionExample:
       value:
         decision: approve

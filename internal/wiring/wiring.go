@@ -244,6 +244,7 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 				server.WithRoute(filing.ReturnVersionPath, returns),
 				server.WithRoute(filing.ReturnVersionsPath, returns),
 				server.WithRoute(filing.TaxpayerObligationsPath, obligations),
+				server.WithRoute(filing.WaiverRequestsPath, requests),
 			)
 		}
 		opts = append(opts, services.Routes...)
