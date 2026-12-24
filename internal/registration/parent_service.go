@@ -435,7 +435,11 @@ func (s *Service) proposeTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, in t
 	}); err != nil {
 		return TaxpayerStatusRequest{}, err
 	}
-	if err := s.writeHistory(ctx, tx, historyInput{target: data.taxpayer.Reference, revision: revision, action: ActionTaxpayerStatusProposed, actor: in.actor.ID, office: data.partyInfo.Office, previous: state, next: state, changed: []string{}, reason: reason, purpose: purposeTaxpayerStatus, channel: channelForActor(in.actor), requestID: in.requestID}); err != nil {
+	effectiveDate := ""
+	if isTerminalTaxpayerStatus(proposed) {
+		effectiveDate = eventDate
+	}
+	if err := s.writeHistory(ctx, tx, historyInput{target: data.taxpayer.Reference, revision: revision, action: ActionTaxpayerStatusProposed, actor: in.actor.ID, office: data.partyInfo.Office, previous: state, next: state, changed: []string{}, reason: reason, purpose: purposeTaxpayerStatus, channel: channelForActor(in.actor), requestID: in.requestID, registrationReference: "", taxpayerReference: data.taxpayer.Reference, effectiveDate: effectiveDate}); err != nil {
 		return TaxpayerStatusRequest{}, err
 	}
 	if err := s.recordTaxpayerStatusDecision(ctx, tx, taxpayerStatusDecisionRecord{

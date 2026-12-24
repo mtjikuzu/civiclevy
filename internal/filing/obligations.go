@@ -36,6 +36,10 @@ const ObligationOverdue = "overdue"
 // ObligationCancelled is the state of a period removed by a registry fact.
 const ObligationCancelled = "cancelled"
 
+// ReviewFlagFinalPeriodMismatch marks an obligation whose final period was
+// already filed for the full original period when deregistration started.
+const ReviewFlagFinalPeriodMismatch = "final_period_mismatch"
+
 const (
 	obligationReferencePrefix = "obligation-"
 	obligationCauseDerived    = "derived"
@@ -62,7 +66,7 @@ type Obligation struct {
 	FiledReturn           string
 	FirstFiledOn          string
 	EscalatedOn           string
-	ReviewFlag            bool
+	ReviewFlag            string
 	Revision              int
 }
 
