@@ -1,11 +1,15 @@
 package registration
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 const frequencyPath = "/api/v1/frequency-changes"
@@ -24,7 +28,12 @@ func proposeFrequency(t *testing.T, token string) frequencyFixture {
 
 func proposeException(t *testing.T, token, taxType, frequency, start string) frequencyFixture {
 	t.Helper()
-	f := exceptionFixture(t, taxType, "quarterly", frequency, "500000.00", start)
+	return proposeExceptionOn(t, newTestServer(t), token, taxType, frequency, start)
+}
+
+func proposeExceptionOn(t *testing.T, s *testServer, token, taxType, frequency, start string) frequencyFixture {
+	t.Helper()
+	f := exceptionFixtureOn(t, s, taxType, "quarterly", frequency, "500000.00", start)
 	rec := f.request(t, token, http.MethodPost, frequencyPath, f.proposal, "")
 	assertStatus(t, rec, http.StatusOK)
 	var c struct{ Reference string }
@@ -37,7 +46,11 @@ func proposeException(t *testing.T, token, taxType, frequency, start string) fre
 
 func exceptionFixture(t *testing.T, taxType, current, requested, turnover, start string) frequencyFixture {
 	t.Helper()
-	s := newTestServer(t)
+	return exceptionFixtureOn(t, newTestServer(t), taxType, current, requested, turnover, start)
+}
+
+func exceptionFixtureOn(t *testing.T, s *testServer, taxType, current, requested, turnover, start string) frequencyFixture {
+	t.Helper()
 	clk := useMutableClock(t, s)
 	clk.Set(time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC))
 	s.pack.Taxes.VAT.Frequency = current
@@ -150,6 +163,63 @@ func TestE10dFilingSkipsAlreadyOpenedFutureQuarter(t *testing.T) {
 	if got := scalarString(t, f.store, "SELECT effective_start::text FROM filing_frequency_instruction"); got != "2026-10-01" {
 		t.Fatalf("start = %s", got)
 	}
+}
+
+func TestE10dFilingSkipsAlreadyOpenedQuarterThroughAugust(t *testing.T) {
+	t.Parallel()
+	f := proposeFrequency(t, tokenOwner)
+	f.act(t, tokenSupervisor, "recommend", 1, 200)
+	f.openPeriod(t, "2026-08")
+	f.act(t, commissionerToken, "approve", 2, 200)
+	if got := scalarString(t, f.store, "SELECT effective_start::text FROM filing_frequency_instruction"); got != "2026-10-01" {
+		t.Fatalf("effective start = %s, want 2026-10-01", got)
+	}
+}
+
+type failingOpenedPeriods struct{ err error }
+
+func (f failingOpenedPeriods) OpenedThrough(context.Context, pgx.Tx, string) (time.Time, error) {
+	return time.Time{}, f.err
+}
+
+func TestE10dOpenedPeriodsPortRequired(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	err := s.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		return applyFrequency(ctx, tx, nil, &frequencyChange{Registration: "typereg-unopened"}, "2026-07-01", fixedInstant)
+	})
+	if err == nil || !strings.Contains(err.Error(), "opened-periods port unavailable") {
+		t.Fatalf("applyFrequency without port error = %v", err)
+	}
+}
+
+func TestE10dOpenedPeriodsErrorRefusesApprovalWithoutWriting(t *testing.T) {
+	t.Parallel()
+	boom := errors.New("filing projection unavailable")
+	f := proposeExceptionOn(t, newTestServerWith(t, WithOpenedPeriodsPort(failingOpenedPeriods{err: boom})),
+		tokenMakerA, "vat", "monthly", "2026-07-01")
+	f.act(t, tokenSupervisor, "recommend", 1, 200)
+	ref := strings.TrimPrefix(f.path, frequencyPath+"/")
+	snapshot := func() string {
+		return scalarString(t, f.store, `SELECT
+		 (SELECT state||':'||revision::text||':'||COALESCE(decided_by,'')||':'||proposed_start::text
+		  FROM vat_frequency_change WHERE reference=$1)||'|'||
+		 (SELECT frequency FROM type_registration WHERE reference=$2)||'|'||
+		 (SELECT count(*) FROM filing_frequency_instruction)::text||'|'||
+		 (SELECT count(*) FROM history_record)::text||'|'||
+		 (SELECT count(*) FROM domain_events_outbox)::text`, ref, f.reg.Reference)
+	}
+	before := snapshot()
+	rec := f.request(t, commissionerToken, http.MethodPost, f.path+"/actions",
+		`{"action":"approve","expected_revision":2,"start":"2026-07-01"}`, "")
+	assertStatus(t, rec, http.StatusInternalServerError)
+	if after := snapshot(); after != before {
+		t.Fatalf("state after refused approval = %q, want unchanged %q", after, before)
+	}
+	requireRows(t, f.testServer, "escalated case after refusal", 1,
+		`SELECT count(*) FROM vat_frequency_change WHERE reference=$1 AND state='commissioner_escalation' AND revision=2 AND decided_by IS NULL`, ref)
+	requireRows(t, f.testServer, "no Filing instruction after refusal", 0,
+		`SELECT count(*) FROM filing_frequency_instruction WHERE registration=$1`, f.reg.Reference)
 }
 
 func TestE10dInvalidMethodsAndBodies(t *testing.T) {
