@@ -168,10 +168,7 @@ func startComparisonPeriods(view RegistrationView, pack *countrypack.Pack, asOf,
 	if err != nil || len(periods) == 0 {
 		return periods, err
 	}
-	returnType, found := returnTypeFor(pack, view.TaxType, view.Frequency)
-	if !found {
-		return periods, nil
-	}
+	returnType, _ := returnTypeFor(pack, view.TaxType, view.Frequency)
 	for i := range periods {
 		due, err := calendar.ComputeDueDates(calendar.Period{
 			Start: periods[i].Start, End: periods[i].End,
