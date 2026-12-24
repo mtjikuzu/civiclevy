@@ -116,7 +116,7 @@ func filingSnapshot(t *testing.T, a *app) filingSnapshotState {
 			`SELECT COALESCE(string_agg(family || '=' || total, ',' ORDER BY family), '')
 			 FROM (SELECT family, count(*)::text AS total FROM owner_notice GROUP BY family) s`),
 		HistoryRows: readJSONCount(t, a.store, `SELECT count(*) FROM history_record`),
-		Accounting:  filingAccountingSnapshot(),
+		Accounting:  filingAccountingSnapshot(t, a),
 	}
 }
 
@@ -133,12 +133,16 @@ func filingRouteSnapshot(t *testing.T, a *app) string {
 	return snapshotBody(resp)
 }
 
-// filingAccountingSnapshot is the extension point for the simulated Accounting
-// receiver's postings and reversals. That neighbour does not exist on main yet;
-// once H1/T6 lands, read its received-posting and received-reversal SQL counts
-// here.
-func filingAccountingSnapshot() string {
-	return ""
+// filingAccountingSnapshot counts the simulated Accounting receiver's journal
+// rows by kind so a refused step is shown to leave the journal unchanged.
+func filingAccountingSnapshot(t *testing.T, a *app) string {
+	t.Helper()
+	if a == nil || a.accountingStore == nil {
+		return ""
+	}
+	return readJSONString(t, a.accountingStore,
+		`SELECT COALESCE(string_agg(kind || '=' || total, ',' ORDER BY kind), '')
+		 FROM (SELECT kind, count(*)::text AS total FROM accounting.journal GROUP BY kind) s`)
 }
 
 // restartSettings is the configuration carried across a restart. Options
@@ -250,7 +254,7 @@ func TestHarnessFilingSnapshotReadsRoutesAndNeighbourCounts(t *testing.T) {
 			after.NoticesByFamily, after.HistoryRows)
 	}
 	if after.Accounting != "" {
-		t.Fatalf("Accounting extension point = %q, want empty until H1/T6 lands", after.Accounting)
+		t.Fatalf("Accounting journal snapshot = %q, want empty before any handoff", after.Accounting)
 	}
 
 	refused := journeyCall(t, a, "refused malformed draft", http.MethodPost, "/api/v1/parties/drafts",
