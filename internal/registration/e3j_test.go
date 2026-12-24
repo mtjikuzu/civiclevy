@@ -61,6 +61,7 @@ func assertSeptemberOutcome(t *testing.T, fx *e3bFixture, ref, state, registrati
 	if got := len(fx.filing.PauseInstructions()); got != pauses {
 		t.Fatalf("pauses = %d, want %d", got, pauses)
 	}
+	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, "pause", ref, fx.vat.Reference, int64(pauses))
 }
 
 func TestE3jOwnerApprovalOnAugust20SuspendsOnceOnSeptember1(t *testing.T) {
