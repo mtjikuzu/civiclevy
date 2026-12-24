@@ -1,6 +1,7 @@
 package filing
 
 import (
+	"context"
 	"errors"
 	"net/http"
 
@@ -18,6 +19,7 @@ const (
 	FilingRequestsPath           = "/api/v1/filing-requests/{request}"
 	FilingRequestDecisionPath    = "/api/v1/filing-requests/{request}/decision"
 	FilingRequestWithdrawalPath  = "/api/v1/filing-requests/{request}/withdrawal"
+	WaiverRequestsPath           = "/api/v1/obligations/{obligation}/waiver-requests"
 	filingRequestAccessOwnerMode = "owner"
 )
 
@@ -41,6 +43,14 @@ var requestDecisionAccess = httproute.Access{
 	Description:       "An officer whose role satisfies the request's pinned approval chain and whose active office is in the request's office or segment scope. The proposer or a contributor receives 403 separation_of_duties; a caller without the required role receives 403 role_missing; an out-of-scope office receives 403 office_scope.",
 }
 
+var waiverRequestAccess = httproute.Access{
+	Roles:             []string{string(auth.RoleMaker)},
+	Ownership:         accessNoneValue,
+	Office:            accessStaffScopeValue,
+	RequiresPrincipal: true,
+	Description:       "A maker whose active office is in the obligation's office and segment scope. A caller without the maker role receives 403 role_missing; an out-of-scope office receives 403 office_scope.",
+}
+
 type requestHandler struct {
 	svc *RequestService
 }
@@ -54,11 +64,22 @@ func NewRequestHandler(st *store.Store, pack *countrypack.Pack, c clock.Clock) h
 	mux.Handle(FilingRequestsPath, h.handleGet, httproute.GET(requestAccess))
 	mux.Handle(FilingRequestDecisionPath, h.handleDecision, httproute.POST(requestDecisionAccess))
 	mux.Handle(FilingRequestWithdrawalPath, h.handleWithdrawal, httproute.POST(requestAccess))
+	mux.Handle(WaiverRequestsPath, h.handleCreateWaiver, httproute.POST(waiverRequestAccess))
 	mux.HandleUnattended("/", h.handleNotFound)
 	return mux
 }
 
 func (h requestHandler) handleCreateExtension(w http.ResponseWriter, r *http.Request) {
+	handleRequestCreation(w, r, h.svc.CreateExtensionRequest)
+}
+
+func (h requestHandler) handleCreateWaiver(w http.ResponseWriter, r *http.Request) {
+	handleRequestCreation(w, r, h.svc.CreateWaiverRequest)
+}
+
+func handleRequestCreation[T any](w http.ResponseWriter, r *http.Request,
+	create func(context.Context, auth.Principal, string, T) (RequestView, error),
+) {
 	if !requireRequestMethod(w, r, http.MethodPost) {
 		return
 	}
@@ -66,13 +87,12 @@ func (h requestHandler) handleCreateExtension(w http.ResponseWriter, r *http.Req
 	if !ok {
 		return
 	}
-	var in ExtensionRequestInput
+	var in T
 	if err := api.DecodeJSON(r, &in); err != nil {
 		api.WriteErrorProblem(w, r, err)
 		return
 	}
-	view, err := h.svc.CreateExtensionRequest(r.Context(), actor,
-		r.PathValue("obligation"), in)
+	view, err := create(r.Context(), actor, r.PathValue("obligation"), in)
 	if err != nil {
 		writeRequestError(w, r, err)
 		return

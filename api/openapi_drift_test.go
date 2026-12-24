@@ -279,7 +279,8 @@ func expectedSuccessStatus(item specOperation) string {
 	if item.Method == "POST" && (item.Path == "/api/v1/parties/drafts" ||
 		item.Path == "/api/v1/parties/drafts/{id}/evidence" ||
 		item.Path == "/api/v1/obligations/{obligation}/returns" ||
-		item.Path == "/api/v1/obligations/{obligation}/extension-requests") {
+		item.Path == "/api/v1/obligations/{obligation}/extension-requests" ||
+		item.Path == "/api/v1/obligations/{obligation}/waiver-requests") {
 		return "201"
 	}
 	return "200"
@@ -569,6 +570,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"CheckResultRequest":                    {reflect.TypeOf(registration.CheckResultRequest{}), []string{"revision", "provider", "cycle", "attempt", "outcome"}},
 		"ProfileInput":                          {profileInputType, nil},
 		"ExtensionRequest":                      {reflect.TypeOf(filing.ExtensionRequestInput{}), []string{"reason"}},
+		"WaiverRequest":                         {reflect.TypeOf(filing.WaiverRequestInput{}), []string{"reason"}},
 		"FilingRequestDecision":                 {reflect.TypeOf(filing.RequestDecisionInput{}), []string{"decision"}},
 		"FilingRequestWithdrawal":               {reflect.TypeOf(filing.RequestWithdrawalInput{}), nil},
 	}

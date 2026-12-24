@@ -610,6 +610,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/return-definitions/{return_type}` | `get_api_v1_return_definitions_return_type` |
 | GET | `/api/v1/obligations/{obligation}` | `get_api_v1_obligations_obligation` |
 | POST | `/api/v1/obligations/{obligation}/extension-requests` | `post_api_v1_obligations_obligation_extension_requests` |
+| POST | `/api/v1/obligations/{obligation}/waiver-requests` | `post_api_v1_obligations_obligation_waiver_requests` |
 | GET | `/api/v1/filing-requests/{request}` | `get_api_v1_filing_requests_request` |
 | POST | `/api/v1/filing-requests/{request}/decision` | `post_api_v1_filing_requests_request_decision` |
 | POST | `/api/v1/filing-requests/{request}/withdrawal` | `post_api_v1_filing_requests_request_withdrawal` |
@@ -1428,6 +1429,15 @@ is absent, `/reason` `too_long` above 500 characters, `/requested_days`
 `extension_limit_reached` at the pack maximum, `obligation_already_filed` for a
 filed period and `request_already_open` for another open request of the same
 kind.
+
+`POST /api/v1/obligations/{obligation}/waiver-requests` lets a maker in the
+obligation's office and segment scope propose waiving a filing duty that should
+never have been due and that no registry fact removes. The body requires a
+non-blank `reason`. A filed obligation answers `409` `obligation_already_filed`
+and another open waiver request for the same obligation answers `409`
+`request_already_open`. An approval by a second person moves the obligation to
+`waived`, records the move and publishes `obligation_waived`; reminders and
+escalation stop.
 
 `POST /api/v1/filing-requests/{request}/decision` records an officer vote of
 `approve`, `reject` or `send_back` against the approval chain pinned on the

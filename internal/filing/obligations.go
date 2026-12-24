@@ -36,11 +36,19 @@ const ObligationOverdue = "overdue"
 // ObligationCancelled is the state of a period removed by a registry fact.
 const ObligationCancelled = "cancelled"
 
+// ActionObligationWaived is the Filing event published when a waiver takes
+// effect on an obligation.
+const ActionObligationWaived = "obligation_waived"
+
+// ObligationWaived is the state of a period whose filing duty was waived.
+const ObligationWaived = "waived"
+
 const (
 	obligationReferencePrefix = "obligation-"
 	obligationCauseDerived    = "derived"
 	obligationCauseOpened     = "opened"
 	obligationCauseOverdue    = "overdue"
+	obligationCauseWaiver     = "waiver"
 )
 
 // Obligation is one derived filing duty for a registration, return type and
@@ -85,6 +93,18 @@ func ObligationClockState(obligation Obligation, day string) string {
 		return obligation.State
 	}
 	return ObligationOverdue
+}
+
+// ObligationWaivedPayload is the typed payload of an obligation_waived Filing
+// event.
+type ObligationWaivedPayload struct {
+	Obligation string `json:"obligation"`
+	Cause      string `json:"cause"`
+}
+
+// Schema names the version 1 obligation_waived payload.
+func (ObligationWaivedPayload) Schema() domain.PayloadSchema {
+	return domain.VersionOne("ObligationWaived")
 }
 
 // ObligationOverduePayload is the typed payload of an obligation_overdue

@@ -12,6 +12,7 @@ import (
 // Shared Filing request kinds, subjects and states from roadmap section 3.6.
 const (
 	RequestKindExtension     = "extension"
+	RequestKindWaiver        = "waiver"
 	RequestSubjectObligation = "obligation"
 
 	RequestStateDraft        = "draft"
@@ -70,6 +71,11 @@ type ExtensionRequestInput struct {
 	RequestedDays *int   `json:"requested_days,omitempty"`
 }
 
+// WaiverRequestInput is the body of POST .../waiver-requests.
+type WaiverRequestInput struct {
+	Reason string `json:"reason"`
+}
+
 // RequestWithdrawalInput is the optional body of a request withdrawal.
 type RequestWithdrawalInput struct {
 	Revision *int   `json:"revision,omitempty"`
@@ -125,19 +131,7 @@ func newRequestReference() string {
 func validateExtensionRequest(reason string, requested *int,
 	ext countrypack.FilingExtensions,
 ) (string, int, error) {
-	trimmed := strings.TrimSpace(reason)
-	var issues []RequestIssue
-	if trimmed == "" {
-		issues = append(issues, RequestIssue{
-			Pointer: requestPointerReason, Reason: "reason_required",
-			Detail: "a reason is required to request an extension",
-		})
-	} else if len(trimmed) > requestReasonMaxLength {
-		issues = append(issues, RequestIssue{
-			Pointer: requestPointerReason, Reason: reasonTooLong,
-			Detail: detailReasonTooLong,
-		})
-	}
+	trimmed, issues := validateRequiredReason(reason, "request an extension")
 	days := ext.Days
 	if requested != nil {
 		days = *requested
@@ -152,6 +146,31 @@ func validateExtensionRequest(reason string, requested *int,
 		return "", 0, &RequestValidationError{Issues: issues}
 	}
 	return trimmed, days, nil
+}
+
+func validateWaiverRequest(reason string) (string, error) {
+	trimmed, issues := validateRequiredReason(reason, "waive a filing obligation")
+	if len(issues) > 0 {
+		return "", &RequestValidationError{Issues: issues}
+	}
+	return trimmed, nil
+}
+
+func validateRequiredReason(reason, action string) (string, []RequestIssue) {
+	trimmed := strings.TrimSpace(reason)
+	var issues []RequestIssue
+	if trimmed == "" {
+		issues = append(issues, RequestIssue{
+			Pointer: requestPointerReason, Reason: "reason_required",
+			Detail: "a reason is required to " + action,
+		})
+	} else if len(trimmed) > requestReasonMaxLength {
+		issues = append(issues, RequestIssue{
+			Pointer: requestPointerReason, Reason: reasonTooLong,
+			Detail: detailReasonTooLong,
+		})
+	}
+	return trimmed, issues
 }
 
 func validateWithdrawalRequest(in RequestWithdrawalInput) error {

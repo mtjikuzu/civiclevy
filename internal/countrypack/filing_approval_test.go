@@ -31,6 +31,14 @@ func TestF2gReferencePackDeclaresExtensionApprovalChain(t *testing.T) {
 	if _, err := pack.FilingApproval("missing"); err == nil {
 		t.Fatal("unknown filing approval kind accepted")
 	}
+	waiver, err := pack.FilingApproval("waiver")
+	if err != nil {
+		t.Fatalf("waiver approval: %v", err)
+	}
+	if len(waiver.Schedule.Chain) != 1 || waiver.Schedule.Chain[0].Role != "checker" ||
+		waiver.Schedule.Chain[0].Minimum != 1 {
+		t.Fatalf("waiver chain = %+v, want one checker", waiver.Schedule.Chain)
+	}
 }
 
 func TestF2gInvalidFilingApprovalRefusesLoad(t *testing.T) {

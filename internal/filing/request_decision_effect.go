@@ -24,7 +24,83 @@ type decisionEvent struct {
 
 func requestChanged() error {
 	return domain.NewConflict(domain.ReasonRequestChanged, requestPointerSubject,
-		"the obligation changed after the extension request was proposed")
+		"the obligation changed after the request was proposed")
+}
+
+func checkWaiverSubjectChanged(ctx context.Context, tx pgx.Tx,
+	req Request, record obligationRecord,
+) error {
+	if record.FiledReturn != "" || !isTimeDrivenObligationState(record.State) {
+		return requestChanged()
+	}
+	if record.Revision != req.SubjectRevision {
+		onlyClock, err := onlyClockRevisionChanges(ctx, tx, record.Reference,
+			req.SubjectRevision, record.Revision)
+		if err != nil {
+			return err
+		}
+		if !onlyClock {
+			return requestChanged()
+		}
+	}
+	return nil
+}
+
+func applyWaiverApproval(ctx context.Context, tx pgx.Tx, d decisionContext) error {
+	newRevision := d.record.Revision + 1
+	tag, err := tx.Exec(ctx,
+		`UPDATE obligation SET state = $2, revision = $3
+		 WHERE reference = $1 AND revision = $4
+		   AND state IN ('scheduled', 'open', 'overdue', 'escalated')
+		   AND filed_return = ''`,
+		d.record.Reference, obligationStateWaived, newRevision, d.record.Revision)
+	if err != nil {
+		return fmt.Errorf("waive obligation %s: %w", d.record.Reference, err)
+	}
+	if tag.RowsAffected() != 1 {
+		return requestChanged()
+	}
+	sequence, err := nextObligationHistorySequence(ctx, tx, d.record.Reference)
+	if err != nil {
+		return err
+	}
+	if err := appendObligationHistoryRow(ctx, tx, obligationHistoryRow{
+		reference: d.record.Reference, sequence: sequence,
+		fromState: d.record.State, toState: obligationStateWaived,
+		cause: obligationCauseWaiver, sourceEvent: d.req.Reference,
+		actor: string(d.actor.ID), now: d.now,
+	}); err != nil {
+		return err
+	}
+	return publishObligationWaived(ctx, tx, d, newRevision)
+}
+
+func publishObligationWaived(ctx context.Context, tx pgx.Tx,
+	d decisionContext, newRevision int,
+) error {
+	subjectRevision, err := registrationSubjectRevision(ctx, tx, d.record.RegistrationReference)
+	if err != nil {
+		return err
+	}
+	sequence, err := nextOutboxSequence(ctx, tx, d.record.RegistrationReference, subjectRevision)
+	if err != nil {
+		return err
+	}
+	payload := ObligationWaivedPayload{
+		Obligation: d.record.Reference,
+		Cause:      obligationCauseWaiver,
+	}
+	event, err := NewEvent(
+		fmt.Sprintf("obligation-waived:%s:%d", d.record.Reference, newRevision),
+		ActionObligationWaived, d.record.RegistrationReference,
+		subjectRevision, sequence, d.now, payload)
+	if err != nil {
+		return fmt.Errorf("build obligation_waived event for %s: %w", d.record.Reference, err)
+	}
+	if _, err := Append(ctx, tx, event); err != nil {
+		return fmt.Errorf("append obligation_waived event for %s: %w", d.record.Reference, err)
+	}
+	return nil
 }
 
 func checkExtensionSubjectChanged(ctx context.Context, tx pgx.Tx,

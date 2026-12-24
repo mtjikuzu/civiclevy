@@ -33,6 +33,11 @@
         "chain": [
           { "role": "checker", "minimum": 1 }
         ]
+      },
+      "waiver": {
+        "chain": [
+          { "role": "checker", "minimum": 1 }
+        ]
       }
     },
     "extensions": {

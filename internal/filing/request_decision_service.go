@@ -166,7 +166,8 @@ func separationForbidden() error {
 func loadDecisionSubject(ctx context.Context, tx pgx.Tx,
 	req Request,
 ) (obligationRecord, error) {
-	if req.Kind != RequestKindExtension || req.SubjectKind != RequestSubjectObligation {
+	if (req.Kind != RequestKindExtension && req.Kind != RequestKindWaiver) ||
+		req.SubjectKind != RequestSubjectObligation {
 		return obligationRecord{}, fmt.Errorf("unsupported request %s kind %q", req.Reference, req.Kind)
 	}
 	record, found, err := loadObligationForRequest(ctx, tx, req.SubjectReference)
@@ -361,12 +362,10 @@ func (s *RequestService) approveRequest(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return RequestView{}, decisionApprovalError(err)
 	}
-	payload, err := decodeExtensionPayload(d.req)
-	if err != nil {
-		return RequestView{}, err
-	}
+	var payload ExtensionPayload
 	if progress.Complete {
-		if err := checkExtensionSubjectChanged(ctx, tx, d.req, payload, d.record); err != nil {
+		payload, err = checkCompletingSubject(ctx, tx, d)
+		if err != nil {
 			return RequestView{}, err
 		}
 	}
@@ -380,21 +379,61 @@ func (s *RequestService) approveRequest(ctx context.Context, tx pgx.Tx,
 		}
 		return s.requestViewAfter(ctx, tx, d.req)
 	}
-	effect, err := applyExtensionApproval(ctx, tx, d, payload)
-	if err != nil {
-		return RequestView{}, err
-	}
-	if err := moveRequestState(ctx, tx, &d.req, RequestStateApproved,
-		requestCauseApproved, d.actor, d.now); err != nil {
-		return RequestView{}, err
-	}
-	if err := publishExtensionDecision(ctx, tx, d, decisionEvent{
-		decision: RequestStateApproved, reason: reason,
-		previous: effect.previousDue, next: effect.newDue,
-	}); err != nil {
+	if err := s.applyCompletingApproval(ctx, tx, &d, payload, reason); err != nil {
 		return RequestView{}, err
 	}
 	return s.requestViewAfter(ctx, tx, d.req)
+}
+
+func checkCompletingSubject(ctx context.Context, tx pgx.Tx,
+	d decisionContext,
+) (ExtensionPayload, error) {
+	switch d.req.Kind {
+	case RequestKindExtension:
+		payload, err := decodeExtensionPayload(d.req)
+		if err != nil {
+			return ExtensionPayload{}, err
+		}
+		if err := checkExtensionSubjectChanged(ctx, tx, d.req, payload, d.record); err != nil {
+			return ExtensionPayload{}, err
+		}
+		return payload, nil
+	case RequestKindWaiver:
+		if err := checkWaiverSubjectChanged(ctx, tx, d.req, d.record); err != nil {
+			return ExtensionPayload{}, err
+		}
+		return ExtensionPayload{}, nil
+	default:
+		return ExtensionPayload{}, fmt.Errorf("unsupported request %s kind %q", d.req.Reference, d.req.Kind)
+	}
+}
+
+func (s *RequestService) applyCompletingApproval(ctx context.Context, tx pgx.Tx,
+	d *decisionContext, payload ExtensionPayload, reason string,
+) error {
+	switch d.req.Kind {
+	case RequestKindExtension:
+		effect, err := applyExtensionApproval(ctx, tx, *d, payload)
+		if err != nil {
+			return err
+		}
+		if err := moveRequestState(ctx, tx, &d.req, RequestStateApproved,
+			requestCauseApproved, d.actor, d.now); err != nil {
+			return err
+		}
+		return publishExtensionDecision(ctx, tx, *d, decisionEvent{
+			decision: RequestStateApproved, reason: reason,
+			previous: effect.previousDue, next: effect.newDue,
+		})
+	case RequestKindWaiver:
+		if err := applyWaiverApproval(ctx, tx, *d); err != nil {
+			return err
+		}
+		return moveRequestState(ctx, tx, &d.req, RequestStateApproved,
+			requestCauseApproved, d.actor, d.now)
+	default:
+		return fmt.Errorf("unsupported request %s kind %q", d.req.Reference, d.req.Kind)
+	}
 }
 
 func (s *RequestService) endRequest(ctx context.Context, tx pgx.Tx,
@@ -410,10 +449,12 @@ func (s *RequestService) endRequest(ctx context.Context, tx pgx.Tx,
 	if err := moveRequestState(ctx, tx, &d.req, toState, cause, d.actor, d.now); err != nil {
 		return RequestView{}, err
 	}
-	if err := publishExtensionDecision(ctx, tx, d, decisionEvent{
-		decision: toState, reason: reason,
-	}); err != nil {
-		return RequestView{}, err
+	if d.req.Kind == RequestKindExtension {
+		if err := publishExtensionDecision(ctx, tx, d, decisionEvent{
+			decision: toState, reason: reason,
+		}); err != nil {
+			return RequestView{}, err
+		}
 	}
 	return s.requestViewAfter(ctx, tx, d.req)
 }
