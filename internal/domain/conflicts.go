@@ -145,7 +145,8 @@ const (
 	ReasonFieldPacketConflict            Code = "field_packet_conflict"
 
 	// Filing.
-	ReasonRuleMissing Code = "rule_missing"
+	ReasonRegistrationViewNotReady Code = "registration_view_not_ready"
+	ReasonRuleMissing              Code = "rule_missing"
 )
 
 // ConflictInfo is the structured rule attached to a conflict error and
@@ -198,6 +199,6 @@ func AllConflictReasons() []Code {
 		ReasonCompulsoryStateRefused, ReasonSuccessionStateRefused, ReasonSuccessionAlreadyApplied, ReasonNoticeStateRefused,
 		ReasonIssuedDocumentDuplicate, ReasonIssuedDocumentTransition, ReasonTINRangeExhausted, ReasonProtectedReadReplay,
 		ReasonEvidenceConflict, ReasonFieldPacketConflict, ReasonBankAccountInUse, ReasonDuplicateHold,
-		ReasonRuleMissing,
+		ReasonRegistrationViewNotReady, ReasonRuleMissing,
 	}
 }

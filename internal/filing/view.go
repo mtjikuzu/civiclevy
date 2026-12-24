@@ -108,7 +108,7 @@ func (p *ViewProjector) Apply(ctx context.Context, tx pgx.Tx, event Event) error
 	case EventTypeAccountBound:
 		return p.applyAccountBound(ctx, tx, event, payload)
 	case EventTypeDetailsApproved:
-		return nil
+		return p.applyDetailsApproved(ctx, tx, event, payload)
 	default:
 		return nil
 	}
@@ -124,26 +124,117 @@ func (p *ViewProjector) applyStart(ctx context.Context, tx pgx.Tx, event Event, 
 	}
 	snap, err := p.reader.RegistrationSnapshot(ctx, ref)
 	if err != nil {
-		return fmt.Errorf("read registration snapshot for %s: %w", ref, err)
+		return p.snapshotReadFailed(ctx, tx, ref, 0, fmt.Errorf("read registration snapshot for %s: %w", ref, err))
 	}
 	if snap.RegistrationReference == "" {
 		snap.RegistrationReference = ref
 	}
 	if snap.RegistrationReference != ref {
-		return fmt.Errorf("registration snapshot for %s named %s", ref, snap.RegistrationReference)
+		return p.snapshotReadFailed(ctx, tx, ref, 0,
+			fmt.Errorf("registration snapshot for %s named %s", ref, snap.RegistrationReference))
 	}
 	now := p.clock.Now().UTC()
-	cutoff := snap.Cutoff
-	if cutoff.IsZero() {
-		cutoff = now
-	}
-	cutoff = cutoff.UTC().Truncate(time.Microsecond)
+	cutoff := snapshotCutoff(snap, now)
 	if snap.Eligibility == SnapshotMissingEvidence || snap.Facts == nil {
 		return saveBootstrappingView(ctx, tx, ref, snap, cutoff)
 	}
 	view := viewFromSnapshot(ref, snap, cutoff)
 	facts := snapshotFacts(view, snap, event.ID, event.Time, cutoff)
 	return saveReadyView(ctx, tx, view, facts, now)
+}
+
+func snapshotCutoff(snap Snapshot, now time.Time) time.Time {
+	cutoff := snap.Cutoff
+	if cutoff.IsZero() {
+		cutoff = now
+	}
+	return cutoff.UTC().Truncate(time.Microsecond)
+}
+
+func (p *ViewProjector) snapshotReadFailed(ctx context.Context, tx pgx.Tx, ref string, requiredVersion int, cause error) error {
+	_, found, err := loadRegistrationViewForUpdate(ctx, tx, ref)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return cause
+	}
+	return markViewStale(ctx, tx, ref, requiredVersion)
+}
+
+// applyDetailsApproved detects a gap in the registration's detail versions
+// and otherwise refreshes the view from the snapshot at the event's recording
+// instant.
+func (p *ViewProjector) applyDetailsApproved(ctx context.Context, tx pgx.Tx, event Event, payload inboxPayload) error {
+	ref := payload.RegistrationReference
+	change := payload.DetailChange
+	if ref == "" || change == nil {
+		return nil
+	}
+	existing, found, err := loadRegistrationViewForUpdate(ctx, tx, ref)
+	if err != nil || !found {
+		return err
+	}
+	switch existing.ViewState {
+	case ViewReady:
+		if change.Version <= existing.DetailsVersion {
+			return nil
+		}
+		if change.Version != existing.DetailsVersion+1 || change.CorrectsVersion != existing.DetailsVersion {
+			return markViewStale(ctx, tx, ref, change.Version)
+		}
+		return p.refreshDetailsView(ctx, tx, existing, event, change.Version)
+	case ViewStale:
+		return p.refreshDetailsView(ctx, tx, existing, event, max(existing.DetailsVersion, change.Version))
+	default:
+		return nil
+	}
+}
+
+func (p *ViewProjector) refreshDetailsView(ctx context.Context, tx pgx.Tx, existing RegistrationView, event Event, requiredVersion int) error {
+	ref := existing.RegistrationReference
+	if p.reader == nil {
+		return markViewStale(ctx, tx, ref, requiredVersion)
+	}
+	snap, err := p.reader.RegistrationSnapshot(ctx, ref)
+	if err != nil {
+		return markViewStale(ctx, tx, ref, requiredVersion)
+	}
+	if snap.RegistrationReference == "" {
+		snap.RegistrationReference = ref
+	}
+	if snap.RegistrationReference != ref {
+		return markViewStale(ctx, tx, ref, requiredVersion)
+	}
+	now := p.clock.Now().UTC()
+	cutoff := snapshotCutoff(snap, now)
+	if snap.Eligibility == SnapshotMissingEvidence || snap.Facts == nil || snap.Facts.DetailsVersion < requiredVersion {
+		return markViewStale(ctx, tx, ref, requiredVersion)
+	}
+	view := viewFromSnapshot(ref, snap, cutoff)
+	if viewIsOlderThan(view, existing) {
+		return markViewStale(ctx, tx, ref, requiredVersion)
+	}
+	return saveReadyView(ctx, tx, view, snapshotFacts(view, snap, event.ID, event.Time, cutoff), now)
+}
+
+func viewIsOlderThan(view, existing RegistrationView) bool {
+	if view.DetailsVersion < existing.DetailsVersion || view.SourceRevision < existing.SourceRevision {
+		return true
+	}
+	return !existing.SnapshotCutoff.IsZero() && view.SnapshotCutoff.Before(existing.SnapshotCutoff)
+}
+
+func markViewStale(ctx context.Context, tx pgx.Tx, ref string, requiredVersion int) error {
+	_, err := tx.Exec(ctx,
+		`UPDATE registration_view SET view_state = $2,
+		 details_version = GREATEST(details_version, $3), revision = revision + 1
+		 WHERE registration_reference = $1 AND (view_state <> $2 OR details_version < $3)`,
+		ref, ViewStale, requiredVersion)
+	if err != nil {
+		return fmt.Errorf("mark registration view %s stale: %w", ref, err)
+	}
+	return nil
 }
 
 func viewRegistrationReference(payload inboxPayload) string {
@@ -335,6 +426,9 @@ func saveReadyView(ctx context.Context, tx pgx.Tx, view RegistrationView, facts 
 			return fmt.Errorf("insert registration view %s: %w", view.RegistrationReference, err)
 		}
 	} else {
+		if viewIsOlderThan(view, existing) {
+			return nil
+		}
 		revision := existing.Revision
 		if !existing.sameContent(view) {
 			revision++
@@ -509,11 +603,52 @@ func (p *ViewProjector) applyAccountBound(ctx context.Context, tx pgx.Tx, event 
 	now := p.clock.Now().UTC()
 	effectiveFrom := accountBoundEffectiveDay(payload.EffectiveDate, event.Time, now)
 	for _, row := range rows {
+		if row.viewState == ViewStale {
+			updated, err := p.restoreStaleViewOnEvent(ctx, tx, row.reference, event)
+			if err != nil {
+				return err
+			}
+			row.owner, row.office, row.segment, row.viewState = updated.OwnerPrincipal, updated.Office, updated.Segment, updated.ViewState
+		}
 		if err := applyAccountBoundRow(ctx, tx, event.ID, owner, effectiveFrom, now, row); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (p *ViewProjector) restoreStaleViewOnEvent(ctx context.Context, tx pgx.Tx, ref string, event Event) (RegistrationView, error) {
+	existing, found, err := loadRegistrationViewForUpdate(ctx, tx, ref)
+	if err != nil || !found || p.reader == nil {
+		return existing, err
+	}
+	snap, err := p.reader.RegistrationSnapshot(ctx, ref)
+	if err != nil {
+		return existing, fmt.Errorf("read registration snapshot for %s: %w", ref, err)
+	}
+	if snap.RegistrationReference == "" {
+		snap.RegistrationReference = ref
+	}
+	if snap.RegistrationReference != ref {
+		return existing, fmt.Errorf("registration snapshot for %s named %s", ref, snap.RegistrationReference)
+	}
+	now := p.clock.Now().UTC()
+	cutoff := snapshotCutoff(snap, now)
+	if snap.Eligibility == SnapshotMissingEvidence || snap.Facts == nil || snap.Facts.DetailsVersion < existing.DetailsVersion {
+		return existing, nil
+	}
+	view := viewFromSnapshot(ref, snap, cutoff)
+	if viewIsOlderThan(view, existing) {
+		return existing, nil
+	}
+	if err := saveReadyView(ctx, tx, view, snapshotFacts(view, snap, event.ID, event.Time, cutoff), now); err != nil {
+		return existing, err
+	}
+	refreshed, found, err := loadRegistrationViewForUpdate(ctx, tx, ref)
+	if err != nil || !found {
+		return existing, err
+	}
+	return refreshed, nil
 }
 
 func accountBoundEffectiveDay(effectiveDate string, eventTime, now time.Time) string {
@@ -563,13 +698,14 @@ type accountBoundView struct {
 	office         string
 	segment        string
 	partyReference string
+	viewState      string
 }
 
 func accountBoundViews(ctx context.Context, tx pgx.Tx, payload inboxPayload) ([]accountBoundView, error) {
 	base := `SELECT registration_reference, owner_principal, office, segment,
 		COALESCE((SELECT f.value->>'party_reference' FROM registration_view_fact f
 		 WHERE f.registration_reference = registration_view.registration_reference
-		   AND f.kind = 'assignment' ORDER BY f.id DESC LIMIT 1), '')
+		   AND f.kind = 'assignment' ORDER BY f.id DESC LIMIT 1), ''), view_state
 		FROM registration_view WHERE `
 	var rows pgx.Rows
 	var err error
@@ -596,7 +732,7 @@ func accountBoundViews(ctx context.Context, tx pgx.Tx, payload inboxPayload) ([]
 	var out []accountBoundView
 	for rows.Next() {
 		var row accountBoundView
-		if err := rows.Scan(&row.reference, &row.owner, &row.office, &row.segment, &row.partyReference); err != nil {
+		if err := rows.Scan(&row.reference, &row.owner, &row.office, &row.segment, &row.partyReference, &row.viewState); err != nil {
 			return nil, fmt.Errorf("scan account bound registration view: %w", err)
 		}
 		out = append(out, row)
