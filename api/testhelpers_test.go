@@ -91,6 +91,7 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 	resolver := auth.NewSyntheticResolver(tokens)
 	definitions := filing.NewHandler(pack, c)
 	obligations := filing.NewObligationHandler(st, pack, c)
+	returns := filing.NewReturnHandler(st, pack, c)
 	srv := server.New(
 		c,
 		server.ReadinessFunc(func(context.Context) error { return nil }),
@@ -103,6 +104,9 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		server.WithRoute(filing.ObligationsPath, obligations),
 		server.WithRoute(filing.RegistrationObligationsPath, obligations),
 		server.WithRoute(filing.TaxpayerObligationsPath, obligations),
+		server.WithRoute(filing.ObligationReturnsPath, returns),
+		server.WithRoute(filing.ReturnPath, returns),
+		server.WithRoute(filing.ReturnDraftPath, returns),
 		server.WithRoute(filing.DerivationComparisonsPath, filing.NewComparisonHandler(nil)),
 		server.WithRoute("/api/v1/pack", countrypack.NewHandler(pack)),
 		server.WithPublicRoute(taxpayer.ValidityPath, taxpayer.NewValidityHandler(tinSvc, signer)),
@@ -567,7 +571,7 @@ type guideOperation struct {
 	OpID   string
 }
 
-var guideOperationRow = regexp.MustCompile("^\\|\\s*(GET|POST|PUT|HEAD)\\s*\\|\\s*`([^`]+)`\\s*\\|\\s*`([^`]+)`\\s*\\|$")
+var guideOperationRow = regexp.MustCompile("^\\|\\s*(GET|POST|PUT|DELETE|HEAD)\\s*\\|\\s*`([^`]+)`\\s*\\|\\s*`([^`]+)`\\s*\\|$")
 
 func parseGuideOperations(t *testing.T, guide string) []guideOperation {
 	t.Helper()
