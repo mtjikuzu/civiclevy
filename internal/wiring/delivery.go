@@ -30,7 +30,7 @@ func buildEventDelivery(st *store.Store, c clock.Clock, getenv func(string) stri
 	return buildEventDeliveryWithFiling(st, nil, c, getenv, logger)
 }
 
-func buildEventDeliveryWithFiling(st *store.Store, filingStore *store.Store, c clock.Clock,
+func buildEventDeliveryWithFiling(st, filingStore *store.Store, c clock.Clock,
 	getenv func(string) string, logger *slog.Logger, loaders ...PackLoader) (*delivery.Dispatcher, error) {
 	cfg, err := delivery.ConfigFromEnv(getenv)
 	if err != nil {
