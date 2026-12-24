@@ -44,15 +44,29 @@ func validate(def Definition, inputs, computed map[string]any, schedules map[str
 	if err != nil {
 		return nil, err
 	}
+	ctx := ruleContext{
+		fields: fields, inputs: inputs, computed: computed, schedules: schedules,
+		vars: vars, policy: policy, allowMissingComputed: allowMissingComputed,
+	}
 	issues := make([]Issue, 0)
 	for _, rule := range def.Validations {
-		found, err := evaluateRule(rule, fields, inputs, computed, schedules, vars, policy, allowMissingComputed)
+		found, err := evaluateRule(rule, ctx)
 		if err != nil {
 			return nil, err
 		}
 		issues = append(issues, found...)
 	}
 	return issues, nil
+}
+
+type ruleContext struct {
+	fields               map[string]Field
+	inputs               map[string]any
+	computed             map[string]any
+	schedules            map[string][]map[string]any
+	vars                 map[string]any
+	policy               Policy
+	allowMissingComputed bool
 }
 
 func computationTargets(comps []Computation) map[string]bool {
@@ -177,18 +191,18 @@ func checkGuardKind(rule ValidationRule) error {
 	return nil
 }
 
-func evaluateRule(rule ValidationRule, fields map[string]Field, inputs, computed map[string]any, schedules map[string][]map[string]any, vars map[string]any, policy Policy, allowMissingComputed bool) ([]Issue, error) {
+func evaluateRule(rule ValidationRule, ctx ruleContext) ([]Issue, error) {
 	switch rule.Kind {
 	case ValidationEqualsComputed:
-		return evaluateEqualsComputed(rule, inputs, computed, allowMissingComputed)
+		return evaluateEqualsComputed(rule, ctx.inputs, ctx.computed, ctx.allowMissingComputed)
 	case ValidationCompare:
-		return evaluateCompare(rule, fields, inputs, computed, policy)
+		return evaluateCompare(rule, ctx.fields, ctx.inputs, ctx.computed, ctx.policy)
 	case ValidationScheduleSumEqual:
-		return evaluateScheduleSumEquals(rule, fields, inputs, computed, schedules, policy)
+		return evaluateScheduleSumEquals(rule, ctx.fields, ctx.inputs, ctx.computed, ctx.schedules, ctx.policy)
 	case ValidationRowCompare:
-		return evaluateRowCompare(rule, schedules, policy)
+		return evaluateRowCompare(rule, ctx.schedules, ctx.policy)
 	case ValidationGuard:
-		return evaluateGuard(rule, fields, vars)
+		return evaluateGuard(rule, ctx.fields, ctx.vars)
 	default:
 		return nil, fmt.Errorf("%w: validation %q has unknown kind", ErrInvalidDefinition, rule.Reason)
 	}

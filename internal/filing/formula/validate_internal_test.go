@@ -26,7 +26,7 @@ func TestF1hValidateInvalidPolicyAndRuleDispatch(t *testing.T) {
 		t.Fatal("Validate invalid policy = nil error, want refusal")
 	}
 	rule := ValidationRule{Kind: "unknown", Tier: TierBlocking, Reason: "r", Pointer: "/x"}
-	if _, err := evaluateRule(rule, map[string]Field{}, nil, nil, nil, nil, internalPolicy(), false); err == nil {
+	if _, err := evaluateRule(rule, ruleContext{fields: map[string]Field{}, policy: internalPolicy()}); err == nil {
 		t.Fatal("evaluateRule unknown kind = nil error, want refusal")
 	}
 }
