@@ -71,7 +71,7 @@ func TestOpenFilingStoreSessionAndStoresLifecycle(t *testing.T) {
 		stores.Close()
 		t.Fatalf("Filing session identity: %v", err)
 	}
-	if currentUser != "civiclevy_filing_runtime" || schema != "filing" || path != "filing" {
+	if currentUser != "civiclevy_filing_runtime" || schema != "filing" || path != "filing, core" {
 		stores.Close()
 		t.Fatalf("Filing session = %s/%s/%s", currentUser, schema, path)
 	}
