@@ -6,15 +6,11 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 )
 
-//go:embed packs/*.json
+//go:embed packs
 var packsFS embed.FS
 
 // Default loads the embedded reference pack, the fictional Republic of
 // Example, and validates it against c.
 func Default(c clock.Clock) (*Pack, error) {
-	data, err := packsFS.ReadFile("packs/republic-of-example.json")
-	if err != nil {
-		return nil, err
-	}
-	return Load(data, c)
+	return LoadWithFS(packsFS, "packs/republic-of-example.json", c)
 }

@@ -1,0 +1,29 @@
+{
+  "returnType": "vat_monthly",
+  "version": 1,
+  "edition": "Simple VAT 1",
+  "effectiveFrom": "2026-01-01",
+  "fields": [
+    { "id": "box_01_std_sales", "type": "money", "required": true },
+    { "id": "box_02_output_vat", "type": "money", "required": true },
+    { "id": "box_03_input_vat", "type": "money", "required": true },
+    { "id": "box_04_import_vat", "type": "money", "required": false },
+    { "id": "box_05_net_tax_due", "type": "money", "required": true }
+  ],
+  "taxDueField": "box_05_net_tax_due",
+  "nilTemplate": {
+    "box_01_std_sales": "0.00",
+    "box_02_output_vat": "0.00",
+    "box_03_input_vat": "0.00",
+    "box_04_import_vat": "0.00",
+    "box_05_net_tax_due": "0.00"
+  },
+  "channels": ["api", "portal", "upload", "bulk", "counter"],
+  "rateTables": {
+    "standard": {
+      "rows": [
+        { "from": "2026-01-01", "rate": "10" }
+      ]
+    }
+  }
+}

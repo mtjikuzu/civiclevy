@@ -80,7 +80,7 @@ func (s *Signer) StatusList(ctx context.Context, db store.DBTX, now time.Time) (
 	}
 	return s.signDocument(listDocument{
 		Context: s.contexts, ID: s.statusURL, Type: []string{"VerifiableCredential", "BitstringStatusListCredential"},
-		Issuer: s.issuer, ValidFrom: now.UTC().Format(time.RFC3339),
+		Issuer: s.issuer, ValidFrom: now.In(time.UTC).Format(time.RFC3339),
 		Subject: listSubject{ID: s.statusURL + "#list", Type: "BitstringStatusList", StatusPurpose: revocation,
 			EncodedList: "u" + base64.RawURLEncoding.EncodeToString(buf.Bytes())},
 	})

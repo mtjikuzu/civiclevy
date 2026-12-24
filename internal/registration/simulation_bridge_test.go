@@ -12,4 +12,7 @@ func init() {
 	registration.TestNewSuspensionFilingAdapter = func() registration.SuspensionFilingFixture {
 		return simulatedfiling.NewLocalSuspensionFilingAdapter()
 	}
+	registration.TestNewOpenedPeriodsPort = func() registration.OpenedPeriodsPort {
+		return simulatedfiling.NewLocalScheduleProjection()
+	}
 }

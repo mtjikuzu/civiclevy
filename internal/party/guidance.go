@@ -46,5 +46,5 @@ func CaptureDueDate(stored string, created time.Time, pack *countrypack.Pack) st
 	if stored != "" {
 		return stored
 	}
-	return created.UTC().AddDate(0, 0, pack.Processing.CaptureDays).Format(time.DateOnly)
+	return localDayPlus(pack, created, pack.Processing.CaptureDays)
 }

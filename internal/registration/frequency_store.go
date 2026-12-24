@@ -73,14 +73,22 @@ func saveFrequency(ctx context.Context, tx pgx.Tx, c frequencyChange, now time.T
 
 // The local Filing projection and decision commit together. Serialize with
 // resumption and respect periods already opened ahead of the calendar.
-func applyFrequency(ctx context.Context, tx pgx.Tx, c *frequencyChange, start string, now time.Time) error {
+func applyFrequency(ctx context.Context, tx pgx.Tx, opened OpenedPeriodsPort,
+	c *frequencyChange, start string, now time.Time,
+) error {
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, c.guard.Type); err != nil {
 		return err
 	}
-	var open time.Time
-	err := tx.QueryRow(ctx, `SELECT GREATEST($2::date,max(period_start)) FROM filing_schedule_projection WHERE registration=$1`, c.Registration, now).Scan(&open)
+	if opened == nil {
+		return errors.New("filing opened-periods port unavailable")
+	}
+	latest, err := opened.OpenedThrough(ctx, tx, c.Registration)
 	if err != nil {
 		return err
+	}
+	open := now
+	if latest.After(open) {
+		open = latest
 	}
 	c.Effective = firstUnopenedStart(start, c.Previous, c.Frequency, open)
 	tag, err := tx.Exec(ctx, `INSERT INTO filing_frequency_instruction

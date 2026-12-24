@@ -1,0 +1,232 @@
+package filing
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+)
+
+// Destination is the registry dispatcher destination that delivers the
+// registry facts Filing consumes.
+const Destination = "filing"
+
+// CloudEvents types of the registry fact events Filing subscribes to.
+const (
+	EventTypeFilingRegistrationStart   = "io.civiclevy.registry.filing_registration_start"
+	EventTypeTypeRegistrationActivated = "io.civiclevy.registry.type_registration_activated"
+	EventTypeAccountBound              = "io.civiclevy.registry.account_bound"
+	EventTypeDetailsApproved           = "io.civiclevy.registry.details_approved"
+)
+
+const (
+	registryEventPrefix = "io.civiclevy.registry."
+	transitionSchema    = "TransitionData"
+)
+
+// Event is the transport-neutral registry event delivered to Filing's inbox.
+type Event struct {
+	ID      string
+	Source  string
+	Type    string
+	Subject string
+	Time    time.Time
+	Data    json.RawMessage
+}
+
+// InboxStore is the Filing store capability the inbox needs: a transaction
+// whose callback commits or rolls back with the inbox record.
+type InboxStore interface {
+	WithTx(ctx context.Context, fn func(context.Context, pgx.Tx) error) error
+}
+
+// InboxApply applies a newly recorded inbox event inside the same Filing
+// transaction. Returning an error rolls back both the change and the inbox
+// record; at this stage the default apply records the event only.
+type InboxApply func(ctx context.Context, tx pgx.Tx, event Event) error
+
+// InboxOption configures an Inbox.
+type InboxOption func(*Inbox)
+
+// WithInboxApply installs the apply callback invoked once per newly recorded
+// event.
+func WithInboxApply(apply InboxApply) InboxOption {
+	return func(i *Inbox) {
+		i.apply = apply
+	}
+}
+
+// Inbox is Filing's idempotent receiver for subscribed registry events. It
+// records each event once in filing.inbox_event in the transaction that
+// applies it.
+type Inbox struct {
+	store InboxStore
+	clock clock.Clock
+	apply InboxApply
+}
+
+// NewInbox builds a Filing inbox backed by st and c.
+func NewInbox(st InboxStore, c clock.Clock, opts ...InboxOption) *Inbox {
+	if c == nil {
+		c = clock.RealClock{}
+	}
+	i := &Inbox{store: st, clock: c}
+	for _, opt := range opts {
+		opt(i)
+	}
+	return i
+}
+
+// Receive validates and applies one registry event delivery at most once per
+// source and event id. A redelivery of an already recorded event succeeds
+// without invoking the apply callback again.
+func (i *Inbox) Receive(ctx context.Context, destination string, event Event) error {
+	if destination != "" && destination != Destination {
+		return fmt.Errorf("filing inbox received delivery for destination %q", destination)
+	}
+	payload, err := decodeInboxEvent(event)
+	if err != nil {
+		return err
+	}
+	if err := validateInboxEvent(event, payload); err != nil {
+		return err
+	}
+	if i == nil || i.store == nil {
+		return fmt.Errorf("filing inbox store unavailable")
+	}
+	now := i.clock.Now().UTC()
+	err = i.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx,
+			`INSERT INTO inbox_event (source, event_id, type, subject, applied_at)
+			 VALUES ($1, $2, $3, $4, $5)
+			 ON CONFLICT (source, event_id) DO NOTHING`,
+			event.Source, event.ID, event.Type, event.Subject, now,
+		)
+		if err != nil {
+			return fmt.Errorf("record inbox event: %w", err)
+		}
+		if tag.RowsAffected() == 0 {
+			return nil
+		}
+		if i.apply != nil {
+			return i.apply(ctx, tx, event)
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("receive event %s: %w", event.ID, err)
+	}
+	return nil
+}
+
+type inboxPayload struct {
+	SchemaID              string        `json:"schema_id"`
+	SchemaVersion         int           `json:"schema_version"`
+	Action                string        `json:"action"`
+	Target                string        `json:"target"`
+	Revision              int           `json:"revision"`
+	ChangedFields         []string      `json:"changed_fields"`
+	RegistrationReference string        `json:"registration_reference"`
+	TaxpayerReference     string        `json:"taxpayer_reference"`
+	TaxType               string        `json:"tax_type"`
+	EffectiveDate         string        `json:"effective_date"`
+	FiscalYearStart       string        `json:"fiscal_year_start"`
+	OrderingKey           string        `json:"ordering_key"`
+	DetailChange          *detailChange `json:"detail_change"`
+}
+
+type detailChange struct {
+	EffectiveDate   string `json:"effective_date"`
+	Version         int    `json:"version"`
+	CorrectsVersion int    `json:"corrects_version"`
+}
+
+func decodeInboxEvent(event Event) (inboxPayload, error) {
+	var payload inboxPayload
+	if err := json.Unmarshal(event.Data, &payload); err != nil {
+		return inboxPayload{}, malformed("decode event payload: %v", err)
+	}
+	schema := domain.PayloadSchema{SchemaID: payload.SchemaID, SchemaVersion: payload.SchemaVersion}
+	if err := schema.CheckSchema(transitionSchema); err != nil {
+		return inboxPayload{}, fmt.Errorf("%w: schema %q version %d", err, payload.SchemaID, payload.SchemaVersion)
+	}
+	return payload, nil
+}
+
+func validateInboxEvent(event Event, payload inboxPayload) error {
+	if event.ID == "" {
+		return malformed("missing event id")
+	}
+	if !subscribed(event.Type) {
+		return malformed("unsupported event type %q", event.Type)
+	}
+	if payload.Action == "" || payload.Target == "" || payload.Revision < 1 || payload.ChangedFields == nil {
+		return malformed("missing transition fields")
+	}
+	if event.Type != registryEventPrefix+payload.Action {
+		return malformed("event type %q does not match action %q", event.Type, payload.Action)
+	}
+	switch event.Type {
+	case EventTypeFilingRegistrationStart:
+		return validateFilingStart(payload)
+	case EventTypeTypeRegistrationActivated, EventTypeAccountBound:
+		return nil
+	case EventTypeDetailsApproved:
+		return validateDetailsApproved(event, payload)
+	default:
+		return malformed("unsupported event type %q", event.Type)
+	}
+}
+
+func validateFilingStart(payload inboxPayload) error {
+	if payload.RegistrationReference == "" || payload.TaxpayerReference == "" ||
+		payload.TaxType == "" || !validDay(payload.EffectiveDate) {
+		return malformed("filing registration start is missing required fields or a valid effective date")
+	}
+	if payload.FiscalYearStart != "" &&
+		(!validDay(payload.FiscalYearStart) || payload.FiscalYearStart > payload.EffectiveDate) {
+		return malformed("invalid fiscal year start %q", payload.FiscalYearStart)
+	}
+	return nil
+}
+
+func validateDetailsApproved(event Event, payload inboxPayload) error {
+	if payload.RegistrationReference == "" || payload.OrderingKey == "" ||
+		payload.DetailChange == nil || !validDetailChange(payload.DetailChange) {
+		return malformed("details approval is missing required detail change fields")
+	}
+	if event.Subject != payload.Target || payload.RegistrationReference != payload.Target ||
+		payload.OrderingKey != payload.Target {
+		return malformed("details approval identifiers do not agree")
+	}
+	return nil
+}
+
+func validDetailChange(change *detailChange) bool {
+	return change != nil && validDay(change.EffectiveDate) &&
+		change.Version > 1 && change.CorrectsVersion == change.Version-1
+}
+
+func validDay(value string) bool {
+	parsed, err := time.Parse("2006-01-02", value)
+	return err == nil && parsed.Format("2006-01-02") == value
+}
+
+func subscribed(eventType string) bool {
+	switch eventType {
+	case EventTypeFilingRegistrationStart, EventTypeTypeRegistrationActivated,
+		EventTypeAccountBound, EventTypeDetailsApproved:
+		return true
+	default:
+		return false
+	}
+}
+
+func malformed(format string, args ...any) error {
+	return fmt.Errorf("%w: %s", domain.ErrMalformedPayload, fmt.Sprintf(format, args...))
+}

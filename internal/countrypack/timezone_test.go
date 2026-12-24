@@ -250,13 +250,31 @@ func TestF0kLocalDayRefusesInvalidInput(t *testing.T) {
 	}
 }
 
-// TestF0kStartupStillRequiresUTC proves the shipped pack remains on UTC and
-// loading a valid non-UTC zone still stops startup.
-func TestF0kStartupStillRequiresUTC(t *testing.T) {
+// TestF0qStartupAcceptsAnyIANAZone proves the shipped pack remains on UTC and
+// loading valid non-UTC IANA zones succeeds, while invalid zones still fail.
+func TestF0qStartupAcceptsAnyIANAZone(t *testing.T) {
 	t.Parallel()
 	_ = t.Context()
 
-	for _, zone := range []string{"Etc/GMT-2", "Europe/London"} {
+	for _, zone := range []string{"Etc/GMT-2", "Europe/London", "America/Santiago"} {
+		pack, err := loadMutated(t, func(m map[string]any) {
+			set(m, "timezone", zone)
+		})
+		if err != nil {
+			t.Fatalf("Load timezone %q error = %v, want nil", zone, err)
+		}
+		if pack.Timezone != zone {
+			t.Fatalf("loaded timezone = %q, want %q", pack.Timezone, zone)
+		}
+		day, err := pack.LocalDay(date2026(time.July, 20, 22, 30, 0, 0))
+		if err != nil {
+			t.Fatalf("LocalDay() for %q error = %v", zone, err)
+		}
+		if day == "" {
+			t.Fatalf("LocalDay() for %q returned no day", zone)
+		}
+	}
+	for _, zone := range []string{"Not/AZone", "", "UTC "} {
 		_, err := loadMutated(t, func(m map[string]any) {
 			set(m, "timezone", zone)
 		})
@@ -276,4 +294,81 @@ func TestF0kStartupStillRequiresUTC(t *testing.T) {
 	if day != "2026-07-20" {
 		t.Fatalf("LocalDay() on shipped pack = %q, want 2026-07-20", day)
 	}
+}
+
+// TestF0qJ3DeadlineSecondResolvesByLocalDay proves the statutory local day
+// flips at local midnight in a two-hour-ahead zone, so a filing one second
+// after local midnight is a day late even though the UTC date is unchanged.
+func TestF0qJ3DeadlineSecondResolvesByLocalDay(t *testing.T) {
+	t.Parallel()
+	_ = t.Context()
+
+	pack := &Pack{Timezone: "Etc/GMT-2"}
+	const dueDate = "2027-01-20"
+	cases := []struct {
+		name    string
+		instant time.Time
+		day     string
+		late    int
+	}{
+		{name: "on time", instant: date2027(time.January, 20, 21, 59, 58, 0), day: "2027-01-20", late: 0},
+		{name: "one day late", instant: date2027(time.January, 20, 22, 0, 1, 0), day: "2027-01-21", late: 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			day, err := pack.LocalDay(tc.instant)
+			if err != nil {
+				t.Fatalf("LocalDay() error = %v", err)
+			}
+			if day != tc.day {
+				t.Fatalf("LocalDay() = %q, want %q", day, tc.day)
+			}
+			late, err := localDayDifference(dueDate, day)
+			if err != nil {
+				t.Fatalf("day difference error = %v", err)
+			}
+			if late != tc.late {
+				t.Fatalf("late days = %d, want %d", late, tc.late)
+			}
+		})
+	}
+}
+
+func date2027(month time.Month, day, hour, minute, second, nanosecond int) time.Time {
+	return time.Date(2027, month, day, hour, minute, second, nanosecond, time.UTC)
+}
+
+func localDayDifference(from, to string) (int, error) {
+	start, err := time.Parse(time.DateOnly, from)
+	if err != nil {
+		return 0, err
+	}
+	end, err := time.Parse(time.DateOnly, to)
+	if err != nil {
+		return 0, err
+	}
+	return int(end.Sub(start) / (24 * time.Hour)), nil
+}
+
+func TestF0qStatutoryDayHelperHandlesMissingAndInvalidZones(t *testing.T) {
+	t.Parallel()
+	_ = t.Context()
+
+	instant := date2027(time.January, 20, 22, 0, 1, 0)
+	if got := StatutoryDay(nil, instant); got != "2027-01-20" {
+		t.Fatalf("StatutoryDay(nil) = %q, want 2027-01-20", got)
+	}
+	if got := StatutoryDay(&Pack{}, instant); got != "2027-01-20" {
+		t.Fatalf("StatutoryDay(empty) = %q, want 2027-01-20", got)
+	}
+	if got := StatutoryDayPlus(&Pack{Timezone: "Etc/GMT-2"}, instant, 1); got != "2027-01-22" {
+		t.Fatalf("StatutoryDayPlus = %q, want 2027-01-22", got)
+	}
+	defer func() {
+		if recover() == nil {
+			t.Fatal("StatutoryDay with invalid timezone did not panic")
+		}
+	}()
+	_ = StatutoryDay(&Pack{Timezone: "Not/AZone"}, instant)
 }

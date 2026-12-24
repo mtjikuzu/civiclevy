@@ -585,6 +585,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/public/validity` | `getPublicValidity` |
 | GET | `/api/v1/pack` | `get_api_v1_pack` |
 | HEAD | `/api/v1/pack` | `head_api_v1_pack` |
+| GET | `/api/v1/return-definitions` | `get_api_v1_return_definitions` |
+| GET | `/api/v1/return-definitions/{return_type}` | `get_api_v1_return_definitions_return_type` |
 | POST | `/api/v1/parties/account-binding` | `post_api_v1_parties_account_binding` |
 | POST | `/api/v1/parties/field-packets` | `post_api_v1_parties_field_packets` |
 | POST | `/api/v1/parties/drafts` | `post_api_v1_parties_drafts` |
@@ -1313,6 +1315,20 @@ Idempotency-Key: walkthrough-approve
 }
 ```
 
+
+## Return definitions
+
+`GET /api/v1/return-definitions` lists every return form version loaded from
+the active country pack. Each definition carries its version, edition,
+effective dates, typed fields with required flags, the tax due field, the nil
+template, allowed channels and dated rate tables. A form version covers an
+inclusive `effective_from` and an exclusive `effective_until`; versions of one
+form meet without gaps or overlaps.
+
+`GET /api/v1/return-definitions/{return_type}?date=YYYY-MM-DD` returns the
+version in force on that statutory local day. Omit `date` to use the service
+clock's pack local day. An invalid date or a day with no form in force answers
+`422` with a `definition_not_found` issue at `/date`.
 
 ## Register data quality
 
