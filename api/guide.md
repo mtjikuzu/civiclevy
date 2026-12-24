@@ -574,6 +574,10 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `registration_not_eligible`
 - `registration_view_not_ready`
 - `rule_missing`
+- `obligation_cancelled`
+- `obligation_not_open`
+- `obligation_waived`
+- `return_already_exists`
 - `extension_limit_reached`
 - `extension_already_pending`
 - `obligation_already_filed`
@@ -608,6 +612,10 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/filing-requests/{request}/withdrawal` | `post_api_v1_filing_requests_request_withdrawal` |
 | GET | `/api/v1/registrations/{registration_reference}/obligations` | `get_api_v1_registrations_registration_reference_obligations` |
 | GET | `/api/v1/taxpayers/{tin}/obligations` | `get_api_v1_taxpayers_tin_obligations` |
+| POST | `/api/v1/obligations/{obligation}/returns` | `post_api_v1_obligations_obligation_returns` |
+| GET | `/api/v1/returns/{return}` | `get_api_v1_returns_return` |
+| PUT | `/api/v1/returns/{return}/draft` | `put_api_v1_returns_return_draft` |
+| DELETE | `/api/v1/returns/{return}/draft` | `delete_api_v1_returns_return_draft` |
 | POST | `/api/v1/parties/account-binding` | `post_api_v1_parties_account_binding` |
 | POST | `/api/v1/parties/field-packets` | `post_api_v1_parties_field_packets` |
 | POST | `/api/v1/parties/drafts` | `post_api_v1_parties_drafts` |
@@ -1416,6 +1424,26 @@ is absent, `/reason` `too_long` above 500 characters, `/requested_days`
 `extension_limit_reached` at the pack maximum, `obligation_already_filed` for a
 filed period and `request_already_open` for another open request of the same
 kind.
+
+## Return drafts
+
+`POST /api/v1/obligations/{obligation}/returns` opens one return for an open
+obligation with an empty draft pinned to the return definition version in
+force for the obligation's period start. Only the applicant owner of the
+registration may open it, save its draft or discard the draft; another
+principal receives `404`. A window that has not opened answers `409`
+`obligation_not_open`; cancelled and waived obligations answer
+`obligation_cancelled` and `obligation_waived`; an existing return answers
+`return_already_exists`.
+
+`GET /api/v1/returns/{return}` returns the return revision, pinned definition
+version, currency and validated draft fields. `PUT /api/v1/returns/{return}/draft`
+saves `fields` under the expected `revision`. A draft may be incomplete, but
+unknown fields, wrong JSON types, out-of-range values, unknown choices and
+money precision beyond the pack scale are refused field by field with `422`
+and nothing is written; a stale revision answers `409` `stale_revision`.
+`DELETE /api/v1/returns/{return}/draft` discards the draft and removes a return
+that has no versions.
 
 ## Register data quality
 

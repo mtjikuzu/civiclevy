@@ -198,6 +198,10 @@ info:
     - `registration_not_eligible`
     - `registration_view_not_ready`
     - `rule_missing`
+    - `obligation_cancelled`
+    - `obligation_not_open`
+    - `obligation_waived`
+    - `return_already_exists`
     - `extension_limit_reached`
     - `extension_already_pending`
     - `obligation_already_filed`
@@ -1065,6 +1069,42 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/obligations/{obligation}/returns:
+    parameters:
+      - name: obligation
+        in: path
+        required: true
+        description: Obligation reference from a list or obligation event.
+        schema: { type: string }
+        example: obligation-example-1
+    post:
+      operationId: post_api_v1_obligations_obligation_returns
+      tags: [Filing]
+      summary: Open a return with an empty draft
+      description: Creates one return for an open obligation with an empty draft pinned to the return definition version in force for the period start. Only the applicant owner may open it. A window that has not opened answers 409 obligation_not_open; cancelled and waived obligations answer obligation_cancelled and obligation_waived; an existing return answers return_already_exists. A missing definition answers 422 definition_not_found at /return_type.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant]
+        ownership: owner
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Only the applicant owner of the obligation's registration may open a return or save or discard its draft; another principal receives 404.
+      responses:
+        '201':
+          description: Return opened with an empty draft
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Return' }
+              examples:
+                example: { $ref: '#/components/examples/ReturnExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/registrations/{registration_reference}/obligations:
     parameters:
       - name: registration_reference
@@ -1148,6 +1188,111 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/returns/{return}:
+    parameters:
+      - name: return
+        in: path
+        required: true
+        description: Return reference.
+        schema: { type: string }
+        example: return-example-1
+    get:
+      operationId: get_api_v1_returns_return
+      tags: [Filing]
+      summary: Read a return and its draft
+      description: Returns one return with its pinned definition version, current draft revision, currency and validated fields. The applicant owner and staff in the registration's office and segment may read it; another principal receives 404. A bootstrapping view answers 409 registration_view_not_ready.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant, maker, checker, auditor, supervisor, commissioner, service]
+        ownership: owner_or_staff_scoped
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: The taxpayer applicant owner, or staff in the registration's office and segment. Another applicant or out-of-scope staff receives 404; a caller without an allowed role receives 403 role_missing; an unassigned staff office receives 403 office_scope.
+      responses:
+        '200':
+          description: Return with its draft
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Return' }
+              examples:
+                example: { $ref: '#/components/examples/ReturnExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/returns/{return}/draft:
+    parameters:
+      - name: return
+        in: path
+        required: true
+        description: Return reference.
+        schema: { type: string }
+        example: return-example-1
+    put:
+      operationId: put_api_v1_returns_return_draft
+      tags: [Filing]
+      summary: Save a return draft
+      description: Saves the draft under the expected revision. A draft may be incomplete, but unknown fields, wrong JSON types, out-of-range values, unknown choices and money precision beyond the pack scale are refused field by field without writing. Only the applicant owner may save it; a stale revision answers 409 stale_revision.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SaveReturnDraftRequest' }
+            examples:
+              example: { $ref: '#/components/examples/SaveReturnDraftRequestExample' }
+      x-access-policy:
+        roles: [applicant]
+        ownership: owner
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Only the applicant owner of the obligation's registration may open a return or save or discard its draft; another principal receives 404.
+      responses:
+        '200':
+          description: Saved return draft
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Return' }
+              examples:
+                example: { $ref: '#/components/examples/ReturnExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+    delete:
+      operationId: delete_api_v1_returns_return_draft
+      tags: [Filing]
+      summary: Discard a return draft
+      description: Discards the draft and removes a return that has no versions, so the obligation receives no filing. Only the applicant owner may discard it.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant]
+        ownership: owner
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Only the applicant owner of the obligation's registration may open a return or save or discard its draft; another principal receives 404.
+      responses:
+        '200':
+          description: Discarded return draft
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Return' }
+              examples:
+                example: { $ref: '#/components/examples/ReturnWithdrawnExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '500': { $ref: '#/components/responses/Internal' }
   /api/v1/parties/account-binding:
     post:
@@ -10128,6 +10273,10 @@ components:
         - registration_not_eligible
         - registration_view_not_ready
         - rule_missing
+        - obligation_cancelled
+        - obligation_not_open
+        - obligation_waived
+        - return_already_exists
         - extension_limit_reached
         - extension_already_pending
         - obligation_already_filed
@@ -13343,6 +13492,34 @@ components:
         rows:
           type: array
           items: { $ref: '#/components/schemas/ReturnRateRow' }
+    Return:
+      type: object
+      required: [reference, obligation, registration_reference, return_type, definition_version, state, currency, revision, updated_by, fields]
+      properties:
+        reference: { type: string }
+        obligation: { type: string }
+        registration_reference: { type: string }
+        return_type: { type: string }
+        definition_version: { type: integer, minimum: 1 }
+        state: { type: string, enum: [draft, withdrawn] }
+        currency: { type: string }
+        revision: { type: integer, minimum: 1 }
+        updated_by: { type: string }
+        fields:
+          type: object
+          description: Validated return content keyed by field id.
+          additionalProperties: true
+    SaveReturnDraftRequest:
+      type: object
+      additionalProperties: false
+      required: [revision, fields]
+      properties:
+        revision: { type: integer, minimum: 1 }
+        currency: { type: string }
+        fields:
+          type: object
+          description: Return content keyed by field id, with shape checked against the pinned definition.
+          additionalProperties: true
   examples:
     OwnerClosureProposalExample:
       value: { ground: closure, event_date: '2026-06-18' }
@@ -15099,6 +15276,39 @@ components:
             standard:
               rows:
                 - { from: '2026-01-01', rate: '10' }
+    ReturnExample:
+      value:
+        reference: return-example-1
+        obligation: obligation-example-1
+        registration_reference: typereg-example
+        return_type: vat_monthly
+        definition_version: 1
+        state: draft
+        currency: example
+        revision: 2
+        updated_by: principal-example-1
+        fields:
+          box_01_std_sales: '250000.00'
+          box_03_input_vat: '9000.00'
+    ReturnWithdrawnExample:
+      value:
+        reference: return-example-1
+        obligation: obligation-example-1
+        registration_reference: typereg-example
+        return_type: vat_monthly
+        definition_version: 1
+        state: withdrawn
+        currency: example
+        revision: 2
+        updated_by: principal-example-1
+        fields: {}
+    SaveReturnDraftRequestExample:
+      value:
+        revision: 1
+        currency: example
+        fields:
+          box_01_std_sales: '250000.00'
+          box_02_output_vat: '25000.00'
     ObligationExample:
       value:
         reference: obligation-example-1
