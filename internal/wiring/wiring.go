@@ -60,6 +60,8 @@ type Services struct {
 	Dispatcher *delivery.Dispatcher
 	// FilingStore is the Filing module's schema store when supplied.
 	FilingStore *store.Store
+	// FilingViewRepairer rebuilds stale registration views from snapshots.
+	FilingViewRepairer *filing.ViewRepairer
 	// Clock is the injected clock shared by the wired services.
 	Clock clock.Clock
 	// FilingSimulation is the in-process Filing simulation wired into
@@ -74,13 +76,20 @@ type Services struct {
 type BuildOption func(*buildOptions)
 
 type buildOptions struct {
-	filingStore *store.Store
+	filingStore     *store.Store
+	accountingStore *store.Store
 }
 
 // WithFilingStore supplies the Filing schema store to the services Build
 // constructs.
 func WithFilingStore(st *store.Store) BuildOption {
 	return func(o *buildOptions) { o.filingStore = st }
+}
+
+// WithAccountingStore supplies the simulated Accounting schema store to the
+// services Build constructs.
+func WithAccountingStore(st *store.Store) BuildOption {
+	return func(o *buildOptions) { o.accountingStore = st }
 }
 
 // Build constructs every database-backed slice service from the environment
@@ -141,6 +150,8 @@ func Build(st *store.Store, pack *countrypack.Pack, c clock.Clock, getenv func(s
 		registration.WithOpenedPeriodsPort(filingProjection),
 	)
 	if config.filingStore != nil {
+		filingDaily := filing.NewDaily(config.filingStore, pack, c)
+		regOpts = append(regOpts, registration.WithDailyWorkHook(filingDaily.RunScheduledDaily))
 		comparison := filing.NewInstructionReceiver(config.filingStore, c, pack)
 		regOpts = append(regOpts,
 			registration.WithSuspensionFilingPort(newFilingInstructionBridge(suspensionFiling, comparison)))
@@ -162,8 +173,10 @@ func Build(st *store.Store, pack *countrypack.Pack, c clock.Clock, getenv func(s
 		server.WithRoute("/api/v1/profile", regHandler),
 		server.WithRoute("/api/v1/", regHandler),
 	)
-	dispatcher, err := buildEventDeliveryWithFilingReader(st, config.filingStore, c, getenv, logger,
-		newFilingSnapshotReader(regSvc, pack),
+	snapshotReader := newFilingSnapshotReader(regSvc, pack)
+	dispatcher, err := buildEventDeliveryWithModules(st,
+		deliveryModuleStores{filing: config.filingStore, accounting: config.accountingStore}, c, getenv, logger,
+		snapshotReader,
 		func(clock.Clock) (*countrypack.Pack, error) { return pack, nil })
 	if err != nil {
 		return nil, err
@@ -175,9 +188,10 @@ func Build(st *store.Store, pack *countrypack.Pack, c clock.Clock, getenv func(s
 	)
 	return &Services{
 		Routes: opts, Registration: regSvc, Party: svc, Dispatcher: dispatcher,
-		FilingStore:      config.filingStore,
-		Clock:            c,
-		FilingSimulation: filingSimulation, SuspensionFiling: suspensionFiling,
+		FilingStore:        config.filingStore,
+		FilingViewRepairer: newFilingViewRepairer(config.filingStore, snapshotReader, c),
+		Clock:              c,
+		FilingSimulation:   filingSimulation, SuspensionFiling: suspensionFiling,
 	}, nil
 }
 

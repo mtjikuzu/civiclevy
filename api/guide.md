@@ -572,6 +572,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `bank_account_in_use`
 - `duplicate_hold`
 - `registration_not_eligible`
+- `registration_view_not_ready`
 - `rule_missing`
 
 ## Operations

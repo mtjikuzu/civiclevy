@@ -130,7 +130,7 @@ func TestF1dDeriveRefusesInvalidInputsAndSkipsIneligibleKinds(t *testing.T) {
 	}{
 		{name: "view not ready", mutate: func(v *filing.RegistrationView, _ *countrypack.Pack) {
 			v.ViewState = filing.ViewStale
-		}},
+		}, failed: true},
 		{name: "missing registration reference", mutate: func(v *filing.RegistrationView, _ *countrypack.Pack) {
 			v.RegistrationReference = ""
 		}, failed: true},

@@ -245,6 +245,13 @@ func (d *Dispatcher) deliver(ctx context.Context, c claimedEvent, result *Result
 }
 
 func sendFiltered(ctx context.Context, destination Destination, c claimedEvent) error {
+	if c.message.legacy != nil && destination.Sender != nil {
+		filtered, err := filterEvent(destination.Grant, *c.message.legacy)
+		if err != nil {
+			return fmt.Errorf("filter event %s for destination %s: %w", c.eventID, c.destination, err)
+		}
+		return destination.Sender.Send(ctx, c.destination, filtered)
+	}
 	if destination.EventSender != nil {
 		filtered, err := filterDeliveryEvent(destination.Grant, c.message)
 		if err != nil {
@@ -255,11 +262,7 @@ func sendFiltered(ctx context.Context, destination Destination, c claimedEvent) 
 	if c.message.legacy == nil {
 		return fmt.Errorf("sender for destination %s does not accept source %s events", c.destination, c.source.name())
 	}
-	filtered, err := filterEvent(destination.Grant, *c.message.legacy)
-	if err != nil {
-		return fmt.Errorf("filter event %s for destination %s: %w", c.eventID, c.destination, err)
-	}
-	return destination.Sender.Send(ctx, c.destination, filtered)
+	return fmt.Errorf("sender unavailable for destination %s", c.destination)
 }
 
 // Run dispatches due events immediately and then at the configured poll
