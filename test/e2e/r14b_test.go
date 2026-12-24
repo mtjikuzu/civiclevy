@@ -184,7 +184,7 @@ func TestR14bRegistryJourneysCoverRequiredCapabilities(t *testing.T) {
 func TestR14bBlankDatabaseResetEmptiesSchemaAndReappliesMigrations(t *testing.T) {
 	t.Parallel()
 	db := newTestDatabase(t, "reset")
-	if got := db.tableCount(t); got == 0 {
+	if db.tableCount(t) == 0 {
 		t.Fatal("new test database was not cloned from the migrated template")
 	}
 	a := startApp(t, db.url)
