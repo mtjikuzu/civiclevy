@@ -279,7 +279,8 @@ func expectedSuccessStatus(item specOperation) string {
 	if item.Method == "POST" && (item.Path == "/api/v1/parties/drafts" ||
 		item.Path == "/api/v1/parties/drafts/{id}/evidence" ||
 		item.Path == "/api/v1/obligations/{obligation}/returns" ||
-		item.Path == "/api/v1/obligations/{obligation}/extension-requests") {
+		item.Path == "/api/v1/obligations/{obligation}/extension-requests" ||
+		item.Path == "/api/v1/returns/{return}/submission") {
 		return "201"
 	}
 	return "200"
@@ -513,6 +514,9 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"FilingWorkItem":                    reflect.TypeOf(filing.WorkItem{}),
 		"ReturnValidation":                  reflect.TypeOf(filing.ReturnValidation{}),
 		"ReturnValidationWarning":           reflect.TypeOf(filing.ReturnValidationWarning{}),
+		"ReturnVersion":                     reflect.TypeOf(filing.ReturnVersionView{}),
+		"ReturnVersionContent":              reflect.TypeOf(filing.ReturnVersionContent{}),
+		"ReturnVersionHistoryEntry":         reflect.TypeOf(filing.ReturnVersionHistoryEntry{}),
 	}
 	for name, typ := range responses {
 		assertSchema(t, spec, name, typ, nil, true)
@@ -572,6 +576,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"ExtensionRequest":                      {reflect.TypeOf(filing.ExtensionRequestInput{}), []string{"reason"}},
 		"FilingRequestDecision":                 {reflect.TypeOf(filing.RequestDecisionInput{}), []string{"decision"}},
 		"FilingRequestWithdrawal":               {reflect.TypeOf(filing.RequestWithdrawalInput{}), nil},
+		"ReturnSubmission":                      {reflect.TypeOf(filing.ReturnSubmissionInput{}), nil},
 	}
 	for name, specReq := range requests {
 		assertSchema(t, spec, name, specReq.typ, specReq.required, false)

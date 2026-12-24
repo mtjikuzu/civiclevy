@@ -207,6 +207,8 @@ info:
     - `obligation_already_filed`
     - `request_already_open`
     - `request_changed`
+    - `draft_missing`
+    - `draft_not_valid`
 
     ## Public issuer resource
     Outside the authenticated business API, GET `/credentials/status` returns
@@ -1373,6 +1375,51 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/returns/{return}/submission:
+    parameters:
+      - name: return
+        in: path
+        required: true
+        description: Return reference.
+        schema: { type: string }
+        example: return-example-1
+    post:
+      operationId: post_api_v1_returns_return_submission
+      tags: [Filing]
+      summary: Submit a return draft as an immutable version
+      description: Validates the saved draft with the same rules as the validation route, requires every raised warning code in acknowledged_warnings, stores the canonical content and digest with the filing channel, submitter, UTC instant and statutory local day, moves the obligation to filed and publishes return_submitted. The Idempotency-Key header is required and a repeat with the same key returns the stored reply. A missing key answers 400 idempotency_key_required; an unacknowledged warning answers 422 warning_not_acknowledged at /acknowledged_warnings, an unknown acknowledged code answers 422 unknown_code at /acknowledged_warnings/{index}, and blocking issues answer 422 with their field issues. A missing draft answers 409 draft_missing, an unusable draft 409 draft_not_valid and a missing or stale registration view 409 registration_view_not_ready.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant]
+        ownership: owner
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Only the applicant owner of the obligation's registration may submit its return; another principal receives 404.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReturnSubmission' }
+            examples:
+              example: { $ref: '#/components/examples/ReturnSubmissionExample' }
+      responses:
+        '201':
+          description: Return accepted as an immutable version
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReturnVersion' }
+              examples:
+                example: { $ref: '#/components/examples/ReturnVersionExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/returns/{return}/validation:
     parameters:
       - name: return
@@ -1403,6 +1450,84 @@ paths:
               schema: { $ref: '#/components/schemas/ReturnValidation' }
               examples:
                 example: { $ref: '#/components/examples/ReturnValidationExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/returns/{return}/versions:
+    parameters:
+      - name: return
+        in: path
+        required: true
+        description: Return reference.
+        schema: { type: string }
+        example: return-example-1
+    get:
+      operationId: get_api_v1_returns_return_versions
+      tags: [Filing]
+      summary: List a return's submitted versions
+      description: Returns every immutable submitted version of a return in version order with its state, content, digest, filing instant and statutory local day. The applicant owner or staff in the registration's office and segment may read them; another principal receives 404. A bootstrapping registration view answers 409 registration_view_not_ready.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant, maker, checker, auditor, supervisor, commissioner, service]
+        ownership: owner_or_staff_scoped
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: The taxpayer applicant owner, or staff in the registration's office and segment. Another applicant or out-of-scope staff receives 404; a caller without an allowed role receives 403 role_missing; an unassigned staff office receives 403 office_scope.
+      responses:
+        '200':
+          description: Return versions in version order
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ReturnVersion' }
+              examples:
+                example: { $ref: '#/components/examples/ReturnVersionListExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/returns/{return}/versions/{n}:
+    parameters:
+      - name: return
+        in: path
+        required: true
+        description: Return reference.
+        schema: { type: string }
+        example: return-example-1
+      - name: n
+        in: path
+        required: true
+        description: Version number starting at 1.
+        schema: { type: integer, minimum: 1 }
+        example: 1
+    get:
+      operationId: get_api_v1_returns_return_versions_n
+      tags: [Filing]
+      summary: Read one submitted return version
+      description: Returns one immutable submitted version with its wire-form content, digest, processing state and state history, submitter, channel, filing instant and statutory local day. The applicant owner or staff in the registration's office and segment may read it; another principal or an unknown version receives 404. A bootstrapping registration view answers 409 registration_view_not_ready.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant, maker, checker, auditor, supervisor, commissioner, service]
+        ownership: owner_or_staff_scoped
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: The taxpayer applicant owner, or staff in the registration's office and segment. Another applicant or out-of-scope staff receives 404; a caller without an allowed role receives 403 role_missing; an unassigned staff office receives 403 office_scope.
+      responses:
+        '200':
+          description: One submitted return version
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReturnVersion' }
+              examples:
+                example: { $ref: '#/components/examples/ReturnVersionExample' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -10396,6 +10521,8 @@ components:
         - obligation_already_filed
         - request_already_open
         - request_changed
+        - draft_missing
+        - draft_not_valid
 
     ForbiddenReason:
       type: string
@@ -13669,6 +13796,60 @@ components:
           type: object
           description: Computed values keyed by field id; money values are decimal strings at the pack scale.
           additionalProperties: true
+    ReturnSubmission:
+      type: object
+      additionalProperties: false
+      properties:
+        acknowledged_warnings:
+          type: array
+          description: Warning codes raised by validation that the submitter acknowledges.
+          items: { type: string }
+    ReturnVersionContent:
+      type: object
+      required: [fields, nil]
+      properties:
+        fields:
+          type: object
+          description: Submitted return content keyed by field id in wire form.
+          additionalProperties: true
+        nil: { type: boolean }
+    ReturnVersion:
+      type: object
+      required: [return, version, kind, state, channel, definition_code, definition_version, content, digest, nil, acknowledged_warnings, submitted_by, filed_at, filed_on, revision]
+      properties:
+        return: { type: string }
+        version: { type: integer, minimum: 1 }
+        kind: { type: string, enum: [original, taxpayer_amendment, officer_revision, auto_correction, deemed, copy] }
+        prior_version: { type: integer, minimum: 1 }
+        state: { type: string, enum: [submitted, awaiting_prior, awaiting_approval, assessed, handed_over, posted, rejected, replaced, withdrawn] }
+        channel: { type: string }
+        definition_code: { type: string }
+        definition_version: { type: integer, minimum: 1 }
+        content: { $ref: '#/components/schemas/ReturnVersionContent' }
+        digest: { type: string, pattern: '^[0-9a-f]{64}$' }
+        nil: { type: boolean }
+        reason: { type: string }
+        acknowledged_warnings:
+          type: array
+          items: { type: string }
+        submitted_by: { type: string }
+        on_behalf_of: { type: string }
+        filed_at: { type: string, format: date-time }
+        filed_on: { type: string, format: date }
+        revision: { type: integer, minimum: 1 }
+        history:
+          type: array
+          items: { $ref: '#/components/schemas/ReturnVersionHistoryEntry' }
+    ReturnVersionHistoryEntry:
+      type: object
+      required: [sequence, from_state, to_state, cause, actor, recorded_at]
+      properties:
+        sequence: { type: integer, minimum: 1 }
+        from_state: { type: string }
+        to_state: { type: string, enum: [submitted, awaiting_prior, awaiting_approval, assessed, handed_over, posted, rejected, replaced, withdrawn] }
+        cause: { type: string }
+        actor: { type: string }
+        recorded_at: { type: string, format: date-time }
     SaveReturnDraftRequest:
       type: object
       additionalProperties: false
@@ -15482,6 +15663,64 @@ components:
         computed:
           box_02_output_vat: '25000.00'
           box_05_net_tax_due: '15000.00'
+    ReturnSubmissionExample:
+      value:
+        acknowledged_warnings: []
+    ReturnVersionExample:
+      value:
+        return: return-example-1
+        version: 1
+        kind: original
+        state: submitted
+        channel: api
+        definition_code: vat_monthly
+        definition_version: 1
+        content:
+          fields:
+            box_01_std_sales: '250000.00'
+            box_02_output_vat: '25000.00'
+            box_03_input_vat: '9000.00'
+            box_04_import_vat: '1000.00'
+            box_05_net_tax_due: '15000.00'
+          nil: false
+        digest: abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd
+        nil: false
+        acknowledged_warnings: []
+        submitted_by: principal-example-1
+        filed_at: '2027-01-05T09:00:00Z'
+        filed_on: '2027-01-05'
+        revision: 1
+        history:
+          - sequence: 1
+            from_state: ''
+            to_state: submitted
+            cause: submitted
+            actor: principal-example-1
+            recorded_at: '2027-01-05T09:00:00Z'
+    ReturnVersionListExample:
+      value:
+        - return: return-example-1
+          version: 1
+          kind: original
+          state: submitted
+          channel: api
+          definition_code: vat_monthly
+          definition_version: 1
+          content:
+            fields:
+              box_01_std_sales: '250000.00'
+              box_02_output_vat: '25000.00'
+              box_03_input_vat: '9000.00'
+              box_04_import_vat: '1000.00'
+              box_05_net_tax_due: '15000.00'
+            nil: false
+          digest: abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd
+          nil: false
+          acknowledged_warnings: []
+          submitted_by: principal-example-1
+          filed_at: '2027-01-05T09:00:00Z'
+          filed_on: '2027-01-05'
+          revision: 1
     ObligationExample:
       value:
         reference: obligation-example-1
