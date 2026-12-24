@@ -18,6 +18,7 @@ const (
 	FilingRequestsPath           = "/api/v1/filing-requests/{request}"
 	FilingRequestDecisionPath    = "/api/v1/filing-requests/{request}/decision"
 	FilingRequestWithdrawalPath  = "/api/v1/filing-requests/{request}/withdrawal"
+	FilingWorkPath               = "/api/v1/filing-work"
 	filingRequestAccessOwnerMode = "owner"
 )
 
@@ -41,6 +42,19 @@ var requestDecisionAccess = httproute.Access{
 	Description:       "An officer whose role satisfies the request's pinned approval chain and whose active office is in the request's office or segment scope. The proposer or a contributor receives 403 separation_of_duties; a caller without the required role receives 403 role_missing; an out-of-scope office receives 403 office_scope.",
 }
 
+var filingWorkAccess = httproute.Access{
+	Roles: []string{
+		string(auth.RoleAuditor), string(auth.RoleChecker),
+		string(auth.RoleCommissioner), string(auth.RoleMaker),
+		string(auth.RoleService), string(auth.RoleSupervisor),
+	},
+	Ownership:         accessNoneValue,
+	Office:            accessStaffScopeValue,
+	SeparationOfDuty:  false,
+	RequiresPrincipal: true,
+	Description:       "An officer with an assigned active office may list proposed filing requests in their office and segment. A caller without an officer role receives 403 role_missing. Each item says whether the caller may decide it.",
+}
+
 type requestHandler struct {
 	svc *RequestService
 }
@@ -54,6 +68,7 @@ func NewRequestHandler(st *store.Store, pack *countrypack.Pack, c clock.Clock) h
 	mux.Handle(FilingRequestsPath, h.handleGet, httproute.GET(requestAccess))
 	mux.Handle(FilingRequestDecisionPath, h.handleDecision, httproute.POST(requestDecisionAccess))
 	mux.Handle(FilingRequestWithdrawalPath, h.handleWithdrawal, httproute.POST(requestAccess))
+	mux.Handle(FilingWorkPath, h.handleWork, httproute.GET(filingWorkAccess))
 	mux.HandleUnattended("/", h.handleNotFound)
 	return mux
 }
@@ -120,6 +135,22 @@ func (h requestHandler) handleDecision(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, view)
+}
+
+func (h requestHandler) handleWork(w http.ResponseWriter, r *http.Request) {
+	if !requireGet(w, r) {
+		return
+	}
+	actor, ok := requestPrincipal(w, r)
+	if !ok {
+		return
+	}
+	items, err := h.svc.ListWork(r.Context(), actor, r.URL.Query().Get("kind"))
+	if err != nil {
+		writeRequestError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
 }
 
 func (h requestHandler) handleWithdrawal(w http.ResponseWriter, r *http.Request) {
