@@ -195,6 +195,7 @@ info:
     - `field_packet_conflict`
     - `bank_account_in_use`
     - `duplicate_hold`
+    - `rule_missing`
 
     ## Public issuer resource
     Outside the authenticated business API, GET `/credentials/status` returns
@@ -9811,6 +9812,7 @@ components:
         - field_packet_conflict
         - bank_account_in_use
         - duplicate_hold
+        - rule_missing
 
     Choice:
       type: object
