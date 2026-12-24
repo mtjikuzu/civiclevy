@@ -47,7 +47,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}
-	st := storetest.New(t)
+	st := storetest.NewAdmin(t)
 	writer := audit.NewWriter(c)
 	svc := NewService(st, pack, writer, c)
 	handler := server.New(

@@ -62,6 +62,14 @@ func digestMigrations(fsys fs.FS) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
+// Database roles created by the registry schema migration. The owner role owns
+// the registry schema and its objects and runs DDL; the runtime role is the
+// least-privileged session the service pool switches to.
+const (
+	OwnerRole   = "civiclevy_owner"
+	RuntimeRole = "civiclevy_runtime"
+)
+
 // Store wraps a PostgreSQL connection pool and its migrated schema.
 type Store struct {
 	key      protected.Key
@@ -88,9 +96,10 @@ func ReportingPool() Option {
 }
 
 type storeConfig struct {
-	reporting  bool
-	key        protected.Key
-	migrations fs.FS
+	reporting   bool
+	key         protected.Key
+	migrations  fs.FS
+	runtimeRole string
 }
 
 // WithMigrations overrides the embedded migration set with fsys. The
@@ -99,10 +108,48 @@ func WithMigrations(fsys fs.FS) Option {
 	return func(c *storeConfig) { c.migrations = fsys }
 }
 
+// WithoutRuntimeRole leaves the pool on its connection URL's session role.
+// Tests that deliberately inspect or corrupt schema objects use it; the
+// service and ordinary stores switch each connection to RuntimeRole.
+func WithoutRuntimeRole() Option {
+	return func(c *storeConfig) { c.runtimeRole = "" }
+}
+
+// configurePool sets the shared search_path and makes service connections run
+// as the least-privileged runtime role.
+func configurePool(poolCfg *pgxpool.Config, runtimeRole string) {
+	// Before the registry schema exists, fresh migrations resolve unqualified
+	// names in public. Once migration 199 creates registry, it is the first
+	// schema for every migrated query; the runtime role has no public rights.
+	poolCfg.ConnConfig.RuntimeParams["search_path"] = "registry, public"
+	if runtimeRole == "" {
+		return
+	}
+	poolCfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+		if err := assumeRole(ctx, conn, runtimeRole); err != nil {
+			return err
+		}
+		if _, err := conn.Exec(ctx, "SET search_path = registry"); err != nil {
+			return fmt.Errorf("set runtime search_path: %w", err)
+		}
+		return nil
+	}
+}
+
+func assumeRole(ctx context.Context, conn *pgx.Conn, role string) error {
+	if conn.Config().User == role {
+		return nil
+	}
+	if _, err := conn.Exec(ctx, "SET ROLE "+pgx.Identifier{role}.Sanitize()); err != nil {
+		return fmt.Errorf("switch to runtime role %s: %w", role, err)
+	}
+	return nil
+}
+
 // New parses url and prepares a connection pool. It does not require the
 // database to be reachable yet; connectivity is checked by Ready and Init.
 func New(ctx context.Context, url string, opts ...Option) (*Store, error) {
-	cfg := storeConfig{key: protected.ProfileKey(nil), migrations: defaultMigrations}
+	cfg := storeConfig{key: protected.ProfileKey(nil), migrations: defaultMigrations, runtimeRole: RuntimeRole}
 	for _, opt := range opts {
 		opt(&cfg)
 	}
@@ -116,6 +163,7 @@ func New(ctx context.Context, url string, opts ...Option) (*Store, error) {
 		poolCfg.MinConns = 0
 		poolCfg.MinIdleConns = 0
 	}
+	configurePool(poolCfg, cfg.runtimeRole)
 	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
 	if err != nil {
 		return nil, fmt.Errorf("create connection pool: %w", err)

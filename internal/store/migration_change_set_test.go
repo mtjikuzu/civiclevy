@@ -75,7 +75,7 @@ func assertCurrentMigrationSchema(t *testing.T, st *store.Store) {
 	assertSchemaCondition(t, st, `SELECT to_regclass('entity_metadata_snapshot') IS NOT NULL`,
 		"entity metadata table missing after applying migration 84")
 	assertSchemaCondition(t, st, `SELECT count(*) = 2 FROM information_schema.columns
-		WHERE table_schema = 'public' AND table_name = 'legal_referral'
+		WHERE table_schema = 'registry' AND table_name = 'legal_referral'
 		AND column_name IN ('attachment_digests', 'withdrawal_reason')`,
 		"legal dossier columns missing after applying migration 82")
 	assertSchemaCondition(t, st, `SELECT to_regclass('migration_batch') IS NOT NULL
@@ -91,7 +91,7 @@ func upgradeSchemaFrom(t *testing.T, version int) *store.Store {
 	t.Helper()
 	url := integrationURL(t)
 	previous := migrationsThrough(t, version)
-	before, err := store.New(t.Context(), url, store.WithMigrations(previous))
+	before, err := store.New(t.Context(), url, store.WithMigrations(previous), store.WithoutRuntimeRole())
 	if err != nil {
 		t.Fatalf("New previous schema: %v", err)
 	}

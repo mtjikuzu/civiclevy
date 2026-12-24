@@ -99,7 +99,7 @@ func newTestServer(t *testing.T) *testServer {
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}
-	st := storetest.New(t)
+	st := storetest.NewAdmin(t)
 	svc := NewService(st, pack, audit.NewWriter(c), c)
 	partyHandler := NewHandler(svc)
 	handler := server.New(

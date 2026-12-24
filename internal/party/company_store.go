@@ -28,7 +28,7 @@ func dueCompanyAttempt(ctx context.Context, db store.DBTX, now time.Time) (strin
  WHERE c.retry_at <= $1 AND NOT EXISTS (
  SELECT 1 FROM company_entry_attempt n WHERE n.application=c.application
  AND n.revision=c.revision AND n.attempt>c.attempt)
- ORDER BY c.retry_at,c.application LIMIT 1 FOR UPDATE OF c SKIP LOCKED`, now).Scan(&ref, &rev, &a.actor, &a.correlation, &a.attempt)
+ ORDER BY c.retry_at,c.application LIMIT 1 FOR UPDATE OF p SKIP LOCKED`, now).Scan(&ref, &rev, &a.actor, &a.correlation, &a.attempt)
 	return ref, rev, a, err
 }
 

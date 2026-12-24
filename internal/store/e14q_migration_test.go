@@ -17,7 +17,7 @@ func TestE14qCheckpointSealsArchiveWithoutRewritingIt(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	url := integrationURL(t)
-	before, err := store.New(ctx, url, store.WithMigrations(migrationsThrough(t, 160)))
+	before, err := store.New(ctx, url, store.WithMigrations(migrationsThrough(t, 160)), store.WithoutRuntimeRole())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +36,7 @@ func TestE14qCheckpointSealsArchiveWithoutRewritingIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	before.Close()
-	db, err := store.New(ctx, url)
+	db, err := store.New(ctx, url, store.WithoutRuntimeRole())
 	if err != nil {
 		t.Fatal(err)
 	}
