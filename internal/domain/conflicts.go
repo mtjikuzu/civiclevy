@@ -145,6 +145,7 @@ const (
 	ReasonFieldPacketConflict            Code = "field_packet_conflict"
 
 	// Filing.
+	ReasonRegistrationNotEligible  Code = "registration_not_eligible"
 	ReasonRegistrationViewNotReady Code = "registration_view_not_ready"
 	ReasonRuleMissing              Code = "rule_missing"
 )
@@ -199,6 +200,6 @@ func AllConflictReasons() []Code {
 		ReasonCompulsoryStateRefused, ReasonSuccessionStateRefused, ReasonSuccessionAlreadyApplied, ReasonNoticeStateRefused,
 		ReasonIssuedDocumentDuplicate, ReasonIssuedDocumentTransition, ReasonTINRangeExhausted, ReasonProtectedReadReplay,
 		ReasonEvidenceConflict, ReasonFieldPacketConflict, ReasonBankAccountInUse, ReasonDuplicateHold,
-		ReasonRegistrationViewNotReady, ReasonRuleMissing,
+		ReasonRegistrationNotEligible, ReasonRegistrationViewNotReady, ReasonRuleMissing,
 	}
 }
