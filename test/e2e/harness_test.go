@@ -85,7 +85,16 @@ func newTestDatabase(t *testing.T, label string) *testDatabase {
 // so concurrently running packages queue instead of starving each other.
 const dbStatementTimeout = 10 * time.Second
 
+// create clones the shared migrated template so a new test database starts
+// with every migration already applied. The template build and its roles are
+// guarded by storetest's advisory lock, and cloning carries the per-database
+// schema and grants.
 func (d *testDatabase) create() error {
+	return storetest.CreateMigratedDatabase(d.t.Context(), d.baseURL, d.name, dbStatementTimeout)
+}
+
+// createBlank creates an empty database without applying migrations.
+func (d *testDatabase) createBlank() error {
 	return storetest.CreateDatabase(d.t.Context(), d.baseURL, d.name, "", dbStatementTimeout)
 }
 
@@ -108,6 +117,9 @@ func (d *testDatabase) drop() error {
 }
 
 // reset drops and recreates only a database this harness created for the run.
+// It recreates an empty database so the reset regression test still exercises
+// applying the full migration set from a blank schema, distinct from
+// newTestDatabase which clones the migrated template.
 func (d *testDatabase) reset() error {
 	if !d.owned || !strings.HasPrefix(d.name, "civiclevy_test_") {
 		return fmt.Errorf("refusing to reset database %q not created by the test harness", d.name)
@@ -122,7 +134,7 @@ func (d *testDatabase) reset() error {
 	if _, err := admin.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{d.name}.Sanitize()+" WITH (FORCE)"); err != nil {
 		return fmt.Errorf("drop database: %w", err)
 	}
-	if err := d.create(); err != nil {
+	if err := d.createBlank(); err != nil {
 		return fmt.Errorf("recreate database: %w", err)
 	}
 	return nil
@@ -139,7 +151,8 @@ func (d *testDatabase) tableCount(t *testing.T) int {
 	defer func() { _ = conn.Close(ctx) }()
 	var count int
 	if err := conn.QueryRow(ctx,
-		`SELECT count(*) FROM pg_tables WHERE schemaname = 'registry'`,
+		`SELECT count(*) FROM pg_tables
+		 WHERE schemaname !~ '^pg_' AND schemaname <> 'information_schema'`,
 	).Scan(&count); err != nil {
 		t.Fatalf("count tables in %s: %v", d.name, err)
 	}

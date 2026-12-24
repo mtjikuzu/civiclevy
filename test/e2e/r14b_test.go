@@ -184,8 +184,8 @@ func TestR14bRegistryJourneysCoverRequiredCapabilities(t *testing.T) {
 func TestR14bBlankDatabaseResetEmptiesSchemaAndReappliesMigrations(t *testing.T) {
 	t.Parallel()
 	db := newTestDatabase(t, "reset")
-	if got := db.tableCount(t); got != 0 {
-		t.Fatalf("fresh database table count = %d, want 0", got)
+	if got := db.tableCount(t); got == 0 {
+		t.Fatal("new test database was not cloned from the migrated template")
 	}
 	a := startApp(t, db.url)
 	body, err := draftBody("individual", "full", validIndividualProfile())
@@ -243,6 +243,9 @@ func TestR14bBlankDatabaseResetEmptiesSchemaAndReappliesMigrations(t *testing.T)
 	}
 	if err := expectStatus("create draft after reset", recreated, http.StatusCreated); err != nil {
 		t.Fatal(err)
+	}
+	if db.tableCount(t) == 0 {
+		t.Fatal("migrations did not recreate schema tables after reset")
 	}
 
 	if err := (&testDatabase{name: "postgres"}).reset(); err == nil {
