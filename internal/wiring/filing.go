@@ -65,8 +65,9 @@ func decodeFilingEnvelope(raw []byte) (delivery.Event, error) {
 
 // Stores pairs the module stores the service opens on one database.
 type Stores struct {
-	Registry *store.Store
-	Filing   *store.Store
+	Registry   *store.Store
+	Filing     *store.Store
+	Accounting *store.Store
 }
 
 // Ready checks both module stores and reports each schema version mismatch
@@ -83,6 +84,11 @@ func (s *Stores) Ready(ctx context.Context) error {
 	} else if err := s.Filing.Ready(ctx); err != nil {
 		errs = append(errs, fmt.Errorf("filing: %w", err))
 	}
+	if s != nil && s.Accounting != nil {
+		if err := s.Accounting.Ready(ctx); err != nil {
+			errs = append(errs, fmt.Errorf("accounting: %w", err))
+		}
+	}
 	return errors.Join(errs...)
 }
 
@@ -96,5 +102,8 @@ func (s *Stores) Close() {
 	}
 	if s.Filing != nil {
 		s.Filing.Close()
+	}
+	if s.Accounting != nil {
+		s.Accounting.Close()
 	}
 }

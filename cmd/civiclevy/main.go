@@ -130,7 +130,8 @@ func runWithListener(ctx context.Context, getenv func(string) string, stdout io.
 // scheduler and the event dispatcher with its after-poll hooks.
 func wireStoreServices(ctx context.Context, stores *wiring.Stores, pack *countrypack.Pack, c clock.Clock,
 	getenv func(string) string, logger *slog.Logger) ([]server.Option, error) {
-	services, err := wiring.Build(stores.Registry, pack, c, getenv, logger, wiring.WithFilingStore(stores.Filing))
+	services, err := wiring.Build(stores.Registry, pack, c, getenv, logger,
+		wiring.WithFilingStore(stores.Filing), wiring.WithAccountingStore(stores.Accounting))
 	if err != nil {
 		return nil, err
 	}
@@ -196,10 +197,11 @@ func ensureListener(ctx context.Context, getenv func(string) string, l net.Liste
 	return bound, nil
 }
 
-// buildReadiness opens the registry and Filing stores from DATABASE_URL,
-// applies the registry migration set and then Filing's, and reports readiness
-// only when both schemas match their expected versions. When the database is
-// absent readiness stays unavailable; the returned cleanup closes both stores.
+// buildReadiness opens the registry, Filing and simulated Accounting stores
+// from DATABASE_URL, applies their migration sets in order, and reports
+// readiness only when every schema matches its expected version. When the
+// database is absent readiness stays unavailable; the returned cleanup closes
+// all stores.
 func buildReadiness(ctx context.Context, getenv func(string) string, logger *slog.Logger) (*wiring.Stores, server.ReadinessChecker, func(), error) {
 	noop := func() {
 		// No store was opened, so there is nothing to clean up.
@@ -222,7 +224,13 @@ func buildReadiness(ctx context.Context, getenv func(string) string, logger *slo
 		registry.Close()
 		return nil, nil, noop, fmt.Errorf("configure database: %w", err)
 	}
-	stores := &wiring.Stores{Registry: registry, Filing: filingStore}
+	accountingStore, err := wiring.OpenAccountingStore(ctx, dbURL)
+	if err != nil {
+		registry.Close()
+		filingStore.Close()
+		return nil, nil, noop, fmt.Errorf("configure database: %w", err)
+	}
+	stores := &wiring.Stores{Registry: registry, Filing: filingStore, Accounting: accountingStore}
 	initialised := true
 	if err := registry.Init(ctx); err != nil {
 		logger.ErrorContext(ctx, "database initialisation failed; readiness will stay unavailable", slog.Any("error", err))
@@ -230,6 +238,12 @@ func buildReadiness(ctx context.Context, getenv func(string) string, logger *slo
 	}
 	if initialised {
 		if err := filingStore.Init(ctx); err != nil {
+			logger.ErrorContext(ctx, "database initialisation failed; readiness will stay unavailable", slog.Any("error", err))
+			initialised = false
+		}
+	}
+	if initialised {
+		if err := accountingStore.Init(ctx); err != nil {
 			logger.ErrorContext(ctx, "database initialisation failed; readiness will stay unavailable", slog.Any("error", err))
 			initialised = false
 		}
