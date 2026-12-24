@@ -22,16 +22,7 @@ func sourceMessages(t *testing.T) ([]string, []string) {
 		if err != nil || len(paths) == 0 {
 			t.Fatalf("%s: %v", pattern, err)
 		}
-		for _, path := range paths {
-			if strings.HasSuffix(path, "_test.go") {
-				continue
-			}
-			file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
-			if err != nil {
-				t.Fatal(err)
-			}
-			inventory.inspect(file)
-		}
+		inspectSourcePaths(t, paths, &inventory)
 	}
 	var types []string
 	for _, expr := range inventory.subscriptions {
@@ -43,9 +34,24 @@ func sourceMessages(t *testing.T) ([]string, []string) {
 	return types, inventory.actions
 }
 
+func inspectSourcePaths(t *testing.T, paths []string, inventory *messageInventory) {
+	t.Helper()
+	for _, path := range paths {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		inventory.inspect(file)
+	}
+}
+
 func producerName(pkg, name string) bool {
-	// Protected reads and refusals are audit-only.
-	if pkg == "audit" {
+	// Protected reads and refusals are audit-only. Filing publishes through
+	// its own outbox catalogue, not the registry's.
+	if pkg == "audit" || pkg == "filing" {
 		return false
 	}
 	return strings.HasPrefix(name, "Action") || strings.HasPrefix(name, "HistoryAction") ||
@@ -120,7 +126,7 @@ func (m *messageInventory) inspect(file *ast.File) {
 				m.registrationAction(n)
 			}
 		case *ast.CompositeLit:
-			m.inspectProducer(n)
+			m.inspectProducer(pkg, n)
 		}
 		return true
 	})
@@ -136,7 +142,10 @@ func (m *messageInventory) record(pkg, name, value string) {
 	}
 }
 
-func (m *messageInventory) inspectProducer(lit *ast.CompositeLit) {
+func (m *messageInventory) inspectProducer(pkg string, lit *ast.CompositeLit) {
+	if pkg == "filing" {
+		return
+	}
 	switch astName(lit.Type) {
 	case "audit.HistoryRecord":
 		if !hasTransition(lit) {

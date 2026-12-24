@@ -1,4 +1,4 @@
-package registration
+package filing
 
 import (
 	"context"
@@ -16,13 +16,13 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
-// FilingInstructionYearEndStub is the instruction kind for a transitional stub
+// YearEndInstructionStub is the instruction kind for a transitional stub
 // period generated when an approved financial year end changes.
-const FilingInstructionYearEndStub = "stub_period"
+const YearEndInstructionStub = "stub_period"
 
-// FilingYearEndInstruction is the transitional period instruction produced for
+// YearEndInstruction is the transitional period instruction produced for
 // Filing from one approved year end change event.
-type FilingYearEndInstruction struct {
+type YearEndInstruction struct {
 	domain.PayloadSchema
 	Reference        string    `json:"reference"`
 	EventID          string    `json:"event_id"`
@@ -41,12 +41,12 @@ func yearEndFilingReference(amendment string) string {
 	return amendment + "-filing-stub-period"
 }
 
-func yearEndInstructionFromEvent(event outbox.Event) (FilingYearEndInstruction, error) {
+func yearEndInstructionFromEvent(event outbox.Event) (YearEndInstruction, error) {
 	change, err := outbox.ReadYearEndChange(event)
 	if err != nil {
-		return FilingYearEndInstruction{}, err
+		return YearEndInstruction{}, err
 	}
-	return FilingYearEndInstruction{
+	return YearEndInstruction{
 		PayloadSchema:    domain.VersionOne("StubPeriod"),
 		Reference:        yearEndFilingReference(change.Amendment),
 		EventID:          change.EventID,
@@ -56,12 +56,12 @@ func yearEndInstructionFromEvent(event outbox.Event) (FilingYearEndInstruction, 
 		NewYearEnd:       change.NewYearEnd,
 		YearEndPeriod:    change.YearEndPeriod,
 		TaxpayerRevision: change.TaxpayerRevision,
-		Instruction:      FilingInstructionYearEndStub,
+		Instruction:      YearEndInstructionStub,
 		CreatedAt:        change.Time,
 	}, nil
 }
 
-func recordYearEndFilingInstruction(ctx context.Context, tx pgx.Tx, instruction FilingYearEndInstruction) error {
+func recordYearEndFilingInstruction(ctx context.Context, tx pgx.Tx, instruction YearEndInstruction) error {
 	if tx == nil {
 		return fmt.Errorf("record filing year end instruction: transaction unavailable")
 	}
@@ -71,9 +71,9 @@ func recordYearEndFilingInstruction(ctx context.Context, tx pgx.Tx, instruction 
 		return fmt.Errorf("record filing year end instruction: missing required field")
 	}
 	if instruction.Instruction == "" {
-		instruction.Instruction = FilingInstructionYearEndStub
+		instruction.Instruction = YearEndInstructionStub
 	}
-	if instruction.Instruction != FilingInstructionYearEndStub {
+	if instruction.Instruction != YearEndInstructionStub {
 		return fmt.Errorf("record filing year end instruction: invalid instruction %q", instruction.Instruction)
 	}
 	payload, err := json.Marshal(instruction)
@@ -95,17 +95,17 @@ func recordYearEndFilingInstruction(ctx context.Context, tx pgx.Tx, instruction 
 	return nil
 }
 
-// YearEndFilingConsumer is the local Filing consumer for approved year end
+// YearEndConsumer is the local Filing consumer for approved year end
 // change events. It deduplicates deliveries through the durable receiver and
 // stores one deterministic transitional stub-period instruction per event.
-type YearEndFilingConsumer struct {
+type YearEndConsumer struct {
 	store    *store.Store
 	receiver *delivery.LocalReceiver
 }
 
-// NewYearEndFilingConsumer builds the local Filing consumer backed by st.
-func NewYearEndFilingConsumer(st *store.Store, c clock.Clock) *YearEndFilingConsumer {
-	consumer := &YearEndFilingConsumer{store: st}
+// NewYearEndConsumer builds the local Filing consumer backed by st.
+func NewYearEndConsumer(st *store.Store, c clock.Clock) *YearEndConsumer {
+	consumer := &YearEndConsumer{store: st}
 	consumer.receiver = delivery.NewLocalReceiver(st, c,
 		delivery.WithReceiverName(outbound.DestinationFiling),
 		delivery.WithApply(func(ctx context.Context, tx pgx.Tx, _ string, event outbox.Event) error {
@@ -120,7 +120,7 @@ func NewYearEndFilingConsumer(st *store.Store, c clock.Clock) *YearEndFilingCons
 }
 
 // Receive validates and applies one year end change delivery at most once.
-func (c *YearEndFilingConsumer) Receive(ctx context.Context, destination string, event outbox.Event) error {
+func (c *YearEndConsumer) Receive(ctx context.Context, destination string, event outbox.Event) error {
 	if destination != "" && destination != outbound.DestinationFiling {
 		return fmt.Errorf("filing consumer received delivery for destination %q", destination)
 	}
@@ -132,7 +132,7 @@ func (c *YearEndFilingConsumer) Receive(ctx context.Context, destination string,
 
 // Instructions returns the recorded transitional instructions in insertion
 // order.
-func (c *YearEndFilingConsumer) Instructions(ctx context.Context) ([]FilingYearEndInstruction, error) {
+func (c *YearEndConsumer) Instructions(ctx context.Context) ([]YearEndInstruction, error) {
 	if c.store == nil {
 		return nil, fmt.Errorf("list filing year end instructions: store unavailable")
 	}
@@ -146,9 +146,9 @@ func (c *YearEndFilingConsumer) Instructions(ctx context.Context) ([]FilingYearE
 		return nil, fmt.Errorf("list filing year end instructions: %w", err)
 	}
 	defer rows.Close()
-	out := make([]FilingYearEndInstruction, 0)
+	out := make([]YearEndInstruction, 0)
 	for rows.Next() {
-		var instruction FilingYearEndInstruction
+		var instruction YearEndInstruction
 		if err := rows.Scan(
 			&instruction.Reference, &instruction.EventID, &instruction.Amendment, &instruction.Taxpayer,
 			&instruction.PreviousYearEnd, &instruction.NewYearEnd, &instruction.TaxpayerRevision,

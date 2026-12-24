@@ -7,8 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/outbound"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
@@ -88,6 +86,19 @@ func TestE6eCase1BackPeriodsStartAtStatutoryAprilApprovedJune(t *testing.T) {
 	}
 }
 
+func TestE6eFilingConsumerEmptyBackPeriods(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	consumer := NewFilingRegistrationConsumer(nil, nil)
+	if _, err := consumer.BackPeriods(context.Background(), "typereg-e6e"); err == nil {
+		t.Fatal("nil store back periods error = nil, want error")
+	}
+	consumer = NewFilingRegistrationConsumer(s.store, s.clock)
+	if _, err := consumer.BackPeriods(t.Context(), "missing-registration"); err != nil {
+		t.Fatalf("empty back period listing = %v, want nil", err)
+	}
+}
+
 // Given 1 existing TIN with audit proof and no consent, when an independent
 // supervisor adds VAT, then the authority source persists and 1 formal notice
 // uses the existing TIN.
@@ -146,53 +157,6 @@ func TestE6eCase2ExistingTINAuditProofNoConsentAddsVAT(t *testing.T) {
 	}
 }
 
-func TestE6eFilingBackPeriodHelpersRejectInvalidInputs(t *testing.T) {
-	t.Parallel()
-	if err := recordFilingRegistrationInstruction(t.Context(), nil, FilingRegistrationInstruction{}); err == nil {
-		t.Fatal("nil transaction error = nil, want error")
-	}
-	cases := []FilingRegistrationInstruction{
-		{Reference: "ref"},
-		{Reference: "ref", EventID: "evt", Registration: "r", Taxpayer: "t", TaxType: "vat", EffectiveDate: "bad-date"},
-		{Reference: "ref", EventID: "evt", Registration: "r", Taxpayer: "t", TaxType: "vat", EffectiveDate: "2026-04-01"},
-	}
-	for i, tc := range cases {
-		err := newTestServer(t).store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
-			return recordFilingRegistrationInstruction(ctx, tx, tc)
-		})
-		if err == nil {
-			t.Fatalf("invalid instruction %d error = nil, want error", i)
-		}
-	}
-	start := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
-	instruction := FilingRegistrationInstruction{
-		Reference: "ref", EventID: "evt", Registration: "typereg-e6e", Taxpayer: "taxpayer-e6e",
-		TaxType: "vat", EffectiveDate: "2026-04-01", TIN: "12345678",
-	}
-	if _, err := backPeriodsForStart(instruction, start); err == nil {
-		t.Fatal("missing applied time error = nil, want error")
-	}
-	instruction.AppliedAt = time.Date(2026, 3, 31, 0, 0, 0, 0, time.UTC)
-	if _, err := backPeriodsForStart(instruction, start); err == nil {
-		t.Fatal("applied before effective error = nil, want error")
-	}
-	instruction.AppliedAt = time.Date(2026, 4, 15, 0, 0, 0, 0, time.UTC)
-	instruction.TIN = ""
-	if _, err := backPeriodsForStart(instruction, start); err != nil {
-		// Empty TIN remains allowed for legacy events; only inputs above error.
-		t.Fatalf("valid back period input = %v", err)
-	}
-	s := newTestServer(t)
-	consumer := NewFilingRegistrationConsumer(nil, nil)
-	if _, err := consumer.BackPeriods(context.Background(), "typereg-e6e"); err == nil {
-		t.Fatal("nil store back periods error = nil, want error")
-	}
-	consumer = NewFilingRegistrationConsumer(s.store, s.clock)
-	if _, err := consumer.BackPeriods(t.Context(), "missing-registration"); err != nil {
-		t.Fatalf("empty back period listing = %v, want nil", err)
-	}
-}
-
 func TestE6eFilingConsumerStoreErrorPaths(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
@@ -204,13 +168,6 @@ func TestE6eFilingConsumerStoreErrorPaths(t *testing.T) {
 	}
 	if err := setTypeRegistrationApproval(ctx, failingTx, "typereg-1", "actor", nil); err == nil {
 		t.Fatal("setTypeRegistrationApproval failing tx = nil, want error")
-	}
-	instruction := FilingRegistrationInstruction{
-		Reference: "ref", EventID: "evt", Registration: "typereg-e6e", Taxpayer: "taxpayer-e6e",
-		TaxType: "vat", EffectiveDate: "2026-04-01", TIN: "12345678",
-	}
-	if err := recordFilingRegistrationInstruction(ctx, failingTx, instruction); err == nil {
-		t.Fatal("recordFilingRegistrationInstruction failing tx = nil, want error")
 	}
 	data := typeActionContext{
 		partyInfo: partyRecord{Owner: "", Office: "A"},

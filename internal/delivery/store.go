@@ -148,14 +148,18 @@ func (d *Dispatcher) materialize(ctx context.Context, now time.Time) error {
 	if err := d.validateSources(ctx); err != nil {
 		return err
 	}
-	return d.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		for i := range d.sources {
-			if err := d.materializeSource(ctx, tx, &d.sources[i], now); err != nil {
-				return err
-			}
+	for i := range d.sources {
+		source := &d.sources[i]
+		if source.store == nil {
+			return fmt.Errorf("source %q store unavailable", source.name())
 		}
-		return nil
-	})
+		if err := source.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+			return d.materializeSource(ctx, tx, source, now)
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (d *Dispatcher) validateSources(ctx context.Context) error {
@@ -237,7 +241,10 @@ func (d *Dispatcher) materializeRow(ctx context.Context, tx pgx.Tx, source *sour
 }
 
 func (d *Dispatcher) validateTaskDestinations(ctx context.Context, source *sourceBinding) error {
-	rows, err := d.store.Query(ctx,
+	if source.store == nil {
+		return fmt.Errorf("source %q store unavailable", source.name())
+	}
+	rows, err := source.store.Query(ctx,
 		fmt.Sprintf(`SELECT event_id, event_type, COALESCE(data->>'destination', ''),
 		        COALESCE(data->>'action', ''), COALESCE(data->>'target_kind', '')
 		 FROM %s
@@ -276,18 +283,22 @@ func (d *Dispatcher) claimReadyFor(ctx context.Context, destinations []string) (
 	}
 	now := d.clock.Now().UTC()
 	claimed := make([]claimedEvent, 0)
-	err := d.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		for i := range d.sources {
-			rows, err := d.claimSource(ctx, tx, &d.sources[i], destinations, now)
+	for i := range d.sources {
+		source := &d.sources[i]
+		if source.store == nil {
+			return nil, fmt.Errorf("source %q store unavailable", source.name())
+		}
+		err := source.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+			rows, err := d.claimSource(ctx, tx, source, destinations, now)
 			if err != nil {
 				return err
 			}
 			claimed = append(claimed, rows...)
+			return nil
+		})
+		if err != nil {
+			return nil, err
 		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
 	}
 	return claimed, nil
 }
@@ -441,7 +452,7 @@ func insertAttempt(ctx context.Context, tx pgx.Tx, source *sourceBinding, a deli
 
 func (d *Dispatcher) acknowledge(ctx context.Context, c claimedEvent) error {
 	now := d.clock.Now().UTC()
-	return d.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+	return c.source.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx,
 			fmt.Sprintf(`UPDATE %s
 			 SET state = 'acknowledged', acknowledged_at = $2, next_attempt_at = NULL,
@@ -474,7 +485,7 @@ func (d *Dispatcher) fail(ctx context.Context, c claimedEvent, errMsg string) (s
 		deadline := now.Add(d.cfg.RetryDelay(c.attempt))
 		next = &deadline
 	}
-	err := d.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+	err := c.source.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if err := d.recordFailure(ctx, tx, c, errMsg, outcome, now, next); err != nil {
 			return err
 		}
@@ -548,7 +559,10 @@ func (d *Dispatcher) Delivery(ctx context.Context, destination, eventID string) 
 		return Delivery{}, false, d.sourceErr
 	}
 	for i := range d.sources {
-		row, err := scanDelivery(d.store.QueryRow(ctx,
+		if d.sources[i].store == nil {
+			return Delivery{}, false, fmt.Errorf("source %q store unavailable", d.sources[i].name())
+		}
+		row, err := scanDelivery(d.sources[i].store.QueryRow(ctx,
 			fmt.Sprintf(`SELECT %s FROM %s
 			 WHERE destination = $1 AND event_id = $2`,
 				deliveryColumns, d.sources[i].tables.Deliveries), destination, eventID))
@@ -574,7 +588,10 @@ func (d *Dispatcher) ListDeliveries(ctx context.Context, destination string) ([]
 	}
 	out := make([]Delivery, 0)
 	for i := range d.sources {
-		rows, err := d.store.Query(ctx,
+		if d.sources[i].store == nil {
+			return nil, fmt.Errorf("source %q store unavailable", d.sources[i].name())
+		}
+		rows, err := d.sources[i].store.Query(ctx,
 			fmt.Sprintf(`SELECT %s FROM %s
 			 WHERE ($1 = '' OR destination = $1)
 			 ORDER BY destination, subject, revision, sequence, outbox_id`,
@@ -609,7 +626,10 @@ func (d *Dispatcher) Attempts(ctx context.Context, destination, eventID string) 
 	}
 	out := make([]Attempt, 0)
 	for i := range d.sources {
-		rows, err := d.store.Query(ctx,
+		if d.sources[i].store == nil {
+			return nil, fmt.Errorf("source %q store unavailable", d.sources[i].name())
+		}
+		rows, err := d.sources[i].store.Query(ctx,
 			fmt.Sprintf(`SELECT a.id, a.delivery_id, a.destination, a.event_id, a.attempt_number,
 			        a.outcome, a.error, a.attempted_at, a.next_attempt_at
 			 FROM %s a
@@ -648,7 +668,10 @@ func (d *Dispatcher) ListDeadLetters(ctx context.Context, destination string) ([
 	}
 	out := make([]DeadLetter, 0)
 	for i := range d.sources {
-		rows, err := d.store.Query(ctx,
+		if d.sources[i].store == nil {
+			return nil, fmt.Errorf("source %q store unavailable", d.sources[i].name())
+		}
+		rows, err := d.sources[i].store.Query(ctx,
 			fmt.Sprintf(`SELECT id, delivery_id, destination, event_id, subject, revision, sequence,
 			        attempts, last_error, dead_lettered_at, recovered_at, recovery_action
 			 FROM %s
@@ -684,7 +707,10 @@ func (d *Dispatcher) LookupDeadLetter(ctx context.Context, destination, eventID 
 		return DeadLetter{}, false, d.sourceErr
 	}
 	for i := range d.sources {
-		row, err := scanDeadLetter(d.store.QueryRow(ctx,
+		if d.sources[i].store == nil {
+			return DeadLetter{}, false, fmt.Errorf("source %q store unavailable", d.sources[i].name())
+		}
+		row, err := scanDeadLetter(d.sources[i].store.QueryRow(ctx,
 			fmt.Sprintf(`SELECT id, delivery_id, destination, event_id, subject, revision, sequence,
 			        attempts, last_error, dead_lettered_at, recovered_at, recovery_action
 			 FROM %s
