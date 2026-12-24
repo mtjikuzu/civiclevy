@@ -90,7 +90,11 @@ func TestModuleStoreOptions(t *testing.T) {
 	WithVersionTable("filing.goose_db_version")(&cfg)
 	WithFilingSchemaBootstrap()(&cfg)
 	if cfg.schema != "filing" || cfg.runtimeRole != "civiclevy_filing_runtime" ||
-		cfg.versionTable != "filing.goose_db_version" || !cfg.filingSchemaBootstrap {
+		cfg.versionTable != "filing.goose_db_version" || cfg.bootstrapSchema != "filing" {
 		t.Fatalf("module options = %+v", cfg)
+	}
+	WithSchemaBootstrap("accounting")(&cfg)
+	if cfg.bootstrapSchema != "accounting" {
+		t.Fatalf("generic schema bootstrap = %q, want accounting", cfg.bootstrapSchema)
 	}
 }

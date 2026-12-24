@@ -16,6 +16,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
+	"github.com/mtjikuzu/civiclevy/internal/simulated/accounting"
 	simulatedfiling "github.com/mtjikuzu/civiclevy/internal/simulated/filing"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
@@ -84,7 +85,18 @@ func buildEventDeliveryWithFiling(st, filingStore *store.Store, c clock.Clock,
 	return buildEventDeliveryWithFilingReader(st, filingStore, c, getenv, logger, nil, loaders...)
 }
 
+type deliveryModuleStores struct {
+	filing     *store.Store
+	accounting *store.Store
+}
+
 func buildEventDeliveryWithFilingReader(st, filingStore *store.Store, c clock.Clock,
+	getenv func(string) string, logger *slog.Logger, reader filing.SnapshotReader, loaders ...PackLoader) (*delivery.Dispatcher, error) {
+	return buildEventDeliveryWithModules(st, deliveryModuleStores{filing: filingStore},
+		c, getenv, logger, reader, loaders...)
+}
+
+func buildEventDeliveryWithModules(st *store.Store, moduleStores deliveryModuleStores, c clock.Clock,
 	getenv func(string) string, logger *slog.Logger, reader filing.SnapshotReader, loaders ...PackLoader) (*delivery.Dispatcher, error) {
 	cfg, err := delivery.ConfigFromEnv(getenv)
 	if err != nil {
@@ -95,6 +107,7 @@ func buildEventDeliveryWithFilingReader(st, filingStore *store.Store, c clock.Cl
 	if err != nil {
 		return nil, fmt.Errorf("configure task router: %w", err)
 	}
+	accountingReceiver := newAccountingReceiver(moduleStores.accounting, c, getenv)
 	registry := delivery.NewRegistry()
 	grant := auth.Principal{Fields: []string{"*"}}
 	if err := registry.Register(delivery.Destination{
@@ -129,15 +142,17 @@ func buildEventDeliveryWithFilingReader(st, filingStore *store.Store, c clock.Cl
 	}
 	yearEndFiling := simulatedfiling.NewYearEndConsumer(st, c)
 	resumptionFiling := simulatedfiling.NewResumptionConsumer(st, c)
-	inbox := newFilingInbox(filingStore, c, pack, reader)
+	inbox := newFilingInbox(moduleStores.filing, c, pack, reader)
 	for _, destination := range outbox.TaskDestinationNames() {
 		subscriptions := []delivery.Subscription{{
 			EventType: outbox.TaskEventType, Destination: destination,
 		}}
+		var eventSender delivery.EventSender
 		if destination == outbox.TaskDestinationAccounting {
 			subscriptions = append(subscriptions, delivery.Subscription{
 				EventType: outbox.RefundClearanceEventType, Destination: destination,
 			})
+			subscriptions, eventSender = accountingDestinationSetup(subscriptions, accountingReceiver)
 		}
 		destinationGrant := grant
 		var sender delivery.Sender = router
@@ -150,6 +165,7 @@ func buildEventDeliveryWithFilingReader(st, filingStore *store.Store, c clock.Cl
 			Subscriptions: subscriptions,
 			Grant:         destinationGrant,
 			Sender:        sender,
+			EventSender:   eventSender,
 		}); err != nil {
 			return nil, fmt.Errorf("configure event delivery: %w", err)
 		}
@@ -158,11 +174,34 @@ func buildEventDeliveryWithFilingReader(st, filingStore *store.Store, c clock.Cl
 		delivery.WithSource(delivery.RegistrySource()),
 		delivery.WithLogger(logger),
 	}
-	if filingStore != nil {
-		options = append(options, delivery.WithSource(filingOutboxSource(filingStore)))
+	if moduleStores.filing != nil {
+		options = append(options, delivery.WithSource(filingOutboxSource(moduleStores.filing)))
+	}
+	if moduleStores.accounting != nil {
+		options = append(options, delivery.WithSource(accountingOutboxSource(moduleStores.accounting)))
 	}
 	dispatcher := delivery.NewDispatcher(st, c, cfg, registry, options...)
 	return dispatcher, nil
+}
+
+func newAccountingReceiver(st *store.Store, c clock.Clock, getenv func(string) string) *accounting.Receiver {
+	if st == nil {
+		return nil
+	}
+	return accounting.NewReceiver(st, c, accounting.WithFixtureDirectory(getenv("CIVICLEVY_ACCOUNTING_DIR")))
+}
+
+func accountingDestinationSetup(subscriptions []delivery.Subscription,
+	receiver *accounting.Receiver,
+) ([]delivery.Subscription, delivery.EventSender) {
+	if receiver == nil {
+		return subscriptions, nil
+	}
+	subscriptions = append(subscriptions, delivery.Subscription{
+		Source:    filing.SourceName,
+		EventType: filing.EventType(filing.ActionLiabilityHandoffRequested),
+	})
+	return subscriptions, receiver
 }
 
 // filingDestinationSender routes year end changes and filing resumptions to
