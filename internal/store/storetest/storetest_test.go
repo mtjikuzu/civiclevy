@@ -171,6 +171,15 @@ func TestNewProvisionsMigratedStore(t *testing.T) {
 	}
 }
 
+func TestNewAdminProvisionsMigratedStore(t *testing.T) {
+	t.Parallel()
+	s := NewAdmin(t)
+
+	if err := s.Ready(t.Context()); err != nil {
+		t.Fatalf("Ready after NewAdmin = %v, want nil", err)
+	}
+}
+
 func TestURLBuildsFreshDatabase(t *testing.T) {
 	t.Parallel()
 	u := URL(t)
