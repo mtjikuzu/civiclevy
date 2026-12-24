@@ -640,10 +640,13 @@ func loadStateFactDays(ctx context.Context, tx pgx.Tx, registration string) (str
 		`SELECT
 		   COALESCE((SELECT effective_from FROM registration_view_fact
 		             WHERE registration_reference = $1 AND kind = $2
-		               AND value->>'state' = 'active' ORDER BY id DESC LIMIT 1), ''),
+		               AND value->>'state' = 'active'
+		               AND COALESCE(value->>'parent_state', 'active') = 'active'
+		             ORDER BY id DESC LIMIT 1), ''),
 		   COALESCE((SELECT effective_from FROM registration_view_fact
 		             WHERE registration_reference = $1 AND kind = $2
-		               AND value->>'state' = 'suspended' ORDER BY id DESC LIMIT 1), '')`,
+		               AND (value->>'state' = 'suspended' OR value->>'parent_state' = 'suspended')
+		             ORDER BY id DESC LIMIT 1), '')`,
 		registration, FactState).Scan(&activeDay, &suspendedDay)
 	if err != nil {
 		return "", "", fmt.Errorf("load state fact days for %s: %w", registration, err)

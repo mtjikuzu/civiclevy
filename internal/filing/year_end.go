@@ -16,9 +16,6 @@ import (
 // exceeds the pack's maximum.
 var ErrYearEndPeriodTooLong = errors.New("year_end_period_too_long")
 
-// ObligationCancelled is the state of an obligation removed by a registry fact.
-const ObligationCancelled = "cancelled"
-
 const obligationCauseYearEnd = "year_end"
 
 type staleViewRejection struct {
@@ -395,7 +392,7 @@ func cancelSupersededYearEndObligations(ctx context.Context, tx pgx.Tx, event Ev
 			obligation.PeriodStart < plan.Transition.Start {
 			continue
 		}
-		if err := cancelYearEndObligation(ctx, tx, event, payload, now, obligation); err != nil {
+		if err := cancelYearEndObligation(ctx, tx, plan.View, event, payload, now, obligation); err != nil {
 			return err
 		}
 	}
@@ -500,8 +497,8 @@ func updateYearEndObligation(ctx context.Context, tx pgx.Tx, event Event, payloa
 	})
 }
 
-func cancelYearEndObligation(ctx context.Context, tx pgx.Tx, event Event, payload inboxPayload,
-	now time.Time, obligation Obligation,
+func cancelYearEndObligation(ctx context.Context, tx pgx.Tx, view RegistrationView, event Event,
+	payload inboxPayload, now time.Time, obligation Obligation,
 ) error {
 	tag, err := tx.Exec(ctx,
 		`UPDATE obligation SET state = $2, cancel_reason = $3, revision = revision + 1
@@ -517,10 +514,22 @@ func cancelYearEndObligation(ctx context.Context, tx pgx.Tx, event Event, payloa
 	if err != nil {
 		return err
 	}
-	return appendObligationHistoryRow(ctx, tx, obligationHistoryRow{
+	if err := appendObligationHistoryRow(ctx, tx, obligationHistoryRow{
 		reference: obligation.Reference, sequence: sequence,
 		fromState: obligation.State, toState: ObligationCancelled,
 		cause: obligationCauseYearEnd, sourceEvent: event.ID,
 		actor: payload.Actor, now: now,
+	}); err != nil {
+		return err
+	}
+	payloadCancelled := ObligationCancelledPayload{
+		Obligation: obligation.Reference, Cause: obligationCauseYearEnd, SourceEvent: event.ID,
+	}
+	return publishObligationChange(ctx, tx, view, obligationEventChange{
+		eventID:   "obligation-cancelled:" + obligation.Reference + ":" + event.ID,
+		action:    ActionObligationCancelled,
+		reference: obligation.Reference,
+		payload:   payloadCancelled,
+		now:       now,
 	})
 }

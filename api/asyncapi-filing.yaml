@@ -18,12 +18,16 @@ x-catalogue:
     - '#/channels/accounting/messages/liability_handoff_refused'
   liability_handoff_requested:
     - '#/channels/handoff/messages/liability_handoff_requested'
+  obligation_cancelled:
+    - '#/channels/obligations/messages/cancelled'
   obligation_created:
     - '#/channels/obligations/messages/created'
   obligation_due_date_changed:
     - '#/channels/obligations/messages/due_date_changed'
   obligation_overdue:
     - '#/channels/obligations/messages/overdue'
+  obligation_restored:
+    - '#/channels/obligations/messages/restored'
 channels:
   accounting:
     address: accounting.liability_handoffs
@@ -51,6 +55,9 @@ channels:
     address: filing.obligations
     description: Filing's obligation lifecycle events, ordered by registration reference.
     messages:
+      cancelled:
+        x-actions: [obligation_cancelled]
+        payload: {$ref: '#/components/schemas/ObligationCancelled'}
       created:
         x-actions: [obligation_created]
         payload: {$ref: '#/components/schemas/ObligationCreated'}
@@ -60,6 +67,9 @@ channels:
       overdue:
         x-actions: [obligation_overdue]
         payload: {$ref: '#/components/schemas/ObligationOverdue'}
+      restored:
+        x-actions: [obligation_restored]
+        payload: {$ref: '#/components/schemas/ObligationRestored'}
 components:
   schemas:
     Event:
@@ -134,6 +144,15 @@ components:
         first_filed_on: {type: string, format: date}
         lateness: {$ref: '#/components/schemas/LiabilityHandoffLateness'}
         refund_verify_hold: {type: boolean, description: 'True when Filing flags the credit for refund verification.'}
+    ObligationCancelled:
+      type: object
+      required: [schema_id, schema_version, obligation, cause, source_event]
+      properties:
+        schema_id: {type: string, const: ObligationCancelled}
+        schema_version: {type: integer, const: 1}
+        obligation: {type: string, minLength: 1}
+        cause: {type: string, const: suspension}
+        source_event: {type: string, minLength: 1}
     ObligationCreated:
       type: object
       required: [obligation, registration_reference, return_type, period_start, period_end, opens_on, statutory_due_date, effective_due_date]
@@ -168,6 +187,15 @@ components:
         registration_reference: {type: string, minLength: 1}
         due_date: {type: string, format: date}
         days_overdue: {type: integer, minimum: 1}
+    ObligationRestored:
+      type: object
+      required: [schema_id, schema_version, obligation, cause, source_event]
+      properties:
+        schema_id: {type: string, const: ObligationRestored}
+        schema_version: {type: integer, const: 1}
+        obligation: {type: string, minLength: 1}
+        cause: {type: string, const: resumption}
+        source_event: {type: string, minLength: 1}
     Payload:
       type: object
       required: [schema_id, schema_version]

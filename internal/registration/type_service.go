@@ -1395,7 +1395,7 @@ func (s *Service) recordTypeStatusApproval(ctx context.Context, tx pgx.Tx, in ty
 	if statusReq.ProposedState == TypeStatusProposalReactivate {
 		statusReq.EffectiveDate = today
 	}
-	if err := s.writeHistory(ctx, tx, historyInput{target: data.reg.Reference, revision: data.reg.Revision, action: event.Action, actor: actor.ID, office: data.partyInfo.Office, previous: event.PreviousState, next: event.NextState, changed: event.ChangedFields, reason: reason, purpose: taxTypeRegistrationPurpose, channel: channelStaff, requestID: requestID}); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: data.reg.Reference, revision: data.reg.Revision, action: event.Action, actor: actor.ID, office: data.partyInfo.Office, previous: event.PreviousState, next: event.NextState, changed: event.ChangedFields, reason: reason, purpose: taxTypeRegistrationPurpose, channel: channelStaff, requestID: requestID, registrationReference: data.reg.Reference, taxpayerReference: data.reg.Taxpayer, effectiveDate: today}); err != nil {
 		return err
 	}
 	if err := s.recordTypeDecision(ctx, tx, typeDecisionInput{reg: data.reg, office: data.partyInfo.Office, action: typeStatusDecisionAction(statusReq.ProposedState), actor: actor.ID, reason: reason, now: now}); err != nil {

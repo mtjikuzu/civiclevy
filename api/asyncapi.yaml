@@ -484,6 +484,7 @@ components:
         taxpayer: {type: string}
         tax_type: {type: string}
         instruction: {const: pause}
+        effective_date: {type: string, format: date}
         created_at: {type: string, format: date-time}
     FinalPeriod:
       type: object
