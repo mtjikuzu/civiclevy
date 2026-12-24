@@ -24,15 +24,16 @@ const (
 )
 
 const (
-	requestReferencePrefix = "request-"
-	requestReasonMaxLength = 500
-	requestCauseProposed   = "proposed"
-	requestCauseWithdrawn  = "withdrawn"
-	requestPointerReason   = "/reason"
-	requestPointerSubject  = "/obligation"
-	reasonExtensionTooLate = "extension_too_late"
-	reasonTooLong          = "too_long"
-	detailReasonTooLong    = "reason must be at most 500 characters"
+	requestReferencePrefix    = "request-"
+	requestReasonMaxLength    = 500
+	requestCauseProposed      = "proposed"
+	requestCauseWithdrawn     = "withdrawn"
+	requestPointerReason      = "/reason"
+	requestPointerSubject     = "/obligation"
+	reasonExtensionTooLate    = "extension_too_late"
+	reasonTooLong             = "too_long"
+	reasonFieldReasonRequired = "reason_required"
+	detailReasonTooLong       = "reason must be at most 500 characters"
 )
 
 // RequestHistoryEntry is one append-only request state history row.
@@ -60,6 +61,9 @@ type RequestView struct {
 	RequestedDays    int                   `json:"requested_days,omitempty"`
 	CurrentDueDate   string                `json:"current_due_date,omitempty"`
 	ProposedDueDate  string                `json:"proposed_due_date,omitempty"`
+	ReturnType       string                `json:"return_type,omitempty"`
+	PeriodStart      string                `json:"period_start,omitempty"`
+	NewDueDate       string                `json:"new_due_date,omitempty"`
 	Revision         int                   `json:"revision"`
 	History          []RequestHistoryEntry `json:"history,omitempty"`
 }
@@ -129,7 +133,7 @@ func validateExtensionRequest(reason string, requested *int,
 	var issues []RequestIssue
 	if trimmed == "" {
 		issues = append(issues, RequestIssue{
-			Pointer: requestPointerReason, Reason: "reason_required",
+			Pointer: requestPointerReason, Reason: reasonFieldReasonRequired,
 			Detail: "a reason is required to request an extension",
 		})
 	} else if len(trimmed) > requestReasonMaxLength {

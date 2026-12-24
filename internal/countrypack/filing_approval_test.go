@@ -33,6 +33,27 @@ func TestF2gReferencePackDeclaresExtensionApprovalChain(t *testing.T) {
 	}
 }
 
+func TestF5kReferencePackDeclaresGroupExtensionApprovalChain(t *testing.T) {
+	t.Parallel()
+	pack, err := Default(testClock())
+	if err != nil {
+		t.Fatalf("load reference pack: %v", err)
+	}
+	review, err := pack.FilingApproval("group_extension")
+	if err != nil {
+		t.Fatalf("group extension approval: %v", err)
+	}
+	review.Maker = "maker"
+	if len(review.Schedule.Chain) != 1 || review.Schedule.Chain[0].Role != "supervisor" ||
+		review.Schedule.Chain[0].Minimum != 1 {
+		t.Fatalf("group extension chain = %+v, want one supervisor", review.Schedule.Chain)
+	}
+	got, err := review.Evaluate([]approval.Vote{{Signer: "supervisor", Role: "supervisor"}})
+	if err != nil || !got.Complete {
+		t.Fatalf("supervisor vote = %+v, %v, want complete", got, err)
+	}
+}
+
 func TestF2gInvalidFilingApprovalRefusesLoad(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

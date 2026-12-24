@@ -993,6 +993,78 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/group-extension-requests:
+    post:
+      operationId: post_api_v1_group_extension_requests
+      tags: [Filing]
+      summary: Propose a group filing extension
+      description: An officer proposes one extension for many taxpayers with a return type, period, new due date, reason and list of TINs up to the pack group limit. Each member's eligibility is recorded with a reason; members outside the proposer's scope, with no obligation, already filed, cancelled or at the extension limit stay listed as ineligible. The request never moves an obligation or publishes an event.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [maker, checker, auditor, supervisor, commissioner, service]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: An officer with a maker, checker, auditor, supervisor, commissioner or service role and an active office in scope. A caller without one of those roles receives 403 role_missing; an unassigned or out-of-scope office receives 403 office_scope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GroupExtensionRequest' }
+            examples:
+              example: { $ref: '#/components/examples/GroupExtensionRequestExample' }
+      responses:
+        '201':
+          description: Proposed group extension request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FilingRequest' }
+              examples:
+                example: { $ref: '#/components/examples/GroupExtensionFilingRequestExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/filing-requests/{request}/members:
+    parameters:
+      - name: request
+        in: path
+        required: true
+        description: Group extension filing request reference.
+        schema: { type: string }
+        example: request-example-1
+    get:
+      operationId: get_api_v1_filing_requests_request_members
+      tags: [Filing]
+      summary: List group extension members
+      description: Returns every member of a group extension request in proposal order with the obligation, eligibility, reason and due dates recorded when it was proposed. An officer in the request's office reads it; a caller without an officer role receives 403 role_missing, an out-of-scope office receives 403 office_scope and an unknown or non-group request receives 404.
+      x-access-policy:
+        roles: [maker, checker, auditor, supervisor, commissioner, service]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: An officer with a maker, checker, auditor, supervisor, commissioner or service role and an active office in scope. A caller without one of those roles receives 403 role_missing; an unassigned or out-of-scope office receives 403 office_scope.
+      responses:
+        '200':
+          description: Group extension members
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/GroupExtensionMember' }
+              examples:
+                example: { $ref: '#/components/examples/GroupExtensionMembersExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/filing-requests/{request}:
     parameters:
       - name: request
@@ -13468,6 +13540,35 @@ components:
       properties:
         reason: { type: string, maxLength: 500, description: Why more time is needed. }
         requested_days: { type: integer, minimum: 1, description: Requested extension length; omitted uses the pack length. }
+    GroupExtensionRequest:
+      type: object
+      required: [return_type, period_start, new_due_date, reason, members]
+      additionalProperties: false
+      properties:
+        return_type: { type: string, description: "Return type shared by every member obligation." }
+        period_start: { type: string, format: date, description: "Period start shared by every member obligation." }
+        period: { type: string, format: date, description: "Optional alias of period_start." }
+        new_due_date: { type: string, format: date, description: "New effective due date for every eligible member." }
+        reason: { type: string, maxLength: 500, description: "Why the group extension is needed." }
+        members:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [tin]
+            additionalProperties: false
+            properties:
+              tin: { type: string, description: "Member taxpayer identification number." }
+    GroupExtensionMember:
+      type: object
+      required: [tin, obligation, eligibility, reason, previous_due_date, new_due_date]
+      properties:
+        tin: { type: string }
+        obligation: { type: string, description: "Matched obligation reference; empty when none or outside scope." }
+        eligibility: { type: string, enum: [eligible, ineligible] }
+        reason: { type: string, description: "Why an ineligible member was refused; empty for an eligible member." }
+        previous_due_date: { type: string, description: "Effective due date when the member was proposed; empty for no obligation or outside scope." }
+        new_due_date: { type: string, description: "Proposed new due date for an eligible member; empty otherwise." }
     FilingRequestWithdrawal:
       type: object
       additionalProperties: false
@@ -13479,8 +13580,8 @@ components:
       required: [reference, kind, subject_kind, subject_reference, subject_revision, state, proposed_by, office, reason, revision]
       properties:
         reference: { type: string }
-        kind: { type: string, enum: [extension] }
-        subject_kind: { type: string, enum: [obligation] }
+        kind: { type: string, enum: [extension, group_extension] }
+        subject_kind: { type: string, enum: [obligation, group_extension] }
         subject_reference: { type: string }
         subject_revision: { type: integer, minimum: 1 }
         state: { type: string, enum: [draft, proposed, approved, rejected, sent_back, withdrawn, auto_rejected] }
@@ -13490,6 +13591,9 @@ components:
         requested_days: { type: integer, minimum: 1 }
         current_due_date: { type: string, format: date }
         proposed_due_date: { type: string, format: date }
+        return_type: { type: string }
+        period_start: { type: string, format: date }
+        new_due_date: { type: string, format: date }
         revision: { type: integer, minimum: 1 }
         history:
           type: array
@@ -15479,6 +15583,36 @@ components:
       value:
         reason: Additional time to gather invoices
         requested_days: 30
+    GroupExtensionRequestExample:
+      value:
+        return_type: vat_monthly
+        period_start: '2026-12-15'
+        new_due_date: '2027-02-19'
+        reason: Regional flood delayed taxpayer records
+        members:
+          - { tin: '000000012' }
+          - { tin: '000000021' }
+    GroupExtensionFilingRequestExample:
+      value:
+        reference: request-example-1
+        kind: group_extension
+        subject_kind: group_extension
+        subject_reference: request-example-1
+        subject_revision: 1
+        state: proposed
+        proposed_by: principal-maker-a
+        office: A
+        reason: Regional flood delayed taxpayer records
+        return_type: vat_monthly
+        period_start: '2026-12-15'
+        new_due_date: '2027-02-19'
+        revision: 1
+        history:
+          - { sequence: 1, from_state: '', to_state: proposed, cause: proposed, actor: principal-maker-a, recorded_at: '2027-01-05T09:00:00Z' }
+    GroupExtensionMembersExample:
+      value:
+        - { tin: '000000012', obligation: obligation-example-1, eligibility: eligible, reason: '', previous_due_date: '2027-01-20', new_due_date: '2027-02-19' }
+        - { tin: '000000021', obligation: '', eligibility: ineligible, reason: no_obligation, previous_due_date: '', new_due_date: '' }
     FilingRequestWithdrawalExample:
       value:
         revision: 1
