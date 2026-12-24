@@ -100,40 +100,43 @@ func TestR13aEventRoundTrip(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			s := storetest.New(t)
+			s := storetest.NewAdmin(t)
 			w := NewWriter(clock.NewFixedClock(fixedTime()))
 			if err := tc.record(w, s); err != nil {
 				t.Fatalf("record event: %v", err)
 			}
-
-			auditRow := readStoredAuditRow(t, s, tc.event.Correlation)
-			if auditRow.actor != string(tc.event.Actor) || auditRow.office != tc.event.Office ||
-				auditRow.action != tc.action || auditRow.target != tc.auditTargt ||
-				auditRow.outcome != tc.outcome || auditRow.reason != tc.event.Reason ||
-				auditRow.purpose != tc.event.Purpose || auditRow.channel != tc.event.Channel ||
-				auditRow.targetKind != tc.event.TargetKind {
-				t.Fatalf("audit_record row = %+v", auditRow)
-			}
-
-			entries, err := ReadHistory(t.Context(), s, tc.event.TargetKind)
-			if err != nil {
-				t.Fatalf("ReadHistory: %v", err)
-			}
-			if len(entries) != 1 {
-				t.Fatalf("history rows for target kind %q = %d, want 1", tc.event.TargetKind, len(entries))
-			}
-			entry := entries[0]
-			if entry.Actor != string(tc.event.Actor) || entry.Office != tc.event.Office ||
-				entry.Channel != tc.event.Channel || entry.Purpose != tc.event.Purpose ||
-				entry.CorrelationReference != tc.event.Correlation || entry.Reason != tc.event.Reason ||
-				entry.Outcome != tc.outcome || entry.TargetKind != tc.event.TargetKind ||
-				entry.Action != tc.action || entry.Target != tc.event.TargetKind {
-				t.Fatalf("history entry = %+v", entry)
-			}
-			if !entry.RecordedAt.Equal(fixedTime()) {
-				t.Fatalf("recorded_at = %v, want %v", entry.RecordedAt, fixedTime())
-			}
+			assertR13aEventStored(t, s, tc.event, tc.action, tc.outcome, tc.auditTargt)
 		})
+	}
+}
+
+func assertR13aEventStored(t *testing.T, s *store.Store, event Event, action, outcome, auditTarget string) {
+	t.Helper()
+	auditRow := readStoredAuditRow(t, s, event.Correlation)
+	if auditRow.actor != string(event.Actor) || auditRow.office != event.Office ||
+		auditRow.action != action || auditRow.target != auditTarget ||
+		auditRow.outcome != outcome || auditRow.reason != event.Reason ||
+		auditRow.purpose != event.Purpose || auditRow.channel != event.Channel ||
+		auditRow.targetKind != event.TargetKind {
+		t.Fatalf("audit_record row = %+v", auditRow)
+	}
+	entries, err := ReadHistory(t.Context(), s, event.TargetKind)
+	if err != nil {
+		t.Fatalf("ReadHistory: %v", err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("history rows for target kind %q = %d, want 1", event.TargetKind, len(entries))
+	}
+	entry := entries[0]
+	if entry.Actor != string(event.Actor) || entry.Office != event.Office ||
+		entry.Channel != event.Channel || entry.Purpose != event.Purpose ||
+		entry.CorrelationReference != event.Correlation || entry.Reason != event.Reason ||
+		entry.Outcome != outcome || entry.TargetKind != event.TargetKind ||
+		entry.Action != action || entry.Target != event.TargetKind {
+		t.Fatalf("history entry = %+v", entry)
+	}
+	if !entry.RecordedAt.Equal(fixedTime()) {
+		t.Fatalf("recorded_at = %v, want %v", entry.RecordedAt, fixedTime())
 	}
 }
 
@@ -141,7 +144,7 @@ func TestR13aEventErrors(t *testing.T) {
 	t.Parallel()
 	t.Run("fallback_target", func(t *testing.T) {
 		t.Parallel()
-		s := storetest.New(t)
+		s := storetest.NewAdmin(t)
 		w := NewWriter(clock.NewFixedClock(fixedTime()))
 		if err := w.RecordRead(t.Context(), s, Event{
 			Actor: domain.PrincipalID("principal-service"), Office: "A",
@@ -157,7 +160,7 @@ func TestR13aEventErrors(t *testing.T) {
 	})
 	t.Run("audit_unavailable", func(t *testing.T) {
 		t.Parallel()
-		s := storetest.New(t)
+		s := storetest.NewAdmin(t)
 		w := NewWriter(clock.NewFixedClock(fixedTime()))
 		s.Close()
 		if err := w.Write(t.Context(), s, testRecord()); err == nil {
@@ -174,7 +177,7 @@ func TestR13aEventErrors(t *testing.T) {
 	})
 	t.Run("history_unavailable", func(t *testing.T) {
 		t.Parallel()
-		s := storetest.New(t)
+		s := storetest.NewAdmin(t)
 		w := NewWriter(clock.NewFixedClock(fixedTime()))
 		if _, err := s.Exec(t.Context(), `ALTER TABLE history_record RENAME TO history_record_gone`); err != nil {
 			t.Fatalf("rename history_record: %v", err)
@@ -227,7 +230,7 @@ func TestR13aWriteRoundTrip(t *testing.T) {
 
 func assertR13aWriteRoundTrip(t *testing.T, rec HistoryRecord) {
 	t.Helper()
-	s := storetest.New(t)
+	s := storetest.NewAdmin(t)
 	w := NewWriter(clock.NewFixedClock(fixedTime()))
 	if err := w.WriteHistory(t.Context(), s, rec); err != nil {
 		t.Fatalf("WriteHistory: %v", err)

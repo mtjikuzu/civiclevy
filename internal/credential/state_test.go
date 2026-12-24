@@ -10,12 +10,13 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 )
 
 func TestE14tRevokedCredentialCannotBecomeValid(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewAdmin(t)
 	const taxpayer = "taxpayer-revoked"
 	seedTaxpayer(t, st, taxpayer)
 	signer, _ := e9aSigner(t)
@@ -69,7 +70,7 @@ func TestCredentialTransitionTable(t *testing.T) {
 
 func TestRefundLapseThenRevocationKeepsSeparateHistory(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewAdmin(t)
 	const taxpayer = "refund-lifecycle"
 	seedTaxpayer(t, st, taxpayer)
 	signer, _ := e9aSigner(t)
@@ -107,7 +108,7 @@ func TestRefundLapseThenRevocationKeepsSeparateHistory(t *testing.T) {
 
 func TestSignedIssueRollsBackWhenHistoryFails(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewAdmin(t)
 	seedTaxpayer(t, st, "issuer")
 	signer, _ := e9aSigner(t)
 	req := e9aSignedIssueRequest(t, signer, "issue", "issuer")
@@ -129,7 +130,7 @@ func TestSignedIssueRollsBackWhenHistoryFails(t *testing.T) {
 
 func TestSupersessionRefusesStaleRevisionAndRollsBackWriteFailures(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewAdmin(t)
 	const taxpayer = "supersession"
 	seedTaxpayer(t, st, taxpayer)
 	signer, _ := e9aSigner(t)
@@ -138,13 +139,19 @@ func TestSupersessionRefusesStaleRevisionAndRollsBackWriteFailures(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+	assertSupersessionRejectsStaleRevision(t, st, first, taxpayer, req.EffectiveDate)
+	assertSupersessionRollsBackWriteFailures(t, st, taxpayer, req.EffectiveDate)
+}
+
+func assertSupersessionRejectsStaleRevision(t *testing.T, st *store.Store, first SignedRecord, taxpayer, effectiveDate string) {
+	t.Helper()
+	err := st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
 		for _, tc := range []struct {
 			status   string
 			revision int
 		}{{StatusValid, 2}, {StatusInvalid, 1}} {
 			item := currentCredential{Credential: Credential{Reference: first.Reference, Taxpayer: taxpayer, Status: tc.status}, revision: tc.revision}
-			if _, err := revoke(ctx, tx, []currentCredential{item}, req.EffectiveDate, testNow); !errors.Is(err, errTransition) {
+			if _, err := revoke(ctx, tx, []currentCredential{item}, effectiveDate, testNow); !errors.Is(err, errTransition) {
 				t.Fatalf("expected conflict with %s revision %d: %v", tc.status, tc.revision, err)
 			}
 		}
@@ -153,16 +160,20 @@ func TestSupersessionRefusesStaleRevisionAndRollsBackWriteFailures(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+func assertSupersessionRollsBackWriteFailures(t *testing.T, st *store.Store, taxpayer, effectiveDate string) {
+	t.Helper()
 	for _, failure := range []string{
 		`ALTER TABLE issued_credential ADD CHECK (status='valid')`,
 		`ALTER TABLE credential_stream ADD CHECK (revision=1)`,
 		`ALTER TABLE domain_events_outbox ADD CHECK (data->>'action'<>'credential_revoked')`,
 	} {
-		err = st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		err := st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
 			if _, err := tx.Exec(ctx, failure); err != nil {
 				t.Fatal(err)
 			}
-			_, err := SupersedeTx(ctx, tx, taxpayer, "", req.EffectiveDate, testNow)
+			_, err := SupersedeTx(ctx, tx, taxpayer, "", effectiveDate, testNow)
 			return err
 		})
 		if err == nil {
@@ -177,7 +188,7 @@ func TestSupersessionRefusesStaleRevisionAndRollsBackWriteFailures(t *testing.T)
 
 func TestCredentialChangesRequireUsableTransaction(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewAdmin(t)
 	if _, err := IssueSigned(t.Context(), signedRowsDB{}, SignedIssueRequest{}, testNow); err == nil {
 		t.Fatal("accepted a nontransactional handle")
 	}
