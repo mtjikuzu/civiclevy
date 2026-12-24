@@ -166,8 +166,8 @@ func separationForbidden() error {
 func loadDecisionSubject(ctx context.Context, tx pgx.Tx,
 	req Request,
 ) (obligationRecord, error) {
-	if (req.Kind != RequestKindExtension && req.Kind != RequestKindWaiver) ||
-		req.SubjectKind != RequestSubjectObligation {
+	if (req.Kind != RequestKindExtension && req.Kind != RequestKindExtensionOverride &&
+		req.Kind != RequestKindWaiver) || req.SubjectKind != RequestSubjectObligation {
 		return obligationRecord{}, fmt.Errorf("unsupported request %s kind %q", req.Reference, req.Kind)
 	}
 	record, found, err := loadObligationForRequest(ctx, tx, req.SubjectReference)
@@ -389,7 +389,7 @@ func checkCompletingSubject(ctx context.Context, tx pgx.Tx,
 	d decisionContext,
 ) (ExtensionPayload, error) {
 	switch d.req.Kind {
-	case RequestKindExtension:
+	case RequestKindExtension, RequestKindExtensionOverride:
 		payload, err := decodeExtensionPayload(d.req)
 		if err != nil {
 			return ExtensionPayload{}, err
@@ -412,7 +412,7 @@ func (s *RequestService) applyCompletingApproval(ctx context.Context, tx pgx.Tx,
 	d *decisionContext, payload ExtensionPayload, reason string,
 ) error {
 	switch d.req.Kind {
-	case RequestKindExtension:
+	case RequestKindExtension, RequestKindExtensionOverride:
 		effect, err := applyExtensionApproval(ctx, tx, *d, payload)
 		if err != nil {
 			return err
@@ -449,7 +449,7 @@ func (s *RequestService) endRequest(ctx context.Context, tx pgx.Tx,
 	if err := moveRequestState(ctx, tx, &d.req, toState, cause, d.actor, d.now); err != nil {
 		return RequestView{}, err
 	}
-	if d.req.Kind == RequestKindExtension {
+	if d.req.Kind == RequestKindExtension || d.req.Kind == RequestKindExtensionOverride {
 		if err := publishExtensionDecision(ctx, tx, d, decisionEvent{
 			decision: toState, reason: reason,
 		}); err != nil {

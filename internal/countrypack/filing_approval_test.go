@@ -28,6 +28,16 @@ func TestF2gReferencePackDeclaresExtensionApprovalChain(t *testing.T) {
 	if roles := pack.ApprovalRoles(); len(roles) == 0 {
 		t.Fatal("approval roles are empty")
 	}
+	override, err := pack.FilingApproval("extension_override")
+	if err != nil {
+		t.Fatalf("extension override approval: %v", err)
+	}
+	if len(override.Schedule.Chain) != 2 ||
+		override.Schedule.Chain[0].Role != "supervisor" ||
+		override.Schedule.Chain[1].Role != "commissioner" {
+		t.Fatalf("extension override chain = %+v, want supervisor then commissioner",
+			override.Schedule.Chain)
+	}
 	if _, err := pack.FilingApproval("missing"); err == nil {
 		t.Fatal("unknown filing approval kind accepted")
 	}

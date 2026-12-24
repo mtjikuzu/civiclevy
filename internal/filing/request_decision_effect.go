@@ -195,12 +195,18 @@ func appendExtensionHistory(ctx context.Context, tx pgx.Tx,
 func insertObligationExtension(ctx context.Context, tx pgx.Tx,
 	d decisionContext, newDue string,
 ) error {
+	override := d.req.Kind == RequestKindExtensionOverride
+	category := ExtensionReasonCategoryExtension
+	if override {
+		category = ExtensionReasonCategoryOverride
+	}
 	_, err := tx.Exec(ctx,
 		`INSERT INTO obligation_extension
-		 (request, obligation, previous_due_date, new_due_date, recorded_at)
-		 VALUES ($1, $2, $3, $4, $5)`,
+		 (request, obligation, previous_due_date, new_due_date, recorded_at,
+		  override, reason_category)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
 		d.req.Reference, d.record.Reference, d.record.EffectiveDueDate,
-		newDue, d.now.UTC())
+		newDue, d.now.UTC(), override, category)
 	if err != nil {
 		return fmt.Errorf("record extension for %s: %w", d.req.Reference, err)
 	}

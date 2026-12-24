@@ -11,9 +11,16 @@ import (
 
 // Shared Filing request kinds, subjects and states from roadmap section 3.6.
 const (
-	RequestKindExtension     = "extension"
-	RequestKindWaiver        = "waiver"
-	RequestSubjectObligation = "obligation"
+	RequestKindExtension         = "extension"
+	RequestKindExtensionOverride = "extension_override"
+	RequestKindWaiver            = "waiver"
+	RequestSubjectObligation     = "obligation"
+
+	// ExtensionReasonCategoryExtension and ExtensionReasonCategoryOverride are
+	// the taxpayer-facing reason categories of an extension fact. The request
+	// keeps the internal free-text note separately.
+	ExtensionReasonCategoryExtension = "extension"
+	ExtensionReasonCategoryOverride  = "statutory_override"
 
 	RequestStateDraft        = "draft"
 	RequestStateProposed     = "proposed"
@@ -61,6 +68,7 @@ type RequestView struct {
 	RequestedDays    int                   `json:"requested_days,omitempty"`
 	CurrentDueDate   string                `json:"current_due_date,omitempty"`
 	ProposedDueDate  string                `json:"proposed_due_date,omitempty"`
+	ReasonCategory   string                `json:"reason_category,omitempty"`
 	Revision         int                   `json:"revision"`
 	History          []RequestHistoryEntry `json:"history,omitempty"`
 }
