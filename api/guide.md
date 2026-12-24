@@ -612,7 +612,9 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/return-definitions/{return_type}` | `get_api_v1_return_definitions_return_type` |
 | GET | `/api/v1/obligations/{obligation}` | `get_api_v1_obligations_obligation` |
 | POST | `/api/v1/obligations/{obligation}/extension-requests` | `post_api_v1_obligations_obligation_extension_requests` |
+| POST | `/api/v1/group-extension-requests` | `post_api_v1_group_extension_requests` |
 | GET | `/api/v1/filing-requests/{request}` | `get_api_v1_filing_requests_request` |
+| GET | `/api/v1/filing-requests/{request}/members` | `get_api_v1_filing_requests_request_members` |
 | POST | `/api/v1/filing-requests/{request}/decision` | `post_api_v1_filing_requests_request_decision` |
 | POST | `/api/v1/filing-requests/{request}/withdrawal` | `post_api_v1_filing_requests_request_withdrawal` |
 | GET | `/api/v1/filing-work` | `get_api_v1_filing_work` |
@@ -1452,6 +1454,22 @@ answers `409` `request_changed`. A completing approval of an extension writes
 its extension fact, moves the effective due date while leaving the statutory
 date unchanged, returns an overdue obligation to its clock state, and publishes
 the due-date change and the decision notice event.
+
+`POST /api/v1/group-extension-requests` lets an officer propose one extension
+for many taxpayers with `return_type`, `period_start`, `new_due_date`, `reason`
+and a non-empty `members` list of `tin` up to the pack `groupMaxMembers` cap.
+Each member is recorded with its eligibility and reason: `no_obligation`,
+`already_filed`, `cancelled`, `extension_limit_reached` or `outside_scope`.
+`GET /api/v1/filing-requests/{request}/members` lists the recorded members in
+proposal order for an officer in the request's office. Validation answers `422`
+with `/members` `member_list_empty`, `/members` `member_list_too_large`,
+`/reason` `reason_required` or `too_long`, `/return_type` `required` or
+`unknown_code`, `/period_start` or `/new_due_date` `required` or
+`invalid_format`, and `/members/<i>/tin` `invalid_tin` for an unknown or
+malformed TIN or `mismatch` for a duplicate. A caller without an officer role
+receives `403` `role_missing` and an unassigned or out-of-scope office receives
+`403` `office_scope`. A proposal never moves an obligation or publishes an
+event; the decision belongs to the group extension decision workflow.
 
 ## Officer work list
 

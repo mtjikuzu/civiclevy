@@ -21,7 +21,7 @@ func f2hCommissionerA() auth.Principal {
 func f2hSeedAtLimit(t *testing.T, f *f2gFixture) {
 	t.Helper()
 	f.seedObligation(f2fOpenObligation())
-	f2fSeedRequest(t, f.st, "request-extension-approved", "extension", "approved")
+	f2fSeedRequest(t, f.st, "request-extension-approved", "approved")
 	if _, err := f.st.Exec(t.Context(),
 		`UPDATE obligation SET effective_due_date = '2027-02-19',
 		   extended_due_date = '2027-02-19' WHERE reference = 'ob-dec'`); err != nil {
