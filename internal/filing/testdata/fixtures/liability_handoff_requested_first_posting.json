@@ -1,0 +1,34 @@
+{
+  "schema_id": "LiabilityHandoffRequested",
+  "schema_version": 1,
+  "handoff_reference": "HND-000001",
+  "registration_reference": "CLREG-0000000000000001",
+  "taxpayer_reference": "TP-000001",
+  "tax_type": "vat",
+  "return_reference": "RET-000001",
+  "return_type": "vat_return",
+  "period_start": "2026-12-01",
+  "period_end": "2027-01-01",
+  "cause": "first_posting",
+  "entries": [
+    {
+      "kind": "post",
+      "business_reference": "RET-000001/v1/post/1",
+      "version_no": 1,
+      "amount": "15000.00",
+      "currency": "example"
+    }
+  ],
+  "due_date": "2027-01-20",
+  "statutory_due_date": "2027-01-20",
+  "filed_at": "2027-01-05T09:00:00Z",
+  "filed_on": "2027-01-05",
+  "first_filed_on": "2027-01-05",
+  "lateness": {
+    "days_late": 0,
+    "nil": false,
+    "deemed": false,
+    "late_filings_in_lookback": 0
+  },
+  "refund_verify_hold": false
+}
