@@ -26,6 +26,10 @@ const (
 	EventTypeTypeRegistrationReactivated = "io.civiclevy.registry.type_registration_reactivated"
 	EventTypeTypeStatusProposed          = "io.civiclevy.registry.type_status_proposed"
 	EventTypeTaxpayerStatusProposed      = "io.civiclevy.registry.taxpayer_status_proposed"
+	EventTypeTypeStatusRejected          = "io.civiclevy.registry.type_status_rejected"
+	EventTypeTypeStatusCancelled         = "io.civiclevy.registry.type_status_cancelled"
+	EventTypeTaxpayerStatusRejected      = "io.civiclevy.registry.taxpayer_status_rejected"
+	EventTypeTaxpayerStatusWithdrawn     = "io.civiclevy.registry.taxpayer_status_withdrawn"
 	EventTypeSuspensionExecuted          = "io.civiclevy.registry.suspension_executed"
 	EventTypeTaxpayerSuspended           = "io.civiclevy.registry.taxpayer_suspended"
 	EventTypeTaxpayerDormant             = "io.civiclevy.registry.taxpayer_dormant"
@@ -285,10 +289,12 @@ func validateInboxPayload(event Event, payload inboxPayload) error {
 	case EventTypeFrequencyApprove:
 		return validateFrequencyChangeEvent(payload)
 	case EventTypeSuspensionExecuted, EventTypeTypeRegistrationSuspended,
-		EventTypeTypeRegistrationReactivated, EventTypeTypeStatusProposed:
+		EventTypeTypeRegistrationReactivated, EventTypeTypeStatusProposed,
+		EventTypeTypeStatusRejected, EventTypeTypeStatusCancelled:
 		return validateRegistrationLifecycleEvent(payload)
 	case EventTypeTaxpayerSuspended, EventTypeTaxpayerDormant,
-		EventTypeTaxpayerReactivated, EventTypeTaxpayerStatusProposed:
+		EventTypeTaxpayerReactivated, EventTypeTaxpayerStatusProposed,
+		EventTypeTaxpayerStatusRejected, EventTypeTaxpayerStatusWithdrawn:
 		return validateTaxpayerLifecycleEvent(payload)
 	case EventTypeDetailsApproved:
 		return validateDetailsApproved(event, payload)
@@ -417,7 +423,9 @@ func subscribed(eventType string) bool {
 	switch eventType {
 	case EventTypeFilingRegistrationStart, EventTypeTypeRegistrationActivated,
 		EventTypeTypeRegistrationSuspended, EventTypeTypeRegistrationReactivated,
-		EventTypeTypeStatusProposed, EventTypeTaxpayerStatusProposed,
+		EventTypeTypeStatusProposed, EventTypeTypeStatusRejected,
+		EventTypeTypeStatusCancelled, EventTypeTaxpayerStatusProposed,
+		EventTypeTaxpayerStatusRejected, EventTypeTaxpayerStatusWithdrawn,
 		EventTypeSuspensionExecuted, EventTypeTaxpayerSuspended, EventTypeTaxpayerDormant,
 		EventTypeTaxpayerReactivated, EventTypeAccountBound, EventTypeDetailsApproved,
 		EventTypeOfficeAssigned, EventTypeTransferAccepted, EventTypeSegmentationRecorded,

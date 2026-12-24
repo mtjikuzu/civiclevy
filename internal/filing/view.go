@@ -113,18 +113,12 @@ func (p *ViewProjector) Apply(ctx context.Context, tx pgx.Tx, event Event) error
 	if IsAccreditationEventType(event.Type) {
 		return p.applyAccreditation(ctx, tx, event, payload)
 	}
+	if handled, err := p.applyLifecycleStatus(ctx, tx, event, payload); handled {
+		return err
+	}
 	switch event.Type {
 	case EventTypeFilingRegistrationStart, EventTypeTypeRegistrationActivated:
 		return p.applyStart(ctx, tx, event, payload)
-	case EventTypeSuspensionExecuted, EventTypeTypeRegistrationSuspended,
-		EventTypeTaxpayerSuspended:
-		return p.applyLifecycle(ctx, tx, event, payload, true)
-	case EventTypeTypeRegistrationReactivated, EventTypeTaxpayerReactivated:
-		return p.applyLifecycle(ctx, tx, event, payload, false)
-	case EventTypeTypeStatusProposed:
-		return p.applyCessation(ctx, tx, event, payload, false)
-	case EventTypeTaxpayerStatusProposed:
-		return p.applyCessation(ctx, tx, event, payload, true)
 	case EventTypeTaxpayerDormant:
 		return p.applyDormant(ctx, tx, event, payload)
 	case EventTypeFrequencyApprove:
@@ -141,6 +135,28 @@ func (p *ViewProjector) Apply(ctx context.Context, tx pgx.Tx, event Event) error
 		return p.applyYearEnd(ctx, tx, event, payload)
 	default:
 		return nil
+	}
+}
+
+func (p *ViewProjector) applyLifecycleStatus(ctx context.Context, tx pgx.Tx, event Event,
+	payload inboxPayload,
+) (bool, error) {
+	switch event.Type {
+	case EventTypeSuspensionExecuted, EventTypeTypeRegistrationSuspended,
+		EventTypeTaxpayerSuspended:
+		return true, p.applyLifecycle(ctx, tx, event, payload, true)
+	case EventTypeTypeRegistrationReactivated, EventTypeTaxpayerReactivated:
+		return true, p.applyLifecycle(ctx, tx, event, payload, false)
+	case EventTypeTypeStatusProposed:
+		return true, p.applyCessation(ctx, tx, event, payload, false)
+	case EventTypeTaxpayerStatusProposed:
+		return true, p.applyCessation(ctx, tx, event, payload, true)
+	case EventTypeTypeStatusRejected, EventTypeTypeStatusCancelled:
+		return true, p.applyRestoration(ctx, tx, event, payload, false)
+	case EventTypeTaxpayerStatusRejected, EventTypeTaxpayerStatusWithdrawn:
+		return true, p.applyRestoration(ctx, tx, event, payload, true)
+	default:
+		return false, nil
 	}
 }
 

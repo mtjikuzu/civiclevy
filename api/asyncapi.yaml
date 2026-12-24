@@ -62,8 +62,8 @@ channels:
       Committed CloudEvents before grant-based projection. Local delivery
       subscribes to io.civiclevy.registry.*. Lifecycle actions only emit a
       transition when both states are present and differ; deregistration
-      closure proposals for a type or taxpayer also emit status_proposed with
-      their cessation effective_date. Derived action families include accreditation_*, clearance_*, evidence_*, frequency_*
+      closure proposals and reversals for a type or taxpayer also emit their
+      status fact with the effective day. Derived action families include accreditation_*, clearance_*, evidence_*, frequency_*
       and programme_*. Notices can be appended independently of transitions.
     messages:
       registration:
