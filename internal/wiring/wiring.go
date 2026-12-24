@@ -212,6 +212,18 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 	if services != nil {
 		opts = append(opts,
 			server.WithRoute(filing.DerivationComparisonsPath, filing.NewComparisonHandler(services.FilingStore)))
+		if services.FilingStore != nil {
+			c := services.Clock
+			if c == nil {
+				c = clock.RealClock{}
+			}
+			obligations := filing.NewObligationHandler(services.FilingStore, pack, c)
+			opts = append(opts,
+				server.WithRoute(filing.ObligationsPath, obligations),
+				server.WithRoute(filing.RegistrationObligationsPath, obligations),
+				server.WithRoute(filing.TaxpayerObligationsPath, obligations),
+			)
+		}
 		opts = append(opts, services.Routes...)
 	}
 	return opts
