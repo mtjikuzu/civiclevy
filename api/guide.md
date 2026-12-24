@@ -613,9 +613,12 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/return-definitions/{return_type}` | `get_api_v1_return_definitions_return_type` |
 | GET | `/api/v1/obligations/{obligation}` | `get_api_v1_obligations_obligation` |
 | POST | `/api/v1/obligations/{obligation}/extension-requests` | `post_api_v1_obligations_obligation_extension_requests` |
+| POST | `/api/v1/group-extension-requests` | `post_api_v1_group_extension_requests` |
 | GET | `/api/v1/filing-requests/{request}` | `get_api_v1_filing_requests_request` |
+| GET | `/api/v1/filing-requests/{request}/members` | `get_api_v1_filing_requests_request_members` |
 | POST | `/api/v1/filing-requests/{request}/decision` | `post_api_v1_filing_requests_request_decision` |
 | POST | `/api/v1/filing-requests/{request}/withdrawal` | `post_api_v1_filing_requests_request_withdrawal` |
+| GET | `/api/v1/filing-work` | `get_api_v1_filing_work` |
 | GET | `/api/v1/registrations/{registration_reference}/obligations` | `get_api_v1_registrations_registration_reference_obligations` |
 | GET | `/api/v1/taxpayers/{tin}/obligations` | `get_api_v1_taxpayers_tin_obligations` |
 | POST | `/api/v1/obligations/{obligation}/returns` | `post_api_v1_obligations_obligation_returns` |
@@ -1409,12 +1412,16 @@ parameter.
 ## Filing requests
 
 `POST /api/v1/obligations/{obligation}/extension-requests` lets the taxpayer
-owner propose an extension for an obligation that is not filed. The body
-requires a non-blank `reason` and may carry `requested_days`; omitted uses the
-pack extension length. The pack sets how many extensions an obligation may use,
-the length, the minimum notice before its due date and whether a request may
+owner propose an extension for an obligation that is not filed, or lets an
+officer in the obligation's office and segment propose an `extension_override`
+with a reason when the taxpayer is refused at the pack limit. The body requires
+a non-blank `reason` and may carry `requested_days`; omitted uses the pack
+extension length. The pack sets how many extensions an obligation may use, the
+length, the minimum notice before its due date and whether a request may
 arrive after it. The obligation's due date and state never change when a
-request is proposed.
+request is proposed. An override pins its senior approval chain and, once
+approved, writes the same extension fact marked as an override and moves the
+due date; the obligation list shows its reason category, not the internal note.
 
 `GET /api/v1/filing-requests/{request}` reads any kind of filing request with
 its state, reason, extension due dates when applicable, revision and history.
@@ -1445,6 +1452,40 @@ answers `409` `request_changed`. A completing approval of an extension writes
 its extension fact, moves the effective due date while leaving the statutory
 date unchanged, returns an overdue obligation to its clock state, and publishes
 the due-date change and the decision notice event.
+
+`POST /api/v1/group-extension-requests` lets an officer propose one extension
+for many taxpayers with `return_type`, `period_start`, `new_due_date`, `reason`
+and a non-empty `members` list of `tin` up to the pack `groupMaxMembers` cap.
+Each member is recorded with its eligibility and reason: `no_obligation`,
+`already_filed`, `cancelled`, `extension_limit_reached` or `outside_scope`.
+`GET /api/v1/filing-requests/{request}/members` lists the recorded members in
+proposal order for an officer in the request's office. Validation answers `422`
+with `/members` `member_list_empty`, `/members` `member_list_too_large`,
+`/reason` `reason_required` or `too_long`, `/return_type` `required` or
+`unknown_code`, `/period_start` or `/new_due_date` `required` or
+`invalid_format`, and `/members/<i>/tin` `invalid_tin` for an unknown or
+malformed TIN or `mismatch` for a duplicate. A caller without an officer role
+receives `403` `role_missing` and an unassigned or out-of-scope office receives
+`403` `office_scope`. A proposal never moves an obligation or publishes an
+event; the decision belongs to the group extension decision workflow.
+
+## Officer work list
+
+`GET /api/v1/filing-work` lists proposed filing requests visible to the caller's
+office and segment, ordered oldest first by proposal instant then reference. An
+officer sees requests proposed in the office where the request was made and,
+while it stays open, requests for registrations now in the caller's office after
+a transfer. Optional `kind` narrows the list to one configured filing request
+kind; an unknown kind answers `422` `not_a_choice` at `/kind`.
+
+Each item carries its `reference`, `kind`, `subject_kind`,
+`subject_reference`, `subject_revision`, `age_days` in whole statutory local
+days, `proposed_by`, `office` and `may_decide`. A request the caller proposed or
+contributed to stays on the list with `may_decide: false` and `reason:
+separation_of_duties`. A caller whose role does not satisfy the request's next
+approval level sees `may_decide: false` with `reason: role_missing`; an
+out-of-scope office or segment is omitted from the list. A caller without an
+officer role receives `403` `role_missing`.
 
 ## Return drafts
 

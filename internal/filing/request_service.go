@@ -43,14 +43,52 @@ func NewRequestService(st *store.Store, pack *countrypack.Pack, c clock.Clock) *
 	return &RequestService{store: st, pack: pack, clock: c}
 }
 
-// CreateExtensionRequest proposes an extension for an obligation owned by
-// actor. The request never changes the obligation or its due date.
+// CreateExtensionRequest proposes a filing extension for the owner, or a
+// senior extension override when an officer proposes it. The request never
+// changes the obligation or its due date.
 func (s *RequestService) CreateExtensionRequest(ctx context.Context, actor auth.Principal,
 	obligationRef string, in ExtensionRequestInput,
 ) (RequestView, error) {
-	if err := requireRequestApplicant(actor); err != nil {
+	kind, err := extensionRequestKind(actor)
+	if err != nil {
 		return RequestView{}, err
 	}
+	return s.createExtensionRequest(ctx, actor, obligationRef, in, kind)
+}
+
+// CreateExtensionOverrideRequest proposes an override beyond the pack
+// extension limit for an officer.
+func (s *RequestService) CreateExtensionOverrideRequest(ctx context.Context,
+	actor auth.Principal, obligationRef string, in ExtensionRequestInput,
+) (RequestView, error) {
+	if err := requireOverrideProposer(actor); err != nil {
+		return RequestView{}, err
+	}
+	return s.createExtensionRequest(ctx, actor, obligationRef, in,
+		RequestKindExtensionOverride)
+}
+
+func extensionRequestKind(actor auth.Principal) (string, error) {
+	if actor.ID != "" && actor.HasRole(auth.RoleApplicant) {
+		return RequestKindExtension, nil
+	}
+	if err := requireOverrideProposer(actor); err != nil {
+		return "", err
+	}
+	return RequestKindExtensionOverride, nil
+}
+
+func requireOverrideProposer(actor auth.Principal) error {
+	if actor.ID == "" || !actor.HasAnyRole(decisionStaffRoles...) {
+		return domain.NewForbidden(domain.ReasonRoleMissing, "/roles",
+			"caller lacks a role that may propose an extension override")
+	}
+	return nil
+}
+
+func (s *RequestService) createExtensionRequest(ctx context.Context, actor auth.Principal,
+	obligationRef string, in ExtensionRequestInput, kind string,
+) (RequestView, error) {
 	if err := s.validate(); err != nil {
 		return RequestView{}, err
 	}
@@ -66,7 +104,7 @@ func (s *RequestService) CreateExtensionRequest(ctx context.Context, actor auth.
 	var out RequestView
 	proposal := extensionProposal{
 		actor: actor, obligationRef: obligationRef, reason: reason,
-		days: days, day: day, now: now,
+		days: days, day: day, now: now, kind: kind,
 	}
 	err = s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		view, err := s.proposeExtension(ctx, tx, proposal)
@@ -89,6 +127,7 @@ type extensionProposal struct {
 	days          int
 	day           string
 	now           time.Time
+	kind          string
 }
 
 func (s *RequestService) proposeExtension(ctx context.Context, tx pgx.Tx,
@@ -96,18 +135,20 @@ func (s *RequestService) proposeExtension(ctx context.Context, tx pgx.Tx,
 ) (RequestView, error) {
 	actor := proposal.actor
 	obligationRef := proposal.obligationRef
-	record, err := loadOwnedObligationForRequest(ctx, tx, actor, obligationRef)
+	record, err := s.loadExtensionObligation(ctx, tx, actor, obligationRef, proposal.kind)
 	if err != nil {
 		return RequestView{}, err
 	}
 	if err := checkExtensionObligationState(record); err != nil {
 		return RequestView{}, err
 	}
-	if err := checkExtensionOpenRequest(ctx, tx, obligationRef); err != nil {
+	if err := checkExtensionOpenRequest(ctx, tx, proposal.kind, obligationRef); err != nil {
 		return RequestView{}, err
 	}
-	if err := checkExtensionLimit(ctx, tx, record, s.pack.Filing.Extensions.MaxPerObligation); err != nil {
-		return RequestView{}, err
+	if proposal.kind == RequestKindExtension {
+		if err := checkExtensionLimit(ctx, tx, record, s.pack.Filing.Extensions.MaxPerObligation); err != nil {
+			return RequestView{}, err
+		}
 	}
 	ext := s.pack.Filing.Extensions
 	tooLate, err := extensionTooLate(proposal.day, record.EffectiveDueDate, ext.MinDaysBeforeDue, ext.AllowAfterDue)
@@ -130,12 +171,12 @@ func (s *RequestService) proposeExtension(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return RequestView{}, fmt.Errorf("encode extension payload: %w", err)
 	}
-	schedule, err := pinFilingApproval(s.pack, RequestKindExtension)
+	schedule, err := pinFilingApproval(s.pack, proposal.kind)
 	if err != nil {
 		return RequestView{}, fmt.Errorf("pin extension approval chain: %w", err)
 	}
 	req := Request{
-		Reference: newRequestReference(), Kind: RequestKindExtension,
+		Reference: newRequestReference(), Kind: proposal.kind,
 		SubjectKind: RequestSubjectObligation, SubjectReference: obligationRef,
 		SubjectRevision: record.Revision, State: RequestStateProposed,
 		ProposedBy: string(actor.ID), Office: record.Office,
@@ -155,6 +196,30 @@ func (s *RequestService) proposeExtension(ctx context.Context, tx pgx.Tx,
 		return RequestView{}, err
 	}
 	return buildRequestView(req, history)
+}
+
+func (s *RequestService) loadExtensionObligation(ctx context.Context, tx pgx.Tx,
+	actor auth.Principal, obligationRef, kind string,
+) (obligationRecord, error) {
+	if kind == RequestKindExtension {
+		return loadOwnedObligationForRequest(ctx, tx, actor, obligationRef)
+	}
+	record, found, err := loadObligationForRequest(ctx, tx, obligationRef)
+	if err != nil {
+		return obligationRecord{}, err
+	}
+	if !found {
+		return obligationRecord{}, domain.ErrNotFound
+	}
+	if record.ViewState != ViewReady {
+		return obligationRecord{}, registrationViewNotReady()
+	}
+	if string(actor.Office) == "" || !actor.OfficeScoped(actor.Office) ||
+		!StaffScopeAllows(actor, Assignment{Office: record.Office, Segment: record.Segment}, s.pack) {
+		return obligationRecord{}, domain.NewForbidden(domain.ReasonOfficeScope, "/office",
+			"the obligation is outside the caller's office or segment scope")
+	}
+	return record, nil
 }
 
 func loadOwnedObligationForRequest(ctx context.Context, tx pgx.Tx, actor auth.Principal,
@@ -188,9 +253,9 @@ func checkExtensionObligationState(record obligationRecord) error {
 	return nil
 }
 
-func checkExtensionOpenRequest(ctx context.Context, tx pgx.Tx, obligationRef string) error {
+func checkExtensionOpenRequest(ctx context.Context, tx pgx.Tx, kind, obligationRef string) error {
 	var state string
-	err := tx.QueryRow(ctx, requestOpenQuery, RequestKindExtension,
+	err := tx.QueryRow(ctx, requestOpenQuery, kind,
 		RequestSubjectObligation, obligationRef).Scan(&state)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
@@ -478,7 +543,8 @@ func buildRequestView(req Request, history []RequestHistoryEntry) (RequestView, 
 		ProposedBy: req.ProposedBy, Office: req.Office, Reason: req.Reason,
 		Revision: req.Revision, History: history,
 	}
-	if req.Kind == RequestKindExtension {
+	switch req.Kind {
+	case RequestKindExtension, RequestKindExtensionOverride:
 		var payload ExtensionPayload
 		if err := json.Unmarshal(req.Payload, &payload); err != nil {
 			return RequestView{}, fmt.Errorf("decode extension payload for %s: %w", req.Reference, err)
@@ -486,6 +552,18 @@ func buildRequestView(req Request, history []RequestHistoryEntry) (RequestView, 
 		view.RequestedDays = payload.RequestedDays
 		view.CurrentDueDate = payload.CurrentDueDate
 		view.ProposedDueDate = payload.ProposedDueDate
+		view.ReasonCategory = ExtensionReasonCategoryExtension
+		if req.Kind == RequestKindExtensionOverride {
+			view.ReasonCategory = ExtensionReasonCategoryOverride
+		}
+	case RequestKindGroupExtension:
+		var payload GroupExtensionPayload
+		if err := json.Unmarshal(req.Payload, &payload); err != nil {
+			return RequestView{}, fmt.Errorf("decode group extension payload for %s: %w", req.Reference, err)
+		}
+		view.ReturnType = payload.ReturnType
+		view.PeriodStart = payload.PeriodStart
+		view.NewDueDate = payload.NewDueDate
 	}
 	return view, nil
 }

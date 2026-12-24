@@ -33,13 +33,25 @@
         "chain": [
           { "role": "checker", "minimum": 1 }
         ]
+      },
+      "extension_override": {
+        "chain": [
+          { "role": "supervisor", "minimum": 1 },
+          { "role": "commissioner", "minimum": 1 }
+        ]
+      },
+      "group_extension": {
+        "chain": [
+          { "role": "supervisor", "minimum": 1 }
+        ]
       }
     },
     "extensions": {
       "maxPerObligation": 1,
       "days": 30,
       "minDaysBeforeDue": 5,
-      "allowAfterDue": false
+      "allowAfterDue": false,
+      "groupMaxMembers": 450
     },
     "obligationHorizonMonths": 12,
     "dormantPolicy": "waive",
