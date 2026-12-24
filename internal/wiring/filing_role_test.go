@@ -463,12 +463,15 @@ func assertFilingOwnership(t *testing.T, conn *pgx.Conn) {
 		t.Fatalf("Filing relations not owned by owner: %d", got)
 	}
 	if got := queryCount(t, conn,
-		`SELECT count(*) FROM pg_tables WHERE schemaname = $1`, filingSchema); got != 2 {
-		t.Fatalf("Filing tables = %d, want marker and goose_db_version", got)
+		`SELECT count(*) FROM pg_tables WHERE schemaname = $1`, filingSchema); got != 3 {
+		t.Fatalf("Filing tables = %d, want marker, inbox_event and goose_db_version", got)
 	}
-	if got := queryCount(t, conn,
-		`SELECT count(*) FROM pg_tables WHERE schemaname = $1 AND tablename = 'marker'`, filingSchema); got != 1 {
-		t.Fatalf("Filing marker tables = %d, want 1", got)
+	for _, table := range []string{"marker", "inbox_event"} {
+		if got := queryCount(t, conn,
+			`SELECT count(*) FROM pg_tables WHERE schemaname = $1 AND tablename = $2`,
+			filingSchema, table); got != 1 {
+			t.Fatalf("Filing %s tables = %d, want 1", table, got)
+		}
 	}
 	if got := queryCount(t, conn, `
 		SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
