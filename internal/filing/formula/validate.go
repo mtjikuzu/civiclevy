@@ -531,7 +531,7 @@ func holdsWholeOperator(operator string, left int64, right any) (bool, error) {
 	return applyOrder(operator, compareInt64(left, rightValue))
 }
 
-func holdsTextOperator(operator string, left string, right any) (bool, error) {
+func holdsTextOperator(operator, left string, right any) (bool, error) {
 	rightValue, ok := right.(string)
 	if !ok {
 		return false, fmt.Errorf("%w: compared values are different types", ErrInvalidValue)

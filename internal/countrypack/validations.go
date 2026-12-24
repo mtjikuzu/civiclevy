@@ -114,7 +114,7 @@ func (p *Pack) checkEqualsComputed(rule *ValidationRule, fields map[string]Retur
 	label := validationLabel(rule)
 	if rule.Left != "" || rule.Operator != "" || rule.Right != "" || rule.Value != "" ||
 		rule.Schedule != "" || rule.Column != "" || rule.Name != "" || rule.Expression != "" {
-		return invalid(setting, label+" has fields for another kind")
+		return invalid(setting, label+reasonFieldsForAnotherKind)
 	}
 	if rule.Tolerance < 0 {
 		return invalid(setting, label+" has negative tolerance")
@@ -133,7 +133,7 @@ func (p *Pack) checkCompare(rule *ValidationRule, fields map[string]ReturnField,
 	label := validationLabel(rule)
 	if rule.Target != "" || rule.Tolerance != 0 || rule.Schedule != "" || rule.Column != "" ||
 		rule.Name != "" || rule.Expression != "" {
-		return invalid(setting, label+" has fields for another kind")
+		return invalid(setting, label+reasonFieldsForAnotherKind)
 	}
 	left, ok := fields[rule.Left]
 	if rule.Left == "" || !ok {
@@ -193,7 +193,7 @@ func (p *Pack) checkScheduleSumEquals(rule *ValidationRule, fields map[string]Re
 func checkScheduleSumShape(rule *ValidationRule, label, setting string) error {
 	if rule.Left != "" || rule.Operator != "" || rule.Right != "" || rule.Value != "" ||
 		rule.Name != "" || rule.Expression != "" {
-		return invalid(setting, label+" has fields for another kind")
+		return invalid(setting, label+reasonFieldsForAnotherKind)
 	}
 	if rule.Tolerance < 0 {
 		return invalid(setting, label+" has negative tolerance")
@@ -207,7 +207,7 @@ func checkScheduleSumShape(rule *ValidationRule, label, setting string) error {
 func (p *Pack) checkRowCompare(rule *ValidationRule, setting string) error {
 	label := validationLabel(rule)
 	if rule.Target != "" || rule.Tolerance != 0 || rule.Column != "" || rule.Name != "" || rule.Expression != "" {
-		return invalid(setting, label+" has fields for another kind")
+		return invalid(setting, label+reasonFieldsForAnotherKind)
 	}
 	if strings.TrimSpace(rule.Schedule) == "" || strings.TrimSpace(rule.Left) == "" {
 		return invalid(setting, label+" needs schedule and left column")
@@ -225,7 +225,7 @@ func (p *Pack) checkGuard(rule *ValidationRule, guardInputs []celguard.Input, se
 	label := validationLabel(rule)
 	if rule.Target != "" || rule.Tolerance != 0 || rule.Left != "" || rule.Operator != "" ||
 		rule.Right != "" || rule.Value != "" || rule.Schedule != "" || rule.Column != "" {
-		return invalid(setting, label+" has fields for another kind")
+		return invalid(setting, label+reasonFieldsForAnotherKind)
 	}
 	if strings.TrimSpace(rule.Name) == "" || strings.TrimSpace(rule.Expression) == "" {
 		return invalid(setting, label+" guard needs name and expression")
@@ -253,7 +253,10 @@ func validationGuardInputs(fields []ReturnField) []celguard.Input {
 	return inputs
 }
 
-const celGuardStringType = "string"
+const (
+	celGuardStringType         = "string"
+	reasonFieldsForAnotherKind = " has fields for another kind"
+)
 
 func validationGuardType(fieldType string) string {
 	switch fieldType {

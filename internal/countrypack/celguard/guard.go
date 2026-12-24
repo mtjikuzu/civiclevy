@@ -322,7 +322,7 @@ func structChildren(s celast.StructExpr) []celast.Expr {
 	return children
 }
 
-func collectIdentifiers(e celast.Expr, names map[string]bool, locals map[string]bool) {
+func collectIdentifiers(e celast.Expr, names, locals map[string]bool) {
 	if e == nil {
 		return
 	}
