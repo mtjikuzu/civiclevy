@@ -2,9 +2,11 @@ package registration
 
 import (
 	"context"
+	"errors"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/outbound"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
@@ -19,6 +21,21 @@ func assignedBoundary(ctx context.Context, db store.DBTX, ref string) (string, e
  FROM party p JOIN segmentation_decision d ON p.reference=d.party
  WHERE p.reference=$1 AND d.size<>'' ORDER BY d.profile_revision LIMIT 1`, ref).Scan(&boundary)
 	return boundary, err
+}
+
+func assignedBoundaryOrEmpty(ctx context.Context, db store.DBTX, ref string) (string, error) {
+	boundary, err := assignedBoundary(ctx, db, ref)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return boundary, err
+}
+
+func assignmentBoundary(decision countrypack.SegmentationDecision) string {
+	if decision.ServiceGroup == countrypack.ServiceGroupHNWI {
+		return decision.ServiceGroup
+	}
+	return decision.Size
 }
 
 func saveSegmentRecommendation(ctx context.Context, db store.DBTX, r segmentRecommendation) error {

@@ -148,6 +148,8 @@ type TransitionData struct {
 	TaxpayerReference     string       `json:"taxpayer_reference,omitempty"`
 	TIN                   string       `json:"tin,omitempty"`
 	TaxpayerRevision      int          `json:"taxpayer_revision,omitempty"`
+	Segment               string       `json:"segment,omitempty"`
+	PreviousSegment       string       `json:"previous_segment,omitempty"`
 
 	YearEndPeriod *domain.YearEndPeriod `json:"transitional_period,omitempty"`
 }
@@ -169,23 +171,28 @@ type TaskPayload struct {
 
 // Transition is one lifecycle step to append to the outbox.
 type Transition struct {
-	DetailChange         *DetailChange
-	Subject              string
-	TargetKind           string
-	Revision             int
-	Action               string
-	PreviousState        string
-	NextState            string
-	ChangedFields        []string
-	Actor                string
-	Office               string
-	Outcome              string
-	Reason               string
-	Purpose              string
-	BasisReference       string
-	Channel              string
-	CorrelationReference string
-	Time                 time.Time
+	DetailChange          *DetailChange
+	Subject               string
+	TargetKind            string
+	Revision              int
+	Action                string
+	PreviousState         string
+	NextState             string
+	ChangedFields         []string
+	Actor                 string
+	Office                string
+	Outcome               string
+	Reason                string
+	Purpose               string
+	BasisReference        string
+	Channel               string
+	CorrelationReference  string
+	RegistrationReference string
+	TaxpayerReference     string
+	EffectiveDate         string
+	Segment               string
+	PreviousSegment       string
+	Time                  time.Time
 }
 
 // TaskEscalation is one overdue task notice escalation appended to the
@@ -632,9 +639,13 @@ func EventID(subject string, revision, sequence int, action, previousState, next
 
 // NewEvent builds the CloudEvents 1.0 envelope for t at sequence.
 func NewEvent(t Transition, sequence int) Event {
-	var registration string
-	if t.DetailChange != nil {
+	registration := t.RegistrationReference
+	if registration == "" && t.DetailChange != nil {
 		registration = t.Subject
+	}
+	orderingKey := registration
+	if orderingKey == "" {
+		orderingKey = t.TaxpayerReference
 	}
 	fields := t.ChangedFields
 	if fields == nil {
@@ -653,7 +664,7 @@ func NewEvent(t Transition, sequence int) Event {
 			SchemaVersion:         1,
 			Target:                t.Subject,
 			RegistrationReference: registration,
-			OrderingKey:           registration,
+			OrderingKey:           orderingKey,
 			DetailChange:          t.DetailChange,
 			TargetKind:            t.TargetKind,
 			Revision:              t.Revision,
@@ -669,6 +680,10 @@ func NewEvent(t Transition, sequence int) Event {
 			BasisReference:        t.BasisReference,
 			Channel:               t.Channel,
 			CorrelationReference:  t.CorrelationReference,
+			TaxpayerReference:     t.TaxpayerReference,
+			EffectiveDate:         t.EffectiveDate,
+			Segment:               t.Segment,
+			PreviousSegment:       t.PreviousSegment,
 		},
 	}
 }

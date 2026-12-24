@@ -192,7 +192,10 @@ func (s filingDestinationSender) Send(ctx context.Context, destination string, e
 		}
 		return s.deliverInstruction(ctx, destination, event)
 	case filing.EventTypeFilingRegistrationStart, filing.EventTypeTypeRegistrationActivated,
-		filing.EventTypeAccountBound, filing.EventTypeDetailsApproved:
+		filing.EventTypeAccountBound, filing.EventTypeDetailsApproved,
+		filing.EventTypeOfficeAssigned, filing.EventTypeTransferAccepted,
+		filing.EventTypeSegmentationRecorded, filing.EventTypeAnnualSegmentation,
+		filing.EventTypeTransferSegmentChanged:
 		if s.inbox == nil {
 			return fmt.Errorf("filing inbox unavailable for %s", event.Type)
 		}

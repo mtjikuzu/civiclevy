@@ -117,6 +117,10 @@ func (p *ViewProjector) Apply(ctx context.Context, tx pgx.Tx, event Event) error
 		return p.applyAccountBound(ctx, tx, event, payload)
 	case EventTypeDetailsApproved:
 		return nil
+	case EventTypeOfficeAssigned, EventTypeTransferAccepted,
+		EventTypeSegmentationRecorded, EventTypeAnnualSegmentation,
+		EventTypeTransferSegmentChanged:
+		return p.applyAssignment(ctx, tx, event, payload)
 	default:
 		return nil
 	}
@@ -518,6 +522,112 @@ func appendFact(ctx context.Context, tx pgx.Tx, ref string, fact viewFact, fallb
 		return fmt.Errorf("insert %s registration fact for %s: %w", fact.Kind, ref, err)
 	}
 	return nil
+}
+
+func (p *ViewProjector) applyAssignment(ctx context.Context, tx pgx.Tx, event Event, payload inboxPayload) error {
+	rows, err := assignmentViews(ctx, tx, payload)
+	if err != nil {
+		return err
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	now := p.clock.Now().UTC()
+	effectiveFrom := payload.EffectiveDate
+	for _, row := range rows {
+		if err := p.applyAssignmentRow(ctx, tx, event.ID, payload, effectiveFrom, now, row); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p *ViewProjector) applyAssignmentRow(ctx context.Context, tx pgx.Tx, eventID string,
+	payload inboxPayload, effectiveFrom string, now time.Time, row assignmentView) error {
+	office, segment := row.office, row.segment
+	if payload.Office != "" {
+		office = payload.Office
+	}
+	if payload.Segment != "" {
+		segment = payload.Segment
+	}
+	if office == row.office && segment == row.segment {
+		return nil
+	}
+	_, err := tx.Exec(ctx,
+		`UPDATE registration_view SET office = $2, segment = $3, revision = revision + 1
+		 WHERE registration_reference = $1`, row.reference, office, segment)
+	if err != nil {
+		return fmt.Errorf("update assignment on registration view %s: %w", row.reference, err)
+	}
+	partyReference := row.partyReference
+	if partyReference == "" {
+		partyReference, err = latestAssignmentParty(ctx, tx, row.reference)
+		if err != nil {
+			return err
+		}
+	}
+	fact := viewFact{
+		Kind:          FactAssignment,
+		EffectiveFrom: effectiveFrom,
+		Value: assignmentFactValue{
+			Office: office, Segment: segment,
+			OwnerPrincipal: row.owner, PartyReference: partyReference,
+		},
+		SourceEvent: eventID,
+		RecordedAt:  now,
+	}
+	return appendFact(ctx, tx, row.reference, fact, now)
+}
+
+type assignmentView struct {
+	reference      string
+	office         string
+	segment        string
+	owner          string
+	partyReference string
+}
+
+func assignmentViews(ctx context.Context, tx pgx.Tx, payload inboxPayload) ([]assignmentView, error) {
+	base := `SELECT registration_reference, office, segment, owner_principal,
+		COALESCE((SELECT f.value->>'party_reference' FROM registration_view_fact f
+		 WHERE f.registration_reference = registration_view.registration_reference
+		   AND f.kind = 'assignment' ORDER BY f.id DESC LIMIT 1), '')
+		FROM registration_view WHERE `
+	var rows pgx.Rows
+	var err error
+	switch {
+	case payload.RegistrationReference != "":
+		rows, err = tx.Query(ctx, base+`registration_reference = $1 ORDER BY registration_reference FOR UPDATE`,
+			payload.RegistrationReference)
+	case payload.TaxpayerReference != "":
+		rows, err = tx.Query(ctx, base+`taxpayer_reference = $1 ORDER BY registration_reference FOR UPDATE`,
+			payload.TaxpayerReference)
+	case payload.Target != "":
+		rows, err = tx.Query(ctx, base+`(registration_reference = $1 OR taxpayer_reference = $1 OR EXISTS (
+				SELECT 1 FROM registration_view_fact f
+				WHERE f.registration_reference = registration_view.registration_reference
+				  AND f.kind = $2 AND f.value->>'party_reference' = $1))
+			ORDER BY registration_reference FOR UPDATE`, payload.Target, FactAssignment)
+	default:
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("find registration views for assignment: %w", err)
+	}
+	defer rows.Close()
+	var out []assignmentView
+	for rows.Next() {
+		var row assignmentView
+		if err := rows.Scan(&row.reference, &row.office, &row.segment, &row.owner, &row.partyReference); err != nil {
+			return nil, fmt.Errorf("scan assignment registration view: %w", err)
+		}
+		out = append(out, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate assignment registration views: %w", err)
+	}
+	return out, nil
 }
 
 func (p *ViewProjector) applyAccountBound(ctx context.Context, tx pgx.Tx, event Event, payload inboxPayload) error {

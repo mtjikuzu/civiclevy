@@ -53,6 +53,8 @@ var filingDestinationGrant = auth.Principal{Fields: []string{
 	"/effective_date",
 	"/schema_id",
 	"/schema_version",
+	"/segment",
+	"/previous_segment",
 	"/task_id",
 	"/ordering_key",
 	"/task_payload",
@@ -171,5 +173,10 @@ func filingInboxSubscriptions() []delivery.Subscription {
 		{EventType: filing.EventTypeTypeRegistrationActivated},
 		{EventType: filing.EventTypeAccountBound},
 		{EventType: filing.EventTypeDetailsApproved},
+		{EventType: filing.EventTypeOfficeAssigned},
+		{EventType: filing.EventTypeTransferAccepted},
+		{EventType: filing.EventTypeSegmentationRecorded},
+		{EventType: filing.EventTypeAnnualSegmentation},
+		{EventType: filing.EventTypeTransferSegmentChanged},
 	}
 }

@@ -16,24 +16,29 @@ import (
 // HistoryRecord is one append-only change history entry. TargetRevision is
 // stored as NULL when zero, meaning the revision is not known.
 type HistoryRecord struct {
-	DetailChange         *outbox.DetailChange
-	Target               string
-	TargetKind           string
-	TargetRevision       int
-	PreviousRevision     int
-	Action               string
-	Actor                domain.PrincipalID
-	Office               string
-	Outcome              string
-	PreviousState        string
-	NextState            string
-	ChangedFields        []string
-	Reason               string
-	Purpose              string
-	BasisReference       string
-	Channel              string
-	CorrelationReference string
-	Metadata             map[string]any
+	DetailChange          *outbox.DetailChange
+	Target                string
+	TargetKind            string
+	TargetRevision        int
+	PreviousRevision      int
+	Action                string
+	Actor                 domain.PrincipalID
+	Office                string
+	Outcome               string
+	PreviousState         string
+	NextState             string
+	ChangedFields         []string
+	Reason                string
+	Purpose               string
+	BasisReference        string
+	Channel               string
+	CorrelationReference  string
+	Metadata              map[string]any
+	RegistrationReference string
+	TaxpayerReference     string
+	EffectiveDate         string
+	Segment               string
+	PreviousSegment       string
 }
 
 // HistoryEntry is a stored history row including its recorded instant.
@@ -118,23 +123,28 @@ func (w *Writer) WriteHistory(ctx context.Context, db store.DBTX, r HistoryRecor
 		}
 	}
 	if _, err := outbox.AppendTransition(ctx, db, outbox.Transition{
-		Subject:              r.Target,
-		DetailChange:         r.DetailChange,
-		TargetKind:           r.TargetKind,
-		Revision:             r.TargetRevision,
-		Action:               r.Action,
-		PreviousState:        r.PreviousState,
-		NextState:            r.NextState,
-		ChangedFields:        fields,
-		Actor:                string(r.Actor),
-		Office:               r.Office,
-		Outcome:              r.Outcome,
-		Reason:               r.Reason,
-		Purpose:              r.Purpose,
-		BasisReference:       r.BasisReference,
-		Channel:              r.Channel,
-		CorrelationReference: r.CorrelationReference,
-		Time:                 now,
+		Subject:               r.Target,
+		DetailChange:          r.DetailChange,
+		TargetKind:            r.TargetKind,
+		Revision:              r.TargetRevision,
+		Action:                r.Action,
+		PreviousState:         r.PreviousState,
+		NextState:             r.NextState,
+		ChangedFields:         fields,
+		Actor:                 string(r.Actor),
+		Office:                r.Office,
+		Outcome:               r.Outcome,
+		Reason:                r.Reason,
+		Purpose:               r.Purpose,
+		BasisReference:        r.BasisReference,
+		Channel:               r.Channel,
+		CorrelationReference:  r.CorrelationReference,
+		RegistrationReference: r.RegistrationReference,
+		TaxpayerReference:     r.TaxpayerReference,
+		EffectiveDate:         r.EffectiveDate,
+		Segment:               r.Segment,
+		PreviousSegment:       r.PreviousSegment,
+		Time:                  now,
 	}); err != nil {
 		return fmt.Errorf("write lifecycle event: %w", err)
 	}

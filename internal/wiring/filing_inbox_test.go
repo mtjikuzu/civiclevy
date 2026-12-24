@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync/atomic"
@@ -291,4 +292,56 @@ func insertRawRegistryEvent(t *testing.T, st *store.Store, event rawRegistryEven
 		t.Fatalf("insert raw event: %v", err)
 	}
 	return event.ID
+}
+
+func TestFilingInboxReceivesAssignmentEvents(t *testing.T) {
+	t.Parallel()
+	_, registry, filingStore := openModuleStores(t)
+	dispatcher := buildFilingDispatcher(t, registry, filingStore, nil)
+	events := []struct {
+		eventType, action string
+		extra             map[string]any
+	}{
+		{filing.EventTypeOfficeAssigned, "office_assigned", map[string]any{
+			"office": "B", "segment": "large", "previous_segment": "small",
+			"taxpayer_reference": "taxpayer-1",
+		}},
+		{filing.EventTypeTransferAccepted, "transfer_accepted", map[string]any{
+			"office": "B", "segment": "large", "taxpayer_reference": "taxpayer-1",
+		}},
+		{filing.EventTypeSegmentationRecorded, "segmentation_recorded", map[string]any{
+			"office": "A", "segment": "small", "taxpayer_reference": "taxpayer-1",
+		}},
+		{filing.EventTypeAnnualSegmentation, "annual_segmentation", map[string]any{
+			"office": "A", "segment": "small", "taxpayer_reference": "taxpayer-1",
+		}},
+		{filing.EventTypeTransferSegmentChanged, "transfer_segment_changed", map[string]any{
+			"office": "A", "segment": "small", "taxpayer_reference": "taxpayer-1",
+		}},
+	}
+	for i, item := range events {
+		subject := fmt.Sprintf("party-assignment-%d", i)
+		data := map[string]any{
+			"schema_id": "TransitionData", "schema_version": 1,
+			"action": item.action, "target": subject, "target_kind": "party",
+			"revision": 1, "previous_state": "A", "next_state": "B",
+			"changed_fields": []string{"office", "segment"},
+			"effective_date": "2027-01-15",
+		}
+		for key, value := range item.extra {
+			data[key] = value
+		}
+		insertRawRegistryEvent(t, registry, rawRegistryEvent{
+			ID:      fmt.Sprintf("evt-filing-assignment-%d", i),
+			Type:    item.eventType,
+			Subject: subject,
+			Data:    data,
+		})
+	}
+	if _, err := dispatcher.DispatchDue(t.Context()); err != nil {
+		t.Fatalf("DispatchDue: %v", err)
+	}
+	if got := filingInboxRows(t, filingStore); got != len(events) {
+		t.Fatalf("inbox_event rows after assignment events = %d, want %d", got, len(events))
+	}
 }

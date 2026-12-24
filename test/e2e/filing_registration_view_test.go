@@ -53,8 +53,8 @@ func TestFilingF1bRegistrationViewFromSnapshotThroughWiring(t *testing.T) {
 	if err := a.filingStore.QueryRow(t.Context(), `SELECT count(*) FROM inbox_event`).Scan(&inboxRows); err != nil {
 		t.Fatalf("count Filing inbox rows: %v", err)
 	}
-	if inboxRows != 1 {
-		t.Fatalf("Filing inbox rows = %d, want the activation delivery", inboxRows)
+	if inboxRows != 2 {
+		t.Fatalf("Filing inbox rows = %d, want the activation and segmentation deliveries", inboxRows)
 	}
 	var facts, assignmentFacts int
 	if err := a.filingStore.QueryRow(t.Context(),
