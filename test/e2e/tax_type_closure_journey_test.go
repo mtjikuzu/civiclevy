@@ -92,29 +92,6 @@ type j30BalanceSnapshot struct {
 	ReceivedAt      string `json:"received_at"`
 }
 
-// j30FilingInstruction is the queued Filing truncation instruction.
-type j30FilingInstruction struct {
-	Reference       string            `json:"reference"`
-	CaseReference   string            `json:"case_reference"`
-	Taxpayer        string            `json:"taxpayer"`
-	EffectiveDate   string            `json:"effective_date"`
-	DueIntervalDays int               `json:"due_interval_days"`
-	Instruction     string            `json:"instruction"`
-	Targets         []j30FilingTarget `json:"targets"`
-}
-
-type j30FilingTarget struct {
-	Registration      string `json:"registration"`
-	TaxType           string `json:"tax_type"`
-	Frequency         string `json:"frequency"`
-	FinalPeriodStart  string `json:"final_period_start"`
-	OriginalPeriodEnd string `json:"original_period_end"`
-	Obligation        string `json:"obligation"`
-	FinalPeriodEnd    string `json:"final_period_end"`
-	DueDate           string `json:"due_date"`
-	CancelledFrom     string `json:"cancelled_from"`
-}
-
 type j30VerificationResult struct {
 	SignatureValid bool `json:"signature_valid"`
 	Lapsed         bool `json:"lapsed"`
@@ -550,7 +527,7 @@ func j30Snapshot(t *testing.T, a *app, fx j30Fixture, request string) j30State {
 		reservations:           j30Count(t, a, `SELECT count(*) FROM registration_reservation WHERE registration = $1 AND holder_kind = 'closure'`, fx.vatRef),
 		balanceGate:            j30Scalar(t, a, `SELECT COALESCE((SELECT outcome || ':' || reason FROM deregistration_clearance_gate WHERE case_ref = $1 AND gate_kind = 'balances'), 'none')`, request),
 		snapshots:              j30Count(t, a, `SELECT count(*) FROM registration_balance_snapshot WHERE registration = $1`, fx.vatRef),
-		truncations:            j30Count(t, a, `SELECT count(*) FROM deregistration_filing_instruction WHERE case_ref = $1 AND instruction = 'truncate'`, request),
+		truncations:            storedFilingInstructionCount(t, a, "truncate", request, "", ""),
 		vatCredential:          j30Credential(t, a, fx.taxpayerRef, "tax_type", "vat"),
 		incomeCredential:       j30Credential(t, a, fx.taxpayerRef, "tax_type", "income_tax"),
 		registrationCredential: j30Credential(t, a, fx.taxpayerRef, "registration", ""),
@@ -714,9 +691,7 @@ func j30DailyRun(t *testing.T, a *app, day string) {
 
 func j30AssertTruncation(t *testing.T, a *app, fx j30Fixture, request, today string) {
 	t.Helper()
-	var instruction j30FilingInstruction
-	j30Decode(t, httpResult{Body: []byte(j30Scalar(t, a,
-		`SELECT payload::text FROM deregistration_filing_instruction WHERE case_ref = $1 AND instruction = 'truncate'`, request))}, &instruction)
+	instruction := storedFilingFinalPeriodInstruction(t, a, request)
 	j30Require(t, "truncation instruction",
 		instruction.Reference == request+"-filing-truncate" && instruction.CaseReference == request &&
 			instruction.Taxpayer == fx.taxpayerRef && instruction.EffectiveDate == today &&

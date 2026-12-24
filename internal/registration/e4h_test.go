@@ -2,7 +2,6 @@ package registration
 
 import (
 	"net/http"
-	"strconv"
 	"testing"
 	"time"
 )
@@ -65,28 +64,34 @@ func e4hProposeClose(t *testing.T, fx *e4hFixture, reference, eventDate string) 
 	return decodeTypeStatusRequest(t, propose)
 }
 
-// requireStoredFinalPeriod checks the durable truncate instruction a closure
-// case leaves for Filing: exactly one, naming the case's registration, with the
-// stated final period, due date and missing-return obligations.
-func requireStoredFinalPeriod(t *testing.T, fx *e4hFixture, caseRef, periodEnd, due string, missing ...string) {
+// requireStoredFinalPeriod checks the truncate instruction Filing's simulated
+// queue delivers for a closure case: exactly one, naming the case's
+// registration, with the stated final period, due date and missing returns.
+func requireStoredFinalPeriod(t *testing.T, fx *e4hFixture, caseRef, periodEnd, due string,
+	missing ...string,
+) FilingFinalPeriodInstruction {
 	t.Helper()
-	requireRows(t, fx.s, "stored truncate instructions", 1,
-		`SELECT count(*) FROM deregistration_filing_instruction
-		 WHERE case_ref=$1 AND instruction='truncate'
-		   AND payload #>> '{targets,0,registration}' = $2
-		   AND payload #>> '{targets,0,final_period_end}' = $3
-		   AND payload #>> '{targets,0,due_date}' = $4
-		   AND jsonb_array_length(payload #> '{targets,0,missing_returns}') = $5`,
-		caseRef, fx.vat.Reference, periodEnd, due, len(missing))
+	matched := make([]FilingFinalPeriodInstruction, 0, 1)
+	for _, instruction := range fx.filing.FinalPeriodInstructions() {
+		if instruction.CaseReference == caseRef && instruction.Instruction == FilingInstructionTruncate {
+			matched = append(matched, instruction)
+		}
+	}
+	requireEqual(t, "stored truncate instructions", int64(len(matched)), 1)
+	instruction := matched[0]
+	requireEqual(t, "truncate targets", int64(len(instruction.Targets)), 1)
+	target := instruction.Targets[0]
+	requireEqual(t, "truncate registration", target.Registration, fx.vat.Reference)
+	requireEqual(t, "truncate final period end", target.FinalPeriodEnd, periodEnd)
+	requireEqual(t, "truncate due date", target.DueDate, due)
+	requireEqual(t, "truncate missing returns", int64(len(target.MissingReturns)), int64(len(missing)))
 	for i, obligation := range missing {
-		requireRows(t, fx.s, "stored missing return "+obligation, 1,
-			`SELECT count(*) FROM deregistration_filing_instruction
-			 WHERE case_ref=$1 AND payload #>> ARRAY['targets','0','missing_returns',$2::text,'obligation'] = $3`,
-			caseRef, strconv.Itoa(i), obligation)
+		requireEqual(t, "truncate missing return "+obligation, target.MissingReturns[i].Obligation, obligation)
 	}
 	requireRows(t, fx.s, "case proposal history", 1,
 		`SELECT count(*) FROM history_record WHERE target=$1 AND action='type_status_proposed' AND actor='principal-maker-a' AND reason='type cessation'`,
 		fx.vat.Reference)
+	return instruction
 }
 
 func TestE4hCase1GivenVATEnding18JuneAndCaseOpened20JuneThenDue30JuneAndJulyCancelled(t *testing.T) {
@@ -117,11 +122,11 @@ func TestE4hCase1GivenVATEnding18JuneAndCaseOpened20JuneThenDue30JuneAndJulyCanc
 		final.PeriodEnd != "2026-06-18" || final.DueDate != "2026-06-30" {
 		t.Fatalf("missing final return = %+v, want clipped June due 30 June", final)
 	}
-	requireStoredFinalPeriod(t, fx, statusReq.Reference, "2026-06-18", "2026-06-30", "vat-2026-06")
-	requireRows(t, fx.s, "case opening day on the stored instruction", 1,
-		`SELECT count(*) FROM deregistration_filing_instruction WHERE case_ref=$1 AND payload->>'created_at' LIKE '2026-06-20%' AND (payload->>'due_interval_days')::int = 10`, statusReq.Reference)
-	requireRows(t, fx.s, "July cancellation on the stored instruction", 1,
-		`SELECT count(*) FROM deregistration_filing_instruction WHERE case_ref=$1 AND payload #>> '{targets,0,cancelled_from}' = '2026-07-01'`, statusReq.Reference)
+	instruction := requireStoredFinalPeriod(t, fx, statusReq.Reference, "2026-06-18", "2026-06-30", "vat-2026-06")
+	if got := localDay(fx.s.pack, instruction.CreatedAt); got != "2026-06-20" || instruction.DueIntervalDays != 10 {
+		t.Fatalf("stored instruction created on %s with due interval %d, want 2026-06-20 and 10", got, instruction.DueIntervalDays)
+	}
+	requireEqual(t, "July cancellation on the stored instruction", instruction.Targets[0].CancelledFrom, "2026-07-01")
 }
 
 func TestE4hCase2GivenMissingMayAndExistingFinalJuneWhenClearanceOpensThenOnlyMayRequestedOnceDue28June(t *testing.T) {
@@ -177,16 +182,13 @@ func TestE4hCase2GivenMissingMayAndExistingFinalJuneWhenClearanceOpensThenOnlyMa
 	if got := len(fx.sim.PreparedReturns()); got != 1 {
 		t.Fatalf("prepared returns after approval replay = %d, want 1", got)
 	}
-	if got := scalarInt(t, fx.s.store,
-		`SELECT count(*) FROM deregistration_filing_instruction
-		 WHERE case_ref = $1 AND instruction = 'truncate'`, statusReq.Reference); got != 1 {
+	dispatchClosure(t, fx.s)
+	if got := len(fx.filing.FinalPeriodInstructions()); got != 1 {
 		t.Fatalf("persisted truncate instructions = %d, want 1", got)
 	}
 	// The stored instruction asks for May once and never for the existing June
 	// return or the July return that the cancellation covers.
 	requireStoredFinalPeriod(t, fx, statusReq.Reference, "2026-06-18", "2026-06-28", "vat-2026-05")
-	requireRows(t, fx.s, "stored instructions mentioning June or July returns", 0,
-		`SELECT count(*) FROM deregistration_filing_instruction WHERE case_ref=$1 AND payload #>> '{targets,0,missing_returns}' ~ 'vat-2026-0[67]'`, statusReq.Reference)
 }
 
 func assertOnlyMayPrepared(t *testing.T, fx *e4hFixture) {
