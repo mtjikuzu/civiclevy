@@ -949,7 +949,7 @@ func (s *Service) applyApprovedStatusTransition(ctx context.Context, tx pgx.Tx, 
 	if !updated {
 		return refuse(dec.data.partyInfo.Reference, dec.data.partyInfo.Office, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, "taxpayer status changed concurrently"))
 	}
-	return s.writeHistoryMetadata(ctx, tx, historyInput{target: dec.data.taxpayer.Reference, revision: dec.revision, action: event.Action, actor: actor.ID, office: dec.data.partyInfo.Office, previous: event.PreviousState, next: event.NextState, changed: changedFields, reason: reason, purpose: purposeTaxpayerStatus, channel: channelStaff, requestID: requestID, metadata: historyMetadata})
+	return s.writeHistoryMetadata(ctx, tx, historyInput{target: dec.data.taxpayer.Reference, revision: dec.revision, action: event.Action, actor: actor.ID, office: dec.data.partyInfo.Office, previous: event.PreviousState, next: event.NextState, changed: changedFields, reason: reason, purpose: purposeTaxpayerStatus, channel: channelStaff, requestID: requestID, metadata: historyMetadata, taxpayerReference: dec.data.taxpayer.Reference, effectiveDate: today})
 }
 
 func (s *Service) recordApprovalSideEffects(ctx context.Context, tx pgx.Tx, in parentDecisionRun) error {

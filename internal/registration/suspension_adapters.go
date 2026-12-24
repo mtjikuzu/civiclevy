@@ -68,6 +68,7 @@ type FilingPauseInstruction struct {
 	Taxpayer      string    `json:"taxpayer"`
 	TaxType       string    `json:"tax_type"`
 	Instruction   string    `json:"instruction"`
+	EffectiveDate string    `json:"effective_date,omitempty"`
 	CreatedAt     time.Time `json:"created_at"`
 }
 
