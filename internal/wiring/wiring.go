@@ -131,9 +131,11 @@ func Build(st *store.Store, pack *countrypack.Pack, c clock.Clock, getenv func(s
 	}
 	filingSimulation := simulatedfiling.NewLocalFilingSimulation()
 	suspensionFiling := simulatedfiling.NewLocalSuspensionFilingAdapter()
+	filingProjection := simulatedfiling.NewLocalScheduleProjection()
 	regOpts = append(regOpts,
 		registration.WithFilingSimulation(filingSimulation),
 		registration.WithSuspensionFilingPort(suspensionFiling),
+		registration.WithOpenedPeriodsPort(filingProjection),
 	)
 	regSvc := registration.NewService(st, pack, dupSvc, taxpayerAllocator{svc: tinSvc}, writer, c,
 		regOpts...)
