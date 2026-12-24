@@ -88,6 +88,18 @@ func TestSignedNewSignerValidationErrors(t *testing.T) {
 func TestSignedSignerAccessorsAndStableSerials(t *testing.T) {
 	t.Parallel()
 	signer, pack := e9aSigner(t)
+	assertSignerAccessors(t, signer, pack)
+	base := IssueInput{
+		IssuanceKey: "registration:evt-1", Kind: KindRegistration, Taxpayer: "taxpayer-1",
+		TIN: "TIN-1", RegistrationReference: "app-1", EffectiveDate: "2026-06-18",
+		IssuedAt: testNow,
+	}
+	assertStableRegistrationSerial(t, signer, pack, base)
+	assertTaxTypeSerial(t, signer, pack, base)
+}
+
+func assertSignerAccessors(t *testing.T, signer *Signer, pack *countrypack.Pack) {
+	t.Helper()
 	var nilSigner *Signer
 	if nilSigner.PublicKey() != nil || nilSigner.KeyID() != "" {
 		t.Fatal("nil signer accessors must return zero values")
@@ -106,11 +118,10 @@ func TestSignedSignerAccessorsAndStableSerials(t *testing.T) {
 	if _, err := (&Signer{}).Sign(IssueInput{}); err == nil {
 		t.Fatal("empty signer Sign = nil, want error")
 	}
-	base := IssueInput{
-		IssuanceKey: "registration:evt-1", Kind: KindRegistration, Taxpayer: "taxpayer-1",
-		TIN: "TIN-1", RegistrationReference: "app-1", EffectiveDate: "2026-06-18",
-		IssuedAt: testNow,
-	}
+}
+
+func assertStableRegistrationSerial(t *testing.T, signer *Signer, pack *countrypack.Pack, base IssueInput) {
+	t.Helper()
 	first, err := signer.Sign(base)
 	if err != nil {
 		t.Fatalf("sign registration: %v", err)
@@ -125,6 +136,10 @@ func TestSignedSignerAccessorsAndStableSerials(t *testing.T) {
 	if first.Document.CredentialSubject.TaxType != "" {
 		t.Fatalf("registration subject tax type = %q, want empty", first.Document.CredentialSubject.TaxType)
 	}
+}
+
+func assertTaxTypeSerial(t *testing.T, signer *Signer, pack *countrypack.Pack, base IssueInput) {
+	t.Helper()
 	tax := base
 	tax.Kind = KindTaxType
 	tax.TaxType = "vat"
@@ -325,7 +340,7 @@ func e9aSignedIssueRequest(t *testing.T, signer *Signer, issuanceKey, taxpayer s
 
 func TestSignedIssueSignedPersistsAndDeduplicates(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewAdmin(t)
 	seedTaxpayer(t, st, "taxpayer-signed-1")
 	signer, _ := e9aSigner(t)
 	req := e9aSignedIssueRequest(t, signer, "registration:evt-1", "taxpayer-signed-1")
@@ -365,7 +380,7 @@ func TestSignedIssueSignedPersistsAndDeduplicates(t *testing.T) {
 
 func TestSignedIssueSignedValidationAndErrorPaths(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewAdmin(t)
 	seedTaxpayer(t, st, "taxpayer-signed-2")
 	signer, _ := e9aSigner(t)
 	valid := e9aSignedIssueRequest(t, signer, "registration:evt-2", "taxpayer-signed-2")
@@ -519,7 +534,7 @@ var _ store.DBTX = signedRowsDB{}
 
 func TestSignedListSignedQueryAndScanErrorPaths(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewAdmin(t)
 	seedTaxpayer(t, st, "taxpayer-signed-3")
 	signer, _ := e9aSigner(t)
 	for _, key := range []string{"registration:evt-b", "registration:evt-a"} {
