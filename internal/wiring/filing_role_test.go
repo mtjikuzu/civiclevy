@@ -462,13 +462,29 @@ func assertFilingOwnership(t *testing.T, conn *pgx.Conn) {
 		  AND pg_get_userbyid(c.relowner) <> $2`, filingSchema, store.OwnerRole); got != 0 {
 		t.Fatalf("Filing relations not owned by owner: %d", got)
 	}
-	if got := queryCount(t, conn,
-		`SELECT count(*) FROM pg_tables WHERE schemaname = $1`, filingSchema); got != 2 {
-		t.Fatalf("Filing tables = %d, want marker and goose_db_version", got)
+	wantTables := []string{
+		"event_dead_letter", "event_delivery", "event_delivery_attempt",
+		"goose_db_version", "marker", "outbox",
 	}
-	if got := queryCount(t, conn,
-		`SELECT count(*) FROM pg_tables WHERE schemaname = $1 AND tablename = 'marker'`, filingSchema); got != 1 {
-		t.Fatalf("Filing marker tables = %d, want 1", got)
+	var tables []string
+	rows, err := conn.Query(t.Context(),
+		`SELECT tablename FROM pg_tables WHERE schemaname = $1 ORDER BY tablename`, filingSchema)
+	if err != nil {
+		t.Fatalf("list Filing tables: %v", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			t.Fatalf("scan Filing table: %v", err)
+		}
+		tables = append(tables, name)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate Filing tables: %v", err)
+	}
+	if !slices.Equal(tables, wantTables) {
+		t.Fatalf("Filing tables = %v, want %v", tables, wantTables)
 	}
 	if got := queryCount(t, conn, `
 		SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace

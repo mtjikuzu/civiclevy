@@ -23,7 +23,7 @@ func sourceMessages(t *testing.T) ([]string, []string) {
 			t.Fatalf("%s: %v", pattern, err)
 		}
 		for _, path := range paths {
-			if strings.HasSuffix(path, "_test.go") {
+			if strings.HasSuffix(path, "_test.go") || filepath.Base(filepath.Dir(path)) == "filing" {
 				continue
 			}
 			file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)

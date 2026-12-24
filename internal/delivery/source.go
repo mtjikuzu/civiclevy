@@ -10,6 +10,7 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
+	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
 // TableNames names the outbox and delivery tables owned by one source. Names
@@ -34,6 +35,10 @@ type Source struct {
 	CloudEventsSource string
 	Tables            TableNames
 	Decode            Decoder
+	// Store is the database store that owns this source's tables. A nil Store
+	// uses the dispatcher's default store, which keeps the registry source on
+	// the registry runtime role while Filing reads through its own role.
+	Store *store.Store
 }
 
 // Event is the transport-neutral form of one decoded outbox envelope. Routing
@@ -129,6 +134,7 @@ func validTableName(name string) bool {
 type sourceBinding struct {
 	spec   Source
 	tables TableNames
+	store  *store.Store
 }
 
 func bindSource(s Source) (sourceBinding, error) {
@@ -151,7 +157,7 @@ func bindSource(s Source) (sourceBinding, error) {
 			return sourceBinding{}, fmt.Errorf("source %q %s table %q is invalid", s.Name, label, name)
 		}
 	}
-	return sourceBinding{spec: s, tables: s.Tables}, nil
+	return sourceBinding{spec: s, tables: s.Tables, store: s.Store}, nil
 }
 
 func decodeSourceEnvelope(binding *sourceBinding, raw []byte) (Event, error) {

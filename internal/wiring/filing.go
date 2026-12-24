@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/mtjikuzu/civiclevy/internal/delivery"
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
@@ -22,6 +23,44 @@ func OpenFilingStore(ctx context.Context, url string, opts ...store.Option) (*st
 	}
 	options = append(options, opts...)
 	return store.New(ctx, url, options...)
+}
+
+// filingOutboxSource describes the Filing outbox to the shared delivery
+// dispatcher. Filing's own store is supplied because each module runtime role
+// may read only its own schema.
+func filingOutboxSource(st *store.Store) delivery.Source {
+	return delivery.Source{
+		Name:              filing.SourceName,
+		CloudEventsSource: filing.Source,
+		Store:             st,
+		Tables: delivery.TableNames{
+			Outbox:      "filing.outbox",
+			Deliveries:  "filing.event_delivery",
+			Attempts:    "filing.event_delivery_attempt",
+			DeadLetters: "filing.event_dead_letter",
+		},
+		Decode: decodeFilingEnvelope,
+	}
+}
+
+func decodeFilingEnvelope(raw []byte) (delivery.Event, error) {
+	event, err := filing.DecodeEvent(raw)
+	if err != nil {
+		return delivery.Event{}, err
+	}
+	return delivery.Event{
+		SpecVersion:  event.SpecVersion,
+		ID:           event.ID,
+		Source:       event.Source,
+		Type:         event.Type,
+		Subject:      event.Subject,
+		Time:         event.Time,
+		Sequence:     event.Sequence,
+		Data:         event.Data,
+		Revision:     event.Revision,
+		Action:       event.Action(),
+		PayloadError: event.ValidatePayload(),
+	}, nil
 }
 
 // Stores pairs the module stores the service opens on one database.

@@ -24,7 +24,12 @@ const LocalDeliveryDestination = "local"
 // environment and registers every local destination with its explicit
 // subscriptions and grant.
 func buildEventDelivery(st *store.Store, c clock.Clock, getenv func(string) string,
-	logger *slog.Logger, loaders ...PackLoader) (*delivery.Dispatcher, error) {
+	logger *slog.Logger) (*delivery.Dispatcher, error) {
+	return buildEventDeliveryWithFiling(st, nil, c, getenv, logger)
+}
+
+func buildEventDeliveryWithFiling(st, filingStore *store.Store, c clock.Clock,
+	getenv func(string) string, logger *slog.Logger, loaders ...PackLoader) (*delivery.Dispatcher, error) {
 	cfg, err := delivery.ConfigFromEnv(getenv)
 	if err != nil {
 		return nil, fmt.Errorf("configure event delivery: %w", err)
@@ -101,8 +106,14 @@ func buildEventDelivery(st *store.Store, c clock.Clock, getenv func(string) stri
 			return nil, fmt.Errorf("configure event delivery: %w", err)
 		}
 	}
-	dispatcher := delivery.NewDispatcher(st, c, cfg, registry,
-		delivery.WithSource(delivery.RegistrySource()), delivery.WithLogger(logger))
+	options := []delivery.Option{
+		delivery.WithSource(delivery.RegistrySource()),
+		delivery.WithLogger(logger),
+	}
+	if filingStore != nil {
+		options = append(options, delivery.WithSource(filingOutboxSource(filingStore)))
+	}
+	dispatcher := delivery.NewDispatcher(st, c, cfg, registry, options...)
 	return dispatcher, nil
 }
 

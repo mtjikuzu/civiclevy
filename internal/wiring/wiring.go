@@ -137,7 +137,7 @@ func Build(st *store.Store, pack *countrypack.Pack, c clock.Clock, getenv func(s
 		server.WithRoute("/api/v1/profile", regHandler),
 		server.WithRoute("/api/v1/", regHandler),
 	)
-	dispatcher, err := buildEventDelivery(st, c, getenv, logger, func(clock.Clock) (*countrypack.Pack, error) { return pack, nil })
+	dispatcher, err := buildEventDeliveryWithFiling(st, config.filingStore, c, getenv, logger, func(clock.Clock) (*countrypack.Pack, error) { return pack, nil })
 	if err != nil {
 		return nil, err
 	}
