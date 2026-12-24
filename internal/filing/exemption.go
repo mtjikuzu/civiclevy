@@ -244,7 +244,7 @@ func cancelExemptObligation(ctx context.Context, tx pgx.Tx, view RegistrationVie
 		return err
 	}
 	return publishObligationCancelledCause(ctx, tx, view, obligation.reference,
-		sourceEvent, obligationCauseExemption, now)
+		obligationCauseExemption, sourceEvent, now)
 }
 
 func (p *ViewProjector) restoreExemptObligations(ctx context.Context, tx pgx.Tx,
@@ -257,7 +257,7 @@ func (p *ViewProjector) restoreExemptObligations(ctx context.Context, tx pgx.Tx,
 	}
 	action := lifecycleAction{sourceEvent: sourceEvent, actor: actor, day: day, now: now}
 	for _, obligation := range obligations {
-		if err := restoreCancelledObligation(ctx, tx, view, obligation, action,
+		if err := restoreObligationWithCause(ctx, tx, view, obligation, action,
 			obligationCauseExemption); err != nil {
 			return err
 		}

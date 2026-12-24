@@ -191,6 +191,7 @@ type Transition struct {
 	TaxpayerReference     string
 	TaxType               string
 	EffectiveDate         string
+	FilingCadence         string
 	Segment               string
 	PreviousSegment       string
 	Time                  time.Time
@@ -686,6 +687,7 @@ func NewEvent(t Transition, sequence int) Event {
 			TaxpayerReference:     t.TaxpayerReference,
 			TaxType:               t.TaxType,
 			EffectiveDate:         t.EffectiveDate,
+			FilingCadence:         t.FilingCadence,
 			Segment:               t.Segment,
 			PreviousSegment:       t.PreviousSegment,
 		},

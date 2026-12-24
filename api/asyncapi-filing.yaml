@@ -12,6 +12,8 @@ info:
     <return reference>/v<version>/<post or reverse>/<sequence>.
 defaultContentType: application/json
 x-catalogue:
+  filing_extension_decision:
+    - '#/channels/requests/messages/extension_decision'
   liability_handoff_acknowledged:
     - '#/channels/accounting/messages/liability_handoff_acknowledged'
   liability_handoff_refused:
@@ -70,6 +72,13 @@ channels:
       restored:
         x-actions: [obligation_restored]
         payload: {$ref: '#/components/schemas/ObligationRestored'}
+  requests:
+    address: filing.requests
+    description: Filing request decisions, ordered by registration reference.
+    messages:
+      extension_decision:
+        x-actions: [filing_extension_decision]
+        payload: {$ref: '#/components/schemas/FilingExtensionDecision'}
 components:
   schemas:
     Event:
@@ -85,6 +94,23 @@ components:
         sequence: {type: integer, minimum: 1}
         revision: {type: integer, minimum: 0}
         data: {$ref: '#/components/schemas/Payload'}
+    FilingExtensionDecision:
+      type: object
+      required: [schema_id, schema_version, request, obligation, registration_reference, taxpayer_reference, return_type, period_start, period_end, decision]
+      properties:
+        schema_id: {type: string, const: FilingExtensionDecision}
+        schema_version: {type: integer, const: 1}
+        request: {type: string, minLength: 1}
+        obligation: {type: string, minLength: 1}
+        registration_reference: {type: string, minLength: 1}
+        taxpayer_reference: {type: string}
+        return_type: {type: string, minLength: 1}
+        period_start: {type: string, format: date}
+        period_end: {type: string, format: date}
+        decision: {type: string, enum: [approved, rejected, sent_back]}
+        reason: {type: string}
+        previous_due_date: {type: string, format: date}
+        new_due_date: {type: string, format: date}
     LiabilityHandoffAcknowledged:
       type: object
       required: [schema_id, schema_version, handoff_reference, business_references, journal_reference, acknowledged_at]
@@ -151,7 +177,7 @@ components:
         schema_id: {type: string, const: ObligationCancelled}
         schema_version: {type: integer, const: 1}
         obligation: {type: string, minLength: 1}
-        cause: {type: string, enum: [exemption, suspension]}
+        cause: {type: string, enum: [exemption, frequency, suspension]}
         source_event: {type: string, minLength: 1}
     ObligationCreated:
       type: object
@@ -194,7 +220,7 @@ components:
         schema_id: {type: string, const: ObligationRestored}
         schema_version: {type: integer, const: 1}
         obligation: {type: string, minLength: 1}
-        cause: {type: string, enum: [exemption, resumption]}
+        cause: {type: string, enum: [exemption, frequency, resumption]}
         source_event: {type: string, minLength: 1}
     Payload:
       type: object

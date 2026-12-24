@@ -1,0 +1,67 @@
+package countrypack
+
+import (
+	"testing"
+
+	"github.com/mtjikuzu/civiclevy/internal/approval"
+)
+
+func TestF2gReferencePackDeclaresExtensionApprovalChain(t *testing.T) {
+	t.Parallel()
+	pack, err := Default(testClock())
+	if err != nil {
+		t.Fatalf("load reference pack: %v", err)
+	}
+	review, err := pack.FilingApproval("extension")
+	if err != nil {
+		t.Fatalf("extension approval: %v", err)
+	}
+	review.Maker = "applicant"
+	if len(review.Schedule.Chain) != 1 || review.Schedule.Chain[0].Role != "checker" ||
+		review.Schedule.Chain[0].Minimum != 1 {
+		t.Fatalf("extension chain = %+v, want one checker", review.Schedule.Chain)
+	}
+	got, err := review.Evaluate([]approval.Vote{{Signer: "checker", Role: "checker"}})
+	if err != nil || !got.Complete {
+		t.Fatalf("checker vote = %+v, %v, want complete", got, err)
+	}
+	if roles := pack.ApprovalRoles(); len(roles) == 0 {
+		t.Fatal("approval roles are empty")
+	}
+	if _, err := pack.FilingApproval("missing"); err == nil {
+		t.Fatal("unknown filing approval kind accepted")
+	}
+}
+
+func TestF2gInvalidFilingApprovalRefusesLoad(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name   string
+		mutate func(map[string]any)
+	}{
+		{name: "unknown role", mutate: func(m map[string]any) {
+			chain := []any{map[string]any{"role": "unknown", "minimum": 1}}
+			set(obj(obj(obj(m, "filing"), "approvals"), "extension"), "chain", chain)
+		}},
+		{name: "missing quorum", mutate: func(m map[string]any) {
+			chain := []any{map[string]any{"role": "checker"}}
+			set(obj(obj(obj(m, "filing"), "approvals"), "extension"), "chain", chain)
+		}},
+		{name: "bands", mutate: func(m map[string]any) {
+			approvals := obj(obj(m, "filing"), "approvals")
+			set(approvals, "extension", map[string]any{
+				"bands": []any{map[string]any{
+					"from":  "0",
+					"chain": []any{map[string]any{"role": "checker", "minimum": 1}},
+				}},
+			})
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := loadMutated(t, tc.mutate)
+			assertNamedFailure(t, err, "filing.approvals", "")
+		})
+	}
+}

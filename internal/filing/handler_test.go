@@ -74,8 +74,8 @@ func TestF1fServesReturnDefinitionsThroughHTTP(t *testing.T) {
 	if err := json.Unmarshal(list.Body.Bytes(), &definitions); err != nil {
 		t.Fatalf("decode definitions list: %v; body=%s", err, list.Body.String())
 	}
-	if len(definitions) != 2 {
-		t.Fatalf("definitions = %d, want 2", len(definitions))
+	if len(definitions) != 3 {
+		t.Fatalf("definitions = %d, want 3", len(definitions))
 	}
 	var vat filing.ReturnDefinition
 	for _, def := range definitions {
@@ -190,6 +190,14 @@ func f1fTwoVersionPack(t *testing.T) *countrypack.Pack {
 	if err := json.Unmarshal(incomeData, &income); err != nil {
 		t.Fatalf("decode income definition: %v", err)
 	}
+	quarterlyData, err := os.ReadFile("../countrypack/packs/republic-of-example/vat_quarterly-v1.json")
+	if err != nil {
+		t.Fatalf("read quarterly definition: %v", err)
+	}
+	var quarterly map[string]any
+	if err := json.Unmarshal(quarterlyData, &quarterly); err != nil {
+		t.Fatalf("decode quarterly definition: %v", err)
+	}
 	var main map[string]any
 	if err := json.Unmarshal(mainData, &main); err != nil {
 		t.Fatalf("decode reference pack: %v", err)
@@ -219,6 +227,7 @@ func f1fTwoVersionPack(t *testing.T) *countrypack.Pack {
 	f1fAddJSON(t, files, "packs/republic-of-example/income_annual-v1.json", income)
 	f1fAddJSON(t, files, "packs/republic-of-example/vat_monthly-v1.json", first)
 	f1fAddJSON(t, files, "packs/republic-of-example/vat_monthly-v2.json", second)
+	f1fAddJSON(t, files, "packs/republic-of-example/vat_quarterly-v1.json", quarterly)
 	pack, err := countrypack.LoadWithFS(files, "packs/republic-of-example.json", f1fClock())
 	if err != nil {
 		t.Fatalf("load two-version pack: %v", err)

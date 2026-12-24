@@ -152,6 +152,8 @@ func Build(st *store.Store, pack *countrypack.Pack, c clock.Clock, getenv func(s
 	if config.filingStore != nil {
 		filingDaily := filing.NewDaily(config.filingStore, pack, c)
 		regOpts = append(regOpts, registration.WithDailyWorkHook(filingDaily.RunScheduledDaily))
+		regOpts = append(regOpts,
+			registration.WithOpenedPeriodsPort(newFilingOpenedPeriods(config.filingStore, pack, c)))
 		comparison := filing.NewInstructionReceiver(config.filingStore, c, pack)
 		regOpts = append(regOpts,
 			registration.WithSuspensionFilingPort(newFilingInstructionBridge(suspensionFiling, comparison)))
@@ -222,13 +224,15 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 			returns := filing.NewReturnHandler(services.FilingStore, pack, c)
 			opts = append(opts,
 				server.WithRoute(filing.ExtensionRequestsPath, requests),
-				server.WithRoute(filing.FilingRequestWithdrawalPath, requests),
+				server.WithRoute(filing.FilingRequestDecisionPath, requests),
 				server.WithRoute(filing.FilingRequestsPath, requests),
+				server.WithRoute(filing.FilingRequestWithdrawalPath, requests),
 				server.WithRoute(filing.ObligationReturnsPath, returns),
 				server.WithRoute(filing.ObligationsPath, obligations),
 				server.WithRoute(filing.RegistrationObligationsPath, obligations),
 				server.WithRoute(filing.ReturnDraftPath, returns),
 				server.WithRoute(filing.ReturnPath, returns),
+				server.WithRoute(filing.ReturnValidationPath, returns),
 				server.WithRoute(filing.TaxpayerObligationsPath, obligations),
 			)
 		}

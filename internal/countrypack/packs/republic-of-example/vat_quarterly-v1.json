@@ -1,0 +1,59 @@
+{
+  "returnType": "vat_quarterly",
+  "version": 1,
+  "edition": "Quarterly VAT 1",
+  "effectiveFrom": "2026-01-01",
+  "fields": [
+    { "id": "box_01_std_sales", "type": "money", "required": true },
+    { "id": "box_02_output_vat", "type": "money", "required": true },
+    { "id": "box_03_input_vat", "type": "money", "required": true },
+    { "id": "box_04_import_vat", "type": "money", "required": false },
+    { "id": "box_05_net_tax_due", "type": "money", "required": true }
+  ],
+  "taxDueField": "box_05_net_tax_due",
+  "nilTemplate": {
+    "box_01_std_sales": "0.00",
+    "box_02_output_vat": "0.00",
+    "box_03_input_vat": "0.00",
+    "box_04_import_vat": "0.00",
+    "box_05_net_tax_due": "0.00"
+  },
+  "channels": ["api", "portal", "upload", "bulk", "counter"],
+  "computations": [
+    {
+      "target": "box_02_output_vat",
+      "kind": "multiply_rate",
+      "inputs": ["box_01_std_sales"],
+      "rateTable": "standard"
+    },
+    {
+      "target": "box_05_net_tax_due",
+      "kind": "subtract",
+      "inputs": ["box_02_output_vat", "box_03_input_vat", "box_04_import_vat"]
+    }
+  ],
+  "validations": [
+    {
+      "kind": "equals_computed",
+      "tier": "blocking",
+      "reason": "total_mismatch",
+      "pointer": "/fields/box_05_net_tax_due",
+      "target": "box_05_net_tax_due"
+    },
+    {
+      "kind": "guard",
+      "tier": "warning",
+      "reason": "input_output_ratio_high",
+      "pointer": "/fields/box_03_input_vat",
+      "name": "input_output_ratio_high",
+      "expression": "box_03_input_vat * 100 <= box_02_output_vat * 80"
+    }
+  ],
+  "rateTables": {
+    "standard": {
+      "rows": [
+        { "from": "2026-01-01", "rate": "10" }
+      ]
+    }
+  }
+}

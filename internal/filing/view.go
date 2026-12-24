@@ -123,6 +123,8 @@ func (p *ViewProjector) Apply(ctx context.Context, tx pgx.Tx, event Event) error
 		return p.applyLifecycle(ctx, tx, event, payload, false)
 	case EventTypeTaxpayerDormant:
 		return p.applyDormant(ctx, tx, event, payload)
+	case EventTypeFrequencyApprove:
+		return p.applyFrequencyChange(ctx, tx, event, payload)
 	case EventTypeAccountBound:
 		return p.applyAccountBound(ctx, tx, event, payload)
 	case EventTypeDetailsApproved:
@@ -331,6 +333,7 @@ type RegistrationView struct {
 	EffectiveStart        string
 	EffectiveEnd          string
 	Frequency             string
+	FrequencyStart        string
 	FiscalYearEnd         string
 	Dormant               bool
 	Exempt                bool
@@ -410,7 +413,36 @@ func loadRegistrationViewForUpdate(ctx context.Context, tx pgx.Tx, ref string) (
 	if err != nil {
 		return RegistrationView{}, false, fmt.Errorf("load registration view %s: %w", ref, err)
 	}
+	if err := populateFrequencyStart(ctx, tx, &v); err != nil {
+		return RegistrationView{}, false, err
+	}
 	return v, true, nil
+}
+
+func populateFrequencyStart(ctx context.Context, q ViewQueryer, view *RegistrationView) error {
+	if view == nil || view.RegistrationReference == "" || view.Frequency == "" {
+		return nil
+	}
+	var start string
+	if err := q.QueryRow(ctx,
+		`SELECT COALESCE(MAX(effective_from), '')
+		 FROM registration_view_fact
+		 WHERE registration_reference = $1 AND kind = $2
+		   AND value->>'frequency' = $3`,
+		view.RegistrationReference, FactFrequency, view.Frequency).Scan(&start); err != nil {
+		return fmt.Errorf("load frequency start for %s: %w", view.RegistrationReference, err)
+	}
+	view.FrequencyStart = start
+	return nil
+}
+
+func populateFrequencyStarts(ctx context.Context, q ViewQueryer, views []RegistrationView) error {
+	for i := range views {
+		if err := populateFrequencyStart(ctx, q, &views[i]); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func saveBootstrappingView(ctx context.Context, tx pgx.Tx, ref string, snap Snapshot, cutoff time.Time) error {

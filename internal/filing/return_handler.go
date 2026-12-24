@@ -35,7 +35,7 @@ var (
 			string(auth.RoleCommissioner), string(auth.RoleService),
 		},
 		Ownership:         "owner_or_staff_scoped",
-		Office:            "staff_scope",
+		Office:            accessStaffScopeValue,
 		RequiresPrincipal: true,
 		Description:       "The taxpayer applicant owner, or staff in the registration's office and segment. Another applicant or out-of-scope staff receives 404; a caller without an allowed role receives 403 role_missing; an unassigned staff office receives 403 office_scope.",
 	}
@@ -54,6 +54,7 @@ func NewReturnHandler(st *store.Store, pack *countrypack.Pack, c clock.Clock) ht
 	mux.Handle(ReturnPath, h.handleRead, httproute.GET(returnReadAccess))
 	mux.Handle(ReturnDraftPath, h.handleDraft,
 		httproute.PUT(returnWriteAccess), httproute.DELETE(returnWriteAccess))
+	mux.Handle(ReturnValidationPath, h.handleValidation, httproute.POST(returnReadAccess))
 	mux.HandleUnattended("/", h.handleNotFound)
 	return mux
 }
@@ -102,6 +103,21 @@ func (h returnHandler) handleDraft(w http.ResponseWriter, r *http.Request) {
 	}
 	view, err := h.service.DeleteDraft(r.Context(), actor, r.PathValue("return"))
 	writeReturnResult(w, r, http.StatusOK, view, err)
+}
+
+func (h returnHandler) handleValidation(w http.ResponseWriter, r *http.Request) {
+	if !requireReturnMethod(w, r, http.MethodPost, http.MethodPost) {
+		return
+	}
+	actor, ok := obligationPrincipal(w, r)
+	if !ok {
+		return
+	}
+	if !allowEmptyObjectBody(w, r) {
+		return
+	}
+	result, err := h.service.ValidateDraft(r.Context(), actor, r.PathValue("return"))
+	writeReturnResult(w, r, http.StatusOK, result, err)
 }
 
 func (h returnHandler) saveDraft(w http.ResponseWriter, r *http.Request, actor auth.Principal) {

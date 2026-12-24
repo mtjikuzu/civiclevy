@@ -21,8 +21,8 @@ func TestF0jReferencePackDeclaresReturnTypesAndVATDueDay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(pack.Filing.ReturnTypes) != 3 {
-		t.Fatalf("return type count = %d, want 3", len(pack.Filing.ReturnTypes))
+	if len(pack.Filing.ReturnTypes) != 4 {
+		t.Fatalf("return type count = %d, want 4", len(pack.Filing.ReturnTypes))
 	}
 	rt, ok := pack.ReturnType("vat_monthly")
 	if !ok {
