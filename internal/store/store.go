@@ -76,13 +76,13 @@ const (
 
 // Store wraps a PostgreSQL connection pool and its migrated schema.
 type Store struct {
-	key                   protected.Key
-	pool                  *pgxpool.Pool
-	db                    *sql.DB
-	provider              *goose.Provider
-	expected              int64
-	filingSchemaBootstrap bool
-	versionTable          string
+	key             protected.Key
+	pool            *pgxpool.Pool
+	db              *sql.DB
+	provider        *goose.Provider
+	expected        int64
+	bootstrapSchema string
+	versionTable    string
 }
 
 // DBTX is the subset of a database handle or transaction that queries and
@@ -103,13 +103,13 @@ func ReportingPool() Option {
 }
 
 type storeConfig struct {
-	reporting             bool
-	key                   protected.Key
-	migrations            fs.FS
-	schema                string
-	versionTable          string
-	runtimeRole           string
-	filingSchemaBootstrap bool
+	reporting       bool
+	key             protected.Key
+	migrations      fs.FS
+	schema          string
+	versionTable    string
+	runtimeRole     string
+	bootstrapSchema string
 }
 
 // WithMigrations overrides the embedded migration set with fsys. The
@@ -137,12 +137,18 @@ func WithVersionTable(table string) Option {
 	return func(c *storeConfig) { c.versionTable = table }
 }
 
+// WithSchemaBootstrap makes Init ensure schema exists under the owner role
+// before goose creates the version table. A module whose first migration
+// creates its schema needs the schema to exist first so the version table can
+// sit inside it.
+func WithSchemaBootstrap(schema string) Option {
+	return func(c *storeConfig) { c.bootstrapSchema = schema }
+}
+
 // WithFilingSchemaBootstrap makes Init ensure the Filing schema exists under
-// the owner role before goose creates the version table. Filing's first
-// migration creates the schema, so the version table needs the schema to exist
-// first to sit inside it.
+// the owner role before goose creates the version table.
 func WithFilingSchemaBootstrap() Option {
-	return func(c *storeConfig) { c.filingSchemaBootstrap = true }
+	return WithSchemaBootstrap("filing")
 }
 
 // WithoutRuntimeRole leaves the pool on its connection URL's session role.
@@ -225,12 +231,12 @@ func New(ctx context.Context, url string, opts ...Option) (*Store, error) {
 	}
 
 	s := &Store{
-		key:                   cfg.key,
-		pool:                  pool,
-		db:                    db,
-		provider:              provider,
-		filingSchemaBootstrap: cfg.filingSchemaBootstrap,
-		versionTable:          cfg.versionTable,
+		key:             cfg.key,
+		pool:            pool,
+		db:              db,
+		provider:        provider,
+		bootstrapSchema: cfg.bootstrapSchema,
+		versionTable:    cfg.versionTable,
 	}
 	expected, err := s.expectedVersion()
 	if err != nil {
@@ -245,9 +251,9 @@ func New(ctx context.Context, url string, opts ...Option) (*Store, error) {
 // Init applies the configured migrations in order. It is safe to run more than
 // once: already-applied migrations are skipped.
 func (s *Store) Init(ctx context.Context) error {
-	if s.filingSchemaBootstrap {
+	if s.bootstrapSchema != "" {
 		if err := s.ensureSchema(ctx); err != nil {
-			return fmt.Errorf("ensure Filing schema: %w", err)
+			return fmt.Errorf("ensure %s schema: %w", s.bootstrapSchema, err)
 		}
 	}
 	if _, err := s.provider.Up(ctx); err != nil {
@@ -256,12 +262,13 @@ func (s *Store) Init(ctx context.Context) error {
 	return nil
 }
 
-// ensureSchema creates the Filing schema before goose creates its version
+// ensureSchema creates the module schema before goose creates its version
 // table inside it. Parallel startups can race on schema creation, so a
 // duplicate-schema error is retried like a concurrent role update.
 func (s *Store) ensureSchema(ctx context.Context) error {
 	return retryCatalog(ctx, 100, func(ctx context.Context) error {
-		_, err := s.db.ExecContext(ctx, "CREATE SCHEMA IF NOT EXISTS filing AUTHORIZATION civiclevy_owner")
+		_, err := s.db.ExecContext(ctx,
+			"CREATE SCHEMA IF NOT EXISTS "+pgx.Identifier{s.bootstrapSchema}.Sanitize()+" AUTHORIZATION civiclevy_owner")
 		return err
 	})
 }

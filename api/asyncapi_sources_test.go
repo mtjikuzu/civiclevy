@@ -116,20 +116,50 @@ func (m *messageInventory) inspect(file *ast.File) {
 			if len(n.Names) == 1 && len(n.Values) == 1 {
 				m.record(pkg, n.Names[0].Name, stringLiteral(n.Values[0]))
 			}
-		case *ast.KeyValueExpr:
-			// The composition root registers the dispatcher's subscriptions.
-			if pkg == "wiring" && astName(n.Key) == "EventType" {
-				m.subscriptions = append(m.subscriptions, n.Value)
-			}
 		case *ast.AssignStmt:
 			if pkg == "registration" && astName(n.Lhs[0]) == "action" {
 				m.registrationAction(n)
 			}
 		case *ast.CompositeLit:
+			if pkg == "wiring" {
+				m.inspectSubscription(n)
+			}
 			m.inspectProducer(pkg, n)
 		}
 		return true
 	})
+}
+
+// inspectSubscription records one dispatcher Subscription literal from the
+// composition root. Subscriptions that explicitly name another module's
+// source belong to that module's own catalogue, not the registry contract.
+func (m *messageInventory) inspectSubscription(lit *ast.CompositeLit) {
+	var eventType, source ast.Expr
+	for _, element := range lit.Elts {
+		kv, ok := element.(*ast.KeyValueExpr)
+		if !ok {
+			continue
+		}
+		switch astName(kv.Key) {
+		case "EventType":
+			eventType = kv.Value
+		case "Source":
+			source = kv.Value
+		}
+	}
+	if eventType == nil {
+		return
+	}
+	if source != nil {
+		value := stringLiteral(source)
+		if value == "" {
+			value = m.constants[astName(source)]
+		}
+		if value != "registry" && value != "urn:civiclevy:registry" {
+			return
+		}
+	}
+	m.subscriptions = append(m.subscriptions, eventType)
 }
 
 func (m *messageInventory) record(pkg, name, value string) {
