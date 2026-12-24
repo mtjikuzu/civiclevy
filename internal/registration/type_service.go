@@ -1110,7 +1110,11 @@ func (s *Service) proposeTypeStatusCore(ctx context.Context, tx pgx.Tx, in typeS
 	if err := addTypeRegistrationContributor(ctx, tx, data.reg.Reference, string(actor.ID)); err != nil {
 		return TypeStatusRequest{}, err
 	}
-	if err := s.writeHistory(ctx, tx, historyInput{target: data.reg.Reference, revision: data.reg.Revision, action: ActionTypeStatusProposed, actor: actor.ID, office: data.partyInfo.Office, previous: data.reg.State, next: data.reg.State, changed: []string{}, reason: reason, purpose: taxTypeRegistrationPurpose, channel: channelStaff, requestID: requestID}); err != nil {
+	effectiveDate := ""
+	if proposed == TypeStatusProposalClose {
+		effectiveDate = eventDate
+	}
+	if err := s.writeHistory(ctx, tx, historyInput{target: data.reg.Reference, revision: data.reg.Revision, action: ActionTypeStatusProposed, actor: actor.ID, office: data.partyInfo.Office, previous: data.reg.State, next: data.reg.State, changed: []string{}, reason: reason, purpose: taxTypeRegistrationPurpose, channel: channelStaff, requestID: requestID, registrationReference: data.reg.Reference, taxpayerReference: data.reg.Taxpayer, effectiveDate: effectiveDate}); err != nil {
 		return TypeStatusRequest{}, err
 	}
 	if err := s.recordTypeDecision(ctx, tx, typeDecisionInput{reg: data.reg, office: data.partyInfo.Office, action: DecisionStatusProposed, actor: actor.ID, reason: reason, now: now}); err != nil {

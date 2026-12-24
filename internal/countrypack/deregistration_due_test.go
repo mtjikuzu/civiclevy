@@ -19,6 +19,7 @@ func TestDeregistrationDueIntervalDefaultsAndValidation(t *testing.T) {
 	configured, err := loadMutated(t, func(m map[string]any) {
 		vat := obj(obj(m, "taxes"), "vat")
 		vat["finalReturnDueDays"] = 14
+		set(obj(m, "filing"), "finalReturn", map[string]any{"dueIntervalDays": 14})
 	})
 	if err != nil {
 		t.Fatalf("load configured due interval: %v", err)

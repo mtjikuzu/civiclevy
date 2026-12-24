@@ -46,6 +46,9 @@
         ]
       }
     },
+    "finalReturn": {
+      "dueIntervalDays": 10
+    },
     "extensions": {
       "maxPerObligation": 1,
       "days": 30,
