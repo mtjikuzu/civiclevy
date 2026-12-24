@@ -17,6 +17,12 @@ func (e *openApplicationError) Error() string {
 }
 func (e *openApplicationError) Unwrap() error { return domain.ErrConflict }
 
+// Conflict names the one-open-full-application rule without exposing another
+// applicant's data.
+func (e *openApplicationError) Conflict() domain.ConflictInfo {
+	return domain.ConflictInfo{Pointer: "/application", Reason: domain.ReasonApplicationAlreadyOpen, Detail: "an open full application already exists"}
+}
+
 type rateLimitError struct {
 	retryAt time.Time
 	detail  string

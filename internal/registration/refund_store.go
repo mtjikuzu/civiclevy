@@ -32,7 +32,7 @@ func approveRefund(ctx context.Context, tx pgx.Tx, r refundCertificate, checker 
 	tag, err := tx.Exec(ctx, `UPDATE refund_certificate_request SET approved_by=$2,credential=$3,approved_at=$4
  WHERE reference=$1 AND revision=$5 AND credential IS NULL`, r.Reference, checker, record, now, r.Revision)
 	if err == nil && tag.RowsAffected() != 1 {
-		return ErrStateConflict
+		return domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, "refund certificate changed concurrently")
 	}
 	return err
 }

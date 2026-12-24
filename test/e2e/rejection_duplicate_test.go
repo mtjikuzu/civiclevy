@@ -110,9 +110,9 @@ func journeyExpectStatus(t *testing.T, step string, resp httpResult, want int) {
 	}
 }
 
-func journeyExpectProblem(t *testing.T, step string, resp httpResult, want int) {
+func journeyExpectForbidden(t *testing.T, step string, resp httpResult) {
 	t.Helper()
-	if err := checkProblem(step, resp, want); err != nil {
+	if err := checkProblem(step, resp, http.StatusForbidden); err != nil {
 		t.Fatal(err)
 	}
 	var problem api.Problem
@@ -348,7 +348,7 @@ func (f *j15Fixture) refuseRejections(t *testing.T) {
 	path := "/api/v1/registrations/" + f.reference + "/reject"
 	resp := journeyRequest(t, f.a, f.applicant, http.MethodPost, path,
 		map[string]any{"revision": 1, "reason": "applicant cannot decide"})
-	journeyExpectProblem(t, "applicant reject", resp, http.StatusForbidden)
+	journeyExpectForbidden(t, "applicant reject", resp)
 
 	resp = journeyRequest(t, f.a, testTokenCheckerA, http.MethodPost, path, map[string]any{"revision": 1})
 	journeyExpectFieldProblem(t, "reject without reason", resp, "/reason", "missing")
@@ -363,7 +363,7 @@ func (f *j15Fixture) refuseRejections(t *testing.T) {
 
 	resp = journeyRequest(t, f.a, testTokenCheckerA, http.MethodPost, path,
 		map[string]any{"revision": 2, "reason": "stale decision"})
-	journeyExpectProblem(t, "reject with stale revision", resp, http.StatusConflict)
+	journeyConflict(t, "reject with stale revision", resp, "/revision", "stale_revision")
 }
 
 func (f *j15Fixture) rejectWithReason(t *testing.T) {
@@ -414,7 +414,7 @@ func (f *j15Fixture) refusedReopen(t *testing.T) {
 		"/api/v1/registrations/"+f.reference+"/revise", map[string]any{
 			"revision": 1, "reason": "reopen rejected", "profile": validIndividualProfile(),
 		})
-	journeyExpectProblem(t, "reopen rejected application beside new draft", resp, http.StatusConflict)
+	journeyConflict(t, "reopen rejected application beside new draft", resp, "/application", "application_already_open")
 	open := journeyRequest(t, f.a, f.applicant, http.MethodGet,
 		"/api/v1/registrations/"+f.replacement, nil)
 	journeyExpectStatus(t, "new draft remains open", open, http.StatusOK)
@@ -562,7 +562,7 @@ func (f *j17Fixture) readGenericHold(t *testing.T) {
 		f.individual.Party, f.organisation.Party,
 		f.individual.Taxpayer.TIN, f.organisation.Taxpayer.TIN)
 	queue := journeyRequest(t, f.a, f.applicant, http.MethodGet, "/api/v1/registrations/controller-queue", nil)
-	journeyExpectProblem(t, "applicant controller queue", queue, http.StatusForbidden)
+	journeyExpectForbidden(t, "applicant controller queue", queue)
 }
 
 func (f *j17Fixture) assertControllerName(t *testing.T, app journeyApplication) {
@@ -626,7 +626,7 @@ func (f *j17Fixture) refuseHeldApproval(t *testing.T) {
 	t.Helper()
 	resp := journeyRequest(t, f.a, testTokenCheckerA, http.MethodPost,
 		"/api/v1/registrations/"+f.target+"/approve", map[string]any{"revision": 1})
-	journeyExpectProblem(t, "approve held application", resp, http.StatusConflict)
+	journeyConflict(t, "approve held application", resp, "/holds", "duplicate_hold")
 }
 
 func (f *j17Fixture) refuseResolutions(t *testing.T) {
@@ -635,11 +635,11 @@ func (f *j17Fixture) refuseResolutions(t *testing.T) {
 
 	resp := journeyRequest(t, f.a, f.applicant, http.MethodPost, path,
 		map[string]any{"revision": 1, "resolution": "distinct", "reason": "applicant decides"})
-	journeyExpectProblem(t, "applicant resolution", resp, http.StatusForbidden)
+	journeyExpectForbidden(t, "applicant resolution", resp)
 
 	resp = journeyRequest(t, f.a, testTokenMakerB, http.MethodPost, path,
 		map[string]any{"revision": 1, "resolution": "distinct", "reason": "maker cannot decide"})
-	journeyExpectProblem(t, "maker resolution", resp, http.StatusForbidden)
+	journeyExpectForbidden(t, "maker resolution", resp)
 
 	resp = journeyRequest(t, f.a, testTokenCheckerA2, http.MethodPost, path,
 		map[string]any{"revision": 1, "reason": "missing resolution"})
@@ -659,7 +659,7 @@ func (f *j17Fixture) refuseResolutions(t *testing.T) {
 
 	resp = journeyRequest(t, f.a, testTokenCheckerA2, http.MethodPost, path,
 		map[string]any{"revision": 2, "resolution": "distinct", "reason": "stale"})
-	journeyExpectProblem(t, "resolution stale revision", resp, http.StatusConflict)
+	journeyConflict(t, "resolution stale revision", resp, "/revision", "stale_revision")
 }
 
 func (f *j17Fixture) resolveNameDistinct(t *testing.T) {

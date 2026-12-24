@@ -29,7 +29,7 @@ func recordCompulsoryApplicationApproval(ctx context.Context, tx pgx.Tx, referen
 		return fmt.Errorf("record compulsory application approval: %w", err)
 	}
 	if tag.RowsAffected() != 1 {
-		return ErrStateConflict
+		return domain.NewConflict(domain.ReasonCompulsoryStateRefused, "/compulsory_registration", "compulsory application approval was already recorded")
 	}
 	return nil
 }
@@ -47,7 +47,7 @@ func setTypeRegistrationApproval(ctx context.Context, tx pgx.Tx, reference, acto
 		return fmt.Errorf("record compulsory type approval: %w", err)
 	}
 	if tag.RowsAffected() != 1 {
-		return ErrStateConflict
+		return domain.NewConflict(domain.ReasonCompulsoryStateRefused, "/compulsory_registration", "compulsory type approval was already recorded")
 	}
 	return nil
 }

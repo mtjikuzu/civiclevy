@@ -15,7 +15,7 @@ func recordConfirmingOfficer(ctx context.Context, db store.DBTX, r TaxpayerStatu
 		return err
 	}
 	if tag.RowsAffected() != 1 {
-		return ErrStateConflict
+		return domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, "closure request state changed")
 	}
 	return nil
 }

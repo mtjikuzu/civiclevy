@@ -141,7 +141,7 @@ func (s *Service) withdrawOwnerClosure(ctx context.Context, actor auth.Principal
 			return r, nil
 		}
 		if r.DecisionState != TypeStatusRequestPending {
-			return r, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
+			return r, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonClosureAlreadyDecided, pointerRequest, "closure request is no longer pending"))
 		}
 		reason, err := parseParentStatusDecision(req, data.revision, data)
 		if err != nil {

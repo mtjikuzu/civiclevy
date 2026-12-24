@@ -3,6 +3,7 @@ package api
 import (
 	"log/slog"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -49,6 +50,11 @@ func TestDocumentMatchesRunningService(t *testing.T) {
 	t.Run("enums and error codes match Go constants", func(t *testing.T) {
 		t.Parallel()
 		assertEnumsAndErrorsMatchConstants(t, spec)
+	})
+
+	t.Run("conflict reasons match Go constants and docs", func(t *testing.T) {
+		t.Parallel()
+		assertConflictReasonsMatchConstants(t, spec, guide)
 	})
 
 	t.Run("operations have examples and synthetic values", func(t *testing.T) {
@@ -599,6 +605,54 @@ func enumFor(t *testing.T, spec map[string]any, schemaName, property string) []s
 		t.Fatalf("%s.%s has no enum", schemaName, property)
 	}
 	return sortedCopy(stringList(t, raw))
+}
+
+func assertConflictReasonsMatchConstants(t *testing.T, spec map[string]any, guide string) {
+	t.Helper()
+	schemas := asMap(t, asMap(t, spec["components"])["schemas"])
+	schema := asMap(t, schemas["ConflictReason"])
+	if asString(t, schema["type"]) != "string" {
+		t.Fatalf("ConflictReason type = %q, want string", asString(t, schema["type"]))
+	}
+	got := sortedCopy(stringList(t, schema["enum"]))
+	loaded := domain.AllConflictReasons()
+	want := make([]string, 0, len(loaded))
+	for _, code := range loaded {
+		want = append(want, string(code))
+	}
+	want = sortedCopy(want)
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("ConflictReason enum = %v, want %v", got, want)
+	}
+	description := asString(t, asMap(t, spec["info"])["description"])
+	for _, code := range want {
+		if !strings.Contains(description, "`"+code+"`") {
+			t.Errorf("OpenAPI info.description does not name conflict reason %q", code)
+		}
+		if !strings.Contains(guide, "- `"+code+"`") {
+			t.Errorf("guide does not list conflict reason %q", code)
+		}
+	}
+	responses := asMap(t, asMap(t, spec["components"])["responses"])
+	conflict := asMap(t, responses["Conflict"])
+	if !strings.Contains(asString(t, conflict["description"]), "ConflictReason") {
+		t.Errorf("Conflict response description does not reference ConflictReason")
+	}
+	examples := asMap(t, asMap(t, spec["components"])["examples"])
+	example := asMap(t, asMap(t, examples["ConflictProblemExample"])["value"])
+	issues := asSlice(t, example["errors"])
+	if len(issues) != 1 {
+		t.Fatalf("ConflictProblemExample errors = %v, want one issue", example["errors"])
+	}
+	issue := asMap(t, issues[0])
+	pointer := asString(t, issue["pointer"])
+	reason := asString(t, issue["reason"])
+	if !strings.HasPrefix(pointer, "/") || !slices.Contains(want, reason) {
+		t.Errorf("ConflictProblemExample issue = %+v, want JSON Pointer and ConflictReason", issue)
+	}
+	if strings.TrimSpace(asString(t, issue["detail"])) == "" {
+		t.Errorf("ConflictProblemExample issue has no detail")
+	}
 }
 
 func assertEnum(t *testing.T, spec map[string]any, schemaName, property string, expected []string) {

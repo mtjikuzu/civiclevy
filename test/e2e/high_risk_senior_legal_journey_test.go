@@ -314,7 +314,7 @@ func (f *j20Fixture) refuseReferralAndOpen(t *testing.T) {
 	j12FieldProblem(t, "referral overlong question", resp, http.StatusUnprocessableEntity, "/question", "too_long")
 	resp = journeyRequest(t, f.a, "supervisor-a", http.MethodPost, path,
 		map[string]any{"revision": 2, "question": f.question})
-	j12ProblemDetail(t, "referral stale revision", resp, http.StatusConflict)
+	j12FieldProblem(t, "referral stale revision", resp, http.StatusConflict, "/revision", "stale_revision")
 
 	resp = journeyRequest(t, f.a, "supervisor-a", http.MethodPost, path,
 		map[string]any{"revision": 1, "question": f.question})
@@ -341,7 +341,7 @@ func (f *j20Fixture) refuseReferralAndOpen(t *testing.T) {
 
 	resp = journeyRequest(t, f.a, "supervisor-a", http.MethodPost, path,
 		map[string]any{"revision": 1, "question": "a second question"})
-	j12ProblemDetail(t, "second open referral", resp, http.StatusConflict)
+	j12FieldProblem(t, "second open referral", resp, http.StatusConflict, "/legal_referral", "legal_referral_conflict")
 	resp = journeyRequest(t, f.a, "supervisor-a", http.MethodGet, "/api/v1/legal-referrals/review-queue", nil)
 	j12ProblemDetail(t, "supervisor reads legal queue", resp, http.StatusForbidden)
 	resp = journeyRequest(t, f.a, testTokenLegalOfficer, http.MethodGet, "/api/v1/legal-referrals/review-queue", nil)
@@ -454,7 +454,7 @@ func (f *j20Fixture) refuseOpinions(t *testing.T) {
 		"attachment_digests": map[string]string{j12ProofReference: f.digest2},
 	}
 	resp = journeyRequest(t, f.a, testTokenLegalOfficer, http.MethodPost, path, stale)
-	j12ProblemDetail(t, "opinion stale revision", resp, http.StatusConflict)
+	j12FieldProblem(t, "opinion stale revision", resp, http.StatusConflict, "/revision", "stale_revision")
 	oldDigest := map[string]any{
 		"revision": 2, "opinion": f.opinion, "evidence_references": []string{j12ProofReference},
 		"attachment_digests": map[string]string{j12ProofReference: f.digest1},
@@ -490,7 +490,7 @@ func (f *j20Fixture) recordOpinion(t *testing.T) {
 		len(referral.ProcessingClock.HoldReasons) == 0)
 
 	resp = journeyRequest(t, f.a, testTokenLegalOfficer, http.MethodPost, path, body)
-	j12ProblemDetail(t, "repeat opinion", resp, http.StatusConflict)
+	j12FieldProblem(t, "repeat opinion", resp, http.StatusConflict, "/legal_referral", "legal_referral_conflict")
 	resp = journeyRequest(t, f.a, testTokenLegalOfficer, http.MethodGet, "/api/v1/legal-referrals/review-queue", nil)
 	queue := taxDecode[[]j12Referral](t, "legal officer queue after opinion", resp, http.StatusOK)
 	requireJourneyEqual(t, "answered referral leaves queue", len(queue), 0)
@@ -711,7 +711,7 @@ func (f *j21Fixture) refuseEscalations(t *testing.T) {
 	j12FieldProblem(t, "escalation short reason", resp, http.StatusUnprocessableEntity, "/reason", "invalid")
 	resp = journeyRequest(t, f.a, testTokenCheckerA, http.MethodPost, path,
 		map[string]any{"revision": 2, "reason": f.reason})
-	j12ProblemDetail(t, "escalation stale revision", resp, http.StatusConflict)
+	j12FieldProblem(t, "escalation stale revision", resp, http.StatusConflict, "/revision", "stale_revision")
 }
 
 func (f *j21Fixture) escalate(t *testing.T) {
@@ -743,7 +743,7 @@ func (f *j21Fixture) readQueues(t *testing.T) {
 	resp := journeyRequest(t, f.a, testTokenCheckerA, http.MethodPost,
 		"/api/v1/registrations/"+f.reference+"/escalate",
 		map[string]any{"revision": 1, "reason": f.reason})
-	j12ProblemDetail(t, "repeat escalation", resp, http.StatusConflict)
+	j12FieldProblem(t, "repeat escalation", resp, http.StatusConflict, "/state", "invalid_state")
 }
 
 func (f *j21Fixture) refusePlainApproval(t *testing.T) {

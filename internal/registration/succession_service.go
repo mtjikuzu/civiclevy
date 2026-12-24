@@ -50,7 +50,7 @@ func (s *Service) successionTx(ctx context.Context, tx pgx.Tx, c successionComma
 		return succession{}, err
 	}
 	if today < s.pack.ValidFrom || today > s.pack.ValidUntil {
-		return succession{}, ErrStateConflict
+		return succession{}, domain.NewConflict(domain.ReasonPackEditionOutsideWindow, "/transaction_date", "pack edition is outside its validity")
 	}
 	p, found, err := loadPartyByReference(ctx, tx, old.partyInfo.Reference, true)
 	if err != nil {
@@ -104,7 +104,7 @@ func (s *Service) prepareSuccession(ctx context.Context, tx pgx.Tx, c succession
 		return succession{}, validationError(issues)
 	}
 	if revision != r.Revision || r.Revision != 1 || r.PredecessorName != old.partyInfo.DisplayName {
-		return succession{}, ErrStateConflict
+		return succession{}, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, "succession request no longer matches")
 	}
 	return r, nil
 }
@@ -122,7 +122,7 @@ func validateSuccessionParties(ctx context.Context, tx pgx.Tx, old parentActionC
 		return err
 	}
 	if !r.allowsParties(old.partyInfo.Kind, stringValue(profile.Subtype), buyer.Kind) {
-		return ErrStateConflict
+		return domain.NewConflict(domain.ReasonSuccessionStateRefused, "/succession", "succession kind is not allowed for these parties")
 	}
 	r.successor = taxpayer.Reference
 	if err := lockSuccessionParties(ctx, tx, old.taxpayer.Reference, r.successor); err != nil {
@@ -188,7 +188,7 @@ func (s *Service) completeSuccession(ctx context.Context, tx pgx.Tx, c successio
 		var ok bool
 		event, ok = TaxpayerStatusTransition(old.taxpayer.Status, TaxpayerStatusMerged)
 		if !ok {
-			return ErrStateConflict
+			return domain.NewConflict(domain.ReasonTaxpayerStatusRefused, "/taxpayer", "taxpayer status does not allow merger")
 		}
 		if err := s.closeMergedBusiness(ctx, tx, c, old, now); err != nil {
 			return err

@@ -61,7 +61,7 @@ func (s *Service) prepareAccreditationChange(ctx context.Context, tx pgx.Tx, c a
 		return change, validationError(issues)
 	}
 	if revision != a.Revision {
-		return change, ErrStateConflict
+		return change, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, "accreditation revision does not match")
 	}
 	change.Approved = true
 	return change, nil
@@ -142,13 +142,13 @@ func (s *Service) applyAccreditationChange(ctx context.Context, tx pgx.Tx, a acc
 	if code, programme := strings.CutPrefix(a.Subtype, programmePrefix); programme {
 		policy, ok := s.pack.Programmes[code]
 		if !ok {
-			return ErrStateConflict
+			return domain.NewConflict(domain.ReasonAccreditationProgrammeConflict, "/accreditation", "programme is not configured by the pack")
 		}
 		return checkProgrammeConflict(ctx, tx, a.party, code, a.Reference, now.Format(time.DateOnly), policy.Conflicts)
 	}
 	policy, ok := s.pack.FindAccreditation(a.Subtype)
 	if !ok || !policy.ScopeAllowed(a.ExemptionScope) {
-		return ErrStateConflict
+		return domain.NewConflict(domain.ReasonAccreditationConflict, "/accreditation", "accreditation scope is not allowed")
 	}
 	return suppressAccreditationSignals(ctx, tx, a.party, a.Reference, policy.ExemptTaxTypes, now)
 }

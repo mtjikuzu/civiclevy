@@ -213,12 +213,9 @@ func (m *Middleware) replay(w http.ResponseWriter, r *http.Request, stored store
 	switch state {
 	case stateCompleted:
 		if stored.requestHash != requestHash {
-			api.WriteProblem(w, r, api.Problem{
-				Type:   api.TypeBlank,
-				Title:  http.StatusText(http.StatusConflict),
-				Status: http.StatusConflict,
-				Detail: "Idempotency-Key reused with different request content",
-			})
+			api.WriteErrorProblem(w, r, domain.NewConflict(
+				domain.ReasonIdempotencyKeyConflict, "/idempotency_key",
+				"Idempotency-Key reused with different request content"))
 			return
 		}
 		if m.refresh != nil && stored.status == http.StatusOK {
@@ -237,12 +234,9 @@ func (m *Middleware) replay(w http.ResponseWriter, r *http.Request, stored store
 		writeStored(w, stored)
 	case stateInProgress:
 		w.Header().Set("Retry-After", retryAfterSeconds)
-		api.WriteProblem(w, r, api.Problem{
-			Type:   api.TypeBlank,
-			Title:  http.StatusText(http.StatusConflict),
-			Status: http.StatusConflict,
-			Detail: "Idempotency-Key request is still being processed",
-		})
+		api.WriteErrorProblem(w, r, domain.NewConflict(
+			domain.ReasonIdempotencyInProgress, "/idempotency_key",
+			"Idempotency-Key request is still being processed"))
 	default:
 		internalError(w, r)
 	}

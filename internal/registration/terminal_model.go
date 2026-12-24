@@ -124,7 +124,7 @@ func requireActiveTaxpayerForAmendment(ctx context.Context, db store.DBTX, party
 		return fmt.Errorf("load taxpayer status for amendment: %w", err)
 	}
 	if status != TaxpayerStatusActive {
-		return domain.NewError(domain.CodeConflict, "taxpayer is not active")
+		return domain.NewConflict(domain.ReasonTaxpayerNotActive, "/taxpayer", "taxpayer is not active")
 	}
 	return nil
 }
@@ -222,7 +222,7 @@ func (s *Service) verifyParentTerminalRequest(ctx context.Context, db store.DBTX
 		return validationError(issues)
 	}
 	if today < s.pack.ValidFrom || today > s.pack.ValidUntil {
-		return domain.NewError(domain.CodeConflict, "pack edition is outside its validity")
+		return domain.NewConflict(domain.ReasonPackEditionOutsideWindow, "/event_date", "pack edition is outside its validity")
 	}
 	return nil
 }

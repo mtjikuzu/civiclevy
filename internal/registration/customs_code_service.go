@@ -83,7 +83,7 @@ func (s *Service) linkCustomsCodeCore(ctx context.Context, tx pgx.Tx, actor auth
 	if err := insertCustomsTraderCode(ctx, tx, link); err != nil {
 		if isUniqueViolation(err) {
 			return CustomsCodeLink{}, refuse(partyInfo.Reference, partyInfo.Office,
-				domain.NewError(domain.CodeConflict, "customs trader code link already exists"))
+				domain.NewConflict(domain.ReasonCustomsCodeConflict, pointerCustomsCode, "customs trader code link already exists"))
 		}
 		return CustomsCodeLink{}, err
 	}
@@ -136,7 +136,7 @@ func (s *Service) authorizeCustomsCodeLink(ctx context.Context, tx pgx.Tx, actor
 	}
 	if taxpayer.Status != TaxpayerStatusActive {
 		return partyRecord{}, TaxpayerSummary{}, refuse(partyInfo.Reference, partyInfo.Office,
-			domain.NewError(domain.CodeConflict, "taxpayer is not active"))
+			domain.NewConflict(domain.ReasonTaxpayerNotActive, "/taxpayer", "taxpayer is not active"))
 	}
 	return partyInfo, taxpayer, nil
 }
@@ -147,13 +147,13 @@ func ensureCustomsCodeAvailable(ctx context.Context, tx pgx.Tx, partyInfo partyR
 		return err
 	} else if found {
 		return refuse(partyInfo.Reference, partyInfo.Office,
-			domain.NewError(domain.CodeConflict, reasonTaxpayerCodeLinked))
+			domain.NewConflict(domain.ReasonTaxpayerCodeLinked, pointerCustomsCode, "taxpayer already has a customs trader code"))
 	}
 	if _, found, err := loadCustomsLinkConflict(ctx, tx, taxpayer.Reference, code); err != nil {
 		return err
 	} else if found {
 		return refuse(partyInfo.Reference, partyInfo.Office,
-			domain.NewError(domain.CodeConflict, reasonCustomsCodeTaken))
+			domain.NewConflict(domain.ReasonCustomsCodeTaken, pointerCustomsCode, "customs trader code is already linked to another taxpayer"))
 	}
 	return nil
 }

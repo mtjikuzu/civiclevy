@@ -92,7 +92,7 @@ func (p *secondaryProposal) validate(pack *countrypack.Pack) error {
 		return secondaryInvalid("/kind", "account references are issued on activation")
 	}
 	if _, ok := secondaryTransitions[p.State]; !ok {
-		return secondaryInvalid("/state", "invalid identifier state")
+		return secondaryInvalid(pointerState, "invalid identifier state")
 	}
 	return nil
 }

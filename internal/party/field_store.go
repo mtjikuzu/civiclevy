@@ -19,7 +19,7 @@ func claimPacket(ctx context.Context, tx pgx.Tx, id string, digest []byte, refer
 		return "", err
 	}
 	if !bytes.Equal(stored, digest) {
-		return "", domain.ErrConflict
+		return "", domain.NewConflict(domain.ReasonFieldPacketConflict, "/packet_id", "field packet digest does not match")
 	}
 	return reference, nil
 }

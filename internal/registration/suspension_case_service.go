@@ -391,7 +391,7 @@ func (s *Service) ApproveSuspensionCase(ctx context.Context, actor auth.Principa
 		}
 		today := suspensionToday(now)
 		if c.FinalChecker != "" || c.StartDate < today {
-			denied = ErrStateConflict
+			denied = domain.NewConflict(domain.ReasonSuspensionStateRefused, "/suspension_case", "suspension case is already scheduled or its start date has passed")
 			return s.recordActionFailed(ctx, tx, actor, actionFailedInput{office: data.partyInfo.Office, requestID: requestID, purpose: taxTypeRegistrationPurpose, target: data.reg.Reference, reason: refusalReason(denied)})
 		}
 		in := suspensionExecuteInput{actor: actor, requestID: requestID, c: c, data: data, checks: checks, reason: reason, now: now}
@@ -510,7 +510,7 @@ func (s *Service) executeSuspensionTx(ctx context.Context, tx pgx.Tx, in suspens
 	}
 	event, ok := TypeRegistrationTransition(data.reg.State, TypeRegistrationStateSuspended)
 	if !ok {
-		return SuspensionCase{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
+		return SuspensionCase{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonTypeStateRefused, pointerState, "type registration state does not allow suspension"))
 	}
 	channel := channelStaff
 	if c.FinalChecker == "" {
@@ -528,7 +528,7 @@ func (s *Service) executeSuspensionTx(ctx context.Context, tx pgx.Tx, in suspens
 		return SuspensionCase{}, err
 	}
 	if !moved {
-		return SuspensionCase{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
+		return SuspensionCase{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, detailTypeRegistrationStateChanged))
 	}
 	decisionReason := reason
 	if decisionReason == "" {

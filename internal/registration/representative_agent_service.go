@@ -86,7 +86,7 @@ func (s *Service) registerRepresentativeCore(ctx context.Context, tx pgx.Tx, act
 		return RepresentativeAgent{}, err
 	} else if found {
 		return RepresentativeAgent{}, refuse(partyInfo.Reference, partyInfo.Office,
-			domain.NewError(domain.CodeConflict, "representative role already registered"))
+			domain.NewConflict(domain.ReasonRoleAlreadyRegistered, "/representative_role", "representative role already registered"))
 	}
 	agent := RepresentativeAgent{
 		Reference: representativeReference(), Taxpayer: taxpayer.Reference, TIN: taxpayer.TIN,
@@ -96,7 +96,7 @@ func (s *Service) registerRepresentativeCore(ctx context.Context, tx pgx.Tx, act
 	if err := insertRepresentativeAgent(ctx, tx, agent); err != nil {
 		if isUniqueViolation(err) {
 			return RepresentativeAgent{}, refuse(partyInfo.Reference, partyInfo.Office,
-				domain.NewError(domain.CodeConflict, "representative role already registered"))
+				domain.NewConflict(domain.ReasonRoleAlreadyRegistered, "/representative_role", "representative role already registered"))
 		}
 		return RepresentativeAgent{}, err
 	}
@@ -167,7 +167,7 @@ func (s *Service) authorizeRepresentativeRole(ctx context.Context, tx pgx.Tx, ac
 	}
 	if taxpayer.Status != TaxpayerStatusActive {
 		return partyRecord{}, TaxpayerSummary{}, refuse(partyInfo.Reference, partyInfo.Office,
-			domain.NewError(domain.CodeConflict, "taxpayer is not active"))
+			domain.NewConflict(domain.ReasonTaxpayerNotActive, "/taxpayer", "taxpayer is not active"))
 	}
 	full, err := loadFullTaxpayer(ctx, tx, partyInfo.Application)
 	if err != nil {
@@ -175,7 +175,7 @@ func (s *Service) authorizeRepresentativeRole(ctx context.Context, tx pgx.Tx, ac
 	}
 	if !full {
 		return partyRecord{}, TaxpayerSummary{}, refuse(partyInfo.Reference, partyInfo.Office,
-			domain.NewError(domain.CodeConflict, "taxpayer is not a full taxpayer"))
+			domain.NewConflict(domain.ReasonTaxpayerNotFull, "/taxpayer", "taxpayer is not a full taxpayer"))
 	}
 	return partyInfo, taxpayer, nil
 }

@@ -121,7 +121,7 @@ func (s *Service) loadTransferContext(ctx context.Context, tx pgx.Tx, tin string
 	}
 	if taxpayer.Status != TaxpayerStatusActive {
 		return partyRecord{}, TaxpayerSummary{}, party.Profile{},
-			refuse(refusalTargetLookup, info.Office, domain.NewError(domain.CodeConflict, "taxpayer is not active"))
+			refuse(refusalTargetLookup, info.Office, domain.NewConflict(domain.ReasonTaxpayerNotActive, "/taxpayer", "taxpayer is not active"))
 	}
 	profile, ok, err := loadPartyProfile(ctx, tx, info.Reference, info.Revision)
 	if err != nil {
@@ -318,7 +318,7 @@ func (s *Service) ChangeSegment(ctx context.Context, actor auth.Principal, reque
 		fromSegment := currentSegment(ctx, tx, info.Reference)
 		if segment == fromSegment {
 			return TransferCase{}, refuse(refusalTargetLookup, info.Office,
-				domain.NewError(domain.CodeConflict, "segment is unchanged"))
+				domain.NewConflict(domain.ReasonTransferSegmentUnchanged, "/segment", "segment is unchanged"))
 		}
 		return s.openTransferCaseTx(ctx, tx, actor, requestID, transferOpen{
 			taxpayer: taxpayer, party: info, fromOffice: info.Office, toOffice: toOffice,

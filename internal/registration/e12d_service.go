@@ -168,14 +168,14 @@ func checkReferralState(ctx context.Context, tx pgx.Tx, app Application, revisio
 		return ErrStaleRevision
 	}
 	if app.State != StateSubmitted && app.State != StateHeld {
-		return ErrStateConflict
+		return domain.NewConflict(domain.ReasonLegalReferralConflict, pointerState, "application state does not allow a legal referral")
 	}
 	open, err := hasOpenLegalReferral(ctx, tx, app.Reference)
 	if err != nil {
 		return err
 	}
 	if open {
-		return ErrStateConflict
+		return domain.NewConflict(domain.ReasonLegalReferralConflict, pointerLegalReferral, "application already has an open legal referral")
 	}
 	return nil
 }
@@ -247,7 +247,7 @@ func (s *Service) moveToLegalHold(ctx context.Context, tx pgx.Tx, in legalReferr
 		return err
 	}
 	if !updated {
-		return refuse(app.Reference, app.Office, ErrStateConflict)
+		return refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, detailApplicationStateChanged))
 	}
 	changed := []string{fieldHolds, fieldLegalReferral}
 	if nextState != app.State {
@@ -344,7 +344,7 @@ func (s *Service) loadOpenReferralTarget(ctx context.Context, tx pgx.Tx, actor a
 		return LegalReferral{}, Application{}, ErrLegalReferralNotFound
 	}
 	if referral.State != LegalReferralOpen {
-		return LegalReferral{}, Application{}, ErrStateConflict
+		return LegalReferral{}, Application{}, domain.NewConflict(domain.ReasonLegalReferralConflict, pointerLegalReferral, "legal referral is not open")
 	}
 	if referral.Registration != "" {
 		target, err := s.typeOpinionTarget(ctx, tx, actor, referral)
@@ -355,13 +355,13 @@ func (s *Service) loadOpenReferralTarget(ctx context.Context, tx pgx.Tx, actor a
 		return LegalReferral{}, Application{}, err
 	}
 	if !found {
-		return LegalReferral{}, Application{}, ErrStateConflict
+		return LegalReferral{}, Application{}, domain.NewConflict(domain.ReasonLegalReferralConflict, pointerLegalReferral, "legal referral application is not available")
 	}
 	if !s.assignmentMatches(actor, app.Office, app.segment) {
 		return LegalReferral{}, Application{}, ErrLegalReferralNotFound
 	}
 	if app.State != StateSubmitted && app.State != StateHeld && app.State != StateReturned {
-		return LegalReferral{}, Application{}, ErrStateConflict
+		return LegalReferral{}, Application{}, domain.NewConflict(domain.ReasonLegalReferralConflict, pointerState, "application state does not allow a legal opinion")
 	}
 	return referral, app, nil
 }
@@ -391,7 +391,7 @@ func (s *Service) applyLegalOpinion(ctx context.Context, tx pgx.Tx, in legalOpin
 		return LegalReferral{}, err
 	}
 	if !answered {
-		return LegalReferral{}, ErrStateConflict
+		return LegalReferral{}, domain.NewConflict(domain.ReasonLegalReferralConflict, pointerLegalReferral, "legal referral was already answered")
 	}
 	referral = markAnsweredReferral(referral, string(in.actor.ID), opinion, evidence, in.now)
 	referral.AttachmentDigests = req.AttachmentDigests
