@@ -64,8 +64,12 @@ func (s *RequestService) CreateExtensionRequest(ctx context.Context, actor auth.
 		return RequestView{}, fmt.Errorf("extension request local day: %w", err)
 	}
 	var out RequestView
+	proposal := extensionProposal{
+		actor: actor, obligationRef: obligationRef, reason: reason,
+		days: days, day: day, now: now,
+	}
 	err = s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		view, err := s.proposeExtension(ctx, tx, actor, obligationRef, reason, days, day, now)
+		view, err := s.proposeExtension(ctx, tx, proposal)
 		if err != nil {
 			return err
 		}
@@ -78,9 +82,20 @@ func (s *RequestService) CreateExtensionRequest(ctx context.Context, actor auth.
 	return out, nil
 }
 
-func (s *RequestService) proposeExtension(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	obligationRef, reason string, days int, day string, now time.Time,
+type extensionProposal struct {
+	actor         auth.Principal
+	obligationRef string
+	reason        string
+	days          int
+	day           string
+	now           time.Time
+}
+
+func (s *RequestService) proposeExtension(ctx context.Context, tx pgx.Tx,
+	proposal extensionProposal,
 ) (RequestView, error) {
+	actor := proposal.actor
+	obligationRef := proposal.obligationRef
 	record, err := loadOwnedObligationForRequest(ctx, tx, actor, obligationRef)
 	if err != nil {
 		return RequestView{}, err
@@ -95,7 +110,7 @@ func (s *RequestService) proposeExtension(ctx context.Context, tx pgx.Tx, actor 
 		return RequestView{}, err
 	}
 	ext := s.pack.Filing.Extensions
-	tooLate, err := extensionTooLate(day, record.EffectiveDueDate, ext.MinDaysBeforeDue, ext.AllowAfterDue)
+	tooLate, err := extensionTooLate(proposal.day, record.EffectiveDueDate, ext.MinDaysBeforeDue, ext.AllowAfterDue)
 	if err != nil {
 		return RequestView{}, fmt.Errorf("check extension timing for %s: %w", obligationRef, err)
 	}
@@ -105,12 +120,12 @@ func (s *RequestService) proposeExtension(ctx context.Context, tx pgx.Tx, actor 
 			Detail: "the obligation is too close to its due date for an extension request",
 		}}}
 	}
-	proposedDue, err := proposedExtensionDue(s.pack, record.EffectiveDueDate, days)
+	proposedDue, err := proposedExtensionDue(s.pack, record.EffectiveDueDate, proposal.days)
 	if err != nil {
 		return RequestView{}, fmt.Errorf("compute proposed due date for %s: %w", obligationRef, err)
 	}
 	payload, err := json.Marshal(ExtensionPayload{
-		RequestedDays: days, CurrentDueDate: record.EffectiveDueDate, ProposedDueDate: proposedDue,
+		RequestedDays: proposal.days, CurrentDueDate: record.EffectiveDueDate, ProposedDueDate: proposedDue,
 	})
 	if err != nil {
 		return RequestView{}, fmt.Errorf("encode extension payload: %w", err)
@@ -120,13 +135,15 @@ func (s *RequestService) proposeExtension(ctx context.Context, tx pgx.Tx, actor 
 		SubjectKind: RequestSubjectObligation, SubjectReference: obligationRef,
 		SubjectRevision: record.Revision, State: RequestStateProposed,
 		ProposedBy: string(actor.ID), Office: record.Office,
-		Payload: payload, Reason: reason, Revision: 1,
+		Payload: payload, Reason: proposal.reason, Revision: 1,
 	}
 	if err := insertRequest(ctx, tx, req); err != nil {
 		return RequestView{}, err
 	}
-	if err := appendRequestHistory(ctx, tx, req.Reference, 1, "", RequestStateProposed,
-		requestCauseProposed, string(actor.ID), now); err != nil {
+	if err := appendRequestHistory(ctx, tx, requestHistoryInsert{
+		request: req.Reference, sequence: 1, toState: RequestStateProposed,
+		cause: requestCauseProposed, actor: string(actor.ID), at: proposal.now,
+	}); err != nil {
 		return RequestView{}, err
 	}
 	history, err := loadRequestHistory(ctx, tx, req.Reference)
@@ -292,8 +309,11 @@ func withdrawRequest(ctx context.Context, tx pgx.Tx, actor auth.Principal,
 	if err != nil {
 		return RequestView{}, err
 	}
-	if err := appendRequestHistory(ctx, tx, ref, next, RequestStateProposed,
-		RequestStateWithdrawn, requestCauseWithdrawn, string(actor.ID), now); err != nil {
+	if err := appendRequestHistory(ctx, tx, requestHistoryInsert{
+		request: ref, sequence: next, fromState: RequestStateProposed,
+		toState: RequestStateWithdrawn, cause: requestCauseWithdrawn,
+		actor: string(actor.ID), at: now,
+	}); err != nil {
 		return RequestView{}, err
 	}
 	req.State = RequestStateWithdrawn
@@ -399,15 +419,24 @@ func nextRequestHistorySequence(ctx context.Context, tx pgx.Tx, ref string) (int
 	return sequence, nil
 }
 
-func appendRequestHistory(ctx context.Context, tx pgx.Tx, ref string, sequence int,
-	fromState, toState, cause, actor string, at time.Time,
-) error {
+type requestHistoryInsert struct {
+	request   string
+	sequence  int
+	fromState string
+	toState   string
+	cause     string
+	actor     string
+	at        time.Time
+}
+
+func appendRequestHistory(ctx context.Context, tx pgx.Tx, row requestHistoryInsert) error {
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO request_history
 		 (request, sequence, from_state, to_state, cause, actor, recorded_at)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-		ref, sequence, fromState, toState, cause, actor, at.UTC()); err != nil {
-		return fmt.Errorf("append request history for %s: %w", ref, err)
+		row.request, row.sequence, row.fromState, row.toState, row.cause,
+		row.actor, row.at.UTC()); err != nil {
+		return fmt.Errorf("append request history for %s: %w", row.request, err)
 	}
 	return nil
 }
