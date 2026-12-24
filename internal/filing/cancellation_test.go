@@ -119,11 +119,11 @@ func f5eAssertUnchanged(t *testing.T, st *store.Store, before string) {
 }
 
 func f5ePost(t *testing.T, f *f2fFixture, actor auth.Principal,
-	returnRef, body string,
+	body string,
 ) *httptest.ResponseRecorder {
 	t.Helper()
 	return f2fCall(t, f.handler, actor, http.MethodPost,
-		f5eCancellationPath(returnRef), body)
+		f5eCancellationPath("return-1"), body)
 }
 
 func TestF5eMakerAsksToCancelPostedTaxpayerVersion(t *testing.T) {
@@ -132,7 +132,7 @@ func TestF5eMakerAsksToCancelPostedTaxpayerVersion(t *testing.T) {
 	f5eSeedReturn(t, f.st, "original", "posted", 1)
 	subjectBefore := f5eSubjectSnapshot(t, f.st)
 
-	rec := f5ePost(t, f, f2gMakerA(), "return-1",
+	rec := f5ePost(t, f, f2gMakerA(),
 		`{"reason":"  Filed for the wrong period  "}`)
 	created := decodeF2fView(t, rec, http.StatusCreated)
 	if !strings.HasPrefix(created.Reference, "request-") ||
@@ -219,7 +219,7 @@ func TestF5eCancellationRequestRefusesBadInputAndAuthorization(t *testing.T) {
 		decodeF2fProblem(t, rec, tc.status, tc.pointer, tc.reason)
 		f5eAssertUnchanged(t, f.st, before)
 	}
-	rec := f5ePost(t, f, auth.Principal{}, "return-1", `{"reason":"Cancel it"}`)
+	rec := f5ePost(t, f, auth.Principal{}, `{"reason":"Cancel it"}`)
 	decodeF2fProblem(t, rec, http.StatusUnauthorized, "", "")
 	f5eAssertUnchanged(t, f.st, before)
 	rec = f2fCall(t, f.handler, f2gMakerA(), http.MethodGet,
@@ -240,7 +240,7 @@ func TestF5eCancellationRequestRefusesStaleRegistrationView(t *testing.T) {
 		t.Fatalf("mark view stale: %v", err)
 	}
 	before := f5eSnapshot(t, f.st)
-	rec := f5ePost(t, f, f2gMakerA(), "return-1", `{"reason":"Cancel it"}`)
+	rec := f5ePost(t, f, f2gMakerA(), `{"reason":"Cancel it"}`)
 	decodeF2fProblem(t, rec, http.StatusConflict, "/registration_reference",
 		string(domain.ReasonRegistrationViewNotReady))
 	f5eAssertUnchanged(t, f.st, before)
@@ -262,7 +262,7 @@ func TestF5eAuthorityInitiatedVersionCannotBeCancelled(t *testing.T) {
 			f := newF2fFixture(t)
 			f5eSeedReturn(t, f.st, tc.kind, tc.state, 1)
 			before := f5eSnapshot(t, f.st)
-			rec := f5ePost(t, f, f2gMakerA(), "return-1", `{"reason":"Cancel it"}`)
+			rec := f5ePost(t, f, f2gMakerA(), `{"reason":"Cancel it"}`)
 			decodeF2fProblem(t, rec, http.StatusConflict, "/version",
 				string(domain.ReasonAuthorityInitiatedNotCancellable))
 			f5eAssertUnchanged(t, f.st, before)
@@ -280,7 +280,7 @@ func TestF5eVersionInFlightCannotBeCancelled(t *testing.T) {
 			f := newF2fFixture(t)
 			f5eSeedReturn(t, f.st, "original", state, 1)
 			before := f5eSnapshot(t, f.st)
-			rec := f5ePost(t, f, f2gMakerA(), "return-1", `{"reason":"Cancel it"}`)
+			rec := f5ePost(t, f, f2gMakerA(), `{"reason":"Cancel it"}`)
 			decodeF2fProblem(t, rec, http.StatusConflict, "/version",
 				string(domain.ReasonVersionInFlight))
 			f5eAssertUnchanged(t, f.st, before)
@@ -292,7 +292,7 @@ func TestF5eVersionInFlightCannotBeCancelled(t *testing.T) {
 		f5eSeedReturn(t, f.st, "original", "posted", 1)
 		f5eInsertVersion(t, f.st, 2, "taxpayer_amendment", "handed_over", 1)
 		before := f5eSnapshot(t, f.st)
-		rec := f5ePost(t, f, f2gMakerA(), "return-1", `{"reason":"Cancel it"}`)
+		rec := f5ePost(t, f, f2gMakerA(), `{"reason":"Cancel it"}`)
 		decodeF2fProblem(t, rec, http.StatusConflict, "/version",
 			string(domain.ReasonVersionInFlight))
 		f5eAssertUnchanged(t, f.st, before)
@@ -304,7 +304,7 @@ func TestF5eReturnWithoutStandingVersionCannotBeCancelled(t *testing.T) {
 	f := newF2fFixture(t)
 	f5eSeedReturn(t, f.st, "", "", 0)
 	before := f5eSnapshot(t, f.st)
-	rec := f5ePost(t, f, f2gMakerA(), "return-1", `{"reason":"Cancel it"}`)
+	rec := f5ePost(t, f, f2gMakerA(), `{"reason":"Cancel it"}`)
 	decodeF2fProblem(t, rec, http.StatusConflict, "/version",
 		string(domain.ReasonInvalidState))
 	f5eAssertUnchanged(t, f.st, before)
@@ -314,10 +314,10 @@ func TestF5eSecondCancellationRequestIsRefusedAndWithdrawnAllowsAnother(t *testi
 	t.Parallel()
 	f := newF2fFixture(t)
 	f5eSeedReturn(t, f.st, "original", "posted", 1)
-	created := decodeF2fView(t, f5ePost(t, f, f2gMakerA(), "return-1",
+	created := decodeF2fView(t, f5ePost(t, f, f2gMakerA(),
 		`{"reason":"First request"}`), http.StatusCreated)
 	before := f5eSnapshot(t, f.st)
-	rec := f5ePost(t, f, f2gMakerA(), "return-1", `{"reason":"Another request"}`)
+	rec := f5ePost(t, f, f2gMakerA(), `{"reason":"Another request"}`)
 	decodeF2fProblem(t, rec, http.StatusConflict, "/return",
 		string(domain.ReasonRequestAlreadyOpen))
 	f5eAssertUnchanged(t, f.st, before)
@@ -339,7 +339,7 @@ func TestF5eSecondCancellationRequestIsRefusedAndWithdrawnAllowsAnother(t *testi
 		t.Fatalf("mark cancellation sent back: %v", err)
 	}
 	before = f5eSnapshot(t, f.st)
-	rec = f5ePost(t, f, f2gMakerA(), "return-1", `{"reason":"While sent back"}`)
+	rec = f5ePost(t, f, f2gMakerA(), `{"reason":"While sent back"}`)
 	decodeF2fProblem(t, rec, http.StatusConflict, "/return",
 		string(domain.ReasonRequestAlreadyOpen))
 	f5eAssertUnchanged(t, f.st, before)
@@ -349,7 +349,7 @@ func TestF5eSecondCancellationRequestIsRefusedAndWithdrawnAllowsAnother(t *testi
 		created.Reference); err != nil {
 		t.Fatalf("withdraw cancellation: %v", err)
 	}
-	second := decodeF2fView(t, f5ePost(t, f, f2gMakerA(), "return-1",
+	second := decodeF2fView(t, f5ePost(t, f, f2gMakerA(),
 		`{"reason":"After withdrawal"}`), http.StatusCreated)
 	if second.Reference == created.Reference || second.State != filing.RequestStateProposed {
 		t.Fatalf("second cancellation request = %+v", second)
