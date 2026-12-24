@@ -505,7 +505,7 @@ What each slip costs: a journey one level down costs 0.45 of a point plain; a mi
 | Duplicate-certificate regression | `internal/registration/credential_replacement_test.go:53`; `test/e2e/certificate_replacement_journey_test.go:178` |
 | Route drift test | `api/openapi_drift_test.go:28` |
 
-Nothing from the private analysis under `cl-opentax-harvest` appears in either file. The lessons used are the generic ones already stated in the review's section 8.
+The lessons cited are the PRD review's own generic guidance in its section 8.
 
 ---
 
