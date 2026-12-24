@@ -6,6 +6,8 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
+const reasonComputationWrongType = "computation kind applied to wrong type"
+
 // Formula kinds a return definition may compute in Go.
 const (
 	FormulaKindSum          = "sum"
@@ -83,14 +85,14 @@ func checkAggregateComputation(comp Computation, target ReturnField, fields map[
 		return invalid(setting, "aggregate computation takes only inputs")
 	}
 	if target.Type != FieldTypeMoney && target.Type != FieldTypeWholeNumber {
-		return invalid(setting, "computation kind applied to wrong type")
+		return invalid(setting, reasonComputationWrongType)
 	}
 	if len(comp.Inputs) == 0 {
 		return invalid(setting, "missing computation inputs")
 	}
 	for _, input := range comp.Inputs {
 		if fields[input].Type != target.Type {
-			return invalid(setting, "computation kind applied to wrong type")
+			return invalid(setting, reasonComputationWrongType)
 		}
 	}
 	return nil
@@ -101,7 +103,7 @@ func checkRateComputation(comp Computation, target ReturnField, def ReturnDefini
 		return invalid(setting, "multiply_rate takes no clamp bounds")
 	}
 	if target.Type != FieldTypeMoney {
-		return invalid(setting, "computation kind applied to wrong type")
+		return invalid(setting, reasonComputationWrongType)
 	}
 	if _, ok := def.RateTables[comp.RateTable]; !ok || comp.RateTable == "" {
 		return invalid(setting, "unknown rate table")
@@ -110,7 +112,7 @@ func checkRateComputation(comp Computation, target ReturnField, def ReturnDefini
 		return invalid(setting, "multiply_rate needs one input")
 	}
 	if fields[comp.Inputs[0]].Type != FieldTypeMoney {
-		return invalid(setting, "computation kind applied to wrong type")
+		return invalid(setting, reasonComputationWrongType)
 	}
 	return nil
 }
@@ -120,13 +122,13 @@ func (p *Pack) checkClampComputation(comp Computation, target ReturnField, field
 		return invalid(setting, "clamp takes no rate table")
 	}
 	if target.Type != FieldTypeMoney && target.Type != FieldTypeWholeNumber {
-		return invalid(setting, "computation kind applied to wrong type")
+		return invalid(setting, reasonComputationWrongType)
 	}
 	if len(comp.Inputs) != 1 {
 		return invalid(setting, "clamp needs one input")
 	}
 	if fields[comp.Inputs[0]].Type != target.Type {
-		return invalid(setting, "computation kind applied to wrong type")
+		return invalid(setting, reasonComputationWrongType)
 	}
 	minimum, hasMin, err := p.parseClampBound(comp.Min, target.Type, setting)
 	if err != nil {

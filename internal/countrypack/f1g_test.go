@@ -11,7 +11,7 @@ func f1gComputations(def map[string]any) []any {
 	return arr(def, "computations")
 }
 
-func f1gAppendField(def map[string]any, field map[string]any) {
+func f1gAppendField(def, field map[string]any) {
 	set(def, "fields", append(arr(def, "fields"), field))
 }
 
