@@ -364,7 +364,7 @@ func riskDeliveryFields(delivery RiskDelivery) map[string]string {
 		"event_reference": delivery.EventReference,
 		"trader_id":       delivery.TraderID,
 		"review_reasons":  strings.Join(delivery.Reasons, ","),
-		"assessment_time": delivery.AssessmentTime.UTC().Format(time.RFC3339Nano),
+		"assessment_time": delivery.AssessmentTime.In(time.UTC).Format(time.RFC3339Nano),
 		"revision":        strconv.Itoa(delivery.Revision),
 	}
 }

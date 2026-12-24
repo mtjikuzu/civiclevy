@@ -9,7 +9,7 @@ import (
 
 func TestE14pDay15CancellationEvidenceSurvivesRestart(t *testing.T) {
 	t.Parallel()
-	sim := NewLocalFilingSimulation()
+	sim := newFilingSimulation()
 	s := newTestServerWith(t, WithFilingSimulation(sim))
 	clk := useMutableClock(t, s)
 	app, vat := e3aActiveVAT(t, s, "000000502", "Omar", "Oak")
@@ -22,7 +22,8 @@ func TestE14pDay15CancellationEvidenceSurvivesRestart(t *testing.T) {
 	if err != nil || result.SuspensionCancellations != 1 {
 		t.Fatalf("daily result = %+v, %v", result, err)
 	}
-	restarted := NewService(s.store, s.pack, s.dupSvc, testAllocator{svc: s.tinSvc}, audit.NewWriter(clk), clk, WithFilingSimulation(sim))
+	restarted := NewService(s.store, s.pack, s.dupSvc, testAllocator{svc: s.tinSvc}, audit.NewWriter(clk), clk,
+		WithFilingSimulation(sim), WithSuspensionFilingPort(newSuspensionFilingAdapter()))
 	if _, err := restarted.RunScheduledDaily(t.Context(), "replay"); err != nil {
 		t.Fatal(err)
 	}

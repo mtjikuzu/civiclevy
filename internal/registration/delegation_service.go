@@ -62,7 +62,7 @@ func (s *Service) permitsDelegation(m RepresentativeMandate, in delegation, now 
 	if m.State != MandateStateAccepted || m.RepresentativeRoleState != RepresentativeStateVerified || m.AcceptedAt == nil || now.Before(*m.AcceptedAt) {
 		return false
 	}
-	day := now.Format(time.DateOnly)
+	day := localDay(s.pack, now)
 	if day < m.ValidFrom || day >= m.ValidUntil {
 		return false
 	}
@@ -177,7 +177,7 @@ func (s *Service) delegatedRead(ctx context.Context, tx pgx.Tx, in delegatedComm
 
 	if in.Action == delegatedView {
 		for i := range regs {
-			if err := projectDetails(ctx, tx, &regs[i], scope.now.Format(time.DateOnly)); err != nil {
+			if err := projectDetails(ctx, tx, &regs[i], localDay(s.pack, scope.now)); err != nil {
 				return nil, err
 			}
 		}
@@ -198,7 +198,7 @@ func (s *Service) delegatedTypeRequest(ctx context.Context, tx pgx.Tx, in delega
 	if in.request.Compulsory != nil {
 		return delegatedReceipt{}, domain.ErrForbidden
 	}
-	batch, err := s.requestAuthorizedTypes(ctx, tx, taxTypesRequestInput{actor: in.actor, requestID: in.requestID, req: in.request, now: scope.now, today: scope.now.Format(time.DateOnly)}, scope.party, scope.taxpayer, channelSelfService)
+	batch, err := s.requestAuthorizedTypes(ctx, tx, taxTypesRequestInput{actor: in.actor, requestID: in.requestID, req: in.request, now: scope.now, today: localDay(s.pack, scope.now)}, scope.party, scope.taxpayer, channelSelfService)
 	if err != nil {
 		return delegatedReceipt{}, err
 	}

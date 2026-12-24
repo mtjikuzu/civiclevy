@@ -45,7 +45,7 @@ type e3bFixture struct {
 	active map[string]TypeRegistration
 	vat    TypeRegistration
 	open   *LocalOpenCasesAdapter
-	filing *LocalSuspensionFilingAdapter
+	filing SuspensionFilingFixture
 }
 
 func e3bStringPtr(value string) *string { return &value }
@@ -57,7 +57,7 @@ func newE3bFixture(t *testing.T, number, given, family string, types ...string) 
 		types = []string{"vat"}
 	}
 	open := NewLocalOpenCasesAdapter()
-	filing := NewLocalSuspensionFilingAdapter()
+	filing := newSuspensionFilingAdapter()
 	s := newTestServerWith(t,
 		WithOpenCasesPort(open), WithSuspensionFilingPort(filing))
 	app := approveBusiness(t, s, number, given, family, "500000.00", []any{})
@@ -1163,7 +1163,7 @@ func e3bAssertBalanceAdapterEdges(t *testing.T) {
 func e3bAssertFilingAdapterEdges(t *testing.T) {
 	t.Helper()
 	ctx := t.Context()
-	filingAdapter := NewLocalSuspensionFilingAdapter()
+	filingAdapter := newSuspensionFilingAdapter()
 	if _, err := filingAdapter.UnpostedReturns(ctx, UnpostedReturnsQuery{}); err == nil {
 		t.Fatal("unposted returns with empty tax type = nil error, want error")
 	}

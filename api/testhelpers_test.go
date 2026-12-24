@@ -29,6 +29,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/quality"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 	"github.com/mtjikuzu/civiclevy/internal/server"
+	simulatedfiling "github.com/mtjikuzu/civiclevy/internal/simulated/filing"
 	"github.com/mtjikuzu/civiclevy/internal/statistics"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
@@ -80,7 +81,9 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		t.Fatal(err)
 	}
 	tinSvc := taxpayer.NewService(st, pack, writer, c)
-	regSvc := registration.NewService(st, pack, dupSvc, testAllocator{svc: tinSvc}, writer, c)
+	regSvc := registration.NewService(st, pack, dupSvc, testAllocator{svc: tinSvc}, writer, c,
+		registration.WithFilingSimulation(simulatedfiling.NewLocalFilingSimulation()),
+		registration.WithSuspensionFilingPort(simulatedfiling.NewLocalSuspensionFilingAdapter()))
 	regHandler := registration.NewHandler(regSvc)
 	timelineSvc := audit.NewTimelineService(st, writer, c)
 	deliveryHandler := delivery.NewHandler(delivery.NewDispatcher(st, c, delivery.DefaultConfig(), nil))

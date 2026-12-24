@@ -85,7 +85,12 @@ func (s *Service) issuePass(ctx context.Context, tx pgx.Tx, app Application, act
 	if err != nil {
 		return err
 	}
-	pass := TradingPass{Party: app.Party, Identifier: identifier, Reason: app.PassReason, Starts: now.Format(time.DateOnly), Ends: now.AddDate(0, 0, s.pack.Pass.ValidDays).Format(time.DateOnly), State: passLive, Revision: 1}
+	starts := localDay(s.pack, now)
+	ends, err := addCalendarDays(starts, s.pack.Pass.ValidDays)
+	if err != nil {
+		return err
+	}
+	pass := TradingPass{Party: app.Party, Identifier: identifier, Reason: app.PassReason, Starts: starts, Ends: ends, State: passLive, Revision: 1}
 	if err := insertPass(ctx, tx, pass, actor, now); err != nil {
 		return err
 	}

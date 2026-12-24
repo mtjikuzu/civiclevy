@@ -34,5 +34,5 @@ func (s *Service) screenLinkedSignals(ctx context.Context, tx pgx.Tx, app Applic
 	if err := s.evaluateSharedBankProposal(ctx, tx, app, taxpayer, stringValue(app.Profile.BankReference), now); err != nil {
 		return err
 	}
-	return recordAddressReuse(ctx, tx, app, taxpayer, now)
+	return recordAddressReuse(ctx, tx, app, taxpayer, now, s.pack)
 }

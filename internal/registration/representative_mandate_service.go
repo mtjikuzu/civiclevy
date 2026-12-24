@@ -527,7 +527,7 @@ func (s *Service) authorizeMandateOwnerPair(ctx context.Context, tx pgx.Tx, acto
 }
 
 func (s *Service) hydrateMandate(m RepresentativeMandate, now time.Time) RepresentativeMandate {
-	day := now.UTC().Format("2006-01-02")
+	day := localDay(s.pack, now)
 	m.EffectiveState = MandateEffectiveStateForRole(m.State, m.ValidUntil, day, m.RepresentativeRoleState)
 	if m.EffectiveState == MandateEffectiveStateIneffective {
 		m.IneffectiveReason = mandateIneffectiveRoleSuspended
@@ -535,7 +535,7 @@ func (s *Service) hydrateMandate(m RepresentativeMandate, now time.Time) Represe
 		m.State = m.EffectiveState
 	}
 	if m.State == MandateStateAccepted && m.EffectiveState != MandateStateExpired {
-		m.EffectiveStart = MandateEffectiveStart(m.ValidFrom, m.AcceptedAt)
+		m.EffectiveStart = MandateEffectiveStart(m.ValidFrom, m.AcceptedAt, s.pack)
 	}
 	return m
 }
@@ -612,7 +612,7 @@ func (s *Service) authorizeMandateAction(ctx context.Context, tx pgx.Tx, in mand
 	if !ok {
 		return "", domain.NewConflict(domain.ReasonMandateStateRefused, pointerMandate, "mandate state does not allow this action")
 	}
-	if target == MandateStateAccepted && in.now.UTC().Format("2006-01-02") >= m.ValidUntil {
+	if target == MandateStateAccepted && localDay(s.pack, in.now) >= m.ValidUntil {
 		return "", domain.NewConflict(domain.ReasonMandateExpired, pointerMandate, "mandate has expired")
 	}
 	if err := s.authorizeMandateActionActor(ctx, tx, actor, clientParty, m, action); err != nil {

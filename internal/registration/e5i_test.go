@@ -16,9 +16,9 @@ import (
 
 // newVATTransfer returns the fixture, its Filing simulation and the VAT
 // registration reference, which starts with posted zero balance evidence.
-func newVATTransfer(t *testing.T) (*e5bFixture, *LocalFilingSimulation, string) {
+func newVATTransfer(t *testing.T) (*e5bFixture, FilingSimulationFixture, string) {
 	t.Helper()
-	filing := NewLocalFilingSimulation()
+	filing := newFilingSimulation()
 	s := newTestServerWith(t, WithFilingSimulation(filing))
 	app := approveBusiness(t, s, "000000912", "Nora", "New", "500000.00", []any{})
 	vat := activateTypes(t, s, app.Taxpayer.TIN, fixedInstant.Format(isoDateLayout), "vat")["vat"]
@@ -60,7 +60,7 @@ func TestE5iDraftAndCreditPersistOnTransferredHandover(t *testing.T) {
 	requireTrue(t, "task warnings recorded at handover", slices.Equal(tasks[0].Warnings, want))
 }
 
-type unavailableDrafts struct{ *LocalFilingSimulation }
+type unavailableDrafts struct{ FilingSimulationFixture }
 
 func (unavailableDrafts) DraftReturns(context.Context, FilingQuery) ([]string, error) {
 	return nil, errors.New("draft service offline")

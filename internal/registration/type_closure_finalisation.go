@@ -109,7 +109,7 @@ func (s *Service) applyTypeClosureApproval(ctx context.Context, tx pgx.Tx, actio
 	data.reg.State = event.NextState
 	data.reg.EffectiveEnd = effectiveDate
 	data.reg.Archived = true
-	data.reg.ArchivedAt = now.UTC().Format("2006-01-02T15:04:05Z")
+	data.reg.ArchivedAt = now.In(time.UTC).Format("2006-01-02T15:04:05Z")
 	data.reg.TerminalEventDate = effectiveDate
 	data.reg.RetentionYears = years
 	data.reg.RetentionUntil = until
