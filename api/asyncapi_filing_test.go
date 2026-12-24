@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -15,8 +16,9 @@ import (
 )
 
 type filingCatalogue struct {
-	actions map[string]bool
-	entries map[string]bool
+	actions  map[string]bool
+	consumed map[string]bool
+	entries  map[string]bool
 }
 
 func filingDocument(t *testing.T) map[string]any {
@@ -34,12 +36,19 @@ func filingDocument(t *testing.T) map[string]any {
 
 func readFilingCatalogue(t *testing.T, spec map[string]any) filingCatalogue {
 	t.Helper()
-	c := filingCatalogue{actions: map[string]bool{}, entries: map[string]bool{}}
+	c := filingCatalogue{
+		actions: map[string]bool{}, consumed: map[string]bool{}, entries: map[string]bool{},
+	}
 	channels := asMap(t, spec["channels"])
 	for channel, raw := range channels {
 		ch := asMap(t, raw)
 		if asString(t, ch["address"]) == "" {
 			t.Errorf("channel %s has no address", channel)
+		}
+		consumed := false
+		if rawSource, present := ch["x-source"]; present {
+			source := asString(t, rawSource)
+			consumed = source != filing.Source
 		}
 		rawMessages, exists := ch["messages"]
 		if !exists {
@@ -57,7 +66,12 @@ func readFilingCatalogue(t *testing.T, spec map[string]any) filingCatalogue {
 				continue
 			}
 			for _, value := range asSlice(t, rawActions) {
-				c.actions[asString(t, value)] = true
+				action := asString(t, value)
+				if consumed {
+					c.consumed[action] = true
+				} else {
+					c.actions[action] = true
+				}
 			}
 		}
 	}
@@ -80,12 +94,21 @@ func (c filingCatalogue) gaps(actions []string) []string {
 	for action := range c.actions {
 		documented[action] = true
 	}
+	for action := range c.consumed {
+		documented[action] = true
+	}
 	for action := range c.entries {
 		documented[action] = true
 	}
 	for action := range documented {
-		if !producers[action] {
-			gaps = append(gaps, "Filing catalogue entry without producer "+action)
+		if producers[action] || c.consumed[action] {
+			continue
+		}
+		gaps = append(gaps, "Filing catalogue entry without producer "+action)
+	}
+	for action := range c.consumed {
+		if !c.entries[action] {
+			gaps = append(gaps, "undocumented consumed Filing action "+action)
 		}
 	}
 	slices.Sort(gaps)
@@ -263,4 +286,89 @@ func build() {
 	if !slices.Equal(got, want) {
 		t.Fatalf("scanned actions = %v, want %v", got, want)
 	}
+}
+
+func TestFilingLiabilityHandoffCatalogueMatchesDTOsAndFixtures(t *testing.T) {
+	t.Parallel()
+	spec := filingDocument(t)
+	for name, dto := range map[string]any{
+		"LiabilityHandoffAcknowledged": filing.LiabilityHandoffAcknowledged{},
+		"LiabilityHandoffEntry":        filing.LiabilityHandoffEntry{},
+		"LiabilityHandoffLateness":     filing.LiabilityHandoffLateness{},
+		"LiabilityHandoffRefused":      filing.LiabilityHandoffRefused{},
+		"LiabilityHandoffRequested":    filing.LiabilityHandoffRequested{},
+	} {
+		assertSchema(t, spec, name, reflect.TypeOf(dto), nil, true)
+	}
+	checks := []struct {
+		action     string
+		source     string
+		schemaName string
+	}{
+		{"liability_handoff_requested", "urn:civiclevy:filing", "LiabilityHandoffRequested"},
+		{"liability_handoff_acknowledged", "urn:civiclevy:accounting", "LiabilityHandoffAcknowledged"},
+		{"liability_handoff_refused", "urn:civiclevy:accounting", "LiabilityHandoffRefused"},
+	}
+	for _, tc := range checks {
+		source, schema := filingMessageSourceAndSchema(t, spec, tc.action)
+		if source != tc.source || schema != tc.schemaName {
+			t.Errorf("%s = %s %s, want %s %s", tc.action, source, schema, tc.source, tc.schemaName)
+		}
+		if _, linked := asMap(t, spec["x-catalogue"])[tc.action]; !linked {
+			t.Errorf("x-catalogue does not list %s", tc.action)
+		}
+	}
+	validFixtures := map[string]string{
+		"liability_handoff_acknowledged.json":                        "LiabilityHandoffAcknowledged",
+		"liability_handoff_refused.json":                             "LiabilityHandoffRefused",
+		"liability_handoff_requested_first_posting.json":             "LiabilityHandoffRequested",
+		"liability_handoff_requested_reverse_without_reference.json": "LiabilityHandoffRequested",
+		"liability_handoff_requested_supersede.json":                 "LiabilityHandoffRequested",
+	}
+	for file, schemaName := range validFixtures {
+		fixture := readFilingFixture(t, file)
+		schema := asMap(t, asMap(t, asMap(t, spec["components"])["schemas"])[schemaName])
+		for _, failure := range validateValueAgainstSchema(spec, schema, fixture, "$", 0) {
+			t.Errorf("%s does not match %s: %s", file, schemaName, failure)
+		}
+	}
+	// A version 99 payload is deliberately outside the version 1 schema.
+	unknown := readFilingFixture(t, "liability_handoff_acknowledged_version_99.json")
+	if object := asMap(t, unknown); object["schema_version"] != float64(99) {
+		t.Fatalf("version 99 fixture schema_version = %v", object["schema_version"])
+	}
+}
+
+func filingMessageSourceAndSchema(t *testing.T, spec map[string]any, action string) (string, string) {
+	t.Helper()
+	for _, rawChannel := range asMap(t, spec["channels"]) {
+		channel := asMap(t, rawChannel)
+		rawMessages, ok := channel["messages"].(map[string]any)
+		if !ok {
+			continue
+		}
+		for _, rawMessage := range rawMessages {
+			message := asMap(t, rawMessage)
+			if !slices.Contains(stringList(t, message["x-actions"]), action) {
+				continue
+			}
+			ref := asString(t, asMap(t, message["payload"])["$ref"])
+			return asString(t, channel["x-source"]), ref[strings.LastIndex(ref, "/")+1:]
+		}
+	}
+	t.Fatalf("catalogue has no message for %s", action)
+	return "", ""
+}
+
+func readFilingFixture(t *testing.T, name string) any {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "internal", "filing", "testdata", "fixtures", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var value any
+	if err := json.Unmarshal(data, &value); err != nil {
+		t.Fatalf("decode fixture %s: %v", name, err)
+	}
+	return value
 }
