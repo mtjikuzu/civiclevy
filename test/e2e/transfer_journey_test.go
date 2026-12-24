@@ -195,7 +195,7 @@ func TestTransferJourneyThroughProductionRoutes(t *testing.T) {
 
 func j52Start(t *testing.T) *j52Journey {
 	t.Helper()
-	a := startAppWithEventDelivery(t, newTestDatabase(t, "j52").url, true)
+	a := startAppWithEventDelivery(t, newTestDatabase(t, "j52").url)
 	fx := registerTaxpayerWithVAT(t, a, registrationSetup{})
 	taxpayerRef := readJSONString(t, a.store, `SELECT reference FROM taxpayer WHERE tin = $1`, fx.TIN)
 	return &j52Journey{t: t, a: a, fx: fx, taxpayerRef: taxpayerRef}

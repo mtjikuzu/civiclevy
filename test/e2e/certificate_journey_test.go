@@ -49,7 +49,7 @@ type j44Journey struct {
 
 func TestJ44CertificateJourney(t *testing.T) {
 	t.Parallel()
-	a := startAppWithEventDelivery(t, newTestDatabase(t, "j44").url, true)
+	a := startAppWithEventDelivery(t, newTestDatabase(t, "j44").url)
 	pack, err := countrypack.Default(a.clock)
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
