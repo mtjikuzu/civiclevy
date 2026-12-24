@@ -22,6 +22,8 @@ x-catalogue:
     - '#/channels/obligations/messages/cancelled'
   obligation_created:
     - '#/channels/obligations/messages/created'
+  obligation_due_date_changed:
+    - '#/channels/obligations/messages/due_date_changed'
   obligation_overdue:
     - '#/channels/obligations/messages/overdue'
   obligation_restored:
@@ -59,6 +61,9 @@ channels:
       created:
         x-actions: [obligation_created]
         payload: {$ref: '#/components/schemas/ObligationCreated'}
+      due_date_changed:
+        x-actions: [obligation_due_date_changed]
+        payload: {$ref: '#/components/schemas/ObligationDueDateChanged'}
       overdue:
         x-actions: [obligation_overdue]
         payload: {$ref: '#/components/schemas/ObligationOverdue'}
@@ -162,6 +167,16 @@ components:
         opens_on: {type: string, format: date}
         statutory_due_date: {type: string, format: date}
         effective_due_date: {type: string, format: date}
+    ObligationDueDateChanged:
+      type: object
+      required: [schema_id, schema_version, obligation, previous_due_date, new_due_date, cause]
+      properties:
+        schema_id: {type: string, const: ObligationDueDateChanged}
+        schema_version: {type: integer, const: 1}
+        obligation: {type: string, minLength: 1}
+        previous_due_date: {type: string, format: date}
+        new_due_date: {type: string, format: date}
+        cause: {type: string, enum: [calendar, extension, final_period]}
     ObligationOverdue:
       type: object
       required: [obligation, registration_reference, due_date, days_overdue]

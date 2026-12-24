@@ -178,6 +178,11 @@ func Middleware(resolver Resolver) func(http.Handler) http.Handler {
 					Status:   http.StatusForbidden,
 					Detail:   "principal has no assigned active office",
 					Instance: api.RequestID(r.Context()),
+					Errors: []api.FieldError{{
+						Pointer: "/office",
+						Reason:  string(domain.ReasonOfficeScope),
+						Detail:  "principal has no assigned active office",
+					}},
 				})
 				return
 			}
