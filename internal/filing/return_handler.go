@@ -1,0 +1,179 @@
+package filing
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+
+	"github.com/mtjikuzu/civiclevy/internal/api"
+	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/httproute"
+	"github.com/mtjikuzu/civiclevy/internal/store"
+)
+
+// Return draft paths served by filing.NewReturnHandler.
+const (
+	ObligationReturnsPath = "/api/v1/obligations/{obligation}/returns"
+	ReturnPath            = "/api/v1/returns/{return}"
+	ReturnDraftPath       = "/api/v1/returns/{return}/draft"
+)
+
+var (
+	returnWriteAccess = httproute.Access{
+		Roles:             []string{string(auth.RoleApplicant)},
+		Ownership:         "owner",
+		Office:            accessNoneValue,
+		RequiresPrincipal: true,
+		Description:       "Only the applicant owner of the obligation's registration may open a return or save or discard its draft; another principal receives 404.",
+	}
+	returnReadAccess = httproute.Access{
+		Roles: []string{
+			string(auth.RoleApplicant), string(auth.RoleMaker), string(auth.RoleChecker),
+			string(auth.RoleAuditor), string(auth.RoleSupervisor),
+			string(auth.RoleCommissioner), string(auth.RoleService),
+		},
+		Ownership:         "owner_or_staff_scoped",
+		Office:            "staff_scope",
+		RequiresPrincipal: true,
+		Description:       "The taxpayer applicant owner, or staff in the registration's office and segment. Another applicant or out-of-scope staff receives 404; a caller without an allowed role receives 403 role_missing; an unassigned staff office receives 403 office_scope.",
+	}
+)
+
+type returnHandler struct {
+	service *ReturnService
+}
+
+// NewReturnHandler serves opening, reading, saving and discarding return
+// drafts over the Filing schema store.
+func NewReturnHandler(st *store.Store, pack *countrypack.Pack, c clock.Clock) http.Handler {
+	h := returnHandler{service: NewReturnService(st, pack, c)}
+	mux := httproute.NewMux()
+	mux.Handle(ObligationReturnsPath, h.handleOpen, httproute.POST(returnWriteAccess))
+	mux.Handle(ReturnPath, h.handleRead, httproute.GET(returnReadAccess))
+	mux.Handle(ReturnDraftPath, h.handleDraft,
+		httproute.PUT(returnWriteAccess), httproute.DELETE(returnWriteAccess))
+	mux.HandleUnattended("/", h.handleNotFound)
+	return mux
+}
+
+func (h returnHandler) handleOpen(w http.ResponseWriter, r *http.Request) {
+	if !requireReturnMethod(w, r, http.MethodPost, http.MethodPost) {
+		return
+	}
+	actor, ok := obligationPrincipal(w, r)
+	if !ok {
+		return
+	}
+	if !allowEmptyObjectBody(w, r) {
+		return
+	}
+	view, err := h.service.Open(r.Context(), actor, r.PathValue("obligation"))
+	writeReturnResult(w, r, http.StatusCreated, view, err)
+}
+
+func (h returnHandler) handleRead(w http.ResponseWriter, r *http.Request) {
+	if !requireReturnMethod(w, r, http.MethodGet, http.MethodGet) {
+		return
+	}
+	actor, ok := obligationPrincipal(w, r)
+	if !ok {
+		return
+	}
+	view, err := h.service.Get(r.Context(), actor, r.PathValue("return"))
+	writeReturnResult(w, r, http.StatusOK, view, err)
+}
+
+func (h returnHandler) handleDraft(w http.ResponseWriter, r *http.Request) {
+	if !requireReturnMethod(w, r, "PUT, DELETE", http.MethodPut, http.MethodDelete) {
+		return
+	}
+	actor, ok := obligationPrincipal(w, r)
+	if !ok {
+		return
+	}
+	if r.Method == http.MethodPut {
+		h.saveDraft(w, r, actor)
+		return
+	}
+	if !allowEmptyObjectBody(w, r) {
+		return
+	}
+	view, err := h.service.DeleteDraft(r.Context(), actor, r.PathValue("return"))
+	writeReturnResult(w, r, http.StatusOK, view, err)
+}
+
+func (h returnHandler) saveDraft(w http.ResponseWriter, r *http.Request, actor auth.Principal) {
+	var raw map[string]json.RawMessage
+	if err := api.DecodeJSON(r, &raw); err != nil {
+		api.WriteErrorProblem(w, r, err)
+		return
+	}
+	currency := ""
+	if h.service != nil && h.service.pack != nil {
+		currency = h.service.pack.Currency
+	}
+	input := parseSaveDraftInput(raw, currency)
+	view, err := h.service.SaveDraft(r.Context(), actor, r.PathValue("return"), input)
+	writeReturnResult(w, r, http.StatusOK, view, err)
+}
+
+func allowEmptyObjectBody(w http.ResponseWriter, r *http.Request) bool {
+	if r.Body == nil || r.Body == http.NoBody || r.ContentLength == 0 {
+		return true
+	}
+	var raw map[string]json.RawMessage
+	if err := api.DecodeJSON(r, &raw); err != nil {
+		api.WriteErrorProblem(w, r, err)
+		return false
+	}
+	return true
+}
+
+func requireReturnMethod(w http.ResponseWriter, r *http.Request, allow string, methods ...string) bool {
+	for _, method := range methods {
+		if r.Method == method {
+			return true
+		}
+	}
+	w.Header().Set("Allow", allow)
+	api.WriteProblem(w, r, api.Problem{
+		Type:     api.TypeBlank,
+		Title:    http.StatusText(http.StatusMethodNotAllowed),
+		Status:   http.StatusMethodNotAllowed,
+		Detail:   "method not allowed",
+		Instance: api.RequestID(r.Context()),
+	})
+	return false
+}
+
+func writeReturnResult(w http.ResponseWriter, r *http.Request, status int, body any, err error) {
+	if err == nil {
+		writeJSON(w, status, body)
+		return
+	}
+	var validation *ReturnValidationError
+	if errors.As(err, &validation) {
+		api.WriteProblem(w, r, api.Problem{
+			Type:     api.TypeBlank,
+			Title:    http.StatusText(http.StatusUnprocessableEntity),
+			Status:   http.StatusUnprocessableEntity,
+			Detail:   validationFailedDetail,
+			Instance: api.RequestID(r.Context()),
+			Errors:   validation.Issues,
+		})
+		return
+	}
+	api.WriteErrorProblem(w, r, err)
+}
+
+func (h returnHandler) handleNotFound(w http.ResponseWriter, r *http.Request) {
+	api.WriteProblem(w, r, api.Problem{
+		Type:     api.TypeBlank,
+		Title:    http.StatusText(http.StatusNotFound),
+		Status:   http.StatusNotFound,
+		Detail:   api.SafeDetail(http.StatusNotFound),
+		Instance: api.RequestID(r.Context()),
+	})
+}
