@@ -113,6 +113,11 @@ func (p *ViewProjector) Apply(ctx context.Context, tx pgx.Tx, event Event) error
 	switch event.Type {
 	case EventTypeFilingRegistrationStart, EventTypeTypeRegistrationActivated:
 		return p.applyStart(ctx, tx, event, payload)
+	case EventTypeSuspensionExecuted, EventTypeTypeRegistrationSuspended,
+		EventTypeTaxpayerSuspended:
+		return p.applyLifecycle(ctx, tx, event, payload, true)
+	case EventTypeTypeRegistrationReactivated, EventTypeTaxpayerReactivated:
+		return p.applyLifecycle(ctx, tx, event, payload, false)
 	case EventTypeAccountBound:
 		return p.applyAccountBound(ctx, tx, event, payload)
 	case EventTypeDetailsApproved:
