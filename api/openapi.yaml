@@ -1158,7 +1158,7 @@ paths:
       operationId: post_api_v1_filing_requests_request_decision
       tags: [Filing]
       summary: Decide a filing request
-      description: Records one officer vote on a proposed filing request against the approval chain pinned when it was proposed. An approving vote that completes the chain moves an extension due date, returns an overdue obligation to its clock state and publishes the due-date change. A rejection needs a reason. The proposer or a contributor may not decide; another state answers 409 invalid_state and a changed obligation answers 409 request_changed.
+      description: Records one officer vote on a proposed filing request against the approval chain pinned when it was proposed. An approving vote that completes the chain moves an extension due date, returns an overdue obligation to its clock state and publishes the due-date change. For a group extension, the completing approval re-checks each eligible member, skips members that became ineligible with a recorded reason, and moves every remaining eligible obligation in one transaction with one due-date event and one decision event per member; any eligible member failing to update rolls back the whole approval. A rejection needs a reason. The proposer or a contributor may not decide; another state answers 409 invalid_state and a changed obligation answers 409 request_changed.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -13837,7 +13837,7 @@ components:
         tin: { type: string }
         obligation: { type: string, description: "Matched obligation reference; empty when none or outside scope." }
         eligibility: { type: string, enum: [eligible, ineligible] }
-        reason: { type: string, description: "Why an ineligible member was refused; empty for an eligible member." }
+        reason: { type: string, description: "Why an ineligible or skipped member was not extended; empty for an eligible member." }
         previous_due_date: { type: string, description: "Effective due date when the member was proposed; empty for no obligation or outside scope." }
         new_due_date: { type: string, description: "Proposed new due date for an eligible member; empty otherwise." }
     FilingRequestWithdrawal:

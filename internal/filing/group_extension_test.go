@@ -93,10 +93,10 @@ func f5kReadMembers(t *testing.T, f *f2fFixture, actor auth.Principal, ref strin
 		"/api/v1/filing-requests/"+ref+"/members", "")
 }
 
-func f5kDecodeMembers(t *testing.T, rec *httptest.ResponseRecorder, want int) []filing.GroupExtensionMemberView {
+func f5kDecodeMembers(t *testing.T, rec *httptest.ResponseRecorder) []filing.GroupExtensionMemberView {
 	t.Helper()
-	if rec.Code != want {
-		t.Fatalf("status = %d, want %d; body=%s", rec.Code, want, rec.Body.String())
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusOK, rec.Body.String())
 	}
 	var members []filing.GroupExtensionMemberView
 	if err := json.Unmarshal(rec.Body.Bytes(), &members); err != nil {
@@ -227,8 +227,7 @@ func TestF5kProposesGroupExtensionWithTenMembersAndExactEligibility(t *testing.T
 		f5kPeriodStart, f5kNewDueDate, "  Regional flood delayed records  ", tins...))
 	view := decodeF2fView(t, rec, http.StatusCreated)
 	f5kAssertCreatedGroupView(t, rec, view)
-	members := f5kDecodeMembers(t, f5kReadMembers(t, f.f2fFixture, f5kMakerA(), view.Reference),
-		http.StatusOK)
+	members := f5kDecodeMembers(t, f5kReadMembers(t, f.f2fFixture, f5kMakerA(), view.Reference))
 	eligible, ineligible := f5kAssertTenMembers(t, members, tins)
 	if eligible != 8 || ineligible != 2 {
 		t.Fatalf("eligible=%d ineligible=%d, want 8 and 2", eligible, ineligible)
@@ -367,8 +366,7 @@ func TestF5kRecordsCancelledLimitAndScopeIneligibilityReasons(t *testing.T) {
 		f5kPeriodStart, f5kNewDueDate, "Disaster relief",
 		eligible, cancelled, limit, outside, segment, noObligation))
 	view := decodeF2fView(t, rec, http.StatusCreated)
-	members := f5kDecodeMembers(t, f5kReadMembers(t, f.f2fFixture, f5kMakerA(), view.Reference),
-		http.StatusOK)
+	members := f5kDecodeMembers(t, f5kReadMembers(t, f.f2fFixture, f5kMakerA(), view.Reference))
 	if len(members) != 6 {
 		t.Fatalf("members = %d, want 6", len(members))
 	}
@@ -514,8 +512,7 @@ func TestF5kMemberReadScopeAndUnknownRequest(t *testing.T) {
 	view := decodeF2fView(t, rec, http.StatusCreated)
 
 	sameOffice := f1eCheckerA()
-	if got := f5kDecodeMembers(t, f5kReadMembers(t, f.f2fFixture, sameOffice, view.Reference),
-		http.StatusOK); len(got) != 1 || got[0].Tin != tin {
+	if got := f5kDecodeMembers(t, f5kReadMembers(t, f.f2fFixture, sameOffice, view.Reference)); len(got) != 1 || got[0].Tin != tin {
 		t.Fatalf("same office members = %+v", got)
 	}
 	before := f5kSnapshot(t, f.st)

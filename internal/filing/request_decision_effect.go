@@ -271,8 +271,13 @@ func publishExtensionDecision(ctx context.Context, tx pgx.Tx,
 		PreviousDueDate:       ev.previous,
 		NewDueDate:            ev.next,
 	}
-	event, err := NewEvent(
-		fmt.Sprintf("filing-extension-decision:%s:%d", d.req.Reference, d.req.Revision),
+	eventID := fmt.Sprintf("filing-extension-decision:%s:%d",
+		d.req.Reference, d.req.Revision)
+	if d.req.Kind == RequestKindGroupExtension {
+		eventID = fmt.Sprintf("filing-extension-decision:%s:%d:%s",
+			d.req.Reference, d.req.Revision, d.record.Reference)
+	}
+	event, err := NewEvent(eventID,
 		ActionFilingExtensionDecision, d.record.RegistrationReference,
 		revision, sequence, d.now, payload)
 	if err != nil {
