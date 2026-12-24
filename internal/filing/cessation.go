@@ -14,6 +14,14 @@ const (
 	obligationCauseFinalPeriod = "final_period"
 )
 
+type cessationEffect struct {
+	sourceEvent string
+	actor       string
+	closingDay  string
+	dueDate     string
+	now         time.Time
+}
+
 type cessationObligation struct {
 	reference         string
 	periodStart       string
@@ -50,9 +58,12 @@ func (p *ViewProjector) applyCessation(ctx context.Context, tx pgx.Tx, event Eve
 	if actor == "" {
 		actor = lifecycleActor
 	}
+	effect := cessationEffect{
+		sourceEvent: event.ID, actor: actor, closingDay: closingDay,
+		dueDate: dueDate, now: now,
+	}
 	for _, view := range views {
-		if err := clipRegistrationObligations(ctx, tx, view, event.ID, actor,
-			payload.EffectiveDate, closingDay, dueDate, now); err != nil {
+		if err := clipRegistrationObligations(ctx, tx, view, payload.EffectiveDate, effect); err != nil {
 			return err
 		}
 	}
@@ -84,17 +95,16 @@ func (p *ViewProjector) cessationDates(event Event, cessationDay string) (string
 }
 
 func clipRegistrationObligations(ctx context.Context, tx pgx.Tx, view RegistrationView,
-	sourceEvent, actor, cessationDay, closingDay, dueDate string, now time.Time,
+	cessationDay string, effect cessationEffect,
 ) error {
 	final, found, err := lockCessationObligation(ctx, tx, view.RegistrationReference, cessationDay)
 	if err != nil || !found {
 		return err
 	}
-	if err := applyCessationFinal(ctx, tx, view, final, sourceEvent, actor,
-		closingDay, dueDate, now); err != nil {
+	if err := applyCessationFinal(ctx, tx, view, final, effect); err != nil {
 		return err
 	}
-	return cancelLaterObligations(ctx, tx, view, final.periodStart, sourceEvent, actor, now)
+	return cancelLaterObligations(ctx, tx, view, final.periodStart, effect)
 }
 
 func lockCessationObligation(ctx context.Context, tx pgx.Tx,
@@ -124,7 +134,7 @@ func lockCessationObligation(ctx context.Context, tx pgx.Tx,
 }
 
 func applyCessationFinal(ctx context.Context, tx pgx.Tx, view RegistrationView,
-	final cessationObligation, sourceEvent, actor, closingDay, dueDate string, now time.Time,
+	final cessationObligation, effect cessationEffect,
 ) error {
 	if obligationFiled(final.filedReturn, final.state) {
 		return flagFinalPeriodMismatch(ctx, tx, final)
@@ -132,8 +142,7 @@ func applyCessationFinal(ctx context.Context, tx pgx.Tx, view RegistrationView,
 	if final.finalPeriod || final.state == ObligationCancelled || final.state == obligationStateWaived {
 		return nil
 	}
-	return clipFinalObligation(ctx, tx, view, final, sourceEvent, actor,
-		closingDay, dueDate, now)
+	return clipFinalObligation(ctx, tx, view, final, effect)
 }
 
 func obligationFiled(filedReturn, state string) bool {
@@ -158,7 +167,7 @@ func flagFinalPeriodMismatch(ctx context.Context, tx pgx.Tx, final cessationObli
 }
 
 func clipFinalObligation(ctx context.Context, tx pgx.Tx, view RegistrationView,
-	final cessationObligation, sourceEvent, actor, closingDay, dueDate string, now time.Time,
+	final cessationObligation, effect cessationEffect,
 ) error {
 	revision := final.revision + 1
 	tag, err := tx.Exec(ctx,
@@ -167,7 +176,7 @@ func clipFinalObligation(ctx context.Context, tx pgx.Tx, view RegistrationView,
 		     effective_due_date = $5, extended_due_date = '', final_period = true,
 		     original_period_end = $6, original_due_date = $7, revision = $8
 		 WHERE reference = $1 AND revision = $9 AND final_period = false`,
-		final.reference, closingDay, closingDay, dueDate, dueDate,
+		final.reference, effect.closingDay, effect.closingDay, effect.dueDate, effect.dueDate,
 		final.periodEnd, final.effectiveDueDate, revision, final.revision)
 	if err != nil {
 		return fmt.Errorf("clip final obligation %s: %w", final.reference, err)
@@ -177,14 +186,15 @@ func clipFinalObligation(ctx context.Context, tx pgx.Tx, view RegistrationView,
 	}
 	if err := appendMovedObligationHistory(ctx, tx, obligationHistoryMove{
 		reference: final.reference, fromState: final.state, toState: final.state,
-		cause: obligationCauseFinalPeriod, sourceEvent: sourceEvent, actor: actor, now: now,
+		cause: obligationCauseFinalPeriod, sourceEvent: effect.sourceEvent,
+		actor: effect.actor, now: effect.now,
 	}); err != nil {
 		return err
 	}
 	payload := ObligationDueDateChangedPayload{
 		Obligation:      final.reference,
 		PreviousDueDate: final.effectiveDueDate,
-		NewDueDate:      dueDate,
+		NewDueDate:      effect.dueDate,
 		Cause:           ObligationDueDateCauseFinalPeriod,
 	}
 	return publishObligationChange(ctx, tx, view, obligationEventChange{
@@ -192,19 +202,19 @@ func clipFinalObligation(ctx context.Context, tx pgx.Tx, view RegistrationView,
 		action:    ActionObligationDueDateChanged,
 		reference: final.reference,
 		payload:   payload,
-		now:       now,
+		now:       effect.now,
 	})
 }
 
 func cancelLaterObligations(ctx context.Context, tx pgx.Tx, view RegistrationView,
-	periodStart, sourceEvent, actor string, now time.Time,
+	periodStart string, effect cessationEffect,
 ) error {
 	obligations, err := lockLaterObligations(ctx, tx, view.RegistrationReference, periodStart)
 	if err != nil {
 		return err
 	}
 	for _, obligation := range obligations {
-		if err := cancelCessationObligation(ctx, tx, view, obligation, sourceEvent, actor, now); err != nil {
+		if err := cancelCessationObligation(ctx, tx, view, obligation, effect); err != nil {
 			return err
 		}
 	}
@@ -240,7 +250,7 @@ func lockLaterObligations(ctx context.Context, tx pgx.Tx,
 }
 
 func cancelCessationObligation(ctx context.Context, tx pgx.Tx, view RegistrationView,
-	obligation cancellableObligation, sourceEvent, actor string, now time.Time,
+	obligation cancellableObligation, effect cessationEffect,
 ) error {
 	tag, err := tx.Exec(ctx,
 		`UPDATE obligation SET state = $2, cancel_reason = $3, revision = revision + 1
@@ -256,10 +266,10 @@ func cancelCessationObligation(ctx context.Context, tx pgx.Tx, view Registration
 	if err := appendMovedObligationHistory(ctx, tx, obligationHistoryMove{
 		reference: obligation.reference, fromState: obligation.state,
 		toState: ObligationCancelled, cause: obligationCauseCessation,
-		sourceEvent: sourceEvent, actor: actor, now: now,
+		sourceEvent: effect.sourceEvent, actor: effect.actor, now: effect.now,
 	}); err != nil {
 		return err
 	}
 	return publishObligationCancelledCause(ctx, tx, view, obligation.reference,
-		obligationCauseCessation, sourceEvent, now)
+		obligationCauseCessation, effect.sourceEvent, effect.now)
 }

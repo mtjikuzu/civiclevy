@@ -95,22 +95,24 @@ func assertF3cCessationDatabaseErrors(t *testing.T, st interface {
 		cancel()
 		final := cessationObligation{reference: "obligation-error", periodStart: "2026-09-01",
 			periodEnd: "2026-10-01", state: ObligationScheduled, revision: 1}
+		effect := cessationEffect{
+			sourceEvent: event.ID, actor: lifecycleActor,
+			closingDay: "2026-09-19", dueDate: "2026-10-20", now: now,
+		}
 		checks := []error{
 			projector.applyCessation(ctx, tx, event, payload, false),
-			clipRegistrationObligations(ctx, tx, view, event.ID, lifecycleActor,
-				payload.EffectiveDate, "2026-09-19", "2026-10-20", now),
+			clipRegistrationObligations(ctx, tx, view, payload.EffectiveDate, effect),
 			func() error {
 				_, _, err := lockCessationObligation(ctx, tx, view.RegistrationReference, "2026-09-18")
 				return err
 			}(),
 			lockLaterObligationsCall(ctx, tx, view.RegistrationReference),
-			cancelLaterObligations(ctx, tx, view, final.periodStart, event.ID, lifecycleActor, now),
+			cancelLaterObligations(ctx, tx, view, final.periodStart, effect),
 			flagFinalPeriodMismatch(ctx, tx, final),
-			clipFinalObligation(ctx, tx, view, final, event.ID, lifecycleActor,
-				"2026-09-19", "2026-10-20", now),
+			clipFinalObligation(ctx, tx, view, final, effect),
 			cancelCessationObligation(ctx, tx, view, cancellableObligation{
 				reference: final.reference, state: ObligationScheduled, revision: 1,
-			}, event.ID, lifecycleActor, now),
+			}, effect),
 			appendMovedObligationHistory(ctx, tx, obligationHistoryMove{
 				reference: final.reference, fromState: ObligationScheduled,
 				toState: ObligationScheduled, cause: obligationCauseFinalPeriod,
@@ -145,8 +147,11 @@ func assertF3cCessationGuards(t *testing.T, st interface {
 		{state: ObligationCancelled},
 		{state: obligationStateWaived},
 	} {
-		if err := applyCessationFinal(t.Context(), nil, view, final, "evt", "actor",
-			"2026-09-19", "2026-10-20", now); err != nil {
+		effect := cessationEffect{
+			sourceEvent: "evt", actor: "actor",
+			closingDay: "2026-09-19", dueDate: "2026-10-20", now: now,
+		}
+		if err := applyCessationFinal(t.Context(), nil, view, final, effect); err != nil {
 			t.Fatalf("applyCessationFinal skipped state %+v error = %v", final, err)
 		}
 	}
@@ -161,6 +166,10 @@ func assertF3cCessationGuards(t *testing.T, st interface {
 	}
 	final := cessationObligation{reference: "missing-f3c", periodStart: "2026-09-01",
 		periodEnd: "2026-10-01", state: ObligationScheduled, revision: 1}
+	effect := cessationEffect{
+		sourceEvent: "evt", actor: "actor",
+		closingDay: "2026-09-19", dueDate: "2026-10-20", now: now,
+	}
 	updates := []struct {
 		name string
 		run  func(context.Context, pgx.Tx) error
@@ -169,13 +178,12 @@ func assertF3cCessationGuards(t *testing.T, st interface {
 			return flagFinalPeriodMismatch(ctx, tx, final)
 		}},
 		{"clip final", func(ctx context.Context, tx pgx.Tx) error {
-			return clipFinalObligation(ctx, tx, view, final, "evt", "actor",
-				"2026-09-19", "2026-10-20", now)
+			return clipFinalObligation(ctx, tx, view, final, effect)
 		}},
 		{"cancel cessation", func(ctx context.Context, tx pgx.Tx) error {
 			return cancelCessationObligation(ctx, tx, view, cancellableObligation{
 				reference: final.reference, state: ObligationScheduled, revision: 1,
-			}, "evt", "actor", now)
+			}, effect)
 		}},
 	}
 	for _, update := range updates {
@@ -190,8 +198,7 @@ func assertF3cCessationGuards(t *testing.T, st interface {
 		if _, found, err := lockCessationObligation(ctx, tx, "missing-f3c", "2026-09-18"); err != nil || found {
 			t.Fatalf("lockCessationObligation missing = found %v err %v", found, err)
 		}
-		return clipRegistrationObligations(ctx, tx, view, "evt", "actor",
-			"2026-09-18", "2026-09-19", "2026-10-20", now)
+		return clipRegistrationObligations(ctx, tx, view, "2026-09-18", effect)
 	}); err != nil {
 		t.Fatalf("run locked cessation updates: %v", err)
 	}

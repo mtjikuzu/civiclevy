@@ -32,35 +32,41 @@ func f3cSetup(t *testing.T, interval int,
 	return st, receiver, pack, registration, at
 }
 
-func f3cStatusEvent(t *testing.T, id, eventType, action, registration, taxpayer, day string,
-	at time.Time,
-) filing.Event {
+type f3cEventSpec struct {
+	id, eventType, action, registration, taxpayer, day string
+	at                                                 time.Time
+}
+
+func f3cStatusEvent(t *testing.T, spec f3cEventSpec) filing.Event {
 	t.Helper()
-	target, targetKind, subject := registration, "type-registration", registration
+	target, targetKind, subject := spec.registration, "type-registration", spec.registration
 	payload := map[string]any{
 		"schema_id": "TransitionData", "schema_version": 1,
-		"action": action, "target": target, "target_kind": targetKind,
+		"action": spec.action, "target": target, "target_kind": targetKind,
 		"revision": 2, "previous_state": "active", "next_state": "active",
-		"changed_fields": []string{}, "effective_date": day,
-		"taxpayer_reference": taxpayer, "actor": "principal-maker-a", "office": "B",
+		"changed_fields": []string{}, "effective_date": spec.day,
+		"taxpayer_reference": spec.taxpayer, "actor": "principal-maker-a", "office": "B",
 	}
-	if registration == "" {
-		target, targetKind, subject = taxpayer, "taxpayer", taxpayer
+	if spec.registration == "" {
+		target, targetKind, subject = spec.taxpayer, "taxpayer", spec.taxpayer
 		payload["target"] = target
 		payload["target_kind"] = targetKind
 	} else {
-		payload["registration_reference"] = registration
+		payload["registration_reference"] = spec.registration
 	}
 	return filing.Event{
-		ID: id, Source: "urn:civiclevy:registry", Type: eventType, Subject: subject,
-		Time: at, Data: inboxPayload(t, payload),
+		ID: spec.id, Source: "urn:civiclevy:registry", Type: spec.eventType, Subject: subject,
+		Time: spec.at, Data: inboxPayload(t, payload),
 	}
 }
 
 func f3cTypeProposed(t *testing.T, id, registration string, at time.Time) filing.Event {
 	t.Helper()
-	return f3cStatusEvent(t, id, filing.EventTypeTypeStatusProposed,
-		"type_status_proposed", registration, "taxpayer-1", "2026-09-18", at)
+	return f3cStatusEvent(t, f3cEventSpec{
+		id: id, eventType: filing.EventTypeTypeStatusProposed,
+		action: "type_status_proposed", registration: registration,
+		taxpayer: "taxpayer-1", day: "2026-09-18", at: at,
+	})
 }
 
 type f3cObligation struct {
@@ -204,8 +210,10 @@ func TestF3cTaxpayerStatusProposedAppliesToEveryRegistration(t *testing.T) {
 	st, receiver := newSuspensionReceiver(t, pack, reader, at)
 	startLifecycleRegistration(t, receiver, first, "2026-06-01")
 	startLifecycleRegistration(t, receiver, second, "2026-06-01")
-	event := f3cStatusEvent(t, "evt-taxpayer-status-f3c", filing.EventTypeTaxpayerStatusProposed,
-		"taxpayer_status_proposed", "", "taxpayer-1", "2026-09-18", at)
+	event := f3cStatusEvent(t, f3cEventSpec{
+		id: "evt-taxpayer-status-f3c", eventType: filing.EventTypeTaxpayerStatusProposed,
+		action: "taxpayer_status_proposed", taxpayer: "taxpayer-1", day: "2026-09-18", at: at,
+	})
 	receiveLifecycle(t, receiver, event)
 	for _, registration := range []string{first, second} {
 		september := readF3cObligation(t, st,
@@ -261,14 +269,18 @@ func TestF3cMalformedStatusProposedRefusedWithoutChange(t *testing.T) {
 			return e
 		}},
 		{"taxpayer missing reference", func() filing.Event {
-			e := f3cStatusEvent(t, "evt-bad-f3c", filing.EventTypeTaxpayerStatusProposed,
-				"taxpayer_status_proposed", "", "taxpayer-1", "2026-09-18", at)
+			e := f3cStatusEvent(t, f3cEventSpec{
+				id: "evt-bad-f3c", eventType: filing.EventTypeTaxpayerStatusProposed,
+				action: "taxpayer_status_proposed", taxpayer: "taxpayer-1", day: "2026-09-18", at: at,
+			})
 			editLifecyclePayload(t, &e, func(p map[string]any) { delete(p, "taxpayer_reference") })
 			return e
 		}},
 		{"taxpayer invalid date", func() filing.Event {
-			return f3cStatusEvent(t, "evt-bad-f3c", filing.EventTypeTaxpayerStatusProposed,
-				"taxpayer_status_proposed", "", "taxpayer-1", "not-a-day", at)
+			return f3cStatusEvent(t, f3cEventSpec{
+				id: "evt-bad-f3c", eventType: filing.EventTypeTaxpayerStatusProposed,
+				action: "taxpayer_status_proposed", taxpayer: "taxpayer-1", day: "not-a-day", at: at,
+			})
 		}},
 	}
 	for _, tc := range cases {
@@ -290,8 +302,10 @@ func TestF3cStatusWithoutViewIsIgnored(t *testing.T) {
 	st, receiver := newSuspensionReceiver(t, pack, nil, at)
 	for _, event := range []filing.Event{
 		f3cTypeProposed(t, "evt-no-view-type-f3c", "typereg-absent", at),
-		f3cStatusEvent(t, "evt-no-view-taxpayer-f3c", filing.EventTypeTaxpayerStatusProposed,
-			"taxpayer_status_proposed", "", "taxpayer-absent", "2026-09-18", at),
+		f3cStatusEvent(t, f3cEventSpec{
+			id: "evt-no-view-taxpayer-f3c", eventType: filing.EventTypeTaxpayerStatusProposed,
+			action: "taxpayer_status_proposed", taxpayer: "taxpayer-absent", day: "2026-09-18", at: at,
+		}),
 	} {
 		if err := receiver.Receive(t.Context(), filing.Destination, event); err != nil {
 			t.Fatalf("receive %s without view: %v", event.Type, err)
