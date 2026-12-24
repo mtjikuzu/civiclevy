@@ -578,6 +578,10 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `obligation_not_open`
 - `obligation_waived`
 - `return_already_exists`
+- `extension_limit_reached`
+- `extension_already_pending`
+- `obligation_already_filed`
+- `request_already_open`
 
 Forbidden reason codes (the same list is the `ForbiddenReason` enum in
 `openapi.yaml`):
@@ -603,6 +607,9 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/return-definitions` | `get_api_v1_return_definitions` |
 | GET | `/api/v1/return-definitions/{return_type}` | `get_api_v1_return_definitions_return_type` |
 | GET | `/api/v1/obligations/{obligation}` | `get_api_v1_obligations_obligation` |
+| POST | `/api/v1/obligations/{obligation}/extension-requests` | `post_api_v1_obligations_obligation_extension_requests` |
+| GET | `/api/v1/filing-requests/{request}` | `get_api_v1_filing_requests_request` |
+| POST | `/api/v1/filing-requests/{request}/withdrawal` | `post_api_v1_filing_requests_request_withdrawal` |
 | GET | `/api/v1/registrations/{registration_reference}/obligations` | `get_api_v1_registrations_registration_reference_obligations` |
 | GET | `/api/v1/taxpayers/{tin}/obligations` | `get_api_v1_taxpayers_tin_obligations` |
 | POST | `/api/v1/obligations/{obligation}/returns` | `post_api_v1_obligations_obligation_returns` |
@@ -1391,6 +1398,32 @@ office receives `403` `office_scope`. A missing or bootstrapping registration
 view answers `409` `registration_view_not_ready`; a stale view still reads with
 `view_stale: true`. Invalid filter values answer `422` naming the query
 parameter.
+
+## Filing requests
+
+`POST /api/v1/obligations/{obligation}/extension-requests` lets the taxpayer
+owner propose an extension for an obligation that is not filed. The body
+requires a non-blank `reason` and may carry `requested_days`; omitted uses the
+pack extension length. The pack sets how many extensions an obligation may use,
+the length, the minimum notice before its due date and whether a request may
+arrive after it. The obligation's due date and state never change when a
+request is proposed.
+
+`GET /api/v1/filing-requests/{request}` reads any kind of filing request with
+its state, reason, extension due dates when applicable, revision and history.
+`POST /api/v1/filing-requests/{request}/withdrawal` moves a `proposed` request
+to `withdrawn`. The applicant owner who proposed it may read and withdraw it;
+another applicant receives `404` and a caller without the applicant role
+receives `403` `role_missing`.
+
+Field validation answers `422` with `/reason` `reason_required` when the reason
+is absent, `/reason` `too_long` above 500 characters, `/requested_days`
+`extension_days_exceed_limit` outside the pack length, and `/obligation`
+`extension_too_late` when the request arrives too late. Conflicts answer `409`:
+`extension_already_pending` while a proposed extension exists,
+`extension_limit_reached` at the pack maximum, `obligation_already_filed` for a
+filed period and `request_already_open` for another open request of the same
+kind.
 
 ## Return drafts
 

@@ -13,10 +13,12 @@ const (
 )
 
 const (
-	maxDueRuleDay    = 31
-	maxDueRuleDays   = 366
-	maxDueRuleMonths = 24
-	suffixCadences   = ".cadences"
+	maxDueRuleDay          = 31
+	maxDueRuleDays         = 366
+	maxDueRuleMonths       = 24
+	maxExtensionCount      = 100
+	maxExtensionNoticeDays = 366
+	suffixCadences         = ".cadences"
 )
 
 // FilingPolicy holds the filing settings from the pack.
@@ -24,6 +26,17 @@ type FilingPolicy struct {
 	ReturnTypes             []ReturnType       `json:"returnTypes"`
 	Definitions             []ReturnDefinition `json:"definitions,omitempty"`
 	ObligationHorizonMonths int                `json:"obligationHorizonMonths"`
+	Extensions              FilingExtensions   `json:"extensions"`
+}
+
+// FilingExtensions holds the pack's single-extension rules: how many an
+// obligation may use, how many days each adds, the minimum notice before the
+// effective due date and whether a request may arrive after it.
+type FilingExtensions struct {
+	MaxPerObligation int  `json:"maxPerObligation"`
+	Days             int  `json:"days"`
+	MinDaysBeforeDue int  `json:"minDaysBeforeDue"`
+	AllowAfterDue    bool `json:"allowAfterDue"`
 }
 
 // ReturnType names one return type, the tax type and cadences it serves, when
@@ -63,6 +76,9 @@ func (p *Pack) checkFiling() error {
 	if err := p.checkObligationHorizon(); err != nil {
 		return err
 	}
+	if err := p.checkExtensions(); err != nil {
+		return err
+	}
 	if err := p.checkReturnTypes(); err != nil {
 		return err
 	}
@@ -78,6 +94,20 @@ func (p *Pack) checkFiling() error {
 func (p *Pack) checkObligationHorizon() error {
 	if p.Filing.ObligationHorizonMonths <= 0 {
 		return invalid("filing.obligationHorizonMonths", reasonImpossibleRange)
+	}
+	return nil
+}
+
+func (p *Pack) checkExtensions() error {
+	e := p.Filing.Extensions
+	if e.MaxPerObligation <= 0 || e.MaxPerObligation > maxExtensionCount {
+		return invalid("filing.extensions.maxPerObligation", reasonImpossibleRange)
+	}
+	if e.Days <= 0 || e.Days > maxDueRuleDays {
+		return invalid("filing.extensions.days", reasonImpossibleRange)
+	}
+	if e.MinDaysBeforeDue < 0 || e.MinDaysBeforeDue > maxExtensionNoticeDays {
+		return invalid("filing.extensions.minDaysBeforeDue", reasonImpossibleRange)
 	}
 	return nil
 }

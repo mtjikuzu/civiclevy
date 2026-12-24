@@ -152,6 +152,10 @@ const (
 	ReasonRegistrationViewNotReady Code = "registration_view_not_ready"
 	ReasonReturnAlreadyExists      Code = "return_already_exists"
 	ReasonRuleMissing              Code = "rule_missing"
+	ReasonExtensionLimitReached    Code = "extension_limit_reached"
+	ReasonExtensionAlreadyPending  Code = "extension_already_pending"
+	ReasonObligationAlreadyFiled   Code = "obligation_already_filed"
+	ReasonRequestAlreadyOpen       Code = "request_already_open"
 
 	// Forbidden reasons carried by 403 problem issues.
 	ReasonOfficeScope Code = "office_scope"
@@ -208,9 +212,10 @@ func AllConflictReasons() []Code {
 		ReasonCompulsoryStateRefused, ReasonSuccessionStateRefused, ReasonSuccessionAlreadyApplied, ReasonNoticeStateRefused,
 		ReasonIssuedDocumentDuplicate, ReasonIssuedDocumentTransition, ReasonTINRangeExhausted, ReasonProtectedReadReplay,
 		ReasonEvidenceConflict, ReasonFieldPacketConflict, ReasonBankAccountInUse, ReasonDuplicateHold,
-		ReasonObligationCancelled, ReasonObligationNotOpen, ReasonObligationWaived,
-		ReasonRegistrationNotEligible, ReasonRegistrationViewNotReady,
-		ReasonReturnAlreadyExists, ReasonRuleMissing,
+		ReasonRegistrationNotEligible, ReasonRegistrationViewNotReady, ReasonRuleMissing,
+		ReasonExtensionLimitReached, ReasonExtensionAlreadyPending, ReasonObligationAlreadyFiled,
+		ReasonRequestAlreadyOpen, ReasonObligationCancelled, ReasonObligationNotOpen,
+		ReasonObligationWaived, ReasonReturnAlreadyExists,
 	}
 }
 

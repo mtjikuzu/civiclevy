@@ -92,6 +92,7 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 	definitions := filing.NewHandler(pack, c)
 	obligations := filing.NewObligationHandler(st, pack, c)
 	returns := filing.NewReturnHandler(st, pack, c)
+	requests := filing.NewRequestHandler(st, pack, c)
 	srv := server.New(
 		c,
 		server.ReadinessFunc(func(context.Context) error { return nil }),
@@ -104,9 +105,12 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		server.WithRoute(filing.ObligationsPath, obligations),
 		server.WithRoute(filing.RegistrationObligationsPath, obligations),
 		server.WithRoute(filing.TaxpayerObligationsPath, obligations),
+		server.WithRoute(filing.ExtensionRequestsPath, requests),
+		server.WithRoute(filing.FilingRequestWithdrawalPath, requests),
+		server.WithRoute(filing.FilingRequestsPath, requests),
 		server.WithRoute(filing.ObligationReturnsPath, returns),
-		server.WithRoute(filing.ReturnPath, returns),
 		server.WithRoute(filing.ReturnDraftPath, returns),
+		server.WithRoute(filing.ReturnPath, returns),
 		server.WithRoute(filing.DerivationComparisonsPath, filing.NewComparisonHandler(nil)),
 		server.WithRoute("/api/v1/pack", countrypack.NewHandler(pack)),
 		server.WithPublicRoute(taxpayer.ValidityPath, taxpayer.NewValidityHandler(tinSvc, signer)),

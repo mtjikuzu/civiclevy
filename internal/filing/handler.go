@@ -16,7 +16,7 @@ const ReturnDefinitionsPath = "/api/v1/return-definitions"
 
 const (
 	reasonDefinitionNotFound = "definition_not_found"
-	problemDetailValidation  = "validation failed"
+	validationFailedDetail   = "validation failed"
 )
 
 // ReturnDefinitionField is the served shape of one declared return field.
@@ -223,7 +223,7 @@ func writeDefinitionNotFound(w http.ResponseWriter, r *http.Request) {
 		Type:     api.TypeBlank,
 		Title:    http.StatusText(http.StatusUnprocessableEntity),
 		Status:   http.StatusUnprocessableEntity,
-		Detail:   problemDetailValidation,
+		Detail:   validationFailedDetail,
 		Instance: api.RequestID(r.Context()),
 		Errors: []api.FieldError{{
 			Pointer: "/date",

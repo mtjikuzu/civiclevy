@@ -224,7 +224,7 @@ func writeObligationValidation(w http.ResponseWriter, r *http.Request, issues []
 		Type:     api.TypeBlank,
 		Title:    http.StatusText(http.StatusUnprocessableEntity),
 		Status:   http.StatusUnprocessableEntity,
-		Detail:   problemDetailValidation,
+		Detail:   validationFailedDetail,
 		Instance: api.RequestID(r.Context()),
 		Errors:   issues,
 	})

@@ -17,6 +17,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/duplicate"
+	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/httproute"
 	"github.com/mtjikuzu/civiclevy/internal/party"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
@@ -277,7 +278,8 @@ func assertCommonErrorStatuses(t *testing.T, item specOperation, statuses map[st
 func expectedSuccessStatus(item specOperation) string {
 	if item.Method == "POST" && (item.Path == "/api/v1/parties/drafts" ||
 		item.Path == "/api/v1/parties/drafts/{id}/evidence" ||
-		item.Path == "/api/v1/obligations/{obligation}/returns") {
+		item.Path == "/api/v1/obligations/{obligation}/returns" ||
+		item.Path == "/api/v1/obligations/{obligation}/extension-requests") {
 		return "201"
 	}
 	return "200"
@@ -506,6 +508,8 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"TimelinePage":                      reflect.TypeOf(audit.TimelinePage{}),
 		"ProgressEntry":                     reflect.TypeOf(audit.ProgressEntry{}),
 		"ProgressView":                      reflect.TypeOf(audit.ProgressView{}),
+		"FilingRequest":                     reflect.TypeOf(filing.RequestView{}),
+		"FilingRequestHistoryEntry":         reflect.TypeOf(filing.RequestHistoryEntry{}),
 	}
 	for name, typ := range responses {
 		assertSchema(t, spec, name, typ, nil, true)
@@ -562,6 +566,8 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"NewCheckCycleRequest":                  {reflect.TypeOf(registration.NewCheckCycleRequest{}), []string{"revision", "reason"}},
 		"CheckResultRequest":                    {reflect.TypeOf(registration.CheckResultRequest{}), []string{"revision", "provider", "cycle", "attempt", "outcome"}},
 		"ProfileInput":                          {profileInputType, nil},
+		"ExtensionRequest":                      {reflect.TypeOf(filing.ExtensionRequestInput{}), []string{"reason"}},
+		"FilingRequestWithdrawal":               {reflect.TypeOf(filing.RequestWithdrawalInput{}), nil},
 	}
 	for name, specReq := range requests {
 		assertSchema(t, spec, name, specReq.typ, specReq.required, false)
