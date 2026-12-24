@@ -145,8 +145,12 @@ const (
 	ReasonFieldPacketConflict            Code = "field_packet_conflict"
 
 	// Filing.
+	ReasonObligationCancelled      Code = "obligation_cancelled"
+	ReasonObligationNotOpen        Code = "obligation_not_open"
+	ReasonObligationWaived         Code = "obligation_waived"
 	ReasonRegistrationNotEligible  Code = "registration_not_eligible"
 	ReasonRegistrationViewNotReady Code = "registration_view_not_ready"
+	ReasonReturnAlreadyExists      Code = "return_already_exists"
 	ReasonRuleMissing              Code = "rule_missing"
 	ReasonExtensionLimitReached    Code = "extension_limit_reached"
 	ReasonExtensionAlreadyPending  Code = "extension_already_pending"
@@ -212,7 +216,12 @@ func AllConflictReasons() []Code {
 		ReasonEvidenceConflict, ReasonFieldPacketConflict, ReasonBankAccountInUse, ReasonDuplicateHold,
 		ReasonRegistrationNotEligible, ReasonRegistrationViewNotReady, ReasonRuleMissing,
 		ReasonExtensionLimitReached, ReasonExtensionAlreadyPending, ReasonObligationAlreadyFiled,
+<<<<<<< HEAD
 		ReasonRequestAlreadyOpen, ReasonRequestChanged,
+=======
+		ReasonRequestAlreadyOpen, ReasonObligationCancelled, ReasonObligationNotOpen,
+		ReasonObligationWaived, ReasonReturnAlreadyExists,
+>>>>>>> origin/main
 	}
 }
 

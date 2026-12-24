@@ -78,8 +78,8 @@ type handler struct {
 }
 
 var definitionsAccess = httproute.Access{
-	Ownership:         "none",
-	Office:            "none",
+	Ownership:         accessNoneValue,
+	Office:            accessNoneValue,
 	RequiresPrincipal: true,
 	Description:       "Any authenticated principal with an assigned active office; return definitions are read-only pack data and no role or ownership check runs in the handler.",
 }

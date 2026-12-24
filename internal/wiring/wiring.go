@@ -219,14 +219,24 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 			}
 			obligations := filing.NewObligationHandler(services.FilingStore, pack, c)
 			requests := filing.NewRequestHandler(services.FilingStore, pack, c)
+			returns := filing.NewReturnHandler(services.FilingStore, pack, c)
 			opts = append(opts,
+				server.WithRoute(filing.ExtensionRequestsPath, requests),
+				server.WithRoute(filing.FilingRequestWithdrawalPath, requests),
+				server.WithRoute(filing.FilingRequestsPath, requests),
+				server.WithRoute(filing.ObligationReturnsPath, returns),
 				server.WithRoute(filing.ObligationsPath, obligations),
 				server.WithRoute(filing.RegistrationObligationsPath, obligations),
+				server.WithRoute(filing.ReturnDraftPath, returns),
+				server.WithRoute(filing.ReturnPath, returns),
 				server.WithRoute(filing.TaxpayerObligationsPath, obligations),
+<<<<<<< HEAD
 				server.WithRoute(filing.ExtensionRequestsPath, requests),
 				server.WithRoute(filing.FilingRequestsPath, requests),
 				server.WithRoute(filing.FilingRequestDecisionPath, requests),
 				server.WithRoute(filing.FilingRequestWithdrawalPath, requests),
+=======
+>>>>>>> origin/main
 			)
 		}
 		opts = append(opts, services.Routes...)
