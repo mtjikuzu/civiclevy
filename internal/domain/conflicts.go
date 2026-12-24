@@ -156,10 +156,12 @@ const (
 	ReasonExtensionAlreadyPending  Code = "extension_already_pending"
 	ReasonObligationAlreadyFiled   Code = "obligation_already_filed"
 	ReasonRequestAlreadyOpen       Code = "request_already_open"
+	ReasonRequestChanged           Code = "request_changed"
 
 	// Forbidden reasons carried by 403 problem issues.
-	ReasonOfficeScope Code = "office_scope"
-	ReasonRoleMissing Code = "role_missing"
+	ReasonOfficeScope        Code = "office_scope"
+	ReasonRoleMissing        Code = "role_missing"
+	ReasonSeparationOfDuties Code = "separation_of_duties"
 )
 
 // ConflictInfo is the structured rule attached to a conflict error and
@@ -214,13 +216,13 @@ func AllConflictReasons() []Code {
 		ReasonEvidenceConflict, ReasonFieldPacketConflict, ReasonBankAccountInUse, ReasonDuplicateHold,
 		ReasonRegistrationNotEligible, ReasonRegistrationViewNotReady, ReasonRuleMissing,
 		ReasonExtensionLimitReached, ReasonExtensionAlreadyPending, ReasonObligationAlreadyFiled,
-		ReasonRequestAlreadyOpen, ReasonObligationCancelled, ReasonObligationNotOpen,
-		ReasonObligationWaived, ReasonReturnAlreadyExists,
+		ReasonRequestAlreadyOpen, ReasonRequestChanged, ReasonObligationCancelled,
+		ReasonObligationNotOpen, ReasonObligationWaived, ReasonReturnAlreadyExists,
 	}
 }
 
 // AllForbiddenReasons lists every stable forbidden reason code documented in
 // the OpenAPI contract.
 func AllForbiddenReasons() []Code {
-	return []Code{ReasonRoleMissing, ReasonOfficeScope}
+	return []Code{ReasonRoleMissing, ReasonOfficeScope, ReasonSeparationOfDuties}
 }

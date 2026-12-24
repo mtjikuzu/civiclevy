@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	requestColumns   = `reference, kind, subject_kind, subject_reference, subject_revision, state, proposed_by, office, payload, reason, revision`
+	requestColumns   = `reference, kind, subject_kind, subject_reference, subject_revision, state, proposed_by, office, payload, schedule, reason, revision`
 	requestOpenQuery = `SELECT state FROM request
 		WHERE kind = $1 AND subject_kind = $2 AND subject_reference = $3
 		  AND state IN ('draft', 'proposed', 'sent_back')
@@ -130,12 +130,16 @@ func (s *RequestService) proposeExtension(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return RequestView{}, fmt.Errorf("encode extension payload: %w", err)
 	}
+	schedule, err := pinFilingApproval(s.pack, RequestKindExtension)
+	if err != nil {
+		return RequestView{}, fmt.Errorf("pin extension approval chain: %w", err)
+	}
 	req := Request{
 		Reference: newRequestReference(), Kind: RequestKindExtension,
 		SubjectKind: RequestSubjectObligation, SubjectReference: obligationRef,
 		SubjectRevision: record.Revision, State: RequestStateProposed,
 		ProposedBy: string(actor.ID), Office: record.Office,
-		Payload: payload, Reason: proposal.reason, Revision: 1,
+		Payload: payload, Schedule: schedule, Reason: proposal.reason, Revision: 1,
 	}
 	if err := insertRequest(ctx, tx, req); err != nil {
 		return RequestView{}, err
@@ -369,10 +373,10 @@ func insertRequest(ctx context.Context, tx pgx.Tx, req Request) error {
 		`INSERT INTO request
 		 (reference, kind, subject_kind, subject_reference, subject_revision, state,
 		  proposed_by, office, payload, schedule, reason, revision)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, '{}'::jsonb, $10, $11)`,
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
 		req.Reference, req.Kind, req.SubjectKind, req.SubjectReference,
 		req.SubjectRevision, req.State, req.ProposedBy, req.Office,
-		req.Payload, req.Reason, req.Revision)
+		req.Payload, req.Schedule, req.Reason, req.Revision)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" &&
@@ -399,7 +403,7 @@ func loadRequest(ctx context.Context, q requestQuerier, ref string, forUpdate bo
 	err := q.QueryRow(ctx, query, ref).Scan(
 		&req.Reference, &req.Kind, &req.SubjectKind, &req.SubjectReference,
 		&req.SubjectRevision, &req.State, &req.ProposedBy, &req.Office,
-		&req.Payload, &req.Reason, &req.Revision)
+		&req.Payload, &req.Schedule, &req.Reason, &req.Revision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Request{}, false, nil
 	}
