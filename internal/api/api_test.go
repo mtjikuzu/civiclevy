@@ -292,4 +292,32 @@ func TestWriteErrorProblemConflictAndOtherErrors(t *testing.T) {
 	if notFound.Detail != "not found" || len(notFound.Errors) != 0 {
 		t.Fatalf("not found problem = %+v", notFound)
 	}
+	plainForbiddenRec := httptest.NewRecorder()
+	WriteErrorProblem(plainForbiddenRec, req, domain.ErrForbidden)
+	if plainForbiddenRec.Code != http.StatusForbidden {
+		t.Fatalf("plain forbidden status = %d", plainForbiddenRec.Code)
+	}
+	var plainForbidden Problem
+	if err := json.Unmarshal(plainForbiddenRec.Body.Bytes(), &plainForbidden); err != nil {
+		t.Fatal(err)
+	}
+	if plainForbidden.Detail != "forbidden" || len(plainForbidden.Errors) != 0 {
+		t.Fatalf("plain forbidden problem = %+v", plainForbidden)
+	}
+	namedForbiddenRec := httptest.NewRecorder()
+	WriteErrorProblem(namedForbiddenRec, req,
+		domain.NewForbidden(domain.ReasonRoleMissing, "/roles", "caller lacks the role"))
+	if namedForbiddenRec.Code != http.StatusForbidden {
+		t.Fatalf("named forbidden status = %d", namedForbiddenRec.Code)
+	}
+	var namedForbidden Problem
+	if err := json.Unmarshal(namedForbiddenRec.Body.Bytes(), &namedForbidden); err != nil {
+		t.Fatal(err)
+	}
+	if namedForbidden.Detail != "forbidden" || len(namedForbidden.Errors) != 1 ||
+		namedForbidden.Errors[0].Pointer != "/roles" ||
+		namedForbidden.Errors[0].Reason != string(domain.ReasonRoleMissing) ||
+		namedForbidden.Errors[0].Detail != "caller lacks the role" {
+		t.Fatalf("named forbidden problem = %+v", namedForbidden)
+	}
 }

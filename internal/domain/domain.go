@@ -158,10 +158,12 @@ func (e *Error) Detail() string {
 	return e.msg
 }
 
-// Conflict reports the structured rule for a conflict Error.
+// Conflict reports the structured rule for a conflict Error, or a forbidden
+// Error that names its forbidden rule. A plain forbidden Error carries no rule
+// so callers keep the generic problem shape.
 func (e *Error) Conflict() ConflictInfo {
 	reason := e.Reason()
-	if e.code != CodeConflict && e.code != CodeForbidden {
+	if e.code != CodeConflict && (e.code != CodeForbidden || e.reason == "") {
 		reason = ""
 	}
 	return ConflictInfo{Pointer: e.Pointer(), Reason: reason, Detail: e.Detail()}
