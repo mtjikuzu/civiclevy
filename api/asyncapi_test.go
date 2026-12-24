@@ -16,6 +16,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/outbound"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
+	simulatedfiling "github.com/mtjikuzu/civiclevy/internal/simulated/filing"
 )
 
 type outboundCatalogue struct {
@@ -214,7 +215,7 @@ func TestOutboundContractSchemasMatchMessages(t *testing.T) {
 	for name, dto := range map[string]any{
 		"Event": outbox.Event{}, "TransitionData": outbox.TransitionData{}, "TaskPayload": outbox.TaskPayload{},
 		"TaskNotice": clearance.TaskNotice{}, "Request": outbound.Request{}, "YearEndPeriod": domain.YearEndPeriod{},
-		"Pause": registration.FilingPauseInstruction{}, "StubPeriod": registration.FilingYearEndInstruction{},
+		"Pause": registration.FilingPauseInstruction{}, "StubPeriod": simulatedfiling.YearEndInstruction{},
 		"FinalPeriod": registration.FilingFinalPeriodInstruction{}, "PeriodTarget": registration.FilingPeriodTarget{},
 		"Return": registration.FilingReturn{}, "Restore": registration.FilingRestoreInstruction{},
 		"RestoreTarget": registration.FilingRestoreTarget{}, "RefundRequest": registration.DeregistrationRefundRequest{},
