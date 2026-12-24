@@ -20,6 +20,8 @@ x-catalogue:
     - '#/channels/handoff/messages/liability_handoff_requested'
   obligation_created:
     - '#/channels/obligations/messages/created'
+  obligation_overdue:
+    - '#/channels/obligations/messages/overdue'
 channels:
   accounting:
     address: accounting.liability_handoffs
@@ -50,6 +52,9 @@ channels:
       created:
         x-actions: [obligation_created]
         payload: {$ref: '#/components/schemas/ObligationCreated'}
+      overdue:
+        x-actions: [obligation_overdue]
+        payload: {$ref: '#/components/schemas/ObligationOverdue'}
 components:
   schemas:
     Event:
@@ -138,6 +143,16 @@ components:
         opens_on: {type: string, format: date}
         statutory_due_date: {type: string, format: date}
         effective_due_date: {type: string, format: date}
+    ObligationOverdue:
+      type: object
+      required: [obligation, registration_reference, due_date, days_overdue]
+      properties:
+        schema_id: {type: string, const: ObligationOverdue}
+        schema_version: {type: integer, const: 1}
+        obligation: {type: string, minLength: 1}
+        registration_reference: {type: string, minLength: 1}
+        due_date: {type: string, format: date}
+        days_overdue: {type: integer, minimum: 1}
     Payload:
       type: object
       required: [schema_id, schema_version]
