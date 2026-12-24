@@ -2,6 +2,7 @@ package wiring
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -19,6 +20,53 @@ import (
 // LocalDeliveryDestination is the built-in local destination delivered by the
 // durable event dispatcher.
 const LocalDeliveryDestination = "local"
+
+// AfterPollHooks returns the hooks the event dispatcher runs after every poll,
+// in the order production runs them. The binary's dispatcher loop and the
+// end-to-end harness both take their list from here so a journey exercises the
+// same hooks as production.
+func (s *Services) AfterPollHooks() []func(context.Context) error {
+	if s == nil {
+		return nil
+	}
+	hooks := make([]func(context.Context) error, 0, 6)
+	if s.Registration != nil {
+		hooks = append(hooks, s.Registration.DispatchCustomsHolds, s.Registration.DispatchNotices)
+	}
+	if s.Party != nil {
+		hooks = append(hooks, s.Party.RetryCompanyEntry)
+	}
+	if s.Registration != nil {
+		hooks = append(hooks,
+			s.Registration.DispatchDeregistrationFiling,
+			s.Registration.DispatchDueChecks,
+			s.Registration.DispatchDueRiskDeliveries,
+		)
+	}
+	return hooks
+}
+
+// DispatchPass runs one event delivery pass: one dispatcher poll followed by
+// every after-poll hook from AfterPollHooks. The hooks still run when the poll
+// fails, matching the production loop, and all errors are joined. It is the
+// stepped counterpart of Dispatcher.Run for callers that drive delivery on
+// demand.
+func (s *Services) DispatchPass(ctx context.Context) (delivery.Result, error) {
+	if s == nil || s.Dispatcher == nil {
+		return delivery.Result{}, errors.New("event dispatcher unavailable")
+	}
+	return runDispatchPass(ctx, s.Dispatcher, s.AfterPollHooks())
+}
+
+func runDispatchPass(ctx context.Context, dispatcher *delivery.Dispatcher, hooks []func(context.Context) error) (delivery.Result, error) {
+	result, err := dispatcher.DispatchDue(ctx)
+	for _, hook := range hooks {
+		if hookErr := hook(ctx); hookErr != nil {
+			err = errors.Join(err, hookErr)
+		}
+	}
+	return result, err
+}
 
 // buildEventDelivery configures the durable event dispatcher from the
 // environment and registers every local destination with its explicit
@@ -51,7 +99,7 @@ func buildEventDelivery(st *store.Store, c clock.Clock, getenv func(string) stri
 	if err := registry.Register(ownerNoticeDestination(st, c, pack)); err != nil {
 		return nil, fmt.Errorf("configure owner notices: %w", err)
 	}
-	credentialConsumer := registration.NewCredentialConsumer(st, c, signer)
+	credentialConsumer := registration.NewCredentialConsumer(st, c, signer, pack)
 	if err := registry.Register(delivery.Destination{
 		ID: outbox.DestinationCredentials,
 		Subscriptions: []delivery.Subscription{

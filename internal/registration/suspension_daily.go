@@ -26,7 +26,7 @@ func (s *Service) recheckSuspensionClearanceTx(ctx context.Context, tx pgx.Tx, a
 			return err
 		}
 		c := cases[i]
-		due := c.FinalChecker != "" && c.StartDate <= suspensionToday(now)
+		due := c.FinalChecker != "" && c.StartDate <= suspensionToday(now, s.pack)
 		data, err := loadSuspensionContext(ctx, tx, c, due)
 		if err != nil {
 			return fmt.Errorf("recheck suspension case %s: %w", c.Reference, err)

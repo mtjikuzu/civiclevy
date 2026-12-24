@@ -141,8 +141,7 @@ func wireStoreServices(ctx context.Context, stores *wiring.Stores, pack *country
 		return nil, err
 	}
 	startDailyScheduler(ctx, regSvc, pack, c, logger, clearanceDailyJob{svc: wiring.BuildClearance(workers, pack, c, logger)})
-	startEventDelivery(ctx, services.Dispatcher, regSvc.DispatchCustomsHolds, regSvc.DispatchNotices, services.Party.RetryCompanyEntry, regSvc.DispatchDeregistrationFiling,
-		regSvc.DispatchDueChecks, regSvc.DispatchDueRiskDeliveries)
+	startEventDelivery(ctx, services.Dispatcher, services.AfterPollHooks()...)
 	return services.Routes, nil
 }
 

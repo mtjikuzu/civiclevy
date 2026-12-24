@@ -9,7 +9,7 @@ import (
 
 func proposeValidity(t *testing.T, s *testServer, path, action, end string, rev, want int) string {
 	t.Helper()
-	body := mustJSON(t, map[string]any{"revision": rev, "action": action, "new_end_date": end, "reason": "Evidence verified", "effective_date": s.svc.clock.Now().UTC().Format(time.DateOnly)})
+	body := mustJSON(t, map[string]any{"revision": rev, "action": action, "new_end_date": end, "reason": "Evidence verified", "effective_date": localDay(s.svc.pack, s.svc.clock.Now())})
 	rec := s.request(t, tokenMakerCheckerA, http.MethodPost, path+statusRequestsPath, body, "")
 	assertStatus(t, rec, want)
 	if want != http.StatusOK {

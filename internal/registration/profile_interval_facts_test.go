@@ -29,7 +29,7 @@ type ProfileFieldFact struct {
 func (f ProfileFieldFact) safeText() string {
 	return "ProfileFieldFact{party:" + f.Party + ", revision:" + fmt.Sprintf("%d", f.Revision) +
 		", field_path:" + f.FieldPath + ", effective_date:" + f.EffectiveDate +
-		", recorded_at:" + f.RecordedAt.UTC().Format(time.RFC3339) +
+		", recorded_at:" + f.RecordedAt.In(time.UTC).Format(time.RFC3339) +
 		", before:" + redactedFieldChange + ", after:" + redactedFieldChange + "}"
 }
 

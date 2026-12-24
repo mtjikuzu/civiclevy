@@ -11,8 +11,8 @@ type e4hFixture struct {
 	s      *testServer
 	app    Application
 	vat    TypeRegistration
-	filing *LocalSuspensionFilingAdapter
-	sim    *LocalFilingSimulation
+	filing SuspensionFilingFixture
+	sim    FilingSimulationFixture
 	open   *LocalOpenCasesAdapter
 	clock  *mutableClock
 }
@@ -24,8 +24,8 @@ func newE4hFixture(t *testing.T, number, given, family, activationDay string) *e
 		t.Fatalf("parse activation day %q: %v", activationDay, err)
 	}
 	open := NewLocalOpenCasesAdapter()
-	filing := NewLocalSuspensionFilingAdapter()
-	sim := NewLocalFilingSimulation()
+	filing := newSuspensionFilingAdapter()
+	sim := newFilingSimulation()
 	s := newTestServerWith(t,
 		WithOpenCasesPort(open), WithSuspensionFilingPort(filing), WithFilingSimulation(sim))
 	clk := useMutableClock(t, s)
@@ -96,8 +96,8 @@ func TestE4hCase1GivenVATEnding18JuneAndCaseOpened20JuneThenDue30JuneAndJulyCanc
 	refreshBalances(t, fx.s, fx.vat.Reference)
 
 	statusReq := e4hProposeClose(t, fx, "CESS-E4H-1", "2026-06-18")
-	if statusReq.CreatedAt.UTC().Format("2006-01-02") != "2026-06-20" {
-		t.Fatalf("case opening day = %s, want 2026-06-20", statusReq.CreatedAt.UTC().Format("2006-01-02"))
+	if localDay(nil, statusReq.CreatedAt) != "2026-06-20" {
+		t.Fatalf("case opening day = %s, want 2026-06-20", localDay(nil, statusReq.CreatedAt))
 	}
 	dispatchClosure(t, fx.s)
 	instructions := fx.filing.FinalPeriodInstructions()
@@ -286,7 +286,7 @@ func TestE4hPeriodEnumerationAndDueDateEdges(t *testing.T) {
 		[]OutstandingReturn{{Obligation: "vat-2026-06"}}) {
 		t.Fatal("different obligation counted as existing return")
 	}
-	sim := NewLocalFilingSimulation()
+	sim := newFilingSimulation()
 	if _, err := sim.PrepareReturns(t.Context(), FilingQuery{
 		Through: "2026-06-28", DueDate: "bad-day",
 	}); err == nil {

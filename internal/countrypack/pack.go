@@ -23,6 +23,7 @@ type Pack struct {
 	SeniorReview      SeniorReviewRules           `json:"seniorReview"`
 	ApprovalSchedules map[string]ApprovalSchedule `json:"approvalSchedules,omitempty"`
 	Evidence          EvidenceRules               `json:"evidence"`
+	Filing            FilingPolicy                `json:"filing"`
 	RegistryAccess    RegistryAccess              `json:"registryAccess"`
 	AccountBinding    struct {
 		Maximum       int `json:"maximum"`

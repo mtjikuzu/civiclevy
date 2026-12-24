@@ -134,7 +134,7 @@ func (s *Service) applicationRequirements(ctx context.Context, tx pgx.Tx, app Ap
 		return countrypack.EvidenceCatalogue{}, err
 	}
 	if c.registration && app.Compulsory == nil && len(c.choices) > 0 {
-		c.decisions = party.EvaluateTaxChoices(app.Profile, c.choices, s.pack, s.clock.Now().UTC().Format(isoDateLayout), true, s.evalOptions()...)
+		c.decisions = party.EvaluateTaxChoices(app.Profile, c.choices, s.pack, localDay(s.pack, s.clock.Now()), true, s.evalOptions()...)
 	}
 	if !c.registration {
 		c.openTypes, err = loadOpenTaxTypesForParty(ctx, tx, app.Party)

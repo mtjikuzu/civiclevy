@@ -91,6 +91,7 @@ func (p *Pack) validate(now time.Time) error {
 		p.checkDiscovery,
 		p.checkCredential,
 		p.checkCredentialValidity,
+		p.checkFiling,
 	}
 	for _, check := range checks {
 		if err := check(); err != nil {

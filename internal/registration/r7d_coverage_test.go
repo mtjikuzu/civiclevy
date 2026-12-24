@@ -290,7 +290,7 @@ func TestR7dReactivationVerificationAndCloseBeforeStart(t *testing.T) {
 
 	clock := useMutableClock(t, s)
 	clock.Set(day0.AddDate(0, 0, -5))
-	before := clock.Now().UTC().Format("2006-01-02")
+	before := localDay(nil, clock.Now())
 	propose := s.request(t, tokenMakerA, http.MethodPost, typeStatusRequestsPath(tin, reg.Reference),
 		proposeStatusBody(t, 1, TypeStatusProposalClose, "close before start",
 			map[string]any{"supporting_reference": "CEASE", "event_date": before,

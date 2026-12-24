@@ -36,7 +36,7 @@ type e5bFixture struct {
 	s        *testServer
 	app      Application
 	open     *LocalOpenCasesAdapter
-	filing   *LocalSuspensionFilingAdapter
+	filing   SuspensionFilingFixture
 	transfer TransferCase
 	taxpayer string
 	tin      string
@@ -45,13 +45,13 @@ type e5bFixture struct {
 func newE5bFixture(t *testing.T) *e5bFixture {
 	t.Helper()
 	open := NewLocalOpenCasesAdapter()
-	filing := NewLocalSuspensionFilingAdapter()
+	filing := newSuspensionFilingAdapter()
 	s := newTestServerWith(t, WithOpenCasesPort(open), WithSuspensionFilingPort(filing))
 	return openE5bFixture(t, s, open, filing, approveIndividual(t, s))
 }
 
 func openE5bFixture(t *testing.T, s *testServer, open *LocalOpenCasesAdapter,
-	filing *LocalSuspensionFilingAdapter, app Application) *e5bFixture {
+	filing SuspensionFilingFixture, app Application) *e5bFixture {
 	t.Helper()
 	transfer := e5OpenRelocation(t, s, app.Taxpayer.TIN, relocationAddress("HOME"))
 	requireEqual(t, "opened transfer", transfer.State+":"+transfer.FromOffice+">"+transfer.ToOffice,

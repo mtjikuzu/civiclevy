@@ -111,13 +111,17 @@ type frequencyApproval struct {
 	at       time.Time
 }
 
-func (last frequencyApproval) issues(requested string, now time.Time, days int32) issueList {
+func (last frequencyApproval) issues(requested string, now time.Time, days int32, packs ...*countrypack.Pack) issueList {
 	var issues issueList
 	if last.at.IsZero() {
 		return nil
 	}
-	next := last.at.UTC().AddDate(0, 0, int(days)).Format(isoDateLayout)
-	if now.UTC().Format(isoDateLayout) < next {
+	var pack *countrypack.Pack
+	if len(packs) > 0 {
+		pack = packs[0]
+	}
+	next := localDay(pack, last.at.AddDate(0, 0, int(days)))
+	if localDay(pack, now) < next {
 		issues.add(frequencyPointer, frequencyInterval, "minimum interval ends on "+next)
 	}
 	if requested == last.previous {

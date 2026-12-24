@@ -11,7 +11,7 @@ import (
 )
 
 type e3eRecordingFiling struct {
-	inner *LocalFilingSimulation
+	inner FilingSimulationFixture
 	mu    sync.Mutex
 	calls []string
 	seen  int
@@ -62,7 +62,7 @@ func e3eOutboxNotice(t *testing.T, s *testServer, requestRef, kind, field string
 
 func TestSubmissionPreparesMissingReturnOnceAndListsBothPrerequisites(t *testing.T) {
 	t.Parallel()
-	sim := NewLocalFilingSimulation()
+	sim := newFilingSimulation()
 	recording := &e3eRecordingFiling{inner: sim}
 	s := newTestServerWith(t, WithFilingSimulation(recording))
 	app, vat := e3aActiveVAT(t, s, "000000601", "Nora", "North")
@@ -80,7 +80,7 @@ func TestSubmissionPreparesMissingReturnOnceAndListsBothPrerequisites(t *testing
 	e3eAssertRepeatedPreparationIsIdempotent(t, sim, app.TaxpayerRef, today)
 }
 
-func e3eAssertPreparedOnceAndListed(t *testing.T, sim *LocalFilingSimulation, recording *e3eRecordingFiling, taxpayerRef string) {
+func e3eAssertPreparedOnceAndListed(t *testing.T, sim FilingSimulationFixture, recording *e3eRecordingFiling, taxpayerRef string) {
 	t.Helper()
 	prepared := sim.PreparedReturns()
 	if len(prepared) != 1 || prepared[0].Obligation != "vat-2026-11" || prepared[0].PeriodEnd != "2026-11-30" {
@@ -126,7 +126,7 @@ func e3eAssertOwnerAndPersistence(t *testing.T, s *testServer, statusReq TypeSta
 	}
 }
 
-func e3eAssertRepeatedPreparationIsIdempotent(t *testing.T, sim *LocalFilingSimulation, taxpayerRef, today string) {
+func e3eAssertRepeatedPreparationIsIdempotent(t *testing.T, sim FilingSimulationFixture, taxpayerRef, today string) {
 	t.Helper()
 	again, err := sim.PrepareReturns(t.Context(), FilingQuery{
 		Taxpayer: taxpayerRef, TaxType: "vat", Through: today,
@@ -141,7 +141,7 @@ func e3eAssertRepeatedPreparationIsIdempotent(t *testing.T, sim *LocalFilingSimu
 
 func TestDay15CancelsOnlyForUnfiledPrerequisiteAndNotifiesOnce(t *testing.T) {
 	t.Parallel()
-	sim := NewLocalFilingSimulation()
+	sim := newFilingSimulation()
 	s := newTestServerWith(t, WithFilingSimulation(sim))
 	clk := useMutableClock(t, s)
 	app, vat := e3aActiveVAT(t, s, "000000602", "Omar", "Oak")
@@ -210,7 +210,7 @@ func TestDay15CancelsOnlyForUnfiledPrerequisiteAndNotifiesOnce(t *testing.T) {
 
 func TestE3eDay7ReminderIdempotentForOwnerRequest(t *testing.T) {
 	t.Parallel()
-	sim := NewLocalFilingSimulation()
+	sim := newFilingSimulation()
 	s := newTestServerWith(t, WithFilingSimulation(sim))
 	clk := useMutableClock(t, s)
 	app, vat := e3aActiveVAT(t, s, "000000603", "Pia", "Pine")
@@ -240,7 +240,7 @@ func TestE3eDay7ReminderIdempotentForOwnerRequest(t *testing.T) {
 
 func TestE3eAllPrerequisitesFiledIgnoresLaterPeriodAndDoesNotCancel(t *testing.T) {
 	t.Parallel()
-	sim := NewLocalFilingSimulation()
+	sim := newFilingSimulation()
 	s := newTestServerWith(t, WithFilingSimulation(sim))
 	clk := useMutableClock(t, s)
 	app, vat := e3aActiveVAT(t, s, "000000604", "Quin", "Quest")
@@ -270,7 +270,7 @@ func TestE3eAllPrerequisitesFiledIgnoresLaterPeriodAndDoesNotCancel(t *testing.T
 
 func TestE3eRepeatedOwnerSubmissionPreparesOnceAndRejectsPendingDuplicate(t *testing.T) {
 	t.Parallel()
-	sim := NewLocalFilingSimulation()
+	sim := newFilingSimulation()
 	s := newTestServerWith(t, WithFilingSimulation(sim))
 	clk := useMutableClock(t, s)
 	app, vat := e3aActiveVAT(t, s, "000000605", "Raki", "River")
@@ -314,7 +314,7 @@ func TestE3eFilingPreparationBoundariesAndErrorBranches(t *testing.T) {
 		t.Fatal("failing filing preparation = nil error, want error")
 	}
 
-	sim := NewLocalFilingSimulation()
+	sim := newFilingSimulation()
 	if _, err := sim.PrepareReturns(ctx, FilingQuery{Through: "bad-day"}); err == nil {
 		t.Fatal("prepare invalid through date = nil error, want error")
 	}

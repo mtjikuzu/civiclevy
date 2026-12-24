@@ -23,11 +23,16 @@ func lockCustomsTrader(ctx context.Context, tx pgx.Tx, reference string) (string
 	return tin, err
 }
 
-func customsMembershipStatus(ctx context.Context, tx pgx.Tx, taxpayer string, now time.Time) (string, error) {
+func customsMembershipStatus(ctx context.Context, tx pgx.Tx, taxpayer string, now time.Time,
+	packs ...*countrypack.Pack) (string, error) {
+	var pack *countrypack.Pack
+	if len(packs) > 0 {
+		pack = packs[0]
+	}
 	var state string
 	err := tx.QueryRow(ctx, `SELECT state FROM type_registration
  WHERE taxpayer=$1 AND type=$2 AND effective_start <= $3 AND state IN ('active','suspended','closed')
- ORDER BY effective_start DESC, requested_at DESC LIMIT 1`, taxpayer, countrypack.TaxTypeCustomsExcise, now.Format(time.DateOnly)).Scan(&state)
+ ORDER BY effective_start DESC, requested_at DESC LIMIT 1`, taxpayer, countrypack.TaxTypeCustomsExcise, localDay(pack, now)).Scan(&state)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
 	}

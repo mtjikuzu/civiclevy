@@ -77,7 +77,7 @@ func (s *Service) changeAccreditationTx(ctx context.Context, tx pgx.Tx, c accred
 		return accreditationChange{}, err
 	}
 	now := s.clock.Now().UTC()
-	today := now.Format(time.DateOnly)
+	today := localDay(s.pack, now)
 	a.lastState, a.lastDate, err = latestAccreditationChange(ctx, tx, a.Reference, today)
 	if err != nil {
 		return accreditationChange{}, err
@@ -144,7 +144,7 @@ func (s *Service) applyAccreditationChange(ctx context.Context, tx pgx.Tx, a acc
 		if !ok {
 			return domain.NewConflict(domain.ReasonAccreditationProgrammeConflict, "/accreditation", "programme is not configured by the pack")
 		}
-		return checkProgrammeConflict(ctx, tx, a.party, code, a.Reference, now.Format(time.DateOnly), policy.Conflicts)
+		return checkProgrammeConflict(ctx, tx, a.party, code, a.Reference, localDay(s.pack, now), policy.Conflicts)
 	}
 	policy, ok := s.pack.FindAccreditation(a.Subtype)
 	if !ok || !policy.ScopeAllowed(a.ExemptionScope) {
@@ -219,7 +219,7 @@ func (s *Service) expiringAccreditations(ctx context.Context, actor auth.Princip
 			in.reason = refusalReason(outcome)
 			return s.recordReadDenied(ctx, tx, actor, in)
 		}
-		today := s.clock.Now().UTC().Format(time.DateOnly)
+		today := localDay(s.pack, s.clock.Now())
 		rows, err := listExpiringAccreditations(ctx, tx, in.office, today, days, s.visibleSegments(actor))
 		if err != nil {
 			return err

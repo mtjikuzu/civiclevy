@@ -17,7 +17,7 @@ type e4cFixture struct {
 	s      *testServer
 	app    Application
 	vat    TypeRegistration
-	filing *LocalSuspensionFilingAdapter
+	filing SuspensionFilingFixture
 	open   *LocalOpenCasesAdapter
 	clock  *mutableClock
 }
@@ -36,7 +36,7 @@ func newE4cFixture(t *testing.T, number, given, family string) *e4cFixture {
 func newE4cFixtureWithoutBalance(t *testing.T, number, given, family string) *e4cFixture {
 	t.Helper()
 	open := NewLocalOpenCasesAdapter()
-	filing := NewLocalSuspensionFilingAdapter()
+	filing := newSuspensionFilingAdapter()
 	s := newTestServerWith(t,
 		WithOpenCasesPort(open), WithSuspensionFilingPort(filing))
 	clk := useMutableClock(t, s)
