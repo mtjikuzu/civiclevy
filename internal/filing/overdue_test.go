@@ -3,6 +3,7 @@ package filing_test
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -42,12 +43,13 @@ func readF2bFirstObligation(t *testing.T, st *store.Store) filing.Obligation {
 	var o filing.Obligation
 	if err := st.QueryRow(t.Context(),
 		`SELECT reference, registration_reference, return_type, period_start, period_end,
-		        opens_on, statutory_due_date, effective_due_date, state, revision
+		        opens_on, statutory_due_date, effective_due_date, state, filed_return,
+		        first_filed_on, revision
 		 FROM obligation WHERE registration_reference = 'typereg-1'
 		 ORDER BY period_start LIMIT 1`).
 		Scan(&o.Reference, &o.RegistrationReference, &o.ReturnType, &o.PeriodStart,
 			&o.PeriodEnd, &o.OpensOn, &o.StatutoryDueDate, &o.EffectiveDueDate,
-			&o.State, &o.Revision); err != nil {
+			&o.State, &o.FiledReturn, &o.FirstFiledOn, &o.Revision); err != nil {
 		t.Fatalf("read first obligation: %v", err)
 	}
 	return o
@@ -166,15 +168,31 @@ func TestF2bOverdueLeavesFiledObligationAlone(t *testing.T) {
 	if err := daily.RunOpen(t.Context()); err != nil {
 		t.Fatalf("RunOpen: %v", err)
 	}
-	if _, err := st.Exec(t.Context(),
-		`UPDATE obligation SET state = 'filed', filed_return = 'return-late',
-		        first_filed_on = '2027-01-20', revision = revision + 1
-		 WHERE period_start = '2026-12-15'`); err != nil {
-		t.Fatalf("mark obligation filed: %v", err)
+	returns := filing.NewReturnHandler(st, pack, c)
+	openedReturn := readF2bFirstObligation(t, st)
+	returnView := f1iOpenReturn(t, returns, openedReturn.Reference)
+	f1iDecodeReturn(t, f1iRequest(t, returns, f1eOwner1(), http.MethodPut,
+		f1iDraftPath(returnView.Reference), `{"revision":1,"fields":`+f1jCleanDraft+`}`),
+		http.StatusOK)
+	submitted := f1lDecodeVersion(t, f1lSubmit(t, returns, f1eOwner1(),
+		returnView.Reference, `{}`, "f2b-filed-return"), http.StatusCreated)
+	if submitted.State != filing.ReturnStateSubmitted || submitted.Version != 1 {
+		t.Fatalf("submitted return version = %+v", submitted)
 	}
 	filed := readF2bFirstObligation(t, st)
-	if filed.State != "filed" || filing.ObligationClockState(filed, "2027-01-21") != "filed" {
-		t.Fatalf("filed obligation = %s, clock state must stay filed", filed.State)
+	if filed.State != "filed" || filing.ObligationClockState(filed, "2027-01-21") != "filed" ||
+		filed.Revision != 3 {
+		t.Fatalf("filed obligation = %s rev %d, clock state must stay filed", filed.State, filed.Revision)
+	}
+	var filedReturn, firstFiledOn string
+	if err := st.QueryRow(t.Context(),
+		`SELECT filed_return, first_filed_on FROM obligation WHERE reference = $1`,
+		filed.Reference).Scan(&filedReturn, &firstFiledOn); err != nil {
+		t.Fatalf("read filed obligation return: %v", err)
+	}
+	if filedReturn != returnView.Reference || firstFiledOn != "2027-01-15" {
+		t.Fatalf("filed obligation return = %s on %s, want %s on 2027-01-15",
+			filedReturn, firstFiledOn, returnView.Reference)
 	}
 	before := readF2bFootprint(t, st)
 
@@ -185,8 +203,10 @@ func TestF2bOverdueLeavesFiledObligationAlone(t *testing.T) {
 	if after := readF2bFootprint(t, st); after != before {
 		t.Fatalf("overdue changed filed obligation: before=%+v after=%+v", before, after)
 	}
-	if got := readF2bFirstObligation(t, st); got.State != "filed" || got.Revision != 3 {
-		t.Fatalf("filed obligation after run = %s rev %d, want filed rev 3", got.State, got.Revision)
+	if got := readF2bFirstObligation(t, st); got.State != "filed" || got.Revision != 3 ||
+		got.FiledReturn != returnView.Reference || got.FirstFiledOn != "2027-01-15" {
+		t.Fatalf("filed obligation after run = %+v, want filed return %s on 2027-01-15",
+			got, returnView.Reference)
 	}
 }
 

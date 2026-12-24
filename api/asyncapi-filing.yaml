@@ -32,6 +32,8 @@ x-catalogue:
     - '#/channels/obligations/messages/restored'
   obligation_waived:
     - '#/channels/obligations/messages/waived'
+  return_submitted:
+    - '#/channels/returns/messages/submitted'
 channels:
   accounting:
     address: accounting.liability_handoffs
@@ -84,6 +86,13 @@ channels:
       extension_decision:
         x-actions: [filing_extension_decision]
         payload: {$ref: '#/components/schemas/FilingExtensionDecision'}
+  returns:
+    address: filing.returns
+    description: Filing's accepted return version events, ordered by registration reference.
+    messages:
+      submitted:
+        x-actions: [return_submitted]
+        payload: {$ref: '#/components/schemas/ReturnSubmitted'}
 components:
   schemas:
     Event:
@@ -235,6 +244,22 @@ components:
         schema_version: {type: integer, const: 1}
         obligation: {type: string, minLength: 1}
         cause: {type: string, enum: [waiver, dormant]}
+    ReturnSubmitted:
+      type: object
+      required: [schema_id, schema_version, return, version, kind, channel, filed_at, filed_on, digest, nil, taxpayer_reference, registration_reference]
+      properties:
+        schema_id: {type: string, const: ReturnSubmitted}
+        schema_version: {type: integer, const: 1}
+        return: {type: string, minLength: 1}
+        version: {type: integer, minimum: 1}
+        kind: {type: string, enum: [original, taxpayer_amendment, officer_revision, auto_correction, deemed, copy]}
+        channel: {type: string, minLength: 1}
+        filed_at: {type: string, format: date-time}
+        filed_on: {type: string, format: date}
+        digest: {type: string, pattern: '^[0-9a-f]{64}$'}
+        nil: {type: boolean}
+        taxpayer_reference: {type: string, minLength: 1}
+        registration_reference: {type: string, minLength: 1}
     Payload:
       type: object
       required: [schema_id, schema_version]
