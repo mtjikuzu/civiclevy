@@ -210,12 +210,14 @@ func assertFilingJ08ExtendedObligation(t *testing.T, a *app, obligation string) 
 	}
 }
 
-// TestFilingJ32GroupExtensionProposalThroughHTTP walks the proposal half of
-// J32 on the production build: a maker proposes a group extension for an
-// eligible taxpayer, the recorded member list names the obligation and due
-// dates, no due date moves, and an unknown TIN, empty list, applicant or
-// out-of-office officer is refused with the snapshot unchanged.
-func TestFilingJ32GroupExtensionProposalThroughHTTP(t *testing.T) {
+// TestFilingJ32GroupExtensionThroughHTTP walks J32 on the production build: a
+// maker proposes a group extension for an eligible taxpayer, the recorded
+// member list names the obligation and due dates, no due date moves, and an
+// unknown TIN, empty list, applicant or out-of-office officer is refused with
+// the snapshot unchanged. A maker or checker cannot approve it, a supervisor
+// moves the due date once, and both decision events are published for the
+// owner's decision notice.
+func TestFilingJ32GroupExtensionThroughHTTP(t *testing.T) {
 	t.Parallel()
 	a := startAppWithSteppedDelivery(t, newTestDatabase(t, "filingj32").url)
 	fx := registerTaxpayerWithVAT(t, a, registrationSetup{})
@@ -250,6 +252,76 @@ func TestFilingJ32GroupExtensionProposalThroughHTTP(t *testing.T) {
 		t.Fatalf("due date events = %d, want 0", got)
 	}
 	f5kAssertMemberReadRefusals(t, a, membersPath)
+	f5kAssertGroupDecisionThroughHTTP(t, a, view.Reference, obligation.Reference, membersPath)
+}
+
+func f5kAssertGroupDecisionThroughHTTP(t *testing.T, a *app, requestRef, obligation,
+	membersPath string,
+) {
+	t.Helper()
+	decisionPath := "/api/v1/filing-requests/" + requestRef + "/decision"
+	before := f5kReadJourneySnapshot(t, a)
+	for _, refusal := range []struct {
+		name    string
+		token   string
+		pointer string
+		reason  string
+	}{
+		{"proposer approves group extension", testTokenMakerA, "/decider", "separation_of_duties"},
+		{"checker without supervisor role approves group extension",
+			testTokenCheckerA, "/roles", "role_missing"},
+		{"supervisor in office B approves group extension", testTokenSupervisorB,
+			"/office", "office_scope"},
+	} {
+		resp := journeyCall(t, a, refusal.name, http.MethodPost,
+			decisionPath, refusal.token, `{"decision":"approve"}`)
+		problem := journeyProblemResponse(t, refusal.name, resp, http.StatusForbidden)
+		if len(problem.Errors) == 0 || problem.Errors[0].Pointer != refusal.pointer ||
+			problem.Errors[0].Reason != refusal.reason {
+			t.Fatalf("%s problem = %+v, want %s %s",
+				refusal.name, problem.Errors, refusal.pointer, refusal.reason)
+		}
+		if got := f5kReadJourneySnapshot(t, a); got != before {
+			t.Fatalf("%s changed snapshot: before=%+v after=%+v", refusal.name, before, got)
+		}
+	}
+	approved := journeyCall(t, a, "supervisor approves group extension", http.MethodPost,
+		decisionPath, "supervisor-a", `{"decision":"approve","revision":1}`)
+	decided := journeyDecodeResponse[filing.RequestView](t,
+		"supervisor approves group extension", approved, http.StatusOK)
+	if decided.State != filing.RequestStateApproved || decided.Revision != 2 ||
+		len(decided.History) != 2 {
+		t.Fatalf("approved group request = %+v", decided)
+	}
+	assertFilingJ08ExtendedObligation(t, a, obligation)
+	if got := readJSONCount(t, a.filingStore,
+		`SELECT count(*) FROM filing.outbox WHERE event_type = $1`,
+		filing.EventType(filing.ActionObligationDueDateChanged)); got != 1 {
+		t.Fatalf("due date events = %d, want 1", got)
+	}
+	if got := readJSONCount(t, a.filingStore,
+		`SELECT count(*) FROM filing.outbox WHERE event_type = $1`,
+		filing.EventType(filing.ActionFilingExtensionDecision)); got != 1 {
+		t.Fatalf("decision events = %d, want 1", got)
+	}
+	listed := journeyCall(t, a, "maker lists decided group members", http.MethodGet,
+		membersPath, testTokenMakerA, "")
+	members := journeyDecodeResponse[[]filing.GroupExtensionMemberView](t,
+		"maker lists decided group members", listed, http.StatusOK)
+	if len(members) != 1 || members[0].Eligibility != filing.GroupEligibilityEligible ||
+		members[0].NewDueDate != "2027-02-19" {
+		t.Fatalf("decided group members = %+v", members)
+	}
+	before = f5kReadJourneySnapshot(t, a)
+	again := journeyCall(t, a, "second decision on approved group extension",
+		http.MethodPost, decisionPath, testTokenCheckerSupervisorA,
+		`{"decision":"approve"}`)
+	journeyConflict(t, "second decision on approved group extension", again,
+		"/request", "invalid_state")
+	if got := f5kReadJourneySnapshot(t, a); got != before {
+		t.Fatalf("refused second group decision changed snapshot: before=%+v after=%+v",
+			before, got)
+	}
 }
 
 func filingJ32GroupBody(t *testing.T, tins ...string) string {

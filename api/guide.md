@@ -1464,7 +1464,21 @@ with `/members` `member_list_empty`, `/members` `member_list_too_large`,
 malformed TIN or `mismatch` for a duplicate. A caller without an officer role
 receives `403` `role_missing` and an unassigned or out-of-scope office receives
 `403` `office_scope`. A proposal never moves an obligation or publishes an
-event; the decision belongs to the group extension decision workflow.
+event.
+
+`POST /api/v1/filing-requests/{request}/decision` decides a group extension
+through the same pinned approval chain. On the completing approval it re-checks
+each proposed eligible member. A member that became ineligible since the
+proposal (filed, cancelled or waived, at the pack extension limit, outside
+scope or without an obligation) stays listed as `ineligible` with the new
+recorded reason and is skipped. Every remaining eligible obligation moves to
+the proposed new due date together in one transaction, each with one extension
+row, one `obligation_due_date_changed` event and one
+`filing_extension_decision` event for its taxpayer. If any eligible member
+fails to update, the whole approval rolls back and the request stays
+`proposed`. A rejection or send back publishes a `filing_extension_decision`
+event for each member eligible when proposed. Groups above the pack cap need
+separate requests.
 
 ## Officer work list
 
