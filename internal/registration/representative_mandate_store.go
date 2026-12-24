@@ -151,9 +151,10 @@ func updateMandateState(ctx context.Context, db store.DBTX, m RepresentativeMand
 func loadAgentByReference(ctx context.Context, db store.DBTX, reference string) (RepresentativeAgent, bool, error) {
 	var a RepresentativeAgent
 	err := db.QueryRow(ctx,
-		`SELECT reference, taxpayer, kind, practice_number, state, pack_version, revision, created_at
+		`SELECT reference, taxpayer, kind, practice_number, state, pack_version, revision, created_at,
+		 (SELECT tin FROM taxpayer WHERE reference = representative_agent.taxpayer)
 		 FROM representative_agent WHERE reference = $1 FOR SHARE`, reference,
-	).Scan(&a.Reference, &a.Taxpayer, &a.Kind, &a.PracticeNumber, &a.State, &a.PackVersion, &a.Revision, &a.CreatedAt)
+	).Scan(&a.Reference, &a.Taxpayer, &a.Kind, &a.PracticeNumber, &a.State, &a.PackVersion, &a.Revision, &a.CreatedAt, &a.TIN)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return RepresentativeAgent{}, false, nil
 	}
