@@ -40,7 +40,7 @@ func vatTypedInputs(t *testing.T, pack *countrypack.Pack, values map[string]stri
 
 func vatMoney(t *testing.T, pack *countrypack.Pack, raw string) domain.Money {
 	t.Helper()
-	if negative := strings.HasPrefix(raw, "-"); negative {
+	if strings.HasPrefix(raw, "-") {
 		value, err := pack.Money(strings.TrimPrefix(raw, "-"))
 		if err != nil {
 			t.Fatalf("Money(%q): %v", raw, err)

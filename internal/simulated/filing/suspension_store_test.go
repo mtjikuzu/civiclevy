@@ -115,7 +115,25 @@ func TestLocalSuspensionFilingPersistsDeregistrationInstructionsOnce(t *testing.
 	seedStoredInstructionParents(t, st)
 	adapter := NewLocalSuspensionFilingAdapter()
 	created := time.Date(2026, 6, 18, 12, 0, 0, 0, time.FixedZone("offset", 3600))
-	final := registration.FilingFinalPeriodInstruction{
+	final := vatFinalInstruction(created)
+	restore := vatRestoreInstruction(created)
+
+	persistTwice(t, st, "QueueFinalPeriodInstruction", func(ctx context.Context, tx pgx.Tx) error {
+		return adapter.QueueFinalPeriodInstruction(ctx, tx, final)
+	})
+	assertPersistedFinalInstruction(t, st, adapter, final, created)
+	assertFinalInstructionDelivery(t, st, adapter, final, created)
+
+	persistTwice(t, st, "QueueRestoreInstruction", func(ctx context.Context, tx pgx.Tx) error {
+		return adapter.QueueRestoreInstruction(ctx, tx, restore)
+	})
+	assertPersistedRestoreInstruction(t, st, adapter, restore)
+	assertDeregistrationRollbacks(t, st, adapter, final, restore)
+	assertStoredInstructionQueryErrors(t, st, adapter)
+}
+
+func vatFinalInstruction(created time.Time) registration.FilingFinalPeriodInstruction {
+	return registration.FilingFinalPeriodInstruction{
 		Reference: "final-ref", CaseReference: "status-queue", Taxpayer: "taxpayer-queue",
 		EffectiveDate: "2026-06-18", DueIntervalDays: 10, CreatedAt: created,
 		Targets: []registration.FilingPeriodTarget{{
@@ -125,13 +143,34 @@ func TestLocalSuspensionFilingPersistsDeregistrationInstructionsOnce(t *testing.
 			MissingReturns: []registration.FilingReturn{{Obligation: "vat-2026-06"}},
 		}},
 	}
+}
+
+func vatRestoreInstruction(created time.Time) registration.FilingRestoreInstruction {
+	return registration.FilingRestoreInstruction{
+		Reference: "restore-ref", CaseReference: "status-queue", Taxpayer: "taxpayer-queue",
+		EffectiveDate: "2026-06-18", CreatedAt: created,
+		Targets: []registration.FilingRestoreTarget{{
+			Registration: "typereg-queue", TaxType: "vat", Frequency: "monthly",
+			PeriodStart: "2026-06-01", PeriodEnd: "2026-06-30",
+		}},
+	}
+}
+
+func persistTwice(t *testing.T, st *store.Store, name string,
+	queue func(context.Context, pgx.Tx) error,
+) {
+	t.Helper()
 	for range 2 {
-		if err := st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
-			return adapter.QueueFinalPeriodInstruction(ctx, tx, final)
-		}); err != nil {
-			t.Fatalf("QueueFinalPeriodInstruction: %v", err)
+		if err := st.WithTx(t.Context(), queue); err != nil {
+			t.Fatalf("%s: %v", name, err)
 		}
 	}
+}
+
+func assertPersistedFinalInstruction(t *testing.T, st *store.Store,
+	adapter *LocalSuspensionFilingAdapter, final registration.FilingFinalPeriodInstruction, created time.Time,
+) {
+	t.Helper()
 	stored, err := adapter.StoredFinalPeriodInstruction(t.Context(), st, "status-queue")
 	if err != nil {
 		t.Fatalf("StoredFinalPeriodInstruction: %v", err)
@@ -147,9 +186,16 @@ func TestLocalSuspensionFilingPersistsDeregistrationInstructionsOnce(t *testing.
 	if !stored.CreatedAt.Equal(created) {
 		t.Fatalf("stored created_at = %s, want %s", stored.CreatedAt, created)
 	}
-	if count, err := adapter.StoredInstructionCount(t.Context(), st, "truncate", "status-queue", "", ""); err != nil || count != 1 {
+	if count, err := adapter.StoredInstructionCount(t.Context(), st,
+		"truncate", "status-queue", "", ""); err != nil || count != 1 {
 		t.Fatalf("stored truncate count = %d, %v; want 1", count, err)
 	}
+}
+
+func assertFinalInstructionDelivery(t *testing.T, st *store.Store,
+	adapter *LocalSuspensionFilingAdapter, final registration.FilingFinalPeriodInstruction, created time.Time,
+) {
+	t.Helper()
 	count, complete, err := adapter.StoredInstructionDelivery(t.Context(), st, "truncate", "status-queue", "")
 	if err != nil || count != 1 || complete {
 		t.Fatalf("delivery state = %d/%v, %v; want 1 undelivered", count, complete, err)
@@ -163,23 +209,14 @@ func TestLocalSuspensionFilingPersistsDeregistrationInstructionsOnce(t *testing.
 	if err != nil || count != 1 || !complete {
 		t.Fatalf("delivery state after mark = %d/%v, %v; want 1 complete", count, complete, err)
 	}
+}
 
-	restore := registration.FilingRestoreInstruction{
-		Reference: "restore-ref", CaseReference: "status-queue", Taxpayer: "taxpayer-queue",
-		EffectiveDate: "2026-06-18", CreatedAt: created,
-		Targets: []registration.FilingRestoreTarget{{
-			Registration: "typereg-queue", TaxType: "vat", Frequency: "monthly",
-			PeriodStart: "2026-06-01", PeriodEnd: "2026-06-30",
-		}},
-	}
-	for range 2 {
-		if err := st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
-			return adapter.QueueRestoreInstruction(ctx, tx, restore)
-		}); err != nil {
-			t.Fatalf("QueueRestoreInstruction: %v", err)
-		}
-	}
-	if count, err := adapter.StoredInstructionCount(t.Context(), st, "restore", "status-queue", "", ""); err != nil || count != 1 {
+func assertPersistedRestoreInstruction(t *testing.T, st *store.Store,
+	adapter *LocalSuspensionFilingAdapter, restore registration.FilingRestoreInstruction,
+) {
+	t.Helper()
+	if count, err := adapter.StoredInstructionCount(t.Context(), st,
+		"restore", "status-queue", "", ""); err != nil || count != 1 {
 		t.Fatalf("stored restore count = %d, %v; want 1", count, err)
 	}
 	var payload []byte
@@ -196,12 +233,18 @@ func TestLocalSuspensionFilingPersistsDeregistrationInstructionsOnce(t *testing.
 		len(decoded.Targets) != 1 || decoded.Targets[0].PeriodEnd != "2026-06-30" {
 		t.Fatalf("stored restore = %+v", decoded)
 	}
+}
 
+func assertDeregistrationRollbacks(t *testing.T, st *store.Store,
+	adapter *LocalSuspensionFilingAdapter, final registration.FilingFinalPeriodInstruction,
+	restore registration.FilingRestoreInstruction,
+) {
+	t.Helper()
+	sentinel := errors.New("rollback deregistration")
 	rollbackFinal := final
 	rollbackFinal.Reference = "final-rollback"
 	rollbackFinal.CaseReference = "status-queue-rollback"
-	sentinel := errors.New("rollback deregistration")
-	err = st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+	err := st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
 		if err := adapter.QueueFinalPeriodInstruction(ctx, tx, rollbackFinal); err != nil {
 			return err
 		}
@@ -210,7 +253,8 @@ func TestLocalSuspensionFilingPersistsDeregistrationInstructionsOnce(t *testing.
 	if !errors.Is(err, sentinel) {
 		t.Fatalf("rollback final transaction error = %v, want sentinel", err)
 	}
-	if count, err := adapter.StoredInstructionCount(t.Context(), st, "truncate", "", "", ""); err != nil || count != 1 {
+	if count, err := adapter.StoredInstructionCount(t.Context(), st,
+		"truncate", "", "", ""); err != nil || count != 1 {
 		t.Fatalf("stored truncate count after rollback = %d, %v; want 1", count, err)
 	}
 	rollbackRestore := restore
@@ -225,8 +269,6 @@ func TestLocalSuspensionFilingPersistsDeregistrationInstructionsOnce(t *testing.
 	if !errors.Is(err, sentinel) {
 		t.Fatalf("rollback restore transaction error = %v, want sentinel", err)
 	}
-
-	assertStoredInstructionQueryErrors(t, st, adapter)
 }
 
 func assertStoredInstructionQueryErrors(t *testing.T, st *store.Store, adapter *LocalSuspensionFilingAdapter) {
