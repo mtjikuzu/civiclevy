@@ -226,7 +226,13 @@ func TestF5mSecondPersonApprovesOverdueWaiverAndStopsReminders(t *testing.T) {
 		t.Fatalf("approved waiver = %+v", view)
 	}
 	assertF2fHistoryRow(t, view.History[1], 2, "proposed", "approved", "approved", "principal-checker-a")
+	assertF5mStoredWaiver(t, f, created.Reference)
+	assertF5mTaxpayerRead(t, f)
+	assertF5mDailyQuiet(t, f)
+}
 
+func assertF5mStoredWaiver(t *testing.T, f *f2gFixture, requestRef string) {
+	t.Helper()
 	var state, effective, extended string
 	var revision int
 	if err := f.st.QueryRow(t.Context(),
@@ -247,21 +253,24 @@ func TestF5mSecondPersonApprovesOverdueWaiverAndStopsReminders(t *testing.T) {
 		t.Fatalf("read waiver history: %v", err)
 	}
 	if fromState != "overdue" || toState != "waived" || cause != "waiver" ||
-		sourceEvent != created.Reference || actor != "principal-checker-a" {
+		sourceEvent != requestRef || actor != "principal-checker-a" {
 		t.Fatalf("waiver history = %s->%s %s %s by %s",
 			fromState, toState, cause, sourceEvent, actor)
 	}
 	var voter, decision string
 	if err := f.st.QueryRow(t.Context(),
 		`SELECT voter, decision FROM request_vote WHERE request = $1`,
-		created.Reference).Scan(&voter, &decision); err != nil {
+		requestRef).Scan(&voter, &decision); err != nil {
 		t.Fatalf("read waiver vote: %v", err)
 	}
 	if voter != "principal-checker-a" || decision != "approve" {
 		t.Fatalf("waiver vote = %s %s", voter, decision)
 	}
 	assertF5mWaiverEvent(t, f)
+}
 
+func assertF5mTaxpayerRead(t *testing.T, f *f2gFixture) {
+	t.Helper()
 	handler := filing.NewObligationHandler(f.st, f.pack, f.clock)
 	read := obligationRead(t, handler, f1eOwner1(), http.MethodGet, "/api/v1/obligations/ob-dec")
 	readView := decodeObligationView(t, read)
@@ -269,7 +278,10 @@ func TestF5mSecondPersonApprovesOverdueWaiverAndStopsReminders(t *testing.T) {
 		readView.History[2].ToState != "waived" || readView.History[2].Cause != "waiver" {
 		t.Fatalf("taxpayer obligation read = %+v", readView)
 	}
+}
 
+func assertF5mDailyQuiet(t *testing.T, f *f2gFixture) {
+	t.Helper()
 	f.clock.Set(time.Date(2027, 1, 21, 9, 0, 0, 0, time.UTC))
 	before := f2gSnapshot(t, f.st)
 	daily := filing.NewDaily(f.st, f.pack, f.clock)
