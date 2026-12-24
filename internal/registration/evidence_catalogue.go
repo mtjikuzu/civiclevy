@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/party"
 )
 
@@ -43,7 +44,7 @@ func applicationEvidenceContext(app Application) (evidenceContext, error) {
 		return c, nil
 	}
 	if app.priorProfile == nil {
-		return c, ErrStateConflict
+		return c, domain.NewConflict(domain.ReasonEvidenceCatalogueConflict, "/profile", "profile amendment prior profile is not available")
 	}
 	base := *app.priorProfile
 	if party.BankChanged(base, app.Profile) {
@@ -192,7 +193,7 @@ func (s *Service) partyRequirements(ctx context.Context, tx pgx.Tx, info partyRe
 		return countrypack.EvidenceCatalogue{}, err
 	}
 	if !found {
-		return countrypack.EvidenceCatalogue{}, ErrStateConflict
+		return countrypack.EvidenceCatalogue{}, domain.NewConflict(domain.ReasonInvalidState, "/profile", "party profile revision is not available")
 	}
 	c.kind, c.form = info.Kind, pointerValue(profile.LegalForm)
 	return s.evidenceRequirements(c)
@@ -211,7 +212,7 @@ func (s *Service) laterTypeRequirements(ctx context.Context, tx pgx.Tx, info par
 		return cat, err
 	}
 	if !found {
-		return cat, ErrStateConflict
+		return cat, domain.NewConflict(domain.ReasonApplicationNotActive, pointerParty, "application is not available")
 	}
 	list, _, err := s.attachmentChecklist(ctx, tx, app, cat)
 	if err != nil {
@@ -272,7 +273,7 @@ func (s *Service) requireReviewedEvidence(ctx context.Context, tx pgx.Tx, target
 			return err
 		}
 		if !found {
-			return ErrStateConflict
+			return domain.NewConflict(domain.ReasonApplicationNotActive, pointerParty, "application is not available")
 		}
 		revision = app.Revision
 	}

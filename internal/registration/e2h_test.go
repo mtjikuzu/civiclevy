@@ -220,7 +220,9 @@ func TestE2hCase4StaleVerificationDecisionDoesNotOverwriteLaterContact(t *testin
 	}
 	assertStatus(t, rec, http.StatusConflict)
 	problem := decodeProblem(t, rec)
-	if problem.Status != http.StatusConflict || problem.Detail != "conflict" || len(problem.Errors) != 0 {
+	if problem.Status != http.StatusConflict || problem.Detail != "conflict" ||
+		len(problem.Errors) != 1 || problem.Errors[0].Pointer != "/prior_party_revision" ||
+		problem.Errors[0].Reason != string(domain.ReasonProfileSuperseded) {
 		t.Fatalf("stale verification problem = %+v", problem)
 	}
 	if got := effectivePhone(t, s, approved.Party, 2); got != newerPhone {

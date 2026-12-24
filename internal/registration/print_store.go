@@ -69,7 +69,7 @@ func printLetter(ctx context.Context, tx pgx.Tx, office, ref, batch string) (pri
 		return item, false, err
 	}
 	if tag.RowsAffected() != 1 {
-		return item, false, domain.ErrConflict
+		return item, false, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, "letter print queue item changed concurrently")
 	}
 	item.Batch = batch
 	return item, true, nil

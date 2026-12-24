@@ -228,6 +228,11 @@ func (e *TransferStateError) Error() string {
 
 func (e *TransferStateError) Unwrap() error { return domain.ErrConflict }
 
+// Conflict names the transfer state rule without exposing other-party data.
+func (e *TransferStateError) Conflict() domain.ConflictInfo {
+	return domain.ConflictInfo{Pointer: "/transfer", Reason: domain.ReasonTransferStateRefused, Detail: "transfer case is not in a state that allows this action"}
+}
+
 // Is reports whether target is another TransferStateError.
 func (e *TransferStateError) Is(target error) bool {
 	_, ok := target.(*TransferStateError)

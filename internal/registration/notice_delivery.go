@@ -6,6 +6,7 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
 const (
@@ -61,7 +62,7 @@ func (n noticeDelivery) canTransition(state string, now time.Time, p countrypack
 
 func (n noticeDelivery) transition(state string, now time.Time, p countrypack.NoticeDeliveryPolicy) (noticeDelivery, error) {
 	if !n.canTransition(state, now, p) {
-		return n, ErrStateConflict
+		return n, domain.NewConflict(domain.ReasonNoticeStateRefused, "/notice", "notice state does not allow this action")
 	}
 	if n.State != noticeSent {
 		if n.Attempts == 0 {

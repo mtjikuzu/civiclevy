@@ -41,6 +41,79 @@ type Problem struct {
 	Errors   []FieldError `json:"errors,omitempty"`
 }
 
+// SafeDetail returns the safe top-level detail for a status code. Internal
+// or rule text never reaches the top-level detail.
+func SafeDetail(status int) string {
+	switch status {
+	case http.StatusBadRequest:
+		return "invalid request body"
+	case http.StatusUnauthorized:
+		return "authentication required"
+	case http.StatusForbidden:
+		return "forbidden"
+	case http.StatusNotFound:
+		return "not found"
+	case http.StatusConflict:
+		return "conflict"
+	case http.StatusRequestEntityTooLarge:
+		return "request body too large"
+	case http.StatusUnprocessableEntity:
+		return "invalid input"
+	case http.StatusServiceUnavailable:
+		return "service unavailable"
+	default:
+		return "internal server error"
+	}
+}
+
+// ConflictFields returns the structured issue for a conflict error that names
+// its rule. The pointer, stable machine reason and safe detail follow the same
+// convention as validation issues.
+func ConflictFields(err error) ([]FieldError, bool) {
+	var conflict domain.ConflictError
+	if !errors.As(err, &conflict) {
+		return nil, false
+	}
+	info := conflict.Conflict()
+	if info.Reason == "" {
+		return nil, false
+	}
+	pointer := info.Pointer
+	if pointer == "" {
+		pointer = "/"
+	}
+	detail := info.Detail
+	if detail == "" {
+		detail = "conflict"
+	}
+	return []FieldError{{Pointer: pointer, Reason: string(info.Reason), Detail: detail}}, true
+}
+
+// WriteErrorProblem writes the problem for err. A conflict that names its rule
+// carries one structured issue; every other error keeps the safe top-level
+// detail for its status.
+func WriteErrorProblem(w http.ResponseWriter, r *http.Request, err error) {
+	if fields, ok := ConflictFields(err); ok {
+		WriteProblem(w, r, Problem{
+			Type:     TypeBlank,
+			Title:    http.StatusText(http.StatusConflict),
+			Status:   http.StatusConflict,
+			Detail:   SafeDetail(http.StatusConflict),
+			Instance: RequestID(r.Context()),
+			Errors:   fields,
+		})
+		return
+	}
+	status := Status(err)
+	WriteProblem(w, r, Problem{
+		Type:     TypeBlank,
+		Title:    http.StatusText(status),
+		Status:   status,
+		Detail:   SafeDetail(status),
+		Instance: RequestID(r.Context()),
+	})
+}
+
 // WriteProblem writes p as application/problem+json with the given status.
 // A HEAD request writes headers only. Internal details must already be absent
 // from p; this function echoes nothing else.

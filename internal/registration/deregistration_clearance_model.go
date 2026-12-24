@@ -66,7 +66,7 @@ const deregistrationReasonDefault = "not_clear"
 var (
 	ErrDeregistrationClearanceNotFound = domain.NewError(domain.CodeNotFound, "deregistration clearance not found")
 	ErrDeregistrationRefundNotFound    = domain.NewError(domain.CodeNotFound, "deregistration refund request not found")
-	ErrDeregistrationRefundRejected    = domain.NewError(domain.CodeConflict, "deregistration refund request was rejected")
+	ErrDeregistrationRefundRejected    = domain.NewConflict(domain.ReasonDeregistrationRefundRejected, "/refund", "deregistration refund request was rejected")
 )
 
 // DeregistrationGate is one independently evaluated clearance gate outcome.
@@ -144,6 +144,11 @@ func (e *DeregistrationClearanceBlockedError) Error() string {
 
 // Unwrap exposes domain.ErrConflict.
 func (e *DeregistrationClearanceBlockedError) Unwrap() error { return domain.ErrConflict }
+
+// Conflict names the blocked deregistration clearance rule.
+func (e *DeregistrationClearanceBlockedError) Conflict() domain.ConflictInfo {
+	return domain.ConflictInfo{Pointer: pointerClearance, Reason: domain.ReasonClearanceBlocked, Detail: "deregistration clearance gates are not clear"}
+}
 
 // Is matches another DeregistrationClearanceBlockedError.
 func (e *DeregistrationClearanceBlockedError) Is(target error) bool {

@@ -882,7 +882,7 @@ func (s *Service) loadForWrite(ctx context.Context, tx pgx.Tx, actor auth.Princi
 		return Application{}, refuse(refusalTargetApplication, app.Office, err)
 	}
 	if app.Purpose == party.PurposeProgramme {
-		return Application{}, refuse(app.Reference, app.Office, ErrStateConflict)
+		return Application{}, refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonProgrammeStateRefused, "/", "programme applications cannot be edited through registration"))
 	}
 	return app, nil
 }
@@ -957,7 +957,7 @@ func (s *Service) validateSubmitRequest(app Application, req SubmitRequest, now 
 	}
 	today := now.Format(time.DateOnly)
 	if app.Purpose == party.PurposeDigitalVAT && s.isWalkInSubmission(app, req) {
-		issues.add("/walk_in", reasonNotAllowed, "digital VAT requires online self-service")
+		issues.add(pointerWalkIn, reasonNotAllowed, "digital VAT requires online self-service")
 	}
 	s.validateSubmissionOffice(app, req.Office, &issues)
 	issues = append(issues, s.compulsorySubmitIssues(app, today)...)
@@ -968,7 +968,7 @@ func (s *Service) validateSubmitRequest(app Application, req SubmitRequest, now 
 		return refuse(app.Reference, app.Office, ErrStaleRevision)
 	}
 	if app.State != StateDraft {
-		return refuse(app.Reference, app.Office, ErrStateConflict)
+		return refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonInvalidState, pointerState, "application is not a draft"))
 	}
 	if app.Purpose != purposeLight && req.PassReason != "" {
 		return refuse(app.Reference, app.Office, validationError(issueList{{Pointer: passReasonPointer, Reason: reasonNotAllowed, Detail: "pass reason is only for light entry"}}))
@@ -1343,7 +1343,7 @@ func (s *Service) pinSubmissionState(ctx context.Context, tx pgx.Tx, app Applica
 			return "", err
 		}
 		if !ok {
-			return "", refuse(app.Reference, app.Office, ErrStateConflict)
+			return "", refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, detailApplicationStateChanged))
 		}
 		return StateDraft, nil
 	}
@@ -1352,7 +1352,7 @@ func (s *Service) pinSubmissionState(ctx context.Context, tx pgx.Tx, app Applica
 		return "", err
 	}
 	if !ok {
-		return "", refuse(app.Reference, app.Office, ErrStateConflict)
+		return "", refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, detailApplicationStateChanged))
 	}
 	return StateSubmitted, nil
 }
@@ -1418,7 +1418,7 @@ func (s *Service) amendmentSubmissionGate(ctx context.Context, tx pgx.Tx, actor 
 		return "", nil, err
 	}
 	if !found {
-		return "", nil, refuse(app.Reference, app.Office, domain.ErrConflict)
+		return "", nil, refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonApplicationNotActive, pointerParty, detailAmendmentTargetUnavailable))
 	}
 	if target.Kind != app.Kind {
 		return "", nil, refuse(app.Reference, app.Office, validationError(issueList{{
@@ -1481,7 +1481,7 @@ func (s *Service) screenExistingParty(ctx context.Context, tx pgx.Tx, actor auth
 
 func (s *Service) validateAmendmentIdentity(ctx context.Context, tx pgx.Tx, app Application, proposed party.Profile) error {
 	if app.Party == "" || app.PriorPartyRevision < 1 {
-		return refuse(app.Reference, app.Office, ErrStateConflict)
+		return refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonInvalidState, pointerParty, "amendment application is missing its target party revision"))
 	}
 	base, found, err := loadPartyProfile(ctx, tx, app.Party, app.PriorPartyRevision)
 	if err != nil {
@@ -1668,7 +1668,7 @@ func (s *Service) resolveCore(ctx context.Context, tx pgx.Tx, in resolveInput) (
 		return result{}, refuse(app.Reference, app.Office, ErrStaleRevision)
 	}
 	if app.State != StateHeld {
-		return result{}, refuse(app.Reference, app.Office, ErrStateConflict)
+		return result{}, refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonInvalidState, pointerState, "application is not held"))
 	}
 	subject, err := subjectFromProfile(app.Kind, app.Profile)
 	if err != nil {
@@ -1719,14 +1719,14 @@ func (s *Service) applyHoldsAfterResolution(ctx context.Context, tx pgx.Tx, app 
 	if len(holds) == 0 {
 		event, ok := Transition(StateHeld, StateSubmitted)
 		if !ok {
-			return ErrStateConflict
+			return domain.NewConflict(domain.ReasonInvalidState, pointerState, "application cannot return to submitted")
 		}
 		updated, err := updateApplicationState(ctx, tx, applicationStateInput{reference: app.Reference, revision: app.Revision, fromState: StateHeld, toState: StateSubmitted, holds: nil, now: now})
 		if err != nil {
 			return err
 		}
 		if !updated {
-			return ErrStateConflict
+			return domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, detailApplicationStateChanged)
 		}
 		if err := s.writeHistory(ctx, tx, historyInput{target: app.Reference, revision: app.Revision, action: event.Action, actor: actor, office: app.Office, previous: event.PreviousState, next: event.NextState, changed: event.ChangedFields, reason: allCurrentCausesClearedReason, purpose: purposeDecision, channel: channelStaff, requestID: requestID}); err != nil {
 			return err
@@ -1744,7 +1744,7 @@ func (s *Service) applyHoldsAfterResolution(ctx context.Context, tx pgx.Tx, app 
 		return err
 	}
 	if !updated {
-		return ErrStateConflict
+		return domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, detailApplicationStateChanged)
 	}
 	app.Holds = holds
 	app.UpdatedAt = now
@@ -1776,7 +1776,7 @@ func (s *Service) withdrawCore(ctx context.Context, tx pgx.Tx, actor auth.Princi
 	}
 	event, ok := Transition(app.State, StateCancelled)
 	if !ok {
-		return result{}, refuse(app.Reference, app.Office, ErrStateConflict)
+		return result{}, refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonApplicationStateRefused, pointerState, "application cannot be cancelled in its current state"))
 	}
 	if _, err := s.duplicate.ReleaseApplicationTx(ctx, tx, duplicate.TransitionCommand{
 		Application: app.Reference, Revision: 0, Reason: reason,
@@ -1792,7 +1792,7 @@ func (s *Service) withdrawCore(ctx context.Context, tx pgx.Tx, actor auth.Princi
 		return result{}, err
 	}
 	if !updated {
-		return result{}, refuse(app.Reference, app.Office, ErrStateConflict)
+		return result{}, refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, detailApplicationStateChanged))
 	}
 	if err := s.writeHistory(ctx, tx, historyInput{target: app.Reference, revision: app.Revision, action: event.Action, actor: actor.ID, office: app.Office, previous: event.PreviousState, next: event.NextState, changed: event.ChangedFields, reason: reason, purpose: purposeDecision, channel: app.Source, requestID: requestID}); err != nil {
 		return result{}, err
@@ -1861,7 +1861,7 @@ func (s *Service) reviewCore(ctx context.Context, tx pgx.Tx, in reviewInput) (re
 	}
 	event, ok := Transition(app.State, toState)
 	if !ok {
-		return result{}, refuse(app.Reference, app.Office, ErrStateConflict)
+		return result{}, refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonApplicationStateRefused, pointerState, "application state does not allow this decision"))
 	}
 	if toState == StateRejected {
 		if err := s.prepareRejection(ctx, tx, app, in, reason); err != nil {
@@ -1891,7 +1891,7 @@ func (s *Service) prepareRejection(ctx context.Context, tx pgx.Tx, app Applicati
 	}
 	if app.targetsExistingParty() {
 		if in.linkCandidate != nil {
-			return refuse(app.Reference, app.Office, ErrStateConflict)
+			return refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonNotAllowed, "/link_candidate", "an application targeting an existing party cannot link a duplicate candidate"))
 		}
 		return nil
 	}
@@ -1900,7 +1900,7 @@ func (s *Service) prepareRejection(ctx context.Context, tx pgx.Tx, app Applicati
 		var err error
 		link, err = loadDuplicateLink(ctx, tx, app, *in.linkCandidate)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return refuse(app.Reference, app.Office, ErrStateConflict)
+			return refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonNotAllowed, "/link_candidate", "candidate link is not available for this application"))
 		}
 		if err != nil {
 			return err
@@ -1964,7 +1964,7 @@ func (s *Service) commitReviewState(ctx context.Context, tx pgx.Tx, in reviewCom
 		return err
 	}
 	if !updated {
-		return refuse(app.Reference, app.Office, ErrStateConflict)
+		return refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, detailApplicationStateChanged))
 	}
 	history := historyInput{target: app.Reference, revision: app.Revision, action: event.Action, actor: actor.ID, office: app.Office,
 		previous: event.PreviousState, next: event.NextState, changed: event.ChangedFields, reason: reason, purpose: purposeDecision, channel: channelStaff, requestID: requestID}
@@ -2015,7 +2015,7 @@ func (s *Service) validateReviseRequest(app Application, req ReviseRequest, toda
 		return "", party.Profile{}, nil, refuse(app.Reference, app.Office, ErrStaleRevision)
 	}
 	if !reviseStateAllowed(app.State) {
-		return "", party.Profile{}, nil, refuse(app.Reference, app.Office, ErrStateConflict)
+		return "", party.Profile{}, nil, refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonApplicationStateRefused, pointerState, "application state does not allow revision"))
 	}
 	profile, err := s.parseAndValidateReviseProfile(app, req.Profile, today)
 	if err != nil {
@@ -2144,7 +2144,7 @@ func (s *Service) reviseCore(ctx context.Context, tx pgx.Tx, in reviseInput) (re
 		return result{}, err
 	}
 	if !updated {
-		return result{}, refuse(app.Reference, app.Office, ErrStateConflict)
+		return result{}, refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, "application revision changed concurrently"))
 	}
 	if err := insertApplicationVersion(ctx, tx, app.Reference, nextRevision, profile, now); err != nil {
 		return result{}, err
@@ -2157,7 +2157,7 @@ func (s *Service) reviseCore(ctx context.Context, tx pgx.Tx, in reviseInput) (re
 	if app.State != StateDraft {
 		event, ok := Transition(app.State, StateDraft)
 		if !ok {
-			return result{}, refuse(app.Reference, app.Office, ErrStateConflict)
+			return result{}, refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonApplicationStateRefused, pointerState, "application state does not allow revision"))
 		}
 		action = event.Action
 		previous = event.PreviousState
@@ -2213,7 +2213,7 @@ func (s *Service) prepareApproval(ctx context.Context, tx pgx.Tx, actor auth.Pri
 		return approvalPreparation{}, err
 	}
 	if app.PackVersion != s.pack.Edition {
-		return approvalPreparation{}, refuse(app.Reference, app.Office, domain.NewError(domain.CodeConflict, "pack edition is no longer effective"))
+		return approvalPreparation{}, refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonPackEditionNotEffective, "/pack_version", "pack edition is no longer effective"))
 	}
 	if err := s.validateApprovalPurpose(ctx, tx, app, now); err != nil {
 		return approvalPreparation{}, err
@@ -2390,7 +2390,7 @@ func (s *Service) holdApproval(ctx context.Context, tx pgx.Tx, app Application, 
 		return result{}, err
 	}
 	if !updated {
-		return result{}, refuse(app.Reference, app.Office, ErrStateConflict)
+		return result{}, refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, detailApplicationStateChanged))
 	}
 	reason := strings.Join(holds, ",")
 	if err := s.writeHistory(ctx, tx, historyInput{target: app.Reference, revision: app.Revision, action: ActionHeld, actor: actor, office: app.Office, previous: app.State, next: StateHeld, changed: []string{fieldState, fieldHolds}, reason: reason, purpose: purposeDecision, channel: channelService, requestID: requestID}); err != nil {
@@ -2402,7 +2402,11 @@ func (s *Service) holdApproval(ctx context.Context, tx pgx.Tx, app Application, 
 	app.State = StateHeld
 	app.Holds = holds
 	app.UpdatedAt = now
-	return result{}, refuse(app.Reference, app.Office, domain.NewError(domain.CodeConflict, "application is held for review"))
+	reasonCode, detail := domain.ReasonApplicationHeld, "application is held for review"
+	if slices.Contains(holds, HoldPossibleMatch) || slices.Contains(holds, HoldPossibleMatchConfirmed) {
+		reasonCode, detail = domain.ReasonDuplicateHold, "application is held for duplicate review"
+	}
+	return result{}, refuse(app.Reference, app.Office, domain.NewConflict(reasonCode, "/holds", detail))
 }
 
 func (s *Service) validateAmendmentApproval(ctx context.Context, tx pgx.Tx, app Application, today string) error {
@@ -2411,7 +2415,7 @@ func (s *Service) validateAmendmentApproval(ctx context.Context, tx pgx.Tx, app 
 		return err
 	}
 	if !found {
-		return refuse(app.Reference, app.Office, domain.ErrConflict)
+		return refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonApplicationNotActive, pointerParty, detailAmendmentTargetUnavailable))
 	}
 	if target.Kind != app.Kind {
 		return refuse(app.Reference, app.Office, validationError(issueList{{
@@ -2444,7 +2448,7 @@ func (s *Service) validateAmendmentRevise(ctx context.Context, tx pgx.Tx, app Ap
 		return err
 	}
 	if !found {
-		return refuse(app.Reference, app.Office, domain.ErrConflict)
+		return refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonApplicationNotActive, pointerParty, detailAmendmentTargetUnavailable))
 	}
 	if target.Kind != app.Kind {
 		return refuse(app.Reference, app.Office, validationError(issueList{{
@@ -2727,7 +2731,7 @@ func (s *Service) finishApproval(ctx context.Context, tx pgx.Tx, in approvalFini
 		return err
 	}
 	if !completed {
-		return ErrStateConflict
+		return domain.NewConflict(domain.ReasonInvalidState, pointerState, "application completion state changed")
 	}
 	fields := []string{fieldState, "party_ref"}
 	if app.Purpose != purposeLight {
@@ -2766,7 +2770,7 @@ func (s *Service) lockAmendmentTarget(ctx context.Context, tx pgx.Tx, app Applic
 		return partyRecord{}, TaxpayerSummary{}, err
 	}
 	if !found {
-		return partyRecord{}, TaxpayerSummary{}, refuse(app.Reference, app.Office, domain.ErrConflict)
+		return partyRecord{}, TaxpayerSummary{}, refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonApplicationNotActive, pointerParty, detailAmendmentTargetUnavailable))
 	}
 	if target.Kind != app.Kind {
 		return partyRecord{}, TaxpayerSummary{}, refuse(app.Reference, app.Office, validationError(issueList{{
@@ -3100,7 +3104,7 @@ func (s *Service) persistTypeRegistrations(ctx context.Context, tx pgx.Tx, in ty
 	for _, choice := range in.choices {
 		tax, ok := s.pack.TaxDefinition(choice.Type)
 		if !ok {
-			return nil, domain.ErrConflict
+			return nil, domain.NewConflict(domain.ReasonNotAllowed, "/selections", "selected tax type is not configured by the pack")
 		}
 		start := typeChoiceStart(choice, in.compulsory, registrationDay)
 		category := tax.Category(choice.Details)
@@ -3160,7 +3164,7 @@ type typeRequestWrite struct {
 func (s *Service) insertTypeRegistrationRequest(ctx context.Context, tx pgx.Tx, write typeRequestWrite) error {
 	if err := insertTypeRegistration(ctx, tx, *write.reg); err != nil {
 		if isUniqueViolation(err) {
-			return domain.NewError(domain.CodeConflict, "tax type is already reserved for this taxpayer")
+			return domain.NewConflict(domain.ReasonTypeAlreadyReserved, "/tax_type", "tax type is already reserved for this taxpayer")
 		}
 		return err
 	}
@@ -3228,7 +3232,7 @@ func (s *Service) completeInitialTypeInsert(ctx context.Context, tx pgx.Tx, in i
 		return err
 	}
 	if !approved {
-		return ErrStateConflict
+		return domain.NewConflict(domain.ReasonTypeStateRefused, "/type_registration", "type registration state changed")
 	}
 	if in.start > in.now.Format(isoDateLayout) {
 		in.reg.State = TypeRegistrationStateApproved
@@ -3320,7 +3324,7 @@ func (s *Service) validateLaterTypeRequest(ctx context.Context, tx pgx.Tx, party
 	}
 	if reserved {
 		return nil, nil, refuse(partyInfo.Reference, partyInfo.Office,
-			domain.NewError(domain.CodeConflict, "tax type is already reserved for this taxpayer"))
+			domain.NewConflict(domain.ReasonTypeAlreadyReserved, "/tax_type", "tax type is already reserved for this taxpayer"))
 	}
 	return normalized, decisions, nil
 }
@@ -3390,7 +3394,7 @@ func (s *Service) requestAuthorizedTypes(ctx context.Context, tx pgx.Tx, in taxT
 	}
 	if taxpayer.Status != "active" {
 		return TypeRegistrationBatch{}, refuse(partyInfo.Reference, partyInfo.Office,
-			domain.NewError(domain.CodeConflict, "taxpayer is not active"))
+			domain.NewConflict(domain.ReasonTaxpayerNotActive, "/taxpayer", "taxpayer is not active"))
 	}
 	compulsory, err := s.parseLaterCompulsoryRequest(actor, partyInfo, req, today)
 	if err != nil {

@@ -69,7 +69,7 @@ func lockConvertiblePass(ctx context.Context, tx pgx.Tx, app Application, now ti
 	case passLive, passExpired:
 		return p, nil
 	default:
-		return TradingPass{}, refuse(app.Reference, app.Office, ErrStateConflict)
+		return TradingPass{}, refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonTradingPermitStateRefused, "/pass", "pass is not convertible in its current state"))
 	}
 }
 
@@ -84,7 +84,7 @@ func (s *Service) validateConversion(ctx context.Context, tx pgx.Tx, app Applica
 		return err
 	}
 	if !found || app.Owner == "" || app.Owner != target.Owner || app.Kind != target.Kind || app.Office != target.Office || app.PriorPartyRevision != target.Revision {
-		return refuse(app.Reference, app.Office, ErrStateConflict)
+		return refuse(app.Reference, app.Office, domain.NewConflict(domain.ReasonProfileSuperseded, "/prior_party_revision", "conversion target party changed"))
 	}
 	return s.validateAmendmentIdentity(ctx, tx, app, app.Profile)
 }

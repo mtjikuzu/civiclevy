@@ -83,7 +83,7 @@ func (s *Service) prepareProgramme(ctx context.Context, tx pgx.Tx, c programmeCo
 			return domain.ErrForbidden
 		}
 		if d.State != StateDraft {
-			return ErrStateConflict
+			return domain.NewConflict(domain.ReasonProgrammeStateRefused, pointerState, "programme application is not a draft")
 		}
 		a.Programme, a.Checklist, a.Digests, a.reviewer, a.edition = r.Programme, r.Checklist, nil, "", s.pack.Edition
 		return a.transition(StateSubmitted, r.Revision)
@@ -99,7 +99,7 @@ func (s *Service) prepareProgramme(ctx context.Context, tx pgx.Tx, c programmeCo
 		return err
 	}
 	if d.State != programmeLocked {
-		return ErrStateConflict
+		return domain.NewConflict(domain.ReasonProgrammeStateRefused, pointerState, "programme application is not submitted for review")
 	}
 	if r := c.review; r != nil {
 		next, err := r.nextState()

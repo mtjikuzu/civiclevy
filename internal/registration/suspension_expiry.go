@@ -148,7 +148,7 @@ func (s *Service) prepareSuspensionExtension(ctx context.Context, tx pgx.Tx, act
 	}
 	if c.State == SuspensionCaseStateExecuted && data.reg.State != TypeRegistrationStateSuspended {
 		return SuspensionCase{}, typeActionContext{},
-			refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
+			refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonSuspensionStateRefused, "/suspension_case", "suspension case is not in the expected state"))
 	}
 	return c, data, nil
 }
@@ -354,7 +354,7 @@ func (s *Service) referSuspensionCaseTx(ctx context.Context, tx pgx.Tx,
 		return SuspensionCase{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
 	}
 	if c.State != SuspensionCaseStateExecuted || data.reg.State != TypeRegistrationStateSuspended {
-		return SuspensionCase{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, ErrStateConflict)
+		return SuspensionCase{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonSuspensionStateRefused, "/suspension_case", "suspension case is not in the expected state"))
 	}
 	updated, err := updateSuspensionCaseReviewRevision(ctx, tx, c.Reference, c.Revision, cmd.Now)
 	if err != nil {

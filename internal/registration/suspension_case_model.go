@@ -238,6 +238,11 @@ func (e *SuspensionLockedError) Error() string {
 
 func (e *SuspensionLockedError) Unwrap() error { return domain.ErrConflict }
 
+// Conflict names the pending suspension lock rule.
+func (e *SuspensionLockedError) Conflict() domain.ConflictInfo {
+	return domain.ConflictInfo{Pointer: "/suspension_case", Reason: domain.ReasonSuspensionLocked, Detail: "tax type is locked by a pending suspension case"}
+}
+
 // Is reports whether target is another SuspensionLockedError.
 func (e *SuspensionLockedError) Is(target error) bool {
 	_, ok := target.(*SuspensionLockedError)
@@ -264,6 +269,11 @@ func (e *SuspensionBlockedError) Error() string {
 
 func (e *SuspensionBlockedError) Unwrap() error { return domain.ErrConflict }
 
+// Conflict names the blocked suspension clearance rule.
+func (e *SuspensionBlockedError) Conflict() domain.ConflictInfo {
+	return domain.ConflictInfo{Pointer: pointerClearance, Reason: domain.ReasonClearanceBlocked, Detail: "suspension case clearance checks are not clear"}
+}
+
 // Is reports whether target is another SuspensionBlockedError.
 func (e *SuspensionBlockedError) Is(target error) bool {
 	_, ok := target.(*SuspensionBlockedError)
@@ -287,6 +297,11 @@ func (e *SuspensionCheckStaleError) Error() string {
 }
 
 func (e *SuspensionCheckStaleError) Unwrap() error { return domain.ErrConflict }
+
+// Conflict names the stale suspension checks rule.
+func (e *SuspensionCheckStaleError) Conflict() domain.ConflictInfo {
+	return domain.ConflictInfo{Pointer: pointerClearance, Reason: domain.ReasonSuspensionChecksStale, Detail: "suspension case clearance checks are stale"}
+}
 
 // Is reports whether target is another SuspensionCheckStaleError.
 func (e *SuspensionCheckStaleError) Is(target error) bool {
@@ -330,6 +345,11 @@ func (e *SuspensionCaseClosedError) Error() string {
 
 func (e *SuspensionCaseClosedError) Unwrap() error { return domain.ErrConflict }
 
+// Conflict names the closed suspension case rule.
+func (e *SuspensionCaseClosedError) Conflict() domain.ConflictInfo {
+	return domain.ConflictInfo{Pointer: "/suspension_case", Reason: domain.ReasonSuspensionCaseClosed, Detail: "suspension case is already closed"}
+}
+
 // Is reports whether target is another SuspensionCaseClosedError.
 func (e *SuspensionCaseClosedError) Is(target error) bool {
 	_, ok := target.(*SuspensionCaseClosedError)
@@ -361,7 +381,7 @@ var ErrSuspensionCaseNotFound = &SuspensionCaseNotFoundError{}
 
 // ErrSuspensionClearanceRequired reports an attempt to suspend a tax type
 // without a completed clearance case.
-var ErrSuspensionClearanceRequired = domain.NewError(domain.CodeConflict, "suspension requires a completed clearance case")
+var ErrSuspensionClearanceRequired = domain.NewConflict(domain.ReasonSuspensionClearanceRequired, pointerClearance, "suspension requires a completed clearance case")
 
 // Suspension clearance view states exposed on a status approval response.
 const (

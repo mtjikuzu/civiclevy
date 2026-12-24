@@ -338,7 +338,7 @@ func (j *j52Journey) refusesAcceptBeforeHandover(t *testing.T) {
 	t.Helper()
 	resp := journeyCall(t, j.a, "accept pending case", http.MethodPost,
 		j52TransferPath(j.caseRef, "accept"), testTokenSupervisorB, "")
-	journeyProblem(t, "accept pending case", resp, http.StatusConflict)
+	journeyConflict(t, "accept pending case", resp, "/transfer", "transfer_state_refused")
 }
 
 func (j *j52Journey) handsOver(t *testing.T) {

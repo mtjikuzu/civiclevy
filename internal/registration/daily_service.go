@@ -466,7 +466,7 @@ func (s *Service) transitionDormancy(ctx context.Context, tx pgx.Tx, in dormancy
 	day, now := in.day, in.now
 	event, ok := TaxpayerStatusTransition(TaxpayerStatusActive, TaxpayerStatusDormant)
 	if !ok {
-		return dormancyDecision{}, ErrStateConflict
+		return dormancyDecision{}, domain.NewConflict(domain.ReasonTaxpayerStatusRefused, "/status", "taxpayer status does not allow dormancy")
 	}
 	updated, err := transitionTaxpayerDormantRow(ctx, tx, candidate.Taxpayer, revision)
 	if err != nil {

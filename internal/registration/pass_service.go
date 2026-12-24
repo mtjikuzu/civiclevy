@@ -92,7 +92,7 @@ func (s *Service) passAction(ctx context.Context, actor auth.Principal, requestI
 			return result{}, refuse(p.Identifier, app.Office, ErrStaleRevision)
 		}
 		if !p.liveAt(now) {
-			return result{}, refuse(p.Identifier, app.Office, ErrStateConflict)
+			return result{}, refuse(p.Identifier, app.Office, domain.NewConflict(domain.ReasonTradingPermitStateRefused, "/pass", "pass is not live"))
 		}
 		err = s.recordPassAction(ctx, tx, p, passEvent{
 			actor: actor.ID, office: app.Office, action: action, reason: reason,
@@ -125,7 +125,7 @@ func (s *Service) recordPassAction(ctx context.Context, tx pgx.Tx, p TradingPass
 	case actionPassRevoked:
 		maker, err := revocationMaker(ctx, tx, p)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return refuse(p.Identifier, event.office, ErrStateConflict)
+			return refuse(p.Identifier, event.office, domain.NewConflict(domain.ReasonTradingPermitStateRefused, "/pass", "pass revocation request was not found"))
 		}
 		if err != nil {
 			return err

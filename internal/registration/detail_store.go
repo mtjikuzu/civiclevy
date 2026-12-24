@@ -35,7 +35,7 @@ func approveDetails(ctx context.Context, tx pgx.Tx, reg TypeRegistration, v deta
 		return err
 	}
 	if tag.RowsAffected() != 1 {
-		return domain.ErrConflict
+		return domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, "type details version changed concurrently")
 	}
 	tag, err = tx.Exec(ctx, `UPDATE type_registration_details SET approved_by=$4,revision=revision+1,
  provisional=$5,dormant=$6,exempt=$7
@@ -45,7 +45,7 @@ func approveDetails(ctx context.Context, tx pgx.Tx, reg TypeRegistration, v deta
 		return err
 	}
 	if tag.RowsAffected() != 1 {
-		return domain.ErrConflict
+		return domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, "type details version changed concurrently")
 	}
 	return nil
 }

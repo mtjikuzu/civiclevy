@@ -143,11 +143,11 @@ func (s *Service) cancelTypeStatusRequestTx(ctx context.Context, tx pgx.Tx, in t
 func (s *Service) closeActiveTypeForTerminal(ctx context.Context, tx pgx.Tx, in terminalTypeInput) error {
 	reg, actor, office, reason, now, today, requestID := in.reg, in.actor, in.office, in.reason, in.now, in.today, in.requestID
 	if reg.EffectiveStart == "" || today < reg.EffectiveStart {
-		return domain.NewError(domain.CodeConflict, "type registration effective start prevents closure")
+		return domain.NewConflict(domain.ReasonTypeStartPreventsClosure, "/effective_start", "type registration effective start prevents closure")
 	}
 	event, ok := TypeRegistrationTransition(reg.State, TypeRegistrationStateClosed)
 	if !ok {
-		return ErrStateConflict
+		return domain.NewConflict(domain.ReasonTypeStateRefused, pointerState, "type registration cannot be closed in its current state")
 	}
 	updated, err := transitionTypeRegistrationWithEnd(ctx, tx, typeRegistrationEndInput{
 		reference: reg.Reference, revision: reg.Revision, fromState: reg.State,
@@ -157,7 +157,7 @@ func (s *Service) closeActiveTypeForTerminal(ctx context.Context, tx pgx.Tx, in 
 		return err
 	}
 	if !updated {
-		return ErrStateConflict
+		return domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, detailTypeRegistrationStateChanged)
 	}
 	if err := s.writeHistory(ctx, tx, historyInput{target: reg.Reference, revision: reg.Revision, action: event.Action, actor: actor, office: office, previous: event.PreviousState, next: event.NextState, changed: event.ChangedFields, reason: reason, purpose: taxTypeRegistrationPurpose, channel: channelService, requestID: requestID}); err != nil {
 		return err
@@ -169,7 +169,7 @@ func (s *Service) cancelPendingTypeForTerminal(ctx context.Context, tx pgx.Tx, i
 	reg, actor, office, reason, now, requestID := in.reg, in.actor, in.office, in.reason, in.now, in.requestID
 	event, ok := TypeRegistrationTransition(reg.State, TypeRegistrationStateCancelled)
 	if !ok {
-		return ErrStateConflict
+		return domain.NewConflict(domain.ReasonTypeStateRefused, pointerState, "pending type registration cannot be cancelled in its current state")
 	}
 	updated, err := transitionTypeRegistrationState(ctx, tx, reg.Reference, reg.Revision,
 		reg.State, TypeRegistrationStateCancelled, now)
@@ -177,7 +177,7 @@ func (s *Service) cancelPendingTypeForTerminal(ctx context.Context, tx pgx.Tx, i
 		return err
 	}
 	if !updated {
-		return ErrStateConflict
+		return domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, detailTypeRegistrationStateChanged)
 	}
 	if err := s.writeHistory(ctx, tx, historyInput{target: reg.Reference, revision: reg.Revision, action: event.Action, actor: actor, office: office, previous: event.PreviousState, next: event.NextState, changed: event.ChangedFields, reason: reason, purpose: taxTypeRegistrationPurpose, channel: channelService, requestID: requestID}); err != nil {
 		return err
@@ -234,7 +234,7 @@ func (s *Service) cancelTerminalApplication(ctx context.Context, tx pgx.Tx, in t
 		return err
 	}
 	if !updated {
-		return ErrStateConflict
+		return domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, detailApplicationStateChanged)
 	}
 	action := ActionWithdrawn
 	if event, ok := Transition(app.State, StateCancelled); ok {

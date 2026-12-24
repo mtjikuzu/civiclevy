@@ -497,7 +497,7 @@ func (j *reactivationJourney) refuseEarlySuspension(t *testing.T) {
 	resp := lifecycleRequest(t, j.a, "execute VAT suspension early", http.MethodPost,
 		"/api/v1/suspension-cases/"+j.caseRef+"/approve", testTokenCheckerA2,
 		map[string]any{"reason": "premature"})
-	journeyProblem(t, "execute VAT suspension early", resp, http.StatusConflict)
+	journeyConflict(t, "execute VAT suspension early", resp, "/clearance", "clearance_blocked")
 }
 
 func (j *reactivationJourney) postZeroBalance(t *testing.T) {

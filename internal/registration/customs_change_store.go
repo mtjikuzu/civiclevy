@@ -27,7 +27,7 @@ func priorCustomsChange(ctx context.Context, tx pgx.Tx, taxpayer string, change 
 	case version < change.Version:
 		return customsResult{}, nil
 	case !same:
-		return customsResult{}, domain.ErrConflict
+		return customsResult{}, domain.NewConflict(domain.ReasonCustomsPartyStateRefused, "/customs_party", "customs change payload conflicts with the recorded version")
 	default:
 		out.Outcome = customsDuplicate
 		return out, nil

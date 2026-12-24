@@ -56,7 +56,7 @@ func (p refundProposal) validate(a accreditationSnapshot, today string) error {
 		return validationError(issues)
 	}
 	if rev != a.Revision {
-		return ErrStateConflict
+		return domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, "accreditation revision does not match")
 	}
 	return nil
 }
@@ -112,7 +112,7 @@ func (s *Service) prepareRefund(ctx context.Context, tx pgx.Tx, c refundCommand,
 		return r, validationError(issues)
 	}
 	if rev != a.Revision {
-		return r, ErrStateConflict
+		return r, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, "accreditation revision does not match")
 	}
 	return r, nil
 }
@@ -120,7 +120,7 @@ func (s *Service) prepareRefund(ctx context.Context, tx pgx.Tx, c refundCommand,
 func (s *Service) refundCeiling(a accreditationSnapshot, r *refundCertificate, today string) (string, error) {
 	policy, ok := s.pack.FindAccreditation(a.Subtype)
 	if !ok || len(policy.RefundCeilings) == 0 || a.State != accreditationStateActive || today < a.ValidStart || today >= a.ValidEnd {
-		return "", ErrStateConflict
+		return "", domain.NewConflict(domain.ReasonRefundStateRefused, "/accreditation", "refund certificate is not available for this accreditation state")
 	}
 	if r.Period == "" {
 		r.Period = countrypack.RefundQuarterly
@@ -159,7 +159,7 @@ func (s *Service) changeRefundTx(ctx context.Context, tx pgx.Tx, c refundCommand
 		return r, err
 	}
 	if previous != r.Previous {
-		return r, ErrStateConflict
+		return r, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, "refund certificate predecessor changed")
 	}
 	action := "refund_certificate_proposed"
 	if c.request == "" {
@@ -188,7 +188,7 @@ func (s *Service) issueRefundTx(ctx context.Context, tx pgx.Tx, a accreditationS
 		return err
 	}
 	if !found || isTerminalTaxpayerStatus(t.Status) {
-		return ErrStateConflict
+		return domain.NewConflict(domain.ReasonRefundStateRefused, "/taxpayer", "refund cannot be issued for an inactive taxpayer")
 	}
 	signer, err := credential.NewSigner(s.pack)
 	if err != nil {

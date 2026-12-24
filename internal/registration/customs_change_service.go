@@ -110,7 +110,7 @@ func (s *Service) stageCustomsChange(ctx context.Context, tx pgx.Tx, in customsI
 	out := customsResult{Outcome: "unchanged"}
 	if changed {
 		if reg.State != TypeRegistrationStateActive {
-			return customsResult{}, domain.ErrConflict
+			return customsResult{}, domain.NewConflict(domain.ReasonCustomsPartyStateRefused, "/type_registration", "customs registration is not active")
 		}
 		profile, err := p.amend(target.profile, current)
 		if err != nil {
