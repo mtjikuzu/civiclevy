@@ -74,6 +74,9 @@ channels:
       identity:
         x-actions: [account_bound, evidence_uploaded, identity_reservation_exchanged, identity_reservation_rejected, identity_reservation_released, identity_reserved, party_identity_archived, party_identity_confirmed, review_candidate_resolved, review_candidates_screened, tin_assigned, replacement_document_approved, replacement_document_identity_checked, replacement_document_key_swapped, replacement_document_rejected, replacement_document_requested, replacement_document_screened, replacement_document_validation_failed]
         payload: {$ref: '#/components/schemas/Event'}
+      frequency:
+        x-actions: [frequency_approve]
+        payload: {$ref: '#/components/schemas/Event'}
       profile:
         x-actions: [profile_amended, details_proposed, details_approved, profile_interval_recorded, amendment_tier_cleared, income_subtype_refined, ownership_declaration_approved, ownership_declaration_submitted, refund_certificate_proposed, refund_certificate_approved, accreditation_exemption_suspended, customs_code_linked, succession_approved, succession_recorded, succession_debt, pass_issued]
         payload: {$ref: '#/components/schemas/Event'}

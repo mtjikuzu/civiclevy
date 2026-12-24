@@ -190,7 +190,7 @@ One transition table each. Every move goes through its table and writes its hist
 | `open`, `overdue`, `escalated` | `filed` | A return version is accepted | The version is of a taxpayer kind, not `deemed` |
 | `filed` | clock state | The last accepted version is rejected, withdrawn or cancelled and none remains | |
 | `scheduled`, `open`, `overdue`, `escalated` | `cancelled` | A registry fact removes the period (suspension, cessation, frequency change, year-end change, exemption) | No accepted return. A filed period is never cancelled |
-| `cancelled` | clock state | A registry fact restores the period (resumption, withdrawal or rejection of a deregistration, exemption ends) | The cancellation was not made final by closure |
+| `cancelled` | clock state | A registry fact restores the period (resumption, withdrawal or rejection of a deregistration, exemption ends, frequency reversion) | The cancellation was not made final by closure |
 | `scheduled`, `open`, `overdue`, `escalated` | `waived` | A waiver is approved, or the pack waives nil duty for a dormant registration | |
 
 "Extended" is not a state. It is a row in `obligation_extension` that moves the effective due date.

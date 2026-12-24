@@ -207,10 +207,14 @@ func derivePeriods(view RegistrationView, pack *countrypack.Pack, returnType cou
 	if yearEnd == "" {
 		yearEnd = pack.Taxes.FiscalYearEnd
 	}
+	start := view.EffectiveStart
+	if view.FrequencyStart != "" && (start == "" || view.FrequencyStart > start) {
+		start = view.FrequencyStart
+	}
 	periods, err := calendar.Periods(calendar.Schedule{
 		Frequency:      view.Frequency,
 		YearEnd:        yearEnd,
-		EffectiveStart: view.EffectiveStart,
+		EffectiveStart: start,
 		Through:        through,
 	})
 	if err != nil {
