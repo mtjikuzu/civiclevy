@@ -350,17 +350,19 @@ func f5kAssertJourneyMember(t *testing.T, members []filing.GroupExtensionMemberV
 	}
 }
 
+type f5kReadRefusal struct {
+	name    string
+	token   string
+	path    string
+	status  int
+	pointer string
+	reason  string
+}
+
 func f5kAssertMemberReadRefusals(t *testing.T, a *app, membersPath string) {
 	t.Helper()
 	accepted := f5kReadJourneySnapshot(t, a)
-	for _, refusal := range []struct {
-		name    string
-		token   string
-		path    string
-		status  int
-		pointer string
-		reason  string
-	}{
+	for _, refusal := range []f5kReadRefusal{
 		{"applicant lists members", testTokenApplicant1, membersPath,
 			http.StatusForbidden, "/roles", "role_missing"},
 		{"checker at office B lists members", testTokenCheckerB, membersPath,
@@ -369,8 +371,7 @@ func f5kAssertMemberReadRefusals(t *testing.T, a *app, membersPath string) {
 			"/api/v1/filing-requests/request-missing/members",
 			http.StatusNotFound, "", ""},
 	} {
-		f5kAssertReadRefusal(t, a, refusal.name, refusal.token, refusal.path,
-			refusal.status, refusal.pointer, refusal.reason)
+		f5kAssertReadRefusal(t, a, refusal)
 		if got := f5kReadJourneySnapshot(t, a); got != accepted {
 			t.Fatalf("%s changed snapshot: before=%+v after=%+v", refusal.name, accepted, got)
 		}
@@ -380,20 +381,18 @@ func f5kAssertMemberReadRefusals(t *testing.T, a *app, membersPath string) {
 	}
 }
 
-func f5kAssertReadRefusal(t *testing.T, a *app, name, token, path string,
-	status int, pointer, reason string,
-) {
+func f5kAssertReadRefusal(t *testing.T, a *app, refusal f5kReadRefusal) {
 	t.Helper()
-	resp := journeyCall(t, a, name, http.MethodGet, path, token, "")
-	if pointer == "" {
-		journeyProblem(t, name, resp, status)
+	resp := journeyCall(t, a, refusal.name, http.MethodGet, refusal.path, refusal.token, "")
+	if refusal.pointer == "" {
+		journeyProblem(t, refusal.name, resp, refusal.status)
 		return
 	}
-	problem := journeyProblemResponse(t, name, resp, status)
-	if len(problem.Errors) == 0 || problem.Errors[0].Pointer != pointer ||
-		problem.Errors[0].Reason != reason {
-		t.Fatalf("%s problem = %+v, want %s %s", name,
-			problem.Errors, pointer, reason)
+	problem := journeyProblemResponse(t, refusal.name, resp, refusal.status)
+	if len(problem.Errors) == 0 || problem.Errors[0].Pointer != refusal.pointer ||
+		problem.Errors[0].Reason != refusal.reason {
+		t.Fatalf("%s problem = %+v, want %s %s", refusal.name,
+			problem.Errors, refusal.pointer, refusal.reason)
 	}
 }
 

@@ -276,32 +276,53 @@ func f5kAssertTenMembers(t *testing.T, members []filing.GroupExtensionMemberView
 		if member.Tin != tins[i] {
 			t.Fatalf("member %d tin = %s, want %s", i, member.Tin, tins[i])
 		}
-		switch i {
-		case 8:
-			ineligible++
-			if member.Eligibility != filing.GroupEligibilityIneligible ||
-				member.Reason != filing.GroupReasonAlreadyFiled ||
-				member.Obligation != "ob-f5k-8" || member.PreviousDueDate != f5kDueDate ||
-				member.NewDueDate != "" {
-				t.Fatalf("already filed member = %+v", member)
-			}
-		case 9:
-			ineligible++
-			if member.Eligibility != filing.GroupEligibilityIneligible ||
-				member.Reason != filing.GroupReasonNoObligation ||
-				member.Obligation != "" || member.PreviousDueDate != "" || member.NewDueDate != "" {
-				t.Fatalf("no obligation member = %+v", member)
-			}
-		default:
+		want := f5kExpectedTenMember(i)
+		f5kAssertMemberEquals(t, i, member, want)
+		if want.Eligibility == filing.GroupEligibilityEligible {
 			eligible++
-			if member.Eligibility != filing.GroupEligibilityEligible || member.Reason != "" ||
-				member.Obligation != fmt.Sprintf("ob-f5k-%d", i) ||
-				member.PreviousDueDate != f5kDueDate || member.NewDueDate != f5kNewDueDate {
-				t.Fatalf("eligible member %d = %+v", i, member)
-			}
+		} else {
+			ineligible++
 		}
 	}
 	return eligible, ineligible
+}
+
+func f5kExpectedTenMember(index int) filing.GroupExtensionMemberView {
+	eligible := filing.GroupExtensionMemberView{
+		Obligation: fmt.Sprintf("ob-f5k-%d", index), Eligibility: filing.GroupEligibilityEligible,
+		PreviousDueDate: f5kDueDate, NewDueDate: f5kNewDueDate,
+	}
+	if index == 8 {
+		return filing.GroupExtensionMemberView{
+			Obligation: "ob-f5k-8", Eligibility: filing.GroupEligibilityIneligible,
+			Reason: filing.GroupReasonAlreadyFiled, PreviousDueDate: f5kDueDate,
+		}
+	}
+	if index == 9 {
+		return filing.GroupExtensionMemberView{
+			Eligibility: filing.GroupEligibilityIneligible,
+			Reason:      filing.GroupReasonNoObligation,
+		}
+	}
+	return eligible
+}
+
+func f5kAssertMemberEquals(t *testing.T, index int, got, want filing.GroupExtensionMemberView) {
+	t.Helper()
+	tin := got.Tin
+	checks := []struct{ name, got, want string }{
+		{"eligibility", got.Eligibility, want.Eligibility},
+		{"reason", got.Reason, want.Reason},
+		{"obligation", got.Obligation, want.Obligation},
+		{"previous_due_date", got.PreviousDueDate, want.PreviousDueDate},
+		{"new_due_date", got.NewDueDate, want.NewDueDate},
+	}
+	for _, check := range checks {
+		if check.got != check.want {
+			t.Fatalf("member %d (%s) %s = %q, want %q", index, tin,
+				check.name, check.got, check.want)
+		}
+	}
 }
 
 func f5kAssertStoredGroupRequest(t *testing.T, f *f5kFixture, ref, beforeObligations string) {
