@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
@@ -52,9 +53,9 @@ func New(t *testing.T) *store.Store {
 
 // Setup provisions a fresh database holding the fully migrated schema,
 // returning the ready store. The database is cloned from the shared migrated
-// template, and Init still runs against it so the store confirms every
-// migration is recorded as applied. It returns an error instead of failing so
-// callers can inspect failures.
+// template, so every migration is already recorded and Init is not replayed
+// per test. It returns an error instead of failing so callers can inspect
+// failures.
 func Setup(t *testing.T) (*store.Store, error) {
 	t.Helper()
 	return setup(t)
@@ -95,9 +96,6 @@ func setup(t *testing.T, opts ...store.Option) (*store.Store, error) {
 		return nil, err
 	}
 	t.Cleanup(s.Close)
-	if err := s.Init(context.Background()); err != nil {
-		return nil, err
-	}
 	return s, nil
 }
 
@@ -206,16 +204,23 @@ const createSlotLockClass int32 = 0x636c7663 // "clvc"
 // When limit is positive it bounds the CREATE DATABASE statement itself,
 // once a slot is held, rather than the wait for a slot.
 func CreateDatabase(ctx context.Context, base, name, template string, limit time.Duration) error {
-	admin, err := pgx.Connect(ctx, base)
+	pool, err := adminPool(ctx, base)
 	if err != nil {
 		return err
 	}
-	// Closing the session releases the slot, even after ctx ends.
-	defer func() { _ = admin.Close(context.WithoutCancel(ctx)) }()
+	admin, err := pool.Acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer admin.Release()
 
-	if err := acquireCreateSlot(ctx, admin); err != nil {
+	if err := acquireCreateSlot(ctx, admin.Conn()); err != nil {
 		return fmt.Errorf("wait for database creation slot: %w", err)
 	}
+	// The pooled session stays open, so release the slot explicitly.
+	defer func() {
+		_, _ = admin.Exec(context.WithoutCancel(ctx), "SELECT pg_advisory_unlock_all()")
+	}()
 	stmtCtx := ctx
 	if limit > 0 {
 		var cancel context.CancelFunc
@@ -284,14 +289,45 @@ func createDatabase(ctx context.Context, base, name, template string) error {
 }
 
 func dropDatabase(ctx context.Context, base, name string) error {
-	admin, err := pgx.Connect(ctx, base)
+	pool, err := adminPool(ctx, base)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = admin.Close(ctx) }()
+	admin, err := pool.Acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer admin.Release()
 
 	_, err = admin.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize())
 	return err
+}
+
+var adminPools = struct {
+	sync.Mutex
+	pools map[string]*pgxpool.Pool
+}{pools: map[string]*pgxpool.Pool{}}
+
+// adminPool returns a small reusable pool of administrative connections for
+// base, so each CREATE DATABASE and DROP DATABASE reuses a backend instead of
+// forking and authenticating a fresh session for every disposable database.
+func adminPool(ctx context.Context, base string) (*pgxpool.Pool, error) {
+	adminPools.Lock()
+	defer adminPools.Unlock()
+	if pool, ok := adminPools.pools[base]; ok {
+		return pool, nil
+	}
+	cfg, err := pgxpool.ParseConfig(base)
+	if err != nil {
+		return nil, err
+	}
+	cfg.MaxConns = 8
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	adminPools.pools[base] = pool
+	return pool, nil
 }
 
 // TemplateName returns the name of the shared migrated template database for

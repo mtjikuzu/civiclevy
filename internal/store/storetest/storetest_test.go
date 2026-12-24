@@ -203,6 +203,29 @@ func TestProvisionUnreachableBase(t *testing.T) {
 	}
 }
 
+func TestAdminPoolRejectsMalformedBase(t *testing.T) {
+	t.Parallel()
+	if _, err := adminPool(t.Context(), "://not-a-url"); err == nil {
+		t.Fatal("adminPool with malformed base = nil, want error")
+	}
+}
+
+func TestAdminPoolReusesPoolPerBase(t *testing.T) {
+	t.Parallel()
+	base := baseURL(t)
+	first, err := adminPool(t.Context(), base)
+	if err != nil {
+		t.Fatalf("adminPool first: %v", err)
+	}
+	second, err := adminPool(t.Context(), base)
+	if err != nil {
+		t.Fatalf("adminPool second: %v", err)
+	}
+	if first != second {
+		t.Fatal("adminPool returned a different pool for the same base")
+	}
+}
+
 func TestCreateDatabaseUnreachable(t *testing.T) {
 	t.Parallel()
 	base := "postgres://nobody@127.0.0.1:1/nope?sslmode=disable"
