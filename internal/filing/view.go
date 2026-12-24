@@ -1,0 +1,694 @@
+package filing
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/clock"
+)
+
+// Registration view states stored in filing.registration_view.
+const (
+	ViewBootstrapping = "bootstrapping"
+	ViewReady         = "ready"
+	ViewStale         = "stale"
+
+	// SnapshotMissingEvidence is the registry snapshot eligibility value that
+	// means the snapshot cannot yet establish the registration's facts.
+	SnapshotMissingEvidence = "missing_evidence"
+)
+
+// Dated fact kinds stored in filing.registration_view_fact.
+const (
+	FactState      = "state"
+	FactFrequency  = "frequency"
+	FactYearEnd    = "year_end"
+	FactExemption  = "exemption"
+	FactCessation  = "cessation_case"
+	FactAssignment = "assignment"
+)
+
+// Snapshot is Filing's copy of one registry registration snapshot version 1.
+type Snapshot struct {
+	RegistrationReference string
+	Date                  string
+	Cutoff                time.Time
+	Eligibility           string
+	TaxpayerReference     string
+	TIN                   string
+	Office                string
+	Segment               string
+	OwnerPrincipal        string
+	FiscalYearEnd         string
+	PartyReference        string
+	Facts                 *SnapshotFacts
+}
+
+// SnapshotFacts carries the dated facts in a registration snapshot.
+type SnapshotFacts struct {
+	ParentState     string
+	ParentRevision  int
+	EffectiveEnd    string
+	DetailsVersion  int
+	DetailsStart    string
+	DetailsEnd      string
+	Provisional     bool
+	TaxType         string
+	Revision        int
+	State           string
+	RecordedAt      time.Time
+	EffectiveStart  string
+	FIN             string
+	BranchReference string
+	Frequency       string
+	Dormant         bool
+	Exempt          bool
+}
+
+// SnapshotReader is the registry registration snapshot v1 port Filing calls.
+// Wiring translates the registry snapshot into Filing's own types.
+type SnapshotReader interface {
+	RegistrationSnapshot(ctx context.Context, registrationReference string) (Snapshot, error)
+}
+
+// ViewProjector applies one inbox event to Filing's own registration view and
+// its append-only dated facts.
+type ViewProjector struct {
+	reader SnapshotReader
+	clock  clock.Clock
+	mu     sync.Mutex
+}
+
+// NewViewProjector builds the registration view projector. A nil reader keeps
+// the projector inert for callers that only exercise the inbox ledger.
+func NewViewProjector(reader SnapshotReader, c clock.Clock) *ViewProjector {
+	if c == nil {
+		c = clock.RealClock{}
+	}
+	return &ViewProjector{reader: reader, clock: c}
+}
+
+// Apply applies one validated event inside the inbox transaction.
+func (p *ViewProjector) Apply(ctx context.Context, tx pgx.Tx, event Event) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var payload inboxPayload
+	if err := json.Unmarshal(event.Data, &payload); err != nil {
+		return malformed("decode view event payload: %v", err)
+	}
+	switch event.Type {
+	case EventTypeFilingRegistrationStart, EventTypeTypeRegistrationActivated:
+		return p.applyStart(ctx, tx, event, payload)
+	case EventTypeAccountBound:
+		return p.applyAccountBound(ctx, tx, event, payload)
+	case EventTypeDetailsApproved:
+		return nil
+	default:
+		return nil
+	}
+}
+
+func (p *ViewProjector) applyStart(ctx context.Context, tx pgx.Tx, event Event, payload inboxPayload) error {
+	ref := viewRegistrationReference(payload)
+	if ref == "" {
+		return malformed("registration event carries no registration reference")
+	}
+	if p.reader == nil {
+		return nil
+	}
+	snap, err := p.reader.RegistrationSnapshot(ctx, ref)
+	if err != nil {
+		return fmt.Errorf("read registration snapshot for %s: %w", ref, err)
+	}
+	if snap.RegistrationReference == "" {
+		snap.RegistrationReference = ref
+	}
+	if snap.RegistrationReference != ref {
+		return fmt.Errorf("registration snapshot for %s named %s", ref, snap.RegistrationReference)
+	}
+	now := p.clock.Now().UTC()
+	cutoff := snap.Cutoff
+	if cutoff.IsZero() {
+		cutoff = now
+	}
+	cutoff = cutoff.UTC().Truncate(time.Microsecond)
+	if snap.Eligibility == SnapshotMissingEvidence || snap.Facts == nil {
+		return saveBootstrappingView(ctx, tx, ref, snap, cutoff)
+	}
+	view := viewFromSnapshot(ref, snap, cutoff)
+	facts := snapshotFacts(view, snap, event.ID, event.Time, cutoff)
+	return saveReadyView(ctx, tx, view, facts, now)
+}
+
+func viewRegistrationReference(payload inboxPayload) string {
+	if payload.RegistrationReference != "" {
+		return payload.RegistrationReference
+	}
+	return payload.Target
+}
+
+func viewFromSnapshot(ref string, snap Snapshot, cutoff time.Time) RegistrationView {
+	facts := snap.Facts
+	return RegistrationView{
+		RegistrationReference: ref,
+		TaxpayerReference:     snap.TaxpayerReference,
+		TIN:                   snap.TIN,
+		TaxType:               facts.TaxType,
+		BranchReference:       facts.BranchReference,
+		FIN:                   facts.FIN,
+		Office:                snap.Office,
+		Segment:               snap.Segment,
+		OwnerPrincipal:        snap.OwnerPrincipal,
+		ParentState:           facts.ParentState,
+		State:                 facts.State,
+		EffectiveStart:        facts.EffectiveStart,
+		EffectiveEnd:          facts.EffectiveEnd,
+		Frequency:             facts.Frequency,
+		FiscalYearEnd:         snap.FiscalYearEnd,
+		Dormant:               facts.Dormant,
+		Exempt:                facts.Exempt,
+		DetailsVersion:        facts.DetailsVersion,
+		SourceRevision:        facts.Revision,
+		SnapshotCutoff:        cutoff,
+		ViewState:             ViewReady,
+		Revision:              1,
+	}
+}
+
+// RegistrationView is one stored Filing registration view row.
+type RegistrationView struct {
+	RegistrationReference string
+	TaxpayerReference     string
+	TIN                   string
+	TaxType               string
+	BranchReference       string
+	FIN                   string
+	Office                string
+	Segment               string
+	OwnerPrincipal        string
+	ParentState           string
+	State                 string
+	EffectiveStart        string
+	EffectiveEnd          string
+	Frequency             string
+	FiscalYearEnd         string
+	Dormant               bool
+	Exempt                bool
+	DetailsVersion        int
+	SourceRevision        int
+	SnapshotCutoff        time.Time
+	ViewState             string
+	Revision              int
+}
+
+type viewContent struct {
+	taxpayerReference string
+	tin               string
+	taxType           string
+	branchReference   string
+	fin               string
+	office            string
+	segment           string
+	ownerPrincipal    string
+	parentState       string
+	state             string
+	effectiveStart    string
+	effectiveEnd      string
+	frequency         string
+	fiscalYearEnd     string
+	dormant           bool
+	exempt            bool
+	detailsVersion    int
+	sourceRevision    int
+	viewState         string
+}
+
+func (v RegistrationView) content() viewContent {
+	return viewContent{
+		taxpayerReference: v.TaxpayerReference, tin: v.TIN, taxType: v.TaxType,
+		branchReference: v.BranchReference, fin: v.FIN, office: v.Office,
+		segment: v.Segment, ownerPrincipal: v.OwnerPrincipal,
+		parentState: v.ParentState, state: v.State,
+		effectiveStart: v.EffectiveStart, effectiveEnd: v.EffectiveEnd,
+		frequency: v.Frequency, fiscalYearEnd: v.FiscalYearEnd,
+		dormant: v.Dormant, exempt: v.Exempt, detailsVersion: v.DetailsVersion,
+		sourceRevision: v.SourceRevision, viewState: v.ViewState,
+	}
+}
+
+func (v RegistrationView) sameContent(other RegistrationView) bool {
+	return v.content() == other.content()
+}
+
+const registrationViewColumns = `registration_reference, taxpayer_reference, tin, tax_type,
+	branch_reference, fin, office, segment, owner_principal, parent_state, state,
+	effective_start, effective_end, frequency, fiscal_year_end, dormant, exempt,
+	details_version, source_revision, snapshot_cutoff, view_state, revision`
+
+func scanRegistrationView(row pgx.Row) (RegistrationView, error) {
+	var v RegistrationView
+	var cutoff *time.Time
+	err := row.Scan(&v.RegistrationReference, &v.TaxpayerReference, &v.TIN, &v.TaxType,
+		&v.BranchReference, &v.FIN, &v.Office, &v.Segment, &v.OwnerPrincipal, &v.ParentState,
+		&v.State, &v.EffectiveStart, &v.EffectiveEnd, &v.Frequency, &v.FiscalYearEnd,
+		&v.Dormant, &v.Exempt, &v.DetailsVersion, &v.SourceRevision, &cutoff, &v.ViewState, &v.Revision)
+	if err != nil {
+		return RegistrationView{}, err
+	}
+	if cutoff != nil {
+		v.SnapshotCutoff = cutoff.UTC()
+	}
+	return v, nil
+}
+
+func loadRegistrationViewForUpdate(ctx context.Context, tx pgx.Tx, ref string) (RegistrationView, bool, error) {
+	v, err := scanRegistrationView(tx.QueryRow(ctx,
+		`SELECT `+registrationViewColumns+` FROM registration_view WHERE registration_reference = $1 FOR UPDATE`, ref))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return RegistrationView{}, false, nil
+	}
+	if err != nil {
+		return RegistrationView{}, false, fmt.Errorf("load registration view %s: %w", ref, err)
+	}
+	return v, true, nil
+}
+
+func saveBootstrappingView(ctx context.Context, tx pgx.Tx, ref string, snap Snapshot, cutoff time.Time) error {
+	existing, found, err := loadRegistrationViewForUpdate(ctx, tx, ref)
+	if err != nil {
+		return err
+	}
+	if found {
+		if existing.ViewState != ViewBootstrapping {
+			return nil
+		}
+		_, err = tx.Exec(ctx,
+			`UPDATE registration_view SET snapshot_cutoff = $2, revision = revision + 1
+			 WHERE registration_reference = $1`, ref, cutoff)
+		if err != nil {
+			return fmt.Errorf("update bootstrapping registration view %s: %w", ref, err)
+		}
+		return nil
+	}
+	var detailsVersion, sourceRevision int
+	if snap.Facts != nil {
+		detailsVersion, sourceRevision = snap.Facts.DetailsVersion, snap.Facts.Revision
+	}
+	_, err = tx.Exec(ctx,
+		`INSERT INTO registration_view
+		 (registration_reference, taxpayer_reference, tin, office, segment, owner_principal,
+		  fiscal_year_end, details_version, source_revision, snapshot_cutoff, view_state, revision)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 1)`,
+		ref, snap.TaxpayerReference, snap.TIN, snap.Office, snap.Segment, snap.OwnerPrincipal,
+		snap.FiscalYearEnd, detailsVersion, sourceRevision, cutoff, ViewBootstrapping)
+	if err != nil {
+		return fmt.Errorf("insert bootstrapping registration view %s: %w", ref, err)
+	}
+	return nil
+}
+
+func saveReadyView(ctx context.Context, tx pgx.Tx, view RegistrationView, facts []viewFact, now time.Time) error {
+	existing, found, err := loadRegistrationViewForUpdate(ctx, tx, view.RegistrationReference)
+	if err != nil {
+		return err
+	}
+	if !found {
+		_, err = tx.Exec(ctx,
+			`INSERT INTO registration_view
+			 (registration_reference, taxpayer_reference, tin, tax_type, branch_reference, fin,
+			  office, segment, owner_principal, parent_state, state, effective_start,
+			  effective_end, frequency, fiscal_year_end, dormant, exempt, details_version,
+			  source_revision, snapshot_cutoff, view_state, revision)
+			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,1)`,
+			view.RegistrationReference, view.TaxpayerReference, view.TIN, view.TaxType,
+			view.BranchReference, view.FIN, view.Office, view.Segment, view.OwnerPrincipal,
+			view.ParentState, view.State, view.EffectiveStart, view.EffectiveEnd,
+			view.Frequency, view.FiscalYearEnd, view.Dormant, view.Exempt,
+			view.DetailsVersion, view.SourceRevision, view.SnapshotCutoff, view.ViewState)
+		if err != nil {
+			return fmt.Errorf("insert registration view %s: %w", view.RegistrationReference, err)
+		}
+	} else {
+		revision := existing.Revision
+		if !existing.sameContent(view) {
+			revision++
+		}
+		_, err = tx.Exec(ctx,
+			`UPDATE registration_view SET
+			 taxpayer_reference=$2, tin=$3, tax_type=$4, branch_reference=$5, fin=$6,
+			 office=$7, segment=$8, owner_principal=$9, parent_state=$10, state=$11,
+			 effective_start=$12, effective_end=$13, frequency=$14, fiscal_year_end=$15,
+			 dormant=$16, exempt=$17, details_version=$18, source_revision=$19,
+			 snapshot_cutoff=$20, view_state=$21, revision=$22
+			 WHERE registration_reference=$1`,
+			view.RegistrationReference, view.TaxpayerReference, view.TIN, view.TaxType,
+			view.BranchReference, view.FIN, view.Office, view.Segment, view.OwnerPrincipal,
+			view.ParentState, view.State, view.EffectiveStart, view.EffectiveEnd,
+			view.Frequency, view.FiscalYearEnd, view.Dormant, view.Exempt,
+			view.DetailsVersion, view.SourceRevision, view.SnapshotCutoff, view.ViewState, revision)
+		if err != nil {
+			return fmt.Errorf("update registration view %s: %w", view.RegistrationReference, err)
+		}
+	}
+	for _, fact := range facts {
+		if err := appendFact(ctx, tx, view.RegistrationReference, fact, now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type viewFact struct {
+	Kind           string
+	EffectiveFrom  string
+	EffectiveUntil string
+	Value          any
+	SourceEvent    string
+	RecordedAt     time.Time
+}
+
+type stateFactValue struct {
+	ParentState string `json:"parent_state"`
+	State       string `json:"state"`
+}
+
+type frequencyFactValue struct {
+	Frequency string `json:"frequency"`
+}
+
+type yearEndFactValue struct {
+	FiscalYearEnd string `json:"fiscal_year_end"`
+}
+
+type exemptionFactValue struct {
+	Dormant bool `json:"dormant"`
+	Exempt  bool `json:"exempt"`
+}
+
+type assignmentFactValue struct {
+	Office         string `json:"office"`
+	Segment        string `json:"segment"`
+	OwnerPrincipal string `json:"owner_principal"`
+	PartyReference string `json:"party_reference,omitempty"`
+}
+
+func snapshotFacts(view RegistrationView, snap Snapshot, sourceEvent string, eventTime, cutoff time.Time) []viewFact {
+	day := snap.Date
+	if day == "" {
+		day = cutoff.Format(time.DateOnly)
+	}
+	effectiveFrom := snap.Facts.EffectiveStart
+	if effectiveFrom == "" {
+		effectiveFrom = day
+	}
+	effectiveUntil := snap.Facts.EffectiveEnd
+	recordedAt := eventTime.UTC()
+	if recordedAt.IsZero() {
+		recordedAt = cutoff
+	}
+	return []viewFact{
+		{
+			Kind: FactState, EffectiveFrom: effectiveFrom, EffectiveUntil: effectiveUntil,
+			Value:       stateFactValue{ParentState: view.ParentState, State: view.State},
+			SourceEvent: sourceEvent, RecordedAt: recordedAt,
+		},
+		{
+			Kind: FactFrequency, EffectiveFrom: effectiveFrom, EffectiveUntil: effectiveUntil,
+			Value:       frequencyFactValue{Frequency: view.Frequency},
+			SourceEvent: sourceEvent, RecordedAt: recordedAt,
+		},
+		{
+			Kind: FactYearEnd, EffectiveFrom: effectiveFrom, EffectiveUntil: effectiveUntil,
+			Value:       yearEndFactValue{FiscalYearEnd: view.FiscalYearEnd},
+			SourceEvent: sourceEvent, RecordedAt: recordedAt,
+		},
+		{
+			Kind: FactExemption, EffectiveFrom: effectiveFrom, EffectiveUntil: effectiveUntil,
+			Value:       exemptionFactValue{Dormant: view.Dormant, Exempt: view.Exempt},
+			SourceEvent: sourceEvent, RecordedAt: recordedAt,
+		},
+		{
+			Kind: FactAssignment, EffectiveFrom: day,
+			Value: assignmentFactValue{
+				Office: view.Office, Segment: view.Segment,
+				OwnerPrincipal: view.OwnerPrincipal, PartyReference: snap.PartyReference,
+			},
+			SourceEvent: sourceEvent, RecordedAt: recordedAt,
+		},
+	}
+}
+
+func appendFact(ctx context.Context, tx pgx.Tx, ref string, fact viewFact, fallbackRecordedAt time.Time) error {
+	encoded, err := json.Marshal(fact.Value)
+	if err != nil {
+		return fmt.Errorf("encode %s registration fact: %w", fact.Kind, err)
+	}
+	recordedAt := fact.RecordedAt.UTC()
+	if recordedAt.IsZero() {
+		recordedAt = fallbackRecordedAt.UTC()
+	}
+	var latestID int64
+	var same bool
+	err = tx.QueryRow(ctx,
+		`SELECT id, (value = $3::jsonb AND effective_from = $4 AND effective_until = $5)
+		 FROM registration_view_fact
+		 WHERE registration_reference = $1 AND kind = $2
+		 ORDER BY id DESC LIMIT 1`,
+		ref, fact.Kind, encoded, fact.EffectiveFrom, fact.EffectiveUntil).
+		Scan(&latestID, &same)
+	if errors.Is(err, pgx.ErrNoRows) {
+		_, err = tx.Exec(ctx,
+			`INSERT INTO registration_view_fact
+			 (registration_reference, kind, effective_from, effective_until, value,
+			  recorded_at, source_event)
+			 VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7)`,
+			ref, fact.Kind, fact.EffectiveFrom, fact.EffectiveUntil, encoded,
+			recordedAt, fact.SourceEvent)
+		if err != nil {
+			return fmt.Errorf("insert %s registration fact for %s: %w", fact.Kind, ref, err)
+		}
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read latest %s registration fact for %s: %w", fact.Kind, ref, err)
+	}
+	if same {
+		return nil
+	}
+	_, err = tx.Exec(ctx,
+		`INSERT INTO registration_view_fact
+		 (registration_reference, kind, effective_from, effective_until, value,
+		  recorded_at, source_event, supersedes)
+		 VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8)`,
+		ref, fact.Kind, fact.EffectiveFrom, fact.EffectiveUntil, encoded,
+		recordedAt, fact.SourceEvent, latestID)
+	if err != nil {
+		return fmt.Errorf("insert %s registration fact for %s: %w", fact.Kind, ref, err)
+	}
+	return nil
+}
+
+func (p *ViewProjector) applyAccountBound(ctx context.Context, tx pgx.Tx, event Event, payload inboxPayload) error {
+	owner := payload.OwnerPrincipal
+	if owner == "" {
+		owner = payload.Actor
+	}
+	if owner == "" {
+		return nil
+	}
+	rows, err := accountBoundViews(ctx, tx, payload)
+	if err != nil {
+		return err
+	}
+	now := p.clock.Now().UTC()
+	effectiveFrom := accountBoundEffectiveDay(payload.EffectiveDate, event.Time, now)
+	for _, row := range rows {
+		if err := applyAccountBoundRow(ctx, tx, event.ID, owner, effectiveFrom, now, row); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func accountBoundEffectiveDay(effectiveDate string, eventTime, now time.Time) string {
+	if validDay(effectiveDate) {
+		return effectiveDate
+	}
+	at := eventTime.UTC()
+	if at.IsZero() {
+		at = now
+	}
+	return at.Format(time.DateOnly)
+}
+
+func applyAccountBoundRow(ctx context.Context, tx pgx.Tx, eventID, owner, effectiveFrom string, now time.Time, row accountBoundView) error {
+	if row.owner == owner {
+		return nil
+	}
+	_, err := tx.Exec(ctx,
+		`UPDATE registration_view SET owner_principal = $2, revision = revision + 1
+		 WHERE registration_reference = $1`, row.reference, owner)
+	if err != nil {
+		return fmt.Errorf("update owner on registration view %s: %w", row.reference, err)
+	}
+	partyReference, err := latestAssignmentParty(ctx, tx, row.reference)
+	if err != nil {
+		return err
+	}
+	if partyReference == "" {
+		partyReference = row.partyReference
+	}
+	fact := viewFact{
+		Kind:          FactAssignment,
+		EffectiveFrom: effectiveFrom,
+		Value: assignmentFactValue{
+			Office: row.office, Segment: row.segment,
+			OwnerPrincipal: owner, PartyReference: partyReference,
+		},
+		SourceEvent: eventID,
+		RecordedAt:  now,
+	}
+	return appendFact(ctx, tx, row.reference, fact, now)
+}
+
+type accountBoundView struct {
+	reference      string
+	owner          string
+	office         string
+	segment        string
+	partyReference string
+}
+
+func accountBoundViews(ctx context.Context, tx pgx.Tx, payload inboxPayload) ([]accountBoundView, error) {
+	base := `SELECT registration_reference, owner_principal, office, segment,
+		COALESCE((SELECT f.value->>'party_reference' FROM registration_view_fact f
+		 WHERE f.registration_reference = registration_view.registration_reference
+		   AND f.kind = 'assignment' ORDER BY f.id DESC LIMIT 1), '')
+		FROM registration_view WHERE `
+	var rows pgx.Rows
+	var err error
+	switch {
+	case payload.RegistrationReference != "":
+		rows, err = tx.Query(ctx, base+`registration_reference = $1 ORDER BY registration_reference FOR UPDATE`,
+			payload.RegistrationReference)
+	case payload.TaxpayerReference != "":
+		rows, err = tx.Query(ctx, base+`taxpayer_reference = $1 ORDER BY registration_reference FOR UPDATE`,
+			payload.TaxpayerReference)
+	case payload.Target != "":
+		rows, err = tx.Query(ctx, base+`(registration_reference = $1 OR taxpayer_reference = $1 OR EXISTS (
+				SELECT 1 FROM registration_view_fact f
+				WHERE f.registration_reference = registration_view.registration_reference
+				  AND f.kind = $2 AND f.value->>'party_reference' = $1))
+			ORDER BY registration_reference FOR UPDATE`, payload.Target, FactAssignment)
+	default:
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("find registration views for account bound: %w", err)
+	}
+	defer rows.Close()
+	var out []accountBoundView
+	for rows.Next() {
+		var row accountBoundView
+		if err := rows.Scan(&row.reference, &row.owner, &row.office, &row.segment, &row.partyReference); err != nil {
+			return nil, fmt.Errorf("scan account bound registration view: %w", err)
+		}
+		out = append(out, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate account bound registration views: %w", err)
+	}
+	return out, nil
+}
+
+func latestAssignmentParty(ctx context.Context, tx pgx.Tx, ref string) (string, error) {
+	var party string
+	err := tx.QueryRow(ctx,
+		`SELECT COALESCE(value->>'party_reference', '')
+		 FROM registration_view_fact
+		 WHERE registration_reference = $1 AND kind = $2
+		 ORDER BY id DESC LIMIT 1`, ref, FactAssignment).Scan(&party)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read latest assignment fact for %s: %w", ref, err)
+	}
+	return party, nil
+}
+
+// ViewReceiver buffers deliveries that arrive while a snapshot read is in
+// progress. The first snapshot event owns the read; later events wait in the
+// buffer and are applied in arrival order once the read commits.
+type ViewReceiver struct {
+	inbox    *Inbox
+	mu       sync.Mutex
+	busy     bool
+	buffered []Event
+}
+
+// NewViewReceiver returns a receiver that buffers events during snapshot
+// loads and delegates every validated event to the idempotent inbox.
+func NewViewReceiver(inbox *Inbox) *ViewReceiver {
+	return &ViewReceiver{inbox: inbox}
+}
+
+// Receive validates one delivery, buffering it while a first snapshot read is
+// loading and otherwise applying it through the inbox.
+func (r *ViewReceiver) Receive(ctx context.Context, destination string, event Event) error {
+	if r == nil || r.inbox == nil {
+		return fmt.Errorf("filing inbox unavailable")
+	}
+	if err := validateDelivery(destination, event); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	if r.busy {
+		r.buffered = append(r.buffered, event)
+		r.mu.Unlock()
+		return nil
+	}
+	if !startsSnapshotRead(event.Type) {
+		r.mu.Unlock()
+		return r.inbox.Receive(ctx, destination, event)
+	}
+	r.busy = true
+	r.mu.Unlock()
+	err := r.inbox.Receive(ctx, destination, event)
+	drainErr := r.drainBuffered(ctx, destination)
+	if err != nil {
+		return err
+	}
+	return drainErr
+}
+
+func startsSnapshotRead(eventType string) bool {
+	return eventType == EventTypeFilingRegistrationStart ||
+		eventType == EventTypeTypeRegistrationActivated
+}
+
+func (r *ViewReceiver) drainBuffered(ctx context.Context, destination string) error {
+	var firstErr error
+	for {
+		r.mu.Lock()
+		if len(r.buffered) == 0 {
+			r.busy = false
+			r.mu.Unlock()
+			return firstErr
+		}
+		batch := r.buffered
+		r.buffered = nil
+		r.mu.Unlock()
+		for _, event := range batch {
+			if err := r.inbox.Receive(ctx, destination, event); err != nil && firstErr == nil {
+				firstErr = err
+			}
+		}
+	}
+}

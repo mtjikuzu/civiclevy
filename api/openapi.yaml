@@ -10717,6 +10717,7 @@ components:
         fiscal_year_end: { type: string, description: 'Taxpayer fiscal year end as MM-DD, present for income tax types.' }
         office: { type: string, description: Serving office assigned at the cutoff. }
         owner_principal: { type: string, description: Principal that owns the taxpayer record. }
+        party_reference: { type: string, description: Party reference for the registration. }
         segment: { type: string, description: Segment assigned at the cutoff. }
         taxpayer_reference: { type: string, description: Taxpayer reference for the registration. }
         tin: { type: string, description: Taxpayer identification number. }
