@@ -356,7 +356,10 @@ func derivedTransitionalPeriod(instr Instruction, facts instructionFacts, pack *
 	if !facts.hasView || (facts.view.ViewState != "" && facts.view.ViewState != ViewReady) {
 		return nil
 	}
-	oldYearEnd := facts.view.FiscalYearEnd
+	oldYearEnd := instr.PreviousYearEnd
+	if oldYearEnd == "" {
+		oldYearEnd = facts.view.FiscalYearEnd
+	}
 	if oldYearEnd == "" {
 		oldYearEnd = pack.Taxes.FiscalYearEnd
 	}
@@ -364,7 +367,7 @@ func derivedTransitionalPeriod(instr Instruction, facts instructionFacts, pack *
 	if newYearEnd == "" {
 		newYearEnd = oldYearEnd
 	}
-	period, ok := transitionalPeriodFor(facts.view.Frequency, facts.view.EffectiveStart, oldYearEnd, newYearEnd, instr, pack)
+	period, ok := transitionalPeriodFor(facts.view.EffectiveStart, oldYearEnd, newYearEnd, instr, pack)
 	if !ok {
 		return nil
 	}
@@ -387,69 +390,35 @@ func instructionTransitionalPeriods(instr Instruction, facts instructionFacts, p
 	if newYearEnd == "" {
 		newYearEnd = oldYearEnd
 	}
-	period, ok := transitionalPeriodFor(facts.view.Frequency, facts.view.EffectiveStart, oldYearEnd, newYearEnd, instr, pack)
+	period, ok := transitionalPeriodFor(facts.view.EffectiveStart, oldYearEnd, newYearEnd, instr, pack)
 	if !ok {
 		return []ComparisonPeriod{}
 	}
 	return []ComparisonPeriod{period}
 }
 
-func transitionalPeriodFor(frequency, effectiveStart, oldYearEnd, newYearEnd string, instr Instruction, pack *countrypack.Pack) (ComparisonPeriod, bool) {
-	if frequency == "" || effectiveStart == "" || oldYearEnd == "" || newYearEnd == "" {
+func transitionalPeriodFor(effectiveStart, oldYearEnd, newYearEnd string, instr Instruction, pack *countrypack.Pack) (ComparisonPeriod, bool) {
+	if effectiveStart == "" || oldYearEnd == "" || newYearEnd == "" {
 		return ComparisonPeriod{}, false
 	}
 	anchor := anchorDay(instr, pack, effectiveStart)
-	oldPeriod, ok := oldPeriodContaining(frequency, effectiveStart, oldYearEnd, anchor)
-	if !ok {
+	transition, err := yearEndTransitionFor(effectiveStart, oldYearEnd, newYearEnd, anchor)
+	if err != nil {
 		return ComparisonPeriod{}, false
 	}
-	transitionalStart := oldPeriod.End
-	newStart, ok := newPeriodEnd(frequency, newYearEnd, transitionalStart)
-	if !ok {
-		return ComparisonPeriod{}, false
-	}
-	return ComparisonPeriod{Start: transitionalStart, End: newStart}, true
+	return ComparisonPeriod{Start: transition.Start, End: transition.End}, true
 }
 
 func anchorDay(instr Instruction, pack *countrypack.Pack, fallback string) string {
+	if validDay(instr.EffectiveDate) {
+		return instr.EffectiveDate
+	}
 	if !instr.Time.IsZero() && pack != nil {
 		if day, err := pack.LocalDay(instr.Time); err == nil && validDay(day) {
 			return day
 		}
 	}
-	if validDay(instr.EffectiveDate) {
-		return instr.EffectiveDate
-	}
 	return fallback
-}
-
-func oldPeriodContaining(frequency, effectiveStart, yearEnd, anchor string) (calendar.Period, bool) {
-	through := anchor
-	if !validDay(through) || through < effectiveStart {
-		through = effectiveStart
-	}
-	periods, err := calendar.Periods(calendar.Schedule{
-		Frequency: frequency, YearEnd: yearEnd, EffectiveStart: effectiveStart, Through: through,
-	})
-	if err != nil || len(periods) == 0 {
-		return calendar.Period{}, false
-	}
-	for i := len(periods) - 1; i >= 0; i-- {
-		if periods[i].Start <= anchor && anchor < periods[i].End {
-			return periods[i], true
-		}
-	}
-	return periods[len(periods)-1], true
-}
-
-func newPeriodEnd(frequency, yearEnd, start string) (string, bool) {
-	periods, err := calendar.Periods(calendar.Schedule{
-		Frequency: frequency, YearEnd: yearEnd, EffectiveStart: start, Through: start,
-	})
-	if err != nil || len(periods) == 0 {
-		return "", false
-	}
-	return periods[0].End, true
 }
 
 func schedulePeriods(view RegistrationView, pack *countrypack.Pack, asOf string, requireActive bool) ([]ComparisonPeriod, error) {

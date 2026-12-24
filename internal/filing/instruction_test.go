@@ -263,7 +263,7 @@ func TestF3aSubscribesToAllInstructionKinds(t *testing.T) {
 			event: instructionEvent("evt-year-end-1", filing.EventTypeYearEndChange, map[string]any{
 				"schema_id": "TransitionData", "schema_version": 1, "action": "year_end_change",
 				"taxpayer_reference": "taxpayer-1", "previous_year_end": "12-31",
-				"new_year_end": "06-30",
+				"new_year_end": "06-30", "effective_date": "2027-01-01",
 				"transitional_period": map[string]any{
 					"start": "2027-01-01", "end": "2027-06-30", "months": 6,
 				},
@@ -275,7 +275,8 @@ func TestF3aSubscribesToAllInstructionKinds(t *testing.T) {
 			event: instructionEvent("stub-1", filing.EventTypeStubPeriod, map[string]any{
 				"schema_id": "StubPeriod", "schema_version": 1, "reference": "stub-1",
 				"event_id": "evt-year-end-1", "amendment": "app-1", "taxpayer": "taxpayer-1",
-				"previous_year_end": "12-31", "new_year_end": "06-30", "taxpayer_revision": 2,
+				"previous_year_end": "12-31", "new_year_end": "06-30",
+				"effective_date": "2027-01-01", "taxpayer_revision": 2,
 				"instruction": "stub_period", "created_at": "2026-12-15T12:00:00Z",
 				"transitional_period": map[string]any{
 					"start": "2027-01-01", "end": "2027-06-30", "months": 6,

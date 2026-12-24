@@ -442,6 +442,7 @@ func buildStubInstruction(event Event, raw rawInstruction) (Instruction, error) 
 		TaxpayerReference: raw.Taxpayer,
 		PreviousYearEnd:   raw.PreviousYearEnd,
 		NewYearEnd:        raw.NewYearEnd,
+		EffectiveDate:     raw.EffectiveDate,
 		Transitional:      transitional,
 		Time:              eventTime(event.Time, raw.CreatedAt),
 	}, nil
@@ -474,6 +475,7 @@ func buildYearEndInstructions(event Event, raw rawInstruction) ([]Instruction, e
 		TaxpayerReference: taxpayer,
 		PreviousYearEnd:   previous,
 		NewYearEnd:        next,
+		EffectiveDate:     raw.EffectiveDate,
 		Transitional:      transitional,
 		Time:              eventTime(event.Time, raw.CreatedAt),
 	}

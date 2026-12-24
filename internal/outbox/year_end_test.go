@@ -14,16 +14,18 @@ import (
 
 func sampleYearEndNotice() YearEndChangeNotice {
 	return YearEndChangeNotice{
-		Amendment:        "app-e2j-1",
-		Party:            "party-e2j-1",
-		Taxpayer:         "taxpayer-e2j-1",
-		PreviousYearEnd:  "02-28",
-		NewYearEnd:       "12-31",
-		TaxpayerRevision: 2,
-		Actor:            "principal-checker-a",
-		Office:           "A",
-		RequestID:        "req-e2j-1",
-		Time:             outboxTime,
+		Amendment:             "app-e2j-1",
+		Party:                 "party-e2j-1",
+		Taxpayer:              "taxpayer-e2j-1",
+		RegistrationReference: "typereg-e2j-1",
+		PreviousYearEnd:       "02-28",
+		NewYearEnd:            "12-31",
+		EffectiveDate:         "2026-12-15",
+		TaxpayerRevision:      2,
+		Actor:                 "principal-checker-a",
+		Office:                "A",
+		RequestID:             "req-e2j-1",
+		Time:                  outboxTime,
 	}
 }
 
@@ -66,6 +68,8 @@ func TestAppendYearEndChangeCarriesDatesRevisionAndReplayConverges(t *testing.T)
 		event.Data.TaxpayerRevision != notice.TaxpayerRevision ||
 		event.Data.PreviousYearEnd != notice.PreviousYearEnd ||
 		event.Data.NewYearEnd != notice.NewYearEnd ||
+		event.Data.RegistrationReference != notice.RegistrationReference ||
+		event.Data.EffectiveDate != notice.EffectiveDate ||
 		event.Data.TaxpayerReference != notice.Taxpayer ||
 		event.Data.RequestReference != notice.Amendment ||
 		event.Data.Destination != DestinationFiling {
@@ -92,7 +96,9 @@ func TestAppendYearEndChangeCarriesDatesRevisionAndReplayConverges(t *testing.T)
 	}
 	if parsed.EventID != event.ID || parsed.Subject != event.Subject ||
 		parsed.Amendment != notice.Amendment || parsed.Taxpayer != notice.Taxpayer ||
+		parsed.RegistrationReference != notice.RegistrationReference ||
 		parsed.PreviousYearEnd != notice.PreviousYearEnd || parsed.NewYearEnd != notice.NewYearEnd ||
+		parsed.EffectiveDate != notice.EffectiveDate ||
 		parsed.TaxpayerRevision != notice.TaxpayerRevision || !parsed.Time.Equal(notice.Time) {
 		t.Fatalf("parsed year end change = %+v", parsed)
 	}
@@ -134,6 +140,7 @@ func TestAppendYearEndChangeRollsBackAndValidates(t *testing.T) {
 		{Amendment: "a", Party: "p", Taxpayer: "t", PreviousYearEnd: "02-28", NewYearEnd: "12-31", TaxpayerRevision: 0, Time: outboxTime},
 		{Amendment: "a", Party: "p", Taxpayer: "t", PreviousYearEnd: "2-28", NewYearEnd: "12-31", TaxpayerRevision: 2, Time: outboxTime},
 		{Amendment: "a", Party: "p", Taxpayer: "t", PreviousYearEnd: "02-28", NewYearEnd: "13-31", TaxpayerRevision: 2, Time: outboxTime},
+		{Amendment: "a", Party: "p", Taxpayer: "t", PreviousYearEnd: "02-28", NewYearEnd: "12-31", EffectiveDate: "2026-02-30", TaxpayerRevision: 2, Time: outboxTime},
 	}
 	for i, notice := range invalid {
 		if _, err := AppendYearEndChange(t.Context(), s, notice); err == nil {
@@ -181,6 +188,7 @@ func TestReadYearEndChangeRejectsInvalidEvents(t *testing.T) {
 		{name: "revision mismatch", mutate: func(e *Event) { e.Data.Revision = 9 }},
 		{name: "invalid previous", mutate: func(e *Event) { e.Data.PreviousYearEnd = "02-30" }},
 		{name: "invalid new", mutate: func(e *Event) { e.Data.NewYearEnd = "99-99" }},
+		{name: "invalid effective date", mutate: func(e *Event) { e.Data.EffectiveDate = "2026-02-30" }},
 	}
 	for _, tc := range mutations {
 		event := validEvent

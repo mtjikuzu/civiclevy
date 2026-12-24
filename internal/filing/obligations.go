@@ -207,12 +207,12 @@ func ReconcileObligations(ctx context.Context, tx pgx.Tx, in ReconcileInput) err
 	if len(derived) == 0 {
 		return nil
 	}
-	existing, err := obligationKeys(ctx, tx, in.View.RegistrationReference)
+	existing, err := obligationSpans(ctx, tx, in.View.RegistrationReference)
 	if err != nil {
 		return err
 	}
 	for _, obligation := range derived {
-		if existing[obligationKey(obligation.ReturnType, obligation.PeriodStart)] {
+		if existing.blocks(obligation) {
 			continue
 		}
 		if err := storeObligation(ctx, tx, in, obligation); err != nil {
@@ -226,29 +226,60 @@ func obligationKey(returnType, periodStart string) string {
 	return returnType + "\x00" + periodStart
 }
 
-func obligationKeys(ctx context.Context, tx pgx.Tx, registrationReference string) (map[string]bool, error) {
+type obligationSpan struct {
+	returnType, periodStart, periodEnd, state string
+}
+
+type obligationSet struct {
+	keys  map[string]bool
+	spans []obligationSpan
+}
+
+func (o obligationSet) blocks(obligation Obligation) bool {
+	if o.keys[obligationKey(obligation.ReturnType, obligation.PeriodStart)] {
+		return true
+	}
+	for _, span := range o.spans {
+		if span.returnType != obligation.ReturnType || span.state == ObligationCancelled || span.state == obligationStateWaived {
+			continue
+		}
+		if span.periodStart < obligation.PeriodEnd && span.periodEnd > obligation.PeriodStart {
+			return true
+		}
+	}
+	return false
+}
+
+func obligationSpans(ctx context.Context, tx pgx.Tx, registrationReference string) (obligationSet, error) {
 	rows, err := tx.Query(ctx,
-		`SELECT return_type, period_start FROM obligation WHERE registration_reference = $1`,
+		`SELECT return_type, period_start, period_end, state FROM obligation WHERE registration_reference = $1`,
 		registrationReference)
 	if err != nil {
-		return nil, fmt.Errorf("list obligations for %s: %w", registrationReference, err)
+		return obligationSet{}, fmt.Errorf("list obligations for %s: %w", registrationReference, err)
 	}
 	defer rows.Close()
-	keys := make(map[string]bool)
+	out := obligationSet{keys: make(map[string]bool)}
 	for rows.Next() {
-		var returnType, periodStart string
-		if err := rows.Scan(&returnType, &periodStart); err != nil {
-			return nil, fmt.Errorf("scan obligation key for %s: %w", registrationReference, err)
+		var span obligationSpan
+		if err := rows.Scan(&span.returnType, &span.periodStart, &span.periodEnd, &span.state); err != nil {
+			return obligationSet{}, fmt.Errorf("scan obligation key for %s: %w", registrationReference, err)
 		}
-		keys[obligationKey(returnType, periodStart)] = true
+		out.keys[obligationKey(span.returnType, span.periodStart)] = true
+		out.spans = append(out.spans, span)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate obligations for %s: %w", registrationReference, err)
+		return obligationSet{}, fmt.Errorf("iterate obligations for %s: %w", registrationReference, err)
 	}
-	return keys, nil
+	return out, nil
 }
 
 func storeObligation(ctx context.Context, tx pgx.Tx, in ReconcileInput, obligation Obligation) error {
+	return storeObligationWithCause(ctx, tx, in, obligation, obligationCauseDerived)
+}
+
+func storeObligationWithCause(ctx context.Context, tx pgx.Tx, in ReconcileInput,
+	obligation Obligation, cause string,
+) error {
 	tag, err := tx.Exec(ctx,
 		`INSERT INTO obligation
 		 (reference, registration_reference, return_type, period_start, period_end,
@@ -265,16 +296,19 @@ func storeObligation(ctx context.Context, tx pgx.Tx, in ReconcileInput, obligati
 	if tag.RowsAffected() == 0 {
 		return nil
 	}
-	if err := appendObligationHistory(ctx, tx, obligation.Reference, in.SourceEvent, in.Actor, in.Now); err != nil {
+	if err := appendObligationHistoryWithCause(ctx, tx, obligation.Reference, cause,
+		in.SourceEvent, in.Actor, in.Now); err != nil {
 		return err
 	}
 	return publishObligationCreated(ctx, tx, in.View, obligation, in.Now)
 }
 
-func appendObligationHistory(ctx context.Context, tx pgx.Tx, reference, sourceEvent, actor string, now time.Time) error {
+func appendObligationHistoryWithCause(ctx context.Context, tx pgx.Tx, reference, cause,
+	sourceEvent, actor string, now time.Time,
+) error {
 	return appendObligationHistoryRow(ctx, tx, obligationHistoryRow{
 		reference: reference, sequence: 1, toState: ObligationScheduled,
-		cause: obligationCauseDerived, sourceEvent: sourceEvent, actor: actor, now: now,
+		cause: cause, sourceEvent: sourceEvent, actor: actor, now: now,
 	})
 }
 

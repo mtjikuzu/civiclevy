@@ -1,0 +1,235 @@
+package e2e
+
+import (
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mtjikuzu/civiclevy/internal/filing"
+)
+
+type j10eIncomeObligation struct {
+	reference, start, end, opens, state, cancelReason string
+	revision                                          int
+}
+
+func j10eActivateTypes(t *testing.T, a *app, fx approvedTaxpayer, day string) map[string]typeRegistration {
+	t.Helper()
+	requested := journeyCall(t, a, "request income tax and VAT", http.MethodPost,
+		"/api/v1/taxpayers/"+fx.TIN+"/tax-types", testTokenApplicant1,
+		journeyBody(t, "request income tax and VAT", map[string]any{"selections": []any{
+			map[string]any{"type": "income_tax", "requested_start": day},
+			map[string]any{"type": "vat", "requested_start": day},
+		}}))
+	journeyStatus(t, "request income tax and VAT", requested, http.StatusOK)
+	var batch typeRegistrationBatch
+	journeyDecode(t, "request income tax and VAT", requested, &batch)
+	if len(batch.Registrations) != 2 {
+		t.Fatalf("requested tax types = %+v, want income_tax and vat", batch)
+	}
+	out := map[string]typeRegistration{}
+	for _, registration := range batch.Registrations {
+		approved := journeyCall(t, a, "approve "+registration.Type, http.MethodPost,
+			"/api/v1/taxpayers/"+fx.TIN+"/tax-types/"+registration.Reference+"/approve",
+			testTokenCheckerA, mustApprove(1))
+		journeyStatus(t, "approve "+registration.Type, approved, http.StatusOK)
+		var active typeRegistration
+		journeyDecode(t, "approve "+registration.Type, approved, &active)
+		if active.State != "active" || active.EffectiveStart != day || active.Type != registration.Type {
+			t.Fatalf("approved %s = %+v, want active from %s", registration.Type, active, day)
+		}
+		out[active.Type] = active
+	}
+	return out
+}
+
+func j10eReadIncomeObligations(t *testing.T, a *app, registration string) []j10eIncomeObligation {
+	t.Helper()
+	rows, err := a.filingStore.Query(t.Context(),
+		`SELECT reference, period_start, period_end, opens_on, state, cancel_reason, revision
+		 FROM obligation WHERE registration_reference = $1 AND return_type = 'income_annual'
+		 ORDER BY period_start`, registration)
+	if err != nil {
+		t.Fatalf("read income obligations: %v", err)
+	}
+	defer rows.Close()
+	var out []j10eIncomeObligation
+	for rows.Next() {
+		var o j10eIncomeObligation
+		if err := rows.Scan(&o.reference, &o.start, &o.end, &o.opens, &o.state,
+			&o.cancelReason, &o.revision); err != nil {
+			t.Fatalf("scan income obligation: %v", err)
+		}
+		out = append(out, o)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate income obligations: %v", err)
+	}
+	return out
+}
+
+func j10eVATObligations(t *testing.T, a *app, registration string) string {
+	t.Helper()
+	value := readJSONString(t, a.filingStore,
+		`SELECT COALESCE(string_agg(concat_ws(':', reference, period_start, period_end,
+		            opens_on, state, cancel_reason, revision), ',' ORDER BY period_start), '')
+		 FROM obligation WHERE registration_reference = $1 AND return_type = 'vat_monthly'`, registration)
+	if value == "" {
+		t.Fatal("VAT obligations are empty")
+	}
+	return value
+}
+
+func j10eYearEndSnapshot(t *testing.T, a *app, income, vat string) string {
+	t.Helper()
+	return j10eVATObligations(t, a, vat) + "|" + j10eReadIncomeObligationsString(t, a, income) +
+		"|history=" + readJSONString(t, a.filingStore, `SELECT count(*)::text FROM obligation_history`) +
+		"|outbox=" + readJSONString(t, a.filingStore, `SELECT count(*)::text FROM outbox`) +
+		"|inbox=" + readJSONString(t, a.filingStore, `SELECT count(*)::text FROM inbox_event`) +
+		"|comparisons=" + readJSONString(t, a.filingStore, `SELECT count(*)::text FROM derivation_comparison`) +
+		"|year_end_events=" + readJSONString(t, a.store,
+		`SELECT count(*)::text FROM domain_events_outbox WHERE event_type = 'io.civiclevy.registry.year_end_change'`)
+}
+
+func j10eReadIncomeObligationsString(t *testing.T, a *app, registration string) string {
+	t.Helper()
+	return readJSONString(t, a.filingStore,
+		`SELECT COALESCE(string_agg(concat_ws(':', reference, period_start, period_end,
+		            opens_on, state, cancel_reason, revision), ',' ORDER BY period_start), '')
+		 FROM obligation WHERE registration_reference = $1 AND return_type = 'income_annual'`, registration)
+}
+
+func j10eProfileAmendment(t *testing.T, a *app, profile map[string]any) httpResult {
+	t.Helper()
+	created := journeyCall(t, a, "create year end amendment", http.MethodPost,
+		"/api/v1/parties/drafts", testTokenApplicant1,
+		journeyBody(t, "create year end amendment", map[string]any{
+			"kind": "organisation", "purpose": "profile_amendment", "profile": profile,
+		}))
+	journeyStatus(t, "create year end amendment", created, http.StatusCreated)
+	var draft draftResponse
+	journeyDecode(t, "create year end amendment", created, &draft)
+	submitted := journeyCall(t, a, "submit year end amendment", http.MethodPost,
+		"/api/v1/registrations/"+draft.Reference+"/submit", testTokenApplicant1,
+		journeyBody(t, "submit year end amendment", map[string]any{
+			"revision": 1, "step_up_proof": "step-up-proof-123",
+			"evidence_references": []string{"COMPANY12345"},
+		}))
+	if submitted.Status != http.StatusOK {
+		return submitted
+	}
+	approved := journeyCall(t, a, "approve year end amendment", http.MethodPost,
+		"/api/v1/registrations/"+draft.Reference+"/approve", testTokenCheckerA,
+		journeyBody(t, "approve year end amendment", map[string]any{"revision": 1}))
+	journeyStatus(t, "approve year end amendment", approved, http.StatusOK)
+	return approved
+}
+
+// TestFilingJ10eYearEndChangeThroughHTTP walks the production build through a
+// year-end change from 31 December to 31 March. The obsolete unfiled year is
+// cancelled, one fifteen-month transitional obligation replaces the old year
+// start through the new year end, normal years follow, VAT is untouched, the
+// stub comparison agrees, and the registry refuses a period above the cap
+// without changing Filing.
+func TestFilingJ10eYearEndChangeThroughHTTP(t *testing.T) {
+	t.Parallel()
+	a := startAppWithSteppedDelivery(t, newTestDatabase(t, "filingj10e").url)
+	a.clock.Set(time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC))
+	profile := validOrganisationProfile()
+	profile["primary_sector"] = "6201"
+	profile["financial_year_end"] = "12-31"
+	fx := registerAndApproveTaxpayer(t, a, registrationSetup{
+		Kind: "organisation", Profile: profile,
+	})
+	types := j10eActivateTypes(t, a, fx, "2026-01-01")
+	income, vat := types["income_tax"], types["vat"]
+	a.dispatchPass(t)
+
+	c := newFilingClock(t, a)
+	c.toDay("2026-12-15")
+	a.dispatchPass(t)
+
+	beforeIncome := j10eReadIncomeObligations(t, a, income.Reference)
+	if len(beforeIncome) != 2 ||
+		beforeIncome[0].start != "2026-01-01" || beforeIncome[0].end != "2027-01-01" ||
+		beforeIncome[0].state != filing.ObligationScheduled ||
+		beforeIncome[1].start != "2027-01-01" || beforeIncome[1].end != "2028-01-01" ||
+		beforeIncome[1].state != filing.ObligationScheduled {
+		t.Fatalf("initial income obligations = %+v, want scheduled calendar years 2026 and 2027", beforeIncome)
+	}
+	vatBefore := j10eVATObligations(t, a, vat.Reference)
+
+	amended := make(map[string]any, len(profile))
+	for key, value := range profile {
+		amended[key] = value
+	}
+	amended["financial_year_end"] = "03-31"
+	approved := j10eProfileAmendment(t, a, amended)
+	if approved.Status != http.StatusOK {
+		t.Fatalf("approve year end amendment status = %d body=%s", approved.Status, approved.Body)
+	}
+	a.dispatchPass(t)
+
+	got := j10eReadIncomeObligations(t, a, income.Reference)
+	if len(got) != 3 {
+		t.Fatalf("income obligations after year end = %+v, want transitional, cancelled and normal", got)
+	}
+	transitional, cancelled, normal := got[0], got[1], got[2]
+	if transitional.reference != beforeIncome[0].reference ||
+		transitional.start != "2026-01-01" || transitional.end != "2027-04-01" ||
+		transitional.opens != "2027-04-01" || transitional.state != filing.ObligationScheduled {
+		t.Fatalf("transitional obligation = %+v, want 2026-01-01 to 2027-04-01", transitional)
+	}
+	if cancelled.reference != beforeIncome[1].reference ||
+		cancelled.start != "2027-01-01" || cancelled.end != "2028-01-01" ||
+		cancelled.state != filing.ObligationCancelled || cancelled.cancelReason != "year_end" {
+		t.Fatalf("cancelled old obligation = %+v, want 2027 row cancelled for year_end", cancelled)
+	}
+	if normal.start != "2027-04-01" || normal.end != "2028-04-01" ||
+		normal.state != filing.ObligationScheduled {
+		t.Fatalf("normal year after transition = %+v, want 2027-04-01 to 2028-04-01", normal)
+	}
+	if after := j10eVATObligations(t, a, vat.Reference); after != vatBefore {
+		t.Fatalf("VAT obligations changed by year end:\nbefore=%s\nafter=%s", vatBefore, after)
+	}
+	if view := readJSONString(t, a.filingStore,
+		`SELECT fiscal_year_end || ':' || view_state FROM registration_view WHERE registration_reference = $1`,
+		income.Reference); view != "03-31:"+filing.ViewReady {
+		t.Fatalf("income view after year end = %q, want 03-31 ready", view)
+	}
+	if got := readJSONString(t, a.store,
+		`SELECT COALESCE(data->>'registration_reference', '') || ':' || COALESCE(data->>'effective_date', '')
+		 FROM domain_events_outbox WHERE event_type = 'io.civiclevy.registry.year_end_change'
+		 ORDER BY id DESC LIMIT 1`); got != income.Reference+":2026-12-15" {
+		t.Fatalf("registry year end event registration/effective = %q, want %s:2026-12-15", got, income.Reference)
+	}
+	if got := readJSONString(t, a.filingStore,
+		`SELECT count(*)::text FROM derivation_comparison
+		 WHERE instruction_kind IN ('year_end', 'stub') AND result = 'agree'`); got != "2" {
+		t.Fatalf("agreeing year-end comparisons = %s, want 2 (year_end and stub)", got)
+	}
+	if got := readJSONString(t, a.filingStore,
+		`SELECT COALESCE(string_agg(instruction_kind || ':' || result, ',' ORDER BY instruction_kind), '')
+		 FROM derivation_comparison WHERE instruction_kind IN ('year_end', 'stub')`); got != "stub:agree,year_end:agree" {
+		t.Fatalf("year-end comparisons = %q, want stub and year_end agree", got)
+	}
+
+	beforeRefusal := j10eYearEndSnapshot(t, a, income.Reference, vat.Reference)
+	tooLong := make(map[string]any, len(amended))
+	for key, value := range amended {
+		tooLong[key] = value
+	}
+	tooLong["financial_year_end"] = "10-31"
+	refused := j10eProfileAmendment(t, a, tooLong)
+	problem := journeyProblemResponse(t, "refuse year end over cap", refused, http.StatusUnprocessableEntity)
+	if len(problem.Errors) != 1 || problem.Errors[0].Pointer != "/profile/financial_year_end" ||
+		problem.Errors[0].Reason != "year_end_period_too_long" ||
+		strings.TrimSpace(problem.Errors[0].Detail) == "" {
+		t.Fatalf("year end over cap problem = %+v, want /profile/financial_year_end year_end_period_too_long", problem)
+	}
+	a.dispatchPass(t)
+	if after := j10eYearEndSnapshot(t, a, income.Reference, vat.Reference); after != beforeRefusal {
+		t.Fatalf("refused year end changed Filing:\nbefore=%s\nafter=%s", beforeRefusal, after)
+	}
+}
