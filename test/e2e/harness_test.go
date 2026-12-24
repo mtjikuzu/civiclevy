@@ -224,13 +224,13 @@ func startAppWithPack(t *testing.T, dbURL string, adjust func(*countrypack.Pack)
 	return startAppWithOptions(t, dbURL, adjust, false)
 }
 
-// startAppWithEventDelivery starts the same application, optionally running
-// the production event dispatcher loop in the background as the binary does.
-// The dispatcher signs and stores credentials and closure documents from the
+// startAppWithEventDelivery starts the same application with the production
+// event dispatcher loop running in the background as the binary does. The
+// dispatcher signs and stores credentials and closure documents from the
 // outbox events that routes commit.
-func startAppWithEventDelivery(t *testing.T, dbURL string, events bool) *app {
+func startAppWithEventDelivery(t *testing.T, dbURL string) *app {
 	t.Helper()
-	return startAppWithOptions(t, dbURL, nil, events)
+	return startAppWithOptions(t, dbURL, nil, true)
 }
 
 func startAppWithOptions(t *testing.T, dbURL string, adjust func(*countrypack.Pack), events bool) *app {
