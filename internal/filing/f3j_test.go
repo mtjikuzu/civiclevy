@@ -425,3 +425,77 @@ func TestF3jMalformedExemptionAndDormancyRefusedWithoutChange(t *testing.T) {
 		}
 	}
 }
+
+func TestF3jExemptionAppliesByTaxpayerAndTaxType(t *testing.T) {
+	t.Parallel()
+	pack := f1dReferencePack(t)
+	pack.Filing.ObligationHorizonMonths = 4
+	at := time.Date(2027, 8, 10, 12, 0, 0, 0, time.UTC)
+	const vat, paye = "typereg-vat", "typereg-paye"
+	reader := &fakeSnapshotReader{responses: map[string]snapshotResponse{
+		vat:  {snapshot: f3jSnapshotFrom(vat, "vat", "2027-06-01", at)},
+		paye: {snapshot: f3jSnapshotFrom(paye, "paye", "2027-06-01", at)},
+	}}
+	st, receiver := newSuspensionReceiver(t, pack, reader, at)
+	startLifecycleRegistration(t, receiver, vat, "2027-06-01")
+	startLifecycleRegistration(t, receiver, paye, "2027-06-01")
+	active := f3jTaxpayerAccreditationEvent(t, "evt-exempt-taxpayer-active",
+		"accreditation_status_approved", "", "2027-07-01")
+	receiveLifecycle(t, receiver, active)
+	vatView := readStoredView(t, st, vat)
+	if !vatView.exempt || vatView.revision != 2 {
+		t.Fatalf("VAT view after taxpayer exemption = %+v", vatView)
+	}
+	payeView := readStoredView(t, st, paye)
+	if payeView.exempt || payeView.revision != 1 {
+		t.Fatalf("PAYE view after VAT-only exemption = %+v, want untouched", payeView)
+	}
+	vatObligations := readLifecycleObligations(t, st, vat)
+	for _, period := range []string{"2027-07-01", "2027-08-01", "2027-09-01", "2027-10-01", "2027-11-01"} {
+		got := vatObligations[period]
+		if got.state != filing.ObligationCancelled || got.cancelReason != "exemption" {
+			t.Fatalf("VAT period %s after taxpayer exemption = %+v, want cancelled", period, got)
+		}
+	}
+	for period, got := range readLifecycleObligations(t, st, paye) {
+		if got.state != filing.ObligationScheduled || got.cancelReason != "" {
+			t.Fatalf("PAYE period %s after VAT-only exemption = %+v, want untouched", period, got)
+		}
+	}
+	suspended := f3jTaxpayerAccreditationEvent(t, "evt-exempt-taxpayer-end",
+		"accreditation_exemption_suspended", "suspended", "2027-08-01")
+	receiveLifecycle(t, receiver, suspended)
+	restored := readLifecycleObligations(t, st, vat)
+	if got := restored["2027-07-01"]; got.state != filing.ObligationCancelled {
+		t.Fatalf("July VAT after exemption end = %+v, want still cancelled", got)
+	}
+	for _, period := range []string{"2027-08-01", "2027-09-01", "2027-10-01", "2027-11-01"} {
+		got := restored[period]
+		if got.state != filing.ObligationScheduled || got.cancelReason != "" {
+			t.Fatalf("VAT period %s after exemption end = %+v, want restored", period, got)
+		}
+	}
+}
+
+func f3jTaxpayerAccreditationEvent(t *testing.T, id, action, nextState, day string) filing.Event {
+	t.Helper()
+	payload := map[string]any{
+		"schema_id":          "TransitionData",
+		"schema_version":     1,
+		"action":             action,
+		"target":             "taxpayer-1",
+		"target_kind":        "taxpayer",
+		"revision":           2,
+		"previous_state":     "active",
+		"next_state":         nextState,
+		"changed_fields":     []string{"state", "filing_signal"},
+		"effective_date":     day,
+		"taxpayer_reference": "taxpayer-1",
+		"tax_type":           "vat",
+		"actor":              "principal-officer",
+	}
+	return filing.Event{
+		ID: id, Source: "urn:civiclevy:registry", Type: "io.civiclevy.registry." + action,
+		Subject: "taxpayer-1", Time: inboxInstant, Data: inboxPayload(t, payload),
+	}
+}

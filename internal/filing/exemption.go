@@ -108,15 +108,7 @@ func accreditationViews(ctx context.Context, tx pgx.Tx,
 	if payload.RegistrationReference != "" {
 		return accreditationViewByRegistration(ctx, tx, payload)
 	}
-	taxpayer := payload.TaxpayerReference
-	if taxpayer == "" {
-		taxpayer = payload.Target
-	}
-	if taxpayer == "" {
-		return nil, nil
-	}
-	views, err := registrationViewsForExemption(ctx, tx, taxpayer,
-		payload.TaxpayerReference != "")
+	views, err := registrationViewsByTaxpayerForUpdate(ctx, tx, payload.TaxpayerReference)
 	if err != nil {
 		return nil, err
 	}
@@ -136,16 +128,6 @@ func accreditationViewByRegistration(ctx context.Context, tx pgx.Tx,
 	return []RegistrationView{view}, nil
 }
 
-func registrationViewsForExemption(ctx context.Context, tx pgx.Tx,
-	reference string, byTaxpayer bool,
-) ([]RegistrationView, error) {
-	views, err := registrationViewsByTaxpayerForUpdate(ctx, tx, reference)
-	if err != nil || len(views) > 0 || byTaxpayer {
-		return views, err
-	}
-	return registrationViewsByPartyForUpdate(ctx, tx, reference)
-}
-
 func filterExemptionViews(views []RegistrationView, payload inboxPayload) []RegistrationView {
 	out := make([]RegistrationView, 0, len(views))
 	for _, view := range views {
@@ -158,33 +140,6 @@ func filterExemptionViews(views []RegistrationView, payload inboxPayload) []Regi
 
 func exemptionTaxMatches(view RegistrationView, payload inboxPayload) bool {
 	return payload.TaxType == "" || view.TaxType == payload.TaxType
-}
-
-func registrationViewsByPartyForUpdate(ctx context.Context, tx pgx.Tx,
-	party string,
-) ([]RegistrationView, error) {
-	rows, err := tx.Query(ctx,
-		`SELECT `+registrationViewColumns+` FROM registration_view
-		 WHERE registration_reference IN (
-			SELECT registration_reference FROM registration_view_fact
-			WHERE kind = $2 AND value->>'party_reference' = $1)
-		 ORDER BY registration_reference FOR UPDATE`, party, FactAssignment)
-	if err != nil {
-		return nil, fmt.Errorf("load registration views for party %s: %w", party, err)
-	}
-	defer rows.Close()
-	var views []RegistrationView
-	for rows.Next() {
-		view, scanErr := scanRegistrationView(rows)
-		if scanErr != nil {
-			return nil, fmt.Errorf("scan registration view for party %s: %w", party, scanErr)
-		}
-		views = append(views, view)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate registration views for party %s: %w", party, err)
-	}
-	return views, nil
 }
 
 func updateExemptionView(ctx context.Context, tx pgx.Tx, view RegistrationView,
