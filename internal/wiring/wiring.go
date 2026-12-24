@@ -156,7 +156,8 @@ func Build(st *store.Store, pack *countrypack.Pack, c clock.Clock, getenv func(s
 		server.WithRoute("/api/v1/profile", regHandler),
 		server.WithRoute("/api/v1/", regHandler),
 	)
-	dispatcher, err := buildEventDeliveryWithFiling(st, config.filingStore, c, getenv, logger,
+	dispatcher, err := buildEventDeliveryWithFilingReader(st, config.filingStore, c, getenv, logger,
+		newFilingSnapshotReader(regSvc, pack),
 		func(clock.Clock) (*countrypack.Pack, error) { return pack, nil })
 	if err != nil {
 		return nil, err

@@ -32,8 +32,9 @@ frequency and historical eligibility for that registration. The registration
 ends on the exclusive `effective_end`. The declaration includes `details_end`.
 Treat `missing_evidence` as an undecided result. Only `eligible` confirms
 eligibility on the requested day. Optional facts identify the taxpayer
-(`taxpayer_reference`, `tin`), the office and segment assigned at the cutoff
-(`office`, `segment`), the owner principal (`owner_principal`) and, for income
+(`taxpayer_reference`, `tin`), the party reference (`party_reference`), the
+office and segment assigned at the cutoff (`office`, `segment`), the owner
+principal (`owner_principal`) and, for income
 tax types, the taxpayer's fiscal year end (`fiscal_year_end`). Old readers
 ignore them, and missing evidence may omit them.
 
