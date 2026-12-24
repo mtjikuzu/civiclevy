@@ -16,7 +16,7 @@ import (
 
 func TestOnlyKnownCodesReachBreakdowns(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewAdmin(t)
 	pack, err := countrypack.Default(clock.RealClock{})
 	if err != nil {
 		t.Fatal(err)
@@ -66,7 +66,7 @@ func TestOnlyKnownCodesReachBreakdowns(t *testing.T) {
 
 func TestStatisticsProblems(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewAdmin(t)
 	st.Close()
 	h := NewHandler(NewService(st, &countrypack.Pack{}, clock.RealClock{}))
 	for method, status := range map[string]int{http.MethodGet: http.StatusInternalServerError, http.MethodPost: http.StatusMethodNotAllowed} {
@@ -80,7 +80,7 @@ func TestStatisticsProblems(t *testing.T) {
 
 func TestE11fAgeBandsUseCompletedYearsAndPackStarts(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewAdmin(t)
 	c := clock.NewFixedClock(time.Date(2026, 6, 15, 0, 0, 0, 0, time.UTC))
 	pack, err := countrypack.Default(c)
 	if err != nil {
@@ -125,7 +125,7 @@ func TestE11iMissingSnapshotUnavailable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := NewHandler(NewService(storetest.New(t), pack, c))
+	h := NewHandler(NewService(storetest.NewAdmin(t), pack, c))
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, Path, nil))
 	if w.Code != http.StatusServiceUnavailable || w.Header().Get("Content-Type") != "application/problem+json" {
@@ -135,7 +135,7 @@ func TestE11iMissingSnapshotUnavailable(t *testing.T) {
 
 func TestE11iOlderWindowCannotReplaceNewerSnapshotAndExpiryIsExclusive(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewAdmin(t)
 	cutoff := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
 	pack, err := countrypack.Default(clock.NewFixedClock(cutoff))
 	if err != nil {

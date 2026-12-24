@@ -19,7 +19,7 @@ func TestEveryRecipientRechecksCurrentAuthority(t *testing.T) {
 	for i, g := range p.Grants {
 		t.Run(g.Recipient, func(t *testing.T) {
 			t.Parallel()
-			s := storetest.New(t)
+			s := storetest.NewAdmin(t)
 			c := clock.NewFixedClock(time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC))
 			current := p
 			fake := &receiver{}
@@ -73,7 +73,7 @@ func assertWithheld(t *testing.T, d *external.Dispatcher, r external.Request, re
 
 func TestDispatchFailsClosed(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewAdmin(t)
 	p := example(t)
 	c := clock.NewFixedClock(time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC))
 	r := request(p.Grants[0])
