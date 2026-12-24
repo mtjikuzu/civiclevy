@@ -16,6 +16,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
+	simulatedfiling "github.com/mtjikuzu/civiclevy/internal/simulated/filing"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
@@ -121,8 +122,8 @@ func buildEventDeliveryWithFiling(st, filingStore *store.Store, c clock.Clock,
 	}); err != nil {
 		return nil, fmt.Errorf("configure event delivery: %w", err)
 	}
-	yearEndFiling := registration.NewYearEndFilingConsumer(st, c)
-	resumptionFiling := registration.NewFilingResumptionConsumer(st, c)
+	yearEndFiling := simulatedfiling.NewYearEndConsumer(st, c)
+	resumptionFiling := simulatedfiling.NewResumptionConsumer(st, c)
 	inbox := newFilingInbox(filingStore, c)
 	for _, destination := range outbox.TaskDestinationNames() {
 		subscriptions := []delivery.Subscription{{
@@ -148,8 +149,14 @@ func buildEventDeliveryWithFiling(st, filingStore *store.Store, c clock.Clock,
 			return nil, fmt.Errorf("configure event delivery: %w", err)
 		}
 	}
-	dispatcher := delivery.NewDispatcher(st, c, cfg, registry,
-		delivery.WithSource(delivery.RegistrySource()), delivery.WithLogger(logger))
+	options := []delivery.Option{
+		delivery.WithSource(delivery.RegistrySource()),
+		delivery.WithLogger(logger),
+	}
+	if filingStore != nil {
+		options = append(options, delivery.WithSource(filingOutboxSource(filingStore)))
+	}
+	dispatcher := delivery.NewDispatcher(st, c, cfg, registry, options...)
 	return dispatcher, nil
 }
 

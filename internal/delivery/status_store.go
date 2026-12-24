@@ -19,13 +19,31 @@ func (d *Dispatcher) deliveryViews(ctx context.Context, tx pgx.Tx, office, subje
 	}
 	result := make([]View, 0)
 	for i := range d.sources {
-		rows, err := d.deliveryViewsForSource(ctx, tx, &d.sources[i], office, subject, destination, names)
+		source := &d.sources[i]
+		rows, err := d.deliveryViewsFor(ctx, tx, source, office, subject, destination, names)
 		if err != nil {
 			return nil, err
 		}
 		result = append(result, rows...)
 	}
 	return result, nil
+}
+
+func (d *Dispatcher) deliveryViewsFor(ctx context.Context, tx pgx.Tx, source *sourceBinding,
+	office, subject, destination string, names []string) ([]View, error) {
+	if source.store == nil {
+		return nil, fmt.Errorf("source %q store unavailable", source.name())
+	}
+	if source.store == d.store {
+		return d.deliveryViewsForSource(ctx, tx, source, office, subject, destination, names)
+	}
+	var rows []View
+	err := source.store.WithTx(ctx, func(ctx context.Context, sourceTx pgx.Tx) error {
+		var err error
+		rows, err = d.deliveryViewsForSource(ctx, sourceTx, source, office, subject, destination, names)
+		return err
+	})
+	return rows, err
 }
 
 func (d *Dispatcher) deliveryViewsForSource(ctx context.Context, tx pgx.Tx,

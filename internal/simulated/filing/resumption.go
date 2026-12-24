@@ -1,4 +1,4 @@
-package registration
+package filing
 
 import (
 	"context"
@@ -21,20 +21,20 @@ import (
 // was not already applied. Exact replays of an applied period are ignored.
 var ErrStaleFilingResumption = errors.New("stale filing resumption")
 
-// FilingResumptionOutcome reports whether a projection apply inserted a new
+// ResumptionOutcome reports whether a projection apply inserted a new
 // schedule entry or ignored an already-applied period.
-type FilingResumptionOutcome string
+type ResumptionOutcome string
 
 const (
-	// FilingResumptionApplied inserted one new period entry.
-	FilingResumptionApplied FilingResumptionOutcome = "applied"
-	// FilingResumptionDuplicate ignored an exact period replay.
-	FilingResumptionDuplicate FilingResumptionOutcome = "duplicate"
+	// ResumptionApplied inserted one new period entry.
+	ResumptionApplied ResumptionOutcome = "applied"
+	// ResumptionDuplicate ignored an exact period replay.
+	ResumptionDuplicate ResumptionOutcome = "duplicate"
 )
 
-// FilingScheduleEntry is one local Filing schedule projection entry keyed by
+// ScheduleEntry is one local Filing schedule projection entry keyed by
 // registration and monthly period.
-type FilingScheduleEntry struct {
+type ScheduleEntry struct {
 	TaxType       string    `json:"tax_type"`
 	Period        string    `json:"period"`
 	PeriodStart   string    `json:"period_start"`
@@ -87,8 +87,8 @@ func filingScheduleState(ctx context.Context, tx pgx.Tx, registration, period st
 	return false, latest, nil
 }
 
-func recordFilingScheduleEntry(ctx context.Context, tx pgx.Tx, entry FilingScheduleEntry,
-	periodStart time.Time) (FilingResumptionOutcome, error) {
+func recordScheduleEntry(ctx context.Context, tx pgx.Tx, entry ScheduleEntry,
+	periodStart time.Time) (ResumptionOutcome, error) {
 	payload, err := json.Marshal(entry)
 	if err != nil {
 		return "", fmt.Errorf("encode filing schedule entry: %w", err)
@@ -105,9 +105,9 @@ func recordFilingScheduleEntry(ctx context.Context, tx pgx.Tx, entry FilingSched
 		return "", fmt.Errorf("record filing schedule entry: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
-		return FilingResumptionDuplicate, nil
+		return ResumptionDuplicate, nil
 	}
-	return FilingResumptionApplied, nil
+	return ResumptionApplied, nil
 }
 
 // applyFilingResumption applies one approved resumption to the local Filing
@@ -115,7 +115,7 @@ func recordFilingScheduleEntry(ctx context.Context, tx pgx.Tx, entry FilingSched
 // ignored; a new period earlier than the latest applied period is rejected as
 // stale without altering the projection.
 func applyFilingResumption(ctx context.Context, tx pgx.Tx, resumption outbox.FilingResumption,
-	now time.Time) (FilingResumptionOutcome, error) {
+	now time.Time) (ResumptionOutcome, error) {
 	if tx == nil {
 		return "", fmt.Errorf("apply filing resumption: transaction unavailable")
 	}
@@ -131,13 +131,13 @@ func applyFilingResumption(ctx context.Context, tx pgx.Tx, resumption outbox.Fil
 		return "", fmt.Errorf("apply filing resumption: %w", err)
 	}
 	if existing {
-		return FilingResumptionDuplicate, nil
+		return ResumptionDuplicate, nil
 	}
 	if latest != "" && period < latest {
 		return "", fmt.Errorf("%w: %s period %s precedes %s",
 			ErrStaleFilingResumption, resumption.TaxType, period, latest)
 	}
-	entry := FilingScheduleEntry{
+	entry := ScheduleEntry{
 		TaxType:       resumption.TaxType,
 		Period:        period,
 		PeriodStart:   periodStart.Format("2006-01-02"),
@@ -146,25 +146,25 @@ func applyFilingResumption(ctx context.Context, tx pgx.Tx, resumption outbox.Fil
 		EventID:       resumption.EventID,
 		AppliedAt:     now.UTC(),
 	}
-	return recordFilingScheduleEntry(ctx, tx, entry, periodStart)
+	return recordScheduleEntry(ctx, tx, entry, periodStart)
 }
 
-// FilingResumptionConsumer is the local Filing consumer for approved filing
+// ResumptionConsumer is the local Filing consumer for approved filing
 // resumption events. It deduplicates deliveries through the durable receiver
 // and projects one schedule entry per (registration, period).
-type FilingResumptionConsumer struct {
+type ResumptionConsumer struct {
 	store    *store.Store
 	clock    clock.Clock
 	receiver *delivery.LocalReceiver
 }
 
-// NewFilingResumptionConsumer builds the local Filing resumption consumer
+// NewResumptionConsumer builds the local Filing resumption consumer
 // backed by st and c.
-func NewFilingResumptionConsumer(st *store.Store, c clock.Clock) *FilingResumptionConsumer {
+func NewResumptionConsumer(st *store.Store, c clock.Clock) *ResumptionConsumer {
 	if c == nil {
 		c = clock.RealClock{}
 	}
-	consumer := &FilingResumptionConsumer{store: st, clock: c}
+	consumer := &ResumptionConsumer{store: st, clock: c}
 	consumer.receiver = delivery.NewLocalReceiver(st, c,
 		delivery.WithReceiverName(outbound.DestinationFiling),
 		delivery.WithApply(func(ctx context.Context, tx pgx.Tx, _ string, event outbox.Event) error {
@@ -181,7 +181,7 @@ func NewFilingResumptionConsumer(st *store.Store, c clock.Clock) *FilingResumpti
 
 // Receive validates and applies one filing resumption delivery at most once.
 // A stale resumption returns an error wrapping ErrStaleFilingResumption.
-func (c *FilingResumptionConsumer) Receive(ctx context.Context, destination string, event outbox.Event) error {
+func (c *ResumptionConsumer) Receive(ctx context.Context, destination string, event outbox.Event) error {
 	if destination != "" && destination != outbound.DestinationFiling {
 		return fmt.Errorf("filing consumer received delivery for destination %q", destination)
 	}
@@ -193,7 +193,7 @@ func (c *FilingResumptionConsumer) Receive(ctx context.Context, destination stri
 
 // Entries returns the projected schedule entries for taxType in period order,
 // or every entry when taxType is empty.
-func (c *FilingResumptionConsumer) Entries(ctx context.Context, taxType string) ([]FilingScheduleEntry, error) {
+func (c *ResumptionConsumer) Entries(ctx context.Context, taxType string) ([]ScheduleEntry, error) {
 	if c.store == nil {
 		return nil, fmt.Errorf("list filing schedule entries: store unavailable")
 	}
@@ -213,9 +213,9 @@ func (c *FilingResumptionConsumer) Entries(ctx context.Context, taxType string) 
 		return nil, fmt.Errorf("list filing schedule entries: %w", err)
 	}
 	defer rows.Close()
-	out := make([]FilingScheduleEntry, 0)
+	out := make([]ScheduleEntry, 0)
 	for rows.Next() {
-		var entry FilingScheduleEntry
+		var entry ScheduleEntry
 		if err := rows.Scan(
 			&entry.TaxType, &entry.Period, &entry.PeriodStart, &entry.EffectiveDate,
 			&entry.Registration, &entry.EventID, &entry.AppliedAt,

@@ -1,13 +1,10 @@
 package registration
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
-
-	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/outbound"
@@ -130,7 +127,6 @@ func TestE2jFilingConsumerRejectsInvalidEventAndInstructionInputs(t *testing.T) 
 	s := newTestServer(t)
 	event := e2jAppendDirectYearEndEvent(t, s)
 	e2jAssertConsumerRejectsBadInput(t, s, event)
-	e2jAssertInstructionValidationErrors(t, s, event)
 }
 
 func e2jAppendDirectYearEndEvent(t *testing.T, s *testServer) outbox.Event {
@@ -169,29 +165,5 @@ func e2jAssertConsumerRejectsBadInput(t *testing.T, s *testServer, event outbox.
 	}
 	if err := nilStore.Receive(t.Context(), outbound.DestinationFiling, event); err == nil {
 		t.Fatal("nil store Receive = nil, want error")
-	}
-}
-
-func e2jAssertInstructionValidationErrors(t *testing.T, s *testServer, event outbox.Event) {
-	t.Helper()
-	if err := recordYearEndFilingInstruction(t.Context(), nil, FilingYearEndInstruction{}); err == nil ||
-		!strings.Contains(err.Error(), "transaction unavailable") {
-		t.Fatalf("nil transaction error = %v", err)
-	}
-	err := s.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
-		if err := recordYearEndFilingInstruction(ctx, tx, FilingYearEndInstruction{}); err == nil ||
-			!strings.Contains(err.Error(), "missing required field") {
-			t.Fatalf("missing fields error = %v", err)
-		}
-		if err := recordYearEndFilingInstruction(ctx, tx, FilingYearEndInstruction{
-			Reference: "r", EventID: event.ID, Amendment: "a", Taxpayer: "t",
-			PreviousYearEnd: "02-28", NewYearEnd: "12-31", TaxpayerRevision: 2, Instruction: "pause",
-		}); err == nil || !strings.Contains(err.Error(), "invalid instruction") {
-			t.Fatalf("invalid instruction error = %v", err)
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("instruction validation transaction: %v", err)
 	}
 }

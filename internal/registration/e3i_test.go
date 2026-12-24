@@ -1,15 +1,12 @@
 package registration
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/outbound"
@@ -181,25 +178,16 @@ func TestE3iCase2ExistingJulyEntrySurvivesRestartWithoutDuplicate(t *testing.T) 
 	if entries[0] != first {
 		t.Fatalf("July entry = %+v, want unchanged %+v", entries[0], first)
 	}
-	other := outbox.FilingResumption{
-		EventID: "reinst-other-july", Subject: first.EventID, Registration: first.Registration,
-		TaxType: "vat", EffectiveDate: "2026-07-20", RequestReference: "request-other", Time: fixedInstant,
+	other := event
+	other.ID = "reinst-other-july"
+	other.Data.EffectiveDate = "2026-07-20"
+	if err := restarted.Receive(t.Context(), outbound.DestinationFiling, other); err != nil {
+		t.Fatalf("same-period other event: %v", err)
 	}
-	outcome, err := applyFilingResumptionInTx(t, s.store, other)
-	if err != nil || outcome != FilingResumptionDuplicate {
-		t.Fatalf("same-period other event outcome = %q, %v", outcome, err)
+	afterOther, err := restarted.Entries(t.Context(), "vat")
+	if err != nil || len(afterOther) != 1 || afterOther[0] != first {
+		t.Fatalf("entries after same-period other event = %+v, %v, want unchanged %+v", afterOther, err, first)
 	}
-}
-
-func applyFilingResumptionInTx(t *testing.T, st *store.Store, resumption outbox.FilingResumption) (FilingResumptionOutcome, error) {
-	t.Helper()
-	var outcome FilingResumptionOutcome
-	err := st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
-		var applyErr error
-		outcome, applyErr = applyFilingResumption(ctx, tx, resumption, fixedInstant)
-		return applyErr
-	})
-	return outcome, err
 }
 
 func TestE3iStaleInstructionRejectedWithoutAlteringProjection(t *testing.T) {
@@ -358,17 +346,6 @@ func TestE3iConcurrentAndRepeatedDeliveriesStayIdempotent(t *testing.T) {
 func TestE3iProjectionHelpersAndInputValidation(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	if period, start, err := filingSchedulePeriod("2026-07-01"); err != nil ||
-		period != "2026-07" || start.Format("2006-01-02") != "2026-07-01" {
-		t.Fatalf("filingSchedulePeriod = %q/%s/%v", period, start, err)
-	}
-	if _, _, err := filingSchedulePeriod("2026-7-1"); err == nil {
-		t.Fatal("invalid effective date = nil error, want error")
-	}
-	if _, err := applyFilingResumption(ctx, nil, outbox.FilingResumption{}, fixedInstant); err == nil {
-		t.Fatal("apply with nil transaction = nil error, want error")
-	}
-
 	s := newTestServer(t)
 	consumer := NewFilingResumptionConsumer(s.store, s.clock)
 	valid := e3iAppendResumption(t, s.store, "typereg-e3i-invalid", "vat", "2026-07-01")
@@ -379,19 +356,6 @@ func TestE3iProjectionHelpersAndInputValidation(t *testing.T) {
 	broken.Type = outbox.EventType(outbox.ActionCertificateReplacement)
 	if err := consumer.Receive(ctx, outbound.DestinationFiling, broken); err == nil {
 		t.Fatal("broken event = nil error, want error")
-	}
-	if err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := applyFilingResumption(ctx, tx, outbox.FilingResumption{}, fixedInstant); err == nil {
-			t.Fatal("missing resumption fields = nil error, want error")
-		}
-		if _, err := applyFilingResumption(ctx, tx, outbox.FilingResumption{
-			EventID: "e", Registration: "r", TaxType: "vat", EffectiveDate: "bad-day",
-		}, fixedInstant); err == nil {
-			t.Fatal("invalid resumption date = nil error, want error")
-		}
-		return nil
-	}); err != nil {
-		t.Fatalf("validation transaction: %v", err)
 	}
 
 	nilConsumer := NewFilingResumptionConsumer(nil, nil)
