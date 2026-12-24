@@ -211,3 +211,85 @@ func TestLoggerContextRoundTrip(t *testing.T) {
 		t.Fatal("LoggerFrom without value = nil, want slog.Default")
 	}
 }
+
+type emptyConflictError struct {
+	info domain.ConflictInfo
+}
+
+func (e emptyConflictError) Error() string                 { return "conflict" }
+func (e emptyConflictError) Conflict() domain.ConflictInfo { return e.info }
+
+func TestSafeDetailMapsEveryStatus(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		status int
+		want   string
+	}{
+		{http.StatusBadRequest, "invalid request body"},
+		{http.StatusUnauthorized, "authentication required"},
+		{http.StatusForbidden, "forbidden"},
+		{http.StatusNotFound, "not found"},
+		{http.StatusConflict, "conflict"},
+		{http.StatusRequestEntityTooLarge, "request body too large"},
+		{http.StatusUnprocessableEntity, "invalid input"},
+		{http.StatusServiceUnavailable, "service unavailable"},
+		{http.StatusInternalServerError, "internal server error"},
+	}
+	for _, tt := range tests {
+		if got := SafeDetail(tt.status); got != tt.want {
+			t.Errorf("SafeDetail(%d) = %q, want %q", tt.status, got, tt.want)
+		}
+	}
+}
+
+func TestConflictFieldsAndErrorProblem(t *testing.T) {
+	t.Parallel()
+	_, ok := ConflictFields(domain.ErrNotFound)
+	if ok {
+		t.Fatal("non-conflict error produced conflict fields")
+	}
+	if _, ok := ConflictFields(errors.New("plain")); ok {
+		t.Fatal("plain error produced conflict fields")
+	}
+	fields, ok := ConflictFields(domain.NewConflict(domain.ReasonStaleRevision, "/revision", "stale"))
+	if !ok || len(fields) != 1 || fields[0].Pointer != "/revision" ||
+		fields[0].Reason != string(domain.ReasonStaleRevision) || fields[0].Detail != "stale" {
+		t.Fatalf("conflict fields = %+v, %v", fields, ok)
+	}
+	fields, ok = ConflictFields(emptyConflictError{info: domain.ConflictInfo{Reason: domain.ReasonInvalidState}})
+	if !ok || len(fields) != 1 || fields[0].Pointer != "/" || fields[0].Detail != "conflict" {
+		t.Fatalf("fallback conflict fields = %+v, %v", fields, ok)
+	}
+	if _, ok := ConflictFields(emptyConflictError{}); ok {
+		t.Fatal("empty conflict reason produced fields")
+	}
+}
+
+func TestWriteErrorProblemConflictAndOtherErrors(t *testing.T) {
+	t.Parallel()
+	conflictRec := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/x", http.NoBody)
+	WriteErrorProblem(conflictRec, req, domain.NewConflict(domain.ReasonStaleRevision, "/revision", "stale"))
+	if conflictRec.Code != http.StatusConflict {
+		t.Fatalf("conflict status = %d", conflictRec.Code)
+	}
+	var conflict Problem
+	if err := json.Unmarshal(conflictRec.Body.Bytes(), &conflict); err != nil {
+		t.Fatal(err)
+	}
+	if conflict.Detail != "conflict" || len(conflict.Errors) != 1 || conflict.Errors[0].Reason != string(domain.ReasonStaleRevision) {
+		t.Fatalf("conflict problem = %+v", conflict)
+	}
+	notFoundRec := httptest.NewRecorder()
+	WriteErrorProblem(notFoundRec, req, domain.ErrNotFound)
+	if notFoundRec.Code != http.StatusNotFound {
+		t.Fatalf("not found status = %d", notFoundRec.Code)
+	}
+	var notFound Problem
+	if err := json.Unmarshal(notFoundRec.Body.Bytes(), &notFound); err != nil {
+		t.Fatal(err)
+	}
+	if notFound.Detail != "not found" || len(notFound.Errors) != 0 {
+		t.Fatalf("not found problem = %+v", notFound)
+	}
+}
