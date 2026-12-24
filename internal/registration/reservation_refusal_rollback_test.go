@@ -19,7 +19,7 @@ func tableRowCounts(t *testing.T, s *testServer) map[string]int64 {
 	t.Helper()
 	rows, err := s.store.Query(t.Context(),
 		`SELECT table_name FROM information_schema.tables
-		 WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' ORDER BY table_name`)
+		 WHERE table_schema IN (current_schema(), 'core') AND table_type = 'BASE TABLE' ORDER BY table_name`)
 	if err != nil {
 		t.Fatalf("list tables: %v", err)
 	}

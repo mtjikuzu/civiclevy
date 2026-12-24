@@ -22,8 +22,6 @@ var appendOnlyTables = []string{
 	"annual_segmentation",
 	"application_receipt",
 	"application_risk_score",
-	"audit_link",
-	"audit_record",
 	"company_entry_attempt",
 	"customs_hold_receipt",
 	"customs_party_change",
@@ -32,11 +30,8 @@ var appendOnlyTables = []string{
 	"emergency_grant",
 	"entity_metadata_snapshot",
 	"entry_risk_alert",
-	"history_record",
-	"mutation_audit",
 	"owner_notice_history",
 	"ownership_version",
-	"pack_archive",
 	"pass_revocation",
 	"pass_revocation_request",
 	"profile_change_set",
@@ -53,6 +48,16 @@ var appendOnlyTables = []string{
 	"type_review_decision",
 	"vat_decision",
 	"verification_review",
+}
+
+// coreAppendOnlyTables are the shared tables whose update, delete and
+// truncate rights were removed in the core schema.
+var coreAppendOnlyTables = []string{
+	"audit_link",
+	"audit_record",
+	"history_record",
+	"mutation_audit",
+	"pack_archive",
 }
 
 // deleteOnlyRestricted are updateable while a decision is pending but never
@@ -142,7 +147,7 @@ func assertRuntimeSessionIdentity(t *testing.T, st *store.Store) {
 	).Scan(&currentUser, &currentSchema, &searchPath); err != nil {
 		t.Fatalf("session identity: %v", err)
 	}
-	want := store.RuntimeRole + "/registry/registry"
+	want := store.RuntimeRole + "/registry/registry, core"
 	got := currentUser + "/" + currentSchema + "/" + searchPath
 	if got != want {
 		t.Fatalf("session = %s, want %s", got, want)
@@ -276,7 +281,7 @@ func assertRuntimeMutationBoundaries(t *testing.T, st *store.Store) {
 	assertAppendOnlyPrivileges(t, st)
 	assertDeleteOnlyPrivileges(t, st)
 	assertLockedTablePrivileges(t, st)
-	if !boolQuery(t, st, `SELECT has_table_privilege($1, 'registry.audit_head', 'UPDATE')`,
+	if !boolQuery(t, st, `SELECT has_table_privilege($1, 'core.audit_head', 'UPDATE')`,
 		store.RuntimeRole) {
 		t.Error("runtime role lost UPDATE on audit_head")
 	}
@@ -299,13 +304,20 @@ func assertTablePrivilege(t *testing.T, st *store.Store, table, privilege string
 func assertAppendOnlyPrivileges(t *testing.T, st *store.Store) {
 	t.Helper()
 	for _, table := range appendOnlyTables {
-		qualified := "registry." + table
-		for _, privilege := range []string{"SELECT", "INSERT"} {
-			assertTablePrivilege(t, st, qualified, privilege, true)
-		}
-		for _, privilege := range []string{"UPDATE", "DELETE", "TRUNCATE"} {
-			assertTablePrivilege(t, st, qualified, privilege, false)
-		}
+		assertAppendOnlyTablePrivilege(t, st, "registry."+table)
+	}
+	for _, table := range coreAppendOnlyTables {
+		assertAppendOnlyTablePrivilege(t, st, "core."+table)
+	}
+}
+
+func assertAppendOnlyTablePrivilege(t *testing.T, st *store.Store, qualified string) {
+	t.Helper()
+	for _, privilege := range []string{"SELECT", "INSERT"} {
+		assertTablePrivilege(t, st, qualified, privilege, true)
+	}
+	for _, privilege := range []string{"UPDATE", "DELETE", "TRUNCATE"} {
+		assertTablePrivilege(t, st, qualified, privilege, false)
 	}
 }
 
@@ -320,8 +332,7 @@ func assertDeleteOnlyPrivileges(t *testing.T, st *store.Store) {
 
 func assertLockedTablePrivileges(t *testing.T, st *store.Store) {
 	t.Helper()
-	for _, table := range []string{"audit_checkpoint", "goose_db_version"} {
-		qualified := "registry." + table
+	for _, qualified := range []string{"core.audit_checkpoint", "registry.goose_db_version"} {
 		for _, privilege := range []string{"INSERT", "UPDATE", "DELETE", "TRUNCATE"} {
 			assertTablePrivilege(t, st, qualified, privilege, false)
 		}
@@ -360,8 +371,9 @@ func assertDirectSession(t *testing.T, conn *pgx.Conn, wantRole string) {
 	).Scan(&role, &schema, &path); err != nil {
 		t.Fatalf("%s direct session: %v", wantRole, err)
 	}
-	if role != wantRole || schema != "registry" || path != "registry" {
-		t.Fatalf("%s direct session = %s/%s/%s", wantRole, role, schema, path)
+	if role != wantRole || schema != "registry" || path != "registry, core" {
+		t.Fatalf("%s direct session = %s/%s/%s, want %s/registry/registry, core",
+			wantRole, role, schema, path, wantRole)
 	}
 }
 
@@ -409,9 +421,21 @@ func assertRegistryOwnership(t *testing.T, st *store.Store) {
 			WHERE n.nspname = 'registry' AND pg_get_userbyid(p.proowner) <> $1`, []any{store.OwnerRole}, 0, "registry routines not owned by owner"},
 		{`SELECT count(*)
 			FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+			WHERE n.nspname = 'core' AND c.relkind IN ('r','p','f','v','m','S','i','I')
+			  AND pg_get_userbyid(c.relowner) <> $1`, []any{store.OwnerRole}, 0, "core relations not owned by owner"},
+		{`SELECT count(*)
+			FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+			WHERE n.nspname = 'core' AND pg_get_userbyid(p.proowner) <> $1`, []any{store.OwnerRole}, 0, "core routines not owned by owner"},
+		{`SELECT count(*)
+			FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 			WHERE n.nspname = 'public'`, nil, 0, "objects left in public"},
 		{`SELECT count(*) FROM pg_tables
-			WHERE schemaname = 'registry' AND tablename IN ('domain_events_outbox','outbound_request','idempotency_record','audit_record','goose_db_version','technical_write_probe')`, nil, 6, "registry infrastructure tables present"},
+			WHERE schemaname = 'registry' AND tablename IN ('domain_events_outbox','outbound_request','goose_db_version','technical_write_probe')`, nil, 4, "registry infrastructure tables present"},
+		{`SELECT count(*) FROM pg_tables
+			WHERE schemaname = 'core' AND tablename IN (
+			  'audit_checkpoint','audit_head','audit_link','audit_record','history_record',
+			  'idempotency_record','job_item_failure','job_run','mutation_audit','pack_archive')`,
+			nil, 10, "core shared tables present"},
 	}
 	for _, check := range checks {
 		if got := countQuery(t, st, check.query, check.args...); got != check.want {
@@ -451,34 +475,41 @@ func createPublicTable(ctx context.Context, conn *pgx.Conn, name string) error {
 
 func assertPublicHasNoPrivileges(t *testing.T, st *store.Store) {
 	t.Helper()
-	// PUBLIC has no privilege on the schema or any registry object.
+	// PUBLIC has no privilege on either schema or any of their objects.
+	for _, schema := range []string{"registry", store.CoreSchema} {
+		assertSchemaPublicHasNoPrivileges(t, st, schema)
+	}
+}
+
+func assertSchemaPublicHasNoPrivileges(t *testing.T, st *store.Store, schema string) {
+	t.Helper()
 	checks := []struct {
 		query string
 		name  string
 	}{
 		{`SELECT EXISTS (
 			SELECT 1 FROM pg_namespace n, aclexplode(coalesce(n.nspacl, acldefault('n', n.nspowner))) acl
-			WHERE n.nspname = 'registry' AND acl.grantee = 0)`, "schema registry"},
+			WHERE n.nspname = $1 AND acl.grantee = 0)`, "schema"},
 		{`SELECT count(*) > 0
 			FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-			WHERE n.nspname = 'registry' AND c.relkind IN ('r','p','f','v','m','S')
+			WHERE n.nspname = $1 AND c.relkind IN ('r','p','f','v','m','S')
 			  AND EXISTS (SELECT 1 FROM aclexplode(coalesce(c.relacl,
 			      acldefault(CASE WHEN c.relkind = 'S' THEN 's'::"char" ELSE 'r'::"char" END, c.relowner))) acl
-			      WHERE acl.grantee = 0)`, "registry relations"},
+			      WHERE acl.grantee = 0)`, "relations"},
 		{`SELECT count(*) > 0
 			FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-			WHERE n.nspname = 'registry'
+			WHERE n.nspname = $1
 			  AND EXISTS (SELECT 1 FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) acl
-			      WHERE acl.grantee = 0)`, "registry routines"},
+			      WHERE acl.grantee = 0)`, "routines"},
 		{`SELECT count(*) > 0
 			FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
-			WHERE n.nspname = 'registry' AND t.typtype IN ('d','e','r','m') AND t.typrelid = 0
+			WHERE n.nspname = $1 AND t.typtype IN ('d','e','r','m') AND t.typrelid = 0
 			  AND EXISTS (SELECT 1 FROM aclexplode(coalesce(t.typacl, acldefault('T', t.typowner))) acl
-			      WHERE acl.grantee = 0)`, "registry types"},
+			      WHERE acl.grantee = 0)`, "types"},
 	}
 	for _, check := range checks {
-		if boolQuery(t, st, check.query) {
-			t.Fatalf("PUBLIC has privileges on %s", check.name)
+		if boolQuery(t, st, check.query, schema) {
+			t.Fatalf("PUBLIC has privileges on %s %s", schema, check.name)
 		}
 	}
 }
@@ -522,6 +553,59 @@ func TestRegistrySchemaMigrationUpgradeMatchesFresh(t *testing.T) {
 
 	freshState := registrySchemaState(t, fresh)
 	upgradedState := registrySchemaState(t, upgraded)
+	assertSchemaStatesEqual(t, freshState, upgradedState)
+	if !strings.Contains(strings.Join(upgradedState, "\n"), "relation|registry|taxpayer|r|") {
+		t.Fatal("upgraded schema is missing registry.taxpayer")
+	}
+	if !strings.Contains(strings.Join(upgradedState, "\n"), "relation|core|audit_record|r|") {
+		t.Fatal("upgraded schema is missing core.audit_record")
+	}
+}
+
+func TestCoreSchemaMigrationUpgradeMatchesFresh(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	fresh := newTestStore(t, integrationURL(t))
+	if err := fresh.Init(ctx); err != nil {
+		t.Fatalf("fresh Init: %v", err)
+	}
+	assertSchemaVersion(t, fresh, expectedSchemaVersion(t))
+
+	upgradeURL := integrationURL(t)
+	previous, err := store.New(ctx, upgradeURL,
+		store.WithMigrations(migrationsThrough(t, 199)), store.WithoutRuntimeRole())
+	if err != nil {
+		t.Fatalf("New pre-core schema: %v", err)
+	}
+	if err := previous.Init(ctx); err != nil {
+		previous.Close()
+		t.Fatalf("Init pre-core schema: %v", err)
+	}
+	assertSchemaVersion(t, previous, 199)
+	assertSchemaCondition(t, previous, `SELECT to_regclass('registry.audit_record') IS NOT NULL
+		AND to_regclass('core.audit_record') IS NULL`, "pre-core database is not in the expected registry-only state")
+	previous.Close()
+
+	upgraded := newTestStore(t, upgradeURL)
+	if err := upgraded.Init(ctx); err != nil {
+		t.Fatalf("upgrade Init: %v", err)
+	}
+	assertSchemaVersion(t, upgraded, expectedSchemaVersion(t))
+
+	freshState := registrySchemaState(t, fresh)
+	upgradedState := registrySchemaState(t, upgraded)
+	assertSchemaStatesEqual(t, freshState, upgradedState)
+	if !strings.Contains(strings.Join(upgradedState, "\n"), "relation|core|audit_record|r|") {
+		t.Fatal("upgraded schema is missing core.audit_record")
+	}
+	if strings.Contains(strings.Join(upgradedState, "\n"), "relation|registry|audit_record|r|") {
+		t.Fatal("upgraded schema still has registry.audit_record")
+	}
+}
+
+func assertSchemaStatesEqual(t *testing.T, freshState, upgradedState []string) {
+	t.Helper()
 	if !slices.Equal(freshState, upgradedState) {
 		for i := range min(len(freshState), len(upgradedState)) {
 			if freshState[i] != upgradedState[i] {
@@ -532,21 +616,18 @@ func TestRegistrySchemaMigrationUpgradeMatchesFresh(t *testing.T) {
 		t.Fatalf("fresh and upgraded schema sizes differ: fresh=%d upgrade=%d",
 			len(freshState), len(upgradedState))
 	}
-	if !strings.Contains(strings.Join(upgradedState, "\n"), "relation|registry|taxpayer|r|") {
-		t.Fatal("upgraded schema is missing registry.taxpayer")
-	}
 }
 
 func registrySchemaState(t *testing.T, st *store.Store) []string {
 	t.Helper()
 	queries := []string{
 		`SELECT 'schema|' || n.nspname || '|' || pg_get_userbyid(n.nspowner) || '|' || coalesce(n.nspacl::text, '')
-		 FROM pg_namespace n WHERE n.nspname IN ('public', 'registry') ORDER BY 1`,
+		 FROM pg_namespace n WHERE n.nspname IN ('public', 'registry', 'core') ORDER BY 1`,
 		`SELECT 'relation|' || n.nspname || '|' || c.relname || '|' || c.relkind::text || '|' ||
 		        pg_get_userbyid(c.relowner) || '|' || coalesce(c.relacl::text, '') || '|' ||
 		        coalesce(c.reloptions::text, '')
 		 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-		 WHERE n.nspname IN ('public', 'registry') AND c.relkind IN ('r','p','f','v','m','S','i','I')
+		 WHERE n.nspname IN ('public', 'registry', 'core') AND c.relkind IN ('r','p','f','v','m','S','i','I')
 		 ORDER BY 1`,
 		`SELECT 'column|' || n.nspname || '|' || c.relname || '|' || a.attnum || '|' || a.attname || '|' ||
 		        tn.nspname || '.' || t.typname || '|' || a.attnotnull::text || '|' || a.attidentity::text || '|' ||
@@ -557,7 +638,7 @@ func registrySchemaState(t *testing.T, st *store.Store) []string {
 		 JOIN pg_type t ON t.oid = a.atttypid
 		 JOIN pg_namespace tn ON tn.oid = t.typnamespace
 		 LEFT JOIN pg_attrdef ad ON ad.adrelid = a.attrelid AND ad.adnum = a.attnum
-		 WHERE n.nspname IN ('public', 'registry') AND c.relkind IN ('r','p','f','v','m')
+		 WHERE n.nspname IN ('public', 'registry', 'core') AND c.relkind IN ('r','p','f','v','m')
 		   AND a.attnum > 0 AND NOT a.attisdropped
 		 ORDER BY n.nspname, c.relname, a.attnum`,
 		`SELECT 'constraint|' || n.nspname || '|' || c.relname || '|' || con.conname || '|' ||
@@ -565,47 +646,47 @@ func registrySchemaState(t *testing.T, st *store.Store) []string {
 		 FROM pg_constraint con
 		 JOIN pg_class c ON c.oid = con.conrelid
 		 JOIN pg_namespace n ON n.oid = c.relnamespace
-		 WHERE n.nspname IN ('public', 'registry')
+		 WHERE n.nspname IN ('public', 'registry', 'core')
 		 ORDER BY 1`,
 		`SELECT 'domain_constraint|' || n.nspname || '|' || t.typname || '|' || con.conname || '|' ||
 		        con.contype::text || '|' || replace(pg_get_constraintdef(con.oid), chr(10), ' ')
 		 FROM pg_constraint con
 		 JOIN pg_type t ON t.oid = con.contypid
 		 JOIN pg_namespace n ON n.oid = t.typnamespace
-		 WHERE n.nspname IN ('public', 'registry')
+		 WHERE n.nspname IN ('public', 'registry', 'core')
 		 ORDER BY 1`,
 		`SELECT 'trigger|' || n.nspname || '|' || c.relname || '|' || t.tgname || '|' ||
 		        replace(pg_get_triggerdef(t.oid), chr(10), ' ')
 		 FROM pg_trigger t
 		 JOIN pg_class c ON c.oid = t.tgrelid
 		 JOIN pg_namespace n ON n.oid = c.relnamespace
-		 WHERE n.nspname IN ('public', 'registry') AND NOT t.tgisinternal
+		 WHERE n.nspname IN ('public', 'registry', 'core') AND NOT t.tgisinternal
 		 ORDER BY 1`,
 		`SELECT 'index|' || n.nspname || '|' || idx.relname || '|' ||
 		        replace(pg_get_indexdef(i.indexrelid), chr(10), ' ')
 		 FROM pg_index i
 		 JOIN pg_class idx ON idx.oid = i.indexrelid
 		 JOIN pg_namespace n ON n.oid = idx.relnamespace
-		 WHERE n.nspname IN ('public', 'registry')
+		 WHERE n.nspname IN ('public', 'registry', 'core')
 		 ORDER BY 1`,
 		`SELECT 'routine|' || n.nspname || '|' || p.proname || '|' || p.prokind::text || '|' ||
 		        pg_get_function_identity_arguments(p.oid) || '|' || pg_get_userbyid(p.proowner) || '|' ||
 		        coalesce(p.proacl::text, '') || '|' ||
 		        replace(pg_get_functiondef(p.oid), chr(10), ' ')
 		 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-		 WHERE n.nspname IN ('public', 'registry')
+		 WHERE n.nspname IN ('public', 'registry', 'core')
 		 ORDER BY 1`,
 		`SELECT 'type|' || n.nspname || '|' || t.typname || '|' || t.typtype::text || '|' ||
 		        pg_get_userbyid(t.typowner) || '|' || coalesce(t.typacl::text, '')
 		 FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
-		 WHERE n.nspname IN ('public', 'registry') AND t.typtype IN ('d','e','r','m') AND t.typrelid = 0
+		 WHERE n.nspname IN ('public', 'registry', 'core') AND t.typtype IN ('d','e','r','m') AND t.typrelid = 0
 		 ORDER BY 1`,
 		`SELECT 'defaultacl|' || n.nspname || '|' || r.rolname || '|' || d.defaclobjtype::text || '|' ||
 		        coalesce(d.defaclacl::text, '')
 		 FROM pg_default_acl d
 		 JOIN pg_namespace n ON n.oid = d.defaclnamespace
 		 JOIN pg_roles r ON r.oid = d.defaclrole
-		 WHERE n.nspname IN ('public', 'registry')
+		 WHERE n.nspname IN ('public', 'registry', 'core')
 		 ORDER BY 1`,
 	}
 	out := make([]string, 0)

@@ -279,10 +279,11 @@ func TestClonedTemplateKeepsRegistryRoleGrants(t *testing.T) {
 		want  bool
 	}{
 		{name: "registry usage", query: `SELECT has_schema_privilege(current_user, 'registry', 'USAGE')`, want: true},
+		{name: "core usage", query: `SELECT has_schema_privilege(current_user, 'core', 'USAGE')`, want: true},
 		{name: "public usage denied", query: `SELECT has_schema_privilege(current_user, 'public', 'USAGE')`, want: false},
 		{name: "taxpayer select", query: `SELECT has_table_privilege(current_user, 'registry.taxpayer', 'SELECT')`, want: true},
 		{name: "taxpayer insert", query: `SELECT has_table_privilege(current_user, 'registry.taxpayer', 'INSERT')`, want: true},
-		{name: "audit record update denied", query: `SELECT has_table_privilege(current_user, 'registry.audit_record', 'UPDATE')`, want: false},
+		{name: "audit record update denied", query: `SELECT has_table_privilege(current_user, 'core.audit_record', 'UPDATE')`, want: false},
 		{
 			name: "default privileges copied",
 			query: `SELECT EXISTS (
@@ -393,6 +394,12 @@ func TestEnsureTemplateRebuildsFromStaleStaging(t *testing.T) {
 		t.Fatalf("ensureTemplate on existing template: %v", err)
 	}
 
+	assertTemplatePublished(t, base, staging, name)
+	assertCloneReady(t, base, name)
+}
+
+func assertTemplatePublished(t *testing.T, base, staging, name string) {
+	t.Helper()
 	admin, err := pgx.Connect(t.Context(), base)
 	if err != nil {
 		t.Fatalf("connect: %v", err)
@@ -415,9 +422,12 @@ func TestEnsureTemplateRebuildsFromStaleStaging(t *testing.T) {
 	if allowConn {
 		t.Fatal("published template accepts connections, want it sealed")
 	}
+}
 
+func assertCloneReady(t *testing.T, base, template string) {
+	t.Helper()
 	clone := DatabaseName("clone")
-	if err := createDatabase(t.Context(), base, clone, name); err != nil {
+	if err := createDatabase(t.Context(), base, clone, template); err != nil {
 		t.Fatalf("clone template: %v", err)
 	}
 	t.Cleanup(func() {
