@@ -63,7 +63,7 @@ linters:
       excludes:
         - G104
     forbidigo:
-      analyze-types: true
+      analyze-types: false
       forbid:
         - pattern: ^time\.Now$
           msg: inject internal/clock.Clock
@@ -75,6 +75,8 @@ linters:
           msg: use log/slog
         - pattern: ^log\.(Print|Fatal|Panic)
           msg: use log/slog
+        - pattern: '\.UTC\(\)\.Format'
+          msg: use the pack statutory local day helper instead of formatting a UTC day
     depguard:
       rules:
         global_bans:
@@ -271,6 +273,10 @@ linters:
       - path: internal/clock/
         linters:
           - forbidigo
+      - path-except: ^internal/filing/
+        linters:
+          - forbidigo
+        text: UTC\(\)\.Format
       - path: _test\.go$
         linters:
           - cyclop
