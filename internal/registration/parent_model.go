@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/audit"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 )
 
 // Taxpayer (parent) lifecycle states used by reasoned status requests.
@@ -229,18 +230,22 @@ var taxpayerStatusProposals = map[string]map[string]bool{
 
 // parentStateAsOf derives the parent's status on day from its append-only
 // history. When no history entry has taken effect by day, fallback is used.
-func parentStateAsOf(entries []audit.HistoryEntry, day, fallback string) string {
-	parent := parentTransitionAsOf(entries, day)
+func parentStateAsOf(entries []audit.HistoryEntry, day, fallback string, packs ...*countrypack.Pack) string {
+	parent := parentTransitionAsOf(entries, day, packs...)
 	if parent.NextState == "" {
 		return fallback
 	}
 	return parent.NextState
 }
 
-func parentTransitionAsOf(entries []audit.HistoryEntry, day string) audit.HistoryEntry {
+func parentTransitionAsOf(entries []audit.HistoryEntry, day string, packs ...*countrypack.Pack) audit.HistoryEntry {
+	var pack *countrypack.Pack
+	if len(packs) > 0 {
+		pack = packs[0]
+	}
 	var parent audit.HistoryEntry
 	for _, entry := range entries {
-		eventDay := entry.RecordedAt.UTC().Format(isoDateLayout)
+		eventDay := localDay(pack, entry.RecordedAt)
 		switch entry.Action {
 		case ActionTaxpayerSuspended, ActionTaxpayerReactivated, ActionTaxpayerDormant,
 			ActionTaxpayerDeregistered, ActionTaxpayerDeceased, actionTakenOver, "tin_assigned":

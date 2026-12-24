@@ -52,7 +52,7 @@ func (s *Service) checkClientKindCap(ctx context.Context, tx pgx.Tx, kind countr
 	if err := lockMandateClientKind(ctx, tx, client, kind.Code); err != nil {
 		return err
 	}
-	day := s.clock.Now().UTC().Format("2006-01-02")
+	day := localDay(s.pack, s.clock.Now())
 	count, err := countAcceptedMandatesForClientKind(ctx, tx, client, kind.Code, day, excluding)
 	if err != nil {
 		return err

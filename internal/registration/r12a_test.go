@@ -124,7 +124,7 @@ func assertRefundImmediateCase(t *testing.T, refund string, wantReview bool) {
 	}
 	if got := scalarString(t, s.store,
 		`SELECT COALESCE(to_char(first_import_intent_on, 'YYYY-MM-DD'), '') FROM party WHERE reference=$1`,
-		approved.Party); got != fixedInstant.UTC().Format(time.DateOnly) {
+		approved.Party); got != localDay(nil, fixedInstant) {
 		t.Fatalf("first import intent date = %q", got)
 	}
 }

@@ -89,7 +89,7 @@ func (s *Service) changeBroker(ctx context.Context, tx pgx.Tx, in customsInput, 
 }
 
 func (s *Service) offerBroker(ctx context.Context, tx pgx.Tx, in customsInput, target enquiryTarget, b CustomsBroker) (RepresentativeMandate, error) {
-	if b.Reference != "" || b.Revision != 0 || b.ValidUntil <= in.now.Format(time.DateOnly) {
+	if b.Reference != "" || b.Revision != 0 || b.ValidUntil <= localDay(s.pack, in.now) {
 		return RepresentativeMandate{}, invalidCustomsField(fieldBrokers)
 	}
 	agent, found, err := loadAgentForUpdate(ctx, tx, b.Agent)

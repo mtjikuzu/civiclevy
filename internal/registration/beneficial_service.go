@@ -24,7 +24,7 @@ const (
 // queried taxpayer and aggregates distinct paths per natural person for authorised readers.
 func (s *Service) EffectiveOwnershipAsOf(ctx context.Context, actor auth.Principal, requestID, tin, day string) (EffectiveOwnership, error) {
 	if day == "" {
-		day = s.clock.Now().UTC().Format("2006-01-02")
+		day = localDay(s.pack, s.clock.Now())
 	}
 	if !validDay(day) {
 		return EffectiveOwnership{}, validationError(issueList{{Pointer: datePointer, Reason: reasonInvalidDate, Detail: detailInvalidDate}})

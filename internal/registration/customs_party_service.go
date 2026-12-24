@@ -44,7 +44,7 @@ func (s *Service) publishCustomsParty(ctx context.Context, tx pgx.Tx, taxpayer s
 }
 
 func (s *Service) currentCustomsParty(ctx context.Context, tx pgx.Tx, target enquiryTarget, grant countrypack.Grant, now time.Time) (CustomsParty, error) {
-	status, err := customsMembershipStatus(ctx, tx, target.taxpayer.Reference, now)
+	status, err := customsMembershipStatus(ctx, tx, target.taxpayer.Reference, now, s.pack)
 	if err != nil || status == "" {
 		return CustomsParty{}, err
 	}

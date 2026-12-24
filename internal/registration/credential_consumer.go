@@ -13,6 +13,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/credential"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
@@ -26,16 +27,21 @@ type CredentialConsumer struct {
 	store    *store.Store
 	clock    clock.Clock
 	signer   *credential.Signer
+	pack     *countrypack.Pack
 	receiver *delivery.LocalReceiver
 }
 
 // NewCredentialConsumer builds the local credential issuance consumer. A nil
 // clock defaults to real time; a nil signer makes Receive fail cleanly.
-func NewCredentialConsumer(st *store.Store, c clock.Clock, signer *credential.Signer) *CredentialConsumer {
+func NewCredentialConsumer(st *store.Store, c clock.Clock, signer *credential.Signer, packs ...*countrypack.Pack) *CredentialConsumer {
 	if c == nil {
 		c = clock.RealClock{}
 	}
-	consumer := &CredentialConsumer{store: st, clock: c, signer: signer}
+	var pack *countrypack.Pack
+	if len(packs) > 0 {
+		pack = packs[0]
+	}
+	consumer := &CredentialConsumer{store: st, clock: c, signer: signer, pack: pack}
 	consumer.receiver = delivery.NewLocalReceiver(st, c,
 		delivery.WithReceiverName(outbox.DestinationCredentials),
 		delivery.WithApply(consumer.apply),
@@ -269,7 +275,7 @@ func (c *CredentialConsumer) replace(ctx context.Context, tx pgx.Tx, event outbo
 	}
 	date := data.EffectiveDate
 	if date == "" {
-		date = event.Time.UTC().Format("2006-01-02")
+		date = localDay(c.pack, event.Time)
 	}
 	inputs, err := credential.SupersedeTx(ctx, tx, taxpayer, registration, date, c.clock.Now())
 	if err != nil {

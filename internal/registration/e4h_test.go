@@ -96,8 +96,8 @@ func TestE4hCase1GivenVATEnding18JuneAndCaseOpened20JuneThenDue30JuneAndJulyCanc
 	refreshBalances(t, fx.s, fx.vat.Reference)
 
 	statusReq := e4hProposeClose(t, fx, "CESS-E4H-1", "2026-06-18")
-	if statusReq.CreatedAt.UTC().Format("2006-01-02") != "2026-06-20" {
-		t.Fatalf("case opening day = %s, want 2026-06-20", statusReq.CreatedAt.UTC().Format("2006-01-02"))
+	if localDay(nil, statusReq.CreatedAt) != "2026-06-20" {
+		t.Fatalf("case opening day = %s, want 2026-06-20", localDay(nil, statusReq.CreatedAt))
 	}
 	dispatchClosure(t, fx.s)
 	instructions := fx.filing.FinalPeriodInstructions()

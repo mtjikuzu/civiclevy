@@ -6,6 +6,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
@@ -40,14 +41,19 @@ func walkInPerson(ctx context.Context, db store.DBTX, app Application) (string, 
 	return id, err
 }
 
-func matchMandates(ctx context.Context, db store.DBTX, exclude string, ids []string, now time.Time, roles sharedRoles) error {
+func matchMandates(ctx context.Context, db store.DBTX, exclude string, ids []string, now time.Time,
+	roles sharedRoles, packs ...*countrypack.Pack) error {
+	var pack *countrypack.Pack
+	if len(packs) > 0 {
+		pack = packs[0]
+	}
 	rows, err := db.Query(ctx, `SELECT DISTINCT c.party,m.kind FROM representative_mandate m
  JOIN taxpayer c ON c.reference=m.client AND c.status='active'
  JOIN taxpayer r ON r.reference=m.representative AND r.status='active'
  JOIN representative_agent a ON a.reference=m.representative_agent AND a.state='verified' AND a.taxpayer=r.reference
  JOIN identity_record i ON i.party=r.party AND i.state='active' AND i.kind='individual'
  WHERE c.party<>$1 AND i.number=ANY($2) AND m.state='accepted' AND m.accepted_at<=$3
- AND m.valid_from<=$4 AND m.valid_until>$4`, exclude, ids, now, now.Format(time.DateOnly))
+ AND m.valid_from<=$4 AND m.valid_until>$4`, exclude, ids, now, localDay(pack, now))
 	if err != nil {
 		return err
 	}

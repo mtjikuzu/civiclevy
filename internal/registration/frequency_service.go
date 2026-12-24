@@ -57,7 +57,7 @@ func (s *Service) changeFrequencyTx(ctx context.Context, tx pgx.Tx, cmd frequenc
 		return c, err
 	}
 	now := s.clock.Now().UTC()
-	if err := projectFrequency(ctx, tx, &data.reg, now.Format(isoDateLayout)); err != nil {
+	if err := projectFrequency(ctx, tx, &data.reg, localDay(s.pack, now)); err != nil {
 		return c, err
 	}
 	if data.reg.Frequency == "" {
@@ -235,7 +235,7 @@ func (s *Service) checkAndReserveFrequency(ctx context.Context, tx pgx.Tx, data 
 	if err != nil {
 		return err
 	}
-	issues := last.issues(c.Frequency, now, s.pack.FrequencyIntervalDays(data.reg.Type))
+	issues := last.issues(c.Frequency, now, s.pack.FrequencyIntervalDays(data.reg.Type), s.pack)
 	if len(issues) > 0 {
 		return refuse(c.Registration, p.Office, validationError(issues))
 	}

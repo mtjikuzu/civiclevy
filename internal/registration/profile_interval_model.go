@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/party"
 )
@@ -43,12 +44,16 @@ type profileIntervalRecordInput struct {
 	Reason        string
 }
 
-func resolveEffectiveDate(requested string, now time.Time) string {
+func resolveEffectiveDate(requested string, now time.Time, packs ...*countrypack.Pack) string {
 	requested = strings.TrimSpace(requested)
 	if requested != "" {
 		return requested
 	}
-	return now.UTC().Format(time.DateOnly)
+	var pack *countrypack.Pack
+	if len(packs) > 0 {
+		pack = packs[0]
+	}
+	return localDay(pack, now)
 }
 
 func profileRevisionFieldChanges(previous *party.Profile, next party.Profile) ([]fieldDifference, error) {

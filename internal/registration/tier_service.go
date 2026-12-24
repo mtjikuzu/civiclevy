@@ -268,7 +268,7 @@ func (s *Service) checkAmendmentChanges(ctx context.Context, tx pgx.Tx, app *App
 	if !found {
 		return false, nil
 	}
-	if err := s.checkYearEnd(ctx, tx, app, base, resolveEffectiveDate("", now)); err != nil {
+	if err := s.checkYearEnd(ctx, tx, app, base, resolveEffectiveDate("", now, s.pack)); err != nil {
 		return false, err
 	}
 	changes, err := diffProfileValues(base, app.Profile)

@@ -25,7 +25,7 @@ func checkConsultation(t *testing.T, s *testServer, number string, body []byte) 
 	if err := json.Unmarshal(body, &reply); err != nil {
 		t.Fatal(err)
 	}
-	if reply.AnswerTime != s.clock.Now().UTC().Format(time.RFC3339Nano) {
+	if reply.AnswerTime != s.clock.Now().In(time.UTC).Format(time.RFC3339Nano) {
 		t.Fatalf("unexpected answer time %q", reply.AnswerTime)
 	}
 	pub, err := hex.DecodeString(s.pack.Credential.PublicKey)
