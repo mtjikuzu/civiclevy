@@ -81,11 +81,21 @@ ALTER DEFAULT PRIVILEGES FOR ROLE civiclevy_owner IN SCHEMA core GRANT USAGE ON 
 DO $$
 DECLARE
     database_name text := current_database();
+    role_name text;
+    attempt integer;
 BEGIN
-    EXECUTE format('ALTER ROLE civiclevy_owner IN DATABASE %I SET search_path = registry, core',
-        database_name);
-    EXECUTE format('ALTER ROLE civiclevy_runtime IN DATABASE %I SET search_path = registry, core',
-        database_name);
+    FOREACH role_name IN ARRAY ARRAY['civiclevy_owner', 'civiclevy_runtime'] LOOP
+        FOR attempt IN 1..100 LOOP
+            BEGIN
+                EXECUTE format('ALTER ROLE %I IN DATABASE %I SET search_path = registry, core',
+                    role_name, database_name);
+                EXIT;
+            EXCEPTION
+                WHEN SQLSTATE 'XX000' OR SQLSTATE '40001' OR SQLSTATE '40P01' THEN
+                    PERFORM pg_sleep(0.01);
+            END;
+        END LOOP;
+    END LOOP;
 END;
 $$;
 -- +goose StatementEnd

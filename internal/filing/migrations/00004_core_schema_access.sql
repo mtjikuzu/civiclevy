@@ -12,9 +12,20 @@
 DO $$
 DECLARE
     database_name text := current_database();
+    attempts_left integer := 100;
 BEGIN
-    EXECUTE format('ALTER ROLE civiclevy_filing_runtime IN DATABASE %I SET search_path = filing, core',
-        database_name);
+    WHILE attempts_left > 0 LOOP
+        attempts_left := attempts_left - 1;
+        BEGIN
+            EXECUTE format(
+                'ALTER ROLE civiclevy_filing_runtime IN DATABASE %I SET search_path = filing, core',
+                database_name);
+            EXIT;
+        EXCEPTION
+            WHEN SQLSTATE 'XX000' OR SQLSTATE '40001' OR SQLSTATE '40P01' THEN
+                PERFORM pg_sleep(0.01);
+        END;
+    END LOOP;
 END;
 $$;
 -- +goose StatementEnd
