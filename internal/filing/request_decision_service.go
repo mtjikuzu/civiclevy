@@ -1,0 +1,469 @@
+package filing
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/approval"
+	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+)
+
+var decisionStaffRoles = []auth.Role{
+	auth.RoleMaker, auth.RoleChecker, auth.RoleAuditor,
+	auth.RoleSupervisor, auth.RoleCommissioner, auth.RoleService,
+}
+
+// DecideRequest records one vote on a proposed filing request and applies the
+// completing decision in the same transaction.
+func (s *RequestService) DecideRequest(ctx context.Context, actor auth.Principal,
+	ref string, in RequestDecisionInput,
+) (RequestView, error) {
+	if err := requireDecisionActor(actor); err != nil {
+		return RequestView{}, err
+	}
+	decision, reason, err := validateDecisionInput(in)
+	if err != nil {
+		return RequestView{}, err
+	}
+	if s == nil || s.store == nil {
+		return RequestView{}, errors.New("filing store unavailable")
+	}
+	if s.pack == nil {
+		return RequestView{}, errors.New("filing pack unavailable")
+	}
+	now := s.clock.Now().UTC()
+	day, err := s.pack.LocalDay(now)
+	if err != nil {
+		return RequestView{}, fmt.Errorf("filing decision local day: %w", err)
+	}
+	var out RequestView
+	err = s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		view, err := s.decideRequestTx(ctx, tx, actor, ref, decision, reason, in.Revision, day, now)
+		if err != nil {
+			return err
+		}
+		out = view
+		return nil
+	})
+	if err != nil {
+		return RequestView{}, err
+	}
+	return out, nil
+}
+
+type decisionContext struct {
+	req    Request
+	record obligationRecord
+	now    time.Time
+	day    string
+	actor  auth.Principal
+}
+
+func (s *RequestService) decideRequestTx(ctx context.Context, tx pgx.Tx,
+	actor auth.Principal, ref, decision, reason string, expected *int,
+	day string, now time.Time,
+) (RequestView, error) {
+	req, found, err := loadRequest(ctx, tx, ref, true)
+	if err != nil {
+		return RequestView{}, err
+	}
+	if !found {
+		return RequestView{}, domain.ErrNotFound
+	}
+	if err := checkDeciderSeparation(ctx, tx, actor, req); err != nil {
+		return RequestView{}, err
+	}
+	record, err := loadDecisionSubject(ctx, tx, req)
+	if err != nil {
+		return RequestView{}, err
+	}
+	if err := checkDecisionScope(actor, req, record, s.pack); err != nil {
+		return RequestView{}, err
+	}
+	if err := checkDecisionState(req, expected); err != nil {
+		return RequestView{}, err
+	}
+	review, err := approvalReviewFor(ctx, tx, req, s.pack)
+	if err != nil {
+		return RequestView{}, err
+	}
+	stored, err := loadStoredVotes(ctx, tx, req.Reference)
+	if err != nil {
+		return RequestView{}, err
+	}
+	next, err := nextDecisionLevel(review, stored, actor)
+	if err != nil {
+		return RequestView{}, err
+	}
+	switch decision {
+	case RequestDecisionApprove:
+		return s.approveRequest(ctx, tx, decisionContext{
+			req: req, record: record, now: now, day: day, actor: actor,
+		}, review, stored, next, reason)
+	case RequestDecisionReject, RequestDecisionSendBack:
+		return s.endRequest(ctx, tx, decisionContext{
+			req: req, record: record, now: now, day: day, actor: actor,
+		}, next.level, decision, reason)
+	default:
+		return RequestView{}, fmt.Errorf("unsupported decision %q", decision)
+	}
+}
+
+func requireDecisionActor(actor auth.Principal) error {
+	if actor.ID == "" || !actor.HasAnyRole(decisionStaffRoles...) {
+		return domain.NewForbidden(domain.ReasonRoleMissing, "/roles",
+			"caller lacks a role that may decide filing requests")
+	}
+	return nil
+}
+
+func checkDeciderSeparation(ctx context.Context, tx pgx.Tx,
+	actor auth.Principal, req Request,
+) error {
+	if req.ProposedBy == string(actor.ID) {
+		return separationForbidden()
+	}
+	var contributor bool
+	if err := tx.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM request_contributor
+		 WHERE request = $1 AND principal = $2)`,
+		req.Reference, string(actor.ID)).Scan(&contributor); err != nil {
+		return fmt.Errorf("check request contributor for %s: %w", req.Reference, err)
+	}
+	if contributor {
+		return separationForbidden()
+	}
+	return nil
+}
+
+func separationForbidden() error {
+	return domain.NewForbidden(domain.ReasonSeparationOfDuties, requestPointerDecider,
+		"the caller proposed or contributed to this request and may not decide it")
+}
+
+func loadDecisionSubject(ctx context.Context, tx pgx.Tx,
+	req Request,
+) (obligationRecord, error) {
+	if req.Kind != RequestKindExtension || req.SubjectKind != RequestSubjectObligation {
+		return obligationRecord{}, fmt.Errorf("unsupported request %s kind %q", req.Reference, req.Kind)
+	}
+	record, found, err := loadObligationForRequest(ctx, tx, req.SubjectReference)
+	if err != nil {
+		return obligationRecord{}, err
+	}
+	if !found {
+		return obligationRecord{}, domain.ErrNotFound
+	}
+	return record, nil
+}
+
+func checkDecisionScope(actor auth.Principal, req Request,
+	record obligationRecord, pack *countrypack.Pack,
+) error {
+	office := string(actor.Office)
+	if office == "" || !actor.OfficeScoped(actor.Office) ||
+		!RequestDecidableBy(req.Office, record.Office, office, true) ||
+		!StaffScopeAllows(actor, Assignment{Office: office, Segment: record.Segment}, pack) {
+		return domain.NewForbidden(domain.ReasonOfficeScope, "/office",
+			"the request is outside the caller's office or segment scope")
+	}
+	return nil
+}
+
+func checkDecisionState(req Request, expected *int) error {
+	if req.State != RequestStateProposed {
+		return domain.NewConflict(domain.ReasonInvalidState, requestPointerRequest,
+			"only a proposed request can be decided")
+	}
+	if expected != nil && *expected != req.Revision {
+		return domain.NewConflict(domain.ReasonStaleRevision, "/revision",
+			"revision does not match the current request revision")
+	}
+	return nil
+}
+
+func approvalReviewFor(ctx context.Context, tx pgx.Tx, req Request,
+	pack *countrypack.Pack,
+) (approval.Review, error) {
+	review, err := loadPinnedApproval(req, pack)
+	if err != nil {
+		return approval.Review{}, err
+	}
+	review.Maker = domain.PrincipalID(req.ProposedBy)
+	review.Contributors, err = loadRequestContributors(ctx, tx, req.Reference)
+	if err != nil {
+		return approval.Review{}, err
+	}
+	return review, nil
+}
+
+func loadRequestContributors(ctx context.Context, tx pgx.Tx,
+	ref string,
+) ([]domain.PrincipalID, error) {
+	rows, err := tx.Query(ctx,
+		`SELECT principal FROM request_contributor WHERE request = $1 ORDER BY principal`, ref)
+	if err != nil {
+		return nil, fmt.Errorf("list contributors for %s: %w", ref, err)
+	}
+	defer rows.Close()
+	var out []domain.PrincipalID
+	for rows.Next() {
+		var principal string
+		if err := rows.Scan(&principal); err != nil {
+			return nil, fmt.Errorf("scan contributor for %s: %w", ref, err)
+		}
+		out = append(out, domain.PrincipalID(principal))
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate contributors for %s: %w", ref, err)
+	}
+	return out, nil
+}
+
+type storedVote struct {
+	level    int
+	voter    string
+	decision string
+	reason   string
+}
+
+func loadStoredVotes(ctx context.Context, tx pgx.Tx,
+	ref string,
+) ([]storedVote, error) {
+	rows, err := tx.Query(ctx,
+		`SELECT level, voter, decision, reason FROM request_vote
+		 WHERE request = $1 ORDER BY id`, ref)
+	if err != nil {
+		return nil, fmt.Errorf("list votes for %s: %w", ref, err)
+	}
+	defer rows.Close()
+	var votes []storedVote
+	for rows.Next() {
+		var vote storedVote
+		if err := rows.Scan(&vote.level, &vote.voter, &vote.decision, &vote.reason); err != nil {
+			return nil, fmt.Errorf("scan vote for %s: %w", ref, err)
+		}
+		votes = append(votes, vote)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate votes for %s: %w", ref, err)
+	}
+	return votes, nil
+}
+
+type nextLevel struct {
+	level int
+	role  string
+}
+
+func nextDecisionLevel(review approval.Review, votes []storedVote,
+	actor auth.Principal,
+) (nextLevel, error) {
+	chain := review.Schedule.Chain
+	existing, err := approvalVotes(chain, votes)
+	if err != nil {
+		return nextLevel{}, err
+	}
+	progress, err := review.Evaluate(existing)
+	if err != nil {
+		return nextLevel{}, decisionApprovalError(err)
+	}
+	if progress.Complete {
+		return nextLevel{}, domain.NewConflict(domain.ReasonInvalidState, requestPointerRequest,
+			"the request approval chain is already complete")
+	}
+	level := nextLevelIndex(chain, votes)
+	if level == 0 {
+		return nextLevel{}, domain.NewConflict(domain.ReasonInvalidState, requestPointerRequest,
+			"the request approval chain has no outstanding level")
+	}
+	if !actor.HasRole(auth.Role(progress.NextRole)) {
+		return nextLevel{}, domain.NewForbidden(domain.ReasonRoleMissing, "/roles",
+			"caller lacks the role required by the next approval level")
+	}
+	for _, vote := range votes {
+		if vote.voter == string(actor.ID) {
+			return nextLevel{}, domain.NewConflict(domain.ReasonInvalidState, requestPointerRequest,
+				"the caller has already voted on this request")
+		}
+	}
+	return nextLevel{level: level, role: progress.NextRole}, nil
+}
+
+func approvalVotes(chain []approval.Level, votes []storedVote) ([]approval.Vote, error) {
+	out := make([]approval.Vote, 0, len(votes))
+	for _, vote := range votes {
+		if vote.decision != RequestDecisionApprove || vote.level < 1 || vote.level > len(chain) {
+			return nil, fmt.Errorf("stored vote at level %d has decision %q", vote.level, vote.decision)
+		}
+		out = append(out, approval.Vote{
+			Signer: domain.PrincipalID(vote.voter), Role: chain[vote.level-1].Role,
+		})
+	}
+	return out, nil
+}
+
+func nextLevelIndex(chain []approval.Level, votes []storedVote) int {
+	counts := make(map[int]int, len(chain))
+	for _, vote := range votes {
+		counts[vote.level]++
+	}
+	for index, level := range chain {
+		number := index + 1
+		if counts[number] < level.Minimum {
+			return number
+		}
+	}
+	return 0
+}
+
+func decisionApprovalError(err error) error {
+	if errors.Is(err, approval.ErrParticipant) {
+		return separationForbidden()
+	}
+	return domain.NewConflict(domain.ReasonInvalidState, requestPointerRequest,
+		"the approval votes do not fit the pinned chain")
+}
+
+func (s *RequestService) approveRequest(ctx context.Context, tx pgx.Tx,
+	d decisionContext, review approval.Review, stored []storedVote, next nextLevel,
+	reason string,
+) (RequestView, error) {
+	existing, err := approvalVotes(review.Schedule.Chain, stored)
+	if err != nil {
+		return RequestView{}, err
+	}
+	progress, err := review.Evaluate(append(existing, approval.Vote{
+		Signer: actorID(d.actor), Role: next.role,
+	}))
+	if err != nil {
+		return RequestView{}, decisionApprovalError(err)
+	}
+	payload, err := decodeExtensionPayload(d.req)
+	if err != nil {
+		return RequestView{}, err
+	}
+	if progress.Complete {
+		if err := checkExtensionSubjectChanged(ctx, tx, d.req, payload, d.record); err != nil {
+			return RequestView{}, err
+		}
+	}
+	if err := insertVote(ctx, tx, d.req.Reference, next.level, d.actor, RequestDecisionApprove, reason, d.now); err != nil {
+		return RequestView{}, err
+	}
+	if !progress.Complete {
+		if err := moveRequestState(ctx, tx, &d.req, RequestStateProposed,
+			requestCauseVoted, d.actor, d.now); err != nil {
+			return RequestView{}, err
+		}
+		return s.requestViewAfter(ctx, tx, d.req)
+	}
+	effect, err := applyExtensionApproval(ctx, tx, d, payload)
+	if err != nil {
+		return RequestView{}, err
+	}
+	if err := moveRequestState(ctx, tx, &d.req, RequestStateApproved,
+		requestCauseApproved, d.actor, d.now); err != nil {
+		return RequestView{}, err
+	}
+	if err := publishExtensionDecision(ctx, tx, d, decisionEvent{
+		decision: RequestStateApproved, reason: reason,
+		previous: effect.previousDue, next: effect.newDue,
+	}); err != nil {
+		return RequestView{}, err
+	}
+	return s.requestViewAfter(ctx, tx, d.req)
+}
+
+func (s *RequestService) endRequest(ctx context.Context, tx pgx.Tx,
+	d decisionContext, level int, decision, reason string,
+) (RequestView, error) {
+	if err := insertVote(ctx, tx, d.req.Reference, level, d.actor, decision, reason, d.now); err != nil {
+		return RequestView{}, err
+	}
+	toState, cause := RequestStateRejected, requestCauseRejected
+	if decision == RequestDecisionSendBack {
+		toState, cause = RequestStateSentBack, requestCauseSentBack
+	}
+	if err := moveRequestState(ctx, tx, &d.req, toState, cause, d.actor, d.now); err != nil {
+		return RequestView{}, err
+	}
+	if err := publishExtensionDecision(ctx, tx, d, decisionEvent{
+		decision: toState, reason: reason,
+	}); err != nil {
+		return RequestView{}, err
+	}
+	return s.requestViewAfter(ctx, tx, d.req)
+}
+
+func actorID(actor auth.Principal) domain.PrincipalID {
+	return actor.ID
+}
+
+func decodeExtensionPayload(req Request) (ExtensionPayload, error) {
+	var payload ExtensionPayload
+	if err := json.Unmarshal(req.Payload, &payload); err != nil {
+		return ExtensionPayload{}, fmt.Errorf("decode extension payload for %s: %w", req.Reference, err)
+	}
+	return payload, nil
+}
+
+func insertVote(ctx context.Context, tx pgx.Tx, request string, level int,
+	actor auth.Principal, decision, reason string, now time.Time,
+) error {
+	_, err := tx.Exec(ctx,
+		`INSERT INTO request_vote (request, level, voter, decision, reason, recorded_at)
+		 VALUES ($1, $2, $3, $4, $5, $6)`,
+		request, level, string(actor.ID), decision, reason, now.UTC())
+	if err != nil {
+		return fmt.Errorf("insert request vote for %s: %w", request, err)
+	}
+	return nil
+}
+
+func moveRequestState(ctx context.Context, tx pgx.Tx, req *Request,
+	toState, cause string, actor auth.Principal, now time.Time,
+) error {
+	fromState := req.State
+	tag, err := tx.Exec(ctx,
+		`UPDATE request SET state = $2, revision = revision + 1
+		 WHERE reference = $1 AND revision = $3 AND state = $4`,
+		req.Reference, toState, req.Revision, fromState)
+	if err != nil {
+		return fmt.Errorf("move request %s to %s: %w", req.Reference, toState, err)
+	}
+	if tag.RowsAffected() != 1 {
+		return domain.NewConflict(domain.ReasonStaleRevision, "/revision",
+			"request changed before the decision committed")
+	}
+	sequence, err := nextRequestHistorySequence(ctx, tx, req.Reference)
+	if err != nil {
+		return err
+	}
+	if err := appendRequestHistory(ctx, tx, requestHistoryInsert{
+		request: req.Reference, sequence: sequence, fromState: fromState,
+		toState: toState, cause: cause, actor: string(actor.ID), at: now,
+	}); err != nil {
+		return err
+	}
+	req.State = toState
+	req.Revision++
+	return nil
+}
+
+func (s *RequestService) requestViewAfter(ctx context.Context, tx pgx.Tx,
+	req Request,
+) (RequestView, error) {
+	history, err := loadRequestHistory(ctx, tx, req.Reference)
+	if err != nil {
+		return RequestView{}, err
+	}
+	return buildRequestView(req, history)
+}

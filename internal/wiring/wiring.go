@@ -225,6 +225,7 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 				server.WithRoute(filing.TaxpayerObligationsPath, obligations),
 				server.WithRoute(filing.ExtensionRequestsPath, requests),
 				server.WithRoute(filing.FilingRequestsPath, requests),
+				server.WithRoute(filing.FilingRequestDecisionPath, requests),
 				server.WithRoute(filing.FilingRequestWithdrawalPath, requests),
 			)
 		}

@@ -22,8 +22,9 @@ type ApprovalBand struct {
 }
 
 const (
-	approvalSetting = "approvalSchedules"
-	supervisorRole  = "supervisor"
+	approvalSetting   = "approvalSchedules"
+	filingApprovalKey = "filing.approvals"
+	supervisorRole    = "supervisor"
 )
 
 func (p *Pack) checkApprovalSchedules() error {
@@ -42,6 +43,31 @@ func (p *Pack) ApprovalReview(name string) (approval.Review, error) {
 	if !ok || strings.TrimSpace(name) == "" {
 		return approval.Review{}, invalid(approvalSetting, reasonMissingCode)
 	}
+	return p.reviewFromSchedule(raw, approvalSetting)
+}
+
+// ApprovalRoles returns the pack's role catalogue for approval schedule
+// validation.
+func (p *Pack) ApprovalRoles() []string {
+	return p.approvalRoles()
+}
+
+// FilingApproval returns the pinned approval chain for one Filing request
+// kind. Filing approvals are non-monetary chains in the shape approval
+// evaluates.
+func (p *Pack) FilingApproval(kind string) (approval.Review, error) {
+	raw, ok := p.Filing.Approvals[kind]
+	if !ok || strings.TrimSpace(kind) == "" {
+		return approval.Review{}, invalid(filingApprovalKey, reasonMissingCode)
+	}
+	setting := filingApprovalKey + "." + kind
+	if raw.Bands != nil {
+		return approval.Review{}, invalid(setting, "filing approvals use a chain, not bands")
+	}
+	return p.reviewFromSchedule(raw, setting)
+}
+
+func (p *Pack) reviewFromSchedule(raw ApprovalSchedule, setting string) (approval.Review, error) {
 	var r approval.Review
 	r.Roles = p.approvalRoles()
 	r.Schedule.Chain = slices.Clone(raw.Chain)
@@ -56,7 +82,7 @@ func (p *Pack) ApprovalReview(name string) (approval.Review, error) {
 		r.Schedule.Bands[i] = band
 	}
 	if err := r.Schedule.Validate(r.Roles); err != nil {
-		return approval.Review{}, invalid(approvalSetting, err.Error())
+		return approval.Review{}, invalid(setting, err.Error())
 	}
 	return r, nil
 }

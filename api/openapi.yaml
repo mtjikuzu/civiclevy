@@ -202,6 +202,7 @@ info:
     - `extension_already_pending`
     - `obligation_already_filed`
     - `request_already_open`
+    - `request_changed`
 
     ## Public issuer resource
     Outside the authenticated business API, GET `/credentials/status` returns
@@ -1019,6 +1020,51 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/filing-requests/{request}/decision:
+    parameters:
+      - name: request
+        in: path
+        required: true
+        description: Filing request reference.
+        schema: { type: string }
+        example: request-example-1
+    post:
+      operationId: post_api_v1_filing_requests_request_decision
+      tags: [Filing]
+      summary: Decide a filing request
+      description: Records one officer vote on a proposed filing request against the approval chain pinned when it was proposed. An approving vote that completes the chain moves an extension due date, returns an overdue obligation to its clock state and publishes the due-date change. A rejection needs a reason. The proposer or a contributor may not decide; another state answers 409 invalid_state and a changed obligation answers 409 request_changed.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [maker, checker, auditor, supervisor, commissioner, service]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: true
+        requires_principal: true
+        description: An officer whose role satisfies the request's pinned approval chain and whose active office is in the request's office or segment scope. The proposer or a contributor receives 403 separation_of_duties; a caller without the required role receives 403 role_missing; an out-of-scope office receives 403 office_scope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FilingRequestDecision' }
+            examples:
+              example: { $ref: '#/components/examples/FilingRequestDecisionExample' }
+      responses:
+        '200':
+          description: Decided filing request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FilingRequest' }
+              examples:
+                example: { $ref: '#/components/examples/FilingRequestExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
   /api/v1/filing-requests/{request}/withdrawal:
     parameters:
@@ -10132,6 +10178,7 @@ components:
         - extension_already_pending
         - obligation_already_filed
         - request_already_open
+        - request_changed
 
     ForbiddenReason:
       type: string
@@ -10139,6 +10186,7 @@ components:
       enum:
         - office_scope
         - role_missing
+        - separation_of_duties
     Choice:
       type: object
       required: [code, label]
@@ -13185,7 +13233,7 @@ components:
         due_date: { type: string, format: date, description: Due date stated by an instruction when present. }
     Obligation:
       type: object
-      required: [reference, registration_reference, return_type, tax_type, period_start, period_end, opens_on, statutory_due_date, effective_due_date, extended, state, revision, view_stale]
+      required: [reference, registration_reference, return_type, tax_type, period_start, period_end, opens_on, statutory_due_date, effective_due_date, extended, extensions_used, state, revision, view_stale]
       properties:
         reference: { type: string }
         registration_reference: { type: string }
@@ -13198,6 +13246,7 @@ components:
         effective_due_date: { type: string, format: date }
         extended: { type: boolean }
         extended_due_date: { type: string, format: date }
+        extensions_used: { type: integer, minimum: 0 }
         state: { type: string, enum: [scheduled, open, overdue, escalated, filed, cancelled, waived] }
         days_remaining: { type: integer, minimum: 0 }
         days_overdue: { type: integer, minimum: 1 }
@@ -13271,6 +13320,14 @@ components:
         cause: { type: string }
         actor: { type: string }
         recorded_at: { type: string, format: date-time }
+    FilingRequestDecision:
+      type: object
+      required: [decision]
+      additionalProperties: false
+      properties:
+        decision: { type: string, enum: [approve, reject, send_back] }
+        reason: { type: string, maxLength: 500, description: Decision reason; required for a rejection. }
+        revision: { type: integer, minimum: 1, description: Optional expected request revision for optimistic concurrency. }
     ReturnDefinition:
       type: object
       required: [return_type, version, edition, effective_from, fields, tax_due_field, nil_template, channels]
@@ -15111,6 +15168,7 @@ components:
         statutory_due_date: '2027-01-20'
         effective_due_date: '2027-01-20'
         extended: false
+        extensions_used: 0
         state: open
         days_remaining: 19
         revision: 1
@@ -15131,6 +15189,7 @@ components:
             statutory_due_date: '2027-01-20'
             effective_due_date: '2027-01-20'
             extended: false
+            extensions_used: 0
             state: open
             days_remaining: 19
             revision: 1
@@ -15145,6 +15204,11 @@ components:
       value:
         revision: 1
         reason: No longer needed
+    FilingRequestDecisionExample:
+      value:
+        decision: approve
+        reason: Additional time is warranted
+        revision: 1
     FilingRequestExample:
       value:
         reference: request-example-1

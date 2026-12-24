@@ -106,6 +106,7 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		server.WithRoute(filing.TaxpayerObligationsPath, obligations),
 		server.WithRoute(filing.ExtensionRequestsPath, requests),
 		server.WithRoute(filing.FilingRequestsPath, requests),
+		server.WithRoute(filing.FilingRequestDecisionPath, requests),
 		server.WithRoute(filing.FilingRequestWithdrawalPath, requests),
 		server.WithRoute(filing.DerivationComparisonsPath, filing.NewComparisonHandler(nil)),
 		server.WithRoute("/api/v1/pack", countrypack.NewHandler(pack)),

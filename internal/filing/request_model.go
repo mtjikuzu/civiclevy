@@ -31,6 +31,8 @@ const (
 	requestPointerReason   = "/reason"
 	requestPointerSubject  = "/obligation"
 	reasonExtensionTooLate = "extension_too_late"
+	reasonTooLong          = "too_long"
+	detailReasonTooLong    = "reason must be at most 500 characters"
 )
 
 // RequestHistoryEntry is one append-only request state history row.
@@ -111,6 +113,7 @@ type Request struct {
 	ProposedBy       string
 	Office           string
 	Payload          []byte
+	Schedule         []byte
 	Reason           string
 	Revision         int
 }
@@ -131,8 +134,8 @@ func validateExtensionRequest(reason string, requested *int,
 		})
 	} else if len(trimmed) > requestReasonMaxLength {
 		issues = append(issues, RequestIssue{
-			Pointer: requestPointerReason, Reason: "too_long",
-			Detail: "reason must be at most 500 characters",
+			Pointer: requestPointerReason, Reason: reasonTooLong,
+			Detail: detailReasonTooLong,
 		})
 	}
 	days := ext.Days
@@ -155,8 +158,8 @@ func validateWithdrawalRequest(in RequestWithdrawalInput) error {
 	trimmed := strings.TrimSpace(in.Reason)
 	if len(trimmed) > requestReasonMaxLength {
 		return &RequestValidationError{Issues: []RequestIssue{{
-			Pointer: requestPointerReason, Reason: "too_long",
-			Detail: "reason must be at most 500 characters",
+			Pointer: requestPointerReason, Reason: reasonTooLong,
+			Detail: detailReasonTooLong,
 		}}}
 	}
 	return nil

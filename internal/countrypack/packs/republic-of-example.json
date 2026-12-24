@@ -28,6 +28,13 @@
   },
   "name": "Republic of Example",
   "filing": {
+    "approvals": {
+      "extension": {
+        "chain": [
+          { "role": "checker", "minimum": 1 }
+        ]
+      }
+    },
     "extensions": {
       "maxPerObligation": 1,
       "days": 30,

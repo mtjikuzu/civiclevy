@@ -16,6 +16,7 @@ import (
 const (
 	ExtensionRequestsPath        = "/api/v1/obligations/{obligation}/extension-requests"
 	FilingRequestsPath           = "/api/v1/filing-requests/{request}"
+	FilingRequestDecisionPath    = "/api/v1/filing-requests/{request}/decision"
 	FilingRequestWithdrawalPath  = "/api/v1/filing-requests/{request}/withdrawal"
 	filingRequestAccessOwnerMode = "owner"
 )
@@ -26,6 +27,18 @@ var requestAccess = httproute.Access{
 	Office:            accessNoneValue,
 	RequiresPrincipal: true,
 	Description:       "The taxpayer applicant owner of the obligation or the owner who proposed the filing request. Another applicant receives 404; a caller without the applicant role receives 403 role_missing.",
+}
+
+var requestDecisionAccess = httproute.Access{
+	Roles: []string{
+		string(auth.RoleMaker), string(auth.RoleChecker), string(auth.RoleAuditor),
+		string(auth.RoleSupervisor), string(auth.RoleCommissioner), string(auth.RoleService),
+	},
+	Ownership:         accessNoneValue,
+	Office:            "staff_scope",
+	SeparationOfDuty:  true,
+	RequiresPrincipal: true,
+	Description:       "An officer whose role satisfies the request's pinned approval chain and whose active office is in the request's office or segment scope. The proposer or a contributor receives 403 separation_of_duties; a caller without the required role receives 403 role_missing; an out-of-scope office receives 403 office_scope.",
 }
 
 type requestHandler struct {
@@ -39,6 +52,7 @@ func NewRequestHandler(st *store.Store, pack *countrypack.Pack, c clock.Clock) h
 	mux := httproute.NewMux()
 	mux.Handle(ExtensionRequestsPath, h.handleCreateExtension, httproute.POST(requestAccess))
 	mux.Handle(FilingRequestsPath, h.handleGet, httproute.GET(requestAccess))
+	mux.Handle(FilingRequestDecisionPath, h.handleDecision, httproute.POST(requestDecisionAccess))
 	mux.Handle(FilingRequestWithdrawalPath, h.handleWithdrawal, httproute.POST(requestAccess))
 	mux.HandleUnattended("/", h.handleNotFound)
 	return mux
@@ -76,6 +90,31 @@ func (h requestHandler) handleGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view, err := h.svc.GetRequest(r.Context(), actor, r.PathValue("request"))
+	if err != nil {
+		writeRequestError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, view)
+}
+
+func (h requestHandler) handleDecision(w http.ResponseWriter, r *http.Request) {
+	if !requireRequestMethod(w, r, http.MethodPost) {
+		return
+	}
+	actor, ok := requestPrincipal(w, r)
+	if !ok {
+		return
+	}
+	if err := requireDecisionActor(actor); err != nil {
+		writeRequestError(w, r, err)
+		return
+	}
+	var in RequestDecisionInput
+	if err := api.DecodeJSON(r, &in); err != nil {
+		api.WriteErrorProblem(w, r, err)
+		return
+	}
+	view, err := h.svc.DecideRequest(r.Context(), actor, r.PathValue("request"), in)
 	if err != nil {
 		writeRequestError(w, r, err)
 		return
