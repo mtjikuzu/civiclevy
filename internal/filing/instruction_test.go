@@ -594,64 +594,63 @@ func TestF3aComparisonHandlerListsAndFiltersDisagreements(t *testing.T) {
 	checker := auth.Principal{ID: "principal-checker-a", Roles: []auth.Role{auth.RoleChecker},
 		Office: "A", Offices: []auth.Office{"A"}}
 
-	rec := comparisonRequest(t, handler, http.MethodGet, filing.DerivationComparisonsPath, checker)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("list status = %d; body=%s", rec.Code, rec.Body.String())
-	}
-	var list []filing.DerivationComparison
-	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
-		t.Fatalf("decode comparison list: %v; body=%s", err, rec.Body.String())
-	}
+	list := comparisonList(t, handler, filing.DerivationComparisonsPath, checker)
 	if len(list) != 2 || list[0].Reference != "ref-differ" || list[0].Result != filing.ComparisonDiffer ||
 		list[0].InstructionPeriods[0].Start != "2027-01-01" || list[0].DerivedPeriods[0].Start != "2027-01-02" {
 		t.Fatalf("comparison list = %+v, want both rows newest first with both period lists", list)
 	}
+	assertComparisonFilters(t, handler, checker)
+	assertComparisonErrors(t, handler, checker)
+}
 
-	filtered := comparisonRequest(t, handler, http.MethodGet,
-		filing.DerivationComparisonsPath+"?result=differ", checker)
-	if filtered.Code != http.StatusOK {
-		t.Fatalf("filtered status = %d; body=%s", filtered.Code, filtered.Body.String())
+func comparisonList(t *testing.T, handler http.Handler, target string,
+	principal auth.Principal,
+) []filing.DerivationComparison {
+	t.Helper()
+	rec := comparisonRequest(t, handler, http.MethodGet, target, principal)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("%s status = %d, want 200; body=%s", target, rec.Code, rec.Body.String())
 	}
-	if err := json.Unmarshal(filtered.Body.Bytes(), &list); err != nil {
-		t.Fatalf("decode filtered list: %v", err)
+	var list []filing.DerivationComparison
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+		t.Fatalf("decode comparison list for %s: %v", target, err)
 	}
-	if len(list) != 1 || list[0].Reference != "ref-differ" || list[0].Kind != filing.InstructionTruncate {
-		t.Fatalf("filtered comparisons = %+v, want only the differ row", list)
-	}
+	return list
+}
 
-	bad := comparisonRequest(t, handler, http.MethodGet,
-		filing.DerivationComparisonsPath+"?result=maybe", checker)
-	if bad.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("invalid filter status = %d, want 422; body=%s", bad.Code, bad.Body.String())
+func assertComparisonFilters(t *testing.T, handler http.Handler, checker auth.Principal) {
+	t.Helper()
+	filtered := comparisonList(t, handler, filing.DerivationComparisonsPath+"?result=differ", checker)
+	if len(filtered) != 1 || filtered[0].Reference != "ref-differ" || filtered[0].Kind != filing.InstructionTruncate {
+		t.Fatalf("filtered comparisons = %+v, want only the differ row", filtered)
 	}
-	badKind := comparisonRequest(t, handler, http.MethodGet,
-		filing.DerivationComparisonsPath+"?kind=unknown", checker)
-	if badKind.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("invalid kind status = %d, want 422; body=%s", badKind.Code, badKind.Body.String())
+	byKind := comparisonList(t, handler, filing.DerivationComparisonsPath+"?kind=truncate", checker)
+	if len(byKind) != 1 || byKind[0].Kind != filing.InstructionTruncate {
+		t.Fatalf("kind-filtered comparisons = %+v, want one truncate row", byKind)
 	}
-	byKind := comparisonRequest(t, handler, http.MethodGet,
-		filing.DerivationComparisonsPath+"?kind=truncate", checker)
-	if byKind.Code != http.StatusOK {
-		t.Fatalf("kind filter status = %d; body=%s", byKind.Code, byKind.Body.String())
-	}
-	if err := json.Unmarshal(byKind.Body.Bytes(), &list); err != nil {
-		t.Fatalf("decode kind-filtered list: %v", err)
-	}
-	if len(list) != 1 || list[0].Kind != filing.InstructionTruncate {
-		t.Fatalf("kind-filtered comparisons = %+v, want one truncate row", list)
-	}
+}
+
+func assertComparisonErrors(t *testing.T, handler http.Handler, checker auth.Principal) {
+	t.Helper()
 	applicant := auth.Principal{ID: "principal-applicant-1", Roles: []auth.Role{auth.RoleApplicant}}
-	if rec := comparisonRequest(t, handler, http.MethodGet, filing.DerivationComparisonsPath, applicant); rec.Code != http.StatusForbidden {
-		t.Fatalf("applicant status = %d, want 403", rec.Code)
+	cases := []struct {
+		method, target string
+		principal      auth.Principal
+		status         int
+		path           string
+	}{
+		{http.MethodGet, filing.DerivationComparisonsPath + "?result=maybe", checker, http.StatusUnprocessableEntity, "invalid result"},
+		{http.MethodGet, filing.DerivationComparisonsPath + "?kind=unknown", checker, http.StatusUnprocessableEntity, "invalid kind"},
+		{http.MethodGet, filing.DerivationComparisonsPath, applicant, http.StatusForbidden, "applicant"},
+		{http.MethodGet, filing.DerivationComparisonsPath, auth.Principal{}, http.StatusUnauthorized, "anonymous"},
+		{http.MethodPost, filing.DerivationComparisonsPath, checker, http.StatusMethodNotAllowed, "POST"},
+		{http.MethodGet, "/not-a-comparison-route", checker, http.StatusNotFound, "unknown path"},
 	}
-	if rec := comparisonRequest(t, handler, http.MethodGet, filing.DerivationComparisonsPath, auth.Principal{}); rec.Code != http.StatusUnauthorized {
-		t.Fatalf("anonymous status = %d, want 401", rec.Code)
-	}
-	if rec := comparisonRequest(t, handler, http.MethodPost, filing.DerivationComparisonsPath, checker); rec.Code != http.StatusMethodNotAllowed {
-		t.Fatalf("POST status = %d, want 405", rec.Code)
-	}
-	if rec := comparisonRequest(t, handler, http.MethodGet, "/not-a-comparison-route", checker); rec.Code != http.StatusNotFound {
-		t.Fatalf("unknown path status = %d, want 404", rec.Code)
+	for _, tc := range cases {
+		rec := comparisonRequest(t, handler, tc.method, tc.target, tc.principal)
+		if rec.Code != tc.status {
+			t.Fatalf("%s status = %d, want %d; body=%s", tc.path, rec.Code, tc.status, rec.Body.String())
+		}
 	}
 	missing := comparisonRequest(t, filing.NewComparisonHandler(nil), http.MethodGet,
 		filing.DerivationComparisonsPath, checker)
