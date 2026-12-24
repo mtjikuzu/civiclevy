@@ -406,7 +406,15 @@ func TestFilingRoleAttributesSearchPathAndOwnership(t *testing.T) {
 	t.Parallel()
 	base, _, _ := openModuleStores(t)
 	conn := connectURL(t, base)
+	assertFilingRoleAttributes(t, conn)
+	assertFilingRoleMembership(t, conn)
+	assertSession(t, connectURL(t, roleURL(t, base, filingRole)), filingRole, filingSchema)
+	assertFilingOwnership(t, conn)
+	assertFilingVersionBoundary(t, conn)
+}
 
+func assertFilingRoleAttributes(t *testing.T, conn *pgx.Conn) {
+	t.Helper()
 	var super, createDB, createRole, inherit, login bool
 	if err := conn.QueryRow(t.Context(), `
 		SELECT rolsuper, rolcreatedb, rolcreaterole, rolinherit, rolcanlogin
@@ -418,6 +426,10 @@ func TestFilingRoleAttributesSearchPathAndOwnership(t *testing.T) {
 		t.Fatalf("Filing role attributes = super=%v createdb=%v createrole=%v inherit=%v login=%v",
 			super, createDB, createRole, inherit, login)
 	}
+}
+
+func assertFilingRoleMembership(t *testing.T, conn *pgx.Conn) {
+	t.Helper()
 	if !queryBool(t, conn, `SELECT pg_has_role('civiclevy_owner', $1, 'MEMBER')`, filingRole) {
 		t.Fatal("owner cannot switch to Filing runtime role")
 	}
@@ -430,9 +442,10 @@ func TestFilingRoleAttributesSearchPathAndOwnership(t *testing.T) {
 	if queryBool(t, conn, `SELECT pg_has_role($1, $2, 'MEMBER')`, registryRole, filingRole) {
 		t.Fatal("registry runtime role is a member of Filing runtime")
 	}
-	direct := connectURL(t, roleURL(t, base, filingRole))
-	assertSession(t, direct, filingRole, filingSchema)
+}
 
+func assertFilingOwnership(t *testing.T, conn *pgx.Conn) {
+	t.Helper()
 	var owner string
 	if err := conn.QueryRow(t.Context(),
 		`SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname = $1`, filingSchema,
@@ -457,6 +470,15 @@ func TestFilingRoleAttributesSearchPathAndOwnership(t *testing.T) {
 		`SELECT count(*) FROM pg_tables WHERE schemaname = $1 AND tablename = 'marker'`, filingSchema); got != 1 {
 		t.Fatalf("Filing marker tables = %d, want 1", got)
 	}
+	if got := queryCount(t, conn, `
+		SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = 'public' AND c.relkind IN ('r','p','f','v','m','S')`); got != 0 {
+		t.Fatalf("objects left in public: %d", got)
+	}
+}
+
+func assertFilingVersionBoundary(t *testing.T, conn *pgx.Conn) {
+	t.Helper()
 	if !queryBool(t, conn, `SELECT has_table_privilege($1, 'filing.goose_db_version', 'SELECT')`, filingRole) {
 		t.Fatal("Filing runtime cannot read its migration version table")
 	}
@@ -464,11 +486,6 @@ func TestFilingRoleAttributesSearchPathAndOwnership(t *testing.T) {
 		if queryBool(t, conn, `SELECT has_table_privilege($1, 'filing.goose_db_version', $2)`, filingRole, privilege) {
 			t.Fatalf("Filing runtime has %s on its version table", privilege)
 		}
-	}
-	if got := queryCount(t, conn, `
-		SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-		WHERE n.nspname = 'public' AND c.relkind IN ('r','p','f','v','m','S')`); got != 0 {
-		t.Fatalf("objects left in public: %d", got)
 	}
 }
 

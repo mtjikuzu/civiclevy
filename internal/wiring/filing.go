@@ -18,7 +18,7 @@ func OpenFilingStore(ctx context.Context, url string, opts ...store.Option) (*st
 		store.WithRuntimeRole(filing.RuntimeRole),
 		store.WithVersionTable(filing.VersionTable),
 		store.WithMigrations(filing.Migrations()),
-		store.WithSchemaOwner(store.OwnerRole),
+		store.WithFilingSchemaBootstrap(),
 	}
 	options = append(options, opts...)
 	return store.New(ctx, url, options...)

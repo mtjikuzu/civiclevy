@@ -74,14 +74,13 @@ const (
 
 // Store wraps a PostgreSQL connection pool and its migrated schema.
 type Store struct {
-	key          protected.Key
-	pool         *pgxpool.Pool
-	db           *sql.DB
-	provider     *goose.Provider
-	expected     int64
-	schema       string
-	schemaOwner  string
-	versionTable string
+	key                   protected.Key
+	pool                  *pgxpool.Pool
+	db                    *sql.DB
+	provider              *goose.Provider
+	expected              int64
+	filingSchemaBootstrap bool
+	versionTable          string
 }
 
 // DBTX is the subset of a database handle or transaction that queries and
@@ -102,13 +101,13 @@ func ReportingPool() Option {
 }
 
 type storeConfig struct {
-	reporting    bool
-	key          protected.Key
-	migrations   fs.FS
-	schema       string
-	schemaOwner  string
-	versionTable string
-	runtimeRole  string
+	reporting             bool
+	key                   protected.Key
+	migrations            fs.FS
+	schema                string
+	versionTable          string
+	runtimeRole           string
+	filingSchemaBootstrap bool
 }
 
 // WithMigrations overrides the embedded migration set with fsys. The
@@ -136,12 +135,12 @@ func WithVersionTable(table string) Option {
 	return func(c *storeConfig) { c.versionTable = table }
 }
 
-// WithSchemaOwner makes Init ensure its schema exists and is owned by owner
-// before goose creates the version table. A module whose first migration
-// creates the schema needs this so goose can create the version table inside
-// the schema before applying that migration.
-func WithSchemaOwner(owner string) Option {
-	return func(c *storeConfig) { c.schemaOwner = owner }
+// WithFilingSchemaBootstrap makes Init ensure the Filing schema exists under
+// the owner role before goose creates the version table. Filing's first
+// migration creates the schema, so the version table needs the schema to exist
+// first to sit inside it.
+func WithFilingSchemaBootstrap() Option {
+	return func(c *storeConfig) { c.filingSchemaBootstrap = true }
 }
 
 // WithoutRuntimeRole leaves the pool on its connection URL's session role.
@@ -223,13 +222,12 @@ func New(ctx context.Context, url string, opts ...Option) (*Store, error) {
 	}
 
 	s := &Store{
-		key:          cfg.key,
-		pool:         pool,
-		db:           db,
-		provider:     provider,
-		schema:       cfg.schema,
-		schemaOwner:  cfg.schemaOwner,
-		versionTable: cfg.versionTable,
+		key:                   cfg.key,
+		pool:                  pool,
+		db:                    db,
+		provider:              provider,
+		filingSchemaBootstrap: cfg.filingSchemaBootstrap,
+		versionTable:          cfg.versionTable,
 	}
 	expected, err := s.expectedVersion()
 	if err != nil {
@@ -244,9 +242,9 @@ func New(ctx context.Context, url string, opts ...Option) (*Store, error) {
 // Init applies the configured migrations in order. It is safe to run more than
 // once: already-applied migrations are skipped.
 func (s *Store) Init(ctx context.Context) error {
-	if s.schemaOwner != "" {
+	if s.filingSchemaBootstrap {
 		if err := s.ensureSchema(ctx); err != nil {
-			return fmt.Errorf("ensure schema %s: %w", s.schema, err)
+			return fmt.Errorf("ensure Filing schema: %w", err)
 		}
 	}
 	if _, err := s.provider.Up(ctx); err != nil {
@@ -255,15 +253,20 @@ func (s *Store) Init(ctx context.Context) error {
 	return nil
 }
 
-// ensureSchema creates the module schema before goose creates its version
+// ensureSchema creates the Filing schema before goose creates its version
 // table inside it. Parallel startups can race on schema creation, so a
 // duplicate-schema error is retried like a concurrent role update.
 func (s *Store) ensureSchema(ctx context.Context) error {
-	stmt := fmt.Sprintf("CREATE SCHEMA IF NOT EXISTS %s AUTHORIZATION %s",
-		pgx.Identifier{s.schema}.Sanitize(), pgx.Identifier{s.schemaOwner}.Sanitize())
+	return retryCatalog(ctx, 100, func(ctx context.Context) error {
+		_, err := s.db.ExecContext(ctx, "CREATE SCHEMA IF NOT EXISTS filing AUTHORIZATION civiclevy_owner")
+		return err
+	})
+}
+
+func retryCatalog(ctx context.Context, attempts int, exec func(context.Context) error) error {
 	var lastErr error
-	for range 100 {
-		_, err := s.db.ExecContext(ctx, stmt)
+	for range attempts {
+		err := exec(ctx)
 		if err == nil {
 			return nil
 		}
@@ -277,7 +280,7 @@ func (s *Store) ensureSchema(ctx context.Context) error {
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
-	return fmt.Errorf("create schema after retries: %w", lastErr)
+	return fmt.Errorf("create Filing schema after retries: %w", lastErr)
 }
 
 func isCatalogRace(err error) bool {
@@ -419,8 +422,6 @@ func (s *Store) Close() {
 	s.pool.Close()
 	if s.provider != nil {
 		_ = s.provider.Close()
-	} else if s.db != nil {
-		_ = s.db.Close()
 	}
 }
 
