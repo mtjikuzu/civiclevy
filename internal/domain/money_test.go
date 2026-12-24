@@ -81,3 +81,28 @@ func TestMoneyExactProduct(t *testing.T) {
 		t.Error("accepted unknown policy")
 	}
 }
+
+func TestMoneyStringFormatsAtScale(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		scale int
+		minor int64
+		want  string
+	}{
+		{scale: 2, minor: 1500000, want: "15000.00"},
+		{scale: 2, minor: -2000000, want: "-20000.00"},
+		{scale: 2, minor: -5, want: "-0.05"},
+		{scale: 2, minor: 0, want: "0.00"},
+		{scale: 0, minor: 42, want: "42"},
+		{scale: 3, minor: 7, want: "0.007"},
+	}
+	for _, tc := range cases {
+		money, err := NewMoney("ABC", tc.scale, tc.minor)
+		if err != nil {
+			t.Fatalf("NewMoney(%d, %d): %v", tc.scale, tc.minor, err)
+		}
+		if got := money.String(); got != tc.want {
+			t.Errorf("Money(%d, %d).String() = %q, want %q", tc.scale, tc.minor, got, tc.want)
+		}
+	}
+}

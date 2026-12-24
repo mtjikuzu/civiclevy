@@ -15,6 +15,18 @@ import (
 // domain.Decimal, dates and text are strings and booleans are bool. The day
 // selects dated rate rows. On any refusal it returns no computed value.
 func Evaluate(def Definition, inputs map[string]any, day string, policy Policy) (map[string]any, error) {
+	return evaluate(def, inputs, day, policy, false)
+}
+
+// EvaluateAvailable computes every declared computation whose inputs are
+// present. A computation blocked by a missing input is skipped so an
+// incomplete draft can still be checked; a present input or a missing dated
+// rule is still refused. It never returns a partial map on a refusal.
+func EvaluateAvailable(def Definition, inputs map[string]any, day string, policy Policy) (map[string]any, error) {
+	return evaluate(def, inputs, day, policy, true)
+}
+
+func evaluate(def Definition, inputs map[string]any, day string, policy Policy, allowMissing bool) (map[string]any, error) {
 	ordered, fields, err := prepare(def, policy)
 	if err != nil {
 		return nil, err
@@ -28,6 +40,9 @@ func Evaluate(def Definition, inputs map[string]any, day string, policy Policy) 
 	}
 	computed := make(map[string]any, len(ordered))
 	for _, comp := range ordered {
+		if allowMissing && !inputsReady(comp.Inputs, state) {
+			continue
+		}
 		value, err := evalComputation(comp, fields[comp.Target], state, def, day, policy)
 		if err != nil {
 			return nil, err
@@ -36,6 +51,15 @@ func Evaluate(def Definition, inputs map[string]any, day string, policy Policy) 
 		computed[comp.Target] = value
 	}
 	return computed, nil
+}
+
+func inputsReady(inputs []string, state map[string]any) bool {
+	for _, input := range inputs {
+		if _, ok := state[input]; !ok {
+			return false
+		}
+	}
+	return true
 }
 
 func prepare(def Definition, policy Policy) ([]Computation, map[string]Field, error) {

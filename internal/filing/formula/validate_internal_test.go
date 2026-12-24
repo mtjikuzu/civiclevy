@@ -26,7 +26,7 @@ func TestF1hValidateInvalidPolicyAndRuleDispatch(t *testing.T) {
 		t.Fatal("Validate invalid policy = nil error, want refusal")
 	}
 	rule := ValidationRule{Kind: "unknown", Tier: TierBlocking, Reason: "r", Pointer: "/x"}
-	if _, err := evaluateRule(rule, map[string]Field{}, nil, nil, nil, nil, internalPolicy()); err == nil {
+	if _, err := evaluateRule(rule, ruleContext{fields: map[string]Field{}, policy: internalPolicy()}); err == nil {
 		t.Fatal("evaluateRule unknown kind = nil error, want refusal")
 	}
 }
@@ -99,19 +99,19 @@ func TestF1hEqualsAndCompareDefensiveRefusals(t *testing.T) {
 		Pointer: "/fields/total", Target: "total",
 	}
 	computed := map[string]any{"total": internalMoney(t, 100)}
-	if issues, err := evaluateEqualsComputed(rule, nil, computed); err != nil || len(issues) != 0 {
+	if issues, err := evaluateEqualsComputed(rule, nil, computed, false); err != nil || len(issues) != 0 {
 		t.Fatalf("missing declared = %+v, %v; want skipped", issues, err)
 	}
-	if _, err := evaluateEqualsComputed(rule, map[string]any{"total": internalMoney(t, 100)}, nil); err == nil {
+	if _, err := evaluateEqualsComputed(rule, map[string]any{"total": internalMoney(t, 100)}, nil, false); err == nil {
 		t.Fatal("missing computed = nil error, want refusal")
 	}
-	if _, err := evaluateEqualsComputed(rule, map[string]any{"total": "x"}, computed); err == nil {
+	if _, err := evaluateEqualsComputed(rule, map[string]any{"total": "x"}, computed, false); err == nil {
 		t.Fatal("declared wrong type = nil error, want refusal")
 	}
-	if _, err := evaluateEqualsComputed(rule, map[string]any{"total": internalMoney(t, 100)}, map[string]any{"total": int64(1)}); err == nil {
+	if _, err := evaluateEqualsComputed(rule, map[string]any{"total": internalMoney(t, 100)}, map[string]any{"total": int64(1)}, false); err == nil {
 		t.Fatal("computed wrong type = nil error, want refusal")
 	}
-	if _, err := evaluateEqualsComputed(rule, map[string]any{"total": mustOtherMoney(t)}, computed); err == nil {
+	if _, err := evaluateEqualsComputed(rule, map[string]any{"total": mustOtherMoney(t)}, computed, false); err == nil {
 		t.Fatal("different money units = nil error, want refusal")
 	}
 	if _, err := absoluteMoneyDifference(mustOtherMoney(t), internalMoney(t, 1)); err == nil {
