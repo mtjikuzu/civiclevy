@@ -17,6 +17,9 @@ func TestNewForbiddenCarriesReasonAndAllReasonsAreUnique(t *testing.T) {
 	if fallback.Reason() != "forbidden" || fallback.Pointer() != "/" || fallback.Detail() != "forbidden" {
 		t.Fatalf("fallback forbidden = %+v", fallback)
 	}
+	if info := ErrForbidden.Conflict(); info.Reason != "" {
+		t.Fatalf("plain forbidden carries rule %q", info.Reason)
+	}
 	seen := map[Code]bool{}
 	for _, reason := range AllForbiddenReasons() {
 		if seen[reason] {

@@ -40,6 +40,8 @@ type SuspensionFilingFixture interface {
 		instruction, caseRef, taxpayer string) (int64, bool, error)
 	StoredFinalPeriodInstruction(ctx context.Context, st *store.Store,
 		caseRef string) (FilingFinalPeriodInstruction, error)
+	StoredRestoreInstruction(ctx context.Context, st *store.Store,
+		caseRef string) (FilingRestoreInstruction, error)
 	ReceiveRestoreInstruction(reference string, instruction FilingRestoreInstruction)
 	ReceiveFinalPeriodInstruction(ctx context.Context, reference string,
 		instruction FilingFinalPeriodInstruction, prepare func(context.Context, FilingFinalPeriodInstruction) error) error

@@ -150,7 +150,8 @@ bodies and as `correlation_reference` on history entries.
 
 Protected routes require a principal resolved by the shared authentication
 middleware; a principal without an assigned active office in scope receives
-`403`. Above that, each operation enforces a domain policy recorded in the
+`403` with an `errors` issue at `/office` and reason `office_scope`. Above
+that, each operation enforces a domain policy recorded in the
 OpenAPI `x-access-policy` extension:
 
 - **Applicant** (`applicant`): creates self-service drafts owned by its
@@ -395,10 +396,11 @@ destination supervisor can reject it.
   repeatable after success: retrying with the old revision returns `409`.
 - **Errors**: every non-2xx response is `application/problem+json` (RFC 9457)
   with `type`, `title`, `status`, optional `detail`, `instance` (request id)
-  and, for validation failures and conflicts, `errors` entries carrying a JSON
-  Pointer `pointer`, stable machine `reason` and safe `detail`. Domain codes map to
-  `bad_request` 400, `unauthorized` 401, `forbidden` 403, `not_found` 404,
-  `conflict` 409, `invalid` 422 and `unavailable` 503. Malformed JSON, unknown
+  and, for validation failures, conflicts and forbidden refusals that name a
+  rule, `errors` entries carrying a JSON Pointer `pointer`, stable machine
+  `reason` and safe `detail`. A plain forbidden refusal has no `errors`.
+  Domain codes map to `bad_request` 400, `unauthorized` 401, `forbidden` 403,
+  `not_found` 404, `conflict` 409, `invalid` 422 and `unavailable` 503. Malformed JSON, unknown
   fields or multiple JSON values are 400. A body over 1 MiB is 413 except for
   evidence uploads, which allow a larger base64 envelope. Panics
   become a safe 500. Example validation problem:
@@ -586,8 +588,9 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `draft_missing`
 - `draft_not_valid`
 
-Forbidden reason codes (the same list is the `ForbiddenReason` enum in
-`openapi.yaml`):
+Forbidden refusals that name a rule carry `errors` with a JSON Pointer, a
+stable machine reason and a safe detail. Forbidden reason codes (the same list
+is the `ForbiddenReason` enum in `openapi.yaml`):
 
 - `office_scope`
 - `role_missing`
