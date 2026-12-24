@@ -479,11 +479,12 @@ func (s *RequestService) endRequest(ctx context.Context, tx pgx.Tx,
 		return RequestView{}, err
 	}
 	ev := decisionEvent{decision: toState, reason: reason}
-	if d.req.Kind == RequestKindGroupExtension {
+	switch d.req.Kind {
+	case RequestKindGroupExtension:
 		if err := s.publishGroupExtensionDecision(ctx, tx, d, ev); err != nil {
 			return RequestView{}, err
 		}
-	} else if d.req.Kind == RequestKindExtension || d.req.Kind == RequestKindExtensionOverride {
+	case RequestKindExtension, RequestKindExtensionOverride:
 		if err := publishExtensionDecision(ctx, tx, d, ev); err != nil {
 			return RequestView{}, err
 		}
