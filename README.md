@@ -239,7 +239,9 @@ CivicLevy so far covers the registry. The next domains, in no committed order an
 - Accounts and payments
 - Notices and objections
 
-Country packs for real jurisdictions, and certification or compliance mappings, are longer-term goals and are not claimed today. The detailed backlog lives in [`specs/roadmap-v1.2.md`](specs/roadmap-v1.2.md).
+Country packs for real jurisdictions, and certification or compliance mappings, are longer-term goals and are not claimed today. The detailed registry backlog lives in [`specs/roadmap-v1.2.md`](specs/roadmap-v1.2.md).
+
+The [Filing and Returns PRD v1.2](specs/prd/filing-prd-v1.2.pdf) is adopted with [a short cover note](specs/prd/filing-prd-v1.2.md). Its backlog is [`specs/roadmap-filing-v1.md`](specs/roadmap-filing-v1.md), with the [test plan](specs/filing-test-plan.md) and [journey catalogue](specs/filing-journeys.md).
 
 ## Provenance and AI assistance
 
