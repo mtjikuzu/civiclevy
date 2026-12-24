@@ -186,3 +186,121 @@ func TestTypeForSupportsScalarTypes(t *testing.T) {
 		t.Fatal("typeFor(unknown) = nil, want error")
 	}
 }
+
+func TestCompileRejectsDecimalLiteralsNamingGuard(t *testing.T) {
+	t.Parallel()
+	inputs := []Input{
+		{Name: "amount", Type: "int"},
+		{Name: "flag", Type: "bool"},
+	}
+	for _, tc := range []struct {
+		name       string
+		expression string
+	}{
+		{name: "compare with decimal", expression: "amount > 0.05"},
+		{name: "bare decimal comparison", expression: "0.05 > 0.01"},
+		{name: "decimal in list", expression: "flag && [1.5].exists(x, x > 1)"},
+		{name: "negative decimal", expression: "amount > -0.5"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := Compile(inputs, []Guard{{Name: "money_guard", Expression: tc.expression}})
+			if err == nil {
+				t.Fatal("Compile decimal guard = nil, want error")
+			}
+			if !strings.Contains(err.Error(), "money_guard") || !strings.Contains(err.Error(), "decimal literal") {
+				t.Fatalf("error %q does not name guard and decimal literal", err)
+			}
+		})
+	}
+	if _, err := Compile(inputs, []Guard{{Name: "whole_guard", Expression: "amount > 5 && flag"}}); err != nil {
+		t.Fatalf("Compile whole-number guard = %v, want nil", err)
+	}
+}
+
+func TestGuardIdentifiersReturnsSortedNames(t *testing.T) {
+	t.Parallel()
+	inputs := []Input{
+		{Name: "beta", Type: "int"},
+		{Name: "alpha", Type: "int"},
+	}
+	guards, err := Compile(inputs, []Guard{{
+		Name:       "ordered",
+		Expression: "beta + alpha > 0",
+	}})
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	got := guards[0].Identifiers()
+	if strings.Join(got, ",") != "alpha,beta" {
+		t.Fatalf("Identifiers = %v, want [alpha beta]", got)
+	}
+	if uncompiled := (Guard{}).Identifiers(); uncompiled != nil {
+		t.Fatalf("uncompiled Identifiers = %v, want nil", uncompiled)
+	}
+	if standalone := func() []string {
+		var zero Guard
+		return zero.Identifiers()
+	}(); standalone != nil {
+		t.Fatalf("zero guard Identifiers = %v", standalone)
+	}
+}
+
+func TestDecimalLiteralWalksEveryExpressionKind(t *testing.T) {
+	t.Parallel()
+	inputs := []Input{{Name: "flag", Type: "bool"}}
+	for _, tc := range []struct {
+		name       string
+		expression string
+	}{
+		{name: "member target", expression: "(0.5).string() == '0.5'"},
+		{name: "call argument", expression: "size([1.5]) > 0"},
+		{name: "map value", expression: "{'x': 1.5}.size() > 0"},
+		{name: "map key", expression: "{1.5: 'x'}.size() > 0"},
+		{name: "select operand", expression: "Foo{bar: 1}.bar == 1.5"},
+		{name: "struct field", expression: "Foo{bar: 0.5}.bar > 0.0"},
+		{name: "comprehension result", expression: "[1].exists(x, x > 0.5)"},
+		{name: "list element", expression: "[1, 2.5].size() > 0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := Compile(inputs, []Guard{{Name: "decimal_guard", Expression: tc.expression}})
+			if err == nil || !strings.Contains(err.Error(), "decimal literal") {
+				t.Fatalf("Compile(%q) error = %v, want decimal literal", tc.expression, err)
+			}
+		})
+	}
+}
+
+func TestIdentifiersWalkEveryExpressionKind(t *testing.T) {
+	t.Parallel()
+	inputs := []Input{
+		{Name: "alpha", Type: "int"},
+		{Name: "beta", Type: "int"},
+		{Name: "text", Type: "string"},
+		{Name: "prefix", Type: "string"},
+		{Name: "thing", Type: "dyn"},
+	}
+	for _, tc := range []struct {
+		name       string
+		expression string
+		want       string
+	}{
+		{name: "member call", expression: "text.startsWith(prefix)", want: "prefix,text"},
+		{name: "call arguments", expression: "alpha + beta > 0", want: "alpha,beta"},
+		{name: "list and comprehension", expression: "[alpha, beta].exists(x, x > alpha)", want: "alpha,beta"},
+		{name: "map and select", expression: "{'k': alpha}['k'] > 0", want: "alpha"},
+		{name: "field select", expression: "thing.field == 1", want: "thing"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			compiled, err := Compile(inputs, []Guard{{Name: "idents", Expression: tc.expression}})
+			if err != nil {
+				t.Fatalf("Compile(%q): %v", tc.expression, err)
+			}
+			if got := strings.Join(compiled[0].Identifiers(), ","); got != tc.want {
+				t.Fatalf("Identifiers(%q) = %s, want %s", tc.expression, got, tc.want)
+			}
+		})
+	}
+}
