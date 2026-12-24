@@ -1115,6 +1115,39 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/filing-work:
+    get:
+      operationId: get_api_v1_filing_work
+      tags: [Filing]
+      summary: List open filing requests for officers
+      description: Lists proposed filing requests visible in the caller's office and segment, ordered oldest first by proposal instant then reference. Each item carries its kind, subject, age in statutory local days, proposer, office and whether the caller may decide it. A request the caller proposed or contributed to stays listed with may_decide false and reason separation_of_duties; a role or scope restriction marks may_decide false with role_missing or office_scope instead. Optional kind narrows the list to one configured request kind.
+      parameters:
+        - name: kind
+          in: query
+          required: false
+          description: Filter the work list to one configured filing request kind, for example extension.
+          schema: { type: string }
+      x-access-policy:
+        roles: [auditor, checker, commissioner, maker, service, supervisor]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: An officer with an assigned active office may list proposed filing requests in their office and segment. A caller without an officer role receives 403 role_missing. Each item says whether the caller may decide it.
+      responses:
+        '200':
+          description: Open filing requests in the caller's scope
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/FilingWorkItem' }
+              examples:
+                example: { $ref: '#/components/examples/FilingWorkItemListExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/obligations/{obligation}/returns:
     parameters:
       - name: obligation
@@ -13512,6 +13545,20 @@ components:
         decision: { type: string, enum: [approve, reject, send_back] }
         reason: { type: string, maxLength: 500, description: Decision reason; required for a rejection. }
         revision: { type: integer, minimum: 1, description: Optional expected request revision for optimistic concurrency. }
+    FilingWorkItem:
+      type: object
+      required: [reference, kind, subject_kind, subject_reference, subject_revision, age_days, proposed_by, office, may_decide]
+      properties:
+        reference: { type: string }
+        kind: { type: string, enum: [extension] }
+        subject_kind: { type: string, enum: [obligation] }
+        subject_reference: { type: string }
+        subject_revision: { type: integer, minimum: 1 }
+        age_days: { type: integer, minimum: 0, description: Whole statutory local days since the request was proposed. }
+        proposed_by: { type: string }
+        office: { type: string }
+        may_decide: { type: boolean, description: Whether this caller may decide the request now. }
+        reason: { type: string, description: Why this caller may not decide it; absent when may_decide is true. }
     ReturnDefinition:
       type: object
       required: [return_type, version, edition, effective_from, fields, tax_due_field, nil_template, channels]
@@ -15523,6 +15570,17 @@ components:
         history:
           - { sequence: 1, from_state: '', to_state: proposed, cause: proposed, actor: principal-applicant-1, recorded_at: '2027-01-05T09:00:00Z' }
           - { sequence: 2, from_state: proposed, to_state: withdrawn, cause: withdrawn, actor: principal-applicant-1, recorded_at: '2027-01-05T09:00:00Z' }
+    FilingWorkItemListExample:
+      value:
+        - reference: request-example-1
+          kind: extension
+          subject_kind: obligation
+          subject_reference: obligation-example-1
+          subject_revision: 1
+          age_days: 2
+          proposed_by: principal-applicant-1
+          office: A
+          may_decide: true
     ProblemExample:
       value:
         type: about:blank
