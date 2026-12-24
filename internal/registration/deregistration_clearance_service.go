@@ -13,6 +13,7 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 )
@@ -591,7 +592,7 @@ func (s *Service) evaluateDeregistrationBalanceTx(ctx context.Context, tx pgx.Tx
 	if err != nil {
 		return nil, "", "", err
 	}
-	decision, err := DecideBalanceRoute(in.balance, in.clearance.now.Format(isoDateLayout), enforcementDays)
+	decision, err := DecideBalanceRoute(in.balance, localDay(s.pack, in.clearance.now), enforcementDays)
 	if err != nil {
 		return nil, "", "", err
 	}
@@ -691,7 +692,7 @@ func (s *Service) ensureDeregistrationRefund(ctx context.Context, tx pgx.Tx,
 
 func recordConfirmedAt(detail map[string]any, confirmedAt *time.Time) {
 	if confirmedAt != nil {
-		detail["confirmed_at"] = confirmedAt.UTC().Format(time.RFC3339)
+		detail["confirmed_at"] = confirmedAt.In(time.UTC).Format(time.RFC3339)
 	}
 }
 
@@ -852,14 +853,18 @@ func deregistrationClearedAt(previous DeregistrationClearance, previousFound boo
 	return &cleared
 }
 
-func deregistrationClosureDate(clearance DeregistrationClearance, now time.Time) string {
+func deregistrationClosureDate(clearance DeregistrationClearance, now time.Time, packs ...*countrypack.Pack) string {
+	var pack *countrypack.Pack
+	if len(packs) > 0 {
+		pack = packs[0]
+	}
 	switch {
 	case clearance.ClearedAt != nil:
-		return clearance.ClearedAt.UTC().Format(isoDateLayout)
+		return localDay(pack, *clearance.ClearedAt)
 	case !clearance.LastEvaluatedAt.IsZero():
-		return clearance.LastEvaluatedAt.UTC().Format(isoDateLayout)
+		return localDay(pack, clearance.LastEvaluatedAt)
 	default:
-		return now.UTC().Format(isoDateLayout)
+		return localDay(pack, now)
 	}
 }
 
@@ -867,7 +872,7 @@ func deregistrationClosureDate(clearance DeregistrationClearance, now time.Time)
 // path and returns the date the final gate passed when closure may proceed.
 func (s *Service) enforceDeregistrationClearance(ctx context.Context, tx pgx.Tx,
 	actor auth.Principal, requestID string, dec parentDecisionContext, now time.Time) (string, error) {
-	today := now.UTC().Format(isoDateLayout)
+	today := localDay(s.pack, now)
 	scoped, err := s.isTypeClosureCaseTx(ctx, tx, dec.statusReq.Reference)
 	if err != nil {
 		return "", err
@@ -877,7 +882,7 @@ func (s *Service) enforceDeregistrationClearance(ctx context.Context, tx pgx.Tx,
 		return "", refuse(dec.data.partyInfo.Reference, dec.data.partyInfo.Office, err)
 	}
 	if !scoped {
-		if reason := deregistrationStoredBlockReason(stored, found, today); reason != nil {
+		if reason := deregistrationStoredBlockReason(stored, found, today, s.pack); reason != nil {
 			return "", s.blockDeregistrationClosure(ctx, tx, actor, requestID, dec, reason)
 		}
 	}
@@ -902,12 +907,13 @@ func (s *Service) enforceDeregistrationClearance(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return "", err
 	}
-	return deregistrationClosureDate(clearance, now), nil
+	return deregistrationClosureDate(clearance, now, s.pack), nil
 }
 
 // deregistrationStoredBlockReason returns the blocking reasons for a non-scoped
 // case whose stored clearance does not yet permit closure, or nil when it does.
-func deregistrationStoredBlockReason(stored DeregistrationClearance, found bool, today string) []string {
+func deregistrationStoredBlockReason(stored DeregistrationClearance, found bool, today string,
+	packs ...*countrypack.Pack) []string {
 	if !found {
 		return []string{DeregistrationReasonClearanceMissing}
 	}
@@ -918,7 +924,11 @@ func deregistrationStoredBlockReason(stored DeregistrationClearance, found bool,
 		}
 		return blocking
 	}
-	if stored.LastEvaluatedAt.UTC().Format(isoDateLayout) != today {
+	var pack *countrypack.Pack
+	if len(packs) > 0 {
+		pack = packs[0]
+	}
+	if localDay(pack, stored.LastEvaluatedAt) != today {
 		return []string{DeregistrationReasonClearanceStale}
 	}
 	return nil

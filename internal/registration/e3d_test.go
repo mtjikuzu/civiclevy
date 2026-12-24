@@ -34,6 +34,7 @@ func newE3dServerAt(t *testing.T, at time.Time, opts ...Option) *testServer {
 	partySvc.SetEvidenceScanner(func(context.Context, []byte) (string, error) { return "clean", nil })
 	dupSvc := duplicate.NewService(st, pack, writer, c)
 	tinSvc := taxpayer.NewService(st, pack, writer, c)
+	opts = append(defaultFilingOptions(), opts...)
 	svc := NewService(st, pack, dupSvc, testAllocator{svc: tinSvc}, writer, c, opts...)
 	regHandler := NewHandler(svc)
 	timelineHandler := audit.NewTimelineHandler(audit.NewTimelineService(st, writer, c))
@@ -77,7 +78,7 @@ func newE3dFixtureAt(t *testing.T, at time.Time, number, given, family string, t
 		types = []string{"vat"}
 	}
 	open := NewLocalOpenCasesAdapter()
-	filing := NewLocalSuspensionFilingAdapter()
+	filing := newSuspensionFilingAdapter()
 	s := newE3dServerAt(t, at, WithOpenCasesPort(open), WithSuspensionFilingPort(filing))
 	clk := useMutableClock(t, s)
 	clk.Set(at)

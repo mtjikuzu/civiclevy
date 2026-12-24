@@ -30,5 +30,5 @@ func (s *Service) DispatchDueRiskDeliveries(ctx context.Context) error {
 
 // retryPassID correlates every history row one poll writes.
 func (s *Service) retryPassID(kind string) string {
-	return kind + "-" + s.clock.Now().UTC().Format(time.RFC3339Nano)
+	return kind + "-" + s.clock.Now().In(time.UTC).Format(time.RFC3339Nano)
 }

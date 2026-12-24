@@ -144,6 +144,8 @@ linters:
               desc: slices never import the server
             - pkg: github.com/mtjikuzu/civiclevy/internal/external/stub
               desc: only cmd and tests wire stubs
+            - pkg: github.com/mtjikuzu/civiclevy/internal/simulated/filing
+              desc: registry never imports the Filing simulation
         taxpayer_isolation:
           list-mode: lax
           files:
@@ -273,7 +275,7 @@ linters:
       - path: internal/clock/
         linters:
           - forbidigo
-      - path-except: ^internal/filing/
+      - path-except: ^internal/(filing|registration)/
         linters:
           - forbidigo
         text: UTC\(\)\.Format

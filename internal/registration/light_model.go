@@ -49,7 +49,7 @@ func hasEligibilityReason(reasons []string, want string) bool {
 }
 
 func lightEligibility(app Application, pack *countrypack.Pack, start time.Time, opts ...countrypack.EvalOption) error {
-	today := start.Format(time.DateOnly)
+	today := localDay(pack, start)
 	if today < pack.ValidFrom || today > pack.ValidUntil {
 		return domain.NewConflict(domain.ReasonTradingPermitStateRefused, "/pass", "pass state does not allow this action")
 	}
@@ -65,8 +65,8 @@ func lightEligibility(app Application, pack *countrypack.Pack, start time.Time, 
 		}
 	}
 	if id := p.Identity; id != nil && id.DocumentExpiry != nil {
-		if *id.DocumentExpiry < start.AddDate(0, 0, pack.Pass.ValidDays-1).Format(time.DateOnly) {
-			issues.add("/profile/identity/document_expiry", "insufficient_validity", "document must cover the entire pass window")
+		if issue := passDocumentExpiryIssue(*id.DocumentExpiry, pack, today); issue != nil {
+			issues = append(issues, *issue)
 		}
 	}
 	qualifiesByResidence := app.PassReason == nonResident && stringValue(p.ResidenceStatus) == nonResident
@@ -75,6 +75,15 @@ func lightEligibility(app Application, pack *countrypack.Pack, start time.Time, 
 	}
 	if len(issues) > 0 {
 		return validationError(issues)
+	}
+	return nil
+}
+
+func passDocumentExpiryIssue(expiry string, pack *countrypack.Pack, today string) *party.FieldIssue {
+	day, _ := parseDay(today)
+	limit := day.AddDate(0, 0, pack.Pass.ValidDays-1).Format(time.DateOnly)
+	if expiry < limit {
+		return &party.FieldIssue{Pointer: "/profile/identity/document_expiry", Reason: "insufficient_validity", Detail: "document must cover the entire pass window"}
 	}
 	return nil
 }
@@ -92,12 +101,16 @@ func passIdentifier(pack *countrypack.Pack, serial int64) (string, error) {
 	return id, nil
 }
 
-// stateAt projects the UTC validity window without masking a terminal decision.
-func (p TradingPass) stateAt(at time.Time) string {
+// stateAt projects the validity window without masking a terminal decision.
+func (p TradingPass) stateAt(at time.Time, packs ...*countrypack.Pack) string {
 	if p.State != passLive {
 		return p.State
 	}
-	day := at.UTC().Format(time.DateOnly)
+	var pack *countrypack.Pack
+	if len(packs) > 0 {
+		pack = packs[0]
+	}
+	day := localDay(pack, at)
 	switch {
 	case day < p.Starts:
 		return "not_started"
@@ -108,6 +121,6 @@ func (p TradingPass) stateAt(at time.Time) string {
 	}
 }
 
-func (p TradingPass) liveAt(at time.Time) bool {
-	return p.stateAt(at) == passLive
+func (p TradingPass) liveAt(at time.Time, packs ...*countrypack.Pack) bool {
+	return p.stateAt(at, packs...) == passLive
 }

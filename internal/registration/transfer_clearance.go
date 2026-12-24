@@ -15,24 +15,6 @@ type DraftReturnsPort interface {
 	DraftReturns(context.Context, FilingQuery) ([]string, error)
 }
 
-// SeedDraftReturn adds a synthetic draft reference for one taxpayer and type.
-func (f *LocalFilingSimulation) SeedDraftReturn(taxpayer, taxType, reference string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.drafts == nil {
-		f.drafts = make(map[string][]string)
-	}
-	key := filingKey(taxpayer, taxType)
-	f.drafts[key] = append(f.drafts[key], reference)
-}
-
-// DraftReturns lists draft references regardless of the obligation due date.
-func (f *LocalFilingSimulation) DraftReturns(_ context.Context, q FilingQuery) ([]string, error) {
-	f.mu.RLock()
-	defer f.mu.RUnlock()
-	return slices.Clone(f.drafts[filingKey(q.Taxpayer, q.TaxType)]), nil
-}
-
 func (s *Service) evaluateTransferClearanceTx(ctx context.Context, db store.DBTX, taxpayer TaxpayerSummary, now time.Time) ([]TransferWarning, error) {
 	if s.openCases == nil {
 		return nil, fmt.Errorf("open cases adapter unavailable")
@@ -51,7 +33,11 @@ func (s *Service) evaluateTransferClearanceTx(ctx context.Context, db store.DBTX
 	cases, returns := map[string]struct{}{}, map[string]struct{}{}
 	periods := map[string]struct{}{}
 	// Filing's through date is inclusive. A return due today is still on time.
-	through := now.AddDate(0, 0, -1).Format(isoDateLayout)
+	day, err := parseDay(localDay(s.pack, now))
+	if err != nil {
+		return nil, err
+	}
+	through := day.AddDate(0, 0, -1).Format(isoDateLayout)
 	for _, taxType := range types {
 		if err := s.collectTaxTypeBlockers(ctx, taxpayer, taxType, cases, returns); err != nil {
 			return nil, err

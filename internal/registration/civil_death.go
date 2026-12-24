@@ -70,7 +70,7 @@ func (s *Service) applyCivilDeath(ctx context.Context, tx pgx.Tx, actor auth.Pri
 		return refuse(refusalTargetTaxpayerStatus, "", domain.ErrForbidden)
 	}
 	now := s.clock.Now().UTC()
-	today := now.Format(isoDateLayout)
+	today := localDay(s.pack, now)
 	event, ok := s.civilNotification(handle, today)
 	if !ok {
 		return refuse(refusalTargetTaxpayerStatus, "", validationError(issueList{{Pointer: "/notification", Reason: "unverified", Detail: "an authenticated civil notification is required"}}))

@@ -51,7 +51,7 @@ func (s *Service) loadVerificationCase(ctx context.Context, tx pgx.Tx, data pare
 func (s *Service) VerifyDeregistrationGrounds(ctx context.Context, actor auth.Principal, requestID, tin, statusReference string,
 	req DeregistrationVerificationRequest) (DeregistrationGroundVerification, error) {
 	now := s.clock.Now().UTC()
-	today := now.Format("2006-01-02")
+	today := localDay(s.pack, now)
 	var out DeregistrationGroundVerification
 	call := groundVerificationCall{
 		Actor: actor, RequestID: requestID, TIN: tin, StatusReference: statusReference,

@@ -69,7 +69,7 @@ func (s *Service) activateMandatoryTypes(ctx context.Context, tx pgx.Tx, input t
 	if err != nil {
 		return err
 	}
-	if digital && regs[0].State == TypeRegistrationStateApproved && regs[0].EffectiveStart <= input.now.Format(isoDateLayout) {
+	if digital && regs[0].State == TypeRegistrationStateApproved && regs[0].EffectiveStart <= localDay(s.pack, input.now) {
 		return domain.NewConflict(domain.ReasonTypeStateRefused, "/type_registration", "mandatory type registration state was not expected")
 	}
 	return nil

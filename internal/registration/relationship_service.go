@@ -11,7 +11,7 @@ import (
 // group links effective on day from the approved profile revision.
 func (s *Service) RelationshipsAsOf(ctx context.Context, actor auth.Principal, requestID, tin, day string) ([]party.Relationship, error) {
 	if day == "" {
-		day = s.clock.Now().UTC().Format("2006-01-02")
+		day = localDay(s.pack, s.clock.Now())
 	}
 	if !validDay(day) {
 		return nil, validationError(issueList{{Pointer: datePointer, Reason: reasonInvalidDate, Detail: detailInvalidDate}})

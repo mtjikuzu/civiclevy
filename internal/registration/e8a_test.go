@@ -263,7 +263,7 @@ func e8aTestPracticeAdapterErrorsAndSeeds(t *testing.T) {
 	app := e8aApprove(t, s, e12eProfile("000000002", "Ada", "Lovelace"))
 	failing := failingPracticeAdapter{}
 	svc := NewService(s.store, s.pack, s.dupSvc, s.svc.tins, s.writer, clock.NewFixedClock(fixedInstant),
-		WithPracticeCheckAdapter(failing))
+		append(defaultFilingOptions(), WithPracticeCheckAdapter(failing))...)
 	_, err := svc.RegisterRepresentative(t.Context(), auth.Principal{
 		ID: "principal-owner", Roles: []auth.Role{auth.RoleApplicant},
 	}, "req-e8a", app.Taxpayer.TIN,

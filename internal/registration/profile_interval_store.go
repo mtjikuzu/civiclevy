@@ -63,7 +63,7 @@ func insertProfileIntervalHistory(ctx context.Context, db store.DBTX, in profile
 		intervalKeyApplication:   in.Application,
 		intervalKeyChangeSet:     in.ChangeSet,
 		intervalKeyEffectiveDate: in.EffectiveDate,
-		intervalKeyRecordedAt:    recordedAt.UTC().Format(time.RFC3339Nano),
+		intervalKeyRecordedAt:    recordedAt.In(time.UTC).Format(time.RFC3339Nano),
 		intervalKeyFieldPaths:    fieldPaths,
 	})
 	if err != nil {

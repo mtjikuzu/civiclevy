@@ -58,7 +58,7 @@ func e3aActiveVAT(t *testing.T, s *testServer, number, given, family string) (Ap
 
 func TestE3aCase1OutstandingReturnsShownAndDay7ReminderScheduled(t *testing.T) {
 	t.Parallel()
-	sim := NewLocalFilingSimulation()
+	sim := newFilingSimulation()
 	s := newTestServerWith(t, WithFilingSimulation(sim))
 	app, vat := e3aActiveVAT(t, s, "000000501", "Nina", "North")
 	today := fixedInstant.Format("2006-01-02")
@@ -133,7 +133,7 @@ func r3aAssertPendingReservationAndNoNotices(t *testing.T, s *testServer, tin, v
 
 func TestE3aCase2DailyRunsDay7And15SendOneReminderAndOneCancellation(t *testing.T) {
 	t.Parallel()
-	sim := NewLocalFilingSimulation()
+	sim := newFilingSimulation()
 	s := newTestServerWith(t, WithFilingSimulation(sim))
 	clk := useMutableClock(t, s)
 	app, vat := e3aActiveVAT(t, s, "000000502", "Omar", "Oak")
@@ -188,8 +188,8 @@ func e3aAssertDay7DailyRunsEmitOneReminder(t *testing.T, s *testServer, clk *mut
 	}
 	if got := scalarString(t, s.store,
 		`SELECT COALESCE(to_char(reminder_sent_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), '') FROM type_registration_status_request WHERE reference = $1`,
-		requestRef); got != at.UTC().Format(time.RFC3339) {
-		t.Fatalf("reminder sent at = %q, want %s", got, at.UTC().Format(time.RFC3339))
+		requestRef); got != at.In(time.UTC).Format(time.RFC3339) {
+		t.Fatalf("reminder sent at = %q, want %s", got, at.In(time.UTC).Format(time.RFC3339))
 	}
 }
 
@@ -240,7 +240,7 @@ func e3aAssertFreshSuspensionAfterCancellation(t *testing.T, s *testServer, tin,
 
 func TestE3aDueDateBoundaryIsInclusiveThroughProposedDate(t *testing.T) {
 	t.Parallel()
-	sim := NewLocalFilingSimulation()
+	sim := newFilingSimulation()
 	s := newTestServerWith(t, WithFilingSimulation(sim))
 	app, vat := e3aActiveVAT(t, s, "000000503", "Pia", "Pine")
 	today := fixedInstant.Format("2006-01-02")
@@ -259,7 +259,7 @@ func TestE3aDueDateBoundaryIsInclusiveThroughProposedDate(t *testing.T) {
 
 func TestE3aRepeatedRunsBeforeDay7AndOnDay15AreIdempotent(t *testing.T) {
 	t.Parallel()
-	sim := NewLocalFilingSimulation()
+	sim := newFilingSimulation()
 	s := newTestServerWith(t, WithFilingSimulation(sim))
 	clk := useMutableClock(t, s)
 	app, vat := e3aActiveVAT(t, s, "000000504", "Quin", "Quest")
@@ -296,7 +296,7 @@ func TestE3aRepeatedRunsBeforeDay7AndOnDay15AreIdempotent(t *testing.T) {
 
 func TestE3aAllReturnsSatisfiedBeforeDay15ClosesMonitorWithoutCancellation(t *testing.T) {
 	t.Parallel()
-	sim := NewLocalFilingSimulation()
+	sim := newFilingSimulation()
 	s := newTestServerWith(t, WithFilingSimulation(sim))
 	clk := useMutableClock(t, s)
 	app, vat := e3aActiveVAT(t, s, "000000505", "Rami", "River")
@@ -339,7 +339,7 @@ func TestE3aAllReturnsSatisfiedBeforeDay15ClosesMonitorWithoutCancellation(t *te
 
 func TestE3aConcurrentDailyRunsDoNotDuplicateNotifications(t *testing.T) {
 	t.Parallel()
-	sim := NewLocalFilingSimulation()
+	sim := newFilingSimulation()
 	s := newTestServerWith(t, WithFilingSimulation(sim))
 	clk := useMutableClock(t, s)
 	app, vat := e3aActiveVAT(t, s, "000000506", "Sami", "Stone")
@@ -349,7 +349,7 @@ func TestE3aConcurrentDailyRunsDoNotDuplicateNotifications(t *testing.T) {
 	statusReq := e3aProposeSuspension(t, s, app.Taxpayer.TIN, vat.Reference, today)
 
 	second := NewService(s.store, s.pack, s.dupSvc, testAllocator{svc: s.tinSvc}, s.writer, clk,
-		WithFilingSimulation(sim))
+		WithFilingSimulation(sim), WithSuspensionFilingPort(newSuspensionFilingAdapter()))
 	runConcurrent := func(dayOffset int, tag string) {
 		clk.Set(day(dayOffset))
 		start := make(chan struct{})
@@ -424,7 +424,7 @@ func (s e3aScanner) Scan(dest ...any) error {
 func TestE3aFilingSimulationBoundarySortingAndErrors(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	sim := &LocalFilingSimulation{}
+	sim := newFilingSimulation()
 	sim.SeedReturn("tax", "vat", e3aReturn("z", "2026-11-01", "2026-11-30", "2026-12-10"))
 	sim.SeedReturn("tax", "vat", e3aReturn("a", "2026-11-01", "2026-11-30", "2026-12-10"))
 	sim.SeedReturn("tax", "vat", e3aReturn("b", "2026-10-01", "2026-10-31", "2026-12-10"))
@@ -452,7 +452,7 @@ func TestE3aFilingSimulationBoundarySortingAndErrors(t *testing.T) {
 	r3aAssertFilingSimulationErrorEdges(t, sim)
 }
 
-func r3aAssertFilingSimulationErrorEdges(t *testing.T, sim *LocalFilingSimulation) {
+func r3aAssertFilingSimulationErrorEdges(t *testing.T, sim FilingSimulationFixture) {
 	t.Helper()
 	ctx := t.Context()
 	if _, err := sim.OutstandingReturns(ctx, FilingQuery{Taxpayer: "tax", TaxType: "vat", Through: "bad-day"}); err == nil {
@@ -613,7 +613,7 @@ func TestE3aSuspensionFilingFailurePropagates(t *testing.T) {
 		proposeStatusBody(t, 1, TypeStatusProposalSuspended, "filing outage", map[string]any{"event_date": today}), "")
 	assertStatus(t, rec, http.StatusInternalServerError)
 
-	sim := NewLocalFilingSimulation()
+	sim := newFilingSimulation()
 	s2 := newTestServerWith(t, WithFilingSimulation(sim))
 	clk := useMutableClock(t, s2)
 	app2, vat2 := e3aActiveVAT(t, s2, "000000508", "Umi", "Union")
@@ -631,7 +631,7 @@ func TestE3aSuspensionFilingFailurePropagates(t *testing.T) {
 
 func TestE3aSuspensionMonitorFailuresRollbackAndRetry(t *testing.T) {
 	t.Parallel()
-	sim := NewLocalFilingSimulation()
+	sim := newFilingSimulation()
 	s := newTestServerWith(t, WithFilingSimulation(sim))
 	clk := useMutableClock(t, s)
 	app, vat := e3aActiveVAT(t, s, "000000509", "Vito", "Vine")

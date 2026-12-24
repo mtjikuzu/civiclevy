@@ -277,7 +277,7 @@ func (s *Service) decideSuspensionBalanceRoute(balance TaxTypeBalance, now time.
 	if err != nil {
 		return BalanceRouteDecision{}, 0, err
 	}
-	decision, err := DecideBalanceRoute(balance, now.Format("2006-01-02"), days)
+	decision, err := DecideBalanceRoute(balance, localDay(s.pack, now), days)
 	return decision, days, err
 }
 
@@ -389,7 +389,7 @@ func (s *Service) ApproveSuspensionCase(ctx context.Context, actor auth.Principa
 		if err != nil {
 			return err
 		}
-		today := suspensionToday(now)
+		today := suspensionToday(now, s.pack)
 		if c.FinalChecker != "" || c.StartDate < today {
 			denied = domain.NewConflict(domain.ReasonSuspensionStateRefused, "/suspension_case", "suspension case is already scheduled or its start date has passed")
 			return s.recordActionFailed(ctx, tx, actor, actionFailedInput{office: data.partyInfo.Office, requestID: requestID, purpose: taxTypeRegistrationPurpose, target: data.reg.Reference, reason: refusalReason(denied)})
@@ -408,7 +408,7 @@ func (s *Service) finalizeSuspensionTx(ctx context.Context, tx pgx.Tx, in suspen
 	if err := s.refreshSuspensionBalance(ctx, tx, in); err != nil {
 		return SuspensionCase{}, err
 	}
-	if in.c.StartDate > suspensionToday(in.now) {
+	if in.c.StartDate > suspensionToday(in.now, s.pack) {
 		return s.scheduleSuspensionTx(ctx, tx, in)
 	}
 	return s.executeSuspensionTx(ctx, tx, in)

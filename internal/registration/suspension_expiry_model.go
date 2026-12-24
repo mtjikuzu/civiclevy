@@ -36,11 +36,16 @@ const (
 	suspensionTermsOnlyDetail          = "applies only to a suspension proposal"
 )
 
-// suspensionToday returns the UTC calendar day for now. Every suspension expiry
-// date calculation and day-level comparison in this package goes through these
-// UTC day helpers so timezone ambiguity is confined to one place.
-func suspensionToday(now time.Time) string {
-	return now.UTC().Format(isoDateLayout)
+// suspensionToday returns the calendar day for now in the pack's timezone.
+// Every suspension expiry date calculation and day-level comparison in this
+// package goes through these day helpers so timezone ambiguity is confined to
+// one place.
+func suspensionToday(now time.Time, packs ...*countrypack.Pack) string {
+	var pack *countrypack.Pack
+	if len(packs) > 0 {
+		pack = packs[0]
+	}
+	return localDay(pack, now)
 }
 
 func addSuspensionDays(day string, days int) (string, error) {
@@ -242,7 +247,7 @@ func parseSuspensionExtensionRequest(req SuspensionExtensionRequest, c Suspensio
 	reason = strings.TrimSpace(parseOptionalReason(req.Reason, &issues))
 	startDay := c.StartDate
 	if !validDay(startDay) && c.ExecutedAt != nil {
-		startDay = suspensionToday(*c.ExecutedAt)
+		startDay = suspensionToday(*c.ExecutedAt, pack)
 	}
 	validateSuspensionExtension(pack, c.ReasonCode, startDay, c.EndDate, endDate, evidence, &issues)
 	if len(evidence) > 0 && !hasFreshEvidence(evidence, c.EvidenceReferences) {

@@ -429,7 +429,7 @@ func (s *Service) SuspensionReviewQueue(ctx context.Context, actor auth.Principa
 		}
 		return nil, outcomeErr
 	}
-	cutoff, err := addSuspensionDays(suspensionToday(s.clock.Now().UTC()), s.suspensionExpiryWarningDays())
+	cutoff, err := addSuspensionDays(suspensionToday(s.clock.Now().UTC(), s.pack), s.suspensionExpiryWarningDays())
 	if err != nil {
 		return nil, err
 	}

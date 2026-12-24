@@ -53,7 +53,7 @@ func (s *Service) entryScore(ctx context.Context, tx pgx.Tx, app Application, no
 			return nil, err
 		}
 	}
-	day := now.UTC().Format(time.DateOnly)
+	day := localDay(s.pack, now)
 	first, err := previewFirstImportIntentOn(ctx, tx, app, day)
 	if err != nil {
 		return nil, err

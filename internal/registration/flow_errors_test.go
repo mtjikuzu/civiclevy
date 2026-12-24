@@ -351,7 +351,8 @@ func assertApproveValidationAndEditionErrors(t *testing.T, s *testServer) {
 
 	altPack := *s.pack
 	altPack.Edition = "EXAMPLE-2"
-	altSvc := NewService(s.store, &altPack, s.dupSvc, testAllocator{svc: s.tinSvc}, s.writer, s.clock)
+	altSvc := NewService(s.store, &altPack, s.dupSvc, testAllocator{svc: s.tinSvc}, s.writer, s.clock,
+		defaultFilingOptions()...)
 	one := 1
 	checker := auth.Principal{
 		ID: domain.PrincipalID("principal-checker-a"), Roles: []auth.Role{auth.RoleChecker},
