@@ -50,7 +50,7 @@ func (s *Service) registryProjection(ctx context.Context, tx pgx.Tx, taxpayer Ta
 		return registryView{}, err
 	}
 	for i := range view.members {
-		if err := hydrateMembershipAt(ctx, tx, &view.members[i], at); err != nil {
+		if err := hydrateMembershipAt(ctx, tx, &view.members[i], at, s.pack); err != nil {
 			return registryView{}, err
 		}
 	}
@@ -62,7 +62,7 @@ func (s *Service) datedRegistrations(ctx context.Context, tx pgx.Tx, taxpayer Ta
 	if err != nil {
 		return registryView{}, err
 	}
-	transition := parentTransitionAsOf(knownHistory(history, at.Cutoff), at.Date)
+	transition := parentTransitionAsOf(knownHistory(history, at.Cutoff), at.Date, s.pack)
 	parent := transition.NextState
 	if parent == "" {
 		parent = ParentStateUnknown
@@ -139,8 +139,9 @@ func projectMembershipAt(ctx context.Context, tx pgx.Tx, reg *TypeRegistration, 
 	return projectDetailsAt(ctx, tx, reg, at.Date, &at.Cutoff)
 }
 
-func hydrateMembershipAt(ctx context.Context, tx pgx.Tx, reg *TypeRegistration, at registryTime) error {
-	if err := hydrateTypeRegistration(ctx, tx, reg); err != nil {
+func hydrateMembershipAt(ctx context.Context, tx pgx.Tx, reg *TypeRegistration, at registryTime,
+	pack *countrypack.Pack) error {
+	if err := hydrateTypeRegistration(ctx, tx, reg, pack); err != nil {
 		return err
 	}
 	// Archive and retention fields are written in the closure transaction.

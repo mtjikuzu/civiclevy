@@ -51,7 +51,11 @@ func (s *Service) evaluateTransferClearanceTx(ctx context.Context, db store.DBTX
 	cases, returns := map[string]struct{}{}, map[string]struct{}{}
 	periods := map[string]struct{}{}
 	// Filing's through date is inclusive. A return due today is still on time.
-	through := now.AddDate(0, 0, -1).Format(isoDateLayout)
+	day, err := parseDay(localDay(s.pack, now))
+	if err != nil {
+		return nil, err
+	}
+	through := day.AddDate(0, 0, -1).Format(isoDateLayout)
 	for _, taxType := range types {
 		if err := s.collectTaxTypeBlockers(ctx, taxpayer, taxType, cases, returns); err != nil {
 			return nil, err

@@ -257,7 +257,11 @@ const typeStatusRequestSelect = `SELECT reference, registration, target_revision
 	       COALESCE(to_char(end_date, 'YYYY-MM-DD'), ''), evidence_references
 	FROM type_registration_status_request`
 
-func scanTypeStatusRequest(scanner rowScanner) (TypeStatusRequest, error) {
+func scanTypeStatusRequest(scanner rowScanner, packs ...*countrypack.Pack) (TypeStatusRequest, error) {
+	var pack *countrypack.Pack
+	if len(packs) > 0 {
+		pack = packs[0]
+	}
 	var r TypeStatusRequest
 	var returnsJSON []byte
 	if err := scanner.Scan(
@@ -284,7 +288,7 @@ func scanTypeStatusRequest(scanner rowScanner) (TypeStatusRequest, error) {
 	}
 	if r.ProposedState == TypeStatusProposalReactivate &&
 		r.DecisionState == TypeStatusRequestApproved && r.DecidedAt != nil {
-		r.EffectiveDate = r.DecidedAt.UTC().Format("2006-01-02")
+		r.EffectiveDate = localDay(pack, *r.DecidedAt)
 	}
 	return r, nil
 }
@@ -352,7 +356,7 @@ func insertTypeStatusRequest(ctx context.Context, db store.DBTX, r TypeStatusReq
 	return nil
 }
 
-func loadTypeStatusRequests(ctx context.Context, db store.DBTX, registration string) ([]TypeStatusRequest, error) {
+func loadTypeStatusRequests(ctx context.Context, db store.DBTX, registration string, packs ...*countrypack.Pack) ([]TypeStatusRequest, error) {
 	rows, err := db.Query(ctx,
 		typeStatusRequestSelect+` WHERE registration = $1 ORDER BY created_at, reference`, registration,
 	)
@@ -361,7 +365,7 @@ func loadTypeStatusRequests(ctx context.Context, db store.DBTX, registration str
 	}
 	out := make([]TypeStatusRequest, 0)
 	for rows.Next() {
-		r, scanErr := scanTypeStatusRequest(rows)
+		r, scanErr := scanTypeStatusRequest(rows, packs...)
 		if scanErr != nil {
 			rows.Close()
 			return nil, fmt.Errorf("scan type status request: %w", scanErr)
@@ -381,12 +385,12 @@ func loadTypeStatusRequests(ctx context.Context, db store.DBTX, registration str
 	return out, nil
 }
 
-func loadTypeStatusRequest(ctx context.Context, db store.DBTX, reference string, forUpdate bool) (TypeStatusRequest, bool, error) {
+func loadTypeStatusRequest(ctx context.Context, db store.DBTX, reference string, forUpdate bool, packs ...*countrypack.Pack) (TypeStatusRequest, bool, error) {
 	query := typeStatusRequestSelect + ` WHERE reference = $1`
 	if forUpdate {
 		query += forUpdateClause
 	}
-	r, err := scanTypeStatusRequest(db.QueryRow(ctx, query, reference))
+	r, err := scanTypeStatusRequest(db.QueryRow(ctx, query, reference), packs...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return TypeStatusRequest{}, false, nil
 	}
@@ -399,12 +403,12 @@ func loadTypeStatusRequest(ctx context.Context, db store.DBTX, reference string,
 	return r, true, nil
 }
 
-func loadTypeStatusRequestForRegistration(ctx context.Context, db store.DBTX, registration, reference string, forUpdate bool) (TypeStatusRequest, bool, error) {
+func loadTypeStatusRequestForRegistration(ctx context.Context, db store.DBTX, registration, reference string, forUpdate bool, packs ...*countrypack.Pack) (TypeStatusRequest, bool, error) {
 	query := typeStatusRequestSelect + ` WHERE reference = $1 AND registration = $2`
 	if forUpdate {
 		query += forUpdateClause
 	}
-	r, err := scanTypeStatusRequest(db.QueryRow(ctx, query, reference, registration))
+	r, err := scanTypeStatusRequest(db.QueryRow(ctx, query, reference, registration), packs...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return TypeStatusRequest{}, false, nil
 	}

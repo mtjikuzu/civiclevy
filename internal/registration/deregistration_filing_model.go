@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
@@ -114,12 +115,16 @@ func monthlyPeriodBounds(effectiveDate string) (periodStart, nextPeriodStart str
 // case was opened. The final return and every missing intervening return
 // request share this due date base instead of the cessation event date.
 func deregistrationCaseOpeningDay(statusReq TaxpayerStatusRequest, now time.Time,
-	effectiveDate string) string {
+	effectiveDate string, packs ...*countrypack.Pack) string {
+	var pack *countrypack.Pack
+	if len(packs) > 0 {
+		pack = packs[0]
+	}
 	if !statusReq.CreatedAt.IsZero() {
-		return statusReq.CreatedAt.UTC().Format(isoDateLayout)
+		return localDay(pack, statusReq.CreatedAt)
 	}
 	if !now.IsZero() {
-		return now.UTC().Format(isoDateLayout)
+		return localDay(pack, now)
 	}
 	return effectiveDate
 }

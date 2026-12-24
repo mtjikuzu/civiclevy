@@ -788,7 +788,7 @@ func (s *Service) hydrateBindings(ctx context.Context, actor auth.Principal, app
 		return err
 	}
 	now := s.clock.Now().UTC()
-	today := now.Format(isoDateLayout)
+	today := localDay(s.pack, now)
 	if len(app.Selections) > 0 {
 		app.Eligibility = party.EvaluateTaxChoices(app.Profile, app.Selections, s.pack, today, app.Purpose != PurposeProfileAmendment, append(s.evalOptions(), countrypack.WithEvidenceChannel(app.Source))...)
 	} else {
@@ -816,7 +816,7 @@ func (s *Service) hydratePass(ctx context.Context, app *Application) error {
 	if err != nil {
 		return err
 	}
-	p.State = p.stateAt(s.clock.Now())
+	p.State = p.stateAt(s.clock.Now(), s.pack)
 	app.Pass = &p
 	return nil
 }
@@ -852,7 +852,7 @@ func (s *Service) hydrateTaxpayer(ctx context.Context, app *Application) error {
 		return err
 	}
 	for i := range registrations {
-		if err := hydrateDatedRegistration(ctx, s.store, &registrations[i], s.clock.Now().UTC().Format(isoDateLayout)); err != nil {
+		if err := hydrateDatedRegistration(ctx, s.store, &registrations[i], localDay(s.pack, s.clock.Now())); err != nil {
 			return err
 		}
 	}
@@ -928,11 +928,11 @@ func (s *Service) validateEntryProfile(app Application, now time.Time) error {
 			return refuse(app.Reference, app.Office, err)
 		}
 	}
-	issues, err := s.ownershipIssues(app.Profile, now.Format(time.DateOnly))
+	issues, err := s.ownershipIssues(app.Profile, localDay(s.pack, now))
 	if err != nil {
 		return err
 	}
-	if blocked, cause := submissionComplete(app, s.pack, now.Format(time.DateOnly), issues); blocked {
+	if blocked, cause := submissionComplete(app, s.pack, localDay(s.pack, now), issues); blocked {
 		return refuse(app.Reference, app.Office, cause)
 	}
 	return nil
@@ -955,7 +955,7 @@ func (s *Service) validateSubmitRequest(app Application, req SubmitRequest, now 
 	if len(issues) > 0 {
 		return refuse(app.Reference, app.Office, validationError(issues))
 	}
-	today := now.Format(time.DateOnly)
+	today := localDay(s.pack, now)
 	if app.Purpose == party.PurposeDigitalVAT && s.isWalkInSubmission(app, req) {
 		issues.add(pointerWalkIn, reasonNotAllowed, "digital VAT requires online self-service")
 	}
@@ -1412,7 +1412,7 @@ func (s *Service) submissionGateBase(ctx context.Context, tx pgx.Tx, actor auth.
 }
 
 func (s *Service) amendmentSubmissionGate(ctx context.Context, tx pgx.Tx, actor auth.Principal, requestID string, app Application, req SubmitRequest, subject duplicate.Subject) (string, []string, error) {
-	today := s.clock.Now().UTC().Format(time.DateOnly)
+	today := localDay(s.pack, s.clock.Now())
 	target, found, err := loadPartyByReference(ctx, tx, app.Party, false)
 	if err != nil {
 		return "", nil, err
@@ -1995,7 +1995,7 @@ func (s *Service) commitReviewState(ctx context.Context, tx pgx.Tx, in reviewCom
 // application requires a reason and stays in its original lineage.
 func (s *Service) Revise(ctx context.Context, actor auth.Principal, requestID, reference string, req ReviseRequest) (Application, error) {
 	now := s.clock.Now().UTC()
-	today := now.Format(isoDateLayout)
+	today := localDay(s.pack, now)
 	return s.execute(ctx, actor, requestID, purposeRevision, func(ctx context.Context, tx pgx.Tx) (result, error) {
 		return s.reviseCore(ctx, tx, reviseInput{actor: actor, requestID: requestID, reference: reference, req: req, now: now, today: today})
 	})
@@ -2371,7 +2371,7 @@ func (s *Service) validateApprovalPurpose(ctx context.Context, tx pgx.Tx, app Ap
 		}
 		return s.validateConversion(ctx, tx, app, now)
 	case PurposeProfileAmendment:
-		return s.validateAmendmentApproval(ctx, tx, app, now.Format(time.DateOnly))
+		return s.validateAmendmentApproval(ctx, tx, app, localDay(s.pack, now))
 	case purposeLight:
 		return s.validateEntryProfile(app, now)
 	default:
@@ -2487,7 +2487,7 @@ func (s *Service) onboardingTypeChoices(app Application, now time.Time, opts ...
 	if !app.acceptsSelections() || len(app.Selections) == 0 {
 		return nil, nil
 	}
-	normalized, _, issues := s.validateOnboardingSelections(app, now.Format(isoDateLayout), opts...)
+	normalized, _, issues := s.validateOnboardingSelections(app, localDay(s.pack, now), opts...)
 	if len(issues) > 0 {
 		return nil, refuse(app.Reference, app.Office, validationError(issueList(issues)))
 	}
@@ -2506,13 +2506,14 @@ type onboardingTypesInput struct {
 func (s *Service) carryOnboardingTypeRequests(ctx context.Context, tx pgx.Tx, in onboardingTypesInput) error {
 	app, taxpayer, requestedTypes, actor, now, requestID :=
 		in.app, in.taxpayer, in.requestedTypes, in.actor, in.now, in.requestID
+	today := localDay(s.pack, now)
 	if err := s.recordTaxpayerActivity(ctx, tx, taxpayerActivityInput{
-		taxpayerRef: taxpayer.Reference, kind: ActivityRegistration, day: now.Format(isoDateLayout),
+		taxpayerRef: taxpayer.Reference, kind: ActivityRegistration, day: today,
 		source: app.Reference, actor: actor, office: app.Office, now: now, requestID: requestID,
 	}); err != nil {
 		return err
 	}
-	mandatory, requestedTypes := s.splitMandatoryTypes(app, requestedTypes, now.Format(isoDateLayout))
+	mandatory, requestedTypes := s.splitMandatoryTypes(app, requestedTypes, today)
 	if len(mandatory)+len(requestedTypes) == 0 {
 		return nil
 	}
@@ -2594,7 +2595,7 @@ func (s *Service) completeApprovalWithConfirmation(ctx context.Context, tx pgx.T
 	if err != nil {
 		return result{}, err
 	}
-	effectiveDate := resolveEffectiveDate(completion.effectiveDate, now)
+	effectiveDate := resolveEffectiveDate(completion.effectiveDate, now, s.pack)
 	var taxpayer TINRecord
 	if app.Purpose == party.PurposeConversion {
 		taxpayer, err = s.convertIdentity(ctx, tx, identityCreateInput{app: &app, actor: actor, reason: reason, effectiveDate: effectiveDate, now: now, requestID: requestID})
@@ -2827,7 +2828,7 @@ func (s *Service) prepareAmendmentCommit(ctx context.Context, tx pgx.Tx, app *Ap
 	if err := s.enforceWalkInApproval(ctx, tx, *app, route); err != nil {
 		return amendmentCommit{}, err
 	}
-	if err := s.checkYearEnd(ctx, tx, app, priorProfile, resolveEffectiveDate(completion.effectiveDate, completion.now)); err != nil {
+	if err := s.checkYearEnd(ctx, tx, app, priorProfile, resolveEffectiveDate(completion.effectiveDate, completion.now, s.pack)); err != nil {
 		return amendmentCommit{}, err
 	}
 	shared, err := s.prepareSharedBankCommit(ctx, tx, *app, completion.confirmation)
@@ -2878,7 +2879,7 @@ func (s *Service) completeAmendmentWithConfirmation(ctx context.Context, tx pgx.
 	}
 	if err := s.recordProfileEffectiveRevision(ctx, tx, profileIntervalRecordInput{
 		Party: target.Reference, Revision: nextRevision, Application: app.Reference,
-		ChangeSet: changeSetRef, EffectiveDate: resolveEffectiveDate(completion.effectiveDate, now),
+		ChangeSet: changeSetRef, EffectiveDate: resolveEffectiveDate(completion.effectiveDate, now, s.pack),
 		RecordedAt: now, Actor: actor, Office: app.Office, RequestID: requestID, Reason: reason,
 	}); err != nil {
 		return result{}, err
@@ -2969,7 +2970,7 @@ func (s *Service) recordAmendmentActivity(ctx context.Context, tx pgx.Tx, in ame
 		return nil
 	}
 	return s.recordTaxpayerActivity(ctx, tx, taxpayerActivityInput{
-		taxpayerRef: taxpayer.Reference, kind: ActivityProfileChange, day: now.Format(isoDateLayout),
+		taxpayerRef: taxpayer.Reference, kind: ActivityProfileChange, day: localDay(s.pack, now),
 		source: app.Reference, actor: actor, office: app.Office, now: now, requestID: requestID,
 	})
 }
@@ -2978,7 +2979,7 @@ func typeRegistrationReference() string {
 	return "typereg-" + strings.ToLower(rand.Text())
 }
 
-func hydrateTypeRegistration(ctx context.Context, db store.DBTX, reg *TypeRegistration) error {
+func hydrateTypeRegistration(ctx context.Context, db store.DBTX, reg *TypeRegistration, packs ...*countrypack.Pack) error {
 	contributors, err := loadTypeRegistrationContributors(ctx, db, reg.Reference)
 	if err != nil {
 		return err
@@ -2994,7 +2995,7 @@ func hydrateTypeRegistration(ctx context.Context, db store.DBTX, reg *TypeRegist
 		return err
 	}
 	reg.Decisions = decisions
-	statusRequests, err := loadTypeStatusRequests(ctx, db, reg.Reference)
+	statusRequests, err := loadTypeStatusRequests(ctx, db, reg.Reference, packs...)
 	if err != nil {
 		return err
 	}
@@ -3099,7 +3100,7 @@ func (s *Service) persistTypeRegistrations(ctx context.Context, tx pgx.Tx, in ty
 		contributors = []domain.PrincipalID{domain.PrincipalID(in.requester)}
 	}
 	batch := rand.Text()
-	registrationDay := in.now.Format(isoDateLayout)
+	registrationDay := localDay(s.pack, in.now)
 	out := make([]TypeRegistration, 0, len(in.choices))
 	for _, choice := range in.choices {
 		tax, ok := s.pack.TaxDefinition(choice.Type)
@@ -3234,7 +3235,7 @@ func (s *Service) completeInitialTypeInsert(ctx context.Context, tx pgx.Tx, in i
 	if !approved {
 		return domain.NewConflict(domain.ReasonTypeStateRefused, "/type_registration", "type registration state changed")
 	}
-	if in.start > in.now.Format(isoDateLayout) {
+	if in.start > localDay(s.pack, in.now) {
 		in.reg.State = TypeRegistrationStateApproved
 		in.reg.EffectiveStart = in.start
 		return nil
@@ -3244,7 +3245,7 @@ func (s *Service) completeInitialTypeInsert(ctx context.Context, tx pgx.Tx, in i
 			return err
 		}
 	}
-	_, err = s.activateTypeRegistrationTx(ctx, tx, typeActivationInput{reg: in.reg, actor: in.actor, office: in.office, channel: channelService, day: in.start, evaluationDay: in.now.UTC().Format(isoDateLayout), now: in.now, requestID: in.requestID})
+	_, err = s.activateTypeRegistrationTx(ctx, tx, typeActivationInput{reg: in.reg, actor: in.actor, office: in.office, channel: channelService, day: in.start, evaluationDay: localDay(s.pack, in.now), now: in.now, requestID: in.requestID})
 	return err
 }
 
@@ -3344,7 +3345,7 @@ func (s *Service) requestAmendmentTypes(ctx context.Context, tx pgx.Tx, app Appl
 	info := commit.target
 	info.Revision++
 	_, err = s.requestAuthorizedTypes(ctx, tx, taxTypesRequestInput{
-		actor: actor, requestID: c.requestID, now: c.now, today: c.now.Format(isoDateLayout),
+		actor: actor, requestID: c.requestID, now: c.now, today: localDay(s.pack, c.now),
 		req: RequestTaxTypesRequest{Selections: &app.Selections}, sourceApplication: app.Reference, contributors: contributors,
 	}, info, commit.taxpayer, typeRequestChannel(actor, info))
 	return err
@@ -3451,7 +3452,7 @@ func (s *Service) reserveAndHydrateTypeEdits(ctx context.Context, tx pgx.Tx, tax
 		}, now); err != nil {
 			return refuse(partyInfo.Reference, partyInfo.Office, reserveConflict(err))
 		}
-		if err := hydrateTypeRegistration(ctx, tx, &regs[i]); err != nil {
+		if err := hydrateTypeRegistration(ctx, tx, &regs[i], s.pack); err != nil {
 			return err
 		}
 	}
@@ -3465,7 +3466,7 @@ func (s *Service) RequestTaxTypes(ctx context.Context, actor auth.Principal, req
 	var out TypeRegistrationBatch
 	var outcomeErr error
 	now := s.clock.Now().UTC()
-	today := now.Format(isoDateLayout)
+	today := localDay(s.pack, now)
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		// The savepoint undoes every write of a refused request, so only the
 		// refusal audit below commits.
@@ -3565,11 +3566,12 @@ func (s *Service) hydrateTypeRegistrationsTx(ctx context.Context, tx pgx.Tx, tax
 	if err != nil {
 		return nil, err
 	}
+	today := localDay(s.pack, s.clock.Now())
 	for i := range registrations {
-		if err := projectFrequency(ctx, tx, &registrations[i], s.clock.Now().UTC().Format(isoDateLayout)); err != nil {
+		if err := projectFrequency(ctx, tx, &registrations[i], today); err != nil {
 			return nil, err
 		}
-		if err := hydrateDatedRegistration(ctx, tx, &registrations[i], s.clock.Now().UTC().Format(isoDateLayout)); err != nil {
+		if err := hydrateDatedRegistration(ctx, tx, &registrations[i], today, s.pack); err != nil {
 			return nil, err
 		}
 	}
@@ -3582,7 +3584,7 @@ func (s *Service) hydrateTypeRegistrationsTx(ctx context.Context, tx pgx.Tx, tax
 func (s *Service) EvaluateApplicationSelections(ctx context.Context, actor auth.Principal, requestID, reference string, req EvaluateSelectionsRequest) (TaxChoiceEvaluation, error) {
 	var out TaxChoiceEvaluation
 	var outcomeErr error
-	today := s.clock.Now().UTC().Format(isoDateLayout)
+	today := localDay(s.pack, s.clock.Now())
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		app, found, err := loadApplication(ctx, tx, reference, false)
 		if err != nil {
@@ -3650,7 +3652,7 @@ func onboardingChoices(app Application, req EvaluateSelectionsRequest, pack *cou
 func (s *Service) EvaluateTaxChoices(ctx context.Context, actor auth.Principal, requestID, tin string, req EvaluateSelectionsRequest) (TaxChoiceEvaluation, error) {
 	var out TaxChoiceEvaluation
 	var outcomeErr error
-	today := s.clock.Now().UTC().Format(isoDateLayout)
+	today := localDay(s.pack, s.clock.Now())
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		evaluation, resultErr, txErr := s.evaluateTaxChoicesTx(ctx, tx, actor, requestID, tin, req, today)
 		if txErr != nil {

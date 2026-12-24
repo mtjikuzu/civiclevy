@@ -37,7 +37,7 @@ func (s *Service) queueDeregistrationFinalPeriodTx(ctx context.Context, tx pgx.T
 	}
 	effectiveDate := statusReq.EventDate
 	if !validDay(effectiveDate) {
-		effectiveDate = now.UTC().Format(isoDateLayout)
+		effectiveDate = localDay(s.pack, now)
 	}
 	targets, err := s.deregistrationFinalPeriodTargets(ctx, tx, statusReq, scoped, scope, effectiveDate, now)
 	if err != nil {
@@ -70,7 +70,7 @@ func (s *Service) deregistrationFinalPeriodTargets(ctx context.Context, tx pgx.T
 	if err != nil {
 		return nil, err
 	}
-	openingDay := deregistrationCaseOpeningDay(statusReq, now, effectiveDate)
+	openingDay := deregistrationCaseOpeningDay(statusReq, now, effectiveDate, s.pack)
 	tin, err := s.deregistrationFilingTaxpayerTIN(ctx, tx, statusReq.Taxpayer)
 	if err != nil {
 		return nil, err
@@ -320,7 +320,7 @@ func (s *Service) WithdrawTaxpayerStatus(ctx context.Context, actor auth.Princip
 		return TaxpayerStatusView{}, fmt.Errorf("withdraw taxpayer status: store unavailable")
 	}
 	now := s.clock.Now().UTC()
-	today := now.Format(isoDateLayout)
+	today := localDay(s.pack, now)
 	return s.executeTaxpayerStatusDecision(ctx, actor, requestID, func(ctx context.Context, tx pgx.Tx) (TaxpayerStatusView, error) {
 		return s.withdrawTaxpayerStatusCore(ctx, tx, typeClosureTaxpayerWithdrawalInput{actor: actor, requestID: requestID, tin: tin, statusReference: statusReference, req: req, now: now, today: today})
 	})
@@ -329,7 +329,7 @@ func (s *Service) WithdrawTaxpayerStatus(ctx context.Context, actor auth.Princip
 func (s *Service) withdrawTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, in typeClosureTaxpayerWithdrawalInput) (TaxpayerStatusView, error) {
 	actor, requestID, tin := in.actor, in.requestID, in.tin
 	statusReference, req, now, today := in.statusReference, in.req, in.now, in.today
-	if statusReq, found, err := loadTypeStatusRequest(ctx, tx, statusReference, false); err != nil {
+	if statusReq, found, err := loadTypeStatusRequest(ctx, tx, statusReference, false, s.pack); err != nil {
 		return TaxpayerStatusView{}, err
 	} else if found && statusReq.ProposedState == TypeStatusProposalClose {
 		return s.withdrawTypeClosureAsTaxpayerCore(ctx, tx, typeClosureTaxpayerWithdrawalInput{actor: actor, requestID: requestID, tin: tin, statusReference: statusReference, req: req, now: now, today: today})

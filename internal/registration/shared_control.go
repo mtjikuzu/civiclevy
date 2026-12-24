@@ -71,7 +71,7 @@ func (s *Service) screenSharedControl(ctx context.Context, tx pgx.Tx, app Applic
 		}
 		people = append(people, OwnershipParty{Identifier: rep, Role: "representative"})
 	}
-	day := now.Format(time.DateOnly)
+	day := localDay(s.pack, now)
 	people = slices.DeleteFunc(people, func(p OwnershipParty) bool { return !controlRole(p, s.pack.ControllingPersons.ThresholdPercent, day) })
 	roles := sharedRoles{}
 	if len(people) > 0 {
@@ -87,7 +87,7 @@ func (s *Service) matchControl(ctx context.Context, tx pgx.Tx, exclude string, p
 	for _, p := range people {
 		ids[strings.TrimSpace(p.Identifier)] = true
 	}
-	if err := matchMandates(ctx, tx, exclude, slices.Collect(maps.Keys(ids)), now, roles); err != nil {
+	if err := matchMandates(ctx, tx, exclude, slices.Collect(maps.Keys(ids)), now, roles, s.pack); err != nil {
 		return err
 	}
 	versions, err := matchingOwnership(ctx, tx, exclude, s.personKeys(people))
@@ -100,7 +100,7 @@ func (s *Service) matchControl(ctx context.Context, tx pgx.Tx, exclude string, p
 			return err
 		}
 		for _, p := range approved {
-			if ids[strings.TrimSpace(p.Identifier)] && controlRole(p, v.Threshold, now.Format(time.DateOnly)) {
+			if ids[strings.TrimSpace(p.Identifier)] && controlRole(p, v.Threshold, localDay(s.pack, now)) {
 				roles[v.Party] = append(roles[v.Party], p.Role)
 			}
 		}

@@ -174,7 +174,7 @@ func newDueWorkResult(day string) DueWorkResult {
 func (s *Service) runDailyWork(ctx context.Context, actor auth.Principal, requestID string,
 	req DueWorkRequest, now time.Time) (DueWorkResult, error) {
 	ctx = api.WithRequestID(auth.WithPrincipal(ctx, actor), requestID)
-	day := dueWorkDay(req, now)
+	day := dueWorkDay(req, now, s.pack)
 	if !s.dailyMu.TryLock() {
 		result := newDueWorkResult(day)
 		result.AlreadyRunning = true
@@ -239,7 +239,7 @@ func (s *Service) runDailyWorkTx(ctx context.Context, tx pgx.Tx, actor auth.Prin
 	if err := s.authorizeDueWork(actor); err != nil {
 		return DueWorkResult{}, refuse(refusalTargetDueWork, refusalOffice(actor), err)
 	}
-	day := dueWorkDay(req, now)
+	day := dueWorkDay(req, now, s.pack)
 	if !validDay(day) {
 		return DueWorkResult{}, refuse(refusalTargetDueWork, refusalOffice(actor),
 			validationError(issueList{{Pointer: datePointer, Reason: reasonInvalidDate, Detail: detailInvalidDate}}))
@@ -317,7 +317,7 @@ func (s *Service) activateDueWorkTx(ctx context.Context, tx pgx.Tx, actor auth.P
 			result.BlockedCount++
 			continue
 		}
-		if err := hydrateTypeRegistration(ctx, tx, &reg); err != nil {
+		if err := hydrateTypeRegistration(ctx, tx, &reg, s.pack); err != nil {
 			return err
 		}
 		result.Activated = append(result.Activated, reg)
@@ -548,7 +548,7 @@ func updateDailyRunState(ctx context.Context, db store.DBTX, day string, now tim
 // and catches up any due work missed during downtime.
 func (s *Service) RunDailyWork(ctx context.Context, actor auth.Principal, requestID string) (DueWorkResult, error) {
 	now := s.clock.Now().UTC()
-	return s.runDailyWork(ctx, actor, requestID, DueWorkRequest{Date: now.Format("2006-01-02")}, now)
+	return s.runDailyWork(ctx, actor, requestID, DueWorkRequest{Date: localDay(s.pack, now)}, now)
 }
 
 // RunScheduledDaily is the entry point used by the startup catch-up and daily

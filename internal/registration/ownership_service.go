@@ -110,7 +110,7 @@ func (s *Service) checkDeclarationForm(ctx context.Context, tx pgx.Tx, subject o
 	if (req.EntityKind == ownershipEntityKindTrust) != (*profile.LegalForm == ownershipEntityKindTrust) {
 		issues.add("/entity_kind", "not_allowed", "entity kind must match the registered legal form")
 	}
-	for _, issue := range checkApplicationPeople(req.Declarations, s.pack.OwnershipByForm[*profile.LegalForm], now.Format(time.DateOnly)) {
+	for _, issue := range checkApplicationPeople(req.Declarations, s.pack.OwnershipByForm[*profile.LegalForm], localDay(s.pack, now)) {
 		issue.Pointer = declarationsPointer + strings.TrimPrefix(issue.Pointer, ownershipPath)
 		issues = append(issues, issue)
 	}

@@ -88,7 +88,7 @@ func (s *Service) customsChangeTarget(ctx context.Context, tx pgx.Tx, in customs
 	if differs(in.change.Party.CustomsID, target.customsCode) {
 		return enquiryTarget{}, TypeRegistration{}, domain.ErrNotFound
 	}
-	regs, err := loadDatedMemberships(ctx, tx, t.Reference, in.now.Format(time.DateOnly))
+	regs, err := loadDatedMemberships(ctx, tx, t.Reference, localDay(s.pack, in.now))
 	if err != nil {
 		return enquiryTarget{}, TypeRegistration{}, err
 	}
@@ -137,7 +137,7 @@ func (s *Service) stageCustomsStatus(ctx context.Context, tx pgx.Tx, in customsI
 	if err != nil {
 		return "", err
 	}
-	day := in.now.Format(time.DateOnly)
+	day := localDay(s.pack, in.now)
 	req := TypeStatusProposalRequest{Revision: &reg.Revision, ProposedState: &proposed, Reason: new("Customs trader status update"), SupportingReference: &in.requestID, EventDate: &day}
 	result, err := s.proposeTypeStatusCore(ctx, tx, typeStatusProposalInput{actor: in.actor, requestID: in.requestID, tin: in.tin, reference: reg.Reference, req: req, now: in.now, today: day, customs: true})
 	return result.Reference, err

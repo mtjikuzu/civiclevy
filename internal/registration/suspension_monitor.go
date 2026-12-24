@@ -9,6 +9,7 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/store"
@@ -107,7 +108,7 @@ func (s *Service) prepareSuspensionMonitoring(ctx context.Context, data typeActi
 	return nil
 }
 
-func loadDueSuspensionMonitorRows(ctx context.Context, db store.DBTX, day string) ([]TypeStatusRequest, error) {
+func loadDueSuspensionMonitorRows(ctx context.Context, db store.DBTX, day string, packs ...*countrypack.Pack) ([]TypeStatusRequest, error) {
 	parsed, err := parseDay(day)
 	if err != nil {
 		return nil, err
@@ -127,7 +128,7 @@ func loadDueSuspensionMonitorRows(ctx context.Context, db store.DBTX, day string
 	defer rows.Close()
 	out := make([]TypeStatusRequest, 0)
 	for rows.Next() {
-		r, scanErr := scanTypeStatusRequest(rows)
+		r, scanErr := scanTypeStatusRequest(rows, packs...)
 		if scanErr != nil {
 			return nil, fmt.Errorf("scan suspension monitor request: %w", scanErr)
 		}
@@ -183,12 +184,16 @@ func cancelStatusRequestMonitor(ctx context.Context, db store.DBTX, reference st
 	return tag.RowsAffected() == 1, nil
 }
 
-func suspensionProposedDate(req TypeStatusRequest, day string) string {
+func suspensionProposedDate(req TypeStatusRequest, day string, packs ...*countrypack.Pack) string {
 	if validDay(req.EventDate) {
 		return req.EventDate
 	}
 	if !req.CreatedAt.IsZero() {
-		created := req.CreatedAt.UTC().Format("2006-01-02")
+		var pack *countrypack.Pack
+		if len(packs) > 0 {
+			pack = packs[0]
+		}
+		created := localDay(pack, req.CreatedAt)
 		if validDay(created) {
 			return created
 		}
@@ -198,7 +203,7 @@ func suspensionProposedDate(req TypeStatusRequest, day string) string {
 
 func (s *Service) monitorSuspensionRequestsTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
 	requestID, day string, now time.Time, result *DueWorkResult) error {
-	due, err := loadDueSuspensionMonitorRows(ctx, tx, day)
+	due, err := loadDueSuspensionMonitorRows(ctx, tx, day, s.pack)
 	if err != nil {
 		return err
 	}
@@ -236,7 +241,7 @@ func (s *Service) monitorSuspensionRequestTx(ctx context.Context, tx pgx.Tx, in 
 	if !found {
 		return nil
 	}
-	proposedDate := suspensionProposedDate(*statusReq, day)
+	proposedDate := suspensionProposedDate(*statusReq, day, s.pack)
 	current, err := s.loadOutstandingReturns(ctx, reg.Taxpayer, taxpayer.TIN, reg.Type, proposedDate)
 	if err != nil {
 		return err

@@ -147,7 +147,7 @@ func (s *Service) changeRefundTx(ctx context.Context, tx pgx.Tx, c refundCommand
 		return r, err
 	}
 	now := s.clock.Now().UTC()
-	today := now.Format(time.DateOnly)
+	today := localDay(s.pack, now)
 	ceiling, err := s.refundCeiling(a, &r, today)
 	if err != nil {
 		return r, err
@@ -195,7 +195,7 @@ func (s *Service) issueRefundTx(ctx context.Context, tx pgx.Tx, a accreditationS
 		return err
 	}
 	if r.Previous != "" {
-		if err = revokeRefund(ctx, tx, a.Reference, now.Format(time.DateOnly), now); err != nil {
+		if err = revokeRefund(ctx, tx, a.Reference, localDay(s.pack, now), now); err != nil {
 			return err
 		}
 	}
@@ -223,7 +223,7 @@ func (s *Service) refundStatus(ctx context.Context, actor auth.Principal, reques
 		if actor.ID == "" || !actor.HasAnyRole(auth.RoleService) {
 			outcome = domain.ErrForbidden
 		} else {
-			state, outcome = refundState(ctx, tx, serial, s.clock.Now().UTC().Format(time.DateOnly))
+			state, outcome = refundState(ctx, tx, serial, localDay(s.pack, s.clock.Now()))
 		}
 		if outcome == nil {
 			return s.recordRead(ctx, tx, actor, in)

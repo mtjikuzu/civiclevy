@@ -91,7 +91,7 @@ func (s *Service) executeTypeRegistrationAction(ctx context.Context, actor auth.
 	if outcomeErr != nil {
 		return TypeRegistration{}, outcomeErr
 	}
-	if err := hydrateDatedRegistration(ctx, s.store, &out, s.clock.Now().UTC().Format(isoDateLayout)); err != nil {
+	if err := hydrateDatedRegistration(ctx, s.store, &out, localDay(s.pack, s.clock.Now()), s.pack); err != nil {
 		return TypeRegistration{}, err
 	}
 	return out, nil
@@ -237,7 +237,7 @@ func (s *Service) typeEligibilityIssues(ctx context.Context, tx pgx.Tx, reg Type
 	if err != nil {
 		return nil, err
 	}
-	if parentStateAsOf(history, day, taxpayer.Status) != TaxpayerStatusActive {
+	if parentStateAsOf(history, day, taxpayer.Status, s.pack) != TaxpayerStatusActive {
 		return []party.FieldIssue{{Pointer: pointerTaxpayer, Reason: "inactive", Detail: "parent restriction is in force"}}, nil
 	}
 	return s.typeChoiceEligibilityIssues(ctx, tx, reg, day, opts...)
@@ -316,7 +316,7 @@ func (reg TypeRegistration) singleChecker() bool {
 func (s *Service) ApproveTypeRegistration(ctx context.Context, actor auth.Principal, requestID, tin, reference string,
 	req ApproveRequest) (TypeRegistration, error) {
 	now := s.clock.Now().UTC()
-	today := now.Format(isoDateLayout)
+	today := localDay(s.pack, now)
 	return s.executeTypeRegistrationAction(ctx, actor, requestID, func(ctx context.Context, tx pgx.Tx) (TypeRegistration, error) {
 		return s.approveTypeRegistrationCore(ctx, tx, typeApprovalInput{actor: actor, requestID: requestID, tin: tin, reference: reference, req: req, now: now, today: today})
 	})
@@ -456,7 +456,7 @@ func (s *Service) typeApprovalEffectiveStart(reg TypeRegistration, today string)
 		return reg.Compulsory.StatutoryStart
 	}
 	tax, _ := s.pack.TaxDefinition(reg.Type)
-	return tax.ApprovalStart(reg.RequestedStart, reg.RequestedAt.UTC().Format(isoDateLayout), today)
+	return tax.ApprovalStart(reg.RequestedStart, localDay(s.pack, reg.RequestedAt), today)
 }
 
 type typeApprovalReview struct {
@@ -643,7 +643,7 @@ func validateTypeActionReason(data typeActionContext, req ReasonRequest) (string
 func (s *Service) ActivateTypeRegistration(ctx context.Context, actor auth.Principal, requestID, tin, reference string,
 	req ApproveRequest) (TypeRegistration, error) {
 	now := s.clock.Now().UTC()
-	today := now.Format(isoDateLayout)
+	today := localDay(s.pack, now)
 	return s.executeTypeRegistrationAction(ctx, actor, requestID, func(ctx context.Context, tx pgx.Tx) (TypeRegistration, error) {
 		if actor.ID == "" {
 			return TypeRegistration{}, refuse(refusalTargetTypeRegistration, "", domain.ErrForbidden)
@@ -849,13 +849,17 @@ func (s *Service) RunDueWork(ctx context.Context, actor auth.Principal, requestI
 	return s.runDailyWork(ctx, actor, requestID, req, s.clock.Now().UTC())
 }
 
-func dueWorkDay(req DueWorkRequest, now time.Time) string {
+func dueWorkDay(req DueWorkRequest, now time.Time, packs ...*countrypack.Pack) string {
 	for _, value := range []string{req.Date, req.Day, req.AsOf, req.On, req.EffectiveDate} {
 		if value != "" {
 			return value
 		}
 	}
-	return now.Format(isoDateLayout)
+	var pack *countrypack.Pack
+	if len(packs) > 0 {
+		pack = packs[0]
+	}
+	return localDay(pack, now)
 }
 
 func (s *Service) partyForTypeRegistration(ctx context.Context, tx pgx.Tx, reg TypeRegistration) (partyRecord, bool, error) {
@@ -877,10 +881,14 @@ func typeStatusRequestReference() string {
 	return "typeregstat-" + strings.ToLower(rand.Text())
 }
 
-func membershipStateAsOf(reg TypeRegistration, day string) string {
+func membershipStateAsOf(reg TypeRegistration, day string, packs ...*countrypack.Pack) string {
+	var pack *countrypack.Pack
+	if len(packs) > 0 {
+		pack = packs[0]
+	}
 	state := reg.State
 	for _, entry := range reg.History {
-		eventDay := entry.RecordedAt.UTC().Format(isoDateLayout)
+		eventDay := localDay(pack, entry.RecordedAt)
 		switch entry.Action {
 		case ActionTypeRegistrationActivated:
 			if reg.EffectiveStart != "" {
@@ -1160,7 +1168,7 @@ func (s *Service) reserveTypeClosure(ctx context.Context, tx pgx.Tx, data typeAc
 func (s *Service) ProposeTypeStatus(ctx context.Context, actor auth.Principal, requestID, tin, reference string,
 	req TypeStatusProposalRequest) (TypeStatusRequest, error) {
 	now := s.clock.Now().UTC()
-	today := now.Format(isoDateLayout)
+	today := localDay(s.pack, now)
 	var out TypeStatusRequest
 	var outcomeErr error
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
@@ -1292,7 +1300,7 @@ func (s *Service) verifyTypeStatusReactivationAt(ctx context.Context, tx pgx.Tx,
 	return nil
 }
 
-func typeStatusEffectiveDate(statusReq TypeStatusRequest) string {
+func typeStatusEffectiveDate(statusReq TypeStatusRequest, packs ...*countrypack.Pack) string {
 	if statusReq.ProposedState != TypeStatusProposalReactivate ||
 		statusReq.DecisionState != TypeStatusRequestApproved {
 		return ""
@@ -1301,7 +1309,11 @@ func typeStatusEffectiveDate(statusReq TypeStatusRequest) string {
 		return statusReq.EffectiveDate
 	}
 	if statusReq.DecidedAt != nil {
-		return statusReq.DecidedAt.UTC().Format(isoDateLayout)
+		var pack *countrypack.Pack
+		if len(packs) > 0 {
+			pack = packs[0]
+		}
+		return localDay(pack, *statusReq.DecidedAt)
 	}
 	return ""
 }
@@ -1421,11 +1433,12 @@ func (s *Service) queueTypeReinstatement(ctx context.Context, tx pgx.Tx, in type
 	return err
 }
 
-func resolveTypeStatusReference(ctx context.Context, tx pgx.Tx, reference, statusReference string) (string, error) {
+func resolveTypeStatusReference(ctx context.Context, tx pgx.Tx, reference, statusReference string,
+	packs ...*countrypack.Pack) (string, error) {
 	if reference != "" {
 		return reference, nil
 	}
-	probe, found, err := loadTypeStatusRequest(ctx, tx, statusReference, false)
+	probe, found, err := loadTypeStatusRequest(ctx, tx, statusReference, false, packs...)
 	if err != nil {
 		return "", err
 	}
@@ -1450,7 +1463,7 @@ type typeStatusDecisionInput struct {
 func (s *Service) decideTypeStatusCore(ctx context.Context, tx pgx.Tx, in typeStatusDecisionInput) (TypeRegistration, error) {
 	actor, requestID, tin, reference, statusReference, req, approve, now, today :=
 		in.actor, in.requestID, in.tin, in.reference, in.statusReference, in.req, in.approve, in.now, in.today
-	reference, err := resolveTypeStatusReference(ctx, tx, reference, statusReference)
+	reference, err := resolveTypeStatusReference(ctx, tx, reference, statusReference, s.pack)
 	if err != nil {
 		return TypeRegistration{}, err
 	}
@@ -1458,7 +1471,7 @@ func (s *Service) decideTypeStatusCore(ctx context.Context, tx pgx.Tx, in typeSt
 	if err != nil {
 		return TypeRegistration{}, err
 	}
-	statusReq, found, err := loadTypeStatusRequestForRegistration(ctx, tx, data.reg.Reference, statusReference, true)
+	statusReq, found, err := loadTypeStatusRequestForRegistration(ctx, tx, data.reg.Reference, statusReference, true, s.pack)
 	if err != nil {
 		return TypeRegistration{}, err
 	}
@@ -1500,7 +1513,7 @@ func (s *Service) decideDecidedTypeStatus(ctx context.Context, tx pgx.Tx, in typ
 	if _, err := parseTypeActionRequest(req.Revision, req.Reason, true, data.reg); err != nil {
 		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
 	}
-	effective := typeStatusEffectiveDate(statusReq)
+	effective := typeStatusEffectiveDate(statusReq, s.pack)
 	latest, err := latestTypeReinstatementDate(ctx, tx, data.reg.Reference)
 	if err != nil {
 		return TypeRegistration{}, err
@@ -1571,7 +1584,7 @@ func (s *Service) approvePendingTypeStatus(ctx context.Context, tx pgx.Tx, in ty
 func (s *Service) ApproveTypeStatus(ctx context.Context, actor auth.Principal, requestID, tin, reference, statusReference string,
 	req TypeStatusDecisionRequest) (TypeRegistration, error) {
 	now := s.clock.Now().UTC()
-	today := now.Format(isoDateLayout)
+	today := localDay(s.pack, now)
 	return s.executeTypeRegistrationAction(ctx, actor, requestID, func(ctx context.Context, tx pgx.Tx) (TypeRegistration, error) {
 		return s.decideTypeStatusCore(ctx, tx, typeStatusDecisionInput{actor: actor, requestID: requestID, tin: tin, reference: reference, statusReference: statusReference, req: req, approve: true, now: now, today: today})
 	})
@@ -1582,7 +1595,7 @@ func (s *Service) ApproveTypeStatus(ctx context.Context, actor auth.Principal, r
 func (s *Service) RejectTypeStatus(ctx context.Context, actor auth.Principal, requestID, tin, reference, statusReference string,
 	req TypeStatusDecisionRequest) (TypeRegistration, error) {
 	now := s.clock.Now().UTC()
-	today := now.Format(isoDateLayout)
+	today := localDay(s.pack, now)
 	return s.executeTypeRegistrationAction(ctx, actor, requestID, func(ctx context.Context, tx pgx.Tx) (TypeRegistration, error) {
 		return s.decideTypeStatusCore(ctx, tx, typeStatusDecisionInput{actor: actor, requestID: requestID, tin: tin, reference: reference, statusReference: statusReference, req: req, approve: false, now: now, today: today})
 	})

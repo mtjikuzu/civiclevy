@@ -4,12 +4,18 @@ import (
 	"context"
 	"time"
 
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
 // Compare only current active profiles, excluding effective declared links
 // in either direction. No matching address, party or TIN leaves the query.
-func recordAddressReuse(ctx context.Context, db store.DBTX, app Application, taxpayer string, now time.Time) error {
+func recordAddressReuse(ctx context.Context, db store.DBTX, app Application, taxpayer string, now time.Time,
+	packs ...*countrypack.Pack) error {
+	var pack *countrypack.Pack
+	if len(packs) > 0 {
+		pack = packs[0]
+	}
 	_, err := db.Exec(ctx, `INSERT INTO risk_signal
  (reference,application,application_revision,party,taxpayer,signal_type,severity,state,created_at,updated_at)
  SELECT $1,$2,$3,$4,$5,'shared_physical_address','advisory','queued',$6,$6
@@ -29,7 +35,7 @@ func recordAddressReuse(ctx context.Context, db store.DBTX, app Application, tax
        )
  )
  ON CONFLICT (application,application_revision,signal_type) DO NOTHING`,
-		generatedAuthorityReference(riskSignalReferencePrefix), app.Reference, app.Revision, app.Party, taxpayer, now, now.Format(time.DateOnly))
+		generatedAuthorityReference(riskSignalReferencePrefix), app.Reference, app.Revision, app.Party, taxpayer, now, localDay(pack, now))
 	return err
 }
 

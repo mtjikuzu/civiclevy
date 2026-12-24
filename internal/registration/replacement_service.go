@@ -521,7 +521,7 @@ func (s *Service) requestDocumentReplacementCore(ctx context.Context, tx pgx.Tx,
 func (s *Service) RequestDocumentReplacement(ctx context.Context, actor auth.Principal, requestID, tin string,
 	input DocumentReplacementProposalRequest) (DocumentReplacementRequest, error) {
 	now := s.clock.Now().UTC()
-	today := now.Format(time.DateOnly)
+	today := localDay(s.pack, now)
 	meta := replacementMeta{actor: actor, office: refusalOffice(actor), requestID: requestID}
 	var out DocumentReplacementRequest
 	var outcomeErr error
@@ -797,7 +797,7 @@ func (s *Service) swapActiveIdentity(ctx context.Context, tx pgx.Tx, meta replac
 	}
 	if err := s.recordProfileEffectiveRevision(ctx, tx, profileIntervalRecordInput{
 		Party: in.partyInfo.Reference, Revision: nextRevision, Application: in.req.Reference,
-		EffectiveDate: resolveEffectiveDate("", in.now), RecordedAt: in.now,
+		EffectiveDate: resolveEffectiveDate("", in.now, s.pack), RecordedAt: in.now,
 		Actor: meta.actor.ID, Office: meta.office, RequestID: meta.requestID, Reason: in.reason,
 	}); err != nil {
 		return "", "", 0, err
@@ -944,7 +944,7 @@ func (s *Service) executeDocumentReplacementDecision(ctx context.Context, actor 
 func (s *Service) decideDocumentReplacement(ctx context.Context, actor auth.Principal, requestID,
 	tin, reference string, input DocumentReplacementDecisionRequest, approve bool) (DocumentReplacementRequest, error) {
 	now := s.clock.Now().UTC()
-	today := now.Format(time.DateOnly)
+	today := localDay(s.pack, now)
 	return s.executeDocumentReplacementDecision(ctx, actor, requestID, func(ctx context.Context, tx pgx.Tx) (DocumentReplacementRequest, error) {
 		partyInfo, req, err := s.loadReplacementDecisionContext(ctx, tx, actor, refusalOffice(actor), tin, reference)
 		if err != nil {

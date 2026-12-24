@@ -273,7 +273,7 @@ linters:
       - path: internal/clock/
         linters:
           - forbidigo
-      - path-except: ^internal/filing/
+      - path-except: ^internal/(filing|registration)/
         linters:
           - forbidigo
         text: UTC\(\)\.Format
