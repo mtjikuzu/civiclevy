@@ -88,26 +88,30 @@ type SignedCredential struct {
 // Signer signs registry credentials with Ed25519 JOSE using pack-configured
 // issuer, contexts, credential types, serial prefixes and local keys.
 type Signer struct {
-	refundTypes      []string
-	refundPrefix     string
-	tinRule          countrypack.TINRule
-	validity         map[string]countrypack.CredentialValidity
-	verificationBase string
-	statusURL        string
-	closureTypes     []string
-	closurePrefix    string
-	noticeTypes      []string
-	noticePrefix     string
-	issuer           string
-	contexts         []string
-	regTypes         []string
-	taxTypes         []string
-	regPrefix        string
-	taxPrefix        string
-	keyID            string
-	privateKey       ed25519.PrivateKey
-	publicKey        ed25519.PublicKey
-	marshal          func(any) ([]byte, error)
+	refundTypes               []string
+	refundPrefix              string
+	tinRule                   countrypack.TINRule
+	validity                  map[string]countrypack.CredentialValidity
+	verificationBase          string
+	statusURL                 string
+	closureTypes              []string
+	closurePrefix             string
+	noticeTypes               []string
+	noticePrefix              string
+	factOfFilingReceiptTypes  []string
+	factOfFilingReceiptPrefix string
+	filingReceiptTypes        []string
+	filingReceiptPrefix       string
+	issuer                    string
+	contexts                  []string
+	regTypes                  []string
+	taxTypes                  []string
+	regPrefix                 string
+	taxPrefix                 string
+	keyID                     string
+	privateKey                ed25519.PrivateKey
+	publicKey                 ed25519.PublicKey
+	marshal                   func(any) ([]byte, error)
 }
 
 // NewSigner builds a signer from the validated country pack credential policy.
@@ -116,10 +120,7 @@ func NewSigner(pack *countrypack.Pack) (*Signer, error) {
 		return nil, fmt.Errorf("credential signer: country pack unavailable")
 	}
 	policy := pack.Credential
-	if strings.TrimSpace(policy.Issuer) == "" || len(policy.Contexts) == 0 ||
-		len(policy.RegistrationTypes) == 0 || len(policy.TaxTypeTypes) == 0 ||
-		policy.RegistrationSerialPrefix == "" || policy.TaxTypeSerialPrefix == "" ||
-		strings.TrimSpace(policy.KeyID) == "" {
+	if !completeCredentialPolicy(policy) {
 		return nil, fmt.Errorf("credential signer: incomplete pack credential policy")
 	}
 	seed, err := decodeKey(policy.SigningSeed, ed25519.SeedSize)
@@ -139,16 +140,31 @@ func NewSigner(pack *countrypack.Pack) (*Signer, error) {
 		refundTypes: slices.Clone(policy.RefundTypes), refundPrefix: policy.RefundSerialPrefix,
 		tinRule:      pack.TINRule(),
 		closureTypes: slices.Clone(policy.DeregistrationTypes), closurePrefix: policy.DeregistrationSerialPrefix,
-		validity:         policy.Validity,
-		verificationBase: policy.VerificationBaseURL(),
-		statusURL:        policy.StatusListURL, noticeTypes: append([]string(nil), policy.NoticeTypes...), noticePrefix: policy.NoticeSerialPrefix,
-		issuer: policy.Issuer, contexts: append([]string(nil), policy.Contexts...),
+		validity:                  policy.Validity,
+		verificationBase:          policy.VerificationBaseURL(),
+		statusURL:                 policy.StatusListURL,
+		noticeTypes:               append([]string(nil), policy.NoticeTypes...),
+		noticePrefix:              policy.NoticeSerialPrefix,
+		factOfFilingReceiptTypes:  slices.Clone(policy.FactOfFilingReceiptTypes),
+		factOfFilingReceiptPrefix: policy.FactOfFilingReceiptSerialPrefix,
+		filingReceiptTypes:        slices.Clone(policy.FilingReceiptTypes),
+		filingReceiptPrefix:       policy.FilingReceiptSerialPrefix,
+		issuer:                    policy.Issuer, contexts: append([]string(nil), policy.Contexts...),
 		regTypes:  append([]string(nil), policy.RegistrationTypes...),
 		taxTypes:  append([]string(nil), policy.TaxTypeTypes...),
 		regPrefix: policy.RegistrationSerialPrefix, taxPrefix: policy.TaxTypeSerialPrefix,
 		keyID: policy.KeyID, privateKey: privateKey, publicKey: derived,
 		marshal: json.Marshal,
 	}, nil
+}
+
+func completeCredentialPolicy(policy countrypack.CredentialPolicy) bool {
+	return strings.TrimSpace(policy.Issuer) != "" && len(policy.Contexts) > 0 &&
+		len(policy.RegistrationTypes) > 0 && len(policy.TaxTypeTypes) > 0 &&
+		policy.RegistrationSerialPrefix != "" && policy.TaxTypeSerialPrefix != "" &&
+		len(policy.FactOfFilingReceiptTypes) > 0 && len(policy.FilingReceiptTypes) > 0 &&
+		policy.FactOfFilingReceiptSerialPrefix != "" && policy.FilingReceiptSerialPrefix != "" &&
+		strings.TrimSpace(policy.KeyID) != ""
 }
 
 func decodeKey(encoded string, size int) ([]byte, error) {
@@ -186,6 +202,10 @@ func (s *Signer) serialFor(kind, issuanceKey string) string {
 		prefix = s.closurePrefix
 	case KindRefund:
 		prefix = s.refundPrefix
+	case KindFilingReceipt:
+		prefix = s.filingReceiptPrefix
+	case KindFactOfFilingReceipt:
+		prefix = s.factOfFilingReceiptPrefix
 	}
 	sum := sha256.Sum256([]byte("credential|" + kind + "|" + issuanceKey))
 	return prefix + "-" + strings.ToUpper(hex.EncodeToString(sum[:8]))
