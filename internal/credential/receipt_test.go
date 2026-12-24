@@ -59,34 +59,42 @@ func TestSignedReceiptRoundTrip(t *testing.T) {
 			t.Parallel()
 			input := base
 			input.Kind = tc.kind
-			signed, err := signer.SignReceipt(input)
-			if err != nil {
-				t.Fatalf("SignReceipt: %v", err)
-			}
-			if !strings.HasPrefix(signed.Serial, tc.prefix+"-") {
-				t.Fatalf("serial = %q, want prefix %q", signed.Serial, tc.prefix)
-			}
-			if !reflect.DeepEqual(signed.Document.Type, tc.types) {
-				t.Fatalf("types = %v, want %v", signed.Document.Type, tc.types)
-			}
-			verified, err := VerifyReceipt(signed.Compact, signer.PublicKey())
-			if err != nil {
-				t.Fatalf("VerifyReceipt: %v", err)
-			}
-			if !reflect.DeepEqual(verified, signed.Document) {
-				t.Fatalf("verified document = %+v, want %+v", verified, signed.Document)
-			}
-			subject := verified.CredentialSubject
-			if subject.Taxpayer != input.Taxpayer || subject.ReturnType != input.ReturnType ||
-				subject.PeriodStart != input.PeriodStart || subject.PeriodEnd != input.PeriodEnd ||
-				subject.Version != input.Version || subject.Digest != input.Digest ||
-				subject.FiledAt != "2027-01-05T09:00:00Z" || subject.FiledOn != input.FiledOn {
-				t.Fatalf("receipt subject = %+v", subject)
-			}
-			if verified.Issuer != pack.Credential.Issuer || verified.ID != "urn:civiclevy:credential:"+signed.Serial {
-				t.Fatalf("receipt envelope = %+v", verified)
-			}
+			assertSignedReceiptRoundTrip(t, signer, pack, input, tc.prefix, tc.types)
 		})
+	}
+}
+
+func assertSignedReceiptRoundTrip(t *testing.T, signer *Signer, pack *countrypack.Pack, input ReceiptInput, prefix string, types []string) {
+	t.Helper()
+	signed, err := signer.SignReceipt(input)
+	if err != nil {
+		t.Fatalf("SignReceipt: %v", err)
+	}
+	if !strings.HasPrefix(signed.Serial, prefix+"-") {
+		t.Fatalf("serial = %q, want prefix %q", signed.Serial, prefix)
+	}
+	if !reflect.DeepEqual(signed.Document.Type, types) {
+		t.Fatalf("types = %v, want %v", signed.Document.Type, types)
+	}
+	verified, err := VerifyReceipt(signed.Compact, signer.PublicKey())
+	if err != nil {
+		t.Fatalf("VerifyReceipt: %v", err)
+	}
+	if !reflect.DeepEqual(verified, signed.Document) {
+		t.Fatalf("verified document = %+v, want %+v", verified, signed.Document)
+	}
+	subject := verified.CredentialSubject
+	wantSubject := ReceiptSubject{
+		Taxpayer: input.Taxpayer, ReturnType: input.ReturnType,
+		PeriodStart: input.PeriodStart, PeriodEnd: input.PeriodEnd,
+		Version: input.Version, Digest: input.Digest,
+		FiledAt: "2027-01-05T09:00:00Z", FiledOn: input.FiledOn,
+	}
+	if subject != wantSubject {
+		t.Fatalf("receipt subject = %+v, want %+v", subject, wantSubject)
+	}
+	if verified.Issuer != pack.Credential.Issuer || verified.ID != "urn:civiclevy:credential:"+signed.Serial {
+		t.Fatalf("receipt envelope = %+v", verified)
 	}
 }
 
