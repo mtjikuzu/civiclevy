@@ -224,11 +224,13 @@ func TestF3eClosedRegistrationHorizonCreatesNothingFurther(t *testing.T) {
 	}
 }
 
+type f3eTerminalCase struct {
+	name, eventType, action, nextState string
+}
+
 func TestF3eTaxpayerTerminalStatusClosesEveryRegistration(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		name, eventType, action, nextState string
-	}{
+	for _, tc := range []f3eTerminalCase{
 		{name: "deregistered", eventType: filing.EventTypeTaxpayerDeregistered,
 			action: "taxpayer_deregistered", nextState: "deregistered"},
 		{name: "deceased", eventType: filing.EventTypeTaxpayerDeceased,
@@ -236,34 +238,51 @@ func TestF3eTaxpayerTerminalStatusClosesEveryRegistration(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			at := time.Date(2026, 9, 30, 12, 0, 0, 0, time.UTC)
-			const first, second = "typereg-vat-a", "typereg-vat-b"
-			st, receiver, _ := f3eSetup(t, at, first, second)
-			event := f3eClosureEvent(t, "evt-"+tc.name+"-f3e", tc.eventType, tc.action,
-				"", tc.nextState, "2026-09-30")
-			receiveLifecycle(t, receiver, event)
-			for _, registration := range []string{first, second} {
-				view := readStoredView(t, st, registration)
-				if view.state != "closed" || view.parentState != tc.nextState ||
-					view.effectiveEnd != "2026-09-30" || view.revision != 2 {
-					t.Fatalf("view %s after %s = %+v, want closed", registration, tc.name, view)
-				}
-				obligations := readF3eObligations(t, st, registration)
-				for _, start := range []string{"2026-10-01", "2026-11-01", "2026-12-01"} {
-					later := obligations[start]
-					if later.state != filing.ObligationCancelled ||
-						later.cancelReason != "closure" || !later.cancelFinal {
-						t.Fatalf("period %s for %s after %s = %+v, want closure cancellation",
-							start, registration, tc.name, later)
-					}
-				}
-				if september := obligations["2026-09-01"]; september.state == filing.ObligationCancelled {
-					t.Fatalf("September for %s was cancelled by %s: %+v", registration, tc.name, september)
-				}
-			}
-			assertF3eClosureEvents(t, st, event.ID, first, 3)
-			assertF3eClosureEvents(t, st, event.ID, second, 3)
+			assertF3eTerminalTaxpayer(t, tc)
 		})
+	}
+}
+
+func assertF3eTerminalTaxpayer(t *testing.T, tc f3eTerminalCase) {
+	t.Helper()
+	at := time.Date(2026, 9, 30, 12, 0, 0, 0, time.UTC)
+	const first, second = "typereg-vat-a", "typereg-vat-b"
+	st, receiver, _ := f3eSetup(t, at, first, second)
+	event := f3eClosureEvent(t, "evt-"+tc.name+"-f3e", tc.eventType, tc.action,
+		"", tc.nextState, "2026-09-30")
+	receiveLifecycle(t, receiver, event)
+	for _, registration := range []string{first, second} {
+		assertF3eClosedView(t, st, registration, tc)
+		assertF3eTerminalObligations(t, st, registration, tc)
+	}
+	assertF3eClosureEvents(t, st, event.ID, first, 3)
+	assertF3eClosureEvents(t, st, event.ID, second, 3)
+}
+
+func assertF3eClosedView(t *testing.T, st *store.Store, registration string, tc f3eTerminalCase) {
+	t.Helper()
+	view := readStoredView(t, st, registration)
+	if view.state != "closed" || view.parentState != tc.nextState ||
+		view.effectiveEnd != "2026-09-30" || view.revision != 2 {
+		t.Fatalf("view %s after %s = %+v, want closed", registration, tc.name, view)
+	}
+}
+
+func assertF3eTerminalObligations(t *testing.T, st *store.Store, registration string,
+	tc f3eTerminalCase,
+) {
+	t.Helper()
+	obligations := readF3eObligations(t, st, registration)
+	for _, start := range []string{"2026-10-01", "2026-11-01", "2026-12-01"} {
+		later := obligations[start]
+		if later.state != filing.ObligationCancelled ||
+			later.cancelReason != "closure" || !later.cancelFinal {
+			t.Fatalf("period %s for %s after %s = %+v, want closure cancellation",
+				start, registration, tc.name, later)
+		}
+	}
+	if september := obligations["2026-09-01"]; september.state == filing.ObligationCancelled {
+		t.Fatalf("September for %s was cancelled by %s: %+v", registration, tc.name, september)
 	}
 }
 
