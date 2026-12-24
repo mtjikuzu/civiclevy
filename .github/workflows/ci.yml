@@ -139,7 +139,7 @@ jobs:
                 exit 1
               }
             }
-          '
+          ' coverage.out
 
       - name: Save Go cache
         if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
