@@ -107,7 +107,9 @@ func (s *Service) accreditationHistory(a accreditationSnapshot, change accredita
 	event := historyInput{
 		target: a.party, revision: a.Revision, action: "accreditation_" + action + "_proposed",
 		actor: c.actor.ID, office: a.office,
-		previous: a.State, next: a.State, reason: change.Reason, purpose: purposeAccreditation, channel: channelForActor(c.actor), requestID: c.requestID,
+		taxpayerReference: a.taxpayer, taxType: s.accreditationTaxType(a.Subtype),
+		effectiveDate: change.EffectiveDate,
+		previous:      a.State, next: a.State, reason: change.Reason, purpose: purposeAccreditation, channel: channelForActor(c.actor), requestID: c.requestID,
 		metadata: map[string]any{
 			"accreditation": a.Reference, "request": change.Reference, fieldEffectiveDate: change.EffectiveDate,
 			"proposed_state": change.State, "maker": change.maker, "pack_version": s.pack.Edition,
