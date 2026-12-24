@@ -13,6 +13,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
+	simulatedfiling "github.com/mtjikuzu/civiclevy/internal/simulated/filing"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
@@ -66,8 +67,8 @@ func buildEventDelivery(st *store.Store, c clock.Clock, getenv func(string) stri
 	}); err != nil {
 		return nil, fmt.Errorf("configure event delivery: %w", err)
 	}
-	yearEndFiling := registration.NewYearEndFilingConsumer(st, c)
-	resumptionFiling := registration.NewFilingResumptionConsumer(st, c)
+	yearEndFiling := simulatedfiling.NewYearEndConsumer(st, c)
+	resumptionFiling := simulatedfiling.NewResumptionConsumer(st, c)
 	for _, destination := range outbox.TaskDestinationNames() {
 		subscriptions := []delivery.Subscription{{
 			EventType: outbox.TaskEventType, Destination: destination,
