@@ -607,22 +607,27 @@ func (s *Service) authorizeCompulsoryTypeChecker(ctx context.Context, tx pgx.Tx,
 }
 
 type historyInput struct {
-	detailChange     *outbox.DetailChange
-	targetKind       string
-	previousRevision int
-	target           string
-	revision         int
-	action           string
-	actor            domain.PrincipalID
-	office           string
-	previous         string
-	next             string
-	changed          []string
-	reason           string
-	purpose          string
-	channel          string
-	requestID        string
-	metadata         map[string]any
+	detailChange          *outbox.DetailChange
+	targetKind            string
+	previousRevision      int
+	target                string
+	revision              int
+	action                string
+	actor                 domain.PrincipalID
+	office                string
+	previous              string
+	next                  string
+	changed               []string
+	reason                string
+	purpose               string
+	channel               string
+	requestID             string
+	metadata              map[string]any
+	registrationReference string
+	taxpayerReference     string
+	effectiveDate         string
+	segment               string
+	previousSegment       string
 }
 
 func (s *Service) writeHistory(ctx context.Context, tx pgx.Tx, in historyInput) error {
@@ -644,23 +649,28 @@ func (s *Service) writeHistoryMetadata(ctx context.Context, tx pgx.Tx, in histor
 		changed = []string{}
 	}
 	return s.audit.WriteHistory(ctx, tx, audit.HistoryRecord{
-		Target:               in.target,
-		DetailChange:         in.detailChange,
-		TargetKind:           in.targetKind,
-		TargetRevision:       in.revision,
-		PreviousRevision:     in.previousRevision,
-		Action:               in.action,
-		Actor:                in.actor,
-		Office:               officeOr(in.office, fallbackOffice),
-		Outcome:              outcomeSuccess,
-		PreviousState:        in.previous,
-		NextState:            in.next,
-		ChangedFields:        changed,
-		Reason:               in.reason,
-		Purpose:              in.purpose,
-		Channel:              in.channel,
-		CorrelationReference: in.requestID,
-		Metadata:             in.metadata,
+		Target:                in.target,
+		DetailChange:          in.detailChange,
+		TargetKind:            in.targetKind,
+		TargetRevision:        in.revision,
+		PreviousRevision:      in.previousRevision,
+		Action:                in.action,
+		Actor:                 in.actor,
+		Office:                officeOr(in.office, fallbackOffice),
+		Outcome:               outcomeSuccess,
+		PreviousState:         in.previous,
+		NextState:             in.next,
+		ChangedFields:         changed,
+		Reason:                in.reason,
+		Purpose:               in.purpose,
+		Channel:               in.channel,
+		CorrelationReference:  in.requestID,
+		Metadata:              in.metadata,
+		RegistrationReference: in.registrationReference,
+		TaxpayerReference:     in.taxpayerReference,
+		EffectiveDate:         in.effectiveDate,
+		Segment:               in.segment,
+		PreviousSegment:       in.previousSegment,
 	})
 }
 
@@ -2642,7 +2652,8 @@ func (s *Service) completeApprovalWithConfirmation(ctx context.Context, tx pgx.T
 	}
 	if err := s.persistSegmentation(ctx, tx, segmentationPersistInput{
 		application: app.Reference, office: app.Office, partyRef: app.Party, kind: app.Kind,
-		profile: app.Profile, revision: app.PriorPartyRevision + 1, actor: actor, now: now, requestID: requestID,
+		taxpayer: taxpayer.Reference, profile: app.Profile, revision: app.PriorPartyRevision + 1,
+		actor: actor, now: now, requestID: requestID,
 	}); err != nil {
 		return result{}, err
 	}

@@ -42,6 +42,10 @@ func (s *Service) persistSegmentation(ctx context.Context, tx pgx.Tx, in segment
 		}
 	}
 	decision := s.pack.EvaluateSegmentation(facts)
+	priorBoundary, err := assignedBoundaryOrEmpty(ctx, tx, partyRef)
+	if err != nil {
+		return err
+	}
 	record := SegmentationRecord{
 		Party:                partyRef,
 		ProfileRevision:      revision,
@@ -57,7 +61,25 @@ func (s *Service) persistSegmentation(ctx context.Context, tx pgx.Tx, in segment
 			return err
 		}
 	}
-	return s.writeHistory(ctx, tx, historyInput{target: partyRef, revision: revision, action: ActionSegmentationRecorded, actor: actor, office: office, previous: "", next: decision.ServiceGroup, changed: []string{"segmentation"}, reason: strings.Join(decision.Reasons, ","), purpose: purposeSegmentation, channel: channelService, requestID: requestID})
+	boundary := assignmentBoundary(decision)
+	previous := priorBoundary
+	if previous == "" {
+		previous = "unassigned"
+	}
+	// The event reports the assigned boundary. A new classification reaches
+	// access only when its transfer is accepted, which writes a new assignment.
+	segment := priorBoundary
+	if segment == "" {
+		segment = boundary
+	}
+	return s.writeHistory(ctx, tx, historyInput{
+		target: partyRef, revision: revision, action: ActionSegmentationRecorded,
+		actor: actor, office: office, previous: previous, next: boundary,
+		changed: []string{"segmentation"}, reason: strings.Join(decision.Reasons, ","),
+		purpose: purposeSegmentation, channel: channelService, requestID: requestID,
+		taxpayerReference: in.taxpayer, effectiveDate: localDay(s.pack, now),
+		segment: segment, previousSegment: priorBoundary,
+	})
 }
 
 func parseSegmentationRevision(raw string) (int, error) {

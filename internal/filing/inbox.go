@@ -22,6 +22,11 @@ const (
 	EventTypeTypeRegistrationActivated = "io.civiclevy.registry.type_registration_activated"
 	EventTypeAccountBound              = "io.civiclevy.registry.account_bound"
 	EventTypeDetailsApproved           = "io.civiclevy.registry.details_approved"
+	EventTypeOfficeAssigned            = "io.civiclevy.registry.office_assigned"
+	EventTypeTransferAccepted          = "io.civiclevy.registry.transfer_accepted"
+	EventTypeSegmentationRecorded      = "io.civiclevy.registry.segmentation_recorded"
+	EventTypeAnnualSegmentation        = "io.civiclevy.registry.annual_segmentation"
+	EventTypeTransferSegmentChanged    = "io.civiclevy.registry.transfer_segment_changed"
 )
 
 const (
@@ -141,6 +146,9 @@ type inboxPayload struct {
 	OwnerPrincipal        string        `json:"owner_principal"`
 	TaxType               string        `json:"tax_type"`
 	EffectiveDate         string        `json:"effective_date"`
+	Office                string        `json:"office"`
+	Segment               string        `json:"segment"`
+	PreviousSegment       string        `json:"previous_segment"`
 	FiscalYearStart       string        `json:"fiscal_year_start"`
 	OrderingKey           string        `json:"ordering_key"`
 	DetailChange          *detailChange `json:"detail_change"`
@@ -184,6 +192,10 @@ func validateInboxEvent(event Event, payload inboxPayload) error {
 		return nil
 	case EventTypeDetailsApproved:
 		return validateDetailsApproved(event, payload)
+	case EventTypeOfficeAssigned, EventTypeTransferAccepted,
+		EventTypeSegmentationRecorded, EventTypeAnnualSegmentation,
+		EventTypeTransferSegmentChanged:
+		return validateAssignmentEvent(payload)
 	default:
 		return malformed("unsupported event type %q", event.Type)
 	}
@@ -197,6 +209,26 @@ func validateFilingStart(payload inboxPayload) error {
 	if payload.FiscalYearStart != "" &&
 		(!validDay(payload.FiscalYearStart) || payload.FiscalYearStart > payload.EffectiveDate) {
 		return malformed("invalid fiscal year start %q", payload.FiscalYearStart)
+	}
+	return nil
+}
+
+func validateAssignmentEvent(payload inboxPayload) error {
+	if !validDay(payload.EffectiveDate) {
+		return malformed("assignment event is missing a valid effective date")
+	}
+	if payload.Office == "" && payload.Segment == "" {
+		return malformed("assignment event carries neither an office nor a segment")
+	}
+	switch payload.Action {
+	case "office_assigned", "transfer_accepted":
+		if payload.Office == "" {
+			return malformed("%s event is missing the assigned office", payload.Action)
+		}
+	case "segmentation_recorded", "annual_segmentation", "transfer_segment_changed":
+		if payload.Segment == "" {
+			return malformed("%s event is missing the segment", payload.Action)
+		}
 	}
 	return nil
 }
@@ -226,7 +258,9 @@ func validDay(value string) bool {
 func subscribed(eventType string) bool {
 	switch eventType {
 	case EventTypeFilingRegistrationStart, EventTypeTypeRegistrationActivated,
-		EventTypeAccountBound, EventTypeDetailsApproved:
+		EventTypeAccountBound, EventTypeDetailsApproved, EventTypeOfficeAssigned,
+		EventTypeTransferAccepted, EventTypeSegmentationRecorded,
+		EventTypeAnnualSegmentation, EventTypeTransferSegmentChanged:
 		return true
 	default:
 		return false
