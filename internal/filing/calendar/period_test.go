@@ -66,21 +66,26 @@ func TestPeriodsFullYearForEveryRecurringCadence(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(got) != tc.count {
-				t.Fatalf("period count = %d, want %d", len(got), tc.count)
-			}
-			if got[0].Start != "2026-07-01" || got[len(got)-1].End != "2027-07-01" {
-				t.Fatalf("period bounds = %v", got)
-			}
-			for i, period := range got {
-				if period.Start >= period.End {
-					t.Fatalf("period %d is empty: %v", i, period)
-				}
-				if i > 0 && got[i-1].End != period.Start {
-					t.Fatalf("gap or overlap between %v and %v", got[i-1], period)
-				}
-			}
+			requireFullYear(t, got, tc.count)
 		})
+	}
+}
+
+func requireFullYear(t *testing.T, got []calendar.Period, count int) {
+	t.Helper()
+	if len(got) != count {
+		t.Fatalf("period count = %d, want %d", len(got), count)
+	}
+	if got[0].Start != "2026-07-01" || got[len(got)-1].End != "2027-07-01" {
+		t.Fatalf("period bounds = %v", got)
+	}
+	for i, period := range got {
+		if period.Start >= period.End {
+			t.Fatalf("period %d is empty: %v", i, period)
+		}
+		if i > 0 && got[i-1].End != period.Start {
+			t.Fatalf("gap or overlap between %v and %v", got[i-1], period)
+		}
 	}
 }
 
