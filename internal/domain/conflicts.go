@@ -145,6 +145,8 @@ const (
 	ReasonFieldPacketConflict            Code = "field_packet_conflict"
 
 	// Filing.
+	ReasonDraftMissing             Code = "draft_missing"
+	ReasonDraftNotValid            Code = "draft_not_valid"
 	ReasonObligationCancelled      Code = "obligation_cancelled"
 	ReasonObligationNotOpen        Code = "obligation_not_open"
 	ReasonObligationWaived         Code = "obligation_waived"
@@ -216,8 +218,9 @@ func AllConflictReasons() []Code {
 		ReasonEvidenceConflict, ReasonFieldPacketConflict, ReasonBankAccountInUse, ReasonDuplicateHold,
 		ReasonRegistrationNotEligible, ReasonRegistrationViewNotReady, ReasonRuleMissing,
 		ReasonExtensionLimitReached, ReasonExtensionAlreadyPending, ReasonObligationAlreadyFiled,
-		ReasonRequestAlreadyOpen, ReasonRequestChanged, ReasonObligationCancelled,
-		ReasonObligationNotOpen, ReasonObligationWaived, ReasonReturnAlreadyExists,
+		ReasonRequestAlreadyOpen, ReasonRequestChanged, ReasonDraftMissing,
+		ReasonDraftNotValid, ReasonObligationCancelled, ReasonObligationNotOpen,
+		ReasonObligationWaived, ReasonReturnAlreadyExists,
 	}
 }
 

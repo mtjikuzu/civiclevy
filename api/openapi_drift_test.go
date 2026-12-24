@@ -285,7 +285,9 @@ func expectedSuccessStatus(item specOperation) string {
 		item.Path == "/api/v1/parties/drafts/{id}/evidence" ||
 		item.Path == "/api/v1/obligations/{obligation}/returns" ||
 		item.Path == "/api/v1/obligations/{obligation}/extension-requests" ||
-		item.Path == "/api/v1/group-extension-requests") {
+		item.Path == "/api/v1/obligations/{obligation}/waiver-requests" ||
+		item.Path == "/api/v1/group-extension-requests" ||
+		item.Path == "/api/v1/returns/{return}/submission") {
 		return "201"
 	}
 	return "200"
@@ -520,6 +522,9 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"FilingWorkItem":                    reflect.TypeOf(filing.WorkItem{}),
 		"ReturnValidation":                  reflect.TypeOf(filing.ReturnValidation{}),
 		"ReturnValidationWarning":           reflect.TypeOf(filing.ReturnValidationWarning{}),
+		"ReturnVersion":                     reflect.TypeOf(filing.ReturnVersionView{}),
+		"ReturnVersionContent":              reflect.TypeOf(filing.ReturnVersionContent{}),
+		"ReturnVersionHistoryEntry":         reflect.TypeOf(filing.ReturnVersionHistoryEntry{}),
 	}
 	for name, typ := range responses {
 		assertSchema(t, spec, name, typ, nil, true)
@@ -577,9 +582,11 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"CheckResultRequest":                    {reflect.TypeOf(registration.CheckResultRequest{}), []string{"revision", "provider", "cycle", "attempt", "outcome"}},
 		"ProfileInput":                          {profileInputType, nil},
 		"ExtensionRequest":                      {reflect.TypeOf(filing.ExtensionRequestInput{}), []string{"reason"}},
+		"WaiverRequest":                         {reflect.TypeOf(filing.WaiverRequestInput{}), []string{"reason"}},
 		"GroupExtensionRequest":                 {reflect.TypeOf(filing.GroupExtensionRequestInput{}), []string{"return_type", "period_start", "new_due_date", "reason", "members"}},
 		"FilingRequestDecision":                 {reflect.TypeOf(filing.RequestDecisionInput{}), []string{"decision"}},
 		"FilingRequestWithdrawal":               {reflect.TypeOf(filing.RequestWithdrawalInput{}), nil},
+		"ReturnSubmission":                      {reflect.TypeOf(filing.ReturnSubmissionInput{}), nil},
 	}
 	for name, specReq := range requests {
 		assertSchema(t, spec, name, specReq.typ, specReq.required, false)
