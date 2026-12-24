@@ -36,6 +36,13 @@ const ObligationOverdue = "overdue"
 // ObligationCancelled is the state of a period removed by a registry fact.
 const ObligationCancelled = "cancelled"
 
+// ActionObligationWaived is the Filing event published when a waiver takes
+// effect on an obligation.
+const ActionObligationWaived = "obligation_waived"
+
+// ObligationWaived is the state of a period whose filing duty was waived.
+const ObligationWaived = "waived"
+
 // ReviewFlagFinalPeriodMismatch marks an obligation whose final period was
 // already filed for the full original period when deregistration started.
 const ReviewFlagFinalPeriodMismatch = "final_period_mismatch"
@@ -45,6 +52,7 @@ const (
 	obligationCauseDerived    = "derived"
 	obligationCauseOpened     = "opened"
 	obligationCauseOverdue    = "overdue"
+	obligationCauseWaiver     = "waiver"
 )
 
 // Obligation is one derived filing duty for a registration, return type and
@@ -91,6 +99,18 @@ func ObligationClockState(obligation Obligation, day string) string {
 	return ObligationOverdue
 }
 
+// ObligationWaivedPayload is the typed payload of an obligation_waived Filing
+// event.
+type ObligationWaivedPayload struct {
+	Obligation string `json:"obligation"`
+	Cause      string `json:"cause"`
+}
+
+// Schema names the version 1 obligation_waived payload.
+func (ObligationWaivedPayload) Schema() domain.PayloadSchema {
+	return domain.VersionOne("ObligationWaived")
+}
+
 // ObligationOverduePayload is the typed payload of an obligation_overdue
 // Filing event.
 type ObligationOverduePayload struct {
@@ -132,14 +152,18 @@ func ObligationReference(registrationReference, returnType, periodStart string) 
 
 // DeriveObligations computes the periods an active, scheduled, non-exempt,
 // non-dormant registration owes from its effective start through the pack's
-// horizon. Periods whose window opened on or before the statutory local day
-// are back periods: they are returned open with the pack grace due date. It is
-// a pure function of the view facts, the pack and the statutory local day.
+// horizon. Periods whose window had opened when Filing learned of the
+// registration are back periods: they are returned open with the pack grace
+// due date. It is a pure function of the view facts, the pack and the
+// statutory local day.
 func DeriveObligations(view RegistrationView, pack *countrypack.Pack, asOf string) ([]Obligation, error) {
-	return deriveObligations(view, pack, asOf, asOf)
+	return deriveObligations(view, pack, asOf, "")
 }
 
 func deriveObligations(view RegistrationView, pack *countrypack.Pack, asOf, learnedOn string) ([]Obligation, error) {
+	if learnedOn == "" {
+		learnedOn = viewLearnedOn(pack, view, asOf)
+	}
 	if view.ViewState != "" && view.ViewState != ViewReady {
 		return nil, domain.NewConflict(domain.ReasonRegistrationViewNotReady, "/registration_reference",
 			"registration view is missing or stale; repair it from the registry snapshot before deriving obligations")
@@ -265,7 +289,7 @@ func derivePeriods(view RegistrationView, pack *countrypack.Pack, returnType cou
 		}
 		state := ObligationScheduled
 		effectiveDue := due.EffectiveDueDate
-		if due.OpensOn <= learnedOn {
+		if learnedOn != "" && due.OpensOn <= learnedOn {
 			state = ObligationOpen
 			effectiveDue, err = backPeriodDueDate(due, returnType.BackPeriodGraceDays, learnedOn)
 			if err != nil {
@@ -324,11 +348,7 @@ type ReconcileInput struct {
 // missing obligation with its history and obligation_created event. Existing
 // obligations are left untouched.
 func ReconcileObligations(ctx context.Context, tx pgx.Tx, in ReconcileInput) error {
-	learnedOn := in.LearnedOn
-	if learnedOn == "" {
-		learnedOn = in.AsOf
-	}
-	derived, err := deriveObligations(in.View, in.Pack, in.AsOf, learnedOn)
+	derived, err := deriveObligations(in.View, in.Pack, in.AsOf, in.LearnedOn)
 	if err != nil {
 		return err
 	}

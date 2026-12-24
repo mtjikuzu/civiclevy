@@ -44,6 +44,7 @@ func f3gInternalView() RegistrationView {
 		ParentState:           "active",
 		ViewState:             ViewReady,
 		Revision:              1,
+		LearnedAt:             f3gInternalNow,
 	}
 }
 

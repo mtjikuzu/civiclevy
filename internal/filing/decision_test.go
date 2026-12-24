@@ -665,7 +665,7 @@ func TestF2gMissingObligationAndUnsupportedKindFailCleanly(t *testing.T) {
 	f.seedObligation(f2fOpenObligation())
 	ref := f.seedRequestAs("request-other-kind", "principal-owner")
 	if _, err := f.st.Exec(t.Context(),
-		`UPDATE request SET kind = 'waiver' WHERE reference = $1`, ref); err != nil {
+		`UPDATE request SET kind = 'unsupported_kind' WHERE reference = $1`, ref); err != nil {
 		t.Fatalf("set request kind: %v", err)
 	}
 	before := f2gSnapshot(t, f.st)
