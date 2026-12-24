@@ -146,17 +146,18 @@ func compareInstruction(instr Instruction, facts instructionFacts, pack *country
 }
 
 func compareStart(instr Instruction, facts instructionFacts, pack *countrypack.Pack, asOf string) ([]ComparisonPeriod, []ComparisonPeriod, error) {
-	learnedOn := learnedLocalDay(pack, instr.Time, asOf)
+	instructionLearnedOn := learnedLocalDay(pack, instr.Time, asOf)
 	var derived []ComparisonPeriod
 	if facts.hasView && (facts.view.ViewState == "" || facts.view.ViewState == ViewReady) {
-		periods, err := startComparisonPeriods(facts.view, pack, asOf, learnedOn)
+		periods, err := startComparisonPeriods(facts.view, pack, asOf,
+			viewLearnedOn(pack, facts.view, asOf))
 		if err != nil {
 			return nil, nil, err
 		}
 		derived = periods
 	}
 	instrView := startInstructionView(instr, facts, pack)
-	instructionPeriods, err := startComparisonPeriods(instrView, pack, asOf, learnedOn)
+	instructionPeriods, err := startComparisonPeriods(instrView, pack, asOf, instructionLearnedOn)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -186,6 +187,13 @@ func startComparisonPeriods(view RegistrationView, pack *countrypack.Pack, asOf,
 		periods[i].DueDate = effective
 	}
 	return periods, nil
+}
+
+func viewLearnedOn(pack *countrypack.Pack, view RegistrationView, asOf string) string {
+	if view.LearnedAt.IsZero() {
+		return ""
+	}
+	return learnedLocalDay(pack, view.LearnedAt, asOf)
 }
 
 func learnedLocalDay(pack *countrypack.Pack, at time.Time, fallback string) string {

@@ -2,7 +2,6 @@ package filing
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -219,15 +218,9 @@ func assertPersistedRestoreInstruction(t *testing.T, st *store.Store,
 		"restore", "status-queue", "", ""); err != nil || count != 1 {
 		t.Fatalf("stored restore count = %d, %v; want 1", count, err)
 	}
-	var payload []byte
-	if err := st.QueryRow(t.Context(),
-		`SELECT payload FROM deregistration_filing_instruction WHERE reference = $1`,
-		restore.Reference).Scan(&payload); err != nil {
-		t.Fatalf("read stored restore payload: %v", err)
-	}
-	var decoded registration.FilingRestoreInstruction
-	if err := json.Unmarshal(payload, &decoded); err != nil {
-		t.Fatalf("decode stored restore payload: %v", err)
+	decoded, err := adapter.StoredRestoreInstruction(t.Context(), st, "status-queue")
+	if err != nil {
+		t.Fatalf("StoredRestoreInstruction: %v", err)
 	}
 	if decoded.Reference != restore.Reference || decoded.Instruction != "restore" ||
 		len(decoded.Targets) != 1 || decoded.Targets[0].PeriodEnd != "2026-06-30" {
@@ -296,15 +289,28 @@ func assertStoredInstructionQueryErrors(t *testing.T, st *store.Store, adapter *
 		!strings.Contains(err.Error(), "read stored final-period instruction") {
 		t.Fatalf("missing final instruction error = %v", err)
 	}
+	if _, err := adapter.StoredRestoreInstruction(ctx, nil, "status-queue"); err == nil {
+		t.Fatal("nil store restore instruction accepted")
+	}
+	if _, err := adapter.StoredRestoreInstruction(ctx, st, "missing-case"); err == nil ||
+		!strings.Contains(err.Error(), "read stored restore instruction") {
+		t.Fatalf("missing restore instruction error = %v", err)
+	}
 	if _, err := st.Exec(ctx, `
 		INSERT INTO deregistration_filing_instruction
 		  (reference, case_ref, taxpayer, instruction, payload, created_at)
 		VALUES ('malformed-final', 'status-queue-rollback', 'taxpayer-queue', 'truncate',
+		        '{"targets":"bad"}'::jsonb, now()),
+		       ('malformed-restore', 'status-queue-rollback', 'taxpayer-queue', 'restore',
 		        '{"targets":"bad"}'::jsonb, now())`); err != nil {
-		t.Fatalf("seed malformed final instruction: %v", err)
+		t.Fatalf("seed malformed instructions: %v", err)
 	}
 	if _, err := adapter.StoredFinalPeriodInstruction(ctx, st, "status-queue-rollback"); err == nil ||
 		!strings.Contains(err.Error(), "decode stored final-period instruction") {
 		t.Fatalf("malformed final instruction error = %v", err)
+	}
+	if _, err := adapter.StoredRestoreInstruction(ctx, st, "status-queue-rollback"); err == nil ||
+		!strings.Contains(err.Error(), "decode stored restore instruction") {
+		t.Fatalf("malformed restore instruction error = %v", err)
 	}
 }

@@ -11,8 +11,16 @@ import (
 
 // Shared Filing request kinds, subjects and states from roadmap section 3.6.
 const (
-	RequestKindExtension     = "extension"
-	RequestSubjectObligation = "obligation"
+	RequestKindExtension         = "extension"
+	RequestKindExtensionOverride = "extension_override"
+	RequestKindWaiver            = "waiver"
+	RequestSubjectObligation     = "obligation"
+
+	// ExtensionReasonCategoryExtension and ExtensionReasonCategoryOverride are
+	// the taxpayer-facing reason categories of an extension fact. The request
+	// keeps the internal free-text note separately.
+	ExtensionReasonCategoryExtension = "extension"
+	ExtensionReasonCategoryOverride  = "statutory_override"
 
 	RequestStateDraft        = "draft"
 	RequestStateProposed     = "proposed"
@@ -24,15 +32,17 @@ const (
 )
 
 const (
-	requestReferencePrefix = "request-"
-	requestReasonMaxLength = 500
-	requestCauseProposed   = "proposed"
-	requestCauseWithdrawn  = "withdrawn"
-	requestPointerReason   = "/reason"
-	requestPointerSubject  = "/obligation"
-	reasonExtensionTooLate = "extension_too_late"
-	reasonTooLong          = "too_long"
-	detailReasonTooLong    = "reason must be at most 500 characters"
+	requestReferencePrefix    = "request-"
+	requestReasonMaxLength    = 500
+	requestCauseProposed      = "proposed"
+	requestCauseWithdrawn     = "withdrawn"
+	requestPointerReason      = "/reason"
+	requestPointerRoles       = "/roles"
+	requestPointerSubject     = "/obligation"
+	reasonExtensionTooLate    = "extension_too_late"
+	reasonTooLong             = "too_long"
+	reasonFieldReasonRequired = "reason_required"
+	detailReasonTooLong       = "reason must be at most 500 characters"
 )
 
 // RequestHistoryEntry is one append-only request state history row.
@@ -60,6 +70,10 @@ type RequestView struct {
 	RequestedDays    int                   `json:"requested_days,omitempty"`
 	CurrentDueDate   string                `json:"current_due_date,omitempty"`
 	ProposedDueDate  string                `json:"proposed_due_date,omitempty"`
+	ReasonCategory   string                `json:"reason_category,omitempty"`
+	ReturnType       string                `json:"return_type,omitempty"`
+	PeriodStart      string                `json:"period_start,omitempty"`
+	NewDueDate       string                `json:"new_due_date,omitempty"`
 	Revision         int                   `json:"revision"`
 	History          []RequestHistoryEntry `json:"history,omitempty"`
 }
@@ -68,6 +82,11 @@ type RequestView struct {
 type ExtensionRequestInput struct {
 	Reason        string `json:"reason"`
 	RequestedDays *int   `json:"requested_days,omitempty"`
+}
+
+// WaiverRequestInput is the body of POST .../waiver-requests.
+type WaiverRequestInput struct {
+	Reason string `json:"reason"`
 }
 
 // RequestWithdrawalInput is the optional body of a request withdrawal.
@@ -125,19 +144,7 @@ func newRequestReference() string {
 func validateExtensionRequest(reason string, requested *int,
 	ext countrypack.FilingExtensions,
 ) (string, int, error) {
-	trimmed := strings.TrimSpace(reason)
-	var issues []RequestIssue
-	if trimmed == "" {
-		issues = append(issues, RequestIssue{
-			Pointer: requestPointerReason, Reason: "reason_required",
-			Detail: "a reason is required to request an extension",
-		})
-	} else if len(trimmed) > requestReasonMaxLength {
-		issues = append(issues, RequestIssue{
-			Pointer: requestPointerReason, Reason: reasonTooLong,
-			Detail: detailReasonTooLong,
-		})
-	}
+	trimmed, issues := validateRequiredReason(reason, "request an extension")
 	days := ext.Days
 	if requested != nil {
 		days = *requested
@@ -152,6 +159,31 @@ func validateExtensionRequest(reason string, requested *int,
 		return "", 0, &RequestValidationError{Issues: issues}
 	}
 	return trimmed, days, nil
+}
+
+func validateWaiverRequest(reason string) (string, error) {
+	trimmed, issues := validateRequiredReason(reason, "waive a filing obligation")
+	if len(issues) > 0 {
+		return "", &RequestValidationError{Issues: issues}
+	}
+	return trimmed, nil
+}
+
+func validateRequiredReason(reason, action string) (string, []RequestIssue) {
+	trimmed := strings.TrimSpace(reason)
+	var issues []RequestIssue
+	if trimmed == "" {
+		issues = append(issues, RequestIssue{
+			Pointer: requestPointerReason, Reason: reasonFieldReasonRequired,
+			Detail: "a reason is required to " + action,
+		})
+	} else if len(trimmed) > requestReasonMaxLength {
+		issues = append(issues, RequestIssue{
+			Pointer: requestPointerReason, Reason: reasonTooLong,
+			Detail: detailReasonTooLong,
+		})
+	}
+	return trimmed, issues
 }
 
 func validateWithdrawalRequest(in RequestWithdrawalInput) error {

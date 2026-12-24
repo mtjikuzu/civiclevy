@@ -964,16 +964,16 @@ paths:
       operationId: post_api_v1_obligations_obligation_extension_requests
       tags: [Filing]
       summary: Request a filing extension
-      description: The obligation owner proposes an extension for an obligation that is not filed. Pack rules set the number of extensions, the length and how late a request may arrive. The request never moves the obligation or pauses the clock; it can be read and withdrawn through the shared filing-request paths.
+      description: The obligation owner proposes an extension for an obligation that is not filed, or an officer proposes an extension override with a reason when the obligation has reached the pack limit. Pack rules set the number of extensions, the length and how late a request may arrive. The request never moves the obligation or pauses the clock; an approved override uses the same extension fact marked as an override and moves the due date only after its senior approval chain completes.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
-        roles: [applicant]
+        roles: [applicant, maker, checker, auditor, supervisor, commissioner, service]
         ownership: owner
-        office: none
+        office: staff_scope
         separation_of_duties: false
         requires_principal: true
-        description: The taxpayer applicant owner of the obligation or the owner who proposed the filing request. Another applicant receives 404; a caller without the applicant role receives 403 role_missing.
+        description: The taxpayer applicant owner proposes an extension; an officer in the obligation's office and segment proposes an extension override beyond the pack limit. Another applicant receives 404; a caller without an allowed role receives 403 role_missing; an out-of-scope officer receives 403 office_scope.
       requestBody:
         required: true
         content:
@@ -984,6 +984,123 @@ paths:
       responses:
         '201':
           description: Proposed extension request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FilingRequest' }
+              examples:
+                example: { $ref: '#/components/examples/FilingRequestExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/group-extension-requests:
+    post:
+      operationId: post_api_v1_group_extension_requests
+      tags: [Filing]
+      summary: Propose a group filing extension
+      description: An officer proposes one extension for many taxpayers with a return type, period, new due date, reason and list of TINs up to the pack group limit. Each member's eligibility is recorded with a reason; members outside the proposer's scope, with no obligation, already filed, cancelled or at the extension limit stay listed as ineligible. The request never moves an obligation or publishes an event.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [maker, checker, auditor, supervisor, commissioner, service]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: An officer with a maker, checker, auditor, supervisor, commissioner or service role and an active office in scope. A caller without one of those roles receives 403 role_missing; an unassigned or out-of-scope office receives 403 office_scope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GroupExtensionRequest' }
+            examples:
+              example: { $ref: '#/components/examples/GroupExtensionRequestExample' }
+      responses:
+        '201':
+          description: Proposed group extension request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FilingRequest' }
+              examples:
+                example: { $ref: '#/components/examples/GroupExtensionFilingRequestExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/filing-requests/{request}/members:
+    parameters:
+      - name: request
+        in: path
+        required: true
+        description: Group extension filing request reference.
+        schema: { type: string }
+        example: request-example-1
+    get:
+      operationId: get_api_v1_filing_requests_request_members
+      tags: [Filing]
+      summary: List group extension members
+      description: Returns every member of a group extension request in proposal order with the obligation, eligibility, reason and due dates recorded when it was proposed. An officer in the request's office reads it; a caller without an officer role receives 403 role_missing, an out-of-scope office receives 403 office_scope and an unknown or non-group request receives 404.
+      x-access-policy:
+        roles: [maker, checker, auditor, supervisor, commissioner, service]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: An officer with a maker, checker, auditor, supervisor, commissioner or service role and an active office in scope. A caller without one of those roles receives 403 role_missing; an unassigned or out-of-scope office receives 403 office_scope.
+      responses:
+        '200':
+          description: Group extension members
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/GroupExtensionMember' }
+              examples:
+                example: { $ref: '#/components/examples/GroupExtensionMembersExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/obligations/{obligation}/waiver-requests:
+    parameters:
+      - name: obligation
+        in: path
+        required: true
+        description: Obligation reference from a list or obligation event.
+        schema: { type: string }
+        example: obligation-example-1
+    post:
+      operationId: post_api_v1_obligations_obligation_waiver_requests
+      tags: [Filing]
+      summary: Ask to waive a filing duty
+      description: A maker in the obligation's office and segment scope proposes a waiver for an obligation that should never have been due and that no registry fact removes. The request requires a non-blank reason and does not change the obligation until a second person approves it. A filed obligation answers 409 obligation_already_filed and another open waiver request answers 409 request_already_open.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [maker]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: A maker whose active office is in the obligation's office and segment scope. A caller without the maker role receives 403 role_missing; an out-of-scope office receives 403 office_scope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WaiverRequest' }
+            examples:
+              example: { $ref: '#/components/examples/WaiverRequestExample' }
+      responses:
+        '201':
+          description: Proposed waiver request
           content:
             application/json:
               schema: { $ref: '#/components/schemas/FilingRequest' }
@@ -10006,7 +10123,7 @@ components:
           examples:
             example: { $ref: '#/components/examples/UnauthorizedProblemExample' }
     Forbidden:
-      description: Authenticated principal has no assigned active office or fails role/ownership/separation checks (application/problem+json)
+      description: Authenticated principal has no assigned active office or fails role/ownership/separation checks (application/problem+json). A refusal that names a rule carries one errors issue with a JSON Pointer, a stable machine reason (ForbiddenReason lists the standard codes) and a safe detail; a plain forbidden refusal has no errors.
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
@@ -10575,7 +10692,7 @@ components:
 
     ForbiddenReason:
       type: string
-      description: Stable machine reason for a 403 Forbidden problem issue.
+      description: Stable machine reason for a 403 Forbidden problem errors issue that names a forbidden rule.
       enum:
         - office_scope
         - role_missing
@@ -13639,7 +13756,12 @@ components:
         effective_due_date: { type: string, format: date }
         extended: { type: boolean }
         extended_due_date: { type: string, format: date }
+        final_period: { type: boolean }
+        original_period_end: { type: string, format: date }
+        review_flag: { type: string }
         extensions_used: { type: integer, minimum: 0 }
+        extension_override: { type: boolean, description: True when the latest extension was a senior override. }
+        extension_reason_category: { type: string, enum: [extension, statutory_override], description: Taxpayer-facing reason category of the latest extension. }
         state: { type: string, enum: [scheduled, open, overdue, escalated, filed, cancelled, waived] }
         days_remaining: { type: integer, minimum: 0 }
         days_overdue: { type: integer, minimum: 1 }
@@ -13683,6 +13805,41 @@ components:
       additionalProperties: false
       properties:
         reason: { type: string, maxLength: 500, description: Why the standing return version should be cancelled. }
+    WaiverRequest:
+      type: object
+      required: [reason]
+      additionalProperties: false
+      properties:
+        reason: { type: string, maxLength: 500, description: Why the filing duty should never have been due. }
+    GroupExtensionRequest:
+      type: object
+      required: [return_type, period_start, new_due_date, reason, members]
+      additionalProperties: false
+      properties:
+        return_type: { type: string, description: "Return type shared by every member obligation." }
+        period_start: { type: string, format: date, description: "Period start shared by every member obligation." }
+        period: { type: string, format: date, description: "Optional alias of period_start." }
+        new_due_date: { type: string, format: date, description: "New effective due date for every eligible member." }
+        reason: { type: string, maxLength: 500, description: "Why the group extension is needed." }
+        members:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [tin]
+            additionalProperties: false
+            properties:
+              tin: { type: string, description: "Member taxpayer identification number." }
+    GroupExtensionMember:
+      type: object
+      required: [tin, obligation, eligibility, reason, previous_due_date, new_due_date]
+      properties:
+        tin: { type: string }
+        obligation: { type: string, description: "Matched obligation reference; empty when none or outside scope." }
+        eligibility: { type: string, enum: [eligible, ineligible] }
+        reason: { type: string, description: "Why an ineligible member was refused; empty for an eligible member." }
+        previous_due_date: { type: string, description: "Effective due date when the member was proposed; empty for no obligation or outside scope." }
+        new_due_date: { type: string, description: "Proposed new due date for an eligible member; empty otherwise." }
     FilingRequestWithdrawal:
       type: object
       additionalProperties: false
@@ -13694,8 +13851,8 @@ components:
       required: [reference, kind, subject_kind, subject_reference, subject_revision, state, proposed_by, office, reason, revision]
       properties:
         reference: { type: string }
-        kind: { type: string, enum: [cancellation, extension] }
-        subject_kind: { type: string, enum: [obligation, return] }
+        kind: { type: string, enum: [cancellation, extension, extension_override, group_extension, waiver] }
+        subject_kind: { type: string, enum: [group_extension, obligation, return] }
         subject_reference: { type: string }
         subject_revision: { type: integer, minimum: 1 }
         state: { type: string, enum: [draft, proposed, approved, rejected, sent_back, withdrawn, auto_rejected] }
@@ -13705,6 +13862,10 @@ components:
         requested_days: { type: integer, minimum: 1 }
         current_due_date: { type: string, format: date }
         proposed_due_date: { type: string, format: date }
+        reason_category: { type: string, enum: [extension, statutory_override], description: Public reason category; the free-text reason remains the internal note. }
+        return_type: { type: string }
+        period_start: { type: string, format: date }
+        new_due_date: { type: string, format: date }
         revision: { type: integer, minimum: 1 }
         history:
           type: array
@@ -13732,8 +13893,8 @@ components:
       required: [reference, kind, subject_kind, subject_reference, subject_revision, age_days, proposed_by, office, may_decide]
       properties:
         reference: { type: string }
-        kind: { type: string, enum: [cancellation, extension] }
-        subject_kind: { type: string, enum: [obligation, return] }
+        kind: { type: string, enum: [cancellation, extension, extension_override, group_extension, waiver] }
+        subject_kind: { type: string, enum: [group_extension, obligation, return] }
         subject_reference: { type: string }
         subject_revision: { type: integer, minimum: 1 }
         age_days: { type: integer, minimum: 0, description: Whole statutory local days since the request was proposed. }
@@ -15820,6 +15981,36 @@ components:
       value:
         reason: Additional time to gather invoices
         requested_days: 30
+    GroupExtensionRequestExample:
+      value:
+        return_type: vat_monthly
+        period_start: '2026-12-15'
+        new_due_date: '2027-02-19'
+        reason: Regional flood delayed taxpayer records
+        members:
+          - { tin: '000000012' }
+          - { tin: '000000021' }
+    GroupExtensionFilingRequestExample:
+      value:
+        reference: request-example-1
+        kind: group_extension
+        subject_kind: group_extension
+        subject_reference: request-example-1
+        subject_revision: 1
+        state: proposed
+        proposed_by: principal-maker-a
+        office: A
+        reason: Regional flood delayed taxpayer records
+        return_type: vat_monthly
+        period_start: '2026-12-15'
+        new_due_date: '2027-02-19'
+        revision: 1
+        history:
+          - { sequence: 1, from_state: '', to_state: proposed, cause: proposed, actor: principal-maker-a, recorded_at: '2027-01-05T09:00:00Z' }
+    GroupExtensionMembersExample:
+      value:
+        - { tin: '000000012', obligation: obligation-example-1, eligibility: eligible, reason: '', previous_due_date: '2027-01-20', new_due_date: '2027-02-19' }
+        - { tin: '000000021', obligation: '', eligibility: ineligible, reason: no_obligation, previous_due_date: '', new_due_date: '' }
     FilingRequestWithdrawalExample:
       value:
         revision: 1
@@ -15827,6 +16018,9 @@ components:
     CancellationRequestExample:
       value:
         reason: The return was filed for the wrong period
+    WaiverRequestExample:
+      value:
+        reason: The registration did not carry this duty for the period
     FilingRequestDecisionExample:
       value:
         decision: approve

@@ -150,7 +150,8 @@ bodies and as `correlation_reference` on history entries.
 
 Protected routes require a principal resolved by the shared authentication
 middleware; a principal without an assigned active office in scope receives
-`403`. Above that, each operation enforces a domain policy recorded in the
+`403` with an `errors` issue at `/office` and reason `office_scope`. Above
+that, each operation enforces a domain policy recorded in the
 OpenAPI `x-access-policy` extension:
 
 - **Applicant** (`applicant`): creates self-service drafts owned by its
@@ -395,10 +396,11 @@ destination supervisor can reject it.
   repeatable after success: retrying with the old revision returns `409`.
 - **Errors**: every non-2xx response is `application/problem+json` (RFC 9457)
   with `type`, `title`, `status`, optional `detail`, `instance` (request id)
-  and, for validation failures and conflicts, `errors` entries carrying a JSON
-  Pointer `pointer`, stable machine `reason` and safe `detail`. Domain codes map to
-  `bad_request` 400, `unauthorized` 401, `forbidden` 403, `not_found` 404,
-  `conflict` 409, `invalid` 422 and `unavailable` 503. Malformed JSON, unknown
+  and, for validation failures, conflicts and forbidden refusals that name a
+  rule, `errors` entries carrying a JSON Pointer `pointer`, stable machine
+  `reason` and safe `detail`. A plain forbidden refusal has no `errors`.
+  Domain codes map to `bad_request` 400, `unauthorized` 401, `forbidden` 403,
+  `not_found` 404, `conflict` 409, `invalid` 422 and `unavailable` 503. Malformed JSON, unknown
   fields or multiple JSON values are 400. A body over 1 MiB is 413 except for
   evidence uploads, which allow a larger base64 envelope. Panics
   become a safe 500. Example validation problem:
@@ -588,8 +590,9 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `authority_initiated_not_cancellable`
 - `version_in_flight`
 
-Forbidden reason codes (the same list is the `ForbiddenReason` enum in
-`openapi.yaml`):
+Forbidden refusals that name a rule carry `errors` with a JSON Pointer, a
+stable machine reason and a safe detail. Forbidden reason codes (the same list
+is the `ForbiddenReason` enum in `openapi.yaml`):
 
 - `office_scope`
 - `role_missing`
@@ -614,7 +617,10 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/return-definitions/{return_type}` | `get_api_v1_return_definitions_return_type` |
 | GET | `/api/v1/obligations/{obligation}` | `get_api_v1_obligations_obligation` |
 | POST | `/api/v1/obligations/{obligation}/extension-requests` | `post_api_v1_obligations_obligation_extension_requests` |
+| POST | `/api/v1/group-extension-requests` | `post_api_v1_group_extension_requests` |
+| POST | `/api/v1/obligations/{obligation}/waiver-requests` | `post_api_v1_obligations_obligation_waiver_requests` |
 | GET | `/api/v1/filing-requests/{request}` | `get_api_v1_filing_requests_request` |
+| GET | `/api/v1/filing-requests/{request}/members` | `get_api_v1_filing_requests_request_members` |
 | POST | `/api/v1/filing-requests/{request}/decision` | `post_api_v1_filing_requests_request_decision` |
 | POST | `/api/v1/filing-requests/{request}/withdrawal` | `post_api_v1_filing_requests_request_withdrawal` |
 | GET | `/api/v1/filing-work` | `get_api_v1_filing_work` |
@@ -1415,12 +1421,16 @@ parameter.
 ## Filing requests
 
 `POST /api/v1/obligations/{obligation}/extension-requests` lets the taxpayer
-owner propose an extension for an obligation that is not filed. The body
-requires a non-blank `reason` and may carry `requested_days`; omitted uses the
-pack extension length. The pack sets how many extensions an obligation may use,
-the length, the minimum notice before its due date and whether a request may
+owner propose an extension for an obligation that is not filed, or lets an
+officer in the obligation's office and segment propose an `extension_override`
+with a reason when the taxpayer is refused at the pack limit. The body requires
+a non-blank `reason` and may carry `requested_days`; omitted uses the pack
+extension length. The pack sets how many extensions an obligation may use, the
+length, the minimum notice before its due date and whether a request may
 arrive after it. The obligation's due date and state never change when a
-request is proposed.
+request is proposed. An override pins its senior approval chain and, once
+approved, writes the same extension fact marked as an override and moves the
+due date; the obligation list shows its reason category, not the internal note.
 
 `POST /api/v1/returns/{return}/cancellation-requests` lets a maker in the
 return's office and segment scope ask to cancel the standing version with a
@@ -1446,6 +1456,15 @@ is absent, `/reason` `too_long` above 500 characters, `/requested_days`
 filed period and `request_already_open` for another open request of the same
 kind.
 
+`POST /api/v1/obligations/{obligation}/waiver-requests` lets a maker in the
+obligation's office and segment scope propose waiving a filing duty that should
+never have been due and that no registry fact removes. The body requires a
+non-blank `reason`. A filed obligation answers `409` `obligation_already_filed`
+and another open waiver request for the same obligation answers `409`
+`request_already_open`. An approval by a second person moves the obligation to
+`waived`, records the move and publishes `obligation_waived`; reminders and
+escalation stop.
+
 `POST /api/v1/filing-requests/{request}/decision` records an officer vote of
 `approve`, `reject` or `send_back` against the approval chain pinned on the
 request when it was proposed. The reply carries the updated request. A rejection
@@ -1459,6 +1478,22 @@ answers `409` `request_changed`. A completing approval of an extension writes
 its extension fact, moves the effective due date while leaving the statutory
 date unchanged, returns an overdue obligation to its clock state, and publishes
 the due-date change and the decision notice event.
+
+`POST /api/v1/group-extension-requests` lets an officer propose one extension
+for many taxpayers with `return_type`, `period_start`, `new_due_date`, `reason`
+and a non-empty `members` list of `tin` up to the pack `groupMaxMembers` cap.
+Each member is recorded with its eligibility and reason: `no_obligation`,
+`already_filed`, `cancelled`, `extension_limit_reached` or `outside_scope`.
+`GET /api/v1/filing-requests/{request}/members` lists the recorded members in
+proposal order for an officer in the request's office. Validation answers `422`
+with `/members` `member_list_empty`, `/members` `member_list_too_large`,
+`/reason` `reason_required` or `too_long`, `/return_type` `required` or
+`unknown_code`, `/period_start` or `/new_due_date` `required` or
+`invalid_format`, and `/members/<i>/tin` `invalid_tin` for an unknown or
+malformed TIN or `mismatch` for a duplicate. A caller without an officer role
+receives `403` `role_missing` and an unassigned or out-of-scope office receives
+`403` `office_scope`. A proposal never moves an obligation or publishes an
+event; the decision belongs to the group extension decision workflow.
 
 ## Officer work list
 

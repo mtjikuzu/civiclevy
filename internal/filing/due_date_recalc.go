@@ -22,6 +22,9 @@ const (
 	ActionObligationDueDateChanged = "obligation_due_date_changed"
 	// ObligationDueDateCauseCalendar identifies a calendar-driven due date move.
 	ObligationDueDateCauseCalendar = "calendar"
+	// ObligationDueDateCauseFinalPeriod identifies a final-period due date set
+	// when deregistration clips the period.
+	ObligationDueDateCauseFinalPeriod = "final_period"
 
 	recalcStateFiled     = "filed"
 	recalcStateCancelled = "cancelled"

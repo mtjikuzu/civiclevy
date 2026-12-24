@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -59,7 +58,7 @@ type cancellationProposal struct {
 func (s *RequestService) CreateCancellationRequest(ctx context.Context,
 	actor auth.Principal, returnRef string, in CancellationRequestInput,
 ) (RequestView, error) {
-	if err := requireCancellationProposer(actor); err != nil {
+	if err := requireRequestMaker(actor); err != nil {
 		return RequestView{}, err
 	}
 	if s == nil || s.store == nil {
@@ -90,27 +89,10 @@ func (s *RequestService) CreateCancellationRequest(ctx context.Context,
 	return out, nil
 }
 
-func requireCancellationProposer(actor auth.Principal) error {
-	if actor.ID == "" || !actor.HasRole(auth.RoleMaker) {
-		return domain.NewForbidden(domain.ReasonRoleMissing, "/roles",
-			"caller lacks a role that may propose filing requests")
-	}
-	return nil
-}
-
 func validateCancellationRequest(reason string) (string, error) {
-	trimmed := strings.TrimSpace(reason)
-	if trimmed == "" {
-		return "", &RequestValidationError{Issues: []RequestIssue{{
-			Pointer: requestPointerReason, Reason: "reason_required",
-			Detail: "a reason is required to cancel a filing",
-		}}}
-	}
-	if len(trimmed) > requestReasonMaxLength {
-		return "", &RequestValidationError{Issues: []RequestIssue{{
-			Pointer: requestPointerReason, Reason: reasonTooLong,
-			Detail: detailReasonTooLong,
-		}}}
+	trimmed, issues := validateRequiredReason(reason, "cancel a return version")
+	if len(issues) > 0 {
+		return "", &RequestValidationError{Issues: issues}
 	}
 	return trimmed, nil
 }

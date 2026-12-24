@@ -8,6 +8,7 @@ package wiring
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -96,6 +97,9 @@ func WithAccountingStore(st *store.Store) BuildOption {
 // and registers its routes. It starts nothing.
 func Build(st *store.Store, pack *countrypack.Pack, c clock.Clock, getenv func(string) string,
 	logger *slog.Logger, buildOpts ...BuildOption) (*Services, error) {
+	if err := validateFilingFinalReturn(pack); err != nil {
+		return nil, err
+	}
 	config := buildOptions{}
 	for _, opt := range buildOpts {
 		opt(&config)
@@ -226,9 +230,11 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 				server.WithRoute(filing.CancellationRequestsPath, requests),
 				server.WithRoute(filing.ExtensionRequestsPath, requests),
 				server.WithRoute(filing.FilingRequestDecisionPath, requests),
+				server.WithRoute(filing.FilingRequestMembersPath, requests),
 				server.WithRoute(filing.FilingRequestsPath, requests),
 				server.WithRoute(filing.FilingRequestWithdrawalPath, requests),
 				server.WithRoute(filing.FilingWorkPath, requests),
+				server.WithRoute(filing.GroupExtensionRequestsPath, requests),
 				server.WithRoute(filing.ObligationReturnsPath, returns),
 				server.WithRoute(filing.ObligationsPath, obligations),
 				server.WithRoute(filing.RegistrationObligationsPath, obligations),
@@ -239,6 +245,7 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 				server.WithRoute(filing.ReturnVersionPath, returns),
 				server.WithRoute(filing.ReturnVersionsPath, returns),
 				server.WithRoute(filing.TaxpayerObligationsPath, obligations),
+				server.WithRoute(filing.WaiverRequestsPath, requests),
 			)
 		}
 		opts = append(opts, services.Routes...)
@@ -369,6 +376,16 @@ func protectedRegistrationOptions(getenv func(string) string) []registration.Opt
 		return nil
 	}
 	return []registration.Option{registration.WithProtectedKey([]byte(material))}
+}
+
+func validateFilingFinalReturn(pack *countrypack.Pack) error {
+	if pack == nil {
+		return nil
+	}
+	if pack.Filing.FinalReturn.DueIntervalDays != pack.DeregistrationDueInterval() {
+		return fmt.Errorf("filing.finalReturn.dueIntervalDays disagrees with taxes.vat.finalReturnDueDays")
+	}
+	return nil
 }
 
 func envOr(getenv func(string) string, key, fallback string) string {
