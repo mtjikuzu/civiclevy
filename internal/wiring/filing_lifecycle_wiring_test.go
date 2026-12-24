@@ -25,6 +25,13 @@ func TestFilingInboxReceivesSuspensionAndResumptionFacts(t *testing.T) {
 		{filing.EventTypeTaxpayerSuspended, "taxpayer_suspended", map[string]any{
 			"registration_reference": "", "taxpayer_reference": "taxpayer-lifecycle", "target": "taxpayer-lifecycle",
 		}},
+		{filing.EventTypeTaxpayerDormant, "taxpayer_dormant", map[string]any{
+			"registration_reference": "", "taxpayer_reference": "taxpayer-lifecycle", "target": "taxpayer-lifecycle",
+		}},
+		{filing.EventTypeAccreditationStatusApproved, "accreditation_status_approved", map[string]any{
+			"registration_reference": "", "taxpayer_reference": "taxpayer-lifecycle", "target": "taxpayer-lifecycle",
+			"tax_type": "vat", "next_state": "active",
+		}},
 		{filing.EventTypeTypeRegistrationReactivated, "type_registration_reactivated", map[string]any{
 			"registration_reference": "typereg-lifecycle", "taxpayer_reference": "taxpayer-lifecycle",
 		}},

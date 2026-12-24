@@ -36,6 +36,7 @@ type HistoryRecord struct {
 	Metadata              map[string]any
 	RegistrationReference string
 	TaxpayerReference     string
+	TaxType               string
 	EffectiveDate         string
 	FilingCadence         string
 	Segment               string
@@ -142,6 +143,7 @@ func (w *Writer) WriteHistory(ctx context.Context, db store.DBTX, r HistoryRecor
 		CorrelationReference:  r.CorrelationReference,
 		RegistrationReference: r.RegistrationReference,
 		TaxpayerReference:     r.TaxpayerReference,
+		TaxType:               r.TaxType,
 		EffectiveDate:         r.EffectiveDate,
 		FilingCadence:         r.FilingCadence,
 		Segment:               r.Segment,
