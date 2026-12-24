@@ -6,6 +6,7 @@ The product specification is [specs/registry-build-pack.md](specs/registry-build
 When this file and the specification disagree on behaviour, the specification wins; raise the conflict in the pull request.
 
 See [ADR 0001](docs/adr/0001-module-boundaries-and-event-contracts.md) for module ownership and event contracts.
+See [ADR 0006](docs/adr/0006-filing-model.md) for the Filing duty, document and liability model.
 
 ## 1. Before you open a pull request
 
