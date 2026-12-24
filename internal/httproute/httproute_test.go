@@ -26,12 +26,12 @@ func TestMuxRecordsDeclaredMethodsAndServes(t *testing.T) {
 	}
 	access := sampleAccess()
 	mux.Handle("/api/v1/things/{id}", ok,
-		GET(access), HEAD(access), POST(access), PUT(access))
+		GET(access), HEAD(access), POST(access), PUT(access), DELETE(access))
 	mux.HandleUnattended("/", http.NotFound)
 
 	routes := mux.Routes()
-	if len(routes) != 4 {
-		t.Fatalf("routes = %d, want 4", len(routes))
+	if len(routes) != 5 {
+		t.Fatalf("routes = %d, want 5", len(routes))
 	}
 	methods := make(map[string]bool)
 	for _, route := range routes {
@@ -43,7 +43,7 @@ func TestMuxRecordsDeclaredMethodsAndServes(t *testing.T) {
 			t.Fatalf("route access = %+v, want %+v", route.Access, access)
 		}
 	}
-	for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut} {
+	for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodDelete} {
 		if !methods[method] {
 			t.Errorf("missing method %s", method)
 		}
