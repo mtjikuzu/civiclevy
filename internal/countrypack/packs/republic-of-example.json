@@ -28,6 +28,12 @@
   },
   "name": "Republic of Example",
   "filing": {
+    "extensions": {
+      "maxPerObligation": 1,
+      "days": 30,
+      "minDaysBeforeDue": 5,
+      "allowAfterDue": false
+    },
     "obligationHorizonMonths": 12,
     "returnTypes": [
       { "code": "income_annual", "taxType": "income_tax", "cadences": ["annual"], "opens": "period_end",
