@@ -68,7 +68,7 @@ func (w WalkInBank) Authorized(ctx context.Context, tx pgx.Tx, pack *countrypack
  AND m.granted_by=cp.owner AND m.bank_signature_reference<>''
  AND m.accepted_by=rp.owner AND m.state='accepted' AND m.accepted_at<=$4
  AND m.valid_from<=$5 AND m.valid_until>$5 AND $6=ANY(m.actions)
- FOR UPDATE OF c,r,cp,rp,a,m`, w.Mandate, w.Representative, subject, now, now.UTC().Format(time.DateOnly), WalkInBankAction).Scan(&kind)
+ FOR UPDATE OF c,r,cp,rp,a,m`, w.Mandate, w.Representative, subject, now, localDay(pack, now), WalkInBankAction).Scan(&kind)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}

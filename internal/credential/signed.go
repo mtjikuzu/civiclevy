@@ -109,6 +109,7 @@ type Signer struct {
 	regPrefix                 string
 	taxPrefix                 string
 	keyID                     string
+	pack                      *countrypack.Pack
 	privateKey                ed25519.PrivateKey
 	publicKey                 ed25519.PublicKey
 	marshal                   func(any) ([]byte, error)
@@ -153,7 +154,7 @@ func NewSigner(pack *countrypack.Pack) (*Signer, error) {
 		regTypes:  append([]string(nil), policy.RegistrationTypes...),
 		taxTypes:  append([]string(nil), policy.TaxTypeTypes...),
 		regPrefix: policy.RegistrationSerialPrefix, taxPrefix: policy.TaxTypeSerialPrefix,
-		keyID: policy.KeyID, privateKey: privateKey, publicKey: derived,
+		keyID: policy.KeyID, pack: pack, privateKey: privateKey, publicKey: derived,
 		marshal: json.Marshal,
 	}, nil
 }
@@ -253,19 +254,17 @@ func (input IssueInput) validateKind() error {
 }
 
 func (s *Signer) validUntil(in IssueInput) string {
-	end := in.ValidUntil
 	if !in.Replacement && in.Kind != KindRefund {
 		days := s.validity[in.Kind].Days
 		if days == 0 {
 			return ""
 		}
-		day := in.IssuedAt.UTC().AddDate(0, 0, days-1)
-		end = &day
+		return localDayPlus(s.pack, in.IssuedAt, days-1) + "T23:59:59Z"
 	}
-	if end == nil {
+	if in.ValidUntil == nil {
 		return ""
 	}
-	return end.UTC().Format(time.DateOnly) + "T23:59:59Z"
+	return in.ValidUntil.In(time.UTC).Format(time.DateOnly) + "T23:59:59Z"
 }
 
 const subjectDeregistered = "deregistered"
@@ -295,7 +294,7 @@ func (s *Signer) Sign(input IssueInput) (SignedCredential, error) {
 		Type:       append([]string(nil), types...),
 		Issuer:     s.issuer,
 		ValidUntil: s.validUntil(normalized),
-		ValidFrom:  normalized.IssuedAt.UTC().Format(time.RFC3339),
+		ValidFrom:  normalized.IssuedAt.In(time.UTC).Format(time.RFC3339),
 		CredentialSubject: Subject{
 			ID:                    normalized.Taxpayer,
 			PhysicalAddress:       normalized.PhysicalAddress,

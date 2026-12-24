@@ -18,7 +18,11 @@ func TestFilingMigrationsEmbedSchemaConstants(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read Filing migrations: %v", err)
 	}
-	want := []string{"00001_filing_schema_roles.sql", "00002_filing_outbox.sql"}
+	want := []string{
+		"00001_filing_schema_roles.sql",
+		"00002_filing_inbox_event.sql",
+		"00003_filing_outbox.sql",
+	}
 	if len(entries) != len(want) {
 		t.Fatalf("Filing migrations = %v, want %v", entries, want)
 	}

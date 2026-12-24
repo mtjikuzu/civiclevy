@@ -163,7 +163,7 @@ func (s *filingActionScanner) recordCall(call *ast.CallExpr) {
 }
 
 func (s *filingActionScanner) recordLiteral(lit *ast.CompositeLit) {
-	if astName(lit.Type) != "Event" {
+	if astName(lit.Type) != "OutboxEvent" {
 		return
 	}
 	for _, element := range lit.Elts {
@@ -212,7 +212,7 @@ func TestFilingOutboundCatalogueCoversProducersAndEntries(t *testing.T) {
 	for name, raw := range asMap(t, asMap(t, spec["components"])["schemas"]) {
 		validateSchema(spec, asMap(t, raw), name, 0, map[string]bool{}, t.Errorf)
 	}
-	assertSchema(t, spec, "Event", reflect.TypeOf(filing.Event{}), nil, true)
+	assertSchema(t, spec, "Event", reflect.TypeOf(filing.OutboxEvent{}), nil, true)
 	catalogue := readFilingCatalogue(t, spec)
 	for _, gap := range catalogue.gaps(filingSourceActions(t)) {
 		t.Error(gap)
@@ -244,9 +244,9 @@ const ActionObligationCreated = "obligation_created"
 const other = "ignored"
 func build() {
 	_ = NewEvent("id", "return_submitted", "subject", 1, 1, time.Time{}, nil)
-	_ = Event{Type: EventType("return_assessed")}
-	_ = Event{Type: "io.civiclevy.filing.liability_handed_over"}
-	_ = Event{Type: ActionObligationCreated}
+	_ = OutboxEvent{Type: EventType("return_assessed")}
+	_ = OutboxEvent{Type: "io.civiclevy.filing.liability_handed_over"}
+	_ = OutboxEvent{Type: ActionObligationCreated}
 }
 `, 0)
 	if err != nil {

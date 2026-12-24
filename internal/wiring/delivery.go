@@ -2,6 +2,8 @@ package wiring
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -11,6 +13,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/credential"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
+	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 	"github.com/mtjikuzu/civiclevy/internal/store"
@@ -19,6 +22,53 @@ import (
 // LocalDeliveryDestination is the built-in local destination delivered by the
 // durable event dispatcher.
 const LocalDeliveryDestination = "local"
+
+// AfterPollHooks returns the hooks the event dispatcher runs after every poll,
+// in the order production runs them. The binary's dispatcher loop and the
+// end-to-end harness both take their list from here so a journey exercises the
+// same hooks as production.
+func (s *Services) AfterPollHooks() []func(context.Context) error {
+	if s == nil {
+		return nil
+	}
+	hooks := make([]func(context.Context) error, 0, 6)
+	if s.Registration != nil {
+		hooks = append(hooks, s.Registration.DispatchCustomsHolds, s.Registration.DispatchNotices)
+	}
+	if s.Party != nil {
+		hooks = append(hooks, s.Party.RetryCompanyEntry)
+	}
+	if s.Registration != nil {
+		hooks = append(hooks,
+			s.Registration.DispatchDeregistrationFiling,
+			s.Registration.DispatchDueChecks,
+			s.Registration.DispatchDueRiskDeliveries,
+		)
+	}
+	return hooks
+}
+
+// DispatchPass runs one event delivery pass: one dispatcher poll followed by
+// every after-poll hook from AfterPollHooks. The hooks still run when the poll
+// fails, matching the production loop, and all errors are joined. It is the
+// stepped counterpart of Dispatcher.Run for callers that drive delivery on
+// demand.
+func (s *Services) DispatchPass(ctx context.Context) (delivery.Result, error) {
+	if s == nil || s.Dispatcher == nil {
+		return delivery.Result{}, errors.New("event dispatcher unavailable")
+	}
+	return runDispatchPass(ctx, s.Dispatcher, s.AfterPollHooks())
+}
+
+func runDispatchPass(ctx context.Context, dispatcher *delivery.Dispatcher, hooks []func(context.Context) error) (delivery.Result, error) {
+	result, err := dispatcher.DispatchDue(ctx)
+	for _, hook := range hooks {
+		if hookErr := hook(ctx); hookErr != nil {
+			err = errors.Join(err, hookErr)
+		}
+	}
+	return result, err
+}
 
 // buildEventDelivery configures the durable event dispatcher from the
 // environment and registers every local destination with its explicit
@@ -73,6 +123,7 @@ func buildEventDeliveryWithFiling(st, filingStore *store.Store, c clock.Clock,
 	}
 	yearEndFiling := registration.NewYearEndFilingConsumer(st, c)
 	resumptionFiling := registration.NewFilingResumptionConsumer(st, c)
+	inbox := newFilingInbox(filingStore, c)
 	for _, destination := range outbox.TaskDestinationNames() {
 		subscriptions := []delivery.Subscription{{
 			EventType: outbox.TaskEventType, Destination: destination,
@@ -82,25 +133,16 @@ func buildEventDeliveryWithFiling(st, filingStore *store.Store, c clock.Clock,
 				EventType: outbox.RefundClearanceEventType, Destination: destination,
 			})
 		}
+		destinationGrant := grant
 		var sender delivery.Sender = router
 		if destination == outbox.TaskDestinationFiling {
-			subscriptions = append(subscriptions,
-				delivery.Subscription{
-					EventType:   outbox.EventType(outbox.ActionYearEndChange),
-					Destination: outbox.DestinationFiling,
-				},
-				delivery.Subscription{
-					EventType: outbox.EventType(outbox.ActionFilingResumption),
-				},
-			)
-			sender = filingDestinationSender{
-				router: router, yearEnd: yearEndFiling, resumption: resumptionFiling,
-			}
+			subscriptions, sender, destinationGrant = filingDestinationSetup(subscriptions, router,
+				yearEndFiling, resumptionFiling, inbox)
 		}
 		if err := registry.Register(delivery.Destination{
 			ID:            destination,
 			Subscriptions: subscriptions,
-			Grant:         grant,
+			Grant:         destinationGrant,
 			Sender:        sender,
 		}); err != nil {
 			return nil, fmt.Errorf("configure event delivery: %w", err)
@@ -124,6 +166,7 @@ type filingDestinationSender struct {
 	router     delivery.Sender
 	yearEnd    delivery.Receiver
 	resumption delivery.Receiver
+	inbox      *filing.Inbox
 }
 
 func (s filingDestinationSender) Send(ctx context.Context, destination string, event outbox.Event) error {
@@ -134,9 +177,34 @@ func (s filingDestinationSender) Send(ctx context.Context, destination string, e
 		return s.yearEnd.Receive(ctx, destination, event)
 	case outbox.EventType(outbox.ActionFilingResumption):
 		return s.resumption.Receive(ctx, destination, event)
+	case filing.EventTypeFilingRegistrationStart, filing.EventTypeTypeRegistrationActivated,
+		filing.EventTypeAccountBound, filing.EventTypeDetailsApproved:
+		if s.inbox == nil {
+			return fmt.Errorf("filing inbox unavailable for %s", event.Type)
+		}
+		converted, err := filingEventFromOutbox(event)
+		if err != nil {
+			return err
+		}
+		return s.inbox.Receive(ctx, destination, converted)
 	default:
 		return fmt.Errorf("filing destination received unsupported event type %q", event.Type)
 	}
+}
+
+func filingEventFromOutbox(event outbox.Event) (filing.Event, error) {
+	data, err := json.Marshal(event.Data)
+	if err != nil {
+		return filing.Event{}, fmt.Errorf("encode filing event %s payload: %w", event.ID, err)
+	}
+	return filing.Event{
+		ID:      event.ID,
+		Source:  event.Source,
+		Type:    event.Type,
+		Subject: event.Subject,
+		Time:    event.Time,
+		Data:    data,
+	}, nil
 }
 
 func ownerNoticeDestination(st *store.Store, c clock.Clock, pack *countrypack.Pack) delivery.Destination {

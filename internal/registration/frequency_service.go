@@ -73,7 +73,7 @@ func (s *Service) changeFrequencyTx(ctx context.Context, tx pgx.Tx, cmd frequenc
 	if err := s.checkAndReserveFrequency(ctx, tx, data, &c, now); err != nil {
 		return c, err
 	}
-	if err := persistFrequency(ctx, tx, &c, cmd.Start, data.reg.Taxpayer, now); err != nil {
+	if err := persistFrequency(ctx, tx, s.openedPeriods, &c, cmd.Start, data.reg.Taxpayer, now); err != nil {
 		return c, err
 	}
 	return c, s.writeHistory(ctx, tx, historyInput{target: c.Reference, revision: c.Revision, action: "frequency_" + cmd.Action,
@@ -82,7 +82,9 @@ func (s *Service) changeFrequencyTx(ctx context.Context, tx pgx.Tx, cmd frequenc
 		metadata: map[string]any{"registration": c.Registration, "guard": c.guard, "start": c.Start, "effective_start": c.Effective}})
 }
 
-func persistFrequency(ctx context.Context, tx pgx.Tx, c *frequencyChange, start, taxpayer string, now time.Time) error {
+func persistFrequency(ctx context.Context, tx pgx.Tx, opened OpenedPeriodsPort,
+	c *frequencyChange, start, taxpayer string, now time.Time,
+) error {
 	if err := saveFrequency(ctx, tx, *c, now); err != nil {
 		return err
 	}
@@ -90,7 +92,7 @@ func persistFrequency(ctx context.Context, tx pgx.Tx, c *frequencyChange, start,
 		if start == "" {
 			start = c.Start
 		}
-		if err := applyFrequency(ctx, tx, c, start, now); err != nil {
+		if err := applyFrequency(ctx, tx, opened, c, start, now); err != nil {
 			return err
 		}
 	}

@@ -30,7 +30,7 @@ func (s *Service) CreateCustomsAmendmentTx(ctx context.Context, tx pgx.Tx, actor
 	if !found {
 		return "", domain.ErrNotFound
 	}
-	if issues := ValidateProfile(target.Kind, PurposeProfileAmendment, &in.Profile, s.pack, now.Format(time.DateOnly)); len(issues) > 0 {
+	if issues := ValidateProfile(target.Kind, PurposeProfileAmendment, &in.Profile, s.pack, localDay(s.pack, now)); len(issues) > 0 {
 		return "", &ValidationError{Issues: issues}
 	}
 	d := Draft{Reference: newDraftReference(), Kind: target.Kind, Purpose: PurposeProfileAmendment, State: string(StateDraft), Revision: 1,

@@ -38,3 +38,7 @@ var TestNewFilingSimulation func() FilingSimulationFixture
 // TestNewSuspensionFilingAdapter builds the suspension Filing adapter for the
 // test harness.
 var TestNewSuspensionFilingAdapter func() SuspensionFilingFixture
+
+// TestNewOpenedPeriodsPort builds the Filing opened-periods port for the test
+// harness.
+var TestNewOpenedPeriodsPort func() OpenedPeriodsPort

@@ -73,7 +73,7 @@ func (s *Signer) SignReceipt(input ReceiptInput) (SignedReceipt, error) {
 		types = s.factOfFilingReceiptTypes
 	}
 	serial := s.serialFor(normalized.Kind, normalized.IssuanceKey)
-	filedAt := normalized.FiledAt.UTC().Format(time.RFC3339Nano)
+	filedAt := normalized.FiledAt.In(time.UTC).Format(time.RFC3339Nano)
 	document := ReceiptDocument{
 		Context:   slices.Clone(s.contexts),
 		ID:        "urn:civiclevy:credential:" + serial,

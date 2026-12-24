@@ -34,7 +34,8 @@
       { "code": "paye_monthly", "taxType": "paye", "cadences": ["monthly"], "opens": "period_end",
         "dueRule": { "kind": "day_of_following_month", "day": 15 } },
       { "code": "vat_monthly", "taxType": "vat", "cadences": ["monthly"], "opens": "period_end",
-        "dueRule": { "kind": "day_of_following_month", "day": 20 } }
+        "dueRule": { "kind": "day_of_following_month", "day": 20 },
+        "definitionFiles": ["republic-of-example/vat_monthly-v1.json"] }
     ]
   },
   "registryAccess": {

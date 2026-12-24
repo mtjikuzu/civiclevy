@@ -2,7 +2,8 @@
 // services. The service binary and the end-to-end journeys both build their
 // handler set here, so the journeys exercise the routes production serves.
 // Starting background work (the daily scheduler and the event dispatcher
-// with its hooks) stays with the binary, which owns the process lifetime.
+// loop) stays with the binary, which owns the process lifetime; the after-poll
+// hook list lives here so the binary and the harness run the same hooks.
 package wiring
 
 import (
@@ -24,6 +25,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/duplicate"
 	"github.com/mtjikuzu/civiclevy/internal/external"
+	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/migration"
 	"github.com/mtjikuzu/civiclevy/internal/party"
 	"github.com/mtjikuzu/civiclevy/internal/protected"
@@ -58,6 +60,8 @@ type Services struct {
 	Dispatcher *delivery.Dispatcher
 	// FilingStore is the Filing module's schema store when supplied.
 	FilingStore *store.Store
+	// Clock is the injected clock shared by the wired services.
+	Clock clock.Clock
 	// FilingSimulation is the in-process Filing simulation wired into
 	// Registration. Its fixture methods serve local setup and tests.
 	FilingSimulation *simulatedfiling.LocalFilingSimulation
@@ -131,9 +135,11 @@ func Build(st *store.Store, pack *countrypack.Pack, c clock.Clock, getenv func(s
 	}
 	filingSimulation := simulatedfiling.NewLocalFilingSimulation()
 	suspensionFiling := simulatedfiling.NewLocalSuspensionFilingAdapter()
+	filingProjection := simulatedfiling.NewLocalScheduleProjection()
 	regOpts = append(regOpts,
 		registration.WithFilingSimulation(filingSimulation),
 		registration.WithSuspensionFilingPort(suspensionFiling),
+		registration.WithOpenedPeriodsPort(filingProjection),
 	)
 	regSvc := registration.NewService(st, pack, dupSvc, taxpayerAllocator{svc: tinSvc}, writer, c,
 		regOpts...)
@@ -150,15 +156,20 @@ func Build(st *store.Store, pack *countrypack.Pack, c clock.Clock, getenv func(s
 		server.WithRoute("/api/v1/profile", regHandler),
 		server.WithRoute("/api/v1/", regHandler),
 	)
-	dispatcher, err := buildEventDeliveryWithFiling(st, config.filingStore, c, getenv, logger, func(clock.Clock) (*countrypack.Pack, error) { return pack, nil })
+	dispatcher, err := buildEventDeliveryWithFiling(st, config.filingStore, c, getenv, logger,
+		func(clock.Clock) (*countrypack.Pack, error) { return pack, nil })
 	if err != nil {
 		return nil, err
 	}
 	deliveryHandler := delivery.NewHandler(dispatcher)
-	opts = append(opts, server.WithRoute(delivery.Path, deliveryHandler), server.WithRoute(delivery.Path+"/", deliveryHandler))
+	opts = append(opts,
+		server.WithRoute(delivery.Path, deliveryHandler),
+		server.WithRoute(delivery.Path+"/", deliveryHandler),
+	)
 	return &Services{
 		Routes: opts, Registration: regSvc, Party: svc, Dispatcher: dispatcher,
 		FilingStore:      config.filingStore,
+		Clock:            c,
 		FilingSimulation: filingSimulation, SuspensionFiling: suspensionFiling,
 	}, nil
 }
@@ -167,7 +178,16 @@ func Build(st *store.Store, pack *countrypack.Pack, c clock.Clock, getenv func(s
 // route, which needs no database, followed by the database-backed routes
 // when services is not nil.
 func Routes(pack *countrypack.Pack, services *Services) []server.Option {
-	opts := []server.Option{server.WithRoute("/api/v1/pack", countrypack.NewHandler(pack))}
+	definitionsClock := clock.Clock(clock.RealClock{})
+	if services != nil && services.Clock != nil {
+		definitionsClock = services.Clock
+	}
+	definitions := filing.NewHandler(pack, definitionsClock)
+	opts := []server.Option{
+		server.WithRoute("/api/v1/pack", countrypack.NewHandler(pack)),
+		server.WithRoute(filing.ReturnDefinitionsPath, definitions),
+		server.WithRoute(filing.ReturnDefinitionsPath+"/", definitions),
+	}
 	if services != nil {
 		opts = append(opts, services.Routes...)
 	}

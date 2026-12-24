@@ -140,7 +140,10 @@ func (p *Pack) checkCalendarAndUnits() error {
 	if err := p.Calendar.validate(); err != nil {
 		return err
 	}
-	if p.Timezone != "UTC" {
+	if strings.TrimSpace(p.Timezone) == "" {
+		return invalid("timezone", "missing timezone")
+	}
+	if _, err := time.LoadLocation(p.Timezone); err != nil {
 		return invalid("timezone", "unsupported timezone")
 	}
 	if strings.TrimSpace(p.Currency) == "" {

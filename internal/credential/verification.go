@@ -52,7 +52,7 @@ func (s *Signer) verifySerial(ctx context.Context, db store.DBTX, serial string,
 	var compact string
 	var result verificationResult
 	err := db.QueryRow(ctx, `SELECT credential, status = 'valid' AND (kind <> 'vat_refund' OR effective_date <= $2::date), COALESCE(valid_until < $2::date,false) FROM issued_credential
- WHERE serial = $1 AND credential <> ''`, serial, now.UTC().Format(time.DateOnly)).Scan(&compact, &result.Current, &result.Lapsed)
+ WHERE serial = $1 AND credential <> ''`, serial, localDay(s.pack, now)).Scan(&compact, &result.Current, &result.Lapsed)
 	if err != nil {
 		return verificationResult{}, err
 	}
@@ -87,7 +87,7 @@ func (s *Signer) ClosurePDF(ctx context.Context, tx store.DBTX, taxpayer, reques
 	var serial, compact string
 	err := tx.QueryRow(ctx, `SELECT serial,credential FROM issued_credential
  WHERE taxpayer=$1 AND registration_reference=$2 AND kind=$3 AND status='valid'
- AND credential<>'' AND (valid_until IS NULL OR valid_until >= $4::date) FOR SHARE`, taxpayer, request, kind, now.UTC().Format(time.DateOnly)).Scan(&serial, &compact)
+ AND credential<>'' AND (valid_until IS NULL OR valid_until >= $4::date) FOR SHARE`, taxpayer, request, kind, localDay(s.pack, now)).Scan(&serial, &compact)
 	if err != nil {
 		return "", nil, err
 	}
@@ -118,7 +118,7 @@ func (s *Signer) registrationDocument(ctx context.Context, tx store.DBTX, taxpay
 	err := tx.QueryRow(ctx, `SELECT serial, credential FROM issued_credential
  WHERE taxpayer=$1 AND kind=$2 AND status='valid' AND credential <> ''
  AND (valid_until IS NULL OR valid_until >= $3::date)
- ORDER BY issued_at DESC, status_index DESC LIMIT 1 FOR SHARE`, taxpayer, KindRegistration, now.UTC().Format(time.DateOnly)).Scan(&serial, &compact)
+ ORDER BY issued_at DESC, status_index DESC LIMIT 1 FOR SHARE`, taxpayer, KindRegistration, localDay(s.pack, now)).Scan(&serial, &compact)
 	if err != nil {
 		return "", "", Document{}, err
 	}
@@ -134,7 +134,7 @@ func (s *Signer) RefundPDF(ctx context.Context, tx store.DBTX, taxpayer, serial 
 	var compact string
 	err := tx.QueryRow(ctx, `SELECT credential FROM issued_credential
  WHERE taxpayer=$1 AND serial=$2 AND kind=$3 AND status='valid'
- AND valid_until >= $4::date FOR SHARE`, taxpayer, serial, KindRefund, now.UTC().Format(time.DateOnly)).Scan(&compact)
+ AND valid_until >= $4::date FOR SHARE`, taxpayer, serial, KindRefund, localDay(s.pack, now)).Scan(&compact)
 	if err != nil {
 		return "", nil, err
 	}

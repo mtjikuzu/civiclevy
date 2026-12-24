@@ -206,12 +206,27 @@ func (c *mutableClock) Set(at time.Time) {
 	c.at = at
 }
 
+// deliveryMode selects how an app runs production event delivery.
+type deliveryMode int
+
+const (
+	// deliveryOff leaves the dispatcher stopped.
+	deliveryOff deliveryMode = iota
+	// deliveryBackground runs the production dispatcher loop in the background.
+	deliveryBackground
+	// deliveryStepped leaves the dispatcher stopped and lets a test run one
+	// production delivery pass at a time.
+	deliveryStepped
+)
+
 // app is one running CivicLevy instance: real router, middleware, handlers,
 // service layer, migration path and PostgreSQL pool behind a loopback listener.
 type app struct {
 	t             *testing.T
 	dbURL         string
 	store         *store.Store
+	services      *wiring.Services
+	delivery      deliveryMode
 	filingStore   *store.Store
 	server        *http.Server
 	listener      net.Listener
@@ -249,12 +264,33 @@ func startAppWithEventDelivery(t *testing.T, dbURL string) *app {
 
 func startAppWithOptions(t *testing.T, dbURL string, adjust func(*countrypack.Pack), events bool) *app {
 	t.Helper()
-	return startAppWithEnvironment(t, dbURL, adjust, events, nil)
+	mode := deliveryOff
+	if events {
+		mode = deliveryBackground
+	}
+	return startAppWithDelivery(t, dbURL, adjust, mode, nil)
+}
+
+// startAppWithSteppedDelivery starts the same production build with event
+// delivery wired but no background dispatcher loop. A test runs one production
+// delivery pass at a time through dispatchPass.
+func startAppWithSteppedDelivery(t *testing.T, dbURL string) *app {
+	t.Helper()
+	return startAppWithDelivery(t, dbURL, nil, deliveryStepped, nil)
 }
 
 // startAppWithEnvironment is the same production build with extra environment
 // values, such as a fixture directory the binary itself reads.
 func startAppWithEnvironment(t *testing.T, dbURL string, adjust func(*countrypack.Pack), events bool, environment map[string]string) *app {
+	t.Helper()
+	mode := deliveryOff
+	if events {
+		mode = deliveryBackground
+	}
+	return startAppWithDelivery(t, dbURL, adjust, mode, environment)
+}
+
+func startAppWithDelivery(t *testing.T, dbURL string, adjust func(*countrypack.Pack), mode deliveryMode, environment map[string]string) *app {
 	t.Helper()
 	c := newMutableClock(testInstant)
 	pack, err := countrypack.Default(c)
@@ -293,7 +329,7 @@ func startAppWithEnvironment(t *testing.T, dbURL string, adjust func(*countrypac
 		if key == wiring.SyntheticPrincipalsEnv {
 			return "enabled"
 		}
-		if events && key == "CIVICLEVY_DELIVERY_POLL_INTERVAL" {
+		if mode == deliveryBackground && key == "CIVICLEVY_DELIVERY_POLL_INTERVAL" {
 			return "50ms"
 		}
 		return ""
@@ -318,6 +354,8 @@ func startAppWithEnvironment(t *testing.T, dbURL string, adjust func(*countrypac
 		t:           t,
 		dbURL:       dbURL,
 		store:       st,
+		services:    services,
+		delivery:    mode,
 		filingStore: filingStore,
 		server:      srv,
 		listener:    listener,
@@ -327,14 +365,15 @@ func startAppWithEnvironment(t *testing.T, dbURL string, adjust func(*countrypac
 		clock:       c,
 		errc:        make(chan error, 1),
 	}
-	if events {
+	if mode == deliveryBackground {
 		runtimeCtx, cancel := context.WithCancel(t.Context())
 		done := make(chan struct{})
 		a.cancelRuntime = cancel
 		a.runtimeDone = done
+		hooks := services.AfterPollHooks()
 		go func() {
 			defer close(done)
-			services.Dispatcher.Run(runtimeCtx)
+			services.Dispatcher.Run(runtimeCtx, hooks...)
 		}()
 	}
 	go func() {
@@ -370,6 +409,19 @@ func journeyPrincipals() map[string]auth.Principal {
 		Offices: []auth.Office{"A"},
 	}
 	return principals
+}
+
+// dispatchPass runs exactly one production delivery pass: one dispatcher poll
+// followed by the production after-poll hooks. It is only for apps started
+// with startAppWithSteppedDelivery.
+func (a *app) dispatchPass(t *testing.T) {
+	t.Helper()
+	if a.delivery != deliveryStepped {
+		t.Fatal("dispatchPass requires stepped delivery mode")
+	}
+	if _, err := a.services.DispatchPass(t.Context()); err != nil {
+		t.Fatalf("delivery pass: %v", err)
+	}
 }
 
 func (a *app) waitReady(t *testing.T) {

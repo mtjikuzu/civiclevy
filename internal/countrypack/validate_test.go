@@ -36,7 +36,10 @@ func TestValidationRules(t *testing.T) {
 			set(m, "calendar", "julian")
 		}},
 		{name: "unsupported timezone", setting: "timezone", mutate: func(m map[string]any) {
-			set(m, "timezone", "CET")
+			set(m, "timezone", "Not/AZone")
+		}},
+		{name: "missing timezone", setting: "timezone", mutate: func(m map[string]any) {
+			set(m, "timezone", "")
 		}},
 		{name: "missing currency", setting: "currency", mutate: func(m map[string]any) {
 			set(m, "currency", "")

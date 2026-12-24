@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
+	"path"
 
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack/celguard"
@@ -143,8 +145,26 @@ type Pack struct {
 
 // Load parses and validates a pack. A pack that fails validation returns an
 // error naming the offending setting without exposing its value. c supplies
-// the instant used to check that the edition is active.
+// the instant used to check that the edition is active. Form definition files
+// named by the pack are read from the embedded packs directory.
 func Load(data []byte, c clock.Clock) (*Pack, error) {
+	return loadPack(data, packsFS, "packs", c)
+}
+
+// LoadWithFS parses and validates a pack file from fsys at filePath. Relative
+// form definition paths in the pack resolve from filePath's directory.
+func LoadWithFS(fsys fs.FS, filePath string, c clock.Clock) (*Pack, error) {
+	if fsys == nil {
+		return nil, fmt.Errorf("pack: missing file system")
+	}
+	data, err := fs.ReadFile(fsys, filePath)
+	if err != nil {
+		return nil, fmt.Errorf("pack: read settings: %w", err)
+	}
+	return loadPack(data, fsys, path.Dir(filePath), c)
+}
+
+func loadPack(data []byte, fsys fs.FS, baseDir string, c clock.Clock) (*Pack, error) {
 	if c == nil {
 		c = clock.RealClock{}
 	}
@@ -158,6 +178,10 @@ func Load(data []byte, c clock.Clock) (*Pack, error) {
 	}
 	if err := checkTrailingJSON(dec); err != nil {
 		return nil, fmt.Errorf("pack: invalid settings: %w", err)
+	}
+
+	if err := p.loadDefinitions(fsys, baseDir); err != nil {
+		return nil, err
 	}
 
 	p.shareCalendar()

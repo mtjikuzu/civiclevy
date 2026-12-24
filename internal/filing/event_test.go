@@ -164,20 +164,20 @@ func TestNewEventAndValidateRefuseBadEnvelopes(t *testing.T) {
 	}
 	cases := []struct {
 		name   string
-		mutate func(*filing.Event)
+		mutate func(*filing.OutboxEvent)
 		want   error
 	}{
-		{"wrong source", func(e *filing.Event) { e.Source = "urn:civiclevy:registry" }, nil},
-		{"spec version", func(e *filing.Event) { e.SpecVersion = "0.3" }, domain.ErrMalformedPayload},
-		{"type prefix", func(e *filing.Event) { e.Type = "io.civiclevy.registry.test_action" }, domain.ErrMalformedPayload},
-		{"missing id", func(e *filing.Event) { e.ID = "" }, domain.ErrMalformedPayload},
-		{"missing subject", func(e *filing.Event) { e.Subject = "" }, domain.ErrMalformedPayload},
-		{"missing time", func(e *filing.Event) { e.Time = time.Time{} }, domain.ErrMalformedPayload},
-		{"missing sequence", func(e *filing.Event) { e.Sequence = 0 }, domain.ErrMalformedPayload},
-		{"negative revision", func(e *filing.Event) { e.Revision = -1 }, domain.ErrMalformedPayload},
-		{"missing data", func(e *filing.Event) { e.Data = nil }, domain.ErrMalformedPayload},
-		{"missing schema", func(e *filing.Event) { e.Data = json.RawMessage(`{"message":"ok"}`) }, domain.ErrMalformedPayload},
-		{"unknown version", func(e *filing.Event) {
+		{"wrong source", func(e *filing.OutboxEvent) { e.Source = "urn:civiclevy:registry" }, nil},
+		{"spec version", func(e *filing.OutboxEvent) { e.SpecVersion = "0.3" }, domain.ErrMalformedPayload},
+		{"type prefix", func(e *filing.OutboxEvent) { e.Type = "io.civiclevy.registry.test_action" }, domain.ErrMalformedPayload},
+		{"missing id", func(e *filing.OutboxEvent) { e.ID = "" }, domain.ErrMalformedPayload},
+		{"missing subject", func(e *filing.OutboxEvent) { e.Subject = "" }, domain.ErrMalformedPayload},
+		{"missing time", func(e *filing.OutboxEvent) { e.Time = time.Time{} }, domain.ErrMalformedPayload},
+		{"missing sequence", func(e *filing.OutboxEvent) { e.Sequence = 0 }, domain.ErrMalformedPayload},
+		{"negative revision", func(e *filing.OutboxEvent) { e.Revision = -1 }, domain.ErrMalformedPayload},
+		{"missing data", func(e *filing.OutboxEvent) { e.Data = nil }, domain.ErrMalformedPayload},
+		{"missing schema", func(e *filing.OutboxEvent) { e.Data = json.RawMessage(`{"message":"ok"}`) }, domain.ErrMalformedPayload},
+		{"unknown version", func(e *filing.OutboxEvent) {
 			e.Data = json.RawMessage(`{"schema_id":"TestPayload","schema_version":2}`)
 		}, domain.ErrUnknownVersion},
 	}

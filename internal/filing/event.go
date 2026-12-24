@@ -36,9 +36,9 @@ type Execer interface {
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 }
 
-// Event is one CloudEvents 1.0 envelope stored in filing.outbox. Revision is
+// OutboxEvent is one CloudEvents 1.0 envelope stored in filing.outbox. Revision is
 // the subject revision used to order delivery alongside Sequence.
-type Event struct {
+type OutboxEvent struct {
 	SpecVersion string          `json:"specversion"`
 	ID          string          `json:"id"`
 	Source      string          `json:"source"`
@@ -65,15 +65,15 @@ func actionFromType(eventType string) (string, bool) {
 
 // NewEvent builds one Filing envelope from a typed payload. The payload's
 // schema id and version are written into the JSON data object.
-func NewEvent(id, action, subject string, revision, sequence int, at time.Time, payload Payload) (Event, error) {
+func NewEvent(id, action, subject string, revision, sequence int, at time.Time, payload Payload) (OutboxEvent, error) {
 	if payload == nil {
-		return Event{}, errors.New("filing event payload is required")
+		return OutboxEvent{}, errors.New("filing event payload is required")
 	}
 	data, err := encodePayload(payload)
 	if err != nil {
-		return Event{}, err
+		return OutboxEvent{}, err
 	}
-	event := Event{
+	event := OutboxEvent{
 		SpecVersion: SpecVersion,
 		ID:          id,
 		Source:      Source,
@@ -85,7 +85,7 @@ func NewEvent(id, action, subject string, revision, sequence int, at time.Time, 
 		Data:        data,
 	}
 	if err := event.Validate(); err != nil {
-		return Event{}, err
+		return OutboxEvent{}, err
 	}
 	return event, nil
 }
@@ -123,7 +123,7 @@ func encodePayload(payload Payload) (json.RawMessage, error) {
 
 // Validate checks the envelope and the payload schema marker. It refuses a
 // source other than urn:civiclevy:filing.
-func (e Event) Validate() error {
+func (e OutboxEvent) Validate() error {
 	if e.Source != Source {
 		return fmt.Errorf("filing event source %q is not %q", e.Source, Source)
 	}
@@ -132,7 +132,7 @@ func (e Event) Validate() error {
 
 // Action returns the action suffix of the CloudEvents type, or the empty
 // string when the type is not a Filing event type.
-func (e Event) Action() string {
+func (e OutboxEvent) Action() string {
 	action, _ := actionFromType(e.Type)
 	return action
 }
@@ -140,11 +140,11 @@ func (e Event) Action() string {
 // ValidatePayload checks the Filing envelope fields and the payload schema
 // marker without checking the CloudEvents source, which the dispatcher's
 // source registration verifies separately.
-func (e Event) ValidatePayload() error {
+func (e OutboxEvent) ValidatePayload() error {
 	return e.validatePayload()
 }
 
-func (e Event) validatePayload() error {
+func (e OutboxEvent) validatePayload() error {
 	if e.SpecVersion != SpecVersion {
 		return fmt.Errorf("%w: Filing event specversion %q", domain.ErrMalformedPayload, e.SpecVersion)
 	}
@@ -180,17 +180,17 @@ func validatePayloadSchema(raw json.RawMessage) error {
 
 // Append stores one Filing event in filing.outbox through db, which may be a
 // pool or a transaction. Writes made inside a transaction roll back with it.
-func Append(ctx context.Context, db Execer, event Event) (Event, error) {
+func Append(ctx context.Context, db Execer, event OutboxEvent) (OutboxEvent, error) {
 	if err := event.Validate(); err != nil {
-		return Event{}, err
+		return OutboxEvent{}, err
 	}
 	if db == nil {
-		return Event{}, errors.New("filing outbox database unavailable")
+		return OutboxEvent{}, errors.New("filing outbox database unavailable")
 	}
 	event.Time = event.Time.UTC()
 	envelope, err := json.Marshal(event)
 	if err != nil {
-		return Event{}, fmt.Errorf("encode Filing event envelope: %w", err)
+		return OutboxEvent{}, fmt.Errorf("encode Filing event envelope: %w", err)
 	}
 	if _, err := db.Exec(ctx, `INSERT INTO filing.outbox
 		(event_id, specversion, event_type, source, subject, revision, sequence,
@@ -199,7 +199,7 @@ func Append(ctx context.Context, db Execer, event Event) (Event, error) {
 		event.ID, event.SpecVersion, event.Type, event.Source, event.Subject,
 		event.Revision, event.Sequence, event.Time, []byte(event.Data), envelope,
 	); err != nil {
-		return Event{}, fmt.Errorf("append Filing event: %w", err)
+		return OutboxEvent{}, fmt.Errorf("append Filing event: %w", err)
 	}
 	return event, nil
 }
@@ -207,10 +207,10 @@ func Append(ctx context.Context, db Execer, event Event) (Event, error) {
 // DecodeEvent parses one stored Filing envelope. A malformed transport
 // envelope returns an error; invalid envelope fields or payload are left for
 // ValidatePayload so a delivery attempt can record them.
-func DecodeEvent(raw []byte) (Event, error) {
-	var event Event
+func DecodeEvent(raw []byte) (OutboxEvent, error) {
+	var event OutboxEvent
 	if err := json.Unmarshal(raw, &event); err != nil {
-		return Event{}, fmt.Errorf("decode Filing event envelope: %w", err)
+		return OutboxEvent{}, fmt.Errorf("decode Filing event envelope: %w", err)
 	}
 	return event, nil
 }
