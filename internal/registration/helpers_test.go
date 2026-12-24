@@ -274,6 +274,7 @@ func newTestServerAt(t *testing.T, pack *countrypack.Pack, c clock.Clock, opts .
 	}
 	tinSvc := taxpayer.NewService(st, pack, writer, c)
 	opts = append(opts, WithReviewers(testPrincipals()))
+	opts = append(defaultFilingOptions(), opts...)
 	svc := NewService(st, pack, dupSvc, testAllocator{svc: tinSvc}, writer, c, opts...)
 	regHandler := NewHandler(svc)
 	timelineHandler := audit.NewTimelineHandler(audit.NewTimelineService(st, writer, c))
@@ -319,6 +320,27 @@ func newTestServerAt(t *testing.T, pack *countrypack.Pack, c clock.Clock, opts .
 	s.addCivilRecord("000000012", "Katharine Johnson")
 	s.addCivilRecord("000000013", "Katherine Johnson")
 	return s
+}
+
+func newFilingSimulation() FilingSimulationFixture {
+	if TestNewFilingSimulation == nil {
+		panic("Filing simulation test harness is not wired")
+	}
+	return TestNewFilingSimulation()
+}
+
+func newSuspensionFilingAdapter() SuspensionFilingFixture {
+	if TestNewSuspensionFilingAdapter == nil {
+		panic("suspension Filing adapter test harness is not wired")
+	}
+	return TestNewSuspensionFilingAdapter()
+}
+
+func defaultFilingOptions() []Option {
+	return []Option{
+		WithFilingSimulation(newFilingSimulation()),
+		WithSuspensionFilingPort(newSuspensionFilingAdapter()),
+	}
 }
 
 func (s *testServer) request(t *testing.T, token, method, path, body, key string) *httptest.ResponseRecorder {

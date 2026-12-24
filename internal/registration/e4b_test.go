@@ -34,13 +34,13 @@ type e4bFixture struct {
 	s      *testServer
 	app    Application
 	vat    TypeRegistration
-	filing *LocalSuspensionFilingAdapter
+	filing SuspensionFilingFixture
 	clock  *mutableClock
 }
 
 func newE4bFixture(t *testing.T, number, given, family string) *e4bFixture {
 	t.Helper()
-	filing := NewLocalSuspensionFilingAdapter()
+	filing := newSuspensionFilingAdapter()
 	s := newTestServerWith(t, WithDeregistrationFilingPort(filing))
 	clk := useMutableClock(t, s)
 	clk.Set(time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC))
@@ -349,7 +349,7 @@ func e4bAssertFilingAdapterValidation(t *testing.T, fx *e4bFixture) {
 	}
 }
 
-func e4bAssertFinalPeriodInstructionErrors(ctx context.Context, t *testing.T, adapter *LocalSuspensionFilingAdapter, tx pgx.Tx) {
+func e4bAssertFinalPeriodInstructionErrors(ctx context.Context, t *testing.T, adapter SuspensionFilingFixture, tx pgx.Tx) {
 	t.Helper()
 	if err := adapter.QueueFinalPeriodInstruction(ctx, tx, FilingFinalPeriodInstruction{}); err == nil ||
 		!strings.Contains(err.Error(), "missing required field") {
@@ -362,7 +362,7 @@ func e4bAssertFinalPeriodInstructionErrors(ctx context.Context, t *testing.T, ad
 	}
 }
 
-func e4bAssertRestoreInstructionErrors(ctx context.Context, t *testing.T, adapter *LocalSuspensionFilingAdapter, tx pgx.Tx) {
+func e4bAssertRestoreInstructionErrors(ctx context.Context, t *testing.T, adapter SuspensionFilingFixture, tx pgx.Tx) {
 	t.Helper()
 	if err := adapter.QueueRestoreInstruction(ctx, tx, FilingRestoreInstruction{}); err == nil ||
 		!strings.Contains(err.Error(), "missing required field") {

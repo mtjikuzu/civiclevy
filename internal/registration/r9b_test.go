@@ -312,7 +312,8 @@ func TestR9bRestartCatchUpAppliesMissedDueActivationOnce(t *testing.T) {
 
 	// Downtime skips the scheduled day; a restarted process catches up.
 	clk.Set(day(15))
-	restarted := NewService(s.store, s.pack, s.dupSvc, testAllocator{svc: s.tinSvc}, s.writer, clk)
+	restarted := NewService(s.store, s.pack, s.dupSvc, testAllocator{svc: s.tinSvc}, s.writer, clk,
+		defaultFilingOptions()...)
 	catchUp, err := restarted.RunScheduledDaily(t.Context(), "req-startup-catch-up")
 	if err != nil {
 		t.Fatalf("startup catch-up error = %v", err)

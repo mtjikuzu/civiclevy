@@ -15,24 +15,6 @@ type DraftReturnsPort interface {
 	DraftReturns(context.Context, FilingQuery) ([]string, error)
 }
 
-// SeedDraftReturn adds a synthetic draft reference for one taxpayer and type.
-func (f *LocalFilingSimulation) SeedDraftReturn(taxpayer, taxType, reference string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.drafts == nil {
-		f.drafts = make(map[string][]string)
-	}
-	key := filingKey(taxpayer, taxType)
-	f.drafts[key] = append(f.drafts[key], reference)
-}
-
-// DraftReturns lists draft references regardless of the obligation due date.
-func (f *LocalFilingSimulation) DraftReturns(_ context.Context, q FilingQuery) ([]string, error) {
-	f.mu.RLock()
-	defer f.mu.RUnlock()
-	return slices.Clone(f.drafts[filingKey(q.Taxpayer, q.TaxType)]), nil
-}
-
 func (s *Service) evaluateTransferClearanceTx(ctx context.Context, db store.DBTX, taxpayer TaxpayerSummary, now time.Time) ([]TransferWarning, error) {
 	if s.openCases == nil {
 		return nil, fmt.Errorf("open cases adapter unavailable")

@@ -30,6 +30,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/quality"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 	"github.com/mtjikuzu/civiclevy/internal/server"
+	simulatedfiling "github.com/mtjikuzu/civiclevy/internal/simulated/filing"
 	"github.com/mtjikuzu/civiclevy/internal/statistics"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/taxpayer"
@@ -55,6 +56,12 @@ type Services struct {
 	Party *party.Service
 	// Dispatcher delivers committed outbox events.
 	Dispatcher *delivery.Dispatcher
+	// FilingSimulation is the in-process Filing simulation wired into
+	// Registration. Its fixture methods serve local setup and tests.
+	FilingSimulation *simulatedfiling.LocalFilingSimulation
+	// SuspensionFiling is the in-process suspension Filing adapter wired into
+	// Registration. Its fixture methods serve local setup and tests.
+	SuspensionFiling *simulatedfiling.LocalSuspensionFilingAdapter
 }
 
 // Build constructs every database-backed slice service from the environment
@@ -103,6 +110,12 @@ func Build(st *store.Store, pack *countrypack.Pack, c clock.Clock, getenv func(s
 	if SyntheticPrincipalsEnabled(getenv) {
 		regOpts = append(regOpts, registration.WithReviewers(DemoPrincipals()))
 	}
+	filingSimulation := simulatedfiling.NewLocalFilingSimulation()
+	suspensionFiling := simulatedfiling.NewLocalSuspensionFilingAdapter()
+	regOpts = append(regOpts,
+		registration.WithFilingSimulation(filingSimulation),
+		registration.WithSuspensionFilingPort(suspensionFiling),
+	)
 	regSvc := registration.NewService(st, pack, dupSvc, taxpayerAllocator{svc: tinSvc}, writer, c,
 		regOpts...)
 	regHandler := registration.NewHandler(regSvc)
@@ -124,7 +137,10 @@ func Build(st *store.Store, pack *countrypack.Pack, c clock.Clock, getenv func(s
 	}
 	deliveryHandler := delivery.NewHandler(dispatcher)
 	opts = append(opts, server.WithRoute(delivery.Path, deliveryHandler), server.WithRoute(delivery.Path+"/", deliveryHandler))
-	return &Services{Routes: opts, Registration: regSvc, Party: svc, Dispatcher: dispatcher}, nil
+	return &Services{
+		Routes: opts, Registration: regSvc, Party: svc, Dispatcher: dispatcher,
+		FilingSimulation: filingSimulation, SuspensionFiling: suspensionFiling,
+	}, nil
 }
 
 // Routes is the complete handler set the service mounts: the country pack

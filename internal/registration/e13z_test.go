@@ -61,7 +61,7 @@ func TestE13zApprovedSectorAndDeclaredCrossingsConvergeWithAnnualReview(t *testi
 
 func TestE13zConcurrentSectorAndAnnualPromotionRequiresBothOffices(t *testing.T) {
 	t.Parallel()
-	s := newTestServerWith(t, WithOpenCasesPort(NewLocalOpenCasesAdapter()), WithSuspensionFilingPort(NewLocalSuspensionFilingAdapter()))
+	s := newTestServerWith(t, WithOpenCasesPort(NewLocalOpenCasesAdapter()), WithSuspensionFilingPort(newSuspensionFilingAdapter()))
 	a := e2gApproveCompany(t, s, e2gCompanyProfile("6201", "02-28", "1 Main St"))
 	profile := e2gCompanyProfile("4690", "02-28", "1 Main St")
 	profile["annual_turnover"] = "10000000.00"

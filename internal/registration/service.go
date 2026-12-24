@@ -207,7 +207,6 @@ func NewService(st *store.Store, pack *countrypack.Pack, dup *duplicate.Service,
 		gate:               NoChecks{},
 		guardCostLimit:     countrypack.DefaultGuardCostLimit,
 		simulations:        exampleSimulations(),
-		filing:             NewLocalFilingSimulation(),
 		openCases:          NewLocalOpenCasesAdapter(),
 		balances:           NewLocalBalanceAdapter(st),
 		holidays:           map[string]bool{},
@@ -217,10 +216,6 @@ func NewService(st *store.Store, pack *countrypack.Pack, dup *duplicate.Service,
 		groundVerification: NewLocalGroundVerificationAdapter(),
 		practiceCheck:      NewLocalPracticeCheckAdapter(),
 	}
-	localFiling := NewLocalSuspensionFilingAdapter()
-	s.unpostedReturns = localFiling
-	s.filingInstructions = localFiling
-	s.deregistrationFiling = localFiling
 	for _, opt := range opts {
 		opt(s)
 	}

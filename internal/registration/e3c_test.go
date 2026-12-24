@@ -51,7 +51,7 @@ func e3cPackWithLeadDays(t *testing.T, days int) *countrypack.Pack {
 func newE3cFixtureWithPack(t *testing.T, pack *countrypack.Pack, number, given, family string) *e3bFixture {
 	t.Helper()
 	open := NewLocalOpenCasesAdapter()
-	filing := NewLocalSuspensionFilingAdapter()
+	filing := newSuspensionFilingAdapter()
 	s := newTestServerWithPack(t, pack,
 		WithOpenCasesPort(open), WithSuspensionFilingPort(filing))
 	app := approveBusiness(t, s, number, given, family, "500000.00", []any{})
