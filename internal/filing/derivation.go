@@ -225,7 +225,7 @@ func compareResume(instr Instruction, facts instructionFacts, pack *countrypack.
 	if derivedDay == "" {
 		derivedDay = day
 	}
-	return filterStarting(periods, day), filterStarting(periods, derivedDay), nil
+	return filterEndingAfter(periods, day), filterEndingAfter(periods, derivedDay), nil
 }
 
 func compareTruncate(instr Instruction, facts instructionFacts, pack *countrypack.Pack, asOf string) ([]ComparisonPeriod, []ComparisonPeriod, error) {
@@ -492,6 +492,19 @@ func filterStarting(periods []ComparisonPeriod, day string) []ComparisonPeriod {
 	out := make([]ComparisonPeriod, 0, len(periods))
 	for _, period := range periods {
 		if period.Start >= day {
+			out = append(out, period)
+		}
+	}
+	return out
+}
+
+func filterEndingAfter(periods []ComparisonPeriod, day string) []ComparisonPeriod {
+	if day == "" {
+		return periods
+	}
+	out := make([]ComparisonPeriod, 0, len(periods))
+	for _, period := range periods {
+		if period.End > day {
 			out = append(out, period)
 		}
 	}

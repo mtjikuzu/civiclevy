@@ -18,15 +18,20 @@ const Destination = "filing"
 
 // CloudEvents types of the registry fact events Filing subscribes to.
 const (
-	EventTypeFilingRegistrationStart   = "io.civiclevy.registry.filing_registration_start"
-	EventTypeTypeRegistrationActivated = "io.civiclevy.registry.type_registration_activated"
-	EventTypeAccountBound              = "io.civiclevy.registry.account_bound"
-	EventTypeDetailsApproved           = "io.civiclevy.registry.details_approved"
-	EventTypeOfficeAssigned            = "io.civiclevy.registry.office_assigned"
-	EventTypeTransferAccepted          = "io.civiclevy.registry.transfer_accepted"
-	EventTypeSegmentationRecorded      = "io.civiclevy.registry.segmentation_recorded"
-	EventTypeAnnualSegmentation        = "io.civiclevy.registry.annual_segmentation"
-	EventTypeTransferSegmentChanged    = "io.civiclevy.registry.transfer_segment_changed"
+	EventTypeFilingRegistrationStart     = "io.civiclevy.registry.filing_registration_start"
+	EventTypeTypeRegistrationActivated   = "io.civiclevy.registry.type_registration_activated"
+	EventTypeTypeRegistrationSuspended   = "io.civiclevy.registry.type_registration_suspended"
+	EventTypeTypeRegistrationReactivated = "io.civiclevy.registry.type_registration_reactivated"
+	EventTypeSuspensionExecuted          = "io.civiclevy.registry.suspension_executed"
+	EventTypeTaxpayerSuspended           = "io.civiclevy.registry.taxpayer_suspended"
+	EventTypeTaxpayerReactivated         = "io.civiclevy.registry.taxpayer_reactivated"
+	EventTypeAccountBound                = "io.civiclevy.registry.account_bound"
+	EventTypeDetailsApproved             = "io.civiclevy.registry.details_approved"
+	EventTypeOfficeAssigned              = "io.civiclevy.registry.office_assigned"
+	EventTypeTransferAccepted            = "io.civiclevy.registry.transfer_accepted"
+	EventTypeSegmentationRecorded        = "io.civiclevy.registry.segmentation_recorded"
+	EventTypeAnnualSegmentation          = "io.civiclevy.registry.annual_segmentation"
+	EventTypeTransferSegmentChanged      = "io.civiclevy.registry.transfer_segment_changed"
 )
 
 const (
@@ -191,6 +196,11 @@ func validateInboxEvent(event Event, payload inboxPayload) error {
 		return validateFilingStart(payload)
 	case EventTypeTypeRegistrationActivated, EventTypeAccountBound:
 		return nil
+	case EventTypeSuspensionExecuted, EventTypeTypeRegistrationSuspended,
+		EventTypeTypeRegistrationReactivated:
+		return validateRegistrationLifecycleEvent(payload)
+	case EventTypeTaxpayerSuspended, EventTypeTaxpayerReactivated:
+		return validateTaxpayerLifecycleEvent(payload)
 	case EventTypeDetailsApproved:
 		return validateDetailsApproved(event, payload)
 	case EventTypeOfficeAssigned, EventTypeTransferAccepted,
@@ -200,6 +210,20 @@ func validateInboxEvent(event Event, payload inboxPayload) error {
 	default:
 		return malformed("unsupported event type %q", event.Type)
 	}
+}
+
+func validateRegistrationLifecycleEvent(payload inboxPayload) error {
+	if payload.RegistrationReference == "" || !validDay(payload.EffectiveDate) {
+		return malformed("registration lifecycle event is missing a registration reference or effective date")
+	}
+	return nil
+}
+
+func validateTaxpayerLifecycleEvent(payload inboxPayload) error {
+	if payload.TaxpayerReference == "" || !validDay(payload.EffectiveDate) {
+		return malformed("taxpayer lifecycle event is missing a taxpayer reference or effective date")
+	}
+	return nil
 }
 
 func validateFilingStart(payload inboxPayload) error {
@@ -259,8 +283,10 @@ func validDay(value string) bool {
 func subscribed(eventType string) bool {
 	switch eventType {
 	case EventTypeFilingRegistrationStart, EventTypeTypeRegistrationActivated,
-		EventTypeAccountBound, EventTypeDetailsApproved, EventTypeOfficeAssigned,
-		EventTypeTransferAccepted, EventTypeSegmentationRecorded,
+		EventTypeTypeRegistrationSuspended, EventTypeTypeRegistrationReactivated,
+		EventTypeSuspensionExecuted, EventTypeTaxpayerSuspended,
+		EventTypeTaxpayerReactivated, EventTypeAccountBound, EventTypeDetailsApproved,
+		EventTypeOfficeAssigned, EventTypeTransferAccepted, EventTypeSegmentationRecorded,
 		EventTypeAnnualSegmentation, EventTypeTransferSegmentChanged:
 		return true
 	default:
