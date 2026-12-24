@@ -70,6 +70,8 @@ func digestMigrations(fsys fs.FS) (string, error) {
 const (
 	OwnerRole   = "civiclevy_owner"
 	RuntimeRole = "civiclevy_runtime"
+	// CoreSchema holds the shared audit, idempotency, job and archive tables.
+	CoreSchema = "core"
 )
 
 // Store wraps a PostgreSQL connection pool and its migrated schema.
@@ -155,8 +157,9 @@ func WithoutRuntimeRole() Option {
 func configurePool(poolCfg *pgxpool.Config, schema, runtimeRole string) {
 	// Before a module schema exists, fresh migrations resolve unqualified names
 	// in public. Once it exists, it is the first schema for every migrated
-	// query; the runtime role has no public rights.
-	poolCfg.ConnConfig.RuntimeParams["search_path"] = schema + ", public"
+	// query and core holds the shared mechanisms; the runtime role has no
+	// public rights.
+	poolCfg.ConnConfig.RuntimeParams["search_path"] = schema + ", " + CoreSchema + ", public"
 	if runtimeRole == "" {
 		return
 	}
@@ -164,7 +167,7 @@ func configurePool(poolCfg *pgxpool.Config, schema, runtimeRole string) {
 		if err := assumeRole(ctx, conn, runtimeRole); err != nil {
 			return err
 		}
-		if _, err := conn.Exec(ctx, "SET search_path = "+schema); err != nil {
+		if _, err := conn.Exec(ctx, "SET search_path = "+schema+", "+CoreSchema); err != nil {
 			return fmt.Errorf("set runtime search_path: %w", err)
 		}
 		return nil
