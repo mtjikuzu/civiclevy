@@ -418,20 +418,33 @@ func e3bAssertDecisionOutcome(t *testing.T, fx *e3bFixture, c SuspensionCase, su
 		`SELECT count(*) FROM domain_events_outbox
 		 WHERE event_type = $1 AND data->>'recipient' = 'principal-owner' AND data->>'registration_reference' = $2`,
 		outbox.EventType(outbox.ActionSuspensionExecuted), fx.vat.Reference), wantCount)
-	requireEqual(t, "filing pause instructions", scalarInt(t, fx.s.store,
-		`SELECT count(*) FROM filing_instruction
-		 WHERE case_ref = $1 AND registration = $2 AND tax_type = 'vat' AND instruction = 'pause'`,
-		c.Reference, fx.vat.Reference), wantCount)
-	requireEqual(t, "filing adapter pauses", int64(len(fx.filing.PauseInstructions())), wantCount)
+	pauses := e3bPausesForRegistration(fx.filing.PauseInstructions(), fx.vat.Reference)
+	requireEqual(t, "filing pause instructions", int64(len(pauses)), wantCount)
+	if suspended {
+		if pauses[0].CaseReference != c.Reference || pauses[0].Registration != fx.vat.Reference ||
+			pauses[0].TaxType != "vat" || pauses[0].Instruction != "pause" {
+			t.Fatalf("filing pause instruction = %+v, want pause for case %s", pauses[0], c.Reference)
+		}
+	}
 	requireEqual(t, "refund payout rows", scalarInt(t, fx.s.store, `SELECT count(*) FROM refund_payout`), int64(0))
 	for code, sibling := range fx.active {
 		if sibling.Reference == fx.vat.Reference {
 			continue
 		}
 		requireEqual(t, code+" sibling state", e3bRegistrationState(t, fx, sibling.Reference), TypeRegistrationStateActive)
-		requireEqual(t, code+" sibling filing instructions", scalarInt(t, fx.s.store,
-			`SELECT count(*) FROM filing_instruction WHERE registration = $1`, sibling.Reference), int64(0))
+		requireEqual(t, code+" sibling filing instructions",
+			int64(len(e3bPausesForRegistration(fx.filing.PauseInstructions(), sibling.Reference))), int64(0))
 	}
+}
+
+func e3bPausesForRegistration(items []FilingPauseInstruction, registration string) []FilingPauseInstruction {
+	out := make([]FilingPauseInstruction, 0, len(items))
+	for _, item := range items {
+		if item.Registration == registration {
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 func TestE3bOpenSuspensionCaseBindsOneTaxTypeAndRejectsSecondPendingCase(t *testing.T) {
@@ -805,8 +818,7 @@ func TestE3bExecutionAtomicity(t *testing.T) {
 		dropTrigger(t, fx.s, "fail_e3b_pause_insert", "filing_instruction")
 		e3bAssertExecutionRolledBack(t, fx, c, 0)
 		e3bRetryApprovalAfterTriggerDrop(t, fx, c, "req-e3b-atomic-filing-retry")
-		if got := scalarInt(t, fx.s.store,
-			`SELECT count(*) FROM filing_instruction WHERE case_ref = $1`, c.Reference); got != 1 {
+		if got := len(e3bPausesForRegistration(fx.filing.PauseInstructions(), fx.vat.Reference)); got != 1 {
 			t.Fatalf("filing instructions after retry = %d, want 1", got)
 		}
 	})
@@ -828,9 +840,9 @@ func e3bAssertExecutionRolledBack(t *testing.T, fx *e3bFixture, c SuspensionCase
 	if got := e3bRegistrationState(t, fx, fx.vat.Reference); got != TypeRegistrationStateActive {
 		t.Fatalf("tax type state after failed execution = %q, want active", got)
 	}
-	if got := scalarInt(t, fx.s.store,
-		`SELECT count(*) FROM filing_instruction WHERE case_ref = $1`, c.Reference); got != wantFilingInstructions {
-		t.Fatalf("filing instructions after rollback = %d, want %d", got, wantFilingInstructions)
+	if got, err := fx.filing.StoredInstructionCount(t.Context(), fx.s.store,
+		"pause", c.Reference, "", ""); err != nil || got != wantFilingInstructions {
+		t.Fatalf("filing instructions after rollback = %d, %v; want %d", got, err, wantFilingInstructions)
 	}
 	if got := e3bOutboxCount(t, fx, outbox.ActionSuspensionExecuted); got != 0 {
 		t.Fatalf("execution notices after rollback = %d, want 0", got)
@@ -894,8 +906,7 @@ func TestE3bConcurrentFinalApprovalsExecuteOnce(t *testing.T) {
 		fx.vat.Reference, ActionTypeRegistrationSuspended); got != 1 {
 		t.Fatalf("suspension transitions = %d, want 1", got)
 	}
-	if got := scalarInt(t, fx.s.store,
-		`SELECT count(*) FROM filing_instruction WHERE case_ref = $1`, c.Reference); got != 1 {
+	if got := len(e3bPausesForRegistration(fx.filing.PauseInstructions(), fx.vat.Reference)); got != 1 {
 		t.Fatalf("filing pause instructions = %d, want 1", got)
 	}
 	if got := e3bOutboxCount(t, fx, outbox.ActionSuspensionExecuted); got != 1 {
@@ -981,8 +992,9 @@ func e3bAssertNoSuspensionEffects(t *testing.T, fx *e3bFixture, name, caseRef st
 	if got := scalarInt(t, fx.s.store, `SELECT count(*) FROM task_notice`); got != 0 {
 		t.Fatalf("task notices = %d, want 0", got)
 	}
-	if got := scalarInt(t, fx.s.store, `SELECT count(*) FROM filing_instruction`); got != 0 {
-		t.Fatalf("filing instructions = %d, want 0", got)
+	if got, err := fx.filing.StoredInstructionCount(t.Context(), fx.s.store,
+		"pause", "", "", ""); err != nil || got != 0 {
+		t.Fatalf("filing instructions = %d, %v; want 0", got, err)
 	}
 	if got := scalarInt(t, fx.s.store,
 		`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2`,

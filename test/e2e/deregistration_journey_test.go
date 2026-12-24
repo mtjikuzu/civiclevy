@@ -192,9 +192,9 @@ func deregistrationJourneySnapshot(t *testing.T, a *app, fx approvedTaxpayer, ta
 				 FROM registration_reservation WHERE taxpayer = $1`, taxpayerRef)
 		},
 		"filing": func() string {
-			return readJSONString(t, a.store,
-				`SELECT (SELECT count(*) FROM deregistration_filing_instruction WHERE taxpayer = $1 AND instruction = 'truncate')::text || ':' ||
-				        (SELECT count(*) FROM deregistration_filing_instruction WHERE taxpayer = $1 AND instruction = 'restore')::text`, taxpayerRef)
+			return fmt.Sprintf("%d:%d",
+				storedFilingInstructionCount(t, a, "truncate", "", taxpayerRef, ""),
+				storedFilingInstructionCount(t, a, "restore", "", taxpayerRef, ""))
 		},
 		"archive": func() string {
 			return readJSONString(t, a.store,

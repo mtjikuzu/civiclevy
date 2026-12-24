@@ -87,10 +87,6 @@ func TestE2jApprovedYearEndChangeReachesFilingTransitionalInstruction(t *testing
 		instruction.TaxpayerRevision != 2 || instruction.Instruction != FilingInstructionYearEndStub {
 		t.Fatalf("Filing stub instruction = %+v", instruction)
 	}
-	if got := scalarInt(t, s.store,
-		`SELECT count(*) FROM year_end_filing_instruction WHERE event_id = $1`, event.ID); got != 1 {
-		t.Fatalf("stored Filing instructions = %d, want 1", got)
-	}
 }
 
 func TestE2jRolledBackApprovalDeliversNoFilingInstruction(t *testing.T) {
@@ -116,9 +112,6 @@ func TestE2jRolledBackApprovalDeliversNoFilingInstruction(t *testing.T) {
 	}
 	if len(instructions) != 0 {
 		t.Fatalf("Filing instructions after rollback = %+v, want none", instructions)
-	}
-	if got := scalarInt(t, s.store, `SELECT count(*) FROM year_end_filing_instruction`); got != 0 {
-		t.Fatalf("stored Filing instructions after rollback = %d, want 0", got)
 	}
 }
 

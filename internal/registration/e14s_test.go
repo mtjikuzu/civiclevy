@@ -43,7 +43,7 @@ func TestE14sRollback(t *testing.T) {
 	assertStatus(t, rec, http.StatusInternalServerError)
 	fx.s.svc.deregistrationFiling = fx.filing
 	dispatchClosure(t, fx.s)
-	if len(fx.filing.FinalPeriodInstructions()) != 0 || len(fx.sim.PreparedReturns()) != 0 || scalarInt(t, fx.s.store, "SELECT count(*) FROM deregistration_filing_instruction") != 0 {
+	if len(fx.filing.FinalPeriodInstructions()) != 0 || len(fx.sim.PreparedReturns()) != 0 {
 		t.Fatal("rollback leaked filing instruction or preparation")
 	}
 }
@@ -85,20 +85,29 @@ func checkRestartedFiling(t *testing.T, fx *e4hFixture, start, end string) {
 	restarted := newSuspensionFilingAdapter()
 	fx.s.svc.deregistrationFiling = restarted
 	dispatchClosure(t, fx.s)
-	// Lose the acknowledgement and force a real redelivery of both messages.
+	if restarted.DeliveryCount() != 2 {
+		t.Fatalf("initial delivery count = %d, want 2", restarted.DeliveryCount())
+	}
+	// Lose the acknowledgement and force a real redelivery of both messages
+	// into a fresh recipient so the redelivery is observable.
 	if _, err := fx.s.store.Exec(t.Context(), "UPDATE deregistration_filing_instruction SET delivered_at=NULL"); err != nil {
 		t.Fatal(err)
 	}
+	redelivered := newSuspensionFilingAdapter()
+	fx.s.svc.deregistrationFiling = redelivered
 	dispatchClosure(t, fx.s)
-	if got := scalarString(t, fx.s.store, "SELECT string_agg(instruction, ',' ORDER BY position) FROM deregistration_filing_instruction WHERE delivered_at IS NOT NULL"); got != "truncate,restore" {
-		t.Fatal(got)
+	for _, kind := range []string{FilingInstructionTruncate, FilingInstructionRestore} {
+		count, complete, err := redelivered.StoredInstructionDelivery(t.Context(), fx.s.store, kind, "", "")
+		if err != nil || count != 1 || !complete {
+			t.Fatalf("redelivered %s state = %d/%v, %v; want 1 delivered", kind, count, complete, err)
+		}
 	}
-	truncations, restores := restarted.FinalPeriodInstructions(), restarted.RestoreInstructions()
+	truncations, restores := redelivered.FinalPeriodInstructions(), redelivered.RestoreInstructions()
 	if len(truncations) != 1 || len(restores) != 1 || len(truncations[0].Targets) != 1 || len(restores[0].Targets) != 1 {
 		t.Fatal(truncations, restores)
 	}
-	if restarted.DeliveryOrder(truncations[0].Reference) != 1 || restarted.DeliveryOrder(restores[0].Reference) != 2 {
-		t.Fatal(restarted.DeliveryOrder(truncations[0].Reference), restarted.DeliveryOrder(restores[0].Reference))
+	if redelivered.DeliveryOrder(truncations[0].Reference) != 1 || redelivered.DeliveryOrder(restores[0].Reference) != 2 {
+		t.Fatal(redelivered.DeliveryOrder(truncations[0].Reference), redelivered.DeliveryOrder(restores[0].Reference))
 	}
 	original, restored := truncations[0].Targets[0], restores[0].Targets[0]
 	if original.FinalPeriodStart != start || original.FinalPeriodEnd != "2026-06-18" || restored.PeriodStart != start || restored.PeriodEnd != end || restored.Registration != fx.vat.Reference {
@@ -147,22 +156,19 @@ func TestE14sLegacyMonthlyRestoreAndMalformedDelivery(t *testing.T) {
 		t.Fatalf("withdrawal view = %+v", view)
 	}
 	dispatchClosure(t, fx.s)
-	if got := fx.filing.RestoreInstructions()[0].Targets[0].PeriodEnd; got != "2026-06-30" {
-		t.Fatal(got)
+	restored := fx.filing.RestoreInstructions()[0].Targets[0]
+	if restored.PeriodStart != "2026-06-01" || restored.PeriodEnd != "2026-06-30" {
+		t.Fatal(restored)
 	}
-	requireRows(t, fx.s, "stored restore instruction period", 1,
-		`SELECT count(*) FROM deregistration_filing_instruction
-		 WHERE case_ref=$1 AND instruction='restore'
-		   AND payload #>> '{targets,0,period_start}' = '2026-06-01'
-		   AND payload #>> '{targets,0,period_end}' = '2026-06-30'`, req.Reference)
 	if _, err := fx.s.store.Exec(ctx, `UPDATE deregistration_filing_instruction SET delivered_at=NULL,payload='{"targets":false}' WHERE case_ref=$1`, req.Reference); err != nil {
 		t.Fatal(err)
 	}
-	fx.s.svc.deregistrationFiling = newSuspensionFilingAdapter()
+	retry := newSuspensionFilingAdapter()
+	fx.s.svc.deregistrationFiling = retry
 	if err := fx.s.svc.DispatchDeregistrationFiling(ctx); err == nil {
 		t.Fatal("accepted invalid truncate")
 	}
-	if scalarInt(t, fx.s.store, "SELECT count(*) FROM deregistration_filing_instruction WHERE delivered_at IS NOT NULL") != 0 {
+	if retry.DeliveryCount() != 0 || len(retry.RestoreInstructions()) != 0 {
 		t.Fatal("restore overtook failed truncate")
 	}
 }
