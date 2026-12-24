@@ -103,6 +103,9 @@ type ObligationView struct {
 	EffectiveDueDate        string                   `json:"effective_due_date"`
 	Extended                bool                     `json:"extended"`
 	ExtendedDueDate         string                   `json:"extended_due_date,omitempty"`
+	FinalPeriod             bool                     `json:"final_period"`
+	OriginalPeriodEnd       string                   `json:"original_period_end,omitempty"`
+	ReviewFlag              string                   `json:"review_flag,omitempty"`
 	ExtensionsUsed          int                      `json:"extensions_used"`
 	ExtensionOverride       bool                     `json:"extension_override,omitempty"`
 	ExtensionReasonCategory string                   `json:"extension_reason_category,omitempty"`
@@ -566,6 +569,9 @@ func (s *ObligationReader) buildObligationView(record obligationRecord) (Obligat
 		EffectiveDueDate:        record.EffectiveDueDate,
 		Extended:                record.ExtendedDueDate != "",
 		ExtendedDueDate:         record.ExtendedDueDate,
+		FinalPeriod:             record.FinalPeriod,
+		OriginalPeriodEnd:       record.OriginalPeriodEnd,
+		ReviewFlag:              record.ReviewFlag,
 		ExtensionsUsed:          record.ExtensionsUsed,
 		ExtensionOverride:       record.ExtensionOverride,
 		ExtensionReasonCategory: record.ExtensionReasonCategory,

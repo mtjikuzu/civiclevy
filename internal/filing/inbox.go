@@ -24,6 +24,8 @@ const (
 	EventTypeTypeRegistrationActivated   = "io.civiclevy.registry.type_registration_activated"
 	EventTypeTypeRegistrationSuspended   = "io.civiclevy.registry.type_registration_suspended"
 	EventTypeTypeRegistrationReactivated = "io.civiclevy.registry.type_registration_reactivated"
+	EventTypeTypeStatusProposed          = "io.civiclevy.registry.type_status_proposed"
+	EventTypeTaxpayerStatusProposed      = "io.civiclevy.registry.taxpayer_status_proposed"
 	EventTypeSuspensionExecuted          = "io.civiclevy.registry.suspension_executed"
 	EventTypeTaxpayerSuspended           = "io.civiclevy.registry.taxpayer_suspended"
 	EventTypeTaxpayerDormant             = "io.civiclevy.registry.taxpayer_dormant"
@@ -283,9 +285,10 @@ func validateInboxPayload(event Event, payload inboxPayload) error {
 	case EventTypeFrequencyApprove:
 		return validateFrequencyChangeEvent(payload)
 	case EventTypeSuspensionExecuted, EventTypeTypeRegistrationSuspended,
-		EventTypeTypeRegistrationReactivated:
+		EventTypeTypeRegistrationReactivated, EventTypeTypeStatusProposed:
 		return validateRegistrationLifecycleEvent(payload)
-	case EventTypeTaxpayerSuspended, EventTypeTaxpayerDormant, EventTypeTaxpayerReactivated:
+	case EventTypeTaxpayerSuspended, EventTypeTaxpayerDormant,
+		EventTypeTaxpayerReactivated, EventTypeTaxpayerStatusProposed:
 		return validateTaxpayerLifecycleEvent(payload)
 	case EventTypeDetailsApproved:
 		return validateDetailsApproved(event, payload)
@@ -414,6 +417,7 @@ func subscribed(eventType string) bool {
 	switch eventType {
 	case EventTypeFilingRegistrationStart, EventTypeTypeRegistrationActivated,
 		EventTypeTypeRegistrationSuspended, EventTypeTypeRegistrationReactivated,
+		EventTypeTypeStatusProposed, EventTypeTaxpayerStatusProposed,
 		EventTypeSuspensionExecuted, EventTypeTaxpayerSuspended, EventTypeTaxpayerDormant,
 		EventTypeTaxpayerReactivated, EventTypeAccountBound, EventTypeDetailsApproved,
 		EventTypeOfficeAssigned, EventTypeTransferAccepted, EventTypeSegmentationRecorded,

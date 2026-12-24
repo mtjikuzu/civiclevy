@@ -35,9 +35,16 @@ type FilingPolicy struct {
 	Definitions             []ReturnDefinition          `json:"definitions,omitempty"`
 	ObligationHorizonMonths int                         `json:"obligationHorizonMonths"`
 	Extensions              FilingExtensions            `json:"extensions"`
+	FinalReturn             FilingFinalReturn           `json:"finalReturn"`
 	// DormantPolicy is keep (the default) or waive while a taxpayer is
 	// dormant.
 	DormantPolicy string `json:"dormantPolicy,omitempty"`
+}
+
+// FilingFinalReturn holds the pack's deadline for the final return created by
+// deregistration. Its due interval must agree with the registry's value.
+type FilingFinalReturn struct {
+	DueIntervalDays int `json:"dueIntervalDays"`
 }
 
 // WaivesDormantDuties reports whether the pack waives nil-eligible filing
@@ -110,6 +117,9 @@ func (p *Pack) checkFiling() error {
 	if err := p.checkExtensions(); err != nil {
 		return err
 	}
+	if err := p.checkFinalReturn(); err != nil {
+		return err
+	}
 	if err := p.checkReturnTypes(); err != nil {
 		return err
 	}
@@ -160,6 +170,18 @@ func (p *Pack) checkExtensions() error {
 	}
 	if e.GroupMaxMembers <= 0 || e.GroupMaxMembers > maxGroupMembers {
 		return invalid("filing.extensions.groupMaxMembers", reasonImpossibleRange)
+	}
+	return nil
+}
+
+func (p *Pack) checkFinalReturn() error {
+	const setting = "filing.finalReturn.dueIntervalDays"
+	days := p.Filing.FinalReturn.DueIntervalDays
+	if days <= 0 || days > 365 {
+		return invalid(setting, reasonImpossibleRange)
+	}
+	if days != p.DeregistrationDueInterval() {
+		return invalid(setting, "disagrees with taxes.vat.finalReturnDueDays")
 	}
 	return nil
 }
