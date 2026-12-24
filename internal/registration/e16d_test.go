@@ -9,6 +9,9 @@ import (
 
 func TestE16dFilingSchemaFixtures(t *testing.T) {
 	t.Parallel()
+	// This covers receive decoding and delivery into the in-memory adapter;
+	// the queue's durable rows are asserted by the simulated Filing store
+	// tests and the registry filing journey tests.
 	const restore = `"reference":"restore-1","case_reference":"case","taxpayer":"payer","effective_date":"2026-01-01","instruction":"restore","created_at":"2026-01-01T00:00:00Z","targets":[]}`
 	const truncate = `"reference":"final-1","case_reference":"case","taxpayer":"payer","effective_date":"2026-01-01","instruction":"truncate","due_interval_days":7,"created_at":"2026-01-01T00:00:00Z","targets":[]}`
 	service := new(Service)

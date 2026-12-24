@@ -449,6 +449,49 @@ func scalarString(t *testing.T, s *store.Store, query string, args ...any) strin
 	return value
 }
 
+func requireStoredFilingInstructionCount(t *testing.T, adapter SuspensionFilingFixture, st *store.Store,
+	instruction, caseRef, taxpayer, registration string, want int64,
+) {
+	t.Helper()
+	got, err := adapter.StoredInstructionCount(t.Context(), st, instruction, caseRef, taxpayer, registration)
+	if err != nil || got != want {
+		t.Fatalf("stored %s instructions = %d, %v; want %d", instruction, got, err, want)
+	}
+}
+
+func requireStoredFilingDelivery(t *testing.T, adapter SuspensionFilingFixture, st *store.Store,
+	instruction, caseRef string, wantComplete bool,
+) {
+	t.Helper()
+	count, complete, err := adapter.StoredInstructionDelivery(t.Context(), st, instruction, caseRef, "")
+	if err != nil || count != 1 || complete != wantComplete {
+		t.Fatalf("stored %s delivery = %d/%v, %v; want 1/%v",
+			instruction, count, complete, err, wantComplete)
+	}
+}
+
+func requireStoredFinalPeriodInstruction(t *testing.T, adapter SuspensionFilingFixture, st *store.Store,
+	caseRef string,
+) FilingFinalPeriodInstruction {
+	t.Helper()
+	instruction, err := adapter.StoredFinalPeriodInstruction(t.Context(), st, caseRef)
+	if err != nil {
+		t.Fatalf("read stored final-period instruction for %s: %v", caseRef, err)
+	}
+	return instruction
+}
+
+func requireStoredRestoreInstruction(t *testing.T, adapter SuspensionFilingFixture, st *store.Store,
+	caseRef string,
+) FilingRestoreInstruction {
+	t.Helper()
+	instruction, err := adapter.StoredRestoreInstruction(t.Context(), st, caseRef)
+	if err != nil {
+		t.Fatalf("read stored restore instruction for %s: %v", caseRef, err)
+	}
+	return instruction
+}
+
 // Additional synthetic subjects used by workflow tests outside the example registry.
 func (s *testServer) addCivilRecord(number, name string) {
 	s.civilMu.Lock()

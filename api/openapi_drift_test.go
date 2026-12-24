@@ -58,6 +58,11 @@ func TestDocumentMatchesRunningService(t *testing.T) {
 		assertConflictReasonsMatchConstants(t, spec, guide)
 	})
 
+	t.Run("forbidden reasons match Go constants and docs", func(t *testing.T) {
+		t.Parallel()
+		assertForbiddenReasonsMatchConstants(t, spec, guide)
+	})
+
 	t.Run("operations have examples and synthetic values", func(t *testing.T) {
 		t.Parallel()
 		assertExamplesPresentAndSynthetic(t, spec, ops)
@@ -664,6 +669,44 @@ func assertConflictReasonsMatchConstants(t *testing.T, spec map[string]any, guid
 	}
 	if strings.TrimSpace(asString(t, issue["detail"])) == "" {
 		t.Errorf("ConflictProblemExample issue has no detail")
+	}
+}
+
+func assertForbiddenReasonsMatchConstants(t *testing.T, spec map[string]any, guide string) {
+	t.Helper()
+	schemas := asMap(t, asMap(t, spec["components"])["schemas"])
+	schema := asMap(t, schemas["ForbiddenReason"])
+	if asString(t, schema["type"]) != "string" {
+		t.Fatalf("ForbiddenReason type = %q, want string", asString(t, schema["type"]))
+	}
+	got := sortedCopy(stringList(t, schema["enum"]))
+	loaded := domain.AllForbiddenReasons()
+	want := make([]string, 0, len(loaded))
+	for _, code := range loaded {
+		want = append(want, string(code))
+	}
+	want = sortedCopy(want)
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("ForbiddenReason enum = %v, want %v", got, want)
+	}
+	for _, code := range want {
+		if !strings.Contains(guide, "- `"+code+"`") {
+			t.Errorf("guide does not list forbidden reason %q", code)
+		}
+	}
+	responses := asMap(t, asMap(t, spec["components"])["responses"])
+	forbidden := asMap(t, responses["Forbidden"])
+	description := asString(t, forbidden["description"])
+	if !strings.Contains(description, "ForbiddenReason") {
+		t.Errorf("Forbidden response description does not reference ForbiddenReason")
+	}
+	if !strings.Contains(description, "errors") {
+		t.Errorf("Forbidden response description does not document errors issues")
+	}
+	examples := asMap(t, asMap(t, spec["components"])["examples"])
+	example := asMap(t, asMap(t, examples["ForbiddenProblemExample"])["value"])
+	if raw, ok := example["errors"]; ok && len(asSlice(t, raw)) != 0 {
+		t.Errorf("ForbiddenProblemExample errors = %v, want none for a plain refusal", raw)
 	}
 }
 

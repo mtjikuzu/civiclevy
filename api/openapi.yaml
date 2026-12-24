@@ -9801,7 +9801,7 @@ components:
           examples:
             example: { $ref: '#/components/examples/UnauthorizedProblemExample' }
     Forbidden:
-      description: Authenticated principal has no assigned active office or fails role/ownership/separation checks (application/problem+json)
+      description: Authenticated principal has no assigned active office or fails role/ownership/separation checks (application/problem+json). A refusal that names a rule carries one errors issue with a JSON Pointer, a stable machine reason (ForbiddenReason lists the standard codes) and a safe detail; a plain forbidden refusal has no errors.
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
@@ -10366,7 +10366,7 @@ components:
 
     ForbiddenReason:
       type: string
-      description: Stable machine reason for a 403 Forbidden problem issue.
+      description: Stable machine reason for a 403 Forbidden problem errors issue that names a forbidden rule.
       enum:
         - office_scope
         - role_missing

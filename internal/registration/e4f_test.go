@@ -173,7 +173,7 @@ func TestE4fGivenTwoActiveTypesVerifiedVATCessationWithdrawnRestoresVATOnly(t *t
 		typeStatusDecisionPath(fx.app.Taxpayer.TIN, vat.Reference, statusReq.Reference, "withdraw"),
 		actionBody(t, 1, "applicant withdrew again"), "")
 	assertStatus(t, replayed, http.StatusOK)
-	e4fAssertWithdrawalReplayEffects(t, fx, vat, sibling)
+	e4fAssertWithdrawalReplayEffects(t, fx, statusReq, vat, sibling)
 }
 
 func e4fAssertVATTruncation(t *testing.T, fx *tirionE4fFixture, statusReq TypeStatusRequest,
@@ -197,6 +197,43 @@ func e4fAssertVATTruncation(t *testing.T, fx *tirionE4fFixture, statusReq TypeSt
 	e4fAssertVATTruncationTargets(t, truncate.Targets, vat)
 	if got := mustJSON(t, truncate); strings.Contains(got, sibling.Reference) {
 		t.Fatalf("sibling account leaked into truncation payload: %s", got)
+	}
+	e4fAssertStoredTruncateInstruction(t, fx, statusReq, truncate, vat)
+}
+
+func e4fAssertStoredTruncateInstruction(t *testing.T, fx *tirionE4fFixture, statusReq TypeStatusRequest,
+	truncate FilingFinalPeriodInstruction, vat TypeRegistration,
+) {
+	t.Helper()
+	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, FilingInstructionTruncate,
+		statusReq.Reference, fx.app.TaxpayerRef, "", 1)
+	stored := requireStoredFinalPeriodInstruction(t, fx.filing, fx.s.store, statusReq.Reference)
+	if stored.CaseReference != truncate.CaseReference || stored.Reference != truncate.Reference ||
+		stored.Instruction != truncate.Instruction || stored.EffectiveDate != truncate.EffectiveDate ||
+		mustJSON(t, stored.Targets) != mustJSON(t, truncate.Targets) {
+		t.Fatalf("stored truncate instruction = %+v, want %+v", stored, truncate)
+	}
+	if len(stored.Targets) != 1 || stored.Targets[0].Registration != vat.Reference ||
+		stored.Targets[0].TaxType != "vat" {
+		t.Fatalf("stored truncate targets = %+v, want VAT alone", stored.Targets)
+	}
+}
+
+func e4fAssertStoredRestoreInstruction(t *testing.T, fx *tirionE4fFixture, statusReq TypeStatusRequest,
+	restore FilingRestoreInstruction, vat TypeRegistration,
+) {
+	t.Helper()
+	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, FilingInstructionRestore,
+		statusReq.Reference, fx.app.TaxpayerRef, "", 1)
+	stored := requireStoredRestoreInstruction(t, fx.filing, fx.s.store, statusReq.Reference)
+	if stored.CaseReference != restore.CaseReference || stored.Reference != restore.Reference ||
+		stored.Instruction != restore.Instruction || stored.EffectiveDate != restore.EffectiveDate ||
+		mustJSON(t, stored.Targets) != mustJSON(t, restore.Targets) {
+		t.Fatalf("stored restore instruction = %+v, want %+v", stored, restore)
+	}
+	if len(stored.Targets) != 1 || stored.Targets[0].Registration != vat.Reference ||
+		stored.Targets[0].TaxType != "vat" {
+		t.Fatalf("stored restore targets = %+v, want VAT alone", stored.Targets)
 	}
 }
 
@@ -245,14 +282,21 @@ func e4fAssertVATRestore(t *testing.T, fx *tirionE4fFixture, statusReq TypeStatu
 	if got := mustJSON(t, restore); strings.Contains(got, sibling.Reference) {
 		t.Fatalf("sibling account leaked into restore payload: %s", got)
 	}
+	e4fAssertStoredRestoreInstruction(t, fx, statusReq, restore, vat)
 }
 
-func e4fAssertWithdrawalReplayEffects(t *testing.T, fx *tirionE4fFixture, vat, sibling TypeRegistration) {
+func e4fAssertWithdrawalReplayEffects(t *testing.T, fx *tirionE4fFixture, statusReq TypeStatusRequest,
+	vat, sibling TypeRegistration,
+) {
 	t.Helper()
 	dispatchClosure(t, fx.s)
 	if got := len(fx.filing.RestoreInstructions()); got != 1 {
 		t.Fatalf("restore instructions after replay = %d, want 1", got)
 	}
+	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, FilingInstructionTruncate,
+		statusReq.Reference, fx.app.TaxpayerRef, "", 1)
+	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, FilingInstructionRestore,
+		statusReq.Reference, fx.app.TaxpayerRef, "", 1)
 	for _, reference := range []string{vat.Reference, sibling.Reference} {
 		if got := scalarString(t, fx.s.store,
 			`SELECT state FROM type_registration WHERE reference = $1`, reference); got != TypeRegistrationStateActive {
@@ -513,6 +557,7 @@ func TestE4fRejectionRestoresOnlyScopeAndNeverApprovesClosure(t *testing.T) {
 	if got := mustJSON(t, restore); strings.Contains(got, sibling.Reference) {
 		t.Fatalf("sibling leaked into rejection restore payload: %s", got)
 	}
+	e4fAssertStoredRestoreInstruction(t, fx, statusReq, restore, vat)
 	replay := fx.s.request(t, tokenCheckerA, http.MethodPost,
 		typeStatusDecisionPath(fx.app.Taxpayer.TIN, vat.Reference, statusReq.Reference, "reject"),
 		actionBody(t, 1, "grounds insufficient"), "")
@@ -521,6 +566,8 @@ func TestE4fRejectionRestoresOnlyScopeAndNeverApprovesClosure(t *testing.T) {
 	if got := len(fx.filing.RestoreInstructions()); got != 1 {
 		t.Fatalf("restore instructions after rejection replay = %d, want 1", got)
 	}
+	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, FilingInstructionRestore,
+		statusReq.Reference, fx.app.TaxpayerRef, "", 1)
 	for _, reference := range []string{vat.Reference, sibling.Reference} {
 		if got := scalarString(t, fx.s.store,
 			`SELECT state FROM type_registration WHERE reference = $1`, reference); got != TypeRegistrationStateActive {
@@ -578,6 +625,7 @@ func TestE4fVerificationEndpointAndParentWithdrawalUseScopedCase(t *testing.T) {
 	if len(restore.Targets) != 1 || restore.Targets[0].Registration != vat.Reference {
 		t.Fatalf("restore targets = %+v, want VAT alone", restore.Targets)
 	}
+	e4fAssertStoredRestoreInstruction(t, fx, statusReq, restore, vat)
 	replayed, err := fx.s.svc.WithdrawTaxpayerStatus(t.Context(), e4bMaker, "req-e4f-parent-withdraw-replay",
 		fx.app.Taxpayer.TIN, statusReq.Reference,
 		TypeStatusDecisionRequest{Revision: stringInt(1), Reason: stringPtr("withdrawn via parent")})
@@ -588,6 +636,8 @@ func TestE4fVerificationEndpointAndParentWithdrawalUseScopedCase(t *testing.T) {
 	if got := len(fx.filing.RestoreInstructions()); got != 1 {
 		t.Fatalf("restore instructions after parent replay = %d, want 1", got)
 	}
+	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, FilingInstructionRestore,
+		statusReq.Reference, fx.app.TaxpayerRef, "", 1)
 	for _, reference := range []string{vat.Reference, sibling.Reference} {
 		if got := scalarString(t, fx.s.store,
 			`SELECT state FROM type_registration WHERE reference = $1`, reference); got != TypeRegistrationStateActive {

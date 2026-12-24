@@ -99,3 +99,30 @@ func (a *LocalSuspensionFilingAdapter) StoredFinalPeriodInstruction(ctx context.
 	}
 	return instruction, nil
 }
+
+// StoredRestoreInstruction reads the stored restore payload for a case as the
+// simulated Filing queue holds it.
+func (a *LocalSuspensionFilingAdapter) StoredRestoreInstruction(ctx context.Context, st *store.Store,
+	caseRef string,
+) (registration.FilingRestoreInstruction, error) {
+	if st == nil {
+		return registration.FilingRestoreInstruction{},
+			errors.New("stored restore instruction: store unavailable")
+	}
+	var raw []byte
+	err := st.QueryRow(ctx, `
+		SELECT payload FROM deregistration_filing_instruction
+		WHERE case_ref = $1 AND instruction = $2
+		ORDER BY position NULLS LAST LIMIT 1`,
+		caseRef, registration.FilingInstructionRestore).Scan(&raw)
+	if err != nil {
+		return registration.FilingRestoreInstruction{},
+			fmt.Errorf("read stored restore instruction for %s: %w", caseRef, err)
+	}
+	var instruction registration.FilingRestoreInstruction
+	if err := json.Unmarshal(raw, &instruction); err != nil {
+		return registration.FilingRestoreInstruction{},
+			fmt.Errorf("decode stored restore instruction for %s: %w", caseRef, err)
+	}
+	return instruction, nil
+}
