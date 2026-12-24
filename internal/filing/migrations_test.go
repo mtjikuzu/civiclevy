@@ -22,7 +22,8 @@ func TestFilingMigrationsEmbedSchemaConstants(t *testing.T) {
 		"00001_filing_schema_roles.sql",
 		"00002_filing_inbox_event.sql",
 		"00003_filing_outbox.sql",
-		"00004_core_schema_access.sql",
+		"00004_registration_view.sql",
+		"00005_core_schema_access.sql",
 	}
 	if len(entries) != len(want) {
 		t.Fatalf("Filing migrations = %v, want %v", entries, want)

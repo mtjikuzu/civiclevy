@@ -1,11 +1,15 @@
 package wiring
 
 import (
+	"context"
+
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
+	"github.com/mtjikuzu/civiclevy/internal/registration"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
@@ -60,15 +64,78 @@ var filingDestinationGrant = auth.Principal{Fields: []string{
 	"/transitional_period",
 }}
 
-func newFilingInbox(filingStore *store.Store, c clock.Clock) *filing.Inbox {
+type registrationSnapshotService interface {
+	RegistrationSnapshotForService(ctx context.Context, requestID, ref string) (registration.Snapshot, error)
+}
+
+type filingSnapshotReader struct {
+	svc  registrationSnapshotService
+	pack *countrypack.Pack
+}
+
+func newFilingSnapshotReader(svc registrationSnapshotService, pack *countrypack.Pack) filing.SnapshotReader {
+	if svc == nil {
+		return nil
+	}
+	return filingSnapshotReader{svc: svc, pack: pack}
+}
+
+func (r filingSnapshotReader) RegistrationSnapshot(ctx context.Context, ref string) (filing.Snapshot, error) {
+	snap, err := r.svc.RegistrationSnapshotForService(ctx, "filing-view:"+ref, ref)
+	if err != nil {
+		return filing.Snapshot{}, err
+	}
+	out := filing.Snapshot{
+		RegistrationReference: snap.RegistrationReference,
+		Date:                  snap.Date,
+		Cutoff:                snap.Cutoff,
+		Eligibility:           snap.Eligibility,
+		TaxpayerReference:     snap.TaxpayerReference,
+		TIN:                   snap.TIN,
+		Office:                snap.Office,
+		Segment:               snap.Segment,
+		OwnerPrincipal:        snap.OwnerPrincipal,
+		FiscalYearEnd:         snap.FiscalYearEnd,
+		PartyReference:        snap.PartyReference,
+	}
+	if out.FiscalYearEnd == "" && r.pack != nil {
+		out.FiscalYearEnd = r.pack.Taxes.FiscalYearEnd
+	}
+	if snap.DatedFacts != nil {
+		out.Facts = &filing.SnapshotFacts{
+			ParentState:     snap.ParentState,
+			ParentRevision:  snap.ParentRevision,
+			EffectiveEnd:    snap.EffectiveEnd,
+			DetailsVersion:  snap.DetailsVersion,
+			DetailsStart:    snap.DetailsStart,
+			DetailsEnd:      snap.DetailsEnd,
+			Provisional:     snap.Provisional,
+			TaxType:         snap.Type,
+			Revision:        snap.Revision,
+			State:           snap.State,
+			RecordedAt:      snap.RecordedAt,
+			EffectiveStart:  snap.EffectiveStart,
+			FIN:             snap.FIN,
+			BranchReference: snap.BranchReference,
+			Frequency:       snap.Frequency,
+			Dormant:         snap.Dormant,
+			Exempt:          snap.Exempt,
+		}
+	}
+	return out, nil
+}
+
+func newFilingInbox(filingStore *store.Store, c clock.Clock, reader filing.SnapshotReader) *filing.ViewReceiver {
 	if filingStore == nil {
 		return nil
 	}
-	return filing.NewInbox(filingStore, c)
+	projector := filing.NewViewProjector(reader, c)
+	inbox := filing.NewInbox(filingStore, c, filing.WithInboxApply(projector.Apply))
+	return filing.NewViewReceiver(inbox)
 }
 
 func filingDestinationSetup(subscriptions []delivery.Subscription, router delivery.Sender,
-	yearEnd, resumption delivery.Receiver, inbox *filing.Inbox) ([]delivery.Subscription, delivery.Sender, auth.Principal) {
+	yearEnd, resumption delivery.Receiver, inbox *filing.ViewReceiver) ([]delivery.Subscription, delivery.Sender, auth.Principal) {
 	subscriptions = append(subscriptions,
 		delivery.Subscription{
 			EventType:   outbox.EventType(outbox.ActionYearEndChange),
