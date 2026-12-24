@@ -575,6 +575,12 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `registration_view_not_ready`
 - `rule_missing`
 
+Forbidden reason codes (the same list is the `ForbiddenReason` enum in
+`openapi.yaml`):
+
+- `office_scope`
+- `role_missing`
+
 ## Operations
 
 Each row below matches one operation in `openapi.yaml` (method, path template and
@@ -591,6 +597,9 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | HEAD | `/api/v1/pack` | `head_api_v1_pack` |
 | GET | `/api/v1/return-definitions` | `get_api_v1_return_definitions` |
 | GET | `/api/v1/return-definitions/{return_type}` | `get_api_v1_return_definitions_return_type` |
+| GET | `/api/v1/obligations/{obligation}` | `get_api_v1_obligations_obligation` |
+| GET | `/api/v1/registrations/{registration_reference}/obligations` | `get_api_v1_registrations_registration_reference_obligations` |
+| GET | `/api/v1/taxpayers/{tin}/obligations` | `get_api_v1_taxpayers_tin_obligations` |
 | POST | `/api/v1/parties/account-binding` | `post_api_v1_parties_account_binding` |
 | POST | `/api/v1/parties/field-packets` | `post_api_v1_parties_field_packets` |
 | POST | `/api/v1/parties/drafts` | `post_api_v1_parties_drafts` |
@@ -1334,6 +1343,33 @@ form meet without gaps or overlaps.
 version in force on that statutory local day. Omit `date` to use the service
 clock's pack local day. An invalid date or a day with no form in force answers
 `422` with a `definition_not_found` issue at `/date`.
+
+## Obligations
+
+`GET /api/v1/taxpayers/{tin}/obligations` lists everything due for a taxpayer
+across registrations. `GET /api/v1/registrations/{registration_reference}/obligations`
+lists one registration's obligations. Both answer a keyset page with
+`obligations`, `has_more`, optional `next_cursor` and `view_stale`. Rows are
+sorted by effective due date, then period start and reference. Send `limit`
+(default 50, capped 200) and `cursor` to page. Filter by `state`, `tax_type`,
+`due_before` or `due_after`; due bounds are exclusive against the effective due
+date.
+
+`GET /api/v1/obligations/{obligation}` returns one obligation with its
+`history`. Every item carries the statutory and effective due dates, the
+`extended` flag and `extended_due_date` when an extension applies, the live
+clock state `state`, `days_remaining` while not overdue or `days_overdue` once
+overdue or escalated, the `filed_return` reference when a return exists, its
+`revision` and `view_stale`. Reads compute pending time moves in memory and
+never write state.
+
+The applicant owner sees their own taxpayer. Staff in the registration's office
+and segment see only those registrations. Other callers receive `404`. A caller
+without an allowed role receives `403` `role_missing`; an unassigned staff
+office receives `403` `office_scope`. A missing or bootstrapping registration
+view answers `409` `registration_view_not_ready`; a stale view still reads with
+`view_stale: true`. Invalid filter values answer `422` naming the query
+parameter.
 
 ## Register data quality
 

@@ -125,7 +125,8 @@ func productionWiringInventory(t *testing.T) []httproute.Route {
 	}
 	st := storetest.New(t)
 	logger := slog.New(slog.DiscardHandler)
-	services, err := wiring.Build(st, pack, c, func(string) string { return "" }, logger)
+	services, err := wiring.Build(st, pack, c, func(string) string { return "" }, logger,
+		wiring.WithFilingStore(st))
 	if err != nil {
 		t.Fatalf("build production services: %v", err)
 	}

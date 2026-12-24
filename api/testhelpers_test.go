@@ -90,6 +90,7 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 	deliveryHandler := delivery.NewHandler(delivery.NewDispatcher(st, c, delivery.DefaultConfig(), nil))
 	resolver := auth.NewSyntheticResolver(tokens)
 	definitions := filing.NewHandler(pack, c)
+	obligations := filing.NewObligationHandler(st, pack, c)
 	srv := server.New(
 		c,
 		server.ReadinessFunc(func(context.Context) error { return nil }),
@@ -99,6 +100,9 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		server.WithRoute(delivery.Path+"/", deliveryHandler),
 		server.WithRoute(filing.ReturnDefinitionsPath, definitions),
 		server.WithRoute(filing.ReturnDefinitionsPath+"/", definitions),
+		server.WithRoute(filing.ObligationsPath, obligations),
+		server.WithRoute(filing.RegistrationObligationsPath, obligations),
+		server.WithRoute(filing.TaxpayerObligationsPath, obligations),
 		server.WithRoute("/api/v1/pack", countrypack.NewHandler(pack)),
 		server.WithPublicRoute(taxpayer.ValidityPath, taxpayer.NewValidityHandler(tinSvc, signer)),
 		server.WithRoute("/api/v1/audit/", audit.NewTimelineHandler(timelineSvc)),
