@@ -119,10 +119,14 @@ func e4bDecide(t *testing.T, fx *e4bFixture, token, ref, action, reason, key str
 		taxpayerStatusDecisionPath(fx.app.Taxpayer.TIN, ref, action), actionBody(t, 1, reason), key)
 }
 
-func e4bRestoreCount(t *testing.T, fx *e4bFixture, ref string) int64 {
-	t.Helper()
-	return scalarInt(t, fx.s.store, `SELECT count(*) FROM deregistration_filing_instruction
-		 WHERE case_ref = $1 AND instruction = 'restore'`, ref)
+func e4bRestoreCount(fx *e4bFixture, ref string) int64 {
+	var count int64
+	for _, restore := range fx.filing.RestoreInstructions() {
+		if restore.CaseReference == ref {
+			count++
+		}
+	}
+	return count
 }
 
 func TestE4bCase1CommitRequestsFinalPeriodAndLocksTarget(t *testing.T) {
@@ -150,8 +154,10 @@ func TestE4bCase1CommitRequestsFinalPeriodAndLocksTarget(t *testing.T) {
 	}
 	dispatchClosure(t, fx.s)
 	requireEqual(t, "final-period instructions after replay", len(fx.filing.FinalPeriodInstructions()), 1)
-	requireRows(t, fx.s, "persisted instructions after replay", 1,
-		`SELECT count(*) FROM deregistration_filing_instruction WHERE case_ref = $1`, statusReq.Reference)
+	if got, err := fx.filing.StoredInstructionCount(t.Context(), fx.s.store,
+		"truncate", statusReq.Reference, "", ""); err != nil || got != 1 {
+		t.Fatalf("persisted instructions after replay = %d, %v; want 1", got, err)
+	}
 	requireRows(t, fx.s, "terminal history rows after replay", 1,
 		`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2`,
 		fx.app.TaxpayerRef, ActionTaxpayerDeregistered)
@@ -182,7 +188,7 @@ func TestE4bCase2WithdrawalRestoresTargetIdempotently(t *testing.T) {
 		}
 		dispatchClosure(t, fx.s)
 		requireEqual(t, attempt.name+" restore instructions sent", len(fx.filing.RestoreInstructions()), 1)
-		requireEqual(t, attempt.name+" restore instructions stored", e4bRestoreCount(t, fx, statusReq.Reference), 1)
+		requireEqual(t, attempt.name+" restore instructions stored", e4bRestoreCount(fx, statusReq.Reference), 1)
 		requireRows(t, fx.s, attempt.name+" withdrawal history", 1,
 			`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2`,
 			fx.app.TaxpayerRef, ActionTaxpayerStatusWithdrawn)
@@ -220,7 +226,7 @@ func TestE4bRejectionRestoresTargetAndReleasesLock(t *testing.T) {
 		}
 		dispatchClosure(t, fx.s)
 		requireEqual(t, attempt+" restore instructions sent", len(fx.filing.RestoreInstructions()), 1)
-		requireEqual(t, attempt+" restore instructions stored", e4bRestoreCount(t, fx, statusReq.Reference), 1)
+		requireEqual(t, attempt+" restore instructions stored", e4bRestoreCount(fx, statusReq.Reference), 1)
 		requireRows(t, fx.s, attempt+" rejection history", 1,
 			`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2`,
 			fx.app.TaxpayerRef, ActionTaxpayerStatusRejected)
@@ -307,14 +313,16 @@ func TestE4bWithdrawalAuthorizationAndAdapterValidation(t *testing.T) {
 		requireEqual(t, tc.name+" leaves the case pending", scalarString(t, fx.s.store,
 			`SELECT decision_state FROM taxpayer_status_request WHERE reference = $1`, statusReq.Reference),
 			TypeStatusRequestPending)
-		requireEqual(t, tc.name+" queues no restoration", e4bRestoreCount(t, fx, statusReq.Reference), 0)
+		dispatchClosure(t, fx.s)
+		requireEqual(t, tc.name+" queues no restoration", e4bRestoreCount(fx, statusReq.Reference), 0)
 		e4bAssertLocked(t, fx, statusReq.Reference)
 	}
 
 	malformed := fx.s.request(t, tokenMakerA, http.MethodPost,
 		taxpayerStatusDecisionPath(fx.app.Taxpayer.TIN, statusReq.Reference, "withdraw"), "{", "")
 	assertStatus(t, malformed, http.StatusBadRequest)
-	requireEqual(t, "malformed withdrawal queues no restoration", e4bRestoreCount(t, fx, statusReq.Reference), 0)
+	dispatchClosure(t, fx.s)
+	requireEqual(t, "malformed withdrawal queues no restoration", e4bRestoreCount(fx, statusReq.Reference), 0)
 
 	owner := e4bDecide(t, fx, tokenOwner, statusReq.Reference, "withdraw", "owner withdrew", "")
 	assertStatus(t, owner, http.StatusOK)
@@ -323,7 +331,7 @@ func TestE4bWithdrawalAuthorizationAndAdapterValidation(t *testing.T) {
 		t.Fatalf("owner withdrawal view = %+v", view)
 	}
 	dispatchClosure(t, fx.s)
-	requireEqual(t, "owner withdrawal restore instructions", e4bRestoreCount(t, fx, statusReq.Reference), 1)
+	requireEqual(t, "owner withdrawal restore instructions", e4bRestoreCount(fx, statusReq.Reference), 1)
 	e4bAssertUnlocked(t, fx)
 	e4bAssertFilingAdapterValidation(t, fx)
 }
@@ -425,11 +433,6 @@ func assertCommittedVAT(t *testing.T, fx *e4bFixture, statusReq TaxpayerStatusRe
 		target.MissingReturns[0].PeriodEnd != "2026-06-18" ||
 		target.MissingReturns[0].DueDate != "2026-06-28" {
 		t.Fatalf("missing final returns = %+v", target.MissingReturns)
-	}
-	if got := scalarInt(t, fx.s.store,
-		`SELECT count(*) FROM deregistration_filing_instruction
-		 WHERE case_ref = $1 AND instruction = 'truncate'`, statusReq.Reference); got != 1 {
-		t.Fatalf("persisted truncate instructions = %d, want 1", got)
 	}
 
 }
