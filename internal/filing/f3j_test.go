@@ -442,6 +442,15 @@ func TestF3jExemptionAppliesByTaxpayerAndTaxType(t *testing.T) {
 	active := f3jTaxpayerAccreditationEvent(t, "evt-exempt-taxpayer-active",
 		"accreditation_status_approved", "", "2027-07-01")
 	receiveLifecycle(t, receiver, active)
+	assertTaxpayerExemptionApplied(t, st, vat, paye)
+	suspended := f3jTaxpayerAccreditationEvent(t, "evt-exempt-taxpayer-end",
+		"accreditation_exemption_suspended", "suspended", "2027-08-01")
+	receiveLifecycle(t, receiver, suspended)
+	assertTaxpayerExemptionEnded(t, st, vat)
+}
+
+func assertTaxpayerExemptionApplied(t *testing.T, st *store.Store, vat, paye string) {
+	t.Helper()
 	vatView := readStoredView(t, st, vat)
 	if !vatView.exempt || vatView.revision != 2 {
 		t.Fatalf("VAT view after taxpayer exemption = %+v", vatView)
@@ -462,9 +471,10 @@ func TestF3jExemptionAppliesByTaxpayerAndTaxType(t *testing.T) {
 			t.Fatalf("PAYE period %s after VAT-only exemption = %+v, want untouched", period, got)
 		}
 	}
-	suspended := f3jTaxpayerAccreditationEvent(t, "evt-exempt-taxpayer-end",
-		"accreditation_exemption_suspended", "suspended", "2027-08-01")
-	receiveLifecycle(t, receiver, suspended)
+}
+
+func assertTaxpayerExemptionEnded(t *testing.T, st *store.Store, vat string) {
+	t.Helper()
 	restored := readLifecycleObligations(t, st, vat)
 	if got := restored["2027-07-01"]; got.state != filing.ObligationCancelled {
 		t.Fatalf("July VAT after exemption end = %+v, want still cancelled", got)
