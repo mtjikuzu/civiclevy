@@ -114,17 +114,25 @@ func insertFilingObligation(t *testing.T, st *store.Store, o f1eObligation) {
 	}
 }
 
-func insertFilingHistory(t *testing.T, st *store.Store, ref string,
-	sequence int, from, to, cause, actor string, recorded time.Time,
-) {
+type f1eHistory struct {
+	obligation string
+	sequence   int
+	from       string
+	to         string
+	cause      string
+	actor      string
+	recorded   time.Time
+}
+
+func insertFilingHistory(t *testing.T, st *store.Store, h f1eHistory) {
 	t.Helper()
 	_, err := st.Exec(t.Context(),
 		`INSERT INTO obligation_history
 		 (obligation, sequence, from_state, to_state, cause, source_event, actor, recorded_at)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		ref, sequence, from, to, cause, "evt-1", actor, recorded.UTC())
+		h.obligation, h.sequence, h.from, h.to, h.cause, "evt-1", h.actor, h.recorded.UTC())
 	if err != nil {
-		t.Fatalf("insert obligation history %s/%d: %v", ref, sequence, err)
+		t.Fatalf("insert obligation history %s/%d: %v", h.obligation, h.sequence, err)
 	}
 }
 
@@ -283,8 +291,10 @@ func TestF1eClockStateOpensOnTheDayWithoutWritingAndShowsOverdueExtensionAndRetu
 		opensOn: "2027-01-01", statutory: "2027-01-20", effective: "2027-02-19",
 		extended: "2027-02-19", state: "overdue",
 	})
-	insertFilingHistory(t, st, "ob-opened", 1, "", "scheduled", "derived", "registry", f1eDay.Add(-time.Hour))
-	insertFilingHistory(t, st, "ob-opened", 2, "scheduled", "open", "opened", "filing_scheduler", f1eDay)
+	insertFilingHistory(t, st, f1eHistory{obligation: "ob-opened", sequence: 1, to: "scheduled",
+		cause: "derived", actor: "registry", recorded: f1eDay.Add(-time.Hour)})
+	insertFilingHistory(t, st, f1eHistory{obligation: "ob-opened", sequence: 2,
+		from: "scheduled", to: "open", cause: "opened", actor: "filing_scheduler", recorded: f1eDay})
 	before := obligationDataSnapshot(t, st)
 	view := decodeObligationView(t, obligationRead(t, handler, f1eOwner1(), http.MethodGet,
 		"/api/v1/obligations/ob-opened"))
@@ -450,6 +460,20 @@ func TestF1eRoleAndOfficeForbiddenReasonsAndStaleView(t *testing.T) {
 func TestF1eFiltersPagingAndQueryValidation(t *testing.T) {
 	t.Parallel()
 	handler, st := f1eHandler(t)
+	seedF1eFilterObligations(t, st)
+	before := obligationDataSnapshot(t, st)
+	assertF1eFilterCases(t, handler, st, before)
+	assertF1ePaging(t, handler, before)
+	assertF1eInvalidQueries(t, handler, st, before)
+	capped := decodeObligationPage(t, obligationRead(t, handler, f1eOwner1(), http.MethodGet,
+		"/api/v1/taxpayers/000000001/obligations?limit=999"), http.StatusOK)
+	if len(capped.Obligations) != 5 {
+		t.Fatalf("capped limit returned %d obligations, want all 5", len(capped.Obligations))
+	}
+}
+
+func seedF1eFilterObligations(t *testing.T, st *store.Store) {
+	t.Helper()
 	insertFilingView(t, st, "typereg-vat", "000000001", "principal-owner", "A", "vat")
 	insertFilingView(t, st, "typereg-income", "000000001", "principal-owner", "A", "income_tax")
 	for _, o := range []f1eObligation{
@@ -467,8 +491,12 @@ func TestF1eFiltersPagingAndQueryValidation(t *testing.T) {
 	} {
 		insertFilingObligation(t, st, o)
 	}
-	insertFilingHistory(t, st, "ob-3", 1, "", "scheduled", "derived", "registry", f1eDay.Add(-time.Hour))
-	before := obligationDataSnapshot(t, st)
+	insertFilingHistory(t, st, f1eHistory{obligation: "ob-3", sequence: 1, to: "scheduled",
+		cause: "derived", actor: "registry", recorded: f1eDay.Add(-time.Hour)})
+}
+
+func assertF1eFilterCases(t *testing.T, handler http.Handler, st *store.Store, before string) {
+	t.Helper()
 	all := decodeObligationPage(t, obligationRead(t, handler, f1eOwner1(), http.MethodGet,
 		"/api/v1/taxpayers/000000001/obligations"), http.StatusOK)
 	if len(all.Obligations) != 5 || all.Obligations[0].Reference != "ob-1" || all.Obligations[4].Reference != "ob-5" {
@@ -479,42 +507,55 @@ func TestF1eFiltersPagingAndQueryValidation(t *testing.T) {
 	}
 	assertNoObligationWrite(t, st, before)
 
-	cases := []struct {
-		name   string
-		query  string
-		refs   []string
-		stale  bool
-		status int
-	}{
-		{"state overdue", "?state=overdue", []string{"ob-1", "ob-2"}, false, http.StatusOK},
-		{"state open", "?state=open", []string{"ob-3", "ob-5"}, false, http.StatusOK},
-		{"state scheduled", "?state=scheduled", []string{"ob-4"}, false, http.StatusOK},
-		{"tax type vat", "?tax_type=vat", []string{"ob-1", "ob-2", "ob-3", "ob-4"}, false, http.StatusOK},
-		{"tax type income", "?tax_type=income_tax", []string{"ob-5"}, false, http.StatusOK},
-		{"due before", "?due_before=2027-01-01", []string{"ob-1", "ob-2"}, false, http.StatusOK},
-		{"due after", "?due_after=2027-02-19", []string{"ob-4", "ob-5"}, false, http.StatusOK},
-		{"combined", "?tax_type=vat&state=overdue&due_after=2026-11-25", []string{"ob-2"}, false, http.StatusOK},
-		{"no match", "?state=filed", nil, false, http.StatusOK},
+	cases := []f1eFilterCase{
+		{name: "state overdue", query: "?state=overdue", refs: []string{"ob-1", "ob-2"}, status: http.StatusOK},
+		{name: "state open", query: "?state=open", refs: []string{"ob-3", "ob-5"}, status: http.StatusOK},
+		{name: "state scheduled", query: "?state=scheduled", refs: []string{"ob-4"}, status: http.StatusOK},
+		{name: "tax type vat", query: "?tax_type=vat", refs: []string{"ob-1", "ob-2", "ob-3", "ob-4"}, status: http.StatusOK},
+		{name: "tax type income", query: "?tax_type=income_tax", refs: []string{"ob-5"}, status: http.StatusOK},
+		{name: "due before", query: "?due_before=2027-01-01", refs: []string{"ob-1", "ob-2"}, status: http.StatusOK},
+		{name: "due after", query: "?due_after=2027-02-19", refs: []string{"ob-4", "ob-5"}, status: http.StatusOK},
+		{name: "combined", query: "?tax_type=vat&state=overdue&due_after=2026-11-25", refs: []string{"ob-2"}, status: http.StatusOK},
+		{name: "no match", query: "?state=filed", status: http.StatusOK},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			rec := obligationRead(t, handler, f1eOwner1(), http.MethodGet,
-				"/api/v1/taxpayers/000000001/obligations"+tc.query)
-			page := decodeObligationPage(t, rec, tc.status)
-			if page.ViewStale != tc.stale {
-				t.Fatalf("view_stale = %v, want %v", page.ViewStale, tc.stale)
-			}
-			got := make([]string, 0, len(page.Obligations))
-			for _, item := range page.Obligations {
-				got = append(got, item.Reference)
-			}
-			if strings.Join(got, ",") != strings.Join(tc.refs, ",") {
-				t.Fatalf("references = %v, want %v", got, tc.refs)
-			}
-			assertNoObligationWrite(t, st, before)
+			assertF1eFilterCase(t, handler, st, before, tc)
 		})
 	}
+}
+
+type f1eFilterCase struct {
+	name   string
+	query  string
+	refs   []string
+	stale  bool
+	status int
+}
+
+func assertF1eFilterCase(t *testing.T, handler http.Handler, st *store.Store, before string,
+	tc f1eFilterCase,
+) {
+	t.Helper()
+	rec := obligationRead(t, handler, f1eOwner1(), http.MethodGet,
+		"/api/v1/taxpayers/000000001/obligations"+tc.query)
+	page := decodeObligationPage(t, rec, tc.status)
+	if page.ViewStale != tc.stale {
+		t.Fatalf("view_stale = %v, want %v", page.ViewStale, tc.stale)
+	}
+	got := make([]string, 0, len(page.Obligations))
+	for _, item := range page.Obligations {
+		got = append(got, item.Reference)
+	}
+	if strings.Join(got, ",") != strings.Join(tc.refs, ",") {
+		t.Fatalf("references = %v, want %v", got, tc.refs)
+	}
+	assertNoObligationWrite(t, st, before)
+}
+
+func assertF1ePaging(t *testing.T, handler http.Handler, before string) {
+	t.Helper()
 	first := decodeObligationPage(t, obligationRead(t, handler, f1eOwner1(), http.MethodGet,
 		"/api/v1/taxpayers/000000001/obligations?limit=2"), http.StatusOK)
 	if len(first.Obligations) != 2 || !first.HasMore || first.NextCursor == "" {
@@ -534,14 +575,17 @@ func TestF1eFiltersPagingAndQueryValidation(t *testing.T) {
 	seen := map[string]bool{}
 	for _, item := range append(append(first.Obligations, second.Obligations...), third.Obligations...) {
 		if seen[item.Reference] {
-			t.Fatalf("paging repeated %s", item.Reference)
+			t.Fatalf("paging repeated %s while before=%s", item.Reference, before)
 		}
 		seen[item.Reference] = true
 	}
 	if len(seen) != 5 {
 		t.Fatalf("paging saw %d distinct obligations, want 5", len(seen))
 	}
+}
 
+func assertF1eInvalidQueries(t *testing.T, handler http.Handler, st *store.Store, before string) {
+	t.Helper()
 	invalid := []struct {
 		query   string
 		pointer string
@@ -567,11 +611,6 @@ func TestF1eFiltersPagingAndQueryValidation(t *testing.T) {
 				tc.query, problem.Errors, tc.want, tc.pointer, tc.reason)
 		}
 		assertNoObligationWrite(t, st, before)
-	}
-	capped := decodeObligationPage(t, obligationRead(t, handler, f1eOwner1(), http.MethodGet,
-		"/api/v1/taxpayers/000000001/obligations?limit=999"), http.StatusOK)
-	if len(capped.Obligations) != 5 {
-		t.Fatalf("capped limit returned %d obligations, want all 5", len(capped.Obligations))
 	}
 }
 
@@ -605,8 +644,10 @@ func TestF1eSingleObligationHistoryIsOrderedAndExact(t *testing.T) {
 	})
 	firstAt := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
 	secondAt := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
-	insertFilingHistory(t, st, "ob-a", 1, "", "scheduled", "derived", "registry", firstAt)
-	insertFilingHistory(t, st, "ob-a", 2, "scheduled", "open", "opened", "filing_scheduler", secondAt)
+	insertFilingHistory(t, st, f1eHistory{obligation: "ob-a", sequence: 1, to: "scheduled",
+		cause: "derived", actor: "registry", recorded: firstAt})
+	insertFilingHistory(t, st, f1eHistory{obligation: "ob-a", sequence: 2,
+		from: "scheduled", to: "open", cause: "opened", actor: "filing_scheduler", recorded: secondAt})
 	view := decodeObligationView(t, obligationRead(t, handler, f1eOwner1(), http.MethodGet,
 		"/api/v1/obligations/ob-a"))
 	if len(view.History) != 2 {
