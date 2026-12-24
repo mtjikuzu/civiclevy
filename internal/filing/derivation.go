@@ -146,20 +146,64 @@ func compareInstruction(instr Instruction, facts instructionFacts, pack *country
 }
 
 func compareStart(instr Instruction, facts instructionFacts, pack *countrypack.Pack, asOf string) ([]ComparisonPeriod, []ComparisonPeriod, error) {
+	learnedOn := learnedLocalDay(pack, instr.Time, asOf)
 	var derived []ComparisonPeriod
 	if facts.hasView && (facts.view.ViewState == "" || facts.view.ViewState == ViewReady) {
-		periods, err := schedulePeriods(facts.view, pack, asOf, true)
+		periods, err := startComparisonPeriods(facts.view, pack, asOf, learnedOn)
 		if err != nil {
 			return nil, nil, err
 		}
 		derived = periods
 	}
 	instrView := startInstructionView(instr, facts, pack)
-	instructionPeriods, err := schedulePeriods(instrView, pack, asOf, true)
+	instructionPeriods, err := startComparisonPeriods(instrView, pack, asOf, learnedOn)
 	if err != nil {
 		return nil, nil, err
 	}
 	return instructionPeriods, derived, nil
+}
+
+func startComparisonPeriods(view RegistrationView, pack *countrypack.Pack, asOf, learnedOn string) ([]ComparisonPeriod, error) {
+	periods, err := schedulePeriods(view, pack, asOf, true)
+	if err != nil || len(periods) == 0 {
+		return periods, err
+	}
+	returnType, found := returnTypeFor(pack, view.TaxType, view.Frequency)
+	if !found {
+		return periods, nil
+	}
+	for i := range periods {
+		due, err := calendar.ComputeDueDates(calendar.Period{
+			Start: periods[i].Start, End: periods[i].End,
+		}, returnType, pack.Calendar)
+		if err != nil {
+			return nil, err
+		}
+		if due.OpensOn > learnedOn {
+			continue
+		}
+		effective, err := backPeriodDueDate(due, returnType.BackPeriodGraceDays, learnedOn)
+		if err != nil {
+			return nil, err
+		}
+		periods[i].DueDate = effective
+	}
+	return periods, nil
+}
+
+func learnedLocalDay(pack *countrypack.Pack, at time.Time, fallback string) string {
+	learned := fallback
+	if at.IsZero() || pack == nil {
+		return learned
+	}
+	day, err := pack.LocalDay(at)
+	if err != nil || !validDay(day) {
+		return learned
+	}
+	if learned == "" || day < learned {
+		return day
+	}
+	return learned
 }
 
 func startInstructionView(instr Instruction, facts instructionFacts, pack *countrypack.Pack) RegistrationView {
