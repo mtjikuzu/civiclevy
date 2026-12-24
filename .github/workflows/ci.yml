@@ -109,6 +109,37 @@ jobs:
             echo "coverage.out is missing or empty"
             exit 1
           fi
+          go tool cover -func=coverage.out >/dev/null
+          packages="$(go list -f '{{.ImportPath}}' ./internal/filing/... ./internal/simulated/...)"
+          awk -v packages="$packages" '
+            NR == 1 { next }
+            NF >= 3 {
+              colon = index($0, ":")
+              if (colon == 0) next
+              file = substr($0, 1, colon - 1)
+              slash = 0
+              for (i = length(file); i > 0; i--) {
+                if (substr(file, i, 1) == "/") { slash = i; break }
+              }
+              pkg = slash ? substr(file, 1, slash - 1) : file
+              total[pkg] += $2
+              if ($3 > 0) covered[pkg] += $2
+            }
+            END {
+              n = split(packages, list, "\n")
+              for (i = 1; i <= n; i++) {
+                pkg = list[i]
+                if (pkg == "") continue
+                pct = total[pkg] > 0 ? 100 * covered[pkg] / total[pkg] : 0
+                printf "%-70s %6.1f%% (%d/%d statements)\n", pkg, pct, covered[pkg] + 0, total[pkg] + 0
+                if (total[pkg] == 0 || covered[pkg] * 100 < total[pkg] * 85) failed = 1
+              }
+              if (failed) {
+                print "coverage is below the roadmap 85% per-package minimum" > "/dev/stderr"
+                exit 1
+              }
+            }
+          '
 
       - name: Save Go cache
         if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'

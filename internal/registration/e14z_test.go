@@ -3,9 +3,11 @@ package registration
 import (
 	"crypto/rand"
 	"fmt"
+	"net"
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -21,19 +23,38 @@ func browserJourney(t *testing.T, s *testServer, path, script string) {
 	}
 	site := httptest.NewServer(s.handler)
 	defer site.Close()
-	session := "CHROME_DEVTOOLS_AXI_SESSION=portal" + strings.ToLower(rand.Text())
+	// A named session's default bridge port is a hash into a shared 1000-port
+	// range, so parallel tests in this package and other packages can collide.
+	// Give each journey a port the kernel has just confirmed free instead.
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("find free browser driver port: %v", err)
+	}
+	port := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
+	if err := listener.Close(); err != nil {
+		t.Fatalf("release browser driver port: %v", err)
+	}
+	env := []string{
+		"CHROME_DEVTOOLS_AXI_SESSION=portal" + strings.ToLower(rand.Text()),
+		"CHROME_DEVTOOLS_AXI_PORT=" + port,
+		"CHROME_DEVTOOLS_AXI_IDLE_TIMEOUT_MS=60000",
+	}
 	run := func(script string, args ...string) {
 		t.Helper()
 		cmd := exec.CommandContext(t.Context(), "chrome-devtools-axi", args...)
-		cmd.Env = append(os.Environ(), session, "CHROME_DEVTOOLS_AXI_IDLE_TIMEOUT_MS=60000")
+		cmd.Env = append(os.Environ(), env...)
 		cmd.Stdin = strings.NewReader(script)
 		out, err := cmd.CombinedOutput()
 		if err != nil || (script != "" && !strings.Contains(string(out), "journey passed")) {
 			t.Fatalf("portal %v: %v %s", args, err, out)
 		}
 	}
-	run("", "pages")
+	// Register cleanup before starting the bridge so a failed startup cannot
+	// leave a driver process behind, then wait for deep readiness within the
+	// driver's own timeout before using the page commands.
 	defer run("", "stop")
+	run("", "start")
+	run("", "pages")
 	run("", "selectpage", "1")
 	run("", "resize", "320", "720")
 	run(fmt.Sprintf("await page.open(%q)\n", site.URL+path)+script+"\nconsole.log('journey passed')", "run")
