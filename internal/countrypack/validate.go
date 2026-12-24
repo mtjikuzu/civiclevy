@@ -136,8 +136,8 @@ func (p *Pack) checkEditionActive(now time.Time) error {
 }
 
 func (p *Pack) checkCalendarAndUnits() error {
-	if p.Calendar != "gregorian" {
-		return invalid("calendar", "unsupported calendar")
+	if err := p.Calendar.validate(); err != nil {
+		return err
 	}
 	if p.Timezone != "UTC" {
 		return invalid("timezone", "unsupported timezone")

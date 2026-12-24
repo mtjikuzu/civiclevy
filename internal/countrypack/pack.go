@@ -35,12 +35,12 @@ type Pack struct {
 		WindowMinutes int `json:"windowMinutes"`
 	} `json:"applicationCreates"`
 
-	Name       string `json:"name"`
-	Edition    string `json:"edition"`
-	ValidFrom  string `json:"validFrom"`
-	ValidUntil string `json:"validUntil"`
-	Timezone   string `json:"timezone"`
-	Calendar   string `json:"calendar"`
+	Name       string            `json:"name"`
+	Edition    string            `json:"edition"`
+	ValidFrom  string            `json:"validFrom"`
+	ValidUntil string            `json:"validUntil"`
+	Timezone   string            `json:"timezone"`
+	Calendar   StatutoryCalendar `json:"calendar"`
 
 	Currency         string                  `json:"currency"`
 	FractionalDigits int                     `json:"fractionalDigits"`
@@ -159,6 +159,7 @@ func Load(data []byte, c clock.Clock) (*Pack, error) {
 		return nil, fmt.Errorf("pack: invalid settings: %w", err)
 	}
 
+	p.shareCalendar()
 	if err := p.validate(c.Now()); err != nil {
 		return nil, err
 	}
