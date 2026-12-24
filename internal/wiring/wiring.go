@@ -2,7 +2,8 @@
 // services. The service binary and the end-to-end journeys both build their
 // handler set here, so the journeys exercise the routes production serves.
 // Starting background work (the daily scheduler and the event dispatcher
-// with its hooks) stays with the binary, which owns the process lifetime.
+// loop) stays with the binary, which owns the process lifetime; the after-poll
+// hook list lives here so the binary and the harness run the same hooks.
 package wiring
 
 import (
