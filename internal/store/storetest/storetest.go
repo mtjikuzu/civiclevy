@@ -222,10 +222,15 @@ func CreateDatabase(ctx context.Context, base, name, template string, limit time
 		stmtCtx, cancel = context.WithTimeout(ctx, limit)
 		defer cancel()
 	}
+	// FILE_COPY copies the template files directly instead of replaying every
+	// block through WAL, which is several times faster for a disposable test
+	// database. A crash mid-copy cannot affect the source template, and the
+	// throwaway server needs no point-in-time recovery.
 	stmt := "CREATE DATABASE " + pgx.Identifier{name}.Sanitize()
 	if template != "" {
 		stmt += " TEMPLATE " + pgx.Identifier{template}.Sanitize()
 	}
+	stmt += " STRATEGY = FILE_COPY"
 	_, err = admin.Exec(stmtCtx, stmt)
 	return err
 }
