@@ -206,6 +206,7 @@ info:
     - `extension_already_pending`
     - `obligation_already_filed`
     - `request_already_open`
+    - `request_changed`
 
     ## Public issuer resource
     Outside the authenticated business API, GET `/credentials/status` returns
@@ -1024,6 +1025,51 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/filing-requests/{request}/decision:
+    parameters:
+      - name: request
+        in: path
+        required: true
+        description: Filing request reference.
+        schema: { type: string }
+        example: request-example-1
+    post:
+      operationId: post_api_v1_filing_requests_request_decision
+      tags: [Filing]
+      summary: Decide a filing request
+      description: Records one officer vote on a proposed filing request against the approval chain pinned when it was proposed. An approving vote that completes the chain moves an extension due date, returns an overdue obligation to its clock state and publishes the due-date change. A rejection needs a reason. The proposer or a contributor may not decide; another state answers 409 invalid_state and a changed obligation answers 409 request_changed.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [maker, checker, auditor, supervisor, commissioner, service]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: true
+        requires_principal: true
+        description: An officer whose role satisfies the request's pinned approval chain and whose active office is in the request's office or segment scope. The proposer or a contributor receives 403 separation_of_duties; a caller without the required role receives 403 role_missing; an out-of-scope office receives 403 office_scope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FilingRequestDecision' }
+            examples:
+              example: { $ref: '#/components/examples/FilingRequestDecisionExample' }
+      responses:
+        '200':
+          description: Decided filing request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FilingRequest' }
+              examples:
+                example: { $ref: '#/components/examples/FilingRequestExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/filing-requests/{request}/withdrawal:
     parameters:
       - name: request
@@ -1289,6 +1335,41 @@ paths:
               schema: { $ref: '#/components/schemas/Return' }
               examples:
                 example: { $ref: '#/components/examples/ReturnWithdrawnExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/returns/{return}/validation:
+    parameters:
+      - name: return
+        in: path
+        required: true
+        description: Return reference.
+        schema: { type: string }
+        example: return-example-1
+    post:
+      operationId: post_api_v1_returns_return_validation
+      tags: [Filing]
+      summary: Check a return draft without filing
+      description: Runs the full validation shared with submission on the saved draft and returns every blocking issue, every warning and the computed values as decimal strings at the pack scale, without changing the draft or its revision. Missing required boxes and failed form rules are reported together with their pointers and reasons; warnings carry the code the client acknowledges on submission. A bootstrapping registration view answers 409 registration_view_not_ready and a missing dated rule answers 409 rule_missing.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant, maker, checker, auditor, supervisor, commissioner, service]
+        ownership: owner_or_staff_scoped
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: The taxpayer applicant owner, or staff in the registration's office and segment. Another applicant or out-of-scope staff receives 404; a caller without an allowed role receives 403 role_missing; an unassigned staff office receives 403 office_scope.
+      responses:
+        '200':
+          description: Validation result for the saved draft
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReturnValidation' }
+              examples:
+                example: { $ref: '#/components/examples/ReturnValidationExample' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -10281,6 +10362,7 @@ components:
         - extension_already_pending
         - obligation_already_filed
         - request_already_open
+        - request_changed
 
     ForbiddenReason:
       type: string
@@ -10288,6 +10370,7 @@ components:
       enum:
         - office_scope
         - role_missing
+        - separation_of_duties
     Choice:
       type: object
       required: [code, label]
@@ -13334,7 +13417,7 @@ components:
         due_date: { type: string, format: date, description: Due date stated by an instruction when present. }
     Obligation:
       type: object
-      required: [reference, registration_reference, return_type, tax_type, period_start, period_end, opens_on, statutory_due_date, effective_due_date, extended, state, revision, view_stale]
+      required: [reference, registration_reference, return_type, tax_type, period_start, period_end, opens_on, statutory_due_date, effective_due_date, extended, extensions_used, state, revision, view_stale]
       properties:
         reference: { type: string }
         registration_reference: { type: string }
@@ -13350,6 +13433,7 @@ components:
         final_period: { type: boolean }
         original_period_end: { type: string, format: date }
         review_flag: { type: string }
+        extensions_used: { type: integer, minimum: 0 }
         state: { type: string, enum: [scheduled, open, overdue, escalated, filed, cancelled, waived] }
         days_remaining: { type: integer, minimum: 0 }
         days_overdue: { type: integer, minimum: 1 }
@@ -13423,6 +13507,14 @@ components:
         cause: { type: string }
         actor: { type: string }
         recorded_at: { type: string, format: date-time }
+    FilingRequestDecision:
+      type: object
+      required: [decision]
+      additionalProperties: false
+      properties:
+        decision: { type: string, enum: [approve, reject, send_back] }
+        reason: { type: string, maxLength: 500, description: Decision reason; required for a rejection. }
+        revision: { type: integer, minimum: 1, description: Optional expected request revision for optimistic concurrency. }
     ReturnDefinition:
       type: object
       required: [return_type, version, edition, effective_from, fields, tax_due_field, nil_template, channels]
@@ -13511,6 +13603,27 @@ components:
         fields:
           type: object
           description: Validated return content keyed by field id.
+          additionalProperties: true
+    ReturnValidationWarning:
+      type: object
+      required: [code, pointer]
+      properties:
+        code: { type: string, description: Stable warning code the client sends back in acknowledged_warnings. }
+        pointer: { type: string, description: JSON Pointer to the field the warning concerns. }
+    ReturnValidation:
+      type: object
+      required: [issues, warnings, computed]
+      properties:
+        issues:
+          type: array
+          description: Every blocking issue, in field then rule order.
+          items: { $ref: '#/components/schemas/FieldError' }
+        warnings:
+          type: array
+          items: { $ref: '#/components/schemas/ReturnValidationWarning' }
+        computed:
+          type: object
+          description: Computed values keyed by field id; money values are decimal strings at the pack scale.
           additionalProperties: true
     SaveReturnDraftRequest:
       type: object
@@ -15312,6 +15425,19 @@ components:
         fields:
           box_01_std_sales: '250000.00'
           box_02_output_vat: '25000.00'
+    ReturnValidationExample:
+      value:
+        issues:
+          - pointer: /fields/box_02_output_vat
+            reason: required
+            detail: required field is missing
+          - pointer: /fields/box_05_net_tax_due
+            reason: total_mismatch
+            detail: validation rule total_mismatch failed
+        warnings: []
+        computed:
+          box_02_output_vat: '25000.00'
+          box_05_net_tax_due: '15000.00'
     ObligationExample:
       value:
         reference: obligation-example-1
@@ -15324,6 +15450,7 @@ components:
         statutory_due_date: '2027-01-20'
         effective_due_date: '2027-01-20'
         extended: false
+        extensions_used: 0
         state: open
         days_remaining: 19
         revision: 1
@@ -15344,6 +15471,7 @@ components:
             statutory_due_date: '2027-01-20'
             effective_due_date: '2027-01-20'
             extended: false
+            extensions_used: 0
             state: open
             days_remaining: 19
             revision: 1
@@ -15358,6 +15486,11 @@ components:
       value:
         revision: 1
         reason: No longer needed
+    FilingRequestDecisionExample:
+      value:
+        decision: approve
+        reason: Additional time is warranted
+        revision: 1
     FilingRequestExample:
       value:
         reference: request-example-1

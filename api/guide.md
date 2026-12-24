@@ -582,12 +582,14 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `extension_already_pending`
 - `obligation_already_filed`
 - `request_already_open`
+- `request_changed`
 
 Forbidden reason codes (the same list is the `ForbiddenReason` enum in
 `openapi.yaml`):
 
 - `office_scope`
 - `role_missing`
+- `separation_of_duties`
 
 ## Operations
 
@@ -609,6 +611,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/obligations/{obligation}` | `get_api_v1_obligations_obligation` |
 | POST | `/api/v1/obligations/{obligation}/extension-requests` | `post_api_v1_obligations_obligation_extension_requests` |
 | GET | `/api/v1/filing-requests/{request}` | `get_api_v1_filing_requests_request` |
+| POST | `/api/v1/filing-requests/{request}/decision` | `post_api_v1_filing_requests_request_decision` |
 | POST | `/api/v1/filing-requests/{request}/withdrawal` | `post_api_v1_filing_requests_request_withdrawal` |
 | GET | `/api/v1/registrations/{registration_reference}/obligations` | `get_api_v1_registrations_registration_reference_obligations` |
 | GET | `/api/v1/taxpayers/{tin}/obligations` | `get_api_v1_taxpayers_tin_obligations` |
@@ -616,6 +619,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/returns/{return}` | `get_api_v1_returns_return` |
 | PUT | `/api/v1/returns/{return}/draft` | `put_api_v1_returns_return_draft` |
 | DELETE | `/api/v1/returns/{return}/draft` | `delete_api_v1_returns_return_draft` |
+| POST | `/api/v1/returns/{return}/validation` | `post_api_v1_returns_return_validation` |
 | POST | `/api/v1/parties/account-binding` | `post_api_v1_parties_account_binding` |
 | POST | `/api/v1/parties/field-packets` | `post_api_v1_parties_field_packets` |
 | POST | `/api/v1/parties/drafts` | `post_api_v1_parties_drafts` |
@@ -1424,6 +1428,20 @@ is absent, `/reason` `too_long` above 500 characters, `/requested_days`
 `extension_limit_reached` at the pack maximum, `obligation_already_filed` for a
 filed period and `request_already_open` for another open request of the same
 kind.
+
+`POST /api/v1/filing-requests/{request}/decision` records an officer vote of
+`approve`, `reject` or `send_back` against the approval chain pinned on the
+request when it was proposed. The reply carries the updated request. A rejection
+needs a non-blank `reason`; any decision may carry a reason up to 500 characters
+and an optional expected `revision`. The proposer or a contributor cannot vote
+and receives `403` `separation_of_duties`; a caller without the next level's
+role receives `403` `role_missing`; an out-of-scope office receives `403`
+`office_scope`. A decision on a request that is no longer `proposed` answers
+`409` `invalid_state`; an approval whose obligation changed since the proposal
+answers `409` `request_changed`. A completing approval of an extension writes
+its extension fact, moves the effective due date while leaving the statutory
+date unchanged, returns an overdue obligation to its clock state, and publishes
+the due-date change and the decision notice event.
 
 ## Return drafts
 

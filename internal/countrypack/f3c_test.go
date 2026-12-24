@@ -37,11 +37,7 @@ func TestF3cFinalReturnIntervalMustMatchRegistry(t *testing.T) {
 			set(obj(obj(m, "filing"), "finalReturn"), "dueIntervalDays", 14)
 		}},
 		{name: "agrees with configured registry interval", mutate: func(m map[string]any) {
-			set(obj(m, "taxes"), "vat", map[string]any{
-				"edition": "Simple VAT 1", "rate": 10,
-				"voluntaryFrom": "100000.00", "directFrom": "500000.00",
-				"dueDay": 20, "frequency": "monthly", "finalReturnDueDays": 14,
-			})
+			obj(obj(m, "taxes"), "vat")["finalReturnDueDays"] = 14
 			set(obj(obj(m, "filing"), "finalReturn"), "dueIntervalDays", 14)
 		}},
 	}

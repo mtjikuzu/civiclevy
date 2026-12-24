@@ -36,6 +36,9 @@ func TestBuildAcceptsFilingStore(t *testing.T) {
 	if services.FilingStore != st {
 		t.Fatal("Build did not retain the supplied Filing store")
 	}
+	if len(Routes(pack, services)) == 0 {
+		t.Fatal("Routes returned no handler options with the Filing store")
+	}
 }
 
 func TestOpenFilingStoreSessionAndStoresLifecycle(t *testing.T) {

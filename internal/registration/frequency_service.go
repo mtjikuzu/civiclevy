@@ -79,6 +79,8 @@ func (s *Service) changeFrequencyTx(ctx context.Context, tx pgx.Tx, cmd frequenc
 	return c, s.writeHistory(ctx, tx, historyInput{target: c.Reference, revision: c.Revision, action: "frequency_" + cmd.Action,
 		actor: cmd.actor.ID, office: data.partyInfo.Office, previous: previous, next: c.State, changed: []string{fieldState, fieldFrequency},
 		reason: cmd.Action, purpose: taxTypeRegistrationPurpose, channel: channelForActor(cmd.actor), requestID: cmd.requestID,
+		registrationReference: c.Registration, taxpayerReference: data.reg.Taxpayer,
+		effectiveDate: c.Effective, filingCadence: c.Frequency,
 		metadata: map[string]any{"registration": c.Registration, "guard": c.guard, "start": c.Start, "effective_start": c.Effective}})
 }
 

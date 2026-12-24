@@ -17,7 +17,10 @@ import (
 // disagree.
 const DerivationComparisonsPath = "/api/v1/filing-derivation-comparisons"
 
-const accessNoneValue = "none"
+const (
+	accessNoneValue       = "none"
+	accessStaffScopeValue = "staff_scope"
+)
 
 var comparisonAccess = httproute.Access{
 	Roles:             []string{"auditor", "checker", "commissioner", "maker", "supervisor"},

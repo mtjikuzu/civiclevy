@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
@@ -34,6 +35,7 @@ const (
 	EventTypeSegmentationRecorded        = "io.civiclevy.registry.segmentation_recorded"
 	EventTypeAnnualSegmentation          = "io.civiclevy.registry.annual_segmentation"
 	EventTypeTransferSegmentChanged      = "io.civiclevy.registry.transfer_segment_changed"
+	EventTypeFrequencyApprove            = "io.civiclevy.registry.frequency_approve"
 )
 
 const (
@@ -254,6 +256,8 @@ func validateInboxPayload(event Event, payload inboxPayload) error {
 		return validateFilingStart(payload)
 	case EventTypeTypeRegistrationActivated, EventTypeAccountBound:
 		return nil
+	case EventTypeFrequencyApprove:
+		return validateFrequencyChangeEvent(payload)
 	case EventTypeSuspensionExecuted, EventTypeTypeRegistrationSuspended,
 		EventTypeTypeRegistrationReactivated, EventTypeTypeStatusProposed:
 		return validateRegistrationLifecycleEvent(payload)
@@ -271,6 +275,19 @@ func validateInboxPayload(event Event, payload inboxPayload) error {
 	default:
 		return malformed("unsupported event type %q", event.Type)
 	}
+}
+
+func validateFrequencyChangeEvent(payload inboxPayload) error {
+	if payload.RegistrationReference == "" || !validDay(payload.EffectiveDate) {
+		return malformed("frequency change event is missing a registration reference or effective date")
+	}
+	if payload.FilingCadence == "" {
+		return malformed("frequency change event is missing its filing cadence")
+	}
+	if _, ok := countrypack.CadenceMonths(payload.FilingCadence); !ok {
+		return malformed("frequency change event has unknown filing cadence %q", payload.FilingCadence)
+	}
+	return nil
 }
 
 func validateYearEndEvent(payload inboxPayload) error {
@@ -365,7 +382,8 @@ func subscribed(eventType string) bool {
 		EventTypeSuspensionExecuted, EventTypeTaxpayerSuspended,
 		EventTypeTaxpayerReactivated, EventTypeAccountBound, EventTypeDetailsApproved,
 		EventTypeOfficeAssigned, EventTypeTransferAccepted, EventTypeSegmentationRecorded,
-		EventTypeAnnualSegmentation, EventTypeTransferSegmentChanged, EventTypeYearEndChange:
+		EventTypeAnnualSegmentation, EventTypeTransferSegmentChanged,
+		EventTypeFrequencyApprove, EventTypeYearEndChange:
 		return true
 	default:
 		return false

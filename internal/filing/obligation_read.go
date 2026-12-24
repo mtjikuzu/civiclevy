@@ -106,6 +106,7 @@ type ObligationView struct {
 	FinalPeriod           bool                     `json:"final_period"`
 	OriginalPeriodEnd     string                   `json:"original_period_end,omitempty"`
 	ReviewFlag            string                   `json:"review_flag,omitempty"`
+	ExtensionsUsed        int                      `json:"extensions_used"`
 	State                 string                   `json:"state"`
 	DaysRemaining         *int                     `json:"days_remaining,omitempty"`
 	DaysOverdue           *int                     `json:"days_overdue,omitempty"`
@@ -154,13 +155,15 @@ type obligationRecord struct {
 	OwnerPrincipal string
 	Office         string
 	Segment        string
+	ExtensionsUsed int
 }
 
 const obligationReadColumns = `o.reference, o.registration_reference, o.return_type,
 	o.period_start, o.period_end, o.opens_on, o.statutory_due_date, o.effective_due_date,
 	o.extended_due_date, o.state, o.cancel_reason, o.final_period, o.original_period_end,
 	o.filed_return, o.first_filed_on, o.escalated_on, o.review_flag, o.revision,
-	rv.tax_type, rv.view_state, rv.owner_principal, rv.office, rv.segment`
+	rv.tax_type, rv.view_state, rv.owner_principal, rv.office, rv.segment,
+	(SELECT count(*) FROM obligation_extension oe WHERE oe.obligation = o.reference)`
 
 // ListByTaxpayer returns every obligation visible to actor for one taxpayer TIN,
 // sorted by effective due date. The owner sees all of their registrations; staff
@@ -395,7 +398,7 @@ func scanObligationRecord(row pgx.Row) (obligationRecord, error) {
 		&record.OriginalPeriodEnd, &record.FiledReturn, &record.FirstFiledOn,
 		&record.EscalatedOn, &record.ReviewFlag, &record.Revision,
 		&record.TaxType, &record.ViewState, &record.OwnerPrincipal,
-		&record.Office, &record.Segment)
+		&record.Office, &record.Segment, &record.ExtensionsUsed)
 	return record, err
 }
 
@@ -558,6 +561,7 @@ func (s *ObligationReader) buildObligationView(record obligationRecord) (Obligat
 		FinalPeriod:           record.FinalPeriod,
 		OriginalPeriodEnd:     record.OriginalPeriodEnd,
 		ReviewFlag:            record.ReviewFlag,
+		ExtensionsUsed:        record.ExtensionsUsed,
 		State:                 clock.State,
 		DaysRemaining:         clock.DaysRemaining,
 		DaysOverdue:           clock.DaysOverdue,

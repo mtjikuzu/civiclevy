@@ -37,6 +37,7 @@ type HistoryRecord struct {
 	RegistrationReference string
 	TaxpayerReference     string
 	EffectiveDate         string
+	FilingCadence         string
 	Segment               string
 	PreviousSegment       string
 }
@@ -142,6 +143,7 @@ func (w *Writer) WriteHistory(ctx context.Context, db store.DBTX, r HistoryRecor
 		RegistrationReference: r.RegistrationReference,
 		TaxpayerReference:     r.TaxpayerReference,
 		EffectiveDate:         r.EffectiveDate,
+		FilingCadence:         r.FilingCadence,
 		Segment:               r.Segment,
 		PreviousSegment:       r.PreviousSegment,
 		Time:                  now,

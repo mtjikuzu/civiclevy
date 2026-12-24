@@ -23,11 +23,12 @@ const (
 
 // FilingPolicy holds the filing settings from the pack.
 type FilingPolicy struct {
-	ReturnTypes             []ReturnType       `json:"returnTypes"`
-	Definitions             []ReturnDefinition `json:"definitions,omitempty"`
-	ObligationHorizonMonths int                `json:"obligationHorizonMonths"`
-	Extensions              FilingExtensions   `json:"extensions"`
-	FinalReturn             FilingFinalReturn  `json:"finalReturn"`
+	Approvals               map[string]ApprovalSchedule `json:"approvals,omitempty"`
+	ReturnTypes             []ReturnType                `json:"returnTypes"`
+	Definitions             []ReturnDefinition          `json:"definitions,omitempty"`
+	ObligationHorizonMonths int                         `json:"obligationHorizonMonths"`
+	Extensions              FilingExtensions            `json:"extensions"`
+	FinalReturn             FilingFinalReturn           `json:"finalReturn"`
 }
 
 // FilingFinalReturn holds the pack's deadline for the final return created by
@@ -81,6 +82,9 @@ func (p *Pack) ReturnType(code string) (ReturnType, bool) {
 }
 
 func (p *Pack) checkFiling() error {
+	if err := p.checkFilingApprovals(); err != nil {
+		return err
+	}
 	if err := p.checkObligationHorizon(); err != nil {
 		return err
 	}
@@ -100,6 +104,15 @@ func (p *Pack) checkFiling() error {
 		return err
 	}
 	return p.checkScheduledReturnTypes()
+}
+
+func (p *Pack) checkFilingApprovals() error {
+	for kind := range p.Filing.Approvals {
+		if _, err := p.FilingApproval(kind); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (p *Pack) checkObligationHorizon() error {
