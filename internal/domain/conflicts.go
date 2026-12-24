@@ -145,8 +145,12 @@ const (
 	ReasonFieldPacketConflict            Code = "field_packet_conflict"
 
 	// Filing.
+	ReasonObligationCancelled      Code = "obligation_cancelled"
+	ReasonObligationNotOpen        Code = "obligation_not_open"
+	ReasonObligationWaived         Code = "obligation_waived"
 	ReasonRegistrationNotEligible  Code = "registration_not_eligible"
 	ReasonRegistrationViewNotReady Code = "registration_view_not_ready"
+	ReasonReturnAlreadyExists      Code = "return_already_exists"
 	ReasonRuleMissing              Code = "rule_missing"
 
 	// Forbidden reasons carried by 403 problem issues.
@@ -204,7 +208,9 @@ func AllConflictReasons() []Code {
 		ReasonCompulsoryStateRefused, ReasonSuccessionStateRefused, ReasonSuccessionAlreadyApplied, ReasonNoticeStateRefused,
 		ReasonIssuedDocumentDuplicate, ReasonIssuedDocumentTransition, ReasonTINRangeExhausted, ReasonProtectedReadReplay,
 		ReasonEvidenceConflict, ReasonFieldPacketConflict, ReasonBankAccountInUse, ReasonDuplicateHold,
-		ReasonRegistrationNotEligible, ReasonRegistrationViewNotReady, ReasonRuleMissing,
+		ReasonObligationCancelled, ReasonObligationNotOpen, ReasonObligationWaived,
+		ReasonRegistrationNotEligible, ReasonRegistrationViewNotReady,
+		ReasonReturnAlreadyExists, ReasonRuleMissing,
 	}
 }
 

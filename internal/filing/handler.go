@@ -14,7 +14,10 @@ import (
 // definitions.
 const ReturnDefinitionsPath = "/api/v1/return-definitions"
 
-const reasonDefinitionNotFound = "definition_not_found"
+const (
+	reasonDefinitionNotFound = "definition_not_found"
+	problemDetailValidation  = "validation failed"
+)
 
 // ReturnDefinitionField is the served shape of one declared return field.
 type ReturnDefinitionField struct {
@@ -75,8 +78,8 @@ type handler struct {
 }
 
 var definitionsAccess = httproute.Access{
-	Ownership:         "none",
-	Office:            "none",
+	Ownership:         accessNoneValue,
+	Office:            accessNoneValue,
 	RequiresPrincipal: true,
 	Description:       "Any authenticated principal with an assigned active office; return definitions are read-only pack data and no role or ownership check runs in the handler.",
 }
@@ -220,7 +223,7 @@ func writeDefinitionNotFound(w http.ResponseWriter, r *http.Request) {
 		Type:     api.TypeBlank,
 		Title:    http.StatusText(http.StatusUnprocessableEntity),
 		Status:   http.StatusUnprocessableEntity,
-		Detail:   "validation failed",
+		Detail:   problemDetailValidation,
 		Instance: api.RequestID(r.Context()),
 		Errors: []api.FieldError{{
 			Pointer: "/date",

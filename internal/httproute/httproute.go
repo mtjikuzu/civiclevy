@@ -35,6 +35,9 @@ type MethodAccess struct {
 	Access Access
 }
 
+// DELETE returns a DELETE method route descriptor.
+func DELETE(a Access) MethodAccess { return MethodAccess{Method: http.MethodDelete, Access: a} }
+
 // GET returns a GET method route descriptor.
 func GET(a Access) MethodAccess { return MethodAccess{Method: http.MethodGet, Access: a} }
 
