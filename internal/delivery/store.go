@@ -2,14 +2,12 @@ package delivery
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 )
 
@@ -131,28 +129,58 @@ type claimedEvent struct {
 	attempt      int
 	token        string
 	event        outbox.Event
+	message      Event
+	source       *sourceBinding
 	payloadError error
+}
+
+func (c *claimedEvent) meta() eventMeta {
+	if c.source != nil {
+		return metaFromDeliveryEvent(c.source.name(), c.message)
+	}
+	return metaFromEvent(c.event)
 }
 
 func (d *Dispatcher) materialize(ctx context.Context, now time.Time) error {
 	if len(d.registry.Names()) == 0 {
 		return nil
 	}
-	if err := d.validateTaskDestinations(ctx); err != nil {
+	if err := d.validateSources(ctx); err != nil {
 		return err
 	}
 	return d.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		pending, err := loadOutboxRows(ctx, tx)
-		if err != nil {
-			return err
-		}
-		for _, row := range pending {
-			if err := d.materializeRow(ctx, tx, row, now); err != nil {
+		for i := range d.sources {
+			if err := d.materializeSource(ctx, tx, &d.sources[i], now); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+}
+
+func (d *Dispatcher) validateSources(ctx context.Context) error {
+	if d.sourceErr != nil {
+		return d.sourceErr
+	}
+	for i := range d.sources {
+		if err := d.validateTaskDestinations(ctx, &d.sources[i]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (d *Dispatcher) materializeSource(ctx context.Context, tx pgx.Tx, source *sourceBinding, now time.Time) error {
+	pending, err := loadOutboxRows(ctx, tx, source)
+	if err != nil {
+		return err
+	}
+	for _, row := range pending {
+		if err := d.materializeRow(ctx, tx, source, row, now); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 type outboxRow struct {
@@ -162,12 +190,12 @@ type outboxRow struct {
 	revision, sequence       int
 }
 
-func loadOutboxRows(ctx context.Context, tx pgx.Tx) ([]outboxRow, error) {
+func loadOutboxRows(ctx context.Context, tx pgx.Tx, source *sourceBinding) ([]outboxRow, error) {
 	rows, err := tx.Query(ctx,
-		`SELECT id, event_id, subject, revision, sequence, event_type,
+		fmt.Sprintf(`SELECT id, event_id, subject, revision, sequence, event_type,
 		        COALESCE(data->>'action', ''), COALESCE(data->>'target_kind', ''),
 		        COALESCE(data->>'destination', '')
-		 FROM domain_events_outbox ORDER BY id`)
+		 FROM %s ORDER BY id`, source.tables.Outbox))
 	if err != nil {
 		return nil, fmt.Errorf("materialize event deliveries: %w", err)
 	}
@@ -187,18 +215,18 @@ func loadOutboxRows(ctx context.Context, tx pgx.Tx) ([]outboxRow, error) {
 	return pending, nil
 }
 
-func (d *Dispatcher) materializeRow(ctx context.Context, tx pgx.Tx, row outboxRow, now time.Time) error {
+func (d *Dispatcher) materializeRow(ctx context.Context, tx pgx.Tx, source *sourceBinding, row outboxRow, now time.Time) error {
 	meta := eventMeta{
-		EventType: row.evType, Action: row.action,
+		Source: source.name(), EventType: row.evType, Action: row.action,
 		TargetKind: row.targetKind, Destination: row.dest,
 	}
 	for _, destination := range d.registry.subscribersFor(meta) {
 		if _, err := tx.Exec(ctx,
-			`INSERT INTO event_delivery
+			fmt.Sprintf(`INSERT INTO %s
 			 (destination, event_id, subject, revision, sequence, outbox_id,
 			  state, next_attempt_at, created_at, updated_at)
 			 VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7, $7, $7)
-			 ON CONFLICT (destination, event_id) DO NOTHING`,
+			 ON CONFLICT (destination, event_id) DO NOTHING`, source.tables.Deliveries),
 			destination, row.eventID, row.subject, row.revision, row.sequence,
 			row.outboxID, now,
 		); err != nil {
@@ -208,12 +236,12 @@ func (d *Dispatcher) materializeRow(ctx context.Context, tx pgx.Tx, row outboxRo
 	return nil
 }
 
-func (d *Dispatcher) validateTaskDestinations(ctx context.Context) error {
+func (d *Dispatcher) validateTaskDestinations(ctx context.Context, source *sourceBinding) error {
 	rows, err := d.store.Query(ctx,
-		`SELECT event_id, event_type, COALESCE(data->>'destination', ''),
+		fmt.Sprintf(`SELECT event_id, event_type, COALESCE(data->>'destination', ''),
 		        COALESCE(data->>'action', ''), COALESCE(data->>'target_kind', '')
-		 FROM domain_events_outbox
-		 WHERE event_type IN ($1, $2) ORDER BY id`,
+		 FROM %s
+		 WHERE event_type IN ($1, $2) ORDER BY id`, source.tables.Outbox),
 		outbox.TaskEventType, outbox.RefundClearanceEventType)
 	if err != nil {
 		return fmt.Errorf("validate task event destinations: %w", err)
@@ -225,7 +253,7 @@ func (d *Dispatcher) validateTaskDestinations(ctx context.Context) error {
 			return fmt.Errorf("validate task event destinations: %w", err)
 		}
 		meta := eventMeta{
-			EventType: eventType, Action: action,
+			Source: source.name(), EventType: eventType, Action: action,
 			TargetKind: targetKind, Destination: destination,
 		}
 		if !outbox.IsTaskDestination(destination) || !d.registry.subscribed(destination, meta) {
@@ -243,22 +271,18 @@ func (d *Dispatcher) claimReady(ctx context.Context) ([]claimedEvent, error) {
 }
 
 func (d *Dispatcher) claimReadyFor(ctx context.Context, destinations []string) ([]claimedEvent, error) {
+	if d.sourceErr != nil {
+		return nil, d.sourceErr
+	}
 	now := d.clock.Now().UTC()
 	claimed := make([]claimedEvent, 0)
 	err := d.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		candidates, err := selectCandidates(ctx, tx, destinations, now)
-		if err != nil {
-			return err
-		}
-		for i := range candidates {
-			c := candidates[i]
-			if !d.registry.Subscribed(c.destination, c.event) {
-				continue
-			}
-			if err := d.claimCandidate(ctx, tx, &c, now); err != nil {
+		for i := range d.sources {
+			rows, err := d.claimSource(ctx, tx, &d.sources[i], destinations, now)
+			if err != nil {
 				return err
 			}
-			claimed = append(claimed, c.claimedEvent)
+			claimed = append(claimed, rows...)
 		}
 		return nil
 	})
@@ -268,10 +292,30 @@ func (d *Dispatcher) claimReadyFor(ctx context.Context, destinations []string) (
 	return claimed, nil
 }
 
-func (d *Dispatcher) claimCandidate(ctx context.Context, tx pgx.Tx, c *claimCandidate, now time.Time) error {
+func (d *Dispatcher) claimSource(ctx context.Context, tx pgx.Tx, source *sourceBinding,
+	destinations []string, now time.Time) ([]claimedEvent, error) {
+	candidates, err := selectCandidates(ctx, tx, source, destinations, now)
+	if err != nil {
+		return nil, err
+	}
+	claimed := make([]claimedEvent, 0, len(candidates))
+	for i := range candidates {
+		c := candidates[i]
+		if !d.registry.subscribed(c.destination, c.meta()) {
+			continue
+		}
+		if err := d.claimCandidate(ctx, tx, source, &c, now); err != nil {
+			return nil, err
+		}
+		claimed = append(claimed, c.claimedEvent)
+	}
+	return claimed, nil
+}
+
+func (d *Dispatcher) claimCandidate(ctx context.Context, tx pgx.Tx, source *sourceBinding, c *claimCandidate, now time.Time) error {
 	token := randToken()
 	if c.state == StateClaimed {
-		if err := insertAttempt(ctx, tx, deliveryAttempt{
+		if err := insertAttempt(ctx, tx, source, deliveryAttempt{
 			deliveryID: c.deliveryID, destination: c.destination, eventID: c.eventID,
 			attempt: c.attempt, outcome: OutcomeAbandoned, errMsg: "lease expired",
 			at: now, next: &now,
@@ -280,11 +324,11 @@ func (d *Dispatcher) claimCandidate(ctx context.Context, tx pgx.Tx, c *claimCand
 		}
 	}
 	tag, err := tx.Exec(ctx,
-		`UPDATE event_delivery
+		fmt.Sprintf(`UPDATE %s
 		 SET state = 'claimed', attempts = attempts + 1, next_attempt_at = NULL,
 		     lease_owner = $2, lease_token = $3, lease_expires_at = $4,
 		     updated_at = $1
-		 WHERE id = $5`,
+		 WHERE id = $5`, source.tables.Deliveries),
 		now, d.owner, token, now.Add(d.cfg.LeaseDuration), c.deliveryID,
 	)
 	if err != nil {
@@ -303,17 +347,17 @@ type claimCandidate struct {
 	state string
 }
 
-func selectCandidates(ctx context.Context, tx pgx.Tx, destinations []string, now time.Time) ([]claimCandidate, error) {
+func selectCandidates(ctx context.Context, tx pgx.Tx, source *sourceBinding, destinations []string, now time.Time) ([]claimCandidate, error) {
 	rows, err := tx.Query(ctx,
-		`SELECT d.id, d.destination, d.event_id, d.subject, d.revision, d.sequence,
+		fmt.Sprintf(`SELECT d.id, d.destination, d.event_id, d.subject, d.revision, d.sequence,
 		        d.state, d.attempts, o.envelope
-		 FROM event_delivery d
-		 JOIN domain_events_outbox o ON o.event_id = d.event_id
+		 FROM %s d
+		 JOIN %s o ON o.event_id = d.event_id
 		 WHERE d.destination = ANY($1)
 		   AND ((d.state = 'pending' AND d.next_attempt_at <= $2)
 		     OR (d.state = 'claimed' AND d.lease_expires_at <= $2))
 		   AND NOT EXISTS (
-		       SELECT 1 FROM event_delivery earlier
+		       SELECT 1 FROM %s earlier
 		       WHERE earlier.destination = d.destination
 		         AND earlier.subject = d.subject
 		         AND earlier.state <> 'acknowledged'
@@ -322,7 +366,9 @@ func selectCandidates(ctx context.Context, tx pgx.Tx, destinations []string, now
 		             < (d.revision, d.sequence, d.outbox_id)
 		   )
 		 ORDER BY d.destination, d.subject, d.revision, d.sequence, d.outbox_id
-		 FOR UPDATE OF d SKIP LOCKED`, destinations, now)
+		 FOR UPDATE OF d SKIP LOCKED`,
+			source.tables.Deliveries, source.tables.Outbox, source.tables.Deliveries),
+		destinations, now)
 	if err != nil {
 		return nil, fmt.Errorf("select due event deliveries: %w", err)
 	}
@@ -335,9 +381,11 @@ func selectCandidates(ctx context.Context, tx pgx.Tx, destinations []string, now
 			&c.revision, &c.sequence, &c.state, &c.attempt, &envelope); err != nil {
 			return nil, fmt.Errorf("scan due event delivery: %w", err)
 		}
-		if err := c.decodeEnvelope(envelope); err != nil {
+		event, err := decodeSourceEnvelope(source, envelope)
+		if err != nil {
 			return nil, fmt.Errorf("decode event envelope %s: %w", c.eventID, err)
 		}
+		c.applyDecoded(source, event)
 		out = append(out, c)
 	}
 	if err := rows.Err(); err != nil {
@@ -346,22 +394,23 @@ func selectCandidates(ctx context.Context, tx pgx.Tx, destinations []string, now
 	return out, nil
 }
 
+func (c *claimedEvent) applyDecoded(source *sourceBinding, event Event) {
+	c.source = source
+	c.message = event
+	c.payloadError = event.PayloadError
+	if event.legacy != nil {
+		c.event = *event.legacy
+	}
+}
+
 // Keep a bad data field on its own delivery attempt. Corrupt transport
 // envelopes still fail the claim because there is no decodable event.
 func (c *claimedEvent) decodeEnvelope(raw []byte) error {
-	var envelope struct {
-		*outbox.Event
-		Data json.RawMessage `json:"data"`
-	}
-	envelope.Event = &c.event
-	if err := json.Unmarshal(raw, &envelope); err != nil {
+	event, err := decodeRegistryEnvelope(raw)
+	if err != nil {
 		return err
 	}
-	if err := json.Unmarshal(envelope.Data, &c.event.Data); err != nil || string(envelope.Data) == "null" {
-		c.payloadError = domain.ErrMalformedPayload
-	} else {
-		c.payloadError = c.event.ValidatePayload()
-	}
+	c.applyDecoded(nil, event)
 	return nil
 }
 
@@ -376,12 +425,12 @@ type deliveryAttempt struct {
 	next        *time.Time
 }
 
-func insertAttempt(ctx context.Context, tx pgx.Tx, a deliveryAttempt) error {
+func insertAttempt(ctx context.Context, tx pgx.Tx, source *sourceBinding, a deliveryAttempt) error {
 	_, err := tx.Exec(ctx,
-		`INSERT INTO event_delivery_attempt
+		fmt.Sprintf(`INSERT INTO %s
 		 (delivery_id, destination, event_id, attempt_number, outcome, error,
 		  attempted_at, next_attempt_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, source.tables.Attempts),
 		a.deliveryID, a.destination, a.eventID, a.attempt, a.outcome, a.errMsg, a.at, a.next,
 	)
 	if err != nil {
@@ -394,11 +443,12 @@ func (d *Dispatcher) acknowledge(ctx context.Context, c claimedEvent) error {
 	now := d.clock.Now().UTC()
 	return d.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx,
-			`UPDATE event_delivery
+			fmt.Sprintf(`UPDATE %s
 			 SET state = 'acknowledged', acknowledged_at = $2, next_attempt_at = NULL,
 			     lease_owner = '', lease_token = '', lease_expires_at = NULL,
 			     last_error = '', updated_at = $2
 			 WHERE id = $1 AND state = 'claimed' AND lease_token = $3`,
+				c.source.tables.Deliveries),
 			c.deliveryID, now, c.token,
 		)
 		if err != nil {
@@ -407,7 +457,7 @@ func (d *Dispatcher) acknowledge(ctx context.Context, c claimedEvent) error {
 		if tag.RowsAffected() != 1 {
 			return ErrLeaseLost
 		}
-		return insertAttempt(ctx, tx, deliveryAttempt{
+		return insertAttempt(ctx, tx, c.source, deliveryAttempt{
 			deliveryID: c.deliveryID, destination: c.destination, eventID: c.eventID,
 			attempt: c.attempt, outcome: OutcomeAcknowledged, at: now,
 		})
@@ -428,7 +478,7 @@ func (d *Dispatcher) fail(ctx context.Context, c claimedEvent, errMsg string) (s
 		if err := d.recordFailure(ctx, tx, c, errMsg, outcome, now, next); err != nil {
 			return err
 		}
-		return insertAttempt(ctx, tx, deliveryAttempt{
+		return insertAttempt(ctx, tx, c.source, deliveryAttempt{
 			deliveryID: c.deliveryID, destination: c.destination, eventID: c.eventID,
 			attempt: c.attempt, outcome: OutcomeFailed, errMsg: errMsg, at: now, next: next,
 		})
@@ -443,11 +493,12 @@ func (d *Dispatcher) recordFailure(ctx context.Context, tx pgx.Tx, c claimedEven
 	errMsg, outcome string, now time.Time, next *time.Time) error {
 	if outcome == OutcomeDeadLettered {
 		tag, err := tx.Exec(ctx,
-			`UPDATE event_delivery
+			fmt.Sprintf(`UPDATE %s
 			 SET state = 'dead_lettered', dead_lettered_at = $2, next_attempt_at = NULL,
 			     lease_owner = '', lease_token = '', lease_expires_at = NULL,
 			     last_error = $4, updated_at = $2
 			 WHERE id = $1 AND state = 'claimed' AND lease_token = $3`,
+				c.source.tables.Deliveries),
 			c.deliveryID, now, c.token, errMsg,
 		)
 		if err != nil {
@@ -457,10 +508,11 @@ func (d *Dispatcher) recordFailure(ctx context.Context, tx pgx.Tx, c claimedEven
 			return ErrLeaseLost
 		}
 		_, err = tx.Exec(ctx,
-			`INSERT INTO event_dead_letter
+			fmt.Sprintf(`INSERT INTO %s
 			 (delivery_id, destination, event_id, subject, revision, sequence,
 			  attempts, last_error, dead_lettered_at)
 			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+				c.source.tables.DeadLetters),
 			c.deliveryID, c.destination, c.eventID, c.subject, c.revision,
 			c.sequence, c.attempt, errMsg, now,
 		)
@@ -470,11 +522,12 @@ func (d *Dispatcher) recordFailure(ctx context.Context, tx pgx.Tx, c claimedEven
 		return nil
 	}
 	tag, err := tx.Exec(ctx,
-		`UPDATE event_delivery
+		fmt.Sprintf(`UPDATE %s
 		 SET state = 'pending', next_attempt_at = $2,
 		     lease_owner = '', lease_token = '', lease_expires_at = NULL,
 		     last_error = $4, updated_at = $5
 		 WHERE id = $1 AND state = 'claimed' AND lease_token = $3`,
+			c.source.tables.Deliveries),
 		c.deliveryID, next, c.token, errMsg, now,
 	)
 	if err != nil {
@@ -491,16 +544,23 @@ func (d *Dispatcher) Delivery(ctx context.Context, destination, eventID string) 
 	if d.store == nil {
 		return Delivery{}, false, fmt.Errorf("delivery store unavailable")
 	}
-	row, err := scanDelivery(d.store.QueryRow(ctx,
-		`SELECT `+deliveryColumns+` FROM event_delivery
-		 WHERE destination = $1 AND event_id = $2`, destination, eventID))
-	if errors.Is(err, pgx.ErrNoRows) {
-		return Delivery{}, false, nil
+	if d.sourceErr != nil {
+		return Delivery{}, false, d.sourceErr
 	}
-	if err != nil {
-		return Delivery{}, false, fmt.Errorf("load event delivery: %w", err)
+	for i := range d.sources {
+		row, err := scanDelivery(d.store.QueryRow(ctx,
+			fmt.Sprintf(`SELECT %s FROM %s
+			 WHERE destination = $1 AND event_id = $2`,
+				deliveryColumns, d.sources[i].tables.Deliveries), destination, eventID))
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return Delivery{}, false, fmt.Errorf("load event delivery: %w", err)
+		}
+		return row, true, nil
 	}
-	return row, true, nil
+	return Delivery{}, false, nil
 }
 
 // ListDeliveries returns all delivery records for destination in order-key and
@@ -509,24 +569,32 @@ func (d *Dispatcher) ListDeliveries(ctx context.Context, destination string) ([]
 	if d.store == nil {
 		return nil, fmt.Errorf("delivery store unavailable")
 	}
-	rows, err := d.store.Query(ctx,
-		`SELECT `+deliveryColumns+` FROM event_delivery
-		 WHERE ($1 = '' OR destination = $1)
-		 ORDER BY destination, subject, revision, sequence, outbox_id`, destination)
-	if err != nil {
-		return nil, fmt.Errorf("list event deliveries: %w", err)
+	if d.sourceErr != nil {
+		return nil, d.sourceErr
 	}
-	defer rows.Close()
 	out := make([]Delivery, 0)
-	for rows.Next() {
-		row, scanErr := scanDelivery(rows)
-		if scanErr != nil {
-			return nil, fmt.Errorf("scan event delivery: %w", scanErr)
+	for i := range d.sources {
+		rows, err := d.store.Query(ctx,
+			fmt.Sprintf(`SELECT %s FROM %s
+			 WHERE ($1 = '' OR destination = $1)
+			 ORDER BY destination, subject, revision, sequence, outbox_id`,
+				deliveryColumns, d.sources[i].tables.Deliveries), destination)
+		if err != nil {
+			return nil, fmt.Errorf("list event deliveries: %w", err)
 		}
-		out = append(out, row)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate event deliveries: %w", err)
+		for rows.Next() {
+			row, scanErr := scanDelivery(rows)
+			if scanErr != nil {
+				rows.Close()
+				return nil, fmt.Errorf("scan event delivery: %w", scanErr)
+			}
+			out = append(out, row)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("iterate event deliveries: %w", err)
+		}
+		rows.Close()
 	}
 	return out, nil
 }
@@ -536,27 +604,35 @@ func (d *Dispatcher) Attempts(ctx context.Context, destination, eventID string) 
 	if d.store == nil {
 		return nil, fmt.Errorf("delivery store unavailable")
 	}
-	rows, err := d.store.Query(ctx,
-		`SELECT a.id, a.delivery_id, a.destination, a.event_id, a.attempt_number,
-		        a.outcome, a.error, a.attempted_at, a.next_attempt_at
-		 FROM event_delivery_attempt a
-		 JOIN event_delivery d ON d.id = a.delivery_id
-		 WHERE d.destination = $1 AND d.event_id = $2
-		 ORDER BY a.attempt_number, a.id`, destination, eventID)
-	if err != nil {
-		return nil, fmt.Errorf("list event delivery attempts: %w", err)
+	if d.sourceErr != nil {
+		return nil, d.sourceErr
 	}
-	defer rows.Close()
 	out := make([]Attempt, 0)
-	for rows.Next() {
-		row, scanErr := scanAttempt(rows)
-		if scanErr != nil {
-			return nil, fmt.Errorf("scan event delivery attempt: %w", scanErr)
+	for i := range d.sources {
+		rows, err := d.store.Query(ctx,
+			fmt.Sprintf(`SELECT a.id, a.delivery_id, a.destination, a.event_id, a.attempt_number,
+			        a.outcome, a.error, a.attempted_at, a.next_attempt_at
+			 FROM %s a
+			 JOIN %s d ON d.id = a.delivery_id
+			 WHERE d.destination = $1 AND d.event_id = $2
+			 ORDER BY a.attempt_number, a.id`,
+				d.sources[i].tables.Attempts, d.sources[i].tables.Deliveries), destination, eventID)
+		if err != nil {
+			return nil, fmt.Errorf("list event delivery attempts: %w", err)
 		}
-		out = append(out, row)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate event delivery attempts: %w", err)
+		for rows.Next() {
+			row, scanErr := scanAttempt(rows)
+			if scanErr != nil {
+				rows.Close()
+				return nil, fmt.Errorf("scan event delivery attempt: %w", scanErr)
+			}
+			out = append(out, row)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("iterate event delivery attempts: %w", err)
+		}
+		rows.Close()
 	}
 	return out, nil
 }
@@ -567,26 +643,33 @@ func (d *Dispatcher) ListDeadLetters(ctx context.Context, destination string) ([
 	if d.store == nil {
 		return nil, fmt.Errorf("delivery store unavailable")
 	}
-	rows, err := d.store.Query(ctx,
-		`SELECT id, delivery_id, destination, event_id, subject, revision, sequence,
-		        attempts, last_error, dead_lettered_at, recovered_at, recovery_action
-		 FROM event_dead_letter
-		 WHERE recovered_at IS NULL AND ($1 = '' OR destination = $1)
-		 ORDER BY dead_lettered_at, id`, destination)
-	if err != nil {
-		return nil, fmt.Errorf("list dead letters: %w", err)
+	if d.sourceErr != nil {
+		return nil, d.sourceErr
 	}
-	defer rows.Close()
 	out := make([]DeadLetter, 0)
-	for rows.Next() {
-		row, scanErr := scanDeadLetter(rows)
-		if scanErr != nil {
-			return nil, fmt.Errorf("scan dead letter: %w", scanErr)
+	for i := range d.sources {
+		rows, err := d.store.Query(ctx,
+			fmt.Sprintf(`SELECT id, delivery_id, destination, event_id, subject, revision, sequence,
+			        attempts, last_error, dead_lettered_at, recovered_at, recovery_action
+			 FROM %s
+			 WHERE recovered_at IS NULL AND ($1 = '' OR destination = $1)
+			 ORDER BY dead_lettered_at, id`, d.sources[i].tables.DeadLetters), destination)
+		if err != nil {
+			return nil, fmt.Errorf("list dead letters: %w", err)
 		}
-		out = append(out, row)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate dead letters: %w", err)
+		for rows.Next() {
+			row, scanErr := scanDeadLetter(rows)
+			if scanErr != nil {
+				rows.Close()
+				return nil, fmt.Errorf("scan dead letter: %w", scanErr)
+			}
+			out = append(out, row)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("iterate dead letters: %w", err)
+		}
+		rows.Close()
 	}
 	return out, nil
 }
@@ -597,19 +680,25 @@ func (d *Dispatcher) LookupDeadLetter(ctx context.Context, destination, eventID 
 	if d.store == nil {
 		return DeadLetter{}, false, fmt.Errorf("delivery store unavailable")
 	}
-	row, err := scanDeadLetter(d.store.QueryRow(ctx,
-		`SELECT id, delivery_id, destination, event_id, subject, revision, sequence,
-		        attempts, last_error, dead_lettered_at, recovered_at, recovery_action
-		 FROM event_dead_letter
-		 WHERE destination = $1 AND event_id = $2
-		 ORDER BY id DESC LIMIT 1`, destination, eventID))
-	if errors.Is(err, pgx.ErrNoRows) {
-		return DeadLetter{}, false, nil
+	if d.sourceErr != nil {
+		return DeadLetter{}, false, d.sourceErr
 	}
-	if err != nil {
-		return DeadLetter{}, false, fmt.Errorf("load dead letter: %w", err)
+	for i := range d.sources {
+		row, err := scanDeadLetter(d.store.QueryRow(ctx,
+			fmt.Sprintf(`SELECT id, delivery_id, destination, event_id, subject, revision, sequence,
+			        attempts, last_error, dead_lettered_at, recovered_at, recovery_action
+			 FROM %s
+			 WHERE destination = $1 AND event_id = $2
+			 ORDER BY id DESC LIMIT 1`, d.sources[i].tables.DeadLetters), destination, eventID))
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return DeadLetter{}, false, fmt.Errorf("load dead letter: %w", err)
+		}
+		return row, true, nil
 	}
-	return row, true, nil
+	return DeadLetter{}, false, nil
 }
 
 type recoveryKey struct {
@@ -617,35 +706,36 @@ type recoveryKey struct {
 	destination, eventID string
 }
 
-func lockLetter(ctx context.Context, tx pgx.Tx, key recoveryKey, office string) (DeadLetter, error) {
+func lockLetter(ctx context.Context, tx pgx.Tx, source *sourceBinding, key recoveryKey, office string) (DeadLetter, error) {
 	var l DeadLetter
-	err := tx.QueryRow(ctx, `
+	err := tx.QueryRow(ctx, fmt.Sprintf(`
  SELECT l.id,l.delivery_id,l.destination,l.event_id,l.subject,l.revision,l.sequence
- FROM event_dead_letter l JOIN domain_events_outbox o ON o.event_id=l.event_id
+ FROM %s l JOIN %s o ON o.event_id=l.event_id
  WHERE l.recovered_at IS NULL AND
  (($1>0 AND l.id=$1 AND o.data->>'office'=$2) OR
  ($1=0 AND l.destination=$3 AND l.event_id=$4))
- FOR UPDATE OF l`, key.id, office, key.destination, key.eventID).Scan(&l.ID, &l.DeliveryID, &l.Destination, &l.EventID, &l.Subject, &l.Revision, &l.Sequence)
+ FOR UPDATE OF l`, source.tables.DeadLetters, source.tables.Outbox),
+		key.id, office, key.destination, key.eventID).Scan(&l.ID, &l.DeliveryID, &l.Destination, &l.EventID, &l.Subject, &l.Revision, &l.Sequence)
 	if err != nil {
 		return DeadLetter{}, fmt.Errorf("load unresolved dead letter: %w", err)
 	}
 	return l, nil
 }
 
-func resolveLetter(ctx context.Context, tx pgx.Tx, l DeadLetter, now time.Time) error {
+func resolveLetter(ctx context.Context, tx pgx.Tx, source *sourceBinding, l DeadLetter, now time.Time) error {
 	if _, err := tx.Exec(ctx,
-		`UPDATE event_dead_letter
+		fmt.Sprintf(`UPDATE %s
 			 SET recovered_at = $2, recovery_action = 'requeued'
-			 WHERE id = $1`, l.ID, now,
+			 WHERE id = $1`, source.tables.DeadLetters), l.ID, now,
 	); err != nil {
 		return fmt.Errorf("resolve dead letter: %w", err)
 	}
 	tag, err := tx.Exec(ctx,
-		`UPDATE event_delivery
+		fmt.Sprintf(`UPDATE %s
 			 SET state = 'pending', next_attempt_at = $2,
 			     lease_owner = '', lease_token = '', lease_expires_at = NULL,
 			     last_error = '', dead_lettered_at = NULL, updated_at = $2
-			 WHERE id = $1 AND state = 'dead_lettered'`, l.DeliveryID, now,
+			 WHERE id = $1 AND state = 'dead_lettered'`, source.tables.Deliveries), l.DeliveryID, now,
 	)
 	if err != nil {
 		return fmt.Errorf("requeue dead-lettered delivery: %w", err)
