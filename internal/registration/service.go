@@ -625,6 +625,7 @@ type historyInput struct {
 	metadata              map[string]any
 	registrationReference string
 	taxpayerReference     string
+	taxType               string
 	effectiveDate         string
 	filingCadence         string
 	segment               string
@@ -669,6 +670,7 @@ func (s *Service) writeHistoryMetadata(ctx context.Context, tx pgx.Tx, in histor
 		Metadata:              in.metadata,
 		RegistrationReference: in.registrationReference,
 		TaxpayerReference:     in.taxpayerReference,
+		TaxType:               in.taxType,
 		EffectiveDate:         in.effectiveDate,
 		FilingCadence:         in.filingCadence,
 		Segment:               in.segment,
@@ -2631,7 +2633,7 @@ func (s *Service) completeApprovalWithConfirmation(ctx context.Context, tx pgx.T
 	if err := s.publishOwnership(ctx, tx, app, party.Profile{}, completion); err != nil {
 		return result{}, err
 	}
-	if err := s.applyApprovalAccreditation(ctx, tx, app, taxpayer, now); err != nil {
+	if err := s.completeApprovalAccreditation(ctx, tx, app, taxpayer, actor, requestID, now); err != nil {
 		return result{}, err
 	}
 	if err := s.finishApproval(ctx, tx, approvalFinishInput{app: &app, actor: actor, reason: reason, now: now, requestID: requestID, storedState: completion.storedState, metadata: nil}); err != nil {

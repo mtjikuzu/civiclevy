@@ -169,7 +169,7 @@ func lifecycleViewState(suspend, taxpayerLevel bool,
 	state, parentState = view.State, view.ParentState
 	if taxpayerLevel {
 		if suspend {
-			parentState = "suspended"
+			parentState = parentStateSuspended
 		} else {
 			parentState = registrationStateActive
 		}
@@ -187,15 +187,18 @@ func updateLifecycleView(ctx context.Context, tx pgx.Tx, view RegistrationView,
 	update lifecycleUpdate,
 ) (RegistrationView, error) {
 	state, parentState := lifecycleViewState(update.suspend, update.taxpayerLevel, view)
-	if state != view.State || parentState != view.ParentState {
+	wasDormant := !update.suspend && update.taxpayerLevel &&
+		view.ParentState == parentStateDormant && view.Dormant
+	if state != view.State || parentState != view.ParentState || wasDormant {
+		dormant := view.Dormant && !wasDormant
 		if _, err := tx.Exec(ctx,
-			`UPDATE registration_view SET state = $2, parent_state = $3, revision = revision + 1
+			`UPDATE registration_view SET state = $2, parent_state = $3, dormant = $4, revision = revision + 1
 			 WHERE registration_reference = $1`,
-			view.RegistrationReference, state, parentState); err != nil {
+			view.RegistrationReference, state, parentState, dormant); err != nil {
 			return RegistrationView{}, fmt.Errorf("update lifecycle state for registration %s: %w",
 				view.RegistrationReference, err)
 		}
-		view.State, view.ParentState = state, parentState
+		view.State, view.ParentState, view.Dormant = state, parentState, dormant
 		view.Revision++
 	}
 	fact := viewFact{
@@ -207,6 +210,18 @@ func updateLifecycleView(ctx context.Context, tx pgx.Tx, view RegistrationView,
 	}
 	if err := appendFact(ctx, tx, view.RegistrationReference, fact, update.now); err != nil {
 		return RegistrationView{}, err
+	}
+	if wasDormant {
+		dormancyFact := viewFact{
+			Kind:          FactExemption,
+			EffectiveFrom: update.payload.EffectiveDate,
+			Value:         exemptionFactValue{Dormant: false, Exempt: view.Exempt},
+			SourceEvent:   update.event.ID,
+			RecordedAt:    update.now,
+		}
+		if err := appendFact(ctx, tx, view.RegistrationReference, dormancyFact, update.now); err != nil {
+			return RegistrationView{}, err
+		}
 	}
 	return view, nil
 }
@@ -402,13 +417,19 @@ func restoreSuspendedObligations(ctx context.Context, tx pgx.Tx, view Registrati
 func lockRestorableObligations(ctx context.Context, tx pgx.Tx,
 	registration, day string,
 ) ([]restorableObligation, error) {
+	return lockRestorableForReason(ctx, tx, registration, day, obligationCauseSuspension)
+}
+
+func lockRestorableForReason(ctx context.Context, tx pgx.Tx,
+	registration, day, cancelReason string,
+) ([]restorableObligation, error) {
 	rows, err := tx.Query(ctx,
 		`SELECT reference, opens_on, effective_due_date, revision
 		 FROM obligation
 		 WHERE registration_reference = $1 AND state = $2 AND cancel_reason = $3
 		   AND period_end > $4
 		 ORDER BY period_start, reference FOR UPDATE`,
-		registration, ObligationCancelled, obligationCauseSuspension, day)
+		registration, ObligationCancelled, cancelReason, day)
 	if err != nil {
 		return nil, fmt.Errorf("lock obligations to restore for %s: %w", registration, err)
 	}
