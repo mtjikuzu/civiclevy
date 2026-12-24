@@ -98,7 +98,9 @@ func (g *importGrapher) visit(path string, entry fs.DirEntry, walkErr error) err
 		}
 		return nil
 	}
-	if !strings.HasSuffix(entry.Name(), ".go") {
+	// Module boundaries govern production code; test packages may import the
+	// test harness and stores to prove the boundary behaviourally.
+	if !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
 		return nil
 	}
 	return g.recordFile(path)

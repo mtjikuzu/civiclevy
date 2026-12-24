@@ -126,6 +126,7 @@ func TestFilingRoleCannotReadRegistryTables(t *testing.T) {
 	assertNoForeignKeysAcrossSchemas(t, admin)
 	assertPublicHasNoPrivileges(t, admin, "registry")
 	assertPublicHasNoPrivileges(t, admin, "filing")
+	assertPublicHasNoPrivileges(t, admin, "core")
 	assertNoSecurityDefinerEscape(t, admin, filingRole)
 	assertNoSecurityDefinerEscape(t, admin, registryRole)
 }
@@ -143,9 +144,9 @@ func assertSession(t *testing.T, conn *pgx.Conn, role, schema string) {
 	).Scan(&currentUser, &currentSchema, &path); err != nil {
 		t.Fatalf("%s session: %v", role, err)
 	}
-	if currentUser != role || currentSchema != schema || path != schema {
+	if currentUser != role || currentSchema != schema || path != schema+", core" {
 		t.Fatalf("%s session = %s/%s/%s, want %s/%s/%s",
-			role, currentUser, currentSchema, path, role, schema, schema)
+			role, currentUser, currentSchema, path, role, schema, schema+", core")
 	}
 }
 
@@ -465,6 +466,7 @@ func assertFilingOwnership(t *testing.T, conn *pgx.Conn) {
 	wantTables := []string{
 		"event_dead_letter", "event_delivery", "event_delivery_attempt",
 		"goose_db_version", "inbox_event", "marker", "outbox",
+		"registration_view", "registration_view_fact",
 	}
 	var tables []string
 	rows, err := conn.Query(t.Context(),

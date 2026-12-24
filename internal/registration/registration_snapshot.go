@@ -31,14 +31,28 @@ type Snapshot struct {
 	Segment               string    `json:"segment,omitempty"`
 	OwnerPrincipal        string    `json:"owner_principal,omitempty"`
 	FiscalYearEnd         string    `json:"fiscal_year_end,omitempty"`
+	PartyReference        string    `json:"party_reference,omitempty"`
 	*DatedFacts
 }
 
 // RegistrationSnapshotV1 checks the consumer's current assignment even for
 // backdated queries. A refusal and a successful read both leave an audit trail.
 func (s *Service) RegistrationSnapshotV1(ctx context.Context, actor auth.Principal, requestID, ref, day, recorded string) (Snapshot, error) {
+	return s.registrationSnapshot(ctx, actor, requestID, ref, day, recorded, true)
+}
+
+// RegistrationSnapshotForService reads the version 1 snapshot for a trusted
+// in-process module consumer. The read is audited like any service snapshot;
+// scope is the registry module itself rather than a staff office, so the
+// consumer does not need to be assigned to the registration's office.
+func (s *Service) RegistrationSnapshotForService(ctx context.Context, requestID, ref string) (Snapshot, error) {
+	actor := auth.Principal{ID: domain.PrincipalID("principal-service"), Roles: []auth.Role{auth.RoleService}}
+	return s.registrationSnapshot(ctx, actor, requestID, ref, "", "", false)
+}
+
+func (s *Service) registrationSnapshot(ctx context.Context, actor auth.Principal, requestID, ref, day, recorded string, scoped bool) (Snapshot, error) {
 	at, validation := s.resolveRegistryTime(day, recorded, nil)
-	if actor.ID == "" || !actor.HasRole(auth.RoleService) || !s.validStaffOffice(actor) {
+	if actor.ID == "" || !actor.HasRole(auth.RoleService) || (scoped && !s.validStaffOffice(actor)) {
 		validation = domain.ErrForbidden
 	}
 	event := auditReadInput{requestID: requestID, purpose: audit.PurposeReadHistory, targetKind: refusalTargetTypeRegistration, reason: "registration_snapshot_v1"}
@@ -50,7 +64,7 @@ func (s *Service) RegistrationSnapshotV1(ctx context.Context, actor auth.Princip
 		if err != nil {
 			return Snapshot{}, nil, err
 		}
-		if !s.assignmentMatches(actor, office, segment) {
+		if scoped && !s.assignmentMatches(actor, office, segment) {
 			return Snapshot{}, domain.ErrNotFound, nil
 		}
 		event.target, event.office = ref, office
@@ -74,6 +88,7 @@ func (s *Service) snapshotWithFacts(ctx context.Context, tx pgx.Tx, view registr
 		return Snapshot{}, err
 	}
 	result.TaxpayerReference, result.TIN = taxpayer.Reference, taxpayer.TIN
+	result.PartyReference = taxpayer.Party
 	result.Office, result.Segment, result.OwnerPrincipal = assignment.office, assignment.segment, assignment.owner
 	if s.incomeType(result.Type) {
 		result.FiscalYearEnd = view.fiscalYearEnd
