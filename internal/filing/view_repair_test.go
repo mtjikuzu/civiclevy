@@ -569,3 +569,313 @@ func TestF1cRepairErrorsLeaveStaleView(t *testing.T) {
 		t.Fatal("RepairStaleViews without store = nil, want error")
 	}
 }
+
+type failingRow struct{ err error }
+
+func (r failingRow) Scan(...any) error { return r.err }
+
+type failingQueryer struct{ err error }
+
+func (q failingQueryer) QueryRow(context.Context, string, ...any) pgx.Row {
+	return failingRow{err: q.err}
+}
+
+func TestF1cGateInputsAndViewEdgeCases(t *testing.T) {
+	t.Parallel()
+	c := clock.NewFixedClock(inboxInstant)
+	readErr := errors.New("view query failed")
+	for _, tc := range []struct {
+		name string
+		q    filing.ViewQueryer
+	}{
+		{"nil queryer", nil},
+		{"failed query", failingQueryer{err: readErr}},
+	} {
+		if _, _, err := filing.LoadRegistrationView(t.Context(), tc.q, "typereg-1"); err == nil {
+			t.Fatalf("%s load = nil, want error", tc.name)
+		}
+		if _, err := filing.RequireReadyView(t.Context(), tc.q, "typereg-1"); err == nil {
+			t.Fatalf("%s require = nil, want error", tc.name)
+		}
+	}
+	reader := &fakeSnapshotReader{responses: map[string]snapshotResponse{}}
+	receiver, _, _, st := newRepairHarness(t, reader, c)
+	if _, found, err := filing.LoadRegistrationView(t.Context(), st, "typereg-absent"); err != nil || found {
+		t.Fatalf("missing view load found=%v err=%v, want absent", found, err)
+	}
+	assertViewNotReadyConflict(t, runViewCommand(t.Context(), st, "typereg-absent"))
+
+	const zeroRef = "typereg-zero-cutoff"
+	zero := versionedSnapshot(zeroRef, 2)
+	zero.Cutoff = time.Time{}
+	setReaderSnapshot(reader, zeroRef, zero)
+	if err := receiver.Receive(t.Context(), filing.Destination,
+		viewStartEvent(t, "evt-start-zero", zeroRef)); err != nil {
+		t.Fatalf("receive start with zero cutoff: %v", err)
+	}
+	if got := readStoredView(t, st, zeroRef); got.viewState != filing.ViewReady || !got.cutoff.Equal(inboxInstant) {
+		t.Fatalf("zero cutoff view = %+v, want ready at clock cutoff", got)
+	}
+
+	const bootRef = "typereg-bootstrapping"
+	setReaderSnapshot(reader, bootRef, filing.Snapshot{
+		RegistrationReference: bootRef, Date: "2026-12-15", Cutoff: inboxInstant,
+		Eligibility: filing.SnapshotMissingEvidence,
+	})
+	if err := receiver.Receive(t.Context(), filing.Destination,
+		viewStartEvent(t, "evt-start-boot", bootRef)); err != nil {
+		t.Fatalf("receive bootstrapping start: %v", err)
+	}
+	if err := receiver.Receive(t.Context(), filing.Destination,
+		detailsEventAtVersion(t, "evt-details-boot", bootRef, 2)); err != nil {
+		t.Fatalf("receive details on bootstrapping view: %v", err)
+	}
+	if got := readStoredView(t, st, bootRef); got.viewState != filing.ViewBootstrapping {
+		t.Fatalf("bootstrapping view after details = %+v, want unchanged", got)
+	}
+
+	const nilReaderRef = "typereg-nil-reader"
+	makeReadyVersion(t, receiver, reader, nilReaderRef)
+	projector := filing.NewViewProjector(nil, c)
+	if err := st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		return projector.Apply(ctx, tx, detailsEventAtVersion(t, "evt-details-nil-reader", nilReaderRef, 3))
+	}); err != nil {
+		t.Fatalf("apply details with nil reader: %v", err)
+	}
+	if got := readStoredView(t, st, nilReaderRef); got.viewState != filing.ViewStale || got.detailsVersion != 3 {
+		t.Fatalf("view after nil-reader details = %+v, want stale at version 3", got)
+	}
+	if err := st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		return projector.Apply(ctx, tx, boundEvent(t, "evt-bound-nil-reader", map[string]any{
+			"target": "party-1", "actor": "principal-nil-reader",
+		}))
+	}); err != nil {
+		t.Fatalf("apply account_bound with nil reader: %v", err)
+	}
+	if got := readStoredView(t, st, nilReaderRef); got.viewState != filing.ViewStale || got.owner != "principal-nil-reader" {
+		t.Fatalf("stale view after nil-reader bound = %+v", got)
+	}
+	if err := st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		event := filing.Event{
+			ID: "evt-details-empty", Source: "urn:civiclevy:registry", Type: filing.EventTypeDetailsApproved,
+			Subject: nilReaderRef, Time: inboxInstant,
+			Data: inboxPayload(t, validInboxPayload(filing.EventTypeDetailsApproved, nil)),
+		}
+		return projector.Apply(ctx, tx, event)
+	}); err != nil {
+		t.Fatalf("apply details without change: %v", err)
+	}
+
+	const boundStaleRef = "typereg-bound-stale"
+	makeStaleGap(t, receiver, reader, boundStaleRef)
+	setReaderError(reader, boundStaleRef, errors.New("snapshot unavailable"))
+	if err := receiver.Receive(t.Context(), filing.Destination, boundEvent(t, "evt-bound-fail", map[string]any{
+		"target": "party-1", "actor": "principal-one",
+	})); err == nil {
+		t.Fatal("account_bound with failed snapshot on stale view = nil, want error")
+	}
+	setReaderSnapshot(reader, boundStaleRef, versionedSnapshot("other", 4))
+	if err := receiver.Receive(t.Context(), filing.Destination, boundEvent(t, "evt-bound-mismatch", map[string]any{
+		"target": "party-1", "actor": "principal-two",
+	})); err == nil {
+		t.Fatal("account_bound with mismatched snapshot on stale view = nil, want error")
+	}
+	setReaderSnapshot(reader, boundStaleRef, filing.Snapshot{
+		RegistrationReference: boundStaleRef, Date: "2026-12-15",
+		Cutoff: inboxInstant.Add(time.Minute), Eligibility: filing.SnapshotMissingEvidence,
+	})
+	if err := receiver.Receive(t.Context(), filing.Destination, boundEvent(t, "evt-bound-missing", map[string]any{
+		"target": "party-1", "actor": "principal-three",
+	})); err != nil {
+		t.Fatalf("account_bound with missing evidence on stale view: %v", err)
+	}
+	if got := readStoredView(t, st, boundStaleRef); got.viewState != filing.ViewStale {
+		t.Fatalf("stale view after missing snapshot bound = %+v, want stale", got)
+	}
+	olderBound := versionedSnapshot(boundStaleRef, 4)
+	olderBound.Cutoff = inboxInstant.Add(-time.Minute)
+	setReaderSnapshot(reader, boundStaleRef, olderBound)
+	if err := receiver.Receive(t.Context(), filing.Destination, boundEvent(t, "evt-bound-older", map[string]any{
+		"target": "party-1", "actor": "principal-four",
+	})); err != nil {
+		t.Fatalf("account_bound with older snapshot on stale view: %v", err)
+	}
+	if got := readStoredView(t, st, boundStaleRef); got.viewState != filing.ViewStale {
+		t.Fatalf("stale view after older snapshot bound = %+v, want stale", got)
+	}
+	const boundEmptyRef = "typereg-bound-empty-ref"
+	makeStaleGap(t, receiver, reader, boundEmptyRef)
+	emptyRefBound := versionedSnapshot("", 4)
+	emptyRefBound.RegistrationReference = ""
+	emptyRefBound.Cutoff = inboxInstant.Add(2 * time.Minute)
+	setReaderSnapshot(reader, boundEmptyRef, emptyRefBound)
+	if err := receiver.Receive(t.Context(), filing.Destination, boundEvent(t, "evt-bound-empty-ref", map[string]any{
+		"target": "party-1", "actor": "principal-empty-ref",
+	})); err != nil {
+		t.Fatalf("account_bound with empty snapshot reference on stale view: %v", err)
+	}
+	if got := readStoredView(t, st, boundEmptyRef); got.viewState != filing.ViewReady || got.detailsVersion != 4 {
+		t.Fatalf("view after empty snapshot reference bound = %+v, want ready version 4", got)
+	}
+	freshBound := versionedSnapshot(boundStaleRef, 4)
+	freshBound.Cutoff = inboxInstant.Add(3 * time.Minute)
+	setReaderSnapshot(reader, boundStaleRef, freshBound)
+	if err := receiver.Receive(t.Context(), filing.Destination, boundEvent(t, "evt-bound-fresh", map[string]any{
+		"target": "party-1", "actor": "principal-five",
+	})); err != nil {
+		t.Fatalf("account_bound with fresh snapshot on stale view: %v", err)
+	}
+	if got := readStoredView(t, st, boundStaleRef); got.viewState != filing.ViewReady || got.detailsVersion != 4 {
+		t.Fatalf("repaired stale bound view = %+v, want ready version 4", got)
+	}
+
+	const olderDetailsRef = "typereg-details-older-snapshot"
+	makeReadyVersion(t, receiver, reader, olderDetailsRef)
+	olderDetails := versionedSnapshot(olderDetailsRef, 3)
+	olderDetails.Cutoff = inboxInstant.Add(-time.Minute)
+	setReaderSnapshot(reader, olderDetailsRef, olderDetails)
+	if err := receiver.Receive(t.Context(), filing.Destination,
+		detailsEventAtVersion(t, "evt-details-older", olderDetailsRef, 3)); err != nil {
+		t.Fatalf("receive details with older cutoff snapshot: %v", err)
+	}
+	if got := readStoredView(t, st, olderDetailsRef); got.viewState != filing.ViewStale || got.detailsVersion != 3 {
+		t.Fatalf("view after older cutoff details = %+v, want stale at version 3", got)
+	}
+	const emptyDetailsRef = "typereg-details-empty-ref"
+	makeReadyVersion(t, receiver, reader, emptyDetailsRef)
+	emptyDetails := versionedSnapshot(emptyDetailsRef, 3)
+	emptyDetails.RegistrationReference = ""
+	emptyDetails.Cutoff = inboxInstant.Add(time.Minute)
+	setReaderSnapshot(reader, emptyDetailsRef, emptyDetails)
+	if err := receiver.Receive(t.Context(), filing.Destination,
+		detailsEventAtVersion(t, "evt-details-empty-ref", emptyDetailsRef, 3)); err != nil {
+		t.Fatalf("receive details with empty snapshot reference: %v", err)
+	}
+	if got := readStoredView(t, st, emptyDetailsRef); got.viewState != filing.ViewReady || got.detailsVersion != 3 {
+		t.Fatalf("view after empty reference details = %+v, want ready at version 3", got)
+	}
+}
+
+type failingRepairJobs struct{ err error }
+
+func (j failingRepairJobs) Claim(context.Context, filing.RepairJobKey, time.Time) (filing.RepairJobLease, error) {
+	return nil, j.err
+}
+
+type failingRepairStore struct {
+	err error
+}
+
+func (s failingRepairStore) QueryRow(context.Context, string, ...any) pgx.Row {
+	return failingRow{err: s.err}
+}
+
+func (s failingRepairStore) Query(context.Context, string, ...any) (pgx.Rows, error) {
+	return nil, s.err
+}
+
+func (s failingRepairStore) WithTx(context.Context, func(context.Context, pgx.Tx) error) error {
+	return s.err
+}
+
+type callbackSnapshotReader struct {
+	snap filing.Snapshot
+	run  func()
+}
+
+func (r callbackSnapshotReader) RegistrationSnapshot(context.Context, string) (filing.Snapshot, error) {
+	if r.run != nil {
+		r.run()
+	}
+	return r.snap, nil
+}
+
+func TestF1cRepairerEdgeCoverage(t *testing.T) {
+	t.Parallel()
+	c := clock.NewFixedClock(inboxInstant)
+	reader := &fakeSnapshotReader{responses: map[string]snapshotResponse{}}
+	receiver, repairer, _, st := newRepairHarness(t, reader, c)
+
+	const emptyRefSnap = "typereg-empty-ref-snapshot"
+	emptySnap := versionedSnapshot("", 4)
+	emptySnap.RegistrationReference = ""
+	setReaderSnapshot(reader, emptyRefSnap, emptySnap)
+	result, err := repairer.RepairRegistration(t.Context(), emptyRefSnap)
+	if err != nil || result.Status != filing.ViewRepairRestored {
+		t.Fatalf("repair empty snapshot reference = %+v, %v, want restored", result, err)
+	}
+
+	if _, err := filing.NewViewRepairer(st, testRepairJobs{st: st, clock: c}, nil, c).
+		RepairRegistration(t.Context(), emptyRefSnap); err == nil {
+		t.Fatal("repair with nil reader = nil, want error")
+	}
+	if _, err := filing.NewViewRepairer(st, failingRepairJobs{err: errors.New("claim failed")}, reader, c).
+		RepairRegistration(t.Context(), emptyRefSnap); err == nil {
+		t.Fatal("repair with failed claim = nil, want error")
+	}
+
+	const dailyFail = "typereg-daily-fail"
+	const dailyOK = "typereg-daily-ok"
+	makeStaleGap(t, receiver, reader, dailyFail)
+	makeStaleGap(t, receiver, reader, dailyOK)
+	setReaderError(reader, dailyFail, errors.New("snapshot unavailable"))
+	daily := versionedSnapshot(dailyOK, 4)
+	daily.Cutoff = inboxInstant.Add(time.Minute)
+	setReaderSnapshot(reader, dailyOK, daily)
+	results, err := repairer.RepairStaleViews(t.Context())
+	if err == nil {
+		t.Fatal("RepairStaleViews with failed snapshot = nil error, want joined error")
+	}
+	if len(results) != 1 || results[0].RegistrationReference != dailyOK || results[0].Status != filing.ViewRepairRestored {
+		t.Fatalf("RepairStaleViews results = %+v, want the healthy registration restored", results)
+	}
+
+	const racedRef = "typereg-raced-repair"
+	makeStaleGap(t, receiver, reader, racedRef)
+	racedSnap := versionedSnapshot(racedRef, 4)
+	racedSnap.Cutoff = inboxInstant.Add(2 * time.Minute)
+	raced := filing.NewViewRepairer(st, testRepairJobs{st: st, clock: c}, callbackSnapshotReader{
+		snap: racedSnap,
+		run: func() {
+			if _, err := st.Exec(t.Context(),
+				`UPDATE registration_view SET view_state = $2 WHERE registration_reference = $1`,
+				racedRef, filing.ViewReady); err != nil {
+				t.Errorf("mark raced view ready: %v", err)
+			}
+		},
+	}, c)
+	result, err = raced.RepairRegistration(t.Context(), racedRef)
+	if err != nil || result.Status != filing.ViewRepairUnchanged {
+		t.Fatalf("raced repair = %+v, %v, want unchanged", result, err)
+	}
+
+	storeErr := errors.New("view store failed")
+	failing := filing.NewViewRepairer(failingRepairStore{err: storeErr}, testRepairJobs{st: st, clock: c}, reader, c)
+	if _, err := failing.RepairRegistration(t.Context(), "typereg-store-fail"); !errors.Is(err, storeErr) {
+		t.Fatalf("repair with failing view store = %v, want %v", err, storeErr)
+	}
+	if _, err := failing.RepairStaleViews(t.Context()); !errors.Is(err, storeErr) {
+		t.Fatalf("RepairStaleViews with failing view store = %v, want %v", err, storeErr)
+	}
+	setReaderSnapshot(reader, "typereg-tx-fail", versionedSnapshot("typereg-tx-fail", 4))
+	txFail := filing.NewViewRepairer(txFailingStore{err: storeErr}, testRepairJobs{st: st, clock: c}, reader, c)
+	if _, err := txFail.RepairRegistration(t.Context(), "typereg-tx-fail"); !errors.Is(err, storeErr) {
+		t.Fatalf("repair with failing transaction = %v, want %v", err, storeErr)
+	}
+}
+
+type txFailingStore struct {
+	err error
+}
+
+func (s txFailingStore) QueryRow(context.Context, string, ...any) pgx.Row {
+	return failingRow{err: pgx.ErrNoRows}
+}
+
+func (s txFailingStore) Query(context.Context, string, ...any) (pgx.Rows, error) {
+	return nil, s.err
+}
+
+func (s txFailingStore) WithTx(context.Context, func(context.Context, pgx.Tx) error) error {
+	return s.err
+}
